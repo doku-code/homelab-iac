@@ -255,6 +255,12 @@ How to use: find the row that matches your task (by type, tag, component or ID),
 |----|------|--------|---------|-------|
 | REF-alloy-1-22-prometheus-exporter-blackbox-target-labels-and-wh | api-reference | current | 1.22.0 (package 1.22.0-1, alloy_agent_version of ansible/roles/alloy_agent) | [Alloy 1.22 prometheus.exporter.blackbox target labels and what alloy fmt checks](reference/external/alloy-1-22-prometheus-exporter-blackbox-target-labels-and-wh.md) |
 
+### Grafana Alloy, Grafana Loki
+
+| ID | Type | Status | Version | Title |
+|----|------|--------|---------|-------|
+| REF-alloy-1-22-loki-source-syslog-stage-geoip-and-structured-met | api-reference | current | Alloy 1.22.0 (package 1.22.0-1, alloy_agent_version); Loki 3.6.11 (observability role's image) | [Alloy 1.22 loki.source.syslog, stage.geoip and structured metadata into Loki 3.6](reference/external/alloy-1-22-loki-source-syslog-stage-geoip-and-structured-met.md) |
+
 ### Grafana panel plugin volkovlabs-echarts-panel (Business Charts)
 
 | ID | Type | Status | Version | Title |
@@ -376,6 +382,12 @@ How to use: find the row that matches your task (by type, tag, component or ID),
 |----|------|--------|---------|-------|
 | REF-forgejo-runner-13-0-0-configuration-capacity-timeouts-contai | cli-reference | current | 13.0.0 | [forgejo-runner 13.0.0 configuration: capacity, timeouts, container options and limits, valid volumes, cache](reference/external/forgejo-runner-13-0-0-configuration-capacity-timeouts-contai.md) |
 
+### pfSense CE
+
+| ID | Type | Status | Version | Title |
+|----|------|--------|---------|-------|
+| REF-pfsense-2-9-filterlog-format-and-remote-logging | api-reference | current | 2.9.0 (the site's firewall, read 2026-12-11) | [pfSense 2.9 filterlog format and remote logging](reference/external/pfsense-2-9-filterlog-format-and-remote-logging.md) |
+
 ### pgBackRest (PostgreSQL backup and restore), Garage S3 API, Patroni
 
 | ID | Type | Status | Version | Title |
@@ -434,6 +446,7 @@ How to use: find the row that matches your task (by type, tag, component or ID),
 - **GUIDE-ci-runners-the-pool-the-publication-process-rebuild-and-capa** [CI runners: the pool, the publication process, rebuild and capacity expansion](guides/ci-runners.md) (current) `guide, ci, runner, forgejo` — Which runner serves whom, what a job can reach, how to deploy or add a runner, run a publication, an SDK release or a new ci-base version, and verify the boundaries.
 - **GUIDE-disposable-vm** [Disposable VM: one command for a verified, monitored Linux VM on pve-lab, and its removal](guides/disposable-vm.md) (current) `guide, disposable-vm, opentofu, ansible, netbox` — How make disposable-vm-up|down|list|check claim a NetBox slot, plan and guard one VM, apply, configure and verify it, and remove it again; exit codes, state, guards and recovery.
 - **GUIDE-engineering-orchestration** [Engineering orchestration: lead session, delegated agents, program backlog and recovery](guides/engineering-orchestration.md) (current) `guide, agents, orchestration, claude-code` — How the lead Claude Code session delegates, isolates and tracks work across repositories, how many agents run at once, what a worker may touch, and how a resumed session reconciles state.
+- **GUIDE-firewall-log-pipeline** [Firewall log pipeline](guides/firewall-log-pipeline.md) (current) `guide, observability, loki, alloy, pfsense, security, geoip` — pfSense firewall events into Loki via the observability VM's Alloy: field contract, pfSense settings, GeoIP lifecycle, troubleshooting, rollback.
 - **GUIDE-garage** [Garage](guides/garage.md) (current) `guide, garage, s3, truenas, data-services` — The central S3 service on TrueNAS: deployment checklist, adding a consumer, metadata backup, recovery, path vs virtual-host style
 - **GUIDE-handoff** [Current handoff and next steps](handoff.md) (current) `guide, handoff, workstation, pve-management` — Read first in a new session: what exists, where the state lives, how to work from mgmt-control-01, the current and next task.
 - **GUIDE-home** [homelab-iac](home.md) (current) `map, home` — Entry page of the documentation: what the platform is, the cluster at a glance and the maps that answer one question each.
@@ -490,7 +503,7 @@ _No commit records. Generate with `harness history sync`._
 - **agents**: ADR-021, ADR-031, GUIDE-agent-worker-rules, GUIDE-engineering-orchestration, M016, TASK-047, TASK-048
 - **alerting**: GUIDE-alerts, TASK-120
 - **alerts**: TASK-104
-- **alloy**: REF-alloy-1-22-prometheus-exporter-blackbox-target-labels-and-wh, TASK-020, TASK-120
+- **alloy**: GUIDE-firewall-log-pipeline, REF-alloy-1-22-loki-source-syslog-stage-geoip-and-structured-met, REF-alloy-1-22-prometheus-exporter-blackbox-target-labels-and-wh, TASK-020, TASK-120
 - **ansible**: GUIDE-disposable-vm, GUIDE-map-deployment, INV-local-ansible-roles-against-the-doku-infra-collection, REF-ansible-core-2-21-inventory-sources-that-fail-to-parse, TASK-009, TASK-014, TASK-015, TASK-017, TASK-018
 - **api**: REF-openproject-api-v3, REF-truenas-25-10-7-virtual-machine-api
 - **architecture**: ARCH-backup-and-recovery, ARCH-data-services, ARCH-dokulab-program, ARCH-platform, ARCH-windmill-forms-for-homelab-iac, GUIDE-map-architecture, INV-engineering-audit-2026-12-part-1-repository-architecture-sdk
@@ -541,17 +554,18 @@ _No commit records. Generate with `harness history sync`._
 - **edge**: ADR-020, M015, TASK-042, TASK-043, TASK-044, TASK-045, TASK-046
 - **encryption**: ADR-024
 - **etcd**: GUIDE-alerts, TASK-018, TASK-021
-- **external**: REF-alloy-1-22-prometheus-exporter-blackbox-target-labels-and-wh, REF-ansible-core-2-21-inventory-sources-that-fail-to-parse, REF-bpg-proxmox-0-112-shared-nfs-storage-and-download-file, REF-forgejo-17-0-1-which-workflow-files-actions-reads, REF-forgejo-17-actions-workflows-of-fork-pull-requests-need-appr, REF-forgejo-actions-17-0-artifact-actions-and-job-logs, REF-forgejo-actions-17-runs-jobs-and-runner-queues-for-ci-metric, REF-forgejo-runner-13-0-0-configuration-capacity-timeouts-contai, REF-garage-v2-admin-api, REF-grafana-business-charts-7-3-0-on-grafana-13-3-1, REF-helm-charts-bundled-data-services, REF-homepage-v2-8-0-service-widgets-credentials-each-needs, REF-netbox-4-7-rest-api-chart-8-3-107-and-the-netbox-netbox-coll, REF-openproject-18-0-1-helm-chart-15-0-0-external-postgresql-gar, REF-openproject-18-0-1-ldap-and-authentik-2026-8-5-ldap-outpost, REF-openproject-18-admin-forms, REF-openproject-api-v3, REF-pgbackrest-2-60-s3-repository-on-garage-encryption-and-patro, REF-plane-external-s3-garage, REF-proxmox-backup-server-4-2-unattended-installation-proxmox-ba, REF-renovate-45-14-1-the-run-report-reporttype-file-and-what-it, REF-systemd-resolved-257-server-switching-and-routing-domains, REF-truenas-25-10-7-api-boot-pool-apps-pool-and-firmware-entries, REF-truenas-25-10-7-virtual-machine-api, REF-wiki-js-3-4-requirements-container-settings-and-migration-fr, REF-wiki-js-3-5-git-storage-navigation-and-metrics, REF-wiki-js-3-8-1-text-in-braces-markdown-it-mdc-and-markdown-it, REF-windmill-1-864-schedule-failure-handling-and-the-victoriamet
+- **external**: REF-alloy-1-22-loki-source-syslog-stage-geoip-and-structured-met, REF-alloy-1-22-prometheus-exporter-blackbox-target-labels-and-wh, REF-ansible-core-2-21-inventory-sources-that-fail-to-parse, REF-bpg-proxmox-0-112-shared-nfs-storage-and-download-file, REF-forgejo-17-0-1-which-workflow-files-actions-reads, REF-forgejo-17-actions-workflows-of-fork-pull-requests-need-appr, REF-forgejo-actions-17-0-artifact-actions-and-job-logs, REF-forgejo-actions-17-runs-jobs-and-runner-queues-for-ci-metric, REF-forgejo-runner-13-0-0-configuration-capacity-timeouts-contai, REF-garage-v2-admin-api, REF-grafana-business-charts-7-3-0-on-grafana-13-3-1, REF-helm-charts-bundled-data-services, REF-homepage-v2-8-0-service-widgets-credentials-each-needs, REF-netbox-4-7-rest-api-chart-8-3-107-and-the-netbox-netbox-coll, REF-openproject-18-0-1-helm-chart-15-0-0-external-postgresql-gar, REF-openproject-18-0-1-ldap-and-authentik-2026-8-5-ldap-outpost, REF-openproject-18-admin-forms, REF-openproject-api-v3, REF-pfsense-2-9-filterlog-format-and-remote-logging, REF-pgbackrest-2-60-s3-repository-on-garage-encryption-and-patro, REF-plane-external-s3-garage, REF-proxmox-backup-server-4-2-unattended-installation-proxmox-ba, REF-renovate-45-14-1-the-run-report-reporttype-file-and-what-it, REF-systemd-resolved-257-server-switching-and-routing-domains, REF-truenas-25-10-7-api-boot-pool-apps-pool-and-firmware-entries, REF-truenas-25-10-7-virtual-machine-api, REF-wiki-js-3-4-requirements-container-settings-and-migration-fr, REF-wiki-js-3-5-git-storage-navigation-and-metrics, REF-wiki-js-3-8-1-text-in-braces-markdown-it-mdc-and-markdown-it, REF-windmill-1-864-schedule-failure-handling-and-the-victoriamet
 - **flux**: ADR-006
 - **forgejo**: ADR-014, ADR-021, ADR-029, ARCH-dokulab-program, GUIDE-ci-runners-the-pool-the-publication-process-rebuild-and-capa, GUIDE-map-ci-cd, GUIDE-wiki, REF-forgejo-17-0-1-which-workflow-files-actions-reads, REF-forgejo-17-actions-workflows-of-fork-pull-requests-need-appr, REF-forgejo-actions-17-0-artifact-actions-and-job-logs, REF-forgejo-actions-17-runs-jobs-and-runner-queues-for-ci-metric, TASK-014, TASK-102, TASK-111
 - **forms**: ARCH-windmill-forms-for-homelab-iac
 - **forward-auth**: TASK-027
 - **garage**: ADR-023, ARCH-backup-and-recovery, ARCH-data-services, GUIDE-garage, GUIDE-openproject, GUIDE-postgresql-backups, REF-garage-v2-admin-api, REF-openproject-18-0-1-helm-chart-15-0-0-external-postgresql-gar, REF-pgbackrest-2-60-s3-repository-on-garage-encryption-and-patro, REF-plane-external-s3-garage, TASK-092, TASK-100, TASK-101
+- **geoip**: GUIDE-firewall-log-pipeline
 - **git**: TASK-121
 - **gitops**: ADR-005, TASK-024
 - **gpu**: TASK-028
 - **grafana**: TASK-020, TASK-026, TASK-046
-- **guide**: GUIDE-adding-a-service, GUIDE-agent-worker-rules, GUIDE-alerts, GUIDE-charcoal-titanium-the-shared-design-system-and-each-service, GUIDE-ci-runners-the-pool-the-publication-process-rebuild-and-capa, GUIDE-disposable-vm, GUIDE-engineering-orchestration, GUIDE-garage, GUIDE-handoff, GUIDE-home-assistant-the-vm-first-sign-in-devices-backups-and-rest, GUIDE-media-stack, GUIDE-name-resolution-on-guests, GUIDE-openproject, GUIDE-openproject-cutover-runbook, GUIDE-openproject-migration, GUIDE-openproject-structure, GUIDE-operating-system-patching, GUIDE-plane, GUIDE-plane-decommissioning, GUIDE-postgresql-backups, GUIDE-postgresql-major-version-upgrade-how-the-shared-cluster-move, GUIDE-proxmox-backup-server-on-truenas-install-configure-register, GUIDE-proxmox-hosts, GUIDE-proxmox-installation-media, GUIDE-security-dashboards, GUIDE-shared-building-blocks, GUIDE-tracing-a-failed-request, GUIDE-truenas-metrics-alerts-and-apps-as-files, GUIDE-validation-guest-the-merge-gate-s-steps-units-on-pve-compute, GUIDE-wiki
+- **guide**: GUIDE-adding-a-service, GUIDE-agent-worker-rules, GUIDE-alerts, GUIDE-charcoal-titanium-the-shared-design-system-and-each-service, GUIDE-ci-runners-the-pool-the-publication-process-rebuild-and-capa, GUIDE-disposable-vm, GUIDE-engineering-orchestration, GUIDE-firewall-log-pipeline, GUIDE-garage, GUIDE-handoff, GUIDE-home-assistant-the-vm-first-sign-in-devices-backups-and-rest, GUIDE-media-stack, GUIDE-name-resolution-on-guests, GUIDE-openproject, GUIDE-openproject-cutover-runbook, GUIDE-openproject-migration, GUIDE-openproject-structure, GUIDE-operating-system-patching, GUIDE-plane, GUIDE-plane-decommissioning, GUIDE-postgresql-backups, GUIDE-postgresql-major-version-upgrade-how-the-shared-cluster-move, GUIDE-proxmox-backup-server-on-truenas-install-configure-register, GUIDE-proxmox-hosts, GUIDE-proxmox-installation-media, GUIDE-security-dashboards, GUIDE-shared-building-blocks, GUIDE-tracing-a-failed-request, GUIDE-truenas-metrics-alerts-and-apps-as-files, GUIDE-validation-guest-the-merge-gate-s-steps-units-on-pve-compute, GUIDE-wiki
 - **handoff**: GUIDE-handoff
 - **hardware**: ADR-018, DOC-infrastructure-inventory, INV-new-proxmox-cluster-inventory, TASK-030, TASK-105
 - **harness**: TASK-001
@@ -580,7 +594,7 @@ _No commit records. Generate with `harness history sync`._
 - **lead**: TASK-121
 - **legacy**: ADR-007, INV-legacy-inventory
 - **logging**: GUIDE-tracing-a-failed-request, TASK-103
-- **loki**: GUIDE-tracing-a-failed-request, TASK-020, TASK-046, TASK-103
+- **loki**: GUIDE-firewall-log-pipeline, GUIDE-tracing-a-failed-request, REF-alloy-1-22-loki-source-syslog-stage-geoip-and-structured-met, TASK-020, TASK-046, TASK-103
 - **lxc**: GUIDE-media-stack
 - **m002**: TASK-013
 - **maintenance**: TASK-105
@@ -600,7 +614,7 @@ _No commit records. Generate with `harness history sync`._
 - **network**: ADR-019, DOC-infrastructure-inventory, GUIDE-map-network, INV-performance-audit-baseline-and-cilium-adoption-plan-2026-12, ISSUE-bursts-of-full-size-frames-are-lost-on-the-way-into-the-inte, TASK-031, TASK-041
 - **nfs**: TASK-017
 - **nvme**: ADR-012
-- **observability**: ADR-026, GUIDE-alerts, GUIDE-name-resolution-on-guests, GUIDE-operating-system-patching, GUIDE-tracing-a-failed-request, M026, REF-alloy-1-22-prometheus-exporter-blackbox-target-labels-and-wh, REF-forgejo-actions-17-runs-jobs-and-runner-queues-for-ci-metric, TASK-020, TASK-031, TASK-034, TASK-046, TASK-091, TASK-103, TASK-112, TASK-120, TASK-132
+- **observability**: ADR-026, GUIDE-alerts, GUIDE-firewall-log-pipeline, GUIDE-name-resolution-on-guests, GUIDE-operating-system-patching, GUIDE-tracing-a-failed-request, M026, REF-alloy-1-22-loki-source-syslog-stage-geoip-and-structured-met, REF-alloy-1-22-prometheus-exporter-blackbox-target-labels-and-wh, REF-forgejo-actions-17-runs-jobs-and-runner-queues-for-ci-metric, REF-pfsense-2-9-filterlog-format-and-remote-logging, TASK-020, TASK-031, TASK-034, TASK-046, TASK-091, TASK-103, TASK-112, TASK-120, TASK-132
 - **openproject**: ADR-027, ADR-030, ADR-031, GUIDE-agent-worker-rules, GUIDE-openproject, GUIDE-openproject-cutover-runbook, GUIDE-openproject-migration, GUIDE-openproject-structure, GUIDE-plane-decommissioning, INV-engineering-audit-2026-12-part-4-operational-workflows-proje, INV-tooling-inventory-of-scripts-repetition-and-extraction-candi, M025, REF-openproject-18-0-1-helm-chart-15-0-0-external-postgresql-gar, REF-openproject-18-0-1-ldap-and-authentik-2026-8-5-ldap-outpost, REF-openproject-18-admin-forms, REF-openproject-api-v3, TASK-092, TASK-093, TASK-094, TASK-095, TASK-096, TASK-097, TASK-100, TASK-114
 - **opentofu**: ADR-003, GUIDE-disposable-vm, GUIDE-map-deployment, GUIDE-proxmox-hosts, INV-guest-definitions-of-the-live-roots-against-doku-tofu-module, REF-bpg-proxmox-0-112-shared-nfs-storage-and-download-file, TASK-006, TASK-008, TASK-014, TASK-015, TASK-017, TASK-018, TASK-122
 - **operations**: GUIDE-map-operations, GUIDE-operating-system-patching, TASK-132
@@ -613,6 +627,7 @@ _No commit records. Generate with `harness history sync`._
 - **patroni**: ADR-013, ADR-015, GUIDE-postgresql-backups, GUIDE-postgresql-major-version-upgrade-how-the-shared-cluster-move, TASK-018, TASK-038
 - **pbs**: ADR-024, ARCH-backup-and-recovery, GUIDE-proxmox-backup-server-on-truenas-install-configure-register, REF-proxmox-backup-server-4-2-unattended-installation-proxmox-ba, TASK-004
 - **performance**: INV-ci-cd-baseline-and-runner-topology-2026-12-04, INV-engineering-audit-2026-12-part-2-packaging-releases-ci-cd-pe, INV-performance-audit-baseline-and-cilium-adoption-plan-2026-12, INV-remote-validation-capacity-for-merge-candidates-and-its-trus, TASK-028, TASK-112, TASK-118
+- **pfsense**: GUIDE-firewall-log-pipeline, REF-pfsense-2-9-filterlog-format-and-remote-logging
 - **pgbackrest**: ARCH-backup-and-recovery, GUIDE-postgresql-backups, REF-pgbackrest-2-60-s3-repository-on-garage-encryption-and-patro
 - **phase**: ADR-004, GUIDE-map-identity, REF-helm-charts-bundled-data-services, TASK-019, TASK-043
 - **plan**: INV-pve-management-bootstrap
@@ -636,7 +651,7 @@ _No commit records. Generate with `harness history sync`._
 - **recovery**: ADR-020, ADR-024, ARCH-backup-and-recovery, GUIDE-plane-decommissioning, GUIDE-postgresql-backups, GUIDE-proxmox-backup-server-on-truenas-install-configure-register, M015, M023, TASK-004, TASK-012, TASK-042, TASK-043, TASK-044, TASK-045, TASK-046
 - **redis**: ADR-023, ARCH-data-services
 - **refactoring**: INV-tooling-inventory-of-scripts-repetition-and-extraction-candi
-- **reference**: DOC-infrastructure-inventory, REF-alloy-1-22-prometheus-exporter-blackbox-target-labels-and-wh, REF-ansible-core-2-21-inventory-sources-that-fail-to-parse, REF-bpg-proxmox-0-112-shared-nfs-storage-and-download-file, REF-forgejo-17-0-1-which-workflow-files-actions-reads, REF-forgejo-17-actions-workflows-of-fork-pull-requests-need-appr, REF-forgejo-actions-17-0-artifact-actions-and-job-logs, REF-forgejo-actions-17-runs-jobs-and-runner-queues-for-ci-metric, REF-forgejo-runner-13-0-0-configuration-capacity-timeouts-contai, REF-garage-v2-admin-api, REF-grafana-business-charts-7-3-0-on-grafana-13-3-1, REF-helm-charts-bundled-data-services, REF-homepage-v2-8-0-service-widgets-credentials-each-needs, REF-netbox-4-7-rest-api-chart-8-3-107-and-the-netbox-netbox-coll, REF-openproject-18-0-1-helm-chart-15-0-0-external-postgresql-gar, REF-openproject-18-0-1-ldap-and-authentik-2026-8-5-ldap-outpost, REF-openproject-18-admin-forms, REF-openproject-api-v3, REF-pgbackrest-2-60-s3-repository-on-garage-encryption-and-patro, REF-plane-external-s3-garage, REF-proxmox-backup-server-4-2-unattended-installation-proxmox-ba, REF-renovate-45-14-1-the-run-report-reporttype-file-and-what-it, REF-systemd-resolved-257-server-switching-and-routing-domains, REF-truenas-25-10-7-api-boot-pool-apps-pool-and-firmware-entries, REF-truenas-25-10-7-virtual-machine-api, REF-wiki-js-3-4-requirements-container-settings-and-migration-fr, REF-wiki-js-3-5-git-storage-navigation-and-metrics, REF-wiki-js-3-8-1-text-in-braces-markdown-it-mdc-and-markdown-it, REF-windmill-1-864-schedule-failure-handling-and-the-victoriamet
+- **reference**: DOC-infrastructure-inventory, REF-alloy-1-22-loki-source-syslog-stage-geoip-and-structured-met, REF-alloy-1-22-prometheus-exporter-blackbox-target-labels-and-wh, REF-ansible-core-2-21-inventory-sources-that-fail-to-parse, REF-bpg-proxmox-0-112-shared-nfs-storage-and-download-file, REF-forgejo-17-0-1-which-workflow-files-actions-reads, REF-forgejo-17-actions-workflows-of-fork-pull-requests-need-appr, REF-forgejo-actions-17-0-artifact-actions-and-job-logs, REF-forgejo-actions-17-runs-jobs-and-runner-queues-for-ci-metric, REF-forgejo-runner-13-0-0-configuration-capacity-timeouts-contai, REF-garage-v2-admin-api, REF-grafana-business-charts-7-3-0-on-grafana-13-3-1, REF-helm-charts-bundled-data-services, REF-homepage-v2-8-0-service-widgets-credentials-each-needs, REF-netbox-4-7-rest-api-chart-8-3-107-and-the-netbox-netbox-coll, REF-openproject-18-0-1-helm-chart-15-0-0-external-postgresql-gar, REF-openproject-18-0-1-ldap-and-authentik-2026-8-5-ldap-outpost, REF-openproject-18-admin-forms, REF-openproject-api-v3, REF-pfsense-2-9-filterlog-format-and-remote-logging, REF-pgbackrest-2-60-s3-repository-on-garage-encryption-and-patro, REF-plane-external-s3-garage, REF-proxmox-backup-server-4-2-unattended-installation-proxmox-ba, REF-renovate-45-14-1-the-run-report-reporttype-file-and-what-it, REF-systemd-resolved-257-server-switching-and-routing-domains, REF-truenas-25-10-7-api-boot-pool-apps-pool-and-firmware-entries, REF-truenas-25-10-7-virtual-machine-api, REF-wiki-js-3-4-requirements-container-settings-and-migration-fr, REF-wiki-js-3-5-git-storage-navigation-and-metrics, REF-wiki-js-3-8-1-text-in-braces-markdown-it-mdc-and-markdown-it, REF-windmill-1-864-schedule-failure-handling-and-the-victoriamet
 - **registry**: TASK-114
 - **release**: TASK-110
 - **releases**: INV-engineering-audit-2026-12-part-2-packaging-releases-ci-cd-pe
@@ -654,7 +669,7 @@ _No commit records. Generate with `harness history sync`._
 - **sdk**: ARCH-dokulab-program, INV-engineering-audit-2026-12-executive-assessment-and-remediati, INV-engineering-audit-2026-12-part-1-repository-architecture-sdk, M016, TASK-089, TASK-107, TASK-109
 - **sdk-adoption**: TASK-123
 - **secrets**: ADR-004, GUIDE-map-identity, TASK-011, TASK-019, TASK-043
-- **security**: ADR-008, ADR-025, ADR-028, INV-remote-validation-capacity-for-merge-candidates-and-its-trus, REF-forgejo-17-actions-workflows-of-fork-pull-requests-need-appr, TASK-048, TASK-096, TASK-102, TASK-113
+- **security**: ADR-008, ADR-025, ADR-028, GUIDE-firewall-log-pipeline, INV-remote-validation-capacity-for-merge-candidates-and-its-trus, REF-alloy-1-22-loki-source-syslog-stage-geoip-and-structured-met, REF-forgejo-17-actions-workflows-of-fork-pull-requests-need-appr, REF-pfsense-2-9-filterlog-format-and-remote-logging, TASK-048, TASK-096, TASK-102, TASK-113
 - **service**: GUIDE-adding-a-service
 - **service-catalog**: ADR-005
 - **services**: GUIDE-map-services
@@ -718,6 +733,7 @@ _No commit records. Generate with `harness history sync`._
 - **Forgejo Actions REST API (api/v1)**: REF-forgejo-actions-17-runs-jobs-and-runner-queues-for-ci-metric
 - **Garage (S3-compatible object store), TrueNAS community catalog app garage**: REF-garage-v2-admin-api
 - **Grafana Alloy**: REF-alloy-1-22-prometheus-exporter-blackbox-target-labels-and-wh
+- **Grafana Alloy, Grafana Loki**: REF-alloy-1-22-loki-source-syslog-stage-geoip-and-structured-met
 - **Grafana panel plugin volkovlabs-echarts-panel (Business Charts)**: REF-grafana-business-charts-7-3-0-on-grafana-13-3-1
 - **Helm charts, TrueNAS apps, Phase**: REF-helm-charts-bundled-data-services
 - **Homepage (gethomepage), service widgets**: REF-homepage-v2-8-0-service-widgets-credentials-each-needs
@@ -738,6 +754,7 @@ _No commit records. Generate with `harness history sync`._
 - **bpg/proxmox OpenTofu provider, Proxmox VE storage API**: REF-bpg-proxmox-0-112-shared-nfs-storage-and-download-file
 - **forgejo**: REF-forgejo-17-actions-workflows-of-fork-pull-requests-need-appr
 - **forgejo-runner**: REF-forgejo-runner-13-0-0-configuration-capacity-timeouts-contai
+- **pfSense CE**: REF-pfsense-2-9-filterlog-format-and-remote-logging
 - **pgBackRest (PostgreSQL backup and restore), Garage S3 API, Patroni**: REF-pgbackrest-2-60-s3-repository-on-garage-encryption-and-patro
 - **systemd-resolved**: REF-systemd-resolved-257-server-switching-and-routing-domains
 

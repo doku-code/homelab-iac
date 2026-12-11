@@ -404,6 +404,11 @@ jobs:
       - name: Test the log redaction offline
         run: .venv/bin/python tests/log-redaction.py
 
+      # #399: pfSense's firewall events (firewall-log.alloy read back, synthetic events through a model of its stages,
+      # the field contract, the wiring through redact, the VM firewall's rule, the GeoIP database keeper).
+      - name: Test the firewall log pipeline offline
+        run: .venv/bin/python tests/pfsense-filterlog.py
+
       - name: Test Stage A baseline and approval guards offline
         run: |
           set -euo pipefail
