@@ -37,7 +37,7 @@ You are the primary agent: you read the documentation path, pick the task, imple
   loop iteration starts with `make openproject-cycle`; assign with `make openproject-assign` (without `SESSION`: to a project agent); `tasks/` and
   `milestones/` are history since the cutover (never edited or created by hand), `harness status` shows them as they
   stood then. A new request is an additional workstream unless the
-  operator says it replaces one. On resume, follow the recovery procedure: [orchestration guide](docs/guides/engineering-orchestration.md).
+  operator says it replaces one. Scope is the hierarchy declared in services/openproject/structure.yaml: an independent project hosted on the shared services (the operator's own projects) is never selected, assigned, monitored or reviewed, and the cycle leaves its work packages out (operator, 2026-12-11). On resume, follow the recovery procedure: [orchestration guide](docs/guides/engineering-orchestration.md).
 - Models and effort (operator, 2026-12-09; [table](docs/guides/engineering-orchestration.md#models)): orchestrator
   (lead) `claude-fable-5-2` at medium (the operator switches it with `/model` and `/effort`); default development agent
   `claude-sonnet-5-5` at medium (routine SDK work, ordinary changes, tests, documentation, small fixes, proportionate

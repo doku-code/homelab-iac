@@ -1,0 +1,4 @@
+---
+# How long after Proxmox started the guests the node keeps waiting for the NAS, and how often it looks.
+pve_media_boot_wait_seconds: 1800
+pve_media_boot_interval_seconds: 15

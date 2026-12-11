@@ -59,6 +59,10 @@ notification ids and kinds only. Exit 0: an event (the loop ends); 5 (NOTHING): 
 (the loop polls again). `--after N` ignores notifications up to id N (those the lead keeps unread on purpose);
 `--stalled-seen ID:LOCK[,...]` skips a deferred stalled state until its lockVersion changes.
 
+Scope: an unread notification of a project outside this run's hierarchy (openproject_cycle.notification_in_hierarchy) is
+no event for the dispatcher or the wait: nothing more is read about it, it is not listed and stays unread; only the
+number of them is printed.
+
 No text from OpenProject reaches a prompt or a command line: the commands take agents.yaml values (checked against
 strict patterns), fixed texts and integers; the wake message is built from ids and a fixed set of kinds. Every command
 runs with an allow-listed environment (ENV_ALLOW): never the lead's token or the secret store's variables.
@@ -499,10 +503,18 @@ def wake_message(events: list[tuple[int, str]]) -> str:
     return WAKE_TEXT.format(events=", ".join(f"#{w} {k}" for w, k in sorted(set(events))))
 
 
-def unread_notifications(client: op.Client) -> list[dict]:
-    """The lead's unread notifications, oldest first (the dispatcher and the wait read the same)."""
-    return list(client.pages("notifications", [{"readIAN": {"operator": "=", "values": ["f"]}}], page_size=PAGE_SIZE,
-                             params={"sortBy": [["id", "asc"]]}))
+def unread_notifications(client: op.Client, config: dict) -> tuple[list[dict], int]:
+    """The lead's unread notifications of this run's hierarchy, oldest first, and how many of other projects were left
+    out, by the cycle's rule (the dispatcher and the wait read the same). Nothing else is read about those."""
+    received = list(client.pages("notifications", [{"readIAN": {"operator": "=", "values": ["f"]}}],
+                                 page_size=PAGE_SIZE, params={"sortBy": [["id", "asc"]]}))
+    names: dict = {}
+    inside = [n for n in received if cy.notification_in_hierarchy(client, config, n, names)]
+    return inside, len(received) - len(inside)
+
+
+def unread_text(unread: list, outside: int) -> str:
+    return f"{len(unread)} unread notification(s)" + (f", {outside} of other projects left unread" if outside else "")
 
 
 def wait(client: op.Client, config: dict, agents: dict, out, after: int = 0, prefix: str | None = None,
@@ -515,7 +527,7 @@ def wait(client: op.Client, config: dict, agents: dict, out, after: int = 0, pre
         raise rd.Refused(f"users/me is #{me}, not agents.yaml's lead_user_id {agents['lead']}")
     check_pool(client, config, agents["pool"])
     operators = {int(u) for u in config.get("operator_user_ids") or []}
-    unread = unread_notifications(client)
+    unread, outside = unread_notifications(client, config)
     reader, notes, events = Reader(client), [], []
     fresh = {"pool_wakes": {}}   # no memory of earlier wakes: an unread event counts until it is acknowledged
     for item in unread:
@@ -532,7 +544,7 @@ def wait(client: op.Client, config: dict, agents: dict, out, after: int = 0, pre
     for note in notes:
         print(f"note: {rd.shown(note)}", file=out)
     if not events and not stalled:
-        print(f"wait: no event ({len(unread)} unread notification(s))", file=out)
+        print(f"wait: no event ({unread_text(unread, outside)})", file=out)
         return NOTHING
     shown = [f"#{w} {k} (notification {n})" for w, k, n in sorted(set(events))]
     shown += [f"#{w} stalled (lockVersion {v}, deferred since {deferred['since']})" for w, v in stalled]
@@ -605,7 +617,7 @@ def _dispatch(client, config, agents, out, apply, path, sessions, started) -> in
     pool = agents["pool"]
     check_pool(client, config, pool)
     operators = {int(u) for u in config.get("operator_user_ids") or []}
-    unread = unread_notifications(client)
+    unread, outside = unread_notifications(client, config)
     wps = pool_work(client, pool, [by_name[n] for n in ACTIONABLE])
     state = load_state(path, notes)
     reader = Reader(client)
@@ -803,10 +815,10 @@ def _dispatch(client, config, agents, out, apply, path, sessions, started) -> in
 
     if not lines and not problems and not notes:
         print(f"dispatch: nothing actionable ({len(wps)} work package(s) of the pool, {busy_total} busy worker "
-              f"session(s), {len(unread)} unread notification(s))", file=out)
+              f"session(s), {unread_text(unread, outside)})", file=out)
         return 0
-    print(f"dispatch ({'apply' if apply else 'plan'}): {len(wps)} work package(s) of the pool, {len(unread)} unread "
-          "notification(s)", file=out)
+    print(f"dispatch ({'apply' if apply else 'plan'}): {len(wps)} work package(s) of the pool, "
+          f"{unread_text(unread, outside)}", file=out)
     for line in lines:
         print(line, file=out)
     for note in notes:

@@ -6637,6 +6637,7 @@
       "source_paths": [
         "terraform/stacks/media",
         "ansible/roles/media_service",
+        "ansible/roles/pve_media_boot",
         "ansible/vars/media.yml",
         "ansible/playbooks/configure-media.yml",
         "scripts/pve-media-mounts.sh",
@@ -6670,6 +6671,7 @@
         "Protection of the files already in the library",
         "The recycling bin",
         "Back to read-only",
+        "What happens at boot",
         "Automatic acquisition",
         "Operation",
         "What the operator still does",
@@ -6689,6 +6691,7 @@
         "source_paths": [
           "terraform/stacks/media",
           "ansible/roles/media_service",
+          "ansible/roles/pve_media_boot",
           "ansible/vars/media.yml",
           "ansible/playbooks/configure-media.yml",
           "scripts/pve-media-mounts.sh",
