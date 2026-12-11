@@ -1419,6 +1419,8 @@ def charts_and_collectors():
     # Loki: one process on the VM's disk, the schema of the history it took over; seven days.
     loki = yaml.safe_load(render_vm("loki.yml.j2"))
     assert loki["limits_config"]["retention_period"] == "168h" and loki["compactor"]["retention_enabled"] is True
+    # The Security dashboards' top-N by source address: more distinct sources in a range than Loki's default of 500.
+    assert loki["limits_config"]["max_query_series"] == 100000
     assert loki["schema_config"]["configs"] == [{"from": "2026-01-01", "index": {"period": "24h", "prefix": "index_"},
                                                  "object_store": "filesystem", "schema": "v13", "store": "tsdb"}]
     assert loki["common"]["storage"]["filesystem"]["chunks_directory"] == "/var/loki/chunks" and loki["analytics"]["reporting_enabled"] is False
