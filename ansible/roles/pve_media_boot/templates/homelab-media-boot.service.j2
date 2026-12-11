@@ -1,0 +1,16 @@
+# Managed by Ansible (role pve_media_boot).
+[Unit]
+Description=Start the media containers once their NFS shares are mounted
+Wants=network-online.target
+After=network-online.target pve-guests.service
+
+[Service]
+# Not oneshot: the node's boot does not wait for the NAS.
+Type=exec
+Environment=MEDIA_BOOT_WAIT_SECONDS={{ pve_media_boot_wait_seconds }}
+Environment=MEDIA_BOOT_INTERVAL_SECONDS={{ pve_media_boot_interval_seconds }}
+ExecStart=/usr/local/libexec/homelab-media-boot
+RuntimeMaxSec={{ pve_media_boot_wait_seconds + 600 }}
+
+[Install]
+WantedBy=multi-user.target

@@ -404,8 +404,98 @@ def test_make_guards():
     assert not (ROOT / "ansible/roles/media_stack").exists(), "the Compose role is gone with the VM's stack"
 
 
+BOOT = ROOT / "ansible/roles/pve_media_boot"
+# Stand-ins for the node's commands: state is files in $FAKE (mounted shares, running containers, containers that see
+# their share), and every change is written to $FAKE/calls.
+FAKES = {
+    "mountpoint": 'grep -qx "$2" "$FAKE/mounted"',
+    "systemd-escape": 'echo "${@: -1}"',
+    "systemctl": """n=$(cat "$FAKE/tries" 2>/dev/null || echo 0); echo $((n + 1)) >"$FAKE/tries"
+[ "$n" -ge "$NAS_AFTER" ] || exit 1
+echo "$2" >>"$FAKE/mounted"
+""",
+    "pct": """case "$1" in
+  status) grep -qx "$2" "$FAKE/running" && echo "status: running" || echo "status: stopped" ;;
+  start) echo "$1 $2" >>"$FAKE/calls"; [ -z "$START_FAILS" ] || exit 1; echo "$2" >>"$FAKE/running"; echo "$2" >>"$FAKE/sees" ;;
+  reboot) echo "$1 $2" >>"$FAKE/calls"; echo "$2" >>"$FAKE/running"; case " $NEVER_SEES " in *" $2 "*) ;; *) echo "$2" >>"$FAKE/sees" ;; esac ;;
+  exec) [ -z "$HANG_EXEC" ] || sleep 30; grep -qx "$2" "$FAKE/sees" && echo nfs4 || echo ext4 ;;
+esac""",
+}
+
+
+def run_boot(containers, running, sees, nas_after, wait=30, **fake):
+    """The boot script against a node as the 2026-12-11 restart left it; returns (exit code, changes, output)."""
+    with tempfile.TemporaryDirectory() as directory:
+        top = Path(directory)
+        (top / "lxc").mkdir()
+        (top / "bin").mkdir()
+        for name, body in FAKES.items():
+            (top / "bin" / name).write_text("#!/usr/bin/env bash\n" + body + "\n")
+            (top / "bin" / name).chmod(0o755)
+        for vmid, text in containers.items():
+            (top / "lxc" / f"{vmid}.conf").write_text(text)
+        (top / "fstab").write_text("".join(f"192.0.2.13:/export{i} {point} nfs rw,nofail 0 0\n" for i, point in enumerate(
+            ("/mnt/media-nas/plex", "/mnt/media-nas/plex-rw", "/mnt/media-nas/downloads-complete"))))
+        for name, values in (("running", running), ("sees", sees), ("mounted", ()), ("calls", ())):
+            (top / name).write_text("".join(f"{v}\n" for v in values))
+        result = subprocess.run(["bash", str(BOOT / "files/media-boot.sh")], capture_output=True, text=True, timeout=60, env={
+            **os.environ, "PATH": f"{top / 'bin'}:{os.environ['PATH']}", "FAKE": str(top), "NAS_AFTER": str(nas_after),
+            "MEDIA_BOOT_CONF_DIR": str(top / "lxc"), "MEDIA_BOOT_FSTAB": str(top / "fstab"),
+            "MEDIA_BOOT_WAIT_SECONDS": str(wait), "MEDIA_BOOT_INTERVAL_SECONDS": "0", "MEDIA_BOOT_SETTLE_SECONDS": "0",
+            "MEDIA_BOOT_EXEC_TIMEOUT_SECONDS": "1", "START_FAILS": "", "NEVER_SEES": "", "HANG_EXEC": "", **fake})
+        return result.returncode, (top / "calls").read_text().splitlines(), result.stdout + result.stderr
+
+
+def test_the_containers_come_up_with_their_shares():
+    def conf(*binds, onboot=1, tags="media", snapshot=""):
+        lines = "".join(f"mp{i}: {source},mp={target}\n" for i, (source, target) in enumerate(binds))
+        return f"hostname: x\nonboot: {onboot}\ntags: {tags}\n{lines}{snapshot}"
+
+    node = {
+        381: conf(("/mnt/media-nas/plex", "/media/plex"), ("/srv/media-test", "/data/media")),
+        382: conf(),
+        383: conf(("/mnt/media-nas/downloads-complete", "/downloads/complete"), ("/mnt/media-nas/plex-rw/Movies", "/media/library/Movies")),
+        384: conf(("/mnt/media-nas/plex-rw/Series", "/media/library/Series"), tags="homelab;media"),
+        385: conf(snapshot="[before]\nmp0: /mnt/media-nas/plex,mp=/old\n"),
+        386: conf(("/mnt/media-nas/plex", "/media/plex"), onboot=0),
+        400: conf(("/mnt/media-nas/plex", "/media/plex"), tags="other"),
+    }
+    # The NAS answers only after a while: the two that failed are started, the one without its share restarted.
+    code, calls, output = run_boot(node, running=[381, 382, 385], sees=[], nas_after=5)
+    assert code == 0 and sorted(calls) == ["reboot 381", "start 383", "start 384"], (code, calls, output)
+    # A normal boot: nothing is started or restarted.
+    code, calls, output = run_boot(node, running=[381, 382, 383, 384, 385], sees=[381, 383, 384], nas_after=0)
+    assert code == 0 and calls == [], (code, calls, output)
+    # No NAS within the bound: the unit fails and says which; nothing is started or restarted without its share.
+    code, calls, output = run_boot(node, running=[381, 382, 385], sees=[], nas_after=10**6, wait=1)
+    assert code == 1 and calls == [] and "gave up after 1 s: CT 381 383 384" in output, (code, calls, output)
+
+    # A check that never passes: one restart, then it is reported and left running (no restart every 15 s).
+    code, calls, output = run_boot(node, running=[381, 382, 383, 384, 385], sees=[383, 384], nas_after=0, NEVER_SEES="381")
+    assert code == 1 and calls == ["reboot 381"], (code, calls, output)
+    assert "failed: CT 381" in output and "left running" in output and "CT 383: running" in output, output
+    # A start that always fails: three attempts, then reported; the others are still brought up.
+    code, calls, output = run_boot(node, running=[381, 382, 385], sees=[381], nas_after=0, START_FAILS="1")
+    assert code == 1 and sorted(calls) == ["start 383"] * 3 + ["start 384"] * 3, (code, calls, output)
+    assert "failed: CT 383 384" in output and "not started after 3 attempts" in output, output
+    # A container that does not answer `pct exec` is not waited for beyond the timeout, and is named.
+    code, calls, output = run_boot({381: node[381]}, running=[381], sees=[381], nas_after=0, wait=3, HANG_EXEC="1")
+    assert code == 1 and calls == [] and "gave up after 3 s: CT 381" in output, (code, calls, output)
+    script = (BOOT / "files/media-boot.sh").read_text()
+    assert 'timeout "$exec_timeout" pct exec' in script and 'exec_timeout="${MEDIA_BOOT_EXEC_TIMEOUT_SECONDS:-20}"' in script
+    assert "max_starts=3" in script and 'settle_seconds="${MEDIA_BOOT_SETTLE_SECONDS:-60}"' in script
+
+    unit = (BOOT / "templates/homelab-media-boot.service.j2").read_text()
+    assert "After=network-online.target pve-guests.service" in unit and "Type=exec" in unit and "Restart=" not in unit
+    tasks = {t["name"]: t for t in yaml.safe_load((BOOT / "tasks/main.yml").read_text())}
+    assert "state" not in tasks["Run it at every boot"]["ansible.builtin.systemd_service"], "deploying touches no container"
+    plays = yaml.safe_load((ROOT / "ansible/playbooks/configure-media.yml").read_text())
+    assert [(p["hosts"], p["roles"]) for p in plays] == [("media", ["media_service"]), ("pve-infra", ["pve_media_boot"])]
+    assert 'tags             = ["media"]' in (ROOT / "terraform/stacks/media/containers.tf").read_text(), "how the node finds them"
+
+
 def main():
-    tests = [test_pinned_native_installs, test_settings_and_secrets, test_firewall, test_the_nas_boundary,
+    tests = [test_the_containers_come_up_with_their_shares, test_pinned_native_installs, test_settings_and_secrets, test_firewall, test_the_nas_boundary,
              test_connections, test_connections_protect_the_library, test_connections_keep_a_test_folder_with_files,
              test_databases_routes_and_names, test_make_guards]
     # The host-mounts variant (WP #354): the mounts and the device of `make media-mounts` are not planned away.
@@ -415,6 +505,7 @@ def main():
         test()
     print(f"PASS: {len(tests)} tests: pinned native installs, settings without secrets in Git, firewall per container, "
           "the NAS boundary (Jellyfin read-only, downloads read-only, three library directories each in its tool), "
+          "after a node restart each container comes up with its shares or the unit says so, "
           "connections (library root folders, recycling bin, nothing fetched, second run writes nothing), databases and routes, Make guards")
 
 

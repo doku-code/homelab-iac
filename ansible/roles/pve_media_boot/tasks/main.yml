@@ -1,0 +1,26 @@
+---
+- name: Install the script that brings the media containers up with their shares
+  ansible.builtin.copy:
+    src: media-boot.sh
+    dest: /usr/local/libexec/homelab-media-boot
+    owner: root
+    group: root
+    mode: "0755"
+
+- name: Install its unit
+  ansible.builtin.template:
+    src: homelab-media-boot.service.j2
+    dest: /etc/systemd/system/homelab-media-boot.service
+    owner: root
+    group: root
+    mode: "0644"
+  register: pve_media_boot_unit
+
+# Enabled only: it runs at the node's next boot, and by hand (guide). Deploying it touches no container.
+- name: Run it at every boot
+  ansible.builtin.systemd_service:
+    name: homelab-media-boot.service
+    enabled: true
+    daemon_reload: true
+  # A first `--check` has no unit to enable.
+  when: not (ansible_check_mode and pve_media_boot_unit is changed)
