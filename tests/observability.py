@@ -1243,7 +1243,8 @@ def dashboard_folders():
     boards = {path.stem: json.loads(path.read_text()) for path in root.glob("*/*.json")}
     assert {name: board["uid"] for name, board in boards.items()} == {name: name for name in [
         "homelab-overview", "pfsense", "switch", "proxmox-hosts", "virtual-machines", "kubernetes", "postgresql", "truenas",
-        "service-health", "accessibility", "ci", "versions", "backups", "os-patching", "security-operations"]}, "a uid never changes"
+        "service-health", "accessibility", "ci", "versions", "backups", "os-patching", "security-operations",
+        "firewall-analytics"]}, "a uid never changes"
     titles = [board["title"] for board in boards.values()]
     assert len(set(titles)) == len(titles) and max(len(t) for t in titles) <= 20, titles
     # No refresh faster than what it reads is collected: everything is read every 60 s (the switch too, since #319).

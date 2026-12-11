@@ -8310,7 +8310,7 @@
     {
       "id": "GUIDE-security-dashboards",
       "title": "Security dashboards",
-      "summary": "The Grafana folder Security: what the live map shows, how it stays honest, how its plugin and geometry are provisioned",
+      "summary": "The Grafana folder Security: Security Operations and Firewall Analytics, what they query and cost, how the live map's plugin and geometry are provisioned, what to check after deployment",
       "importance": 3,
       "lifecycle": "active",
       "topics": [],
@@ -8333,8 +8333,12 @@
       "headings": [
         "Security dashboards",
         "Live map",
+        "Security Operations: overview and activity",
+        "Firewall Analytics",
+        "Live map files and load",
         "Files",
-        "Deploying and checking"
+        "Deploying and checking the other panels",
+        "Deploying and checking the live map"
       ],
       "relations": {},
       "backrefs": []

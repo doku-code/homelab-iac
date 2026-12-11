@@ -1,0 +1,1070 @@
+{
+  "uid": "firewall-analytics",
+  "title": "Firewall Analytics",
+  "tags": [
+    "security",
+    "pfsense"
+  ],
+  "timezone": "browser",
+  "schemaVersion": 39,
+  "version": 1,
+  "editable": false,
+  "refresh": "1m",
+  "time": {
+    "from": "now-6h",
+    "to": "now"
+  },
+  "annotations": {
+    "list": []
+  },
+  "links": [
+    {
+      "type": "link",
+      "title": "Security Operations",
+      "url": "/d/security-operations",
+      "icon": "dashboard"
+    }
+  ],
+  "templating": {
+    "list": [
+      {
+        "type": "query",
+        "name": "firewall",
+        "label": "Firewall",
+        "datasource": {
+          "type": "loki",
+          "uid": "loki"
+        },
+        "query": "label_values({job=\"pfsense-filterlog\"}, firewall)",
+        "refresh": 2,
+        "includeAll": true,
+        "allValue": ".*",
+        "multi": false,
+        "current": {
+          "text": "All",
+          "value": "$__all"
+        },
+        "options": [],
+        "sort": 1
+      },
+      {
+        "type": "query",
+        "name": "interface",
+        "label": "Interface",
+        "datasource": {
+          "type": "loki",
+          "uid": "loki"
+        },
+        "query": "label_values({job=\"pfsense-filterlog\"}, interface)",
+        "refresh": 2,
+        "includeAll": true,
+        "allValue": ".*",
+        "multi": false,
+        "current": {
+          "text": "All",
+          "value": "$__all"
+        },
+        "options": [],
+        "sort": 1
+      },
+      {
+        "type": "custom",
+        "name": "zone",
+        "label": "Zone",
+        "query": "wan : wan, internal : internal, all : .*",
+        "options": [
+          {
+            "text": "wan",
+            "value": "wan",
+            "selected": true
+          },
+          {
+            "text": "internal",
+            "value": "internal",
+            "selected": false
+          },
+          {
+            "text": "all",
+            "value": ".*",
+            "selected": false
+          }
+        ],
+        "current": {
+          "text": "wan",
+          "value": "wan"
+        },
+        "includeAll": false,
+        "multi": false
+      },
+      {
+        "type": "custom",
+        "name": "direction",
+        "label": "Direction",
+        "query": "in : in, out : out, all : .*",
+        "options": [
+          {
+            "text": "in",
+            "value": "in",
+            "selected": true
+          },
+          {
+            "text": "out",
+            "value": "out",
+            "selected": false
+          },
+          {
+            "text": "all",
+            "value": ".*",
+            "selected": false
+          }
+        ],
+        "current": {
+          "text": "in",
+          "value": "in"
+        },
+        "includeAll": false,
+        "multi": false
+      },
+      {
+        "type": "custom",
+        "name": "action",
+        "label": "Action",
+        "query": "blocked : block|reject, allowed : pass, all : .*",
+        "options": [
+          {
+            "text": "blocked",
+            "value": "block|reject",
+            "selected": true
+          },
+          {
+            "text": "allowed",
+            "value": "pass",
+            "selected": false
+          },
+          {
+            "text": "all",
+            "value": ".*",
+            "selected": false
+          }
+        ],
+        "current": {
+          "text": "blocked",
+          "value": "block|reject"
+        },
+        "includeAll": false,
+        "multi": false
+      },
+      {
+        "type": "query",
+        "name": "protocol",
+        "label": "Protocol",
+        "datasource": {
+          "type": "loki",
+          "uid": "loki"
+        },
+        "query": "label_values({job=\"pfsense-filterlog\"}, protocol)",
+        "refresh": 2,
+        "includeAll": true,
+        "allValue": ".*",
+        "multi": false,
+        "current": {
+          "text": "All",
+          "value": "$__all"
+        },
+        "options": [],
+        "sort": 1
+      },
+      {
+        "type": "textbox",
+        "name": "country",
+        "label": "Source country code (regular expression, no quotes; .* = any)",
+        "query": ".*",
+        "current": {
+          "text": ".*",
+          "value": ".*"
+        },
+        "options": [
+          {
+            "text": ".*",
+            "value": ".*",
+            "selected": true
+          }
+        ]
+      },
+      {
+        "type": "textbox",
+        "name": "port",
+        "label": "Destination port (regular expression, no quotes; .* = any)",
+        "query": ".*",
+        "current": {
+          "text": ".*",
+          "value": ".*"
+        },
+        "options": [
+          {
+            "text": ".*",
+            "value": ".*",
+            "selected": true
+          }
+        ]
+      }
+    ]
+  },
+  "panels": [
+    {
+      "id": 1,
+      "type": "text",
+      "title": "",
+      "gridPos": {
+        "x": 0,
+        "y": 0,
+        "w": 24,
+        "h": 2
+      },
+      "options": {
+        "mode": "markdown",
+        "content": "Blocked traffic is not a confirmed attack. Locations are approximate (GeoIP) and a source address can be spoofed or belong to a relay."
+      }
+    },
+    {
+      "id": 2,
+      "type": "stat",
+      "title": "Events matching the filters",
+      "datasource": {
+        "type": "loki",
+        "uid": "loki"
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 2,
+        "w": 12,
+        "h": 4
+      },
+      "description": "Events in the selected time range that match every filter.",
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "loki",
+            "uid": "loki"
+          },
+          "expr": "sum(count_over_time({job=\"pfsense-filterlog\", firewall=~\"$firewall\", interface=~\"$interface\", zone=~\"$zone\", action=~\"$action\", direction=~\"$direction\", protocol=~\"$protocol\", parse=\"ok\"} | src_country_code=~\"$country\" | dst_port=~\"$port\" [$__range])) or vector(0)",
+          "queryType": "instant"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "none",
+          "noValue": "No answer from Loki",
+          "color": {
+            "mode": "fixed",
+            "fixedColor": "text"
+          },
+          "displayName": "events"
+        },
+        "overrides": []
+      },
+      "options": {
+        "colorMode": "value",
+        "graphMode": "none",
+        "justifyMode": "center",
+        "textMode": "value_and_name",
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        }
+      }
+    },
+    {
+      "id": 3,
+      "type": "stat",
+      "title": "Events with an approximate location",
+      "datasource": {
+        "type": "loki",
+        "uid": "loki"
+      },
+      "gridPos": {
+        "x": 12,
+        "y": 2,
+        "w": 12,
+        "h": 4
+      },
+      "description": "The map below shows these. 0 with events beside it means there is no location data yet.",
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "loki",
+            "uid": "loki"
+          },
+          "expr": "sum(count_over_time({job=\"pfsense-filterlog\", firewall=~\"$firewall\", interface=~\"$interface\", zone=~\"$zone\", action=~\"$action\", direction=~\"$direction\", protocol=~\"$protocol\", parse=\"ok\"} | src_country_code=~\"$country\" | dst_port=~\"$port\" | src_lat!=\"\" [$__range])) or vector(0)",
+          "queryType": "instant"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "none",
+          "noValue": "No answer from Loki",
+          "color": {
+            "mode": "fixed",
+            "fixedColor": "text"
+          },
+          "displayName": "events on the map"
+        },
+        "overrides": []
+      },
+      "options": {
+        "colorMode": "value",
+        "graphMode": "none",
+        "justifyMode": "center",
+        "textMode": "value_and_name",
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        }
+      }
+    },
+    {
+      "id": 4,
+      "type": "geomap",
+      "title": "Approximate source locations",
+      "datasource": {
+        "type": "loki",
+        "uid": "loki"
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 6,
+        "w": 24,
+        "h": 18
+      },
+      "description": "One marker per approximate location (the 300 with the most events), sized by the number of events. An empty map with events counted above means no location data yet.",
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "loki",
+            "uid": "loki"
+          },
+          "expr": "topk(300, sum by (src_lat, src_lon, src_country, src_city) (count_over_time({job=\"pfsense-filterlog\", firewall=~\"$firewall\", interface=~\"$interface\", zone=~\"$zone\", action=~\"$action\", direction=~\"$direction\", protocol=~\"$protocol\", parse=\"ok\"} | src_country_code=~\"$country\" | dst_port=~\"$port\" | src_lat!=\"\" | src_lon!=\"\" [$__range])))",
+          "queryType": "instant"
+        }
+      ],
+      "transformations": [
+        {
+          "id": "convertFieldType",
+          "options": {
+            "conversions": [
+              {
+                "targetField": "src_lat",
+                "destinationType": "number"
+              },
+              {
+                "targetField": "src_lon",
+                "destinationType": "number"
+              }
+            ]
+          }
+        },
+        {
+          "id": "organize",
+          "options": {
+            "excludeByName": {
+              "Time": true
+            },
+            "renameByName": {
+              "src_lat": "latitude",
+              "src_lon": "longitude",
+              "src_country": "country",
+              "src_city": "city",
+              "Value #A": "events"
+            }
+          }
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "color": {
+            "mode": "fixed",
+            "fixedColor": "orange"
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "view": {
+          "id": "coords",
+          "lat": 25,
+          "lon": 0,
+          "zoom": 1.6,
+          "allLayers": true
+        },
+        "controls": {
+          "showZoom": true,
+          "mouseWheelZoom": false,
+          "showAttribution": false,
+          "showScale": false,
+          "showDebug": false,
+          "showMeasure": false
+        },
+        "tooltip": {
+          "mode": "details"
+        },
+        "basemap": {
+          "type": "geojson",
+          "name": "countries",
+          "config": {
+            "src": "public/homelab-geo/world-110m.geojson",
+            "rules": [],
+            "style": {
+              "color": {
+                "fixed": "#5a6b85"
+              },
+              "opacity": 0.35,
+              "lineWidth": 1
+            }
+          }
+        },
+        "layers": [
+          {
+            "type": "markers",
+            "name": "events",
+            "tooltip": true,
+            "location": {
+              "mode": "coords",
+              "latitude": "latitude",
+              "longitude": "longitude"
+            },
+            "config": {
+              "showLegend": false,
+              "style": {
+                "color": {
+                  "fixed": "orange"
+                },
+                "opacity": 0.6,
+                "symbol": {
+                  "mode": "fixed",
+                  "fixed": "img/icons/marker/circle.svg"
+                },
+                "size": {
+                  "field": "events",
+                  "fixed": 5,
+                  "min": 4,
+                  "max": 24
+                }
+              }
+            }
+          }
+        ]
+      }
+    },
+    {
+      "id": 5,
+      "type": "timeseries",
+      "title": "Events over time, by action",
+      "datasource": {
+        "type": "loki",
+        "uid": "loki"
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 24,
+        "w": 24,
+        "h": 7
+      },
+      "description": "Events per minute matching the filters, so that short and long ranges compare.",
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "loki",
+            "uid": "loki"
+          },
+          "expr": "sum by (action) (rate({job=\"pfsense-filterlog\", firewall=~\"$firewall\", interface=~\"$interface\", zone=~\"$zone\", action=~\"$action\", direction=~\"$direction\", protocol=~\"$protocol\", parse=\"ok\"} | src_country_code=~\"$country\" | dst_port=~\"$port\" [$__interval])) * 60",
+          "queryType": "range",
+          "legendFormat": "{{action}}"
+        }
+      ],
+      "interval": "1m",
+      "maxDataPoints": 400,
+      "fieldConfig": {
+        "defaults": {
+          "unit": "none",
+          "min": 0,
+          "noValue": "No events in this window",
+          "custom": {
+            "drawStyle": "bars",
+            "lineWidth": 1,
+            "fillOpacity": 60,
+            "showPoints": "never",
+            "stacking": {
+              "mode": "normal"
+            }
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom"
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      }
+    },
+    {
+      "id": 6,
+      "type": "table",
+      "title": "Source countries",
+      "datasource": {
+        "type": "loki",
+        "uid": "loki"
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 31,
+        "w": 8,
+        "h": 9
+      },
+      "description": "The 15 countries with the most events (approximate, GeoIP).",
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "loki",
+            "uid": "loki"
+          },
+          "expr": "topk(15, sum by (src_country_code, src_country) (count_over_time({job=\"pfsense-filterlog\", firewall=~\"$firewall\", interface=~\"$interface\", zone=~\"$zone\", action=~\"$action\", direction=~\"$direction\", protocol=~\"$protocol\", parse=\"ok\"} | src_country_code=~\"$country\" | dst_port=~\"$port\" | src_country_code!=\"\" [$__range])))",
+          "queryType": "instant"
+        }
+      ],
+      "transformations": [
+        {
+          "id": "organize",
+          "options": {
+            "excludeByName": {
+              "Time": true
+            },
+            "indexByName": {
+              "src_country_code": 0,
+              "src_country": 1,
+              "Value #A": 2
+            },
+            "renameByName": {
+              "src_country_code": "code",
+              "src_country": "country",
+              "Value #A": "events"
+            }
+          }
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "noValue": "No location data yet"
+        },
+        "overrides": []
+      },
+      "options": {
+        "showHeader": true,
+        "sortBy": [
+          {
+            "displayName": "events",
+            "desc": true
+          }
+        ]
+      }
+    },
+    {
+      "id": 7,
+      "type": "table",
+      "title": "Source addresses",
+      "datasource": {
+        "type": "loki",
+        "uid": "loki"
+      },
+      "gridPos": {
+        "x": 8,
+        "y": 31,
+        "w": 8,
+        "h": 9
+      },
+      "description": "The 20 observed sources with the most events.",
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "loki",
+            "uid": "loki"
+          },
+          "expr": "topk(20, sum by (src_ip) (count_over_time({job=\"pfsense-filterlog\", firewall=~\"$firewall\", interface=~\"$interface\", zone=~\"$zone\", action=~\"$action\", direction=~\"$direction\", protocol=~\"$protocol\", parse=\"ok\"} | src_country_code=~\"$country\" | dst_port=~\"$port\" | src_ip!=\"\" [$__range])))",
+          "queryType": "instant"
+        }
+      ],
+      "transformations": [
+        {
+          "id": "organize",
+          "options": {
+            "excludeByName": {
+              "Time": true
+            },
+            "indexByName": {
+              "src_ip": 0,
+              "Value #A": 1
+            },
+            "renameByName": {
+              "src_ip": "source",
+              "Value #A": "events"
+            }
+          }
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "noValue": "No event matches"
+        },
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "source"
+            },
+            "properties": [
+              {
+                "id": "links",
+                "value": [
+                  {
+                    "title": "Events from this address in Explore",
+                    "url": "/explore?schemaVersion=1&orgId=1&panes=%7B%22a%22%3A%7B%22datasource%22%3A%22loki%22%2C%22queries%22%3A%5B%7B%22refId%22%3A%22A%22%2C%22datasource%22%3A%7B%22type%22%3A%22loki%22%2C%22uid%22%3A%22loki%22%7D%2C%22expr%22%3A%22%7Bjob%3D%5C%22pfsense-filterlog%5C%22%7D%20%7C%20src_ip%3D%5C%22${__value.raw}%5C%22%22%7D%5D%2C%22range%22%3A%7B%22from%22%3A%22${__from}%22%2C%22to%22%3A%22${__to}%22%7D%7D%7D",
+                    "targetBlank": true
+                  }
+                ]
+              }
+            ]
+          }
+        ]
+      },
+      "options": {
+        "showHeader": true,
+        "sortBy": [
+          {
+            "displayName": "events",
+            "desc": true
+          }
+        ]
+      }
+    },
+    {
+      "id": 8,
+      "type": "table",
+      "title": "Networks (AS)",
+      "datasource": {
+        "type": "loki",
+        "uid": "loki"
+      },
+      "gridPos": {
+        "x": 16,
+        "y": 31,
+        "w": 8,
+        "h": 9
+      },
+      "description": "The 15 autonomous systems with the most events.",
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "loki",
+            "uid": "loki"
+          },
+          "expr": "topk(15, sum by (src_asn, src_as_org) (count_over_time({job=\"pfsense-filterlog\", firewall=~\"$firewall\", interface=~\"$interface\", zone=~\"$zone\", action=~\"$action\", direction=~\"$direction\", protocol=~\"$protocol\", parse=\"ok\"} | src_country_code=~\"$country\" | dst_port=~\"$port\" | src_asn!=\"\" [$__range])))",
+          "queryType": "instant"
+        }
+      ],
+      "transformations": [
+        {
+          "id": "organize",
+          "options": {
+            "excludeByName": {
+              "Time": true
+            },
+            "indexByName": {
+              "src_asn": 0,
+              "src_as_org": 1,
+              "Value #A": 2
+            },
+            "renameByName": {
+              "src_asn": "ASN",
+              "src_as_org": "organisation",
+              "Value #A": "events"
+            }
+          }
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "noValue": "No location data yet"
+        },
+        "overrides": []
+      },
+      "options": {
+        "showHeader": true,
+        "sortBy": [
+          {
+            "displayName": "events",
+            "desc": true
+          }
+        ]
+      }
+    },
+    {
+      "id": 9,
+      "type": "table",
+      "title": "Destination ports",
+      "datasource": {
+        "type": "loki",
+        "uid": "loki"
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 40,
+        "w": 8,
+        "h": 9
+      },
+      "description": "The 15 destination ports with the most events (TCP and UDP).",
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "loki",
+            "uid": "loki"
+          },
+          "expr": "topk(15, sum by (dst_port, protocol) (count_over_time({job=\"pfsense-filterlog\", firewall=~\"$firewall\", interface=~\"$interface\", zone=~\"$zone\", action=~\"$action\", direction=~\"$direction\", protocol=~\"$protocol\", parse=\"ok\"} | src_country_code=~\"$country\" | dst_port=~\"$port\" | dst_port!=\"\" [$__range])))",
+          "queryType": "instant"
+        }
+      ],
+      "transformations": [
+        {
+          "id": "organize",
+          "options": {
+            "excludeByName": {
+              "Time": true
+            },
+            "indexByName": {
+              "dst_port": 0,
+              "protocol": 1,
+              "Value #A": 2
+            },
+            "renameByName": {
+              "dst_port": "port",
+              "protocol": "protocol",
+              "Value #A": "events"
+            }
+          }
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "noValue": "No event matches"
+        },
+        "overrides": []
+      },
+      "options": {
+        "showHeader": true,
+        "sortBy": [
+          {
+            "displayName": "events",
+            "desc": true
+          }
+        ]
+      }
+    },
+    {
+      "id": 10,
+      "type": "table",
+      "title": "Protocols",
+      "datasource": {
+        "type": "loki",
+        "uid": "loki"
+      },
+      "gridPos": {
+        "x": 8,
+        "y": 40,
+        "w": 8,
+        "h": 9
+      },
+      "description": "Events by protocol.",
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "loki",
+            "uid": "loki"
+          },
+          "expr": "topk(15, sum by (protocol) (count_over_time({job=\"pfsense-filterlog\", firewall=~\"$firewall\", interface=~\"$interface\", zone=~\"$zone\", action=~\"$action\", direction=~\"$direction\", protocol=~\"$protocol\", parse=\"ok\"} | src_country_code=~\"$country\" | dst_port=~\"$port\" [$__range])))",
+          "queryType": "instant"
+        }
+      ],
+      "transformations": [
+        {
+          "id": "organize",
+          "options": {
+            "excludeByName": {
+              "Time": true
+            },
+            "indexByName": {
+              "protocol": 0,
+              "Value #A": 1
+            },
+            "renameByName": {
+              "protocol": "protocol",
+              "Value #A": "events"
+            }
+          }
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "noValue": "No event matches"
+        },
+        "overrides": []
+      },
+      "options": {
+        "showHeader": true,
+        "sortBy": [
+          {
+            "displayName": "events",
+            "desc": true
+          }
+        ]
+      }
+    },
+    {
+      "id": 11,
+      "type": "table",
+      "title": "Repeated attempts from one source",
+      "datasource": {
+        "type": "loki",
+        "uid": "loki"
+      },
+      "gridPos": {
+        "x": 16,
+        "y": 40,
+        "w": 8,
+        "h": 9
+      },
+      "description": "Sources with 5 or more events to the same port and protocol; the largest 20.",
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "loki",
+            "uid": "loki"
+          },
+          "expr": "topk(20, sum by (src_ip, dst_port, protocol) (count_over_time({job=\"pfsense-filterlog\", firewall=~\"$firewall\", interface=~\"$interface\", zone=~\"$zone\", action=~\"$action\", direction=~\"$direction\", protocol=~\"$protocol\", parse=\"ok\"} | src_country_code=~\"$country\" | dst_port=~\"$port\" | src_ip!=\"\" [$__range]))) > 4",
+          "queryType": "instant"
+        }
+      ],
+      "transformations": [
+        {
+          "id": "organize",
+          "options": {
+            "excludeByName": {
+              "Time": true
+            },
+            "indexByName": {
+              "src_ip": 0,
+              "dst_port": 1,
+              "protocol": 2,
+              "Value #A": 3
+            },
+            "renameByName": {
+              "src_ip": "source",
+              "dst_port": "port",
+              "protocol": "protocol",
+              "Value #A": "events"
+            }
+          }
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "noValue": "No repeated attempt"
+        },
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "source"
+            },
+            "properties": [
+              {
+                "id": "links",
+                "value": [
+                  {
+                    "title": "Events from this address in Explore",
+                    "url": "/explore?schemaVersion=1&orgId=1&panes=%7B%22a%22%3A%7B%22datasource%22%3A%22loki%22%2C%22queries%22%3A%5B%7B%22refId%22%3A%22A%22%2C%22datasource%22%3A%7B%22type%22%3A%22loki%22%2C%22uid%22%3A%22loki%22%7D%2C%22expr%22%3A%22%7Bjob%3D%5C%22pfsense-filterlog%5C%22%7D%20%7C%20src_ip%3D%5C%22${__value.raw}%5C%22%22%7D%5D%2C%22range%22%3A%7B%22from%22%3A%22${__from}%22%2C%22to%22%3A%22${__to}%22%7D%7D%7D",
+                    "targetBlank": true
+                  }
+                ]
+              }
+            ]
+          }
+        ]
+      },
+      "options": {
+        "showHeader": true,
+        "sortBy": [
+          {
+            "displayName": "events",
+            "desc": true
+          }
+        ]
+      }
+    },
+    {
+      "id": 12,
+      "type": "table",
+      "title": "Recent events",
+      "datasource": {
+        "type": "loki",
+        "uid": "loki"
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 49,
+        "w": 24,
+        "h": 14
+      },
+      "description": "The newest 200 events matching the filters. Use the column filters to search them; select a source or a rule to open Explore.",
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "loki",
+            "uid": "loki"
+          },
+          "expr": "{job=\"pfsense-filterlog\", firewall=~\"$firewall\", interface=~\"$interface\", zone=~\"$zone\", action=~\"$action\", direction=~\"$direction\", protocol=~\"$protocol\", parse=\"ok\"} | src_country_code=~\"$country\" | dst_port=~\"$port\"",
+          "queryType": "range",
+          "maxLines": 200
+        }
+      ],
+      "transformations": [
+        {
+          "id": "extractFields",
+          "options": {
+            "source": "labels",
+            "format": "json",
+            "replace": false,
+            "keepTime": false
+          }
+        },
+        {
+          "id": "filterFieldsByName",
+          "options": {
+            "include": {
+              "pattern": "^(Time|timestamp|action|src_ip|src_port|src_country|dst_ip|dst_port|protocol|interface|direction|tcp_flags|rule)$"
+            }
+          }
+        },
+        {
+          "id": "organize",
+          "options": {
+            "indexByName": {
+              "Time": 0,
+              "action": 1,
+              "src_ip": 2,
+              "src_port": 3,
+              "src_country": 4,
+              "dst_ip": 5,
+              "dst_port": 6,
+              "protocol": 7,
+              "interface": 8,
+              "direction": 9,
+              "tcp_flags": 10,
+              "rule": 11,
+              "timestamp": 0
+            },
+            "renameByName": {
+              "Time": "time",
+              "action": "action",
+              "src_ip": "source",
+              "src_port": "source port",
+              "src_country": "country",
+              "dst_ip": "destination",
+              "dst_port": "port",
+              "protocol": "protocol",
+              "interface": "interface",
+              "direction": "direction",
+              "tcp_flags": "TCP flags",
+              "rule": "rule",
+              "timestamp": "time"
+            }
+          }
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "noValue": "No event matches",
+          "custom": {
+            "filterable": true
+          }
+        },
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "source"
+            },
+            "properties": [
+              {
+                "id": "links",
+                "value": [
+                  {
+                    "title": "Events from this address in Explore",
+                    "url": "/explore?schemaVersion=1&orgId=1&panes=%7B%22a%22%3A%7B%22datasource%22%3A%22loki%22%2C%22queries%22%3A%5B%7B%22refId%22%3A%22A%22%2C%22datasource%22%3A%7B%22type%22%3A%22loki%22%2C%22uid%22%3A%22loki%22%7D%2C%22expr%22%3A%22%7Bjob%3D%5C%22pfsense-filterlog%5C%22%7D%20%7C%20src_ip%3D%5C%22${__value.raw}%5C%22%22%7D%5D%2C%22range%22%3A%7B%22from%22%3A%22${__from}%22%2C%22to%22%3A%22${__to}%22%7D%7D%7D",
+                    "targetBlank": true
+                  }
+                ]
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "rule"
+            },
+            "properties": [
+              {
+                "id": "links",
+                "value": [
+                  {
+                    "title": "Events of this rule in Explore",
+                    "url": "/explore?schemaVersion=1&orgId=1&panes=%7B%22a%22%3A%7B%22datasource%22%3A%22loki%22%2C%22queries%22%3A%5B%7B%22refId%22%3A%22A%22%2C%22datasource%22%3A%7B%22type%22%3A%22loki%22%2C%22uid%22%3A%22loki%22%7D%2C%22expr%22%3A%22%7Bjob%3D%5C%22pfsense-filterlog%5C%22%7D%20%7C%20rule%3D%5C%22${__value.raw}%5C%22%22%7D%5D%2C%22range%22%3A%7B%22from%22%3A%22${__from}%22%2C%22to%22%3A%22${__to}%22%7D%7D%7D",
+                    "targetBlank": true
+                  }
+                ]
+              }
+            ]
+          }
+        ]
+      },
+      "options": {
+        "showHeader": true,
+        "sortBy": [
+          {
+            "displayName": "time",
+            "desc": true
+          }
+        ]
+      }
+    }
+  ]
+}

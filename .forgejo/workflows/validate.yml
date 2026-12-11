@@ -400,6 +400,9 @@ jobs:
       - name: Test the live map's plugin pin, dashboard and panel code offline
         run: .venv/bin/python tests/security-map.py
 
+      - name: Test the Security dashboards' queries, bounds, map fields and links offline
+        run: .venv/bin/python tests/security-dashboards.py
+
       - name: Test the log redaction offline
         run: .venv/bin/python tests/log-redaction.py
 
