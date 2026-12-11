@@ -9,9 +9,9 @@
   "schemaVersion": 39,
   "version": 1,
   "editable": false,
-  "refresh": "5s",
+  "refresh": "10s",
   "time": {
-    "from": "now-6h",
+    "from": "now-1h",
     "to": "now"
   },
   "annotations": {
@@ -67,61 +67,14 @@
       }
     ]
   },
+  "timepicker": {
+    "refresh_intervals": [
+      "10s",
+      "30s",
+      "1m"
+    ]
+  },
   "panels": [
-    {
-      "id": 2,
-      "type": "stat",
-      "title": "Live map source",
-      "datasource": {
-        "type": "loki",
-        "uid": "loki"
-      },
-      "gridPos": {
-        "h": 3,
-        "w": 24,
-        "x": 0,
-        "y": 0
-      },
-      "timeFrom": "5m",
-      "description": "Whether Loki answers the live map's query, and how many inbound connections pfSense blocked or rejected in the last 5 minutes. Blocked traffic is not a confirmed attack.",
-      "targets": [
-        {
-          "refId": "A",
-          "datasource": {
-            "type": "loki",
-            "uid": "loki"
-          },
-          "expr": "sum(count_over_time({job=\"pfsense-filterlog\", zone=\"wan\", action=~\"block|reject\", direction=\"in\", parse=\"ok\"} [$__range])) or vector(0)",
-          "queryType": "instant",
-          "legendFormat": "Loki answers · blocked in 5 min"
-        }
-      ],
-      "fieldConfig": {
-        "defaults": {
-          "unit": "none",
-          "noValue": "NOT LIVE: no answer from Loki",
-          "color": {
-            "mode": "fixed",
-            "fixedColor": "text"
-          },
-          "displayName": "Loki answers · blocked in 5 min"
-        },
-        "overrides": []
-      },
-      "options": {
-        "colorMode": "value",
-        "graphMode": "none",
-        "justifyMode": "center",
-        "textMode": "value_and_name",
-        "reduceOptions": {
-          "calcs": [
-            "lastNotNull"
-          ],
-          "fields": "",
-          "values": false
-        }
-      }
-    },
     {
       "id": 1,
       "type": "volkovlabs-echarts-panel",
@@ -132,13 +85,13 @@
         "uid": "loki"
       },
       "gridPos": {
-        "h": 17,
-        "w": 24,
         "x": 0,
-        "y": 3
+        "y": 0,
+        "w": 16,
+        "h": 18
       },
-      "timeFrom": "5m",
-      "description": "Events pfSense blocked on the Internet side, drawn from each source's approximate location. Paths are illustrative and locations approximate (GeoIP); a source address can be spoofed or belong to a relay. Only events read from Loki are drawn. A blank map means this panel got no answer from Loki: the strip above says so.",
+      "timeFrom": "30s",
+      "description": "Each arc is one blocked inbound attempt on the Internet side (pfSense block or reject), drawn once, at its own time, replayed about 15 s behind the firewall: the dashboard asks Loki every 10 s for the last 30 s and the panel spreads what is new over the next interval. Blocked traffic is not a confirmed attack. Arcs are illustrative, not the route the packets took; locations are approximate GeoIP estimates and a source address can be spoofed. The status line counts what was drawn, merged and not drawn over the last 5 minutes.",
       "targets": [
         {
           "refId": "A",
@@ -146,18 +99,11 @@
             "type": "loki",
             "uid": "loki"
           },
-          "expr": "{job=\"pfsense-filterlog\", zone=\"wan\", action=~\"block|reject\", direction=\"in\", parse=\"ok\"}",
           "queryType": "range",
-          "maxLines": 500
-        },
-        {
-          "refId": "B",
-          "datasource": {
-            "type": "loki",
-            "uid": "loki"
-          },
-          "expr": "sum(count_over_time({job=\"pfsense-filterlog\", zone=\"wan\", action=~\"block|reject\", direction=\"in\", parse=\"ok\"} [$__range]))",
-          "queryType": "instant"
+          "editorMode": "code",
+          "expr": "{job=\"pfsense-filterlog\", zone=\"wan\", action=~\"block|reject\", direction=\"in\", parse=\"ok\"}",
+          "maxLines": 300,
+          "direction": "backward"
         }
       ],
       "options": {
@@ -171,8 +117,9 @@
           "name": "default",
           "config": "{}"
         },
-        "getOption": "// Security Operations, the live map: the code of the Business Charts panel (volkovlabs-echarts-panel).\n//\n// This file is the source. `services/observability/panels/build.py` copies it verbatim into the panel's\n// `options.getOption` of services/observability/dashboards/Security/security-operations.json; edit here, never there.\n// The plugin (7.3.0) runs it as the body of `new Function('context', code)` only for data in the state Done or\n// Streaming, so never while the query fails: the dashboard's status strip says \"not live\" then. It reads only\n// the log field contract of the pipeline (stream labels and structured metadata of job=\"pfsense-filterlog\").\n//\n// Nothing is drawn that was not observed. A trajectory stands for one source location and the events seen there.\n// No data item has a `name`, and the tooltip has its own escaping formatter: the bundled ECharts 5.6.0 writes a\n// lines series' item name into the page unescaped (GHSA-fgmj-fm8m-jvvx), and AS names are written by outsiders.\n\nconst CONFIG = {\n  ttlMs: 20000, // how long a trajectory stays after the last event seen at its source\n  lateMs: 10000, // pfSense stamps whole seconds: an entry this much older than the newest seen still counts as new\n  maxTrails: 60, // source locations animated at once; the others are counted, not drawn\n  maxLines: 500, // the line limit of query A: that many entries means the result was cut\n  staleMs: 20000, // no successful refresh for this long: the panel says so\n  burst: 3, // events at one source from which it is red instead of amber\n  mapName: 'homelab-world',\n  mapUrl: '/public/homelab-geo/world-110m.geojson', // served by Grafana itself\n  site: [-73.6, 45.5], // used if the dashboard constants are missing: an approximate point for Greater Montreal\n};\nconst COLOR = { amber: '#ffb020', red: '#ff4d4f', site: '#5ad8ff', text: '#d8d9da', muted: '#8e939c' };\n\nconst chart = context.panel.chart;\nconst echarts = context.echarts;\nconst data = context.panel.data;\n\nconst read = (field, i) => (field.values.get ? field.values.get(i) : field.values[i]);\n\n// One event per log entry of query A.\nfunction parseEvents(series) {\n  const events = [];\n  for (const frame of series.filter((s) => s.refId === 'A')) {\n    const byName = (...names) => frame.fields.find((f) => names.includes(f.name));\n    const time = byName('Time', 'timestamp') || frame.fields.find((f) => f.type === 'time');\n    const labels = byName('labels');\n    const line = byName('Line', 'body');\n    const tsNs = byName('tsNs');\n    if (!time || !labels || !line) continue;\n    for (let i = 0; i < frame.length; i++) {\n      const meta = read(labels, i) || {};\n      const lat = parseFloat(meta.src_lat);\n      const lon = parseFloat(meta.src_lon);\n      events.push({\n        ts: Number(read(time, i)),\n        // Identity: the entry's own timestamp and its line.\n        id: `${tsNs ? read(tsNs, i) : read(time, i)}|${read(line, i)}`,\n        coord: Math.abs(lat) <= 90 && Math.abs(lon) <= 180 ? [lon, lat] : null,\n        country: meta.src_country || '',\n        city: meta.src_city || '',\n        asOrg: meta.src_as_org || '',\n      });\n    }\n  }\n  return events;\n}\n\n// The events of this result that were not seen before: a result window overlaps the one before it. Loki keeps one of\n// two identical entries (same timestamp, same line), so an id stands for one event.\nfunction unseen(state, events, now) {\n  const floor = state.newest === null ? now - CONFIG.ttlMs : state.newest - CONFIG.lateMs;\n  const fresh = [];\n  for (const event of events) {\n    if (!state.seen.has(event.id) && event.ts >= floor) fresh.push(event);\n    state.seen.set(event.id, event.ts);\n  }\n  for (const event of events) state.newest = state.newest === null ? event.ts : Math.max(state.newest, event.ts);\n  // Entries older than the floor can never be new again: forgetting them keeps the memory bounded.\n  for (const [id, ts] of state.seen) {\n    if (ts < state.newest - CONFIG.lateMs) state.seen.delete(id);\n  }\n  return fresh;\n}\n\n// Events aggregated per source location.\nfunction addTrails(state, fresh, now) {\n  for (const event of fresh) {\n    if (!event.coord) continue;\n    const key = event.coord.map((v) => v.toFixed(1)).join(',');\n    const trail = state.trails.get(key) || { coord: event.coord, count: 0 };\n    Object.assign(trail, { country: event.country, city: event.city, asOrg: event.asOrg, lastAt: now });\n    trail.count += 1;\n    state.trails.set(key, trail);\n  }\n}\n\nfunction expireTrails(state, now) {\n  for (const [key, trail] of state.trails) {\n    if (now - trail.lastAt >= CONFIG.ttlMs) state.trails.delete(key);\n  }\n}\n\nconst drawn = (state) =>\n  [...state.trails].sort((a, b) => b[1].lastAt - a[1].lastAt || b[1].count - a[1].count).slice(0, CONFIG.maxTrails);\n\nfunction siteCoord() {\n  const value = (name, fallback) => {\n    const number = parseFloat(context.grafana.replaceVariables('${' + name + '}'));\n    return Number.isFinite(number) ? number : fallback;\n  };\n  return [value('site_lon', CONFIG.site[0]), value('site_lat', CONFIG.site[1])];\n}\n\nconst escapeHtml = (text) =>\n  String(text).replace(/[&<>\"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '\"': '&quot;', \"'\": '&#39;' })[c]);\n\nfunction tooltip(state, params) {\n  if (params.seriesId === 'site') return 'Site (approximate)';\n  const trail = state.trails.get(params.data && params.data.id);\n  if (!trail) return '';\n  const place = [trail.city, trail.country].filter(Boolean).join(', ') || 'Unknown place';\n  return [place, trail.asOrg, `${trail.count} blocked event(s)`].filter(Boolean).map(escapeHtml).join('<br>');\n}\n\nfunction statusOption(state, now) {\n  const age = Math.round((now - state.refreshedAt) / 1000);\n  const stale = now - state.refreshedAt > CONFIG.staleMs;\n  const hidden = Math.max(0, state.trails.size - CONFIG.maxTrails);\n  const facts = [\n    `Window ${state.windowMinutes} min: ${state.total} blocked inbound events`,\n    `new at last refresh: ${state.freshCount}`,\n    `sources animated: ${state.trails.size - hidden}` + (hidden ? ` (+${hidden} not drawn)` : ''),\n  ];\n  if (state.unlocated) facts.push(`without location, last refresh: ${state.unlocated}`);\n  if (state.truncated) facts.push('result truncated: newest entries only');\n  const health = [\n    `last successful refresh ${new Date(state.refreshedAt).toLocaleTimeString()} (${age} s ago)`,\n    `event to screen: ${state.latencyMs === null ? 'not observed yet' : `~${(state.latencyMs / 1000).toFixed(0)} s`}`,\n  ];\n  let idle = '';\n  if (stale) idle = `No successful refresh for ${age} s: this is not live`;\n  else if (!state.trails.size) idle = `Idle: no new blocked inbound events in the last ${CONFIG.ttlMs / 1000} s`;\n  return {\n    title: {\n      text: facts.join('  ·  '),\n      subtext: health.join('  ·  '),\n      left: 12,\n      top: 8,\n      textStyle: { color: COLOR.text, fontSize: 13, fontWeight: 'normal' },\n      subtextStyle: { color: stale ? COLOR.red : COLOR.muted, fontSize: 12 },\n    },\n    graphic: [\n      { id: 'idle', type: 'text', left: 'center', top: 'middle', silent: true, style: { text: idle, fill: stale ? COLOR.red : COLOR.muted, font: '14px sans-serif' } },\n      { id: 'caption', type: 'text', left: 12, bottom: 8, silent: true, style: { text: 'Paths are illustrative; locations are approximate (GeoIP).', fill: COLOR.muted, font: '11px sans-serif' } },\n    ],\n  };\n}\n\n// The series, only when what is drawn changed: setting them again would restart the running animations.\nfunction seriesOption(state) {\n  const site = siteCoord();\n  const trails = drawn(state);\n  const signature = JSON.stringify([site, trails.map(([key, trail]) => [key, trail.count])]);\n  if (signature === state.signature) return {};\n  state.signature = signature;\n  const color = (trail) => (trail.count >= CONFIG.burst ? COLOR.red : COLOR.amber);\n  return {\n    series: [\n      {\n        id: 'trails',\n        type: 'lines',\n        coordinateSystem: 'geo',\n        zlevel: 2,\n        effect: { show: true, period: 3, trailLength: 0.5, symbol: 'circle', symbolSize: 4 },\n        lineStyle: { curveness: 0.25, width: 1, opacity: 0.35 },\n        data: trails.map(([key, trail]) => ({ id: key, coords: [trail.coord, site], lineStyle: { color: color(trail) } })),\n      },\n      {\n        id: 'sources',\n        type: 'scatter',\n        coordinateSystem: 'geo',\n        zlevel: 3,\n        symbolSize: 6,\n        data: trails.map(([key, trail]) => ({\n          id: key,\n          value: [...trail.coord, trail.count],\n          itemStyle: { color: color(trail), shadowBlur: 10, shadowColor: color(trail) },\n          label: { show: trail.count > 1, position: 'right', color: COLOR.text, formatter: String(trail.count) },\n        })),\n      },\n      {\n        id: 'site',\n        type: 'effectScatter',\n        coordinateSystem: 'geo',\n        zlevel: 3,\n        symbolSize: 10,\n        rippleEffect: { brushType: 'stroke', scale: 4, period: 3 },\n        itemStyle: { color: COLOR.site, shadowBlur: 14, shadowColor: COLOR.site },\n        data: [{ value: site }],\n      },\n    ],\n  };\n}\n\nfunction baseOption(state) {\n  return {\n    backgroundColor: '#141619',\n    tooltip: { trigger: 'item', confine: true, formatter: (params) => tooltip(state, params) },\n    geo: {\n      map: CONFIG.mapName,\n      roam: false,\n      silent: true,\n      top: 52,\n      bottom: 28,\n      itemStyle: { areaColor: '#1f2329', borderColor: '#3a3f47', borderWidth: 0.5 },\n    },\n  };\n}\n\n// One state per chart instance, which the plugin keeps from one refresh to the next.\nlet state = chart.secopsState;\nif (!state) {\n  state = chart.secopsState = { seen: new Map(), trails: new Map(), newest: null, signature: null, latencyMs: null, refreshedAt: null, result: null };\n}\n\nasync function run() {\n  if (!echarts.getMap(CONFIG.mapName)) {\n    const response = await fetch(CONFIG.mapUrl);\n    if (!response.ok) throw new Error(`World geometry: ${CONFIG.mapUrl} answered ${response.status}`);\n    echarts.registerMap(CONFIG.mapName, await response.json());\n  }\n  const now = Date.now();\n  // The plugin also runs this code on the data it already had (a new data object for the same result): only another\n  // query result is a refresh.\n  const result = [data.request && data.request.requestId, data.timeRange.from.valueOf(), data.timeRange.to.valueOf()].join('|');\n  if (result !== state.result) {\n    state.result = result;\n    ingest(now);\n  }\n\n  // Expiry and the age of the last refresh do not wait for data: the plugin runs this code only when a query succeeds.\n  if (!state.timer) {\n    state.timer = setInterval(() => {\n      if (chart.isDisposed()) {\n        clearInterval(state.timer);\n        return;\n      }\n      const at = Date.now();\n      expireTrails(state, at);\n      chart.setOption({ ...statusOption(state, at), ...seriesOption(state) });\n    }, 1000);\n  }\n\n  return { version: 2, notMerge: false, option: { ...baseOption(state), ...statusOption(state, now), ...seriesOption(state) } };\n}\n\nfunction ingest(now) {\n  const events = parseEvents(data.series);\n  const first = state.newest === null;\n  const fresh = unseen(state, events, now);\n  expireTrails(state, now);\n  addTrails(state, fresh, now);\n\n  // Query B counts every event of the window, whatever query A's line limit returned.\n  const counted = data.series.filter((s) => s.refId === 'B').flatMap((s) => s.fields.filter((f) => f.type === 'number'));\n  state.total = counted.reduce((sum, field) => sum + Number(read(field, field.values.length - 1) || 0), 0);\n  state.truncated = events.length >= CONFIG.maxLines;\n  state.windowMinutes = Math.round((data.timeRange.to.valueOf() - data.timeRange.from.valueOf()) / 60000);\n  state.freshCount = fresh.length;\n  state.unlocated = fresh.filter((event) => !event.coord).length;\n  state.refreshedAt = now;\n  // Age of the newly seen events when this browser drew them. The first result holds old events: not counted.\n  if (!first && fresh.length) {\n    const ages = fresh.map((event) => now - event.ts).sort((a, b) => a - b);\n    state.latencyMs = Math.max(0, ages[Math.floor(ages.length / 2)]);\n  }\n}\n\nreturn run();\n"
-      }
+        "getOption": "// Security Operations, the live map: the code of the Business Charts panel (volkovlabs-echarts-panel).\n//\n// This file is the source. `services/observability/panels/build.py` copies it verbatim into the panel's\n// `options.getOption` of services/observability/dashboards/Security/security-operations.json; edit here, never there.\n// The plugin (7.3.0) runs it as the body of `new Function('context', code)` at each query result in the state Done or\n// Streaming, never while the query fails. It reads only the log field contract of the pipeline (stream labels and\n// structured metadata of job=\"pfsense-filterlog\").\n//\n// How it draws (work package #417). The dashboard refreshes every CONFIG.refreshMs and the query returns the blocked\n// events of the last 30 s. Each event not seen before is replayed at its own time plus the age its answer arrived with\n// (the screen's clock offset and the pipeline's delay, measured from the data), one refresh interval and a margin\n// (`replayMs`): the map runs that much behind the firewall, whatever this screen's clock says, and arcs come steadily,\n// not in a burst at each refresh. Each event is one arc: it leaves the source, travels for about a second, ends in a short impact at the site,\n// fades and is removed. The arcs are zrender elements on their own canvas layer (CONFIG.zlevel), animated by zrender's\n// own loop, which sleeps when nothing moves; ECharts' option (the map, the site) is the same at every refresh, so a\n// refresh never touches the arcs. Nothing is drawn that was not read from Loki.\n//\n// No data item has a `name` and the built-in tooltip is off: the bundled ECharts 5.6.0 writes a lines series' item\n// name into the page unescaped (GHSA-fgmj-fm8m-jvvx). The status texts are drawn on the canvas, never as HTML.\n\nconst CONFIG = {\n  refreshMs: 10000, // the dashboard's refresh (tests/security-map.py checks that they agree)\n  slackMs: 2000, // added to the replay delay: pfSense's whole-second stamps\n  maxLateMs: 10000, // an event whose moment passed longer ago than this is not drawn (hidden tab, late answer)\n  spreadMs: 1500, // what is past its moment (page opened, tab shown again) is drawn over this, in order, not at once\n  forgetMs: 120000, // entries this much older than the oldest of the current answer are forgotten (window: 30 s)\n  stepMs: 30000, // an answer's age this far from the recent ones: a clock changed, the measure starts again\n  clockBand: [-1000, 15000], // ages outside this band: the status says the screen's clock is off\n  waitMs: 100, // the map not drawn yet (first answer): look again after this\n  mergeMs: 1000, // the same source, port and protocol in the same second: one arc\n  maxInFlight: 150, // arcs on screen at once: the oldest is removed for a new one\n  maxQueue: 1000, // events waiting for their moment\n  travelMs: 1000, // from the source to the site\n  impactMs: 500, // the ring at the site\n  fadeMs: 700, // the arc fading after the impact\n  countMs: 300000, // what the status line counts: the last 5 minutes\n  burst: 3, // arcs from one location within countMs from which it is red instead of amber\n  maxLines: 300, // the line limit of the query: that many entries means the answer was cut\n  staleMs: 30000, // no successful refresh for this long: the panel says it is not live\n  idleMs: 60000, // no arc for this long: the panel says it is idle\n  zlevel: 10, // the arcs' own canvas layer: drawing them never repaints the map\n  mapName: 'homelab-world',\n  mapUrl: '/public/homelab-geo/world-110m.geojson', // served by Grafana itself\n  site: [-73.6, 45.5], // used if the dashboard constants are missing: an approximate point for Greater Montreal\n};\nconst COLOR = { amber: '#ffb020', red: '#ff4d4f', site: '#5ad8ff', text: '#d8d9da', muted: '#8e939c' };\nconst FONT = 'sans-serif';\n\nconst chart = context.panel.chart;\nconst echarts = context.echarts;\nconst data = context.panel.data;\nconst G = echarts.graphic;\n\n// The code's own text identifies its version: a state made by other code (the dashboard edited) is not reused. Where\n// the function cannot read itself (strict mode forbids `arguments.callee`), every version has the same stamp and only\n// a stopped state is replaced: the map must never fail for this.\nconst STAMP = (() => {\n  let text;\n  try {\n    text = String(arguments.callee);\n  } catch (error) {\n    return 'unknown';\n  }\n  let hash = 0;\n  for (let i = 0; i < text.length; i++) hash = (hash * 31 + text.charCodeAt(i)) | 0;\n  return `${text.length}:${hash}`;\n})();\n\nconst read = (field, i) => (field.values.get ? field.values.get(i) : field.values[i]);\n\n// One event per log entry of query A.\nfunction parseEvents(series) {\n  const events = [];\n  for (const frame of series.filter((s) => s.refId === 'A')) {\n    const byName = (...names) => frame.fields.find((f) => names.includes(f.name));\n    const time = byName('Time', 'timestamp') || frame.fields.find((f) => f.type === 'time');\n    const labels = byName('labels');\n    const line = byName('Line', 'body');\n    const tsNs = byName('tsNs');\n    if (!time || !labels || !line) continue;\n    for (let i = 0; i < frame.length; i++) {\n      const meta = read(labels, i) || {};\n      const lat = parseFloat(meta.src_lat);\n      const lon = parseFloat(meta.src_lon);\n      events.push({\n        ts: Number(read(time, i)),\n        // Identity: the entry's own timestamp and its line. Loki keeps one of two identical entries.\n        id: `${tsNs ? read(tsNs, i) : read(time, i)}|${read(line, i)}`,\n        coord: Math.abs(lat) <= 90 && Math.abs(lon) <= 180 ? [lon, lat] : null,\n        source: meta.src_ip || '',\n        port: meta.dst_port || '',\n        protocol: meta.protocol || '',\n      });\n    }\n  }\n  return events;\n}\n\n// The events of this answer that were not seen before: each answer's window overlaps the one before it. What is\n// remembered is pruned against this answer (its oldest entry), never against an all-time maximum: a clock that steps\n// back does not make an entry forgotten as soon as it is seen.\nfunction unseen(state, events) {\n  const fresh = [];\n  let oldest = Infinity;\n  for (const event of events) {\n    if (!Number.isFinite(event.ts)) continue;\n    oldest = Math.min(oldest, event.ts);\n    if (state.seen.has(event.id)) continue;\n    state.seen.set(event.id, event.ts);\n    fresh.push(event);\n  }\n  if (oldest === Infinity) return fresh;\n  const floor = oldest - CONFIG.forgetMs;\n  for (const [id, ts] of state.seen) {\n    if (ts < floor) state.seen.delete(id);\n  }\n  for (const [key, item] of state.merge) {\n    if (item.ts < floor) state.merge.delete(key);\n  }\n  return fresh;\n}\n\nconst median = (values) => [...values].sort((a, b) => a - b)[Math.floor(values.length / 2)];\n\n// The age of the newest new event of an answer, on this screen's clock: the clock's offset from the firewall's plus\n// the pipeline's delay. Answers without new events say nothing about it. A jump (a clock was set) starts the measure\n// again instead of waiting for the median to follow.\nfunction observe(state, fresh, now) {\n  if (!fresh.length) return;\n  const age = now - Math.max(...fresh.map((event) => event.ts));\n  if (state.ages.length && Math.abs(age - median(state.ages)) > CONFIG.stepMs) state.ages = [];\n  state.ages.push(age);\n  if (state.ages.length > 10) state.ages.shift();\n}\n\n// The refresh interval as observed: one missed refresh does not move it.\nconst intervalMs = (state) => Math.max(CONFIG.refreshMs, state.gaps.length ? Math.min(median(state.gaps), 60000) : 0);\n// How far after its own time an event is drawn, on this screen's clock.\nconst replayMs = (state) => (state.ages.length ? median(state.ages) : 0) + intervalMs(state) + CONFIG.slackMs;\n// The screen's clock against the firewall's, when the data shows it: the smallest recent age outside what a correct\n// clock gives. It contains the pipeline's delay, so an age that is too large may also be a late pipeline.\nfunction clockOffset(state) {\n  if (!state.ages.length) return 0;\n  const smallest = Math.min(...state.ages);\n  return smallest < CONFIG.clockBand[0] || smallest > CONFIG.clockBand[1] ? smallest : 0;\n}\n\nfunction count(state, kind, at) {\n  state.counts[kind].push(at);\n}\n\n// Each new event gets its moment: its time plus the replay delay. pfSense stamps whole seconds, so the events of one\n// second are spread evenly over it, in the order Loki gave them.\nfunction schedule(state, fresh, now, first) {\n  const delay = replayMs(state);\n  const items = [];\n  for (const event of [...fresh].sort((a, b) => a.ts - b.ts)) {\n    if (!event.coord) {\n      count(state, 'unlocated', now);\n      continue;\n    }\n    // pfSense stamps whole seconds: within a second is within the same second.\n    const key = `${event.source}|${event.port}|${event.protocol}|${Math.floor(event.ts / CONFIG.mergeMs)}`;\n    const prior = event.source ? state.merge.get(key) : null;\n    if (prior) {\n      prior.weight += 1;\n      count(state, 'merged', now);\n      continue;\n    }\n    const item = { ...event, weight: 1, due: 0 };\n    if (event.source) state.merge.set(key, item);\n    items.push(item);\n  }\n  const perSecond = new Map();\n  for (const item of items) perSecond.set(item.ts, (perSecond.get(item.ts) || 0) + 1);\n  const placed = new Map();\n  for (const item of items) {\n    const n = perSecond.get(item.ts);\n    const k = placed.get(item.ts) || 0;\n    placed.set(item.ts, k + 1);\n    item.due = item.ts + delay + (item.ts % 1000 === 0 ? Math.floor((k * 1000) / n) : 0);\n    // The first answer holds what happened before the page was opened: what is past its moment is history, not news.\n    if (now - item.due > CONFIG.maxLateMs) {\n      if (!first) count(state, 'late', now);\n      continue;\n    }\n    let at = state.queue.length;\n    while (at > 0 && state.queue[at - 1].due > item.due) at--;\n    state.queue.splice(at, 0, item);\n  }\n  while (state.queue.length > CONFIG.maxQueue) {\n    state.queue.shift();\n    count(state, 'cap', now);\n  }\n  spread(state, now);\n}\n\n// What is already past its moment (the first answer, a tab shown again) is drawn over the next spreadMs, in its\n// order, not all in the same frame.\nfunction spread(state, now) {\n  const late = state.queue.filter((item) => item.due < now);\n  if (late.length < 2) return;\n  late.forEach((item, k) => {\n    item.due = now + Math.floor((k * CONFIG.spreadMs) / late.length);\n  });\n  state.queue.sort((a, b) => a.due - b.due);\n}\n\nfunction siteCoord() {\n  const value = (variable, fallback) => {\n    const number = parseFloat(context.grafana.replaceVariables('${' + variable + '}'));\n    return Number.isFinite(number) ? number : fallback;\n  };\n  return [value('site_lon', CONFIG.site[0]), value('site_lat', CONFIG.site[1])];\n}\n\n// ---- Drawing: zrender elements on their own layer ----\n\n// Before the plugin has set the option, ECharts 5.6.0's convertToPixel throws (no model yet): no map, no position.\nconst pixel = (coord) => {\n  let point;\n  try {\n    point = chart.convertToPixel({ geoIndex: 0 }, coord);\n  } catch (error) {\n    return null;\n  }\n  return point && Number.isFinite(point[0]) && Number.isFinite(point[1]) ? point : null;\n};\n\n// The curve from the source to the site bends upwards on screen, by a quarter of its length. Called at launch and\n// again when the panel's size changed, so arcs in flight follow the map.\nfunction project(arc) {\n  const from = pixel(arc.item.coord);\n  const to = pixel(arc.site);\n  if (!from || !to) return false;\n  const [x1, y1] = from;\n  const [x2, y2] = to;\n  const dx = x2 - x1;\n  const dy = y2 - y1;\n  const length = Math.hypot(dx, dy) || 1;\n  let [nx, ny] = [-dy / length, dx / length];\n  if (ny > 0) [nx, ny] = [-nx, -ny];\n  const bend = length * 0.25;\n  arc.curve.setShape({ x1, y1, x2, y2, cpx1: (x1 + x2) / 2 + nx * bend, cpy1: (y1 + y2) / 2 + ny * bend });\n  arc.ring.setShape({ cx: x2, cy: y2 });\n  moveHead(arc);\n  return true;\n}\n\n// The head of the arc, on the quadratic curve at the share already drawn.\nfunction moveHead(arc) {\n  if (!arc.head) return;\n  const { x1, y1, x2, y2, cpx1, cpy1, percent } = arc.curve.shape;\n  const u = 1 - percent;\n  const t = percent;\n  arc.head.setShape({ cx: u * u * x1 + 2 * u * t * cpx1 + t * t * x2, cy: u * u * y1 + 2 * u * t * cpy1 + t * t * y2 });\n}\n\nfunction removeArc(state, arc) {\n  if (arc.removed) return;\n  arc.removed = true;\n  for (const el of [arc.curve, arc.head, arc.ring]) {\n    if (!el) continue;\n    el.stopAnimation();\n    state.layer.remove(el);\n  }\n  const at = state.inFlight.indexOf(arc);\n  if (at >= 0) state.inFlight.splice(at, 1);\n}\n\nfunction launch(state, item, now) {\n  if (state.inFlight.length >= CONFIG.maxInFlight) {\n    removeArc(state, state.inFlight[0]);\n    count(state, 'cap', now);\n  }\n  const place = item.coord.map((v) => v.toFixed(1)).join(',');\n  const times = (state.places.get(place) || []).filter((t) => now - t < CONFIG.countMs);\n  times.push(now);\n  state.places.set(place, times);\n  const color = times.length >= CONFIG.burst ? COLOR.red : COLOR.amber;\n  const common = { silent: true, zlevel: CONFIG.zlevel };\n  const arc = {\n    item,\n    site: state.site,\n    curve: new G.BezierCurve({\n      ...common,\n      shape: { x1: 0, y1: 0, x2: 0, y2: 0, cpx1: 0, cpy1: 0, percent: 0 },\n      style: { stroke: color, fill: null, lineWidth: 1.2 + Math.min(item.weight - 1, 3) * 0.6, opacity: 0.85 },\n    }),\n    head: new G.Circle({ ...common, shape: { cx: 0, cy: 0, r: 2.5 }, style: { fill: color, opacity: 1 } }),\n    ring: new G.Circle({ ...common, shape: { cx: 0, cy: 0, r: 2 }, style: { stroke: color, fill: null, lineWidth: 1.5, opacity: 0 } }),\n    removed: false,\n  };\n  if (!project(arc)) {\n    count(state, 'unlocated', now);\n    return;\n  }\n  for (const el of [arc.curve, arc.head, arc.ring]) state.layer.add(el);\n  state.inFlight.push(arc);\n  count(state, 'drawn', now);\n  state.lastDrawnAt = now;\n  arc.curve.animateTo({ shape: { percent: 1 } }, {\n    duration: CONFIG.travelMs,\n    easing: 'cubicInOut',\n    during: () => moveHead(arc),\n    done: () => impact(state, arc),\n  });\n}\n\nfunction impact(state, arc) {\n  if (arc.removed) return;\n  arc.head.stopAnimation();\n  state.layer.remove(arc.head);\n  arc.head = null;\n  arc.ring.setStyle({ opacity: 0.9 });\n  arc.ring.animateTo({ shape: { r: 14 }, style: { opacity: 0 } }, { duration: CONFIG.impactMs, easing: 'cubicOut' });\n  arc.curve.animateTo({ style: { opacity: 0 } }, {\n    duration: CONFIG.fadeMs,\n    easing: 'linear',\n    done: () => removeArc(state, arc),\n  });\n}\n\n// ---- The clock: arcs at their moment, the status line ----\n\nconst hidden = () => typeof document !== 'undefined' && document.hidden === true;\nconst gone = () => chart.isDisposed() || (chart.getDom && chart.getDom() && chart.getDom().isConnected === false);\n\nfunction stop(state) {\n  clearTimeout(state.timer);\n  clearInterval(state.clock);\n  state.timer = state.clock = null;\n  if (state.onVisible) document.removeEventListener('visibilitychange', state.onVisible);\n  state.stopped = true;\n}\n\nfunction arm(state, delay) {\n  clearTimeout(state.timer);\n  state.timer = setTimeout(() => pump(state), Math.max(0, delay));\n}\n\n// Launches what is due. A hidden tab launches nothing; when it is shown again, what is past its moment by more than\n// maxLateMs is dropped (counted as late), so no backlog is replayed at once.\nfunction pump(state) {\n  state.timer = null;\n  if (state.stopped) return;\n  if (gone()) return stop(state);\n  if (hidden()) return;\n  // The first answer arrives before the plugin has set the map: nothing can be placed until the map answers.\n  if (!pixel(state.site)) return arm(state, CONFIG.waitMs);\n  const now = Date.now();\n  while (state.queue.length && state.queue[0].due <= now) {\n    const item = state.queue.shift();\n    if (now - item.due > CONFIG.maxLateMs) count(state, 'late', now);\n    else launch(state, item, now);\n  }\n  if (state.queue.length) arm(state, state.queue[0].due - now);\n  status(state, now);\n}\n\n// Every second: a resize re-projects the arcs in flight, and the status follows the clock (stale, idle, counts).\nfunction tick(state) {\n  if (gone()) return stop(state);\n  const now = Date.now();\n  for (const [place, times] of state.places) {\n    if (now - times[times.length - 1] >= CONFIG.countMs) state.places.delete(place);\n  }\n  const size = [chart.getWidth(), chart.getHeight()];\n  if (!state.size || size[0] !== state.size[0] || size[1] !== state.size[1]) {\n    state.size = size;\n    for (const arc of [...state.inFlight]) if (!project(arc)) removeArc(state, arc);\n    state.center.attr({ x: size[0] / 2, y: size[1] / 2 });\n  }\n  status(state, now);\n}\n\nfunction statusTexts(state, now) {\n  for (const kind of Object.keys(state.counts)) {\n    const list = state.counts[kind];\n    while (list.length && now - list[0] >= CONFIG.countMs) list.shift();\n  }\n  const c = (kind) => state.counts[kind].length;\n  const notDrawn = [\n    [c('unlocated'), 'without location'],\n    [c('late'), 'late or tab hidden'],\n    [c('cap'), 'over the cap'],\n  ].filter(([n]) => n).map(([n, why]) => `${n} ${why}`);\n  const offset = clockOffset(state);\n  const lines = [\n    `Blocked inbound attempts, replayed ~${Math.round((replayMs(state) - offset) / 1000)} s behind the firewall` +\n      `  ·  last refresh ${new Date(state.refreshedAt).toLocaleTimeString()}`,\n    `Last 5 min: ${c('drawn')} arcs  ·  ${c('merged')} merged (same source and port within 1 s)  ·  not drawn: ` +\n      (notDrawn.length ? notDrawn.join(', ') : 'none') +\n      (state.truncated ? `  ·  answer cut at ${CONFIG.maxLines} lines` : ''),\n  ];\n  if (offset < 0) lines.push(`This screen's clock is about ${Math.round(-offset / 1000)} s behind the firewall's: the replay allows for it`);\n  if (offset > 0) {\n    lines.push(`Events arrive about ${Math.round(offset / 1000)} s old by this screen's clock: its clock is ahead or the pipeline is late; the replay allows for it`);\n  }\n  const age = now - state.refreshedAt;\n  let center = '';\n  let alarm = false;\n  if (age > CONFIG.staleMs) {\n    center = `No successful refresh for ${Math.round(age / 1000)} s: this is not live`;\n    alarm = true;\n  } else if (!state.inFlight.length && !state.queue.length && (state.lastDrawnAt === null || now - state.lastDrawnAt > CONFIG.idleMs)) {\n    center = `Idle: the answers of the last ${CONFIG.idleMs / 1000} s held no new event with a location`;\n  }\n  return { status: lines.join('\\n'), center, alarm };\n}\n\n// A text is set only when what it says changed: an unchanged text repaints nothing.\nfunction status(state, now) {\n  const texts = statusTexts(state, now);\n  if (texts.status !== state.shown.status || texts.alarm !== state.shown.alarm) {\n    state.statusText.setStyle({ text: texts.status, fill: texts.alarm ? COLOR.red : COLOR.text });\n  }\n  if (texts.center !== state.shown.center || texts.alarm !== state.shown.alarm) {\n    state.center.setStyle({ text: texts.center, fill: texts.alarm ? COLOR.red : COLOR.muted });\n  }\n  state.shown = texts;\n}\n\n// ---- The option ECharts holds: the same at every refresh, it never carries an event ----\n\nfunction baseOption(site) {\n  return {\n    backgroundColor: 'transparent',\n    animation: false,\n    tooltip: { show: false },\n    geo: {\n      map: CONFIG.mapName,\n      roam: false,\n      silent: true,\n      top: 60,\n      bottom: 26,\n      itemStyle: { areaColor: '#1f2329', borderColor: '#3a3f47', borderWidth: 0.5 },\n    },\n    series: [{\n      id: 'site',\n      type: 'scatter',\n      coordinateSystem: 'geo',\n      silent: true,\n      symbolSize: 9,\n      itemStyle: { color: COLOR.site, shadowBlur: 12, shadowColor: COLOR.site },\n      data: [{ value: site }],\n    }],\n    graphic: [{\n      id: 'caption', type: 'text', left: 12, bottom: 6, silent: true,\n      style: { text: 'Arcs are illustrative, not the route the packets took; locations are approximate (GeoIP).', fill: COLOR.muted, font: `12px ${FONT}` },\n    }],\n  };\n}\n\nfunction createState() {\n  const common = { silent: true, zlevel: CONFIG.zlevel };\n  const state = {\n    seen: new Map(), merge: new Map(), queue: [], inFlight: [], places: new Map(),\n    counts: { drawn: [], merged: [], unlocated: [], late: [], cap: [] },\n    stamp: STAMP, gaps: [], ages: [], result: null, refreshedAt: null, lastDrawnAt: null, truncated: false,\n    timer: null, clock: null, size: null, stopped: false, onVisible: null, site: siteCoord(), shown: {},\n    layer: new G.Group(),\n  };\n  state.statusText = new G.Text({ ...common, x: 12, y: 8, style: { text: '', fill: COLOR.text, font: `15px ${FONT}`, lineHeight: 22 } });\n  state.center = new G.Text({ ...common, style: { text: '', fill: COLOR.muted, font: `16px ${FONT}`, align: 'center', verticalAlign: 'middle' } });\n  state.layer.add(state.statusText);\n  state.layer.add(state.center);\n  chart.getZr().add(state.layer);\n  state.clock = setInterval(() => tick(state), 1000);\n  if (typeof document !== 'undefined') {\n    state.onVisible = () => {\n      if (document.hidden || state.stopped) return;\n      const now = Date.now();\n      while (state.queue.length && now - state.queue[0].due > CONFIG.maxLateMs) {\n        state.queue.shift();\n        count(state, 'late', now);\n      }\n      spread(state, now);\n      arm(state, 0);\n    };\n    document.addEventListener('visibilitychange', state.onVisible);\n  }\n  return state;\n}\n\nfunction ingest(state, now) {\n  const events = parseEvents(data.series);\n  const first = state.refreshedAt === null;\n  if (!first) {\n    state.gaps.push(now - state.refreshedAt);\n    if (state.gaps.length > 5) state.gaps.shift();\n  }\n  state.refreshedAt = now;\n  state.truncated = events.length >= CONFIG.maxLines;\n  const fresh = unseen(state, events);\n  observe(state, fresh, now);\n  schedule(state, fresh, now, first);\n  // Not now: on the first answer, the map exists only once the plugin has set the option returned below (pump waits).\n  arm(state, 0);\n}\n\nasync function run() {\n  if (!echarts.getMap(CONFIG.mapName)) {\n    const response = await fetch(CONFIG.mapUrl);\n    if (!response.ok) throw new Error(`World geometry: ${CONFIG.mapUrl} answered ${response.status}`);\n    echarts.registerMap(CONFIG.mapName, await response.json());\n  }\n  // One state per chart instance, which the plugin keeps from one refresh to the next; never one that was stopped (the\n  // panel was detached) or made by another version of this code: that one is stopped and its elements removed.\n  let state = chart.secopsState;\n  if (state && (state.stopped || state.stamp !== STAMP)) {\n    stop(state);\n    for (const arc of [...state.inFlight]) removeArc(state, arc);\n    chart.getZr().remove(state.layer);\n    state = null;\n  }\n  if (!state) state = chart.secopsState = createState();\n  // The plugin also runs this code again on the answer it already had: only another answer is a refresh.\n  const result = [data.request && data.request.requestId, data.timeRange.from.valueOf(), data.timeRange.to.valueOf()].join('|');\n  if (result !== state.result) {\n    state.result = result;\n    ingest(state, Date.now());\n  }\n  return { version: 2, notMerge: false, option: baseOption(state.site) };\n}\n\nreturn run();\n"
+      },
+      "hideTimeOverride": true
     },
     {
       "id": 30,
@@ -181,8 +128,8 @@
       "transparent": true,
       "gridPos": {
         "x": 0,
-        "y": 20,
-        "w": 24,
+        "y": 18,
+        "w": 16,
         "h": 1
       },
       "options": {
@@ -191,418 +138,781 @@
       }
     },
     {
-      "id": 10,
-      "type": "stat",
-      "title": "Blocked events, inbound WAN (1 h)",
-      "datasource": {
-        "type": "loki",
-        "uid": "loki"
-      },
-      "gridPos": {
-        "x": 0,
-        "y": 21,
-        "w": 6,
-        "h": 4
-      },
-      "description": "Events pfSense blocked or rejected on the Internet side in the last hour, and in the hour before it.",
-      "targets": [
-        {
-          "refId": "A",
-          "datasource": {
-            "type": "loki",
-            "uid": "loki"
-          },
-          "expr": "sum(count_over_time({job=\"pfsense-filterlog\", zone=\"wan\", direction=\"in\", action=~\"block|reject\", parse=\"ok\"} [$__range])) or vector(0)",
-          "queryType": "instant"
-        },
-        {
-          "refId": "B",
-          "datasource": {
-            "type": "loki",
-            "uid": "loki"
-          },
-          "expr": "sum(count_over_time({job=\"pfsense-filterlog\", zone=\"wan\", direction=\"in\", action=~\"block|reject\", parse=\"ok\"} [$__range] offset $__range))",
-          "queryType": "instant"
-        }
-      ],
-      "fieldConfig": {
-        "defaults": {
-          "unit": "none",
-          "noValue": "No answer from Loki",
-          "color": {
-            "mode": "fixed",
-            "fixedColor": "text"
-          }
-        },
-        "overrides": [
-          {
-            "matcher": {
-              "id": "byName",
-              "options": "Value #A"
-            },
-            "properties": [
-              {
-                "id": "displayName",
-                "value": "last hour"
-              }
-            ]
-          },
-          {
-            "matcher": {
-              "id": "byName",
-              "options": "Value #B"
-            },
-            "properties": [
-              {
-                "id": "displayName",
-                "value": "hour before"
-              }
-            ]
-          }
-        ]
-      },
-      "options": {
-        "colorMode": "value",
-        "graphMode": "none",
-        "justifyMode": "center",
-        "textMode": "value_and_name",
-        "reduceOptions": {
-          "calcs": [
-            "lastNotNull"
-          ],
-          "fields": "",
-          "values": false
-        }
-      },
-      "timeFrom": "1h"
-    },
-    {
-      "id": 11,
-      "type": "stat",
-      "title": "Blocked events per minute (1 h)",
-      "datasource": {
-        "type": "loki",
-        "uid": "loki"
-      },
-      "gridPos": {
-        "x": 6,
-        "y": 21,
-        "w": 6,
-        "h": 4
-      },
-      "description": "Average over the last hour and over the hour before it.",
-      "targets": [
-        {
-          "refId": "A",
-          "datasource": {
-            "type": "loki",
-            "uid": "loki"
-          },
-          "expr": "sum(rate({job=\"pfsense-filterlog\", zone=\"wan\", direction=\"in\", action=~\"block|reject\", parse=\"ok\"} [$__range])) * 60 or vector(0)",
-          "queryType": "instant"
-        },
-        {
-          "refId": "B",
-          "datasource": {
-            "type": "loki",
-            "uid": "loki"
-          },
-          "expr": "sum(rate({job=\"pfsense-filterlog\", zone=\"wan\", direction=\"in\", action=~\"block|reject\", parse=\"ok\"} [$__range] offset $__range)) * 60",
-          "queryType": "instant"
-        }
-      ],
-      "fieldConfig": {
-        "defaults": {
-          "unit": "none",
-          "noValue": "No answer from Loki",
-          "color": {
-            "mode": "fixed",
-            "fixedColor": "text"
-          },
-          "decimals": 1
-        },
-        "overrides": [
-          {
-            "matcher": {
-              "id": "byName",
-              "options": "Value #A"
-            },
-            "properties": [
-              {
-                "id": "displayName",
-                "value": "last hour"
-              }
-            ]
-          },
-          {
-            "matcher": {
-              "id": "byName",
-              "options": "Value #B"
-            },
-            "properties": [
-              {
-                "id": "displayName",
-                "value": "hour before"
-              }
-            ]
-          }
-        ]
-      },
-      "options": {
-        "colorMode": "value",
-        "graphMode": "none",
-        "justifyMode": "center",
-        "textMode": "value_and_name",
-        "reduceOptions": {
-          "calcs": [
-            "lastNotNull"
-          ],
-          "fields": "",
-          "values": false
-        }
-      },
-      "timeFrom": "1h"
-    },
-    {
-      "id": 12,
-      "type": "stat",
-      "title": "Observed source addresses (1 h)",
-      "datasource": {
-        "type": "loki",
-        "uid": "loki"
-      },
-      "gridPos": {
-        "x": 12,
-        "y": 21,
-        "w": 6,
-        "h": 4
-      },
-      "description": "Distinct source addresses in blocked events. An address is not a person or a machine: it can be spoofed or shared.",
-      "targets": [
-        {
-          "refId": "A",
-          "datasource": {
-            "type": "loki",
-            "uid": "loki"
-          },
-          "expr": "count(sum by (src_ip) (count_over_time({job=\"pfsense-filterlog\", zone=\"wan\", direction=\"in\", action=~\"block|reject\", parse=\"ok\"} | src_ip!=\"\" [$__range]))) or vector(0)",
-          "queryType": "instant"
-        },
-        {
-          "refId": "B",
-          "datasource": {
-            "type": "loki",
-            "uid": "loki"
-          },
-          "expr": "count(sum by (src_ip) (count_over_time({job=\"pfsense-filterlog\", zone=\"wan\", direction=\"in\", action=~\"block|reject\", parse=\"ok\"} | src_ip!=\"\" [$__range] offset $__range)))",
-          "queryType": "instant"
-        }
-      ],
-      "fieldConfig": {
-        "defaults": {
-          "unit": "none",
-          "noValue": "No answer from Loki",
-          "color": {
-            "mode": "fixed",
-            "fixedColor": "text"
-          }
-        },
-        "overrides": [
-          {
-            "matcher": {
-              "id": "byName",
-              "options": "Value #A"
-            },
-            "properties": [
-              {
-                "id": "displayName",
-                "value": "last hour"
-              }
-            ]
-          },
-          {
-            "matcher": {
-              "id": "byName",
-              "options": "Value #B"
-            },
-            "properties": [
-              {
-                "id": "displayName",
-                "value": "hour before"
-              }
-            ]
-          }
-        ]
-      },
-      "options": {
-        "colorMode": "value",
-        "graphMode": "none",
-        "justifyMode": "center",
-        "textMode": "value_and_name",
-        "reduceOptions": {
-          "calcs": [
-            "lastNotNull"
-          ],
-          "fields": "",
-          "values": false
-        }
-      },
-      "timeFrom": "1h"
-    },
-    {
-      "id": 13,
-      "type": "stat",
+      "id": 3,
+      "type": "bargauge",
       "title": "Source countries (1 h)",
+      "description": "Blocked inbound events of the last hour by the approximate country of the source address (GeoIP). Unknown: no location in the database.",
       "datasource": {
-        "type": "loki",
-        "uid": "loki"
+        "type": "prometheus",
+        "uid": "prometheus"
       },
       "gridPos": {
-        "x": 18,
-        "y": 21,
-        "w": 6,
-        "h": 4
+        "x": 16,
+        "y": 0,
+        "w": 8,
+        "h": 6
       },
-      "description": "Countries of the blocked events that have an approximate location (GeoIP).",
+      "timeFrom": "1h",
+      "hideTimeOverride": true,
       "targets": [
         {
           "refId": "A",
           "datasource": {
-            "type": "loki",
-            "uid": "loki"
+            "type": "prometheus",
+            "uid": "prometheus"
           },
-          "expr": "count(sum by (src_country_code) (count_over_time({job=\"pfsense-filterlog\", zone=\"wan\", direction=\"in\", action=~\"block|reject\", parse=\"ok\"} | src_country_code!=\"\" [$__range])))",
-          "queryType": "instant"
+          "expr": "sort_desc(topk(6, sum by (src_country) (sum_over_time(pfsense:firewall_blocked_inbound:country:count1m[1h]))))",
+          "legendFormat": "",
+          "instant": true,
+          "range": false,
+          "format": "table"
+        }
+      ],
+      "transformations": [
+        {
+          "id": "labelsToFields",
+          "options": {
+            "mode": "columns"
+          }
         },
         {
-          "refId": "B",
-          "datasource": {
-            "type": "loki",
-            "uid": "loki"
-          },
-          "expr": "count(sum by (src_country_code) (count_over_time({job=\"pfsense-filterlog\", zone=\"wan\", direction=\"in\", action=~\"block|reject\", parse=\"ok\"} | src_country_code!=\"\" [$__range] offset $__range)))",
-          "queryType": "instant"
+          "id": "merge",
+          "options": {}
+        },
+        {
+          "id": "organize",
+          "options": {
+            "excludeByName": {
+              "Time": true
+            },
+            "indexByName": {
+              "src_country": 0,
+              "events": 1
+            },
+            "renameByName": {
+              "Value": "events",
+              "Value #A": "events"
+            }
+          }
+        },
+        {
+          "id": "sortBy",
+          "options": {
+            "sort": [
+              {
+                "field": "events",
+                "desc": true
+              }
+            ]
+          }
         }
       ],
       "fieldConfig": {
         "defaults": {
           "unit": "none",
-          "noValue": "No location data yet",
+          "decimals": 0,
+          "min": 0,
           "color": {
             "mode": "fixed",
-            "fixedColor": "text"
-          }
+            "fixedColor": "#ffb020"
+          },
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "#ffb020",
+                "value": null
+              }
+            ]
+          },
+          "noValue": "No blocked inbound event in the last hour"
         },
         "overrides": [
           {
             "matcher": {
               "id": "byName",
-              "options": "Value #A"
+              "options": "src_country"
             },
             "properties": [
               {
-                "id": "displayName",
-                "value": "last hour"
-              }
-            ]
-          },
-          {
-            "matcher": {
-              "id": "byName",
-              "options": "Value #B"
-            },
-            "properties": [
-              {
-                "id": "displayName",
-                "value": "hour before"
+                "id": "mappings",
+                "value": [
+                  {
+                    "type": "special",
+                    "options": {
+                      "match": "empty",
+                      "result": {
+                        "text": "Unknown",
+                        "index": 0
+                      }
+                    }
+                  }
+                ]
               }
             ]
           }
         ]
       },
       "options": {
-        "colorMode": "value",
-        "graphMode": "none",
-        "justifyMode": "center",
-        "textMode": "value_and_name",
+        "orientation": "horizontal",
+        "displayMode": "basic",
+        "valueMode": "text",
+        "showUnfilled": true,
+        "namePlacement": "top",
+        "sizing": "auto",
+        "minVizHeight": 16,
+        "maxVizHeight": 28,
+        "text": {
+          "titleSize": 16,
+          "valueSize": 18
+        },
+        "reduceOptions": {
+          "values": true,
+          "calcs": [],
+          "fields": "/^events$/",
+          "limit": 6
+        }
+      }
+    },
+    {
+      "id": 4,
+      "type": "bargauge",
+      "title": "Targeted services (1 h)",
+      "description": "Blocked inbound events of the last hour by destination port, named by the service usually found there; the number is the port. A name says what is usually listening on that port, not what was meant. Each minute keeps only its 25 largest ports, so these are lower bounds: in a burst over many ports, a port's events in the minutes it was not among the 25 are not counted, and a port never among them is left out.",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "gridPos": {
+        "x": 16,
+        "y": 6,
+        "w": 8,
+        "h": 6
+      },
+      "timeFrom": "1h",
+      "hideTimeOverride": true,
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "expr": "sort_desc(topk(6, sum by (dst_port) (sum_over_time(pfsense:firewall_blocked_inbound:port:count1m[1h]))))",
+          "legendFormat": "",
+          "instant": true,
+          "range": false,
+          "format": "table"
+        }
+      ],
+      "transformations": [
+        {
+          "id": "labelsToFields",
+          "options": {
+            "mode": "columns"
+          }
+        },
+        {
+          "id": "merge",
+          "options": {}
+        },
+        {
+          "id": "organize",
+          "options": {
+            "excludeByName": {
+              "Time": true
+            },
+            "indexByName": {
+              "dst_port": 0,
+              "events": 1
+            },
+            "renameByName": {
+              "Value": "events",
+              "Value #A": "events"
+            }
+          }
+        },
+        {
+          "id": "sortBy",
+          "options": {
+            "sort": [
+              {
+                "field": "events",
+                "desc": true
+              }
+            ]
+          }
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "none",
+          "decimals": 0,
+          "min": 0,
+          "color": {
+            "mode": "fixed",
+            "fixedColor": "#ffb020"
+          },
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "#ffb020",
+                "value": null
+              }
+            ]
+          },
+          "noValue": "No blocked inbound event in the last hour"
+        },
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "dst_port"
+            },
+            "properties": [
+              {
+                "id": "mappings",
+                "value": [
+                  {
+                    "type": "value",
+                    "options": {
+                      "21": {
+                        "text": "FTP · 21",
+                        "index": 0
+                      },
+                      "22": {
+                        "text": "SSH · 22",
+                        "index": 1
+                      },
+                      "23": {
+                        "text": "Telnet · 23",
+                        "index": 2
+                      },
+                      "25": {
+                        "text": "SMTP · 25",
+                        "index": 3
+                      },
+                      "53": {
+                        "text": "DNS · 53",
+                        "index": 4
+                      },
+                      "80": {
+                        "text": "HTTP · 80",
+                        "index": 5
+                      },
+                      "81": {
+                        "text": "HTTP alt · 81",
+                        "index": 6
+                      },
+                      "110": {
+                        "text": "POP3 · 110",
+                        "index": 7
+                      },
+                      "123": {
+                        "text": "NTP · 123",
+                        "index": 8
+                      },
+                      "135": {
+                        "text": "MS RPC · 135",
+                        "index": 9
+                      },
+                      "137": {
+                        "text": "NetBIOS · 137",
+                        "index": 10
+                      },
+                      "139": {
+                        "text": "NetBIOS · 139",
+                        "index": 11
+                      },
+                      "143": {
+                        "text": "IMAP · 143",
+                        "index": 12
+                      },
+                      "161": {
+                        "text": "SNMP · 161",
+                        "index": 13
+                      },
+                      "389": {
+                        "text": "LDAP · 389",
+                        "index": 14
+                      },
+                      "443": {
+                        "text": "HTTPS · 443",
+                        "index": 15
+                      },
+                      "445": {
+                        "text": "SMB · 445",
+                        "index": 16
+                      },
+                      "465": {
+                        "text": "SMTPS · 465",
+                        "index": 17
+                      },
+                      "587": {
+                        "text": "SMTP submission · 587",
+                        "index": 18
+                      },
+                      "993": {
+                        "text": "IMAPS · 993",
+                        "index": 19
+                      },
+                      "1080": {
+                        "text": "SOCKS · 1080",
+                        "index": 20
+                      },
+                      "1433": {
+                        "text": "MS SQL · 1433",
+                        "index": 21
+                      },
+                      "1521": {
+                        "text": "Oracle · 1521",
+                        "index": 22
+                      },
+                      "1723": {
+                        "text": "PPTP · 1723",
+                        "index": 23
+                      },
+                      "1900": {
+                        "text": "SSDP · 1900",
+                        "index": 24
+                      },
+                      "2222": {
+                        "text": "SSH alt · 2222",
+                        "index": 25
+                      },
+                      "2323": {
+                        "text": "Telnet alt · 2323",
+                        "index": 26
+                      },
+                      "3128": {
+                        "text": "HTTP proxy · 3128",
+                        "index": 27
+                      },
+                      "3306": {
+                        "text": "MySQL · 3306",
+                        "index": 28
+                      },
+                      "3389": {
+                        "text": "RDP · 3389",
+                        "index": 29
+                      },
+                      "5060": {
+                        "text": "SIP · 5060",
+                        "index": 30
+                      },
+                      "5432": {
+                        "text": "PostgreSQL · 5432",
+                        "index": 31
+                      },
+                      "5555": {
+                        "text": "ADB · 5555",
+                        "index": 32
+                      },
+                      "5900": {
+                        "text": "VNC · 5900",
+                        "index": 33
+                      },
+                      "6379": {
+                        "text": "Redis · 6379",
+                        "index": 34
+                      },
+                      "8080": {
+                        "text": "HTTP alt · 8080",
+                        "index": 35
+                      },
+                      "8443": {
+                        "text": "HTTPS alt · 8443",
+                        "index": 36
+                      },
+                      "8888": {
+                        "text": "HTTP alt · 8888",
+                        "index": 37
+                      },
+                      "9200": {
+                        "text": "Elasticsearch · 9200",
+                        "index": 38
+                      },
+                      "11211": {
+                        "text": "memcached · 11211",
+                        "index": 39
+                      },
+                      "27017": {
+                        "text": "MongoDB · 27017",
+                        "index": 40
+                      }
+                    }
+                  },
+                  {
+                    "type": "regex",
+                    "options": {
+                      "pattern": "^(\\d+)$",
+                      "result": {
+                        "text": "port $1",
+                        "index": 41
+                      }
+                    }
+                  }
+                ]
+              }
+            ]
+          }
+        ]
+      },
+      "options": {
+        "orientation": "horizontal",
+        "displayMode": "basic",
+        "valueMode": "text",
+        "showUnfilled": true,
+        "namePlacement": "top",
+        "sizing": "auto",
+        "minVizHeight": 16,
+        "maxVizHeight": 28,
+        "text": {
+          "titleSize": 16,
+          "valueSize": 18
+        },
+        "reduceOptions": {
+          "values": true,
+          "calcs": [],
+          "fields": "/^events$/",
+          "limit": 6
+        }
+      }
+    },
+    {
+      "id": 5,
+      "type": "bargauge",
+      "title": "Source networks (1 h)",
+      "description": "Blocked inbound events of the last hour by the network (autonomous system) the source address belongs to, from the GeoIP database. Each minute keeps only its 25 largest networks, so these are lower bounds: in a burst from many networks, a network's events in the minutes it was not among the 25 are not counted, and a network never among them is left out. A hosting network often carries many unrelated customers.",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "gridPos": {
+        "x": 16,
+        "y": 12,
+        "w": 8,
+        "h": 7
+      },
+      "timeFrom": "1h",
+      "hideTimeOverride": true,
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "expr": "sort_desc(topk(6, sum by (src_as_org, src_asn) (sum_over_time(pfsense:firewall_blocked_inbound:network:count1m[1h]))))",
+          "legendFormat": "",
+          "instant": true,
+          "range": false,
+          "format": "table"
+        }
+      ],
+      "transformations": [
+        {
+          "id": "labelsToFields",
+          "options": {
+            "mode": "columns"
+          }
+        },
+        {
+          "id": "merge",
+          "options": {}
+        },
+        {
+          "id": "organize",
+          "options": {
+            "excludeByName": {
+              "Time": true
+            },
+            "indexByName": {
+              "src_as_org": 0,
+              "src_asn": 1,
+              "events": 2
+            },
+            "renameByName": {
+              "Value": "events",
+              "Value #A": "events"
+            }
+          }
+        },
+        {
+          "id": "sortBy",
+          "options": {
+            "sort": [
+              {
+                "field": "events",
+                "desc": true
+              }
+            ]
+          }
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "none",
+          "decimals": 0,
+          "min": 0,
+          "color": {
+            "mode": "fixed",
+            "fixedColor": "#ffb020"
+          },
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "#ffb020",
+                "value": null
+              }
+            ]
+          },
+          "noValue": "No blocked inbound event in the last hour"
+        },
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "src_asn"
+            },
+            "properties": [
+              {
+                "id": "mappings",
+                "value": [
+                  {
+                    "type": "regex",
+                    "options": {
+                      "pattern": "^(\\d+)$",
+                      "result": {
+                        "text": "AS$1",
+                        "index": 0
+                      }
+                    }
+                  }
+                ]
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "src_as_org"
+            },
+            "properties": [
+              {
+                "id": "mappings",
+                "value": [
+                  {
+                    "type": "special",
+                    "options": {
+                      "match": "empty",
+                      "result": {
+                        "text": "Unknown network",
+                        "index": 0
+                      }
+                    }
+                  }
+                ]
+              }
+            ]
+          }
+        ]
+      },
+      "options": {
+        "orientation": "horizontal",
+        "displayMode": "basic",
+        "valueMode": "text",
+        "showUnfilled": true,
+        "namePlacement": "top",
+        "sizing": "auto",
+        "minVizHeight": 16,
+        "maxVizHeight": 28,
+        "text": {
+          "titleSize": 16,
+          "valueSize": 18
+        },
+        "reduceOptions": {
+          "values": true,
+          "calcs": [],
+          "fields": "/^events$/",
+          "limit": 6
+        }
+      }
+    },
+    {
+      "id": 6,
+      "type": "stat",
+      "title": "Blocked inbound per minute",
+      "description": "Blocked inbound events per minute on the Internet side: the mean of the last ten minutes, now and at the same time yesterday (no data until a day has been recorded); the line is the last hour. Recorded once a minute from the logs (#416).",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 19,
+        "w": 5,
+        "h": 7
+      },
+      "timeFrom": "1h",
+      "hideTimeOverride": true,
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "expr": "sum(sum_over_time(pfsense:firewall_events:count1m{zone=\"wan\", direction=\"in\", action=~\"block|reject\"}[10m])) / 10 or vector(0)",
+          "legendFormat": "now",
+          "instant": false,
+          "range": true
+        },
+        {
+          "refId": "B",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "expr": "sum(sum_over_time(pfsense:firewall_events:count1m{zone=\"wan\", direction=\"in\", action=~\"block|reject\"}[10m] offset 1d)) / 10",
+          "legendFormat": "same time yesterday",
+          "instant": false,
+          "range": true
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "suffix: /min",
+          "decimals": 0,
+          "min": 0,
+          "color": {
+            "mode": "fixed",
+            "fixedColor": "#ffb020"
+          },
+          "noValue": "no data"
+        },
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "same time yesterday"
+            },
+            "properties": [
+              {
+                "id": "color",
+                "value": {
+                  "mode": "fixed",
+                  "fixedColor": "#8e939c"
+                }
+              }
+            ]
+          }
+        ]
+      },
+      "options": {
         "reduceOptions": {
           "calcs": [
             "lastNotNull"
           ],
           "fields": "",
           "values": false
+        },
+        "orientation": "vertical",
+        "textMode": "value_and_name",
+        "colorMode": "value",
+        "graphMode": "area",
+        "justifyMode": "center",
+        "wideLayout": true,
+        "showPercentChange": false,
+        "text": {
+          "titleSize": 16,
+          "valueSize": 40
         }
-      },
-      "timeFrom": "1h"
+      }
     },
     {
-      "id": 14,
+      "id": 7,
       "type": "stat",
-      "title": "Allowed inbound WAN events (1 h)",
+      "title": "Distinct sources (1 h)",
+      "description": "Distinct source addresses blocked on the Internet side in the last hour; the line is the last 6 hours. Many sources at a low rate is the usual background scanning of the Internet.",
       "datasource": {
-        "type": "loki",
-        "uid": "loki"
+        "type": "prometheus",
+        "uid": "prometheus"
       },
       "gridPos": {
-        "x": 0,
-        "y": 25,
-        "w": 8,
-        "h": 4
+        "x": 5,
+        "y": 19,
+        "w": 3,
+        "h": 7
       },
-      "description": "Only rules that log record allowed traffic: 0 means no such event was logged, not that nothing was allowed.",
+      "timeFrom": "6h",
+      "hideTimeOverride": true,
       "targets": [
         {
           "refId": "A",
           "datasource": {
-            "type": "loki",
-            "uid": "loki"
+            "type": "prometheus",
+            "uid": "prometheus"
           },
-          "expr": "sum(count_over_time({job=\"pfsense-filterlog\", zone=\"wan\", direction=\"in\", action=\"pass\", parse=\"ok\"} [$__range])) or vector(0)",
-          "queryType": "instant"
+          "expr": "max(last_over_time(pfsense:firewall_blocked_inbound:sources:count1h[5m]))",
+          "legendFormat": "sources",
+          "instant": false,
+          "range": true
         }
       ],
       "fieldConfig": {
         "defaults": {
           "unit": "none",
-          "noValue": "No answer from Loki",
+          "decimals": 0,
+          "min": 0,
           "color": {
             "mode": "fixed",
-            "fixedColor": "text"
+            "fixedColor": "#ffb020"
           },
-          "displayName": "logged pass events"
+          "noValue": "no data"
         },
         "overrides": []
       },
       "options": {
-        "colorMode": "value",
-        "graphMode": "none",
-        "justifyMode": "center",
-        "textMode": "value_and_name",
         "reduceOptions": {
           "calcs": [
             "lastNotNull"
           ],
           "fields": "",
           "values": false
+        },
+        "orientation": "vertical",
+        "textMode": "value",
+        "colorMode": "value",
+        "graphMode": "area",
+        "justifyMode": "center",
+        "wideLayout": true,
+        "showPercentChange": false,
+        "text": {
+          "titleSize": 16,
+          "valueSize": 40
         }
-      },
-      "timeFrom": "1h"
+      }
     },
     {
-      "id": 15,
-      "type": "stat",
-      "title": "Most targeted destination port (1 h)",
+      "id": 8,
+      "type": "bargauge",
+      "title": "Most active sources (1 h)",
+      "description": "The source addresses with the most blocked inbound events in the last hour, from the logs (addresses are not kept as metrics). One count per address; the country is the GeoIP estimate. An address can be spoofed or shared.",
       "datasource": {
         "type": "loki",
         "uid": "loki"
       },
       "gridPos": {
         "x": 8,
-        "y": 25,
-        "w": 8,
-        "h": 4
+        "y": 19,
+        "w": 5,
+        "h": 7
       },
-      "description": "The destination port with the most blocked events. Only TCP and UDP events have a port.",
+      "timeFrom": "1h",
+      "hideTimeOverride": true,
       "targets": [
         {
           "refId": "A",
@@ -610,103 +920,494 @@
             "type": "loki",
             "uid": "loki"
           },
-          "expr": "topk(1, sum by (dst_port) (count_over_time({job=\"pfsense-filterlog\", zone=\"wan\", direction=\"in\", action=~\"block|reject\", parse=\"ok\"} | dst_port!=\"\" [$__range])))",
-          "queryType": "instant"
+          "queryType": "instant",
+          "editorMode": "code",
+          "expr": "topk(5, sum by (src_ip, src_country) (count_over_time({job=\"pfsense-filterlog\", zone=\"wan\", action=~\"block|reject\", direction=\"in\", parse=\"ok\"} | src_ip!=\"\" [$__range])))"
+        }
+      ],
+      "transformations": [
+        {
+          "id": "labelsToFields",
+          "options": {
+            "mode": "columns"
+          }
+        },
+        {
+          "id": "merge",
+          "options": {}
+        },
+        {
+          "id": "organize",
+          "options": {
+            "excludeByName": {
+              "Time": true
+            },
+            "indexByName": {
+              "src_ip": 0,
+              "src_country": 1,
+              "events": 2
+            },
+            "renameByName": {
+              "Value": "events",
+              "Value #A": "events"
+            }
+          }
+        },
+        {
+          "id": "sortBy",
+          "options": {
+            "sort": [
+              {
+                "field": "events",
+                "desc": true
+              }
+            ]
+          }
         }
       ],
       "fieldConfig": {
         "defaults": {
           "unit": "none",
-          "noValue": "No blocked event with a port",
+          "decimals": 0,
+          "min": 0,
           "color": {
             "mode": "fixed",
-            "fixedColor": "text"
+            "fixedColor": "#ffb020"
           },
-          "displayName": "port",
-          "links": [
-            {
-              "title": "Events for this port",
-              "url": "/d/firewall-analytics?var-port=${__value.raw}&from=now-1h&to=now"
-            }
-          ]
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "#ffb020",
+                "value": null
+              }
+            ]
+          },
+          "noValue": "No blocked inbound event in the last hour"
         },
         "overrides": []
       },
       "options": {
-        "colorMode": "value",
-        "graphMode": "none",
-        "justifyMode": "center",
-        "textMode": "value_and_name",
+        "orientation": "horizontal",
+        "displayMode": "basic",
+        "valueMode": "text",
+        "showUnfilled": true,
+        "namePlacement": "top",
+        "sizing": "auto",
+        "minVizHeight": 16,
+        "maxVizHeight": 28,
+        "text": {
+          "titleSize": 16,
+          "valueSize": 18
+        },
         "reduceOptions": {
-          "calcs": [
-            "lastNotNull"
-          ],
-          "fields": "/^dst_port$/",
-          "values": false
+          "values": true,
+          "calcs": [],
+          "fields": "/^events$/",
+          "limit": 5
         }
-      },
-      "timeFrom": "1h"
+      }
     },
     {
-      "id": 16,
-      "type": "stat",
-      "title": "Firewall log ingestion (5 min)",
+      "id": 9,
+      "type": "table",
+      "title": "Recent blocked attempts",
+      "description": "The newest events of the live map's own answer (no query of its own), newest first. The map replays them about 15 s later. Locations are approximate (GeoIP).",
       "datasource": {
-        "type": "loki",
-        "uid": "loki"
+        "type": "datasource",
+        "uid": "-- Dashboard --"
       },
       "gridPos": {
-        "x": 16,
-        "y": 25,
-        "w": 8,
-        "h": 4
+        "x": 13,
+        "y": 19,
+        "w": 7,
+        "h": 7
       },
-      "description": "All firewall log lines Loki received in the last 5 minutes, and those the pipeline could not read.",
       "targets": [
         {
           "refId": "A",
           "datasource": {
-            "type": "loki",
-            "uid": "loki"
+            "type": "datasource",
+            "uid": "-- Dashboard --"
           },
-          "expr": "sum(count_over_time({job=\"pfsense-filterlog\"} [$__range])) or vector(0)",
-          "queryType": "instant"
+          "panelId": 1,
+          "withTransforms": false
+        }
+      ],
+      "transformations": [
+        {
+          "id": "extractFields",
+          "options": {
+            "source": "labels",
+            "format": "json",
+            "replace": false,
+            "keepTime": false
+          }
         },
         {
-          "refId": "B",
-          "datasource": {
-            "type": "loki",
-            "uid": "loki"
-          },
-          "expr": "sum(count_over_time({job=\"pfsense-filterlog\", parse=\"failed\"} [$__range])) or vector(0)",
-          "queryType": "instant"
+          "id": "filterFieldsByName",
+          "options": {
+            "include": {
+              "pattern": "^(Time|timestamp|src_ip|src_country|dst_port|protocol)$"
+            }
+          }
+        },
+        {
+          "id": "organize",
+          "options": {
+            "indexByName": {
+              "Time": 0,
+              "timestamp": 0,
+              "src_ip": 1,
+              "src_country": 2,
+              "dst_port": 3,
+              "protocol": 4
+            },
+            "renameByName": {
+              "Time": "time",
+              "timestamp": "time",
+              "src_ip": "source",
+              "src_country": "country",
+              "dst_port": "service",
+              "protocol": "protocol"
+            }
+          }
+        },
+        {
+          "id": "sortBy",
+          "options": {
+            "sort": [
+              {
+                "field": "time",
+                "desc": true
+              }
+            ]
+          }
         }
       ],
       "fieldConfig": {
         "defaults": {
-          "unit": "none",
-          "noValue": "NOT LIVE: no answer from Loki",
-          "color": {
-            "mode": "fixed",
-            "fixedColor": "text"
-          }
+          "custom": {
+            "align": "auto",
+            "cellOptions": {
+              "type": "auto"
+            },
+            "filterable": false
+          },
+          "noValue": "Nothing blocked in the last 30 s"
         },
         "overrides": [
           {
             "matcher": {
               "id": "byName",
-              "options": "Value #A"
+              "options": "time"
             },
             "properties": [
               {
-                "id": "displayName",
-                "value": "lines received"
+                "id": "unit",
+                "value": "time: HH:mm:ss"
               },
               {
-                "id": "color",
-                "value": {
-                  "mode": "thresholds"
-                }
+                "id": "custom.width",
+                "value": 90
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "service"
+            },
+            "properties": [
+              {
+                "id": "mappings",
+                "value": [
+                  {
+                    "type": "value",
+                    "options": {
+                      "21": {
+                        "text": "FTP · 21",
+                        "index": 0
+                      },
+                      "22": {
+                        "text": "SSH · 22",
+                        "index": 1
+                      },
+                      "23": {
+                        "text": "Telnet · 23",
+                        "index": 2
+                      },
+                      "25": {
+                        "text": "SMTP · 25",
+                        "index": 3
+                      },
+                      "53": {
+                        "text": "DNS · 53",
+                        "index": 4
+                      },
+                      "80": {
+                        "text": "HTTP · 80",
+                        "index": 5
+                      },
+                      "81": {
+                        "text": "HTTP alt · 81",
+                        "index": 6
+                      },
+                      "110": {
+                        "text": "POP3 · 110",
+                        "index": 7
+                      },
+                      "123": {
+                        "text": "NTP · 123",
+                        "index": 8
+                      },
+                      "135": {
+                        "text": "MS RPC · 135",
+                        "index": 9
+                      },
+                      "137": {
+                        "text": "NetBIOS · 137",
+                        "index": 10
+                      },
+                      "139": {
+                        "text": "NetBIOS · 139",
+                        "index": 11
+                      },
+                      "143": {
+                        "text": "IMAP · 143",
+                        "index": 12
+                      },
+                      "161": {
+                        "text": "SNMP · 161",
+                        "index": 13
+                      },
+                      "389": {
+                        "text": "LDAP · 389",
+                        "index": 14
+                      },
+                      "443": {
+                        "text": "HTTPS · 443",
+                        "index": 15
+                      },
+                      "445": {
+                        "text": "SMB · 445",
+                        "index": 16
+                      },
+                      "465": {
+                        "text": "SMTPS · 465",
+                        "index": 17
+                      },
+                      "587": {
+                        "text": "SMTP submission · 587",
+                        "index": 18
+                      },
+                      "993": {
+                        "text": "IMAPS · 993",
+                        "index": 19
+                      },
+                      "1080": {
+                        "text": "SOCKS · 1080",
+                        "index": 20
+                      },
+                      "1433": {
+                        "text": "MS SQL · 1433",
+                        "index": 21
+                      },
+                      "1521": {
+                        "text": "Oracle · 1521",
+                        "index": 22
+                      },
+                      "1723": {
+                        "text": "PPTP · 1723",
+                        "index": 23
+                      },
+                      "1900": {
+                        "text": "SSDP · 1900",
+                        "index": 24
+                      },
+                      "2222": {
+                        "text": "SSH alt · 2222",
+                        "index": 25
+                      },
+                      "2323": {
+                        "text": "Telnet alt · 2323",
+                        "index": 26
+                      },
+                      "3128": {
+                        "text": "HTTP proxy · 3128",
+                        "index": 27
+                      },
+                      "3306": {
+                        "text": "MySQL · 3306",
+                        "index": 28
+                      },
+                      "3389": {
+                        "text": "RDP · 3389",
+                        "index": 29
+                      },
+                      "5060": {
+                        "text": "SIP · 5060",
+                        "index": 30
+                      },
+                      "5432": {
+                        "text": "PostgreSQL · 5432",
+                        "index": 31
+                      },
+                      "5555": {
+                        "text": "ADB · 5555",
+                        "index": 32
+                      },
+                      "5900": {
+                        "text": "VNC · 5900",
+                        "index": 33
+                      },
+                      "6379": {
+                        "text": "Redis · 6379",
+                        "index": 34
+                      },
+                      "8080": {
+                        "text": "HTTP alt · 8080",
+                        "index": 35
+                      },
+                      "8443": {
+                        "text": "HTTPS alt · 8443",
+                        "index": 36
+                      },
+                      "8888": {
+                        "text": "HTTP alt · 8888",
+                        "index": 37
+                      },
+                      "9200": {
+                        "text": "Elasticsearch · 9200",
+                        "index": 38
+                      },
+                      "11211": {
+                        "text": "memcached · 11211",
+                        "index": 39
+                      },
+                      "27017": {
+                        "text": "MongoDB · 27017",
+                        "index": 40
+                      }
+                    }
+                  },
+                  {
+                    "type": "regex",
+                    "options": {
+                      "pattern": "^(\\d+)$",
+                      "result": {
+                        "text": "port $1",
+                        "index": 41
+                      }
+                    }
+                  }
+                ]
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "country"
+            },
+            "properties": [
+              {
+                "id": "mappings",
+                "value": [
+                  {
+                    "type": "special",
+                    "options": {
+                      "match": "empty",
+                      "result": {
+                        "text": "Unknown",
+                        "index": 0
+                      }
+                    }
+                  }
+                ]
+              }
+            ]
+          }
+        ]
+      },
+      "options": {
+        "showHeader": true,
+        "cellHeight": "sm",
+        "footer": {
+          "show": false
+        }
+      }
+    },
+    {
+      "id": 10,
+      "type": "stat",
+      "title": "Feed health",
+      "description": "Is the picture live? Last event: time since the last minute in which the pipeline recorded a blocked inbound event on the Internet side, what the map shows (normally under 2 min; red past 10 min: the feed or the recording stopped; 1 day means none for a day or more). GeoIP database: age of the oldest DB-IP database (refreshed monthly; red past 45 days, as the alert). Parse failures: log lines of the last hour that did not parse (a format change).",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "gridPos": {
+        "x": 20,
+        "y": 19,
+        "w": 4,
+        "h": 7
+      },
+      "timeFrom": "1h",
+      "hideTimeOverride": true,
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "expr": "time() - max(tlast_over_time(pfsense:firewall_events:count1m{zone=\"wan\", direction=\"in\", action=~\"block|reject\"}[1d])) or vector(86400)",
+          "legendFormat": "last event",
+          "instant": true,
+          "range": false
+        },
+        {
+          "refId": "B",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "expr": "(time() - min(alloy_geoip_database_build_timestamp_seconds)) / 86400",
+          "legendFormat": "GeoIP database",
+          "instant": true,
+          "range": false
+        },
+        {
+          "refId": "C",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "expr": "sum(sum_over_time(pfsense:firewall_parse_failed:count1m[1h])) or vector(0)",
+          "legendFormat": "parse failures (1 h)",
+          "instant": true,
+          "range": false
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "decimals": 0,
+          "color": {
+            "mode": "thresholds"
+          },
+          "noValue": "unknown"
+        },
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "last event"
+            },
+            "properties": [
+              {
+                "id": "unit",
+                "value": "s"
               },
               {
                 "id": "thresholds",
@@ -714,12 +1415,16 @@
                   "mode": "absolute",
                   "steps": [
                     {
-                      "color": "red",
+                      "color": "green",
                       "value": null
                     },
                     {
-                      "color": "green",
-                      "value": 1
+                      "color": "orange",
+                      "value": 300
+                    },
+                    {
+                      "color": "red",
+                      "value": 600
                     }
                   ]
                 }
@@ -729,18 +1434,16 @@
           {
             "matcher": {
               "id": "byName",
-              "options": "Value #B"
+              "options": "GeoIP database"
             },
             "properties": [
               {
-                "id": "displayName",
-                "value": "lines not parsed"
+                "id": "unit",
+                "value": "suffix: days"
               },
               {
-                "id": "color",
-                "value": {
-                  "mode": "thresholds"
-                }
+                "id": "noValue",
+                "value": "unknown"
               },
               {
                 "id": "thresholds",
@@ -748,12 +1451,48 @@
                   "mode": "absolute",
                   "steps": [
                     {
-                      "color": "text",
+                      "color": "green",
+                      "value": null
+                    },
+                    {
+                      "color": "orange",
+                      "value": 35
+                    },
+                    {
+                      "color": "red",
+                      "value": 45
+                    }
+                  ]
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "parse failures (1 h)"
+            },
+            "properties": [
+              {
+                "id": "unit",
+                "value": "none"
+              },
+              {
+                "id": "thresholds",
+                "value": {
+                  "mode": "absolute",
+                  "steps": [
+                    {
+                      "color": "green",
                       "value": null
                     },
                     {
                       "color": "orange",
                       "value": 1
+                    },
+                    {
+                      "color": "red",
+                      "value": 100
                     }
                   ]
                 }
@@ -763,377 +1502,25 @@
         ]
       },
       "options": {
-        "colorMode": "value",
-        "graphMode": "none",
-        "justifyMode": "center",
-        "textMode": "value_and_name",
         "reduceOptions": {
           "calcs": [
             "lastNotNull"
           ],
           "fields": "",
           "values": false
-        }
-      },
-      "timeFrom": "5m"
-    },
-    {
-      "id": 20,
-      "type": "timeseries",
-      "title": "Blocked and allowed inbound events (6 h)",
-      "datasource": {
-        "type": "loki",
-        "uid": "loki"
-      },
-      "gridPos": {
-        "x": 0,
-        "y": 29,
-        "w": 12,
-        "h": 8
-      },
-      "description": "Inbound events on the Internet side by action. Allowed events appear only for rules that log.",
-      "targets": [
-        {
-          "refId": "A",
-          "datasource": {
-            "type": "loki",
-            "uid": "loki"
-          },
-          "expr": "sum by (action) (count_over_time({job=\"pfsense-filterlog\", zone=\"wan\", direction=\"in\", parse=\"ok\"} [$__interval]))",
-          "queryType": "range",
-          "legendFormat": "{{action}}"
-        }
-      ],
-      "interval": "1m",
-      "maxDataPoints": 400,
-      "fieldConfig": {
-        "defaults": {
-          "unit": "none",
-          "min": 0,
-          "noValue": "No events in this window",
-          "custom": {
-            "drawStyle": "bars",
-            "lineWidth": 1,
-            "fillOpacity": 60,
-            "showPoints": "never",
-            "stacking": {
-              "mode": "normal"
-            }
-          }
         },
-        "overrides": []
-      },
-      "options": {
-        "legend": {
-          "displayMode": "list",
-          "placement": "bottom"
-        },
-        "tooltip": {
-          "mode": "multi",
-          "sort": "desc"
+        "orientation": "vertical",
+        "textMode": "value_and_name",
+        "colorMode": "background",
+        "graphMode": "none",
+        "justifyMode": "center",
+        "wideLayout": true,
+        "showPercentChange": false,
+        "text": {
+          "titleSize": 14,
+          "valueSize": 26
         }
-      },
-      "timeFrom": "6h"
-    },
-    {
-      "id": 21,
-      "type": "timeseries",
-      "title": "WAN events per minute (6 h)",
-      "datasource": {
-        "type": "loki",
-        "uid": "loki"
-      },
-      "gridPos": {
-        "x": 12,
-        "y": 29,
-        "w": 12,
-        "h": 8
-      },
-      "description": "Every logged event on the Internet side, by direction.",
-      "targets": [
-        {
-          "refId": "A",
-          "datasource": {
-            "type": "loki",
-            "uid": "loki"
-          },
-          "expr": "sum by (direction) (rate({job=\"pfsense-filterlog\", zone=\"wan\", parse=\"ok\"} [$__interval])) * 60",
-          "queryType": "range",
-          "legendFormat": "{{direction}}"
-        }
-      ],
-      "interval": "1m",
-      "maxDataPoints": 400,
-      "fieldConfig": {
-        "defaults": {
-          "unit": "none",
-          "min": 0,
-          "noValue": "No events in this window",
-          "custom": {
-            "drawStyle": "line",
-            "lineWidth": 1,
-            "fillOpacity": 10,
-            "showPoints": "never",
-            "stacking": {
-              "mode": "none"
-            }
-          }
-        },
-        "overrides": []
-      },
-      "options": {
-        "legend": {
-          "displayMode": "list",
-          "placement": "bottom"
-        },
-        "tooltip": {
-          "mode": "multi",
-          "sort": "desc"
-        }
-      },
-      "timeFrom": "6h"
-    },
-    {
-      "id": 22,
-      "type": "timeseries",
-      "title": "Blocked events by protocol (6 h)",
-      "datasource": {
-        "type": "loki",
-        "uid": "loki"
-      },
-      "gridPos": {
-        "x": 0,
-        "y": 37,
-        "w": 12,
-        "h": 8
-      },
-      "description": "Blocked inbound WAN events by protocol.",
-      "targets": [
-        {
-          "refId": "A",
-          "datasource": {
-            "type": "loki",
-            "uid": "loki"
-          },
-          "expr": "sum by (protocol) (count_over_time({job=\"pfsense-filterlog\", zone=\"wan\", direction=\"in\", action=~\"block|reject\", parse=\"ok\"} [$__interval]))",
-          "queryType": "range",
-          "legendFormat": "{{protocol}}"
-        }
-      ],
-      "interval": "1m",
-      "maxDataPoints": 400,
-      "fieldConfig": {
-        "defaults": {
-          "unit": "none",
-          "min": 0,
-          "noValue": "No events in this window",
-          "custom": {
-            "drawStyle": "bars",
-            "lineWidth": 1,
-            "fillOpacity": 60,
-            "showPoints": "never",
-            "stacking": {
-              "mode": "normal"
-            }
-          }
-        },
-        "overrides": []
-      },
-      "options": {
-        "legend": {
-          "displayMode": "list",
-          "placement": "bottom"
-        },
-        "tooltip": {
-          "mode": "multi",
-          "sort": "desc"
-        }
-      },
-      "timeFrom": "6h"
-    },
-    {
-      "id": 23,
-      "type": "timeseries",
-      "title": "Blocked events by firewall rule (6 h)",
-      "datasource": {
-        "type": "loki",
-        "uid": "loki"
-      },
-      "gridPos": {
-        "x": 12,
-        "y": 37,
-        "w": 12,
-        "h": 8
-      },
-      "description": "The rules' tracker identifiers, as pfSense logs them; the eight largest of each step.",
-      "targets": [
-        {
-          "refId": "A",
-          "datasource": {
-            "type": "loki",
-            "uid": "loki"
-          },
-          "expr": "topk(8, sum by (rule) (count_over_time({job=\"pfsense-filterlog\", zone=\"wan\", direction=\"in\", action=~\"block|reject\", parse=\"ok\"} | rule!=\"\" [$__interval])))",
-          "queryType": "range",
-          "legendFormat": "rule {{rule}}"
-        }
-      ],
-      "interval": "1m",
-      "maxDataPoints": 400,
-      "fieldConfig": {
-        "defaults": {
-          "unit": "none",
-          "min": 0,
-          "noValue": "No events in this window",
-          "custom": {
-            "drawStyle": "bars",
-            "lineWidth": 1,
-            "fillOpacity": 60,
-            "showPoints": "never",
-            "stacking": {
-              "mode": "normal"
-            }
-          }
-        },
-        "overrides": []
-      },
-      "options": {
-        "legend": {
-          "displayMode": "list",
-          "placement": "bottom"
-        },
-        "tooltip": {
-          "mode": "multi",
-          "sort": "desc"
-        }
-      },
-      "timeFrom": "6h"
-    },
-    {
-      "id": 24,
-      "type": "timeseries",
-      "title": "Blocked TCP SYN events (6 h)",
-      "datasource": {
-        "type": "loki",
-        "uid": "loki"
-      },
-      "gridPos": {
-        "x": 0,
-        "y": 45,
-        "w": 12,
-        "h": 8
-      },
-      "description": "Blocked inbound WAN events that were connection openings (SYN set alone).",
-      "targets": [
-        {
-          "refId": "A",
-          "datasource": {
-            "type": "loki",
-            "uid": "loki"
-          },
-          "expr": "sum(count_over_time({job=\"pfsense-filterlog\", zone=\"wan\", direction=\"in\", action=~\"block|reject\", protocol=\"tcp\", parse=\"ok\"} | tcp_flags=\"S\" [$__interval]))",
-          "queryType": "range",
-          "legendFormat": "SYN"
-        }
-      ],
-      "interval": "1m",
-      "maxDataPoints": 400,
-      "fieldConfig": {
-        "defaults": {
-          "unit": "none",
-          "min": 0,
-          "noValue": "No events in this window",
-          "custom": {
-            "drawStyle": "line",
-            "lineWidth": 1,
-            "fillOpacity": 10,
-            "showPoints": "never",
-            "stacking": {
-              "mode": "none"
-            }
-          }
-        },
-        "overrides": []
-      },
-      "options": {
-        "legend": {
-          "displayMode": "list",
-          "placement": "bottom"
-        },
-        "tooltip": {
-          "mode": "multi",
-          "sort": "desc"
-        }
-      },
-      "timeFrom": "6h"
-    },
-    {
-      "id": 25,
-      "type": "timeseries",
-      "title": "Blocked events against 24 h earlier (6 h)",
-      "datasource": {
-        "type": "loki",
-        "uid": "loki"
-      },
-      "gridPos": {
-        "x": 12,
-        "y": 45,
-        "w": 12,
-        "h": 8
-      },
-      "description": "The same window one day before, to show a change in the inbound pattern.",
-      "targets": [
-        {
-          "refId": "A",
-          "datasource": {
-            "type": "loki",
-            "uid": "loki"
-          },
-          "expr": "sum(count_over_time({job=\"pfsense-filterlog\", zone=\"wan\", direction=\"in\", action=~\"block|reject\", parse=\"ok\"} [$__interval]))",
-          "queryType": "range",
-          "legendFormat": "now"
-        },
-        {
-          "refId": "B",
-          "datasource": {
-            "type": "loki",
-            "uid": "loki"
-          },
-          "expr": "sum(count_over_time({job=\"pfsense-filterlog\", zone=\"wan\", direction=\"in\", action=~\"block|reject\", parse=\"ok\"} [$__interval] offset 24h))",
-          "queryType": "range",
-          "legendFormat": "24 h earlier"
-        }
-      ],
-      "interval": "1m",
-      "maxDataPoints": 400,
-      "fieldConfig": {
-        "defaults": {
-          "unit": "none",
-          "min": 0,
-          "noValue": "No events in this window",
-          "custom": {
-            "drawStyle": "line",
-            "lineWidth": 1,
-            "fillOpacity": 10,
-            "showPoints": "never",
-            "stacking": {
-              "mode": "none"
-            }
-          }
-        },
-        "overrides": []
-      },
-      "options": {
-        "legend": {
-          "displayMode": "list",
-          "placement": "bottom"
-        },
-        "tooltip": {
-          "mode": "multi",
-          "sort": "desc"
-        }
-      },
-      "timeFrom": "6h"
+      }
     }
   ]
 }

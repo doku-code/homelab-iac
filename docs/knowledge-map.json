@@ -8327,12 +8327,17 @@
     {
       "id": "GUIDE-security-dashboards",
       "title": "Security dashboards",
-      "summary": "The Grafana folder Security: Security Operations and Firewall Analytics, what they query and cost, how the live map's plugin and geometry are provisioned, what to check after deployment",
+      "summary": "The Grafana folder Security: Security Operations (the event-driven live map wall) and Firewall Analytics, what they query and cost, how the live map draws and its delay, what to check after deployment",
       "importance": 3,
       "lifecycle": "active",
       "topics": [],
       "applies_to": [],
-      "source_paths": [],
+      "source_paths": [
+        "services/observability/panels/security-map.js",
+        "services/observability/dashboards/Security/security-operations.json",
+        "tests/security-map.py",
+        "tests/security-dashboards.py"
+      ],
       "last_verified": null,
       "review_after": null,
       "type": "guide",
@@ -8349,15 +8354,22 @@
       "version": null,
       "headings": [
         "Security dashboards",
+        "Security Operations",
         "Live map",
-        "Security Operations: overview and activity",
         "Firewall Analytics",
-        "Live map files and load",
+        "Live map files",
         "Files",
         "Deploying and checking the other panels",
         "Deploying and checking the live map"
       ],
-      "relations": {},
+      "relations": {
+        "source_paths": [
+          "services/observability/panels/security-map.js",
+          "services/observability/dashboards/Security/security-operations.json",
+          "tests/security-map.py",
+          "tests/security-dashboards.py"
+        ]
+      },
       "backrefs": []
     },
     {

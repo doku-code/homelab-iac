@@ -1359,8 +1359,8 @@ def dashboard_folders():
     titles = [board["title"] for board in boards.values()]
     assert len(set(titles)) == len(titles) and max(len(t) for t in titles) <= 20, titles
     # No refresh faster than what it reads is collected: everything is read every 60 s (the switch too, since #319).
-    # Security Operations reads logs that arrive as they happen, not scraped series: its live map refreshes every 5 s.
-    assert all(board["refresh"] == ("5s" if name == "security-operations" else "1m") for name, board in boards.items())
+    # Security Operations: its live map replays the logs one refresh behind, every 10 s (work package #417).
+    assert all(board["refresh"] == ("10s" if name == "security-operations" else "1m") for name, board in boards.items())
     provider = yaml.safe_load(render_vm("dashboards.yml.j2"))["providers"]
     assert len(provider) == 1 and "folder" not in provider[0] and "folderUid" not in provider[0], "folders come from the files"
     assert provider[0]["options"] == {"path": "/var/lib/grafana/dashboards/homelab", "foldersFromFilesStructure": True}

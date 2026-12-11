@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
-"""The Security folder's dashboards (work package #402): what their queries select on, that they stay bounded, that
-the map gets numbers, and that variables and links lead somewhere. Static: no Grafana or Loki, so no query is run.
+"""The Security folder's dashboards (work packages #402, #417): what their queries select on, that they stay bounded,
+how many queries Security Operations sends per refresh and to which data source, that the map gets numbers, and that
+variables and links lead somewhere. Static: no Grafana, Loki or VictoriaMetrics, so no query is run.
 """
 import json
 import re
@@ -56,6 +57,33 @@ def query(expr, where):
     assert set(re.findall(r"\[([^\]]*)\]", plain)) <= {"$__range", "$__interval"}, (where, "a range of its own")
 
 
+VM = {"type": "prometheus", "uid": "prometheus"}
+DASHBOARD = {"type": "datasource", "uid": "-- Dashboard --"}
+# The metrics Loki's ruler records from the firewall log (work package #416's contract), with their labels, and the
+# GeoIP database's build time written by alloy-geoip (#406). No metric carries a source address.
+CONTRACT = {
+    "pfsense:firewall_events:count1m": {"zone", "action", "direction", "protocol"},
+    "pfsense:firewall_blocked_inbound:country:count1m": {"src_country_code", "src_country"},
+    "pfsense:firewall_blocked_inbound:port:count1m": {"dst_port", "protocol"},
+    "pfsense:firewall_blocked_inbound:network:count1m": {"src_asn", "src_as_org"},
+    "pfsense:firewall_blocked_inbound:sources:count1h": set(),
+    "pfsense:firewall_parse_failed:count1m": set(),
+    "alloy_geoip_database_build_timestamp_seconds": {"database", "source"},
+}
+
+
+def metrics(expr, where):
+    """A query on VictoriaMetrics reads only the contract's metrics and groups or selects only on their labels."""
+    names = set(re.findall(r"\b(pfsense:[a-z0-9_:]+|alloy_[a-z0-9_]+)", expr))
+    assert names and names <= set(CONTRACT), (where, names - set(CONTRACT))
+    known = set().union(*(CONTRACT[n] for n in names))
+    for metric, selector in re.findall(r"(pfsense:[a-z0-9_:]+|alloy_[a-z0-9_]+)\{([^}]*)\}", expr):
+        assert set(re.findall(r"(\w+)\s*(?:=~|!=|!~|=)", selector)) <= CONTRACT[metric], (where, selector)
+    for grouped in re.findall(r"by \(([^)]*)\)", expr):
+        assert {g.strip() for g in grouped.split(",")} <= known, (where, grouped)
+    assert "src_ip" not in expr, (where, "addresses stay in Loki")
+
+
 def links(node):
     if isinstance(node, dict):
         if "url" in node:
@@ -92,6 +120,13 @@ for name, board in boards.items():
     for panel in panels:
         for target in panel.get("targets", []):
             where = (name, panel["title"], target["refId"])
+            if target["datasource"] == VM:
+                assert name == "security-operations", (where, "Firewall Analytics reads the logs")
+                metrics(target["expr"], where)
+                continue
+            if target["datasource"] == DASHBOARD:
+                assert set(target) <= {"refId", "datasource", "panelId", "withTransforms"}, where
+                continue
             assert target["datasource"] == {"type": "loki", "uid": "loki"}, where
             expr = target["expr"]
             query(expr, where)
@@ -126,8 +161,67 @@ for name, board in boards.items():
             for item in pane["queries"]:
                 query(item["expr"], link["url"])
 
-# Security Operations refreshes every 5 s: no panel of it follows the picked range, so none can scan a long one.
-assert all(p.get("timeFrom") in ("5m", "1h", "6h") for p in boards["security-operations"]["panels"] if p["type"] != "text")
+# Security Operations (work package #417): a wall that refreshes every 10 s. No panel follows the picked range, so none
+# can scan a long one; the logs answer at most one log query (the live map's) and one instant query per refresh; every
+# other number comes from VictoriaMetrics; the ticker reuses the map's answer. One 1080p screen in kiosk mode (26 rows
+# of 30 px and their margins), about eight panels and the attribution, ranked bars and no pie.
+operations = boards["security-operations"]
+assert operations["refresh"] == "10s"
+assert all(p.get("timeFrom") in ("30s", "1h", "6h") for p in operations["panels"] if p["type"] != "text" and
+           p.get("datasource") != DASHBOARD)
+targets = [t for p in operations["panels"] for t in p.get("targets", [])]
+by_source = {}
+for target in targets:
+    by_source.setdefault(target["datasource"]["uid"], []).append(target)
+logs = [t for t in by_source["loki"] if t["expr"].startswith("{")]
+assert len(logs) == 1 and logs[0]["queryType"] == "range" and logs[0]["maxLines"] <= 500, "one bounded log query"
+assert [t["queryType"] for t in by_source["loki"] if t not in logs] == ["instant"], "one instant query, no Loki range metric query"
+assert set(by_source) == {"loki", "prometheus", "-- Dashboard --"} and len(by_source["-- Dashboard --"]) == 1
+assert len(by_source["prometheus"]) <= 10, "VictoriaMetrics answers the rest, cheaply"
+assert max(p["gridPos"]["y"] + p["gridPos"]["h"] for p in operations["panels"]) <= 26, "more than one screen"
+assert len(operations["panels"]) <= 10 and not [p for p in operations["panels"] if p["type"] == "piechart"]
+ranked = [p for p in operations["panels"] if p["type"] == "bargauge"]
+assert len(ranked) == 4 and all(p["options"]["reduceOptions"]["values"] and
+                                p["transformations"][-1]["options"]["sort"] == [{"field": "events", "desc": True}] for p in ranked)
+# Targeted services: the name of the service usually found on the port, and the number beside it.
+services = panel_of("security-operations", "Targeted services (1 h)")["fieldConfig"]["overrides"][0]
+assert services["matcher"]["options"] == "dst_port"
+mapped = services["properties"][0]["value"][0]["options"]
+assert {p: mapped[p]["text"] for p in ("22", "23", "445", "3389")} == {
+    "22": "SSH · 22", "23": "Telnet · 23", "445": "SMB · 445", "3389": "RDP · 3389"}
+assert all(m["text"].endswith(" · " + port) for port, m in mapped.items())
+# Every VictoriaMetrics query, exactly: what each number means rests on its window, its divisor and its function.
+# The rate is the mean per minute of the last ten one-minute samples, 0 after ten quiet minutes, yesterday's "no data"
+# until a day is recorded; the feed's age is that of the series the map shows (blocked inbound on the WAN), read with
+# MetricsQL's tlast_over_time (the time of the last sample, not its value), a day when there is none, so it turns red.
+BLOCKED_IN = 'pfsense:firewall_events:count1m{zone="wan", direction="in", action=~"block|reject"}'
+expected = {
+    ("Blocked inbound per minute", "A"): f"sum(sum_over_time({BLOCKED_IN}[10m])) / 10 or vector(0)",
+    ("Blocked inbound per minute", "B"): f"sum(sum_over_time({BLOCKED_IN}[10m] offset 1d)) / 10",
+    ("Distinct sources (1 h)", "A"): "max(last_over_time(pfsense:firewall_blocked_inbound:sources:count1h[5m]))",
+    ("Source countries (1 h)", "A"):
+        "sort_desc(topk(6, sum by (src_country) (sum_over_time(pfsense:firewall_blocked_inbound:country:count1m[1h]))))",
+    ("Targeted services (1 h)", "A"):
+        "sort_desc(topk(6, sum by (dst_port) (sum_over_time(pfsense:firewall_blocked_inbound:port:count1m[1h]))))",
+    ("Source networks (1 h)", "A"): "sort_desc(topk(6, sum by (src_as_org, src_asn) "
+                                    "(sum_over_time(pfsense:firewall_blocked_inbound:network:count1m[1h]))))",
+    ("Feed health", "A"): f"time() - max(tlast_over_time({BLOCKED_IN}[1d])) or vector(86400)",
+    ("Feed health", "B"): "(time() - min(alloy_geoip_database_build_timestamp_seconds)) / 86400",
+    ("Feed health", "C"): "sum(sum_over_time(pfsense:firewall_parse_failed:count1m[1h])) or vector(0)",
+}
+actual = {(p["title"], t["refId"]): t["expr"] for p in operations["panels"] for t in p.get("targets", [])
+          if t["datasource"] == VM}
+assert actual == expected, {k: v for k, v in actual.items() if expected.get(k) != v}
+health = panel_of("security-operations", "Feed health")
+assert health["options"]["colorMode"] == "background"
+assert [t["legendFormat"] for t in health["targets"]] == ["last event", "GeoIP database", "parse failures (1 h)"]
+steps = {o["matcher"]["options"]: [s["value"] for s in next(x["value"] for x in o["properties"] if x["id"] == "thresholds")["steps"]]
+         for o in health["fieldConfig"]["overrides"]}
+assert steps == {"last event": [None, 300, 600], "GeoIP database": [None, 35, 45], "parse failures (1 h)": [None, 1, 100]}
+# Rankings counted from each minute's 25 largest are lower bounds in a burst: their descriptions say so.
+for title in ("Targeted services (1 h)", "Source networks (1 h)"):
+    assert "lower bounds" in panel_of("security-operations", title)["description"], title
+assert "mean of the last ten minutes" in panel_of("security-operations", "Blocked inbound per minute")["description"]
 analytics = boards["firewall-analytics"]
 assert analytics["refresh"] == "1m" and analytics["time"] == {"from": "now-6h", "to": "now"}
 
@@ -154,14 +248,13 @@ assert markers["config"]["style"]["size"]["field"] == renamed["Value #A"]
 assert target["expr"].startswith("topk(300, sum by (src_lat, src_lon, ") and target["queryType"] == "instant"
 assert geomap["options"]["basemap"]["type"] == "geojson"
 
-# The port link carries the window its number was counted over; a rate compares across ranges; both time field names.
-assert panel_of("security-operations", "Most targeted destination port (1 h)")["fieldConfig"]["defaults"]["links"][0][
-    "url"].endswith("&from=now-1h&to=now")
+# A rate compares across ranges; both time field names.
 (over,) = panel_of("firewall-analytics", "Events over time, by action")["targets"]
 assert over["expr"].startswith("sum by (action) (rate(") and over["expr"].endswith(" * 60")
 organize = panel_of("firewall-analytics", "Recent events")["transformations"][-1]["options"]
 assert organize["renameByName"]["Time"] == organize["renameByName"]["timestamp"] == "time"
 (note,) = [p for p in analytics["panels"] if p["type"] == "text" and ATTRIBUTION not in p["options"]["content"]]
 assert "not a confirmed attack" in note["options"]["content"] and "approximate" in note["options"]["content"]
-print("PASS: the Security dashboards select on stream labels only, stay bounded, and their links and map fields resolve; "
-      "the DB-IP attribution under each map is their one outside link")
+print("PASS: the Security dashboards select on stream labels and contract metrics only, stay bounded (Security "
+      "Operations: one log and one instant query to Loki per 10 s refresh, the rest from VictoriaMetrics, one screen), "
+      "and their links and map fields resolve; the DB-IP attribution under each map is their one outside link")
