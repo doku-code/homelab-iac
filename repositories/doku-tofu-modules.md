@@ -8,7 +8,7 @@ editor: markdown
 
 # doku-tofu-modules
 
-> **Source:** doku-automation/doku-tofu-modules · commit [17faee8c5aa8](https://git.doku-lab.net/doku-automation/doku-tofu-modules/src/commit/17faee8c5aa8e12fcc6cc9e7255ee8b3b250a3f7/README.md) · `README.md` · [on v1.3.0](https://git.doku-lab.net/doku-automation/doku-tofu-modules/src/tag/v1.3.0/README.md)
+> **Source:** doku-automation/doku-tofu-modules · commit [3c6e3e7f05fc](https://git.doku-lab.net/doku-automation/doku-tofu-modules/src/commit/3c6e3e7f05fc9869c393398744fb554b0348ca38/README.md) · `README.md` · [on v1.4.0](https://git.doku-lab.net/doku-automation/doku-tofu-modules/src/tag/v1.4.0/README.md)
 
 Reusable OpenTofu modules for DokuLab (Proxmox VE via the `bpg/proxmox` provider), released as Git tags.
 Roots in other repositories consume a module by tag; nothing here holds state, credentials or environment data.
@@ -26,7 +26,7 @@ Reference a release tag, never a branch:
 
 ```hcl
 module "runner" {
-  source = "git::https://git.doku-lab.net/doku-automation/doku-tofu-modules.git//modules/headless-vm?ref=v1.3.0"
+  source = "git::https://git.doku-lab.net/doku-automation/doku-tofu-modules.git//modules/headless-vm?ref=v1.4.0"
   # inputs: see modules/headless-vm/README.md
 }
 ```
@@ -72,7 +72,7 @@ Proxmox. CI runs the same script on pull requests and pushes to `main` (`.forgej
 
 ## License
 
-[MIT](https://git.doku-lab.net/doku-automation/doku-tofu-modules/src/tag/v1.3.0/LICENSE)
+[MIT](https://git.doku-lab.net/doku-automation/doku-tofu-modules/src/tag/v1.4.0/LICENSE)
 
 ## Documentation of this release
 

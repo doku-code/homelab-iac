@@ -8,7 +8,7 @@ editor: markdown
 
 # headless-vm-disposable
 
-> **Source:** doku-automation/doku-tofu-modules · commit [17faee8c5aa8](https://git.doku-lab.net/doku-automation/doku-tofu-modules/src/commit/17faee8c5aa8e12fcc6cc9e7255ee8b3b250a3f7/modules/headless-vm-disposable/README.md) · `modules/headless-vm-disposable/README.md` · [on v1.3.0](https://git.doku-lab.net/doku-automation/doku-tofu-modules/src/tag/v1.3.0/modules/headless-vm-disposable/README.md)
+> **Source:** doku-automation/doku-tofu-modules · commit [3c6e3e7f05fc](https://git.doku-lab.net/doku-automation/doku-tofu-modules/src/commit/3c6e3e7f05fc9869c393398744fb554b0348ca38/modules/headless-vm-disposable/README.md) · `modules/headless-vm-disposable/README.md` · [on v1.4.0](https://git.doku-lab.net/doku-automation/doku-tofu-modules/src/tag/v1.4.0/modules/headless-vm-disposable/README.md)
 
 The [`headless-vm`](/repositories/doku-tofu-modules/modules/headless-vm) module for short-lived VMs (CI runners, test machines): same inputs,
 outputs, defaults and resource body, but **without** `lifecycle { prevent_destroy = true }`, so

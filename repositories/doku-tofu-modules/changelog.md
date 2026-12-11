@@ -8,7 +8,7 @@ editor: markdown
 
 # Changelog
 
-> **Source:** doku-automation/doku-tofu-modules · commit [17faee8c5aa8](https://git.doku-lab.net/doku-automation/doku-tofu-modules/src/commit/17faee8c5aa8e12fcc6cc9e7255ee8b3b250a3f7/CHANGELOG.md) · `CHANGELOG.md` · [on v1.3.0](https://git.doku-lab.net/doku-automation/doku-tofu-modules/src/tag/v1.3.0/CHANGELOG.md)
+> **Source:** doku-automation/doku-tofu-modules · commit [3c6e3e7f05fc](https://git.doku-lab.net/doku-automation/doku-tofu-modules/src/commit/3c6e3e7f05fc9869c393398744fb554b0348ca38/CHANGELOG.md) · `CHANGELOG.md` · [on v1.4.0](https://git.doku-lab.net/doku-automation/doku-tofu-modules/src/tag/v1.4.0/CHANGELOG.md)
 
 All notable changes to this repository are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); versions follow [SemVer](https://semver.org/)
@@ -21,6 +21,16 @@ as described in the README.
 - 2.0.0 will replace the exact `bpg/proxmox` pin (`0.112.0`, kept in 1.0.0 for a byte-identical move) with a
   version range in both modules, so consumers can upgrade the provider without a module release. It is a major
   release because it changes the provider constraint consumers resolve against.
+
+## \[1.4.0\] - 2026-12-10
+
+### Added
+
+- `serial_device` (`bool`, default `false`) input in `modules/headless-vm` and `modules/headless-vm-disposable`:
+  `true` adds one socket serial device (`serial0`), which stops the `serial-getty@ttyS0` restart loop of Debian
+  cloud-image guests and makes `qm terminal` work. The default renders no `serial_device` block, so a v1.3.0
+  consumer that does not pass it plans no changes. On a running VM the change needs a stop and start, which the
+  module does not do itself.
 
 ## \[1.3.0\] - 2026-12-10
 

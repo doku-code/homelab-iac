@@ -54,5 +54,5 @@ editor: markdown
 | [doku-netbox-sdk](/repositories/doku-netbox-sdk) | repository | v0.2.1 | doku-automation/doku-netbox-sdk, release v0.2.1 |
 | [doku-plane-sdk](/repositories/doku-plane-sdk) | repository | v0.3.0 | doku-automation/doku-plane-sdk, release v0.3.0 |
 | [doku-secrets-sdk](/repositories/doku-secrets-sdk) | repository | v0.1.0 | doku-automation/doku-secrets-sdk, release v0.1.0 |
-| [doku-tofu-modules](/repositories/doku-tofu-modules) | repository | v1.3.0 | doku-automation/doku-tofu-modules, release v1.3.0 |
+| [doku-tofu-modules](/repositories/doku-tofu-modules) | repository | v1.4.0 | doku-automation/doku-tofu-modules, release v1.4.0 |
 | [renovate-config](/repositories/renovate-config) | repository | v1.1.0 | doku-platform/renovate-config, release v1.1.0 |

@@ -8,7 +8,7 @@ editor: markdown
 
 # headless-vm
 
-> **Source:** doku-automation/doku-tofu-modules · commit [17faee8c5aa8](https://git.doku-lab.net/doku-automation/doku-tofu-modules/src/commit/17faee8c5aa8e12fcc6cc9e7255ee8b3b250a3f7/modules/headless-vm/README.md) · `modules/headless-vm/README.md` · [on v1.3.0](https://git.doku-lab.net/doku-automation/doku-tofu-modules/src/tag/v1.3.0/modules/headless-vm/README.md)
+> **Source:** doku-automation/doku-tofu-modules · commit [3c6e3e7f05fc](https://git.doku-lab.net/doku-automation/doku-tofu-modules/src/commit/3c6e3e7f05fc9869c393398744fb554b0348ca38/modules/headless-vm/README.md) · `modules/headless-vm/README.md` · [on v1.4.0](https://git.doku-lab.net/doku-automation/doku-tofu-modules/src/tag/v1.4.0/modules/headless-vm/README.md)
 
 One headless Proxmox VE VM (`proxmox_virtual_environment_vm.this`) for the `bpg/proxmox` provider:
 q35, VirtIO SCSI single, one VirtIO NIC (Proxmox firewall on by default), QEMU guest agent, a disk
@@ -50,7 +50,7 @@ module "runner" {
 }
 ```
 
-A complete root is in [`examples/headless-vm`](https://git.doku-lab.net/doku-automation/doku-tofu-modules/src/tag/v1.3.0/examples/headless-vm/).
+A complete root is in [`examples/headless-vm`](https://git.doku-lab.net/doku-automation/doku-tofu-modules/src/tag/v1.4.0/examples/headless-vm/).
 
 ## Requirements
 
@@ -79,6 +79,7 @@ A complete root is in [`examples/headless-vm`](https://git.doku-lab.net/doku-aut
 | `network_firewall` | `bool` | `true` | Proxmox firewall on the NIC (`network_device.firewall`). `true` is the value the module fixed up to v1.2.0. Since v1.3.0. |
 | `network_queues` | `number` | `0` | VirtIO multiqueue (`network_device.queues`), a whole number from `0` (off, the provider default, unchanged from v1.2.0) to `64`. Since v1.3.0. |
 | `data_disks` | `list(object({ interface = string, size = number, datastore_id = optional(string), discard = optional(string, "ignore"), ssd = optional(bool, false), iothread = optional(bool, false) }))` | `[]` | Extra empty disks with `file_format = "raw"` and no `import_from`, rendered after the OS disk in list order (`disk[1]`, `disk[2]`, …), so `disk[0]` stays the imported disk whose `import_from` is ignored. `interface` is one of `scsi1` to `scsi7`, each used once, and the list must be in ascending interface order (`scsi1` before `scsi2`, gaps allowed), so the disk indexes follow the interfaces; `size` is whole GB (at least 1); `datastore_id` null or omitted means `profile.disk_datastore`, an empty string is refused; `discard` is `"on"` or `"ignore"`. `[]` renders only the OS disk, as in v1.2.0. Since v1.3.0. |
+| `serial_device` | `bool` | `false` | Add one socket serial device (`serial0`). `false` leaves `serial_device` unset, so the plan is unchanged from v1.3.0. Since v1.4.0; see [Serial console](#serial-console). |
 
 ## Outputs
 
@@ -91,6 +92,16 @@ A complete root is in [`examples/headless-vm`](https://git.doku-lab.net/doku-aut
 - `reboot_after_update = false`, `machine = "q35"`, `scsi_hardware = "virtio-scsi-single"`, `boot_order = ["scsi0"]`, `operating_system.type = "l26"`, agent enabled.
 - `lifecycle`: `prevent_destroy = true`; `ignore_changes = [started, disk[0].import_from]`, so a stopped/started VM
   or a VM live-migrated to a node with its own image copy is not touched.
+
+## Serial console
+
+The Debian cloud image boots with `console=ttyS0`. On a VM without a serial device `serial-getty@ttyS0` then fails
+and restarts every 10 seconds, which fills the journal. `serial_device = true` gives the VM the port, and
+`qm terminal <vmid>` on the node then reaches a console.
+
+Setting it on an existing VM is an in-place update. The module never reboots (`reboot_after_update = false`), so on
+a running VM the provider warns that a reboot is required; the device appears after the VM's next stop and start.
+Plan that for guests that matter instead of forcing it.
 
 ## Guest agent wait
 

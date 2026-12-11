@@ -10,7 +10,7 @@ editor: markdown
 
 # DokuLab documentation
 
-> Generated from Git by `scripts/wiki-export.py`: export of Homelab/homelab-iac at [37dafc9b5089](https://git.doku-lab.net/Homelab/homelab-iac/commit/37dafc9b5089f709091af5e592385f765cde163a). Each repository owns its documentation: change it there, never here. Every page names its repository, commit and path.
+> Generated from Git by `scripts/wiki-export.py`: export of Homelab/homelab-iac at [4878efde8303](https://git.doku-lab.net/Homelab/homelab-iac/commit/4878efde8303d1fc1ab04f58e9e10f6758e7dfa7). Each repository owns its documentation: change it there, never here. Every page names its repository, commit and path.
 
 ## Using the platform
 
@@ -44,11 +44,11 @@ The DokuLab repositories, their published releases and how the program builds th
 
 | Repository | Published revision | Status | Documents |
 |------------|--------------------|--------|-----------|
-| [Homelab/homelab-iac](/repositories/homelab-iac) | main at [37dafc9b5089](https://git.doku-lab.net/Homelab/homelab-iac/commit/37dafc9b5089f709091af5e592385f765cde163a) | live, public | 130 |
+| [Homelab/homelab-iac](/repositories/homelab-iac) | main at [4878efde8303](https://git.doku-lab.net/Homelab/homelab-iac/commit/4878efde8303d1fc1ab04f58e9e10f6758e7dfa7) | live, public | 130 |
 | [doku-automation/doku-secrets-sdk](/repositories/doku-secrets-sdk) | v0.1.0 at [d161b01327a8](https://git.doku-lab.net/doku-automation/doku-secrets-sdk/commit/d161b01327a80a267cd848b18793260d1e4b0250) | public | 3 |
 | [doku-automation/doku-netbox-sdk](/repositories/doku-netbox-sdk) | v0.2.1 at [9f332b17e268](https://git.doku-lab.net/doku-automation/doku-netbox-sdk/commit/9f332b17e26884ec4400ebae2d23bf175b356bf8) | public | 3 |
 | [doku-platform/renovate-config](/repositories/renovate-config) | v1.1.0 at [ced0678ff0ea](https://git.doku-lab.net/doku-platform/renovate-config/commit/ced0678ff0eaae510b3a960abbc9efce2b23d554) | public | 1 |
-| [doku-automation/doku-tofu-modules](/repositories/doku-tofu-modules) | v1.3.0 at [17faee8c5aa8](https://git.doku-lab.net/doku-automation/doku-tofu-modules/commit/17faee8c5aa8e12fcc6cc9e7255ee8b3b250a3f7) | public | 8 |
+| [doku-automation/doku-tofu-modules](/repositories/doku-tofu-modules) | v1.4.0 at [3c6e3e7f05fc](https://git.doku-lab.net/doku-automation/doku-tofu-modules/commit/3c6e3e7f05fc9869c393398744fb554b0348ca38) | public | 8 |
 | [doku-automation/doku-ansible-collection](/repositories/doku-ansible-collection) | v0.2.0 at [564e51068237](https://git.doku-lab.net/doku-automation/doku-ansible-collection/commit/564e5106823730ea4cbc12ceb0dc5ca0fc299b05) | public | 8 |
 | [doku-automation/doku-plane-sdk](/repositories/doku-plane-sdk) | v0.3.0 at [0ce9d769e79f](https://git.doku-lab.net/doku-automation/doku-plane-sdk/commit/0ce9d769e79fccb4d632541a0c7f3cbf095b77a0) | public, to be archived (Plane decommissioned, TASK-126): releases and package versions kept; the lead archives the repo… | 4 |
 

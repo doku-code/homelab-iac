@@ -5,7 +5,7 @@
     {
       "repository": "Homelab/homelab-iac",
       "ref": "branch/main",
-      "commit": "37dafc9b5089f709091af5e592385f765cde163a",
+      "commit": "4878efde8303d1fc1ab04f58e9e10f6758e7dfa7",
       "documents": 130
     },
     {
@@ -28,8 +28,8 @@
     },
     {
       "repository": "doku-automation/doku-tofu-modules",
-      "ref": "tag/v1.3.0",
-      "commit": "17faee8c5aa8e12fcc6cc9e7255ee8b3b250a3f7",
+      "ref": "tag/v1.4.0",
+      "commit": "3c6e3e7f05fc9869c393398744fb554b0348ca38",
       "documents": 8
     },
     {
