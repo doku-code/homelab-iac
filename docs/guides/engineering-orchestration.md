@@ -9,13 +9,13 @@ tags:
 - orchestration
 - claude-code
 editor: markdown
-date: '2026-12-10T00:00:00.000Z'
+date: '2026-12-11T00:00:00.000Z'
 dateCreated: '2026-12-04T00:00:00.000Z'
 ---
 
 # Engineering orchestration
 
-> **ID:** GUIDE-engineering-orchestration · **Type:** guide · **Status:** current · **Updated:** 2026-12-10 · **Source:** Homelab/homelab-iac · commit [857ac539aa86](https://git.doku-lab.net/Homelab/homelab-iac/src/commit/857ac539aa86cbf248b93fb3ea99dd77ed2252a9/docs/guides/engineering-orchestration.md) · `docs/guides/engineering-orchestration.md` · [on main](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/docs/guides/engineering-orchestration.md)
+> **ID:** GUIDE-engineering-orchestration · **Type:** guide · **Status:** current · **Updated:** 2026-12-11 · **Source:** Homelab/homelab-iac · commit [6be70e97ef72](https://git.doku-lab.net/Homelab/homelab-iac/src/commit/6be70e97ef72e3d60cb98fafd58e144d2995945e/docs/guides/engineering-orchestration.md) · `docs/guides/engineering-orchestration.md` · [on main](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/docs/guides/engineering-orchestration.md)
 >
 > **Related:** [M016 — Engineering orchestration and the modular platform program](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/milestones/M016-engineering-orchestration-and-the-modular-platform-program.md) · [TASK-047 — Orchestration foundations: lead role, worker boundaries, program backlog fields and session recovery](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/tasks/TASK-047-orchestration-foundations-lead-role-worker-boundaries-progra.md) · [TASK-048 — Separate Unix identity for delegated worker sessions on mgmt-control-01](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/tasks/TASK-048-separate-unix-identity-for-delegated-worker-sessions-on-mgmt.md) · [TASK-056 — Plane as the program's task interface: API integration for tasks, dependencies, boards and agent assignments](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/tasks/TASK-056-plane-as-the-program-s-task-interface-api-integration-for-ta.md) · [TASK-064 — Enforced pre-merge validation of homelab-iac merge candidates](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/tasks/TASK-064-enforced-pre-merge-validation-of-homelab-iac-merge-candidate.md) · [TASK-097 — Cutover to OpenProject as the one operational backlog, lead scheduling through it, and the live acceptance scenario](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/tasks/TASK-097-cutover-to-openproject-as-the-one-operational-backlog-lead-s.md) · [Current handoff and next steps](/docs/handoff) · [Plane Community Edition on k3s](/docs/guides/plane) · [Project agent contract](/docs/guides/agent-worker-rules) · [OpenProject cutover runbook](/docs/guides/openproject-cutover-runbook) · [ADR-021: autonomous engineering program, standing authorization and repository organizations](/docs/decisions/adr-021-autonomous-engineering-program-standing-authorization-approv) · [ADR-030 — OpenProject owns the operational backlog after the cutover; Git keeps desired state, decisions and evidence](/docs/decisions/adr-030-openproject-owns-the-operational-backlog-after-the-cutover-g) · [DokuLab engineering program](/docs/architecture/dokulab-program)
 
@@ -138,6 +138,13 @@ TASK-096, as the lead's service account (`OPENPROJECT_LEAD_TOKEN` at `/openproje
 before anything else is read, an administrator token and an account whose login is not `structure.yaml`
 `users.lead.login` (an account can read its own login). `OPENPROJECT_PREFIX=scratch-` works on the scratch hierarchy
 for every target. OpenProject is the inbox and the acknowledgement: nothing is queued locally, nothing is replayed.
+
+**Scope.** The orchestration scope is the hierarchy declared in `services/openproject/structure.yaml`. Projects of
+other owners hosted on the same OpenProject, Forgejo or Grafana are never selected, assigned, monitored or reviewed by
+this repository's sessions; maintaining the shared service is not managing the projects on it. The saved queries and
+the notifications are global, so `make openproject-ready` and the cycle leave other projects' work packages and
+notifications out and print only how many; `make openproject-ack` leaves such a notification unread. The dispatcher
+and `make openproject-wait` apply the same rule to notifications: one of another project is no event.
 
 **Live status:** first live run on the scratch hierarchy, 2026-12-07 22:45Z-22:47Z (OpenProject 18.0.1; the evidence
 is in TASK-096). The ready work, the cycle, assign, release and the refusal of a second assign while a line holds the
