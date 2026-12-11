@@ -525,7 +525,35 @@ file="$STUB/served/$(printf %s "$url" | tr -c 'A-Za-z0-9.-' _)"
 [ -f "$file" ] || exit 22
 cp "$file" "$out"
 """)
-        (bin_dir / "systemctl").write_text('#!/bin/bash\necho "$*" >>"$STUB/systemctl"\n')
+        # systemctl: is-active answers "active" unless ALLOY_DOWN_AFTER_RESTART is set and a restart happened in this run
+        # (Alloy refused the new databases); try-restart fails with FAIL_RESTART. Only the other calls are recorded.
+        (bin_dir / "systemctl").write_text("""#!/bin/bash
+if [ "$1" = is-active ]; then
+  [ -n "${ALLOY_DOWN_AFTER_RESTART:-}" ] && [ -e "$STUB/restarted" ] && exit 3
+  exit 0
+fi
+echo "$*" >>"$STUB/systemctl"
+touch "$STUB/restarted"
+[ -z "${FAIL_RESTART:-}" ] || exit 1
+""")
+        # mktemp that fails with FAIL_MKTEMP: the run dies early (set -e), before any download.
+        real_mktemp = shutil.which("mktemp")
+        (bin_dir / "mktemp").write_text(f"""#!/bin/bash
+[ -z "${{FAIL_MKTEMP:-}}" ] || exit 1
+exec {real_mktemp} "$@"
+""")
+        # id and setpriv: with FAKE_ROOT, the script believes it runs as root and drops to nobody for each lookup.
+        real_id = shutil.which("id")
+        (bin_dir / "id").write_text(f"""#!/bin/bash
+if [ -n "${{FAKE_ROOT:-}}" ] && [ "$1" = -u ]; then echo 0; exit 0; fi
+exec {real_id} "$@"
+""")
+        (bin_dir / "setpriv").write_text("""#!/bin/bash
+echo "$*" >>"$STUB/setpriv"
+while [ $# -gt 0 ] && [ "$1" != -- ]; do shift; done
+shift
+exec "$@"
+""")
         # install that fails part-way (a full disk) when FAIL_INSTALL is set: a partial file is left at the target.
         real_install = shutil.which("install")
         (bin_dir / "install").write_text(f"""#!/bin/bash
@@ -533,16 +561,17 @@ if [ -n "${{FAIL_INSTALL:-}}" ]; then printf partial >"${{@: -1}}"; exit 1; fi
 exec {real_install} "$@"
 """)
         # mmdblookup: a file holding "nolookup" answers nothing (exit 6, as libmaxminddb for an address it lacks);
-        # --verbose prints the metadata's build time as mmdblookup does.
+        # --verbose prints the metadata's build time as mmdblookup does: "epoch=<n>" in the file, else 1796092966.
         (bin_dir / "mmdblookup").write_text("""#!/bin/bash
 file= ip= verbose=
 while [ $# -gt 0 ]; do case $1 in --file) file=$2; shift ;; --ip) ip=$2; shift ;; --verbose) verbose=1 ;; esac; shift; done
 echo "$ip" >>"$STUB/lookups"
-[ -z "$verbose" ] || echo "    Build epoch:   1796092966 (2026-12-01 02:42:46 UTC)"
+epoch=$(grep -a -o 'epoch=[0-9]*' "$file" | head -n 1 | cut -d= -f2)
+[ -z "$verbose" ] || echo "    Build epoch:   ${epoch:-1796092966} (a date)"
 if grep -q -a nolookup "$file"; then echo "  Could not find an entry for this IP address ($ip)"; exit 6; fi
 echo '  "XX" <utf8_string>'
 """)
-        for stub in ("curl", "systemctl", "install", "mmdblookup"):
+        for stub in ("curl", "systemctl", "install", "mmdblookup", "mktemp", "id", "setpriv"):
             (bin_dir / stub).chmod(0o755)
 
         def serve(url, content):
@@ -552,8 +581,8 @@ echo '  "XX" <utf8_string>'
             env = {"PATH": f"{bin_dir}:{os.environ['PATH']}", "STUB": directory, "GEOIP_DIR": str(data),
                    "GEOIP_PLACEHOLDERS": str(PLACEHOLDERS), "GEOIP_MAX_DOWNLOAD": "1000000", "GEOIP_MAX_DATABASE": "100000",
                    "GEOIP_MAX_AGE_DAYS": "30", "CREDENTIALS_DIRECTORY": str(credentials), "GEOIP_CITY_MIN_SIZE": "100",
-                   "GEOIP_ASN_MIN_SIZE": "100", "GEOIP_METRICS_DIR": str(metrics_dir), **settings}
-            for name in ("calls", "systemctl", "lookups"):
+                   "GEOIP_ASN_MIN_SIZE": "100", "GEOIP_METRICS_DIR": str(metrics_dir), "GEOIP_SETTLE_SECONDS": "0", **settings}
+            for name in ("calls", "systemctl", "lookups", "restarted", "setpriv"):
                 (base / name).unlink(missing_ok=True)
             result = subprocess.run([bash, str(UPDATER), command], env=env, capture_output=True, text=True)
             restarts = (base / "systemctl").read_text().splitlines() if (base / "systemctl").exists() else []
@@ -607,12 +636,62 @@ echo '  "XX" <utf8_string>'
         for kind in ("city", "asn"):
             assert f'alloy_geoip_database_build_timestamp_seconds{{database="{kind}",source="test"}} 1796092966' in written
 
-        # The same content again: nothing installed, no restart.
-        result, restarts, _ = run("update", **source)
-        assert result.returncode == 0 and restarts == [] and content("city") == city
+        assert not list(data.glob("*.prev")), "the previous databases go once Alloy is active with the new ones"
 
+        # The same content again: nothing installed, no restart. As root, every lookup of a downloaded file runs as nobody.
+        result, restarts, _ = run("update", FAKE_ROOT="1", **source)
+        assert result.returncode == 0 and restarts == [] and content("city") == city, result.stdout + result.stderr
+        dropped = (base / "setpriv").read_text().splitlines()
+        assert len(dropped) >= 4 and all(d.startswith("--reuid=nobody --regid=nogroup --clear-groups -- mmdblookup ") for d in dropped), dropped
+
+        # Never back in time: an older build (last month's file after a timeout) stays out, and that is no failure.
+        older = b"older city epoch=1793000000 " + placeholder["city"]
+        archive = io.BytesIO()
+        with tarfile.open(fileobj=archive, mode="w:gz") as tar:
+            info = tarfile.TarInfo("GeoLite2-City_20261101/GeoLite2-City.mmdb")
+            info.size = len(older)
+            tar.addfile(info, io.BytesIO(older))
         served_city = (served / re.sub(r"[^A-Za-z0-9.-]", "_", "https://example.invalid/city.tar.gz")).read_bytes()
         served_sha = (served / re.sub(r"[^A-Za-z0-9.-]", "_", "https://example.invalid/city.tar.gz.sha256")).read_bytes()
+        serve("https://example.invalid/city.tar.gz", archive.getvalue())
+        serve("https://example.invalid/city.tar.gz.sha256", (hashlib.sha256(archive.getvalue()).hexdigest() + "  x.tar.gz\n").encode())
+        result, restarts, _ = run("update", **source)
+        assert result.returncode == 0 and restarts == [] and content("city") == city, result.stdout + result.stderr
+        assert "city: the downloaded database (built 1793000000) is older than the installed one (built 1796092966): kept out" in result.stdout
+        serve("https://example.invalid/city.tar.gz", served_city)
+        serve("https://example.invalid/city.tar.gz.sha256", served_sha)
+
+        # Alloy not active with a new database: the previous one goes back, Alloy is restarted again, the run fails.
+        refused = b"refused city epoch=1797000000 " + placeholder["city"]
+        archive = io.BytesIO()
+        with tarfile.open(fileobj=archive, mode="w:gz") as tar:
+            info = tarfile.TarInfo("GeoLite2-City_20261215/GeoLite2-City.mmdb")
+            info.size = len(refused)
+            tar.addfile(info, io.BytesIO(refused))
+        serve("https://example.invalid/city.tar.gz", archive.getvalue())
+        serve("https://example.invalid/city.tar.gz.sha256", (hashlib.sha256(archive.getvalue()).hexdigest() + "  x.tar.gz\n").encode())
+        result, restarts, _ = run("update", ALLOY_DOWN_AFTER_RESTART="1", **source)
+        assert result.returncode == 1 and restarts == ["try-restart alloy.service"] * 2, result.stdout + result.stderr
+        assert content("city") == city and content("asn") == asn and not list(data.glob("*.prev")), "the previous files are back"
+        assert "Alloy is not active with the new databases (city): the previous ones are put back" in result.stdout
+        assert 'alloy_geoip_update_success{source="test"} 0' in metrics()
+        # A failed restart fails the run; it does not abort it (the metrics are written, the file installed).
+        result, restarts, _ = run("update", FAIL_RESTART="1", **source)
+        assert result.returncode == 1 and restarts == ["try-restart alloy.service"] and content("city") == refused, result.stdout
+        assert "the restart of Alloy failed" in result.stdout and 'alloy_geoip_update_success{source="test"} 0' in metrics()
+        serve("https://example.invalid/city.tar.gz", served_city)
+        serve("https://example.invalid/city.tar.gz.sha256", served_sha)
+        (data / "city.mmdb").write_bytes(city)
+        (data / "city.mmdb.prev").unlink(missing_ok=True)
+
+        # A run that dies early (set -e, here mktemp) leaves "failed" behind, written by the EXIT trap.
+        result, restarts, calls = run("update", FAIL_MKTEMP="1", **source)
+        assert result.returncode != 0 and not calls and restarts == [], result.stdout + result.stderr
+        written = metrics()
+        assert 'alloy_geoip_update_success{source="test"} 0' in written and "alloy_geoip_update_timestamp_seconds" in written, written
+        result, _, _ = run("update", **source)
+        assert result.returncode == 0 and 'alloy_geoip_update_success{source="test"} 1' in metrics(), result.stdout
+
         # install fails part-way: nothing is published, the partial copy is removed, no restart, the run fails.
         newer = b"newer city" + placeholder["city"]
         archive = io.BytesIO()
@@ -689,6 +768,9 @@ echo '  "XX" <utf8_string>'
         assert "no MaxMind credential passed" in result.stdout
         assert content("city") == placeholder["city"] and content("asn") == placeholder["asn"]
         assert "no successful update for 30 days" in result.stdout
+        written = metrics()
+        for kind in ("city", "asn"):
+            assert f'alloy_geoip_database_build_timestamp_seconds{{database="{kind}",source="test"}} 0' in written, "a placeholder is built at 0"
 
         # Every transfer is bounded, and all of a run's (at most 4) fit in the unit's start timeout.
         script = UPDATER.read_text()
@@ -696,7 +778,8 @@ echo '  "XX" <utf8_string>'
         assert "--connect-timeout" in script and "${CREDENTIALS_DIRECTORY:?" not in script
         unit = (ROLE / "templates" / "alloy-geoip.service.j2").read_text()
         timeout = re.search(r"^TimeoutStartSec=(\d+)min$", unit, re.M)
-        assert timeout and 4 * transfer < int(timeout.group(1)) * 60, "4 transfers must fit in TimeoutStartSec"
+        settle = int(re.search(r"GEOIP_SETTLE_SECONDS:-(\d+)", script).group(1))
+        assert timeout and 4 * transfer + settle < int(timeout.group(1)) * 60 - 60, "4 transfers and the settle must fit in TimeoutStartSec"
 
 
 # --- the run through the installed alloy binary

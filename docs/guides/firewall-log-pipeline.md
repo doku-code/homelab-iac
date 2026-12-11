@@ -150,13 +150,20 @@ against its published SHA-256. The database is unpacked with a cap (`alloy_agent
 larger result is refused, as is an archive the decompressor reports corrupt) and must end with a MaxMind DB's metadata naming the expected type (GeoLite2 or DB-IP, City
 or ASN): an HTML page, a truncated file or the wrong kind is refused. **Validation before activation**: the
 candidate must also be at least a plausible size (`alloy_agent_geoip_min_size`: city 20 MiB, ASN 2 MiB; DB-IP's are
-about 125 and 10 MB) and answer a real lookup by libmaxminddb (`mmdblookup`, a reader other than Alloy's) of one IPv4
+about 125 and 10 MB) and answer a real lookup by libmaxminddb (`mmdblookup`, a reader other than Alloy's, run as
+`nobody` through `setpriv`: a downloaded file is never parsed with root's rights) of one IPv4
 and one IPv6 address (`alloy_agent_geoip_check_addresses`: 1.1.1.1 and 2606:4700:4700::1111, public anycast resolvers
 every geolocation database holds): the country for City, the AS number for ASN. A candidate that fails any check stays
-out, the installed database stays in use and the run fails. It is installed only when its content differs
+out, the installed database stays in use and the run fails. **Never back in time**: a candidate built earlier than
+the installed database (last month's file, fetched by the `{month}` fallback after a timeout on this month's) is kept
+out and logged; that is not a failure. It is installed only when its content differs
 from the installed one (written beside it, renamed over it; when the copy fails, a full disk for instance, it is
 removed, the installed database stays and the run fails), and only then is Alloy restarted (`systemctl try-restart
-alloy`), because `stage.geoip` reads its file only when it starts. While Alloy restarts (a few seconds, once a month
+alloy`), because `stage.geoip` reads its file only when it starts. **The previous database is kept until Alloy has
+loaded the new one**: the replaced file stays as `<kind>.mmdb.prev`; 15 s after the restart, if Alloy was active
+before and is not now (it refuses its whole configuration for a file it cannot read), the previous files are put back,
+Alloy is restarted again and the run fails; otherwise the `.prev` files are removed. A failed `systemctl` call fails the
+run and does not abort it. While Alloy restarts (a few seconds, once a month
 with DB-IP) syslog datagrams are lost (UDP); journals and metrics resume from their positions. curl sends the MaxMind
 credential to `download.maxmind.com` only: a redirect to another host goes without it.
 
@@ -174,21 +181,25 @@ agents writes it again), and the unit's `failed` state shows it. Switching the s
 next run.
 
 **Monitoring** (the existing path: node_exporter's textfile collector in the VM's own Alloy, as pgBackRest's metrics;
-rules in `services/observability/alerts.yml`, group `geoip`). After each run `alloy-geoip update` writes:
+rules in `services/observability/alerts.yml`, group `geoip`). When a run ends, however it ends (an `EXIT` trap, also
+for a run that dies early or is stopped), `alloy-geoip update` writes the following; the result is "failed" unless
+the run reached its end:
 
 | Series | Value |
 |---|---|
-| `alloy_geoip_database_build_timestamp_seconds{database, source}` | the installed database's build time, from its own metadata (`mmdblookup --verbose`); 0 when unreadable; the placeholder's is fixed (2026-12-11) |
-| `alloy_geoip_update_success{source}` | 1 when the last run succeeded, 0 when a download or validation failed |
+| `alloy_geoip_database_build_timestamp_seconds{database, source}` | the installed database's build time, from its own metadata (`mmdblookup --verbose`); 0 for the placeholder or an unreadable file |
+| `alloy_geoip_update_success{source}` | 1 when the last run reached its end without a failure, 0 otherwise (a download, a validation, a copy, a restart, or a run that died early) |
 | `alloy_geoip_update_timestamp_seconds{source}` | when the last run ended |
 
 Without a source the file is removed. Alerts (warning):
 
 - **GeoIPDatabaseStale**: a database built more than 45 days ago (a missed month and two weeks), for an hour. Because
-  it reads the build time and not the run, it also covers a timer that stopped, a month's file that never came, a
-  database that cannot be read and a placeholder left in place.
-- **GeoIPUpdateFailed**: the last run failed, for 10 minutes; it stays until a run succeeds (the next scheduled day,
-  or `sudo systemctl start alloy-geoip`).
+  it reads the build time and not the run, it also covers a month's file that never came; a placeholder or an
+  unreadable database (build time 0) fires it within the hour.
+- **GeoIPUpdateFailed**, for 30 minutes, in three cases: the last run failed; no run ended for 25 days (the timer
+  tries at least every 20 days; the unit never started, or was killed by its timeout before the trap); or no series at
+  all (`absent`: never ran, the file or the collector gone, or the source set to `""`, which removes the file). It
+  stays until a run succeeds (the next scheduled day, or `sudo systemctl start alloy-geoip`).
 
 ## pfSense settings
 
@@ -213,14 +224,14 @@ with logging enabled produce events (on 2026-12-11: the default block rule and L
 2. On the VM: `sudo nft list chain inet homelab input` shows the `udp dport 5514` rule; `ss -ulpn | grep 5514` shows
    Alloy; `systemctl status alloy-geoip.timer`; `ls -l /var/lib/alloy-geoip/`;
    `cat /var/lib/alloy-geoip-metrics/alloy-geoip.prom`.
-5. GeoIP on the VM without sending a synthetic event into Loki: `mmdblookup --file /var/lib/alloy-geoip/city.mmdb
-   --ip 1.1.1.1 country iso_code` and `--ip 2606:4700:4700::1111`, the same with `asn.mmdb` and
-   `autonomous_system_number`; `mmdblookup --file /var/lib/alloy-geoip/city.mmdb --ip 1.1.1.1 --verbose` shows
-   `Type: DBIP-City-Lite` and the build time. In Grafana, `alloy_geoip_database_build_timestamp_seconds`.
 3. Before pfSense is configured: a datagram sent to the port from another LAN host must not reach Alloy (the
    firewall drops it; nothing appears under `{job="pfsense-filterlog"}`).
 4. After pfSense is configured: `{job="pfsense-filterlog"}` in Grafana Explore; `{job="pfsense-filterlog",
    parse="failed"}` should stay near zero (the 15 lines of another shape seen on 2026-12-11 are the first to read).
+5. GeoIP on the VM without sending a synthetic event into Loki: `mmdblookup --file /var/lib/alloy-geoip/city.mmdb
+   --ip 1.1.1.1 country iso_code` and `--ip 2606:4700:4700::1111`, the same with `asn.mmdb` and
+   `autonomous_system_number`; `mmdblookup --file /var/lib/alloy-geoip/city.mmdb --ip 1.1.1.1 --verbose` shows
+   `Type: DBIP-City-Lite` and the build time. In Grafana, `alloy_geoip_database_build_timestamp_seconds`.
 
 ## Troubleshooting
 
@@ -230,7 +241,8 @@ with logging enabled produce events (on 2026-12-11: the default block rule and L
 | Datagrams arrive, no entries | Alloy's UI (`http://127.0.0.1:12345` on the VM) → `loki.source.syslog.pfsense`; format still BSD (RFC 3164): the RFC 5424 parser rejects it (Alloy's log says so) |
 | Many `parse="failed"` | the line itself (it is kept): a new shape; add a synthetic fixture of it to `tests/fixtures/pfsense-filterlog.json`, then the expression |
 | No GeoIP fields | `alloy-geoip.service`'s journal; `cmp /var/lib/alloy-geoip/city.mmdb /usr/local/share/alloy-geoip/city.mmdb` (equal: still the placeholder); the address is private |
-| GeoIPUpdateFailed | `journalctl -u alloy-geoip`: the reason per database (download, size, type, lookup); the installed databases are still in use; `sudo systemctl start alloy-geoip` after a fix |
+| GeoIPUpdateFailed | `journalctl -u alloy-geoip`: the reason per database (download, size, type, lookup, restart); the installed databases are still in use; `systemctl list-timers alloy-geoip.timer` when no run ended; `sudo systemctl start alloy-geoip` after a fix |
+| `<kind>.mmdb.prev` left in `/var/lib/alloy-geoip` | a run stopped between the copy and Alloy's check; the next successful run removes it. Alloy refusing a database: `journalctl -u alloy`, then `sudo mv /var/lib/alloy-geoip/<kind>.mmdb.prev /var/lib/alloy-geoip/<kind>.mmdb` and `sudo systemctl restart alloy` |
 | GeoIPDatabaseStale | the same journal; whether DB-IP published the month (`https://download.db-ip.com/free/`); the timer (`systemctl list-timers alloy-geoip.timer`) |
 | Alloy does not start after a GeoIP change | `journalctl -u alloy`: a database missing despite the drop-in (`systemctl cat alloy` shows `geoip.conf`); run `sudo /usr/local/libexec/alloy-geoip ensure` |
 
@@ -254,11 +266,13 @@ with logging enabled produce events (on 2026-12-11: the default block rule and L
   port and rate limit of the firewall rule), a forged datagram's labels (`other`), the committed placeholders, and
   `alloy-geoip.sh` against stand-ins for curl, systemctl, install and mmdblookup (placeholders where missing, checksum,
   type, size, minimum size, lookup and corrupt-archive refusals that keep the installed database, an IPv4 and an IPv6
-  lookup of each candidate, install and restart only on change, a failed copy that publishes nothing, expiry for a
-  GeoLite2-like source only, none for a DB-IP-like one, the metrics file, the credential as a curl file, transfers
-  bounded within the unit's timeout), DB-IP set for the observability VM only.
+  lookup of each candidate run as nobody, an older build kept out without a failure, install and restart only on
+  change, the previous files put back when Alloy is not active after the restart, a failed restart that fails the run,
+  a failed copy that publishes nothing, a run that dies early leaving "failed", expiry for a GeoLite2-like source only,
+  none for a DB-IP-like one, the metrics file with build time 0 for a placeholder, the credential as a curl file,
+  transfers bounded within the unit's timeout), DB-IP set for the observability VM only.
 - `tests/observability.py`: the two GeoIP alerts read only the series `alloy-geoip` writes and fire as described; the
-  VM's agent reads the metrics directory. `tests/security-dashboards.py`: the attribution under each map.
+  VM's agent reads the metrics directory. `tests/security-dashboards.py`: the attribution's exact text under each map.
 - `tests/pfsense-filterlog.py --alloy [--city-db F --asn-db F --geo-address A ...]` additionally runs `alloy fmt` and
   `alloy validate` (the pipeline and the observability VM's whole rendered configuration) and sends the events as RFC
   5424 datagrams to a throwaway `alloy run` on 127.0.0.1, reading the entries back through `loki.echo`. With MaxMind's

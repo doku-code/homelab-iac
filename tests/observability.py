@@ -1258,15 +1258,22 @@ def geoip_rules():
     assert firing(stale, build(46), now) == {(("database", "city"),)}, "older than 45 days fires for that database"
     assert firing(stale, build(None, None), now) == {(("database", "city"),), (("database", "asn"),)}, "unreadable (0) fires"
 
-    def runs(success):
-        return [series_of(now - day, now, {"__name__": "alloy_geoip_update_success", "source": "dbip"}, success, step=60)]
+    assert firing(stale, build(None, 10), now) == {(("database", "city"),)}, "a placeholder (build time 0) fires within the hour"
+
+    def runs(success, ended=1):
+        return [series_of(now - day, now, {"__name__": "alloy_geoip_update_success", "source": "dbip"}, success, step=60),
+                series_of(now - day, now, {"__name__": "alloy_geoip_update_timestamp_seconds", "source": "dbip"},
+                          float(now - ended * day), step=60)]
     failed = rules["GeoIPUpdateFailed"]
-    assert firing(failed, runs(0.0), now) and not firing(failed, runs(1.0), now)
+    assert firing(failed, runs(0.0), now), "the last run failed"
+    assert not firing(failed, runs(1.0), now) and not firing(failed, runs(1.0, ended=20), now), "a run ended within 25 days"
+    assert firing(failed, runs(1.0, ended=26), now), "no run ended for 25 days"
+    assert firing(failed, [], now), "no series at all"
     rendered = render_agent("infra-observability-01")
     if rendered is not None:
         assert 'directory = "/var/lib/alloy-geoip-metrics"' in rendered, "the observability VM reads the GeoIP metrics"
         assert "alloy-geoip-metrics" not in (render_agent("storage-01") or ""), "nowhere else"
-    print("PASS: the GeoIP database alerts (#406) read only alloy-geoip's series: stale beyond 45 days per database, a failed run")
+    print("PASS: the GeoIP database alerts (#406) read only alloy-geoip's series: stale beyond 45 days or a placeholder, per database; a failed run, none for 25 days, none at all")
 
 
 def dashboard_folders():

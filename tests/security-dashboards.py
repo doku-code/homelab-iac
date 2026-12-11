@@ -21,6 +21,8 @@ boards = {name: json.loads((DASHBOARDS / "Security" / f"{name}.json").read_text(
 DENIAL = "Blocked traffic is not a confirmed attack"
 # DB-IP Lite's licence (CC BY 4.0, work package #406): the one outside link, visible directly under each map.
 ATTRIBUTION = "[IP Geolocation by DB-IP](https://db-ip.com)"
+# The panel's whole text, exactly: a link and nothing loaded from outside (an image form `![...](...)` would be).
+CREDIT = "Locations: " + ATTRIBUTION + " (CC BY 4.0), looked up on the observability VM."
 MAPS = {"security-operations": "Blocked inbound connections, live", "firewall-analytics": "Approximate source locations"}
 uids = {json.loads(p.read_text())["uid"] for p in DASHBOARDS.glob("*/*.json")}
 
@@ -69,11 +71,12 @@ for name, board in boards.items():
     text = (DASHBOARDS / "Security" / f"{name}.json").read_text()
     assert board["uid"] == name and text == json.dumps(board, indent=2, ensure_ascii=False) + "\n"
     assert text.count(ATTRIBUTION) == 1, (name, "the DB-IP attribution, once")
-    assert not re.search(r"https?://|//[a-z0-9-]+\.[a-z]{2,}/", text.replace(ATTRIBUTION, "")), (name, "an outside URL")
+    assert not re.search(r"https?://|//[a-z0-9-]+\.[a-z]{2,}/", text.replace(CREDIT, "")), (name, "an outside URL")
     geo = panel_of(name, MAPS[name])["gridPos"]
     (credit,) = [p for p in board["panels"] if p["type"] == "text" and ATTRIBUTION in p["options"]["content"]]
     assert credit["gridPos"] == {"x": geo["x"], "y": geo["y"] + geo["h"], "w": geo["w"], "h": 1}, (name, "not under the map")
-    assert credit["options"]["mode"] == "markdown" and "description" not in credit, (name, "visible, not on hover")
+    assert credit["options"] == {"mode": "markdown", "content": CREDIT}, (name, "the attribution's exact text")
+    assert "description" not in credit and credit["title"] == "", (name, "visible, not on hover")
     panels = board["panels"]
     assert len({p["id"] for p in panels}) == len(panels), (name, "panel ids")
     cells = [(x, y) for p in panels for g in [p["gridPos"]]

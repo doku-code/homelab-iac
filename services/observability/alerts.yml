@@ -707,9 +707,11 @@ groups:
         annotations: {summary: "No member of doku-pg reports the backup repository's state (pgbackrest-metrics.timer, Alloy's textfile collector): the backup alerts cannot fire"}
   # The GeoIP databases of the firewall log pipeline (work package #406, docs/guides/firewall-log-pipeline.md): what
   # alloy-geoip writes after each run on the observability VM (node_exporter's textfile collector, job "node"). The
-  # build time is the database's own metadata, so a timer that stopped running, a month's file that never came and a
-  # placeholder (its build time is fixed) all end in the first rule; a failed download or validation is the second
-  # until the next run succeeds (the installed database stays in use).
+  # build time is the database's own metadata, so a month's file that never came ends in the first rule, and a
+  # placeholder (build time 0) at once. The second covers the runs: the last one failed (a run that dies early writes
+  # "failed" from its EXIT trap), none ended for 25 days (the timer tries at least every 20 days; the unit never
+  # started or was killed), or no series at all (never ran, file or collector gone). The installed database stays in
+  # use meanwhile.
   - name: geoip
     rules:
       # DB-IP Lite is built once a month: older than 45 days is a missed month and two weeks.
@@ -717,12 +719,12 @@ groups:
         expr: 'time() - max by (database) (alloy_geoip_database_build_timestamp_seconds) > 3888000'
         for: 1h
         labels: {severity: warning}
-        annotations: {summary: "The {{ $labels.database }} GeoIP database of the firewall log pipeline was built {{ $value | humanizeDuration }} ago (journalctl -u alloy-geoip on the observability VM)"}
+        annotations: {summary: "The {{ $labels.database }} GeoIP database of the firewall log pipeline was built {{ $value | humanizeDuration }} ago, or is the placeholder (journalctl -u alloy-geoip on the observability VM)"}
       - alert: GeoIPUpdateFailed
-        expr: 'max(alloy_geoip_update_success) == 0'
-        for: 10m
+        expr: 'max(alloy_geoip_update_success) == 0 or time() - max(alloy_geoip_update_timestamp_seconds) > 2160000 or absent(alloy_geoip_update_success)'
+        for: 30m
         labels: {severity: warning}
-        annotations: {summary: "The last GeoIP database update of the firewall log pipeline failed; the installed databases stay in use (journalctl -u alloy-geoip on the observability VM)"}
+        annotations: {summary: "GeoIP updates of the firewall log pipeline: the last run failed, none ended for 25 days, or none reports; the installed databases stay in use (journalctl -u alloy-geoip on the observability VM)"}
   # The documentation portal (TASK-088). The export's lag behind main is the job wiki-publication of the group
   # `automation` below (windmill/f/wiki/freshness). Here: the wiki itself holds what the export published.
   - name: wiki

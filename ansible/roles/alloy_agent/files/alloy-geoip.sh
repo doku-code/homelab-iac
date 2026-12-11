@@ -5,11 +5,14 @@
 #   alloy-geoip ensure   copies the empty placeholder to each database file that is missing. Alloy refuses its whole
 #                        configuration when a stage.geoip file is missing: run before every start of Alloy.
 #   alloy-geoip update   downloads the configured source, validates it (type, size, a real IPv4 and IPv6 lookup with
-#                        mmdblookup), installs it when its content differs: a candidate that fails stays out and the
-#                        installed database stays. Then, as a step of its own whatever the download did and only where
-#                        the source's licence asks for it (GEOIP_EXPIRE, GeoLite2), expires a database not refreshed for
-#                        GEOIP_MAX_AGE_DAYS. Restarts Alloy only when a file changed. Last, writes the databases' build
-#                        time and the run's result for node_exporter's textfile collector (GEOIP_METRICS_DIR).
+#                        mmdblookup, run as nobody), installs it when its content differs and it is not older than the
+#                        installed one: a candidate that fails stays out and the installed database stays. Then, as a
+#                        step of its own whatever the download did and only where the source's licence asks for it
+#                        (GEOIP_EXPIRE, GeoLite2), expires a database not refreshed for GEOIP_MAX_AGE_DAYS. Restarts
+#                        Alloy only when a file changed, keeping the replaced file as <kind>.mmdb.prev until Alloy is
+#                        active again (else the previous files go back). On exit, however it ends, writes the
+#                        databases' build time and the run's result for node_exporter's textfile collector
+#                        (GEOIP_METRICS_DIR): "failed" unless the run reached its end.
 #
 # Settings: /etc/alloy-geoip/source.env (the unit's EnvironmentFile, no secret). The MaxMind credential is a curl
 # configuration file (user = "<account id>:<licence key>") that systemd passes as $CREDENTIALS_DIRECTORY/maxmind:
@@ -26,8 +29,9 @@ declare -A types=([city]='GeoLite2-City|DBIP-City-Lite' [asn]='GeoLite2-ASN|DBIP
 declare -A fields=([city]='country iso_code' [asn]='autonomous_system_number')
 declare -A minimum=([city]=${GEOIP_CITY_MIN_SIZE:-20971520} [asn]=${GEOIP_ASN_MIN_SIZE:-2097152})
 read -r -a addresses <<<"${GEOIP_CHECK_ADDRESSES:-1.1.1.1 2606:4700:4700::1111}"
-changed=0
+changed=()
 failed=0
+completed=0
 work=""
 
 log() { echo "alloy-geoip: $*"; }
@@ -42,18 +46,41 @@ ensure() {
 	done
 }
 
-# put <kind> <file>: replace the database by <file> when the content differs (rename: never half a file).
-# Returns 0 when replaced, 1 when unchanged, 2 when it could not be written (disk full): the old file stays, the
-# partial copy is removed. Called in `if`, where set -e does not apply: every step is chained.
+# put <kind> <file>: replace the database by <file> when the content differs (rename: never half a file), keeping the
+# replaced one as <kind>.mmdb.prev until Alloy has loaded the new one (settle). Returns 0 when replaced, 1 when
+# unchanged, 2 when it could not be written (disk full): the old file stays, the partial copy is removed. Called in
+# `if`, where set -e does not apply: every step is chained.
 put() {
 	cmp -s "$2" "$dir/$1.mmdb" && return 1
-	if install -m 0644 "$2" "$dir/.$1.mmdb.new" && mv -f "$dir/.$1.mmdb.new" "$dir/$1.mmdb"; then
-		changed=1
+	if install -m 0644 "$2" "$dir/.$1.mmdb.new" && ln -f "$dir/$1.mmdb" "$dir/$1.mmdb.prev" &&
+		mv -f "$dir/.$1.mmdb.new" "$dir/$1.mmdb"; then
+		changed+=("$1")
 		return 0
 	fi
-	rm -f "$dir/.$1.mmdb.new"
+	rm -f "$dir/.$1.mmdb.new" "$dir/$1.mmdb.prev"
 	log "$1: could not write the database (the installed one stays)"
 	return 2
+}
+
+# as_nobody <command...>: a downloaded file is parsed (libmaxminddb) without root's rights.
+as_nobody() {
+	if [ "$(id -u)" = 0 ]; then
+		setpriv --reuid=nobody --regid=nogroup --clear-groups -- "$@"
+	else
+		"$@"
+	fi
+}
+
+# build_time <file>: the database's build time from its metadata; 0 for the placeholder or an unreadable file.
+build_time() {
+	local kind=$1 file=$2 epoch
+	if cmp -s "$file" "$placeholders/$kind.mmdb"; then
+		echo 0
+		return 0
+	fi
+	epoch=$(as_nobody mmdblookup --file "$file" --ip "${addresses[0]}" --verbose 2>&1 |
+		sed -n 's/^ *Build epoch: *\([0-9][0-9]*\).*/\1/p' || true)
+	echo "${epoch:-0}"
 }
 
 # One transfer: at most 180 s. A run makes at most 4 (two files and their checksums, or two months of two files):
@@ -132,28 +159,27 @@ lookups() {
 	local address answer path
 	read -r -a path <<<"${fields[$1]}"
 	for address in "${addresses[@]}"; do
-		if ! answer=$(mmdblookup --file "$2" --ip "$address" "${path[@]}" 2>&1) || [[ $answer != *'<'* ]]; then
+		if ! answer=$(as_nobody mmdblookup --file "$2" --ip "$address" "${path[@]}" 2>&1) || [[ $answer != *'<'* ]]; then
 			log "$1: no ${fields[$1]} for $address in the downloaded database: ${answer//$'\n'/ }"
 			return 1
 		fi
 	done
 }
 
-# metrics: the installed databases' build time (their metadata; the placeholder's is fixed) and this run's result, as
-# node_exporter text for Alloy's textfile collector, replaced whole. Nothing without a source (no alert to feed).
+# metrics: the installed databases' build time (their metadata; 0 for the placeholder) and this run's result, as
+# node_exporter text for Alloy's textfile collector, replaced whole. Nothing without a source.
 metrics() {
-	local out=${GEOIP_METRICS_DIR:-} kind epoch
+	local out=${GEOIP_METRICS_DIR:-} kind
 	[ -n "$out" ] || return 0
 	if [ -z "${GEOIP_SOURCE:-}" ]; then
 		rm -f "$out/alloy-geoip.prom"
 		return 0
 	fi
 	if ! {
-		echo "# HELP alloy_geoip_database_build_timestamp_seconds When the installed GeoIP database was built (0: unreadable)."
+		echo "# HELP alloy_geoip_database_build_timestamp_seconds When the installed GeoIP database was built (0: placeholder or unreadable)."
 		echo "# TYPE alloy_geoip_database_build_timestamp_seconds gauge"
 		for kind in "${kinds[@]}"; do
-			epoch=$(mmdblookup --file "$dir/$kind.mmdb" --ip "${addresses[0]}" --verbose 2>&1 | sed -n 's/^ *Build epoch: *\([0-9][0-9]*\).*/\1/p' || true)
-			echo "alloy_geoip_database_build_timestamp_seconds{database=\"$kind\",source=\"$GEOIP_SOURCE\"} ${epoch:-0}"
+			echo "alloy_geoip_database_build_timestamp_seconds{database=\"$kind\",source=\"$GEOIP_SOURCE\"} $(build_time "$kind" "$dir/$kind.mmdb")"
 		done
 		echo "# HELP alloy_geoip_update_success Whether the last run of alloy-geoip update succeeded (1) or failed (0)."
 		echo "# TYPE alloy_geoip_update_success gauge"
@@ -167,23 +193,63 @@ metrics() {
 	fi
 }
 
+# restart: Alloy reads its databases only when it starts. When it was active and is not active once the restart has
+# settled (it refuses its whole configuration for a file it cannot read), the previous files go back and it is
+# restarted again; the run fails. A failed systemctl call fails the run, it does not abort it.
+restart() {
+	local kind was_active=no
+	systemctl is-active --quiet alloy.service && was_active=yes
+	if ! systemctl try-restart alloy.service; then
+		log "the restart of Alloy failed"
+		failed=1
+	fi
+	sleep "${GEOIP_SETTLE_SECONDS:-15}"
+	if [ "$was_active" = yes ] && ! systemctl is-active --quiet alloy.service; then
+		log "Alloy is not active with the new databases (${changed[*]}): the previous ones are put back"
+		failed=1
+		for kind in "${changed[@]}"; do
+			[ ! -e "$dir/$kind.mmdb.prev" ] || mv -f "$dir/$kind.mmdb.prev" "$dir/$kind.mmdb" || log "$kind: could not put the previous database back"
+		done
+		systemctl try-restart alloy.service || log "the restart of Alloy failed"
+		return 0
+	fi
+	log "Alloy restarted to load the databases (${changed[*]})"
+	for kind in "${changed[@]}"; do rm -f "$dir/$kind.mmdb.prev"; done
+}
+
+# finish (EXIT): the metrics, whatever ended the run; "failed" unless it reached its end.
+finish() {
+	[ "$completed" = 1 ] || failed=1
+	[ -z "$work" ] || rm -rf "$work"
+	metrics
+}
+
 update() {
+	trap finish EXIT
+	trap 'exit 143' TERM INT
 	ensure
-	local kind
+	local kind candidate installed
 	if [ -n "${GEOIP_SOURCE:-}" ]; then
 		work=$(mktemp -d "$dir/.work.XXXXXX")
-		trap 'rm -rf "${work:?}"' EXIT
+		chmod 0755 "$work" # read by nobody (as_nobody)
 		for kind in "${kinds[@]}"; do
-			if download "$kind" "$work"; then
-				if put "$kind" "$work/$kind.mmdb"; then
-					touch "$dir/$kind.ok"
-					log "$kind: $GEOIP_SOURCE database installed"
-				elif [ $? -eq 1 ]; then
-					touch "$dir/$kind.ok"
-					log "$kind: unchanged"
-				else
-					failed=1
-				fi
+			if ! download "$kind" "$work"; then
+				failed=1
+				continue
+			fi
+			# Never back in time: last month's file (the {month} fallback after a timeout) over this month's.
+			candidate=$(build_time "$kind" "$work/$kind.mmdb")
+			installed=$(build_time "$kind" "$dir/$kind.mmdb")
+			if [ "$candidate" -lt "$installed" ]; then
+				log "$kind: the downloaded database (built $candidate) is older than the installed one (built $installed): kept out"
+				continue
+			fi
+			if put "$kind" "$work/$kind.mmdb"; then
+				touch "$dir/$kind.ok"
+				log "$kind: $GEOIP_SOURCE database installed"
+			elif [ $? -eq 1 ]; then
+				touch "$dir/$kind.ok"
+				log "$kind: unchanged"
 			else
 				failed=1
 			fi
@@ -206,11 +272,8 @@ update() {
 			failed=1
 		fi
 	done
-	if [ "$changed" = 1 ]; then
-		systemctl try-restart alloy.service
-		log "Alloy restarted to load the databases"
-	fi
-	metrics
+	[ "${#changed[@]}" -eq 0 ] || restart
+	completed=1
 	return "$failed"
 }
 

@@ -187,8 +187,8 @@ def dashboard():
     assert "illustrative" in panel["description"] and "approximate" in panel["description"] and "illustrative" in code
 
     # Nothing outside Grafana is asked for when the dashboard is viewed. The DB-IP attribution (#406) is a link the
-    # viewer may follow, not a request: the one exception, checked in tests/security-dashboards.py.
-    attribution = "[IP Geolocation by DB-IP](https://db-ip.com)"
+    # viewer may follow, not a request: the one exception, exactly this text (tests/security-dashboards.py).
+    attribution = "Locations: [IP Geolocation by DB-IP](https://db-ip.com) (CC BY 4.0), looked up on the observability VM."
     assert not re.search(r"https?://|//[a-z0-9-]+\.[a-z]{2,}/", BOARD.read_text().replace(attribution, "")), "an outside URL"
     assert re.findall(r"fetch\(([^)]*)\)", code) == ["CONFIG.mapUrl"] and "mapUrl: '/public/homelab-geo/" in code
     assert not re.search(r"\bname:", code), "a data item with a name reaches the built-in tooltip (GHSA-fgmj-fm8m-jvvx)"
