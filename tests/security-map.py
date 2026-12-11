@@ -201,7 +201,7 @@ def dashboard():
     assert logs["maxLines"] == int(re.search(r"maxLines: (\d+)", code).group(1))
     # The plugin runs no code while the query fails, so a panel of Grafana's own, above the map, says "not live". With
     # `or vector(0)` an answer without events is 0, and only no answer leaves it without a value.
-    (strip,) = [p for p in board["panels"] if p["type"] == "stat"]
+    (strip,) = [p for p in board["panels"] if p["title"] == "Live map source"]
     assert strip["gridPos"]["y"] < panel["gridPos"]["y"] and strip["timeFrom"] == "5m"
     assert strip["fieldConfig"]["defaults"]["noValue"].startswith("NOT LIVE")
     assert [t["expr"] for t in strip["targets"]] == [count["expr"] + " or vector(0)"]
