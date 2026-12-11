@@ -259,6 +259,11 @@ def test_other_hosts_unchanged(head, base):
         # The access probes' block is generated from ansible/vars/dns.yml and checked by tests/access.py
         # (scripts/access-probes.py --check): a name added there changes it without touching the workstation.
         text = re.sub(r"(?s)// BEGIN access probes.*?// END access probes\n", "", text)
+        # The firewall log pipeline (#399) is a file of its own appended on the observability VM only, checked by
+        # tests/pfsense-filterlog.py: exactly that file is left out here, on that host and nowhere else.
+        pipeline = "\n" + (ROOT / "services/observability/firewall-log.alloy").read_text().rstrip("\n") + "\n"
+        assert (pipeline in text) == (host == "infra-observability-01"), f"{host}: the firewall log pipeline belongs to the observability VM only"
+        text = text.replace(pipeline, "")
         changed = [line[2:] for line in difflib.ndiff(base[host].splitlines(), text.splitlines()) if line[:2] in ("+ ", "- ")]
         for line in changed:
             allowed = [why for why, pattern in LATER.get(host, []) if pattern.fullmatch(line)]

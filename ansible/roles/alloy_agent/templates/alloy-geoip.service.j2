@@ -1,0 +1,20 @@
+# Managed by Ansible (role alloy_agent). Updates the GeoIP databases of the firewall log pipeline
+# (docs/guides/firewall-log-pipeline.md): source {{ alloy_agent_geoip_source or 'none (placeholders only)' }}.
+[Unit]
+Description=Update the GeoIP databases of Alloy's firewall log pipeline
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+Type=oneshot
+EnvironmentFile=/etc/alloy-geoip/source.env
+ExecStart=/usr/local/libexec/alloy-geoip update
+{% if alloy_agent_geoip_source == 'maxmind' %}
+LoadCredential=maxmind:/etc/alloy-geoip/maxmind
+{% endif %}
+ProtectSystem=full
+ReadWritePaths={{ alloy_agent_geoip_directory }}
+ProtectHome=true
+PrivateTmp=true
+NoNewPrivileges=true
+TimeoutStartSec=15min

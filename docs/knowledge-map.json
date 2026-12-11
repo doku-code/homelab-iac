@@ -2409,6 +2409,10 @@
           "field": "related"
         },
         {
+          "from": "GUIDE-firewall-log-pipeline",
+          "field": "related"
+        },
+        {
           "from": "GUIDE-garage",
           "field": "related"
         },
@@ -5680,6 +5684,77 @@
       ]
     },
     {
+      "id": "GUIDE-firewall-log-pipeline",
+      "title": "Firewall log pipeline",
+      "summary": "pfSense firewall events into Loki via the observability VM's Alloy: field contract, pfSense settings, GeoIP lifecycle, troubleshooting, rollback.",
+      "importance": 3,
+      "lifecycle": "active",
+      "topics": [
+        "firewall-log",
+        "filterlog",
+        "syslog",
+        "geoip",
+        "structured-metadata",
+        "security-operations"
+      ],
+      "applies_to": [],
+      "source_paths": [
+        "services/observability/firewall-log.alloy",
+        "ansible/roles/alloy_agent",
+        "ansible/roles/observability/templates/firewall.nft.j2",
+        "tests/pfsense-filterlog.py",
+        "tests/fixtures/pfsense-filterlog.json"
+      ],
+      "last_verified": null,
+      "review_after": null,
+      "type": "guide",
+      "status": "current",
+      "path": "docs/guides/firewall-log-pipeline.md",
+      "tags": [
+        "guide",
+        "observability",
+        "loki",
+        "alloy",
+        "pfsense",
+        "security",
+        "geoip"
+      ],
+      "component": null,
+      "technology": null,
+      "priority": null,
+      "milestone": null,
+      "source": null,
+      "version": null,
+      "headings": [
+        "Firewall log pipeline",
+        "Data flow",
+        "Field contract",
+        "GeoIP",
+        "Database lifecycle (role `alloy_agent`, observability VM only)",
+        "pfSense settings",
+        "Checks after deployment",
+        "Troubleshooting",
+        "Rollback",
+        "Tests"
+      ],
+      "relations": {
+        "related": [
+          "ADR-020",
+          "REF-alloy-1-22-loki-source-syslog-stage-geoip-and-structured-met",
+          "REF-pfsense-2-9-filterlog-format-and-remote-logging",
+          "GUIDE-tracing-a-failed-request"
+        ],
+        "source_paths": [
+          "services/observability/firewall-log.alloy",
+          "ansible/roles/alloy_agent",
+          "ansible/roles/observability/templates/firewall.nft.j2",
+          "tests/pfsense-filterlog.py",
+          "tests/fixtures/pfsense-filterlog.json"
+        ]
+      },
+      "backrefs": []
+    },
+    {
       "id": "GUIDE-garage",
       "title": "Garage",
       "summary": "The central S3 service on TrueNAS: deployment checklist, adding a consumer, metadata backup, recovery, path vs virtual-host style",
@@ -8336,6 +8411,10 @@
       "backrefs": [
         {
           "from": "GUIDE-alerts",
+          "field": "related"
+        },
+        {
+          "from": "GUIDE-firewall-log-pipeline",
           "field": "related"
         }
       ]
@@ -12335,6 +12414,60 @@
       ]
     },
     {
+      "id": "REF-alloy-1-22-loki-source-syslog-stage-geoip-and-structured-met",
+      "title": "Alloy 1.22 loki.source.syslog, stage.geoip and structured metadata into Loki 3.6",
+      "summary": "Alloy 1.22.0: UDP RFC 5424 syslog listener, stage.geoip refuses a missing database, templates and structured metadata; Loki 3.6.11 accepts structured metadata by default (v13 schema).",
+      "importance": 3,
+      "lifecycle": "active",
+      "topics": [],
+      "applies_to": [],
+      "source_paths": [],
+      "last_verified": null,
+      "review_after": null,
+      "type": "api-reference",
+      "status": "current",
+      "path": "docs/reference/external/alloy-1-22-loki-source-syslog-stage-geoip-and-structured-met.md",
+      "tags": [
+        "reference",
+        "external",
+        "alloy",
+        "loki",
+        "observability",
+        "security"
+      ],
+      "component": null,
+      "technology": "Grafana Alloy, Grafana Loki",
+      "priority": null,
+      "milestone": null,
+      "source": "https://grafana.com/docs/alloy/v1.22/reference/components/loki/loki.source.syslog/",
+      "version": "Alloy 1.22.0 (package 1.22.0-1, alloy_agent_version); Loki 3.6.11 (observability role's image)",
+      "headings": [
+        "Alloy 1.22 loki.source.syslog, stage.geoip and structured metadata into Loki 3.6",
+        "Purpose",
+        "Endpoint or function",
+        "Parameters",
+        "Request",
+        "Response",
+        "Usage example",
+        "Observed behaviour (not in the documentation)",
+        "Known limitations",
+        "Verification"
+      ],
+      "relations": {
+        "related_implementations": [
+          "services/observability/firewall-log.alloy",
+          "ansible/roles/alloy_agent/files/alloy-geoip.sh",
+          "tests/pfsense-filterlog.py"
+        ]
+      },
+      "backrefs": [
+        {
+          "from": "GUIDE-firewall-log-pipeline",
+          "field": "related"
+        }
+      ]
+    },
+    {
       "id": "REF-alloy-1-22-prometheus-exporter-blackbox-target-labels-and-wh",
       "title": "Alloy 1.22 prometheus.exporter.blackbox target labels and what alloy fmt checks",
       "summary": "Alloy 1.22.0: a blackbox target block accepts labels (map, optional, since 1.0.0; exporter labels win, job is rewritten); alloy fmt checks syntax only, not unknown arguments.",
@@ -13286,6 +13419,57 @@
         },
         {
           "from": "REF-openproject-18-admin-forms",
+          "field": "related"
+        }
+      ]
+    },
+    {
+      "id": "REF-pfsense-2-9-filterlog-format-and-remote-logging",
+      "title": "pfSense 2.9 filterlog format and remote logging",
+      "summary": "pfSense 2.9: the filterlog CSV field order (IPv4, IPv6, TCP, UDP, ICMP), and remote syslog settings (UDP only, RFC 5424 format, Firewall Events contents).",
+      "importance": 3,
+      "lifecycle": "active",
+      "topics": [],
+      "applies_to": [],
+      "source_paths": [],
+      "last_verified": null,
+      "review_after": null,
+      "type": "api-reference",
+      "status": "current",
+      "path": "docs/reference/external/pfsense-2-9-filterlog-format-and-remote-logging.md",
+      "tags": [
+        "reference",
+        "external",
+        "pfsense",
+        "observability",
+        "security"
+      ],
+      "component": null,
+      "technology": "pfSense CE",
+      "priority": null,
+      "milestone": null,
+      "source": "https://docs.netgate.com/pfsense/en/latest/monitoring/logs/raw-filter-format.html",
+      "version": "2.9.0 (the site's firewall, read 2026-12-11)",
+      "headings": [
+        "pfSense 2.9 filterlog format and remote logging",
+        "Purpose",
+        "Endpoint or function",
+        "Parameters",
+        "Request",
+        "Response",
+        "Usage example",
+        "Known limitations",
+        "Verification"
+      ],
+      "relations": {
+        "related_implementations": [
+          "services/observability/firewall-log.alloy",
+          "tests/pfsense-filterlog.py"
+        ]
+      },
+      "backrefs": [
+        {
+          "from": "GUIDE-firewall-log-pipeline",
           "field": "related"
         }
       ]
@@ -23343,6 +23527,7 @@
   ],
   "by_type": {
     "api-reference": [
+      "REF-alloy-1-22-loki-source-syslog-stage-geoip-and-structured-met",
       "REF-alloy-1-22-prometheus-exporter-blackbox-target-labels-and-wh",
       "REF-bpg-proxmox-0-112-shared-nfs-storage-and-download-file",
       "REF-forgejo-17-0-1-which-workflow-files-actions-reads",
@@ -23356,6 +23541,7 @@
       "REF-openproject-18-0-1-ldap-and-authentik-2026-8-5-ldap-outpost",
       "REF-openproject-18-admin-forms",
       "REF-openproject-api-v3",
+      "REF-pfsense-2-9-filterlog-format-and-remote-logging",
       "REF-renovate-45-14-1-the-run-report-reporttype-file-and-what-it",
       "REF-truenas-25-10-7-api-boot-pool-apps-pool-and-firmware-entries",
       "REF-truenas-25-10-7-virtual-machine-api",
@@ -23417,6 +23603,7 @@
       "GUIDE-ci-runners-the-pool-the-publication-process-rebuild-and-capa",
       "GUIDE-disposable-vm",
       "GUIDE-engineering-orchestration",
+      "GUIDE-firewall-log-pipeline",
       "GUIDE-garage",
       "GUIDE-handoff",
       "GUIDE-home",
@@ -23697,6 +23884,8 @@
       "TASK-104"
     ],
     "alloy": [
+      "GUIDE-firewall-log-pipeline",
+      "REF-alloy-1-22-loki-source-syslog-stage-geoip-and-structured-met",
       "REF-alloy-1-22-prometheus-exporter-blackbox-target-labels-and-wh",
       "TASK-020",
       "TASK-120"
@@ -24002,6 +24191,7 @@
       "TASK-021"
     ],
     "external": [
+      "REF-alloy-1-22-loki-source-syslog-stage-geoip-and-structured-met",
       "REF-alloy-1-22-prometheus-exporter-blackbox-target-labels-and-wh",
       "REF-ansible-core-2-21-inventory-sources-that-fail-to-parse",
       "REF-bpg-proxmox-0-112-shared-nfs-storage-and-download-file",
@@ -24018,6 +24208,7 @@
       "REF-openproject-18-0-1-ldap-and-authentik-2026-8-5-ldap-outpost",
       "REF-openproject-18-admin-forms",
       "REF-openproject-api-v3",
+      "REF-pfsense-2-9-filterlog-format-and-remote-logging",
       "REF-pgbackrest-2-60-s3-repository-on-garage-encryption-and-patro",
       "REF-plane-external-s3-garage",
       "REF-proxmox-backup-server-4-2-unattended-installation-proxmox-ba",
@@ -24070,6 +24261,9 @@
       "TASK-100",
       "TASK-101"
     ],
+    "geoip": [
+      "GUIDE-firewall-log-pipeline"
+    ],
     "git": [
       "TASK-121"
     ],
@@ -24093,6 +24287,7 @@
       "GUIDE-ci-runners-the-pool-the-publication-process-rebuild-and-capa",
       "GUIDE-disposable-vm",
       "GUIDE-engineering-orchestration",
+      "GUIDE-firewall-log-pipeline",
       "GUIDE-garage",
       "GUIDE-handoff",
       "GUIDE-home-assistant-the-vm-first-sign-in-devices-backups-and-rest",
@@ -24272,7 +24467,9 @@
       "TASK-103"
     ],
     "loki": [
+      "GUIDE-firewall-log-pipeline",
       "GUIDE-tracing-a-failed-request",
+      "REF-alloy-1-22-loki-source-syslog-stage-geoip-and-structured-met",
       "TASK-020",
       "TASK-046",
       "TASK-103"
@@ -24385,12 +24582,15 @@
     "observability": [
       "ADR-026",
       "GUIDE-alerts",
+      "GUIDE-firewall-log-pipeline",
       "GUIDE-name-resolution-on-guests",
       "GUIDE-operating-system-patching",
       "GUIDE-tracing-a-failed-request",
       "M026",
+      "REF-alloy-1-22-loki-source-syslog-stage-geoip-and-structured-met",
       "REF-alloy-1-22-prometheus-exporter-blackbox-target-labels-and-wh",
       "REF-forgejo-actions-17-runs-jobs-and-runner-queues-for-ci-metric",
+      "REF-pfsense-2-9-filterlog-format-and-remote-logging",
       "TASK-020",
       "TASK-031",
       "TASK-034",
@@ -24506,6 +24706,10 @@
       "TASK-028",
       "TASK-112",
       "TASK-118"
+    ],
+    "pfsense": [
+      "GUIDE-firewall-log-pipeline",
+      "REF-pfsense-2-9-filterlog-format-and-remote-logging"
     ],
     "pgbackrest": [
       "ARCH-backup-and-recovery",
@@ -24704,6 +24908,7 @@
     ],
     "reference": [
       "DOC-infrastructure-inventory",
+      "REF-alloy-1-22-loki-source-syslog-stage-geoip-and-structured-met",
       "REF-alloy-1-22-prometheus-exporter-blackbox-target-labels-and-wh",
       "REF-ansible-core-2-21-inventory-sources-that-fail-to-parse",
       "REF-bpg-proxmox-0-112-shared-nfs-storage-and-download-file",
@@ -24720,6 +24925,7 @@
       "REF-openproject-18-0-1-ldap-and-authentik-2026-8-5-ldap-outpost",
       "REF-openproject-18-admin-forms",
       "REF-openproject-api-v3",
+      "REF-pfsense-2-9-filterlog-format-and-remote-logging",
       "REF-pgbackrest-2-60-s3-repository-on-garage-encryption-and-patro",
       "REF-plane-external-s3-garage",
       "REF-proxmox-backup-server-4-2-unattended-installation-proxmox-ba",
@@ -24828,8 +25034,11 @@
       "ADR-008",
       "ADR-025",
       "ADR-028",
+      "GUIDE-firewall-log-pipeline",
       "INV-remote-validation-capacity-for-merge-candidates-and-its-trus",
+      "REF-alloy-1-22-loki-source-syslog-stage-geoip-and-structured-met",
       "REF-forgejo-17-actions-workflows-of-fork-pull-requests-need-appr",
+      "REF-pfsense-2-9-filterlog-format-and-remote-logging",
       "TASK-048",
       "TASK-096",
       "TASK-102",

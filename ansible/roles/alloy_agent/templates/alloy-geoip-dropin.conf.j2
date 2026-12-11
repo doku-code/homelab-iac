@@ -1,0 +1,5 @@
+# Managed by Ansible (role alloy_agent). Alloy refuses its whole configuration when a GeoIP database of
+# services/observability/firewall-log.alloy is missing: before every start, put an empty placeholder where there is
+# none ("+": as root, the files are root's; "-": Alloy still starts if this fails, and says why).
+[Service]
+ExecStartPre=-+/usr/bin/env GEOIP_DIR={{ alloy_agent_geoip_directory }} /usr/local/libexec/alloy-geoip ensure

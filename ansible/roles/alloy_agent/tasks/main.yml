@@ -175,6 +175,145 @@
   no_log: true
   notify: Restart Alloy
 
+# The observability VM only: the GeoIP databases of the firewall log pipeline (services/observability/firewall-log.alloy).
+# A committed empty placeholder stands in for a missing database (Alloy refuses its whole configuration without the
+# file); alloy-geoip (files/alloy-geoip.sh) downloads and expires the real ones.
+- name: Require the MaxMind credential for the GeoLite2 source
+  ansible.builtin.assert:
+    that:
+      - lookup('ansible.builtin.env', 'MAXMIND_ACCOUNT_ID') | length > 0
+      - lookup('ansible.builtin.env', 'MAXMIND_LICENSE_KEY') | length > 0
+    fail_msg: "alloy_agent_geoip_source is maxmind: run with the MaxMind credential too: scripts/secrets.py run /switch /garage /monitoring -- make observability-agents ..."
+    quiet: true
+  when:
+    - alloy_agent_infrastructure | bool
+    - alloy_agent_geoip_source == 'maxmind'
+
+- name: Check the GeoIP source
+  ansible.builtin.assert:
+    that: alloy_agent_geoip_source == '' or alloy_agent_geoip_source in alloy_agent_geoip_sources
+    fail_msg: "alloy_agent_geoip_source must be '' or one of {{ alloy_agent_geoip_sources | list }}"
+    quiet: true
+  when: alloy_agent_infrastructure | bool
+
+- name: Install curl for the GeoIP updater
+  ansible.builtin.apt:
+    name: curl
+    state: present
+  when: alloy_agent_infrastructure | bool
+
+- name: Create the GeoIP directories
+  ansible.builtin.file:
+    path: "{{ item.path }}"
+    state: directory
+    owner: root
+    group: root
+    mode: "{{ item.mode }}"
+  loop:
+    - {path: /etc/alloy-geoip, mode: "0700"}
+    - {path: /usr/local/share/alloy-geoip, mode: "0755"}
+    - {path: "{{ alloy_agent_geoip_directory }}", mode: "0755"}
+    - {path: /etc/systemd/system/alloy.service.d, mode: "0755"}
+  when: alloy_agent_infrastructure | bool
+
+- name: Install the GeoIP updater and the placeholder databases
+  ansible.builtin.copy:
+    src: "{{ item.src }}"
+    dest: "{{ item.dest }}"
+    owner: root
+    group: root
+    mode: "{{ item.mode }}"
+  loop:
+    - {src: alloy-geoip.sh, dest: /usr/local/libexec/alloy-geoip, mode: "0755"}
+    - {src: geoip-placeholder/city.mmdb, dest: /usr/local/share/alloy-geoip/city.mmdb, mode: "0644"}
+    - {src: geoip-placeholder/asn.mmdb, dest: /usr/local/share/alloy-geoip/asn.mmdb, mode: "0644"}
+  when: alloy_agent_infrastructure | bool
+
+# Only where no database is (force: false): a downloaded one is never overwritten here.
+- name: Put the GeoIP placeholders in place where no database is
+  ansible.builtin.copy:
+    src: "geoip-placeholder/{{ item }}.mmdb"
+    dest: "{{ alloy_agent_geoip_directory }}/{{ item }}.mmdb"
+    force: false
+    owner: root
+    group: root
+    mode: "0644"
+  loop: [city, asn]
+  when: alloy_agent_infrastructure | bool
+
+- name: Describe the GeoIP source
+  ansible.builtin.template:
+    src: alloy-geoip.env.j2
+    dest: /etc/alloy-geoip/source.env
+    owner: root
+    group: root
+    mode: "0644"
+  when: alloy_agent_infrastructure | bool
+  register: alloy_agent_geoip_config
+
+# A curl configuration file readable by root alone; the unit receives it through LoadCredential, never in its
+# environment or on a command line.
+- name: Write the MaxMind credential
+  ansible.builtin.copy:
+    dest: /etc/alloy-geoip/maxmind
+    content: |
+      user = "{{ (lookup('ansible.builtin.env', 'MAXMIND_ACCOUNT_ID') ~ ':' ~ lookup('ansible.builtin.env', 'MAXMIND_LICENSE_KEY')) | replace('\\', '\\\\') | replace('"', '\\"') }}"
+    owner: root
+    group: root
+    mode: "0600"
+  when:
+    - alloy_agent_infrastructure | bool
+    - alloy_agent_geoip_source == 'maxmind'
+  no_log: true
+
+- name: Remove the MaxMind credential when it is not the source
+  ansible.builtin.file:
+    path: /etc/alloy-geoip/maxmind
+    state: absent
+  when:
+    - alloy_agent_infrastructure | bool
+    - alloy_agent_geoip_source != 'maxmind'
+
+- name: Write the GeoIP units and Alloy's placeholder check
+  ansible.builtin.template:
+    src: "{{ item.src }}"
+    dest: "{{ item.dest }}"
+    owner: root
+    group: root
+    mode: "0644"
+  loop:
+    - {src: alloy-geoip.service.j2, dest: /etc/systemd/system/alloy-geoip.service}
+    - {src: alloy-geoip.timer.j2, dest: /etc/systemd/system/alloy-geoip.timer}
+    - {src: alloy-geoip-dropin.conf.j2, dest: /etc/systemd/system/alloy.service.d/geoip.conf}
+  when: alloy_agent_infrastructure | bool
+  register: alloy_agent_geoip_units
+
+- name: Reload systemd after the GeoIP units changed
+  ansible.builtin.systemd_service:
+    daemon_reload: true
+  when:
+    - alloy_agent_infrastructure | bool
+    - alloy_agent_geoip_units is changed
+
+- name: Enable the GeoIP update timer
+  ansible.builtin.systemd_service:
+    name: alloy-geoip.timer
+    enabled: true
+    state: started
+  when: alloy_agent_infrastructure | bool
+
+# A new or changed source downloads at once instead of at the next timer run (in the background: a failed download
+# is the unit's, and its journal's, not the play's).
+- name: Download the GeoIP databases of a changed source
+  ansible.builtin.systemd_service:
+    name: alloy-geoip.service
+    state: started
+    no_block: true
+  when:
+    - alloy_agent_infrastructure | bool
+    - alloy_agent_geoip_config is changed
+    - not ansible_check_mode
+
 - name: Write the Alloy configuration
   ansible.builtin.template:
     src: config.alloy.j2

@@ -1,0 +1,11 @@
+# Managed by Ansible (role alloy_agent).
+[Unit]
+Description=Update the GeoIP databases of Alloy's firewall log pipeline
+
+[Timer]
+OnCalendar={{ alloy_agent_geoip_schedule }}
+RandomizedDelaySec=30min
+Persistent=true
+
+[Install]
+WantedBy=timers.target
