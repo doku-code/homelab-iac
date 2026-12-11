@@ -20,7 +20,7 @@ locals {
 # plan. Its memory block sets only `dedicated`; the provider's `floating` stays 0, which disables the balloon device
 # (no ballooning: the gate's memory is the guest's memory). The plan must show memory.floating = 0.
 module "guest" {
-  source = "git::https://git.doku-lab.net/doku-automation/doku-tofu-modules.git//modules/headless-vm?ref=17faee8c5aa8e12fcc6cc9e7255ee8b3b250a3f7" # v1.3.0
+  source = "git::https://git.doku-lab.net/doku-automation/doku-tofu-modules.git//modules/headless-vm?ref=3c6e3e7f05fc9869c393398744fb554b0348ca38" # v1.4.0
 
   profile = {
     node           = var.node
@@ -45,4 +45,6 @@ module "guest" {
   # to the thin pool.
   disk_discard = "on"
   disk_ssd     = true
+  # The Debian cloud image starts a getty on ttyS0: without the device it restarts every 10 seconds (#368).
+  serial_device = true
 }

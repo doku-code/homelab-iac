@@ -518,7 +518,7 @@ components:
   class: missing coverage
   reason: >-
     the module is pinned by commit (`?ref=<sha> # vX.Y.Z`), which Renovate's terraform manager refuses
-    (invalid-value); the provider moves with the module, so neither is proposed. Every root is at v1.3.0 except disposable-vm at v1.4.0 (serial device, #262). Not closed:
+    (invalid-value); the provider moves with the module, so neither is proposed. Every VM root is at v1.4.0 (serial device, #262, #412); the container roots (edge, media, vaultwarden) stay at v1.3.0. Not closed:
     a commit pin with its tag is a form for a regex manager (currentDigest and currentValue), not the annotated one
 - component: Legacy Terraform roots (10), the example root and the local modules
   runs: guests that are gone

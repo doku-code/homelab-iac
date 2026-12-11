@@ -23,7 +23,7 @@ resource "proxmox_download_file" "debian" {
 # module's prevent_destroy with this move (the lead's review of WP #353). Every input below renders what the former
 # inline resource set (the NIC firewall stays off), so the plan shows only the move.
 module "observability" {
-  source = "git::https://git.doku-lab.net/doku-automation/doku-tofu-modules.git//modules/headless-vm?ref=17faee8c5aa8e12fcc6cc9e7255ee8b3b250a3f7" # v1.3.0
+  source = "git::https://git.doku-lab.net/doku-automation/doku-tofu-modules.git//modules/headless-vm?ref=3c6e3e7f05fc9869c393398744fb554b0348ca38" # v1.4.0
 
   profile = {
     node           = var.vm.node
@@ -50,6 +50,8 @@ module "observability" {
   disk_ssd         = true
   disk_iothread    = true
   network_firewall = false # no Proxmox firewall bridge in the path: nftables on the VM is the firewall
+  # The Debian cloud image starts a getty on ttyS0: without the device it restarts every 10 seconds (#368).
+  serial_device = true
 }
 
 moved {

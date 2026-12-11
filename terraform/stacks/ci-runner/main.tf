@@ -23,7 +23,7 @@ resource "proxmox_download_file" "debian" {
 # plan shows only the move: disk_iothread, agent_timeout, the CPU type (module default x86-64-v2-AES) and the NIC
 # firewall (module default true) included.
 module "runner" {
-  source = "git::https://git.doku-lab.net/doku-automation/doku-tofu-modules.git//modules/headless-vm-disposable?ref=17faee8c5aa8e12fcc6cc9e7255ee8b3b250a3f7" # v1.3.0
+  source = "git::https://git.doku-lab.net/doku-automation/doku-tofu-modules.git//modules/headless-vm-disposable?ref=3c6e3e7f05fc9869c393398744fb554b0348ca38" # v1.4.0
 
   profile = {
     node           = var.profile.node
@@ -49,6 +49,8 @@ module "runner" {
   disk_discard   = "on"
   disk_ssd       = true
   disk_iothread  = true
+  # The Debian cloud image starts a getty on ttyS0: without the device it restarts every 10 seconds (#368).
+  serial_device = true
 }
 
 moved {

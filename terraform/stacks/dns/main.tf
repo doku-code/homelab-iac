@@ -38,7 +38,7 @@ resource "proxmox_download_file" "debian" {
 # doku-tofu-modules v1.3.0 (WP #353). headless-vm-disposable: like before, no prevent_destroy (the VMs are rebuildable).
 # Every input below renders what the former inline resource set, so the plan shows only the moves.
 module "dns" {
-  source   = "git::https://git.doku-lab.net/doku-automation/doku-tofu-modules.git//modules/headless-vm-disposable?ref=17faee8c5aa8e12fcc6cc9e7255ee8b3b250a3f7" # v1.3.0
+  source   = "git::https://git.doku-lab.net/doku-automation/doku-tofu-modules.git//modules/headless-vm-disposable?ref=3c6e3e7f05fc9869c393398744fb554b0348ca38" # v1.4.0
   for_each = local.instances
 
   profile = {
@@ -65,6 +65,8 @@ module "dns" {
   disk_discard   = "on"
   disk_ssd       = true
   disk_iothread  = true
+  # The Debian cloud image starts a getty on ttyS0: without the device it restarts every 10 seconds (#368).
+  serial_device = true
 }
 
 # One block per instance (moved cannot iterate): the primary and the standby of terraform.tfvars. A block whose

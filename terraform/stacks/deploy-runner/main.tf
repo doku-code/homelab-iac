@@ -22,7 +22,7 @@ resource "proxmox_download_file" "debian" {
 # argument set to null is an omitted argument, so this root plans exactly as on the local copy (same address
 # module.runner.proxmox_virtual_environment_vm.this, no moved block). TASK-109.
 module "runner" {
-  source         = "git::https://git.doku-lab.net/doku-automation/doku-tofu-modules.git//modules/headless-vm?ref=17faee8c5aa8e12fcc6cc9e7255ee8b3b250a3f7" # v1.3.0
+  source         = "git::https://git.doku-lab.net/doku-automation/doku-tofu-modules.git//modules/headless-vm?ref=3c6e3e7f05fc9869c393398744fb554b0348ca38" # v1.4.0
   profile        = var.profile
   image_id       = proxmox_download_file.debian.id
   tags           = ["management", "deploy-runner"]
@@ -32,4 +32,6 @@ module "runner" {
   disk_discard   = "on" # thin pool shared with VM 100
   disk_ssd       = true
   ssh_public_key = coalesce(var.ssh_public_key, file("${path.module}/../../../keys/mgmt-control-01.pub"))
+  # The Debian cloud image starts a getty on ttyS0: without the device it restarts every 10 seconds (#368).
+  serial_device = true
 }

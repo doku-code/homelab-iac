@@ -30,7 +30,7 @@ resource "proxmox_download_file" "debian" {
 # rebuilt with `make k3s-cluster-plan K3S_CLUSTER_REPLACE=<name>`). Every input below renders what the former inline
 # resource set, per node (CPU type, NIC queues and firewall, datastore), so the plan shows only the moves.
 module "node" {
-  source   = "git::https://git.doku-lab.net/doku-automation/doku-tofu-modules.git//modules/headless-vm-disposable?ref=17faee8c5aa8e12fcc6cc9e7255ee8b3b250a3f7" # v1.3.0
+  source   = "git::https://git.doku-lab.net/doku-automation/doku-tofu-modules.git//modules/headless-vm-disposable?ref=3c6e3e7f05fc9869c393398744fb554b0348ca38" # v1.4.0
   for_each = var.nodes
 
   profile = {
@@ -61,6 +61,8 @@ module "node" {
   disk_iothread    = true
   network_firewall = each.value.nic_firewall
   network_queues   = each.value.nic_queues
+  # The Debian cloud image starts a getty on ttyS0: without the device it restarts every 10 seconds (#368).
+  serial_device = true
 }
 
 # One block per node of terraform.tfvars (moved cannot iterate). A block whose address is not in the state is
