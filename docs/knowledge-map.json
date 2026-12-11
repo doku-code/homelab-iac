@@ -12902,7 +12902,7 @@
       "priority": null,
       "milestone": null,
       "source": "https://github.com/grafana/business-charts",
-      "version": "plugin 7.3.0 (Apache ECharts 5.6.0), Grafana 13.3.1",
+      "version": "plugin 7.3.0 (commit c370b92c, Apache ECharts 5.6.0), Grafana 13.3.1",
       "headings": [
         "Grafana Business Charts 7.3.0 on Grafana 13.3.1",
         "Purpose",

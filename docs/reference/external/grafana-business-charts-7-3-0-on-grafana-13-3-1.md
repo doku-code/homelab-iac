@@ -6,7 +6,7 @@ type: library-reference
 status: current
 importance: 3
 technology: Grafana panel plugin volkovlabs-echarts-panel (Business Charts)
-version: "plugin 7.3.0 (Apache ECharts 5.6.0), Grafana 13.3.1"
+version: "plugin 7.3.0 (commit c370b92c, Apache ECharts 5.6.0), Grafana 13.3.1"
 source: https://github.com/grafana/business-charts
 source_authority: official
 verified: 2026-12-11
@@ -26,7 +26,7 @@ Decide whether this panel plugin can draw the animated map of the dashboard Secu
 
 ## Usage in this project
 
-The one panel of that dashboard, provisioned by the `observability` role; see the [guide](../../guides/security-dashboards.md).
+The one plugin panel of that dashboard, provisioned by the `observability` role; see the [guide](../../guides/security-dashboards.md).
 
 **Recommendation: adopt with limits.**
 
@@ -45,9 +45,10 @@ Grafana Labs), so no `allow_loading_unsigned_plugins`; the panel is not sanitise
    identical), whose own README says "Legal status of this dataset: dubious?". The panel registers its own geometry.
 4. **No external map providers.** The Baidu, Gaode and Google options load scripts from those hosts; `map` stays
    `none`.
-5. **Own staleness clock.** The panel re-runs its code only for `Done` or `Streaming` data and skips every other
+5. **Own staleness clock.** The panel runs its code only for `Done` or `Streaming` data and skips every other
    state without a message (open upstream issue, "Panel silently stops updating"). The panel code expires
-   trajectories and shows the age of the last good refresh with its own timer.
+   trajectories and shows the age of the last good refresh with its own timer. It never runs while a newly opened
+   panel's query fails, so a stat panel of Grafana's own above the map says "NOT LIVE" then.
 
 ## Key APIs
 
@@ -59,6 +60,15 @@ Grafana Labs), so no `allow_loading_unsigned_plugins`; the panel is not sanitise
 | `return {version: 2, notMerge, option}` | With `notMerge: false`, keys left out stay as they are |
 
 ## Gotchas
+
+Read at tag `v7.3.0` (commit `c370b92c5dba1a8dd6b1349d7af9557fbbdbd3c9`, the commit grafana.com lists for the archive).
+`module.ts` registers `EchartsPanel` and a migration that rewrites `getOption` only below `pluginVersion` 6.0.0; the
+editor mode defaults to `visual` there, so the dashboard sets `code`. `EchartsPanel.tsx` calls the code and honours
+`{version: 2, notMerge}`; the shipped `module.js` does the same.
+
+**Unverified until deployment** (nothing here was run): that Grafana 13.3.1 loads the plugin and accepts its
+signature, that it serves the geometry under `/public/homelab-geo/`, that the ECharts running in the browser is the
+bundled 5.6.0 (read from the archive's `module.js`, not observed), and everything drawn.
 
 
 | Question | Finding (read 2026-12-11) |
@@ -100,4 +110,4 @@ trails and no pulse, which is what the operator asked for.
 |------|--------|--------|
 | 2026-12-11 | grafana.com plugin and versions API; GitHub repository, release, advisory and issue APIs | As in the table above |
 | 2026-12-11 | Downloaded the 7.3.0 archive, compared SHA-256, read `plugin.json`, `MANIFEST.txt`, `module.js`, `maps/world.json` | Checksum matches; ECharts 5.6.0 from `package.json` of the repository at the same version |
-| 2026-12-11 | Read `src/components/EchartsPanel/EchartsPanel.tsx` on `main` | Chart instance kept across data updates; `setOption` with `notMerge` by default; non-Done states skipped |
+| 2026-12-11 | Read `EchartsPanel.tsx`, `module.ts`, `migration.ts` and `code-parameter-builder.ts` at tag `v7.3.0`; searched the archive's `module.js` | Chart instance kept across data updates; `{version: 2, notMerge}` honoured, `notMerge` true by default; states other than Done and Streaming skipped; ECharts `5.6.0` in the bundle |

@@ -2,7 +2,8 @@
 //
 // This file is the source. `services/observability/panels/build.py` copies it verbatim into the panel's
 // `options.getOption` of services/observability/dashboards/Security/security-operations.json; edit here, never there.
-// The plugin runs it as the body of `new Function('context', code)` after each refresh that succeeded. It reads only
+// The plugin (7.3.0) runs it as the body of `new Function('context', code)` only for data in the state Done or
+// Streaming, so never while the query fails: the dashboard's status strip says "not live" then. It reads only
 // the log field contract of the pipeline (stream labels and structured metadata of job="pfsense-filterlog").
 //
 // Nothing is drawn that was not observed. A trajectory stands for one source location and the events seen there.
@@ -44,7 +45,7 @@ function parseEvents(series) {
       const lon = parseFloat(meta.src_lon);
       events.push({
         ts: Number(read(time, i)),
-        // Identity: the entry's own timestamp and its line. Equal entries are counted, never merged.
+        // Identity: the entry's own timestamp and its line.
         id: `${tsNs ? read(tsNs, i) : read(time, i)}|${read(line, i)}`,
         coord: Math.abs(lat) <= 90 && Math.abs(lon) <= 180 ? [lon, lat] : null,
         country: meta.src_country || '',
@@ -56,22 +57,19 @@ function parseEvents(series) {
   return events;
 }
 
-// The events of this result that were not seen before: a result window overlaps the one before it.
+// The events of this result that were not seen before: a result window overlaps the one before it. Loki keeps one of
+// two identical entries (same timestamp, same line), so an id stands for one event.
 function unseen(state, events, now) {
-  const inBatch = new Map();
-  for (const event of events) inBatch.set(event.id, [...(inBatch.get(event.id) || []), event]);
   const floor = state.newest === null ? now - CONFIG.ttlMs : state.newest - CONFIG.lateMs;
   const fresh = [];
-  for (const [id, same] of inBatch) {
-    const known = state.seen.get(id);
-    const count = known ? known.count : 0;
-    if (same[0].ts >= floor) fresh.push(...same.slice(count));
-    state.seen.set(id, { count: Math.max(count, same.length), ts: same[0].ts });
+  for (const event of events) {
+    if (!state.seen.has(event.id) && event.ts >= floor) fresh.push(event);
+    state.seen.set(event.id, event.ts);
   }
   for (const event of events) state.newest = state.newest === null ? event.ts : Math.max(state.newest, event.ts);
   // Entries older than the floor can never be new again: forgetting them keeps the memory bounded.
-  for (const [id, entry] of state.seen) {
-    if (entry.ts < state.newest - CONFIG.lateMs) state.seen.delete(id);
+  for (const [id, ts] of state.seen) {
+    if (ts < state.newest - CONFIG.lateMs) state.seen.delete(id);
   }
   return fresh;
 }
@@ -214,7 +212,7 @@ function baseOption(state) {
 // One state per chart instance, which the plugin keeps from one refresh to the next.
 let state = chart.secopsState;
 if (!state) {
-  state = chart.secopsState = { seen: new Map(), trails: new Map(), newest: null, signature: null, latencyMs: null, refreshedAt: null };
+  state = chart.secopsState = { seen: new Map(), trails: new Map(), newest: null, signature: null, latencyMs: null, refreshedAt: null, result: null };
 }
 
 async function run() {
@@ -224,6 +222,31 @@ async function run() {
     echarts.registerMap(CONFIG.mapName, await response.json());
   }
   const now = Date.now();
+  // The plugin also runs this code on the data it already had (a new data object for the same result): only another
+  // query result is a refresh.
+  const result = [data.request && data.request.requestId, data.timeRange.from.valueOf(), data.timeRange.to.valueOf()].join('|');
+  if (result !== state.result) {
+    state.result = result;
+    ingest(now);
+  }
+
+  // Expiry and the age of the last refresh do not wait for data: the plugin runs this code only when a query succeeds.
+  if (!state.timer) {
+    state.timer = setInterval(() => {
+      if (chart.isDisposed()) {
+        clearInterval(state.timer);
+        return;
+      }
+      const at = Date.now();
+      expireTrails(state, at);
+      chart.setOption({ ...statusOption(state, at), ...seriesOption(state) });
+    }, 1000);
+  }
+
+  return { version: 2, notMerge: false, option: { ...baseOption(state), ...statusOption(state, now), ...seriesOption(state) } };
+}
+
+function ingest(now) {
   const events = parseEvents(data.series);
   const first = state.newest === null;
   const fresh = unseen(state, events, now);
@@ -243,21 +266,6 @@ async function run() {
     const ages = fresh.map((event) => now - event.ts).sort((a, b) => a - b);
     state.latencyMs = Math.max(0, ages[Math.floor(ages.length / 2)]);
   }
-
-  // Expiry and the age of the last refresh do not wait for data: the plugin runs this code only when a query succeeds.
-  if (!state.timer) {
-    state.timer = setInterval(() => {
-      if (chart.isDisposed()) {
-        clearInterval(state.timer);
-        return;
-      }
-      const at = Date.now();
-      expireTrails(state, at);
-      chart.setOption({ ...statusOption(state, at), ...seriesOption(state) });
-    }, 1000);
-  }
-
-  return { version: 2, notMerge: false, option: { ...baseOption(state), ...statusOption(state, now), ...seriesOption(state) } };
 }
 
 return run();

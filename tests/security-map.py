@@ -1,15 +1,18 @@
 #!/usr/bin/env python3
 """The live map of the dashboard Security Operations: its plugin pin, what its files ask of Grafana and of the
 network, and the behaviour of the panel's code run under Node on a synthetic Loki-shaped frame (documentation address
-ranges, invented coordinates). No Grafana, browser or network: drawing is not exercised. Without `node` the
-behaviour part prints SKIPPED.
+ranges, invented coordinates). No Grafana, browser or network: drawing is not exercised. A missing `node` fails the
+test; SECURITY_MAP_SKIP_NODE=1 skips that part where someone chooses to.
 """
 import configparser
 import importlib.util
 import json
+import os
 import re
 import shutil
 import subprocess
+import tempfile
+import zipfile
 from pathlib import Path
 
 import jinja2
@@ -45,6 +48,8 @@ const event = (name, ageMs, extra = {}) => ({
   line: `synthetic filterlog entry ${name}`,
   meta: { src_ip: '192.0.2.10', src_lat: '10.0', src_lon: '20.0', src_country: 'Nowhere', src_as_org: 'EXAMPLE', ...extra },
 });
+let runs = 0;
+let previous = null;
 const frames = (events, total) => [
   { refId: 'A', length: events.length, fields: [
     { name: 'labels', type: 'other', values: events.map((e) => ({ job: 'pfsense-filterlog', ...e.meta })) },
@@ -55,15 +60,18 @@ const frames = (events, total) => [
   { refId: 'B', length: 1, fields: [{ name: 'Value', type: 'number', values: [total] }] },
 ];
 const site = { '${site_lon}': '-73.6', '${site_lat}': '45.5' };
-async function refresh(events, total = events.length) {
-  const context = {
-    panel: { chart, data: { series: frames(events, total), timeRange: { from: new Date(now - 300000), to: new Date(now) } } },
-    grafana: { replaceVariables: (v) => site[v] }, echarts,
-  };
+async function run(data) {
+  const context = { panel: { chart, data }, grafana: { replaceVariables: (v) => site[v] }, echarts };
   const result = await new Function('context', code)(context);
   assert.equal(result.version, 2);
   assert.equal(result.notMerge, false);
   return result.option;
+}
+// A new query result; `run(previous)` is the plugin running the code again on the result it already had.
+async function refresh(events, total = events.length) {
+  runs += 1;
+  previous = { series: frames(events, total), request: { requestId: `Q${runs}` }, timeRange: { from: new Date(now - 300000), to: new Date(now) } };
+  return run(previous);
 }
 const series = (option, id) => (option.series || []).find((s) => s.id === id);
 const counts = () => Object.fromEntries([...chart.secopsState.trails].map(([k, t]) => [k, t.count]));
@@ -88,17 +96,25 @@ const idle = (option) => option.graphic.find((g) => g.id === 'idle').style.text;
   assert.equal(option.series, undefined);
   assert.equal(fetched.length, 1);
 
-  // A real repeat (same stamp, same line) is counted once more; the overlap is not counted again.
+  // New entries are counted, the overlap is not; the same entry twice in one result is one event, as Loki keeps it.
   const b = event('b', 1000);
-  option = await refresh([b, b, a, old], 4);
+  option = await refresh([b, b, event('c', 1000), a, old], 4);
   assert.deepEqual(counts(), { '20.0,10.0': 3 });
   assert.equal(series(option, 'sources').data[0].label.formatter, '3');
   assert.equal(series(option, 'trails').data[0].lineStyle.color, '#ff4d4f');
   assert.equal(chart.secopsState.latencyMs, 1000);
-  option = await refresh([b, b, a, old], 4);
+  option = await refresh([b, event('c', 1000), a, old], 4);
   assert.deepEqual(counts(), { '20.0,10.0': 3 });
-  option = await refresh([b, b, b, a, old], 5);
+  option = await refresh([event('d', 1000), b, event('c', 1000), a, old], 5);
   assert.deepEqual(counts(), { '20.0,10.0': 4 });
+
+  // The same result run again later is not a refresh: the time of the last one stays.
+  const refreshedAt = chart.secopsState.refreshedAt;
+  now += 7000;
+  option = await run(previous);
+  assert.equal(chart.secopsState.refreshedAt, refreshedAt);
+  assert.match(option.title.subtext, /\(7 s ago\)/);
+  now -= 7000;
 
   // An entry well before the newest one seen is not animated; one of the same moment, arriving late, is.
   const late = event('late', 60000, { src_lat: '1.0', src_lon: '2.0' });
@@ -179,10 +195,16 @@ def dashboard():
     # The queries and the code keep to the field contract.
     (logs, count) = panel["targets"]
     selector = logs["expr"]
-    assert set(re.findall(r"(\w+)\s*=", selector)) <= LABELS and 'job="pfsense-filterlog"' in selector
-    assert 'zone="wan"' in selector and 'action="block"' in selector and 'direction="in"' in selector
+    assert set(re.findall(r"(\w+)\s*=~?", selector)) <= LABELS and 'job="pfsense-filterlog"' in selector
+    assert 'zone="wan"' in selector and 'action=~"block|reject"' in selector and 'direction="in"' in selector
     assert count["expr"] == f"sum(count_over_time({selector} [$__range]))" and count["queryType"] == "instant"
     assert logs["maxLines"] == int(re.search(r"maxLines: (\d+)", code).group(1))
+    # The plugin runs no code while the query fails, so a panel of Grafana's own, above the map, says "not live". With
+    # `or vector(0)` an answer without events is 0, and only no answer leaves it without a value.
+    (strip,) = [p for p in board["panels"] if p["type"] == "stat"]
+    assert strip["gridPos"]["y"] < panel["gridPos"]["y"] and strip["timeFrom"] == "5m"
+    assert strip["fieldConfig"]["defaults"]["noValue"].startswith("NOT LIVE")
+    assert [t["expr"] for t in strip["targets"]] == [count["expr"] + " or vector(0)"]
     assert set(re.findall(r"meta\.(\w+)", code)) <= METADATA
 
 
@@ -214,6 +236,45 @@ def provisioning():
         assert weakening not in text, weakening
 
 
+def unpacking():
+    """The role's tasks that unpack the plugin, run here on stand-in archives: only a whole plugin gets the name the
+    Compose project mounts."""
+    tasks = yaml.safe_load((ROLE / "tasks/main.yml").read_text())
+    names = [t["name"] for t in tasks]
+    steps = json.loads(json.dumps(tasks[names.index("Look for the unpacked panel plugin"):names.index("Unpack the panel plugin") + 1]))
+    for task in steps[1]["block"]:
+        for module in task.values():
+            if isinstance(module, dict):
+                module.pop("owner", None), module.pop("group", None)  # not root here
+    with tempfile.TemporaryDirectory() as directory:
+        top = Path(directory)
+        (top / "downloads").mkdir()
+        (top / "plugins").mkdir()
+        play = top / "play.yml"
+        play.write_text(yaml.safe_dump([{"hosts": "localhost", "gather_facts": False, "tasks": steps, "vars": {
+            "observability_directory": str(top), "observability_echarts_plugin_version": "1.0.0"}}]))
+
+        def run(*files):
+            with zipfile.ZipFile(top / "downloads/volkovlabs-echarts-panel-1.0.0.zip", "w") as archive:
+                for name in files:
+                    archive.writestr(f"{PLUGIN}/{name}", "{}")
+            ran = subprocess.run([str(ROOT / ".venv/bin/ansible-playbook"), "-i", "localhost,", "-c", "local", str(play)],
+                                 capture_output=True, text=True, env={**os.environ, "ANSIBLE_NOCOLOR": "1"})
+            return ran.returncode, ran.stdout + ran.stderr, sorted(p.relative_to(top / "plugins").as_posix()
+                                                                  for p in (top / "plugins").rglob("*"))
+
+        code, output, left = run("plugin.json")
+        assert code != 0 and "holds no" in output and left == [], (output, left)
+        # A partial directory of an earlier attempt is replaced.
+        (top / f"plugins/1.0.0/{PLUGIN}").mkdir(parents=True)
+        (top / f"plugins/1.0.0/{PLUGIN}/plugin.json").write_text("partial")
+        whole = ["1.0.0", f"1.0.0/{PLUGIN}", f"1.0.0/{PLUGIN}/module.js", f"1.0.0/{PLUGIN}/plugin.json"]
+        code, output, left = run("plugin.json", "module.js")
+        assert code == 0 and left == whole, (output, left)
+        code, output, left = run("plugin.json", "module.js")
+        assert code == 0 and "changed=0" in output and left == whole, (output, left)
+
+
 def geometry():
     path = PANELS / "world-110m.geojson"
     world = json.loads(path.read_text())
@@ -229,9 +290,10 @@ def geometry():
 
 def behaviour():
     node = shutil.which("node")
-    if not node:
-        print("SKIPPED: the panel code's behaviour (no node on PATH)")
+    if os.environ.get("SECURITY_MAP_SKIP_NODE") == "1":
+        print("SKIPPED: the panel code's behaviour (SECURITY_MAP_SKIP_NODE=1)")
         return
+    assert node, "node is not on PATH: install it, or set SECURITY_MAP_SKIP_NODE=1 to skip the panel code's behaviour"
     ran = subprocess.run([node, "-", str(PANELS / "security-map.js")], input=HARNESS, capture_output=True, text=True,
                          timeout=60)
     assert ran.returncode == 0 and ran.stdout.strip() == "ok", ran.stdout + ran.stderr
@@ -242,6 +304,7 @@ def behaviour():
 def main():
     dashboard()
     provisioning()
+    unpacking()
     geometry()
     behaviour()
     print("PASS: the live map's plugin is pinned and verified, its dashboard holds the code from Git, asks no outside "

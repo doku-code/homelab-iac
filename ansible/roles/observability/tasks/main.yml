@@ -225,7 +225,6 @@
   loop:
     - downloads
     - plugins
-    - "plugins/{{ observability_echarts_plugin_version }}"
     - geo
 
 - name: Download the panel plugin and check its checksum
@@ -237,17 +236,73 @@
     group: root
     mode: "0644"
 
-# One directory per version: a new version changes the mount below, so Compose recreates Grafana.
+# One directory per version: a new version changes the mount below, so Compose recreates Grafana. The directory gets
+# its name only when the archive is unpacked and holds the plugin, so an interrupted run leaves nothing Grafana mounts.
+- name: Look for the unpacked panel plugin
+  ansible.builtin.stat:
+    path: "{{ observability_directory }}/plugins/{{ observability_echarts_plugin_version }}/volkovlabs-echarts-panel/{{ item }}"
+  loop: [plugin.json, module.js]
+  register: observability_plugin_files
+
 - name: Unpack the panel plugin
-  ansible.builtin.unarchive:
-    src: "{{ observability_directory }}/downloads/volkovlabs-echarts-panel-{{ observability_echarts_plugin_version }}.zip"
-    dest: "{{ observability_directory }}/plugins/{{ observability_echarts_plugin_version }}"
-    remote_src: true
-    owner: root
-    group: root
-    mode: "u=rwX,go=rX"
-    creates: "{{ observability_directory }}/plugins/{{ observability_echarts_plugin_version }}/volkovlabs-echarts-panel/plugin.json"
-  when: not ansible_check_mode # check mode downloads nothing to unpack
+  # Check mode downloads nothing to unpack.
+  when: not ansible_check_mode and observability_plugin_files.results | rejectattr('stat.exists') | list | length > 0
+  vars:
+    observability_plugin_new: "{{ observability_directory }}/plugins/.{{ observability_echarts_plugin_version }}.new"
+  block:
+    - name: Empty the temporary directory of the panel plugin
+      ansible.builtin.file:
+        path: "{{ observability_plugin_new }}"
+        state: absent
+
+    - name: Create the temporary directory of the panel plugin
+      ansible.builtin.file:
+        path: "{{ observability_plugin_new }}"
+        state: directory
+        owner: root
+        group: root
+        mode: "0755"
+
+    - name: Unpack the panel plugin into the temporary directory
+      ansible.builtin.unarchive:
+        src: "{{ observability_directory }}/downloads/volkovlabs-echarts-panel-{{ observability_echarts_plugin_version }}.zip"
+        dest: "{{ observability_plugin_new }}"
+        remote_src: true
+        owner: root
+        group: root
+        mode: "u=rwX,go=rX"
+
+    - name: Look at what was unpacked
+      ansible.builtin.stat:
+        path: "{{ observability_plugin_new }}/volkovlabs-echarts-panel/{{ item }}"
+      loop: [plugin.json, module.js]
+      register: observability_plugin_unpacked
+
+    - name: Check that the archive holds the plugin
+      ansible.builtin.assert:
+        that: observability_plugin_unpacked.results | rejectattr('stat.exists') | list | length == 0
+        fail_msg: "the archive holds no volkovlabs-echarts-panel with plugin.json and module.js"
+        quiet: true
+
+    - name: Remove an incomplete directory of this version
+      ansible.builtin.file:
+        path: "{{ observability_directory }}/plugins/{{ observability_echarts_plugin_version }}"
+        state: absent
+
+    - name: Give the unpacked panel plugin its name
+      ansible.builtin.command:
+        argv:
+          - mv
+          - -T
+          - "{{ observability_plugin_new }}"
+          - "{{ observability_directory }}/plugins/{{ observability_echarts_plugin_version }}"
+        creates: "{{ observability_directory }}/plugins/{{ observability_echarts_plugin_version }}"
+
+  always:
+    - name: Remove what is left of the temporary directory
+      ansible.builtin.file:
+        path: "{{ observability_plugin_new }}"
+        state: absent
 
 - name: Copy the map geometry
   ansible.builtin.copy:

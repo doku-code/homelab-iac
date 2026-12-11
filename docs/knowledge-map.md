@@ -259,7 +259,7 @@ How to use: find the row that matches your task (by type, tag, component or ID),
 
 | ID | Type | Status | Version | Title |
 |----|------|--------|---------|-------|
-| REF-grafana-business-charts-7-3-0-on-grafana-13-3-1 | library-reference | current | plugin 7.3.0 (Apache ECharts 5.6.0), Grafana 13.3.1 | [Grafana Business Charts 7.3.0 on Grafana 13.3.1](reference/external/grafana-business-charts-7-3-0-on-grafana-13-3-1.md) |
+| REF-grafana-business-charts-7-3-0-on-grafana-13-3-1 | library-reference | current | plugin 7.3.0 (commit c370b92c, Apache ECharts 5.6.0), Grafana 13.3.1 | [Grafana Business Charts 7.3.0 on Grafana 13.3.1](reference/external/grafana-business-charts-7-3-0-on-grafana-13-3-1.md) |
 
 ### Helm charts, TrueNAS apps, Phase
 
