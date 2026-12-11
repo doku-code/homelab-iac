@@ -45,16 +45,17 @@ blocked (`block` or `reject`; `reject` was never observed here).
 | Source countries (1 h) | Where the blocked sources are, approximately | VictoriaMetrics, `…:country:count1m` |
 | Targeted services (1 h) | What is being tried: the service usually found on the port (`SSH · 22`, `RDP · 3389`, `port 8443` when unnamed) | VictoriaMetrics, `…:port:count1m` |
 | Source networks (1 h) | Which networks (AS) the sources belong to | VictoriaMetrics, `…:network:count1m` |
-| Blocked inbound per minute | Is it busier than usual: now (10-minute average) against the same time yesterday, the last hour as a line | VictoriaMetrics, `pfsense:firewall_events:count1m` |
+| Blocked inbound per minute | Is it busier than usual: the mean of the last ten minutes (0 after ten quiet minutes) against the same time yesterday (no data until a day is recorded), the last hour as a line | VictoriaMetrics, `pfsense:firewall_events:count1m` |
 | Distinct sources (1 h) | How many addresses, the last 6 hours as a line | VictoriaMetrics, `…:sources:count1h` |
 | Most active sources (1 h) | The five addresses with the most blocked events | Loki, one instant query |
 | Recent blocked attempts | The newest events, newest first | The live map's answer (Grafana's Dashboard data source), no query of its own |
-| Feed health | Is the picture live: age of the last recorded event (red past 10 min, `1 day` when none for a day), age of the GeoIP database (red past 45 days, as the alert), lines that did not parse in the last hour | VictoriaMetrics |
+| Feed health | Is the picture live: age of the last recorded blocked inbound event on the Internet side, what the map shows (red past 10 min, `1 day` when none for a day), age of the GeoIP database (red past 45 days, as the alert), lines that did not parse in the last hour | VictoriaMetrics |
 
 The metrics are recorded once a minute by Loki's ruler from the same logs (work package #416's contract: `pfsense:…`
 names; no metric carries an address). So a ranking is at most a minute old, and "last hour" is the sum of the last 60
-one-minute samples. The port and network rankings add up each minute's 25 largest: a port or network that is never
-among a minute's 25 largest is left out of them. "Most active" ranks by events in the hour, not by how many minutes a
+one-minute samples. The port and network rankings add up each minute's 25 largest, so they are lower bounds: in a
+burst over many ports or networks, the minutes in which one was not among the 25 are not counted, and one never among
+them is left out. "Most active" ranks by events in the hour, not by how many minutes a
 source was seen: that would take a Loki range query or addresses as metrics, both excluded.
 
 A service name says what usually listens on that port, not what the sender meant; the number is always beside it.
@@ -72,22 +73,32 @@ belong to a relay. Nothing is drawn that was not read from Loki.
 | Red arc | The third or later arc from the same location (0.1°) in 5 minutes |
 | Thicker arc | Several events merged into one arc (the same source, port and protocol in the same second) |
 | First line | How far the map runs behind the firewall, and the time of the last successful refresh |
+| Third line, when shown | This screen's clock is off against the firewall's (or the pipeline is late); the replay allows for it |
 | Second line | Over the last 5 minutes: arcs drawn, events merged, and what was not drawn: without location, late (or the tab was hidden), over the cap |
 | `answer cut at 300 lines` | The last answer reached the query's line limit: some events of those 30 s were not read |
-| `Idle: …` in the middle | Refreshes succeed and no event with a location came in the last minute |
+| `Idle: …` in the middle | Refreshes succeed and their answers held no new event with a location for a minute. It claims no more: a screen clock more than 30 s ahead makes every answer empty (the panels beside the map show the counts) |
 | `No successful refresh for … s: this is not live` in red | No answer for 30 s: Loki fails or the page cannot reach Grafana |
 
 **How it works, and its delay.** The dashboard refreshes every 10 s; the map's one query returns the blocked events of
 the last 30 s (300 lines at most, newest first). Each answer overlaps the one before; the panel remembers entries by
 timestamp and line (Loki itself keeps one of two identical entries) and takes only the new ones. Each new event is
-scheduled at **its own time plus the refresh interval plus 5 s** (the pipeline's delay and pfSense's whole-second
-stamps): the map runs about 15 s behind the firewall and says so, and arcs come one by one at the pace the events
-happened, not in a burst at each refresh. The events of one second are spread evenly over that second. The interval
+scheduled at **its own time plus its answer's age, the refresh interval and 2 s**. The age is the median, over the
+last ten answers that brought new events, of this screen's clock minus the time of the newest new event: it holds the
+pipeline's delay and any offset between this screen's clock and the firewall's, so the replay is steady whatever the
+screen's clock says (a jump of more than 30 s, a clock being set, starts the measure again). The 2 s cover pfSense's
+whole-second stamps. The map runs about 15 s behind the firewall and says so, and arcs come one by one at the pace the
+events happened, not in a burst at each refresh. When the smallest recent age is below -1 s or above 15 s the status
+says the screen's clock is off (an age that is too large may also be a late pipeline; the two cannot be told apart from
+the data). The events of one second are spread evenly over that second. The interval
 used is the median of the last five observed between answers, so one slow refresh does not move it, and a slower
 refresh chosen in the picker makes the map run further behind instead of bunching. An event whose moment passed more
 than 10 s ago when it could be drawn is not drawn but counted as late: a hidden tab draws nothing and replays no
 backlog when shown again. The first answer after opening the page draws only what is within 10 s of its moment; older
-events of that window are history and are not counted.
+events of that window are history and are not counted. What is already past its moment (at page open, when a tab is
+shown again) is drawn over the next 1.5 s in its order, not in one frame. Nothing is launched before the map answers
+(`convertToPixel` throws until the plugin has set the option). What the panel remembers is pruned against each answer
+(entries two minutes older than its oldest), and a state is never reused once stopped (the panel was detached) or made
+by another version of the code (the dashboard was edited): the old one's timers and elements are removed first.
 
 At most 150 arcs are in flight; a new arc removes the oldest, which is counted. Events without a location are counted
 only. The marker is an approximate point for Greater Montreal (dashboard constants `site_lon`, `site_lat`): never put
@@ -108,7 +119,8 @@ ECharts 5.6.0), two full redraws per event.
 small queries on series recorded once a minute. The ticker reuses the map's answer. No Loki range query, nothing over
 6 hours. `tests/security-dashboards.py` counts the queries by data source and type.
 
-**Why 10 s.** The delay shown on the map is one interval and 5 s: 15 s at 10 s, 35 s at 30 s. Below 10 s Grafana
+**Why 10 s.** The delay shown on the map is the pipeline's delay, one interval and 2 s: about 15 s at 10 s, 35 s at
+30 s. Below 10 s Grafana
 re-renders every panel of the page more often for metrics that change once a minute, and the map's window would have
 to shrink below the pipeline's own delay. 10 s keeps the map within a quarter minute of the firewall at two Loki
 queries per refresh.
@@ -185,8 +197,9 @@ them every panel but the map, the ticker and the most active sources says there 
    `/public/homelab-geo/world-110m.geojson` (HTTP 200) and the map shows the outlines.
 2. In Explore, the entries of the map's query carry the structured metadata (`src_ip`, `src_lat`, `src_lon`,
    `src_country`, `dst_port`) in the frame's `labels` field; the panel and the ticker read it from there.
-3. pfSense's clock and time zone agree with the browser's: an event stamped in the wrong zone is late (counted, not
-   drawn) or waits in the future.
+3. No status line says the screen's clock is off. The replay allows for an offset of a few seconds or minutes, but
+   an event stamped in the wrong time zone lies hours outside the query's 30 s window and never reaches the map: check
+   pfSense's clock and zone against the logs' times in Explore.
 4. Arcs come one by one, not in bursts every 10 s; nothing moves when nothing is blocked (the browser's performance
    panel shows no frames then); the status line's delay is about 15 s and `late` stays near 0 while the tab is visible.
    **Smoothness is for the eye: no test here can show it.**
