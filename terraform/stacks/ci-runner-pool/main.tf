@@ -19,7 +19,7 @@ locals {
 # entry fails the plan; retiring a runner is the procedure of docs/guides/ci-runners.md, never a side effect.
 # doku-tofu-modules v1.3.0, pinned by commit because a tag can move (audit A1-06).
 module "runner" {
-  source   = "git::https://git.doku-lab.net/doku-automation/doku-tofu-modules.git//modules/headless-vm?ref=17faee8c5aa8e12fcc6cc9e7255ee8b3b250a3f7" # v1.3.0
+  source   = "git::https://git.doku-lab.net/doku-automation/doku-tofu-modules.git//modules/headless-vm?ref=3c6e3e7f05fc9869c393398744fb554b0348ca38" # v1.4.0
   for_each = var.runners
 
   profile = {
@@ -44,4 +44,6 @@ module "runner" {
   # Job images and volumes come and go: TRIM gives the space back to the thin pool.
   disk_discard = "on"
   disk_ssd     = true
+  # The Debian cloud image starts a getty on ttyS0: without the device it restarts every 10 seconds (#368).
+  serial_device = true
 }
