@@ -17,9 +17,9 @@ Offline: no network, no alloy binary; the agent template is rendered with the re
 binary (a throwaway run on 127.0.0.1, the result read back through loki.echo): see --help.
 """
 import argparse
-import base64
-import contextlib
+import datetime
 import gzip
+import hashlib
 import importlib.util
 import io
 import ipaddress
@@ -33,7 +33,6 @@ import sys
 import tarfile
 import tempfile
 import time
-import urllib.request
 from pathlib import Path
 
 import yaml
@@ -44,7 +43,8 @@ PIPELINE = OBS / "firewall-log.alloy"
 FIXTURES = ROOT / "tests/fixtures/pfsense-filterlog.json"
 ROLE = ROOT / "ansible/roles/alloy_agent"
 OBSERVABILITY_ROLE = ROOT / "ansible/roles/observability"
-KEEPER = ROLE / "files/alloy-geoip.py"
+UPDATER = ROLE / "files/alloy-geoip.sh"
+PLACEHOLDERS = ROLE / "files/geoip-placeholder"
 
 CONTRACT_LABELS = {"job", "firewall", "interface", "zone", "action", "direction", "ip_version", "protocol", "parse"}
 CONTRACT_METADATA = {"src_ip", "src_port", "dst_ip", "dst_port", "rule", "tcp_flags", "src_country_code",
@@ -64,17 +64,9 @@ def load_module(name, path):
 TOKEN = re.compile(r'\s+|//[^\n]*|(?P<string>"(?:[^"\\]|\\.)*")|(?P<punct>[{}\[\]=,])|(?P<word>[A-Za-z_][A-Za-z0-9_.]*|-?\d+(?:\.\d+)?)')
 
 
-def alloy_string(literal):
-    out, i = [], 0
-    escapes = {"\\": "\\", '"': '"', "n": "\n", "t": "\t"}
-    while i < len(literal):
-        if literal[i] == "\\":
-            out.append(escapes[literal[i + 1]])
-            i += 2
-        else:
-            out.append(literal[i])
-            i += 1
-    return "".join(out)
+# Alloy's string literal as tests/log-redaction.py reads it (only \\ and \" escapes, which is all these files use).
+LOG_REDACTION = load_module("log_redaction", ROOT / "tests/log-redaction.py")
+alloy_string = LOG_REDACTION.alloy_string
 
 
 def tokens(text):
@@ -174,9 +166,6 @@ def go_string(literal):
     return literal.replace('\\"', '"').replace("\\\\", "\\")
 
 
-REGEX_MATCH = re.compile(r'regexMatch "((?:[^"\\]|\\.)*)"')
-
-
 def template_model(template):
     """A Python function for each template of the pipeline, recognised by its text. A changed template fails here
     until its model is updated: the model never guesses what Go's text/template would do."""
@@ -193,10 +182,17 @@ def template_model(template):
                   and (x["protocol"] not in ("tcp", "udp") or x.get("src_port")))
             return "ok" if ok else "failed"
         return parse
-    zone = re.fullmatch(r'\{\{ if regexMatch "((?:[^"\\]|\\.)*)" \.interface \}\}wan\{\{ else \}\}internal\{\{ end \}\}', template)
-    if zone:
-        pattern = check_re2(go_string(zone.group(1)))
-        return lambda x: "wan" if pattern.search(x["interface"]) else "internal"
+    known = re.fullmatch(r'\{\{ if (eq \.interface "[a-z0-9]+" \}\}[a-z0-9]+,(?:wan|internal)\{\{ else if )*'
+                         r'eq \.interface "[a-z0-9]+" \}\}[a-z0-9]+,(?:wan|internal)\{\{ else \}\}other,internal\{\{ end \}\}', template)
+    if known:
+        table = {name: value for name, value in re.findall(r'eq \.interface "([a-z0-9]+)" \}\}([a-z0-9]+,(?:wan|internal))', template)}
+        for name, value in table.items():
+            assert value.split(",")[0] == name, f"{name} is labelled {value}"
+        return lambda x: table.get(x["interface"], "other,internal")
+    listed = re.fullmatch(r'\{\{ if regexMatch "((?:[^"\\]|\\.)*)" \.protocol \}\}\{\{ \.protocol \}\}\{\{ else \}\}other\{\{ end \}\}', template)
+    if listed:
+        pattern = check_re2(go_string(listed.group(1)))
+        return lambda x: x["protocol"] if pattern.search(x["protocol"]) else "other"
     geo = re.fullmatch(r'\{\{ if regexMatch "((?:[^"\\]|\\.)*)" \(ToLower \.src_ip\) \}\}no\{\{ else \}\}yes\{\{ end \}\}', template)
     if geo:
         pattern = check_re2(go_string(geo.group(1)))
@@ -325,9 +321,10 @@ def check_source(source):
     assert defaults["observability_firewall_log_source"] == "192.168.0.1", "pfSense's LAN address (work package #399)"
     nft = (OBSERVABILITY_ROLE / "templates/firewall.nft.j2").read_text()
     rule = ('iifname "{{ ansible_facts.default_ipv4.interface }}" ip saddr {{ observability_firewall_log_source }} '
-            'udp dport {{ observability_firewall_log_port }} accept')
+            'udp dport {{ observability_firewall_log_port }} limit rate {{ observability_firewall_log_rate }} accept')
     assert nft.count(rule) == 1, "one input rule: the port from pfSense's address, on the LAN interface"
-    assert nft.count("observability_firewall_log_") == 2, "no other rule names the listener"
+    assert nft.count("observability_firewall_log_") == 3, "no other rule names the listener"
+    assert re.fullmatch(r"\d+/second burst \d+ packets", defaults["observability_firewall_log_rate"]), "a rate limit with a burst"
     return int(port)
 
 
@@ -446,14 +443,18 @@ def check_role():
     assert include in block, "the firewall pipeline runs on the observability VM only"
     service = (ROLE / "templates/alloy-geoip.service.j2").read_text()
     assert "LoadCredential=maxmind:/etc/alloy-geoip/maxmind" in service and "{% if alloy_agent_geoip_source == 'maxmind' %}" in service
-    assert "MAXMIND" not in service and "Environment" not in service, "the credential never sits in the unit"
+    assert "MAXMIND" not in service and "EnvironmentFile=/etc/alloy-geoip/source.env" in service
+    assert "MAXMIND" not in (ROLE / "templates/alloy-geoip.env.j2").read_text(), "the settings file holds no credential"
     dropin = (ROLE / "templates/alloy-geoip-dropin.conf.j2").read_text()
-    assert "ExecStartPre=-+/usr/local/libexec/alloy-geoip ensure" in dropin
+    assert "ExecStartPre=-+/usr/bin/env GEOIP_DIR={{ alloy_agent_geoip_directory }} /usr/local/libexec/alloy-geoip ensure" in dropin
     credential = tasks.split("- name: Write the MaxMind credential")[1].split("\n- name:")[0]
     assert 'mode: "0600"' in credential and "no_log: true" in credential and "owner: root" in credential
-    assert "MAXMIND_LICENSE_KEY" in credential
+    assert 'user = "' in credential and "MAXMIND_LICENSE_KEY" in credential, "a curl configuration file"
+    placeholders = tasks.split("- name: Put the GeoIP placeholders in place where no database is")[1].split("\n- name:")[0]
+    assert "force: false" in placeholders, "a downloaded database is never overwritten by the role"
     order = [tasks.index(name) for name in ("- name: Put the GeoIP placeholders in place", "- name: Write the Alloy configuration")]
     assert order == sorted(order), "the placeholders exist before the configuration that needs them"
+    assert "alloy-geoip.py" not in tasks
 
 
 def render_check(log_redaction):
@@ -469,92 +470,118 @@ def render_check(log_redaction):
     return True
 
 
-def check_keeper():
-    keeper = load_module("alloy_geoip", KEEPER)
-    for kind in keeper.KINDS:
-        data = keeper.placeholder(kind, build_epoch=1)
-        metadata = keeper.metadata(data)
-        assert metadata["database_type"] in keeper.EXPECTED_TYPES[kind] and metadata["node_count"] == 1
-        assert metadata["ip_version"] == 6 and metadata["record_size"] == 24 and metadata["languages"] == ["en"]
-        assert data[:6] == b"\0\0\1\0\0\1", "both records of the one node point past the tree: no data"
+def check_placeholders():
+    """The committed placeholders: an IPv6 MaxMind DB of one node whose two records mean "no data" (Alloy loads it and
+    answers nothing: the --alloy run), typed as the database it stands in for, a few hundred bytes."""
+    for kind, database_type in (("city", b"GeoLite2-City"), ("asn", b"GeoLite2-ASN")):
+        data = (PLACEHOLDERS / f"{kind}.mmdb").read_bytes()
+        assert len(data) < 1024 and data[:6] == b"\0\0\1\0\0\1" and data[6:22] == b"\0" * 16, kind
+        metadata = data[22:]
+        assert metadata.startswith(b"\xab\xcd\xefMaxMind.com") and database_type in metadata
+        assert b"alloy-geoip placeholder: no data" in metadata and b"node_count\xc1\x01" in metadata
+
+
+def check_updater():
+    """alloy-geoip.sh against stand-ins for curl and systemctl (PATH): placeholders, a download checked and installed
+    only when it differs, refusals, expiry whatever the download did, and the credential passed as a curl
+    configuration file only."""
+    bash = shutil.which("bash")
+    assert bash, "bash is needed to test alloy-geoip"
     with tempfile.TemporaryDirectory() as directory:
-        config = {"directory": directory, "source": "", "max_age_days": 30, "sources": {}}
-        assert keeper.ensure(config) == ["city", "asn"] and keeper.ensure(config) == []
-        assert all(keeper.is_placeholder(os.path.join(directory, f"{k}.mmdb")) for k in keeper.KINDS)
-        assert oct(os.stat(os.path.join(directory, "city.mmdb")).st_mode & 0o777) == "0o644", "Alloy reads it"
+        base = Path(directory)
+        data, served, bin_dir, credentials = base / "data", base / "served", base / "bin", base / "credentials"
+        for path in (data, served, bin_dir, credentials):
+            path.mkdir()
+        (credentials / "maxmind").write_text('user = "123:licence"\n')
+        (bin_dir / "curl").write_text("""#!/bin/bash
+out= config= url=
+while [ $# -gt 0 ]; do
+  case $1 in --output) out=$2; shift ;; --config) config=$2; shift ;; --max-filesize|--max-time|--proto|--proto-redir) shift ;; -*) ;; *) url=$1 ;; esac
+  shift
+done
+echo "$url config=$config" >>"$STUB/calls"
+file="$STUB/served/$(printf %s "$url" | tr -c 'A-Za-z0-9.-' _)"
+[ -f "$file" ] || exit 22
+cp "$file" "$out"
+""")
+        (bin_dir / "systemctl").write_text('#!/bin/bash\necho "$*" >>"$STUB/systemctl"\n')
+        for stub in ("curl", "systemctl"):
+            (bin_dir / stub).chmod(0o755)
 
-        restarts = []
-        keeper.restart_alloy = lambda: restarts.append(1)
-        real = keeper.placeholder("city").replace(b"alloy-geoip placeholder: no data", b"a downloaded database here!!!!!!")
-        keeper.install(directory, "city", real)
-        assert not keeper.is_placeholder(os.path.join(directory, "city.mmdb"))
-        assert keeper.update(config) == 0 and restarts == [1], "no source: a real database goes, Alloy restarts"
-        assert keeper.is_placeholder(os.path.join(directory, "city.mmdb"))
+        def serve(url, content):
+            (served / re.sub(r"[^A-Za-z0-9.-]", "_", url)).write_bytes(content)
 
-        # A download: verified by its own metadata (and MaxMind's SHA-256), extracted, installed, Alloy restarted.
-        city = keeper.placeholder("city").replace(b"alloy-geoip placeholder: no data", b"synthetic city database, no data")
-        asn = keeper.placeholder("asn").replace(b"alloy-geoip placeholder: no data", b"synthetic asn  database, no data")
+        def run(command, **settings):
+            env = {"PATH": f"{bin_dir}:{os.environ['PATH']}", "STUB": directory, "GEOIP_DIR": str(data),
+                   "GEOIP_PLACEHOLDERS": str(PLACEHOLDERS), "GEOIP_MAX_DOWNLOAD": "1000000", "GEOIP_MAX_DATABASE": "100000",
+                   "GEOIP_MAX_AGE_DAYS": "30", "CREDENTIALS_DIRECTORY": str(credentials), **settings}
+            for name in ("calls", "systemctl"):
+                (base / name).unlink(missing_ok=True)
+            result = subprocess.run([bash, str(UPDATER), command], env=env, capture_output=True, text=True)
+            restarts = (base / "systemctl").read_text().splitlines() if (base / "systemctl").exists() else []
+            calls = (base / "calls").read_text().splitlines() if (base / "calls").exists() else []
+            return result, restarts, calls
+
+        def content(kind):
+            return (data / f"{kind}.mmdb").read_bytes()
+
+        placeholder = {kind: (PLACEHOLDERS / f"{kind}.mmdb").read_bytes() for kind in ("city", "asn")}
+        result, restarts, _ = run("ensure")
+        assert result.returncode == 0 and all(content(k) == placeholder[k] for k in placeholder), result.stderr
+        assert run("ensure")[0].stdout == "", "ensure leaves an existing file alone"
+
+        # No source: a real database is replaced by the placeholder, Alloy restarted once.
+        (data / "city.mmdb").write_bytes(b"a real database" + placeholder["city"])
+        result, restarts, calls = run("update", GEOIP_SOURCE="")
+        assert result.returncode == 0 and restarts == ["try-restart alloy.service"] and not calls, result.stdout + result.stderr
+        assert content("city") == placeholder["city"]
+
+        # A source like MaxMind's: tar.gz with a published SHA-256, and a monthly gz (this month not out yet).
+        city, asn = b"synthetic city" + placeholder["city"], b"synthetic asn" + placeholder["asn"]
         archive = io.BytesIO()
         with tarfile.open(fileobj=archive, mode="w:gz") as tar:
             info = tarfile.TarInfo("GeoLite2-City_20261211/GeoLite2-City.mmdb")
             info.size = len(city)
             tar.addfile(info, io.BytesIO(city))
-        served = {"https://example.invalid/city.tar.gz": archive.getvalue(),
-                  "https://example.invalid/city.tar.gz.sha256": (keeper.hashlib.sha256(archive.getvalue()).hexdigest() + "  x.tar.gz\n").encode(),
-                  "https://example.invalid/asn-2026-12.mmdb.gz": gzip.compress(asn)}
-        failing = set()
+        first = datetime.datetime.now(datetime.timezone.utc).replace(day=1)
+        previous = (first - datetime.timedelta(days=1)).strftime("%Y-%m")
+        serve("https://example.invalid/city.tar.gz", archive.getvalue())
+        serve("https://example.invalid/city.tar.gz.sha256", (hashlib.sha256(archive.getvalue()).hexdigest() + "  x.tar.gz\n").encode())
+        serve(f"https://example.invalid/asn-{previous}.mmdb.gz", gzip.compress(asn))
+        source = {"GEOIP_SOURCE": "test", "GEOIP_CREDENTIAL": "yes",
+                  "GEOIP_CITY_URL": "https://example.invalid/city.tar.gz", "GEOIP_CITY_SHA256_URL": "https://example.invalid/city.tar.gz.sha256",
+                  "GEOIP_CITY_PACKAGING": "tar.gz", "GEOIP_ASN_URL": "https://example.invalid/asn-{month}.mmdb.gz",
+                  "GEOIP_ASN_SHA256_URL": "", "GEOIP_ASN_PACKAGING": "gz"}
+        result, restarts, calls = run("update", **source)
+        assert result.returncode == 0 and restarts == ["try-restart alloy.service"], result.stdout + result.stderr
+        assert content("city") == city and content("asn") == asn
+        assert calls and all(call.endswith(f"config={credentials}/maxmind") for call in calls), "the credential is a curl configuration file"
+        assert "licence" not in result.stdout + result.stderr
 
-        def fetch(url, authorization, if_modified_since=None):
-            assert authorization == "Basic " + base64.b64encode(b"123:licence").decode()
-            if url in failing or url not in served:
-                raise RuntimeError(f"{url}: HTTP 404")
-            if if_modified_since == "then":
-                return None, "then"
-            return served[url], "then"
-        keeper.fetch = fetch
-        os.environ["CREDENTIALS_DIRECTORY"] = directory
-        Path(directory, "maxmind").write_text("123:licence\n")
-        config.update(source="test", sources={"test": {"credential": True, "databases": {
-            "city": {"url": "https://example.invalid/city.tar.gz", "sha256_url": "https://example.invalid/city.tar.gz.sha256", "packaging": "tar.gz"},
-            "asn": {"url": "https://example.invalid/asn-{month}.mmdb.gz", "packaging": "gz"}}}})
-        keeper.months = lambda now: ["2027-01", "2026-12"]  # the current month is not out yet: the previous one
-        restarts.clear()
-        assert keeper.update(config) == 0 and restarts == [1]
-        assert Path(directory, "city.mmdb").read_bytes() == city and Path(directory, "asn.mmdb").read_bytes() == asn
-        restarts.clear()
-        assert keeper.update(config) == 0 and restarts == [], "nothing new (If-Modified-Since): no restart"
+        # The same content again: nothing installed, no restart.
+        result, restarts, _ = run("update", **source)
+        assert result.returncode == 0 and restarts == [] and content("city") == city
 
-        # A wrong checksum or a database of the wrong type is refused; the installed one stays.
-        served["https://example.invalid/city.tar.gz.sha256"] = b"00  x\n"
-        state = keeper.load_state(config)
-        state["city"].pop("last_modified")
-        keeper.save_state(config, state)
-        assert keeper.update(config) == 1 and Path(directory, "city.mmdb").read_bytes() == city
-        served["https://example.invalid/asn-2026-12.mmdb.gz"] = gzip.compress(keeper.placeholder("city"))
-        state = keeper.load_state(config)
-        state["asn"].pop("last_modified")
-        keeper.save_state(config, state)
-        assert keeper.update(config) == 1 and Path(directory, "asn.mmdb").read_bytes() == asn
+        # Refused: a wrong checksum, a database of the wrong kind, an unpacked database over the cap. The old ones stay.
+        serve("https://example.invalid/city.tar.gz.sha256", b"00  x\n")
+        serve(f"https://example.invalid/asn-{previous}.mmdb.gz", gzip.compress(b"other" + placeholder["city"]))
+        result, restarts, _ = run("update", **source)
+        assert result.returncode == 1 and restarts == [] and content("city") == city and content("asn") == asn
+        assert "SHA-256 differs" in result.stdout and "not a asn database" in result.stdout
+        serve(f"https://example.invalid/asn-{previous}.mmdb.gz", gzip.compress(b"\0" * 200000 + placeholder["asn"]))
+        result, _, _ = run("update", **source)
+        assert "larger than 100000 bytes" in result.stdout and content("asn") == asn
 
-        # Updates failing: kept while recent, replaced by the placeholder after max_age_days (GeoLite2's licence).
-        failing.update(served)
-        restarts.clear()
-        assert keeper.update(config) == 1 and restarts == [] and Path(directory, "city.mmdb").read_bytes() == city
-        state = keeper.load_state(config)
-        for kind in keeper.KINDS:
-            state[kind]["checked"] = time.time() - 31 * 86400
-        keeper.save_state(config, state)
-        assert keeper.update(config) == 1 and restarts == [1]
-        assert all(keeper.is_placeholder(os.path.join(directory, f"{k}.mmdb")) for k in keeper.KINDS)
-        del os.environ["CREDENTIALS_DIRECTORY"]
-
-    # The credential goes to MaxMind's host only: never forwarded on a redirect, never in a logged URL.
-    request = urllib.request.Request("https://download.example.invalid/db?suffix=tar.gz")
-    request.add_unredirected_header("Authorization", "Basic c2VjcmV0")
-    handler = keeper.NoCredentialRedirect()
-    following = handler.redirect_request(request, None, 302, "Found", {}, "https://storage.example.invalid/x?sig=1")
-    assert "Authorization" not in following.headers and "Authorization" not in following.unredirected_hdrs
-    assert keeper.redact("https://h.invalid/p?license_key=abc") == "https://h.invalid/p?…"
+        # Failing for 31 days: the expiry runs although the download failed, the placeholders return, Alloy restarts.
+        for path in served.iterdir():
+            path.unlink()
+        old = time.time() - 31 * 86400
+        for kind in ("city", "asn"):
+            os.utime(data / f"{kind}.ok", (old, old))
+        result, restarts, _ = run("update", **source)
+        assert result.returncode == 1 and restarts == ["try-restart alloy.service"], result.stdout
+        assert content("city") == placeholder["city"] and content("asn") == placeholder["asn"]
+        assert "no successful update for 30 days" in result.stdout
 
 
 # --- the run through the installed alloy binary
@@ -576,14 +603,13 @@ def run_alloy(args, port):
                        "metadata": {"src_ip": args.geo_address, "src_port": "40000", "dst_ip": "203.0.113.10", "dst_port": "22", "rule": "1000000103", "tcp_flags": "S"}})
     with tempfile.TemporaryDirectory(dir=args.scratch) as directory:
         work = Path(directory)
-        keeper = load_module("alloy_geoip", KEEPER)
         databases = {}
         for kind, given in (("city", args.city_db), ("asn", args.asn_db)):
             target = work / f"{kind}.mmdb"
             if given:
                 shutil.copyfile(given, target)
             else:
-                target.write_bytes(keeper.placeholder(kind))
+                shutil.copyfile(PLACEHOLDERS / f"{kind}.mmdb", target)
             databases[kind] = str(target)
         local_port = args.port
         text = PIPELINE.read_text().replace(f'"0.0.0.0:{port}"', f'"127.0.0.1:{local_port}"')
@@ -600,7 +626,7 @@ def run_alloy(args, port):
         print("$ alloy validate <the pipeline, the redaction, loki.echo>")
         validated = subprocess.run([alloy, "validate", str(config)], capture_output=True, text=True)
         assert validated.returncode == 0, validated.stderr
-        rendered = load_module("log_redaction", ROOT / "tests/log-redaction.py").render_agent("infra-observability-01")
+        rendered = LOG_REDACTION.render_agent("infra-observability-01")
         if rendered is None:
             print("SKIPPED: alloy validate of the rendered agent configuration (no .venv/bin/ansible-playbook)")
         else:
@@ -679,7 +705,6 @@ def main():
     parser.add_argument("--scratch", default=None, help="with --alloy: where the run's files go (default the system's)")
     args = parser.parse_args()
 
-    log_redaction = load_module("log_redaction", ROOT / "tests/log-redaction.py")
     root, source, process = read_pipeline()
     port = check_source(source)
     check_contract(process)
@@ -689,13 +714,13 @@ def main():
     check_geoip_model(pipeline)
     check_classifier(pipeline)
     check_role()
-    with contextlib.redirect_stdout(io.StringIO()):  # the keeper's own log lines
-        check_keeper()
-    rendered = render_check(log_redaction)
+    check_placeholders()
+    check_updater()
+    rendered = render_check(LOG_REDACTION)
     print(f"PASS: {len(fixtures)} synthetic filterlog events through the {len(process.blocks)} top-level stages of "
           f"firewall-log.alloy (RE2, every template modelled): the contract's labels and metadata, failed lines kept with "
           f"parse=\"failed\" only; {len(geo_stages)} GeoIP lookups for public sources only; UDP {port} from pfSense alone; "
-          f"through redact; alloy-geoip placeholders, verification, expiry and credential handling"
+          f"through redact; committed placeholders; alloy-geoip.sh (stubbed curl) checks, installs on change, expires, credential as a curl file"
           + ("" if rendered else "; agent render SKIPPED"))
     if args.alloy:
         run_alloy(args, port)

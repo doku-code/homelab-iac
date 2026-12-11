@@ -15,7 +15,7 @@ updated: 2026-12-11
 tags: [reference, external, alloy, loki, observability, security]
 related_tasks: []
 related_milestones: []
-related_implementations: [services/observability/firewall-log.alloy, ansible/roles/alloy_agent/files/alloy-geoip.py, tests/pfsense-filterlog.py]
+related_implementations: [services/observability/firewall-log.alloy, ansible/roles/alloy_agent/files/alloy-geoip.sh, tests/pfsense-filterlog.py]
 ---
 
 # Alloy 1.22 loki.source.syslog, stage.geoip and structured metadata into Loki 3.6
@@ -88,10 +88,10 @@ Entries reach `loki.write` with labels and structured metadata; `loki.echo` prin
 Alloy v1.22.0 (revision 3e1d273) on the workstation, offline, 127.0.0.1 [observed: project, 2026-12-11]:
 
 - **A missing `stage.geoip` database fails the whole configuration**: `alloy run` stops with "could not perform the
-  initial load successfully". On the observability VM that would stop every metric and log the agent carries. Hence
-  `alloy-geoip ensure` puts a placeholder (a valid, empty MaxMind DB: one node, both records "no data", type
-  `GeoLite2-City` / `GeoLite2-ASN`) in place before every start; Alloy loads it and its lookups set nothing, with no
-  warning.
+  initial load successfully". On the observability VM that would stop every metric and log the agent carries. Hence a
+  committed placeholder (`ansible/roles/alloy_agent/files/geoip-placeholder/`: a valid, empty MaxMind DB of one node
+  whose two records mean "no data", type `GeoLite2-City` / `GeoLite2-ASN`) is copied where no database is, by the role
+  and before every start of Alloy; Alloy loads it and its lookups set nothing, with no warning.
 - The database is opened when the component is built: a replaced file is read after a restart of Alloy.
 - An address the database does not hold sets no field and logs nothing; the entry is unchanged.
 - Structured metadata set by one `loki.process` survives the next one (`redact`), which changes only the line.

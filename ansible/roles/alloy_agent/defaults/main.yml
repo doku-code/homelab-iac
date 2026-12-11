@@ -21,21 +21,28 @@ alloy_agent_infrastructure_dir: "{{ role_path }}/../../../services/observability
 # pfSense's firewall events (work package #399, docs/guides/firewall-log-pipeline.md): the observability VM's agent
 # also receives them over syslog (services/observability/firewall-log.alloy, appended after infrastructure.alloy) and
 # enriches public source addresses from two local GeoIP databases, <directory>/city.mmdb and <directory>/asn.mmdb (the
-# paths are written in firewall-log.alloy too). Alloy refuses its whole configuration when one is missing, so
-# alloy-geoip puts an empty placeholder in place before every start of Alloy; alloy-geoip.timer downloads the source's
-# databases, verifies them, swaps them atomically and restarts Alloy when one changed.
+# paths are written in firewall-log.alloy too). Alloy refuses its whole configuration when one is missing, so an empty
+# placeholder (files/geoip-placeholder/) is copied where none is, by the role and before every start of Alloy;
+# alloy-geoip (files/alloy-geoip.sh, timer) downloads the source's databases, checks them, installs one only when its
+# content differs, expires them, and restarts Alloy only when a file changed.
 # The source is the operator's decision (work package #401): "" (none: placeholders only, no GeoIP fields), maxmind
 # (GeoLite2 City and ASN; the account id and licence key come from the controller's environment, store path
-# /monitoring: MAXMIND_ACCOUNT_ID and MAXMIND_LICENSE_KEY, written readable by root alone and passed to the unit as a
-# systemd credential) or dbip (DB-IP Lite City and ASN, no account, CC BY 4.0: the dashboards carry the attribution).
+# /monitoring: MAXMIND_ACCOUNT_ID and MAXMIND_LICENSE_KEY, written as a curl configuration file readable by root alone
+# and passed to the unit as a systemd credential) or dbip (DB-IP Lite City and ASN, no account, CC BY 4.0: the
+# dashboards carry the attribution). Ubuntu's geoipupdate is not used: it serves MaxMind only, so the two sources would
+# no longer differ by variables alone.
 alloy_agent_geoip_source: ""
 alloy_agent_geoip_directory: /var/lib/alloy-geoip
-# MaxMind publishes GeoLite2 on Tuesdays and Fridays, DB-IP at the start of a month; a check that finds nothing new
-# downloads nothing (If-Modified-Since).
-alloy_agent_geoip_schedule: "Tue,Wed,Fri,Sat *-*-* 05:20:00"
-# A database whose updates have failed for this many days is replaced by the placeholder (GeoLite2's licence: no copy
+# MaxMind publishes GeoLite2 on Tuesdays and Fridays, DB-IP at the start of a month: every check downloads the files
+# again (no conditional request) and installs them only when they differ.
+alloy_agent_geoip_schedule: "Wed,Sat *-*-* 05:20:00"
+# A database not refreshed successfully for this many days is replaced by the placeholder (GeoLite2's licence: no copy
 # kept more than 30 days after an update was due); the events keep flowing without GeoIP fields. 0 never expires.
 alloy_agent_geoip_max_age_days: 30
+# Caps: the download (curl --max-filesize) and the unpacked database (GeoLite2 City is about 60 MB, DB-IP City Lite
+# about 130 MB).
+alloy_agent_geoip_max_download: 268435456
+alloy_agent_geoip_max_database: 536870912
 alloy_agent_geoip_sources:
   maxmind:
     credential: true

@@ -24,7 +24,7 @@ on pfSense, no source address sent to any outside lookup. Work packages #398 (pr
 
 ```
 pfSense (LAN address) ──UDP 5514, syslog RFC 5424, "Firewall Events" only──▶ infra-observability-01
-  nftables input: udp dport 5514 from pfSense's LAN address on the LAN interface, nothing else
+  nftables input: udp dport 5514 from pfSense's LAN address on the LAN interface, rate-limited, nothing else
   Alloy (systemd, role alloy_agent): loki.source.syslog "pfsense"
     └▶ loki.process "pfsense_filterlog": parse → labels → structured metadata → GeoIP (public sources)
         └▶ loki.process "redact" (shared redaction, redaction.alloy) └▶ Loki 127.0.0.1:3100
@@ -35,9 +35,17 @@ pfSense (LAN address) ──UDP 5514, syslog RFC 5424, "Firewall Events" only─
   `infrastructure.alloy`). Like everything there it does not depend on k3s.
 - Receiver: UDP only (pfSense's syslog daemon sends nothing else), port 5514 (Alloy is not root). The port is written
   in the Alloy file and in `observability_firewall_log_port` (role `observability`), the sender in
-  `observability_firewall_log_source` (pfSense's LAN address); `tests/pfsense-filterlog.py` keeps them equal.
+  `observability_firewall_log_source` (pfSense's LAN address); `tests/pfsense-filterlog.py` keeps them equal. The rule
+  also caps the rate (`observability_firewall_log_rate`, 200 datagrams a second with a burst of 400, against about 15
+  events a minute measured); above it datagrams fall to the input policy and are dropped.
+- **The rule checks an address; it does not authenticate the sender.** UDP syslog carries no proof of origin: any host
+  on the LAN can send datagrams with pfSense's source address. The pipeline is built for that: every stream label comes
+  from a fixed list (an unknown interface or protocol becomes `other`), so forged datagrams cannot multiply streams, and
+  the rate limit caps their volume. A forged event still reads like a real one in Loki.
 - Retention and limits are Loki's for everything (168 h, 8 MB/s, 5000 streams): about 21,000 lines a day (3.9 MB)
-  were measured on 2026-12-11, a few dozen streams.
+  were measured on 2026-12-11. The stream count is an estimate, not a measurement: a few dozen combinations of the
+  labels below are expected, and the fixed lists bound it to a few thousand at most (2 interfaces + other, 2 zones,
+  3 actions, 2 directions, 2 IP versions, 15 protocols, plus the `parse="failed"` stream).
 
 ## Field contract
 
@@ -47,13 +55,14 @@ Defined by the pipeline, read by the dashboards; a change is recorded on work pa
 |---|---|---|
 | stream label | `job` | `pfsense-filterlog` |
 | stream label | `firewall` | `pfsense` |
-| stream label | `interface` | pfSense's interface name (`re0`, `igc0`, `igc0.20`, …) |
-| stream label | `zone` | `wan` for the WAN interface (`re0`, in the zone template of the Alloy file), else `internal` |
-| stream label | `action` | `pass`, `block`, `reject` |
+| stream label | `interface` | `re0`, `igc0` (pfSense's interfaces on 2026-12-11), anything else `other`; the list and the WAN are one template of the Alloy file |
+| stream label | `zone` | `wan` for `re0`, else `internal` |
+| stream label | `action` | `pass`, `block` (pfSense's documented actions; observed: `block` only), `reject` (pf's, never observed here); anything else fails the line |
 | stream label | `direction` | `in`, `out` |
 | stream label | `ip_version` | `4`, `6` |
-| stream label | `protocol` | pfSense's protocol name in lower case: `tcp`, `udp`, `icmp`, `icmpv6`, `igmp`, … |
+| stream label | `protocol` | lower case, from a fixed list: `tcp`, `udp`, `icmp`, `icmpv6`, `igmp`, `gre`, `esp`, `ah`, `sctp`, `carp`, `pfsync`, `ipv6`, `ipencap`, `options`; anything else `other` (observed: tcp, udp, icmp, igmp) |
 | stream label | `parse` | `ok`, `failed` |
+| stream label | `redaction` | the fingerprint of the shared redaction, added by `loki.process "redact"` to every line it forwards (alert RedactionOutdated) |
 | structured metadata | `src_ip`, `src_port`, `dst_ip`, `dst_port` | ports for TCP and UDP only |
 | structured metadata | `rule` | the rule's tracker id (stable across reordering) |
 | structured metadata | `tcp_flags` | TCP only, as pfSense writes them (`S`, `SA`, `RA`, …) |
@@ -61,8 +70,8 @@ Defined by the pipeline, read by the dashboards; a change is recorded on work pa
 
 - The log line is pfSense's message as sent (the filterlog CSV); the timestamp is the event's own (RFC 3339 with
   microseconds from pfSense).
-- A line that does not parse is kept with `parse="failed"` and only `job`, `firewall` and `parse`: no partial label,
-  no metadata. An empty message is dropped by the syslog source (it holds no event).
+- A line that does not parse is kept with `parse="failed"` and only `job`, `firewall`, `parse` (and `redaction`): no
+  partial label, no metadata. The raw interface and protocol names stay in the line when the label says `other`. An empty message is dropped by the syslog source (it holds no event).
 - Never a label: an address, a port, a coordinate, a city, an AS. Loki itself also adds `service_name`
   (= `pfsense-filterlog`, from `job`) and possibly `detected_level`, as for every stream (its defaults).
 - Query examples: `{job="pfsense-filterlog", zone="wan", action="block"}`;
@@ -72,6 +81,9 @@ Defined by the pipeline, read by the dashboards; a change is recorded on work pa
 Parsing follows pfSense's documented field order ([reference](../reference/external/pfsense-2-9-filterlog-format-and-remote-logging.md)):
 the common part, then the IPv4 or IPv6 part (which one is checked against the line's IP version), then for TCP and
 UDP the ports (and TCP flags). ICMP, IGMP, GRE, CARP and other protocols have no ports and parse as `ok` without them.
+Seen in the site's own log on 2026-12-11: IPv4 blocks only (TCP, UDP, ICMP, IGMP) on `re0` and `igc0`. Built from the
+documentation alone and never observed here: IPv6 lines, the `ICMPv6` spelling, `pass` and `reject` events, GRE; the
+fixtures mark them `observed_here: false`.
 
 ## GeoIP
 
@@ -87,17 +99,19 @@ UDP the ports (and TCP flags). ICMP, IGMP, GRE, CARP and other protocols have no
 
 | Piece | Where | What |
 |---|---|---|
-| `alloy-geoip` | `/usr/local/libexec/alloy-geoip` (`files/alloy-geoip.py`) | `ensure`: an empty placeholder for each missing file; `update`: download, verify, swap, restart Alloy |
-| sources | `/etc/alloy-geoip/sources.json` (0644, no secret) | the variables below |
-| credential | `/etc/alloy-geoip/maxmind` (root, 0600), only for `maxmind` | `<account id>:<licence key>`, passed to the unit by `LoadCredential=`, never in the environment, a unit file or a command line |
-| databases | `/var/lib/alloy-geoip/{city,asn}.mmdb` (0644) and `state.json` | replaced by rename, never half-written |
-| `alloy-geoip.timer` | `alloy_agent_geoip_schedule` (Tue, Wed, Fri, Sat 05:20, up to 30 min later) | runs `alloy-geoip.service` (oneshot) |
-| drop-in | `/etc/systemd/system/alloy.service.d/geoip.conf` | `ExecStartPre=-+alloy-geoip ensure`: the files exist before every start of Alloy |
+| placeholders | `files/geoip-placeholder/{city,asn}.mmdb` → `/usr/local/share/alloy-geoip/` | committed empty databases (246 and 245 bytes); copied to the database path only where no file is, by the role (`force: false`) and by `alloy-geoip ensure` |
+| `alloy-geoip` | `/usr/local/libexec/alloy-geoip` (`files/alloy-geoip.sh`, bash) | `ensure`: the placeholder where a file is missing; `update`: download, check, install on change, expire, restart Alloy on change |
+| settings | `/etc/alloy-geoip/source.env` (0644, no secret; the unit's `EnvironmentFile`) | source, URLs, caps, expiry (`templates/alloy-geoip.env.j2`) |
+| credential | `/etc/alloy-geoip/maxmind` (root, 0600), only for `maxmind` | a curl configuration file (`user = "<account id>:<licence key>"`), passed to the unit by `LoadCredential=`; never in the environment, a unit file or a command line |
+| databases | `/var/lib/alloy-geoip/{city,asn}.mmdb` (0644) and `{city,asn}.ok` (time of the last successful check) | replaced by rename, never half-written |
+| `alloy-geoip.timer` | `alloy_agent_geoip_schedule` (Wed and Sat 05:20, up to 30 min later) | runs `alloy-geoip.service` (oneshot) |
+| drop-in | `/etc/systemd/system/alloy.service.d/geoip.conf` | `ExecStartPre=-+… alloy-geoip ensure`: the files exist before every start of Alloy |
 
 **Why a placeholder.** Alloy 1.22 refuses its *whole* configuration when a `stage.geoip` database file is missing
 (observed, [reference](../reference/external/alloy-1-22-loki-source-syslog-stage-geoip-and-structured-met.md)): every
 metric and log of the observability VM's agent would stop. The placeholder is a valid MaxMind DB with no data, so the
-pipeline works before any database is downloaded, without a source, and after an expiry.
+pipeline works before any database is downloaded, without a source, and after an expiry. Ubuntu's `geoipupdate` is not
+used: it serves MaxMind only, so the two sources would no longer differ by variables alone.
 
 **Source: variables only** (the operator's decision, work package #401):
 
@@ -110,17 +124,20 @@ pipeline works before any database is downloaded, without a source, and after an
 Set it in the observability VM's inventory or group variables (or the role's defaults) and run the agents. A changed
 source starts a download at once (in the background); its result is in the unit's journal.
 
-**Update.** Each run asks for the file with `If-Modified-Since` (nothing new: nothing downloaded, no restart).
-A new file is checked (MaxMind's SHA-256; for both sources the database's own metadata: a City file must say it is
-a city database, an ASN file an ASN one), written beside the old one and renamed over it; then Alloy is restarted
-(`systemctl try-restart alloy`), because `stage.geoip` reads its file only when it starts. While Alloy restarts (a few
-seconds, at most twice a week) syslog datagrams are lost (UDP); journals and metrics resume from their positions.
-The MaxMind credential is sent to `download.maxmind.com` only, never to the storage host it redirects to.
+**Update.** Each run downloads the source's two files again (no conditional request: a few tens of MB twice a week)
+with curl: HTTPS only, `--max-filesize` (`alloy_agent_geoip_max_download`, 256 MiB). MaxMind's archive is checked
+against its published SHA-256. The database is unpacked with a cap (`alloy_agent_geoip_max_database`, 512 MiB: a
+larger result is refused) and must end with a MaxMind DB's metadata naming the expected type (GeoLite2 or DB-IP, City
+or ASN): an HTML page, a truncated file or the wrong kind is refused. It is installed only when its content differs
+from the installed one (written beside it, renamed over it), and only then is Alloy restarted (`systemctl try-restart
+alloy`), because `stage.geoip` reads its file only when it starts. While Alloy restarts (a few seconds, at most twice a
+week) syslog datagrams are lost (UDP); journals and metrics resume from their positions. curl sends the MaxMind
+credential to `download.maxmind.com` only: a redirect to another host goes without it.
 
-**When an update fails** the unit ends `failed` with `alloy-geoip: <kind>: update failed: <reason>` in its journal (in
-Loki: `{unit="alloy-geoip.service"}` on the observability VM's journal); the installed database stays. After
-`alloy_agent_geoip_max_age_days` (30) days without a successful check, the database is replaced by the placeholder
-and Alloy restarted (GeoLite2's licence: no copy kept 30 days after an update was due); events keep flowing without
+**When an update fails** the unit ends `failed` with `alloy-geoip: <kind>: <reason>` in its journal (in Loki:
+`{unit="alloy-geoip.service"}` on the observability VM's journal); the installed database stays. The expiry is a step
+of its own that runs whatever the download did: after `alloy_agent_geoip_max_age_days` (30) days without a successful
+check (`<kind>.ok`), the database is replaced by the placeholder and Alloy restarted (GeoLite2's licence: no copy kept 30 days after an update was due); events keep flowing without
 GeoIP fields until an update succeeds. Switching the source to `""` replaces the databases by placeholders at the
 next run.
 
@@ -158,7 +175,7 @@ with logging enabled produce events (on 2026-12-11: the default block rule and L
 | Nothing arrives | pfSense's settings above (source address LAN, port 5514); on the VM `sudo tcpdump -ni any udp port 5514`; the nft rule; `journalctl -u alloy` for the syslog listener |
 | Datagrams arrive, no entries | Alloy's UI (`http://127.0.0.1:12345` on the VM) → `loki.source.syslog.pfsense`; format still BSD (RFC 3164): the RFC 5424 parser rejects it (Alloy's log says so) |
 | Many `parse="failed"` | the line itself (it is kept): a new shape; add a synthetic fixture of it to `tests/fixtures/pfsense-filterlog.json`, then the expression |
-| No GeoIP fields | `alloy-geoip.service`'s journal; `state.json`; a placeholder (`/usr/local/libexec/alloy-geoip` writes "placeholder" when it puts one); the address is private |
+| No GeoIP fields | `alloy-geoip.service`'s journal; `cmp /var/lib/alloy-geoip/city.mmdb /usr/local/share/alloy-geoip/city.mmdb` (equal: still the placeholder); the address is private |
 | Alloy does not start after a GeoIP change | `journalctl -u alloy`: a database missing despite the drop-in (`systemctl cat alloy` shows `geoip.conf`); run `sudo /usr/local/libexec/alloy-geoip ensure` |
 
 ## Rollback
@@ -168,7 +185,7 @@ with logging enabled produce events (on 2026-12-11: the default block rule and L
 - Remove the receiver: revert the change in Git (the include line in `config.alloy.j2`, the nft rule) and run the two
   Make targets; then on the VM `systemctl disable --now alloy-geoip.timer`, remove
   `/etc/systemd/system/alloy-geoip.*`, `/etc/systemd/system/alloy.service.d/geoip.conf`, `/etc/alloy-geoip`,
-  `/var/lib/alloy-geoip` and `/usr/local/libexec/alloy-geoip`, `systemctl daemon-reload`. Loki's existing firewall
+  `/var/lib/alloy-geoip`, `/usr/local/share/alloy-geoip` and `/usr/local/libexec/alloy-geoip`, `systemctl daemon-reload`. Loki's existing firewall
   streams age out with the retention (168 h).
 
 ## Tests
@@ -176,8 +193,9 @@ with logging enabled produce events (on 2026-12-11: the default block rule and L
 - `tests/pfsense-filterlog.py` (offline, in the merge gate): reads the stages back from the Alloy file, runs the
   synthetic events of `tests/fixtures/pfsense-filterlog.json` (documentation addresses only) through a model of them
   and checks the contract, the public-address classifier, the wiring (observability VM only, only through `redact`,
-  port equal to the firewall rule) and `alloy-geoip` (placeholders, checksum and type checks, If-Modified-Since,
-  expiry, no credential on a redirect or in a unit).
+  port and rate limit of the firewall rule), a forged datagram's labels (`other`), the committed placeholders, and
+  `alloy-geoip.sh` against stand-ins for curl and systemctl (placeholders where missing, checksum, type and size
+  refusals, install and restart only on change, expiry after a failed download, the credential as a curl file).
 - `tests/pfsense-filterlog.py --alloy [--city-db F --asn-db F --geo-address A]` additionally runs `alloy fmt` and
   `alloy validate` (the pipeline and the observability VM's whole rendered configuration) and sends the events as RFC
   5424 datagrams to a throwaway `alloy run` on 127.0.0.1, reading the entries back through `loki.echo`. With MaxMind's

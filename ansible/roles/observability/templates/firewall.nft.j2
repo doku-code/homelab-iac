@@ -13,7 +13,7 @@ table inet homelab {
     ct state invalid drop
     meta l4proto { icmp, ipv6-icmp } accept
     ip saddr {{ observability_lan }} tcp dport 22 accept
-    iifname "{{ ansible_facts.default_ipv4.interface }}" ip saddr {{ observability_firewall_log_source }} udp dport {{ observability_firewall_log_port }} accept
+    iifname "{{ ansible_facts.default_ipv4.interface }}" ip saddr {{ observability_firewall_log_source }} udp dport {{ observability_firewall_log_port }} limit rate {{ observability_firewall_log_rate }} accept
   }
   chain forward {
     type filter hook forward priority -10; policy accept;

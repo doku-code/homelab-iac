@@ -12456,7 +12456,7 @@
       "relations": {
         "related_implementations": [
           "services/observability/firewall-log.alloy",
-          "ansible/roles/alloy_agent/files/alloy-geoip.py",
+          "ansible/roles/alloy_agent/files/alloy-geoip.sh",
           "tests/pfsense-filterlog.py"
         ]
       },

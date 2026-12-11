@@ -4,8 +4,9 @@
 // (work package #399; guide docs/guides/firewall-log-pipeline.md, which also holds the field contract).
 //
 // Field contract (the dashboards read it; a change is recorded on the parent work package #398 first):
-//   stream labels, bounded: job="pfsense-filterlog", firewall, interface, zone (wan | internal), action, direction,
-//     ip_version, protocol, parse (ok | failed); a line that does not parse carries only job, firewall and parse.
+//   stream labels, bounded: job="pfsense-filterlog", firewall, interface (re0 | igc0 | other), zone (wan | internal),
+//     action (pass | block | reject), direction, ip_version, protocol (a fixed list | other), parse (ok | failed); a
+//     line that does not parse carries only job, firewall and parse (and redact's redaction label, like every line).
 //   structured metadata, never labels: src_ip, src_port, dst_ip, dst_port, rule (the tracker id), tcp_flags and, for a
 //     public source address with a database answer, src_country_code, src_country, src_city, src_lat, src_lon,
 //     src_asn, src_as_org.
@@ -37,7 +38,8 @@ loki.source.syslog "pfsense" {
 loki.process "pfsense_filterlog" {
 	forward_to = [loki.process.redact.receiver]
 
-	// The common part. An interface name is pfSense's (re0, igc0, igc0.10, ovpns1): short, lower case.
+	// The common part. An interface name is pfSense's (re0, igc0, igc0.10, ovpns1): short, lower case. Actions: pass
+	// and block (documented, observed here), reject (pf's, never observed here); anything else fails the line.
 	stage.regex {
 		expression = "^(?P<rule_number>\\d*),(?P<sub_rule>[^,]*),(?P<anchor>[^,]*),(?P<tracker>\\d*),(?P<interface>[a-z][a-z0-9_.]{0,15}),(?P<reason>[a-z-]+),(?P<action>pass|block|reject),(?P<direction>in|out),(?P<ip_version>[46]),(?P<l3>.*)$"
 	}
@@ -91,20 +93,33 @@ loki.process "pfsense_filterlog" {
 	stage.match {
 		selector = "{parse=\"ok\"}"
 
-		// The WAN interface(s) as pfSense names them (re0 on 2026-12-11); every other interface is internal.
+		// Bounded labels even for a forged datagram (any LAN host can send UDP with pfSense's source address, and every
+		// new value would be a new stream): pfSense's interfaces and protocol names from fixed lists, anything else
+		// "other"; the raw value stays in the log line. This list is the one place that names the interfaces and the
+		// WAN (re0 and igc0 on 2026-12-11).
 		stage.template {
-			source   = "zone"
-			template = "{{ if regexMatch \"^(?:re0)$\" .interface }}wan{{ else }}internal{{ end }}"
+			source   = "interface_zone"
+			template = "{{ if eq .interface \"re0\" }}re0,wan{{ else if eq .interface \"igc0\" }}igc0,internal{{ else }}other,internal{{ end }}"
+		}
+
+		stage.regex {
+			source     = "interface_zone"
+			expression = "^(?P<interface_label>[a-z0-9]+),(?P<zone>wan|internal)$"
+		}
+
+		stage.template {
+			source   = "protocol_label"
+			template = "{{ if regexMatch \"^(?:tcp|udp|icmp|icmpv6|igmp|gre|esp|ah|sctp|carp|pfsync|ipv6|ipencap|options)$\" .protocol }}{{ .protocol }}{{ else }}other{{ end }}"
 		}
 
 		stage.labels {
 			values = {
-				interface  = "",
+				interface  = "interface_label",
 				zone       = "",
 				action     = "",
 				direction  = "",
 				ip_version = "",
-				protocol   = "",
+				protocol   = "protocol_label",
 			}
 		}
 
@@ -132,9 +147,10 @@ loki.process "pfsense_filterlog" {
 			values = {geo_lookup = ""}
 		}
 
-		// The databases are local files (ansible/roles/alloy_agent: alloy-geoip keeps them current and puts an empty
-		// placeholder in place when there is none, so that this stage always loads: Alloy refuses the whole
-		// configuration when a database file is missing). An address the database does not hold sets nothing.
+		// The databases are local files (ansible/roles/alloy_agent: alloy-geoip keeps them current; a committed empty
+		// placeholder is copied where none is, by the role and before every start of Alloy, so that this stage always
+		// loads: Alloy refuses the whole configuration when a database file is missing). An address the database does
+		// not hold sets nothing.
 		stage.match {
 			selector = "{geo_lookup=\"yes\"}"
 

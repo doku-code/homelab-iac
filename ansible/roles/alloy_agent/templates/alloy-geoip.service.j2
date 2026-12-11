@@ -7,6 +7,7 @@ After=network-online.target
 
 [Service]
 Type=oneshot
+EnvironmentFile=/etc/alloy-geoip/source.env
 ExecStart=/usr/local/libexec/alloy-geoip update
 {% if alloy_agent_geoip_source == 'maxmind' %}
 LoadCredential=maxmind:/etc/alloy-geoip/maxmind

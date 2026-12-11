@@ -1,112 +1,301 @@
 {
-  "_comment": "Synthetic pfSense 2.9 filterlog messages for tests/pfsense-filterlog.py (work package #399). Documentation addresses only (192.0.2.0/24, 198.51.100.0/24, 203.0.113.0/24, 2001:db8::/32); no real log line, no address of the site. labels: the stream labels besides job and firewall; metadata: the structured metadata. A documentation address is public to the pipeline and absent from every GeoIP database: it stands for a public address without GeoIP data. e2e: what a run through Alloy shows (kept, or dropped by the syslog source).",
+  "_comment": "Synthetic pfSense 2.9 filterlog messages for tests/pfsense-filterlog.py (work package #399). Documentation addresses only (192.0.2.0/24, 198.51.100.0/24, 203.0.113.0/24, 2001:db8::/32); no real log line, no address of the site. labels: the stream labels besides job and firewall; metadata: the structured metadata. A documentation address is public to the pipeline and absent from every GeoIP database: it stands for a public address without GeoIP data. e2e: what a run through Alloy shows (kept, or dropped by the syslog source). observed_here: false marks a shape never seen in the site's own log (2026-12-11: only IPv4 blocks on re0 and igc0 were logged): built from pfSense's documented field order only. interface and protocol labels come from fixed lists, anything else is \"other\" (forged datagrams).",
   "events": [
     {
       "name": "IPv4 TCP SYN blocked inbound on WAN",
       "message": "1,6,,1000000103,re0,match,block,in,4,0x0,,60,64232,0,none,6,tcp,52,198.51.100.23,203.0.113.10,61234,9002,0,S,3113242036,,65535,,mss;nop;wscale;nop;nop;sackOK",
-      "labels": {"parse": "ok", "interface": "re0", "zone": "wan", "action": "block", "direction": "in", "ip_version": "4", "protocol": "tcp"},
-      "metadata": {"src_ip": "198.51.100.23", "src_port": "61234", "dst_ip": "203.0.113.10", "dst_port": "9002", "rule": "1000000103", "tcp_flags": "S"}
+      "labels": {
+        "parse": "ok",
+        "interface": "re0",
+        "zone": "wan",
+        "action": "block",
+        "direction": "in",
+        "ip_version": "4",
+        "protocol": "tcp"
+      },
+      "metadata": {
+        "src_ip": "198.51.100.23",
+        "src_port": "61234",
+        "dst_ip": "203.0.113.10",
+        "dst_port": "9002",
+        "rule": "1000000103",
+        "tcp_flags": "S"
+      }
     },
     {
       "name": "IPv4 UDP blocked inbound on WAN",
       "message": "1,6,,1000000103,re0,match,block,in,4,0x0,,93,0,0,DF,17,udp,61,192.0.2.44,203.0.113.10,443,21171,41",
-      "labels": {"parse": "ok", "interface": "re0", "zone": "wan", "action": "block", "direction": "in", "ip_version": "4", "protocol": "udp"},
-      "metadata": {"src_ip": "192.0.2.44", "src_port": "443", "dst_ip": "203.0.113.10", "dst_port": "21171", "rule": "1000000103"}
+      "labels": {
+        "parse": "ok",
+        "interface": "re0",
+        "zone": "wan",
+        "action": "block",
+        "direction": "in",
+        "ip_version": "4",
+        "protocol": "udp"
+      },
+      "metadata": {
+        "src_ip": "192.0.2.44",
+        "src_port": "443",
+        "dst_ip": "203.0.113.10",
+        "dst_port": "21171",
+        "rule": "1000000103"
+      }
     },
     {
       "name": "IPv4 ICMP echo request blocked",
       "message": "1,6,,1000000103,re0,match,block,in,4,0x0,,52,4711,0,none,1,icmp,28,192.0.2.80,203.0.113.10,request,4711,1",
-      "labels": {"parse": "ok", "interface": "re0", "zone": "wan", "action": "block", "direction": "in", "ip_version": "4", "protocol": "icmp"},
-      "metadata": {"src_ip": "192.0.2.80", "dst_ip": "203.0.113.10", "rule": "1000000103"}
+      "labels": {
+        "parse": "ok",
+        "interface": "re0",
+        "zone": "wan",
+        "action": "block",
+        "direction": "in",
+        "ip_version": "4",
+        "protocol": "icmp"
+      },
+      "metadata": {
+        "src_ip": "192.0.2.80",
+        "dst_ip": "203.0.113.10",
+        "rule": "1000000103"
+      }
     },
     {
       "name": "IPv4 IGMP (another protocol) blocked",
       "message": "1,6,,1000000103,re0,match,block,in,4,0xc0,,1,0,0,none,2,igmp,32,198.51.100.1,203.0.113.255,datalength=8",
-      "labels": {"parse": "ok", "interface": "re0", "zone": "wan", "action": "block", "direction": "in", "ip_version": "4", "protocol": "igmp"},
-      "metadata": {"src_ip": "198.51.100.1", "dst_ip": "203.0.113.255", "rule": "1000000103"}
+      "labels": {
+        "parse": "ok",
+        "interface": "re0",
+        "zone": "wan",
+        "action": "block",
+        "direction": "in",
+        "ip_version": "4",
+        "protocol": "igmp"
+      },
+      "metadata": {
+        "src_ip": "198.51.100.1",
+        "dst_ip": "203.0.113.255",
+        "rule": "1000000103"
+      }
     },
     {
       "name": "IPv4 GRE without a transport part",
       "message": "1,6,,1000000103,re0,match,block,in,4,0x0,,250,1,0,none,47,gre,100,192.0.2.9,203.0.113.10",
-      "labels": {"parse": "ok", "interface": "re0", "zone": "wan", "action": "block", "direction": "in", "ip_version": "4", "protocol": "gre"},
-      "metadata": {"src_ip": "192.0.2.9", "dst_ip": "203.0.113.10", "rule": "1000000103"}
+      "labels": {
+        "parse": "ok",
+        "interface": "re0",
+        "zone": "wan",
+        "action": "block",
+        "direction": "in",
+        "ip_version": "4",
+        "protocol": "gre"
+      },
+      "metadata": {
+        "src_ip": "192.0.2.9",
+        "dst_ip": "203.0.113.10",
+        "rule": "1000000103"
+      },
+      "observed_here": false
     },
     {
       "name": "IPv6 TCP blocked inbound on WAN",
       "message": "1,6,,1000000105,re0,match,block,in,6,0x00,0x00000,57,tcp,6,40,2001:db8:1::5,2001:db8:2::10,51515,22,0,S,1234567,,64800,,mss",
-      "labels": {"parse": "ok", "interface": "re0", "zone": "wan", "action": "block", "direction": "in", "ip_version": "6", "protocol": "tcp"},
-      "metadata": {"src_ip": "2001:db8:1::5", "src_port": "51515", "dst_ip": "2001:db8:2::10", "dst_port": "22", "rule": "1000000105", "tcp_flags": "S"}
+      "labels": {
+        "parse": "ok",
+        "interface": "re0",
+        "zone": "wan",
+        "action": "block",
+        "direction": "in",
+        "ip_version": "6",
+        "protocol": "tcp"
+      },
+      "metadata": {
+        "src_ip": "2001:db8:1::5",
+        "src_port": "51515",
+        "dst_ip": "2001:db8:2::10",
+        "dst_port": "22",
+        "rule": "1000000105",
+        "tcp_flags": "S"
+      },
+      "observed_here": false
     },
     {
       "name": "IPv6 UDP blocked inbound on WAN",
       "message": "1,6,,1000000105,re0,match,block,in,6,0x00,0x8f1a2,64,udp,17,48,2001:db8:1::5,2001:db8:2::10,5353,53,40",
-      "labels": {"parse": "ok", "interface": "re0", "zone": "wan", "action": "block", "direction": "in", "ip_version": "6", "protocol": "udp"},
-      "metadata": {"src_ip": "2001:db8:1::5", "src_port": "5353", "dst_ip": "2001:db8:2::10", "dst_port": "53", "rule": "1000000105"}
+      "labels": {
+        "parse": "ok",
+        "interface": "re0",
+        "zone": "wan",
+        "action": "block",
+        "direction": "in",
+        "ip_version": "6",
+        "protocol": "udp"
+      },
+      "metadata": {
+        "src_ip": "2001:db8:1::5",
+        "src_port": "5353",
+        "dst_ip": "2001:db8:2::10",
+        "dst_port": "53",
+        "rule": "1000000105"
+      },
+      "observed_here": false
     },
     {
-      "name": "IPv6 ICMPv6 (spelt in capitals by pfSense)",
+      "name": "IPv6 ICMPv6 (the spelling pfSense's protocol table uses; not seen here)",
       "message": "1,6,,1000000105,re0,match,block,in,6,0x00,0x00000,255,ICMPv6,58,32,2001:db8:1::1,2001:db8:2::1,",
-      "labels": {"parse": "ok", "interface": "re0", "zone": "wan", "action": "block", "direction": "in", "ip_version": "6", "protocol": "icmpv6"},
-      "metadata": {"src_ip": "2001:db8:1::1", "dst_ip": "2001:db8:2::1", "rule": "1000000105"}
+      "labels": {
+        "parse": "ok",
+        "interface": "re0",
+        "zone": "wan",
+        "action": "block",
+        "direction": "in",
+        "ip_version": "6",
+        "protocol": "icmpv6"
+      },
+      "metadata": {
+        "src_ip": "2001:db8:1::1",
+        "dst_ip": "2001:db8:2::1",
+        "rule": "1000000105"
+      },
+      "observed_here": false
     },
     {
       "name": "IPv4 TCP passed outbound on WAN (a pass rule with logging)",
       "message": "75,,,1770000000,re0,match,pass,out,4,0x0,,64,0,0,DF,6,tcp,60,203.0.113.10,198.51.100.80,40001,443,0,S,1,,64240,,mss;sackOK;TS;nop;wscale",
-      "labels": {"parse": "ok", "interface": "re0", "zone": "wan", "action": "pass", "direction": "out", "ip_version": "4", "protocol": "tcp"},
-      "metadata": {"src_ip": "203.0.113.10", "src_port": "40001", "dst_ip": "198.51.100.80", "dst_port": "443", "rule": "1770000000", "tcp_flags": "S"}
+      "labels": {
+        "parse": "ok",
+        "interface": "re0",
+        "zone": "wan",
+        "action": "pass",
+        "direction": "out",
+        "ip_version": "4",
+        "protocol": "tcp"
+      },
+      "metadata": {
+        "src_ip": "203.0.113.10",
+        "src_port": "40001",
+        "dst_ip": "198.51.100.80",
+        "dst_port": "443",
+        "rule": "1770000000",
+        "tcp_flags": "S"
+      },
+      "observed_here": false
     },
     {
       "name": "IPv4 UDP blocked inbound on the LAN",
       "message": "9,,,1000000003,igc0,match,block,in,4,0x0,,64,1234,0,DF,17,udp,76,192.0.2.20,198.51.100.53,50000,53,56",
-      "labels": {"parse": "ok", "interface": "igc0", "zone": "internal", "action": "block", "direction": "in", "ip_version": "4", "protocol": "udp"},
-      "metadata": {"src_ip": "192.0.2.20", "src_port": "50000", "dst_ip": "198.51.100.53", "dst_port": "53", "rule": "1000000003"}
+      "labels": {
+        "parse": "ok",
+        "interface": "igc0",
+        "zone": "internal",
+        "action": "block",
+        "direction": "in",
+        "ip_version": "4",
+        "protocol": "udp"
+      },
+      "metadata": {
+        "src_ip": "192.0.2.20",
+        "src_port": "50000",
+        "dst_ip": "198.51.100.53",
+        "dst_port": "53",
+        "rule": "1000000003"
+      }
     },
     {
-      "name": "IPv4 TCP reset rejected on a VLAN interface",
+      "name": "IPv4 TCP reset rejected on a VLAN interface (not in the interface list: other)",
       "message": "12,,,1000002620,igc0.20,match,reject,in,4,0x0,,64,51000,0,DF,6,tcp,60,192.0.2.31,198.51.100.7,44000,25,0,RA,0,1,0,,",
-      "labels": {"parse": "ok", "interface": "igc0.20", "zone": "internal", "action": "reject", "direction": "in", "ip_version": "4", "protocol": "tcp"},
-      "metadata": {"src_ip": "192.0.2.31", "src_port": "44000", "dst_ip": "198.51.100.7", "dst_port": "25", "rule": "1000002620", "tcp_flags": "RA"}
+      "labels": {
+        "parse": "ok",
+        "interface": "other",
+        "zone": "internal",
+        "action": "reject",
+        "direction": "in",
+        "ip_version": "4",
+        "protocol": "tcp"
+      },
+      "metadata": {
+        "src_ip": "192.0.2.31",
+        "src_port": "44000",
+        "dst_ip": "198.51.100.7",
+        "dst_port": "25",
+        "rule": "1000002620",
+        "tcp_flags": "RA"
+      },
+      "observed_here": false
+    },
+    {
+      "name": "forged datagram: unknown interface and protocol names stay bounded",
+      "message": "1,6,,1000000103,evil0,match,block,in,4,0x0,,60,1,0,none,253,zzzz-forged,52,198.51.100.66,203.0.113.10,payload",
+      "labels": {
+        "parse": "ok",
+        "interface": "other",
+        "zone": "internal",
+        "action": "block",
+        "direction": "in",
+        "ip_version": "4",
+        "protocol": "other"
+      },
+      "metadata": {
+        "src_ip": "198.51.100.66",
+        "dst_ip": "203.0.113.10",
+        "rule": "1000000103"
+      },
+      "observed_here": false
     },
     {
       "name": "truncated after the IP header (malformed)",
       "message": "1,6,,1000000103,re0,match,block,in,4,0x0,,60,64232",
-      "labels": {"parse": "failed"},
+      "labels": {
+        "parse": "failed"
+      },
       "metadata": {}
     },
     {
       "name": "TCP without its ports (malformed)",
       "message": "1,6,,1000000103,re0,match,block,in,4,0x0,,60,64232,0,none,6,tcp,52,198.51.100.23,203.0.113.10",
-      "labels": {"parse": "failed"},
+      "labels": {
+        "parse": "failed"
+      },
       "metadata": {}
     },
     {
       "name": "IP version 6 in the header, IPv4 fields after it (malformed)",
       "message": "1,6,,1000000103,re0,match,block,in,6,0x0,,60,64232,0,none,17,udp,61,192.0.2.44,203.0.113.10,443,21171,41",
-      "labels": {"parse": "failed"},
+      "labels": {
+        "parse": "failed"
+      },
       "metadata": {}
     },
     {
       "name": "unknown action (malformed)",
       "message": "1,6,,1000000103,re0,match,drop,in,4,0x0,,93,0,0,DF,17,udp,61,192.0.2.44,203.0.113.10,443,21171,41",
-      "labels": {"parse": "failed"},
+      "labels": {
+        "parse": "failed"
+      },
       "metadata": {}
     },
     {
       "name": "another program's message",
       "message": "pf: state table full, packet dropped",
-      "labels": {"parse": "failed"},
+      "labels": {
+        "parse": "failed"
+      },
       "metadata": {}
     },
     {
       "name": "blank message",
       "message": " ",
-      "labels": {"parse": "failed"},
+      "labels": {
+        "parse": "failed"
+      },
       "metadata": {}
     },
     {
       "name": "empty message",
       "message": "",
-      "labels": {"parse": "failed"},
+      "labels": {
+        "parse": "failed"
+      },
       "metadata": {},
       "e2e": "dropped"
     }

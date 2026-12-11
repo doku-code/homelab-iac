@@ -50,7 +50,10 @@ Field order of the CSV ("Raw Filter Log Format", <https://docs.netgate.com/pfsen
 - The tracker is the rule's stable id (`1000000103` for the default block rule on the observed firewall); the rule
   number can change when rules are reordered.
 - Observed on the site's pfSense 2.9.0 (addresses replaced): `1,6,,1000000103,re0,match,block,in,4,0x0,,60,…,6,tcp,52,<src>,<dst>,61234,9002,0,S,3113242036,,65535,,mss;…` [observed: project].
-  IPv6 ICMP is written `ICMPv6` (capitals); the pipeline lowercases the protocol label.
+  The documented actions are `block` and `pass` ("e.g."); `match` is a reason, not an action. pf also logs `reject`
+  for reject rules: not documented on that page, never observed here. IPv6 lines and IPv6's ICMP protocol name
+  (`ICMPv6` in pf's protocol table, lower-cased by the pipeline) were never observed here either: the site logged
+  IPv4 blocks only on 2026-12-11.
 
 Remote logging (<https://docs.netgate.com/pfsense/en/latest/monitoring/logs/remote.html>) [verified: documentation]:
 
