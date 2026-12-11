@@ -1,0 +1,109 @@
+---
+title: Grafana Business Charts 7.3.0 on Grafana 13.3.1
+description: 'Evaluation of the volkovlabs-echarts-panel plugin: maintainer, signature, advisories, code editor trust, map geometry; adopt with limits'
+published: true
+tags:
+- library-reference
+- current
+- reference
+- external
+editor: markdown
+date: '2026-12-11T00:00:00.000Z'
+dateCreated: '2026-12-11T00:00:00.000Z'
+---
+
+# Grafana Business Charts 7.3.0 on Grafana 13.3.1
+
+> **ID:** REF-grafana-business-charts-7-3-0-on-grafana-13-3-1 · **Type:** library-reference · **Status:** current · **Updated:** 2026-12-11 · **Source:** Homelab/homelab-iac · commit [7cf647b28b3a](https://git.doku-lab.net/Homelab/homelab-iac/src/commit/7cf647b28b3a0f08fb68ce02ee6c35e1ea6d20c8/docs/reference/external/grafana-business-charts-7-3-0-on-grafana-13-3-1.md) · `docs/reference/external/grafana-business-charts-7-3-0-on-grafana-13-3-1.md` · [on main](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/docs/reference/external/grafana-business-charts-7-3-0-on-grafana-13-3-1.md)
+
+## Purpose
+
+Decide whether this panel plugin can draw the animated map of the dashboard Security Operations, and on what terms.
+
+## Usage in this project
+
+The one plugin panel of that dashboard, provisioned by the `observability` role; see the [guide](/docs/guides/security-dashboards).
+
+**Recommendation: adopt with limits.**
+
+Nothing in Grafana's security settings has to be weakened: the plugin is signed (`community` level, signed by
+Grafana Labs), so no `allow_loading_unsigned_plugins`; the panel is not sanitised HTML, so no
+`disable_sanitize_html`; no content security policy is configured here to relax. The limits:
+
+1. **ECharts advisory.** The plugin bundles Apache ECharts 5.6.0, affected by
+   [GHSA-fgmj-fm8m-jvvx](https://github.com/advisories/GHSA-fgmj-fm8m-jvvx) (medium, CVSS 6.1, fixed in ECharts
+   6.1.0): the built-in tooltip of a `lines` series writes `data[i].name` into the page as HTML. Source fields such as
+   the AS organisation name are written by outsiders. The panel code gives no data item a `name`, sets its own
+   tooltip formatter and escapes every value it shows. `tests/security-map.py` checks both.
+2. **Dashboard code is trusted code.** The code editor runs JavaScript from the dashboard with `new Function` in the
+   viewer's browser, with the viewer's Grafana session. Keep the code in Git and the dashboard provisioned.
+3. **No bundled map.** The plugin's `maps/world.json` is the `johan/world.geo.json` data set (172 of 179 shapes
+   identical), whose own README says "Legal status of this dataset: dubious?". The panel registers its own geometry.
+4. **No external map providers.** The Baidu, Gaode and Google options load scripts from those hosts; `map` stays
+   `none`.
+5. **Own staleness clock.** The panel runs its code only for `Done` or `Streaming` data and skips every other
+   state without a message (open upstream issue, "Panel silently stops updating"). The panel code expires
+   trajectories and shows the age of the last good refresh with its own timer. It never runs while a newly opened
+   panel's query fails, so a stat panel of Grafana's own above the map says "NOT LIVE" then.
+
+## Key APIs
+
+| API | Notes |
+|-----|-------|
+| `options.getOption` | The body of `new Function('context', code)`; may return a promise |
+| `context.panel.data`, `context.panel.chart` | The query result; the ECharts instance, kept across data updates |
+| `context.echarts`, `context.grafana.replaceVariables` | `registerMap`/`getMap`; dashboard variables |
+| `return {version: 2, notMerge, option}` | With `notMerge: false`, keys left out stay as they are |
+
+## Gotchas
+
+Read at tag `v7.3.0` (commit `c370b92c5dba1a8dd6b1349d7af9557fbbdbd3c9`, the commit grafana.com lists for the archive).
+`module.ts` registers `EchartsPanel` and a migration that rewrites `getOption` only below `pluginVersion` 6.0.0; the
+editor mode defaults to `visual` there, so the dashboard sets `code`. `EchartsPanel.tsx` calls the code and honours
+`{version: 2, notMerge}`; the shipped `module.js` does the same.
+
+**Unverified until deployment** (nothing here was run): that Grafana 13.3.1 loads the plugin and accepts its
+signature, that it serves the geometry under `/public/homelab-geo/`, that the ECharts running in the browser is the
+bundled 5.6.0 (read from the archive's `module.js`, not observed), and everything drawn.
+
+
+| Question | Finding (read 2026-12-11) |
+|---|---|
+| Newest compatible release | 7.3.0, 2026-11-03; `grafanaDependency >=12.3.0`, built against `@grafana/*` 13.0.2 \[verified: grafana.com plugin API, package.json\] |
+| Maintainer | Grafana Labs, since the Volkov Labs repository was archived (last push 2025-09-22). Its README: pull requests reviewed "on a best-effort basis", a new maintainer is wanted \[verified: README\] |
+| Cadence of the Grafana fork | 7.2.0 (2025-10), 7.2.2 (2025-10), 7.2.4 (2026-03), 7.2.5 (2026-05), 7.3.0 (2026-11) \[verified: grafana.com\] |
+| Signature | `community`, `signedByOrg: grafana`, manifest 2.0.0 \[verified: `MANIFEST.txt` of the archive\] |
+| Archive | `https://grafana.com/api/plugins/volkovlabs-echarts-panel/versions/7.3.0/download`, SHA-256 `b3255abba531d1c9878354dc59e393edd337019b4305c123a5ed42b4b10ce921`, equal to the catalog's \[observed: project\] |
+| Advisories | None published on `grafana/business-charts`; the bundled ECharts one above \[verified: GitHub advisory API\] |
+| Grafana 13.3.1 | Declared compatible. **Not loaded or rendered in a running Grafana** \[unverified\] |
+
+### Who can run code in whose browser here
+
+Grafana accounts come from Authentik with `role_attribute_strict`: only `homelab-admins` get in, as Grafana
+administrators; local sign-up is off, anonymous access is not enabled, and the local administrator remains
+(`ansible/roles/observability/templates/grafana.ini.j2`). So whoever can edit a dashboard is already an
+administrator. The file provider does not allow saving a provisioned dashboard from the UI. The consequence: a
+change to the panel's code is a change to what runs with an administrator's session, so it is reviewed like code.
+Giving anyone else a Grafana editor role would need this decision revisited.
+
+### World geometry
+
+[Natural Earth](https://www.naturalearthdata.com/) `ne_110m_admin_0_countries` at tag `v5.1.2`
+(public domain: [LICENSE.md](https://github.com/nvkelso/natural-earth-vector/blob/v5.1.2/LICENSE.md)), reduced to
+the outlines with two decimals by `services/observability/panels/build.py` and committed. Grafana serves it from its
+own static directory; the panel fetches it from the same origin and calls `echarts.registerMap`. No outside host is
+contacted when the dashboard is viewed.
+
+### Without the plugin
+
+The native Geomap panel can show source markers sized by count, and a route or line layer between points, on a base
+map that must then be self-hosted (a GeoJSON layer; the default tile layers are outside hosts). It has no animated
+trails and no pulse, which is what the operator asked for.
+
+## Verification
+
+| Date | Method | Result |
+|------|--------|--------|
+| 2026-12-11 | grafana.com plugin and versions API; GitHub repository, release, advisory and issue APIs | As in the table above |
+| 2026-12-11 | Downloaded the 7.3.0 archive, compared SHA-256, read `plugin.json`, `MANIFEST.txt`, `module.js`, `maps/world.json` | Checksum matches; ECharts 5.6.0 from `package.json` of the repository at the same version |
+| 2026-12-11 | Read `EchartsPanel.tsx`, `module.ts`, `migration.ts` and `code-parameter-builder.ts` at tag `v7.3.0`; searched the archive's `module.js` | Chart instance kept across data updates; `{version: 2, notMerge}` honoured, `notMerge` true by default; states other than Done and Streaming skipped; ECharts `5.6.0` in the bundle |
