@@ -75,6 +75,9 @@ services:
       - ./grafana.ini:/etc/grafana/grafana.ini:ro
       - ./provisioning:/etc/grafana/provisioning:ro
       - ./dashboards:/var/lib/grafana/dashboards/homelab:ro
+      # The live map: one signed plugin from the verified archive, and the world outlines under /public.
+      - ./plugins/{{ observability_echarts_plugin_version }}/volkovlabs-echarts-panel:/var/lib/grafana/plugins/volkovlabs-echarts-panel:ro
+      - ./geo:/usr/share/grafana/public/homelab-geo:ro
     ports:
       - "3000:3000"
     depends_on: [victoria-metrics, loki]

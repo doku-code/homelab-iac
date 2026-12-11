@@ -1,0 +1,170 @@
+{
+  "uid": "security-operations",
+  "title": "Security Operations",
+  "tags": [
+    "security",
+    "pfsense"
+  ],
+  "timezone": "browser",
+  "schemaVersion": 39,
+  "version": 1,
+  "editable": false,
+  "refresh": "5s",
+  "time": {
+    "from": "now-6h",
+    "to": "now"
+  },
+  "annotations": {
+    "list": []
+  },
+  "links": [],
+  "templating": {
+    "list": [
+      {
+        "type": "constant",
+        "name": "site_lon",
+        "label": "site_lon",
+        "hide": 2,
+        "query": "-73.6",
+        "current": {
+          "text": "-73.6",
+          "value": "-73.6"
+        },
+        "options": [
+          {
+            "text": "-73.6",
+            "value": "-73.6",
+            "selected": true
+          }
+        ],
+        "skipUrlSync": true
+      },
+      {
+        "type": "constant",
+        "name": "site_lat",
+        "label": "site_lat",
+        "hide": 2,
+        "query": "45.5",
+        "current": {
+          "text": "45.5",
+          "value": "45.5"
+        },
+        "options": [
+          {
+            "text": "45.5",
+            "value": "45.5",
+            "selected": true
+          }
+        ],
+        "skipUrlSync": true
+      }
+    ]
+  },
+  "panels": [
+    {
+      "id": 2,
+      "type": "stat",
+      "title": "Live map source",
+      "datasource": {
+        "type": "loki",
+        "uid": "loki"
+      },
+      "gridPos": {
+        "h": 3,
+        "w": 24,
+        "x": 0,
+        "y": 0
+      },
+      "timeFrom": "5m",
+      "description": "Whether Loki answers the live map's query, and how many inbound connections pfSense blocked or rejected in the last 5 minutes.",
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "loki",
+            "uid": "loki"
+          },
+          "expr": "sum(count_over_time({job=\"pfsense-filterlog\", zone=\"wan\", action=~\"block|reject\", direction=\"in\", parse=\"ok\"} [$__range])) or vector(0)",
+          "queryType": "instant",
+          "legendFormat": "Loki answers · blocked in 5 min"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "none",
+          "noValue": "NOT LIVE: no answer from Loki",
+          "color": {
+            "mode": "fixed",
+            "fixedColor": "text"
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "colorMode": "value",
+        "graphMode": "none",
+        "justifyMode": "center",
+        "textMode": "value_and_name",
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        }
+      }
+    },
+    {
+      "id": 1,
+      "type": "volkovlabs-echarts-panel",
+      "title": "Blocked inbound connections, live",
+      "pluginVersion": "7.3.0",
+      "datasource": {
+        "type": "loki",
+        "uid": "loki"
+      },
+      "gridPos": {
+        "h": 18,
+        "w": 24,
+        "x": 0,
+        "y": 3
+      },
+      "timeFrom": "5m",
+      "description": "Events pfSense blocked on the Internet side, drawn from each source's approximate location. Paths are illustrative and locations approximate (GeoIP); a source address can be spoofed or belong to a relay. Only events read from Loki are drawn. A blank map means this panel got no answer from Loki: the strip above says so.",
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "loki",
+            "uid": "loki"
+          },
+          "expr": "{job=\"pfsense-filterlog\", zone=\"wan\", action=~\"block|reject\", direction=\"in\", parse=\"ok\"}",
+          "queryType": "range",
+          "maxLines": 500
+        },
+        {
+          "refId": "B",
+          "datasource": {
+            "type": "loki",
+            "uid": "loki"
+          },
+          "expr": "sum(count_over_time({job=\"pfsense-filterlog\", zone=\"wan\", action=~\"block|reject\", direction=\"in\", parse=\"ok\"} [$__range]))",
+          "queryType": "instant"
+        }
+      ],
+      "options": {
+        "renderer": "canvas",
+        "map": "none",
+        "editorMode": "code",
+        "editor": {
+          "format": "none"
+        },
+        "themeEditor": {
+          "name": "default",
+          "config": "{}"
+        },
+        "getOption": "// Security Operations, the live map: the code of the Business Charts panel (volkovlabs-echarts-panel).\n//\n// This file is the source. `services/observability/panels/build.py` copies it verbatim into the panel's\n// `options.getOption` of services/observability/dashboards/Security/security-operations.json; edit here, never there.\n// The plugin (7.3.0) runs it as the body of `new Function('context', code)` only for data in the state Done or\n// Streaming, so never while the query fails: the dashboard's status strip says \"not live\" then. It reads only\n// the log field contract of the pipeline (stream labels and structured metadata of job=\"pfsense-filterlog\").\n//\n// Nothing is drawn that was not observed. A trajectory stands for one source location and the events seen there.\n// No data item has a `name`, and the tooltip has its own escaping formatter: the bundled ECharts 5.6.0 writes a\n// lines series' item name into the page unescaped (GHSA-fgmj-fm8m-jvvx), and AS names are written by outsiders.\n\nconst CONFIG = {\n  ttlMs: 20000, // how long a trajectory stays after the last event seen at its source\n  lateMs: 10000, // pfSense stamps whole seconds: an entry this much older than the newest seen still counts as new\n  maxTrails: 60, // source locations animated at once; the others are counted, not drawn\n  maxLines: 500, // the line limit of query A: that many entries means the result was cut\n  staleMs: 20000, // no successful refresh for this long: the panel says so\n  burst: 3, // events at one source from which it is red instead of amber\n  mapName: 'homelab-world',\n  mapUrl: '/public/homelab-geo/world-110m.geojson', // served by Grafana itself\n  site: [-73.6, 45.5], // used if the dashboard constants are missing: an approximate point for Greater Montreal\n};\nconst COLOR = { amber: '#ffb020', red: '#ff4d4f', site: '#5ad8ff', text: '#d8d9da', muted: '#8e939c' };\n\nconst chart = context.panel.chart;\nconst echarts = context.echarts;\nconst data = context.panel.data;\n\nconst read = (field, i) => (field.values.get ? field.values.get(i) : field.values[i]);\n\n// One event per log entry of query A.\nfunction parseEvents(series) {\n  const events = [];\n  for (const frame of series.filter((s) => s.refId === 'A')) {\n    const byName = (...names) => frame.fields.find((f) => names.includes(f.name));\n    const time = byName('Time', 'timestamp') || frame.fields.find((f) => f.type === 'time');\n    const labels = byName('labels');\n    const line = byName('Line', 'body');\n    const tsNs = byName('tsNs');\n    if (!time || !labels || !line) continue;\n    for (let i = 0; i < frame.length; i++) {\n      const meta = read(labels, i) || {};\n      const lat = parseFloat(meta.src_lat);\n      const lon = parseFloat(meta.src_lon);\n      events.push({\n        ts: Number(read(time, i)),\n        // Identity: the entry's own timestamp and its line.\n        id: `${tsNs ? read(tsNs, i) : read(time, i)}|${read(line, i)}`,\n        coord: Math.abs(lat) <= 90 && Math.abs(lon) <= 180 ? [lon, lat] : null,\n        country: meta.src_country || '',\n        city: meta.src_city || '',\n        asOrg: meta.src_as_org || '',\n      });\n    }\n  }\n  return events;\n}\n\n// The events of this result that were not seen before: a result window overlaps the one before it. Loki keeps one of\n// two identical entries (same timestamp, same line), so an id stands for one event.\nfunction unseen(state, events, now) {\n  const floor = state.newest === null ? now - CONFIG.ttlMs : state.newest - CONFIG.lateMs;\n  const fresh = [];\n  for (const event of events) {\n    if (!state.seen.has(event.id) && event.ts >= floor) fresh.push(event);\n    state.seen.set(event.id, event.ts);\n  }\n  for (const event of events) state.newest = state.newest === null ? event.ts : Math.max(state.newest, event.ts);\n  // Entries older than the floor can never be new again: forgetting them keeps the memory bounded.\n  for (const [id, ts] of state.seen) {\n    if (ts < state.newest - CONFIG.lateMs) state.seen.delete(id);\n  }\n  return fresh;\n}\n\n// Events aggregated per source location.\nfunction addTrails(state, fresh, now) {\n  for (const event of fresh) {\n    if (!event.coord) continue;\n    const key = event.coord.map((v) => v.toFixed(1)).join(',');\n    const trail = state.trails.get(key) || { coord: event.coord, count: 0 };\n    Object.assign(trail, { country: event.country, city: event.city, asOrg: event.asOrg, lastAt: now });\n    trail.count += 1;\n    state.trails.set(key, trail);\n  }\n}\n\nfunction expireTrails(state, now) {\n  for (const [key, trail] of state.trails) {\n    if (now - trail.lastAt >= CONFIG.ttlMs) state.trails.delete(key);\n  }\n}\n\nconst drawn = (state) =>\n  [...state.trails].sort((a, b) => b[1].lastAt - a[1].lastAt || b[1].count - a[1].count).slice(0, CONFIG.maxTrails);\n\nfunction siteCoord() {\n  const value = (name, fallback) => {\n    const number = parseFloat(context.grafana.replaceVariables('${' + name + '}'));\n    return Number.isFinite(number) ? number : fallback;\n  };\n  return [value('site_lon', CONFIG.site[0]), value('site_lat', CONFIG.site[1])];\n}\n\nconst escapeHtml = (text) =>\n  String(text).replace(/[&<>\"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '\"': '&quot;', \"'\": '&#39;' })[c]);\n\nfunction tooltip(state, params) {\n  if (params.seriesId === 'site') return 'Site (approximate)';\n  const trail = state.trails.get(params.data && params.data.id);\n  if (!trail) return '';\n  const place = [trail.city, trail.country].filter(Boolean).join(', ') || 'Unknown place';\n  return [place, trail.asOrg, `${trail.count} blocked event(s)`].filter(Boolean).map(escapeHtml).join('<br>');\n}\n\nfunction statusOption(state, now) {\n  const age = Math.round((now - state.refreshedAt) / 1000);\n  const stale = now - state.refreshedAt > CONFIG.staleMs;\n  const hidden = Math.max(0, state.trails.size - CONFIG.maxTrails);\n  const facts = [\n    `Window ${state.windowMinutes} min: ${state.total} blocked inbound events`,\n    `new at last refresh: ${state.freshCount}`,\n    `sources animated: ${state.trails.size - hidden}` + (hidden ? ` (+${hidden} not drawn)` : ''),\n  ];\n  if (state.unlocated) facts.push(`without location, last refresh: ${state.unlocated}`);\n  if (state.truncated) facts.push('result truncated: newest entries only');\n  const health = [\n    `last successful refresh ${new Date(state.refreshedAt).toLocaleTimeString()} (${age} s ago)`,\n    `event to screen: ${state.latencyMs === null ? 'not observed yet' : `~${(state.latencyMs / 1000).toFixed(0)} s`}`,\n  ];\n  let idle = '';\n  if (stale) idle = `No successful refresh for ${age} s: this is not live`;\n  else if (!state.trails.size) idle = `Idle: no new blocked inbound events in the last ${CONFIG.ttlMs / 1000} s`;\n  return {\n    title: {\n      text: facts.join('  ·  '),\n      subtext: health.join('  ·  '),\n      left: 12,\n      top: 8,\n      textStyle: { color: COLOR.text, fontSize: 13, fontWeight: 'normal' },\n      subtextStyle: { color: stale ? COLOR.red : COLOR.muted, fontSize: 12 },\n    },\n    graphic: [\n      { id: 'idle', type: 'text', left: 'center', top: 'middle', silent: true, style: { text: idle, fill: stale ? COLOR.red : COLOR.muted, font: '14px sans-serif' } },\n      { id: 'caption', type: 'text', left: 12, bottom: 8, silent: true, style: { text: 'Paths are illustrative; locations are approximate (GeoIP).', fill: COLOR.muted, font: '11px sans-serif' } },\n    ],\n  };\n}\n\n// The series, only when what is drawn changed: setting them again would restart the running animations.\nfunction seriesOption(state) {\n  const site = siteCoord();\n  const trails = drawn(state);\n  const signature = JSON.stringify([site, trails.map(([key, trail]) => [key, trail.count])]);\n  if (signature === state.signature) return {};\n  state.signature = signature;\n  const color = (trail) => (trail.count >= CONFIG.burst ? COLOR.red : COLOR.amber);\n  return {\n    series: [\n      {\n        id: 'trails',\n        type: 'lines',\n        coordinateSystem: 'geo',\n        zlevel: 2,\n        effect: { show: true, period: 3, trailLength: 0.5, symbol: 'circle', symbolSize: 4 },\n        lineStyle: { curveness: 0.25, width: 1, opacity: 0.35 },\n        data: trails.map(([key, trail]) => ({ id: key, coords: [trail.coord, site], lineStyle: { color: color(trail) } })),\n      },\n      {\n        id: 'sources',\n        type: 'scatter',\n        coordinateSystem: 'geo',\n        zlevel: 3,\n        symbolSize: 6,\n        data: trails.map(([key, trail]) => ({\n          id: key,\n          value: [...trail.coord, trail.count],\n          itemStyle: { color: color(trail), shadowBlur: 10, shadowColor: color(trail) },\n          label: { show: trail.count > 1, position: 'right', color: COLOR.text, formatter: String(trail.count) },\n        })),\n      },\n      {\n        id: 'site',\n        type: 'effectScatter',\n        coordinateSystem: 'geo',\n        zlevel: 3,\n        symbolSize: 10,\n        rippleEffect: { brushType: 'stroke', scale: 4, period: 3 },\n        itemStyle: { color: COLOR.site, shadowBlur: 14, shadowColor: COLOR.site },\n        data: [{ value: site }],\n      },\n    ],\n  };\n}\n\nfunction baseOption(state) {\n  return {\n    backgroundColor: '#141619',\n    tooltip: { trigger: 'item', confine: true, formatter: (params) => tooltip(state, params) },\n    geo: {\n      map: CONFIG.mapName,\n      roam: false,\n      silent: true,\n      top: 52,\n      bottom: 28,\n      itemStyle: { areaColor: '#1f2329', borderColor: '#3a3f47', borderWidth: 0.5 },\n    },\n  };\n}\n\n// One state per chart instance, which the plugin keeps from one refresh to the next.\nlet state = chart.secopsState;\nif (!state) {\n  state = chart.secopsState = { seen: new Map(), trails: new Map(), newest: null, signature: null, latencyMs: null, refreshedAt: null, result: null };\n}\n\nasync function run() {\n  if (!echarts.getMap(CONFIG.mapName)) {\n    const response = await fetch(CONFIG.mapUrl);\n    if (!response.ok) throw new Error(`World geometry: ${CONFIG.mapUrl} answered ${response.status}`);\n    echarts.registerMap(CONFIG.mapName, await response.json());\n  }\n  const now = Date.now();\n  // The plugin also runs this code on the data it already had (a new data object for the same result): only another\n  // query result is a refresh.\n  const result = [data.request && data.request.requestId, data.timeRange.from.valueOf(), data.timeRange.to.valueOf()].join('|');\n  if (result !== state.result) {\n    state.result = result;\n    ingest(now);\n  }\n\n  // Expiry and the age of the last refresh do not wait for data: the plugin runs this code only when a query succeeds.\n  if (!state.timer) {\n    state.timer = setInterval(() => {\n      if (chart.isDisposed()) {\n        clearInterval(state.timer);\n        return;\n      }\n      const at = Date.now();\n      expireTrails(state, at);\n      chart.setOption({ ...statusOption(state, at), ...seriesOption(state) });\n    }, 1000);\n  }\n\n  return { version: 2, notMerge: false, option: { ...baseOption(state), ...statusOption(state, now), ...seriesOption(state) } };\n}\n\nfunction ingest(now) {\n  const events = parseEvents(data.series);\n  const first = state.newest === null;\n  const fresh = unseen(state, events, now);\n  expireTrails(state, now);\n  addTrails(state, fresh, now);\n\n  // Query B counts every event of the window, whatever query A's line limit returned.\n  const counted = data.series.filter((s) => s.refId === 'B').flatMap((s) => s.fields.filter((f) => f.type === 'number'));\n  state.total = counted.reduce((sum, field) => sum + Number(read(field, field.values.length - 1) || 0), 0);\n  state.truncated = events.length >= CONFIG.maxLines;\n  state.windowMinutes = Math.round((data.timeRange.to.valueOf() - data.timeRange.from.valueOf()) / 60000);\n  state.freshCount = fresh.length;\n  state.unlocated = fresh.filter((event) => !event.coord).length;\n  state.refreshedAt = now;\n  // Age of the newly seen events when this browser drew them. The first result holds old events: not counted.\n  if (!first && fresh.length) {\n    const ages = fresh.map((event) => now - event.ts).sort((a, b) => a - b);\n    state.latencyMs = Math.max(0, ages[Math.floor(ages.length / 2)]);\n  }\n}\n\nreturn run();\n"
+      }
+    }
+  ]
+}

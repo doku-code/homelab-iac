@@ -1234,7 +1234,7 @@ def dashboard_folders():
     spec = importlib.util.spec_from_file_location("grafana_dashboards", ROOT / "scripts/grafana-dashboards.py")
     generator = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(generator)
-    folders = ["Overview", "Network", "Infrastructure", "Applications", "Engineering", "Maintenance"]
+    folders = ["Overview", "Network", "Infrastructure", "Applications", "Engineering", "Maintenance", "Security"]
     assert list(generator.FOLDERS) == folders and set(generator.BOARDS) <= set(generator.FOLDER)
     root = OBS / "dashboards"
     assert not list(root.glob("*.json")) and not list(root.glob("*/*/*")), "dashboards only one level down"
@@ -1243,11 +1243,12 @@ def dashboard_folders():
     boards = {path.stem: json.loads(path.read_text()) for path in root.glob("*/*.json")}
     assert {name: board["uid"] for name, board in boards.items()} == {name: name for name in [
         "homelab-overview", "pfsense", "switch", "proxmox-hosts", "virtual-machines", "kubernetes", "postgresql", "truenas",
-        "service-health", "accessibility", "ci", "versions", "backups", "os-patching"]}, "a uid never changes"
+        "service-health", "accessibility", "ci", "versions", "backups", "os-patching", "security-operations"]}, "a uid never changes"
     titles = [board["title"] for board in boards.values()]
     assert len(set(titles)) == len(titles) and max(len(t) for t in titles) <= 20, titles
     # No refresh faster than what it reads is collected: everything is read every 60 s (the switch too, since #319).
-    assert all(board["refresh"] == "1m" for board in boards.values())
+    # Security Operations reads logs that arrive as they happen, not scraped series: its live map refreshes every 5 s.
+    assert all(board["refresh"] == ("5s" if name == "security-operations" else "1m") for name, board in boards.items())
     provider = yaml.safe_load(render_vm("dashboards.yml.j2"))["providers"]
     assert len(provider) == 1 and "folder" not in provider[0] and "folderUid" not in provider[0], "folders come from the files"
     assert provider[0]["options"] == {"path": "/var/lib/grafana/dashboards/homelab", "foldersFromFilesStructure": True}
@@ -1278,7 +1279,7 @@ def dashboard_folders():
         assert ran.returncode == 0, ran.stdout + ran.stderr
         on_vm = {path.relative_to(vm / "dashboards").as_posix() for path in (vm / "dashboards").rglob("*")}
         assert on_vm == placed | set(folders), sorted(on_vm ^ (placed | set(folders)))
-    print("PASS: the dashboards in six Grafana folders from the file structure, every uid unchanged, short titles, "
+    print("PASS: the dashboards in seven Grafana folders from the file structure, every uid unchanged, short titles, "
           "no refresh faster than its scrape; the role keeps exactly Git's files and folders on the VM (#318)")
 
 

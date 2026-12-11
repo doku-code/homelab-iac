@@ -641,7 +641,8 @@ FOLDERS = {"Overview": ["homelab-overview.json"],
            "Infrastructure": ["proxmox-hosts.json", "virtual-machines.json", "kubernetes.json", "postgresql.json", "truenas.json"],
            "Applications": ["service-health.json", "accessibility.json"],
            "Engineering": ["ci.json", "versions.json"],
-           "Maintenance": ["backups.json", "os-patching.json"]}
+           "Maintenance": ["backups.json", "os-patching.json"],
+           "Security": ["security-operations.json"]}
 FOLDER = {name: folder for folder, names in FOLDERS.items() for name in names}
 
 
