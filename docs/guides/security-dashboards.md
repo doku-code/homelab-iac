@@ -12,7 +12,7 @@ dateCreated: '2026-12-11T00:00:00.000Z'
 
 # Security dashboards
 
-> **ID:** GUIDE-security-dashboards · **Type:** guide · **Status:** current · **Updated:** 2026-12-11 · **Source:** Homelab/homelab-iac · commit [08dd94b4bd78](https://git.doku-lab.net/Homelab/homelab-iac/src/commit/08dd94b4bd780c52d02e1a3306e9a755d619037e/docs/guides/security-dashboards.md) · `docs/guides/security-dashboards.md` · [on main](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/docs/guides/security-dashboards.md)
+> **ID:** GUIDE-security-dashboards · **Type:** guide · **Status:** current · **Updated:** 2026-12-11 · **Source:** Homelab/homelab-iac · commit [c8fb03dd6bab](https://git.doku-lab.net/Homelab/homelab-iac/src/commit/c8fb03dd6babc2519b7db75f7e2a3653a5c12ec0/docs/guides/security-dashboards.md) · `docs/guides/security-dashboards.md` · [on main](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/docs/guides/security-dashboards.md)
 
 The Grafana folder **Security** shows what pfSense blocked. Its events come from Loki (`job="pfsense-filterlog"`,
 the [field contract of the pipeline](/docs/guides/firewall-log-pipeline#field-contract) that ships them). Blocked traffic is not a
@@ -25,6 +25,13 @@ confirmed attack, GeoIP locations are approximate and a source address can be sp
 | **Firewall Analytics** (`firewall-analytics`) | Looking into a period: map, sources, events, with filters | Picker, 6 h by default | 1 min |
 
 Loki keeps 7 days: a longer range shows 7 days, and a "previous period" older than that shows nothing.
+
+**GeoIP attribution.** The locations and networks come from the DB-IP Lite databases, looked up on the observability VM
+([GeoIP in the pipeline guide](/docs/guides/firewall-log-pipeline#geoip)); their licence (CC BY 4.0) asks for the credit
+**[IP Geolocation by DB-IP](https://db-ip.com)**. Both dashboards show it as a one-row text panel directly under their
+map (the live map on Security Operations, the Geomap on Firewall Analytics), visible without hovering. It is the
+dashboards' only link outside Grafana, and a link the viewer may follow, not a request made when the page loads
+(`tests/security-dashboards.py` and `tests/security-map.py` check both).
 
 ## Live map
 

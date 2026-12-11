@@ -1,6 +1,6 @@
 ---
 title: Alloy 1.22 loki.source.syslog, stage.geoip and structured metadata into Loki 3.6
-description: 'Alloy 1.22.0: UDP RFC 5424 syslog listener, stage.geoip refuses a missing database, templates and structured metadata; Loki 3.6.11 accepts structured metadata by default (v13 schema).'
+description: 'Alloy 1.22.0: UDP RFC 5424 syslog listener; stage.geoip refuses a missing database, reads DB-IP Lite unchanged; structured metadata into Loki 3.6.11 (on by default).'
 published: true
 tags:
 - api-reference
@@ -18,7 +18,7 @@ dateCreated: '2026-12-11T00:00:00.000Z'
 
 # Alloy 1.22 loki.source.syslog, stage.geoip and structured metadata into Loki 3.6
 
-> **ID:** REF-alloy-1-22-loki-source-syslog-stage-geoip-and-structured-met · **Type:** api-reference · **Status:** current · **Updated:** 2026-12-11 · **Source:** Homelab/homelab-iac · commit [667ce725ac52](https://git.doku-lab.net/Homelab/homelab-iac/src/commit/667ce725ac52416a85b6138489df1690a4b15d5d/docs/reference/external/alloy-1-22-loki-source-syslog-stage-geoip-and-structured-met.md) · `docs/reference/external/alloy-1-22-loki-source-syslog-stage-geoip-and-structured-met.md` · [on main](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/docs/reference/external/alloy-1-22-loki-source-syslog-stage-geoip-and-structured-met.md)
+> **ID:** REF-alloy-1-22-loki-source-syslog-stage-geoip-and-structured-met · **Type:** api-reference · **Status:** current · **Updated:** 2026-12-11 · **Source:** Homelab/homelab-iac · commit [c8fb03dd6bab](https://git.doku-lab.net/Homelab/homelab-iac/src/commit/c8fb03dd6babc2519b7db75f7e2a3653a5c12ec0/docs/reference/external/alloy-1-22-loki-source-syslog-stage-geoip-and-structured-met.md) · `docs/reference/external/alloy-1-22-loki-source-syslog-stage-geoip-and-structured-met.md` · [on main](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/docs/reference/external/alloy-1-22-loki-source-syslog-stage-geoip-and-structured-met.md)
 
 ## Purpose
 
@@ -99,6 +99,14 @@ Alloy v1.22.0 (revision 3e1d273) on the workstation, offline, 127.0.0.1 \[observ
 - Ansible 2.21's `lookup('ansible.builtin.file')` inserted into the agent template leaves the Go templates' `{{ }}`
   untouched (`tests/pfsense-filterlog.py` compares the rendered configuration with the file).
 - `alloy validate <dir|file>` exists in 1.22 and type-checks without starting anything.
+- **DB-IP Lite works with `stage.geoip` unchanged** (work package #406; files of 2026-12, `dbip-city-lite` 125 MB with
+  `database_type` `DBIP-City-Lite`, `dbip-asn-lite` 9.7 MB with `DBIP-ASN-Lite (compat=GeoLite2-ASN)`): `db_type =
+  "city"` and `"asn"` read them with GeoLite2's record paths, and all seven fields the pipeline extracts are set for
+  IPv4 and IPv6 sources (country code, country, city, latitude, longitude, AS number, AS organization; for example
+  1.1.1.1 → AU, Sydney, AS13335; 2606:4700:4700::1111 → CA, Montreal, AS13335). No warning, no other configuration.
+- Alloy's Go reader is lenient about the MaxMind DB metadata's integer types (it loaded a placeholder whose
+  `ip_version`, `record_size` and `build_epoch` were uint32); libmaxminddb 1.12 (`mmdblookup`) refuses such a file
+  ("invalid metadata"). The committed placeholders now use the spec's types (uint16, uint64) and both read them.
 
 ## Known limitations
 
@@ -112,3 +120,5 @@ Alloy v1.22.0 (revision 3e1d273) on the workstation, offline, 127.0.0.1 \[observ
 | 2026-12-11 | read the Alloy 1.22 component pages and Loki 3.6.11's configuration reference | as above |
 | 2026-12-11 | `tests/pfsense-filterlog.py --alloy` with MaxMind's test databases and with placeholders | 18 events as modelled, GeoIP fields from the test database, none from the placeholder, 0 warnings |
 | 2026-12-11 | `alloy run` with a `stage.geoip` pointing to a missing file | configuration refused |
+| 2026-12-11 | `tests/pfsense-filterlog.py --alloy` with DB-IP Lite City and ASN 2026-12, two IPv4 and two IPv6 public sources | 22 entries as modelled, all seven GeoIP fields for each address, 0 warnings |
+| 2026-12-11 | `mmdblookup` 1.12.2 on the DB-IP files and the placeholders | DB-IP: answers, build time 2026-12-01; old placeholders refused, re-encoded ones read |

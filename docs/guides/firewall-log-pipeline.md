@@ -1,6 +1,6 @@
 ---
 title: Firewall log pipeline
-description: 'pfSense firewall events into Loki via the observability VM''s Alloy: field contract, pfSense settings, GeoIP lifecycle, troubleshooting, rollback.'
+description: 'pfSense firewall events into Loki via the observability VM''s Alloy: field contract, pfSense settings, DB-IP Lite GeoIP lifecycle and alerts, troubleshooting, rollback.'
 published: true
 tags:
 - guide
@@ -18,14 +18,14 @@ dateCreated: '2026-12-11T00:00:00.000Z'
 
 # Firewall log pipeline
 
-> **ID:** GUIDE-firewall-log-pipeline · **Type:** guide · **Status:** current · **Updated:** 2026-12-11 · **Source:** Homelab/homelab-iac · commit [5870d4e1b619](https://git.doku-lab.net/Homelab/homelab-iac/src/commit/5870d4e1b6192b564bcd8aa995e44c9f36c07b63/docs/guides/firewall-log-pipeline.md) · `docs/guides/firewall-log-pipeline.md` · [on main](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/docs/guides/firewall-log-pipeline.md)
+> **ID:** GUIDE-firewall-log-pipeline · **Type:** guide · **Status:** current · **Updated:** 2026-12-11 · **Source:** Homelab/homelab-iac · commit [7d7837891f8d](https://git.doku-lab.net/Homelab/homelab-iac/src/commit/7d7837891f8de805c5377195be28c3bc4b5b4033/docs/guides/firewall-log-pipeline.md) · `docs/guides/firewall-log-pipeline.md` · [on main](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/docs/guides/firewall-log-pipeline.md)
 >
 > **Related:** [ADR-020: recovery-critical services on their own guests outside k3s, behind an edge proxy pair](/docs/decisions/adr-020-recovery-critical-services-run-on-their-own-guests-outside-k) · [Alloy 1.22 loki.source.syslog, stage.geoip and structured metadata into Loki 3.6](/docs/reference/external/alloy-1-22-loki-source-syslog-stage-geoip-and-structured-met) · [pfSense 2.9 filterlog format and remote logging](/docs/reference/external/pfsense-2-9-filterlog-format-and-remote-logging) · [Tracing a failed request](/docs/guides/tracing-a-failed-request)
 
 pfSense's firewall events (`filterlog`) reach Loki through the Alloy agent that already runs on the observability VM
 (`infra-observability-01`), parsed and enriched with a local GeoIP database there. No new service, nothing installed
 on pfSense, no source address sent to any outside lookup. Work packages #398 (programme, field contract) and #399
-(this pipeline); the dashboards and alerts are #400, #402 and #403.
+(this pipeline), #406 (DB-IP Lite as its GeoIP source); the dashboards and alerts are #400, #402 and #403.
 
 ## Data flow
 
@@ -100,20 +100,30 @@ fixtures mark them `observed_here: false`.
   192.168/16), loopback, link-local, shared (100.64/10), benchmark (198.18/15), 192.0.0/24, multicast, reserved,
   0/8, and IPv6 unspecified, loopback, unique local, link-local, multicast, IPv4-mapped. Documentation ranges are
   looked up on purpose (no database holds them; the tests use them as "public without an answer").
-- Alloy's own `stage.geoip` (city, then ASN) reads `/var/lib/alloy-geoip/city.mmdb` and `asn.mmdb` on the VM; no
-  address leaves the site.
+- Alloy's own `stage.geoip` (city, then ASN) reads `/var/lib/alloy-geoip/city.mmdb` and `asn.mmdb` on the VM; every
+  lookup is local, no address leaves the site.
+- The databases are **DB-IP Lite** City and ASN (the operator's decision on #401, work package #406), licence CC BY 4.0:
+  **[IP Geolocation by DB-IP](https://db-ip.com)**. The attribution is shown directly under the map of both Security
+  dashboards ([security dashboards guide](/docs/guides/security-dashboards)).
+- What DB-IP Lite provides, checked with Alloy 1.22.0 and the 2026-12 files for IPv4 and IPv6 sources: all seven
+  fields. City Lite: `src_country_code`, `src_country`, `src_city`, `src_lat`, `src_lon`; ASN Lite: `src_asn`,
+  `src_as_org`. The record paths are GeoLite2's (DB-IP's ASN Lite declares itself `DBIP-ASN-Lite (compat=GeoLite2-ASN)`),
+  so the Alloy file is the same for both sources. Locations are approximate (city level at best; an anycast address
+  shows one of its sites).
 - An address the database does not hold, or a placeholder database, sets no GeoIP field; the event is unchanged.
 
 ### Database lifecycle (role `alloy_agent`, observability VM only)
 
 | Piece | Where | What |
 |---|---|---|
-| placeholders | `files/geoip-placeholder/{city,asn}.mmdb` → `/usr/local/share/alloy-geoip/` | committed empty databases (246 and 245 bytes); copied to the database path only where no file is, by the role (`force: false`) and by `alloy-geoip ensure` |
-| `alloy-geoip` | `/usr/local/libexec/alloy-geoip` (`files/alloy-geoip.sh`, bash) | `ensure`: the placeholder where a file is missing; `update`: download, check, install on change, expire, restart Alloy on change |
-| settings | `/etc/alloy-geoip/source.env` (0644, no secret; the unit's `EnvironmentFile`) | source, URLs, caps, expiry (`templates/alloy-geoip.env.j2`) |
+| placeholders | `files/geoip-placeholder/{city,asn}.mmdb` → `/usr/local/share/alloy-geoip/` | committed empty databases (247 and 246 bytes, metadata in the MaxMind DB spec's types so that libmaxminddb reads them too); copied to the database path only where no file is, by the role (`force: false`) and by `alloy-geoip ensure` |
+| `alloy-geoip` | `/usr/local/libexec/alloy-geoip` (`files/alloy-geoip.sh`, bash) | `ensure`: the placeholder where a file is missing; `update`: download, validate, install on change, expire (GeoLite2 only), restart Alloy on change, write the metrics |
+| tools | `curl`, `mmdb-bin` (Debian 13 main, installed by the role) | download; `mmdblookup` (libmaxminddb) for the validation lookups and the build time |
+| settings | `/etc/alloy-geoip/source.env` (0644, no secret; the unit's `EnvironmentFile`) | source, URLs, caps, minimum sizes, check addresses, expiry, metrics directory (`templates/alloy-geoip.env.j2`) |
 | credential | `/etc/alloy-geoip/maxmind` (root, 0600), only for `maxmind` | a curl configuration file (`user = "<account id>:<licence key>"`), passed to the unit by `LoadCredential=`; never in the environment, a unit file or a command line |
 | databases | `/var/lib/alloy-geoip/{city,asn}.mmdb` (0644) and `{city,asn}.ok` (time of the last successful check) | replaced by rename, never half-written |
-| `alloy-geoip.timer` | `alloy_agent_geoip_schedule` (Wed and Sat 05:20, up to 30 min later) | runs `alloy-geoip.service` (oneshot) |
+| metrics | `/var/lib/alloy-geoip-metrics/alloy-geoip.prom` (`alloy_agent_geoip_metrics_directory`), read by Alloy's textfile collector (`alloy_agent_textfile_directory`) | each database's build time and the last run's result; alerts below |
+| `alloy-geoip.timer` | `alloy_agent_geoip_schedule`, the source's own: DB-IP on the 1st, 2nd, 3rd, 5th, 8th and 12th of each month at 05:20 (GeoLite2: Wed and Sat), up to 30 min later | runs `alloy-geoip.service` (oneshot) |
 | drop-in | `/etc/systemd/system/alloy.service.d/geoip.conf` | `ExecStartPre=-+… alloy-geoip ensure`: the files exist before every start of Alloy |
 
 **Why a placeholder.** Alloy 1.22 refuses its *whole* configuration when a `stage.geoip` database file is missing
@@ -126,36 +136,77 @@ used: it serves MaxMind only, so the two sources would no longer differ by varia
 
 | `alloy_agent_geoip_source` | Databases | Needs |
 |---|---|---|
-| `""` (default until #401 is answered) | placeholders only | nothing; no GeoIP fields |
+| `""` (the role's default) | placeholders only | nothing; no GeoIP fields |
 | `maxmind` | GeoLite2 City and ASN (`tar.gz`, SHA-256 checked against MaxMind's `.sha256`) | `MAXMIND_ACCOUNT_ID` and `MAXMIND_LICENSE_KEY` in store path `/monitoring`; run the agents with `scripts/secrets.py run /switch /garage /monitoring -- make observability-agents OBSERVABILITY_AGENTS_APPROVED=yes` |
-| `dbip` | DB-IP Lite City and ASN (`mmdb.gz` of the current month, else the previous one) | nothing; licence CC BY 4.0: the dashboards show "IP Geolocation by DB-IP" with a link to db-ip.com |
+| `dbip` (**the observability VM**) | DB-IP Lite City and ASN (`mmdb.gz` of the current month, else the previous one) | nothing: no account, no key, nothing in the secret store; licence CC BY 4.0: the dashboards show "IP Geolocation by DB-IP" with a link to db-ip.com |
 
-Set it in the observability VM's inventory or group variables (or the role's defaults) and run the agents. A changed
-source starts a download at once (in the background); its result is in the unit's journal.
+The observability VM's source is set in the agents' playbook
+([`configure-observability-agents.yml`](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/ansible/playbooks/configure-observability-agents.yml), play variable
+`alloy_agent_geoip_source: dbip`; it acts only where `alloy_agent_infrastructure` is true); the role's default stays
+`""` for any other use of the role. Run the agents (`make observability-agents`). A changed source starts a download at
+once (in the background); its result is in the unit's journal.
 
-**Update.** Each run downloads the source's two files again (no conditional request: a few tens of MB twice a week)
+**Update.** DB-IP publishes Lite once a month, usually on the 1st, sometimes a few days late: the timer tries on the
+1st, 2nd, 3rd, 5th, 8th and 12th; until the new month's file exists the previous month's is downloaded again
+(unchanged, nothing installed). Each run downloads the source's two files again (no conditional request: about 65 MB
+for DB-IP)
 with curl (installed by the role): HTTPS only, at most 180 s a transfer (`--connect-timeout 30`, `--max-time 180`;
 a run makes at most 4, so 720 s stay under the unit's 15-minute start timeout and the expiry always runs),
 `--max-filesize` (`alloy_agent_geoip_max_download`, 256 MiB). MaxMind's archive is checked
 against its published SHA-256. The database is unpacked with a cap (`alloy_agent_geoip_max_database`, 512 MiB: a
 larger result is refused, as is an archive the decompressor reports corrupt) and must end with a MaxMind DB's metadata naming the expected type (GeoLite2 or DB-IP, City
-or ASN): an HTML page, a truncated file or the wrong kind is refused. It is installed only when its content differs
+or ASN): an HTML page, a truncated file or the wrong kind is refused. **Validation before activation**: the
+candidate must also be at least a plausible size (`alloy_agent_geoip_min_size`: city 20 MiB, ASN 2 MiB; DB-IP's are
+about 125 and 10 MB) and answer a real lookup by libmaxminddb (`mmdblookup`, a reader other than Alloy's, run as
+`nobody` through `setpriv`: a downloaded file is never parsed with root's rights) of one IPv4
+and one IPv6 address (`alloy_agent_geoip_check_addresses`: 1.1.1.1 and 2606:4700:4700::1111, public anycast resolvers
+every geolocation database holds): the country for City, the AS number for ASN. A candidate that fails any check stays
+out, the installed database stays in use and the run fails. **Never back in time**: a candidate built earlier than
+the installed database (last month's file, fetched by the `{month}` fallback after a timeout on this month's) is kept
+out and logged; that is not a failure. It is installed only when its content differs
 from the installed one (written beside it, renamed over it; when the copy fails, a full disk for instance, it is
 removed, the installed database stays and the run fails), and only then is Alloy restarted (`systemctl try-restart
-alloy`), because `stage.geoip` reads its file only when it starts. While Alloy restarts (a few seconds, at most twice a
-week) syslog datagrams are lost (UDP); journals and metrics resume from their positions. curl sends the MaxMind
+alloy`), because `stage.geoip` reads its file only when it starts. **The previous database is kept until Alloy has
+loaded the new one**: the replaced file stays as `<kind>.mmdb.prev`; 15 s after the restart, if Alloy was active
+before and is not now (it refuses its whole configuration for a file it cannot read), the previous files are put back,
+Alloy is restarted again and the run fails; otherwise the `.prev` files are removed. A failed `systemctl` call fails the
+run and does not abort it. While Alloy restarts (a few seconds, once a month
+with DB-IP) syslog datagrams are lost (UDP); journals and metrics resume from their positions. curl sends the MaxMind
 credential to `download.maxmind.com` only: a redirect to another host goes without it.
 
 **When an update fails** the unit ends `failed` with `alloy-geoip: <kind>: <reason>` in its journal (in Loki:
-`{unit="alloy-geoip.service"}` on the observability VM's journal); the installed database stays. The expiry is a step
-of its own that runs whatever the download did: after `alloy_agent_geoip_max_age_days` (30) days without a successful
-check (`<kind>.ok`), the database is replaced by the placeholder and Alloy restarted (GeoLite2's licence: no copy kept 30 days after an update was due); events keep flowing without
-GeoIP fields until an update succeeds. A download that fails (no network, no credential passed) is logged and the
+`{unit="alloy-geoip.service"}` on the observability VM's journal); the last known-good database stays in use.
+**Expiry: GeoLite2 only.** For a source whose licence asks for it (`expires: true` in `alloy_agent_geoip_sources`:
+`maxmind`), a step of its own that runs whatever the download did replaces the database by the placeholder after
+`alloy_agent_geoip_max_age_days` (30) days without a successful check (`<kind>.ok`) and restarts Alloy (GeoLite2's
+licence: no copy kept 30 days after an update was due); events keep flowing without GeoIP fields until an update
+succeeds. A DB-IP database never expires: an old one stays in use, and GeoIPDatabaseStale says so. A download that fails (no network, no credential passed) is logged and the
 run continues to the expiry. One case stops before the script: with `maxmind`, a credential file missing on the VM
 (`/etc/alloy-geoip/maxmind`, written by the role) makes systemd refuse to start the unit (`LoadCredential=`), so
 neither download nor expiry runs; this is accepted (only removing the file by hand causes it, and the next run of the
 agents writes it again), and the unit's `failed` state shows it. Switching the source to `""` replaces the databases by placeholders at the
 next run.
+
+**Monitoring** (the existing path: node_exporter's textfile collector in the VM's own Alloy, as pgBackRest's metrics;
+rules in `services/observability/alerts.yml`, group `geoip`). When a run ends, however it ends (an `EXIT` trap, also
+for a run that dies early or is stopped), `alloy-geoip update` writes the following; the result is "failed" unless
+the run reached its end:
+
+| Series | Value |
+|---|---|
+| `alloy_geoip_database_build_timestamp_seconds{database, source}` | the installed database's build time, from its own metadata (`mmdblookup --verbose`); 0 for the placeholder or an unreadable file |
+| `alloy_geoip_update_success{source}` | 1 when the last run reached its end without a failure, 0 otherwise (a download, a validation, a copy, a restart, or a run that died early) |
+| `alloy_geoip_update_timestamp_seconds{source}` | when the last run ended |
+
+Without a source the file is removed. Alerts (warning):
+
+- **GeoIPDatabaseStale**: a database built more than 45 days ago (a missed month and two weeks), for an hour. Because
+  it reads the build time and not the run, it also covers a month's file that never came; a placeholder or an
+  unreadable database (build time 0) fires it within the hour.
+- **GeoIPUpdateFailed**, for 30 minutes, in three cases: the last run failed; no run ended for 25 days (the timer
+  tries at least every 20 days; the unit never started, or was killed by its timeout before the trap); or no series at
+  all (`absent`: never ran, the file or the collector gone, or the source set to `""`, which removes the file). It
+  stays until a run succeeds (the next scheduled day, or `sudo systemctl start alloy-geoip`).
 
 ## pfSense settings
 
@@ -178,11 +229,16 @@ with logging enabled produce events (on 2026-12-11: the default block rule and L
 
 1. `make observability-configure` (nftables) and `make observability-agents` (Alloy, `alloy-geoip`), both by the lead.
 2. On the VM: `sudo nft list chain inet homelab input` shows the `udp dport 5514` rule; `ss -ulpn | grep 5514` shows
-   Alloy; `systemctl status alloy-geoip.timer`; `ls -l /var/lib/alloy-geoip/`.
+   Alloy; `systemctl status alloy-geoip.timer`; `ls -l /var/lib/alloy-geoip/`;
+   `cat /var/lib/alloy-geoip-metrics/alloy-geoip.prom`.
 3. Before pfSense is configured: a datagram sent to the port from another LAN host must not reach Alloy (the
    firewall drops it; nothing appears under `{job="pfsense-filterlog"}`).
 4. After pfSense is configured: `{job="pfsense-filterlog"}` in Grafana Explore; `{job="pfsense-filterlog",
    parse="failed"}` should stay near zero (the 15 lines of another shape seen on 2026-12-11 are the first to read).
+5. GeoIP on the VM without sending a synthetic event into Loki: `mmdblookup --file /var/lib/alloy-geoip/city.mmdb
+   --ip 1.1.1.1 country iso_code` and `--ip 2606:4700:4700::1111`, the same with `asn.mmdb` and
+   `autonomous_system_number`; `mmdblookup --file /var/lib/alloy-geoip/city.mmdb --ip 1.1.1.1 --verbose` shows
+   `Type: DBIP-City-Lite` and the build time. In Grafana, `alloy_geoip_database_build_timestamp_seconds`.
 
 ## Troubleshooting
 
@@ -192,6 +248,9 @@ with logging enabled produce events (on 2026-12-11: the default block rule and L
 | Datagrams arrive, no entries | Alloy's UI (`http://127.0.0.1:12345` on the VM) → `loki.source.syslog.pfsense`; format still BSD (RFC 3164): the RFC 5424 parser rejects it (Alloy's log says so) |
 | Many `parse="failed"` | the line itself (it is kept): a new shape; add a synthetic fixture of it to `tests/fixtures/pfsense-filterlog.json`, then the expression |
 | No GeoIP fields | `alloy-geoip.service`'s journal; `cmp /var/lib/alloy-geoip/city.mmdb /usr/local/share/alloy-geoip/city.mmdb` (equal: still the placeholder); the address is private |
+| GeoIPUpdateFailed | `journalctl -u alloy-geoip`: the reason per database (download, size, type, lookup, restart); the installed databases are still in use; `systemctl list-timers alloy-geoip.timer` when no run ended; `sudo systemctl start alloy-geoip` after a fix |
+| `<kind>.mmdb.prev` left in `/var/lib/alloy-geoip` | a run stopped between the copy and Alloy's check; the next successful run removes it. Alloy refusing a database: `journalctl -u alloy`, then `sudo mv /var/lib/alloy-geoip/<kind>.mmdb.prev /var/lib/alloy-geoip/<kind>.mmdb` and `sudo systemctl restart alloy` |
+| GeoIPDatabaseStale | the same journal; whether DB-IP published the month (`https://download.db-ip.com/free/`); the timer (`systemctl list-timers alloy-geoip.timer`) |
 | Alloy does not start after a GeoIP change | `journalctl -u alloy`: a database missing despite the drop-in (`systemctl cat alloy` shows `geoip.conf`); run `sudo /usr/local/libexec/alloy-geoip ensure` |
 
 ## Rollback
@@ -201,7 +260,9 @@ with logging enabled produce events (on 2026-12-11: the default block rule and L
 - Remove the receiver: revert the change in Git (the include line in `config.alloy.j2`, the nft rule) and run the two
   Make targets; then on the VM `systemctl disable --now alloy-geoip.timer`, remove
   `/etc/systemd/system/alloy-geoip.*`, `/etc/systemd/system/alloy.service.d/geoip.conf`, `/etc/alloy-geoip`,
-  `/var/lib/alloy-geoip`, `/usr/local/share/alloy-geoip` and `/usr/local/libexec/alloy-geoip`, `systemctl daemon-reload`. Loki's existing firewall
+  `/var/lib/alloy-geoip`, `/var/lib/alloy-geoip-metrics`, `/usr/local/share/alloy-geoip` and
+  `/usr/local/libexec/alloy-geoip`, `systemctl daemon-reload`. Back to no GeoIP only: remove the play variable
+  (the source becomes `""`, the next run puts the placeholders back and removes the metrics file). Loki's existing firewall
   streams age out with the retention (168 h).
 
 ## Tests
@@ -210,11 +271,19 @@ with logging enabled produce events (on 2026-12-11: the default block rule and L
   synthetic events of `tests/fixtures/pfsense-filterlog.json` (documentation addresses only) through a model of them
   and checks the contract, the public-address classifier, the wiring (observability VM only, only through `redact`,
   port and rate limit of the firewall rule), a forged datagram's labels (`other`), the committed placeholders, and
-  `alloy-geoip.sh` against stand-ins for curl, systemctl and install (placeholders where missing, checksum, type, size
-  and corrupt-archive refusals, install and restart only on change, a failed copy that publishes nothing, expiry after
-  failed downloads without the credential, the credential as a curl file, transfers bounded within the unit's timeout).
-- `tests/pfsense-filterlog.py --alloy [--city-db F --asn-db F --geo-address A]` additionally runs `alloy fmt` and
+  `alloy-geoip.sh` against stand-ins for curl, systemctl, install and mmdblookup (placeholders where missing, checksum,
+  type, size, minimum size, lookup and corrupt-archive refusals that keep the installed database, an IPv4 and an IPv6
+  lookup of each candidate run as nobody, an older build kept out without a failure, install and restart only on
+  change, the previous files put back when Alloy is not active after the restart, a failed restart that fails the run,
+  a failed copy that publishes nothing, a run that dies early leaving "failed", expiry for a GeoLite2-like source only,
+  none for a DB-IP-like one, the metrics file with build time 0 for a placeholder, the credential as a curl file,
+  transfers bounded within the unit's timeout), DB-IP set for the observability VM only.
+- `tests/observability.py`: the two GeoIP alerts read only the series `alloy-geoip` writes and fire as described; the
+  VM's agent reads the metrics directory. `tests/security-dashboards.py`: the attribution's exact text under each map.
+- `tests/pfsense-filterlog.py --alloy [--city-db F --asn-db F --geo-address A ...]` additionally runs `alloy fmt` and
   `alloy validate` (the pipeline and the observability VM's whole rendered configuration) and sends the events as RFC
   5424 datagrams to a throwaway `alloy run` on 127.0.0.1, reading the entries back through `loki.echo`. With MaxMind's
   public test databases (`GeoIP2-City-Test.mmdb`, `GeoLite2-ASN-Test.mmdb` from the MaxMind-DB project; never
-  committed) and an address they hold, the GeoIP fields are checked too.
+  committed) and an address they hold, the GeoIP fields are checked too. `--geo-address` repeats (IPv4 and IPv6); with
+  the real DB-IP Lite files (downloaded by hand into git-ignored scratch, never committed) it prints which of the seven
+  fields each address got: on 2026-12-11, all seven for 1.1.1.1, 2606:4700:4700::1111, 8.8.8.8 and 2001:4860:4860::8888.
