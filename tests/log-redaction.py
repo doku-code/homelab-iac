@@ -661,6 +661,13 @@ NOISE = [
     ({"namespace": "windmill", "container": "windmill-app"}, '{"level":"INFO","fields":{"message":"health check completed"}}', True),
     ({"namespace": "windmill", "container": "windmill-app"}, '{"level":"ERROR","fields":{"message":"health check completed"}}', False),
     ({"namespace": "windmill", "container": "windmill-app"}, '{"level":"INFO","fields":{"message":"response","status":200}}', False),
+    ({"namespace": "windmill", "container": "windmill-app"}, '{"timestamp":"2026-12-11T18:06:17.421526Z","level":"INFO","message":"response","latency":"0","status":200,"target":"windmill_api::tracing_init","span":{"method":"GET","traceId":"6a7f6578-f5ee-4d9c-b118-70d37c59a51b","uri":"/","name":"request"}}', True),
+    ({"namespace": "windmill", "container": "windmill-app"}, '{"timestamp":"2026-12-11T18:06:17.421526Z","level":"INFO","message":"response","latency":"0","status":200,"target":"windmill_api::tracing_init","span":{"method":"GET","traceId":"6a7f6578-f5ee-4d9c-b118-70d37c59a51b","uri":"/api/version","name":"request"}}', True),
+    ({"namespace": "windmill", "container": "windmill-app"}, '{"timestamp":"2026-12-11T18:06:17.421526Z","level":"INFO","message":"response","latency":"0","status":200,"target":"windmill_api::tracing_init","span":{"method":"GET","traceId":"6a7f6578-f5ee-4d9c-b118-70d37c59a51b","uri":"/api/w/main/jobs/list","name":"request"}}', False),
+    ({"namespace": "windmill", "container": "windmill-app"}, '{"timestamp":"2026-12-11T18:06:17.421526Z","level":"INFO","message":"response","latency":"0","status":500,"target":"windmill_api::tracing_init","span":{"method":"GET","traceId":"6a7f6578-f5ee-4d9c-b118-70d37c59a51b","uri":"/","name":"request"}}', False),
+    ({"namespace": "windmill", "container": "windmill-app"}, '{"timestamp":"2026-12-11T18:06:17.421526Z","level":"INFO","message":"response","latency":"0","status":200,"target":"windmill_api::tracing_init","span":{"method":"POST","traceId":"6a7f6578-f5ee-4d9c-b118-70d37c59a51b","uri":"/api/version","name":"request"}}', False),
+    ({"namespace": "windmill", "container": "windmill-app"}, '{"timestamp":"2026-12-11T18:06:17.421526Z","level":"WARN","message":"response","latency":"0","status":200,"target":"windmill_api::tracing_init","span":{"method":"GET","traceId":"6a7f6578-f5ee-4d9c-b118-70d37c59a51b","uri":"/","name":"request"}}', False),
+    ({"namespace": "windmill", "container": "windmill-worker"}, '{"timestamp":"2026-12-11T18:06:17.421526Z","level":"INFO","message":"response","latency":"0","status":200,"target":"windmill_api::tracing_init","span":{"method":"GET","traceId":"6a7f6578-f5ee-4d9c-b118-70d37c59a51b","uri":"/","name":"request"}}', False),
     ({"namespace": "argocd", "container": "repo-server"}, 'time="2026-12-09T10:00:00Z" level=info msg="started call" grpc.method=GenerateManifest system=grpc', True),
     ({"namespace": "argocd", "container": "repo-server"}, 'time="2026-12-09T10:00:00Z" level=info msg="finished call" grpc.code=OK grpc.method=GenerateManifest', True),
     ({"namespace": "argocd", "container": "repo-server"}, 'time="2026-12-09T10:00:00Z" level=info msg="finished call" grpc.code=OK', True),
@@ -711,8 +718,8 @@ def check_collection_drops():
             fields = dict(re.findall(rf"(\w+)\s*=\s*{STRING}", body))
             assert alloy_string(fields["action"]) == "drop" and fields.get("drop_counter_reason"), body
             selectors.append(alloy_string(fields["selector"]))
-    assert len(selectors) == 6, selectors
-    for selector in selectors[:4]:
+    assert len(selectors) == 7, selectors
+    for selector in selectors[:5]:
         assert 'namespace="' in selector and 'container="' in selector, f"{selector}: one namespace and container"
     for labels, line, dropped in NOISE:
         assert any(selector_matches(s, labels, line) for s in selectors) == dropped, f"{labels} {line!r}: {'not ' if dropped else ''}dropped"

@@ -265,6 +265,14 @@ loki.process "pods_noise" {
 		drop_counter_reason = "windmill_health_check"
 	}
 
+	// Windmill app request log of the health probes (#346, measured 2026-12-11): every "response" line of six hours was
+	// GET / or GET /api/version answered 200, about 7 MB a day. Another path, method or status stays.
+	stage.match {
+		selector            = "{namespace=\"windmill\", container=\"windmill-app\"} |= \"\\\"message\\\":\\\"response\\\"\" |= \"\\\"status\\\":200,\" |~ \"\\\"method\\\":\\\"GET\\\",.*\\\"uri\\\":\\\"(/|/api/version)\\\"\" !~ \"(?i)\\\"level\\\":\\\"(warn|error)\\\"\""
+		action              = "drop"
+		drop_counter_reason = "windmill_probe_request"
+	}
+
 	// Argo CD repo-server gRPC call trace at info: 86 % of its 19.6 MB a day. A finished call whose code is not OK stays.
 	stage.match {
 		selector            = "{namespace=\"argocd\", container=\"repo-server\"} |= \"level=info msg=\\\"started call\\\"\""
