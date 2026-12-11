@@ -1,12 +1,15 @@
 #!/bin/bash
 # Managed by Ansible (role alloy_agent), on the observability VM only. The GeoIP databases of the firewall log
-# pipeline (docs/guides/firewall-log-pipeline.md, work package #399): <dir>/city.mmdb and <dir>/asn.mmdb.
+# pipeline (docs/guides/firewall-log-pipeline.md, work packages #399 and #406): <dir>/city.mmdb and <dir>/asn.mmdb.
 #
 #   alloy-geoip ensure   copies the empty placeholder to each database file that is missing. Alloy refuses its whole
 #                        configuration when a stage.geoip file is missing: run before every start of Alloy.
-#   alloy-geoip update   downloads the configured source, checks it, installs it when its content differs; then, as a
-#                        step of its own whatever the download did, expires a database not refreshed for
-#                        GEOIP_MAX_AGE_DAYS (GeoLite2's licence); restarts Alloy only when a file changed.
+#   alloy-geoip update   downloads the configured source, validates it (type, size, a real IPv4 and IPv6 lookup with
+#                        mmdblookup), installs it when its content differs: a candidate that fails stays out and the
+#                        installed database stays. Then, as a step of its own whatever the download did and only where
+#                        the source's licence asks for it (GEOIP_EXPIRE, GeoLite2), expires a database not refreshed for
+#                        GEOIP_MAX_AGE_DAYS. Restarts Alloy only when a file changed. Last, writes the databases' build
+#                        time and the run's result for node_exporter's textfile collector (GEOIP_METRICS_DIR).
 #
 # Settings: /etc/alloy-geoip/source.env (the unit's EnvironmentFile, no secret). The MaxMind credential is a curl
 # configuration file (user = "<account id>:<licence key>") that systemd passes as $CREDENTIALS_DIRECTORY/maxmind:
@@ -18,6 +21,11 @@ dir=${GEOIP_DIR:-/var/lib/alloy-geoip}
 placeholders=${GEOIP_PLACEHOLDERS:-/usr/local/share/alloy-geoip}
 kinds=(city asn)
 declare -A types=([city]='GeoLite2-City|DBIP-City-Lite' [asn]='GeoLite2-ASN|DBIP-ASN-Lite')
+# The field a real lookup must answer, and the smallest plausible database (GeoLite2 City about 60 MB, DB-IP City Lite
+# about 125 MB; both ASN databases about 10 MB).
+declare -A fields=([city]='country iso_code' [asn]='autonomous_system_number')
+declare -A minimum=([city]=${GEOIP_CITY_MIN_SIZE:-20971520} [asn]=${GEOIP_ASN_MIN_SIZE:-2097152})
+read -r -a addresses <<<"${GEOIP_CHECK_ADDRESSES:-1.1.1.1 2606:4700:4700::1111}"
 changed=0
 failed=0
 work=""
@@ -111,6 +119,52 @@ download() {
 		log "$kind: not a $kind database of the expected type"
 		return 1
 	fi
+	if [ "$size" -lt "${minimum[$kind]}" ]; then
+		log "$kind: $size bytes, less than the plausible ${minimum[$kind]}"
+		return 1
+	fi
+	lookups "$kind" "$work/$kind.mmdb"
+}
+
+# lookups <kind> <file>: each check address (one IPv4, one IPv6) must answer the kind's field in <file>, read by
+# libmaxminddb (mmdblookup), a reader other than Alloy's.
+lookups() {
+	local address answer path
+	read -r -a path <<<"${fields[$1]}"
+	for address in "${addresses[@]}"; do
+		if ! answer=$(mmdblookup --file "$2" --ip "$address" "${path[@]}" 2>&1) || [[ $answer != *'<'* ]]; then
+			log "$1: no ${fields[$1]} for $address in the downloaded database: ${answer//$'\n'/ }"
+			return 1
+		fi
+	done
+}
+
+# metrics: the installed databases' build time (their metadata; the placeholder's is fixed) and this run's result, as
+# node_exporter text for Alloy's textfile collector, replaced whole. Nothing without a source (no alert to feed).
+metrics() {
+	local out=${GEOIP_METRICS_DIR:-} kind epoch
+	[ -n "$out" ] || return 0
+	if [ -z "${GEOIP_SOURCE:-}" ]; then
+		rm -f "$out/alloy-geoip.prom"
+		return 0
+	fi
+	if ! {
+		echo "# HELP alloy_geoip_database_build_timestamp_seconds When the installed GeoIP database was built (0: unreadable)."
+		echo "# TYPE alloy_geoip_database_build_timestamp_seconds gauge"
+		for kind in "${kinds[@]}"; do
+			epoch=$(mmdblookup --file "$dir/$kind.mmdb" --ip "${addresses[0]}" --verbose 2>&1 | sed -n 's/^ *Build epoch: *\([0-9][0-9]*\).*/\1/p' || true)
+			echo "alloy_geoip_database_build_timestamp_seconds{database=\"$kind\",source=\"$GEOIP_SOURCE\"} ${epoch:-0}"
+		done
+		echo "# HELP alloy_geoip_update_success Whether the last run of alloy-geoip update succeeded (1) or failed (0)."
+		echo "# TYPE alloy_geoip_update_success gauge"
+		echo "alloy_geoip_update_success{source=\"$GEOIP_SOURCE\"} $((1 - failed))"
+		echo "# HELP alloy_geoip_update_timestamp_seconds When alloy-geoip update last ended."
+		echo "# TYPE alloy_geoip_update_timestamp_seconds gauge"
+		echo "alloy_geoip_update_timestamp_seconds{source=\"$GEOIP_SOURCE\"} $(date +%s)"
+	} >"$out/.alloy-geoip.prom.new" || ! mv -f "$out/.alloy-geoip.prom.new" "$out/alloy-geoip.prom"; then
+		rm -f "$out/.alloy-geoip.prom.new"
+		log "could not write the metrics to $out"
+	fi
 }
 
 update() {
@@ -135,12 +189,14 @@ update() {
 			fi
 		done
 	fi
-	# Expiry, whatever the download did.
+	# Expiry, whatever the download did: GeoLite2's licence only (GEOIP_EXPIRE); a DB-IP database stays in use, and the
+	# freshness alert (GeoIPDatabaseStale) says when it is old.
 	for kind in "${kinds[@]}"; do
 		local reason=""
 		if [ -z "${GEOIP_SOURCE:-}" ]; then
 			reason="no source configured"
-		elif [ "${GEOIP_MAX_AGE_DAYS:-30}" -gt 0 ] && [ -z "$(find "$dir/$kind.ok" -mtime "-${GEOIP_MAX_AGE_DAYS:-30}" 2>/dev/null)" ]; then
+		elif [ "${GEOIP_EXPIRE:-no}" = yes ] && [ "${GEOIP_MAX_AGE_DAYS:-30}" -gt 0 ] &&
+			[ -z "$(find "$dir/$kind.ok" -mtime "-${GEOIP_MAX_AGE_DAYS:-30}" 2>/dev/null)" ]; then
 			reason="no successful update for ${GEOIP_MAX_AGE_DAYS:-30} days"
 		fi
 		[ -n "$reason" ] || continue
@@ -154,6 +210,7 @@ update() {
 		systemctl try-restart alloy.service
 		log "Alloy restarted to load the databases"
 	fi
+	metrics
 	return "$failed"
 }
 

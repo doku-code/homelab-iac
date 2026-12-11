@@ -705,6 +705,24 @@ groups:
         for: 15m
         labels: {severity: warning}
         annotations: {summary: "No member of doku-pg reports the backup repository's state (pgbackrest-metrics.timer, Alloy's textfile collector): the backup alerts cannot fire"}
+  # The GeoIP databases of the firewall log pipeline (work package #406, docs/guides/firewall-log-pipeline.md): what
+  # alloy-geoip writes after each run on the observability VM (node_exporter's textfile collector, job "node"). The
+  # build time is the database's own metadata, so a timer that stopped running, a month's file that never came and a
+  # placeholder (its build time is fixed) all end in the first rule; a failed download or validation is the second
+  # until the next run succeeds (the installed database stays in use).
+  - name: geoip
+    rules:
+      # DB-IP Lite is built once a month: older than 45 days is a missed month and two weeks.
+      - alert: GeoIPDatabaseStale
+        expr: 'time() - max by (database) (alloy_geoip_database_build_timestamp_seconds) > 3888000'
+        for: 1h
+        labels: {severity: warning}
+        annotations: {summary: "The {{ $labels.database }} GeoIP database of the firewall log pipeline was built {{ $value | humanizeDuration }} ago (journalctl -u alloy-geoip on the observability VM)"}
+      - alert: GeoIPUpdateFailed
+        expr: 'max(alloy_geoip_update_success) == 0'
+        for: 10m
+        labels: {severity: warning}
+        annotations: {summary: "The last GeoIP database update of the firewall log pipeline failed; the installed databases stay in use (journalctl -u alloy-geoip on the observability VM)"}
   # The documentation portal (TASK-088). The export's lag behind main is the job wiki-publication of the group
   # `automation` below (windmill/f/wiki/freshness). Here: the wiki itself holds what the export published.
   - name: wiki

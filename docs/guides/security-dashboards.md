@@ -25,6 +25,13 @@ confirmed attack, GeoIP locations are approximate and a source address can be sp
 
 Loki keeps 7 days: a longer range shows 7 days, and a "previous period" older than that shows nothing.
 
+**GeoIP attribution.** The locations and networks come from the DB-IP Lite databases, looked up on the observability VM
+([GeoIP in the pipeline guide](firewall-log-pipeline.md#geoip)); their licence (CC BY 4.0) asks for the credit
+**[IP Geolocation by DB-IP](https://db-ip.com)**. Both dashboards show it as a one-row text panel directly under their
+map (the live map on Security Operations, the Geomap on Firewall Analytics), visible without hovering. It is the
+dashboards' only link outside Grafana, and a link the viewer may follow, not a request made when the page loads
+(`tests/security-dashboards.py` and `tests/security-map.py` check both).
+
 ## Live map
 
 Each curve runs from the approximate location of a source address that pfSense blocked on the Internet side to a

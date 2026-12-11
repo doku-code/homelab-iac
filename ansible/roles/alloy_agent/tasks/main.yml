@@ -196,9 +196,10 @@
     quiet: true
   when: alloy_agent_infrastructure | bool
 
-- name: Install curl for the GeoIP updater
+# curl downloads; mmdb-bin's mmdblookup validates a candidate (a real lookup) and reads the build time for the metrics.
+- name: Install the GeoIP updater's tools
   ansible.builtin.apt:
-    name: curl
+    name: [curl, mmdb-bin]
     state: present
   when: alloy_agent_infrastructure | bool
 
@@ -213,6 +214,7 @@
     - {path: /etc/alloy-geoip, mode: "0700"}
     - {path: /usr/local/share/alloy-geoip, mode: "0755"}
     - {path: "{{ alloy_agent_geoip_directory }}", mode: "0755"}
+    - {path: "{{ alloy_agent_geoip_metrics_directory }}", mode: "0755"}
     - {path: /etc/systemd/system/alloy.service.d, mode: "0755"}
   when: alloy_agent_infrastructure | bool
 

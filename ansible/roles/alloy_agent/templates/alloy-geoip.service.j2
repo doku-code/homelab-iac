@@ -13,7 +13,7 @@ ExecStart=/usr/local/libexec/alloy-geoip update
 LoadCredential=maxmind:/etc/alloy-geoip/maxmind
 {% endif %}
 ProtectSystem=full
-ReadWritePaths={{ alloy_agent_geoip_directory }}
+ReadWritePaths={{ alloy_agent_geoip_directory }} {{ alloy_agent_geoip_metrics_directory }}
 ProtectHome=true
 PrivateTmp=true
 NoNewPrivileges=true

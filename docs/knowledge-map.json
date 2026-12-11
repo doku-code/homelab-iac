@@ -5686,7 +5686,7 @@
     {
       "id": "GUIDE-firewall-log-pipeline",
       "title": "Firewall log pipeline",
-      "summary": "pfSense firewall events into Loki via the observability VM's Alloy: field contract, pfSense settings, GeoIP lifecycle, troubleshooting, rollback.",
+      "summary": "pfSense firewall events into Loki via the observability VM's Alloy: field contract, pfSense settings, DB-IP Lite GeoIP lifecycle and alerts, troubleshooting, rollback.",
       "importance": 3,
       "lifecycle": "active",
       "topics": [
@@ -5701,7 +5701,9 @@
       "source_paths": [
         "services/observability/firewall-log.alloy",
         "ansible/roles/alloy_agent",
+        "ansible/playbooks/configure-observability-agents.yml",
         "ansible/roles/observability/templates/firewall.nft.j2",
+        "services/observability/alerts.yml",
         "tests/pfsense-filterlog.py",
         "tests/fixtures/pfsense-filterlog.json"
       ],
@@ -5747,7 +5749,9 @@
         "source_paths": [
           "services/observability/firewall-log.alloy",
           "ansible/roles/alloy_agent",
+          "ansible/playbooks/configure-observability-agents.yml",
           "ansible/roles/observability/templates/firewall.nft.j2",
+          "services/observability/alerts.yml",
           "tests/pfsense-filterlog.py",
           "tests/fixtures/pfsense-filterlog.json"
         ]
@@ -12452,7 +12456,7 @@
     {
       "id": "REF-alloy-1-22-loki-source-syslog-stage-geoip-and-structured-met",
       "title": "Alloy 1.22 loki.source.syslog, stage.geoip and structured metadata into Loki 3.6",
-      "summary": "Alloy 1.22.0: UDP RFC 5424 syslog listener, stage.geoip refuses a missing database, templates and structured metadata; Loki 3.6.11 accepts structured metadata by default (v13 schema).",
+      "summary": "Alloy 1.22.0: UDP RFC 5424 syslog listener; stage.geoip refuses a missing database, reads DB-IP Lite unchanged; structured metadata into Loki 3.6.11 (on by default).",
       "importance": 3,
       "lifecycle": "active",
       "topics": [],

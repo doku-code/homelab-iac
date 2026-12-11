@@ -19,6 +19,9 @@ CLAIMS = re.compile(r"attack|threat|malicious|intrusion|hacker", re.I)
 boards = {name: json.loads((DASHBOARDS / "Security" / f"{name}.json").read_text())
           for name in ("security-operations", "firewall-analytics")}
 DENIAL = "Blocked traffic is not a confirmed attack"
+# DB-IP Lite's licence (CC BY 4.0, work package #406): the one outside link, visible directly under each map.
+ATTRIBUTION = "[IP Geolocation by DB-IP](https://db-ip.com)"
+MAPS = {"security-operations": "Blocked inbound connections, live", "firewall-analytics": "Approximate source locations"}
 uids = {json.loads(p.read_text())["uid"] for p in DASHBOARDS.glob("*/*.json")}
 
 
@@ -65,7 +68,12 @@ def links(node):
 for name, board in boards.items():
     text = (DASHBOARDS / "Security" / f"{name}.json").read_text()
     assert board["uid"] == name and text == json.dumps(board, indent=2, ensure_ascii=False) + "\n"
-    assert not re.search(r"https?://|//[a-z0-9-]+\.[a-z]{2,}/", text), (name, "an outside URL")
+    assert text.count(ATTRIBUTION) == 1, (name, "the DB-IP attribution, once")
+    assert not re.search(r"https?://|//[a-z0-9-]+\.[a-z]{2,}/", text.replace(ATTRIBUTION, "")), (name, "an outside URL")
+    geo = panel_of(name, MAPS[name])["gridPos"]
+    (credit,) = [p for p in board["panels"] if p["type"] == "text" and ATTRIBUTION in p["options"]["content"]]
+    assert credit["gridPos"] == {"x": geo["x"], "y": geo["y"] + geo["h"], "w": geo["w"], "h": 1}, (name, "not under the map")
+    assert credit["options"]["mode"] == "markdown" and "description" not in credit, (name, "visible, not on hover")
     panels = board["panels"]
     assert len({p["id"] for p in panels}) == len(panels), (name, "panel ids")
     cells = [(x, y) for p in panels for g in [p["gridPos"]]
@@ -116,7 +124,7 @@ for name, board in boards.items():
                 query(item["expr"], link["url"])
 
 # Security Operations refreshes every 5 s: no panel of it follows the picked range, so none can scan a long one.
-assert all(p.get("timeFrom") in ("5m", "1h", "6h") for p in boards["security-operations"]["panels"])
+assert all(p.get("timeFrom") in ("5m", "1h", "6h") for p in boards["security-operations"]["panels"] if p["type"] != "text")
 analytics = boards["firewall-analytics"]
 assert analytics["refresh"] == "1m" and analytics["time"] == {"from": "now-6h", "to": "now"}
 
@@ -150,6 +158,7 @@ assert panel_of("security-operations", "Most targeted destination port (1 h)")["
 assert over["expr"].startswith("sum by (action) (rate(") and over["expr"].endswith(" * 60")
 organize = panel_of("firewall-analytics", "Recent events")["transformations"][-1]["options"]
 assert organize["renameByName"]["Time"] == organize["renameByName"]["timestamp"] == "time"
-(note,) = [p for p in analytics["panels"] if p["type"] == "text"]
+(note,) = [p for p in analytics["panels"] if p["type"] == "text" and ATTRIBUTION not in p["options"]["content"]]
 assert "not a confirmed attack" in note["options"]["content"] and "approximate" in note["options"]["content"]
-print("PASS: the Security dashboards select on stream labels only, stay bounded, and their links and map fields resolve")
+print("PASS: the Security dashboards select on stream labels only, stay bounded, and their links and map fields resolve; "
+      "the DB-IP attribution under each map is their one outside link")
