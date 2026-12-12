@@ -399,10 +399,11 @@
       },
       "options": {
         "view": {
-          "id": "fit",
-          "allLayers": false,
-          "layer": "countries",
-          "padding": 3
+          "id": "coords",
+          "lat": 20,
+          "lon": 0,
+          "zoom": 0,
+          "allLayers": false
         },
         "controls": {
           "showZoom": true,

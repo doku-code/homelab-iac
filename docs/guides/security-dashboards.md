@@ -184,24 +184,20 @@ labels, and `.*` means any (an empty box matches only events without the field).
 Without a GeoIP database the country count, the map, the country and network tables and the country column have no
 data (the tables say Grafana's own "No data", an empty cell a dash); everything else reads the same.
 
-**The map's view.** The Geomap's view is `fit`, limited to one layer (`allLayers: false`, `layer: "countries"`, 3 %
-padding): the **basemap's own outlines**, a constant file, never the events, the filters or the range. That fits the
-whole world (the file's extent: 360° by 55.6° S to 83.7° N, about 1.55 to 1) at any panel size, and the panel is 16
-columns by 17 rows (about 2 to 1 at 1920 px; 20 rows left a quarter of the height empty when seen rendered) with the
-two counts stacked beside it (8 × 8 and 8 × 9), and the credit two rows high under it; a wider panel would show copies of the world on each side (the Geomap repeats the basemap). A fixed view
-(`coords`, latitude, longitude and zoom, as before) cannot follow the panel's size: its world is about 780 px wide
-whatever the panel is. What the Grafana 13.3.1 source says (read at the tag, `GeomapPanel.tsx`, `view.ts`,
-`utils/getLayersExtent.ts`, `layers/data/geojsonLayer.ts`):
+**The map's view.** The Geomap's view is fixed: `coords`, centred on 20° N, 0° E, zoom 0, wheel zoom off. Grafana
+13.3.1 never shows the world narrower than its panel (one world, no copies), so zoom 0 means "the world as wide as the
+panel" at any panel size; nothing in it depends on the events, the filters or the range, and it is the same before and
+after each refresh. The projection is Mercator, so a panel wider than the world is high cuts the poles: centred on
+20° N, a 2 to 1 panel (16 columns by 17 rows at 1920 px in kiosk) shows about 72° N to 55° S, every inhabited
+coast; a narrower panel (1440 px with the menu) shows the whole world with a band of ocean above and below; a very
+wide one (2560 × 720) shows about 67° N to 44° S. The two counts are stacked beside it (8 × 8 and 8 × 9) and the
+credit is two rows high under it.
 
-- The fit takes the extent of the named layer's vector source (`getLayersExtent`), computes the resolution for it from
-  the map's size and adds the padding. The basemap is a `VectorImage` whose source loads from Grafana's own
-  `public/homelab-geo/world-110m.geojson`: no new query, no data source and no hidden layer is needed.
-- It is applied when the map is created and again at **each data change** (`dataChanged`), to the same constant extent,
-  so the view never follows the events; it is not applied again when the panel is resized, so after a resize the view
-  keeps its old scale until the next refresh (1 min). Someone who pans or zooms with the buttons is put back at the
-  next refresh.
-- It is skipped while the extent is empty: when the data arrives before the outlines have loaded, the first view is
-  Grafana's default (zoom 1 at 0°, 0°) until the next refresh. **Only a rendering shows how often that happens.**
+What was tried and refused, seen rendered on 2026-12-12: the view `fit` on the basemap's layer (`allLayers: false`,
+`layer: "countries"`). At the first load the outlines are not there yet and Grafana shows its default (the equator in
+the middle: northern Europe and Siberia cut in kiosk, empty ocean below); at the first refresh the fit is applied,
+the centre jumps to about 46° N and Australia, southern Africa and most of South America leave the panel. A view that
+moves once after a minute and hides a third of the inhabited world is worse than a fixed one.
 
 **Limit.** Loki refuses a metric query that answers more series than `max_query_series`, and a top-N by source
 address counts every distinct address of the range before `topk` keeps the largest. Observed on real events

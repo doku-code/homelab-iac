@@ -311,13 +311,13 @@ assert markers["config"]["style"]["size"]["field"] == renamed["Value #A"]
 (target,) = geomap["targets"]
 assert target["expr"].startswith("topk(300, sum by (src_lat, src_lon, ") and target["queryType"] == "instant"
 assert geomap["options"]["basemap"]["type"] == "geojson"
-# The view shows the whole world at any panel size and never follows the events (work package #423): it fits the extent of
-# one layer, the basemap's countries (a constant file, no query), and neither centre nor zoom is set. Grafana 13.3.1
-# applies a fit again at each data change, to the same constant extent. A panel about as wide as the world is high-ratio
-# (outlines' extent: 360 degrees by -55.6..83.7 degrees, about 1.55 to 1) leaves no empty sides.
+# The view is fixed and never follows the events (work package #423, as rendered): centred on 20 degrees north at the
+# widest zoom. Grafana 13.3.1 does not let the world be narrower than the panel, so zoom 0 means "the world as wide as
+# the panel" at any size, and 20 degrees north keeps 72 N to 55 S in a 2 to 1 panel (centred on the equator the north
+# is cut while empty ocean shows below). A fit on the basemap's layer was tried and is refused: it is applied at the
+# first refresh only, moves the centre to 46 N and cuts Australia, southern Africa and South America.
 view = geomap["options"]["view"]
-assert view["id"] == "fit" and view["allLayers"] is False and view["layer"] == geomap["options"]["basemap"]["name"], view
-assert view["layer"] != markers["name"] and set(view) <= {"id", "allLayers", "layer", "padding"} and view["padding"] <= 5, view
+assert view == {"id": "coords", "lat": 20, "lon": 0, "zoom": 0, "allLayers": False}, view
 assert geomap["options"]["controls"]["mouseWheelZoom"] is False
 ratio = geomap["gridPos"]["w"] * 80 / px(geomap["gridPos"]["h"])
 assert 1.3 <= ratio <= 2.1, ratio
