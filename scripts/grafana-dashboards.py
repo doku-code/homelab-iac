@@ -738,7 +738,9 @@ FOLDERS = {"Overview": ["homelab-overview.json"],
            "Applications": ["service-health.json", "accessibility.json"],
            "Engineering": ["ci.json", "versions.json"],
            "Maintenance": ["backups.json", "os-patching.json"],
-           "Security": ["security-operations.json", "firewall-analytics.json"]}
+           "Security": ["security-operations.json", "firewall-analytics.json"],
+           "Topology": ["topology-overview.json", "topology-l2.json", "topology-l3.json", "topology-workloads.json",
+                        "topology-applications.json"]}
 FOLDER = {name: folder for folder, names in FOLDERS.items() for name in names}
 
 

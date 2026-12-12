@@ -1,0 +1,152 @@
+{
+  "uid": "topology-applications",
+  "title": "Application Dependencies",
+  "tags": [
+    "topology"
+  ],
+  "timezone": "browser",
+  "schemaVersion": 39,
+  "version": 1,
+  "editable": false,
+  "refresh": "1m",
+  "time": {
+    "from": "now-1h",
+    "to": "now"
+  },
+  "annotations": {
+    "list": []
+  },
+  "links": [
+    {
+      "type": "link",
+      "title": "Infrastructure Overview",
+      "url": "/d/topology-overview",
+      "icon": "dashboard"
+    },
+    {
+      "type": "link",
+      "title": "Physical Network — L2",
+      "url": "/d/topology-l2",
+      "icon": "dashboard"
+    },
+    {
+      "type": "link",
+      "title": "Logical Network — L3",
+      "url": "/d/topology-l3",
+      "icon": "dashboard"
+    },
+    {
+      "type": "link",
+      "title": "Workloads and Virtualization",
+      "url": "/d/topology-workloads",
+      "icon": "dashboard"
+    }
+  ],
+  "templating": {
+    "list": []
+  },
+  "timepicker": {
+    "refresh_intervals": [
+      "1m",
+      "5m"
+    ]
+  },
+  "panels": [
+    {
+      "id": 1,
+      "type": "text",
+      "title": "",
+      "transparent": true,
+      "gridPos": {
+        "x": 0,
+        "y": 0,
+        "w": 24,
+        "h": 2
+      },
+      "options": {
+        "mode": "markdown",
+        "content": "Declared in Git, not observed: the edge proxies' routes to their backend guest, the applications of the shared PostgreSQL, Garage's buckets and their consumers. Observed traffic (Hubble) waits for decision #428."
+      }
+    },
+    {
+      "id": 2,
+      "type": "volkovlabs-echarts-panel",
+      "title": "Declared application dependencies",
+      "pluginVersion": "7.3.0",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 2,
+        "w": 24,
+        "h": 22
+      },
+      "description": "Drawn from the topology model (scripts/topology-model.py), pushed by the inventory job every 15 minutes. Legend: confirmed, observed, declared, inferred, unknown (hollow, dashed: no relationship evidence), stale (grey: evidence older than 45 minutes). Hover for evidence, confidence and last seen; click to keep a node's neighbours highlighted; the wheel zooms. Guide: docs/guides/topology-views.md.",
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "expr": "tlast_over_time(homelab_topology_node_info[7d])",
+          "instant": true,
+          "range": false,
+          "format": "time_series",
+          "editorMode": "code"
+        },
+        {
+          "refId": "B",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "expr": "tlast_over_time(homelab_topology_edge_info[7d])",
+          "instant": true,
+          "range": false,
+          "format": "time_series",
+          "editorMode": "code"
+        },
+        {
+          "refId": "C",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "expr": "last_over_time(homelab_topology_last_seen_timestamp_seconds[7d])",
+          "instant": true,
+          "range": false,
+          "format": "time_series",
+          "editorMode": "code"
+        },
+        {
+          "refId": "D",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "expr": "last_over_time(homelab_topology_snapshot_timestamp_seconds[7d])",
+          "instant": true,
+          "range": false,
+          "format": "time_series",
+          "editorMode": "code"
+        }
+      ],
+      "options": {
+        "renderer": "canvas",
+        "map": "none",
+        "editorMode": "code",
+        "editor": {
+          "format": "none"
+        },
+        "themeEditor": {
+          "name": "default",
+          "config": "{}"
+        },
+        "getOption": "const VIEW = 'applications';\n// Topology views: the code of the Business Charts panel (volkovlabs-echarts-panel) on the dashboards of the folder\n// Topology (work package #463; design docs/architecture/topology-in-grafana.md, \"Visualization\"; guide\n// docs/guides/topology-views.md).\n//\n// This file is the source. `services/observability/panels/build.py` copies it into the panel's `options.getOption`\n// of each dashboard of services/observability/dashboards/Topology/, after one line that names the view\n// (`const VIEW = 'l2';`); edit here, never there. The plugin (7.3.0) runs it as the body of\n// `new Function('context', code)` at each query result.\n//\n// What it reads: the topology model only (scripts/topology-model.py), four instant queries of the panel:\n//   A tlast_over_time(homelab_topology_node_info[7d])            each entity's label set and when it was last pushed\n//   B tlast_over_time(homelab_topology_edge_info[7d])            each link's, likewise\n//   C last_over_time(homelab_topology_last_seen_timestamp_seconds[7d])   when each one's evidence was last seen\n//   D last_over_time(homelab_topology_snapshot_timestamp_seconds[7d])    when the model was last pushed\n// Seven days back: a failed run empties nothing; an entity whose label set changed keeps its newest one.\n//\n// How it draws. ECharts `graph`, `layout: 'none'`: every position is computed here, a pure function of the set of\n// ids, the view's configuration (VIEWS) and the panel's size. Entities sit in cells of a fixed size; a container (a\n// device holding its ports, a host its guests, a prefix its members, Garage its buckets) is a box whose columns are\n// fixed by the view and whose rows always leave one cell free, so one more entity changes only its own box. Tiers go\n// left to right; the boxes of a tier stack in columns, and the column height is the one that lets the whole drawing\n// be largest in the panel. Two invisible anchors at the panel's corners make ECharts' view keep these pixels as they\n// are. Nothing moves at a refresh unless the model changed; zoom and pan are kept (the option never sets them).\n//\n// Safety (GHSA-fgmj-fm8m-jvvx, the Business Charts reference): no data item has a `name`; the tooltip is this code's\n// own formatter and escapes everything it shows; labels are canvas text from a label formatter.\n\nconst CONFIG = {\n  staleSeconds: 2700, // evidence older than this (three runs of the inventory job) is drawn stale\n  snapshotStaleSeconds: 3600, // a model older than this: the banner (and the alert TopologyModelStale)\n  cell: [150, 62], // an entity's cell, in layout units: icon above, name below\n  icon: 24, // the icon's size in layout units\n  pad: 10, // inside a box\n  header: 22, // a box's title band\n  gap: [46, 14], // between tiers and columns, between boxes of a column\n  margin: [12, 58, 12, 12], // top (the legend and the banner), right, bottom, left, in pixels\n  maxScale: 1.4, // a sparse view is not blown up beyond this\n  zoom: [1, 5], // the wheel's limits\n  font: 11,\n};\n\n// Per view: which entities and links it shows, its tiers, its containers and their columns, and what the layer lacks.\nconst VIEWS = {\n  overview: { title: 'Infrastructure overview', kinds: ['device', 'vm'], links: ['cable'], collapseCables: true,\n    containers: { hosts: 2 }, tiers: ['edge', 'switch', 'hosts', 'unplaced'] },\n  l2: { title: 'Physical network (L2)', kinds: ['device', 'port'], links: ['cable'],\n    containers: { ports: 1, switchPorts: 2 }, tiers: ['edge', 'switch', 'hosts'] },\n  l3: { title: 'Logical network (L3)', kinds: ['prefix', 'device', 'vm'], links: [],\n    containers: { prefixes: 4 }, tiers: ['prefixes', 'outside'] },\n  workloads: { title: 'Workloads and virtualization', kinds: ['device', 'vm'], links: [],\n    containers: { hosts: 3 }, tiers: ['hosts', 'unplaced'] },\n  applications: { title: 'Application dependencies', kinds: ['service', 'bucket', 'vm'], links: ['route', 'uses'],\n    containers: { buckets: 2 }, tiers: ['consumers', 'backends', 'data'] },\n};\n\nconst COLOR = {\n  device: '#4fc3f7', port: '#90a4ae', vm: '#81c784', prefix: '#b39ddb', service: '#ffb74d', bucket: '#f48fb1',\n  box: 'rgba(255,255,255,0.035)', boxBorder: '#3a3f47', text: '#d8d9da', muted: '#8e939c', stale: '#6b7078',\n  banner: '#ff4d4f', link: '#9fb3c8',\n};\nconst FONT = 'sans-serif';\n\n// One icon set (SVG paths in a 0..24 box), drawn as `path://`.\nconst ICON = {\n  router: 'M12 2a10 10 0 1 0 0 20a10 10 0 1 0 0-20zM7 11h10v2H7zM11 7h2v10h-2z',\n  switch: 'M2 7h20v10H2zM5 10h2v2H5zM9 10h2v2H9zM13 10h2v2h-2zM17 10h2v2h-2z',\n  server: 'M4 3h16v5H4zM4 10h16v5H4zM4 17h16v4H4zM6 5h2v1H6zM6 12h2v1H6z',\n  nas: 'M5 2h14v20H5zM8 5h8v2H8zM8 9h8v2H8zM8 13h8v2H8zM11 18h2v2h-2z',\n  ap: 'M12 13a2 2 0 1 0 0 4a2 2 0 1 0 0-4zM6 10a8 8 0 0 1 12 0l-1.5 1.3a6 6 0 0 0-9 0zM3 7a12 12 0 0 1 18 0l-1.5 1.3a10 10 0 0 0-15 0z',\n  device: 'M3 5h18v12H3zM8 19h8v2H8z',\n  port: 'M4 6h16v12H4zM8 10h8v6H8z',\n  vm: 'M3 4h18v14H3zM5 6v10h14V6zM9 20h6v2H9z',\n  service: 'M12 2l9 5v10l-9 5l-9-5V7z',\n  database: 'M12 2c5 0 8 1.5 8 3v14c0 1.5-3 3-8 3s-8-1.5-8-3V5c0-1.5 3-3 8-3zM4 9c0 1.5 3 3 8 3s8-1.5 8-3',\n  bucket: 'M4 5h16l-2 16H6zM4 5c0-1.5 3.5-2.5 8-2.5s8 1 8 2.5',\n};\nconst ROLE_ICON = { router: 'router', firewall: 'router', switch: 'switch', hypervisor: 'server', nas: 'nas',\n  'access-point': 'ap', 'backup-server': 'server' };\n\nconst chart = context.panel.chart;\nconst data = context.panel.data;\nconst VIEW_NAME = typeof VIEW === 'string' ? VIEW : 'overview';\nconst view = VIEWS[VIEW_NAME] || VIEWS.overview;\n\nconst read = (field, i) => (field.values.get ? field.values.get(i) : field.values[i]);\nconst escape = (text) => String(text).replace(/[&<>\"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '\"': '&quot;', \"'\": '&#39;' }[c]));\n\n// The last value and the labels of every series of one query.\nfunction samples(refId) {\n  const out = [];\n  for (const frame of (data.series || []).filter((s) => s.refId === refId)) {\n    for (const field of frame.fields) {\n      if (!field.labels || field.type === 'time' || field.name === 'Time') continue;\n      const n = field.values.length !== undefined ? field.values.length : frame.length;\n      if (!n) continue;\n      const value = Number(read(field, n - 1));\n      if (Number.isFinite(value)) out.push({ labels: field.labels, value });\n    }\n  }\n  return out;\n}\n\n// The model: per id the label set pushed last, the time its evidence was last seen, the model's own time.\nfunction model() {\n  const newest = (items) => {\n    const byId = new Map();\n    for (const item of items) {\n      const id = item.labels.id;\n      if (!id) continue;\n      const kept = byId.get(id);\n      if (!kept || item.value > kept.value || (item.value === kept.value && JSON.stringify(item.labels) < JSON.stringify(kept.labels))) byId.set(id, item);\n    }\n    return new Map([...byId].map(([id, item]) => [id, item.labels]));\n  };\n  const seen = new Map(samples('C').map((s) => [s.labels.id, s.value]));\n  const snapshot = Math.max(-Infinity, ...samples('D').map((s) => s.value));\n  return { nodes: newest(samples('A')), edges: newest(samples('B')), seen, snapshot };\n}\n\nconst byId = (a, b) => (a < b ? -1 : a > b ? 1 : 0);\n\n// The groups of the view: {key, tier, box: entity id or null, title, cols, children: [display items]}.\n// A display item is {key (unique in the drawing), id (the model's entity)}.\nfunction groups(m) {\n  const nodes = m.nodes;\n  const kind = (id) => (nodes.get(id) || {}).kind;\n  const role = (id) => (nodes.get(id) || {}).group || '';\n  const edges = [...m.edges.values()];\n  const out = [];\n  const single = (tier, id) => out.push({ key: id, tier, box: null, cols: 1, children: [{ key: id, id }] });\n  const box = (tier, key, entity, title, cols, children) =>\n    out.push({ key, tier, box: entity, title, cols, children: children.sort(byId).map((id) => ({ key: entity ? `${key}|${id}` : id, id })) });\n  const deviceTier = (id) => (['router', 'firewall'].includes(role(id)) ? 'edge' : role(id) === 'switch' ? 'switch' : 'hosts');\n  const ids = (k) => [...nodes.keys()].filter((id) => kind(id) === k).sort(byId);\n  const containsTo = (source, k) => edges.filter((e) => e.kind === 'contains' && e.source === source && kind(e.target) === k).map((e) => e.target);\n\n  if (VIEW_NAME === 'l2') {\n    for (const id of ids('device')) {\n      const ports = containsTo(id, 'port');\n      out.push({ key: id, tier: deviceTier(id), box: id, title: nodes.get(id).name, cols: role(id) === 'switch' ? view.containers.switchPorts : view.containers.ports,\n        children: ports.sort(byId).map((p) => ({ key: p, id: p })) });\n    }\n  } else if (VIEW_NAME === 'workloads' || VIEW_NAME === 'overview') {\n    const placed = new Set();\n    for (const id of ids('device')) {\n      const guests = containsTo(id, 'vm');\n      guests.forEach((g) => placed.add(g));\n      if (VIEW_NAME === 'workloads' && !guests.length && role(id) !== 'hypervisor') continue;\n      if (VIEW_NAME === 'overview' && !guests.length && role(id) !== 'hypervisor') { single(deviceTier(id), id); continue; }\n      out.push({ key: id, tier: VIEW_NAME === 'overview' ? deviceTier(id) : 'hosts', box: id, title: nodes.get(id).name, cols: view.containers.hosts,\n        children: guests.sort(byId).map((g) => ({ key: g, id: g })) });\n    }\n    const orphans = ids('vm').filter((id) => !placed.has(id));\n    if (orphans.length) box('unplaced', 'group/no-host', null, 'No host recorded', view.containers.hosts, orphans);\n  } else if (VIEW_NAME === 'l3') {\n    const members = new Map(ids('prefix').map((p) => [p, []]));\n    const inside = new Set();\n    for (const e of edges) {\n      if (e.kind !== 'member' || !members.has(e.target)) continue;\n      members.get(e.target).push(e.source);\n      inside.add(e.source);\n    }\n    for (const [prefix, list] of members) box('prefixes', prefix, prefix, nodes.get(prefix).name, view.containers.prefixes, list);\n    const outside = [...ids('device'), ...ids('vm')].filter((id) => !inside.has(id));\n    if (outside.length) box('outside', 'group/outside', null, 'In no recorded prefix', view.containers.prefixes, outside);\n  } else if (VIEW_NAME === 'applications') {\n    const into = new Set(edges.filter((e) => (e.kind === 'uses' || e.kind === 'contains') && kind(e.source) === 'service').map((e) => e.target));\n    const backends = new Set(edges.filter((e) => e.kind === 'route').map((e) => e.target));\n    const inBox = new Set();\n    for (const id of ids('service')) {\n      const buckets = containsTo(id, 'bucket');\n      if (buckets.length) {\n        buckets.forEach((b) => inBox.add(b));\n        box('data', id, id, nodes.get(id).name, view.containers.buckets, buckets);\n      } else single(into.has(id) ? 'data' : 'consumers', id);\n    }\n    for (const id of ids('bucket')) if (!inBox.has(id)) single('data', id);\n    for (const id of [...backends].sort(byId)) if (kind(id) === 'vm') single('backends', id);\n  }\n  return out;\n}\n\n// Sizes in layout units.\nfunction groupSize(g) {\n  const [cw, ch] = CONFIG.cell;\n  if (!g.box && g.title === undefined) return [cw, ch];\n  const rows = Math.floor(g.children.length / g.cols) + 1; // always one free cell: one more entity changes nothing else\n  return [g.cols * cw + 2 * CONFIG.pad, CONFIG.header + rows * ch + CONFIG.pad];\n}\n\n// Tiers left to right; in each tier the groups (by key) stack in columns no taller than `limit`.\nfunction arrange(list, limit) {\n  const [tierGap, rowGap] = CONFIG.gap;\n  const placed = new Map();\n  let x = 0;\n  let height = 0;\n  for (const tier of view.tiers) {\n    const members = list.filter((g) => g.tier === tier).sort((a, b) => byId(a.key, b.key));\n    if (!members.length) continue;\n    let colX = x;\n    let colW = 0;\n    let y = 0;\n    for (const g of members) {\n      const [w, h] = groupSize(g);\n      if (y > 0 && y + h > limit) {\n        colX += colW + tierGap / 2;\n        colW = 0;\n        y = 0;\n      }\n      placed.set(g.key, [colX, y, w, h]);\n      colW = Math.max(colW, w);\n      y += h + rowGap;\n      height = Math.max(height, y - rowGap);\n    }\n    x = colX + colW + tierGap;\n  }\n  return { placed, width: Math.max(1, x - tierGap), height: Math.max(1, height) };\n}\n\n// The column height that makes the drawing largest in the panel (ties: the shorter), then the scale and offset.\nfunction layout(list, width, height) {\n  const [top, right, bottom, left] = CONFIG.margin;\n  const room = [Math.max(1, width - left - right), Math.max(1, height - top - bottom)];\n  const sizes = list.map(groupSize);\n  const tallest = Math.max(CONFIG.cell[1], ...sizes.map((s) => s[1]));\n  const total = sizes.reduce((sum, s) => sum + s[1] + CONFIG.gap[1], 0);\n  let best = null;\n  for (let k = 1; k <= 24; k++) {\n    const limit = Math.max(tallest, total / k);\n    const result = arrange(list, limit);\n    const scale = Math.min(room[0] / result.width, room[1] / result.height, CONFIG.maxScale);\n    if (!best || scale > best.scale + 1e-9) best = { ...result, scale };\n  }\n  const offset = [left + (room[0] - best.width * best.scale) / 2, top + (room[1] - best.height * best.scale) / 2];\n  return { ...best, offset };\n}\n\nfunction stale(m, id, now) {\n  const seen = m.seen.get(id);\n  return !Number.isFinite(seen) || now / 1000 - seen > CONFIG.staleSeconds;\n}\n\nfunction ago(seconds) {\n  if (!Number.isFinite(seconds)) return 'never';\n  const s = Math.max(0, Math.round(seconds));\n  if (s < 90) return `${s} s ago`;\n  if (s < 5400) return `${Math.round(s / 60)} min ago`;\n  if (s < 172800) return `${Math.round(s / 3600)} h ago`;\n  return `${Math.round(s / 86400)} days ago`;\n}\n\nconst CATEGORIES = ['confirmed', 'observed', 'declared', 'inferred', 'unknown', 'stale', 'container'];\n\nfunction iconOf(labels) {\n  if (labels.kind === 'device') return ICON[ROLE_ICON[labels.group]] || ICON.device;\n  if (labels.kind === 'service' && labels.id === 'svc/postgresql') return ICON.database;\n  return ICON[labels.kind] || ICON.device;\n}\n\nfunction nodeStyle(labels, isStale) {\n  const color = isStale ? COLOR.stale : COLOR[labels.kind] || COLOR.text;\n  const c = labels.confidence;\n  return {\n    color: c === 'unknown' ? 'transparent' : color,\n    borderColor: isStale ? COLOR.stale : c === 'unknown' ? COLOR.muted : color,\n    borderWidth: c === 'unknown' ? 1.5 : c === 'confirmed' ? 2 : 0,\n    borderType: c === 'unknown' ? 'dashed' : 'solid',\n    opacity: isStale ? 0.55 : c === 'declared' ? 0.8 : c === 'inferred' ? 0.65 : 1,\n  };\n}\n\nfunction lineStyle(labels, isStale) {\n  const c = labels.confidence;\n  return {\n    color: isStale ? COLOR.stale : COLOR.link,\n    width: c === 'confirmed' ? 2.6 : c === 'observed' ? 1.8 : 1.3,\n    type: isStale || c === 'inferred' ? 'dotted' : c === 'declared' ? 'dashed' : 'solid',\n    opacity: isStale ? 0.5 : 0.85,\n    curveness: 0,\n  };\n}\n\nfunction tip(rows) {\n  return rows.filter(([, v]) => v !== undefined && v !== '').map(([k, v]) => `<b>${escape(k)}</b> ${escape(v)}`).join('<br/>');\n}\n\nfunction build(m, width, height, now) {\n  const list = groups(m);\n  const plan = layout(list, width, height);\n  const s = plan.scale;\n  const [cw, ch] = CONFIG.cell;\n  const at = (ux, uy) => [plan.offset[0] + ux * s, plan.offset[1] + uy * s];\n  const items = [];\n  const where = new Map(); // entity id -> display keys (an entity in two prefixes is drawn twice in L3)\n  const describe = (id, extra) => {\n    const l = m.nodes.get(id) || {};\n    const seen = m.seen.get(id);\n    return tip([['', l.name], ['kind', l.kind + (l.group ? ` (${l.group})` : '')], ['id', id], ['evidence', l.evidence],\n      ['confidence', l.confidence], ['state', stale(m, id, now) ? 'stale' : 'current'], ['last seen', ago(now / 1000 - seen)], ...(extra || [])]);\n  };\n  const entity = (key, id, x, y) => {\n    const l = m.nodes.get(id);\n    const isStale = stale(m, id, now);\n    where.set(id, [...(where.get(id) || []), key]);\n    items.push({\n      id: key, x, y, symbol: `path://${iconOf(l)}`, symbolSize: CONFIG.icon * s, symbolKeepAspect: true,\n      category: CATEGORIES.indexOf(isStale ? 'stale' : l.confidence), itemStyle: nodeStyle(l, isStale),\n      label: { show: true, position: 'bottom', distance: 3, width: Math.max(10, cw * s - 6), overflow: 'truncate',\n        fontSize: CONFIG.font, color: isStale ? COLOR.stale : COLOR.text, fontFamily: FONT },\n      text: l.name, tip: describe(id), cell: [cw * s, ch * s],\n    });\n  };\n  for (const g of list) {\n    const [ux, uy, uw, uh] = plan.placed.get(g.key);\n    if (!g.box && g.title === undefined) {\n      const [x, y] = at(ux + cw / 2, uy + CONFIG.icon / 2 + 6);\n      entity(g.children[0].key, g.children[0].id, x, y);\n      continue;\n    }\n    const [x, y] = at(ux + uw / 2, uy + uh / 2);\n    const l = g.box ? m.nodes.get(g.box) : null;\n    const isStale = g.box ? stale(m, g.box, now) : false;\n    if (g.box) where.set(g.box, [...(where.get(g.box) || []), `box:${g.key}`]);\n    items.push({\n      id: `box:${g.key}`, x, y, symbol: 'roundRect', symbolSize: [uw * s, uh * s], z: 1,\n      category: CATEGORIES.indexOf('container'),\n      itemStyle: { color: COLOR.box, borderColor: l ? (isStale ? COLOR.stale : COLOR[l.kind]) : COLOR.boxBorder,\n        borderWidth: 1, borderType: l && l.confidence === 'declared' ? 'solid' : l ? 'solid' : 'dashed', opacity: 1 },\n      label: { show: true, position: 'insideTopLeft', distance: 6, width: Math.max(10, uw * s - 12), overflow: 'truncate',\n        fontSize: CONFIG.font + 1, fontWeight: 'bold', color: l ? COLOR.text : COLOR.muted, fontFamily: FONT },\n      emphasis: { disabled: true },\n      text: g.title + (g.children.length ? `  (${g.children.length})` : ''),\n      tip: g.box ? describe(g.box, [['holds', g.children.length]]) : tip([['', g.title], ['holds', g.children.length]]),\n      box: [uw * s, uh * s],\n    });\n    g.children.forEach((child, i) => {\n      const col = i % g.cols;\n      const row = Math.floor(i / g.cols);\n      const [cx, cy] = at(ux + CONFIG.pad + col * cw + cw / 2, uy + CONFIG.header + row * ch + CONFIG.icon / 2 + 6);\n      entity(child.key, child.id, cx, cy);\n    });\n  }\n  // The links of the view between the entities it draws (first display of each end).\n  const links = [];\n  const shown = new Map(); // drawn pair -> its link: cables between the same two devices are one line in the overview\n  for (const e of [...m.edges.values()].sort((a, b) => byId(a.id, b.id))) {\n    let source = e.source;\n    let target = e.target;\n    if (!view.links.includes(e.kind)) continue;\n    if (view.collapseCables && e.kind === 'cable') {\n      source = (m.nodes.get(source) || {}).parent || source;\n      target = (m.nodes.get(target) || {}).parent || target;\n    }\n    const a = (where.get(source) || [])[0];\n    const b = (where.get(target) || [])[0];\n    if (!a || !b || a === b) continue;\n    const isStale = stale(m, e.id, now);\n    const rows = tip([['', `${e.kind}: ${e.source} → ${e.target}`], ['ports', [e.source_port, e.target_port].filter(Boolean).join(' – ')],\n      ['evidence', e.evidence], ['confidence', e.confidence], ['state', isStale ? 'stale' : 'current'], ['last seen', ago(now / 1000 - m.seen.get(e.id))]]);\n    const key = `${a}>${b}`;\n    const drawn = shown.get(key);\n    if (drawn) {\n      drawn.tip += `<br/><br/>${rows}`; // the line keeps the style of the first link by id; the tooltip names each\n      continue;\n    }\n    const link = { source: a, target: b, lineStyle: lineStyle(e, isStale), tip: rows };\n    shown.set(key, link);\n    links.push(link);\n  }\n  // Anchors at the panel's corners: ECharts maps the drawing's bounding box onto the panel, so these keep it 1:1.\n  for (const [key, x, y] of [['anchor:0', 0, 0], ['anchor:1', width, height]]) {\n    items.push({ id: key, x, y, symbolSize: 0, label: { show: false }, emphasis: { disabled: true }, tooltip: { show: false }, category: CATEGORIES.indexOf('container') });\n  }\n  return { items, links, plan };\n}\n\nfunction option(m, width, height, now) {\n  const { items, links } = build(m, width, height, now);\n  const snapshotAge = now / 1000 - m.snapshot;\n  const banner = !Number.isFinite(m.snapshot) ? 'No topology model in the last 7 days: the inventory job has not pushed one.'\n    : snapshotAge > CONFIG.snapshotStaleSeconds ? `The topology model is ${ago(snapshotAge).replace(' ago', '')} old: this is the last one pushed, not the current state.` : '';\n  const legendStyle = { color: COLOR.text, fontFamily: FONT, fontSize: 11 };\n  return {\n    backgroundColor: 'transparent',\n    animation: false,\n    tooltip: { show: true, trigger: 'item', confine: true, backgroundColor: '#1f2329', borderColor: '#3a3f47',\n      textStyle: { color: COLOR.text, fontSize: 12 }, formatter: (p) => (p.data && p.data.tip) || '' },\n    legend: { top: 6, left: 12, itemWidth: 14, itemHeight: 10, textStyle: legendStyle,\n      data: CATEGORIES.slice(0, 6), selectedMode: 'multiple' },\n    series: [{\n      id: 'topology', type: 'graph', layout: 'none', coordinateSystem: 'view', left: 0, top: 0, right: 0, bottom: 0,\n      roam: true, scaleLimit: { min: CONFIG.zoom[0], max: CONFIG.zoom[1] }, nodeScaleRatio: 1, draggable: false,\n      categories: CATEGORIES.map((c) => ({ name: c, itemStyle: nodeStyle({ kind: 'device', confidence: c === 'stale' || c === 'container' ? 'observed' : c }, c === 'stale') })),\n      label: { formatter: (p) => (p.data && p.data.text) || '' },\n      emphasis: { focus: 'adjacency', lineStyle: { width: 3 } },\n      blur: { itemStyle: { opacity: 0.2 }, lineStyle: { opacity: 0.1 } },\n      edgeSymbol: ['none', 'none'],\n      data: items,\n      links,\n    }],\n    graphic: [\n      { id: 'banner', type: 'text', right: 12, top: 8, silent: true, invisible: !banner,\n        style: { text: banner, fill: COLOR.banner, font: `bold 13px ${FONT}` } },\n      { id: 'key', type: 'text', right: 12, bottom: 6, silent: true,\n        style: { text: `${view.title}  ·  links: solid observed, thick confirmed, dashed declared, dotted inferred, grey dotted stale  ·  hollow dashed: unknown`, fill: COLOR.muted, font: `11px ${FONT}` } },\n    ],\n  };\n}\n\nfunction run() {\n  const now = Date.now();\n  const m = model();\n  const width = chart.getWidth();\n  const height = chart.getHeight();\n  if (!chart.topologyClick) {\n    // A click keeps the neighbours highlighted until the next click on the background; nothing else is changed.\n    chart.topologyClick = true;\n    chart.on('click', (p) => {\n      chart.dispatchAction({ type: 'downplay', seriesIndex: 0 });\n      if (p && p.dataType === 'node' && !String((p.data && p.data.id) || '').startsWith('box:')) chart.dispatchAction({ type: 'highlight', seriesIndex: 0, dataIndex: p.dataIndex });\n    });\n    chart.getZr().on('click', (e) => { if (!e.target) chart.dispatchAction({ type: 'downplay', seriesIndex: 0 }); });\n  }\n  return { version: 2, notMerge: false, option: option(m, width, height, now) };\n}\n\nreturn run();\n"
+      }
+    }
+  ]
+}

@@ -11,7 +11,7 @@ tags: [architecture, observability, topology, grafana, netbox, network]
 component: observability
 related: [ARCH-platform, ADR-016, ADR-018, ADR-019, ADR-020, ADR-032, DOC-infrastructure-inventory, REF-grafana-network-topology-exporter-1-0-0-snmp-topology-discov, REF-scanopy-the-four-topology-views-as-the-reference-experience, REF-grafana-13-node-graph-and-sql-expressions-for-topology, REF-grafana-network-map-panels-esnet-network-map-3-1-0-and-mapgl, REF-grafana-business-charts-7-3-0-on-grafana-13-3-1, REF-cilium-1-20-5-hubble-metrics-with-source-and-destination-con]
 related_decisions: [ADR-016, ADR-018, ADR-032]
-related_implementations: [scripts/topology-model.py, tests/topology-model.py, scripts/netbox-sync.py, scripts/host-facts.py, scripts/job_metrics.py, services/observability/snmp.yml, services/observability/panels, ansible/roles/k3s/templates/cilium.yaml.j2]
+related_implementations: [scripts/topology-model.py, tests/topology-model.py, tests/topology-views.py, scripts/netbox-sync.py, scripts/host-facts.py, scripts/job_metrics.py, services/observability/snmp.yml, services/observability/panels, ansible/roles/k3s/templates/cilium.yaml.j2]
 ---
 
 # Topology in Grafana
@@ -222,6 +222,16 @@ solid thin (observed), dashed (declared), dotted grey (stale); colour by live st
 in L2, by speed band as Scanopy does. Filters: layer (dashboard variable), confidence (legend), staleness, host.
 Tooltips: id, evidence, confidence, last seen, live state, links to the existing dashboards (Switch, the host's,
 the VM's) and to the NetBox object.
+
+### What is built (#463)
+
+The five views of the folder **Topology** (overview, L2, L3, workloads, applications), each a Business Charts panel
+running `services/observability/panels/topology.js` (written into the dashboards by `build.py`). Each view sends
+the same four instant queries on the model's series, over seven days. The layout is pure and container-based, as
+described above. What differs from the design: there is no layer variable (one dashboard per layer, linked to each
+other); no live state is joined (state means current or stale); there are no links to NetBox or other dashboards in
+the tooltips; and stale links are dotted grey while inferred ones are dotted in the link colour. Guide, encodings and
+limits: [topology views](../guides/topology-views.md). Tests: `tests/topology-views.py`.
 
 ### Discovery safety
 

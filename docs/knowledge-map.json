@@ -3861,6 +3861,10 @@
         {
           "from": "ARCH-topology-in-grafana",
           "field": "related_decisions"
+        },
+        {
+          "from": "GUIDE-topology-views",
+          "field": "related"
         }
       ]
     },
@@ -4827,6 +4831,7 @@
         "Freshness and last known good",
         "What is built (#430)",
         "Visualization",
+        "What is built (#463)",
         "Discovery safety",
         "Key flows",
         "Constraints",
@@ -4859,6 +4864,7 @@
         "related_implementations": [
           "scripts/topology-model.py",
           "tests/topology-model.py",
+          "tests/topology-views.py",
           "scripts/netbox-sync.py",
           "scripts/host-facts.py",
           "scripts/job_metrics.py",
@@ -4870,6 +4876,10 @@
       "backrefs": [
         {
           "from": "ADR-032",
+          "field": "related"
+        },
+        {
+          "from": "GUIDE-topology-views",
           "field": "related"
         }
       ]
@@ -8572,7 +8582,12 @@
           "tests/security-dashboards.py"
         ]
       },
-      "backrefs": []
+      "backrefs": [
+        {
+          "from": "GUIDE-topology-views",
+          "field": "related"
+        }
+      ]
     },
     {
       "id": "GUIDE-shared-building-blocks",
@@ -8606,6 +8621,59 @@
         "What validation refuses"
       ],
       "relations": {},
+      "backrefs": []
+    },
+    {
+      "id": "GUIDE-topology-views",
+      "title": "Topology views",
+      "summary": "The Grafana folder Topology: five views drawn from the topology model (overview, L2, L3, workloads, applications), what each shows and lacks, the encodings of kind, confidence and state, the stable layout and its limits",
+      "importance": 3,
+      "lifecycle": "active",
+      "topics": [],
+      "applies_to": [],
+      "source_paths": [
+        "services/observability/panels/topology.js",
+        "services/observability/panels/build.py",
+        "services/observability/dashboards/Topology",
+        "tests/topology-views.py"
+      ],
+      "last_verified": null,
+      "review_after": null,
+      "type": "guide",
+      "status": "current",
+      "path": "docs/guides/topology-views.md",
+      "tags": [
+        "guide",
+        "observability",
+        "topology",
+        "grafana"
+      ],
+      "component": null,
+      "technology": null,
+      "priority": null,
+      "milestone": null,
+      "source": null,
+      "version": null,
+      "headings": [
+        "Topology views",
+        "Queries",
+        "Encodings",
+        "Layout",
+        "Changing a view"
+      ],
+      "relations": {
+        "related": [
+          "ARCH-topology-in-grafana",
+          "ADR-032",
+          "GUIDE-security-dashboards"
+        ],
+        "source_paths": [
+          "services/observability/panels/topology.js",
+          "services/observability/panels/build.py",
+          "services/observability/dashboards/Topology",
+          "tests/topology-views.py"
+        ]
+      },
       "backrefs": []
     },
     {
@@ -24240,6 +24308,7 @@
       "GUIDE-proxmox-installation-media",
       "GUIDE-security-dashboards",
       "GUIDE-shared-building-blocks",
+      "GUIDE-topology-views",
       "GUIDE-tracing-a-failed-request",
       "GUIDE-truenas-metrics-alerts-and-apps-as-files",
       "GUIDE-validation-guest-the-merge-gate-s-steps-units-on-pve-compute",
@@ -24899,6 +24968,7 @@
     "grafana": [
       "ADR-032",
       "ARCH-topology-in-grafana",
+      "GUIDE-topology-views",
       "REF-grafana-13-node-graph-and-sql-expressions-for-topology",
       "REF-grafana-network-map-panels-esnet-network-map-3-1-0-and-mapgl",
       "TASK-020",
@@ -24933,6 +25003,7 @@
       "GUIDE-proxmox-installation-media",
       "GUIDE-security-dashboards",
       "GUIDE-shared-building-blocks",
+      "GUIDE-topology-views",
       "GUIDE-tracing-a-failed-request",
       "GUIDE-truenas-metrics-alerts-and-apps-as-files",
       "GUIDE-validation-guest-the-merge-gate-s-steps-units-on-pve-compute",
@@ -25222,6 +25293,7 @@
       "GUIDE-firewall-log-pipeline",
       "GUIDE-name-resolution-on-guests",
       "GUIDE-operating-system-patching",
+      "GUIDE-topology-views",
       "GUIDE-tracing-a-failed-request",
       "M026",
       "REF-alloy-1-22-loki-source-syslog-stage-geoip-and-structured-met",
@@ -25769,6 +25841,7 @@
     "topology": [
       "ADR-032",
       "ARCH-topology-in-grafana",
+      "GUIDE-topology-views",
       "REF-cilium-1-20-5-hubble-metrics-with-source-and-destination-con",
       "REF-grafana-13-node-graph-and-sql-expressions-for-topology",
       "REF-grafana-network-map-panels-esnet-network-map-3-1-0-and-mapgl",
