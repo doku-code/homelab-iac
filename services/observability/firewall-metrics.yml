@@ -11,7 +11,14 @@
 # the field (no GeoIP database, an ICMP packet without a port) is not in the series that groups by it.
 #
 # `limit` applies to each rule of the group: a result with more series than that is discarded whole for that minute
-# (health err in the ruler API), never partly written. The 25 largest of a minute are kept for ports and networks.
+# (health err in the ruler API), never partly written.
+#
+# Ports and networks are ranked over the hour (work package #429): the 10 largest of the last hour, so a rule writes at
+# most 10 series a minute and a new series appears only when a port or network enters the hour's top 10 (measured on the
+# live platform over four hours: 56 ports and 17 networks, against 1,866 and 158 for the 25 largest of each minute, which
+# made a series of nearly every scanned port). A `count1h` value is already the hour's count: read its latest value,
+# never add it up. Like `sources:count1h`, each of these rules reads one hour of the firewall stream (about 1,100 lines
+# an hour) every minute: a few milliseconds of Loki's time, no more.
 groups:
   - name: pfsense-firewall
     interval: 1m
@@ -21,10 +28,10 @@ groups:
         expr: 'sum by (zone, action, direction, protocol) (count_over_time({job="pfsense-filterlog", parse="ok"} [1m]))'
       - record: pfsense:firewall_blocked_inbound:country:count1m
         expr: 'sum by (src_country_code, src_country) (count_over_time({job="pfsense-filterlog", zone="wan", direction="in", action=~"block|reject", parse="ok"} | src_country_code!="" [1m]))'
-      - record: pfsense:firewall_blocked_inbound:port:count1m
-        expr: 'topk(25, sum by (dst_port, protocol) (count_over_time({job="pfsense-filterlog", zone="wan", direction="in", action=~"block|reject", parse="ok"} | dst_port!="" [1m])))'
-      - record: pfsense:firewall_blocked_inbound:network:count1m
-        expr: 'topk(25, sum by (src_asn, src_as_org) (count_over_time({job="pfsense-filterlog", zone="wan", direction="in", action=~"block|reject", parse="ok"} | src_asn!="" [1m])))'
+      - record: pfsense:firewall_blocked_inbound:port:count1h
+        expr: 'topk(10, sum by (dst_port, protocol) (count_over_time({job="pfsense-filterlog", zone="wan", direction="in", action=~"block|reject", parse="ok"} | dst_port!="" [1h])))'
+      - record: pfsense:firewall_blocked_inbound:network:count1h
+        expr: 'topk(10, sum by (src_asn, src_as_org) (count_over_time({job="pfsense-filterlog", zone="wan", direction="in", action=~"block|reject", parse="ok"} | src_asn!="" [1h])))'
       - record: pfsense:firewall_blocked_inbound:sources:count1h
         expr: 'count(sum by (src_ip) (count_over_time({job="pfsense-filterlog", zone="wan", direction="in", action=~"block|reject", parse="ok"} | src_ip!="" [1h])))'
       - record: pfsense:firewall_parse_failed:count1m
