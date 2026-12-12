@@ -1,0 +1,791 @@
+{
+ "synthetic": true,
+ "about": "Synthetic Suricata 8 EVE events for tests/suricata-eve.py (work package #542). Every address is private (RFC 1918, a VPN /24) or a documentation address (RFC 5737, RFC 3849); every signature is made up and says (synthetic). Each 'eve' object is sent as Suricata writes it: compact JSON on one line. 'labels' and 'metadata' are what services/observability/suricata-eve.alloy must produce (job and sensor are fixed); 'timestamp' is the entry's time when the event carries one.",
+ "events": [
+  {
+   "name": "LAN host to a public address: ET MALWARE, severity 1",
+   "eve": {
+    "timestamp": "2026-12-12T10:11:12.123456+0000",
+    "flow_id": 1650000000000001,
+    "in_iface": "igc0",
+    "event_type": "alert",
+    "src_ip": "192.168.0.23",
+    "src_port": 51544,
+    "dest_ip": "203.0.113.50",
+    "dest_port": 443,
+    "proto": "TCP",
+    "pkt_src": "wire/pcap",
+    "app_proto": "tls",
+    "direction": "to_server",
+    "alert": {
+     "action": "allowed",
+     "gid": 1,
+     "signature_id": 2027758,
+     "rev": 4,
+     "signature": "ET MALWARE Synthetic Test Beacon (synthetic)",
+     "category": "A Network Trojan was detected",
+     "severity": 1,
+     "metadata": {
+      "signature_severity": [
+       "Major"
+      ],
+      "created_at": [
+       "2024_01_01"
+      ],
+      "updated_at": [
+       "2026_11_30"
+      ]
+     }
+    },
+    "flow": {
+     "pkts_toserver": 3,
+     "pkts_toclient": 2,
+     "bytes_toserver": 420,
+     "bytes_toclient": 310,
+     "start": "2026-12-12T10:11:12.123456+0000",
+     "src_ip": "192.168.0.23",
+     "dest_ip": "203.0.113.50",
+     "src_port": 51544,
+     "dest_port": 443
+    }
+   },
+   "labels": {
+    "interface": "igc0",
+    "event_type": "alert",
+    "severity": "1"
+   },
+   "metadata": {
+    "src_ip": "192.168.0.23",
+    "src_port": "51544",
+    "dest_ip": "203.0.113.50",
+    "dest_port": "443",
+    "proto": "TCP",
+    "app_proto": "tls",
+    "direction": "to_server",
+    "flow_id": "1650000000000001",
+    "signature_id": "2027758",
+    "signature_rev": "4",
+    "gid": "1",
+    "signature": "ET MALWARE Synthetic Test Beacon (synthetic)",
+    "category": "A Network Trojan was detected",
+    "alert_action": "allowed"
+   },
+   "timestamp": "2026-12-12T10:11:12.123456Z"
+  },
+  {
+   "name": "public source to a LAN host, two CVE references, the largest 64-bit flow id",
+   "eve": {
+    "timestamp": "2026-12-12T10:12:00.000001+0000",
+    "flow_id": 18446744073709551615,
+    "in_iface": "igc0",
+    "event_type": "alert",
+    "src_ip": "198.51.100.7",
+    "src_port": 40000,
+    "dest_ip": "192.168.0.40",
+    "dest_port": 8080,
+    "proto": "TCP",
+    "pkt_src": "wire/pcap",
+    "app_proto": "http",
+    "direction": "to_server",
+    "alert": {
+     "action": "allowed",
+     "gid": 1,
+     "signature_id": 2034647,
+     "rev": 3,
+     "signature": "ET EXPLOIT Synthetic Log4j JNDI Probe (synthetic)",
+     "category": "Attempted Administrator Privilege Gain",
+     "severity": 1,
+     "metadata": {
+      "signature_severity": [
+       "Major"
+      ],
+      "created_at": [
+       "2024_01_01"
+      ],
+      "updated_at": [
+       "2026_11_30"
+      ],
+      "cve": [
+       "CVE_2021_44228",
+       "CVE_2021_45046"
+      ]
+     }
+    },
+    "flow": {
+     "pkts_toserver": 3,
+     "pkts_toclient": 2,
+     "bytes_toserver": 420,
+     "bytes_toclient": 310,
+     "start": "2026-12-12T10:12:00.000001+0000",
+     "src_ip": "198.51.100.7",
+     "dest_ip": "192.168.0.40",
+     "src_port": 40000,
+     "dest_port": 8080
+    }
+   },
+   "labels": {
+    "interface": "igc0",
+    "event_type": "alert",
+    "severity": "1"
+   },
+   "metadata": {
+    "src_ip": "198.51.100.7",
+    "src_port": "40000",
+    "dest_ip": "192.168.0.40",
+    "dest_port": "8080",
+    "proto": "TCP",
+    "app_proto": "http",
+    "direction": "to_server",
+    "flow_id": "18446744073709551615",
+    "signature_id": "2034647",
+    "signature_rev": "3",
+    "gid": "1",
+    "signature": "ET EXPLOIT Synthetic Log4j JNDI Probe (synthetic)",
+    "category": "Attempted Administrator Privilege Gain",
+    "alert_action": "allowed",
+    "cve": "CVE-2021-44228,CVE-2021-45046"
+   },
+   "timestamp": "2026-12-12T10:12:00.000001Z"
+  },
+  {
+   "name": "IPv6: a LAN host's global address to a public resolver, severity 2",
+   "eve": {
+    "timestamp": "2026-12-12T10:13:30.500000+0000",
+    "flow_id": 42,
+    "in_iface": "igc0",
+    "event_type": "alert",
+    "src_ip": "2001:db8:10::23",
+    "src_port": 50000,
+    "dest_ip": "2001:db8:ffff::53",
+    "dest_port": 53,
+    "proto": "UDP",
+    "pkt_src": "wire/pcap",
+    "app_proto": "dns",
+    "direction": "to_server",
+    "alert": {
+     "action": "allowed",
+     "gid": 1,
+     "signature_id": 2014169,
+     "rev": 6,
+     "signature": "ET INFO Synthetic Dynamic DNS Query (synthetic)",
+     "category": "Potentially Bad Traffic",
+     "severity": 2,
+     "metadata": {
+      "signature_severity": [
+       "Major"
+      ],
+      "created_at": [
+       "2024_01_01"
+      ],
+      "updated_at": [
+       "2026_11_30"
+      ]
+     }
+    },
+    "flow": {
+     "pkts_toserver": 3,
+     "pkts_toclient": 2,
+     "bytes_toserver": 420,
+     "bytes_toclient": 310,
+     "start": "2026-12-12T10:13:30.500000+0000",
+     "src_ip": "2001:db8:10::23",
+     "dest_ip": "2001:db8:ffff::53",
+     "src_port": 50000,
+     "dest_port": 53
+    }
+   },
+   "labels": {
+    "interface": "igc0",
+    "event_type": "alert",
+    "severity": "2"
+   },
+   "metadata": {
+    "src_ip": "2001:db8:10::23",
+    "src_port": "50000",
+    "dest_ip": "2001:db8:ffff::53",
+    "dest_port": "53",
+    "proto": "UDP",
+    "app_proto": "dns",
+    "direction": "to_server",
+    "flow_id": "42",
+    "signature_id": "2014169",
+    "signature_rev": "6",
+    "gid": "1",
+    "signature": "ET INFO Synthetic Dynamic DNS Query (synthetic)",
+    "category": "Potentially Bad Traffic",
+    "alert_action": "allowed"
+   },
+   "timestamp": "2026-12-12T10:13:30.5Z"
+  },
+  {
+   "name": "on the WAN (a later stage): a scan, severity 3",
+   "eve": {
+    "timestamp": "2026-12-12T10:14:00.000000+0000",
+    "flow_id": 7,
+    "in_iface": "re0",
+    "event_type": "alert",
+    "src_ip": "203.0.113.200",
+    "src_port": 33333,
+    "dest_ip": "198.51.100.1",
+    "dest_port": 22,
+    "proto": "TCP",
+    "pkt_src": "wire/pcap",
+    "direction": "to_server",
+    "alert": {
+     "action": "allowed",
+     "gid": 1,
+     "signature_id": 2001219,
+     "rev": 20,
+     "signature": "ET SCAN Synthetic SSH Scan (synthetic)",
+     "category": "Attempted Information Leak",
+     "severity": 3,
+     "metadata": {
+      "signature_severity": [
+       "Major"
+      ],
+      "created_at": [
+       "2024_01_01"
+      ],
+      "updated_at": [
+       "2026_11_30"
+      ]
+     }
+    },
+    "flow": {
+     "pkts_toserver": 3,
+     "pkts_toclient": 2,
+     "bytes_toserver": 420,
+     "bytes_toclient": 310,
+     "start": "2026-12-12T10:14:00.000000+0000",
+     "src_ip": "203.0.113.200",
+     "dest_ip": "198.51.100.1",
+     "src_port": 33333,
+     "dest_port": 22
+    }
+   },
+   "labels": {
+    "interface": "re0",
+    "event_type": "alert",
+    "severity": "3"
+   },
+   "metadata": {
+    "src_ip": "203.0.113.200",
+    "src_port": "33333",
+    "dest_ip": "198.51.100.1",
+    "dest_port": "22",
+    "proto": "TCP",
+    "direction": "to_server",
+    "flow_id": "7",
+    "signature_id": "2001219",
+    "signature_rev": "20",
+    "gid": "1",
+    "signature": "ET SCAN Synthetic SSH Scan (synthetic)",
+    "category": "Attempted Information Leak",
+    "alert_action": "allowed"
+   },
+   "timestamp": "2026-12-12T10:14:00Z"
+  },
+  {
+   "name": "ICMP without ports, severity 4",
+   "eve": {
+    "timestamp": "2026-12-12T10:14:30.250000+0000",
+    "flow_id": 8,
+    "in_iface": "igc0",
+    "event_type": "alert",
+    "src_ip": "192.168.0.50",
+    "dest_ip": "192.0.2.9",
+    "proto": "ICMP",
+    "pkt_src": "wire/pcap",
+    "direction": "to_server",
+    "alert": {
+     "action": "allowed",
+     "gid": 1,
+     "signature_id": 2100366,
+     "rev": 8,
+     "signature": "GPL ICMP_INFO Synthetic PING (synthetic)",
+     "category": "Misc activity",
+     "severity": 4,
+     "metadata": {
+      "signature_severity": [
+       "Major"
+      ],
+      "created_at": [
+       "2024_01_01"
+      ],
+      "updated_at": [
+       "2026_11_30"
+      ]
+     }
+    },
+    "flow": {
+     "pkts_toserver": 3,
+     "pkts_toclient": 2,
+     "bytes_toserver": 420,
+     "bytes_toclient": 310,
+     "start": "2026-12-12T10:14:30.250000+0000",
+     "src_ip": "192.168.0.50",
+     "dest_ip": "192.0.2.9",
+     "src_port": 0,
+     "dest_port": 0
+    }
+   },
+   "labels": {
+    "interface": "igc0",
+    "event_type": "alert",
+    "severity": "4"
+   },
+   "metadata": {
+    "src_ip": "192.168.0.50",
+    "dest_ip": "192.0.2.9",
+    "proto": "ICMP",
+    "direction": "to_server",
+    "flow_id": "8",
+    "signature_id": "2100366",
+    "signature_rev": "8",
+    "gid": "1",
+    "signature": "GPL ICMP_INFO Synthetic PING (synthetic)",
+    "category": "Misc activity",
+    "alert_action": "allowed"
+   },
+   "timestamp": "2026-12-12T10:14:30.25Z"
+  },
+  {
+   "name": "an alert with action blocked (never expected in IDS mode): kept, visible in alert_action",
+   "eve": {
+    "timestamp": "2026-12-12T10:15:00.000000+0000",
+    "flow_id": 9,
+    "in_iface": "igc0",
+    "event_type": "alert",
+    "src_ip": "192.168.0.23",
+    "src_port": 51545,
+    "dest_ip": "203.0.113.51",
+    "dest_port": 80,
+    "proto": "TCP",
+    "pkt_src": "wire/pcap",
+    "direction": "to_server",
+    "alert": {
+     "action": "blocked",
+     "gid": 1,
+     "signature_id": 2999999,
+     "rev": 1,
+     "signature": "Synthetic rule (synthetic)",
+     "category": "Misc activity",
+     "severity": 2,
+     "metadata": {
+      "signature_severity": [
+       "Major"
+      ],
+      "created_at": [
+       "2024_01_01"
+      ],
+      "updated_at": [
+       "2026_11_30"
+      ]
+     }
+    },
+    "flow": {
+     "pkts_toserver": 3,
+     "pkts_toclient": 2,
+     "bytes_toserver": 420,
+     "bytes_toclient": 310,
+     "start": "2026-12-12T10:15:00.000000+0000",
+     "src_ip": "192.168.0.23",
+     "dest_ip": "203.0.113.51",
+     "src_port": 51545,
+     "dest_port": 80
+    }
+   },
+   "labels": {
+    "interface": "igc0",
+    "event_type": "alert",
+    "severity": "2"
+   },
+   "metadata": {
+    "src_ip": "192.168.0.23",
+    "src_port": "51545",
+    "dest_ip": "203.0.113.51",
+    "dest_port": "80",
+    "proto": "TCP",
+    "direction": "to_server",
+    "flow_id": "9",
+    "signature_id": "2999999",
+    "signature_rev": "1",
+    "gid": "1",
+    "signature": "Synthetic rule (synthetic)",
+    "category": "Misc activity",
+    "alert_action": "blocked"
+   },
+   "timestamp": "2026-12-12T10:15:00Z"
+  },
+  {
+   "name": "an alert with an out-of-range severity: severity none, metadata kept",
+   "eve": {
+    "timestamp": "2026-12-12T10:15:30.000000+0000",
+    "flow_id": 10,
+    "in_iface": "igc0",
+    "event_type": "alert",
+    "src_ip": "192.168.0.23",
+    "src_port": 1,
+    "dest_ip": "192.168.0.24",
+    "dest_port": 2,
+    "proto": "TCP",
+    "pkt_src": "wire/pcap",
+    "direction": "to_server",
+    "alert": {
+     "action": "allowed",
+     "gid": 1,
+     "signature_id": 2999998,
+     "rev": 1,
+     "signature": "Synthetic out-of-range severity (synthetic)",
+     "category": "Misc activity",
+     "severity": 9,
+     "metadata": {
+      "signature_severity": [
+       "Major"
+      ],
+      "created_at": [
+       "2024_01_01"
+      ],
+      "updated_at": [
+       "2026_11_30"
+      ]
+     }
+    },
+    "flow": {
+     "pkts_toserver": 3,
+     "pkts_toclient": 2,
+     "bytes_toserver": 420,
+     "bytes_toclient": 310,
+     "start": "2026-12-12T10:15:30.000000+0000",
+     "src_ip": "192.168.0.23",
+     "dest_ip": "192.168.0.24",
+     "src_port": 1,
+     "dest_port": 2
+    }
+   },
+   "labels": {
+    "interface": "igc0",
+    "event_type": "alert",
+    "severity": "none"
+   },
+   "metadata": {
+    "src_ip": "192.168.0.23",
+    "src_port": "1",
+    "dest_ip": "192.168.0.24",
+    "dest_port": "2",
+    "proto": "TCP",
+    "direction": "to_server",
+    "flow_id": "10",
+    "signature_id": "2999998",
+    "signature_rev": "1",
+    "gid": "1",
+    "signature": "Synthetic out-of-range severity (synthetic)",
+    "category": "Misc activity",
+    "alert_action": "allowed"
+   },
+   "timestamp": "2026-12-12T10:15:30Z"
+  },
+  {
+   "name": "anomaly: a decoder event",
+   "eve": {
+    "timestamp": "2026-12-12T10:16:00.000100+0000",
+    "in_iface": "igc0",
+    "event_type": "anomaly",
+    "src_ip": "192.168.0.60",
+    "src_port": 0,
+    "dest_ip": "192.0.2.10",
+    "dest_port": 0,
+    "proto": "TCP",
+    "pkt_src": "wire/pcap",
+    "anomaly": {
+     "type": "decode",
+     "event": "decoder.ipv4.trunc_pkt",
+     "layer": "proto_detect"
+    }
+   },
+   "labels": {
+    "interface": "igc0",
+    "event_type": "anomaly",
+    "severity": "none"
+   },
+   "metadata": {
+    "src_ip": "192.168.0.60",
+    "src_port": "0",
+    "dest_ip": "192.0.2.10",
+    "dest_port": "0",
+    "proto": "TCP",
+    "anomaly_type": "decode",
+    "anomaly_event": "decoder.ipv4.trunc_pkt",
+    "anomaly_layer": "proto_detect"
+   },
+   "timestamp": "2026-12-12T10:16:00.0001Z"
+  },
+  {
+   "name": "anomaly: an application-layer event with a flow",
+   "eve": {
+    "timestamp": "2026-12-12T10:16:30.000000+0000",
+    "flow_id": 11,
+    "in_iface": "igc0",
+    "event_type": "anomaly",
+    "src_ip": "192.168.0.61",
+    "src_port": 40001,
+    "dest_ip": "203.0.113.60",
+    "dest_port": 443,
+    "proto": "TCP",
+    "app_proto": "tls",
+    "anomaly": {
+     "app_proto": "tls",
+     "type": "applayer",
+     "event": "INVALID_RECORD_TYPE",
+     "layer": "proto_parser"
+    }
+   },
+   "labels": {
+    "interface": "igc0",
+    "event_type": "anomaly",
+    "severity": "none"
+   },
+   "metadata": {
+    "src_ip": "192.168.0.61",
+    "src_port": "40001",
+    "dest_ip": "203.0.113.60",
+    "dest_port": "443",
+    "proto": "TCP",
+    "app_proto": "tls",
+    "flow_id": "11",
+    "anomaly_type": "applayer",
+    "anomaly_event": "INVALID_RECORD_TYPE",
+    "anomaly_layer": "proto_parser"
+   },
+   "timestamp": "2026-12-12T10:16:30Z"
+  },
+  {
+   "name": "stats: counters as metadata, no interface",
+   "eve": {
+    "timestamp": "2026-12-12T10:17:00.000000+0000",
+    "event_type": "stats",
+    "stats": {
+     "uptime": 3600,
+     "capture": {
+      "kernel_packets": 1234567,
+      "kernel_drops": 12,
+      "kernel_ifdrops": 0
+     },
+     "decoder": {
+      "pkts": 1234555,
+      "bytes": 987654321,
+      "invalid": 3,
+      "ipv4": 1200000,
+      "ipv6": 34555,
+      "tcp": 1000000,
+      "udp": 230000
+     },
+     "flow": {
+      "memuse": 7340032,
+      "tcp": 4100,
+      "udp": 2200
+     },
+     "detect": {
+      "engines": [
+       {
+        "id": 0,
+        "last_reload": "2026-12-12T09:17:00.000000+0000",
+        "rules_loaded": 41000,
+        "rules_failed": 0,
+        "rules_skipped": 0
+       }
+      ],
+      "alert": 17,
+      "alert_queue_overflow": 0,
+      "alerts_suppressed": 0
+     },
+     "tcp": {
+      "sessions": 4100,
+      "ssn_memcap_drop": 0,
+      "reassembly_gap": 2,
+      "memuse": 6029312,
+      "reassembly_memuse": 1048576
+     }
+    }
+   },
+   "labels": {
+    "interface": "none",
+    "event_type": "stats",
+    "severity": "none"
+   },
+   "metadata": {
+    "uptime": "3600",
+    "kernel_packets": "1234567",
+    "kernel_drops": "12",
+    "decoder_packets": "1234555",
+    "detect_alerts": "17"
+   },
+   "timestamp": "2026-12-12T10:17:00Z"
+  },
+  {
+   "name": "flow (off at first): the type is in the list",
+   "eve": {
+    "timestamp": "2026-12-12T10:18:00.000000+0000",
+    "flow_id": 12,
+    "in_iface": "igc0",
+    "event_type": "flow",
+    "src_ip": "192.168.0.70",
+    "src_port": 40002,
+    "dest_ip": "192.0.2.20",
+    "dest_port": 123,
+    "proto": "UDP",
+    "app_proto": "ntp",
+    "flow": {
+     "pkts_toserver": 1,
+     "pkts_toclient": 1,
+     "bytes_toserver": 90,
+     "bytes_toclient": 90,
+     "start": "2026-12-12T10:17:00.000000+0000",
+     "end": "2026-12-12T10:17:00.100000+0000",
+     "age": 0,
+     "state": "established",
+     "reason": "timeout",
+     "alerted": false
+    }
+   },
+   "labels": {
+    "interface": "igc0",
+    "event_type": "flow",
+    "severity": "none"
+   },
+   "metadata": {
+    "src_ip": "192.168.0.70",
+    "src_port": "40002",
+    "dest_ip": "192.0.2.20",
+    "dest_port": "123",
+    "proto": "UDP",
+    "app_proto": "ntp",
+    "flow_id": "12"
+   },
+   "timestamp": "2026-12-12T10:18:00Z"
+  },
+  {
+   "name": "an unknown event type and interface: other, other",
+   "eve": {
+    "timestamp": "2026-12-12T10:19:00.000000+0000",
+    "in_iface": "ovpns1",
+    "event_type": "something_new",
+    "src_ip": "10.8.0.2",
+    "dest_ip": "10.8.0.1",
+    "proto": "UDP"
+   },
+   "labels": {
+    "interface": "other",
+    "event_type": "other",
+    "severity": "none"
+   },
+   "metadata": {
+    "src_ip": "10.8.0.2",
+    "dest_ip": "10.8.0.1",
+    "proto": "UDP"
+   },
+   "timestamp": "2026-12-12T10:19:00Z"
+  },
+  {
+   "name": "a drop event (never expected in IDS mode): its own type",
+   "eve": {
+    "timestamp": "2026-12-12T10:19:30.000000+0000",
+    "flow_id": 13,
+    "in_iface": "igc0",
+    "event_type": "drop",
+    "src_ip": "192.168.0.71",
+    "src_port": 1000,
+    "dest_ip": "203.0.113.70",
+    "dest_port": 80,
+    "proto": "TCP",
+    "drop": {
+     "len": 60,
+     "tos": 0,
+     "ttl": 64,
+     "ipid": 1,
+     "syn": true,
+     "reason": "rules"
+    }
+   },
+   "labels": {
+    "interface": "igc0",
+    "event_type": "drop",
+    "severity": "none"
+   },
+   "metadata": {
+    "src_ip": "192.168.0.71",
+    "src_port": "1000",
+    "dest_ip": "203.0.113.70",
+    "dest_port": "80",
+    "proto": "TCP",
+    "flow_id": "13"
+   },
+   "timestamp": "2026-12-12T10:19:30Z"
+  },
+  {
+   "name": "an EVE event without its timestamp: the syslog header's time",
+   "eve": {
+    "event_type": "alert",
+    "in_iface": "igc0",
+    "src_ip": "192.168.0.80",
+    "dest_ip": "192.168.0.81",
+    "proto": "TCP",
+    "alert": {
+     "action": "allowed",
+     "gid": 1,
+     "signature_id": 1,
+     "rev": 1,
+     "signature": "Synthetic (synthetic)",
+     "category": "Misc activity",
+     "severity": 3
+    }
+   },
+   "labels": {
+    "interface": "igc0",
+    "event_type": "alert",
+    "severity": "3"
+   },
+   "metadata": {
+    "src_ip": "192.168.0.80",
+    "dest_ip": "192.168.0.81",
+    "proto": "TCP",
+    "signature_id": "1",
+    "signature_rev": "1",
+    "gid": "1",
+    "signature": "Synthetic (synthetic)",
+    "category": "Misc activity",
+    "alert_action": "allowed"
+   }
+  },
+  {
+   "name": "not JSON (a truncated line): invalid, no metadata",
+   "raw": "{\"timestamp\":\"2026-12-12T10:20:00.000000+0000\",\"event_type\":\"alert\",\"src_ip\":\"192.168.0.9",
+   "labels": {
+    "interface": "none",
+    "event_type": "invalid",
+    "severity": "none"
+   },
+   "metadata": {}
+  },
+  {
+   "name": "a syslog-ng internal message: invalid, no metadata",
+   "raw": "syslog-ng starting up; version='4.8.1' (synthetic)",
+   "labels": {
+    "interface": "none",
+    "event_type": "invalid",
+    "severity": "none"
+   },
+   "metadata": {}
+  },
+  {
+   "name": "JSON without an event type: invalid, no metadata",
+   "raw": "{\"note\":\"synthetic\",\"src_ip\":\"192.168.0.10\"}",
+   "labels": {
+    "interface": "none",
+    "event_type": "invalid",
+    "severity": "none"
+   },
+   "metadata": {}
+  }
+ ]
+}
