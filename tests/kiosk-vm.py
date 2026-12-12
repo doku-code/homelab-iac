@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
 """The rack display's kiosk VM (#465), offline: what is declared and what is gated.
 
-- The root (terraform/stacks/kiosk): the profile of directive AE on the shared module, the allocation left to the lead
-  (no default VMID or address), the hardware variables null or empty by default and refused until the module can
-  express them, no host-specific identifier in the root, start on boot off. The plans themselves are the root's tofu
+- The root (terraform/stacks/kiosk): the profile of directive AE on the shared module (v1.5.0), the allocation left to
+  the lead (no default VMID or address), the hardware variables null or empty by default and passed to the module's
+  passthrough inputs, no host-specific identifier in the root, start on boot off. The plans themselves are the root's tofu
   test (make kiosk-check).
 - The resource mappings and the host play: approval-gated Make targets, never reached by a default target, a test or
   the validation workflow; the role refuses without approval (check mode aside), touches no boot configuration and has
@@ -51,7 +51,7 @@ def test_root():
     main = (STACK / "main.tf").read_text()
     variables = (STACK / "variables.tf").read_text()
     # The shared guest module, pinned by commit with its tag beside it; no VM resource of the root's own.
-    assert re.search(r'source = "git::https://git\.doku-lab\.net/doku-automation/doku-tofu-modules\.git//modules/headless-vm\?ref=[0-9a-f]{40}" # v1\.4\.0', main)
+    assert re.search(r'source = "git::https://git\.doku-lab\.net/doku-automation/doku-tofu-modules\.git//modules/headless-vm\?ref=[0-9a-f]{40}" # v1\.5\.0', main)
     code = "\n".join(line.split("#")[0] for line in main.splitlines())
     assert "proxmox_virtual_environment_vm" not in code and not re.search(r"\b(hostpci|usb|efi_disk|vga)\s*\{", code)
     # Directive AE's profile, start on boot off, the guest agent and serial console of the module.
@@ -70,8 +70,8 @@ def test_root():
     assert 'var.ipv4 == "192.168.0.${var.vm_id - 300}/24"' in variable(variables, "ipv4")
     example = (STACK / "terraform.tfvars.example").read_text()
     assert "vm_id            = 356" in example and 'ipv4             = "192.168.0.56/24"' in example, "the proposal is visible"
-    # The hardware: null, empty and seabios by default; only mapping names, never a host's address; refused until the
-    # module carries the inputs.
+    # The hardware: null, empty and seabios by default; only mapping names, never a host's address; passed to the
+    # module's v1.5.0 inputs (every one at the module's default while the variables are at theirs).
     assert re.search(r"default\s+= null\n", variable(variables, "display_mapping"))
     assert re.search(r"default\s+= \[\]\n", variable(variables, "touch_mappings"))
     assert re.search(r'default\s+= "seabios"\n', variable(variables, "firmware"))
@@ -85,20 +85,31 @@ def test_root():
     assert "condition     = var.display_mapping == null || var.hook_script != null" in hook_check
     assert 'var.display_mapping == "kiosk-display"' in variable(variables, "display_mapping")
     assert 'contains(["kiosk-touch", "kiosk-hid"], m)' in variable(variables, "touch_mappings")
-    assert "precondition" in main and "condition     = !local.hardware_requested" in main
+    assert "hardware_requested" not in main and "hardware_stage" not in main, "the second stage is no longer refused"
+    for line in ("bios                = local.hardware.firmware", "efi_disk            = local.hardware.efi_disk",
+                 "vga_type            = local.hardware.vga_type", "hostpci             = local.hardware.hostpci",
+                 "usb                 = local.hardware.usb", "hook_script_file_id = local.hardware.hook_script"):
+        assert line in main, line
+    assert 'efi_disk = var.firmware == "ovmf" ? { datastore_id = var.disk_datastore, pre_enrolled_keys = false } : null' in main
+    assert 'vga_type = var.display_mapping == null ? null : "std"' in main, "the virtual display kept beside the adapter"
+    assert "xvga" not in code, "the virtual display stays primary: no xvga"
     for path in STACK.rglob("*"):
         if path.is_file() and path.suffix in (".tf", ".example"):
             text = path.read_text()
             assert not re.search(r"\b0000:[0-9a-f]{2}:[0-9a-f]{2}", text), f"{path}: a host PCI address"
             assert not re.search(r"\b(1002:1681|27c0:0859|1b1c:1d0d)\b", text), f"{path}: a host device id"
     tests = (STACK / "tests/kiosk.tftest.hcl").read_text()
-    for run in ("infra_kiosk_01_on_pve_lab", "the_display_waits_for_the_module", "the_display_needs_the_hook",
-                "the_touch_devices_wait_for_the_module", "uefi_waits_for_the_module", "a_host_address_is_not_a_mapping",
-                "a_hook_elsewhere_is_refused", "the_cloud_kernel_image_is_refused", "the_second_stage_applies_on_a_stopped_vm"):
+    for run in ("infra_kiosk_01_on_pve_lab", "the_passthrough_stage", "the_display_needs_the_hook", "touch_devices_alone",
+                "uefi_alone", "a_host_address_is_not_a_mapping", "a_hook_elsewhere_is_refused",
+                "the_cloud_kernel_image_is_refused", "the_second_stage_applies_on_a_stopped_vm"):
         assert f'run "{run}"' in tests, run
-    assert "length(module.guest.vm.hostpci) == 0" in tests and "length(module.guest.vm.usb) == 0" in tests
-    print("PASS: the kiosk root: directive AE's profile on headless-vm v1.4.0, allocation left to the lead (proposal 356/.56), "
-          "start on boot off, no host identifier with the defaults, the second stage refused until the module has its inputs")
+    for check in ("length(module.guest.vm.hostpci) == 0", "length(module.guest.vm.usb) == 0", "length(module.guest.vm.efi_disk) == 0",
+                  "length(module.guest.vm.vga) == 0", 'module.guest.vm.hostpci[1].mapping == "kiosk-display-audio"',
+                  'module.guest.vm.hook_script_file_id == "local:snippets/kiosk-display.sh"'):
+        assert check in tests, check
+    assert "hardware_stage" not in tests
+    print("PASS: the kiosk root: directive AE's profile on headless-vm v1.5.0, allocation left to the lead (proposal 356/.56), "
+          "start on boot off, no host identifier with the defaults, the second stage through the module's passthrough inputs")
 
 
 def test_gates():
@@ -366,7 +377,7 @@ def test_no_ha_and_documents():
                     "## No high availability"):
         assert heading in runbook, heading
     for heading in ("## Findings", "## Selected approach", "## Alternatives", "## Known from sources, and what only a trial shows",
-                    "## What the shared module lacks", "## Operator decision"):
+                    "## The shared module's passthrough inputs", "## Operator decision"):
         assert heading in design, heading
     for workload in ("k3s-server-03", "pg-02", "dns-02"):
         assert workload in design, workload

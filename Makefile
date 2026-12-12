@@ -1064,7 +1064,7 @@ validation-guest-configure:
 
 # ─────────────────────────────────────────────
 # The rack display's kiosk VM (#465; docs/architecture/kiosk-display.md, runbook docs/guides/kiosk-vm.md, OpenTofu on
-# doku-tofu-modules v1.4.0): infra-kiosk-01 on pve-lab, on its virtual display until the operator decides the host
+# doku-tofu-modules v1.5.0): infra-kiosk-01 on pve-lab, on its virtual display until the operator decides the host
 # steps. Order of a first deployment:
 #   make kiosk-plan KIOSK_ALLOCATION_REVIEWED=yes KIOSK_NEW_STATE=yes MGMT_INPUT_SOURCE=…
 #   make kiosk-apply KIOSK_APPLY_APPROVED=yes KIOSK_PLAN_SHA256=<printed by the plan> MGMT_INPUT_SOURCE=…
@@ -1074,7 +1074,7 @@ validation-guest-configure:
 #   make kiosk-mappings KIOSK_MAPPINGS_APPROVED=yes          cluster resource mappings, no change on a running guest
 #   make kiosk-display-host KIOSK_DISPLAY_HOST_APPROVED=yes   pve-lab's hand-over files (KIOSK_DISPLAY_STATE=absent: inverse)
 #   the rehearsal without a VM (runbook), then a plan of the root with started = false and display_mapping,
-#   hook_script, touch_mappings and firmware set (needs the module's new inputs).
+#   hook_script, touch_mappings and firmware set, firmware first (runbook, steps 5 and 6).
 # ─────────────────────────────────────────────
 KIOSK_DIR := terraform/stacks/kiosk
 KIOSK_PLAN := kiosk.tfplan
