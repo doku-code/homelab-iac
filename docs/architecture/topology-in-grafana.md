@@ -200,7 +200,7 @@ the VM's) and to the NetBox object.
     `cilium.yaml.j2`, and add `hubble_flows_processed_total` to the allow-list of `cluster.alloy`; nothing else.
     Restarts the Cilium agents once (cluster-wide).
   - **Its cost, bounded.** The hour of flows could not be read: each agent's buffer holds 4,095 flows. In one node's
-    buffer (2026-12-12 00:40Z): 114 distinct source and destination pairs, 26 of them workload to workload, 30
+    buffer (2026-12-12, about 00:35Z): 114 distinct source and destination pairs, 26 of them workload to workload, 30
     distinct endpoints, a lower bound for one node. Estimate for three nodes and a day: a few hundred pairs, times
     the `protocol`, `type`, `subtype`, `verdict` combinations a pair shows (mostly one to three): of the order of
     1,000 series, under 10 % of today's 12,929. The bound is measured, not trusted: after the change, read
