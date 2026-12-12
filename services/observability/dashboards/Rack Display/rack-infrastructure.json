@@ -108,7 +108,7 @@
       "targets": [
         {
           "refId": "A",
-          "expr": "(count(node_uname_info{job=\"integrations/unix\",instance=~\"pve-.+\"})) or vector(-1)",
+          "expr": "max(count(node_uname_info{job=\"integrations/unix\",instance=~\"pve-.+\"})) or vector(-1)",
           "datasource": {
             "type": "prometheus",
             "uid": "prometheus"
@@ -267,7 +267,7 @@
       "targets": [
         {
           "refId": "A",
-          "expr": "(max(100 * (1 - avg by (instance) (rate(node_cpu_seconds_total{job=\"integrations/unix\",mode=\"idle\"}[5m]))))) or vector(-1)",
+          "expr": "max(max(100 * (1 - avg by (instance) (rate(node_cpu_seconds_total{job=\"integrations/unix\",mode=\"idle\"}[5m]))))) or vector(-1)",
           "datasource": {
             "type": "prometheus",
             "uid": "prometheus"
@@ -357,7 +357,7 @@
       "targets": [
         {
           "refId": "A",
-          "expr": "(max(100 * (1 - node_memory_MemAvailable_bytes{job=\"integrations/unix\"} / node_memory_MemTotal_bytes{job=\"integrations/unix\"}))) or vector(-1)",
+          "expr": "max(max(100 * (1 - node_memory_MemAvailable_bytes{job=\"integrations/unix\"} / node_memory_MemTotal_bytes{job=\"integrations/unix\"}))) or vector(-1)",
           "datasource": {
             "type": "prometheus",
             "uid": "prometheus"
@@ -447,7 +447,7 @@
       "targets": [
         {
           "refId": "A",
-          "expr": "(max(100 * (1 - node_filesystem_avail_bytes{job=\"integrations/unix\",fstype!=\"\"} / node_filesystem_size_bytes{job=\"integrations/unix\",fstype!=\"\"}))) or vector(-1)",
+          "expr": "max(max(100 * (1 - node_filesystem_avail_bytes{job=\"integrations/unix\",fstype!=\"\"} / node_filesystem_size_bytes{job=\"integrations/unix\",fstype!=\"\"}))) or vector(-1)",
           "datasource": {
             "type": "prometheus",
             "uid": "prometheus"
@@ -537,7 +537,7 @@
       "targets": [
         {
           "refId": "A",
-          "expr": "(100 * (1 - avg by (instance) (rate(node_cpu_seconds_total{job=\"integrations/unix\",mode=\"idle\"}[5m])))) and on(instance) topk(1, avg_over_time((100 * (1 - avg by (instance) (rate(node_cpu_seconds_total{job=\"integrations/unix\",mode=\"idle\"}[5m]))))[1h:5m]))",
+          "expr": "topk_avg(1, 100 * (1 - avg by (instance) (rate(node_cpu_seconds_total{job=\"integrations/unix\",mode=\"idle\"}[5m]))))",
           "datasource": {
             "type": "prometheus",
             "uid": "prometheus"
@@ -548,7 +548,7 @@
         },
         {
           "refId": "B",
-          "expr": "(100 * (1 - avg by (instance) (rate(node_cpu_seconds_total{job=\"integrations/unix\",mode=\"idle\"}[5m])))) and on(instance) (topk(2, avg_over_time((100 * (1 - avg by (instance) (rate(node_cpu_seconds_total{job=\"integrations/unix\",mode=\"idle\"}[5m]))))[1h:5m])) unless topk(1, avg_over_time((100 * (1 - avg by (instance) (rate(node_cpu_seconds_total{job=\"integrations/unix\",mode=\"idle\"}[5m]))))[1h:5m])))",
+          "expr": "(topk_avg(2, 100 * (1 - avg by (instance) (rate(node_cpu_seconds_total{job=\"integrations/unix\",mode=\"idle\"}[5m])))) unless topk_avg(1, 100 * (1 - avg by (instance) (rate(node_cpu_seconds_total{job=\"integrations/unix\",mode=\"idle\"}[5m])))))",
           "datasource": {
             "type": "prometheus",
             "uid": "prometheus"
@@ -559,7 +559,7 @@
         },
         {
           "refId": "C",
-          "expr": "(100 * (1 - avg by (instance) (rate(node_cpu_seconds_total{job=\"integrations/unix\",mode=\"idle\"}[5m])))) and on(instance) (topk(3, avg_over_time((100 * (1 - avg by (instance) (rate(node_cpu_seconds_total{job=\"integrations/unix\",mode=\"idle\"}[5m]))))[1h:5m])) unless topk(2, avg_over_time((100 * (1 - avg by (instance) (rate(node_cpu_seconds_total{job=\"integrations/unix\",mode=\"idle\"}[5m]))))[1h:5m])))",
+          "expr": "(topk_avg(3, 100 * (1 - avg by (instance) (rate(node_cpu_seconds_total{job=\"integrations/unix\",mode=\"idle\"}[5m])))) unless topk_avg(2, 100 * (1 - avg by (instance) (rate(node_cpu_seconds_total{job=\"integrations/unix\",mode=\"idle\"}[5m])))))",
           "datasource": {
             "type": "prometheus",
             "uid": "prometheus"
@@ -570,7 +570,7 @@
         },
         {
           "refId": "D",
-          "expr": "(100 * (1 - avg by (instance) (rate(node_cpu_seconds_total{job=\"integrations/unix\",mode=\"idle\"}[5m])))) and on(instance) (topk(4, avg_over_time((100 * (1 - avg by (instance) (rate(node_cpu_seconds_total{job=\"integrations/unix\",mode=\"idle\"}[5m]))))[1h:5m])) unless topk(3, avg_over_time((100 * (1 - avg by (instance) (rate(node_cpu_seconds_total{job=\"integrations/unix\",mode=\"idle\"}[5m]))))[1h:5m])))",
+          "expr": "(topk_avg(4, 100 * (1 - avg by (instance) (rate(node_cpu_seconds_total{job=\"integrations/unix\",mode=\"idle\"}[5m])))) unless topk_avg(3, 100 * (1 - avg by (instance) (rate(node_cpu_seconds_total{job=\"integrations/unix\",mode=\"idle\"}[5m])))))",
           "datasource": {
             "type": "prometheus",
             "uid": "prometheus"
@@ -581,7 +581,7 @@
         },
         {
           "refId": "E",
-          "expr": "(100 * (1 - avg by (instance) (rate(node_cpu_seconds_total{job=\"integrations/unix\",mode=\"idle\"}[5m])))) and on(instance) (topk(5, avg_over_time((100 * (1 - avg by (instance) (rate(node_cpu_seconds_total{job=\"integrations/unix\",mode=\"idle\"}[5m]))))[1h:5m])) unless topk(4, avg_over_time((100 * (1 - avg by (instance) (rate(node_cpu_seconds_total{job=\"integrations/unix\",mode=\"idle\"}[5m]))))[1h:5m])))",
+          "expr": "(topk_avg(5, 100 * (1 - avg by (instance) (rate(node_cpu_seconds_total{job=\"integrations/unix\",mode=\"idle\"}[5m])))) unless topk_avg(4, 100 * (1 - avg by (instance) (rate(node_cpu_seconds_total{job=\"integrations/unix\",mode=\"idle\"}[5m])))))",
           "datasource": {
             "type": "prometheus",
             "uid": "prometheus"
@@ -598,7 +598,6 @@
             "mode": "fixed",
             "fixedColor": "#8a929b"
           },
-          "decimals": 0,
           "custom": {
             "lineWidth": 2,
             "fillOpacity": 0,
@@ -720,7 +719,7 @@
       "targets": [
         {
           "refId": "A",
-          "expr": "(100 * (1 - node_memory_MemAvailable_bytes{job=\"integrations/unix\"} / node_memory_MemTotal_bytes{job=\"integrations/unix\"})) and on(instance) topk(1, avg_over_time((100 * (1 - node_memory_MemAvailable_bytes{job=\"integrations/unix\"} / node_memory_MemTotal_bytes{job=\"integrations/unix\"}))[1h:5m]))",
+          "expr": "topk_avg(1, 100 * (1 - node_memory_MemAvailable_bytes{job=\"integrations/unix\"} / node_memory_MemTotal_bytes{job=\"integrations/unix\"}))",
           "datasource": {
             "type": "prometheus",
             "uid": "prometheus"
@@ -731,7 +730,7 @@
         },
         {
           "refId": "B",
-          "expr": "(100 * (1 - node_memory_MemAvailable_bytes{job=\"integrations/unix\"} / node_memory_MemTotal_bytes{job=\"integrations/unix\"})) and on(instance) (topk(2, avg_over_time((100 * (1 - node_memory_MemAvailable_bytes{job=\"integrations/unix\"} / node_memory_MemTotal_bytes{job=\"integrations/unix\"}))[1h:5m])) unless topk(1, avg_over_time((100 * (1 - node_memory_MemAvailable_bytes{job=\"integrations/unix\"} / node_memory_MemTotal_bytes{job=\"integrations/unix\"}))[1h:5m])))",
+          "expr": "(topk_avg(2, 100 * (1 - node_memory_MemAvailable_bytes{job=\"integrations/unix\"} / node_memory_MemTotal_bytes{job=\"integrations/unix\"})) unless topk_avg(1, 100 * (1 - node_memory_MemAvailable_bytes{job=\"integrations/unix\"} / node_memory_MemTotal_bytes{job=\"integrations/unix\"})))",
           "datasource": {
             "type": "prometheus",
             "uid": "prometheus"
@@ -742,7 +741,7 @@
         },
         {
           "refId": "C",
-          "expr": "(100 * (1 - node_memory_MemAvailable_bytes{job=\"integrations/unix\"} / node_memory_MemTotal_bytes{job=\"integrations/unix\"})) and on(instance) (topk(3, avg_over_time((100 * (1 - node_memory_MemAvailable_bytes{job=\"integrations/unix\"} / node_memory_MemTotal_bytes{job=\"integrations/unix\"}))[1h:5m])) unless topk(2, avg_over_time((100 * (1 - node_memory_MemAvailable_bytes{job=\"integrations/unix\"} / node_memory_MemTotal_bytes{job=\"integrations/unix\"}))[1h:5m])))",
+          "expr": "(topk_avg(3, 100 * (1 - node_memory_MemAvailable_bytes{job=\"integrations/unix\"} / node_memory_MemTotal_bytes{job=\"integrations/unix\"})) unless topk_avg(2, 100 * (1 - node_memory_MemAvailable_bytes{job=\"integrations/unix\"} / node_memory_MemTotal_bytes{job=\"integrations/unix\"})))",
           "datasource": {
             "type": "prometheus",
             "uid": "prometheus"
@@ -753,7 +752,7 @@
         },
         {
           "refId": "D",
-          "expr": "(100 * (1 - node_memory_MemAvailable_bytes{job=\"integrations/unix\"} / node_memory_MemTotal_bytes{job=\"integrations/unix\"})) and on(instance) (topk(4, avg_over_time((100 * (1 - node_memory_MemAvailable_bytes{job=\"integrations/unix\"} / node_memory_MemTotal_bytes{job=\"integrations/unix\"}))[1h:5m])) unless topk(3, avg_over_time((100 * (1 - node_memory_MemAvailable_bytes{job=\"integrations/unix\"} / node_memory_MemTotal_bytes{job=\"integrations/unix\"}))[1h:5m])))",
+          "expr": "(topk_avg(4, 100 * (1 - node_memory_MemAvailable_bytes{job=\"integrations/unix\"} / node_memory_MemTotal_bytes{job=\"integrations/unix\"})) unless topk_avg(3, 100 * (1 - node_memory_MemAvailable_bytes{job=\"integrations/unix\"} / node_memory_MemTotal_bytes{job=\"integrations/unix\"})))",
           "datasource": {
             "type": "prometheus",
             "uid": "prometheus"
@@ -764,7 +763,7 @@
         },
         {
           "refId": "E",
-          "expr": "(100 * (1 - node_memory_MemAvailable_bytes{job=\"integrations/unix\"} / node_memory_MemTotal_bytes{job=\"integrations/unix\"})) and on(instance) (topk(5, avg_over_time((100 * (1 - node_memory_MemAvailable_bytes{job=\"integrations/unix\"} / node_memory_MemTotal_bytes{job=\"integrations/unix\"}))[1h:5m])) unless topk(4, avg_over_time((100 * (1 - node_memory_MemAvailable_bytes{job=\"integrations/unix\"} / node_memory_MemTotal_bytes{job=\"integrations/unix\"}))[1h:5m])))",
+          "expr": "(topk_avg(5, 100 * (1 - node_memory_MemAvailable_bytes{job=\"integrations/unix\"} / node_memory_MemTotal_bytes{job=\"integrations/unix\"})) unless topk_avg(4, 100 * (1 - node_memory_MemAvailable_bytes{job=\"integrations/unix\"} / node_memory_MemTotal_bytes{job=\"integrations/unix\"})))",
           "datasource": {
             "type": "prometheus",
             "uid": "prometheus"
@@ -781,7 +780,6 @@
             "mode": "fixed",
             "fixedColor": "#8a929b"
           },
-          "decimals": 0,
           "custom": {
             "lineWidth": 2,
             "fillOpacity": 0,
@@ -903,7 +901,7 @@
       "targets": [
         {
           "refId": "A",
-          "expr": "(max by (instance) (node_hwmon_temp_celsius * on(chip, instance) group_left(chip_name) node_hwmon_chip_names{chip_name=~\"coretemp|k10temp\"})) and on(instance) topk(1, avg_over_time((max by (instance) (node_hwmon_temp_celsius * on(chip, instance) group_left(chip_name) node_hwmon_chip_names{chip_name=~\"coretemp|k10temp\"}))[1h:5m]))",
+          "expr": "topk_avg(1, max by (instance) (node_hwmon_temp_celsius * on(chip, instance) group_left(chip_name) node_hwmon_chip_names{chip_name=~\"coretemp|k10temp\"}))",
           "datasource": {
             "type": "prometheus",
             "uid": "prometheus"
@@ -914,7 +912,7 @@
         },
         {
           "refId": "B",
-          "expr": "(max by (instance) (node_hwmon_temp_celsius * on(chip, instance) group_left(chip_name) node_hwmon_chip_names{chip_name=~\"coretemp|k10temp\"})) and on(instance) (topk(2, avg_over_time((max by (instance) (node_hwmon_temp_celsius * on(chip, instance) group_left(chip_name) node_hwmon_chip_names{chip_name=~\"coretemp|k10temp\"}))[1h:5m])) unless topk(1, avg_over_time((max by (instance) (node_hwmon_temp_celsius * on(chip, instance) group_left(chip_name) node_hwmon_chip_names{chip_name=~\"coretemp|k10temp\"}))[1h:5m])))",
+          "expr": "(topk_avg(2, max by (instance) (node_hwmon_temp_celsius * on(chip, instance) group_left(chip_name) node_hwmon_chip_names{chip_name=~\"coretemp|k10temp\"})) unless topk_avg(1, max by (instance) (node_hwmon_temp_celsius * on(chip, instance) group_left(chip_name) node_hwmon_chip_names{chip_name=~\"coretemp|k10temp\"})))",
           "datasource": {
             "type": "prometheus",
             "uid": "prometheus"
@@ -925,7 +923,7 @@
         },
         {
           "refId": "C",
-          "expr": "(max by (instance) (node_hwmon_temp_celsius * on(chip, instance) group_left(chip_name) node_hwmon_chip_names{chip_name=~\"coretemp|k10temp\"})) and on(instance) (topk(3, avg_over_time((max by (instance) (node_hwmon_temp_celsius * on(chip, instance) group_left(chip_name) node_hwmon_chip_names{chip_name=~\"coretemp|k10temp\"}))[1h:5m])) unless topk(2, avg_over_time((max by (instance) (node_hwmon_temp_celsius * on(chip, instance) group_left(chip_name) node_hwmon_chip_names{chip_name=~\"coretemp|k10temp\"}))[1h:5m])))",
+          "expr": "(topk_avg(3, max by (instance) (node_hwmon_temp_celsius * on(chip, instance) group_left(chip_name) node_hwmon_chip_names{chip_name=~\"coretemp|k10temp\"})) unless topk_avg(2, max by (instance) (node_hwmon_temp_celsius * on(chip, instance) group_left(chip_name) node_hwmon_chip_names{chip_name=~\"coretemp|k10temp\"})))",
           "datasource": {
             "type": "prometheus",
             "uid": "prometheus"
@@ -936,7 +934,7 @@
         },
         {
           "refId": "D",
-          "expr": "(max by (instance) (node_hwmon_temp_celsius * on(chip, instance) group_left(chip_name) node_hwmon_chip_names{chip_name=~\"coretemp|k10temp\"})) and on(instance) (topk(4, avg_over_time((max by (instance) (node_hwmon_temp_celsius * on(chip, instance) group_left(chip_name) node_hwmon_chip_names{chip_name=~\"coretemp|k10temp\"}))[1h:5m])) unless topk(3, avg_over_time((max by (instance) (node_hwmon_temp_celsius * on(chip, instance) group_left(chip_name) node_hwmon_chip_names{chip_name=~\"coretemp|k10temp\"}))[1h:5m])))",
+          "expr": "(topk_avg(4, max by (instance) (node_hwmon_temp_celsius * on(chip, instance) group_left(chip_name) node_hwmon_chip_names{chip_name=~\"coretemp|k10temp\"})) unless topk_avg(3, max by (instance) (node_hwmon_temp_celsius * on(chip, instance) group_left(chip_name) node_hwmon_chip_names{chip_name=~\"coretemp|k10temp\"})))",
           "datasource": {
             "type": "prometheus",
             "uid": "prometheus"
@@ -947,7 +945,7 @@
         },
         {
           "refId": "E",
-          "expr": "(max by (instance) (node_hwmon_temp_celsius * on(chip, instance) group_left(chip_name) node_hwmon_chip_names{chip_name=~\"coretemp|k10temp\"})) and on(instance) (topk(5, avg_over_time((max by (instance) (node_hwmon_temp_celsius * on(chip, instance) group_left(chip_name) node_hwmon_chip_names{chip_name=~\"coretemp|k10temp\"}))[1h:5m])) unless topk(4, avg_over_time((max by (instance) (node_hwmon_temp_celsius * on(chip, instance) group_left(chip_name) node_hwmon_chip_names{chip_name=~\"coretemp|k10temp\"}))[1h:5m])))",
+          "expr": "(topk_avg(5, max by (instance) (node_hwmon_temp_celsius * on(chip, instance) group_left(chip_name) node_hwmon_chip_names{chip_name=~\"coretemp|k10temp\"})) unless topk_avg(4, max by (instance) (node_hwmon_temp_celsius * on(chip, instance) group_left(chip_name) node_hwmon_chip_names{chip_name=~\"coretemp|k10temp\"})))",
           "datasource": {
             "type": "prometheus",
             "uid": "prometheus"
@@ -964,7 +962,6 @@
             "mode": "fixed",
             "fixedColor": "#8a929b"
           },
-          "decimals": 0,
           "custom": {
             "lineWidth": 2,
             "fillOpacity": 0,

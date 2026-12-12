@@ -39,7 +39,7 @@
       "targets": [
         {
           "refId": "A",
-          "expr": "(max(truenas_exporter_up{job=\"truenas\"})) or vector(-1)",
+          "expr": "max(max(truenas_exporter_up{job=\"truenas\"})) or vector(-1)",
           "datasource": {
             "type": "prometheus",
             "uid": "prometheus"
@@ -207,7 +207,7 @@
       "targets": [
         {
           "refId": "A",
-          "expr": "(max(100 * truenas_dataset_used_bytes{job=\"truenas\",dataset!~\".+/.+\"} / (truenas_dataset_used_bytes{job=\"truenas\",dataset!~\".+/.+\"} + truenas_dataset_available_bytes{job=\"truenas\",dataset!~\".+/.+\"}))) or vector(-1)",
+          "expr": "max(max(100 * truenas_dataset_used_bytes{job=\"truenas\",dataset!~\".+/.+\"} / (truenas_dataset_used_bytes{job=\"truenas\",dataset!~\".+/.+\"} + truenas_dataset_available_bytes{job=\"truenas\",dataset!~\".+/.+\"}))) or vector(-1)",
           "datasource": {
             "type": "prometheus",
             "uid": "prometheus"
@@ -293,11 +293,11 @@
         "x": 12,
         "y": 0
       },
-      "description": "",
+      "description": "Persistent volume claims that report their used bytes and capacity; a claim the kubelet cannot measure is left out, not shown as 0.",
       "targets": [
         {
           "refId": "A",
-          "expr": "(max(100 * kubelet_volume_stats_used_bytes{persistentvolumeclaim!~\".+-[0-9a-f]{8,10}-[a-z0-9]{5}-.+\"} / kubelet_volume_stats_capacity_bytes{persistentvolumeclaim!~\".+-[0-9a-f]{8,10}-[a-z0-9]{5}-.+\"})) or vector(-1)",
+          "expr": "max(max(100 * (kubelet_volume_stats_used_bytes{persistentvolumeclaim!~\".+-[0-9a-f]{8,10}-[a-z0-9]{5}-.+\"} > 0) / on(namespace, persistentvolumeclaim) (kubelet_volume_stats_capacity_bytes{persistentvolumeclaim!~\".+-[0-9a-f]{8,10}-[a-z0-9]{5}-.+\"} > 0))) or vector(-1)",
           "datasource": {
             "type": "prometheus",
             "uid": "prometheus"
@@ -387,7 +387,7 @@
       "targets": [
         {
           "refId": "A",
-          "expr": "(max(node_hwmon_temp_celsius * on(chip, instance) group_left(chip_name) node_hwmon_chip_names{chip_name=\"nvme\"})) or vector(-1)",
+          "expr": "max(max(node_hwmon_temp_celsius * on(chip, instance) group_left(chip_name) node_hwmon_chip_names{chip_name=\"nvme\"})) or vector(-1)",
           "datasource": {
             "type": "prometheus",
             "uid": "prometheus"
@@ -477,7 +477,7 @@
       "targets": [
         {
           "refId": "A",
-          "expr": "(max(pg_replication_lag_seconds)) or vector(-1)",
+          "expr": "max(max(pg_replication_lag_seconds)) or vector(-1)",
           "datasource": {
             "type": "prometheus",
             "uid": "prometheus"
@@ -640,11 +640,11 @@
         "x": 8,
         "y": 7
       },
-      "description": "",
+      "description": "Claims that report used bytes and capacity, the fullest six; fewer than six when fewer report (network volumes the kubelet cannot measure are left out, not shown as 0).",
       "targets": [
         {
           "refId": "A",
-          "expr": "topk(6, 100 * kubelet_volume_stats_used_bytes{persistentvolumeclaim!~\".+-[0-9a-f]{8,10}-[a-z0-9]{5}-.+\"} / kubelet_volume_stats_capacity_bytes{persistentvolumeclaim!~\".+-[0-9a-f]{8,10}-[a-z0-9]{5}-.+\"})",
+          "expr": "topk(6, 100 * (kubelet_volume_stats_used_bytes{persistentvolumeclaim!~\".+-[0-9a-f]{8,10}-[a-z0-9]{5}-.+\"} > 0) / on(namespace, persistentvolumeclaim) (kubelet_volume_stats_capacity_bytes{persistentvolumeclaim!~\".+-[0-9a-f]{8,10}-[a-z0-9]{5}-.+\"} > 0))",
           "datasource": {
             "type": "prometheus",
             "uid": "prometheus"
@@ -722,7 +722,7 @@
       "targets": [
         {
           "refId": "A",
-          "expr": "(max by (instance) (node_hwmon_temp_celsius * on(chip, instance) group_left(chip_name) node_hwmon_chip_names{chip_name=\"nvme\"})) and on(instance) topk(1, avg_over_time((max by (instance) (node_hwmon_temp_celsius * on(chip, instance) group_left(chip_name) node_hwmon_chip_names{chip_name=\"nvme\"}))[1h:5m]))",
+          "expr": "topk_avg(1, max by (instance) (node_hwmon_temp_celsius * on(chip, instance) group_left(chip_name) node_hwmon_chip_names{chip_name=\"nvme\"}))",
           "datasource": {
             "type": "prometheus",
             "uid": "prometheus"
@@ -733,7 +733,7 @@
         },
         {
           "refId": "B",
-          "expr": "(max by (instance) (node_hwmon_temp_celsius * on(chip, instance) group_left(chip_name) node_hwmon_chip_names{chip_name=\"nvme\"})) and on(instance) (topk(2, avg_over_time((max by (instance) (node_hwmon_temp_celsius * on(chip, instance) group_left(chip_name) node_hwmon_chip_names{chip_name=\"nvme\"}))[1h:5m])) unless topk(1, avg_over_time((max by (instance) (node_hwmon_temp_celsius * on(chip, instance) group_left(chip_name) node_hwmon_chip_names{chip_name=\"nvme\"}))[1h:5m])))",
+          "expr": "(topk_avg(2, max by (instance) (node_hwmon_temp_celsius * on(chip, instance) group_left(chip_name) node_hwmon_chip_names{chip_name=\"nvme\"})) unless topk_avg(1, max by (instance) (node_hwmon_temp_celsius * on(chip, instance) group_left(chip_name) node_hwmon_chip_names{chip_name=\"nvme\"})))",
           "datasource": {
             "type": "prometheus",
             "uid": "prometheus"
@@ -744,7 +744,7 @@
         },
         {
           "refId": "C",
-          "expr": "(max by (instance) (node_hwmon_temp_celsius * on(chip, instance) group_left(chip_name) node_hwmon_chip_names{chip_name=\"nvme\"})) and on(instance) (topk(3, avg_over_time((max by (instance) (node_hwmon_temp_celsius * on(chip, instance) group_left(chip_name) node_hwmon_chip_names{chip_name=\"nvme\"}))[1h:5m])) unless topk(2, avg_over_time((max by (instance) (node_hwmon_temp_celsius * on(chip, instance) group_left(chip_name) node_hwmon_chip_names{chip_name=\"nvme\"}))[1h:5m])))",
+          "expr": "(topk_avg(3, max by (instance) (node_hwmon_temp_celsius * on(chip, instance) group_left(chip_name) node_hwmon_chip_names{chip_name=\"nvme\"})) unless topk_avg(2, max by (instance) (node_hwmon_temp_celsius * on(chip, instance) group_left(chip_name) node_hwmon_chip_names{chip_name=\"nvme\"})))",
           "datasource": {
             "type": "prometheus",
             "uid": "prometheus"
@@ -755,7 +755,7 @@
         },
         {
           "refId": "D",
-          "expr": "(max by (instance) (node_hwmon_temp_celsius * on(chip, instance) group_left(chip_name) node_hwmon_chip_names{chip_name=\"nvme\"})) and on(instance) (topk(4, avg_over_time((max by (instance) (node_hwmon_temp_celsius * on(chip, instance) group_left(chip_name) node_hwmon_chip_names{chip_name=\"nvme\"}))[1h:5m])) unless topk(3, avg_over_time((max by (instance) (node_hwmon_temp_celsius * on(chip, instance) group_left(chip_name) node_hwmon_chip_names{chip_name=\"nvme\"}))[1h:5m])))",
+          "expr": "(topk_avg(4, max by (instance) (node_hwmon_temp_celsius * on(chip, instance) group_left(chip_name) node_hwmon_chip_names{chip_name=\"nvme\"})) unless topk_avg(3, max by (instance) (node_hwmon_temp_celsius * on(chip, instance) group_left(chip_name) node_hwmon_chip_names{chip_name=\"nvme\"})))",
           "datasource": {
             "type": "prometheus",
             "uid": "prometheus"
@@ -766,7 +766,7 @@
         },
         {
           "refId": "E",
-          "expr": "(max by (instance) (node_hwmon_temp_celsius * on(chip, instance) group_left(chip_name) node_hwmon_chip_names{chip_name=\"nvme\"})) and on(instance) (topk(5, avg_over_time((max by (instance) (node_hwmon_temp_celsius * on(chip, instance) group_left(chip_name) node_hwmon_chip_names{chip_name=\"nvme\"}))[1h:5m])) unless topk(4, avg_over_time((max by (instance) (node_hwmon_temp_celsius * on(chip, instance) group_left(chip_name) node_hwmon_chip_names{chip_name=\"nvme\"}))[1h:5m])))",
+          "expr": "(topk_avg(5, max by (instance) (node_hwmon_temp_celsius * on(chip, instance) group_left(chip_name) node_hwmon_chip_names{chip_name=\"nvme\"})) unless topk_avg(4, max by (instance) (node_hwmon_temp_celsius * on(chip, instance) group_left(chip_name) node_hwmon_chip_names{chip_name=\"nvme\"})))",
           "datasource": {
             "type": "prometheus",
             "uid": "prometheus"
@@ -783,7 +783,6 @@
             "mode": "fixed",
             "fixedColor": "#8a929b"
           },
-          "decimals": 0,
           "custom": {
             "lineWidth": 2,
             "fillOpacity": 0,

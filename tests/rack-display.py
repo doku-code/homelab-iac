@@ -30,7 +30,7 @@ KEYWORDS = {
     "by", "on", "without", "ignoring", "group_left", "group_right", "bool", "and", "or", "unless", "offset", "vector", "time",
     "sum", "avg", "min", "max", "count", "topk", "bottomk", "rate", "increase", "irate", "sort", "sort_desc", "sort_asc",
     "label_replace", "last_over_time", "sum_over_time", "avg_over_time", "max_over_time", "min_over_time", "tlast_over_time",
-    "count_over_time", "histogram_quantile", "abs", "round", "clamp_min", "clamp_max", "delta", "deriv", "quantile", "stddev",
+    "count_over_time", "topk_avg", "topk_max", "histogram_quantile", "abs", "round", "clamp_min", "clamp_max", "delta", "deriv", "quantile", "stddev",
     "absent", "ceil", "floor", "scalar", "present_over_time", "changes", "resets", "label_join",
 }
 
@@ -165,6 +165,41 @@ def readable_as_rendered():
     print("PASS: lines told apart by tone and legend, no data reads 'none yet' in grey, whole numbers, volume claims only, one bar rule, services named as on Security Operations")
 
 
+def round_three():
+    """What the rendering of round 3 found: one machine per line, one value per tile, only trustworthy switch ports, only
+    claims that report, the axes following the data."""
+    for uid, data in rack_boards().items():
+        for panel in data["panels"]:
+            where = (uid, panel["title"])
+            if panel["type"] == "stat" and panel["targets"][0]["expr"].endswith("or vector(-1)"):
+                # the fallback replaces an absent result: the left side is one label-less value, never a series beside it
+                assert panel["targets"][0]["expr"].startswith("max("), where
+            if panel["type"] == "timeseries" and any("topk_avg" in t["expr"] for t in panel["targets"]):
+                exprs = [t["expr"] for t in panel["targets"]]
+                # five ranks chosen once for the whole range: the first n, minus the first n-1, never a per-step rank
+                assert len(exprs) == 5 and exprs[0].startswith("topk_avg(1, "), where
+                assert all(f"topk_avg({n}, " in e and f"topk_avg({n - 1}, " in e for n, e in enumerate(exprs, 1) if n > 1), where
+                assert not any("avg_over_time" in e or ") and on(" in e for e in exprs), (where, "no per-step ranking")
+    temperature = {t["expr"] for p in board("rack-infrastructure")["panels"] if p["title"] == "Processor temperature" for t in p["targets"]}
+    assert all("max by (instance) (" in e for e in temperature), "one series per host before ranking"
+    network = {p["title"]: p for p in board("rack-network")["panels"]}
+    for title in ("Busiest switch port", "Busiest switch ports"):
+        expr = network[title]["targets"][0]["expr"]
+        assert "< 4294967295" in expr and "> 0" in expr and "ifSpeed" in expr, (title, "ports with an untrustworthy speed are left out")
+        assert "uplinks" in network[title]["description"] or "10 Gbit/s" in network[title]["description"], title
+    trip = network["Round trip"]
+    assert trip["fieldConfig"]["defaults"]["unit"] == "ms" and "decimals" not in trip["fieldConfig"]["defaults"]
+    assert "max" not in trip["fieldConfig"]["defaults"] and "min" not in trip["fieldConfig"]["defaults"], "the axis follows the data"
+    cpu = next(p for p in board("rack-kubernetes")["panels"] if p["title"] == "Processor by namespace")
+    assert cpu["fieldConfig"]["defaults"]["unit"] == "suffix: cores" and cpu["fieldConfig"]["defaults"]["decimals"] == 1
+    for title in ("Fullest volume", "Fullest volumes"):
+        panel = next(p for p in board("rack-storage")["panels"] if p["title"] == title)
+        expr = panel["targets"][0]["expr"]
+        assert "kubelet_volume_stats_used_bytes" in expr and "> 0) / on(namespace, persistentvolumeclaim)" in expr, title
+        assert "kubelet_volume_stats_capacity_bytes" in expr and "not shown as 0" in panel["description"], title
+    print("PASS: ranks chosen once per range, one value per tile, trustworthy switch ports only, claims that report only, round trip in ms, cores to one decimal")
+
+
 def the_playlist():
     playlist = yaml.safe_load((OBS / "rack-display-playlist.yml").read_text())
     assert playlist["uid"] == "rack-display" and playlist["title"] == "DokuLab — Rack Display" and playlist["interval"] == "30s"
@@ -262,6 +297,7 @@ if __name__ == "__main__":
     queries_use_known_series()
     grid_fits_the_screen()
     readable_as_rendered()
+    round_three()
     the_playlist()
     playlist_in_sync()
     the_identity()

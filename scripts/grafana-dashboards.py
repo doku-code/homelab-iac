@@ -760,7 +760,7 @@ class Rack(Board):
         if absent is None:
             absent = "vector(0)" not in expr
         if absent:
-            expr = f"({expr}) or vector(-1)"
+            expr = f"max({expr}) or vector(-1)"
             steps = [(NEUTRAL, None), (steps[0][0], 0)] + steps[1:]
             mappings = [{"type": "range", "options": {"from": -1, "to": -1, "result": {"text": "none yet", "color": NEUTRAL, "index": 0}}}] + mappings
         defaults = {"unit": unit, "color": {"mode": "thresholds"}, "mappings": mappings,
@@ -774,14 +774,16 @@ class Rack(Board):
             "options": {"reduceOptions": {"calcs": ["lastNotNull"]}, "colorMode": "value", "graphMode": "area", "textMode": "value",
                         "justifyMode": "center", "orientation": "auto", "text": {"titleSize": 22, "valueSize": 64}}})
 
-    def chart(self, title, targets, unit="short", w=8, maximum=None, description=""):
+    def chart(self, title, targets, unit="short", w=8, maximum=None, decimals=None, description=""):
         """A compact line chart. Every query is one line (at most five), its own tone of the palette by query, and always
         a legend: the lines are told apart by tone and by name, never by guessing."""
         assert len(targets) <= len(PALETTE), title
-        defaults = {"unit": unit, "color": {"mode": "fixed", "fixedColor": NEUTRAL}, "decimals": 0,
+        defaults = {"unit": unit, "color": {"mode": "fixed", "fixedColor": NEUTRAL},
                     "custom": {"lineWidth": 2, "fillOpacity": 0, "showPoints": "never", "axisBorderShow": False, "stacking": {"mode": "none"}}}
         if maximum is not None:
             defaults.update({"min": 0, "max": maximum})
+        if decimals is not None:
+            defaults["decimals"] = decimals
         refs = [chr(65 + i) for i in range(len(targets))]
         self.panels.append({
             "id": len(self.panels) + 1, "type": "timeseries", "title": title, "datasource": DS, "gridPos": self._at(ROW_A, w, ROW_B), "description": description,
@@ -792,15 +794,12 @@ class Rack(Board):
                 for i, ref in enumerate(refs)]},
             "options": {"legend": {"showLegend": True, "displayMode": "list", "placement": "bottom", "calcs": []}, "tooltip": {"mode": "multi", "sort": "desc"}}})
 
-    def ranked(self, title, expr, by, name, unit="short", maximum=None, description=""):
-        """The five largest series of `expr` over the last hour, one query per rank (the nth largest by the hour's mean),
-        so each rank keeps its tone while the legend names whoever holds it. `expr` is a vector labelled `by`."""
-        mean = f"avg_over_time(({expr})[1h:5m])"
-        queries = []
-        for n in range(1, RANKS + 1):
-            pick = f"topk({n}, {mean})" if n == 1 else f"(topk({n}, {mean}) unless topk({n - 1}, {mean}))"
-            queries.append((f"({expr}) and on({by}) {pick}", name))
-        self.chart(title, queries, unit, maximum=maximum, description=description)
+    def ranked(self, title, expr, name, unit="short", maximum=None, decimals=None, description=""):
+        """The five largest series of `expr` over the whole range, chosen once (MetricsQL topk_avg: by each series' mean
+        over the range), one query per rank so each line is one series with its own tone, never two lines for one name."""
+        queries = [(f"topk_avg(1, {expr})", name)]
+        queries += [(f"(topk_avg({n}, {expr}) unless topk_avg({n - 1}, {expr}))", name) for n in range(2, RANKS + 1)]
+        self.chart(title, queries, unit, maximum=maximum, decimals=decimals, description=description)
 
     def bars(self, title, expr, name, unit="none", steps=None, w=8, maximum=None, description=""):
         """Ranked bars, one per series, named by the legend format. Neutral until a threshold says otherwise."""
@@ -857,6 +856,11 @@ NOT_ANSWERING = f"count(probe_success{{{WEB}}} == 0) or vector(0)"
 WAN = 'job="pfsense",device="re0"'
 # The claims of a volume are named by their workload; those of a pod's scratch space carry the pod's generated name.
 PERSISTENT = 'persistentvolumeclaim!~".+-[0-9a-f]{8,10}-[a-z0-9]{5}-.+"'
+CLAIM_USE = (f"100 * (kubelet_volume_stats_used_bytes{{{PERSISTENT}}} > 0) / on(namespace, persistentvolumeclaim) "
+             f"(kubelet_volume_stats_capacity_bytes{{{PERSISTENT}}} > 0)")
+# ifSpeed is 32 bits: a 10 Gbit/s port reads 4294967295 (and its 32-bit octet counters wrap within a scrape), so such a port
+# has no trustworthy utilisation and is left out, as are ports reporting no speed.
+SPEED = '((ifSpeed{job="switch"} > 0) < 4294967295)'
 CORES = 'scalar(sum(kube_node_status_allocatable{resource="cpu"}))'
 
 
@@ -871,9 +875,9 @@ def rack_infrastructure():
     b.tile("Fullest memory", f"max({MEMORY})", "percent", FULL)
     b.tile("Fullest disk", f'max(100 * (1 - node_filesystem_avail_bytes{{{NODE},fstype!=""}} / node_filesystem_size_bytes{{{NODE},fstype!=""}}))',
            "percent", FULL)
-    b.ranked("Processor", CPU, "instance", "{{instance}}", "percent", maximum=100)
-    b.ranked("Memory", MEMORY, "instance", "{{instance}}", "percent", maximum=100)
-    b.ranked("Processor temperature", f"max by (instance) ({PROCESSOR_TEMPERATURE})", "instance", "{{instance}}", "celsius")
+    b.ranked("Processor", CPU, "{{instance}}", "percent", maximum=100)
+    b.ranked("Memory", MEMORY, "{{instance}}", "percent", maximum=100)
+    b.ranked("Processor temperature", f"max by (instance) ({PROCESSOR_TEMPERATURE})", "{{instance}}", "celsius")
     return b
 
 
@@ -886,8 +890,8 @@ def rack_kubernetes():
     b.tile("Services not answering", NOT_ANSWERING, steps=BAD_IF_ANY)
     b.tile("Availability, 24 h", f"100 * avg(avg_over_time(probe_success{{{WEB}}}[24h]))", "percent", [("red", None), (AMBER, 99), ("green", 99.9)])
     b.ranked("Processor by namespace", f'clamp_max(sum by (namespace) (rate(container_cpu_usage_seconds_total{{container!=""}}[5m])), {CORES})',
-             "namespace", "{{namespace}}", "none", description="Cores in use, never above the cluster's own.")
-    b.ranked("Memory by namespace", 'sum by (namespace) (container_memory_working_set_bytes{container!=""})', "namespace", "{{namespace}}", "bytes")
+             "{{namespace}}", "suffix: cores", decimals=1, description="Cores in use, never above the cluster's own.")
+    b.ranked("Memory by namespace", 'sum by (namespace) (container_memory_working_set_bytes{container!=""})', "{{namespace}}", "bytes")
     b.bars("Slowest answers", f'label_replace(topk(6, probe_duration_seconds{{{WEB}}}), "service", "$1", "job", "integrations/blackbox/(.+)")',
            "{{service}}", "s", [(AMBER, 1), ("red", 3)])
     return b
@@ -900,15 +904,16 @@ def rack_network():
     b.tile("DNS servers answering", 'sum(probe_success{job=~"integrations/blackbox/dns-0."})', "suffix: of 2", [("red", None), (AMBER, 1), ("green", 2)])
     b.tile("Download now", f"rate(node_network_receive_bytes_total{{{WAN}}}[2m]) * 8", "bps")
     b.tile("Upload now", f"rate(node_network_transmit_bytes_total{{{WAN}}}[2m]) * 8", "bps")
-    b.tile("Busiest switch port", 'clamp_max(max(100 * 8 * rate(ifInOctets{job="switch"}[5m]) / on(ifIndex) (ifSpeed{job="switch"} > 0)), 100)', "percent",
-           STATE(60, 85), description="Received on its busiest port, of the port's speed (a 10 Gbit/s port is read as 4 Gbit/s: the switch has no wider counter).")
+    b.tile("Busiest switch port", f'clamp_max(max(100 * 8 * rate(ifInOctets{{job="switch"}}[5m]) / on(ifIndex) {SPEED}), 100)', "percent",
+           STATE(60, 85), description="Received on its busiest port, of the port's speed. The 10 Gbit/s uplinks are left out: the switch reports their speed and counters in 32 bits, so their share cannot be told.")
     b.chart("Internet traffic", [(f"rate(node_network_receive_bytes_total{{{WAN}}}[2m]) * 8", "Download"),
                                  (f"rate(node_network_transmit_bytes_total{{{WAN}}}[2m]) * 8", "Upload")], "bps")
-    b.chart("Round trip", [('probe_duration_seconds{job="integrations/blackbox/gateway-pfsense"}', "pfSense"),
-                           ('probe_duration_seconds{job="integrations/blackbox/internet-cloudflare"}', "Cloudflare"),
-                           ('probe_duration_seconds{job="integrations/blackbox/internet-quad9"}', "Quad9")], "s")
-    b.bars("Busiest switch ports", 'topk(6, clamp_max(100 * 8 * rate(ifInOctets{job="switch"}[5m]) / on(ifIndex) (ifSpeed{job="switch"} > 0), 100))',
-           "port {{ifIndex}}", "percent", [(AMBER, 60), ("red", 85)], maximum=100)
+    b.chart("Round trip", [('1000 * probe_duration_seconds{job="integrations/blackbox/gateway-pfsense"}', "pfSense"),
+                           ('1000 * probe_duration_seconds{job="integrations/blackbox/internet-cloudflare"}', "Cloudflare"),
+                           ('1000 * probe_duration_seconds{job="integrations/blackbox/internet-quad9"}', "Quad9")], "ms")
+    b.bars("Busiest switch ports", f'topk(6, clamp_max(100 * 8 * rate(ifInOctets{{job="switch"}}[5m]) / on(ifIndex) {SPEED}, 100))',
+           "port {{ifIndex}}", "percent", [(AMBER, 60), ("red", 85)], maximum=100,
+           description="Ports of 1 Gbit/s or less; the 10 Gbit/s uplinks are left out (32-bit speed and counters).")
     return b
 
 
@@ -917,14 +922,16 @@ def rack_storage():
     b.tile("TrueNAS", 'max(truenas_exporter_up{job="truenas"})', steps=[("red", None), ("green", 1)], mappings=UP_DOWN)
     b.tile("Pools not healthy", 'count(truenas_pool_healthy{job="truenas"} == 0) or vector(0)', steps=BAD_IF_ANY)
     b.tile("Fullest pool", f"max(100 * {POOL} / ({POOL} + {POOL_FREE}))", "percent", FULL)
-    b.tile("Fullest volume", f'max(100 * kubelet_volume_stats_used_bytes{{{PERSISTENT}}} / kubelet_volume_stats_capacity_bytes{{{PERSISTENT}}})', "percent", FULL)
+    b.tile("Fullest volume", f"max({CLAIM_USE})", "percent", FULL,
+           description="Persistent volume claims that report their used bytes and capacity; a claim the kubelet cannot measure is left out, not shown as 0.")
     b.tile("Hottest NVMe", f"max({NVME_TEMPERATURE})", "celsius", [("green", None), (AMBER, 60), ("red", 75)])
     b.tile("Replication lag", "max(pg_replication_lag_seconds)", "s", [("green", None), (AMBER, 30), ("red", 300)], decimals=None,
            description="The database's streaming replication; it is the only replication with a series.")
     b.bars("Pool space", f'100 * {POOL} / ({POOL} + {POOL_FREE})', "{{dataset}}", "percent", [(AMBER, 80), ("red", 90)], maximum=100)
-    b.bars("Fullest volumes", f"topk(6, 100 * kubelet_volume_stats_used_bytes{{{PERSISTENT}}} / kubelet_volume_stats_capacity_bytes{{{PERSISTENT}}})",
-           "{{namespace}}/{{persistentvolumeclaim}}", "percent", [(AMBER, 80), ("red", 90)], maximum=100)
-    b.ranked("NVMe temperature", f"max by (instance) ({NVME_TEMPERATURE})", "instance", "{{instance}}", "celsius")
+    b.bars("Fullest volumes", f"topk(6, {CLAIM_USE})",
+           "{{namespace}}/{{persistentvolumeclaim}}", "percent", [(AMBER, 80), ("red", 90)], maximum=100,
+           description="Claims that report used bytes and capacity, the fullest six; fewer than six when fewer report (network volumes the kubelet cannot measure are left out, not shown as 0).")
+    b.ranked("NVMe temperature", f"max by (instance) ({NVME_TEMPERATURE})", "{{instance}}", "celsius")
     return b
 
 
@@ -960,6 +967,8 @@ FOLDERS = {"Overview": ["homelab-overview.json"],
            "Engineering": ["ci.json", "versions.json"],
            "Maintenance": ["backups.json", "os-patching.json"],
            "Security": ["security-operations.json", "firewall-analytics.json"],
+           "Topology": ["topology-overview.json", "topology-l2.json", "topology-l3.json", "topology-workloads.json",
+                        "topology-applications.json"],
            "Rack Display": ["rack-infrastructure.json", "rack-kubernetes.json", "rack-network.json", "rack-storage.json", "rack-security.json"]}
 FOLDER = {name: folder for folder, names in FOLDERS.items() for name in names}
 

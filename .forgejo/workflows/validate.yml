@@ -412,6 +412,11 @@ jobs:
       - name: Test the topology model's projection, its refusals and its all-or-nothing push offline
         run: .venv/bin/python tests/topology-model.py
 
+      # #463: the five topology views: their dashboards and queries, and the panel code under Node on a model with the
+      # live counts: inside the panel at the four screens, no overlap, stable positions, stale and unknown drawn apart.
+      - name: Test the topology views' dashboards and layout offline
+        run: .venv/bin/python tests/topology-views.py
+
       - name: Test the log redaction offline
         run: .venv/bin/python tests/log-redaction.py
 

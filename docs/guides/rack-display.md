@@ -27,8 +27,10 @@ compact charts or bars), **18 grid rows** (676 of the 720 px, nothing scrolls), 
 - **Colour for state only on values**: green, amber, red from the thresholds. A value with no data is never green: it
   reads **none yet** in neutral grey (the empty result becomes -1, mapped to that text).
 - **Lines** (five at most per chart) each have their own muted tone (sage, sand, clay, lilac, teal; no saturated blue) and
-  a legend; a chart of "the busiest machines" draws the five largest of the last hour, one query per rank so a rank keeps
-  its tone while the legend names who holds it.
+  a legend; a chart of "the busiest machines" draws the five largest series of the whole range, chosen once (MetricsQL
+  `topk_avg`, one query per rank), so each line is one machine with its own tone. The switch's 10 Gbit/s uplinks are
+  left out of the utilisation figures (32-bit speed and counters), and a volume claim the kubelet cannot measure is
+  left out, not shown as 0 %.
 - **Bars** are neutral grey until a threshold says otherwise (amber, then red): one rule, no green bars.
 - **Numbers** are whole; a duration keeps Grafana's own precision (15 ms, 1.2 s). Names are those a person reads
   (pfSense, Cloudflare, Quad9; services as on Security Operations, `Telnet · 23`; volumes by workload, never a pod's

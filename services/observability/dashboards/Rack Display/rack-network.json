@@ -39,7 +39,7 @@
       "targets": [
         {
           "refId": "A",
-          "expr": "(min(probe_success{job=~\"integrations/blackbox/internet-.+\"})) or vector(-1)",
+          "expr": "max(min(probe_success{job=~\"integrations/blackbox/internet-.+\"})) or vector(-1)",
           "datasource": {
             "type": "prometheus",
             "uid": "prometheus"
@@ -138,7 +138,7 @@
       "targets": [
         {
           "refId": "A",
-          "expr": "(max(probe_duration_seconds{job=~\"integrations/blackbox/internet-.+\"})) or vector(-1)",
+          "expr": "max(max(probe_duration_seconds{job=~\"integrations/blackbox/internet-.+\"})) or vector(-1)",
           "datasource": {
             "type": "prometheus",
             "uid": "prometheus"
@@ -227,7 +227,7 @@
       "targets": [
         {
           "refId": "A",
-          "expr": "(sum(probe_success{job=~\"integrations/blackbox/dns-0.\"})) or vector(-1)",
+          "expr": "max(sum(probe_success{job=~\"integrations/blackbox/dns-0.\"})) or vector(-1)",
           "datasource": {
             "type": "prometheus",
             "uid": "prometheus"
@@ -317,7 +317,7 @@
       "targets": [
         {
           "refId": "A",
-          "expr": "(rate(node_network_receive_bytes_total{job=\"pfsense\",device=\"re0\"}[2m]) * 8) or vector(-1)",
+          "expr": "max(rate(node_network_receive_bytes_total{job=\"pfsense\",device=\"re0\"}[2m]) * 8) or vector(-1)",
           "datasource": {
             "type": "prometheus",
             "uid": "prometheus"
@@ -399,7 +399,7 @@
       "targets": [
         {
           "refId": "A",
-          "expr": "(rate(node_network_transmit_bytes_total{job=\"pfsense\",device=\"re0\"}[2m]) * 8) or vector(-1)",
+          "expr": "max(rate(node_network_transmit_bytes_total{job=\"pfsense\",device=\"re0\"}[2m]) * 8) or vector(-1)",
           "datasource": {
             "type": "prometheus",
             "uid": "prometheus"
@@ -477,11 +477,11 @@
         "x": 20,
         "y": 0
       },
-      "description": "Received on its busiest port, of the port's speed (a 10 Gbit/s port is read as 4 Gbit/s: the switch has no wider counter).",
+      "description": "Received on its busiest port, of the port's speed. The 10 Gbit/s uplinks are left out: the switch reports their speed and counters in 32 bits, so their share cannot be told.",
       "targets": [
         {
           "refId": "A",
-          "expr": "(clamp_max(max(100 * 8 * rate(ifInOctets{job=\"switch\"}[5m]) / on(ifIndex) (ifSpeed{job=\"switch\"} > 0)), 100)) or vector(-1)",
+          "expr": "max(clamp_max(max(100 * 8 * rate(ifInOctets{job=\"switch\"}[5m]) / on(ifIndex) ((ifSpeed{job=\"switch\"} > 0) < 4294967295)), 100)) or vector(-1)",
           "datasource": {
             "type": "prometheus",
             "uid": "prometheus"
@@ -599,7 +599,6 @@
             "mode": "fixed",
             "fixedColor": "#8a929b"
           },
-          "decimals": 0,
           "custom": {
             "lineWidth": 2,
             "fillOpacity": 0,
@@ -674,7 +673,7 @@
       "targets": [
         {
           "refId": "A",
-          "expr": "probe_duration_seconds{job=\"integrations/blackbox/gateway-pfsense\"}",
+          "expr": "1000 * probe_duration_seconds{job=\"integrations/blackbox/gateway-pfsense\"}",
           "datasource": {
             "type": "prometheus",
             "uid": "prometheus"
@@ -685,7 +684,7 @@
         },
         {
           "refId": "B",
-          "expr": "probe_duration_seconds{job=\"integrations/blackbox/internet-cloudflare\"}",
+          "expr": "1000 * probe_duration_seconds{job=\"integrations/blackbox/internet-cloudflare\"}",
           "datasource": {
             "type": "prometheus",
             "uid": "prometheus"
@@ -696,7 +695,7 @@
         },
         {
           "refId": "C",
-          "expr": "probe_duration_seconds{job=\"integrations/blackbox/internet-quad9\"}",
+          "expr": "1000 * probe_duration_seconds{job=\"integrations/blackbox/internet-quad9\"}",
           "datasource": {
             "type": "prometheus",
             "uid": "prometheus"
@@ -708,12 +707,11 @@
       ],
       "fieldConfig": {
         "defaults": {
-          "unit": "s",
+          "unit": "ms",
           "color": {
             "mode": "fixed",
             "fixedColor": "#8a929b"
           },
-          "decimals": 0,
           "custom": {
             "lineWidth": 2,
             "fillOpacity": 0,
@@ -799,11 +797,11 @@
         "x": 16,
         "y": 7
       },
-      "description": "",
+      "description": "Ports of 1 Gbit/s or less; the 10 Gbit/s uplinks are left out (32-bit speed and counters).",
       "targets": [
         {
           "refId": "A",
-          "expr": "topk(6, clamp_max(100 * 8 * rate(ifInOctets{job=\"switch\"}[5m]) / on(ifIndex) (ifSpeed{job=\"switch\"} > 0), 100))",
+          "expr": "topk(6, clamp_max(100 * 8 * rate(ifInOctets{job=\"switch\"}[5m]) / on(ifIndex) ((ifSpeed{job=\"switch\"} > 0) < 4294967295), 100))",
           "datasource": {
             "type": "prometheus",
             "uid": "prometheus"

@@ -246,7 +246,7 @@
       "targets": [
         {
           "refId": "A",
-          "expr": "(sum(increase(kube_pod_container_status_restarts_total[24h]))) or vector(-1)",
+          "expr": "max(sum(increase(kube_pod_container_status_restarts_total[24h]))) or vector(-1)",
           "datasource": {
             "type": "prometheus",
             "uid": "prometheus"
@@ -405,7 +405,7 @@
       "targets": [
         {
           "refId": "A",
-          "expr": "(100 * avg(avg_over_time(probe_success{instance=\"prometheus.exporter.blackbox.web\"}[24h]))) or vector(-1)",
+          "expr": "max(100 * avg(avg_over_time(probe_success{instance=\"prometheus.exporter.blackbox.web\"}[24h]))) or vector(-1)",
           "datasource": {
             "type": "prometheus",
             "uid": "prometheus"
@@ -495,7 +495,7 @@
       "targets": [
         {
           "refId": "A",
-          "expr": "(clamp_max(sum by (namespace) (rate(container_cpu_usage_seconds_total{container!=\"\"}[5m])), scalar(sum(kube_node_status_allocatable{resource=\"cpu\"})))) and on(namespace) topk(1, avg_over_time((clamp_max(sum by (namespace) (rate(container_cpu_usage_seconds_total{container!=\"\"}[5m])), scalar(sum(kube_node_status_allocatable{resource=\"cpu\"}))))[1h:5m]))",
+          "expr": "topk_avg(1, clamp_max(sum by (namespace) (rate(container_cpu_usage_seconds_total{container!=\"\"}[5m])), scalar(sum(kube_node_status_allocatable{resource=\"cpu\"}))))",
           "datasource": {
             "type": "prometheus",
             "uid": "prometheus"
@@ -506,7 +506,7 @@
         },
         {
           "refId": "B",
-          "expr": "(clamp_max(sum by (namespace) (rate(container_cpu_usage_seconds_total{container!=\"\"}[5m])), scalar(sum(kube_node_status_allocatable{resource=\"cpu\"})))) and on(namespace) (topk(2, avg_over_time((clamp_max(sum by (namespace) (rate(container_cpu_usage_seconds_total{container!=\"\"}[5m])), scalar(sum(kube_node_status_allocatable{resource=\"cpu\"}))))[1h:5m])) unless topk(1, avg_over_time((clamp_max(sum by (namespace) (rate(container_cpu_usage_seconds_total{container!=\"\"}[5m])), scalar(sum(kube_node_status_allocatable{resource=\"cpu\"}))))[1h:5m])))",
+          "expr": "(topk_avg(2, clamp_max(sum by (namespace) (rate(container_cpu_usage_seconds_total{container!=\"\"}[5m])), scalar(sum(kube_node_status_allocatable{resource=\"cpu\"})))) unless topk_avg(1, clamp_max(sum by (namespace) (rate(container_cpu_usage_seconds_total{container!=\"\"}[5m])), scalar(sum(kube_node_status_allocatable{resource=\"cpu\"})))))",
           "datasource": {
             "type": "prometheus",
             "uid": "prometheus"
@@ -517,7 +517,7 @@
         },
         {
           "refId": "C",
-          "expr": "(clamp_max(sum by (namespace) (rate(container_cpu_usage_seconds_total{container!=\"\"}[5m])), scalar(sum(kube_node_status_allocatable{resource=\"cpu\"})))) and on(namespace) (topk(3, avg_over_time((clamp_max(sum by (namespace) (rate(container_cpu_usage_seconds_total{container!=\"\"}[5m])), scalar(sum(kube_node_status_allocatable{resource=\"cpu\"}))))[1h:5m])) unless topk(2, avg_over_time((clamp_max(sum by (namespace) (rate(container_cpu_usage_seconds_total{container!=\"\"}[5m])), scalar(sum(kube_node_status_allocatable{resource=\"cpu\"}))))[1h:5m])))",
+          "expr": "(topk_avg(3, clamp_max(sum by (namespace) (rate(container_cpu_usage_seconds_total{container!=\"\"}[5m])), scalar(sum(kube_node_status_allocatable{resource=\"cpu\"})))) unless topk_avg(2, clamp_max(sum by (namespace) (rate(container_cpu_usage_seconds_total{container!=\"\"}[5m])), scalar(sum(kube_node_status_allocatable{resource=\"cpu\"})))))",
           "datasource": {
             "type": "prometheus",
             "uid": "prometheus"
@@ -528,7 +528,7 @@
         },
         {
           "refId": "D",
-          "expr": "(clamp_max(sum by (namespace) (rate(container_cpu_usage_seconds_total{container!=\"\"}[5m])), scalar(sum(kube_node_status_allocatable{resource=\"cpu\"})))) and on(namespace) (topk(4, avg_over_time((clamp_max(sum by (namespace) (rate(container_cpu_usage_seconds_total{container!=\"\"}[5m])), scalar(sum(kube_node_status_allocatable{resource=\"cpu\"}))))[1h:5m])) unless topk(3, avg_over_time((clamp_max(sum by (namespace) (rate(container_cpu_usage_seconds_total{container!=\"\"}[5m])), scalar(sum(kube_node_status_allocatable{resource=\"cpu\"}))))[1h:5m])))",
+          "expr": "(topk_avg(4, clamp_max(sum by (namespace) (rate(container_cpu_usage_seconds_total{container!=\"\"}[5m])), scalar(sum(kube_node_status_allocatable{resource=\"cpu\"})))) unless topk_avg(3, clamp_max(sum by (namespace) (rate(container_cpu_usage_seconds_total{container!=\"\"}[5m])), scalar(sum(kube_node_status_allocatable{resource=\"cpu\"})))))",
           "datasource": {
             "type": "prometheus",
             "uid": "prometheus"
@@ -539,7 +539,7 @@
         },
         {
           "refId": "E",
-          "expr": "(clamp_max(sum by (namespace) (rate(container_cpu_usage_seconds_total{container!=\"\"}[5m])), scalar(sum(kube_node_status_allocatable{resource=\"cpu\"})))) and on(namespace) (topk(5, avg_over_time((clamp_max(sum by (namespace) (rate(container_cpu_usage_seconds_total{container!=\"\"}[5m])), scalar(sum(kube_node_status_allocatable{resource=\"cpu\"}))))[1h:5m])) unless topk(4, avg_over_time((clamp_max(sum by (namespace) (rate(container_cpu_usage_seconds_total{container!=\"\"}[5m])), scalar(sum(kube_node_status_allocatable{resource=\"cpu\"}))))[1h:5m])))",
+          "expr": "(topk_avg(5, clamp_max(sum by (namespace) (rate(container_cpu_usage_seconds_total{container!=\"\"}[5m])), scalar(sum(kube_node_status_allocatable{resource=\"cpu\"})))) unless topk_avg(4, clamp_max(sum by (namespace) (rate(container_cpu_usage_seconds_total{container!=\"\"}[5m])), scalar(sum(kube_node_status_allocatable{resource=\"cpu\"})))))",
           "datasource": {
             "type": "prometheus",
             "uid": "prometheus"
@@ -551,12 +551,11 @@
       ],
       "fieldConfig": {
         "defaults": {
-          "unit": "none",
+          "unit": "suffix: cores",
           "color": {
             "mode": "fixed",
             "fixedColor": "#8a929b"
           },
-          "decimals": 0,
           "custom": {
             "lineWidth": 2,
             "fillOpacity": 0,
@@ -565,7 +564,8 @@
             "stacking": {
               "mode": "none"
             }
-          }
+          },
+          "decimals": 1
         },
         "overrides": [
           {
@@ -676,7 +676,7 @@
       "targets": [
         {
           "refId": "A",
-          "expr": "(sum by (namespace) (container_memory_working_set_bytes{container!=\"\"})) and on(namespace) topk(1, avg_over_time((sum by (namespace) (container_memory_working_set_bytes{container!=\"\"}))[1h:5m]))",
+          "expr": "topk_avg(1, sum by (namespace) (container_memory_working_set_bytes{container!=\"\"}))",
           "datasource": {
             "type": "prometheus",
             "uid": "prometheus"
@@ -687,7 +687,7 @@
         },
         {
           "refId": "B",
-          "expr": "(sum by (namespace) (container_memory_working_set_bytes{container!=\"\"})) and on(namespace) (topk(2, avg_over_time((sum by (namespace) (container_memory_working_set_bytes{container!=\"\"}))[1h:5m])) unless topk(1, avg_over_time((sum by (namespace) (container_memory_working_set_bytes{container!=\"\"}))[1h:5m])))",
+          "expr": "(topk_avg(2, sum by (namespace) (container_memory_working_set_bytes{container!=\"\"})) unless topk_avg(1, sum by (namespace) (container_memory_working_set_bytes{container!=\"\"})))",
           "datasource": {
             "type": "prometheus",
             "uid": "prometheus"
@@ -698,7 +698,7 @@
         },
         {
           "refId": "C",
-          "expr": "(sum by (namespace) (container_memory_working_set_bytes{container!=\"\"})) and on(namespace) (topk(3, avg_over_time((sum by (namespace) (container_memory_working_set_bytes{container!=\"\"}))[1h:5m])) unless topk(2, avg_over_time((sum by (namespace) (container_memory_working_set_bytes{container!=\"\"}))[1h:5m])))",
+          "expr": "(topk_avg(3, sum by (namespace) (container_memory_working_set_bytes{container!=\"\"})) unless topk_avg(2, sum by (namespace) (container_memory_working_set_bytes{container!=\"\"})))",
           "datasource": {
             "type": "prometheus",
             "uid": "prometheus"
@@ -709,7 +709,7 @@
         },
         {
           "refId": "D",
-          "expr": "(sum by (namespace) (container_memory_working_set_bytes{container!=\"\"})) and on(namespace) (topk(4, avg_over_time((sum by (namespace) (container_memory_working_set_bytes{container!=\"\"}))[1h:5m])) unless topk(3, avg_over_time((sum by (namespace) (container_memory_working_set_bytes{container!=\"\"}))[1h:5m])))",
+          "expr": "(topk_avg(4, sum by (namespace) (container_memory_working_set_bytes{container!=\"\"})) unless topk_avg(3, sum by (namespace) (container_memory_working_set_bytes{container!=\"\"})))",
           "datasource": {
             "type": "prometheus",
             "uid": "prometheus"
@@ -720,7 +720,7 @@
         },
         {
           "refId": "E",
-          "expr": "(sum by (namespace) (container_memory_working_set_bytes{container!=\"\"})) and on(namespace) (topk(5, avg_over_time((sum by (namespace) (container_memory_working_set_bytes{container!=\"\"}))[1h:5m])) unless topk(4, avg_over_time((sum by (namespace) (container_memory_working_set_bytes{container!=\"\"}))[1h:5m])))",
+          "expr": "(topk_avg(5, sum by (namespace) (container_memory_working_set_bytes{container!=\"\"})) unless topk_avg(4, sum by (namespace) (container_memory_working_set_bytes{container!=\"\"})))",
           "datasource": {
             "type": "prometheus",
             "uid": "prometheus"
@@ -737,7 +737,6 @@
             "mode": "fixed",
             "fixedColor": "#8a929b"
           },
-          "decimals": 0,
           "custom": {
             "lineWidth": 2,
             "fillOpacity": 0,

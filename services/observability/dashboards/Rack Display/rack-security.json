@@ -108,7 +108,7 @@
       "targets": [
         {
           "refId": "A",
-          "expr": "(max(time() - pbs_snapshot_vm_last_timestamp{job=\"pbs\",namespace!~\"doku-lab/(restore-test|k3s)\"})) or vector(-1)",
+          "expr": "max(max(time() - pbs_snapshot_vm_last_timestamp{job=\"pbs\",namespace!~\"doku-lab/(restore-test|k3s)\"})) or vector(-1)",
           "datasource": {
             "type": "prometheus",
             "uid": "prometheus"
@@ -198,7 +198,7 @@
       "targets": [
         {
           "refId": "A",
-          "expr": "(time() - max(pgbackrest_backup_last_completed_timestamp_seconds)) or vector(-1)",
+          "expr": "max(time() - max(pgbackrest_backup_last_completed_timestamp_seconds)) or vector(-1)",
           "datasource": {
             "type": "prometheus",
             "uid": "prometheus"
@@ -288,7 +288,7 @@
       "targets": [
         {
           "refId": "A",
-          "expr": "(sum(last_over_time(homelab_ci_runner_jobs_waiting[10m]))) or vector(-1)",
+          "expr": "max(sum(last_over_time(homelab_ci_runner_jobs_waiting[10m]))) or vector(-1)",
           "datasource": {
             "type": "prometheus",
             "uid": "prometheus"
@@ -529,7 +529,6 @@
             "mode": "fixed",
             "fixedColor": "#8a929b"
           },
-          "decimals": 0,
           "custom": {
             "lineWidth": 2,
             "fillOpacity": 0,
