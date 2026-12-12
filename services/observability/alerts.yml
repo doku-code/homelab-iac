@@ -1008,17 +1008,18 @@ groups:
   # cannot see that. The series exist only while the guest reports, so none fires while the VM is down (HostSilent's).
   - name: kiosk
     rules:
-      # kiosk.service is Cage and Chromium (Restart=always; kiosk-check starts a failed unit again every minute): not
-      # active for 5 minutes means the restarts do not help.
+      # kiosk.service is Cage and Chromium (Restart=always with a back-off; kiosk-check starts a failed or inactive unit
+      # again with its own): not active for 5 minutes means the restarts do not help, or an operator holds it.
       - alert: KioskNotRunning
         expr: 'node_systemd_unit_state{name="kiosk.service", state="active"} == 0'
         for: 5m
         labels: {severity: critical}
         annotations: {summary: "The rack display's kiosk on {{ $labels.instance }} has not been running for 5 minutes (systemctl status kiosk nginx; journalctl -u kiosk -b on it)"}
-      # Every DRM connector of the guest reports no display (or the one named by kiosk_connector): a cable, the
-      # display's power, or the GPU hand-over.
+      # The display's connector (kiosk_connector, required with the passed-through GPU; every connector with the
+      # virtual display) reports no display: a cable, the display's power, or the GPU hand-over. Or the guest reports
+      # (kiosk-check runs) and has no connector at all: no DRM device.
       - alert: KioskDisplayDisconnected
-        expr: 'max by (instance) (kiosk_display_connected) == 0'
+        expr: 'max by (instance) (kiosk_display_connected) == 0 or max by (instance) (kiosk_check_timestamp_seconds) unless on (instance) kiosk_display_connected'
         for: 5m
         labels: {severity: critical}
         annotations: {summary: "No display is connected to {{ $labels.instance }} for 5 minutes while the VM runs (cable, the display's power, the GPU hand-over: docs/guides/rack-display-kiosk.md)"}

@@ -6,12 +6,12 @@ type: library-reference
 status: current
 importance: 3
 technology: grafana-kiosk, Cage, Chromium, nginx, wlr-randr, wlopm, ddcutil
-version: grafana-kiosk v1.0.14; Debian 13 (trixie) cage 0.2.0-2 (wlroots 0.18), chromium 156.0.8078.149-1~deb13u1, nginx 1.26.3-3+deb13u12, wlr-randr 0.4.1-1, wlopm 0.1.0-1, ddcutil 2.2.0-2
+version: grafana-kiosk v1.0.14; Grafana 13.3.1 (frontend calls); Debian 13 (trixie) cage 0.2.0-2 (wlroots 0.18), chromium 156.0.8078.149-1~deb13u1, nginx 1.26.3-3+deb13u12, wlr-randr 0.4.1-1, wlopm 0.1.0-1, ddcutil 2.2.0-2
 source: https://github.com/grafana/grafana-kiosk
 source_authority: official
 verified: 2026-12-11
 created: 2026-12-11
-updated: 2026-12-11
+updated: 2026-12-12
 tags: [reference, external, kiosk, grafana, wayland, chromium]
 related_tasks: []
 related_milestones: []
@@ -109,8 +109,36 @@ a log, a process argument or a world-readable file, with HTTPS to Grafana and it
 |---|---|---|---|
 | Compositor output management | `wlr-randr --output X --off/--on` (wlr-output-management) | display hours | [verified: Cage implements it]; whether the panel's backlight turns off with the output: unverified on the hardware |
 | Compositor output power | `wlopm` (wlr-output-power-management) | not used | Cage 0.2.0 does not implement it [verified] |
-| DDC/CI | `ddcutil setvcp 10 <0-100>` over `/dev/i2c-*` (`i2c-dev`) | brightness, 40 % | [verified: ddcutil docs, VCP 0x10]; whether the display answers over the GPU's connector: unverified |
+| DDC/CI | `ddcutil setvcp 10 <0-100>` over `/dev/i2c-*` (`i2c-dev`) | brightness, 40 % proposed, off by default until tried on the display | [verified: ddcutil docs, VCP 0x10]; whether the display answers over the GPU's connector: unverified |
 | The display's HID | — | not used | experimental (vendor protocol), refused by the work package |
+
+### Grafana 13.3.1: what the dashboards send (the proxy's allow-list)
+
+- `packages/grafana-runtime/src/utils/DataSourceWithBackend.ts`. All three use `getBackendSrv().fetch`:
+  [verified: source at tag v13.3.1]
+  - queries: POST `/api/ds/query?ds_type=…`, or the query service, POST
+    `/apis/{query|datasource}.grafana.app/v0alpha1/namespaces/<ns>/query?ds_type=…`, depending on the feature flags;
+  - data source resources: GET or POST `/api/datasources/uid/<uid>/resources/<path>`, or
+    `/apis/<plugin>.datasource.grafana.app/v0alpha1/namespaces/<ns>/datasources/<uid>/resources/<path>`;
+  - health: GET `…/health`.
+- `pkg/api/api.go`: [verified: source at tag v13.3.1]
+  - POST `/api/frontend-metrics`;
+  - GET `/logout`, POST `/login`, GET `/profile/`;
+  - POST `/api/snapshots/`;
+  - GET `/dashboard/import/`;
+  - GET `/api/user/stars`;
+  - GET, PUT and PATCH `/api/user/preferences`.
+- Which resource paths Prometheus (VictoriaMetrics) and Loki panels POST to was not read from their plugins. The
+  allow-list names their read endpoints (labels, series, metadata, queries, stats, volume). [unverified: the lead
+  checks it on a test Grafana]
+
+### Chromium's URL policies and the network
+
+- `URLBlocklist` and `URLAllowlist` decide which URLs can be opened. They do not stop a page's subresources, fetch,
+  XHR or WebSockets, nor Chromium's own background services, from reaching other addresses. [verified: Chromium policy
+  documentation, URLBlocklist] Hence the nftables rule: `meta skuid kiosk oifname != "lo" drop`, in its own table.
+- No policy stops a user-initiated `target=_blank` link from opening a tab. `DefaultPopupsSetting: 2` blocks script
+  pop-ups only. [inferred from the policy list] Hence the restart after the last touch.
 
 ## Key APIs
 
@@ -129,6 +157,12 @@ a log, a process argument or a world-readable file, with HTTPS to Grafana and it
 - grafana-kiosk's `apikey` mode cannot be used without a DevTools channel. That is how it injects the header.
 - `wlopm` fails silently against Cage (no protocol). Use wlr-randr.
 - nginx's `proxy_pass` with a variable needs `resolver` and an explicit `proxy_redirect`.
+- `access_log … if=$var` leaves a request out of the log when the variable is empty or "0". That is how
+  kiosk-check's probe (`X-Kiosk-Check: 1`) stays out of the activity log. [verified: nginx docs, `access_log`]
+- In a `map`, regular expressions are tried in the order they appear, and the first match wins. [verified: nginx
+  docs, ngx_http_map_module]
+- systemd's `RestartSteps=` and `RestartMaxDelaySec=` (systemd 254 and later; Debian 13 has 257) grow `RestartSec`
+  towards the maximum. [verified: systemd.service(5)]
 
 ## Sources
 
@@ -146,3 +180,4 @@ a log, a process argument or a world-readable file, with HTTPS to Grafana and it
 |------|--------|--------|
 | 2026-12-11 | Read the sources above (grafana-kiosk's code at v1.0.14, Cage at v0.2.0, the Debian package pages) | as labelled above |
 | 2026-12-11 | tests/kiosk.py: the role rendered offline, the supervision against stubs | passes; nothing run on a guest or the display |
+| 2026-12-12 | Read Grafana v13.3.1's DataSourceWithBackend.ts and pkg/api/api.go for the proxy's allow-list | as labelled above |

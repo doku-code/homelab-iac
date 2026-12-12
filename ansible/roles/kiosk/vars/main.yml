@@ -15,3 +15,36 @@ kiosk_forbidden_flags:
   - --remote-debugging-pipe
   - --remote-debugging-address
   - --user-data-dir
+  - --single-process
+  - --no-zygote
+  - --disable-site-isolation-trials
+  - --allow-file-access-from-files
+  - --unsafely-treat-insecure-origin-as-secure
+  - --load-extension
+  - --allow-running-insecure-content
+# The policies that confine the browser, applied after kiosk_chromium_policies (an inventory cannot change them).
+kiosk_chromium_forced_policies:
+  # Navigation: the proxy's origin alone (subresources, fetch and websockets are kept on loopback by the egress rule).
+  URLBlocklist: ["*"]
+  URLAllowlist: ["{{ kiosk_proxy_origin }}/*"]
+  DeveloperToolsAvailability: 2
+  DownloadRestrictions: 3
+  # What a tap could open: file dialogs, incognito, guest and new profiles, script pop-ups.
+  AllowFileSelectionDialogs: false
+  IncognitoModeAvailability: 1
+  BrowserGuestModeEnabled: false
+  BrowserAddPersonEnabled: false
+  DefaultPopupsSetting: 2
+  BrowserSignin: 0
+  PasswordManagerEnabled: false
+  # Background networking (blocked by the egress rule anyway; off so nothing retries against it).
+  ComponentUpdatesEnabled: false
+  SafeBrowsingProtectionLevel: 0
+  NetworkPredictionOptions: 2
+  SpellcheckEnabled: false
+  AlternateErrorPagesEnabled: false
+  DnsOverHttpsMode: "off"
+  EnableMediaRouter: false
+  MetricsReportingEnabled: false
+  SearchSuggestEnabled: false
+  UrlKeyedAnonymizedDataCollectionEnabled: false

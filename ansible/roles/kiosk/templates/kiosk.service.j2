@@ -6,8 +6,10 @@
 Description=Rack display kiosk (Cage and Chromium on {{ kiosk_tty }})
 Documentation=file:///usr/share/doc/cage
 After=systemd-user-sessions.service plymouth-quit-wait.service dbus.socket systemd-logind.service nginx.service
-Wants=dbus.socket systemd-logind.service
-Requires=nginx.service
+Wants=dbus.socket systemd-logind.service nginx.service
+# Never without the egress rule: the kiosk user's traffic stays on loopback (kiosk-egress.service).
+Requires=kiosk-egress.service
+After=kiosk-egress.service
 Conflicts=getty@{{ kiosk_tty }}.service
 After=getty@{{ kiosk_tty }}.service
 ConditionPathExists=/dev/tty0
@@ -31,10 +33,14 @@ UtmpMode=user
 RuntimeDirectory=kiosk
 RuntimeDirectoryMode=0700
 Environment=HOME={{ kiosk_home }}
-ExecStart=/usr/bin/cage -d -- /usr/bin/chromium {{ kiosk_chromium_flags | join(" ") | replace("%", "%%") }} --user-data-dir=/run/kiosk/profile {{ kiosk_browser_url | replace("%", "%%") }}
+ExecStart=/usr/bin/cage -d -- /usr/bin/chromium {{ kiosk_chromium_flags | join(" ") | replace("%", "%%") | replace("$", "$$") }} --user-data-dir=/run/kiosk/profile {{ kiosk_browser_url | replace("%", "%%") | replace("$", "$$") }}
 ExecStartPost=+/usr/bin/chvt {{ kiosk_tty | regex_replace('^tty', '') }}
 Restart=always
+# Back-off: 5 s, growing to 10 minutes over the steps; a session that keeps crashing at start does not modeset the
+# display every few seconds (systemd 254 and later; Debian 13 has 257).
 RestartSec={{ kiosk_restart_seconds }}
+RestartSteps={{ kiosk_restart_steps }}
+RestartMaxDelaySec={{ kiosk_restart_max_delay }}
 
 [Install]
 WantedBy=graphical.target

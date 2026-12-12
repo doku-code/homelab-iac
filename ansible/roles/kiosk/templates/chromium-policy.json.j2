@@ -1,1 +1,1 @@
-{{ (kiosk_chromium_policies | combine({'URLAllowlist': [kiosk_proxy_origin ~ '/*']})) | to_nice_json }}
+{{ (kiosk_chromium_policies | combine(kiosk_chromium_forced_policies)) | to_nice_json }}

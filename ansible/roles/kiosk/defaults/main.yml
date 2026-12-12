@@ -14,7 +14,15 @@
 # wlr-randr: the outputs through Cage's wlr-output-management (display hours). kbd: chvt. The GPU's Mesa drivers give
 # Chromium hardware acceleration where the guest's driver offers it (amdgpu after the hand-over: its firmware,
 # firmware-amd-graphics, is in non-free-firmware and belongs to that step, #465; a virtual display renders in software).
-kiosk_packages: [cage, chromium, nginx, wlr-randr, curl, kbd, fonts-dejavu-core, libgl1-mesa-dri, mesa-va-drivers]
+# nftables: the kiosk user's traffic stays on loopback. python3: kiosk-input-watch.
+kiosk_packages: [cage, chromium, nginx, nftables, wlr-randr, curl, kbd, python3, fonts-dejavu-core, libgl1-mesa-dri,
+                 mesa-va-drivers]
+
+# What drives the picture: `virtual` (the VM's virtual display, how the kiosk is deployed and tested first) or
+# `passthrough` (the passed-through AMD GPU, #465). With `passthrough` the role installs firmware-amd-graphics (from
+# Debian's non-free-firmware component, added for it) and needs kiosk_connector. In both cases it refuses a cloud
+# kernel (`-cloud-` flavour of the genericcloud image): it has no amdgpu and no drivers for physical HID or I2C.
+kiosk_display: virtual
 
 # The user the session runs as: no password, no shell, no group beyond its own. The seat's devices (DRM, input) are
 # handed to its session by logind, so no process of the display runs as root.
@@ -43,8 +51,8 @@ kiosk_proxy_ca_file: /etc/ssl/certs/ca-certificates.crt
 # so the browser retries by itself.
 kiosk_retry_seconds: 15
 
-# Chromium's flags (rendered into the unit). No flag that weakens the browser: tests/kiosk.py refuses --no-sandbox,
-# --disable-web-security, --ignore-certificate-errors, --remote-debugging-* and --disable-gpu-sandbox.
+# Chromium's flags (rendered into the unit). No flag that weakens the browser: the role refuses every flag of
+# kiosk_forbidden_flags (vars/main.yml: the sandbox, site isolation, certificates, remote debugging, extensions).
 kiosk_chromium_flags:
   - --kiosk
   - --ozone-platform=wayland
@@ -57,46 +65,51 @@ kiosk_chromium_flags:
   - --overscroll-history-navigation=0
   - --disable-features=Translate
   - --disk-cache-size=67108864
-# Chromium's managed policies (/etc/chromium/policies/managed/kiosk.json): only the proxy's origin can be opened; no
-# developer tools, downloads, printing, sign-in, password manager or translation.
+# Chromium's managed policies (/etc/chromium/policies/managed/kiosk.json), the convenience ones. The policies that
+# confine the browser (only the proxy's origin, no developer tools, downloads, file dialogs, incognito, guest or new
+# profiles, pop-ups, background networking) are in vars/main.yml, applied last: an inventory cannot change them.
 kiosk_chromium_policies:
-  URLBlocklist: ["*"]
-  DeveloperToolsAvailability: 2
-  DownloadRestrictions: 3
   PrintingEnabled: false
-  BrowserSignin: 0
   SyncDisabled: true
-  PasswordManagerEnabled: false
   AutofillAddressEnabled: false
   AutofillCreditCardEnabled: false
   TranslateEnabled: false
   DefaultNotificationsSetting: 2
   DefaultGeolocationSetting: 2
   BackgroundModeEnabled: false
-  MetricsReportingEnabled: false
-  SearchSuggestEnabled: false
   HideWebStoreIcon: true
 
 # The output: Cage takes each connected output's preferred mode (the display's native 2560x720; whatever the virtual
-# display offers otherwise). Empty: every connector of the guest is watched. On the display: its DRM connector
-# (DP-2 on the host today; the name inside the guest is read there after the hand-over, #465).
+# display offers otherwise). Empty: every connector of the guest is watched (the virtual display). Required with
+# kiosk_display: passthrough, so that a virtual connector that stays connected cannot hide an unplugged display: the
+# display's DRM connector inside the guest, read there after the hand-over (#465). A named connector that does not
+# exist is reported as not connected.
 kiosk_connector: ""
 
 # Recovery (each also in the guide's test list):
-# - the browser exits or crashes: Cage exits with it and systemd starts the unit again after kiosk_restart_seconds;
+# - the browser exits or crashes: Cage exits with it and systemd starts the unit again, after kiosk_restart_seconds
+#   growing in kiosk_restart_steps steps to kiosk_restart_max_delay (a session that crashes at start does not modeset
+#   the display every few seconds forever);
 # - Cage crashes: the same;
-# - more than kiosk_start_limit_burst starts in kiosk_start_limit_interval: the unit fails; kiosk-check starts it again
-#   once a minute (counted as reason="failed");
+# - more than kiosk_start_limit_burst starts in kiosk_start_limit_interval: the unit fails. kiosk-check starts a failed
+#   or inactive unit again with its own back-off (2, 4, 8 ... 60 minutes, reset after 10 minutes of running; reasons
+#   "failed", "inactive"), unless an operator holds it: `touch /run/kiosk-check/hold` (gone at the next boot);
 # - the page stops asking Grafana anything for kiosk_stall_seconds (a crashed tab, a frozen renderer, an error page
 #   that does not reload) while the display is meant to be on: kiosk-check restarts the unit (reason="stall"). The
 #   playlist's interval and the dashboards' refresh must be shorter than this;
 # - a connector goes from disconnected to connected: kiosk-check restarts the unit (reason="reconnect") when
-#   kiosk_restart_on_reconnect, and applies the brightness again.
+#   kiosk_restart_on_reconnect, and applies the brightness again;
+# - Cage does not answer wlr-randr within 10 s: restarted (reason="compositor");
+# - a touch (or any input) left the screen kiosk_touch_reset_minutes ago: restarted (reason="touch"), which closes a
+#   tab or a menu opened by hand. 0 turns it off.
 kiosk_restart_seconds: 5
+kiosk_restart_steps: 8
+kiosk_restart_max_delay: 10min
 kiosk_start_limit_interval: 600
 kiosk_start_limit_burst: 20
 kiosk_stall_seconds: 900
 kiosk_restart_on_reconnect: true
+kiosk_touch_reset_minutes: 10
 
 # Display hours, in the display's time zone. Off by default: the schedule is the operator's decision. When enabled,
 # kiosk-check turns the output off outside [on, off) and on inside it, through the compositor (wlr-randr, Cage's
@@ -107,10 +120,11 @@ kiosk_display_timezone: America/Toronto
 kiosk_display_on: "07:00"
 kiosk_display_off: "23:00"
 
-# Brightness: DDC/CI (ddcutil, VCP feature 0x10), applied after boot and after every reconnect. 40 is the proposed
-# value; "none" leaves the display as it is. With a virtual display (or a display without DDC/CI) nothing answers: the
-# metric kiosk_brightness_applied says 0, nothing fails.
-kiosk_brightness_method: ddcci
+# Brightness: DDC/CI (ddcutil, VCP feature 0x10), applied after boot and after every reconnect, with
+# kiosk_brightness_method: ddcci. Off ("none") until the operator has tried it on the display: it writes to the
+# monitor, and it was never tried on this hardware (the guide says how). 40 is the proposed value. With a display
+# without DDC/CI nothing answers: kiosk_brightness_applied says 0, nothing fails.
+kiosk_brightness_method: none
 kiosk_brightness_percent: 40
 
 # Health for the monitoring: kiosk-check writes kiosk.prom here every minute, read by the Alloy agent's textfile

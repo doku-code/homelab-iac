@@ -13,9 +13,9 @@
     headless_baseline_hostname: "{{ stage_a_hostname }}"
     kiosk_grafana_token: "{{ lookup('ansible.builtin.env', 'GRAFANA_KIOSK_TOKEN') }}"
     # The Alloy agent of this guest (the role alloy_agent, as on every managed VM): the kiosk's health through the
-    # textfile collector, and the state and automatic restarts of its two units through the systemd collector.
+    # textfile collector, and the state and automatic restarts of its units through the systemd collector.
     alloy_agent_textfile_directory: /var/lib/kiosk-metrics   # the role kiosk's kiosk_metrics_directory (tests/kiosk.py)
-    alloy_agent_systemd_units: [kiosk.service, nginx.service]
+    alloy_agent_systemd_units: [kiosk.service, nginx.service, kiosk-egress.service, kiosk-input-watch.service]
   vars_files:
     - ../vars/internal-resolvers.yml # inputs of doku.infra.internal_resolvers
   roles:

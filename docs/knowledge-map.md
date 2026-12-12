@@ -417,7 +417,7 @@ How to use: find the row that matches your task (by type, tag, component or ID),
 
 | ID | Type | Status | Version | Title |
 |----|------|--------|---------|-------|
-| REF-grafana-kiosk-1-0-14-cage-0-2-0-and-chromium-156-for-an-unat | library-reference | current | grafana-kiosk v1.0.14; Debian 13 (trixie) cage 0.2.0-2 (wlroots 0.18), chromium 156.0.8078.149-1~deb13u1, nginx 1.26.3-3+deb13u12, wlr-randr 0.4.1-1, wlopm 0.1.0-1, ddcutil 2.2.0-2 | [grafana-kiosk 1.0.14, Cage 0.2.0 and Chromium 156 for an unattended Grafana kiosk](reference/external/grafana-kiosk-1-0-14-cage-0-2-0-and-chromium-156-for-an-unat.md) |
+| REF-grafana-kiosk-1-0-14-cage-0-2-0-and-chromium-156-for-an-unat | library-reference | current | grafana-kiosk v1.0.14; Grafana 13.3.1 (frontend calls); Debian 13 (trixie) cage 0.2.0-2 (wlroots 0.18), chromium 156.0.8078.149-1~deb13u1, nginx 1.26.3-3+deb13u12, wlr-randr 0.4.1-1, wlopm 0.1.0-1, ddcutil 2.2.0-2 | [grafana-kiosk 1.0.14, Cage 0.2.0 and Chromium 156 for an unattended Grafana kiosk](reference/external/grafana-kiosk-1-0-14-cage-0-2-0-and-chromium-156-for-an-unat.md) |
 
 ### grafana/network-topology-exporter (Go, AGPL-3.0)
 

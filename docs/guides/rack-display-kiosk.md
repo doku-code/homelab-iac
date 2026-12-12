@@ -6,7 +6,7 @@ type: guide
 status: current
 importance: 3
 created: 2026-12-11
-updated: 2026-12-11
+updated: 2026-12-12
 tags: [guide, kiosk, grafana, observability]
 related: [REF-grafana-kiosk-1-0-14-cage-0-2-0-and-chromium-156-for-an-unat]
 source_paths: [ansible/roles/kiosk, ansible/playbooks/configure-kiosk.yml, tests/kiosk.py]
@@ -24,32 +24,69 @@ in the [reference](../reference/external/grafana-kiosk-1-0-14-cage-0-2-0-and-chr
 | Piece | What | As |
 |---|---|---|
 | `kiosk.service` | Cage (a Wayland kiosk compositor) with Chromium as its only client, in `--kiosk` mode, on tty7, opening `http://127.0.0.1:8099/playlists/play/rack-display?kiosk` | user `kiosk` (no password, no shell), seat session through PAM (`/etc/pam.d/kiosk`, `pam_systemd`); only `chvt` runs as root |
-| nginx, site `kiosk-proxy` | listens on 127.0.0.1:8099 only and adds the token as `Authorization: Bearer`. It goes to Grafana over HTTPS and verifies the certificate. When Grafana or the network is missing it answers 503 with a page that reloads every 15 s | master root, workers `www-data` |
+| `kiosk-egress.service` | loads `/etc/kiosk/egress.nft`, its own nftables table: the kiosk user's packets leave by loopback only. `kiosk.service` requires it: no rule, no browser | root, oneshot |
+| nginx, site `kiosk-proxy` | listens on 127.0.0.1:8099 only and adds the token as `Authorization: Bearer`. It goes to Grafana over HTTPS and verifies the certificate. It forwards only what the dashboards need (below). When Grafana or the network is missing it answers 503 with a page that reloads every 15 s | master root, workers `www-data` |
 | `/etc/nginx/kiosk-token.conf` | the token, the only place it is written | mode 0600, root |
-| Chromium policies | `/etc/chromium/policies/managed/kiosk.json`: only the proxy's origin can be opened; no developer tools, downloads, sign-in or password manager | — |
+| Chromium policies | `/etc/chromium/policies/managed/kiosk.json`: only the proxy's origin can be opened; no developer tools, downloads, file dialogs, incognito, guest or new profiles, pop-ups, sign-in, password manager or background networking. These are applied after the inventory's own policies, so an inventory cannot loosen them | — |
+| `kiosk-input-watch.service` | notes the time of the last touch (or any input) | its own user (`DynamicUser`) in the group `input`, no network, reads the event devices only |
 | `kiosk-check.timer` → `kiosk-check.service` | every minute: health metrics, the recoveries systemd cannot see, display hours, brightness | root, reads no secret |
 
 There is no desktop environment and no display manager. The guest boots into `graphical.target`, and the kiosk unit
-is the only thing on screen. The browser keeps its sandbox. The role refuses `--no-sandbox`, certificate switches and
-remote debugging (`kiosk_forbidden_flags`). Each start gets a fresh browser profile in `/run/kiosk`.
+is the only thing on screen. The browser keeps its sandbox and site isolation. The role refuses the flags in
+`kiosk_forbidden_flags` (the sandbox, site isolation, certificates, remote debugging, extensions). Each start gets a
+fresh browser profile in `/run/kiosk`.
+
+**Kernel.** The role refuses a cloud kernel (the `-cloud-` flavour of Debian's genericcloud image). That kernel has no
+amdgpu and no drivers for a physical display's HID or I2C. The VM must boot Debian's generic kernel (#465).
+
+### What the token may be used for
+
+nginx checks the method and the normalized path (`$uri`) of each request before adding the token:
+
+- **Allowed:** GET and HEAD (pages, dashboards, the playlist, Live's websocket) and the POSTs the dashboards make.
+  The POST list comes from Grafana 13.3.1's `DataSourceWithBackend.ts` and `pkg/api/api.go`:
+  - `/api/ds/query`;
+  - the query service at `/apis/{query,datasource}.grafana.app/v0alpha1/namespaces/*/query`;
+  - the data sources' read endpoints (Prometheus labels, series, metadata and queries; Loki labels, series, stats and
+    volume), at both `/api/datasources/uid/*/resources/…` and `/apis/*.datasource.grafana.app/…/resources/…`;
+  - `/api/frontend-metrics`.
+- **Refused with 403**, whatever the method:
+  - `/login`, `/logout`, `/profile`, `/signup`, `/invite`;
+  - dashboard creation and import;
+  - snapshots;
+  - the user's stars, preferences, password and sessions;
+  - API keys and service accounts;
+  - any data source path containing `admin`.
+- Every other write is refused as well.
+
+The lead checks this list on a test Grafana (see "What was not verified").
 
 ## Recovery
 
 | Failure | What recovers it |
 |---|---|
-| Browser crash or exit | Cage exits with it, and `Restart=always` starts both again after 5 s |
+| Browser crash or exit | Cage exits with it, and systemd starts both again: after 5 s, growing over 8 steps to 10 minutes (`RestartSteps`, `RestartMaxDelaySec`), so a session that crashes at start does not modeset the display every few seconds |
 | Compositor crash | the same unit |
-| Too many restarts (20 in 10 minutes) | systemd marks the unit failed. `kiosk-check` resets it and starts it again on its next pass (`kiosk_recoveries_total{reason="failed"}`) |
+| Compositor hung (does not answer `wlr-randr` within 10 s) | `kiosk-check` restarts the unit (reason `compositor`) |
+| Unit failed (20 starts in 10 minutes) or inactive (nginx was restarted, a condition failed) | `kiosk-check` starts it again with its own back-off. It starts it at once, then 2, 4, 8 … up to 60 minutes later. The back-off is kept across boots and starts over after 10 minutes of running (reasons `failed`, `inactive`) |
 | Grafana or the network unavailable at start or later | the proxy's retry page reloads every 15 s. Inside Grafana, the playlist's own queries retry |
-| Page stuck: the browser asked the proxy nothing for 15 minutes while the display should be on | `kiosk-check` restarts the unit (`reason="stall"`) |
-| Display unplugged and plugged again | Cage handles output hotplug. In addition, `kiosk-check` restarts the unit after a reconnect (`reason="reconnect"`, `kiosk_restart_on_reconnect`) and sets the brightness again |
+| Page stuck: the browser asked the proxy nothing for 15 minutes while the display should be on | `kiosk-check` restarts the unit (reason `stall`). Its own probe through the proxy carries `X-Kiosk-Check: 1`, which keeps it out of the activity log |
+| A touch opened a tab or a menu | 10 minutes after the last input, `kiosk-check` restarts the unit (reason `touch`, `kiosk_touch_reset_minutes`, 0 turns it off). Touch keeps working |
+| Display unplugged and plugged again | Cage handles output hotplug. `kiosk-check` also restarts the unit after a reconnect (reason `reconnect`, `kiosk_restart_on_reconnect`) and sets the brightness again when that is enabled |
+
+**Holding the kiosk.** To stop it on purpose, run `sudo touch /run/kiosk-check/hold`, then `sudo systemctl stop
+kiosk`. With the hold file present, `kiosk-check` starts and restarts nothing (`kiosk_held` is 1, and `KioskNotRunning`
+fires after 5 minutes). Remove the file to give the kiosk back to the supervision. A reboot removes it.
 
 How the lead can test each case on the guest:
 
 - browser crash: `pkill -f chromium`;
 - compositor crash: `pkill cage`;
-- failed unit: `systemctl kill -s KILL kiosk` 21 times;
+- hung compositor: `pkill -STOP cage`, then `pkill -CONT cage` after the restart;
+- failed unit: `systemctl kill -s KILL kiosk`, repeated until the unit fails;
+- inactive unit: `systemctl restart nginx`, or stop the kiosk without a hold;
 - network or Grafana loss: a firewall rule for Grafana's address;
+- touch: tap a link that opens a tab;
 - display loss: the cable.
 
 ## Changing the URL, the hours and the brightness
@@ -57,19 +94,29 @@ How the lead can test each case on the guest:
 All in the inventory (host or group vars for `kiosk`), then `make kiosk-configure` (below). The defaults are in
 `ansible/roles/kiosk/defaults/main.yml`.
 
-- **Grafana:** `kiosk_grafana_url` (HTTPS only) and `kiosk_grafana_path` (another playlist or dashboard, e.g.
-  `/d/<uid>?kiosk`). The policies follow by themselves, because the browser only ever sees the proxy's origin.
+- **Grafana:** `kiosk_grafana_url` (an HTTPS origin) and `kiosk_grafana_path` (another playlist or dashboard, e.g.
+  `/d/<uid>?kiosk`; no whitespace). The policies follow by themselves, because the browser only ever sees the proxy's
+  origin.
+- **The display:** `kiosk_display: virtual` (the default: the VM's virtual display) or `passthrough` (the passed-through
+  AMD GPU). With `passthrough`, the role adds Debian's `non-free-firmware` component and installs
+  `firmware-amd-graphics`. `kiosk_connector` is then required: the display's DRM connector as the guest names it
+  (`ls /sys/class/drm`). A virtual connector that stays connected can then no longer hide an unplugged display.
 - **Display hours:** `kiosk_display_hours_enabled: true`, `kiosk_display_on: "07:00"`, `kiosk_display_off: "23:00"`,
   in `kiosk_display_timezone` (America/Toronto). They are **off by default**: the output stays on. A window across
   midnight (on 22:00, off 06:00) works. Mechanism: `kiosk-check` turns Cage's output off and on with `wlr-randr`,
   through Cage's output management, as the kiosk user. Cage has no output power protocol, so `wlopm` does not work.
   While the output is off, the stall restart is suspended.
-- **Brightness:** `kiosk_brightness_percent` (40) with `kiosk_brightness_method: ddcci`. `ddcutil setvcp 10` over the
-  display's DDC/CI (`i2c-dev` is loaded at boot). It is set once per boot and after each reconnect;
-  `kiosk_brightness_applied` reports whether the display answered. `none` leaves the display's own setting. The
-  display's HID is not used (experimental), and no firmware is changed.
-- **Connector:** `kiosk_connector` (e.g. `HDMI-A-1`) limits the connector metrics and the hours to one output. When it
-  is empty, all connectors count.
+- **Brightness:** **off by default** (`kiosk_brightness_method: none`). DDC/CI writes to the monitor, and nobody has
+  tried it on this display yet. To try it on the guest after the hand-over:
+  1. `sudo modprobe i2c-dev`;
+  2. `sudo ddcutil detect`: the display must be listed;
+  3. `sudo ddcutil getvcp 10`: the current brightness;
+  4. `sudo ddcutil setvcp 10 40`.
+
+  If all four work, set `kiosk_brightness_method: ddcci` (and `kiosk_brightness_percent`, 40 proposed). The role then
+  loads `i2c-dev` at boot, and `kiosk-check` sets the brightness once per boot and after each reconnect.
+  `kiosk_brightness_applied` reports whether the display answered. The display's HID is not used (experimental), and
+  no firmware is changed.
 
 ## Deploying
 
@@ -88,18 +135,20 @@ its page. `make kiosk-check` runs the offline tests.
 
 The guest's Alloy agent (role `alloy_agent`) reports two things:
 
-- the systemd state and restart counts of `kiosk.service` and `nginx.service`;
+- the systemd state and restart counts of `kiosk.service`, `nginx.service`, `kiosk-egress.service` and
+  `kiosk-input-watch.service`;
 - through the textfile collector (`/var/lib/kiosk-metrics/kiosk.prom`), the metrics below.
 
 | Metric | Means |
 |---|---|
-| `kiosk_display_connected{connector}` | the DRM connector reports a display |
+| `kiosk_display_connected{connector}` | the DRM connector reports a display; a named connector the guest does not have is reported as 0 |
 | `kiosk_output_enabled{connector}` | the compositor drives the output (off during display hours) |
 | `kiosk_display_hours_enabled`, `kiosk_display_scheduled_on` | the schedule, and what it wants now |
 | `kiosk_grafana_reachable` | Grafana's health endpoint answers the guest over HTTPS with a valid certificate |
 | `kiosk_grafana_signed_in` | Grafana accepts the kiosk's token, checked through the proxy |
-| `kiosk_browser_last_request_timestamp_seconds` | the last time the browser asked the proxy anything |
-| `kiosk_recoveries_total{reason}` | `kiosk-check`'s restarts: `failed`, `stall` or `reconnect` |
+| `kiosk_browser_last_request_timestamp_seconds` | the last time the browser (not the probe) asked the proxy anything |
+| `kiosk_recoveries_total{reason}` | `kiosk-check`'s restarts: `failed`, `inactive`, `stall`, `reconnect`, `touch` or `compositor` |
+| `kiosk_held` | an operator holds the kiosk |
 | `kiosk_brightness_applied` | the display accepted the brightness over DDC/CI |
 | `kiosk_check_timestamp_seconds` | the last full pass |
 
@@ -119,7 +168,7 @@ case.
 | Alert | Severity | Means |
 |---|---|---|
 | `KioskNotRunning` | critical | `kiosk.service` not active for 5 minutes |
-| `KioskDisplayDisconnected` | critical | no connector reports a display for 5 minutes while the guest reports |
+| `KioskDisplayDisconnected` | critical | for 5 minutes, either the display's connector reports no display, or the guest reports but has no connector at all |
 | `KioskGrafanaUnreachable` | warning | Grafana's health unreachable from the guest for 10 minutes |
 | `KioskGrafanaRefused` | warning | Grafana answers but refuses the token for 10 minutes |
 | `KioskRestartingOften` | warning | 5 or more restarts in an hour (systemd's and `kiosk-check`'s) |
@@ -129,10 +178,12 @@ case.
 
 - **The metrics and alerts above:** Grafana (Explore, `kiosk_*` and `node_systemd_unit_state{name="kiosk.service"}`).
 - **Over SSH (key only):**
-  - `systemctl status kiosk nginx kiosk-check.timer`;
+  - `systemctl status kiosk kiosk-egress nginx kiosk-check.timer kiosk-input-watch`;
   - `journalctl -u kiosk -u kiosk-check -b`;
   - `cat /var/lib/kiosk-metrics/kiosk.prom`;
-  - `cat /sys/class/drm/card*-*/status`.
+  - `cat /sys/class/drm/card*-*/status`;
+  - `sudo nft list table inet kiosk_egress` (its counter shows dropped packets);
+  - `sudo tail /var/log/nginx/kiosk-proxy.error.log`.
 - **What is on the outputs:** `sudo setpriv --reuid=kiosk --regid=kiosk --init-groups env XDG_RUNTIME_DIR=/run/user/$(id
   -u kiosk) WAYLAND_DISPLAY=wayland-0 wlr-randr` lists the outputs, modes and whether they are enabled.
 - **The picture itself:** the Proxmox console shows the virtual display before the GPU hand-over. After it, only a
@@ -140,18 +191,29 @@ case.
 
 ## What was not verified
 
-The role has only been rendered and tested offline (`tests/kiosk.py`, with stubs for systemctl, curl, wlr-randr,
-setpriv and ddcutil). Nothing has run on a guest, against Grafana, or on the display. Open until the lead's first
-deployment and the hardware:
+The role has only been rendered and tested offline (`tests/kiosk.py`):
+
+- templates rendered by Ansible;
+- the supervision pass run against stubs for systemctl, curl, wlr-randr, setpriv and ddcutil;
+- the input watcher run on a FIFO;
+- the proxy's method and path rules evaluated from the rendered nginx map;
+- the egress rule checked statically. It is loaded only where the test machine allows a private network namespace,
+  which the worker's does not.
+
+Nothing has run on a guest, against Grafana, or on the display. Open until the lead's first deployment and the
+hardware:
 
 - the seat session and Cage starting on the guest's GPU (virtual display, then the passed-through GPU), and Chromium's
   sandbox on the guest (unprivileged user namespaces);
+- the egress rule's effect: Chromium still reaches the proxy and the DNS stub, and nothing else;
+- the proxy's allowed paths on a Grafana 13.3.1: the playlist, every panel of its dashboards, Live's websocket with
+  the rewritten `Origin`, and redirects through `proxy_redirect`. A refused request shows as a 403 in the error log
+  and as a panel error;
 - 2560×720 as the preferred mode of the display's EDID, hardware acceleration with the passed-through GPU's driver,
   and touch without configuration;
+- the input watcher seeing the display's touch device, and whether reading it alongside Cage disturbs anything;
 - whether turning the output off through Cage also turns off the panel's backlight, or only blanks it;
-- whether the display answers DDC/CI over its connector (brightness), and how long it takes;
+- whether the display answers DDC/CI (brightness, off until then);
 - what Cage does when the real DRM output is unplugged: Cage 0.2.0 handles hotplug but has no special case for losing
   the last DRM output. `kiosk-check`'s restart after a reconnect covers a picture that does not come back;
-- Grafana's answer through the proxy: playlist navigation, Live's websocket with the rewritten `Origin`, and redirects
-  through `proxy_redirect`;
 - the kiosk's alert routing to Discord (critical) once the guest reports.

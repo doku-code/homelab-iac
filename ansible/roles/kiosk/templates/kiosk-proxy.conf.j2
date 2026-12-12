@@ -3,19 +3,46 @@
 # {{ kiosk_grafana_url }} over HTTPS with the certificate verified. Nothing listens on another address.
 log_format kiosk_activity '$msec $status';
 
+# The activity log is the browser's alone: kiosk-check's own probe carries X-Kiosk-Check and is not written there
+# (otherwise every pass would see activity and a stalled page would never be restarted).
+map $http_x_kiosk_check $kiosk_log {
+    ''      1;
+    default 0;
+}
+
+# What the token may be used for (method and normalized path; $uri resolves '..', '//' and %-escapes). The first
+# regex that matches wins: the denied pages and endpoints, then any GET or HEAD (pages, dashboards, the playlist,
+# Live's websocket), then the POSTs the dashboards make (Grafana 13.3.1, DataSourceWithBackend.ts: the queries, the
+# query service, the data sources' read endpoints; pkg/api/api.go: frontend-metrics). Everything else is refused
+# (403): writes, imports, snapshots, sign-in and sign-out, the profile and its preferences and stars.
+map "$request_method:$uri" $kiosk_denied {
+    default 1;
+    "~^[A-Z]+:/(logout|login|profile|signup|invite|dashboard/new|dashboard/import|import/dashboard)(/|$)" 1;
+    "~^[A-Z]+:/api/(snapshots|dashboards/import|user/stars|user/preferences|user/password|user/auth-tokens|auth/keys|serviceaccounts)(/|$)" 1;
+    "~^[A-Z]+:/.*/resources/(.*/)?admin(/|$)" 1;
+    "~^(GET|HEAD):/" 0;
+    "~^POST:/api/ds/query$" 0;
+    "~^POST:/apis/(query|datasource)\.grafana\.app/v0alpha1/namespaces/[^/]+/query$" 0;
+    "~^POST:/(api/datasources/uid/[^/]+|apis/[a-z0-9-]+\.datasource\.grafana\.app/v0alpha1/namespaces/[^/]+/datasources/[^/]+)/resources/(api/v1/(labels|series|query|query_range|query_exemplars|metadata|label/[^/]+/values)|labels|label/[^/]+/values|series|index/stats|index/volume|detected_fields|detected_labels)$" 0;
+    "~^POST:/api/frontend-metrics$" 0;
+}
+
 server {
     listen 127.0.0.1:{{ kiosk_proxy_port }};
     server_name localhost;
 
     # One line per request (time and status only: no path, no header), in memory: kiosk-check reads only whether the
     # browser asked anything since its last run.
-    access_log /run/kiosk-proxy/activity.log kiosk_activity;
+    access_log /run/kiosk-proxy/activity.log kiosk_activity if=$kiosk_log;
     error_log /var/log/nginx/kiosk-proxy.error.log warn;
 
     resolver {{ kiosk_proxy_resolver }} valid=60s ipv6=off;
     resolver_timeout 5s;
 
     location / {
+        if ($kiosk_denied) {
+            return 403;
+        }
         # A variable: the name is resolved per request, so nginx starts without DNS.
         set $kiosk_upstream {{ kiosk_grafana_url }};
         proxy_pass $kiosk_upstream;
@@ -29,6 +56,7 @@ server {
         # Grafana compares Origin with its own address (Live's websocket, its CSRF check): the browser's is the loopback.
         proxy_set_header Origin {{ kiosk_grafana_url }};
         proxy_set_header Cookie "";
+        proxy_set_header X-Kiosk-Check "";
         # proxy_pass with a variable rewrites no Location: Grafana's absolute redirects come back to the loopback.
         proxy_redirect {{ kiosk_grafana_url }}/ /;
         include /etc/nginx/kiosk-token.conf;

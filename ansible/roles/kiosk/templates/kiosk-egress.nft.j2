@@ -1,0 +1,13 @@
+#!/usr/sbin/nft -f
+# {{ ansible_managed }} (role kiosk)
+# The kiosk user's traffic stays on loopback: Chromium reaches the proxy on 127.0.0.1 and the local DNS stub, nothing
+# else (subresources, fetch, websockets and Chromium's background services included, which its URL policies do not
+# cover). Its own table, so no other rule set is touched; loaded by kiosk-egress.service, which kiosk.service requires.
+table inet kiosk_egress
+delete table inet kiosk_egress
+table inet kiosk_egress {
+	chain output {
+		type filter hook output priority filter; policy accept;
+		meta skuid "{{ kiosk_user }}" oifname != "lo" counter drop
+	}
+}
