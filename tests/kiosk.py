@@ -172,7 +172,7 @@ def check_units(files):
 
 def check_browser(files):
     policy = json.loads(files["chromium-policy.json"])
-    assert policy["URLBlocklist"] == ["*"] and policy["URLAllowlist"] == ["http://127.0.0.1:8099/*"]
+    assert policy["URLBlocklist"] == ["*"] and policy["URLAllowlist"] == ["http://127.0.0.1:8099"]
     assert policy["DeveloperToolsAvailability"] == 2 and policy["DownloadRestrictions"] == 3
     assert policy["PasswordManagerEnabled"] is False and policy["BrowserSignin"] == 0
     assert (policy["AllowFileSelectionDialogs"], policy["IncognitoModeAvailability"], policy["BrowserGuestModeEnabled"],
@@ -182,7 +182,7 @@ def check_browser(files):
     loosened = json.loads(render(["chromium-policy.json"], {"kiosk_chromium_policies": {
         "URLBlocklist": [], "URLAllowlist": ["*"], "DeveloperToolsAvailability": 0, "IncognitoModeAvailability": 0,
         "PrintingEnabled": True}})["chromium-policy.json"])
-    assert loosened["URLBlocklist"] == ["*"] and loosened["URLAllowlist"] == ["http://127.0.0.1:8099/*"]
+    assert loosened["URLBlocklist"] == ["*"] and loosened["URLAllowlist"] == ["http://127.0.0.1:8099"]
     assert loosened["DeveloperToolsAvailability"] == 2 and loosened["IncognitoModeAvailability"] == 1
     assert loosened["PrintingEnabled"] is True, "the convenience ones stay the inventory's"
     assert not set(DEFAULTS["kiosk_chromium_policies"]) & set(ROLE_VARS["kiosk_chromium_forced_policies"])
