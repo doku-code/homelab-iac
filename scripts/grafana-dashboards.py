@@ -6,7 +6,8 @@ below, so that a panel is one line to add. The JSON files are committed, one sub
   scripts/grafana-dashboards.py          rewrite the files
   scripts/grafana-dashboards.py --check  fail when a file differs from what this script writes (tests)
 
-Hand-made dashboards (Overview/homelab-overview, Network/switch, Infrastructure/truenas, Infrastructure/proxmox-hosts)
+Hand-made dashboards (Overview/homelab-overview, Network/switch, Infrastructure/truenas, Infrastructure/proxmox-hosts,
+Rack Display/rack-threat-map, whose map panel panels/build.py fills)
 are not touched.
 """
 import importlib.util
@@ -969,7 +970,8 @@ FOLDERS = {"Overview": ["homelab-overview.json"],
            "Security": ["security-operations.json", "firewall-analytics.json"],
            "Topology": ["topology-overview.json", "topology-l2.json", "topology-l3.json", "topology-workloads.json",
                         "topology-applications.json"],
-           "Rack Display": ["rack-infrastructure.json", "rack-kubernetes.json", "rack-network.json", "rack-storage.json", "rack-security.json"]}
+           "Rack Display": ["rack-infrastructure.json", "rack-kubernetes.json", "rack-network.json", "rack-storage.json", "rack-security.json",
+                         "rack-threat-map.json"]}
 FOLDER = {name: folder for folder, names in FOLDERS.items() for name in names}
 
 

@@ -295,32 +295,42 @@ assert {n: variables[n]["current"]["value"] for n in ("zone", "direction", "acti
     "zone": "wan", "direction": "in", "action": "block|reject", "country": ".*", "port": ".*"}
 for panel in analytics["panels"]:
     for target in panel.get("targets", []):
-        missing = [n for n in variables if "$" + n not in target["expr"]]
+        # The filters; the hidden constants (the site's coordinates) are read by the map's code, not by a query.
+        missing = [n for n, v in variables.items() if v["type"] != "constant" and "$" + n not in target["expr"]]
         assert not missing, (panel["title"], missing)
 
-# The map: coordinates become numbers before the layer reads them, and the basemap asks no tile server.
-geomap = panel_of("firewall-analytics", "Approximate source locations")
-(convert, organize) = geomap["transformations"]
-assert (convert["id"], organize["id"]) == ("convertFieldType", "organize")
-assert {(c["targetField"], c["destinationType"]) for c in convert["options"]["conversions"]} == {
-    ("src_lat", "number"), ("src_lon", "number")}
-renamed = organize["options"]["renameByName"]
-(markers,) = geomap["options"]["layers"]
-assert markers["location"] == {"mode": "coords", "latitude": renamed["src_lat"], "longitude": renamed["src_lon"]}
-assert markers["config"]["style"]["size"]["field"] == renamed["Value #A"]
-(target,) = geomap["targets"]
-assert target["expr"].startswith("topk(300, sum by (src_lat, src_lon, ") and target["queryType"] == "instant"
-assert geomap["options"]["basemap"]["type"] == "geojson"
-# The view is fixed and never follows the events (work package #423, as rendered): centred on 20 degrees north at the
-# widest zoom. Grafana 13.3.1 does not let the world be narrower than the panel, so zoom 0 means "the world as wide as
-# the panel" at any size, and 20 degrees north keeps 72 N to 55 S in a 2 to 1 panel (centred on the equator the north
-# is cut while empty ocean shows below). A fit on the basemap's layer was tried and is refused: it is applied at the
-# first refresh only, moves the centre to 46 N and cuts Australia, southern Africa and South America.
-view = geomap["options"]["view"]
-assert view == {"id": "coords", "lat": 20, "lon": 0, "zoom": 0, "allLayers": False}, view
-assert geomap["options"]["controls"]["mouseWheelZoom"] is False
-ratio = geomap["gridPos"]["w"] * 80 / px(geomap["gridPos"]["h"])
+# The map (work package #540) is Security Operations' map for the filters and range: the same plugin, geometry and
+# site constants, the code from Git (panels/firewall-map.js, copied by panels/build.py), the present query unchanged
+# (instant, so one number per location for the whole range), and nothing else between the query and the code.
+code = (ROOT / "services/observability/panels/firewall-map.js").read_text()
+shape = panel_of("firewall-analytics", "Approximate source locations")
+assert shape["type"] == "volkovlabs-echarts-panel" and shape["pluginVersion"] == "7.3.0", "no new plugin"
+assert shape["options"]["getOption"] == code, "run services/observability/panels/build.py"
+assert (shape["options"]["renderer"], shape["options"]["map"], shape["options"]["editorMode"]) == ("canvas", "none", "code")
+assert "transformations" not in shape and "timeFrom" not in shape, "the dashboard's own range and no reshaping"
+(target,) = shape["targets"]
+assert target["expr"].startswith("topk(300, sum by (src_lat, src_lon, src_country, src_city) (count_over_time(")
+assert target["expr"].endswith("[$__range])))") and target["queryType"] == "instant"
+constants = {n: v for n, v in variables.items() if v["type"] == "constant"}
+assert {n: (v["query"], v["hide"]) for n, v in constants.items()} == {"site_lon": ("-73.6", 2), "site_lat": ("45.5", 2)}
+assert constants == {n: v for v in operations["templating"]["list"] for n in [v["name"]] if v["type"] == "constant"}, "the same site"
+for word in ("roam: false", "tooltip: { show: false }", "mapUrl: '/public/homelab-geo/world-110m.geojson'",
+             "mapName: 'homelab-world'", "function geoLayout(", "function worldAspect(", "function siteCoord("):
+    assert word in code, word
+ours = (ROOT / "services/observability/panels/security-map.js").read_text()
+for name in ("geoLayout", "worldAspect", "siteCoord"):
+    # the geometry's fit is the same function as the live map's (a verbatim copy is the build's contract)
+    body = lambda text: re.search(r"function " + name + r"\(.*?\n}\n", text, re.S).group(0)
+    assert body(code) == body(ours), name
+assert re.findall(r"\bname:", code) == [] and "formatter" not in code and "innerHTML" not in code, "GHSA-fgmj-fm8m-jvvx"
+for looping in ("effect:", "trailLength", "rippleEffect", "effectScatter", "setInterval", "setTimeout", "requestAnimationFrame", "loop: true"):
+    assert looping not in code, looping
+assert "animation: false" in code
+ratio = shape["gridPos"]["w"] * 80 / px(shape["gridPos"]["h"])
 assert 1.3 <= ratio <= 2.1, ratio
+assert "not a live view" in shape["description"] and "approximate" in shape["description"] and "illustrative" in shape["description"]
+assert "Action filter" in shape["description"], "blocked or allowed depends on the filters"
+
 
 # A rate compares across ranges; both time field names.
 (over,) = panel_of("firewall-analytics", "Events over time, by action")["targets"]
@@ -331,5 +341,5 @@ assert organize["renameByName"]["Time"] == organize["renameByName"]["timestamp"]
 assert "not a confirmed attack" in note["options"]["content"] and "approximate" in note["options"]["content"]
 print("PASS: the Security dashboards select on stream labels and contract metrics only, stay bounded (Security "
       "Operations: one log and one instant query to Loki per 10 s refresh, the rest from VictoriaMetrics), every panel has room "
-      "for its content, the Geomap fits the whole world, "
+      "for its content, Firewall Analytics' map is Security Operations' for the filters and range, "
       "and their links and map fields resolve; the DB-IP attribution under each map is their one outside link")

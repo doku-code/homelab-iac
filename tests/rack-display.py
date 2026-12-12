@@ -25,6 +25,7 @@ DASHBOARDS = OBS / "dashboards"
 ROLE = ROOT / "ansible/roles/observability"
 PAGES = ["rack-infrastructure", "rack-kubernetes", "rack-network", "rack-storage", "rack-security"]
 TITLES = ["Infrastructure Overview", "Kubernetes and Applications", "Network", "Storage and Power", "Security and Operations"]
+MAP_PAGE = "rack-threat-map"  # hand-made: the live map of Security Operations, its code copied by panels/build.py
 MAX_ROWS = 18
 KEYWORDS = {
     "by", "on", "without", "ignoring", "group_left", "group_right", "bool", "and", "or", "unless", "offset", "vector", "time",
@@ -201,14 +202,46 @@ def round_three():
     print("PASS: ranks chosen once per range, one value per tile, switch ports by their real speed, shared storage from storage-01's filesystems, round trip in ms, cores axis automatic")
 
 
+def the_map_page():
+    """The sixth page (work package #540): Security Operations' live map, wide, with compact panels, on one screen."""
+    data = board(MAP_PAGE)
+    code = (OBS / "panels/security-map.js").read_text()
+    config = {k: int(v) for k, v in re.findall(r"^  (\w+): (\d+),", code, re.M)}
+    assert data["title"] == "Security Map" and len(data["title"]) <= 20 and data["tags"] == ["rack-display"]
+    # the refresh is the live map's: the replay delay is one refresh interval (tests/security-map.py)
+    assert data["refresh"] == f"{config['refreshMs'] // 1000}s" == "10s"
+    assert data["timepicker"] == {"hidden": True} and data["editable"] is False and data["time"] == {"from": "now-1h", "to": "now"}
+    panels = data["panels"]
+    assert len({p["id"] for p in panels}) == len(panels) and 2 <= len(panels) <= 4, "the map and at most three compact panels"
+    (live,) = [p for p in panels if p["type"] == "volkovlabs-echarts-panel"]
+    assert live["options"]["getOption"] == code, "run services/observability/panels/build.py"
+    assert live["gridPos"] == {"h": 18, "w": 16, "x": 0, "y": 0}, "the map is the main panel, wide"
+    # nothing scrolls at 2560 x 720: the 18 grid rows of the other pages, no panel beyond them, none over another
+    cells = [(x, y) for p in panels for g in [p["gridPos"]] for x in range(g["x"], g["x"] + g["w"]) for y in range(g["y"], g["y"] + g["h"])]
+    assert len(set(cells)) == len(cells) and max(y for _, y in cells) < MAX_ROWS and max(x for x, _ in cells) < 24
+    # the compact panels are queries the Security dashboards or the rack's security page already use
+    ops = json.loads((DASHBOARDS / "Security/security-operations.json").read_text())
+    known = {t["expr"] for p in ops["panels"] + board("rack-security")["panels"] for t in p.get("targets", []) if "expr" in t}
+    for panel in panels:
+        if panel is not live:
+            assert panel["type"] in ("stat", "bargauge") and panel["gridPos"]["x"] == 16, panel["title"]
+            assert panel["targets"][0]["expr"] in known, panel["title"]
+    # the constants the map reads for the site, and its one query, are Security Operations'
+    assert {v["name"]: v["query"] for v in data["templating"]["list"]} == {"site_lon": "-73.6", "site_lat": "45.5"}
+    assert live["targets"] == next(p for p in ops["panels"] if p["type"] == "volkovlabs-echarts-panel")["targets"]
+    assert live["timeFrom"] == "30s" and live["pluginVersion"] == "7.3.0"
+    print("PASS: the Security Map page is Security Operations' live map (its code from Git, its query, its 10 s refresh) beside "
+          "compact panels, in 18 grid rows")
+
+
 def the_playlist():
     playlist = yaml.safe_load((OBS / "rack-display-playlist.yml").read_text())
     assert playlist["uid"] == "rack-display" and playlist["title"] == "DokuLab — Rack Display" and playlist["interval"] == "30s"
-    assert [item["value"] for item in playlist["items"]] == PAGES and {item["type"] for item in playlist["items"]} == {"dashboard_by_uid"}
+    assert [item["value"] for item in playlist["items"]] == PAGES + [MAP_PAGE] and {item["type"] for item in playlist["items"]} == {"dashboard_by_uid"}
     assert set(playlist) == {"uid", "title", "interval", "items"} and all(set(item) == {"type", "value"} for item in playlist["items"])
-    for uid in PAGES:
+    for uid in PAGES + [MAP_PAGE]:
         assert [p.parent.name for p in DASHBOARDS.glob(f"*/{uid}.json")] == ["Rack Display"], uid
-    assert sorted(p.stem for p in (DASHBOARDS / "Rack Display").glob("*.json")) == sorted(PAGES)
+    assert sorted(p.stem for p in (DASHBOARDS / "Rack Display").glob("*.json")) == sorted(PAGES + [MAP_PAGE])
     # the role reconciles it through the resource API, with the uid as the object's name, by PUT with the resourceVersion
     text = (ROLE / "tasks/rack-display.yml").read_text()
     defaults = yaml.safe_load((ROLE / "defaults/main.yml").read_text())
@@ -218,7 +251,7 @@ def the_playlist():
     main = yaml.safe_load((ROLE / "tasks/main.yml").read_text())
     names = [t["name"] for t in main]
     assert names[-1].startswith("Reconcile the rack display") and names.index("Wait until the five services answer") < len(names) - 1
-    print("PASS: the playlist file has the stable uid, 30 s, five items naming the Rack Display uids; reconciled by the resource API after Grafana answers")
+    print("PASS: the playlist file has the stable uid, 30 s, six items naming the Rack Display uids; reconciled by the resource API after Grafana answers")
 
 
 def playlist_in_sync():
@@ -338,6 +371,7 @@ if __name__ == "__main__":
     grid_fits_the_screen()
     readable_as_rendered()
     round_three()
+    the_map_page()
     the_playlist()
     playlist_in_sync()
     the_identity()

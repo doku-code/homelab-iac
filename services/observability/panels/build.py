@@ -1,8 +1,9 @@
 #!/usr/bin/env python3
 """The files of the panels' code that are derived from something else.
 
-  build.py              copy security-map.js into the panel of the dashboard Security Operations, and topology.js,
-                        after the line that names its view, into the panel of each dashboard of the folder Topology
+  build.py              copy security-map.js into the panel of the dashboard Security Operations and of the rack's
+                        Security Map, firewall-map.js into the map of Firewall Analytics, and topology.js, after the
+                        line that names its view, into the panel of each dashboard of the folder Topology
   build.py --check      fail when a dashboard does not hold its file as it is (tests/security-map.py,
                         tests/topology-views.py)
   build.py --world NE   rewrite world-110m.geojson from Natural Earth's ne_110m_admin_0_countries.geojson
@@ -18,8 +19,11 @@ from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 CODE = HERE / "security-map.js"
+FIREWALL_CODE = HERE / "firewall-map.js"
 WORLD = HERE / "world-110m.geojson"
 BOARD = HERE.parent / "dashboards/Security/security-operations.json"
+FIREWALL_BOARD = HERE.parent / "dashboards/Security/firewall-analytics.json"
+RACK_BOARD = HERE.parent / "dashboards/Rack Display/rack-threat-map.json"
 PANEL_TYPE = "volkovlabs-echarts-panel"
 TOPOLOGY_CODE = HERE / "topology.js"
 TOPOLOGY_BOARDS = HERE.parent / "dashboards/Topology"
@@ -29,11 +33,16 @@ TOPOLOGY = {"topology-overview": "overview", "topology-l2": "l2", "topology-l3":
 NE_SHA256 = "6866c877d39cba9c357620878839b336d569f8c662d3cfab4cb1dbe2d39c977f"
 
 
-def board_text():
-    board = json.loads(BOARD.read_text(encoding="utf-8"))
+def board_text(path=BOARD, code=CODE):
+    """The dashboard at `path` with `code` as the getOption of its one Business Charts panel."""
+    board = json.loads(path.read_text(encoding="utf-8"))
     (panel,) = [p for p in board["panels"] if p["type"] == PANEL_TYPE]
-    panel["options"]["getOption"] = CODE.read_text(encoding="utf-8")
+    panel["options"]["getOption"] = code.read_text(encoding="utf-8")
     return json.dumps(board, indent=2, ensure_ascii=False) + "\n"
+
+
+# Each dashboard that holds a map's code: the dashboard and the file that is its source.
+MAPS = {BOARD: CODE, RACK_BOARD: CODE, FIREWALL_BOARD: FIREWALL_CODE}
 
 
 def topology_code(view):
@@ -90,13 +99,15 @@ def main():
     if args.world:
         WORLD.write_text(world(args.world), encoding="utf-8")
     elif args.check:
-        if BOARD.read_text(encoding="utf-8") != board_text():
-            sys.exit(f"{BOARD.name} differs from {CODE.name}: run services/observability/panels/build.py")
+        for path, code in MAPS.items():
+            if path.read_text(encoding="utf-8") != board_text(path, code):
+                sys.exit(f"{path.name} differs from {code.name}: run services/observability/panels/build.py")
         for stem in TOPOLOGY:
             if (TOPOLOGY_BOARDS / f"{stem}.json").read_text(encoding="utf-8") != topology_text(stem):
                 sys.exit(f"{stem}.json differs from {TOPOLOGY_CODE.name}: run services/observability/panels/build.py")
     else:
-        BOARD.write_text(board_text(), encoding="utf-8")
+        for path, code in MAPS.items():
+            path.write_text(board_text(path, code), encoding="utf-8")
         for stem in TOPOLOGY:
             (TOPOLOGY_BOARDS / f"{stem}.json").write_text(topology_text(stem), encoding="utf-8")
 
