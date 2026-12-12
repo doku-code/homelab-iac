@@ -89,6 +89,11 @@ resource "terraform_data" "display_needs_hook" {
 
   lifecycle {
     precondition {
+      condition     = var.display_mapping == null || var.display_connector != null
+      error_message = "display_mapping needs display_connector (DP-2 on the XENEON EDGE): the kiosk role refuses the passed-through adapter without the output it must drive and report."
+    }
+
+    precondition {
       condition     = var.display_mapping == null || var.hook_script != null
       error_message = "display_mapping needs hook_script = \"local:snippets/kiosk-display.sh\" (make kiosk-display-host installs it): without it Proxmox unbinds amdgpu with the console attached."
     }

@@ -63,7 +63,7 @@ TASKS = yaml.safe_load((ROLE / "tasks/main.yml").read_text())
 TOKEN = "glsa_KioskTestToken0123456789abcdefABCDEF_0a1b2c3d"  # not a credential: the tests' stand-in
 TEMPLATES = ["kiosk.service", "pam-kiosk", "chromium-policy.json", "kiosk-proxy.conf", "kiosk-token.conf",
              "kiosk-check.env", "kiosk-check.service", "kiosk-check.timer", "kiosk-proxy.tmpfiles", "kiosk-egress.nft",
-             "kiosk-egress.service", "kiosk-input-watch.service", "firmware.sources"]
+             "kiosk-egress.service", "kiosk-input-watch.service", "firmware.sources", "kiosk-gpu.rules", "kiosk-no-pointer.rules"]
 TZ = ZoneInfo("America/Toronto")
 PROBE_HEADER = "X-Kiosk-Check: 1"
 
@@ -152,6 +152,66 @@ def check_units(files):
     # A path with systemd's specifier and variable characters reaches Chromium as written.
     escaped = render(["kiosk.service"], {"kiosk_grafana_path": "/d/abc?var-a=$b&p=%41"})["kiosk.service"]
     assert last(escaped)["Service", "ExecStart"].endswith(" http://127.0.0.1:8099/d/abc?var-a=$$b&p=%%41")
+    # Cage on the Radeon alone, in passthrough mode only (observed on the deployment: with the virtual display as card0
+    # Cage rendered there and could not enable DP-2). A stable name made by udev, never a card index, and no by-path name
+    # (wlroots splits the variable on ':').
+    virtual = unit(files["kiosk.service"])
+    assert not any("WLR_DRM_DEVICES" in v or "udevadm" in v for vs in virtual.values() for v in vs), "virtual mode unchanged"
+    pass_vars = {"kiosk_display": "passthrough", "kiosk_connector": "DP-2"}
+    both = render(["kiosk.service", "kiosk-gpu.rules"], pass_vars)
+    passthrough = unit(both["kiosk.service"])
+    assert "Environment=WLR_DRM_DEVICES=/dev/dri/kiosk-gpu" in both["kiosk.service"].splitlines()
+    assert ["HOME=/var/lib/kiosk"] == [v for v in passthrough["Service", "Environment"] if v.startswith("HOME")]
+    assert passthrough["Service", "ExecStartPre"] == ["/usr/bin/udevadm settle --timeout=30 --exit-if-exists=/dev/dri/kiosk-gpu"]
+    value = last(both["kiosk.service"])["Service", "Environment"]
+    assert re.fullmatch(r"WLR_DRM_DEVICES=/dev/dri/kiosk-gpu", value) and ":" not in value.split("=", 1)[1] \
+        and "card" not in value and "by-path" not in value
+    rule = [l for l in both["kiosk-gpu.rules"].splitlines() if l and not l.startswith("#")]
+    assert rule == ['SUBSYSTEM=="drm", KERNEL=="card[0-9]*", DRIVERS=="amdgpu", SYMLINK+="dri/kiosk-gpu"'], rule
+    assert unit(both["kiosk.service"]).keys() - virtual.keys() == {("Service", "ExecStartPre")}, "only the udev wait is added"
+    rules_task = task("Name the passed-through GPU's DRM card for the compositor")
+    assert rules_task["when"] == "kiosk_display == 'passthrough'" and rules_task["notify"] == "Apply the udev rule"
+    assert rules_task["ansible.builtin.template"]["dest"] == "/etc/udev/rules.d/70-kiosk-gpu.rules"
+    handlers = yaml.safe_load((ROLE / "handlers/main.yml").read_text())
+    names = [h["name"] for h in handlers]
+    assert names.index("Apply the udev rule") < names.index("Restart the kiosk")
+    assert "--subsystem-match=drm --action=add" in next(h for h in handlers if h["name"] == "Apply the udev rule")["ansible.builtin.shell"]
+    # No cursor on the rack screen (both modes; kiosk_keep_pointer, off by default, keeps the pointers): libinput ignores
+    # every mouse-class device that is not a touch screen. The rule is evaluated on the guest's four mouse-class devices
+    # and its touch screen; kiosk-input-watch reads the evdev nodes, which the rule does not touch.
+    assert DEFAULTS["kiosk_keep_pointer"] is False
+    rule_lines = [l for l in files["kiosk-no-pointer.rules"].splitlines() if l and not l.startswith("#")]
+    assert rule_lines == ['ACTION!="remove", SUBSYSTEM=="input", ENV{ID_INPUT_MOUSE}=="1", ENV{ID_INPUT_TOUCHSCREEN}!="1", '
+                          'ENV{LIBINPUT_IGNORE_DEVICE}="1"'], rule_lines
+    assert not re.search(r"\b(MODE|GROUP|OWNER|TAG|SYMLINK|RUN|OPTIONS)\b", rule_lines[0]), "libinput's view only: no node changed"
+    conditions = [(k, op, v) for k, op, v in re.findall(r'([A-Z_]+(?:\{\w+\})?)(!=|==)"([^"]*)"', rule_lines[0])]
+    assert [(k, op) for k, op, _ in conditions] == [("ACTION", "!="), ("SUBSYSTEM", "=="), ("ENV{ID_INPUT_MOUSE}", "=="),
+                                                    ("ENV{ID_INPUT_TOUCHSCREEN}", "!=")], conditions
+
+    def ignored(action, subsystem, **env):
+        have = {"ACTION": action, "SUBSYSTEM": subsystem, **{f"ENV{{{k}}}": v for k, v in env.items()}}
+        return all((have.get(k, "") == v) == (op == "==") for k, op, v in conditions)
+
+    for name, env, expected in (("PS/2 VMMouse event node", {"ID_INPUT_MOUSE": "1"}, True),
+                                ("PS/2 VMMouse second node", {"ID_INPUT_MOUSE": "1", "ID_INPUT_KEY": "1"}, True),
+                                ("QEMU USB tablet", {"ID_INPUT_MOUSE": "1", "ID_INPUT_TABLET": "1"}, True),
+                                ("touch controller, HID interface 02", {"ID_INPUT_MOUSE": "1"}, True),
+                                ("touch controller, touch screen (interface 00)", {"ID_INPUT_TOUCHSCREEN": "1"}, False),
+                                ("a touch screen that also claims to be a mouse", {"ID_INPUT_MOUSE": "1", "ID_INPUT_TOUCHSCREEN": "1"}, False),
+                                ("the keyboard", {"ID_INPUT_KEYBOARD": "1"}, False)):
+        assert ignored("add", "input", **env) is expected, name
+    assert not ignored("remove", "input", ID_INPUT_MOUSE="1") and not ignored("add", "drm", ID_INPUT_MOUSE="1")
+    pointer = task("Have libinput ignore the pointers that are not the touch screen")
+    assert pointer["when"] == "not kiosk_keep_pointer | bool" and pointer["notify"] == "Apply the udev rule"
+    assert pointer["ansible.builtin.template"]["dest"] == "/etc/udev/rules.d/90-kiosk-no-pointer.rules"
+    keep = task("Keep the pointers (kiosk_keep_pointer, for diagnosis)")
+    assert keep["when"] == "kiosk_keep_pointer | bool" and keep["ansible.builtin.file"]["state"] == "absent"
+    assert keep["ansible.builtin.file"]["path"] == pointer["ansible.builtin.template"]["dest"]
+    assert "--subsystem-match=input --action=add" in next(h for h in handlers if h["name"] == "Apply the udev rule")["ansible.builtin.shell"]
+    # Touch is seen through evdev, whatever libinput ignores.
+    watcher = (ROLE / "files/kiosk-input-watch.py").read_text()
+    assert 'KIOSK_INPUT_GLOB", "/dev/input/event*"' in watcher and "libinput" not in watcher.lower() and "LIBINPUT" not in watcher
+    assert "LIBINPUT" not in files["kiosk-input-watch.service"] and "LIBINPUT" not in files["kiosk.service"]
     pam = [line.split() for line in files["pam-kiosk"].splitlines() if line and not line.startswith("#")]
     assert ["auth", "required", "pam_deny.so"] in pam and ["session", "required", "pam_systemd.so"] in pam
     assert not any("pam_permit" in " ".join(line) for line in pam), "the session asks no authentication of anyone"

@@ -1,0 +1,5 @@
+# {{ ansible_managed }} (role kiosk)
+# The DRM card of the passed-through GPU gets a stable name for Cage (WLR_DRM_DEVICES in kiosk.service). DRIVERS matches
+# the card's parent, the PCI device bound to amdgpu; the virtual display's card (bochs) does not match. KERNEL is the
+# card, not its renderD node or its connectors.
+SUBSYSTEM=="drm", KERNEL=="card[0-9]*", DRIVERS=="amdgpu", SYMLINK+="{{ kiosk_gpu_link | regex_replace('^/dev/', '') }}"

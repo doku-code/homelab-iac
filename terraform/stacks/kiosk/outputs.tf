@@ -11,13 +11,18 @@ output "ansible_inventory" {
       children = {
         kiosk = {
           hosts = {
-            (var.name) = {
+            (var.name) = merge({
               ansible_host               = split("/", var.ipv4)[0]
               ansible_user               = "debian"
               ansible_python_interpreter = "/usr/bin/python3"
               proxmox_node               = var.node
               vm_id                      = var.vm_id
-            }
+              # The role's display variables (#538): the adapter passed through, with the output it drives, or the
+              # VM's virtual display. Nothing to pass with -e by hand.
+              kiosk_display = var.display_mapping == null ? "virtual" : "passthrough"
+              }, var.display_connector == null ? {} : {
+              kiosk_connector = var.display_connector
+            })
           }
         }
       }

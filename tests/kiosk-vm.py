@@ -117,7 +117,7 @@ def test_gates():
     env = {"PATH": "/usr/bin:/bin", "HOME": "/nonexistent"}
     for name, variable_name in (("kiosk-mappings", "KIOSK_MAPPINGS_APPROVED"), ("kiosk-mappings-remove", "KIOSK_MAPPINGS_APPROVED"),
                                 ("kiosk-display-host", "KIOSK_DISPLAY_HOST_APPROVED"), ("kiosk-apply", "KIOSK_APPLY_APPROVED"),
-                                ("kiosk-plan", "KIOSK_ALLOCATION_REVIEWED")):
+                                ("kiosk-plan", "KIOSK_ALLOCATION_REVIEWED"), ("kiosk-root-options", "KIOSK_ROOT_OPTIONS_APPROVED")):
         recipe = target(name)
         assert recipe.lstrip("\t").startswith(f'@test "$({variable_name})" = yes'), f"{name}: the approval is its first step"
         result = subprocess.run(["make", "--no-print-directory", name], cwd=ROOT, env=env, capture_output=True, text=True)
@@ -128,7 +128,7 @@ def test_gates():
     assert users[1] in target("kiosk-display-host") and "-e kiosk_display_host_approved=true" in target("kiosk-display-host")
     workflows = "".join(p.read_text() for p in (ROOT / ".forgejo/workflows").glob("*.yml"))
     assert "make kiosk-check" in workflows
-    assert not re.search(r"kiosk-(display-host|mappings|plan|apply)\b", workflows), "no workflow reaches the cluster"
+    assert not re.search(r"kiosk-(display-host|mappings|plan|apply|root-options)\b", workflows), "no workflow reaches the cluster"
     default_goal = re.search(r"^\.DEFAULT_GOAL\s*:?=\s*(\S+)", MAKEFILE, re.M)
     first = default_goal.group(1) if default_goal else re.search(r"^([a-z][\w-]*):", MAKEFILE, re.M).group(1)
     assert not first.startswith("kiosk"), first
@@ -143,6 +143,21 @@ def test_gates():
     assert "is not one function (domain:bus:slot.function)" in mappings and "exists with another path" in mappings
     assert "/cluster/mapping/pci --id $$1" in mappings and "/cluster/mapping/usb --id $$1" in mappings and "shares its IOMMU group" in mappings
     assert "pci/kiosk-display pci/kiosk-display-audio usb/kiosk-touch usb/kiosk-hid" in mappings and 'test "$$(hostname)" = pve-lab' in mappings
+    # The options only root@pam may set (Proxmox: "only root can set 'hookscript' config", "only root@pam can set
+    # 'romfile' option"), written as the root declares them: the VM from the root's own output, refused while it runs
+    # and on another host, the values exactly those of main.tf, and the result printed.
+    options = target("kiosk-root-options")
+    main = (STACK / "main.tf").read_text()
+    assert re.search(r'rom_file\s*=\s*"kiosk-680m-vbios\.rom"', main) and "local:snippets/kiosk-display.sh" in (STACK / "variables.tf").read_text()
+    assert 'mapping = var.display_mapping, pcie = true' in main and '"${var.display_mapping}-audio", pcie = true' in main
+    assert "output -json ansible_inventory" in options and "grep -Eq '^[0-9]+$$'" in options, "the VMID is the root's output, numeric"
+    assert 'test \\"\\$$(hostname)\\" = pve-lab' in options and "stop it first" in options and "stopped" in options
+    assert "qm set $$vmid --hookscript local:snippets/kiosk-display.sh;" in options
+    assert ("qm set $$vmid --hostpci0 mapping=kiosk-display,pcie=1,romfile=kiosk-680m-vbios.rom "
+            "--hostpci1 mapping=kiosk-display-audio,pcie=1;") in options
+    assert options.rstrip().endswith('qm config $$vmid"') and options.count("qm set") == 2
+    assert "--delete" not in options and "qm start" not in options and "qm stop" not in options and "reset" not in options
+    assert "kiosk-root-options" in re.search(r"^\.PHONY: kiosk-check.*$", MAKEFILE, re.M).group(0)
     removal = target("kiosk-mappings-remove")
     assert "still uses a kiosk mapping" in removal and "pveum acl delete /mapping/$$p" in removal and "kiosk-(display|display-audio|touch|hid)" in removal
     assert "igpu" not in mappings and "MGMT_GPU" not in mappings, "pve-management's mapping is not touched"

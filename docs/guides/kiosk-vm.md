@@ -79,17 +79,36 @@ Order, each step stopped at the first surprise. Two SSH sessions to pve-lab thro
 5. **Firmware first, alone** (the root is on `headless-vm` v1.5.0, whose passthrough inputs carry every value
    below; [design](../architecture/kiosk-display.md#the-shared-modules-passthrough-inputs)). A guest installed under
    SeaBIOS boots under OVMF only with a UEFI boot loader: in the guest, `ls /boot/efi/EFI/BOOT/BOOTX64.EFI` (the
-   removable-media path OVMF falls back to; Debian's cloud images ship an EFI system partition, not verified on this
-   image). If it is missing, stop and bring it to the lead. Otherwise set `started = false` and `firmware = "ovmf"` in
+   removable-media path OVMF falls back to). Observed on the deployment (2026-12-12): the Debian generic image ships it,
+   and the VM first started with SeaBIOS booted under OVMF after the firmware change, planned in place. If it is
+   missing, stop and bring it to the lead. Otherwise set `started = false` and `firmware = "ovmf"` in
    `terraform.tfvars`; plan: the VM is stopped and updated in place (`bios`, an `efi_disk` on the VM's datastore), no
    replacement (the module's `prevent_destroy` would refuse one: stop and bring it to the lead). Apply, `qm start
    <vmid>`, check it boots on its virtual display and answers over SSH. Then `qm shutdown <vmid>`.
-6. **The passthrough values**, the VM stopped (`started = false` kept): add `display_mapping = "kiosk-display"`,
-   `hook_script = "local:snippets/kiosk-display.sh"` and `touch_mappings = ["kiosk-touch", "kiosk-hid"]`; plan, review
-   (two `hostpci` by mapping, the ROM on the first, `vga` std, two `usb`, the hook; in place), apply. OpenTofu never
-   starts the hand-over.
+6. **The passthrough values**, the VM stopped (`started = false` kept). Proxmox lets only `root@pam` set the VM's
+   `hookscript` ("only root can set 'hookscript' config") and a `hostpci` `romfile` ("only root@pam can set 'romfile'
+   option"); the OpenTofu token cannot, so the apply would be refused. Order:
+   1. Add `display_mapping = "kiosk-display"`, `display_connector = "DP-2"` (the output the role drives; it becomes the
+      inventory's `kiosk_connector`, with `kiosk_display = passthrough`), `hook_script =
+      "local:snippets/kiosk-display.sh"` and `touch_mappings = ["kiosk-hid", "kiosk-touch"]` to `terraform.tfvars`. The
+      touch screen cannot be present at a cold start: see [Touch at a cold start](#touch-at-a-cold-start).
+   2. **Root options first**, the VM stopped: `make kiosk-root-options KIOSK_ROOT_OPTIONS_APPROVED=yes`. It reads the
+      VMID from the root's output, refuses a running VM and any host that is not pve-lab, and writes as root exactly
+      what the root declares, then prints `qm config`:
+      `qm set <vmid> --hookscript local:snippets/kiosk-display.sh` and
+      `qm set <vmid> --hostpci0 mapping=kiosk-display,pcie=1,romfile=kiosk-680m-vbios.rom --hostpci1
+      mapping=kiosk-display-audio,pcie=1`.
+   3. Plan, review: the `hookscript` and the ROM file show **no change**, because the VM already holds them; the rest
+      is in place (the mappings by name, `vga` std, `usb` entries). A plan that wants to change either option would be
+      refused by the API on apply: bring it to the lead.
+   4. Apply. OpenTofu never starts the hand-over.
+
+   The same two steps apply later: when the ROM file (`rom_file`) or the hook (`hook_script`) changes in the root, run
+   `make kiosk-root-options` again with the VM stopped before the plan.
 7. `qm start <vmid>` (the adapter is already on `vfio-pci` after the rehearsal; the hook logs it and keeps the record).
-   Watch the display, touch it, read the hook's log.
+   Watch the display, read the hook's log. QEMU's own log line "failed to reset PCI device 0000:64:00.0 ... trying to
+   continue" at each start is expected: the adapter has no function-level reset, and vfio's own reset then succeeds.
+   The touch screen is not on the bus yet: see [Touch at a cold start](#touch-at-a-cold-start).
 8. `qm shutdown <vmid>`, `qm start <vmid>` once: the adapter stays on `vfio-pci` in between, the guest initialises it
    again. Then set `started = true` (plan, apply: no change to a running VM).
 9. Only after a week of normal use: `on_boot = true` (plan and apply).
@@ -98,6 +117,28 @@ The rebind to the host (`kiosk_display_rebind`) is not part of the validation. I
 back without a reboot, try it once with the VM stopped and `dmesg -w` watched:
 `KIOSK_REBIND=yes /var/lib/vz/snippets/kiosk-display.sh <vmid> post-stop`; switch the role variable on only after that
 worked.
+
+## Touch at a cold start
+
+Observed on the deployment (2026-12-12): the touch controller `27c0:0859` is on USB only while the display has a
+signal. With the adapter on `vfio-pci` and the VM stopped, nothing drives the display, the controller disconnects, and
+`qm start` refuses: "USB Mapping invalid (hardware probably changed): usb device '27c0:0859' not found". A USB mapping
+needs an `id` (a path-only mapping is refused), so there is no mapping that survives the controller's absence. The
+display's own HID `1b1c:1d0d` stays present throughout. No mechanism exists yet; until one does:
+
+- **The root's order** is `touch_mappings = ["kiosk-hid", "kiosk-touch"]`: the HID is `usb0` and stays, the touch
+  screen is `usb1`.
+- **First start, and every start after the VM was stopped:** start the VM without `usb1`. Either set `touch_mappings
+  = ["kiosk-hid"]` for the apply that precedes the start, or remove it from the stopped VM (`qm set <vmid> --delete
+  usb1`); the next apply with both mappings puts it back, so plan before that apply.
+- **Once Cage drives DP-2** (the picture is on the display, `kiosk-check` reports the output enabled), the controller is
+  on the bus: hot-plug it into the running VM (`qm set <vmid> --usb1 mapping=kiosk-touch`; the lead did it this way).
+  Touch works from then on. Whether an apply of the root can do the hot-plug itself is not verified.
+- **A guest reboot** (not a stop) keeps the display's signal and the controller: nothing to do.
+- **Recovery** when the touch screen does not answer after a start: check `lsusb` on pve-lab for `27c0:0859`. If it is
+  absent, the display has no signal; fix the picture first (the role's `WLR_DRM_DEVICES` link, `journalctl -u kiosk` in
+  the guest), then hot-plug as above. If it is present and the guest does not see it, `qm monitor <vmid>`, `device_del`
+  and add it again with `qm set`.
 
 ## Destination host requirements
 
