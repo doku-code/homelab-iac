@@ -1495,7 +1495,7 @@ def dashboard_folders():
     spec = importlib.util.spec_from_file_location("grafana_dashboards", ROOT / "scripts/grafana-dashboards.py")
     generator = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(generator)
-    folders = ["Overview", "Network", "Infrastructure", "Applications", "Engineering", "Maintenance", "Security"]
+    folders = ["Overview", "Network", "Infrastructure", "Applications", "Engineering", "Maintenance", "Security", "Topology"]
     assert list(generator.FOLDERS) == folders and set(generator.BOARDS) <= set(generator.FOLDER)
     root = OBS / "dashboards"
     assert not list(root.glob("*.json")) and not list(root.glob("*/*/*")), "dashboards only one level down"
@@ -1505,9 +1505,14 @@ def dashboard_folders():
     assert {name: board["uid"] for name, board in boards.items()} == {name: name for name in [
         "homelab-overview", "pfsense", "switch", "proxmox-hosts", "virtual-machines", "kubernetes", "postgresql", "truenas",
         "service-health", "accessibility", "ci", "versions", "backups", "os-patching", "security-operations",
-        "firewall-analytics", "observability-platform"]}, "a uid never changes"
+        "firewall-analytics", "observability-platform", "topology-overview", "topology-l2", "topology-l3",
+        "topology-workloads", "topology-applications"]}, "a uid never changes"
     titles = [board["title"] for board in boards.values()]
-    assert len(set(titles)) == len(titles) and max(len(t) for t in titles) <= 20, titles
+    # Short titles, except the topology views': their names are the operator's (work package #463).
+    topology = {"Infrastructure Overview", "Physical Network — L2", "Logical Network — L3", "Workloads and Virtualization",
+                "Application Dependencies"}
+    assert {boards[n]["title"] for n in boards if n.startswith("topology-")} == topology
+    assert len(set(titles)) == len(titles) and max(len(t) for t in titles if t not in topology) <= 20, titles
     # No refresh faster than what it reads is collected: everything is read every 60 s (the switch too, since #319).
     # Security Operations: its live map replays the logs one refresh behind, every 10 s (work package #417).
     assert all(board["refresh"] == ("10s" if name == "security-operations" else "1m") for name, board in boards.items())
