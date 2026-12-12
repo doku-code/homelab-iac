@@ -30,7 +30,7 @@ its layer lacks. The dashboards link to each other. They have no Homepage card.
 ## Queries
 
 The four panels send the same four instant queries to VictoriaMetrics, on the model's series only:
-`tlast_over_time(homelab_topology_node_info[7d])`, `tlast_over_time(homelab_topology_edge_info[7d])`,
+`tlast_over_time(homelab_topology_node_info[7d])` and `…edge_info…`, each kept only where it equals the newest for its `id` (`== on (id) group_left max by (id) (…)`: an entity whose labels changed, a guest moved to another host, would otherwise appear twice for up to seven days, and ECharts refuses a graph with two nodes of one id),
 `last_over_time(homelab_topology_last_seen_timestamp_seconds[7d])` and
 `last_over_time(homelab_topology_snapshot_timestamp_seconds[7d])`. The seven-day window means a failed run empties
 nothing. When an entity's label set changed within those seven days, the set pushed last is drawn, once. No live state
