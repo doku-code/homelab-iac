@@ -25,8 +25,10 @@ kiosk_forbidden_flags:
 # The policies that confine the browser, applied after kiosk_chromium_policies (an inventory cannot change them).
 kiosk_chromium_forced_policies:
   # Navigation: the proxy's origin alone (subresources, fetch and websockets are kept on loopback by the egress rule).
+  # Chromium's URL filter takes a path as a literal prefix, no wildcard: "<origin>/*" matched only the path "/*" and
+  # blocked every page; the origin without a path matches all of its paths.
   URLBlocklist: ["*"]
-  URLAllowlist: ["{{ kiosk_proxy_origin }}/*"]
+  URLAllowlist: ["{{ kiosk_proxy_origin }}"]
   DeveloperToolsAvailability: 2
   DownloadRestrictions: 3
   # What a tap could open: file dialogs, incognito, guest and new profiles, script pop-ups.

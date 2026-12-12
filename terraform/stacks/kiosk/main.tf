@@ -65,8 +65,10 @@ module "guest" {
   description    = local.description
   # Created running so the kiosk role (#466) can reach it; never started with its node until the display hand-over
   # is validated on the machine (the design's trial list). started is false for the second stage's apply only.
-  started       = var.started
-  on_boot       = var.on_boot
+  started = var.started
+  on_boot = var.on_boot
+  # The guest agent comes with the kiosk role, after creation: do not wait the provider's 15 minutes for it.
+  agent_timeout = "2m"
   disk_discard  = "on"
   disk_ssd      = true
   serial_device = true # the Debian cloud image's getty on ttyS0 (#368); also the console that needs no display

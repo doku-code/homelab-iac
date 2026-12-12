@@ -24,6 +24,19 @@
 - name: Present
   when: kiosk_display_state == 'present'
   block:
+    # The configuration directory (devices, the rebind flag, the snippets marker) and the snippets directory of the
+    # storage: neither exists on a fresh Proxmox node, and copy does not create a missing parent.
+    - name: Create the hand-over's configuration and snippets directories
+      ansible.builtin.file:
+        path: "{{ item }}"
+        state: directory
+        owner: root
+        group: root
+        mode: "0755"
+      loop:
+        - "{{ kiosk_display_conf_dir }}"
+        - "{{ kiosk_display_snippets_dir }}"
+
     - name: Write the devices the hook hands over
       ansible.builtin.copy:
         dest: "{{ kiosk_display_conf_dir }}/devices"
