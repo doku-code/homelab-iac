@@ -1,0 +1,20 @@
+---
+- name: Reload systemd
+  ansible.builtin.systemd_service:
+    daemon_reload: true
+
+- name: Check and reload nginx
+  ansible.builtin.command: nginx -t -q
+  changed_when: true
+  notify: Reload nginx
+
+- name: Reload nginx
+  ansible.builtin.systemd_service:
+    name: nginx
+    state: reloaded
+
+# The browser and the compositor start again with the new flags, policies or unit (a few seconds without a picture).
+- name: Restart the kiosk
+  ansible.builtin.systemd_service:
+    name: kiosk
+    state: restarted

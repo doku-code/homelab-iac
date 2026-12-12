@@ -1,0 +1,7 @@
+# {{ ansible_managed }} (role kiosk)
+# The kiosk unit's PAM stack (PAMName=kiosk): systemd asks for no authentication (auth refuses anything that would);
+# pam_systemd registers the logind session on seat0 that owns the display and the input devices.
+auth           required        pam_deny.so
+account        required        pam_unix.so
+session        required        pam_unix.so
+session        required        pam_systemd.so

@@ -1,0 +1,18 @@
+# {{ ansible_managed }} (role kiosk)
+# The egress rule of the kiosk user (/etc/kiosk/egress.nft). kiosk.service requires it: no rule, no browser. PartOf
+# nftables.service: a restart of the system's rule set (which flushes everything) loads this table again.
+[Unit]
+Description=Rack display kiosk: its user's traffic stays on loopback
+After=nftables.service
+PartOf=nftables.service
+Before=kiosk.service
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/usr/sbin/nft -f /etc/kiosk/egress.nft
+# '-': a table already gone (flushed by another rule set) does not fail the stop of kiosk-check's restart.
+ExecStop=-/usr/sbin/nft delete table inet kiosk_egress
+
+[Install]
+WantedBy=multi-user.target
