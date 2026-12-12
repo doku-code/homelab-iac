@@ -403,6 +403,11 @@ jobs:
       - name: Test the Security dashboards' queries, bounds, map fields and links offline
         run: .venv/bin/python tests/security-dashboards.py
 
+      # #430: the topology model's projection from an invented site: stable ids, bounded labels, links only from
+      # cables, containment and declarations, public address space refused, all or nothing on a failed read.
+      - name: Test the topology model's projection, its refusals and its all-or-nothing push offline
+        run: .venv/bin/python tests/topology-model.py
+
       - name: Test the log redaction offline
         run: .venv/bin/python tests/log-redaction.py
 

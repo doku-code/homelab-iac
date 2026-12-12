@@ -4825,6 +4825,7 @@
         "Sources per layer",
         "Identity and relationship model",
         "Freshness and last known good",
+        "What is built (#430)",
         "Visualization",
         "Discovery safety",
         "Key flows",
@@ -4856,6 +4857,8 @@
           "ADR-032"
         ],
         "related_implementations": [
+          "scripts/topology-model.py",
+          "tests/topology-model.py",
           "scripts/netbox-sync.py",
           "scripts/host-facts.py",
           "scripts/job_metrics.py",
