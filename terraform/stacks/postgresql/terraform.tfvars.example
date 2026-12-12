@@ -6,8 +6,8 @@ proxmox_endpoint = "https://192.168.0.10:8006/"
 # Disks and cloud-init drives (2026-12-06): pve-compute's guests on lab-vms, pve-core's on core-vms, others on local-lvm.
 nodes = {
   pg-01 = { node = "pve-core", vm_id = 361, ipv4 = "192.168.0.61/24", cores = 2, memory = 4096, os_disk_gb = 16, data_disk_gb = 40, failover_priority = 3, cpu_type = "x86-64-v3", nic_queues = 2, nic_firewall = false, disk_datastore = "core-vms" }
-  pg-02 = { node = "pve-lab", vm_id = 362, ipv4 = "192.168.0.62/24", cores = 2, memory = 4096, os_disk_gb = 16, data_disk_gb = 40, failover_priority = 2 }
-  pg-03 = { node = "pve-compute", vm_id = 363, ipv4 = "192.168.0.63/24", cores = 2, memory = 2048, os_disk_gb = 16, data_disk_gb = 40, failover_priority = 1, disk_datastore = "lab-vms" }
+  pg-02 = { node = "pve-compute", vm_id = 362, ipv4 = "192.168.0.62/24", cores = 2, memory = 4096, os_disk_gb = 16, data_disk_gb = 40, failover_priority = 2, disk_datastore = "lab-vms" }
+  pg-03 = { node = "pve-lab", vm_id = 363, ipv4 = "192.168.0.63/24", cores = 2, memory = 2048, os_disk_gb = 16, data_disk_gb = 40, failover_priority = 1 }
 }
 
 image = {

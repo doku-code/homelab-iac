@@ -1,9 +1,9 @@
-# Copy to terraform.tfvars (git-ignored). On pve-lab: the node with memory to spare; the VM holds no data and
-# can move.
+# Copy to terraform.tfvars (git-ignored). On pve-core: no critical service on pve-lab, a buffer (operator, 2026-12-12);
+# the VM holds no data and can move.
 proxmox_endpoint = "https://192.168.0.10:8006/"
 
 vm = {
-  node       = "pve-lab"
+  node       = "pve-core"
   vm_id      = 354
   name       = "infra-identity-01"
   ipv4       = "192.168.0.54/24"
@@ -11,6 +11,8 @@ vm = {
   memory     = 4096
   os_disk_gb = 20
 }
+
+disk_datastore = "core-vms"
 
 image = {
   url    = "https://cloud.debian.org/images/cloud/trixie/20261116-2664/debian-13-genericcloud-amd64-20261116-2664.qcow2"
