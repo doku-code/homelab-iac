@@ -15,7 +15,7 @@ dateCreated: '2026-11-14T00:00:00.000Z'
 
 # Current handoff and next steps
 
-> **ID:** GUIDE-handoff · **Type:** guide · **Status:** current · **Updated:** 2026-12-09 · **Source:** Homelab/homelab-iac · commit [6fb7b3a1156a](https://git.doku-lab.net/Homelab/homelab-iac/src/commit/6fb7b3a1156aa15aaed9a889e32bdf2eb60a670b/docs/handoff.md) · `docs/handoff.md` · [on main](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/docs/handoff.md)
+> **ID:** GUIDE-handoff · **Type:** guide · **Status:** current · **Updated:** 2026-12-09 · **Source:** Homelab/homelab-iac · commit [c1e0992bbdd8](https://git.doku-lab.net/Homelab/homelab-iac/src/commit/c1e0992bbdd82be2d5ca320c227912d4d6d5b99c/docs/handoff.md) · `docs/handoff.md` · [on main](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/docs/handoff.md)
 >
 > **Related:** [homelab-iac — project vision and overview](/docs/project-overview) · [Target homelab platform architecture](/docs/architecture/platform) · [ADR-030 — OpenProject owns the operational backlog after the cutover; Git keeps desired state, decisions and evidence](/docs/decisions/adr-030-openproject-owns-the-operational-backlog-after-the-cutover-g) · [OpenProject cutover runbook](/docs/guides/openproject-cutover-runbook) · [ADR-009: Management VM as a GNOME admin workstation](/docs/decisions/adr-009-management-vm-gnome-admin-workstation) · [ADR-010: New Proxmox cluster founded on pve-management](/docs/decisions/adr-010-new-proxmox-cluster-on-pve-management) · [ADR-012: External NVMe-backed Kubernetes storage, TrueNAS for backups, Ceph later](/docs/decisions/adr-012-external-nvme-storage-truenas-backups) · [ADR-014: Dedicated Forgejo deployment runner](/docs/decisions/adr-014-dedicated-forgejo-deployment-runner) · [New Proxmox cluster inventory](/docs/investigations/new-proxmox-cluster-inventory) · [Legacy homelab inventory](/docs/investigations/legacy-inventory) · [pve-management bootstrap — readiness and implementation plan](/docs/investigations/pve-management-bootstrap) · [M001 — Management workstation](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/milestones/M001-bootstrap-pve-management.md) · [M003 — Dedicated Forgejo deployment runner](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/milestones/M003-deployment-runner.md)
 
@@ -152,7 +152,7 @@ These need the operator at the keyboard (logins, tokens); do them once, in this 
   no backup yet. After a k3s rebuild: `make storage-csi-deploy` and `make headlamp-deploy`.
 - **M007 completed** 2026-11-17 ([TASK-018](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/tasks/TASK-018-postgresql-platform-three-patroni-vms-outside-k3s-with-a-vir.md),
   [ADR-015](/docs/decisions/adr-015-postgresql-runs-on-three-patroni-vms-outside-k3s)): shared PostgreSQL 18 (17 until 2026-11-27, [upgrade guide](/docs/guides/postgresql-major-version-upgrade-how-the-shared-cluster-move)) on
-  `pg-01` (VM 361, .61, pve-core), `pg-02` (VM 362, .62, pve-lab), `pg-03` (VM 363, .63, pve-compute since 2026-11-24;
+  `pg-01` (VM 361, .61, pve-core), `pg-02` (VM 362, .62, pve-compute since 2026-12-12), `pg-03` (VM 363, .63, pve-lab since 2026-12-12, the lowest failover priority: pve-lab is a buffer; on pve-compute from 2026-11-24;
   it was leader when its host rebooted that day and could not rejoin until the role allowed Patroni its own replication
   connection on localhost: it then rewound by itself, 2026-11-25) under
   Patroni with automatic failover. **Applications connect to `192.168.0.60:5432` with `sslmode=require`**,
@@ -199,7 +199,7 @@ These need the operator at the keyboard (logins, tokens); do them once, in this 
   `ansible/vars/edge.yml`, then `scripts/secrets.py run /ingress -- make edge-configure EDGE_CONFIGURE_APPROVED=yes`
   (no restart); state: `make edge-status`. The root's state is on this workstation only, like the others.
   Home Assistant, Phase, Vaultwarden and Authentik joined on 2026-12-02 (20 names). **Authentik** runs on its
-  own VM `infra-identity-01` (VM 354, `192.168.0.54`, `pve-lab`; Docker Compose in `/opt/authentik`, database on
+  own VM `infra-identity-01` (VM 354, `192.168.0.54`, `pve-core` since 2026-12-12; Docker Compose in `/opt/authentik`, database on
   the shared PostgreSQL; [TASK-045](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/tasks/TASK-045-authentik-on-its-own-vm-infra-identity-01-under-docker-compo.md)).
   `scripts/secrets.py run /authentik /postgresql -- make authentik-deploy AUTHENTIK_DEPLOY_APPROVED=yes` configures
   the VM and applies the blueprints, without the cluster. In k3s only the Service `authentik-server` (it names the
