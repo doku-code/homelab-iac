@@ -1495,7 +1495,7 @@ def dashboard_folders():
     spec = importlib.util.spec_from_file_location("grafana_dashboards", ROOT / "scripts/grafana-dashboards.py")
     generator = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(generator)
-    folders = ["Overview", "Network", "Infrastructure", "Applications", "Engineering", "Maintenance", "Security"]
+    folders = ["Overview", "Network", "Infrastructure", "Applications", "Engineering", "Maintenance", "Security", "Rack Display"]
     assert list(generator.FOLDERS) == folders and set(generator.BOARDS) <= set(generator.FOLDER)
     root = OBS / "dashboards"
     assert not list(root.glob("*.json")) and not list(root.glob("*/*/*")), "dashboards only one level down"
@@ -1505,9 +1505,11 @@ def dashboard_folders():
     assert {name: board["uid"] for name, board in boards.items()} == {name: name for name in [
         "homelab-overview", "pfsense", "switch", "proxmox-hosts", "virtual-machines", "kubernetes", "postgresql", "truenas",
         "service-health", "accessibility", "ci", "versions", "backups", "os-patching", "security-operations",
-        "firewall-analytics", "observability-platform"]}, "a uid never changes"
+        "firewall-analytics", "observability-platform", "rack-infrastructure", "rack-kubernetes", "rack-network", "rack-storage", "rack-security"]}, "a uid never changes"
     titles = [board["title"] for board in boards.values()]
-    assert len(set(titles)) == len(titles) and max(len(t) for t in titles) <= 20, titles
+    # The rack display's titles are those of the directive and are read on a 2560 px screen, not in a folder list.
+    short = [board["title"] for name, board in boards.items() if not name.startswith("rack-")]
+    assert len(set(titles)) == len(titles) and max(len(t) for t in short) <= 20, titles
     # No refresh faster than what it reads is collected: everything is read every 60 s (the switch too, since #319).
     # Security Operations: its live map replays the logs one refresh behind, every 10 s (work package #417).
     assert all(board["refresh"] == ("10s" if name == "security-operations" else "1m") for name, board in boards.items())
@@ -1541,7 +1543,7 @@ def dashboard_folders():
         assert ran.returncode == 0, ran.stdout + ran.stderr
         on_vm = {path.relative_to(vm / "dashboards").as_posix() for path in (vm / "dashboards").rglob("*")}
         assert on_vm == placed | set(folders), sorted(on_vm ^ (placed | set(folders)))
-    print("PASS: the dashboards in seven Grafana folders from the file structure, every uid unchanged, short titles, "
+    print("PASS: the dashboards in eight Grafana folders from the file structure, every uid unchanged, short titles, "
           "no refresh faster than its scrape; the role keeps exactly Git's files and folders on the VM (#318)")
 
 

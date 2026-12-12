@@ -1,0 +1,103 @@
+---
+id: GUIDE-rack-display
+title: Rack Display
+summary: "The Grafana folder Rack Display: five pages for a 2560x720 kiosk, the playlist Git owns, the kiosk's read-only service account and token, what that identity can still reach, and what no series gives"
+type: guide
+status: current
+importance: 3
+created: 2026-12-12
+updated: 2026-12-12
+source_paths: [services/observability/dashboards/Rack Display, services/observability/rack-display-playlist.yml, ansible/roles/observability/tasks/rack-display.yml, scripts/grafana-dashboards.py, tests/rack-display.py]
+tags: [guide]
+related: [REF-grafana-13-3-1-playlist-resource-api-and-service-accounts]
+---
+
+# Rack Display
+
+The Grafana folder **Rack Display** holds five pages for the rack's screen (2560 x 720, a browser in kiosk mode) and
+the playlist that rotates them. Work package #467; the kiosk guest and its browser are #465 and #466.
+
+## The pages
+
+Generated like the Infrastructure ones (`scripts/grafana-dashboards.py`, `Rack` helper; `--check` in the tests). One
+mechanism, no hand-made JSON. Every page: two rows of panels (six large values with their sparkline, then two or three
+compact charts or bars), **18 grid rows** (676 of the 720 px, nothing scrolls), the same heights on all five, refresh
+1 min (nothing is collected faster), time picker hidden, colour only for state (green, amber, red), neutral grey lines.
+
+| Page (uid) | Shows |
+|---|---|
+| **Infrastructure Overview** (`rack-infrastructure`) | firing alerts, machines reporting, highest processor, memory and disk use, hottest processor; processor, memory and temperature per machine |
+| **Kubernetes and Applications** (`rack-kubernetes`) | nodes ready, pods not running, deployments short of replicas, restarts in 24 h, services not answering, availability in 24 h; processor and memory per namespace; slowest answers |
+| **Network** (`rack-network`) | internet reachability and delay, DNS servers answering, download and upload, switch ports up; internet traffic, round trip, switch traffic |
+| **Storage and Power** (`rack-storage`) | pools not healthy, fullest pool, backup datastore use, oldest backup, guests not verified, database replication lag; pool space, volumes used, disk temperature |
+| **Security and Operations** (`rack-security`) | blocked inbound per minute, distinct sources, last event seen, parse failures, firing alerts, services not answering; blocked per minute, source countries, targeted ports |
+
+Only series that already exist: `tests/rack-display.py` checks every metric name against what the other dashboards,
+the recording rules and the alert rules use, and that no panel is empty. The firewall figures use the recording rules
+(`pfsense:firewall_*`).
+
+### Not available: no series gives it
+
+Not drawn as an empty panel. What would give it:
+
+| Wanted | What would give it |
+|---|---|
+| UPS and power (load, battery, runtime, mains) | a UPS exporter (NUT or SNMP of the UPS) scraped by the observability VM; the name of the series then goes into the page |
+| Storage replication (TrueNAS replication tasks, Proxmox storage replication) | the TrueNAS exporter's replication task state, or a pve exporter; only PostgreSQL replication lag exists (shown) |
+| Per-host power draw, fan speed | an IPMI/BMC exporter |
+
+The directive's own panel list was not available to the implementer (question on #467): the pages follow their names and
+the series that exist. Changing a page is a change to its function in `scripts/grafana-dashboards.py`, then
+`scripts/grafana-dashboards.py` to regenerate.
+
+## The playlist
+
+`services/observability/rack-display-playlist.yml` is the playlist: uid `rack-display`, title "DokuLab — Rack Display",
+30 s, the five pages in order. **Git owns it**: `make observability-configure` creates it when missing and replaces it
+when it differs (title, interval, items), so an edit made in Grafana's interface is put back at the next run. Through
+the resource API `playlist.grafana.app/v1` with the uid as the object's name ([reference](../reference/external/grafana-13-3-1-playlist-resource-api-and-service-accounts.md)); the
+play reaches Grafana where the role already does (127.0.0.1:3000 on the VM, the local administrator).
+
+What a person may change: other playlists (this play touches only `rack-display`), the dashboards of other folders. The
+kiosk can be pointed at another playlist by a variable of the kiosk role (#466); the URL it shows is
+`/playlists/play/rack-display?kiosk`.
+
+## The kiosk's identity
+
+The service account `rack-display-kiosk`, role **Viewer**, created and, if a person raised or disabled it, restored by
+the same play. Its token is made **once** (Grafana shows it at creation only) and written to Phase, path `/kiosk`, key
+`GRAFANA_KIOSK_TOKEN`, through `scripts/secrets.py set` on standard input, under `no_log`: never printed, never an
+argument. A later run reads the stored token, asks Grafana whether it is the account's and changes nothing; a missing
+or refused token is replaced (every token of the account deleted, a new one stored; if it cannot be stored it is
+deleted again). Run the configure target with `/kiosk` among the store paths:
+
+```bash
+scripts/secrets.py run / /monitoring /postgresql /authentik /kiosk -- make observability-configure OBSERVABILITY_CONFIGURE_APPROVED=yes
+```
+
+No anonymous access, no change to `grafana.ini`, no plugin, no Homepage card.
+
+### What the identity can still reach
+
+Viewer is the **least that renders the pages** in the open-source edition: with the organisation role `None` a service
+account reads no data source, so every panel would be empty, and per-data-source permissions are an Enterprise
+feature. So the token (a bearer credential held by the kiosk) can:
+
+- open every dashboard and folder of the organisation (not only Rack Display);
+- **query every data source freely**: VictoriaMetrics, and **Loki, which holds the firewall logs** (source addresses of
+  blocked traffic), through the data source proxy and the query API;
+- list and play playlists, nothing else: it cannot write dashboards, playlists, data sources, users or tokens.
+
+Narrowing this needs one of: Grafana Enterprise data source permissions (not owned); a read-only proxy in front of
+Grafana that allows only the playlist and the five dashboards' queries (new service); or a second Grafana
+organisation holding copies of the pages and only the metrics data source (changes how users and dashboards are
+provisioned). None was done: each affects other users or adds a component. Treat the token like a Viewer's login, keep
+it out of the kiosk's disk image, and rotate it by deleting the account's tokens (the next run makes another).
+
+## After deployment (the lead)
+
+Run the configure target as above, open `/playlists/play/rack-display?kiosk` at 2560x720 and check: five pages
+rotating every 30 s, nothing scrolling, values in state colours; `GRAFANA_KIOSK_TOKEN` present in Phase `/kiosk`; a
+second run changing nothing (token kept, playlist unchanged); in Grafana the account `rack-display-kiosk` is a Viewer.
+Not run by the implementer: the play, the rendering, the label values (`device="re0"` on the pfSense node series, the
+switch's `ifOperStatus` job).

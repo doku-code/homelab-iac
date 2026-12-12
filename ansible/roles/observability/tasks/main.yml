@@ -362,3 +362,7 @@
     - {port: 3000, path: /api/health}
   loop_control:
     label: "{{ item.port }}"
+
+# The rack display: the kiosk's service account and token, and the playlist (work package #467).
+- name: Reconcile the rack display's service account, token and playlist
+  ansible.builtin.import_tasks: rack-display.yml

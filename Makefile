@@ -1690,7 +1690,8 @@ observability-hostkeys:
 # Installs Docker and the Compose project on the VM with the alert rules and the dashboards of this checkout
 # (Grafana's passwords and the alerts' Discord webhook from the environment only, never printed, written
 # root-only or for one service on the VM). Run again after a change of a rule, a dashboard or a setting.
-#   scripts/secrets.py run / /monitoring /postgresql /authentik -- make observability-configure OBSERVABILITY_CONFIGURE_APPROVED=yes
+#   scripts/secrets.py run / /monitoring /postgresql /authentik /kiosk -- make observability-configure OBSERVABILITY_CONFIGURE_APPROVED=yes
+# (/kiosk: the rack display's token is read from it, and written to it when it has to be made; the path may be empty.)
 # OBSERVABILITY_ANSIBLE_ARGS passes extra arguments to ansible-playbook, e.g. --check.
 observability-configure:
 	@test "$(OBSERVABILITY_CONFIGURE_APPROVED)" = yes || (echo "Approve configuration of the observability VM with OBSERVABILITY_CONFIGURE_APPROVED=yes" >&2; exit 1)
