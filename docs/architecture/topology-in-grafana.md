@@ -17,7 +17,7 @@ dateCreated: '2026-12-11T00:00:00.000Z'
 
 # Topology in Grafana
 
-> **ID:** ARCH-topology-in-grafana · **Type:** architecture · **Status:** draft · **Updated:** 2026-12-12 · **Source:** Homelab/homelab-iac · commit [4d89d330a6dc](https://git.doku-lab.net/Homelab/homelab-iac/src/commit/4d89d330a6dc8db8a0e692db86cfc312a38b4811/docs/architecture/topology-in-grafana.md) · `docs/architecture/topology-in-grafana.md` · [on main](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/docs/architecture/topology-in-grafana.md)
+> **ID:** ARCH-topology-in-grafana · **Type:** architecture · **Status:** draft · **Updated:** 2026-12-12 · **Source:** Homelab/homelab-iac · commit [3c9628f6beab](https://git.doku-lab.net/Homelab/homelab-iac/src/commit/3c9628f6beabd91c2555282291053489205b8578/docs/architecture/topology-in-grafana.md) · `docs/architecture/topology-in-grafana.md` · [on main](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/docs/architecture/topology-in-grafana.md)
 >
 > **Related:** [Target homelab platform architecture](/docs/architecture/platform) · [ADR-016: NetBox is the inventory and IPAM source of truth, populated from Git and read-only discovery](/docs/decisions/adr-016-netbox-is-the-inventory-and-ipam-source-of-truth-populated-f) · [ADR-018 — NetBox holds the physical inventory: Git says what a device is, machines report their hardware, people place it](/docs/decisions/adr-018-netbox-holds-the-physical-inventory-git-says-what-a-device-i) · [ADR-019 — Cilium is the pod network of the k3s cluster: native routing, kube-proxy replaced, installed by the k3s role](/docs/decisions/adr-019-cilium-is-the-pod-network-of-the-k3s-cluster-native-routing) · [ADR-020: recovery-critical services on their own guests outside k3s, behind an edge proxy pair](/docs/decisions/adr-020-recovery-critical-services-run-on-their-own-guests-outside-k) · [ADR-032 — Topology in Grafana: NetBox is the model, live metrics the state, Business Charts the view](/docs/decisions/adr-032-topology-in-grafana-netbox-is-the-model-live-metrics-the-sta) · [Infrastructure inventory](/docs/reference/infrastructure-inventory) · [Grafana network-topology-exporter 1.0.0 — SNMP topology discovery](/docs/reference/external/grafana-network-topology-exporter-1-0-0-snmp-topology-discov) · [Scanopy — the four topology views as the reference experience](/docs/reference/external/scanopy-the-four-topology-views-as-the-reference-experience) · [Grafana 13 Node Graph and SQL expressions for topology](/docs/reference/external/grafana-13-node-graph-and-sql-expressions-for-topology) · [Grafana network map panels — ESnet Network Map 3.1.0 and MapGL 2.13.5](/docs/reference/external/grafana-network-map-panels-esnet-network-map-3-1-0-and-mapgl) · [Grafana Business Charts 7.3.0 on Grafana 13.3.1](/docs/reference/external/grafana-business-charts-7-3-0-on-grafana-13-3-1) · [Cilium 1.20.5 Hubble metrics with source and destination context](/docs/reference/external/cilium-1-20-5-hubble-metrics-with-source-and-destination-con)
 
@@ -235,8 +235,18 @@ running `services/observability/panels/topology.js` (written into the dashboards
 the same four instant queries on the model's series, over seven days. The layout is pure and container-based, as
 described above. What differs from the design: there is no layer variable (one dashboard per layer, linked to each
 other); no live state is joined (state means current or stale); there are no links to NetBox or other dashboards in
-the tooltips; and stale links are dotted grey while inferred ones are dotted in the link colour. Guide, encodings and
-limits: [topology views](/docs/guides/topology-views). Tests: `tests/topology-views.py`.
+the tooltips; and stale links are dotted grey while inferred ones are dotted in the link colour.
+
+After the first rendering (round 2), each view has its own arrangement instead of tiers of boxes:
+- overview: the switch above one row of cards;
+- L2: the switch as a faceplate, devices above or below their ports;
+- L3 and Workloads: cards packed to fill the panel;
+- Applications: four ordered columns.
+
+Containers are cards with a header strip, and a band at the top holds the layer's note and a full legend. The ECharts
+`graphic` component has no path element, so the legend's icons are a second, fixed graph series.
+
+Guide, encodings and limits: [topology views](/docs/guides/topology-views). Tests: `tests/topology-views.py`.
 
 ### Discovery safety
 
