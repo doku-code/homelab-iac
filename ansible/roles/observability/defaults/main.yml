@@ -57,6 +57,10 @@ observability_echarts_plugin_sha256: b3255abba531d1c9878354dc59e393edd337019b430
 observability_grafana_local: http://127.0.0.1:3000
 observability_grafana_admin_user: admin
 observability_kiosk_account: rack-display-kiosk
+# The service account and its token are made only when the operator approved that step (make observability-configure
+# RACK_DISPLAY_IDENTITY_APPROVED=yes passes -e observability_rack_display_identity=true); a deploy of the dashboards and
+# the playlist does not create an identity.
+observability_rack_display_identity: false
 observability_rack_display_playlist_file: "{{ playbook_dir }}/../../services/observability/rack-display-playlist.yml"
 observability_playlist_url: "{{ observability_grafana_local }}/apis/playlist.grafana.app/v1/namespaces/default/playlists"
 observability_playlist_object:

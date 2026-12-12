@@ -263,12 +263,21 @@ def the_identity():
     roles = set(re.findall(r"role:\s*(\w+)", text))
     assert roles == {"Viewer"}, roles  # created and put back as Viewer; never Editor, Admin or None
     assert not re.search(r"Editor|Admin\b(?!\))", re.sub(r"observability_grafana_admin_\w+", "", text).replace("administrator", "")), "no role above Viewer"
-    leaves = [step for task in tasks for step in (task.get("block", []) + task.get("rescue", []) or [task])]
+    # every task, nested blocks and rescues included, with the conditions it sits under
+    def walk(items, conditions=()):
+        for step in items:
+            here = conditions + ((step["when"],) if "when" in step else ())
+            yield step, here
+            if "block" in step:
+                yield from walk(step["block"] + step.get("rescue", []), here)
+
+    flat = list(walk(tasks))
+    leaves = [step for step, _ in flat if "block" not in step]
     for step in leaves:
         uses = json.dumps(step)
         if any(word in uses for word in ("Bearer", "GRAFANA_KIOSK_TOKEN", "url_password", ".json.key")):
             assert step.get("no_log") is True, step.get("name")
-    by_name = {step["name"]: step for step in leaves + tasks if "name" in step}
+    by_name = {step["name"]: step for step, _ in flat if "name" in step}
     write = by_name["Write the token to Phase, on standard input"]
     argv = write["ansible.builtin.command"]["argv"]
     assert argv[-2:] == ["set", "/kiosk"] and "GRAFANA_KIOSK_TOKEN" in write["ansible.builtin.command"]["stdin"] and write["no_log"] is True
@@ -284,8 +293,38 @@ def the_identity():
     homepage = ROOT / "services/homepage"
     if homepage.exists():
         assert "rack-display" not in "".join(p.read_text() for p in homepage.rglob("*") if p.is_file() and p.suffix in {".yaml", ".yml"})
+    # the identity is its own approved step: every identity task sits under the approval variable (default off), the playlist
+    # tasks and the Git read under none of it
+    identity = ["Look for the kiosk's service account", "Create the kiosk's service account, a Viewer and nothing above",
+                "Name the kiosk's service account", "Put the kiosk's service account back to an enabled Viewer",
+                "Read the kiosk's token from Phase, if there is one", "Ask Grafana whether the stored token is the account's",
+                "Decide whether the token must be made again", "Replace the kiosk's token", "List the kiosk's tokens",
+                "Delete them, none is known to anyone", "Make the kiosk's token", "Write the token to Phase, on standard input",
+                "Delete the token that could not be stored", "Stop, the kiosk's token is not in Phase"]
+    conditions = {step.get("name"): here for step, here in flat}
+    nested = {t["name"] for t in next(t for t in tasks if t.get("name") == "The kiosk's identity, when approved")["block"]}
+    for name in identity:
+        assert name in conditions, name
+        assert "observability_rack_display_identity | bool" in conditions[name], (name, "runs only when the identity is approved")
+    assert set(identity) >= {n for n in nested if n in identity} and "Replace the kiosk's token" in nested
+    for name, here in conditions.items():
+        if name not in identity and name != "The kiosk's identity, when approved":
+            assert not any("observability_rack_display_identity" in c for c in here), (name, "the playlist needs no identity")
+    assert any(name.startswith(("Create the rack display's playlist", "Put the rack display's playlist")) for name in conditions)
+    defaults = yaml.safe_load((ROLE / "defaults/main.yml").read_text())
+    assert defaults["observability_rack_display_identity"] is False, "default off"
+    # the Make variable sets it only with yes
+    makefile = (ROOT / "Makefile").read_text()
+    assert "RACK_DISPLAY_IDENTITY_ARGS = $(if $(filter yes,$(RACK_DISPLAY_IDENTITY_APPROVED)),-e observability_rack_display_identity=true)" in makefile
+    assert "$(RACK_DISPLAY_IDENTITY_ARGS) $(OBSERVABILITY_ANSIBLE_ARGS)" in makefile
+    for value, expected in (("yes", "-e observability_rack_display_identity=true"), ("", ""), ("no", ""), ("true", "")):
+        shown = subprocess.run(["make", "-s", "-f", "-", "show"], input=f"RACK_DISPLAY_IDENTITY_APPROVED={value}\n"
+                               "RACK_DISPLAY_IDENTITY_ARGS = $(if $(filter yes,$(RACK_DISPLAY_IDENTITY_APPROVED)),-e observability_rack_display_identity=true)\n"
+                               "show:\n\t@echo \"[$(RACK_DISPLAY_IDENTITY_ARGS)]\"\n", capture_output=True, text=True)
+        assert shown.stdout.strip() == f"[{expected}]", (value, shown.stdout, shown.stderr)
     print("PASS: the kiosk's account is created and restored as Viewer only; its token goes to Phase /kiosk on standard input under no_log; "
-          "no anonymous access, no security setting, no card")
+          "no anonymous access, no security setting, no card; "
+          "the identity runs only with the approval variable (default off), the playlist without it")
 
 
 def the_store_paths():

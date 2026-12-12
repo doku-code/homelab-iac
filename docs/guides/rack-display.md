@@ -87,11 +87,22 @@ the same play. Its token is made **once** (Grafana shows it at creation only) an
 `GRAFANA_KIOSK_TOKEN`, through `scripts/secrets.py set` on standard input, under `no_log`: never printed, never an
 argument. A later run reads the stored token, asks Grafana whether it is the account's and changes nothing; a missing
 or refused token is replaced (every token of the account deleted, a new one stored; if it cannot be stored it is
-deleted again). Run the configure target with `/kiosk` among the store paths:
+deleted again).
+
+**The identity is its own approved step.** A deploy of the dashboards creates no account and no token: the identity tasks
+run only when `observability_rack_display_identity` is true (default **false**), which the Make variable
+`RACK_DISPLAY_IDENTITY_APPROVED=yes` sets (anything else leaves it unset). The playlist needs no identity and is
+reconciled on every run. Two commands:
 
 ```bash
-scripts/secrets.py run / /monitoring /postgresql /authentik /kiosk -- make observability-configure OBSERVABILITY_CONFIGURE_APPROVED=yes
+# dashboards, rules and the playlist: no /kiosk path, no identity
+scripts/secrets.py run / /monitoring /postgresql /authentik -- make observability-configure OBSERVABILITY_CONFIGURE_APPROVED=yes
+
+# the kiosk's service account and token, after the operator's decision: /kiosk among the store paths
+scripts/secrets.py run / /monitoring /postgresql /authentik /kiosk -- make observability-configure OBSERVABILITY_CONFIGURE_APPROVED=yes RACK_DISPLAY_IDENTITY_APPROVED=yes
 ```
+
+The second command is also the one to run again to put the account back to an enabled Viewer or to replace a refused token.
 
 No anonymous access, no change to `grafana.ini`, no plugin, no Homepage card.
 
@@ -114,7 +125,7 @@ it out of the kiosk's disk image, and rotate it by deleting the account's tokens
 
 ## After deployment (the lead)
 
-Run the configure target as above, open `/playlists/play/rack-display?kiosk` at 2560x720 and check: five pages
+Run the first command above (and the second after the operator's decision), open `/playlists/play/rack-display?kiosk` at 2560x720 and check: five pages
 rotating every 30 s, nothing scrolling, values in state colours; `GRAFANA_KIOSK_TOKEN` present in Phase `/kiosk`; a
 second run changing nothing (token kept, playlist unchanged); in Grafana the account `rack-display-kiosk` is a Viewer.
 Not run by the implementer: the play, the rendering, the label values (`device="re0"` on the pfSense node series, the

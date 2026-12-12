@@ -706,6 +706,14 @@
           "field": "related"
         },
         {
+          "from": "ARCH-kiosk-display",
+          "field": "related"
+        },
+        {
+          "from": "ARCH-kiosk-display",
+          "field": "related_decisions"
+        },
+        {
           "from": "ARCH-platform",
           "field": "related_decisions"
         },
@@ -2437,6 +2445,14 @@
           "field": "related_decisions"
         },
         {
+          "from": "ARCH-kiosk-display",
+          "field": "related"
+        },
+        {
+          "from": "ARCH-kiosk-display",
+          "field": "related_decisions"
+        },
+        {
           "from": "ARCH-topology-in-grafana",
           "field": "related"
         },
@@ -3961,6 +3977,14 @@
       },
       "backrefs": [
         {
+          "from": "ARCH-kiosk-display",
+          "field": "related"
+        },
+        {
+          "from": "GUIDE-kiosk-vm",
+          "field": "related"
+        },
+        {
           "from": "GUIDE-postgresql-backups",
           "field": "related"
         }
@@ -4382,6 +4406,89 @@
         },
         {
           "from": "TASK-088",
+          "field": "related"
+        }
+      ]
+    },
+    {
+      "id": "ARCH-kiosk-display",
+      "title": "Kiosk display: handing pve-lab's graphics adapter to the kiosk VM",
+      "summary": "Design of the rack display's hand-over: the Radeon 680M given whole to the kiosk VM at its start, alternatives evaluated, what only a trial shows, the module gap, the operator's decision text",
+      "importance": 3,
+      "lifecycle": "active",
+      "topics": [
+        "gpu-passthrough",
+        "resource-mapping",
+        "vfio",
+        "hookscript",
+        "vfct",
+        "rack-display"
+      ],
+      "applies_to": [],
+      "source_paths": [
+        "terraform/stacks/kiosk",
+        "ansible/roles/pve_kiosk_display",
+        "Makefile"
+      ],
+      "last_verified": null,
+      "review_after": null,
+      "type": "architecture",
+      "status": "current",
+      "path": "docs/architecture/kiosk-display.md",
+      "tags": [
+        "architecture",
+        "kiosk",
+        "proxmox",
+        "passthrough",
+        "pve-lab"
+      ],
+      "component": "kiosk",
+      "technology": null,
+      "priority": null,
+      "milestone": null,
+      "source": null,
+      "version": null,
+      "headings": [
+        "Kiosk display: handing pve-lab's graphics adapter to the kiosk VM",
+        "Overview",
+        "Findings",
+        "Selected approach",
+        "Structure",
+        "Key flows",
+        "Constraints",
+        "Alternatives",
+        "Known from sources, and what only a trial shows",
+        "What the shared module lacks",
+        "Operator decision",
+        "Integration contract"
+      ],
+      "relations": {
+        "related": [
+          "ADR-020",
+          "ADR-008",
+          "GUIDE-kiosk-vm",
+          "REF-proxmox-pci-usb-mapping-and-radeon-680m-passthrough",
+          "ARCH-backup-and-recovery"
+        ],
+        "related_decisions": [
+          "ADR-020",
+          "ADR-008"
+        ],
+        "related_implementations": [
+          "terraform/stacks/kiosk",
+          "ansible/roles/pve_kiosk_display",
+          "ansible/playbooks/configure-kiosk-display-host.yml",
+          "tests/kiosk-vm.py"
+        ],
+        "source_paths": [
+          "terraform/stacks/kiosk",
+          "ansible/roles/pve_kiosk_display",
+          "Makefile"
+        ]
+      },
+      "backrefs": [
+        {
+          "from": "GUIDE-kiosk-vm",
           "field": "related"
         }
       ]
@@ -6328,6 +6435,60 @@
       "backrefs": [
         {
           "from": "TASK-040",
+          "field": "related"
+        }
+      ]
+    },
+    {
+      "id": "GUIDE-kiosk-vm",
+      "title": "Kiosk VM: migration and recovery runbook",
+      "summary": "The kiosk VM's runbook: first deployment, host requirements, mappings, the cable, cold migration, backup, recovery without the display, the console back, no HA",
+      "importance": 3,
+      "lifecycle": "active",
+      "topics": [],
+      "applies_to": [],
+      "source_paths": [],
+      "last_verified": null,
+      "review_after": null,
+      "type": "guide",
+      "status": "current",
+      "path": "docs/guides/kiosk-vm.md",
+      "tags": [
+        "guide",
+        "kiosk",
+        "proxmox",
+        "passthrough",
+        "runbook"
+      ],
+      "component": null,
+      "technology": null,
+      "priority": null,
+      "milestone": null,
+      "source": null,
+      "version": null,
+      "headings": [
+        "Kiosk VM: migration and recovery runbook",
+        "First deployment (virtual display only)",
+        "Validation of the hand-over (once, after the operator's decision)",
+        "Destination host requirements",
+        "Reassigning the mappings",
+        "Moving the cable",
+        "Cold migration",
+        "Backup and restore",
+        "When the display hardware is absent",
+        "Giving the console back to the host",
+        "No high availability"
+      ],
+      "relations": {
+        "related": [
+          "ARCH-kiosk-display",
+          "REF-proxmox-pci-usb-mapping-and-radeon-680m-passthrough",
+          "ARCH-backup-and-recovery"
+        ]
+      },
+      "backrefs": [
+        {
+          "from": "ARCH-kiosk-display",
           "field": "related"
         }
       ]
@@ -8570,6 +8731,8 @@
         "Not available: no series gives it",
         "The playlist",
         "The kiosk's identity",
+        "dashboards, rules and the playlist: no /kiosk path, no identity",
+        "the kiosk's service account and token, after the operator's decision: /kiosk among the store paths",
         "What the identity can still reach",
         "After deployment (the lead)"
       ],
@@ -14394,6 +14557,63 @@
       "backrefs": [
         {
           "from": "GUIDE-proxmox-backup-server-on-truenas-install-configure-register",
+          "field": "related"
+        }
+      ]
+    },
+    {
+      "id": "REF-proxmox-pci-usb-mapping-and-radeon-680m-passthrough",
+      "title": "Proxmox VE PCI and USB passthrough by resource mapping, and the Radeon 680M in a guest",
+      "summary": "Sources on Proxmox VE resource mappings, hostpci and usb options, hookscripts, the VFCT video BIOS, and what is reported of the Radeon 680M handed to a VM",
+      "importance": 3,
+      "lifecycle": "active",
+      "topics": [],
+      "applies_to": [],
+      "source_paths": [],
+      "last_verified": null,
+      "review_after": null,
+      "type": "api-reference",
+      "status": "current",
+      "path": "docs/reference/external/proxmox-pci-usb-mapping-and-radeon-680m-passthrough.md",
+      "tags": [
+        "reference",
+        "external",
+        "proxmox",
+        "passthrough",
+        "gpu",
+        "usb"
+      ],
+      "component": null,
+      "technology": "Proxmox VE, QEMU, OVMF, Linux amdgpu",
+      "priority": null,
+      "milestone": null,
+      "source": "https://pve.proxmox.com/wiki/PCI_Passthrough",
+      "version": "Proxmox VE 8.x/9.x (resource mapping since 8.0); bpg/proxmox 0.112.0; reports on PVE 8.4, kernel 6.8, QEMU 9.2",
+      "headings": [
+        "Proxmox VE PCI and USB passthrough by resource mapping, and the Radeon 680M in a guest",
+        "Purpose",
+        "Resource mappings",
+        "Hookscripts",
+        "The Radeon 680M (`1002:1681`) in a VM",
+        "The guest's kernel",
+        "Sources",
+        "Known limitations",
+        "Verification"
+      ],
+      "relations": {
+        "related_implementations": [
+          "terraform/stacks/kiosk",
+          "ansible/roles/pve_kiosk_display",
+          "Makefile"
+        ]
+      },
+      "backrefs": [
+        {
+          "from": "ARCH-kiosk-display",
+          "field": "related"
+        },
+        {
+          "from": "GUIDE-kiosk-vm",
           "field": "related"
         }
       ]
@@ -24315,6 +24535,7 @@
       "REF-openproject-18-admin-forms",
       "REF-openproject-api-v3",
       "REF-pfsense-2-9-filterlog-format-and-remote-logging",
+      "REF-proxmox-pci-usb-mapping-and-radeon-680m-passthrough",
       "REF-renovate-45-14-1-the-run-report-reporttype-file-and-what-it",
       "REF-truenas-25-10-7-api-boot-pool-apps-pool-and-firmware-entries",
       "REF-truenas-25-10-7-virtual-machine-api",
@@ -24325,6 +24546,7 @@
       "ARCH-backup-and-recovery",
       "ARCH-data-services",
       "ARCH-dokulab-program",
+      "ARCH-kiosk-display",
       "ARCH-platform",
       "ARCH-topology-in-grafana",
       "ARCH-windmill-forms-for-homelab-iac"
@@ -24383,6 +24605,7 @@
       "GUIDE-handoff",
       "GUIDE-home",
       "GUIDE-home-assistant-the-vm-first-sign-in-devices-backups-and-rest",
+      "GUIDE-kiosk-vm",
       "GUIDE-map-architecture",
       "GUIDE-map-ci-cd",
       "GUIDE-map-decisions",
@@ -24693,6 +24916,7 @@
       "ARCH-backup-and-recovery",
       "ARCH-data-services",
       "ARCH-dokulab-program",
+      "ARCH-kiosk-display",
       "ARCH-platform",
       "ARCH-topology-in-grafana",
       "ARCH-windmill-forms-for-homelab-iac",
@@ -25006,6 +25230,7 @@
       "REF-pgbackrest-2-60-s3-repository-on-garage-encryption-and-patro",
       "REF-plane-external-s3-garage",
       "REF-proxmox-backup-server-4-2-unattended-installation-proxmox-ba",
+      "REF-proxmox-pci-usb-mapping-and-radeon-680m-passthrough",
       "REF-renovate-45-14-1-the-run-report-reporttype-file-and-what-it",
       "REF-scanopy-the-four-topology-views-as-the-reference-experience",
       "REF-systemd-resolved-257-server-switching-and-routing-domains",
@@ -25067,6 +25292,7 @@
       "TASK-024"
     ],
     "gpu": [
+      "REF-proxmox-pci-usb-mapping-and-radeon-680m-passthrough",
       "TASK-028"
     ],
     "grafana": [
@@ -25091,6 +25317,7 @@
       "GUIDE-garage",
       "GUIDE-handoff",
       "GUIDE-home-assistant-the-vm-first-sign-in-devices-backups-and-rest",
+      "GUIDE-kiosk-vm",
       "GUIDE-media-stack",
       "GUIDE-name-resolution-on-guests",
       "GUIDE-openproject",
@@ -25246,6 +25473,10 @@
     ],
     "keepalived": [
       "TASK-042"
+    ],
+    "kiosk": [
+      "ARCH-kiosk-display",
+      "GUIDE-kiosk-vm"
     ],
     "kubernetes": [
       "ADR-006",
@@ -25499,6 +25730,11 @@
     "packaging": [
       "INV-engineering-audit-2026-12-part-2-packaging-releases-ci-cd-pe"
     ],
+    "passthrough": [
+      "ARCH-kiosk-display",
+      "GUIDE-kiosk-vm",
+      "REF-proxmox-pci-usb-mapping-and-radeon-680m-passthrough"
+    ],
     "patching": [
       "GUIDE-operating-system-patching",
       "TASK-132"
@@ -25653,6 +25889,8 @@
       "ADR-010",
       "ADR-020",
       "ADR-024",
+      "ARCH-kiosk-display",
+      "GUIDE-kiosk-vm",
       "GUIDE-map-infrastructure",
       "GUIDE-proxmox-backup-server-on-truenas-install-configure-register",
       "GUIDE-proxmox-hosts",
@@ -25663,6 +25901,7 @@
       "ISSUE-bursts-of-full-size-frames-are-lost-on-the-way-into-the-inte",
       "M015",
       "REF-bpg-proxmox-0-112-shared-nfs-storage-and-download-file",
+      "REF-proxmox-pci-usb-mapping-and-radeon-680m-passthrough",
       "TASK-002",
       "TASK-013",
       "TASK-021",
@@ -25680,6 +25919,9 @@
       "ADR-010",
       "TASK-013",
       "TASK-106"
+    ],
+    "pve-lab": [
+      "ARCH-kiosk-display"
     ],
     "pve-management": [
       "ADR-009",
@@ -25756,6 +25998,7 @@
       "REF-pgbackrest-2-60-s3-repository-on-garage-encryption-and-patro",
       "REF-plane-external-s3-garage",
       "REF-proxmox-backup-server-4-2-unattended-installation-proxmox-ba",
+      "REF-proxmox-pci-usb-mapping-and-radeon-680m-passthrough",
       "REF-renovate-45-14-1-the-run-report-reporttype-file-and-what-it",
       "REF-scanopy-the-four-topology-views-as-the-reference-experience",
       "REF-systemd-resolved-257-server-switching-and-routing-domains",
@@ -25811,6 +26054,7 @@
       "M014"
     ],
     "runbook": [
+      "GUIDE-kiosk-vm",
       "TASK-012"
     ],
     "runner": [
@@ -25978,6 +26222,9 @@
     "upgrade": [
       "GUIDE-postgresql-major-version-upgrade-how-the-shared-cluster-move",
       "TASK-038"
+    ],
+    "usb": [
+      "REF-proxmox-pci-usb-mapping-and-radeon-680m-passthrough"
     ],
     "valkey": [
       "ADR-023",

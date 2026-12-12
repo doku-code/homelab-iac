@@ -13,6 +13,14 @@ images = {
     checksum           = "37cb32b320820417eb04b335afcf489bfb4cecce4a957190d09cb2bffbe02b56a1cadd62d78c6ead92aa7839d5ea65e4260f994bbb4b54490df59fdf11ee1d97"
     checksum_algorithm = "sha512"
   }
+  # The generic image of the same date, for guests that drive real hardware (the kiosk, #465): the genericcloud kernel
+  # (linux-image-cloud-amd64) has no amdgpu. Same SHA512SUMS as above.
+  debian-13-generic-20261116-2664 = {
+    content_type       = "import"
+    url                = "https://cloud.debian.org/images/cloud/trixie/20261116-2664/debian-13-generic-amd64-20261116-2664.qcow2"
+    checksum           = "e53a93ef33f828ceed0e7278c2cc2753bdc7d5098fbfae15bd64b6d878db350ea3744247763a1c8ecb6b4019a0f623c38caf6038ad6f9c357fb4e01493ddf1a3"
+    checksum_algorithm = "sha512"
+  }
   # The SHA512 of pveam's index (the same template and checksum as the edge, vaultwarden and media roots).
   debian-13-standard-13-6-1 = {
     content_type       = "vztmpl"

@@ -211,6 +211,11 @@ jobs:
       - name: Validate OpenTofu root terraform/stacks/validation-guest, its role and Make guards offline
         run: make validation-guest-check
 
+      # Offline only: mocked provider, a fake sysfs for the display hand-over hook, a synthetic VFCT table; the host
+      # play is syntax-checked, never run. init fetches the module tag of doku-tofu-modules anonymously.
+      - name: Validate OpenTofu root terraform/stacks/kiosk, the kiosk display's host play, hook and Make guards offline (make kiosk-check runs the kiosk VM test)
+        run: make kiosk-check
+
       # TASK-091: the resolver routing role, its guards and playbooks; the per-host resolver probe and its alert. The
       # chart part of tests/observability.py prints SKIPPED where helm or the chart download is unavailable.
       - name: Test the guests' internal-name routing and the resolver probe offline
