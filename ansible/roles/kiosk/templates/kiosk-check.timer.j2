@@ -1,0 +1,11 @@
+# {{ ansible_managed }} (role kiosk)
+[Unit]
+Description=Rack display kiosk: one supervision pass every {{ kiosk_check_interval }}
+
+[Timer]
+OnBootSec=1min
+OnUnitActiveSec={{ kiosk_check_interval }}
+AccuracySec=5s
+
+[Install]
+WantedBy=timers.target

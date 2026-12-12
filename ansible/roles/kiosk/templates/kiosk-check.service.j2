@@ -1,0 +1,15 @@
+# {{ ansible_managed }} (role kiosk)
+# One pass of the kiosk's supervision (files/kiosk-check.sh, run by kiosk-check.timer): the health metrics, the
+# recoveries systemd cannot see (a page that stopped asking anything, a reconnected display, a failed unit), the
+# display hours and the brightness. As root: it restarts kiosk.service and talks DDC/CI; it reads no secret.
+[Unit]
+Description=Rack display kiosk: health, recovery, display hours, brightness
+After=kiosk.service
+
+[Service]
+Type=oneshot
+EnvironmentFile=/etc/default/kiosk-check
+ExecStart=/usr/local/lib/kiosk/kiosk-check
+StateDirectory=kiosk-check
+TimeoutStartSec=120s
+Nice=5

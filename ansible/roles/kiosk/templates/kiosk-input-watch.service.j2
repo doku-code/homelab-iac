@@ -1,0 +1,29 @@
+# {{ ansible_managed }} (role kiosk)
+# The time of the last input on the display (files/kiosk-input-watch.py): kiosk-check restarts the browser
+# {{ kiosk_touch_reset_minutes }} minutes after a touch, which closes a tab or a menu opened by hand. A user of its
+# own in the group input, reading the event devices only; it reads no event's content and has no network.
+[Unit]
+Description=Rack display kiosk: time of the last input
+
+[Service]
+ExecStart=/usr/local/lib/kiosk/kiosk-input-watch
+Environment=KIOSK_INPUT_STAMP=/run/kiosk-input/last
+DynamicUser=yes
+SupplementaryGroups=input
+RuntimeDirectory=kiosk-input
+RuntimeDirectoryMode=0755
+Restart=always
+RestartSec=10
+NoNewPrivileges=yes
+CapabilityBoundingSet=
+ProtectSystem=strict
+ProtectHome=yes
+PrivateNetwork=yes
+RestrictAddressFamilies=AF_UNIX
+DevicePolicy=closed
+DeviceAllow=char-input r
+SystemCallFilter=@system-service
+SystemCallArchitectures=native
+
+[Install]
+WantedBy=multi-user.target

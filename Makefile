@@ -3788,3 +3788,36 @@ homepage-deploy:
 	if [ -n "$$before" ] && [ "$$before" != "$$(version)" ] && $$k get deployment homepage >/dev/null 2>&1; then $$k rollout restart deployment/homepage; fi
 	$(call ARGOCD_WAIT,homepage)
 	kubectl --context doku-lab -n homepage rollout status deployment/homepage --timeout=300s
+
+# ─────────────────────────────────────────────
+# The rack display's kiosk (work package #466, parent #464; docs/guides/rack-display-kiosk.md): Cage and Chromium on
+# a minimal Debian 13 guest, a Grafana playlist through a loopback proxy that holds the kiosk's read-only token. The
+# guest and its inventory come from the kiosk VM's root (work package #465): KIOSK_DIR's ansible_inventory output, or
+# KIOSK_INVENTORY, an inventory file with the group `kiosk`. The token comes from the environment only (never
+# printed, written root-only on the guest):
+#   scripts/secrets.py run /kiosk -- make kiosk-configure KIOSK_CONFIGURE_APPROVED=yes
+# KIOSK_ANSIBLE_ARGS passes extra arguments to ansible-playbook, e.g. --check.
+# ─────────────────────────────────────────────
+
+KIOSK_INVENTORY ?=
+
+.PHONY: kiosk-role-check kiosk-configure
+
+# Offline only: the playbook's syntax and the role's rendered units, flags, policies and supervision (kiosk-check is the
+# VM root's, #465).
+kiosk-role-check:
+	$(ANSIBLE) ansible/playbooks/configure-kiosk.yml --syntax-check -i ansible/inventories/homelab.yml
+	$(VENV)/bin/python tests/kiosk.py
+
+kiosk-configure:
+	@test "$(KIOSK_CONFIGURE_APPROVED)" = yes || (echo "Approve configuration of the rack display's kiosk with KIOSK_CONFIGURE_APPROVED=yes" >&2; exit 1)
+	@test -n "$${GRAFANA_KIOSK_TOKEN:-}" || { echo "Set GRAFANA_KIOSK_TOKEN in the environment (store path /kiosk: scripts/secrets.py run /kiosk -- make kiosk-configure ...)" >&2; exit 1; }
+	@if [ ! -x "$(ANSIBLE)" ]; then $(MAKE) setup-controller; fi
+	@$(COLLECTIONS_STEP) # the verified doku.infra release, reinstalled from its checked file
+	@set -euo pipefail; umask 077; inventory="$(KIOSK_INVENTORY)"; \
+	if [ -z "$$inventory" ]; then \
+	  inventory="$(CURDIR)/.local/kiosk-inventory.json"; mkdir -p "$(CURDIR)/.local"; \
+	  test -d "$(KIOSK_DIR)" || { echo "No $(KIOSK_DIR): give KIOSK_INVENTORY=<inventory with the group kiosk>" >&2; exit 1; }; \
+	  $(TOFU) -chdir=$(KIOSK_DIR) output -json ansible_inventory > "$$inventory"; \
+	fi; \
+	ANSIBLE_HOST_KEY_CHECKING=True $(ANSIBLE) -i "$$inventory" ansible/playbooks/configure-kiosk.yml --diff $(KIOSK_ANSIBLE_ARGS)

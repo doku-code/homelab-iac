@@ -331,7 +331,7 @@ class PromQL:
             self.take(")")
             return ("aggregate", value, by, inner)
         if value in ("absent", "vector", "count_over_time", "max_over_time", "min_over_time", "avg_over_time", "last_over_time", "absent_over_time",
-                     "quantile_over_time", "label_replace", "time", "rate", "predict_linear"):
+                     "quantile_over_time", "label_replace", "time", "rate", "increase_prometheus", "predict_linear"):
             self.take()
             self.take("(")
             args = []
@@ -420,14 +420,15 @@ class PromQL:
                         intercept = mean_v - slope * mean_t
                         result.append(({k: v for k, v in labels.items() if k != "__name__"}, intercept + slope * horizon))
                 return result
-            if name == "rate":
+            if name in ("rate", "increase_prometheus"):  # increase_prometheus: the rise over the window, resets counted
                 _, matchers, window, offset = args[0]
                 result, end = [], at - offset
                 for labels, samples in series:
                     inside = [(t, v) for t, v in samples if end - window < t <= end]
                     if self.matches(labels, matchers) and len(inside) >= 2:
                         rise = sum(b - a if b >= a else b for (_, a), (_, b) in zip(inside, inside[1:]))
-                        result.append(({k: v for k, v in labels.items() if k != "__name__"}, rise / (inside[-1][0] - inside[0][0])))
+                        result.append(({k: v for k, v in labels.items() if k != "__name__"},
+                                       rise / (inside[-1][0] - inside[0][0]) if name == "rate" else rise))
                 return result
             if name == "vector":
                 return [({}, self.eval(args[0], series, at))]
@@ -616,6 +617,8 @@ EMPTY_IS_SILENT = {
     "ObservabilityLogVolumeJump": "a ratio of the platform's own counter: no series is ObservabilityComponentNotScraped",
     "OsPatchRebootPendingLong": "a count of hosts per class waiting for a reboot: none is the healthy case; no report "
                                 "at all is OsPatchReportStale",
+    "KioskRestartingOften": "a count of the kiosk's restarts: none is the healthy case; no series at all is the "
+                            "guest's silence (HostSilent) or KioskSupervisionStale",
 }
 
 
