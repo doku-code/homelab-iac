@@ -1317,6 +1317,19 @@ def platform_metrics():
             for le in ("0.05", "0.1", "0.25", "0.5", "1", "2.5", "5", "10", "+Inf"):
                 assert not re.fullmatch(thin.replace("\\\\", "\\"), f"x_bucket;{le}"), f"{name}: the bucket {le} is kept"
     union = "|".join(f"(?:{r})" for r in keep.values())
+    # Read from the running components (review of 2026-12-12): Loki's ruler queue is not prometheus_remote_storage_*, and Grafana serves
+    # its data sources through the plugin path; Alertmanager keeps only the integrations the configuration uses.
+    assert "loki_ruler_wal_prometheus_remote_storage_(samples_total|samples_failed_total|samples_dropped_total|samples_pending)" in keep["loki"]
+    assert not re.search(r"(?<!wal_)prometheus_remote_storage", keep["loki"]), "Loki has no prometheus_remote_storage_* of its own"
+    assert "datasource_request" not in keep["grafana"] and "plugin_request_total" in keep["grafana"] and "plugin_request_duration_seconds_(bucket|sum|count)" in keep["grafana"]
+    assert "milliseconds" not in keep["grafana"], "the seconds series only, not its _milliseconds twin"
+    assert 'regex         = "grafana_plugin_request(_duration_seconds_(bucket|sum|count)|_total);queryData"' in relabels["grafana"], "queryData only"
+    for bound in ("60", "120", "300", "600"):
+        assert re.search(rf"\|{bound}\|", re.search(r'"__name__", "le"\]\n\s*regex\s*=\s*"([^"]+)"', relabels["grafana"]).group(1) + "|"), bound
+    receivers = yaml.safe_load(render_vm("alertmanager.yml.j2"))["receivers"]
+    integrations = {key[:-len("_configs")] for receiver in receivers for key in receiver if key.endswith("_configs")}
+    (kept,) = re.findall(r'regex\s*=\s*"alertmanager_notifications\(_failed\)\?_total;([\w|()]+)"', relabels["alertmanager"])
+    assert set(kept.strip("()").split("|")) == integrations and integrations, f"Alertmanager keeps {kept}, the configuration uses {integrations}"
 
     # The one thing Grafana needs for this is already its default: no [metrics] section, so the endpoint answers.
     grafana = configparser.RawConfigParser()
@@ -1354,7 +1367,7 @@ def platform_metrics():
     # What each query is attributed to is the job that keeps it: a job label that names another component would find nothing.
     owner = {"vm_": "victoria-metrics", "vmalert_": "vmalert", "alertmanager_": "alertmanager", "grafana_": "grafana", "loki_distributor": "loki",
              "loki_discarded": "loki", "loki_ingester": "loki", "loki_request": "loki", "loki_write": "alloy", "loki_source": "alloy", "loki_process": "alloy",
-             "alloy_": "alloy"}
+             "alloy_": "alloy", "loki_ruler_wal": "loki", "prometheus_remote_storage": "alloy"}
     for query in queries:
         for name in names(query):
             for prefix, job in owner.items():

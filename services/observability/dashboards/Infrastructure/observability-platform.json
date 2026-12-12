@@ -1395,7 +1395,7 @@
     {
       "id": 25,
       "type": "timeseries",
-      "title": "Grafana data source requests",
+      "title": "Data source queries",
       "datasource": {
         "type": "prometheus",
         "uid": "prometheus"
@@ -1406,16 +1406,16 @@
         "x": 16,
         "y": 47
       },
-      "description": "",
+      "description": "Queries Grafana sends to each data source (the plugin path, endpoint queryData).",
       "targets": [
         {
           "refId": "A",
-          "expr": "sum by (datasource) (rate(grafana_datasource_request_total{job=\"grafana\"}[5m]))",
+          "expr": "sum by (plugin_id) (rate(grafana_plugin_request_total{job=\"grafana\",endpoint=\"queryData\"}[5m]))",
           "datasource": {
             "type": "prometheus",
             "uid": "prometheus"
           },
-          "legendFormat": "{{datasource}}"
+          "legendFormat": "{{plugin_id}}"
         }
       ],
       "fieldConfig": {
@@ -1449,6 +1449,125 @@
     },
     {
       "id": 26,
+      "type": "timeseries",
+      "title": "Data source query errors",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "gridPos": {
+        "h": 8,
+        "w": 8,
+        "x": 0,
+        "y": 55
+      },
+      "description": "Queries that ended in error or were cancelled (a closed dashboard cancels its running queries), per data source.",
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "sum by (plugin_id, status) (rate(grafana_plugin_request_total{job=\"grafana\",endpoint=\"queryData\",status!=\"ok\"}[5m]))",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "legendFormat": "{{plugin_id}} {{status}}"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "ops",
+          "custom": {
+            "lineWidth": 1,
+            "fillOpacity": 8,
+            "showPoints": "never",
+            "stacking": {
+              "mode": "none"
+            }
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "table",
+          "placement": "bottom",
+          "calcs": [
+            "lastNotNull",
+            "max"
+          ]
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      }
+    },
+    {
+      "id": 27,
+      "type": "timeseries",
+      "title": "Data source latency",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "gridPos": {
+        "h": 8,
+        "w": 8,
+        "x": 8,
+        "y": 55
+      },
+      "description": "",
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "histogram_quantile(0.5, sum by (le, plugin_id) (rate(grafana_plugin_request_duration_seconds_bucket{job=\"grafana\",endpoint=\"queryData\"}[5m])))",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "legendFormat": "{{plugin_id}} p50"
+        },
+        {
+          "refId": "B",
+          "expr": "histogram_quantile(0.95, sum by (le, plugin_id) (rate(grafana_plugin_request_duration_seconds_bucket{job=\"grafana\",endpoint=\"queryData\"}[5m])))",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "legendFormat": "{{plugin_id}} p95"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "s",
+          "custom": {
+            "lineWidth": 1,
+            "fillOpacity": 8,
+            "showPoints": "never",
+            "stacking": {
+              "mode": "none"
+            }
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "table",
+          "placement": "bottom",
+          "calcs": [
+            "lastNotNull",
+            "max"
+          ]
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      }
+    },
+    {
+      "id": 28,
       "type": "row",
       "title": "Dropped, rejected, failed",
       "collapsed": false,
@@ -1457,11 +1576,11 @@
         "h": 1,
         "w": 24,
         "x": 0,
-        "y": 55
+        "y": 63
       }
     },
     {
-      "id": 27,
+      "id": 29,
       "type": "timeseries",
       "title": "Log lines Loki refuses",
       "datasource": {
@@ -1472,7 +1591,7 @@
         "h": 8,
         "w": 8,
         "x": 0,
-        "y": 56
+        "y": 64
       },
       "description": "Rate limits, lines too old or too long, too many streams: by reason.",
       "targets": [
@@ -1516,7 +1635,7 @@
       }
     },
     {
-      "id": 28,
+      "id": 30,
       "type": "timeseries",
       "title": "Samples VictoriaMetrics ignores",
       "datasource": {
@@ -1527,7 +1646,7 @@
         "h": 8,
         "w": 8,
         "x": 8,
-        "y": 56
+        "y": 64
       },
       "description": "",
       "targets": [
@@ -1571,7 +1690,7 @@
       }
     },
     {
-      "id": 29,
+      "id": 31,
       "type": "timeseries",
       "title": "Remote write failed or dropped",
       "datasource": {
@@ -1582,27 +1701,45 @@
         "h": 8,
         "w": 8,
         "x": 16,
-        "y": 56
+        "y": 64
       },
       "description": "The agent's writes to VictoriaMetrics and the ruler's recording rules.",
       "targets": [
         {
           "refId": "A",
-          "expr": "sum by (job) (rate(prometheus_remote_storage_samples_failed_total{job=~\"alloy|loki\"}[5m]))",
+          "expr": "sum(rate(prometheus_remote_storage_samples_failed_total{job=\"alloy\"}[5m]))",
           "datasource": {
             "type": "prometheus",
             "uid": "prometheus"
           },
-          "legendFormat": "{{job}} failed"
+          "legendFormat": "agent failed"
         },
         {
           "refId": "B",
-          "expr": "sum by (job) (rate(prometheus_remote_storage_samples_dropped_total{job=~\"alloy|loki\"}[5m]))",
+          "expr": "sum(rate(prometheus_remote_storage_samples_dropped_total{job=\"alloy\"}[5m]))",
           "datasource": {
             "type": "prometheus",
             "uid": "prometheus"
           },
-          "legendFormat": "{{job}} dropped"
+          "legendFormat": "agent dropped"
+        },
+        {
+          "refId": "C",
+          "expr": "sum(rate(loki_ruler_wal_prometheus_remote_storage_samples_failed_total{job=\"loki\"}[5m]))",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "legendFormat": "ruler failed"
+        },
+        {
+          "refId": "D",
+          "expr": "sum(rate(loki_ruler_wal_prometheus_remote_storage_samples_dropped_total{job=\"loki\"}[5m]))",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "legendFormat": "ruler dropped"
         }
       ],
       "fieldConfig": {
@@ -1635,7 +1772,7 @@
       }
     },
     {
-      "id": 30,
+      "id": 32,
       "type": "timeseries",
       "title": "Log lines the agent dropped",
       "datasource": {
@@ -1646,7 +1783,7 @@
         "h": 8,
         "w": 8,
         "x": 0,
-        "y": 64
+        "y": 72
       },
       "description": "",
       "targets": [
@@ -1699,7 +1836,7 @@
       }
     },
     {
-      "id": 31,
+      "id": 33,
       "type": "timeseries",
       "title": "Alertmanager notifications",
       "datasource": {
@@ -1710,7 +1847,7 @@
         "h": 8,
         "w": 8,
         "x": 8,
-        "y": 64
+        "y": 72
       },
       "description": "Per hour. A failed one is a message that did not reach the channel.",
       "targets": [
@@ -1763,7 +1900,7 @@
       }
     },
     {
-      "id": 32,
+      "id": 34,
       "type": "timeseries",
       "title": "Rule evaluations missed",
       "datasource": {
@@ -1774,7 +1911,7 @@
         "h": 8,
         "w": 8,
         "x": 16,
-        "y": 64
+        "y": 72
       },
       "description": "",
       "targets": [
@@ -1827,7 +1964,7 @@
       }
     },
     {
-      "id": 33,
+      "id": 35,
       "type": "row",
       "title": "Queues and syslog",
       "collapsed": false,
@@ -1836,11 +1973,11 @@
         "h": 1,
         "w": 24,
         "x": 0,
-        "y": 72
+        "y": 80
       }
     },
     {
-      "id": 34,
+      "id": 36,
       "type": "timeseries",
       "title": "Remote write queue",
       "datasource": {
@@ -1851,18 +1988,27 @@
         "h": 8,
         "w": 8,
         "x": 0,
-        "y": 73
+        "y": 81
       },
       "description": "Samples waiting to be sent. A queue that grows is a receiver that does not keep up.",
       "targets": [
         {
           "refId": "A",
-          "expr": "sum by (job) (prometheus_remote_storage_samples_pending{job=~\"alloy|loki\"})",
+          "expr": "sum(prometheus_remote_storage_samples_pending{job=\"alloy\"})",
           "datasource": {
             "type": "prometheus",
             "uid": "prometheus"
           },
-          "legendFormat": "{{job}} pending"
+          "legendFormat": "agent pending"
+        },
+        {
+          "refId": "B",
+          "expr": "sum(loki_ruler_wal_prometheus_remote_storage_samples_pending{job=\"loki\"})",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "legendFormat": "ruler pending"
         }
       ],
       "fieldConfig": {
@@ -1895,7 +2041,7 @@
       }
     },
     {
-      "id": 35,
+      "id": 37,
       "type": "timeseries",
       "title": "Newest sample sent, age",
       "datasource": {
@@ -1906,7 +2052,7 @@
         "h": 8,
         "w": 8,
         "x": 8,
-        "y": 73
+        "y": 81
       },
       "description": "",
       "targets": [
@@ -1950,7 +2096,7 @@
       }
     },
     {
-      "id": 36,
+      "id": 38,
       "type": "timeseries",
       "title": "Syslog listener",
       "datasource": {
@@ -1961,7 +2107,7 @@
         "h": 8,
         "w": 8,
         "x": 16,
-        "y": 73
+        "y": 81
       },
       "description": "The firewall's log lines arriving at the agent (firewall-log.alloy).",
       "targets": [
@@ -2014,7 +2160,7 @@
       }
     },
     {
-      "id": 37,
+      "id": 39,
       "type": "row",
       "title": "The VM",
       "collapsed": false,
@@ -2023,11 +2169,11 @@
         "h": 1,
         "w": 24,
         "x": 0,
-        "y": 81
+        "y": 89
       }
     },
     {
-      "id": 38,
+      "id": 40,
       "type": "timeseries",
       "title": "Processor",
       "datasource": {
@@ -2038,7 +2184,7 @@
         "h": 8,
         "w": 6,
         "x": 0,
-        "y": 82
+        "y": 90
       },
       "description": "",
       "targets": [
@@ -2084,7 +2230,7 @@
       }
     },
     {
-      "id": 39,
+      "id": 41,
       "type": "timeseries",
       "title": "Memory",
       "datasource": {
@@ -2095,7 +2241,7 @@
         "h": 8,
         "w": 6,
         "x": 6,
-        "y": 82
+        "y": 90
       },
       "description": "MemoryAvailableLow and MemoryAvailableCritical cover this VM like every other.",
       "targets": [
@@ -2141,7 +2287,7 @@
       }
     },
     {
-      "id": 40,
+      "id": 42,
       "type": "timeseries",
       "title": "Filesystems",
       "datasource": {
@@ -2152,7 +2298,7 @@
         "h": 8,
         "w": 6,
         "x": 12,
-        "y": 82
+        "y": 90
       },
       "description": "DiskFillingUp and DiskAlmostFull cover this VM like every other.",
       "targets": [
@@ -2198,7 +2344,7 @@
       }
     },
     {
-      "id": 41,
+      "id": 43,
       "type": "timeseries",
       "title": "Network",
       "datasource": {
@@ -2209,7 +2355,7 @@
         "h": 8,
         "w": 6,
         "x": 18,
-        "y": 82
+        "y": 90
       },
       "description": "",
       "targets": [
@@ -2262,7 +2408,7 @@
       }
     },
     {
-      "id": 42,
+      "id": 44,
       "type": "timeseries",
       "title": "Memory by component",
       "datasource": {
@@ -2273,7 +2419,7 @@
         "h": 8,
         "w": 12,
         "x": 0,
-        "y": 90
+        "y": 98
       },
       "description": "",
       "targets": [
@@ -2317,7 +2463,7 @@
       }
     },
     {
-      "id": 43,
+      "id": 45,
       "type": "timeseries",
       "title": "Processor by component",
       "datasource": {
@@ -2328,7 +2474,7 @@
         "h": 8,
         "w": 12,
         "x": 12,
-        "y": 90
+        "y": 98
       },
       "description": "",
       "targets": [

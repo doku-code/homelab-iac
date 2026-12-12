@@ -965,7 +965,7 @@ groups:
         labels: {severity: warning}
         annotations: {summary: "Loki has received no log line for 30 minutes (every agent writes there: the firewall, the journals and the cluster's pods)"}
       - alert: ObservabilityRemoteWriteFailing
-        expr: 'sum by (job) (increase_prometheus(prometheus_remote_storage_samples_failed_total{job=~"alloy|loki"}[10m])) > 0'
+        expr: 'label_replace(sum(increase_prometheus(prometheus_remote_storage_samples_failed_total{job="alloy"}[10m])), "job", "alloy", "", "") > 0 or label_replace(sum(increase_prometheus(loki_ruler_wal_prometheus_remote_storage_samples_failed_total{job="loki"}[10m])), "job", "loki", "", "") > 0'
         for: 10m
         labels: {severity: warning}
         annotations: {summary: "{{ if eq $labels.job \"loki\" }}Loki's ruler fails to write its recorded metrics{{ else }}The agent on the observability VM fails to write its samples{{ end }} to VictoriaMetrics: {{ $value | humanize }} refused in 10 minutes (the receiver's logs say why)"}

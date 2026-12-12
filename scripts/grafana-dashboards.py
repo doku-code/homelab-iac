@@ -180,13 +180,20 @@ def observability_platform():
     b.graph("Slow queries per hour", [('increase_prometheus(vm_slow_queries_total{job="victoria-metrics"}[1h])', "VictoriaMetrics, over its slow-query threshold")], w=8)
     b.graph("Concurrent queries", [('vm_concurrent_select_current{job="victoria-metrics"}', "running"),
                                     ('increase_prometheus(vm_concurrent_select_limit_reached_total{job="victoria-metrics"}[10m])', "refused (10 min)")], w=8)
-    b.graph("Grafana data source requests", [('sum by (datasource) (rate(grafana_datasource_request_total{job="grafana"}[5m]))', "{{datasource}}")], "ops", w=8)
+    b.graph("Data source queries", [('sum by (plugin_id) (rate(grafana_plugin_request_total{job="grafana",endpoint="queryData"}[5m]))', "{{plugin_id}}")], "ops", w=8,
+            description="Queries Grafana sends to each data source (the plugin path, endpoint queryData).")
+    b.graph("Data source query errors", [('sum by (plugin_id, status) (rate(grafana_plugin_request_total{job="grafana",endpoint="queryData",status!="ok"}[5m]))', "{{plugin_id}} {{status}}")], "ops", w=8,
+            description="Queries that ended in error or were cancelled (a closed dashboard cancels its running queries), per data source.")
+    b.graph("Data source latency", [('histogram_quantile(0.5, sum by (le, plugin_id) (rate(grafana_plugin_request_duration_seconds_bucket{job="grafana",endpoint="queryData"}[5m])))', "{{plugin_id}} p50"),
+                                     ('histogram_quantile(0.95, sum by (le, plugin_id) (rate(grafana_plugin_request_duration_seconds_bucket{job="grafana",endpoint="queryData"}[5m])))', "{{plugin_id}} p95")], "s", w=8)
     b.row("Dropped, rejected, failed")
     b.graph("Log lines Loki refuses", [('sum by (reason) (rate(loki_discarded_samples_total{job="loki"}[5m]))', "{{reason}}")], "ops", w=8,
             description="Rate limits, lines too old or too long, too many streams: by reason.")
     b.graph("Samples VictoriaMetrics ignores", [('sum by (reason) (rate(vm_rows_ignored_total{job="victoria-metrics"}[5m]))', "{{reason}}")], "ops", w=8)
-    b.graph("Remote write failed or dropped", [('sum by (job) (rate(prometheus_remote_storage_samples_failed_total{job=~"alloy|loki"}[5m]))', "{{job}} failed"),
-                                                ('sum by (job) (rate(prometheus_remote_storage_samples_dropped_total{job=~"alloy|loki"}[5m]))', "{{job}} dropped")], "ops", w=8,
+    b.graph("Remote write failed or dropped", [('sum(rate(prometheus_remote_storage_samples_failed_total{job="alloy"}[5m]))', "agent failed"),
+                                                ('sum(rate(prometheus_remote_storage_samples_dropped_total{job="alloy"}[5m]))', "agent dropped"),
+                                                ('sum(rate(loki_ruler_wal_prometheus_remote_storage_samples_failed_total{job="loki"}[5m]))', "ruler failed"),
+                                                ('sum(rate(loki_ruler_wal_prometheus_remote_storage_samples_dropped_total{job="loki"}[5m]))', "ruler dropped")], "ops", w=8,
             description="The agent's writes to VictoriaMetrics and the ruler's recording rules.")
     b.graph("Log lines the agent dropped", [('sum(rate(loki_write_dropped_entries_total{job="alloy"}[5m]))', "dropped by the push"),
                                              ('sum(rate(loki_process_dropped_lines_total{job="alloy"}[5m]))', "dropped by a stage")], "ops", w=8)
@@ -196,7 +203,8 @@ def observability_platform():
     b.graph("Rule evaluations missed", [('sum(increase_prometheus(vmalert_iteration_missed_total{job="vmalert"}[10m]))', "vmalert groups"),
                                          ('sum(increase_prometheus({__name__=~"(cortex|loki)_prometheus_rule_group_iterations_missed_total",job="loki"}[10m]))', "Loki ruler groups")], w=8)
     b.row("Queues and syslog")
-    b.graph("Remote write queue", [('sum by (job) (prometheus_remote_storage_samples_pending{job=~"alloy|loki"})', "{{job}} pending")], w=8,
+    b.graph("Remote write queue", [('sum(prometheus_remote_storage_samples_pending{job="alloy"})', "agent pending"),
+                                   ('sum(loki_ruler_wal_prometheus_remote_storage_samples_pending{job="loki"})', "ruler pending")], w=8,
             description="Samples waiting to be sent. A queue that grows is a receiver that does not keep up.")
     b.graph("Newest sample sent, age", [('time() - max(prometheus_remote_storage_queue_highest_sent_timestamp_seconds{job="alloy"})', "agent -> VictoriaMetrics")], "s", w=8)
     b.graph("Syslog listener", [('sum by (job) (rate({__name__=~"loki_source_syslog_.*entries_total",job="alloy"}[5m]))', "entries"),

@@ -463,6 +463,26 @@ prometheus.relabel "obs_alertmanager" {
 		regex         = "up|process_(resident_memory_bytes|cpu_seconds_total)|alertmanager_(alerts|notifications_total|notifications_failed_total|config_last_reload_successful)"
 		action        = "keep"
 	}
+
+	// The binary exposes every integration it knows (252 series for one receiver); the configuration in Git uses
+	// discord only (tests/observability.py asserts the list equals the receivers' integrations).
+	rule {
+		source_labels = ["__name__", "integration"]
+		regex         = "alertmanager_notifications(_failed)?_total;discord"
+		target_label  = "__tmp_keep"
+		replacement   = "1"
+	}
+
+	rule {
+		source_labels = ["__name__", "__tmp_keep"]
+		regex         = "alertmanager_notifications(_failed)?_total;"
+		action        = "drop"
+	}
+
+	rule {
+		regex  = "__tmp_keep"
+		action = "labeldrop"
+	}
 }
 
 prometheus.scrape "obs_loki" {
@@ -481,7 +501,7 @@ prometheus.relabel "obs_loki" {
 
 	rule {
 		source_labels = ["__name__"]
-		regex         = "up|process_(resident_memory_bytes|cpu_seconds_total)|loki_(distributor_bytes_received_total|distributor_lines_received_total|discarded_samples_total|discarded_bytes_total|ingester_memory_streams|ingester_streams_created_total)|(cortex|loki)_prometheus_rule_(evaluations_total|evaluation_failures_total|group_iterations_missed_total|group_last_duration_seconds)|prometheus_remote_storage_(samples_total|samples_failed_total|samples_dropped_total|samples_pending)|loki_request_duration_seconds_(bucket|sum|count)"
+		regex         = "up|process_(resident_memory_bytes|cpu_seconds_total)|loki_(distributor_bytes_received_total|distributor_lines_received_total|discarded_samples_total|discarded_bytes_total|ingester_memory_streams|ingester_streams_created_total)|(cortex|loki)_prometheus_rule_(evaluations_total|evaluation_failures_total|group_iterations_missed_total|group_last_duration_seconds)|loki_ruler_wal_prometheus_remote_storage_(samples_total|samples_failed_total|samples_dropped_total|samples_pending)|loki_request_duration_seconds_(bucket|sum|count)"
 		action        = "keep"
 	}
 
@@ -524,8 +544,28 @@ prometheus.relabel "obs_grafana" {
 
 	rule {
 		source_labels = ["__name__"]
-		regex         = "up|process_(resident_memory_bytes|cpu_seconds_total)|grafana_(build_info|api_response_status_total|datasource_request_total|datasource_request_duration_seconds_(bucket|sum|count)|http_request_duration_seconds_(bucket|sum|count))"
+		regex         = "up|process_(resident_memory_bytes|cpu_seconds_total)|grafana_(build_info|api_response_status_total|plugin_request_total|plugin_request_duration_seconds_(bucket|sum|count)|http_request_duration_seconds_(bucket|sum|count))"
 		action        = "keep"
+	}
+
+	// The data sources are served through the plugin path: queries only (queryData), per plugin and status; the
+	// seconds series only (a _milliseconds twin exists and is not kept).
+	rule {
+		source_labels = ["__name__", "endpoint"]
+		regex         = "grafana_plugin_request(_duration_seconds_(bucket|sum|count)|_total);queryData"
+		target_label  = "__tmp_keep_plugin"
+		replacement   = "1"
+	}
+
+	rule {
+		source_labels = ["__name__", "__tmp_keep_plugin"]
+		regex         = "grafana_plugin_request(_duration_seconds_(bucket|sum|count)|_total);"
+		action        = "drop"
+	}
+
+	rule {
+		regex  = "__tmp_keep_plugin"
+		action = "labeldrop"
 	}
 
 	// The panels' query path is what a person waits for; the other handlers' durations are not kept.
@@ -544,7 +584,7 @@ prometheus.relabel "obs_grafana" {
 
 	rule {
 		source_labels = ["__name__", "le"]
-		regex         = ".+_bucket;(0\\.005|0\\.01|0\\.025|0\\.075|0\\.75|7\\.5|25|50|100|250|500|1000)"
+		regex         = ".+_bucket;(0\\.005|0\\.01|0\\.025|0\\.075|0\\.75|7\\.5|25|50|60|100|120|250|300|500|600|1000)"
 		action        = "drop"
 	}
 
