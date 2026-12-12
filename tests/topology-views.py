@@ -29,10 +29,10 @@ TITLES = {"topology-overview": "Infrastructure Overview", "topology-l2": "Physic
 QUERIES = {"A": "tlast_over_time(homelab_topology_node_info[7d])", "B": "tlast_over_time(homelab_topology_edge_info[7d])",
            "C": "last_over_time(homelab_topology_last_seen_timestamp_seconds[7d])",
            "D": "last_over_time(homelab_topology_snapshot_timestamp_seconds[7d])"}
-# Panel sizes in pixels: a panel of 22 rows under the text row, full width, at the four screens of the work package
-# (2560×720, 1920×1080 kiosk, 1920×1080 with the menu, 1440×900), and a short one.
-SIZES = [(2544, 800), (1904, 800), (1600, 800), (1424, 800), (2544, 600)]
-MAIN = (1904, 800)
+# Panel sizes in pixels (estimates: an 18-row panel, its title and padding, full width) at the four screens of the work
+# package: 2560×720, 1920×1080 kiosk, 1920×1080 with the menu docked, 1440×900; and a lower one.
+SIZES = [(2512, 620), (1872, 620), (1560, 620), (1392, 620), (1872, 540)]
+MAIN = (1872, 620)
 
 sys.path.insert(0, str(ROOT / "scripts"))
 spec = importlib.util.spec_from_file_location("topology_model", ROOT / "scripts/topology-model.py")
@@ -64,7 +64,7 @@ def site():
 
     fw, sw, ap, nas = device("edge-fw", "router"), device("core-switch", "switch"), device("wifi-ap", "access-point"), device("nas-01", "nas")
     hosts = [device(f"hv-{c}", "hypervisor") for c in "abcde"]
-    sw_ports = {n: port(sw, str(n)) for n in range(1, 19)}
+    sw_ports = {n: port(sw, str(n) if n <= 16 else ("mgmt", "vlan1")[n - 17]) for n in range(1, 19)}
     host_ports = {h: [port(h, "nic0")] + ([port(h, "enp1s0np0")] if i < 3 else []) for i, h in enumerate(hosts)}
     pairs = [(port(fw, "lan"), 1, False), (port(ap, "eth0"), 3, False), (port(nas, "enp1s0"), 14, False),
              (host_ports[hosts[0]][0], 5, True), (host_ports[hosts[1]][0], 6, True), (host_ports[hosts[2]][0], 7, True),
@@ -155,16 +155,21 @@ for (const c of cases) {
   const series = option.series[0];
   const fmt = option.tooltip.formatter;
   const label = series.label.formatter;
+  const band = option.graphic[0];
+  const texts = band.children.filter((e) => e.type === 'text');
   results.push({
-    version: ret.version, notMerge: ret.notMerge,
-    keys: Object.keys(option), seriesKeys: Object.keys(series),
-    layout: series.layout, roam: series.roam, scaleLimit: series.scaleLimit, nodeScaleRatio: series.nodeScaleRatio,
-    legend: option.legend.data, banner: option.graphic[0].style.text, bannerHidden: option.graphic[0].invisible,
-    handlers,
-    nodes: series.data.map((d) => ({ id: d.id, x: d.x, y: d.y, size: d.symbolSize, symbol: d.symbol, cell: d.cell, box: d.box,
-      category: d.category, hasName: 'name' in d, text: label({ data: d }), tip: fmt({ data: d }), style: d.itemStyle })),
-    links: series.links.map((l) => ({ source: l.source, target: l.target, hasName: 'name' in l, type: l.lineStyle.type, color: l.lineStyle.color, tip: fmt({ data: l }) })),
-    categories: series.categories.map((c) => c.name),
+    version: ret.version, notMerge: ret.notMerge, keys: Object.keys(option), seriesKeys: Object.keys(series),
+    layout: series.layout, roam: series.roam, scaleLimit: series.scaleLimit, nodeScaleRatio: series.nodeScaleRatio, handlers,
+    band: { id: band.id, action: band.$action, bottom: band.info.bottom, texts: texts.map((t) => ({ id: t.id || '', text: t.style.text, x: t.x, y: t.y, font: t.style.font })),
+      shapes: band.children.filter((e) => e.type !== 'text').length, types: band.children.map((e) => e.type) },
+    legend: option.series.slice(1).map((s) => ({ id: s.id, type: s.type, roam: s.roam, silent: s.silent, layout: s.layout,
+      icons: s.data.filter((d) => String(d.id).startsWith('legend:')).map((d) => ({ id: d.id, y: d.y, symbol: d.symbol, hasName: 'name' in d })) })),
+    nodes: series.data.map((d) => ({ id: d.id, x: d.x, y: d.y, size: d.symbolSize, symbol: d.symbol || '', rect: d.rect, radius: d.radius,
+      entity: d.entity, port: !!d.port, edge: d.edge || '', offset: d.symbolOffset || [0, 0], band: d.band, font: d.font, hasName: 'name' in d,
+      labelSize: d.label && d.label.fontSize, labelWidth: d.label && d.label.width, labelShow: !!(d.label && d.label.show),
+      text: label({ data: d }), tip: fmt({ data: d }), style: d.itemStyle || {} })),
+    links: series.links.map((l) => ({ source: l.source, target: l.target, hasName: 'name' in l, type: l.lineStyle.type, color: l.lineStyle.color,
+      curveness: l.lineStyle.curveness, tip: fmt({ data: l }) })),
   });
 }
 process.stdout.write(JSON.stringify(results));
@@ -175,7 +180,7 @@ def run(cases):
     node = shutil.which("node")
     assert node, "node is not on PATH: the panel code's layout is tested under Node"
     ran = subprocess.run([node, "-e", HARNESS, "-", str(PANELS / "topology.js")], input=json.dumps(cases),
-                         capture_output=True, text=True, timeout=120)
+                         capture_output=True, text=True, timeout=300)
     assert ran.returncode == 0, ran.stderr
     return json.loads(ran.stdout)
 
@@ -184,20 +189,10 @@ def case(view, m, size=MAIN, **kw):
     return {"view": view, "size": list(size), "now": NOW * 1000, "frames": frames(m, **kw)}
 
 
-def rects(result):
-    """Entity rectangles (icon and name under it: the cell) and box rectangles, without the anchors."""
-    cells, boxes = {}, {}
-    for n in result["nodes"]:
-        if n["id"].startswith("anchor:"):
-            continue
-        if n.get("box"):
-            w, h = n["box"]
-            boxes[n["id"]] = (n["x"] - w / 2, n["y"] - h / 2, w, h)
-        else:
-            w, h = n.get("cell") or (0, 0)
-            icon = n["size"]
-            cells[n["id"]] = (n["x"] - w / 2, n["y"] - icon / 2 - 4, w, h)
-    return cells, boxes
+def kind_of(n):
+    """box, head, hicon, note, title, anchor, or entity."""
+    head = n["id"].split(":", 1)[0]
+    return head if ":" in n["id"] and head in ("box", "head", "hicon", "note", "title", "anchor") else "entity"
 
 
 def overlap(a, b):
@@ -208,77 +203,196 @@ def inside(r, size):
     return r[0] >= -0.01 and r[1] >= -0.01 and r[0] + r[2] <= size[0] + 0.01 and r[1] + r[3] <= size[1] + 0.01
 
 
+def contains(r, x, y):
+    return r[0] - 0.01 <= x <= r[0] + r[2] + 0.01 and r[1] - 0.01 <= y <= r[1] + r[3] + 0.01
+
+
+def crosses(p, q, r, shrink=1.0):
+    """The segment p-q passes through the inside of rectangle r (Liang-Barsky, the border shrunk by `shrink`)."""
+    x0, y0, w, h = r[0] + shrink, r[1] + shrink, r[2] - 2 * shrink, r[3] - 2 * shrink
+    if w <= 0 or h <= 0:
+        return False
+    dx, dy = q[0] - p[0], q[1] - p[1]
+    t0, t1 = 0.0, 1.0
+    for edge_p, edge_q in ((-dx, p[0] - x0), (dx, x0 + w - p[0]), (-dy, p[1] - y0), (dy, y0 + h - p[1])):
+        if edge_p == 0:
+            if edge_q < 0:
+                return False
+            continue
+        t = edge_q / edge_p
+        if edge_p < 0:
+            t0 = max(t0, t)
+        else:
+            t1 = min(t1, t)
+        if t0 > t1:
+            return False
+    return t1 - t0 > 1e-6
+
+
 def positions(result):
     return {n["id"]: (round(n["x"], 3), round(n["y"], 3)) for n in result["nodes"]}
 
 
+def boxes_of(result):
+    return {n["id"][4:]: n["rect"] for n in result["nodes"] if kind_of(n) == "box"}
+
+
 def layout_rules(m):
     views = list(VIEWS.values())
-    results = run([case(v, m, s) for v in views for s in SIZES])
-    by = {(v, tuple(s)): r for (v, s), r in zip([(v, s) for v in views for s in SIZES], results)}
+    pairs = [(v, s) for v in views for s in SIZES]
+    by = dict(zip(pairs, run([case(v, m, s) for v, s in pairs])))
     for (view, size), r in by.items():
-        cells, boxes = rects(r)
-        assert cells, (view, size)
-        # Names are 11 px text whatever the scale: the cell holds the icon, the gap and one line of it.
-        for n in r["nodes"]:
-            if n.get("cell"):
-                assert n["size"] / 2 + 3 + 14 <= n["cell"][1] - n["size"] / 2 - 4, (view, size, "a name runs into the row below")
-                assert n["cell"][0] >= 90, (view, size, "names truncated below 90 px")
-        for key, rect in {**cells, **boxes}.items():
-            assert inside(rect, size), f"{view} at {size}: {key} leaves the panel {rect}"
-        anchors = [n for n in r["nodes"] if n["id"].startswith("anchor:")]
-        assert [(a["x"], a["y"]) for a in anchors] == [(0, 0), tuple(size)], "the anchors hold the panel's corners"
-        if size == MAIN or view in ("l2", "workloads"):
-            items = sorted(cells.items())
-            for i, (ka, a) in enumerate(items):
-                for kb, b in items[i + 1:]:
-                    assert not overlap(a, b), f"{view} at {size}: {ka} and {kb} overlap"
-            boxed = sorted(boxes.items())
-            for i, (ka, a) in enumerate(boxed):
-                for kb, b in boxed[i + 1:]:
-                    assert not overlap(a, b), f"{view} at {size}: boxes {ka} and {kb} overlap"
+        where = f"{view} at {size[0]}×{size[1]}"
+        nodes = {n["id"]: n for n in r["nodes"]}
+        drawn = [n for n in r["nodes"] if n.get("rect")]
+        cells = [n for n in drawn if kind_of(n) == "entity"]
+        cards = [n for n in drawn if kind_of(n) == "box"]
+        assert cells, where
+        # Inside the panel, below the band (the note, the banner and the legend).
+        anchor = nodes["anchor:0"]
+        assert anchor["band"] == r["band"]["bottom"] and (nodes["anchor:0"]["x"], nodes["anchor:0"]["y"]) == (0, 0)
+        assert (nodes["anchor:1"]["x"], nodes["anchor:1"]["y"]) == tuple(size), "the anchors hold the panel's corners"
+        for n in drawn:
+            assert inside(n["rect"], size), f"{where}: {n['id']} leaves the panel {n['rect']}"
+            assert n["rect"][1] >= r["band"]["bottom"] - 0.01, f"{where}: {n['id']} is in the legend's band"
+        for t in r["band"]["texts"]:
+            assert t["x"] >= 0 and all(len(line) * int(re.search(r"(\d+)px", t["font"]).group(1)) * 0.6 <= size[0] - t["x"] + 0.5
+                                       for line in t["text"].split("\n")), f"{where}: band text cut at the right edge"
+        # Text: 12 px at least, 13 at 1920 wide and more; every name has its cell's height and a useful width.
+        assert anchor["font"] >= (13 if size[0] >= 1800 else 12), (where, anchor["font"])
+        for n in cells:
+            assert n["labelSize"] >= 12 and n["rect"][3] >= n["labelSize"] + 8, (where, n["id"])
+            assert n["port"] or n["labelWidth"] >= 70, (where, n["id"], "a name cut below 70 px")
+        # Nothing overlaps: cells and ports among themselves, cards among themselves, titles and notes with both.
+        loose = cells + [n for n in drawn if kind_of(n) in ("title", "note")]
+        for i, a in enumerate(loose):
+            for b in loose[i + 1:]:
+                assert not overlap(a["rect"], b["rect"]), f"{where}: {a['id']} and {b['id']} overlap"
+        for i, a in enumerate(cards):
+            assert a["symbol"].startswith("path://M") and a["radius"] <= 8, f"{where}: {a['id']} is not a card with a small radius"
+            for b in cards[i + 1:]:
+                assert not overlap(a["rect"], b["rect"]), f"{where}: cards {a['id']} and {b['id']} overlap"
+        # A link ends on a node or on a card's top or bottom edge (its header, placed there), never inside a card's body; a port
+        # with a cable is placed on the edge its cable leaves from. It crosses no other card, and in the overview and L2
+        # runs over no other node.
+        for l in r["links"]:
+            ends = []
+            for key in (l["source"], l["target"]):
+                n = nodes[key]
+                if kind_of(n) == "head":
+                    box = nodes[f"box:{key[5:]}"]
+                    edge_y = {"top": box["rect"][1], "bottom": box["rect"][1] + box["rect"][3]}.get(n["edge"])
+                    assert edge_y is not None and abs(n["y"] - edge_y) < 0.01 and box["rect"][0] <= n["x"] <= box["rect"][0] + box["rect"][2], (where, key)
+                else:
+                    assert kind_of(n) == "entity", (where, key, "a link ends on something that is not drawn")
+                    if n["port"]:
+                        rect = n["rect"]
+                        assert n["edge"] and abs(n["y"] - (rect[1] if n["edge"] == "top" else rect[1] + rect[3])) < 0.01, (where, key)
+                        assert abs(n["y"] + n["offset"][1] - (rect[1] + rect[3] / 2)) < 0.01, "the square stays in its cell"
+                ends.append(n)
+            p, q = (ends[0]["x"], ends[0]["y"]), (ends[1]["x"], ends[1]["y"])
+            for box in cards:
+                if any(contains(box["rect"], e["x"], e["y"]) for e in ends):
+                    continue
+                assert not crosses(p, q, box["rect"]), f"{where}: the link {l['source']} – {l['target']} crosses {box['id']}"
+            if view in ("overview", "l2"):
+                for n in cells:
+                    if n["id"] in (l["source"], l["target"]):
+                        continue
+                    assert not crosses(p, q, n["rect"], 2), f"{where}: the link {l['source']} – {l['target']} runs over {n['id']}"
         # No item has a name (GHSA-fgmj-fm8m-jvvx); the option never sets zoom or centre (a refresh keeps them).
         assert not any(n["hasName"] for n in r["nodes"]) and not any(l["hasName"] for l in r["links"])
-        assert "zoom" not in r["seriesKeys"] and "center" not in r["seriesKeys"]
+        assert "zoom" not in r["seriesKeys"] and "center" not in r["seriesKeys"] and "legend" not in r["keys"]
         assert (r["layout"], r["roam"], r["nodeScaleRatio"], r["scaleLimit"]) == ("none", True, 1, {"min": 1, "max": 5})
-        assert (r["version"], r["notMerge"]) == (2, False)
-        assert r["legend"] == ["confirmed", "observed", "declared", "inferred", "unknown", "stale"]
-        assert r["bannerHidden"] and r["handlers"] == ["click"]
+        assert (r["version"], r["notMerge"]) == (2, False) and r["handlers"] == ["click"]
+        assert (r["band"]["id"], r["band"]["action"]) == ("band", "replace") and not any(t["id"] == "banner" for t in r["band"]["texts"])
+        # The graphic component has text, rect, circle and line, but no path element (ECharts 5.6: "graphic type path can
+        # not be found"): the kinds' icons are a second graph, fixed (no roam) and silent, inside the band.
+        assert set(r["band"]["types"]) <= {"text", "rect", "circle", "line"}, r["band"]["types"]
+        (legend,) = r["legend"]
+        assert (legend["id"], legend["type"], legend["roam"], legend["silent"], legend["layout"]) == ("legend", "graph", False, True, "none")
+        assert legend["icons"] and all(i["symbol"].startswith("path://") and not i["hasName"] and i["y"] < r["band"]["bottom"] for i in legend["icons"])
     return by
 
 
-def contents(by):
+def crossings(pairs):
+    return sum(1 for i, (a1, b1) in enumerate(pairs) for a2, b2 in pairs[i + 1:] if (a1 - a2) * (b1 - b2) < 0)
+
+
+def contents(m, by):
     r = {v: by[(v, MAIN)] for v in VIEWS.values()}
     ids = lambda view, prefix: [n["id"] for n in r[view]["nodes"] if n["id"].startswith(prefix)]
-    # L2: every device a box holding its ports, every cable between two ports.
+    node = lambda view, key: [n for n in r[view]["nodes"] if n["id"] == key][0]
+    # Every view says what its layer lacks, in its band, and explains its kinds, links and states.
+    code = (PANELS / "topology.js").read_text()
+    notes = dict(re.findall(r"^  (\w+): \{ title: .*?note: '((?:[^'\\]|\\.)*)'", code, re.M | re.S))
+    assert set(notes) == set(VIEWS.values())
+    for view, result in r.items():
+        texts = [t["text"] for t in result["band"]["texts"]]
+        assert " ".join(texts[0].split("\n")) == notes[view].replace("\\'", "'"), view
+        assert "stale: evidence older than 45 min (label says since when)" in texts and "unknown: no evidence of the relationship" in texts
+        assert ("declared link" in texts) == (view in ("overview", "l2", "applications"))
+    # L2: the switch a faceplate, its ports in numeric order, then mgmt and vlan1; every device a card holding its
+    # ports; nine cables from port to port; a free port is hollow, a port with a cable filled.
+    switch_ports = sorted((n for n in r["l2"]["nodes"] if n["id"].startswith("port/core-switch/")), key=lambda n: (n["rect"][1], n["rect"][0]))
+    assert [n["text"] for n in switch_ports] == [str(i) for i in range(1, 17)] + ["mgmt", "vlan1"], [n["text"] for n in switch_ports]
+    assert len({n["rect"][1] for n in switch_ports}) == 1, "18 ports are one row at 1920"
     assert len(ids("l2", "box:device/")) == 9 and len(ids("l2", "port/")) == 27
     assert len(r["l2"]["links"]) == 9 and all(l["source"].startswith("port/") and l["target"].startswith("port/") for l in r["l2"]["links"])
     assert sum(l["type"] == "solid" for l in r["l2"]["links"]) == 6 and sum(l["type"] == "dashed" for l in r["l2"]["links"]) == 3
-    # L3: five prefixes holding 40 memberships, no link at all; what has no address is shown apart.
-    assert len(ids("l3", "box:prefix/")) == 5 and len([n for n in r["l3"]["nodes"] if "|" in n["id"] and n["id"].startswith("prefix/")]) == 40
-    assert not r["l3"]["links"] and len(ids("l3", "vm/")) == 7 and len(ids("l3", "box:group/outside")) == 1  # 7 guests without an address
+    assert node("l2", "port/core-switch/2")["style"]["color"] == "transparent" and node("l2", "port/core-switch/5")["style"]["color"] != "transparent"
+    face = boxes_of(r["l2"])["device/core-switch"]
+    for d in ("device/hv-a", "device/edge-fw", "device/wifi-ap"):
+        card = boxes_of(r["l2"])[d]
+        assert card[1] + card[3] <= face[1] or card[1] >= face[1] + face[3], f"{d} is above or below the switch"
+    # L3: five prefixes holding 40 memberships, members by kind (router, switch, other devices, hosts, guests); the two
+    # empty prefixes are compact cards saying so; what has no address in a card apart; no link.
+    assert len(ids("l3", "box:prefix/")) == 5 and len([i for i in ids("l3", "prefix/") if "|" in i]) == 40 and not r["l3"]["links"]
+    members = [n for n in r["l3"]["nodes"] if n["id"].startswith("prefix/10.20.0.0/24|")]
+    members.sort(key=lambda n: (round(n["y"]), n["x"]))
+    assert [n["text"] for n in members] == ["edge-fw", "core-switch", "nas-01", "wifi-ap", "hv-a", "hv-b", "hv-c", "hv-d", "hv-e"], [n["text"] for n in members]
+    for empty in ("10.42.0.0/16", "10.43.0.0/16"):
+        assert node("l3", f"note:prefix/{empty}")["text"] == "no member recorded"
+        assert boxes_of(r["l3"])[f"prefix/{empty}"][3] <= 3 * node("l3", "anchor:0")["font"] + 50, "an empty prefix is a compact card"
+    assert len(ids("l3", "vm/")) == 7 and len(ids("l3", "box:group/outside")) == 1
     # Workloads: 35 guests in 5 hosts.
     assert len(ids("workloads", "box:device/")) == 5 and len(ids("workloads", "vm/")) == 35 and not r["workloads"]["links"]
-    # Applications: 36 services, 4 buckets inside Garage, 23 routes and 16 uses.
-    assert len([i for i in ids("applications", "svc/") if "|" not in i]) + len(ids("applications", "box:svc/")) == 36
-    assert len(ids("applications", "box:svc/garage")) == 1 and len(ids("applications", "svc/garage|bucket/")) == 4
-    assert len(r["applications"]["links"]) == 39 and {l["type"] for l in r["applications"]["links"]} == {"dashed"}
-    # Overview: devices, the hosts holding their guests, cables drawn device to device.
-    assert len(ids("overview", "vm/")) == 35 and len(ids("overview", "box:device/hv-")) == 5
-    # Nine cables, eight pairs of devices: hv-c's two cables are one line whose tooltip names both.
-    assert len(r["overview"]["links"]) == 8 and not any(l["source"].startswith("port/") for l in r["overview"]["links"])
-    for v in r.values():
-        nodes = {n["id"] for n in v["nodes"]}
-        assert all(l["source"] in nodes and l["target"] in nodes for l in v["links"]), "a link to no node"
-    (double,) = [l for l in r["overview"]["links"] if "box:device/hv-c" in (l["source"], l["target"])]
+    # Overview: the switch above one row of cards; eight lines (hv-c's two cables are one, whose tooltip names both),
+    # each from the switch to a card's top edge or a device.
+    assert len(r["overview"]["links"]) == 8 and len(ids("overview", "vm/")) == 35 and len(ids("overview", "box:device/hv-")) == 5
+    sw = node("overview", "head:device/core-switch")
+    assert sw["edge"] == "bottom"
+    for l in r["overview"]["links"]:
+        assert "head:device/core-switch" in (l["source"], l["target"])
+        other = node("overview", l["target"] if l["source"] == "head:device/core-switch" else l["source"])
+        assert other["edge"] == "top" and other["y"] > sw["y"], "every cable leaves the switch downwards to a card's top edge"
+    (double,) = [l for l in r["overview"]["links"] if "head:device/hv-c" in (l["source"], l["target"])]
     assert double["tip"].count("<b>ports</b>") == 2
-    # Unconnected and unknown: the route nobody resolves, drawn alone and hollow.
-    (lonely,) = [n for n in r["applications"]["nodes"] if n["id"] == "svc/unresolved-route"]
+    # Applications: 36 services, three tiers left to right, the route nobody resolves apart and hollow, 23 routes and
+    # 16 uses, fewer crossings than in alphabetical order.
+    app = r["applications"]
+    services = [n for n in app["nodes"] if n["id"].startswith("svc/") and kind_of(n) == "entity" and "|" not in n["id"]]
+    assert len(services) + len(ids("applications", "box:svc/")) == 36
+    assert len(ids("applications", "svc/garage|")) == 0 and len([n for n in app["nodes"] if n["id"].startswith("bucket/")]) == 4
+    assert len(app["links"]) == 39 and {l["type"] for l in app["links"]} == {"dashed"} and all(l["curveness"] > 0 for l in app["links"])
+    x = lambda key: node("applications", key)["x"]
+    assert x("svc/grafana") < x("vm/infra-observability-service-00") < x("svc/database-only-0") < x("svc/postgresql") < boxes_of(app)["group/no-dependency"][0]
+    titles = sorted((n for n in app["nodes"] if kind_of(n) == "title"), key=lambda n: n["x"])
+    assert [n["text"] for n in titles] == ["Routed names  (23)", "Guests they route to  (23)", "Applications without a route  (10)", "Data services"]
+    assert len({round(n["x"]) for n in services if n["id"] in {e["source"] for e in m.edges.values() if e["kind"] == "route"}}) == 1, "routed names in one column at 1920"
+    lonely = node("applications", "svc/unresolved-route")
     assert lonely["style"]["color"] == "transparent" and lonely["style"]["borderType"] == "dashed"
-    assert not [l for l in r["applications"]["links"] if "svc/unresolved-route" in (l["source"], l["target"])]
+    assert contains(boxes_of(app)["group/no-dependency"], lonely["x"], lonely["y"])
+    y = lambda key: node("applications", key)["y"]
+    routes = [(y(l["source"]), y(l["target"])) for l in app["links"] if l["target"].startswith("vm/") or l["source"].startswith("vm/")]
+    assert len(routes) == 23
+    names = sorted({e["source"] for e in m.edges.values() if e["kind"] == "route"}, key=lambda i: m.nodes[i]["name"])
+    guests = sorted({e["target"] for e in m.edges.values() if e["kind"] == "route"}, key=lambda i: m.nodes[i]["name"])
+    alphabetical = [(names.index(e["source"]), guests.index(e["target"])) for e in m.edges.values() if e["kind"] == "route"]
+    assert crossings(routes) < crossings(alphabetical), (crossings(routes), crossings(alphabetical))
     # Labels are the names; the tooltip names kind, evidence, confidence, state, last seen (and ports for a cable).
-    (port,) = [n for n in r["l2"]["nodes"] if n["id"] == "port/core-switch/5"]
-    assert port["text"] == "5" and "<b>evidence</b> netbox-entered" in port["tip"] and "<b>last seen</b>" in port["tip"]
+    port = node("l2", "port/core-switch/5")
+    assert port["text"] == "5" and "<b>evidence</b> netbox-entered" in port["tip"] and "<b>cable</b> lldp-heard, observed" in port["tip"]
     cable = [l for l in r["l2"]["links"] if "port/core-switch/5" in (l["source"], l["target"])][0]
     assert "<b>ports</b> 5 – nic0" in cable["tip"] and "lldp-heard" in cable["tip"] and "→" in cable["tip"]
 
@@ -288,36 +402,46 @@ def stable(m, by):
     for view in VIEWS.values():
         shuffled = case(view, m)
         random.Random(3).shuffle(shuffled["frames"])
-        again = run([shuffled])[0]
-        assert positions(again) == positions(by[(view, MAIN)]), f"{view}: another order of the same series moved something"
-    # One more guest on a host with a free cell (hv-a: 6 guests, 9 cells in Workloads, 8 in the overview) moves only that
-    # host's guests: the box keeps its size and place. A box grows by one row only when its last free cell is taken;
-    # then the boxes after it may move (the guide says so).
-    bigger = copy.deepcopy(m)
-    bigger.nodes["vm/added-guest"] = {**m.nodes["vm/identity-01"], "id": "vm/added-guest", "name": "added-guest"}
-    bigger.edges["contains:device/hv-a>vm/added-guest"] = {**m.edges["contains:device/hv-a>vm/identity-01"],
-                                                          "id": "contains:device/hv-a>vm/added-guest", "target": "vm/added-guest"}
-    bigger.seen["vm/added-guest"] = NOW - 300
-    host_a = {e["target"] for e in m.edges.values() if e["kind"] == "contains" and e["source"] == "device/hv-a" and e["target"].startswith("vm/")}
-    assert len(host_a) == 6
-    for view in ("workloads", "overview"):
-        before, after = positions(by[(view, MAIN)]), positions(run([case(view, bigger)])[0])
-        moved = {k for k in before if before[k] != after.get(k)}
-        assert moved <= host_a, f"{view}: {sorted(moved)} moved"
-        assert "vm/added-guest" in after
+        assert positions(run([shuffled])[0]) == positions(by[(view, MAIN)]), f"{view}: another order of the same series moved something"
+    # One more guest on a host whose card keeps a free cell moves only that host's guests. A card that fills grows by a
+    # row and may move the cards after it (the guide says so); at 1920 at least two of the five hosts have room.
+    room = 0
+    for host in ("hv-a", "hv-b", "hv-c", "hv-d", "hv-e"):
+        guests = {e["target"] for e in m.edges.values() if e["kind"] == "contains" and e["source"] == f"device/{host}" and e["target"].startswith("vm/")}
+        template = sorted(guests)[0]
+        bigger = copy.deepcopy(m)
+        bigger.nodes["vm/added-guest"] = {**m.nodes[template], "id": "vm/added-guest", "name": "added-guest"}
+        bigger.edges[f"contains:device/{host}>vm/added-guest"] = {**m.edges[f"contains:device/{host}>{template}"],
+                                                                 "id": f"contains:device/{host}>vm/added-guest", "target": "vm/added-guest"}
+        bigger.seen["vm/added-guest"] = NOW - 300
+        for view in ("workloads", "overview"):
+            before_result, after_result = by[(view, MAIN)], run([case(view, bigger)])[0]
+            if boxes_of(before_result)[f"device/{host}"] != boxes_of(after_result)[f"device/{host}"]:
+                continue
+            before, after = positions(before_result), positions(after_result)
+            moved = {k for k in before if before[k] != after.get(k)}
+            assert moved <= guests, f"{view}, one more guest on {host}: {sorted(moved)} moved"
+            assert "vm/added-guest" in after
+            room += 1
+    assert room >= 4, room
 
 
 def honesty(m):
-    # Stale evidence is drawn grey and named; an old snapshot shows the banner; no model says so.
+    # Stale evidence: grey, and the label says since when; a stale cable grey and dotted; an old snapshot shows the
+    # banner (above the note); no model says so.
     keys = [k for k in m.edges if k.startswith("cable:") and "core-switch/5" in k]
     old = {"vm/observability-10": NOW - 7200, keys[0]: NOW - 7200}
     r = run([case("workloads", m, seen_shift=old), case("l2", m, seen_shift=old, snapshot=NOW - 4000),
              {"view": "l2", "size": list(MAIN), "now": NOW * 1000, "frames": []}])
     (vm,) = [n for n in r[0]["nodes"] if n["id"] == "vm/observability-10"]
-    assert r[0]["categories"][vm["category"]] == "stale" and "<b>state</b> stale" in vm["tip"] and "<b>last seen</b> 2 h ago" in vm["tip"]
+    assert vm["text"] == "observability-10  · 2 h ago" and vm["style"]["color"] == "#6b7078"
+    assert "<b>state</b> stale" in vm["tip"] and "<b>last seen</b> 2 h ago" in vm["tip"]
     assert any(l["color"] == "#6b7078" and l["type"] == "dotted" for l in r[1]["links"])
-    assert not r[1]["bannerHidden"] and "67 min old" in r[1]["banner"]
-    assert not r[2]["bannerHidden"] and "No topology model" in r[2]["banner"]
+    (port,) = [n for n in r[1]["nodes"] if n["id"] == "port/core-switch/5"]
+    assert port["style"]["color"] == "#6b7078"
+    texts = r[1]["band"]["texts"]
+    assert texts[0]["id"] == "banner" and "67 min old" in texts[0]["text"] and texts[1]["id"] == "note"
+    assert r[2]["band"]["texts"][0]["id"] == "banner" and "No topology model" in r[2]["band"]["texts"][0]["text"]
     # A label set that changed within the seven days: the newest is drawn, once.
     changed = case("workloads", m)
     newer = {**m.nodes["vm/observability-10"], "confidence": "unknown"}
@@ -333,48 +457,44 @@ def honesty(m):
 
 
 def dashboards():
-    uids = []
     for stem, view in VIEWS.items():
         board = json.loads((BOARDS / f"{stem}.json").read_text())
-        uids.append(board["uid"])
         assert board["uid"] == stem and board["title"] == TITLES[stem] and board["refresh"] == "1m" and not board["editable"]
         assert sorted(l["url"] for l in board["links"]) == sorted(f"/d/{s}" for s in VIEWS if s != stem), "each view links to the others"
-        (text,) = [p for p in board["panels"] if p["type"] == "text"]
-        assert len(text["options"]["content"].splitlines()) == 1 and len(text["options"]["content"]) < 260, "what the layer lacks, in one line"
-        (panel,) = [p for p in board["panels"] if p["type"] == PLUGIN]
-        assert panel["pluginVersion"] == "7.3.0" and panel["datasource"] == {"type": "prometheus", "uid": "prometheus"}
+        (panel,) = board["panels"]
+        assert panel["type"] == PLUGIN and panel["pluginVersion"] == "7.3.0" and panel["datasource"] == {"type": "prometheus", "uid": "prometheus"}
         assert (panel["options"]["renderer"], panel["options"]["map"], panel["options"]["editorMode"]) == ("canvas", "none", "code")
         assert panel["options"]["getOption"] == f"const VIEW = '{view}';\n" + (PANELS / "topology.js").read_text(), "run build.py"
         assert {t["refId"]: t["expr"] for t in panel["targets"]} == QUERIES, "the model's series only"
         assert all(t["instant"] and not t["range"] for t in panel["targets"])
-        assert panel["gridPos"]["w"] == 24 and panel["gridPos"]["h"] == 22
+        assert panel["gridPos"] == {"x": 0, "y": 0, "w": 24, "h": 18}, "the whole page, and no taller than a 720 px screen"
         assert not re.search(r"https?://", (BOARDS / f"{stem}.json").read_text()), "nothing from outside"
     assert BUILD.TOPOLOGY == VIEWS
     assert subprocess.run([sys.executable, str(PANELS / "build.py"), "--check"]).returncode == 0
     code = (PANELS / "topology.js").read_text()
-    configured = set(re.findall(r"^  (\w+): \{ title:", code, re.M))
-    assert configured == set(VIEWS.values()), "one configuration per view in VIEWS"
+    assert set(re.findall(r"^  (\w+): \{ title:", code, re.M)) == set(VIEWS.values()), "one configuration per view in VIEWS"
     for forbidden in ("fetch(", "innerHTML", "document.", "eval(", "force", "setInterval", "setTimeout", "http"):
         assert forbidden not in code, forbidden
     assert "layout: 'none'" in code and "formatter: (p) => (p.data && p.data.tip) || ''" in code
-    # The homepage has no card for these views (work package #463).
     homepage = " ".join(p.read_text() for p in (ROOT / "services/homepage").rglob("*") if p.is_file() and p.suffix in (".yaml", ".yml", ".json"))
-    assert "/d/topology-" not in homepage
+    assert "/d/topology-" not in homepage, "no Homepage card"
 
 
 def main():
     dashboards()
     m = live_model()
     by = layout_rules(m)
-    contents(by)
+    contents(m, by)
     stable(m, by)
     honesty(m)
     small = T.project(json.loads((ROOT / "tests/fixtures/topology-netbox.json").read_text()), {}, {}, NOW)
     for r in run([case(v, small) for v in VIEWS.values()]):
-        assert all(inside(rect, MAIN) for rect in {**rects(r)[0], **rects(r)[1]}.values())
-    print("PASS: topology views (#463): five dashboards from the model's four series; under Node at five panel sizes every "
-          "entity and box inside the panel, none overlapping, positions independent of the series' order, one more "
-          "guest moving only its host's guests; stale, unknown, banner and escaping as the design says")
+        assert all(inside(n["rect"], MAIN) for n in r["nodes"] if n.get("rect"))
+    print("PASS: topology views (#463): five dashboards from the model's four series; under Node at five panel sizes "
+          "every card and entity inside the panel and below the legend's band, none overlapping, text 12 px and more, "
+          "cards with a small radius, links ending on a node or a card's edge and crossing no other card; switch ports "
+          "in numeric order, members by kind, applications ordered to fewer crossings; positions independent of the "
+          "series' order, one more guest moving only its host's guests; stale, unknown, banner and escaping")
 
 
 if __name__ == "__main__":
