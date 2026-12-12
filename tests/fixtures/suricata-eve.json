@@ -758,6 +758,483 @@
    }
   },
   {
+   "name": "an ET alert with its full rule metadata and HTTP metadata: over 1024 bytes (what pfSense's syslogd would cut)",
+   "eve": {
+    "timestamp": "2026-12-12T10:19:45.000000+0000",
+    "flow_id": 1650000000000099,
+    "in_iface": "igc0",
+    "event_type": "alert",
+    "src_ip": "192.168.0.24",
+    "src_port": 51600,
+    "dest_ip": "203.0.113.80",
+    "dest_port": 80,
+    "proto": "TCP",
+    "pkt_src": "wire/pcap",
+    "app_proto": "http",
+    "direction": "to_server",
+    "alert": {
+     "action": "allowed",
+     "gid": 1,
+     "signature_id": 2033967,
+     "rev": 2,
+     "signature": "ET MALWARE Synthetic Loader Checkin with full rule metadata (synthetic)",
+     "category": "A Network Trojan was detected",
+     "severity": 1,
+     "metadata": {
+      "signature_severity": [
+       "Major"
+      ],
+      "created_at": [
+       "2024_01_01"
+      ],
+      "updated_at": [
+       "2026_11_30"
+      ],
+      "affected_product": [
+       "Windows_XP_Vista_7_8_10_Server_32_64_Bit"
+      ],
+      "attack_target": [
+       "Client_Endpoint"
+      ],
+      "confidence": [
+       "High"
+      ],
+      "deployment": [
+       "Perimeter"
+      ],
+      "former_category": [
+       "MALWARE"
+      ],
+      "malware_family": [
+       "SyntheticLoader"
+      ],
+      "performance_impact": [
+       "Low"
+      ],
+      "reviewed_at": [
+       "2026_11_30"
+      ],
+      "tag": [
+       "Loader"
+      ],
+      "mitre_tactic_id": [
+       "TA0011"
+      ],
+      "mitre_tactic_name": [
+       "Command_And_Control"
+      ],
+      "mitre_technique_id": [
+       "T1071"
+      ],
+      "mitre_technique_name": [
+       "Application_Layer_Protocol"
+      ]
+     }
+    },
+    "flow": {
+     "pkts_toserver": 3,
+     "pkts_toclient": 2,
+     "bytes_toserver": 420,
+     "bytes_toclient": 310,
+     "start": "2026-12-12T10:19:45.000000+0000",
+     "src_ip": "192.168.0.24",
+     "dest_ip": "203.0.113.80",
+     "src_port": 51600,
+     "dest_port": 80
+    },
+    "http": {
+     "hostname": "loader.example.invalid",
+     "url": "/gate.php?id=synthetic",
+     "http_user_agent": "Mozilla/5.0 (synthetic)",
+     "http_content_type": "text/html",
+     "http_method": "POST",
+     "protocol": "HTTP/1.1",
+     "status": 200,
+     "length": 512,
+     "request_headers": [],
+     "response_headers": []
+    }
+   },
+   "labels": {
+    "interface": "igc0",
+    "event_type": "alert",
+    "severity": "1"
+   },
+   "metadata": {
+    "src_ip": "192.168.0.24",
+    "src_port": "51600",
+    "dest_ip": "203.0.113.80",
+    "dest_port": "80",
+    "proto": "TCP",
+    "app_proto": "http",
+    "direction": "to_server",
+    "flow_id": "1650000000000099",
+    "signature_id": "2033967",
+    "signature_rev": "2",
+    "gid": "1",
+    "signature": "ET MALWARE Synthetic Loader Checkin with full rule metadata (synthetic)",
+    "category": "A Network Trojan was detected",
+    "alert_action": "allowed"
+   },
+   "timestamp": "2026-12-12T10:19:45Z"
+  },
+  {
+   "name": "stats with Suricata's full counter tree: over 4 KB in one message",
+   "eve": {
+    "timestamp": "2026-12-12T10:19:50.000000+0000",
+    "event_type": "stats",
+    "stats": {
+     "uptime": 3600,
+     "capture": {
+      "kernel_packets": 1234567,
+      "kernel_drops": 12,
+      "kernel_ifdrops": 0
+     },
+     "decoder": {
+      "pkts": 1234555,
+      "bytes": 987654321,
+      "invalid": 126,
+      "ipv4": 7,
+      "ipv6": 14,
+      "tcp": 21,
+      "udp": 28,
+      "ethernet": 0,
+      "icmpv4": 35,
+      "icmpv6": 42,
+      "pppoe": 49,
+      "gre": 56,
+      "vlan": 63,
+      "vxlan": 70,
+      "teredo": 77,
+      "geneve": 84,
+      "avg_pkt_size": 91,
+      "max_pkt_size": 98,
+      "max_mac_addrs_src": 105,
+      "max_mac_addrs_dst": 112,
+      "too_many_layers": 119,
+      "chdlc": 133,
+      "raw": 140,
+      "null": 147,
+      "sll": 154,
+      "ipv4_in_ipv6": 161,
+      "ipv6_in_ipv6": 168,
+      "mpls": 175,
+      "erspan": 182,
+      "nsh": 189,
+      "esp": 196,
+      "arp": 203,
+      "unknown_ethertype": 210,
+      "event": {
+       "ipv4": {
+        "ipv4_event_0": 0,
+        "ipv4_event_1": 1,
+        "ipv4_event_2": 2,
+        "ipv4_event_3": 3,
+        "ipv4_event_4": 4,
+        "ipv4_event_5": 5,
+        "ipv4_event_6": 6,
+        "ipv4_event_7": 7,
+        "ipv4_event_8": 8,
+        "ipv4_event_9": 9,
+        "ipv4_event_10": 10,
+        "ipv4_event_11": 11,
+        "ipv4_event_12": 12,
+        "ipv4_event_13": 13,
+        "ipv4_event_14": 14,
+        "ipv4_event_15": 15,
+        "ipv4_event_16": 16,
+        "ipv4_event_17": 17,
+        "ipv4_event_18": 18,
+        "ipv4_event_19": 19,
+        "ipv4_event_20": 20,
+        "ipv4_event_21": 21,
+        "ipv4_event_22": 22,
+        "ipv4_event_23": 23,
+        "ipv4_event_24": 24,
+        "ipv4_event_25": 25,
+        "ipv4_event_26": 26,
+        "ipv4_event_27": 27,
+        "ipv4_event_28": 28,
+        "ipv4_event_29": 29
+       },
+       "ipv6": {
+        "ipv6_event_0": 0,
+        "ipv6_event_1": 1,
+        "ipv6_event_2": 2,
+        "ipv6_event_3": 3,
+        "ipv6_event_4": 4,
+        "ipv6_event_5": 5,
+        "ipv6_event_6": 6,
+        "ipv6_event_7": 7,
+        "ipv6_event_8": 8,
+        "ipv6_event_9": 9,
+        "ipv6_event_10": 10,
+        "ipv6_event_11": 11,
+        "ipv6_event_12": 12,
+        "ipv6_event_13": 13,
+        "ipv6_event_14": 14,
+        "ipv6_event_15": 15,
+        "ipv6_event_16": 16,
+        "ipv6_event_17": 17,
+        "ipv6_event_18": 18,
+        "ipv6_event_19": 19,
+        "ipv6_event_20": 20,
+        "ipv6_event_21": 21,
+        "ipv6_event_22": 22,
+        "ipv6_event_23": 23,
+        "ipv6_event_24": 24,
+        "ipv6_event_25": 25,
+        "ipv6_event_26": 26,
+        "ipv6_event_27": 27,
+        "ipv6_event_28": 28,
+        "ipv6_event_29": 29
+       },
+       "tcp": {
+        "tcp_event_0": 0,
+        "tcp_event_1": 1,
+        "tcp_event_2": 2,
+        "tcp_event_3": 3,
+        "tcp_event_4": 4,
+        "tcp_event_5": 5,
+        "tcp_event_6": 6,
+        "tcp_event_7": 7,
+        "tcp_event_8": 8,
+        "tcp_event_9": 9,
+        "tcp_event_10": 10,
+        "tcp_event_11": 11,
+        "tcp_event_12": 12,
+        "tcp_event_13": 13,
+        "tcp_event_14": 14,
+        "tcp_event_15": 15,
+        "tcp_event_16": 16,
+        "tcp_event_17": 17,
+        "tcp_event_18": 18,
+        "tcp_event_19": 19,
+        "tcp_event_20": 20,
+        "tcp_event_21": 21,
+        "tcp_event_22": 22,
+        "tcp_event_23": 23,
+        "tcp_event_24": 24,
+        "tcp_event_25": 25,
+        "tcp_event_26": 26,
+        "tcp_event_27": 27,
+        "tcp_event_28": 28,
+        "tcp_event_29": 29
+       },
+       "udp": {
+        "udp_event_0": 0,
+        "udp_event_1": 1,
+        "udp_event_2": 2,
+        "udp_event_3": 3,
+        "udp_event_4": 4,
+        "udp_event_5": 5,
+        "udp_event_6": 6,
+        "udp_event_7": 7,
+        "udp_event_8": 8,
+        "udp_event_9": 9,
+        "udp_event_10": 10,
+        "udp_event_11": 11,
+        "udp_event_12": 12,
+        "udp_event_13": 13,
+        "udp_event_14": 14,
+        "udp_event_15": 15,
+        "udp_event_16": 16,
+        "udp_event_17": 17,
+        "udp_event_18": 18,
+        "udp_event_19": 19,
+        "udp_event_20": 20,
+        "udp_event_21": 21,
+        "udp_event_22": 22,
+        "udp_event_23": 23,
+        "udp_event_24": 24,
+        "udp_event_25": 25,
+        "udp_event_26": 26,
+        "udp_event_27": 27,
+        "udp_event_28": 28,
+        "udp_event_29": 29
+       },
+       "icmpv4": {
+        "icmpv4_event_0": 0,
+        "icmpv4_event_1": 1,
+        "icmpv4_event_2": 2,
+        "icmpv4_event_3": 3,
+        "icmpv4_event_4": 4,
+        "icmpv4_event_5": 5,
+        "icmpv4_event_6": 6,
+        "icmpv4_event_7": 7,
+        "icmpv4_event_8": 8,
+        "icmpv4_event_9": 9,
+        "icmpv4_event_10": 10,
+        "icmpv4_event_11": 11,
+        "icmpv4_event_12": 12,
+        "icmpv4_event_13": 13,
+        "icmpv4_event_14": 14,
+        "icmpv4_event_15": 15,
+        "icmpv4_event_16": 16,
+        "icmpv4_event_17": 17,
+        "icmpv4_event_18": 18,
+        "icmpv4_event_19": 19,
+        "icmpv4_event_20": 20,
+        "icmpv4_event_21": 21,
+        "icmpv4_event_22": 22,
+        "icmpv4_event_23": 23,
+        "icmpv4_event_24": 24,
+        "icmpv4_event_25": 25,
+        "icmpv4_event_26": 26,
+        "icmpv4_event_27": 27,
+        "icmpv4_event_28": 28,
+        "icmpv4_event_29": 29
+       },
+       "icmpv6": {
+        "icmpv6_event_0": 0,
+        "icmpv6_event_1": 1,
+        "icmpv6_event_2": 2,
+        "icmpv6_event_3": 3,
+        "icmpv6_event_4": 4,
+        "icmpv6_event_5": 5,
+        "icmpv6_event_6": 6,
+        "icmpv6_event_7": 7,
+        "icmpv6_event_8": 8,
+        "icmpv6_event_9": 9,
+        "icmpv6_event_10": 10,
+        "icmpv6_event_11": 11,
+        "icmpv6_event_12": 12,
+        "icmpv6_event_13": 13,
+        "icmpv6_event_14": 14,
+        "icmpv6_event_15": 15,
+        "icmpv6_event_16": 16,
+        "icmpv6_event_17": 17,
+        "icmpv6_event_18": 18,
+        "icmpv6_event_19": 19,
+        "icmpv6_event_20": 20,
+        "icmpv6_event_21": 21,
+        "icmpv6_event_22": 22,
+        "icmpv6_event_23": 23,
+        "icmpv6_event_24": 24,
+        "icmpv6_event_25": 25,
+        "icmpv6_event_26": 26,
+        "icmpv6_event_27": 27,
+        "icmpv6_event_28": 28,
+        "icmpv6_event_29": 29
+       },
+       "ethernet": {
+        "ethernet_event_0": 0,
+        "ethernet_event_1": 1,
+        "ethernet_event_2": 2,
+        "ethernet_event_3": 3,
+        "ethernet_event_4": 4,
+        "ethernet_event_5": 5,
+        "ethernet_event_6": 6,
+        "ethernet_event_7": 7,
+        "ethernet_event_8": 8,
+        "ethernet_event_9": 9,
+        "ethernet_event_10": 10,
+        "ethernet_event_11": 11,
+        "ethernet_event_12": 12,
+        "ethernet_event_13": 13,
+        "ethernet_event_14": 14,
+        "ethernet_event_15": 15,
+        "ethernet_event_16": 16,
+        "ethernet_event_17": 17,
+        "ethernet_event_18": 18,
+        "ethernet_event_19": 19,
+        "ethernet_event_20": 20,
+        "ethernet_event_21": 21,
+        "ethernet_event_22": 22,
+        "ethernet_event_23": 23,
+        "ethernet_event_24": 24,
+        "ethernet_event_25": 25,
+        "ethernet_event_26": 26,
+        "ethernet_event_27": 27,
+        "ethernet_event_28": 28,
+        "ethernet_event_29": 29
+       }
+      }
+     },
+     "flow": {
+      "memuse": 7340032,
+      "tcp": 4100,
+      "udp": 2200
+     },
+     "detect": {
+      "engines": [
+       {
+        "id": 0,
+        "last_reload": "2026-12-12T09:17:00.000000+0000",
+        "rules_loaded": 41000,
+        "rules_failed": 0,
+        "rules_skipped": 0
+       }
+      ],
+      "alert": 17,
+      "alert_queue_overflow": 0,
+      "alerts_suppressed": 0
+     },
+     "tcp": {
+      "sessions": 4100,
+      "ssn_memcap_drop": 0,
+      "reassembly_gap": 2,
+      "memuse": 6029312,
+      "reassembly_memuse": 1048576
+     },
+     "app_layer": {
+      "flow": {
+       "http": 3,
+       "tls": 3,
+       "dns_udp": 3,
+       "dns_tcp": 3,
+       "smb": 3,
+       "ssh": 3,
+       "quic": 3,
+       "ntp": 3,
+       "dhcp": 3,
+       "snmp": 3,
+       "sip": 3,
+       "rdp": 3,
+       "http2": 3,
+       "failed_tcp": 3,
+       "failed_udp": 3
+      },
+      "tx": {
+       "http": 5,
+       "tls": 5,
+       "dns_udp": 5,
+       "dns_tcp": 5,
+       "ssh": 5,
+       "quic": 5,
+       "ntp": 5,
+       "dhcp": 5
+      }
+     },
+     "flow_mgr": {
+      "closed_pruned": 1,
+      "new_pruned": 1,
+      "est_pruned": 1,
+      "bypassed_pruned": 1,
+      "rows_maxlen": 1,
+      "flows_checked": 1,
+      "flows_notimeout": 1,
+      "flows_timeout": 1,
+      "flows_evicted": 1,
+      "flows_evicted_needs_work": 1
+     }
+    }
+   },
+   "labels": {
+    "interface": "none",
+    "event_type": "stats",
+    "severity": "none"
+   },
+   "metadata": {
+    "uptime": "3600",
+    "kernel_packets": "1234567",
+    "kernel_drops": "12",
+    "decoder_packets": "1234555",
+    "detect_alerts": "17"
+   },
+   "timestamp": "2026-12-12T10:19:50Z"
+  },
+  {
    "name": "not JSON (a truncated line): invalid, no metadata",
    "raw": "{\"timestamp\":\"2026-12-12T10:20:00.000000+0000\",\"event_type\":\"alert\",\"src_ip\":\"192.168.0.9",
    "labels": {

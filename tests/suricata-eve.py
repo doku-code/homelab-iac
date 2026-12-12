@@ -361,6 +361,9 @@ def check_fixtures(pipeline):
                 public = ipaddress.ip_address(address).is_global or any(ipaddress.ip_address(address) in n for n in DOCUMENTATION)
                 assert bool(looked) == public, f"{fixture['name']}: {side} {address} looked up: {bool(looked)}"
         seen.add((fixture["labels"]["event_type"], fixture["labels"]["severity"], fixture["labels"]["interface"]))
+    # The reason syslogd was rejected (ADR-033): it forwards at most 1024 bytes. Lines beyond that must pass whole.
+    sizes = [len(eve_line(f).encode()) for f in document["events"]]
+    assert max(sizes) > 4096 and sum(size > 1024 for size in sizes) >= 2, "fixtures longer than syslogd's forwarding limit"
     types = {t for t, _, _ in seen}
     assert {"alert", "anomaly", "stats", "invalid", "other", "drop", "flow"} <= types
     assert {"1", "2", "3", "4", "none"} <= {s for t, s, _ in seen if t == "alert"}

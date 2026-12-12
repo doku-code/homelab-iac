@@ -258,7 +258,7 @@ syslog_ng:
   apply: native-gui
   general:
     enable: {value: "on", label: "Enable"}
-    interfaces: {value: lo0, label: "Interface Selection: Localhost", why: "the package always defines a listening source; on the loopback nothing on the LAN can send to it. If the form offers no Localhost, LAN with a pass-nothing rule (see the activation guide)"}
+    interfaces: {value: lo0, label: "Interface Selection: Localhost", why: "the package always defines a listening source; on the loopback nothing on the LAN can send to it. If the form offers no Localhost, stage 2 stops (activation guide)"}
     default_protocol: {value: tcp, label: "Default Protocol: TCP"}
     default_port: {value: 5140, label: "Default Port", why: "the local listener only; not the forwarding port"}
     default_logdir: {value: /var/syslog-ng, label: "Default Log Directory"}
