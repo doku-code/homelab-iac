@@ -230,8 +230,18 @@ running `services/observability/panels/topology.js` (written into the dashboards
 the same four instant queries on the model's series, over seven days. The layout is pure and container-based, as
 described above. What differs from the design: there is no layer variable (one dashboard per layer, linked to each
 other); no live state is joined (state means current or stale); there are no links to NetBox or other dashboards in
-the tooltips; and stale links are dotted grey while inferred ones are dotted in the link colour. Guide, encodings and
-limits: [topology views](../guides/topology-views.md). Tests: `tests/topology-views.py`.
+the tooltips; and stale links are dotted grey while inferred ones are dotted in the link colour.
+
+After the first rendering (round 2), each view has its own arrangement instead of tiers of boxes:
+- overview: the switch above one row of cards;
+- L2: the switch as a faceplate, devices above or below their ports;
+- L3 and Workloads: cards packed to fill the panel;
+- Applications: four ordered columns.
+
+Containers are cards with a header strip, and a band at the top holds the layer's note and a full legend. The ECharts
+`graphic` component has no path element, so the legend's icons are a second, fixed graph series.
+
+Guide, encodings and limits: [topology views](../guides/topology-views.md). Tests: `tests/topology-views.py`.
 
 ### Discovery safety
 
