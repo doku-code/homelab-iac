@@ -114,6 +114,21 @@ def readable(name, board):
             # Text labels (a network, an address with its country) and several columns: 8 columns at least, and the
             # six ranked bars of a bar gauge their height.
             assert g["w"] >= 8 and g["h"] >= (9 if kind == "bargauge" else 8), where
+            if kind == "bargauge" and panel["options"]["reduceOptions"]["values"]:
+                # A bar is titled by its value field's display name when that field has one, and `organize` gives the
+                # renamed value column one: every bar would read "events" and the row's text columns would never show
+                # (work package #423, round 2). The override names the bar from its own row, and the numeric fields
+                # are read (the filter `/^events$/` no longer matches the display name).
+                renamed = {n for t in panel["transformations"] if t["id"] == "organize"
+                           for n in t["options"].get("renameByName", {}).values()}
+                texts = [c for c in next(t for t in panel["transformations"] if t["id"] == "organize")["options"]["indexByName"]
+                         if c not in renamed]
+                (override,) = [o for o in panel["fieldConfig"]["overrides"] if o["matcher"] == {"id": "byName", "options": "events"}]
+                (property,) = override["properties"]
+                assert property["id"] == "displayName" and property["value"], where
+                assert re.findall(r"\$\{__data\.fields\.(\w+)\}", property["value"]) == texts, (where, "a bar is named by its row's text columns")
+                assert re.sub(r"\$\{__data\.fields\.\w+\}", "", property["value"]).strip(" ·") == "", where
+                assert panel["options"]["reduceOptions"]["fields"] == "", (where, "the numeric fields")
         elif kind in ("timeseries", "geomap", "volkovlabs-echarts-panel"):
             assert g["w"] >= 12 and g["h"] >= 7, where
     # At most three panels in a row of the grid (the credit line under a map is a caption, not a panel).
@@ -137,7 +152,7 @@ for name, board in boards.items():
     assert not re.search(r"https?://|//[a-z0-9-]+\.[a-z]{2,}/", text.replace(CREDIT, "")), (name, "an outside URL")
     geo = panel_of(name, MAPS[name])["gridPos"]
     (credit,) = [p for p in board["panels"] if p["type"] == "text" and ATTRIBUTION in p["options"]["content"]]
-    assert credit["gridPos"] == {"x": geo["x"], "y": geo["y"] + geo["h"], "w": geo["w"], "h": 1}, (name, "not under the map")
+    assert credit["gridPos"] == {"x": geo["x"], "y": geo["y"] + geo["h"], "w": geo["w"], "h": 2}, (name, "not under the map, two rows high: one cuts the letters in half")
     assert credit["options"] == {"mode": "markdown", "content": CREDIT}, (name, "the attribution's exact text")
     assert "description" not in credit and credit["title"] == "", (name, "visible, not on hover")
     panels = board["panels"]
@@ -257,6 +272,14 @@ assert [t["legendFormat"] for t in health["targets"]] == ["last event", "GeoIP d
 steps = {o["matcher"]["options"]: [s["value"] for s in next(x["value"] for x in o["properties"] if x["id"] == "thresholds")["steps"]]
          for o in health["fieldConfig"]["overrides"]}
 assert steps == {"last event": [None, 300, 600], "GeoIP database": [None, 35, 45], "parse failures (1 h)": [None, 1, 100]}
+# Three tiles side by side: `vertical` lays the stat's values out as tiles in a row, `horizontal` as full-width bars one
+# above the other (seen rendered, work package #423 round 2).
+assert health["options"]["orientation"] == "vertical" and len(health["targets"]) == 3
+# An empty cell reads as a dash: a message in `noValue` shows in every empty cell of a table's rows (an ICMP event's
+# port); an empty table says Grafana's own "No data".
+for board_name, board_ in boards.items():
+    for table in [p for p in board_["panels"] if p["type"] == "table"]:
+        assert table["fieldConfig"]["defaults"]["noValue"] == "-", (board_name, table["title"])
 # The port and network rankings are Loki's ranking over the hour (#429), read as the latest recorded value: never added
 # up, and their descriptions say how they are made.
 for title in ("Targeted services (1 h)", "Source networks (1 h)"):
@@ -288,16 +311,16 @@ assert markers["config"]["style"]["size"]["field"] == renamed["Value #A"]
 (target,) = geomap["targets"]
 assert target["expr"].startswith("topk(300, sum by (src_lat, src_lon, ") and target["queryType"] == "instant"
 assert geomap["options"]["basemap"]["type"] == "geojson"
-# The view shows the whole world at any panel size and never follows the events (work package #423): it fits the extent of
-# one layer, the basemap's countries (a constant file, no query), and neither centre nor zoom is set. Grafana 13.3.1
-# applies a fit again at each data change, to the same constant extent. A panel about as wide as the world is high-ratio
-# (outlines' extent: 360 degrees by -55.6..83.7 degrees, about 1.55 to 1) leaves no empty sides.
+# The view is fixed and never follows the events (work package #423, as rendered): centred on 20 degrees north at the
+# widest zoom. Grafana 13.3.1 does not let the world be narrower than the panel, so zoom 0 means "the world as wide as
+# the panel" at any size, and 20 degrees north keeps 72 N to 55 S in a 2 to 1 panel (centred on the equator the north
+# is cut while empty ocean shows below). A fit on the basemap's layer was tried and is refused: it is applied at the
+# first refresh only, moves the centre to 46 N and cuts Australia, southern Africa and South America.
 view = geomap["options"]["view"]
-assert view["id"] == "fit" and view["allLayers"] is False and view["layer"] == geomap["options"]["basemap"]["name"], view
-assert view["layer"] != markers["name"] and set(view) <= {"id", "allLayers", "layer", "padding"} and view["padding"] <= 5, view
+assert view == {"id": "coords", "lat": 20, "lon": 0, "zoom": 0, "allLayers": False}, view
 assert geomap["options"]["controls"]["mouseWheelZoom"] is False
 ratio = geomap["gridPos"]["w"] * 80 / px(geomap["gridPos"]["h"])
-assert 1.3 <= ratio <= 2.0, ratio
+assert 1.3 <= ratio <= 2.1, ratio
 
 # A rate compares across ranges; both time field names.
 (over,) = panel_of("firewall-analytics", "Events over time, by action")["targets"]

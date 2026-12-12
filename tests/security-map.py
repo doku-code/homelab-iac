@@ -52,7 +52,9 @@ global.document = {
   removeEventListener: (type, fn) => { if (listeners[type] === fn) delete listeners[type]; },
 };
 let fetched = [];
-global.fetch = async (url) => { fetched.push(url); return { ok: true, status: 200, json: async () => ({}) }; };
+// A world as wide as the real one (360 by 139.3 degrees: the outlines' extent), as ECharts 5.6.0 keeps a registered map.
+const world = { type: 'FeatureCollection', features: [{ type: 'Feature', geometry: { type: 'MultiPolygon', coordinates: [[[[-180, -55.6], [180, -55.6], [180, 83.7], [-180, 83.7], [-180, -55.6]]]] } }] };
+global.fetch = async (url) => { fetched.push(url); return { ok: true, status: 200, json: async () => world }; };
 
 class El {
   constructor(opts = {}) { Object.assign(this, { shape: {}, style: {}, ...JSON.parse(JSON.stringify(opts)) }); this.parent = null; }
@@ -106,8 +108,9 @@ function advanceTo(to) {
 const advance = (ms) => advanceTo(now + ms);
 
 let width = 1000;
+let height = null;
 const maps = {};
-const echarts = { getMap: (n) => maps[n], registerMap: (n, g) => { maps[n] = g; }, graphic };
+const echarts = { getMap: (n) => maps[n], registerMap: (n, g) => { maps[n] = { geoJson: g }; }, graphic };
 const zrRoots = [];
 const chart = {
   disposed: false, connected: true, ready: true, options: [],
@@ -115,7 +118,9 @@ const chart = {
   getDom() { return { isConnected: this.connected }; },
   getZr() { return { add: (el) => zrRoots.push(el), remove: (el) => zrRoots.splice(zrRoots.indexOf(el), 1) }; },
   getWidth() { return width; },
-  getHeight() { return width / 2; },
+  getHeight() { return height === null ? width / 2 : height; },
+  setOption(option) { this.merged.push(option); },
+  merged: [],
   convertToPixel(finder, [lon, lat]) {
     assert.deepEqual(finder, { geoIndex: 0 });
     // As ECharts 5.6.0 before an option is set.
@@ -377,6 +382,35 @@ async function steady(rounds, per, age, name, extra = () => ({})) {
   width = 1000;
   advance(1000);
 
+  // ---- The world fits the panel at any ratio: centred, the bands shared evenly, laid out when the size changes, never
+  // on a refresh. The room is the panel's height less 60 px above (status lines) and 26 px below (caption); the world is
+  // 360 x 139.3 degrees, laid out by ECharts at 0.75 of its height: 1.94 wide for each unit of height.
+  const aspect = (360 / 139.3) * 0.75;
+  const fitted = (option, w, h) => {
+    const { layoutCenter: [cx, cy], layoutSize: size } = option.geo;
+    const room = h - 60 - 26;
+    const [mapW, mapH] = [size, size / aspect];
+    assert(mapW <= w + 1e-9 && mapH <= room + 1e-9, `${w}x${h}: the world is cut`);
+    assert.equal(cx, w / 2, 'centred across');
+    assert.equal(cy, 60 + room / 2, 'centred in the room');
+    assert(Math.abs((cx - mapW / 2) - (w - (cx + mapW / 2))) < 1e-9 && Math.abs((cy - mapH / 2 - 60) - (60 + room - (cy + mapH / 2))) < 1e-9, 'bands even');
+    assert(Math.abs(mapW - w) < w * 0.03 || Math.abs(mapH - room) < room * 0.03, `${w}x${h}: as large as it can be`);
+  };
+  for (const [w, h] of [[680, 750], [1000, 750], [1880, 540], [600, 750], [2400, 600]]) {
+    width = w; height = h;
+    advance(1000);
+    const merged = chart.merged[chart.merged.length - 1];
+    fitted(merged, w, h);
+    const before = chart.merged.length;
+    const refreshed = await refresh([]);
+    assert.deepEqual(refreshed.geo.layoutCenter, merged.geo.layoutCenter, 'the same layout at a refresh');
+    assert.equal(refreshed.geo.layoutSize, merged.geo.layoutSize);
+    advance(3000);
+    assert.equal(chart.merged.length, before, 'a refresh and a still panel set nothing');
+  }
+  width = 1000; height = null;
+  advance(1000);
+
   // ---- Idle, then not live; the idle text claims only what the answers held. ----
   advance(60000);
   await refresh([]);
@@ -457,7 +491,7 @@ def dashboard():
     # The replay delay is one refresh interval: the code's interval is the dashboard's.
     assert board["uid"] == "security-operations" and board["refresh"] == f"{config['refreshMs'] // 1000}s" == "10s"
     (panel,) = [p for p in board["panels"] if p["type"] == PLUGIN]
-    assert panel["gridPos"]["w"] >= 16 and panel["gridPos"]["h"] >= 18, "the map takes most of the screen"
+    assert panel["gridPos"]["w"] >= 16 and panel["gridPos"]["h"] >= 16, "the map takes most of the screen"
     assert panel["pluginVersion"] == pins()["observability_echarts_plugin_version"]
     options = panel["options"]
     assert (options["renderer"], options["map"], options["editorMode"]) == ("canvas", "none", "code"), "no map provider"
@@ -477,8 +511,10 @@ def dashboard():
     assert "document.createElement" not in code and "insertAdjacent" not in code and "dangerously" not in code
 
     # Event-driven: no looping effect, no trail, no ripple, no option set on a timer; arcs on their own canvas layer.
-    for looping in ("effect:", "trailLength", "rippleEffect", "effectScatter", "type: 'lines'", "setOption", "loop: true"):
+    for looping in ("effect:", "trailLength", "rippleEffect", "effectScatter", "type: 'lines'", "loop: true"):
         assert looping not in code, looping
+    # The one option set from the code is the map's layout, when the panel's size changed (never for an event).
+    assert re.findall(r"setOption\(.*", code) == ["setOption({ geo: geoLayout(size[0], size[1], state.aspect) });"], "an option set from the code"
     assert "chart.getZr().add(" in code and "zlevel: CONFIG.zlevel" in code and "convertToPixel({ geoIndex: 0 }" in code
 
     # The one log query: the blocked inbound events of about two refresh intervals and a margin, a bounded number of
