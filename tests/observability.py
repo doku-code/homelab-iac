@@ -1302,6 +1302,11 @@ def platform_metrics():
     assert "prometheus.exporter.self" in block and "http_listen" not in block, "no port is opened for the agent's own metrics"
     relabels = dict(re.findall(r'prometheus.relabel "obs_(\w+)" \{(.*?)\n\}\n', block, re.S))
     assert set(relabels) == {s[0] for s in scrapes}
+    # The exporter's targets carry job "integrations/self" and the host as instance, which win over job_name (seen at
+    # the first deployment: no series under job="alloy"): the relabel names them before anything is kept.
+    renames = re.findall(r'rule \{\n\s*target_label = "(\w+)"\n\s*replacement  = "(\w+)"\n\s*\}', relabels["alloy"])
+    assert renames[:2] == [("job", "alloy"), ("instance", "alloy")], renames
+    assert relabels["alloy"].index('target_label = "instance"') < relabels["alloy"].index('action        = "keep"')
     keep = {}
     for name, body in relabels.items():
         assert "forward_to = [prometheus.remote_write.default.receiver]" in body

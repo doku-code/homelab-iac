@@ -457,6 +457,10 @@ data, and Grafana answering `/metrics` without sign-in through the published por
 `make observability-agents OBSERVABILITY_AGENTS_APPROVED=yes` and the dashboards' deployment, and compare
 `count({job=~"victoria-metrics|vmalert|alertmanager|loki|grafana|alloy"})` with the table.
 
+Seen at the first deployment (2026-12-12): Alloy's own exporter labels its targets `job="integrations/self"` with the
+host as `instance`, and those win over the scrape's `job_name`; no series arrived under `job="alloy"` and the sixth
+`up` was missing. The block now renames both labels to `alloy` before its keep rule.
+
 ## Not verified until read live
 
 - The workstation's journal (TASK-120): Alloy, without a `path` and in `systemd-journal`, reads the per-user files
