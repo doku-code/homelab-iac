@@ -16,7 +16,7 @@ dateCreated: '2026-12-11T00:00:00.000Z'
 
 # Kiosk display: handing pve-lab's graphics adapter to the kiosk VM
 
-> **ID:** ARCH-kiosk-display · **Type:** architecture · **Status:** current · **Updated:** 2026-12-12 · **Source:** Homelab/homelab-iac · commit [8a8a4be94220](https://git.doku-lab.net/Homelab/homelab-iac/src/commit/8a8a4be94220f8131ee9894f0d7feccbf9c32414/docs/architecture/kiosk-display.md) · `docs/architecture/kiosk-display.md` · [on main](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/docs/architecture/kiosk-display.md)
+> **ID:** ARCH-kiosk-display · **Type:** architecture · **Status:** current · **Updated:** 2026-12-12 · **Source:** Homelab/homelab-iac · commit [ba9a325d7b8c](https://git.doku-lab.net/Homelab/homelab-iac/src/commit/ba9a325d7b8c0ce2c566f2c3e738984d67bbd9eb/docs/architecture/kiosk-display.md) · `docs/architecture/kiosk-display.md` · [on main](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/docs/architecture/kiosk-display.md)
 >
 > **Related:** [ADR-020: recovery-critical services on their own guests outside k3s, behind an edge proxy pair](/docs/decisions/adr-020-recovery-critical-services-run-on-their-own-guests-outside-k) · [ADR-008: Workstation bootstrap, validation-only CI](/docs/decisions/adr-008-workstation-bootstrap-ct301-validation-only) · [Kiosk VM: migration and recovery runbook](/docs/guides/kiosk-vm) · [Proxmox VE PCI and USB passthrough by resource mapping, and the Radeon 680M in a guest](/docs/reference/external/proxmox-pci-usb-mapping-and-radeon-680m-passthrough) · [Backup and recovery](/docs/architecture/backup-and-recovery)
 
@@ -65,7 +65,7 @@ after it (runbook).
 | Piece | What | Where |
 |---|---|---|
 | Resource mappings | `kiosk-display` (PCI `0000:64:00.0`, the adapter) and `kiosk-display-audio` (PCI `0000:64:00.1`, its HDMI audio), each by its full function address: never the slot, whose other functions are the PSP and the USB4 controllers. `kiosk-touch` (USB `27c0:0859`) and `kiosk-hid` (USB `1b1c:1d0d`): one USB mapping names one device per node, so the two devices are two mappings, not one `kiosk-touch`. Cluster configuration, as `igpu` is; the target never updates an existing mapping and refuses one with another path. | `make kiosk-mappings` (gated), `make kiosk-mappings-remove` |
-| The VM's hardware | `hostpci0: mapping=kiosk-display,pcie=1,romfile=kiosk-680m-vbios.rom`, `hostpci1: mapping=kiosk-display-audio,pcie=1` (no `x-vga`: the virtual display stays the VM's primary console for recovery), `usb0: mapping=kiosk-touch`, `usb1: mapping=kiosk-hid`, `bios: ovmf` with an EFI disk, `machine: q35`, `vga: std` kept, `hookscript: local:snippets/kiosk-display.sh`. From the variables `display_mapping`, `hook_script`, `touch_mappings` and `firmware`, null, empty and `seabios` by default: with them unset the VM names nothing of its host. A display mapping without the hook is refused (`terraform_data.display_needs_hook`): Proxmox would take the adapter from `amdgpu` with the console attached. | `terraform/stacks/kiosk` on `headless-vm` v1.5.0 ([the module's passthrough inputs](#the-shared-modules-passthrough-inputs)) |
+| The VM's hardware | `hostpci0: mapping=kiosk-display,pcie=1,romfile=kiosk-680m-vbios.rom`, `hostpci1: mapping=kiosk-display-audio,pcie=1` (no `x-vga`: the virtual display stays the VM's primary console for recovery), `usb0: mapping=kiosk-hid`, `usb1: mapping=kiosk-touch`, `bios: ovmf` with an EFI disk, `machine: q35`, `vga: std` kept, `hookscript: local:snippets/kiosk-display.sh` (the hook and the ROM file only root@pam may set: `make kiosk-root-options`). From the variables `display_mapping`, `display_connector` (the inventory's `kiosk_connector`), `hook_script`, `touch_mappings` and `firmware`, null, empty and `seabios` by default: with them unset the VM names nothing of its host. A display mapping without the hook is refused (`terraform_data.display_needs_hook`): Proxmox would take the adapter from `amdgpu` with the console attached. | `terraform/stacks/kiosk` on `headless-vm` v1.5.0 ([the module's passthrough inputs](#the-shared-modules-passthrough-inputs)) |
 | Guest image | `debian-13-generic-amd64` (the generic image of the same date as the other roots' genericcloud one), not `genericcloud`: the cloud image boots `linux-image-cloud-amd64`, which lacks `amdgpu` and most physical-hardware drivers. The kiosk role (#466) adds `firmware-amd-graphics`. The root refuses a genericcloud image. | `image_id`, its validation |
 | Video BIOS | Read from the `VFCT` table into `/usr/share/kvm/kiosk-680m-vbios.rom` by `kiosk-vfct-rom` (the layout Linux's `amdgpu_acpi_vfct_bios` reads), checked for the 55 AA signature, replaced only when it changes. | role `pve_kiosk_display` |
 | Hand-over hook | `pre-start`, only if the VM's configuration passes `mapping=kiosk-display`: logs every virtual console by name and detaches the bound framebuffer ones (on kernel 7.0 the console may instead be a DRM client: logged), unbinds `.1` from `snd_hda_intel`, then `.0` from `amdgpu`, and adds them to the record under `/run/kiosk-display` (never truncated; Proxmox then binds them to `vfio-pci`). A device missing or an unbind refused: the start is refused and what that run took is given back. `post-stop`: leaves them on `vfio-pci` and logs it, unless `/etc/kiosk-display/rebind` exists (`kiosk_display_rebind`) or `KIOSK_REBIND=yes` (a manual run): then unbinds from `vfio-pci`, binds `.0` to `amdgpu` and `.1` to `snd_hda_intel` (reverse order) and reattaches the consoles. Log: `/var/log/kiosk-display-hook.log`. | `local:snippets/kiosk-display.sh` (role) |
@@ -135,12 +135,23 @@ Only a trial on pve-lab will show, in this order (the runbook's validation):
    the console on kernel 7.0, and whether the console is an fbcon vtconsole or a DRM client. pve-lab then stays without
    a console until its next boot.
 2. Whether the Debian 13 guest's `amdgpu` (generic kernel, `firmware-amd-graphics`) initialises the adapter from the
-   ROM file under OVMF and drives `DP-2` at 2560x720.
+   ROM file under OVMF and drives `DP-2` at 2560x720. **Observed (2026-12-12, #538):** it does. With
+   `firmware-amd-graphics` 20250410-2 the SMU initialises (amdgpu 3.61.0); without it amdgpu fails at sdma and vcn.
+   The guest has two DRM cards, the virtual `vga: std` (bochs, no render node) and amdgpu, in either order: Cage on the
+   wrong one cannot enable DP-2 (`wlr-randr` fails: "failed to apply configuration") and the picture goes to
+   `Virtual-1`. The kiosk role gives Cage the amdgpu card alone, by a udev link and `WLR_DRM_DEVICES`. The Debian
+   generic image ships `/boot/efi/EFI/BOOT/BOOTX64.EFI`, so a VM first started under SeaBIOS boots under OVMF. QEMU logs
+   "failed to reset PCI device 0000:64:00.0 ... trying to continue" at every start; vfio's own reset then succeeds
+   (expected). Proxmox lets only `root@pam` set the `hookscript` and a `romfile`: `make kiosk-root-options`.
 3. What the guest's own reboot does (no FLR): the kiosk role (#466) should power off rather than reboot the guest; the
    runbook stops and starts it.
 4. Only if the operator wants the console back without a reboot: whether `amdgpu` takes the adapter back after the VM
    stopped (`KIOSK_REBIND=yes`, once, watched). Not needed: without it the console returns at the next boot.
-5. The touch device and the display's HID in the guest, and DDC/CI brightness from the guest.
+5. The touch device and the display's HID in the guest, and DDC/CI brightness from the guest. **Observed (#538):**
+   the touch controller `27c0:0859` is on USB only while the display has a signal; with the VM stopped it disconnects
+   and `qm start` refuses its mapping ("USB Mapping invalid (hardware probably changed)"). The VM is started without
+   the touch mapping, which is hot-plugged once Cage drives DP-2 (runbook, "Touch at a cold start"). The HID
+   `1b1c:1d0d` stays present. **Open:** a mechanism that makes the cold start need no hand step.
 
 ## The shared module's passthrough inputs
 
