@@ -1,0 +1,57 @@
+# {{ ansible_managed }} (role kiosk)
+# The kiosk's loopback proxy: the browser opens {{ kiosk_proxy_origin }}, nginx adds the kiosk's Grafana token and goes to
+# {{ kiosk_grafana_url }} over HTTPS with the certificate verified. Nothing listens on another address.
+log_format kiosk_activity '$msec $status';
+
+server {
+    listen 127.0.0.1:{{ kiosk_proxy_port }};
+    server_name localhost;
+
+    # One line per request (time and status only: no path, no header), in memory: kiosk-check reads only whether the
+    # browser asked anything since its last run.
+    access_log /run/kiosk-proxy/activity.log kiosk_activity;
+    error_log /var/log/nginx/kiosk-proxy.error.log warn;
+
+    resolver {{ kiosk_proxy_resolver }} valid=60s ipv6=off;
+    resolver_timeout 5s;
+
+    location / {
+        # A variable: the name is resolved per request, so nginx starts without DNS.
+        set $kiosk_upstream {{ kiosk_grafana_url }};
+        proxy_pass $kiosk_upstream;
+        proxy_ssl_server_name on;
+        proxy_ssl_name {{ kiosk_grafana_host }};
+        proxy_ssl_verify on;
+        proxy_ssl_verify_depth 3;
+        proxy_ssl_trusted_certificate {{ kiosk_proxy_ca_file }};
+        proxy_ssl_protocols TLSv1.2 TLSv1.3;
+        proxy_set_header Host {{ kiosk_grafana_host }};
+        # Grafana compares Origin with its own address (Live's websocket, its CSRF check): the browser's is the loopback.
+        proxy_set_header Origin {{ kiosk_grafana_url }};
+        proxy_set_header Cookie "";
+        # proxy_pass with a variable rewrites no Location: Grafana's absolute redirects come back to the loopback.
+        proxy_redirect {{ kiosk_grafana_url }}/ /;
+        include /etc/nginx/kiosk-token.conf;
+        proxy_http_version 1.1;
+        proxy_set_header Upgrade $http_upgrade;
+        proxy_set_header Connection $kiosk_connection;
+        proxy_connect_timeout 10s;
+        proxy_read_timeout 120s;
+        # Grafana's own 502, 503 and 504 too (a restart): the browser gets the retry page, with the status kept.
+        proxy_intercept_errors on;
+        error_page 502 503 504 @kiosk_retry;
+    }
+
+    # Grafana or the network not there: a page that loads the same URL again (the browser does not retry by itself).
+    # `return` answers every method (a query's POST gets the same 503, never a page with 200).
+    location @kiosk_retry {
+        default_type text/html;
+        add_header Cache-Control "no-store" always;
+        return 503 '{{ lookup("ansible.builtin.template", "retry.html.j2") | replace("\n", "") | replace("'", "") }}';
+    }
+}
+
+map $http_upgrade $kiosk_connection {
+    default upgrade;
+    ''      '';
+}

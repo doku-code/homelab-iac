@@ -1,0 +1,44 @@
+---
+# The rack display's kiosk (work package #466, parent #464; docs/guides/rack-display-kiosk.md). Run through
+# `make kiosk-configure` from the operator workstation. The inventory's group `kiosk` comes from the kiosk VM's root
+# (work package #465; KIOSK_INVENTORY otherwise). One secret: the kiosk's Grafana service account token, from the
+# controller's environment (store path /kiosk, key GRAFANA_KIOSK_TOKEN), never from Git, never printed.
+- name: Configure the rack display's kiosk
+  hosts: kiosk
+  become: true
+  gather_facts: true
+  force_handlers: true
+  vars:
+    stage_a_hostname: "{{ inventory_hostname }}"
+    headless_baseline_hostname: "{{ stage_a_hostname }}"
+    kiosk_grafana_token: "{{ lookup('ansible.builtin.env', 'GRAFANA_KIOSK_TOKEN') }}"
+    # The Alloy agent of this guest (the role alloy_agent, as on every managed VM): the kiosk's health through the
+    # textfile collector, and the state and automatic restarts of its two units through the systemd collector.
+    alloy_agent_textfile_directory: /var/lib/kiosk-metrics   # the role kiosk's kiosk_metrics_directory (tests/kiosk.py)
+    alloy_agent_systemd_units: [kiosk.service, nginx.service]
+  vars_files:
+    - ../vars/internal-resolvers.yml # inputs of doku.infra.internal_resolvers
+  roles:
+    - doku.infra.headless_baseline   # its name: the guest has no desktop; the kiosk is one unit on one terminal
+    - doku.infra.internal_resolvers   # the internal DNS pair as the link's only resolvers (TASK-091)
+    - kiosk
+    - alloy_agent
+  tasks:
+    - name: Keep SSH key-only and without root login
+      ansible.builtin.copy:
+        dest: /etc/ssh/sshd_config.d/10-homelab.conf
+        content: |
+          # Managed by Ansible (configure-kiosk.yml)
+          PasswordAuthentication no
+          KbdInteractiveAuthentication no
+          PermitRootLogin no
+        owner: root
+        group: root
+        mode: "0644"
+        validate: /usr/sbin/sshd -t -f %s
+      notify: Reload SSH
+  handlers:
+    - name: Reload SSH
+      ansible.builtin.systemd_service:
+        name: ssh
+        state: reloaded

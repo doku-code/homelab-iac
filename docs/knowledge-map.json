@@ -8526,6 +8526,58 @@
       "backrefs": []
     },
     {
+      "id": "GUIDE-rack-display-kiosk",
+      "title": "Rack display kiosk",
+      "summary": "The rack display's kiosk: Cage and Chromium on Debian 13, a Grafana playlist through a loopback proxy holding a read-only token; recovery, display hours, health, what is unverified",
+      "importance": 3,
+      "lifecycle": "active",
+      "topics": [],
+      "applies_to": [],
+      "source_paths": [
+        "ansible/roles/kiosk",
+        "ansible/playbooks/configure-kiosk.yml",
+        "tests/kiosk.py"
+      ],
+      "last_verified": null,
+      "review_after": null,
+      "type": "guide",
+      "status": "current",
+      "path": "docs/guides/rack-display-kiosk.md",
+      "tags": [
+        "guide",
+        "kiosk",
+        "grafana",
+        "observability"
+      ],
+      "component": null,
+      "technology": null,
+      "priority": null,
+      "milestone": null,
+      "source": null,
+      "version": null,
+      "headings": [
+        "Rack display kiosk",
+        "What runs",
+        "Recovery",
+        "Changing the URL, the hours and the brightness",
+        "Deploying",
+        "Health",
+        "Looking at it remotely",
+        "What was not verified"
+      ],
+      "relations": {
+        "related": [
+          "REF-grafana-kiosk-1-0-14-cage-0-2-0-and-chromium-156-for-an-unat"
+        ],
+        "source_paths": [
+          "ansible/roles/kiosk",
+          "ansible/playbooks/configure-kiosk.yml",
+          "tests/kiosk.py"
+        ]
+      },
+      "backrefs": []
+    },
+    {
       "id": "GUIDE-security-dashboards",
       "title": "Security dashboards",
       "summary": "The Grafana folder Security: Security Operations (the event-driven live map wall) and Firewall Analytics, what they query and cost, how the live map draws and its delay, what to check after deployment",
@@ -13386,6 +13438,62 @@
         },
         {
           "from": "ARCH-topology-in-grafana",
+          "field": "related"
+        }
+      ]
+    },
+    {
+      "id": "REF-grafana-kiosk-1-0-14-cage-0-2-0-and-chromium-156-for-an-unat",
+      "title": "grafana-kiosk 1.0.14, Cage 0.2.0 and Chromium 156 for an unattended Grafana kiosk",
+      "summary": "Why the rack display uses Cage, Chromium and a loopback nginx proxy rather than grafana-kiosk; the sources and versions behind the kiosk role",
+      "importance": 3,
+      "lifecycle": "active",
+      "topics": [],
+      "applies_to": [],
+      "source_paths": [],
+      "last_verified": null,
+      "review_after": null,
+      "type": "library-reference",
+      "status": "current",
+      "path": "docs/reference/external/grafana-kiosk-1-0-14-cage-0-2-0-and-chromium-156-for-an-unat.md",
+      "tags": [
+        "reference",
+        "external",
+        "kiosk",
+        "grafana",
+        "wayland",
+        "chromium"
+      ],
+      "component": null,
+      "technology": "grafana-kiosk, Cage, Chromium, nginx, wlr-randr, wlopm, ddcutil",
+      "priority": null,
+      "milestone": null,
+      "source": "https://github.com/grafana/grafana-kiosk",
+      "version": "grafana-kiosk v1.0.14; Debian 13 (trixie) cage 0.2.0-2 (wlroots 0.18), chromium 156.0.8078.149-1~deb13u1, nginx 1.26.3-3+deb13u12, wlr-randr 0.4.1-1, wlopm 0.1.0-1, ddcutil 2.2.0-2",
+      "headings": [
+        "grafana-kiosk 1.0.14, Cage 0.2.0 and Chromium 156 for an unattended Grafana kiosk",
+        "Purpose",
+        "Usage in this project",
+        "grafana-kiosk v1.0.14: evaluated, not used",
+        "The loopback proxy (nginx 1.26, Debian package): used",
+        "Cage 0.2.0 (Debian 13, wlroots 0.18)",
+        "Chromium 156 (Debian 13 security updates)",
+        "Display hours and brightness",
+        "Key APIs",
+        "Gotchas",
+        "Sources",
+        "Verification"
+      ],
+      "relations": {
+        "related_implementations": [
+          "ansible/roles/kiosk",
+          "ansible/playbooks/configure-kiosk.yml",
+          "tests/kiosk.py"
+        ]
+      },
+      "backrefs": [
+        {
+          "from": "GUIDE-rack-display-kiosk",
           "field": "related"
         }
       ]
@@ -24238,6 +24346,7 @@
       "GUIDE-proxmox-backup-server-on-truenas-install-configure-register",
       "GUIDE-proxmox-hosts",
       "GUIDE-proxmox-installation-media",
+      "GUIDE-rack-display-kiosk",
       "GUIDE-security-dashboards",
       "GUIDE-shared-building-blocks",
       "GUIDE-tracing-a-failed-request",
@@ -24270,6 +24379,7 @@
       "REF-cilium-1-20-5-hubble-metrics-with-source-and-destination-con",
       "REF-grafana-13-node-graph-and-sql-expressions-for-topology",
       "REF-grafana-business-charts-7-3-0-on-grafana-13-3-1",
+      "REF-grafana-kiosk-1-0-14-cage-0-2-0-and-chromium-156-for-an-unat",
       "REF-grafana-network-map-panels-esnet-network-map-3-1-0-and-mapgl",
       "REF-grafana-network-topology-exporter-1-0-0-snmp-topology-discov",
       "REF-helm-charts-bundled-data-services",
@@ -24613,6 +24723,9 @@
     "cert-manager": [
       "TASK-022"
     ],
+    "chromium": [
+      "REF-grafana-kiosk-1-0-14-cage-0-2-0-and-chromium-156-for-an-unat"
+    ],
     "ci": [
       "ADR-008",
       "ADR-014",
@@ -24819,6 +24932,7 @@
       "REF-garage-v2-admin-api",
       "REF-grafana-13-node-graph-and-sql-expressions-for-topology",
       "REF-grafana-business-charts-7-3-0-on-grafana-13-3-1",
+      "REF-grafana-kiosk-1-0-14-cage-0-2-0-and-chromium-156-for-an-unat",
       "REF-grafana-network-map-panels-esnet-network-map-3-1-0-and-mapgl",
       "REF-grafana-network-topology-exporter-1-0-0-snmp-topology-discov",
       "REF-helm-charts-bundled-data-services",
@@ -24899,7 +25013,9 @@
     "grafana": [
       "ADR-032",
       "ARCH-topology-in-grafana",
+      "GUIDE-rack-display-kiosk",
       "REF-grafana-13-node-graph-and-sql-expressions-for-topology",
+      "REF-grafana-kiosk-1-0-14-cage-0-2-0-and-chromium-156-for-an-unat",
       "REF-grafana-network-map-panels-esnet-network-map-3-1-0-and-mapgl",
       "TASK-020",
       "TASK-026",
@@ -24931,6 +25047,7 @@
       "GUIDE-proxmox-backup-server-on-truenas-install-configure-register",
       "GUIDE-proxmox-hosts",
       "GUIDE-proxmox-installation-media",
+      "GUIDE-rack-display-kiosk",
       "GUIDE-security-dashboards",
       "GUIDE-shared-building-blocks",
       "GUIDE-tracing-a-failed-request",
@@ -25070,6 +25187,10 @@
     ],
     "keepalived": [
       "TASK-042"
+    ],
+    "kiosk": [
+      "GUIDE-rack-display-kiosk",
+      "REF-grafana-kiosk-1-0-14-cage-0-2-0-and-chromium-156-for-an-unat"
     ],
     "kubernetes": [
       "ADR-006",
@@ -25222,6 +25343,7 @@
       "GUIDE-firewall-log-pipeline",
       "GUIDE-name-resolution-on-guests",
       "GUIDE-operating-system-patching",
+      "GUIDE-rack-display-kiosk",
       "GUIDE-tracing-a-failed-request",
       "M026",
       "REF-alloy-1-22-loki-source-syslog-stage-geoip-and-structured-met",
@@ -25564,6 +25686,7 @@
       "REF-garage-v2-admin-api",
       "REF-grafana-13-node-graph-and-sql-expressions-for-topology",
       "REF-grafana-business-charts-7-3-0-on-grafana-13-3-1",
+      "REF-grafana-kiosk-1-0-14-cage-0-2-0-and-chromium-156-for-an-unat",
       "REF-grafana-network-map-panels-esnet-network-map-3-1-0-and-mapgl",
       "REF-grafana-network-topology-exporter-1-0-0-snmp-topology-discov",
       "REF-helm-charts-bundled-data-services",
@@ -25818,6 +25941,9 @@
     ],
     "vm": [
       "REF-truenas-25-10-7-virtual-machine-api"
+    ],
+    "wayland": [
+      "REF-grafana-kiosk-1-0-14-cage-0-2-0-and-chromium-156-for-an-unat"
     ],
     "wiki": [
       "ADR-029",

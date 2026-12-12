@@ -286,7 +286,7 @@ def test_headless_baseline_equivalent():
 
     users = [(p, play) for p in sorted(PLAYBOOKS.glob("*.yml")) for play in load(p) or []
              if "doku.infra.headless_baseline" in (play.get("roles") or [])]
-    assert len(users) == 11, [p.name for p, _ in users]
+    assert len(users) == 12, [p.name for p, _ in users]
     for playbook, play in users:
         assert play["vars"]["headless_baseline_hostname"] == "{{ stage_a_hostname }}", playbook.name
 

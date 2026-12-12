@@ -1,0 +1,17 @@
+---
+# Derived from the defaults; not meant to be set.
+kiosk_grafana_host: "{{ kiosk_grafana_url | urlsplit('hostname') }}"
+kiosk_proxy_origin: "http://127.0.0.1:{{ kiosk_proxy_port }}"
+kiosk_browser_url: "{{ kiosk_proxy_origin }}{{ kiosk_grafana_path }}"
+# Flags the role refuses whatever the inventory says (tests/kiosk.py checks the defaults against the same list).
+kiosk_forbidden_flags:
+  - --no-sandbox
+  - --disable-setuid-sandbox
+  - --disable-gpu-sandbox
+  - --disable-web-security
+  - --ignore-certificate-errors
+  - --allow-insecure-localhost
+  - --remote-debugging-port
+  - --remote-debugging-pipe
+  - --remote-debugging-address
+  - --user-data-dir

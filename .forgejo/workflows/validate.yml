@@ -365,6 +365,11 @@ jobs:
       - name: Test the workstation's Alloy agent (journal allow-list, other hosts unchanged) offline
         run: .venv/bin/python tests/workstation-agent.py
 
+      # Offline: Ansible renders the kiosk role on this machine; its supervision pass runs against stub systemctl,
+      # curl, wlr-randr, setpriv and ddcutil; the alerts are evaluated by tests/observability.py's PromQL.
+      - name: Test the rack display's kiosk (units, flags, token, proxy, supervision, alerts) offline
+        run: .venv/bin/python tests/kiosk.py
+
       # Offline: the patch classes cover every inventory host once, the guide's table, bounded metrics, and the
       # read-only probe and playbook run against this machine only (simulated apt, file times).
       - name: Test the operating-system patching inventory, report and metrics offline

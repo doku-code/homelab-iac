@@ -1,0 +1,40 @@
+# {{ ansible_managed }} (role kiosk)
+# The rack display's session: Cage, a Wayland kiosk compositor, with Chromium as its only client, as user
+# {{ kiosk_user }} on {{ kiosk_tty }}. The PAM stack (pam_systemd) opens a logind session on seat0, which hands the session
+# the display and input devices: nothing of it runs as root. Chromium exiting ends Cage; systemd starts both again.
+[Unit]
+Description=Rack display kiosk (Cage and Chromium on {{ kiosk_tty }})
+Documentation=file:///usr/share/doc/cage
+After=systemd-user-sessions.service plymouth-quit-wait.service dbus.socket systemd-logind.service nginx.service
+Wants=dbus.socket systemd-logind.service
+Requires=nginx.service
+Conflicts=getty@{{ kiosk_tty }}.service
+After=getty@{{ kiosk_tty }}.service
+ConditionPathExists=/dev/tty0
+StartLimitIntervalSec={{ kiosk_start_limit_interval }}
+StartLimitBurst={{ kiosk_start_limit_burst }}
+
+[Service]
+Type=simple
+User={{ kiosk_user }}
+PAMName=kiosk
+TTYPath=/dev/{{ kiosk_tty }}
+TTYReset=yes
+TTYVHangup=yes
+TTYVTDisallocate=yes
+StandardInput=tty-fail
+StandardOutput=journal
+StandardError=journal
+UtmpIdentifier={{ kiosk_tty }}
+UtmpMode=user
+# A fresh browser profile at every start, in memory: no restore prompt, nothing kept between starts.
+RuntimeDirectory=kiosk
+RuntimeDirectoryMode=0700
+Environment=HOME={{ kiosk_home }}
+ExecStart=/usr/bin/cage -d -- /usr/bin/chromium {{ kiosk_chromium_flags | join(" ") | replace("%", "%%") }} --user-data-dir=/run/kiosk/profile {{ kiosk_browser_url | replace("%", "%%") }}
+ExecStartPost=+/usr/bin/chvt {{ kiosk_tty | regex_replace('^tty', '') }}
+Restart=always
+RestartSec={{ kiosk_restart_seconds }}
+
+[Install]
+WantedBy=graphical.target
