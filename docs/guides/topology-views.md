@@ -15,7 +15,7 @@ dateCreated: '2026-12-12T00:00:00.000Z'
 
 # Topology views
 
-> **ID:** GUIDE-topology-views · **Type:** guide · **Status:** current · **Updated:** 2026-12-12 · **Source:** Homelab/homelab-iac · commit [4d89d330a6dc](https://git.doku-lab.net/Homelab/homelab-iac/src/commit/4d89d330a6dc8db8a0e692db86cfc312a38b4811/docs/guides/topology-views.md) · `docs/guides/topology-views.md` · [on main](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/docs/guides/topology-views.md)
+> **ID:** GUIDE-topology-views · **Type:** guide · **Status:** current · **Updated:** 2026-12-12 · **Source:** Homelab/homelab-iac · commit [839f883de4e9](https://git.doku-lab.net/Homelab/homelab-iac/src/commit/839f883de4e98bd118767a6b38754478f31895d0/docs/guides/topology-views.md) · `docs/guides/topology-views.md` · [on main](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/docs/guides/topology-views.md)
 >
 > **Related:** [Topology in Grafana](/docs/architecture/topology-in-grafana) · [ADR-032 — Topology in Grafana: NetBox is the model, live metrics the state, Business Charts the view](/docs/decisions/adr-032-topology-in-grafana-netbox-is-the-model-live-metrics-the-sta) · [Security dashboards](/docs/guides/security-dashboards)
 
@@ -35,7 +35,7 @@ its layer lacks. The dashboards link to each other. They have no Homepage card.
 ## Queries
 
 The four panels send the same four instant queries to VictoriaMetrics, on the model's series only:
-`tlast_over_time(homelab_topology_node_info[7d])`, `tlast_over_time(homelab_topology_edge_info[7d])`,
+`tlast_over_time(homelab_topology_node_info[7d])` and `…edge_info…`, each kept only where it equals the newest for its `id` (`== on (id) group_left max by (id) (…)`: an entity whose labels changed, a guest moved to another host, would otherwise appear twice for up to seven days, and ECharts refuses a graph with two nodes of one id),
 `last_over_time(homelab_topology_last_seen_timestamp_seconds[7d])` and
 `last_over_time(homelab_topology_snapshot_timestamp_seconds[7d])`. The seven-day window means a failed run empties
 nothing. When an entity's label set changed within those seven days, the set pushed last is drawn, once. No live state
