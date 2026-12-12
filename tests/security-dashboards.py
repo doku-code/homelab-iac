@@ -95,6 +95,41 @@ def links(node):
             yield from links(value)
 
 
+def px(rows):
+    """Height of a block of grid rows: Grafana's rows are 30 px with 8 px between them."""
+    return rows * 30 + max(rows - 1, 0) * 8
+
+
+def readable(name, board):
+    """Every panel has room for its content (work package #423; the operator saw panels squeezed to invisibility). The
+    minimum sizes are in grid columns (a 1920 px screen has about 80 px per column, a 1440 px one 60 px) and rows."""
+    panels = board["panels"]
+    for panel in panels:
+        g, kind = panel["gridPos"], panel["type"]
+        where = (name, panel["title"], g)
+        if kind == "stat":
+            # One value in a tile of at least 6 columns; more values need 6 more columns for each.
+            assert g["w"] >= 6 and g["h"] >= 5 and len(panel["targets"]) <= g["w"] // 6, where
+        elif kind in ("bargauge", "table"):
+            # Text labels (a network, an address with its country) and several columns: 8 columns at least, and the
+            # six ranked bars of a bar gauge their height.
+            assert g["w"] >= 8 and g["h"] >= (9 if kind == "bargauge" else 8), where
+        elif kind in ("timeseries", "geomap", "volkovlabs-echarts-panel"):
+            assert g["w"] >= 12 and g["h"] >= 7, where
+    # At most three panels in a row of the grid (the credit line under a map is a caption, not a panel).
+    rows = {}
+    for panel in panels:
+        if panel["type"] != "text":
+            for y in range(panel["gridPos"]["y"], panel["gridPos"]["y"] + panel["gridPos"]["h"]):
+                rows.setdefault(y, set()).add(panel["id"])
+    assert max(map(len, rows.values())) <= 3, (name, "more than three panels in a row")
+    # The map is the first thing and the largest panel (a long table of events may be taller further down).
+    geo = panel_of(name, MAPS[name])
+    area = lambda p: p["gridPos"]["w"] * p["gridPos"]["h"]
+    assert (geo["gridPos"]["x"], geo["gridPos"]["y"]) == (0, 0 if name == "security-operations" else 2), name
+    assert all(area(geo) > area(p) for p in panels if p is not geo and p["type"] != "table"), (name, "the map is not the largest panel")
+
+
 for name, board in boards.items():
     text = (DASHBOARDS / "Security" / f"{name}.json").read_text()
     assert board["uid"] == name and text == json.dumps(board, indent=2, ensure_ascii=False) + "\n"
@@ -107,6 +142,7 @@ for name, board in boards.items():
     assert "description" not in credit and credit["title"] == "", (name, "visible, not on hover")
     panels = board["panels"]
     assert len({p["id"] for p in panels}) == len(panels), (name, "panel ids")
+    readable(name, board)
     cells = [(x, y) for p in panels for g in [p["gridPos"]]
              for x in range(g["x"], g["x"] + g["w"]) for y in range(g["y"], g["y"] + g["h"])]
     assert len(set(cells)) == len(cells) and max(x for x, _ in cells) < 24, (name, "panels overlap")
@@ -163,8 +199,8 @@ for name, board in boards.items():
 
 # Security Operations (work package #417): a wall that refreshes every 10 s. No panel follows the picked range, so none
 # can scan a long one; the logs answer at most one log query (the live map's) and one instant query per refresh; every
-# other number comes from VictoriaMetrics; the ticker reuses the map's answer. One 1080p screen in kiosk mode (26 rows
-# of 30 px and their margins), about eight panels and the attribution, ranked bars and no pie.
+# other number comes from VictoriaMetrics; the ticker reuses the map's answer. Ranked bars and no pie. The layout is
+# read by the rules of `readable()` below, not by a one-screen bound (work package #423).
 operations = boards["security-operations"]
 assert operations["refresh"] == "10s"
 assert all(p.get("timeFrom") in ("30s", "1h", "6h") for p in operations["panels"] if p["type"] != "text" and
@@ -178,7 +214,10 @@ assert len(logs) == 1 and logs[0]["queryType"] == "range" and logs[0]["maxLines"
 assert [t["queryType"] for t in by_source["loki"] if t not in logs] == ["instant"], "one instant query, no Loki range metric query"
 assert set(by_source) == {"loki", "prometheus", "-- Dashboard --"} and len(by_source["-- Dashboard --"]) == 1
 assert len(by_source["prometheus"]) <= 10, "VictoriaMetrics answers the rest, cheaply"
-assert max(p["gridPos"]["y"] + p["gridPos"]["h"] for p in operations["panels"]) <= 26, "more than one screen"
+# In kiosk mode on a 1080p screen the map, the attribution and the rate are in view without scrolling (the page may
+# scroll for the rest).
+rate = panel_of("security-operations", "Blocked inbound per minute")["gridPos"]
+assert px(rate["y"] + rate["h"]) <= 1040, "the rate is not in view in kiosk mode at 1080p"
 assert len(operations["panels"]) <= 10 and not [p for p in operations["panels"] if p["type"] == "piechart"]
 ranked = [p for p in operations["panels"] if p["type"] == "bargauge"]
 assert len(ranked) == 4 and all(p["options"]["reduceOptions"]["values"] and
@@ -247,6 +286,16 @@ assert markers["config"]["style"]["size"]["field"] == renamed["Value #A"]
 (target,) = geomap["targets"]
 assert target["expr"].startswith("topk(300, sum by (src_lat, src_lon, ") and target["queryType"] == "instant"
 assert geomap["options"]["basemap"]["type"] == "geojson"
+# The view shows the whole world at any panel size and never follows the events (work package #423): it fits the extent of
+# one layer, the basemap's countries (a constant file, no query), and neither centre nor zoom is set. Grafana 13.3.1
+# applies a fit again at each data change, to the same constant extent. A panel about as wide as the world is high-ratio
+# (outlines' extent: 360 degrees by -55.6..83.7 degrees, about 1.55 to 1) leaves no empty sides.
+view = geomap["options"]["view"]
+assert view["id"] == "fit" and view["allLayers"] is False and view["layer"] == geomap["options"]["basemap"]["name"], view
+assert view["layer"] != markers["name"] and set(view) <= {"id", "allLayers", "layer", "padding"} and view["padding"] <= 5, view
+assert geomap["options"]["controls"]["mouseWheelZoom"] is False
+ratio = geomap["gridPos"]["w"] * 80 / px(geomap["gridPos"]["h"])
+assert 1.3 <= ratio <= 2.0, ratio
 
 # A rate compares across ranges; both time field names.
 (over,) = panel_of("firewall-analytics", "Events over time, by action")["targets"]
@@ -256,5 +305,6 @@ assert organize["renameByName"]["Time"] == organize["renameByName"]["timestamp"]
 (note,) = [p for p in analytics["panels"] if p["type"] == "text" and ATTRIBUTION not in p["options"]["content"]]
 assert "not a confirmed attack" in note["options"]["content"] and "approximate" in note["options"]["content"]
 print("PASS: the Security dashboards select on stream labels and contract metrics only, stay bounded (Security "
-      "Operations: one log and one instant query to Loki per 10 s refresh, the rest from VictoriaMetrics, one screen), "
+      "Operations: one log and one instant query to Loki per 10 s refresh, the rest from VictoriaMetrics), every panel has room "
+      "for its content, the Geomap fits the whole world, "
       "and their links and map fields resolve; the DB-IP attribution under each map is their one outside link")

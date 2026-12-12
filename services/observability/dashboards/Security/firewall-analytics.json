@@ -235,10 +235,10 @@
         "uid": "loki"
       },
       "gridPos": {
-        "x": 0,
+        "x": 16,
         "y": 2,
-        "w": 12,
-        "h": 4
+        "w": 8,
+        "h": 10
       },
       "description": "Events in the selected time range that match every filter.",
       "targets": [
@@ -287,10 +287,10 @@
         "uid": "loki"
       },
       "gridPos": {
-        "x": 12,
-        "y": 2,
-        "w": 12,
-        "h": 4
+        "x": 16,
+        "y": 12,
+        "w": 8,
+        "h": 11
       },
       "description": "The map below shows these. 0 with events beside it means there is no location data yet.",
       "targets": [
@@ -340,9 +340,9 @@
       },
       "gridPos": {
         "x": 0,
-        "y": 6,
-        "w": 24,
-        "h": 17
+        "y": 2,
+        "w": 16,
+        "h": 20
       },
       "description": "One marker per approximate location (the 300 with the most events), sized by the number of events. An empty map with events counted above means no location data yet.",
       "targets": [
@@ -399,11 +399,10 @@
       },
       "options": {
         "view": {
-          "id": "coords",
-          "lat": 25,
-          "lon": 0,
-          "zoom": 1.6,
-          "allLayers": true
+          "id": "fit",
+          "allLayers": false,
+          "layer": "countries",
+          "padding": 3
         },
         "controls": {
           "showZoom": true,
@@ -471,8 +470,8 @@
       "transparent": true,
       "gridPos": {
         "x": 0,
-        "y": 23,
-        "w": 24,
+        "y": 22,
+        "w": 16,
         "h": 1
       },
       "options": {
@@ -490,7 +489,7 @@
       },
       "gridPos": {
         "x": 0,
-        "y": 24,
+        "y": 23,
         "w": 24,
         "h": 7
       },
@@ -547,7 +546,7 @@
       },
       "gridPos": {
         "x": 0,
-        "y": 31,
+        "y": 30,
         "w": 8,
         "h": 9
       },
@@ -609,7 +608,7 @@
       },
       "gridPos": {
         "x": 8,
-        "y": 31,
+        "y": 30,
         "w": 8,
         "h": 9
       },
@@ -688,7 +687,7 @@
       },
       "gridPos": {
         "x": 16,
-        "y": 31,
+        "y": 30,
         "w": 8,
         "h": 9
       },
@@ -750,7 +749,7 @@
       },
       "gridPos": {
         "x": 0,
-        "y": 40,
+        "y": 39,
         "w": 8,
         "h": 9
       },
@@ -812,7 +811,7 @@
       },
       "gridPos": {
         "x": 8,
-        "y": 40,
+        "y": 39,
         "w": 8,
         "h": 9
       },
@@ -872,7 +871,7 @@
       },
       "gridPos": {
         "x": 16,
-        "y": 40,
+        "y": 39,
         "w": 8,
         "h": 9
       },
@@ -955,7 +954,7 @@
       },
       "gridPos": {
         "x": 0,
-        "y": 49,
+        "y": 48,
         "w": 24,
         "h": 14
       },
