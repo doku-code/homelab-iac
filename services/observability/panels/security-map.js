@@ -39,6 +39,11 @@ const CONFIG = {
   staleMs: 30000, // no successful refresh for this long: the panel says it is not live
   idleMs: 60000, // no arc for this long: the panel says it is idle
   zlevel: 10, // the arcs' own canvas layer: drawing them never repaints the map
+  mapTop: 60, // room above the map for the status lines
+  mapBottom: 26, // and below it for the caption
+  mapFit: 0.98, // the world takes this much of the room it is fitted into: its outline is not cut at the edge
+  aspectScale: 0.75, // ECharts' geo scales the map's height by this (its default for longitude and latitude)
+  worldAspect: 1.94, // the world's width over its height as ECharts lays it out, if the geometry cannot be read
   mapName: 'homelab-world',
   mapUrl: '/public/homelab-geo/world-110m.geojson', // served by Grafana itself
   site: [-73.6, 45.5], // used if the dashboard constants are missing: an approximate point for Greater Montreal
@@ -368,6 +373,8 @@ function tick(state) {
   const size = [chart.getWidth(), chart.getHeight()];
   if (!state.size || size[0] !== state.size[0] || size[1] !== state.size[1]) {
     state.size = size;
+    // The plugin sets the option again only with the next answer: the map is laid out for the new size now.
+    chart.setOption({ geo: geoLayout(size[0], size[1], state.aspect) });
     for (const arc of [...state.inFlight]) if (!project(arc)) removeArc(state, arc);
     state.center.attr({ x: size[0] / 2, y: size[1] / 2 });
   }
@@ -423,7 +430,42 @@ function status(state, now) {
 
 // ---- The option ECharts holds: the same at every refresh, it never carries an event ----
 
-function baseOption(site) {
+// The map's aspect as ECharts lays it out: the bounding box of the geometry, its height scaled by aspectScale.
+function worldAspect() {
+  const map = echarts.getMap(CONFIG.mapName);
+  const geometry = map && (map.geoJson || map.geoJSON);
+  const box = [Infinity, Infinity, -Infinity, -Infinity];
+  const walk = (node) => {
+    if (typeof node[0] === 'number') {
+      box[0] = Math.min(box[0], node[0]);
+      box[1] = Math.min(box[1], node[1]);
+      box[2] = Math.max(box[2], node[0]);
+      box[3] = Math.max(box[3], node[1]);
+    } else {
+      node.forEach(walk);
+    }
+  };
+  try {
+    (geometry.features || []).forEach((feature) => walk(feature.geometry.coordinates));
+  } catch (error) {
+    return CONFIG.worldAspect;
+  }
+  const aspect = ((box[2] - box[0]) / (box[3] - box[1])) * CONFIG.aspectScale;
+  return Number.isFinite(aspect) && aspect > 0 ? aspect : CONFIG.worldAspect;
+}
+
+// The whole world, centred, in the room the panel leaves between the status lines and the caption, at any ratio of
+// width to height: the largest map of the world's own proportions that fits, the bands left over shared evenly. It
+// depends on the panel's size only: it is computed when that changes and returned unchanged at every refresh.
+function geoLayout(width, height, aspect) {
+  const room = height - CONFIG.mapTop - CONFIG.mapBottom;
+  if (!(width > 0) || !(room > 0)) return { top: CONFIG.mapTop, bottom: CONFIG.mapBottom };
+  const mapWidth = Math.min(width, room * aspect) * CONFIG.mapFit;
+  const size = aspect >= 1 ? mapWidth : mapWidth / aspect; // ECharts' layoutSize: the longer side
+  return { layoutCenter: [width / 2, CONFIG.mapTop + room / 2], layoutSize: size };
+}
+
+function baseOption(site, size, aspect) {
   return {
     backgroundColor: 'transparent',
     animation: false,
@@ -432,8 +474,7 @@ function baseOption(site) {
       map: CONFIG.mapName,
       roam: false,
       silent: true,
-      top: 60,
-      bottom: 26,
+      ...geoLayout(size[0], size[1], aspect),
       itemStyle: { areaColor: '#1f2329', borderColor: '#3a3f47', borderWidth: 0.5 },
     },
     series: [{
@@ -458,7 +499,7 @@ function createState() {
     seen: new Map(), merge: new Map(), queue: [], inFlight: [], places: new Map(),
     counts: { drawn: [], merged: [], unlocated: [], late: [], cap: [] },
     stamp: STAMP, gaps: [], ages: [], result: null, refreshedAt: null, lastDrawnAt: null, truncated: false,
-    timer: null, clock: null, size: null, stopped: false, onVisible: null, site: siteCoord(), shown: {},
+    aspect: worldAspect(), timer: null, clock: null, size: null, stopped: false, onVisible: null, site: siteCoord(), shown: {},
     layer: new G.Group(),
   };
   state.statusText = new G.Text({ ...common, x: 12, y: 8, style: { text: '', fill: COLOR.text, font: `15px ${FONT}`, lineHeight: 22 } });
@@ -521,7 +562,9 @@ async function run() {
     state.result = result;
     ingest(state, Date.now());
   }
-  return { version: 2, notMerge: false, option: baseOption(state.site) };
+  // The option's layout is for the size the panel has now; a later change of size is the clock's to see (tick).
+  state.size = [chart.getWidth(), chart.getHeight()];
+  return { version: 2, notMerge: false, option: baseOption(state.site, state.size, state.aspect) };
 }
 
 return run();

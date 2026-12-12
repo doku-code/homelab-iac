@@ -238,7 +238,7 @@
         "x": 16,
         "y": 2,
         "w": 8,
-        "h": 10
+        "h": 8
       },
       "description": "Events in the selected time range that match every filter.",
       "targets": [
@@ -288,9 +288,9 @@
       },
       "gridPos": {
         "x": 16,
-        "y": 12,
+        "y": 10,
         "w": 8,
-        "h": 11
+        "h": 9
       },
       "description": "The map below shows these. 0 with events beside it means there is no location data yet.",
       "targets": [
@@ -342,7 +342,7 @@
         "x": 0,
         "y": 2,
         "w": 16,
-        "h": 20
+        "h": 17
       },
       "description": "One marker per approximate location (the 300 with the most events), sized by the number of events. An empty map with events counted above means no location data yet.",
       "targets": [
@@ -470,9 +470,9 @@
       "transparent": true,
       "gridPos": {
         "x": 0,
-        "y": 22,
+        "y": 19,
         "w": 16,
-        "h": 1
+        "h": 2
       },
       "options": {
         "mode": "markdown",
@@ -489,7 +489,7 @@
       },
       "gridPos": {
         "x": 0,
-        "y": 23,
+        "y": 21,
         "w": 24,
         "h": 7
       },
@@ -546,7 +546,7 @@
       },
       "gridPos": {
         "x": 0,
-        "y": 30,
+        "y": 28,
         "w": 8,
         "h": 9
       },
@@ -584,7 +584,7 @@
       ],
       "fieldConfig": {
         "defaults": {
-          "noValue": "No location data yet"
+          "noValue": "-"
         },
         "overrides": []
       },
@@ -608,7 +608,7 @@
       },
       "gridPos": {
         "x": 8,
-        "y": 30,
+        "y": 28,
         "w": 8,
         "h": 9
       },
@@ -644,7 +644,7 @@
       ],
       "fieldConfig": {
         "defaults": {
-          "noValue": "No event matches"
+          "noValue": "-"
         },
         "overrides": [
           {
@@ -687,7 +687,7 @@
       },
       "gridPos": {
         "x": 16,
-        "y": 30,
+        "y": 28,
         "w": 8,
         "h": 9
       },
@@ -725,7 +725,7 @@
       ],
       "fieldConfig": {
         "defaults": {
-          "noValue": "No location data yet"
+          "noValue": "-"
         },
         "overrides": []
       },
@@ -749,7 +749,7 @@
       },
       "gridPos": {
         "x": 0,
-        "y": 39,
+        "y": 37,
         "w": 8,
         "h": 9
       },
@@ -787,7 +787,7 @@
       ],
       "fieldConfig": {
         "defaults": {
-          "noValue": "No event matches"
+          "noValue": "-"
         },
         "overrides": []
       },
@@ -811,7 +811,7 @@
       },
       "gridPos": {
         "x": 8,
-        "y": 39,
+        "y": 37,
         "w": 8,
         "h": 9
       },
@@ -847,7 +847,7 @@
       ],
       "fieldConfig": {
         "defaults": {
-          "noValue": "No event matches"
+          "noValue": "-"
         },
         "overrides": []
       },
@@ -871,7 +871,7 @@
       },
       "gridPos": {
         "x": 16,
-        "y": 39,
+        "y": 37,
         "w": 8,
         "h": 9
       },
@@ -911,7 +911,7 @@
       ],
       "fieldConfig": {
         "defaults": {
-          "noValue": "No repeated attempt"
+          "noValue": "-"
         },
         "overrides": [
           {
@@ -954,7 +954,7 @@
       },
       "gridPos": {
         "x": 0,
-        "y": 48,
+        "y": 46,
         "w": 24,
         "h": 14
       },
@@ -1027,7 +1027,7 @@
       ],
       "fieldConfig": {
         "defaults": {
-          "noValue": "No event matches",
+          "noValue": "-",
           "custom": {
             "filterable": true
           }
