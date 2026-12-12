@@ -16,7 +16,7 @@ dateCreated: '2026-12-07T00:00:00.000Z'
 
 # Alerts: what fires, what to read first
 
-> **ID:** GUIDE-alerts · **Type:** guide · **Status:** current · **Updated:** 2026-12-12 · **Source:** Homelab/homelab-iac · commit [ac7ac7ce540d](https://git.doku-lab.net/Homelab/homelab-iac/src/commit/ac7ac7ce540d2d06cc7a3859a5a55222062abe57/docs/guides/alerts.md) · `docs/guides/alerts.md` · [on main](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/docs/guides/alerts.md)
+> **ID:** GUIDE-alerts · **Type:** guide · **Status:** current · **Updated:** 2026-12-12 · **Source:** Homelab/homelab-iac · commit [0c7b63cafb77](https://git.doku-lab.net/Homelab/homelab-iac/src/commit/0c7b63cafb771d5f428d81b6ecf4783eb20b4694/docs/guides/alerts.md) · `docs/guides/alerts.md` · [on main](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/docs/guides/alerts.md)
 >
 > **Related:** [ADR-020: recovery-critical services on their own guests outside k3s, behind an edge proxy pair](/docs/decisions/adr-020-recovery-critical-services-run-on-their-own-guests-outside-k) · [Firewall log pipeline](/docs/guides/firewall-log-pipeline) · [Name resolution on guests](/docs/guides/name-resolution-on-guests) · [Tracing a failed request](/docs/guides/tracing-a-failed-request) · [TASK-104 — Automated accessibility verification: synthetic checks of every user-facing URL (DNS, TLS, expected response or login redirect) with alerts and an overview](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/tasks/TASK-104-automated-accessibility-verification-synthetic-checks-of-eve.md)
 
@@ -461,6 +461,10 @@ until something is discarded, as for any counter nothing incremented.
 data, and Grafana answering `/metrics` without sign-in through the published port. Check each panel after
 `make observability-agents OBSERVABILITY_AGENTS_APPROVED=yes` and the dashboards' deployment, and compare
 `count({job=~"victoria-metrics|vmalert|alertmanager|loki|grafana|alloy"})` with the table.
+
+Seen at the first deployment (2026-12-12): Alloy's own exporter labels its targets `job="integrations/self"` with the
+host as `instance`, and those win over the scrape's `job_name`; no series arrived under `job="alloy"` and the sixth
+`up` was missing. The block now renames both labels to `alloy` before its keep rule.
 
 ## Not verified until read live
 
