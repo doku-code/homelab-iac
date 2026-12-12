@@ -3,10 +3,12 @@
 proxmox_endpoint = "https://192.168.0.10:8006/"
 vm_id            = 356
 ipv4             = "192.168.0.56/24"
-image_id         = "media:import/debian-13-genericcloud-amd64-20261116-2664.qcow2"
+image_id         = "media:import/debian-13-generic-amd64-20261116-2664.qcow2" # generic, not genericcloud: amdgpu
 
 # Second stage only, after the operator's decision and a doku-tofu-modules release that carries the inputs:
-# display_mapping = "kiosk-display"
+# started         = false   # apply on a stopped VM; the first hand-over is a qm start (runbook)
+# display_mapping = "kiosk-display"   # with kiosk-display-audio
+# hook_script     = "local:snippets/kiosk-display.sh"
 # touch_mappings  = ["kiosk-touch", "kiosk-hid"]
 # firmware        = "ovmf"
 # on_boot stays false until the runbook's validation passes.

@@ -11,7 +11,7 @@ source: https://pve.proxmox.com/wiki/PCI_Passthrough
 source_authority: official
 verified: 2026-12-11
 created: 2026-12-11
-updated: 2026-12-11
+updated: 2026-12-12
 tags: [reference, external, proxmox, passthrough, gpu, usb]
 related_tasks: []
 related_milestones: []
@@ -29,9 +29,11 @@ the facts the design rests on and labels each with its source.
 ## Resource mappings
 
 - `POST /cluster/mapping/pci` (`pvesh create /cluster/mapping/pci --id <name> --map node=<node>,path=<addr>,id=<vendor:device>[,subsystem-id=…][,iommugroup=…]`):
-  a cluster-wide name with one or more `--map` entries per node. `path` may omit the function (`0000:64:00`): the
-  whole device with all its functions, as `hostpci0: 0000:64:00` does. [verified: Proxmox VE API viewer,
-  cluster/mapping/pci; PCI Passthrough wiki]
+  a cluster-wide name with one or more `--map` entries per node. `path` may omit the function (`0000:64:00`): then
+  every function of the slot is passed (multifunction passthrough, as `hostpci0: 0000:64:00` does) and each is bound to
+  `vfio-pci`. On pve-lab's slot 64:00 that would include the PSP and the USB4 controllers, so the kiosk maps `.0` and
+  `.1` as two mappings, each by its full address. [verified: Proxmox VE API viewer, cluster/mapping/pci; PCI
+  Passthrough wiki; round-2 review of #465]
 - `POST /cluster/mapping/usb` (`--map node=<node>,id=<vendor:product>` or `path=<bus-port>`): one device per node entry.
   [verified: Proxmox VE API viewer, cluster/mapping/usb]
 - A VM uses them as `hostpci<n>: mapping=<name>[,pcie=1][,rombar=…][,romfile=<file under /usr/share/kvm>][,x-vga=1]`
@@ -67,6 +69,14 @@ Proxmox binds a passed device to `vfio-pci` at start when no other driver holds 
   SSVID, SSID, Revision, ImageLength`) followed by the image (starting `55 AA`). [verified: Linux
   `drivers/gpu/drm/amd/amdgpu/amdgpu_bios.c`, `include/acpi/actbl3.h`]
 
+## The guest's kernel
+
+Debian's cloud images come in flavours: `genericcloud` boots `linux-image-cloud-amd64`, built for virtual hardware
+without most physical-device drivers (no `amdgpu`); `generic` boots `linux-image-amd64`. Both are published with the
+same date and `SHA512SUMS` (`debian-13-generic-amd64-20261116-2664.qcow2` exists, checksum recorded in the pve-media
+example). The 680M's firmware for the guest driver is in `firmware-amd-graphics` (non-free-firmware).
+[verified: cloud.debian.org trixie/20261116-2664 listing and SHA512SUMS, 2026-12-12; Debian cloud images README]
+
 ## Sources
 
 | Source | Version |
@@ -75,6 +85,7 @@ Proxmox binds a passed device to `vfio-pci` at start when no other driver holds 
 | https://pve.proxmox.com/pve-docs/pve-admin-guide.html (Resource Mapping, Hookscripts) | PVE 8.x |
 | https://pve.proxmox.com/pve-docs/api-viewer/ (cluster/mapping/pci, cluster/mapping/usb) | PVE 8.x |
 | https://registry.terraform.io/providers/bpg/proxmox/0.112.0/docs | 0.112.0 |
+| https://cloud.debian.org/images/cloud/trixie/20261116-2664/ (listing, SHA512SUMS) | 20261116-2664 |
 | https://github.com/ogabelopes/proxmox-igpu-passthrough | PVE 8.4, kernel 6.8, QEMU 9.2 |
 | https://github.com/isc30/ryzen-gpu-passthrough-proxmox | Ryzen 6000/7000 iGPU, PVE 8 |
 | https://forum.proxmox.com/threads/have-anyone-susscesfully-passthroughed-the-igpu-amd-radeon-680m-to-vm.119178/ | thread, 2022–2025 |
@@ -83,13 +94,13 @@ Proxmox binds a passed device to `vfio-pci` at start when no other driver holds 
 ## Known limitations
 
 - Nothing above was tried on pve-lab (kernel 7.0.14): the hand-over at start, the Linux guest driver under OVMF, the
-  rebind after the VM stops and `romfile` on a whole-device mapping are trial items of the design.
-- The mapping's behaviour with functions in two IOMMU groups is from the schema, not a trial; fallback: one mapping per
-  function.
+  rebind after the VM stops and `romfile` on the function-0 mapping are trial items of the design.
+- No source gives the adapter back to `amdgpu` after a guest used it; the kiosk's hook does not, unless switched on.
 
 ## Verification
 
 | Date | Method | Result |
 |------|--------|--------|
 | 2026-12-11 | read official documentation and the sources above | not verified against pve-lab (no run against the cluster in #465) |
-| 2026-12-11 | `tests/kiosk.py`: the VFCT reader on a synthetic table, the hook on a fake sysfs | pass |
+| 2026-12-11 | `tests/kiosk-vm.py`: the VFCT reader on a synthetic table, the hook on a fake sysfs | pass |
+| 2026-12-12 | read the Debian image listing and SHA512SUMS (generic image present; genericcloud checksum equal to the repository's) | pass |

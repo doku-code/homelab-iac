@@ -1,18 +1,23 @@
 #!/bin/bash
-# Proxmox hookscript of the kiosk VM (#465; docs/architecture/kiosk-display.md, "Hand-over at VM start"). Installed by
-# the role pve_kiosk_display on pve-lab as local:snippets/kiosk-display.sh; Proxmox calls it with <vmid> <phase>.
+# Proxmox hookscript of the kiosk VM (#465; docs/architecture/kiosk-display.md). Installed by the role
+# pve_kiosk_display on pve-lab as local:snippets/kiosk-display.sh; Proxmox calls it with <vmid> <phase>.
 #
-# pre-start:  only when the VM's configuration passes the display mapping (hostpci … mapping=kiosk-display): detach
-#             the host's text console from the framebuffer, then unbind each listed device (the adapter and its audio
-#             function, /etc/kiosk-display/devices) from its host driver. Proxmox binds them to vfio-pci itself. What
-#             was unbound is recorded under /run/kiosk-display, so a failure part-way gives back what was taken.
-# post-stop:  give back what pre-start recorded: unbind from vfio-pci, bind the recorded host driver, reattach the
-#             console. Nothing recorded (the VM ran without the mapping, or the host rebooted since): nothing to do.
+# pre-start:  only when the VM's configuration passes the display mapping (hostpci… mapping=kiosk-display): detach the
+#             host's framebuffer text consoles, then unbind each device of /etc/kiosk-display/devices from its host
+#             driver, in the file's order (the audio function first, then the adapter). Proxmox binds them to vfio-pci
+#             itself. What was taken is added to the record under /run/kiosk-display, never truncated: a start that
+#             failed after this hook (Proxmox runs no post-stop then) leaves the devices on vfio-pci and the record
+#             intact, and the next pre-start finds them there and keeps it. A failure inside this hook gives back what
+#             this run took (the guest never used it).
+# post-stop:  by default leaves the devices on vfio-pci and the record as it is, and logs it: the adapter has no
+#             function-level reset, and amdgpu initialising a GPU a guest used may hang the host's kernel; the console
+#             comes back at the next planned reboot of pve-lab. Only with /etc/kiosk-display/rebind present (or
+#             KIOSK_REBIND=yes for a manual run) does it give back, in reverse order: unbind from vfio-pci, bind the
+#             recorded driver, reattach the recorded consoles.
+# Manual give-back (after a failed start, or to try the rebind once):
+#   KIOSK_REBIND=yes /var/lib/vz/snippets/kiosk-display.sh <vmid> post-stop
 # Every other phase, and a VM without the mapping: exit 0 without touching anything.
-#
-# Whether amdgpu takes the adapter back after a guest used it (it has no function-level reset) is the trial's
-# question, not a promise: if the bind fails the host keeps no console until its next boot, which is logged and
-# otherwise harmless (SSH stays the remote path). The test (tests/kiosk.py) runs this against a fake sysfs.
+# The test (tests/kiosk-vm.py) runs this against a fake sysfs.
 set -u
 vmid="${1:?vmid}"
 phase="${2:?phase}"
@@ -22,39 +27,47 @@ RUN="${KIOSK_RUN:-/run/kiosk-display}"
 LOG="${KIOSK_LOG:-/var/log/kiosk-display-hook.log}"
 QM="${KIOSK_QM:-qm}"
 MAPPING="${KIOSK_MAPPING:-kiosk-display}"
+REBIND="${KIOSK_REBIND:-}"
+
+# Every write to sysfs goes through here. KIOSK_WRITE names a program that stands in for the kernel in the test (it
+# moves the driver links as the kernel does); on the host it is unset.
+put() {
+  if [ -n "${KIOSK_WRITE:-}" ]; then "$KIOSK_WRITE" "$2" "$1"; else printf '%s\n' "$1" 2>/dev/null >"$2"; fi
+}
 
 log() { printf '%s vm %s %s: %s\n' "$(date -u +%FT%TZ)" "$vmid" "$phase" "$*" >>"$LOG"; }
 
-consoles() {  # the virtual consoles bound to a framebuffer (fbcon), the ones that hold the adapter
-  local c
-  for c in "$SYSFS"/class/vtconsole/vtcon*; do
-    [ -e "$c/name" ] && grep -q "frame buffer" "$c/name" && echo "$c"
+# Adds a line to a record file unless it is already there (the record only grows until a give-back).
+record() { grep -qxF -- "$2" "$1" 2>/dev/null || echo "$2" >>"$1"; }
+
+driver_of() {
+  local link="$SYSFS/bus/pci/devices/$1/driver"
+  if [ -e "$link" ]; then basename "$(readlink "$link")"; fi
+}
+
+# Gives back the "<device> <driver>" lines given on stdin, in the order given, then reattaches the consoles named in $1.
+give_back() {
+  local consoles="$1" dev drv now c
+  while read -r dev drv; do
+    [ -n "$dev" ] || continue
+    now="$(driver_of "$dev")"
+    if [ -n "$now" ] && [ "$now" != "$drv" ]; then
+      put "$dev" "$SYSFS/bus/pci/drivers/$now/unbind" || log "$dev: could not unbind from $now"
+    fi
+    if [ "$now" = "$drv" ]; then
+      log "$dev already on $drv"
+    elif put "$dev" "$SYSFS/bus/pci/drivers/$drv/bind"; then
+      log "$dev given back to $drv"
+    else
+      log "$dev: $drv refused it; it stays without a driver until pve-lab next boots"
+    fi
+  done
+  for c in $consoles; do
+    put 1 "$c/bind" && log "reattached $c" || log "could not reattach $c"
   done
 }
 
-give_back() {
-  local dev drv c
-  if [ -f "$RUN/drivers" ]; then
-    while read -r dev drv; do
-      [ -n "$dev" ] || continue
-      if [ -e "$SYSFS/bus/pci/devices/$dev/driver" ]; then
-        echo "$dev" >"$SYSFS/bus/pci/devices/$dev/driver/unbind" 2>/dev/null || log "could not unbind $dev from its current driver"
-      fi
-      if echo "$dev" >"$SYSFS/bus/pci/drivers/$drv/bind" 2>/dev/null; then
-        log "$dev given back to $drv"
-      else
-        log "$dev: $drv did not take it back (no reset of the adapter): the host has no console until it reboots"
-      fi
-    done <"$RUN/drivers"
-    rm -f "$RUN/drivers"
-  fi
-  if [ -f "$RUN/consoles" ]; then
-    while read -r c; do
-      [ -n "$c" ] && { echo 1 >"$c/bind" 2>/dev/null || log "could not reattach $c"; }
-    done <"$RUN/consoles"
-    rm -f "$RUN/consoles"
-  fi
-}
+reverse() { tac "$1" 2>/dev/null; }
 
 case "$phase" in
   pre-start)
@@ -66,29 +79,49 @@ case "$phase" in
       exit 1
     fi
     mkdir -p "$RUN"
-    : >"$RUN/drivers"
-    : >"$RUN/consoles"
-    for c in $(consoles); do
-      if echo 0 >"$c/bind" 2>/dev/null; then echo "$c" >>"$RUN/consoles"; log "detached $c"; else log "could not detach $c"; give_back; exit 1; fi
+    touch "$RUN/drivers" "$RUN/consoles"
+    taken=""     # "<device> <driver>" lines this run unbound, newest first
+    detached=""  # consoles this run detached
+    # Kernel 7.0 may run the console as a DRM client without an fbcon vtconsole: every one is logged by name, only
+    # bound framebuffer ones are detached.
+    for c in "$SYSFS"/class/vtconsole/vtcon*; do
+      [ -e "$c/name" ] || continue
+      name="$(cat "$c/name")"
+      bound="$(cat "$c/bind" 2>/dev/null)"
+      log "console $(basename "$c"): $name (bind=$bound)"
+      case "$name" in *"frame buffer"*) ;; *) continue ;; esac
+      [ "$bound" = 1 ] || continue
+      if put 0 "$c/bind"; then
+        record "$RUN/consoles" "$c"; detached="$detached $c"; log "detached $(basename "$c")"
+      else
+        log "could not detach $(basename "$c")"; printf '%s' "$taken" | give_back "$detached"; exit 1
+      fi
     done
+    [ -n "$detached" ] || log "no framebuffer console detached (none bound, or the console is a DRM client)"
     while read -r dev; do
       case "$dev" in ''|\#*) continue ;; esac
       if [ ! -e "$SYSFS/bus/pci/devices/$dev" ]; then
-        log "$dev is not on this host: refusing to start"; give_back; exit 1
+        log "$dev is not on this host: refusing to start"; printf '%s' "$taken" | give_back "$detached"; exit 1
       fi
-      if [ -e "$SYSFS/bus/pci/devices/$dev/driver" ]; then
-        drv="$(basename "$(readlink "$SYSFS/bus/pci/devices/$dev/driver")")"
-        [ "$drv" = vfio-pci ] && continue
-        if echo "$dev" >"$SYSFS/bus/pci/devices/$dev/driver/unbind"; then
-          echo "$dev $drv" >>"$RUN/drivers"; log "$dev unbound from $drv"
-        else
-          log "$dev: could not unbind from $drv"; give_back; exit 1
-        fi
+      drv="$(driver_of "$dev")"
+      if [ -z "$drv" ]; then log "$dev has no driver"; continue; fi
+      if [ "$drv" = vfio-pci ]; then log "$dev already on vfio-pci (record kept)"; continue; fi
+      if put "$dev" "$SYSFS/bus/pci/drivers/$drv/unbind"; then
+        record "$RUN/drivers" "$dev $drv"; taken="$dev $drv"$'\n'"$taken"; log "$dev unbound from $drv"
+      else
+        log "$dev: could not unbind from $drv: refusing to start"; printf '%s' "$taken" | give_back "$detached"; exit 1
       fi
     done <"$CONF/devices"
     ;;
   post-stop)
-    give_back
+    [ -s "$RUN/drivers" ] || [ -s "$RUN/consoles" ] || exit 0
+    if [ -e "$CONF/rebind" ] || [ "$REBIND" = yes ]; then
+      reverse "$RUN/drivers" | give_back "$(reverse "$RUN/consoles" | tr '\n' ' ')"
+      : >"$RUN/drivers"
+      : >"$RUN/consoles"
+    else
+      log "left on vfio-pci: $(tr '\n' ' ' <"$RUN/drivers")(no rebind without $CONF/rebind; the console comes back at pve-lab's next boot)"
+    fi
     ;;
 esac
 exit 0

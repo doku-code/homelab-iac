@@ -26,7 +26,7 @@ output "ansible_inventory" {
 }
 
 output "hardware" {
-  description = "What the VM is given of its host: nothing (null, [] and seabios) until the second stage."
+  description = "What the VM is given of its host: nothing ([], [], seabios, no hook) until the second stage."
   value       = local.hardware
 }
 

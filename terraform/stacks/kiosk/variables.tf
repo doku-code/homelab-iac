@@ -85,11 +85,11 @@ variable "disk_gb" {
 }
 
 variable "image_id" {
-  description = "Debian 13 generic cloud image on the shared installation media (TASK-067): media:import/…debian-13-genericcloud-amd64….qcow2."
+  description = "Debian 13 *generic* image on the shared installation media (TASK-067): media:import/…debian-13-generic-amd64….qcow2. Not genericcloud: its linux-image-cloud-amd64 kernel has no amdgpu and few physical-hardware drivers, and the kiosk drives a real adapter (docs/architecture/kiosk-display.md)."
   type        = string
   validation {
-    condition     = can(regex("^media:import/[A-Za-z0-9._-]*debian-13-genericcloud-amd64[A-Za-z0-9._-]*\\.qcow2$", var.image_id))
-    error_message = "image_id must be the Debian 13 generic cloud image on the shared media (media:import/…debian-13-genericcloud-amd64….qcow2)."
+    condition     = can(regex("^media:import/[A-Za-z0-9._-]*debian-13-generic-amd64[A-Za-z0-9._-]*\\.qcow2$", var.image_id))
+    error_message = "image_id must be the Debian 13 generic image on the shared media (media:import/…debian-13-generic-amd64….qcow2), not genericcloud: the cloud kernel has no amdgpu."
   }
 }
 
@@ -132,13 +132,29 @@ variable "on_boot" {
 # The second stage (after the operator's decision on the host steps). Each is the name of a cluster resource mapping,
 # never a host's PCI address or USB port: the mapping says which device that is on which node (make kiosk-mappings).
 variable "display_mapping" {
-  description = "PCI resource mapping of the graphics adapter with its audio function (kiosk-display); null: no adapter."
+  description = "PCI resource mapping of the graphics adapter's function 0 (kiosk-display); its audio function follows as kiosk-display-audio, a second hostpci. null: no adapter."
   type        = string
   default     = null
   validation {
     condition     = var.display_mapping == null || var.display_mapping == "kiosk-display"
     error_message = "The display's mapping is kiosk-display (make kiosk-mappings), or null."
   }
+}
+
+variable "hook_script" {
+  description = "The host's hand-over hookscript (make kiosk-display-host installs it). Required with display_mapping: without it Proxmox would unbind amdgpu with the console attached."
+  type        = string
+  default     = null
+  validation {
+    condition     = var.hook_script == null || var.hook_script == "local:snippets/kiosk-display.sh"
+    error_message = "hook_script is local:snippets/kiosk-display.sh (installed by make kiosk-display-host), or null."
+  }
+}
+
+variable "started" {
+  description = "Whether the VM runs. false for the second stage's apply, so OpenTofu changes the hardware of a stopped VM and the first hand-over is a deliberate qm start (docs/guides/kiosk-vm.md)."
+  type        = bool
+  default     = true
 }
 
 variable "touch_mappings" {

@@ -1073,14 +1073,18 @@ validation-guest-configure:
 # After the operator's decision on the host steps (its decision work package), the second stage:
 #   make kiosk-mappings KIOSK_MAPPINGS_APPROVED=yes          cluster resource mappings, no change on a running guest
 #   make kiosk-display-host KIOSK_DISPLAY_HOST_APPROVED=yes   pve-lab's hand-over files (KIOSK_DISPLAY_STATE=absent: inverse)
-#   then a plan of the root with display_mapping, touch_mappings and firmware set (needs the module's new inputs).
+#   the rehearsal without a VM (runbook), then a plan of the root with started = false and display_mapping,
+#   hook_script, touch_mappings and firmware set (needs the module's new inputs).
 # ─────────────────────────────────────────────
 KIOSK_DIR := terraform/stacks/kiosk
 KIOSK_PLAN := kiosk.tfplan
 KIOSK_HOST ?= 192.168.0.16
-# The whole adapter (function omitted: every function, the audio one included), the touch screen and the display's
-# own HID (#464's findings). One USB mapping names one device per node, so the two USB devices are two mappings.
-KIOSK_GPU_DEVICE ?= 0000:64:00
+# The adapter's function 0 and its HDMI audio function, each by its full address, as two mappings (kiosk-display,
+# kiosk-display-audio): a path without a function would pass every function of slot 64:00, the PSP and the USB4
+# controllers included. The touch screen and the display's own HID (#464's findings): one USB mapping names one device
+# per node, so they are two mappings.
+KIOSK_GPU_DEVICE ?= 0000:64:00.0
+KIOSK_AUDIO_DEVICE ?= 0000:64:00.1
 KIOSK_TOUCH_ID ?= 27c0:0859
 KIOSK_HID_ID ?= 1b1c:1d0d
 KIOSK_DISPLAY_STATE ?= present
@@ -1095,7 +1099,7 @@ kiosk-check:
 	TF_DATA_DIR="$$d" $(TOFU) -chdir=$(KIOSK_DIR) validate -no-color >/dev/null; \
 	TF_DATA_DIR="$$d" $(TOFU) -chdir=$(KIOSK_DIR) test -no-color | tail -n 1
 	$(ANSIBLE) ansible/playbooks/configure-kiosk-display-host.yml --syntax-check -i ansible/inventories/proxmox-hosts.yml
-	$(VENV)/bin/python tests/kiosk.py
+	$(VENV)/bin/python tests/kiosk-vm.py
 
 kiosk-plan:
 	@test "$(KIOSK_ALLOCATION_REVIEWED)" = yes || (echo "Confirm the allocation in terraform.tfvars (proposed VM 356, 192.168.0.56; free in NetBox), then set KIOSK_ALLOCATION_REVIEWED=yes" >&2; exit 1)
@@ -1126,33 +1130,38 @@ kiosk-hostkeys:
 	while read -r node vmid ip; do scripts/pin-guest-hostkey.sh "$$node" "$$vmid" "$$ip"; done
 
 # Cluster configuration only (as mgmt-gpu-mapping does for igpu): declares the mappings and lets the token use them.
-# Changes nothing on a running guest and nothing on pve-lab's drivers. Refuses a function that shares its IOMMU group
-# and a USB device that is not plugged in.
+# Changes nothing on a running guest and nothing on pve-lab's drivers. Refuses an address that is not one function, a
+# function that shares its IOMMU group, a USB device that is not plugged in, and an existing mapping whose path is not
+# the one below (it never updates a mapping: a kiosk-display created for the whole slot is removed first, runbook).
 kiosk-mappings:
 	@test "$(KIOSK_MAPPINGS_APPROVED)" = yes || (echo "Approve the kiosk's resource mappings and their permission with KIOSK_MAPPINGS_APPROVED=yes" >&2; exit 1)
 	@ssh -o BatchMode=yes root@$(KIOSK_HOST) 'set -eu; test "$$(hostname)" = pve-lab || { echo "not pve-lab" >&2; exit 1; }; \
-	d=$(KIOSK_GPU_DEVICE); s=/sys/bus/pci/devices/$$d.0; \
-	for f in /sys/bus/pci/devices/$$d.*; do test "$$(ls $$f/iommu_group/devices | wc -l)" = 1 || { echo "$$f shares its IOMMU group" >&2; exit 1; }; done; \
-	id="$$(cut -c3- $$s/vendor):$$(cut -c3- $$s/device)"; sub="$$(cut -c3- $$s/subsystem_vendor):$$(cut -c3- $$s/subsystem_device)"; \
-	group="$$(basename "$$(readlink $$s/iommu_group)")"; \
-	pvesh get /cluster/mapping/pci --output-format json | grep -q "\"id\":\"kiosk-display\"" \
-	  || pvesh create /cluster/mapping/pci --id kiosk-display --description "Graphics adapter of pve-lab with its audio function, for the kiosk VM (#465)" \
-	       --map "node=$$(hostname),path=$$d,id=$$id,subsystem-id=$$sub,iommugroup=$$group"; \
+	for m in "kiosk-display $(KIOSK_GPU_DEVICE) graphics-adapter" "kiosk-display-audio $(KIOSK_AUDIO_DEVICE) HDMI-audio-function"; do set -- $$m; \
+	  echo "$$2" | grep -Eq "^[0-9a-f]{4}:[0-9a-f]{2}:[0-9a-f]{2}\.[0-7]$$" || { echo "$$1: $$2 is not one function (domain:bus:slot.function)" >&2; exit 1; }; \
+	  s=/sys/bus/pci/devices/$$2; test -e $$s || { echo "$$1: $$2 is not on pve-lab" >&2; exit 1; }; \
+	  test "$$(ls $$s/iommu_group/devices | wc -l)" = 1 || { echo "$$2 shares its IOMMU group" >&2; exit 1; }; \
+	  existing="$$(pvesh get /cluster/mapping/pci/$$1 --output-format json 2>/dev/null || true)"; \
+	  if [ -n "$$existing" ]; then echo "$$existing" | grep -q "path=$$2[,\"]" || { echo "$$1 exists with another path (a whole-slot mapping?): remove it first (runbook, Reassigning the mappings)" >&2; exit 1; }; continue; fi; \
+	  pvesh create /cluster/mapping/pci --id $$1 --description "pve-lab $$3 $$2, for the kiosk VM (#465)" \
+	    --map "node=$$(hostname),path=$$2,id=$$(cut -c3- $$s/vendor):$$(cut -c3- $$s/device),subsystem-id=$$(cut -c3- $$s/subsystem_vendor):$$(cut -c3- $$s/subsystem_device),iommugroup=$$(basename "$$(readlink $$s/iommu_group)")"; \
+	done; \
 	for m in "kiosk-touch $(KIOSK_TOUCH_ID) touch-screen" "kiosk-hid $(KIOSK_HID_ID) display-controls"; do set -- $$m; \
 	  lsusb -d $$2 >/dev/null || { echo "USB $$2 ($$1) is not plugged into pve-lab" >&2; exit 1; }; \
 	  pvesh get /cluster/mapping/usb --output-format json | grep -q "\"id\":\"$$1\"" \
 	    || pvesh create /cluster/mapping/usb --id $$1 --description "XENEON EDGE $$3 on pve-lab, for the kiosk VM (#465)" --map "node=$$(hostname),id=$$2"; \
 	done; \
-	pveum acl modify /mapping/pci/kiosk-display --users tofu@pve --tokens "tofu@pve!mgmt" --roles PVEMappingUser; \
-	for m in kiosk-touch kiosk-hid; do pveum acl modify /mapping/usb/$$m --users tofu@pve --tokens "tofu@pve!mgmt" --roles PVEMappingUser; done; \
-	pvesh get /cluster/mapping/pci/kiosk-display --output-format json; pvesh get /cluster/mapping/usb --output-format json'
+	for p in pci/kiosk-display pci/kiosk-display-audio usb/kiosk-touch usb/kiosk-hid; do pveum acl modify /mapping/$$p --users tofu@pve --tokens "tofu@pve!mgmt" --roles PVEMappingUser; done; \
+	pvesh get /cluster/mapping/pci --output-format json; pvesh get /cluster/mapping/usb --output-format json'
 
-# The inverse: only once no VM uses them (the root's second stage off, applied).
+# The inverse: only once no VM uses them (the root's second stage off, applied). Takes the token's permission off each
+# mapping, then the mapping itself.
 kiosk-mappings-remove:
 	@test "$(KIOSK_MAPPINGS_APPROVED)" = yes || (echo "Approve removing the kiosk's resource mappings with KIOSK_MAPPINGS_APPROVED=yes" >&2; exit 1)
 	@ssh -o BatchMode=yes root@$(KIOSK_HOST) 'set -eu; \
-	if grep -lE "mapping=kiosk-(display|touch|hid)" /etc/pve/nodes/*/qemu-server/*.conf; then echo "a VM still uses a kiosk mapping (above)" >&2; exit 1; fi; \
-	for p in pci/kiosk-display usb/kiosk-touch usb/kiosk-hid; do if pvesh get /cluster/mapping/$$p >/dev/null 2>&1; then pvesh delete /cluster/mapping/$$p; fi; done'
+	if grep -lE "mapping=kiosk-(display|display-audio|touch|hid)(,|$$)" /etc/pve/nodes/*/qemu-server/*.conf; then echo "a VM still uses a kiosk mapping (above)" >&2; exit 1; fi; \
+	for p in pci/kiosk-display pci/kiosk-display-audio usb/kiosk-touch usb/kiosk-hid; do \
+	  pveum acl delete /mapping/$$p --users tofu@pve --tokens "tofu@pve!mgmt" --roles PVEMappingUser 2>/dev/null || true; \
+	  if pvesh get /cluster/mapping/$$p >/dev/null 2>&1; then pvesh delete /cluster/mapping/$$p; fi; done'
 
 # pve-lab's side of the hand-over (ansible/roles/pve_kiosk_display): only with the operator's decision; never run by a
 # test or a default target. KIOSK_DISPLAY_STATE=absent is its inverse. KIOSK_DISPLAY_ANSIBLE_ARGS=--check is a dry run.

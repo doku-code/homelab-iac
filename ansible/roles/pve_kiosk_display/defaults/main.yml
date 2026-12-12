@@ -5,9 +5,15 @@
 kiosk_display_state: present
 # The operator's approval of this run; check mode (--check) needs none.
 kiosk_display_host_approved: false
-# The adapter and its audio function (#464's findings). They live in the host's own configuration (/etc/kiosk-display),
-# never in the VM's: the VM names the cluster mapping kiosk-display only.
-kiosk_display_devices: ["0000:64:00.0", "0000:64:00.1"]
+# The adapter's HDMI audio function and the adapter (#464's findings), in the order the hook unbinds them (audio first);
+# it gives them back in reverse. Each by its full function address, never the slot. They live in the host's own
+# configuration (/etc/kiosk-display), never in the VM's: the VM names the cluster mappings only.
+kiosk_display_devices: ["0000:64:00.1", "0000:64:00.0"]
+# Whether the hook gives the adapter back to amdgpu when the VM stops (/etc/kiosk-display/rebind). Off: the adapter
+# has no function-level reset and amdgpu initialising a GPU a guest used may hang the host; the devices stay on
+# vfio-pci and the console comes back at the next reboot of pve-lab (the operator accepts losing it). Turn on only
+# after the runbook's rebind trial.
+kiosk_display_rebind: false
 kiosk_display_vendor_device: "1002:1681"
 kiosk_display_rom: /usr/share/kvm/kiosk-680m-vbios.rom
 kiosk_display_conf_dir: /etc/kiosk-display

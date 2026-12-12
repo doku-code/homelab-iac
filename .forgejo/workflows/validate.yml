@@ -213,7 +213,7 @@ jobs:
 
       # Offline only: mocked provider, a fake sysfs for the display hand-over hook, a synthetic VFCT table; the host
       # play is syntax-checked, never run. init fetches the module tag of doku-tofu-modules anonymously.
-      - name: Validate OpenTofu root terraform/stacks/kiosk, the kiosk display's host play, hook and Make guards offline
+      - name: Validate OpenTofu root terraform/stacks/kiosk, the kiosk display's host play, hook and Make guards offline (tests/kiosk-vm.py)
         run: make kiosk-check
 
       # TASK-091: the resolver routing role, its guards and playbooks; the per-host resolver probe and its alert. The

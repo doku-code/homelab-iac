@@ -4474,7 +4474,7 @@
           "terraform/stacks/kiosk",
           "ansible/roles/pve_kiosk_display",
           "ansible/playbooks/configure-kiosk-display-host.yml",
-          "tests/kiosk.py"
+          "tests/kiosk-vm.py"
         ],
         "source_paths": [
           "terraform/stacks/kiosk",
@@ -14424,6 +14424,7 @@
         "Resource mappings",
         "Hookscripts",
         "The Radeon 680M (`1002:1681`) in a VM",
+        "The guest's kernel",
         "Sources",
         "Known limitations",
         "Verification"

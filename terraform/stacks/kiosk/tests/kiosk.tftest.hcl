@@ -7,7 +7,7 @@ variables {
   proxmox_endpoint = "https://pve-management.invalid:8006/"
   vm_id            = 356
   ipv4             = "192.168.0.56/24"
-  image_id         = "media:import/debian-13-genericcloud-amd64-20261116-2664.qcow2"
+  image_id         = "media:import/debian-13-generic-amd64-20261116-2664.qcow2"
   ssh_public_key   = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIMockKeyForTestsOnlyMockKeyForTestsOnly test@example.invalid"
 }
 
@@ -30,7 +30,7 @@ run "infra_kiosk_01_on_pve_lab" {
       module.guest.vm.memory[0].dedicated == 2048 &&
       module.guest.vm.disk[0].size == 16 &&
       module.guest.vm.disk[0].datastore_id == "local-lvm" &&
-      module.guest.vm.disk[0].import_from == "media:import/debian-13-genericcloud-amd64-20261116-2664.qcow2"
+      module.guest.vm.disk[0].import_from == "media:import/debian-13-generic-amd64-20261116-2664.qcow2"
     )
     error_message = "Directive AE's size: 2 vCPUs, 2 GiB, 16 GB on local-lvm, from the shared Debian 13 image."
   }
@@ -61,9 +61,10 @@ run "infra_kiosk_01_on_pve_lab" {
     condition = (
       length(module.guest.vm.hostpci) == 0 &&
       length(module.guest.vm.usb) == 0 &&
-      output.hardware.display == null &&
+      length(output.hardware.hostpci) == 0 &&
       length(output.hardware.usb) == 0 &&
-      output.hardware.firmware == "seabios"
+      output.hardware.firmware == "seabios" &&
+      output.hardware.hook_script == null
     )
     error_message = "No host-specific identifier while the mappings are null."
   }
@@ -77,12 +78,50 @@ run "infra_kiosk_01_on_pve_lab" {
   }
 }
 
+# With the hook, only the module's missing inputs refuse the display (tests/kiosk-vm.py checks the two hostpci entries).
 run "the_display_waits_for_the_module" {
   command = plan
   variables {
     display_mapping = "kiosk-display"
+    hook_script     = "local:snippets/kiosk-display.sh"
   }
   expect_failures = [terraform_data.hardware_stage]
+}
+
+run "the_display_needs_the_hook" {
+  command = plan
+  variables {
+    display_mapping = "kiosk-display"
+  }
+  expect_failures = [terraform_data.hardware_stage, terraform_data.display_needs_hook]
+}
+
+run "a_hook_elsewhere_is_refused" {
+  command = plan
+  variables {
+    hook_script = "local:snippets/other.sh"
+  }
+  expect_failures = [var.hook_script]
+}
+
+run "the_cloud_kernel_image_is_refused" {
+  command = plan
+  variables {
+    image_id = "media:import/debian-13-genericcloud-amd64-20261116-2664.qcow2"
+  }
+  expect_failures = [var.image_id]
+}
+
+run "the_second_stage_applies_on_a_stopped_vm" {
+  command = plan
+  variables {
+    started = false
+  }
+
+  assert {
+    condition     = !module.guest.vm.started
+    error_message = "started = false keeps the VM stopped for the second stage's apply."
+  }
 }
 
 run "the_touch_devices_wait_for_the_module" {

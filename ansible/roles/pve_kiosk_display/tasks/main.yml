@@ -1,15 +1,19 @@
 ---
 # Exactly the host changes of the selected approach (hand-over at VM start): no kernel parameter, no initramfs, no
-# module blacklist, no reboot. The host keeps its console whenever the kiosk VM is not running with the mapping.
+# module blacklist, no reboot. The host keeps its console until the kiosk VM first starts with the mapping; from then
+# on, with kiosk_display_rebind off, until pve-lab's next reboot.
 - name: Require pve-lab, a known state and the operator's approval
   ansible.builtin.assert:
     that:
       - ansible_facts['hostname'] == 'pve-lab'
       - kiosk_display_state in ['present', 'absent']
       - ansible_check_mode or (kiosk_display_host_approved | bool)
+      - kiosk_display_devices | length > 0
+      - kiosk_display_devices | reject('match', '^[0-9a-f]{4}:[0-9a-f]{2}:[0-9a-f]{2}\.[0-7]$') | list | length == 0
     fail_msg: >-
       The display hand-over changes pve-lab (its only console): run it through make kiosk-display-host with the
-      operator's decision (KIOSK_DISPLAY_HOST_APPROVED=yes), or with --check.
+      operator's decision (KIOSK_DISPLAY_HOST_APPROVED=yes), or with --check. Each device is one PCI function
+      (domain:bus:slot.function), never a whole slot.
 
 - name: Read the storage that holds the hookscript
   ansible.builtin.command: pvesh get /storage/{{ kiosk_display_snippets_storage }} --output-format json
@@ -44,7 +48,9 @@
       changed_when: kiosk_display_rom_result.stdout.startswith('written')
       when: not ansible_check_mode
 
-    - name: Let the storage hold snippets (recorded, so absent removes only what this added)
+    # `local` is defined once for the cluster (storage.cfg): adding snippets allows them on every node's local storage,
+    # while the marker of this change lives on pve-lab. No storage allows snippets today (media refuses them on purpose).
+    - name: Let the storage hold snippets (cluster-wide; recorded on pve-lab, so absent removes only what this added)
       ansible.builtin.shell: |
         set -eu
         content="$(pvesh get /storage/{{ kiosk_display_snippets_storage }} --output-format json | python3 -c 'import json,sys; print(json.load(sys.stdin)["content"])')"
@@ -59,6 +65,16 @@
       when: >-
         not ansible_check_mode and
         'snippets' not in ((kiosk_display_storage.stdout | from_json).content | split(','))
+
+    - name: Let the hook give the adapter back at post-stop, or not (off by default)
+      ansible.builtin.file:
+        path: "{{ kiosk_display_conf_dir }}/rebind"
+        state: "{{ 'touch' if kiosk_display_rebind | bool else 'absent' }}"
+        owner: root
+        group: root
+        mode: "0644"
+        modification_time: preserve
+        access_time: preserve
 
     - name: Install the hookscript
       ansible.builtin.copy:
