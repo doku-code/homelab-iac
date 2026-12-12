@@ -80,6 +80,16 @@ redraws the map each time. The plugin calls `chart.resize()` on a size change wi
 map checks the size every second. The plugin disposes the chart and makes a new one when the renderer, map or theme
 option changes, so state kept on the chart starts again then.
 
+**The `graph` series for the topology views** (work package #425, read 2026-12-11 in the npm package `echarts@5.6.0`,
+`lib/chart/graph/`): with `layout` `'none'` (or unset) `simpleLayoutHelper` places each node at its own `x`, `y`
+(`node.setLayout([+model.get('x'), +model.get('y')])`), so identical data gives an identical picture; `'force'` and
+`'circular'` compute positions instead. Defaults in `GraphSeries`: `roam: false`, `draggable: false`,
+`edgeSymbol: ['none', 'none']`. `emphasis.focus: 'adjacency'` highlights a node's edges and neighbours
+(`GraphView`); `categories` with a `legend` component filter nodes by category (`categoryFilter`). Containers
+(subnet, host) are not a graph feature: they are drawn as shapes behind the nodes, positioned by the same code.
+The same advisory rule applies: no data item gets a `name` that holds outside text, the tooltip is the code's own
+formatter and escapes what it shows.
+
 **Unverified until deployment** (nothing here was run): that Grafana 13.3.1 loads the plugin and accepts its
 signature, that it serves the geometry under `/public/homelab-geo/`, that the ECharts running in the browser is the
 bundled 5.6.0 (read from the archive's `module.js`, not observed), and everything drawn.
