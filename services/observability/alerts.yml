@@ -938,3 +938,59 @@ groups:
         for: 1h
         labels: {severity: warning}
         annotations: {summary: "{{ $value }} host(s) of class {{ $labels.class }} have needed a reboot for more than 14 days (Grafana dashboard os-patching)"}
+  # The platform's own metrics (#426, infrastructure.alloy). Counters use increase_prometheus (see HostOomKill). What
+  # the platform cannot say about itself: if VictoriaMetrics or vmalert is down these rules do not run; HostSilent of
+  # the other hosts and the Homepage cards are what remain. Memory and disk exhaustion on this VM are DiskFillingUp,
+  # DiskAlmostFull, MemoryAvailableLow and MemoryAvailableCritical (generic by instance), not repeated here.
+  - name: observability-platform
+    rules:
+      - alert: ObservabilityComponentDown
+        expr: 'up{job=~"victoria-metrics|vmalert|alertmanager|loki|grafana|alloy"} == 0'
+        for: 5m
+        labels: {severity: critical}
+        annotations: {summary: "{{ $labels.job }} on the observability VM has not answered its metrics port for 5 minutes (docker compose ps on infra-observability-01; the agent's own is systemctl status alloy)"}
+      - alert: ObservabilityComponentNotScraped
+        expr: '(count(up{job=~"victoria-metrics|vmalert|alertmanager|loki|grafana|alloy"}) or vector(0)) < 6'
+        for: 10m
+        labels: {severity: warning}
+        annotations: {summary: "{{ $value }} of the 6 observability components report to the platform's own scrape: the agent's configuration lost one, or the agent stopped"}
+      - alert: ObservabilityNotIngesting
+        expr: 'sum(rate(vm_rows_inserted_total[10m])) < 1'
+        for: 10m
+        labels: {severity: critical}
+        annotations: {summary: "VictoriaMetrics accepts {{ $value | humanize }} samples a second (about 200 a second at the baseline of 2026-12-12: every agent stopped writing, or the write path is refused)"}
+      - alert: ObservabilityLogsNotIngesting
+        expr: 'sum(rate(loki_distributor_lines_received_total[15m])) == 0'
+        for: 30m
+        labels: {severity: warning}
+        annotations: {summary: "Loki has received no log line for 30 minutes (every agent writes there: the firewall, the journals and the cluster's pods)"}
+      - alert: ObservabilityRemoteWriteFailing
+        expr: 'sum by (job) (increase_prometheus(prometheus_remote_storage_samples_failed_total{job=~"alloy|loki"}[10m])) > 0'
+        for: 10m
+        labels: {severity: warning}
+        annotations: {summary: "{{ if eq $labels.job \"loki\" }}Loki's ruler fails to write its recorded metrics{{ else }}The agent on the observability VM fails to write its samples{{ end }} to VictoriaMetrics: {{ $value | humanize }} refused in 10 minutes (the receiver's logs say why)"}
+      - alert: ObservabilityLogsDropped
+        expr: 'sum(increase_prometheus(loki_write_dropped_entries_total{job="alloy"}[15m])) > 0 or sum(increase_prometheus(loki_discarded_samples_total{job="loki"}[15m])) > 0'
+        for: 15m
+        labels: {severity: warning}
+        annotations: {summary: "Log lines are being dropped: {{ $value | humanize }} in 15 minutes, by the agent's push or refused by Loki (rate limit, too old, too many streams; the panel Log lines Loki refuses names the reason)"}
+      - alert: ObservabilityLokiRulerFailing
+        expr: 'sum by (rule_group) (increase_prometheus({__name__=~"(cortex|loki)_prometheus_rule_evaluation_failures_total",job="loki"}[10m])) > 0'
+        for: 10m
+        labels: {severity: warning}
+        annotations: {summary: "Loki's ruler fails to evaluate the group {{ $labels.rule_group }} ({{ $value | humanize }} failures in 10 minutes): its recording rules (the firewall metrics) or log alerts produce nothing; a result over the group's limit counts as a failure"}
+      - alert: ObservabilityAlertDeliveryFailing
+        expr: 'sum by (integration) (increase_prometheus(alertmanager_notifications_failed_total[30m])) > 0'
+        for: 15m
+        labels: {severity: warning}
+        annotations: {summary: "Alertmanager failed to deliver {{ $value | humanize }} {{ $labels.integration }} notifications in 30 minutes: alerts reach nobody (its logs name the receiver's answer)"}
+      - alert: ObservabilitySeriesJump
+        expr: 'max(vm_cache_entries{type="storage/hour_metric_ids"}) > 1.3 * max(vm_cache_entries{type="storage/hour_metric_ids"} offset 1d)'
+        for: 30m
+        labels: {severity: warning}
+        annotations: {summary: "VictoriaMetrics has {{ $value | humanize }} active series, over 30 % more than a day ago: a label or a name that changes with every sample, or a source that was added (the panel New series per hour; topN on /api/v1/status/tsdb says which metric)"}
+      - alert: ObservabilityLogVolumeJump
+        expr: 'sum(rate(loki_distributor_bytes_received_total[1h])) > 4 * sum(rate(loki_distributor_bytes_received_total[1h] offset 1d)) and sum(rate(loki_distributor_bytes_received_total[1h])) > 500'
+        for: 1h
+        labels: {severity: warning}
+        annotations: {summary: "Loki receives {{ $value | humanize1024 }}B a second, over four times the same hour a day ago: a chatty service or a scan of the firewall (the panel Log volume; the Security dashboards say which)"}

@@ -372,6 +372,212 @@ prometheus.relabel "pbs" {
 	}
 }
 
+// BEGIN observability self-metrics (#426): its own block, checked by tests/observability.py.
+// The observability platform's own metrics (#426): VictoriaMetrics, vmalert, Alertmanager, Loki, Grafana and Alloy
+// itself, read on the loopback ports the Compose project publishes, once a minute, each through an allow-list of
+// metric names so that the collection stays at a few hundred series (the guide counts them). VictoriaMetrics scrapes
+// nothing: this agent collects, as for every other source. The process_* series of each component's own process are the
+// containers' CPU and memory; there is no per-container source on this VM and cAdvisor is not added (it needs the
+// container runtime's socket and about thirty series per container). A histogram keeps only the buckets a p50 and a
+// p95 read and only the routes someone waits for; the label tricks below (__tmp_keep) carry that without a lookahead,
+// which Alloy's regular expressions do not have.
+prometheus.scrape "obs_victoria_metrics" {
+	targets         = [{"__address__" = "127.0.0.1:8428", "instance" = "victoria-metrics"}]
+	job_name        = "victoria-metrics"
+	scrape_interval = "60s"
+	forward_to      = [prometheus.relabel.obs_victoria_metrics.receiver]
+}
+
+prometheus.relabel "obs_victoria_metrics" {
+	forward_to = [prometheus.remote_write.default.receiver]
+
+	rule {
+		source_labels = ["__name__"]
+		regex         = "up|process_(resident_memory_bytes|cpu_seconds_total)|vm_(rows_inserted_total|rows_ignored_total|new_timeseries_created_total|slow_queries_total|slow_row_inserts_total|concurrent_select_current|concurrent_select_limit_reached_total|data_size_bytes|free_disk_space_bytes|cache_entries|request_duration_seconds)"
+		action        = "keep"
+	}
+
+	// The active series: the hour's metric ids, not the other caches' entries.
+	rule {
+		source_labels = ["__name__", "type"]
+		regex         = "vm_cache_entries;storage/hour_metric_ids"
+		target_label  = "__tmp_keep"
+		replacement   = "1"
+	}
+
+	rule {
+		source_labels = ["__name__", "__tmp_keep"]
+		regex         = "vm_cache_entries;"
+		action        = "drop"
+	}
+
+	// The query durations' summary: the median and the 97th percentile (the nearest to a p95 the summary has).
+	rule {
+		source_labels = ["__name__", "quantile"]
+		regex         = "vm_request_duration_seconds;(0\\.5|0\\.97)"
+		target_label  = "__tmp_keep"
+		replacement   = "1"
+	}
+
+	rule {
+		source_labels = ["__name__", "__tmp_keep"]
+		regex         = "vm_request_duration_seconds.*;"
+		action        = "drop"
+	}
+
+	rule {
+		regex  = "__tmp_keep"
+		action = "labeldrop"
+	}
+}
+
+prometheus.scrape "obs_vmalert" {
+	targets         = [{"__address__" = "127.0.0.1:8880", "instance" = "vmalert"}]
+	job_name        = "vmalert"
+	scrape_interval = "60s"
+	forward_to      = [prometheus.relabel.obs_vmalert.receiver]
+}
+
+prometheus.relabel "obs_vmalert" {
+	forward_to = [prometheus.remote_write.default.receiver]
+
+	rule {
+		source_labels = ["__name__"]
+		regex         = "up|process_(resident_memory_bytes|cpu_seconds_total)|vmalert_(iteration_total|iteration_missed_total|execution_errors_total|remotewrite_errors_total|alerts_send_errors_total)"
+		action        = "keep"
+	}
+}
+
+prometheus.scrape "obs_alertmanager" {
+	targets         = [{"__address__" = "127.0.0.1:9093", "instance" = "alertmanager"}]
+	job_name        = "alertmanager"
+	scrape_interval = "60s"
+	forward_to      = [prometheus.relabel.obs_alertmanager.receiver]
+}
+
+prometheus.relabel "obs_alertmanager" {
+	forward_to = [prometheus.remote_write.default.receiver]
+
+	rule {
+		source_labels = ["__name__"]
+		regex         = "up|process_(resident_memory_bytes|cpu_seconds_total)|alertmanager_(alerts|notifications_total|notifications_failed_total|config_last_reload_successful)"
+		action        = "keep"
+	}
+}
+
+prometheus.scrape "obs_loki" {
+	targets         = [{"__address__" = "127.0.0.1:3100", "instance" = "loki"}]
+	job_name        = "loki"
+	scrape_interval = "60s"
+	forward_to      = [prometheus.relabel.obs_loki.receiver]
+}
+
+// Loki: what arrives (by tenant), what is refused, the streams, the ruler's evaluations (the recording rules of
+// #416 and the log alerts) and its remote write to VictoriaMetrics (the Prometheus remote-write queue it embeds), and
+// the durations of the three routes the agents and the dashboards use. The ruler's evaluation counters carry the
+// cortex_ prefix or the loki_ one depending on the release: both are kept and the queries ask for either.
+prometheus.relabel "obs_loki" {
+	forward_to = [prometheus.remote_write.default.receiver]
+
+	rule {
+		source_labels = ["__name__"]
+		regex         = "up|process_(resident_memory_bytes|cpu_seconds_total)|loki_(distributor_bytes_received_total|distributor_lines_received_total|discarded_samples_total|discarded_bytes_total|ingester_memory_streams|ingester_streams_created_total)|(cortex|loki)_prometheus_rule_(evaluations_total|evaluation_failures_total|group_iterations_missed_total|group_last_duration_seconds)|prometheus_remote_storage_(samples_total|samples_failed_total|samples_dropped_total|samples_pending)|loki_request_duration_seconds_(bucket|sum|count)"
+		action        = "keep"
+	}
+
+	rule {
+		source_labels = ["__name__", "route"]
+		regex         = "loki_request_duration_seconds_(bucket|sum|count);loki_api_v1_(push|query|query_range)"
+		target_label  = "__tmp_keep"
+		replacement   = "1"
+	}
+
+	rule {
+		source_labels = ["__name__", "__tmp_keep"]
+		regex         = "loki_request_duration_seconds_(bucket|sum|count);"
+		action        = "drop"
+	}
+
+	rule {
+		source_labels = ["__name__", "le"]
+		regex         = ".+_bucket;(0\\.005|0\\.01|0\\.025|0\\.075|0\\.75|7\\.5|25|50|100|250|500|1000)"
+		action        = "drop"
+	}
+
+	rule {
+		regex  = "__tmp_keep"
+		action = "labeldrop"
+	}
+}
+
+// Grafana serves /metrics on its own port without a sign-in by default ([metrics] enabled), reachable on this VM's
+// published port only through the LAN: grafana.ini is unchanged. The alerting engine is off, so none of its series.
+prometheus.scrape "obs_grafana" {
+	targets         = [{"__address__" = "127.0.0.1:3000", "instance" = "grafana"}]
+	job_name        = "grafana"
+	scrape_interval = "60s"
+	forward_to      = [prometheus.relabel.obs_grafana.receiver]
+}
+
+prometheus.relabel "obs_grafana" {
+	forward_to = [prometheus.remote_write.default.receiver]
+
+	rule {
+		source_labels = ["__name__"]
+		regex         = "up|process_(resident_memory_bytes|cpu_seconds_total)|grafana_(build_info|api_response_status_total|datasource_request_total|datasource_request_duration_seconds_(bucket|sum|count)|http_request_duration_seconds_(bucket|sum|count))"
+		action        = "keep"
+	}
+
+	// The panels' query path is what a person waits for; the other handlers' durations are not kept.
+	rule {
+		source_labels = ["__name__", "handler"]
+		regex         = "grafana_http_request_duration_seconds_(bucket|sum|count);/api/ds/query"
+		target_label  = "__tmp_keep"
+		replacement   = "1"
+	}
+
+	rule {
+		source_labels = ["__name__", "__tmp_keep"]
+		regex         = "grafana_http_request_duration_seconds_(bucket|sum|count);"
+		action        = "drop"
+	}
+
+	rule {
+		source_labels = ["__name__", "le"]
+		regex         = ".+_bucket;(0\\.005|0\\.01|0\\.025|0\\.075|0\\.75|7\\.5|25|50|100|250|500|1000)"
+		action        = "drop"
+	}
+
+	rule {
+		regex  = "__tmp_keep"
+		action = "labeldrop"
+	}
+}
+
+// This agent: its own component health, the two write queues (metrics to VictoriaMetrics, logs to Loki), the
+// syslog listener of the firewall log (#415) and the GeoIP stage's lines. No Alloy port is opened: the agent's
+// exporter reads its own registry.
+prometheus.exporter.self "alloy" { }
+
+prometheus.scrape "obs_alloy" {
+	targets         = prometheus.exporter.self.alloy.targets
+	job_name        = "alloy"
+	scrape_interval = "60s"
+	forward_to      = [prometheus.relabel.obs_alloy.receiver]
+}
+
+prometheus.relabel "obs_alloy" {
+	forward_to = [prometheus.remote_write.default.receiver]
+
+	rule {
+		source_labels = ["__name__"]
+		regex         = "up|alloy_(build_info|component_controller_running_components|resources_process_resident_memory_bytes|resources_process_cpu_seconds_total)|prometheus_remote_storage_(samples_total|samples_failed_total|samples_dropped_total|samples_pending|queue_highest_sent_timestamp_seconds)|loki_write_(sent_entries_total|dropped_entries_total|dropped_bytes_total)|loki_source_syslog_.+|loki_process_dropped_lines_total"
+		action        = "keep"
+	}
+}
+
+// END observability self-metrics
+
 // BEGIN access probes: written by scripts/access-probes.py from ansible/vars/dns.yml (TASK-104); do not edit here.
 // Access probes (TASK-104): each name as a person or a machine meets it, through the LAN's DNS and the name's
 // front door, the certificate verified (no insecure_skip_verify). Modules: page (a page, never the sign-in),
