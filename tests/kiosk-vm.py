@@ -58,7 +58,8 @@ def test_root():
     for name, value in (("node", '"pve-lab"'), ("name", '"infra-kiosk-01"'), ("cores", "2"), ("memory_mib", "2048"), ("disk_gb", "16"),
                         ("on_boot", "false"), ("disk_datastore", '"local-lvm"')):
         assert re.search(rf"default\s+= {re.escape(value)}\n", variable(variables, name)), name
-    assert "started       = var.started" in main and "on_boot       = var.on_boot" in main and "serial_device = true" in main
+    assert all(re.search(rf"^\s*{k}\s*=\s*{re.escape(v)}", main, re.M) for k, v in
+               (("started", "var.started"), ("on_boot", "var.on_boot"), ("serial_device", "true"), ("agent_timeout", '"2m"')))
     assert re.search(r"default\s+= true\n", variable(variables, "started"))
     # The generic image: the genericcloud kernel (linux-image-cloud-amd64) has no amdgpu.
     assert "debian-13-generic-amd64" in variable(variables, "image_id") and "genericcloud" not in variable(variables, "image_id").split("error_message")[0].split("description")[0]
