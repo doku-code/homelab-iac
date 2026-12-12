@@ -12,7 +12,7 @@ dateCreated: '2026-12-11T00:00:00.000Z'
 
 # Security dashboards
 
-> **ID:** GUIDE-security-dashboards · **Type:** guide · **Status:** current · **Updated:** 2026-12-11 · **Source:** Homelab/homelab-iac · commit [73907371c34c](https://git.doku-lab.net/Homelab/homelab-iac/src/commit/73907371c34c3c4f45bb8258397351134323bf23/docs/guides/security-dashboards.md) · `docs/guides/security-dashboards.md` · [on main](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/docs/guides/security-dashboards.md)
+> **ID:** GUIDE-security-dashboards · **Type:** guide · **Status:** current · **Updated:** 2026-12-11 · **Source:** Homelab/homelab-iac · commit [08de0b126b82](https://git.doku-lab.net/Homelab/homelab-iac/src/commit/08de0b126b8225dd8490f30ee1228fe7d8866e5a/docs/guides/security-dashboards.md) · `docs/guides/security-dashboards.md` · [on main](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/docs/guides/security-dashboards.md)
 
 The Grafana folder **Security** shows what pfSense blocked. Its events come from Loki (`job="pfsense-filterlog"`,
 the [field contract of the pipeline](/docs/guides/firewall-log-pipeline#field-contract) that ships them). Blocked traffic is not a
@@ -21,7 +21,7 @@ confirmed attack, GeoIP locations are approximate and a source address can be sp
 
 | Dashboard | For | Time | Refresh |
 |---|---|---|---|
-| **Security Operations** (`security-operations`) | A wall for one 1080p screen: what is blocked now, the last hour, whether the feed is live | Fixed per panel; the time picker changes nothing | 10 s |
+| **Security Operations** (`security-operations`) | A wall: what is blocked now, the last hour, whether the feed is live; the map and the rate fit one 1080p kiosk screen | Fixed per panel; the time picker changes nothing | 10 s |
 | **Firewall Analytics** (`firewall-analytics`) | Looking into a period: map, sources, events, with filters | Picker, 6 h by default | 1 min |
 
 Loki keeps 7 days: a longer range shows 7 days, and a "previous period" older than that shows nothing.
@@ -35,9 +35,27 @@ dashboards' only link outside Grafana, and a link the viewer may follow, not a r
 
 ## Security Operations
 
-One screen, made to be read from across a room in kiosk mode (`?kiosk`), without scrolling: the live map takes most of
-it, a column of ranked bars beside it, a strip below. Every number is on the Internet side (`zone="wan"`), inbound,
-blocked (`block` or `reject`; `reject` was never observed here).
+Made to be read from across a room, and readable first: the live map is the first and largest thing, two ranked bars
+beside it, then the rate and the sources, the feed's health, two more rankings and the newest events, one row after
+the other. In kiosk mode (`?kiosk`) at 1080p the map, its attribution and the rate are in view without scrolling; the
+page scrolls for the rest (it was first squeezed onto one screen, and the operator found the lower panels unreadable).
+Every number is on the Internet side (`zone="wan"`), inbound, blocked (`block` or `reject`; `reject` was never
+observed here).
+
+**Grid** (24 columns, rows of 30 px; about 80 px a column at 1920 px, 60 px at 1440 px):
+
+| Row (y) | Panels (columns wide × rows high) |
+|---|---|
+| 0 | Live map 16 × 20, with the DB-IP credit under it (16 × 1); beside it Source countries 8 × 10 and Targeted services 8 × 11 |
+| 21 | Blocked inbound per minute 16 × 6, Distinct sources 8 × 6 |
+| 27 | Feed health 24 × 5: three tiles side by side |
+| 32 | Source networks 12 × 9, Most active sources 12 × 9 |
+| 41 | Recent blocked attempts 24 × 9 |
+
+`tests/security-dashboards.py` holds the rules both dashboards follow: a stat tile is 6 columns wide at least and has
+one value for each 6 columns; a bar gauge or a table is at least 8 columns wide (a bar gauge 9 rows high for its six
+bars, a table 8); a timeseries, map or live map at least 12 wide; at most three panels in a row (the credit line is a
+caption); the map first and the largest panel; and in kiosk mode at 1080p the rate ends within 1040 px.
 
 | Panel | Answers | Reads |
 |---|---|---|
@@ -133,7 +151,7 @@ labels, and `.*` means any (an empty box matches only events without the field).
 
 - **Map:** one marker per approximate location, the 300 with the most events, sized by count. The basemap is the
   country outlines of the live map: no map tiles are requested from outside. The count beside it says how many events
-  have a location; 0 beside events means no location data yet.
+  have a location; 0 beside events means no location data yet. The view always shows the whole world (below).
 - **Sources:** countries, addresses, networks (AS), destination ports, protocols, and sources with 5 or more events to
   one port.
 - **Recent events:** the newest 200 events, with column filters. Source and rule cells open Explore for that address
@@ -141,6 +159,25 @@ labels, and `.*` means any (an empty box matches only events without the field).
 
 Without a GeoIP database the country count, the map, the country and network tables and the country column say there
 is no data; everything else reads the same.
+
+**The map's view.** The Geomap's view is `fit`, limited to one layer (`allLayers: false`, `layer: "countries"`, 3 %
+padding): the **basemap's own outlines**, a constant file, never the events, the filters or the range. That fits the
+whole world (the file's extent: 360° by 55.6° S to 83.7° N, about 1.55 to 1) at any panel size, and the panel is 16
+columns by 20 rows (about 1.7 to 1 at 1920 px) with the two counts stacked beside it, so little is left empty at the
+sides; a wider panel would show copies of the world on each side (the Geomap repeats the basemap). A fixed view
+(`coords`, latitude, longitude and zoom, as before) cannot follow the panel's size: its world is about 780 px wide
+whatever the panel is. What the Grafana 13.3.1 source says (read at the tag, `GeomapPanel.tsx`, `view.ts`,
+`utils/getLayersExtent.ts`, `layers/data/geojsonLayer.ts`):
+
+- The fit takes the extent of the named layer's vector source (`getLayersExtent`), computes the resolution for it from
+  the map's size and adds the padding. The basemap is a `VectorImage` whose source loads from Grafana's own
+  `public/homelab-geo/world-110m.geojson`: no new query, no data source and no hidden layer is needed.
+- It is applied when the map is created and again at **each data change** (`dataChanged`), to the same constant extent,
+  so the view never follows the events; it is not applied again when the panel is resized, so after a resize the view
+  keeps its old scale until the next refresh (1 min). Someone who pans or zooms with the buttons is put back at the
+  next refresh.
+- It is skipped while the extent is empty: when the data arrives before the outlines have loaded, the first view is
+  Grafana's default (zoom 1 at 0°, 0°) until the next refresh. **Only a rendering shows how often that happens.**
 
 **Limit.** Loki refuses a metric query that answers more series than `max_query_series`, and a top-N by source
 address counts every distinct address of the range before `topk` keeps the largest. Observed on real events
@@ -203,10 +240,20 @@ them every panel but the map, the ticker and the most active sources says there 
 4. Arcs come one by one, not in bursts every 10 s; nothing moves when nothing is blocked (the browser's performance
    panel shows no frames then); the status line's delay is about 15 s and `late` stays near 0 while the tab is visible.
    **Smoothness is for the eye: no test here can show it.**
-5. The page fits one 1080p screen in kiosk mode without scrolling, and the bars, names and numbers read from a few
-   metres away.
+5. In kiosk mode at 1080p the map, its credit and the rate are in view without scrolling; every panel has room for its
+   content at 1920×1080, 2560×1440 and 1440×900 (a panel squeezed to invisibility was the operator's finding), and
+   the names and numbers read from a few metres away.
 6. The ranked bars agree with Firewall Analytics over the last hour (the port and network bars can be slightly lower:
    top 25 per minute); the service names show with the port number; the ticker lists the newest events.
 7. Feed health: last event under 2 min, GeoIP database age in days, parse failures 0. With a test instance's Loki
    stopped, the map says it is not live within 30 s and last event turns red within 10 min.
 8. Loki's and Grafana's load with the page open: two Loki queries every 10 s, none cancelled.
+
+## What was verified, and how
+
+| What | How | Result |
+|---|---|---|
+| Layout rules (widths, heights, panels per row, map first and largest, the rate in view in kiosk at 1080p) | `tests/security-dashboards.py` asserts them on the JSON of both dashboards | Pass; the layout before work package #423 fails them |
+| The Geomap's view is the basemap's extent, no centre, no zoom, a panel about as wide as the world is high | The same test, and the Grafana 13.3.1 source read (above) | Pass; **not rendered** |
+| The live map's code | `tests/security-map.py` under Node | Pass; smoothness is not shown by it |
+| Rendered dashboards at 1920×1080, 2560×1440, 1440×900, kiosk and 2560×720 | Not by this change: it needs the read-only Grafana identity that work package #427 decides | **Not verified**; the lead takes the screenshots and what they show is corrected here |
