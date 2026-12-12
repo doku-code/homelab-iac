@@ -12,7 +12,7 @@ dateCreated: '2026-12-11T00:00:00.000Z'
 
 # Security dashboards
 
-> **ID:** GUIDE-security-dashboards · **Type:** guide · **Status:** current · **Updated:** 2026-12-11 · **Source:** Homelab/homelab-iac · commit [08de0b126b82](https://git.doku-lab.net/Homelab/homelab-iac/src/commit/08de0b126b8225dd8490f30ee1228fe7d8866e5a/docs/guides/security-dashboards.md) · `docs/guides/security-dashboards.md` · [on main](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/docs/guides/security-dashboards.md)
+> **ID:** GUIDE-security-dashboards · **Type:** guide · **Status:** current · **Updated:** 2026-12-11 · **Source:** Homelab/homelab-iac · commit [5498dbff8f4e](https://git.doku-lab.net/Homelab/homelab-iac/src/commit/5498dbff8f4ebe348f8849e0af2e42e4e5f891a1/docs/guides/security-dashboards.md) · `docs/guides/security-dashboards.md` · [on main](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/docs/guides/security-dashboards.md)
 
 The Grafana folder **Security** shows what pfSense blocked. Its events come from Loki (`job="pfsense-filterlog"`,
 the [field contract of the pipeline](/docs/guides/firewall-log-pipeline#field-contract) that ships them). Blocked traffic is not a
@@ -61,8 +61,8 @@ caption); the map first and the largest panel; and in kiosk mode at 1080p the ra
 |---|---|---|
 | Live map | What is being blocked now, from roughly where | Loki: the events of the last 30 s |
 | Source countries (1 h) | Where the blocked sources are, approximately | VictoriaMetrics, `…:country:count1m` |
-| Targeted services (1 h) | What is being tried: the service usually found on the port (`SSH · 22`, `RDP · 3389`, `port 8443` when unnamed) | VictoriaMetrics, `…:port:count1m` |
-| Source networks (1 h) | Which networks (AS) the sources belong to | VictoriaMetrics, `…:network:count1m` |
+| Targeted services (1 h) | What is being tried: the service usually found on the port (`SSH · 22`, `RDP · 3389`, `port 8443` when unnamed) | VictoriaMetrics, `…:port:count1h` |
+| Source networks (1 h) | Which networks (AS) the sources belong to | VictoriaMetrics, `…:network:count1h` |
 | Blocked inbound per minute | Is it busier than usual: the mean of the last ten minutes (0 after ten quiet minutes) against the same time yesterday (no data until a day is recorded), the last hour as a line | VictoriaMetrics, `pfsense:firewall_events:count1m` |
 | Distinct sources (1 h) | How many addresses, the last 6 hours as a line | VictoriaMetrics, `…:sources:count1h` |
 | Most active sources (1 h) | The five addresses with the most blocked events | Loki, one instant query |
@@ -71,9 +71,11 @@ caption); the map first and the largest panel; and in kiosk mode at 1080p the ra
 
 The metrics are recorded once a minute by Loki's ruler from the same logs (work package #416's contract: `pfsense:…`
 names; no metric carries an address). So a ranking is at most a minute old, and "last hour" is the sum of the last 60
-one-minute samples. The port and network rankings add up each minute's 25 largest, so they are lower bounds: in a
-burst over many ports or networks, the minutes in which one was not among the 25 are not counted, and one never among
-them is left out. "Most active" ranks by events in the hour, not by how many minutes a
+one-minute samples, except for the ports and the networks (#429): Loki ranks those over the hour itself, once a minute,
+and records the 10 largest (`…:count1h`); the panel reads their latest value (`last_over_time` over 3 minutes, so that
+one missed evaluation does not blank it) and shows six, never adding the values up. Their counts are the hour's true
+counts, not lower bounds; a port or network outside the hour's top 10 is not shown, as it would not be among the six.
+"Most active" ranks by events in the hour, not by how many minutes a
 source was seen: that would take a Loki range query or addresses as metrics, both excluded.
 
 A service name says what usually listens on that port, not what the sender meant; the number is always beside it.
@@ -243,8 +245,8 @@ them every panel but the map, the ticker and the most active sources says there 
 5. In kiosk mode at 1080p the map, its credit and the rate are in view without scrolling; every panel has room for its
    content at 1920×1080, 2560×1440 and 1440×900 (a panel squeezed to invisibility was the operator's finding), and
    the names and numbers read from a few metres away.
-6. The ranked bars agree with Firewall Analytics over the last hour (the port and network bars can be slightly lower:
-   top 25 per minute); the service names show with the port number; the ticker lists the newest events.
+6. The ranked bars agree with Firewall Analytics over the last hour (the port and network bars are Loki's own count over
+   the hour, at most a minute old; Analytics counts to the second); the service names show with the port number; the ticker lists the newest events.
 7. Feed health: last event under 2 min, GeoIP database age in days, parse failures 0. With a test instance's Loki
    stopped, the map says it is not live within 30 s and last event turns red within 10 min.
 8. Loki's and Grafana's load with the page open: two Loki queries every 10 s, none cancelled.
