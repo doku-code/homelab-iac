@@ -110,6 +110,10 @@ def test_pod_network():
     assert values["operator"]["replicas"] == 1, "one replica per service"
     assert values["hubble"]["relay"]["enabled"] is values["hubble"]["ui"]["enabled"] is True
     assert values["hubble"]["tls"]["auto"]["method"] == "cronJob", "certificates renew without cert-manager"
+    # The flow metric names the workload on each side (#428), never a pod or an address: bounded by the pairs seen.
+    flow = [m for m in values["hubble"]["metrics"]["enabled"] if m.split(":")[0] == "flow"]
+    context = "workload-name|reserved-identity"
+    assert flow == [f"flow:sourceContext={context};destinationContext={context}"], flow
 
     # Flannel remains selectable (a rebuild from an old revision): then k3s is left exactly as bundled.
     flannel = yaml.safe_load(render("config.yaml.j2", {**base, "k3s_cni": "flannel"}))

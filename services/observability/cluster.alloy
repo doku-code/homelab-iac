@@ -463,7 +463,7 @@ prometheus.relabel "cilium" {
 
 	rule {
 		source_labels = ["__name__"]
-		regex         = "up|cilium_version|cilium_unreachable_nodes|cilium_unreachable_health_endpoints|cilium_node_health_connectivity_status|cilium_endpoint_state|cilium_controllers_failing|cilium_errors_warnings_total|cilium_bpf_map_pressure|cilium_drop_count_total|cilium_forward_count_total|cilium_policy|cilium_policy_endpoint_enforcement_status|cilium_ip_addresses|cilium_ipam_capacity|cilium_process_resident_memory_bytes|cilium_operator_(errors_warnings_total|unmanaged_pods|process_resident_memory_bytes)|hubble_(drop_total|tcp_flags_total|dns_.+|lost_events_total)"
+		regex         = "up|cilium_version|cilium_unreachable_nodes|cilium_unreachable_health_endpoints|cilium_node_health_connectivity_status|cilium_endpoint_state|cilium_controllers_failing|cilium_errors_warnings_total|cilium_bpf_map_pressure|cilium_drop_count_total|cilium_forward_count_total|cilium_policy|cilium_policy_endpoint_enforcement_status|cilium_ip_addresses|cilium_ipam_capacity|cilium_process_resident_memory_bytes|cilium_operator_(errors_warnings_total|unmanaged_pods|process_resident_memory_bytes)|hubble_(drop_total|tcp_flags_total|dns_.+|lost_events_total|flows_processed_total)"
 		action        = "keep"
 	}
 }

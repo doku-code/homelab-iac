@@ -1698,6 +1698,7 @@ def charts_and_collectors():
     assert 'replacement   = "$1:2381"' in cluster and "apiserver_request_duration_seconds_bucket" not in cluster
     # The pod network (Cilium, ADR-019): agents, flow metrics and operator on the node address, state and drops only (no histogram).
     assert 'job_name        = "cilium"' in cluster and 'regex         = "9962|9963|9965"' in cluster and "_bucket" not in keep_regexes(cluster)[-1]
+    assert "|flows_processed_total)" in keep_regexes(cluster)[-1], "the observed workload pairs (#428)"
     assert {"CiliumAgentDown", "CiliumNodeUnreachable", "CiliumMapAlmostFull", "CiliumPolicyDrops"} <= {r["alert"] for r in rules}
     # The edge proxy pair (ADR-020), outside k3s: both containers scraped by name, the shared address and each container probed, three alerts.
     edge_keep = infra.split('prometheus.relabel "edge"')[1].split("}\n}")[0]
