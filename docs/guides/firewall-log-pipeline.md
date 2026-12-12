@@ -272,16 +272,22 @@ Compose network. Reference: [Loki ruler](../reference/external/loki-3-6-ruler-re
 |---|---|---|
 | `pfsense:firewall_events:count1m` | `zone, action, direction, protocol` | parsed events in the last minute |
 | `pfsense:firewall_blocked_inbound:country:count1m` | `src_country_code, src_country` | blocked inbound, by source country |
-| `pfsense:firewall_blocked_inbound:port:count1m` | `dst_port, protocol` | blocked inbound, by destination port, the 25 largest of the minute |
-| `pfsense:firewall_blocked_inbound:network:count1m` | `src_asn, src_as_org` | blocked inbound, by source network, the 25 largest of the minute |
+| `pfsense:firewall_blocked_inbound:port:count1h` | `dst_port, protocol` | blocked inbound in the last hour, by destination port, the 10 largest |
+| `pfsense:firewall_blocked_inbound:network:count1h` | `src_asn, src_as_org` | blocked inbound in the last hour, by source network, the 10 largest |
 | `pfsense:firewall_blocked_inbound:sources:count1h` | none | distinct source addresses in the last hour |
 | `pfsense:firewall_parse_failed:count1m` | none | lines that did not parse |
 
 - **No metric carries a source address.** The count of distinct addresses is made by Loki and only the number is stored;
   addresses stay in Loki, under its seven-day retention.
-- **What the top 25 leave out.** In a minute with more than 25 destination ports (or networks) with blocked events, the
-  smaller ones are not recorded; their events are in `pfsense:firewall_events:count1m`, which has no port or network. A
-  port that is never among the 25 largest of any minute is never in the series. The country series has no top-N (a few
+- **What the top 10 leave out (#429).** Ports and networks are ranked by Loki over the hour, every minute, and only the
+  10 largest are recorded (at most 10 series per rule and minute, far under the group's `limit`); a `count1h` value is
+  the hour's count, read as its latest value, never summed. A port outside the hour's top 10 is not in the series; its
+  events are in `pfsense:firewall_events:count1m`, which has no port or network. The rule is bounded by what it creates:
+  a series appears only when a port or network enters the top 10 (measured on the live platform over four hours: 56
+  ports and 17 networks; the earlier per-minute top 25 created 1,866 and 158, nearly a series per scanned port, about
+  11,000 a day). Each of the two rules reads one hour of the stream (about 1,100 lines) a minute, as `sources:count1h`
+  does. **Old names:** `…:port:count1m` and `…:network:count1m` were removed from the rule file; the series already
+  written stay in VictoriaMetrics until their 90 days end (nothing is deleted), and nothing reads them. The country series has no top-N (a few
   hundred countries at most).
 - **Events without the field** (no GeoIP database yet, ICMP without a port) are not in the series that groups by it, and
   the series are empty until a database is in place.
@@ -305,7 +311,7 @@ failing remote write.
 **Rollback**: delete `rules/fake/firewall-metrics.yml` on the VM (`{{ observability_data }}/loki/rules/fake/`), remove the
 `remote_write` block of `loki.yml`, restart Loki; or revert the change and run the role. The recorded series stay in
 VictoriaMetrics until their retention ends (90 days); to delete them: `curl localhost:8428/api/v1/admin/tsdb/delete_series
--d 'match[]={__name__=~"pfsense:.*"}'`. Nothing else depends on them but the Security Operations page of #417.
+-d 'match[]={__name__=~"pfsense:.*"}'`. Nothing else depends on them but the Security Operations page of #417 (its port and network panels read the `count1h` ones since #429).
 
 ## pfSense settings
 

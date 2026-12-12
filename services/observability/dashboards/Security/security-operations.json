@@ -278,7 +278,7 @@
       "id": 4,
       "type": "bargauge",
       "title": "Targeted services (1 h)",
-      "description": "Blocked inbound events of the last hour by destination port, named by the service usually found there; the number is the port. A name says what is usually listening on that port, not what was meant. Each minute keeps only its 25 largest ports, so these are lower bounds: in a burst over many ports, a port's events in the minutes it was not among the 25 are not counted, and a port never among them is left out.",
+      "description": "Blocked inbound events of the last hour by destination port, named by the service usually found there; the number is the port. A name says what is usually listening on that port, not what was meant. Ranked by Loki over the hour once a minute (the 10 largest are kept, the panel shows six), so the ranking is at most a minute old.",
       "datasource": {
         "type": "prometheus",
         "uid": "prometheus"
@@ -298,7 +298,7 @@
             "type": "prometheus",
             "uid": "prometheus"
           },
-          "expr": "sort_desc(topk(6, sum by (dst_port) (sum_over_time(pfsense:firewall_blocked_inbound:port:count1m[1h]))))",
+          "expr": "sort_desc(topk(6, sum by (dst_port) (last_over_time(pfsense:firewall_blocked_inbound:port:count1h[3m]))))",
           "legendFormat": "",
           "instant": true,
           "range": false,
@@ -584,7 +584,7 @@
       "id": 5,
       "type": "bargauge",
       "title": "Source networks (1 h)",
-      "description": "Blocked inbound events of the last hour by the network (autonomous system) the source address belongs to, from the GeoIP database. Each minute keeps only its 25 largest networks, so these are lower bounds: in a burst from many networks, a network's events in the minutes it was not among the 25 are not counted, and a network never among them is left out. A hosting network often carries many unrelated customers.",
+      "description": "Blocked inbound events of the last hour by the network (autonomous system) the source address belongs to, from the GeoIP database. Ranked by Loki over the hour once a minute (the 10 largest are kept, the panel shows six), so the ranking is at most a minute old. A hosting network often carries many unrelated customers.",
       "datasource": {
         "type": "prometheus",
         "uid": "prometheus"
@@ -604,7 +604,7 @@
             "type": "prometheus",
             "uid": "prometheus"
           },
-          "expr": "sort_desc(topk(6, sum by (src_as_org, src_asn) (sum_over_time(pfsense:firewall_blocked_inbound:network:count1m[1h]))))",
+          "expr": "sort_desc(topk(6, sum by (src_as_org, src_asn) (last_over_time(pfsense:firewall_blocked_inbound:network:count1h[3m]))))",
           "legendFormat": "",
           "instant": true,
           "range": false,
