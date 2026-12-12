@@ -448,7 +448,9 @@ class Guest:
     }
 
     def __init__(self, env_file):
-        self.dir = Path(tempfile.mkdtemp())
+        # A short directory: the Wayland socket's path must fit AF_UNIX's 108 bytes, which a long TMPDIR (the merge
+        # gate's run directory) exceeds.
+        self.dir = Path(tempfile.mkdtemp(prefix="k", dir="/tmp" if os.access("/tmp", os.W_OK) else None))
         (self.dir / "bin").mkdir()
         for name, body in self.STUBS.items():
             path = self.dir / "bin" / name
@@ -827,7 +829,7 @@ def check_playbook():
     result = subprocess.run([str(ROOT / ".venv/bin/ansible-playbook"), "--syntax-check", "-i", str(ROOT / "ansible/inventories/homelab.yml"),
                              str(PLAYBOOK)], capture_output=True, text=True, cwd=ROOT)
     assert result.returncode == 0, result.stdout + result.stderr
-    assert "\nkiosk-check:\n" in MAKEFILE and "tests/kiosk.py" in MAKEFILE
+    assert "\nkiosk-role-check:\n" in MAKEFILE and "tests/kiosk.py" in MAKEFILE
     print("PASS: the playbook for the group kiosk with the Alloy agent's textfile directory and units, syntax checked; "
           "make kiosk-configure needs KIOSK_CONFIGURE_APPROVED=yes")
 

@@ -150,7 +150,7 @@ scripts/secrets.py run /kiosk -- make kiosk-configure KIOSK_CONFIGURE_APPROVED=y
 The inventory comes from the kiosk VM's root (`KIOSK_DIR`, default `terraform/stacks/kiosk`, output
 `ansible_inventory`), or from `KIOSK_INVENTORY=<file with the group kiosk>`. Add `KIOSK_ANSIBLE_ARGS=--check` for a dry
 run. To rotate the token: change it in the store, then run the same command. nginx is reloaded, and the browser keeps
-its page. `make kiosk-check` runs the offline tests.
+its page. `make kiosk-role-check` runs the offline tests.
 
 ## Health
 

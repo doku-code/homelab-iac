@@ -3799,13 +3799,13 @@ homepage-deploy:
 # KIOSK_ANSIBLE_ARGS passes extra arguments to ansible-playbook, e.g. --check.
 # ─────────────────────────────────────────────
 
-KIOSK_DIR ?= terraform/stacks/kiosk
 KIOSK_INVENTORY ?=
 
-.PHONY: kiosk-check kiosk-configure
+.PHONY: kiosk-role-check kiosk-configure
 
-# Offline only: the playbook's syntax and the role's rendered units, flags, policies and supervision.
-kiosk-check:
+# Offline only: the playbook's syntax and the role's rendered units, flags, policies and supervision (kiosk-check is the
+# VM root's, #465).
+kiosk-role-check:
 	$(ANSIBLE) ansible/playbooks/configure-kiosk.yml --syntax-check -i ansible/inventories/homelab.yml
 	$(VENV)/bin/python tests/kiosk.py
 
