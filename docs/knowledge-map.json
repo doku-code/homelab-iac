@@ -8360,7 +8360,8 @@
         "Live map files",
         "Files",
         "Deploying and checking the other panels",
-        "Deploying and checking the live map"
+        "Deploying and checking the live map",
+        "What was verified, and how"
       ],
       "relations": {
         "source_paths": [
