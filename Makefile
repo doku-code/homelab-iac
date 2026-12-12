@@ -3152,7 +3152,7 @@ openproject-status:
 NETBOX_SECRET_INPUTS := NETBOX_SECRET_KEY NETBOX_API_TOKEN_PEPPER NETBOX_SUPERUSER_PASSWORD NETBOX_VALKEY_PASSWORD PG_APP_NETBOX_PASSWORD SSO_NETBOX_CLIENT_SECRET
 NETBOX_SYNC := $(VENV)/bin/python scripts/netbox-sync.py
 
-.PHONY: netbox-autosync netbox-autosync-install
+.PHONY: netbox-autosync netbox-autosync-install topology-model-print
 .PHONY: netbox-check netbox-deploy netbox-identities netbox-discover netbox-discover-hardware netbox-discover-tailscale netbox-plan netbox-apply netbox-prune netbox-inventory netbox-export netbox-docs
 
 # Offline: renders the pinned chart with our values (needs the chart download) and runs the inventory
@@ -3226,6 +3226,14 @@ netbox-autosync:
 	@$(NETBOX_SYNC) discover doku-lab
 	@$(NETBOX_SYNC) discover-hardware >/dev/null || echo "hardware facts not refreshed (a host did not answer); the last ones are used" >&2
 	@$(NETBOX_SYNC) apply
+	@$(VENV)/bin/python scripts/topology-model.py push || echo "topology model not published this run (reason above); the last one stays" >&2
+
+# The topology model as the inventory job pushes it (scripts/topology-model.py; docs/architecture/topology-in-grafana.md):
+# reads NetBox with the read-only token, the Git declarations and the job's own observations; prints the counts by
+# kind and confidence, and with TOPOLOGY_SERIES=--series every series. Pushes nothing.
+#   scripts/secrets.py run /netbox -- make topology-model-print [TOPOLOGY_SERIES=--series]
+topology-model-print:
+	$(VENV)/bin/python scripts/topology-model.py print $(TOPOLOGY_SERIES)
 
 # Installs and starts the timer for this user (units in services/netbox/autosync/), and lets it run without an
 # open session. `systemctl --user list-timers netbox-autosync.timer`; log: `journalctl --user -u netbox-autosync`.

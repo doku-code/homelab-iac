@@ -71,7 +71,7 @@ The table lists paths, never values.
 | `/k3s` | `make k3s-cluster-configure` |
 | `/media` | `make homepage-jellyfin-key`, `make media-configure`, `make media-connect` |
 | `/monitoring` | `make observability-configure` |
-| `/netbox` | `make netbox-apply`, `make netbox-autosync`, `make netbox-deploy`, `make netbox-docs`, `make netbox-export`, `make netbox-identities`, `make netbox-inventory`, `make netbox-plan`, `make netbox-prune`, `make os-patching-report`, `make windmill-bootstrap` |
+| `/netbox` | `make netbox-apply`, `make netbox-autosync`, `make netbox-deploy`, `make netbox-docs`, `make netbox-export`, `make netbox-identities`, `make netbox-inventory`, `make netbox-plan`, `make netbox-prune`, `make os-patching-report`, `make topology-model-print`, `make windmill-bootstrap` |
 | `/openproject` | `make openproject-deploy`, `make openproject-secrets` |
 | `/pbs` | `make homepage-pbs-token`, `make pbs-config-backup`, `make pbs-configure`, `make pbs-forget-check`, `make pbs-iso`, `make pbs-key-check`, `make pbs-keys`, `make pbs-proxmox-apply`, `make pbs-proxmox-plan`, `make pbs-proxmox-plan-api`, `make pbs-restore-test` |
 | `/phase` | `make phase-configure` |

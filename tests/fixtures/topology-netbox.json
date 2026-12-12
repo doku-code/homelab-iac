@@ -1,0 +1,48 @@
+{
+ "_comment": "An invented site for tests/topology-model.py: NetBox lists as its API returns them, cut to the fields the projection reads. Private range 10.20.0.0/16 only; 203.0.113.0/24 and 198.51.100.7 stand for public space and must never reach the model.",
+ "devices": [
+  {"id": 1, "name": "sw-a", "role": {"slug": "switch"}, "last_updated": "2026-12-01T10:00:00Z"},
+  {"id": 2, "name": "hv-1", "role": {"slug": "hypervisor"}, "last_updated": "2026-12-01T10:00:00Z"},
+  {"id": 3, "name": "hv-2", "role": {"slug": "hypervisor"}, "last_updated": "2026-12-01T10:00:00Z"},
+  {"id": 4, "name": "fw-1", "role": {"slug": "router"}, "last_updated": "2026-12-01T10:00:00Z"},
+  {"id": 5, "name": "lonely-1", "role": {"slug": "access-point"}, "last_updated": "2026-12-01T10:00:00Z"}
+ ],
+ "interfaces": [
+  {"id": 11, "name": "1", "device": {"id": 1, "name": "sw-a"}},
+  {"id": 12, "name": "2", "device": {"id": 1, "name": "sw-a"}},
+  {"id": 13, "name": "3", "device": {"id": 1, "name": "sw-a"}},
+  {"id": 14, "name": "4", "device": {"id": 1, "name": "sw-a"}},
+  {"id": 21, "name": "nic0", "device": {"id": 2, "name": "hv-1"}},
+  {"id": 22, "name": "nic1", "device": {"id": 2, "name": "hv-1"}},
+  {"id": 31, "name": "nic0", "device": {"id": 3, "name": "hv-2"}},
+  {"id": 41, "name": "lan", "device": {"id": 4, "name": "fw-1"}},
+  {"id": 42, "name": "wan", "device": {"id": 4, "name": "fw-1"}}
+ ],
+ "cables": [
+  {"id": 101, "a_terminations": [{"object_type": "dcim.interface", "object_id": 21}], "b_terminations": [{"object_type": "dcim.interface", "object_id": 11}],
+   "tags": [{"slug": "observed"}], "last_updated": "2026-12-01T10:00:00Z"},
+  {"id": 102, "a_terminations": [{"object_type": "dcim.interface", "object_id": 31}], "b_terminations": [{"object_type": "dcim.interface", "object_id": 12}],
+   "tags": [{"slug": "observed"}], "last_updated": "2026-12-02T10:00:00Z"},
+  {"id": 103, "a_terminations": [{"object_type": "dcim.interface", "object_id": 13}], "b_terminations": [{"object_type": "dcim.interface", "object_id": 41}],
+   "tags": [], "last_updated": "2026-12-01T10:00:00Z"}
+ ],
+ "prefixes": [
+  {"id": 201, "prefix": "10.20.0.0/24"},
+  {"id": 202, "prefix": "10.20.0.0/16"},
+  {"id": 203, "prefix": "203.0.113.0/24"}
+ ],
+ "addresses": [
+  {"id": 301, "address": "10.20.0.11/24", "assigned_object_type": "dcim.interface", "assigned_object": {"id": 21, "device": {"id": 2}}},
+  {"id": 302, "address": "10.20.0.12/24", "assigned_object_type": "dcim.interface", "assigned_object": {"id": 31, "device": {"id": 3}}},
+  {"id": 303, "address": "10.20.0.1/24", "assigned_object_type": "dcim.interface", "assigned_object": {"id": 41, "device": {"id": 4}}},
+  {"id": 304, "address": "198.51.100.7/32", "assigned_object_type": "dcim.interface", "assigned_object": {"id": 42, "device": {"id": 4}}},
+  {"id": 305, "address": "10.20.0.31/24", "assigned_object_type": "virtualization.vminterface", "assigned_object": {"id": 1, "virtual_machine": {"id": 401}}},
+  {"id": 306, "address": "10.20.0.32/24", "assigned_object_type": "virtualization.vminterface", "assigned_object": {"id": 2, "virtual_machine": {"id": 402}}},
+  {"id": 307, "address": "10.20.0.50/24", "assigned_object_type": null, "assigned_object": null}
+ ],
+ "vms": [
+  {"id": 401, "name": "app-1", "device": {"id": 2}, "role": {"slug": "web"}, "cluster": {"name": "lab"}, "last_updated": "2026-12-01T10:00:00Z"},
+  {"id": 402, "name": "app-2", "device": {"id": 3}, "role": {"slug": "web"}, "cluster": {"name": "lab"}, "last_updated": "2026-12-03T10:00:00Z"},
+  {"id": 403, "name": "orphan-vm", "device": null, "role": null, "cluster": {"name": "lab"}, "last_updated": "2026-12-01T10:00:00Z"}
+ ]
+}

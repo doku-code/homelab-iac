@@ -255,7 +255,7 @@ def one_state_module():
 # in its JSON-escaped forms; these scripts send through it.
 HTTP_CALLERS = ("authentik-admin.py", "windmill-admin.py", "forgejo-external-wiki.py", "media-connect.py", "wiki-admin.py",
                 "garage-buckets.py", "ci-collector.py", "sdk-release-upload.py", "netbox-sync.py", "sso-check.py",
-                "home-assistant-config.py", "homepage-jellyfin-key.py")
+                "home-assistant-config.py", "homepage-jellyfin-key.py", "topology-model.py")
 REDIRECT_RULES = ("sso-check.py", "openproject_web.py", "garage-selftest.py", "forgejo-external-wiki.py",
                   "sdk-release-upload.py", "ci-collector.py", "openproject_api.py")
 REDACTIONS = ("media-connect.py", "sdk-release-upload.py", "wiki-browser-check.py")

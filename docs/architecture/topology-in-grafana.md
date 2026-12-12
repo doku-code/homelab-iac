@@ -11,7 +11,7 @@ tags: [architecture, observability, topology, grafana, netbox, network]
 component: observability
 related: [ARCH-platform, ADR-016, ADR-018, ADR-019, ADR-020, ADR-032, DOC-infrastructure-inventory, REF-grafana-network-topology-exporter-1-0-0-snmp-topology-discov, REF-scanopy-the-four-topology-views-as-the-reference-experience, REF-grafana-13-node-graph-and-sql-expressions-for-topology, REF-grafana-network-map-panels-esnet-network-map-3-1-0-and-mapgl, REF-grafana-business-charts-7-3-0-on-grafana-13-3-1, REF-cilium-1-20-5-hubble-metrics-with-source-and-destination-con]
 related_decisions: [ADR-016, ADR-018, ADR-032]
-related_implementations: [scripts/netbox-sync.py, scripts/host-facts.py, scripts/job_metrics.py, services/observability/snmp.yml, services/observability/panels, ansible/roles/k3s/templates/cilium.yaml.j2]
+related_implementations: [scripts/topology-model.py, tests/topology-model.py, scripts/netbox-sync.py, scripts/host-facts.py, scripts/job_metrics.py, services/observability/snmp.yml, services/observability/panels, ansible/roles/k3s/templates/cilium.yaml.j2]
 ---
 
 # Topology in Grafana
@@ -98,7 +98,11 @@ Entity ids (stable, from names NetBox and Git already use; one namespace):
 | vm | `vm/<netbox vm name>` | workloads |
 | k3s node | the VM itself (`vm/k3s-server-01`): one entity, the k3s role is an attribute | workloads |
 | namespace, workload | `ns/<namespace>`, `wl/<namespace>/<kind>/<name>` | workloads |
-| service | `svc/<name>` (the name of `edge.yml`, `dns.yml`, `postgresql-apps.yml`) | applications |
+| service | `svc/<name>` (the name of `edge.yml`, `postgresql-apps.yml`, a Garage key's store path) | applications |
+| bucket | `bucket/<name>` (`services/garage/buckets.yaml`), inside `svc/garage` | applications |
+
+A link's id is `<kind>:<source>><target>` (`cable:port/hv-1/nic0>port/sw-a/1`); a cable's ends are ordered by id, so
+the id does not depend on which end NetBox calls A.
 
 Series (bounded labels only; no address, port number of traffic, or free text is a label):
 
@@ -112,11 +116,14 @@ homelab_topology_snapshot_timestamp_seconds{producer="netbox-autosync"} <time of
 - `kind` of an edge: `cable` (L2), `member` (address in prefix, L3), `contains` (port in device, VM on host,
   workload on node), `route` (name to backend), `uses` (application to database or bucket), `flow` (observed
   traffic, from Hubble at query time, not pushed).
-- `evidence`: `lldp-heard`, `netbox-entered`, `proxmox`, `kube-state-metrics`, `git-edge`, `git-postgresql`,
-  `git-garage`, `hubble`, `switch-snmp`.
+- `evidence`: `lldp-heard`, `netbox-entered`, `netbox-ipam` (membership by address), `proxmox`, `git-edge`,
+  `git-postgresql`, `git-garage`; later `kube-state-metrics`, `hubble`, `switch-snmp` (joined at query time, not
+  pushed).
 - `confidence`:
-  - **confirmed**: two independent sources agree (an LLDP-heard cable also entered by a person; a declared route
-    whose backend answers its probe; later, both ends of a cable reporting);
+  - **confirmed**: two independent sources agree (an LLDP-heard cable whose ports the switch reports up; a declared
+    route whose backend answers its probe; later, both ends of a cable reporting). The projection never pushes it
+    (#430): NetBox records a cable once, either heard or entered, so the second source is always a live series and
+    `confirmed` is assigned in the view's query;
   - **observed**: one machine reported it (LLDP heard, Proxmox placement, `kube_pod_info`, Hubble);
   - **declared**: a person or Git says so (entered cable, route, database grant), nothing observed it yet;
   - **inferred**: derived by a rule (an address inside a prefix). Drawn only as membership in L3, **never as a
@@ -142,8 +149,15 @@ the `instance` label of node_exporter, which is the short host name, equal to th
   timestamp.
 - Every query uses `last_over_time(…[7d])`: a failed run, a down workstation or a down k3s (NetBox) never empties
   the picture; the last pushed model stays drawn.
-- `homelab_topology_last_seen_timestamp_seconds` per entity and edge: for observed evidence the time the machine last
-  reported it (the host-facts file of that host, Proxmox's listing, the push time for declarations). The panel draws
+- `homelab_topology_last_seen_timestamp_seconds` per entity and edge, from what each source carries (#430):
+
+  | Evidence | Last seen |
+  |---|---|
+  | `lldp-heard` cable | the time of the newest hardware facts (`.local/netbox/hardware-<host>.json`, written only after a successful read) of a host at either end that still hears a neighbour on that port; a cable no host hears any more keeps NetBox's `last_updated` of the record (when the sync wrote it), so it turns stale |
+  | `proxmox` VM and its place on a host | the time of the Proxmox snapshot (`.local/netbox/observed-<source>.json`, written only after a successful read) when it lists the VM; else the VM record's `last_updated` |
+  | `netbox-entered`, `netbox-ipam`, `git-*` | the time of the read: a declaration holds for as long as its source says so, and is re-read every run |
+
+  The panel draws
   an entity **stale** (grey outline, dashed edges, "last seen 3 h ago" in the tooltip) when it is older than 45
   minutes (three runs) and keeps it for 7 days, then drops it. A host that did not answer this run keeps its last
   hardware facts (as `netbox-autosync` already does: "the last ones are used").
@@ -151,6 +165,36 @@ the `instance` label of node_exporter, which is the short host name, equal to th
   pattern as `AutomationJobStale`), and a banner in the dashboard.
 - Live state (port down, VM stopped, probe failing) is shown from its own series and is never confused with model
   staleness: a down port is red, a stale edge is grey.
+
+### What is built (#430)
+
+- `scripts/topology-model.py`: three parts kept apart. **Read**: NetBox's six lists (devices, interfaces, cables,
+  prefixes, IP addresses, virtual machines) with `NETBOX_READ_TOKEN` (GET only, pages of 250, each list read to its
+  announced count, 30 s per request), the three declaration files, the job's own observation files. **Project**: a
+  pure function of those inputs and the time. **Push**: the whole model in one request through
+  `scripts/job_metrics.py` (`TOPOLOGY_METRICS_URL=off` disables it). The helper sends the text as given, so the
+  script escapes label values itself (backslash, double quote, newline); ids hold `/`, `:` and `>`, which the text
+  format carries unchanged.
+- `make netbox-autosync` runs `topology-model.py push` after `netbox-sync.py apply`, and ignores its status: the
+  inventory sync's result, and the job-success metric its unit pushes, stay what they were. The unit already runs under
+  the store paths `/pve-management /netbox`, which carry the read token: no new credential, no new timer.
+- **All or nothing**: a list that fails, times out or ends short of its count, an unreadable local file, or two
+  entities that clean to one id publish nothing; the reason is printed, the previous model stays.
+- **Address space**: a prefix or an address outside private, shared (the tailnet), loopback and link-local space is
+  left out and counted by NetBox id; documentation ranges count as outside.
+- **Names** become labels through a fixed character set (`[A-Za-z0-9._@+-]`, anything else `_`); every label value
+  is checked against it, every enumerated label against its list, before anything is pushed.
+- **Not yet in the model**: VLANs (none exist), k3s namespaces and workloads (read at query time from
+  `kube_pod_info` by the workloads view), `dns.yml` names served by Traefik (their backends are k3s Ingresses, joined
+  in the applications view), Hubble flows (#428).
+- Dry run: `make topology-model-print` (counts by kind and confidence, what was left out), with
+  `TOPOLOGY_SERIES=--series` every series. Alert `TopologyModelStale` (`services/observability/alerts.yml`, group
+  `automation`).
+- Tests: `tests/topology-model.py` (run by `tests/observability.py`) projects an invented site
+  (`tests/fixtures/topology-netbox.json`: 5 devices, 9 interfaces, 3 cables, 3 prefixes, 7 addresses, 3 VMs, plus
+  declarations): **23 entities, 22 links, 91 series**. Entities: device 5, port 7, prefix 2, VM 3, service 5, bucket
+  1; by confidence declared 17, observed 2, unknown 4. Links: cable 3, contains 10, member 5, route 1, uses 3; by
+  confidence declared 13, inferred 5, observed 4. The live size is the lead's first dry run.
 
 ### Visualization
 
@@ -269,7 +313,7 @@ switch SNMPv3, node_exporter, probes, kube-state-metrics, Hubble ──▶ Victo
 
 ### Proposed implementation work packages, in order
 
-1. **Topology projection**: `scripts/topology-model.py` (or a `topology` step of `netbox-sync.py`) reads NetBox and
+1. **Topology projection** (built: work package 430, see "What is built"): `scripts/topology-model.py` (or a `topology` step of `netbox-sync.py`) reads NetBox and
    the Git declarations, writes the four series, pushes them through `job_metrics`; called at the end of
    `netbox-autosync`; offline test with a NetBox fixture (ids, bounded labels, confidence rules, no inferred link);
    alert `TopologyModelStale`. No dashboard yet.
