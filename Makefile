@@ -1801,7 +1801,12 @@ observability-hostkeys:
 # (Grafana's passwords and the alerts' Discord webhook from the environment only, never printed, written
 # root-only or for one service on the VM). Run again after a change of a rule, a dashboard or a setting.
 #   scripts/secrets.py run / /monitoring /postgresql /authentik -- make observability-configure OBSERVABILITY_CONFIGURE_APPROVED=yes
+# It creates no identity: the rack display's service account and token are a separate step the operator approves
+# (#467, docs/guides/rack-display.md); only then, with /kiosk among the store paths (the token is read from it and written
+# to it when it has to be made):
+#   scripts/secrets.py run / /monitoring /postgresql /authentik /kiosk -- make observability-configure OBSERVABILITY_CONFIGURE_APPROVED=yes RACK_DISPLAY_IDENTITY_APPROVED=yes
 # OBSERVABILITY_ANSIBLE_ARGS passes extra arguments to ansible-playbook, e.g. --check.
+RACK_DISPLAY_IDENTITY_ARGS = $(if $(filter yes,$(RACK_DISPLAY_IDENTITY_APPROVED)),-e observability_rack_display_identity=true)
 observability-configure:
 	@test "$(OBSERVABILITY_CONFIGURE_APPROVED)" = yes || (echo "Approve configuration of the observability VM with OBSERVABILITY_CONFIGURE_APPROVED=yes" >&2; exit 1)
 	@for v in $(OBSERVABILITY_VM_SECRETS); do test -n "$${!v:-}" || { echo "Set $$v in the environment (store paths /, /monitoring, /postgresql and /authentik)" >&2; exit 1; }; done
@@ -1809,7 +1814,7 @@ observability-configure:
 	@$(COLLECTIONS_STEP) # the verified doku.infra release, reinstalled from its checked file
 	@set -euo pipefail; umask 077; inventory="$(CURDIR)/.local/observability-inventory.json"; mkdir -p "$(CURDIR)/.local"; \
 	$(TOFU) -chdir=$(OBSERVABILITY_DIR) output -json ansible_inventory > "$$inventory"; \
-	ANSIBLE_HOST_KEY_CHECKING=True $(ANSIBLE) -i "$$inventory" ansible/playbooks/configure-observability.yml --diff $(OBSERVABILITY_ANSIBLE_ARGS)
+	ANSIBLE_HOST_KEY_CHECKING=True $(ANSIBLE) -i "$$inventory" ansible/playbooks/configure-observability.yml --diff $(RACK_DISPLAY_IDENTITY_ARGS) $(OBSERVABILITY_ANSIBLE_ARGS)
 
 # Installs and configures Alloy on every VM of the listed roots (inventories from their OpenTofu outputs). On the
 # observability VM it also runs services/observability/infrastructure.alloy, which asks the switch over SNMPv3,

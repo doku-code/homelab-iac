@@ -8697,6 +8697,60 @@
       "backrefs": []
     },
     {
+      "id": "GUIDE-rack-display",
+      "title": "Rack Display",
+      "summary": "The Grafana folder Rack Display: five pages for a 2560x720 kiosk, the playlist Git owns, the kiosk's read-only service account and token, what that identity can still reach, and what no series gives",
+      "importance": 3,
+      "lifecycle": "active",
+      "topics": [],
+      "applies_to": [],
+      "source_paths": [
+        "services/observability/dashboards/Rack Display",
+        "services/observability/rack-display-playlist.yml",
+        "ansible/roles/observability/tasks/rack-display.yml",
+        "scripts/grafana-dashboards.py",
+        "tests/rack-display.py"
+      ],
+      "last_verified": null,
+      "review_after": null,
+      "type": "guide",
+      "status": "current",
+      "path": "docs/guides/rack-display.md",
+      "tags": [
+        "guide"
+      ],
+      "component": null,
+      "technology": null,
+      "priority": null,
+      "milestone": null,
+      "source": null,
+      "version": null,
+      "headings": [
+        "Rack Display",
+        "The pages",
+        "Not available: no series gives it",
+        "The playlist",
+        "The kiosk's identity",
+        "dashboards, rules and the playlist: no /kiosk path, no identity",
+        "the kiosk's service account and token, after the operator's decision: /kiosk among the store paths",
+        "What the identity can still reach",
+        "After deployment (the lead)"
+      ],
+      "relations": {
+        "related": [
+          "REF-grafana-13-3-1-playlist-resource-api-and-service-accounts"
+        ],
+        "source_paths": [
+          "services/observability/dashboards/Rack Display",
+          "services/observability/rack-display-playlist.yml",
+          "ansible/roles/observability/tasks/rack-display.yml",
+          "scripts/grafana-dashboards.py",
+          "tests/rack-display.py"
+        ]
+      },
+      "backrefs": []
+    },
+    {
       "id": "GUIDE-security-dashboards",
       "title": "Security dashboards",
       "summary": "The Grafana folder Security: Security Operations (the event-driven live map wall) and Firewall Analytics, what they query and cost, how the live map draws and its delay, what to check after deployment",
@@ -13520,6 +13574,55 @@
       "backrefs": [
         {
           "from": "GUIDE-garage",
+          "field": "related"
+        }
+      ]
+    },
+    {
+      "id": "REF-grafana-13-3-1-playlist-resource-api-and-service-accounts",
+      "title": "Grafana 13.3.1 playlist resource API and service accounts",
+      "summary": "Playlists reconciled through the playlist.grafana.app/v1 resource API with a stable name; service account and token endpoints; what the Viewer role reaches in the open-source edition",
+      "importance": 3,
+      "lifecycle": "active",
+      "topics": [],
+      "applies_to": [],
+      "source_paths": [],
+      "last_verified": null,
+      "review_after": null,
+      "type": "api-reference",
+      "status": "current",
+      "path": "docs/reference/external/grafana-13-3-1-playlist-resource-api-and-service-accounts.md",
+      "tags": [
+        "reference",
+        "external"
+      ],
+      "component": null,
+      "technology": "Grafana HTTP API (playlist.grafana.app/v1, service accounts)",
+      "priority": null,
+      "milestone": null,
+      "source": "https://github.com/grafana/grafana/tree/v13.3.1",
+      "version": "Grafana 13.3.1 (source read at the tag v13.3.1)",
+      "headings": [
+        "Grafana 13.3.1 playlist resource API and service accounts",
+        "Purpose",
+        "The two playlist interfaces",
+        "Endpoint",
+        "Request",
+        "Permissions",
+        "Service accounts",
+        "What the Viewer role reaches (open-source edition)",
+        "Known limitations",
+        "Verification"
+      ],
+      "relations": {
+        "related_implementations": [
+          "ansible/roles/observability",
+          "services/observability/rack-display-playlist.yml"
+        ]
+      },
+      "backrefs": [
+        {
+          "from": "GUIDE-rack-display",
           "field": "related"
         }
       ]
@@ -24423,6 +24526,7 @@
       "REF-forgejo-actions-17-0-artifact-actions-and-job-logs",
       "REF-forgejo-actions-17-runs-jobs-and-runner-queues-for-ci-metric",
       "REF-garage-v2-admin-api",
+      "REF-grafana-13-3-1-playlist-resource-api-and-service-accounts",
       "REF-homepage-v2-8-0-service-widgets-credentials-each-needs",
       "REF-loki-3-6-ruler-recording-rules-and-remote-write-to-victoriam",
       "REF-netbox-4-7-rest-api-chart-8-3-107-and-the-netbox-netbox-coll",
@@ -24527,6 +24631,7 @@
       "GUIDE-proxmox-backup-server-on-truenas-install-configure-register",
       "GUIDE-proxmox-hosts",
       "GUIDE-proxmox-installation-media",
+      "GUIDE-rack-display",
       "GUIDE-security-dashboards",
       "GUIDE-shared-building-blocks",
       "GUIDE-topology-views",
@@ -25108,6 +25213,7 @@
       "REF-forgejo-actions-17-runs-jobs-and-runner-queues-for-ci-metric",
       "REF-forgejo-runner-13-0-0-configuration-capacity-timeouts-contai",
       "REF-garage-v2-admin-api",
+      "REF-grafana-13-3-1-playlist-resource-api-and-service-accounts",
       "REF-grafana-13-node-graph-and-sql-expressions-for-topology",
       "REF-grafana-business-charts-7-3-0-on-grafana-13-3-1",
       "REF-grafana-network-map-panels-esnet-network-map-3-1-0-and-mapgl",
@@ -25226,6 +25332,7 @@
       "GUIDE-proxmox-backup-server-on-truenas-install-configure-register",
       "GUIDE-proxmox-hosts",
       "GUIDE-proxmox-installation-media",
+      "GUIDE-rack-display",
       "GUIDE-security-dashboards",
       "GUIDE-shared-building-blocks",
       "GUIDE-topology-views",
@@ -25874,6 +25981,7 @@
       "REF-forgejo-actions-17-runs-jobs-and-runner-queues-for-ci-metric",
       "REF-forgejo-runner-13-0-0-configuration-capacity-timeouts-contai",
       "REF-garage-v2-admin-api",
+      "REF-grafana-13-3-1-playlist-resource-api-and-service-accounts",
       "REF-grafana-13-node-graph-and-sql-expressions-for-topology",
       "REF-grafana-business-charts-7-3-0-on-grafana-13-3-1",
       "REF-grafana-network-map-panels-esnet-network-map-3-1-0-and-mapgl",

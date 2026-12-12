@@ -408,6 +408,10 @@ jobs:
       - name: Test the Security dashboards' queries, bounds, map fields and links offline
         run: .venv/bin/python tests/security-dashboards.py
 
+      # #467: the Rack Display pages (known series only, 18 grid rows, refresh), the playlist file and the kiosk's identity.
+      - name: Test the Rack Display pages, playlist and kiosk identity offline
+        run: .venv/bin/python tests/rack-display.py
+
       # #430: the topology model's projection from an invented site: stable ids, bounded labels, links only from
       # cables, containment and declarations, public address space refused, all or nothing on a failed read.
       - name: Test the topology model's projection, its refusals and its all-or-nothing push offline

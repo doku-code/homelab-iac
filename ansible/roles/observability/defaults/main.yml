@@ -50,3 +50,24 @@ observability_alertmanager_dns: [192.168.0.70, 192.168.0.71, 9.9.9.9]
 # renovate: datasource=github-tags depName=grafana/business-charts extractVersion=^v(?<version>.+)$
 observability_echarts_plugin_version: "7.3.0"
 observability_echarts_plugin_sha256: b3255abba531d1c9878354dc59e393edd337019b4305c123a5ed42b4b10ce921
+
+# The rack display (work package #467): the kiosk's read-only service account, the playlist Git owns, and where this
+# role reaches Grafana (the port the role's health check already uses). The token goes to Phase (path /kiosk, key
+# GRAFANA_KIOSK_TOKEN), never to a file here.
+observability_grafana_local: http://127.0.0.1:3000
+observability_grafana_admin_user: admin
+observability_kiosk_account: rack-display-kiosk
+# The service account and its token are made only when the operator approved that step (make observability-configure
+# RACK_DISPLAY_IDENTITY_APPROVED=yes passes -e observability_rack_display_identity=true); a deploy of the dashboards and
+# the playlist does not create an identity.
+observability_rack_display_identity: false
+observability_rack_display_playlist_file: "{{ playbook_dir }}/../../services/observability/rack-display-playlist.yml"
+observability_playlist_url: "{{ observability_grafana_local }}/apis/playlist.grafana.app/v1/namespaces/default/playlists"
+observability_playlist_object:
+  apiVersion: playlist.grafana.app/v1
+  kind: Playlist
+  metadata: {name: "{{ observability_rack_playlist.uid }}"}
+  spec:
+    title: "{{ observability_rack_playlist.title }}"
+    interval: "{{ observability_rack_playlist.interval }}"
+    items: "{{ observability_rack_playlist['items'] }}"
