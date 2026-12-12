@@ -41,23 +41,41 @@ amdgpu and no drivers for a physical display's HID or I2C. The VM must boot Debi
 
 ### What the token may be used for
 
-nginx checks the method and the normalized path (`$uri`) of each request before adding the token:
+nginx checks the method and the normalized path (`$uri`) of each request before adding the token. The first rule
+that matches decides; the refusing rules ignore case:
 
-- **Allowed:** GET and HEAD (pages, dashboards, the playlist, Live's websocket) and the POSTs the dashboards make.
-  The POST list comes from Grafana 13.3.1's `DataSourceWithBackend.ts` and `pkg/api/api.go`:
-  - `/api/ds/query`;
-  - the query service at `/apis/{query,datasource}.grafana.app/v0alpha1/namespaces/*/query`;
-  - the data sources' read endpoints (Prometheus labels, series, metadata and queries; Loki labels, series, stats and
-    volume), at both `/api/datasources/uid/*/resources/…` and `/apis/*.datasource.grafana.app/…/resources/…`;
-  - `/api/frontend-metrics`.
+- **Refused with 400:** a request whose raw path (before `?`) holds `%2F`, `%2E`, a `..`, `.` or empty (`//`)
+  segment. The rules read the normalized path, but nginx forwards the raw one, which could mean something else to
+  Grafana.
+- **Back to the display:** `/logout` answers with a redirect to the display's address. `/login` answers with a page
+  that loads the display after 15 s. A redirect there would loop: Grafana itself sends a browser whose token it
+  refuses to `/login`.
 - **Refused with 403**, whatever the method:
-  - `/login`, `/logout`, `/profile`, `/signup`, `/invite`;
+  - `/profile`, `/signup`, `/invite`;
   - dashboard creation and import;
   - snapshots;
-  - the user's stars, preferences, password and sessions;
+  - the user's password and sessions;
   - API keys and service accounts;
+  - the data sources' pass-through, `/api/datasources/proxy/…` (and a `proxy` path under
+    `/apis/*.datasource.grafana.app/…`). It forwards any path to the data source with the data source's own
+    credentials, and VictoriaMetrics answers state-changing GETs (`/snapshot/create`, `/snapshot/delete_all`,
+    `/internal/force_merge`);
   - any data source path containing `admin`.
-- Every other write is refused as well.
+- **The data sources' resource endpoints** (`/api/datasources/…/resources/…`, `/apis/*.datasource.grafana.app/…/resources/…`):
+  GET and POST on the read endpoints the dashboards use only:
+  - Prometheus: `api/v1/` labels, label values, series, metadata, query, query_range, query_exemplars,
+    status/buildinfo;
+  - Loki: labels, label values, series, index/stats, index/volume, detected_fields, detected_labels.
+
+  Every other resource path is refused, for every method.
+- **Allowed:** any other GET or HEAD (pages, dashboards, the playlist, the user's stars and preferences, Live's
+  websocket), and the POSTs the dashboards make. The POST list comes from Grafana 13.3.1's
+  `DataSourceWithBackend.ts` and `pkg/api/api.go`:
+  - `/api/ds/query`;
+  - the query service at `/apis/{query,datasource}.grafana.app/v0alpha1/namespaces/*/query`;
+  - the resource endpoints above;
+  - `/api/frontend-metrics`.
+- Every other write is refused as well: the user's stars and preferences are read, never changed.
 
 The lead checks this list on a test Grafana (see "What was not verified").
 
@@ -67,8 +85,9 @@ The lead checks this list on a test Grafana (see "What was not verified").
 |---|---|
 | Browser crash or exit | Cage exits with it, and systemd starts both again: after 5 s, growing over 8 steps to 10 minutes (`RestartSteps`, `RestartMaxDelaySec`), so a session that crashes at start does not modeset the display every few seconds |
 | Compositor crash | the same unit |
-| Compositor hung (does not answer `wlr-randr` within 10 s) | `kiosk-check` restarts the unit (reason `compositor`) |
-| Unit failed (20 starts in 10 minutes) or inactive (nginx was restarted, a condition failed) | `kiosk-check` starts it again with its own back-off. It starts it at once, then 2, 4, 8 … up to 60 minutes later. The back-off is kept across boots and starts over after 10 minutes of running (reasons `failed`, `inactive`) |
+| Compositor hung (does not answer `wlr-randr` within 10 s) | `kiosk-check` restarts the unit (reason `compositor`), under its back-off (next row): a compositor that hangs again right away is not restarted every minute |
+| Unit failed (20 starts in 10 minutes) or inactive (nginx was restarted, a condition failed) | `kiosk-check` starts it again with its own back-off. It starts it at once, then 2, 4, 8 … up to 60 minutes later. The back-off is kept across boots and starts over after 10 minutes of running (reasons `failed`, `inactive`). A hung compositor and a missing egress rule share it |
+| Egress rule gone (starting or reloading `nftables.service` flushes the whole rule set) | each pass checks `nft list table inet kiosk_egress`. When the table is missing, `kiosk-check` restarts `kiosk-egress.service` and the kiosk in one transaction, under the back-off (reason `egress`). `kiosk_egress_loaded` reports it; `KioskEgressMissing` warns after 5 minutes |
 | Grafana or the network unavailable at start or later | the proxy's retry page reloads every 15 s. Inside Grafana, the playlist's own queries retry |
 | Page stuck: the browser asked the proxy nothing for 15 minutes while the display should be on | `kiosk-check` restarts the unit (reason `stall`). Its own probe through the proxy carries `X-Kiosk-Check: 1`, which keeps it out of the activity log |
 | A touch opened a tab or a menu | 10 minutes after the last input, `kiosk-check` restarts the unit (reason `touch`, `kiosk_touch_reset_minutes`, 0 turns it off). Touch keeps working |
@@ -83,6 +102,7 @@ How the lead can test each case on the guest:
 - browser crash: `pkill -f chromium`;
 - compositor crash: `pkill cage`;
 - hung compositor: `pkill -STOP cage`, then `pkill -CONT cage` after the restart;
+- egress rule gone: `sudo nft delete table inet kiosk_egress` (the next pass loads it again and restarts the kiosk);
 - failed unit: `systemctl kill -s KILL kiosk`, repeated until the unit fails;
 - inactive unit: `systemctl restart nginx`, or stop the kiosk without a hold;
 - network or Grafana loss: a firewall rule for Grafana's address;
@@ -95,7 +115,7 @@ All in the inventory (host or group vars for `kiosk`), then `make kiosk-configur
 `ansible/roles/kiosk/defaults/main.yml`.
 
 - **Grafana:** `kiosk_grafana_url` (an HTTPS origin) and `kiosk_grafana_path` (another playlist or dashboard, e.g.
-  `/d/<uid>?kiosk`; no whitespace). The policies follow by themselves, because the browser only ever sees the proxy's
+  `/d/<uid>?kiosk`; no whitespace, quotes or backslashes). The policies follow by themselves, because the browser only ever sees the proxy's
   origin.
 - **The display:** `kiosk_display: virtual` (the default: the VM's virtual display) or `passthrough` (the passed-through
   AMD GPU). With `passthrough`, the role adds Debian's `non-free-firmware` component and installs
@@ -108,7 +128,7 @@ All in the inventory (host or group vars for `kiosk`), then `make kiosk-configur
   While the output is off, the stall restart is suspended.
 - **Brightness:** **off by default** (`kiosk_brightness_method: none`). DDC/CI writes to the monitor, and nobody has
   tried it on this display yet. To try it on the guest after the hand-over:
-  1. `sudo modprobe i2c-dev`;
+  1. `sudo apt install ddcutil` (the role installs it only once the method is `ddcci`), then `sudo modprobe i2c-dev`;
   2. `sudo ddcutil detect`: the display must be listed;
   3. `sudo ddcutil getvcp 10`: the current brightness;
   4. `sudo ddcutil setvcp 10 40`.
@@ -147,7 +167,8 @@ The guest's Alloy agent (role `alloy_agent`) reports two things:
 | `kiosk_grafana_reachable` | Grafana's health endpoint answers the guest over HTTPS with a valid certificate |
 | `kiosk_grafana_signed_in` | Grafana accepts the kiosk's token, checked through the proxy |
 | `kiosk_browser_last_request_timestamp_seconds` | the last time the browser (not the probe) asked the proxy anything |
-| `kiosk_recoveries_total{reason}` | `kiosk-check`'s restarts: `failed`, `inactive`, `stall`, `reconnect`, `touch` or `compositor` |
+| `kiosk_recoveries_total{reason}` | `kiosk-check`'s restarts: `failed`, `inactive`, `stall`, `reconnect`, `touch`, `compositor` or `egress` |
+| `kiosk_egress_loaded` | the egress rule's table is loaded (the kiosk user's packets stay on loopback) |
 | `kiosk_held` | an operator holds the kiosk |
 | `kiosk_brightness_applied` | the display accepted the brightness over DDC/CI |
 | `kiosk_check_timestamp_seconds` | the last full pass |
@@ -173,6 +194,7 @@ case.
 | `KioskGrafanaRefused` | warning | Grafana answers but refuses the token for 10 minutes |
 | `KioskRestartingOften` | warning | 5 or more restarts in an hour (systemd's and `kiosk-check`'s) |
 | `KioskSupervisionStale` | warning | `kiosk-check` has not finished a pass for 10 minutes |
+| `KioskEgressMissing` | warning | the egress rule's table not loaded for 5 minutes: it does not load, the back-off waits, or the kiosk is held. The browser is then confined by its policies alone |
 
 ## Looking at it remotely
 
@@ -194,9 +216,11 @@ case.
 The role has only been rendered and tested offline (`tests/kiosk.py`):
 
 - templates rendered by Ansible;
-- the supervision pass run against stubs for systemctl, curl, wlr-randr, setpriv and ddcutil;
+- the supervision pass run against stubs for systemctl, curl, wlr-randr, setpriv, ddcutil and nft;
 - the input watcher run on a FIFO;
-- the proxy's method and path rules evaluated from the rendered nginx map;
+- the proxy's method and path rules evaluated from the rendered nginx maps (an emulation of nginx's order: exact
+  keys, then the regexes in order). No nginx runs here: the site's syntax is checked on the guest, by the handler's
+  `nginx -t` before each reload;
 - the egress rule checked statically. It is loaded only where the test machine allows a private network namespace,
   which the worker's does not.
 
@@ -208,7 +232,9 @@ hardware:
 - the egress rule's effect: Chromium still reaches the proxy and the DNS stub, and nothing else;
 - the proxy's allowed paths on a Grafana 13.3.1: the playlist, every panel of its dashboards, Live's websocket with
   the rewritten `Origin`, and redirects through `proxy_redirect`. A refused request shows as a 403 in the error log
-  and as a panel error;
+  and as a panel error. The resource endpoints were read from Grafana's core, not from the Prometheus and Loki
+  plugins, so a panel or a query editor may call one the list lacks;
+- sign-out and sign-in leading back to the display, and `$` in the display's path kept literal (`${kiosk_dollar}`);
 - 2560×720 as the preferred mode of the display's EDID, hardware acceleration with the passed-through GPU's driver,
   and touch without configuration;
 - the input watcher seeing the display's touch device, and whether reading it alongside Cage disturbs anything;

@@ -11,7 +11,8 @@ Before=kiosk.service
 Type=oneshot
 RemainAfterExit=yes
 ExecStart=/usr/sbin/nft -f /etc/kiosk/egress.nft
-ExecStop=/usr/sbin/nft delete table inet kiosk_egress
+# '-': a table already gone (flushed by another rule set) does not fail the stop of kiosk-check's restart.
+ExecStop=-/usr/sbin/nft delete table inet kiosk_egress
 
 [Install]
 WantedBy=multi-user.target

@@ -159,8 +159,21 @@ a log, a process argument or a world-readable file, with HTTPS to Grafana and it
 - nginx's `proxy_pass` with a variable needs `resolver` and an explicit `proxy_redirect`.
 - `access_log … if=$var` leaves a request out of the log when the variable is empty or "0". That is how
   kiosk-check's probe (`X-Kiosk-Check: 1`) stays out of the activity log. [verified: nginx docs, `access_log`]
-- In a `map`, regular expressions are tried in the order they appear, and the first match wins. [verified: nginx
-  docs, ngx_http_map_module]
+- In a `map`, regular expressions are tried in the order they appear, and the first match wins. `~*` ignores case,
+  `~` does not. [verified: nginx docs, ngx_http_map_module]
+- `$uri` is normalized: %-escapes decoded, `.` and `..` segments resolved, `//` merged. `proxy_pass` without a URI part
+  forwards the request URI as the client sent it. Rules on `$uri` can therefore pass a path that means something else
+  upstream, so the site refuses, on `$request_uri`, a raw path holding `%2F`, `%2E`, `..`, `.` or `//`. [verified:
+  nginx docs, `$uri` and `proxy_pass`]
+- nginx has no escape for `$` in a string. A `geo` variable whose value is `"$"` (geo values are literal) stands in
+  for it: the display's path is written with `${kiosk_dollar}`. [inferred from the nginx docs; no nginx here to run
+  `nginx -t`, which the role's handler runs on the guest]
+- A named location cannot be the target of `return`; `error_page 418 = @name` with `return 418` sends a request
+  there, with the named location's own status. [inferred from the nginx docs, `error_page`; not run here]
+- Grafana's VictoriaMetrics (Prometheus) data source: `/api/datasources/proxy/…` forwards any path, GETs included,
+  and VictoriaMetrics changes state on some GETs (`/snapshot/create`, `/snapshot/delete_all`,
+  `/internal/force_merge`). [the lead's review of #466, 2026-12-12: the homelab's instance answers `/snapshot/list`
+  without an auth key; the state-changing GETs as the review states them, not read here]
 - systemd's `RestartSteps=` and `RestartMaxDelaySec=` (systemd 254 and later; Debian 13 has 257) grow `RestartSec`
   towards the maximum. [verified: systemd.service(5)]
 

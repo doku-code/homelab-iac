@@ -5,6 +5,7 @@
     that:
       - kiosk_grafana_url is match('^https://[A-Za-z0-9.:-]+$')
       - kiosk_grafana_path is match('^/[!-~]*$')
+      - kiosk_grafana_path is not search('["' ~ "'" ~ '\\\\]')
       - kiosk_grafana_token | length >= 20
       - kiosk_grafana_token is match('^[A-Za-z0-9_.=-]+$')
       - kiosk_display_on is match('^([01][0-9]|2[0-3]):[0-5][0-9]$')
@@ -18,10 +19,10 @@
       - kiosk_display == 'virtual' or kiosk_connector | length > 0
       - kiosk_touch_reset_minutes | int >= 0
     fail_msg: >-
-      An HTTPS Grafana origin and a path without whitespace, the token (GRAFANA_KIOSK_TOKEN, store path /kiosk), two
-      different HH:MM display hours, brightness method ddcci or none and 0-100, a stall period of at least 120 s, a
-      connector name of letters, digits and '-' (required with kiosk_display: passthrough), kiosk_display virtual or
-      passthrough, touch reset minutes 0 or more
+      An HTTPS Grafana origin and a path without whitespace, quotes or backslashes, the token (GRAFANA_KIOSK_TOKEN,
+      store path /kiosk), two different HH:MM display hours, brightness method ddcci or none and 0-100, a stall period
+      of at least 120 s, a connector name of letters, digits and '-' (required with kiosk_display: passthrough),
+      kiosk_display virtual or passthrough, touch reset minutes 0 or more
     quiet: true
   no_log: true   # the token is among the checked values
 

@@ -11,20 +11,48 @@ map $http_x_kiosk_check $kiosk_log {
 }
 
 # What the token may be used for (method and normalized path; $uri resolves '..', '//' and %-escapes). The first
-# regex that matches wins: the denied pages and endpoints, then any GET or HEAD (pages, dashboards, the playlist,
-# Live's websocket), then the POSTs the dashboards make (Grafana 13.3.1, DataSourceWithBackend.ts: the queries, the
-# query service, the data sources' read endpoints; pkg/api/api.go: frontend-metrics). Everything else is refused
-# (403): writes, imports, snapshots, sign-in and sign-out, the profile and its preferences and stars.
+# regex that matches wins; the refusing ones ignore case (~*):
+# - sign-in and sign-out (the browser is sent back to the display), the profile, sign-up, imports, snapshots, the
+#   user's password and tokens, keys and service accounts: refused for every method;
+# - the data sources' pass-through (/api/datasources/proxy/...): refused for every method. It forwards any path to
+#   the data source with the data source's credentials, and some answer state-changing GETs (VictoriaMetrics:
+#   /snapshot/create, /snapshot/delete_all, /internal/force_merge);
+# - the data sources' resource endpoints: GET and POST on the read endpoints the dashboards use only (Prometheus:
+#   labels, label values, series, metadata, queries, exemplars, build information; Loki: labels, label values,
+#   series, index stats and volume, detected fields and labels); every other resource path refused;
+# - then any GET or HEAD (pages, dashboards, the playlist, the user's stars and preferences, Live's websocket), and
+#   the POSTs the dashboards make (Grafana 13.3.1, DataSourceWithBackend.ts: the queries and the query service;
+#   pkg/api/api.go: frontend-metrics). Every other write is refused.
+# Values: 0 passes, 1 is refused (403), login and logout send the browser back to the display.
 map "$request_method:$uri" $kiosk_denied {
     default 1;
-    "~^[A-Z]+:/(logout|login|profile|signup|invite|dashboard/new|dashboard/import|import/dashboard)(/|$)" 1;
-    "~^[A-Z]+:/api/(snapshots|dashboards/import|user/stars|user/preferences|user/password|user/auth-tokens|auth/keys|serviceaccounts)(/|$)" 1;
-    "~^[A-Z]+:/.*/resources/(.*/)?admin(/|$)" 1;
+    "~*^[A-Z]+:/logout(/|$)" logout;
+    "~*^[A-Z]+:/login(/|$)" login;
+    "~*^[A-Z]+:/(profile|signup|invite|dashboard/new|dashboard/import|import/dashboard)(/|$)" 1;
+    "~*^[A-Z]+:/api/(snapshots|dashboards/import|user/password|user/auth-tokens|auth/keys|serviceaccounts)(/|$)" 1;
+    "~*^[A-Z]+:/api/datasources/proxy(/|$)" 1;
+    "~*^[A-Z]+:/apis/[^/]+\.datasource\.grafana\.app/.*/proxy(/|$)" 1;
+    "~*^[A-Z]+:/.*/resources/(.*/)?admin(/|$)" 1;
+    "~^(GET|POST):/(api/datasources/uid/[^/]+|apis/[a-z0-9-]+\.datasource\.grafana\.app/v0alpha1/namespaces/[^/]+/datasources/[^/]+)/resources/(api/v1/(labels|series|query|query_range|query_exemplars|metadata|label/[^/]+/values|status/buildinfo)|labels|label/[^/]+/values|series|index/stats|index/volume|detected_fields|detected_labels)$" 0;
+    "~*^[A-Z]+:/api/datasources/.*/resources(/|$)" 1;
+    "~*^[A-Z]+:/apis/[^/]+\.datasource\.grafana\.app/.*/resources(/|$)" 1;
     "~^(GET|HEAD):/" 0;
     "~^POST:/api/ds/query$" 0;
     "~^POST:/apis/(query|datasource)\.grafana\.app/v0alpha1/namespaces/[^/]+/query$" 0;
-    "~^POST:/(api/datasources/uid/[^/]+|apis/[a-z0-9-]+\.datasource\.grafana\.app/v0alpha1/namespaces/[^/]+/datasources/[^/]+)/resources/(api/v1/(labels|series|query|query_range|query_exemplars|metadata|label/[^/]+/values)|labels|label/[^/]+/values|series|index/stats|index/volume|detected_fields|detected_labels)$" 0;
     "~^POST:/api/frontend-metrics$" 0;
+}
+
+# The rules above read the normalized $uri, and nginx forwards the request's own: a path whose raw form holds an
+# encoded '/' or '.', a '..', '.' or empty segment could mean something else to Grafana. Refused (400); the query
+# string is not looked at.
+map $request_uri $kiosk_bad_path {
+    default 0;
+    "~*^[^?]*(%2f|%2e|/\.\.|//|/\./)" 1;
+}
+
+# nginx has no escape for '$' in a string: the display's address writes it as ${kiosk_dollar}.
+geo $kiosk_dollar {
+    default "$";
 }
 
 server {
@@ -40,9 +68,22 @@ server {
     resolver_timeout 5s;
 
     location / {
+        if ($kiosk_bad_path) {
+            return 400;
+        }
+        # A tap on "Sign out" goes straight back to the display. Sign-in (where Grafana itself sends a browser whose
+        # token it refuses) gets a page that loads the display after {{ kiosk_retry_seconds }} s: a redirect there would
+        # bounce between Grafana and the proxy until the browser stops on an error page that never reloads.
+        if ($kiosk_denied = logout) {
+            return 302 "{{ kiosk_browser_url | replace('$', '${kiosk_dollar}') }}";
+        }
+        if ($kiosk_denied = login) {
+            return 418;
+        }
         if ($kiosk_denied) {
             return 403;
         }
+        error_page 418 = @kiosk_back;
         # A variable: the name is resolved per request, so nginx starts without DNS.
         set $kiosk_upstream {{ kiosk_grafana_url }};
         proxy_pass $kiosk_upstream;
@@ -68,6 +109,14 @@ server {
         # Grafana's own 502, 503 and 504 too (a restart): the browser gets the retry page, with the status kept.
         proxy_intercept_errors on;
         error_page 502 503 504 @kiosk_retry;
+    }
+
+    # Sign-in: a page that loads the display after kiosk_retry_seconds, with the refusal's status ('$' in its address
+    # written as ${kiosk_dollar}, as in the redirect).
+    location @kiosk_back {
+        default_type text/html;
+        add_header Cache-Control "no-store" always;
+        return 403 '{{ lookup("ansible.builtin.template", "back.html.j2") | replace("\n", "") | replace("'", "") | replace("$", "${kiosk_dollar}") }}';
     }
 
     # Grafana or the network not there: a page that loads the same URL again (the browser does not retry by itself).

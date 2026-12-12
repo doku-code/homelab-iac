@@ -6,14 +6,16 @@
 #   1. the connectors' status (/sys/class/drm), and a reconnect (disconnected -> connected since the last pass);
 #   2. whether the browser asked the loopback proxy anything since the last pass (its activity log, which leaves out
 #      this script's own probe);
-#   3. recovery systemd cannot do itself, unless an operator holds the kiosk (the file $KIOSK_RUN/hold): a failed or
-#      inactive unit is started again, with a back-off (2, 4, 8 ... 60 minutes, kept across boots, reset after 10
-#      minutes of running) so a session that crashes at start is not restarted forever; a reconnect, a page that
-#      asked nothing for KIOSK_STALL_SECONDS while the display is meant to be on, or a touch left the screen
-#      KIOSK_TOUCH_RESET_SECONDS ago (a tab or a menu opened by hand) restart the unit;
+#   3. recovery systemd cannot do itself, unless an operator holds the kiosk (the file $KIOSK_RUN/hold): the egress
+#      rule's table gone (a rule set loaded since, which flushes it) is loaded again and the unit restarted; a failed
+#      or inactive unit is started again; a reconnect, a page that asked nothing for KIOSK_STALL_SECONDS while the
+#      display is meant to be on, or a touch left the screen KIOSK_TOUCH_RESET_SECONDS ago (a tab or a menu opened by
+#      hand) restart the unit. The egress rule, a failed or inactive unit and a compositor that does not answer (4.)
+#      share a back-off (at once, then 2, 4, 8 ... 60 minutes, kept across boots, reset after 10 minutes of running),
+#      so a session that cannot start or keeps hanging is not restarted forever;
 #   4. the display hours (when enabled): the outputs off outside [KIOSK_ON, KIOSK_OFF) in KIOSK_TIMEZONE, on inside,
 #      through the compositor (wlr-randr, as the kiosk user, on its Wayland socket, 10 s at most: a compositor that
-#      does not answer is restarted);
+#      does not answer is restarted, with the back-off);
 #   5. the brightness over DDC/CI (ddcutil), once per boot and after each reconnect, when enabled;
 #   6. Grafana's health from the guest (HTTPS, certificate verified) and through the proxy (signed in);
 #   7. the metrics, written whole to KIOSK_METRICS for the Alloy agent's textfile collector.
@@ -31,19 +33,34 @@ gid=$(id -g "$KIOSK_USER" 2>/dev/null)
 [[ $uid =~ ^[0-9]+$ && $gid =~ ^[0-9]+$ && $uid -ne 0 ]] || { echo "kiosk-check: no unprivileged user $KIOSK_USER" >&2; exit 1; }
 xdg=${KIOSK_XDG_RUNTIME:-/run/user/$uid}   # the session's runtime directory (pam_systemd)
 log() { echo "kiosk-check: $*"; }
-REASONS="failed inactive stall reconnect touch compositor"
+REASONS="failed inactive stall reconnect touch compositor egress"
 
 number() { local v; v=$(cat "$1" 2>/dev/null); [[ $v =~ ^[0-9]+$ ]] && echo "$v" || echo 0; }
 counter() { number "$state/$1"; }
 bump() { echo $(( $(counter "$1") + 1 )) > "$state/$1"; }
 held=0; [ -e "$run/hold" ] && held=1
 
-recover() {   # $1: the reason. Restart (or start again) the kiosk unit, counted.
-    log "restarting $unit ($1)"
-    systemctl reset-failed "$unit" 2>/dev/null
-    systemctl restart --no-block "$unit"
-    bump "recoveries_$1"
+recover() {   # $1: the reason, then units to restart with the kiosk's. Restart (or start) the unit, counted.
+    local reason=$1; shift
+    log "restarting $unit ($reason)"
+    systemctl reset-failed "$unit" "$@" 2>/dev/null
+    systemctl restart --no-block "$@" "$unit"   # one transaction: the kiosk comes after the units it requires
+    bump "recoveries_$reason"
     echo "$now" > "$run/last_activity"   # a restarted page gets the whole stall period again
+}
+# The recoveries that could repeat without end (a unit that cannot start, a compositor that hangs again, a rule that
+# does not load): at once, then not before the back-off's delay (doubling from 2 minutes to an hour). 0: recovered.
+recover_with_backoff() {
+    local next delay
+    next=$(counter backoff_next)
+    if [ "$now" -lt "$next" ]; then
+        log "$unit: $1, next recovery in $(( next - now )) s (back-off)"
+        return 1
+    fi
+    delay=$(counter backoff_delay)
+    delay=$(( delay == 0 ? 120 : delay * 2 )); [ "$delay" -gt 3600 ] && delay=3600
+    echo "$delay" > "$state/backoff_delay"; echo $(( now + delay )) > "$state/backoff_next"
+    recover "$@"
 }
 
 # --- 1. connectors -------------------------------------------------------------------------------------------------
@@ -66,6 +83,11 @@ if [ -n "${KIOSK_CONNECTOR:-}" ] && [ -z "${connected[$KIOSK_CONNECTOR]+set}" ];
 fi
 any_connected=0
 for name in "${!connected[@]}"; do [ "${connected[$name]}" = 1 ] && any_connected=1; done
+
+# --- egress rule ---------------------------------------------------------------------------------------------------
+# The table of /etc/kiosk/egress.nft (kiosk-egress.service), which keeps the kiosk user's packets on loopback.
+egress_loaded=0
+nft list table inet kiosk_egress >/dev/null 2>&1 && egress_loaded=1
 
 # --- 2. activity ---------------------------------------------------------------------------------------------------
 active=$(systemctl show -P ActiveState "$unit")
@@ -103,16 +125,12 @@ fi
 if [ "$active" = active ] && [ "$running_for" -ge 600 ]; then rm -f "$state/backoff_delay" "$state/backoff_next"; fi
 if [ "$held" = 1 ]; then
     [ "$active" = active ] || log "$unit is $active and held ($run/hold): not started"
+    [ "$egress_loaded" = 1 ] || log "the egress rule is not loaded and the kiosk is held: not loaded again"
+elif [ "$egress_loaded" = 0 ]; then
+    # Loaded again by its unit's restart; the kiosk restarts with it (and starts, if it was not running).
+    recover_with_backoff egress kiosk-egress.service && active=restarting
 elif [ "$active" = failed ] || [ "$active" = inactive ]; then
-    if [ "$now" -ge "$(counter backoff_next)" ]; then
-        delay=$(counter backoff_delay)
-        delay=$(( delay == 0 ? 120 : delay * 2 )); [ "$delay" -gt 3600 ] && delay=3600
-        echo "$delay" > "$state/backoff_delay"; echo $(( now + delay )) > "$state/backoff_next"
-        recover "$active"
-        active=restarting
-    else
-        log "$unit is $active: next start in $(( $(counter backoff_next) - now )) s (back-off)"
-    fi
+    recover_with_backoff "$active" && active=restarting
 elif [ "$active" = active ] && [ "$reconnected" = 1 ] && [ "$KIOSK_RESTART_ON_RECONNECT" = true ]; then
     recover reconnect; active=restarting
 elif [ "$active" = active ] && [ "$scheduled_on" = 1 ] && [ "$running_for" -ge "$KIOSK_STALL_SECONDS" ] \
@@ -135,7 +153,7 @@ declare -A enabled
 if [ "$active" = active ]; then
     outputs=$(wayland wlr-randr 2>/dev/null); answer=$?
     if [ "$answer" = 124 ]; then
-        [ "$held" = 1 ] || recover compositor
+        [ "$held" = 1 ] || recover_with_backoff compositor
     elif [ "$answer" = 0 ]; then
         while read -r name on_off; do
             [ -n "${KIOSK_CONNECTOR:-}" ] && [ "$name" != "$KIOSK_CONNECTOR" ] && continue
@@ -192,6 +210,9 @@ trap 'rm -f "$tmp"' EXIT   # a pass that stops before the rename leaves no parti
     echo "# HELP kiosk_browser_last_request_timestamp_seconds When the browser last asked the loopback proxy anything."
     echo "# TYPE kiosk_browser_last_request_timestamp_seconds gauge"
     echo "kiosk_browser_last_request_timestamp_seconds $last_activity"
+    echo "# HELP kiosk_egress_loaded The egress rule's table (the kiosk user's packets stay on loopback) is loaded."
+    echo "# TYPE kiosk_egress_loaded gauge"
+    echo "kiosk_egress_loaded $egress_loaded"
     echo "# HELP kiosk_held An operator holds the kiosk (no automatic start or restart)."
     echo "# TYPE kiosk_held gauge"
     echo "kiosk_held $held"

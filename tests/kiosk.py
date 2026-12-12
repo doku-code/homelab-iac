@@ -11,19 +11,23 @@ get; nothing reaches a guest, Grafana or the store of secrets. Checked:
   path with whitespace refused;
 - the egress rule: the kiosk user's packets leave by loopback only (loaded twice in a private network namespace
   where the machine allows one);
-- the kernel: a cloud kernel refused; the passed-through GPU needs a connector and gets its firmware;
+- the kernel: a cloud kernel refused; the passed-through GPU needs a connector and gets its firmware; a path with
+  whitespace, quotes or a backslash refused;
 - the token: in one rendered file only (mode 0600, root), never in the unit, its command line, the environment,
   the policies, the proxy's site or its log format; every task that sees it is no_log, and a verbose run (-vvv),
   including a refused input, prints it nowhere; the playbook takes it from the controller's environment only;
 - the proxy: loopback only, HTTPS to Grafana with the certificate verified, a retry page with an error status;
-  the methods and paths the token may be used for, evaluated on the rendered map (dashboards' reads and queries
-  pass; writes, imports, snapshots, sign-in and sign-out, profile, preferences, stars, admin endpoints do not);
+  the methods and paths the token may be used for, evaluated on the rendered map (dashboards' reads and queries,
+  the data sources' read endpoints, the user's stars and preferences read pass; writes, imports, snapshots, the
+  profile, the data sources' pass-through and every other resource endpoint do not); sign-out and sign-in lead back
+  to the display; a raw path that hides a '/', a '.', '..' or '//' refused; '$' in the display's path kept literal;
   kiosk-check's probe kept out of the activity log;
 - the supervision pass (files/kiosk-check.sh with stub systemctl, curl, wlr-randr, setpriv and ddcutil): no schedule
   by default, outputs off and on by the hours (across midnight too); a stalled page restarted although the pass
   probes the proxy every minute (and, as a control, never restarted if the probe were logged); a failed or inactive
-  unit started again with a back-off, not when held; a reconnect, a touch left alone and a compositor that does not
-  answer restart the unit; brightness over DDC/CI only when enabled; the named connector reported even when missing;
+  unit started again with a back-off, not when held; the egress rule's table gone loaded again with the unit's
+  restart, under the same back-off; a reconnect, a touch left alone restart the unit; a compositor that does not
+  answer too, under the back-off; brightness over DDC/CI only when enabled; the named connector reported even when missing;
 - the input watcher: an event on a device sets the stamp; an unplugged device does not stop it;
 - the alerts of the group kiosk, evaluated offline (tests/observability.py's PromQL);
 - the playbook (group kiosk, the Alloy agent's textfile directory and units) and the Make target's approval.
@@ -204,6 +208,7 @@ def check_egress_and_kernel(files):
     egress = last(files["kiosk-egress.service"])
     assert egress["Service", "ExecStart"] == "/usr/sbin/nft -f /etc/kiosk/egress.nft" and egress["Service", "RemainAfterExit"] == "yes"
     assert egress["Unit", "PartOf"] == "nftables.service" and egress["Unit", "Before"] == "kiosk.service"
+    assert egress["Service", "ExecStop"] == "-/usr/sbin/nft delete table inet kiosk_egress", "a table already gone"
     written = task("Write the kiosk user's egress rule")["ansible.builtin.template"]
     assert written["validate"] == "/usr/sbin/nft -c -f %s" and written["dest"] == "/etc/kiosk/egress.nft"
     loaded = "checked statically: no private network namespace here to load it in"
@@ -223,6 +228,9 @@ def check_egress_and_kernel(files):
     assert ansible({"tasks": [inputs]}, {"kiosk_display": "passthrough"})[0] != 0, "passthrough without a connector"
     assert ansible({"tasks": [inputs]}, {"kiosk_display": "passthrough", "kiosk_connector": "DP-1"})[0] == 0
     assert ansible({"tasks": [inputs]}, {"kiosk_grafana_path": "/d/abc ?kiosk"})[0] != 0, "whitespace in the path"
+    for bad in ('"', "'", "\\"):  # they would end nginx's strings (the redirect and the page back to the display)
+        assert ansible({"tasks": [inputs]}, {"kiosk_grafana_path": f"/d/abc?var-a={bad}x"})[0] != 0, bad
+    assert ansible({"tasks": [inputs]}, {"kiosk_grafana_path": "/d/abc?var-a=$b&kiosk"})[0] == 0, "'$' is allowed"
     assert ansible({"tasks": [inputs]}, {"kiosk_grafana_url": "http://grafana.example"})[0] != 0
     assert DEFAULTS["kiosk_display"] == "virtual"
     firmware = task("Install the passed-through GPU's firmware")
@@ -230,8 +238,8 @@ def check_egress_and_kernel(files):
     sources = files["firmware.sources"]
     assert sources.count("Components: non-free-firmware") == 2 and "Suites: trixie trixie-updates" in sources
     print(f"PASS: the kiosk user's packets leave by loopback only (the rule {loaded}); a cloud kernel is refused; the "
-          "passed-through GPU needs its connector and gets firmware-amd-graphics; an inventory path with whitespace or "
-          "an origin without HTTPS is refused")
+          "passed-through GPU needs its connector and gets firmware-amd-graphics; an inventory path with whitespace, "
+          "quotes or a backslash and an origin without HTTPS are refused")
 
 
 def check_token(files):
@@ -300,28 +308,58 @@ def map_value(entries, default, value):
     if value in exact:
         return exact[value]
     for key, result in entries:
-        if key.startswith("~") and re.search(key[1:], value):
+        if not key.startswith("~"):
+            continue
+        caseless = key.startswith("~*")  # ~* ignores case, ~ does not
+        if re.search(key[2:] if caseless else key[1:], value, re.I if caseless else 0):
             return result
     return default
 
 
+RESOURCES = ["/api/datasources/uid/vm/resources", "/apis/prometheus.datasource.grafana.app/v0alpha1/namespaces/default/datasources/vm/resources"]
 ALLOWED = [("GET", "/playlists/play/rack-display"), ("GET", "/d/abc/slug"), ("HEAD", "/"), ("GET", "/api/live/ws"),
            ("GET", "/api/user"), ("GET", "/apis/playlist.grafana.app/v0alpha1/namespaces/default/playlists/rack-display"),
+           ("GET", "/d/abc/resources"), ("GET", "/api/user/stars"), ("GET", "/api/user/preferences"),
+           ("GET", "/api/datasources/uid/vm/health"),
            ("POST", "/api/ds/query"), ("POST", "/apis/query.grafana.app/v0alpha1/namespaces/default/query"),
            ("POST", "/apis/datasource.grafana.app/v0alpha1/namespaces/default/query"),
            ("POST", "/api/datasources/uid/vm/resources/api/v1/labels"),
+           ("GET", "/api/datasources/uid/vm/resources/api/v1/labels"),
            ("POST", "/api/datasources/uid/vm/resources/api/v1/label/job/values"),
+           ("GET", "/api/datasources/uid/vm/resources/api/v1/query_range"),
+           ("GET", "/api/datasources/uid/vm/resources/api/v1/status/buildinfo"),
            ("POST", "/apis/prometheus.datasource.grafana.app/v0alpha1/namespaces/default/datasources/vm/resources/api/v1/series"),
-           ("POST", "/api/datasources/uid/loki/resources/index/stats"), ("POST", "/api/frontend-metrics")]
+           ("GET", "/apis/loki.datasource.grafana.app/v0alpha1/namespaces/default/datasources/loki/resources/labels"),
+           ("POST", "/api/datasources/uid/loki/resources/index/stats"), ("GET", "/api/datasources/uid/loki/resources/detected_labels"),
+           ("POST", "/api/frontend-metrics")]
 DENIED = [("POST", "/api/dashboards/db"), ("DELETE", "/api/dashboards/uid/abc"), ("PUT", "/api/user"),
-          ("PUT", "/api/user/preferences"), ("GET", "/api/user/preferences"), ("GET", "/logout"), ("POST", "/login"),
-          ("GET", "/login"), ("GET", "/profile"), ("GET", "/profile/password"), ("POST", "/api/snapshots"),
-          ("GET", "/api/snapshots/abc"), ("POST", "/api/dashboards/import"), ("GET", "/dashboard/import"),
-          ("GET", "/api/user/stars"), ("POST", "/api/user/stars/dashboard/uid/abc"), ("POST", "/api/serviceaccounts"),
+          ("PUT", "/api/user/preferences"), ("PATCH", "/api/user/preferences"), ("GET", "/profile"),
+          ("GET", "/profile/password"), ("GET", "/PROFILE"), ("POST", "/api/snapshots"), ("GET", "/api/snapshots/abc"),
+          ("POST", "/api/dashboards/import"), ("GET", "/dashboard/import"), ("POST", "/api/user/stars/dashboard/uid/abc"),
+          ("DELETE", "/api/user/stars/dashboard/uid/abc"), ("POST", "/api/serviceaccounts"), ("GET", "/api/serviceaccounts/search"),
           ("POST", "/api/datasources/uid/vm/resources/api/v1/admin/tsdb/delete_series"),
           ("GET", "/api/datasources/uid/vm/resources/api/v1/admin/tsdb/snapshot"), ("POST", "/api/ds/query/other"),
           ("PATCH", "/api/playlists/rack-display"), ("POST", "/api/live/publish"), ("PUT", "/api/frontend-metrics"),
-          ("POST", "/api/datasources/uid/vm/resources/api/v1/import"), ("OPTIONS", "/api/ds/query")]
+          ("POST", "/api/datasources/uid/vm/resources/api/v1/import"), ("OPTIONS", "/api/ds/query"),
+          # The data sources' pass-through, whatever the method and the case: it forwards any path, and VictoriaMetrics
+          # answers state-changing GETs.
+          ("GET", "/api/datasources/proxy/uid/vm/snapshot/create"), ("GET", "/api/datasources/proxy/1/snapshot/delete_all"),
+          ("GET", "/api/datasources/proxy/uid/vm/api/v1/query"), ("GET", "/API/DataSources/Proxy/uid/vm/snapshot/create"),
+          ("HEAD", "/api/datasources/proxy/uid/vm/internal/force_merge"), ("GET", "/api/datasources/proxy"),
+          ("GET", "/apis/prometheus.datasource.grafana.app/v0alpha1/namespaces/default/datasources/vm/proxy/snapshot/create")] + [
+          # Every other resource endpoint of a data source, by uid, by id or through /apis.
+          (method, f"{prefix}/{path}") for prefix in RESOURCES + ["/api/datasources/5/resources"]
+          for method, path in (("GET", "snapshot/create"), ("GET", "snapshot/delete_all"), ("GET", "internal/force_merge"),
+                               ("GET", "api/v1/export"), ("HEAD", "api/v1/labels"), ("GET", "api/v1/labels/extra"),
+                               ("GET", "api/v1/status/tsdb"), ("PUT", "api/v1/labels"), ("GET", ""))]
+BACK = [("GET", "/logout", "logout"), ("POST", "/logout", "logout"), ("GET", "/LOGOUT", "logout"), ("GET", "/login", "login"),
+        ("POST", "/login", "login"), ("GET", "/login/generic_oauth", "login")]
+BAD_PATHS = ["/api/datasources/uid/vm/resources/api%2Fv1/labels", "/api/%2e%2e/datasources/proxy/1/x", "/%2E%2E/x",
+             "/api/x/../datasources/proxy/1/snapshot/create", "//api/ds/query", "/api/ds//query", "/./api/ds/query",
+             "/d/abc/%2f?kiosk"]
+GOOD_PATHS = ["/playlists/play/rack-display?kiosk", "/api/ds/query?ds_type=prometheus", "/d/abc/slug?from=now-6h&a=b//c%2F..",
+              "/api/datasources/uid/vm/resources/api/v1/label/__name__/values?match%5B%5D=up", "/public/build/app.js",
+              "/.well-known/x", "/d/abc/x.y"]
 
 
 def check_proxy(files):
@@ -347,11 +385,38 @@ def check_proxy(files):
         assert map_value(entries, default, f"{method}:{path}") == "0", (method, path)
     for method, path in DENIED:
         assert map_value(entries, default, f"{method}:{path}") == "1", (method, path)
-    location = proxy[proxy.index("location / {"):proxy.index("location @kiosk_retry")]
-    assert location.index("if ($kiosk_denied) {\n            return 403;") < location.index("proxy_pass")
+    for method, path, value in BACK:
+        assert map_value(entries, default, f"{method}:{path}") == value, (method, path)
+    # The raw path: the rules read the normalized one, nginx forwards the raw one.
+    source, entries, default = nginx_map(proxy, "kiosk_bad_path")
+    assert source == "$request_uri" and default == "0"
+    for path in BAD_PATHS:
+        assert map_value(entries, default, path) == "1", path
+    for path in GOOD_PATHS:
+        assert map_value(entries, default, path) == "0", path
+    location = proxy[proxy.index("location / {"):proxy.index("location @kiosk_back")]
+    order = [location.index(text) for text in ("if ($kiosk_bad_path) {\n            return 400;",
+                                               "if ($kiosk_denied = logout) {\n            return 302 ",
+                                               "if ($kiosk_denied = login) {\n            return 418;",
+                                               "if ($kiosk_denied) {\n            return 403;", "proxy_pass")]
+    assert order == sorted(order), order
+    assert 'return 302 "http://127.0.0.1:8099/playlists/play/rack-display?kiosk";' in location
+    assert "error_page 418 = @kiosk_back;" in location
+    back = re.search(r"location @kiosk_back \{\n(.*?)\n    \}", proxy, re.S).group(1)
+    page = re.search(r"return 403 '([^']*)';", back).group(1)
+    assert "default_type text/html;" in back and "\n" not in page
+    assert '<meta http-equiv="refresh" content="15;url=http://127.0.0.1:8099/playlists/play/rack-display?kiosk">' in page
+    # '$' in the display's path stays literal in nginx's strings (a variable otherwise), through the geo value '$'.
+    assert re.search(r'geo \$kiosk_dollar \{\n    default "\$";\n\}', proxy)
+    dollar = render(["kiosk-proxy.conf"], {"kiosk_grafana_path": "/d/abc?var-a=$b&kiosk"})["kiosk-proxy.conf"]
+    assert 'return 302 "http://127.0.0.1:8099/d/abc?var-a=${kiosk_dollar}b&kiosk";' in dollar
+    assert "content=\"15;url=http://127.0.0.1:8099/d/abc?var-a=${kiosk_dollar}b&amp;kiosk\"" in dollar
+    assert "=$b" not in dollar
     print("PASS: the proxy listens on 127.0.0.1 only, goes to Grafana over HTTPS with the certificate verified, answers "
           f"503 with a page that loads again; {len(ALLOWED)} reads and queries of the dashboards pass, {len(DENIED)} "
-          "writes, imports, snapshots, sessions, profile and admin calls get 403; the probe stays out of the activity log")
+          "writes, imports, snapshots, profile, pass-through and resource calls get 403; sign-out and sign-in lead back "
+          f"to the display; {len(BAD_PATHS)} raw paths that differ from their normalized form get 400; '$' in the path "
+          "stays literal; the probe stays out of the activity log")
 
 
 class Guest:
@@ -372,6 +437,7 @@ class Guest:
                      'case "$3" in --off) echo no > "$G/enabled";; --on) echo yes > "$G/enabled";; esac',
         "setpriv": 'echo "setpriv $*" >> "$G/calls"\nwhile [ "$1" != env ]; do shift; done\nexec "$@"',
         "ddcutil": 'echo "ddcutil $*" >> "$G/calls"\nexit "$(cat "$G/ddc_rc")"',
+        "nft": 'echo "nft $*" >> "$G/calls"\nexit "$(cat "$G/egress_rc")"',
     }
 
     def __init__(self, env_file):
@@ -391,7 +457,8 @@ class Guest:
                         KIOSK_UPTIME=str(self.dir / "uptime"), KIOSK_XDG_RUNTIME=str(self.dir / "xdg"),
                         KIOSK_ACTIVITY_LOG=str(self.dir / "activity.log"), KIOSK_METRICS=str(self.dir / "metrics/kiosk.prom"),
                         KIOSK_INPUT_STAMP=str(self.dir / "input-last"))
-        self.set(active="active", entered=str(9_000 * 10**6), health_rc="0", signed_rc="0", enabled="yes", ddc_rc="0")
+        self.set(active="active", entered=str(9_000 * 10**6), health_rc="0", signed_rc="0", enabled="yes", ddc_rc="0",
+                 egress_rc="0")
         self.uptime(10_000)  # the unit has run 1000 s
         self.connect(HDMI=True, Virtual=False)
         (self.dir / "activity.log").write_text("")
@@ -399,6 +466,9 @@ class Guest:
     def set(self, **values):
         for key, value in values.items():
             (self.dir / key).write_text(value + "\n")
+
+    def rm(self, key):
+        (self.dir / key).unlink()
 
     def uptime(self, seconds):
         (self.dir / "uptime").write_text(f"{seconds}.00 0\n")
@@ -469,9 +539,10 @@ def check_supervision(files):
     assert len(probes) == 1 and f"-H {PROBE_HEADER}" in probes[0], "the probe through the proxy carries its mark"
     assert not any("-k" in c.split() or "--insecure" in c for c in calls if c.startswith("curl "))
     assert any("WAYLAND_DISPLAY=wayland-0" in c for c in calls if c.startswith("wlr-randr"))
-    assert all(name.startswith("kiosk_") for name in m) and len({n.split("{")[0] for n in m}) == 11
+    assert all(name.startswith("kiosk_") for name in m) and len({n.split("{")[0] for n in m}) == 12
     assert {k for k in m if k.startswith("kiosk_recoveries_total")} == {
-        f'kiosk_recoveries_total{{reason="{r}"}}' for r in ("failed", "inactive", "stall", "reconnect", "touch", "compositor")}
+        f'kiosk_recoveries_total{{reason="{r}"}}' for r in ("failed", "inactive", "stall", "reconnect", "touch", "compositor", "egress")}
+    assert "nft list table inet kiosk_egress" in calls and m["kiosk_egress_loaded"] == 1
     # Brightness when enabled: once per boot, again after a reconnect.
     calls, m = guest.run("2026-12-10 03:01", **ddc)
     assert "ddcutil --noverify setvcp 10 40" in calls and m["kiosk_brightness_applied"] == 1
@@ -588,13 +659,57 @@ def check_supervision(files):
     guest.browser_asks()
     assert not restarts(guest.run(at(0), KIOSK_TOUCH_RESET_SECONDS="0")[0])
 
-    # A compositor that does not answer within 10 s is restarted.
+    # A compositor that does not answer within 10 s is restarted, under the back-off: the next pass that finds it
+    # hanging again waits, and so does a failed unit after it; 2 minutes after the first, it is restarted again.
     guest = Guest(env)
     guest.browser_asks()
     guest.set(hang="1")
     began = time.monotonic()
     calls, m = guest.run(at(0))
     assert 9 <= time.monotonic() - began < 30 and m['kiosk_recoveries_total{reason="compositor"}'] == 1, calls
+    guest.set(entered=str(10_000 * 10**6))  # restarted at 12:00
+    guest.uptime(10_060)
+    guest.browser_asks()
+    calls, m = guest.run(at(1))
+    assert not restarts(calls) and m['kiosk_recoveries_total{reason="compositor"}'] == 1, "two hung passes, one restart"
+    guest.set(active="failed")
+    guest.rm("hang")
+    guest.uptime(10_090)
+    calls, m = guest.run(at(1))
+    assert not restarts(calls), "the back-off is shared"
+    guest.uptime(10_120)
+    calls, m = guest.run(at(2))
+    assert restarts(calls) and m['kiosk_recoveries_total{reason="failed"}'] == 1
+
+    # The egress rule's table gone (nftables.service started since): its unit and the kiosk restarted in one
+    # transaction, under the back-off; reported; not when an operator holds the kiosk.
+    guest = Guest(env)
+    guest.browser_asks()
+    guest.set(egress_rc="1")
+    calls, m = guest.run(at(0))
+    assert "systemctl restart --no-block kiosk-egress.service kiosk.service" in calls, calls
+    assert "systemctl reset-failed kiosk.service kiosk-egress.service" in calls
+    assert m["kiosk_egress_loaded"] == 0 and m['kiosk_recoveries_total{reason="egress"}'] == 1
+    guest.set(entered=str(10_000 * 10**6))  # the kiosk restarted with it
+    guest.uptime(10_060)
+    guest.browser_asks()
+    calls, m = guest.run(at(1))
+    assert not restarts(calls) and m["kiosk_egress_loaded"] == 0, "the rule does not load: the back-off waits"
+    guest.uptime(10_120)
+    guest.browser_asks()
+    assert "systemctl restart --no-block kiosk-egress.service kiosk.service" in guest.run(at(2))[0]
+    guest.set(egress_rc="0")
+    guest.browser_asks()
+    assert guest.run(at(3))[1]["kiosk_egress_loaded"] == 1
+    guest = Guest(env)
+    guest.set(egress_rc="1", active="inactive")  # the kiosk stopped too: started again with the rule
+    assert "systemctl restart --no-block kiosk-egress.service kiosk.service" in guest.run(at(0))[0]
+    guest = Guest(env)
+    guest.set(egress_rc="1")
+    (guest.dir / "run/hold").write_text("")
+    guest.browser_asks()
+    calls, m = guest.run(at(0))
+    assert not restarts(calls) and m["kiosk_egress_loaded"] == 0 and m["kiosk_held"] == 1
 
     # Grafana down, the token refused, no DDC/CI: reported, nothing fails; the named connector is reported even when
     # the guest has none of that name; no unprivileged user, no pass.
@@ -614,8 +729,9 @@ def check_supervision(files):
     output, _ = guest.run(at(3), expect=1, KIOSK_USER="root")
     print("PASS: kiosk-check: no schedule and no brightness by default; outputs off and on by the hours, across midnight, "
           "as the kiosk user; a stalled page restarted at the period although each pass probes the proxy (never, were "
-          "the probe logged); failed and inactive units started again with a back-off (2, 4 ... 60 minutes), not when "
-          "held; reconnect, touch and a silent compositor restart the kiosk; the named connector reported when missing")
+          "the probe logged); failed and inactive units, a silent compositor and a missing egress rule recovered under "
+          "one back-off (2, 4 ... 60 minutes), not when held; reconnect and touch restart the kiosk; the named connector "
+          "reported when missing")
 
 
 def check_input_watch():
@@ -650,7 +766,7 @@ def check_alerts():
     rules = {r["alert"]: r for g in yaml.safe_load((ROOT / "services/observability/alerts.yml").read_text())["groups"]
              if g["name"] == "kiosk" for r in g["rules"]}
     assert set(rules) == {"KioskNotRunning", "KioskDisplayDisconnected", "KioskGrafanaUnreachable", "KioskGrafanaRefused",
-                          "KioskRestartingOften", "KioskSupervisionStale"}, sorted(rules)
+                          "KioskRestartingOften", "KioskSupervisionStale", "KioskEgressMissing"}, sorted(rules)
     assert {n for n, r in rules.items() if r["labels"]["severity"] == "critical"} == {"KioskNotRunning", "KioskDisplayDisconnected"}
     for rule in rules.values():
         obs.PromQL(rule["expr"])
@@ -682,8 +798,13 @@ def check_alerts():
     stale = rules["KioskSupervisionStale"]
     assert obs.firing(stale, [s("kiosk_check_timestamp_seconds", float(obs.hm("10:30")))], now)
     assert not obs.firing(stale, [check], now)
+    egress = rules["KioskEgressMissing"]
+    assert obs.firing(egress, [check, s("kiosk_egress_loaded", 0.0)], now)
+    assert not obs.firing(egress, [check, s("kiosk_egress_loaded", 1.0)], now)
+    assert not obs.firing(egress, [check, s("kiosk_egress_loaded", lambda t: 0.0 if t >= now - 120 else 1.0)], now), "5 minutes"
     print("PASS: the kiosk's alerts: not running and no display (or no connector at all on a reporting guest) wake "
-          "someone; Grafana unreachable, the token refused, frequent restarts and a stale supervision warn; each fires on "
+          "someone; Grafana unreachable, the token refused, frequent restarts, a stale supervision and a missing egress "
+          "rule warn; each fires on "
           "its own case only")
 
 

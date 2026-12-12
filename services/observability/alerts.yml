@@ -1042,6 +1042,14 @@ groups:
         for: 0m
         labels: {severity: warning}
         annotations: {summary: "The rack display's kiosk on {{ $labels.instance }} was restarted {{ $value }} times in an hour (journalctl -u kiosk -u kiosk-check -b on it)"}
+      # The egress rule's table (the kiosk user's packets stay on loopback) is gone and kiosk-check has not loaded it
+      # again: it does not load, the back-off waits, or an operator holds the kiosk. The browser's network is then
+      # confined by its policies alone.
+      - alert: KioskEgressMissing
+        expr: 'kiosk_egress_loaded == 0'
+        for: 5m
+        labels: {severity: warning}
+        annotations: {summary: "The kiosk's egress rule is not loaded on {{ $labels.instance }} for 5 minutes (systemctl status kiosk-egress; nft list table inet kiosk_egress on it)"}
       - alert: KioskSupervisionStale
         expr: 'time() - kiosk_check_timestamp_seconds > 600'
         for: 5m
