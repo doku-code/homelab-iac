@@ -1062,6 +1062,107 @@ validation-guest-configure:
 	ANSIBLE_HOST_KEY_CHECKING=True $(ANSIBLE) -i "$$inventory" ansible/playbooks/configure-validation-guest.yml --diff \
 	  -e validation_guest_driver_key_file="$(abspath $(VALIDATION_GUEST_DRIVER_KEY))" $(VALIDATION_GUEST_ANSIBLE_ARGS)
 
+# ─────────────────────────────────────────────
+# The rack display's kiosk VM (#465; docs/architecture/kiosk-display.md, runbook docs/guides/kiosk-vm.md, OpenTofu on
+# doku-tofu-modules v1.4.0): infra-kiosk-01 on pve-lab, on its virtual display until the operator decides the host
+# steps. Order of a first deployment:
+#   make kiosk-plan KIOSK_ALLOCATION_REVIEWED=yes KIOSK_NEW_STATE=yes MGMT_INPUT_SOURCE=…
+#   make kiosk-apply KIOSK_APPLY_APPROVED=yes KIOSK_PLAN_SHA256=<printed by the plan> MGMT_INPUT_SOURCE=…
+#   make kiosk-hostkeys
+#   (the kiosk role, #466, configures the guest)
+# After the operator's decision on the host steps (its decision work package), the second stage:
+#   make kiosk-mappings KIOSK_MAPPINGS_APPROVED=yes          cluster resource mappings, no change on a running guest
+#   make kiosk-display-host KIOSK_DISPLAY_HOST_APPROVED=yes   pve-lab's hand-over files (KIOSK_DISPLAY_STATE=absent: inverse)
+#   then a plan of the root with display_mapping, touch_mappings and firmware set (needs the module's new inputs).
+# ─────────────────────────────────────────────
+KIOSK_DIR := terraform/stacks/kiosk
+KIOSK_PLAN := kiosk.tfplan
+KIOSK_HOST ?= 192.168.0.16
+# The whole adapter (function omitted: every function, the audio one included), the touch screen and the display's
+# own HID (#464's findings). One USB mapping names one device per node, so the two USB devices are two mappings.
+KIOSK_GPU_DEVICE ?= 0000:64:00
+KIOSK_TOUCH_ID ?= 27c0:0859
+KIOSK_HID_ID ?= 1b1c:1d0d
+KIOSK_DISPLAY_STATE ?= present
+
+.PHONY: kiosk-check kiosk-plan kiosk-apply kiosk-hostkeys kiosk-mappings kiosk-mappings-remove kiosk-display-host
+
+# Offline only: mocked provider, no backend, no credential; the host play is only syntax-checked, never run.
+kiosk-check:
+	@set -euo pipefail; $(call TOFU_CHECK_CACHE,kiosk); d="$(DEPLOY_RUNNER_CHECK_DATA)/kiosk"; mkdir -p "$$d"; \
+	$(TOFU) -chdir=$(KIOSK_DIR) fmt -check -recursive; \
+	TF_DATA_DIR="$$d" $(TOFU) -chdir=$(KIOSK_DIR) init -backend=false -input=false -lockfile=readonly -no-color >/dev/null; \
+	TF_DATA_DIR="$$d" $(TOFU) -chdir=$(KIOSK_DIR) validate -no-color >/dev/null; \
+	TF_DATA_DIR="$$d" $(TOFU) -chdir=$(KIOSK_DIR) test -no-color | tail -n 1
+	$(ANSIBLE) ansible/playbooks/configure-kiosk-display-host.yml --syntax-check -i ansible/inventories/proxmox-hosts.yml
+	$(VENV)/bin/python tests/kiosk.py
+
+kiosk-plan:
+	@test "$(KIOSK_ALLOCATION_REVIEWED)" = yes || (echo "Confirm the allocation in terraform.tfvars (proposed VM 356, 192.168.0.56; free in NetBox), then set KIOSK_ALLOCATION_REVIEWED=yes" >&2; exit 1)
+	$(MGMT_REQUIRE_SOURCE)
+	@test -f "$(KIOSK_DIR)/terraform.tfvars" || (echo "Create the private $(KIOSK_DIR)/terraform.tfvars from terraform.tfvars.example" >&2; exit 1)
+	@test -f "$(KIOSK_DIR)/terraform.tfstate" || test "$(KIOSK_NEW_STATE)" = yes || (echo "No $(KIOSK_DIR)/terraform.tfstate here. Only the first creation starts from an empty state (KIOSK_NEW_STATE=yes); otherwise copy the state from the workstation that holds it." >&2; exit 1)
+	@test ! -e "$(KIOSK_DIR)/$(KIOSK_PLAN)" || mv -f "$(KIOSK_DIR)/$(KIOSK_PLAN)" "$(KIOSK_DIR)/kiosk.previous.tfplan"
+	$(TOFU) -chdir=$(KIOSK_DIR) init -input=false -lockfile=readonly
+	$(call MGMT_RUN,$(TOFU) -chdir=$(KIOSK_DIR) plan -input=false -out=$(KIOSK_PLAN))
+	$(call NETBOX_ALLOCATION,kiosk,$(KIOSK_PLAN))
+	@shasum -a 256 "$(KIOSK_DIR)/$(KIOSK_PLAN)"
+
+# Mutates the doku-lab cluster (infra-kiosk-01 on pve-lab): only with explicit approval of the exact saved plan.
+kiosk-apply:
+	@test "$(KIOSK_APPLY_APPROVED)" = yes || (echo "Explicit approval of the exact saved plan required: KIOSK_APPLY_APPROVED=yes" >&2; exit 1)
+	@test -n "$(KIOSK_PLAN_SHA256)" || (echo "Supply KIOSK_PLAN_SHA256 as printed by make kiosk-plan" >&2; exit 1)
+	$(MGMT_REQUIRE_SOURCE)
+	@printf '%s  %s\n' '$(KIOSK_PLAN_SHA256)' '$(KIOSK_DIR)/$(KIOSK_PLAN)' | shasum -a 256 -c
+	$(call MGMT_RUN,$(TOFU) -chdir=$(KIOSK_DIR) apply -input=false $(KIOSK_PLAN))
+	@mv -f "$(KIOSK_DIR)/$(KIOSK_PLAN)" "$(KIOSK_DIR)/kiosk.applied.tfplan"
+	@chmod 0600 "$(KIOSK_DIR)/terraform.tfstate"
+	@echo "State updated locally: $(KIOSK_DIR)/terraform.tfstate (this workstation only, never in Git)"
+
+kiosk-hostkeys:
+	@set -euo pipefail; \
+	$(TOFU) -chdir=$(KIOSK_DIR) output -json ansible_inventory | \
+	jq -r '.all.children.kiosk.hosts | to_entries[] | select(.value.proxmox_node == "pve-lab") | "$(KIOSK_HOST) \(.value.vm_id) \(.value.ansible_host)"' | \
+	while read -r node vmid ip; do scripts/pin-guest-hostkey.sh "$$node" "$$vmid" "$$ip"; done
+
+# Cluster configuration only (as mgmt-gpu-mapping does for igpu): declares the mappings and lets the token use them.
+# Changes nothing on a running guest and nothing on pve-lab's drivers. Refuses a function that shares its IOMMU group
+# and a USB device that is not plugged in.
+kiosk-mappings:
+	@test "$(KIOSK_MAPPINGS_APPROVED)" = yes || (echo "Approve the kiosk's resource mappings and their permission with KIOSK_MAPPINGS_APPROVED=yes" >&2; exit 1)
+	@ssh -o BatchMode=yes root@$(KIOSK_HOST) 'set -eu; test "$$(hostname)" = pve-lab || { echo "not pve-lab" >&2; exit 1; }; \
+	d=$(KIOSK_GPU_DEVICE); s=/sys/bus/pci/devices/$$d.0; \
+	for f in /sys/bus/pci/devices/$$d.*; do test "$$(ls $$f/iommu_group/devices | wc -l)" = 1 || { echo "$$f shares its IOMMU group" >&2; exit 1; }; done; \
+	id="$$(cut -c3- $$s/vendor):$$(cut -c3- $$s/device)"; sub="$$(cut -c3- $$s/subsystem_vendor):$$(cut -c3- $$s/subsystem_device)"; \
+	group="$$(basename "$$(readlink $$s/iommu_group)")"; \
+	pvesh get /cluster/mapping/pci --output-format json | grep -q "\"id\":\"kiosk-display\"" \
+	  || pvesh create /cluster/mapping/pci --id kiosk-display --description "Graphics adapter of pve-lab with its audio function, for the kiosk VM (#465)" \
+	       --map "node=$$(hostname),path=$$d,id=$$id,subsystem-id=$$sub,iommugroup=$$group"; \
+	for m in "kiosk-touch $(KIOSK_TOUCH_ID) touch-screen" "kiosk-hid $(KIOSK_HID_ID) display-controls"; do set -- $$m; \
+	  lsusb -d $$2 >/dev/null || { echo "USB $$2 ($$1) is not plugged into pve-lab" >&2; exit 1; }; \
+	  pvesh get /cluster/mapping/usb --output-format json | grep -q "\"id\":\"$$1\"" \
+	    || pvesh create /cluster/mapping/usb --id $$1 --description "XENEON EDGE $$3 on pve-lab, for the kiosk VM (#465)" --map "node=$$(hostname),id=$$2"; \
+	done; \
+	pveum acl modify /mapping/pci/kiosk-display --users tofu@pve --tokens "tofu@pve!mgmt" --roles PVEMappingUser; \
+	for m in kiosk-touch kiosk-hid; do pveum acl modify /mapping/usb/$$m --users tofu@pve --tokens "tofu@pve!mgmt" --roles PVEMappingUser; done; \
+	pvesh get /cluster/mapping/pci/kiosk-display --output-format json; pvesh get /cluster/mapping/usb --output-format json'
+
+# The inverse: only once no VM uses them (the root's second stage off, applied).
+kiosk-mappings-remove:
+	@test "$(KIOSK_MAPPINGS_APPROVED)" = yes || (echo "Approve removing the kiosk's resource mappings with KIOSK_MAPPINGS_APPROVED=yes" >&2; exit 1)
+	@ssh -o BatchMode=yes root@$(KIOSK_HOST) 'set -eu; \
+	if grep -lE "mapping=kiosk-(display|touch|hid)" /etc/pve/nodes/*/qemu-server/*.conf; then echo "a VM still uses a kiosk mapping (above)" >&2; exit 1; fi; \
+	for p in pci/kiosk-display usb/kiosk-touch usb/kiosk-hid; do if pvesh get /cluster/mapping/$$p >/dev/null 2>&1; then pvesh delete /cluster/mapping/$$p; fi; done'
+
+# pve-lab's side of the hand-over (ansible/roles/pve_kiosk_display): only with the operator's decision; never run by a
+# test or a default target. KIOSK_DISPLAY_STATE=absent is its inverse. KIOSK_DISPLAY_ANSIBLE_ARGS=--check is a dry run.
+kiosk-display-host:
+	@test "$(KIOSK_DISPLAY_HOST_APPROVED)" = yes || (echo "pve-lab's only console is at stake: approve with KIOSK_DISPLAY_HOST_APPROVED=yes after the operator's decision" >&2; exit 1)
+	@case "$(KIOSK_DISPLAY_STATE)" in present|absent) ;; *) echo "KIOSK_DISPLAY_STATE is present or absent" >&2; exit 1;; esac
+	@if [ ! -x "$(ANSIBLE)" ]; then $(MAKE) setup-controller; fi
+	ANSIBLE_HOST_KEY_CHECKING=True $(ANSIBLE) -i ansible/inventories/proxmox-hosts.yml ansible/playbooks/configure-kiosk-display-host.yml --diff \
+	  -e kiosk_display_host_approved=true -e kiosk_display_state=$(KIOSK_DISPLAY_STATE) $(KIOSK_DISPLAY_ANSIBLE_ARGS)
+
 # Approval of a runner plan happens here, over SSH, never in a Forgejo job (whose logs are public and whose
 # code any branch can change). Review shows the saved plan from the runner itself; approve writes the
 # root-owned approval file the wrapper requires before `apply`.

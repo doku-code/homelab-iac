@@ -1,0 +1,108 @@
+---
+# Exactly the host changes of the selected approach (hand-over at VM start): no kernel parameter, no initramfs, no
+# module blacklist, no reboot. The host keeps its console whenever the kiosk VM is not running with the mapping.
+- name: Require pve-lab, a known state and the operator's approval
+  ansible.builtin.assert:
+    that:
+      - ansible_facts['hostname'] == 'pve-lab'
+      - kiosk_display_state in ['present', 'absent']
+      - ansible_check_mode or (kiosk_display_host_approved | bool)
+    fail_msg: >-
+      The display hand-over changes pve-lab (its only console): run it through make kiosk-display-host with the
+      operator's decision (KIOSK_DISPLAY_HOST_APPROVED=yes), or with --check.
+
+- name: Read the storage that holds the hookscript
+  ansible.builtin.command: pvesh get /storage/{{ kiosk_display_snippets_storage }} --output-format json
+  register: kiosk_display_storage
+  changed_when: false
+  check_mode: false
+
+- name: Present
+  when: kiosk_display_state == 'present'
+  block:
+    - name: Write the devices the hook hands over
+      ansible.builtin.copy:
+        dest: "{{ kiosk_display_conf_dir }}/devices"
+        content: "{{ lookup('ansible.builtin.template', 'devices.j2') }}"
+        owner: root
+        group: root
+        mode: "0644"
+      register: kiosk_display_devices_file
+
+    - name: Install the VFCT reader
+      ansible.builtin.copy:
+        src: kiosk-vfct-rom.py
+        dest: /usr/local/sbin/kiosk-vfct-rom
+        owner: root
+        group: root
+        mode: "0755"
+
+    - name: Write the adapter's video BIOS from the VFCT table
+      ansible.builtin.command:
+        argv: [/usr/local/sbin/kiosk-vfct-rom, --device, "{{ kiosk_display_vendor_device }}", --out, "{{ kiosk_display_rom }}"]
+      register: kiosk_display_rom_result
+      changed_when: kiosk_display_rom_result.stdout.startswith('written')
+      when: not ansible_check_mode
+
+    - name: Let the storage hold snippets (recorded, so absent removes only what this added)
+      ansible.builtin.shell: |
+        set -eu
+        content="$(pvesh get /storage/{{ kiosk_display_snippets_storage }} --output-format json | python3 -c 'import json,sys; print(json.load(sys.stdin)["content"])')"
+        case ",$content," in *,snippets,*) echo unchanged; exit 0 ;; esac
+        pvesm set {{ kiosk_display_snippets_storage }} --content "$content,snippets"
+        touch {{ kiosk_display_conf_dir }}/added-snippets
+        echo changed
+      args:
+        executable: /bin/bash
+      register: kiosk_display_snippets
+      changed_when: "'changed' in kiosk_display_snippets.stdout"
+      when: >-
+        not ansible_check_mode and
+        'snippets' not in ((kiosk_display_storage.stdout | from_json).content | split(','))
+
+    - name: Install the hookscript
+      ansible.builtin.copy:
+        src: kiosk-display.sh
+        dest: "{{ kiosk_display_snippets_dir }}/{{ kiosk_display_hook }}"
+        owner: root
+        group: root
+        mode: "0755"
+
+- name: Absent
+  when: kiosk_display_state == 'absent'
+  block:
+    - name: Find VMs that still name the hookscript
+      ansible.builtin.shell: >-
+        grep -l '^hookscript: {{ kiosk_display_snippets_storage }}:snippets/{{ kiosk_display_hook }}$'
+        /etc/pve/nodes/*/qemu-server/*.conf || true
+      register: kiosk_display_users
+      changed_when: false
+      check_mode: false
+
+    - name: Refuse while a VM names it (remove it from the VM first, the kiosk root's second stage off)
+      ansible.builtin.assert:
+        that: kiosk_display_users.stdout | length == 0
+        fail_msg: "Still named by {{ kiosk_display_users.stdout_lines }}: plan the kiosk root without the hook first."
+
+    - name: Remove snippets from the storage if this role added it
+      ansible.builtin.shell: |
+        set -eu
+        test -f {{ kiosk_display_conf_dir }}/added-snippets || { echo unchanged; exit 0; }
+        content="$(pvesh get /storage/{{ kiosk_display_snippets_storage }} --output-format json | python3 -c 'import json,sys; print(",".join(c for c in json.load(sys.stdin)["content"].split(",") if c != "snippets"))')"
+        pvesm set {{ kiosk_display_snippets_storage }} --content "$content"
+        echo changed
+      args:
+        executable: /bin/bash
+      register: kiosk_display_unsnippets
+      changed_when: "'changed' in kiosk_display_unsnippets.stdout"
+      when: not ansible_check_mode
+
+    - name: Remove the hookscript, the ROM, the reader and the configuration
+      ansible.builtin.file:
+        path: "{{ item }}"
+        state: absent
+      loop:
+        - "{{ kiosk_display_snippets_dir }}/{{ kiosk_display_hook }}"
+        - "{{ kiosk_display_rom }}"
+        - /usr/local/sbin/kiosk-vfct-rom
+        - "{{ kiosk_display_conf_dir }}"

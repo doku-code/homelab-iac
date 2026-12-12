@@ -1,0 +1,76 @@
+# The rack display's kiosk (#464, #465; design docs/architecture/kiosk-display.md, runbook docs/guides/kiosk-vm.md):
+# one small Debian 13 VM on pve-lab that will drive the Corsair XENEON EDGE on the host's only graphics adapter and
+# show a Grafana playlist (the kiosk role, #466). It holds no credential of the platform beyond what the role gives it
+# (a read-only Grafana identity, #467). Applied only from the operator workstation (ADR-008) through the approval-gated
+# kiosk-* Make targets.
+#
+# Built in two stages. Now: a VM on its virtual display, the shape of every other guest, reachable over SSH, start on
+# boot off. Later, after the operator's decision on the host steps (the design's section "Operator decision"): the
+# graphics adapter and the touch devices through the cluster resource mappings kiosk-display, kiosk-touch and
+# kiosk-hid, UEFI firmware, and the host's hand-over hook. doku-tofu-modules v1.4.0 cannot express the second stage
+# (no bios/efi_disk, vga, hostpci, usb or hook_script inputs; the design lists the inputs it needs): the variables
+# exist here so that the plan of the second stage is a change of values, and the check below refuses any of them until
+# the module carries them. With every one of them at its default the VM has no host-specific identifier.
+provider "proxmox" {
+  endpoint = var.proxmox_endpoint
+  insecure = false
+}
+
+locals {
+  description    = "Rack display kiosk (homelab-iac terraform/stacks/kiosk, #465): drives the XENEON EDGE with a Grafana playlist (role kiosk, #466). No platform credential; rebuildable from Git. Start on boot stays off until the display hand-over is validated (docs/guides/kiosk-vm.md)."
+  ssh_public_key = trimspace(coalesce(var.ssh_public_key, file("${path.module}/../../../keys/mgmt-control-01.pub")))
+
+  # What the second stage would hand to the VM. Empty with the defaults: the VM's configuration names no device of
+  # any host, so it can be created, moved and restored anywhere (docs/guides/kiosk-vm.md).
+  hardware = {
+    display  = var.display_mapping
+    usb      = var.touch_mappings
+    firmware = var.firmware
+  }
+  hardware_requested = var.display_mapping != null || length(var.touch_mappings) > 0 || var.firmware != "seabios"
+}
+
+# doku-tofu-modules v1.4.0, pinned by commit because a tag can move (audit A1-06), as validation-guest. The module sets
+# prevent_destroy and machine q35; the kiosk holds no state, but removing it is still the runbook's procedure, not a
+# side effect of a plan.
+module "guest" {
+  source = "git::https://git.doku-lab.net/doku-automation/doku-tofu-modules.git//modules/headless-vm?ref=3c6e3e7f05fc9869c393398744fb554b0348ca38" # v1.4.0
+
+  profile = {
+    node           = var.node
+    vm_id          = var.vm_id
+    name           = var.name
+    disk_datastore = var.disk_datastore
+    bridge         = var.bridge
+    ipv4           = var.ipv4
+    gateway        = var.gateway
+    dns_servers    = var.dns_servers
+    cores          = var.cores
+    memory         = var.memory_mib
+    disk_gb        = var.disk_gb
+  }
+  image_id       = var.image_id
+  ssh_public_key = local.ssh_public_key
+  tags           = ["kiosk"]
+  description    = local.description
+  # Created running so the kiosk role (#466) can reach it; never started with its node until the display hand-over
+  # is validated on the machine (the design's trial list). on_boot is a variable for that reason only.
+  started       = true
+  on_boot       = var.on_boot
+  disk_discard  = "on"
+  disk_ssd      = true
+  serial_device = true # the Debian cloud image's getty on ttyS0 (#368); also the console that needs no display
+}
+
+# The second stage waits for the module. A plan that sets a mapping or UEFI fails here with the reason, instead of
+# silently creating a VM without them.
+resource "terraform_data" "hardware_stage" {
+  input = local.hardware
+
+  lifecycle {
+    precondition {
+      condition     = !local.hardware_requested
+      error_message = "display_mapping, touch_mappings and firmware = \"ovmf\" need doku-tofu-modules inputs that v1.4.0 does not have (bios with efi_disk, hostpci by mapping, usb by mapping, hook_script; docs/architecture/kiosk-display.md, \"What the shared module lacks\"). Bump the module first; keep them at their defaults until then."
+    }
+  }
+}

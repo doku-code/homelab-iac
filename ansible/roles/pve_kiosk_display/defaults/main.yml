@@ -1,0 +1,16 @@
+---
+# The kiosk display's host side on pve-lab (#465; docs/architecture/kiosk-display.md). Applied only by
+# `make kiosk-display-host` with the operator's approval (decision work package); never by a test or a default target.
+# present: the files the hand-over at VM start needs. absent: the inverse (refused while a VM still names the hook).
+kiosk_display_state: present
+# The operator's approval of this run; check mode (--check) needs none.
+kiosk_display_host_approved: false
+# The adapter and its audio function (#464's findings). They live in the host's own configuration (/etc/kiosk-display),
+# never in the VM's: the VM names the cluster mapping kiosk-display only.
+kiosk_display_devices: ["0000:64:00.0", "0000:64:00.1"]
+kiosk_display_vendor_device: "1002:1681"
+kiosk_display_rom: /usr/share/kvm/kiosk-680m-vbios.rom
+kiosk_display_conf_dir: /etc/kiosk-display
+kiosk_display_snippets_storage: local
+kiosk_display_snippets_dir: /var/lib/vz/snippets
+kiosk_display_hook: kiosk-display.sh

@@ -79,6 +79,9 @@ roles:
 - name: Validation guest
   slug: validation-guest
   color: 795548
+- name: Kiosk
+  slug: kiosk
+  color: 607d8b
 - name: Admin workstation
   slug: admin-workstation
   color: 00bcd4
@@ -167,7 +170,7 @@ ranges:
   description: Storage VMs (VMIDs 350-353)
 - start: 192.168.0.54
   end: 192.168.0.59
-  description: 'Infrastructure services outside k3s (ADR-020; VMIDs 354-359): .54 single sign-on, .55 observability'
+  description: 'Infrastructure services outside k3s (ADR-020; VMIDs 354-359): .54 single sign-on, .55 observability; .56 proposed for the kiosk (#465, the lead''s choice)'
 - start: 192.168.0.60
   end: 192.168.0.69
   role: postgresql
@@ -336,6 +339,23 @@ config_contexts:
         cores: 2
         memory_mb: 2560
         disk_gb: 32
+- name: role-kiosk
+  description: 'Provisioning rules of the rack display''s kiosk VM (terraform/stacks/kiosk, #465)'
+  roles:
+  - kiosk
+  data:
+    provisioning:
+      opentofu_root: terraform/stacks/kiosk
+      ansible_group: kiosk
+      vmid_range:
+      - 356
+      - 359
+      proxmox_hosts:
+      - pve-lab
+      minimum:
+        cores: 2
+        memory_mb: 2048
+        disk_gb: 16
 - name: role-secrets
   description: Provisioning rules of the secret store's VM (terraform/stacks/phase)
   roles:
@@ -1175,6 +1195,11 @@ iac:
     group: validation_guest
     role: validation-guest
     platform: debian-13
+  - root: kiosk
+    group: kiosk
+    role: kiosk
+    platform: debian-13
+    unapplied: true
   - root: k3s
     group: k3s_cluster
     role: k3s-server
