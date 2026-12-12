@@ -122,6 +122,13 @@ All in the inventory (host or group vars for `kiosk`), then `make kiosk-configur
   AMD GPU). With `passthrough`, the role adds Debian's `non-free-firmware` component and installs
   `firmware-amd-graphics`. `kiosk_connector` is then required: the display's DRM connector as the guest names it
   (`ls /sys/class/drm`). A virtual connector that stays connected can then no longer hide an unplugged display.
+  Both come from the kiosk root's inventory (`display_mapping` makes `kiosk_display` passthrough, `display_connector`
+  is `kiosk_connector`), so `make kiosk-configure` needs no `-e`. The guest then has two DRM cards, the virtual display
+  and amdgpu, in either order. Cage is given the amdgpu one alone: a udev rule (`/etc/udev/rules.d/70-kiosk-gpu.rules`)
+  links the card whose driver is amdgpu as `/dev/dri/kiosk-gpu` (`kiosk_gpu_link`), and `kiosk.service` sets
+  `WLR_DRM_DEVICES` to it and waits for it at boot. A card index would depend on probe order, and a `by-path` name
+  cannot be used: wlroots splits the variable on `:`. On the first run of the role the rule applies and the unit
+  restarts; in `virtual` mode none of this exists.
 - **Display hours:** `kiosk_display_hours_enabled: true`, `kiosk_display_on: "07:00"`, `kiosk_display_off: "23:00"`,
   in `kiosk_display_timezone` (America/Toronto). They are **off by default**: the output stays on. A window across
   midnight (on 22:00, off 06:00) works. Mechanism: `kiosk-check` turns Cage's output off and on with `wlr-randr`,

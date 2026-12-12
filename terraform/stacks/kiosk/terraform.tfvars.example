@@ -8,7 +8,8 @@ image_id         = "media:import/debian-13-generic-amd64-20261116-2664.qcow2" # 
 # Second stage only, after the operator's decision and a doku-tofu-modules release that carries the inputs:
 # started         = false   # apply on a stopped VM; the first hand-over is a qm start (runbook)
 # display_mapping = "kiosk-display"   # with kiosk-display-audio
+# display_connector = "DP-2"          # required with display_mapping: the output, the inventory's kiosk_connector
 # hook_script     = "local:snippets/kiosk-display.sh"
-# touch_mappings  = ["kiosk-touch", "kiosk-hid"]
+# touch_mappings  = ["kiosk-hid", "kiosk-touch"]   # the HID stays usb0; the touch screen is only on the bus while the display has a signal
 # firmware        = "ovmf"
 # on_boot stays false until the runbook's validation passes.

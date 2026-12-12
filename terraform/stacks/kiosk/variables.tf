@@ -141,6 +141,16 @@ variable "display_mapping" {
   }
 }
 
+variable "display_connector" {
+  description = "The DRM connector of the display in the guest (DP-2 for the XENEON EDGE on the Radeon 680M). Becomes the inventory's kiosk_connector, which the role needs with the passed-through adapter (it reports and drives that output). Required with display_mapping."
+  type        = string
+  default     = null
+  validation {
+    condition     = var.display_connector == null || can(regex("^[A-Za-z0-9-]+$", var.display_connector))
+    error_message = "A connector name is letters, digits and '-' (DP-2, HDMI-A-1), as the kiosk role checks it."
+  }
+}
+
 variable "hook_script" {
   description = "The host's hand-over hookscript (make kiosk-display-host installs it). Required with display_mapping: without it Proxmox would unbind amdgpu with the console attached."
   type        = string

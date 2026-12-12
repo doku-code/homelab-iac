@@ -58,6 +58,17 @@
     update_cache: true
   when: kiosk_display == 'passthrough'
 
+# Cage on the Radeon alone (kiosk.service sets WLR_DRM_DEVICES to the link): the card's number depends on probe order.
+- name: Name the passed-through GPU's DRM card for the compositor
+  ansible.builtin.template:
+    src: kiosk-gpu.rules.j2
+    dest: /etc/udev/rules.d/70-kiosk-gpu.rules
+    owner: root
+    group: root
+    mode: "0644"
+  when: kiosk_display == 'passthrough'
+  notify: Apply the udev rule
+
 - name: Install the compositor, the browser, the proxy and the supervision's tools
   ansible.builtin.apt:
     name: "{{ kiosk_packages + (['ddcutil'] if kiosk_brightness_method == 'ddcci' else []) }}"

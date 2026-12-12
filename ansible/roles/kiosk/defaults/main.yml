@@ -24,6 +24,10 @@ kiosk_packages: [cage, chromium, nginx, nftables, wlr-randr, curl, kbd, python3,
 # kernel (`-cloud-` flavour of the genericcloud image): it has no amdgpu and no drivers for physical HID or I2C.
 kiosk_display: virtual
 
+# With `passthrough` the guest has two DRM cards (the virtual display and amdgpu, in either order). Cage is given the
+# amdgpu one alone through this link, made by a udev rule on the card whose driver is amdgpu.
+kiosk_gpu_link: /dev/dri/kiosk-gpu
+
 # The user the session runs as: no password, no shell, no group beyond its own. The seat's devices (DRM, input) are
 # handed to its session by logind, so no process of the display runs as root.
 kiosk_user: kiosk
