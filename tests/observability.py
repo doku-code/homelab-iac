@@ -1059,11 +1059,9 @@ def ci_metrics():
 
 
 def topology_model():
-    """The topology model (#430): its projection's own test (tests/topology-model.py, run from here so CI runs it), and
+    """The topology model (#430; its projection has its own test and step, tests/topology-model.py).
     TopologyModelStale: quiet while the sync pushes every 15 minutes, firing once the last push is over an hour old,
     and quiet again after the next push. The rule asks only for the snapshot series the script writes."""
-    import runpy
-    runpy.run_path(str(ROOT / "tests/topology-model.py"), run_name="__main__")
     rules = {r["alert"]: r for g in yaml.safe_load((OBS / "alerts.yml").read_text())["groups"] for r in g["rules"]}
     rule = rules["TopologyModelStale"]
     assert rule["labels"]["severity"] == "warning" and "> 3600" in rule["expr"] and "[7d]" in rule["expr"]
