@@ -9141,7 +9141,7 @@
         "memory available (free + inactive + laundry), bytes; wired; swap used",
         "LAN and WAN traffic and drops",
         "capture loss over 24 h, from the last stats event's counters (both are totals since start)",
-        "alerts per hour by severity, and the two signals that must stay empty",
+        "alerts per hour by severity, and what must stay empty",
         "Baseline and thresholds",
         "Stages",
         "Stage 0: receiver ready, baseline (lead; nothing on pfSense)",

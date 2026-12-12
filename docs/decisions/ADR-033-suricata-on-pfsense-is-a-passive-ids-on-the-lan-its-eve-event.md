@@ -45,7 +45,7 @@ only. Available: pfSense-pkg-suricata 7.0.10 (Suricata 8.0.7) and pfSense-pkg-sy
 4. **Events**: EVE JSON to a local file (alerts with app-layer metadata, anomalies (decode and app-layer), stats once
    a minute; DNS, TLS, HTTP, flow and the others off at first), bounded size and retention.
 5. **Forwarding**: the **pfSense syslog-ng package** follows the EVE file and sends each line as one RFC 5424
-   message over **TCP** (octet counting, 64 KiB, flow control) to a second listener of the observability VM's Alloy
+   message over **TCP** (octet counting, lines up to 64 KiB with Alloy's limit above it for the header, flow control with the limits the architecture states) to a second listener of the observability VM's Alloy
    (port 5515, admitted from pfSense's LAN address only). Not pfSense's syslogd: it forwards at most 1024 bytes per
    message (`MaxForwardLen`, no `-M` in pfSense's start command), which cuts EVE JSON.
 6. **Pipeline**: [services/observability/suricata-eve.alloy](../../services/observability/suricata-eve.alloy): five
@@ -64,7 +64,11 @@ only. Available: pfSense-pkg-suricata 7.0.10 (Suricata 8.0.7) and pfSense-pkg-sy
 - Configuration drift on pfSense is not detected automatically: the YAML is the reference a person or a later
   read-only check of a configuration backup compares with.
 - The platform's redaction masks the value of every JSON key named `signature`: the EVE line in Loki shows the rule's
-  name as `<redacted>`; the name is the metadata field `signature`, extracted before redaction.
+  name as `<redacted>`; the name is the metadata field `signature`, extracted before redaction. The same stage also
+  drops any line holding the word `process_logs`; the pipeline writes that word escaped in the JSON before redaction so
+  that an alert whose URL or user agent contains it is not lost (the test proves it with a fixture).
+- "Nothing blocks" is not visible in EVE: Legacy-mode blocking (Block Offenders) adds hosts to the pf table `snort2c`
+  while EVE says `allowed`, so the check is on pfSense (table, Blocked tab, saved setting), not in Loki.
 - Visibility ends at pfSense: no east-west traffic, no encrypted payloads (the architecture lists the limits).
 
 ## Alternatives considered

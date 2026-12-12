@@ -18,6 +18,17 @@ source_paths: [services/suricata/suricata.yaml, services/observability/suricata-
 
 # Security operations platform: Suricata on pfSense as a passive IDS, everything else outside
 
+> **Status (2026-12-12).** *Implemented in Git*: this document and [ADR-033](../decisions/ADR-033-suricata-on-pfsense-is-a-passive-ids-on-the-lan-its-eve-event.md)
+> (proposed), the desired state `services/suricata/suricata.yaml`, the Alloy pipeline
+> `services/observability/suricata-eve.alloy` with its role wiring (`ansible/roles/alloy_agent`,
+> `ansible/roles/observability`: agent include, listener port, nftables rule), the offline test
+> `tests/suricata-eve.py` with its synthetic fixtures, and the [activation guide](../guides/suricata-ids-activation.md).
+> *Deployed*: nothing. The VM side is not yet applied; Suricata and syslog-ng are **not installed** on pfSense and
+> wait for the operator's decision (text in the guide). *Runtime-verified*: nothing on the site; the pipeline was run
+> only with synthetic events through Alloy 1.22.0 on a workstation, and every statement below about pfSense's packages
+> (settings, behaviour, sizes) comes from reading their public source and documentation, not from the running firewall.
+> The present tense below describes the design, not the site.
+
 Directive AG (operator, 2026-12-12; initiative #541) extends DokuLab into a self-hosted security operations and
 threat-intelligence platform. This document is its phase 1 (work package #542): where detection happens, what it can
 and cannot see, how its events reach the existing log pipeline, and what the later phases attach to. The decision is
@@ -88,7 +99,7 @@ reference; `tests/suricata-eve.py` enforces it):
 |---|---|
 | Stream labels (bounded) | `job="suricata"`, `sensor="pfsense"`, `interface` (`igc0`, `re0`, `none`, `other`), `event_type` (Suricata's EVE types from a fixed list, `other`, `invalid`), `severity` (`1` to `4` for an alert, `none` otherwise); redact's `redaction` label |
 | Structured metadata | `src_ip`, `src_port`, `dest_ip`, `dest_port`, `proto`, `app_proto`, `direction`, `flow_id`; alerts: `signature_id`, `signature_rev`, `gid`, `signature`, `category`, `alert_action`, `cve` (CVE-YYYY-NNNN, comma-separated); anomalies: `anomaly_type`, `anomaly_event`, `anomaly_layer`; stats: `uptime`, `kernel_packets`, `kernel_drops`, `decoder_packets`, `detect_alerts`; GeoIP per public side: `src_`/`dest_` + `country_code`, `country`, `city`, `lat`, `lon`, `asn`, `as_org` |
-| Line | the EVE object as Suricata wrote it, after redact (which masks every JSON key named `signature`: the rule's name is the metadata field) |
+| Line | the EVE object as Suricata wrote it, after redact (which masks every JSON key named `signature`: the rule's name is the metadata field). The word `process_logs` is written `process\u005flogs` first: redact drops any line holding it (a retired Plane task's log lines), and a URL or user agent a host chose would otherwise make a whole alert vanish; the JSON stays valid and the fields are read decoded |
 | Timestamp | EVE's own `timestamp`; the RFC 5424 header's only when it is missing or invalid |
 | Not EVE | kept, `event_type="invalid"`, no metadata, nothing looked up |
 
@@ -97,8 +108,14 @@ link-local, shared, benchmark, multicast, reserved and IPv4-mapped addresses are
 the site for enrichment. CVE references come from the rule's metadata; matching them against a local vulnerability
 database is phase 3 (#543), outside the pipeline.
 
-Two signals that must stay empty are kept visible rather than filtered: an alert whose `alert_action` is `blocked`,
-and any `event_type="drop"`. Either means a blocking setting is on; the alert rules of the dashboard phase fire on them.
+An alert whose `alert_action` is `blocked` is kept visible rather than filtered, as is any `event_type="drop"`. They
+show an engine that drops packets (Inline mode or drop rules), not blocking in general: the desired state turns EVE
+drop logging off, so a `drop` event can not appear anyway, and Legacy-mode blocking (Block Offenders on) is done by
+the package's alert-pf plugin adding the offender to the pf table `snort2c` after the alert, while EVE keeps writing
+`"action":"allowed"` (plugin and generated configuration read in the package source: `alert-pf` is enabled by Block
+Offenders in Legacy mode; not yet seen on the box). "Nothing blocks" is therefore checked where it shows: the
+`snort2c` table, Suricata's *Blocked* tab and the saved `blockoffenders` of each instance (activation guide), by hand
+at each stage and daily in stage 3; no metric carries them.
 
 ### What is automated, what is native
 
@@ -132,8 +149,19 @@ The package's own form warns that alerts sent to the system log are truncated.
 **(b) The EVE file plus the pfSense syslog-ng package over TCP to Alloy: selected.** syslog-ng follows `eve.json`
 (wildcard source under `/var/log/suricata`, one EVE object per line, no parsing), and sends each line as one RFC 5424
 message with octet counting over TCP to a second listener of the observability VM's Alloy (port 5515, nftables admits
-pfSense's LAN address only). Messages up to 64 KiB on both ends; flow control stops reading while Alloy is unreachable
-and resumes from syslog-ng's saved position, within the EVE file's one-day retention. Limits: a second package on
+pfSense's LAN address only). Lines up to 64 KiB leave syslog-ng (`log-msg-size`); Alloy's `max_message_length` counts
+the whole RFC 5424 message, header included, and is set to 128 KiB so that every such line fits (a line of 65,500
+bytes arrives as a 65,579-byte message: with the limits equal, Alloy 1.22.0 refuses it, warns "message length exceeds
+maximum length" and loses the lines after it on that connection; seen with the test's `--alloy` run). Flow control
+stops syslog-ng reading while Alloy is unreachable. **What is not guaranteed** (the real limits, to be measured in
+stage 2, not assumed): syslog-ng's queue (`log-fifo-size(10000)`) is in memory, so lines it holds are lost when
+syslog-ng restarts or pfSense reboots; the package rotates `eve.json` by renaming it at 10 MB and starting a new file,
+and lines written to the renamed file that syslog-ng has not read before it moves to the new one are lost (a small
+window, which the follow frequency of one second narrows); lines Alloy accepted but had not yet written to Loki when it
+restarts are lost (its queue is in memory); and after a longer outage the oldest lines may already be rotated away
+(retention one day, 10 MB a file). Recovery after a short outage is therefore the normal case, a gap of seconds to
+minutes at a restart or rotation the thing to expect, and the guide's acceptance names a measured bound instead of "no
+gap". Limits: a second package on
 pfSense (small: a few MB of memory), its configuration entered as raw syslog-ng objects in the package's *Advanced*
 page, a listener the package always defines (bound to the loopback), the stream in clear on the LAN like the existing
 firewall syslog (TLS is a follow-up: it needs a server certificate on the VM), and a possible small loss at the
@@ -191,9 +219,20 @@ attribute outbound IPv6 to the host but outbound IPv4 to the firewall.
 GeoIP on the observability VM looks up each side of an event on its own, only for a public address: on the LAN, a
 host's own global IPv6 address is public too, so neither side can be assumed to be the remote one.
 
+How the addresses are written: Suricata 7.0 and 8.0 write an IPv6 address in EVE **expanded** (eight groups of four
+lower-case hex digits: `PrintInet` in `util-print.c` formats "without deleting zeroes"; a compressed form exists only
+with `ipv6-compress: yes` in the eve-log output, an option present in Suricata's current development branch and not
+in the 7.0.10, 8.0.0 and 8.0.3 sources read, and not set by the package's form), where pfSense's filterlog writes them
+compressed. The classifier therefore carries two added alternatives (expanded loopback and unspecified, expanded
+IPv4-mapped) and the fixtures write addresses expanded, checked by the test. Dashboards that join the firewall's and
+Suricata's events by address compare after normalising (Loki can not do it: the metadata keeps what each wrote). Whether
+the 8.0.7 build the package ships writes it expanded on the box is read from the first alerts of an IPv6 host at
+stage 2 (`src_ip` in `{job="suricata"}`); it is the one part that cannot be settled offline.
+
 ## Later phases
 
-- Dashboards and alerts (the directive's suite) read the labels and metadata above; alert rules for `drop` events,
-  `alert_action="blocked"`, capture drops and the stream's silence.
+- Dashboards and alerts (the directive's suite) read the labels and metadata above; alert rules for `drop` events and
+  `alert_action="blocked"` (an engine that drops), capture drops and the stream's silence. Blocking by the pfSense
+  plugin is not in EVE: an independent check of the `snort2c` table is part of that phase's design.
 - Vulnerability intelligence (#543) matches `cve` against a local CIRCL Vulnerability-Lookup.
 - The exposure inventory (Trivy) and the WAN instance are separate work packages and decisions.

@@ -113,7 +113,7 @@ interfaces:
       eve_log_alerts_metadata: {value: "on", label: "App Layer Metadata", why: "the rule's metadata (CVE references, signature severity) and the alert's application-layer context"}
       eve_log_alerts_verdict: {value: "off", label: "Engine Verdict", why: "there is no verdict in IDS mode"}
       eve_log_alerts_tagged: {value: "off", label: "Tagged Packets"}
-      eve_log_drops: {value: "off", label: "EVE Log Drops", why: "nothing is dropped; a drop event would itself be a fault (the pipeline keeps the type)"}
+      eve_log_drops: {value: "off", label: "EVE Log Drops", why: "nothing is dropped, so there is nothing to log; off means a drop event can not appear whatever else is set, so it is no signal of blocking: Legacy-mode blocking (Block Offenders) does not show in EVE at all, the independent check is the snort2c table (docs/guides/suricata-ids-activation.md)"}
       eve_log_anomaly: {value: "on", label: "EVE Log Anomalies"}
       eve_log_anomaly_type_decode: {value: "on", label: "Decode Anomaly"}
       eve_log_anomaly_type_stream: {value: "off", label: "Stream Anomaly", why: "the noisiest type on a firewall that sees both halves of NAT; enabled only if the baseline shows it is worth it"}
@@ -279,14 +279,17 @@ syslog_ng:
         { syslog("192.168.0.55" transport("tcp") port(5515) time-reopen(10) log-fifo-size(10000)); };
     - type: log
       name: l_suricata_eve
-      # flow-control: while Alloy is unreachable syslog-ng stops reading the file instead of dropping; it resumes
-      # where it stopped (its persist file), within the EVE file's retention (one day).
+      # flow-control: while Alloy is unreachable syslog-ng stops reading the file instead of dropping, and resumes
+      # where it stopped, within the EVE file's retention (one day). Not a guarantee: the queue (log-fifo-size) is in
+      # memory and is lost when syslog-ng restarts or pfSense reboots, a line written to the renamed file at the 10 MB
+      # rotation may go unread, and lines Alloy accepted but had not written to Loki are lost with its restart. The
+      # losses are measured in stage 2 (docs/guides/suricata-ids-activation.md), not assumed to be zero.
       parameters: "{ source(s_suricata_eve); destination(d_alloy_eve); flags(flow-control, final); };"
   forwarding:
     target: 192.168.0.55     # the observability VM (Alloy), docs/guides/firewall-log-pipeline.md
     port: 5515               # loki.source.syslog "suricata" in services/observability/suricata-eve.alloy
     transport: tcp           # RFC 5424, octet counting (syslog-ng's syslog() destination)
-    max_message_bytes: 65536 # equal on both ends: log-msg-size here, max_message_length in Alloy
+    max_message_bytes: 65536 # log-msg-size here (the EVE line alone); Alloy's max_message_length counts the RFC 5424 header too and is set higher (tests/suricata-eve.py asserts the margin)
     tls: false
     tls_why: >-
       Phase 1 sends in clear on the LAN, like the existing firewall syslog: the path is pfSense's LAN port to the VM's

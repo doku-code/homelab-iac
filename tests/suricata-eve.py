@@ -37,12 +37,17 @@ ROOT = Path(__file__).resolve().parents[1]
 OBS = ROOT / "services/observability"
 PIPELINE = OBS / "suricata-eve.alloy"
 FIREWALL_PIPELINE = OBS / "firewall-log.alloy"
+REDACTION = OBS / "redaction.alloy"
 FIXTURES = ROOT / "tests/fixtures/suricata-eve.json"
 DESIRED = ROOT / "services/suricata/suricata.yaml"
 ROLE = ROOT / "ansible/roles/alloy_agent"
 OBSERVABILITY_ROLE = ROOT / "ansible/roles/observability"
 PLACEHOLDERS = ROLE / "files/geoip-placeholder"
 
+# Alloy's max_message_length counts the whole RFC 5424 message (observed: a 65500-byte line is a 65579-byte message), the
+# header included; the largest header pfSense can send is a few hundred bytes (host name up to 255, program name up to 48).
+HEADER_MARGIN = 4096
+EXPANDED_ALTERNATIVES = "|(?:0000:){7}000[01]$|(?:0000:){5}ffff:"
 LABELS = {"job", "sensor", "interface", "event_type", "severity"}
 FIXED = {"job": "suricata", "sensor": "pfsense"}
 GEO = ("country_code", "country", "city", "lat", "lon", "asn", "as_org")
@@ -201,6 +206,14 @@ class Pipeline:
                 if found:
                     entry["extracted"].update({k: v for k, v in found.groupdict().items() if v is not None})
             return run
+        if kind == "stage.replace":
+            pattern = check_re2_numbered(a["expression"])
+            assert "source" not in a and "{{" not in a["replace"] and "$" not in a["replace"], "a literal replacement of the line"
+            literal = a["replace"]
+
+            def run(entry):
+                entry["line"] = pattern.sub(lambda found: literal, entry["line"])
+            return run
         if kind == "stage.template":
             function, source = template_model(a["template"]), a["source"]
 
@@ -276,7 +289,7 @@ def check_source(source):
     assert a["protocol"] == "tcp" and a["syslog_format"] == "rfc5424", "TCP, RFC 5424 (syslog-ng's syslog() destination)"
     assert a["use_incoming_timestamp"] is True, "the header's time when an event has none of its own"
     assert a["labels"] == FIXED
-    assert int(a["max_message_length"]) == 65536, "an EVE line is several kilobytes"
+    assert int(a["max_message_length"]) >= 65536 + HEADER_MARGIN, "Alloy counts the RFC 5424 header too: clearly above syslog-ng's limit"
     assert not a.get("label_structured_data") and not a.get("use_rfc5424_message"), "the line is the EVE object itself"
     assert source.attributes["forward_to"] == ["loki.process.suricata_eve.receiver"]
     host, port = a["address"].rsplit(":", 1)
@@ -302,6 +315,11 @@ def check_contract(process):
         elif block.name == "stage.structured_metadata":
             metadata |= set(block.attributes["values"])
         assert block.name != "stage.static_labels" and block.name != "stage.drop", "nothing dropped, no other label"
+    replaces = [block for block in process.blocks if block.name == "stage.replace"]
+    assert len(replaces) == 1 and process.blocks[0] is replaces[0], "one replace stage, the first: before anything reads the line"
+    assert replaces[0].attributes["expression"] == "(process_logs)", "the word redact drops a line for (redaction.alloy)"
+    assert replaces[0].attributes["replace"] == r"process\u005flogs", replaces[0].attributes
+    assert not [b for b in walk(process) if b.name == "stage.replace" and b is not replaces[0]]
     temporary = {"geo_src", "geo_dest"}
     dropped = {name for block in walk(process) if block.name == "stage.label_drop" for name in block.attributes["values"]}
     assert temporary <= dropped, "the lookup markers never reach Loki"
@@ -320,10 +338,14 @@ def check_geoip(process):
         ("dest_ip", "asn"), ("dest_ip", "city"), ("src_ip", "asn"), ("src_ip", "city")]
     (firewall_template,) = [b.attributes["template"] for b in walk(firewall) if b.name == "stage.template" and b.attributes["source"] == "geo_lookup"]
     firewall_regex = re.search(r'regexMatch "((?:[^"\\]|\\.)*)"', firewall_template).group(1)
+    # Suricata writes IPv6 expanded (eight groups, ipv6-compress off): firewall-log.alloy's compressed spellings of loopback,
+    # the unspecified address and IPv4-mapped addresses cannot match them, so the expanded ones are added (and only those).
+    assert firewall_regex.endswith("::ffff:)"), "the firewall classifier's last alternative"
+    expected_regex = firewall_regex[:-1] + EXPANDED_ALTERNATIVES + ")"
     for side in ("src", "dest"):
         (template,) = [b.attributes["template"] for b in walk(process) if b.name == "stage.template" and b.attributes["source"] == f"geo_{side}"]
         found = CLASSIFIER.fullmatch(template)
-        assert found and found.group(1) == side and found.group(2) == firewall_regex, f"geo_{side}: firewall-log.alloy's classifier"
+        assert found and found.group(1) == side and found.group(2) == expected_regex, f"geo_{side}: firewall-log.alloy's classifier"
     (dest_match,) = [b for b in walk(process) if b.name == "stage.match" and b.attributes["selector"] == '{geo_dest="yes"}']
     cleared = [b.attributes["source"] for b in dest_match.blocks if b.name == "stage.template" and b.attributes["template"] == ""]
     first_lookup = next(i for i, b in enumerate(dest_match.blocks) if b.name == "stage.geoip")
@@ -333,6 +355,11 @@ def check_geoip(process):
             side = next(iter(block.attributes["values"])).split("_")[0]
             assert block.attributes["values"] == {f"{side}_{k}": v for k, v in GEOIP_FIELDS.items()}
     return len(stages)
+
+
+def redact_drops():
+    return [(re.compile(b.attributes["expression"]), b.attributes["drop_counter_reason"])
+            for b in parse_alloy(REDACTION.read_text()).children("loki.process")[0].blocks if b.name == "stage.drop"]
 
 
 def check_fixtures(pipeline):
@@ -346,7 +373,15 @@ def check_fixtures(pipeline):
             parsed = ipaddress.ip_address(address)
             assert parsed.is_private or any(parsed in n for n in DOCUMENTATION), f"{fixture['name']}: {address}"
         assert all("(synthetic)" in s for s in re.findall(r'"signature":"([^"]+)"', line)), fixture["name"]
+        # No real rule is implied: SIDs in the local range, CVE references in a year that has none.
+        assert all(1000000 <= int(s) <= 1999999 for s in re.findall(r'"signature_id":(\d+)', line)), fixture["name"]
+        assert not re.findall(r"CVE_(?!2099_)\d{4}_\d+", line), fixture["name"]
+        # Suricata 7.0 and 8.0 write an IPv6 address expanded (util-print.c PrintInetIPv6, ipv6-compress off).
+        for address in re.findall(r'"(?:src_ip|dest_ip)":"([^"]+:[^"]+)"', line):
+            assert re.fullmatch(r"(?:[0-9a-f]{4}:){7}[0-9a-f]{4}", address), f"{fixture['name']}: {address} is not written expanded"
         entry = pipeline(line, received)
+        for drop, reason in redact_drops():
+            assert not drop.search(entry["line"]), f"{fixture['name']}: redact would drop this event ({reason})"
         want = {**FIXED, **fixture["labels"]}
         assert entry["labels"] == want, f"{fixture['name']}: labels {entry['labels']} != {want}"
         assert entry["metadata"] == fixture["metadata"], f"{fixture['name']}: metadata {entry['metadata']} != {fixture['metadata']}"
@@ -363,6 +398,10 @@ def check_fixtures(pipeline):
         seen.add((fixture["labels"]["event_type"], fixture["labels"]["severity"], fixture["labels"]["interface"]))
     # The reason syslogd was rejected (ADR-033): it forwards at most 1024 bytes. Lines beyond that must pass whole.
     sizes = [len(eve_line(f).encode()) for f in document["events"]]
+    assert any("process_logs" in eve_line(f) and f["labels"]["event_type"] == "alert" for f in document["events"]), \
+        "an alert whose URL and user agent hold the word redact drops a line for"
+    assert any(drop.search(eve_line(f)) for f in document["events"] for drop, _ in redact_drops()), \
+        "the fixtures prove the hazard: unprotected, redact drops that alert"
     assert max(sizes) > 4096 and sum(size > 1024 for size in sizes) >= 2, "fixtures longer than syslogd's forwarding limit"
     types = {t for t, _, _ in seen}
     assert {"alert", "anomaly", "stats", "invalid", "other", "drop", "flow"} <= types
@@ -422,7 +461,12 @@ def on(settings, key):
     return settings[key]["value"] == "on"
 
 
-def check_desired_state(port, message_bytes, pipeline_types):
+def off(settings, key):
+    """The exact value the package stores for off: the string "off" (a boolean, "On", "yes" or a missing key fails)."""
+    return key in settings and settings[key]["value"] == "off"
+
+
+def check_desired_state(port, alloy_limit, pipeline_types):
     desired = yaml.safe_load(DESIRED.read_text())
     assert desired["package"]["name"] == "pfSense-pkg-suricata" and desired["package"]["engine"].startswith("suricata 8.")
     sections = [desired["global"], desired["log_management"], desired["home_net_list"], desired["syslog_ng"], *desired["interfaces"]]
@@ -433,7 +477,10 @@ def check_desired_state(port, message_bytes, pipeline_types):
             assert not isinstance(setting["value"], bool), f"{key}: on/off as the package stores them, quoted"
 
     g = desired["global"]["settings"]
-    assert on(g, "enable_etopen_rules") and not any(on(g, k) for k in ("enable_etpro_rules", "enable_vrt_rules", "snortcommunityrules", "enable_extra_rules"))
+    assert on(g, "enable_etopen_rules")
+    for key in ("enable_etpro_rules", "enable_vrt_rules", "snortcommunityrules", "enable_extra_rules", "enable_feodo_botnet_c2_rules",
+                "enable_abuse_ssl_blacklist_rules"):
+        assert off(g, key), f"{key}: ET Open is the only rule source"
     assert g["autoruleupdate"]["value"] in ("12h_up", "1d_up") and re.fullmatch(r"\d\d:\d\d", g["autoruleupdatetime"]["value"])
     assert on(g, "live_swap_updates") and g["rm_blocked"]["value"] == "never_b"
 
@@ -453,24 +500,24 @@ def check_desired_state(port, message_bytes, pipeline_types):
     s = lan["settings"]
     assert desired["home_net_list"]["name"] == s["homelistname"]["value"]
     # IDS only: every setting that can block or drop.
-    assert not on(s, "blockoffenders") and not on(s, "blockoffenderskill") and not on(s, "block_drops_only")
+    assert all(off(s, key) for key in ("blockoffenders", "blockoffenderskill", "block_drops_only")), "blocking, off by exact value"
     assert s["ips_mode"]["value"] == "ips_mode_legacy", "never inline (netmap in the packet path)"
     assert s["passlistname"]["value"] == "none"
     sid = lan["sid_management"]
-    assert sid["drop_sid_file"]["value"] == sid["reject_sid_file"]["value"] == "none" and sid["auto_manage_sids"]["value"] == "off"
-    assert lan["rules"]["ips_policy_enable"]["value"] == "off"
+    assert sid["drop_sid_file"]["value"] == sid["reject_sid_file"]["value"] == "none" and off(sid, "auto_manage_sids")
+    assert off(lan["rules"], "ips_policy_enable")
     # No payload, packet log, file store or certificate capture; nothing to the truncating system log.
     for key in ("eve_log_alerts_packet", "eve_log_alerts_http", "eve_log_anomaly_packethdr", "enable_pcap_log", "enable_file_store",
                 "enable_tls_store", "alertsystemlog", "eve_log_ethernet", "eve_log_files", "eve_log_drops"):
-        assert not on(s, key), f"{key} must be off"
-    assert s["eve_log_alerts_payload"]["value"] == "off"
+        assert off(s, key), f"{key} must be exactly off"
+    assert off(s, "eve_log_alerts_payload") and off(s, "enable_stats_log") and off(s, "enable_http_log") and off(s, "enable_tls_log")
     # EVE: a file, the types the pipeline's contract names, nothing else at first.
     assert on(s, "enable_eve_log") and s["eve_output_type"]["value"] == "regular"
     enabled = {key for key in s if key.startswith("eve_log_") and on(s, key)}
     assert enabled == {"eve_log_alerts", "eve_log_alerts_metadata", "eve_log_anomaly", "eve_log_anomaly_type_decode",
                        "eve_log_anomaly_type_applayer", "eve_log_stats", "eve_log_stats_totals"}, sorted(enabled)
     for key in ("eve_log_dns", "eve_log_tls", "eve_log_flow", "eve_log_http"):
-        assert key in s and not on(s, key), f"{key}: named, off at first"
+        assert off(s, key), f"{key}: named, off at first"
     assert {"alert", "anomaly", "stats"} <= pipeline_types
     assert int(s["stats_upd_interval"]["value"]) >= 60
     # Every ET Open category decided, with a reason.
@@ -485,7 +532,9 @@ def check_desired_state(port, message_bytes, pipeline_types):
     # The forwarding: the syslog-ng objects name the Alloy listener.
     ng = desired["syslog_ng"]
     forwarding = ng["forwarding"]
-    assert forwarding["port"] == port and forwarding["transport"] == "tcp" and forwarding["max_message_bytes"] == message_bytes
+    assert forwarding["port"] == port and forwarding["transport"] == "tcp"
+    message_bytes = forwarding["max_message_bytes"]
+    assert alloy_limit >= message_bytes + HEADER_MARGIN, "the listener accepts every line syslog-ng can send, header added"
     # The observability VM: the edge proxy's backend for its Loki (ansible/vars/edge.yml), where the agent listens too.
     edge = yaml.safe_load((ROOT / "ansible/vars/edge.yml").read_text())
     (logs,) = [route for key, routes in edge.items() if isinstance(routes, list) for route in routes
@@ -522,6 +571,20 @@ def run_alloy(args, port):
                                                                     "signature": "geo (synthetic)", "category": "x", "severity": 2}},
                           separators=(",", ":"))
         events.append((f"GeoIP {src} -> {dest}", line, None))
+    # An alert as large as syslog-ng lets a line be (log-msg-size, services/suricata/suricata.yaml), minus a few bytes,
+    # in the middle of the stream: Alloy counts the RFC 5424 header too, and a listener limit equal to syslog-ng's would
+    # refuse this message and end the connection, losing every line after it (observed with Alloy 1.22.0).
+    limit = yaml.safe_load(DESIRED.read_text())["syslog_ng"]["forwarding"]["max_message_bytes"]
+    big = {"timestamp": "2026-12-12T10:30:00.000000+0000", "flow_id": 99, "in_iface": "igc0", "event_type": "alert",
+           "src_ip": "192.168.0.26", "src_port": 51800, "dest_ip": "192.168.0.27", "dest_port": 80, "proto": "TCP",
+           "alert": {"action": "allowed", "gid": 1, "signature_id": 1000011, "rev": 1,
+                     "signature": "LOCAL SYNTHETIC Largest line (synthetic)", "category": "Misc activity", "severity": 2},
+           "http": {"url": ""}}
+    pad = limit - 36 - len(json.dumps(big, separators=(",", ":"), ensure_ascii=False))
+    big["http"]["url"] = "/" + "a" * (pad - 1)
+    big_line = json.dumps(big, separators=(",", ":"), ensure_ascii=False)
+    assert limit - 64 < len(big_line.encode()) < limit, len(big_line)
+    events.insert(len(events) // 2, (f"an alert of {len(big_line)} bytes, just under syslog-ng's {limit}", big_line, None))
     with tempfile.TemporaryDirectory(dir=args.scratch) as directory:
         work = Path(directory)
         text = PIPELINE.read_text().replace(f'"0.0.0.0:{port}"', f'"127.0.0.1:{args.port}"')
@@ -594,6 +657,7 @@ def run_alloy(args, port):
             # redact masks the value of every JSON key named "signature" (redaction.alloy): the alert's rule name in
             # the line is "<redacted>", and survives only as the metadata extracted before redact.
             redacted = re.sub(r'"signature":"(?:\\.|[^"\\])*"', '"signature":"<redacted>"', line)
+            redacted = redacted.replace("process_logs", "process" + chr(92) + "u005flogs")  # the pipeline's first stage
             assert got["line"] == redacted, f"{name}: the line is the EVE event as sent, redacted:\n{got['line']}\n{redacted}"
             want_labels = {**FIXED, **(fixture["labels"] if fixture else {"interface": "igc0", "event_type": "alert", "severity": "2"}),
                            "redaction": got["labels"].get("redaction")}
@@ -629,7 +693,7 @@ def main():
     args = parser.parse_args()
 
     source, process = read_pipeline()
-    port, message_bytes = check_source(source)
+    port, alloy_limit = check_source(source)
     check_contract(process)
     lookups = check_geoip(process)
     pipeline = Pipeline(process)
@@ -639,7 +703,7 @@ def main():
     rendered = render_check()
     types_template = [b.attributes["template"] for b in walk(process) if b.name == "stage.template" and b.attributes["source"] == "event_type"][0]
     pipeline_types = set(re.search(r"\^\(\?:([a-z0-9_|]+)\)\$", types_template).group(1).split("|"))
-    enabled, disabled = check_desired_state(port, message_bytes, pipeline_types)
+    enabled, disabled = check_desired_state(port, alloy_limit, pipeline_types)
     print(f"PASS: {len(fixtures)} synthetic EVE events through the {len(process.blocks)} top-level stages of suricata-eve.alloy "
           f"(RE2, every template and JSON path modelled): labels {sorted(LABELS)} only, {len(METADATA)} metadata fields, the "
           f"event's own timestamp, non-EVE lines kept as event_type=\"invalid\"; {lookups} GeoIP lookups for public addresses "

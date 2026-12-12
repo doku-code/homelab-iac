@@ -54,12 +54,22 @@ rate(node_network_receive_drop_total{instance="pfsense", device=~"igc0|re0"}[5m]
 ```logql
 # capture loss over 24 h, from the last stats event's counters (both are totals since start)
 {job="suricata", event_type="stats"} | keep kernel_drops, kernel_packets
-# alerts per hour by severity, and the two signals that must stay empty
+# alerts per hour by severity, and what must stay empty
 sum by (severity) (count_over_time({job="suricata", event_type="alert"} [1h]))
 count_over_time({job="suricata", event_type="drop"} [24h])
 count_over_time({job="suricata", event_type="alert"} | alert_action="blocked" [24h])
 count_over_time({job="suricata", event_type="invalid"} [24h])
 ```
+
+The `drop` and `blocked` queries only show an engine that drops packets (Inline mode, or drop rules where the engine
+drops): the desired state turns EVE drop logging off, so a `drop` event can not appear either way. They do **not** show
+Legacy-mode blocking, which the pfSense plugin does by adding the offender to the pf table `snort2c` after the engine's
+alert, while EVE keeps writing `"action":"allowed"` (read in the package's source, not yet seen on the box). The
+independent check for "nothing blocks" is therefore on pfSense: *Diagnostics > Tables* → `snort2c` empty (or `pfctl -t
+snort2c -T show` at the console), the *Blocked* tab of Suricata empty, and each instance's `blockoffenders` still `off`
+in the saved configuration (*Diagnostics > Edit File*, `/conf/config.xml`, under `installedpackages/suricata/rule`; or
+the interface's form) with `alert-pf: enabled: no` in the instance's generated `suricata.yaml`. It is done by hand at
+each stage and once a day in stage 3; no metric carries the table.
 
 The metric names are those of node_exporter's FreeBSD collectors; the exact series the site's exporter publishes are
 confirmed in Explore at stage 0 and any difference corrected here.
@@ -77,12 +87,12 @@ drops. Recorded on the decision work package before stage 1, with the evening pe
 |---|---|---|
 | Processor busy, 5-minute mean | at most +15 percentage points over the baseline's 95th percentile; never above 60 % | 8 threads; routing must keep headroom |
 | Busiest thread | not above 90 % for more than 5 minutes | AutoFP pins flows to threads: one hot thread is the first sign of overload |
-| Available memory | at least 2 GiB at all times; swap used stays 0 | 7.3 GiB in all; Suricata with ET Open is expected at 0.5 to 1.5 GiB |
+| Available memory | at least 2 GiB at all times, the daily rule reload's peak included; swap used stays 0 | 7.3 GiB in all; Suricata with ET Open is expected at 0.5 to 1.5 GiB steady, and a live rule swap (04:17) holds the old and the new rule set in memory together, up to about twice that for a few minutes: measured at stage 1 |
 | Capture loss | `kernel_drops / kernel_packets` below 0.1 % over 24 h | what the sensor misses |
 | Interface drops on igc0 and re0 | no increase over the baseline | the sensor must not cost the NIC packets |
 | Throughput (optional, see stage 3) | at least 95 % of the measured 400/50 Mbit/s | the line is the bottleneck, not the firewall |
 | Pipeline | one stats event a minute; `invalid` = 0; alerts in Loki equal `detect_alerts` growth within 1 % | nothing lost or cut between pfSense and Loki |
-| IDS only | `drop` events = 0; `alert_action="blocked"` = 0; pfSense's *Blocked* tab empty | nothing blocks |
+| IDS only | the `snort2c` table empty, the *Blocked* tab empty, `blockoffenders` off in the saved configuration (the check above); `drop` events = 0 and `alert_action="blocked"` = 0 as a second signal | nothing blocks (Legacy-mode blocking does not show in EVE) |
 | Alert volume | below 200 alerts a day after tuning, every recurring signature reviewed | a volume a person can read |
 
 A threshold missed in stage 1 or 2 stops the activation: roll back to the previous stage, record the measurement, and
@@ -115,15 +125,21 @@ agreement.
    (`rules`: the enabled files checked, the others unchecked; *Resolve Flowbits* on; *Use IPS Policy* off), *LAN SID
    Mgmt* (`sid_management`: all none). Where the 7.0.10 form differs from the YAML (a label, an option), stop and
    record it on the decision work package.
-4. *Updates*: *Update* (downloads ET Open); check *Rules Update Status* shows ET Open with today's date.
+4. *Updates*: *Update* (downloads ET Open; this is the same outbound download the daily schedule makes); check *Rules
+   Update Status* shows ET Open with today's date.
 5. *Interfaces*: start the LAN instance (the start icon). Check it shows running; *Logs View* → `suricata.log` has no
    error and states the rules loaded.
 6. Watch 30 minutes, including some ordinary use: processor, busiest thread, memory, igc0 drops (queries above). A
    threshold missed: stop the instance (rollback step 1) and record.
-7. **Synthetic alert** (non-disruptive, labelled synthetic in the evidence): from one LAN host, `curl -s
+7. **Rule reload peak**: while still watching, run *Updates > Update* again with the rules unchanged, or force the
+   reload (*Interfaces*, the instance's restart is not needed with live swap), and record the lowest available memory
+   over the next ten minutes. The daily run at 04:17 repeats it: read the minimum around 04:17 the next morning too.
+   Below 2 GiB available: stop the instance, record, and the next attempt turns off *Live Rule Swap on Update* (a
+   restart per update, a short gap in inspection, one rule set in memory) or disables categories.
+8. **Synthetic alert** (non-disruptive, labelled synthetic in the evidence): from one LAN host, `curl -s
    http://testmynids.org/uid/index.html` (a page that returns the text of a root `id` command, made for this test);
-   *Alerts* shows "GPL ATTACK_RESPONSE id check returned root" (SID 2100498) for that host. Nothing is blocked
-   (*Blocked* tab empty).
+   *Alerts* shows "GPL ATTACK_RESPONSE id check returned root" (SID 2100498) for that host. Nothing is blocked: the
+   *Blocked* tab and the `snort2c` table stay empty (the check above).
 
 ### Stage 2: forwarding (operator, pfSense web interface)
 
@@ -136,10 +152,16 @@ agreement.
    error.
 3. In Loki: `{job="suricata"}` receives the stats event every minute; the stage 1 synthetic alert repeated reaches
    Loki with its metadata (`signature_id="2100498"`, the host's address) and `severity`, `interface="igc0"`.
-4. Restart test: restart Alloy on the VM (lead, routine); syslog-ng reconnects within a minute; no gap in the stats
-   events (flow control held the lines).
-5. Count check over 24 h: the growth of `detect_alerts` between two stats events equals the alerts in Loki for that
-   interval (rotation loss shows here).
+4. Restart tests, each followed by the count check below, the losses recorded as measured (there is no guarantee of
+   zero; the architecture states the limits): (a) restart Alloy on the VM (lead, routine): syslog-ng reconnects within
+   a minute (`time-reopen(10)`) and the stats events resume; the stats events and alerts of the outage, up to the
+   queue (10000 messages), are expected to arrive late, and lines Alloy had accepted but not yet sent to Loki may be
+   lost; (b) restart syslog-ng from *Status > Services*: lines still in its in-memory queue are lost, and the file
+   position it resumes from is read from the record; note how many stats events are missing.
+5. Count check over 24 h, and across one rotation of `eve.json` (10 MB; shorten the wait by reading the size): the
+   growth of `detect_alerts` between two stats events against the alerts in Loki for that interval. Acceptance: within
+   1 % over the day, the shortfall at a rotation or restart named; a larger loss is a finding for the next attempt
+   (for example a disk buffer on the syslog-ng destination), not accepted silently.
 
 ### Stage 3: observation and tuning (seven days)
 
@@ -156,15 +178,22 @@ The WAN instance; another EVE type (DNS, TLS, flow); TLS for the syslog-ng strea
 
 ## Rollback
 
-From the lightest; each leaves traffic untouched (the sensor was never in the packet path):
+From the lightest. Steps 1 and 2 remove only what this change added and leave every other setting and all traffic
+untouched (the sensor was never in the packet path); step 3 is a last resort with a price, stated below:
 
 1. **Stop**: *Services > Suricata > Interfaces*, stop the LAN instance (or edit it and clear *Enable*). Inspection
-   stops at once. *Services > Syslog-ng*: clear *Enable* to stop the forwarding.
+   stops at once. *Services > Syslog-ng*: clear *Enable* to stop the forwarding. The scheduled rule update stops with
+   the instance's package; to stop it first, set *Update Interval* to never in *Global Settings*.
 2. **Uninstall**: *System > Package Manager > Installed Packages*, remove pfSense-pkg-suricata and pfSense-pkg-syslog-ng.
    With *Keep Suricata Settings After Deinstall* on (the YAML's choice) the settings stay in the configuration for a
    reinstall; clear it before removing to drop them. *Remove Suricata Logs On Package Uninstall* clears the logs.
-3. **Restore**: *Diagnostics > Backup & Restore*, restore the stage 1 backup (All). pfSense reloads the restored
-   configuration and may reboot; schedule it at a quiet time.
+   Then check that nothing of this change remains: *Diagnostics > Tables* has no `snort2c` entry (it was never
+   written), *Status > Services* lists neither package, and the *Package Manager* shows both gone.
+3. **Restore the stage 1 backup** (last resort, only if steps 1 and 2 leave pfSense wrong): *Diagnostics > Backup &
+   Restore*, restore the backup (All). It replaces the whole configuration with the one taken at stage 1, so **every
+   change made on pfSense since that backup is reverted too** (firewall rules, DHCP leases' static mappings, users,
+   certificates, anything), and pfSense reloads the configuration and may reboot, which interrupts routing for the
+   minutes it takes. Schedule it at a quiet time, list what changed since the backup first, and re-enter it afterwards.
 4. VM side: nothing to undo (the listener receives nothing); if wanted, revert the commit that added it and redeploy.
 
 ## Operator decision work package
@@ -184,7 +213,9 @@ the activation guide?
 Exact changes on pfSense:
 - install pfSense-pkg-suricata 7.0.10 (Suricata 8.0.7) and pfSense-pkg-syslog-ng 1.16.5;
 - Suricata Global Settings: ET Open only, daily rule update at 04:17 with live rule swap, no GeoLite2 update, keep
-  settings after deinstall;
+  settings after deinstall. **New outbound traffic**: pfSense itself downloads the ET Open rules (about 100 MB
+  unpacked) from the Internet once a day, and once at install and at each manual *Update* (the package's rule
+  server, over HTTPS; no inbound change, no credential);
 - Logs Mgmt: log directory limit 1 GiB, EVE 10 MB per file kept 1 day, other logs bounded (YAML);
 - Pass list home_net_site (local networks, WAN address, VIPs, VPNs; not the WAN gateway or the ISP's resolvers);
 - one Suricata instance on LAN (igc0): IDS only (Block Offenders off, so no Legacy or Inline blocking, Kill States off,
@@ -209,22 +240,29 @@ Branch wp/542-secops-architecture, merged by the lead.
 ## What is going to happen
 Stage 0 (lead): deploy the VM side, check it with a synthetic message, record the 7-day baseline here.
 Stage 1 (operator): configuration backup (All, encrypted, kept outside the repository); install Suricata; enter the
-settings; update rules; start the LAN instance; 30 minutes of watching; one synthetic alert (testmynids.org) from a LAN
-host.
+settings; update rules; start the LAN instance; 30 minutes of watching; a second rule update to measure the reload's
+memory peak (read again around 04:17 the next morning); one synthetic alert (testmynids.org) from a LAN host.
 Stage 2 (operator): install syslog-ng; enter its settings and objects; the lead checks the events in Loki and a
 restart of Alloy.
 Stage 3: seven days of observation and tuning against the thresholds; acceptance recorded here.
 Expected impact: no interruption (the sensor reads copies of packets; nothing is in the packet path); pfSense memory
-+0.5 to 1.5 GiB (6.4 GiB free), processor in proportion to LAN traffic, disk at most 1 GiB of logs plus the rules
-(about 100 MB); one more TCP connection from pfSense to the observability VM.
-Validation: the thresholds of the guide (processor, busiest thread, memory >= 2 GiB, capture loss < 0.1 %, no new
-interface drops, events whole in Loki, no drop or blocked alerts).
-Rollback: stop the instance (immediate); uninstall the packages; restore the stage 1 backup. Traffic is unaffected
-by any of them.
++0.5 to 1.5 GiB steady (6.4 GiB free) and, during the daily live rule swap, both rule sets in memory at once: up to
+about twice that for a few minutes, measured at stage 1 and a threshold; processor in proportion to LAN traffic, disk
+at most 1 GiB of logs plus the rules (about 100 MB); one more TCP connection from pfSense to the observability VM and
+one outbound rule download a day.
+Validation: the thresholds of the guide (processor, busiest thread, memory >= 2 GiB including the reload peak, capture
+loss < 0.1 %, no new interface drops, events whole in Loki with the loss at a restart or rotation measured and named,
+the `snort2c` table and the Blocked tab empty and Block Offenders off, as the guide's check).
+Rollback: (1) stop the instance and the forwarding (immediate, touches nothing else); (2) uninstall the two packages
+(removes only what this change added); (3) last resort: restore the stage 1 backup, which reverts every other change
+made on pfSense since that backup and may reboot it (an interruption of routing for minutes): not part of the normal
+rollback, listed with its cost in the guide.
 Blocked until the answer: the activation (stages 1 to 3) and the security dashboards that read the events.
 
 ## Recommendation
-Approve stages 1 and 2 as stated. Risk: low (passive; bounded logs; three reversible steps). Alternatives: Suricata
+Approve stages 1 and 2 as stated. Risk: low to moderate (passive and removable without touching anything else, but
+the daily rule reload doubles Suricata's memory for minutes on a firewall with 7.3 GiB, which stage 1 measures before
+it is accepted, and the rule download is a new outbound flow). Alternatives: Suricata
 alone without forwarding (alerts only on pfSense's page; no Loki, no dashboards); defer (no IDS). Not offered:
 inspection of the WAN first (counted noise without attribution), any blocking mode.
 

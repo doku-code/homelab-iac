@@ -70,8 +70,10 @@ pfSense-pkg-syslog-ng 1.16.5 (Services > Syslog-ng) [verified: source, `sysutils
 log.
 
 Alloy 1.22.0 `loki.source.syslog` with `protocol = "tcp"`: RFC 5424 messages framed by octet counting
-(`<length> <message>`) are accepted; `max_message_length` set to 65536 passes a 5.5 KB message whole [observed:
-project, `tests/suricata-eve.py --alloy`, 2026-12-12].
+(`<length> <message>`) are accepted; `max_message_length` counts the whole message after the octet count, RFC 5424
+header included: with the limit at 65536 a 5.5 KB message passes whole, but a 65,500-byte line (a 65,579-byte message)
+is refused with "message length (65579) exceeds maximum length (65536)" and the lines after it on that connection are
+lost; at 131072 it passes [observed: project, `tests/suricata-eve.py --alloy` and a throwaway probe, 2026-12-12].
 
 ## Request
 

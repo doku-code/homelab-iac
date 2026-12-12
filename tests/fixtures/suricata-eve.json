@@ -1,9 +1,9 @@
 {
  "synthetic": true,
- "about": "Synthetic Suricata 8 EVE events for tests/suricata-eve.py (work package #542). Every address is private (RFC 1918, a VPN /24) or a documentation address (RFC 5737, RFC 3849); every signature is made up and says (synthetic). Each 'eve' object is sent as Suricata writes it: compact JSON on one line. 'labels' and 'metadata' are what services/observability/suricata-eve.alloy must produce (job and sensor are fixed); 'timestamp' is the entry's time when the event carries one.",
+ "about": "Synthetic Suricata 8 EVE events for tests/suricata-eve.py (work package #542). Every address is private (RFC 1918, a VPN /24) or a documentation address (RFC 5737, RFC 3849); every signature is made up, numbered in the local range (1000000-1999999) and says (synthetic); CVE references are fictional (year 2099). Each 'eve' object is sent as Suricata writes it: compact JSON on one line. 'labels' and 'metadata' are what services/observability/suricata-eve.alloy must produce (job and sensor are fixed); 'timestamp' is the entry's time when the event carries one.",
  "events": [
   {
-   "name": "LAN host to a public address: ET MALWARE, severity 1",
+   "name": "LAN host to a public address, severity 1",
    "eve": {
     "timestamp": "2026-12-12T10:11:12.123456+0000",
     "flow_id": 1650000000000001,
@@ -20,9 +20,9 @@
     "alert": {
      "action": "allowed",
      "gid": 1,
-     "signature_id": 2027758,
+     "signature_id": 1000001,
      "rev": 4,
-     "signature": "ET MALWARE Synthetic Test Beacon (synthetic)",
+     "signature": "LOCAL SYNTHETIC Test Beacon (synthetic)",
      "category": "A Network Trojan was detected",
      "severity": 1,
      "metadata": {
@@ -63,10 +63,10 @@
     "app_proto": "tls",
     "direction": "to_server",
     "flow_id": "1650000000000001",
-    "signature_id": "2027758",
+    "signature_id": "1000001",
     "signature_rev": "4",
     "gid": "1",
-    "signature": "ET MALWARE Synthetic Test Beacon (synthetic)",
+    "signature": "LOCAL SYNTHETIC Test Beacon (synthetic)",
     "category": "A Network Trojan was detected",
     "alert_action": "allowed"
    },
@@ -90,9 +90,9 @@
     "alert": {
      "action": "allowed",
      "gid": 1,
-     "signature_id": 2034647,
+     "signature_id": 1000002,
      "rev": 3,
-     "signature": "ET EXPLOIT Synthetic Log4j JNDI Probe (synthetic)",
+     "signature": "LOCAL SYNTHETIC Lookup Probe (synthetic)",
      "category": "Attempted Administrator Privilege Gain",
      "severity": 1,
      "metadata": {
@@ -106,8 +106,8 @@
        "2026_11_30"
       ],
       "cve": [
-       "CVE_2021_44228",
-       "CVE_2021_45046"
+       "CVE_2099_10001",
+       "CVE_2099_10002"
       ]
      }
     },
@@ -137,26 +137,26 @@
     "app_proto": "http",
     "direction": "to_server",
     "flow_id": "18446744073709551615",
-    "signature_id": "2034647",
+    "signature_id": "1000002",
     "signature_rev": "3",
     "gid": "1",
-    "signature": "ET EXPLOIT Synthetic Log4j JNDI Probe (synthetic)",
+    "signature": "LOCAL SYNTHETIC Lookup Probe (synthetic)",
     "category": "Attempted Administrator Privilege Gain",
     "alert_action": "allowed",
-    "cve": "CVE-2021-44228,CVE-2021-45046"
+    "cve": "CVE-2099-10001,CVE-2099-10002"
    },
    "timestamp": "2026-12-12T10:12:00.000001Z"
   },
   {
-   "name": "IPv6: a LAN host's global address to a public resolver, severity 2",
+   "name": "IPv6, written expanded as Suricata does: a LAN host's global address to a public resolver, severity 2",
    "eve": {
     "timestamp": "2026-12-12T10:13:30.500000+0000",
     "flow_id": 42,
     "in_iface": "igc0",
     "event_type": "alert",
-    "src_ip": "2001:db8:10::23",
+    "src_ip": "2001:0db8:0010:0000:0000:0000:0000:0023",
     "src_port": 50000,
-    "dest_ip": "2001:db8:ffff::53",
+    "dest_ip": "2001:0db8:ffff:0000:0000:0000:0000:0053",
     "dest_port": 53,
     "proto": "UDP",
     "pkt_src": "wire/pcap",
@@ -165,9 +165,9 @@
     "alert": {
      "action": "allowed",
      "gid": 1,
-     "signature_id": 2014169,
+     "signature_id": 1000003,
      "rev": 6,
-     "signature": "ET INFO Synthetic Dynamic DNS Query (synthetic)",
+     "signature": "LOCAL SYNTHETIC Dynamic DNS Query (synthetic)",
      "category": "Potentially Bad Traffic",
      "severity": 2,
      "metadata": {
@@ -188,8 +188,8 @@
      "bytes_toserver": 420,
      "bytes_toclient": 310,
      "start": "2026-12-12T10:13:30.500000+0000",
-     "src_ip": "2001:db8:10::23",
-     "dest_ip": "2001:db8:ffff::53",
+     "src_ip": "2001:0db8:0010:0000:0000:0000:0000:0023",
+     "dest_ip": "2001:0db8:ffff:0000:0000:0000:0000:0053",
      "src_port": 50000,
      "dest_port": 53
     }
@@ -200,18 +200,18 @@
     "severity": "2"
    },
    "metadata": {
-    "src_ip": "2001:db8:10::23",
+    "src_ip": "2001:0db8:0010:0000:0000:0000:0000:0023",
     "src_port": "50000",
-    "dest_ip": "2001:db8:ffff::53",
+    "dest_ip": "2001:0db8:ffff:0000:0000:0000:0000:0053",
     "dest_port": "53",
     "proto": "UDP",
     "app_proto": "dns",
     "direction": "to_server",
     "flow_id": "42",
-    "signature_id": "2014169",
+    "signature_id": "1000003",
     "signature_rev": "6",
     "gid": "1",
-    "signature": "ET INFO Synthetic Dynamic DNS Query (synthetic)",
+    "signature": "LOCAL SYNTHETIC Dynamic DNS Query (synthetic)",
     "category": "Potentially Bad Traffic",
     "alert_action": "allowed"
    },
@@ -234,9 +234,9 @@
     "alert": {
      "action": "allowed",
      "gid": 1,
-     "signature_id": 2001219,
+     "signature_id": 1000004,
      "rev": 20,
-     "signature": "ET SCAN Synthetic SSH Scan (synthetic)",
+     "signature": "LOCAL SYNTHETIC SSH Scan (synthetic)",
      "category": "Attempted Information Leak",
      "severity": 3,
      "metadata": {
@@ -276,10 +276,10 @@
     "proto": "TCP",
     "direction": "to_server",
     "flow_id": "7",
-    "signature_id": "2001219",
+    "signature_id": "1000004",
     "signature_rev": "20",
     "gid": "1",
-    "signature": "ET SCAN Synthetic SSH Scan (synthetic)",
+    "signature": "LOCAL SYNTHETIC SSH Scan (synthetic)",
     "category": "Attempted Information Leak",
     "alert_action": "allowed"
    },
@@ -300,9 +300,9 @@
     "alert": {
      "action": "allowed",
      "gid": 1,
-     "signature_id": 2100366,
+     "signature_id": 1000005,
      "rev": 8,
-     "signature": "GPL ICMP_INFO Synthetic PING (synthetic)",
+     "signature": "LOCAL SYNTHETIC Ping (synthetic)",
      "category": "Misc activity",
      "severity": 4,
      "metadata": {
@@ -340,10 +340,10 @@
     "proto": "ICMP",
     "direction": "to_server",
     "flow_id": "8",
-    "signature_id": "2100366",
+    "signature_id": "1000005",
     "signature_rev": "8",
     "gid": "1",
-    "signature": "GPL ICMP_INFO Synthetic PING (synthetic)",
+    "signature": "LOCAL SYNTHETIC Ping (synthetic)",
     "category": "Misc activity",
     "alert_action": "allowed"
    },
@@ -366,7 +366,7 @@
     "alert": {
      "action": "blocked",
      "gid": 1,
-     "signature_id": 2999999,
+     "signature_id": 1000007,
      "rev": 1,
      "signature": "Synthetic rule (synthetic)",
      "category": "Misc activity",
@@ -408,7 +408,7 @@
     "proto": "TCP",
     "direction": "to_server",
     "flow_id": "9",
-    "signature_id": "2999999",
+    "signature_id": "1000007",
     "signature_rev": "1",
     "gid": "1",
     "signature": "Synthetic rule (synthetic)",
@@ -434,7 +434,7 @@
     "alert": {
      "action": "allowed",
      "gid": 1,
-     "signature_id": 2999998,
+     "signature_id": 1000008,
      "rev": 1,
      "signature": "Synthetic out-of-range severity (synthetic)",
      "category": "Misc activity",
@@ -476,7 +476,7 @@
     "proto": "TCP",
     "direction": "to_server",
     "flow_id": "10",
-    "signature_id": "2999998",
+    "signature_id": "1000008",
     "signature_rev": "1",
     "gid": "1",
     "signature": "Synthetic out-of-range severity (synthetic)",
@@ -733,7 +733,7 @@
     "alert": {
      "action": "allowed",
      "gid": 1,
-     "signature_id": 1,
+     "signature_id": 1000010,
      "rev": 1,
      "signature": "Synthetic (synthetic)",
      "category": "Misc activity",
@@ -749,7 +749,7 @@
     "src_ip": "192.168.0.80",
     "dest_ip": "192.168.0.81",
     "proto": "TCP",
-    "signature_id": "1",
+    "signature_id": "1000010",
     "signature_rev": "1",
     "gid": "1",
     "signature": "Synthetic (synthetic)",
@@ -775,9 +775,9 @@
     "alert": {
      "action": "allowed",
      "gid": 1,
-     "signature_id": 2033967,
+     "signature_id": 1000006,
      "rev": 2,
-     "signature": "ET MALWARE Synthetic Loader Checkin with full rule metadata (synthetic)",
+     "signature": "LOCAL SYNTHETIC Loader Checkin with full rule metadata (synthetic)",
      "category": "A Network Trojan was detected",
      "severity": 1,
      "metadata": {
@@ -869,10 +869,10 @@
     "app_proto": "http",
     "direction": "to_server",
     "flow_id": "1650000000000099",
-    "signature_id": "2033967",
+    "signature_id": "1000006",
     "signature_rev": "2",
     "gid": "1",
-    "signature": "ET MALWARE Synthetic Loader Checkin with full rule metadata (synthetic)",
+    "signature": "LOCAL SYNTHETIC Loader Checkin with full rule metadata (synthetic)",
     "category": "A Network Trojan was detected",
     "alert_action": "allowed"
    },
@@ -1233,6 +1233,113 @@
     "detect_alerts": "17"
    },
    "timestamp": "2026-12-12T10:19:50Z"
+  },
+  {
+   "name": "a URL and a user agent containing process_logs: the alert must not vanish (redact drops that word)",
+   "eve": {
+    "timestamp": "2026-12-12T10:19:55.000000+0000",
+    "flow_id": 14,
+    "in_iface": "igc0",
+    "event_type": "alert",
+    "src_ip": "192.168.0.25",
+    "src_port": 51700,
+    "dest_ip": "203.0.113.81",
+    "dest_port": 80,
+    "proto": "TCP",
+    "pkt_src": "wire/pcap",
+    "app_proto": "http",
+    "direction": "to_server",
+    "alert": {
+     "action": "allowed",
+     "gid": 1,
+     "signature_id": 1000009,
+     "rev": 1,
+     "signature": "LOCAL SYNTHETIC URL naming a retired task (synthetic)",
+     "category": "Misc activity",
+     "severity": 2,
+     "metadata": {
+      "signature_severity": [
+       "Major"
+      ],
+      "created_at": [
+       "2024_01_01"
+      ],
+      "updated_at": [
+       "2026_11_30"
+      ]
+     }
+    },
+    "flow": {
+     "pkts_toserver": 3,
+     "pkts_toclient": 2,
+     "bytes_toserver": 420,
+     "bytes_toclient": 310,
+     "start": "2026-12-12T10:19:55.000000+0000",
+     "src_ip": "192.168.0.25",
+     "dest_ip": "203.0.113.81",
+     "src_port": 51700,
+     "dest_port": 80
+    },
+    "http": {
+     "hostname": "host.example.invalid",
+     "url": "/process_logs?x=1",
+     "http_user_agent": "synthetic-process_logs-agent",
+     "http_method": "GET",
+     "protocol": "HTTP/1.1",
+     "status": 200,
+     "length": 1
+    }
+   },
+   "labels": {
+    "interface": "igc0",
+    "event_type": "alert",
+    "severity": "2"
+   },
+   "metadata": {
+    "src_ip": "192.168.0.25",
+    "src_port": "51700",
+    "dest_ip": "203.0.113.81",
+    "dest_port": "80",
+    "proto": "TCP",
+    "app_proto": "http",
+    "direction": "to_server",
+    "flow_id": "14",
+    "signature_id": "1000009",
+    "signature_rev": "1",
+    "gid": "1",
+    "signature": "LOCAL SYNTHETIC URL naming a retired task (synthetic)",
+    "category": "Misc activity",
+    "alert_action": "allowed"
+   },
+   "timestamp": "2026-12-12T10:19:55Z"
+  },
+  {
+   "name": "IPv6 loopback and IPv4-mapped addresses, expanded as Suricata writes them: no GeoIP lookup",
+   "eve": {
+    "timestamp": "2026-12-12T10:19:56.000000+0000",
+    "flow_id": 15,
+    "in_iface": "igc0",
+    "event_type": "flow",
+    "src_ip": "0000:0000:0000:0000:0000:0000:0000:0001",
+    "src_port": 1,
+    "dest_ip": "0000:0000:0000:0000:0000:ffff:cb00:7152",
+    "dest_port": 2,
+    "proto": "TCP"
+   },
+   "labels": {
+    "interface": "igc0",
+    "event_type": "flow",
+    "severity": "none"
+   },
+   "metadata": {
+    "src_ip": "0000:0000:0000:0000:0000:0000:0000:0001",
+    "src_port": "1",
+    "dest_ip": "0000:0000:0000:0000:0000:ffff:cb00:7152",
+    "dest_port": "2",
+    "proto": "TCP",
+    "flow_id": "15"
+   },
+   "timestamp": "2026-12-12T10:19:56Z"
   },
   {
    "name": "not JSON (a truncated line): invalid, no metadata",
