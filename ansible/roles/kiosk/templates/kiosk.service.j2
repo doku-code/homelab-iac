@@ -33,7 +33,14 @@ UtmpMode=user
 RuntimeDirectory=kiosk
 RuntimeDirectoryMode=0700
 Environment=HOME={{ kiosk_home }}
-ExecStart=/usr/bin/cage -d -- /usr/bin/chromium {{ kiosk_chromium_flags | join(" ") | replace("%", "%%") | replace("$", "$$") }} --user-data-dir=/run/kiosk/profile {{ kiosk_browser_url | replace("%", "%%") | replace("$", "$$") }}
+{% if kiosk_display == 'passthrough' %}
+# The passed-through GPU alone: with the VM's virtual display beside it (card0, no render node) Cage would render on
+# that one and could not enable the real connector. A stable name (kiosk-gpu.rules), never a card index; wlroots
+# splits this variable on ':', so a /dev/dri/by-path name cannot be used.
+Environment=WLR_DRM_DEVICES={{ kiosk_gpu_link }}
+# The link is made by udev when amdgpu binds: wait for it at boot instead of starting Cage on the wrong card.
+ExecStartPre=/usr/bin/udevadm settle --timeout=30 --exit-if-exists={{ kiosk_gpu_link }}
+{% endif %}ExecStart=/usr/bin/cage -d -- /usr/bin/chromium {{ kiosk_chromium_flags | join(" ") | replace("%", "%%") | replace("$", "$$") }} --user-data-dir=/run/kiosk/profile {{ kiosk_browser_url | replace("%", "%%") | replace("$", "$$") }}
 ExecStartPost=+/usr/bin/chvt {{ kiosk_tty | regex_replace('^tty', '') }}
 Restart=always
 # Back-off: 5 s, growing to 10 minutes over the steps; a session that keeps crashing at start does not modeset the

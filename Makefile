@@ -1073,6 +1073,7 @@ validation-guest-configure:
 # After the operator's decision on the host steps (its decision work package), the second stage:
 #   make kiosk-mappings KIOSK_MAPPINGS_APPROVED=yes          cluster resource mappings, no change on a running guest
 #   make kiosk-display-host KIOSK_DISPLAY_HOST_APPROVED=yes   pve-lab's hand-over files (KIOSK_DISPLAY_STATE=absent: inverse)
+#   make kiosk-root-options KIOSK_ROOT_OPTIONS_APPROVED=yes   the VM's hookscript and ROM file, which only root@pam may set (VM stopped)
 #   the rehearsal without a VM (runbook), then a plan of the root with started = false and display_mapping,
 #   hook_script, touch_mappings and firmware set, firmware first (runbook, steps 5 and 6).
 # ─────────────────────────────────────────────
@@ -1089,7 +1090,7 @@ KIOSK_TOUCH_ID ?= 27c0:0859
 KIOSK_HID_ID ?= 1b1c:1d0d
 KIOSK_DISPLAY_STATE ?= present
 
-.PHONY: kiosk-check kiosk-plan kiosk-apply kiosk-hostkeys kiosk-mappings kiosk-mappings-remove kiosk-display-host
+.PHONY: kiosk-check kiosk-plan kiosk-apply kiosk-hostkeys kiosk-mappings kiosk-mappings-remove kiosk-display-host kiosk-root-options
 
 # Offline only: mocked provider, no backend, no credential; the host play is only syntax-checked, never run.
 kiosk-check:
@@ -1162,6 +1163,21 @@ kiosk-mappings-remove:
 	for p in pci/kiosk-display pci/kiosk-display-audio usb/kiosk-touch usb/kiosk-hid; do \
 	  pveum acl delete /mapping/$$p --users tofu@pve --tokens "tofu@pve!mgmt" --roles PVEMappingUser 2>/dev/null || true; \
 	  if pvesh get /cluster/mapping/$$p >/dev/null 2>&1; then pvesh delete /cluster/mapping/$$p; fi; done'
+
+# The two options of the VM that Proxmox lets only root@pam set ("only root can set 'hookscript' config", "only
+# root@pam can set 'romfile' option"); the OpenTofu token cannot, and the root declares them. Written here, as root on
+# pve-lab, exactly what the root declares (hook_script, the first hostpci's rom_file and the two mappings), so that the
+# plan shows no change for them and the token applies the rest. Refuses a running VM and any other host. Again
+# whenever the ROM or the hook change (runbook, step 6). The VMID is the root's own output.
+kiosk-root-options:
+	@test "$(KIOSK_ROOT_OPTIONS_APPROVED)" = yes || (echo "Approve setting the kiosk VM's hookscript and ROM file as root with KIOSK_ROOT_OPTIONS_APPROVED=yes (the VM stopped)" >&2; exit 1)
+	@set -euo pipefail; vmid="$$($(TOFU) -chdir=$(KIOSK_DIR) output -json ansible_inventory | jq -r '.all.children.kiosk.hosts | to_entries[] | select(.value.proxmox_node == "pve-lab") | .value.vm_id')"; \
+	echo "$$vmid" | grep -Eq '^[0-9]+$$' || { echo "no VM of the kiosk root on pve-lab in its output" >&2; exit 1; }; \
+	ssh -o BatchMode=yes root@$(KIOSK_HOST) "set -eu; test \"\$$(hostname)\" = pve-lab || { echo 'not pve-lab' >&2; exit 1; }; \
+	state=\$$(qm status $$vmid | sed 's/^status: //'); test \"\$$state\" = stopped || { echo \"VM $$vmid is \$$state: stop it first (qm shutdown $$vmid)\" >&2; exit 1; }; \
+	qm set $$vmid --hookscript local:snippets/kiosk-display.sh; \
+	qm set $$vmid --hostpci0 mapping=kiosk-display,pcie=1,romfile=kiosk-680m-vbios.rom --hostpci1 mapping=kiosk-display-audio,pcie=1; \
+	qm config $$vmid"
 
 # pve-lab's side of the hand-over (ansible/roles/pve_kiosk_display): only with the operator's decision; never run by a
 # test or a default target. KIOSK_DISPLAY_STATE=absent is its inverse. KIOSK_DISPLAY_ANSIBLE_ARGS=--check is a dry run.

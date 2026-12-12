@@ -6470,6 +6470,7 @@
         "Kiosk VM: migration and recovery runbook",
         "First deployment (virtual display only)",
         "Validation of the hand-over (once, after the operator's decision)",
+        "Touch at a cold start",
         "Destination host requirements",
         "Reassigning the mappings",
         "Moving the cable",

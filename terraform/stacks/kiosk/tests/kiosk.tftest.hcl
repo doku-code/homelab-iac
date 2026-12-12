@@ -89,8 +89,10 @@ run "the_passthrough_stage" {
     started         = false
     firmware        = "ovmf"
     display_mapping = "kiosk-display"
-    hook_script     = "local:snippets/kiosk-display.sh"
-    touch_mappings  = ["kiosk-touch", "kiosk-hid"]
+    # The output the role drives (#538).
+    display_connector = "DP-2"
+    hook_script       = "local:snippets/kiosk-display.sh"
+    touch_mappings    = ["kiosk-hid", "kiosk-touch"]
   }
 
   assert {
@@ -125,19 +127,69 @@ run "the_passthrough_stage" {
     condition = (
       length(module.guest.vm.vga) == 1 && module.guest.vm.vga[0].type == "std" &&
       length(module.guest.vm.usb) == 2 &&
-      module.guest.vm.usb[0].mapping == "kiosk-touch" && module.guest.vm.usb[1].mapping == "kiosk-hid" &&
+      module.guest.vm.usb[0].mapping == "kiosk-hid" && module.guest.vm.usb[1].mapping == "kiosk-touch" &&
       module.guest.vm.hook_script_file_id == "local:snippets/kiosk-display.sh"
     )
     error_message = "The virtual display kept beside the adapter, the touch screen and the display's HID by mapping, the hand-over hook."
   }
 }
 
+# What the role is told (#538): with the adapter, passthrough and its connector; without, the virtual display and no
+# connector. Nothing is passed with -e by hand.
+run "the_passthrough_inventory" {
+  command = plan
+  variables {
+    display_mapping   = "kiosk-display"
+    display_connector = "DP-2"
+    hook_script       = "local:snippets/kiosk-display.sh"
+  }
+
+  assert {
+    condition = (
+      output.ansible_inventory.all.children.kiosk.hosts["infra-kiosk-01"].kiosk_display == "passthrough" &&
+      output.ansible_inventory.all.children.kiosk.hosts["infra-kiosk-01"].kiosk_connector == "DP-2" &&
+      output.ansible_inventory.all.children.kiosk.hosts["infra-kiosk-01"].ansible_host == "192.168.0.56"
+    )
+    error_message = "With the adapter the inventory carries kiosk_display passthrough and kiosk_connector."
+  }
+}
+
+run "the_virtual_inventory" {
+  command = plan
+
+  assert {
+    condition = (
+      output.ansible_inventory.all.children.kiosk.hosts["infra-kiosk-01"].kiosk_display == "virtual" &&
+      !contains(keys(output.ansible_inventory.all.children.kiosk.hosts["infra-kiosk-01"]), "kiosk_connector")
+    )
+    error_message = "Without the adapter: kiosk_display virtual, no kiosk_connector."
+  }
+}
+
 run "the_display_needs_the_hook" {
   command = plan
   variables {
-    display_mapping = "kiosk-display"
+    display_mapping   = "kiosk-display"
+    display_connector = "DP-2"
   }
   expect_failures = [terraform_data.display_needs_hook]
+}
+
+run "the_display_needs_its_connector" {
+  command = plan
+  variables {
+    display_mapping = "kiosk-display"
+    hook_script     = "local:snippets/kiosk-display.sh"
+  }
+  expect_failures = [terraform_data.display_needs_hook]
+}
+
+run "a_connector_is_a_name" {
+  command = plan
+  variables {
+    display_connector = "DP 2; rm"
+  }
+  expect_failures = [var.display_connector]
 }
 
 run "a_hook_elsewhere_is_refused" {
