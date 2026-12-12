@@ -69,6 +69,24 @@
   when: kiosk_display == 'passthrough'
   notify: Apply the udev rule
 
+# No cursor on the rack screen: libinput ignores the pointers that are not a touch screen (both display modes).
+- name: Have libinput ignore the pointers that are not the touch screen
+  ansible.builtin.template:
+    src: kiosk-no-pointer.rules.j2
+    dest: /etc/udev/rules.d/90-kiosk-no-pointer.rules
+    owner: root
+    group: root
+    mode: "0644"
+  when: not kiosk_keep_pointer | bool
+  notify: Apply the udev rule
+
+- name: Keep the pointers (kiosk_keep_pointer, for diagnosis)
+  ansible.builtin.file:
+    path: /etc/udev/rules.d/90-kiosk-no-pointer.rules
+    state: absent
+  when: kiosk_keep_pointer | bool
+  notify: Apply the udev rule
+
 - name: Install the compositor, the browser, the proxy and the supervision's tools
   ansible.builtin.apt:
     name: "{{ kiosk_packages + (['ddcutil'] if kiosk_brightness_method == 'ddcci' else []) }}"

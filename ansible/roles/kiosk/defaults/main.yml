@@ -28,6 +28,12 @@ kiosk_display: virtual
 # amdgpu one alone through this link, made by a udev rule on the card whose driver is amdgpu.
 kiosk_gpu_link: /dev/dri/kiosk-gpu
 
+# No mouse cursor on the screen. Cage draws one while the seat has a pointer, and the guest has several mouse-class
+# devices that are not the touch screen (the virtual machine's PS/2 mouse, its USB tablet, the touch controller's
+# second HID interface). A udev rule has libinput ignore every pointer that is not a touch screen; touch is
+# unaffected. true keeps the pointers, for diagnosis with a mouse.
+kiosk_keep_pointer: false
+
 # The user the session runs as: no password, no shell, no group beyond its own. The seat's devices (DRM, input) are
 # handed to its session by logind, so no process of the display runs as root.
 kiosk_user: kiosk

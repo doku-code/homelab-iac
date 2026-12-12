@@ -1,0 +1,6 @@
+# {{ ansible_managed }} (role kiosk)
+# Cage draws a cursor while the seat has a pointer. libinput ignores every mouse-class input device that is not a touch
+# screen: the virtual machine's PS/2 mouse and USB tablet, and the touch controller's second HID interface (the touch
+# itself is a separate touchscreen device). Only libinput's view changes (LIBINPUT_IGNORE_DEVICE): the evdev nodes stay,
+# so kiosk-input-watch, which reads them directly, still sees every touch. kiosk_keep_pointer removes this file.
+ACTION!="remove", SUBSYSTEM=="input", ENV{ID_INPUT_MOUSE}=="1", ENV{ID_INPUT_TOUCHSCREEN}!="1", ENV{LIBINPUT_IGNORE_DEVICE}="1"

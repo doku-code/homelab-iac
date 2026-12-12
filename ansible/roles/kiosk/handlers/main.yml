@@ -3,9 +3,14 @@
   ansible.builtin.systemd_service:
     daemon_reload: true
 
-# Reads the rule and replays the DRM cards' add events: the link appears without a reboot.
+# Reads the rules and replays the DRM cards' and the input devices' add events: the GPU link appears and the pointers
+# are ignored without a reboot (the kiosk restarts after it, so Cage reads the devices again).
 - name: Apply the udev rule
-  ansible.builtin.shell: udevadm control --reload && udevadm trigger --subsystem-match=drm --action=add && udevadm settle --timeout=30
+  ansible.builtin.shell: >-
+    udevadm control --reload &&
+    udevadm trigger --subsystem-match=drm --action=add &&
+    udevadm trigger --subsystem-match=input --action=add &&
+    udevadm settle --timeout=30
   changed_when: true
 
 - name: Check and reload nginx
