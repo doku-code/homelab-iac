@@ -9,8 +9,12 @@ kiosk's identity. No Grafana is reached.
   * the identity: the service account is created as Viewer and put back to Viewer, never Editor or Admin; the token goes
     to Phase on standard input under no_log; no anonymous access and no security setting of grafana.ini touched.
 """
+import copy
 import json
+import os
 import re
+import subprocess
+import tempfile
 from pathlib import Path
 
 import yaml
@@ -58,6 +62,9 @@ def known_series():
         for panel in json.loads(path.read_text())["panels"]:
             for target in panel.get("targets", []):
                 known |= strip(target.get("expr", ""))
+    # what the switch is asked for (snmp.yml) and the VM keeps (the Alloy allow-list), whichever page uses it
+    for module in yaml.safe_load((OBS / "snmp.yml").read_text())["modules"].values():
+        known |= {metric["name"] for metric in module.get("metrics", [])}
     for name in ("alerts.yml", "firewall-metrics.yml", "log-alerts.yml"):
         for group in yaml.safe_load((OBS / name).read_text()).get("groups", []):
             for rule in group.get("rules", []):
@@ -114,6 +121,50 @@ def grid_fits_the_screen():
     print(f"PASS: five pages, two rows each, {MAX_ROWS} grid rows at most, the same heights, refresh no faster than 30 s, no blue")
 
 
+def readable_as_rendered():
+    """What the lead's rendering found (round 2): lines told apart, no data never green, whole numbers, volume claims only,
+    one rule for the bars, the services named as on Security Operations."""
+    ops = json.loads(next(DASHBOARDS.glob("Security/security-operations.json")).read_text())
+    ops_ports = next(p for p in ops["panels"] if p["title"] == "Targeted services (1 h)")["fieldConfig"]["overrides"]
+    for uid, data in rack_boards().items():
+        for panel in data["panels"]:
+            where = (uid, panel["title"])
+            defaults = panel["fieldConfig"]["defaults"]
+            if panel["type"] == "timeseries":
+                assert panel["options"]["legend"]["showLegend"] is True, where
+                tones = [o["properties"][0]["value"]["fixedColor"] for o in panel["fieldConfig"]["overrides"]]
+                assert len(tones) == len(panel["targets"]) == len(set(tones)) <= 5, (where, "one distinct tone per line, five at most")
+                assert all(t.startswith("#") for t in tones) and all(t["legendFormat"] for t in panel["targets"]), where
+                assert not any("integrations/blackbox" in t["legendFormat"] for t in panel["targets"]), where
+            if panel["type"] == "bargauge":
+                steps = defaults["thresholds"]["steps"]
+                assert steps[0]["color"] == "#8a929b" and all(step["color"] != "green" for step in steps), (where, "neutral until a threshold")
+            if panel["type"] == "stat":
+                expr = panel["targets"][0]["expr"]
+                none_yet = [m for m in defaults["mappings"] if m["type"] == "range" and m["options"]["result"]["text"] == "none yet"]
+                if "vector(0)" not in expr and panel["title"] != "Guests silent":
+                    # a result that can be empty becomes -1, read "none yet" in grey: never a green dash or zero
+                    assert expr.endswith(" or vector(-1)") and len(none_yet) == 1, where
+                    assert defaults["thresholds"]["steps"][0]["color"] == "#8a929b" and defaults["thresholds"]["steps"][1]["value"] == 0, where
+                assert defaults.get("decimals", 0) == 0, (where, "whole numbers; times keep Grafana's own precision")
+    # no scratch volumes: claims by workload name only
+    for title in ("Fullest volumes", "Fullest volume"):
+        exprs = " ".join(t["expr"] for p in board("rack-storage")["panels"] if p["title"] == title for t in p["targets"])
+        assert 'persistentvolumeclaim!~".+-[0-9a-f]{8,10}-[a-z0-9]{5}-.+"' in exprs, title
+    # the backup tile on Security and Operations says "none yet" with no backup, never a green zero
+    security = {p["title"]: p for p in board("rack-security")["panels"]}
+    assert "Guests not verified" not in security and security["Oldest backup"]["targets"][0]["expr"].endswith("or vector(-1)")
+    # processor by namespace: bounded by the cluster's cores and without the pod-level duplicates
+    cpu = " ".join(t["expr"] for p in board("rack-kubernetes")["panels"] if p["title"] == "Processor by namespace" for t in p["targets"])
+    assert "clamp_max" in cpu and 'container!=""' in cpu and "kube_node_status_allocatable" in cpu
+    # the names a person reads
+    trip = {t["legendFormat"] for p in board("rack-network")["panels"] if p["title"] == "Round trip" for t in p["targets"]}
+    assert trip == {"pfSense", "Cloudflare", "Quad9"}, trip
+    ports = next(p for p in board("rack-security")["panels"] if p["title"] == "Targeted services, 1 h")
+    assert ports["fieldConfig"]["overrides"] == ops_ports and "Telnet · 23" in json.dumps(ports, ensure_ascii=False)
+    print("PASS: lines told apart by tone and legend, no data reads 'none yet' in grey, whole numbers, volume claims only, one bar rule, services named as on Security Operations")
+
+
 def the_playlist():
     playlist = yaml.safe_load((OBS / "rack-display-playlist.yml").read_text())
     assert playlist["uid"] == "rack-display" and playlist["title"] == "DokuLab — Rack Display" and playlist["interval"] == "30s"
@@ -132,6 +183,42 @@ def the_playlist():
     names = [t["name"] for t in main]
     assert names[-1].startswith("Reconcile the rack display") and names.index("Wait until the five services answer") < len(names) - 1
     print("PASS: the playlist file has the stable uid, 30 s, five items naming the Rack Display uids; reconciled by the resource API after Grafana answers")
+
+
+def playlist_in_sync():
+    """The role's own comparison task, run on fixtures: the object read back as Grafana answers it (what the file
+    says, as written) is in sync and makes no write; a changed title, interval, item or order, or a missing one, is not."""
+    file = yaml.safe_load((OBS / "rack-display-playlist.yml").read_text())
+    read_back = {"status": 200, "json": {"metadata": {"name": "rack-display", "resourceVersion": "7"},
+                                         "spec": {"title": file["title"], "interval": file["interval"], "items": copy.deepcopy(file["items"])}}}
+    cases = {"as written": (read_back, True)}
+    for name, change in {"title": lambda o: o["json"]["spec"].update(title="x"), "interval": lambda o: o["json"]["spec"].update(interval="1m"),
+                         "an item": lambda o: o["json"]["spec"]["items"][0].update(value="other"),
+                         "the order": lambda o: o["json"]["spec"]["items"].reverse(),
+                         "an item less": lambda o: o["json"]["spec"]["items"].pop(),
+                         "its type": lambda o: o["json"]["spec"]["items"][0].update(type="dashboard_by_tag")}.items():
+        changed = copy.deepcopy(read_back)
+        change(changed)
+        cases[name] = (changed, False)
+    cases["missing"] = ({"status": 404, "json": {}}, False)
+    tasks = {t["name"]: t for t in yaml.safe_load((ROLE / "tasks/rack-display.yml").read_text())}
+    compare = tasks["Compare the playlist with Git's"]
+    plays = []
+    for name, (now, expected) in cases.items():
+        plays.append({"name": name, "hosts": "localhost", "gather_facts": False,
+                      "vars": {"observability_rack_playlist": file, "observability_playlist_now": now},
+                      "tasks": [copy.deepcopy(compare), {"ansible.builtin.assert": {"that": ["observability_playlist_in_sync | bool == " + str(expected)],
+                                                                                  "fail_msg": f"{name}: expected in sync = {expected}"}}]})
+    with tempfile.TemporaryDirectory() as directory:
+        path = Path(directory) / "play.yml"
+        path.write_text(yaml.safe_dump(plays))
+        ran = subprocess.run([str(ROOT / ".venv/bin/ansible-playbook"), "-i", "localhost,", "-c", "local", str(path)],
+                             capture_output=True, text=True, env={**os.environ, "ANSIBLE_NOCOLOR": "1"})
+    assert ran.returncode == 0, ran.stdout + ran.stderr
+    # a run that finds it in sync writes nothing: both writes wait on the comparison
+    assert "when: observability_playlist_now.status == 404" in (ROLE / "tasks/rack-display.yml").read_text()
+    assert tasks["Put the rack display's playlist back to Git's"]["when"] == "observability_playlist_now.status == 200 and not observability_playlist_in_sync"
+    print("PASS: the playlist read back as written is in sync (no write); a changed title, interval, item, order or type, or a missing one is not")
 
 
 def the_identity():
@@ -174,6 +261,8 @@ def the_store_paths():
 if __name__ == "__main__":
     queries_use_known_series()
     grid_fits_the_screen()
+    readable_as_rendered()
     the_playlist()
+    playlist_in_sync()
     the_identity()
     the_store_paths()

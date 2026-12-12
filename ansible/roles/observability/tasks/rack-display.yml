@@ -172,8 +172,7 @@
       {{ observability_playlist_now.status == 200
          and observability_playlist_now.json.spec.title == observability_rack_playlist.title
          and observability_playlist_now.json.spec.interval == observability_rack_playlist.interval
-         and (observability_playlist_now.json.spec['items'] | default([]) | map(attribute='value') | list) == observability_rack_playlist['items']
-         and (observability_playlist_now.json.spec['items'] | default([]) | map(attribute='type') | unique | list) == ['dashboard_by_uid'] }}
+         and (observability_playlist_now.json.spec['items'] | default([])) == observability_rack_playlist['items'] }}
 
 - name: Create the rack display's playlist
   ansible.builtin.uri:

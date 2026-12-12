@@ -24,7 +24,7 @@
     {
       "id": 1,
       "type": "stat",
-      "title": "Firing alerts",
+      "title": "Critical alerts",
       "datasource": {
         "type": "prometheus",
         "uid": "prometheus"
@@ -39,7 +39,7 @@
       "targets": [
         {
           "refId": "A",
-          "expr": "count(ALERTS{alertstate=\"firing\"}) or vector(0)",
+          "expr": "count(ALERTS{alertstate=\"firing\",severity=\"critical\"}) or vector(0)",
           "datasource": {
             "type": "prometheus",
             "uid": "prometheus"
@@ -55,7 +55,6 @@
           "color": {
             "mode": "thresholds"
           },
-          "noValue": "-",
           "mappings": [],
           "thresholds": {
             "mode": "absolute",
@@ -69,7 +68,8 @@
                 "value": 1
               }
             ]
-          }
+          },
+          "decimals": 0
         },
         "overrides": []
       },
@@ -93,7 +93,7 @@
     {
       "id": 2,
       "type": "stat",
-      "title": "Machines reporting",
+      "title": "Proxmox nodes up",
       "datasource": {
         "type": "prometheus",
         "uid": "prometheus"
@@ -104,11 +104,11 @@
         "x": 4,
         "y": 0
       },
-      "description": "",
+      "description": "Nodes whose agent answers, of the nodes of the cluster.",
       "targets": [
         {
           "refId": "A",
-          "expr": "count(node_uname_info{job=\"integrations/unix\"})",
+          "expr": "(count(node_uname_info{job=\"integrations/unix\",instance=~\"pve-.+\"})) or vector(-1)",
           "datasource": {
             "type": "prometheus",
             "uid": "prometheus"
@@ -120,21 +120,46 @@
       ],
       "fieldConfig": {
         "defaults": {
-          "unit": "none",
+          "unit": "suffix: of 5",
           "color": {
             "mode": "thresholds"
           },
-          "noValue": "-",
-          "mappings": [],
+          "mappings": [
+            {
+              "type": "range",
+              "options": {
+                "from": -1,
+                "to": -1,
+                "result": {
+                  "text": "none yet",
+                  "color": "#8a929b",
+                  "index": 0
+                }
+              }
+            }
+          ],
           "thresholds": {
             "mode": "absolute",
             "steps": [
               {
-                "color": "green",
+                "color": "#8a929b",
                 "value": null
+              },
+              {
+                "color": "red",
+                "value": 0
+              },
+              {
+                "color": "orange",
+                "value": 4
+              },
+              {
+                "color": "green",
+                "value": 5
               }
             ]
-          }
+          },
+          "decimals": 0
         },
         "overrides": []
       },
@@ -158,7 +183,7 @@
     {
       "id": 3,
       "type": "stat",
-      "title": "Highest processor",
+      "title": "Guests silent",
       "datasource": {
         "type": "prometheus",
         "uid": "prometheus"
@@ -169,11 +194,80 @@
         "x": 8,
         "y": 0
       },
+      "description": "Virtual machines and containers seen in the last day whose agent no longer answers.",
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "count(count_over_time(node_uname_info{job=\"integrations/unix\",instance!~\"pve-.+\"}[1d])) - count(node_uname_info{job=\"integrations/unix\",instance!~\"pve-.+\"})",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "legendFormat": "",
+          "range": true,
+          "instant": false
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "none",
+          "color": {
+            "mode": "thresholds"
+          },
+          "mappings": [],
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "green",
+                "value": null
+              },
+              {
+                "color": "red",
+                "value": 1
+              }
+            ]
+          },
+          "decimals": 0
+        },
+        "overrides": []
+      },
+      "options": {
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ]
+        },
+        "colorMode": "value",
+        "graphMode": "area",
+        "textMode": "value",
+        "justifyMode": "center",
+        "orientation": "auto",
+        "text": {
+          "titleSize": 22,
+          "valueSize": 64
+        }
+      }
+    },
+    {
+      "id": 4,
+      "type": "stat",
+      "title": "Busiest processor",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "gridPos": {
+        "h": 7,
+        "w": 4,
+        "x": 12,
+        "y": 0
+      },
       "description": "",
       "targets": [
         {
           "refId": "A",
-          "expr": "max(100 * (1 - avg by (instance) (rate(node_cpu_seconds_total{job=\"integrations/unix\",mode=\"idle\"}[5m]))))",
+          "expr": "(max(100 * (1 - avg by (instance) (rate(node_cpu_seconds_total{job=\"integrations/unix\",mode=\"idle\"}[5m]))))) or vector(-1)",
           "datasource": {
             "type": "prometheus",
             "uid": "prometheus"
@@ -189,14 +283,30 @@
           "color": {
             "mode": "thresholds"
           },
-          "noValue": "-",
-          "mappings": [],
+          "mappings": [
+            {
+              "type": "range",
+              "options": {
+                "from": -1,
+                "to": -1,
+                "result": {
+                  "text": "none yet",
+                  "color": "#8a929b",
+                  "index": 0
+                }
+              }
+            }
+          ],
           "thresholds": {
             "mode": "absolute",
             "steps": [
               {
-                "color": "green",
+                "color": "#8a929b",
                 "value": null
+              },
+              {
+                "color": "green",
+                "value": 0
               },
               {
                 "color": "orange",
@@ -230,83 +340,9 @@
       }
     },
     {
-      "id": 4,
-      "type": "stat",
-      "title": "Highest memory",
-      "datasource": {
-        "type": "prometheus",
-        "uid": "prometheus"
-      },
-      "gridPos": {
-        "h": 7,
-        "w": 4,
-        "x": 12,
-        "y": 0
-      },
-      "description": "",
-      "targets": [
-        {
-          "refId": "A",
-          "expr": "max(100 * (1 - node_memory_MemAvailable_bytes{job=\"integrations/unix\"} / node_memory_MemTotal_bytes{job=\"integrations/unix\"}))",
-          "datasource": {
-            "type": "prometheus",
-            "uid": "prometheus"
-          },
-          "legendFormat": "",
-          "range": true,
-          "instant": false
-        }
-      ],
-      "fieldConfig": {
-        "defaults": {
-          "unit": "percent",
-          "color": {
-            "mode": "thresholds"
-          },
-          "noValue": "-",
-          "mappings": [],
-          "thresholds": {
-            "mode": "absolute",
-            "steps": [
-              {
-                "color": "green",
-                "value": null
-              },
-              {
-                "color": "orange",
-                "value": 80
-              },
-              {
-                "color": "red",
-                "value": 90
-              }
-            ]
-          },
-          "decimals": 0
-        },
-        "overrides": []
-      },
-      "options": {
-        "reduceOptions": {
-          "calcs": [
-            "lastNotNull"
-          ]
-        },
-        "colorMode": "value",
-        "graphMode": "area",
-        "textMode": "value",
-        "justifyMode": "center",
-        "orientation": "auto",
-        "text": {
-          "titleSize": 22,
-          "valueSize": 64
-        }
-      }
-    },
-    {
       "id": 5,
       "type": "stat",
-      "title": "Fullest disk",
+      "title": "Fullest memory",
       "datasource": {
         "type": "prometheus",
         "uid": "prometheus"
@@ -321,7 +357,7 @@
       "targets": [
         {
           "refId": "A",
-          "expr": "max(100 * (1 - node_filesystem_avail_bytes{job=\"integrations/unix\",fstype!=\"\"} / node_filesystem_size_bytes{job=\"integrations/unix\",fstype!=\"\"}))",
+          "expr": "(max(100 * (1 - node_memory_MemAvailable_bytes{job=\"integrations/unix\"} / node_memory_MemTotal_bytes{job=\"integrations/unix\"}))) or vector(-1)",
           "datasource": {
             "type": "prometheus",
             "uid": "prometheus"
@@ -337,14 +373,30 @@
           "color": {
             "mode": "thresholds"
           },
-          "noValue": "-",
-          "mappings": [],
+          "mappings": [
+            {
+              "type": "range",
+              "options": {
+                "from": -1,
+                "to": -1,
+                "result": {
+                  "text": "none yet",
+                  "color": "#8a929b",
+                  "index": 0
+                }
+              }
+            }
+          ],
           "thresholds": {
             "mode": "absolute",
             "steps": [
               {
-                "color": "green",
+                "color": "#8a929b",
                 "value": null
+              },
+              {
+                "color": "green",
+                "value": 0
               },
               {
                 "color": "orange",
@@ -380,7 +432,7 @@
     {
       "id": 6,
       "type": "stat",
-      "title": "Hottest processor",
+      "title": "Fullest disk",
       "datasource": {
         "type": "prometheus",
         "uid": "prometheus"
@@ -395,7 +447,7 @@
       "targets": [
         {
           "refId": "A",
-          "expr": "max(node_hwmon_temp_celsius * on(chip, instance) group_left(chip_name) node_hwmon_chip_names{chip_name=~\"coretemp|k10temp\"})",
+          "expr": "(max(100 * (1 - node_filesystem_avail_bytes{job=\"integrations/unix\",fstype!=\"\"} / node_filesystem_size_bytes{job=\"integrations/unix\",fstype!=\"\"}))) or vector(-1)",
           "datasource": {
             "type": "prometheus",
             "uid": "prometheus"
@@ -407,22 +459,38 @@
       ],
       "fieldConfig": {
         "defaults": {
-          "unit": "celsius",
+          "unit": "percent",
           "color": {
             "mode": "thresholds"
           },
-          "noValue": "-",
-          "mappings": [],
+          "mappings": [
+            {
+              "type": "range",
+              "options": {
+                "from": -1,
+                "to": -1,
+                "result": {
+                  "text": "none yet",
+                  "color": "#8a929b",
+                  "index": 0
+                }
+              }
+            }
+          ],
           "thresholds": {
             "mode": "absolute",
             "steps": [
               {
-                "color": "green",
+                "color": "#8a929b",
                 "value": null
               },
               {
+                "color": "green",
+                "value": 0
+              },
+              {
                 "color": "orange",
-                "value": 75
+                "value": 80
               },
               {
                 "color": "red",
@@ -469,7 +537,51 @@
       "targets": [
         {
           "refId": "A",
-          "expr": "100 * (1 - avg by (instance) (rate(node_cpu_seconds_total{job=\"integrations/unix\",mode=\"idle\"}[5m])))",
+          "expr": "(100 * (1 - avg by (instance) (rate(node_cpu_seconds_total{job=\"integrations/unix\",mode=\"idle\"}[5m])))) and on(instance) topk(1, avg_over_time((100 * (1 - avg by (instance) (rate(node_cpu_seconds_total{job=\"integrations/unix\",mode=\"idle\"}[5m]))))[1h:5m]))",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "legendFormat": "{{instance}}",
+          "range": true,
+          "instant": false
+        },
+        {
+          "refId": "B",
+          "expr": "(100 * (1 - avg by (instance) (rate(node_cpu_seconds_total{job=\"integrations/unix\",mode=\"idle\"}[5m])))) and on(instance) (topk(2, avg_over_time((100 * (1 - avg by (instance) (rate(node_cpu_seconds_total{job=\"integrations/unix\",mode=\"idle\"}[5m]))))[1h:5m])) unless topk(1, avg_over_time((100 * (1 - avg by (instance) (rate(node_cpu_seconds_total{job=\"integrations/unix\",mode=\"idle\"}[5m]))))[1h:5m])))",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "legendFormat": "{{instance}}",
+          "range": true,
+          "instant": false
+        },
+        {
+          "refId": "C",
+          "expr": "(100 * (1 - avg by (instance) (rate(node_cpu_seconds_total{job=\"integrations/unix\",mode=\"idle\"}[5m])))) and on(instance) (topk(3, avg_over_time((100 * (1 - avg by (instance) (rate(node_cpu_seconds_total{job=\"integrations/unix\",mode=\"idle\"}[5m]))))[1h:5m])) unless topk(2, avg_over_time((100 * (1 - avg by (instance) (rate(node_cpu_seconds_total{job=\"integrations/unix\",mode=\"idle\"}[5m]))))[1h:5m])))",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "legendFormat": "{{instance}}",
+          "range": true,
+          "instant": false
+        },
+        {
+          "refId": "D",
+          "expr": "(100 * (1 - avg by (instance) (rate(node_cpu_seconds_total{job=\"integrations/unix\",mode=\"idle\"}[5m])))) and on(instance) (topk(4, avg_over_time((100 * (1 - avg by (instance) (rate(node_cpu_seconds_total{job=\"integrations/unix\",mode=\"idle\"}[5m]))))[1h:5m])) unless topk(3, avg_over_time((100 * (1 - avg by (instance) (rate(node_cpu_seconds_total{job=\"integrations/unix\",mode=\"idle\"}[5m]))))[1h:5m])))",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "legendFormat": "{{instance}}",
+          "range": true,
+          "instant": false
+        },
+        {
+          "refId": "E",
+          "expr": "(100 * (1 - avg by (instance) (rate(node_cpu_seconds_total{job=\"integrations/unix\",mode=\"idle\"}[5m])))) and on(instance) (topk(5, avg_over_time((100 * (1 - avg by (instance) (rate(node_cpu_seconds_total{job=\"integrations/unix\",mode=\"idle\"}[5m]))))[1h:5m])) unless topk(4, avg_over_time((100 * (1 - avg by (instance) (rate(node_cpu_seconds_total{job=\"integrations/unix\",mode=\"idle\"}[5m]))))[1h:5m])))",
           "datasource": {
             "type": "prometheus",
             "uid": "prometheus"
@@ -483,9 +595,10 @@
         "defaults": {
           "unit": "percent",
           "color": {
-            "mode": "shades",
-            "fixedColor": "#9aa3ad"
+            "mode": "fixed",
+            "fixedColor": "#8a929b"
           },
+          "decimals": 0,
           "custom": {
             "lineWidth": 2,
             "fillOpacity": 0,
@@ -498,11 +611,87 @@
           "min": 0,
           "max": 100
         },
-        "overrides": []
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byFrameRefID",
+              "options": "A"
+            },
+            "properties": [
+              {
+                "id": "color",
+                "value": {
+                  "mode": "fixed",
+                  "fixedColor": "#8fb996"
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byFrameRefID",
+              "options": "B"
+            },
+            "properties": [
+              {
+                "id": "color",
+                "value": {
+                  "mode": "fixed",
+                  "fixedColor": "#d9b36c"
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byFrameRefID",
+              "options": "C"
+            },
+            "properties": [
+              {
+                "id": "color",
+                "value": {
+                  "mode": "fixed",
+                  "fixedColor": "#c9826f"
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byFrameRefID",
+              "options": "D"
+            },
+            "properties": [
+              {
+                "id": "color",
+                "value": {
+                  "mode": "fixed",
+                  "fixedColor": "#a894c4"
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byFrameRefID",
+              "options": "E"
+            },
+            "properties": [
+              {
+                "id": "color",
+                "value": {
+                  "mode": "fixed",
+                  "fixedColor": "#6fb3b8"
+                }
+              }
+            ]
+          }
+        ]
       },
       "options": {
         "legend": {
-          "showLegend": false,
+          "showLegend": true,
           "displayMode": "list",
           "placement": "bottom",
           "calcs": []
@@ -531,7 +720,51 @@
       "targets": [
         {
           "refId": "A",
-          "expr": "100 * (1 - node_memory_MemAvailable_bytes{job=\"integrations/unix\"} / node_memory_MemTotal_bytes{job=\"integrations/unix\"})",
+          "expr": "(100 * (1 - node_memory_MemAvailable_bytes{job=\"integrations/unix\"} / node_memory_MemTotal_bytes{job=\"integrations/unix\"})) and on(instance) topk(1, avg_over_time((100 * (1 - node_memory_MemAvailable_bytes{job=\"integrations/unix\"} / node_memory_MemTotal_bytes{job=\"integrations/unix\"}))[1h:5m]))",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "legendFormat": "{{instance}}",
+          "range": true,
+          "instant": false
+        },
+        {
+          "refId": "B",
+          "expr": "(100 * (1 - node_memory_MemAvailable_bytes{job=\"integrations/unix\"} / node_memory_MemTotal_bytes{job=\"integrations/unix\"})) and on(instance) (topk(2, avg_over_time((100 * (1 - node_memory_MemAvailable_bytes{job=\"integrations/unix\"} / node_memory_MemTotal_bytes{job=\"integrations/unix\"}))[1h:5m])) unless topk(1, avg_over_time((100 * (1 - node_memory_MemAvailable_bytes{job=\"integrations/unix\"} / node_memory_MemTotal_bytes{job=\"integrations/unix\"}))[1h:5m])))",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "legendFormat": "{{instance}}",
+          "range": true,
+          "instant": false
+        },
+        {
+          "refId": "C",
+          "expr": "(100 * (1 - node_memory_MemAvailable_bytes{job=\"integrations/unix\"} / node_memory_MemTotal_bytes{job=\"integrations/unix\"})) and on(instance) (topk(3, avg_over_time((100 * (1 - node_memory_MemAvailable_bytes{job=\"integrations/unix\"} / node_memory_MemTotal_bytes{job=\"integrations/unix\"}))[1h:5m])) unless topk(2, avg_over_time((100 * (1 - node_memory_MemAvailable_bytes{job=\"integrations/unix\"} / node_memory_MemTotal_bytes{job=\"integrations/unix\"}))[1h:5m])))",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "legendFormat": "{{instance}}",
+          "range": true,
+          "instant": false
+        },
+        {
+          "refId": "D",
+          "expr": "(100 * (1 - node_memory_MemAvailable_bytes{job=\"integrations/unix\"} / node_memory_MemTotal_bytes{job=\"integrations/unix\"})) and on(instance) (topk(4, avg_over_time((100 * (1 - node_memory_MemAvailable_bytes{job=\"integrations/unix\"} / node_memory_MemTotal_bytes{job=\"integrations/unix\"}))[1h:5m])) unless topk(3, avg_over_time((100 * (1 - node_memory_MemAvailable_bytes{job=\"integrations/unix\"} / node_memory_MemTotal_bytes{job=\"integrations/unix\"}))[1h:5m])))",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "legendFormat": "{{instance}}",
+          "range": true,
+          "instant": false
+        },
+        {
+          "refId": "E",
+          "expr": "(100 * (1 - node_memory_MemAvailable_bytes{job=\"integrations/unix\"} / node_memory_MemTotal_bytes{job=\"integrations/unix\"})) and on(instance) (topk(5, avg_over_time((100 * (1 - node_memory_MemAvailable_bytes{job=\"integrations/unix\"} / node_memory_MemTotal_bytes{job=\"integrations/unix\"}))[1h:5m])) unless topk(4, avg_over_time((100 * (1 - node_memory_MemAvailable_bytes{job=\"integrations/unix\"} / node_memory_MemTotal_bytes{job=\"integrations/unix\"}))[1h:5m])))",
           "datasource": {
             "type": "prometheus",
             "uid": "prometheus"
@@ -545,9 +778,10 @@
         "defaults": {
           "unit": "percent",
           "color": {
-            "mode": "shades",
-            "fixedColor": "#9aa3ad"
+            "mode": "fixed",
+            "fixedColor": "#8a929b"
           },
+          "decimals": 0,
           "custom": {
             "lineWidth": 2,
             "fillOpacity": 0,
@@ -560,11 +794,87 @@
           "min": 0,
           "max": 100
         },
-        "overrides": []
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byFrameRefID",
+              "options": "A"
+            },
+            "properties": [
+              {
+                "id": "color",
+                "value": {
+                  "mode": "fixed",
+                  "fixedColor": "#8fb996"
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byFrameRefID",
+              "options": "B"
+            },
+            "properties": [
+              {
+                "id": "color",
+                "value": {
+                  "mode": "fixed",
+                  "fixedColor": "#d9b36c"
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byFrameRefID",
+              "options": "C"
+            },
+            "properties": [
+              {
+                "id": "color",
+                "value": {
+                  "mode": "fixed",
+                  "fixedColor": "#c9826f"
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byFrameRefID",
+              "options": "D"
+            },
+            "properties": [
+              {
+                "id": "color",
+                "value": {
+                  "mode": "fixed",
+                  "fixedColor": "#a894c4"
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byFrameRefID",
+              "options": "E"
+            },
+            "properties": [
+              {
+                "id": "color",
+                "value": {
+                  "mode": "fixed",
+                  "fixedColor": "#6fb3b8"
+                }
+              }
+            ]
+          }
+        ]
       },
       "options": {
         "legend": {
-          "showLegend": false,
+          "showLegend": true,
           "displayMode": "list",
           "placement": "bottom",
           "calcs": []
@@ -593,7 +903,51 @@
       "targets": [
         {
           "refId": "A",
-          "expr": "max by (instance) (node_hwmon_temp_celsius * on(chip, instance) group_left(chip_name) node_hwmon_chip_names{chip_name=~\"coretemp|k10temp\"})",
+          "expr": "(max by (instance) (node_hwmon_temp_celsius * on(chip, instance) group_left(chip_name) node_hwmon_chip_names{chip_name=~\"coretemp|k10temp\"})) and on(instance) topk(1, avg_over_time((max by (instance) (node_hwmon_temp_celsius * on(chip, instance) group_left(chip_name) node_hwmon_chip_names{chip_name=~\"coretemp|k10temp\"}))[1h:5m]))",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "legendFormat": "{{instance}}",
+          "range": true,
+          "instant": false
+        },
+        {
+          "refId": "B",
+          "expr": "(max by (instance) (node_hwmon_temp_celsius * on(chip, instance) group_left(chip_name) node_hwmon_chip_names{chip_name=~\"coretemp|k10temp\"})) and on(instance) (topk(2, avg_over_time((max by (instance) (node_hwmon_temp_celsius * on(chip, instance) group_left(chip_name) node_hwmon_chip_names{chip_name=~\"coretemp|k10temp\"}))[1h:5m])) unless topk(1, avg_over_time((max by (instance) (node_hwmon_temp_celsius * on(chip, instance) group_left(chip_name) node_hwmon_chip_names{chip_name=~\"coretemp|k10temp\"}))[1h:5m])))",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "legendFormat": "{{instance}}",
+          "range": true,
+          "instant": false
+        },
+        {
+          "refId": "C",
+          "expr": "(max by (instance) (node_hwmon_temp_celsius * on(chip, instance) group_left(chip_name) node_hwmon_chip_names{chip_name=~\"coretemp|k10temp\"})) and on(instance) (topk(3, avg_over_time((max by (instance) (node_hwmon_temp_celsius * on(chip, instance) group_left(chip_name) node_hwmon_chip_names{chip_name=~\"coretemp|k10temp\"}))[1h:5m])) unless topk(2, avg_over_time((max by (instance) (node_hwmon_temp_celsius * on(chip, instance) group_left(chip_name) node_hwmon_chip_names{chip_name=~\"coretemp|k10temp\"}))[1h:5m])))",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "legendFormat": "{{instance}}",
+          "range": true,
+          "instant": false
+        },
+        {
+          "refId": "D",
+          "expr": "(max by (instance) (node_hwmon_temp_celsius * on(chip, instance) group_left(chip_name) node_hwmon_chip_names{chip_name=~\"coretemp|k10temp\"})) and on(instance) (topk(4, avg_over_time((max by (instance) (node_hwmon_temp_celsius * on(chip, instance) group_left(chip_name) node_hwmon_chip_names{chip_name=~\"coretemp|k10temp\"}))[1h:5m])) unless topk(3, avg_over_time((max by (instance) (node_hwmon_temp_celsius * on(chip, instance) group_left(chip_name) node_hwmon_chip_names{chip_name=~\"coretemp|k10temp\"}))[1h:5m])))",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "legendFormat": "{{instance}}",
+          "range": true,
+          "instant": false
+        },
+        {
+          "refId": "E",
+          "expr": "(max by (instance) (node_hwmon_temp_celsius * on(chip, instance) group_left(chip_name) node_hwmon_chip_names{chip_name=~\"coretemp|k10temp\"})) and on(instance) (topk(5, avg_over_time((max by (instance) (node_hwmon_temp_celsius * on(chip, instance) group_left(chip_name) node_hwmon_chip_names{chip_name=~\"coretemp|k10temp\"}))[1h:5m])) unless topk(4, avg_over_time((max by (instance) (node_hwmon_temp_celsius * on(chip, instance) group_left(chip_name) node_hwmon_chip_names{chip_name=~\"coretemp|k10temp\"}))[1h:5m])))",
           "datasource": {
             "type": "prometheus",
             "uid": "prometheus"
@@ -607,9 +961,10 @@
         "defaults": {
           "unit": "celsius",
           "color": {
-            "mode": "shades",
-            "fixedColor": "#9aa3ad"
+            "mode": "fixed",
+            "fixedColor": "#8a929b"
           },
+          "decimals": 0,
           "custom": {
             "lineWidth": 2,
             "fillOpacity": 0,
@@ -620,11 +975,87 @@
             }
           }
         },
-        "overrides": []
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byFrameRefID",
+              "options": "A"
+            },
+            "properties": [
+              {
+                "id": "color",
+                "value": {
+                  "mode": "fixed",
+                  "fixedColor": "#8fb996"
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byFrameRefID",
+              "options": "B"
+            },
+            "properties": [
+              {
+                "id": "color",
+                "value": {
+                  "mode": "fixed",
+                  "fixedColor": "#d9b36c"
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byFrameRefID",
+              "options": "C"
+            },
+            "properties": [
+              {
+                "id": "color",
+                "value": {
+                  "mode": "fixed",
+                  "fixedColor": "#c9826f"
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byFrameRefID",
+              "options": "D"
+            },
+            "properties": [
+              {
+                "id": "color",
+                "value": {
+                  "mode": "fixed",
+                  "fixedColor": "#a894c4"
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byFrameRefID",
+              "options": "E"
+            },
+            "properties": [
+              {
+                "id": "color",
+                "value": {
+                  "mode": "fixed",
+                  "fixedColor": "#6fb3b8"
+                }
+              }
+            ]
+          }
+        ]
       },
       "options": {
         "legend": {
-          "showLegend": false,
+          "showLegend": true,
           "displayMode": "list",
           "placement": "bottom",
           "calcs": []

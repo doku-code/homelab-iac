@@ -24,7 +24,7 @@
     {
       "id": 1,
       "type": "stat",
-      "title": "Pools not healthy",
+      "title": "TrueNAS",
       "datasource": {
         "type": "prometheus",
         "uid": "prometheus"
@@ -39,7 +39,7 @@
       "targets": [
         {
           "refId": "A",
-          "expr": "count(truenas_pool_healthy{job=\"truenas\"} == 0) or vector(0)",
+          "expr": "(max(truenas_exporter_up{job=\"truenas\"})) or vector(-1)",
           "datasource": {
             "type": "prometheus",
             "uid": "prometheus"
@@ -55,21 +55,51 @@
           "color": {
             "mode": "thresholds"
           },
-          "noValue": "-",
-          "mappings": [],
+          "mappings": [
+            {
+              "type": "range",
+              "options": {
+                "from": -1,
+                "to": -1,
+                "result": {
+                  "text": "none yet",
+                  "color": "#8a929b",
+                  "index": 0
+                }
+              }
+            },
+            {
+              "type": "value",
+              "options": {
+                "1": {
+                  "text": "Up",
+                  "index": 1
+                },
+                "0": {
+                  "text": "Down",
+                  "index": 2
+                }
+              }
+            }
+          ],
           "thresholds": {
             "mode": "absolute",
             "steps": [
               {
-                "color": "green",
+                "color": "#8a929b",
                 "value": null
               },
               {
                 "color": "red",
+                "value": 0
+              },
+              {
+                "color": "green",
                 "value": 1
               }
             ]
-          }
+          },
+          "decimals": 0
         },
         "overrides": []
       },
@@ -93,7 +123,7 @@
     {
       "id": 2,
       "type": "stat",
-      "title": "Fullest pool",
+      "title": "Pools not healthy",
       "datasource": {
         "type": "prometheus",
         "uid": "prometheus"
@@ -108,7 +138,7 @@
       "targets": [
         {
           "refId": "A",
-          "expr": "max(100 * truenas_dataset_used_bytes{job=\"truenas\",dataset!~\".+/.+\"} / (truenas_dataset_used_bytes{job=\"truenas\",dataset!~\".+/.+\"} + truenas_dataset_available_bytes{job=\"truenas\",dataset!~\".+/.+\"}))",
+          "expr": "count(truenas_pool_healthy{job=\"truenas\"} == 0) or vector(0)",
           "datasource": {
             "type": "prometheus",
             "uid": "prometheus"
@@ -120,11 +150,10 @@
       ],
       "fieldConfig": {
         "defaults": {
-          "unit": "percent",
+          "unit": "none",
           "color": {
             "mode": "thresholds"
           },
-          "noValue": "-",
           "mappings": [],
           "thresholds": {
             "mode": "absolute",
@@ -134,12 +163,8 @@
                 "value": null
               },
               {
-                "color": "orange",
-                "value": 80
-              },
-              {
                 "color": "red",
-                "value": 90
+                "value": 1
               }
             ]
           },
@@ -167,7 +192,7 @@
     {
       "id": 3,
       "type": "stat",
-      "title": "Backup datastore",
+      "title": "Fullest pool",
       "datasource": {
         "type": "prometheus",
         "uid": "prometheus"
@@ -182,7 +207,7 @@
       "targets": [
         {
           "refId": "A",
-          "expr": "max(100 * pbs_used{job=\"pbs\"} / pbs_size{job=\"pbs\"})",
+          "expr": "(max(100 * truenas_dataset_used_bytes{job=\"truenas\",dataset!~\".+/.+\"} / (truenas_dataset_used_bytes{job=\"truenas\",dataset!~\".+/.+\"} + truenas_dataset_available_bytes{job=\"truenas\",dataset!~\".+/.+\"}))) or vector(-1)",
           "datasource": {
             "type": "prometheus",
             "uid": "prometheus"
@@ -198,14 +223,30 @@
           "color": {
             "mode": "thresholds"
           },
-          "noValue": "-",
-          "mappings": [],
+          "mappings": [
+            {
+              "type": "range",
+              "options": {
+                "from": -1,
+                "to": -1,
+                "result": {
+                  "text": "none yet",
+                  "color": "#8a929b",
+                  "index": 0
+                }
+              }
+            }
+          ],
           "thresholds": {
             "mode": "absolute",
             "steps": [
               {
-                "color": "green",
+                "color": "#8a929b",
                 "value": null
+              },
+              {
+                "color": "green",
+                "value": 0
               },
               {
                 "color": "orange",
@@ -241,7 +282,7 @@
     {
       "id": 4,
       "type": "stat",
-      "title": "Oldest backup",
+      "title": "Fullest volume",
       "datasource": {
         "type": "prometheus",
         "uid": "prometheus"
@@ -256,7 +297,7 @@
       "targets": [
         {
           "refId": "A",
-          "expr": "max(time() - pbs_snapshot_vm_last_timestamp{job=\"pbs\",namespace!~\"doku-lab/(restore-test|k3s)\"})",
+          "expr": "(max(100 * kubelet_volume_stats_used_bytes{persistentvolumeclaim!~\".+-[0-9a-f]{8,10}-[a-z0-9]{5}-.+\"} / kubelet_volume_stats_capacity_bytes{persistentvolumeclaim!~\".+-[0-9a-f]{8,10}-[a-z0-9]{5}-.+\"})) or vector(-1)",
           "datasource": {
             "type": "prometheus",
             "uid": "prometheus"
@@ -268,29 +309,46 @@
       ],
       "fieldConfig": {
         "defaults": {
-          "unit": "s",
+          "unit": "percent",
           "color": {
             "mode": "thresholds"
           },
-          "noValue": "-",
-          "mappings": [],
+          "mappings": [
+            {
+              "type": "range",
+              "options": {
+                "from": -1,
+                "to": -1,
+                "result": {
+                  "text": "none yet",
+                  "color": "#8a929b",
+                  "index": 0
+                }
+              }
+            }
+          ],
           "thresholds": {
             "mode": "absolute",
             "steps": [
               {
-                "color": "green",
+                "color": "#8a929b",
                 "value": null
               },
               {
+                "color": "green",
+                "value": 0
+              },
+              {
                 "color": "orange",
-                "value": 93600
+                "value": 80
               },
               {
                 "color": "red",
-                "value": 172800
+                "value": 90
               }
             ]
-          }
+          },
+          "decimals": 0
         },
         "overrides": []
       },
@@ -314,7 +372,7 @@
     {
       "id": 5,
       "type": "stat",
-      "title": "Guests not verified",
+      "title": "Hottest NVMe",
       "datasource": {
         "type": "prometheus",
         "uid": "prometheus"
@@ -329,7 +387,7 @@
       "targets": [
         {
           "refId": "A",
-          "expr": "count(pbs_snapshot_vm_last_verify{job=\"pbs\"} == 0) or vector(0)",
+          "expr": "(max(node_hwmon_temp_celsius * on(chip, instance) group_left(chip_name) node_hwmon_chip_names{chip_name=\"nvme\"})) or vector(-1)",
           "datasource": {
             "type": "prometheus",
             "uid": "prometheus"
@@ -341,25 +399,46 @@
       ],
       "fieldConfig": {
         "defaults": {
-          "unit": "none",
+          "unit": "celsius",
           "color": {
             "mode": "thresholds"
           },
-          "noValue": "-",
-          "mappings": [],
+          "mappings": [
+            {
+              "type": "range",
+              "options": {
+                "from": -1,
+                "to": -1,
+                "result": {
+                  "text": "none yet",
+                  "color": "#8a929b",
+                  "index": 0
+                }
+              }
+            }
+          ],
           "thresholds": {
             "mode": "absolute",
             "steps": [
               {
-                "color": "green",
+                "color": "#8a929b",
                 "value": null
               },
               {
+                "color": "green",
+                "value": 0
+              },
+              {
+                "color": "orange",
+                "value": 60
+              },
+              {
                 "color": "red",
-                "value": 1
+                "value": 75
               }
             ]
-          }
+          },
+          "decimals": 0
         },
         "overrides": []
       },
@@ -383,7 +462,7 @@
     {
       "id": 6,
       "type": "stat",
-      "title": "Database replication lag",
+      "title": "Replication lag",
       "datasource": {
         "type": "prometheus",
         "uid": "prometheus"
@@ -394,11 +473,11 @@
         "x": 20,
         "y": 0
       },
-      "description": "",
+      "description": "The database's streaming replication; it is the only replication with a series.",
       "targets": [
         {
           "refId": "A",
-          "expr": "max(pg_replication_lag_seconds)",
+          "expr": "(max(pg_replication_lag_seconds)) or vector(-1)",
           "datasource": {
             "type": "prometheus",
             "uid": "prometheus"
@@ -414,14 +493,30 @@
           "color": {
             "mode": "thresholds"
           },
-          "noValue": "-",
-          "mappings": [],
+          "mappings": [
+            {
+              "type": "range",
+              "options": {
+                "from": -1,
+                "to": -1,
+                "result": {
+                  "text": "none yet",
+                  "color": "#8a929b",
+                  "index": 0
+                }
+              }
+            }
+          ],
           "thresholds": {
             "mode": "absolute",
             "steps": [
               {
-                "color": "green",
+                "color": "#8a929b",
                 "value": null
+              },
+              {
+                "color": "green",
+                "value": 0
               },
               {
                 "color": "orange",
@@ -432,8 +527,7 @@
                 "value": 300
               }
             ]
-          },
-          "decimals": 1
+          }
         },
         "overrides": []
       },
@@ -486,15 +580,16 @@
         "defaults": {
           "unit": "percent",
           "min": 0,
+          "decimals": 0,
           "color": {
             "mode": "thresholds"
           },
-          "noValue": "-",
+          "noValue": "none yet",
           "thresholds": {
             "mode": "absolute",
             "steps": [
               {
-                "color": "green",
+                "color": "#8a929b",
                 "value": null
               },
               {
@@ -534,7 +629,7 @@
     {
       "id": 8,
       "type": "bargauge",
-      "title": "Volumes used",
+      "title": "Fullest volumes",
       "datasource": {
         "type": "prometheus",
         "uid": "prometheus"
@@ -549,7 +644,7 @@
       "targets": [
         {
           "refId": "A",
-          "expr": "topk(6, 100 * kubelet_volume_stats_used_bytes / kubelet_volume_stats_capacity_bytes)",
+          "expr": "topk(6, 100 * kubelet_volume_stats_used_bytes{persistentvolumeclaim!~\".+-[0-9a-f]{8,10}-[a-z0-9]{5}-.+\"} / kubelet_volume_stats_capacity_bytes{persistentvolumeclaim!~\".+-[0-9a-f]{8,10}-[a-z0-9]{5}-.+\"})",
           "datasource": {
             "type": "prometheus",
             "uid": "prometheus"
@@ -563,15 +658,16 @@
         "defaults": {
           "unit": "percent",
           "min": 0,
+          "decimals": 0,
           "color": {
             "mode": "thresholds"
           },
-          "noValue": "-",
+          "noValue": "none yet",
           "thresholds": {
             "mode": "absolute",
             "steps": [
               {
-                "color": "green",
+                "color": "#8a929b",
                 "value": null
               },
               {
@@ -611,7 +707,7 @@
     {
       "id": 9,
       "type": "timeseries",
-      "title": "Disk temperature",
+      "title": "NVMe temperature",
       "datasource": {
         "type": "prometheus",
         "uid": "prometheus"
@@ -626,12 +722,56 @@
       "targets": [
         {
           "refId": "A",
-          "expr": "truenas_disk_temperature_celsius{job=\"truenas\"}",
+          "expr": "(max by (instance) (node_hwmon_temp_celsius * on(chip, instance) group_left(chip_name) node_hwmon_chip_names{chip_name=\"nvme\"})) and on(instance) topk(1, avg_over_time((max by (instance) (node_hwmon_temp_celsius * on(chip, instance) group_left(chip_name) node_hwmon_chip_names{chip_name=\"nvme\"}))[1h:5m]))",
           "datasource": {
             "type": "prometheus",
             "uid": "prometheus"
           },
-          "legendFormat": "{{disk}}",
+          "legendFormat": "{{instance}}",
+          "range": true,
+          "instant": false
+        },
+        {
+          "refId": "B",
+          "expr": "(max by (instance) (node_hwmon_temp_celsius * on(chip, instance) group_left(chip_name) node_hwmon_chip_names{chip_name=\"nvme\"})) and on(instance) (topk(2, avg_over_time((max by (instance) (node_hwmon_temp_celsius * on(chip, instance) group_left(chip_name) node_hwmon_chip_names{chip_name=\"nvme\"}))[1h:5m])) unless topk(1, avg_over_time((max by (instance) (node_hwmon_temp_celsius * on(chip, instance) group_left(chip_name) node_hwmon_chip_names{chip_name=\"nvme\"}))[1h:5m])))",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "legendFormat": "{{instance}}",
+          "range": true,
+          "instant": false
+        },
+        {
+          "refId": "C",
+          "expr": "(max by (instance) (node_hwmon_temp_celsius * on(chip, instance) group_left(chip_name) node_hwmon_chip_names{chip_name=\"nvme\"})) and on(instance) (topk(3, avg_over_time((max by (instance) (node_hwmon_temp_celsius * on(chip, instance) group_left(chip_name) node_hwmon_chip_names{chip_name=\"nvme\"}))[1h:5m])) unless topk(2, avg_over_time((max by (instance) (node_hwmon_temp_celsius * on(chip, instance) group_left(chip_name) node_hwmon_chip_names{chip_name=\"nvme\"}))[1h:5m])))",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "legendFormat": "{{instance}}",
+          "range": true,
+          "instant": false
+        },
+        {
+          "refId": "D",
+          "expr": "(max by (instance) (node_hwmon_temp_celsius * on(chip, instance) group_left(chip_name) node_hwmon_chip_names{chip_name=\"nvme\"})) and on(instance) (topk(4, avg_over_time((max by (instance) (node_hwmon_temp_celsius * on(chip, instance) group_left(chip_name) node_hwmon_chip_names{chip_name=\"nvme\"}))[1h:5m])) unless topk(3, avg_over_time((max by (instance) (node_hwmon_temp_celsius * on(chip, instance) group_left(chip_name) node_hwmon_chip_names{chip_name=\"nvme\"}))[1h:5m])))",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "legendFormat": "{{instance}}",
+          "range": true,
+          "instant": false
+        },
+        {
+          "refId": "E",
+          "expr": "(max by (instance) (node_hwmon_temp_celsius * on(chip, instance) group_left(chip_name) node_hwmon_chip_names{chip_name=\"nvme\"})) and on(instance) (topk(5, avg_over_time((max by (instance) (node_hwmon_temp_celsius * on(chip, instance) group_left(chip_name) node_hwmon_chip_names{chip_name=\"nvme\"}))[1h:5m])) unless topk(4, avg_over_time((max by (instance) (node_hwmon_temp_celsius * on(chip, instance) group_left(chip_name) node_hwmon_chip_names{chip_name=\"nvme\"}))[1h:5m])))",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "legendFormat": "{{instance}}",
           "range": true,
           "instant": false
         }
@@ -640,9 +780,10 @@
         "defaults": {
           "unit": "celsius",
           "color": {
-            "mode": "shades",
-            "fixedColor": "#9aa3ad"
+            "mode": "fixed",
+            "fixedColor": "#8a929b"
           },
+          "decimals": 0,
           "custom": {
             "lineWidth": 2,
             "fillOpacity": 0,
@@ -653,11 +794,87 @@
             }
           }
         },
-        "overrides": []
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byFrameRefID",
+              "options": "A"
+            },
+            "properties": [
+              {
+                "id": "color",
+                "value": {
+                  "mode": "fixed",
+                  "fixedColor": "#8fb996"
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byFrameRefID",
+              "options": "B"
+            },
+            "properties": [
+              {
+                "id": "color",
+                "value": {
+                  "mode": "fixed",
+                  "fixedColor": "#d9b36c"
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byFrameRefID",
+              "options": "C"
+            },
+            "properties": [
+              {
+                "id": "color",
+                "value": {
+                  "mode": "fixed",
+                  "fixedColor": "#c9826f"
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byFrameRefID",
+              "options": "D"
+            },
+            "properties": [
+              {
+                "id": "color",
+                "value": {
+                  "mode": "fixed",
+                  "fixedColor": "#a894c4"
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byFrameRefID",
+              "options": "E"
+            },
+            "properties": [
+              {
+                "id": "color",
+                "value": {
+                  "mode": "fixed",
+                  "fixedColor": "#6fb3b8"
+                }
+              }
+            ]
+          }
+        ]
       },
       "options": {
         "legend": {
-          "showLegend": false,
+          "showLegend": true,
           "displayMode": "list",
           "placement": "bottom",
           "calcs": []

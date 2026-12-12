@@ -730,11 +730,15 @@ def accessibility():
 # ---- Rack Display (work package #467): five pages for a 2560 x 720 screen read from a distance ----
 # One screen in kiosk mode, no scrolling: two rows of panels, ROW_A rows of large values with their sparkline and ROW_B
 # rows of compact charts, 18 grid rows in all (18 * 30 px and 17 gaps of 8 px = 676 px of the 720). The same heights,
-# thresholds and look on the five pages; colour only for state (green, amber, red as the other dashboards use them),
-# neutral grey lines otherwise. Every query is one the other dashboards or the recording rules already use.
+# thresholds and look on the five pages. Colour: green, amber, red only for state; a line chart gives each of its (at
+# most five) lines one tone of a muted palette and a legend; bars are neutral until a threshold says otherwise. A value
+# with no data is never green: it reads "none yet" in neutral grey. Numbers are whole, a time keeps Grafana's own
+# precision (15 ms, 1.2 s). Every query is one the other dashboards or the recording rules already use.
 ROW_A, ROW_B = 7, 11
 AMBER = "orange"
-GREY = "#9aa3ad"
+NEUTRAL = "#8a929b"
+PALETTE = ["#8fb996", "#d9b36c", "#c9826f", "#a894c4", "#6fb3b8"]  # sage, sand, clay, lilac, teal: distinct, none saturated
+RANKS = 5
 
 
 class Rack(Board):
@@ -748,10 +752,19 @@ class Rack(Board):
         assert self.cursor[y] <= 24, (self.title, "a row is 24 columns")
         return {"h": h, "w": w, "x": x, "y": y}
 
-    def tile(self, title, expr, unit="none", steps=None, w=4, decimals=None, mappings=None, description=""):
-        """A large value with a sparkline; the colour is the state its thresholds give."""
-        defaults = {"unit": unit, "color": {"mode": "thresholds"}, "noValue": "-", "mappings": mappings or [],
-                    "thresholds": {"mode": "absolute", "steps": [{"color": c, "value": v} for c, v in (steps or [("green", None)])]}}
+    def tile(self, title, expr, unit="none", steps=None, w=4, decimals=0, mappings=None, description="", absent=None):
+        """A large value with a sparkline; the colour is the state its thresholds give. A query that can have no data
+        (no series yet) reads "none yet" in neutral grey: the empty result becomes -1, mapped to that text."""
+        steps = list(steps or [("green", None)])
+        mappings = list(mappings or [])
+        if absent is None:
+            absent = "vector(0)" not in expr
+        if absent:
+            expr = f"({expr}) or vector(-1)"
+            steps = [(NEUTRAL, None), (steps[0][0], 0)] + steps[1:]
+            mappings = [{"type": "range", "options": {"from": -1, "to": -1, "result": {"text": "none yet", "color": NEUTRAL, "index": 0}}}] + mappings
+        defaults = {"unit": unit, "color": {"mode": "thresholds"}, "mappings": mappings,
+                    "thresholds": {"mode": "absolute", "steps": [{"color": c, "value": v} for c, v in steps]}}
         if decimals is not None:
             defaults["decimals"] = decimals
         self.panels.append({
@@ -761,23 +774,38 @@ class Rack(Board):
             "options": {"reduceOptions": {"calcs": ["lastNotNull"]}, "colorMode": "value", "graphMode": "area", "textMode": "value",
                         "justifyMode": "center", "orientation": "auto", "text": {"titleSize": 22, "valueSize": 64}}})
 
-    def chart(self, title, targets, unit="short", w=8, maximum=None, legend=False, description=""):
-        """A compact line chart: neutral shades of one grey, no legend unless the lines need names."""
-        defaults = {"unit": unit, "color": {"mode": "shades", "fixedColor": GREY},
+    def chart(self, title, targets, unit="short", w=8, maximum=None, description=""):
+        """A compact line chart. Every query is one line (at most five), its own tone of the palette by query, and always
+        a legend: the lines are told apart by tone and by name, never by guessing."""
+        assert len(targets) <= len(PALETTE), title
+        defaults = {"unit": unit, "color": {"mode": "fixed", "fixedColor": NEUTRAL}, "decimals": 0,
                     "custom": {"lineWidth": 2, "fillOpacity": 0, "showPoints": "never", "axisBorderShow": False, "stacking": {"mode": "none"}}}
         if maximum is not None:
             defaults.update({"min": 0, "max": maximum})
+        refs = [chr(65 + i) for i in range(len(targets))]
         self.panels.append({
             "id": len(self.panels) + 1, "type": "timeseries", "title": title, "datasource": DS, "gridPos": self._at(ROW_A, w, ROW_B), "description": description,
-            "targets": [{"refId": chr(65 + i), "expr": expr, "datasource": DS, "legendFormat": name, "range": True, "instant": False}
-                        for i, (expr, name) in enumerate(targets)],
-            "fieldConfig": {"defaults": defaults, "overrides": []},
-            "options": {"legend": {"showLegend": legend, "displayMode": "list", "placement": "bottom", "calcs": []}, "tooltip": {"mode": "multi", "sort": "desc"}}})
+            "targets": [{"refId": ref, "expr": expr, "datasource": DS, "legendFormat": name, "range": True, "instant": False}
+                        for ref, (expr, name) in zip(refs, targets)],
+            "fieldConfig": {"defaults": defaults, "overrides": [
+                {"matcher": {"id": "byFrameRefID", "options": ref}, "properties": [{"id": "color", "value": {"mode": "fixed", "fixedColor": PALETTE[i]}}]}
+                for i, ref in enumerate(refs)]},
+            "options": {"legend": {"showLegend": True, "displayMode": "list", "placement": "bottom", "calcs": []}, "tooltip": {"mode": "multi", "sort": "desc"}}})
+
+    def ranked(self, title, expr, by, name, unit="short", maximum=None, description=""):
+        """The five largest series of `expr` over the last hour, one query per rank (the nth largest by the hour's mean),
+        so each rank keeps its tone while the legend names whoever holds it. `expr` is a vector labelled `by`."""
+        mean = f"avg_over_time(({expr})[1h:5m])"
+        queries = []
+        for n in range(1, RANKS + 1):
+            pick = f"topk({n}, {mean})" if n == 1 else f"(topk({n}, {mean}) unless topk({n - 1}, {mean}))"
+            queries.append((f"({expr}) and on({by}) {pick}", name))
+        self.chart(title, queries, unit, maximum=maximum, description=description)
 
     def bars(self, title, expr, name, unit="none", steps=None, w=8, maximum=None, description=""):
-        """Ranked bars, one per series, named by the legend format; the colour is the state (none: the neutral grey)."""
-        defaults = {"unit": unit, "min": 0, "color": {"mode": "thresholds"}, "noValue": "-",
-                    "thresholds": {"mode": "absolute", "steps": [{"color": c, "value": v} for c, v in (steps or [(GREY, None)])]}}
+        """Ranked bars, one per series, named by the legend format. Neutral until a threshold says otherwise."""
+        defaults = {"unit": unit, "min": 0, "decimals": 0, "color": {"mode": "thresholds"}, "noValue": "none yet",
+                    "thresholds": {"mode": "absolute", "steps": [{"color": c, "value": v} for c, v in [(NEUTRAL, None)] + list(steps or [])]}}
         if maximum is not None:
             defaults["max"] = maximum
         self.panels.append({
@@ -788,102 +816,133 @@ class Rack(Board):
                         "showUnfilled": True, "namePlacement": "top", "sizing": "auto", "minVizHeight": 16, "maxVizHeight": 36,
                         "text": {"titleSize": 18, "valueSize": 22}}})
 
+    def services(self, title, expr, description=""):
+        """Ranked bars of destination ports named by their usual service ("Telnet · 23"): Security Operations' own panel,
+        its mapping and transformations as they are (one source), in this page's frame and bar colours."""
+        source = json.loads((OUT / "Security" / "security-operations.json").read_text())
+        panel = json.loads(json.dumps(next(p for p in source["panels"] if p["title"] == "Targeted services (1 h)")))
+        panel.pop("timeFrom", None), panel.pop("hideTimeOverride", None)
+        panel["targets"][0]["expr"] = expr
+        defaults = panel["fieldConfig"]["defaults"]
+        defaults.update({"color": {"mode": "thresholds"}, "thresholds": {"mode": "absolute", "steps": [{"color": NEUTRAL, "value": None}]},
+                         "noValue": "none yet"})
+        panel["options"]["text"] = {"titleSize": 18, "valueSize": 22}
+        panel["options"]["maxVizHeight"] = 36
+        panel.update({"id": len(self.panels) + 1, "title": title, "description": description, "gridPos": self._at(ROW_A, 8, ROW_B)})
+        self.panels.append(panel)
+
     def json(self):
         board = super().json()
         board.update({"refresh": "1m", "time": {"from": "now-1h", "to": "now"}, "timepicker": {"hidden": True}, "editable": False})
         return board
 
 
-UP_DOWN = [{"type": "value", "options": {"1": {"text": "Up", "index": 0}, "0": {"text": "Down", "index": 1}}}]
-OK_AMBER_RED = lambda low, high: [("green", None), (AMBER, low), ("red", high)]  # noqa: E731
-FULL = OK_AMBER_RED(80, 90)
+UP_DOWN = [{"type": "value", "options": {"1": {"text": "Up", "index": 1}, "0": {"text": "Down", "index": 2}}}]
+STATE = lambda low, high: [("green", None), (AMBER, low), ("red", high)]  # noqa: E731
+FULL = STATE(80, 90)
+BAD_IF_ANY = [("green", None), ("red", 1)]
 NODE = 'job="integrations/unix"'
+PVE = 'instance=~"pve-.+"'
+PVE_NODES = 5  # pve-management, pve-core, pve-infra, pve-lab, pve-compute (AGENTS.md, "Cluster doku-lab")
 CPU = f'100 * (1 - avg by (instance) (rate(node_cpu_seconds_total{{{NODE},mode="idle"}}[5m])))'
 MEMORY = f'100 * (1 - node_memory_MemAvailable_bytes{{{NODE}}} / node_memory_MemTotal_bytes{{{NODE}}})'
 PROCESSOR_TEMPERATURE = 'node_hwmon_temp_celsius * on(chip, instance) group_left(chip_name) node_hwmon_chip_names{chip_name=~"coretemp|k10temp"}'
+NVME_TEMPERATURE = 'node_hwmon_temp_celsius * on(chip, instance) group_left(chip_name) node_hwmon_chip_names{chip_name="nvme"}'
 WEB = 'instance="prometheus.exporter.blackbox.web"'
 BLOCKED_IN = 'pfsense:firewall_events:count1m{zone="wan", direction="in", action=~"block|reject"}'
 POOL = 'truenas_dataset_used_bytes{job="truenas",dataset!~".+/.+"}'
 POOL_FREE = 'truenas_dataset_available_bytes{job="truenas",dataset!~".+/.+"}'
-FIRING = "count(ALERTS{alertstate=\"firing\"}) or vector(0)"
+CRITICAL = 'count(ALERTS{alertstate="firing",severity="critical"}) or vector(0)'
 NOT_ANSWERING = f"count(probe_success{{{WEB}}} == 0) or vector(0)"
+WAN = 'job="pfsense",device="re0"'
+# The claims of a volume are named by their workload; those of a pod's scratch space carry the pod's generated name.
+PERSISTENT = 'persistentvolumeclaim!~".+-[0-9a-f]{8,10}-[a-z0-9]{5}-.+"'
+CORES = 'scalar(sum(kube_node_status_allocatable{resource="cpu"}))'
 
 
 def rack_infrastructure():
     b = Rack("rack-infrastructure", "Infrastructure Overview")
-    b.tile("Firing alerts", FIRING, steps=[("green", None), ("red", 1)])
-    b.tile("Machines reporting", f"count(node_uname_info{{{NODE}}})")
-    b.tile("Highest processor", f"max({CPU})", "percent", OK_AMBER_RED(70, 90), decimals=0)
-    b.tile("Highest memory", f"max({MEMORY})", "percent", FULL, decimals=0)
+    b.tile("Critical alerts", CRITICAL, steps=BAD_IF_ANY)
+    b.tile("Proxmox nodes up", f"count(node_uname_info{{{NODE},{PVE}}})", f"suffix: of {PVE_NODES}", [("red", None), (AMBER, PVE_NODES - 1), ("green", PVE_NODES)],
+           description="Nodes whose agent answers, of the nodes of the cluster.")
+    b.tile("Guests silent", f"count(count_over_time(node_uname_info{{{NODE},instance!~\"pve-.+\"}}[1d])) - count(node_uname_info{{{NODE},instance!~\"pve-.+\"}})",
+           steps=[("green", None), ("red", 1)], absent=False, description="Virtual machines and containers seen in the last day whose agent no longer answers.")
+    b.tile("Busiest processor", f"max({CPU})", "percent", STATE(70, 90))
+    b.tile("Fullest memory", f"max({MEMORY})", "percent", FULL)
     b.tile("Fullest disk", f'max(100 * (1 - node_filesystem_avail_bytes{{{NODE},fstype!=""}} / node_filesystem_size_bytes{{{NODE},fstype!=""}}))',
-           "percent", FULL, decimals=0)
-    b.tile("Hottest processor", f"max({PROCESSOR_TEMPERATURE})", "celsius", OK_AMBER_RED(75, 90), decimals=0)
-    b.chart("Processor", [(CPU, "{{instance}}")], "percent", maximum=100)
-    b.chart("Memory", [(MEMORY, "{{instance}}")], "percent", maximum=100)
-    b.chart("Processor temperature", [(f"max by (instance) ({PROCESSOR_TEMPERATURE})", "{{instance}}")], "celsius")
+           "percent", FULL)
+    b.ranked("Processor", CPU, "instance", "{{instance}}", "percent", maximum=100)
+    b.ranked("Memory", MEMORY, "instance", "{{instance}}", "percent", maximum=100)
+    b.ranked("Processor temperature", f"max by (instance) ({PROCESSOR_TEMPERATURE})", "instance", "{{instance}}", "celsius")
     return b
 
 
 def rack_kubernetes():
     b = Rack("rack-kubernetes", "Kubernetes and Applications")
-    b.tile("Nodes ready", 'sum(kube_node_status_condition{condition="Ready",status="true"})', steps=[("red", None), ("green", 1)])
-    b.tile("Pods not running", 'sum(kube_pod_status_phase{phase=~"Pending|Failed|Unknown"}) or vector(0)', steps=[("green", None), ("red", 1)])
-    b.tile("Short of replicas", "count(kube_deployment_status_replicas_available < kube_deployment_spec_replicas) or vector(0)", steps=[("green", None), ("red", 1)])
-    b.tile("Restarts, 24 h", "sum(increase(kube_pod_container_status_restarts_total[24h]))", steps=OK_AMBER_RED(5, 20), decimals=0)
-    b.tile("Services not answering", NOT_ANSWERING, steps=[("green", None), ("red", 1)])
-    b.tile("Availability, 24 h", f"100 * avg(avg_over_time(probe_success{{{WEB}}}[24h]))", "percent", [("red", None), (AMBER, 99), ("green", 99.9)], decimals=2)
-    b.chart("Processor by namespace", [("sum by (namespace) (rate(container_cpu_usage_seconds_total[5m]))", "{{namespace}}")], "cores", legend=True)
-    b.chart("Memory by namespace", [('sum by (namespace) (container_memory_working_set_bytes)', "{{namespace}}")], "bytes", legend=True)
+    b.tile("Nodes not ready", 'count(kube_node_status_condition{condition="Ready",status="true"} == 0) or vector(0)', steps=BAD_IF_ANY)
+    b.tile("Pods not running", 'sum(kube_pod_status_phase{phase=~"Pending|Failed|Unknown"}) or vector(0)', steps=BAD_IF_ANY)
+    b.tile("Short of replicas", "count(kube_deployment_status_replicas_available < kube_deployment_spec_replicas) or vector(0)", steps=BAD_IF_ANY)
+    b.tile("Restarts, 24 h", "sum(increase(kube_pod_container_status_restarts_total[24h]))", steps=STATE(5, 20))
+    b.tile("Services not answering", NOT_ANSWERING, steps=BAD_IF_ANY)
+    b.tile("Availability, 24 h", f"100 * avg(avg_over_time(probe_success{{{WEB}}}[24h]))", "percent", [("red", None), (AMBER, 99), ("green", 99.9)])
+    b.ranked("Processor by namespace", f'clamp_max(sum by (namespace) (rate(container_cpu_usage_seconds_total{{container!=""}}[5m])), {CORES})',
+             "namespace", "{{namespace}}", "none", description="Cores in use, never above the cluster's own.")
+    b.ranked("Memory by namespace", 'sum by (namespace) (container_memory_working_set_bytes{container!=""})', "namespace", "{{namespace}}", "bytes")
     b.bars("Slowest answers", f'label_replace(topk(6, probe_duration_seconds{{{WEB}}}), "service", "$1", "job", "integrations/blackbox/(.+)")',
-           "{{service}}", "s", OK_AMBER_RED(1, 3))
+           "{{service}}", "s", [(AMBER, 1), ("red", 3)])
     return b
 
 
 def rack_network():
     b = Rack("rack-network", "Network")
     b.tile("Internet", 'min(probe_success{job=~"integrations/blackbox/internet-.+"})', steps=[("red", None), ("green", 1)], mappings=UP_DOWN)
-    b.tile("Time to reach it", 'max(probe_duration_seconds{job=~"integrations/blackbox/internet-.+"})', "s", OK_AMBER_RED(0.1, 0.3), decimals=3)
-    b.tile("DNS servers answering", 'sum(probe_success{job=~"integrations/blackbox/dns-0."})', steps=[("red", None), (AMBER, 1), ("green", 2)])
-    b.tile("Download now", 'rate(node_network_receive_bytes_total{job="pfsense",device="re0"}[2m]) * 8', "bps")
-    b.tile("Upload now", 'rate(node_network_transmit_bytes_total{job="pfsense",device="re0"}[2m]) * 8', "bps")
-    b.tile("Switch ports up", 'count(ifOperStatus{job="switch"} == 1)')
-    b.chart("Internet traffic", [('rate(node_network_receive_bytes_total{job="pfsense",device="re0"}[2m]) * 8', "Download"),
-                                 ('rate(node_network_transmit_bytes_total{job="pfsense",device="re0"}[2m]) * 8', "Upload")], "bps", legend=True)
-    b.chart("Round trip", [('probe_duration_seconds{job=~"integrations/blackbox/(internet-.+|gateway-pfsense)"}', "{{job}}")], "s", legend=True)
-    b.chart("Switch traffic", [('sum(8 * rate(ifInOctets{job="switch"}[5m]))', "Received"), ('sum(8 * rate(ifOutOctets{job="switch"}[5m]))', "Sent")],
-            "bps", legend=True)
+    b.tile("Time to reach it", 'max(probe_duration_seconds{job=~"integrations/blackbox/internet-.+"})', "s", [("green", None), (AMBER, 0.15), ("red", 0.5)], decimals=None)
+    b.tile("DNS servers answering", 'sum(probe_success{job=~"integrations/blackbox/dns-0."})', "suffix: of 2", [("red", None), (AMBER, 1), ("green", 2)])
+    b.tile("Download now", f"rate(node_network_receive_bytes_total{{{WAN}}}[2m]) * 8", "bps")
+    b.tile("Upload now", f"rate(node_network_transmit_bytes_total{{{WAN}}}[2m]) * 8", "bps")
+    b.tile("Busiest switch port", 'clamp_max(max(100 * 8 * rate(ifInOctets{job="switch"}[5m]) / on(ifIndex) (ifSpeed{job="switch"} > 0)), 100)', "percent",
+           STATE(60, 85), description="Received on its busiest port, of the port's speed (a 10 Gbit/s port is read as 4 Gbit/s: the switch has no wider counter).")
+    b.chart("Internet traffic", [(f"rate(node_network_receive_bytes_total{{{WAN}}}[2m]) * 8", "Download"),
+                                 (f"rate(node_network_transmit_bytes_total{{{WAN}}}[2m]) * 8", "Upload")], "bps")
+    b.chart("Round trip", [('probe_duration_seconds{job="integrations/blackbox/gateway-pfsense"}', "pfSense"),
+                           ('probe_duration_seconds{job="integrations/blackbox/internet-cloudflare"}', "Cloudflare"),
+                           ('probe_duration_seconds{job="integrations/blackbox/internet-quad9"}', "Quad9")], "s")
+    b.bars("Busiest switch ports", 'topk(6, clamp_max(100 * 8 * rate(ifInOctets{job="switch"}[5m]) / on(ifIndex) (ifSpeed{job="switch"} > 0), 100))',
+           "port {{ifIndex}}", "percent", [(AMBER, 60), ("red", 85)], maximum=100)
     return b
 
 
 def rack_storage():
     b = Rack("rack-storage", "Storage and Power")
-    b.tile("Pools not healthy", 'count(truenas_pool_healthy{job="truenas"} == 0) or vector(0)', steps=[("green", None), ("red", 1)])
-    b.tile("Fullest pool", f"max(100 * {POOL} / ({POOL} + {POOL_FREE}))", "percent", FULL, decimals=0)
-    b.tile("Backup datastore", 'max(100 * pbs_used{job="pbs"} / pbs_size{job="pbs"})', "percent", FULL, decimals=0)
-    b.tile("Oldest backup", 'max(time() - pbs_snapshot_vm_last_timestamp{job="pbs",namespace!~"doku-lab/(restore-test|k3s)"})', "s",
-           [("green", None), (AMBER, 93600), ("red", 172800)])
-    b.tile("Guests not verified", 'count(pbs_snapshot_vm_last_verify{job="pbs"} == 0) or vector(0)', steps=[("green", None), ("red", 1)])
-    b.tile("Database replication lag", "max(pg_replication_lag_seconds)", "s", OK_AMBER_RED(30, 300), decimals=1)
-    b.bars("Pool space", f'100 * {POOL} / ({POOL} + {POOL_FREE})', "{{dataset}}", "percent", FULL, maximum=100)
-    b.bars("Volumes used", "topk(6, 100 * kubelet_volume_stats_used_bytes / kubelet_volume_stats_capacity_bytes)",
-           "{{namespace}}/{{persistentvolumeclaim}}", "percent", FULL, maximum=100)
-    b.chart("Disk temperature", [('truenas_disk_temperature_celsius{job="truenas"}', "{{disk}}")], "celsius")
+    b.tile("TrueNAS", 'max(truenas_exporter_up{job="truenas"})', steps=[("red", None), ("green", 1)], mappings=UP_DOWN)
+    b.tile("Pools not healthy", 'count(truenas_pool_healthy{job="truenas"} == 0) or vector(0)', steps=BAD_IF_ANY)
+    b.tile("Fullest pool", f"max(100 * {POOL} / ({POOL} + {POOL_FREE}))", "percent", FULL)
+    b.tile("Fullest volume", f'max(100 * kubelet_volume_stats_used_bytes{{{PERSISTENT}}} / kubelet_volume_stats_capacity_bytes{{{PERSISTENT}}})', "percent", FULL)
+    b.tile("Hottest NVMe", f"max({NVME_TEMPERATURE})", "celsius", [("green", None), (AMBER, 60), ("red", 75)])
+    b.tile("Replication lag", "max(pg_replication_lag_seconds)", "s", [("green", None), (AMBER, 30), ("red", 300)], decimals=None,
+           description="The database's streaming replication; it is the only replication with a series.")
+    b.bars("Pool space", f'100 * {POOL} / ({POOL} + {POOL_FREE})', "{{dataset}}", "percent", [(AMBER, 80), ("red", 90)], maximum=100)
+    b.bars("Fullest volumes", f"topk(6, 100 * kubelet_volume_stats_used_bytes{{{PERSISTENT}}} / kubelet_volume_stats_capacity_bytes{{{PERSISTENT}}})",
+           "{{namespace}}/{{persistentvolumeclaim}}", "percent", [(AMBER, 80), ("red", 90)], maximum=100)
+    b.ranked("NVMe temperature", f"max by (instance) ({NVME_TEMPERATURE})", "instance", "{{instance}}", "celsius")
     return b
 
 
 def rack_security():
     b = Rack("rack-security", "Security and Operations")
-    b.tile("Blocked inbound per minute", f"sum(sum_over_time({BLOCKED_IN}[10m])) / 10 or vector(0)", "none", decimals=1)
-    b.tile("Distinct sources, 1 h", "max(last_over_time(pfsense:firewall_blocked_inbound:sources:count1h[5m]))", decimals=0)
-    b.tile("Last event seen", f'time() - max(tlast_over_time({BLOCKED_IN}[1d])) or vector(86400)', "s", [("green", None), (AMBER, 300), ("red", 600)], decimals=0)
-    b.tile("Parse failures, 1 h", "sum(sum_over_time(pfsense:firewall_parse_failed:count1m[1h])) or vector(0)", steps=[("green", None), (AMBER, 1), ("red", 100)])
-    b.tile("Firing alerts", FIRING, steps=[("green", None), ("red", 1)])
-    b.tile("Services not answering", NOT_ANSWERING, steps=[("green", None), ("red", 1)])
-    b.chart("Blocked inbound per minute", [(f"sum({BLOCKED_IN})", "per minute")], "none")
+    b.tile("Critical alerts", CRITICAL, steps=BAD_IF_ANY)
+    b.tile("Oldest backup", 'max(time() - pbs_snapshot_vm_last_timestamp{job="pbs",namespace!~"doku-lab/(restore-test|k3s)"})', "s",
+           [("green", None), (AMBER, 93600), ("red", 172800)], description="The guest backed up longest ago; none yet while the backup server has no backup.")
+    b.tile("Database backup", "time() - max(pgbackrest_backup_last_completed_timestamp_seconds)", "s", [("green", None), (AMBER, 93600), ("red", 172800)])
+    b.tile("CI jobs waiting", "sum(last_over_time(homelab_ci_runner_jobs_waiting[10m]))", steps=[("green", None), (AMBER, 1), ("red", 5)],
+           description="Jobs queued for a runner: above zero for long, the runners are busy or gone.")
+    b.tile("Automation failing", "count(max by (job) (last_over_time(homelab_job_consecutive_failures[1h])) >= 3) or vector(0)", steps=BAD_IF_ANY,
+           description="Scheduled jobs (deployments, syncs, publications) that failed their last three runs.")
+    b.tile("Blocked inbound per min", f"sum(sum_over_time({BLOCKED_IN}[10m])) / 10 or vector(0)", "none")
+    b.chart("Blocked inbound per minute", [(f"sum({BLOCKED_IN})", "Blocked")], "none")
     b.bars("Source countries, 1 h", "sort_desc(topk(6, sum by (src_country) (sum_over_time(pfsense:firewall_blocked_inbound:country:count1m[1h]))))",
            "{{src_country}}")
-    b.bars("Targeted ports, 1 h", "sort_desc(topk(6, sum by (dst_port) (last_over_time(pfsense:firewall_blocked_inbound:port:count1h[3m]))))",
-           "port {{dst_port}}")
+    b.services("Targeted services, 1 h", "sort_desc(topk(6, sum by (dst_port) (last_over_time(pfsense:firewall_blocked_inbound:port:count1h[3m]))))")
     return b
 
 

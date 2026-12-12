@@ -39,7 +39,7 @@
       "targets": [
         {
           "refId": "A",
-          "expr": "min(probe_success{job=~\"integrations/blackbox/internet-.+\"})",
+          "expr": "(min(probe_success{job=~\"integrations/blackbox/internet-.+\"})) or vector(-1)",
           "datasource": {
             "type": "prometheus",
             "uid": "prometheus"
@@ -55,18 +55,29 @@
           "color": {
             "mode": "thresholds"
           },
-          "noValue": "-",
           "mappings": [
+            {
+              "type": "range",
+              "options": {
+                "from": -1,
+                "to": -1,
+                "result": {
+                  "text": "none yet",
+                  "color": "#8a929b",
+                  "index": 0
+                }
+              }
+            },
             {
               "type": "value",
               "options": {
                 "1": {
                   "text": "Up",
-                  "index": 0
+                  "index": 1
                 },
                 "0": {
                   "text": "Down",
-                  "index": 1
+                  "index": 2
                 }
               }
             }
@@ -75,15 +86,20 @@
             "mode": "absolute",
             "steps": [
               {
-                "color": "red",
+                "color": "#8a929b",
                 "value": null
+              },
+              {
+                "color": "red",
+                "value": 0
               },
               {
                 "color": "green",
                 "value": 1
               }
             ]
-          }
+          },
+          "decimals": 0
         },
         "overrides": []
       },
@@ -122,7 +138,7 @@
       "targets": [
         {
           "refId": "A",
-          "expr": "max(probe_duration_seconds{job=~\"integrations/blackbox/internet-.+\"})",
+          "expr": "(max(probe_duration_seconds{job=~\"integrations/blackbox/internet-.+\"})) or vector(-1)",
           "datasource": {
             "type": "prometheus",
             "uid": "prometheus"
@@ -138,26 +154,41 @@
           "color": {
             "mode": "thresholds"
           },
-          "noValue": "-",
-          "mappings": [],
+          "mappings": [
+            {
+              "type": "range",
+              "options": {
+                "from": -1,
+                "to": -1,
+                "result": {
+                  "text": "none yet",
+                  "color": "#8a929b",
+                  "index": 0
+                }
+              }
+            }
+          ],
           "thresholds": {
             "mode": "absolute",
             "steps": [
               {
-                "color": "green",
+                "color": "#8a929b",
                 "value": null
               },
               {
+                "color": "green",
+                "value": 0
+              },
+              {
                 "color": "orange",
-                "value": 0.1
+                "value": 0.15
               },
               {
                 "color": "red",
-                "value": 0.3
+                "value": 0.5
               }
             ]
-          },
-          "decimals": 3
+          }
         },
         "overrides": []
       },
@@ -196,7 +227,7 @@
       "targets": [
         {
           "refId": "A",
-          "expr": "sum(probe_success{job=~\"integrations/blackbox/dns-0.\"})",
+          "expr": "(sum(probe_success{job=~\"integrations/blackbox/dns-0.\"})) or vector(-1)",
           "datasource": {
             "type": "prometheus",
             "uid": "prometheus"
@@ -208,18 +239,34 @@
       ],
       "fieldConfig": {
         "defaults": {
-          "unit": "none",
+          "unit": "suffix: of 2",
           "color": {
             "mode": "thresholds"
           },
-          "noValue": "-",
-          "mappings": [],
+          "mappings": [
+            {
+              "type": "range",
+              "options": {
+                "from": -1,
+                "to": -1,
+                "result": {
+                  "text": "none yet",
+                  "color": "#8a929b",
+                  "index": 0
+                }
+              }
+            }
+          ],
           "thresholds": {
             "mode": "absolute",
             "steps": [
               {
-                "color": "red",
+                "color": "#8a929b",
                 "value": null
+              },
+              {
+                "color": "red",
+                "value": 0
               },
               {
                 "color": "orange",
@@ -230,7 +277,8 @@
                 "value": 2
               }
             ]
-          }
+          },
+          "decimals": 0
         },
         "overrides": []
       },
@@ -269,7 +317,7 @@
       "targets": [
         {
           "refId": "A",
-          "expr": "rate(node_network_receive_bytes_total{job=\"pfsense\",device=\"re0\"}[2m]) * 8",
+          "expr": "(rate(node_network_receive_bytes_total{job=\"pfsense\",device=\"re0\"}[2m]) * 8) or vector(-1)",
           "datasource": {
             "type": "prometheus",
             "uid": "prometheus"
@@ -285,17 +333,34 @@
           "color": {
             "mode": "thresholds"
           },
-          "noValue": "-",
-          "mappings": [],
+          "mappings": [
+            {
+              "type": "range",
+              "options": {
+                "from": -1,
+                "to": -1,
+                "result": {
+                  "text": "none yet",
+                  "color": "#8a929b",
+                  "index": 0
+                }
+              }
+            }
+          ],
           "thresholds": {
             "mode": "absolute",
             "steps": [
               {
-                "color": "green",
+                "color": "#8a929b",
                 "value": null
+              },
+              {
+                "color": "green",
+                "value": 0
               }
             ]
-          }
+          },
+          "decimals": 0
         },
         "overrides": []
       },
@@ -334,7 +399,7 @@
       "targets": [
         {
           "refId": "A",
-          "expr": "rate(node_network_transmit_bytes_total{job=\"pfsense\",device=\"re0\"}[2m]) * 8",
+          "expr": "(rate(node_network_transmit_bytes_total{job=\"pfsense\",device=\"re0\"}[2m]) * 8) or vector(-1)",
           "datasource": {
             "type": "prometheus",
             "uid": "prometheus"
@@ -350,17 +415,34 @@
           "color": {
             "mode": "thresholds"
           },
-          "noValue": "-",
-          "mappings": [],
+          "mappings": [
+            {
+              "type": "range",
+              "options": {
+                "from": -1,
+                "to": -1,
+                "result": {
+                  "text": "none yet",
+                  "color": "#8a929b",
+                  "index": 0
+                }
+              }
+            }
+          ],
           "thresholds": {
             "mode": "absolute",
             "steps": [
               {
-                "color": "green",
+                "color": "#8a929b",
                 "value": null
+              },
+              {
+                "color": "green",
+                "value": 0
               }
             ]
-          }
+          },
+          "decimals": 0
         },
         "overrides": []
       },
@@ -384,7 +466,7 @@
     {
       "id": 6,
       "type": "stat",
-      "title": "Switch ports up",
+      "title": "Busiest switch port",
       "datasource": {
         "type": "prometheus",
         "uid": "prometheus"
@@ -395,11 +477,11 @@
         "x": 20,
         "y": 0
       },
-      "description": "",
+      "description": "Received on its busiest port, of the port's speed (a 10 Gbit/s port is read as 4 Gbit/s: the switch has no wider counter).",
       "targets": [
         {
           "refId": "A",
-          "expr": "count(ifOperStatus{job=\"switch\"} == 1)",
+          "expr": "(clamp_max(max(100 * 8 * rate(ifInOctets{job=\"switch\"}[5m]) / on(ifIndex) (ifSpeed{job=\"switch\"} > 0)), 100)) or vector(-1)",
           "datasource": {
             "type": "prometheus",
             "uid": "prometheus"
@@ -411,21 +493,46 @@
       ],
       "fieldConfig": {
         "defaults": {
-          "unit": "none",
+          "unit": "percent",
           "color": {
             "mode": "thresholds"
           },
-          "noValue": "-",
-          "mappings": [],
+          "mappings": [
+            {
+              "type": "range",
+              "options": {
+                "from": -1,
+                "to": -1,
+                "result": {
+                  "text": "none yet",
+                  "color": "#8a929b",
+                  "index": 0
+                }
+              }
+            }
+          ],
           "thresholds": {
             "mode": "absolute",
             "steps": [
               {
-                "color": "green",
+                "color": "#8a929b",
                 "value": null
+              },
+              {
+                "color": "green",
+                "value": 0
+              },
+              {
+                "color": "orange",
+                "value": 60
+              },
+              {
+                "color": "red",
+                "value": 85
               }
             ]
-          }
+          },
+          "decimals": 0
         },
         "overrides": []
       },
@@ -489,9 +596,10 @@
         "defaults": {
           "unit": "bps",
           "color": {
-            "mode": "shades",
-            "fixedColor": "#9aa3ad"
+            "mode": "fixed",
+            "fixedColor": "#8a929b"
           },
+          "decimals": 0,
           "custom": {
             "lineWidth": 2,
             "fillOpacity": 0,
@@ -502,7 +610,38 @@
             }
           }
         },
-        "overrides": []
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byFrameRefID",
+              "options": "A"
+            },
+            "properties": [
+              {
+                "id": "color",
+                "value": {
+                  "mode": "fixed",
+                  "fixedColor": "#8fb996"
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byFrameRefID",
+              "options": "B"
+            },
+            "properties": [
+              {
+                "id": "color",
+                "value": {
+                  "mode": "fixed",
+                  "fixedColor": "#d9b36c"
+                }
+              }
+            ]
+          }
+        ]
       },
       "options": {
         "legend": {
@@ -535,12 +674,34 @@
       "targets": [
         {
           "refId": "A",
-          "expr": "probe_duration_seconds{job=~\"integrations/blackbox/(internet-.+|gateway-pfsense)\"}",
+          "expr": "probe_duration_seconds{job=\"integrations/blackbox/gateway-pfsense\"}",
           "datasource": {
             "type": "prometheus",
             "uid": "prometheus"
           },
-          "legendFormat": "{{job}}",
+          "legendFormat": "pfSense",
+          "range": true,
+          "instant": false
+        },
+        {
+          "refId": "B",
+          "expr": "probe_duration_seconds{job=\"integrations/blackbox/internet-cloudflare\"}",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "legendFormat": "Cloudflare",
+          "range": true,
+          "instant": false
+        },
+        {
+          "refId": "C",
+          "expr": "probe_duration_seconds{job=\"integrations/blackbox/internet-quad9\"}",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "legendFormat": "Quad9",
           "range": true,
           "instant": false
         }
@@ -549,9 +710,10 @@
         "defaults": {
           "unit": "s",
           "color": {
-            "mode": "shades",
-            "fixedColor": "#9aa3ad"
+            "mode": "fixed",
+            "fixedColor": "#8a929b"
           },
+          "decimals": 0,
           "custom": {
             "lineWidth": 2,
             "fillOpacity": 0,
@@ -562,7 +724,53 @@
             }
           }
         },
-        "overrides": []
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byFrameRefID",
+              "options": "A"
+            },
+            "properties": [
+              {
+                "id": "color",
+                "value": {
+                  "mode": "fixed",
+                  "fixedColor": "#8fb996"
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byFrameRefID",
+              "options": "B"
+            },
+            "properties": [
+              {
+                "id": "color",
+                "value": {
+                  "mode": "fixed",
+                  "fixedColor": "#d9b36c"
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byFrameRefID",
+              "options": "C"
+            },
+            "properties": [
+              {
+                "id": "color",
+                "value": {
+                  "mode": "fixed",
+                  "fixedColor": "#c9826f"
+                }
+              }
+            ]
+          }
+        ]
       },
       "options": {
         "legend": {
@@ -579,8 +787,8 @@
     },
     {
       "id": 9,
-      "type": "timeseries",
-      "title": "Switch traffic",
+      "type": "bargauge",
+      "title": "Busiest switch ports",
       "datasource": {
         "type": "prometheus",
         "uid": "prometheus"
@@ -595,56 +803,63 @@
       "targets": [
         {
           "refId": "A",
-          "expr": "sum(8 * rate(ifInOctets{job=\"switch\"}[5m]))",
+          "expr": "topk(6, clamp_max(100 * 8 * rate(ifInOctets{job=\"switch\"}[5m]) / on(ifIndex) (ifSpeed{job=\"switch\"} > 0), 100))",
           "datasource": {
             "type": "prometheus",
             "uid": "prometheus"
           },
-          "legendFormat": "Received",
-          "range": true,
-          "instant": false
-        },
-        {
-          "refId": "B",
-          "expr": "sum(8 * rate(ifOutOctets{job=\"switch\"}[5m]))",
-          "datasource": {
-            "type": "prometheus",
-            "uid": "prometheus"
-          },
-          "legendFormat": "Sent",
-          "range": true,
-          "instant": false
+          "legendFormat": "port {{ifIndex}}",
+          "instant": true,
+          "range": false
         }
       ],
       "fieldConfig": {
         "defaults": {
-          "unit": "bps",
+          "unit": "percent",
+          "min": 0,
+          "decimals": 0,
           "color": {
-            "mode": "shades",
-            "fixedColor": "#9aa3ad"
+            "mode": "thresholds"
           },
-          "custom": {
-            "lineWidth": 2,
-            "fillOpacity": 0,
-            "showPoints": "never",
-            "axisBorderShow": false,
-            "stacking": {
-              "mode": "none"
-            }
-          }
+          "noValue": "none yet",
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "#8a929b",
+                "value": null
+              },
+              {
+                "color": "orange",
+                "value": 60
+              },
+              {
+                "color": "red",
+                "value": 85
+              }
+            ]
+          },
+          "max": 100
         },
         "overrides": []
       },
       "options": {
-        "legend": {
-          "showLegend": true,
-          "displayMode": "list",
-          "placement": "bottom",
-          "calcs": []
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ]
         },
-        "tooltip": {
-          "mode": "multi",
-          "sort": "desc"
+        "orientation": "horizontal",
+        "displayMode": "basic",
+        "valueMode": "text",
+        "showUnfilled": true,
+        "namePlacement": "top",
+        "sizing": "auto",
+        "minVizHeight": 16,
+        "maxVizHeight": 36,
+        "text": {
+          "titleSize": 18,
+          "valueSize": 22
         }
       }
     }

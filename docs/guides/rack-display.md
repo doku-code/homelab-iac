@@ -20,21 +20,31 @@ the playlist that rotates them. Work package #467; the kiosk guest and its brows
 ## The pages
 
 Generated like the Infrastructure ones (`scripts/grafana-dashboards.py`, `Rack` helper; `--check` in the tests). One
-mechanism, no hand-made JSON. Every page: two rows of panels (six large values with their sparkline, then two or three
+mechanism, no hand-made JSON. Every page: two rows of panels (six large values with their sparkline, then three
 compact charts or bars), **18 grid rows** (676 of the 720 px, nothing scrolls), the same heights on all five, refresh
-1 min (nothing is collected faster), time picker hidden, colour only for state (green, amber, red), neutral grey lines.
+1 min (nothing is collected faster), time picker hidden. The look has four rules, the same on the five pages:
 
-| Page (uid) | Shows |
-|---|---|
-| **Infrastructure Overview** (`rack-infrastructure`) | firing alerts, machines reporting, highest processor, memory and disk use, hottest processor; processor, memory and temperature per machine |
-| **Kubernetes and Applications** (`rack-kubernetes`) | nodes ready, pods not running, deployments short of replicas, restarts in 24 h, services not answering, availability in 24 h; processor and memory per namespace; slowest answers |
-| **Network** (`rack-network`) | internet reachability and delay, DNS servers answering, download and upload, switch ports up; internet traffic, round trip, switch traffic |
-| **Storage and Power** (`rack-storage`) | pools not healthy, fullest pool, backup datastore use, oldest backup, guests not verified, database replication lag; pool space, volumes used, disk temperature |
-| **Security and Operations** (`rack-security`) | blocked inbound per minute, distinct sources, last event seen, parse failures, firing alerts, services not answering; blocked per minute, source countries, targeted ports |
+- **Colour for state only on values**: green, amber, red from the thresholds. A value with no data is never green: it
+  reads **none yet** in neutral grey (the empty result becomes -1, mapped to that text).
+- **Lines** (five at most per chart) each have their own muted tone (sage, sand, clay, lilac, teal; no saturated blue) and
+  a legend; a chart of "the busiest machines" draws the five largest of the last hour, one query per rank so a rank keeps
+  its tone while the legend names who holds it.
+- **Bars** are neutral grey until a threshold says otherwise (amber, then red): one rule, no green bars.
+- **Numbers** are whole; a duration keeps Grafana's own precision (15 ms, 1.2 s). Names are those a person reads
+  (pfSense, Cloudflare, Quad9; services as on Security Operations, `Telnet · 23`; volumes by workload, never a pod's
+  scratch space).
+
+| Page (uid) | Values | Charts |
+|---|---|---|
+| **Infrastructure Overview** (`rack-infrastructure`) | critical alerts, Proxmox nodes up (of 5), guests silent (seen in the last day, not answering now), busiest processor, fullest memory, fullest disk | processor, memory, processor temperature: the five largest machines |
+| **Kubernetes and Applications** (`rack-kubernetes`) | nodes not ready, pods not running, deployments short of replicas, restarts in 24 h, services not answering, availability in 24 h | processor (bounded by the cluster's cores) and memory of the five largest namespaces; slowest answers |
+| **Network** (`rack-network`) | Internet up, time to reach it, DNS servers answering (of 2), download, upload, busiest switch port | Internet traffic, round trip (pfSense, Cloudflare, Quad9), busiest switch ports |
+| **Storage and Power** (`rack-storage`) | TrueNAS up, pools not healthy, fullest pool, fullest volume, hottest NVMe, replication lag | pool space, fullest volumes, NVMe temperature of the five hottest hosts |
+| **Security and Operations** (`rack-security`) | critical alerts, oldest backup, database backup age, CI jobs waiting, automation failing (scheduled jobs: deployments, syncs, publications), blocked inbound per minute | blocked per minute, source countries, targeted services |
 
 Only series that already exist: `tests/rack-display.py` checks every metric name against what the other dashboards,
-the recording rules and the alert rules use, and that no panel is empty. The firewall figures use the recording rules
-(`pfsense:firewall_*`).
+the SNMP walk, the recording rules and the alert rules use, and that no panel is empty. The firewall figures use the
+recording rules (`pfsense:firewall_*`).
 
 ### Not available: no series gives it
 
@@ -42,13 +52,16 @@ Not drawn as an empty panel. What would give it:
 
 | Wanted | What would give it |
 |---|---|
-| UPS and power (load, battery, runtime, mains) | a UPS exporter (NUT or SNMP of the UPS) scraped by the observability VM; the name of the series then goes into the page |
-| Storage replication (TrueNAS replication tasks, Proxmox storage replication) | the TrueNAS exporter's replication task state, or a pve exporter; only PostgreSQL replication lag exists (shown) |
+| Argo CD synchronization status | Argo CD's metrics endpoint (`argocd_app_info` with `sync_status` and `health_status`) scraped by the cluster's collector and allowed in its keep list; none is collected today |
+| UPS and power (load, battery, runtime, mains) | a UPS exporter (NUT or SNMP of the UPS) scraped by the observability VM |
+| Storage replication other than the database's (TrueNAS replication tasks, Proxmox storage replication) | the TrueNAS exporter's replication task state, or a `pve_*` exporter; only PostgreSQL replication lag exists (shown) |
+| NVMe wear and SMART health (only temperatures exist) | the node exporter's `smartctl` or NVMe collector, or a smartctl exporter, on the Proxmox hosts |
+| Proxmox guests expected against running; guests without a backup | an exporter of the Proxmox API (`pve_up`, `pve_guest_info`); today a guest is "silent" only once seen in the last day |
 | Per-host power draw, fan speed | an IPMI/BMC exporter |
 
-The directive's own panel list was not available to the implementer (question on #467): the pages follow their names and
-the series that exist. Changing a page is a change to its function in `scripts/grafana-dashboards.py`, then
-`scripts/grafana-dashboards.py` to regenerate.
+The "oldest backup" tile reads **none yet** until the backup server holds a backup (it waits for its encryption keys).
+Changing a page is a change to its function in `scripts/grafana-dashboards.py`, then `scripts/grafana-dashboards.py`
+to regenerate.
 
 ## The playlist
 

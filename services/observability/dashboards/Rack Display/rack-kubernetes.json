@@ -24,7 +24,7 @@
     {
       "id": 1,
       "type": "stat",
-      "title": "Nodes ready",
+      "title": "Nodes not ready",
       "datasource": {
         "type": "prometheus",
         "uid": "prometheus"
@@ -39,7 +39,7 @@
       "targets": [
         {
           "refId": "A",
-          "expr": "sum(kube_node_status_condition{condition=\"Ready\",status=\"true\"})",
+          "expr": "count(kube_node_status_condition{condition=\"Ready\",status=\"true\"} == 0) or vector(0)",
           "datasource": {
             "type": "prometheus",
             "uid": "prometheus"
@@ -55,21 +55,21 @@
           "color": {
             "mode": "thresholds"
           },
-          "noValue": "-",
           "mappings": [],
           "thresholds": {
             "mode": "absolute",
             "steps": [
               {
-                "color": "red",
+                "color": "green",
                 "value": null
               },
               {
-                "color": "green",
+                "color": "red",
                 "value": 1
               }
             ]
-          }
+          },
+          "decimals": 0
         },
         "overrides": []
       },
@@ -124,7 +124,6 @@
           "color": {
             "mode": "thresholds"
           },
-          "noValue": "-",
           "mappings": [],
           "thresholds": {
             "mode": "absolute",
@@ -138,7 +137,8 @@
                 "value": 1
               }
             ]
-          }
+          },
+          "decimals": 0
         },
         "overrides": []
       },
@@ -193,7 +193,6 @@
           "color": {
             "mode": "thresholds"
           },
-          "noValue": "-",
           "mappings": [],
           "thresholds": {
             "mode": "absolute",
@@ -207,7 +206,8 @@
                 "value": 1
               }
             ]
-          }
+          },
+          "decimals": 0
         },
         "overrides": []
       },
@@ -246,7 +246,7 @@
       "targets": [
         {
           "refId": "A",
-          "expr": "sum(increase(kube_pod_container_status_restarts_total[24h]))",
+          "expr": "(sum(increase(kube_pod_container_status_restarts_total[24h]))) or vector(-1)",
           "datasource": {
             "type": "prometheus",
             "uid": "prometheus"
@@ -262,14 +262,30 @@
           "color": {
             "mode": "thresholds"
           },
-          "noValue": "-",
-          "mappings": [],
+          "mappings": [
+            {
+              "type": "range",
+              "options": {
+                "from": -1,
+                "to": -1,
+                "result": {
+                  "text": "none yet",
+                  "color": "#8a929b",
+                  "index": 0
+                }
+              }
+            }
+          ],
           "thresholds": {
             "mode": "absolute",
             "steps": [
               {
-                "color": "green",
+                "color": "#8a929b",
                 "value": null
+              },
+              {
+                "color": "green",
+                "value": 0
               },
               {
                 "color": "orange",
@@ -336,7 +352,6 @@
           "color": {
             "mode": "thresholds"
           },
-          "noValue": "-",
           "mappings": [],
           "thresholds": {
             "mode": "absolute",
@@ -350,7 +365,8 @@
                 "value": 1
               }
             ]
-          }
+          },
+          "decimals": 0
         },
         "overrides": []
       },
@@ -389,7 +405,7 @@
       "targets": [
         {
           "refId": "A",
-          "expr": "100 * avg(avg_over_time(probe_success{instance=\"prometheus.exporter.blackbox.web\"}[24h]))",
+          "expr": "(100 * avg(avg_over_time(probe_success{instance=\"prometheus.exporter.blackbox.web\"}[24h]))) or vector(-1)",
           "datasource": {
             "type": "prometheus",
             "uid": "prometheus"
@@ -405,14 +421,30 @@
           "color": {
             "mode": "thresholds"
           },
-          "noValue": "-",
-          "mappings": [],
+          "mappings": [
+            {
+              "type": "range",
+              "options": {
+                "from": -1,
+                "to": -1,
+                "result": {
+                  "text": "none yet",
+                  "color": "#8a929b",
+                  "index": 0
+                }
+              }
+            }
+          ],
           "thresholds": {
             "mode": "absolute",
             "steps": [
               {
-                "color": "red",
+                "color": "#8a929b",
                 "value": null
+              },
+              {
+                "color": "red",
+                "value": 0
               },
               {
                 "color": "orange",
@@ -424,7 +456,7 @@
               }
             ]
           },
-          "decimals": 2
+          "decimals": 0
         },
         "overrides": []
       },
@@ -459,11 +491,55 @@
         "x": 0,
         "y": 7
       },
-      "description": "",
+      "description": "Cores in use, never above the cluster's own.",
       "targets": [
         {
           "refId": "A",
-          "expr": "sum by (namespace) (rate(container_cpu_usage_seconds_total[5m]))",
+          "expr": "(clamp_max(sum by (namespace) (rate(container_cpu_usage_seconds_total{container!=\"\"}[5m])), scalar(sum(kube_node_status_allocatable{resource=\"cpu\"})))) and on(namespace) topk(1, avg_over_time((clamp_max(sum by (namespace) (rate(container_cpu_usage_seconds_total{container!=\"\"}[5m])), scalar(sum(kube_node_status_allocatable{resource=\"cpu\"}))))[1h:5m]))",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "legendFormat": "{{namespace}}",
+          "range": true,
+          "instant": false
+        },
+        {
+          "refId": "B",
+          "expr": "(clamp_max(sum by (namespace) (rate(container_cpu_usage_seconds_total{container!=\"\"}[5m])), scalar(sum(kube_node_status_allocatable{resource=\"cpu\"})))) and on(namespace) (topk(2, avg_over_time((clamp_max(sum by (namespace) (rate(container_cpu_usage_seconds_total{container!=\"\"}[5m])), scalar(sum(kube_node_status_allocatable{resource=\"cpu\"}))))[1h:5m])) unless topk(1, avg_over_time((clamp_max(sum by (namespace) (rate(container_cpu_usage_seconds_total{container!=\"\"}[5m])), scalar(sum(kube_node_status_allocatable{resource=\"cpu\"}))))[1h:5m])))",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "legendFormat": "{{namespace}}",
+          "range": true,
+          "instant": false
+        },
+        {
+          "refId": "C",
+          "expr": "(clamp_max(sum by (namespace) (rate(container_cpu_usage_seconds_total{container!=\"\"}[5m])), scalar(sum(kube_node_status_allocatable{resource=\"cpu\"})))) and on(namespace) (topk(3, avg_over_time((clamp_max(sum by (namespace) (rate(container_cpu_usage_seconds_total{container!=\"\"}[5m])), scalar(sum(kube_node_status_allocatable{resource=\"cpu\"}))))[1h:5m])) unless topk(2, avg_over_time((clamp_max(sum by (namespace) (rate(container_cpu_usage_seconds_total{container!=\"\"}[5m])), scalar(sum(kube_node_status_allocatable{resource=\"cpu\"}))))[1h:5m])))",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "legendFormat": "{{namespace}}",
+          "range": true,
+          "instant": false
+        },
+        {
+          "refId": "D",
+          "expr": "(clamp_max(sum by (namespace) (rate(container_cpu_usage_seconds_total{container!=\"\"}[5m])), scalar(sum(kube_node_status_allocatable{resource=\"cpu\"})))) and on(namespace) (topk(4, avg_over_time((clamp_max(sum by (namespace) (rate(container_cpu_usage_seconds_total{container!=\"\"}[5m])), scalar(sum(kube_node_status_allocatable{resource=\"cpu\"}))))[1h:5m])) unless topk(3, avg_over_time((clamp_max(sum by (namespace) (rate(container_cpu_usage_seconds_total{container!=\"\"}[5m])), scalar(sum(kube_node_status_allocatable{resource=\"cpu\"}))))[1h:5m])))",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "legendFormat": "{{namespace}}",
+          "range": true,
+          "instant": false
+        },
+        {
+          "refId": "E",
+          "expr": "(clamp_max(sum by (namespace) (rate(container_cpu_usage_seconds_total{container!=\"\"}[5m])), scalar(sum(kube_node_status_allocatable{resource=\"cpu\"})))) and on(namespace) (topk(5, avg_over_time((clamp_max(sum by (namespace) (rate(container_cpu_usage_seconds_total{container!=\"\"}[5m])), scalar(sum(kube_node_status_allocatable{resource=\"cpu\"}))))[1h:5m])) unless topk(4, avg_over_time((clamp_max(sum by (namespace) (rate(container_cpu_usage_seconds_total{container!=\"\"}[5m])), scalar(sum(kube_node_status_allocatable{resource=\"cpu\"}))))[1h:5m])))",
           "datasource": {
             "type": "prometheus",
             "uid": "prometheus"
@@ -475,11 +551,12 @@
       ],
       "fieldConfig": {
         "defaults": {
-          "unit": "cores",
+          "unit": "none",
           "color": {
-            "mode": "shades",
-            "fixedColor": "#9aa3ad"
+            "mode": "fixed",
+            "fixedColor": "#8a929b"
           },
+          "decimals": 0,
           "custom": {
             "lineWidth": 2,
             "fillOpacity": 0,
@@ -490,7 +567,83 @@
             }
           }
         },
-        "overrides": []
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byFrameRefID",
+              "options": "A"
+            },
+            "properties": [
+              {
+                "id": "color",
+                "value": {
+                  "mode": "fixed",
+                  "fixedColor": "#8fb996"
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byFrameRefID",
+              "options": "B"
+            },
+            "properties": [
+              {
+                "id": "color",
+                "value": {
+                  "mode": "fixed",
+                  "fixedColor": "#d9b36c"
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byFrameRefID",
+              "options": "C"
+            },
+            "properties": [
+              {
+                "id": "color",
+                "value": {
+                  "mode": "fixed",
+                  "fixedColor": "#c9826f"
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byFrameRefID",
+              "options": "D"
+            },
+            "properties": [
+              {
+                "id": "color",
+                "value": {
+                  "mode": "fixed",
+                  "fixedColor": "#a894c4"
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byFrameRefID",
+              "options": "E"
+            },
+            "properties": [
+              {
+                "id": "color",
+                "value": {
+                  "mode": "fixed",
+                  "fixedColor": "#6fb3b8"
+                }
+              }
+            ]
+          }
+        ]
       },
       "options": {
         "legend": {
@@ -523,7 +676,51 @@
       "targets": [
         {
           "refId": "A",
-          "expr": "sum by (namespace) (container_memory_working_set_bytes)",
+          "expr": "(sum by (namespace) (container_memory_working_set_bytes{container!=\"\"})) and on(namespace) topk(1, avg_over_time((sum by (namespace) (container_memory_working_set_bytes{container!=\"\"}))[1h:5m]))",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "legendFormat": "{{namespace}}",
+          "range": true,
+          "instant": false
+        },
+        {
+          "refId": "B",
+          "expr": "(sum by (namespace) (container_memory_working_set_bytes{container!=\"\"})) and on(namespace) (topk(2, avg_over_time((sum by (namespace) (container_memory_working_set_bytes{container!=\"\"}))[1h:5m])) unless topk(1, avg_over_time((sum by (namespace) (container_memory_working_set_bytes{container!=\"\"}))[1h:5m])))",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "legendFormat": "{{namespace}}",
+          "range": true,
+          "instant": false
+        },
+        {
+          "refId": "C",
+          "expr": "(sum by (namespace) (container_memory_working_set_bytes{container!=\"\"})) and on(namespace) (topk(3, avg_over_time((sum by (namespace) (container_memory_working_set_bytes{container!=\"\"}))[1h:5m])) unless topk(2, avg_over_time((sum by (namespace) (container_memory_working_set_bytes{container!=\"\"}))[1h:5m])))",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "legendFormat": "{{namespace}}",
+          "range": true,
+          "instant": false
+        },
+        {
+          "refId": "D",
+          "expr": "(sum by (namespace) (container_memory_working_set_bytes{container!=\"\"})) and on(namespace) (topk(4, avg_over_time((sum by (namespace) (container_memory_working_set_bytes{container!=\"\"}))[1h:5m])) unless topk(3, avg_over_time((sum by (namespace) (container_memory_working_set_bytes{container!=\"\"}))[1h:5m])))",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "legendFormat": "{{namespace}}",
+          "range": true,
+          "instant": false
+        },
+        {
+          "refId": "E",
+          "expr": "(sum by (namespace) (container_memory_working_set_bytes{container!=\"\"})) and on(namespace) (topk(5, avg_over_time((sum by (namespace) (container_memory_working_set_bytes{container!=\"\"}))[1h:5m])) unless topk(4, avg_over_time((sum by (namespace) (container_memory_working_set_bytes{container!=\"\"}))[1h:5m])))",
           "datasource": {
             "type": "prometheus",
             "uid": "prometheus"
@@ -537,9 +734,10 @@
         "defaults": {
           "unit": "bytes",
           "color": {
-            "mode": "shades",
-            "fixedColor": "#9aa3ad"
+            "mode": "fixed",
+            "fixedColor": "#8a929b"
           },
+          "decimals": 0,
           "custom": {
             "lineWidth": 2,
             "fillOpacity": 0,
@@ -550,7 +748,83 @@
             }
           }
         },
-        "overrides": []
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byFrameRefID",
+              "options": "A"
+            },
+            "properties": [
+              {
+                "id": "color",
+                "value": {
+                  "mode": "fixed",
+                  "fixedColor": "#8fb996"
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byFrameRefID",
+              "options": "B"
+            },
+            "properties": [
+              {
+                "id": "color",
+                "value": {
+                  "mode": "fixed",
+                  "fixedColor": "#d9b36c"
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byFrameRefID",
+              "options": "C"
+            },
+            "properties": [
+              {
+                "id": "color",
+                "value": {
+                  "mode": "fixed",
+                  "fixedColor": "#c9826f"
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byFrameRefID",
+              "options": "D"
+            },
+            "properties": [
+              {
+                "id": "color",
+                "value": {
+                  "mode": "fixed",
+                  "fixedColor": "#a894c4"
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byFrameRefID",
+              "options": "E"
+            },
+            "properties": [
+              {
+                "id": "color",
+                "value": {
+                  "mode": "fixed",
+                  "fixedColor": "#6fb3b8"
+                }
+              }
+            ]
+          }
+        ]
       },
       "options": {
         "legend": {
@@ -597,15 +871,16 @@
         "defaults": {
           "unit": "s",
           "min": 0,
+          "decimals": 0,
           "color": {
             "mode": "thresholds"
           },
-          "noValue": "-",
+          "noValue": "none yet",
           "thresholds": {
             "mode": "absolute",
             "steps": [
               {
-                "color": "green",
+                "color": "#8a929b",
                 "value": null
               },
               {
