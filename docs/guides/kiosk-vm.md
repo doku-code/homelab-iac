@@ -1,0 +1,187 @@
+---
+id: GUIDE-kiosk-vm
+title: "Kiosk VM: migration and recovery runbook"
+summary: "The kiosk VM's runbook: first deployment, host requirements, mappings, the cable, cold migration, backup, recovery without the display, the console back, no HA"
+type: guide
+status: current
+importance: 3
+created: 2026-12-11
+updated: 2026-12-12
+tags: [guide, kiosk, proxmox, passthrough, runbook]
+related: [ARCH-kiosk-display, REF-proxmox-pci-usb-mapping-and-radeon-680m-passthrough, ARCH-backup-and-recovery]
+---
+
+# Kiosk VM: migration and recovery runbook
+
+The rack display's kiosk VM `infra-kiosk-01` (`terraform/stacks/kiosk`) and the hand-over of pve-lab's graphics
+adapter to it. Why it is built this way: [design](../architecture/kiosk-display.md). Every target below that reaches
+the cluster or a host runs from the operator workstation, by the lead, with its approval variable; none is run by CI.
+The hook's log on the host: `/var/log/kiosk-display-hook.log`. Which driver holds the adapter:
+`readlink /sys/bus/pci/devices/0000:64:00.0/driver` (and `…0000:64:00.1/driver`).
+
+## First deployment (virtual display only)
+
+1. Choose the slot: the root accepts VMID 356–359 with the matching address `192.168.0.<vmid-300>/24` (the
+   infrastructure range of ADR-020; 354 and 355 are taken). Proposed: **356, 192.168.0.56**. Check both are free in
+   NetBox, then copy `terraform/stacks/kiosk/terraform.tfvars.example` to the private `terraform.tfvars`.
+2. The image is the Debian 13 **generic** image (`debian-13-generic-amd64-<date>.qcow2`), not genericcloud (its cloud
+   kernel has no `amdgpu`). If `media` does not hold it yet, add it to `terraform/stacks/pve-media` first (its example
+   carries the entry with the published SHA512; [installation media](proxmox-installation-media.md#adding-an-image)).
+3. `make kiosk-plan KIOSK_ALLOCATION_REVIEWED=yes KIOSK_NEW_STATE=yes MGMT_INPUT_SOURCE=…` (the NetBox allocation
+   check runs after the plan is saved), review, then
+   `make kiosk-apply KIOSK_APPLY_APPROVED=yes KIOSK_PLAN_SHA256=<printed> MGMT_INPUT_SOURCE=…`.
+4. `make kiosk-hostkeys`, then the kiosk role (#466). Remove the `unapplied` mark of the root in
+   `services/netbox/inventory.yaml` in the same change that records the apply, and add the VM under `excluded` in
+   `services/pbs/backup-jobs.yaml` (see [Backup and restore](#backup-and-restore)).
+
+The VM starts with `on_boot = false` and SeaBIOS on its virtual display; it names nothing of its host.
+
+## Validation of the hand-over (once, after the operator's decision)
+
+Order, each step stopped at the first surprise. Two SSH sessions to pve-lab throughout, one running `dmesg -w`.
+
+1. Recovery access: SSH to pve-lab and to the VM, `qm terminal <vmid>` (serial), the VM's console in the web interface.
+2. `make kiosk-mappings KIOSK_MAPPINGS_APPROVED=yes` (cluster configuration; the target checks each address is one
+   function alone in its IOMMU group, refuses an existing mapping with another path, and that the USB devices are
+   plugged in).
+3. `make kiosk-display-host KIOSK_DISPLAY_HOST_APPROVED=yes KIOSK_DISPLAY_ANSIBLE_ARGS=--check`, then without
+   `--check`. `kiosk_display_rebind` stays false.
+4. **Rehearsal without a VM** (as root on pve-lab, `dmesg -w` in the other session). pve-lab has no console afterwards
+   until its next boot. Save the block as a script and run it with `bash` (it stops at the first failure, before
+   `amdgpu` is touched if a console cannot be detached, and does not close the SSH session). It writes the same record
+   the hook reads (`/run/kiosk-display/drivers`: `<function> <driver>`, audio first; `consoles`: the detached vtcon
+   paths), so a later `KIOSK_REBIND=yes /var/lib/vz/snippets/kiosk-display.sh <vmid> post-stop` has something to give
+   back. The record lives in `/run`: after a reboot of pve-lab there is nothing to give back and the console is back.
+
+   ```sh
+   set -eu
+   R=/run/kiosk-display; mkdir -p $R; touch $R/drivers $R/consoles
+   cat /sys/class/vtconsole/vtcon*/name                     # which consoles exist (fbcon, or none: a DRM client)
+   for c in /sys/class/vtconsole/vtcon*; do
+     if grep -q "frame buffer" $c/name && [ "$(cat $c/bind)" = 1 ]; then
+       echo 0 > $c/bind || { echo "could not detach $c: stopping, nothing unbound" >&2; exit 1; }
+       grep -qxF "$c" $R/consoles || echo "$c" >> $R/consoles
+     fi
+   done
+   for pair in "0000:64:00.1 snd_hda_intel" "0000:64:00.0 amdgpu"; do
+     set -- $pair
+     [ "$(basename "$(readlink /sys/bus/pci/devices/$1/driver)")" = "$2" ] || { echo "$1 is not on $2: stopping" >&2; exit 1; }
+     echo $1 > /sys/bus/pci/devices/$1/driver/unbind
+     grep -qxF "$pair" $R/drivers || echo "$pair" >> $R/drivers
+   done
+   modprobe vfio-pci
+   for d in 0000:64:00.1 0000:64:00.0; do echo vfio-pci > /sys/bus/pci/devices/$d/driver_override; echo $d > /sys/bus/pci/drivers/vfio-pci/bind; echo > /sys/bus/pci/devices/$d/driver_override; done
+   readlink /sys/bus/pci/devices/0000:64:00.0/driver /sys/bus/pci/devices/0000:64:00.1/driver
+   ```
+
+   Expected: both on `vfio-pci`, no oops or hang in `dmesg`, SSH and the three guests unaffected, `cat /run/kiosk-display/drivers`
+   showing the two lines. No rebind.
+5. **Firmware first, alone** (the root is on `headless-vm` v1.5.0, whose passthrough inputs carry every value
+   below; [design](../architecture/kiosk-display.md#the-shared-modules-passthrough-inputs)). A guest installed under
+   SeaBIOS boots under OVMF only with a UEFI boot loader: in the guest, `ls /boot/efi/EFI/BOOT/BOOTX64.EFI` (the
+   removable-media path OVMF falls back to; Debian's cloud images ship an EFI system partition, not verified on this
+   image). If it is missing, stop and bring it to the lead. Otherwise set `started = false` and `firmware = "ovmf"` in
+   `terraform.tfvars`; plan: the VM is stopped and updated in place (`bios`, an `efi_disk` on the VM's datastore), no
+   replacement (the module's `prevent_destroy` would refuse one: stop and bring it to the lead). Apply, `qm start
+   <vmid>`, check it boots on its virtual display and answers over SSH. Then `qm shutdown <vmid>`.
+6. **The passthrough values**, the VM stopped (`started = false` kept): add `display_mapping = "kiosk-display"`,
+   `hook_script = "local:snippets/kiosk-display.sh"` and `touch_mappings = ["kiosk-touch", "kiosk-hid"]`; plan, review
+   (two `hostpci` by mapping, the ROM on the first, `vga` std, two `usb`, the hook; in place), apply. OpenTofu never
+   starts the hand-over.
+7. `qm start <vmid>` (the adapter is already on `vfio-pci` after the rehearsal; the hook logs it and keeps the record).
+   Watch the display, touch it, read the hook's log.
+8. `qm shutdown <vmid>`, `qm start <vmid>` once: the adapter stays on `vfio-pci` in between, the guest initialises it
+   again. Then set `started = true` (plan, apply: no change to a running VM).
+9. Only after a week of normal use: `on_boot = true` (plan and apply).
+
+The rebind to the host (`kiosk_display_rebind`) is not part of the validation. If the operator wants pve-lab's console
+back without a reboot, try it once with the VM stopped and `dmesg -w` watched:
+`KIOSK_REBIND=yes /var/lib/vz/snippets/kiosk-display.sh <vmid> post-stop`; switch the role variable on only after that
+worked.
+
+## Destination host requirements
+
+A node that can run the kiosk with its display:
+
+- IOMMU on, the graphics adapter's function and its audio function each alone in its IOMMU group; a GPU that is not the
+  one the host needs for anything else, or acceptance that the host loses its local console once the VM has used it.
+- The video BIOS available as a file under `/usr/share/kvm/` (from the `VFCT` table on an APU, `kiosk-vfct-rom`), the
+  hook in its `local:snippets`, the function list in `/etc/kiosk-display/devices`: the host play does this, and its
+  `hosts:` and host check name pve-lab today; another node is a change to that play.
+- A USB-C port with DisplayPort alternate mode wired to that adapter (or the display's other input), and USB for touch.
+- `local-lvm` (or the root's `disk_datastore`) with 16 GiB free, 2 GiB of memory free.
+- SSH from the workstation as root, its host key pinned.
+
+## Reassigning the mappings
+
+A mapping names, per node, which device it is. To give the kiosk another node's devices, add that node's entry to
+the same mapping names (Datacenter → Resource Mappings, or `pvesh set /cluster/mapping/pci/kiosk-display --map …`
+with the existing entries kept), never rename the mappings: the VM only knows `kiosk-display`, `kiosk-display-audio`,
+`kiosk-touch` and `kiosk-hid`. Each PCI entry names one full function (`domain:bus:slot.function`), never a slot.
+`make kiosk-mappings` creates them for pve-lab only and **never updates an existing mapping**: it refuses one whose path
+is not the expected function. A `kiosk-display` created earlier for the whole slot (`0000:64:00`, which passes the PSP
+and the USB4 controllers too) is removed first, with no VM using it: `make kiosk-mappings-remove
+KIOSK_MAPPINGS_APPROVED=yes`, then `make kiosk-mappings`. Another node's entry is a reviewed change to that target (its
+`KIOSK_HOST`, functions and ids). Remove pve-lab's entry once the cable has moved. `make kiosk-mappings-remove` takes
+the token's permission off and removes the four mappings, and refuses while a VM still uses one.
+
+## Moving the cable
+
+The picture only goes where the cable is. Stop the VM first, move the USB-C cable to the destination node, check there
+with `lsusb -d 27c0:0859`, `lsusb -d 1b1c:1d0d` and the connector state (`/sys/class/drm/card*-DP-*/status`) before the
+VM is moved. pve-lab's adapter stays on `vfio-pci` until its next boot.
+
+## Cold migration
+
+No live migration: a VM with a passed-through device cannot be live-migrated.
+
+1. `qm shutdown <vmid>` on pve-lab.
+2. The destination meets the requirements above, its mapping entries exist, the host play ran there.
+3. Set `node` in `terraform.tfvars` (the root's `node` variable is validated: another node is a deliberate change) and
+   plan. The provider moves a stopped VM between nodes (`qm migrate`, offline) when the storage allows it. A plan that
+   proposes to replace the VM is refused by the module's `prevent_destroy`: then stop and bring it to the lead (a
+   deliberate rebuild, nothing on the VM is kept).
+4. Start it, then update the access notes and NetBox (the sync after the apply).
+
+Without the hardware on the destination, migrate with the hardware variables null first; the VM runs on its virtual
+display there.
+
+## Backup and restore
+
+Nothing on the VM is data: the root, the role (#466) and the dashboards and playlist (#467) are in Git, the Grafana
+identity's secret in Phase. No PBS job: the VM is listed under `excluded` with that reason once it exists
+([backup matrix](../architecture/backup-and-recovery.md)). Restore is a rebuild: `make kiosk-plan`/`kiosk-apply` with
+the same `terraform.tfvars`, `make kiosk-hostkeys`, the role. The OpenTofu state is on the workstation, covered by its
+image like every root's.
+
+## When the display hardware is absent
+
+The display, the cable or the adapter missing (or the mappings deleted):
+
+- With the hardware variables null the VM needs nothing: it boots on its virtual display and is reachable over SSH
+  and `qm terminal`.
+- With them set, Proxmox refuses to start the VM when a mapped device is not on the node, and the hook refuses the
+  start when a function of `/etc/kiosk-display/devices` is missing (it gives back what that run took). Set
+  `display_mapping = null`, `hook_script = null` and `touch_mappings = []` (keep `firmware`), plan and apply: the VM
+  starts on its virtual display, reachable over SSH. A USB device missing alone can be dropped from `touch_mappings`.
+- `on_boot` stays false until validated, so a host booting without the display never tries the hand-over by itself.
+
+## Giving the console back to the host
+
+- Once the VM has used the adapter, stopping the VM does **not** give it back: the hook leaves both functions on
+  `vfio-pci` (`kiosk_display_rebind` off) and logs "left on vfio-pci". The console comes back at pve-lab's next boot,
+  at a time the operator chooses: no boot configuration was changed, nothing binds the adapter to vfio at boot.
+- A start that failed after the hook (no `post-stop` runs then) leaves the same state; the record under
+  `/run/kiosk-display` keeps what was taken. To give back by hand, the VM stopped, `dmesg -w` watched:
+  `KIOSK_REBIND=yes /var/lib/vz/snippets/kiosk-display.sh <vmid> post-stop` (the adapter to `amdgpu`, then the audio
+  function, then the console). This is the untried rebind (design, trial item 4): a hang of pve-lab is possible.
+- For good: hardware variables null (plan, apply), `make kiosk-display-host KIOSK_DISPLAY_HOST_APPROVED=yes
+  KIOSK_DISPLAY_STATE=absent` (refuses while a VM names the hook), `make kiosk-mappings-remove
+  KIOSK_MAPPINGS_APPROVED=yes`, then a reboot of pve-lab when convenient.
+
+## No high availability
+
+The VM gets no HA resource: the display is cabled to one node, so a restart on another node would run the kiosk with
+nothing to show while the passthrough devices are missing there (and Proxmox would refuse the start). It runs where
+the cable is and is moved by the cold migration above. `tests/kiosk-vm.py` fails if anything in the repository declares
+an HA resource for it.

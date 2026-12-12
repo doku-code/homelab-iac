@@ -69,7 +69,7 @@ The table lists paths, never values.
 | `/homepage` | `make homepage-deploy`, `make homepage-pbs-token-check`, `make media-connect` |
 | `/ingress` | `make edge-configure`, `make ingress-certs-deploy`, `make ingress-tls-deploy` |
 | `/k3s` | `make k3s-cluster-configure` |
-| `/kiosk` | `make kiosk-configure` |
+| `/kiosk` | `make kiosk-configure`, `make observability-configure` |
 | `/media` | `make homepage-jellyfin-key`, `make media-configure`, `make media-connect` |
 | `/monitoring` | `make observability-configure` |
 | `/netbox` | `make netbox-apply`, `make netbox-autosync`, `make netbox-deploy`, `make netbox-docs`, `make netbox-export`, `make netbox-identities`, `make netbox-inventory`, `make netbox-plan`, `make netbox-prune`, `make os-patching-report`, `make topology-model-print`, `make windmill-bootstrap` |

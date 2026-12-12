@@ -119,7 +119,7 @@ classes:
       - {group: phase}
       - {group: authentik}
       - {group: observability}
-      - {group: kiosk}   # the rack display's guest (#465, #466)
+      - {group: kiosk}
     mechanism: unattended-upgrades
     source: the Debian cloud image's default, if it ships and enables it; no role configures it
     verified: false
@@ -127,7 +127,8 @@ classes:
     restarts: >-
       Service by service: dns is a keepalived pair (one at a time); storage serves NFS to k3s volumes (their pods stall
       during its reboot); observability goes blind while it reboots; authentik and phase take sign-in and secrets
-      with them; a ci_runner reboot fails the running jobs; the kiosk's display goes dark until the kiosk unit starts.
+      with them; a ci_runner reboot fails the running jobs; the kiosk's display goes dark (a guest's own reboot may leave
+      the passed-through adapter black: stop and start it, kiosk runbook).
     window: none defined
     proposal: weekly for the pairs (one member a day), monthly for the single VMs, announced for storage and observability
     pending_reboot: /run/reboot-required; running against newest installed kernel

@@ -1,0 +1,14 @@
+# The playlist of the rack display (work package #467): Git owns it. `make observability-configure` reconciles it through
+# Grafana's playlist resource API (playlist.grafana.app/v1, ansible/roles/observability/tasks/rack-display.yml): created
+# when missing, replaced when the interface changed it. `uid` is the object's name in the API and never changes: the
+# kiosk is pointed at it. Items are the playlist API's own, by dashboard uid, of the folder "Rack Display"
+# (services/observability/dashboards). Guide: docs/guides/rack-display.md.
+uid: rack-display
+title: DokuLab — Rack Display
+interval: 30s
+items:
+  - {type: dashboard_by_uid, value: rack-infrastructure}
+  - {type: dashboard_by_uid, value: rack-kubernetes}
+  - {type: dashboard_by_uid, value: rack-network}
+  - {type: dashboard_by_uid, value: rack-storage}
+  - {type: dashboard_by_uid, value: rack-security}

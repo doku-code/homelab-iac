@@ -1,0 +1,207 @@
+---
+# The rack display's Grafana side (work package #467), after the dashboards are copied and Grafana answers: the kiosk's
+# service account and its token, and the playlist that Git owns. Grafana is reached where the role already reaches it
+# (127.0.0.1:3000 on this VM), as the local administrator whose password the play already holds. Reference:
+# docs/reference/external/grafana-13-3-1-playlist-resource-api-and-service-accounts.md. Guide: docs/guides/rack-display.md.
+#
+# The token exists once: Grafana shows it at its creation only. It is written to Phase (path /kiosk, key
+# GRAFANA_KIOSK_TOKEN) through the repository's secret helper from the controller, on its standard input, never as an
+# argument, never printed (no_log). A run that finds a stored token that Grafana accepts changes nothing; a missing or
+# refused one is replaced (every token of the account is deleted, a new one stored).
+
+- name: Read the rack display's playlist from Git
+  ansible.builtin.set_fact:
+    observability_rack_playlist: "{{ lookup('ansible.builtin.file', observability_rack_display_playlist_file) | from_yaml }}"
+
+# The identity is its own step: a deploy of the dashboards (make observability-configure) creates no account and no token
+# unless the operator approved it (RACK_DISPLAY_IDENTITY_APPROVED=yes sets observability_rack_display_identity). The
+# playlist below needs no identity and always runs.
+- name: The kiosk's identity, when approved
+  when: observability_rack_display_identity | bool
+  block:
+    - name: Look for the kiosk's service account
+      ansible.builtin.uri:
+        url: "{{ observability_grafana_local }}/api/serviceaccounts/search?query={{ observability_kiosk_account }}"
+        url_username: "{{ observability_grafana_admin_user }}"
+        url_password: "{{ observability_grafana_admin_password }}"
+        force_basic_auth: true
+        return_content: true
+      register: observability_kiosk_search
+      check_mode: false
+      no_log: true
+
+    - name: Create the kiosk's service account, a Viewer and nothing above
+      ansible.builtin.uri:
+        url: "{{ observability_grafana_local }}/api/serviceaccounts"
+        method: POST
+        url_username: "{{ observability_grafana_admin_user }}"
+        url_password: "{{ observability_grafana_admin_password }}"
+        force_basic_auth: true
+        body_format: json
+        body: {name: "{{ observability_kiosk_account }}", role: Viewer, isDisabled: false}
+        status_code: [200, 201]
+        return_content: true
+      register: observability_kiosk_created
+      when: observability_kiosk_found | length == 0
+      no_log: true
+      vars:
+        observability_kiosk_found: "{{ observability_kiosk_search.json.serviceAccounts | selectattr('name', 'equalto', observability_kiosk_account) | list }}"
+
+    - name: Name the kiosk's service account
+      ansible.builtin.set_fact:
+        observability_kiosk_sa: >-
+          {{ (observability_kiosk_search.json.serviceAccounts | selectattr('name', 'equalto', observability_kiosk_account) | list | first)
+             | default(observability_kiosk_created.json | default({'id': 0, 'role': 'Viewer', 'isDisabled': false})) }}
+
+    # A person who raised the account's role, or disabled it, is put back.
+    - name: Put the kiosk's service account back to an enabled Viewer
+      ansible.builtin.uri:
+        url: "{{ observability_grafana_local }}/api/serviceaccounts/{{ observability_kiosk_sa.id }}"
+        method: PATCH
+        url_username: "{{ observability_grafana_admin_user }}"
+        url_password: "{{ observability_grafana_admin_password }}"
+        force_basic_auth: true
+        body_format: json
+        body: {role: Viewer, isDisabled: false}
+      when: observability_kiosk_sa.role != 'Viewer' or observability_kiosk_sa.isDisabled | default(false)
+      no_log: true
+
+    - name: Read the kiosk's token from Phase, if there is one
+      ansible.builtin.command:
+        argv: ["{{ ansible_playbook_python }}", "{{ playbook_dir }}/../../scripts/secrets.py", "run", "/kiosk", "--", "printenv", "GRAFANA_KIOSK_TOKEN"]
+      register: observability_kiosk_stored
+      failed_when: false
+      changed_when: false
+      check_mode: false
+      delegate_to: localhost
+      become: false
+      no_log: true
+
+    - name: Ask Grafana whether the stored token is the account's
+      ansible.builtin.uri:
+        url: "{{ observability_grafana_local }}/api/user"
+        headers:
+          Authorization: "Bearer {{ observability_kiosk_stored.stdout | trim }}"
+        status_code: [200, 401]
+        return_content: true
+      register: observability_kiosk_check
+      check_mode: false
+      when: observability_kiosk_stored.stdout | default('') | trim | length > 0
+      no_log: true
+
+    - name: Decide whether the token must be made again
+      ansible.builtin.set_fact:
+        observability_kiosk_token_ok: >-
+          {{ observability_kiosk_check.status | default(0) == 200
+             and observability_kiosk_account in (observability_kiosk_check.json.login | default('')) }}
+
+    - name: Replace the kiosk's token
+      when: not observability_kiosk_token_ok and not ansible_check_mode
+      block:
+        - name: List the kiosk's tokens
+          ansible.builtin.uri:
+            url: "{{ observability_grafana_local }}/api/serviceaccounts/{{ observability_kiosk_sa.id }}/tokens"
+            url_username: "{{ observability_grafana_admin_user }}"
+            url_password: "{{ observability_grafana_admin_password }}"
+            force_basic_auth: true
+            return_content: true
+          register: observability_kiosk_tokens
+          no_log: true
+
+        - name: Delete them, none is known to anyone
+          ansible.builtin.uri:
+            url: "{{ observability_grafana_local }}/api/serviceaccounts/{{ observability_kiosk_sa.id }}/tokens/{{ item.id }}"
+            method: DELETE
+            url_username: "{{ observability_grafana_admin_user }}"
+            url_password: "{{ observability_grafana_admin_password }}"
+            force_basic_auth: true
+          loop: "{{ observability_kiosk_tokens.json }}"
+          loop_control:
+            label: "token {{ item.id }}"
+          no_log: true
+
+        - name: Make the kiosk's token
+          ansible.builtin.uri:
+            url: "{{ observability_grafana_local }}/api/serviceaccounts/{{ observability_kiosk_sa.id }}/tokens"
+            method: POST
+            url_username: "{{ observability_grafana_admin_user }}"
+            url_password: "{{ observability_grafana_admin_password }}"
+            force_basic_auth: true
+            body_format: json
+            body: {name: kiosk}
+            return_content: true
+          register: observability_kiosk_new
+          no_log: true
+
+        - name: Write the token to Phase, on standard input
+          ansible.builtin.command:
+            argv: ["{{ ansible_playbook_python }}", "{{ playbook_dir }}/../../scripts/secrets.py", "set", "/kiosk"]
+            stdin: "GRAFANA_KIOSK_TOKEN={{ observability_kiosk_new.json.key }}"
+            stdin_add_newline: true
+          delegate_to: localhost
+          become: false
+          changed_when: true
+          no_log: true
+
+      rescue:
+        # The token that could not be stored would be known to nobody: it is deleted, the next run makes another.
+        - name: Delete the token that could not be stored
+          ansible.builtin.uri:
+            url: "{{ observability_grafana_local }}/api/serviceaccounts/{{ observability_kiosk_sa.id }}/tokens/{{ observability_kiosk_new.json.id }}"
+            method: DELETE
+            url_username: "{{ observability_grafana_admin_user }}"
+            url_password: "{{ observability_grafana_admin_password }}"
+            force_basic_auth: true
+          when: observability_kiosk_new.json.id is defined
+          no_log: true
+
+        - name: Stop, the kiosk's token is not in Phase
+          ansible.builtin.fail:
+            msg: The kiosk's token could not be made or stored; nothing was kept (the details are hidden, they hold the token).
+
+# The playlist: the resource API with the uid as the object's name. Created when missing, replaced when it differs.
+- name: Read the rack display's playlist from Grafana
+  ansible.builtin.uri:
+    url: "{{ observability_playlist_url }}/{{ observability_rack_playlist.uid }}"
+    url_username: "{{ observability_grafana_admin_user }}"
+    url_password: "{{ observability_grafana_admin_password }}"
+    force_basic_auth: true
+    status_code: [200, 404]
+    return_content: true
+  register: observability_playlist_now
+  check_mode: false
+  no_log: true
+
+- name: Compare the playlist with Git's
+  ansible.builtin.set_fact:
+    observability_playlist_in_sync: >-
+      {{ observability_playlist_now.status == 200
+         and observability_playlist_now.json.spec.title == observability_rack_playlist.title
+         and observability_playlist_now.json.spec.interval == observability_rack_playlist.interval
+         and (observability_playlist_now.json.spec['items'] | default([])) == observability_rack_playlist['items'] }}
+
+- name: Create the rack display's playlist
+  ansible.builtin.uri:
+    url: "{{ observability_playlist_url }}"
+    method: POST
+    url_username: "{{ observability_grafana_admin_user }}"
+    url_password: "{{ observability_grafana_admin_password }}"
+    force_basic_auth: true
+    body_format: json
+    body: "{{ observability_playlist_object }}"
+    status_code: [200, 201]
+  when: observability_playlist_now.status == 404
+  no_log: true
+
+- name: Put the rack display's playlist back to Git's
+  ansible.builtin.uri:
+    url: "{{ observability_playlist_url }}/{{ observability_rack_playlist.uid }}"
+    method: PUT
+    url_username: "{{ observability_grafana_admin_user }}"
+    url_password: "{{ observability_grafana_admin_password }}"
+    force_basic_auth: true
+    body_format: json
+    body: "{{ observability_playlist_object | combine({'metadata': {'name': observability_rack_playlist.uid,
+             'resourceVersion': observability_playlist_now.json.metadata.resourceVersion}}) }}"
+  when: observability_playlist_now.status == 200 and not observability_playlist_in_sync
+  no_log: true

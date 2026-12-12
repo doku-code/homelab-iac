@@ -147,7 +147,7 @@ These need the operator at the keyboard (logins, tokens); do them once, in this 
   no backup yet. After a k3s rebuild: `make storage-csi-deploy` and `make headlamp-deploy`.
 - **M007 completed** 2026-11-17 ([TASK-018](../tasks/TASK-018-postgresql-platform-three-patroni-vms-outside-k3s-with-a-vir.md),
   [ADR-015](decisions/ADR-015-postgresql-runs-on-three-patroni-vms-outside-k3s.md)): shared PostgreSQL 18 (17 until 2026-11-27, [upgrade guide](guides/postgresql-major-version-upgrade-how-the-shared-cluster-move.md)) on
-  `pg-01` (VM 361, .61, pve-core), `pg-02` (VM 362, .62, pve-lab), `pg-03` (VM 363, .63, pve-compute since 2026-11-24;
+  `pg-01` (VM 361, .61, pve-core), `pg-02` (VM 362, .62, pve-compute since 2026-12-12), `pg-03` (VM 363, .63, pve-lab since 2026-12-12, the lowest failover priority: pve-lab is a buffer; on pve-compute from 2026-11-24;
   it was leader when its host rebooted that day and could not rejoin until the role allowed Patroni its own replication
   connection on localhost: it then rewound by itself, 2026-11-25) under
   Patroni with automatic failover. **Applications connect to `192.168.0.60:5432` with `sslmode=require`**,
@@ -194,7 +194,7 @@ These need the operator at the keyboard (logins, tokens); do them once, in this 
   `ansible/vars/edge.yml`, then `scripts/secrets.py run /ingress -- make edge-configure EDGE_CONFIGURE_APPROVED=yes`
   (no restart); state: `make edge-status`. The root's state is on this workstation only, like the others.
   Home Assistant, Phase, Vaultwarden and Authentik joined on 2026-12-02 (20 names). **Authentik** runs on its
-  own VM `infra-identity-01` (VM 354, `192.168.0.54`, `pve-lab`; Docker Compose in `/opt/authentik`, database on
+  own VM `infra-identity-01` (VM 354, `192.168.0.54`, `pve-core` since 2026-12-12; Docker Compose in `/opt/authentik`, database on
   the shared PostgreSQL; [TASK-045](../tasks/TASK-045-authentik-on-its-own-vm-infra-identity-01-under-docker-compo.md)).
   `scripts/secrets.py run /authentik /postgresql -- make authentik-deploy AUTHENTIK_DEPLOY_APPROVED=yes` configures
   the VM and applies the blueprints, without the cluster. In k3s only the Service `authentik-server` (it names the

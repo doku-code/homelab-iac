@@ -6,7 +6,7 @@ type: architecture
 status: current
 importance: 4
 created: 2026-12-05
-updated: 2026-12-07
+updated: 2026-12-11
 tags: [architecture, backup, recovery, pbs, garage, postgresql, pgbackrest]
 component: backup
 topics: [backup, recovery, coverage, restore-order, key-custody, failure-domain, 3-2-1]
@@ -82,6 +82,7 @@ blocker), **out of scope**. Anything not checked against the repository is marke
 | Garage itself `garage` | TrueNAS app; metadata `backup-pool/garage/meta`, data `backup-pool/garage/data` | metadata: Garage's snapshots every 6 h; data: it is the backup target | app (metadata snapshot) | [Garage guide](../guides/garage.md#backup-and-recovery) | TrueNAS, Git | covered (metadata) | its contents: per row above |
 | PBS itself `pbs` | VM on TrueNAS; system disk on `apps-pool`, datastore zvol on `backup-pool`; configuration in the bundle's PBS companion | the companion file, Git | — | [PBS guide](../guides/proxmox-backup-server-on-truenas-install-configure-register.md#recovery) | Git, the bundle, the paper master key | blocked on TASK-066 | the datastore itself (ADR-024: a second copy is follow-up) |
 | Runners and remote access `runners` `tailscale` | VMs 302, 303; CTs 306, 307; Git | Git; PBS daily (303 excluded) | Git | rebuild from their roots and roles | nothing | covered (Git) | no |
+| Rack display kiosk `kiosk` | VM `infra-kiosk-01` on pve-lab (proposed 356, #465), not created yet; no data of its own: the root, the kiosk role (#466) and the dashboards and playlist (#467) are in Git, its Grafana identity's secret in Phase | Git; no PBS job (to be listed under `excluded` in `services/pbs/backup-jobs.yaml` once it exists: a rebuild is faster than a restore) | Git | rebuild with `make kiosk-plan`/`kiosk-apply` and the role ([kiosk runbook](../guides/kiosk-vm.md)) | Grafana | covered (Git) | no |
 | Recovery bundle `recovery-bundle` | `.local/recovery/` on mgmt-control-01, age-encrypted | the operator's copy outside the homelab (**not made yet**, handoff) | — | open with the age identity | the age identity (operator) | blocked: the operator's copy | yes: it is the independent path for every key |
 | Other TrueNAS apps `nextcloud` `plex` | TrueNAS apps and pools | not in TASK-070 | — | — | — | out of scope (operator, 2026-12-05) | — |
 
