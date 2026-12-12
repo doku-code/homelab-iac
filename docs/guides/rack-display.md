@@ -28,25 +28,28 @@ compact charts or bars), **18 grid rows** (676 of the 720 px, nothing scrolls), 
   reads **none yet** in neutral grey (the empty result becomes -1, mapped to that text).
 - **Lines** (five at most per chart) each have their own muted tone (sage, sand, clay, lilac, teal; no saturated blue) and
   a legend; a chart of "the busiest machines" draws the five largest series of the whole range, chosen once (MetricsQL
-  `topk_avg`, one query per rank), so each line is one machine with its own tone. The switch's 10 Gbit/s uplinks are
-  left out of the utilisation figures (32-bit speed and counters), and a volume claim the kubelet cannot measure is
-  left out, not shown as 0 %.
+  `topk_avg`, one query per rank), so each line is one machine with its own tone.
+- **Switch utilisation** divides a port's received rate by its speed from `ifSpeed`, which this switch gives in bit/s for
+  its 1 Gbit/s ports (1000000000) and in **Mbit/s** for its 10 Gbit/s ports (10000, read live): a value of 1000000 or
+  less is multiplied by 10^6. A port with no link (speed 0) is left out, as is one at the 32-bit ceiling 4294967295.
 - **Bars** are neutral grey until a threshold says otherwise (amber, then red): one rule, no green bars.
 - **Numbers** are whole; a duration keeps Grafana's own precision (15 ms, 1.2 s). Names are those a person reads
-  (pfSense, Cloudflare, Quad9; services as on Security Operations, `Telnet · 23`; volumes by workload, never a pod's
-  scratch space).
+  (pfSense, Cloudflare, Quad9; services as on Security Operations, `Telnet · 23`).
 
 | Page (uid) | Values | Charts |
 |---|---|---|
 | **Infrastructure Overview** (`rack-infrastructure`) | critical alerts, Proxmox nodes up (of 5), guests silent (seen in the last day, not answering now), busiest processor, fullest memory, fullest disk | processor, memory, processor temperature: the five largest machines |
 | **Kubernetes and Applications** (`rack-kubernetes`) | nodes not ready, pods not running, deployments short of replicas, restarts in 24 h, services not answering, availability in 24 h | processor (bounded by the cluster's cores) and memory of the five largest namespaces; slowest answers |
 | **Network** (`rack-network`) | Internet up, time to reach it, DNS servers answering (of 2), download, upload, busiest switch port | Internet traffic, round trip (pfSense, Cloudflare, Quad9), busiest switch ports |
-| **Storage and Power** (`rack-storage`) | TrueNAS up, pools not healthy, fullest pool, fullest volume, hottest NVMe, replication lag | pool space, fullest volumes, NVMe temperature of the five hottest hosts |
+| **Storage and Power** (`rack-storage`) | TrueNAS up, pools not healthy, fullest pool, shared storage, hottest NVMe, replication lag | pool space, shared storage per filesystem, NVMe temperature of the five hottest hosts |
 | **Security and Operations** (`rack-security`) | critical alerts, oldest backup, database backup age, CI jobs waiting, automation failing (scheduled jobs: deployments, syncs, publications), blocked inbound per minute | blocked per minute, source countries, targeted services |
 
 Only series that already exist: `tests/rack-display.py` checks every metric name against what the other dashboards,
 the SNMP walk, the recording rules and the alert rules use, and that no panel is empty. The firewall figures use the
 recording rules (`pfsense:firewall_*`).
+
+"Shared storage" is storage-01's exported filesystems (its data disk under `/srv`, the NFS share of the cluster's volumes),
+from the node exporter. The volume claims themselves are not on this page: the kubelet reports only two, at 0.03 %.
 
 ### Not available: no series gives it
 

@@ -564,8 +564,7 @@
             "stacking": {
               "mode": "none"
             }
-          },
-          "decimals": 1
+          }
         },
         "overrides": [
           {

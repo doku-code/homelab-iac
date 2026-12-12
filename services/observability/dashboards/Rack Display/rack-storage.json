@@ -282,7 +282,7 @@
     {
       "id": 4,
       "type": "stat",
-      "title": "Fullest volume",
+      "title": "Shared storage",
       "datasource": {
         "type": "prometheus",
         "uid": "prometheus"
@@ -293,11 +293,11 @@
         "x": 12,
         "y": 0
       },
-      "description": "Persistent volume claims that report their used bytes and capacity; a claim the kubelet cannot measure is left out, not shown as 0.",
+      "description": "The fullest filesystem storage-01 exports to the cluster (its data disk under /srv).",
       "targets": [
         {
           "refId": "A",
-          "expr": "max(max(100 * (kubelet_volume_stats_used_bytes{persistentvolumeclaim!~\".+-[0-9a-f]{8,10}-[a-z0-9]{5}-.+\"} > 0) / on(namespace, persistentvolumeclaim) (kubelet_volume_stats_capacity_bytes{persistentvolumeclaim!~\".+-[0-9a-f]{8,10}-[a-z0-9]{5}-.+\"} > 0))) or vector(-1)",
+          "expr": "max(max(100 * (1 - node_filesystem_avail_bytes{job=\"integrations/unix\",instance=\"storage-01\",mountpoint=~\"/srv.*\",fstype!~\"tmpfs|overlay|squashfs|ramfs\"} / node_filesystem_size_bytes{job=\"integrations/unix\",instance=\"storage-01\",mountpoint=~\"/srv.*\",fstype!~\"tmpfs|overlay|squashfs|ramfs\"}))) or vector(-1)",
           "datasource": {
             "type": "prometheus",
             "uid": "prometheus"
@@ -629,7 +629,7 @@
     {
       "id": 8,
       "type": "bargauge",
-      "title": "Fullest volumes",
+      "title": "Shared storage",
       "datasource": {
         "type": "prometheus",
         "uid": "prometheus"
@@ -640,16 +640,16 @@
         "x": 8,
         "y": 7
       },
-      "description": "Claims that report used bytes and capacity, the fullest six; fewer than six when fewer report (network volumes the kubelet cannot measure are left out, not shown as 0).",
+      "description": "Each filesystem storage-01 exports to the cluster (the k3s volumes' NFS share).",
       "targets": [
         {
           "refId": "A",
-          "expr": "topk(6, 100 * (kubelet_volume_stats_used_bytes{persistentvolumeclaim!~\".+-[0-9a-f]{8,10}-[a-z0-9]{5}-.+\"} > 0) / on(namespace, persistentvolumeclaim) (kubelet_volume_stats_capacity_bytes{persistentvolumeclaim!~\".+-[0-9a-f]{8,10}-[a-z0-9]{5}-.+\"} > 0))",
+          "expr": "100 * (1 - node_filesystem_avail_bytes{job=\"integrations/unix\",instance=\"storage-01\",mountpoint=~\"/srv.*\",fstype!~\"tmpfs|overlay|squashfs|ramfs\"} / node_filesystem_size_bytes{job=\"integrations/unix\",instance=\"storage-01\",mountpoint=~\"/srv.*\",fstype!~\"tmpfs|overlay|squashfs|ramfs\"})",
           "datasource": {
             "type": "prometheus",
             "uid": "prometheus"
           },
-          "legendFormat": "{{namespace}}/{{persistentvolumeclaim}}",
+          "legendFormat": "{{mountpoint}}",
           "instant": true,
           "range": false
         }

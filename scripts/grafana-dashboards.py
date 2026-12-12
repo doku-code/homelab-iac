@@ -854,13 +854,14 @@ POOL_FREE = 'truenas_dataset_available_bytes{job="truenas",dataset!~".+/.+"}'
 CRITICAL = 'count(ALERTS{alertstate="firing",severity="critical"}) or vector(0)'
 NOT_ANSWERING = f"count(probe_success{{{WEB}}} == 0) or vector(0)"
 WAN = 'job="pfsense",device="re0"'
-# The claims of a volume are named by their workload; those of a pod's scratch space carry the pod's generated name.
-PERSISTENT = 'persistentvolumeclaim!~".+-[0-9a-f]{8,10}-[a-z0-9]{5}-.+"'
-CLAIM_USE = (f"100 * (kubelet_volume_stats_used_bytes{{{PERSISTENT}}} > 0) / on(namespace, persistentvolumeclaim) "
-             f"(kubelet_volume_stats_capacity_bytes{{{PERSISTENT}}} > 0)")
-# ifSpeed is 32 bits: a 10 Gbit/s port reads 4294967295 (and its 32-bit octet counters wrap within a scrape), so such a port
-# has no trustworthy utilisation and is left out, as are ports reporting no speed.
-SPEED = '((ifSpeed{job="switch"} > 0) < 4294967295)'
+# storage-01's exported filesystems: the data disk mounted under /srv (the NFS export of the k3s volumes), no tmpfs or overlay.
+SHARED = f'node_filesystem_avail_bytes{{{NODE},instance="storage-01",mountpoint=~"/srv.*",fstype!~"tmpfs|overlay|squashfs|ramfs"}}'
+SHARED_SIZE = SHARED.replace("avail", "size")
+SHARED_USE = f"100 * (1 - {SHARED} / {SHARED_SIZE})"
+# ifSpeed: this switch gives a 1 Gbit/s port in bit/s (1000000000) and a 10 Gbit/s port in Mbit/s (10000, read live), so a
+# value of 1000000 or less is Mbit/s and is multiplied; a port reporting 0 (no link) is left out, and so is one reporting the
+# 32-bit ceiling 4294967295, whose speed is unknown.
+SPEED = ('(((ifSpeed{job="switch"} > 1000000) < 4294967295) or (1000000 * ((ifSpeed{job="switch"} > 0) <= 1000000)))')
 CORES = 'scalar(sum(kube_node_status_allocatable{resource="cpu"}))'
 
 
@@ -890,7 +891,7 @@ def rack_kubernetes():
     b.tile("Services not answering", NOT_ANSWERING, steps=BAD_IF_ANY)
     b.tile("Availability, 24 h", f"100 * avg(avg_over_time(probe_success{{{WEB}}}[24h]))", "percent", [("red", None), (AMBER, 99), ("green", 99.9)])
     b.ranked("Processor by namespace", f'clamp_max(sum by (namespace) (rate(container_cpu_usage_seconds_total{{container!=""}}[5m])), {CORES})',
-             "{{namespace}}", "suffix: cores", decimals=1, description="Cores in use, never above the cluster's own.")
+             "{{namespace}}", "suffix: cores", description="Cores in use, never above the cluster's own.")
     b.ranked("Memory by namespace", 'sum by (namespace) (container_memory_working_set_bytes{container!=""})', "{{namespace}}", "bytes")
     b.bars("Slowest answers", f'label_replace(topk(6, probe_duration_seconds{{{WEB}}}), "service", "$1", "job", "integrations/blackbox/(.+)")',
            "{{service}}", "s", [(AMBER, 1), ("red", 3)])
@@ -905,7 +906,7 @@ def rack_network():
     b.tile("Download now", f"rate(node_network_receive_bytes_total{{{WAN}}}[2m]) * 8", "bps")
     b.tile("Upload now", f"rate(node_network_transmit_bytes_total{{{WAN}}}[2m]) * 8", "bps")
     b.tile("Busiest switch port", f'clamp_max(max(100 * 8 * rate(ifInOctets{{job="switch"}}[5m]) / on(ifIndex) {SPEED}), 100)', "percent",
-           STATE(60, 85), description="Received on its busiest port, of the port's speed. The 10 Gbit/s uplinks are left out: the switch reports their speed and counters in 32 bits, so their share cannot be told.")
+           STATE(60, 85), description="Received on its busiest port, of the port's speed (the switch gives 10 Gbit/s ports in Mbit/s, read as such). A port with no link, or at the 32-bit speed ceiling, is left out.")
     b.chart("Internet traffic", [(f"rate(node_network_receive_bytes_total{{{WAN}}}[2m]) * 8", "Download"),
                                  (f"rate(node_network_transmit_bytes_total{{{WAN}}}[2m]) * 8", "Upload")], "bps")
     b.chart("Round trip", [('1000 * probe_duration_seconds{job="integrations/blackbox/gateway-pfsense"}', "pfSense"),
@@ -913,7 +914,7 @@ def rack_network():
                            ('1000 * probe_duration_seconds{job="integrations/blackbox/internet-quad9"}', "Quad9")], "ms")
     b.bars("Busiest switch ports", f'topk(6, clamp_max(100 * 8 * rate(ifInOctets{{job="switch"}}[5m]) / on(ifIndex) {SPEED}, 100))',
            "port {{ifIndex}}", "percent", [(AMBER, 60), ("red", 85)], maximum=100,
-           description="Ports of 1 Gbit/s or less; the 10 Gbit/s uplinks are left out (32-bit speed and counters).")
+           description="Received, of each port's speed (10 Gbit/s ports are read in Mbit/s as the switch gives them). A port with no link is left out.")
     return b
 
 
@@ -922,15 +923,14 @@ def rack_storage():
     b.tile("TrueNAS", 'max(truenas_exporter_up{job="truenas"})', steps=[("red", None), ("green", 1)], mappings=UP_DOWN)
     b.tile("Pools not healthy", 'count(truenas_pool_healthy{job="truenas"} == 0) or vector(0)', steps=BAD_IF_ANY)
     b.tile("Fullest pool", f"max(100 * {POOL} / ({POOL} + {POOL_FREE}))", "percent", FULL)
-    b.tile("Fullest volume", f"max({CLAIM_USE})", "percent", FULL,
-           description="Persistent volume claims that report their used bytes and capacity; a claim the kubelet cannot measure is left out, not shown as 0.")
+    b.tile("Shared storage", f"max({SHARED_USE})", "percent", FULL,
+           description="The fullest filesystem storage-01 exports to the cluster (its data disk under /srv).")
     b.tile("Hottest NVMe", f"max({NVME_TEMPERATURE})", "celsius", [("green", None), (AMBER, 60), ("red", 75)])
     b.tile("Replication lag", "max(pg_replication_lag_seconds)", "s", [("green", None), (AMBER, 30), ("red", 300)], decimals=None,
            description="The database's streaming replication; it is the only replication with a series.")
     b.bars("Pool space", f'100 * {POOL} / ({POOL} + {POOL_FREE})', "{{dataset}}", "percent", [(AMBER, 80), ("red", 90)], maximum=100)
-    b.bars("Fullest volumes", f"topk(6, {CLAIM_USE})",
-           "{{namespace}}/{{persistentvolumeclaim}}", "percent", [(AMBER, 80), ("red", 90)], maximum=100,
-           description="Claims that report used bytes and capacity, the fullest six; fewer than six when fewer report (network volumes the kubelet cannot measure are left out, not shown as 0).")
+    b.bars("Shared storage", SHARED_USE, "{{mountpoint}}", "percent", [(AMBER, 80), ("red", 90)], maximum=100,
+           description="Each filesystem storage-01 exports to the cluster (the k3s volumes' NFS share).")
     b.ranked("NVMe temperature", f"max by (instance) ({NVME_TEMPERATURE})", "{{instance}}", "celsius")
     return b
 

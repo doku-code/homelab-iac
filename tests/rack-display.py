@@ -147,10 +147,9 @@ def readable_as_rendered():
                     assert expr.endswith(" or vector(-1)") and len(none_yet) == 1, where
                     assert defaults["thresholds"]["steps"][0]["color"] == "#8a929b" and defaults["thresholds"]["steps"][1]["value"] == 0, where
                 assert defaults.get("decimals", 0) == 0, (where, "whole numbers; times keep Grafana's own precision")
-    # no scratch volumes: claims by workload name only
-    for title in ("Fullest volumes", "Fullest volume"):
-        exprs = " ".join(t["expr"] for p in board("rack-storage")["panels"] if p["title"] == title for t in p["targets"])
-        assert 'persistentvolumeclaim!~".+-[0-9a-f]{8,10}-[a-z0-9]{5}-.+"' in exprs, title
+    # no volume claims on this page: they hold 88 MB each of a 316 GB share; storage-01's exported filesystems instead
+    storage = " ".join(t["expr"] for p in board("rack-storage")["panels"] for t in p["targets"])
+    assert "kubelet_volume_stats" not in storage and 'instance="storage-01"' in storage
     # the backup tile on Security and Operations says "none yet" with no backup, never a green zero
     security = {p["title"]: p for p in board("rack-security")["panels"]}
     assert "Guests not verified" not in security and security["Oldest backup"]["targets"][0]["expr"].endswith("or vector(-1)")
@@ -166,8 +165,8 @@ def readable_as_rendered():
 
 
 def round_three():
-    """What the rendering of round 3 found: one machine per line, one value per tile, only trustworthy switch ports, only
-    claims that report, the axes following the data."""
+    """What the renderings of rounds 3 and 4 found: one machine per line, one value per tile, switch ports by their real
+    speed, the shared storage that fills up, the axes following the data."""
     for uid, data in rack_boards().items():
         for panel in data["panels"]:
             where = (uid, panel["title"])
@@ -185,19 +184,21 @@ def round_three():
     network = {p["title"]: p for p in board("rack-network")["panels"]}
     for title in ("Busiest switch port", "Busiest switch ports"):
         expr = network[title]["targets"][0]["expr"]
-        assert "< 4294967295" in expr and "> 0" in expr and "ifSpeed" in expr, (title, "ports with an untrustworthy speed are left out")
-        assert "uplinks" in network[title]["description"] or "10 Gbit/s" in network[title]["description"], title
+        # Mbit/s ports (10000 for 10 Gbit/s, read live) are multiplied; bit/s ports kept; no link left out; the ceiling left out
+        assert "> 1000000) < 4294967295" in expr and "1000000 * ((ifSpeed" in expr and "<= 1000000" in expr and "> 0)" in expr, title
+        assert "Mbit/s" in network[title]["description"] and "4294967295" not in network[title]["description"], title
     trip = network["Round trip"]
     assert trip["fieldConfig"]["defaults"]["unit"] == "ms" and "decimals" not in trip["fieldConfig"]["defaults"]
     assert "max" not in trip["fieldConfig"]["defaults"] and "min" not in trip["fieldConfig"]["defaults"], "the axis follows the data"
     cpu = next(p for p in board("rack-kubernetes")["panels"] if p["title"] == "Processor by namespace")
-    assert cpu["fieldConfig"]["defaults"]["unit"] == "suffix: cores" and cpu["fieldConfig"]["defaults"]["decimals"] == 1
-    for title in ("Fullest volume", "Fullest volumes"):
-        panel = next(p for p in board("rack-storage")["panels"] if p["title"] == title)
-        expr = panel["targets"][0]["expr"]
-        assert "kubelet_volume_stats_used_bytes" in expr and "> 0) / on(namespace, persistentvolumeclaim)" in expr, title
-        assert "kubelet_volume_stats_capacity_bytes" in expr and "not shown as 0" in panel["description"], title
-    print("PASS: ranks chosen once per range, one value per tile, trustworthy switch ports only, claims that report only, round trip in ms, cores to one decimal")
+    assert cpu["fieldConfig"]["defaults"]["unit"] == "suffix: cores" and "decimals" not in cpu["fieldConfig"]["defaults"], "axis decimals automatic"
+    shared = {p["title"]: p for p in board("rack-storage")["panels"]}
+    for title in ("Shared storage",):
+        expr = shared[title]["targets"][0]["expr"]
+        assert "node_filesystem_avail_bytes" in expr and "node_filesystem_size_bytes" in expr and 'mountpoint=~"/srv.*"' in expr, title
+        assert "tmpfs|overlay" in expr, title
+    assert shared["Shared storage"]["type"] in ("stat", "bargauge")
+    print("PASS: ranks chosen once per range, one value per tile, switch ports by their real speed, shared storage from storage-01's filesystems, round trip in ms, cores axis automatic")
 
 
 def the_playlist():

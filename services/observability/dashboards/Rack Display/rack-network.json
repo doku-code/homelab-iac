@@ -477,11 +477,11 @@
         "x": 20,
         "y": 0
       },
-      "description": "Received on its busiest port, of the port's speed. The 10 Gbit/s uplinks are left out: the switch reports their speed and counters in 32 bits, so their share cannot be told.",
+      "description": "Received on its busiest port, of the port's speed (the switch gives 10 Gbit/s ports in Mbit/s, read as such). A port with no link, or at the 32-bit speed ceiling, is left out.",
       "targets": [
         {
           "refId": "A",
-          "expr": "max(clamp_max(max(100 * 8 * rate(ifInOctets{job=\"switch\"}[5m]) / on(ifIndex) ((ifSpeed{job=\"switch\"} > 0) < 4294967295)), 100)) or vector(-1)",
+          "expr": "max(clamp_max(max(100 * 8 * rate(ifInOctets{job=\"switch\"}[5m]) / on(ifIndex) (((ifSpeed{job=\"switch\"} > 1000000) < 4294967295) or (1000000 * ((ifSpeed{job=\"switch\"} > 0) <= 1000000)))), 100)) or vector(-1)",
           "datasource": {
             "type": "prometheus",
             "uid": "prometheus"
@@ -797,11 +797,11 @@
         "x": 16,
         "y": 7
       },
-      "description": "Ports of 1 Gbit/s or less; the 10 Gbit/s uplinks are left out (32-bit speed and counters).",
+      "description": "Received, of each port's speed (10 Gbit/s ports are read in Mbit/s as the switch gives them). A port with no link is left out.",
       "targets": [
         {
           "refId": "A",
-          "expr": "topk(6, clamp_max(100 * 8 * rate(ifInOctets{job=\"switch\"}[5m]) / on(ifIndex) ((ifSpeed{job=\"switch\"} > 0) < 4294967295), 100))",
+          "expr": "topk(6, clamp_max(100 * 8 * rate(ifInOctets{job=\"switch\"}[5m]) / on(ifIndex) (((ifSpeed{job=\"switch\"} > 1000000) < 4294967295) or (1000000 * ((ifSpeed{job=\"switch\"} > 0) <= 1000000))), 100))",
           "datasource": {
             "type": "prometheus",
             "uid": "prometheus"
