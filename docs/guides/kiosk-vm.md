@@ -16,7 +16,7 @@ dateCreated: '2026-12-11T00:00:00.000Z'
 
 # Kiosk VM: migration and recovery runbook
 
-> **ID:** GUIDE-kiosk-vm · **Type:** guide · **Status:** current · **Updated:** 2026-12-12 · **Source:** Homelab/homelab-iac · commit [b6f7205ab5a7](https://git.doku-lab.net/Homelab/homelab-iac/src/commit/b6f7205ab5a7df1cf6c4558b17d200230ce43043/docs/guides/kiosk-vm.md) · `docs/guides/kiosk-vm.md` · [on main](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/docs/guides/kiosk-vm.md)
+> **ID:** GUIDE-kiosk-vm · **Type:** guide · **Status:** current · **Updated:** 2026-12-12 · **Source:** Homelab/homelab-iac · commit [8a8a4be94220](https://git.doku-lab.net/Homelab/homelab-iac/src/commit/8a8a4be94220f8131ee9894f0d7feccbf9c32414/docs/guides/kiosk-vm.md) · `docs/guides/kiosk-vm.md` · [on main](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/docs/guides/kiosk-vm.md)
 >
 > **Related:** [Kiosk display: handing pve-lab's graphics adapter to the kiosk VM](/docs/architecture/kiosk-display) · [Proxmox VE PCI and USB passthrough by resource mapping, and the Radeon 680M in a guest](/docs/reference/external/proxmox-pci-usb-mapping-and-radeon-680m-passthrough) · [Backup and recovery](/docs/architecture/backup-and-recovery)
 
@@ -83,16 +83,23 @@ Order, each step stopped at the first surprise. Two SSH sessions to pve-lab thro
 
    Expected: both on `vfio-pci`, no oops or hang in `dmesg`, SSH and the three guests unaffected, `cat /run/kiosk-display/drivers`
    showing the two lines. No rebind.
-5. With the module release that carries the inputs (design, "What the shared module lacks"): in `terraform.tfvars` set
-   `started = false` together with `firmware = "ovmf"`, `display_mapping = "kiosk-display"`,
-   `hook_script = "local:snippets/kiosk-display.sh"` and `touch_mappings = ["kiosk-touch", "kiosk-hid"]`; plan, review,
-   apply. The VM is shut down and changed while stopped: OpenTofu never starts the hand-over. The plan must change the
-   VM in place; if it proposes a replacement, the module's `prevent_destroy` refuses it: stop and bring it to the lead.
-6. `qm start <vmid>` (the adapter is already on `vfio-pci` after the rehearsal; the hook logs it and keeps the record).
+5. **Firmware first, alone** (the root is on `headless-vm` v1.5.0, whose passthrough inputs carry every value
+   below; [design](/docs/architecture/kiosk-display#the-shared-modules-passthrough-inputs)). A guest installed under
+   SeaBIOS boots under OVMF only with a UEFI boot loader: in the guest, `ls /boot/efi/EFI/BOOT/BOOTX64.EFI` (the
+   removable-media path OVMF falls back to; Debian's cloud images ship an EFI system partition, not verified on this
+   image). If it is missing, stop and bring it to the lead. Otherwise set `started = false` and `firmware = "ovmf"` in
+   `terraform.tfvars`; plan: the VM is stopped and updated in place (`bios`, an `efi_disk` on the VM's datastore), no
+   replacement (the module's `prevent_destroy` would refuse one: stop and bring it to the lead). Apply, `qm start
+   <vmid>`, check it boots on its virtual display and answers over SSH. Then `qm shutdown <vmid>`.
+6. **The passthrough values**, the VM stopped (`started = false` kept): add `display_mapping = "kiosk-display"`,
+   `hook_script = "local:snippets/kiosk-display.sh"` and `touch_mappings = ["kiosk-touch", "kiosk-hid"]`; plan, review
+   (two `hostpci` by mapping, the ROM on the first, `vga` std, two `usb`, the hook; in place), apply. OpenTofu never
+   starts the hand-over.
+7. `qm start <vmid>` (the adapter is already on `vfio-pci` after the rehearsal; the hook logs it and keeps the record).
    Watch the display, touch it, read the hook's log.
-7. `qm shutdown <vmid>`, `qm start <vmid>` once: the adapter stays on `vfio-pci` in between, the guest initialises it
+8. `qm shutdown <vmid>`, `qm start <vmid>` once: the adapter stays on `vfio-pci` in between, the guest initialises it
    again. Then set `started = true` (plan, apply: no change to a running VM).
-8. Only after a week of normal use: `on_boot = true` (plan and apply).
+9. Only after a week of normal use: `on_boot = true` (plan and apply).
 
 The rebind to the host (`kiosk_display_rebind`) is not part of the validation. If the operator wants pve-lab's console
 back without a reboot, try it once with the VM stopped and `dmesg -w` watched:
