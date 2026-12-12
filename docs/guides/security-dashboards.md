@@ -6,8 +6,8 @@ type: guide
 status: current
 importance: 3
 created: 2026-12-11
-updated: 2026-12-11
-source_paths: [services/observability/panels/security-map.js, services/observability/dashboards/Security/security-operations.json, tests/security-map.py, tests/security-dashboards.py]
+updated: 2026-12-12
+source_paths: [services/observability/panels/security-map.js, services/observability/panels/firewall-map.js, services/observability/dashboards/Security/security-operations.json, tests/security-map.py, tests/security-dashboards.py]
 tags: [guide]
 related: []
 ---
@@ -29,7 +29,7 @@ Loki keeps 7 days: a longer range shows 7 days, and a "previous period" older th
 **GeoIP attribution.** The locations and networks come from the DB-IP Lite databases, looked up on the observability VM
 ([GeoIP in the pipeline guide](firewall-log-pipeline.md#geoip)); their licence (CC BY 4.0) asks for the credit
 **[IP Geolocation by DB-IP](https://db-ip.com)**. Both dashboards show it as a one-row text panel directly under their
-map (the live map on Security Operations, the Geomap on Firewall Analytics), visible without hovering. It is the
+map (the live map on Security Operations, the analysis map on Firewall Analytics), visible without hovering. It is the
 dashboards' only link outside Grafana, and a link the viewer may follow, not a request made when the page loads
 (`tests/security-dashboards.py` and `tests/security-map.py` check both).
 
@@ -173,9 +173,16 @@ Filters: firewall, interface, zone (`wan`), direction (`in`), action (`blocked`:
 country code and destination port. The last two are text: they are regular expressions on fields that are not stream
 labels, and `.*` means any (an empty box matches only events without the field). Every filter applies to every panel.
 
-- **Map:** one marker per approximate location, the 300 with the most events, sized by count. The basemap is the
-  country outlines of the live map: no map tiles are requested from outside. The count beside it says how many events
-  have a location; 0 beside events means no location data yet. The view always shows the whole world (below).
+- **Map:** Security Operations' map for the selected filters and range (work package #540), a Business Charts panel
+  with the live map's geometry, colours, site marker and whole-world fit (below): a point per approximate location, the
+  300 with the most events, sized by a square root of its events up to a cap, and a curved arc to the site from each of
+  the 50 busiest, wider and stronger with its events; amber, red for the five busiest. It is an analysis view, not a
+  live one: drawn once per answer, nothing moves; the status line on the canvas gives the events and locations drawn and
+  the range. No map tiles are requested from outside. The count beside it says how many events have a location; 0
+  beside events means no location data yet. Locations are approximate GeoIP estimates, the arcs are illustrative, and
+  whether the events were blocked or allowed depends on the Action filter. Code: `services/observability/panels/firewall-map.js`,
+  copied into the panel by `panels/build.py`; it accepts the answer of the instant query as a frame per location or as a
+  table. No item has a name and the built-in tooltip is off (GHSA-fgmj-fm8m-jvvx, as for the live map).
 - **Sources:** countries, addresses, networks (AS), destination ports, protocols, and sources with 5 or more events to
   one port.
 - **Recent events:** the newest 200 events, with column filters. Source and rule cells open Explore for that address
@@ -184,7 +191,9 @@ labels, and `.*` means any (an empty box matches only events without the field).
 Without a GeoIP database the country count, the map, the country and network tables and the country column have no
 data (the tables say Grafana's own "No data", an empty cell a dash); everything else reads the same.
 
-**The map's view.** The Geomap's view is fixed: `coords`, centred on 20° N, 0° E, zoom 0, wheel zoom off. Grafana
+**The map's view.** Since #540 the map is the live map's own panel and its whole-world fit (`geoLayout`: the world's
+proportions in the room the panel leaves, centred, laid out again when the panel's size changes, no roam, no zoom). What
+follows describes the Geomap it replaced, kept for what was learned. The Geomap's view was fixed: `coords`, centred on 20° N, 0° E, zoom 0, wheel zoom off. Grafana
 13.3.1 never shows the world narrower than its panel (one world, no copies), so zoom 0 means "the world as wide as the
 panel" at any panel size; nothing in it depends on the events, the filters or the range, and it is the same before and
 after each refresh. The projection is Mercator, so a panel wider than the world is high cuts the poles: centred on
@@ -274,7 +283,8 @@ them every panel but the map, the ticker and the most active sources says there 
 | What | How | Result |
 |---|---|---|
 | Layout rules (widths, heights, panels per row, map first and largest, the rate in view in kiosk at 1080p) | `tests/security-dashboards.py` asserts them on the JSON of both dashboards | Pass; the layout before work package #423 fails them |
-| The Geomap's view is the basemap's extent, no centre, no zoom, a panel about as wide as the world is high | The same test, and the Grafana 13.3.1 source read (above) | Pass; **not rendered** |
+| The Geomap's view (replaced by #540) | The same test, and the Grafana 13.3.1 source read (above) | Superseded |
+| Firewall Analytics' map: both shapes of an instant Loki query, empty data, events without a location, the site constants, layout at any ratio and on resize, no item name, no timer | `tests/security-map.py` under Node; the panel, query, constants and code from Git in `tests/security-dashboards.py` | Pass; **not rendered** |
 | The live map's code | `tests/security-map.py` under Node | Pass; smoothness is not shown by it |
 | The live map's layout: the whole world, centred, the bands even, at 680×750, 1000×750, 1880×540, 600×750 and 2400×600; laid out when the size changes, not on a refresh | The test, and the layout function run against the real ECharts 5.6.0 (SVG, server-side): the world's corners fall inside the panel with equal bands at each size | Pass |
 | The bars' names, the empty cells, Feed health's tiles, the credit line | The lead's rendering at 1920×1080, 1440×900 and kiosk (round 2 of #423) found them; the tests now assert the cure | Asserted on the JSON; **not rendered by this change** |

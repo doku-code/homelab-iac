@@ -12,3 +12,4 @@ items:
   - {type: dashboard_by_uid, value: rack-network}
   - {type: dashboard_by_uid, value: rack-storage}
   - {type: dashboard_by_uid, value: rack-security}
+  - {type: dashboard_by_uid, value: rack-threat-map}

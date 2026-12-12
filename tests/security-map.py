@@ -22,6 +22,8 @@ import yaml
 ROOT = Path(__file__).resolve().parents[1]
 PANELS = ROOT / "services/observability/panels"
 BOARD = ROOT / "services/observability/dashboards/Security/security-operations.json"
+RACK_BOARD = ROOT / "services/observability/dashboards/Rack Display/rack-threat-map.json"
+FIREWALL_BOARD = ROOT / "services/observability/dashboards/Security/firewall-analytics.json"
 ROLE = ROOT / "ansible/roles/observability"
 PLUGIN = "volkovlabs-echarts-panel"
 # The pipeline's field contract: the stream labels a query may select on, and the metadata the panel may read.
@@ -483,6 +485,196 @@ async function steady(rounds, per, age, name, extra = () => ({})) {
 })().catch((error) => { console.error(error); process.exit(1); });
 """
 
+# The analysis map of Firewall Analytics (work package #540): the same stand-in chart, run on both shapes an instant Loki
+# query may reach the panel in, on empty data and on events without a location. Nothing animates: no timer is used.
+FIREWALL_HARNESS = r"""
+const assert = require('assert');
+const code = require('fs').readFileSync(process.argv[2], 'utf8');
+const world = { type: 'FeatureCollection', features: [{ type: 'Feature', geometry: { type: 'MultiPolygon', coordinates: [[[[-180, -55.6], [180, -55.6], [180, 83.7], [-180, 83.7], [-180, -55.6]]]] } }] };
+let fetched = [];
+global.fetch = async (url) => { fetched.push(url); return { ok: true, status: 200, json: async () => world }; };
+global.setTimeout = global.setInterval = () => assert.fail('the analysis map starts no timer');
+const observers = [];
+global.ResizeObserver = class {
+  constructor(fn) { this.fn = fn; this.disconnected = false; observers.push(this); }
+  observe(dom) { this.dom = dom; }
+  disconnect() { this.disconnected = true; }
+};
+const maps = {};
+const echarts = { getMap: (n) => maps[n], registerMap: (n, g) => { maps[n] = { geoJson: g }; } };
+let width = 1000;
+let height = 500;
+const chart = {
+  disposed: false, connected: true, merged: [],
+  isDisposed() { return this.disposed; },
+  getDom() { return { isConnected: this.connected }; },
+  getWidth() { return width; },
+  getHeight() { return height; },
+  setOption(option) { this.merged.push(option); },
+};
+let constants = { '${site_lon}': '-73.6', '${site_lat}': '45.5' };
+const range = { from: new Date(Date.UTC(2026, 11, 12, 6, 0, 0)), to: new Date(Date.UTC(2026, 11, 12, 12, 0, 0)) };
+
+const places = (n) => Array.from({ length: n }, (_, i) => ({
+  lat: -60 + (i % 140), lon: -170 + ((i * 7) % 340), events: Math.max(1, Math.round(100000 / (i + 1) ** 2)), country: 'ZZ', city: `City ${i}`,
+}));
+// One frame per series, the labels on the value field; the values may be a plain array or a Vector with get().
+const perSeries = (list, vector = false) => list.map((p) => {
+  const values = [p.events];
+  return { refId: 'A', length: 1, fields: [
+    { name: 'Time', type: 'time', values: [Date.now()] },
+    { name: 'Value', type: 'number', values: vector ? { get: (i) => values[i], length: 1 } : values,
+      labels: { src_lat: String(p.lat), src_lon: String(p.lon), src_country: p.country, src_city: p.city } },
+  ] };
+});
+// One table frame, a column per label.
+const table = (list, names = ['src_lat', 'src_lon', 'src_country', 'src_city', 'Value #A']) => [{ refId: 'A', length: list.length, fields: [
+  { name: names[0], type: 'string', values: list.map((p) => String(p.lat)) },
+  { name: names[1], type: 'string', values: list.map((p) => String(p.lon)) },
+  { name: names[2], type: 'string', values: list.map((p) => p.country) },
+  { name: names[3], type: 'string', values: list.map((p) => p.city) },
+  { name: names[4], type: 'number', values: list.map((p) => p.events) },
+] }];
+async function run(series, source = code) {
+  const context = { panel: { chart, data: { series, timeRange: range } }, grafana: { replaceVariables: (v) => constants[v] }, echarts };
+  const result = await new Function('context', source)(context);
+  assert.equal(result.version, 2);
+  assert.equal(result.notMerge, false);
+  return result.option;
+}
+const walk = (node, fn) => {
+  if (node && typeof node === 'object') {
+    for (const [k, v] of Object.entries(node)) { fn(k, v); walk(v, fn); }
+  }
+};
+const by = (option, id) => option.series.find((s) => s.id === id);
+const status = (option) => option.graphic.find((g) => g.id === 'status').style.text;
+
+(async () => {
+  const list = places(120);
+  const total = list.reduce((sum, p) => sum + p.events, 0);
+  const shapes = {
+    'a frame per series': perSeries(list),
+    'a frame per series, Vector values': perSeries(list, true),
+    'one table frame': table(list),
+    'one table frame, renamed columns': table(list, ['latitude', 'longitude', 'country', 'city', 'events']),
+  };
+  let first = null;
+  for (const [name, series] of Object.entries(shapes)) {
+    const option = await run(series);
+    first = first || option;
+    assert.deepEqual(option.series.map((s) => [s.id, s.type]), [['arcs', 'lines'], ['locations', 'scatter'], ['site', 'scatter']], name);
+    const points = by(option, 'locations').data;
+    const arcs = by(option, 'arcs').data;
+    assert.equal(points.length, 120, name);
+    assert.equal(arcs.length, 50, `${name}: arcs from the 50 busiest`);
+    // The busiest first: its point is the cap, the five busiest are red, the rest amber, nothing else is coloured.
+    assert.equal(points[0].symbolSize, 26, name);
+    assert.deepEqual(points.map((p) => p.itemStyle.color).slice(0, 7), ['#ff4d4f', '#ff4d4f', '#ff4d4f', '#ff4d4f', '#ff4d4f', '#ffb020', '#ffb020'], name);
+    assert.deepEqual(arcs.map((a) => a.lineStyle.color).slice(3, 7), ['#ff4d4f', '#ff4d4f', '#ffb020', '#ffb020'], name);
+    // A square-root scale: four times the events, twice the share of the way from the smallest to the cap.
+    const sizes = points.map((p) => p.symbolSize);
+    assert(sizes.every((s) => s >= 4 && s <= 26) && sizes.every((s, i) => i === 0 || s <= sizes[i - 1]), `${name}: sizes within the cap, by events`);
+    const quarter = list.findIndex((p) => p.events <= list[0].events / 4);
+    assert(Math.abs((sizes[quarter] - 4) / (26 - 4) - Math.sqrt(list[quarter].events / list[0].events)) < 1e-9, `${name}: square root`);
+    const widths = arcs.map((a) => a.lineStyle.width);
+    assert(widths.every((w, i) => i === 0 || w <= widths[i - 1]) && widths[0] === 3 && widths.at(-1) >= 0.8, `${name}: arcs by events`);
+    assert(arcs.every((a) => a.lineStyle.opacity > 0 && a.lineStyle.opacity <= 0.8));
+    // Every arc ends at the site; the site is the dashboard's constant.
+    assert(arcs.every((a) => a.coords.length === 2 && a.coords[1][0] === -73.6 && a.coords[1][1] === 45.5), name);
+    assert.deepEqual(by(option, 'site').data, [{ value: [-73.6, 45.5] }]);
+    assert.match(status(option), new RegExp(`^${total} events at 120 locations  ·  arcs from the 50 busiest  ·  `), name);
+    assert(!/without location/.test(status(option)), name);
+    // The same picture whatever the shape of the answer.
+    assert.deepEqual(JSON.parse(JSON.stringify(option)), JSON.parse(JSON.stringify(first)), `${name}: the same option`);
+  }
+  assert.deepEqual(fetched, ['/public/homelab-geo/world-110m.geojson'], 'the geometry is fetched once and registered');
+  assert.equal(first.geo.map, 'homelab-world');
+  assert.equal(first.geo.roam, false);
+  assert.deepEqual(first.tooltip, { show: false });
+  assert.equal(first.animation, false);
+  // The whole world in the room the panel leaves, at any ratio (a 1000 x 500 panel: 500 - 36 - 26 = 438 px of height).
+  assert.deepEqual(first.geo.layoutCenter, [500, 36 + 438 / 2]);
+  assert(Math.abs(first.geo.layoutSize - Math.min(1000, 438 * (360 / 139.3) * 0.75) * 0.98) < 1e-9, 'the largest world that fits, 98% of it');
+  // Nothing from outside reaches HTML: no item has a name, the built-in tooltip is off, the texts are canvas text.
+  walk(first, (key) => assert.notEqual(key, 'name', 'no name on any item'));
+  assert.notEqual(first.series.length, 0);
+  assert(first.graphic.every((g) => g.type === 'text'));
+  assert.equal(first.series.filter((s) => s.effect || s.trailLength).length, 0);
+
+  // ---- The map follows the panel: any ratio, still the whole world inside the panel, and a new size is laid out. ----
+  for (const [w, h] of [[1000, 500], [400, 700], [1600, 300], [2560, 720], [100, 40]]) {
+    width = w; height = h;
+    const o = await run(shapes['one table frame']);
+    const room = h - 36 - 26;
+    if (room > 0) {
+      assert.equal(o.geo.layoutCenter[0], w / 2);
+      assert.equal(o.geo.layoutCenter[1], 36 + room / 2);
+      const mapW = o.geo.layoutSize; // aspect >= 1: the longer side is the width
+      assert(mapW <= w + 1e-9 && mapW / (360 / 139.3 * 0.75) <= room + 1e-9, `${w}x${h}: inside the panel`);
+    }
+  }
+  width = 1000; height = 500;
+  const before = observers.length;
+  await run(shapes['one table frame']);
+  const watcher = observers.at(-1);
+  assert.equal(observers.length, before + 1);
+  assert(observers.slice(0, -1).every((o) => o.disconnected), 'one observer per chart: the earlier ones are disconnected');
+  chart.merged = [];
+  watcher.fn();
+  assert.equal(chart.merged.length, 0, 'a callback without a change of size sets nothing');
+  width = 2000; height = 800;
+  watcher.fn();
+  assert.equal(chart.merged.length, 1);
+  assert.deepEqual(Object.keys(chart.merged[0]), ['geo'], 'only the layout is set on a resize');
+  assert.deepEqual(chart.merged[0].geo.layoutCenter, [1000, 36 + (800 - 62) / 2]);
+  chart.connected = false;
+  width = 100;
+  watcher.fn();
+  assert.equal(watcher.disconnected, true, 'a detached chart ends its observer');
+  chart.connected = true;
+  width = 1000; height = 500;
+
+  // ---- Another panel: the filters give nothing, or give events that have no location. ----
+  let option = await run([]);
+  assert.deepEqual([by(option, 'arcs').data, by(option, 'locations').data], [[], []]);
+  assert.match(status(option), /^No event with a location for these filters  ·  /);
+  option = await run([{ refId: 'A', length: 0, fields: [{ name: 'Time', type: 'time', values: [] }, { name: 'Value', type: 'number', values: [], labels: {} }] }]);
+  assert.deepEqual(by(option, 'locations').data, []);
+  option = await run(table([{ lat: '', lon: '', events: 7, country: '', city: '' }, { lat: 'x', lon: '10', events: 5, country: '', city: '' },
+                            { lat: 95, lon: 10, events: 3, country: '', city: '' }, { lat: 10, lon: 190, events: 2, country: '', city: '' }]));
+  assert.deepEqual(by(option, 'locations').data, [], 'a location out of range or not a number is not drawn');
+  assert.match(status(option), /^No event with a location for these filters  ·  .*  ·  17 without location$/);
+  option = await run(perSeries([{ lat: 'x', lon: '', events: 4 }, { lat: 10, lon: 20, events: 6, country: 'ZZ', city: 'a' }]));
+  assert.equal(by(option, 'locations').data.length, 1);
+  assert.match(status(option), /^6 events at 1 locations  ·  arcs from the 1 busiest  ·  .*  ·  4 without location$/);
+  // Frames of another query, a frame without labels or columns, zero counts: nothing breaks, nothing is drawn from them.
+  option = await run([{ refId: 'B', length: 1, fields: [{ name: 'Value', type: 'number', values: [9], labels: { src_lat: '1', src_lon: '2' } }] },
+                      { refId: 'A', length: 1, fields: [{ name: 'Value', type: 'number', values: [9], labels: { job: 'x' } }] },
+                      { refId: 'A', length: 1, fields: [{ name: 'src_lat', type: 'string', values: ['1'] }, { name: 'src_lon', type: 'string', values: ['2'] }] },
+                      ...perSeries([{ lat: 1, lon: 2, events: 0, country: '', city: '' }])]);
+  assert.deepEqual(by(option, 'locations').data, []);
+  // Two rows at one place count together; the query's topk of 300 is said when reached.
+  option = await run(table([{ lat: 10, lon: 20, events: 6, country: 'A', city: 'x' }, { lat: 10, lon: 20, events: 4, country: 'A', city: 'y' }]));
+  assert.deepEqual(by(option, 'locations').data.map((p) => p.value), [[20, 10, 10]]);
+  option = await run(table(places(300)));
+  assert.equal(by(option, 'arcs').data.length, 50);
+  assert.match(status(option), / at 300 locations \(the 300 busiest\)  ·  arcs from the 50 busiest/);
+  // The dashboard's constants move the site; missing ones fall back to the approximate default.
+  constants = { '${site_lon}': '2.35', '${site_lat}': '48.85' };
+  option = await run(table(list));
+  assert.deepEqual(by(option, 'site').data, [{ value: [2.35, 48.85] }]);
+  constants = {};
+  option = await run(table(list));
+  assert.deepEqual(by(option, 'site').data, [{ value: [-73.6, 45.5] }]);
+  // A geometry that cannot be fetched is an error the panel shows, not an empty map.
+  delete maps['homelab-world'];
+  global.fetch = async () => ({ ok: false, status: 404 });
+  await assert.rejects(() => run(table(list)), /World geometry: .* answered 404/);
+  console.log('ok');
+})().catch((error) => { console.error(error); process.exit(1); });
+"""
+
 
 def dashboard():
     board = json.loads(BOARD.read_text())
@@ -532,6 +724,17 @@ def dashboard():
     # The ticker reuses this answer: Grafana's Dashboard data source, no query of its own.
     (ticker,) = [p for p in board["panels"] if p.get("datasource", {}).get("uid") == "-- Dashboard --"]
     assert [t["panelId"] for t in ticker["targets"]] == [panel["id"]] and ticker["type"] == "table"
+
+    # The rack display's copy (work package #540): the same panel, query, code and constants on a board that refreshes at
+    # the code's own interval, so the replay delay is right there too; nothing in it needs the other panels.
+    rack = json.loads(RACK_BOARD.read_text())
+    assert rack["uid"] == "rack-threat-map" and rack["refresh"] == f"{config['refreshMs'] // 1000}s", "the rack board's refresh is the code's"
+    (copy,) = [p for p in rack["panels"] if p["type"] == PLUGIN]
+    assert copy["options"] == options and copy["pluginVersion"] == panel["pluginVersion"] and copy["targets"] == panel["targets"]
+    assert copy["timeFrom"] == "30s" and copy["hideTimeOverride"] is True
+    assert {v["name"]: v["query"] for v in rack["templating"]["list"]} == {"site_lon": "-73.6", "site_lat": "45.5"}
+    assert not re.search(r"https?://|//[a-z0-9-]+\.[a-z]{2,}/", RACK_BOARD.read_text()), "an outside URL"
+    assert not [p for p in rack["panels"] if p.get("datasource", {}).get("uid") == "-- Dashboard --"], "no panel reads the map's answer"
 
 
 def pins():
@@ -612,6 +815,8 @@ def geometry():
     build = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(build)
     assert build.board_text() == BOARD.read_text()
+    assert build.board_text(RACK_BOARD, build.CODE) == RACK_BOARD.read_text()
+    assert build.board_text(FIREWALL_BOARD, build.FIREWALL_CODE) == FIREWALL_BOARD.read_text()
 
 
 def behaviour():
@@ -623,6 +828,13 @@ def behaviour():
     ran = subprocess.run([node, "-", str(PANELS / "security-map.js")], input=HARNESS, capture_output=True, text=True,
                          timeout=60)
     assert ran.returncode == 0 and ran.stdout.strip() == "ok", ran.stdout + ran.stderr
+    ran = subprocess.run([node, "-", str(PANELS / "firewall-map.js")], input=FIREWALL_HARNESS, capture_output=True, text=True,
+                         timeout=60)
+    assert ran.returncode == 0 and ran.stdout.strip() == "ok", ran.stdout + ran.stderr
+    print("PASS: the analysis map's code under Node: both shapes of an instant Loki query (a frame per series, a table) draw "
+          "the same points and arcs (square-root sizes up to the cap, the busiest red, arcs from the 50 busiest), whole-world "
+          "layout at any ratio and on resize, empty data, no location, other queries' frames, the site constants, a failing "
+          "geometry, no name on any item, no timer")
     print("PASS: the panel's code under Node: replay by event time one interval behind whatever the screen's clock "
           "(ahead, behind, a clock stepping back), waiting for the map, late events spread, whole seconds spread, "
           "de-duplication across overlapping windows with bounded memory, no restart on refresh, merge, caps, hidden "

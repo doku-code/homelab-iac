@@ -1,7 +1,7 @@
 ---
 id: GUIDE-rack-display
 title: Rack Display
-summary: "The Grafana folder Rack Display: five pages for a 2560x720 kiosk, the playlist Git owns, the kiosk's read-only service account and token, what that identity can still reach, and what no series gives"
+summary: "The Grafana folder Rack Display: six pages for a 2560x720 kiosk, the playlist Git owns, the kiosk's read-only service account and token, what that identity can still reach, and what no series gives"
 type: guide
 status: current
 importance: 3
@@ -14,15 +14,16 @@ related: [REF-grafana-13-3-1-playlist-resource-api-and-service-accounts]
 
 # Rack Display
 
-The Grafana folder **Rack Display** holds five pages for the rack's screen (2560 x 720, a browser in kiosk mode) and
+The Grafana folder **Rack Display** holds six pages for the rack's screen (2560 x 720, a browser in kiosk mode) and
 the playlist that rotates them. Work package #467; the kiosk guest and its browser are #465 and #466.
 
 ## The pages
 
 Generated like the Infrastructure ones (`scripts/grafana-dashboards.py`, `Rack` helper; `--check` in the tests). One
 mechanism, no hand-made JSON. Every page: two rows of panels (six large values with their sparkline, then three
-compact charts or bars), **18 grid rows** (676 of the 720 px, nothing scrolls), the same heights on all five, refresh
-1 min (nothing is collected faster), time picker hidden. The look has four rules, the same on the five pages:
+compact charts or bars), **18 grid rows** (676 of the 720 px, nothing scrolls), the same heights on the five generated pages,
+refresh 1 min (nothing is collected faster), time picker hidden. The sixth page, the live map, is the one exception
+(below). The look has four rules, the same on the five generated pages:
 
 - **Colour for state only on values**: green, amber, red from the thresholds. A value with no data is never green: it
   reads **none yet** in neutral grey (the empty result becomes -1, mapped to that text).
@@ -48,6 +49,22 @@ Only series that already exist: `tests/rack-display.py` checks every metric name
 the SNMP walk, the recording rules and the alert rules use, and that no panel is empty. The firewall figures use the
 recording rules (`pfsense:firewall_*`).
 
+### The sixth page: the live map
+
+**Security Map** (`rack-threat-map`, work package #540) is hand-made, not generated: the live map of
+[Security Operations](security-dashboards.md#security-operations) as the main panel (16 of 24 columns, all 18 grid rows)
+beside three compact panels from that dashboard (blocked inbound per minute, source countries 1 h, targeted services
+1 h). The map is the same Business Charts panel with the same code (`services/observability/panels/security-map.js`,
+copied into this page's JSON by `panels/build.py`, which `--check` verifies) and the same query (the blocked inbound
+events of the last 30 s). **Its refresh is 10 s, not 1 min**: the map replays each event one refresh interval behind the
+firewall, and `tests/security-map.py` checks that the board's refresh is the code's `CONFIG.refreshMs`. The page makes
+one Loki query every 10 s while the playlist shows it, and none while another page is shown. The other pages keep 1 min.
+
+Nothing changes for the kiosk to read it: its proxy passes `GET` (the plugin's files under `/public/plugins/`, the
+geometry under `/public/homelab-geo/`) and `POST /api/ds/query` (the Loki and VictoriaMetrics queries), and the Viewer
+account reads every dashboard and data source ([below](#what-the-identity-can-still-reach)); `tests/kiosk.py` is
+unchanged.
+
 "Shared storage" is storage-01's exported filesystems (its data disk under `/srv`, the NFS share of the cluster's volumes),
 from the node exporter. The volume claims themselves are not on this page: the kubelet reports only two, at 0.03 %.
 
@@ -71,7 +88,7 @@ to regenerate.
 ## The playlist
 
 `services/observability/rack-display-playlist.yml` is the playlist: uid `rack-display`, title "DokuLab — Rack Display",
-30 s, the five pages in order. **Git owns it**: `make observability-configure` creates it when missing and replaces it
+30 s, the six pages in order (the live map last). **Git owns it**: `make observability-configure` creates it when missing and replaces it
 when it differs (title, interval, items), so an edit made in Grafana's interface is put back at the next run. Through
 the resource API `playlist.grafana.app/v1` with the uid as the object's name ([reference](../reference/external/grafana-13-3-1-playlist-resource-api-and-service-accounts.md)); the
 play reaches Grafana where the role already does (127.0.0.1:3000 on the VM, the local administrator).
@@ -118,14 +135,14 @@ feature. So the token (a bearer credential held by the kiosk) can:
 - list and play playlists, nothing else: it cannot write dashboards, playlists, data sources, users or tokens.
 
 Narrowing this needs one of: Grafana Enterprise data source permissions (not owned); a read-only proxy in front of
-Grafana that allows only the playlist and the five dashboards' queries (new service); or a second Grafana
+Grafana that allows only the playlist and the six dashboards' queries (new service); or a second Grafana
 organisation holding copies of the pages and only the metrics data source (changes how users and dashboards are
 provisioned). None was done: each affects other users or adds a component. Treat the token like a Viewer's login, keep
 it out of the kiosk's disk image, and rotate it by deleting the account's tokens (the next run makes another).
 
 ## After deployment (the lead)
 
-Run the first command above (and the second after the operator's decision), open `/playlists/play/rack-display?kiosk` at 2560x720 and check: five pages
+Run the first command above (and the second after the operator's decision), open `/playlists/play/rack-display?kiosk` at 2560x720 and check: six pages
 rotating every 30 s, nothing scrolling, values in state colours; `GRAFANA_KIOSK_TOKEN` present in Phase `/kiosk`; a
 second run changing nothing (token kept, playlist unchanged); in Grafana the account `rack-display-kiosk` is a Viewer.
 Not run by the implementer: the play, the rendering, the label values (`device="re0"` on the pfSense node series, the

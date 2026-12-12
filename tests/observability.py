@@ -1510,7 +1510,7 @@ def dashboard_folders():
         "service-health", "accessibility", "ci", "versions", "backups", "os-patching", "security-operations",
         "firewall-analytics", "observability-platform", "topology-overview", "topology-l2", "topology-l3",
         "topology-workloads", "topology-applications", "rack-infrastructure", "rack-kubernetes", "rack-network", "rack-storage",
-        "rack-security"]}, "a uid never changes"
+        "rack-security", "rack-threat-map"]}, "a uid never changes"
     # Short titles, except the topology views' (their names are the operator's, work package #463) and the rack display's
     # (read on a 2560 px screen, #467). A title is unique within its folder: the topology overview and the rack's
     # Infrastructure Overview share a name in two folders.
@@ -1523,7 +1523,7 @@ def dashboard_folders():
     assert max(len(board["title"]) for board in boards.values() if board["title"] not in exempt) <= 20
     # No refresh faster than what it reads is collected: everything is read every 60 s (the switch too, since #319).
     # Security Operations: its live map replays the logs one refresh behind, every 10 s (work package #417).
-    assert all(board["refresh"] == ("10s" if name == "security-operations" else "1m") for name, board in boards.items())
+    assert all(board["refresh"] == ("10s" if name in ("security-operations", "rack-threat-map") else "1m") for name, board in boards.items())
     provider = yaml.safe_load(render_vm("dashboards.yml.j2"))["providers"]
     assert len(provider) == 1 and "folder" not in provider[0] and "folderUid" not in provider[0], "folders come from the files"
     assert provider[0]["options"] == {"path": "/var/lib/grafana/dashboards/homelab", "foldersFromFilesStructure": True}

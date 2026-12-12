@@ -8700,7 +8700,7 @@
     {
       "id": "GUIDE-rack-display",
       "title": "Rack Display",
-      "summary": "The Grafana folder Rack Display: five pages for a 2560x720 kiosk, the playlist Git owns, the kiosk's read-only service account and token, what that identity can still reach, and what no series gives",
+      "summary": "The Grafana folder Rack Display: six pages for a 2560x720 kiosk, the playlist Git owns, the kiosk's read-only service account and token, what that identity can still reach, and what no series gives",
       "importance": 3,
       "lifecycle": "active",
       "topics": [],
@@ -8729,6 +8729,7 @@
       "headings": [
         "Rack Display",
         "The pages",
+        "The sixth page: the live map",
         "Not available: no series gives it",
         "The playlist",
         "The kiosk's identity",
@@ -8814,6 +8815,7 @@
       "applies_to": [],
       "source_paths": [
         "services/observability/panels/security-map.js",
+        "services/observability/panels/firewall-map.js",
         "services/observability/dashboards/Security/security-operations.json",
         "tests/security-map.py",
         "tests/security-dashboards.py"
@@ -8846,6 +8848,7 @@
       "relations": {
         "source_paths": [
           "services/observability/panels/security-map.js",
+          "services/observability/panels/firewall-map.js",
           "services/observability/dashboards/Security/security-operations.json",
           "tests/security-map.py",
           "tests/security-dashboards.py"
