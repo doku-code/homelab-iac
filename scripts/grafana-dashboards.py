@@ -127,6 +127,101 @@ class Board:
                 "templating": {"list": variables}, "panels": self.panels}
 
 
+def observability_platform():
+    """#426: the platform's own metrics (infrastructure.alloy, "The observability platform's own metrics")."""
+    b = Board("observability-platform", "Observability", ["observability", "infrastructure"])
+    comp = 'job=~"victoria-metrics|vmalert|alertmanager|loki|grafana|alloy"'
+    vm = 'job="integrations/unix",instance="infra-observability-01"'
+    b.row("Health")
+    b.stat("Components reporting", f"count(up{{{comp}}} == 1)", steps=[("red", None), ("yellow", 5), ("green", 6)],
+           description="Of six: VictoriaMetrics, vmalert, Alertmanager, Loki, Grafana and the Alloy agent (ObservabilityComponentDown, ObservabilityComponentNotScraped).")
+    b.stat("Components down", f"count(up{{{comp}}} == 0) or vector(0)", steps=BAD_GOOD)
+    b.stat("Alloy components unhealthy", 'sum(alloy_component_controller_running_components{health_type!="healthy"}) or vector(0)', steps=BAD_GOOD,
+           description="Components of the agent that run on this VM and are not healthy.")
+    b.stat("Alerts firing", 'sum(alertmanager_alerts{state="active"}) or vector(0)', steps=[("green", None), ("yellow", 1)],
+           description="Alertmanager's own count of active alerts, silenced and inhibited ones excluded.")
+    b.stat("Rule evaluation errors (1 h)", "sum(increase_prometheus(vmalert_execution_errors_total[1h])) or vector(0)", steps=BAD_GOOD,
+           description="vmalert: evaluations of the alert rules that returned an error in the last hour.")
+    b.stat("Loki ruler failures (1 h)", 'sum(increase_prometheus({__name__=~"(cortex|loki)_prometheus_rule_evaluation_failures_total",job="loki"}[1h])) or vector(0)', steps=BAD_GOOD,
+           description="The recording rules of the firewall metrics and the log alerts (ObservabilityLokiRulerFailing).")
+    mem = f'process_resident_memory_bytes{{{comp}}} or alloy_resources_process_resident_memory_bytes{{job="alloy"}}'
+    cpu = f'rate(process_cpu_seconds_total{{{comp}}}[5m]) or rate(alloy_resources_process_cpu_seconds_total{{job="alloy"}}[5m])'
+    b.joined("Components", [f"up{{{comp}}}", mem, cpu],
+             by="job", h=8, hide=("instance", "cluster"),
+             renames={"Value #A": "Up", "Value #B": "Memory", "Value #C": "Processor (cores)"},
+             overrides=[("Memory", [("unit", "bytes")]), ("Processor (cores)", [("unit", "none"), ("decimals", 3)]),
+                        ("Up", [("mappings", [{"type": "value", "options": {"1": {"text": "up", "color": "green", "index": 0}, "0": {"text": "down", "color": "red", "index": 1}}}])])],
+             description="Each component's own process: its CPU and resident memory (there is no per-container source on this VM; Alloy's own memory is read from its resources series). Series without a value are not collected.")
+    b.row("Ingestion and growth")
+    b.graph("Samples received per second", [(f'sum by (type) (rate(vm_rows_inserted_total{{job="victoria-metrics"}}[5m]))', "{{type}}")], "ops", w=8,
+            description="Rows VictoriaMetrics accepts, per second; every series is sampled once a minute.")
+    b.graph("Active series", [('max(vm_cache_entries{job="victoria-metrics",type="storage/hour_metric_ids"})', "active in the last hour")], w=8,
+            description="Series that received a sample in the last hour (the hour's metric ids). ObservabilitySeriesJump compares it with the day before.")
+    b.graph("New series per hour", [('increase_prometheus(vm_new_timeseries_created_total{job="victoria-metrics"}[1h])', "new")], w=8,
+            description="Churn: series created in the hour (a pod or a label that changes makes a new series).")
+    b.graph("Metrics storage", [('sum(vm_data_size_bytes{job="victoria-metrics"})', "data"), ('vm_free_disk_space_bytes{job="victoria-metrics"}', "free on the disk")], "bytes", w=8)
+    b.stat("Metrics growth over a day", 'sum(vm_data_size_bytes{job="victoria-metrics"}) - sum(vm_data_size_bytes{job="victoria-metrics"} offset 1d)', "bytes", w=4,
+           description="Size now minus size a day ago: negative after a merge or a retention cut.")
+    b.stat("Logs per day", 'sum(increase_prometheus(loki_distributor_bytes_received_total{job="loki"}[1d]))', "bytes", w=4,
+           description="Bytes received by Loki in the last 24 hours, before compression.")
+    b.graph("Log lines per second", [('sum by (tenant) (rate(loki_distributor_lines_received_total{job="loki"}[5m]))', "{{tenant}}")], "ops", w=8)
+    b.graph("Log volume", [('sum by (tenant) (rate(loki_distributor_bytes_received_total{job="loki"}[5m]))', "{{tenant}}")], "Bps", w=8,
+            description="ObservabilityLogVolumeJump compares the hour's rate with the same hour a day before.")
+    b.graph("Streams in memory", [('sum(loki_ingester_memory_streams{job="loki"})', "streams")], w=8)
+    b.row("Query latency")
+    b.graph("VictoriaMetrics queries", [('max by (quantile) (vm_request_duration_seconds{job="victoria-metrics",quantile="0.5"})', "p50"),
+                                         ('max by (quantile) (vm_request_duration_seconds{job="victoria-metrics",quantile="0.97"})', "p97")], "s", w=8,
+            description="The summary VictoriaMetrics keeps of its select requests (the largest of its paths): the median and the 97th percentile, the nearest it has to a p95.")
+    b.graph("Loki queries", [('histogram_quantile(0.5, sum by (le) (rate(loki_request_duration_seconds_bucket{job="loki",route=~"loki_api_v1_query.*"}[5m])))', "p50"),
+                              ('histogram_quantile(0.95, sum by (le) (rate(loki_request_duration_seconds_bucket{job="loki",route=~"loki_api_v1_query.*"}[5m])))', "p95")], "s", w=8)
+    b.graph("Grafana panel queries", [('histogram_quantile(0.5, sum by (le) (rate(grafana_http_request_duration_seconds_bucket{job="grafana",handler="/api/ds/query"}[5m])))', "p50"),
+                                       ('histogram_quantile(0.95, sum by (le) (rate(grafana_http_request_duration_seconds_bucket{job="grafana",handler="/api/ds/query"}[5m])))', "p95")], "s", w=8,
+            description="What a person waits for after opening a dashboard: the data source query path of Grafana.")
+    b.graph("Slow queries per hour", [('increase_prometheus(vm_slow_queries_total{job="victoria-metrics"}[1h])', "VictoriaMetrics, over its slow-query threshold")], w=8)
+    b.graph("Concurrent queries", [('vm_concurrent_select_current{job="victoria-metrics"}', "running"),
+                                    ('increase_prometheus(vm_concurrent_select_limit_reached_total{job="victoria-metrics"}[10m])', "refused (10 min)")], w=8)
+    b.graph("Data source queries", [('sum by (plugin_id) (rate(grafana_plugin_request_total{job="grafana",endpoint="queryData"}[5m]))', "{{plugin_id}}")], "ops", w=8,
+            description="Queries Grafana sends to each data source (the plugin path, endpoint queryData).")
+    b.graph("Data source query errors", [('sum by (plugin_id, status) (rate(grafana_plugin_request_total{job="grafana",endpoint="queryData",status!="ok"}[5m]))', "{{plugin_id}} {{status}}")], "ops", w=8,
+            description="Queries that ended in error or were cancelled (a closed dashboard cancels its running queries), per data source.")
+    b.graph("Data source latency", [('histogram_quantile(0.5, sum by (le, plugin_id) (rate(grafana_plugin_request_duration_seconds_bucket{job="grafana",endpoint="queryData"}[5m])))', "{{plugin_id}} p50"),
+                                     ('histogram_quantile(0.95, sum by (le, plugin_id) (rate(grafana_plugin_request_duration_seconds_bucket{job="grafana",endpoint="queryData"}[5m])))', "{{plugin_id}} p95")], "s", w=8)
+    b.row("Dropped, rejected, failed")
+    b.graph("Log lines Loki refuses", [('sum by (reason) (rate(loki_discarded_samples_total{job="loki"}[5m]))', "{{reason}}")], "ops", w=8,
+            description="Rate limits, lines too old or too long, too many streams: by reason.")
+    b.graph("Samples VictoriaMetrics ignores", [('sum by (reason) (rate(vm_rows_ignored_total{job="victoria-metrics"}[5m]))', "{{reason}}")], "ops", w=8)
+    b.graph("Remote write failed or dropped", [('sum(rate(prometheus_remote_storage_samples_failed_total{job="alloy"}[5m]))', "agent failed"),
+                                                ('sum(rate(prometheus_remote_storage_samples_dropped_total{job="alloy"}[5m]))', "agent dropped"),
+                                                ('sum(rate(loki_ruler_wal_prometheus_remote_storage_samples_failed_total{job="loki"}[5m]))', "ruler failed"),
+                                                ('sum(rate(loki_ruler_wal_prometheus_remote_storage_samples_dropped_total{job="loki"}[5m]))', "ruler dropped")], "ops", w=8,
+            description="The agent's writes to VictoriaMetrics and the ruler's recording rules.")
+    b.graph("Log lines the agent dropped", [('sum(rate(loki_write_dropped_entries_total{job="alloy"}[5m]))', "dropped by the push"),
+                                             ('sum(rate(loki_process_dropped_lines_total{job="alloy"}[5m]))', "dropped by a stage")], "ops", w=8)
+    b.graph("Alertmanager notifications", [('sum by (integration) (increase_prometheus(alertmanager_notifications_total{job="alertmanager"}[1h]))', "{{integration}} sent"),
+                                            ('sum by (integration) (increase_prometheus(alertmanager_notifications_failed_total{job="alertmanager"}[1h]))', "{{integration}} failed")], w=8,
+            description="Per hour. A failed one is a message that did not reach the channel.")
+    b.graph("Rule evaluations missed", [('sum(increase_prometheus(vmalert_iteration_missed_total{job="vmalert"}[10m]))', "vmalert groups"),
+                                         ('sum(increase_prometheus({__name__=~"(cortex|loki)_prometheus_rule_group_iterations_missed_total",job="loki"}[10m]))', "Loki ruler groups")], w=8)
+    b.row("Queues and syslog")
+    b.graph("Remote write queue", [('sum(prometheus_remote_storage_samples_pending{job="alloy"})', "agent pending"),
+                                   ('sum(loki_ruler_wal_prometheus_remote_storage_samples_pending{job="loki"})', "ruler pending")], w=8,
+            description="Samples waiting to be sent. A queue that grows is a receiver that does not keep up.")
+    b.graph("Newest sample sent, age", [('time() - max(prometheus_remote_storage_queue_highest_sent_timestamp_seconds{job="alloy"})', "agent -> VictoriaMetrics")], "s", w=8)
+    b.graph("Syslog listener", [('sum by (job) (rate({__name__=~"loki_source_syslog_.*entries_total",job="alloy"}[5m]))', "entries"),
+                                 ('sum(rate({__name__=~"loki_source_syslog_.*parsing_errors_total",job="alloy"}[5m]))', "parsing errors")], "ops", w=8,
+            description="The firewall's log lines arriving at the agent (firewall-log.alloy).")
+    b.row("The VM")
+    b.graph("Processor", [(f'100 * (1 - avg(rate(node_cpu_seconds_total{{{vm},mode="idle"}}[5m])))', "in use")], "percent", w=6, maximum=100)
+    b.graph("Memory", [(f"100 * (1 - node_memory_MemAvailable_bytes{{{vm}}} / node_memory_MemTotal_bytes{{{vm}}})", "in use")], "percent", w=6, maximum=100,
+            description="MemoryAvailableLow and MemoryAvailableCritical cover this VM like every other.")
+    b.graph("Filesystems", [(f'100 * (1 - node_filesystem_avail_bytes{{{vm},fstype!=""}} / node_filesystem_size_bytes{{{vm},fstype!=""}})', "{{mountpoint}}")], "percent", w=6, maximum=100,
+            description="DiskFillingUp and DiskAlmostFull cover this VM like every other.")
+    b.graph("Network", [(f"sum(rate(node_network_receive_bytes_total{{{vm}}}[5m])) * 8", "received"), (f"sum(rate(node_network_transmit_bytes_total{{{vm}}}[5m])) * 8", "sent")], "bps", w=6)
+    b.graph("Memory by component", [(mem, "{{job}}")], "bytes", w=12)
+    b.graph("Processor by component", [(cpu, "{{job}}")], "none", w=12)
+    return b
+
+
 def probe(name):
     return f'{{job="integrations/blackbox/{name}"}}'
 
@@ -633,12 +728,13 @@ def accessibility():
 
 
 BOARDS = {"pfsense.json": pfsense, "postgresql.json": postgresql, "kubernetes.json": kubernetes, "virtual-machines.json": machines, "service-health.json": services, "ci.json": ci,
-          "backups.json": backups, "versions.json": versions, "os-patching.json": os_patching, "accessibility.json": accessibility}
+          "backups.json": backups, "versions.json": versions, "os-patching.json": os_patching, "accessibility.json": accessibility,
+          "observability-platform.json": observability_platform}
 # The Grafana folder of every dashboard, hand-made ones included: its subdirectory of services/observability/dashboards
 # (the file provider's foldersFromFilesStructure). A dashboard's uid never changes with its folder.
 FOLDERS = {"Overview": ["homelab-overview.json"],
            "Network": ["pfsense.json", "switch.json"],
-           "Infrastructure": ["proxmox-hosts.json", "virtual-machines.json", "kubernetes.json", "postgresql.json", "truenas.json"],
+           "Infrastructure": ["proxmox-hosts.json", "virtual-machines.json", "kubernetes.json", "postgresql.json", "truenas.json", "observability-platform.json"],
            "Applications": ["service-health.json", "accessibility.json"],
            "Engineering": ["ci.json", "versions.json"],
            "Maintenance": ["backups.json", "os-patching.json"],
