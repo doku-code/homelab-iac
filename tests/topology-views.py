@@ -26,7 +26,10 @@ VIEWS = {"topology-overview": "overview", "topology-l2": "l2", "topology-l3": "l
 TITLES = {"topology-overview": "Infrastructure Overview", "topology-l2": "Physical Network — L2",
           "topology-l3": "Logical Network — L3", "topology-workloads": "Workloads and Virtualization",
           "topology-applications": "Application Dependencies"}
-QUERIES = {"A": "tlast_over_time(homelab_topology_node_info[7d])", "B": "tlast_over_time(homelab_topology_edge_info[7d])",
+# A and B keep, per id, only the series pushed last: an entity whose labels changed (a guest moved to another host) has two
+# series in the 7-day window, and two nodes with one id stop ECharts from drawing the whole view (seen 2026-12-12).
+QUERIES = {"A": "tlast_over_time(homelab_topology_node_info[7d]) == on (id) group_left max by (id) (tlast_over_time(homelab_topology_node_info[7d]))",
+           "B": "tlast_over_time(homelab_topology_edge_info[7d]) == on (id) group_left max by (id) (tlast_over_time(homelab_topology_edge_info[7d]))",
            "C": "last_over_time(homelab_topology_last_seen_timestamp_seconds[7d])",
            "D": "last_over_time(homelab_topology_snapshot_timestamp_seconds[7d])"}
 # Panel sizes in pixels: a panel of 22 rows under the text row, full width, at the four screens of the work package

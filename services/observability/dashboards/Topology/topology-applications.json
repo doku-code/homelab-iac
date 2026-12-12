@@ -91,7 +91,7 @@
             "type": "prometheus",
             "uid": "prometheus"
           },
-          "expr": "tlast_over_time(homelab_topology_node_info[7d])",
+          "expr": "tlast_over_time(homelab_topology_node_info[7d]) == on (id) group_left max by (id) (tlast_over_time(homelab_topology_node_info[7d]))",
           "instant": true,
           "range": false,
           "format": "time_series",
@@ -103,7 +103,7 @@
             "type": "prometheus",
             "uid": "prometheus"
           },
-          "expr": "tlast_over_time(homelab_topology_edge_info[7d])",
+          "expr": "tlast_over_time(homelab_topology_edge_info[7d]) == on (id) group_left max by (id) (tlast_over_time(homelab_topology_edge_info[7d]))",
           "instant": true,
           "range": false,
           "format": "time_series",
