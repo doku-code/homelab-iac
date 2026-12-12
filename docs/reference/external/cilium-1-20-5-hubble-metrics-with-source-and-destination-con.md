@@ -11,7 +11,7 @@ source: https://docs.cilium.io/en/stable/observability/metrics/
 source_authority: official
 verified: 2026-12-11
 created: 2026-12-11
-updated: 2026-12-11
+updated: 2026-12-12
 tags: [reference, external, cilium, hubble, observability, topology]
 related_tasks: []
 related_milestones: []
@@ -72,7 +72,12 @@ metrics:
 - Hubble sees only traffic of the k3s nodes' Cilium datapath: pod to pod, pod to world, and host traffic of the
   nodes. It sees nothing between two VMs outside k3s.
 - Series grow with the number of workload pairs that talk, times protocol, type, subtype and verdict. The pair
-  count is a live read (in the design) before the change; `pod`, `pod-name` or `ip` contexts must not be used.
+  count could not be read for an hour (each agent's flow buffer holds 4,095 flows); one node's buffer showed 114
+  pairs, 26 workload to workload (2026-12-12). The bound is the metric's own series count, read for a day after the
+  change and before use. `pod`, `pod-name` or `ip` contexts must not be used.
+- **Enabled is not collected**: the collector's allow-list (`services/observability/cluster.alloy`) keeps only
+  `hubble_(drop_total|tcp_flags_total|dns_.+|lost_events_total)`; `hubble_flows_processed_total` has no series in
+  VictoriaMetrics (2026-12-12). The change needs that line as well.
 - Changing `hubble.metrics` restarts the Cilium agents (a rollout of a DaemonSet that is the cluster's network):
   a cluster-wide change, which needs the operator's approval (AGENTS.md, Safety).
 

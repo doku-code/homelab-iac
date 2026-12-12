@@ -11,7 +11,7 @@ source: https://grafana.com/docs/grafana/latest/panels-visualizations/visualizat
 source_authority: official
 verified: 2026-12-11
 created: 2026-12-11
-updated: 2026-12-11
+updated: 2026-12-12
 tags: [reference, external, grafana, observability, topology]
 related_tasks: []
 related_milestones: []
@@ -69,7 +69,8 @@ SQL expressions ([documentation](https://grafana.com/docs/grafana/latest/panels-
 - An empty result (for example a topology series that has not arrived yet) can fail a SQL expression: guard with a
   stable column set.
 - Whether 13.3.1 behaves exactly as the "latest" pages say was not checked: the version of the pages is not stated.
-  The design lists a live read (Grafana's feature toggles) before relying on SQL expressions [unverified].
+  Grafana's feature toggles are not read yet (they need the read-only Grafana identity, operator decision #427);
+  read them before relying on SQL expressions [unverified].
 - Without SQL expressions a node frame can still come from an instant Prometheus query in table format whose labels
   are already named `id`, `title`, … (the series are designed that way in the topology model), with Grafana's
   "Organize fields" transformation [inferred: not rendered].

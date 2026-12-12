@@ -6,7 +6,7 @@ type: decision
 status: proposed
 importance: 3
 created: 2026-12-11
-updated: 2026-12-11
+updated: 2026-12-12
 tags: [decision, observability, topology, grafana, netbox, network]
 component: observability
 related: [ARCH-topology-in-grafana, ADR-016, ADR-018, ADR-019, ADR-020, REF-grafana-network-topology-exporter-1-0-0-snmp-topology-discov, REF-grafana-business-charts-7-3-0-on-grafana-13-3-1]
@@ -25,8 +25,8 @@ The operator asked (directive of 2026-12-11, work packages #421, #422, #425) for
 relationship, no custom plugin or backend unless existing options are shown insufficient, no weakened security, and
 grafana/network-topology-exporter evaluated first.
 
-What exists: one managed switch that answers SNMPv3 only for its system group and interface table (TASK-031: "no
-address table, no neighbour table") but announces itself by LLDP on every port; a read-only listener
+What exists: one managed switch that answers SNMPv3 only for its system group and interface table (read 2026-12-12:
+every LLDP, bridge, VLAN and `ifXTable` walk returns `authorizationError` to the existing read user) but announces itself by LLDP on every port; a read-only listener
 (`scripts/host-facts.py`) that records what each Proxmox host hears into NetBox as `observed` cables every 15
 minutes; NetBox as inventory (ADR-016, ADR-018) with devices, VMs, prefixes and cables; Git declaring routes,
 databases and buckets; VictoriaMetrics with the live state; Grafana 13.3.1 with one signed panel plugin, Business
@@ -44,9 +44,11 @@ Charts. Design and evidence: [Topology in Grafana](../architecture/topology-in-g
   code (no force layout), containers, icons, a confidence legend, zoom, pan and escaped tooltips; native Node Graph is
   the fallback and the drill-down.
 - **Discovery**: nothing new. grafana/network-topology-exporter is not adopted while the switch answers no LLDP-MIB
-  or bridge table; the read-only walks in the design decide whether the existing SNMP read gains those columns.
+  or bridge table to its read user (none of them does, read 2026-12-12); if the switch's view is ever widened, the
+  existing SNMP read gains those columns instead.
 - Inferred relationships (same subnet) are never drawn as links; applications get observed k3s edges only after the
-  bounded Hubble change is approved.
+  bounded Hubble change (context options plus one allow-list line, its series count read for a day before use) is
+  approved.
 
 ## Alternatives considered
 
@@ -70,7 +72,7 @@ Charts. Design and evidence: [Topology in Grafana](../architecture/topology-in-g
 - The model refreshes where the autosync runs, on the operator's workstation: while it is off the model ages and is
   marked stale (alert `TopologyModelStale` after an hour); live state keeps updating.
 - L2 shows the cables the hosts hear and the ones a person entered; the switch's own neighbour view, VLANs and the
-  10 Gb speeds wait for the walks.
+  10 Gb speeds wait until the switch serves those tables to the read user (the operator's question to the switch).
 - The panel code is trusted code under review, as for the Security Operations map.
 - Implementation follows the work packages listed in the design; the status becomes accepted with the operator's
   decision on #425.

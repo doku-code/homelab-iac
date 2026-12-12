@@ -11,7 +11,7 @@ source: https://github.com/grafana/network-topology-exporter
 source_authority: official
 verified: 2026-12-11
 created: 2026-12-11
-updated: 2026-12-11
+updated: 2026-12-12
 tags: [reference, external, observability, network, topology, snmp]
 related_tasks: []
 related_milestones: []
@@ -34,7 +34,8 @@ This page records what it does, read from its source and documentation, and why 
 ## Usage in this project
 
 **Not deployed.** Not adopted while the switch answers no neighbour or forwarding table over SNMP (measured in
-TASK-031, to be confirmed by the walks listed in the design document). Re-evaluate when it does.
+TASK-031; confirmed 2026-12-12: every LLDP-MIB, BRIDGE-MIB, Q-BRIDGE and ifXTable walk returns `authorizationError`
+to the existing read user). Re-evaluate if the switch ever serves those tables.
 
 ## Key APIs
 
@@ -104,4 +105,5 @@ profiles with environment indirection.
 | Date | Method | Result |
 |------|--------|--------|
 | 2026-12-11 | Shallow clone of `main` (commit `0929bc56`, 2026-06-18); read `README.md`, `CHANGELOG.md`, `ROADMAP.md`, `LICENSE`, `config/example.yaml`, `docs/metrics.md`, `docs/supported-platforms.md`, `docs/operator/scale.md`, `dashboards/test-harness/README.md`, `internal/discovery/discovery.go`, `internal/graph/graph.go`, `internal/app/cycle.go`, `internal/app/loop.go`, `internal/config/{types,defaults,validate}.go` | As above. Nothing built or run. |
-| 2026-12-11 | `services/observability/snmp.yml` and TASK-031 | The switch answers only the system group and `ifTable`: "no address table, no neighbour table" (measured 2026-11-22; the exact OIDs tried are not recorded, hence the walks in the design document) |
+| 2026-12-11 | `services/observability/snmp.yml` and TASK-031 | The switch answers only the system group and `ifTable`: "no address table, no neighbour table" (measured 2026-11-22; the exact OIDs tried are not recorded) |
+| 2026-12-12 | Read-only SNMPv3 bulk walks by the lead with the existing read user (OIDs in the design document) | sysObjectID `1.3.6.1.4.1.55062.31`; `system` and `ifTable` answer; LLDP-MIB, LLDP-V2, BRIDGE-MIB, Q-BRIDGE, ifXTable, `dot3adAggPortTable`: `authorizationError`; vendor tree: no row. The exporter's LLDP and FDB modules would find nothing on this switch |
