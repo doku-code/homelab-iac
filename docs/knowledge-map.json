@@ -1921,7 +1921,19 @@
           "field": "related"
         },
         {
+          "from": "ADR-032",
+          "field": "related"
+        },
+        {
           "from": "ARCH-dokulab-program",
+          "field": "related_decisions"
+        },
+        {
+          "from": "ARCH-topology-in-grafana",
+          "field": "related"
+        },
+        {
+          "from": "ARCH-topology-in-grafana",
           "field": "related_decisions"
         },
         {
@@ -2238,6 +2250,18 @@
       },
       "backrefs": [
         {
+          "from": "ADR-032",
+          "field": "related"
+        },
+        {
+          "from": "ARCH-topology-in-grafana",
+          "field": "related"
+        },
+        {
+          "from": "ARCH-topology-in-grafana",
+          "field": "related_decisions"
+        },
+        {
           "from": "M013",
           "field": "related_decisions"
         },
@@ -2295,6 +2319,14 @@
       "backrefs": [
         {
           "from": "ADR-020",
+          "field": "related"
+        },
+        {
+          "from": "ADR-032",
+          "field": "related"
+        },
+        {
+          "from": "ARCH-topology-in-grafana",
           "field": "related"
         },
         {
@@ -2381,6 +2413,10 @@
           "field": "related"
         },
         {
+          "from": "ADR-032",
+          "field": "related"
+        },
+        {
           "from": "ARCH-backup-and-recovery",
           "field": "related"
         },
@@ -2399,6 +2435,10 @@
         {
           "from": "ARCH-dokulab-program",
           "field": "related_decisions"
+        },
+        {
+          "from": "ARCH-topology-in-grafana",
+          "field": "related"
         },
         {
           "from": "GUIDE-adding-a-service",
@@ -3768,6 +3808,63 @@
       "backrefs": []
     },
     {
+      "id": "ADR-032",
+      "title": "Topology in Grafana: NetBox is the model, live metrics the state, Business Charts the view",
+      "summary": "Topology layers projected from NetBox and Git as bounded info series, joined with live metrics, drawn by the installed Business Charts panel; the topology exporter not adopted for now.",
+      "importance": 3,
+      "lifecycle": "active",
+      "topics": [],
+      "applies_to": [],
+      "source_paths": [],
+      "last_verified": null,
+      "review_after": null,
+      "type": "decision",
+      "status": "proposed",
+      "path": "docs/decisions/ADR-032-topology-in-grafana-netbox-is-the-model-live-metrics-the-sta.md",
+      "tags": [
+        "decision",
+        "observability",
+        "topology",
+        "grafana",
+        "netbox",
+        "network"
+      ],
+      "component": "observability",
+      "technology": null,
+      "priority": null,
+      "milestone": null,
+      "source": null,
+      "version": null,
+      "headings": [
+        "Topology in Grafana: NetBox is the model, live metrics the state, Business Charts the view",
+        "Context",
+        "Decision",
+        "Alternatives considered",
+        "Consequences"
+      ],
+      "relations": {
+        "related": [
+          "ARCH-topology-in-grafana",
+          "ADR-016",
+          "ADR-018",
+          "ADR-019",
+          "ADR-020",
+          "REF-grafana-network-topology-exporter-1-0-0-snmp-topology-discov",
+          "REF-grafana-business-charts-7-3-0-on-grafana-13-3-1"
+        ]
+      },
+      "backrefs": [
+        {
+          "from": "ARCH-topology-in-grafana",
+          "field": "related"
+        },
+        {
+          "from": "ARCH-topology-in-grafana",
+          "field": "related_decisions"
+        }
+      ]
+    },
+    {
       "id": "ARCH-backup-and-recovery",
       "title": "Backup and recovery: what covers each service, in which order it comes back, and what still has one copy",
       "summary": "Per service: data, backup mechanism, consistency, restore and its order, state, and whether a copy outside backup-pool is needed; the one-disk failure domain; follow-ups",
@@ -4448,6 +4545,10 @@
           "field": "related"
         },
         {
+          "from": "ARCH-topology-in-grafana",
+          "field": "related"
+        },
+        {
           "from": "ARCH-windmill-forms-for-homelab-iac",
           "field": "related"
         },
@@ -4690,6 +4791,87 @@
       ]
     },
     {
+      "id": "ARCH-topology-in-grafana",
+      "title": "Topology in Grafana",
+      "summary": "Four-layer topology in Grafana: sources per layer, NetBox as the model projected into VictoriaMetrics, confidence and freshness, the Business Charts view, discovery safety, work packages.",
+      "importance": 3,
+      "lifecycle": "active",
+      "topics": [],
+      "applies_to": [],
+      "source_paths": [],
+      "last_verified": null,
+      "review_after": null,
+      "type": "architecture",
+      "status": "draft",
+      "path": "docs/architecture/topology-in-grafana.md",
+      "tags": [
+        "architecture",
+        "observability",
+        "topology",
+        "grafana",
+        "netbox",
+        "network"
+      ],
+      "component": "observability",
+      "technology": null,
+      "priority": null,
+      "milestone": null,
+      "source": null,
+      "version": null,
+      "headings": [
+        "Topology in Grafana",
+        "Overview",
+        "Structure",
+        "Sources per layer",
+        "Identity and relationship model",
+        "Freshness and last known good",
+        "Visualization",
+        "Discovery safety",
+        "Key flows",
+        "Constraints",
+        "Open questions",
+        "Live reads (answered by the lead, 2026-12-12, read-only)",
+        "Decisions that are the operator's",
+        "Proposed implementation work packages, in order"
+      ],
+      "relations": {
+        "related": [
+          "ARCH-platform",
+          "ADR-016",
+          "ADR-018",
+          "ADR-019",
+          "ADR-020",
+          "ADR-032",
+          "DOC-infrastructure-inventory",
+          "REF-grafana-network-topology-exporter-1-0-0-snmp-topology-discov",
+          "REF-scanopy-the-four-topology-views-as-the-reference-experience",
+          "REF-grafana-13-node-graph-and-sql-expressions-for-topology",
+          "REF-grafana-network-map-panels-esnet-network-map-3-1-0-and-mapgl",
+          "REF-grafana-business-charts-7-3-0-on-grafana-13-3-1",
+          "REF-cilium-1-20-5-hubble-metrics-with-source-and-destination-con"
+        ],
+        "related_decisions": [
+          "ADR-016",
+          "ADR-018",
+          "ADR-032"
+        ],
+        "related_implementations": [
+          "scripts/netbox-sync.py",
+          "scripts/host-facts.py",
+          "scripts/job_metrics.py",
+          "services/observability/snmp.yml",
+          "services/observability/panels",
+          "ansible/roles/k3s/templates/cilium.yaml.j2"
+        ]
+      },
+      "backrefs": [
+        {
+          "from": "ADR-032",
+          "field": "related"
+        }
+      ]
+    },
+    {
       "id": "ARCH-windmill-forms-for-homelab-iac",
       "title": "Windmill forms for homelab-iac",
       "summary": "Design of the Windmill forms over the repository's versioned entry points: catalog, layout, fields, result page, boundaries, mocks, open questions (WP #359).",
@@ -4837,6 +5019,10 @@
       "backrefs": [
         {
           "from": "ADR-018",
+          "field": "related"
+        },
+        {
+          "from": "ARCH-topology-in-grafana",
           "field": "related"
         },
         {
@@ -8372,7 +8558,8 @@
         "Live map files",
         "Files",
         "Deploying and checking the other panels",
-        "Deploying and checking the live map"
+        "Deploying and checking the live map",
+        "What was verified, and how"
       ],
       "relations": {
         "source_paths": [
@@ -12711,6 +12898,54 @@
       ]
     },
     {
+      "id": "REF-cilium-1-20-5-hubble-metrics-with-source-and-destination-con",
+      "title": "Cilium 1.20.5 Hubble metrics with source and destination context",
+      "summary": "Hubble metric context options (sourceContext, destinationContext: workload-name, reserved-identity, …) that would give k3s workload-to-workload edges; the bounded change and its cardinality.",
+      "importance": 2,
+      "lifecycle": "active",
+      "topics": [],
+      "applies_to": [],
+      "source_paths": [],
+      "last_verified": null,
+      "review_after": null,
+      "type": "library-reference",
+      "status": "current",
+      "path": "docs/reference/external/cilium-1-20-5-hubble-metrics-with-source-and-destination-con.md",
+      "tags": [
+        "reference",
+        "external",
+        "cilium",
+        "hubble",
+        "observability",
+        "topology"
+      ],
+      "component": null,
+      "technology": "Cilium Hubble metrics",
+      "priority": null,
+      "milestone": null,
+      "source": "https://docs.cilium.io/en/stable/observability/metrics/",
+      "version": "Cilium 1.20.5 (k3s_cilium_version)",
+      "headings": [
+        "Cilium 1.20.5 Hubble metrics with source and destination context",
+        "Purpose",
+        "Usage in this project",
+        "Key APIs",
+        "Gotchas",
+        "Verification"
+      ],
+      "relations": {
+        "related_implementations": [
+          "ansible/roles/k3s/templates/cilium.yaml.j2"
+        ]
+      },
+      "backrefs": [
+        {
+          "from": "ARCH-topology-in-grafana",
+          "field": "related"
+        }
+      ]
+    },
+    {
       "id": "REF-forgejo-17-0-1-which-workflow-files-actions-reads",
       "title": "Forgejo 17.0.1: which workflow files Actions reads",
       "summary": "Forgejo runs every *.yml/*.yaml found recursively in the first existing of .forgejo/workflows, .gitea/workflows, .github/workflows; IsWorkflow matches by plain path prefix",
@@ -13058,6 +13293,49 @@
       ]
     },
     {
+      "id": "REF-grafana-13-node-graph-and-sql-expressions-for-topology",
+      "title": "Grafana 13 Node Graph and SQL expressions for topology",
+      "summary": "Native Node Graph: nodes and edges frames, fixedX/fixedY, layered/force/grid, 200 visible nodes, no groups; SQL expressions on by default, Prometheus partial support.",
+      "importance": 3,
+      "lifecycle": "active",
+      "topics": [],
+      "applies_to": [],
+      "source_paths": [],
+      "last_verified": null,
+      "review_after": null,
+      "type": "library-reference",
+      "status": "current",
+      "path": "docs/reference/external/grafana-13-node-graph-and-sql-expressions-for-topology.md",
+      "tags": [
+        "reference",
+        "external",
+        "grafana",
+        "observability",
+        "topology"
+      ],
+      "component": null,
+      "technology": "Grafana (native Node Graph visualization, SQL expressions)",
+      "priority": null,
+      "milestone": null,
+      "source": "https://grafana.com/docs/grafana/latest/panels-visualizations/visualizations/node-graph/",
+      "version": "documentation 'latest' read 2026-12-11; deployed Grafana 13.3.1 (not checked against it)",
+      "headings": [
+        "Grafana 13 Node Graph and SQL expressions for topology",
+        "Purpose",
+        "Usage in this project",
+        "Key APIs",
+        "Gotchas",
+        "Verification"
+      ],
+      "relations": {},
+      "backrefs": [
+        {
+          "from": "ARCH-topology-in-grafana",
+          "field": "related"
+        }
+      ]
+    },
+    {
       "id": "REF-grafana-business-charts-7-3-0-on-grafana-13-3-1",
       "title": "Grafana Business Charts 7.3.0 on Grafana 13.3.1",
       "summary": "Evaluation of the volkovlabs-echarts-panel plugin: maintainer, signature, advisories, code editor trust, map geometry; adopt with limits",
@@ -13098,7 +13376,112 @@
           "ansible/roles/observability"
         ]
       },
-      "backrefs": []
+      "backrefs": [
+        {
+          "from": "ADR-032",
+          "field": "related"
+        },
+        {
+          "from": "ARCH-topology-in-grafana",
+          "field": "related"
+        }
+      ]
+    },
+    {
+      "id": "REF-grafana-network-map-panels-esnet-network-map-3-1-0-and-mapgl",
+      "title": "Grafana network map panels — ESnet Network Map 3.1.0 and MapGL 2.13.5",
+      "summary": "Two community map panels evaluated for the topology views: ESnet (topology JSON in options, last release 2024-12) and MapGL (geographic, GPL-3.0); neither installed or chosen.",
+      "importance": 2,
+      "lifecycle": "active",
+      "topics": [],
+      "applies_to": [],
+      "source_paths": [],
+      "last_verified": null,
+      "review_after": null,
+      "type": "library-reference",
+      "status": "current",
+      "path": "docs/reference/external/grafana-network-map-panels-esnet-network-map-3-1-0-and-mapgl.md",
+      "tags": [
+        "reference",
+        "external",
+        "grafana",
+        "observability",
+        "topology"
+      ],
+      "component": null,
+      "technology": "Grafana panel plugins esnet-networkmap-panel and vaduga-mapgl-panel",
+      "priority": null,
+      "milestone": null,
+      "source": "https://grafana.com/api/plugins/esnet-networkmap-panel",
+      "version": "esnet-networkmap-panel 3.1.0 (2024-12-20); vaduga-mapgl-panel 2.13.5 (2026-12-11)",
+      "headings": [
+        "Grafana network map panels — ESnet Network Map 3.1.0 and MapGL 2.13.5",
+        "Purpose",
+        "Usage in this project",
+        "Key APIs",
+        "Gotchas",
+        "Verification"
+      ],
+      "relations": {},
+      "backrefs": [
+        {
+          "from": "ARCH-topology-in-grafana",
+          "field": "related"
+        }
+      ]
+    },
+    {
+      "id": "REF-grafana-network-topology-exporter-1-0-0-snmp-topology-discov",
+      "title": "Grafana network-topology-exporter 1.0.0 — SNMP topology discovery",
+      "summary": "Evaluated from source at 0929bc56: LLDP/CDP/FDB/routing walks over SNMP, edge_info metrics, snapshot, one-sided links dropped every third cycle; not adopted here (switch has no LLDP-MIB as measured).",
+      "importance": 3,
+      "lifecycle": "active",
+      "topics": [],
+      "applies_to": [],
+      "source_paths": [],
+      "last_verified": null,
+      "review_after": null,
+      "type": "library-reference",
+      "status": "current",
+      "path": "docs/reference/external/grafana-network-topology-exporter-1-0-0-snmp-topology-discov.md",
+      "tags": [
+        "reference",
+        "external",
+        "observability",
+        "network",
+        "topology",
+        "snmp"
+      ],
+      "component": null,
+      "technology": "grafana/network-topology-exporter (Go, AGPL-3.0)",
+      "priority": null,
+      "milestone": null,
+      "source": "https://github.com/grafana/network-topology-exporter",
+      "version": "v1.0.0 (2026-06-18); main at commit 0929bc5654a08ef01e53b63704a9c2d75cd84975 read",
+      "headings": [
+        "Grafana network-topology-exporter 1.0.0 — SNMP topology discovery",
+        "Purpose",
+        "Usage in this project",
+        "Key APIs",
+        "Gotchas",
+        "Verification"
+      ],
+      "relations": {
+        "related_implementations": [
+          "services/observability/snmp.yml",
+          "scripts/host-facts.py"
+        ]
+      },
+      "backrefs": [
+        {
+          "from": "ADR-032",
+          "field": "related"
+        },
+        {
+          "from": "ARCH-topology-in-grafana",
+          "field": "related"
+        }
+      ]
     },
     {
       "id": "REF-helm-charts-bundled-data-services",
@@ -13893,6 +14276,49 @@
       "backrefs": [
         {
           "from": "TASK-131",
+          "field": "related"
+        }
+      ]
+    },
+    {
+      "id": "REF-scanopy-the-four-topology-views-as-the-reference-experience",
+      "title": "Scanopy — the four topology views as the reference experience",
+      "summary": "Scanopy (AGPL-3.0, daemon plus server) draws L2, L3, workloads and applications from one scan; links only from neighbour evidence; read as the target experience, not deployed.",
+      "importance": 2,
+      "lifecycle": "active",
+      "topics": [],
+      "applies_to": [],
+      "source_paths": [],
+      "last_verified": null,
+      "review_after": null,
+      "type": "library-reference",
+      "status": "current",
+      "path": "docs/reference/external/scanopy-the-four-topology-views-as-the-reference-experience.md",
+      "tags": [
+        "reference",
+        "external",
+        "observability",
+        "network",
+        "topology"
+      ],
+      "component": null,
+      "technology": "Scanopy (Rust server and daemon, Svelte UI)",
+      "priority": null,
+      "milestone": null,
+      "source": "https://github.com/scanopy/scanopy",
+      "version": "main at commit 0b6e79db (2026-12-11); documentation at scanopy.net/docs read 2026-12-11",
+      "headings": [
+        "Scanopy — the four topology views as the reference experience",
+        "Purpose",
+        "Usage in this project",
+        "Key APIs",
+        "Gotchas",
+        "Verification"
+      ],
+      "relations": {},
+      "backrefs": [
+        {
+          "from": "ARCH-topology-in-grafana",
           "field": "related"
         }
       ]
@@ -23727,6 +24153,7 @@
       "ARCH-data-services",
       "ARCH-dokulab-program",
       "ARCH-platform",
+      "ARCH-topology-in-grafana",
       "ARCH-windmill-forms-for-homelab-iac"
     ],
     "cli-reference": [
@@ -23767,7 +24194,8 @@
       "ADR-028",
       "ADR-029",
       "ADR-030",
-      "ADR-031"
+      "ADR-031",
+      "ADR-032"
     ],
     "guide": [
       "GUIDE-adding-a-service",
@@ -23836,9 +24264,14 @@
       "ISSUE-bursts-of-full-size-frames-are-lost-on-the-way-into-the-inte"
     ],
     "library-reference": [
+      "REF-cilium-1-20-5-hubble-metrics-with-source-and-destination-con",
+      "REF-grafana-13-node-graph-and-sql-expressions-for-topology",
       "REF-grafana-business-charts-7-3-0-on-grafana-13-3-1",
+      "REF-grafana-network-map-panels-esnet-network-map-3-1-0-and-mapgl",
+      "REF-grafana-network-topology-exporter-1-0-0-snmp-topology-discov",
       "REF-helm-charts-bundled-data-services",
       "REF-plane-external-s3-garage",
+      "REF-scanopy-the-four-topology-views-as-the-reference-experience",
       "REF-wiki-js-3-4-requirements-container-settings-and-migration-fr",
       "REF-wiki-js-3-5-git-storage-navigation-and-metrics"
     ],
@@ -24086,6 +24519,7 @@
       "ARCH-data-services",
       "ARCH-dokulab-program",
       "ARCH-platform",
+      "ARCH-topology-in-grafana",
       "ARCH-windmill-forms-for-homelab-iac",
       "GUIDE-map-architecture",
       "INV-engineering-audit-2026-12-part-1-repository-architecture-sdk"
@@ -24206,6 +24640,7 @@
     "cilium": [
       "ADR-019",
       "INV-performance-audit-baseline-and-cilium-adoption-plan-2026-12",
+      "REF-cilium-1-20-5-hubble-metrics-with-source-and-destination-con",
       "TASK-041"
     ],
     "claude-code": [
@@ -24290,7 +24725,8 @@
       "ADR-023",
       "ADR-024",
       "ADR-025",
-      "ADR-026"
+      "ADR-026",
+      "ADR-032"
     ],
     "decisions": [
       "GUIDE-map-decisions"
@@ -24371,13 +24807,17 @@
       "REF-alloy-1-22-prometheus-exporter-blackbox-target-labels-and-wh",
       "REF-ansible-core-2-21-inventory-sources-that-fail-to-parse",
       "REF-bpg-proxmox-0-112-shared-nfs-storage-and-download-file",
+      "REF-cilium-1-20-5-hubble-metrics-with-source-and-destination-con",
       "REF-forgejo-17-0-1-which-workflow-files-actions-reads",
       "REF-forgejo-17-actions-workflows-of-fork-pull-requests-need-appr",
       "REF-forgejo-actions-17-0-artifact-actions-and-job-logs",
       "REF-forgejo-actions-17-runs-jobs-and-runner-queues-for-ci-metric",
       "REF-forgejo-runner-13-0-0-configuration-capacity-timeouts-contai",
       "REF-garage-v2-admin-api",
+      "REF-grafana-13-node-graph-and-sql-expressions-for-topology",
       "REF-grafana-business-charts-7-3-0-on-grafana-13-3-1",
+      "REF-grafana-network-map-panels-esnet-network-map-3-1-0-and-mapgl",
+      "REF-grafana-network-topology-exporter-1-0-0-snmp-topology-discov",
       "REF-helm-charts-bundled-data-services",
       "REF-homepage-v2-8-0-service-widgets-credentials-each-needs",
       "REF-loki-3-6-ruler-recording-rules-and-remote-write-to-victoriam",
@@ -24391,6 +24831,7 @@
       "REF-plane-external-s3-garage",
       "REF-proxmox-backup-server-4-2-unattended-installation-proxmox-ba",
       "REF-renovate-45-14-1-the-run-report-reporttype-file-and-what-it",
+      "REF-scanopy-the-four-topology-views-as-the-reference-experience",
       "REF-systemd-resolved-257-server-switching-and-routing-domains",
       "REF-truenas-25-10-7-api-boot-pool-apps-pool-and-firmware-entries",
       "REF-truenas-25-10-7-virtual-machine-api",
@@ -24453,6 +24894,10 @@
       "TASK-028"
     ],
     "grafana": [
+      "ADR-032",
+      "ARCH-topology-in-grafana",
+      "REF-grafana-13-node-graph-and-sql-expressions-for-topology",
+      "REF-grafana-network-map-panels-esnet-network-map-3-1-0-and-mapgl",
       "TASK-020",
       "TASK-026",
       "TASK-046"
@@ -24536,6 +24981,7 @@
     "hubble": [
       "ADR-019",
       "INV-performance-audit-baseline-and-cilium-adoption-plan-2026-12",
+      "REF-cilium-1-20-5-hubble-metrics-with-source-and-destination-con",
       "TASK-041",
       "TASK-100"
     ],
@@ -24734,6 +25180,8 @@
     "netbox": [
       "ADR-016",
       "ADR-018",
+      "ADR-032",
+      "ARCH-topology-in-grafana",
       "DOC-infrastructure-inventory",
       "GUIDE-disposable-vm",
       "M013",
@@ -24746,10 +25194,14 @@
     ],
     "network": [
       "ADR-019",
+      "ADR-032",
+      "ARCH-topology-in-grafana",
       "DOC-infrastructure-inventory",
       "GUIDE-map-network",
       "INV-performance-audit-baseline-and-cilium-adoption-plan-2026-12",
       "ISSUE-bursts-of-full-size-frames-are-lost-on-the-way-into-the-inte",
+      "REF-grafana-network-topology-exporter-1-0-0-snmp-topology-discov",
+      "REF-scanopy-the-four-topology-views-as-the-reference-experience",
       "TASK-031",
       "TASK-041"
     ],
@@ -24761,6 +25213,8 @@
     ],
     "observability": [
       "ADR-026",
+      "ADR-032",
+      "ARCH-topology-in-grafana",
       "GUIDE-alerts",
       "GUIDE-firewall-log-pipeline",
       "GUIDE-name-resolution-on-guests",
@@ -24769,9 +25223,14 @@
       "M026",
       "REF-alloy-1-22-loki-source-syslog-stage-geoip-and-structured-met",
       "REF-alloy-1-22-prometheus-exporter-blackbox-target-labels-and-wh",
+      "REF-cilium-1-20-5-hubble-metrics-with-source-and-destination-con",
       "REF-forgejo-actions-17-runs-jobs-and-runner-queues-for-ci-metric",
+      "REF-grafana-13-node-graph-and-sql-expressions-for-topology",
+      "REF-grafana-network-map-panels-esnet-network-map-3-1-0-and-mapgl",
+      "REF-grafana-network-topology-exporter-1-0-0-snmp-topology-discov",
       "REF-loki-3-6-ruler-recording-rules-and-remote-write-to-victoriam",
       "REF-pfsense-2-9-filterlog-format-and-remote-logging",
+      "REF-scanopy-the-four-topology-views-as-the-reference-experience",
       "TASK-020",
       "TASK-031",
       "TASK-034",
@@ -25093,13 +25552,17 @@
       "REF-alloy-1-22-prometheus-exporter-blackbox-target-labels-and-wh",
       "REF-ansible-core-2-21-inventory-sources-that-fail-to-parse",
       "REF-bpg-proxmox-0-112-shared-nfs-storage-and-download-file",
+      "REF-cilium-1-20-5-hubble-metrics-with-source-and-destination-con",
       "REF-forgejo-17-0-1-which-workflow-files-actions-reads",
       "REF-forgejo-17-actions-workflows-of-fork-pull-requests-need-appr",
       "REF-forgejo-actions-17-0-artifact-actions-and-job-logs",
       "REF-forgejo-actions-17-runs-jobs-and-runner-queues-for-ci-metric",
       "REF-forgejo-runner-13-0-0-configuration-capacity-timeouts-contai",
       "REF-garage-v2-admin-api",
+      "REF-grafana-13-node-graph-and-sql-expressions-for-topology",
       "REF-grafana-business-charts-7-3-0-on-grafana-13-3-1",
+      "REF-grafana-network-map-panels-esnet-network-map-3-1-0-and-mapgl",
+      "REF-grafana-network-topology-exporter-1-0-0-snmp-topology-discov",
       "REF-helm-charts-bundled-data-services",
       "REF-homepage-v2-8-0-service-widgets-credentials-each-needs",
       "REF-loki-3-6-ruler-recording-rules-and-remote-write-to-victoriam",
@@ -25113,6 +25576,7 @@
       "REF-plane-external-s3-garage",
       "REF-proxmox-backup-server-4-2-unattended-installation-proxmox-ba",
       "REF-renovate-45-14-1-the-run-report-reporttype-file-and-what-it",
+      "REF-scanopy-the-four-topology-views-as-the-reference-experience",
       "REF-systemd-resolved-257-server-switching-and-routing-domains",
       "REF-truenas-25-10-7-api-boot-pool-apps-pool-and-firmware-entries",
       "REF-truenas-25-10-7-virtual-machine-api",
@@ -25241,6 +25705,9 @@
       "GUIDE-home-assistant-the-vm-first-sign-in-devices-backups-and-rest",
       "TASK-040"
     ],
+    "snmp": [
+      "REF-grafana-network-topology-exporter-1-0-0-snmp-topology-discov"
+    ],
     "sops": [
       "ADR-004",
       "TASK-011"
@@ -25295,6 +25762,15 @@
     ],
     "toolkit": [
       "TASK-110"
+    ],
+    "topology": [
+      "ADR-032",
+      "ARCH-topology-in-grafana",
+      "REF-cilium-1-20-5-hubble-metrics-with-source-and-destination-con",
+      "REF-grafana-13-node-graph-and-sql-expressions-for-topology",
+      "REF-grafana-network-map-panels-esnet-network-map-3-1-0-and-mapgl",
+      "REF-grafana-network-topology-exporter-1-0-0-snmp-topology-discov",
+      "REF-scanopy-the-four-topology-views-as-the-reference-experience"
     ],
     "traefik": [
       "GUIDE-tracing-a-failed-request",

@@ -88,7 +88,7 @@
         "x": 0,
         "y": 0,
         "w": 16,
-        "h": 18
+        "h": 20
       },
       "timeFrom": "30s",
       "description": "Each arc is one blocked inbound attempt on the Internet side (pfSense block or reject), drawn once, at its own time, replayed about 15 s behind the firewall: the dashboard asks Loki every 10 s for the last 30 s and the panel spreads what is new over the next interval. Blocked traffic is not a confirmed attack. Arcs are illustrative, not the route the packets took; locations are approximate GeoIP estimates and a source address can be spoofed. The status line counts what was drawn, merged and not drawn over the last 5 minutes.",
@@ -128,7 +128,7 @@
       "transparent": true,
       "gridPos": {
         "x": 0,
-        "y": 18,
+        "y": 20,
         "w": 16,
         "h": 1
       },
@@ -150,7 +150,7 @@
         "x": 16,
         "y": 0,
         "w": 8,
-        "h": 6
+        "h": 10
       },
       "timeFrom": "1h",
       "hideTimeOverride": true,
@@ -285,9 +285,9 @@
       },
       "gridPos": {
         "x": 16,
-        "y": 6,
+        "y": 10,
         "w": 8,
-        "h": 6
+        "h": 11
       },
       "timeFrom": "1h",
       "hideTimeOverride": true,
@@ -590,10 +590,10 @@
         "uid": "prometheus"
       },
       "gridPos": {
-        "x": 16,
-        "y": 12,
-        "w": 8,
-        "h": 7
+        "x": 0,
+        "y": 32,
+        "w": 12,
+        "h": 9
       },
       "timeFrom": "1h",
       "hideTimeOverride": true,
@@ -752,9 +752,9 @@
       },
       "gridPos": {
         "x": 0,
-        "y": 19,
-        "w": 5,
-        "h": 7
+        "y": 21,
+        "w": 16,
+        "h": 6
       },
       "timeFrom": "1h",
       "hideTimeOverride": true,
@@ -842,10 +842,10 @@
         "uid": "prometheus"
       },
       "gridPos": {
-        "x": 5,
-        "y": 19,
-        "w": 3,
-        "h": 7
+        "x": 16,
+        "y": 21,
+        "w": 8,
+        "h": 6
       },
       "timeFrom": "6h",
       "hideTimeOverride": true,
@@ -906,10 +906,10 @@
         "uid": "loki"
       },
       "gridPos": {
-        "x": 8,
-        "y": 19,
-        "w": 5,
-        "h": 7
+        "x": 12,
+        "y": 32,
+        "w": 12,
+        "h": 9
       },
       "timeFrom": "1h",
       "hideTimeOverride": true,
@@ -1018,10 +1018,10 @@
         "uid": "-- Dashboard --"
       },
       "gridPos": {
-        "x": 13,
-        "y": 19,
-        "w": 7,
-        "h": 7
+        "x": 0,
+        "y": 41,
+        "w": 24,
+        "h": 9
       },
       "targets": [
         {
@@ -1348,10 +1348,10 @@
         "uid": "prometheus"
       },
       "gridPos": {
-        "x": 20,
-        "y": 19,
-        "w": 4,
-        "h": 7
+        "x": 0,
+        "y": 27,
+        "w": 24,
+        "h": 5
       },
       "timeFrom": "1h",
       "hideTimeOverride": true,
@@ -1509,7 +1509,7 @@
           "fields": "",
           "values": false
         },
-        "orientation": "vertical",
+        "orientation": "horizontal",
         "textMode": "value_and_name",
         "colorMode": "background",
         "graphMode": "none",

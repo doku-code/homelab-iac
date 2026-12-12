@@ -53,6 +53,7 @@ replaces it, it is not rewritten. New one: `.venv/bin/harness new decision "<tit
 | ADR-029 | [Git and Forgejo hold the documentation; Wiki.js is its one portal](../decisions/ADR-029-git-and-forgejo-hold-the-documentation-wiki-js-is-its-one-po.md) | proposed | 2026-12-07 |  |
 | ADR-030 | [OpenProject owns the operational backlog after the cutover; Git keeps desired state, decisions and evidence](../decisions/ADR-030-openproject-owns-the-operational-backlog-after-the-cutover-g.md) | proposed | 2026-12-07 | replaces ADR-022 |
 | ADR-031 | [OpenProject coordinates independent project agents; a dispatcher finds actionable work; operator decisions are read from OpenProject](../decisions/ADR-031-openproject-coordinates-independent-project-agents-a-dispatc.md) | accepted | 2026-12-09 |  |
+| ADR-032 | [Topology in Grafana: NetBox is the model, live metrics the state, Business Charts the view](../decisions/ADR-032-topology-in-grafana-netbox-is-the-model-live-metrics-the-sta.md) | proposed | 2026-12-11 |  |
 <!-- map:decisions:end -->
 
 Which decision governs which concern: [architecture map](architecture-map.md), "Responsibilities".
