@@ -37,16 +37,17 @@ Nothing else is drawn in that band.
 ## Queries
 
 The panels send the same four instant queries to VictoriaMetrics, on the model's series only:
-- `tlast_over_time(homelab_topology_node_info[7d])`
-- `tlast_over_time(homelab_topology_edge_info[7d])`
+- `tlast_over_time(homelab_topology_node_info[7d]) == on (id) group_left max by (id) (tlast_over_time(homelab_topology_node_info[7d]))`
+- the same for `homelab_topology_edge_info`
 - `last_over_time(homelab_topology_last_seen_timestamp_seconds[7d])`
 - `last_over_time(homelab_topology_snapshot_timestamp_seconds[7d])`
 
-The seven-day window means a failed run empties nothing. When an entity's label set changed within those seven days,
-the set pushed last is drawn, once. A guest that moved to another host within the seven days is drawn only in the host
-its newest label set names (`parent`), although its old host's containment is still in the window. As a last guard, the
-panel keeps the first of any repeated id and drops any link whose end is not drawn, because ECharts' graph draws nothing
-when either happens. No live state from another exporter is joined: "state" means current or stale.
+The seven-day window means a failed run empties nothing. The first two keep, per `id`, only the series pushed last: an
+entity whose labels changed (a guest moved to another host) would otherwise appear twice for up to seven days. A guest
+that moved is drawn only in the host its newest label set names (`parent`), although its old host's containment is still
+in the window. As a last guard, the panel keeps the first of any repeated id and drops any link whose end is not drawn,
+because ECharts' graph draws nothing when either happens. No live state from another exporter is joined: "state" means
+current or stale.
 
 ## Encodings
 
