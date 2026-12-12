@@ -5363,11 +5363,12 @@
     {
       "id": "GUIDE-alerts",
       "title": "Alerts: what fires, what to read first",
-      "summary": "What the alerts added after the 2026-12-07 outage mean and what to read first, the inhibitions, Kubernetes rules without kube-state-metrics, the safe delivery test.",
+      "summary": "What the alerts added after the 2026-12-07 outage mean and what to read first, the inhibitions, Kubernetes rules without kube-state-metrics, the safe delivery test, the platform's own metrics.",
       "importance": 3,
       "lifecycle": "active",
       "topics": [
         "alerts",
+        "self-monitoring",
         "vmalert",
         "alertmanager",
         "inhibition",
@@ -5383,7 +5384,9 @@
         "services/observability/infrastructure.alloy",
         "ansible/roles/alloy_agent",
         "scripts/access-probes.py",
-        "ansible/vars/dns.yml"
+        "ansible/vars/dns.yml",
+        "services/observability/dashboards/Infrastructure/observability-platform.json",
+        "scripts/grafana-dashboards.py"
       ],
       "last_verified": null,
       "review_after": null,
@@ -5426,11 +5429,13 @@
         "3. vmalert fires it, Alertmanager holds it.                                   expected: firing, then: EtcdNoLeader critical active",
         "4. Discord: \"[FIRING:1] EtcdNoLeader critical\", \"The etcd member on alert-delivery-test has no leader ...\"",
         "5. Removal.                                                                   expected: 204, then within about 6 minutes [RESOLVED] and 0",
+        "The platform's own metrics (#426)",
         "Not verified until read live"
       ],
       "relations": {
         "related": [
           "ADR-020",
+          "GUIDE-firewall-log-pipeline",
           "GUIDE-name-resolution-on-guests",
           "GUIDE-tracing-a-failed-request",
           "TASK-104"
@@ -5442,7 +5447,9 @@
           "services/observability/infrastructure.alloy",
           "ansible/roles/alloy_agent",
           "scripts/access-probes.py",
-          "ansible/vars/dns.yml"
+          "ansible/vars/dns.yml",
+          "services/observability/dashboards/Infrastructure/observability-platform.json",
+          "scripts/grafana-dashboards.py"
         ]
       },
       "backrefs": []
@@ -5952,7 +5959,12 @@
           "ansible/roles/observability/templates/loki.yml.j2"
         ]
       },
-      "backrefs": []
+      "backrefs": [
+        {
+          "from": "GUIDE-alerts",
+          "field": "related"
+        }
+      ]
     },
     {
       "id": "GUIDE-garage",

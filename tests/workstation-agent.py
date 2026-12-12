@@ -275,6 +275,11 @@ def test_other_hosts_unchanged(head, base):
         pipeline = "\n" + (ROOT / "services/observability/firewall-log.alloy").read_text().rstrip("\n") + "\n"
         assert (pipeline in text) == (host == "infra-observability-01"), f"{host}: the firewall log pipeline belongs to the observability VM only"
         text = text.replace(pipeline, "")
+        # The platform's own metrics (#426): a block of its own in infrastructure.alloy, on the observability VM only,
+        # checked by tests/observability.py (platform_metrics).
+        own = re.compile(r"(?s)// BEGIN observability self-metrics.*?// END observability self-metrics\n\n")
+        assert bool(own.search(text)) == (host == "infra-observability-01"), f"{host}: the platform's own metrics belong to the observability VM only"
+        text = own.sub("", text)
         changed = [line[2:] for line in difflib.ndiff(base[host].splitlines(), text.splitlines()) if line[:2] in ("+ ", "- ")]
         for line in changed:
             allowed = [why for why, pattern in LATER.get(host, []) if pattern.fullmatch(line)]
