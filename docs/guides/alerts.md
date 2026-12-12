@@ -1,16 +1,16 @@
 ---
 id: GUIDE-alerts
 title: "Alerts: what fires, what to read first"
-summary: What the alerts added after the 2026-12-07 outage mean and what to read first, the inhibitions, Kubernetes rules without kube-state-metrics, the safe delivery test.
+summary: What the alerts added after the 2026-12-07 outage mean and what to read first, the inhibitions, Kubernetes rules without kube-state-metrics, the safe delivery test, the platform's own metrics.
 type: guide
 status: current
 importance: 3
 created: 2026-12-07
-updated: 2026-12-09
+updated: 2026-12-12
 tags: [guide, observability, alerting, kubernetes, etcd]
-topics: [alerts, vmalert, alertmanager, inhibition, kube-state-metrics, etcd, memory]
-related: [ADR-020, GUIDE-name-resolution-on-guests, GUIDE-tracing-a-failed-request, TASK-104]
-source_paths: [services/observability/alerts.yml, ansible/roles/observability/templates/alertmanager.yml.j2, services/observability/kube-state-metrics.yaml, services/observability/infrastructure.alloy, ansible/roles/alloy_agent, scripts/access-probes.py, ansible/vars/dns.yml]
+topics: [alerts, self-monitoring, vmalert, alertmanager, inhibition, kube-state-metrics, etcd, memory]
+related: [ADR-020, GUIDE-firewall-log-pipeline, GUIDE-name-resolution-on-guests, GUIDE-tracing-a-failed-request, TASK-104]
+source_paths: [services/observability/alerts.yml, ansible/roles/observability/templates/alertmanager.yml.j2, services/observability/kube-state-metrics.yaml, services/observability/infrastructure.alloy, ansible/roles/alloy_agent, scripts/access-probes.py, ansible/vars/dns.yml, services/observability/dashboards/Infrastructure/observability-platform.json, scripts/grafana-dashboards.py]
 ---
 
 # Alerts: what fires, what to read first
@@ -393,6 +393,69 @@ curl -sS -G "$VM:9093/api/v2/alerts" --data-urlencode 'filter=node="alert-delive
 (`tests/observability.py` fails if one starts to), so the synthetic series never appears on a panel; they carry
 `instance` or `node` `alert-delivery-test` (a name no host has) and `job="delivery-test"` where the rule allows it,
 and `delete_series` removes them from the history as well, with the `ALERTS` series vmalert wrote for them.
+
+## The platform's own metrics (#426)
+
+The observability VM reports on itself. `services/observability/infrastructure.alloy` (block "observability
+self-metrics", the VM's agent only) reads the six components once a minute, each through an allow-list of metric
+names; nothing new runs and no port is opened: VictoriaMetrics scrapes nothing, the agent does.
+
+| Component | Read at | job | Kept | Series (estimate) |
+|---|---|---|---|---|
+| VictoriaMetrics | `127.0.0.1:8428` | `victoria-metrics` | rows received and ignored, new and active series, slow and concurrent queries, data size, free disk, the query-duration summary (p50 and p97, six series) | 50 (read live: the hour's metric ids once) |
+| vmalert | `127.0.0.1:8880` | `vmalert` | iterations and missed ones per group, execution, remote-write and notification errors | 37 (read live) |
+| Alertmanager | `127.0.0.1:9093` | `alertmanager` | alerts by state, notifications sent and failed for the configured integration only (`discord`: the binary knows many more, 252 series for one receiver), config reload | 12 |
+| Loki | `127.0.0.1:3100` | `loki` | lines and bytes received, lines discarded, streams, the ruler's evaluations (`loki_prometheus_rule_*`) and its remote write queue (`loki_ruler_wal_prometheus_remote_storage_*`), durations of the push and query routes | 115 |
+| Grafana | `127.0.0.1:3000` | `grafana` | queries per data source, their errors and latency (`grafana_plugin_request_*`, `endpoint="queryData"`), the panel query path's duration, response status | 75 |
+| Alloy | its own exporter | `alloy` | component health, the two write queues, dropped lines, the syslog listener | 23 (read live) |
+
+About 310 series, 2.4 % of the 12,929 of 2026-12-12, one sample a minute each. Every component also keeps
+`up` and its process's `process_resident_memory_bytes` and `process_cpu_seconds_total` (Alloy: its `alloy_resources_*`):
+those are the containers' CPU and memory. Their network and disk per container have no source on this VM; cAdvisor was
+not added (it needs the container runtime's socket and keeps about thirty series per container); the VM's own CPU, memory,
+disk and network are the node series that were already there. A histogram keeps the routes and handlers someone waits for
+(`loki_api_v1_push`, `loki_api_v1_query`, `loki_api_v1_query_range`; Grafana's `/api/ds/query`) and the buckets from 50 ms
+to 10 s, enough for a p50 and a p95 (`tests/observability.py`, `platform_metrics`). Grafana's `/metrics` answers by default
+(no `[metrics]` section in `grafana.ini`, nothing changed there) on the published port, LAN only.
+
+The dashboard **Observability** (folder Infrastructure, `scripts/grafana-dashboards.py`, refresh one minute): health per
+component, ingestion and growth (samples a second, active and new series, storage and growth over a day, log lines and
+bytes), query latency (p50 and p95 for each of the three, slow and concurrent queries), what is dropped or refused, the
+write queues, the syslog listener, and the VM's processor, memory, filesystems and network.
+
+Ten alerts, group `observability-platform` (all `increase_prometheus` on counters; none fires on an empty database
+except the one that says the platform has stopped reporting):
+
+| Alert | Fires when | Why it is quiet at the baseline |
+|---|---|---|
+| `ObservabilityComponentDown` (critical) | a component's `up` is 0 for 5 minutes | all six answer |
+| `ObservabilityComponentNotScraped` | fewer than six `up` series for 10 minutes (the agent stopped or lost a block) | six series |
+| `ObservabilityNotIngesting` (critical) | under 1 sample a second for 10 minutes | about 215 a second (12,929 series a minute) |
+| `ObservabilityLogsNotIngesting` | no log line for 30 minutes | every host's journal and the firewall write continuously |
+| `ObservabilityRemoteWriteFailing` | the agent's (`prometheus_remote_storage_*`) or the ruler's (`loki_ruler_wal_prometheus_remote_storage_*`) remote write fails for 10 minutes | the receiver is on the same VM |
+| `ObservabilityLogsDropped` | lines dropped by the agent or refused by Loki for 15 minutes | none dropped since #415 |
+| `ObservabilityLokiRulerFailing` | a rule group fails to evaluate for 10 minutes (a result over the group's limit counts) | #416's groups evaluate |
+| `ObservabilityAlertDeliveryFailing` | notifications failed in 30 minutes, for 15 | Discord's webhook answers |
+| `ObservabilitySeriesJump` | active series over 1.3 times those of a day ago, for 30 minutes | a rollout changes under 10 % |
+| `ObservabilityLogVolumeJump` | the hour's log rate over 4 times the same hour a day ago, above 500 B/s | wide: a scan wave is about double |
+
+Memory and disk exhaustion of the VM are the generic rules `MemoryAvailableLow`, `MemoryAvailableCritical`,
+`DiskFillingUp` and `DiskAlmostFull`, which have no instance filter. What the platform cannot say about itself: if
+VictoriaMetrics or vmalert is down these rules do not run (`HostSilent` of the other hosts and the Homepage cards remain).
+
+**Read live, 2026-12-12 (the lead, each component's `/metrics` on the VM's loopback):** every VictoriaMetrics, vmalert
+and Alloy name kept here, Loki's distributor, ingester and `loki_prometheus_rule_*` names (this release's prefix is
+`loki_`), its request durations with the three routes and bounds 0.005 to 100, Grafana's `grafana_build_info`,
+`grafana_api_response_status_total` and the `/api/ds/query` durations, and the plugin series
+`grafana_plugin_request_*`. Two names written from the documentation were wrong and are corrected: the ruler's queue is
+`loki_ruler_wal_prometheus_remote_storage_*`, and Grafana has no `grafana_datasource_request_*`. `loki_discarded_*` is absent
+until something is discarded, as for any counter nothing incremented.
+
+**Still unproven until deployed:** the series count after the keep rules (the table is an estimate), the thresholds of
+`ObservabilitySeriesJump` and `ObservabilityLogVolumeJump` (chosen wide, not measured), that none of the ten fires on real
+data, and Grafana answering `/metrics` without sign-in through the published port. Check each panel after
+`make observability-agents OBSERVABILITY_AGENTS_APPROVED=yes` and the dashboards' deployment, and compare
+`count({job=~"victoria-metrics|vmalert|alertmanager|loki|grafana|alloy"})` with the table.
 
 ## Not verified until read live
 

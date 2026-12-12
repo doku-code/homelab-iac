@@ -595,7 +595,7 @@ def hm(text):
 # empty is right for them. tests: every count(/sum( comparison of alerts.yml is in one of the two.
 EMPTY_FIRES = {"PostgresNoPrimary", "PostgresMemberMissing", "PostgresSingleMember", "KubernetesControlPlaneDegraded",
                "KubernetesNodesLost", "EtcdMembersMissing", "EtcdQuorumAtRisk", "PBSWeeklyBackupSeriesMissing",
-               "KubernetesMetricsSourceMissing"}
+               "KubernetesMetricsSourceMissing", "ObservabilityComponentNotScraped"}
 EMPTY_IS_SILENT = {
     "TrueNASNewCriticalAlert": "a rise of the count; no TrueNAS series is TrueNASSilent / TrueNASMetricsMissing",
     "EtcdWalFsyncSlow": "a latency per member; no etcd series is KubernetesMetricsSourceMissing",
@@ -607,6 +607,13 @@ EMPTY_IS_SILENT = {
     "PostgreSQLWALArchiveUnreported": "an expectation the members export, unless the archiver's series are counted: "
                                       "with no member reporting at all there is no expectation, which is "
                                       "PostgreSQLBackupUnobserved's case",
+    "ObservabilityNotIngesting": "a rate of the platform's own counter: no series is ObservabilityComponentNotScraped",
+    "ObservabilityLogsNotIngesting": "a rate of Loki's own counter: no series is ObservabilityComponentNotScraped",
+    "ObservabilityRemoteWriteFailing": "a rate of failures: none is the healthy case",
+    "ObservabilityLogsDropped": "a count of dropped lines: none is the healthy case",
+    "ObservabilityLokiRulerFailing": "a count of failed evaluations: none is the healthy case",
+    "ObservabilityAlertDeliveryFailing": "a count of failed notifications: none is the healthy case",
+    "ObservabilityLogVolumeJump": "a ratio of the platform's own counter: no series is ObservabilityComponentNotScraped",
     "OsPatchRebootPendingLong": "a count of hosts per class waiting for a reboot: none is the healthy case; no report "
                                 "at all is OsPatchReportStale",
 }
@@ -633,6 +640,7 @@ def fixture_rules():
     healthy += [series_of(0, noon, {"__name__": "pbs_snapshot_vm_last_timestamp", "job": "pbs", "namespace": "doku-lab/k3s",
                                     "vm_id": str(n)}) for n in (1, 2, 3)]
     healthy += [series_of(0, noon, {"__name__": "up", "job": job}) for job in ("kube-state-metrics", "cilium")]
+    healthy += [series_of(0, noon, {"__name__": "up", "job": job}) for job in ("victoria-metrics", "vmalert", "alertmanager", "loki", "grafana", "alloy")]
     healthy += [series_of(0, noon, {"__name__": name}) for name in ("kubelet_running_pods", "container_memory_working_set_bytes")]
     for name in sorted(EMPTY_FIRES):
         assert not firing(rules[name], healthy, noon), f"{name} fires when all is well"
@@ -1276,6 +1284,124 @@ def geoip_rules():
     print("PASS: the GeoIP database alerts (#406) read only alloy-geoip's series: stale beyond 45 days or a placeholder, per database; a failed run, none for 25 days, none at all")
 
 
+def platform_metrics():
+    """The platform reports on itself (#426): the six components' own metrics are collected by the agent on the VM through
+    allow-lists, one dashboard and a few alerts ask only for what is kept, and none of the alerts fires at the baseline."""
+    infra = (OBS / "infrastructure.alloy").read_text()
+    block = infra.split("// BEGIN observability self-metrics")[1].split("// END observability self-metrics")[0]
+    compose = yaml.safe_load(render_vm("compose.yml.j2"))["services"]
+    published = {name: int(port.split(":")[1]) for name, s in compose.items() for port in s.get("ports", [])}
+    assert published == {"victoria-metrics": 8428, "vmalert": 8880, "alertmanager": 9093, "loki": 3100, "grafana": 3000}, published
+    expected = {"victoria-metrics": 8428, "vmalert": 8880, "alertmanager": 9093, "loki": 3100, "grafana": 3000}
+    scrapes = re.findall(r'prometheus.scrape "obs_(\w+)" \{\n\s*targets\s*=\s*(.+)\n\s*job_name\s*=\s*"([\w-]+)"\n\s*scrape_interval = "(\w+)"\n\s*forward_to\s*=\s*\[prometheus.relabel.obs_(\w+).receiver\]', block)
+    assert [s[2] for s in scrapes] == ["victoria-metrics", "vmalert", "alertmanager", "loki", "grafana", "alloy"], scrapes
+    for name, targets, job, interval, relabel in scrapes:
+        assert interval == "60s" and relabel == name, (job, interval)
+        if job != "alloy":
+            assert targets == f'[{{"__address__" = "127.0.0.1:{expected[job]}", "instance" = "{job}"}}]', (job, targets)
+    assert "prometheus.exporter.self" in block and "http_listen" not in block, "no port is opened for the agent's own metrics"
+    relabels = dict(re.findall(r'prometheus.relabel "obs_(\w+)" \{(.*?)\n\}\n', block, re.S))
+    assert set(relabels) == {s[0] for s in scrapes}
+    keep = {}
+    for name, body in relabels.items():
+        assert "forward_to = [prometheus.remote_write.default.receiver]" in body
+        (regex,) = keep_regexes(body)
+        keep[name] = regex
+        assert "up" in regex.split("|")[0:2] or regex.startswith("up|"), f"{name}: up is kept: the component's state"
+        assert (".*" not in regex) and (".+" not in regex or name == "alloy"), f"{name}: an allow-list names its families"
+        if "_bucket" in regex:
+            # a histogram keeps what a p50 and a p95 read: only some routes or handlers, and no thin buckets at both ends
+            assert name in ("loki", "grafana") and "__tmp_keep" in body and 'action        = "labeldrop"' in body, name
+            thin = re.search(r'source_labels = \["__name__", "le"\]\n\s*regex\s*=\s*"([^"]+)"\n\s*action\s*=\s*"drop"', body).group(1)
+            assert not re.fullmatch(r".+_bucket;(0\\.05|0\\.1|0\\.25|0\\.5|1|2\\.5|5|10|\+Inf)", "x_bucket;0.5"), "sanity"
+            for le in ("0.05", "0.1", "0.25", "0.5", "1", "2.5", "5", "10", "+Inf"):
+                assert not re.fullmatch(thin.replace("\\\\", "\\"), f"x_bucket;{le}"), f"{name}: the bucket {le} is kept"
+    union = "|".join(f"(?:{r})" for r in keep.values())
+    # Read from the running components (review of 2026-12-12): Loki's ruler queue is not prometheus_remote_storage_*, and Grafana serves
+    # its data sources through the plugin path; Alertmanager keeps only the integrations the configuration uses.
+    assert "loki_ruler_wal_prometheus_remote_storage_(samples_total|samples_failed_total|samples_dropped_total|samples_pending)" in keep["loki"]
+    assert not re.search(r"(?<!wal_)prometheus_remote_storage", keep["loki"]), "Loki has no prometheus_remote_storage_* of its own"
+    assert "datasource_request" not in keep["grafana"] and "plugin_request_total" in keep["grafana"] and "plugin_request_duration_seconds_(bucket|sum|count)" in keep["grafana"]
+    assert "milliseconds" not in keep["grafana"], "the seconds series only, not its _milliseconds twin"
+    assert 'regex         = "grafana_plugin_request(_duration_seconds_(bucket|sum|count)|_total);queryData"' in relabels["grafana"], "queryData only"
+    for bound in ("60", "120", "300", "600"):
+        assert re.search(rf"\|{bound}\|", re.search(r'"__name__", "le"\]\n\s*regex\s*=\s*"([^"]+)"', relabels["grafana"]).group(1) + "|"), bound
+    receivers = yaml.safe_load(render_vm("alertmanager.yml.j2"))["receivers"]
+    integrations = {key[:-len("_configs")] for receiver in receivers for key in receiver if key.endswith("_configs")}
+    (kept,) = re.findall(r'regex\s*=\s*"alertmanager_notifications\(_failed\)\?_total;([\w|()]+)"', relabels["alertmanager"])
+    assert set(kept.strip("()").split("|")) == integrations and integrations, f"Alertmanager keeps {kept}, the configuration uses {integrations}"
+
+    # The one thing Grafana needs for this is already its default: no [metrics] section, so the endpoint answers.
+    grafana = configparser.RawConfigParser()
+    grafana.read_string(render_vm("grafana.ini.j2"))
+    assert not grafana.has_section("metrics") or grafana["metrics"].get("enabled", "true") != "false"
+    assert "metrics" not in compose["grafana"].get("environment", {}) and "docker.sock" not in render_vm("compose.yml.j2"), "no cAdvisor"
+
+    def names(query):
+        """Metric names a query asks for: the bare ones and the alternatives of a {__name__=~"(a|b)_x"} matcher."""
+        found = []
+        for alternatives, rest in re.findall(r'__name__=~"\(([\w|]+)\)(\w+)"', query):
+            found += [a + rest for a in alternatives.split("|")]
+        stripped = re.sub(r'"[^"]*"', '""', query)
+        return found + re.findall(r"\b(?:vm|vmalert|alertmanager|loki|grafana|alloy|prometheus_remote_storage|process|cortex)_[a-z0-9_]+", stripped)
+
+    board = json.loads((OBS / "dashboards/Infrastructure/observability-platform.json").read_text())
+    assert board["uid"] == "observability-platform" and board["title"] == "Observability" and board["refresh"] == "1m"
+    queries = [t["expr"] for panel in board["panels"] for t in panel.get("targets", [])]
+    assert all(panel["datasource"]["uid"] == "prometheus" for panel in board["panels"] if panel["type"] != "row"), "VictoriaMetrics only"
+    assert len(queries) >= 30 and len([p for p in board["panels"] if p["type"] == "row"]) == 6
+    groups = {g["name"]: g["rules"] for g in yaml.safe_load((OBS / "alerts.yml").read_text())["groups"]}
+    mine = groups["observability-platform"]
+    assert [r["alert"] for r in mine] == ["ObservabilityComponentDown", "ObservabilityComponentNotScraped", "ObservabilityNotIngesting",
+                                          "ObservabilityLogsNotIngesting", "ObservabilityRemoteWriteFailing", "ObservabilityLogsDropped",
+                                          "ObservabilityLokiRulerFailing", "ObservabilityAlertDeliveryFailing", "ObservabilitySeriesJump",
+                                          "ObservabilityLogVolumeJump"]
+    for rule in mine:
+        assert rule["labels"]["severity"] in ("warning", "critical") and rule["annotations"]["summary"] and rule["for"]
+        assert balanced(rule["expr"]) and "increase(" not in rule["expr"], f"{rule['alert']}: increase_prometheus, as the other counters' rules"
+        queries.append(rule["expr"])
+    asked = {name for query in queries for name in names(query)}
+    assert len(asked) >= 30, sorted(asked)
+    for name in sorted(asked):
+        assert re.fullmatch(union, name), f"{name} is dropped by the platform's allow-lists"
+    # What each query is attributed to is the job that keeps it: a job label that names another component would find nothing.
+    owner = {"vm_": "victoria-metrics", "vmalert_": "vmalert", "alertmanager_": "alertmanager", "grafana_": "grafana", "loki_distributor": "loki",
+             "loki_discarded": "loki", "loki_ingester": "loki", "loki_request": "loki", "loki_write": "alloy", "loki_source": "alloy", "loki_process": "alloy",
+             "alloy_": "alloy", "loki_ruler_wal": "loki", "prometheus_remote_storage": "alloy"}
+    for query in queries:
+        for name in names(query):
+            for prefix, job in owner.items():
+                if name.startswith(prefix):
+                    for found in re.findall(rf'\b{name}(?:_bucket)?\{{[^}}]*job="([^"]+)"', query):
+                        assert found == job, f"{name} is {job}'s, the query asks job={found}"
+
+    # None would fire at the baseline read on 2026-12-12 (12,929 series, one sample a minute each; about 215 samples a second).
+    baseline = {"samples_per_second": 12929 / 60, "components": 6}
+    thresholds = {r["alert"]: r["expr"] for r in mine}
+    assert baseline["samples_per_second"] > 100 * float(re.search(r"< (\d+)$", thresholds["ObservabilityNotIngesting"]).group(1))
+    assert "< 6" in thresholds["ObservabilityComponentNotScraped"] and baseline["components"] == 6
+    assert "== 0" in thresholds["ObservabilityComponentDown"] and "> 1.3 *" in thresholds["ObservabilitySeriesJump"] and "> 4 *" in thresholds["ObservabilityLogVolumeJump"]
+    # Evaluated: all six answering is quiet; one down names itself; one missing from the scrape (or all of them) fires the other.
+    noon = hm("12:00")
+    six = ("victoria-metrics", "vmalert", "alertmanager", "loki", "grafana", "alloy")
+    well = [series_of(0, noon, {"__name__": "up", "job": job}) for job in six]
+    for name in ("ObservabilityComponentDown", "ObservabilityComponentNotScraped"):
+        (rule,) = [r for r in mine if r["alert"] == name]
+        assert not firing(rule, well, noon), f"{name} fires when all six answer"
+    (down,) = [r for r in mine if r["alert"] == "ObservabilityComponentDown"]
+    (missing,) = [r for r in mine if r["alert"] == "ObservabilityComponentNotScraped"]
+    hurt = [s for s in well if s[0]["job"] != "loki"] + [series_of(0, noon, {"__name__": "up", "job": "loki"}, 0.0)]
+    assert firing(down, hurt, noon) == {(("job", "loki"),)}
+    assert firing(missing, [s for s in well if s[0]["job"] != "alloy"], noon) == {()} and firing(missing, [], noon) == {()}
+    # Memory and disk exhaustion of this VM are the generic host rules, with no instance filter that could leave it out.
+    for name in ("MemoryAvailableLow", "MemoryAvailableCritical", "DiskFillingUp", "DiskAlmostFull"):
+        (rule,) = [r for r in groups["hosts"] if r["alert"] == name]
+        assert "instance" not in re.sub(r"\{\{.*?\}\}", "", rule["expr"]), name
+    print("PASS: the platform's own metrics: six components scraped on the ports Compose publishes, one minute, allow-lists per component "
+          f"({len(asked)} metric names asked, none dropped), histograms thinned to a p50 and a p95, nothing opened on Grafana or Alloy, "
+          f"no cAdvisor; one dashboard of {len(board['panels'])} panels from VictoriaMetrics only; {len(mine)} alerts below the baseline")
+
+
 def firewall_metrics():
     """The firewall events' per-minute metrics (work package #416): Loki's ruler records six series and writes them to the
     VictoriaMetrics of the same VM. Names and labels are the contract the Security Operations page is built on."""
@@ -1356,7 +1482,7 @@ def dashboard_folders():
     assert {name: board["uid"] for name, board in boards.items()} == {name: name for name in [
         "homelab-overview", "pfsense", "switch", "proxmox-hosts", "virtual-machines", "kubernetes", "postgresql", "truenas",
         "service-health", "accessibility", "ci", "versions", "backups", "os-patching", "security-operations",
-        "firewall-analytics"]}, "a uid never changes"
+        "firewall-analytics", "observability-platform"]}, "a uid never changes"
     titles = [board["title"] for board in boards.values()]
     assert len(set(titles)) == len(titles) and max(len(t) for t in titles) <= 20, titles
     # No refresh faster than what it reads is collected: everything is read every 60 s (the switch too, since #319).
@@ -1494,6 +1620,7 @@ def charts_and_collectors():
     copy_rules = vm_tasks["Copy the log alerts"]["ansible.builtin.copy"]
     assert copy_rules["src"].endswith("services/observability/log-alerts.yml") and copy_rules["dest"].endswith("/loki/rules/fake/log-alerts.yml")
     firewall_metrics()
+    platform_metrics()
 
     # Alloy in the cluster: one Deployment, no host access, least-privilege rules.
     docs, text = render("alloy", "alloy", "OBS_GRAFANA_LABS_REPO", "OBS_ALLOY_CHART", "alloy.yaml")
@@ -1509,7 +1636,7 @@ def charts_and_collectors():
     # What needs no Kubernetes runs on the observability VM (outage proof of 2026-12-02): the switch, pfSense, the
     # edge pair and every probe of an address outside the cluster.
     infra = (OBS / "infrastructure.alloy").read_text()
-    assert "/proxy/" not in cluster and len(keep_regexes(cluster)) == 14 and len(keep_regexes(infra)) == 7
+    assert "/proxy/" not in cluster and len(keep_regexes(cluster)) == 14 and len(keep_regexes(infra)) == 13
     # The wiki (TASK-088): its own endpoint, scraped inside the cluster; the alerts ask only for what is kept and for
     # what the freshness check pushes (windmill/f/wiki/freshness.py).
     wiki_keep = re.search(r'prometheus.relabel "wiki".*?regex\s*=\s*"([^"]+)"', cluster, re.S).group(1)
