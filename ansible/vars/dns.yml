@@ -79,10 +79,13 @@ adguard_rewrites:
   - {domain: seerr.doku-lab.net, answer: 192.168.0.21, access: page, machine: [/api/v1/status]}
   - {domain: media.doku-lab.net, answer: 192.168.0.45, access: sign-in}
   - {domain: hubble.doku-lab.net, answer: 192.168.0.45, access: sign-in}
-  # Vulnerability-Lookup (#543): the web interface behind Authentik, and a name for machines (/api/ only, the observability
-  # VM and the cluster's pods): its probe opens the API's own page (Swagger UI) and asks one record as a machine would.
-  - {domain: vulnerability.doku-lab.net, answer: 192.168.0.45, access: sign-in}
-  - {domain: vulnerability-api.doku-lab.net, answer: 192.168.0.45, access: page, path: /api/, machine: [/api/vulnerability/CVE-2024-3094]}
+  # Vulnerability-Lookup (#543): prepared, not deployed, so both names are not-operational (no probe, no card presented as
+  # live) until the lead's deployment step 8 (docs/guides/vulnerability-lookup.md, "Turning it on") replaces them with
+  #   {domain: vulnerability.doku-lab.net, answer: 192.168.0.45, access: sign-in}
+  #   {domain: vulnerability-api.doku-lab.net, answer: 192.168.0.45, access: page, path: /api/, machine: [/api/system/dbInfo]}
+  # (a system path as the machine probe: a CVE id would become a metric label).
+  - {domain: vulnerability.doku-lab.net, answer: 192.168.0.45, access: not-operational, reason: "prepared, not deployed (#543): the pod does not exist before the lead's deployment steps"}
+  - {domain: vulnerability-api.doku-lab.net, answer: 192.168.0.45, access: not-operational, reason: "prepared, not deployed (#543): the API answers only once the first import ran"}
   # Home Assistant (TASK-040): the usual name through the edge pair, and a second name straight to the VM
   # (port 80; 8123 redirects there) that needs no proxy at all.
   - {domain: homeassistant.doku-lab.net, answer: 192.168.0.21, access: page, machine: [/manifest.json]}

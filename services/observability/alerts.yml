@@ -748,8 +748,10 @@ groups:
         annotations: {summary: "The wiki's metrics endpoint is not scraped: the page-count alert is blind (make wiki-configure turns the endpoint on; check its anonymous access)"}
   # Vulnerability-Lookup (#543), the local vulnerability intelligence: a stale source makes the enrichment answer from
   # old data without saying so. Series of its /metrics (services/observability/cluster.alloy). Sources with a timestamp
-  # carry their own threshold (config/website.py); the git feeders store a commit and have none: their records count
-  # and their process state stand in.
+  # carry their own threshold (config/website.py); the git feeders store a commit and have none: the live size of their
+  # index (`zcard index:<source>`, written by the feeder itself at every import; no reindexing job is needed) and their
+  # process state stand in. Prepared, not deployed: the two rules that fire on an absent series ask for the Deployment
+  # first (kube_deployment_spec_replicas), so nothing fires before the service exists (guide, "Turning it on").
   - name: vulnerability-lookup
     rules:
       - alert: VulnerabilityLookupSourceStale
@@ -762,16 +764,18 @@ groups:
         for: 2h
         labels: {severity: warning}
         annotations: {summary: "Vulnerability-Lookup's feeder {{ $labels.feeder }} has not been running for 2 hours (feeders_manager respawns it; read the feeders container's log)"}
+      # The heartbeat key expires after two minutes, so a hung or dead manager makes the timestamp series disappear and
+      # sets feeders_status_current to 0 (website/web/metrics.py, feeders_status.py of 7.3.0); both cases are caught.
       - alert: VulnerabilityLookupFeedersManagerSilent
-        expr: 'time() - max(vulnerability_lookup_feeders_manager_last_seen_timestamp_seconds{job="vulnerability-lookup"}) > 1800 or absent(vulnerability_lookup_feeders_status_current{job="vulnerability-lookup"})'
+        expr: 'max(vulnerability_lookup_feeders_status_current{job="vulnerability-lookup"}) == 0 or (absent(vulnerability_lookup_feeders_manager_last_seen_timestamp_seconds{job="vulnerability-lookup"}) and on() (max(kube_deployment_spec_replicas{namespace="vulnerability-lookup",deployment="vulnerability-lookup"}) >= 1))'
         for: 30m
         labels: {severity: warning}
         annotations: {summary: "Vulnerability-Lookup's feeders manager reports no heartbeat: no source is updated (the feeders container of deploy/vulnerability-lookup)"}
       - alert: VulnerabilityLookupGitSourceFrozen
-        expr: 'max by (source) (changes(vulnerability_lookup_source_records{job="vulnerability-lookup",source=~"cvelistv5|github|pysec|vulnrichment"}[2d])) == 0'
+        expr: 'max by (source) (changes(vulnerability_lookup_source_records{job="vulnerability-lookup",source=~"cvelistv5|fkie_nvd|github"}[3d])) == 0'
         for: 1h
         labels: {severity: warning}
-        annotations: {summary: "Vulnerability-Lookup's git source {{ $labels.source }} has not changed its record count for two days: its pull is failing (the feeders container's log; the clone on the feeds volume)"}
+        annotations: {summary: "Vulnerability-Lookup's git source {{ $labels.source }} has not changed its record count for three days: its pull or import is failing (the feeders container's log; the clone on the feeds volume)"}
       - alert: VulnerabilityLookupStoreDown
         expr: 'max(vulnerability_lookup_datastore_up{job="vulnerability-lookup"}) == 0'
         for: 10m
@@ -779,7 +783,7 @@ groups:
         annotations: {summary: "Vulnerability-Lookup cannot reach its Kvrocks store: lookups fail (kubectl -n vulnerability-lookup get pods)"}
       # Without the series every rule above is blind.
       - alert: VulnerabilityLookupMetricsMissing
-        expr: 'max(up{job="vulnerability-lookup"}) == 0 or absent(up{job="vulnerability-lookup"})'
+        expr: 'max(up{job="vulnerability-lookup"}) == 0 or (absent(up{job="vulnerability-lookup"}) and on() (max(kube_deployment_spec_replicas{namespace="vulnerability-lookup",deployment="vulnerability-lookup"}) >= 1))'
         for: 30m
         labels: {severity: warning}
         annotations: {summary: "Vulnerability-Lookup's metrics endpoint is not scraped: the feed-freshness alerts are blind (WEB_MODULES metrics in config/website.py; the pod's state)"}

@@ -9194,6 +9194,8 @@
         "Sizes",
         "Deployment",
         "Monitoring",
+        "Turning it on",
+        "Hardening left as it is",
         "Backup and recovery",
         "Enrichment: resolving a CVE id",
         "Open questions for the operator"
