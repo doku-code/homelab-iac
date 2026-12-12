@@ -20,6 +20,7 @@ groups:
   deploy_runner: role == 'deploy-runner'
   ci_runner: role == 'ci-runner'
   validation_guest: role == 'validation-guest'
+  kiosk: role == 'kiosk'
   k3s_cluster: role == 'k3s-server'
   storage: role == 'storage'
   postgresql: role == 'postgresql'

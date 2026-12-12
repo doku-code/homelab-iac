@@ -1,0 +1,6 @@
+# Managed by Ansible (role pve_kiosk_display, #465). The functions the kiosk VM's hookscript unbinds at its start, one
+# full PCI function address per line, in this order (audio first); it gives them back in reverse, and only when
+# rebind is present here. The VM's configuration names only the mappings kiosk-display and kiosk-display-audio.
+{% for device in kiosk_display_devices %}
+{{ device }}
+{% endfor %}

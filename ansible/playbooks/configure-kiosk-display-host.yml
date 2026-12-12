@@ -1,0 +1,10 @@
+---
+# The kiosk display's host side on pve-lab (#465): the hand-over of the graphics adapter at the kiosk VM's start and
+# its return at the VM's stop (docs/architecture/kiosk-display.md). Only through make kiosk-display-host, with the
+# operator's decision on its decision work package; KIOSK_DISPLAY_STATE=absent is the inverse.
+- name: Prepare or remove the kiosk display hand-over on pve-lab
+  hosts: pve-lab
+  become: true
+  gather_facts: true
+  roles:
+    - pve_kiosk_display
