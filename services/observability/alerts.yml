@@ -746,6 +746,43 @@ groups:
         for: 30m
         labels: {severity: warning}
         annotations: {summary: "The wiki's metrics endpoint is not scraped: the page-count alert is blind (make wiki-configure turns the endpoint on; check its anonymous access)"}
+  # Vulnerability-Lookup (#543), the local vulnerability intelligence: a stale source makes the enrichment answer from
+  # old data without saying so. Series of its /metrics (services/observability/cluster.alloy). Sources with a timestamp
+  # carry their own threshold (config/website.py); the git feeders store a commit and have none: their records count
+  # and their process state stand in.
+  - name: vulnerability-lookup
+    rules:
+      - alert: VulnerabilityLookupSourceStale
+        expr: '(max by (source) (time() - vulnerability_lookup_source_last_update_timestamp_seconds{job="vulnerability-lookup"}) > max by (source) (vulnerability_lookup_source_freshness_threshold_seconds{job="vulnerability-lookup"})) and on (source) (max by (source) (vulnerability_lookup_source_feeder_enabled{job="vulnerability-lookup"}) == 1)'
+        for: 30m
+        labels: {severity: warning}
+        annotations: {summary: "Vulnerability-Lookup's source {{ $labels.source }} was not updated within its threshold: the enrichment reads old data (kubectl -n vulnerability-lookup logs deploy/vulnerability-lookup -c feeders)"}
+      - alert: VulnerabilityLookupFeederDown
+        expr: 'max by (feeder) (vulnerability_lookup_feeder_running{job="vulnerability-lookup"}) == 0'
+        for: 2h
+        labels: {severity: warning}
+        annotations: {summary: "Vulnerability-Lookup's feeder {{ $labels.feeder }} has not been running for 2 hours (feeders_manager respawns it; read the feeders container's log)"}
+      - alert: VulnerabilityLookupFeedersManagerSilent
+        expr: 'time() - max(vulnerability_lookup_feeders_manager_last_seen_timestamp_seconds{job="vulnerability-lookup"}) > 1800 or absent(vulnerability_lookup_feeders_status_current{job="vulnerability-lookup"})'
+        for: 30m
+        labels: {severity: warning}
+        annotations: {summary: "Vulnerability-Lookup's feeders manager reports no heartbeat: no source is updated (the feeders container of deploy/vulnerability-lookup)"}
+      - alert: VulnerabilityLookupGitSourceFrozen
+        expr: 'max by (source) (changes(vulnerability_lookup_source_records{job="vulnerability-lookup",source=~"cvelistv5|github|pysec|vulnrichment"}[2d])) == 0'
+        for: 1h
+        labels: {severity: warning}
+        annotations: {summary: "Vulnerability-Lookup's git source {{ $labels.source }} has not changed its record count for two days: its pull is failing (the feeders container's log; the clone on the feeds volume)"}
+      - alert: VulnerabilityLookupStoreDown
+        expr: 'max(vulnerability_lookup_datastore_up{job="vulnerability-lookup"}) == 0'
+        for: 10m
+        labels: {severity: critical}
+        annotations: {summary: "Vulnerability-Lookup cannot reach its Kvrocks store: lookups fail (kubectl -n vulnerability-lookup get pods)"}
+      # Without the series every rule above is blind.
+      - alert: VulnerabilityLookupMetricsMissing
+        expr: 'max(up{job="vulnerability-lookup"}) == 0 or absent(up{job="vulnerability-lookup"})'
+        for: 30m
+        labels: {severity: warning}
+        annotations: {summary: "Vulnerability-Lookup's metrics endpoint is not scraped: the feed-freshness alerts are blind (WEB_MODULES metrics in config/website.py; the pod's state)"}
   # Scheduled automation outside Prometheus' reach (group `automation`): workstation timers and Windmill scripts push
   # their status to VictoriaMetrics after each run (homelab_job_*, scripts/job_metrics.py). last_over_time keeps a
   # job that stopped pushing visible for a week; a job that never succeeded is caught by the failure count.

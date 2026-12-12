@@ -1673,7 +1673,7 @@ def charts_and_collectors():
     # What needs no Kubernetes runs on the observability VM (outage proof of 2026-12-02): the switch, pfSense, the
     # edge pair and every probe of an address outside the cluster.
     infra = (OBS / "infrastructure.alloy").read_text()
-    assert "/proxy/" not in cluster and len(keep_regexes(cluster)) == 14 and len(keep_regexes(infra)) == 13
+    assert "/proxy/" not in cluster and len(keep_regexes(cluster)) == 15 and len(keep_regexes(infra)) == 13
     # The wiki (TASK-088): its own endpoint, scraped inside the cluster; the alerts ask only for what is kept and for
     # what the freshness check pushes (windmill/f/wiki/freshness.py).
     wiki_keep = re.search(r'prometheus.relabel "wiki".*?regex\s*=\s*"([^"]+)"', cluster, re.S).group(1)
@@ -1686,6 +1686,15 @@ def charts_and_collectors():
         for metric in re.findall(r"\bwiki_[a-z_]+", rule["expr"]):
             assert re.fullmatch(wiki_keep, metric), f"{rule['alert']}: {metric} is dropped by the wiki's keep-list"
     assert "homelab_wiki_export_pages" in (ROOT / "windmill/f/wiki/freshness.py").read_text()
+    # Vulnerability-Lookup (#543): feed freshness from its own endpoint inside the cluster; every series an alert reads is
+    # kept, and losing the scrape is an alert of its own.
+    vl_keep = re.search(r'prometheus.relabel "vulnerability_lookup".*?regex\s*=\s*"([^"]+)"', cluster, re.S).group(1)
+    assert '"vulnerability-lookup.vulnerability-lookup.svc:10001"' in cluster and re.fullmatch(vl_keep, "up")
+    vl_rules = [r for r in rules if r["alert"].startswith("VulnerabilityLookup")]
+    assert {"VulnerabilityLookupSourceStale", "VulnerabilityLookupMetricsMissing"} <= {r["alert"] for r in vl_rules}
+    for rule in vl_rules:
+        for metric in re.findall(r"\bvulnerability_lookup_[a-z_]+", rule["expr"]):
+            assert re.fullmatch(vl_keep, metric), f"{rule['alert']}: {metric} is dropped by Vulnerability-Lookup's keep-list"
     for moved in ('prometheus.exporter.snmp "switch"', 'prometheus.scrape "pfsense"', 'prometheus.scrape "edge"', 'prometheus.exporter.blackbox "net"'):
         assert moved in infra and moved not in cluster, moved
     in_cluster = set(re.findall(r'name\s*=\s*"([^"]+)"\s*\n\s*address\s*=\s*"([^"]+)"', cluster))

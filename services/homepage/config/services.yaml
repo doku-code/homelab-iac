@@ -46,6 +46,14 @@
         icon: cilium.png
         href: https://hubble.doku-lab.net
         description: Pod network flows · Cilium
+    # Vulnerability-Lookup (#543), the local vulnerability intelligence behind Authentik; its status line asks the
+    # feeders' heartbeat through the cluster Service (/api/system/checkProcess), as the Homepage pod reaches it.
+    # dashboard-icons has no icon of its own for it (checked 2026-12-12): a security icon stands in, to be replaced.
+    - Vulnerability-Lookup:
+        id: vulnerability-lookup-service
+        icon: security-onion.png
+        href: https://vulnerability.doku-lab.net
+        description: Vulnerability intelligence · CVE, NVD, GHSA, OSV, EPSS, KEV
     - Argo CD:
         id: argocd-service
         icon: argo-cd.png

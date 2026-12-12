@@ -206,6 +206,19 @@ def hubble(browser, password):
     return page == 200 and "hubble" in text.lower(), f"HTTP {anonymous} without a session; signed in: page HTTP {page}"
 
 
+def vulnerability_lookup(browser, password):
+    """Forward authentication in front of Vulnerability-Lookup's web interface (its own sign-in comes after)."""
+    base = "https://vulnerability.doku-lab.net"
+    outpost = f"{base}/outpost.goauthentik.io/"
+    anonymous, _, _ = browser.request("GET", f"{base}/")
+    if anonymous == 200:
+        return False, "the interface answers without a session"
+    callback = browser.sign_in(f"{base}/", password, f"{outpost}callback")
+    browser.follow(callback, lambda u: not u.startswith(outpost))
+    page, _, text = browser.request("GET", f"{base}/")
+    return page == 200 and "vulnerability-lookup" in text.lower(), f"HTTP {anonymous} without a session; signed in: page HTTP {page}"
+
+
 def headlamp(browser, password):
     """Headlamp keeps the identity token in a cookie and hands it to the Kubernetes API, which is asked who it sees."""
     base = "https://headlamp.doku-lab.net"
@@ -288,7 +301,8 @@ def wiki(browser, password):
 
 
 CHECKS = {"argocd": argocd, "grafana": grafana, "netbox": netbox, "windmill": windmill, "homepage": homepage, "proxmox": proxmox, "pbs": pbs, "wiki": wiki,
-          "headlamp": headlamp, "media": media, "hubble": hubble}
+          "headlamp": headlamp, "media": media, "hubble": hubble,
+          "vulnerability-lookup": vulnerability_lookup}
 
 
 def main(argv):

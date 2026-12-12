@@ -72,6 +72,8 @@ is the file that names the host for Traefik.
 | `switch.doku-lab.net` | 192.168.0.21 |  |  |
 | `truenas.doku-lab.net` | 192.168.0.21 |  |  |
 | `vault.doku-lab.net` | 192.168.0.21 |  |  |
+| `vulnerability-api.doku-lab.net` | 192.168.0.45 | Traefik on k3s (shared address) | [`services/vulnerability-lookup/access.yaml`](../../services/vulnerability-lookup/access.yaml) |
+| `vulnerability.doku-lab.net` | 192.168.0.45 | Traefik on k3s (shared address) | [`services/vulnerability-lookup/access.yaml`](../../services/vulnerability-lookup/access.yaml) |
 | `wiki.doku-lab.net` | 192.168.0.45 | Traefik on k3s (shared address) | [`services/wiki/access.yaml`](../../services/wiki/access.yaml) |
 | `windmill.doku-lab.net` | 192.168.0.45 | Traefik on k3s (shared address) | [`services/windmill/access.yaml`](../../services/windmill/access.yaml) |
 <!-- map:names:end -->

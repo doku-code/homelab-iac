@@ -152,6 +152,48 @@ components:
   app: netbox
   namespace: netbox
   live: [docker.io/valkey/valkey]
+- component: Vulnerability-Lookup (our image of CIRCL's release)
+  runs: k3s (vulnerability-lookup)
+  file: services/vulnerability-lookup/kustomization.yaml
+  pin: 'newTag: (?P<version>\S+)'
+  dep: git.doku-lab.net/doku-code/vulnerability-lookup
+  app: vulnerability-lookup
+  live: [git.doku-lab.net/doku-code/vulnerability-lookup]
+  constraint: >-
+    the tag is the release of image/Dockerfile, published by publish-vulnerability-lookup.yml and run by its digest;
+    a new tag comes only with a new release built and its digest pinned (docs/guides/vulnerability-lookup.md)
+- component: Vulnerability-Lookup (release archive, Poetry)
+  runs: k3s (vulnerability-lookup)
+  file: services/vulnerability-lookup/image/Dockerfile
+  pin: 'ARG VL_VERSION=(?P<version>\S+)'
+  class: missing coverage
+  reason: >-
+    build arguments with their sha256 beside them (as TASK-134): no manager reads the Dockerfile's ARG pins, and an
+    update moves the version and the checksum together, then needs the image published and its digest pinned; the
+    same holds for POETRY_VERSION of this file. Releases: github.com/vulnerability-lookup/vulnerability-lookup
+- component: Vulnerability-Lookup image (node, python bases)
+  runs: CI
+  file: services/vulnerability-lookup/image/Dockerfile
+  pin: 'FROM docker\.io/library/python:(?P<version>[^@\s]+)'
+  dep: [docker.io/library/node, docker.io/library/python]
+  covers: [.forgejo/workflows/publish-vulnerability-lookup.yml]
+  constraint: tag and digest; a refreshed base takes effect with the next published release
+- component: Vulnerability-Lookup store (Kvrocks)
+  runs: k3s (vulnerability-lookup)
+  file: services/vulnerability-lookup/access.yaml
+  pin: 'image: docker\.io/apache/kvrocks:(?P<version>\S+)'
+  dep: docker.io/apache/kvrocks
+  app: vulnerability-lookup
+  live: [docker.io/apache/kvrocks]
+  constraint: Vulnerability-Lookup needs Kvrocks 2.11 or later; the data is rebuildable, a major is still read first
+- component: Vulnerability-Lookup cache (Valkey)
+  runs: k3s (vulnerability-lookup)
+  file: services/vulnerability-lookup/access.yaml
+  pin: 'image: docker\.io/valkey/valkey:(?P<version>\S+)'
+  dep: docker.io/valkey/valkey
+  app: vulnerability-lookup
+  namespace: vulnerability-lookup
+  live: [docker.io/valkey/valkey]
 - component: OpenProject (chart)
   runs: k3s (openproject)
   file: services/argocd/apps/openproject.yaml

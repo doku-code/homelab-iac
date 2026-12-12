@@ -33,6 +33,7 @@ workflow of this repository is started by a pull request.
 | [Documentation validation](../../.forgejo/workflows/harness-docs-validate.yml) | push to main, workflow_dispatch | `homelab-iac` | `CI_QUALITY_APPROVED` | check |
 | [Wiki publication](../../.forgejo/workflows/harness-wiki-publish.yml) | push to main, workflow_dispatch | `homelab-iac` | `CI_QUALITY_APPROVED` | publish |
 | [Publish CI base image](../../.forgejo/workflows/publish-ci-base.yml) | workflow_dispatch | `homelab-publish` |  | publish |
+| [Publish Vulnerability-Lookup image](../../.forgejo/workflows/publish-vulnerability-lookup.yml) | workflow_dispatch | `homelab-publish` |  | publish |
 | [Validate](../../.forgejo/workflows/validate.yml) | push to main, workflow_dispatch | `homelab-iac` | `CI_QUALITY_APPROVED` | validate |
 <!-- map:workflows:end -->
 

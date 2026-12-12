@@ -36,6 +36,8 @@ EXEMPT = {
     "logs.doku-lab.net": "write endpoint of the agents (/loki/api/v1/push), nothing to open",
     "plex.doku-lab.net": "card removed by the operator (c72c8fb); Jellyfin is the media card, Plex stays a widget source",
     "dropper.doku-lab.net": "the operator's own service on a Windows VM, not running (ansible/vars/edge.yml)",
+    "vulnerability-api.doku-lab.net": "Vulnerability-Lookup's API for machines (/api/ only, observability VM and cluster); "
+                                      "the card is on vulnerability.doku-lab.net",
     "s3.doku-lab.net": "Garage's S3 API: a machine endpoint with no page; the Garage card opens the guide until its "
                        "administration interface and the object browser are routed (TASK-101)",
 }

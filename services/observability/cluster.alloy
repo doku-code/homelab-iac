@@ -654,3 +654,25 @@ loki.process "redact" {
 		values = { redaction = "r-fd22aed561a4" }
 	}
 }
+
+// Vulnerability-Lookup (#543): its own /metrics (module "metrics", no token: only the cluster reaches the Service; the
+// API name does not route /metrics). Per source the time of its last successful update and the threshold after which
+// it is stale, whether each feeder process runs, the feeders manager's heartbeat, the record counts and Kvrocks' state.
+// Upstream rate-limits the endpoint to 30 requests a minute per client: once a minute is far below.
+prometheus.scrape "vulnerability_lookup" {
+	targets         = [{"__address__" = "vulnerability-lookup.vulnerability-lookup.svc:10001", "instance" = "vulnerability-lookup"}]
+	metrics_path    = "/metrics"
+	job_name        = "vulnerability-lookup"
+	scrape_interval = "60s"
+	forward_to      = [prometheus.relabel.vulnerability_lookup.receiver]
+}
+
+prometheus.relabel "vulnerability_lookup" {
+	forward_to = [prometheus.remote_write.default.receiver]
+
+	rule {
+		source_labels = ["__name__"]
+		regex         = "up|vulnerability_lookup_(source_last_update_timestamp_seconds|source_freshness_threshold_seconds|source_feeder_enabled|source_records|feeder_running|feeders_status_current|feeders_manager_last_seen_timestamp_seconds|datastore_up)"
+		action        = "keep"
+	}
+}

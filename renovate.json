@@ -211,10 +211,11 @@
       "enabled": false
     },
     {
-      "description": "Base images of trusted builds (publish-ci-base.yml and the Dockerfiles it builds, ADR-025): fully qualified, tag and digest; Renovate refreshes the digest, never drops it",
+      "description": "Base images of trusted builds (publish-ci-base.yml, publish-vulnerability-lookup.yml and the Dockerfiles they build, ADR-025): fully qualified, tag and digest; Renovate refreshes the digest, never drops it",
       "matchFileNames": [
         ".forgejo/workflows/**",
-        "services/ci-images/**"
+        "services/ci-images/**",
+        "services/vulnerability-lookup/image/**"
       ],
       "matchDatasources": [
         "docker"

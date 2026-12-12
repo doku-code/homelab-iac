@@ -479,6 +479,7 @@ jobs:
           .venv/bin/python tests/argocd.py
           .venv/bin/python tests/headlamp.py
           .venv/bin/python tests/ingress.py
+          .venv/bin/python tests/vulnerability-lookup.py
 
       - name: Test the workstation and Tailscale helper scripts offline
         run: |

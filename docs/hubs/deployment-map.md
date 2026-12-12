@@ -79,6 +79,7 @@ changes: it writes the Secrets from the secret store, then hands the application
 | [renovate](../../services/argocd/apps/renovate.yaml) | [`services/renovate`](../../services/renovate) | `make renovate-deploy` | `/renovate` |
 | [scheduling](../../services/argocd/apps/scheduling.yaml) | [`services/scheduling`](../../services/scheduling) | `make scheduling-deploy` |  |
 | [storage](../../services/argocd/apps/storage.yaml) | [`services/storage`](../../services/storage) | nothing: Argo CD needs no Secret for it |  |
+| [vulnerability-lookup](../../services/argocd/apps/vulnerability-lookup.yaml) | [`services/vulnerability-lookup`](../../services/vulnerability-lookup) | `make vulnerability-lookup-deploy` | `/vulnerability-lookup`, `/postgresql` |
 | [wiki](../../services/argocd/apps/wiki.yaml) | [`services/wiki`](../../services/wiki) | `make wiki-deploy` | `/wiki`, `/postgresql` |
 | [windmill](../../services/argocd/apps/windmill.yaml) | [`services/windmill`](../../services/windmill) | `make windmill-deploy` | `/postgresql` |
 <!-- map:applications:end -->
