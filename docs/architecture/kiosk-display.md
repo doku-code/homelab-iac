@@ -78,7 +78,7 @@ configuration: the VM can be restored or moved to another node and only the mapp
   console and unbinds `.1` then `.0` from their host drivers and records them; Proxmox checks the mappings against the
   node, binds both to `vfio-pci` and starts the guest with the ROM file. A refusal inside the hook gives back what that
   run took and the VM does not start.
-- **A start that fails after the hook** (QEMU or the mapping check): Proxmox runs no `post-stop`. The devices stay on
+- **A start that fails after the hook** (QEMU or the mapping check): Proxmox runs no `post-stop` (our reading of qemu-server, to be observed at the first failed start, not yet seen). The devices stay on
   `vfio-pci` and the record keeps them; the next `pre-start` finds them there and keeps the record. Give back by hand
   with `KIOSK_REBIND=yes /var/lib/vz/snippets/kiosk-display.sh <vmid> post-stop`, or leave them to the next boot.
 - **Stop** (`qm shutdown`/`qm stop`, the guest's own power-off, `qm reboot`, the host's shutdown, a reboot by an

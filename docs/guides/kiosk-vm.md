@@ -47,19 +47,35 @@ Order, each step stopped at the first surprise. Two SSH sessions to pve-lab thro
 3. `make kiosk-display-host KIOSK_DISPLAY_HOST_APPROVED=yes KIOSK_DISPLAY_ANSIBLE_ARGS=--check`, then without
    `--check`. `kiosk_display_rebind` stays false.
 4. **Rehearsal without a VM** (as root on pve-lab, `dmesg -w` in the other session). pve-lab has no console afterwards
-   until its next boot:
+   until its next boot. Save the block as a script and run it with `bash` (it stops at the first failure, before
+   `amdgpu` is touched if a console cannot be detached, and does not close the SSH session). It writes the same record
+   the hook reads (`/run/kiosk-display/drivers`: `<function> <driver>`, audio first; `consoles`: the detached vtcon
+   paths), so a later `KIOSK_REBIND=yes /var/lib/vz/snippets/kiosk-display.sh <vmid> post-stop` has something to give
+   back. The record lives in `/run`: after a reboot of pve-lab there is nothing to give back and the console is back.
 
    ```sh
+   set -eu
+   R=/run/kiosk-display; mkdir -p $R; touch $R/drivers $R/consoles
    cat /sys/class/vtconsole/vtcon*/name                     # which consoles exist (fbcon, or none: a DRM client)
-   for c in /sys/class/vtconsole/vtcon*; do grep -q "frame buffer" $c/name && echo 0 > $c/bind; done
-   echo 0000:64:00.1 > /sys/bus/pci/devices/0000:64:00.1/driver/unbind
-   echo 0000:64:00.0 > /sys/bus/pci/devices/0000:64:00.0/driver/unbind
+   for c in /sys/class/vtconsole/vtcon*; do
+     if grep -q "frame buffer" $c/name && [ "$(cat $c/bind)" = 1 ]; then
+       echo 0 > $c/bind || { echo "could not detach $c: stopping, nothing unbound" >&2; exit 1; }
+       grep -qxF "$c" $R/consoles || echo "$c" >> $R/consoles
+     fi
+   done
+   for pair in "0000:64:00.1 snd_hda_intel" "0000:64:00.0 amdgpu"; do
+     set -- $pair
+     [ "$(basename "$(readlink /sys/bus/pci/devices/$1/driver)")" = "$2" ] || { echo "$1 is not on $2: stopping" >&2; exit 1; }
+     echo $1 > /sys/bus/pci/devices/$1/driver/unbind
+     grep -qxF "$pair" $R/drivers || echo "$pair" >> $R/drivers
+   done
    modprobe vfio-pci
    for d in 0000:64:00.1 0000:64:00.0; do echo vfio-pci > /sys/bus/pci/devices/$d/driver_override; echo $d > /sys/bus/pci/drivers/vfio-pci/bind; echo > /sys/bus/pci/devices/$d/driver_override; done
    readlink /sys/bus/pci/devices/0000:64:00.0/driver /sys/bus/pci/devices/0000:64:00.1/driver
    ```
 
-   Expected: both on `vfio-pci`, no oops or hang in `dmesg`, SSH and the three guests unaffected. No rebind.
+   Expected: both on `vfio-pci`, no oops or hang in `dmesg`, SSH and the three guests unaffected, `cat /run/kiosk-display/drivers`
+   showing the two lines. No rebind.
 5. With the module release that carries the inputs (design, "What the shared module lacks"): in `terraform.tfvars` set
    `started = false` together with `firmware = "ovmf"`, `display_mapping = "kiosk-display"`,
    `hook_script = "local:snippets/kiosk-display.sh"` and `touch_mappings = ["kiosk-touch", "kiosk-hid"]`; plan, review,
