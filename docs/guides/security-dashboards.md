@@ -12,7 +12,7 @@ dateCreated: '2026-12-11T00:00:00.000Z'
 
 # Security dashboards
 
-> **ID:** GUIDE-security-dashboards · **Type:** guide · **Status:** current · **Updated:** 2026-12-11 · **Source:** Homelab/homelab-iac · commit [5498dbff8f4e](https://git.doku-lab.net/Homelab/homelab-iac/src/commit/5498dbff8f4ebe348f8849e0af2e42e4e5f891a1/docs/guides/security-dashboards.md) · `docs/guides/security-dashboards.md` · [on main](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/docs/guides/security-dashboards.md)
+> **ID:** GUIDE-security-dashboards · **Type:** guide · **Status:** current · **Updated:** 2026-12-11 · **Source:** Homelab/homelab-iac · commit [8fc518d7ee11](https://git.doku-lab.net/Homelab/homelab-iac/src/commit/8fc518d7ee110b7651b9e05d92c6eb4931543316/docs/guides/security-dashboards.md) · `docs/guides/security-dashboards.md` · [on main](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/docs/guides/security-dashboards.md)
 
 The Grafana folder **Security** shows what pfSense blocked. Its events come from Loki (`job="pfsense-filterlog"`,
 the [field contract of the pipeline](/docs/guides/firewall-log-pipeline#field-contract) that ships them). Blocked traffic is not a
@@ -46,16 +46,32 @@ observed here).
 
 | Row (y) | Panels (columns wide × rows high) |
 |---|---|
-| 0 | Live map 16 × 20, with the DB-IP credit under it (16 × 1); beside it Source countries 8 × 10 and Targeted services 8 × 11 |
-| 21 | Blocked inbound per minute 16 × 6, Distinct sources 8 × 6 |
-| 27 | Feed health 24 × 5: three tiles side by side |
-| 32 | Source networks 12 × 9, Most active sources 12 × 9 |
-| 41 | Recent blocked attempts 24 × 9 |
+| 0 | Live map 16 × 17, with the DB-IP credit under it (16 × 2); beside it Source countries 8 × 9 and Targeted services 8 × 10 |
+| 19 | Blocked inbound per minute 16 × 6, Distinct sources 8 × 6 |
+| 25 | Feed health 24 × 5: three tiles side by side (`orientation: vertical`; `horizontal` makes three full-width bars) |
+| 30 | Source networks 12 × 9, Most active sources 12 × 9 |
+| 39 | Recent blocked attempts 24 × 9 |
+
+What the rendered pages showed (work package #423, round 2), and what the dashboards do about it:
+
+- **A bar is named by its row.** The `organize` transformation renames the value column to `events`, which gives that
+  field a display name, and a bar's title is its value field's display name when it has one: all four bar gauges showed
+  six bars titled `events`. An override on the field `events` sets `displayName` from the row (`${__data.fields.src_country}`,
+  `…dst_port`, `…src_as_org} · ${…src_asn}`, `…src_ip} ${…src_country}`, with the value mappings still applied), and the
+  panel reads the numeric fields (`reduceOptions.fields` empty), because `/^events$/` no longer matches a display name.
+  The test refuses a bar gauge whose renamed value has no such override.
+- **An empty cell is a dash.** `noValue` at a panel's defaults applies to every empty cell, so an ICMP event showed the
+  panel's "Nothing blocked in the last 30 s" as its service. Every table's `noValue` is `-`; an empty table says
+  Grafana's own "No data".
+- **The credit line is two rows high**: one row cut its letters in half.
+- **The live map is fitted to its panel** (below, "Live map files"): the whole world at any ratio from 0.8 : 1 to 4 : 1.
 
 `tests/security-dashboards.py` holds the rules both dashboards follow: a stat tile is 6 columns wide at least and has
 one value for each 6 columns; a bar gauge or a table is at least 8 columns wide (a bar gauge 9 rows high for its six
 bars, a table 8); a timeseries, map or live map at least 12 wide; at most three panels in a row (the credit line is a
-caption); the map first and the largest panel; and in kiosk mode at 1080p the rate ends within 1040 px.
+caption); the map first and the largest panel; and in kiosk mode at 1080p the rate ends within 1040 px. The map is 17
+rows (about 640 px): the world needs about 515 px of height in a 1000 px wide panel (1920 px with the menu docked) and
+about 360 px in a 690 px one (1440 px), and 20 rows left a quarter of it empty.
 
 | Panel | Answers | Reads |
 |---|---|---|
@@ -126,7 +142,13 @@ the real location there, the dashboard is in a public repository.
 
 **Why it is cheap to draw.** The arcs are zrender shapes (a curve drawn by its `percent`, a head, a ring) added to the
 chart's zrender instance on their own canvas layer (`zlevel` 10), with pixel positions from `convertToPixel` on the
-map, recomputed within a second when the panel is resized. zrender repaints only the layers whose elements changed and
+map, recomputed within a second when the panel is resized. **The map's layout** (`geoLayout`) is the largest map of the
+world's own proportions (the geometry's bounding box, its height scaled by 0.75 as ECharts does for longitude and
+latitude) that fits the room between the status lines (60 px above) and the caption (26 px below), centred, the bands
+left over shared evenly, through the geo component's `layoutCenter` and `layoutSize`; with `top` and `bottom` alone
+ECharts sizes the map by the height and cuts it at the sides of a panel narrower than 2 : 1. The layout depends on the
+panel's size only: the option returned at each refresh carries it unchanged, and the one clock tick that sees the size
+change sets it (`chart.setOption({ geo })`, the only option the code sets itself) and moves the arcs. zrender repaints only the layers whose elements changed and
 its animation loop sleeps when nothing moves: the map is painted when the option is set, the arcs' layer only while an
 arc moves, and **nothing is repainted when nothing arrives** (no looping effect, no trail, no ripple). The option
 ECharts holds (the map, the site, the caption) is the same at every refresh, so a refresh never touches an arc in
@@ -159,27 +181,23 @@ labels, and `.*` means any (an empty box matches only events without the field).
 - **Recent events:** the newest 200 events, with column filters. Source and rule cells open Explore for that address
   or rule.
 
-Without a GeoIP database the country count, the map, the country and network tables and the country column say there
-is no data; everything else reads the same.
+Without a GeoIP database the country count, the map, the country and network tables and the country column have no
+data (the tables say Grafana's own "No data", an empty cell a dash); everything else reads the same.
 
-**The map's view.** The Geomap's view is `fit`, limited to one layer (`allLayers: false`, `layer: "countries"`, 3 %
-padding): the **basemap's own outlines**, a constant file, never the events, the filters or the range. That fits the
-whole world (the file's extent: 360° by 55.6° S to 83.7° N, about 1.55 to 1) at any panel size, and the panel is 16
-columns by 20 rows (about 1.7 to 1 at 1920 px) with the two counts stacked beside it, so little is left empty at the
-sides; a wider panel would show copies of the world on each side (the Geomap repeats the basemap). A fixed view
-(`coords`, latitude, longitude and zoom, as before) cannot follow the panel's size: its world is about 780 px wide
-whatever the panel is. What the Grafana 13.3.1 source says (read at the tag, `GeomapPanel.tsx`, `view.ts`,
-`utils/getLayersExtent.ts`, `layers/data/geojsonLayer.ts`):
+**The map's view.** The Geomap's view is fixed: `coords`, centred on 20° N, 0° E, zoom 0, wheel zoom off. Grafana
+13.3.1 never shows the world narrower than its panel (one world, no copies), so zoom 0 means "the world as wide as the
+panel" at any panel size; nothing in it depends on the events, the filters or the range, and it is the same before and
+after each refresh. The projection is Mercator, so a panel wider than the world is high cuts the poles: centred on
+20° N, a 2 to 1 panel (16 columns by 17 rows at 1920 px in kiosk) shows about 72° N to 55° S, every inhabited
+coast; a narrower panel (1440 px with the menu) shows the whole world with a band of ocean above and below; a very
+wide one (2560 × 720) shows about 67° N to 44° S. The two counts are stacked beside it (8 × 8 and 8 × 9) and the
+credit is two rows high under it.
 
-- The fit takes the extent of the named layer's vector source (`getLayersExtent`), computes the resolution for it from
-  the map's size and adds the padding. The basemap is a `VectorImage` whose source loads from Grafana's own
-  `public/homelab-geo/world-110m.geojson`: no new query, no data source and no hidden layer is needed.
-- It is applied when the map is created and again at **each data change** (`dataChanged`), to the same constant extent,
-  so the view never follows the events; it is not applied again when the panel is resized, so after a resize the view
-  keeps its old scale until the next refresh (1 min). Someone who pans or zooms with the buttons is put back at the
-  next refresh.
-- It is skipped while the extent is empty: when the data arrives before the outlines have loaded, the first view is
-  Grafana's default (zoom 1 at 0°, 0°) until the next refresh. **Only a rendering shows how often that happens.**
+What was tried and refused, seen rendered on 2026-12-12: the view `fit` on the basemap's layer (`allLayers: false`,
+`layer: "countries"`). At the first load the outlines are not there yet and Grafana shows its default (the equator in
+the middle: northern Europe and Siberia cut in kiosk, empty ocean below); at the first refresh the fit is applied,
+the centre jumps to about 46° N and Australia, southern Africa and most of South America leave the panel. A view that
+moves once after a minute and hides a third of the inhabited world is worse than a fixed one.
 
 **Limit.** Loki refuses a metric query that answers more series than `max_query_series`, and a top-N by source
 address counts every distinct address of the range before `topk` keeps the largest. Observed on real events
@@ -258,4 +276,6 @@ them every panel but the map, the ticker and the most active sources says there 
 | Layout rules (widths, heights, panels per row, map first and largest, the rate in view in kiosk at 1080p) | `tests/security-dashboards.py` asserts them on the JSON of both dashboards | Pass; the layout before work package #423 fails them |
 | The Geomap's view is the basemap's extent, no centre, no zoom, a panel about as wide as the world is high | The same test, and the Grafana 13.3.1 source read (above) | Pass; **not rendered** |
 | The live map's code | `tests/security-map.py` under Node | Pass; smoothness is not shown by it |
+| The live map's layout: the whole world, centred, the bands even, at 680×750, 1000×750, 1880×540, 600×750 and 2400×600; laid out when the size changes, not on a refresh | The test, and the layout function run against the real ECharts 5.6.0 (SVG, server-side): the world's corners fall inside the panel with equal bands at each size | Pass |
+| The bars' names, the empty cells, Feed health's tiles, the credit line | The lead's rendering at 1920×1080, 1440×900 and kiosk (round 2 of #423) found them; the tests now assert the cure | Asserted on the JSON; **not rendered by this change** |
 | Rendered dashboards at 1920×1080, 2560×1440, 1440×900, kiosk and 2560×720 | Not by this change: it needs the read-only Grafana identity that work package #427 decides | **Not verified**; the lead takes the screenshots and what they show is corrected here |
