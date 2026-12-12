@@ -14,8 +14,8 @@ editor: markdown
 
 | Domain | Covers | Documents |
 |--------|--------|-----------|
-| [Infrastructure architecture](/domains/architecture) | Layers, owners and the shape of the platform. | 14 |
-| [Proxmox hosts and cluster](/domains/proxmox) | The hypervisor hosts, the doku-lab cluster and its guests. | 27 |
+| [Infrastructure architecture](/domains/architecture) | Layers, owners and the shape of the platform. | 15 |
+| [Proxmox hosts and cluster](/domains/proxmox) | The hypervisor hosts, the doku-lab cluster and its guests. | 30 |
 | [Networking and DNS](/domains/network) | Addresses, names, routes, the edge proxies and the pod network. | 16 |
 | [TrueNAS and storage](/domains/storage) | TrueNAS, the NVMe and Ceph storage and how volumes reach the cluster. | 16 |
 | [Kubernetes and GitOps](/domains/kubernetes) | The k3s cluster and what Argo CD keeps in it. | 21 |
@@ -25,8 +25,8 @@ editor: markdown
 | [Backup and recovery](/domains/recovery) | Backups, the recovery bundle and how the platform comes back after a loss. | 20 |
 | [Forgejo and CI/CD](/domains/forgejo) | The source of truth, its workflows, runners and checks. | 28 |
 | [Work tracking and orchestration](/domains/plane) | OpenProject, the retired Plane, and how the agents of the program are coordinated. | 23 |
-| [SDK catalog and interfaces](/domains/sdk) | The DokuLab repositories and packages, and the external interfaces used. | 49 |
-| [Procedures](/domains/procedures) | How to do things: the guides and the day-to-day operations. | 33 |
+| [SDK catalog and interfaces](/domains/sdk) | The DokuLab repositories and packages, and the external interfaces used. | 50 |
+| [Procedures](/domains/procedures) | How to do things: the guides and the day-to-day operations. | 34 |
 | [Troubleshooting](/domains/troubleshooting) | Known issues, investigations and what they found. | 17 |
 | [Security and access](/domains/security) | Sign-in, secrets, credentials and who may do what. | 27 |
 | [Decisions and contracts](/domains/decisions) | Decision records and the contracts the platform keeps. | 33 |
