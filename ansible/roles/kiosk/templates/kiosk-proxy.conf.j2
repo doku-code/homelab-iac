@@ -13,7 +13,8 @@ map $http_x_kiosk_check $kiosk_log {
 # What the token may be used for (method and normalized path; $uri resolves '..', '//' and %-escapes). The first
 # regex that matches wins; the refusing ones ignore case (~*):
 # - sign-in and sign-out (the browser is sent back to the display), the profile, sign-up, imports, snapshots, the
-#   user's password and tokens, keys and service accounts: refused for every method;
+#   user's password and tokens, keys, service accounts and the app plugins' routes (/api/plugin-proxy/): refused
+#   for every method;
 # - the data sources' pass-through (/api/datasources/proxy/...): refused for every method. It forwards any path to
 #   the data source with the data source's credentials, and some answer state-changing GETs (VictoriaMetrics:
 #   /snapshot/create, /snapshot/delete_all, /internal/force_merge);
@@ -29,13 +30,13 @@ map "$request_method:$uri" $kiosk_denied {
     "~*^[A-Z]+:/logout(/|$)" logout;
     "~*^[A-Z]+:/login(/|$)" login;
     "~*^[A-Z]+:/(profile|signup|invite|dashboard/new|dashboard/import|import/dashboard)(/|$)" 1;
-    "~*^[A-Z]+:/api/(snapshots|dashboards/import|user/password|user/auth-tokens|auth/keys|serviceaccounts)(/|$)" 1;
+    "~*^[A-Z]+:/api/(snapshots|dashboards/import|user/password|user/auth-tokens|auth/keys|serviceaccounts|plugin-proxy)(/|$)" 1;
     "~*^[A-Z]+:/api/datasources/proxy(/|$)" 1;
-    "~*^[A-Z]+:/apis/[^/]+\.datasource\.grafana\.app/.*/proxy(/|$)" 1;
+    "~*^[A-Z]+:/apis/[^/]+/.*/proxy(/|$)" 1;
     "~*^[A-Z]+:/.*/resources/(.*/)?admin(/|$)" 1;
     "~^(GET|POST):/(api/datasources/uid/[^/]+|apis/[a-z0-9-]+\.datasource\.grafana\.app/v0alpha1/namespaces/[^/]+/datasources/[^/]+)/resources/(api/v1/(labels|series|query|query_range|query_exemplars|metadata|label/[^/]+/values|status/buildinfo)|labels|label/[^/]+/values|series|index/stats|index/volume|detected_fields|detected_labels)$" 0;
     "~*^[A-Z]+:/api/datasources/.*/resources(/|$)" 1;
-    "~*^[A-Z]+:/apis/[^/]+\.datasource\.grafana\.app/.*/resources(/|$)" 1;
+    "~*^[A-Z]+:/apis/[^/]+/.*/resources(/|$)" 1;
     "~^(GET|HEAD):/" 0;
     "~^POST:/api/ds/query$" 0;
     "~^POST:/apis/(query|datasource)\.grafana\.app/v0alpha1/namespaces/[^/]+/query$" 0;

@@ -316,7 +316,9 @@ def map_value(entries, default, value):
     return default
 
 
-RESOURCES = ["/api/datasources/uid/vm/resources", "/apis/prometheus.datasource.grafana.app/v0alpha1/namespaces/default/datasources/vm/resources"]
+RESOURCES = ["/api/datasources/uid/vm/resources", "/apis/prometheus.datasource.grafana.app/v0alpha1/namespaces/default/datasources/vm/resources",
+             # the group without a plugin name, which Grafana 13.3.1 uses for its query route
+             "/apis/datasource.grafana.app/v0alpha1/namespaces/default/datasources/vm/resources"]
 ALLOWED = [("GET", "/playlists/play/rack-display"), ("GET", "/d/abc/slug"), ("HEAD", "/"), ("GET", "/api/live/ws"),
            ("GET", "/api/user"), ("GET", "/apis/playlist.grafana.app/v0alpha1/namespaces/default/playlists/rack-display"),
            ("GET", "/d/abc/resources"), ("GET", "/api/user/stars"), ("GET", "/api/user/preferences"),
@@ -346,7 +348,12 @@ DENIED = [("POST", "/api/dashboards/db"), ("DELETE", "/api/dashboards/uid/abc"),
           ("GET", "/api/datasources/proxy/uid/vm/snapshot/create"), ("GET", "/api/datasources/proxy/1/snapshot/delete_all"),
           ("GET", "/api/datasources/proxy/uid/vm/api/v1/query"), ("GET", "/API/DataSources/Proxy/uid/vm/snapshot/create"),
           ("HEAD", "/api/datasources/proxy/uid/vm/internal/force_merge"), ("GET", "/api/datasources/proxy"),
-          ("GET", "/apis/prometheus.datasource.grafana.app/v0alpha1/namespaces/default/datasources/vm/proxy/snapshot/create")] + [
+          ("GET", "/apis/prometheus.datasource.grafana.app/v0alpha1/namespaces/default/datasources/vm/proxy/snapshot/create"),
+          ("GET", "/apis/datasource.grafana.app/v0alpha1/namespaces/default/datasources/vm/proxy/snapshot/create"),
+          ("POST", "/apis/datasource.grafana.app/v0alpha1/namespaces/default/datasources/vm/proxy/api/v1/query"),
+          # An app plugin's routes, with its credentials: the kiosk never needs one.
+          ("GET", "/api/plugin-proxy/grafana-app/route"), ("POST", "/api/plugin-proxy/grafana-app/route"),
+          ("GET", "/API/Plugin-Proxy/x"), ("DELETE", "/api/plugin-proxy")] + [
           # Every other resource endpoint of a data source, by uid, by id or through /apis.
           (method, f"{prefix}/{path}") for prefix in RESOURCES + ["/api/datasources/5/resources"]
           for method, path in (("GET", "snapshot/create"), ("GET", "snapshot/delete_all"), ("GET", "internal/force_merge"),

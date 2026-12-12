@@ -56,12 +56,13 @@ that matches decides; the refusing rules ignore case:
   - snapshots;
   - the user's password and sessions;
   - API keys and service accounts;
-  - the data sources' pass-through, `/api/datasources/proxy/…` (and a `proxy` path under
-    `/apis/*.datasource.grafana.app/…`). It forwards any path to the data source with the data source's own
+  - an app plugin's routes, `/api/plugin-proxy/…`: the kiosk needs none;
+  - the data sources' pass-through, `/api/datasources/proxy/…` (and a `proxy` path under any
+    `/apis/<group>/…`, with or without a plugin name: `/apis/datasource.grafana.app/…` too). It forwards any path to the data source with the data source's own
     credentials, and VictoriaMetrics answers state-changing GETs (`/snapshot/create`, `/snapshot/delete_all`,
     `/internal/force_merge`);
   - any data source path containing `admin`.
-- **The data sources' resource endpoints** (`/api/datasources/…/resources/…`, `/apis/*.datasource.grafana.app/…/resources/…`):
+- **The data sources' resource endpoints** (`/api/datasources/…/resources/…`, and `resources` under any `/apis/<group>/…`):
   GET and POST on the read endpoints the dashboards use only:
   - Prometheus: `api/v1/` labels, label values, series, metadata, query, query_range, query_exemplars,
     status/buildinfo;
