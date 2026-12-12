@@ -1058,6 +1058,24 @@ def ci_metrics():
     assert "homelab_ci_" not in (OBS / "cluster.alloy").read_text() + (OBS / "infrastructure.alloy").read_text(), "pushed, not scraped"
 
 
+def topology_model():
+    """The topology model (#430; its projection has its own test and step, tests/topology-model.py).
+    TopologyModelStale: quiet while the sync pushes every 15 minutes, firing once the last push is over an hour old,
+    and quiet again after the next push. The rule asks only for the snapshot series the script writes."""
+    rules = {r["alert"]: r for g in yaml.safe_load((OBS / "alerts.yml").read_text())["groups"] for r in g["rules"]}
+    rule = rules["TopologyModelStale"]
+    assert rule["labels"]["severity"] == "warning" and "> 3600" in rule["expr"] and "[7d]" in rule["expr"]
+    written = set(re.findall(r'"(homelab_topology_[a-z_]+)"', (ROOT / "scripts/topology-model.py").read_text()))
+    assert set(re.findall(r"\bhomelab_topology_[a-z_]+", rule["expr"])) == {"homelab_topology_snapshot_timestamp_seconds"} <= written, written
+    labels = {"__name__": "homelab_topology_snapshot_timestamp_seconds", "producer": "netbox-autosync"}
+    pushes = [series_of(hm("08:00"), hm("10:00"), labels, lambda t: float(t), step=900)]
+    assert not firing(rule, pushes, hm("10:30")), "half an hour after the last push: not stale yet"
+    assert firing(rule, pushes, hm("11:10")) == {()}, "over an hour since the last push"
+    resumed = [series_of(hm("08:00"), hm("10:00"), labels, lambda t: float(t), step=900, gaps=()),
+               series_of(hm("11:15"), hm("11:30"), labels, lambda t: float(t), step=900)]
+    assert not firing(rule, resumed, hm("11:30")), "the next push clears it"
+
+
 # The regression warnings (TASK-112): alert -> (series, the matcher every window carries, ratio, seconds).
 REGRESSIONS = {
     "CiGateStepSlower": ("homelab_ci_gate_step_seconds", 'conclusion="success"', 1.5, 60),
@@ -1540,6 +1558,7 @@ def main():
     fixture_rules()
     ci_metrics()
     ci_regressions()
+    topology_model()
     try:
         charts_and_collectors()
     except ChartsUnavailable as reason:

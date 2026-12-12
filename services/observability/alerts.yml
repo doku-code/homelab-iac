@@ -761,6 +761,14 @@ groups:
         for: 5m
         labels: {severity: warning}
         annotations: {summary: "{{ $labels.job }} has not succeeded for {{ $value | humanizeDuration }}"}
+      # The topology model (scripts/topology-model.py, #430), pushed whole at the end of each NetBox sync, every 15
+      # minutes: older than an hour, the views show the last model, marked stale (a failed read publishes nothing).
+      # A model never pushed is AutomationJobUnobserved's case for the sync itself, not this rule's.
+      - alert: TopologyModelStale
+        expr: 'time() - max(last_over_time(homelab_topology_snapshot_timestamp_seconds{producer="netbox-autosync"}[7d])) > 3600'
+        for: 5m
+        labels: {severity: warning}
+        annotations: {summary: "The topology model is {{ $value | humanizeDuration }} old: the topology views show the last one, marked stale (journalctl --user -u netbox-autosync on the workstation; make topology-model-print)"}
       # The CI collector (scripts/ci-collector.py, a user timer every 5 minutes on the workstation) pushes the end of
       # each run; the CI dashboard shows old numbers when it stops. Absent for seven days counts as not running
       # (never installed, or stopped that long ago): make ci-collector-install.
