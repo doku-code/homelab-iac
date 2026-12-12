@@ -14,7 +14,7 @@ spec:
   sources:
     - repoURL: https://windmill-labs.github.io/windmill-helm-charts/
       chart: windmill
-      targetRevision: 4.0.324
+      targetRevision: 4.0.359
       helm:
         releaseName: windmill
         valueFiles:

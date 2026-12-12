@@ -3173,7 +3173,7 @@ openproject-export:
 # ─────────────────────────────────────────────
 
 # renovate: datasource=helm depName=openproject registryUrl=https://charts.openproject.org
-OPENPROJECT_CHART_VERSION := 15.0.0
+OPENPROJECT_CHART_VERSION := 15.0.1
 OPENPROJECT_REPO := https://charts.openproject.org
 # Store paths: /openproject (secret key base, administrator's password, the Garage key written by garage-buckets-apply),
 # /postgresql (the database role's password) and /authentik (the LDAP bind account's password, make authentik-secrets).
@@ -3457,7 +3457,7 @@ os-patching-check:
 # ─────────────────────────────────────────────
 
 # renovate: datasource=helm depName=windmill registryUrl=https://windmill-labs.github.io/windmill-helm-charts/
-WINDMILL_K3S_CHART_VERSION := 4.0.324
+WINDMILL_K3S_CHART_VERSION := 4.0.359
 WINDMILL_K3S_REPO := https://windmill-labs.github.io/windmill-helm-charts/
 WINDMILL_ADMIN := $(VENV)/bin/python scripts/windmill-admin.py
 
