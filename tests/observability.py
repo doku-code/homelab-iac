@@ -1421,8 +1421,8 @@ def firewall_metrics():
     contract = {  # record: (labels of the result, how many series at most)
         "pfsense:firewall_events:count1m": ({"zone", "action", "direction", "protocol"}, None),
         "pfsense:firewall_blocked_inbound:country:count1m": ({"src_country_code", "src_country"}, None),
-        "pfsense:firewall_blocked_inbound:port:count1m": ({"dst_port", "protocol"}, 25),
-        "pfsense:firewall_blocked_inbound:network:count1m": ({"src_asn", "src_as_org"}, 25),
+        "pfsense:firewall_blocked_inbound:port:count1h": ({"dst_port", "protocol"}, 10),
+        "pfsense:firewall_blocked_inbound:network:count1h": ({"src_asn", "src_as_org"}, 10),
         "pfsense:firewall_blocked_inbound:sources:count1h": (set(), None),
         "pfsense:firewall_parse_failed:count1m": (set(), None),
     }
@@ -1441,11 +1441,12 @@ def firewall_metrics():
         assert all(set(re.findall(r"(\w+)\s*(?:=~|!=|!~|=)", s)) <= stream for s in selectors), f"{expr}: a field that is not a stream label"
         assert set(re.findall(r"\|\s*(\w+)\s*(?:=~|!=|!~|=)", expr)) <= metadata, expr
         assert re.findall(r"\[([^\]]*)\]", expr) == ["1h" if rule["record"].endswith("1h") else "1m"], expr
-        outer = re.sub(r"^(?:topk\(25, )?", "", expr)
+        outer = re.sub(r"^(?:topk\(10, )?", "", expr)
         by = re.match(r"(?:sum by \(([^)]*)\) |sum|count)\(", outer)
         assert by, expr
         assert set(filter(None, (by.group(1) or "").replace(" ", "").split(","))) == labels, f"{rule['record']}: labels"
-        assert expr.startswith("topk(25, ") == (top == 25), f"{rule['record']}: the 25 largest"
+        assert expr.startswith("topk(10, ") == (top == 10), f"{rule['record']}: the 10 largest of the hour"
+        assert not (top and "count1m" in rule["record"]), "ranked over the hour, never per minute (#429)"
         assert "src_ip" not in labels, "no source address in a metric"
     sources = group["rules"][4]["expr"]
     assert sources.startswith("count(sum by (src_ip) (") and "by (src_ip)" not in sources.split("))", 1)[1], "the address is counted, never kept"

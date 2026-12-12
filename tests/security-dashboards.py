@@ -64,8 +64,8 @@ DASHBOARD = {"type": "datasource", "uid": "-- Dashboard --"}
 CONTRACT = {
     "pfsense:firewall_events:count1m": {"zone", "action", "direction", "protocol"},
     "pfsense:firewall_blocked_inbound:country:count1m": {"src_country_code", "src_country"},
-    "pfsense:firewall_blocked_inbound:port:count1m": {"dst_port", "protocol"},
-    "pfsense:firewall_blocked_inbound:network:count1m": {"src_asn", "src_as_org"},
+    "pfsense:firewall_blocked_inbound:port:count1h": {"dst_port", "protocol"},
+    "pfsense:firewall_blocked_inbound:network:count1h": {"src_asn", "src_as_org"},
     "pfsense:firewall_blocked_inbound:sources:count1h": set(),
     "pfsense:firewall_parse_failed:count1m": set(),
     "alloy_geoip_database_build_timestamp_seconds": {"database", "source"},
@@ -241,9 +241,9 @@ expected = {
     ("Source countries (1 h)", "A"):
         "sort_desc(topk(6, sum by (src_country) (sum_over_time(pfsense:firewall_blocked_inbound:country:count1m[1h]))))",
     ("Targeted services (1 h)", "A"):
-        "sort_desc(topk(6, sum by (dst_port) (sum_over_time(pfsense:firewall_blocked_inbound:port:count1m[1h]))))",
+        "sort_desc(topk(6, sum by (dst_port) (last_over_time(pfsense:firewall_blocked_inbound:port:count1h[3m]))))",
     ("Source networks (1 h)", "A"): "sort_desc(topk(6, sum by (src_as_org, src_asn) "
-                                    "(sum_over_time(pfsense:firewall_blocked_inbound:network:count1m[1h]))))",
+                                    "(last_over_time(pfsense:firewall_blocked_inbound:network:count1h[3m]))))",
     ("Feed health", "A"): f"time() - max(tlast_over_time({BLOCKED_IN}[1d])) or vector(86400)",
     ("Feed health", "B"): "(time() - min(alloy_geoip_database_build_timestamp_seconds)) / 86400",
     ("Feed health", "C"): "sum(sum_over_time(pfsense:firewall_parse_failed:count1m[1h])) or vector(0)",
@@ -257,9 +257,11 @@ assert [t["legendFormat"] for t in health["targets"]] == ["last event", "GeoIP d
 steps = {o["matcher"]["options"]: [s["value"] for s in next(x["value"] for x in o["properties"] if x["id"] == "thresholds")["steps"]]
          for o in health["fieldConfig"]["overrides"]}
 assert steps == {"last event": [None, 300, 600], "GeoIP database": [None, 35, 45], "parse failures (1 h)": [None, 1, 100]}
-# Rankings counted from each minute's 25 largest are lower bounds in a burst: their descriptions say so.
+# The port and network rankings are Loki's ranking over the hour (#429), read as the latest recorded value: never added
+# up, and their descriptions say how they are made.
 for title in ("Targeted services (1 h)", "Source networks (1 h)"):
-    assert "lower bounds" in panel_of("security-operations", title)["description"], title
+    description = panel_of("security-operations", title)["description"]
+    assert "over the hour" in description and "10 largest" in description and "lower bounds" not in description, title
 assert "mean of the last ten minutes" in panel_of("security-operations", "Blocked inbound per minute")["description"]
 analytics = boards["firewall-analytics"]
 assert analytics["refresh"] == "1m" and analytics["time"] == {"from": "now-6h", "to": "now"}
