@@ -155,7 +155,10 @@ function index(m) {
   const edges = [...m.edges.values()].sort((a, b) => byId(a.id, b.id));
   const byName = (a, b) => natural(name(a), name(b)) || byId(a, b);
   const ids = (k) => [...m.nodes.keys()].filter((id) => kind(id) === k).sort(byName);
-  const contains = (source, k) => edges.filter((e) => e.kind === 'contains' && e.source === source && kind(e.target) === k).map((e) => e.target);
+  // What a container holds now: a guest that moved within the seven days keeps its old host's `contains` link in the
+  // window; its newest label set's `parent` names the current one (round 3: the same guest twice is a duplicate node).
+  const contains = (source, k) => [...new Set(edges.filter((e) => e.kind === 'contains' && e.source === source && kind(e.target) === k
+    && (!label(e.target).parent || label(e.target).parent === source)).map((e) => e.target))];
   return { label, kind, role, name, edges, byName, ids, contains };
 }
 
@@ -700,7 +703,7 @@ function build(m, width, height, now) {
     // A card that links reach (the overview's) has its header node on its top edge, the strip drawn under that point:
     // a link ends on the card's edge, and a click on the header highlights the card's links.
     const hd = c.dock === 'top' ? 0 : c.dock === 'bottom' ? hh : hh / 2;
-    items.push({ id: `head:${c.key}`, x: hx + hw / 2, y: hy + hd, symbolOffset: [0, hh / 2 - hd], edge: c.dock,
+    items.push({ id: `head:${c.key}`, x: hx + hw / 2, y: hy + hd, symbolOffset: [0, hh / 2 - hd], edge: c.dock || '',
       symbol: left || c.compact ? roundRect(hw, hh, CONFIG.radius, true, true) : roundRect(hw, hh, CONFIG.radius, c.headerAt !== 'bottom', c.headerAt === 'bottom'),
       symbolSize: [hw, hh], itemStyle: { color: COLOR.header, borderWidth: 0 },
       label: { show: true, position: 'insideLeft', distance: mt.pad + mt.icon + 8, width: Math.max(10, hw - mt.icon - 3 * mt.pad), overflow: 'truncate',
@@ -781,7 +784,9 @@ function build(m, width, height, now) {
   for (const [key, x, y] of [['anchor:0', 0, 0], ['anchor:1', width, height]]) {
     items.push({ id: key, x, y, symbolSize: 0, label: { show: false }, emphasis: { disabled: true }, tooltip: { show: false }, band: top.height, font: mt.font });
   }
-  return { items, links, band: top };
+  const ids = new Set();
+  const unique = items.filter((i) => (ids.has(i.id) ? false : ids.add(i.id)));
+  return { items: unique, links: links.filter((l) => ids.has(l.source) && ids.has(l.target) && l.source !== l.target), band: top };
 }
 
 function option(m, width, height, now) {

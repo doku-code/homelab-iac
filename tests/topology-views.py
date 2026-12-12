@@ -9,6 +9,7 @@ the pictures look like is the lead's rendering. A missing `node` fails the test.
 import copy
 import importlib.util
 import json
+import os
 import random
 import re
 import shutil
@@ -156,9 +157,29 @@ for (const c of cases) {
   const fmt = option.tooltip.formatter;
   const label = series.label.formatter;
   const band = option.graphic[0];
+  // What ECharts' graph needs (round 3): per series, ids unique, every link's ends among the series' ids, and nothing
+  // undefined or not finite anywhere in data or links.
+  const structure = option.series.map((s) => {
+    const ids = s.data.map((d) => d.id);
+    const known = new Set(ids);
+    const bad = [];
+    const walk = (v, path) => {
+      if (v === undefined) bad.push(path);
+      else if (typeof v === 'number' && !Number.isFinite(v)) bad.push(path);
+      else if (Array.isArray(v)) v.forEach((x, i) => walk(x, `${path}[${i}]`));
+      else if (v && typeof v === 'object') Object.entries(v).forEach(([k, x]) => walk(x, `${path}.${k}`));
+    };
+    s.data.forEach((d, i) => walk(d, `data[${i}]`));
+    s.links.forEach((l, i) => walk(l, `links[${i}]`));
+    return { id: s.id, nodes: ids.length, duplicates: ids.filter((id, i) => ids.indexOf(id) !== i),
+      missingIds: ids.filter((id) => typeof id !== 'string' || !id).length,
+      dangling: s.links.filter((l) => !known.has(l.source) || !known.has(l.target)).map((l) => `${l.source} > ${l.target}`),
+      selfLinks: s.links.filter((l) => l.source === l.target).length, bad: bad.slice(0, 5),
+      positions: s.data.every((d) => Number.isFinite(d.x) && Number.isFinite(d.y)) };
+  });
   const texts = band.children.filter((e) => e.type === 'text');
   results.push({
-    version: ret.version, notMerge: ret.notMerge, keys: Object.keys(option), seriesKeys: Object.keys(series),
+    version: ret.version, notMerge: ret.notMerge, keys: Object.keys(option), seriesKeys: Object.keys(series), structure,
     layout: series.layout, roam: series.roam, scaleLimit: series.scaleLimit, nodeScaleRatio: series.nodeScaleRatio, handlers,
     band: { id: band.id, action: band.$action, bottom: band.info.bottom, texts: texts.map((t) => ({ id: t.id || '', text: t.style.text, x: t.x, y: t.y, font: t.style.font })),
       shapes: band.children.filter((e) => e.type !== 'text').length, types: band.children.map((e) => e.type) },
@@ -456,6 +477,71 @@ def honesty(m):
     assert "<img" not in vm["tip"] and "&lt;img src=x onerror=&quot;alert(1)&quot;&gt;" in vm["tip"]
 
 
+def leftovers(m):
+    """The live model as the panel reads it over seven days: besides the newest series, what an earlier run pushed.
+    A guest that moved from hv-a to hv-b (its old host's containment still in the window), a guest whose newest label
+    set names a host the containment does not, and a link to an entity no longer pushed."""
+    extra = []
+
+    def series(ref, name, labels, value):
+        extra.append({"refId": ref, "length": 1, "fields": [{"name": "Time", "type": "time", "values": [NOW * 1000]},
+                      {"name": "Value", "type": "number", "labels": {"__name__": name, **labels}, "values": [value]}]})
+    moved = {**m.edges["contains:device/hv-b>vm/observability-10"], "id": "contains:device/hv-a>vm/observability-10", "source": "device/hv-a"}
+    series("B", "homelab_topology_edge_info", moved, NOW - 86400)
+    series("A", "homelab_topology_node_info", {**m.nodes["vm/identity-01"], "parent": "device/hv-c"}, NOW - 60)
+    gone = {**m.edges["route:svc/grafana>vm/infra-observability-service-00"], "id": "route:svc/retired>vm/gone", "source": "svc/retired", "target": "vm/gone"}
+    series("B", "homelab_topology_edge_info", gone, NOW - 3 * 86400)
+    return extra
+
+
+def structure(m):
+    """What ECharts' graph accepts (round 3: Overview and Workloads threw "Cannot set properties of undefined (setting
+    'dataIndex')" on the live model, a guest drawn twice): for each view, on the live-sized model and with the seven
+    days' leftovers, in every series the ids are unique strings, every link's ends are among them, nothing is undefined
+    or not finite. A moved guest is drawn once, in its current host."""
+    cases = [case(v, m, s) for v in VIEWS.values() for s in (MAIN, SIZES[0])]
+    cases += [case(v, m, s, extra=leftovers(m)) for v in VIEWS.values() for s in (MAIN, SIZES[0])]
+    results = run(cases)
+    for c, r in zip(cases, results):
+        where = (c["view"], tuple(c["size"]), len(c["frames"]))
+        assert [s["id"] for s in r["structure"]] == ["topology", "legend"], where
+        for s in r["structure"]:
+            assert s["nodes"] and not s["duplicates"] and not s["missingIds"], (where, s["id"], s["duplicates"][:5])
+            assert not s["dangling"] and not s["selfLinks"], (where, s["id"], s["dangling"][:5])
+            assert not s["bad"] and s["positions"], (where, s["id"], s["bad"])
+    for c, r in zip(cases, results):
+        if c["view"] in ("workloads", "overview") and len(c["frames"]) > len(frames(m)):
+            guests = [n for n in r["nodes"] if n["id"] == "vm/observability-10"]
+            boxes = boxes_of(r)
+            assert len(guests) == 1 and contains(boxes["device/hv-b"], guests[0]["x"], guests[0]["y"]), "drawn once, in its current host"
+            (moved,) = [n for n in r["nodes"] if n["id"] == "vm/identity-01"]
+            assert contains(boxes["device/hv-c"], moved["x"], moved["y"]) or not any(contains(b, moved["x"], moved["y"]) for k, b in boxes.items() if k.startswith("device/")), \
+                "a guest whose label names another host is not drawn in its old one"
+    # ECharts itself, when a copy of the version the plugin bundles is given (TOPOLOGY_ECHARTS=<path to echarts.js>):
+    # setOption on each view's option, server-side. Not in CI: no download enters the repository.
+    library = os.environ.get("TOPOLOGY_ECHARTS")
+    if library:
+        script = r"""
+const fs = require('fs');
+const echarts = require(process.argv[2]);
+const code = fs.readFileSync(process.argv[3], 'utf8');
+const cases = JSON.parse(fs.readFileSync(0, 'utf8'));
+for (const c of cases) {
+  Date.now = () => c.now;
+  const chart = echarts.init(null, null, { renderer: 'svg', ssr: true, width: c.size[0], height: c.size[1] });
+  const stub = { getWidth: () => c.size[0], getHeight: () => c.size[1], on: () => {}, dispatchAction: () => {}, getZr: () => ({ on: () => {} }) };
+  const ret = new Function('context', `const VIEW = ${JSON.stringify(c.view)};\n` + code)({ panel: { chart: stub, data: { series: c.frames } }, echarts });
+  chart.setOption(ret.option);
+  if (!chart.renderToSVGString().includes('<svg')) throw new Error('nothing drawn: ' + c.view);
+  chart.dispose();
+}
+"""
+        ran = subprocess.run(["node", "-e", script, "-", library, str(PANELS / "topology.js")], input=json.dumps(cases),
+                             capture_output=True, text=True, timeout=300)
+        assert ran.returncode == 0, [line for line in ran.stderr.splitlines() if "Error" in line][:3]
+        print(f"ECharts setOption accepted the five views ({len(cases)} options) from {Path(library).name}")
+
+
 def dashboards():
     for stem, view in VIEWS.items():
         board = json.loads((BOARDS / f"{stem}.json").read_text())
@@ -487,6 +573,7 @@ def main():
     contents(m, by)
     stable(m, by)
     honesty(m)
+    structure(m)
     small = T.project(json.loads((ROOT / "tests/fixtures/topology-netbox.json").read_text()), {}, {}, NOW)
     for r in run([case(v, small) for v in VIEWS.values()]):
         assert all(inside(n["rect"], MAIN) for n in r["nodes"] if n.get("rect"))
@@ -494,7 +581,8 @@ def main():
           "every card and entity inside the panel and below the legend's band, none overlapping, text 12 px and more, "
           "cards with a small radius, links ending on a node or a card's edge and crossing no other card; switch ports "
           "in numeric order, members by kind, applications ordered to fewer crossings; positions independent of the "
-          "series' order, one more guest moving only its host's guests; stale, unknown, banner and escaping")
+          "series' order, one more guest moving only its host's guests; stale, unknown, banner and escaping; every series "
+          "as ECharts' graph needs it (unique ids, links between them, nothing undefined), a moved guest drawn once")
 
 
 if __name__ == "__main__":

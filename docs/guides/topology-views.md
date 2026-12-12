@@ -43,7 +43,10 @@ The panels send the same four instant queries to VictoriaMetrics, on the model's
 - `last_over_time(homelab_topology_snapshot_timestamp_seconds[7d])`
 
 The seven-day window means a failed run empties nothing. When an entity's label set changed within those seven days,
-the set pushed last is drawn, once. No live state from another exporter is joined: "state" means current or stale.
+the set pushed last is drawn, once. A guest that moved to another host within the seven days is drawn only in the host
+its newest label set names (`parent`), although its old host's containment is still in the window. As a last guard, the
+panel keeps the first of any repeated id and drops any link whose end is not drawn, because ECharts' graph draws nothing
+when either happens. No live state from another exporter is joined: "state" means current or stale.
 
 ## Encodings
 
@@ -104,6 +107,9 @@ It checks that:
   alphabetical order;
 - the band uses only the graphic elements ECharts has;
 - positions do not depend on the order of the series;
-- the added-guest rule holds, along with stale, unknown, the banner and escaping.
+- the added-guest rule holds, along with stale, unknown, the banner and escaping;
+- every series is as ECharts' graph needs it (unique ids, every link between drawn nodes, nothing undefined), also
+  with the seven days' leftovers (a moved guest, a link to an entity no longer pushed). With `TOPOLOGY_ECHARTS` set
+  to a local copy of ECharts 5.6 (never committed, not in CI), the test also calls `setOption` on every view.
 
 What the pages look like is checked by rendering them in Grafana.
