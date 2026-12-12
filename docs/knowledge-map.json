@@ -4413,7 +4413,7 @@
     {
       "id": "ARCH-kiosk-display",
       "title": "Kiosk display: handing pve-lab's graphics adapter to the kiosk VM",
-      "summary": "Design of the rack display's hand-over: the Radeon 680M given whole to the kiosk VM at its start, alternatives evaluated, what only a trial shows, the module gap, the operator's decision text",
+      "summary": "The rack display's hand-over: the Radeon 680M's two functions given to the kiosk VM at start, alternatives, trial list, the module's passthrough inputs, the decision text",
       "importance": 3,
       "lifecycle": "active",
       "topics": [
@@ -4458,7 +4458,7 @@
         "Constraints",
         "Alternatives",
         "Known from sources, and what only a trial shows",
-        "What the shared module lacks",
+        "The shared module's passthrough inputs",
         "Operator decision",
         "Integration contract"
       ],

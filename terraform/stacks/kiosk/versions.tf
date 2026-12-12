@@ -5,7 +5,7 @@ terraform {
   required_providers {
     proxmox = {
       source  = "bpg/proxmox"
-      version = "0.112.0" # the exact pin of doku-tofu-modules v1.4.0
+      version = "0.112.0" # the exact pin of doku-tofu-modules v1.5.0
     }
   }
 }

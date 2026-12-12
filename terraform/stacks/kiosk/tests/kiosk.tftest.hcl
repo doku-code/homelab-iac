@@ -1,6 +1,6 @@
 # Mocked plans only: no credentials, no network to Proxmox. The runs prove the guest's placement and size, the
-# allocation's bounds, that with the defaults the VM is given nothing of its host, and that the second stage is
-# refused until the shared module can express it.
+# allocation's bounds, that with the defaults the VM is given nothing of its host (v1.4.0's resource: SeaBIOS, no EFI
+# disk, vga, hostpci, usb or hook), and that the second stage plans the module's v1.5.0 passthrough arguments.
 mock_provider "proxmox" {}
 
 variables {
@@ -61,6 +61,10 @@ run "infra_kiosk_01_on_pve_lab" {
     condition = (
       length(module.guest.vm.hostpci) == 0 &&
       length(module.guest.vm.usb) == 0 &&
+      length(module.guest.vm.efi_disk) == 0 &&
+      length(module.guest.vm.vga) == 0 &&
+      module.guest.vm.bios == "seabios" &&
+      module.guest.vm.hook_script_file_id == null &&
       length(output.hardware.hostpci) == 0 &&
       length(output.hardware.usb) == 0 &&
       output.hardware.firmware == "seabios" &&
@@ -78,14 +82,54 @@ run "infra_kiosk_01_on_pve_lab" {
   }
 }
 
-# With the hook, only the module's missing inputs refuse the display (tests/kiosk-vm.py checks the two hostpci entries).
-run "the_display_waits_for_the_module" {
+# The second stage: applied to a stopped VM, every passthrough value through the module's v1.5.0 inputs.
+run "the_passthrough_stage" {
   command = plan
   variables {
+    started         = false
+    firmware        = "ovmf"
     display_mapping = "kiosk-display"
     hook_script     = "local:snippets/kiosk-display.sh"
+    touch_mappings  = ["kiosk-touch", "kiosk-hid"]
   }
-  expect_failures = [terraform_data.hardware_stage]
+
+  assert {
+    condition = (
+      !module.guest.vm.started &&
+      module.guest.vm.bios == "ovmf" &&
+      module.guest.vm.efi_disk[0].datastore_id == "local-lvm" &&
+      !module.guest.vm.efi_disk[0].pre_enrolled_keys &&
+      module.guest.vm.efi_disk[0].type == "4m" &&
+      module.guest.vm.machine == "q35"
+    )
+    error_message = "UEFI with its EFI vars disk on the VM's datastore, no pre-enrolled keys, q35, applied stopped."
+  }
+
+  assert {
+    condition = (
+      length(module.guest.vm.hostpci) == 2 &&
+      module.guest.vm.hostpci[0].device == "hostpci0" &&
+      module.guest.vm.hostpci[0].mapping == "kiosk-display" &&
+      module.guest.vm.hostpci[0].pcie &&
+      module.guest.vm.hostpci[0].rom_file == "kiosk-680m-vbios.rom" &&
+      !module.guest.vm.hostpci[0].xvga &&
+      module.guest.vm.hostpci[1].device == "hostpci1" &&
+      module.guest.vm.hostpci[1].mapping == "kiosk-display-audio" &&
+      module.guest.vm.hostpci[1].pcie &&
+      module.guest.vm.hostpci[1].rom_file == null
+    )
+    error_message = "Function 0 with the ROM, then its audio function, both by mapping and PCIe; never the slot, no xvga."
+  }
+
+  assert {
+    condition = (
+      length(module.guest.vm.vga) == 1 && module.guest.vm.vga[0].type == "std" &&
+      length(module.guest.vm.usb) == 2 &&
+      module.guest.vm.usb[0].mapping == "kiosk-touch" && module.guest.vm.usb[1].mapping == "kiosk-hid" &&
+      module.guest.vm.hook_script_file_id == "local:snippets/kiosk-display.sh"
+    )
+    error_message = "The virtual display kept beside the adapter, the touch screen and the display's HID by mapping, the hand-over hook."
+  }
 }
 
 run "the_display_needs_the_hook" {
@@ -93,7 +137,7 @@ run "the_display_needs_the_hook" {
   variables {
     display_mapping = "kiosk-display"
   }
-  expect_failures = [terraform_data.hardware_stage, terraform_data.display_needs_hook]
+  expect_failures = [terraform_data.display_needs_hook]
 }
 
 run "a_hook_elsewhere_is_refused" {
@@ -124,20 +168,29 @@ run "the_second_stage_applies_on_a_stopped_vm" {
   }
 }
 
-run "the_touch_devices_wait_for_the_module" {
+# Each part alone plans only its own arguments.
+run "touch_devices_alone" {
   command = plan
   variables {
-    touch_mappings = ["kiosk-touch", "kiosk-hid"]
+    touch_mappings = ["kiosk-touch"]
   }
-  expect_failures = [terraform_data.hardware_stage]
+
+  assert {
+    condition     = length(module.guest.vm.usb) == 1 && length(module.guest.vm.hostpci) == 0 && length(module.guest.vm.vga) == 0 && module.guest.vm.bios == "seabios"
+    error_message = "A touch mapping alone adds one usb block and nothing else."
+  }
 }
 
-run "uefi_waits_for_the_module" {
+run "uefi_alone" {
   command = plan
   variables {
     firmware = "ovmf"
   }
-  expect_failures = [terraform_data.hardware_stage]
+
+  assert {
+    condition     = module.guest.vm.bios == "ovmf" && length(module.guest.vm.efi_disk) == 1 && length(module.guest.vm.hostpci) == 0 && length(module.guest.vm.vga) == 0
+    error_message = "ovmf alone adds the EFI disk and nothing else."
+  }
 }
 
 run "a_host_address_is_not_a_mapping" {
