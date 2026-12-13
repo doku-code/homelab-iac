@@ -6,7 +6,7 @@ type: guide
 status: current
 importance: 3
 created: 2026-12-05
-updated: 2026-12-10
+updated: 2026-12-13
 tags: [guide, openproject, program]
 topics: [openproject, project-management, structure, roles, workflows, queries, boards, administration]
 source_paths: [services/openproject/structure.yaml, services/openproject/permissions-18.0.1.yaml, scripts/openproject_checklist.py, scripts/openproject-admin.py, scripts/openproject_web.py, tests/openproject-admin.py, scripts/openproject_api.py, scripts/openproject_mcp.py, scripts/openproject_checks.py, services/openproject/permission-checks.yaml, scripts/openproject_config.py, scripts/openproject-structure.py, tests/openproject-structure.py, tests/fixtures/openproject]
@@ -137,21 +137,49 @@ labels and relations; no new type.
 ## Delivery evidence
 ```
 
-**Operator decision** (its description; the headings exactly):
+**Operator decision** (its description; the headings exactly, in this order):
 
+<!-- operator-template:start -->
 ```text
 > **Needs you:** one line, what to do and where (answer here, or a command at the terminal)
 
 ## Question / Decision
 ## Why it matters
 ## What has been implemented
+## Before you start
+## Steps
+## What to keep
+## If something goes wrong
 ## What is going to happen
 ## Recommendation
 ## How to answer
 ```
+<!-- operator-template:end -->
 
 "Recommendation" holds the alternatives and the risk; "What is going to happen" says what is blocked and who resumes
-after the answer.
+after the answer. The four sections after "What has been implemented" are what the operator follows with nothing else
+open (the operator's feedback of 2026-12-13):
+
+- **Before you start**: every prerequisite, each one **verified** by the lead before the work package is assigned, not
+  assumed: the machine and directory (`mgmt-control-01`, `~/homelab-iac`), the access that works (which account
+  signs in where), each credential as its secret store path and key name (`/pbs`, `PBS_ROOT_PASSWORD`; never a
+  value), the tools installed, the time it takes and what is unavailable meanwhile.
+- **Steps**: numbered `1.`, `2.`, …, one action each: the exact URL and what to click, or the exact command in a code
+  block; after each, what the operator should see (the line the command prints, the page that opens). A pure
+  decision has one step: read the options and answer.
+- **What to keep**: each thing the work produces that a person must keep (a paper copy, a file, a passphrase, a
+  token shown once), where (the password manager outside the homelab, paper, an offline medium, kept apart from
+  what it unlocks), and what is lost for good without it. "Nothing to keep" when nothing is.
+- **If something goes wrong**: the two or three likely failures, each with what the operator sees and what to do
+  (retry, stop and comment the message, the way back). Never "ask the lead" alone.
+
+A deployment that needs a person to initialize it (a first administrator, an onboarding wizard, a library to add) is
+handed to the operator only with **verified administrative access** (the lead signed in with it, or the account and
+its store key exist and were checked) and these onboarding steps (the operator's rule of 2026-12-13). A statement
+the lead could not verify is not written as a step: it goes in a final **Questions for the lead** block, answered
+before the work package is assigned. `scripts/operator_ask.py <file>…` checks a description against this template
+(headings, order, numbered steps, no e-mail address); `tests/openproject-structure.py` keeps the template and the
+checker in step.
 
 What counts as the operator's decision is defined in `AGENTS.md` (Safety) and nowhere else: the operator's own account, read from the
 activity's author id, on the decision work package. The orchestrator closing that work package records the answer for the
