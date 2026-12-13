@@ -9,6 +9,7 @@
       "Read(~/.infisical/**)",
       "Read(~/.git-credentials)",
       "Read(~/.terraform.d/**)",
+      "Read(//home/ubuntu/repos/homelab-iac/.local/**)",
       "Read(//home/ubuntu/homelab-iac/.local/**)",
       "Bash(ssh *)",
       "Bash(scp *)",

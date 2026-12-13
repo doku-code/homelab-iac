@@ -28,7 +28,7 @@ You are the primary agent: you read the documentation path, pick the task, imple
   from the repository (`scripts/wiki-export.py`, ADR-029); the Forgejo built-in wiki is no longer published: edit the
   docs, never the portal.
 - Engineering orchestration (operator's mandate, 2026-12-04; supersedes the managed block's "3 concurrent" and
-  "primary agent implements" for the lead session): the session started as `lead` in `~/homelab-iac` coordinates
+  "primary agent implements" for the lead session): the session started as `lead` in `~/repos/homelab-iac` coordinates
   the program and delegates substantial independent work; at most **4 actively executing** delegated agents
   (subagents plus busy worker sessions, read-only reviews included), depth one. Implementation workers run as
   the unprivileged `claude-worker` account, one clone each (`scripts/agent-worker.sh prepare|start|send|logs|fetch`),
@@ -60,6 +60,6 @@ You are the primary agent: you read the documentation path, pick the task, imple
 - Continuous loop: when an agent finishes, verify its report and diff, review, reconcile CI, merge, publish,
   integrate, record evidence, assign the next ready task; checkpoints to the operator are not stopping points.
 - No review or report ceremony that does not change a decision; never create work only to fill agent slots.
-- Primary workstation: `mgmt-control-01` (Ubuntu, `~/homelab-iac`). Read `docs/handoff.md` first; its
+- Primary workstation: `mgmt-control-01` (Ubuntu, `~/repos/homelab-iac`; [workstation layout](docs/guides/engineering-orchestration.md#workstation-layout)). Read `docs/handoff.md` first; its
   "First steps" section lists what the operator still has to do at the keyboard (logins, tokens).
 - OpenTofu state for `pve-management-control` exists only on the workstation; never create a fresh one.

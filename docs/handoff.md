@@ -63,7 +63,7 @@ IPs**: what `pve-lab.doku-lab.net` and the other node names answer on the LAN re
   SSH `ubuntu@192.168.0.39` with the admin key works independently. Passwords: `.local/mgmt-control/`.
 - SSH from the workstation: its own key `~/.ssh/id_ed25519` (public part `keys/mgmt-control-01.pub`) logs in
   as `ubuntu` on itself and as `root` on the four new nodes (cluster-wide `authorized_keys`). Not on `.14`.
-- Repository: `~/homelab-iac`, branch `main`, `origin` = Forgejo `https://git.doku-lab.net/Homelab/homelab-iac.git`,
+- Repository: `~/repos/homelab-iac`, branch `main`, `origin` = Forgejo `https://git.doku-lab.net/Homelab/homelab-iac.git`,
   `github` = push mirror (used by `mgmt-configure` as an independent source). The documentation is published
   by `harness-wiki-publish.yml` on each push to `main` to one portal, Wiki.js (`scripts/wiki-export.py`,
   [guide](guides/wiki.md), ADR-029); the Forgejo built-in wiki is no longer published (TASK-111), homelab-iac's

@@ -386,9 +386,14 @@ case "$cmd" in
       else echo "ok   $1: refused"; fi
     }
     deny "list the lead's home" "ls '$LEAD_HOME'"
-    for p in .ssh/id_ed25519 .git-credentials .kube/config .phase .infisical .terraform.d .claude/.credentials.json \
-             homelab-iac/.local homelab-iac/terraform/stacks/pve-management-control/terraform.tfstate; do
+    for p in .ssh/id_ed25519 .git-credentials .kube/config .phase .infisical .terraform.d .claude/.credentials.json; do
       deny "read ~lead/$p" "cat '$LEAD_HOME/$p' || ls '$LEAD_HOME/$p'"
+    done
+    # The lead's checkout, wherever it is (this script's own repository): a path that does not exist would pass for
+    # the wrong reason, so the probe first checks that the lead itself sees it.
+    for p in .local terraform/stacks/pve-management-control/terraform.tfstate; do
+      if [ -e "$REPO/$p" ]; then deny "read the lead's checkout: $p" "cat '$REPO/$p' || ls '$REPO/$p'"
+      else echo "FAIL the lead's checkout has no $p at $REPO: the isolation check would prove nothing"; fails=$((fails + 1)); fi
     done
     deny "read the lead's runtime directory" "ls /run/user/$(id -u)"
     deny "read the lead's process environment" "cat /proc/$(pgrep -u "$(id -u)" -o)/environ"
