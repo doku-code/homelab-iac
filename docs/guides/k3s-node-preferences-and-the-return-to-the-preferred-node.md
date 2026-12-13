@@ -107,6 +107,8 @@ in the logs as the same pod evicted again and again.
   steering new placements either way.
 - **For a maintenance window, nothing is needed:** a cordoned node pauses every run (the gate), and the settling time
   holds things after the node comes back.
+- **It pauses itself** while any pod of the acted-on namespaces is not Ready (a crash loop, a failed rollout): the
+  gate's line names it, and `PodNotReady` already reports it. Nothing moves until that pod is fixed.
 - **Stop one pod from moving:** move its application to `return: false` in `placement.yaml` and remove its namespace
   from `namespaces.include` and `NAMESPACES` (the test keeps the three in step).
 
