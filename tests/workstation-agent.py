@@ -275,6 +275,11 @@ def test_other_hosts_unchanged(head, base):
         pipeline = "\n" + (ROOT / "services/observability/firewall-log.alloy").read_text().rstrip("\n") + "\n"
         assert (pipeline in text) == (host == "infra-observability-01"), f"{host}: the firewall log pipeline belongs to the observability VM only"
         text = text.replace(pipeline, "")
+        # Suricata's EVE pipeline (#542): the same, a file of its own on the observability VM only, checked by
+        # tests/suricata-eve.py.
+        eve = "\n" + (ROOT / "services/observability/suricata-eve.alloy").read_text().rstrip("\n") + "\n"
+        assert (eve in text) == (host == "infra-observability-01"), f"{host}: the Suricata EVE pipeline belongs to the observability VM only"
+        text = text.replace(eve, "")
         # The platform's own metrics (#426): a block of its own in infrastructure.alloy, on the observability VM only,
         # checked by tests/observability.py (platform_metrics).
         own = re.compile(r"(?s)// BEGIN observability self-metrics.*?// END observability self-metrics\n\n")

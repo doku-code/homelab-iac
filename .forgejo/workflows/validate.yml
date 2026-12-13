@@ -435,6 +435,11 @@ jobs:
       - name: Test the firewall log pipeline offline
         run: .venv/bin/python tests/pfsense-filterlog.py
 
+      # #542: Suricata's EVE events (suricata-eve.alloy read back, synthetic EVE events through a model of its stages,
+      # the field contract, GeoIP per side, the VM firewall's rule) and the IDS-only desired state of services/suricata.
+      - name: Test the Suricata EVE pipeline and IDS desired state offline
+        run: .venv/bin/python tests/suricata-eve.py
+
       - name: Test Stage A baseline and approval guards offline
         run: |
           set -euo pipefail

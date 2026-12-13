@@ -29,4 +29,4 @@ orchestrator:
   effort: medium
 projects:
   homelab-iac: {managed: local, agent: agent-homelab-iac, repository: .}
-  doku-tofu-modules: {managed: local, agent: agent-doku-tofu-modules, repository: ~/work/doku-automation/doku-tofu-modules}
+  doku-tofu-modules: {managed: local, agent: agent-doku-tofu-modules, repository: ~/repos/doku-automation/doku-tofu-modules}
