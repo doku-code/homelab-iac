@@ -1,0 +1,294 @@
+// Managed by Ansible (role alloy_agent), appended to the agent's configuration on the observability VM
+// (infra-observability-01) only, after firewall-log.alloy. Suricata's EVE JSON events from pfSense (passive IDS,
+// work package #542; architecture docs/architecture/security-operations-platform.md, ADR-033): pfSense's syslog-ng
+// package follows the sensor's eve.json and sends each line as one RFC 5424 message over TCP (octet counting) to this
+// listener. pfSense's own syslogd cannot carry them: it truncates every forwarded message at 1024 bytes (ADR-033).
+// Written through loki.process "redact" like every other log.
+//
+// Field contract (the dashboards read it; a change is recorded on the initiative #541 first):
+//   stream labels, bounded: job="suricata", sensor="pfsense", interface (igc0 | re0 | none | other), event_type
+//     (Suricata's EVE types from a fixed list | other | invalid), severity (1 | 2 | 3 | 4 for an alert, none otherwise);
+//     redact adds its redaction label as on every line. Nothing from the event becomes a label beyond these.
+//   structured metadata, never labels: src_ip, src_port, dest_ip, dest_port (IPv6 addresses exactly as Suricata writes
+//     them: expanded, so not equal to filterlog's compressed ones: compare after normalising), proto, app_proto,
+//     direction, flow_id,
+//     and for an alert signature_id, signature_rev, gid, signature, category, alert_action, cve (the rule's CVE
+//     references, comma-separated, CVE-YYYY-NNNN); for an anomaly anomaly_type, anomaly_event, anomaly_layer; for
+//     stats uptime, kernel_packets, kernel_drops, decoder_packets, detect_alerts; for a public src or dest address
+//     with a database answer src_country_code, src_country, src_city, src_lat, src_lon, src_asn, src_as_org and the
+//     same seven dest_ fields.
+//   The log line is the EVE event as Suricata wrote it (the whole JSON object) after redact, which masks the value of
+//   every JSON key named "signature": the rule's name is read from the metadata signature, extracted before. Written
+//   as process\u005flogs wherever the word process_logs occurs (the first stage: redact would drop the line). The
+//   timestamp is the event's own (EVE's "timestamp"), the RFC 5424 header's time only when that is missing or invalid.
+//   A line that is not a JSON object with an event_type is kept with event_type="invalid", and no metadata.
+// tests/suricata-eve.py reads this file back and runs the synthetic events of tests/fixtures/suricata-eve.json
+// through a model of it (and with --alloy through the installed binary).
+
+// TCP, RFC 5424 with octet counting (syslog-ng's syslog() destination). Only pfSense's LAN address may reach the
+// port: the VM's nftables input chain (role observability, observability_suricata_eve_source and
+// observability_suricata_eve_port, which must stay equal to the port here). An EVE line can be several kilobytes
+// (stats, an alert with its metadata). The limit counts the whole octet-counted RFC 5424 message, header included,
+// while syslog-ng's log-msg-size (65536 in services/suricata/suricata.yaml) counts the line alone: a line just under
+// that limit plus its header is over 65536, and Alloy then refuses it and ends the connection (observed with Alloy
+// 1.22.0: the lines after it are lost too). So this limit is twice syslog-ng's; tests/suricata-eve.py keeps the margin.
+loki.source.syslog "suricata" {
+	listener {
+		address                = "0.0.0.0:5515"
+		protocol               = "tcp"
+		syslog_format          = "rfc5424"
+		use_incoming_timestamp = true
+		max_message_length     = 131072
+		labels                 = {job = "suricata", sensor = "pfsense"}
+	}
+
+	forward_to = [loki.process.suricata_eve.receiver]
+}
+
+loki.process "suricata_eve" {
+	forward_to = [loki.process.redact.receiver]
+
+	// redact drops every line that holds the word process_logs (redaction.alloy: a retired Plane task's own log lines).
+	// An EVE line holds URLs, host names and user agents that a host on the LAN or the Internet chose: with one of them
+	// containing that word the whole alert would vanish before Loki. JSON's \u005f is the same underscore: the line stays
+	// valid JSON with the same content (the fields below are read after decoding it, so the metadata is unchanged) and
+	// the drop's expression no longer matches. Every line of this job takes this stage, EVE or not. The other drop of
+	// redact (the blackbox exporter's probes, written with JSON's own quotes) cannot match an EVE line:
+	// tests/suricata-eve.py runs every drop of redact over every fixture.
+	stage.replace {
+		expression = "(process_logs)"
+		replace    = "process\\u005flogs"
+	}
+
+	// The EVE fields (Suricata 8 EVE format). A line that is not JSON extracts nothing and is kept (event_type
+	// "invalid" below). The flow id is a 64-bit integer that a JSON number would round: read from the text instead.
+	stage.json {
+		expressions = {
+			eve_timestamp   = "timestamp",
+			eve_type        = "event_type",
+			in_iface        = "",
+			src_ip          = "",
+			src_port        = "",
+			dest_ip         = "",
+			dest_port       = "",
+			proto           = "",
+			app_proto       = "",
+			direction       = "",
+			signature_id    = "alert.signature_id",
+			signature_rev   = "alert.rev",
+			gid             = "alert.gid",
+			signature       = "alert.signature",
+			category        = "alert.category",
+			alert_severity  = "alert.severity",
+			alert_action    = "alert.action",
+			cve_raw         = "join(',', alert.metadata.cve || `[]`)",
+			anomaly_type    = "anomaly.type",
+			anomaly_event   = "anomaly.event",
+			anomaly_layer   = "anomaly.layer",
+			uptime          = "stats.uptime",
+			kernel_packets  = "stats.capture.kernel_packets",
+			kernel_drops    = "stats.capture.kernel_drops",
+			decoder_packets = "stats.decoder.pkts",
+			detect_alerts   = "stats.detect.alert",
+		}
+	}
+
+	stage.regex {
+		expression = "^\\{.*?\"flow_id\":(?P<flow_id>\\d{1,20})[,}]"
+	}
+
+	// ET writes a CVE reference as CVE_2021_44228 in a rule's metadata: the usual spelling.
+	stage.template {
+		source   = "cve"
+		template = "{{ regexReplaceAll \"(?i)CVE_(\\\\d{4})_(\\\\d{4,7})\" .cve_raw \"CVE-$1-$2\" }}"
+	}
+
+	// Bounded labels even for a forged message (only pfSense may connect, but every new value would be a stream):
+	// Suricata's EVE event types from a fixed list, anything else "other"; not an EVE object at all: "invalid".
+	stage.template {
+		source   = "event_type"
+		template = "{{ if not .eve_type }}invalid{{ else if regexMatch \"^(?:alert|anomaly|stats|drop|flow|netflow|dns|tls|http|http2|fileinfo|ssh|smtp|dhcp|quic|smb|ftp|ftp_data|krb5|ike|sip|snmp|rdp|rfb|mqtt|nfs|tftp|pgsql|bittorrent_dht|frame|arp)$\" .eve_type }}{{ .eve_type }}{{ else }}other{{ end }}"
+	}
+
+	// Suricata's priority 1 (highest) to 4; ET uses 1 to 3. Everything but an alert has none.
+	stage.template {
+		source   = "severity"
+		template = "{{ if and (eq .event_type \"alert\") (regexMatch \"^[1-4]$\" .alert_severity) }}{{ .alert_severity }}{{ else }}none{{ end }}"
+	}
+
+	// pfSense's interfaces (re0 the WAN, igc0 the LAN on 2026-12-12): the one place that names them. Stats carry none.
+	stage.template {
+		source   = "interface"
+		template = "{{ if eq .in_iface \"igc0\" }}igc0{{ else if eq .in_iface \"re0\" }}re0{{ else if not .in_iface }}none{{ else }}other{{ end }}"
+	}
+
+	stage.labels {
+		values = {
+			event_type = "",
+			severity   = "",
+			interface  = "",
+		}
+	}
+
+	// The event's own time (EVE: 2026-12-12T10:11:12.123456+0000); without it the syslog header's time stays.
+	stage.timestamp {
+		source            = "eve_timestamp"
+		format            = "2006-01-02T15:04:05.999999-0700"
+		action_on_failure = "skip"
+	}
+
+	// Not an EVE object: no metadata, nothing looked up.
+	stage.match {
+		selector = "{event_type!=\"invalid\"}"
+
+		stage.structured_metadata {
+			values = {
+				src_ip          = "",
+				src_port        = "",
+				dest_ip         = "",
+				dest_port       = "",
+				proto           = "",
+				app_proto       = "",
+				direction       = "",
+				flow_id         = "",
+				signature_id    = "",
+				signature_rev   = "",
+				gid             = "",
+				signature       = "",
+				category        = "",
+				alert_action    = "",
+				cve             = "",
+				anomaly_type    = "",
+				anomaly_event   = "",
+				anomaly_layer   = "",
+				uptime          = "",
+				kernel_packets  = "",
+				kernel_drops    = "",
+				decoder_packets = "",
+				detect_alerts   = "",
+			}
+		}
+
+		// GeoIP for a public address only, each side on its own (on the LAN a host's own global IPv6 address is public
+		// too, so neither side can be assumed to be the remote one). The classifier is firewall-log.alloy's plus two
+		// alternatives (tests/suricata-eve.py compares them): private, loopback, link-local, shared, benchmark,
+		// multicast, reserved and IPv4-mapped addresses are never looked up. Suricata 7.0.10 and 8.0.x write an IPv6
+		// address expanded (eight groups of four lower-case hex digits, "Format IPv6 without deleting zeroes" in
+		// util-print.c), where pfSense's filterlog writes it compressed: the two added alternatives are the expanded
+		// spellings of loopback, the unspecified address and IPv4-mapped addresses, which the compressed patterns
+		// above them cannot match; the prefixes of unique-local, link-local and multicast match either spelling.
+		stage.template {
+			source   = "geo_src"
+			template = "{{ if not .src_ip }}no{{ else if regexMatch \"^(?:(?:0|10|127|22[4-9]|2[3-5][0-9])\\\\.|100\\\\.(?:6[4-9]|[7-9][0-9]|1[01][0-9]|12[0-7])\\\\.|169\\\\.254\\\\.|172\\\\.(?:1[6-9]|2[0-9]|3[01])\\\\.|192\\\\.168\\\\.|192\\\\.0\\\\.0\\\\.|198\\\\.1[89]\\\\.|::1?$|f[cd][0-9a-f]{0,2}:|fe[89ab][0-9a-f]?:|ff[0-9a-f]{0,2}:|::ffff:|(?:0000:){7}000[01]$|(?:0000:){5}ffff:)\" (ToLower .src_ip) }}no{{ else }}yes{{ end }}"
+		}
+
+		stage.template {
+			source   = "geo_dest"
+			template = "{{ if not .dest_ip }}no{{ else if regexMatch \"^(?:(?:0|10|127|22[4-9]|2[3-5][0-9])\\\\.|100\\\\.(?:6[4-9]|[7-9][0-9]|1[01][0-9]|12[0-7])\\\\.|169\\\\.254\\\\.|172\\\\.(?:1[6-9]|2[0-9]|3[01])\\\\.|192\\\\.168\\\\.|192\\\\.0\\\\.0\\\\.|198\\\\.1[89]\\\\.|::1?$|f[cd][0-9a-f]{0,2}:|fe[89ab][0-9a-f]?:|ff[0-9a-f]{0,2}:|::ffff:|(?:0000:){7}000[01]$|(?:0000:){5}ffff:)\" (ToLower .dest_ip) }}no{{ else }}yes{{ end }}"
+		}
+
+		stage.labels {
+			values = {
+				geo_src  = "",
+				geo_dest = "",
+			}
+		}
+
+		// The databases are the firewall pipeline's local files (role alloy_agent, alloy-geoip: DB-IP Lite on this VM).
+		stage.match {
+			selector = "{geo_src=\"yes\"}"
+
+			stage.geoip {
+				db      = "/var/lib/alloy-geoip/city.mmdb"
+				db_type = "city"
+				source  = "src_ip"
+			}
+
+			stage.geoip {
+				db      = "/var/lib/alloy-geoip/asn.mmdb"
+				db_type = "asn"
+				source  = "src_ip"
+			}
+
+			stage.structured_metadata {
+				values = {
+					src_country_code = "geoip_country_code",
+					src_country      = "geoip_country_name",
+					src_city         = "geoip_city_name",
+					src_lat          = "geoip_location_latitude",
+					src_lon          = "geoip_location_longitude",
+					src_asn          = "geoip_autonomous_system_number",
+					src_as_org       = "geoip_autonomous_system_organization",
+				}
+			}
+		}
+
+		// The source's answer must not become the destination's when the destination has none: cleared first.
+		stage.match {
+			selector = "{geo_dest=\"yes\"}"
+
+			stage.template {
+				source   = "geoip_country_code"
+				template = ""
+			}
+
+			stage.template {
+				source   = "geoip_country_name"
+				template = ""
+			}
+
+			stage.template {
+				source   = "geoip_city_name"
+				template = ""
+			}
+
+			stage.template {
+				source   = "geoip_location_latitude"
+				template = ""
+			}
+
+			stage.template {
+				source   = "geoip_location_longitude"
+				template = ""
+			}
+
+			stage.template {
+				source   = "geoip_autonomous_system_number"
+				template = ""
+			}
+
+			stage.template {
+				source   = "geoip_autonomous_system_organization"
+				template = ""
+			}
+
+			stage.geoip {
+				db      = "/var/lib/alloy-geoip/city.mmdb"
+				db_type = "city"
+				source  = "dest_ip"
+			}
+
+			stage.geoip {
+				db      = "/var/lib/alloy-geoip/asn.mmdb"
+				db_type = "asn"
+				source  = "dest_ip"
+			}
+
+			stage.structured_metadata {
+				values = {
+					dest_country_code = "geoip_country_code",
+					dest_country      = "geoip_country_name",
+					dest_city         = "geoip_city_name",
+					dest_lat          = "geoip_location_latitude",
+					dest_lon          = "geoip_location_longitude",
+					dest_asn          = "geoip_autonomous_system_number",
+					dest_as_org       = "geoip_autonomous_system_organization",
+				}
+			}
+		}
+
+		stage.label_drop {
+			values = ["geo_src", "geo_dest"]
+		}
+	}
+}

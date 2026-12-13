@@ -1,0 +1,297 @@
+# Desired state of Suricata on pfSense: a passive IDS through the native package, and the syslog-ng package that carries
+# its EVE events to the observability VM (work package #542, ADR-033, docs/architecture/security-operations-platform.md).
+#
+# What this file is: the exact settings, by the package's own configuration keys (config.xml, read from the package
+# source) with the label the web form shows, so that a person can set them by hand and a later check can compare a
+# configuration backup with them. What it is not: an automation input. pfSense CE has no supported interface that writes
+# a package's settings (no REST API in CE; restoring a config.xml area replaces the whole area): every setting below is
+# a native administrative step in the web interface, done by the operator after the decision work package
+# (docs/guides/suricata-ids-activation.md). `apply` on each section says so. Nothing here was applied.
+#
+# Values: on/off for checkboxes (the package stores "on" or nothing), the stored value for a select (the form's text in
+# `label`), plain values for inputs. `why` gives the reason when the value is not the package's default or matters.
+# tests/suricata-eve.py checks this file: every blocking setting off, the EVE types the pipeline expects, no pcap, no
+# file store, bounded logs, the forwarding target equal to the Alloy listener, every ET Open category decided.
+
+schema: 1
+package:
+  name: pfSense-pkg-suricata
+  version: 7.0.10            # offered by pfSense CE 2.9.0's repository on 2026-12-12 (lead, read-only)
+  engine: suricata 8.0.7
+  source_read: pfsense/FreeBSD-ports branch devel, security/pfSense-pkg-suricata at 7.0.8_13 (2026-12-12)
+  source_note: >-
+    The public port tree is behind the offered package (7.0.8_13 against 7.0.10). The keys and labels below are the
+    7.0.8_13 source's; the operator confirms each on the 7.0.10 form and records any difference on the decision work
+    package before saving.
+  reference: docs/reference/external/pfsense-pkg-suricata-7-0-settings-eve-output-and-log-management.md
+
+# Services > Suricata > Global Settings (config: installedpackages/suricata/config/0)
+global:
+  apply: native-gui
+  settings:
+    enable_etopen_rules: {value: "on", label: "Install ETOpen Emerging Threats rules", why: "the one rule source of phase 1, free, no account"}
+    enable_etpro_rules: {value: "off", label: "Install ETPro Emerging Threats rules", why: "paid subscription"}
+    enable_vrt_rules: {value: "off", label: "Install Snort rules", why: "needs a registered account (a credential); not in phase 1"}
+    snortcommunityrules: {value: "off", label: "Install Snort GPLv2 Community rules", why: "overlaps ET Open; one source keeps tuning simple"}
+    enable_feodo_botnet_c2_rules: {value: "off", label: "Install Feodo Tracker Suricata Botnet C2 IP rules", why: "IP reputation comes later with the threat-intelligence phase, outside pfSense"}
+    enable_abuse_ssl_blacklist_rules: {value: "off", label: "Install ABUSE.ch SSL Blacklist rules", why: "as above"}
+    enable_extra_rules: {value: "off", label: "Download Extra Rules"}
+    hide_deprecated_rules: {value: "on", label: "Hide Deprecated Rules Categories"}
+    autoruleupdate: {value: 1d_up, label: "Update Interval: 1 DAY", why: "ET Open publishes daily; one update a day bounds the reload work"}
+    autoruleupdatetime: {value: "04:17", label: "Update Start Time", why: "a quiet hour, away from the full hour"}
+    live_swap_updates: {value: "on", label: "Live Rule Swap on Update", why: "reloads rules without restarting the engine (no gap in inspection)"}
+    autogeoipupdate: {value: "off", label: "GeoLite2 DB Update", why: "needs a MaxMind licence key; GeoIP is done in Alloy from the local DB-IP database"}
+    rm_blocked: {value: never_b, label: "Remove Blocked Hosts Interval: NEVER", why: "nothing is ever blocked; the setting only matters for Legacy Mode blocking"}
+    log_to_systemlog: {value: "off", label: "Log to System Log", why: "the engine's own messages stay in its suricata.log on pfSense"}
+    forcekeepsettings: {value: "on", label: "Keep Suricata Settings After Deinstall", why: "a reinstall keeps this configuration; a full removal clears it by hand (rollback)"}
+    clearblocks: {value: "on", label: "Clear Blocked Hosts After Deinstall"}
+
+# Services > Suricata > Logs Mgmt (same config path). Sizes in KB, retention in hours, as the package stores them.
+log_management:
+  apply: native-gui
+  settings:
+    enable_log_mgmt: {value: "on", label: "Auto Log Management"}
+    clearlogs: {value: "on", label: "Remove Suricata Logs On Package Uninstall"}
+    suricataloglimit: {value: "on", label: "Log Directory Size Limit"}
+    suricataloglimitsize: {value: 1024, label: "Log Limit Size in MB", why: "the package's default is 20 % of free space on /var (about 20 GB here); 1 GiB is days of EVE at phase 1's volume"}
+    eve_log_limit_size: {value: 10000, label: "EVE: Max Size 10 MB", why: "rotated by the package's 5-minute cron; syslog-ng follows the new file"}
+    eve_log_retention: {value: 24, label: "EVE: Retention 1 DAY", why: "the local file is a buffer; Loki keeps the history"}
+    alert_log_limit_size: {value: 500, label: "alerts.log: Max Size 500 KB"}
+    alert_log_retention: {value: 168, label: "alerts.log: Retention 7 DAYS"}
+    stats_log_limit_size: {value: 500, label: "stats.log: Max Size 500 KB"}
+    stats_log_retention: {value: 24, label: "stats.log: Retention 1 DAY"}
+    sid_changes_log_limit_size: {value: 250, label: "sid_changes.log: Max Size 250 KB"}
+    sid_changes_log_retention: {value: 336, label: "sid_changes.log: Retention 14 DAYS"}
+    http_log_limit_size: {value: 1000, label: "http.log: Max Size 1 MB", why: "unused (HTTP log off)"}
+    tls_log_limit_size: {value: 500, label: "tls.log: Max Size 500 KB", why: "unused (TLS log off)"}
+
+# Services > Suricata > Pass Lists: the HOME_NET list. The package's "default" HOME_NET adds the WAN gateway and the
+# WAN DNS servers, which are not ours: an alert to the ISP's resolver would read as internal.
+home_net_list:
+  apply: native-gui
+  name: home_net_site
+  settings:
+    localnets: {value: "on", label: "Local Networks", why: "the LAN's 192.168.0.0/24 and its IPv6 prefix, whatever the delegation is (never written here)"}
+    wanips: {value: "on", label: "WAN IPs", why: "the firewall's own WAN address is ours (it matters once the WAN is inspected)"}
+    wangateips: {value: "off", label: "WAN Gateways", why: "the ISP's router is external"}
+    wandnsips: {value: "off", label: "WAN DNS Servers", why: "the ISP's resolvers are external"}
+    vips: {value: "on", label: "Virtual IP Networks", why: "none today; ours if added"}
+    vpnips: {value: "on", label: "VPN Addresses", why: "none today; ours if added"}
+  addresses: []
+
+# Services > Suricata > Interfaces > Add (config: installedpackages/suricata/rule/<n>). One instance in phase 1: the LAN.
+interfaces:
+  - instance: lan
+    apply: native-gui
+    stage: 1
+    settings:
+      enable: {value: "on", label: "Enable"}
+      interface: {value: lan, label: "Interface: LAN (igc0)", why: "internal attribution of what reaches or leaves the site's hosts; see ADR-033"}
+      descr: {value: LAN, label: "Description"}
+      # Alerts to the system log are truncated by FreeBSD's syslogd (the form says 480 bytes): EVE carries them instead.
+      alertsystemlog: {value: "off", label: "Send Alerts to System Log"}
+      enable_stats_collection: {value: "on", label: "Enable Stats Collection"}
+      stats_upd_interval: {value: 60, label: "Stats Update Interval", why: "one stats event a minute (the default 10 s would send several kilobytes every 10 s)"}
+      enable_stats_log: {value: "off", label: "Enable Stats Log", why: "the stats go through EVE"}
+      enable_telegraf_stats: {value: "off", label: "Enable Telegraf Stats"}
+      enable_http_log: {value: "off", label: "Enable HTTP Log"}
+      enable_tls_log: {value: "off", label: "Enable TLS Log"}
+      enable_tls_store: {value: "off", label: "Enable TLS Store", why: "no certificate capture"}
+      enable_file_store: {value: "off", label: "Enable File-Store", why: "no file extraction (privacy, disk)"}
+      enable_pcap_log: {value: "off", label: "Enable Packet Log", why: "no packet capture (privacy, disk)"}
+      enable_verbose_logging: {value: "off", label: "Enable Verbose Logging"}
+      # EVE: a regular file that syslog-ng follows (see syslog_ng below). Not SYSLOG: pfSense's syslogd truncates
+      # forwarded messages at 1024 bytes and its remote target receives Firewall Events only (ADR-033).
+      enable_eve_log: {value: "on", label: "EVE JSON Log"}
+      eve_output_type: {value: regular, label: "EVE Output Type: FILE"}
+      eve_log_ethernet: {value: "off", label: "EVE Ethernet MAC", why: "MAC addresses are personal data of the LAN's devices and add nothing at this stage"}
+      eve_log_alerts_xff: {value: "off", label: "EVE HTTP XFF Support"}
+      eve_log_alerts: {value: "on", label: "EVE Log Alerts"}
+      eve_log_alerts_payload: {value: "off", label: "EVE Log Alert Payload Data Formats: NO", why: "no payload in logs (privacy; size)"}
+      eve_log_alerts_packet: {value: "off", label: "Alert Payloads (packet)", why: "as above"}
+      eve_log_alerts_http: {value: "off", label: "Alert Payloads (HTTP body)", why: "as above"}
+      eve_log_alerts_metadata: {value: "on", label: "App Layer Metadata", why: "the rule's metadata (CVE references, signature severity) and the alert's application-layer context"}
+      eve_log_alerts_verdict: {value: "off", label: "Engine Verdict", why: "there is no verdict in IDS mode"}
+      eve_log_alerts_tagged: {value: "off", label: "Tagged Packets"}
+      eve_log_drops: {value: "off", label: "EVE Log Drops", why: "nothing is dropped, so there is nothing to log; off means a drop event can not appear whatever else is set, so it is no signal of blocking: Legacy-mode blocking (Block Offenders) does not show in EVE at all, the independent check is the snort2c table (docs/guides/suricata-ids-activation.md)"}
+      eve_log_anomaly: {value: "on", label: "EVE Log Anomalies"}
+      eve_log_anomaly_type_decode: {value: "on", label: "Decode Anomaly"}
+      eve_log_anomaly_type_stream: {value: "off", label: "Stream Anomaly", why: "the noisiest type on a firewall that sees both halves of NAT; enabled only if the baseline shows it is worth it"}
+      eve_log_anomaly_type_applayer: {value: "on", label: "App Layer Anomaly"}
+      eve_log_anomaly_packethdr: {value: "off", label: "Anomaly Packet Hdr", why: "no packet content"}
+      eve_log_stats: {value: "on", label: "Perf Stats"}
+      eve_log_stats_totals: {value: "on", label: "Stats total"}
+      eve_log_stats_deltas: {value: "off", label: "Stats deltas", why: "totals suffice; deltas double the event's size"}
+      eve_log_stats_threads: {value: "off", label: "Stats per thread", why: "size"}
+      # Every other EVE type off at first: DNS, TLS, HTTP and flow records are a log of everyone's browsing, and their
+      # volume is not yet measured. A later stage may enable one with its own decision.
+      eve_log_dns: {value: "off", label: "DNS"}
+      eve_log_tls: {value: "off", label: "TLS Handshakes"}
+      eve_log_http: {value: "off", label: "HTTP"}
+      eve_log_http2: {value: "off", label: "HTTP2"}
+      eve_log_flow: {value: "off", label: "Flows"}
+      eve_log_netflow: {value: "off", label: "Net Flows"}
+      eve_log_files: {value: "off", label: "Tracked Files"}
+      eve_log_dhcp: {value: "off", label: "DHCP Messages"}
+      eve_log_ssh: {value: "off", label: "SSH Handshakes"}
+      eve_log_smtp: {value: "off", label: "SMTP"}
+      eve_log_smb: {value: "off", label: "SMB"}
+      eve_log_ftp: {value: "off", label: "FTP"}
+      eve_log_quic: {value: "off", label: "QUICv1"}
+      eve_log_ikev2: {value: "off", label: "IKE"}
+      eve_log_krb5: {value: "off", label: "Kerberos"}
+      eve_log_nfs: {value: "off", label: "NFS"}
+      eve_log_pgsql: {value: "off", label: "PostgreSQL"}
+      eve_log_rdp: {value: "off", label: "RDP"}
+      eve_log_rfb: {value: "off", label: "RFB"}
+      eve_log_sip: {value: "off", label: "SIP"}
+      eve_log_snmp: {value: "off", label: "SNMP"}
+      eve_log_tftp: {value: "off", label: "TFTP"}
+      eve_log_mqtt: {value: "off", label: "MQTT"}
+      eve_log_bittorrent: {value: "off", label: "BitTorrent"}
+      eve_log_drop: {value: "off", label: "Dropped Traffic"}
+      # IDS only. Every setting that can block, named and off.
+      blockoffenders: {value: "off", label: "Block Offenders", why: "IDS only (directive AG): no blocking, in any mode"}
+      ips_mode: {value: ips_mode_legacy, label: "IPS Mode: Legacy Mode", why: "only read when Block Offenders is on; Inline Mode would put the engine in the packet path (netmap) — never"}
+      blockoffenderskill: {value: "off", label: "Kill States", why: "only read when Block Offenders is on; off so that enabling it by mistake kills nothing"}
+      blockoffendersip: {value: both, label: "Which IP to Block", why: "inert while Block Offenders is off (the package's default, left)"}
+      block_drops_only: {value: "off", label: "Block On DROP Only"}
+      passlistname: {value: none, label: "Pass List: none", why: "a pass list only matters for blocking"}
+      # Engine
+      runmode: {value: autofp, label: "Run Mode: AutoFP", why: "the package's recommendation for IDS"}
+      autofp_scheduler: {value: hash, label: "AutoFP Scheduler Type: Hash"}
+      max_pending_packets: {value: 1024, label: "Max Pending Packets"}
+      detect_eng_profile: {value: medium, label: "Detect-Engine Profile: Medium"}
+      mpm_algo: {value: auto, label: "Multi-Pattern Matcher Algorithm: Auto", why: "Hyperscan when the build has it"}
+      spm_algo: {value: auto, label: "Single-Pattern Matcher Algorithm: Auto"}
+      sgh_mpm_context: {value: auto, label: "Signature Group Header MPM Context: Auto"}
+      delayed_detect: {value: "off", label: "Delayed Detect"}
+      intf_promisc_mode: {value: "off", label: "Promiscuous Mode", why: "only traffic to or through the firewall is in scope; on a switch port nothing else arrives but flooded frames"}
+      intf_snaplen: {value: 1518, label: "Interface PCAP Snaplen", why: "the default; no VLAN, MTU 1500 (offloads already off, so no oversized segments)"}
+      homelistname: {value: home_net_site, label: "Home Net"}
+      externallistname: {value: default, label: "External Net: default (!HOME_NET)"}
+      suppresslistname: {value: default, label: "Alert Suppression and Filtering: default (none)", why: "suppressions come from the baseline, each recorded here with its reason"}
+    # Interface > LAN Categories (config: rulesets, the files joined by ||). ET Open for Suricata 8.0 offers these
+    # files (rules.emergingthreats.net/open/suricata-8.0.0/rules/, read 2026-12-12). Each is decided here.
+    rules:
+      ips_policy_enable: {value: "off", label: "Use IPS Policy", why: "a policy selects by Snort's IPS policy metadata (Snort rules only), and IPS policy mode can turn alerts into drops"}
+      autoflowbits: {value: "on", label: "Resolve Flowbits", why: "keeps rules that depend on a disabled category's flowbits working"}
+      enabled:
+        emerging-attack_response.rules: what a compromised host sends back (shell banners, id output)
+        emerging-coinminer.rules: mining pools and miners reaching out from the LAN
+        emerging-current_events.rules: active campaigns, ET's short-lived signatures
+        emerging-dns.rules: DNS abuse (tunnelling, malicious lookups) seen in the LAN's queries
+        emerging-exploit.rules: exploitation attempts against or from internal hosts
+        emerging-exploit_kit.rules: exploit-kit landing and delivery traffic
+        emerging-malware.rules: malware command and control and downloads
+        emerging-mobile_malware.rules: phones and tablets on the LAN
+        emerging-phishing.rules: credential phishing pages reached from the LAN
+        emerging-scan.rules: scanners, inbound or from a compromised internal host
+        emerging-shellcode.rules: shellcode in cleartext traffic
+        emerging-sql.rules: SQL injection against anything internal that speaks HTTP in cleartext
+        emerging-web_client.rules: attacks on browsers and clients
+        emerging-web_server.rules: attacks on internal web servers (none exposed today; LAN-side attempts still count)
+        emerging-web_specific_apps.rules: attacks on named web applications the homelab runs
+        emerging-worm.rules: self-propagating traffic
+        emerging-ta_abused_services.rules: legitimate services abused by threat actors (paste sites, tunnels)
+        emerging-remote_access.rules: remote-access tools reaching out (a homelab runs few; each hit is worth a look)
+        emerging-user_agents.rules: known-bad user agents
+        emerging-dos.rules: denial-of-service tools and reflection
+        emerging-adware_pup.rules: adware and unwanted programs on LAN devices
+        emerging-hunting.rules: low-confidence hunting signatures; kept for the baseline, the first candidate to disable if noisy
+      disabled:
+        emerging-info.rules: policy-neutral information (software update checks, cloud services); the bulk of a home's alert volume, not a threat signal
+        emerging-inappropriate.rules: content policy, not security
+        emerging-games.rules: content policy
+        emerging-chat.rules: content policy
+        emerging-p2p.rules: content policy
+        emerging-file_sharing.rules: content policy
+        emerging-dyn_dns.rules: dynamic DNS use is common and legitimate here; a threat on its own only with other evidence
+        emerging-ja3.rules: JA3 fingerprints are unreliable with current TLS clients (randomised extension order); false positives without value
+        emerging-activex.rules: no ActiveX clients on the LAN
+        emerging-scada.rules: no SCADA protocols on the LAN
+        emerging-voip.rules: no VoIP on the LAN today
+        emerging-netbios.rules: east-west Windows traffic never crosses pfSense (same switch); only noise from the router's own segment
+        emerging-rpc.rules: east-west RPC never crosses pfSense (same switch), as netbios
+        emerging-telnet.rules: no telnet services
+        emerging-ftp.rules: no FTP services
+        emerging-tftp.rules: no TFTP across the firewall
+        emerging-imap.rules: no mail services hosted
+        emerging-pop3.rules: no mail services hosted
+        emerging-smtp.rules: no mail services hosted
+        emerging-snmp.rules: SNMP stays on the LAN (exporters poll inside it); nothing crosses pfSense
+        emerging-icmp.rules: ICMP information signatures (pings, traceroute), noise; filterlog already counts ICMP
+        emerging-misc.rules: miscellaneous, mostly informational
+        emerging-deleted.rules: retired signatures (ET's container for removed rules)
+        emerging-retired.rules: retired signatures
+      suricata_builtin:
+        enabled:
+          decoder-events.rules: malformed packets (the decode anomaly type's alerts)
+          app-layer-events.rules: protocol detection failures
+          dns-events.rules: malformed DNS
+          tls-events.rules: malformed TLS
+          http-events.rules: malformed HTTP
+        disabled:
+          stream-events.rules: noisy on a firewall (asymmetric and mid-stream sessions after a restart); revisit after the baseline
+          files.rules: needs file tracking, which is off
+    # Interface > LAN SID Mgmt: nothing that could turn an alert into a drop.
+    sid_management:
+      auto_manage_sids: {value: "off", label: "Enable Automatic SID State Management", why: "the categories above are the whole selection"}
+      enable_sid_file: {value: none, label: "Enable SID List"}
+      disable_sid_file: {value: none, label: "Disable SID List", why: "individual disables come from the baseline, each recorded here"}
+      modify_sid_file: {value: none, label: "Modify SID List"}
+      drop_sid_file: {value: none, label: "Drop SID List", why: "a drop list changes rules' action to drop: never in IDS mode"}
+      reject_sid_file: {value: none, label: "Reject SID List", why: "as drop"}
+  - instance: wan
+    apply: native-gui
+    stage: later
+    enabled: false
+    why: >-
+      Not in phase 1. The WAN sees pre-NAT unsolicited traffic that filterlog already counts and blocks; with no port
+      forward every such packet is dropped by pf whatever its payload. It may follow the LAN with its own decision once
+      the LAN's baseline holds, with the same settings and a scan- and exploit-only category set.
+
+# The pfSense syslog-ng package (pfSense-pkg-syslog-ng 1.16.5): follows the EVE file and sends each line over TCP to the
+# observability VM's Alloy (services/observability/suricata-eve.alloy). Services > Syslog-ng.
+syslog_ng:
+  package: {name: pfSense-pkg-syslog-ng, version: 1.16.5}
+  apply: native-gui
+  general:
+    enable: {value: "on", label: "Enable"}
+    interfaces: {value: lo0, label: "Interface Selection: Localhost", why: "the package always defines a listening source; on the loopback nothing on the LAN can send to it. If the form offers no Localhost, stage 2 stops (activation guide)"}
+    default_protocol: {value: tcp, label: "Default Protocol: TCP"}
+    default_port: {value: 5140, label: "Default Port", why: "the local listener only; not the forwarding port"}
+    default_logdir: {value: /var/syslog-ng, label: "Default Log Directory"}
+    default_logfile: {value: default.log, label: "Default Log File"}
+    archive_frequency: {value: daily, label: "Archive Frequency"}
+    compress_archives: {value: "on", label: "Compress Archives"}
+    max_archives: {value: 7, label: "Max Archives"}
+  # Services > Syslog-ng > Advanced: objects, each a block of syslog-ng configuration (the package writes them verbatim).
+  objects:
+    - type: source
+      name: s_suricata_eve
+      parameters: >-
+        { wildcard-file(base-dir("/var/log/suricata") filename-pattern("eve.json") recursive(yes)
+        follow-freq(1) flags(no-parse) program-override("suricata") log-msg-size(65536)); };
+    - type: destination
+      name: d_alloy_eve
+      parameters: >-
+        { syslog("192.168.0.55" transport("tcp") port(5515) time-reopen(10) log-fifo-size(10000)); };
+    - type: log
+      name: l_suricata_eve
+      # flow-control: while Alloy is unreachable syslog-ng stops reading the file instead of dropping, and resumes
+      # where it stopped, within the EVE file's retention (one day). Not a guarantee: the queue (log-fifo-size) is in
+      # memory and is lost when syslog-ng restarts or pfSense reboots, a line written to the renamed file at the 10 MB
+      # rotation may go unread, and lines Alloy accepted but had not written to Loki are lost with its restart. The
+      # losses are measured in stage 2 (docs/guides/suricata-ids-activation.md), not assumed to be zero.
+      parameters: "{ source(s_suricata_eve); destination(d_alloy_eve); flags(flow-control, final); };"
+  forwarding:
+    target: 192.168.0.55     # the observability VM (Alloy), docs/guides/firewall-log-pipeline.md
+    port: 5515               # loki.source.syslog "suricata" in services/observability/suricata-eve.alloy
+    transport: tcp           # RFC 5424, octet counting (syslog-ng's syslog() destination)
+    max_message_bytes: 65536 # log-msg-size here (the EVE line alone); Alloy's max_message_length counts the RFC 5424 header too and is set higher (tests/suricata-eve.py asserts the margin)
+    tls: false
+    tls_why: >-
+      Phase 1 sends in clear on the LAN, like the existing firewall syslog: the path is pfSense's LAN port to the VM's
+      on one switch, and the VM accepts the port from pfSense's address only. TLS needs a server certificate on the VM
+      and its CA on pfSense; it is a follow-up with its own work package, not a precondition.

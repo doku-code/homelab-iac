@@ -1,7 +1,7 @@
 #!/usr/sbin/nft -f
 # Managed by Ansible (role observability). Own table only: Docker keeps its own rules for the containers'
-# network. In: SSH from the LAN, and pfSense's firewall events (syslog over UDP to the Alloy agent on this host)
-# from pfSense's LAN address alone. The published ports reach their containers through forwarding, where only the
+# network. In: SSH from the LAN, pfSense's firewall events (syslog over UDP to the Alloy agent on this host) and
+# Suricata's EVE events (syslog-ng over TCP to the same agent), each from pfSense's LAN address alone. The published ports reach their containers through forwarding, where only the
 # edge proxy pair, the k3s servers and the workstation pass.
 table inet homelab
 delete table inet homelab
@@ -14,6 +14,7 @@ table inet homelab {
     meta l4proto { icmp, ipv6-icmp } accept
     ip saddr {{ observability_lan }} tcp dport 22 accept
     iifname "{{ ansible_facts.default_ipv4.interface }}" ip saddr {{ observability_firewall_log_source }} udp dport {{ observability_firewall_log_port }} limit rate {{ observability_firewall_log_rate }} accept
+    iifname "{{ ansible_facts.default_ipv4.interface }}" ip saddr {{ observability_suricata_eve_source }} tcp dport {{ observability_suricata_eve_port }} accept
   }
   chain forward {
     type filter hook forward priority -10; policy accept;
