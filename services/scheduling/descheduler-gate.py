@@ -3,13 +3,17 @@ cluster has settled; otherwise the paused one (no plugin, nothing evicted). Stan
 pods with the descheduler's own service account and writes nothing to the cluster.
 
 Settled means all of:
-- every node is Ready, has been Ready for at least SETTLE_SECONDS, and is not cordoned (a node being drained or kept
-  out of scheduling pauses everything: the descheduler itself would still count a cordoned node as a better home);
+- every node is Ready, has been Ready for at least SETTLE_SECONDS (a Ready condition without a transition time
+  counts as not settled), and is not cordoned: a node being drained or kept out of scheduling pauses everything, as
+  the descheduler itself would still count a cordoned node as a better home;
+- no node carries a NoSchedule or NoExecute taint, and no node reports a *Pressure condition True: the descheduler
+  ignores both when it weighs a home, so a pod would be evicted and placed back on the same node at every run;
 - every pod of NAMESPACES (the namespaces the policy acts on) that is not finished is Running, Ready and not being
   deleted: the previous run's evictions are back before the next piece of a service moves.
+Every node counts, the buffer included: a buffer that is NotReady pauses the return too (the guide says why).
 
-Exit status 0 when it wrote a policy (active or paused); 1 when the API could not be read: the pod fails, the
-descheduler does not run, and NodePreferenceReturnStale reports a mechanism that stays broken.
+Exit status 0 when it wrote a policy (active or paused); 1 when the API could not be read: no policy is written, the
+pod fails, the descheduler does not run, and NodePreferenceReturnStale reports a mechanism that stays broken.
 """
 import datetime
 import json
@@ -20,6 +24,8 @@ import sys
 import urllib.request
 
 ACCOUNT = "/var/run/secrets/kubernetes.io/serviceaccount"
+POLICIES = "/policies"      # the ConfigMap descheduler-policy: policy.yaml and paused.yaml
+POLICY_DIR = "/policy-dir"  # the emptyDir the descheduler reads policy.yaml from
 
 
 def reasons_to_pause(nodes, pods, now, settle_seconds):
@@ -29,9 +35,19 @@ def reasons_to_pause(nodes, pods, now, settle_seconds):
         name = node["metadata"]["name"]
         if node.get("spec", {}).get("unschedulable"):
             reasons.append(f"node {name} is cordoned")
-        ready = next((c for c in node.get("status", {}).get("conditions", []) if c.get("type") == "Ready"), None)
+        for taint in node.get("spec", {}).get("taints") or []:
+            if taint.get("effect") in ("NoSchedule", "NoExecute"):
+                reasons.append(f"node {name} has the taint {taint.get('key')}:{taint['effect']}")
+        conditions = node.get("status", {}).get("conditions") or []
+        for condition in conditions:
+            if condition.get("type", "").endswith("Pressure") and condition.get("status") == "True":
+                reasons.append(f"node {name} reports {condition['type']}")
+        ready = next((c for c in conditions if c.get("type") == "Ready"), None)
         if not ready or ready.get("status") != "True":
             reasons.append(f"node {name} is not Ready")
+            continue
+        if not ready.get("lastTransitionTime"):
+            reasons.append(f"node {name} is Ready since an unknown time")
             continue
         since = datetime.datetime.fromisoformat(ready["lastTransitionTime"].replace("Z", "+00:00"))
         age = (now - since).total_seconds()
@@ -46,7 +62,7 @@ def reasons_to_pause(nodes, pods, now, settle_seconds):
             reasons.append(f"pod {name} is terminating")
         elif status.get("phase") != "Running":
             reasons.append(f"pod {name} is {status.get('phase', 'without a phase')}")
-        elif not any(c.get("type") == "Ready" and c.get("status") == "True" for c in status.get("conditions", [])):
+        elif not any(c.get("type") == "Ready" and c.get("status") == "True" for c in status.get("conditions") or []):
             reasons.append(f"pod {name} is not Ready")
     return reasons
 
@@ -72,8 +88,8 @@ def main():
         print(f"gate: cannot read the cluster ({type(error).__name__}: {error}); the descheduler does not run", flush=True)
         return 1
     reasons = reasons_to_pause(nodes, pods, datetime.datetime.now(datetime.timezone.utc), settle)
-    source = "/policies/paused.yaml" if reasons else "/policies/policy.yaml"
-    shutil.copyfile(source, "/policy-dir/policy.yaml")
+    source = f"{POLICIES}/paused.yaml" if reasons else f"{POLICIES}/policy.yaml"
+    shutil.copyfile(source, f"{POLICY_DIR}/policy.yaml")
     if reasons:
         print("gate: paused this run: " + "; ".join(reasons), flush=True)
     else:

@@ -1,9 +1,9 @@
 # What the descheduler runs when the gate (descheduler-gate.py) finds the cluster unsettled: the same evictor, no
 # plugin, so nothing is evicted and the run succeeds. A profile without a deschedule or balance plugin is valid at
-# v0.37.0 (docs/reference/external/kubernetes-descheduler-0-37-0-node-affinity-plugin-evictor-a.md).
+# v0.37.0 (docs/reference/external/kubernetes-descheduler-0-37-0-node-affinity-plugin-evictor-a.md). No eviction limit
+# is set: with no plugin enabled there is nothing to limit.
 apiVersion: descheduler/v1alpha2
 kind: DeschedulerPolicy
-maxNoOfPodsToEvictTotal: 0
 profiles:
   - name: paused
     pluginConfig:

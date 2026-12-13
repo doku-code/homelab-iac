@@ -24,9 +24,12 @@ nodes:
 weights: {preferred: 100, not_buffer: 10}
 
 # The memory requests (MiB) of the application pods homed on each main slot may not exceed this: the rest of the node
-# is the system pods (Cilium, Traefik, CoreDNS, kube-vip, the CSI driver), Argo CD and cert-manager, which have no
-# preference, and room to take the other main node's pods while it is away. The split follows the nodes' memory
-# (12 GB and 8 GB); the buffer is never a home.
+# is room to take the other main node's pods while it is away, and what the budget does not count. The split follows
+# the nodes' memory (12 GB and 8 GB); the buffer is never a home.
+# Not counted (no preference, so they may land on either main node and take from its room): the system pods of
+# kube-system (Cilium, Traefik, CoreDNS, kube-vip, the CSI driver, the descheduler's own run), Argo CD, cert-manager,
+# and Renovate's run (1536 MiB requested for up to an hour every four hours, preferring compute). A home that is full
+# by requests anyway shows as the same workload evicted again and again: NodePreferenceEvictionsRepeated.
 budget_mib: {core: 5120, compute: 3584}
 
 # Every Argo CD application is either here (application workloads, with a slot) or in `not_applications`.

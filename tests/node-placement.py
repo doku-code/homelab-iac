@@ -14,8 +14,10 @@ No cluster access.
 """
 import datetime
 import importlib.util
+import os
 import re
 import sys
+import tempfile
 from pathlib import Path
 
 import yaml
@@ -193,6 +195,8 @@ def test_workloads():
             try:
                 charts = rendered(app)
             except ChartUnavailable as reason:
+                # Where helm is part of the environment (CI, TASK-134) the requests sum is never skipped.
+                assert os.environ.get("CHART_RENDER_REQUIRED") != "1", f"{name}: chart not rendered ({reason})"
                 skipped.append(f"{name} ({reason})")
                 continue
         total += check_workloads(name, charts, slot)
@@ -248,7 +252,8 @@ def test_policy():
 
     paused = yaml.safe_load((SCHED / "descheduler-paused.yaml").read_text())
     (profile,) = paused["profiles"]
-    assert paused["maxNoOfPodsToEvictTotal"] == 0 and profile["plugins"] == {}, "the paused policy evicts nothing"
+    assert profile["plugins"] == {}, "the paused policy enables no plugin: it evicts nothing"
+    assert not any(k.startswith("maxNoOfPods") for k in paused), "no limit whose meaning at 0 the reference does not establish"
     assert [c["name"] for c in profile["pluginConfig"]] == ["DefaultEvictor"]
 
 
@@ -258,7 +263,9 @@ def test_cronjob():
     cron = docs["CronJob"]
     assert cron["metadata"]["namespace"] == "kube-system"
     spec = cron["spec"]
-    assert spec["schedule"] == "*/10 * * * *" and spec["suspend"] is False and spec["concurrencyPolicy"] == "Forbid"
+    assert spec["schedule"] == "*/10 * * * *" and spec["concurrencyPolicy"] == "Forbid"
+    # Merging is the rollout (Argo CD syncs automatically): it ships suspended; the lead turns it on after the checks.
+    assert spec["suspend"] is True, "the descheduler ships suspended"
     job = spec["jobTemplate"]["spec"]
     assert job["backoffLimit"] == 0 and job["activeDeadlineSeconds"] <= 600
     pod = job["template"]["spec"]
@@ -300,10 +307,32 @@ def test_cronjob():
     app = apps()["scheduling"]
     assert app["spec"]["sources"] == [{"repoURL": "https://git.doku-lab.net/Homelab/homelab-iac.git",
                                        "targetRevision": "main", "path": "services/scheduling"}]
-    alerts = (ROOT / "services/observability/alerts.yml").read_text()
-    assert re.search(r'alert: NodePreferenceReturnStale\n\s+expr: .*kube_cronjob_status_last_successful_time\{namespace="kube-system", cronjob="descheduler"\}', alerts)
+    rules = {r["alert"]: r for g in yaml.safe_load((ROOT / "services/observability/alerts.yml").read_text())["groups"]
+             for r in g["rules"]}
+    stale = rules["NodePreferenceReturnStale"]["expr"]
+    selector = '{namespace="kube-system", cronjob="descheduler"}'
+    # Stale after a success an hour old, or never a success an hour after creation; never while suspended.
+    assert f"time() - kube_cronjob_status_last_successful_time{selector} > 3600" in stale
+    assert f"(time() - kube_cronjob_created{selector} > 3600) unless on(namespace, cronjob) kube_cronjob_status_last_successful_time{selector}" in stale
+    assert stale.endswith(f"and on(namespace, cronjob) (kube_cronjob_spec_suspend{selector} == 0)")
     metrics = yaml.safe_load((ROOT / "services/observability/kube-state-metrics.yaml").read_text())["metricAllowlist"]
-    assert {"kube_cronjob_status_last_successful_time", "kube_cronjob_spec_suspend"} <= set(metrics)
+    assert {"kube_cronjob_status_last_successful_time", "kube_cronjob_spec_suspend", "kube_cronjob_created"} <= set(metrics)
+
+    # Repeated evictions of one workload are seen (Loki's ruler): the pattern names the workload of an eviction line.
+    log_rules = {r["alert"]: r for g in yaml.safe_load((ROOT / "services/observability/log-alerts.yml").read_text())["groups"]
+                 for r in g["rules"]}
+    repeated = log_rules["NodePreferenceEvictionsRepeated"]["expr"]
+    assert '{namespace="kube-system", container="descheduler"} |= "Evicted pod"' in repeated and repeated.endswith("[6h])) >= 3")
+    pattern = re.search(r"\| regexp `([^`]+)`", repeated).group(1)
+    line = ('I1213 12:00:00.000000       1 evictions.go:600] "Evicted pod" pod="{}" reason="" '
+            'strategy="RemovePodsViolatingNodeAffinity" node="k3s-server-03" profile="return-to-preferred-node"')
+    samples = {"openproject/openproject-web-6d9f7c8b5-x2kqz": "openproject/openproject-web",
+               "windmill/windmill-workers-default-7b9c6d5f4-abcde": "windmill/windmill-workers-default",
+               "homepage/homepage-5c7d8f9b6-q8w2e": "homepage/homepage",
+               "monitoring/alloy-0-x": None}
+    for pod_name, workload in samples.items():
+        match = re.search(pattern, line.format(pod_name))
+        assert (match and match["evicted"]) == workload, (pod_name, match and match["evicted"])
 
 
 def test_gate():
@@ -312,11 +341,14 @@ def test_gate():
     spec.loader.exec_module(gate)
     now = datetime.datetime(2026, 12, 13, 12, 0, tzinfo=datetime.timezone.utc)
 
-    def node(name, ready="True", since_minutes=60, cordoned=False):
-        stamp = (now - datetime.timedelta(minutes=since_minutes)).strftime("%Y-%m-%dT%H:%M:%SZ")
-        return {"metadata": {"name": name}, "spec": {"unschedulable": True} if cordoned else {},
-                "status": {"conditions": [{"type": "MemoryPressure", "status": "False"},
-                                          {"type": "Ready", "status": ready, "lastTransitionTime": stamp}]}}
+    def node(name, ready="True", since_minutes=60, cordoned=False, taints=(), pressure=None, stamp=True):
+        ready_condition = {"type": "Ready", "status": ready}
+        if stamp:
+            ready_condition["lastTransitionTime"] = (now - datetime.timedelta(minutes=since_minutes)).strftime("%Y-%m-%dT%H:%M:%SZ")
+        spec = {**({"unschedulable": True} if cordoned else {}), **({"taints": list(taints)} if taints else {})}
+        return {"metadata": {"name": name}, "spec": spec,
+                "status": {"conditions": [{"type": t, "status": "True" if t == pressure else "False"}
+                                          for t in ("MemoryPressure", "DiskPressure", "PIDPressure")] + [ready_condition]}}
 
     def pod(name, phase="Running", ready="True", deleting=False):
         meta = {"name": name, "namespace": "openproject", **({"deletionTimestamp": "x"} if deleting else {})}
@@ -332,6 +364,13 @@ def test_gate():
         "pending": (calm, [pod("web", phase="Pending", ready="False")], "pod openproject/web is Pending"),
         "starting": (calm, [pod("web", ready="False")], "pod openproject/web is not Ready"),
         "terminating": (calm, [pod("web", deleting=True)], "pod openproject/web is terminating"),
+        "memory pressure": ([node("a", pressure="MemoryPressure"), node("b"), node("c")], [], "node a reports MemoryPressure"),
+        "disk pressure": ([node("a"), node("b", pressure="DiskPressure"), node("c")], [], "node b reports DiskPressure"),
+        "NoSchedule": ([node("a", taints=[{"key": "node.kubernetes.io/memory-pressure", "effect": "NoSchedule"}]), node("b"), node("c")],
+                       [], "node a has the taint node.kubernetes.io/memory-pressure:NoSchedule"),
+        "NoExecute": ([node("a", taints=[{"key": "node.kubernetes.io/unreachable", "effect": "NoExecute"}]), node("b"), node("c")],
+                      [], "node a has the taint node.kubernetes.io/unreachable:NoExecute"),
+        "no transition time": ([node("a", stamp=False), node("b"), node("c")], [], "node a is Ready since an unknown time"),
     }
     for case, (nodes, pods, reason) in cases.items():
         reasons = gate.reasons_to_pause(nodes, pods, now, 900)
@@ -339,6 +378,33 @@ def test_gate():
     assert gate.reasons_to_pause([node("a", since_minutes=15)], [], now, 900) == [], "exactly the settling time: settled"
     # The failed pods of a Job are history, not a service starting.
     assert gate.reasons_to_pause(calm, [pod("old", phase="Failed", ready="False")], now, 900) == []
+    # A preference, not a restriction: PreferNoSchedule does not pause.
+    soft = [node("a", taints=[{"key": "x", "effect": "PreferNoSchedule"}]), node("b"), node("c")]
+    assert gate.reasons_to_pause(soft, [], now, 900) == []
+
+    # main(): the policy it hands over, and fail closed when the cluster cannot be read.
+    with tempfile.TemporaryDirectory() as directory:
+        policies, policy_dir = Path(directory) / "policies", Path(directory) / "policy-dir"
+        policies.mkdir()
+        policy_dir.mkdir()
+        (policies / "policy.yaml").write_text("active\n")
+        (policies / "paused.yaml").write_text("paused\n")
+        gate.POLICIES, gate.POLICY_DIR = str(policies), str(policy_dir)
+        os.environ.update(SETTLE_SECONDS="900", NAMESPACES="openproject,wiki")
+        written = policy_dir / "policy.yaml"
+
+        def refuse(path):
+            raise OSError("connection refused")
+        gate.get = refuse
+        assert gate.main() == 1 and not written.exists(), "no policy when the API cannot be read: the descheduler does not run"
+
+        old = (datetime.datetime.now(datetime.timezone.utc) - datetime.timedelta(hours=2)).strftime("%Y-%m-%dT%H:%M:%SZ")
+        settled = {"metadata": {"name": "a"}, "spec": {},
+                   "status": {"conditions": [{"type": "Ready", "status": "True", "lastTransitionTime": old}]}}
+        gate.get = lambda path: [settled] if path == "/api/v1/nodes" else [pod("web")]
+        assert gate.main() == 0 and written.read_text() == "active\n"
+        gate.get = lambda path: [dict(settled, spec={"unschedulable": True})] if path == "/api/v1/nodes" else []
+        assert gate.main() == 0 and written.read_text() == "paused\n"
 
 
 def main():

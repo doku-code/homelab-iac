@@ -1,14 +1,18 @@
 # The return to the preferred node (#544; guide:
-# docs/guides/k3s-node-preferences-and-the-return-to-the-preferred-node.md). Kubernetes never moves a running pod back: after a node's reboot its pods stay where
-# they landed. Every 10 minutes this CronJob runs the Kubernetes descheduler once (upstream's CronJob form) with one
-# plugin, RemovePodsViolatingNodeAffinity for the preferred type (descheduler-policy.yaml). Before it, the gate
-# (descheduler-gate.py) hands it that policy only when the cluster has settled, or a policy without a plugin.
+# docs/guides/k3s-node-preferences-and-the-return-to-the-preferred-node.md). Kubernetes never moves a running pod
+# back: after a node's reboot its pods stay where they landed. Every 10 minutes this CronJob runs the Kubernetes
+# descheduler once (upstream's CronJob form) with one plugin, RemovePodsViolatingNodeAffinity for the preferred type
+# (descheduler-policy.yaml). Before it, the gate (descheduler-gate.py) hands it that policy only when the cluster has
+# settled, or a policy without a plugin.
 #
-# Pause: set `suspend: true` below and merge (Argo CD applies it; selfHeal reverts a kubectl patch). Paused or not,
-# the preferences still steer where the scheduler places new pods.
+# Ships suspended (`suspend: true` below; tests/node-placement.py holds it): merging is the rollout (Argo CD syncs
+# automatically), so the lead turns it on in a later commit, once the nodes carry their label and one run started by
+# hand has been read (guide, "What the lead checks at rollout"). Pause again the same way: `suspend: true` and merge
+# (selfHeal reverts a kubectl patch). Suspended or not, the preferences steer where the scheduler places new pods.
 # What moved: `kubectl -n kube-system logs job/<job> -c descheduler` ("Evicted pod" lines), the gate's line in
 # `-c gate`, and the same in Loki ({namespace="kube-system", container=~"gate|descheduler"}); each eviction is also a
-# Kubernetes Event of the pod. NodePreferenceReturnStale (services/observability/alerts.yml): no successful run in an hour.
+# Kubernetes Event of the pod. NodePreferenceReturnStale (services/observability/alerts.yml): no successful run in an
+# hour while not suspended; NodePreferenceEvictionsRepeated (log-alerts.yml): one workload evicted 3 times in 6 hours.
 apiVersion: v1
 kind: ServiceAccount
 metadata:
@@ -64,7 +68,8 @@ metadata:
 spec:
   # Every 10 minutes: a pod goes home at the latest one interval after the settling time and its minimum age.
   schedule: "*/10 * * * *"
-  suspend: false
+  # Suspended until the lead turns it on after the rollout checks (comment at the top).
+  suspend: true
   concurrencyPolicy: Forbid
   startingDeadlineSeconds: 300
   successfulJobsHistoryLimit: 3
