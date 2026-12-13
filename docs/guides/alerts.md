@@ -86,6 +86,7 @@ TrueNAS alerts): empty is the healthy case or the source alerts say it. The test
 | `PodTerminatingStuck` | warning | a pod deleted over 10 minutes ago is still there (5 minutes) | its node (down?) and its finalizers |
 | `WorkloadReplicasUnavailable` | warning | a Deployment or StatefulSet short of replicas for 15 minutes | `kubectl get pods` of the workload; Pending pods and why |
 | `KubernetesMemoryNotN1` | warning | the pods' memory would not fit on the nodes left after losing the largest one (30 minutes) | `kubectl describe nodes` (Allocated resources); lower requests or add memory |
+| `NodePreferenceReturnStale` | warning | the descheduler (return to the preferred node) has not completed a run in an hour while not suspended (30 minutes) | `kubectl -n kube-system logs job/<last> -c gate`, then `-c descheduler`; [node preferences](k3s-node-preferences-and-the-return-to-the-preferred-node.md) |
 | `KubernetesMetricsSourceMissing` | warning | an in-cluster source (`kube-state-metrics`, `etcd`, `cilium`, `kubelet`, `cadvisor`) gave nothing for 5 minutes | `kubectl -n monitoring get pods`; the table below says which alerts are blind meanwhile |
 | `PostgreSQLTimelineChanged` | warning | doku-pg moved to a new timeline in the last 30 minutes (failover or switchover) | `make postgresql-status`; after an unplanned failover take a backup (below) |
 | `AutomationJobUnobserved` | warning | `netbox-autosync` or `wiki-publication` reported no success in seven days, or never | `systemctl --user status netbox-autosync.timer` on the workstation; the Windmill schedule |
@@ -209,6 +210,7 @@ A rule on a series that is gone is silent, not firing. `KubernetesMetricsSourceM
 | `PodTerminatingStuck` | no |
 | `WorkloadReplicasUnavailable` | no |
 | `KubernetesMemoryNotN1` | no |
+| `NodePreferenceReturnStale` | no |
 | `KubernetesMetricsSourceMissing` | yes: it is the alert for it |
 | `OpenProjectWorkerUnavailable` | no |
 | `OpenProjectSeederFailed` | no |

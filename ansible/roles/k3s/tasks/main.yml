@@ -168,3 +168,18 @@
   retries: 12
   delay: 10
   when: not k3s_files_only
+
+# A label from k3s' node-label option applies only when a node registers; kubectl keeps it current on every run.
+- name: Label this node with its placement slot (services/scheduling/placement.yaml)
+  ansible.builtin.command:
+    argv:
+      - /usr/local/bin/k3s
+      - kubectl
+      - label
+      - --overwrite
+      - "node/{{ inventory_hostname }}"
+      - "{{ k3s_placement.label }}={{ k3s_placement.nodes[inventory_hostname].slot }}"
+  register: k3s_slot_label
+  changed_when: "'not labeled' not in k3s_slot_label.stdout"
+  delegate_to: "{{ k3s_init_node }}"
+  when: not k3s_files_only and inventory_hostname in k3s_placement.nodes

@@ -1,0 +1,86 @@
+# Node preferences of the application workloads (#544; guide:
+# docs/guides/k3s-node-preferences-and-the-return-to-the-preferred-node.md). The one place where they are declared: tests/node-placement.py
+# checks that every application workload carries exactly the affinity this file gives it, that the node labels the
+# k3s role sets are these, that the memory requests homed on each node fit its budget, and the descheduler's bounds.
+#
+# A preference is preferredDuringSchedulingIgnoredDuringExecution, never required: a workload still starts when its
+# preferred node is down. Two terms, the same for every workload:
+#   weight 100  label doku-lab.net/slot In [<its slot>]      the preferred node
+#   weight  10  label doku-lab.net/slot NotIn [buffer]       otherwise any node but the buffer
+# so a node scores 110 (preferred), 10 (the other main node) or 0 (the buffer). The descheduler moves a pod only to a
+# node that scores more than the one it runs on (services/scheduling/descheduler-policy.yaml): from the buffer to the
+# other main node while its own is away, then home.
+
+# The node label (set by ansible/roles/k3s from `nodes` below, at every configure run).
+label: doku-lab.net/slot
+
+# One slot per node. pve-lab is a buffer host (operator's rule): node 3 carries application workloads only when the
+# others cannot. memory_gib and cores: the VMs as read live on 2026-12-13 (terraform/stacks/k3s, private tfvars).
+nodes:
+  k3s-server-02: {slot: core, host: pve-core, memory_gib: 12, cores: 4}
+  k3s-server-01: {slot: compute, host: pve-compute, memory_gib: 8, cores: 6}
+  k3s-server-03: {slot: buffer, host: pve-lab, memory_gib: 8, cores: 4}
+
+weights: {preferred: 100, not_buffer: 10}
+
+# The memory requests (MiB) of the application pods homed on each main slot may not exceed this: the rest of the node
+# is the system pods (Cilium, Traefik, CoreDNS, kube-vip, the CSI driver), Argo CD and cert-manager, which have no
+# preference, and room to take the other main node's pods while it is away. The split follows the nodes' memory
+# (12 GB and 8 GB); the buffer is never a home.
+budget_mib: {core: 5120, compute: 3584}
+
+# Every Argo CD application is either here (application workloads, with a slot) or in `not_applications`.
+# requests_mib: the sum of the memory requests of its long-running pods (Jobs and CronJobs not counted, nor the
+# descheduler's own), as the values and manifests set them; the chart rendering in the test recomputes it.
+# return: false keeps the namespace out of the descheduler: its pods are placed by the preference, never evicted.
+applications:
+  openproject:
+    slot: core
+    requests_mib: 2400  # web 1536, worker 768, memcached 96; the seeder Job (Sync hook) too, not counted
+    why: >-
+      The largest consumer (web 2.3 GB and worker 0.8 GB used): on the 12 GB node. Its local-path tmp volumes are
+      generic ephemeral volumes, recreated with the pod: scratch, not data.
+  homepage:
+    slot: core
+    requests_mib: 240  # homepage 192, widget API 48; the config copy is an init container
+    why: >-
+      A large consumer for a dashboard; the 12 GB node keeps room after OpenProject. Its emptyDir is a copy of the
+      ConfigMap made at each start.
+  wiki:
+    slot: core
+    requests_mib: 512
+    why: Moderate memory; its data is in PostgreSQL outside the cluster. Beside OpenProject on the larger node.
+  headlamp:
+    slot: core
+    requests_mib: 64
+    why: Small; on the larger node, where it fits beside anything.
+  windmill:
+    slot: compute
+    requests_mib: 1024  # app 384, default worker 512, native worker 128
+    why: >-
+      Scripts run on its workers: the 6-core node. Kept off the node of OpenProject, the other large consumer.
+  netbox:
+    slot: compute
+    requests_mib: 1344  # netbox 768, worker 512, valkey 64
+    why: >-
+      Moderate memory; data in PostgreSQL and on nvme-shared. Its Valkey keeps nothing on disk (no save, no
+      append-only file): its emptyDir is empty after every start anyway.
+  monitoring:
+    slot: compute
+    requests_mib: 272  # alloy 128 + reloader 16, kube-state-metrics 48, graphite exporter 48, TrueNAS exporter 32
+    why: >-
+      Alloy is a notable consumer; with the exporters it balances the 8 GB node against OpenProject on the larger one.
+  renovate:
+    slot: compute
+    requests_mib: 0  # a CronJob: its run (1.5 GB, request = limit) is not counted here
+    return: false
+    why: >-
+      A run needs over a gigabyte and is never placed beside OpenProject's web pod (required anti-affinity of its
+      CronJob): the node that is not OpenProject's. Never evicted: a run moved is a run lost.
+
+# Argo CD applications that run no application workload of their own, and why they have no preference.
+not_applications:
+  authentik: routes and endpoints to the Authentik VM (outside k3s)
+  ingress: cert-manager and the routes; cert-manager runs in doku-high (platform), never evicted
+  scheduling: the priority classes and this mechanism (the descheduler's CronJob in kube-system)
+  storage: the NFS CSI driver (kube-system, a DaemonSet and its controller)

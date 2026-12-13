@@ -480,6 +480,11 @@ jobs:
           .venv/bin/python tests/headlamp.py
           .venv/bin/python tests/ingress.py
 
+      # #544: the node preference of every application workload (services/scheduling/placement.yaml), the node labels,
+      # and the descheduler's policy and bounds. Its chart renderings follow the TASK-134 convention above.
+      - name: Test the node preferences and the return to the preferred node offline
+        run: .venv/bin/python tests/node-placement.py
+
       - name: Test the workstation and Tailscale helper scripts offline
         run: |
           set -euo pipefail

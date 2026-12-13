@@ -1,0 +1,132 @@
+# The return to the preferred node (#544; guide:
+# docs/guides/k3s-node-preferences-and-the-return-to-the-preferred-node.md). Kubernetes never moves a running pod back: after a node's reboot its pods stay where
+# they landed. Every 10 minutes this CronJob runs the Kubernetes descheduler once (upstream's CronJob form) with one
+# plugin, RemovePodsViolatingNodeAffinity for the preferred type (descheduler-policy.yaml). Before it, the gate
+# (descheduler-gate.py) hands it that policy only when the cluster has settled, or a policy without a plugin.
+#
+# Pause: set `suspend: true` below and merge (Argo CD applies it; selfHeal reverts a kubectl patch). Paused or not,
+# the preferences still steer where the scheduler places new pods.
+# What moved: `kubectl -n kube-system logs job/<job> -c descheduler` ("Evicted pod" lines), the gate's line in
+# `-c gate`, and the same in Loki ({namespace="kube-system", container=~"gate|descheduler"}); each eviction is also a
+# Kubernetes Event of the pod. NodePreferenceReturnStale (services/observability/alerts.yml): no successful run in an hour.
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: descheduler
+  namespace: kube-system
+  labels: {app.kubernetes.io/name: descheduler}
+---
+# Upstream's ClusterRole at v0.37.0 without what this use does not need: no leases (no leader election in a CronJob),
+# no metrics.k8s.io (no utilisation plugin), no Secrets (no metrics provider). It reads, and evicts through the
+# eviction API (PodDisruptionBudgets hold); it never deletes a pod directly.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: descheduler
+  labels: {app.kubernetes.io/name: descheduler}
+rules:
+  - apiGroups: ["events.k8s.io"]
+    resources: ["events"]
+    verbs: ["create", "update"]
+  - apiGroups: [""]
+    resources: ["nodes", "namespaces", "pods", "persistentvolumeclaims"]
+    verbs: ["get", "watch", "list"]
+  - apiGroups: [""]
+    resources: ["pods/eviction"]
+    verbs: ["create"]
+  - apiGroups: ["scheduling.k8s.io"]
+    resources: ["priorityclasses"]
+    verbs: ["get", "watch", "list"]
+  - apiGroups: ["policy"]
+    resources: ["poddisruptionbudgets"]
+    verbs: ["get", "watch", "list"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: descheduler
+  labels: {app.kubernetes.io/name: descheduler}
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: descheduler
+subjects:
+  - kind: ServiceAccount
+    name: descheduler
+    namespace: kube-system
+---
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: descheduler
+  namespace: kube-system
+  labels: {app.kubernetes.io/name: descheduler}
+spec:
+  # Every 10 minutes: a pod goes home at the latest one interval after the settling time and its minimum age.
+  schedule: "*/10 * * * *"
+  suspend: false
+  concurrencyPolicy: Forbid
+  startingDeadlineSeconds: 300
+  successfulJobsHistoryLimit: 3
+  failedJobsHistoryLimit: 3
+  jobTemplate:
+    spec:
+      backoffLimit: 0
+      activeDeadlineSeconds: 300
+      ttlSecondsAfterFinished: 86400
+      template:
+        metadata:
+          labels: {app.kubernetes.io/name: descheduler}
+        spec:
+          serviceAccountName: descheduler
+          restartPolicy: Never
+          enableServiceLinks: false
+          securityContext:
+            runAsNonRoot: true
+            runAsUser: 65532
+            runAsGroup: 65532
+            seccompProfile: {type: RuntimeDefault}
+          initContainers:
+            - name: gate
+              image: docker.io/library/python:3.13.18-alpine3.24@sha256:9ef1a599f863231c3d91e941389bfdc4a2d6070557243d54df1a4e57015b960e
+              command: [python, -I, /gate/descheduler-gate.py]
+              env:
+                # A node must have been Ready this long before anything moves: a node that just came back (and may
+                # still be pulling images or restarting k3s) is not trusted at once.
+                - {name: SETTLE_SECONDS, value: "900"}
+                # The namespaces of the policy (descheduler-policy.yaml, checked by tests/node-placement.py).
+                - {name: NAMESPACES, value: "headlamp,homepage,monitoring,netbox,openproject,wiki,windmill"}
+              resources:
+                requests: {cpu: 10m, memory: 32Mi}
+                limits: {cpu: 200m, memory: 64Mi}
+              securityContext:
+                allowPrivilegeEscalation: false
+                readOnlyRootFilesystem: true
+                capabilities: {drop: [ALL]}
+              volumeMounts:
+                - {name: gate, mountPath: /gate, readOnly: true}
+                - {name: policies, mountPath: /policies, readOnly: true}
+                - {name: policy-dir, mountPath: /policy-dir}
+          containers:
+            - name: descheduler
+              image: registry.k8s.io/descheduler/descheduler:v0.37.0@sha256:88deef34ff5c85cb69676d7073dd641bd5c35b156bc1ef4a35ca8fbf9644da98
+              command: [/bin/descheduler]
+              # -v 2: the plugin's decisions besides the evictions (logged at level 1).
+              args: [--policy-config-file, /policy-dir/policy.yaml, --v, "2"]
+              resources:
+                requests: {cpu: 50m, memory: 64Mi}
+                limits: {cpu: 500m, memory: 256Mi}
+              securityContext:
+                allowPrivilegeEscalation: false
+                readOnlyRootFilesystem: true
+                privileged: false
+                capabilities: {drop: [ALL]}
+              volumeMounts:
+                - {name: policy-dir, mountPath: /policy-dir, readOnly: true}
+          volumes:
+            - name: gate
+              configMap: {name: descheduler-gate}
+            - name: policies
+              configMap: {name: descheduler-policy}
+            - name: policy-dir
+              emptyDir: {sizeLimit: 1Mi}

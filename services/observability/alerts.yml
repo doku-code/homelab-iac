@@ -510,6 +510,14 @@ groups:
         for: 30m
         labels: {severity: warning}
         annotations: {summary: "The pods need {{ $value | humanize1024 }}B of memory, more than the nodes left after losing the largest one hold: one node down means pods that cannot be scheduled"}
+      # The return to the preferred node (#544, services/scheduling/descheduler.yaml) runs every 10 minutes and succeeds
+      # even when its gate pauses it; a run fails only when it cannot read the cluster or the descheduler errs. Broken,
+      # it is silent: pods displaced by a node's restart stay where they landed. Not while suspended on purpose.
+      - alert: NodePreferenceReturnStale
+        expr: '(time() - kube_cronjob_status_last_successful_time{namespace="kube-system", cronjob="descheduler"} > 3600) and on(namespace, cronjob) (kube_cronjob_spec_suspend{namespace="kube-system", cronjob="descheduler"} == 0)'
+        for: 30m
+        labels: {severity: warning}
+        annotations: {summary: "The descheduler last completed a run {{ $value | humanizeDuration }} ago (it runs every 10 minutes): pods are not returned to their preferred node; kubectl -n kube-system logs job/<last> -c gate, then -c descheduler"}
       # Every rule above or below built on an in-cluster source is silent, not firing, when the source is gone
       # (kube-state-metrics rescheduled on 2026-12-07, the cluster's collector down). The scrape's own up series, or the
       # source's metrics where the collector drops up (kubelet, cadvisor).
