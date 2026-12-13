@@ -1,0 +1,203 @@
+{
+ "generated": "2026-12-13",
+ "window": "2026-12-08T23:00Z..2026-12-13T23:00Z",
+ "host": {
+  "vm": 100,
+  "name": "mgmt-control-01",
+  "node": "pve-management",
+  "vcpu": 12,
+  "mem_gib": 16,
+  "balloon": 0,
+  "swap_gib": 4,
+  "disk": "scsi0 mgmt-vms 120G (guest / 118G, 91G used 2026-12-13 18:15 EST)",
+  "gpu": "hostpci0 mapping=igpu"
+ },
+ "measured_120h": {
+  "cpu_pct": {
+   "mean": 4.19,
+   "median": 0.74,
+   "p95": 21.59,
+   "max": 100.0
+  },
+  "cores_busy": {
+   "mean": 0.46,
+   "median": 0.07,
+   "p95": 2.41,
+   "p99_1min": 4.55,
+   "max_1min": 8.61
+  },
+  "mem_used_gib": {
+   "mean": 4.28,
+   "median": 4.0,
+   "p95": 6.52,
+   "p99_1min": 7.83,
+   "max_1min": 10.31,
+   "max_5min": 8.89
+  },
+  "swap_used_gib": {
+   "mean": 1.04,
+   "p95": 3.65,
+   "max": 4.0
+  },
+  "iowait_pct": {
+   "mean": 0.11,
+   "p95": 0.51,
+   "max": 2.89
+  },
+  "disk_MBps": {
+   "read_mean": 0.45,
+   "read_p95": 2.83,
+   "read_max": 70.4,
+   "write_mean": 0.32,
+   "write_p95": 1.53,
+   "write_max": 12.5
+  },
+  "net_MBps": {
+   "rx_mean": 0.04,
+   "rx_max": 1.82,
+   "tx_mean": 0.05,
+   "tx_max": 11.76
+  },
+  "oom_kills": 0,
+  "fs_used_gib": {
+   "start": 70.5,
+   "end": 96.8,
+   "growth_per_day": 5.3
+  }
+ },
+ "process_history": "none (no namedprocess/process-exporter/cgroup metrics; sar has system-wide only)",
+ "snapshot_single_point_2026-12-13_18:15EST_idle_no_workers_running": [
+  {
+   "category": "desktop (gnome-shell, gdm, xrdp, Xorg, gvfs, ibus, evolution, tracker, etc)",
+   "n": 132,
+   "rss_mib": 2763,
+   "pss_mib": 775,
+   "n_pss_readable": 77,
+   "rss_unreadable_mib": 832,
+   "cum_cpu_s": 818
+  },
+  {
+   "category": "other",
+   "n": 48,
+   "rss_mib": 704,
+   "pss_mib": 127,
+   "n_pss_readable": 23,
+   "rss_unreadable_mib": 363,
+   "cum_cpu_s": 249
+  },
+  {
+   "category": "snapd",
+   "n": 7,
+   "rss_mib": 415,
+   "pss_mib": 277,
+   "n_pss_readable": 6,
+   "rss_unreadable_mib": 42,
+   "cum_cpu_s": 488
+  },
+  {
+   "category": "claude code",
+   "n": 2,
+   "rss_mib": 376,
+   "pss_mib": 370,
+   "n_pss_readable": 2,
+   "rss_unreadable_mib": 0,
+   "cum_cpu_s": 63
+  },
+  {
+   "category": "git/build/tools",
+   "n": 4,
+   "rss_mib": 232,
+   "pss_mib": 27,
+   "n_pss_readable": 2,
+   "rss_unreadable_mib": 197,
+   "cum_cpu_s": 7
+  },
+  {
+   "category": "monitoring (alloy, node_exporter)",
+   "n": 4,
+   "rss_mib": 182,
+   "pss_mib": 0,
+   "n_pss_readable": 0,
+   "rss_unreadable_mib": 182,
+   "cum_cpu_s": 1016
+  },
+  {
+   "category": "browsers",
+   "n": 3,
+   "rss_mib": 96,
+   "pss_mib": 46,
+   "n_pss_readable": 3,
+   "rss_unreadable_mib": 0,
+   "cum_cpu_s": 16
+  },
+  {
+   "category": "containers",
+   "n": 2,
+   "rss_mib": 84,
+   "pss_mib": 0,
+   "n_pss_readable": 0,
+   "rss_unreadable_mib": 84,
+   "cum_cpu_s": 109
+  },
+  {
+   "category": "kernel",
+   "n": 2,
+   "rss_mib": 16,
+   "pss_mib": 0,
+   "n_pss_readable": 0,
+   "rss_unreadable_mib": 16,
+   "cum_cpu_s": 26
+  },
+  {
+   "category": "kernel threads",
+   "n": 176,
+   "rss_mib": 0,
+   "pss_mib": 0,
+   "n_pss_readable": 0,
+   "rss_unreadable_mib": 0,
+   "cum_cpu_s": 107
+  }
+ ],
+ "snapshot_notes": "RSS summed double counts shared pages; PSS only for own-user pids (others unreadable without root)",
+ "estimates_labeled": true,
+ "assumptions_gib": {
+  "headless_floor_incl_lead_session": 2.1,
+  "worker_session_steady": 0.7,
+  "worker_test_burst_typical": 1.0,
+  "worker_test_burst_heavy": 2.0,
+  "interactive_zed_remote_plus_language_servers": 0.8,
+  "min_page_cache_headroom": 1.0
+ },
+ "sizing": [
+  {
+   "mem_gib": 8,
+   "vcpu": 8,
+   "scenario_a_orch_interactive_4workers_steady_gib": 5.7,
+   "scenario_b_plus_2_concurrent_test_bursts_gib": 7.7,
+   "scenario_c_all_4_bursting_gib": 9.7,
+   "verdict": "works with 4 GiB swap and test-concurrency cap (MemoryHigh on worker slice ~4-5G); all-4-bursting overflows into swap/OOM risk"
+  },
+  {
+   "mem_gib": 12,
+   "vcpu": 8,
+   "scenario_a_orch_interactive_4workers_steady_gib": 5.7,
+   "scenario_b_plus_2_concurrent_test_bursts_gib": 7.7,
+   "scenario_c_all_4_bursting_gib": 9.7,
+   "verdict": "comfortable: all-4-bursting fits with ~2.3 GiB for cache"
+  },
+  {
+   "mem_gib": 16,
+   "vcpu": 8,
+   "scenario_a_orch_interactive_4workers_steady_gib": 5.7,
+   "scenario_b_plus_2_concurrent_test_bursts_gib": 7.7,
+   "scenario_c_all_4_bursting_gib": 9.7,
+   "verdict": "headroom for a local heavy gate run (1.9 GiB measured peak), 2 interactive sessions, containers"
+  }
+ ],
+ "disk_64gib": {
+  "fits_initially": true,
+  "headless_remainder_estimate_gib": "~52-60 at current retention (clones 28, worker home 8.7, lead checkout+.local 6.6+, mise 1.9, caches ~3, system ~4-5, logs 0.8, workspace 3.5)",
+  "not_on_headless_gib": "~17 (snapd 6.3, flatpak 6.2, ~/snap 1.3, chatgpt deb 1.6, desktop pkgs)",
+  "containerd_gib": 8.9
+ }
+}
