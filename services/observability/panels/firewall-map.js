@@ -7,21 +7,17 @@
 //
 // It is an analysis view, not a live one: the panel's query counts the events of the dashboard's filters over its
 // range, by approximate location (topk 300, instant). The answer is drawn once, as ECharts series, without any
-// animation: a point per location sized by its events (a square-root scale up to a cap), and static curved arcs from the
-// busiest locations to the site, their width and opacity by events; amber, red for the busiest. The map is the one of
+// animation: a point per location sized by its events (a square-root scale up to a cap), amber, red for the busiest,
+// and the site's marker. No arcs: they belong to the live map. The map is the one of
 // Security Operations (security-map.js): the same geometry, colours, site marker and whole-world fit at any panel ratio.
 //
 // No data item has a `name` and the built-in tooltip is off: the bundled ECharts 5.6.0 writes an item's name into the
 // page unescaped (GHSA-fgmj-fm8m-jvvx). The status line is drawn on the canvas, never as HTML.
 
 const CONFIG = {
-  maxArcs: 50, // the busiest locations that get an arc to the site
   redTop: 5, // the busiest locations drawn red instead of amber
   pointMin: 4, // the smallest point, in pixels
   pointMax: 26, // the cap: the busiest location's point (a square-root scale between)
-  arcMin: 0.8, // an arc's width for the least busy of the drawn ones, in pixels
-  arcMax: 3, // and for the busiest
-  curveness: 0.25,
   maxLocations: 300, // the query's topk: that many locations means the answer was cut
   mapTop: 36, // room above the map for the status line
   mapBottom: 26, // and below it for the caption
@@ -136,10 +132,9 @@ function statusText(found, range) {
   const span = `${stamp(range.from)} to ${stamp(range.to)}`;
   const missing = found.unlocated ? `  ·  ${found.unlocated} without location` : '';
   if (!found.list.length) return `No event with a location for these filters  ·  ${span}${missing}`;
-  const shown = Math.min(CONFIG.maxArcs, found.list.length);
   return `${events} events at ${found.list.length} locations` +
     (found.list.length >= CONFIG.maxLocations ? ` (the ${CONFIG.maxLocations} busiest)` : '') +
-    `  ·  arcs from the ${shown} busiest  ·  ${span}${missing}`;
+    `  ·  ${span}${missing}`;
 }
 
 // One option per answer: the same answer gives the same picture. Nothing moves.
@@ -151,14 +146,6 @@ function option(found, site, size, aspect, range) {
     value: [place.coord[0], place.coord[1], place.events],
     symbolSize: Math.min(CONFIG.pointMax, CONFIG.pointMin + (CONFIG.pointMax - CONFIG.pointMin) * share(place.events)),
     itemStyle: { color: color(rank), opacity: 0.7 },
-  }));
-  const arcs = found.list.slice(0, CONFIG.maxArcs).map((place, rank) => ({
-    coords: [place.coord, site],
-    lineStyle: {
-      color: color(rank),
-      width: CONFIG.arcMin + (CONFIG.arcMax - CONFIG.arcMin) * share(place.events),
-      opacity: 0.25 + 0.55 * share(place.events),
-    },
   }));
   return {
     backgroundColor: 'transparent',
@@ -172,14 +159,6 @@ function option(found, site, size, aspect, range) {
       itemStyle: { areaColor: '#1f2329', borderColor: '#3a3f47', borderWidth: 0.5 },
     },
     series: [
-      {
-        id: 'arcs',
-        type: 'lines',
-        coordinateSystem: 'geo',
-        silent: true,
-        lineStyle: { curveness: CONFIG.curveness },
-        data: arcs,
-      },
       {
         id: 'locations',
         type: 'scatter',
@@ -204,7 +183,7 @@ function option(found, site, size, aspect, range) {
       },
       {
         id: 'caption', type: 'text', left: 12, bottom: 6, silent: true,
-        style: { text: 'Arcs are illustrative, not the route the packets took; locations are approximate (GeoIP).', fill: COLOR.muted, font: `12px ${FONT}` },
+        style: { text: 'Locations are approximate (GeoIP).', fill: COLOR.muted, font: `12px ${FONT}` },
       },
     ],
   };
