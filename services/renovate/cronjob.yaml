@@ -50,6 +50,16 @@ spec:
         spec:
           restartPolicy: Never
           affinity:
+            # Node preference (services/scheduling/placement.yaml): compute first, then any node but the buffer;
+            # the anti-affinity below still keeps it off OpenProject's web node.
+            nodeAffinity:
+              preferredDuringSchedulingIgnoredDuringExecution:
+                - weight: 100
+                  preference:
+                    matchExpressions: [{key: doku-lab.net/slot, operator: In, values: [compute]}]
+                - weight: 10
+                  preference:
+                    matchExpressions: [{key: doku-lab.net/slot, operator: NotIn, values: [buffer]}]
             podAntiAffinity:
               requiredDuringSchedulingIgnoredDuringExecution:
                 - topologyKey: kubernetes.io/hostname

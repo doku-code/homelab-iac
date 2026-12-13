@@ -55,6 +55,12 @@ NO_CARD = {
     "validation-guest-service": "the merge gate's validation guest (TASK-118)",
 }
 
+# The same kind of mechanism by directory, where it runs a CronJob without a route (which would otherwise ask for an
+# operational card): directory under services/ -> the mechanism. No card without the operator's approval.
+NO_CARD_DIRS = {
+    "scheduling": "the descheduler that returns pods to their preferred node (#544); alert NodePreferenceReturnStale",
+}
+
 # Cards whose state is a widget of their own rather than a line of HEALTH_CARDS (custom.js).
 WIDGET_CARDS = {"k3s-service", "postgres-service", "remote-desktop-service"}
 
@@ -128,7 +134,7 @@ def check(hosts, entries, health, nodes, sources, dns, dirs):
         if answer == CLUSTER and host not in hosts:
             failures.append(f"{host}: DNS sends it to the cluster but no route of services/** or CHART_ROUTES serves it")
     for directory, (cronjob, routed) in sorted(dirs.items()):
-        if cronjob and not routed and directory not in HEADLESS:
+        if cronjob and not routed and directory not in HEADLESS and directory not in NO_CARD_DIRS:
             failures.append(f"services/{directory}: a CronJob and no route, but not in HEADLESS; give it an operational card")
     for directory, card_id in sorted(HEADLESS.items()):
         if directory not in dirs:
@@ -181,6 +187,7 @@ def self_test():
     assert any("no longer routed" in f for f in check({"a.doku-lab.net": "x"}, entries, health, nodes, sources, {}, dirs))
     assert any("not in HEADLESS" in f for f in check(hosts, entries, health, nodes, sources, {}, {**dirs, "backup": (True, False)}))
     assert check(hosts, entries, health, nodes, sources, {}, {**dirs, "job": (True, True)}) == [], "a routed service with a CronJob has its card by name"
+    assert check(hosts, entries, health, nodes, sources, {}, {**dirs, "scheduling": (True, False)}) == [], "an internal mechanism needs no card"
     nameless = {**entries, "<no id: X>": {"name": "X", "group": "Services", "href": "https://a.doku-lab.net"}}
     assert any("card without id" in f for f in check(hosts, nameless, health, nodes, sources, {}, dirs))
     native = dict(entries["a-service"], widget={"type": "proxmoxbackupserver", "password": "{{HOMEPAGE_VAR_X}}"})

@@ -202,8 +202,9 @@ def test_priority_classes():
     (app,) = yaml.safe_load_all((ROOT / "services/argocd/apps/scheduling.yaml").read_text())
     assert app["spec"]["project"] == "infrastructure", "cluster-wide objects"
     assert app["spec"]["sources"] == [{"repoURL": "https://git.doku-lab.net/Homelab/homelab-iac.git",
-                                       "targetRevision": "main", "path": "services/scheduling",
-                                       "directory": {"include": "priority-classes.yaml"}}]
+                                       "targetRevision": "main", "path": "services/scheduling"}]
+    # The kustomization applies the classes (and the descheduler, tests/node-placement.py).
+    assert "priority-classes.yaml" in yaml.safe_load((ROOT / "services/scheduling/kustomization.yaml").read_text())["resources"]
     # Argo CD runs in doku-high and is what syncs the classes: its deployment creates them when they are missing.
     recipe = re.search(r"^argocd-deploy:.*?(?=^\S)", (ROOT / "Makefile").read_text(), re.M | re.S).group(0)
     create = "get priorityclass doku-high >/dev/null 2>&1 || kubectl --context doku-lab create -f services/scheduling/priority-classes.yaml"

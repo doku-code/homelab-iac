@@ -1,0 +1,50 @@
+# The return to the preferred node (#544): the descheduler's policy, written for v0.37.0 (the image pinned in
+# descheduler.yaml). Upstream behaviour at that version:
+# docs/reference/external/kubernetes-descheduler-0-37-0-node-affinity-plugin-evictor-a.md
+# One plugin, RemovePodsViolatingNodeAffinity, for the preferred type only: a pod is evicted when a Ready node scores
+# more for its preferred node affinity (services/scheduling/placement.yaml) than the node it runs on. No
+# utilisation-based plugin: free room on a node never moves a pod. The gate (descheduler-gate.py) hands this file to
+# the descheduler only when the cluster has settled; otherwise descheduler-paused.yaml. tests/node-placement.py
+# holds every bound below.
+apiVersion: descheduler/v1alpha2
+kind: DeschedulerPolicy
+# At most two evictions per run (every 10 minutes), at most one per namespace: one piece of a service at a time.
+# The next run starts only once every pod of these namespaces is Ready again (the gate), so a service's second piece
+# moves after its first is back.
+maxNoOfPodsToEvictTotal: 2
+maxNoOfPodsToEvictPerNamespace: 1
+profiles:
+  - name: return-to-preferred-node
+    pluginConfig:
+      - name: DefaultEvictor
+        args:
+          # Evict only when the pod fits on another Ready node (requests, taints, selectors, cordon).
+          nodeFit: true
+          # A pod younger than this stays where it is: what was just placed is not moved again (no flapping), and
+          # after a drain the displaced pods wait at least this long before going home.
+          minPodAge: 30m
+          # doku-high (Argo CD, cert-manager) and the system classes are never evicted: only doku-medium and
+          # doku-low (services/scheduling/priority-classes.yaml).
+          priorityThreshold:
+            value: 100000
+          podProtections:
+            # emptyDir is evictable: in these namespaces it is scratch or a copy rebuilt at start (placement.yaml says
+            # which); tests/node-placement.py fails on a hostPath in an application workload.
+            defaultDisabled: [PodsWithLocalStorage]
+            # Node-local data is never moved: a pod with a local-path PersistentVolumeClaim stays. (Generic
+            # ephemeral volumes, such as OpenProject's tmp volumes, are not claims of the pod and are recreated.)
+            extraEnabled: [PodsWithPVC]
+            config:
+              PodsWithPVC:
+                protectedStorageClasses:
+                  - name: local-path
+      - name: RemovePodsViolatingNodeAffinity
+        args:
+          nodeAffinityType: [preferredDuringSchedulingIgnoredDuringExecution]
+          # The application namespaces of placement.yaml whose `return` is not false: kube-system, argocd,
+          # cert-manager, renovate and every other namespace are never touched.
+          namespaces:
+            include: [headlamp, homepage, monitoring, netbox, openproject, wiki, windmill]
+    plugins:
+      deschedule:
+        enabled: [RemovePodsViolatingNodeAffinity]
