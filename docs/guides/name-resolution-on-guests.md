@@ -15,7 +15,7 @@ dateCreated: '2026-12-05T00:00:00.000Z'
 
 # Name resolution on guests
 
-> **ID:** GUIDE-name-resolution-on-guests · **Type:** guide · **Status:** current · **Updated:** 2026-12-09 · **Source:** Homelab/homelab-iac · commit [8d051ee3e526](https://git.doku-lab.net/Homelab/homelab-iac/src/commit/8d051ee3e5263dcc6cb98cd610ca45dda8f320c6/docs/guides/name-resolution-on-guests.md) · `docs/guides/name-resolution-on-guests.md` · [on main](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/docs/guides/name-resolution-on-guests.md)
+> **ID:** GUIDE-name-resolution-on-guests · **Type:** guide · **Status:** current · **Updated:** 2026-12-09 · **Source:** Homelab/homelab-iac · commit [0494eae8510c](https://git.doku-lab.net/Homelab/homelab-iac/src/commit/0494eae8510ceff60f554e9e5a5174a283037cce/docs/guides/name-resolution-on-guests.md) · `docs/guides/name-resolution-on-guests.md` · [on main](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/docs/guides/name-resolution-on-guests.md)
 >
 > **Related:** [ADR-026: the VMs outside k3s list the internal DNS pair alone](/docs/decisions/adr-026-guests-route-internal-names-to-the-internal-dns-servers-only) · [ADR-020: recovery-critical services on their own guests outside k3s, behind an edge proxy pair](/docs/decisions/adr-020-recovery-critical-services-run-on-their-own-guests-outside-k) · [systemd-resolved 257 - server switching and routing domains](/docs/reference/external/systemd-resolved-257-server-switching-and-routing-domains) · [TASK-091 — Guests keep resolving internal names: no public resolver beside the internal pair, and an alert when a guest cannot resolve one](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/tasks/TASK-091-guests-keep-resolving-internal-names-no-public-resolver-besi.md)
 
@@ -240,7 +240,7 @@ A guest listing `9.9.9.9` again lost its drop-in (or its unit was renamed): run 
 ## Live checklist (lead)
 
 Nothing here touches the DNS guests, pfSense, DNS records or the shared address. From the workstation in
-`~/homelab-iac` after the branch is merged. `<if>` is the interface of the default route (`eth0` on
+`~/repos/homelab-iac` after the branch is merged. `<if>` is the interface of the default route (`eth0` on
 `infra-observability-01`).
 
 1. **Read-only survey** of `infra-observability-01`, `mgmt-secrets-01`, `infra-identity-01`:
