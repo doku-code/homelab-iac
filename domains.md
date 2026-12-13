@@ -15,7 +15,7 @@ editor: markdown
 | Domain | Covers | Documents |
 |--------|--------|-----------|
 | [Infrastructure architecture](/domains/architecture) | Layers, owners and the shape of the platform. | 16 |
-| [Proxmox hosts and cluster](/domains/proxmox) | The hypervisor hosts, the doku-lab cluster and its guests. | 31 |
+| [Proxmox hosts and cluster](/domains/proxmox) | The hypervisor hosts, the doku-lab cluster and its guests. | 32 |
 | [Networking and DNS](/domains/network) | Addresses, names, routes, the edge proxies and the pod network. | 16 |
 | [TrueNAS and storage](/domains/storage) | TrueNAS, the NVMe and Ceph storage and how volumes reach the cluster. | 16 |
 | [Kubernetes and GitOps](/domains/kubernetes) | The k3s cluster and what Argo CD keeps in it. | 23 |
@@ -27,6 +27,6 @@ editor: markdown
 | [Work tracking and orchestration](/domains/plane) | OpenProject, the retired Plane, and how the agents of the program are coordinated. | 23 |
 | [SDK catalog and interfaces](/domains/sdk) | The DokuLab repositories and packages, and the external interfaces used. | 55 |
 | [Procedures](/domains/procedures) | How to do things: the guides and the day-to-day operations. | 38 |
-| [Troubleshooting](/domains/troubleshooting) | Known issues, investigations and what they found. | 17 |
+| [Troubleshooting](/domains/troubleshooting) | Known issues, investigations and what they found. | 18 |
 | [Security and access](/domains/security) | Sign-in, secrets, credentials and who may do what. | 32 |
 | [Decisions and contracts](/domains/decisions) | Decision records and the contracts the platform keeps. | 34 |
