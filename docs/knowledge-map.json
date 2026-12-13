@@ -10100,6 +10100,56 @@
       "backrefs": []
     },
     {
+      "id": "INV-infrastructure-capacity-workload-placement-and-agent-compute",
+      "title": "Infrastructure capacity, workload placement and agent-compute-01: assessment of 2026-12-13",
+      "summary": "Read-only inventory, 120 hours of utilization, three placement scenarios, the agent VM's sizing and a migration sequence for the doku-lab cluster; nothing was changed",
+      "importance": null,
+      "lifecycle": "active",
+      "topics": [],
+      "applies_to": [],
+      "source_paths": [],
+      "last_verified": null,
+      "review_after": null,
+      "type": "investigation",
+      "status": "current",
+      "path": "docs/investigations/infrastructure-capacity-workload-placement-and-agent-compute.md",
+      "tags": [
+        "investigation",
+        "capacity",
+        "proxmox",
+        "placement"
+      ],
+      "component": null,
+      "technology": null,
+      "priority": null,
+      "milestone": null,
+      "source": null,
+      "version": null,
+      "headings": [
+        "Infrastructure capacity, workload placement and agent-compute-01: assessment of 2026-12-13",
+        "1. Executive summary",
+        "2. Method",
+        "3. Physical infrastructure and capacity matrix",
+        "4. Workload inventory and utilization",
+        "5. Right-sizing candidates",
+        "6. Dependencies and failure domains",
+        "7. Placement scenarios",
+        "Scenario A: minimal disruption",
+        "Scenario B: compute and infrastructure specialization, `pve-infra` retired",
+        "Scenario C: optimized alternative (recommended)",
+        "Comparison",
+        "8. Kubernetes placement",
+        "9. Retiring `pve-infra`, renaming `pve-management`",
+        "10. `agent-compute-01` sizing",
+        "11. Proposed migration sequence (scenario C)",
+        "12. Risks and blockers",
+        "13. Decisions requiring operator approval",
+        "Evidence"
+      ],
+      "relations": {},
+      "backrefs": []
+    },
+    {
       "id": "INV-legacy-inventory",
       "title": "Legacy homelab inventory (archived repository, operator corrections, state review)",
       "summary": "Legacy hosts, guests, services and local Terraform states, with retired hosts, stale state and endpoint hazards; starting point for the M000 live inventory.",
@@ -25322,6 +25372,7 @@
       "INV-engineering-audit-2026-12-part-3-repository-presentation-doc",
       "INV-engineering-audit-2026-12-part-4-operational-workflows-proje",
       "INV-guest-definitions-of-the-live-roots-against-doku-tofu-module",
+      "INV-infrastructure-capacity-workload-placement-and-agent-compute",
       "INV-legacy-inventory",
       "INV-local-ansible-roles-against-the-doku-infra-collection",
       "INV-new-proxmox-cluster-inventory",
@@ -25683,7 +25734,8 @@
       "TASK-022"
     ],
     "capacity": [
-      "ADR-025"
+      "ADR-025",
+      "INV-infrastructure-capacity-workload-placement-and-agent-compute"
     ],
     "ceph": [
       "ADR-012"
@@ -26136,6 +26188,7 @@
       "INV-engineering-audit-2026-12-part-3-repository-presentation-doc",
       "INV-engineering-audit-2026-12-part-4-operational-workflows-proje",
       "INV-guest-definitions-of-the-live-roots-against-doku-tofu-module",
+      "INV-infrastructure-capacity-workload-placement-and-agent-compute",
       "INV-legacy-inventory",
       "INV-local-ansible-roles-against-the-doku-infra-collection",
       "INV-new-proxmox-cluster-inventory",
@@ -26497,6 +26550,9 @@
       "TASK-019",
       "TASK-043"
     ],
+    "placement": [
+      "INV-infrastructure-capacity-workload-placement-and-agent-compute"
+    ],
     "plan": [
       "INV-pve-management-bootstrap"
     ],
@@ -26614,6 +26670,7 @@
       "GUIDE-proxmox-hosts",
       "GUIDE-proxmox-installation-media",
       "INV-guest-definitions-of-the-live-roots-against-doku-tofu-module",
+      "INV-infrastructure-capacity-workload-placement-and-agent-compute",
       "INV-new-proxmox-cluster-inventory",
       "INV-performance-audit-baseline-and-cilium-adoption-plan-2026-12",
       "ISSUE-bursts-of-full-size-frames-are-lost-on-the-way-into-the-inte",

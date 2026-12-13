@@ -1,0 +1,970 @@
+{
+ "window": {
+  "start": "2026-12-08T23:00Z",
+  "end": "2026-12-13T23:00Z",
+  "hours": 120.0
+ },
+ "aligned": {
+  "node:pve-core": {
+   "note": "all guests now on pve-core",
+   "members": {
+    "306": "ts-router-01",
+    "311": "k3s-server-02",
+    "354": "infra-identity-01",
+    "361": "pg-01",
+    "370": "dns-01",
+    "373": "infra-edge-02"
+   },
+   "hypervisor_rrd_30min": {
+    "points_complete": 193,
+    "points_grid": 240,
+    "cpu_cores_sum": {
+     "n": 193,
+     "mean": 0.3231506591323184,
+     "median": 0.32274133093768753,
+     "p95": 0.36611204343207426,
+     "max": 0.533519797202385,
+     "min": 0.2837983009397966
+    },
+    "cpu_cores_sum_of_1min_max_upper_bound": {
+     "n": 193,
+     "mean": 0.5014961729990248,
+     "median": 0.372503052944086,
+     "p95": 1.2269893553656528,
+     "max": 1.9381317027107399,
+     "min": 0.3148965731151157
+    },
+    "mem_gib_sum_pve_mem": {
+     "n": 193,
+     "mean": 13.912059511518928,
+     "median": 14.314637387593576,
+     "p95": 17.39326183107164,
+     "max": 20.098338139851865,
+     "min": 8.581312275499558
+    },
+    "memhost_gib_sum": {
+     "n": 193,
+     "mean": 13.797983703772083,
+     "median": 14.203783039516862,
+     "p95": 17.274203249189586,
+     "max": 19.98249884923297,
+     "min": 8.484642820517418
+    },
+    "peak_cpu_time": "2026-12-13T21:00Z"
+   },
+   "guest_side_node_exporter_5min": {
+    "members_with_node_exporter": [
+     "k3s-server-02",
+     "infra-identity-01",
+     "pg-01"
+    ],
+    "missing": [
+     "ts-router-01",
+     "dns-01",
+     "infra-edge-02"
+    ],
+    "points_complete": 1168,
+    "points_grid": 1440,
+    "cpu_cores_sum": {
+     "n": 1168,
+     "mean": 0.17595242646938544,
+     "median": 0.16568333333333327,
+     "p95": 0.2640238901083957,
+     "max": 0.7861333333333338,
+     "min": 0.13179999999999994
+    },
+    "mem_used_gib_sum_memavailable": {
+     "n": 1168,
+     "mean": 5.255596066174442,
+     "median": 5.005670547485352,
+     "p95": 8.089919662475586,
+     "max": 8.827980041503906,
+     "min": 3.3464584350585938
+    },
+    "peak_cpu_time": "2026-12-10T01:15Z",
+    "peak_mem_time": "2026-12-13T23:00Z",
+    "complete": false
+   },
+   "hybrid_mem_gib_sum_30min": {
+    "n": 193,
+    "mean": 6.311342772744793,
+    "median": 6.043434208763973,
+    "p95": 9.218441532135008,
+    "max": 9.6104767036438,
+    "min": 4.227759147220187
+   },
+   "host_node_exporter_5min": {
+    "cpu_cores": {
+     "n": 1170,
+     "mean": 0.31109885032033274,
+     "median": 0.2891333333333337,
+     "p95": 0.4649783333333311,
+     "max": 0.959,
+     "min": 0.0
+    },
+    "mem_used_gib": {
+     "n": 1170,
+     "mean": 15.315504967453133,
+     "median": 15.43992805480957,
+     "p95": 18.041868209838867,
+     "max": 23.58426284790039,
+     "min": 6.0533905029296875
+    }
+   }
+  },
+  "node:pve-compute": {
+   "note": "all guests now on pve-compute",
+   "members": {
+    "302": "deploy-runner-01",
+    "303": "ci-runner-01",
+    "305": "validation-01",
+    "308": "mgmt-secrets-01",
+    "309": "mgmt-vault-01",
+    "310": "k3s-server-01",
+    "350": "storage-01",
+    "362": "pg-02",
+    "501": "w11-game",
+    "502": "w11-dev",
+    "700": "w10-d2services",
+    "701": "w10-d2farmers"
+   },
+   "hypervisor_rrd_30min": {
+    "points_complete": 227,
+    "points_grid": 240,
+    "cpu_cores_sum": {
+     "n": 227,
+     "mean": 0.7134409066583516,
+     "median": 0.40340837244143896,
+     "p95": 2.451579179629123,
+     "max": 4.205998610563979,
+     "min": 0.32425446292228405
+    },
+    "cpu_cores_sum_of_1min_max_upper_bound": {
+     "n": 227,
+     "mean": 2.40003043325421,
+     "median": 0.7428829932549348,
+     "p95": 9.670051825569871,
+     "max": 10.054067006482104,
+     "min": 0.36609813556768533
+    },
+    "mem_gib_sum_pve_mem": {
+     "n": 227,
+     "mean": 20.24209140324562,
+     "median": 20.729604042900945,
+     "p95": 21.512344727410213,
+     "max": 21.633092765808104,
+     "min": 12.815861559973817
+    },
+    "memhost_gib_sum": {
+     "n": 227,
+     "mean": 20.187262417531286,
+     "median": 20.672438129848903,
+     "p95": 21.452789052963258,
+     "max": 21.573533835940893,
+     "min": 12.784156400892464
+    },
+    "peak_cpu_time": "2026-12-12T01:30Z"
+   },
+   "guest_side_node_exporter_5min": {
+    "members_with_node_exporter": [
+     "deploy-runner-01",
+     "ci-runner-01",
+     "validation-01",
+     "mgmt-secrets-01",
+     "k3s-server-01",
+     "storage-01",
+     "pg-02"
+    ],
+    "missing": [
+     "mgmt-vault-01"
+    ],
+    "points_complete": 1138,
+    "points_grid": 1440,
+    "cpu_cores_sum": {
+     "n": 1138,
+     "mean": 0.5178536562768984,
+     "median": 0.18343342483364583,
+     "p95": 2.990371509511642,
+     "max": 5.766000196333988,
+     "min": 0
+    },
+    "mem_used_gib_sum_memavailable": {
+     "n": 1138,
+     "mean": 8.042330120066557,
+     "median": 8.148204803466797,
+     "p95": 8.959131050109864,
+     "max": 9.585254669189453,
+     "min": 0.0
+    },
+    "peak_cpu_time": "2026-12-12T22:15Z",
+    "peak_mem_time": "2026-12-10T00:35Z",
+    "complete": false
+   },
+   "hybrid_mem_gib_sum_30min": {
+    "n": 219,
+    "mean": 8.562811841586273,
+    "median": 8.247236682044136,
+    "p95": 11.232775654262971,
+    "max": 11.495574224260121,
+    "min": 6.726452428866656
+   },
+   "host_node_exporter_5min": {
+    "cpu_cores": {
+     "n": 1364,
+     "mean": 0.7368872524276675,
+     "median": 0.41584999999999994,
+     "p95": 3.0459033333333307,
+     "max": 6.142433333333344,
+     "min": 0.0
+    },
+    "mem_used_gib": {
+     "n": 1363,
+     "mean": 23.45599228935214,
+     "median": 24.11908721923828,
+     "p95": 24.335079193115234,
+     "max": 25.793506622314453,
+     "min": 11.47637939453125
+    }
+   }
+  },
+  "node:pve-lab": {
+   "note": "all guests now on pve-lab",
+   "members": {
+    "312": "k3s-server-03",
+    "356": "infra-kiosk-01",
+    "363": "pg-03",
+    "371": "dns-02",
+    "901": "lab-disp-01"
+   },
+   "hypervisor_rrd_30min": {
+    "points_complete": 231,
+    "points_grid": 240,
+    "cpu_cores_sum": {
+     "n": 231,
+     "mean": 0.37289556388909206,
+     "median": 0.3654764619593062,
+     "p95": 0.4398764562454459,
+     "max": 0.4709165218049195,
+     "min": 0.2737642637378718
+    },
+    "cpu_cores_sum_of_1min_max_upper_bound": {
+     "n": 231,
+     "mean": 0.5061449974513882,
+     "median": 0.435066711195752,
+     "p95": 0.8992310783548574,
+     "max": 1.9685088685531744,
+     "min": 0.2887977802667746
+    },
+    "mem_gib_sum_pve_mem": {
+     "n": 231,
+     "mean": 13.826667754251288,
+     "median": 14.059608306884765,
+     "p95": 15.061277495490181,
+     "max": 15.062062240176731,
+     "min": 8.109242471059167
+    },
+    "memhost_gib_sum": {
+     "n": 231,
+     "mean": 13.826667754251288,
+     "median": 14.059608306884765,
+     "p95": 15.061277495490181,
+     "max": 15.062062240176731,
+     "min": 8.109242471059167
+    },
+    "peak_cpu_time": "2026-12-12T05:30Z"
+   },
+   "guest_side_node_exporter_5min": {
+    "members_with_node_exporter": [
+     "k3s-server-03",
+     "infra-kiosk-01",
+     "pg-03"
+    ],
+    "missing": [
+     "dns-02"
+    ],
+    "points_complete": 1388,
+    "points_grid": 1440,
+    "cpu_cores_sum": {
+     "n": 1388,
+     "mean": 0.21772963961889233,
+     "median": 0.21108333333333376,
+     "p95": 0.2723499210947091,
+     "max": 0.589958333333329,
+     "min": 0
+    },
+    "mem_used_gib_sum_memavailable": {
+     "n": 1388,
+     "mean": 7.315100364794993,
+     "median": 7.541419982910156,
+     "p95": 8.74827823638916,
+     "max": 9.041450500488281,
+     "min": 0.0
+    },
+    "peak_cpu_time": "2026-12-12T01:35Z",
+    "peak_mem_time": "2026-12-12T09:40Z",
+    "complete": false
+   },
+   "hybrid_mem_gib_sum_30min": {
+    "n": 84,
+    "mean": 9.012141320036832,
+    "median": 9.3729468843672,
+    "p95": 9.67204461479187,
+    "max": 9.698321656121147,
+    "min": 6.702185974121094
+   },
+   "host_node_exporter_5min": {
+    "cpu_cores": {
+     "n": 1392,
+     "mean": 0.40243325151660275,
+     "median": 0.3888999999999976,
+     "p95": 0.510675000000003,
+     "max": 1.600833333333333,
+     "min": 0.0
+    },
+    "mem_used_gib": {
+     "n": 1391,
+     "mean": 18.643995014906444,
+     "median": 17.819049835205078,
+     "p95": 21.510089874267578,
+     "max": 21.54806137084961,
+     "min": 9.178997039794922
+    }
+   }
+  },
+  "node:pve-infra": {
+   "note": "all guests now on pve-infra",
+   "members": {
+    "372": "infra-edge-01",
+    "381": "jellyfin",
+    "382": "seerr",
+    "383": "radarr",
+    "384": "sonarr",
+    "385": "prowlarr"
+   },
+   "hypervisor_rrd_30min": {
+    "points_complete": 231,
+    "points_grid": 240,
+    "cpu_cores_sum": {
+     "n": 231,
+     "mean": 0.102886394661131,
+     "median": 0.10456073754050717,
+     "p95": 0.12307360356046806,
+     "max": 0.5989248914817887,
+     "min": 0.0721871350296496
+    },
+    "cpu_cores_sum_of_1min_max_upper_bound": {
+     "n": 231,
+     "mean": 0.20944395481690817,
+     "median": 0.14225506876696886,
+     "p95": 0.538145074517929,
+     "max": 3.3996265316303815,
+     "min": 0.07943749598599442
+    },
+    "mem_gib_sum_pve_mem": {
+     "n": 231,
+     "mean": 0.9267573728082905,
+     "median": 1.0267749108208546,
+     "p95": 1.1560891638861754,
+     "max": 1.3829052564832907,
+     "min": 0.3307742500305174
+    },
+    "memhost_gib_sum": {
+     "n": 231,
+     "mean": 0.0,
+     "median": 0.0,
+     "p95": 0.0,
+     "max": 0.0,
+     "min": 0.0
+    },
+    "peak_cpu_time": "2026-12-10T15:30Z"
+   },
+   "guest_side_node_exporter_5min": {
+    "members_with_node_exporter": [],
+    "missing": [
+     "infra-edge-01",
+     "jellyfin",
+     "seerr",
+     "radarr",
+     "sonarr",
+     "prowlarr"
+    ],
+    "points_complete": 0,
+    "points_grid": 1440,
+    "cpu_cores_sum": {
+     "n": 0,
+     "mean": null,
+     "median": null,
+     "p95": null,
+     "max": null,
+     "min": null
+    },
+    "mem_used_gib_sum_memavailable": {
+     "n": 0,
+     "mean": null,
+     "median": null,
+     "p95": null,
+     "max": null,
+     "min": null
+    },
+    "peak_cpu_time": null,
+    "peak_mem_time": null,
+    "complete": false
+   },
+   "hybrid_mem_gib_sum_30min": {
+    "n": 183,
+    "mean": 1.0576445924336695,
+    "median": 1.0530775748358825,
+    "p95": 1.1713485586378318,
+    "max": 1.3829052564832909,
+    "min": 0.7404351298014324
+   },
+   "host_node_exporter_5min": {
+    "cpu_cores": {
+     "n": 1391,
+     "mean": 0.15800197251428622,
+     "median": 0.1572666666666709,
+     "p95": 0.1755833333333258,
+     "max": 1.8155666666666619,
+     "min": 0.0
+    },
+    "mem_used_gib": {
+     "n": 1391,
+     "mean": 3.07923929747877,
+     "median": 3.1875076293945312,
+     "p95": 3.4184951782226562,
+     "max": 3.8557357788085938,
+     "min": 2.206317901611328
+    }
+   }
+  },
+  "node:pve-management": {
+   "note": "all guests now on pve-management",
+   "members": {
+    "100": "mgmt-control-01",
+    "307": "ts-router-02",
+    "355": "infra-observability-01",
+    "390": "home-assistant-01"
+   },
+   "hypervisor_rrd_30min": {
+    "points_complete": 231,
+    "points_grid": 240,
+    "cpu_cores_sum": {
+     "n": 231,
+     "mean": 0.7694049385555664,
+     "median": 0.357722297230249,
+     "p95": 2.4025581577785404,
+     "max": 6.567795986230429,
+     "min": 0.24792156806664722
+    },
+    "cpu_cores_sum_of_1min_max_upper_bound": {
+     "n": 231,
+     "mean": 1.6040946438442647,
+     "median": 0.5268153705268817,
+     "p95": 5.0352609146841285,
+     "max": 9.518269262898322,
+     "min": 0.28635706811338896
+    },
+    "mem_gib_sum_pve_mem": {
+     "n": 231,
+     "mean": 22.133209504377547,
+     "median": 22.197345066070557,
+     "p95": 22.4376113902198,
+     "max": 24.834460389879048,
+     "min": 21.22680264231216
+    },
+    "memhost_gib_sum": {
+     "n": 231,
+     "mean": 22.093575304163558,
+     "median": 22.156813435024684,
+     "p95": 22.398418536716044,
+     "max": 24.792893246544764,
+     "min": 21.191676483915757
+    },
+    "peak_cpu_time": "2026-12-08T23:30Z"
+   },
+   "guest_side_node_exporter_5min": {
+    "members_with_node_exporter": [
+     "mgmt-control-01",
+     "infra-observability-01"
+    ],
+    "missing": [
+     "ts-router-02",
+     "home-assistant-01"
+    ],
+    "points_complete": 1384,
+    "points_grid": 1440,
+    "cpu_cores_sum": {
+     "n": 1384,
+     "mean": 0.5618411838305969,
+     "median": 0.18821666666666748,
+     "p95": 2.4990833333333304,
+     "max": 8.335500000000003,
+     "min": 0.09469999999999998
+    },
+    "mem_used_gib_sum_memavailable": {
+     "n": 1384,
+     "mean": 6.029785765388797,
+     "median": 5.652833938598633,
+     "p95": 8.271651840209959,
+     "max": 10.597492218017578,
+     "min": 2.261272430419922
+    },
+    "peak_cpu_time": "2026-12-08T23:35Z",
+    "peak_mem_time": "2026-12-10T03:50Z",
+    "complete": false
+   },
+   "hybrid_mem_gib_sum_30min": {
+    "n": 231,
+    "mean": 8.329291394053085,
+    "median": 7.958125729031032,
+    "p95": 10.425558400683933,
+    "max": 12.783778574201797,
+    "min": 6.4023072115580275
+   },
+   "host_node_exporter_5min": {
+    "cpu_cores": {
+     "n": 1388,
+     "mean": 0.8252460194524496,
+     "median": 0.46868333333333556,
+     "p95": 2.805196666666665,
+     "max": 9.016200000000044,
+     "min": 0.0
+    },
+    "mem_used_gib": {
+     "n": 1388,
+     "mean": 25.105324099318096,
+     "median": 25.173168182373047,
+     "p95": 25.61498680114746,
+     "max": 28.23086166381836,
+     "min": 7.722389221191406
+    }
+   }
+  },
+  "group:a_ci_validation_workstation": {
+   "note": "all CI/runner guests + validation-01 + mgmt-control-01 (VM 100)",
+   "members": {
+    "302": "deploy-runner-01",
+    "303": "ci-runner-01",
+    "305": "validation-01",
+    "100": "mgmt-control-01"
+   },
+   "hypervisor_rrd_30min": {
+    "points_complete": 227,
+    "points_grid": 240,
+    "cpu_cores_sum": {
+     "n": 227,
+     "mean": 0.9162784917130873,
+     "median": 0.22361233147009246,
+     "p95": 4.324748380679501,
+     "max": 6.596971440549445,
+     "min": 0.09642608447000942
+    },
+    "cpu_cores_sum_of_1min_max_upper_bound": {
+     "n": 227,
+     "mean": 3.1018725141937415,
+     "median": 0.4981496747052437,
+     "p95": 12.358728074762404,
+     "max": 17.791387334805208,
+     "min": 0.13431138665001885
+    },
+    "mem_gib_sum_pve_mem": {
+     "n": 227,
+     "mean": 22.56049406154541,
+     "median": 22.984334966871515,
+     "p95": 23.430785228517305,
+     "max": 23.640437213050006,
+     "min": 17.967807145139385
+    },
+    "memhost_gib_sum": {
+     "n": 227,
+     "mean": 22.56049406154541,
+     "median": 22.984334966871515,
+     "p95": 23.430785228517305,
+     "max": 23.640437213050006,
+     "min": 17.967807145139385
+    },
+    "peak_cpu_time": "2026-12-08T23:30Z"
+   },
+   "guest_side_node_exporter_5min": {
+    "members_with_node_exporter": [
+     "deploy-runner-01",
+     "ci-runner-01",
+     "validation-01",
+     "mgmt-control-01"
+    ],
+    "missing": [],
+    "points_complete": 1134,
+    "points_grid": 1440,
+    "cpu_cores_sum": {
+     "n": 1134,
+     "mean": 0.7351164301760613,
+     "median": 0.0812367782366417,
+     "p95": 4.417994999999999,
+     "max": 8.47203333333333,
+     "min": 0.02289998022228814
+    },
+    "mem_used_gib_sum_memavailable": {
+     "n": 1134,
+     "mean": 5.549230747121983,
+     "median": 4.955524444580078,
+     "p95": 8.04231719970703,
+     "max": 10.195392608642578,
+     "min": 1.6581077575683594
+    },
+    "peak_cpu_time": "2026-12-10T04:10Z",
+    "peak_mem_time": "2026-12-10T03:50Z",
+    "complete": true
+   },
+   "hybrid_mem_gib_sum_30min": {
+    "n": 221,
+    "mean": 5.863332414719378,
+    "median": 5.502400080362955,
+    "p95": 8.207265875074599,
+    "max": 9.700183868408203,
+    "min": 1.9487317403157551
+   }
+  },
+  "group:b_k3s_servers": {
+   "note": "the three k3s servers",
+   "members": {
+    "310": "k3s-server-01",
+    "311": "k3s-server-02",
+    "312": "k3s-server-03"
+   },
+   "hypervisor_rrd_30min": {
+    "points_complete": 189,
+    "points_grid": 240,
+    "cpu_cores_sum": {
+     "n": 189,
+     "mean": 0.718798315850438,
+     "median": 0.7166209709927582,
+     "p95": 0.7667138867856157,
+     "max": 0.914911874549933,
+     "min": 0.6688480749186774
+    },
+    "cpu_cores_sum_of_1min_max_upper_bound": {
+     "n": 189,
+     "mean": 1.115782029484528,
+     "median": 1.0748530650803407,
+     "p95": 1.9041921370873,
+     "max": 3.390698418764588,
+     "min": 0.722386238494376
+    },
+    "mem_gib_sum_pve_mem": {
+     "n": 189,
+     "mean": 21.770267259158764,
+     "median": 22.41416407055326,
+     "p95": 23.978994388156465,
+     "max": 24.199462937249084,
+     "min": 18.701615443759486
+    },
+    "memhost_gib_sum": {
+     "n": 189,
+     "mean": 21.770267259158764,
+     "median": 22.41416407055326,
+     "p95": 23.978994388156465,
+     "max": 24.199462937249084,
+     "min": 18.701615443759486
+    },
+    "peak_cpu_time": "2026-12-10T01:30Z"
+   },
+   "guest_side_node_exporter_5min": {
+    "members_with_node_exporter": [
+     "k3s-server-01",
+     "k3s-server-02",
+     "k3s-server-03"
+    ],
+    "missing": [],
+    "points_complete": 1140,
+    "points_grid": 1440,
+    "cpu_cores_sum": {
+     "n": 1140,
+     "mean": 0.4131458702569912,
+     "median": 0.391716476111749,
+     "p95": 0.4871833333333356,
+     "max": 1.3795666666666666,
+     "min": 0.3439999999999972
+    },
+    "mem_used_gib_sum_memavailable": {
+     "n": 1140,
+     "mean": 13.168667435227778,
+     "median": 12.990013122558594,
+     "p95": 14.045058631896973,
+     "max": 14.812416076660156,
+     "min": 10.452518463134766
+    },
+    "peak_cpu_time": "2026-12-10T01:15Z",
+    "peak_mem_time": "2026-12-09T00:25Z",
+    "complete": true
+   },
+   "hybrid_mem_gib_sum_30min": {
+    "n": 193,
+    "mean": 13.145366207511518,
+    "median": 12.993272145589192,
+    "p95": 14.028882598876953,
+    "max": 14.706073760986328,
+    "min": 7.714120229085285
+   }
+  },
+  "group:c_now_on_pve_infra": {
+   "note": "every guest now on pve-infra",
+   "members": {
+    "372": "infra-edge-01",
+    "381": "jellyfin",
+    "382": "seerr",
+    "383": "radarr",
+    "384": "sonarr",
+    "385": "prowlarr"
+   },
+   "hypervisor_rrd_30min": {
+    "points_complete": 231,
+    "points_grid": 240,
+    "cpu_cores_sum": {
+     "n": 231,
+     "mean": 0.102886394661131,
+     "median": 0.10456073754050717,
+     "p95": 0.12307360356046806,
+     "max": 0.5989248914817887,
+     "min": 0.0721871350296496
+    },
+    "cpu_cores_sum_of_1min_max_upper_bound": {
+     "n": 231,
+     "mean": 0.20944395481690817,
+     "median": 0.14225506876696886,
+     "p95": 0.538145074517929,
+     "max": 3.3996265316303815,
+     "min": 0.07943749598599442
+    },
+    "mem_gib_sum_pve_mem": {
+     "n": 231,
+     "mean": 0.9267573728082905,
+     "median": 1.0267749108208546,
+     "p95": 1.1560891638861754,
+     "max": 1.3829052564832907,
+     "min": 0.3307742500305174
+    },
+    "memhost_gib_sum": {
+     "n": 231,
+     "mean": 0.0,
+     "median": 0.0,
+     "p95": 0.0,
+     "max": 0.0,
+     "min": 0.0
+    },
+    "peak_cpu_time": "2026-12-10T15:30Z"
+   },
+   "guest_side_node_exporter_5min": {
+    "members_with_node_exporter": [],
+    "missing": [
+     "infra-edge-01",
+     "jellyfin",
+     "seerr",
+     "radarr",
+     "sonarr",
+     "prowlarr"
+    ],
+    "points_complete": 0,
+    "points_grid": 1440,
+    "cpu_cores_sum": {
+     "n": 0,
+     "mean": null,
+     "median": null,
+     "p95": null,
+     "max": null,
+     "min": null
+    },
+    "mem_used_gib_sum_memavailable": {
+     "n": 0,
+     "mean": null,
+     "median": null,
+     "p95": null,
+     "max": null,
+     "min": null
+    },
+    "peak_cpu_time": null,
+    "peak_mem_time": null,
+    "complete": false
+   },
+   "hybrid_mem_gib_sum_30min": {
+    "n": 183,
+    "mean": 1.0576445924336695,
+    "median": 1.0530775748358825,
+    "p95": 1.1713485586378318,
+    "max": 1.3829052564832909,
+    "min": 0.7404351298014324
+   }
+  },
+  "group:d_now_on_pve_management": {
+   "note": "every guest now on pve-management",
+   "members": {
+    "100": "mgmt-control-01",
+    "307": "ts-router-02",
+    "355": "infra-observability-01",
+    "390": "home-assistant-01"
+   },
+   "hypervisor_rrd_30min": {
+    "points_complete": 231,
+    "points_grid": 240,
+    "cpu_cores_sum": {
+     "n": 231,
+     "mean": 0.7694049385555664,
+     "median": 0.357722297230249,
+     "p95": 2.4025581577785404,
+     "max": 6.567795986230429,
+     "min": 0.24792156806664722
+    },
+    "cpu_cores_sum_of_1min_max_upper_bound": {
+     "n": 231,
+     "mean": 1.6040946438442647,
+     "median": 0.5268153705268817,
+     "p95": 5.0352609146841285,
+     "max": 9.518269262898322,
+     "min": 0.28635706811338896
+    },
+    "mem_gib_sum_pve_mem": {
+     "n": 231,
+     "mean": 22.133209504377547,
+     "median": 22.197345066070557,
+     "p95": 22.4376113902198,
+     "max": 24.834460389879048,
+     "min": 21.22680264231216
+    },
+    "memhost_gib_sum": {
+     "n": 231,
+     "mean": 22.093575304163558,
+     "median": 22.156813435024684,
+     "p95": 22.398418536716044,
+     "max": 24.792893246544764,
+     "min": 21.191676483915757
+    },
+    "peak_cpu_time": "2026-12-08T23:30Z"
+   },
+   "guest_side_node_exporter_5min": {
+    "members_with_node_exporter": [
+     "mgmt-control-01",
+     "infra-observability-01"
+    ],
+    "missing": [
+     "ts-router-02",
+     "home-assistant-01"
+    ],
+    "points_complete": 1384,
+    "points_grid": 1440,
+    "cpu_cores_sum": {
+     "n": 1384,
+     "mean": 0.5618411838305969,
+     "median": 0.18821666666666748,
+     "p95": 2.4990833333333304,
+     "max": 8.335500000000003,
+     "min": 0.09469999999999998
+    },
+    "mem_used_gib_sum_memavailable": {
+     "n": 1384,
+     "mean": 6.029785765388797,
+     "median": 5.652833938598633,
+     "p95": 8.271651840209959,
+     "max": 10.597492218017578,
+     "min": 2.261272430419922
+    },
+    "peak_cpu_time": "2026-12-08T23:35Z",
+    "peak_mem_time": "2026-12-10T03:50Z",
+    "complete": false
+   },
+   "hybrid_mem_gib_sum_30min": {
+    "n": 231,
+    "mean": 8.329291394053085,
+    "median": 7.958125729031032,
+    "p95": 10.425558400683933,
+    "max": 12.783778574201797,
+    "min": 6.4023072115580275
+   }
+  },
+  "group:e_pve_compute_minus_core": {
+   "note": "pve-compute except k3s-server-01, storage-01, pg-02, mgmt-secrets-01, mgmt-vault-01",
+   "members": {
+    "302": "deploy-runner-01",
+    "303": "ci-runner-01",
+    "305": "validation-01",
+    "501": "w11-game",
+    "502": "w11-dev",
+    "700": "w10-d2services",
+    "701": "w10-d2farmers"
+   },
+   "hypervisor_rrd_30min": {
+    "points_complete": 227,
+    "points_grid": 240,
+    "cpu_cores_sum": {
+     "n": 227,
+     "mean": 0.35295336754274753,
+     "median": 0.03644276993093667,
+     "p95": 2.0797604140242836,
+     "max": 3.8213432574767805,
+     "min": 0.026253887515456962
+    },
+    "cpu_cores_sum_of_1min_max_upper_bound": {
+     "n": 227,
+     "mean": 1.7921642346597322,
+     "median": 0.05471346387417304,
+     "p95": 8.951748517274025,
+     "max": 9.295956253622176,
+     "min": 0.03573182484296808
+    },
+    "mem_gib_sum_pve_mem": {
+     "n": 227,
+     "mean": 6.460417481099243,
+     "median": 6.8803039911058175,
+     "p95": 7.353205430560643,
+     "max": 7.562781482272679,
+     "min": 1.8998314815097403
+    },
+    "memhost_gib_sum": {
+     "n": 227,
+     "mean": 6.460417481099243,
+     "median": 6.8803039911058175,
+     "p95": 7.353205430560643,
+     "max": 7.562781482272679,
+     "min": 1.8998314815097403
+    },
+    "peak_cpu_time": "2026-12-12T01:30Z"
+   },
+   "guest_side_node_exporter_5min": {
+    "members_with_node_exporter": [
+     "deploy-runner-01",
+     "ci-runner-01",
+     "validation-01"
+    ],
+    "missing": [],
+    "points_complete": 1138,
+    "points_grid": 1440,
+    "cpu_cores_sum": {
+     "n": 1138,
+     "mean": 0.33362564965825914,
+     "median": 0.008833340222246291,
+     "p95": 2.8211900000000063,
+     "max": 5.561966666666666,
+     "min": 0
+    },
+    "mem_used_gib_sum_memavailable": {
+     "n": 1138,
+     "mean": 1.2896039758290054,
+     "median": 1.2947425842285156,
+     "p95": 1.564206504821778,
+     "max": 2.369823455810547,
+     "min": 0.0
+    },
+    "peak_cpu_time": "2026-12-12T22:15Z",
+    "peak_mem_time": "2026-12-11T19:35Z",
+    "complete": true
+   },
+   "hybrid_mem_gib_sum_30min": {
+    "n": 221,
+    "mean": 1.6045659786100221,
+    "median": 1.3300997416178386,
+    "p95": 3.3388857820298954,
+    "max": 3.655297448900013,
+    "min": 0.9814732869466145
+   }
+  }
+ },
+ "method": "Sums over time-aligned points (not sums of per-guest percentiles). hypervisor_rrd_30min: Proxmox RRD week AVERAGE (30-min buckets), cpu in cores; *_upper_bound sums each guest's 1-min MAX in the bucket (not simultaneous). guest_side_node_exporter_5min: node_exporter busy cores and MemTotal-MemAvailable at a 5-minute step, only timestamps where every member has a point; incomplete when a running member has no node_exporter (listed in 'missing')."
+}

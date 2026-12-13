@@ -1,0 +1,770 @@
+{
+ "generated": "2026-12-13",
+ "source": "read-only: pvesh/qm/pct configs, kubectl, VictoriaMetrics, repository",
+ "guests": [
+  {
+   "vmid": 100,
+   "hostname": "mgmt-control-01",
+   "type": "qemu",
+   "node": "pve-management",
+   "status": "running",
+   "criticality_class": "Management (also agent execution / general development today)",
+   "depends_on": [
+    "pve-management iGPU via PCI mapping 'igpu' (0000:00:02.0)",
+    "Forgejo on TrueNAS 192.168.0.13 (outside the Proxmox cluster)",
+    "Phase (mgmt-secrets-01) for credentialed operations",
+    "DNS pair",
+    "Tailscale routers for remote access"
+   ],
+   "depended_on_by": [
+    "the operator (RDP 192.168.0.39)",
+    "the lead session and every claude-worker clone",
+    "the only OpenTofu executor and the only copy of pve-management-control state",
+    "PBS job registration (scripts/pbs-proxmox.py runs over SSH to pve-management)"
+   ],
+   "migration_constraints": [
+    "PCI passthrough (igpu mapping exists only for pve-management): no live migration; offline move needs the mapping removed or another node's iGPU",
+    "cpu: host on an Intel i5-10500T: live migration to another CPU model/vendor not possible",
+    "protection: 1",
+    "local mgmt-vms only (no shared VM storage in the cluster); thin used 95.8 GiB, provisioned 120 GiB; plus a 120 GiB non-thin LV vm-100-disk-0 in VG pve (not in the VM config; leftover, unverified) and snapshot snap_vm-100-disk-0_pre-ah-20261213",
+    "static 192.168.0.39 set in the guest (autoinstall dhcp4: false), outside the pfSense DHCP pool",
+    "OpenTofu root pve-management-control pins node_name = var.profile.node; its state exists only on this VM"
+   ],
+   "notes": "Directive: to be replaced by agent-compute-01; must stay until the replacement is validated."
+  },
+  {
+   "vmid": 302,
+   "hostname": "deploy-runner-01",
+   "type": "qemu",
+   "node": "pve-compute",
+   "status": "running",
+   "criticality_class": "CI/CD execution",
+   "depends_on": [
+    "Forgejo on TrueNAS 192.168.0.13 (outside the Proxmox cluster)",
+    "targets of the gated deployments (k3s API, hosts)"
+   ],
+   "depended_on_by": [
+    "gated pushes to main (deployments)"
+   ],
+   "migration_constraints": [
+    "local lab-vms only",
+    "local lab-vms only (no shared VM storage in the cluster); thin used 3.6 GiB, provisioned 24 GiB",
+    "cpu x86-64-v2-AES (runs on every node)",
+    "static IP via cloud-init ipconfig0 192.168.0.32",
+    "root deploy-runner pins node_name = var.profile.node; headless-vm module prevent_destroy"
+   ],
+   "notes": ""
+  },
+  {
+   "vmid": 303,
+   "hostname": "ci-runner-01",
+   "type": "qemu",
+   "node": "pve-compute",
+   "status": "running",
+   "criticality_class": "CI/CD execution",
+   "depends_on": [
+    "Forgejo on TrueNAS 192.168.0.13 (outside the Proxmox cluster)"
+   ],
+   "depended_on_by": [
+    "validation CI of every repository (ADR-025)"
+   ],
+   "migration_constraints": [
+    "local lab-vms only (no shared VM storage in the cluster); thin used 26.6 GiB, provisioned 48 GiB",
+    "cpu x86-64-v2-AES",
+    "static IP via cloud-init ipconfig0 192.168.0.33",
+    "root ci-runner pins node_name"
+   ],
+   "notes": ""
+  },
+  {
+   "vmid": 305,
+   "hostname": "validation-01",
+   "type": "qemu",
+   "node": "pve-compute",
+   "status": "running",
+   "criticality_class": "CI/CD execution (merge-gate / validation guest)",
+   "depends_on": [
+    "Forgejo on TrueNAS 192.168.0.13 (outside the Proxmox cluster)"
+   ],
+   "depended_on_by": [
+    "scripts/merge-gate.sh / lead-integrate (merge gate)"
+   ],
+   "migration_constraints": [
+    "local lab-vms only (no shared VM storage in the cluster); thin used 4.2 GiB, provisioned 32 GiB",
+    "cpu x86-64-v2-AES",
+    "static IP via cloud-init ipconfig0 192.168.0.35",
+    "root validation-guest pins node_name"
+   ],
+   "notes": ""
+  },
+  {
+   "vmid": 308,
+   "hostname": "mgmt-secrets-01",
+   "type": "qemu",
+   "node": "pve-compute",
+   "status": "running",
+   "criticality_class": "Critical infrastructure (secret store, Phase)",
+   "depends_on": [
+    "doku-pg (pg-01/02/03, VIP 192.168.0.60) (Phase database)",
+    "its local Redis",
+    "edge pair / DNS for its name"
+   ],
+   "depended_on_by": [
+    "every credentialed Make target and scripts/secrets.py",
+    "deployments that read secrets (k3s apps, Ansible roles)",
+    "the lead's credentialed operations"
+   ],
+   "migration_constraints": [
+    "local lab-vms only (no shared VM storage in the cluster); thin used 4.0 GiB, provisioned 20 GiB",
+    "cpu x86-64-v2-AES",
+    "static IP via cloud-init ipconfig0 192.168.0.38 (PostgreSQL pg_hba admits this address: re-IP is a coordinated change)",
+    "root phase pins node_name = var.vm.node"
+   ],
+   "notes": "Single instance; down 20:37-23:01 UTC on 2026-12-13 with pve-compute (probe phase failed 27/27)."
+  },
+  {
+   "vmid": 309,
+   "hostname": "mgmt-vault-01",
+   "type": "lxc",
+   "node": "pve-compute",
+   "status": "running",
+   "criticality_class": "Critical infrastructure (password manager, Vaultwarden)",
+   "depends_on": [
+    "doku-pg (pg-01/02/03, VIP 192.168.0.60) (vault database)",
+    "edge pair (vault route http://192.168.0.31:8080)",
+    "DNS pair"
+   ],
+   "depended_on_by": [
+    "the operator and household (vault.doku-lab.net)"
+   ],
+   "migration_constraints": [
+    "container: no live migration (pct migrate restart mode = short outage)",
+    "local lab-vms rootfs 6 GiB (used 1.9)",
+    "static 192.168.0.31 in the container config",
+    "root vaultwarden: a node or rootfs datastore change in the root plans a replacement (container ForceNew; proxmox-hosts guide names CT 309)"
+   ],
+   "notes": "Single instance; down during the 2026-12-13 outage (probes access-vault failed)."
+  },
+  {
+   "vmid": 310,
+   "hostname": "k3s-server-01",
+   "type": "qemu",
+   "node": "pve-compute",
+   "status": "running",
+   "criticality_class": "Kubernetes control plane + worker (etcd member)",
+   "depends_on": [
+    "etcd peers k3s-server-02/03",
+    "storage-01 NFS (only if NetBox pods land here)",
+    "doku-pg (pg-01/02/03, VIP 192.168.0.60) (apps)",
+    "Forgejo on TrueNAS 192.168.0.13 (outside the Proxmox cluster) (Argo CD source)"
+   ],
+   "depended_on_by": [
+    "etcd quorum (1 of 3 votes)",
+    "kube-vip / Traefik LoadBalancer address 192.168.0.45 (any node)",
+    "k3s-server-02's config names https://192.168.0.40:6443 as its join server"
+   ],
+   "migration_constraints": [
+    "local lab-vms only (no shared VM storage in the cluster); thin used 38.1 GiB, provisioned 64 GiB",
+    "cpu x86-64-v3: cannot run on pve-infra (Celeron N5095A has no AVX2)",
+    "AMD host today: live migration to an Intel host is cross-vendor (unverified; prefer offline move)",
+    "static IP via cloud-init ipconfig0 192.168.0.40 (join address of other servers: keep the IP)",
+    "root k3s pins node_name = each.key (node map in private tfvars); headless-vm prevent_destroy refuses a replacement",
+    "never place it on pve-core or pve-lab: that puts two etcd members on one host"
+   ],
+   "notes": ""
+  },
+  {
+   "vmid": 311,
+   "hostname": "k3s-server-02",
+   "type": "qemu",
+   "node": "pve-core",
+   "status": "running",
+   "criticality_class": "Kubernetes control plane + worker (etcd member)",
+   "depends_on": [
+    "etcd peers",
+    "storage-01 NFS (NetBox worker mounts it here)",
+    "doku-pg (pg-01/02/03, VIP 192.168.0.60)",
+    "Forgejo on TrueNAS 192.168.0.13 (outside the Proxmox cluster)"
+   ],
+   "depended_on_by": [
+    "etcd quorum",
+    "most application pods today (no descheduler)"
+   ],
+   "migration_constraints": [
+    "local core-vms only (no shared VM storage in the cluster); thin used 36.9 GiB, provisioned 64 GiB",
+    "cpu x86-64-v3",
+    "static IP via cloud-init ipconfig0 192.168.0.41",
+    "root k3s pins node_name"
+   ],
+   "notes": ""
+  },
+  {
+   "vmid": 312,
+   "hostname": "k3s-server-03",
+   "type": "qemu",
+   "node": "pve-lab",
+   "status": "running",
+   "criticality_class": "Kubernetes control plane + worker (etcd member; slot 'buffer')",
+   "depends_on": [
+    "etcd peers",
+    "storage-01 NFS (NetBox web mounts it here)",
+    "doku-pg (pg-01/02/03, VIP 192.168.0.60)",
+    "Forgejo on TrueNAS 192.168.0.13 (outside the Proxmox cluster)"
+   ],
+   "depended_on_by": [
+    "etcd quorum (current etcd leader)",
+    "kube-vip leader",
+    "many app pods while k3s-server-01 is empty"
+   ],
+   "migration_constraints": [
+    "local local-lvm only (no shared VM storage in the cluster); thin used 29.3 GiB, provisioned 64 GiB",
+    "cpu x86-64-v3",
+    "static IP via cloud-init ipconfig0 192.168.0.42",
+    "root k3s pins node_name",
+    "shares pve-lab's single NVMe with pg-03 (2026-12-07 stall evidence)"
+   ],
+   "notes": ""
+  },
+  {
+   "vmid": 350,
+   "hostname": "storage-01",
+   "type": "qemu",
+   "node": "pve-compute",
+   "status": "running",
+   "criticality_class": "Persistent storage (NFS for k3s, storage class nvme-shared)",
+   "depends_on": [
+    "pve-compute lab-vms disk (300 GiB data disk, 84 MiB used)"
+   ],
+   "depended_on_by": [
+    "NetBox PVCs netbox-media, netbox-plugins (Bound); homepage-images PV (Released)"
+   ],
+   "migration_constraints": [
+    "local lab-vms only (no shared VM storage in the cluster); thin used 9.1 GiB, provisioned 316 GiB",
+    "cpu x86-64-v3 (not pve-infra)",
+    "static IP via cloud-init ipconfig0 192.168.0.50 (the PV objects embed server 192.168.0.50: keep the IP)",
+    "root storage pins node_name"
+   ],
+   "notes": "Data actually held: about 82 MB (NetBox 75M, homepage 7.5M)."
+  },
+  {
+   "vmid": 354,
+   "hostname": "infra-identity-01",
+   "type": "qemu",
+   "node": "pve-core",
+   "status": "running",
+   "criticality_class": "Critical infrastructure (SSO, Authentik)",
+   "depends_on": [
+    "doku-pg (pg-01/02/03, VIP 192.168.0.60) (authentik database)"
+   ],
+   "depended_on_by": [
+    "every service with SSO or forward-auth (edge, Traefik)",
+    "OpenProject LDAP outpost (docs/reference/external/openproject-18-0-1-ldap-and-authentik-*)"
+   ],
+   "migration_constraints": [
+    "local core-vms only (no shared VM storage in the cluster); thin used 19.6 GiB, provisioned 20 GiB",
+    "cpu x86-64-v2-AES",
+    "static IP via cloud-init ipconfig0 192.168.0.54",
+    "root authentik pins node_name = var.vm.node"
+   ],
+   "notes": "Single instance; services keep local administrators (ADR-017)."
+  },
+  {
+   "vmid": 355,
+   "hostname": "infra-observability-01",
+   "type": "qemu",
+   "node": "pve-management",
+   "status": "running",
+   "criticality_class": "Observability",
+   "depends_on": [
+    "doku-pg (pg-01/02/03, VIP 192.168.0.60) (Grafana database)",
+    "SNMP to switch, scrape targets"
+   ],
+   "depended_on_by": [
+    "all alerting (Alertmanager), Grafana dashboards, the kiosk, netbox-autosync heartbeat, accessibility probes"
+   ],
+   "migration_constraints": [
+    "local local-lvm only (no shared VM storage in the cluster); thin used 7.4 GiB, provisioned 48 GiB",
+    "cpu x86-64-v2-AES",
+    "static IP via cloud-init ipconfig0 192.168.0.55 (Alloy push targets and edge routes use it)",
+    "root observability pins node_name"
+   ],
+   "notes": "Single instance; if pve-management dies there are no alerts at all."
+  },
+  {
+   "vmid": 356,
+   "hostname": "infra-kiosk-01",
+   "type": "qemu",
+   "node": "pve-lab",
+   "status": "running",
+   "criticality_class": "Observability (rack display)",
+   "depends_on": [
+    "Grafana on infra-observability-01",
+    "pve-lab Radeon 680M + HDMI audio (PCI mappings kiosk-display, kiosk-display-audio) and USB mappings kiosk-touch, kiosk-hid",
+    "the physical USB-C cable to pve-lab",
+    "Phase (Grafana token at configure time)"
+   ],
+   "depended_on_by": [
+    "the rack display (Corsair XENEON EDGE)"
+   ],
+   "migration_constraints": [
+    "PCI + USB passthrough: no live migration, no HA (docs/guides/kiosk-vm.md)",
+    "onboot: 0",
+    "cpu x86-64-v2-AES",
+    "local local-lvm only (no shared VM storage in the cluster); thin used 3.5 GiB, provisioned 16 GiB",
+    "static IP via cloud-init ipconfig0 192.168.0.56",
+    "root kiosk pins node (validated variable); the guide's claim that the provider migrates a stopped VM is not supported by the module (no migrate=true): expect a refused replacement"
+   ],
+   "notes": ""
+  },
+  {
+   "vmid": 361,
+   "hostname": "pg-01",
+   "type": "qemu",
+   "node": "pve-core",
+   "status": "running",
+   "criticality_class": "Database (Patroni member, current primary)",
+   "depends_on": [
+    "Patroni etcd DCS on pg-01/02/03",
+    "Garage on TrueNAS 192.168.0.13 (outside the Proxmox cluster) (pgBackRest WAL archive, bucket doku-pg-backup)"
+   ],
+   "depended_on_by": [
+    "phase, grafana, netbox, windmill, authentik, vaultwarden, wiki, openproject, seerr, radarr, sonarr, prowlarr"
+   ],
+   "migration_constraints": [
+    "local core-vms only (no shared VM storage in the cluster); thin used 7.1 GiB, provisioned 56 GiB",
+    "cpu x86-64-v3 (not pve-infra)",
+    "static IP via cloud-init ipconfig0 192.168.0.61",
+    "root postgresql pins node_name = each.key",
+    "keep the three members on three hosts"
+   ],
+   "notes": ""
+  },
+  {
+   "vmid": 362,
+   "hostname": "pg-02",
+   "type": "qemu",
+   "node": "pve-compute",
+   "status": "running",
+   "criticality_class": "Database (Patroni member, replica)",
+   "depends_on": [
+    "Patroni etcd DCS",
+    "Garage on TrueNAS 192.168.0.13 (outside the Proxmox cluster)"
+   ],
+   "depended_on_by": [
+    "same as pg-01 when primary (it was primary until 20:37 UTC 2026-12-13; pg-01 promoted 20:39)"
+   ],
+   "migration_constraints": [
+    "local lab-vms only (no shared VM storage in the cluster); thin used 54.4 GiB, provisioned 56 GiB",
+    "cpu x86-64-v3 (not pve-infra)",
+    "static IP via cloud-init ipconfig0 192.168.0.62",
+    "root postgresql pins node_name",
+    "alternative to copying: rebuild as a new replica on the destination (Patroni reinit)"
+   ],
+   "notes": ""
+  },
+  {
+   "vmid": 363,
+   "hostname": "pg-03",
+   "type": "qemu",
+   "node": "pve-lab",
+   "status": "running",
+   "criticality_class": "Database (Patroni member, replica)",
+   "depends_on": [
+    "Patroni etcd DCS",
+    "Garage on TrueNAS 192.168.0.13 (outside the Proxmox cluster)"
+   ],
+   "depended_on_by": [
+    "same as pg-01 when primary"
+   ],
+   "migration_constraints": [
+    "local local-lvm only (no shared VM storage in the cluster); thin used 55.3 GiB, provisioned 56 GiB",
+    "cpu x86-64-v3",
+    "static IP via cloud-init ipconfig0 192.168.0.63",
+    "root postgresql pins node_name",
+    "shares pve-lab NVMe with k3s-server-03"
+   ],
+   "notes": ""
+  },
+  {
+   "vmid": 370,
+   "hostname": "dns-01",
+   "type": "qemu",
+   "node": "pve-core",
+   "status": "running",
+   "criticality_class": "Networking (LAN DNS, AdGuard, keepalived VIP 192.168.0.20)",
+   "depends_on": [
+    "pfSense upstream"
+   ],
+   "depended_on_by": [
+    "every LAN client and guest"
+   ],
+   "migration_constraints": [
+    "local core-vms only (no shared VM storage in the cluster); thin used 3.8 GiB, provisioned 16 GiB",
+    "cpu x86-64-v2-AES",
+    "static IP via cloud-init ipconfig0 192.168.0.70",
+    "root dns pins node_name = each.value",
+    "never on pve-lab (dns-02 there)"
+   ],
+   "notes": ""
+  },
+  {
+   "vmid": 371,
+   "hostname": "dns-02",
+   "type": "qemu",
+   "node": "pve-lab",
+   "status": "running",
+   "criticality_class": "Networking (LAN DNS pair member)",
+   "depends_on": [
+    "pfSense upstream"
+   ],
+   "depended_on_by": [
+    "every LAN client and guest"
+   ],
+   "migration_constraints": [
+    "local local-lvm only (no shared VM storage in the cluster); thin used 2.3 GiB, provisioned 16 GiB",
+    "cpu x86-64-v2-AES",
+    "static IP via cloud-init ipconfig0 192.168.0.71",
+    "root dns pins node_name",
+    "never on pve-core (dns-01 there)"
+   ],
+   "notes": ""
+  },
+  {
+   "vmid": 372,
+   "hostname": "infra-edge-01",
+   "type": "lxc",
+   "node": "pve-infra",
+   "status": "running",
+   "criticality_class": "Networking (edge proxy pair, keepalived VIP 192.168.0.21, Cloudflare tunnel connector)",
+   "depends_on": [
+    "the backends of ansible/vars/edge.yml (TrueNAS apps, Grafana, Authentik, Vaultwarden, PBS, Proxmox UIs ...)",
+    "DNS pair"
+   ],
+   "depended_on_by": [
+    "every name outside k3s; public git and cloud through the tunnel"
+   ],
+   "migration_constraints": [
+    "container: pct migrate restart mode (VIP fails over to infra-edge-02 meanwhile)",
+    "rootfs local-lvm 4 GiB (used 1.7)",
+    "static 192.168.0.72",
+    "root edge: node_name = each.key (the node is the map key): changing it in the root plans a destroy/create of the container",
+    "must not go to pve-core (infra-edge-02 there)"
+   ],
+   "notes": ""
+  },
+  {
+   "vmid": 373,
+   "hostname": "infra-edge-02",
+   "type": "lxc",
+   "node": "pve-core",
+   "status": "running",
+   "criticality_class": "Networking (edge proxy pair member)",
+   "depends_on": [
+    "edge backends",
+    "DNS pair"
+   ],
+   "depended_on_by": [
+    "every name outside k3s"
+   ],
+   "migration_constraints": [
+    "container restart migration",
+    "rootfs core-vms 4 GiB",
+    "static 192.168.0.73",
+    "root edge keys by node; datastore change = replacement (proxmox-hosts guide)",
+    "must not share a host with infra-edge-01"
+   ],
+   "notes": ""
+  },
+  {
+   "vmid": 306,
+   "hostname": "ts-router-01",
+   "type": "lxc",
+   "node": "pve-core",
+   "status": "running",
+   "criticality_class": "Networking (Tailscale subnet router)",
+   "depends_on": [
+    "LAN, Tailscale"
+   ],
+   "depended_on_by": [
+    "remote access to the LAN"
+   ],
+   "migration_constraints": [
+    "container restart migration",
+    "/dev/net/tun device passthrough (dev0, available on every node)",
+    "static 192.168.0.36",
+    "no OpenTofu root defines it (legacy root pve-tailscale-routers must never be applied)"
+   ],
+   "notes": ""
+  },
+  {
+   "vmid": 307,
+   "hostname": "ts-router-02",
+   "type": "lxc",
+   "node": "pve-management",
+   "status": "running",
+   "criticality_class": "Networking (Tailscale subnet router)",
+   "depends_on": [
+    "LAN, Tailscale"
+   ],
+   "depended_on_by": [
+    "remote access to the LAN"
+   ],
+   "migration_constraints": [
+    "container restart migration",
+    "/dev/net/tun",
+    "static 192.168.0.37",
+    "no OpenTofu root",
+    "must not share a host with ts-router-01 (pve-core)"
+   ],
+   "notes": ""
+  },
+  {
+   "vmid": 381,
+   "hostname": "jellyfin",
+   "type": "lxc",
+   "node": "pve-infra",
+   "status": "running",
+   "criticality_class": "Application (media; outside the section 6 list)",
+   "depends_on": [
+    "host bind mounts /mnt/media-nas/plex and /srv/media-test on pve-infra (NAS shares from TrueNAS 192.168.0.13 (outside the Proxmox cluster))",
+    "host render node /dev/dri/renderD128 (Intel Jasper Lake iGPU, hardware transcoding)"
+   ],
+   "depended_on_by": [
+    "media users"
+   ],
+   "migration_constraints": [
+    "container restart migration",
+    "bind mounts and /dev/dri: the destination needs the same host mounts (pve-media-storage) and a render node; pve-management's iGPU is passed to VM 100, pve-lab's to the kiosk",
+    "rootfs local-lvm 32 GiB (used 6.4)",
+    "static 192.168.0.81",
+    "root media: node = var.node; Makefile MEDIA_NODE_ADDRESS := 192.168.0.12; container node change = replacement"
+   ],
+   "notes": ""
+  },
+  {
+   "vmid": 382,
+   "hostname": "seerr",
+   "type": "lxc",
+   "node": "pve-infra",
+   "status": "running",
+   "criticality_class": "Application (media)",
+   "depends_on": [
+    "doku-pg (pg-01/02/03, VIP 192.168.0.60) (seerr database)",
+    "radarr, sonarr"
+   ],
+   "depended_on_by": [
+    "media users"
+   ],
+   "migration_constraints": [
+    "container restart migration",
+    "rootfs 12 GiB (used 3.9)",
+    "static 192.168.0.82",
+    "root media pins pve-infra"
+   ],
+   "notes": ""
+  },
+  {
+   "vmid": 383,
+   "hostname": "radarr",
+   "type": "lxc",
+   "node": "pve-infra",
+   "status": "running",
+   "criticality_class": "Application (media)",
+   "depends_on": [
+    "doku-pg (pg-01/02/03, VIP 192.168.0.60)",
+    "host bind mounts of NAS shares (downloads-complete, plex-rw/Movies) and /srv/media-test",
+    "prowlarr"
+   ],
+   "depended_on_by": [
+    "seerr"
+   ],
+   "migration_constraints": [
+    "container restart migration; bind mounts",
+    "rootfs 8 GiB",
+    "static 192.168.0.83",
+    "root media pins pve-infra"
+   ],
+   "notes": ""
+  },
+  {
+   "vmid": 384,
+   "hostname": "sonarr",
+   "type": "lxc",
+   "node": "pve-infra",
+   "status": "running",
+   "criticality_class": "Application (media)",
+   "depends_on": [
+    "doku-pg (pg-01/02/03, VIP 192.168.0.60)",
+    "host bind mounts (downloads-complete, plex-rw/Series, Animes)",
+    "prowlarr"
+   ],
+   "depended_on_by": [
+    "seerr"
+   ],
+   "migration_constraints": [
+    "container restart migration; bind mounts",
+    "rootfs 8 GiB",
+    "static 192.168.0.84",
+    "root media pins pve-infra"
+   ],
+   "notes": ""
+  },
+  {
+   "vmid": 385,
+   "hostname": "prowlarr",
+   "type": "lxc",
+   "node": "pve-infra",
+   "status": "running",
+   "criticality_class": "Application (media)",
+   "depends_on": [
+    "doku-pg (pg-01/02/03, VIP 192.168.0.60)"
+   ],
+   "depended_on_by": [
+    "radarr, sonarr"
+   ],
+   "migration_constraints": [
+    "container restart migration",
+    "rootfs 6 GiB",
+    "static 192.168.0.85",
+    "root media pins pve-infra"
+   ],
+   "notes": ""
+  },
+  {
+   "vmid": 390,
+   "hostname": "home-assistant-01",
+   "type": "qemu",
+   "node": "pve-management",
+   "status": "running",
+   "criticality_class": "Application (home automation; outside the section 6 list)",
+   "depends_on": [
+    "LAN (Matter over the LAN)",
+    "edge pair for homeassistant.doku-lab.net"
+   ],
+   "depended_on_by": [
+    "household lighting automations"
+   ],
+   "migration_constraints": [
+    "protection: 1",
+    "OVMF with efidisk (local-lvm)",
+    "local local-lvm only (no shared VM storage in the cluster); thin used 7.7 GiB, provisioned 64 GiB",
+    "no ipconfig0: address configured inside HAOS (192.168.0.91)",
+    "root home-assistant pins node_name = var.profile.node",
+    "Matter/Thread radios: none passed through today (no usb mapping)"
+   ],
+   "notes": ""
+  },
+  {
+   "vmid": 501,
+   "hostname": "w11-game",
+   "type": "qemu",
+   "node": "pve-compute",
+   "status": "stopped",
+   "criticality_class": "General development / operator workstation (stopped, not obsolete)",
+   "depends_on": [],
+   "depended_on_by": [
+    "the operator"
+   ],
+   "migration_constraints": [
+    "cpu: host (AMD): moving to Intel changes the CPU seen by Windows",
+    "500 GiB provisioned on lab-vms",
+    "OVMF + efidisk",
+    "root pve-lab-workstations"
+   ],
+   "notes": ""
+  },
+  {
+   "vmid": 502,
+   "hostname": "w11-dev",
+   "type": "qemu",
+   "node": "pve-compute",
+   "status": "stopped",
+   "criticality_class": "General development (stopped)",
+   "depends_on": [],
+   "depended_on_by": [
+    "the operator"
+   ],
+   "migration_constraints": [
+    "cpu: host",
+    "160 GiB provisioned",
+    "OVMF",
+    "root pve-lab-workstations"
+   ],
+   "notes": ""
+  },
+  {
+   "vmid": 700,
+   "hostname": "w10-d2services",
+   "type": "qemu",
+   "node": "pve-compute",
+   "status": "stopped",
+   "criticality_class": "Experimental / operator's own (stopped; hosts 'dropper' when running)",
+   "depends_on": [],
+   "depended_on_by": [
+    "dropper.doku-lab.net when running"
+   ],
+   "migration_constraints": [
+    "64 GiB provisioned",
+    "no OpenTofu root"
+   ],
+   "notes": ""
+  },
+  {
+   "vmid": 701,
+   "hostname": "w10-d2farmers",
+   "type": "qemu",
+   "node": "pve-compute",
+   "status": "stopped",
+   "criticality_class": "Experimental / operator's own (stopped)",
+   "depends_on": [],
+   "depended_on_by": [
+    "the operator"
+   ],
+   "migration_constraints": [
+    "64 GiB provisioned, 24 GiB RAM when started",
+    "no OpenTofu root"
+   ],
+   "notes": ""
+  },
+  {
+   "vmid": 901,
+   "hostname": "lab-disp-01",
+   "type": "qemu",
+   "node": "pve-lab",
+   "status": "stopped",
+   "criticality_class": "Experimental (disposable VM)",
+   "depends_on": [],
+   "depended_on_by": [
+    "restore drills / disposable tests"
+   ],
+   "migration_constraints": [
+    "disposable: recreate rather than move",
+    "root disposable-vm"
+   ],
+   "notes": ""
+  }
+ ],
+ "external_dependencies": [
+  {
+   "name": "TrueNAS 192.168.0.13",
+   "role": "Forgejo (catalog app), Garage S3 (pgBackRest WAL + OpenProject attachments), Nextcloud, Plex, qBittorrent, NFS export 'media' to all Proxmox nodes, media shares mounted on pve-infra",
+   "depended_on_by": [
+    "Argo CD (Git source)",
+    "all CI runners",
+    "pg-01/02/03 WAL archive",
+    "OpenProject attachments",
+    "media containers",
+    "edge routes git/cloud/plex/s3/truenas"
+   ],
+   "criticality_class": "Critical infrastructure / persistent storage (outside the Proxmox cluster)"
+  },
+  {
+   "name": "PBS VM on TrueNAS 192.168.0.15",
+   "role": "backup destination; no vzdump job exists in the cluster yet (pvesh get /cluster/backup is empty)",
+   "depended_on_by": [
+    "future backup jobs (services/pbs/backup-jobs.yaml)"
+   ],
+   "criticality_class": "Persistent storage (backup)"
+  }
+ ]
+}

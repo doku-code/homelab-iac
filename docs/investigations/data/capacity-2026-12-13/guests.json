@@ -1,0 +1,1683 @@
+[
+ {
+  "vmid": 100,
+  "name": "mgmt-control-01",
+  "type": "qemu",
+  "node": "pve-management",
+  "status": "running",
+  "onboot": "1",
+  "vcpu": 12,
+  "sockets": 1,
+  "cores_per_socket": 12,
+  "cpu_type": "host",
+  "numa": "0",
+  "memory_mib": 16384,
+  "balloon_min_mib": "0",
+  "disks": [
+   {
+    "slot": "ide2",
+    "volume": "cdrom",
+    "storage": "media",
+    "size": null
+   },
+   {
+    "slot": "scsi0",
+    "storage": "mgmt-vms",
+    "volume": "vm-100-disk-0",
+    "size": "120G",
+    "lv_data_pct": 79.81,
+    "used_gib_est": 95.8,
+    "used_note": "unavailable: LV inactive (stopped guest), no data% from lvs"
+   }
+  ],
+  "passthrough": [
+   "hostpci0=mapping=igpu,pcie=0,rombar=1,x-vga=0"
+  ],
+  "tags": "management;mgmt-control;terraform",
+  "description_first_line": "Operator workstation (Ubuntu Desktop). Managed by homelab-iac terraform/stacks/pve-management-control.",
+  "lock": null,
+  "template": "0",
+  "ha_state": null,
+  "uptime_s": 262600,
+  "cpu_now_fraction": 0.135682775883986,
+  "mem_used_bytes_now": 17272254464,
+  "agent": "enabled=1,fstrim_cloned_disks=0,type=virtio",
+  "machine": "q35",
+  "bios": "seabios",
+  "startup": null,
+  "net": [
+   "virtio,bridge=vmbr0,firewall=1"
+  ],
+  "used_thin_gib_est": 95.8
+ },
+ {
+  "vmid": 302,
+  "name": "deploy-runner-01",
+  "type": "qemu",
+  "node": "pve-compute",
+  "status": "running",
+  "onboot": "1",
+  "vcpu": 6,
+  "sockets": 1,
+  "cores_per_socket": 6,
+  "cpu_type": "x86-64-v2-AES",
+  "numa": "0",
+  "memory_mib": 1536,
+  "balloon_min_mib": "0",
+  "disks": [
+   {
+    "slot": "ide2",
+    "volume": "cdrom",
+    "storage": "media",
+    "size": null
+   },
+   {
+    "slot": "scsi0",
+    "storage": "lab-vms",
+    "volume": "vm-302-disk-0",
+    "size": "24G",
+    "lv_data_pct": 14.92,
+    "used_gib_est": 3.6
+   }
+  ],
+  "passthrough": [],
+  "tags": "deploy-runner;management;terraform",
+  "description_first_line": null,
+  "lock": null,
+  "template": "0",
+  "ha_state": null,
+  "uptime_s": 815,
+  "cpu_now_fraction": 0.00329057659017023,
+  "mem_used_bytes_now": 762019840,
+  "agent": "enabled=1,fstrim_cloned_disks=0,type=virtio",
+  "machine": "q35",
+  "bios": "seabios",
+  "startup": null,
+  "net": [
+   "virtio,bridge=vmbr0,firewall=1"
+  ],
+  "used_thin_gib_est": 3.6
+ },
+ {
+  "vmid": 303,
+  "name": "ci-runner-01",
+  "type": "qemu",
+  "node": "pve-compute",
+  "status": "running",
+  "onboot": "1",
+  "vcpu": 4,
+  "sockets": 1,
+  "cores_per_socket": 4,
+  "cpu_type": "x86-64-v2-AES",
+  "numa": "0",
+  "memory_mib": 4096,
+  "balloon_min_mib": "0",
+  "disks": [
+   {
+    "slot": "ide2",
+    "volume": "cdrom",
+    "storage": "media",
+    "size": null
+   },
+   {
+    "slot": "scsi0",
+    "storage": "lab-vms",
+    "volume": "vm-303-disk-0",
+    "size": "48G",
+    "lv_data_pct": 55.47,
+    "used_gib_est": 26.6
+   }
+  ],
+  "passthrough": [],
+  "tags": "ci-runner;terraform",
+  "description_first_line": "Forgejo Actions validation runner (homelab-iac terraform/stacks/ci-runner, TASK-033). Holds no infrastructure credentials. Rebuildable from ",
+  "lock": null,
+  "template": "0",
+  "ha_state": null,
+  "uptime_s": 812,
+  "cpu_now_fraction": 0.00123396622131384,
+  "mem_used_bytes_now": 819654656,
+  "agent": "enabled=1,fstrim_cloned_disks=0,type=virtio",
+  "machine": "q35",
+  "bios": "seabios",
+  "startup": null,
+  "net": [
+   "virtio,bridge=vmbr0,firewall=1"
+  ],
+  "used_thin_gib_est": 26.6
+ },
+ {
+  "vmid": 305,
+  "name": "validation-01",
+  "type": "qemu",
+  "node": "pve-compute",
+  "status": "running",
+  "onboot": "1",
+  "vcpu": 12,
+  "sockets": 1,
+  "cores_per_socket": 12,
+  "cpu_type": "x86-64-v2-AES",
+  "numa": "0",
+  "memory_mib": 3000,
+  "balloon_min_mib": "0",
+  "disks": [
+   {
+    "slot": "ide2",
+    "volume": "cdrom",
+    "storage": "media",
+    "size": null
+   },
+   {
+    "slot": "scsi0",
+    "storage": "lab-vms",
+    "volume": "vm-305-disk-0",
+    "size": "32G",
+    "lv_data_pct": 10.74,
+    "used_gib_est": 3.4
+   }
+  ],
+  "passthrough": [],
+  "tags": "terraform;validation-guest",
+  "description_first_line": "Merge-gate validation guest (homelab-iac terraform/stacks/validation-guest, TASK-118): the lead runs the gate's steps units here over SSH. H",
+  "lock": null,
+  "template": "0",
+  "ha_state": null,
+  "uptime_s": 809,
+  "cpu_now_fraction": 0.000246793244262767,
+  "mem_used_bytes_now": 716877824,
+  "agent": "enabled=1,fstrim_cloned_disks=0,type=virtio",
+  "machine": "q35",
+  "bios": "seabios",
+  "startup": null,
+  "net": [
+   "virtio,bridge=vmbr0,firewall=1"
+  ],
+  "used_thin_gib_est": 3.4
+ },
+ {
+  "vmid": 306,
+  "name": "ts-router-01",
+  "type": "lxc",
+  "node": "pve-core",
+  "status": "running",
+  "onboot": "1",
+  "vcpu": 1,
+  "sockets": 1,
+  "cores_per_socket": 1,
+  "cpu_type": null,
+  "numa": null,
+  "memory_mib": 512,
+  "balloon_min_mib": null,
+  "disks": [
+   {
+    "slot": "rootfs",
+    "storage": "core-vms",
+    "volume": "vm-306-disk-0",
+    "size": "8G",
+    "lv_data_pct": 12.68,
+    "used_gib_est": 1.0
+   }
+  ],
+  "passthrough": [],
+  "tags": "subnet-router;tailscale;terraform",
+  "description_first_line": "Independent Tailscale subnet router; managed by homelab-iac",
+  "lock": null,
+  "template": null,
+  "ha_state": null,
+  "uptime_s": 157656,
+  "cpu_now_fraction": 0.000296031141103455,
+  "mem_used_bytes_now": 42913792,
+  "agent": null,
+  "machine": null,
+  "bios": null,
+  "startup": null,
+  "net": [
+   "name=eth0,bridge=vmbr0,firewall=1,gw=192.168.0.1,host-managed=0,hwaddr=XX,ip=192"
+  ],
+  "used_thin_gib_est": 1.0
+ },
+ {
+  "vmid": 307,
+  "name": "ts-router-02",
+  "type": "lxc",
+  "node": "pve-management",
+  "status": "running",
+  "onboot": "1",
+  "vcpu": 1,
+  "sockets": 1,
+  "cores_per_socket": 1,
+  "cpu_type": null,
+  "numa": null,
+  "memory_mib": 512,
+  "balloon_min_mib": null,
+  "disks": [
+   {
+    "slot": "rootfs",
+    "storage": "local-lvm",
+    "volume": "vm-307-disk-0",
+    "size": "8G",
+    "lv_data_pct": 12.72,
+    "used_gib_est": 1.0
+   }
+  ],
+  "passthrough": [],
+  "tags": "subnet-router;tailscale;terraform",
+  "description_first_line": "Independent Tailscale subnet router; managed by homelab-iac",
+  "lock": null,
+  "template": null,
+  "ha_state": null,
+  "uptime_s": 262596,
+  "cpu_now_fraction": 9.7945466030402e-05,
+  "mem_used_bytes_now": 42254336,
+  "agent": null,
+  "machine": null,
+  "bios": null,
+  "startup": null,
+  "net": [
+   "name=eth0,bridge=vmbr0,firewall=1,gw=192.168.0.1,host-managed=0,hwaddr=XX,ip=192"
+  ],
+  "used_thin_gib_est": 1.0
+ },
+ {
+  "vmid": 308,
+  "name": "mgmt-secrets-01",
+  "type": "qemu",
+  "node": "pve-compute",
+  "status": "running",
+  "onboot": "1",
+  "vcpu": 2,
+  "sockets": 1,
+  "cores_per_socket": 2,
+  "cpu_type": "x86-64-v2-AES",
+  "numa": "0",
+  "memory_mib": 4096,
+  "balloon_min_mib": "0",
+  "disks": [
+   {
+    "slot": "ide2",
+    "volume": "cdrom",
+    "storage": "media",
+    "size": null
+   },
+   {
+    "slot": "scsi0",
+    "storage": "lab-vms",
+    "volume": "vm-308-disk-0",
+    "size": "20G",
+    "lv_data_pct": 20.03,
+    "used_gib_est": 4.0
+   }
+  ],
+  "passthrough": [],
+  "tags": "secrets;terraform",
+  "description_first_line": "Phase Console, the secret store (homelab-iac terraform/stacks/phase, ADR-020). Rebuildable from Git; its database is on the shared PostgreSQ",
+  "lock": null,
+  "template": "0",
+  "ha_state": null,
+  "uptime_s": 806,
+  "cpu_now_fraction": 0.0113524892360873,
+  "mem_used_bytes_now": 1834115072,
+  "agent": "enabled=1,fstrim_cloned_disks=0,type=virtio",
+  "machine": "q35",
+  "bios": "seabios",
+  "startup": null,
+  "net": [
+   "virtio,bridge=vmbr0,firewall=0"
+  ],
+  "used_thin_gib_est": 4.0
+ },
+ {
+  "vmid": 309,
+  "name": "mgmt-vault-01",
+  "type": "lxc",
+  "node": "pve-compute",
+  "status": "running",
+  "onboot": "1",
+  "vcpu": 1,
+  "sockets": 1,
+  "cores_per_socket": 1,
+  "cpu_type": null,
+  "numa": null,
+  "memory_mib": 512,
+  "balloon_min_mib": null,
+  "disks": [
+   {
+    "slot": "rootfs",
+    "storage": "lab-vms",
+    "volume": "vm-309-disk-0",
+    "size": "6G",
+    "lv_data_pct": 31.28,
+    "used_gib_est": 1.9
+   }
+  ],
+  "passthrough": [],
+  "tags": "terraform;vault",
+  "description_first_line": "mgmt-vault-01: Vaultwarden, the password manager (homelab-iac terraform/stacks/vaultwarden, ADR-020). The vault is in the shared PostgreSQL;",
+  "lock": null,
+  "template": "0",
+  "ha_state": null,
+  "uptime_s": 760,
+  "cpu_now_fraction": 9.87181759634333e-05,
+  "mem_used_bytes_now": 32915456,
+  "agent": null,
+  "machine": null,
+  "bios": null,
+  "startup": null,
+  "net": [
+   "name=eth0,bridge=vmbr0,gw=192.168.0.1,host-managed=0,hwaddr=XX,ip=192.168.0.31/2"
+  ],
+  "used_thin_gib_est": 1.9
+ },
+ {
+  "vmid": 310,
+  "name": "k3s-server-01",
+  "type": "qemu",
+  "node": "pve-compute",
+  "status": "running",
+  "onboot": "1",
+  "vcpu": 6,
+  "sockets": 1,
+  "cores_per_socket": 6,
+  "cpu_type": "x86-64-v3",
+  "numa": "0",
+  "memory_mib": 8192,
+  "balloon_min_mib": "0",
+  "disks": [
+   {
+    "slot": "ide2",
+    "volume": "cdrom",
+    "storage": "media",
+    "size": null
+   },
+   {
+    "slot": "scsi0",
+    "storage": "lab-vms",
+    "volume": "vm-310-disk-0",
+    "size": "64G",
+    "lv_data_pct": 59.52,
+    "used_gib_est": 38.1
+   }
+  ],
+  "passthrough": [],
+  "tags": "k3s;k3s-server;terraform",
+  "description_first_line": "k3s server (homelab-iac terraform/stacks/k3s, M004). Rebuildable: no data on this disk.",
+  "lock": null,
+  "template": "0",
+  "ha_state": null,
+  "uptime_s": 803,
+  "cpu_now_fraction": 0.0276408433574299,
+  "mem_used_bytes_now": 3852062720,
+  "agent": "enabled=1,fstrim_cloned_disks=0,type=virtio",
+  "machine": "q35",
+  "bios": "seabios",
+  "startup": null,
+  "net": [
+   "virtio,bridge=vmbr0,firewall=0,queues=6"
+  ],
+  "used_thin_gib_est": 38.1
+ },
+ {
+  "vmid": 311,
+  "name": "k3s-server-02",
+  "type": "qemu",
+  "node": "pve-core",
+  "status": "running",
+  "onboot": "1",
+  "vcpu": 4,
+  "sockets": 1,
+  "cores_per_socket": 4,
+  "cpu_type": "x86-64-v3",
+  "numa": "0",
+  "memory_mib": 12288,
+  "balloon_min_mib": "0",
+  "disks": [
+   {
+    "slot": "ide2",
+    "volume": "cdrom",
+    "storage": "media",
+    "size": null
+   },
+   {
+    "slot": "scsi0",
+    "storage": "core-vms",
+    "volume": "vm-311-disk-0",
+    "size": "64G",
+    "lv_data_pct": 57.6,
+    "used_gib_est": 36.9
+   }
+  ],
+  "passthrough": [],
+  "tags": "k3s;k3s-server;terraform",
+  "description_first_line": "k3s server (homelab-iac terraform/stacks/k3s, M004). Rebuildable: no data on this disk.",
+  "lock": null,
+  "template": "0",
+  "ha_state": null,
+  "uptime_s": 157698,
+  "cpu_now_fraction": 0.068831131608401,
+  "mem_used_bytes_now": 12944072704,
+  "agent": "enabled=1,fstrim_cloned_disks=0,type=virtio",
+  "machine": "q35",
+  "bios": "seabios",
+  "startup": null,
+  "net": [
+   "virtio,bridge=vmbr0,firewall=0,queues=4"
+  ],
+  "used_thin_gib_est": 36.9
+ },
+ {
+  "vmid": 312,
+  "name": "k3s-server-03",
+  "type": "qemu",
+  "node": "pve-lab",
+  "status": "running",
+  "onboot": "1",
+  "vcpu": 4,
+  "sockets": 1,
+  "cores_per_socket": 4,
+  "cpu_type": "x86-64-v3",
+  "numa": "0",
+  "memory_mib": 8192,
+  "balloon_min_mib": "0",
+  "disks": [
+   {
+    "slot": "ide2",
+    "volume": "cdrom",
+    "storage": "media",
+    "size": null
+   },
+   {
+    "slot": "scsi0",
+    "storage": "local-lvm",
+    "volume": "vm-312-disk-0",
+    "size": "64G",
+    "lv_data_pct": 45.75,
+    "used_gib_est": 29.3
+   }
+  ],
+  "passthrough": [],
+  "tags": "k3s;k3s-server;terraform",
+  "description_first_line": "k3s server (homelab-iac terraform/stacks/k3s, M004). Rebuildable: no data on this disk.",
+  "lock": null,
+  "template": "0",
+  "ha_state": null,
+  "uptime_s": 164739,
+  "cpu_now_fraction": 0.0598028423932837,
+  "mem_used_bytes_now": 8641896448,
+  "agent": "enabled=1,fstrim_cloned_disks=0,type=virtio",
+  "machine": "q35",
+  "bios": "seabios",
+  "startup": null,
+  "net": [
+   "virtio,bridge=vmbr0,firewall=0,queues=4"
+  ],
+  "used_thin_gib_est": 29.3
+ },
+ {
+  "vmid": 350,
+  "name": "storage-01",
+  "type": "qemu",
+  "node": "pve-compute",
+  "status": "running",
+  "onboot": "1",
+  "vcpu": 2,
+  "sockets": 1,
+  "cores_per_socket": 2,
+  "cpu_type": "x86-64-v3",
+  "numa": "0",
+  "memory_mib": 2048,
+  "balloon_min_mib": "0",
+  "disks": [
+   {
+    "slot": "ide2",
+    "volume": "cdrom",
+    "storage": "media",
+    "size": null
+   },
+   {
+    "slot": "scsi0",
+    "storage": "lab-vms",
+    "volume": "vm-350-disk-0",
+    "size": "16G",
+    "lv_data_pct": 19.45,
+    "used_gib_est": 3.1
+   },
+   {
+    "slot": "scsi1",
+    "storage": "lab-vms",
+    "volume": "vm-350-disk-1",
+    "size": "300G",
+    "lv_data_pct": 2.01,
+    "used_gib_est": 6.0
+   }
+  ],
+  "passthrough": [],
+  "tags": "storage;terraform",
+  "description_first_line": "Shared NFS storage for k3s user data (homelab-iac terraform/stacks/storage, M006). Holds data: never recreate.",
+  "lock": null,
+  "template": "0",
+  "ha_state": null,
+  "uptime_s": 800,
+  "cpu_now_fraction": 0.00691021083935748,
+  "mem_used_bytes_now": 886898688,
+  "agent": "enabled=1,fstrim_cloned_disks=0,type=virtio",
+  "machine": "q35",
+  "bios": "seabios",
+  "startup": null,
+  "net": [
+   "virtio,bridge=vmbr0,firewall=0,queues=2"
+  ],
+  "used_thin_gib_est": 9.1
+ },
+ {
+  "vmid": 354,
+  "name": "infra-identity-01",
+  "type": "qemu",
+  "node": "pve-core",
+  "status": "running",
+  "onboot": "1",
+  "vcpu": 2,
+  "sockets": 1,
+  "cores_per_socket": 2,
+  "cpu_type": "x86-64-v2-AES",
+  "numa": "0",
+  "memory_mib": 4096,
+  "balloon_min_mib": "0",
+  "disks": [
+   {
+    "slot": "ide2",
+    "volume": "cdrom",
+    "storage": "media",
+    "size": null
+   },
+   {
+    "slot": "scsi0",
+    "storage": "core-vms",
+    "volume": "vm-354-disk-0",
+    "size": "20G",
+    "lv_data_pct": 98.06,
+    "used_gib_est": 19.6
+   }
+  ],
+  "passthrough": [],
+  "tags": "identity;terraform",
+  "description_first_line": "Authentik, single sign-on (homelab-iac terraform/stacks/authentik, ADR-020). Rebuildable from Git; its database is on the shared PostgreSQL.",
+  "lock": null,
+  "template": "0",
+  "ha_state": null,
+  "uptime_s": 157695,
+  "cpu_now_fraction": 0.0236838302308477,
+  "mem_used_bytes_now": 3134763008,
+  "agent": "enabled=1,fstrim_cloned_disks=0,type=virtio",
+  "machine": "q35",
+  "bios": "seabios",
+  "startup": null,
+  "net": [
+   "virtio,bridge=vmbr0,firewall=0"
+  ],
+  "used_thin_gib_est": 19.6
+ },
+ {
+  "vmid": 355,
+  "name": "infra-observability-01",
+  "type": "qemu",
+  "node": "pve-management",
+  "status": "running",
+  "onboot": "1",
+  "vcpu": 2,
+  "sockets": 1,
+  "cores_per_socket": 2,
+  "cpu_type": "x86-64-v2-AES",
+  "numa": "0",
+  "memory_mib": 6144,
+  "balloon_min_mib": "0",
+  "disks": [
+   {
+    "slot": "ide2",
+    "volume": "cdrom",
+    "storage": "media",
+    "size": null
+   },
+   {
+    "slot": "scsi0",
+    "storage": "local-lvm",
+    "volume": "vm-355-disk-0",
+    "size": "48G",
+    "lv_data_pct": 15.5,
+    "used_gib_est": 7.4
+   }
+  ],
+  "passthrough": [],
+  "tags": "observability;terraform",
+  "description_first_line": "Metrics, logs, alerts and dashboards (homelab-iac terraform/stacks/observability, ADR-020). Rebuildable from Git; the history of measurement",
+  "lock": null,
+  "template": "0",
+  "ha_state": null,
+  "uptime_s": 262597,
+  "cpu_now_fraction": 0.116998857857869,
+  "mem_used_bytes_now": 4288020480,
+  "agent": "enabled=1,fstrim_cloned_disks=0,type=virtio",
+  "machine": "q35",
+  "bios": "seabios",
+  "startup": null,
+  "net": [
+   "virtio,bridge=vmbr0,firewall=0"
+  ],
+  "used_thin_gib_est": 7.4
+ },
+ {
+  "vmid": 356,
+  "name": "infra-kiosk-01",
+  "type": "qemu",
+  "node": "pve-lab",
+  "status": "running",
+  "onboot": "0",
+  "vcpu": 2,
+  "sockets": 1,
+  "cores_per_socket": 2,
+  "cpu_type": "x86-64-v2-AES",
+  "numa": "0",
+  "memory_mib": 2048,
+  "balloon_min_mib": "0",
+  "disks": [
+   {
+    "slot": "efidisk0",
+    "storage": "local-lvm",
+    "volume": "vm-356-disk-1",
+    "size": "4M",
+    "lv_data_pct": 14.06,
+    "used_gib_est": 0.0
+   },
+   {
+    "slot": "ide2",
+    "volume": "cdrom",
+    "storage": "media",
+    "size": null
+   },
+   {
+    "slot": "scsi0",
+    "storage": "local-lvm",
+    "volume": "vm-356-disk-0",
+    "size": "16G",
+    "lv_data_pct": 21.87,
+    "used_gib_est": 3.5
+   }
+  ],
+  "passthrough": [
+   "hostpci0=mapping=kiosk-display,pcie=1,romfile=kiosk-680m-vbios.rom",
+   "hostpci1=mapping=kiosk-display-audio,pcie=1",
+   "usb0=mapping=kiosk-hid,usb3=0",
+   "usb1=mapping=kiosk-touch,usb3=0"
+  ],
+  "tags": "kiosk;terraform",
+  "description_first_line": "Rack display kiosk (homelab-iac terraform/stacks/kiosk, #465): drives the XENEON EDGE with a Grafana playlist (role kiosk, #466). No platfor",
+  "lock": null,
+  "template": "0",
+  "ha_state": null,
+  "uptime_s": 126421,
+  "cpu_now_fraction": 0.0113207026752718,
+  "mem_used_bytes_now": 2206605312,
+  "agent": "enabled=1,fstrim_cloned_disks=0,type=virtio",
+  "machine": "q35",
+  "bios": "ovmf",
+  "startup": null,
+  "net": [
+   "virtio,bridge=vmbr0,firewall=1"
+  ],
+  "used_thin_gib_est": 3.5
+ },
+ {
+  "vmid": 361,
+  "name": "pg-01",
+  "type": "qemu",
+  "node": "pve-core",
+  "status": "running",
+  "onboot": "1",
+  "vcpu": 2,
+  "sockets": 1,
+  "cores_per_socket": 2,
+  "cpu_type": "x86-64-v3",
+  "numa": "0",
+  "memory_mib": 4096,
+  "balloon_min_mib": "0",
+  "disks": [
+   {
+    "slot": "ide2",
+    "volume": "cdrom",
+    "storage": "media",
+    "size": null
+   },
+   {
+    "slot": "scsi0",
+    "storage": "core-vms",
+    "volume": "vm-361-disk-0",
+    "size": "16G",
+    "lv_data_pct": 23.01,
+    "used_gib_est": 3.7
+   },
+   {
+    "slot": "scsi1",
+    "storage": "core-vms",
+    "volume": "vm-361-disk-1",
+    "size": "40G",
+    "lv_data_pct": 8.45,
+    "used_gib_est": 3.4
+   }
+  ],
+  "passthrough": [],
+  "tags": "postgresql;terraform",
+  "description_first_line": "PostgreSQL/Patroni member (homelab-iac terraform/stacks/postgresql, M007). Holds data: never recreate.",
+  "lock": null,
+  "template": "0",
+  "ha_state": null,
+  "uptime_s": 157692,
+  "cpu_now_fraction": 0.0424335291636021,
+  "mem_used_bytes_now": 4331585536,
+  "agent": "enabled=1,fstrim_cloned_disks=0,type=virtio",
+  "machine": "q35",
+  "bios": "seabios",
+  "startup": null,
+  "net": [
+   "virtio,bridge=vmbr0,firewall=0,queues=2"
+  ],
+  "used_thin_gib_est": 7.1
+ },
+ {
+  "vmid": 362,
+  "name": "pg-02",
+  "type": "qemu",
+  "node": "pve-compute",
+  "status": "running",
+  "onboot": "1",
+  "vcpu": 2,
+  "sockets": 1,
+  "cores_per_socket": 2,
+  "cpu_type": "x86-64-v3",
+  "numa": "0",
+  "memory_mib": 4096,
+  "balloon_min_mib": "0",
+  "disks": [
+   {
+    "slot": "ide2",
+    "volume": "cdrom",
+    "storage": "media",
+    "size": null
+   },
+   {
+    "slot": "scsi0",
+    "storage": "lab-vms",
+    "volume": "vm-362-disk-0",
+    "size": "16G",
+    "lv_data_pct": 96.11,
+    "used_gib_est": 15.4
+   },
+   {
+    "slot": "scsi1",
+    "storage": "lab-vms",
+    "volume": "vm-362-disk-1",
+    "size": "40G",
+    "lv_data_pct": 97.67,
+    "used_gib_est": 39.1
+   }
+  ],
+  "passthrough": [],
+  "tags": "postgresql;terraform",
+  "description_first_line": "PostgreSQL/Patroni member (homelab-iac terraform/stacks/postgresql, M007). Holds data: never recreate.",
+  "lock": null,
+  "template": "0",
+  "ha_state": null,
+  "uptime_s": 797,
+  "cpu_now_fraction": 0.0167819406098682,
+  "mem_used_bytes_now": 3090419712,
+  "agent": "enabled=1,fstrim_cloned_disks=0,type=virtio",
+  "machine": "q35",
+  "bios": "seabios",
+  "startup": null,
+  "net": [
+   "virtio,bridge=vmbr0,firewall=0,queues=2"
+  ],
+  "used_thin_gib_est": 54.4
+ },
+ {
+  "vmid": 363,
+  "name": "pg-03",
+  "type": "qemu",
+  "node": "pve-lab",
+  "status": "running",
+  "onboot": "1",
+  "vcpu": 2,
+  "sockets": 1,
+  "cores_per_socket": 2,
+  "cpu_type": "x86-64-v3",
+  "numa": "0",
+  "memory_mib": 4096,
+  "balloon_min_mib": "0",
+  "disks": [
+   {
+    "slot": "ide2",
+    "volume": "cdrom",
+    "storage": "media",
+    "size": null
+   },
+   {
+    "slot": "scsi0",
+    "storage": "local-lvm",
+    "volume": "vm-363-disk-0",
+    "size": "16G",
+    "lv_data_pct": 97.16,
+    "used_gib_est": 15.5
+   },
+   {
+    "slot": "scsi1",
+    "storage": "local-lvm",
+    "volume": "vm-363-disk-1",
+    "size": "40G",
+    "lv_data_pct": 99.48,
+    "used_gib_est": 39.8
+   }
+  ],
+  "passthrough": [],
+  "tags": "postgresql;terraform",
+  "description_first_line": "PostgreSQL/Patroni member (homelab-iac terraform/stacks/postgresql, M007). Holds data: never recreate.",
+  "lock": null,
+  "template": "0",
+  "ha_state": null,
+  "uptime_s": 157360,
+  "cpu_now_fraction": 0.0182115651732634,
+  "mem_used_bytes_now": 4253171712,
+  "agent": "enabled=1,fstrim_cloned_disks=0,type=virtio",
+  "machine": "q35",
+  "bios": "seabios",
+  "startup": null,
+  "net": [
+   "virtio,bridge=vmbr0,firewall=0,queues=2"
+  ],
+  "used_thin_gib_est": 55.3
+ },
+ {
+  "vmid": 370,
+  "name": "dns-01",
+  "type": "qemu",
+  "node": "pve-core",
+  "status": "running",
+  "onboot": "1",
+  "vcpu": 1,
+  "sockets": 1,
+  "cores_per_socket": 1,
+  "cpu_type": "x86-64-v2-AES",
+  "numa": "0",
+  "memory_mib": 1024,
+  "balloon_min_mib": "0",
+  "disks": [
+   {
+    "slot": "ide2",
+    "volume": "cdrom",
+    "storage": "media",
+    "size": null
+   },
+   {
+    "slot": "scsi0",
+    "storage": "core-vms",
+    "volume": "vm-370-disk-0",
+    "size": "16G",
+    "lv_data_pct": 24.01,
+    "used_gib_est": 3.8
+   }
+  ],
+  "passthrough": [],
+  "tags": "dns;terraform",
+  "description_first_line": "AdGuard Home, LAN DNS (homelab-iac terraform/stacks/dns, TASK-022). Rebuildable from Git.",
+  "lock": null,
+  "template": "0",
+  "ha_state": null,
+  "uptime_s": 157689,
+  "cpu_now_fraction": 0.00888143633656788,
+  "mem_used_bytes_now": 1093079040,
+  "agent": "enabled=1,fstrim_cloned_disks=0,type=virtio",
+  "machine": "q35",
+  "bios": "seabios",
+  "startup": null,
+  "net": [
+   "virtio,bridge=vmbr0,firewall=1"
+  ],
+  "used_thin_gib_est": 3.8
+ },
+ {
+  "vmid": 371,
+  "name": "dns-02",
+  "type": "qemu",
+  "node": "pve-lab",
+  "status": "running",
+  "onboot": "1",
+  "vcpu": 1,
+  "sockets": 1,
+  "cores_per_socket": 1,
+  "cpu_type": "x86-64-v2-AES",
+  "numa": "0",
+  "memory_mib": 1024,
+  "balloon_min_mib": "0",
+  "disks": [
+   {
+    "slot": "ide2",
+    "volume": "cdrom",
+    "storage": "media",
+    "size": null
+   },
+   {
+    "slot": "scsi0",
+    "storage": "local-lvm",
+    "volume": "vm-371-disk-0",
+    "size": "16G",
+    "lv_data_pct": 14.36,
+    "used_gib_est": 2.3
+   }
+  ],
+  "passthrough": [],
+  "tags": "dns;terraform",
+  "description_first_line": "AdGuard Home, LAN DNS (homelab-iac terraform/stacks/dns, TASK-022). Rebuildable from Git.",
+  "lock": null,
+  "template": "0",
+  "ha_state": null,
+  "uptime_s": 164730,
+  "cpu_now_fraction": 0.00787527142627605,
+  "mem_used_bytes_now": 1069137920,
+  "agent": "enabled=1,fstrim_cloned_disks=0,type=virtio",
+  "machine": "q35",
+  "bios": "seabios",
+  "startup": null,
+  "net": [
+   "virtio,bridge=vmbr0,firewall=1"
+  ],
+  "used_thin_gib_est": 2.3
+ },
+ {
+  "vmid": 372,
+  "name": "infra-edge-01",
+  "type": "lxc",
+  "node": "pve-infra",
+  "status": "running",
+  "onboot": "1",
+  "vcpu": 2,
+  "sockets": 1,
+  "cores_per_socket": 2,
+  "cpu_type": null,
+  "numa": null,
+  "memory_mib": 512,
+  "balloon_min_mib": null,
+  "disks": [
+   {
+    "slot": "rootfs",
+    "storage": "local-lvm",
+    "volume": "vm-372-disk-0",
+    "size": "4G",
+    "lv_data_pct": 43.4,
+    "used_gib_est": 1.7
+   }
+  ],
+  "passthrough": [],
+  "tags": "edge;terraform",
+  "description_first_line": "infra-edge-01: edge proxy for the names outside k3s (homelab-iac terraform/stacks/edge, ADR-020). Rebuildable from Git; holds no data.",
+  "lock": null,
+  "template": "0",
+  "ha_state": null,
+  "uptime_s": 164892,
+  "cpu_now_fraction": 0.0478099298075279,
+  "mem_used_bytes_now": 96014336,
+  "agent": null,
+  "machine": null,
+  "bios": null,
+  "startup": null,
+  "net": [
+   "name=eth0,bridge=vmbr0,gw=192.168.0.1,host-managed=0,hwaddr=XX,ip=192.168.0.72/2"
+  ],
+  "used_thin_gib_est": 1.7
+ },
+ {
+  "vmid": 373,
+  "name": "infra-edge-02",
+  "type": "lxc",
+  "node": "pve-core",
+  "status": "running",
+  "onboot": "1",
+  "vcpu": 2,
+  "sockets": 1,
+  "cores_per_socket": 2,
+  "cpu_type": null,
+  "numa": null,
+  "memory_mib": 512,
+  "balloon_min_mib": null,
+  "disks": [
+   {
+    "slot": "rootfs",
+    "storage": "core-vms",
+    "volume": "vm-373-disk-0",
+    "size": "4G",
+    "lv_data_pct": 37.54,
+    "used_gib_est": 1.5
+   }
+  ],
+  "passthrough": [],
+  "tags": "edge;terraform",
+  "description_first_line": "infra-edge-02: edge proxy for the names outside k3s (homelab-iac terraform/stacks/edge, ADR-020). Rebuildable from Git; holds no data.",
+  "lock": null,
+  "template": "0",
+  "ha_state": null,
+  "uptime_s": 157643,
+  "cpu_now_fraction": 0.0105091055091727,
+  "mem_used_bytes_now": 79532032,
+  "agent": null,
+  "machine": null,
+  "bios": null,
+  "startup": null,
+  "net": [
+   "name=eth0,bridge=vmbr0,gw=192.168.0.1,host-managed=0,hwaddr=XX,ip=192.168.0.73/2"
+  ],
+  "used_thin_gib_est": 1.5
+ },
+ {
+  "vmid": 381,
+  "name": "jellyfin",
+  "type": "lxc",
+  "node": "pve-infra",
+  "status": "running",
+  "onboot": "1",
+  "vcpu": 4,
+  "sockets": 1,
+  "cores_per_socket": 4,
+  "cpu_type": null,
+  "numa": null,
+  "memory_mib": 3072,
+  "balloon_min_mib": null,
+  "disks": [
+   {
+    "slot": "mp0",
+    "storage": "bind-mount",
+    "volume": "/mnt/media-nas/plex,mp=/media/plex,ro=1",
+    "size": null
+   },
+   {
+    "slot": "mp1",
+    "storage": "bind-mount",
+    "volume": "/srv/media-test,mp=/data/media,ro=1",
+    "size": null
+   },
+   {
+    "slot": "rootfs",
+    "storage": "local-lvm",
+    "volume": "vm-381-disk-0",
+    "size": "32G",
+    "lv_data_pct": 20.15,
+    "used_gib_est": 6.4
+   }
+  ],
+  "passthrough": [],
+  "tags": "media;terraform",
+  "description_first_line": "jellyfin: media stack (homelab-iac terraform/stacks/media, TASK-036). Rebuildable from Git; its application data is on its own disk.",
+  "lock": null,
+  "template": "0",
+  "ha_state": null,
+  "uptime_s": 164892,
+  "cpu_now_fraction": 0.000268595111278247,
+  "mem_used_bytes_now": 221581312,
+  "agent": null,
+  "machine": null,
+  "bios": null,
+  "startup": null,
+  "net": [
+   "name=eth0,bridge=vmbr0,firewall=1,gw=192.168.0.1,host-managed=0,hwaddr=XX,ip=192"
+  ],
+  "used_thin_gib_est": 6.4
+ },
+ {
+  "vmid": 382,
+  "name": "seerr",
+  "type": "lxc",
+  "node": "pve-infra",
+  "status": "running",
+  "onboot": "1",
+  "vcpu": 2,
+  "sockets": 1,
+  "cores_per_socket": 2,
+  "cpu_type": null,
+  "numa": null,
+  "memory_mib": 2048,
+  "balloon_min_mib": null,
+  "disks": [
+   {
+    "slot": "rootfs",
+    "storage": "local-lvm",
+    "volume": "vm-382-disk-0",
+    "size": "12G",
+    "lv_data_pct": 32.34,
+    "used_gib_est": 3.9
+   }
+  ],
+  "passthrough": [],
+  "tags": "media;terraform",
+  "description_first_line": "seerr: media stack (homelab-iac terraform/stacks/media, TASK-036). Rebuildable from Git; its application data is on its own disk.",
+  "lock": null,
+  "template": "0",
+  "ha_state": null,
+  "uptime_s": 164892,
+  "cpu_now_fraction": 0.000195341899111452,
+  "mem_used_bytes_now": 245334016,
+  "agent": null,
+  "machine": null,
+  "bios": null,
+  "startup": null,
+  "net": [
+   "name=eth0,bridge=vmbr0,firewall=1,gw=192.168.0.1,host-managed=0,hwaddr=XX,ip=192"
+  ],
+  "used_thin_gib_est": 3.9
+ },
+ {
+  "vmid": 383,
+  "name": "radarr",
+  "type": "lxc",
+  "node": "pve-infra",
+  "status": "running",
+  "onboot": "1",
+  "vcpu": 2,
+  "sockets": 1,
+  "cores_per_socket": 2,
+  "cpu_type": null,
+  "numa": null,
+  "memory_mib": 1024,
+  "balloon_min_mib": null,
+  "disks": [
+   {
+    "slot": "mp0",
+    "storage": "bind-mount",
+    "volume": "/mnt/media-nas/downloads-complete,mp=/downloads/complete,ro=1",
+    "size": null
+   },
+   {
+    "slot": "mp1",
+    "storage": "bind-mount",
+    "volume": "/srv/media-test,mp=/data/media",
+    "size": null
+   },
+   {
+    "slot": "mp2",
+    "storage": "bind-mount",
+    "volume": "/mnt/media-nas/plex-rw/Movies,mp=/media/library/Movies",
+    "size": null
+   },
+   {
+    "slot": "rootfs",
+    "storage": "local-lvm",
+    "volume": "vm-383-disk-0",
+    "size": "8G",
+    "lv_data_pct": 18.15,
+    "used_gib_est": 1.5
+   }
+  ],
+  "passthrough": [],
+  "tags": "media;terraform",
+  "description_first_line": "radarr: media stack (homelab-iac terraform/stacks/media, TASK-036). Rebuildable from Git; its application data is on its own disk.",
+  "lock": null,
+  "template": "0",
+  "ha_state": null,
+  "uptime_s": 164887,
+  "cpu_now_fraction": 0.000439519273000767,
+  "mem_used_bytes_now": 154374144,
+  "agent": null,
+  "machine": null,
+  "bios": null,
+  "startup": null,
+  "net": [
+   "name=eth0,bridge=vmbr0,firewall=1,gw=192.168.0.1,host-managed=0,hwaddr=XX,ip=192"
+  ],
+  "used_thin_gib_est": 1.5
+ },
+ {
+  "vmid": 384,
+  "name": "sonarr",
+  "type": "lxc",
+  "node": "pve-infra",
+  "status": "running",
+  "onboot": "1",
+  "vcpu": 2,
+  "sockets": 1,
+  "cores_per_socket": 2,
+  "cpu_type": null,
+  "numa": null,
+  "memory_mib": 1024,
+  "balloon_min_mib": null,
+  "disks": [
+   {
+    "slot": "mp0",
+    "storage": "bind-mount",
+    "volume": "/mnt/media-nas/downloads-complete,mp=/downloads/complete,ro=1",
+    "size": null
+   },
+   {
+    "slot": "mp1",
+    "storage": "bind-mount",
+    "volume": "/srv/media-test,mp=/data/media",
+    "size": null
+   },
+   {
+    "slot": "mp2",
+    "storage": "bind-mount",
+    "volume": "/mnt/media-nas/plex-rw/Series,mp=/media/library/Series",
+    "size": null
+   },
+   {
+    "slot": "mp3",
+    "storage": "bind-mount",
+    "volume": "/mnt/media-nas/plex-rw/Animes,mp=/media/library/Animes",
+    "size": null
+   },
+   {
+    "slot": "rootfs",
+    "storage": "local-lvm",
+    "volume": "vm-384-disk-0",
+    "size": "8G",
+    "lv_data_pct": 17.17,
+    "used_gib_est": 1.4
+   }
+  ],
+  "passthrough": [],
+  "tags": "media;terraform",
+  "description_first_line": "sonarr: media stack (homelab-iac terraform/stacks/media, TASK-036). Rebuildable from Git; its application data is on its own disk.",
+  "lock": null,
+  "template": "0",
+  "ha_state": null,
+  "uptime_s": 164887,
+  "cpu_now_fraction": 0.000586025697334356,
+  "mem_used_bytes_now": 298426368,
+  "agent": null,
+  "machine": null,
+  "bios": null,
+  "startup": null,
+  "net": [
+   "name=eth0,bridge=vmbr0,firewall=1,gw=192.168.0.1,host-managed=0,hwaddr=XX,ip=192"
+  ],
+  "used_thin_gib_est": 1.4
+ },
+ {
+  "vmid": 385,
+  "name": "prowlarr",
+  "type": "lxc",
+  "node": "pve-infra",
+  "status": "running",
+  "onboot": "1",
+  "vcpu": 1,
+  "sockets": 1,
+  "cores_per_socket": 1,
+  "cpu_type": null,
+  "numa": null,
+  "memory_mib": 768,
+  "balloon_min_mib": null,
+  "disks": [
+   {
+    "slot": "rootfs",
+    "storage": "local-lvm",
+    "volume": "vm-385-disk-0",
+    "size": "6G",
+    "lv_data_pct": 21.89,
+    "used_gib_est": 1.3
+   }
+  ],
+  "passthrough": [],
+  "tags": "media;terraform",
+  "description_first_line": "prowlarr: media stack (homelab-iac terraform/stacks/media, TASK-036). Rebuildable from Git; its application data is on its own disk.",
+  "lock": null,
+  "template": "0",
+  "ha_state": null,
+  "uptime_s": 164886,
+  "cpu_now_fraction": 0.000781367596445808,
+  "mem_used_bytes_now": 122834944,
+  "agent": null,
+  "machine": null,
+  "bios": null,
+  "startup": null,
+  "net": [
+   "name=eth0,bridge=vmbr0,firewall=1,gw=192.168.0.1,host-managed=0,hwaddr=XX,ip=192"
+  ],
+  "used_thin_gib_est": 1.3
+ },
+ {
+  "vmid": 390,
+  "name": "home-assistant-01",
+  "type": "qemu",
+  "node": "pve-management",
+  "status": "running",
+  "onboot": "1",
+  "vcpu": 2,
+  "sockets": 1,
+  "cores_per_socket": 2,
+  "cpu_type": "x86-64-v2-AES",
+  "numa": "0",
+  "memory_mib": 4096,
+  "balloon_min_mib": "0",
+  "disks": [
+   {
+    "slot": "efidisk0",
+    "storage": "local-lvm",
+    "volume": "vm-390-disk-0",
+    "size": "4M",
+    "lv_data_pct": 14.06,
+    "used_gib_est": 0.0
+   },
+   {
+    "slot": "scsi0",
+    "storage": "local-lvm",
+    "volume": "vm-390-disk-1",
+    "size": "64G",
+    "lv_data_pct": 12.0,
+    "used_gib_est": 7.7
+   }
+  ],
+  "passthrough": [],
+  "tags": "home-assistant;terraform",
+  "description_first_line": "Home Assistant OS, home automation (homelab-iac terraform/stacks/home-assistant, TASK-040). Holds its own data: restore from a backup, never",
+  "lock": null,
+  "template": "0",
+  "ha_state": null,
+  "uptime_s": 262594,
+  "cpu_now_fraction": 0.00979069940233209,
+  "mem_used_bytes_now": 2474823680,
+  "agent": "enabled=1,fstrim_cloned_disks=0,type=virtio",
+  "machine": "q35",
+  "bios": "ovmf",
+  "startup": null,
+  "net": [
+   "virtio,bridge=vmbr0,firewall=0"
+  ],
+  "used_thin_gib_est": 7.7
+ },
+ {
+  "vmid": 501,
+  "name": "w11-game",
+  "type": "qemu",
+  "node": "pve-compute",
+  "status": "stopped",
+  "onboot": "0",
+  "vcpu": 16,
+  "sockets": 1,
+  "cores_per_socket": 16,
+  "cpu_type": "host",
+  "numa": "0",
+  "memory_mib": 16384,
+  "balloon_min_mib": "0",
+  "disks": [
+   {
+    "slot": "efidisk0",
+    "storage": "lab-vms",
+    "volume": "vm-501-disk-0",
+    "size": "4M",
+    "lv_data_pct": null,
+    "used_gib_est": null,
+    "used_note": "unavailable: LV inactive (stopped guest), no data% from lvs"
+   },
+   {
+    "slot": "ide2",
+    "volume": "cdrom",
+    "storage": "media",
+    "size": null
+   },
+   {
+    "slot": "scsi0",
+    "storage": "lab-vms",
+    "volume": "vm-501-disk-2",
+    "size": "500G",
+    "lv_data_pct": null,
+    "used_gib_est": null,
+    "used_note": "unavailable: LV inactive (stopped guest), no data% from lvs"
+   },
+   {
+    "slot": "tpmstate0",
+    "storage": "lab-vms",
+    "volume": "vm-501-disk-1",
+    "size": "4M",
+    "lv_data_pct": null,
+    "used_gib_est": null,
+    "used_note": "unavailable: LV inactive (stopped guest), no data% from lvs"
+   }
+  ],
+  "passthrough": [],
+  "tags": "gaming;terraform;windows;workstation",
+  "description_first_line": null,
+  "lock": null,
+  "template": null,
+  "ha_state": null,
+  "uptime_s": 0,
+  "cpu_now_fraction": 0,
+  "mem_used_bytes_now": 0,
+  "agent": "1",
+  "machine": "pc-q35-11.0+pve2",
+  "bios": "ovmf",
+  "startup": null,
+  "net": [
+   "virtio,bridge=vmbr0,firewall=1"
+  ],
+  "used_thin_gib_est": null
+ },
+ {
+  "vmid": 502,
+  "name": "w11-dev",
+  "type": "qemu",
+  "node": "pve-compute",
+  "status": "stopped",
+  "onboot": "0",
+  "vcpu": 16,
+  "sockets": 1,
+  "cores_per_socket": 16,
+  "cpu_type": "host",
+  "numa": "0",
+  "memory_mib": 8216,
+  "balloon_min_mib": "0",
+  "disks": [
+   {
+    "slot": "efidisk0",
+    "storage": "lab-vms",
+    "volume": "vm-502-disk-0",
+    "size": "4M",
+    "lv_data_pct": null,
+    "used_gib_est": null,
+    "used_note": "unavailable: LV inactive (stopped guest), no data% from lvs"
+   },
+   {
+    "slot": "scsi0",
+    "storage": "lab-vms",
+    "volume": "vm-502-disk-1",
+    "size": "160G",
+    "lv_data_pct": null,
+    "used_gib_est": null,
+    "used_note": "unavailable: LV inactive (stopped guest), no data% from lvs"
+   },
+   {
+    "slot": "tpmstate0",
+    "storage": "lab-vms",
+    "volume": "vm-502-disk-2",
+    "size": "4M",
+    "lv_data_pct": null,
+    "used_gib_est": null,
+    "used_note": "unavailable: LV inactive (stopped guest), no data% from lvs"
+   }
+  ],
+  "passthrough": [],
+  "tags": "dev;terraform;windows;workstation",
+  "description_first_line": null,
+  "lock": null,
+  "template": null,
+  "ha_state": null,
+  "uptime_s": 0,
+  "cpu_now_fraction": 0,
+  "mem_used_bytes_now": 0,
+  "agent": "1",
+  "machine": "pc-q35-11.0+pve2",
+  "bios": "ovmf",
+  "startup": null,
+  "net": [
+   "virtio,bridge=vmbr0,firewall=1"
+  ],
+  "used_thin_gib_est": null
+ },
+ {
+  "vmid": 700,
+  "name": "w10-d2services",
+  "type": "qemu",
+  "node": "pve-compute",
+  "status": "stopped",
+  "onboot": "0",
+  "vcpu": 6,
+  "sockets": 1,
+  "cores_per_socket": 6,
+  "cpu_type": "x86-64-v2-AES",
+  "numa": "0",
+  "memory_mib": 6160,
+  "balloon_min_mib": "default(=memory)",
+  "disks": [
+   {
+    "slot": "efidisk0",
+    "storage": "lab-vms",
+    "volume": "vm-700-disk-0",
+    "size": "4M",
+    "lv_data_pct": null,
+    "used_gib_est": null,
+    "used_note": "unavailable: LV inactive (stopped guest), no data% from lvs"
+   },
+   {
+    "slot": "scsi0",
+    "storage": "lab-vms",
+    "volume": "vm-700-disk-1",
+    "size": "64G",
+    "lv_data_pct": null,
+    "used_gib_est": null,
+    "used_note": "unavailable: LV inactive (stopped guest), no data% from lvs"
+   },
+   {
+    "slot": "scsi1",
+    "volume": "cdrom",
+    "storage": "media",
+    "size": null
+   }
+  ],
+  "passthrough": [],
+  "tags": null,
+  "description_first_line": null,
+  "lock": null,
+  "template": null,
+  "ha_state": null,
+  "uptime_s": 0,
+  "cpu_now_fraction": 0,
+  "mem_used_bytes_now": 0,
+  "agent": "1",
+  "machine": "pc-q35-11.0+pve2",
+  "bios": "ovmf",
+  "startup": null,
+  "net": [
+   "virtio,bridge=vmbr0,firewall=1"
+  ],
+  "used_thin_gib_est": null
+ },
+ {
+  "vmid": 701,
+  "name": "w10-d2farmers",
+  "type": "qemu",
+  "node": "pve-compute",
+  "status": "stopped",
+  "onboot": "0",
+  "vcpu": 14,
+  "sockets": 1,
+  "cores_per_socket": 14,
+  "cpu_type": "x86-64-v2-AES",
+  "numa": "0",
+  "memory_mib": 24576,
+  "balloon_min_mib": "default(=memory)",
+  "disks": [
+   {
+    "slot": "efidisk0",
+    "storage": "lab-vms",
+    "volume": "vm-701-disk-0",
+    "size": "4M",
+    "lv_data_pct": null,
+    "used_gib_est": null,
+    "used_note": "unavailable: LV inactive (stopped guest), no data% from lvs"
+   },
+   {
+    "slot": "scsi0",
+    "storage": "lab-vms",
+    "volume": "vm-701-disk-1",
+    "size": "64G",
+    "lv_data_pct": null,
+    "used_gib_est": null,
+    "used_note": "unavailable: LV inactive (stopped guest), no data% from lvs"
+   },
+   {
+    "slot": "scsi1",
+    "volume": "cdrom",
+    "storage": "media",
+    "size": null
+   }
+  ],
+  "passthrough": [],
+  "tags": null,
+  "description_first_line": null,
+  "lock": null,
+  "template": null,
+  "ha_state": null,
+  "uptime_s": 0,
+  "cpu_now_fraction": 0,
+  "mem_used_bytes_now": 0,
+  "agent": "1",
+  "machine": "pc-q35-11.0+pve2",
+  "bios": "ovmf",
+  "startup": null,
+  "net": [
+   "virtio,bridge=vmbr0,firewall=1"
+  ],
+  "used_thin_gib_est": null
+ },
+ {
+  "vmid": 901,
+  "name": "lab-disp-01",
+  "type": "qemu",
+  "node": "pve-lab",
+  "status": "stopped",
+  "onboot": "0",
+  "vcpu": 2,
+  "sockets": 1,
+  "cores_per_socket": 2,
+  "cpu_type": "x86-64-v2-AES",
+  "numa": "0",
+  "memory_mib": 2048,
+  "balloon_min_mib": "0",
+  "disks": [
+   {
+    "slot": "ide2",
+    "volume": "cdrom",
+    "storage": "media",
+    "size": null
+   },
+   {
+    "slot": "scsi0",
+    "storage": "local-lvm",
+    "volume": "vm-901-disk-0",
+    "size": "16G",
+    "lv_data_pct": null,
+    "used_gib_est": null,
+    "used_note": "unavailable: LV inactive (stopped guest), no data% from lvs"
+   }
+  ],
+  "passthrough": [],
+  "tags": "disposable;terraform",
+  "description_first_line": "Disposable VM, lease e191c607-28c4-4617-9b77-0894711b874f. Managed by scripts/disposable-vm.py (homelab-iac terraform/stacks/disposable-vm);",
+  "lock": null,
+  "template": "0",
+  "ha_state": null,
+  "uptime_s": 0,
+  "cpu_now_fraction": 0,
+  "mem_used_bytes_now": 0,
+  "agent": "enabled=1,fstrim_cloned_disks=0,type=virtio",
+  "machine": "q35",
+  "bios": "seabios",
+  "startup": null,
+  "net": [
+   "virtio,bridge=vmbr0,firewall=1"
+  ],
+  "used_thin_gib_est": null
+ }
+]
