@@ -2074,6 +2074,10 @@
           "field": "related_decisions"
         },
         {
+          "from": "ARCH-security-operations-platform",
+          "field": "related"
+        },
+        {
           "from": "GUIDE-adding-a-service",
           "field": "related"
         },
@@ -2425,6 +2429,10 @@
           "field": "related"
         },
         {
+          "from": "ADR-033",
+          "field": "related"
+        },
+        {
           "from": "ARCH-backup-and-recovery",
           "field": "related"
         },
@@ -2450,6 +2458,14 @@
         },
         {
           "from": "ARCH-kiosk-display",
+          "field": "related_decisions"
+        },
+        {
+          "from": "ARCH-security-operations-platform",
+          "field": "related"
+        },
+        {
+          "from": "ARCH-security-operations-platform",
           "field": "related_decisions"
         },
         {
@@ -2639,6 +2655,10 @@
         },
         {
           "from": "ADR-031",
+          "field": "related"
+        },
+        {
+          "from": "ADR-033",
           "field": "related"
         },
         {
@@ -3885,6 +3905,68 @@
       ]
     },
     {
+      "id": "ADR-033",
+      "title": "Suricata on pfSense is a passive IDS on the LAN; its EVE events go through syslog-ng over TCP to Alloy",
+      "summary": "Native Suricata package on pfSense's LAN, IDS only, ET Open; EVE file sent by the syslog-ng package over TCP to Alloy; pfSense's syslogd rejected (1024-byte forwarding limit).",
+      "importance": 4,
+      "lifecycle": "active",
+      "topics": [],
+      "applies_to": [],
+      "source_paths": [],
+      "last_verified": null,
+      "review_after": null,
+      "type": "decision",
+      "status": "proposed",
+      "path": "docs/decisions/ADR-033-suricata-on-pfsense-is-a-passive-ids-on-the-lan-its-eve-event.md",
+      "tags": [
+        "decision",
+        "security",
+        "ids",
+        "suricata",
+        "pfsense",
+        "observability",
+        "syslog"
+      ],
+      "component": "security-operations",
+      "technology": null,
+      "priority": null,
+      "milestone": null,
+      "source": null,
+      "version": null,
+      "headings": [
+        "Suricata on pfSense is a passive IDS on the LAN; its EVE events go through syslog-ng over TCP to Alloy",
+        "Context",
+        "Decision",
+        "Consequences",
+        "Alternatives considered"
+      ],
+      "relations": {
+        "related": [
+          "ARCH-security-operations-platform",
+          "GUIDE-suricata-ids-activation",
+          "ADR-020",
+          "ADR-021",
+          "GUIDE-firewall-log-pipeline",
+          "REF-pfsense-pkg-suricata-7-0-settings-eve-output-and-log-management",
+          "REF-freebsd-syslogd-forward-length-and-pfsense-syslog-ng-package"
+        ]
+      },
+      "backrefs": [
+        {
+          "from": "ARCH-security-operations-platform",
+          "field": "related"
+        },
+        {
+          "from": "ARCH-security-operations-platform",
+          "field": "related_decisions"
+        },
+        {
+          "from": "GUIDE-suricata-ids-activation",
+          "field": "related"
+        }
+      ]
+    },
+    {
       "id": "ARCH-backup-and-recovery",
       "title": "Backup and recovery: what covers each service, in which order it comes back, and what still has one copy",
       "summary": "Per service: data, backup mechanism, consistency, restore and its order, state, and whether a copy outside backup-pool is needed; the one-disk failure domain; follow-ups",
@@ -4897,6 +4979,103 @@
         },
         {
           "from": "TASK-030",
+          "field": "related"
+        }
+      ]
+    },
+    {
+      "id": "ARCH-security-operations-platform",
+      "title": "Security operations platform: Suricata on pfSense as a passive IDS, everything else outside",
+      "summary": "Directive AG phase 1: Suricata as a passive IDS on pfSense's LAN, EVE via syslog-ng over TCP to Alloy and Loki; interface choice, visibility limits, IPv4/IPv6, duplicates, forwarding options.",
+      "importance": 4,
+      "lifecycle": "active",
+      "topics": [
+        "security-operations",
+        "suricata",
+        "eve",
+        "ids",
+        "syslog-ng",
+        "threat-intelligence",
+        "geoip",
+        "pfsense"
+      ],
+      "applies_to": [],
+      "source_paths": [
+        "services/suricata/suricata.yaml",
+        "services/observability/suricata-eve.alloy",
+        "tests/suricata-eve.py"
+      ],
+      "last_verified": null,
+      "review_after": null,
+      "type": "architecture",
+      "status": "active",
+      "path": "docs/architecture/security-operations-platform.md",
+      "tags": [
+        "architecture",
+        "security",
+        "ids",
+        "suricata",
+        "pfsense",
+        "observability",
+        "loki",
+        "alloy"
+      ],
+      "component": "security-operations",
+      "technology": null,
+      "priority": null,
+      "milestone": null,
+      "source": null,
+      "version": null,
+      "headings": [
+        "Security operations platform: Suricata on pfSense as a passive IDS, everything else outside",
+        "Overview",
+        "Structure",
+        "Which interface first: the LAN",
+        "The pipeline on the observability VM",
+        "What is automated, what is native",
+        "Key flows",
+        "Event forwarding",
+        "Duplicates",
+        "Constraints",
+        "Visibility limits",
+        "IPv4 and IPv6",
+        "Later phases"
+      ],
+      "relations": {
+        "related": [
+          "ADR-033",
+          "ADR-020",
+          "ADR-017",
+          "GUIDE-suricata-ids-activation",
+          "GUIDE-firewall-log-pipeline",
+          "REF-pfsense-pkg-suricata-7-0-settings-eve-output-and-log-management",
+          "REF-freebsd-syslogd-forward-length-and-pfsense-syslog-ng-package",
+          "REF-alloy-1-22-loki-source-syslog-stage-geoip-and-structured-met"
+        ],
+        "related_decisions": [
+          "ADR-033",
+          "ADR-020"
+        ],
+        "related_implementations": [
+          "services/suricata/suricata.yaml",
+          "services/observability/suricata-eve.alloy",
+          "ansible/roles/observability/templates/firewall.nft.j2",
+          "tests/suricata-eve.py",
+          "tests/fixtures/suricata-eve.json"
+        ],
+        "source_paths": [
+          "services/suricata/suricata.yaml",
+          "services/observability/suricata-eve.alloy",
+          "tests/suricata-eve.py"
+        ]
+      },
+      "backrefs": [
+        {
+          "from": "ADR-033",
+          "field": "related"
+        },
+        {
+          "from": "GUIDE-suricata-ids-activation",
           "field": "related"
         }
       ]
@@ -6081,7 +6260,19 @@
       },
       "backrefs": [
         {
+          "from": "ADR-033",
+          "field": "related"
+        },
+        {
+          "from": "ARCH-security-operations-platform",
+          "field": "related"
+        },
+        {
           "from": "GUIDE-alerts",
+          "field": "related"
+        },
+        {
+          "from": "GUIDE-suricata-ids-activation",
           "field": "related"
         }
       ]
@@ -7592,6 +7783,10 @@
           "field": "related"
         },
         {
+          "from": "GUIDE-suricata-ids-activation",
+          "field": "related"
+        },
+        {
           "from": "INV-tooling-inventory-of-scripts-repetition-and-extraction-candi",
           "field": "related"
         },
@@ -8894,6 +9089,103 @@
       ],
       "relations": {},
       "backrefs": []
+    },
+    {
+      "id": "GUIDE-suricata-ids-activation",
+      "title": "Suricata IDS on pfSense: baseline, staged activation, acceptance and rollback",
+      "summary": "Switching on the passive IDS of ADR-033: resource baseline and thresholds, four stages with non-disruptive validation, rollback, and the text of the operator's decision work package.",
+      "importance": 3,
+      "lifecycle": "active",
+      "topics": [
+        "suricata",
+        "activation",
+        "baseline",
+        "acceptance",
+        "rollback",
+        "operator-decision",
+        "syslog-ng"
+      ],
+      "applies_to": [],
+      "source_paths": [
+        "services/suricata/suricata.yaml",
+        "services/observability/suricata-eve.alloy",
+        "services/observability/infrastructure.alloy",
+        "ansible/roles/observability/templates/firewall.nft.j2",
+        "tests/suricata-eve.py"
+      ],
+      "last_verified": null,
+      "review_after": null,
+      "type": "guide",
+      "status": "draft",
+      "path": "docs/guides/suricata-ids-activation.md",
+      "tags": [
+        "guide",
+        "security",
+        "ids",
+        "suricata",
+        "pfsense",
+        "observability",
+        "acceptance"
+      ],
+      "component": null,
+      "technology": null,
+      "priority": null,
+      "milestone": null,
+      "source": null,
+      "version": null,
+      "headings": [
+        "Suricata IDS on pfSense: baseline, staged activation, acceptance and rollback",
+        "Measurements",
+        "processor busy, % of all 8 threads",
+        "the busiest thread, %",
+        "memory available (free + inactive + laundry), bytes; wired; swap used",
+        "LAN and WAN traffic and drops",
+        "capture loss over 24 h, from the last stats event's counters (both are totals since start)",
+        "alerts per hour by severity, and what must stay empty",
+        "Baseline and thresholds",
+        "Stages",
+        "Stage 0: receiver ready, baseline (lead; nothing on pfSense)",
+        "Stage 1: Suricata on the LAN (operator, pfSense web interface)",
+        "Stage 2: forwarding (operator, pfSense web interface)",
+        "Stage 3: observation and tuning (seven days)",
+        "Stage 4: later, each with its own decision",
+        "Rollback",
+        "Operator decision work package",
+        "Question / Decision",
+        "Why it matters",
+        "What has been implemented",
+        "What is going to happen",
+        "Recommendation",
+        "How to answer",
+        "Tests"
+      ],
+      "relations": {
+        "related": [
+          "ADR-033",
+          "ARCH-security-operations-platform",
+          "GUIDE-firewall-log-pipeline",
+          "REF-pfsense-pkg-suricata-7-0-settings-eve-output-and-log-management",
+          "REF-freebsd-syslogd-forward-length-and-pfsense-syslog-ng-package",
+          "GUIDE-openproject-structure"
+        ],
+        "source_paths": [
+          "services/suricata/suricata.yaml",
+          "services/observability/suricata-eve.alloy",
+          "services/observability/infrastructure.alloy",
+          "ansible/roles/observability/templates/firewall.nft.j2",
+          "tests/suricata-eve.py"
+        ]
+      },
+      "backrefs": [
+        {
+          "from": "ADR-033",
+          "field": "related"
+        },
+        {
+          "from": "ARCH-security-operations-platform",
+          "field": "related"
+        }
+      ]
     },
     {
       "id": "GUIDE-topology-views",
@@ -13133,6 +13425,10 @@
       },
       "backrefs": [
         {
+          "from": "ARCH-security-operations-platform",
+          "field": "related"
+        },
+        {
           "from": "GUIDE-firewall-log-pipeline",
           "field": "related"
         }
@@ -13634,6 +13930,69 @@
         },
         {
           "from": "GUIDE-ci-runners-the-pool-the-publication-process-rebuild-and-capa",
+          "field": "related"
+        }
+      ]
+    },
+    {
+      "id": "REF-freebsd-syslogd-forward-length-and-pfsense-syslog-ng-package",
+      "title": "FreeBSD syslogd's forwarding length on pfSense, and the pfSense syslog-ng package 1.16",
+      "summary": "Why EVE JSON cannot pass pfSense's syslogd (forwarded messages cut at 1024 bytes, no -M); the syslog-ng package's settings and raw objects; Alloy's TCP syslog listener with octet counting.",
+      "importance": 3,
+      "lifecycle": "active",
+      "topics": [],
+      "applies_to": [],
+      "source_paths": [],
+      "last_verified": null,
+      "review_after": null,
+      "type": "api-reference",
+      "status": "current",
+      "path": "docs/reference/external/freebsd-syslogd-forward-length-and-pfsense-syslog-ng-package.md",
+      "tags": [
+        "reference",
+        "external",
+        "pfsense",
+        "freebsd",
+        "syslog",
+        "syslog-ng",
+        "alloy",
+        "security"
+      ],
+      "component": null,
+      "technology": "FreeBSD syslogd, pfSense CE syslog configuration, pfSense-pkg-syslog-ng, Grafana Alloy",
+      "priority": null,
+      "milestone": null,
+      "source": "https://github.com/freebsd/freebsd-src/blob/main/usr.sbin/syslogd/syslogd.c",
+      "version": "FreeBSD src main (usr.sbin/syslogd, lib/libc/gen/syslog.c) read 2026-12-12; pfSense src/etc/inc/syslog.inc master read 2026-12-12; pfSense-pkg-syslog-ng 1.16.5 (pfsense/FreeBSD-ports devel); Alloy 1.22.0",
+      "headings": [
+        "FreeBSD syslogd's forwarding length on pfSense, and the pfSense syslog-ng package 1.16",
+        "Purpose",
+        "Endpoint or function",
+        "Parameters",
+        "Request",
+        "Response",
+        "Usage example",
+        "Known limitations",
+        "Verification"
+      ],
+      "relations": {
+        "related_implementations": [
+          "services/suricata/suricata.yaml",
+          "services/observability/suricata-eve.alloy",
+          "tests/suricata-eve.py"
+        ]
+      },
+      "backrefs": [
+        {
+          "from": "ADR-033",
+          "field": "related"
+        },
+        {
+          "from": "ARCH-security-operations-platform",
+          "field": "related"
+        },
+        {
+          "from": "GUIDE-suricata-ids-activation",
           "field": "related"
         }
       ]
@@ -14540,6 +14899,66 @@
       "backrefs": [
         {
           "from": "GUIDE-firewall-log-pipeline",
+          "field": "related"
+        }
+      ]
+    },
+    {
+      "id": "REF-pfsense-pkg-suricata-7-0-settings-eve-output-and-log-management",
+      "title": "pfSense-pkg-suricata 7.0: settings, blocking options, EVE output and log management",
+      "summary": "The Suricata package's configuration keys and form labels, its blocking options, EVE outputs, log rotation and rule updates; read from the package source 7.0.8_13 (offered as 7.0.10).",
+      "importance": 3,
+      "lifecycle": "active",
+      "topics": [],
+      "applies_to": [],
+      "source_paths": [],
+      "last_verified": null,
+      "review_after": null,
+      "type": "api-reference",
+      "status": "current",
+      "path": "docs/reference/external/pfsense-pkg-suricata-7-0-settings-eve-output-and-log-management.md",
+      "tags": [
+        "reference",
+        "external",
+        "pfsense",
+        "suricata",
+        "ids",
+        "security"
+      ],
+      "component": null,
+      "technology": "pfSense-pkg-suricata (pfSense CE), Suricata",
+      "priority": null,
+      "milestone": null,
+      "source": "https://github.com/pfsense/FreeBSD-ports/tree/devel/security/pfSense-pkg-suricata",
+      "version": "package source 7.0.8_13 (pfsense/FreeBSD-ports devel, read 2026-12-12); offered on the site's pfSense CE 2.9.0: 7.0.10 with suricata 8.0.7",
+      "headings": [
+        "pfSense-pkg-suricata 7.0: settings, blocking options, EVE output and log management",
+        "Purpose",
+        "Endpoint or function",
+        "Parameters",
+        "Request",
+        "Response",
+        "Usage example",
+        "Known limitations",
+        "Verification"
+      ],
+      "relations": {
+        "related_implementations": [
+          "services/suricata/suricata.yaml",
+          "tests/suricata-eve.py"
+        ]
+      },
+      "backrefs": [
+        {
+          "from": "ADR-033",
+          "field": "related"
+        },
+        {
+          "from": "ARCH-security-operations-platform",
+          "field": "related"
+        },
+        {
+          "from": "GUIDE-suricata-ids-activation",
           "field": "related"
         }
       ]
@@ -24762,6 +25181,7 @@
       "REF-forgejo-17-actions-workflows-of-fork-pull-requests-need-appr",
       "REF-forgejo-actions-17-0-artifact-actions-and-job-logs",
       "REF-forgejo-actions-17-runs-jobs-and-runner-queues-for-ci-metric",
+      "REF-freebsd-syslogd-forward-length-and-pfsense-syslog-ng-package",
       "REF-garage-v2-admin-api",
       "REF-grafana-13-3-1-playlist-resource-api-and-service-accounts",
       "REF-homepage-v2-8-0-service-widgets-credentials-each-needs",
@@ -24772,6 +25192,7 @@
       "REF-openproject-18-admin-forms",
       "REF-openproject-api-v3",
       "REF-pfsense-2-9-filterlog-format-and-remote-logging",
+      "REF-pfsense-pkg-suricata-7-0-settings-eve-output-and-log-management",
       "REF-proxmox-pci-usb-mapping-and-radeon-680m-passthrough",
       "REF-renovate-45-14-1-the-run-report-reporttype-file-and-what-it",
       "REF-truenas-25-10-7-api-boot-pool-apps-pool-and-firmware-entries",
@@ -24786,6 +25207,7 @@
       "ARCH-dokulab-program",
       "ARCH-kiosk-display",
       "ARCH-platform",
+      "ARCH-security-operations-platform",
       "ARCH-topology-in-grafana",
       "ARCH-windmill-forms-for-homelab-iac"
     ],
@@ -24828,7 +25250,8 @@
       "ADR-029",
       "ADR-030",
       "ADR-031",
-      "ADR-032"
+      "ADR-032",
+      "ADR-033"
     ],
     "guide": [
       "GUIDE-adding-a-service",
@@ -24873,6 +25296,7 @@
       "GUIDE-rack-display-kiosk",
       "GUIDE-security-dashboards",
       "GUIDE-shared-building-blocks",
+      "GUIDE-suricata-ids-activation",
       "GUIDE-topology-views",
       "GUIDE-tracing-a-failed-request",
       "GUIDE-truenas-metrics-alerts-and-apps-as-files",
@@ -25088,6 +25512,9 @@
     ]
   },
   "by_tag": {
+    "acceptance": [
+      "GUIDE-suricata-ids-activation"
+    ],
     "access": [
       "TASK-007"
     ],
@@ -25132,9 +25559,11 @@
       "TASK-104"
     ],
     "alloy": [
+      "ARCH-security-operations-platform",
       "GUIDE-firewall-log-pipeline",
       "REF-alloy-1-22-loki-source-syslog-stage-geoip-and-structured-met",
       "REF-alloy-1-22-prometheus-exporter-blackbox-target-labels-and-wh",
+      "REF-freebsd-syslogd-forward-length-and-pfsense-syslog-ng-package",
       "TASK-020",
       "TASK-120"
     ],
@@ -25159,6 +25588,7 @@
       "ARCH-dokulab-program",
       "ARCH-kiosk-display",
       "ARCH-platform",
+      "ARCH-security-operations-platform",
       "ARCH-topology-in-grafana",
       "ARCH-windmill-forms-for-homelab-iac",
       "GUIDE-map-architecture",
@@ -25369,7 +25799,8 @@
       "ADR-024",
       "ADR-025",
       "ADR-026",
-      "ADR-032"
+      "ADR-032",
+      "ADR-033"
     ],
     "decisions": [
       "GUIDE-map-decisions"
@@ -25456,6 +25887,7 @@
       "REF-forgejo-actions-17-0-artifact-actions-and-job-logs",
       "REF-forgejo-actions-17-runs-jobs-and-runner-queues-for-ci-metric",
       "REF-forgejo-runner-13-0-0-configuration-capacity-timeouts-contai",
+      "REF-freebsd-syslogd-forward-length-and-pfsense-syslog-ng-package",
       "REF-garage-v2-admin-api",
       "REF-grafana-13-3-1-playlist-resource-api-and-service-accounts",
       "REF-grafana-13-node-graph-and-sql-expressions-for-topology",
@@ -25472,6 +25904,7 @@
       "REF-openproject-18-admin-forms",
       "REF-openproject-api-v3",
       "REF-pfsense-2-9-filterlog-format-and-remote-logging",
+      "REF-pfsense-pkg-suricata-7-0-settings-eve-output-and-log-management",
       "REF-pgbackrest-2-60-s3-repository-on-garage-encryption-and-patro",
       "REF-plane-external-s3-garage",
       "REF-proxmox-backup-server-4-2-unattended-installation-proxmox-ba",
@@ -25511,6 +25944,9 @@
     ],
     "forward-auth": [
       "TASK-027"
+    ],
+    "freebsd": [
+      "REF-freebsd-syslogd-forward-length-and-pfsense-syslog-ng-package"
     ],
     "garage": [
       "ADR-023",
@@ -25584,6 +26020,7 @@
       "GUIDE-rack-display-kiosk",
       "GUIDE-security-dashboards",
       "GUIDE-shared-building-blocks",
+      "GUIDE-suricata-ids-activation",
       "GUIDE-topology-views",
       "GUIDE-tracing-a-failed-request",
       "GUIDE-truenas-metrics-alerts-and-apps-as-files",
@@ -25643,6 +26080,12 @@
     ],
     "identity": [
       "GUIDE-map-identity"
+    ],
+    "ids": [
+      "ADR-033",
+      "ARCH-security-operations-platform",
+      "GUIDE-suricata-ids-activation",
+      "REF-pfsense-pkg-suricata-7-0-settings-eve-output-and-log-management"
     ],
     "incident": [
       "INV-pve-core-outage-of-2026-12-07-resilience-assessment"
@@ -25755,6 +26198,7 @@
       "TASK-103"
     ],
     "loki": [
+      "ARCH-security-operations-platform",
       "GUIDE-firewall-log-pipeline",
       "GUIDE-tracing-a-failed-request",
       "REF-alloy-1-22-loki-source-syslog-stage-geoip-and-structured-met",
@@ -25877,12 +26321,15 @@
     "observability": [
       "ADR-026",
       "ADR-032",
+      "ADR-033",
+      "ARCH-security-operations-platform",
       "ARCH-topology-in-grafana",
       "GUIDE-alerts",
       "GUIDE-firewall-log-pipeline",
       "GUIDE-name-resolution-on-guests",
       "GUIDE-operating-system-patching",
       "GUIDE-rack-display-kiosk",
+      "GUIDE-suricata-ids-activation",
       "GUIDE-topology-views",
       "GUIDE-tracing-a-failed-request",
       "M026",
@@ -26018,8 +26465,13 @@
       "TASK-118"
     ],
     "pfsense": [
+      "ADR-033",
+      "ARCH-security-operations-platform",
       "GUIDE-firewall-log-pipeline",
-      "REF-pfsense-2-9-filterlog-format-and-remote-logging"
+      "GUIDE-suricata-ids-activation",
+      "REF-freebsd-syslogd-forward-length-and-pfsense-syslog-ng-package",
+      "REF-pfsense-2-9-filterlog-format-and-remote-logging",
+      "REF-pfsense-pkg-suricata-7-0-settings-eve-output-and-log-management"
     ],
     "pgbackrest": [
       "ARCH-backup-and-recovery",
@@ -26234,6 +26686,7 @@
       "REF-forgejo-actions-17-0-artifact-actions-and-job-logs",
       "REF-forgejo-actions-17-runs-jobs-and-runner-queues-for-ci-metric",
       "REF-forgejo-runner-13-0-0-configuration-capacity-timeouts-contai",
+      "REF-freebsd-syslogd-forward-length-and-pfsense-syslog-ng-package",
       "REF-garage-v2-admin-api",
       "REF-grafana-13-3-1-playlist-resource-api-and-service-accounts",
       "REF-grafana-13-node-graph-and-sql-expressions-for-topology",
@@ -26250,6 +26703,7 @@
       "REF-openproject-18-admin-forms",
       "REF-openproject-api-v3",
       "REF-pfsense-2-9-filterlog-format-and-remote-logging",
+      "REF-pfsense-pkg-suricata-7-0-settings-eve-output-and-log-management",
       "REF-pgbackrest-2-60-s3-repository-on-garage-encryption-and-patro",
       "REF-plane-external-s3-garage",
       "REF-proxmox-backup-server-4-2-unattended-installation-proxmox-ba",
@@ -26362,13 +26816,18 @@
       "ADR-008",
       "ADR-025",
       "ADR-028",
+      "ADR-033",
+      "ARCH-security-operations-platform",
       "GUIDE-firewall-log-pipeline",
+      "GUIDE-suricata-ids-activation",
       "GUIDE-vulnerability-lookup",
       "INV-remote-validation-capacity-for-merge-candidates-and-its-trus",
       "REF-alloy-1-22-loki-source-syslog-stage-geoip-and-structured-met",
       "REF-forgejo-17-actions-workflows-of-fork-pull-requests-need-appr",
+      "REF-freebsd-syslogd-forward-length-and-pfsense-syslog-ng-package",
       "REF-loki-3-6-ruler-recording-rules-and-remote-write-to-victoriam",
       "REF-pfsense-2-9-filterlog-format-and-remote-logging",
+      "REF-pfsense-pkg-suricata-7-0-settings-eve-output-and-log-management",
       "REF-vulnerability-lookup-7-3-0-deployment-feeders-api-and-metrics",
       "TASK-048",
       "TASK-096",
@@ -26427,6 +26886,19 @@
       "INV-engineering-audit-2026-12-part-2-packaging-releases-ci-cd-pe",
       "TASK-113",
       "TASK-119"
+    ],
+    "suricata": [
+      "ADR-033",
+      "ARCH-security-operations-platform",
+      "GUIDE-suricata-ids-activation",
+      "REF-pfsense-pkg-suricata-7-0-settings-eve-output-and-log-management"
+    ],
+    "syslog": [
+      "ADR-033",
+      "REF-freebsd-syslogd-forward-length-and-pfsense-syslog-ng-package"
+    ],
+    "syslog-ng": [
+      "REF-freebsd-syslogd-forward-length-and-pfsense-syslog-ng-package"
     ],
     "terraform": [
       "ADR-003"

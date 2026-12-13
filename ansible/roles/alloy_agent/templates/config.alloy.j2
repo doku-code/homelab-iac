@@ -397,4 +397,6 @@ loki.process "journal" {
 {{ lookup('ansible.builtin.file', alloy_agent_infrastructure_dir ~ '/infrastructure.alloy') }}
 
 {{ lookup('ansible.builtin.file', alloy_agent_infrastructure_dir ~ '/firewall-log.alloy') }}
+
+{{ lookup('ansible.builtin.file', alloy_agent_infrastructure_dir ~ '/suricata-eve.alloy') }}
 {% endif %}

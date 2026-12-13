@@ -54,5 +54,13 @@ spec:
         auto:
           method: cronJob
       metrics:
-        enabled: [dns, drop, tcp, flow, port-distribution, icmp]
+        # flow carries the workload on each side (operator's decision on #428, ADR-032): which workload talks to
+        # which, for the applications view. Its series are bounded by the pairs seen, not by addresses or pods.
+        enabled:
+          - dns
+          - drop
+          - tcp
+          - "flow:sourceContext=workload-name|reserved-identity;destinationContext=workload-name|reserved-identity"
+          - port-distribution
+          - icmp
 {% endif %}

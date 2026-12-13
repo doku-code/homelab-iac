@@ -563,27 +563,19 @@ const status = (option) => option.graphic.find((g) => g.id === 'status').style.t
   for (const [name, series] of Object.entries(shapes)) {
     const option = await run(series);
     first = first || option;
-    assert.deepEqual(option.series.map((s) => [s.id, s.type]), [['arcs', 'lines'], ['locations', 'scatter'], ['site', 'scatter']], name);
+    assert.deepEqual(option.series.map((s) => [s.id, s.type]), [['locations', 'scatter'], ['site', 'scatter']], `${name}: points and the site, no arcs`);
     const points = by(option, 'locations').data;
-    const arcs = by(option, 'arcs').data;
     assert.equal(points.length, 120, name);
-    assert.equal(arcs.length, 50, `${name}: arcs from the 50 busiest`);
     // The busiest first: its point is the cap, the five busiest are red, the rest amber, nothing else is coloured.
     assert.equal(points[0].symbolSize, 26, name);
     assert.deepEqual(points.map((p) => p.itemStyle.color).slice(0, 7), ['#ff4d4f', '#ff4d4f', '#ff4d4f', '#ff4d4f', '#ff4d4f', '#ffb020', '#ffb020'], name);
-    assert.deepEqual(arcs.map((a) => a.lineStyle.color).slice(3, 7), ['#ff4d4f', '#ff4d4f', '#ffb020', '#ffb020'], name);
     // A square-root scale: four times the events, twice the share of the way from the smallest to the cap.
     const sizes = points.map((p) => p.symbolSize);
     assert(sizes.every((s) => s >= 4 && s <= 26) && sizes.every((s, i) => i === 0 || s <= sizes[i - 1]), `${name}: sizes within the cap, by events`);
     const quarter = list.findIndex((p) => p.events <= list[0].events / 4);
     assert(Math.abs((sizes[quarter] - 4) / (26 - 4) - Math.sqrt(list[quarter].events / list[0].events)) < 1e-9, `${name}: square root`);
-    const widths = arcs.map((a) => a.lineStyle.width);
-    assert(widths.every((w, i) => i === 0 || w <= widths[i - 1]) && widths[0] === 3 && widths.at(-1) >= 0.8, `${name}: arcs by events`);
-    assert(arcs.every((a) => a.lineStyle.opacity > 0 && a.lineStyle.opacity <= 0.8));
-    // Every arc ends at the site; the site is the dashboard's constant.
-    assert(arcs.every((a) => a.coords.length === 2 && a.coords[1][0] === -73.6 && a.coords[1][1] === 45.5), name);
     assert.deepEqual(by(option, 'site').data, [{ value: [-73.6, 45.5] }]);
-    assert.match(status(option), new RegExp(`^${total} events at 120 locations  ·  arcs from the 50 busiest  ·  `), name);
+    assert.match(status(option), new RegExp(`^${total} events at 120 locations  ·  `), name);
     assert(!/without location/.test(status(option)), name);
     // The same picture whatever the shape of the answer.
     assert.deepEqual(JSON.parse(JSON.stringify(option)), JSON.parse(JSON.stringify(first)), `${name}: the same option`);
@@ -637,7 +629,7 @@ const status = (option) => option.graphic.find((g) => g.id === 'status').style.t
 
   // ---- Another panel: the filters give nothing, or give events that have no location. ----
   let option = await run([]);
-  assert.deepEqual([by(option, 'arcs').data, by(option, 'locations').data], [[], []]);
+  assert.deepEqual(by(option, 'locations').data, []);
   assert.match(status(option), /^No event with a location for these filters  ·  /);
   option = await run([{ refId: 'A', length: 0, fields: [{ name: 'Time', type: 'time', values: [] }, { name: 'Value', type: 'number', values: [], labels: {} }] }]);
   assert.deepEqual(by(option, 'locations').data, []);
@@ -647,7 +639,7 @@ const status = (option) => option.graphic.find((g) => g.id === 'status').style.t
   assert.match(status(option), /^No event with a location for these filters  ·  .*  ·  17 without location$/);
   option = await run(perSeries([{ lat: 'x', lon: '', events: 4 }, { lat: 10, lon: 20, events: 6, country: 'ZZ', city: 'a' }]));
   assert.equal(by(option, 'locations').data.length, 1);
-  assert.match(status(option), /^6 events at 1 locations  ·  arcs from the 1 busiest  ·  .*  ·  4 without location$/);
+  assert.match(status(option), /^6 events at 1 locations  ·  .*  ·  4 without location$/);
   // Frames of another query, a frame without labels or columns, zero counts: nothing breaks, nothing is drawn from them.
   option = await run([{ refId: 'B', length: 1, fields: [{ name: 'Value', type: 'number', values: [9], labels: { src_lat: '1', src_lon: '2' } }] },
                       { refId: 'A', length: 1, fields: [{ name: 'Value', type: 'number', values: [9], labels: { job: 'x' } }] },
@@ -658,8 +650,8 @@ const status = (option) => option.graphic.find((g) => g.id === 'status').style.t
   option = await run(table([{ lat: 10, lon: 20, events: 6, country: 'A', city: 'x' }, { lat: 10, lon: 20, events: 4, country: 'A', city: 'y' }]));
   assert.deepEqual(by(option, 'locations').data.map((p) => p.value), [[20, 10, 10]]);
   option = await run(table(places(300)));
-  assert.equal(by(option, 'arcs').data.length, 50);
-  assert.match(status(option), / at 300 locations \(the 300 busiest\)  ·  arcs from the 50 busiest/);
+  assert.equal(by(option, 'locations').data.length, 300);
+  assert.match(status(option), / at 300 locations \(the 300 busiest\)  ·  /);
   // The dashboard's constants move the site; missing ones fall back to the approximate default.
   constants = { '${site_lon}': '2.35', '${site_lat}': '48.85' };
   option = await run(table(list));

@@ -175,11 +175,11 @@ labels, and `.*` means any (an empty box matches only events without the field).
 
 - **Map:** Security Operations' map for the selected filters and range (work package #540), a Business Charts panel
   with the live map's geometry, colours, site marker and whole-world fit (below): a point per approximate location, the
-  300 with the most events, sized by a square root of its events up to a cap, and a curved arc to the site from each of
-  the 50 busiest, wider and stronger with its events; amber, red for the five busiest. It is an analysis view, not a
+  300 with the most events, sized by a square root of its events up to a cap; amber, red for the five busiest. Only the points
+  and the site's marker: no arcs (they belong to the live map). It is an analysis view, not a
   live one: drawn once per answer, nothing moves; the status line on the canvas gives the events and locations drawn and
   the range. No map tiles are requested from outside. The count beside it says how many events have a location; 0
-  beside events means no location data yet. Locations are approximate GeoIP estimates, the arcs are illustrative, and
+  beside events means no location data yet. Locations are approximate GeoIP estimates, and
   whether the events were blocked or allowed depends on the Action filter. Code: `services/observability/panels/firewall-map.js`,
   copied into the panel by `panels/build.py`; it accepts the answer of the instant query as a frame per location or as a
   table. No item has a name and the built-in tooltip is off (GHSA-fgmj-fm8m-jvvx, as for the live map).
