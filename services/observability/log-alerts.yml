@@ -55,7 +55,7 @@ groups:
       - alert: NodePreferenceEvictionsRepeated
         expr: >-
           sum by (evicted) (count_over_time({namespace="kube-system", container="descheduler"} |= "Evicted pod"
-          | regexp `pod="(?P<evicted>[a-z0-9-]+/[a-z0-9-]+?)(-[a-z0-9]{6,10})?-[a-z0-9]{5}"` [6h])) >= 3
+          | regexp `pod="(?P<evicted>[a-z0-9-]+/[a-z0-9-]+?)(-[a-z0-9]{6,10})?-[a-z0-9]{5}"` | evicted != "" [6h])) >= 3
         labels: {severity: warning}
         annotations:
           summary: "{{ $labels.evicted }} was evicted {{ $value }} times in 6 hours by the return to the preferred node: its preferred node may be full by requests (kubectl describe node; docs/guides/k3s-node-preferences-and-the-return-to-the-preferred-node.md)"
