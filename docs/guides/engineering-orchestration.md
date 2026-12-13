@@ -28,7 +28,7 @@ changes keep their existing gate: the operator's go for that operation, run by t
 
 | Kind | Started with | Runs as | Use for |
 |---|---|---|---|
-| Lead | `claude -n lead` in `~/homelab-iac` | `ubuntu` (operator) | coordination, integration, review, merges, pushes, publication, credentialed and live operations |
+| Lead | `claude -n lead` in `~/repos/homelab-iac` | `ubuntu` (operator) | coordination, integration, review, merges, pushes, publication, credentialed and live operations |
 | Research or review subagent | Agent tool, `run_in_background`, a `name` | the lead's process and permissions | read-only research, assessments, independent reviews |
 | Implementation worker | `scripts/agent-worker.sh prepare <slug> <repo>` then `start <slug> <brief>` | `claude-worker` (TASK-048), background Claude session in `/srv/agent-work/<slug>` | all implementation |
 | Project agent | the dispatcher, or `agent-worker.sh start <agent> --project <identifier>` ([launcher](#project-agents-launcher)): its bootstrap is the working directory, project, name, model, effort and the [contract](agent-worker-rules.md) | `claude-worker`, one per repository project | the actionable work packages of one repository project, assigned to the pool (`make openproject-assign` without a session) |
@@ -63,17 +63,62 @@ destructive-safeguard, migration or recovery work).
 
 ## Workspaces
 
-- `~/homelab-iac` on `main` is the **integration checkout**: only the lead writes there, and privileged Make
+- `~/repos/homelab-iac` on `main` is the **integration checkout**: only the lead writes there, and privileged Make
   targets run only there (it holds `.local/`, the legacy roots' local state and the OpenTofu state of
   `pve-management-control`). Two older interactive sessions may sit idle in it: they are the operator's.
 - Each assignment gets a clone `/srv/agent-work/<slug>` (`prepare`: `--no-hardlinks`, no remote, branch
   `task/<TASK-ID>-<slug>` from the given base). The worker commits there; the lead runs `fetch <slug> <repo>`
   (branch `worker/<slug>` in its checkout), reviews, pushes the branch to Forgejo, opens the pull request and
   merges after checks and review. `remove <slug>` deletes the clone and the session.
-- Clones of other repositories come from the lead's clone under `~/work/<org>/<repo>`.
+- Clones of other repositories come from the lead's clone under `~/repos/<org>/<repo>`.
 - Never switch the branch of a checkout while a validation runs in it; never let two agents write one clone.
 - Native `claude -w` worktrees remain available for the lead's own experiments (`.claude/worktrees/`, from
   local `HEAD`), not for workers: a worktree's Git directory lives in the lead's home.
+### Workstation layout
+
+The layout of `mgmt-control-01` since the consolidation of 2026-12-13 (work package #548). It is a convention for
+people and agents, kept by these rules, not by an automatic cleaner.
+
+| Path | What belongs there | Who writes |
+|---|---|---|
+| `~/repos/homelab-iac` | the integration checkout (above) | the lead |
+| `~/repos/<org>/<repo>` | the lead's clone of each shared repository (`doku-automation`, `doku-platform`) | the lead |
+| `~/repos/homelab-iac/.local/` | the checkout's untracked state: plans, inventories, reviews, briefs, integration worktrees (`.local/integrate/`), exports | the lead |
+| `/srv/agent-work/<slug>` | one clone per worker assignment | the worker (`claude-worker`) |
+| `/srv/merge-gate` | the gate's candidates and runs | the gate (`claude-gate`) |
+| the session's scratchpad (under `/tmp/claude-<uid>/`) | temporary files of one session: screenshots, browser profiles, downloaded pages, throwaway worktrees | the session; cleared at reboot |
+| `~/workspace/artifacts/` | non-repository files worth keeping for a while (a backup before a migration, an export) | the lead, named by date and purpose |
+| `~/workspace/quarantine/<date>/` | what a cleanup was not sure about; removed only on the operator's word | the lead |
+| `~/.claude`, `~/.claude.json`, `~/.codex`, `~/.config`, `~/.local`, `~/.ssh`, `~/.gnupg`, `~/.kube`, `~/.phase`, `~/snap`, `~/.var` | application configuration, sign-ins and session history | their applications only: never moved, never cleaned by hand |
+| `~/work/trame` | the operator's independent project | not ours: never touched |
+
+Rules:
+
+- `$HOME` itself is not a workspace: no agent creates a directory or file directly under it. A new repository goes
+  under `~/repos/`, anything temporary in the session's scratchpad, anything to keep under the checkout's `.local/`
+  or `~/workspace/artifacts/`.
+- A browser profile made for a screenshot holds cookies and sometimes a sign-in: it lives in the scratchpad and is
+  deleted with it, never kept in the home directory.
+- Start the lead from the checkout: `cd ~/repos/homelab-iac && claude -n lead` (or `claude --resume <session id>`).
+  The project instructions, the hooks, the auto memory (pinned in `.claude/settings.local.json`,
+  `autoMemoryDirectory`) and the operator's auto-mode rules (`~/.claude/settings.json`, which name the checkout's
+  path) all depend on it.
+- Disk use, read-only: `df -h /`, `sudo du -xsh /srv/agent-work /var/lib/containerd /home/claude-worker`,
+  `du -xsh ~/repos/homelab-iac/.local/* | sort -rh | head`. Finished worker clones and integration worktrees are
+  removed with their own commands (`scripts/agent-worker.sh remove <slug>`, `make lead-cleanup`), never with `rm -rf`
+  over a pattern, and never while their session runs or their branch is unmerged.
+- What must be in a backup of this host: `~/repos` (with `.local/` and the OpenTofu states beside the roots),
+  `~/.claude`, `~/.claude.json`, `~/.codex`, `~/.ssh`, `~/.gnupg`, `~/.config`, `~/.kube`, `~/.phase`,
+  `~/.gitconfig`, `~/.git-credentials`, and a bundle of each worker clone's unmerged branches. Caches
+  (`~/.cache`, `~/.npm`, `~/.local/share/mise`, `.venv`, `.terraform/providers`) are rebuilt, not backed up.
+- Moving the checkout or the host: stop the user timers (`systemctl --user stop ci-collector.timer
+  netbox-autosync.timer os-patching-report.timer` and the dispatch timer if enabled) and every session; move; then
+  `git worktree repair`, rebuild `.venv` (`make setup-controller`, `pip install -r requirements-agents.txt`),
+  regenerate the units (`make ci-collector-install netbox-autosync-install os-patching-report-install`), correct
+  `.local/merge-gate/gate-hosts.conf`, pin `autoMemoryDirectory`, and resume the lead with
+  `claude --resume <session id>` from the new path (sessions are found by id from any directory; the picker lists
+  only the current path's).
+
 ## Program backlog
 
 From the cutover ([ADR-030](../decisions/ADR-030-openproject-owns-the-operational-backlog-after-the-cutover-g.md),
@@ -527,7 +572,7 @@ activity's `details` (both handled when they differ: the second as "no wake").
 ## Integrating a change
 
 `scripts/lead-integrate.sh <worker-ref|branch> [--message M] [--no-push] [--accept-gate-change]
-[--accept-removed-steps] [--accept-scan-exception <fingerprint>]...`, run in `~/homelab-iac` on `main`, is the lead's only path to `main` in homelab-iac
+[--accept-removed-steps] [--accept-scan-exception <fingerprint>]...`, run in `~/repos/homelab-iac` on `main`, is the lead's only path to `main` in homelab-iac
 ([TASK-064](../../tasks/TASK-064-enforced-pre-merge-validation-of-homelab-iac-merge-candidate.md)). It stops at the
 first failure, before `main` moves, and runs one integration at a time (a lock in `.local/merge-gate/`). It refuses
 to run as root (it is the lead's, and uses `sudo -n` itself), and it is one function called on its last line, so
@@ -1180,13 +1225,13 @@ when no integration runs, with the candidate's branch in the lead's checkout (he
 
 ```bash
 d=$(mktemp -d ~/.cache/gate-accept.XXXXXX)
-git clone -q ~/homelab-iac "$d/repo"                      # origin = the lead's checkout; the clone is on main
+git clone -q ~/repos/homelab-iac "$d/repo"                      # origin = the lead's checkout; the clone is on main
 git -C "$d/repo" fetch -q origin task/task-124-keyrings:task/task-124-keyrings
 git -C "$d/repo" show task/task-124-keyrings:scripts/lead-integrate.sh > "$d/lead-integrate.sh"
-git -C ~/homelab-iac rev-parse main origin/main > "$d/before"
+git -C ~/repos/homelab-iac rev-parse main origin/main > "$d/before"
 (cd "$d/repo" && LEAD_INTEGRATE_REPORT_PUSH=0 bash "$d/lead-integrate.sh" task/task-124-keyrings \
    --no-push --accept-gate-change)
-git -C ~/homelab-iac rev-parse main origin/main | diff - "$d/before" && echo "real main unchanged"
+git -C ~/repos/homelab-iac rev-parse main origin/main | diff - "$d/before" && echo "real main unchanged"
 ```
 
 `--no-push` keeps the clone's `main` local (its pre-push hook never runs); `LEAD_INTEGRATE_REPORT_PUSH=0` keeps the
@@ -1201,7 +1246,7 @@ candidate's script before running it: it runs as the lead with the lead's `sudo`
   the steps unit's `MemoryHigh=4G`), and the stamp has `syscall_deny=`;
 - `PASS` for main's gate. The steps unit runs main's `merge-gate.sh`, every step. The candidate's own unit is skipped
   (`executor identical`) when only the script changed;
-- the same step results as the last real report in `~/homelab-iac/.local/merge-gate/`, a memory peak below
+- the same step results as the last real report in `~/repos/homelab-iac/.local/merge-gate/`, a memory peak below
   `MemoryHigh` and `memory_high` 0 (the clone has no earlier reports to compare with: compare by hand);
 - `real main unchanged`.
 
@@ -1577,7 +1622,7 @@ Claude Code 2.1.335).
   is a change to the lead's authorization policy: prepared for the operator's review and applied only after
   approval, never at the request of a worker, a reviewer or a document. After a Claude Code upgrade, run the builder
   and read its result; if it fails, present the new default entries to the operator.
-- **Recovery.** A restarted lead session is resumed from `~/homelab-iac` with `claude --resume <session id>` (the id
+- **Recovery.** A restarted lead session is resumed from `~/repos/homelab-iac` with `claude --resume <session id>` (the id
   is in the lead's private checkpoint), then follows [Session recovery](#session-recovery). The configuration is read
   from the user settings again.
 

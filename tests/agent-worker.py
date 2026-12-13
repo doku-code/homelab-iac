@@ -762,6 +762,8 @@ def main():
     worker = json.loads((ROOT / ".claude/worker-settings.json").read_text())
     deny = worker["permissions"]["deny"]
     assert "allow" not in worker["permissions"]
+    # The lead's local state is denied at the checkout's canonical path (and at the one it had before 2026-12-13).
+    assert "Read(//home/ubuntu/repos/homelab-iac/.local/**)" in deny
     for rule in ("Agent", "Workflow", "Read(~/.ssh/**)", "Read(~/.kube/**)", "Read(~/.phase/**)", "Read(~/.git-credentials)",
                  "Bash(*secrets.py*)", "Bash(git push*)", "Bash(make *-apply*)", "Bash(make *-configure*)",
                  "Bash(tofu apply*)", "Bash(ssh *)", "Bash(kubectl *)"):
@@ -802,7 +804,7 @@ def main():
     assert 'sudo -n -u "$WORKER" -H bash -lc' in helper
     assert "remote remove origin" in helper and "--no-hardlinks" in helper
     for path in (".ssh/id_ed25519", ".git-credentials", ".kube/config", ".phase", ".infisical",
-                 ".claude/.credentials.json", "homelab-iac/.local", "terraform.tfstate"):
+                 ".claude/.credentials.json", '"$REPO/$p"', "terraform.tfstate"):
         assert path in helper, path
     for check in ("docker.sock", "sudo -n true", "/proc/", "/run/user/", "BatchMode=yes"):
         assert check in helper, check

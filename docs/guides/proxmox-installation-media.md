@@ -336,7 +336,7 @@ their source (the vendor's download page, the checksum) recorded. `media` is nev
 
 ## Deployment checklist for the lead (two parts)
 
-State is created in the main checkout only (`~/homelab-iac` on `mgmt-control-01`), never in a worker clone. Every
+State is created in the main checkout only (`~/repos/homelab-iac` on `mgmt-control-01`), never in a worker clone. Every
 credentialed command runs through `scripts/secrets.py run /pve-management -- … MGMT_INPUT_SOURCE=env`; below, that
 prefix and suffix are written `‹cred› … ‹env›`.
 
