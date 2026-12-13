@@ -38,6 +38,11 @@ k3s_cilium_hubble: true
 # same moment (the pod network); the operator restarts the servers, and a normal run afterwards proves it.
 k3s_files_only: false
 
+# Node placement (#544): each node gets the label `label` with its slot (core, compute, buffer), which the application
+# workloads' preferred node affinity names. Read from the one declaration of the preferences; a node it does not list
+# gets no label (it then counts as "any node but the buffer").
+k3s_placement: "{{ lookup('ansible.builtin.file', role_path ~ '/../../../services/scheduling/placement.yaml') | from_yaml }}"
+
 # Ingress and load balancing (M004 decision): keep the bundled Traefik and ServiceLB for now.
 k3s_disable: []
 k3s_cluster_cidr: 10.42.0.0/16

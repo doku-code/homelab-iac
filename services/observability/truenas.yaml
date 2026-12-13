@@ -17,6 +17,16 @@ spec:
       labels: {app.kubernetes.io/name: truenas-graphite}
     spec:
       securityContext: {runAsNonRoot: true, runAsUser: 65534, seccompProfile: {type: RuntimeDefault}}
+      # Node preference (services/scheduling/placement.yaml): compute first, then any node but the buffer.
+      affinity:
+        nodeAffinity:
+          preferredDuringSchedulingIgnoredDuringExecution:
+            - weight: 100
+              preference:
+                matchExpressions: [{key: doku-lab.net/slot, operator: In, values: [compute]}]
+            - weight: 10
+              preference:
+                matchExpressions: [{key: doku-lab.net/slot, operator: NotIn, values: [buffer]}]
       containers:
         - name: graphite-exporter
           image: quay.io/prometheus/graphite-exporter:v0.17.0@sha256:c1a266f63a84fd11048ab6ad1552a4c497b14522d02823925247698e41eeac2b
@@ -80,6 +90,16 @@ spec:
       labels: {app.kubernetes.io/name: truenas-exporter}
     spec:
       securityContext: {runAsNonRoot: true, runAsUser: 65534, seccompProfile: {type: RuntimeDefault}}
+      # Node preference (services/scheduling/placement.yaml): compute first, then any node but the buffer.
+      affinity:
+        nodeAffinity:
+          preferredDuringSchedulingIgnoredDuringExecution:
+            - weight: 100
+              preference:
+                matchExpressions: [{key: doku-lab.net/slot, operator: In, values: [compute]}]
+            - weight: 10
+              preference:
+                matchExpressions: [{key: doku-lab.net/slot, operator: NotIn, values: [buffer]}]
       containers:
         - name: exporter
           image: docker.io/library/python:3.13.18-alpine3.24@sha256:9ef1a599f863231c3d91e941389bfdc4a2d6070557243d54df1a4e57015b960e
