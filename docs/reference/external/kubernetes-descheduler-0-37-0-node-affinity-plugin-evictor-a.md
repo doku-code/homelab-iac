@@ -67,7 +67,10 @@ Guide: [node preferences](../../guides/k3s-node-preferences-and-the-return-to-th
 - **No settling time.** Nothing in the descheduler waits for a node to have been Ready for some time: the gate does
   (`SETTLE_SECONDS`). [inferred from the sources above]
 - **A cordoned node still counts as the better home**, so during a drain the plugin would evict the pods that prefer
-  it again and again. The gate pauses every run while a node is cordoned or not Ready.
+  it again and again. The same holds for a node with a NoSchedule or NoExecute taint, or under memory, disk or PID
+  pressure: the weight comparison reads labels only. The gate pauses every run in any of these cases, and while a
+  node is not Ready. [inferred from node_affinity.go and node.go]
+- **A limit of 0 is not documented as "none"**: the paused policy sets no limit and relies on having no plugin.
 - **The better node need not have room.** The weight comparison does not check that the pod fits the better node, and
   `nodeFit` checks only that it fits some other node. A pod whose preferred node is full by requests can be evicted and
   placed back where it was. Bounded here by `minPodAge` (a pod is evicted at most once per 30 minutes), the per-run

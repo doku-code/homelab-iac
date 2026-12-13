@@ -41,7 +41,9 @@ application there carries its reason (`why`). The k3s role labels each node `dok
 Every workload gets the same two terms: weight 100 for its slot, weight 10 for "any node but the buffer". A node
 therefore scores 110, 10 or 0. The split follows memory: OpenProject, the largest consumer, is on the 12 GB node, and
 Windmill's script workers are on the 6-core node. `budget_mib` caps the memory requests homed on each main node, so
-that each keeps room for the other's pods while that node is away.
+that each keeps room for the other's pods while that node is away. The budget does not count what has no preference:
+the system pods of kube-system, Argo CD, cert-manager, and Renovate's run (1536 MiB for up to an hour every four
+hours, preferring compute). Those take from that room on whichever main node they land.
 
 Not covered: Argo CD and cert-manager (platform, doku-high: placed anywhere, never evicted), the system pods of
 kube-system, and DaemonSets.
@@ -71,6 +73,7 @@ All bounds are values in Git, held by `tests/node-placement.py`:
 | Interval | every 10 minutes | `descheduler.yaml` `schedule` | Low frequency: a pod goes home within one interval after the conditions below |
 | Settling time | node Ready for 15 minutes | `descheduler.yaml` `SETTLE_SECONDS` | A node that just came back (k3s restarting, images pulling) is not trusted at once |
 | Cluster calm | no node cordoned or NotReady; every pod of the acted-on namespaces Running and Ready | `descheduler-gate.py` | Nothing moves during a drain or maintenance. A service's next piece moves only after the previous eviction is back |
+| Node health | no NoSchedule or NoExecute taint, no `*Pressure` condition on any node | `descheduler-gate.py` | The descheduler ignores both when it weighs a home: a pod would be evicted toward a node that refuses it, and placed back where it was, at every run |
 | Evictions per run | at most 2 | `descheduler-policy.yaml` `maxNoOfPodsToEvictTotal` | Little movement at once |
 | Per namespace per run | at most 1 | `maxNoOfPodsToEvictPerNamespace` | Never two pieces of one service at once (one replica per service) |
 | Minimum pod age | 30 minutes | `minPodAge` | What was just placed is not moved again: a pod is evicted at most once per 30 minutes, so it cannot flap |
@@ -85,10 +88,19 @@ time, each service one piece at a time. After a drain, they return 30 to 40 minu
 age), once the node is uncordoned. While a main node is away, its pods that landed on the buffer move to the other
 main node (10 beats 0), and later back home (110 beats 10). That is the only case where a pod moves twice.
 
+Every node counts in the gate, the buffer included: while node 3 is NotReady, nothing returns between the two main
+nodes either, and each paused run still counts as a success (the gate's line says why it paused). This is deliberate:
+a cluster with a node away is not settled, and the pods it displaced are about to land somewhere.
+
+There is no time window (moves at night only, say). The moves are already rare and bounded, and the operator asked
+for a return as soon as the preferred node is available. Making a move safe at any hour would take a
+PodDisruptionBudget, and a budget on a single replica blocks every eviction, drains included.
+
 Known limit: the descheduler compares preference weights without checking that the better node has room for the
 pod. If a preferred node is full by requests, a pod there can be evicted and placed back where it was. That repeats
-at most once per 30 minutes per pod (minimum age), and the home budgets keep it from being the normal case. It shows
-in the logs as the same pod evicted again and again.
+at most once per 30 minutes per pod (minimum age), and the home budgets keep it from being the normal case. Three
+evictions of one workload within six hours fire `NodePreferenceEvictionsRepeated` (below); two are the legitimate
+maximum per outage.
 
 ## What moved, and the alert
 
@@ -97,16 +109,20 @@ in the logs as the same pod evicted again and again.
   and `-c descheduler` shows `Evicted pod` with the pod, its node and the strategy.
 - The same lines are in Loki, kept by the cluster's collector: `{namespace="kube-system", container=~"gate|descheduler"}`.
   Each eviction is also an Event on the pod ("pod eviction from <node> node by sigs.k8s.io/descheduler").
-- `NodePreferenceReturnStale` (warning): no successful run for an hour while the CronJob is not suspended. A paused
-  run still succeeds, so this fires only when the gate cannot read the cluster or the descheduler fails.
+- `NodePreferenceReturnStale` (warning): no successful run for an hour while the CronJob is not suspended, or none
+  ever, an hour after the CronJob was created. A paused run still succeeds, so this fires only when the gate cannot
+  read the cluster or the descheduler fails.
+- `NodePreferenceEvictionsRepeated` (warning, Loki's ruler, `services/observability/log-alerts.yml`): one workload
+  evicted three times in six hours. Its preferred node is probably full by requests (`kubectl describe node`), or
+  something else keeps the scheduler from placing it there.
 
 ## How to pause it
 
 - **Pause:** set `suspend: true` on the CronJob in `services/scheduling/descheduler.yaml` and merge. Argo CD applies
   it, and its selfHeal would revert a `kubectl patch`. Resume by setting it back to `false`. The preferences keep
-  steering new placements either way.
-- **For a maintenance window, nothing is needed:** a cordoned node pauses every run (the gate), and the settling time
-  holds things after the node comes back.
+  steering new placements either way. It ships suspended (below).
+- **For a maintenance window, nothing is needed:** a cordoned or tainted node pauses every run (the gate), and the
+  settling time holds things after the node comes back.
 - **It pauses itself** while any pod of the acted-on namespaces is not Ready (a crash loop, a failed rollout): the
   gate's line names it, and `PodNotReady` already reports it. Nothing moves until that pod is fixed.
 - **Stop one pod from moving:** move its application to `return: false` in `placement.yaml` and remove its namespace
@@ -114,17 +130,25 @@ in the logs as the same pod evicted again and again.
 
 ## What the lead checks at rollout
 
-The worker applies nothing. The lead:
+The worker applies nothing. Merging is the rollout: Argo CD syncs main automatically. **The merge itself restarts every
+application pod once**, because each pod template gains the affinity. The scheduler then places each new pod by its
+preference, so most land at home at once. The descheduler ships suspended: nothing is evicted until the lead turns it on.
 
-1. Merges, then runs `make k3s-cluster-configure` (or only its label task) so that the three nodes carry
-   `doku-lab.net/slot`: `kubectl --context doku-lab get nodes -L doku-lab.net/slot`.
-2. Lets Argo CD sync `scheduling` and the applications. The applications' pods roll once, because their spec gained the
-   affinity. The CronJob, ServiceAccount, ClusterRole, ClusterRoleBinding and the two ConfigMaps appear in kube-system.
-3. Reads the first runs. Expect "settled" with no eviction, or the evictions of pods that were already off their slot,
-   at most two per run.
-4. Drains one main node (`kubectl drain --ignore-daemonsets --delete-emptydir-data`). The gate logs "paused this
+1. Merges at a quiet moment and lets Argo CD sync `scheduling` and the applications. Every application pod rolls once,
+   one replica each, so each service is briefly unavailable. The CronJob (suspended), ServiceAccount, ClusterRole,
+   ClusterRoleBinding and the two ConfigMaps appear in kube-system.
+2. Runs `make k3s-cluster-configure` (or only its label task) so that the three nodes carry `doku-lab.net/slot`:
+   `kubectl --context doku-lab get nodes -L doku-lab.net/slot`. Before the labels exist, every node scores 10 and
+   the preferences change nothing.
+3. Starts one run by hand and reads it: `kubectl --context doku-lab -n kube-system create job descheduler-first
+   --from=cronjob/descheduler`, then the logs of `-c gate` and `-c descheduler`. Expect "settled" with no eviction,
+   or at most two evictions of pods still off their slot. To read the gate alone, cordon a node first: the run must
+   then say "paused this run" and evict nothing.
+4. Turns it on in a commit: `suspend: false` in `services/scheduling/descheduler.yaml` (and in the assertion of
+   `tests/node-placement.py`), with what step 3 showed recorded on the work package.
+5. Drains one main node (`kubectl drain --ignore-daemonsets --delete-emptydir-data`). The gate logs "paused this
    run: node … is cordoned" and nothing else moves.
-5. Uncordons it. After the displaced pods are 30 minutes old (and the node has been Ready for 15 minutes), each run
+6. Uncordons it. After the displaced pods are 30 minutes old (and the node has been Ready for 15 minutes), each run
    moves at most two of them back, never two of one namespace. Within about an hour every displaced pod is back,
    and no other pod was evicted (`Evicted pod` lines name only displaced pods).
-6. Records the observed timings and any pod that did not return on #544.
+7. Records the observed timings and any pod that did not return on #544.
