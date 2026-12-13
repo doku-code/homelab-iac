@@ -25,6 +25,8 @@ metricAllowlist:
   - kube_job_failed
   - kube_cronjob_status_last_successful_time
   - kube_cronjob_spec_suspend
+  # A CronJob's age: NodePreferenceReturnStale when the descheduler never completed a run (#544).
+  - kube_cronjob_created
   - kube_node_status_condition
   - kube_persistentvolumeclaim_status_phase
 resources:

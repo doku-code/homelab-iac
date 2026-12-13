@@ -44,3 +44,18 @@ groups:
         annotations:
           summary: "{{ $labels.job }} {{ $labels.instance }}{{ $labels.namespace }} sends log lines that did not go through the current redaction (docs/guides/tracing-a-failed-request.md, Rollout: the redaction alone)"
           description: "job=journal: instance is the host. job=pods: there is no instance label; namespace names where the lines come from (the k3s collector runs one redaction for all of them)."
+  # The return to the preferred node (#544, services/scheduling/descheduler.yaml). The descheduler logs each eviction
+  # as `"Evicted pod" pod="<namespace>/<pod>" ... strategy="RemovePodsViolatingNodeAffinity" node="<from>"` (klog, level
+  # 1). The workload is the pod's name without the ReplicaSet and pod suffixes. The legitimate maximum is two moves per
+  # outage (buffer, then the other main node, then home); a third within six hours means the pod goes back to where it
+  # was: its preferred node is full by requests, or the scheduler keeps preferring another node. The minimum pod age
+  # (30 minutes) bounds such a loop; this makes it seen. tests/node-placement.py checks the pattern on sample lines.
+  - name: scheduling
+    rules:
+      - alert: NodePreferenceEvictionsRepeated
+        expr: >-
+          sum by (evicted) (count_over_time({namespace="kube-system", container="descheduler"} |= "Evicted pod"
+          | regexp `pod="(?P<evicted>[a-z0-9-]+/[a-z0-9-]+?)(-[a-z0-9]{6,10})?-[a-z0-9]{5}"` [6h])) >= 3
+        labels: {severity: warning}
+        annotations:
+          summary: "{{ $labels.evicted }} was evicted {{ $value }} times in 6 hours by the return to the preferred node: its preferred node may be full by requests (kubectl describe node; docs/guides/k3s-node-preferences-and-the-return-to-the-preferred-node.md)"
