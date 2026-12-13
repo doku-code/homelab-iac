@@ -17,7 +17,7 @@
     mgmt_secrets_dir: "{{ playbook_dir }}/../../.local/mgmt-control"
     mgmt_desktop_password: "{{ lookup('ansible.builtin.file', mgmt_secrets_dir ~ '/ubuntu-password') if (mgmt_secrets_dir ~ '/ubuntu-password') is file else '' }}"
     mgmt_rdp_password: "{{ lookup('ansible.builtin.file', mgmt_secrets_dir ~ '/rdp-password') if (mgmt_secrets_dir ~ '/rdp-password') is file else '' }}"
-    mgmt_checkout: "/home/{{ ansible_user }}/homelab-iac"
+    mgmt_checkout: "/home/{{ ansible_user }}/repos/homelab-iac"
     # Independent code source: recovery must not depend on Forgejo.
     mgmt_source_repo: https://github.com/doku-code/homelab-iac.git
     opentofu_version: "1.13.9"

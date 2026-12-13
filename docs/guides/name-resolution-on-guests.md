@@ -236,7 +236,7 @@ A guest listing `9.9.9.9` again lost its drop-in (or its unit was renamed): run 
 ## Live checklist (lead)
 
 Nothing here touches the DNS guests, pfSense, DNS records or the shared address. From the workstation in
-`~/homelab-iac` after the branch is merged. `<if>` is the interface of the default route (`eth0` on
+`~/repos/homelab-iac` after the branch is merged. `<if>` is the interface of the default route (`eth0` on
 `infra-observability-01`).
 
 1. **Read-only survey** of `infra-observability-01`, `mgmt-secrets-01`, `infra-identity-01`:
