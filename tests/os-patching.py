@@ -352,8 +352,9 @@ def test_timer_units():
     assert 'test "$(OS_PATCHING_TIMER_APPROVED)" = yes' in recipe
     assert "s#@REPOSITORY@#$(CURDIR)#g" in recipe and "s#@PATH@#" in recipe and "command -v phase" in recipe
     assert "install -m 0644 services/os-patching/os-patching-report.timer" in recipe
-    assert '| install -m 0644 /dev/stdin "$(HOME)/.config/systemd/user/os-patching-report.service"' in recipe, \
+    assert 'install -m 0644 "$(HOME)/.config/systemd/user/os-patching-report.service.new" "$(HOME)/.config/systemd/user/os-patching-report.service"' in recipe, \
         "the rendered unit gets its mode from install, not from the caller's umask (0664 seen on 2026-12-08)"
+    assert "/dev/stdin" not in recipe, "uutils install (Ubuntu 26) cannot read /dev/stdin: the timer was not reinstalled on 2026-12-13"
     assert "systemctl --user enable --now os-patching-report.timer" in recipe and 'loginctl enable-linger "$(USER)"' in recipe
     assert "secrets.py" not in recipe and "TOKEN" not in recipe
     # systemd reads the rendered unit (when systemd-analyze is here; system mode, which needs no user manager): no
