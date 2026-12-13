@@ -16,7 +16,7 @@ dateCreated: '2026-12-07T00:00:00.000Z'
 
 # Alerts: what fires, what to read first
 
-> **ID:** GUIDE-alerts · **Type:** guide · **Status:** current · **Updated:** 2026-12-12 · **Source:** Homelab/homelab-iac · commit [0c7b63cafb77](https://git.doku-lab.net/Homelab/homelab-iac/src/commit/0c7b63cafb771d5f428d81b6ecf4783eb20b4694/docs/guides/alerts.md) · `docs/guides/alerts.md` · [on main](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/docs/guides/alerts.md)
+> **ID:** GUIDE-alerts · **Type:** guide · **Status:** current · **Updated:** 2026-12-12 · **Source:** Homelab/homelab-iac · commit [264c04d1d471](https://git.doku-lab.net/Homelab/homelab-iac/src/commit/264c04d1d47173836aec7a1f0962db2877ecc8cd/docs/guides/alerts.md) · `docs/guides/alerts.md` · [on main](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/docs/guides/alerts.md)
 >
 > **Related:** [ADR-020: recovery-critical services on their own guests outside k3s, behind an edge proxy pair](/docs/decisions/adr-020-recovery-critical-services-run-on-their-own-guests-outside-k) · [Firewall log pipeline](/docs/guides/firewall-log-pipeline) · [Name resolution on guests](/docs/guides/name-resolution-on-guests) · [Tracing a failed request](/docs/guides/tracing-a-failed-request) · [TASK-104 — Automated accessibility verification: synthetic checks of every user-facing URL (DNS, TLS, expected response or login redirect) with alerts and an overview](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/tasks/TASK-104-automated-accessibility-verification-synthetic-checks-of-eve.md)
 
@@ -91,6 +91,7 @@ TrueNAS alerts): empty is the healthy case or the source alerts say it. The test
 | `PodTerminatingStuck` | warning | a pod deleted over 10 minutes ago is still there (5 minutes) | its node (down?) and its finalizers |
 | `WorkloadReplicasUnavailable` | warning | a Deployment or StatefulSet short of replicas for 15 minutes | `kubectl get pods` of the workload; Pending pods and why |
 | `KubernetesMemoryNotN1` | warning | the pods' memory would not fit on the nodes left after losing the largest one (30 minutes) | `kubectl describe nodes` (Allocated resources); lower requests or add memory |
+| `NodePreferenceReturnStale` | warning | the descheduler (return to the preferred node) has not completed a run in an hour, or never an hour after its creation, while not suspended (30 minutes); its log rule `NodePreferenceEvictionsRepeated` (log-alerts.yml): one workload evicted 3 times in 6 hours | `kubectl -n kube-system logs job/<last> -c gate`, then `-c descheduler`; [node preferences](/docs/guides/k3s-node-preferences-and-the-return-to-the-preferred-node) |
 | `KubernetesMetricsSourceMissing` | warning | an in-cluster source (`kube-state-metrics`, `etcd`, `cilium`, `kubelet`, `cadvisor`) gave nothing for 5 minutes | `kubectl -n monitoring get pods`; the table below says which alerts are blind meanwhile |
 | `PostgreSQLTimelineChanged` | warning | doku-pg moved to a new timeline in the last 30 minutes (failover or switchover) | `make postgresql-status`; after an unplanned failover take a backup (below) |
 | `AutomationJobUnobserved` | warning | `netbox-autosync` or `wiki-publication` reported no success in seven days, or never | `systemctl --user status netbox-autosync.timer` on the workstation; the Windmill schedule |
@@ -214,6 +215,7 @@ A rule on a series that is gone is silent, not firing. `KubernetesMetricsSourceM
 | `PodTerminatingStuck` | no |
 | `WorkloadReplicasUnavailable` | no |
 | `KubernetesMemoryNotN1` | no |
+| `NodePreferenceReturnStale` | no |
 | `KubernetesMetricsSourceMissing` | yes: it is the alert for it |
 | `OpenProjectWorkerUnavailable` | no |
 | `OpenProjectSeederFailed` | no |
