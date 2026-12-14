@@ -9,13 +9,13 @@ tags:
 - orchestration
 - openproject
 editor: markdown
-date: '2026-12-09T00:00:00.000Z'
+date: '2026-12-13T00:00:00.000Z'
 dateCreated: '2026-12-04T00:00:00.000Z'
 ---
 
 # Project agent contract
 
-> **ID:** GUIDE-agent-worker-rules · **Type:** guide · **Status:** current · **Updated:** 2026-12-09 · **Source:** Homelab/homelab-iac · commit [a1555e12ebbd](https://git.doku-lab.net/Homelab/homelab-iac/src/commit/a1555e12ebbd6d8d6dfec13057280bf6112e857a/docs/guides/agent-worker-rules.md) · `docs/guides/agent-worker-rules.md` · [on main](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/docs/guides/agent-worker-rules.md)
+> **ID:** GUIDE-agent-worker-rules · **Type:** guide · **Status:** current · **Updated:** 2026-12-13 · **Source:** Homelab/homelab-iac · commit [5b48585a221c](https://git.doku-lab.net/Homelab/homelab-iac/src/commit/5b48585a221ce35c4a4443027f4efbe1ae0b7967/docs/guides/agent-worker-rules.md) · `docs/guides/agent-worker-rules.md` · [on main](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/docs/guides/agent-worker-rules.md)
 >
 > **Related:** [Engineering orchestration](/docs/guides/engineering-orchestration) · [OpenProject structure as code](/docs/guides/openproject-structure) · [OpenProject cutover runbook](/docs/guides/openproject-cutover-runbook) · [ADR-021: autonomous engineering program, standing authorization and repository organizations](/docs/decisions/adr-021-autonomous-engineering-program-standing-authorization-approv) · [ADR-030 — OpenProject owns the operational backlog after the cutover; Git keeps desired state, decisions and evidence](/docs/decisions/adr-030-openproject-owns-the-operational-backlog-after-the-cutover-g) · [TASK-048 — Separate Unix identity for delegated worker sessions on mgmt-control-01](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/tasks/TASK-048-separate-unix-identity-for-delegated-worker-sessions-on-mgmt.md) · [TASK-096 — Native OpenProject MCP for the lead and the workers: identities, permissions, the restricted worker path and durable messages](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/tasks/TASK-096-native-openproject-mcp-for-the-lead-and-the-workers-identiti.md) · [TASK-097 — Cutover to OpenProject as the one operational backlog, lead scheduling through it, and the live acceptance scenario](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/tasks/TASK-097-cutover-to-openproject-as-the-one-operational-backlog-lead-s.md)
 
@@ -131,5 +131,11 @@ Stop
   along the role's transitions. "Only your own work package" and the session and `Claimed` lines are rules, not
   enforcement. What bounds the damage is the role (no creation, no edit, no status but the four transitions, no
   administration) and that the lead acts on no comment as authorization.
+- **Operator asks.** A worker never assigns or writes to the operator. A `Blocked: decision` line, and any manual
+  step a worker's change needs (a token to create, a first sign-in, a paper copy to keep), names in its report what the
+  operator must do, what they need for it and what must be kept; the lead turns it into a decision work package in the
+  [operator template](/docs/guides/openproject-structure#work-package-templates) and verifies each prerequisite before assigning
+  it. A deployment that needs manual initialization is handed over only with verified administrative access and
+  onboarding steps (the operator's rule of 2026-12-13).
 - Workers share one uid: a co-worker can edit another worker's clone, home or environment. Repeat an instruction that
   matters in the brief or with `agent-worker.sh send`.
