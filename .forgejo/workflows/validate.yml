@@ -484,6 +484,7 @@ jobs:
           .venv/bin/python tests/argocd.py
           .venv/bin/python tests/headlamp.py
           .venv/bin/python tests/ingress.py
+          .venv/bin/python tests/vulnerability-lookup.py
 
       # #544: the node preference of every application workload (services/scheduling/placement.yaml), the node labels,
       # and the descheduler's policy and bounds. Its chart renderings follow the TASK-134 convention above.

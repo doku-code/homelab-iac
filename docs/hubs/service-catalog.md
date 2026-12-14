@@ -35,6 +35,7 @@ on <https://argocd.doku-lab.net>.
 | [renovate](../../services/renovate) |  | `renovate` | manifests of this repository |  |  |
 | [scheduling](../../services/scheduling) |  | `kube-system` | manifests of this repository |  |  |
 | [storage](../../services/storage) |  | `kube-system` | csi-driver-nfs 4.13.6 |  |  |
+| [vulnerability-lookup](../../services/vulnerability-lookup) | <https://vulnerability.doku-lab.net>, <https://vulnerability-api.doku-lab.net> | `vulnerability-lookup` | manifests of this repository | Authentik, in front of the service | shared PostgreSQL |
 | [wiki](../../services/wiki) | <https://wiki.doku-lab.net> | `wiki` | wiki 3.8.1 | Authentik (OpenID Connect) | shared PostgreSQL |
 | [windmill](../../services/windmill) | <https://windmill.doku-lab.net> | `windmill` | windmill 4.0.324 | Authentik (OpenID Connect) | shared PostgreSQL |
 <!-- map:services:end -->

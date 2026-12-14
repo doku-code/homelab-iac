@@ -287,6 +287,94 @@
    "risk": "ordinary"
   },
   {
+   "app": "vulnerability-lookup",
+   "class": null,
+   "component": "Vulnerability-Lookup (our image of CIRCL's release)",
+   "constraint": true,
+   "deps": [
+    "git.doku-lab.net/doku-code/vulnerability-lookup"
+   ],
+   "desired": "7.3.0",
+   "files": [
+    "services/vulnerability-lookup/kustomization.yaml"
+   ],
+   "id": "vulnerability-lookup-our-image-of-circl-s-release",
+   "image": null,
+   "risk": "ordinary"
+  },
+  {
+   "app": null,
+   "class": "missing coverage",
+   "component": "Vulnerability-Lookup (release archive, Poetry)",
+   "constraint": false,
+   "deps": [],
+   "desired": "7.3.0",
+   "files": [
+    "services/vulnerability-lookup/image/Dockerfile"
+   ],
+   "id": "vulnerability-lookup-release-archive-poetry",
+   "image": null,
+   "risk": "ordinary"
+  },
+  {
+   "app": null,
+   "class": null,
+   "component": "Vulnerability-Lookup image (node, python bases)",
+   "constraint": true,
+   "deps": [
+    "docker.io/library/node",
+    "docker.io/library/python"
+   ],
+   "desired": "3.14.11-slim-trixie",
+   "files": [
+    "services/vulnerability-lookup/image/Dockerfile",
+    ".forgejo/workflows/publish-vulnerability-lookup.yml"
+   ],
+   "id": "vulnerability-lookup-image-node-python-bases",
+   "image": null,
+   "risk": "ordinary"
+  },
+  {
+   "app": "vulnerability-lookup",
+   "class": null,
+   "component": "Vulnerability-Lookup store (Kvrocks)",
+   "constraint": true,
+   "deps": [
+    "docker.io/apache/kvrocks"
+   ],
+   "desired": "2.17.0@sha256:a1e99b3653fb900d5a17b80a9487f74079edc6d5e9b70e3103c01cbfc0d5146a",
+   "files": [
+    "services/vulnerability-lookup/access.yaml"
+   ],
+   "id": "vulnerability-lookup-store-kvrocks",
+   "image": {
+    "kind": "Deployment",
+    "namespace": "vulnerability-lookup",
+    "repository": "docker.io/apache/kvrocks"
+   },
+   "risk": "ordinary"
+  },
+  {
+   "app": "vulnerability-lookup",
+   "class": null,
+   "component": "Vulnerability-Lookup cache (Valkey)",
+   "constraint": false,
+   "deps": [
+    "docker.io/valkey/valkey"
+   ],
+   "desired": "9.1.3-alpine@sha256:bf09d58e96d6b4524a15396b65b242bbe18beebbcc15a04d8ee75ddac62fae0b",
+   "files": [
+    "services/vulnerability-lookup/access.yaml"
+   ],
+   "id": "vulnerability-lookup-cache-valkey",
+   "image": {
+    "kind": "Deployment",
+    "namespace": "vulnerability-lookup",
+    "repository": "docker.io/valkey/valkey"
+   },
+   "risk": "ordinary"
+  },
+  {
    "app": "openproject",
    "class": null,
    "component": "OpenProject (chart)",

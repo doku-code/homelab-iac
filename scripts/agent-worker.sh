@@ -3,7 +3,9 @@
 # docs/guides/engineering-orchestration.md). Run by the lead (operator account) only; it uses sudo -u to act
 # as the worker and never the other way round.
 #
-#   agent-worker.sh prepare <slug> <source-repo> [<base-ref>]  clone into the work area on branch task/<slug>
+#   agent-worker.sh prepare <slug> <source-repo> [<base-ref>]  clone into the work area on branch task/<slug>; the
+#                                                              source is recorded in <root>/.source.<slug>.XXXXXX
+#                                                              (the lead's file; read by lead-cleanup.sh clones)
 #   agent-worker.sh start <slug> --project <identifier> [--model M] [--effort E]
 #                                                              start a project agent there from bootstrap text only
 #   agent-worker.sh start <slug> <brief-file> [--model M] [--effort E]   ... or from a brief file (until the
@@ -21,7 +23,8 @@
 # on start and on every send (a resumed session is a new session). The bootstrap text names the agent, the project
 # identifier and the contract: main's docs/guides/agent-worker-rules.md of this repository, written as a new file of
 # the lead's in the work area that the worker can read and not change (sticky, 0640). Nothing else is interpolated.
-#   agent-worker.sh stop <slug> | remove <slug>                stop the session / delete the clone
+#   agent-worker.sh stop <slug> | remove <slug> [--force]      stop the session / delete the clone and its record;
+#                                                              remove refuses a busy or waiting session unless --force
 #   agent-worker.sh probe                                      negative-access tests: exit 1 if one access works
 #   agent-worker.sh configs                                    report: exit 1 if a clone's Git config sets an
 #                                                              executable option, does not parse, or .git is a file
@@ -73,6 +76,15 @@ contract_file() {
   printf '%s\n' "$text" > "$file"
   chmod 0640 -- "$file"
   printf '%s\n' "$file"
+}
+# The slug's source records (.source.<slug>.XXXXXX, prepare): the lead's own regular files only, unlinked, never
+# followed; exactly six characters after the slug, so the records of a slug "a.b" are not those of "a".
+remove_records() {
+  local f
+  for f in "$ROOT/.source.$1."??????; do
+    [[ -f $f && ! -L $f && -O $f ]] && rm -f -- "$f"
+  done
+  return 0
 }
 # In a scope of the workers' slice, as the lead's sudo starts it (the scope's processes are root's until sudo -u).
 # --expand-environment=no: systemd-run would expand ${...} and $VAR words in the command itself (seen live on 2026-12-07
@@ -199,6 +211,7 @@ case "$cmd" in
   prepare)
     slug=${1:?slug}; src=${2:?source repository}; base=${3:-HEAD}; slug_ok "$slug"
     dir="$ROOT/$slug"
+    src_real=$(cd -- "$src" && pwd -P) || die "$src is not a directory"
     # mkdir is atomic and refuses an existing entry, a symlink included: nothing a worker pre-created in the work area
     # becomes the clone. The directory is the lead's alone (0700, umask 077) until every lead-side git call is
     # done; only then is it shared with the group. The clone points at the lead's checkout; the
@@ -210,10 +223,18 @@ case "$cmd" in
             lead_git -C "$dir" remote remove origin
             lead_git -C "$dir" config core.sharedRepository group
             lead_git -C "$dir" rev-parse --short HEAD)
+    head=$(lead_git -C "$dir" rev-parse HEAD)  # still the lead's alone
     # Share the clone: the contents while the top is still 0700 (no other account can enter it, so nothing changes
     # under the walk; links are never followed), then the top directory itself, last.
     find "$dir" -mindepth 1 ! -type l -exec chmod g+rwX {} +
     chmod g+rwX -- "$dir"
+    # The lead repository the clone comes from, for `scripts/lead-cleanup.sh clones` (#585): a new file of the lead's
+    # beside the clone (mktemp: O_EXCL, a name nobody planted; 0640 in the sticky area: the worker reads it and cannot
+    # change, rename or remove it). The slug's earlier records of the lead's go first (unlinked, never followed).
+    remove_records "$slug"
+    record=$(mktemp "$ROOT/.source.$slug.XXXXXX")
+    printf 'source %s\nbase %s\n' "$src_real" "$head" > "$record"
+    chmod 0640 -- "$record"
     echo "$dir (branch task/$slug from $short)"
     ;;
   start)
@@ -365,7 +386,16 @@ case "$cmd" in
     lead_git -C "$repo" log --oneline "HEAD..$target"
     ;;
   stop|remove)
-    slug=${1:?slug}; slug_ok "$slug"; id=$(session_id "$slug")
+    slug=${1:?slug}; slug_ok "$slug"; force=""
+    case ${2:-} in "") ;; --force) [[ $cmd == remove ]] || die "--force is for remove"; force=1 ;; *) die "unknown argument '$2'" ;; esac
+    (( $# <= 2 )) || die "one option at most"
+    # remove deletes the clone: never under a session that is working or waiting for a permission, unless the lead says
+    # so (--force). An unreadable status refuses too. stop is for exactly that session and needs no option.
+    if [[ $cmd == remove && -z $force ]]; then
+      status=$(session_status "$slug") || die "the session status of $slug could not be read: nothing removed (--force removes anyway)"
+      [[ ! $status =~ ^(busy|waiting)$ ]] || die "$slug's session is $status: nothing removed (stop it first, or --force)"
+    fi
+    id=$(session_id "$slug")
     [[ -n $id ]] && { as_worker "claude stop '$id'" || true; as_worker "claude rm '$id'" || true; }
     if [[ $cmd == remove ]]; then
       dir=$ROOT/$slug
@@ -375,8 +405,9 @@ case "$cmd" in
         as_worker "find '$dir' -mindepth 1 -delete" || die "the worker could not delete the contents of $dir"
         rmdir -- "$dir" || die "$dir is not empty after the worker's delete: nothing more removed"
       fi
-      # Files of the former start/send, if any: unlink only, never followed.
+      # Files of the former start/send, if any, and the clone's source records: unlink only, never followed.
       rm -f -- "$ROOT/.$slug.brief.md" "$ROOT/.$slug.msg.md" 2>/dev/null || true
+      remove_records "$slug"
     fi
     ;;
   probe)

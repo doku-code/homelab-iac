@@ -19,6 +19,10 @@ entries:
     attrs:
       identifiers: {name: Homelab - Media}
       required: true
+  - model: authentik_blueprints.metaapplyblueprint
+    attrs:
+      identifiers: {name: Homelab - Vulnerability-Lookup}
+      required: true
 
   - model: authentik_outposts.outpost
     identifiers: {managed: goauthentik.io/outposts/embedded}
@@ -27,3 +31,4 @@ entries:
         - !Find [authentik_providers_proxy.proxyprovider, [name, homepage]]
         - !Find [authentik_providers_proxy.proxyprovider, [name, hubble]]
         - !Find [authentik_providers_proxy.proxyprovider, [name, media]]
+        - !Find [authentik_providers_proxy.proxyprovider, [name, vulnerability-lookup]]

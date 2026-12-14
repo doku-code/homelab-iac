@@ -151,6 +151,8 @@ def test_structure_file():
     assert [s["name"] for s in cfg["statuses"] if s.get("default")] == ["Backlog"]
     assert len(oc.milestone_records(ROOT)) == len(list((ROOT / "milestones").glob("*.md"))) > 0
     assert oc.version_name({"id": "M023", "title": "P0 storage"}) == "M023 P0 storage"
+    # the operator's own projects are declared outside the hierarchy: lead-cleanup.sh clones leaves their workspaces (#585)
+    assert cfg["independent_projects"]["trame"] == {"workspaces": ["trame"]}
     # the validation catches what matters
     for mutate, needle in (
             (lambda c: c["roles"]["worker"]["permissions"].append("edit_work_packages"), "forbidden permission"),
@@ -160,6 +162,10 @@ def test_structure_file():
             (lambda c: c["statuses"].append({"name": "Odd", "category": "open"}), "category"),
             (lambda c: c["queries"][0]["filters"].append({"filter": "status", "operator": "=", "statuses": ["Nope"]}), "not defined"),
             (lambda c: c["users"]["worker"].update({"email": "someone@example.com"}), ".invalid"),
+            (lambda c: c["independent_projects"].update({"x": {"workspaces": []}}), "non-empty list of slug prefixes"),
+            (lambda c: c["independent_projects"].update({"x": {"workspaces": ["../x"]}}), "slug prefixes"),
+            (lambda c: c["independent_projects"].update({"homelab-iac": {"workspaces": ["h"]}}), "a project of this hierarchy"),
+            (lambda c: c.update({"independent_projects": ["trame"]}), "a mapping of name"),
     ):
         data = copy.deepcopy(cfg)
         mutate(data)
@@ -3120,6 +3126,67 @@ def test_whole_and_identity():
         assert "this tool runs with a non-administrator" in str(error), error
 
 
+def test_operator_template():
+    """The operator template (#545, the operator's feedback of 2026-12-13): the guide's block holds the headings of
+    scripts/operator_ask.py in its order; a description in that form passes; one without a required section, out of
+    order, with an empty section, unnumbered steps, no "Needs you" line or an e-mail address fails; the draft block of
+    questions is allowed in a draft and refused with --final; the guides that describe operator asks link the rule."""
+    ask = load("operator_ask", ROOT / "scripts/operator_ask.py")
+    guide = (ROOT / "docs/guides/openproject-structure.md").read_text()
+    block = re.search(r"<!-- operator-template:start -->\n```text\n(.*?)```\n<!-- operator-template:end -->", guide, re.S)
+    assert block, "the guide's operator template is not between its markers"
+    lines = [x for x in block.group(1).splitlines() if x.strip()]
+    assert lines[0].startswith(ask.NEEDS_YOU)
+    assert [x[3:] for x in lines[1:]] == list(ask.HEADINGS), "the guide's template and scripts/operator_ask.py differ"
+    for required in ("Before you start", "Steps", "What to keep", "If something goes wrong", "How to answer"):
+        assert required in ask.HEADINGS
+    order = list(ask.HEADINGS)
+    assert order.index("What has been implemented") < order.index("Before you start") < order.index("Steps") \
+        < order.index("What to keep") < order.index("If something goes wrong") < order.index("How to answer")
+    bodies = {h: "Text." for h in ask.HEADINGS}
+    bodies["Steps"] = "1. Open the page.\n   You see the form.\n2. Run:\n\n   ```\n   make x\n   ## not a heading\n   ```\n"
+
+    def text(heads=ask.HEADINGS, needs="> **Needs you:** one command at the terminal", extra=""):
+        return needs + "\n\n" + "\n\n".join(f"## {h}\n\n{bodies.get(h, 'Text.')}" for h in heads) + extra + "\n"
+
+    good = text()
+    assert ask.errors(good) == [] and ask.errors(good, final=True) == []
+    for section in ask.HEADINGS:
+        problems = ask.errors(text([h for h in ask.HEADINGS if h != section]))
+        assert any(f'"## {section}"' in p and "missing" in p for p in problems), (section, problems)
+    swapped = list(ask.HEADINGS)
+    swapped[3], swapped[4] = swapped[4], swapped[3]
+    assert any("out of order" in p for p in ask.errors(text(swapped)))
+    assert any("unexpected" in p for p in ask.errors(text(list(ask.HEADINGS) + ["Notes"])))
+    bodies["What to keep"] = ""
+    assert '"## What to keep" is empty' in ask.errors(text())
+    bodies["What to keep"] = "Nothing to keep."
+    bodies["Steps"] = "- open the page\n- click"
+    assert any("numbered steps" in p for p in ask.errors(text()))
+    bodies["Steps"] = "1. one\n3. three"
+    assert any("numbered steps" in p for p in ask.errors(text()))
+    bodies["Steps"] = "1. Answer below."
+    assert ask.errors(text(needs="Needs you: nothing")) and ask.errors(text(needs="> **Needs you:**"))
+    assert any("e-mail" in p for p in ask.errors(text(extra="\n\nWrite to someone@example.org.")))
+    draft = text(extra="\n\n## Questions for the lead\n\n- Is it installed?")
+    assert ask.errors(draft) == []
+    assert any("draft block" in p for p in ask.errors(draft, final=True))
+    # the command line: exit 0 on a match, 1 on a problem, 2 without a file
+    folder = Path(tempfile.mkdtemp())
+    (folder / "good.md").write_text(good)
+    (folder / "bad.md").write_text(text(ask.HEADINGS[:-1]))
+    run = lambda *a: subprocess.run([sys.executable, str(ROOT / "scripts/operator_ask.py"), *a], capture_output=True, text=True)
+    assert run(str(folder / "good.md")).returncode == 0
+    bad = run(str(folder / "good.md"), str(folder / "bad.md"))
+    assert bad.returncode == 1 and '"## How to answer"' in bad.stdout and "1 of 2 match" in bad.stdout
+    assert run().returncode == 2
+    # the rules that send work to the operator point at the template and carry the rule of 2026-12-13
+    assert "verified administrative access" in guide and "Questions for the lead" in guide
+    for name in ("docs/guides/agent-worker-rules.md", "docs/guides/engineering-orchestration.md"):
+        other = (ROOT / name).read_text()
+        assert "verified administrative access" in other and "openproject-structure.md#work-package-templates" in other, name
+
+
 def main():
     tests = (test_structure_file, test_status_mapping, test_worker_role_limits, test_dropped_links, test_client, test_redirects_and_urls,
              test_whole_and_identity,
@@ -3130,7 +3197,7 @@ def main():
              test_cycle_ack, test_assign, test_assign_after_the_line, test_assign_concurrent, test_cycle_reconciliation,
              test_cycle_aggregation, test_cycle_export_warning, test_cycle_journal_netting,
              test_cycle_unreachable_and_refused, test_operator_account, test_users_and_memberships_fail_closed,
-             test_cycle_operator, test_cycle_scope,
+             test_cycle_operator, test_cycle_scope, test_operator_template,
              test_wiring)
     for test in tests:
         if len(sys.argv) < 2 or test.__name__ in sys.argv[1:]:
@@ -3142,7 +3209,8 @@ def main():
     print("PASS: openproject-structure (structure file against the registry and every task record; status, priority and "
           "role mapping; the API client: pagination, bounded retries, lock conflicts, one-line errors, no token; plan "
           "and apply against the fake: administration gate, creation, idempotence, foreign objects, 5xx refused, "
-          "documented paths only; the administration checklist equal to the guide; Make and CI wiring)")
+          "documented paths only; the administration checklist equal to the guide; the operator template and its checker; Make "
+          "and CI wiring)")
 
 
 if __name__ == "__main__":

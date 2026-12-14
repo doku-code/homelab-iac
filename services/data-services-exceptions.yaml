@@ -2,7 +2,7 @@
 # cache, broker or object store found in the repository must be central (services/data-services.yaml) or listed
 # here, and every entry here must still be found.
 #   service:   the directory under services/, the Ansible role or the TrueNAS app where the scanner finds it
-#   component: postgresql, mysql, mongodb, redis (Redis, Valkey, KeyDB), memcached, rabbitmq, kafka, nats,
+#   component: postgresql, mysql, mongodb, redis (Redis, Valkey, KeyDB, Kvrocks), memcached, rabbitmq, kafka, nats,
 #              object-storage (MinIO, Silo, SeaweedFS, Garage), etcd
 #   reason:    why it is not on the central service today
 #   task:      the consolidation task, or ADR-023 for a permanent exception
@@ -48,3 +48,12 @@ exceptions:
     reason: the TrueNAS catalog app always deploys its Redis (file locking and cache, no volume); decided with the database move
     task: TASK-074
     unmanaged: the Nextcloud TrueNAS app is not described in services/truenas/apps yet (TASK-037)
+  - service: vulnerability-lookup
+    component: redis
+    reason: >-
+      Vulnerability-Lookup (#543) is built on two of its own: Kvrocks (RocksDB behind the Redis protocol) holds every
+      record and index, and its client sends no password, so it is reachable from the application pod only (NetworkPolicy);
+      Valkey is the cache, reached by upstream's core only through a Unix socket in the same pod (port 0, no volume,
+      transient). Neither can be replaced by the shared PostgreSQL (the operator's directive AG keeps both), and the central
+      Valkey cannot serve a socket inside another pod. Accounts and KEV catalogues are on the shared PostgreSQL.
+    task: ADR-023
