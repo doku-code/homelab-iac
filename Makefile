@@ -90,14 +90,17 @@ help:
 	@echo '  docs-maps          regenerate the maps in docs/home.md and docs/hubs/ (docs-maps-check: verify)'
 	@echo '  <name>-check       offline validation of a root, its role and Make guards (e.g. mgmt-check)'
 	@echo 'Integrating a worker branch (lead only): scripts/lead-integrate.sh <ref> (runs scripts/merge-gate.sh).'
-	@echo 'Cleaning up after it (lead only): make lead-cleanup (dry run; LEAD_CLEANUP_ARGS="workers" for the work area).'
+	@echo 'Cleaning up after it (lead only): make lead-cleanup (dry run; LEAD_CLEANUP_ARGS="workers" for the work area'"'"'s'
+	@echo '  caches, LEAD_CLEANUP_ARGS="clones [--days 3] [--keep slug,...]" for finished worker clones); scripts/lead-cleanup.sh --help.'
 	@echo 'Every target: grep -E "^[a-z0-9-]+:" Makefile'
 
 install-hooks:
 	scripts/install-hooks.sh
 
 # The lead's by-products (TASK-121): left integration worktrees and merged candidate branches, or with
-# LEAD_CLEANUP_ARGS="workers [--keep slug,...]" the workers' regenerable caches. lead-cleanup only prints.
+# LEAD_CLEANUP_ARGS="workers [--keep slug,...]" the workers' regenerable caches, or with
+# LEAD_CLEANUP_ARGS="clones [--days N] [--keep slug,...]" whole worker clones that are finished, integrated, clean and
+# older than N days (default 3), removed through agent-worker.sh remove (#585). lead-cleanup only prints.
 # The arguments reach the shell single-quoted (each ' escaped) and are only split into words there (globbing off),
 # never run as shell text: a branch name may hold $, ;, | or a backquote. A name that came from a worker: call the
 # script directly, quoted.

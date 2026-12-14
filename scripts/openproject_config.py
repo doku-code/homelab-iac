@@ -269,6 +269,7 @@ def problems(data) -> list[str]:  # noqa: C901 (one flat list of checks reads be
             or not set(boards["columns"]) <= set(status_names):
         out.append("boards needs a name and columns (statuses)")
     out += operator_account_problems(data, logins)
+    out += independent_projects_problems(data)
     return out
 
 
@@ -554,7 +555,7 @@ def public_permissions() -> set[str]:
 # -- the operator's personal account (TASK-097) ----------------------------------------------------------------------
 # Only its login and role are in structure.yaml. The account itself comes from the operator's LDAP sign-in: nothing here
 # creates it, changes it or reads an address or a name.
-OPTIONAL_KEYS = ("operator_account",)
+OPTIONAL_KEYS = ("operator_account", "independent_projects")
 
 
 def operator_account_problems(data: dict, logins: set) -> list[str]:
@@ -568,4 +569,29 @@ def operator_account_problems(data: dict, logins: set) -> list[str]:
         out.append("operator_account: its login is not in users or members (openproject-admin would set its password)")
     if account["role"] != "operator":
         out.append("operator_account: role is operator (its own role; the cycle finds the operator as its only holder)")
+    return out
+
+
+# -- independent projects (the operator's own projects on the shared services; #585) ---------------------------------
+# Outside this hierarchy: never a project here. Their workspace prefixes tell scripts/lead-cleanup.sh which clones in the
+# workers' area are not ours to judge.
+WORKSPACE_PREFIX = re.compile(r"[a-z0-9][a-z0-9._-]{0,62}\Z")
+
+
+def independent_projects_problems(data: dict) -> list[str]:
+    projects = data.get("independent_projects")
+    if projects is None:
+        return []
+    if not isinstance(projects, dict):
+        return ["independent_projects: a mapping of name to {workspaces: [slug prefix, ...]}"]
+    out = []
+    identifiers = {s.get("identifier") for s in [data["projects"]["parent"], *data["projects"]["repositories"].values(),
+                                                  *data["projects"]["domains"].values()] if isinstance(s, dict)}
+    for name, spec in projects.items():
+        ws = spec.get("workspaces") if isinstance(spec, dict) else None
+        if not isinstance(spec, dict) or set(spec) != {"workspaces"} or not isinstance(ws, list) or not ws \
+                or not all(isinstance(w, str) and WORKSPACE_PREFIX.match(w) for w in ws):
+            out.append(f"independent_projects: {name!r} needs workspaces, a non-empty list of slug prefixes")
+        if name in identifiers:
+            out.append(f"independent_projects: {name!r} is a project of this hierarchy")
     return out

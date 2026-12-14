@@ -339,6 +339,13 @@ def check_fetch():
         assert result.returncode == 0, result
         clone = area / "one"
         assert not (clone / ".plane").exists() and git("status", "--porcelain", cwd=clone) == ""
+        # The source record for lead-cleanup.sh clones (#585): a file of the lead's beside the clone, 0640, naming the
+        # resolved source and the base commit; a second prepare of another slug that shares the prefix leaves it alone.
+        records = list(area.glob(".source.one.??????"))
+        assert len(records) == 1 and oct(records[0].stat().st_mode & 0o777) == "0o640", records
+        assert records[0].read_text() == f"source {lead.resolve()}\nbase {git('rev-parse', 'HEAD', cwd=clone)}\n"
+        assert helper("prepare", "one.b", str(lead)).returncode == 0
+        assert list(area.glob(".source.one.??????")) == records and len(list(area.glob(".source.one.b.??????"))) == 1
         for args in (("start", "one", "brief", "--task", "TASK-1"), ("remove", "one", "--task=TASK-1")):
             result = helper(*args)
             assert result.returncode == 2 and "--task left with Plane" in result.stderr and clone.is_dir(), result
@@ -450,6 +457,22 @@ printf '%s\\0' "$@" >> {calls}
         calls.unlink()
     helper = script.read_text()
     assert "install -m 0660" not in helper and '> "$ROOT/' not in helper and '>> "$ROOT/' not in helper
+    # remove refuses a session that is working or waiting for a permission, or whose status cannot be read (#585);
+    # --force is the lead's explicit override, for remove only.
+    def agents(text):
+        (stubs / "claude").write_text(f"""#!/usr/bin/env bash
+if [ "$1" = agents ]; then {text}; fi
+printf '%s\\0' "$@" >> {calls}
+""")
+    for row, word in (('{"name": "one", "sessionId": "s-1", "status": "busy"}', "busy"),
+                      ('{"name": "one", "sessionId": "s-1", "state": "blocked", "waitingFor": "permission"}', "waiting"),
+                      (None, "could not be read")):
+        agents(f"echo '[{row}]'; exit 0" if row else "exit 1")
+        result = run("remove", "one")
+        assert result.returncode == 2 and word in result.stderr and (area / "one/.git").is_dir(), result
+        assert not calls.exists(), "a refused remove stopped the session"
+    assert run("stop", "one", "--force").returncode == 2 and run("remove", "one", "--bogus").returncode == 2
+    agents("""echo '[{"name": "one", "sessionId": "s-1", "status": "busy"}]'; exit 0""")
     # remove: a link inside the clone to the lead's files is deleted as a link; its target stays.
     outside = tmp / "lead-files"
     outside.mkdir()
@@ -458,10 +481,13 @@ printf '%s\\0' "$@" >> {calls}
     (clone / "evil").symlink_to(outside)
     (clone / "deep/er").mkdir(parents=True)
     (clone / "deep/er/f").write_text("x")
-    result = run("remove", "one")
+    result = run("remove", "one", "--force")  # the session is busy: removed only because the lead says so
     assert result.returncode == 0, result
+    assert "stop\0s-1" in calls.read_text(), "--force stops the session before the clone goes"
     assert not clone.exists() and (outside / "keep.txt").read_text() == "keep\n" and victim.exists()
     assert not (area / ".one.brief.md").exists() and not (area / ".one.msg.md").exists(), "the former files are unlinked"
+    assert not list(area.glob(".source.one.??????")), "the clone's source record goes with it"
+    assert list(area.glob(".source.one.b.??????")), "another slug's record stays"
     sudo = (tmp / "sudo.log").read_text()
     assert f"bash -lc find '{clone}' -mindepth 1 -delete" in sudo, "the worker deletes the contents"
     remove = helper[helper.index("  stop|remove)"):helper.index("  probe)")]
@@ -762,6 +788,8 @@ def main():
     worker = json.loads((ROOT / ".claude/worker-settings.json").read_text())
     deny = worker["permissions"]["deny"]
     assert "allow" not in worker["permissions"]
+    # no shorter session retention without the operator's decision (#585 review): Claude Code's default applies
+    assert "cleanupPeriodDays" not in worker
     # The lead's local state is denied at the checkout's canonical path (and at the one it had before 2026-12-13).
     assert "Read(//home/ubuntu/repos/homelab-iac/.local/**)" in deny
     for rule in ("Agent", "Workflow", "Read(~/.ssh/**)", "Read(~/.kube/**)", "Read(~/.phase/**)", "Read(~/.git-credentials)",

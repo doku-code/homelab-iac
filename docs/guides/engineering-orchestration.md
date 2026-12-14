@@ -10,8 +10,8 @@ updated: 2026-12-13
 last_verified: 2026-12-04
 tags: [guide, agents, orchestration, claude-code]
 topics: [orchestration, delegation, subagents, background-sessions, worktrees, backlog, session-recovery, intake, worker-broker, messages, merge-gate, renovate]
-source_paths: [CLAUDE.md, .claude/settings.json, .claude/worker-settings.json, scripts/agent-worker.sh, ansible/roles/agent_worker, scripts/openproject_ready.py, scripts/openproject_cycle.py, scripts/openproject_dispatch.py, services/openproject/agents.yaml, scripts/openproject-export.py, scripts/lead-integrate.sh, scripts/merge-gate.sh, scripts/merge-gate-steps.py, scripts/merge-gate-report.py, scripts/merge-gate-remote.sh, scripts/install-hooks.sh, .githooks/pre-push]
-related: [M016, TASK-047, TASK-048, TASK-056, TASK-064, TASK-097, GUIDE-handoff, GUIDE-plane, GUIDE-agent-worker-rules, GUIDE-openproject-cutover-runbook, ADR-021, ADR-030, ARCH-dokulab-program]
+source_paths: [CLAUDE.md, .claude/settings.json, .claude/worker-settings.json, scripts/agent-worker.sh, ansible/roles/agent_worker, scripts/openproject_ready.py, scripts/openproject_cycle.py, scripts/openproject_dispatch.py, services/openproject/agents.yaml, scripts/openproject-export.py, scripts/lead-integrate.sh, scripts/lead-cleanup.sh, scripts/merge-gate.sh, scripts/merge-gate-steps.py, scripts/merge-gate-report.py, scripts/merge-gate-remote.sh, scripts/install-hooks.sh, .githooks/pre-push]
+related: [M016, TASK-047, TASK-048, TASK-056, TASK-064, TASK-097, GUIDE-handoff, GUIDE-plane, GUIDE-agent-worker-rules, GUIDE-openproject-cutover-runbook, ADR-021, ADR-030, ARCH-dokulab-program, REF-claude-code-2-1-335-cleanupperioddays-and-what-bounds-a-work]
 ---
 
 # Engineering orchestration
@@ -107,6 +107,28 @@ Rules:
   `du -xsh ~/repos/homelab-iac/.local/* | sort -rh | head`. Finished worker clones and integration worktrees are
   removed with their own commands (`scripts/agent-worker.sh remove <slug>`, `make lead-cleanup`), never with `rm -rf`
   over a pattern, and never while their session runs or their branch is unmerged.
+- **Clone retention** (#585): the work area does not grow without bound. After an integration, as a step of the loop,
+  the lead runs `make lead-cleanup LEAD_CLEANUP_ARGS="clones"` (dry run), reads it, then
+  `make lead-cleanup-apply LEAD_CLEANUP_APPROVED=yes LEAD_CLEANUP_ARGS="clones"`. A clone goes, through
+  `agent-worker.sh remove` (which refuses a busy or waiting session), only when no listed session of it is unfinished
+  (an unfinished session that maps to no clone refuses the whole part), every branch tip, tag, stash, worktree HEAD
+  and per-worktree ref (`refs/worktree`, `refs/bisect`) is contained in main, `origin/*` or a tag of the lead
+  repository it was prepared from (the checkout or `~/repos/<org>/<repo>`, from prepare's `.source.<slug>.*` record
+  or, for older clones, the clone's reflog), every worktree is clean but for the regenerable caches (`.venv`,
+  `.local/tofu-check`, `__pycache__`, `.pytest_cache`, `.terraform`, `node_modules`) with no assume-unchanged or
+  skip-worktree entry, the clone has no submodule (`.git/modules`), its last activity is more than `--days` days old
+  (default 3) and it is not in `--keep`. Commits reachable only from reflogs are not examined: the rule is tips,
+  HEADs and stashes. Anything else is left with its reason on its row; the report gives each removal's size and the
+  total. Kept: what is unintegrated, dirty (drafts under `.local/` included), recent or named; the workspaces of
+  independent projects (`independent_projects` in `services/openproject/structure.yaml`, e.g. `trame-*`) are never
+  looked into. It holds the integration lock like the other parts and acts as the worker inside the workers' slice;
+  no timer runs it. Full rules: `scripts/lead-cleanup.sh --help`.
+- The worker account's session history: nothing is configured, Claude Code's default applies (`cleanupPeriodDays`
+  30 days: transcripts, file history and similar are swept after a month of inactivity). What grows is
+  `~/.claude/jobs`, which that setting does not touch: a finished job's `tmp/` goes with
+  `make lead-cleanup LEAD_CLEANUP_ARGS="workers"` or with its session (`remove`). A shorter retention needs the
+  operator's decision; nothing deletes history by script
+  ([reference](../reference/external/claude-code-2-1-335-cleanupperioddays-and-what-bounds-a-work.md)).
 - What must be in a backup of this host: `~/repos` (with `.local/` and the OpenTofu states beside the roots),
   `~/.claude`, `~/.claude.json`, `~/.codex`, `~/.ssh`, `~/.gnupg`, `~/.config`, `~/.kube`, `~/.phase`,
   `~/.gitconfig`, `~/.git-credentials`, and a bundle of each worker clone's unmerged branches. Caches
