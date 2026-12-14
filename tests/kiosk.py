@@ -505,6 +505,9 @@ class Guest:
         "setpriv": 'echo "setpriv $*" >> "$G/calls"\nwhile [ "$1" != env ]; do shift; done\nexec "$@"',
         "ddcutil": 'echo "ddcutil $*" >> "$G/calls"\nexit "$(cat "$G/ddc_rc")"',
         "nft": 'echo "nft $*" >> "$G/calls"\nexit "$(cat "$G/egress_rc")"',
+        # The account's ids, whoever runs the tests: validation CI runs them as root in its container, and the check
+        # rightly refuses root as the kiosk user (run 1091 and the seven before it failed on that, 2026-12-12/13).
+        "id": 'case "${@: -1}" in root) echo 0 ;; no-such-user-kiosk) exit 1 ;; *) echo 1000 ;; esac',
     }
 
     def __init__(self, env_file):
@@ -521,7 +524,7 @@ class Guest:
         self.socket = socket.socket(socket.AF_UNIX)
         self.socket.bind(str(self.dir / "xdg/wayland-0"))
         self.env = dict(line.split("=", 1) for line in env_file.splitlines() if line and not line.startswith("#"))
-        self.env.update(KIOSK_USER=os.environ.get("USER") or subprocess.run(["id", "-un"], capture_output=True, text=True).stdout.strip(),
+        self.env.update(KIOSK_USER="kiosk",  # resolved by the `id` stub, not by the machine the tests run on
                         KIOSK_STATE=str(self.dir / "state"), KIOSK_RUN=str(self.dir / "run"), KIOSK_DRM=str(self.dir / "drm"),
                         KIOSK_UPTIME=str(self.dir / "uptime"), KIOSK_XDG_RUNTIME=str(self.dir / "xdg"),
                         KIOSK_ACTIVITY_LOG=str(self.dir / "activity.log"), KIOSK_METRICS=str(self.dir / "metrics/kiosk.prom"),

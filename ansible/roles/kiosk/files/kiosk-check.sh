@@ -92,10 +92,13 @@ nft list table inet kiosk_egress >/dev/null 2>&1 && egress_loaded=1
 # --- 2. activity ---------------------------------------------------------------------------------------------------
 active=$(systemctl show -P ActiveState "$unit")
 entered=$(systemctl show -P ActiveEnterTimestampMonotonic "$unit")
-uptime_us=$(awk '{printf "%d", $1 * 1000000}' "${KIOSK_UPTIME:-/proc/uptime}")
+# Whole seconds, in the shell's own 64-bit arithmetic: an older mawk (Debian 12's, validation CI's image) caps
+# printf "%d" at 2^31-1, which microseconds of uptime exceed after 36 minutes.
+read -r uptime_s _ < "${KIOSK_UPTIME:-/proc/uptime}"; uptime_s=${uptime_s%%.*}
+[[ $uptime_s =~ ^[0-9]+$ ]] || uptime_s=0
 running_for=0
 if [ "$active" = active ] && [[ $entered =~ ^[0-9]+$ ]] && [ "$entered" -gt 0 ]; then
-    running_for=$(( (uptime_us - entered) / 1000000 ))
+    running_for=$(( uptime_s - entered / 1000000 )); [ "$running_for" -lt 0 ] && running_for=0
 fi
 started=$(( now - running_for ))
 if [ -s "$KIOSK_ACTIVITY_LOG" ]; then

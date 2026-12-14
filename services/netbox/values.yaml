@@ -176,8 +176,20 @@ extraEnvs:
 resources:
   requests: {cpu: 200m, memory: 768Mi}
   limits: {cpu: 2000m, memory: 2Gi}
+# Node preference (services/scheduling/placement.yaml): compute first, then any node but the buffer. The
+# worker reuses it.
+affinity: &placement
+  nodeAffinity:
+    preferredDuringSchedulingIgnoredDuringExecution:
+      - weight: 100
+        preference:
+          matchExpressions: [{key: doku-lab.net/slot, operator: In, values: [compute]}]
+      - weight: 10
+        preference:
+          matchExpressions: [{key: doku-lab.net/slot, operator: NotIn, values: [buffer]}]
 worker:
   replicaCount: 1
+  affinity: *placement
   # The worker loads the same plugins (background jobs import them).
   initContainers:
     - *plugins-install

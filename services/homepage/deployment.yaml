@@ -31,6 +31,16 @@ spec:
     spec:
       automountServiceAccountToken: false
       enableServiceLinks: false
+      # Node preference (services/scheduling/placement.yaml): core first, then any node but the buffer.
+      affinity:
+        nodeAffinity:
+          preferredDuringSchedulingIgnoredDuringExecution:
+            - weight: 100
+              preference:
+                matchExpressions: [{key: doku-lab.net/slot, operator: In, values: [core]}]
+            - weight: 10
+              preference:
+                matchExpressions: [{key: doku-lab.net/slot, operator: NotIn, values: [buffer]}]
       securityContext:
         runAsNonRoot: true
         runAsUser: 1000

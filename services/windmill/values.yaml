@@ -25,11 +25,23 @@ windmill:
     resources:
       requests: {cpu: 100m, memory: 384Mi}
       limits: {memory: 1536Mi}
+    # Node preference (services/scheduling/placement.yaml): compute first, then any node but the buffer. The
+    # worker groups reuse it.
+    affinity: &placement
+      nodeAffinity:
+        preferredDuringSchedulingIgnoredDuringExecution:
+          - weight: 100
+            preference:
+              matchExpressions: [{key: doku-lab.net/slot, operator: In, values: [compute]}]
+          - weight: 10
+            preference:
+              matchExpressions: [{key: doku-lab.net/slot, operator: NotIn, values: [buffer]}]
   workerGroups:
     # Scripts run as ordinary processes of an unprivileged container: no process-namespace isolation, which
     # would need a privileged pod.
     - name: default
       controller: Deployment
+      affinity: *placement
       replicas: 1
       privileged: false
       disableUnsharePid: true
@@ -39,6 +51,7 @@ windmill:
         limits: {memory: 2Gi}
     - name: native
       controller: Deployment
+      affinity: *placement
       replicas: 1
       privileged: false
       resources:

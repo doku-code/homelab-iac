@@ -128,6 +128,10 @@ Everything else in OpenProject (status, assignment, description, any other comme
   tools rather than writing custom engines.
 - Ask before changing layer ownership, secret architecture, networking or large repository structure.
 - Never operate on sibling repositories without explicit per-task authorization.
+- On the workstation, `$HOME` is not a workspace: repositories live under `~/repos/`, temporary files in the
+  session's scratchpad, kept artifacts under the checkout's `.local/` or `~/workspace/`; application directories
+  (`~/.claude`, `~/.config`, …) are left to their applications
+  ([workstation layout](docs/guides/engineering-orchestration.md#workstation-layout)).
 - Several agents at once: each writing agent works in its own git worktree and branch, never in the main
   checkout; only the coordinating session writes `main`, pushes, and runs credentialed or live operations.
   Delegated work is recorded on its work package in OpenProject

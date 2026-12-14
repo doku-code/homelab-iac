@@ -22,6 +22,16 @@ spec:
       labels: {app.kubernetes.io/name: netbox-valkey}
     spec:
       automountServiceAccountToken: false
+      # Node preference (services/scheduling/placement.yaml): compute first, then any node but the buffer.
+      affinity:
+        nodeAffinity:
+          preferredDuringSchedulingIgnoredDuringExecution:
+            - weight: 100
+              preference:
+                matchExpressions: [{key: doku-lab.net/slot, operator: In, values: [compute]}]
+            - weight: 10
+              preference:
+                matchExpressions: [{key: doku-lab.net/slot, operator: NotIn, values: [buffer]}]
       securityContext:
         runAsNonRoot: true
         runAsUser: 999
