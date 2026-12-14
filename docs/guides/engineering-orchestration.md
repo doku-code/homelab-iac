@@ -110,19 +110,24 @@ Rules:
 - **Clone retention** (#585): the work area does not grow without bound. After an integration, as a step of the loop,
   the lead runs `make lead-cleanup LEAD_CLEANUP_ARGS="clones"` (dry run), reads it, then
   `make lead-cleanup-apply LEAD_CLEANUP_APPROVED=yes LEAD_CLEANUP_ARGS="clones"`. A clone goes, through
-  `agent-worker.sh remove`, only when no listed session of it is unfinished, every branch tip, tag, stash and worktree
-  HEAD is contained in main, `origin/*` or a tag of the lead repository it was prepared from (the checkout or
-  `~/repos/<org>/<repo>`, from prepare's `.source.<slug>.*` record or, for older clones, the clone's reflog), every
-  worktree is clean but for the regenerable caches (`.venv`, `.local/tofu-check`, `__pycache__`, `.pytest_cache`,
-  `.terraform`, `node_modules`), its last activity is more than `--days` days old (default 3) and it is not in
-  `--keep`. Anything else is left with its reason on its row; the report gives each removal's size and the total. Kept:
-  what is unintegrated, dirty (drafts under `.local/` included), recent or named; the workspaces of independent
-  projects (`independent_projects` in `services/openproject/structure.yaml`, e.g. `trame-*`) are never looked into.
-  It holds the integration lock like the other parts; no timer runs it. Full rules: `scripts/lead-cleanup.sh --help`.
-- The worker account's session history: its transcripts are swept by Claude Code after 14 days (`cleanupPeriodDays`
-  in `.claude/worker-settings.json`, installed by the `agent_worker` role); `~/.claude/jobs` is not swept by Claude
-  Code: a finished job's `tmp/` goes with `make lead-cleanup LEAD_CLEANUP_ARGS="workers"` or with its session
-  (`remove`). Nothing deletes history by script
+  `agent-worker.sh remove` (which refuses a busy or waiting session), only when no listed session of it is unfinished
+  (an unfinished session that maps to no clone refuses the whole part), every branch tip, tag, stash, worktree HEAD
+  and per-worktree ref (`refs/worktree`, `refs/bisect`) is contained in main, `origin/*` or a tag of the lead
+  repository it was prepared from (the checkout or `~/repos/<org>/<repo>`, from prepare's `.source.<slug>.*` record
+  or, for older clones, the clone's reflog), every worktree is clean but for the regenerable caches (`.venv`,
+  `.local/tofu-check`, `__pycache__`, `.pytest_cache`, `.terraform`, `node_modules`) with no assume-unchanged or
+  skip-worktree entry, the clone has no submodule (`.git/modules`), its last activity is more than `--days` days old
+  (default 3) and it is not in `--keep`. Commits reachable only from reflogs are not examined: the rule is tips,
+  HEADs and stashes. Anything else is left with its reason on its row; the report gives each removal's size and the
+  total. Kept: what is unintegrated, dirty (drafts under `.local/` included), recent or named; the workspaces of
+  independent projects (`independent_projects` in `services/openproject/structure.yaml`, e.g. `trame-*`) are never
+  looked into. It holds the integration lock like the other parts and acts as the worker inside the workers' slice;
+  no timer runs it. Full rules: `scripts/lead-cleanup.sh --help`.
+- The worker account's session history: nothing is configured, Claude Code's default applies (`cleanupPeriodDays`
+  30 days: transcripts, file history and similar are swept after a month of inactivity). What grows is
+  `~/.claude/jobs`, which that setting does not touch: a finished job's `tmp/` goes with
+  `make lead-cleanup LEAD_CLEANUP_ARGS="workers"` or with its session (`remove`). A shorter retention needs the
+  operator's decision; nothing deletes history by script
   ([reference](../reference/external/claude-code-2-1-335-cleanupperioddays-and-what-bounds-a-work.md)).
 - What must be in a backup of this host: `~/repos` (with `.local/` and the OpenTofu states beside the roots),
   `~/.claude`, `~/.claude.json`, `~/.codex`, `~/.ssh`, `~/.gnupg`, `~/.config`, `~/.kube`, `~/.phase`,

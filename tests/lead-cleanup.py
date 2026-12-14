@@ -3,15 +3,17 @@
 
 Everything happens in temporary repositories and a fake workers' area under the run's scratch directory: the work
 area, the worker's home, the gate root, the integration lock and the lead's repos directory are overridable roots;
-`sudo` (it only runs the program after `--`, as this account, and logs what it was asked), `systemctl` and
-`agent-worker.sh list|remove` are stubs. No real sudo, nothing under /srv, no unit is listed for real. A lock is held
+`sudo` (it checks the scope prefix into the workers' slice, without running systemd-run, then runs the program
+after `-u <worker> --` as this account with stdin from /dev/null, and logs what it was asked), `systemctl` and
+`agent-worker.sh list|remove` are stubs. No real sudo, no scope, nothing under /srv, no unit is listed for real. A lock is held
 for real (flock) on a file of the run.
 
 Not covered: the other-filesystem guard (the device comparison and `find -xdev`, `du -x`, `rm --one-file-system`),
 which needs a mount; and what the stub sudo hides: here the removals run as the test's own account, so the worker's
 permissions bounding the damage, and real sudo's secure_path and environment reset, are not exercised. For the same
 reason the ownership checks of the clones part (the clone's top directory and the .source record of the lead's, the
-source repository's owner) always see one account: a record or directory planted by another account is not tested.
+source repository's owner) always see one account: a record or directory planted by another account is not tested;
+and agent-worker.sh remove's own refusal of a busy session is tested in tests/agent-worker.py, not here.
 """
 from __future__ import annotations
 
@@ -35,9 +37,20 @@ SCRIPT = ROOT / "scripts/lead-cleanup.sh"
 WORKER = "claude-worker"
 
 SUDO = """#!/bin/bash
-# a stub: checks the shape the script must use and runs the program as this account
+# a stub: checks the shape the script must use and runs the program as this account. Outer call: agent-worker.sh's
+# prefix into the workers' slice (systemd-run is not run, the stub only checks it); inner call, accepted only from
+# there: -u <worker> -- <program>, the one logged
+if [[ $2 == systemd-run ]]; then
+  [[ $1 == -n && $3 == --quiet && $4 == --scope && $5 == --expand-environment=no && $6 == "--slice=$FAKE_SLICE" \\
+     && $7 == -- && $8 == sudo ]] || { echo "fake sudo: unexpected scope $*" >&2; exit 94; }
+  shift 7; FAKE_IN_SCOPE=1 exec "$@"
+fi
+[[ -n ${FAKE_IN_SCOPE:-} ]] || { echo "fake sudo: -u outside the workers' slice" >&2; exit 93; }
+unset FAKE_IN_SCOPE
 printf '%s\\0' "$@" >> "$FAKE_SUDO_LOG"; printf '\\0' >> "$FAKE_SUDO_LOG"
 [[ $1 == -n && $2 == -u && $3 == "$FAKE_WORKER" && $4 == -- ]] || { echo "fake sudo: unexpected $*" >&2; exit 97; }
+[[ -t 0 ]] && { echo "fake sudo: stdin is a terminal" >&2; exit 92; }
+[[ $(readlink /proc/self/fd/0) == /dev/null ]] || { echo "fake sudo: stdin is not /dev/null" >&2; exit 92; }
 [[ $PWD == / ]] || { echo "fake sudo: started in $PWD, not /" >&2; exit 96; }
 shift 4
 case $1 in find|du|rm|head|readlink) ;; env) [[ $2 == -i ]] || exit 95 ;; *) echo "fake sudo: program $1 not allowed" >&2; exit 98 ;; esac
@@ -62,6 +75,12 @@ if [[ $1 == remove ]]; then  # the real one: the worker empties the clone, the l
   rm -rf -- "$AGENT_WORKER_ROOT/$2"; exit 0
 fi
 [[ $1 == list && -f $FAKE_SESSIONS ]] || exit 2
+[[ $# == 1 && ! -t 0 && $(readlink /proc/self/fd/0) == /dev/null ]] || { echo "agent-worker.sh: stdin not /dev/null" >&2; exit 2; }
+# FAKE_SESSIONS_THEN: from the second list on, another list (a session that starts between judgement and removal)
+if [[ -n ${FAKE_SESSIONS_THEN:-} ]]; then
+  echo x >> "$FAKE_SESSIONS_THEN.calls"
+  (( $(wc -l < "$FAKE_SESSIONS_THEN.calls") > 1 )) && exec cat -- "$FAKE_SESSIONS_THEN"
+fi
 cat -- "$FAKE_SESSIONS"
 """
 
@@ -95,6 +114,8 @@ class World:
             "LANG": "C",
             "FAKE_SUDO_LOG": str(self.sudo_log),
             "FAKE_WORKER": WORKER,
+            "FAKE_SLICE": "test-workers.slice",
+            "AGENT_WORKER_SLICE": "test-workers.slice",
             "FAKE_UNITS": str(self.units),
             "FAKE_SESSIONS": str(self.sessions),
             "LEAD_CLEANUP_SYSTEMCTL": str(self.bin / "systemctl"),
@@ -649,6 +670,42 @@ def test_clones():
     kept["noend"] = (noend, "its end is unknown")
     reflog = w.clone("reflog", record=None)  # made before the record existed: its own reflog names the checkout
     gone["reflog"] = reflog
+    # #585 review: work outside branch tips, and what status does not show
+    detached = w.clone("detached")  # an unintegrated commit only on a detached HEAD
+    w.git("checkout", "-q", "--detach", cwd=detached)
+    w.git("commit", "-q", "--allow-empty", "-m", "detached work", cwd=detached)
+    kept["detached"] = (detached, "not integrated: a commit")
+    tagonly = w.clone("tagonly")  # an unintegrated commit only under a tag
+    w.git("commit", "-q", "--allow-empty", "-m", "tagged work", cwd=tagonly)
+    w.git("tag", "keep-this", cwd=tagonly)
+    w.git("reset", "-q", "--hard", "HEAD~1", cwd=tagonly)
+    kept["tagonly"] = (tagonly, "not integrated: a commit")
+    for slug, ref in (("wtref", "refs/worktree/keep"), ("bisect", "refs/bisect/bad")):
+        c = w.clone(slug)  # an unintegrated commit only in a linked worktree's own ref; its HEAD is integrated
+        lw = c / ".claude/worktrees/w"
+        w.git("worktree", "add", "-q", "--detach", str(lw), cwd=c)
+        w.git("commit", "-q", "--allow-empty", "-m", "per-worktree work", cwd=lw)
+        w.git("update-ref", ref, "HEAD", cwd=lw)
+        w.git("checkout", "-q", "--detach", "HEAD~1", cwd=lw)
+        kept[slug] = (c, "not integrated: a commit")
+    modules = w.clone("modules")
+    make_dir(modules / ".git/modules/sub")
+    kept["modules"] = (modules, "it has submodules (.git/modules)")
+    for slug, flag in (("assumed", "--assume-unchanged"), ("skipped", "--skip-worktree")):
+        c = w.clone(slug)  # a change status hides
+        w.git("update-index", flag, "README", cwd=c)
+        (c / "README").write_text("hidden change\n")
+        kept[slug] = (c, "has assume-unchanged or skip-worktree entries")
+    elsewhere_wt = w.clone("toplevel")  # git takes another directory as this worktree
+    (elsewhere_wt / "sub").mkdir()
+    w.git("config", "core.worktree", str(elsewhere_wt / "sub"), cwd=elsewhere_wt)
+    kept["toplevel"] = (elsewhere_wt, "has another toplevel")
+    gitfile = w.clone("gitfile")
+    shutil.move(gitfile / ".git", w.base / "gitfile.git")
+    (gitfile / ".git").write_text(f"gitdir: {w.base / 'gitfile.git'}\n")
+    kept["gitfile"] = (gitfile, "no .git directory (f)")
+    (a / "linked").symlink_to(w.clone("linktarget", record=None, ended=None, state="working"))
+    kept["linktarget"] = (a / "linktarget", "session working")
     # the operator's own project: never looked into, whatever its state
     trame = w.clone("trame-upstream", record=None, ended=None)
     (trame / "README").write_text("theirs\n")
@@ -672,6 +729,7 @@ def test_clones():
         assert reason in row and "kept" in row and "would remove" not in row, (slug, row)
     assert "independent project: not ours to judge" in line_of(out, "/area/trame-upstream ")
     assert "kept (reported)" in line_of(out, "/area/schema.json ")
+    assert "type l, not a clone directory" in line_of(out, "/area/linked ")  # a link is never followed or removed
     assert re.search(rf"would remove {len(gone)} item\(s\), [0-9.]+[KMG]?B \(dry run", out), out
     # the independent project is listed, never looked into: no command names it
     assert not [c for c in w.sudo_calls() if any("trame" in arg for arg in c)], "trame-upstream was inspected"
@@ -691,6 +749,7 @@ def test_clones():
     for slug, (path, _) in kept.items():
         assert path.exists(), f"{slug} removed\n{out}"
     assert trame.exists() and (trame / "README").read_text() == "theirs\n"
+    assert (a / "linked").is_symlink()
     assert (drafts / ".local/draft.md").exists() and (stash / ".git/refs/stash").exists()
     assert sorted((w.base / "removed").read_text().split()) == sorted(gone), "removal not through agent-worker.sh remove"
     assert re.search(rf"removed {len(gone)} item\(s\), [0-9.]+[KMG]?B\n", out), out
@@ -701,6 +760,57 @@ def test_clones():
     failing = w.run("clones", "--apply", "--days", "0", "--keep", "keepme", check_rc=1)
     assert "FAILED: agent-worker.sh remove" in line_of(failing.stdout, "/area/recent ")
     assert kept["recent"][0].exists()
+
+
+def test_clones_neighbours_and_late_sessions():
+    """Neighbouring slugs are judged apart; a session that appears between the judgement and the removal keeps the
+    clone; an unfinished session that maps to no clone refuses the whole part (#585 review)."""
+    w = CloneWorld("neighbours")
+    a = w.area
+    near = w.clone("a.b")  # finished, integrated, old: goes even though "a" beside it runs
+    w.clone("a", ended=None, state="working")
+    trame2 = w.clone("trame2", record=None, ended=None)  # a slug that starts with the prefix: kept, never inspected
+    for p in (near, a / "a"):
+        w.age(p)
+    w.save_sessions()
+    (a / "odd\u009b\x1b[31mname").mkdir()  # a worker-chosen name with C1 and C0 controls: printed without them
+    reflogged = w.clone("reflogged", record=None)  # and a reflog that names no source, with controls in it
+    (reflogged / ".git/logs/HEAD").write_text("0 1 t <t> 0 +0000\tclone: from /nowhere\u009b\x1b]0;x\x07\n")
+    w.age(reflogged)
+    out = w.run("clones", check_rc=0).stdout
+    assert "\u009b" not in out and "\x1b" not in out and "\x07" not in out, repr(out)
+    assert "source not established (reflog: /nowhere" in line_of(out, "/area/reflogged "), out
+    assert "would remove" in line_of(out, "/area/a.b "), out
+    assert "session working" in line_of(out, "/area/a "), out
+    assert "independent project: not ours to judge" in line_of(out, "/area/trame2 "), out
+    assert not [c for c in w.sudo_calls() if any("trame2" in arg for arg in c)], "trame2 was inspected"
+
+    # the session list read again before the removal shows a.b working, or an unmapped unfinished session: kept
+    for late in ({"id": "0000aaaa", "sessionId": "0000aaaa-1", "kind": "background", "cwd": str(near / "sub"),
+                  "state": "working", "name": "x y"},
+                 {"id": "0000bbbb", "sessionId": "0000bbbb-1", "kind": "background", "cwd": "/elsewhere",
+                  "state": "blocked", "name": "Not A Slug"}):
+        then = TMP / f"neighbours-then-{late['id']}.json"  # outside the listed world
+        then.write_text(json.dumps([*w.rows, late]))
+        w.env["FAKE_SESSIONS_THEN"] = str(then)
+        before = w.listing()
+        out = w.run("clones", "--apply", check_rc=0).stdout
+        assert "kept: the session list, read again" in line_of(out, "/area/a.b "), out
+        assert near.is_dir() and w.listing() == before and not (w.base / "removed").exists(), out
+    del w.env["FAKE_SESSIONS_THEN"]
+
+    # an unfinished session with no cwd in the area and no slug name: nothing is judged, nothing touched
+    for odd in ({"id": "0000cccc", "kind": "background", "cwd": "/home/x/repos/y", "state": "working", "name": "Lead"},
+                {"id": "0000dddd", "kind": "background", "state": "blocked"},
+                {"id": "0000eeee", "kind": "background", "cwd": str(a) + "-other/z", "state": "working"}):
+        w.sessions.write_text(json.dumps([*w.rows, odd]))
+        before = w.listing()
+        result = w.run("clones", "--apply", check_rc=3)
+        assert "maps to no clone" in result.stderr + result.stdout and "/area/a.b" not in result.stdout, result
+        assert w.listing() == before and not (w.base / "removed").exists()
+    # the same session finished is history, not a reason
+    w.sessions.write_text(json.dumps([*w.rows, {"id": "0000ffff", "kind": "background", "state": "done"}]))
+    assert "would remove" in line_of(w.run("clones", check_rc=0).stdout, "/area/a.b ")
 
 
 def test_clones_refused_whole():

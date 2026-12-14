@@ -19,8 +19,8 @@
 # `git worktree prune`, which would take every missing worktree of the repository). A branch goes with `git branch -d`
 # only, only when it is contained in main and no remaining worktree has it checked out.
 #
-# Part 2 (`workers`, needs `sudo -n -u claude-worker`; part 1 never does): as the worker, never as the lead's own
-# process, which does not read the work area,
+# Part 2 (`workers`, needs agent-worker.sh's sudo: systemd-run into the workers' slice, then -u claude-worker; part 1
+# never does): as the worker, never as the lead's own process, which does not read the work area,
 #   - .venv and .local/tofu-check of a clone <root>/<slug>/ and of its .claude/worktrees/<name>/, for clones with no
 #     listed session that is not finished (`scripts/agent-worker.sh list`; unreadable: refused) and not in --keep;
 #     exact shapes only, anything else is reported and left; a .venv link is removed as a link, and a directory that
@@ -41,8 +41,10 @@
 #     services/openproject/structure.yaml (the operator's own projects, e.g. trame-*: a slug that starts with one of
 #     their `workspaces` prefixes) is never looked into, only listed; that file unreadable: the whole part refused;
 #   - not in --keep; no listed session of the clone (cwd in it, or named like it) that is not finished (`agent-worker.sh
-#     list`, as part 2; unreadable: the whole part refused);
-#   - its top directory is the lead's (prepare made it) and its .git a directory, no link or gitdir file;
+#     list`, as part 2; unreadable, or an unfinished session that maps to no clone, its cwd missing or outside the
+#     area and its name no slug: the whole part refused);
+#   - its top directory is the lead's (prepare made it) and its .git a directory, no link or gitdir file, without
+#     .git/modules (submodules are not judged);
 #   - its last activity is more than --days days old (default 3): the newest of (a) each listed session's end, the
 #     lastTerminalAt (else updatedAt) its job's state.json records (read as the worker, strict JSON, its sessionId
 #     starting with the job id, its state finished: the session list itself keeps only startedAt), and (b) the clone's
@@ -58,19 +60,24 @@
 #     else, or none: "source not established", left. A false reflog can then only name a repository of the lead's,
 #     where containment is judged below, so it cannot pass off work that is not there;
 #   - every registered worktree of the clone is the clone itself or a path below it (letters, digits, ._/- only), not
-#     locked;
-#   - every ref of the clone (branches, tags, refs/stash, base/main: everything for-each-ref lists, peeled) and every
-#     worktree's HEAD is contained in that repository's refs/heads/main, refs/remotes/origin/* or tags
-#     (`git rev-list --count <tips> --not ...` as the lead in the lead's repository, which counts 0); the lead's own
-#     copies of worker branches (worker/*, worker-wp/*) do not count; a commit the lead's repository cannot read is
-#     "not integrated", never integrated. The tips are listed by the worker's git in its own clone (the lead's git
-#     never reads a clone);
-#   - every worktree is clean: no modified, staged, untracked or ignored entry, except the regenerable ones: .venv,
-#     .local/tofu-check, __pycache__, .pytest_cache, .terraform and node_modules directories. An untracked or ignored
-#     directory (.local/, .claude/worktrees/) is looked into as the worker: any file in it outside those and the
-#     clone's own worktrees makes the clone dirty (drafts in .local/ stay with their clone);
-#   - and, just before `agent-worker.sh remove`, the session list read again still shows none that is not finished.
-# The worker's git runs as `env -i HOME=<worker home> PATH=/usr/bin:/bin git -c core.fsmonitor=false
+#     locked, its directory present;
+#   - every ref of the clone (branches, tags, refs/stash, base/main: everything for-each-ref lists, peeled), every
+#     worktree's HEAD and each linked worktree's own refs/worktree and refs/bisect are contained in that repository's
+#     refs/heads/main, refs/remotes/origin/* or tags (`git rev-list --count <tips> --not ...` as the lead in the lead's
+#     repository, which counts 0); the lead's own copies of worker branches (worker/*, worker-wp/*) do not count; a
+#     commit the lead's repository cannot read is "not integrated", never integrated. The tips are listed by the
+#     worker's git in its own clone (the lead's git never reads a clone). Commits reachable only from reflogs are not
+#     examined: the rule is tips, HEADs and stashes;
+#   - every worktree is its own toplevel (`rev-parse --show-toplevel`), has no assume-unchanged or skip-worktree entry
+#     (`ls-files -v`), and is clean: no modified, staged, untracked or ignored entry, except the regenerable ones:
+#     .venv, .local/tofu-check, __pycache__, .pytest_cache, .terraform and node_modules directories. An untracked or
+#     ignored directory (.local/, .claude/worktrees/) is looked into as the worker: any file in it outside those and
+#     the clone's own worktrees makes the clone dirty (drafts in .local/ stay with their clone);
+#   - and, just before `agent-worker.sh remove` (which itself refuses a busy or waiting session), the session list read
+#     again still shows none that is not finished.
+# Everything run as the worker (parts 2 and 3) runs in a scope of the workers' slice, with agent-worker.sh's prefix:
+# `sudo -n systemd-run --quiet --scope --expand-environment=no --slice=<AGENT_WORKER_SLICE> -- sudo -n -u <worker> --`,
+# stdin from /dev/null. The worker's git runs as `env -i HOME=<worker home> PATH=/usr/bin:/bin git -c core.fsmonitor=false
 # -c core.hooksPath=/dev/null -c safe.directory=*` (its clone's configuration can only run programs as the worker),
 # status with --no-optional-locks: the dry run writes nothing in a clone. Each removal's size (`du -sxb`, as the worker)
 # and the total are printed, never a file list.
@@ -86,6 +93,7 @@ die() { echo "lead-cleanup: $*" >&2; exit "${2:-2}"; }
 refuse() { echo "lead-cleanup: REFUSED: $*" >&2; exit 3; }
 show() { local s=${1//[[:cntrl:]]/?}; printf '%s' "$s"; }  # a path as printed: control characters as '?'
 clean() { LC_ALL=C tr -d '\000-\010\013-\037\177' | LC_ALL=C sed -u ':a; s/\xc2[\x80-\x9f]//g; ta'; }
+wshow() { show "$(printf '%s' "$1" | clean)"; }  # text the worker wrote (a reflog, a ref or path name): C0 and C1 out
 
 part=worktrees apply=0 names=() keeps=() days=3
 if [[ ${1:-} == workers || ${1:-} == worktrees || ${1:-} == clones ]]; then part=$1; shift; fi
@@ -154,7 +162,7 @@ human() { if [[ $1 == - ]]; then printf -; elif [[ $1 =~ ^[0-9]+$ ]]; then numfm
 free_of() { df -B1 --output=avail -- "$1" 2>/dev/null | sed -n '2{s/[^0-9]//g;p}'; }
 rows=() total=0 count=0 failed=0 named_refused=0 jobs_refused=""
 row() {  # row <what> <state> <bytes|-> <action>
-  rows+=("$(printf '%-72s  %-44s  %9s  %s' "$(show "$1")" "$(show "$2")" "$(human "$3")" "$4")")
+  rows+=("$(printf '%-72s  %-44s  %9s  %s' "$(wshow "$1")" "$(wshow "$2")" "$(human "$3")" "$4")")
 }
 counted() { [[ $1 =~ ^[0-9]+$ ]] && total=$((total + $1)); count=$((count + 1)); }
 
@@ -350,10 +358,16 @@ worker_setup() {
   [[ $home =~ ^/[A-Za-z0-9/._-]+$ ]] || die "unexpected home '$(show "$home")' for $worker"
   aw=${LEAD_CLEANUP_AGENT_WORKER:-$repo/scripts/agent-worker.sh}
   [[ $aw == /* ]] || die "LEAD_CLEANUP_AGENT_WORKER must be an absolute path"
+  slice=${AGENT_WORKER_SLICE:-dokulab-workers.slice}
+  [[ $slice =~ ^[A-Za-z0-9_.]+(-[A-Za-z0-9_.]+)*\.slice$ ]] || die "unexpected slice '$(show "$slice")'"
 }
-# fixed program names, paths only after --, no lock descriptor, and from / (not the lead's checkout, which the
-# worker cannot read and should not start in)
-as_worker() { (cd / && exec sudo -n -u "$worker" -- "$@") 8<&- 9>&-; }
+# In a scope of the workers' slice, with agent-worker.sh's prefix (TASK-118: the worker's commands run within its
+# budget); then fixed program names, paths only after --, no stdin, no lock descriptor, and from / (not the lead's
+# checkout, which the worker cannot read and should not start in). Without the slice, systemd-run fails: refused.
+as_worker() {
+  (cd / && exec sudo -n systemd-run --quiet --scope --expand-environment=no --slice="$slice" -- \
+     sudo -n -u "$worker" -- "$@") </dev/null 8<&- 9>&-
+}
 
 workers_part() {
   local json live
@@ -382,7 +396,7 @@ workers_part() {
   fi
 
   # the sessions, read after the listing: a clone or job with a session that is not finished is kept
-  json=$(cd / && "$aw" list 2>/dev/null 8<&- 9>&-) || refuse "the session list ($aw list) could not be read: nothing is touched"
+  json=$(cd / && "$aw" list </dev/null 2>/dev/null 8<&- 9>&-) || refuse "the session list ($aw list) could not be read: nothing is touched"
   live=$(python3 -I -c '
 import json, re, sys
 root, slug_re = sys.argv[1], re.compile(r"[a-z0-9][a-z0-9._-]{0,62}\Z")
@@ -586,10 +600,13 @@ for name, project in projects.items():
   as_worker find "$root" -mindepth 1 -maxdepth 1 ! -name '.*' -printf '%y %D %u %p\0' > "$list/clones" \
     || refuse "the worker could not list $root"
 
-  # the sessions, read after the listing: "live|done <slug> <job id or ?> <state>" per session and clone
+  # the sessions, read after the listing: "live|done <slug> <job id or ?> <state>" per session and clone, and
+  # "unmapped - <job id or ?> <state>" for an unfinished session that maps to no clone (no cwd below the work area, no
+  # name that is a slug): its work could be anywhere, so the whole part is refused (as part 2's jobs part is). The
+  # fields used, as observed: docs/reference/external/claude-code-2-1-335-cleanupperioddays-and-what-bounds-a-work.md
   sessions_of() {
     local json
-    json=$(cd / && "$aw" list 2>/dev/null 8<&- 9>&-) || return 1
+    json=$(cd / && "$aw" list </dev/null 2>/dev/null 8<&- 9>&-) || return 1
     python3 -I -c '
 import json, re, sys
 root, slug_re = sys.argv[1], re.compile(r"[a-z0-9][a-z0-9._-]{0,62}\Z")
@@ -613,6 +630,8 @@ for r in rows:
     job = sid[:8] if isinstance(sid, str) and re.fullmatch(r"[0-9a-f]{8}[0-9a-f-]{0,56}", sid) else "?"
     for slug in sorted(slugs):
         print("done" if finished else "live", slug, job, state)
+    if not slugs and not finished:
+        print("unmapped", "-", job, state)
 ' "$root" <<<"$json"
   }
   local sessions
@@ -621,7 +640,11 @@ for r in rows:
   local kind slug id state k
   while read -r kind slug id state; do
     [[ -n $kind ]] || continue
-    if [[ $kind == live ]]; then live[$slug]=${live[$slug]:-$state}; else jobs_of[$slug]+="$id "; fi
+    case $kind in
+      live) live[$slug]=${live[$slug]:-$state} ;;
+      done) jobs_of[$slug]+="$id " ;;
+      unmapped) refuse "an unfinished session ($id, $state) maps to no clone (no cwd in $root, no slug name): nothing is touched" ;;
+    esac
   done <<<"$sessions"
   for k in "${keeps[@]}"; do keep[$k]=1; done
 
@@ -688,8 +711,12 @@ print("bad state.json records no end")' "$1" || echo "bad state.json unreadable"
     why="" src="" last=0
     out=$(as_worker find "$c" -mindepth 1 -maxdepth 1 -name .git -printf '%y') || { why="clone unreadable"; return; }
     [[ $out == d ]] || { why="no .git directory (${out:-none})"; return; }
+    out=$(as_worker find "$c/.git" -mindepth 1 -maxdepth 1 -name modules -printf x) || { why="its .git cannot be read"; return; }
+    [[ -z $out ]] || { why="it has submodules (.git/modules): not judged"; return; }
     # last activity: (a) each listed session's end
-    for id in ${jobs_of[$slug]:-}; do
+    local -a ids=()
+    read -r -a ids <<<"${jobs_of[$slug]:-}"
+    for id in "${ids[@]}"; do
       end=$(job_end "$id")
       [[ $end == "ok "* ]] || { why="session $id: ${end#bad }: its end is unknown"; return; }
       (( ${end#ok } > newest )) && newest=${end#ok }
@@ -705,7 +732,7 @@ print("bad state.json records no end")' "$1" || echo "bad state.json unreadable"
       [[ -n $obj ]] || continue
       [[ -n $peeled ]] && obj=$peeled
       [[ -n $pcdate ]] && cdate=$pcdate
-      [[ $obj =~ ^[0-9a-f]{40}([0-9a-f]{24})?$ ]] || { why="ref $(show "$ref"): no object id"; return; }
+      [[ $obj =~ ^[0-9a-f]{40}([0-9a-f]{24})?$ ]] || { why="ref $(wshow "$ref"): no object id"; return; }
       tips+=("$obj")
       [[ $cdate =~ ^[0-9]+$ ]] && (( cdate > newest )) && newest=$cdate
     done <<<"$refs"
@@ -730,7 +757,7 @@ print("bad state.json records no end")' "$1" || echo "bad state.json unreadable"
       out=$(head -n 1 <<<"$out")
       [[ $out == *$'\t'"clone: from "* ]] && cand=${out#*$'\t'clone: from }
     fi
-    src=$(source_ok "$cand") || { why="source not established ($how: $(show "${cand:-none}"))"; return; }
+    src=$(source_ok "$cand") || { why="source not established ($how: $(wshow "${cand:-none}"))"; return; }
     # the worktrees: in the clone, not locked; their HEADs count as tips
     local i=-1
     while IFS= read -r -d '' f; do
@@ -748,11 +775,22 @@ print("bad state.json records no end")' "$1" || echo "bad state.json unreadable"
       if [[ $p != "$c" ]]; then
         rel=${p#"$c"/}
         [[ $p == "$c"/* && $rel =~ ^[A-Za-z0-9._/-]+$ && /$rel/ != */../* && /$rel/ != */./* ]] \
-          || { why="a worktree outside the clone or of an unexpected name: $(show "$p")"; return; }
+          || { why="a worktree outside the clone or of an unexpected name: $(wshow "$p")"; return; }
       fi
-      ((w_locked[q])) && { why="worktree $(show "$p") is locked"; return; }
-      [[ -z ${w_head[q]} || ${w_head[q]} =~ ^[0-9a-f]{40}([0-9a-f]{24})?$ ]] || { why="worktree $(show "$p"): no HEAD id"; return; }
+      ((w_locked[q])) && { why="worktree $(wshow "$p") is locked"; return; }
+      # a worktree whose directory is gone: its own refs (refs/worktree, refs/bisect) cannot be read from it
+      ((w_prunable[q])) && { why="worktree $(wshow "$p") is gone but registered (prune it first)"; return; }
+      [[ -z ${w_head[q]} || ${w_head[q]} =~ ^[0-9a-f]{40}([0-9a-f]{24})?$ ]] || { why="worktree $(wshow "$p"): no HEAD id"; return; }
       [[ -n ${w_head[q]} ]] && tips+=("${w_head[q]}")
+      ((q == 0)) && continue  # the main worktree's own refs are in the list above
+      refs=$(wgit "$p" for-each-ref --format='%(objectname)|%(*objectname)|%(refname)' refs/worktree refs/bisect \
+             2>/dev/null) || { why="the worker's git cannot list the refs of worktree $(wshow "$p")"; return; }
+      while IFS='|' read -r obj peeled ref; do
+        [[ -n $obj ]] || continue
+        [[ -n $peeled ]] && obj=$peeled
+        [[ $obj =~ ^[0-9a-f]{40}([0-9a-f]{24})?$ ]] || { why="ref $(wshow "$ref") of $(wshow "$p"): no object id"; return; }
+        tips+=("$obj")
+      done <<<"$refs"
     done
     # every tip contained in the lead repository's main, origin/* or tags, read as the lead
     git_ -C "$src" rev-parse -q --verify 'refs/heads/main^{commit}' >/dev/null && not+=(refs/heads/main)
@@ -761,11 +799,20 @@ print("bad state.json records no end")' "$1" || echo "bad state.json unreadable"
     [[ $count == 0 ]] || { why="not integrated: $count commit(s) not in main, origin/* or tags of $(show "$src")"; return; }
     # every worktree clean but for the regenerable caches
     for ((q = 0; q <= i; q++)); do
-      ((w_prunable[q])) && continue
       p=${w_path[q]}
+      # status speaks for the directory git takes as the worktree: it must be this one (no core.worktree elsewhere)
+      out=$(wgit "$p" rev-parse --show-toplevel 2>/dev/null) || { why="no toplevel for $(wshow "$p")"; return; }
+      [[ $out == "$p" ]] || { why="worktree $(wshow "$p") has another toplevel ($(wshow "$out"))"; return; }
+      # entries status does not show: assume-unchanged (lower-case tag) and skip-worktree (S)
+      wgit "$p" ls-files -v -z 2>/dev/null > "$list/files" || { why="the index of $(wshow "$p") cannot be read"; return; }
+      # (grep -c reads everything: an early exit of grep -q would end the pipeline with SIGPIPE under pipefail)
+      out=$(tr '\0' '\n' < "$list/files" | cut -c1 | grep -c '[a-zS]') || true
+      if [[ $out != 0 ]]; then
+        why="worktree $(wshow "$p") has assume-unchanged or skip-worktree entries"; return
+      fi
       wgit "$p" --no-optional-locks status --porcelain=v1 -z --untracked-files=normal --ignored=traditional \
-        2>/dev/null | head -c 1000001 > "$list/status" || { why="status unreadable in $(show "$p")"; return; }
-      (( $(stat -c %s -- "$list/status") <= 1000000 )) || { why="status of $(show "$p") too long"; return; }
+        2>/dev/null | head -c 1000001 > "$list/status" || { why="status unreadable in $(wshow "$p")"; return; }
+      (( $(stat -c %s -- "$list/status") <= 1000000 )) || { why="status of $(wshow "$p") too long"; return; }
       skip=0
       while IFS= read -r -d '' e; do
         if ((skip)); then skip=0; continue; fi
@@ -776,12 +823,12 @@ print("bad state.json records no end")' "$1" || echo "bad state.json unreadable"
         if [[ $key == */ ]] && only_caches "$p" "$key"; then continue; fi
         n=$((n + 1))
       done < "$list/status"
-      ((n == 0)) || { why="dirty: $n entr$( ((n == 1)) && echo y || echo ies) in $(show "$p")"; return; }
+      ((n == 0)) || { why="dirty: $n entr$( ((n == 1)) && echo y || echo ies) in $(wshow "$p")"; return; }
     done
   }
 
   local e t dev owner path size action st why src last gone
-  while IFS= read -r -d '' e; do
+  while IFS= read -r -d '' -u 3 e; do  # the list on fd 3: nothing in the loop reads it from stdin
     t=${e%% *}; e=${e#* }; dev=${e%% *}; e=${e#* }; owner=${e%% *}; path=${e#* }; slug=${path#"$root"/}
     if [[ $path != "$root"/* || ! $slug =~ $slug_re ]]; then row "$path" "not a clone name" - "kept (reported)"; continue; fi
     seen[$slug]=1
@@ -797,9 +844,9 @@ print("bad state.json records no end")' "$1" || echo "bad state.json unreadable"
     [[ $size =~ ^[0-9]+$ ]] || size='?'
     st="integrated, clean, ended $(( (now - last) / 86400 ))d ago; of ${src##*/}"
     if ((apply)); then
-      if ! sessions=$(sessions_of) || [[ $'\n'$sessions == *$'\n'"live $slug "* ]]; then
+      if ! sessions=$(sessions_of) || [[ $'\n'$sessions == *$'\n'"live $slug "* || $'\n'$sessions == *$'\n'"unmapped "* ]]; then
         action="kept: the session list, read again, shows a session or is unreadable"
-      elif (cd / && "$aw" remove "$slug" >/dev/null 2>&1 8<&- 9>&-) \
+      elif (cd / && "$aw" remove "$slug" </dev/null >/dev/null 2>&1 8<&- 9>&-) \
            && gone=$(as_worker find "$root" -mindepth 1 -maxdepth 1 -name "$slug" -printf x 2>/dev/null) && [[ -z $gone ]]; then
         action=removed; counted "$size"
       else
@@ -809,7 +856,7 @@ print("bad state.json records no end")' "$1" || echo "bad state.json unreadable"
       action="would remove"; counted "$size"
     fi
     row "$path" "$st" "$size" "$action"
-  done < "$list/clones"
+  done 3< "$list/clones"
   for k in "${keeps[@]}"; do [[ -n ${seen[$k]:-} ]] || echo "lead-cleanup: NOTE --keep $k: no such clone"; done
 }
 

@@ -23,7 +23,8 @@
 # on start and on every send (a resumed session is a new session). The bootstrap text names the agent, the project
 # identifier and the contract: main's docs/guides/agent-worker-rules.md of this repository, written as a new file of
 # the lead's in the work area that the worker can read and not change (sticky, 0640). Nothing else is interpolated.
-#   agent-worker.sh stop <slug> | remove <slug>                stop the session / delete the clone and its record
+#   agent-worker.sh stop <slug> | remove <slug> [--force]      stop the session / delete the clone and its record;
+#                                                              remove refuses a busy or waiting session unless --force
 #   agent-worker.sh probe                                      negative-access tests: exit 1 if one access works
 #   agent-worker.sh configs                                    report: exit 1 if a clone's Git config sets an
 #                                                              executable option, does not parse, or .git is a file
@@ -385,7 +386,16 @@ case "$cmd" in
     lead_git -C "$repo" log --oneline "HEAD..$target"
     ;;
   stop|remove)
-    slug=${1:?slug}; slug_ok "$slug"; id=$(session_id "$slug")
+    slug=${1:?slug}; slug_ok "$slug"; force=""
+    case ${2:-} in "") ;; --force) [[ $cmd == remove ]] || die "--force is for remove"; force=1 ;; *) die "unknown argument '$2'" ;; esac
+    (( $# <= 2 )) || die "one option at most"
+    # remove deletes the clone: never under a session that is working or waiting for a permission, unless the lead says
+    # so (--force). An unreadable status refuses too. stop is for exactly that session and needs no option.
+    if [[ $cmd == remove && -z $force ]]; then
+      status=$(session_status "$slug") || die "the session status of $slug could not be read: nothing removed (--force removes anyway)"
+      [[ ! $status =~ ^(busy|waiting)$ ]] || die "$slug's session is $status: nothing removed (stop it first, or --force)"
+    fi
+    id=$(session_id "$slug")
     [[ -n $id ]] && { as_worker "claude stop '$id'" || true; as_worker "claude rm '$id'" || true; }
     if [[ $cmd == remove ]]; then
       dir=$ROOT/$slug

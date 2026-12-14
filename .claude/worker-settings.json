@@ -1,5 +1,4 @@
 {
-  "cleanupPeriodDays": 14,
   "permissions": {
     "deny": [
       "Workflow",

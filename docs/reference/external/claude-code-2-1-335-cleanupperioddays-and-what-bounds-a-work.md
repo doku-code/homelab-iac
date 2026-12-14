@@ -1,7 +1,7 @@
 ---
 id: REF-claude-code-2-1-335-cleanupperioddays-and-what-bounds-a-work
 title: "Claude Code 2.1.335: cleanupPeriodDays and what bounds a worker's ~/.claude"
-summary: "Claude Code 2.1.335 retention: cleanupPeriodDays (default 30, min 1) sweeps transcripts, file history, tasks and similar; ~/.claude/jobs and daemon state are kept; the worker's value"
+summary: "Claude Code 2.1.335 retention: cleanupPeriodDays (default 30, min 1) sweeps transcripts, file history, tasks and similar; ~/.claude/jobs and daemon state are kept; the session list's fields"
 type: cli-reference
 status: current
 importance: 3
@@ -15,7 +15,7 @@ updated: 2026-12-13
 tags: [reference, external, cli, claude-code, retention]
 related_tasks: []
 related_milestones: []
-related_implementations: [.claude/worker-settings.json, ansible/roles/agent_worker/tasks/main.yml, scripts/lead-cleanup.sh]
+related_implementations: [.claude/worker-settings.json, ansible/roles/agent_worker/tasks/main.yml, scripts/lead-cleanup.sh, scripts/agent-worker.sh]
 ---
 
 <!--
@@ -28,8 +28,9 @@ Label statements: [verified: source], [observed: project], [inferred], [unverifi
 ## Purpose
 
 What limits the growth of the worker account's `~/.claude` (work package #585): which Claude Code setting deletes
-session data, what it does not touch, and the value the worker's deployed settings carry. The workers' clones are a
-separate matter: `scripts/lead-cleanup.sh clones` ([orchestration guide](../../guides/engineering-orchestration.md#workstation-layout)).
+session data and what it does not touch; and the fields of `claude agents --json --all` that
+`scripts/lead-cleanup.sh` relies on. The workers' clones are a separate matter: `scripts/lead-cleanup.sh clones`
+([orchestration guide](../../guides/engineering-orchestration.md#workstation-layout)).
 
 ## Commands
 
@@ -43,36 +44,36 @@ The settings and paths involved (no command deletes history here):
 | `jobs/<id>/tmp/` | A background session's scratch directory, "removed when the session is deleted" (`claude rm <id>`, or deletion in agent view); a deleted session's transcript stays for `claude --resume` | [verified: agent-view "Where state is stored"] |
 | Skipped sweep | Not in `claude -p --bare`; paused when the retention period cannot be determined (a settings file that does not parse) | [verified: claude-directory] |
 
-## Observed on the workstation (2026-12-13)
+### `claude agents --json --all`
 
-The worker account's `~/.claude` held 5.9 GiB; of it `jobs/` 4.3 GiB (432 job directories, 429 listed sessions:
-352 done, 63 stopped, 13 blocked, 1 working), `projects/` 1.5 GiB, `file-history/` 41 MiB, the rest under 30 MiB each.
-The deployed worker settings set no `cleanupPeriodDays`, so the default of 30 days applied. [observed: project]
+A JSON list, one object per background session of the account. Fields seen on 2026-12-13 as the worker (434 rows,
+all `kind: background`): every row has `cwd`, `id` (the first 8 characters of `sessionId`), `kind`, `sessionId`,
+`startedAt` (epoch milliseconds) and `state`; all but one have `name`; rows of a session with a process add `pid` and
+`status`. States seen: `done`, `stopped`, `blocked`, `working`; statuses: `idle`, `busy`. No end time is listed: a
+job's own `jobs/<id>/state.json` holds `lastTerminalAt` and `updatedAt` (ISO 8601, UTC). [observed: project]
 
-So `cleanupPeriodDays` bounds the transcripts (`projects/`), not the larger `jobs/`: a finished job's `tmp/` is
-removed by `scripts/lead-cleanup.sh workers` (finished per its own state.json and the session list), or with the
-session by `agent-worker.sh remove` / `claude rm`. `state.json` and `timeline.jsonl` of a job stay; nothing in this
-repository deletes them, and no history is deleted by script. [inferred]
-
-## The worker's value
-
-`.claude/worker-settings.json` (installed by `ansible/roles/agent_worker` as the worker's user settings) sets
-`"cleanupPeriodDays": 14`. Why: a worker transcript is needed while its work is reviewed and integrated and for a
-model check of the session ([orchestration](../../guides/engineering-orchestration.md#models)), which happens within
-days; a finished clone goes after 3 days. Fourteen days keeps a resume and a later look possible across review
-rounds and a long weekend, and halves the default growth of `projects/`. The lead's own settings are not changed.
-It takes effect when the role is applied again (`make agent-worker-configure`, the lead's operation). [inferred]
+`lead-cleanup.sh` maps a session to a clone by `cwd` (below the work area) or `name` (a slug); an unfinished session
+that maps to none refuses the whole clones part, so a missing or changed `cwd` field fails closed. [observed: project]
 
 ## Usage example
 
-```json
-{
-  "cleanupPeriodDays": 14,
-  "permissions": {"deny": ["..."]}
-}
+```sh
+claude agents --json --all            # as the worker: the list above (read-only)
+du -sh ~/.claude/*                    # as the worker: what takes the space (read-only)
 ```
 
-Read-only checks as the worker: `du -sh ~/.claude/*`, `claude agents --json --all`.
+## Observed on the workstation (2026-12-13)
+
+The worker account's `~/.claude` held 5.9 GiB; of it `jobs/` 4.3 GiB (432 job directories), `projects/` 1.5 GiB,
+`file-history/` 41 MiB, the rest under 30 MiB each. [observed: project]
+
+## The worker's configuration
+
+Nothing is configured: `.claude/worker-settings.json` sets no `cleanupPeriodDays`, so Claude Code's default of 30
+days applies to the transcripts and file history. That setting does not bound `jobs/`, the part that grows: a
+finished job's `tmp/` is removed by `scripts/lead-cleanup.sh workers` or with the session by `agent-worker.sh remove`
+/ `claude rm`; `state.json` and `timeline.jsonl` of a job stay. A shorter retention would lose session history and
+needs the operator's decision (#585 review); nothing in this repository deletes history. [inferred]
 
 ## Known limitations
 
@@ -85,4 +86,4 @@ Read-only checks as the worker: `du -sh ~/.claude/*`, `claude agents --json --al
 | Date | Method | Result |
 |------|--------|--------|
 | 2026-12-13 | Read code.claude.com/docs/en/claude-directory, settings-reference (index row), agent-view | Behaviour above; `jobs/` and `daemon/` listed as state to keep |
-| 2026-12-13 | `du -sh ~/.claude/*` and `claude agents --json --all` as the worker, read-only | Sizes and session counts above |
+| 2026-12-13 | `du -sh ~/.claude/*` and `claude agents --json --all` as the worker, read-only | Sizes, fields and states above |

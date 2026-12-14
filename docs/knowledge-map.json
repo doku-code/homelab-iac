@@ -13711,7 +13711,7 @@
     {
       "id": "REF-claude-code-2-1-335-cleanupperioddays-and-what-bounds-a-work",
       "title": "Claude Code 2.1.335: cleanupPeriodDays and what bounds a worker's ~/.claude",
-      "summary": "Claude Code 2.1.335 retention: cleanupPeriodDays (default 30, min 1) sweeps transcripts, file history, tasks and similar; ~/.claude/jobs and daemon state are kept; the worker's value",
+      "summary": "Claude Code 2.1.335 retention: cleanupPeriodDays (default 30, min 1) sweeps transcripts, file history, tasks and similar; ~/.claude/jobs and daemon state are kept; the session list's fields",
       "importance": 3,
       "lifecycle": "active",
       "topics": [],
@@ -13739,9 +13739,10 @@
         "Claude Code 2.1.335: cleanupPeriodDays and what bounds a worker's ~/.claude",
         "Purpose",
         "Commands",
-        "Observed on the workstation (2026-12-13)",
-        "The worker's value",
+        "`claude agents --json --all`",
         "Usage example",
+        "Observed on the workstation (2026-12-13)",
+        "The worker's configuration",
         "Known limitations",
         "Verification"
       ],
@@ -13749,7 +13750,8 @@
         "related_implementations": [
           ".claude/worker-settings.json",
           "ansible/roles/agent_worker/tasks/main.yml",
-          "scripts/lead-cleanup.sh"
+          "scripts/lead-cleanup.sh",
+          "scripts/agent-worker.sh"
         ]
       },
       "backrefs": [
