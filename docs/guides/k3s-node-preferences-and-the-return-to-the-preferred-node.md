@@ -14,7 +14,7 @@ dateCreated: '2026-12-13T00:00:00.000Z'
 
 # k3s node preferences and the return to the preferred node
 
-> **ID:** GUIDE-k3s-node-preferences-and-the-return-to-the-preferred-node · **Type:** guide · **Status:** current · **Updated:** 2026-12-14 · **Source:** Homelab/homelab-iac · commit [bc1038a1666b](https://git.doku-lab.net/Homelab/homelab-iac/src/commit/bc1038a1666b9034ee0a6236cf1f9de1e92e5560/docs/guides/k3s-node-preferences-and-the-return-to-the-preferred-node.md) · `docs/guides/k3s-node-preferences-and-the-return-to-the-preferred-node.md` · [on main](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/docs/guides/k3s-node-preferences-and-the-return-to-the-preferred-node.md)
+> **ID:** GUIDE-k3s-node-preferences-and-the-return-to-the-preferred-node · **Type:** guide · **Status:** current · **Updated:** 2026-12-14 · **Source:** Homelab/homelab-iac · commit [098f5759632e](https://git.doku-lab.net/Homelab/homelab-iac/src/commit/098f5759632e9b2d215ea9421f7b020be948174a/docs/guides/k3s-node-preferences-and-the-return-to-the-preferred-node.md) · `docs/guides/k3s-node-preferences-and-the-return-to-the-preferred-node.md` · [on main](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/docs/guides/k3s-node-preferences-and-the-return-to-the-preferred-node.md)
 >
 > **Related:** [Kubernetes descheduler 0.37.0: node affinity plugin, evictor and limits](/docs/reference/external/kubernetes-descheduler-0-37-0-node-affinity-plugin-evictor-a) · [ADR-011: k3s first, Argo CD for GitOps, Headlamp for administration](/docs/decisions/adr-011-k3s-first-argocd-headlamp) · [ADR-021: autonomous engineering program, standing authorization and repository organizations](/docs/decisions/adr-021-autonomous-engineering-program-standing-authorization-approv)
 
@@ -123,7 +123,7 @@ maximum per outage.
 
 - **Pause:** set `suspend: true` on the CronJob in `services/scheduling/descheduler.yaml` and merge. Argo CD applies
   it, and its selfHeal would revert a `kubectl patch`. Resume by setting it back to `false`. The preferences keep
-  steering new placements either way. It ships suspended (below).
+  steering new placements either way. It was turned on on 2026-12-14, after the rollout checks below.
 - **For a maintenance window, nothing is needed:** a cordoned or tainted node pauses every run (the gate), and the
   settling time holds things after the node comes back.
 - **It pauses itself** while any pod of the acted-on namespaces is not Ready (a crash loop, a failed rollout): the
@@ -135,7 +135,7 @@ maximum per outage.
 
 The worker applies nothing. Merging is the rollout: Argo CD syncs main automatically. **The merge itself restarts every
 application pod once**, because each pod template gains the affinity. The scheduler then places each new pod by its
-preference, so most land at home at once. The descheduler ships suspended: nothing is evicted until the lead turns it on.
+preference, so most land at home at once. The descheduler shipped suspended and was turned on on 2026-12-14 after these checks.
 
 1. Merges at a quiet moment and lets Argo CD sync `scheduling` and the applications. Every application pod rolls once,
    one replica each, so each service is briefly unavailable. The CronJob (suspended), ServiceAccount, ClusterRole,
