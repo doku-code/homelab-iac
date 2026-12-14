@@ -33,8 +33,9 @@ migrated, resized, provisioned, renamed or retired. Machine-readable exports: [`
 - **`agent-compute-01` does not fit on `pve-compute` today** at any of the proposed sizes without moving something
   off first. The host has 32 threads and 32 GiB: for a compute node the memory is the limit, not the processor. Two
   DIMM slots are free.
-- **`pve-compute` stopped hard twice in the window** (the boot of 2026-12-11 ended in a crash; unreachable on
-  2026-12-13 from 20:37 to 23:01 UTC, no shutdown in its journal). The cause is not known. The second stop took down
+- **`pve-compute` stopped hard once in the window** (unreachable on 2026-12-13 from 20:37 to 23:01 UTC, no shutdown
+  in its journal; an earlier version of this document counted two, see the correction in section 14). The cause is
+  not known. The stop took down
   the single-instance services that live there: Phase, Vaultwarden, the k3s storage VM, CI and the merge gate. The
   redundant sets held (PostgreSQL failed over in about two minutes, k3s kept quorum).
 - **The evidence supports your direction with two corrections.** Moving permanent services off `pve-compute` and
@@ -284,7 +285,7 @@ Roles unchanged. The fewest moves that let `agent-compute-01` start on `pve-comp
   at 2 GiB (section 5) makes it 1.7 GiB.
 - **Migrations:** three, each a stop, a disk copy (4 GiB, 2 GiB and 9 GiB of thin data) and a start: minutes each.
   Phase and Vaultwarden are single instances: each is unavailable during its own move.
-- **Availability:** better than today for Phase and Vaultwarden (off the host that stopped twice); `storage-01`
+- **Availability:** better than today for Phase and Vaultwarden (off the host that froze); `storage-01`
   joins `pve-core`, which already holds a member of everything.
 - **Scalability:** none. The compute node stays full, with `k3s-server-01` and `pg-02` still on it.
 - **Verdict:** a way to start, not a place to stay. It becomes comfortable only with more memory in `pve-compute`.
@@ -356,7 +357,7 @@ flowchart LR
   an upper bound of about 14 of 32 threads if both peaks coincided. `pve-management` receives guests whose aligned
   peak is under 1.5 cores.
 - **Failure domains:** k3s and PostgreSQL sit on `pve-management`, `pve-core` and `pve-lab`: still three distinct
-  hosts, none of them the one that stopped twice. A stop of `pve-compute` then costs CI and the agents' sessions
+  hosts, none of them the one that froze. A stop of `pve-compute` then costs CI and the agents' sessions
   (resumable), nothing else.
 - **Migrations:** five guests (`mgmt-secrets-01`, `mgmt-vault-01`, `storage-01`, `k3s-server-01`, `pg-02`), one at
   a time. `k3s-server-01` and `pg-02` go from AMD to Intel: stopped, copied, started; their CPU type `x86-64-v3`
@@ -467,7 +468,7 @@ Every step that changes something needs its own approval; this is an order, not 
 
 | # | Step | Prerequisite | Rollback | Disruption |
 |---|---|---|---|---|
-| 0 | Find why `pve-compute` stopped twice (kernel and firmware logs, memory test, power and thermals, BIOS memory profile) | physical access | n/a | a memory test needs the host down |
+| 0 | Find why `pve-compute` stopped (kernel and firmware logs, memory test, power and thermals, BIOS memory profile) | physical access | n/a | a memory test needs the host down |
 | 1 | Backups: finish the PBS key custody (#329, #337), register the storage, back up every guest that will move and restore one as a drill | the operator's age identity | n/a | none |
 | 2 | Free the workstation's disk (worker clones, container images) and remove the snapshot of VM 100 | bundles of the clones exist | restore from the bundle | none |
 | 3 | Apply #544 (node labels, the return job) and re-measure the k3s nodes for a week | Phase reachable | suspend the job | pods return to their node, two per half hour at most |
@@ -694,7 +695,7 @@ must run while agents and CI run, the choices are the agent VM at 8 or 12 GiB wi
   from the four nodes and root SSH from one node once, at setup.
 - **Order:** Proxmox supports a QDevice on an even node count, so it is added in the same maintenance in which the
   fifth node is removed; the cluster is not left at four votes across a migration day.
-- Given two unexplained stops of one node in three days, running at four votes without a QDevice is the main
+- Given an unexplained freeze of one node (and an abrupt end of a boot on `pve-core`, below), running at four votes without a QDevice is the main
   availability cost of the target; with one, the target tolerates what today's cluster tolerates.
 
 ### Failure domains in the final placement
@@ -736,6 +737,26 @@ Steps 3 to 6 (emptying and removing `pve-infra`) do not depend on the agent VM a
 after step 12. Temporary capacity: none beyond the reductions above; the desktop VM at 12 GiB is the one temporary
 measure. Several projects on the agent VM later: each gets its own clones under the work area and its own worker
 sessions; the size to revisit then is memory (12 to 16 GiB) and the retention of clones, not the design.
+
+### `pve-compute`'s stop: what the logs show (correction)
+
+Investigated read-only on 2026-12-13 (#586). **There was one hard stop, not two**: the `crash` line of `last -x`
+belongs to the boot that ended on 12-13; the boot before it ended in a clean reboot into a new kernel. The restarts
+of several nodes on 12-10 and 12-12 were ordinary shutdowns and reboots.
+
+- The host hung with its power on: its switch port stayed up for the 2 h 24 min with no traffic, and the firmware's
+  reset reason afterwards is "ACPI power state transition occurred" (no thermal trip, watchdog or power loss).
+- Nothing was logged in the 41 hours before: no machine check, memory, NVMe, network or lockup message; the crash
+  store is empty. Load was about 6 %, 61 °C.
+- The memory runs at 6200 MT/s; the kit's standard speed is 5600 and its rated profiles are 6400 and 6000. It has no
+  error correction. This is the leading hypothesis, not a finding. Others: idle-state instability of the processor
+  family, the firmware version, the kernel (first boot on it).
+- `pve-core` ended a boot abruptly on 12-11 22:09 local and its cluster link logs retransmissions continuously. Whether
+  that was a fault or a deliberate power cycle is not established.
+
+What to try is the operator's choice on #586 (memory at its standard speed, a memory test, or configuring the host
+to reset itself and keep a trace). The placement above does not depend on the answer, but the agent VM, CI and the
+gate should not be concentrated on this host while it can hang silently for hours.
 
 ### #544 and the revised placement
 
