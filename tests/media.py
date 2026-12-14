@@ -54,8 +54,9 @@ def test_pinned_native_installs():
     tasks = {name: (ROLE / f"tasks/{name}.yml").read_text() for name in ("arr", "jellyfin", "seerr")}
     # Seerr compares the tag built into the page with the one the server reports: both come from the pinned version.
     assert 'export COMMIT_TAG="{{ media_versions.seerr }}"' in tasks["seerr"], "the build bakes the version as its tag"
-    assert "\nCOMMIT_TAG={{ media_versions.seerr }}\n" in (ROLE / "templates/seerr.env.j2").read_text(), \
-        "the server reports the same tag (else: a permanent 'Seerr has been updated' window)"
+    assert 'dest: "/opt/seerr-{{ media_versions.seerr }}/committag.json"' in tasks["seerr"] and \
+        "{'commitTag': media_versions.seerr}" in tasks["seerr"], \
+        "the server reads its tag from committag.json, not its environment (else: a permanent 'Seerr has been updated' window)"
     assert tasks["arr"].count("checksum:") == 1 and tasks["seerr"].count("checksum:") == 2
     assert 'name: "jellyfin={{ media_versions.jellyfin }}"' in tasks["jellyfin"] and "selection: hold" in tasks["jellyfin"]
     assert "docker" not in "".join(tasks.values()).lower(), "no container runtime inside the containers"
