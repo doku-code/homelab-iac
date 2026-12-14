@@ -2691,6 +2691,42 @@ argocd-password:
 	$$k delete secret argocd-initial-admin-secret
 
 # ─────────────────────────────────────────────
+# Vulnerability-Lookup (#543): CIRCL's vulnerability intelligence, on k3s (services/vulnerability-lookup), our image of
+# the release, Kvrocks and Valkey of its own, database "vulnlookup" on the shared PostgreSQL. Kept in sync by Argo CD
+# (services/argocd/apps/vulnerability-lookup.yaml). Guide: docs/guides/vulnerability-lookup.md.
+# ─────────────────────────────────────────────
+
+VULNLOOKUP_SECRET_INPUTS := VULNLOOKUP_SECRET_KEY VULNLOOKUP_PASSWORD_SALT VULNLOOKUP_ADMIN_PASSWORD PG_APP_VULNLOOKUP_PASSWORD
+
+.PHONY: vulnerability-lookup-check vulnerability-lookup-secrets vulnerability-lookup-deploy
+
+# Offline: manifests, configuration, image and their agreement (tests/vulnerability-lookup.py).
+vulnerability-lookup-check:
+	$(VENV)/bin/python tests/vulnerability-lookup.py
+
+# Generates the values the store does not hold yet (never replaces one, never prints one).
+vulnerability-lookup-secrets:
+	@test "$(VULNLOOKUP_SECRETS_APPROVED)" = yes || (echo "Approve the creation of the missing Vulnerability-Lookup secrets with VULNLOOKUP_SECRETS_APPROVED=yes" >&2; exit 1)
+	scripts/ensure-secrets.py /postgresql PG_APP_VULNLOOKUP_PASSWORD
+	scripts/ensure-secrets.py /vulnerability-lookup VULNLOOKUP_SECRET_KEY VULNLOOKUP_PASSWORD_SALT VULNLOOKUP_ADMIN_PASSWORD
+
+# Writes the Secret the pods read (environment only, never printed), then hands the service to Argo CD and waits until
+# it is in sync and healthy. Refuses while the image is not pinned by digest (kustomization.yaml, after the image was
+# published). The database and its role come first: `make postgresql-configure` with PG_APP_VULNLOOKUP_PASSWORD.
+#   scripts/secrets.py run /vulnerability-lookup /postgresql -- make vulnerability-lookup-deploy VULNLOOKUP_DEPLOY_APPROVED=yes
+vulnerability-lookup-deploy:
+	@test "$(VULNLOOKUP_DEPLOY_APPROVED)" = yes || (echo "Approve the Vulnerability-Lookup deployment with VULNLOOKUP_DEPLOY_APPROVED=yes" >&2; exit 1)
+	@grep -Eq '^    digest: sha256:[0-9a-f]{64}$$' services/vulnerability-lookup/kustomization.yaml || { echo "Pin the published image by digest in services/vulnerability-lookup/kustomization.yaml first (guide, The image)" >&2; exit 1; }
+	@for v in $(VULNLOOKUP_SECRET_INPUTS); do test -n "$${!v:-}" || { echo "Set $$v in the environment (store paths /vulnerability-lookup and /postgresql; make vulnerability-lookup-secrets creates what is missing)" >&2; exit 1; }; done
+	@kubectl --context doku-lab create namespace vulnerability-lookup --dry-run=client -o yaml | kubectl --context doku-lab apply -f - >/dev/null
+	@set -euo pipefail; kubectl --context doku-lab -n vulnerability-lookup create secret generic vulnerability-lookup-secrets --dry-run=client -o yaml \
+	  --from-env-file=<(printf 'VULNERABILITYLOOKUP_SECRET_KEY=%s\nVULNERABILITYLOOKUP_SECURITY_PASSWORD_SALT=%s\nVULNERABILITYLOOKUP_DB_PASSWORD=%s\nVL_ADMIN_PASSWORD=%s\n' \
+	    "$$VULNLOOKUP_SECRET_KEY" "$$VULNLOOKUP_PASSWORD_SALT" "$$PG_APP_VULNLOOKUP_PASSWORD" "$$VULNLOOKUP_ADMIN_PASSWORD") \
+	  | kubectl --context doku-lab apply -f - >/dev/null; echo "secret/vulnerability-lookup-secrets applied"
+	kubectl --context doku-lab apply -f services/argocd/apps/vulnerability-lookup.yaml
+	$(call ARGOCD_WAIT,vulnerability-lookup)
+
+# ─────────────────────────────────────────────
 # Wiki.js (TASK-029): the wiki that shows this repository's documentation, on k3s (services/wiki), official
 # chart, shared PostgreSQL. Installed and kept in sync by Argo CD (services/argocd/apps/wiki.yaml pins the
 # chart). The wiki holds nothing of its own: its pages are pulled from the branch written by
@@ -3532,7 +3568,7 @@ AUTHENTIK_PLAN := authentik.tfplan
 # One OIDC client secret per application that signs in through Authentik: SSO_<NAME>_CLIENT_SECRET.
 AUTHENTIK_CLIENTS := ARGOCD GRAFANA HEADLAMP NETBOX PBS PROXMOX WIKI WINDMILL
 # Applications without a login of their own, protected by forward authentication at Traefik (no secret to share).
-AUTHENTIK_FORWARD_AUTH := HOMEPAGE HUBBLE MEDIA
+AUTHENTIK_FORWARD_AUTH := HOMEPAGE HUBBLE MEDIA VULNERABILITY-LOOKUP
 # OpenProject signs in over LDAP instead (an Enterprise licence would be needed for OpenID Connect): the LDAP bind
 # account's password and the LDAP outpost's token (services/authentik/blueprints/homelab-openproject.yaml).
 AUTHENTIK_LDAP_SECRETS := LDAP_OPENPROJECT_BIND_PASSWORD LDAP_OUTPOST_TOKEN

@@ -38,6 +38,7 @@ with a web interface gets its blueprint in the change that deploys it; every ser
 | [`homelab-outpost.yaml`](../../services/authentik/blueprints/homelab-outpost.yaml) |  | shared: groups, outpost |
 | [`homelab-pbs.yaml`](../../services/authentik/blueprints/homelab-pbs.yaml) | <https://pbs.doku-lab.net> | OpenID Connect client |
 | [`homelab-proxmox.yaml`](../../services/authentik/blueprints/homelab-proxmox.yaml) | <https://pve-management.doku-lab.net> | OpenID Connect client |
+| [`homelab-vulnerability-lookup.yaml`](../../services/authentik/blueprints/homelab-vulnerability-lookup.yaml) | <https://vulnerability.doku-lab.net> | Authentik in front of the service (forward auth) |
 | [`homelab-wiki.yaml`](../../services/authentik/blueprints/homelab-wiki.yaml) | <https://wiki.doku-lab.net> | OpenID Connect client |
 | [`homelab-windmill.yaml`](../../services/authentik/blueprints/homelab-windmill.yaml) | <https://windmill.doku-lab.net> | OpenID Connect client |
 <!-- map:sign-in:end -->
@@ -76,11 +77,12 @@ The table lists paths, never values.
 | `/openproject` | `make openproject-deploy`, `make openproject-secrets` |
 | `/pbs` | `make homepage-pbs-token`, `make pbs-config-backup`, `make pbs-configure`, `make pbs-forget-check`, `make pbs-iso`, `make pbs-key-check`, `make pbs-keys`, `make pbs-proxmox-apply`, `make pbs-proxmox-plan`, `make pbs-proxmox-plan-api`, `make pbs-restore-test` |
 | `/phase` | `make phase-configure` |
-| `/postgresql` | `make authentik-deploy`, `make media-configure`, `make netbox-deploy`, `make observability-configure`, `make openproject-deploy`, `make openproject-secrets`, `make phase-configure`, `make postgresql-backup-configure`, `make postgresql-backup-secrets`, `make postgresql-configure`, `make postgresql-restore-drill`, `make postgresql-upgrade`, `make vaultwarden-configure`, `make wiki-deploy`, `make windmill-deploy` |
+| `/postgresql` | `make authentik-deploy`, `make media-configure`, `make netbox-deploy`, `make observability-configure`, `make openproject-deploy`, `make openproject-secrets`, `make phase-configure`, `make postgresql-backup-configure`, `make postgresql-backup-secrets`, `make postgresql-configure`, `make postgresql-restore-drill`, `make postgresql-upgrade`, `make vaultwarden-configure`, `make vulnerability-lookup-deploy`, `make wiki-deploy`, `make windmill-deploy` |
 | `/pve-management` | `make home-assistant-apply`, `make home-assistant-plan`, `make media-audit`, `make netbox-autosync`, `make netbox-discover`, `make pbs-capacity`, `make pbs-proxmox-plan-api`, `make pve-media-apply`, `make pve-media-plan`, `make pve-media-storage-import`, `make pve-media-storage-plan` |
 | `/renovate` | `make renovate-deploy`, `make renovate-secret` |
 | `/switch` | `make observability-agents` |
 | `/truenas` | `make observability-deploy`, `make truenas-apply`, `make truenas-plan`, `make truenas-storage-apply`, `make truenas-storage-plan`, `make truenas-vms-plan` |
+| `/vulnerability-lookup` | `make vulnerability-lookup-deploy` |
 | `/wiki` | `make wiki-browser-check`, `make wiki-configure`, `make wiki-deploy`, `make wiki-markdown`, `make wiki-markdown-apply`, `make wiki-markdown-restore`, `make wiki-rerender-apply`, `make wiki-sync`, `make wiki-theme`, `make wiki-theme-apply`, `make wiki-verify` |
 | `/windmill` | `make windmill-bootstrap`, `make windmill-push`, `make windmill-sso` |
 <!-- map:secret-paths:end -->

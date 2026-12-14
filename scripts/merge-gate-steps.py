@@ -58,6 +58,8 @@ NOT_GATED = {
                                  "on_sha256": "2fa8248ad39e3918ccd4b347b421fab26658e1c59165e687816d743b01a6a195"},
     "publish-ci-base.yml": {"reason": "manual image build and push: publication, not a check",
                             "triggers": ("workflow_dispatch",)},
+    "publish-vulnerability-lookup.yml": {"reason": "manual image build and push (#543): publication, not a check",
+                                         "triggers": ("workflow_dispatch",)},
 }
 # An unlisted workflow may only be started by hand: anything else (push, schedule, workflow_run, create, release,
 # issue_comment, pull_request_target, ...) would run code on a runner without the gate.

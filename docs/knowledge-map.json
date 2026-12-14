@@ -9520,6 +9520,70 @@
       "backrefs": []
     },
     {
+      "id": "GUIDE-vulnerability-lookup",
+      "title": "Vulnerability-Lookup",
+      "summary": "Vulnerability-Lookup 7.3.0 on k3s (#543): placement, image, feeders, sizes, deployment, feed-freshness alerts, backup, CVE resolution for enrichment (unknown is never zero)",
+      "importance": 3,
+      "lifecycle": "active",
+      "topics": [],
+      "applies_to": [],
+      "source_paths": [
+        "services/vulnerability-lookup/access.yaml",
+        "services/vulnerability-lookup/kustomization.yaml",
+        "services/vulnerability-lookup/config/website.py",
+        "services/vulnerability-lookup/config/modules.cfg",
+        "services/vulnerability-lookup/image/Dockerfile",
+        ".forgejo/workflows/publish-vulnerability-lookup.yml",
+        "tests/vulnerability-lookup.py"
+      ],
+      "last_verified": null,
+      "review_after": null,
+      "type": "guide",
+      "status": "draft",
+      "path": "docs/guides/vulnerability-lookup.md",
+      "tags": [
+        "guide",
+        "security",
+        "k3s"
+      ],
+      "component": null,
+      "technology": null,
+      "priority": null,
+      "milestone": null,
+      "source": null,
+      "version": null,
+      "headings": [
+        "Vulnerability-Lookup",
+        "Decision: k3s",
+        "Names and access",
+        "The image",
+        "Feeders",
+        "Sizes",
+        "Deployment",
+        "Monitoring",
+        "Turning it on",
+        "Hardening left as it is",
+        "Backup and recovery",
+        "Enrichment: resolving a CVE id",
+        "Open questions for the operator"
+      ],
+      "relations": {
+        "related": [
+          "REF-vulnerability-lookup-7-3-0-deployment-feeders-api-and-metrics"
+        ],
+        "source_paths": [
+          "services/vulnerability-lookup/access.yaml",
+          "services/vulnerability-lookup/kustomization.yaml",
+          "services/vulnerability-lookup/config/website.py",
+          "services/vulnerability-lookup/config/modules.cfg",
+          "services/vulnerability-lookup/image/Dockerfile",
+          ".forgejo/workflows/publish-vulnerability-lookup.yml",
+          "tests/vulnerability-lookup.py"
+        ]
+      },
+      "backrefs": []
+    },
+    {
       "id": "GUIDE-wiki",
       "title": "Wiki.js documentation portal: publication, navigation, provenance, failure detection and access",
       "summary": "How the documentation reaches Wiki.js, its one portal: the export, what stays on Forgejo, navigation, provenance, SDK repositories, Wiki tabs, alerts, the Charcoal Titanium theme, access and backup.",
@@ -15612,6 +15676,64 @@
         ]
       },
       "backrefs": []
+    },
+    {
+      "id": "REF-vulnerability-lookup-7-3-0-deployment-feeders-api-and-metrics",
+      "title": "Vulnerability-Lookup 7.3.0: deployment, feeders, API and metrics",
+      "summary": "CIRCL Vulnerability-Lookup 7.3.0: licence, components, no published image, sizes, feeders and keys, the enrichment API, /metrics, privacy switches",
+      "importance": 3,
+      "lifecycle": "active",
+      "topics": [],
+      "applies_to": [],
+      "source_paths": [],
+      "last_verified": null,
+      "review_after": null,
+      "type": "api-reference",
+      "status": "current",
+      "path": "docs/reference/external/vulnerability-lookup-7-3-0-deployment-feeders-api-and-metrics.md",
+      "tags": [
+        "reference",
+        "external",
+        "vulnerability-lookup",
+        "security"
+      ],
+      "component": null,
+      "technology": "Vulnerability-Lookup",
+      "priority": null,
+      "milestone": null,
+      "source": "https://github.com/vulnerability-lookup/vulnerability-lookup",
+      "version": "Vulnerability-Lookup 7.3.0 (tag v7.3.0, commit 6718a53ef739991d93aaaab450a5503e689fd2c1, 2026-12-11); Kvrocks 2.17.0; Valkey 9.1.3",
+      "headings": [
+        "Vulnerability-Lookup 7.3.0: deployment, feeders, API and metrics",
+        "Purpose",
+        "Release, licence, components",
+        "Upstream-supported deployment",
+        "Sizes and resources",
+        "Feeders and sources (modules.cfg)",
+        "Endpoint or function",
+        "Parameters",
+        "Request",
+        "Response",
+        "Usage example",
+        "/metrics",
+        "Keeping it private",
+        "Known limitations",
+        "Verification"
+      ],
+      "relations": {
+        "related_implementations": [
+          "services/vulnerability-lookup/image/Dockerfile",
+          "services/vulnerability-lookup/access.yaml",
+          "services/vulnerability-lookup/config/website.py",
+          "services/vulnerability-lookup/config/modules.cfg"
+        ]
+      },
+      "backrefs": [
+        {
+          "from": "GUIDE-vulnerability-lookup",
+          "field": "related"
+        }
+      ]
     },
     {
       "id": "REF-wiki-js-3-4-requirements-container-settings-and-migration-fr",
@@ -25273,6 +25395,7 @@
       "REF-renovate-45-14-1-the-run-report-reporttype-file-and-what-it",
       "REF-truenas-25-10-7-api-boot-pool-apps-pool-and-firmware-entries",
       "REF-truenas-25-10-7-virtual-machine-api",
+      "REF-vulnerability-lookup-7-3-0-deployment-feeders-api-and-metrics",
       "REF-wiki-js-3-8-1-text-in-braces-markdown-it-mdc-and-markdown-it",
       "REF-windmill-1-864-schedule-failure-handling-and-the-victoriamet"
     ],
@@ -25377,6 +25500,7 @@
       "GUIDE-tracing-a-failed-request",
       "GUIDE-truenas-metrics-alerts-and-apps-as-files",
       "GUIDE-validation-guest-the-merge-gate-s-steps-units-on-pve-compute",
+      "GUIDE-vulnerability-lookup",
       "GUIDE-wiki"
     ],
     "investigation": [
@@ -25993,6 +26117,7 @@
       "REF-systemd-resolved-257-server-switching-and-routing-domains",
       "REF-truenas-25-10-7-api-boot-pool-apps-pool-and-firmware-entries",
       "REF-truenas-25-10-7-virtual-machine-api",
+      "REF-vulnerability-lookup-7-3-0-deployment-feeders-api-and-metrics",
       "REF-wiki-js-3-4-requirements-container-settings-and-migration-fr",
       "REF-wiki-js-3-5-git-storage-navigation-and-metrics",
       "REF-wiki-js-3-8-1-text-in-braces-markdown-it-mdc-and-markdown-it",
@@ -26104,6 +26229,7 @@
       "GUIDE-tracing-a-failed-request",
       "GUIDE-truenas-metrics-alerts-and-apps-as-files",
       "GUIDE-validation-guest-the-merge-gate-s-steps-units-on-pve-compute",
+      "GUIDE-vulnerability-lookup",
       "GUIDE-wiki"
     ],
     "handoff": [
@@ -26234,6 +26360,7 @@
       "GUIDE-map-services",
       "GUIDE-openproject",
       "GUIDE-plane",
+      "GUIDE-vulnerability-lookup",
       "INV-performance-audit-baseline-and-cilium-adoption-plan-2026-12",
       "REF-kubernetes-descheduler-0-37-0-node-affinity-plugin-evictor-a",
       "TASK-015",
@@ -26798,6 +26925,7 @@
       "REF-systemd-resolved-257-server-switching-and-routing-domains",
       "REF-truenas-25-10-7-api-boot-pool-apps-pool-and-firmware-entries",
       "REF-truenas-25-10-7-virtual-machine-api",
+      "REF-vulnerability-lookup-7-3-0-deployment-feeders-api-and-metrics",
       "REF-wiki-js-3-4-requirements-container-settings-and-migration-fr",
       "REF-wiki-js-3-5-git-storage-navigation-and-metrics",
       "REF-wiki-js-3-8-1-text-in-braces-markdown-it-mdc-and-markdown-it",
@@ -26908,6 +27036,7 @@
       "ARCH-security-operations-platform",
       "GUIDE-firewall-log-pipeline",
       "GUIDE-suricata-ids-activation",
+      "GUIDE-vulnerability-lookup",
       "INV-remote-validation-capacity-for-merge-candidates-and-its-trus",
       "REF-alloy-1-22-loki-source-syslog-stage-geoip-and-structured-met",
       "REF-forgejo-17-actions-workflows-of-fork-pull-requests-need-appr",
@@ -26915,6 +27044,7 @@
       "REF-loki-3-6-ruler-recording-rules-and-remote-write-to-victoriam",
       "REF-pfsense-2-9-filterlog-format-and-remote-logging",
       "REF-pfsense-pkg-suricata-7-0-settings-eve-output-and-log-management",
+      "REF-vulnerability-lookup-7-3-0-deployment-feeders-api-and-metrics",
       "TASK-048",
       "TASK-096",
       "TASK-102",
@@ -27060,6 +27190,9 @@
     ],
     "vm": [
       "REF-truenas-25-10-7-virtual-machine-api"
+    ],
+    "vulnerability-lookup": [
+      "REF-vulnerability-lookup-7-3-0-deployment-feeders-api-and-metrics"
     ],
     "wayland": [
       "REF-grafana-kiosk-1-0-14-cage-0-2-0-and-chromium-156-for-an-unat"
