@@ -6,11 +6,11 @@ type: guide
 status: draft
 importance: 3
 created: 2026-12-12
-updated: 2026-12-12
+updated: 2026-12-13
 tags: [guide, security, ids, suricata, pfsense, observability, acceptance]
-topics: [suricata, activation, baseline, acceptance, rollback, operator-decision, syslog-ng]
-related: [ADR-033, ARCH-security-operations-platform, GUIDE-firewall-log-pipeline, REF-pfsense-pkg-suricata-7-0-settings-eve-output-and-log-management, REF-freebsd-syslogd-forward-length-and-pfsense-syslog-ng-package, GUIDE-openproject-structure]
-source_paths: [services/suricata/suricata.yaml, services/observability/suricata-eve.alloy, services/observability/infrastructure.alloy, ansible/roles/observability/templates/firewall.nft.j2, tests/suricata-eve.py]
+topics: [suricata, activation, baseline, acceptance, rollback, operator-decision, syslog-ng, terminal]
+related: [ADR-033, ARCH-security-operations-platform, GUIDE-firewall-log-pipeline, REF-pfsense-pkg-suricata-7-0-settings-eve-output-and-log-management, REF-freebsd-syslogd-forward-length-and-pfsense-syslog-ng-package, REF-pfsense-suricata-syslog-ng-package-config-fields, GUIDE-openproject-structure]
+source_paths: [services/suricata/suricata.yaml, services/suricata/pfsense-fields.yaml, scripts/suricata-pfsense.py, scripts/suricata-pfsense.php, services/observability/suricata-eve.alloy, services/observability/infrastructure.alloy, ansible/roles/observability/templates/firewall.nft.j2, tests/suricata-eve.py, tests/suricata-pfsense.py]
 ---
 
 # Suricata IDS on pfSense: baseline, staged activation, acceptance and rollback
@@ -163,6 +163,49 @@ agreement.
    1 % over the day, the shortfall at a rotation or restart named; a larger loss is a finding for the next attempt
    (for example a disk buffer on the syslog-ng destination), not accepted silently.
 
+### Terminal path for stages 1 and 2 (instead of entering the forms)
+
+Entering the YAML into the web pages (stage 1 steps 3 to 5, stage 2 step 2) can also be done from the workstation
+(#588). `scripts/suricata-pfsense.py` sends one PHP program over the existing SSH access to pfSense
+(`admin@192.168.0.1`). The program uses only pfSense's configuration functions (`config_set_path`,
+`write_config("<description>")`) and the functions the packages' own pages call on *Save* and *Start*. The packages
+are still installed in the *Package Manager* (stage 1 step 2, stage 2 step 1), and the backup, the watch and the
+checks of each stage stay as written.
+
+1. `make suricata-pfsense-plan` shows what would change, key by key, and writes nothing. Exit 0 means as desired,
+   2 means changes or start steps are pending. It refuses (exit 1, the reason printed) in any of these cases:
+   - Block Offenders, Inline mode, Kill States, Block On DROP Only, an IPS policy, or a drop or reject SID list
+     would be on;
+   - the instance is not on LAN;
+   - the installed versions are not 7.0.10 and 1.16.5;
+   - a YAML key has no known field;
+   - a source line of the field mapping is missing from the installed package files;
+   - pfSense holds a syslog-ng object or an instance that the YAML does not name.
+
+   The field mapping is in `services/suricata/pfsense-fields.yaml`, with the sources listed in the
+   [reference](../reference/external/pfsense-suricata-syslog-ng-package-config-fields.md).
+
+   As long as `home_net_list.wanips` stays in the YAML, the plan refuses. 7.0.10's pass list has no field for it:
+   decide it on the work package.
+2. `make suricata-pfsense-apply SURICATA_PFSENSE_APPROVED=yes` writes the settings:
+   - it first copies `/conf/config.xml` to `/root/suricata-pfsense/config-<UTC>.xml` on pfSense (mode 0600; the copy
+     never leaves pfSense);
+   - it writes only the three package sections, then runs `sync_suricata_package_config()` and `syslogng_resync()`;
+   - it prints what changed. A second apply writes nothing.
+
+   The LAN instance and syslog-ng are left disabled, so nothing is started yet. syslog-ng's resync also reloads the
+   filter (`filter_configure()`, as the package's *Save* does) with the rules unchanged.
+3. Run the start steps one at a time, each with `SURICATA_PFSENSE_APPROVED=yes`, doing that stage's watch between
+   them:
+   - `make suricata-pfsense-start STEP=rules`: the package's *Updates > Update*;
+   - `STEP=suricata`: the instance's *Enable* saved, then the start icon's sequence (rules rebuilt,
+     `suricata_start()`);
+   - `STEP=syslog-ng`: syslog-ng's *Enable* saved; its resync starts the service.
+4. Afterwards `make suricata-pfsense-plan` reports "as desired" with no start step left.
+
+Either path gives the same stored settings. Rule categories the YAML does not list are unchecked on both paths, as
+step 3 of stage 1 says.
+
 ### Stage 3: observation and tuning (seven days)
 
 - Daily: the acceptance measures. Each recurring alert reviewed: a false positive is suppressed (*Suppress* list) or
@@ -184,6 +227,11 @@ untouched (the sensor was never in the packet path); step 3 is a last resort wit
 1. **Stop**: *Services > Suricata > Interfaces*, stop the LAN instance (or edit it and clear *Enable*). Inspection
    stops at once. *Services > Syslog-ng*: clear *Enable* to stop the forwarding. The scheduled rule update stops with
    the instance's package; to stop it first, set *Update Interval* to never in *Global Settings*.
+   From the terminal: `make suricata-pfsense-rollback SURICATA_PFSENSE_APPROVED=yes` stops every running instance.
+   It then restores only the package sections (`suricata`, `syslogng`, `syslogngadvanced`) from the copy the last
+   apply took and resyncs both packages; the rest of the configuration is not touched. For an older copy, add
+   `SURICATA_PFSENSE_BACKUP=config-<UTC>.xml`. As with deleting an instance in the web interface, the instance's
+   directories under `/usr/local/etc/suricata` remain until step 2.
 2. **Uninstall**: *System > Package Manager > Installed Packages*, remove pfSense-pkg-suricata and pfSense-pkg-syslog-ng.
    With *Keep Suricata Settings After Deinstall* on (the YAML's choice) the settings stay in the configuration for a
    reinstall; clear it before removing to drop them. *Remove Suricata Logs On Package Uninstall* clears the logs.
@@ -276,3 +324,11 @@ with a reason. The steps on pfSense are done by you at the web interface; nobody
 `tests/suricata-eve.py` (CI: *Test the Suricata EVE pipeline and IDS desired state offline*) checks the Alloy
 pipeline and the desired state; `--alloy` runs the fixtures through the installed binary, with `--city-db`,
 `--asn-db` and `--geo-pair` for GeoIP with test databases.
+
+`tests/suricata-pfsense.py` (CI step *Test the Suricata and syslog-ng terminal path offline*) checks the terminal
+path:
+- the plan against a copy of the live package sections (`tests/fixtures/pfsense-package-config.json`);
+- idempotence;
+- every refusal;
+- the driver's commands against a simulated pfSense;
+- the field mapping's sources.

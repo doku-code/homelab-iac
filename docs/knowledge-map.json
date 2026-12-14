@@ -4035,6 +4035,10 @@
         {
           "from": "GUIDE-suricata-ids-activation",
           "field": "related"
+        },
+        {
+          "from": "REF-pfsense-suricata-syslog-ng-package-config-fields",
+          "field": "related"
         }
       ]
     },
@@ -9875,15 +9879,20 @@
         "acceptance",
         "rollback",
         "operator-decision",
-        "syslog-ng"
+        "syslog-ng",
+        "terminal"
       ],
       "applies_to": [],
       "source_paths": [
         "services/suricata/suricata.yaml",
+        "services/suricata/pfsense-fields.yaml",
+        "scripts/suricata-pfsense.py",
+        "scripts/suricata-pfsense.php",
         "services/observability/suricata-eve.alloy",
         "services/observability/infrastructure.alloy",
         "ansible/roles/observability/templates/firewall.nft.j2",
-        "tests/suricata-eve.py"
+        "tests/suricata-eve.py",
+        "tests/suricata-pfsense.py"
       ],
       "last_verified": null,
       "review_after": null,
@@ -9919,6 +9928,7 @@
         "Stage 0: receiver ready, baseline (lead; nothing on pfSense)",
         "Stage 1: Suricata on the LAN (operator, pfSense web interface)",
         "Stage 2: forwarding (operator, pfSense web interface)",
+        "Terminal path for stages 1 and 2 (instead of entering the forms)",
         "Stage 3: observation and tuning (seven days)",
         "Stage 4: later, each with its own decision",
         "Rollback",
@@ -9938,14 +9948,19 @@
           "GUIDE-firewall-log-pipeline",
           "REF-pfsense-pkg-suricata-7-0-settings-eve-output-and-log-management",
           "REF-freebsd-syslogd-forward-length-and-pfsense-syslog-ng-package",
+          "REF-pfsense-suricata-syslog-ng-package-config-fields",
           "GUIDE-openproject-structure"
         ],
         "source_paths": [
           "services/suricata/suricata.yaml",
+          "services/suricata/pfsense-fields.yaml",
+          "scripts/suricata-pfsense.py",
+          "scripts/suricata-pfsense.php",
           "services/observability/suricata-eve.alloy",
           "services/observability/infrastructure.alloy",
           "ansible/roles/observability/templates/firewall.nft.j2",
-          "tests/suricata-eve.py"
+          "tests/suricata-eve.py",
+          "tests/suricata-pfsense.py"
         ]
       },
       "backrefs": [
@@ -9955,6 +9970,10 @@
         },
         {
           "from": "ARCH-security-operations-platform",
+          "field": "related"
+        },
+        {
+          "from": "REF-pfsense-suricata-syslog-ng-package-config-fields",
           "field": "related"
         }
       ]
@@ -15055,6 +15074,10 @@
         {
           "from": "GUIDE-suricata-ids-activation",
           "field": "related"
+        },
+        {
+          "from": "REF-pfsense-suricata-syslog-ng-package-config-fields",
+          "field": "related"
         }
       ]
     },
@@ -16142,6 +16165,72 @@
           "from": "ARCH-security-operations-platform",
           "field": "related"
         },
+        {
+          "from": "GUIDE-suricata-ids-activation",
+          "field": "related"
+        },
+        {
+          "from": "REF-pfsense-suricata-syslog-ng-package-config-fields",
+          "field": "related"
+        }
+      ]
+    },
+    {
+      "id": "REF-pfsense-suricata-syslog-ng-package-config-fields",
+      "title": "pfSense-pkg-suricata 7.0 and pfSense-pkg-syslog-ng 1.16.5: where each setting is stored, read from the package sources",
+      "summary": "Per key of services/suricata/suricata.yaml: the config path and encoding the package page writes, with file:line; new entries, uuids, defaults, post-save calls; unmapped keys.",
+      "importance": 3,
+      "lifecycle": "active",
+      "topics": [],
+      "applies_to": [],
+      "source_paths": [],
+      "last_verified": null,
+      "review_after": null,
+      "type": "api-reference",
+      "status": "current",
+      "path": "docs/reference/external/pfsense-suricata-syslog-ng-package-config-fields.md",
+      "tags": [
+        "reference",
+        "external",
+        "pfsense",
+        "suricata",
+        "syslog-ng",
+        "ids",
+        "security"
+      ],
+      "component": null,
+      "technology": "pfSense-pkg-suricata, pfSense-pkg-syslog-ng (pfSense CE 2.9.0)",
+      "priority": null,
+      "milestone": null,
+      "source": "https://github.com/pfsense/FreeBSD-ports/tree/devel/security/pfSense-pkg-suricata",
+      "version": "pfSense-pkg-suricata source 7.0.8_13 (installed 7.0.10), pfSense-pkg-syslog-ng 1.16.5: pfsense/FreeBSD-ports devel a621624266b1; pkg_edit.php: pfsense/pfsense master 9363ac5b8651",
+      "headings": [
+        "pfSense-pkg-suricata 7.0 and pfSense-pkg-syslog-ng 1.16.5: where each setting is stored",
+        "Sources and the version caveat",
+        "Encodings",
+        "New entries, uuids, defaults",
+        "What runs after Save",
+        "Known limitations",
+        "Verification",
+        "Field table"
+      ],
+      "relations": {
+        "related": [
+          "ADR-033",
+          "GUIDE-suricata-ids-activation",
+          "REF-pfsense-pkg-suricata-7-0-settings-eve-output-and-log-management",
+          "REF-freebsd-syslogd-forward-length-and-pfsense-syslog-ng-package"
+        ],
+        "related_implementations": [
+          "services/suricata/pfsense-fields.yaml",
+          "scripts/suricata-pfsense.py",
+          "scripts/suricata-pfsense.php"
+        ],
+        "related_tests": [
+          "tests/suricata-pfsense.py"
+        ]
+      },
+      "backrefs": [
         {
           "from": "GUIDE-suricata-ids-activation",
           "field": "related"
@@ -26557,6 +26646,7 @@
       "REF-openproject-api-v3",
       "REF-pfsense-2-9-filterlog-format-and-remote-logging",
       "REF-pfsense-pkg-suricata-7-0-settings-eve-output-and-log-management",
+      "REF-pfsense-suricata-syslog-ng-package-config-fields",
       "REF-proxmox-pci-usb-mapping-and-radeon-680m-passthrough",
       "REF-proxmox-ve-9-nfs-storage-with-an-unresponsive-server",
       "REF-renovate-45-14-1-the-run-report-reporttype-file-and-what-it",
@@ -27305,6 +27395,7 @@
       "REF-openproject-api-v3",
       "REF-pfsense-2-9-filterlog-format-and-remote-logging",
       "REF-pfsense-pkg-suricata-7-0-settings-eve-output-and-log-management",
+      "REF-pfsense-suricata-syslog-ng-package-config-fields",
       "REF-pgbackrest-2-60-s3-repository-on-garage-encryption-and-patro",
       "REF-plane-external-s3-garage",
       "REF-proxmox-backup-server-4-2-unattended-installation-proxmox-ba",
@@ -27498,7 +27589,8 @@
       "ADR-033",
       "ARCH-security-operations-platform",
       "GUIDE-suricata-ids-activation",
-      "REF-pfsense-pkg-suricata-7-0-settings-eve-output-and-log-management"
+      "REF-pfsense-pkg-suricata-7-0-settings-eve-output-and-log-management",
+      "REF-pfsense-suricata-syslog-ng-package-config-fields"
     ],
     "incident": [
       "INV-pve-core-outage-of-2026-12-07-resilience-assessment"
@@ -27911,7 +28003,8 @@
       "GUIDE-suricata-ids-activation",
       "REF-freebsd-syslogd-forward-length-and-pfsense-syslog-ng-package",
       "REF-pfsense-2-9-filterlog-format-and-remote-logging",
-      "REF-pfsense-pkg-suricata-7-0-settings-eve-output-and-log-management"
+      "REF-pfsense-pkg-suricata-7-0-settings-eve-output-and-log-management",
+      "REF-pfsense-suricata-syslog-ng-package-config-fields"
     ],
     "pgbackrest": [
       "ARCH-backup-and-recovery",
@@ -28158,6 +28251,7 @@
       "REF-openproject-api-v3",
       "REF-pfsense-2-9-filterlog-format-and-remote-logging",
       "REF-pfsense-pkg-suricata-7-0-settings-eve-output-and-log-management",
+      "REF-pfsense-suricata-syslog-ng-package-config-fields",
       "REF-pgbackrest-2-60-s3-repository-on-garage-encryption-and-patro",
       "REF-plane-external-s3-garage",
       "REF-proxmox-backup-server-4-2-unattended-installation-proxmox-ba",
@@ -28298,6 +28392,7 @@
       "REF-loki-3-6-ruler-recording-rules-and-remote-write-to-victoriam",
       "REF-pfsense-2-9-filterlog-format-and-remote-logging",
       "REF-pfsense-pkg-suricata-7-0-settings-eve-output-and-log-management",
+      "REF-pfsense-suricata-syslog-ng-package-config-fields",
       "REF-vulnerability-lookup-7-3-0-deployment-feeders-api-and-metrics",
       "TASK-048",
       "TASK-096",
@@ -28362,14 +28457,16 @@
       "ADR-033",
       "ARCH-security-operations-platform",
       "GUIDE-suricata-ids-activation",
-      "REF-pfsense-pkg-suricata-7-0-settings-eve-output-and-log-management"
+      "REF-pfsense-pkg-suricata-7-0-settings-eve-output-and-log-management",
+      "REF-pfsense-suricata-syslog-ng-package-config-fields"
     ],
     "syslog": [
       "ADR-033",
       "REF-freebsd-syslogd-forward-length-and-pfsense-syslog-ng-package"
     ],
     "syslog-ng": [
-      "REF-freebsd-syslogd-forward-length-and-pfsense-syslog-ng-package"
+      "REF-freebsd-syslogd-forward-length-and-pfsense-syslog-ng-package",
+      "REF-pfsense-suricata-syslog-ng-package-config-fields"
     ],
     "systemd": [
       "GUIDE-penpot-agent-sessions"

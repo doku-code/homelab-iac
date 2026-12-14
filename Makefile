@@ -4580,3 +4580,29 @@ kiosk-configure:
 	  $(TOFU) -chdir=$(KIOSK_DIR) output -json ansible_inventory > "$$inventory"; \
 	fi; \
 	ANSIBLE_HOST_KEY_CHECKING=True $(ANSIBLE) -i "$$inventory" ansible/playbooks/configure-kiosk.yml --diff $(KIOSK_ANSIBLE_ARGS)
+
+# Suricata and syslog-ng on pfSense from the terminal (#588, ADR-033): services/suricata/suricata.yaml entered through
+# the packages' own configuration functions, over the existing SSH access to pfSense (admin@192.168.0.1; no credential
+# here). The plan prints what would change and writes nothing; it refuses (exit 1) anything outside a passive IDS on
+# LAN, other package versions, a YAML key with no known field (services/suricata/pfsense-fields.yaml). apply copies
+# /conf/config.xml on pfSense first and leaves the instance and syslog-ng disabled; the start steps are separate:
+#   make suricata-pfsense-start STEP=rules|suricata|syslog-ng SURICATA_PFSENSE_APPROVED=yes
+# rollback stops the instances and restores the three package sections from apply's copy (SURICATA_PFSENSE_BACKUP=
+# config-<UTC>.xml for an older one). The manual path in the web interface: docs/guides/suricata-ids-activation.md.
+.PHONY: suricata-pfsense-plan suricata-pfsense-apply suricata-pfsense-start suricata-pfsense-rollback
+
+suricata-pfsense-plan:
+	@rc=0; $(VENV)/bin/python scripts/suricata-pfsense.py plan || rc=$$?; test $$rc -eq 0 -o $$rc -eq 2
+
+suricata-pfsense-apply:
+	@test "$(SURICATA_PFSENSE_APPROVED)" = yes || (echo "Read 'make suricata-pfsense-plan' first, then approve with SURICATA_PFSENSE_APPROVED=yes" >&2; exit 1)
+	SURICATA_PFSENSE_APPROVED=yes $(VENV)/bin/python scripts/suricata-pfsense.py apply
+
+suricata-pfsense-start:
+	@test "$(SURICATA_PFSENSE_APPROVED)" = yes || (echo "Approve the start step with SURICATA_PFSENSE_APPROVED=yes" >&2; exit 1)
+	@test -n "$(STEP)" || (echo "Name the step: STEP=rules, then STEP=suricata, then STEP=syslog-ng" >&2; exit 1)
+	SURICATA_PFSENSE_APPROVED=yes $(VENV)/bin/python scripts/suricata-pfsense.py start "$(STEP)"
+
+suricata-pfsense-rollback:
+	@test "$(SURICATA_PFSENSE_APPROVED)" = yes || (echo "Approve the rollback with SURICATA_PFSENSE_APPROVED=yes" >&2; exit 1)
+	SURICATA_PFSENSE_APPROVED=yes $(VENV)/bin/python scripts/suricata-pfsense.py rollback $(if $(SURICATA_PFSENSE_BACKUP),--backup "$(SURICATA_PFSENSE_BACKUP)")
