@@ -10152,6 +10152,7 @@
         "Quorum with four nodes, and a QDevice",
         "Failure domains in the final placement",
         "Sequence",
+        "`pve-compute`'s stop: what the logs show (correction)",
         "#544 and the revised placement",
         "Decisions still open",
         "Evidence"
