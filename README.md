@@ -10,7 +10,7 @@ editor: markdown
 
 # DokuLab documentation
 
-> Generated from Git by `scripts/wiki-export.py`: export of Homelab/homelab-iac at [bc28b391b3f5](https://git.doku-lab.net/Homelab/homelab-iac/commit/bc28b391b3f5c5876623721bb1b39bbee8a9683f). Each repository owns its documentation: change it there, never here. Every page names its repository, commit and path.
+> Generated from Git by `scripts/wiki-export.py`: export of Homelab/homelab-iac at [d27ebcddc778](https://git.doku-lab.net/Homelab/homelab-iac/commit/d27ebcddc778945c7f7326df71b7e3dce57efd60). Each repository owns its documentation: change it there, never here. Every page names its repository, commit and path.
 
 ## Using the platform
 
@@ -40,11 +40,11 @@ The DokuLab repositories, their published releases and how the program builds th
 - [DokuLab engineering program](/docs/architecture/dokulab-program): Roadmap, repositories, package contracts, milestones, acceptance scenarios and the registry of actual repositories, packages, versions and consumers of the Dok…
 - [CI/CD map](/docs/hubs/ci-cd-map): The Forgejo workflows, what starts them, which runner executes them and the checks they run.
 - [Engineering orchestration](/docs/guides/engineering-orchestration): How the lead Claude Code session delegates, isolates and tracks work across repositories, how many agents run at once, what a worker may touch, and how a resum…
-- By topic: [Work tracking and orchestration](/domains/plane) (23) · [SDK catalog and interfaces](/domains/sdk) (56)
+- By topic: [Work tracking and orchestration](/domains/plane) (24) · [SDK catalog and interfaces](/domains/sdk) (57)
 
 | Repository | Published revision | Status | Documents |
 |------------|--------------------|--------|-----------|
-| [Homelab/homelab-iac](/repositories/homelab-iac) | main at [bc28b391b3f5](https://git.doku-lab.net/Homelab/homelab-iac/commit/bc28b391b3f5c5876623721bb1b39bbee8a9683f) | live, public | 156 |
+| [Homelab/homelab-iac](/repositories/homelab-iac) | main at [d27ebcddc778](https://git.doku-lab.net/Homelab/homelab-iac/commit/d27ebcddc778945c7f7326df71b7e3dce57efd60) | live, public | 157 |
 | [doku-automation/doku-secrets-sdk](/repositories/doku-secrets-sdk) | v0.1.0 at [d161b01327a8](https://git.doku-lab.net/doku-automation/doku-secrets-sdk/commit/d161b01327a80a267cd848b18793260d1e4b0250) | public | 3 |
 | [doku-automation/doku-netbox-sdk](/repositories/doku-netbox-sdk) | v0.2.1 at [9f332b17e268](https://git.doku-lab.net/doku-automation/doku-netbox-sdk/commit/9f332b17e26884ec4400ebae2d23bf175b356bf8) | public | 3 |
 | [doku-platform/renovate-config](/repositories/renovate-config) | v1.1.0 at [ced0678ff0ea](https://git.doku-lab.net/doku-platform/renovate-config/commit/ced0678ff0eaae510b3a960abbc9efce2b23d554) | public | 1 |
