@@ -264,8 +264,8 @@ def test_cronjob():
     assert cron["metadata"]["namespace"] == "kube-system"
     spec = cron["spec"]
     assert spec["schedule"] == "*/10 * * * *" and spec["concurrencyPolicy"] == "Forbid"
-    # Merging is the rollout (Argo CD syncs automatically): it ships suspended; the lead turns it on after the checks.
-    assert spec["suspend"] is True, "the descheduler ships suspended"
+    # Merging is the rollout (Argo CD syncs automatically): it shipped suspended; the lead turned it on after the checks.
+    assert spec["suspend"] is False, "the descheduler runs: turned on after the rollout checks (#544)"
     job = spec["jobTemplate"]["spec"]
     assert job["backoffLimit"] == 0 and job["activeDeadlineSeconds"] <= 600
     pod = job["template"]["spec"]

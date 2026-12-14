@@ -5,9 +5,9 @@
 # (descheduler-policy.yaml). Before it, the gate (descheduler-gate.py) hands it that policy only when the cluster has
 # settled, or a policy without a plugin.
 #
-# Ships suspended (`suspend: true` below; tests/node-placement.py holds it): merging is the rollout (Argo CD syncs
-# automatically), so the lead turns it on in a later commit, once the nodes carry their label and one run started by
-# hand has been read (guide, "What the lead checks at rollout"). Pause again the same way: `suspend: true` and merge
+# Turned on on 2026-12-14 (`suspend: false` below; tests/node-placement.py holds it) after the rollout checks of the
+# guide ("What the lead checks at rollout"): the nodes carry their label, the preview named the expected pods and one
+# run started by hand moved two of them. Merging is the rollout (Argo CD syncs automatically). Pause: `suspend: true` and merge
 # (selfHeal reverts a kubectl patch). Suspended or not, the preferences steer where the scheduler places new pods.
 # What moved: `kubectl -n kube-system logs job/<job> -c descheduler` ("Evicted pod" lines), the gate's line in
 # `-c gate`, and the same in Loki ({namespace="kube-system", container=~"gate|descheduler"}); each eviction is also a
@@ -69,7 +69,7 @@ spec:
   # Every 10 minutes: a pod goes home at the latest one interval after the settling time and its minimum age.
   schedule: "*/10 * * * *"
   # Suspended until the lead turns it on after the rollout checks (comment at the top).
-  suspend: true
+  suspend: false
   concurrencyPolicy: Forbid
   startingDeadlineSeconds: 300
   successfulJobsHistoryLimit: 3
