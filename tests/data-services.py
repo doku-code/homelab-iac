@@ -30,7 +30,8 @@ FAMILIES = {
     "postgresql": r"postgres|postgresql|postgis|timescaledb|pgvector",
     "mysql": r"mysql|mariadb|percona",
     "mongodb": r"mongo|mongodb",
-    "redis": r"redis|valkey|keydb|dragonfly|dragonflydb",
+    # Kvrocks: a persistent store that speaks the Redis protocol (RocksDB underneath), counted with the Redis family.
+    "redis": r"redis|valkey|keydb|dragonfly|dragonflydb|kvrocks",
     "memcached": r"memcached",
     "rabbitmq": r"rabbitmq",
     "kafka": r"kafka|redpanda",

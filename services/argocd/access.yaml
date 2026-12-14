@@ -60,6 +60,7 @@ spec:
     - {server: https://kubernetes.default.svc, namespace: wiki}
     - {server: https://kubernetes.default.svc, namespace: renovate}
     - {server: https://kubernetes.default.svc, namespace: openproject}
+    - {server: https://kubernetes.default.svc, namespace: vulnerability-lookup}
   clusterResourceWhitelist:
     - {group: "", kind: Namespace}
     - {group: rbac.authorization.k8s.io, kind: ClusterRole}

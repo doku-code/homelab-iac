@@ -6,7 +6,7 @@ type: guide
 status: current
 importance: 4
 created: 2026-12-04
-updated: 2026-12-09
+updated: 2026-12-13
 tags: [guide, agents, orchestration, openproject]
 topics: [project-agent, worker-rules, brief-template, reporting, discovered-work, lifecycle]
 source_paths: [services/openproject/structure.yaml, scripts/openproject_cycle.py, scripts/agent-worker.sh]
@@ -127,5 +127,11 @@ Stop
   along the role's transitions. "Only your own work package" and the session and `Claimed` lines are rules, not
   enforcement. What bounds the damage is the role (no creation, no edit, no status but the four transitions, no
   administration) and that the lead acts on no comment as authorization.
+- **Operator asks.** A worker never assigns or writes to the operator. A `Blocked: decision` line, and any manual
+  step a worker's change needs (a token to create, a first sign-in, a paper copy to keep), names in its report what the
+  operator must do, what they need for it and what must be kept; the lead turns it into a decision work package in the
+  [operator template](openproject-structure.md#work-package-templates) and verifies each prerequisite before assigning
+  it. A deployment that needs manual initialization is handed over only with verified administrative access and
+  onboarding steps (the operator's rule of 2026-12-13).
 - Workers share one uid: a co-worker can edit another worker's clone, home or environment. Repeat an instruction that
   matters in the brief or with `agent-worker.sh send`.

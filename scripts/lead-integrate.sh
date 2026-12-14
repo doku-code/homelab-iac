@@ -174,7 +174,7 @@ gate_files=(scripts/merge-gate.sh scripts/merge-gate-steps.py)
 gate_paths=(scripts/merge-gate.sh scripts/merge-gate-steps.py scripts/lead-integrate.sh scripts/install-hooks.sh .githooks
             scripts/merge-gate-report.py scripts/job_metrics.py scripts/merge-gate-remote.sh
             harness.yaml .forgejo/workflows/deploy.yml .forgejo/workflows/harness-wiki-publish.yml
-            .forgejo/workflows/publish-ci-base.yml .gitleaksignore .gitleaks.toml)
+            .forgejo/workflows/publish-ci-base.yml .forgejo/workflows/publish-vulnerability-lookup.yml .gitleaksignore .gitleaks.toml)
 # What the trusted generators and checks need from main: the harness, its configuration, docs-maps' page list, the
 # workflows to compare with.
 trusted_paths=(tools/agent-harness harness.yaml scripts/docs-maps.py .forgejo/workflows)

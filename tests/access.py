@@ -174,7 +174,7 @@ def consistency(by_host, data):
             n = by_host.get(host)
             if n is None:
                 failures.append(f"homelab-{name}.yaml: launches {host}, which has no declaration")
-            elif blueprint["forward"] and n["access"] != "sign-in":
+            elif blueprint["forward"] and n["access"] not in ("sign-in",) + probes.NOT_PROBED:  # a prepared service is not-operational until deployed
                 failures.append(f"{host}: behind forward authentication (homelab-{name}.yaml) but declared {n['access']}")
             elif name in data["clients"] and n["access"] not in ("page",) + probes.NOT_PROBED:
                 failures.append(f"{host}: an OpenID Connect client (homelab-{name}.yaml) keeps its own page, declared {n['access']}")

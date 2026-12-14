@@ -80,6 +80,17 @@ applications:
     why: >-
       A run needs over a gigabyte and is never placed beside OpenProject's web pod (required anti-affinity of its
       CronJob): the node that is not OpenProject's. Never evicted: a run moved is a run lost.
+  vulnerability-lookup:
+    slot: core
+    requests_mib: 1792  # Kvrocks 768, website 512, feeders 512; the Valkey sidecar (64) is an init container, not counted
+    return: false
+    why: >-
+      The largest requests after OpenProject, and the only home with room under its budget (1904 MiB left on core,
+      944 on compute); its limits (7 GiB) are what the first import may burst to, with the node's other half
+      as room. Requests are set low on purpose to fit; the feeders and Kvrocks burst well above them during the first
+      import. Never evicted: Kvrocks' RocksDB is on a ReadWriteOnce nvme-shared volume and the first full import runs
+      for hours; a return would stop Kvrocks and the feeders mid-import (clean stop, but hours of work are
+      re-queued) for no gain.
 
 # Argo CD applications that run no application workload of their own, and why they have no preference.
 not_applications:

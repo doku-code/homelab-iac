@@ -80,6 +80,18 @@
   async: 3000
   poll: 20
 
+# The server reads its tag from this file beside the code (dist/utils/appVersion.js; upstream's image build writes
+# it), not from its environment, and answers "local" without it. The page was built with COMMIT_TAG (seerr-build):
+# when the two differ, the browser shows "Seerr has been updated" over the sign-in form, forever.
+- name: Tell the server the tag its pages were built with
+  ansible.builtin.copy:
+    dest: "/opt/seerr-{{ media_versions.seerr }}/committag.json"
+    content: "{{ {'commitTag': media_versions.seerr} | to_json }}\n"
+    owner: "{{ media_user }}"
+    group: "{{ media_user }}"
+    mode: "0644"
+  notify: Restart the service
+
 - name: Point the service at this version
   ansible.builtin.file:
     src: "/opt/seerr-{{ media_versions.seerr }}"
