@@ -151,6 +151,8 @@ def test_structure_file():
     assert [s["name"] for s in cfg["statuses"] if s.get("default")] == ["Backlog"]
     assert len(oc.milestone_records(ROOT)) == len(list((ROOT / "milestones").glob("*.md"))) > 0
     assert oc.version_name({"id": "M023", "title": "P0 storage"}) == "M023 P0 storage"
+    # the operator's own projects are declared outside the hierarchy: lead-cleanup.sh clones leaves their workspaces (#585)
+    assert cfg["independent_projects"]["trame"] == {"workspaces": ["trame"]}
     # the validation catches what matters
     for mutate, needle in (
             (lambda c: c["roles"]["worker"]["permissions"].append("edit_work_packages"), "forbidden permission"),
@@ -160,6 +162,10 @@ def test_structure_file():
             (lambda c: c["statuses"].append({"name": "Odd", "category": "open"}), "category"),
             (lambda c: c["queries"][0]["filters"].append({"filter": "status", "operator": "=", "statuses": ["Nope"]}), "not defined"),
             (lambda c: c["users"]["worker"].update({"email": "someone@example.com"}), ".invalid"),
+            (lambda c: c["independent_projects"].update({"x": {"workspaces": []}}), "non-empty list of slug prefixes"),
+            (lambda c: c["independent_projects"].update({"x": {"workspaces": ["../x"]}}), "slug prefixes"),
+            (lambda c: c["independent_projects"].update({"homelab-iac": {"workspaces": ["h"]}}), "a project of this hierarchy"),
+            (lambda c: c.update({"independent_projects": ["trame"]}), "a mapping of name"),
     ):
         data = copy.deepcopy(cfg)
         mutate(data)

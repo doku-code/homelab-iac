@@ -339,6 +339,13 @@ def check_fetch():
         assert result.returncode == 0, result
         clone = area / "one"
         assert not (clone / ".plane").exists() and git("status", "--porcelain", cwd=clone) == ""
+        # The source record for lead-cleanup.sh clones (#585): a file of the lead's beside the clone, 0640, naming the
+        # resolved source and the base commit; a second prepare of another slug that shares the prefix leaves it alone.
+        records = list(area.glob(".source.one.??????"))
+        assert len(records) == 1 and oct(records[0].stat().st_mode & 0o777) == "0o640", records
+        assert records[0].read_text() == f"source {lead.resolve()}\nbase {git('rev-parse', 'HEAD', cwd=clone)}\n"
+        assert helper("prepare", "one.b", str(lead)).returncode == 0
+        assert list(area.glob(".source.one.??????")) == records and len(list(area.glob(".source.one.b.??????"))) == 1
         for args in (("start", "one", "brief", "--task", "TASK-1"), ("remove", "one", "--task=TASK-1")):
             result = helper(*args)
             assert result.returncode == 2 and "--task left with Plane" in result.stderr and clone.is_dir(), result
@@ -462,6 +469,8 @@ printf '%s\\0' "$@" >> {calls}
     assert result.returncode == 0, result
     assert not clone.exists() and (outside / "keep.txt").read_text() == "keep\n" and victim.exists()
     assert not (area / ".one.brief.md").exists() and not (area / ".one.msg.md").exists(), "the former files are unlinked"
+    assert not list(area.glob(".source.one.??????")), "the clone's source record goes with it"
+    assert list(area.glob(".source.one.b.??????")), "another slug's record stays"
     sudo = (tmp / "sudo.log").read_text()
     assert f"bash -lc find '{clone}' -mindepth 1 -delete" in sudo, "the worker deletes the contents"
     remove = helper[helper.index("  stop|remove)"):helper.index("  probe)")]
@@ -762,6 +771,9 @@ def main():
     worker = json.loads((ROOT / ".claude/worker-settings.json").read_text())
     deny = worker["permissions"]["deny"]
     assert "allow" not in worker["permissions"]
+    # the worker's transcripts are swept after two weeks (#585; the reference on cleanupPeriodDays says why and what
+    # it does not bound: ~/.claude/jobs)
+    assert worker["cleanupPeriodDays"] == 14
     # The lead's local state is denied at the checkout's canonical path (and at the one it had before 2026-12-13).
     assert "Read(//home/ubuntu/repos/homelab-iac/.local/**)" in deny
     for rule in ("Agent", "Workflow", "Read(~/.ssh/**)", "Read(~/.kube/**)", "Read(~/.phase/**)", "Read(~/.git-credentials)",

@@ -310,6 +310,12 @@ operator_user_ids: [9]
 # subproject only so that work packages can be assigned to it (an administrator without a membership cannot be an
 # assignee); it is the one administrator a DokuLab project may have as a member. Not in `users` or `members`.
 operator_account: {login: doku-lab, role: operator}
+# Independent projects hosted on the shared services: the operator's own projects, outside this hierarchy (the operator,
+# 2026-12-11). Nothing of the program selects, assigns, monitors or reviews them. `workspaces`: the prefixes of their
+# workspace names; a clone /srv/agent-work/<slug> whose slug starts with one is not ours to judge, and
+# `scripts/lead-cleanup.sh clones` never looks into it (#585). Not a project here; nothing is created for them.
+independent_projects:
+  trame: {workspaces: [trame]}
 # Memberships in the parent and every subproject: role key → logins.
 members:
   lead: [dokulab-lead]

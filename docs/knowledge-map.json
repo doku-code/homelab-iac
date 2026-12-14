@@ -6052,6 +6052,7 @@
         "services/openproject/agents.yaml",
         "scripts/openproject-export.py",
         "scripts/lead-integrate.sh",
+        "scripts/lead-cleanup.sh",
         "scripts/merge-gate.sh",
         "scripts/merge-gate-steps.py",
         "scripts/merge-gate-report.py",
@@ -6111,7 +6112,8 @@
           "GUIDE-openproject-cutover-runbook",
           "ADR-021",
           "ADR-030",
-          "ARCH-dokulab-program"
+          "ARCH-dokulab-program",
+          "REF-claude-code-2-1-335-cleanupperioddays-and-what-bounds-a-work"
         ],
         "source_paths": [
           "CLAUDE.md",
@@ -6125,6 +6127,7 @@
           "services/openproject/agents.yaml",
           "scripts/openproject-export.py",
           "scripts/lead-integrate.sh",
+          "scripts/lead-cleanup.sh",
           "scripts/merge-gate.sh",
           "scripts/merge-gate-steps.py",
           "scripts/merge-gate-report.py",
@@ -13701,6 +13704,57 @@
       "backrefs": [
         {
           "from": "ARCH-topology-in-grafana",
+          "field": "related"
+        }
+      ]
+    },
+    {
+      "id": "REF-claude-code-2-1-335-cleanupperioddays-and-what-bounds-a-work",
+      "title": "Claude Code 2.1.335: cleanupPeriodDays and what bounds a worker's ~/.claude",
+      "summary": "Claude Code 2.1.335 retention: cleanupPeriodDays (default 30, min 1) sweeps transcripts, file history, tasks and similar; ~/.claude/jobs and daemon state are kept; the worker's value",
+      "importance": 3,
+      "lifecycle": "active",
+      "topics": [],
+      "applies_to": [],
+      "source_paths": [],
+      "last_verified": null,
+      "review_after": null,
+      "type": "cli-reference",
+      "status": "current",
+      "path": "docs/reference/external/claude-code-2-1-335-cleanupperioddays-and-what-bounds-a-work.md",
+      "tags": [
+        "reference",
+        "external",
+        "cli",
+        "claude-code",
+        "retention"
+      ],
+      "component": null,
+      "technology": "Claude Code (CLI, background sessions)",
+      "priority": null,
+      "milestone": null,
+      "source": "https://code.claude.com/docs/en/claude-directory",
+      "version": "Claude Code 2.1.335 (the worker account's installed version, 2026-12-13)",
+      "headings": [
+        "Claude Code 2.1.335: cleanupPeriodDays and what bounds a worker's ~/.claude",
+        "Purpose",
+        "Commands",
+        "Observed on the workstation (2026-12-13)",
+        "The worker's value",
+        "Usage example",
+        "Known limitations",
+        "Verification"
+      ],
+      "relations": {
+        "related_implementations": [
+          ".claude/worker-settings.json",
+          "ansible/roles/agent_worker/tasks/main.yml",
+          "scripts/lead-cleanup.sh"
+        ]
+      },
+      "backrefs": [
+        {
+          "from": "GUIDE-engineering-orchestration",
           "field": "related"
         }
       ]
@@ -25273,6 +25327,7 @@
     ],
     "cli-reference": [
       "REF-ansible-core-2-21-inventory-sources-that-fail-to-parse",
+      "REF-claude-code-2-1-335-cleanupperioddays-and-what-bounds-a-work",
       "REF-forgejo-runner-13-0-0-configuration-capacity-timeouts-contai",
       "REF-pgbackrest-2-60-s3-repository-on-garage-encryption-and-patro",
       "REF-proxmox-backup-server-4-2-unattended-installation-proxmox-ba",
@@ -25781,6 +25836,7 @@
     ],
     "claude-code": [
       "GUIDE-engineering-orchestration",
+      "REF-claude-code-2-1-335-cleanupperioddays-and-what-bounds-a-work",
       "TASK-047"
     ],
     "cleanup": [
@@ -25788,6 +25844,7 @@
     ],
     "cli": [
       "REF-ansible-core-2-21-inventory-sources-that-fail-to-parse",
+      "REF-claude-code-2-1-335-cleanupperioddays-and-what-bounds-a-work",
       "REF-forgejo-runner-13-0-0-configuration-capacity-timeouts-contai",
       "REF-pgbackrest-2-60-s3-repository-on-garage-encryption-and-patro",
       "REF-proxmox-backup-server-4-2-unattended-installation-proxmox-ba",
@@ -25945,6 +26002,7 @@
       "REF-ansible-core-2-21-inventory-sources-that-fail-to-parse",
       "REF-bpg-proxmox-0-112-shared-nfs-storage-and-download-file",
       "REF-cilium-1-20-5-hubble-metrics-with-source-and-destination-con",
+      "REF-claude-code-2-1-335-cleanupperioddays-and-what-bounds-a-work",
       "REF-forgejo-17-0-1-which-workflow-files-actions-reads",
       "REF-forgejo-17-actions-workflows-of-fork-pull-requests-need-appr",
       "REF-forgejo-actions-17-0-artifact-actions-and-job-logs",
@@ -26750,6 +26808,7 @@
       "REF-ansible-core-2-21-inventory-sources-that-fail-to-parse",
       "REF-bpg-proxmox-0-112-shared-nfs-storage-and-download-file",
       "REF-cilium-1-20-5-hubble-metrics-with-source-and-destination-con",
+      "REF-claude-code-2-1-335-cleanupperioddays-and-what-bounds-a-work",
       "REF-forgejo-17-0-1-which-workflow-files-actions-reads",
       "REF-forgejo-17-actions-workflows-of-fork-pull-requests-need-appr",
       "REF-forgejo-actions-17-0-artifact-actions-and-job-logs",
@@ -26812,6 +26871,9 @@
     ],
     "resilience": [
       "INV-pve-core-outage-of-2026-12-07-resilience-assessment"
+    ],
+    "retention": [
+      "REF-claude-code-2-1-335-cleanupperioddays-and-what-bounds-a-work"
     ],
     "retirement": [
       "TASK-098"

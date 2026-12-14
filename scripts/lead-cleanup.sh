@@ -1,11 +1,12 @@
 #!/usr/bin/env bash
-# Remove the lead's finished by-products, dry run by default (TASK-121).
+# Remove the lead's finished by-products, dry run by default (TASK-121; whole clones: #585).
 #
 #   scripts/lead-cleanup.sh [--apply] [--name <worktree-or-branch>]...   the lead's integration worktrees and branches
 #   scripts/lead-cleanup.sh workers [--apply] [--keep <slug>[,<slug>...]] the regenerable caches in the workers' area
+#   scripts/lead-cleanup.sh clones [--apply] [--days <n>] [--keep <slug>[,<slug>...]]   whole finished worker clones
 #
 # Run it in the lead's main checkout (`make lead-cleanup`, `make lead-cleanup-apply LEAD_CLEANUP_APPROVED=yes`).
-# Without --apply it only prints what it would do. Both parts hold lead-integrate.sh's lock
+# Without --apply it only prints what it would do. Every part holds lead-integrate.sh's lock
 # (.local/merge-gate/.integrate.lock, flock) for the whole run: they refuse to start while an integration holds it
 # (or it cannot be opened), and an integration started meanwhile stops at its own flock. They also refuse while the
 # gate root's lock, if it exists, is held or cannot be opened, or a merge-gate-* unit is active.
@@ -31,8 +32,52 @@
 #   - <root>/.verify.* directories older than a day.
 #   Never on another filesystem (`find -xdev`, the device compared, `rm -rf --one-file-system`).
 #
+# Part 3 (`clones`, #585; needs `sudo -n -u claude-worker` like part 2): whole worker clones <root>/<slug>, removed only
+# through `scripts/agent-worker.sh remove <slug>` (the worker empties the tree, the lead removes the top directory,
+# the session goes with `claude stop`/`claude rm`), never with rm here. Run it after an integration, as a step of the
+# lead's loop; nothing runs it on a timer. A clone goes only when every one of these holds, checked in this order; the
+# first that fails is its reason, printed on its row, and the clone is left:
+#   - its slug is not a workspace of an independent project: `independent_projects` of
+#     services/openproject/structure.yaml (the operator's own projects, e.g. trame-*: a slug that starts with one of
+#     their `workspaces` prefixes) is never looked into, only listed; that file unreadable: the whole part refused;
+#   - not in --keep; no listed session of the clone (cwd in it, or named like it) that is not finished (`agent-worker.sh
+#     list`, as part 2; unreadable: the whole part refused);
+#   - its top directory is the lead's (prepare made it) and its .git a directory, no link or gitdir file;
+#   - its last activity is more than --days days old (default 3): the newest of (a) each listed session's end, the
+#     lastTerminalAt (else updatedAt) its job's state.json records (read as the worker, strict JSON, its sessionId
+#     starting with the job id, its state finished: the session list itself keeps only startedAt), and (b) the clone's
+#     Git activity: the mtime of the index and HEAD reflog of the clone and each of its worktrees and the newest
+#     committer date of its refs. Both, because the list loses sessions removed with `claude rm` and Git activity misses a
+#     session that ended without writing; the newest is the later, so the safer, date. A listed session whose end
+#     cannot be read, or no time at all: left;
+#   - the lead repository it belongs to is established: the record `<root>/.source.<slug>.XXXXXX` that prepare writes
+#     from now on (a regular file of the lead's account, which the worker can read and not change: owner checked), else,
+#     for clones made before it, the first line of the clone's own HEAD reflog (`clone: from <path>`, the worker's to
+#     write). Either is accepted only when it resolves to the lead's checkout or to <lead home>/repos/<org>/<repo>, a
+#     directory of the lead's with a .git directory (LEAD_CLEANUP_REPOS_ROOT overrides the repos directory); anything
+#     else, or none: "source not established", left. A false reflog can then only name a repository of the lead's,
+#     where containment is judged below, so it cannot pass off work that is not there;
+#   - every registered worktree of the clone is the clone itself or a path below it (letters, digits, ._/- only), not
+#     locked;
+#   - every ref of the clone (branches, tags, refs/stash, base/main: everything for-each-ref lists, peeled) and every
+#     worktree's HEAD is contained in that repository's refs/heads/main, refs/remotes/origin/* or tags
+#     (`git rev-list --count <tips> --not ...` as the lead in the lead's repository, which counts 0); the lead's own
+#     copies of worker branches (worker/*, worker-wp/*) do not count; a commit the lead's repository cannot read is
+#     "not integrated", never integrated. The tips are listed by the worker's git in its own clone (the lead's git
+#     never reads a clone);
+#   - every worktree is clean: no modified, staged, untracked or ignored entry, except the regenerable ones: .venv,
+#     .local/tofu-check, __pycache__, .pytest_cache, .terraform and node_modules directories. An untracked or ignored
+#     directory (.local/, .claude/worktrees/) is looked into as the worker: any file in it outside those and the
+#     clone's own worktrees makes the clone dirty (drafts in .local/ stay with their clone);
+#   - and, just before `agent-worker.sh remove`, the session list read again still shows none that is not finished.
+# The worker's git runs as `env -i HOME=<worker home> PATH=/usr/bin:/bin git -c core.fsmonitor=false
+# -c core.hooksPath=/dev/null -c safe.directory=*` (its clone's configuration can only run programs as the worker),
+# status with --no-optional-locks: the dry run writes nothing in a clone. Each removal's size (`du -sxb`, as the worker)
+# and the total are printed, never a file list.
+#
 # Exit status: 0 for a dry run or a clean apply; 1 when a name the lead gave was refused (dry run included), a
-# removal failed or the jobs part was refused; 2 usage; 3 the whole run refused (gate running, session list unreadable, not the main checkout).
+# removal failed or the jobs part was refused; 2 usage; 3 the whole run refused (gate running, session list or
+# structure file unreadable, not the main checkout).
 set -euo pipefail
 umask 077
 export LC_ALL=C
@@ -42,16 +87,19 @@ refuse() { echo "lead-cleanup: REFUSED: $*" >&2; exit 3; }
 show() { local s=${1//[[:cntrl:]]/?}; printf '%s' "$s"; }  # a path as printed: control characters as '?'
 clean() { LC_ALL=C tr -d '\000-\010\013-\037\177' | LC_ALL=C sed -u ':a; s/\xc2[\x80-\x9f]//g; ta'; }
 
-part=worktrees apply=0 names=() keeps=()
-if [[ ${1:-} == workers || ${1:-} == worktrees ]]; then part=$1; shift; fi
+part=worktrees apply=0 names=() keeps=() days=3
+if [[ ${1:-} == workers || ${1:-} == worktrees || ${1:-} == clones ]]; then part=$1; shift; fi
 while (($#)); do
   case $1 in
     --apply) apply=1 ;;
     --name) [[ $part == worktrees ]] || die "--name is for the worktrees part"; names+=("${2:?--name needs a value}"); shift ;;
-    --keep) [[ $part == workers ]] || die "--keep is for the workers part"
+    --keep) [[ $part == workers || $part == clones ]] || die "--keep is for the workers and clones parts"
             # the whole value, newlines included (read stops at the first one otherwise): each slug is checked below
             IFS=, read -r -d '' -a more < <(printf '%s' "${2:?--keep needs a value}") || true
             keeps+=("${more[@]}"); shift ;;
+    --days) [[ $part == clones ]] || die "--days is for the clones part"
+            days=${2:?--days needs a value}; [[ $days =~ ^[0-9]{1,4}$ ]] || die "--days: '$(show "$days")' is not a number of days"
+            days=$((10#$days)); shift ;;
     -h|--help) sed -n '2,/^set -euo/{/^set -euo/d;s/^# \{0,1\}//;p}' "$0"; exit 0 ;;
     *) die "unknown argument '$(show "$1")' (see --help)" ;;
   esac
@@ -293,17 +341,23 @@ worktrees_part() {
 }
 
 # --- Part 2: regenerable caches in the workers' area, removed as the worker --------------------------------------
-workers_part() {
-  local worker=${AGENT_WORKER_USER:-claude-worker} root=${AGENT_WORKER_ROOT:-/srv/agent-work} home json live
+# The worker's account, area and home, and how to act as the worker (parts 2 and 3)
+worker_setup() {
+  worker=${AGENT_WORKER_USER:-claude-worker} root=${AGENT_WORKER_ROOT:-/srv/agent-work}
   [[ $worker =~ ^[a-z_][a-z0-9_-]{0,31}$ ]] || die "unexpected worker account '$(show "$worker")'"
   [[ $root =~ ^/[A-Za-z0-9/._-]+$ && $root != */ ]] || die "unexpected work area '$(show "$root")'"
   home=${LEAD_CLEANUP_WORKER_HOME:-$(getent passwd "$worker" | cut -d: -f6)}
   [[ $home =~ ^/[A-Za-z0-9/._-]+$ ]] || die "unexpected home '$(show "$home")' for $worker"
-  local aw=${LEAD_CLEANUP_AGENT_WORKER:-$repo/scripts/agent-worker.sh}
+  aw=${LEAD_CLEANUP_AGENT_WORKER:-$repo/scripts/agent-worker.sh}
   [[ $aw == /* ]] || die "LEAD_CLEANUP_AGENT_WORKER must be an absolute path"
-  # fixed program names, paths only after --, no lock descriptor, and from / (not the lead's checkout, which the
-  # worker cannot read and should not start in)
-  as_worker() { (cd / && exec sudo -n -u "$worker" -- "$@") 8<&- 9>&-; }
+}
+# fixed program names, paths only after --, no lock descriptor, and from / (not the lead's checkout, which the
+# worker cannot read and should not start in)
+as_worker() { (cd / && exec sudo -n -u "$worker" -- "$@") 8<&- 9>&-; }
+
+workers_part() {
+  local json live
+  worker_setup
 
   # what each part finds, as the worker, NUL-separated into files of the lead's: type, device, [mtime,] path
   local root_dev jobs_dev
@@ -492,10 +546,277 @@ print("ok", state)' "$1" || echo "bad state.json unreadable"
   for k in "${keeps[@]}"; do [[ -d $root/$k || -L $root/$k ]] || echo "lead-cleanup: NOTE --keep $k: no such clone"; done
 }
 
+# --- Part 3: whole finished worker clones, removed through agent-worker.sh remove (#585) -------------------------
+clones_part() {
+  worker_setup
+  local lead lead_home repos_root repo_real py structure line now
+  lead=$(id -un)
+  lead_home=$(getent passwd "$lead" | cut -d: -f6)
+  repos_root=${LEAD_CLEANUP_REPOS_ROOT:-$lead_home/repos}
+  repos_root=$(cd -- "$repos_root" 2>/dev/null && pwd -P) || repos_root=""  # none: only the checkout itself
+  repo_real=$(cd -- "$repo" && pwd -P)
+  now=$(date +%s)
+
+  # the independent projects' workspace prefixes, read as the lead from its own checkout (PyYAML: the checkout's .venv)
+  py=${LEAD_CLEANUP_PYTHON:-$repo/.venv/bin/python}
+  structure=$repo/services/openproject/structure.yaml
+  [[ $py == /* && -x $py ]] || refuse "no Python at $(show "$py") (LEAD_CLEANUP_PYTHON) to read the independent projects: nothing is touched"
+  line=$("$py" -I -c '
+import re, sys, yaml
+with open(sys.argv[1], encoding="utf-8") as f:
+    data = yaml.safe_load(f)
+projects = data.get("independent_projects") if isinstance(data, dict) else None
+if not isinstance(projects, dict):
+    raise SystemExit("no independent_projects mapping")
+for name, project in projects.items():
+    ws = project.get("workspaces") if isinstance(project, dict) else None
+    if not isinstance(ws, list) or not ws or not all(isinstance(w, str) and re.fullmatch(r"[a-z0-9][a-z0-9._-]{0,62}", w) for w in ws):
+        raise SystemExit(f"independent project {name!r}: workspaces must be a non-empty list of slug prefixes")
+    print(" ".join(ws))
+' "$structure" 2>&1) || refuse "the independent projects of $(show "$structure") could not be read ($(tail -n 1 <<<"$line" | clean)): nothing is touched"
+  local -a indep=()
+  read -r -a indep <<<"$(tr '\n' ' ' <<<"$line")"
+  is_independent() { local p; for p in "${indep[@]}"; do [[ $1 == "$p"* ]] && return 0; done; return 1; }
+
+  # the clones, listed as the worker: type, device, owner, path
+  local root_dev
+  root_dev=$(as_worker find "$root" -maxdepth 0 -printf '%D') || refuse "the worker cannot read $root"
+  list=$(mktemp -d)
+  trap 'rm -rf -- "$list"' EXIT
+  as_worker find "$root" -mindepth 1 -maxdepth 1 ! -name '.*' -printf '%y %D %u %p\0' > "$list/clones" \
+    || refuse "the worker could not list $root"
+
+  # the sessions, read after the listing: "live|done <slug> <job id or ?> <state>" per session and clone
+  sessions_of() {
+    local json
+    json=$(cd / && "$aw" list 2>/dev/null 8<&- 9>&-) || return 1
+    python3 -I -c '
+import json, re, sys
+root, slug_re = sys.argv[1], re.compile(r"[a-z0-9][a-z0-9._-]{0,62}\Z")
+rows = json.loads(sys.stdin.read())
+if not isinstance(rows, list) or not all(isinstance(r, dict) for r in rows):
+    raise SystemExit("not a list of sessions")
+FINISHED = {"done", "stopped", "failed", "killed", "exited", "completed"}
+for r in rows:
+    states = [r[k] for k in ("state", "status") if isinstance(r.get(k), str) and r[k]]
+    finished = bool(states) and all(s in FINISHED for s in states)
+    state = re.sub(r"[^a-z_/-]", "?", "/".join(states) or "unknown")[:40]
+    slugs = set()
+    cwd = r.get("cwd")
+    if isinstance(cwd, str) and cwd.startswith(root + "/"):
+        slug = cwd[len(root) + 1:].split("/")[0]
+        if slug_re.match(slug):
+            slugs.add(slug)
+    if isinstance(r.get("name"), str) and slug_re.match(r["name"]):
+        slugs.add(r["name"])
+    sid = r.get("sessionId") if isinstance(r.get("sessionId"), str) else r.get("id")
+    job = sid[:8] if isinstance(sid, str) and re.fullmatch(r"[0-9a-f]{8}[0-9a-f-]{0,56}", sid) else "?"
+    for slug in sorted(slugs):
+        print("done" if finished else "live", slug, job, state)
+' "$root" <<<"$json"
+  }
+  local sessions
+  sessions=$(sessions_of) || refuse "the session list ($aw list) could not be read or parsed: nothing is touched"
+  local -A live=() keep=() jobs_of=() seen=()
+  local kind slug id state k
+  while read -r kind slug id state; do
+    [[ -n $kind ]] || continue
+    if [[ $kind == live ]]; then live[$slug]=${live[$slug]:-$state}; else jobs_of[$slug]+="$id "; fi
+  done <<<"$sessions"
+  for k in "${keeps[@]}"; do keep[$k]=1; done
+
+  # a finished session's end, from its job's own state.json read as the worker: "ok <epoch>" or "bad <reason>"
+  job_end() {
+    [[ $1 =~ ^[0-9a-f]{8}$ ]] || { echo "bad no job id"; return; }
+    as_worker head -c 65537 -- "$home/.claude/jobs/$1/state.json" 2>/dev/null | python3 -I -c '
+import datetime, json, re, sys
+data = sys.stdin.buffer.read()
+try:
+    doc = json.loads(data.decode("utf-8")) if len(data) <= 65536 else None
+except ValueError:
+    doc = None
+if not isinstance(doc, dict):
+    print("bad state.json unreadable"); raise SystemExit
+sid, state = doc.get("sessionId"), doc.get("state")
+if not (isinstance(sid, str) and re.fullmatch(r"[0-9a-f]{8}[0-9a-f-]{0,56}", sid) and sid[:8] == sys.argv[1]):
+    print("bad state.json names another session"); raise SystemExit
+if state not in ("done", "stopped", "failed", "killed", "exited", "completed"):
+    print("bad job state", re.sub(r"[^a-z_-]", "?", str(state))[:32]); raise SystemExit
+for key in ("lastTerminalAt", "updatedAt"):
+    value = doc.get(key)
+    if isinstance(value, str) and re.fullmatch(r"\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(\.\d{1,9})?Z", value):
+        when = datetime.datetime.strptime(value[:19], "%Y-%m-%dT%H:%M:%S").replace(tzinfo=datetime.timezone.utc)
+        print("ok", int(when.timestamp())); raise SystemExit
+print("bad state.json records no end")' "$1" || echo "bad state.json unreadable"
+  }
+  # git as the worker in its own clone: a clean environment, no fsmonitor or hook, the clone's owner not questioned
+  wgit() {
+    local d=$1; shift
+    as_worker env -i HOME="$home" PATH=/usr/bin:/bin LC_ALL=C \
+      git -c core.fsmonitor=false -c core.hooksPath=/dev/null -c 'safe.directory=*' -C "$d" "$@"
+  }
+  # a source path, accepted only as the lead's checkout or <repos>/<org>/<repo>, the lead's, with a .git directory
+  source_ok() {
+    local real
+    [[ $1 =~ ^/[A-Za-z0-9/._-]+$ ]] || return 1
+    real=$(cd -- "$1" 2>/dev/null && pwd -P) || return 1
+    [[ $real == "$repo_real" || ( -n $repos_root && ${real%/*/*} == "$repos_root" \
+       && ${real#"$repos_root"/} =~ ^[A-Za-z0-9._-]+/[A-Za-z0-9._-]+$ ) ]] || return 1
+    [[ $real != "$root" && $real != "$root"/* ]] || return 1
+    [[ $(stat -c %u -- "$real" 2>/dev/null) == "$(id -u)" && -d $real/.git && ! -L $real/.git ]] || return 1
+    printf '%s\n' "$real"
+  }
+  regenerable() {  # regenerable <path relative to a worktree>
+    local p=${1%/}
+    case "/$p/" in */.venv/*|*/__pycache__/*|*/.pytest_cache/*|*/.terraform/*|*/node_modules/*) return 0 ;; esac
+    [[ $p == .local/tofu-check || $p == .local/tofu-check/* ]]
+  }
+  only_caches() {  # only_caches <worktree> <dir/>: the directory holds no file outside the caches and the worktrees
+    local base=$1 out wp
+    local -a prune=(-name .venv -o -name __pycache__ -o -name .pytest_cache -o -name .terraform -o -name node_modules
+                    -o -path "$base/.local/tofu-check")
+    for wp in "${w_path[@]}"; do [[ $wp == "$base" ]] || prune+=(-o -path "$wp"); done
+    out=$(as_worker find "$base/${2%/}" -xdev \( "${prune[@]}" \) -prune -o ! -type d -print 2>/dev/null | head -c 4096
+          exit "${PIPESTATUS[0]}") || return 1
+    [[ -z $out ]]
+  }
+
+  judge() {  # judge <slug>: sets why (empty: the clone may go), src and last
+    local slug=$1 c=$root/$1 out e newest=0 id end refs obj peeled cdate pcdate ref best=0 bestname="" m f rest
+    local cand="" how p rel xy key n=0 skip q count
+    local -a tips=() w_path=() w_head=() w_locked=() w_prunable=() not=()
+    why="" src="" last=0
+    out=$(as_worker find "$c" -mindepth 1 -maxdepth 1 -name .git -printf '%y') || { why="clone unreadable"; return; }
+    [[ $out == d ]] || { why="no .git directory (${out:-none})"; return; }
+    # last activity: (a) each listed session's end
+    for id in ${jobs_of[$slug]:-}; do
+      end=$(job_end "$id")
+      [[ $end == "ok "* ]] || { why="session $id: ${end#bad }: its end is unknown"; return; }
+      (( ${end#ok } > newest )) && newest=${end#ok }
+    done
+    # (b) the clone's Git activity: index and HEAD reflog of the clone and its worktrees, committer dates of its refs
+    out=$(as_worker find "$c/.git" -maxdepth 4 \( -path "$c/.git/index" -o -path "$c/.git/logs/HEAD" \
+            -o -path "$c/.git/worktrees/*/index" -o -path "$c/.git/worktrees/*/logs/HEAD" \) -type f -printf '%T@\n') \
+      || { why="its Git activity cannot be read"; return; }
+    for e in $out; do e=${e%.*}; [[ $e =~ ^[0-9]+$ ]] && (( e > newest )) && newest=$e; done
+    refs=$(wgit "$c" for-each-ref --format='%(objectname)|%(*objectname)|%(committerdate:unix)|%(*committerdate:unix)|%(refname)' \
+           2>/dev/null) || { why="the worker's git cannot list its refs"; return; }
+    while IFS='|' read -r obj peeled cdate pcdate ref; do
+      [[ -n $obj ]] || continue
+      [[ -n $peeled ]] && obj=$peeled
+      [[ -n $pcdate ]] && cdate=$pcdate
+      [[ $obj =~ ^[0-9a-f]{40}([0-9a-f]{24})?$ ]] || { why="ref $(show "$ref"): no object id"; return; }
+      tips+=("$obj")
+      [[ $cdate =~ ^[0-9]+$ ]] && (( cdate > newest )) && newest=$cdate
+    done <<<"$refs"
+    (( newest > 0 )) || { why="its last activity cannot be established"; return; }
+    last=$newest
+    if (( now - last <= days * 86400 )); then
+      why="last activity $(( (now - last) / 86400 ))d ago: not more than ${days}d"; return
+    fi
+    # the lead repository it belongs to: prepare's record (the lead's file), else the clone's own HEAD reflog
+    while read -r m f; do
+      rest=${f#".source.$slug."}
+      [[ $f == ".source.$slug.$rest" && $rest =~ ^[A-Za-z0-9]{6}$ ]] || continue
+      m=${m%.*}; [[ $m =~ ^[0-9]+$ ]] && (( m >= best )) && { best=$m; bestname=$f; }
+    done < <(as_worker find "$root" -mindepth 1 -maxdepth 1 -type f -user "$lead" -name ".source.$slug.*" -printf '%T@ %f\n' 2>/dev/null)
+    if [[ -n $bestname ]]; then
+      how=record
+      out=$(as_worker head -c 4096 -- "$root/$bestname" 2>/dev/null) || out=""
+      cand=$(sed -n '1s/^source //p' <<<"$out")
+    else
+      how=reflog
+      out=$(as_worker head -c 4096 -- "$c/.git/logs/HEAD" 2>/dev/null) || out=""
+      out=$(head -n 1 <<<"$out")
+      [[ $out == *$'\t'"clone: from "* ]] && cand=${out#*$'\t'clone: from }
+    fi
+    src=$(source_ok "$cand") || { why="source not established ($how: $(show "${cand:-none}"))"; return; }
+    # the worktrees: in the clone, not locked; their HEADs count as tips
+    local i=-1
+    while IFS= read -r -d '' f; do
+      case $f in
+        "worktree "*) i=$((i + 1)); w_path[i]=${f#worktree }; w_head[i]=""; w_locked[i]=0; w_prunable[i]=0 ;;
+        "HEAD "*) ((i >= 0)) && w_head[i]=${f#HEAD } ;;
+        locked|"locked "*) ((i >= 0)) && w_locked[i]=1 ;;
+        prunable|"prunable "*) ((i >= 0)) && w_prunable[i]=1 ;;
+        bare) why="a bare repository"; return ;;
+      esac
+    done < <(wgit "$c" worktree list --porcelain -z 2>/dev/null)
+    { ((i >= 0)) && [[ ${w_path[0]} == "$c" ]]; } || { why="its worktrees cannot be listed"; return; }
+    for ((q = 0; q <= i; q++)); do
+      p=${w_path[q]}
+      if [[ $p != "$c" ]]; then
+        rel=${p#"$c"/}
+        [[ $p == "$c"/* && $rel =~ ^[A-Za-z0-9._/-]+$ && /$rel/ != */../* && /$rel/ != */./* ]] \
+          || { why="a worktree outside the clone or of an unexpected name: $(show "$p")"; return; }
+      fi
+      ((w_locked[q])) && { why="worktree $(show "$p") is locked"; return; }
+      [[ -z ${w_head[q]} || ${w_head[q]} =~ ^[0-9a-f]{40}([0-9a-f]{24})?$ ]] || { why="worktree $(show "$p"): no HEAD id"; return; }
+      [[ -n ${w_head[q]} ]] && tips+=("${w_head[q]}")
+    done
+    # every tip contained in the lead repository's main, origin/* or tags, read as the lead
+    git_ -C "$src" rev-parse -q --verify 'refs/heads/main^{commit}' >/dev/null && not+=(refs/heads/main)
+    count=$(git_ -C "$src" rev-list --count "${tips[@]}" --not "${not[@]}" --remotes=origin --tags 2>/dev/null) \
+      || { why="not integrated: a commit $(show "$src") does not have"; return; }
+    [[ $count == 0 ]] || { why="not integrated: $count commit(s) not in main, origin/* or tags of $(show "$src")"; return; }
+    # every worktree clean but for the regenerable caches
+    for ((q = 0; q <= i; q++)); do
+      ((w_prunable[q])) && continue
+      p=${w_path[q]}
+      wgit "$p" --no-optional-locks status --porcelain=v1 -z --untracked-files=normal --ignored=traditional \
+        2>/dev/null | head -c 1000001 > "$list/status" || { why="status unreadable in $(show "$p")"; return; }
+      (( $(stat -c %s -- "$list/status") <= 1000000 )) || { why="status of $(show "$p") too long"; return; }
+      skip=0
+      while IFS= read -r -d '' e; do
+        if ((skip)); then skip=0; continue; fi
+        xy=${e:0:2} key=${e:3}
+        [[ ${xy:0:1} == [RC] || ${xy:1:1} == [RC] ]] && skip=1
+        if [[ $xy != '??' && $xy != '!!' ]]; then n=$((n + 1)); continue; fi
+        regenerable "$key" && continue
+        if [[ $key == */ ]] && only_caches "$p" "$key"; then continue; fi
+        n=$((n + 1))
+      done < "$list/status"
+      ((n == 0)) || { why="dirty: $n entr$( ((n == 1)) && echo y || echo ies) in $(show "$p")"; return; }
+    done
+  }
+
+  local e t dev owner path size action st why src last gone
+  while IFS= read -r -d '' e; do
+    t=${e%% *}; e=${e#* }; dev=${e%% *}; e=${e#* }; owner=${e%% *}; path=${e#* }; slug=${path#"$root"/}
+    if [[ $path != "$root"/* || ! $slug =~ $slug_re ]]; then row "$path" "not a clone name" - "kept (reported)"; continue; fi
+    seen[$slug]=1
+    if is_independent "$slug"; then row "$path" "independent project: not ours to judge" - kept; continue; fi
+    if [[ $t != d ]]; then row "$path" "type $t, not a clone directory" - "kept (reported)"; continue; fi
+    if [[ $dev != "$root_dev" ]]; then row "$path" "another filesystem" - kept; continue; fi
+    if [[ -n ${keep[$slug]:-} ]]; then row "$path" "clone named in --keep" - kept; continue; fi
+    if [[ -n ${live[$slug]:-} ]]; then row "$path" "session ${live[$slug]}" - kept; continue; fi
+    if [[ $owner != "$lead" ]]; then row "$path" "not the lead's directory (owner $owner)" - kept; continue; fi
+    judge "$slug"
+    if [[ -n $why ]]; then row "$path" "$why" - kept; continue; fi
+    size=$(as_worker du -sxb -- "$path" 2>/dev/null | cut -f1) || size='?'
+    [[ $size =~ ^[0-9]+$ ]] || size='?'
+    st="integrated, clean, ended $(( (now - last) / 86400 ))d ago; of ${src##*/}"
+    if ((apply)); then
+      if ! sessions=$(sessions_of) || [[ $'\n'$sessions == *$'\n'"live $slug "* ]]; then
+        action="kept: the session list, read again, shows a session or is unreadable"
+      elif (cd / && "$aw" remove "$slug" >/dev/null 2>&1 8<&- 9>&-) \
+           && gone=$(as_worker find "$root" -mindepth 1 -maxdepth 1 -name "$slug" -printf x 2>/dev/null) && [[ -z $gone ]]; then
+        action=removed; counted "$size"
+      else
+        action="FAILED: agent-worker.sh remove"; failed=1
+      fi
+    else
+      action="would remove"; counted "$size"
+    fi
+    row "$path" "$st" "$size" "$action"
+  done < "$list/clones"
+  for k in "${keeps[@]}"; do [[ -n ${seen[$k]:-} ]] || echo "lead-cleanup: NOTE --keep $k: no such clone"; done
+}
+
 gate_check
-if [[ $part == workers ]]; then where=${AGENT_WORKER_ROOT:-/srv/agent-work}; else where=$repo; fi
+if [[ $part == workers || $part == clones ]]; then where=${AGENT_WORKER_ROOT:-/srv/agent-work}; else where=$repo; fi
 before=$(free_of "$where")
-if [[ $part == workers ]]; then workers_part; else worktrees_part; fi
+case $part in workers) workers_part ;; clones) clones_part ;; *) worktrees_part ;; esac
 after=$(free_of "$where")
 
 printf '%-72s  %-44s  %9s  %s\n' WHAT STATE SIZE ACTION
