@@ -8,13 +8,13 @@ tags:
 - k3s
 - scheduling
 editor: markdown
-date: '2026-12-13T00:00:00.000Z'
+date: '2026-12-14T00:00:00.000Z'
 dateCreated: '2026-12-13T00:00:00.000Z'
 ---
 
 # k3s node preferences and the return to the preferred node
 
-> **ID:** GUIDE-k3s-node-preferences-and-the-return-to-the-preferred-node · **Type:** guide · **Status:** current · **Updated:** 2026-12-13 · **Source:** Homelab/homelab-iac · commit [264c04d1d471](https://git.doku-lab.net/Homelab/homelab-iac/src/commit/264c04d1d47173836aec7a1f0962db2877ecc8cd/docs/guides/k3s-node-preferences-and-the-return-to-the-preferred-node.md) · `docs/guides/k3s-node-preferences-and-the-return-to-the-preferred-node.md` · [on main](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/docs/guides/k3s-node-preferences-and-the-return-to-the-preferred-node.md)
+> **ID:** GUIDE-k3s-node-preferences-and-the-return-to-the-preferred-node · **Type:** guide · **Status:** current · **Updated:** 2026-12-14 · **Source:** Homelab/homelab-iac · commit [bc1038a1666b](https://git.doku-lab.net/Homelab/homelab-iac/src/commit/bc1038a1666b9034ee0a6236cf1f9de1e92e5560/docs/guides/k3s-node-preferences-and-the-return-to-the-preferred-node.md) · `docs/guides/k3s-node-preferences-and-the-return-to-the-preferred-node.md` · [on main](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/docs/guides/k3s-node-preferences-and-the-return-to-the-preferred-node.md)
 >
 > **Related:** [Kubernetes descheduler 0.37.0: node affinity plugin, evictor and limits](/docs/reference/external/kubernetes-descheduler-0-37-0-node-affinity-plugin-evictor-a) · [ADR-011: k3s first, Argo CD for GitOps, Headlamp for administration](/docs/decisions/adr-011-k3s-first-argocd-headlamp) · [ADR-021: autonomous engineering program, standing authorization and repository organizations](/docs/decisions/adr-021-autonomous-engineering-program-standing-authorization-approv)
 
@@ -143,15 +143,49 @@ preference, so most land at home at once. The descheduler ships suspended: nothi
 2. Runs `make k3s-cluster-configure` (or only its label task) so that the three nodes carry `doku-lab.net/slot`:
    `kubectl --context doku-lab get nodes -L doku-lab.net/slot`. Before the labels exist, every node scores 10 and
    the preferences change nothing.
-3. Starts one run by hand and reads it: `kubectl --context doku-lab -n kube-system create job descheduler-first
-   --from=cronjob/descheduler`, then the logs of `-c gate` and `-c descheduler`. Expect "settled" with no eviction,
-   or at most two evictions of pods still off their slot. To read the gate alone, cordon a node first: the run must
+3. Previews what a run would evict, with nothing evicted. `services/scheduling/descheduler-dry-run.py` prints a Job
+   built from the CronJob: the same service account, gate, policies and image, with the descheduler container named
+   `descheduler-preview` so its lines never count towards `NodePreferenceEvictionsRepeated`. Run the dry run first:
+
+   ```sh
+   python3 -I services/scheduling/descheduler-dry-run.py | kubectl --context doku-lab create -f -
+   sleep 90
+   kubectl --context doku-lab -n kube-system logs -l doku-lab.net/descheduler-preview=dry-run -c gate
+   kubectl --context doku-lab -n kube-system logs -l doku-lab.net/descheduler-preview=dry-run -c descheduler-preview --tail=-1
+   kubectl --context doku-lab -n kube-system delete job -l doku-lab.net/descheduler-preview=dry-run
+   ```
+
+   It runs `--dry-run` every 20 seconds until it is deleted (or killed at 300 s). **Read the second cycle and the
+   ones after it, never the first.** In v0.37.0 a dry run talks to a fake client that is filled asynchronously from
+   the real informers, and nothing waits for that copy before the first cycle. So the first cycle can see no pod and
+   report `evictedPods=0` while pods sit off their slot (observed on 2026-12-14; reference, "Dry run"). A dry-run
+   candidate shows as `"Evicted pod in dry run mode"` with its pod and node, at most two per cycle, one per namespace.
+   If the later cycles also show none while `kubectl get pods -o wide` shows application pods on the buffer, run the
+   probe:
+
+   ```sh
+   python3 -I services/scheduling/descheduler-dry-run.py --probe | kubectl --context doku-lab create -f -
+   kubectl --context doku-lab -n kube-system wait --for=condition=complete job -l doku-lab.net/descheduler-preview=probe --timeout=300s
+   kubectl --context doku-lab -n kube-system logs -l doku-lab.net/descheduler-preview=probe -c probe-limit
+   kubectl --context doku-lab -n kube-system logs -l doku-lab.net/descheduler-preview=probe -c descheduler-preview --tail=-1
+   ```
+
+   The probe is one real run on the real cache, as the CronJob runs, but an init container first sets
+   `maxNoOfPodsToEvictPerNamespace` to 0 in the policy the gate wrote. Upstream refuses an eviction over a limit
+   before it calls the eviction API, so every candidate appears as `"Evicting pod"` followed by `"Error evicting
+   pod" … namespace eviction limit exceeded`, and none is evicted. If the policy does not have exactly the expected
+   limit line, the init container fails and the descheduler never starts. A candidate list that names the pods off
+   their slot means the policy is right. An empty list means no pod passed a filter: read `--v 4` (add `--v`, `"4"`
+   to the printed args) for each pod's `Pod fails the following checks` line.
+4. Starts one real run by hand and reads it: `kubectl --context doku-lab -n kube-system create job descheduler-first
+   --from=cronjob/descheduler`, then the logs of `-c gate` and `-c descheduler`. Expect "settled" and at most two
+   `Evicted pod` lines, for pods the preview named. To read the gate alone, cordon a node first: the run must
    then say "paused this run" and evict nothing.
-4. Turns it on in a commit: `suspend: false` in `services/scheduling/descheduler.yaml` (and in the assertion of
-   `tests/node-placement.py`), with what step 3 showed recorded on the work package.
-5. Drains one main node (`kubectl drain --ignore-daemonsets --delete-emptydir-data`). The gate logs "paused this
+5. Turns it on in a commit: `suspend: false` in `services/scheduling/descheduler.yaml` (and in the assertion of
+   `tests/node-placement.py`), with what steps 3 and 4 showed recorded on the work package.
+6. Drains one main node (`kubectl drain --ignore-daemonsets --delete-emptydir-data`). The gate logs "paused this
    run: node … is cordoned" and nothing else moves.
-6. Uncordons it. After the displaced pods are 30 minutes old (and the node has been Ready for 15 minutes), each run
+7. Uncordons it. After the displaced pods are 30 minutes old (and the node has been Ready for 15 minutes), each run
    moves at most two of them back, never two of one namespace. Within about an hour every displaced pod is back,
    and no other pod was evicted (`Evicted pod` lines name only displaced pods).
-7. Records the observed timings and any pod that did not return on #544.
+8. Records the observed timings and any pod that did not return on #544.

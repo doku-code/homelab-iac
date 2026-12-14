@@ -10,13 +10,13 @@ tags:
 - k3s
 - scheduling
 editor: markdown
-date: '2026-12-13T00:00:00.000Z'
+date: '2026-12-14T00:00:00.000Z'
 dateCreated: '2026-12-13T00:00:00.000Z'
 ---
 
 # Kubernetes descheduler 0.37.0: node affinity plugin, evictor and limits
 
-> **ID:** REF-kubernetes-descheduler-0-37-0-node-affinity-plugin-evictor-a · **Type:** library-reference · **Status:** current · **Updated:** 2026-12-13 · **Source:** Homelab/homelab-iac · commit [264c04d1d471](https://git.doku-lab.net/Homelab/homelab-iac/src/commit/264c04d1d47173836aec7a1f0962db2877ecc8cd/docs/reference/external/kubernetes-descheduler-0-37-0-node-affinity-plugin-evictor-a.md) · `docs/reference/external/kubernetes-descheduler-0-37-0-node-affinity-plugin-evictor-a.md` · [on main](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/docs/reference/external/kubernetes-descheduler-0-37-0-node-affinity-plugin-evictor-a.md)
+> **ID:** REF-kubernetes-descheduler-0-37-0-node-affinity-plugin-evictor-a · **Type:** library-reference · **Status:** current · **Updated:** 2026-12-14 · **Source:** Homelab/homelab-iac · commit [bc1038a1666b](https://git.doku-lab.net/Homelab/homelab-iac/src/commit/bc1038a1666b9034ee0a6236cf1f9de1e92e5560/docs/reference/external/kubernetes-descheduler-0-37-0-node-affinity-plugin-evictor-a.md) · `docs/reference/external/kubernetes-descheduler-0-37-0-node-affinity-plugin-evictor-a.md` · [on main](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/docs/reference/external/kubernetes-descheduler-0-37-0-node-affinity-plugin-evictor-a.md)
 
 ## Purpose
 
@@ -61,7 +61,7 @@ Guide: [node preferences](/docs/guides/k3s-node-preferences-and-the-return-to-th
   it again and again. The same holds for a node with a NoSchedule or NoExecute taint, or under memory, disk or PID
   pressure: the weight comparison reads labels only. The gate pauses every run in any of these cases, and while a
   node is not Ready. \[inferred from node_affinity.go and node.go\]
-- **A limit of 0 is not documented as "none"**: the paused policy sets no limit and relies on having no plugin.
+- **A limit of 0 means "none allowed"**, not "unlimited" ("Dry run" below). The paused policy still sets no limit and relies on having no plugin.
 - **The better node need not have room.** The weight comparison does not check that the pod fits the better node, and
   `nodeFit` checks only that it fits some other node. A pod whose preferred node is full by requests can be evicted and
   placed back where it was. Bounded here by `minPodAge` (a pod is evicted at most once per 30 minutes), the per-run
@@ -71,10 +71,77 @@ Guide: [node preferences](/docs/guides/k3s-node-preferences-and-the-return-to-th
 - `emptyDir` counts as local storage: with the default protection, Homepage and NetBox's Valkey (emptyDir) would never
   move. This project disables `PodsWithLocalStorage` and protects `local-path` claims instead.
 
+## Dry run
+
+`--dry-run` does not run the plugin on the cluster's cache: it builds a second descheduler on a fake client. In
+v0.37.0 that fake client is filled asynchronously, and nothing waits for it before the first cycle. \[verified: source
+at v0.37.0, lines below\]
+
+- `bootstrapDescheduler` (pkg/descheduler/descheduler.go 405-433) first builds the descheduler on the real client and
+  informer factory. With `DryRun` it then builds `newDefaultKubeClientSandbox` and **replaces** the descheduler with
+  one on `kubeClientSandbox.fakeClient()` and `fakeSharedInformerFactory()`. The profiles, the pod lister
+  (`BuildGetPodsAssignedToNodeFunc`) and the node list of `runProfiles` all read the fake factory (descheduler.go
+  124-130, 201-212, 265).
+- The sandbox (kubeclientsandbox.go 98-202) copies pods, nodes, namespaces, priorityclasses, poddisruptionbudgets and
+  persistentvolumeclaims by adding **event handlers** to the real informers. Each handler calls
+  `fakeKubeClient.Tracker().Add`, which reaches the fake informers through a fake watch. The handler registrations
+  are discarded (`_, err = informer.Informer().AddEventHandler(...)`, line 148), so nothing can wait for them.
+- The init function (descheduler.go 440-458) starts the fake factory and waits for **its** cache sync first. That
+  sync is of an empty fake client. It then starts the real factory and waits for the real informers' stores
+  (`sharedInformerFactory.WaitForCacheSync`, line 453). That wait is for the real stores, not for the handlers'
+  deliveries to the fake client. `podEvictor.WaitForEventHandlersSync` (line 458) waits only for the evictor's own
+  handlers on the fake pod informer, registered only with the `EvictionsInBackground` gate (evictions.go 304-412).
+  The first `runDeschedulerLoop` follows at once.
+- Upstream's own tests confirm the gap: after `bootstrapDescheduler` in dry-run mode, `initDescheduler` polls for up
+  to 5 s until every node and pod "has propagated to the indexer" (descheduler_test.go 235-262) before it runs a
+  cycle. The command has no such wait.
+
+So the first dry-run cycle can see the nodes but none, or only some, of the pods, and report `evictedPods=0`.
+Observed on doku-lab on 2026-12-14 at 01:08 UTC: "Processing node" for all three nodes, then `evictedPods=0`
+in 0.2 ms, with headlamp, netbox, netbox-valkey, openproject-cache and openproject-worker-default on the buffer.
+\[observed: project\] Why this is the cause, from the per-pod logging at `--v 5`:
+
+| Where a pod of an included namespace stops | What it logs |
+|---|---|
+| any evictor check (bare pod, priority, `minPodAge`, PVC class, terminating) | `Pod fails the following checks` at V(4) (defaultevictor.go 497) |
+| `nodeFit` / `PodFitsAnyNode` | `Pod fits on node` or `Pod does not fit on node` at V(4) (node.go 197, 201) |
+| every filter passed | `Evicting pod` at V(1) (node_affinity.go 143) |
+| `namespaces.include` | nothing (pods.go 106): applies only to the other namespaces |
+
+No per-pod line at all means the lister returned no running pod of the seven namespaces on any node. That rules out
+`nodeFit`, the weight comparison, `podProtections`, `priorityThreshold` and `minPodAge`: each of these would have
+logged the pod. The other candidates:
+
+- `namespaces.include` sits under the plugin's args, which matches `RemovePodsViolatingNodeAffinityArgs.Namespaces`
+  (types.go). The filter is set membership on `pod.Namespace`.
+- RBAC: with `--dry-run` the real factory still lists and watches all six resources above. A forbidden list makes
+  the reflector retry, so `WaitForCacheSync` would never return and the job would hit `activeDeadlineSeconds`. The
+  job completed, so the ClusterRole is enough.
+- The weight comparison: two matching terms add up (`utils.GetNodeWeightGivenPodPreferredAffinity`, predicates.go
+  267-287). Home scores 110, the other main node 10, the buffer 0, and 110 > 0 evicts.
+  `tests/node-placement.py` (`test_policy_decides_the_observed_pods`) evaluates the policy this way on the observed
+  pods.
+
+The scheduled run, without `--dry-run`, reads the real factory after `WaitForCacheSync`, so this gap does not apply to
+it. \[inferred from the same lines\] A dry run is therefore read from its second cycle on (`--descheduling-interval`),
+and a preview on the real cache uses a policy limit of 0 instead (below). Both are built by
+`services/scheduling/descheduler-dry-run.py`.
+
+- **A limit of 0 refuses before the API.** `EvictPod` checks the total, per-node and per-namespace limits before
+  `evictPod` calls the eviction subresource (evictions.go 503-570). A refusal is an `EvictionNamespaceLimitError`, and
+  the plugin logs it as `eviction failed` and goes on to the next pod (node_affinity.go 143-156). So
+  `maxNoOfPodsToEvictPerNamespace: 0` names every candidate (`Evicting pod`) and evicts none. A total limit of 0 would
+  stop the plugin at the first candidate (`EvictionTotalLimitError`: `return nil`). No validation rejects 0.
+  \[verified: evictions.go, node_affinity.go, policyconfig.go\]
+- `--dry-run` logs `"Evicted pod in dry run mode"` (evictions.go 600-602). That line contains "Evicted pod", so the
+  preview's container is not named `descheduler`, and `NodePreferenceEvictionsRepeated` does not count it.
+
 ## Verification
 
 | Date | Method | Result |
 |------|--------|--------|
 | 2026-12-13 | Read README, node_affinity.go, node.go, pod.go, defaultevictor/types.go, policyconfig.go, evictions.go, rbac.yaml and cronjob.yaml at tag v0.37.0; release list on GitHub | Statements above marked verified |
 | 2026-12-13 | Registry HEAD of the v0.37.0 manifest list | digest above |
-| — | Live run on doku-lab | not verified (the lead's rollout) |
+| 2026-12-14 | Read descheduler.go, kubeclientsandbox.go, evictions.go, defaultevictor.go, constraints.go, node.go, predicates.go, pods.go, node_affinity.go, descheduler_test.go and cmd/descheduler/app at tag v0.37.0; `git log v0.37.0..master` on those paths is empty | "Dry run" above |
+| 2026-12-14 | Dry-run job on doku-lab (the lead) | `evictedPods=0`, no per-pod line at `--v 5` \[observed\] |
+| — | Dry run read from its second cycle, or the probe | not verified (the lead's rollout, guide step 3) |
