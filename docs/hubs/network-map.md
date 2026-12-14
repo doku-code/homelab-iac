@@ -16,7 +16,7 @@ dateCreated: '2026-11-25T00:00:00.000Z'
 
 # Network and names
 
-> **ID:** GUIDE-map-network · **Type:** guide · **Status:** current · **Updated:** 2026-11-25 · **Source:** Homelab/homelab-iac · commit [54b4cc0e971c](https://git.doku-lab.net/Homelab/homelab-iac/src/commit/54b4cc0e971cc01b42abde1f04c1f748189d82c7/docs/hubs/network-map.md) · `docs/hubs/network-map.md` · [on main](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/docs/hubs/network-map.md)
+> **ID:** GUIDE-map-network · **Type:** guide · **Status:** current · **Updated:** 2026-11-25 · **Source:** Homelab/homelab-iac · commit [ed901fd4bb26](https://git.doku-lab.net/Homelab/homelab-iac/src/commit/ed901fd4bb267a3051d87930f5824bde06b80cb7/docs/hubs/network-map.md) · `docs/hubs/network-map.md` · [on main](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/docs/hubs/network-map.md)
 >
 > **Related:** [Infrastructure inventory](/docs/reference/infrastructure-inventory) · [ADR-016: NetBox is the inventory and IPAM source of truth, populated from Git and read-only discovery](/docs/decisions/adr-016-netbox-is-the-inventory-and-ipam-source-of-truth-populated-f)
 
@@ -78,6 +78,8 @@ is the file that names the host for Traefik.
 | `switch.doku-lab.net` | 192.168.0.21 |  |  |
 | `truenas.doku-lab.net` | 192.168.0.21 |  |  |
 | `vault.doku-lab.net` | 192.168.0.21 |  |  |
+| `vulnerability-api.doku-lab.net` | 192.168.0.45 | Traefik on k3s (shared address) | [`services/vulnerability-lookup/access.yaml`](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/services/vulnerability-lookup/access.yaml) |
+| `vulnerability.doku-lab.net` | 192.168.0.45 | Traefik on k3s (shared address) | [`services/vulnerability-lookup/access.yaml`](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/services/vulnerability-lookup/access.yaml) |
 | `wiki.doku-lab.net` | 192.168.0.45 | Traefik on k3s (shared address) | [`services/wiki/access.yaml`](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/services/wiki/access.yaml) |
 | `windmill.doku-lab.net` | 192.168.0.45 | Traefik on k3s (shared address) | [`services/windmill/access.yaml`](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/services/windmill/access.yaml) |
 <!-- map:names:end -->

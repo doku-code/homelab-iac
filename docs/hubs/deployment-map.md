@@ -17,7 +17,7 @@ dateCreated: '2026-11-25T00:00:00.000Z'
 
 # Deployment map
 
-> **ID:** GUIDE-map-deployment · **Type:** guide · **Status:** current · **Updated:** 2026-11-25 · **Source:** Homelab/homelab-iac · commit [9e5f8354b167](https://git.doku-lab.net/Homelab/homelab-iac/src/commit/9e5f8354b167ea784b0e4034a88c8b6777d87d2e/docs/hubs/deployment-map.md) · `docs/hubs/deployment-map.md` · [on main](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/docs/hubs/deployment-map.md)
+> **ID:** GUIDE-map-deployment · **Type:** guide · **Status:** current · **Updated:** 2026-11-25 · **Source:** Homelab/homelab-iac · commit [0d6a5c1183a9](https://git.doku-lab.net/Homelab/homelab-iac/src/commit/0d6a5c1183a937e67805726e8b3afc15338cd3ac/docs/hubs/deployment-map.md) · `docs/hubs/deployment-map.md` · [on main](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/docs/hubs/deployment-map.md)
 >
 > **Related:** [Target homelab platform architecture](/docs/architecture/platform) · [Current handoff and next steps](/docs/handoff) · [ADR-003: OpenTofu for new infrastructure](/docs/decisions/adr-003-opentofu-for-new-infrastructure) · [ADR-011: k3s first, Argo CD for GitOps, Headlamp for administration](/docs/decisions/adr-011-k3s-first-argocd-headlamp) · [ADR-014: Dedicated Forgejo deployment runner](/docs/decisions/adr-014-dedicated-forgejo-deployment-runner)
 
@@ -86,6 +86,7 @@ changes: it writes the Secrets from the secret store, then hands the application
 | [renovate](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/services/argocd/apps/renovate.yaml) | [`services/renovate`](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/services/renovate/) | `make renovate-deploy` | `/renovate` |
 | [scheduling](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/services/argocd/apps/scheduling.yaml) | [`services/scheduling`](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/services/scheduling/) | `make scheduling-deploy` |  |
 | [storage](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/services/argocd/apps/storage.yaml) | [`services/storage`](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/services/storage/) | nothing: Argo CD needs no Secret for it |  |
+| [vulnerability-lookup](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/services/argocd/apps/vulnerability-lookup.yaml) | [`services/vulnerability-lookup`](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/services/vulnerability-lookup/) | `make vulnerability-lookup-deploy` | `/vulnerability-lookup`, `/postgresql` |
 | [wiki](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/services/argocd/apps/wiki.yaml) | [`services/wiki`](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/services/wiki/) | `make wiki-deploy` | `/wiki`, `/postgresql` |
 | [windmill](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/services/argocd/apps/windmill.yaml) | [`services/windmill`](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/services/windmill/) | `make windmill-deploy` | `/postgresql` |
 <!-- map:applications:end -->

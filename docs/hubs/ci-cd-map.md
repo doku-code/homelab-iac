@@ -15,7 +15,7 @@ dateCreated: '2026-11-25T00:00:00.000Z'
 
 # CI/CD map
 
-> **ID:** GUIDE-map-ci-cd · **Type:** guide · **Status:** current · **Updated:** 2026-12-07 · **Source:** Homelab/homelab-iac · commit [169758921e40](https://git.doku-lab.net/Homelab/homelab-iac/src/commit/169758921e4026ddc7e6646f2df40af895bbda89/docs/hubs/ci-cd-map.md) · `docs/hubs/ci-cd-map.md` · [on main](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/docs/hubs/ci-cd-map.md)
+> **ID:** GUIDE-map-ci-cd · **Type:** guide · **Status:** current · **Updated:** 2026-12-07 · **Source:** Homelab/homelab-iac · commit [ed901fd4bb26](https://git.doku-lab.net/Homelab/homelab-iac/src/commit/ed901fd4bb267a3051d87930f5824bde06b80cb7/docs/hubs/ci-cd-map.md) · `docs/hubs/ci-cd-map.md` · [on main](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/docs/hubs/ci-cd-map.md)
 >
 > **Related:** [Target homelab platform architecture](/docs/architecture/platform) · [ADR-008: Workstation bootstrap, validation-only CI](/docs/decisions/adr-008-workstation-bootstrap-ct301-validation-only) · [ADR-014: Dedicated Forgejo deployment runner](/docs/decisions/adr-014-dedicated-forgejo-deployment-runner)
 
@@ -36,6 +36,7 @@ workflow of this repository is started by a pull request.
 | [Documentation validation](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/.forgejo/workflows/harness-docs-validate.yml) | push to main, workflow_dispatch | `homelab-iac` | `CI_QUALITY_APPROVED` | check |
 | [Wiki publication](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/.forgejo/workflows/harness-wiki-publish.yml) | push to main, workflow_dispatch | `homelab-iac` | `CI_QUALITY_APPROVED` | publish |
 | [Publish CI base image](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/.forgejo/workflows/publish-ci-base.yml) | workflow_dispatch | `homelab-publish` |  | publish |
+| [Publish Vulnerability-Lookup image](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/.forgejo/workflows/publish-vulnerability-lookup.yml) | workflow_dispatch | `homelab-publish` |  | publish |
 | [Validate](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/.forgejo/workflows/validate.yml) | push to main, workflow_dispatch | `homelab-iac` | `CI_QUALITY_APPROVED` | validate |
 <!-- map:workflows:end -->
 
