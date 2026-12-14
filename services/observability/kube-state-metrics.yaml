@@ -25,8 +25,21 @@ metricAllowlist:
   - kube_job_failed
   - kube_cronjob_status_last_successful_time
   - kube_cronjob_spec_suspend
+  # A CronJob's age: NodePreferenceReturnStale when the descheduler never completed a run (#544).
+  - kube_cronjob_created
   - kube_node_status_condition
   - kube_persistentvolumeclaim_status_phase
 resources:
   requests: {cpu: 10m, memory: 48Mi}
   limits: {cpu: 200m, memory: 128Mi}
+
+# Node preference (services/scheduling/placement.yaml): compute first, then any node but the buffer.
+affinity:
+  nodeAffinity:
+    preferredDuringSchedulingIgnoredDuringExecution:
+      - weight: 100
+        preference:
+          matchExpressions: [{key: doku-lab.net/slot, operator: In, values: [compute]}]
+      - weight: 10
+        preference:
+          matchExpressions: [{key: doku-lab.net/slot, operator: NotIn, values: [buffer]}]

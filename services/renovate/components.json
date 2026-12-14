@@ -441,6 +441,46 @@
    "risk": "ordinary"
   },
   {
+   "app": "scheduling",
+   "class": null,
+   "component": "Descheduler (return to the preferred node)",
+   "constraint": true,
+   "deps": [
+    "registry.k8s.io/descheduler/descheduler"
+   ],
+   "desired": "v0.37.0",
+   "files": [
+    "services/scheduling/descheduler.yaml"
+   ],
+   "id": "descheduler-return-to-the-preferred-node",
+   "image": {
+    "kind": "CronJob",
+    "namespace": "kube-system",
+    "repository": "registry.k8s.io/descheduler/descheduler"
+   },
+   "risk": "ordinary"
+  },
+  {
+   "app": "scheduling",
+   "class": null,
+   "component": "Descheduler gate (Python)",
+   "constraint": false,
+   "deps": [
+    "docker.io/library/python"
+   ],
+   "desired": "3.13.18-alpine3.24",
+   "files": [
+    "services/scheduling/descheduler.yaml"
+   ],
+   "id": "descheduler-gate-python",
+   "image": {
+    "kind": "CronJob",
+    "namespace": "kube-system",
+    "repository": "docker.io/library/python"
+   },
+   "risk": "ordinary"
+  },
+  {
    "app": null,
    "class": "missing coverage",
    "component": "Release age of ghcr.io images (status renovate/stability-days)",

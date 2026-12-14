@@ -4,6 +4,16 @@
 controller:
   type: deployment
   replicas: 1
+  # Node preference (services/scheduling/placement.yaml): compute first, then any node but the buffer.
+  affinity:
+    nodeAffinity:
+      preferredDuringSchedulingIgnoredDuringExecution:
+        - weight: 100
+          preference:
+            matchExpressions: [{key: doku-lab.net/slot, operator: In, values: [compute]}]
+        - weight: 10
+          preference:
+            matchExpressions: [{key: doku-lab.net/slot, operator: NotIn, values: [buffer]}]
 alloy:
   configMap:
     create: false

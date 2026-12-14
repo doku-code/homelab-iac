@@ -1,0 +1,425 @@
+{
+ "collected": "2026-12-13 ~18:15 EST",
+ "cluster": {
+  "name": "doku-lab",
+  "nodes": 5,
+  "expected_votes": 5,
+  "quorum": 3,
+  "quorate": true,
+  "corosync_links": 1,
+  "link": "ring0 on 192.168.0.0/24 shared with guest traffic",
+  "qdevice": false,
+  "ha_resources": 0,
+  "ha_rules": 0,
+  "replication_jobs": 0,
+  "backup_jobs": 0,
+  "pbs_storage_registered": false,
+  "cluster_resource_mappings": [
+   "igpu (pve-management)",
+   "kiosk-display, kiosk-display-audio, kiosk-touch, kiosk-hid (pve-lab)"
+  ]
+ },
+ "nodes": [
+  {
+   "name": "pve-management",
+   "ip": "192.168.0.10",
+   "nodeid": 1,
+   "votes": 1,
+   "machine": "Lenovo ThinkCentre M90q Tiny (11DGS0UW00), board 316A",
+   "cpu": "Intel Core i5-10500T @2.3GHz (max 2.3)",
+   "vendor": "Intel",
+   "sockets": 1,
+   "physical_cores": 6,
+   "logical_cpus": 12,
+   "numa_nodes": 1,
+   "l3": "12 MiB",
+   "cpu_flags": "vmx aes avx avx2 fma bmi2 (no avx512); x86-64-v3",
+   "ram_installed_gib": 32,
+   "ram_usable_mib": 31790,
+   "dimms": "2x16 GB DDR4 SODIMM, configured 2666 MT/s (rated 3200)",
+   "pve": "9.3.1",
+   "kernel": "7.0.14-30-pve",
+   "uptime_since": "2026-12-10 17:18 EST",
+   "boots_last": "2026-12-08 19:20 (reboot), 12-08 19:57, 12-10 17:18; all clean, no crash entries",
+   "disks": [
+    {
+     "dev": "nvme0n1",
+     "model": "KIOXIA KBG6AZNV256G",
+     "type": "NVMe",
+     "size_gb": 256,
+     "wear_pct_used": 1,
+     "tbw": 1.84,
+     "smart": "PASSED"
+    },
+    {
+     "dev": "nvme1n1",
+     "model": "SAMSUNG MZVLB256HBHQ",
+     "type": "NVMe",
+     "size_gb": 256,
+     "wear_pct_used": 11,
+     "tbw": 49.7,
+     "smart": "PASSED"
+    }
+   ],
+   "nics": [
+    {
+     "name": "nic0",
+     "driver": "e1000e",
+     "speed_mbps": 1000,
+     "state": "up"
+    }
+   ],
+   "bridges": [
+    "vmbr0 (nic0, not VLAN-aware, no bond)"
+   ],
+   "storages": [
+    "local dir 68GiB 31%",
+    "local-lvm lvmthin 141 GiB 78.1% data 3.7% meta",
+    "mgmt-vms lvmthin 218 GiB 44.7% data 2.4% meta",
+    "media nfs (TrueNAS .13) 100GiB"
+   ],
+   "guests_total": 4,
+   "guests_running": 4,
+   "vcpu_allocated_running": 17,
+   "mem_allocated_running_mib": 27136,
+   "passthrough": "igpu (Intel UHD 0000:00:02.0) mapped to VM100",
+   "thin_pools": {
+    "pve": {
+     "size_gib": 141.23,
+     "data_pct": 78.12,
+     "metadata_pct": 3.71,
+     "virtual_provisioned_gib": 240.0,
+     "overprovision_ratio": 1.7
+    },
+    "vg_mgmt_vms": {
+     "size_gib": 218.0,
+     "data_pct": 44.71,
+     "metadata_pct": 2.39,
+     "virtual_provisioned_gib": 240.0,
+     "overprovision_ratio": 1.1
+    }
+   }
+  },
+  {
+   "name": "pve-core",
+   "ip": "192.168.0.11",
+   "nodeid": 2,
+   "votes": 1,
+   "machine": "Lenovo ThinkStation P350 Tiny (30EF006DUS), board 32DD",
+   "cpu": "Intel Core i7-11700 @2.5GHz (max 4.9)",
+   "vendor": "Intel",
+   "sockets": 1,
+   "physical_cores": 8,
+   "logical_cpus": 16,
+   "numa_nodes": 1,
+   "l3": "16 MiB",
+   "cpu_flags": "vmx avx avx2 avx512f avx512_vnni fma bmi2; x86-64-v4 capable (only node besides pve-compute with avx512)",
+   "ram_installed_gib": 32,
+   "ram_usable_mib": 31754,
+   "dimms": "2x16 GB DDR4 SODIMM 3200 MT/s",
+   "pve": "9.3.1",
+   "kernel": "7.0.14-33-pve",
+   "uptime_since": "2026-12-11 22:26 EST",
+   "boots_last": "2026-12-11: boots at 12:32,12:45,18:32 (crash),18:35,20:31 (crash marker),22:26 - two unclean ends on 12-11",
+   "disks": [
+    {
+     "dev": "nvme0n1",
+     "model": "SAMSUNG MZVLB256HBHQ",
+     "type": "NVMe",
+     "size_gb": 256,
+     "wear_pct_used": 3,
+     "tbw": 21.1,
+     "smart": "PASSED",
+     "role": "boot"
+    },
+    {
+     "dev": "nvme1n1",
+     "model": "Samsung SSD 970 EVO 1TB",
+     "type": "NVMe",
+     "size_gb": 1000,
+     "wear_pct_used": 2,
+     "tbw": 45.3,
+     "smart": "PASSED",
+     "role": "guests core-vms"
+    }
+   ],
+   "nics": [
+    {
+     "name": "enp1s0np0",
+     "driver": "mlx5_core",
+     "speed_mbps": 10000,
+     "state": "up",
+     "note": "25G SFP28 card linked at 10G"
+    },
+    {
+     "name": "nic0",
+     "driver": "e1000e",
+     "state": "down"
+    },
+    {
+     "name": "wlo1",
+     "state": "down"
+    }
+   ],
+   "bridges": [
+    "vmbr0 (enp1s0np0)"
+   ],
+   "storages": [
+    "local dir 39GiB 31.5%",
+    "local-lvm 168 GiB 0% (empty)",
+    "core-vms lvmthin 907 GiB 7.7% data 1.0% meta",
+    "media nfs"
+   ],
+   "guests_total": 6,
+   "guests_running": 6,
+   "vcpu_allocated_running": 12,
+   "mem_allocated_running_mib": 22528,
+   "passthrough": "none",
+   "thin_pools": {
+    "pve": {
+     "size_gib": 168.0,
+     "data_pct": 0.0,
+     "metadata_pct": 0.82,
+     "virtual_provisioned_gib": 0.0,
+     "overprovision_ratio": 0.0
+    },
+    "vg_core_vms": {
+     "size_gib": 907.0,
+     "data_pct": 7.71,
+     "metadata_pct": 0.97,
+     "virtual_provisioned_gib": 168.0,
+     "overprovision_ratio": 0.19
+    }
+   }
+  },
+  {
+   "name": "pve-infra",
+   "ip": "192.168.0.12",
+   "nodeid": 3,
+   "votes": 1,
+   "machine": "AZW MINI S (Beelink), board MINI S",
+   "cpu": "Intel Celeron N5095A @2.0GHz (max 2.9)",
+   "vendor": "Intel",
+   "sockets": 1,
+   "physical_cores": 4,
+   "logical_cpus": 4,
+   "numa_nodes": 1,
+   "l3": "4 MiB",
+   "cpu_flags": "vmx aes sse4_2 (no avx, no avx2); highest common level x86-64-v2",
+   "ram_installed_gib": 16,
+   "ram_usable_mib": 15771,
+   "dimms": "1 DIMM populated (16 GB DDR4, 2667 MT/s), one slot empty; docs say 8 GiB (outdated)",
+   "pve": "9.3.1",
+   "kernel": "7.0.14-33-pve",
+   "uptime_since": "2026-12-11 20:26 EST",
+   "boots_last": "clean: 12-06 x2, 12-10 17:18, 12-11 20:26",
+   "disks": [
+    {
+     "dev": "sda",
+     "model": "NGFF 2280 256GB SSD",
+     "type": "SATA SSD",
+     "size_gb": 256,
+     "wear_pct_used": null,
+     "smart": "PASSED",
+     "note": "no NVMe-style wear indicator; Wear_Leveling_Count normalized 100 (no wear), 17507 power-on hours"
+    }
+   ],
+   "nics": [
+    {
+     "name": "nic0",
+     "driver": "r8169",
+     "speed_mbps": 1000,
+     "state": "up"
+    },
+    {
+     "name": "wlp1s0",
+     "state": "down"
+    }
+   ],
+   "bridges": [
+    "vmbr0 (nic0)"
+   ],
+   "storages": [
+    "local dir 39GiB 27.6%",
+    "local-lvm lvmthin 170 GiB 9.5% data 1.2% meta",
+    "media nfs"
+   ],
+   "guests_total": 6,
+   "guests_running": 6,
+   "vcpu_allocated_running": 13,
+   "mem_allocated_running_mib": 8448,
+   "passthrough": "none",
+   "thin_pools": {
+    "pve": {
+     "size_gib": 169.99,
+     "data_pct": 9.53,
+     "metadata_pct": 1.24,
+     "virtual_provisioned_gib": 70.0,
+     "overprovision_ratio": 0.41
+    }
+   }
+  },
+  {
+   "name": "pve-compute",
+   "ip": "192.168.0.14",
+   "nodeid": 5,
+   "votes": 1,
+   "machine": "Custom tower: ASUS ProArt B850-CREATOR WIFI NEO",
+   "cpu": "AMD Ryzen 9 9950X3D (Zen 5, 3D V-Cache) max 5.76 GHz",
+   "vendor": "AMD",
+   "sockets": 1,
+   "physical_cores": 16,
+   "logical_cpus": 32,
+   "numa_nodes": 1,
+   "l3": "128 MiB (2 instances: 32 MiB + 96 MiB V-Cache CCD)",
+   "cpu_flags": "svm avx avx2 avx512f avx512_vnni fma bmi2; x86-64-v4 capable",
+   "ram_installed_gib": 32,
+   "ram_usable_mib": 30701,
+   "dimms": "2x16 GB DDR5 Micron CP16G64C38U5B, 2 of 4 slots used, configured 6200 MT/s",
+   "pve": "9.3.1",
+   "kernel": "7.0.14-33-pve",
+   "uptime_since": "2026-12-13 18:01 EST (13 min before collection)",
+   "boots_last": "12-13 18:01 (after unreachable window); 12-11 20:36 ended in crash (no clean shutdown, boot -1 ends 12-13 15:35); 12-10 17:17; 12-06 11:18",
+   "disks": [
+    {
+     "dev": "nvme0n1",
+     "model": "Samsung SSD 990 PRO 2TB",
+     "type": "NVMe",
+     "size_gb": 2000,
+     "wear_pct_used": 0,
+     "tbw": 11.8,
+     "smart": "PASSED",
+     "role": "guests lab-vms"
+    },
+    {
+     "dev": "nvme1n1",
+     "model": "SAMSUNG MZVLB256HBHQ",
+     "type": "NVMe",
+     "size_gb": 256,
+     "wear_pct_used": 12,
+     "tbw": 70.8,
+     "smart": "PASSED",
+     "role": "boot"
+    }
+   ],
+   "nics": [
+    {
+     "name": "enp1s0f1np1",
+     "driver": "mlx5_core",
+     "speed_mbps": 10000,
+     "state": "up"
+    },
+    {
+     "name": "enp1s0f0np0",
+     "driver": "mlx5_core",
+     "state": "down"
+    },
+    {
+     "name": "nic0/nic1",
+     "driver": "r8169",
+     "state": "down"
+    },
+    {
+     "name": "wlp8s0",
+     "state": "down"
+    }
+   ],
+   "bridges": [
+    "vmbr0 (enp1s0f1np1)"
+   ],
+   "storages": [
+    "local dir 62GiB 32%",
+    "local-lvm 144 GiB 0% (empty)",
+    "lab-vms lvmthin 1843 GiB 31.1% data 2.3% meta"
+   ],
+   "guests_total": 12,
+   "guests_running": 8,
+   "vcpu_allocated_running": 35,
+   "mem_allocated_running_mib": 27576,
+   "passthrough": "none",
+   "thin_pools": {
+    "pve": {
+     "size_gib": 144.0,
+     "data_pct": 0.0,
+     "metadata_pct": 0.82,
+     "virtual_provisioned_gib": 0.0,
+     "overprovision_ratio": 0.0
+    },
+    "vg_lab_vms": {
+     "size_gib": 1843.2,
+     "data_pct": 31.1,
+     "metadata_pct": 2.32,
+     "virtual_provisioned_gib": 1354.0,
+     "overprovision_ratio": 0.73
+    }
+   }
+  },
+  {
+   "name": "pve-lab",
+   "ip": "192.168.0.16",
+   "nodeid": 4,
+   "votes": 1,
+   "machine": "ORIGIMAGIC Nebula Series ARB51",
+   "cpu": "AMD Ryzen 7 6800H (Zen 3+) max 4.79 GHz",
+   "vendor": "AMD",
+   "sockets": 1,
+   "physical_cores": 8,
+   "logical_cpus": 16,
+   "numa_nodes": 1,
+   "l3": "16 MiB",
+   "cpu_flags": "svm avx avx2 fma bmi2 (no avx512); x86-64-v3",
+   "ram_installed_gib": 32,
+   "ram_usable_mib": 28805,
+   "dimms": "2x16 GB DDR5 4800 MT/s; ~3 GiB reserved for iGPU",
+   "pve": "9.3.1",
+   "kernel": "7.0.14-33-pve",
+   "uptime_since": "2026-12-11 20:29 EST",
+   "boots_last": "clean: 12-06, 12-10 17:18, 12-11 20:29",
+   "disks": [
+    {
+     "dev": "nvme0n1",
+     "model": "HighRel 512GB SSD",
+     "type": "NVMe (DRAM-less)",
+     "size_gb": 512,
+     "wear_pct_used": 13,
+     "tbw": 45.2,
+     "smart": "PASSED"
+    }
+   ],
+   "nics": [
+    {
+     "name": "nic0",
+     "driver": "r8169",
+     "speed_mbps": 2500,
+     "state": "up"
+    },
+    {
+     "name": "wlp3s0",
+     "state": "down"
+    }
+   ],
+   "bridges": [
+    "vmbr0 (nic0)"
+   ],
+   "storages": [
+    "local dir 39GiB 28%",
+    "local-lvm lvmthin 403 GiB 23.3% data 1.1% meta",
+    "media nfs"
+   ],
+   "guests_total": 5,
+   "guests_running": 4,
+   "vcpu_allocated_running": 9,
+   "mem_allocated_running_mib": 15360,
+   "passthrough": "kiosk-display GPU 0000:64:00.0 + HDMI audio + 2 USB (touch, hid) to VM356",
+   "thin_pools": {
+    "pve": {
+     "size_gib": 402.77,
+     "data_pct": 23.33,
+     "metadata_pct": 1.08,
+     "virtual_provisioned_gib": 168.0,
+     "overprovision_ratio": 0.42
+    }
+   }
+  }
+ ]
+}

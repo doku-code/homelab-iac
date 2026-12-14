@@ -1117,6 +1117,10 @@
           "field": "related"
         },
         {
+          "from": "GUIDE-k3s-node-preferences-and-the-return-to-the-preferred-node",
+          "field": "related"
+        },
+        {
           "from": "GUIDE-map-architecture",
           "field": "related_decisions"
         },
@@ -2687,6 +2691,10 @@
         },
         {
           "from": "GUIDE-engineering-orchestration",
+          "field": "related"
+        },
+        {
+          "from": "GUIDE-k3s-node-preferences-and-the-return-to-the-preferred-node",
           "field": "related"
         },
         {
@@ -6632,6 +6640,68 @@
       ]
     },
     {
+      "id": "GUIDE-k3s-node-preferences-and-the-return-to-the-preferred-node",
+      "title": "k3s node preferences and the return to the preferred node",
+      "summary": "Where each application workload prefers to run, how to read and change a preference, how to pause the descheduler, and what the lead checks at rollout.",
+      "importance": 3,
+      "lifecycle": "active",
+      "topics": [
+        "node-affinity",
+        "descheduler",
+        "placement"
+      ],
+      "applies_to": [],
+      "source_paths": [
+        "services/scheduling/placement.yaml",
+        "services/scheduling/descheduler.yaml",
+        "services/scheduling/descheduler-policy.yaml",
+        "services/scheduling/descheduler-gate.py",
+        "ansible/roles/k3s/tasks/main.yml",
+        "tests/node-placement.py"
+      ],
+      "last_verified": null,
+      "review_after": null,
+      "type": "guide",
+      "status": "current",
+      "path": "docs/guides/k3s-node-preferences-and-the-return-to-the-preferred-node.md",
+      "tags": [
+        "guide",
+        "k3s",
+        "scheduling"
+      ],
+      "component": null,
+      "technology": null,
+      "priority": null,
+      "milestone": null,
+      "source": null,
+      "version": null,
+      "headings": [
+        "k3s node preferences and the return to the preferred node",
+        "Where each workload prefers to run",
+        "How to read and change a preference",
+        "The return: what moves, when, and the bounds",
+        "What moved, and the alert",
+        "How to pause it",
+        "What the lead checks at rollout"
+      ],
+      "relations": {
+        "related": [
+          "REF-kubernetes-descheduler-0-37-0-node-affinity-plugin-evictor-a",
+          "ADR-011",
+          "ADR-021"
+        ],
+        "source_paths": [
+          "services/scheduling/placement.yaml",
+          "services/scheduling/descheduler.yaml",
+          "services/scheduling/descheduler-policy.yaml",
+          "services/scheduling/descheduler-gate.py",
+          "ansible/roles/k3s/tasks/main.yml",
+          "tests/node-placement.py"
+        ]
+      },
+      "backrefs": []
+    },
+    {
       "id": "GUIDE-kiosk-vm",
       "title": "Kiosk VM: migration and recovery runbook",
       "summary": "The kiosk VM's runbook: first deployment, host requirements, mappings, the cable, cold migration, backup, recovery without the display, the console back, no HA",
@@ -10031,6 +10101,67 @@
           "scripts/tofu-plan-policy.py"
         ]
       },
+      "backrefs": []
+    },
+    {
+      "id": "INV-infrastructure-capacity-workload-placement-and-agent-compute",
+      "title": "Infrastructure capacity, workload placement and agent-compute-01: assessment of 2026-12-13",
+      "summary": "Read-only inventory, 120 hours of utilization, three placement scenarios, the agent VM's sizing and a migration sequence for the doku-lab cluster; nothing was changed",
+      "importance": null,
+      "lifecycle": "active",
+      "topics": [],
+      "applies_to": [],
+      "source_paths": [],
+      "last_verified": null,
+      "review_after": null,
+      "type": "investigation",
+      "status": "current",
+      "path": "docs/investigations/infrastructure-capacity-workload-placement-and-agent-compute.md",
+      "tags": [
+        "investigation",
+        "capacity",
+        "proxmox",
+        "placement"
+      ],
+      "component": null,
+      "technology": null,
+      "priority": null,
+      "milestone": null,
+      "source": null,
+      "version": null,
+      "headings": [
+        "Infrastructure capacity, workload placement and agent-compute-01: assessment of 2026-12-13",
+        "1. Executive summary",
+        "2. Method",
+        "3. Physical infrastructure and capacity matrix",
+        "4. Workload inventory and utilization",
+        "5. Right-sizing candidates",
+        "6. Dependencies and failure domains",
+        "7. Placement scenarios",
+        "Scenario A: minimal disruption",
+        "Scenario B: compute and infrastructure specialization, `pve-infra` retired",
+        "Scenario C: optimized alternative (recommended)",
+        "Comparison",
+        "8. Kubernetes placement",
+        "9. Retiring `pve-infra`, renaming `pve-management`",
+        "10. `agent-compute-01` sizing",
+        "11. Proposed migration sequence (scenario C)",
+        "12. Risks and blockers",
+        "13. Decisions requiring operator approval",
+        "14. Revision: scenario C without `pve-infra`",
+        "Final placement",
+        "Memory at every stage",
+        "Storage at every stage",
+        "The Windows VMs on the final placement",
+        "Quorum with four nodes, and a QDevice",
+        "Failure domains in the final placement",
+        "Sequence",
+        "`pve-compute`'s stop: what the logs show (correction)",
+        "#544 and the revised placement",
+        "Decisions still open",
+        "Evidence"
+      ],
+      "relations": {},
       "backrefs": []
     },
     {
@@ -14402,6 +14533,68 @@
       "backrefs": [
         {
           "from": "TASK-133",
+          "field": "related"
+        }
+      ]
+    },
+    {
+      "id": "REF-kubernetes-descheduler-0-37-0-node-affinity-plugin-evictor-a",
+      "title": "Kubernetes descheduler 0.37.0: node affinity plugin, evictor and limits",
+      "summary": "What descheduler v0.37.0 does with preferred node affinity, what nodeFit checks, the evictor's protections and limits, and the gaps the gate covers.",
+      "importance": 3,
+      "lifecycle": "active",
+      "topics": [
+        "descheduler",
+        "node-affinity",
+        "eviction"
+      ],
+      "applies_to": [],
+      "source_paths": [
+        "services/scheduling/descheduler.yaml",
+        "services/scheduling/descheduler-policy.yaml",
+        "services/scheduling/descheduler-gate.py"
+      ],
+      "last_verified": null,
+      "review_after": null,
+      "type": "library-reference",
+      "status": "current",
+      "path": "docs/reference/external/kubernetes-descheduler-0-37-0-node-affinity-plugin-evictor-a.md",
+      "tags": [
+        "reference",
+        "external",
+        "k3s",
+        "scheduling"
+      ],
+      "component": null,
+      "technology": "kubernetes-descheduler",
+      "priority": null,
+      "milestone": null,
+      "source": "https://github.com/kubernetes-sigs/descheduler/tree/v0.37.0",
+      "version": "v0.37.0",
+      "headings": [
+        "Kubernetes descheduler 0.37.0: node affinity plugin, evictor and limits",
+        "Purpose",
+        "Usage in this project",
+        "Key APIs",
+        "Gotchas",
+        "Verification"
+      ],
+      "relations": {
+        "related_implementations": [
+          "services/scheduling/descheduler.yaml",
+          "services/scheduling/descheduler-policy.yaml",
+          "services/scheduling/descheduler-gate.py",
+          "services/scheduling/placement.yaml"
+        ],
+        "source_paths": [
+          "services/scheduling/descheduler.yaml",
+          "services/scheduling/descheduler-policy.yaml",
+          "services/scheduling/descheduler-gate.py"
+        ]
+      },
+      "backrefs": [
+        {
+          "from": "GUIDE-k3s-node-preferences-and-the-return-to-the-preferred-node",
           "field": "related"
         }
       ]
@@ -25148,6 +25341,7 @@
       "GUIDE-handoff",
       "GUIDE-home",
       "GUIDE-home-assistant-the-vm-first-sign-in-devices-backups-and-rest",
+      "GUIDE-k3s-node-preferences-and-the-return-to-the-preferred-node",
       "GUIDE-kiosk-vm",
       "GUIDE-map-architecture",
       "GUIDE-map-ci-cd",
@@ -25193,6 +25387,7 @@
       "INV-engineering-audit-2026-12-part-3-repository-presentation-doc",
       "INV-engineering-audit-2026-12-part-4-operational-workflows-proje",
       "INV-guest-definitions-of-the-live-roots-against-doku-tofu-module",
+      "INV-infrastructure-capacity-workload-placement-and-agent-compute",
       "INV-legacy-inventory",
       "INV-local-ansible-roles-against-the-doku-infra-collection",
       "INV-new-proxmox-cluster-inventory",
@@ -25214,6 +25409,7 @@
       "REF-grafana-network-map-panels-esnet-network-map-3-1-0-and-mapgl",
       "REF-grafana-network-topology-exporter-1-0-0-snmp-topology-discov",
       "REF-helm-charts-bundled-data-services",
+      "REF-kubernetes-descheduler-0-37-0-node-affinity-plugin-evictor-a",
       "REF-plane-external-s3-garage",
       "REF-scanopy-the-four-topology-views-as-the-reference-experience",
       "REF-wiki-js-3-4-requirements-container-settings-and-migration-fr",
@@ -25553,7 +25749,8 @@
       "TASK-022"
     ],
     "capacity": [
-      "ADR-025"
+      "ADR-025",
+      "INV-infrastructure-capacity-workload-placement-and-agent-compute"
     ],
     "ceph": [
       "ADR-012"
@@ -25778,6 +25975,7 @@
       "REF-grafana-network-topology-exporter-1-0-0-snmp-topology-discov",
       "REF-helm-charts-bundled-data-services",
       "REF-homepage-v2-8-0-service-widgets-credentials-each-needs",
+      "REF-kubernetes-descheduler-0-37-0-node-affinity-plugin-evictor-a",
       "REF-loki-3-6-ruler-recording-rules-and-remote-write-to-victoriam",
       "REF-netbox-4-7-rest-api-chart-8-3-107-and-the-netbox-netbox-coll",
       "REF-openproject-18-0-1-helm-chart-15-0-0-external-postgresql-gar",
@@ -25881,6 +26079,7 @@
       "GUIDE-garage",
       "GUIDE-handoff",
       "GUIDE-home-assistant-the-vm-first-sign-in-devices-backups-and-rest",
+      "GUIDE-k3s-node-preferences-and-the-return-to-the-preferred-node",
       "GUIDE-kiosk-vm",
       "GUIDE-media-stack",
       "GUIDE-name-resolution-on-guests",
@@ -26004,6 +26203,7 @@
       "INV-engineering-audit-2026-12-part-3-repository-presentation-doc",
       "INV-engineering-audit-2026-12-part-4-operational-workflows-proje",
       "INV-guest-definitions-of-the-live-roots-against-doku-tofu-module",
+      "INV-infrastructure-capacity-workload-placement-and-agent-compute",
       "INV-legacy-inventory",
       "INV-local-ansible-roles-against-the-doku-infra-collection",
       "INV-new-proxmox-cluster-inventory",
@@ -26030,10 +26230,12 @@
       "ADR-011",
       "ADR-019",
       "ADR-020",
+      "GUIDE-k3s-node-preferences-and-the-return-to-the-preferred-node",
       "GUIDE-map-services",
       "GUIDE-openproject",
       "GUIDE-plane",
       "INV-performance-audit-baseline-and-cilium-adoption-plan-2026-12",
+      "REF-kubernetes-descheduler-0-37-0-node-affinity-plugin-evictor-a",
       "TASK-015",
       "TASK-016",
       "TASK-017",
@@ -26363,6 +26565,9 @@
       "TASK-019",
       "TASK-043"
     ],
+    "placement": [
+      "INV-infrastructure-capacity-workload-placement-and-agent-compute"
+    ],
     "plan": [
       "INV-pve-management-bootstrap"
     ],
@@ -26480,6 +26685,7 @@
       "GUIDE-proxmox-hosts",
       "GUIDE-proxmox-installation-media",
       "INV-guest-definitions-of-the-live-roots-against-doku-tofu-module",
+      "INV-infrastructure-capacity-workload-placement-and-agent-compute",
       "INV-new-proxmox-cluster-inventory",
       "INV-performance-audit-baseline-and-cilium-adoption-plan-2026-12",
       "ISSUE-bursts-of-full-size-frames-are-lost-on-the-way-into-the-inte",
@@ -26574,6 +26780,7 @@
       "REF-grafana-network-topology-exporter-1-0-0-snmp-topology-discov",
       "REF-helm-charts-bundled-data-services",
       "REF-homepage-v2-8-0-service-widgets-credentials-each-needs",
+      "REF-kubernetes-descheduler-0-37-0-node-affinity-plugin-evictor-a",
       "REF-loki-3-6-ruler-recording-rules-and-remote-write-to-victoriam",
       "REF-netbox-4-7-rest-api-chart-8-3-107-and-the-netbox-netbox-coll",
       "REF-openproject-18-0-1-helm-chart-15-0-0-external-postgresql-gar",
@@ -26666,6 +26873,10 @@
       "REF-pgbackrest-2-60-s3-repository-on-garage-encryption-and-patro",
       "REF-plane-external-s3-garage",
       "TASK-101"
+    ],
+    "scheduling": [
+      "GUIDE-k3s-node-preferences-and-the-return-to-the-preferred-node",
+      "REF-kubernetes-descheduler-0-37-0-node-affinity-plugin-evictor-a"
     ],
     "scripts": [
       "INV-tooling-inventory-of-scripts-repetition-and-extraction-candi"

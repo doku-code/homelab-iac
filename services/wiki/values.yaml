@@ -56,3 +56,14 @@ resources:
 # The route is services/wiki/access.yaml (Traefik IngressRoute, LAN only).
 ingress:
   enabled: false
+
+# Node preference (services/scheduling/placement.yaml): core first, then any node but the buffer.
+affinity:
+  nodeAffinity:
+    preferredDuringSchedulingIgnoredDuringExecution:
+      - weight: 100
+        preference:
+          matchExpressions: [{key: doku-lab.net/slot, operator: In, values: [core]}]
+      - weight: 10
+        preference:
+          matchExpressions: [{key: doku-lab.net/slot, operator: NotIn, values: [buffer]}]

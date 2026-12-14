@@ -1,0 +1,22 @@
+# What Argo CD applies for scheduling (services/argocd/apps/scheduling.yaml): the priority classes, and the
+# descheduler that returns pods to their preferred node (#544) with its policies and gate as ConfigMaps built from the
+# files beside this one. placement.yaml is read by tests/node-placement.py and ansible/roles/k3s, not applied.
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+resources:
+  - priority-classes.yaml
+  - descheduler.yaml
+generatorOptions:
+  # Stable names: nothing is pruned automatically, so hashed names would pile up. Every run is a new pod that reads
+  # the current files, so no restart is needed after a change.
+  disableNameSuffixHash: true
+configMapGenerator:
+  - name: descheduler-policy
+    namespace: kube-system
+    files:
+      - policy.yaml=descheduler-policy.yaml
+      - paused.yaml=descheduler-paused.yaml
+  - name: descheduler-gate
+    namespace: kube-system
+    files:
+      - descheduler-gate.py
