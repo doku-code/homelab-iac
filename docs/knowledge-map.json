@@ -6659,6 +6659,7 @@
         "services/scheduling/descheduler.yaml",
         "services/scheduling/descheduler-policy.yaml",
         "services/scheduling/descheduler-gate.py",
+        "services/scheduling/descheduler-dry-run.py",
         "ansible/roles/k3s/tasks/main.yml",
         "tests/node-placement.py"
       ],
@@ -6698,6 +6699,7 @@
           "services/scheduling/descheduler.yaml",
           "services/scheduling/descheduler-policy.yaml",
           "services/scheduling/descheduler-gate.py",
+          "services/scheduling/descheduler-dry-run.py",
           "ansible/roles/k3s/tasks/main.yml",
           "tests/node-placement.py"
         ]
@@ -14672,7 +14674,8 @@
       "source_paths": [
         "services/scheduling/descheduler.yaml",
         "services/scheduling/descheduler-policy.yaml",
-        "services/scheduling/descheduler-gate.py"
+        "services/scheduling/descheduler-gate.py",
+        "services/scheduling/descheduler-dry-run.py"
       ],
       "last_verified": null,
       "review_after": null,
@@ -14697,10 +14700,12 @@
         "Usage in this project",
         "Key APIs",
         "Gotchas",
+        "Dry run",
         "Verification"
       ],
       "relations": {
         "related_implementations": [
+          "services/scheduling/descheduler-dry-run.py",
           "services/scheduling/descheduler.yaml",
           "services/scheduling/descheduler-policy.yaml",
           "services/scheduling/descheduler-gate.py",
@@ -14709,7 +14714,8 @@
         "source_paths": [
           "services/scheduling/descheduler.yaml",
           "services/scheduling/descheduler-policy.yaml",
-          "services/scheduling/descheduler-gate.py"
+          "services/scheduling/descheduler-gate.py",
+          "services/scheduling/descheduler-dry-run.py"
         ]
       },
       "backrefs": [

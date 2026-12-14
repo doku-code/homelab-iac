@@ -407,14 +407,144 @@ def test_gate():
         assert gate.main() == 0 and written.read_text() == "paused\n"
 
 
+def term_matches(expression, labels):
+    """One matchExpression of a preferred term on a node's labels (In / NotIn: the only operators placement uses)."""
+    value = labels.get(expression["key"])
+    if expression["operator"] == "In":
+        return value in expression["values"]
+    assert expression["operator"] == "NotIn", expression
+    return value not in expression["values"]
+
+
+def node_weight(affinity, labels):
+    """Upstream v0.37.0 utils.GetNodeWeightGivenPodPreferredAffinity: the sum of the weights of the matching terms."""
+    return sum(t["weight"] for t in affinity["preferredDuringSchedulingIgnoredDuringExecution"]
+               if all(term_matches(e, labels) for e in t["preference"]["matchExpressions"]))
+
+
+def would_evict(policy, pod, node, nodes):
+    """The preferred branch of upstream's RemovePodsViolatingNodeAffinity (node_affinity.go 102-111) and the evictor
+    checks this policy turns on, on a pod as the live cluster showed it. Fit is assumed (no taint, no cordon, 9 %
+    requests: the observation of 2026-12-14)."""
+    (profile,) = policy["profiles"]
+    config = {c["name"]: c["args"] for c in profile["pluginConfig"]}
+    evictor, plugin = config["DefaultEvictor"], config["RemovePodsViolatingNodeAffinity"]
+    if pod["namespace"] not in plugin["namespaces"]["include"]:
+        return False
+    if not pod["owner"] or pod["priority"] >= evictor["priorityThreshold"]["value"]:
+        return False
+    if pod["age_minutes"] < int(evictor["minPodAge"].rstrip("m")):
+        return False
+    protected = {c["name"] for c in evictor["podProtections"]["config"]["PodsWithPVC"]["protectedStorageClasses"]}
+    if protected & set(pod["claim_classes"]):
+        return False
+    affinity = pod["affinity"]
+    best = max(node_weight(affinity, n) for n in nodes.values())
+    return best > node_weight(affinity, nodes[node])
+
+
+def test_policy_decides_the_observed_pods():
+    """The policy, as upstream evaluates it, evicts the pods the dry run of 2026-12-14 left on the buffer: the zero
+    came from the dry run, not from the policy (reference, "Dry run")."""
+    policy = yaml.safe_load((SCHED / "descheduler-policy.yaml").read_text())
+    nodes = {name: {PLACEMENT["label"]: n["slot"]} for name, n in PLACEMENT["nodes"].items()}
+    buffer = next(name for name, n in PLACEMENT["nodes"].items() if n["slot"] == "buffer")
+    home = {n["slot"]: name for name, n in PLACEMENT["nodes"].items()}
+    headlamp = {"namespace": "headlamp", "owner": "ReplicaSet", "priority": 0, "age_minutes": 275, "claim_classes": [],
+                "affinity": expected_affinity("core")}
+    assert would_evict(policy, headlamp, buffer, nodes), "headlamp on the buffer scores 0 against 110 at home"
+    assert not would_evict(policy, headlamp, home["core"], nodes), "at home nothing scores more"
+    assert would_evict(policy, headlamp, home["compute"], nodes), "on the other main node: 10 against 110"
+    netbox = dict(headlamp, namespace="netbox", affinity=expected_affinity("compute"))
+    assert would_evict(policy, netbox, buffer, nodes)
+    assert not would_evict(policy, dict(headlamp, age_minutes=10), buffer, nodes), "minPodAge"
+    assert not would_evict(policy, dict(headlamp, claim_classes=["local-path"]), buffer, nodes), "node-local data"
+    assert not would_evict(policy, dict(headlamp, priority=100000), buffer, nodes), "doku-high stays"
+    assert not would_evict(policy, dict(headlamp, namespace="argocd"), buffer, nodes), "namespaces.include"
+
+
+def test_preview():
+    """The hand-started preview (descheduler-dry-run.py): v0.37.0's --dry-run fills its fake client asynchronously and
+    its first cycle can see no pod, so a dry run must run several cycles; the probe uses the real cache and cannot
+    evict; neither feeds the repeated-evictions alert; the CronJob itself never runs in dry-run mode."""
+    spec = importlib.util.spec_from_file_location("preview", SCHED / "descheduler-dry-run.py")
+    preview = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(preview)
+    cron = {d["kind"]: d for d in load_all(SCHED / "descheduler.yaml")}["CronJob"]
+    template = cron["spec"]["jobTemplate"]["spec"]["template"]["spec"]
+    (scheduled,) = template["containers"]
+    assert "--dry-run" not in scheduled["args"], "the CronJob evicts for real; the preview is a separate Job"
+    kustomization = yaml.safe_load((SCHED / "kustomization.yaml").read_text())
+    assert "descheduler-dry-run.py" not in str(kustomization), "the preview is never deployed by Argo CD"
+
+    log_rules = {r["alert"]: r for g in yaml.safe_load((ROOT / "services/observability/log-alerts.yml").read_text())["groups"]
+                 for r in g["rules"]}
+    assert 'container="descheduler"' in log_rules["NodePreferenceEvictionsRepeated"]["expr"]
+
+    for probe in (False, True):
+        job = preview.job(probe=probe)
+        assert job["kind"] == "Job" and job["metadata"]["namespace"] == "kube-system"
+        assert job["metadata"]["generateName"].startswith("descheduler-") and "name" not in job["metadata"]
+        pod = job["spec"]["template"]["spec"]
+        (container,) = pod["containers"]
+        assert container["name"] != "descheduler", "a preview's lines never count towards NodePreferenceEvictionsRepeated"
+        assert container["image"] == scheduled["image"] and container["volumeMounts"] == scheduled["volumeMounts"]
+        assert pod["initContainers"][0] == template["initContainers"][0], "the same gate decides"
+        for key in ("serviceAccountName", "volumes", "securityContext", "restartPolicy"):
+            assert pod[key] == template[key], key
+        assert job["spec"]["backoffLimit"] == 0 and job["spec"]["activeDeadlineSeconds"] <= 600
+
+    dry = preview.job()["spec"]
+    (container,) = dry["template"]["spec"]["containers"]
+    assert container["args"] == scheduled["args"] + ["--dry-run", "--descheduling-interval", preview.INTERVAL]
+    interval = int(preview.INTERVAL.rstrip("s"))
+    assert dry["activeDeadlineSeconds"] >= 4 * interval, "time for the cycles after the first, which alone proves nothing"
+    assert len(dry["template"]["spec"]["initContainers"]) == 1
+
+    probe = preview.job(probe=True)["spec"]
+    (container,) = probe["template"]["spec"]["containers"]
+    assert container["args"] == scheduled["args"], "the real client: no --dry-run, one cycle"
+    gate, limit = probe["template"]["spec"]["initContainers"]
+    assert limit["image"] == gate["image"] and limit["securityContext"] == gate["securityContext"]
+    script = limit["command"][3]
+    assert limit["command"][:3] == ["python", "-I", "-c"]
+    active = (SCHED / "descheduler-policy.yaml").read_text()
+    paused = (SCHED / "descheduler-paused.yaml").read_text()
+    with tempfile.TemporaryDirectory() as tmp:
+        target = Path(tmp) / "policy.yaml"
+        run = script.replace("/policy-dir/policy.yaml", str(target))
+
+        def apply(text):
+            target.write_text(text)
+            try:
+                exec(compile(run, "probe-limit", "exec"), {})  # noqa: S102 - the init container's own script
+            except SystemExit as stop:
+                if stop.code not in (None, 0):
+                    return None
+            return target.read_text()
+
+        limited = yaml.safe_load(apply(active))
+        assert limited["maxNoOfPodsToEvictPerNamespace"] == 0, "every candidate refused before the eviction API"
+        assert dict(limited, maxNoOfPodsToEvictPerNamespace=1) == yaml.safe_load(active), "nothing else changes"
+        assert apply(paused) == paused, "the paused policy evicts nothing as it is"
+        assert apply(active.replace(preview.LIMIT_FROM, "maxNoOfPodsToEvictPerNamespace: 2\n")) is None, \
+            "an unexpected policy stops the probe before the descheduler starts"
+
+    guide = (ROOT / "docs/guides/k3s-node-preferences-and-the-return-to-the-preferred-node.md").read_text()
+    assert "services/scheduling/descheduler-dry-run.py" in guide and "--probe" in guide, "the rollout's preview step"
+
+
 def main():
     test_declaration()
     test_workloads()
     test_node_labels()
     test_policy()
+    test_policy_decides_the_observed_pods()
     test_cronjob()
+    test_preview()
     test_gate()
-    print("PASS: node preferences (placement.yaml, every workload, node labels, budgets), descheduler policy and bounds, CronJob, RBAC, gate")
+    print("PASS: node preferences (placement.yaml, every workload, node labels, budgets), descheduler policy and bounds, "
+          "the observed off-slot pods evicted by the policy, CronJob, preview Job (dry run over several cycles, probe), RBAC, gate")
 
 
 if __name__ == "__main__":
