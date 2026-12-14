@@ -11,7 +11,7 @@ collections:
   - name: infisical.vault
     version: "1.2.3"
   - name: ansible.windows
-    version: "3.8.0"
+    version: "3.9.2"
   # Dynamic inventory from NetBox (M013); 3.24.0 is newer than the copy bundled with ansible 14.4.0. On a line of its
   # own: Renovate's galaxy manager reads the rest of a `- name:` line as the name (tests/renovate.py).
   - name: netbox.netbox
