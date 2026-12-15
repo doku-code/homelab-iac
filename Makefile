@@ -4583,12 +4583,15 @@ kiosk-configure:
 
 # Suricata and syslog-ng on pfSense from the terminal (#588, ADR-033): services/suricata/suricata.yaml entered through
 # the packages' own configuration functions, over the existing SSH access to pfSense (admin@192.168.0.1; no credential
-# here). The plan prints what would change and writes nothing; it refuses (exit 1) anything outside a passive IDS on
-# LAN, other package versions, a YAML key with no known field (services/suricata/pfsense-fields.yaml). apply copies
-# /conf/config.xml on pfSense first and leaves the instance and syslog-ng disabled; the start steps are separate:
+# here). The plan prints what would change, what the packages' functions change beside it (cron jobs, a pf reload with
+# no rule added) and its digest, and writes nothing; it refuses (exit 1) anything outside a passive IDS on LAN,
+# syslog-ng beyond its one loopback listener and one target, other package versions, a YAML key with no known field
+# (services/suricata/pfsense-fields.yaml). apply takes the digest of the plan read (SURICATA_PFSENSE_PLAN) and leaves
+# the instance, syslog-ng and the scheduled rule download off; the start steps are separate:
 #   make suricata-pfsense-start STEP=rules|suricata|syslog-ng SURICATA_PFSENSE_APPROVED=yes
-# rollback stops the instances and restores the three package sections from apply's copy (SURICATA_PFSENSE_BACKUP=
-# config-<UTC>.xml for an older one). The manual path in the web interface: docs/guides/suricata-ids-activation.md.
+# Every write copies /conf/config.xml on pfSense first (/root/suricata-pfsense). rollback stops the instances, restores
+# the three package sections from the oldest copy (SURICATA_PFSENSE_BACKUP=config-<UTC>.xml for another) and leaves
+# everything off. The manual path in the web interface: docs/guides/suricata-ids-activation.md.
 .PHONY: suricata-pfsense-plan suricata-pfsense-apply suricata-pfsense-start suricata-pfsense-rollback
 
 suricata-pfsense-plan:
@@ -4596,7 +4599,8 @@ suricata-pfsense-plan:
 
 suricata-pfsense-apply:
 	@test "$(SURICATA_PFSENSE_APPROVED)" = yes || (echo "Read 'make suricata-pfsense-plan' first, then approve with SURICATA_PFSENSE_APPROVED=yes" >&2; exit 1)
-	SURICATA_PFSENSE_APPROVED=yes $(VENV)/bin/python scripts/suricata-pfsense.py apply
+	@test -n "$(SURICATA_PFSENSE_PLAN)" || (echo "Name the plan you read: SURICATA_PFSENSE_PLAN=<the digest make suricata-pfsense-plan printed>" >&2; exit 1)
+	SURICATA_PFSENSE_APPROVED=yes SURICATA_PFSENSE_PLAN="$(SURICATA_PFSENSE_PLAN)" $(VENV)/bin/python scripts/suricata-pfsense.py apply
 
 suricata-pfsense-start:
 	@test "$(SURICATA_PFSENSE_APPROVED)" = yes || (echo "Approve the start step with SURICATA_PFSENSE_APPROVED=yes" >&2; exit 1)

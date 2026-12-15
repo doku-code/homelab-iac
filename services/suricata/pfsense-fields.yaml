@@ -10,7 +10,7 @@ read_from:
   ports: {repository: "https://github.com/pfsense/FreeBSD-ports", branch: devel, commit: a621624266b19a7f48b1f94a60821d2c2fc6ee4c}
   suricata: {port: security/pfSense-pkg-suricata, version: 7.0.8_13, installed: 7.0.10}
   syslog_ng: {port: sysutils/pfSense-pkg-syslog-ng, version: 1.16.5, installed: 1.16.5}
-  core: {repository: "https://github.com/pfsense/pfsense", branch: master, commit: 9363ac5b8651a1c7a333180425ce7719070f95f9, file: src/usr/local/www/pkg_edit.php}
+  core: {repository: "https://github.com/pfsense/pfsense", branch: master, commit: 9363ac5b8651a1c7a333180425ce7719070f95f9, files: [src/usr/local/www/pkg_edit.php, src/etc/inc/filter.inc, src/etc/inc/config.lib.inc]}
 files:
   global: /usr/local/www/suricata/suricata_global.php
   logs_mgmt: /usr/local/www/suricata/suricata_logs_mgmt.php
@@ -26,6 +26,8 @@ files:
   syslogng_advanced_xml: /usr/local/pkg/syslog-ng_advanced.xml
   syslogng_inc: /usr/local/pkg/syslog-ng.inc
   pkg_edit: /usr/local/www/pkg_edit.php
+  filter_inc: /etc/inc/filter.inc
+  config_lib: /etc/inc/config.lib.inc
 unmapped:
   home_net_list.wanips:
     why: the pass list form of 7.0.8_13 has no WAN IPs field and its save never writes wanips; suricata_build_list reads $list['wanips'] and adds the WAN address only when it is 'yes'
@@ -1834,3 +1836,50 @@ calls:
   syslogng_starts_when_enabled:
     src: syslogng_inc:385
     anchor: start_service("syslog-ng");
+  # What the packages' functions write beside the package sections (printed by the plan, review round 1 of #588).
+  suricata_sync_no_instance:
+    src: suricata_inc:928
+    anchor: if (count(config_get_path('installedpackages/suricata/rule', [])) < 1) {
+  suricata_rc_script:
+    src: suricata_inc:945
+    anchor: suricata_create_rc();
+  suricata_cron_log_size:
+    src: suricata_inc:948
+    anchor: suricata_loglimit_install_cron(true);
+  suricata_cron_rule_download:
+    src: suricata_inc:951
+    anchor: 'suricata_rules_up_install_cron(config_get_path(''installedpackages/suricata/config/0/autoruleupdate'', '''') != "never_up" ? true : false);'
+  suricata_cron_blocked_hosts:
+    src: suricata_inc:954
+    anchor: 'suricata_rm_blocked_install_cron(config_get_path(''installedpackages/suricata/config/0/rm_blocked'', '''') != "never_b" ? true : false);'
+  suricata_cron_rule_download_remove:
+    src: suricata_inc:695
+    anchor: function suricata_rules_up_install_cron($should_install=true) {
+  syslogng_defaults_saved:
+    src: syslogng_inc:407
+    anchor: 'write_config("syslog-ng: Settings saved");'
+  syslogng_pf_reload:
+    src: syslogng_inc:410
+    anchor: filter_configure(); }
+  syslogng_filter_hook:
+    src: syslogng_xml:197
+    anchor: <filter_rules_needed> syslogng_generate_rules </filter_rules_needed>
+  syslogng_filter_hook_type:
+    src: syslogng_inc:287
+    anchor: "switch ($type) { case 'rule':"
+  syslogng_logdir_valid:
+    src: syslogng_inc:76
+    anchor: if (!preg_match("/^\\/[^?*:;{}\\\\]+[^\\/]$/", $post['default_logdir'])) {
+  syslogng_logfile_valid:
+    src: syslogng_inc:82
+    anchor: if (!preg_match("/^[^\\/?*:;{}\\\\]+$/", $post['default_logfile'])) {
+  pf_package_hook_types:
+  - src: filter_inc:1083
+    anchor: array_from_filter_lines(discover_pkg_rules("filter"))
+  - src: filter_inc:3872
+    anchor: $natrules .= discover_pkg_rules("nat");
+  - src: filter_inc:4883
+    anchor: array_from_filter_lines(discover_pkg_rules("pfearly"))
+  config_reread:
+    src: config_lib:1286
+    anchor: 'function config_read_file(bool $use_backup = false, bool $use_cache = true) {'

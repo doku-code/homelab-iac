@@ -6,7 +6,7 @@ type: guide
 status: draft
 importance: 3
 created: 2026-12-12
-updated: 2026-12-13
+updated: 2026-12-14
 tags: [guide, security, ids, suricata, pfsense, observability, acceptance]
 topics: [suricata, activation, baseline, acceptance, rollback, operator-decision, syslog-ng, terminal]
 related: [ADR-033, ARCH-security-operations-platform, GUIDE-firewall-log-pipeline, REF-pfsense-pkg-suricata-7-0-settings-eve-output-and-log-management, REF-freebsd-syslogd-forward-length-and-pfsense-syslog-ng-package, REF-pfsense-suricata-syslog-ng-package-config-fields, GUIDE-openproject-structure]
@@ -172,10 +172,18 @@ Entering the YAML into the web pages (stage 1 steps 3 to 5, stage 2 step 2) can 
 are still installed in the *Package Manager* (stage 1 step 2, stage 2 step 1), and the backup, the watch and the
 checks of each stage stay as written.
 
-1. `make suricata-pfsense-plan` shows what would change, key by key, and writes nothing. Exit 0 means as desired,
-   2 means changes or start steps are pending. It refuses (exit 1, the reason printed) in any of these cases:
-   - Block Offenders, Inline mode, Kill States, Block On DROP Only, an IPS policy, or a drop or reject SID list
-     would be on;
+1. `make suricata-pfsense-plan` shows what would change, key by key, and writes nothing. It also prints what the
+   packages' own functions change beside the package sections (the `cron` jobs, the rc script, a pf reload that adds
+   no rule; [reference](../reference/external/pfsense-suricata-syslog-ng-package-config-fields.md#beside-the-package-sections))
+   and the plan's digest. Exit 0 means as desired, 2 means changes or start steps are pending. It refuses (exit 1,
+   the reason printed) in any of these cases:
+   - Block Offenders, Inline mode, Kill States, Block On DROP Only, an IPS policy, or a drop, reject or modify SID
+     list would be on;
+   - syslog-ng would do more than its one job:
+     - listen on anything but the loopback (`lo0`), or on port 5515;
+     - have objects other than the three named in the YAML;
+     - send anywhere but the exact Alloy destination;
+     - use a `network(`, `syslog(`, `tcp(`, `udp(`, `program(`, `pipe(` or `unix-` driver outside that destination;
    - the instance is not on LAN;
    - the installed versions are not 7.0.10 and 1.16.5;
    - a YAML key has no known field;
@@ -187,17 +195,21 @@ checks of each stage stay as written.
 
    As long as `home_net_list.wanips` stays in the YAML, the plan refuses. 7.0.10's pass list has no field for it:
    decide it on the work package.
-2. `make suricata-pfsense-apply SURICATA_PFSENSE_APPROVED=yes` writes the settings:
-   - it first copies `/conf/config.xml` to `/root/suricata-pfsense/config-<UTC>.xml` on pfSense (mode 0600; the copy
-     never leaves pfSense);
-   - it writes only the three package sections, then runs `sync_suricata_package_config()` and `syslogng_resync()`;
-   - it prints what changed. A second apply writes nothing.
+2. `make suricata-pfsense-apply SURICATA_PFSENSE_PLAN=<digest> SURICATA_PFSENSE_APPROVED=yes` writes the plan whose
+   digest you read. It refuses when the plan computed at that moment has another digest, and pfSense refuses when
+   the package sections changed since they were read. It then:
+   - copies `/conf/config.xml` to `/root/suricata-pfsense/config-<UTC>.xml` on pfSense (mode 0600, never
+     overwritten; the copy never leaves pfSense);
+   - writes only the three package sections, then runs `sync_suricata_package_config()` and `syslogng_resync()`;
+   - prints what changed. A second apply writes nothing.
 
-   The LAN instance and syslog-ng are left disabled, so nothing is started yet. syslog-ng's resync also reloads the
-   filter (`filter_configure()`, as the package's *Save* does) with the rules unchanged.
+   The LAN instance and syslog-ng are left disabled, and the scheduled rule download is set to never, so nothing is
+   started or downloaded yet. syslog-ng's resync also reloads the filter (`filter_configure()`, as the package's
+   *Save* does); the package's filter hook adds no rule, so the ruleset is rebuilt unchanged.
 3. Run the start steps one at a time, each with `SURICATA_PFSENSE_APPROVED=yes`, doing that stage's watch between
-   them:
-   - `make suricata-pfsense-start STEP=rules`: the package's *Updates > Update*;
+   them. Each copies `/conf/config.xml` before it writes:
+   - `make suricata-pfsense-start STEP=rules`: the YAML's *Update Interval* saved (the package schedules its daily
+     download), then the package's *Updates > Update*;
    - `STEP=suricata`: the instance's *Enable* saved, then the start icon's sequence (rules rebuilt,
      `suricata_start()`);
    - `STEP=syslog-ng`: syslog-ng's *Enable* saved; its resync starts the service.
@@ -227,11 +239,18 @@ untouched (the sensor was never in the packet path); step 3 is a last resort wit
 1. **Stop**: *Services > Suricata > Interfaces*, stop the LAN instance (or edit it and clear *Enable*). Inspection
    stops at once. *Services > Syslog-ng*: clear *Enable* to stop the forwarding. The scheduled rule update stops with
    the instance's package; to stop it first, set *Update Interval* to never in *Global Settings*.
-   From the terminal: `make suricata-pfsense-rollback SURICATA_PFSENSE_APPROVED=yes` stops every running instance.
-   It then restores only the package sections (`suricata`, `syslogng`, `syslogngadvanced`) from the copy the last
-   apply took and resyncs both packages; the rest of the configuration is not touched. For an older copy, add
-   `SURICATA_PFSENSE_BACKUP=config-<UTC>.xml`. As with deleting an instance in the web interface, the instance's
-   directories under `/usr/local/etc/suricata` remain until step 2.
+   From the terminal: `make suricata-pfsense-rollback SURICATA_PFSENSE_APPROVED=yes` does the following:
+   - stops every running instance;
+   - copies `/conf/config.xml`;
+   - restores only the package sections (`suricata`, `syslogng`, `syslogngadvanced`) from the oldest copy, taken
+     before the script's first write. For another copy, add `SURICATA_PFSENSE_BACKUP=config-<UTC>.xml`;
+   - leaves every instance disabled, syslog-ng disabled and the scheduled rule download off, whatever the copy
+     held: a rollback never starts anything;
+   - resyncs both packages. syslog-ng's resync reloads pf without adding a rule.
+
+   The rest of the configuration is not touched. As with deleting an instance in the web interface, the instance's
+   directories under `/usr/local/etc/suricata` remain until step 2. So does the package's 5-minute log-size cron
+   job; the rollback prints the Suricata cron jobs left.
 2. **Uninstall**: *System > Package Manager > Installed Packages*, remove pfSense-pkg-suricata and pfSense-pkg-syslog-ng.
    With *Keep Suricata Settings After Deinstall* on (the YAML's choice) the settings stay in the configuration for a
    reinstall; clear it before removing to drop them. *Remove Suricata Logs On Package Uninstall* clears the logs.

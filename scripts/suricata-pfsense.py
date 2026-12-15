@@ -1,15 +1,19 @@
 #!/usr/bin/env python3
 """Enters services/suricata/suricata.yaml into pfSense's Suricata and syslog-ng packages from the terminal (#588, ADR-033).
 
-  plan                       what would change in the package configuration; writes nothing (exit 2: changes or start
-                             steps pending, 0: nothing to do, 1: refused or failed)
-  apply                      copies /conf/config.xml on pfSense, writes the package sections, runs the packages' own
-                             resync; leaves the instance and syslog-ng disabled (SURICATA_PFSENSE_APPROVED=yes)
+  plan                       what would change in the package configuration, and what the packages' own functions
+                             change beside it; writes nothing; prints the plan's digest (exit 2: changes or start steps
+                             pending, 0: nothing to do, 1: refused or failed)
+  apply                      the plan whose digest is given (SURICATA_PFSENSE_PLAN=<digest>, SURICATA_PFSENSE_APPROVED=yes):
+                             copies /conf/config.xml on pfSense, writes the package sections, runs the packages' own
+                             resync; leaves the instance, syslog-ng and the scheduled rule download off
   start rules|suricata|syslog-ng
-                             the named step: the package's rule download (Updates > Update); enable and start the LAN
-                             instance; enable syslog-ng, which its resync starts (SURICATA_PFSENSE_APPROVED=yes)
-  rollback [--backup NAME]   stops the instances and restores the three package sections from the copy `apply` took
-                             (the newest by default), then resyncs (SURICATA_PFSENSE_APPROVED=yes)
+                             the named step (SURICATA_PFSENSE_APPROVED=yes): the YAML's rule-update interval and the
+                             package's rule download (Updates > Update); enable and start the LAN instance; enable
+                             syslog-ng, which its resync starts. Each copies /conf/config.xml before writing.
+  rollback [--backup NAME]   stops the instances and restores the three package sections from a copy taken before a
+                             write (the newest by default), then resyncs; never starts anything: every instance, syslog-ng
+                             and the scheduled rule download are left off (SURICATA_PFSENSE_APPROVED=yes)
 
 How. One PHP program (scripts/suricata-pfsense.php) is sent on standard input to /usr/local/bin/php on pfSense over the
 lead's existing SSH access (admin@192.168.0.1; SURICATA_PFSENSE_SSH overrides). It reads the sections
@@ -20,7 +24,9 @@ path, encoding and source line of each key, read from the package sources) and t
 a copy of the live sections (tests/fixtures/pfsense-package-config.json).
 
 Refusals, before anything is written: Block Offenders, Inline mode, Kill States, Block On DROP Only, an IPS policy, a
-drop or reject SID list on any instance; an instance on another interface than LAN, or a YAML instance other than LAN;
+drop, reject or modify SID list on any instance; syslog-ng other than one loopback listener and the one forwarding
+target (objects, interfaces, port, directory and the drivers they use are pinned); an instance on another interface than
+LAN, or a YAML instance other than LAN;
 installed package versions other than the YAML's; a YAML key with no known field in that package version (the mapping
 lists it under `unmapped`); a source line of the mapping missing from the installed files (the mapping was read from
 7.0.8_13, pfSense runs 7.0.10); a value the page would refuse (select options, numbers, list names); a syslog-ng object
@@ -30,6 +36,7 @@ _DEFAULT syslog-ng objects are the package's, the version markers are never writ
 import argparse
 import base64
 import copy
+import hashlib
 import ipaddress
 import json
 import os
@@ -47,7 +54,21 @@ FIELDS = ROOT / "services/suricata/pfsense-fields.yaml"
 PROGRAM = Path(__file__).resolve().with_suffix(".php")
 SSH_TARGET = os.environ.get("SURICATA_PFSENSE_SSH", "admin@192.168.0.1")
 APPROVAL = "SURICATA_PFSENSE_APPROVED"
+PLAN_DIGEST = "SURICATA_PFSENSE_PLAN"
 MARKER = "SURICATA-PFSENSE-RESULT "
+BACKUP_DIR = "/root/suricata-pfsense"
+# syslog-ng carries the EVE file to one target and nothing else (ADR-033): the three objects by type and name, the
+# destination's exact text (the Alloy listener on the observability VM), a listener on the loopback only, and none of
+# the drivers that open a socket, run a command or write elsewhere.
+ALLOY_PORT = 5515
+SYSLOG_OBJECTS = {("source", "s_suricata_eve"), ("destination", "d_alloy_eve"), ("log", "l_suricata_eve")}
+SYSLOG_DESTINATION = ("destination", "d_alloy_eve",
+                      '{ syslog("192.168.0.55" transport("tcp") port(5515) time-reopen(10) log-fifo-size(10000)); };')
+SYSLOG_FORBIDDEN = re.compile(r"\b(network|syslog|tcp6?|udp6?|program|pipe)\s*\(|unix-", re.I)
+LOGDIR = re.compile(r"^/[^?*:;{}\\]+[^/]$")    # syslogng_validate_general (syslog-ng.inc:76)
+LOGFILE = re.compile(r"^[^/?*:;{}\\]+$")       # syslog-ng.inc:82
+SENSITIVE = re.compile(r"code|key|pass|secret", re.I)
+SENSITIVE_TEXT = re.compile(r"(?i)((?:code|key|pass|secret)\w*\W{0,3}(?:=>|=|:)\s*['\"]?)[^\s'\",;]+")
 PATHS = {
     "installedpackages/suricata/config/0": ("suricata", "config", 0),
     "installedpackages/suricata/passlist": ("suricata", "passlist"),
@@ -55,8 +76,9 @@ PATHS = {
     "installedpackages/syslogng/config/0": ("syslogng", "config", 0),
     "installedpackages/syslogngadvanced/config": ("syslogngadvanced", "config"),
 }
-# Written by `start`, never by `apply`: an enabled instance is started at boot and syslog-ng's resync starts the service.
-START_OWNED = {("rule", "enable"): "suricata", ("syslogng", "enable"): "syslog-ng"}
+# Written by `start`, never by `apply`: an enabled instance is started at boot, syslog-ng's resync starts the service,
+# and an update interval other than never_up installs the package's rule-download cron job once an instance exists.
+START_OWNED = {("rule", "enable"): "suricata", ("syslogng", "enable"): "syslog-ng", ("config", "autoruleupdate"): "rules"}
 TEXT_SAFE = re.compile(r"^[^&<>\"']*$")  # htmlspecialchars() on the description leaves these unchanged
 
 
@@ -248,8 +270,9 @@ def new_uuid(rng, used):
 def plan(desired, fields, read, rng=None):
     """Returns {writes, refusals, pending, notes}: the five package paths to write (only those that change), why not
     to write at all, and the `start` steps still to do. Pure: the same inputs give the same plan (rng only draws the
-    uuid of a new entry)."""
-    rng = rng or random.Random()
+    uuid of a new entry, and by default is seeded by the hash of the state read, so the digest a plan prints is the
+    digest apply recomputes from the same state)."""
+    rng = rng or random.Random(str(read.get("hash")))
     refusals, pending, notes = [], [], []
     sections = copy.deepcopy(read["sections"])
     current = copy.deepcopy(read["sections"])
@@ -288,6 +311,17 @@ def plan(desired, fields, read, rng=None):
             spec = fields["fields"][section].get(key)
             if spec:
                 put(config0, spec["key"], encode(spec, setting["value"], refs, f"{section}.{key}", refusals))
+    # The scheduled rule download belongs to `start rules`: once an instance exists, the sync installs its cron job
+    # for any interval but never_up (suricata.inc:951), so apply writes never_up unless that step already set the
+    # YAML's interval on an existing instance.
+    interval = config0.get("autoruleupdate", "never_up")
+    had = as_dict(node(current, "installedpackages/suricata/config/0")).get("autoruleupdate")
+    if not (had == interval and as_list(suricata.get("rule"))):
+        config0["autoruleupdate"] = "never_up"
+        if interval != "never_up":
+            pending.append(("rules", f"the scheduled rule download is {had or 'unset'}"
+                            + (" (apply sets never_up)" if had != "never_up" else "")
+                            + f": `start rules` sets {interval} and downloads the rules"))
 
     # Pass Lists: the HOME_NET list.
     home = desired["home_net_list"]
@@ -374,9 +408,10 @@ def plan(desired, fields, read, rng=None):
                          ("block_drops_only", "on"), ("ips_policy_enable", "on")):
             if rule.get(key) == bad:
                 refusals.append(f"{name}: {key}={bad} would block or drop; Suricata is a passive IDS only")
-        for key in ("drop_sid_file", "reject_sid_file"):
+        for key in ("drop_sid_file", "reject_sid_file", "modify_sid_file"):
             if rule.get(key) not in (None, "", "none", "None"):
-                refusals.append(f"{name}: {key}={rule[key]} turns alerts into drops; Suricata is a passive IDS only")
+                refusals.append(f"{name}: {key}={rule[key]} can turn alerts into drops or rewrite rule actions; "
+                                "Suricata is a passive IDS only")
 
     # syslog-ng General.
     general = copy.deepcopy(as_dict(node(sections, "installedpackages/syslogng/config/0")))
@@ -408,9 +443,11 @@ def plan(desired, fields, read, rng=None):
             objects.append({"objectname": want["name"], "objecttype": want["type"], "objectparameters": parameters, "description": ""})
         elif found.get("objectparameters") != parameters:
             found["objectparameters"] = parameters
+    refusals.extend(syslog_target_refusals(desired["syslog_ng"], general))
 
-    if read.get("et_open_rule_files", 0) == 0:
-        pending.insert(0, ("rules", "no ET Open rule file on pfSense yet: `start rules` downloads them (the package's Updates > Update)"))
+    if read.get("et_open_rule_files", 0) == 0 and not any(step == "rules" for step, _ in pending):
+        pending.append(("rules", "no ET Open rule file on pfSense yet: `start rules` downloads them (the package's Updates > Update)"))
+    pending.sort(key=lambda item: ("rules", "suricata", "syslog-ng").index(item[0]))
 
     result = {"installedpackages/suricata/config/0": config0,
               "installedpackages/suricata/passlist": {**as_dict(suricata.get("passlist")), "item": passlists},
@@ -419,7 +456,68 @@ def plan(desired, fields, read, rng=None):
               "installedpackages/syslogngadvanced/config": objects}
     writes = {path: value for path, value in result.items() if not same(node(current, path), value)}
     return {"writes": writes, "refusals": refusals, "pending": pending, "notes": notes, "result": result,
-            "lan_uuid": instance.get("uuid")}
+            "lan_uuid": instance.get("uuid"), "rule_update_interval": interval, "digest": digest(writes),
+            "effects": side_effects(writes)}
+
+
+def syslog_target_refusals(syslog, general):
+    """syslog-ng pinned to its one job: a loopback listener, the three objects, the one destination, no other driver."""
+    refusals = []
+    interfaces = str(general.get("interfaces", ""))
+    if interfaces != "lo0":
+        refusals.append(f"syslog_ng.general.interfaces is {interfaces!r}: syslog-ng may listen on the loopback only (lo0)")
+    port = str(general.get("default_port", ""))
+    if not re.fullmatch(r"\d{1,5}", port) or not 1 <= int(port) <= 65535 or int(port) == ALLOY_PORT:
+        refusals.append(f"syslog_ng.general.default_port is {port!r}: an integer port, not the forwarding port {ALLOY_PORT}")
+    logdir, logfile = str(general.get("default_logdir", "")), str(general.get("default_logfile", ""))
+    if not LOGDIR.fullmatch(logdir) or logdir == "/var/log":
+        refusals.append(f"syslog_ng.general.default_logdir is {logdir!r}: not a directory the package accepts (/var/log is pfSense's)")
+    if not LOGFILE.fullmatch(logfile):
+        refusals.append(f"syslog_ng.general.default_logfile is {logfile!r}: not a file name the package accepts")
+    objects = {(o["type"], o["name"]): str(o["parameters"]).strip() for o in syslog["objects"]}
+    if set(objects) != SYSLOG_OBJECTS or len(syslog["objects"]) != len(SYSLOG_OBJECTS):
+        refusals.append("syslog_ng.objects must be exactly " + ", ".join(f"{t} {n}" for t, n in sorted(SYSLOG_OBJECTS))
+                        + "; the YAML has " + ", ".join(f"{t} {n}" for t, n in objects))
+    kind, name, text = SYSLOG_DESTINATION
+    if objects.get((kind, name)) != text:
+        refusals.append(f"syslog_ng.objects {kind} {name} must be exactly {text} (the Alloy listener, ADR-033); "
+                        f"the YAML has {objects.get((kind, name))!r}")
+    for (kind, name), text in objects.items():
+        rest = text if (kind, name) != SYSLOG_DESTINATION[:2] else text.replace(SYSLOG_DESTINATION[2], "")
+        found = sorted({m.group(0) for m in SYSLOG_FORBIDDEN.finditer(rest)})
+        if found:
+            refusals.append(f"syslog_ng.objects {kind} {name} uses {', '.join(found)}: no listener, command, pipe or other "
+                            "target beside the one destination")
+    return refusals
+
+
+def digest(writes):
+    """What `apply` is approved for: the writes of the plan that was read, as JSON with sorted keys."""
+    if not writes:
+        return None
+    text = json.dumps(writes, sort_keys=True, separators=(",", ":"), ensure_ascii=True)
+    return hashlib.sha256(text.encode()).hexdigest()[:16]
+
+
+SYSLOG_PATHS = {"installedpackages/syslogng/config/0", "installedpackages/syslogngadvanced/config"}
+
+
+def side_effects(writes):
+    """What the packages' own functions change beside the package sections when these writes are applied."""
+    effects = []
+    if set(writes) - SYSLOG_PATHS:
+        effects.append("sync_suricata_package_config() (suricata.inc:916), once an instance exists (suricata.inc:928), writes the "
+                       "cron section: the log-size check every 5 minutes (suricata.inc:948), the rule-download job only for an "
+                       "interval other than never_up (suricata.inc:951; apply writes never_up, `start rules` sets the YAML's), the "
+                       "blocked-hosts job only for rm_blocked other than never_b (suricata.inc:954); it writes "
+                       "/usr/local/etc/rc.d/suricata.sh (suricata.inc:945) and generates an instance's files only when it is enabled")
+    if set(writes) & SYSLOG_PATHS:
+        effects.append("syslogng_resync() writes /usr/local/etc/syslog-ng.conf only while syslog-ng is enabled (removes it otherwise), "
+                       "may save its defaults with write_config (syslog-ng.inc:407), and reloads pf with filter_configure() "
+                       "(syslog-ng.inc:410): the ruleset is rebuilt unchanged, because the package's filter hook "
+                       "syslogng_generate_rules (syslogng.xml:197-199) returns rules only for the type 'rule' (syslog-ng.inc:287-288), "
+                       "which pfSense never asks for (filter.inc:1083, 3872, 4883 ask for filter, nat, pfearly)")
+    return effects
 
 
 def normal(value):
@@ -452,17 +550,25 @@ def flat(value, prefix=""):
     return out
 
 
-def describe(path, old, new):
+def describe(path, old, new, redact=False):
+    """The changed leaves. redact: the values of keys that may hold a secret (code, key, pass, secret) are not shown,
+    for a rollback, whose copy may hold anything the package stores (an ET Pro or Snort oinkcode)."""
     lines = []
     before, after = flat(old), flat(new)
     for key in sorted(set(before) | set(after)):
         if before.get(key) != after.get(key):
-            if key.endswith("objectparameters"):
+            if redact and SENSITIVE.search(re.sub(r"\[.*?\]", "", key.rsplit("/", 1)[-1])):
+                show = lambda v: "-" if v is None else "<redacted>"  # noqa: E731
+            elif key.endswith("objectparameters"):
                 show = lambda v: repr(base64.b64decode(v).decode()) if v else "-"  # noqa: E731
             else:
                 show = lambda v: "-" if v is None else repr(v)  # noqa: E731
             lines.append(f"  {key}: {show(before.get(key))} -> {show(after.get(key))}")
     return [f"{path}:"] + lines if lines else []
+
+
+def redacted(text):
+    return SENSITIVE_TEXT.sub(r"\1<redacted>", text)
 
 
 def report(read, outcome):
@@ -482,6 +588,13 @@ def report(read, outcome):
         print("\n".join(describe(path, node(read["sections"], path), value)))
     if not outcome["writes"] and not outcome["refusals"]:
         print("package configuration: as desired")
+    if outcome["writes"]:
+        print("beside the package sections, the packages' own functions (apply calls them as their pages do on Save):")
+        for effect in outcome["effects"]:
+            print(f"  - {effect}")
+    if outcome["writes"] and not outcome["refusals"]:
+        print(f"plan digest: {outcome['digest']} (apply this plan: make suricata-pfsense-apply "
+              f"{PLAN_DIGEST}={outcome['digest']} {APPROVAL}=yes)")
     for step, why in outcome["pending"]:
         print(f"start {step}: {why}")
 
@@ -526,16 +639,17 @@ def fields_table(fields):
 def remote(payload, timeout=300):
     program = PROGRAM.read_text().replace("@@INPUT@@", base64.b64encode(json.dumps(payload).encode()).decode(), 1)
     try:
-        result = subprocess.run(["ssh", "-o", "BatchMode=yes", "-o", "ConnectTimeout=10", SSH_TARGET, "/usr/local/bin/php", "-q"],
+        result = subprocess.run(["ssh", "-o", "BatchMode=yes", "-o", "ConnectTimeout=10", "--", SSH_TARGET, "/usr/local/bin/php", "-q"],
                                 input=program, capture_output=True, text=True, timeout=timeout)
     except subprocess.TimeoutExpired:
-        raise Failure(f"{SSH_TARGET}: no answer within {timeout} s") from None
+        raise Failure(f"{SSH_TARGET}: no answer within {timeout} s; whether it wrote is unknown: run the plan, and list "
+                      f"{BACKUP_DIR} on pfSense") from None
     lines = [line for line in result.stdout.splitlines() if line.startswith(MARKER)]
     if not lines:
-        raise Failure(f"{SSH_TARGET}: no result (exit {result.returncode}): {(result.stderr or result.stdout).strip()[-500:]}")
+        raise Failure(f"{SSH_TARGET}: no result (exit {result.returncode}): {redacted((result.stderr or result.stdout).strip()[-500:])}")
     answer = json.loads(lines[-1][len(MARKER):])
     if not answer.get("ok"):
-        raise Failure(f"pfSense: {answer.get('error', 'failed')}")
+        raise Failure(f"pfSense: {redacted(str(answer.get('error', 'failed')))}")
     return answer
 
 
@@ -560,7 +674,8 @@ def main(argv=None):
     start = sub.add_parser("start")
     start.add_argument("step", choices=["rules", "suricata", "syslog-ng"])
     rollback = sub.add_parser("rollback")
-    rollback.add_argument("--backup", help="the copy to restore from (config-YYYYmmddTHHMMSSZ.xml); default: the newest")
+    rollback.add_argument("--backup", help="the copy to restore from (config-YYYYmmddTHHMMSSffffffZ.xml); default: the oldest, "
+                                           "taken before this program's first write")
     sub.add_parser("fields-table", help="print the reference's field table (offline)")
     args = parser.parse_args(argv)
     desired, fields = load(DESIRED), load(FIELDS)
@@ -582,9 +697,13 @@ def main(argv=None):
             if not outcome["writes"]:
                 print("apply: nothing to write")
                 return 0
+            given = os.environ.get(PLAN_DIGEST, "")
+            if given != outcome["digest"]:
+                raise Failure(f"{PLAN_DIGEST}={given or '(unset)'} is not this plan ({outcome['digest']}): the approval is for "
+                              "the plan that was read; read the plan above and approve its digest")
             after = remote(request("apply", fields, hash=read["hash"], writes=outcome["writes"],
-                                   description=description("services/suricata/suricata.yaml entered")), timeout=600)
-            print(f"apply: written; copy of the previous configuration on pfSense: /root/suricata-pfsense/{after['backup']}")
+                                   description=description(f"services/suricata/suricata.yaml entered, plan {outcome['digest']}")), timeout=600)
+            print(f"apply: written; copy of the previous configuration on pfSense: {BACKUP_DIR}/{after['backup']}")
             for path in outcome["writes"]:
                 print("\n".join(describe(path, node(read["sections"], path), node(after["sections"], path))) or f"{path}: unchanged")
             again = plan(desired, fields, after)
@@ -598,28 +717,44 @@ def main(argv=None):
                 report(read, outcome)
                 raise Failure("apply first: the package configuration is not the desired one")
             if args.step == "rules":
-                after = remote(request("start_rules", fields), timeout=900)
+                interval = outcome["rule_update_interval"]
+                after = remote(request("start_rules", fields, hash=read["hash"], interval=interval,
+                                       description=description(f"start: rule download every {interval}")), timeout=900)
                 print("\n".join(after.get("log", [])))
-                print(f"ET Open rule files: {after['et_open_rule_files']}")
+                print(f"ET Open rule files: {after['et_open_rule_files']}; scheduled download: {interval}; "
+                      f"copy before the write: {BACKUP_DIR}/{after['backup']}")
             elif args.step == "suricata":
                 if read.get("et_open_rule_files", 0) == 0:
                     raise Failure("no ET Open rules on pfSense: run `start rules` first")
                 after = remote(request("start_suricata", fields, hash=read["hash"], uuid=outcome["lan_uuid"],
                                        description=description("start: LAN instance enabled")), timeout=300)
-                print("Suricata: " + ", ".join(f"{i['interface']} {'running' if i['running'] else 'stopped'}" for i in after["instances"]))
+                print("Suricata: " + ", ".join(f"{i['interface']} {'running' if i['running'] else 'stopped'}" for i in after["instances"])
+                      + (" (it was already running: not started again)" if after.get("already_running") else "")
+                      + f"; copy before the write: {BACKUP_DIR}/{after['backup']}")
             else:
                 after = remote(request("start_syslog_ng", fields, hash=read["hash"], description=description("start: syslog-ng enabled")))
-                print(f"syslog-ng: {'running' if after['syslogng_running'] else 'stopped'}")
+                print(f"syslog-ng: {'running' if after['syslogng_running'] else 'stopped'}; pf reloaded by its resync (no rule added); "
+                      f"copy before the write: {BACKUP_DIR}/{after['backup']}")
             return 0
         if args.command == "rollback":
             backups = read.get("backups", [])
-            name = args.backup or (backups[-1] if backups else None)
+            name = args.backup or (backups[0] if backups else None)
             if not name:
-                raise Failure("no copy taken by apply on pfSense (/root/suricata-pfsense)")
+                raise Failure(f"no copy taken by this program on pfSense ({BACKUP_DIR})")
+            if name not in backups:
+                raise Failure(f"no copy {name} in {BACKUP_DIR}; there are: {', '.join(backups)}")
             after = remote(request("rollback", fields, backup=name, description=description(f"rollback: package sections from {name}")), timeout=300)
-            print(f"rollback: instances stopped, package sections restored from /root/suricata-pfsense/{name}")
+            print(f"rollback: instances stopped, package sections restored from {BACKUP_DIR}/{name} "
+                  f"(copy of the configuration before the rollback: {BACKUP_DIR}/{after['backup']})")
+            print("left off, whatever the copy held: every instance, syslog-ng, the scheduled rule download; pf reloaded by "
+                  "syslog-ng's resync (no rule added)")
             for section in ("suricata", "syslogng", "syslogngadvanced"):
-                print("\n".join(describe(section, read["sections"].get(section), after["sections"].get(section))) or f"{section}: unchanged")
+                print("\n".join(describe(section, read["sections"].get(section), after["sections"].get(section), redact=True))
+                      or f"{section}: unchanged")
+            jobs = after.get("cron_jobs", [])
+            print("Suricata cron jobs left: " + ("; ".join(jobs) if jobs else "none")
+                  + ". The rule-download job goes (never_up; with no instance left the package's own removal is called); the "
+                  "5-minute log-size check stays until the package is removed (rollback step 2 of the guide).")
             return 0
     except Failure as error:
         print(f"suricata-pfsense: {error}", file=sys.stderr)
