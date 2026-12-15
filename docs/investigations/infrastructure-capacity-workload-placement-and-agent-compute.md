@@ -5,7 +5,7 @@ summary: Read-only inventory, 120 hours of utilization, three placement scenario
 type: investigation
 status: current
 created: 2026-12-13
-updated: 2026-12-13
+updated: 2026-12-14
 tags: [investigation, capacity, proxmox, placement]
 related_tasks: []
 related: []
@@ -13,11 +13,12 @@ related: []
 
 # Infrastructure capacity, workload placement and agent-compute-01: assessment of 2026-12-13
 
-> **Revised on 2026-12-13 after the operator's decisions on #584.** The target is now four nodes: `pve-infra` is
-> evacuated, removed from the cluster and wiped. [Section 14](#14-revision-scenario-c-without-pve-infra) holds the
-> revised scenario, its stage-by-stage matrices and its sequence, and replaces the recommendation of sections 1 and 7,
-> section 9's advice on `pve-infra`, the sequence of section 11 and the decision list of section 13. The measurements
-> (sections 2 to 6, 8 and 10) are unchanged.
+> **Current plan: [section 15](#15-second-revision-pve-infra-stays-five-nodes) (2026-12-14, #587).** `pve-infra`
+> stays in the cluster (five nodes, no QDevice) and ends as the rack display's host. Section 15 replaces the
+> recommendation of sections 1 and 7, section 9's advice on `pve-infra`, the sequences of sections 11 and 14 and the
+> decision lists of sections 13 and 14. [Section 14](#14-revision-scenario-c-without-pve-infra) (the four-node plan of
+> 2026-12-13, after #584) is superseded and kept as a record. The measurements (sections 2 to 6, 8 and 10) are
+> unchanged.
 
 Assessment and recommendation only (work package #583). Every figure comes from read-only queries; nothing was
 migrated, resized, provisioned, renamed or retired. Machine-readable exports: [`data/capacity-2026-12-13/`](data/capacity-2026-12-13/)
@@ -26,6 +27,12 @@ migrated, resized, provisioned, renamed or retired. Machine-readable exports: [`
 
 ## 1. Executive summary
 
+- **Current plan (section 15):** five nodes. `pve-compute` runs only the agent VM, CI and the merge gate;
+  `pve-management` takes `k3s-server-01`, `pg-02`, `storage-01`, Phase and Vaultwarden once the desktop VM is
+  retired; the media containers go to `pve-core`; `pve-infra` ends with the kiosk VM and one edge proxy, and serves
+  as swing space on the way; `pve-lab` stays the buffer with no single instance. The tightest stage is the
+  coexistence of the desktop VM (16 GiB, not reduced) and the agent VM (8 GiB): above the 3 GiB host reserve,
+  `pve-core` keeps 0.5 GiB, `pve-management` 1.0 and `pve-infra` 1.9. The bullets below are the original assessment of 2026-12-13.
 - **CPU is not scarce anywhere; memory is.** Over the 120 hours no host spent a single 5-minute period above 80 % CPU
   (p95 between 3 % and 23 %), and guest steal time is at most 0.1 %. No VM balloons, so every VM holds its whole
   allocation on its host: `pve-compute` has 26.9 of 30.0 GiB allocated and `pve-management` 26.5 of 31.0, while the
@@ -50,7 +57,7 @@ migrated, resized, provisioned, renamed or retired. Machine-readable exports: [`
   12 GiB, 3.5 GiB on `pve-management`, with no redundant set sharing a host.
 - **Agent VM: 8 vCPU, 12 GiB, 96 GiB thin disk.** 8 GiB holds the orchestrator and four workers only while at most
   two run tests at once; 64 GiB holds the workspace only with a retention rule from day one.
-- **Before any move:** find why `pve-compute` stops, and have a backup of each guest that moves. The cluster has no
+- **Before any move:** find why `pve-compute` froze, and have a backup of each guest that moves. The cluster has no
   backup job, no HA and no replication today.
 - **Urgent and unrelated to placement:** the workstation's disk grew 26 GiB in five days and stood at 83 %; at that
   rate it fills in about four days. Worker clones are the cause (28 GiB, 83 clones).
@@ -94,7 +101,7 @@ so guests typed `x86-64-v3` (the k3s servers, the PostgreSQL members, `storage-0
 | pve-management | Lenovo M90q Tiny, i5-10500T | 6 | 12 | 31.0 | 17 | 1.42 | 26.5 | 85 | 6.9 | 23.4 | 75.1 | 25.1 | 25.6 | 10.4 | local-lvm lvmthin 141 GiB 78.1% data 3.7% meta; mgmt-vms lvmthin 218 GiB 44.7% data 2.4% meta | 1.5 | memory (all held by guests), 1 GbE, thin pool 78 % | workstation VM, observability, Home Assistant |
 | pve-core | Lenovo P350 Tiny, i7-11700 | 8 | 16 | 31.0 | 12 | 0.75 | 22.0 | 71 | 1.9 | 2.9 | 6.0 | 15.3 | 18.0 | 9.2 | local-lvm 168 GiB 0% (empty); core-vms lvmthin 907 GiB 7.7% data 1.0% meta | 6.0 | operational: holds a member of every set | one member of every redundant set, Authentik |
 | pve-infra | Beelink Mini S, Celeron N5095A | 4 | 4 | 15.4 | 13 | 3.25 | 8.2 | 54 | 4.0 | 4.4 | 45.4 | 3.1 | 3.4 | 1.2 | local-lvm lvmthin 170 GiB 9.5% data 1.2% meta | 4.2 | CPU class (no AVX2), 1 GbE | media containers, one edge proxy |
-| pve-compute | tower, Ryzen 9 9950X3D | 16 | 32 | 30.0 | 35 | 1.09 | 26.9 | 90 | 2.3 | 9.5 | 19.2 | 23.5 | 24.3 | 11.2 | local-lvm 144 GiB 0% (empty); lab-vms lvmthin 1843 GiB 31.1% data 2.3% meta | 0.1 | memory (32 GiB for 32 threads); two hard stops in the window | CI, merge gate, Phase, Vaultwarden, k3s storage, one k3s and one PostgreSQL member; four stopped Windows VMs |
+| pve-compute | tower, Ryzen 9 9950X3D | 16 | 32 | 30.0 | 35 | 1.09 | 26.9 | 90 | 2.3 | 9.5 | 19.2 | 23.5 | 24.3 | 11.2 | local-lvm 144 GiB 0% (empty); lab-vms lvmthin 1843 GiB 31.1% data 2.3% meta | 0.1 | memory (32 GiB for 32 threads); one hard stop in the window (2026-12-13) | CI, merge gate, Phase, Vaultwarden, k3s storage, one k3s and one PostgreSQL member; four stopped Windows VMs |
 | pve-lab | mini PC, Ryzen 7 6800H | 8 | 16 | 28.1 | 9 | 0.56 | 15.0 | 53 | 2.5 | 3.2 | 10.0 | 18.6 | 21.5 | 9.7 | local-lvm lvmthin 403 GiB 23.3% data 1.1% meta | 10.1 | memory if it must absorb a failed node; 2.5 GbE | buffer: third k3s and PostgreSQL member, second DNS, kiosk |
 
 Reading the matrix:
@@ -370,7 +377,7 @@ flowchart LR
   `pve-compute` removes it.
 - **Disadvantages:** `pve-management` ends at 24.5 of 31.0 GiB with a 1 GbE link and a 6-core processor (enough by
   every measurement, without room to grow); Phase and Vaultwarden land on the slowest machine (they use 0.03 cores);
-  the orchestrator itself lives on the host whose stops are unexplained.
+  the orchestrator itself lives on the host whose stop is unexplained.
 - **Scalability:** `pve-compute` has 1.3 TB of free thin storage and two free DIMM slots. With more memory it can
   also run the Windows VMs beside the agents, which no scenario allows today.
 
@@ -489,8 +496,8 @@ before step 10 (no room on `pve-management`); any step that moves Phase while a 
 
 ## 12. Risks and blockers
 
-- **`pve-compute`'s stops are unexplained.** Until they are, the plan removes what must stay up from that host but
-  still puts the orchestrator on it. A third stop during a move leaves a guest half-copied (the original is intact).
+- **`pve-compute`'s stop is unexplained.** Until it is, the plan removes what must stay up from that host but
+  still puts the orchestrator on it. A second stop during a move leaves a guest half-copied (the original is intact).
 - **No backup exists** of any guest. Step 1 is a real prerequisite, and it waits on the age identity (#337).
 - **The coexistence period is tight** on `pve-compute` (8 GiB agent VM, 1.4 GiB under the reserve).
 - **The workstation's disk** fills in days at the current rate; `pve-management`'s `local-lvm` is 78 % full and the
@@ -516,10 +523,13 @@ before step 10 (no room on `pve-management`); any step that moves Phase while a 
 
 ## 14. Revision: scenario C without `pve-infra`
 
+> Superseded on 2026-12-14 by [section 15](#15-second-revision-pve-infra-stays-five-nodes) (`pve-infra` stays); kept
+> as the record of the four-node plan.
+
 The operator's decisions (2026-12-13, #584): `pve-infra` leaves the cluster and is wiped; `pve-management` keeps its
 name and takes a k3s member, preferably `k3s-server-01`; `agent-compute-01` is 8 vCPU, 8 GiB at first, expandable to
 12 or 16 GiB, with a 96 GiB thin disk; no memory is bought now; the Windows VMs are all kept, their concurrency
-undecided; `pve-compute`'s stops are investigated from logs without disturbing the host.
+undecided; `pve-compute`'s stop is investigated from logs without disturbing the host.
 
 **The four remaining hosts can carry everything**, at every stage, within the 3 GiB host reserve. It takes three
 evidence-based reductions and one temporary one. Nothing below has been done.
@@ -718,7 +728,7 @@ cluster has no backup of any guest today.
 
 | # | Step | Needs | Rollback | Disruption |
 |---|---|---|---|---|
-| 0 | Investigate `pve-compute`'s stops from logs (in progress, read-only); decide the disruptive checks separately | | | none |
+| 0 | Investigate `pve-compute`'s stop from logs (in progress, read-only); decide the disruptive checks separately | | | none |
 | 1 | PBS: finish key custody (#329, #337), register the storages, back up every guest, restore one as a drill | the operator's age identity | | none |
 | 2 | Apply #544 (node labels, the return job, a dry run) | | suspend the job | pods return two per half hour at most |
 | 3 | `pve-core`: add the NAS mounts the media containers bind; check the render device | a host configuration change | remove the mounts | none |
@@ -773,6 +783,359 @@ do with that move, not before. The rollout of #544 is therefore compatible with 
 3. Each move, when its prerequisites are met (steps 3 to 7, 10 and 11).
 4. Which Windows VMs must be able to run beside agents and CI, when that is known.
 5. Any disruptive diagnostic on `pve-compute`, after the log investigation reports.
+
+## 15. Second revision: `pve-infra` stays, five nodes
+
+The operator's decision of 2026-12-14 (#587, his words): "we will keep pve-infra in the cluster, you can use it
+finaly its fine, if you need it to move some workload around while we move k3s over pve-management its fine, just
+keep in mind it will be used for the kiosk display at the end". The decisions of 2026-12-13 (#584) that section 14
+recorded still stand: `pve-management` keeps its name and receives `k3s-server-01`; `agent-compute-01` runs on
+`pve-compute` (Ubuntu Server LTS, 8 vCPU, 8 GiB at first, expandable to 12 or 16, 96 GiB thin disk, several
+independent projects later); no memory is bought now; every Windows VM is kept; no critical service on `pve-lab`,
+which is the buffer (experiments, parked guests, extra redundancy; `pg-03` and `k3s-server-03` there are accepted).
+
+This section replaces section 14 as the current plan. Nothing in it has been done. The numbers come from the same
+inventory (section 4) and exports as section 14, with the same arithmetic.
+
+### What changed
+
+- **No node leaves the cluster.** No `pvecm delnode`, no wipe, no removal of `pve-infra` from 104 files, no rejoin
+  risk.
+- **No QDevice.** Five nodes keep five votes and a quorum of three (floor(5/2) + 1):
+
+  | Nodes down | Votes left | Quorate | Proxmox |
+  |---|---|---|---|
+  | 0 | 5 | yes | normal |
+  | 1 | 4 | yes | normal |
+  | 2 | 3 | yes, exactly at quorum | normal; one more loss stops configuration, start, stop and migration |
+  | 3 | 2 | no | guests keep running, nothing can be changed |
+
+  An odd count cannot split 2-2. Proxmox quorum is not service quorum: k3s (etcd) and PostgreSQL each have three
+  members on `pve-management`, `pve-core` and `pve-lab`, and lose their quorum when two of those three hosts are
+  down, whatever Proxmox says.
+- **The desktop VM keeps its 16 GiB during coexistence.** Section 14 needed it at 12 GiB; with `pve-infra` as swing
+  space the coexistence fits without it (stage 5 below).
+- **`pve-infra` gets a final role: the rack display.** It ends the plan as the host of the kiosk VM.
+
+### Final placement
+
+| Host | Role | Guests |
+|---|---|---|
+| `pve-compute` | restartable compute | `agent-compute-01`, `ci-runner-01`, `deploy-runner-01`, `validation-01`; the Windows VMs when started |
+| `pve-management` | permanent infrastructure | `k3s-server-01`, `pg-02`, `storage-01`, `mgmt-secrets-01` (Phase), `mgmt-vault-01`, `infra-observability-01`, `home-assistant-01`, `ts-router-02` |
+| `pve-core` | permanent infrastructure | `k3s-server-02`, `pg-01`, `infra-identity-01`, `dns-01`, `infra-edge-02`, `ts-router-01`, the five media containers |
+| `pve-infra` | rack display, one edge proxy | `infra-kiosk-01`, `infra-edge-01` |
+| `pve-lab` | buffer | `k3s-server-03`, `pg-03`, `dns-02` |
+
+Against section 14: `infra-edge-01` stays where it is (one of a pair, 0.1 cores at p95: no move, no change to its
+route or DNS answer); `storage-01` goes to `pve-management` instead of `pve-lab`, because it is a single instance and
+the buffer takes none; the kiosk leaves `pve-lab`, which ends with no single instance at all.
+
+**Two assumptions of the lead, awaiting the operator's confirmation on #587:**
+
+- **(a)** The kiosk VM `infra-kiosk-01` moves to `pve-infra` and the display is attached to the Beelink.
+- **(b)** The five media containers still move to `pve-core` and Jellyfin transcodes there on the Intel UHD 750 that
+  nothing uses, because the kiosk needs the Beelink's only graphics device. (The inventory reads the processor as a
+  Celeron N5095A; the "N95" of #587 is the same machine.)
+
+Why the two cannot share the adapter, from the repository:
+
+- **The kiosk takes the whole adapter.** The root passes the adapter's function 0 and its audio function to the VM
+  through the cluster mappings `kiosk-display` and `kiosk-display-audio`, with the video BIOS file
+  `kiosk-680m-vbios.rom` ([`terraform/stacks/kiosk/main.tf`](../../terraform/stacks/kiosk/main.tf), the `hostpci`
+  block), plus the USB mappings `kiosk-touch` and `kiosk-hid`. Before each start a hook unbinds the functions from
+  the host's drivers and Proxmox binds them to `vfio-pci`; the host loses its console
+  ([`docs/architecture/kiosk-display.md`](../architecture/kiosk-display.md), the hand-over hook;
+  [`docs/guides/kiosk-vm.md`](../guides/kiosk-vm.md), "Destination host requirements"). While the VM holds it, the
+  host has no `/dev/dri` device of that adapter.
+- **Jellyfin needs the host to keep it.** It uses the node's `/dev/dri/renderD128` through VA-API, bound to the
+  host's `i915` driver and added to the container by `make media-mounts`
+  ([`docs/guides/media-stack.md`](../guides/media-stack.md), "Hardware transcoding";
+  [`scripts/pve-media-mounts.sh`](../../scripts/pve-media-mounts.sh), step 3, which even takes the device back from
+  `vfio-pci` when the render node is missing; [`terraform/stacks/media/containers.tf`](../../terraform/stacks/media/containers.tf)
+  leaves the device to that script). On `pve-infra` the two would take the same PCI function (`0000:00:02.0`) from
+  each other. A shared mode (the kiosk as a container on the host's DRM device, or a virtual GPU) is not designed or
+  tested here and is not assumed.
+
+What each assumption costs before it can be carried out:
+
+- **(a)** The kiosk design is AMD-specific today: the ROM file name in the root, the hook's `amdgpu` unbind, the host
+  play and `make kiosk-mappings` that name `pve-lab` only, the role's AMD parts (section 9). Each needs an Intel
+  variant for the N5095A, the mappings need a `pve-infra` entry, and two physical questions are open: which output of
+  the Beelink drives the display (the guide asks for a USB-C port with DisplayPort alternate mode, or the display's
+  other input), and the adapter's IOMMU group and display audio on this chip (to be read on the host, read-only). The
+  VM's CPU type `x86-64-v2-AES` runs on the N5095A (it has AES and SSE4.2). The N5095A's adapter was handed whole to a
+  VM once before (the retired VM that `scripts/pve-media-mounts.sh` mentions), so passthrough on this host is not new.
+- **(b)** `pve-core` needs what `pve-infra` has today: the NAS exports, which are granted to `pve-infra`'s address
+  only (`docs/guides/media-stack.md`, "Storage"), a change on TrueNAS; the three NFS mounts under `/mnt/media-nas`,
+  the test area `/srv/media-test`, the boot service `pve_media_boot`; and `make media-mounts` and the media root's
+  `node` pointed at `pve-core` ([`terraform/stacks/media/variables.tf`](../../terraform/stacks/media/variables.tf)
+  says `pve-infra` "has the graphics adapter Jellyfin transcodes with"). The transcoding setup was verified on Jasper
+  Lake: the codec list and the `enable_guc=2` setting must be checked again on the UHD 750, and if the setting is
+  needed it takes effect only after a restart of `pve-core`, which holds a member of every redundant set.
+
+**The alternative, if the operator prefers it:**
+
+1. The media containers stay on `pve-infra` with their current limits; Jellyfin keeps the N5095A's adapter as today.
+2. The kiosk stays on `pve-lab` with the Radeon 680M, as designed and built (#465, #466): no Intel variant.
+3. `storage-01` goes to `pve-core` (4.0 GiB left there, and its 907 GiB pool holds the 300 GiB disk) instead of
+   `pve-management`; `pve-infra` then is not the display host, against the operator's stated intent.
+
+| Node | Guests | VM memory GiB | LXC limits GiB | Allocated / usable GiB | Left after the 3 GiB host reserve |
+|---|---|---|---|---|---|
+| pve-management | ts-router-02, mgmt-secrets-01, mgmt-vault-01, k3s-server-01, infra-observability-01, pg-02, home-assistant-01 | 24.0 | 1.0 | 25.0 / 31.0 | 3.0 |
+| pve-core | ts-router-01, k3s-server-02, storage-01, infra-identity-01, pg-01, dns-01, infra-edge-02 | 23.0 | 1.0 | 24.0 / 31.0 | 4.0 |
+| pve-infra | infra-edge-01, media x5 | 0.0 | 8.2 | 8.2 / 15.4 | 4.2 |
+| pve-compute | deploy-runner-01, ci-runner-01, validation-01, agent-compute-01 (12 GiB) | 20.4 | 0.0 | 20.4 / 30.0 | 6.6 |
+| pve-lab | k3s-server-03, infra-kiosk-01, pg-03, dns-02 | 15.0 | 0.0 | 15.0 / 28.1 | 10.1 |
+
+The alternative's coexistence works with Home Assistant parked on `pve-infra` (0.2 GiB left there) and the
+observability VM parked on `pve-lab`; every other host stays above the reserve:
+
+| Node | Guests | VM memory GiB | LXC limits GiB | Allocated / usable GiB | Left after the 3 GiB host reserve |
+|---|---|---|---|---|---|
+| pve-management | mgmt-control-01, ts-router-02, mgmt-secrets-01, mgmt-vault-01, k3s-server-01 | 26.0 | 1.0 | 27.0 / 31.0 | 1.0 |
+| pve-core | ts-router-01, k3s-server-02, storage-01, infra-identity-01, pg-01, dns-01, infra-edge-02 | 23.0 | 1.0 | 24.0 / 31.0 | 4.0 |
+| pve-infra | infra-edge-01, home-assistant-01 (parked), media x5 | 4.0 | 8.2 | 12.2 / 15.4 | 0.2 |
+| pve-compute | deploy-runner-01, ci-runner-01, validation-01, pg-02, agent-compute-01 (8 GiB) | 20.4 | 0.0 | 20.4 / 30.0 | 6.6 |
+| pve-lab | k3s-server-03, infra-observability-01 (parked), infra-kiosk-01, pg-03, dns-02 | 21.0 | 0.0 | 21.0 / 28.1 | 4.1 |
+
+### Memory at every stage
+
+VM memory is held in full; container limits are counted in full although containers use only what they need; 3 GiB
+per host are kept for Proxmox. `(parked)` marks a guest that is away from its final host and leaves again at a later
+stage.
+
+Right-sizings kept: `mgmt-secrets-01` (Phase) 4 to 2 GiB (guest used max 1.09 GiB; medium confidence); the limits of
+Jellyfin, Seerr and Prowlarr 3, 2 and 0.75 to 2, 1 and 0.5 GiB (the five containers use about 1.1 GiB together;
+medium). Dropped: the temporary reduction of the desktop VM to 12 GiB.
+
+**Stage 0: today**
+
+| Node | Guests | VM memory GiB | LXC limits GiB | Allocated / usable GiB | Left after the 3 GiB host reserve |
+|---|---|---|---|---|---|
+| pve-management | mgmt-control-01, ts-router-02, infra-observability-01, home-assistant-01 | 26.0 | 0.5 | 26.5 / 31.0 | 1.5 |
+| pve-core | ts-router-01, k3s-server-02, infra-identity-01, pg-01, dns-01, infra-edge-02 | 21.0 | 1.0 | 22.0 / 31.0 | 6.0 |
+| pve-infra | infra-edge-01, media x5 | 0.0 | 8.2 | 8.2 / 15.4 | 4.2 |
+| pve-compute | deploy-runner-01, ci-runner-01, validation-01, mgmt-secrets-01, mgmt-vault-01, k3s-server-01, storage-01, pg-02 | 26.4 | 0.5 | 26.9 / 30.0 | 0.1 |
+| pve-lab | k3s-server-03, infra-kiosk-01, pg-03, dns-02 | 15.0 | 0.0 | 15.0 / 28.1 | 10.1 |
+
+**Stage 1: the media containers on `pve-core`, with the reduced limits**
+
+| Node | Guests | VM memory GiB | LXC limits GiB | Allocated / usable GiB | Left after the 3 GiB host reserve |
+|---|---|---|---|---|---|
+| pve-management | mgmt-control-01, ts-router-02, infra-observability-01, home-assistant-01 | 26.0 | 0.5 | 26.5 / 31.0 | 1.5 |
+| pve-core | ts-router-01, k3s-server-02, infra-identity-01, pg-01, dns-01, infra-edge-02, media x5 | 21.0 | 6.5 | 27.5 / 31.0 | 0.5 |
+| pve-infra | infra-edge-01 | 0.0 | 0.5 | 0.5 / 15.4 | 11.9 |
+| pve-compute | deploy-runner-01, ci-runner-01, validation-01, mgmt-secrets-01, mgmt-vault-01, k3s-server-01, storage-01, pg-02 | 26.4 | 0.5 | 26.9 / 30.0 | 0.1 |
+| pve-lab | k3s-server-03, infra-kiosk-01, pg-03, dns-02 | 15.0 | 0.0 | 15.0 / 28.1 | 10.1 |
+
+**Stage 2: `infra-observability-01` and `home-assistant-01` parked on `pve-infra`**
+
+| Node | Guests | VM memory GiB | LXC limits GiB | Allocated / usable GiB | Left after the 3 GiB host reserve |
+|---|---|---|---|---|---|
+| pve-management | mgmt-control-01, ts-router-02 | 16.0 | 0.5 | 16.5 / 31.0 | 11.5 |
+| pve-core | ts-router-01, k3s-server-02, infra-identity-01, pg-01, dns-01, infra-edge-02, media x5 | 21.0 | 6.5 | 27.5 / 31.0 | 0.5 |
+| pve-infra | infra-observability-01 (parked), infra-edge-01, home-assistant-01 (parked) | 10.0 | 0.5 | 10.5 / 15.4 | 1.9 |
+| pve-compute | deploy-runner-01, ci-runner-01, validation-01, mgmt-secrets-01, mgmt-vault-01, k3s-server-01, storage-01, pg-02 | 26.4 | 0.5 | 26.9 / 30.0 | 0.1 |
+| pve-lab | k3s-server-03, infra-kiosk-01, pg-03, dns-02 | 15.0 | 0.0 | 15.0 / 28.1 | 10.1 |
+
+**Stage 3: Phase (at 2 GiB) and Vaultwarden on `pve-management`**
+
+| Node | Guests | VM memory GiB | LXC limits GiB | Allocated / usable GiB | Left after the 3 GiB host reserve |
+|---|---|---|---|---|---|
+| pve-management | mgmt-control-01, ts-router-02, mgmt-secrets-01, mgmt-vault-01 | 18.0 | 1.0 | 19.0 / 31.0 | 9.0 |
+| pve-core | ts-router-01, k3s-server-02, infra-identity-01, pg-01, dns-01, infra-edge-02, media x5 | 21.0 | 6.5 | 27.5 / 31.0 | 0.5 |
+| pve-infra | infra-observability-01 (parked), infra-edge-01, home-assistant-01 (parked) | 10.0 | 0.5 | 10.5 / 15.4 | 1.9 |
+| pve-compute | deploy-runner-01, ci-runner-01, validation-01, k3s-server-01, storage-01, pg-02 | 22.4 | 0.0 | 22.4 / 30.0 | 4.6 |
+| pve-lab | k3s-server-03, infra-kiosk-01, pg-03, dns-02 | 15.0 | 0.0 | 15.0 / 28.1 | 10.1 |
+
+**Stage 4: `k3s-server-01` on `pve-management`**
+
+| Node | Guests | VM memory GiB | LXC limits GiB | Allocated / usable GiB | Left after the 3 GiB host reserve |
+|---|---|---|---|---|---|
+| pve-management | mgmt-control-01, ts-router-02, mgmt-secrets-01, mgmt-vault-01, k3s-server-01 | 26.0 | 1.0 | 27.0 / 31.0 | 1.0 |
+| pve-core | ts-router-01, k3s-server-02, infra-identity-01, pg-01, dns-01, infra-edge-02, media x5 | 21.0 | 6.5 | 27.5 / 31.0 | 0.5 |
+| pve-infra | infra-observability-01 (parked), infra-edge-01, home-assistant-01 (parked) | 10.0 | 0.5 | 10.5 / 15.4 | 1.9 |
+| pve-compute | deploy-runner-01, ci-runner-01, validation-01, storage-01, pg-02 | 14.4 | 0.0 | 14.4 / 30.0 | 12.6 |
+| pve-lab | k3s-server-03, infra-kiosk-01, pg-03, dns-02 | 15.0 | 0.0 | 15.0 / 28.1 | 10.1 |
+
+**Stage 5: `agent-compute-01` at 8 GiB beside the desktop VM (coexistence)**
+
+| Node | Guests | VM memory GiB | LXC limits GiB | Allocated / usable GiB | Left after the 3 GiB host reserve |
+|---|---|---|---|---|---|
+| pve-management | mgmt-control-01, ts-router-02, mgmt-secrets-01, mgmt-vault-01, k3s-server-01 | 26.0 | 1.0 | 27.0 / 31.0 | 1.0 |
+| pve-core | ts-router-01, k3s-server-02, infra-identity-01, pg-01, dns-01, infra-edge-02, media x5 | 21.0 | 6.5 | 27.5 / 31.0 | 0.5 |
+| pve-infra | infra-observability-01 (parked), infra-edge-01, home-assistant-01 (parked) | 10.0 | 0.5 | 10.5 / 15.4 | 1.9 |
+| pve-compute | deploy-runner-01, ci-runner-01, validation-01, storage-01, pg-02, agent-compute-01 (8 GiB) | 22.4 | 0.0 | 22.4 / 30.0 | 4.6 |
+| pve-lab | k3s-server-03, infra-kiosk-01, pg-03, dns-02 | 15.0 | 0.0 | 15.0 / 28.1 | 10.1 |
+
+**Stage 6: the desktop VM retired**
+
+| Node | Guests | VM memory GiB | LXC limits GiB | Allocated / usable GiB | Left after the 3 GiB host reserve |
+|---|---|---|---|---|---|
+| pve-management | ts-router-02, mgmt-secrets-01, mgmt-vault-01, k3s-server-01 | 10.0 | 1.0 | 11.0 / 31.0 | 17.0 |
+| pve-core | ts-router-01, k3s-server-02, infra-identity-01, pg-01, dns-01, infra-edge-02, media x5 | 21.0 | 6.5 | 27.5 / 31.0 | 0.5 |
+| pve-infra | infra-observability-01 (parked), infra-edge-01, home-assistant-01 (parked) | 10.0 | 0.5 | 10.5 / 15.4 | 1.9 |
+| pve-compute | deploy-runner-01, ci-runner-01, validation-01, storage-01, pg-02, agent-compute-01 (8 GiB) | 22.4 | 0.0 | 22.4 / 30.0 | 4.6 |
+| pve-lab | k3s-server-03, infra-kiosk-01, pg-03, dns-02 | 15.0 | 0.0 | 15.0 / 28.1 | 10.1 |
+
+**Stage 7: the parked guests back on `pve-management`; `pg-02` and `storage-01` there too**
+
+| Node | Guests | VM memory GiB | LXC limits GiB | Allocated / usable GiB | Left after the 3 GiB host reserve |
+|---|---|---|---|---|---|
+| pve-management | ts-router-02, mgmt-secrets-01, mgmt-vault-01, k3s-server-01, storage-01, infra-observability-01, pg-02, home-assistant-01 | 26.0 | 1.0 | 27.0 / 31.0 | 1.0 |
+| pve-core | ts-router-01, k3s-server-02, infra-identity-01, pg-01, dns-01, infra-edge-02, media x5 | 21.0 | 6.5 | 27.5 / 31.0 | 0.5 |
+| pve-infra | infra-edge-01 | 0.0 | 0.5 | 0.5 / 15.4 | 11.9 |
+| pve-compute | deploy-runner-01, ci-runner-01, validation-01, agent-compute-01 (8 GiB) | 16.4 | 0.0 | 16.4 / 30.0 | 10.6 |
+| pve-lab | k3s-server-03, infra-kiosk-01, pg-03, dns-02 | 15.0 | 0.0 | 15.0 / 28.1 | 10.1 |
+
+**Stage 8: `agent-compute-01` at 12 GiB**
+
+| Node | Guests | VM memory GiB | LXC limits GiB | Allocated / usable GiB | Left after the 3 GiB host reserve |
+|---|---|---|---|---|---|
+| pve-management | ts-router-02, mgmt-secrets-01, mgmt-vault-01, k3s-server-01, storage-01, infra-observability-01, pg-02, home-assistant-01 | 26.0 | 1.0 | 27.0 / 31.0 | 1.0 |
+| pve-core | ts-router-01, k3s-server-02, infra-identity-01, pg-01, dns-01, infra-edge-02, media x5 | 21.0 | 6.5 | 27.5 / 31.0 | 0.5 |
+| pve-infra | infra-edge-01 | 0.0 | 0.5 | 0.5 / 15.4 | 11.9 |
+| pve-compute | deploy-runner-01, ci-runner-01, validation-01, agent-compute-01 (12 GiB) | 20.4 | 0.0 | 20.4 / 30.0 | 6.6 |
+| pve-lab | k3s-server-03, infra-kiosk-01, pg-03, dns-02 | 15.0 | 0.0 | 15.0 / 28.1 | 10.1 |
+
+**Stage 9 (final): the kiosk VM on `pve-infra`**
+
+| Node | Guests | VM memory GiB | LXC limits GiB | Allocated / usable GiB | Left after the 3 GiB host reserve |
+|---|---|---|---|---|---|
+| pve-management | ts-router-02, mgmt-secrets-01, mgmt-vault-01, k3s-server-01, storage-01, infra-observability-01, pg-02, home-assistant-01 | 26.0 | 1.0 | 27.0 / 31.0 | 1.0 |
+| pve-core | ts-router-01, k3s-server-02, infra-identity-01, pg-01, dns-01, infra-edge-02, media x5 | 21.0 | 6.5 | 27.5 / 31.0 | 0.5 |
+| pve-infra | infra-kiosk-01, infra-edge-01 | 2.0 | 0.5 | 2.5 / 15.4 | 9.9 |
+| pve-compute | deploy-runner-01, ci-runner-01, validation-01, agent-compute-01 (12 GiB) | 20.4 | 0.0 | 20.4 / 30.0 | 6.6 |
+| pve-lab | k3s-server-03, pg-03, dns-02 | 13.0 | 0.0 | 13.0 / 28.1 | 12.1 |
+
+Parked guests, stage by stage:
+
+| Guest | Final host | Parked on | From | Until | Why |
+|---|---|---|---|---|---|
+| `infra-observability-01` (6 GiB) | `pve-management` | `pve-infra` | stage 2 | stage 7 | frees room on `pve-management` for Phase, Vaultwarden and `k3s-server-01` while the desktop VM still holds 16 GiB |
+| `home-assistant-01` (4 GiB) | `pve-management` | `pve-infra` | stage 2 | stage 7 | the same |
+| `pg-02`, `storage-01` | `pve-management` | stay on `pve-compute` | today | stage 7 | not parked anywhere: they wait on their current host, so each moves once |
+
+With the agent VM at 16 GiB the final state leaves 2.6 GiB on `pve-compute`:
+
+| Node | Guests | VM memory GiB | LXC limits GiB | Allocated / usable GiB | Left after the 3 GiB host reserve |
+|---|---|---|---|---|---|
+| pve-management | ts-router-02, mgmt-secrets-01, mgmt-vault-01, k3s-server-01, storage-01, infra-observability-01, pg-02, home-assistant-01 | 26.0 | 1.0 | 27.0 / 31.0 | 1.0 |
+| pve-core | ts-router-01, k3s-server-02, infra-identity-01, pg-01, dns-01, infra-edge-02, media x5 | 21.0 | 6.5 | 27.5 / 31.0 | 0.5 |
+| pve-infra | infra-kiosk-01, infra-edge-01 | 2.0 | 0.5 | 2.5 / 15.4 | 9.9 |
+| pve-compute | deploy-runner-01, ci-runner-01, validation-01, agent-compute-01 (16 GiB) | 24.4 | 0.0 | 24.4 / 30.0 | 2.6 |
+| pve-lab | k3s-server-03, pg-03, dns-02 | 13.0 | 0.0 | 13.0 / 28.1 | 12.1 |
+
+Margins: the tightest stage is **stage 5 (coexistence)**: `pve-management` 1.0 GiB above the reserve with the
+desktop VM at 16 GiB, `pve-core` 0.5 (container limits in full; the media containers use about 1.1 of their 5.5 GiB),
+`pve-infra` 1.9 with the two parked VMs, `pve-compute` 4.6. In the final state `pve-management` keeps 1.0 GiB (3.0
+in section 14, which put `storage-01` on `pve-lab`). Two levers, neither assumed: Home Assistant stays on `pve-infra`
+(`pve-management` 5.0, `pve-infra` 5.9), or the observability VM goes to 4 GiB (section 5, low to medium confidence;
+`pve-management` 3.0).
+
+The kiosk moves last (stage 9) because `pve-infra` has 1.9 GiB, not the 2 GiB it needs, while the two VMs are
+parked there. If the kiosk is moved before the parking, only one of them can be parked.
+
+**What must not be parked on `pve-infra`.** The N5095A has four cores without AVX2 or AVX, a single SATA SSD,
+one DIMM, no ECC support, and a 1 GbE link.
+
+- PostgreSQL members, k3s servers and `storage-01`: their CPU type is `x86-64-v3` and they do not start there at all
+  (section 3). Changing the CPU type to make them start would be the wrong fix: a database or etcd member on four slow
+  cores without error-correcting memory can write a silently corrupted page that replication then copies, and a k3s
+  server under load would compete for four cores with everything else on the host.
+- Anything critical or single: Phase, Vaultwarden, Authentik, a DNS server whose pair is already away. Their loss
+  blocks every credentialed operation or sign-in; the host's one disk and its future role (it gives up its console
+  to the kiosk) make it the wrong place for them.
+- What fits: guests with CPU type `x86-64-v2-AES` or containers, with low CPU, whose loss is tolerable for the
+  duration: the observability VM (0.24 cores at p95, 1.1 at the 1-minute max) and Home Assistant (0.02 at p95, no
+  passthrough) are the two the plan uses.
+
+### Storage, failure domains and the Windows VMs: what differs from section 14
+
+Storage (thin data written, estimated from `lvs` as in section 14):
+
+| Pool | Size, used today | Section 14 | This plan |
+|---|---|---|---|
+| `pve-infra` `local-lvm` | 170 GiB, 9.5 % (about 16 GiB) | emptied, node removed | media leaves (about 14.5 GiB), the two parked VMs arrive (7.4 and 7.7 GiB) and leave, the kiosk arrives (3.5 GiB): about 3 % at the end |
+| `pve-lab` `local-lvm` | 403 GiB, 23 % | about 26 % (`storage-01`, `infra-edge-01` arrive) | about 22 % (the kiosk leaves, nothing arrives) |
+| `pve-management` `mgmt-vms` | 218 GiB, 45 % (the desktop VM's disk) | about 70 % during coexistence (Vaultwarden, `pg-02`), about 45 % at the end | about 65 % during coexistence (Phase 4, Vaultwarden 1.9, `k3s-server-01` 38 GiB); about 50 % at the end (the desktop VM's 96 GiB out, `pg-02` 54 and `storage-01` 9 GiB in) |
+| `pve-core` `core-vms`, `pve-compute` `lab-vms`, `pve-management` `local-lvm` | | | unchanged from section 14 (the parked VMs leave `local-lvm` and come back to it) |
+
+One new concern: `storage-01` brings a 300 GiB thin disk (9 GiB written) to a 218 GiB pool. With `pg-02`,
+`k3s-server-01`, Phase and Vaultwarden the pool is provisioned about 2.1 times its size at the end (462 GiB of
+virtual disks). Thin provisioning makes that legal; it means `mgmt-vms` needs an alert on its data usage before NFS
+data on `storage-01` grows. The alternative puts `storage-01` on `core-vms` (907 GiB) and avoids it.
+
+Failure domains in the final placement (changes from section 14 in the rows of `pve-management`, `pve-lab` and the
+new row of `pve-infra`):
+
+| Host lost | Down until it returns | Degraded but serving |
+|---|---|---|
+| `pve-compute` | CI, the merge gate, the agents' sessions (resumable) | nothing permanent |
+| `pve-management` | Phase, Vaultwarden, Grafana and alerting, Home Assistant, NetBox's volumes | k3s (2 of 3), PostgreSQL (failover), Tailscale |
+| `pve-core` | Authentik, the media services | k3s (2 of 3), PostgreSQL (failover), DNS, edge, Tailscale |
+| `pve-infra` | the rack display | edge (one proxy left) |
+| `pve-lab` | nothing | k3s (2 of 3), PostgreSQL, DNS |
+
+No redundant set shares a host; k3s and PostgreSQL still share `pve-management`, `pve-core` and `pve-lab`. During
+stages 2 to 6, the loss of `pve-infra` also takes Grafana, alerting and Home Assistant (parked there); until stage 7
+`pve-compute` still holds `pg-02` and `storage-01`, as today.
+
+The Windows VMs: the final `pve-compute` holds the same guests as in section 14, so section 14's table stands
+unchanged. During coexistence `pve-compute` has 4.6 GiB left (0.6 in section 14): no Windows VM fits then either
+(the smallest needs 6.0 GiB). Between stages 4 and 5, before the agent VM exists, 12.6 GiB are left: `w11-dev`
+(8.0 GiB) or `w10-d2services` (6.0) could run.
+
+### Sequence
+
+Every step that changes something needs its own approval, on its own decision work package; this is an order, not an
+authorization. Backups come first for every guest that moves.
+
+| # | Step | Stage | Prerequisite | Rollback | Disruption |
+|---|---|---|---|---|---|
+| 0 | `pve-compute`'s freeze: the operator's choice on #586 (memory at its standard speed, a memory test, a reset with a trace) | | the log investigation (done, read-only) | undo the setting | a host restart for any of them |
+| 1 | PBS: key custody (#329, #337), storages registered, every guest that moves backed up, one restore as a drill | | the operator's age identity | | none |
+| 2 | Re-measure the k3s nodes for a week with #544 on (the return job, merged on 2026-12-14) | | | suspend the return job | none |
+| 3 | Prepare `pve-core` for the media containers: NAS exports for its address, the three mounts, the test area, the boot service; the render device and its driver setting checked on the UHD 750 | | a TrueNAS export change; a host configuration change; if `enable_guc=2` is needed, a restart of `pve-core` in a window | remove the mounts and the exports | none, or a restart of `pve-core` (one member of every set) |
+| 4 | Move the five media containers to `pve-core` with the reduced limits, by hand, then align the media root's `node` (changing the root first destroys and recreates containers) | 1 | steps 1 and 3; assumption (b) confirmed | start the stopped originals on `pve-infra`, kept until validated | each media service for minutes |
+| 5 | Park `infra-observability-01` and `home-assistant-01` on `pve-infra`; their roots keep `pve-management` and are not applied while the guests are parked | 2 | step 1 | move them back | Grafana and alerting, then Home Assistant, minutes each |
+| 6 | Phase resized to 2 GiB and moved, then Vaultwarden, to `pve-management`; roots aligned | 3 | steps 1 and 5; no credentialed operation running | start the originals on `pve-compute`, size back | minutes each; no credentialed operation while Phase moves |
+| 7 | Move `k3s-server-01` to `pve-management` (same disk, name, address 192.168.0.40 and etcd identity); wait for Ready and three etcd members; change `placement.yaml` and the k3s root with it (below) | 4 | steps 1, 2, 5 and 6; etcd with three healthy members; no other k3s server down | start the original on `pve-compute`, kept until validated | one k3s server for minutes; its applications run on `k3s-server-02` meanwhile |
+| 8 | Provision `agent-compute-01` on `pve-compute`: 8 vCPU, 8 GiB, 96 GiB thin, Ubuntu Server LTS, own root, the workstation playbook without its desktop parts; monitoring, backup job, NetBox, DNS; SSH by key only | 5 | steps 6 and 7 | destroy the new VM | none |
+| 9 | Migrate the execution environment and validate it from the new VM (a merge through the gate, a worker, a credentialed plan, the scheduled cycle, a resumed session); clone retention of #585 from the first day | 5 | step 8; the operator's sign-ins | keep working from the desktop VM, untouched at 16 GiB | the orchestration pauses for the copy |
+| 10 | After the agreed coexistence period: stop the desktop VM, back it up, restore that backup once, remove it and the unreferenced volume | 6 | step 9; the operator's word | start the desktop VM | the desktop and RDP end |
+| 11 | The parked VMs back to `pve-management`; then `pg-02` (as a replica, never while another member is down) and `storage-01` from `pve-compute`; roots aligned | 7 | step 10; replication healthy | start the originals | Grafana, Home Assistant, one PostgreSQL replica, NetBox's volumes, minutes each |
+| 12 | Raise `agent-compute-01` to 12 GiB (or 16) | 8 | step 11 | lower it | a restart of the agent VM |
+| 13 | The kiosk to `pve-infra`: Intel variants of the root, hook, host play and role; `pve-infra`'s mapping entries; the cable; then the guide's cold migration | 9 | steps 4 and 11; assumption (a) confirmed; the output and IOMMU questions answered | the VM back to `pve-lab` with `pve-lab`'s mapping entries, kept until validated | the rack display, for the move |
+| 14 | Final validation: failure domains from the live cluster, a week of utilization, roots aligned, documents and NetBox corrected | | all | | none |
+
+Steps 3 and 4 do not depend on the agent VM and can run as soon as step 1 is done. Step 13 depends only on steps 4
+and 11 and on the Intel variant being built and reviewed.
+
+**#544 when `k3s-server-01` moves.** The slots are named by k3s node, not by host, and the label
+`doku-lab.net/slot=compute` stays on `k3s-server-01`: the node remains a main home (preferred by Windmill, NetBox,
+monitoring and Renovate), never the buffer, with the same 3584 MiB budget, because its memory (8 GiB) and cores (6)
+do not change. What must change in `services/scheduling/placement.yaml` in the same change as the move: that node's
+`host`, from `pve-compute` to `pve-management`. `tests/node-placement.py` compares it with the k3s root's example, so
+`terraform/stacks/k3s/terraform.tfvars.example` changes with it (`node`, and `disk_datastore` from `lab-vms` to
+`mgmt-vms`), as do the private tfvars. The comments that describe `compute` as "the 6-core node" stay true. The slot's
+name then describes a node that no longer lives on `pve-compute`; renaming it touches the label, every application's
+affinity, the budgets and the descheduler policy, so it is a separate change, optional, never part of the move. Nothing
+in the return job needs to change: while the node is stopped its pods run on `k3s-server-02` (score 10), and the job
+brings them back when it is Ready.
+
+### Decisions still open
+
+1. Assumption (a): the kiosk on `pve-infra`, the display attached to the Beelink, and through which output.
+2. Assumption (b): the media containers on `pve-core`, or the alternative (media stays, kiosk stays on `pve-lab`).
+3. `storage-01`'s final host: `pve-management` (1.0 GiB left, a 300 GiB thin disk on a 218 GiB pool), `pve-lab`
+   (section 14's choice, a single instance on the buffer), or `pve-core` under the alternative.
+4. Margin on `pve-management`: Home Assistant stays on `pve-infra`, or the observability VM at 4 GiB, or neither.
+5. Each move, when its prerequisites are met (steps 3 to 7, 10, 11 and 13).
+6. Which Windows VMs must be able to run beside agents and CI, when that is known.
+7. The check to try on `pve-compute` (#586).
 
 ## Evidence
 
