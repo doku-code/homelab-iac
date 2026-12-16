@@ -73,11 +73,53 @@ run "rejects_old_environment" {
   expect_failures = [var.proxmox_endpoint]
 }
 
-run "rejects_workstation_node_dhcp_range_and_ci_vmids" {
+run "rejects_foreign_node_dhcp_range_and_ci_vmids" {
   command = plan
   variables {
     nodes = {
-      "bad" = { node = "pve-management", vm_id = 9901, role = "server", ipv4 = "192.168.0.150/24", cores = 1, memory = 1024, disk_gb = 8 }
+      "bad" = { node = "pve-old", vm_id = 9901, role = "server", ipv4 = "192.168.0.150/24", cores = 1, memory = 1024, disk_gb = 8 }
+    }
+  }
+  expect_failures = [var.nodes]
+}
+
+run "rejects_a_node_outside_doku_lab" {
+  command = plan
+  variables {
+    nodes = {
+      "k3s-server-01" = { node = "pve-old", vm_id = 310, role = "server", ipv4 = "192.168.0.40/24", cores = 4, memory = 8192, disk_gb = 64 }
+    }
+  }
+  expect_failures = [var.nodes]
+}
+
+# WP #594: k3s-server-01 runs on pve-management since 2026-12-15, on mgmt-vms, and keeps x86-64-v3 (AVX2 there).
+run "server_on_pve_management_with_mgmt_vms" {
+  command = plan
+  variables {
+    nodes = {
+      "k3s-server-01" = { node = "pve-management", vm_id = 310, role = "server", ipv4 = "192.168.0.40/24", cores = 6, memory = 8192, disk_gb = 64, cpu_type = "x86-64-v3", nic_queues = 6, nic_firewall = false, disk_datastore = "mgmt-vms" }
+      "k3s-server-02" = { node = "pve-core", vm_id = 311, role = "server", ipv4 = "192.168.0.41/24", cores = 4, memory = 12288, disk_gb = 64, cpu_type = "x86-64-v3", nic_queues = 4, nic_firewall = false, disk_datastore = "core-vms" }
+    }
+  }
+  assert {
+    condition = (
+      module.node["k3s-server-01"].vm.node_name == "pve-management" &&
+      module.node["k3s-server-01"].vm.cpu[0].type == "x86-64-v3" &&
+      module.node["k3s-server-01"].vm.disk[0].datastore_id == "mgmt-vms" &&
+      module.node["k3s-server-01"].vm.initialization[0].datastore_id == "mgmt-vms" &&
+      proxmox_download_file.debian["pve-management"].file_name == "k3s-debian-13-genericcloud-amd64-20261116-2664.qcow2" &&
+      output.ansible_inventory.all.children.k3s_cluster.vars.k3s_init_node == "k3s-server-01"
+    )
+    error_message = "k3s-server-01 on pve-management: x86-64-v3, disk and cloud-init drive on mgmt-vms, this root's prefixed image copy."
+  }
+}
+
+run "rejects_mgmt_vms_outside_pve_management" {
+  command = plan
+  variables {
+    nodes = {
+      "k3s-server-01" = { node = "pve-compute", vm_id = 310, role = "server", ipv4 = "192.168.0.40/24", cores = 4, memory = 8192, disk_gb = 64, disk_datastore = "mgmt-vms" }
     }
   }
   expect_failures = [var.nodes]

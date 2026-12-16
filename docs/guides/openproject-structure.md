@@ -161,7 +161,7 @@ after the answer. The four sections after "What has been implemented" are what t
 open (the operator's feedback of 2026-12-13):
 
 - **Before you start**: every prerequisite, each one **verified** by the lead before the work package is assigned, not
-  assumed: the machine and directory (`mgmt-control-01`, `~/homelab-iac`), the access that works (which account
+  assumed: the machine and directory (`mgmt-control-01`, `~/repos/homelab-iac`), the access that works (which account
   signs in where), each credential as its secret store path and key name (`/pbs`, `PBS_ROOT_PASSWORD`; never a
   value), the tools installed, the time it takes and what is unavailable meanwhile.
 - **Steps**: numbered `1.`, `2.`, …, one action each: the exact URL and what to click, or the exact command in a code

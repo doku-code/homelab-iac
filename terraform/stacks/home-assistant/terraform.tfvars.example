@@ -1,10 +1,10 @@
 # Copy to terraform.tfvars (git-ignored). Allocation 2026-11-29 (read-only): VMIDs 390-399 free on doku-lab,
 # 192.168.0.91 gave no ping/ARP reply and is not in NetBox; pve-management has 31 GiB RAM with 10 GiB given to
-# VM 100, and 104 GiB free in local-lvm.
+# VM 100, and 104 GiB free in local-lvm. Moved to pve-infra (local-lvm) on 2026-12-14 by a Proxmox migration (WP #594).
 proxmox_endpoint = "https://192.168.0.10:8006/"
 
 profile = {
-  node    = "pve-management"
+  node    = "pve-infra"
   vm_id   = 390
   name    = "home-assistant-01"
   ipv4    = "192.168.0.91/24"

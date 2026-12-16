@@ -6,14 +6,14 @@ type: guide
 status: current
 importance: 3
 created: 2026-11-30
-updated: 2026-12-03
+updated: 2026-12-15
 tags: [guide, home-assistant, smart-home]
 related: [TASK-040, ADR-011, ADR-016, ADR-017]
 ---
 
 # Home Assistant
 
-`home-assistant-01` is the home automation hub: VM 390 on `pve-management`, Home Assistant OS, at
+`home-assistant-01` is the home automation hub: VM 390 on `pve-infra` (since 2026-12-14; `pve-management` before), Home Assistant OS, at
 `192.168.0.91`.
 
 | Address | Path | Use |
@@ -55,7 +55,7 @@ refuses to destroy it (`prevent_destroy`). Never rebuild the VM to update Home A
 | Address, resolvers and IPv6 state as the guest reports them | `make home-assistant-status` |
 | Offline checks | `make home-assistant-check` |
 | Set the fixed address again (after a restore to a fresh VM) | `make home-assistant-network HOME_ASSISTANT_NETWORK_APPROVED=yes` |
-| A command inside the guest, from `pve-management` | `qm guest exec 390 -- ha info` (`ha core logs`, `ha supervisor logs`, `ha backups list`) |
+| A command inside the guest, from `pve-infra` | `qm guest exec 390 -- ha info` (`ha core logs`, `ha supervisor logs`, `ha backups list`) |
 
 A first deployment is four steps, listed above the targets in the `Makefile`: image, plan, apply, network.
 `scripts/haos-image.sh` downloads the release asset on the node, compares its SHA256 with the pinned one and
@@ -117,7 +117,7 @@ Rules:
 | Path to the Wi-Fi | one flat LAN: the VM's bridge (no Proxmox firewall, unknown multicast flooded), the switch, the access points. No VLAN, no mDNS reflector |
 
 Repeat the checks: `make home-assistant-status` (address and IPv6);
-`qm guest exec 390 -- ha apps info core_matter_server` and `ha apps logs core_matter_server` on `pve-management`.
+`qm guest exec 390 -- ha apps info core_matter_server` and `ha apps logs core_matter_server` on `pve-infra`.
 
 ### Owner's steps
 
@@ -233,7 +233,7 @@ did not exit (a zombie in `io_ring_exit_work`, the kernel's io_uring teardown), 
 and every Docker command blocked: Home Assistant was down until the VM was reset (`qm reboot` could not finish,
 `qm reset 390`; back in 35 s, all four bulbs reconnected, the recorder noted an unclean shutdown). Kernel
 `6.18.58-haos`. If Settings > System > Restart or an update ever leaves the interface down for more than five
-minutes and `qm guest exec 390 -- ha core info` times out, the same applies: `qm reset 390` on `pve-management`.
+minutes and `qm guest exec 390 -- ha core info` times out, the same applies: `qm reset 390` on `pve-infra`.
 Pushes now only reload; watch the next Home Assistant OS release notes.
 
 ## Backups and restore

@@ -1,4 +1,4 @@
-# Home Assistant OS (TASK-040): the home automation hub, one VM on pve-management. Outside k3s on purpose: lights
+# Home Assistant OS (TASK-040): the home automation hub, one VM on pve-infra. Outside k3s on purpose: lights
 # and Apple Home must keep working while the application platform is under maintenance, so nothing here needs
 # the cluster, the shared PostgreSQL, Argo CD or the secret store at run time.
 #

@@ -23,7 +23,7 @@ def main():
     assert re.search(rf"^HAOS_VERSION := {re.escape(version)}$", makefile, re.M), "the Makefile's checksum belongs to the example's version"
     assert re.search(r"^HAOS_SHA256 := [0-9a-f]{64}$", makefile, re.M)
     address = re.search(r'ipv4\s*=\s*"(192\.168\.0\.9[1-9])/24"', example).group(1)
-    assert 'node    = "pve-management"' in example and "vm_id   = 390" in example
+    assert 'node    = "pve-infra"' in example and "vm_id   = 390" in example
 
     root = (STACK / "main.tf").read_text()
     assert "initialization" not in root and "prevent_destroy = true" in root, "an appliance with data: no cloud-init, never destroyed by a plan"
@@ -43,7 +43,7 @@ def main():
                       ("192.168.0.10", version, "a" * 64, "local"), ("192.168.0.10", version, "a" * 64, "$(id)")):
         assert run("scripts/haos-image.sh", *arguments).returncode == 2, arguments
 
-    wanted = {"node": "pve-management", "vm_id": 390, "ipv4": f"{address}/24", "gateway": "192.168.0.1", "dns": ["192.168.0.20", "9.9.9.9"]}
+    wanted = {"node": "pve-infra", "vm_id": 390, "ipv4": f"{address}/24", "gateway": "192.168.0.1", "dns": ["192.168.0.20", "9.9.9.9"]}
     for change in ({"node": "pve-old"}, {"vm_id": 100}, {"ipv4": "192.168.0.20/24"}, {"gateway": "10.0.0.1"}, {"dns": ["$(id)"]}):
         assert run("scripts/haos-network.sh", "apply", stdin=json.dumps(wanted | change)).returncode == 2, change
     assert run("scripts/haos-network.sh", "delete", stdin=json.dumps(wanted)).returncode == 2
@@ -98,7 +98,7 @@ def packages():
                         "scene.turn_on"}, entities
 
     script = (ROOT / "scripts/home-assistant-config.py").read_text()
-    assert 'NODE, VMID, URL = "192.168.0.10", "390", "http://192.168.0.91"' in script
+    assert 'NODE, VMID, URL = "192.168.0.12", "390", "http://192.168.0.91"' in script
     assert script.index('guest("ha", "core", "check")') < script.index('guest("ha", "core", "restart")'), "checked before any restart"
     assert "if not restart_approved" in script and "HOME_ASSISTANT_TOKEN" in script and "print(token" not in script
     makefile = (ROOT / "Makefile").read_text()

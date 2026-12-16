@@ -10,7 +10,7 @@ override_resource {
 variables {
   proxmox_endpoint = "https://pve-management.invalid:8006/"
   ssh_public_key   = null
-  vm               = { node = "pve-management", vm_id = 355, name = "infra-observability-01", ipv4 = "192.168.0.55/24", cores = 2, memory = 6144, os_disk_gb = 48 }
+  vm               = { node = "pve-infra", vm_id = 355, name = "infra-observability-01", ipv4 = "192.168.0.55/24", cores = 2, memory = 6144, os_disk_gb = 48 }
   image = {
     url    = "https://cloud.debian.org/images/cloud/trixie/20261116-2664/debian-13-genericcloud-amd64-20261116-2664.qcow2"
     sha512 = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
@@ -23,7 +23,7 @@ run "one_vm_for_observability" {
     condition = (
       module.observability.vm.name == "infra-observability-01" &&
       module.observability.vm.vm_id == 355 &&
-      module.observability.vm.node_name == "pve-management" &&
+      module.observability.vm.node_name == "pve-infra" &&
       module.observability.vm.on_boot &&
       !module.observability.vm.network_device[0].firewall &&
       module.observability.vm.initialization[0].ip_config[0].ipv4[0].address == "192.168.0.55/24" &&
