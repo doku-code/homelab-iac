@@ -1,0 +1,51 @@
+---
+# agent-compute-01 (work package #595, docs/guides/agent-compute.md): the headless orchestration VM on pve-compute that
+# replaces mgmt-control-01. Run through `make agent-compute-configure`, which derives the inventory from the OpenTofu
+# outputs of terraform/stacks/agent-compute. No secret: every sign-in is the operator's at the keyboard, every piece of
+# state is moved by the migration runbook, by hand, never by this play.
+#   agent_compute   packages, SSH (keys only), firewall, swap, pinned tools, the lead's mise tools, the layout
+#   agent_worker    the worker account and its restrictions, the merge gate's account (claude-gate) and tools, the
+#                   execution budget; the same role as on mgmt-control-01, with this host's paths and budget
+# The monitoring agent is the observability playbook's (make observability-agents reaches the group agent_compute).
+- name: Configure the headless orchestration host
+  hosts: agent_compute
+  become: true
+  gather_facts: true
+  # A rerun after a partial failure must not miss a restart that an earlier, failed run notified.
+  force_handlers: true
+  vars_files:
+    - ../vars/agent-layout.yml
+  vars:
+    agent_worker_lead: "{{ agent_layout.accounts.lead }}"
+    agent_worker_user: "{{ agent_layout.accounts.worker }}"
+    agent_worker_group: "{{ agent_layout.accounts.work_group }}"
+    agent_worker_root: "{{ agent_layout.workers }}"
+    agent_gate_user: "{{ agent_layout.accounts.gate }}"
+    agent_gate_root: "{{ agent_layout.merge_gate }}"
+    agent_review_root: "{{ agent_layout.review_repository }}"
+    # The execution budget for 16 vCPU and 8 GiB (#583 section 10; hypotheses to compare against the gate's reports,
+    # as on mgmt-control-01): the workers together at most 8 of 16 CPUs and reclaimed above 4 GiB (8 GiB holds four
+    # workers only while two run tests); a local gate unit at most 6 CPUs (the gate runs mostly on validation-01).
+    agent_worker_slice_cpu_quota: 800
+    agent_worker_slice_memory_high: 4G
+    agent_gate_cpu_quota: 600
+  pre_tasks:
+    - name: Require the approved Ubuntu Server LTS guest
+      ansible.builtin.assert:
+        that:
+          - ansible_facts.distribution == 'Ubuntu'
+          - ansible_facts.distribution_version is version('26.04', '>=')
+          - ansible_facts.architecture == 'x86_64'
+          - ansible_user == agent_layout.accounts.lead
+        fail_msg: agent-compute-01 is Ubuntu Server 26.04 LTS or later, x86_64, reached as the lead's account (terraform/stacks/agent-compute).
+      tags: [always]
+  roles:
+    - role: doku.infra.headless_baseline # host name, base packages, the QEMU guest agent and time sync
+    - role: agent_compute
+    - role: agent_worker
+  post_tasks:
+    - name: Create the worker's half of the layout
+      ansible.builtin.include_role:
+        name: agent_compute
+        tasks_from: worker_layout.yml
+      tags: [layout]

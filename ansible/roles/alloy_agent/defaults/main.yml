@@ -97,7 +97,9 @@ alloy_agent_scrape_interval: 60s
 # run there, and so does the operator's desktop. Its host metrics are collected like every other host's; its journal
 # by an allow-list (below) instead of whole. It writes straight to the observability VM's ports (192.168.0.39 is not
 # among the edge pair's sources, ansible/vars/edge.yml, and those ports answered from it, read 2026-12-07).
-alloy_agent_workstation: "{{ 'mgmt_control' in group_names }}"
+# agent-compute-01 (group agent_compute, #595) replaces it: the same accounts and sessions run there, so it gets the same
+# filtering (its address must be among the observability VM's clients first: docs/guides/agent-compute.md).
+alloy_agent_workstation: "{{ 'mgmt_control' in group_names or 'agent_compute' in group_names }}"
 # What of the workstation's journal is shipped; nothing else is. The agent reads every journal file it may open,
 # the per-user ones (user-1000: the operator and the lead; user-1001: claude-worker) included, so it first drops
 #   - an entry of a user unit (_SYSTEMD_USER_UNIT set) or of a process of an account from uid 1000 up (_UID): the
@@ -148,7 +150,7 @@ alloy_agent_journal_drop_identifiers: [sudo, su, pkexec]
 alloy_agent_workstation_journal_max_age: 1m
 # The workstation's filesystem collector also leaves out (review 120, finding 3) FUSE mounts (sshfs, rclone: any
 # account may mount one, and a stalled one would stall the scrape, as NFS would) and whatever is mounted below /home,
-# /media and /srv/agent-work: their paths are chosen by whoever mounts them and would become `mountpoint` labels.
+# /media, /srv/agent-work and /srv/agents (agent-compute-01's layout): their paths are chosen by whoever mounts them and would become `mountpoint` labels.
 # /home itself, a partition, stays measured. Regular expressions, joined with |.
 alloy_agent_workstation_fs_types_exclude: [fuse, "fuse[.].+"]
 # tmpfs on the workstation (TASK-125): its /tmp is a 7.6 GB tmpfs where the sessions' scratch directories live (5.6 GB
@@ -159,7 +161,7 @@ alloy_agent_workstation_fs_types_exclude: [fuse, "fuse[.].+"]
 # exit; its use is memory, which MemoryAvailableLow already reads). Those are also below /run and /dev, which
 # mount_points_exclude leaves out on every host. Other hosts exclude tmpfs entirely, unchanged.
 alloy_agent_workstation_tmpfs_mountpoints: [/tmp]
-alloy_agent_workstation_mount_points_exclude: [home, media, srv/agent-work]
+alloy_agent_workstation_mount_points_exclude: [home, media, srv/agent-work, srv/agents]
 # Units of systemd's state-change lines that stay out all the same: the operator's login sessions and user managers.
 alloy_agent_journal_systemd_skip: "(session-[0-9]+[.]scope|user@[0-9]+[.]service|user-runtime-dir@[0-9]+[.]service)"
 # Labels added to every series and log line this host sends, after cluster="doku-lab". A disposable VM of the

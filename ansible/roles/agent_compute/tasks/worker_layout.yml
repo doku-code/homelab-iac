@@ -1,0 +1,11 @@
+---
+# The worker's half of the layout, after the agent_worker role created the account (configure-agent-compute.yml).
+- name: Create the worker's scratch and caches
+  ansible.builtin.include_tasks: account_dirs.yml
+  vars:
+    agent_compute_account: "{{ agent_worker_user }}"
+
+- name: Write the layout's environment for the worker
+  ansible.builtin.include_tasks: account_environment.yml
+  vars:
+    agent_compute_account: "{{ agent_worker_user }}"

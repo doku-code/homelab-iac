@@ -1,0 +1,26 @@
+---
+# One account's scratch and caches, each 0700 and the account's own, below parents only root can write: no other
+# account can create them first, look inside or plant a file the account would later run.
+# Claude Code appends claude-<uid>/ to CLAUDE_CODE_TMPDIR and keeps each session below it.
+- name: Read the uid of {{ agent_compute_account }}
+  ansible.builtin.getent:
+    database: passwd
+    key: "{{ agent_compute_account }}"
+
+- name: Create the scratch directory of {{ agent_compute_account }}
+  ansible.builtin.file:
+    path: "{{ agent_layout.scratch }}/claude-{{ ansible_facts.getent_passwd[agent_compute_account][1] }}"
+    state: directory
+    owner: "{{ agent_compute_account }}"
+    group: "{{ agent_compute_account }}"
+    mode: "0700"
+
+- name: Create the caches of {{ agent_compute_account }}
+  ansible.builtin.file:
+    path: "{{ item }}"
+    state: directory
+    owner: "{{ agent_compute_account }}"
+    group: "{{ agent_compute_account }}"
+    mode: "0700"
+  loop: "{{ [agent_layout.cache ~ '/' ~ agent_compute_account]
+            + (agent_layout_account_environment.values() | map('replace', '{account}', agent_compute_account) | list) }}"

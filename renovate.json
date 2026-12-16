@@ -57,6 +57,7 @@
     {
       "description": "OpenTofu roots (lock files on registry.opentofu.org): providers and modules from the OpenTofu registry",
       "matchFileNames": [
+        "terraform/stacks/agent-compute/**",
         "terraform/stacks/authentik/**",
         "terraform/stacks/ci-disposable/**",
         "terraform/stacks/ci-runner/**",
@@ -90,6 +91,7 @@
     {
       "description": "One pull request for the Proxmox provider across the OpenTofu roots",
       "matchFileNames": [
+        "terraform/stacks/agent-compute/**",
         "terraform/stacks/authentik/**",
         "terraform/stacks/ci-disposable/**",
         "terraform/stacks/ci-runner/**",
@@ -120,6 +122,7 @@
     {
       "description": "OpenTofu roots that use a module of doku-tofu-modules (headless-vm, lxc-container), which pins bpg/proxmox exactly: their provider moves with the module (doku-tofu-modules, TASK-057), never alone",
       "matchFileNames": [
+        "terraform/stacks/agent-compute/**",
         "terraform/stacks/authentik/**",
         "terraform/stacks/ci-runner/**",
         "terraform/stacks/ci-runner-pool/**",

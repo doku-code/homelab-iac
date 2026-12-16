@@ -1,0 +1,128 @@
+---
+# The guest baseline (host name, ca-certificates, curl, python3, the QEMU guest agent and time sync, running) is
+# doku.infra.headless_baseline's, which the playbook runs first; this file adds what the orchestration host needs.
+- name: Install the host's packages
+  ansible.builtin.apt:
+    update_cache: true
+    cache_valid_time: 3600
+    name: "{{ agent_compute_apt }}"
+    state: present
+
+- name: Set the timezone
+  community.general.timezone:
+    name: "{{ agent_compute_timezone }}"
+
+# Public certificates (keys/): OpenTofu, curl and Python verify pve-management, and the Phase CLI, curl and helm the
+# k3s ingress, without flags (as configure-mgmt-control.yml).
+- name: Trust the pve-management root CA and the k3s ingress certificate system-wide
+  ansible.builtin.copy:
+    src: "{{ playbook_dir }}/../../keys/{{ item }}"
+    dest: "/usr/local/share/ca-certificates/{{ item }}"
+    owner: root
+    group: root
+    mode: "0644"
+  loop: [pve-management-root-ca.crt, k3s-ingress.crt]
+  register: agent_compute_certs
+
+- name: Rebuild the system trust store
+  ansible.builtin.command:
+    argv: [update-ca-certificates]
+  changed_when: true
+  when: agent_compute_certs is changed
+
+# --- SSH: keys only, no root, no password; the operator's Mac and the planning workstation --------------------------
+
+- name: Authorize the admin SSH keys for the lead
+  ansible.builtin.lineinfile:
+    path: "/home/{{ agent_compute_lead }}/.ssh/authorized_keys"
+    line: "{{ lookup('ansible.builtin.file', playbook_dir ~ '/../../keys/' ~ item) }}"
+    create: true
+    owner: "{{ agent_compute_lead }}"
+    group: "{{ agent_compute_lead }}"
+    mode: "0600"
+  loop: "{{ agent_compute_authorized_keys }}"
+
+# Zed's remote development and VS Code-style tools open one SSH ControlMaster connection per project and multiplex
+# over it (docs/reference/external/zed-remote-development-and-claude-code-remote-control.md): the defaults
+# (MaxSessions 10, AllowTcpForwarding yes for Zed's port_forwards) are kept; only authentication is narrowed.
+- name: Harden SSH (keys only, no root login)
+  ansible.builtin.copy:
+    dest: /etc/ssh/sshd_config.d/10-homelab-hardening.conf
+    content: |
+      # Managed by homelab-iac (ansible/roles/agent_compute)
+      PasswordAuthentication no
+      KbdInteractiveAuthentication no
+      PermitRootLogin no
+      AuthenticationMethods publickey
+    owner: root
+    group: root
+    mode: "0644"
+  notify: Validate and reload SSH
+
+# Rules before the default policy and activation, so enabling never cuts the SSH session that runs this play.
+- name: Allow SSH from the LAN and the tailnet only
+  community.general.ufw:
+    rule: allow
+    port: "22"
+    proto: tcp
+    from_ip: "{{ item }}"
+    comment: ssh (key-only)
+  loop: "{{ agent_compute_ssh_allowed_networks }}"
+
+- name: Deny other incoming traffic and enable the firewall
+  community.general.ufw:
+    state: enabled
+    default: deny
+    direction: incoming
+
+# Docker's port publishing goes around ufw: published ports bind the loopback address by default.
+- name: Create Docker's configuration directory
+  ansible.builtin.file:
+    path: /etc/docker
+    state: directory
+    owner: root
+    group: root
+    mode: "0755"
+
+- name: Publish container ports on the loopback address by default
+  ansible.builtin.copy:
+    dest: /etc/docker/daemon.json
+    content: "{{ agent_compute_docker_daemon | to_nice_json }}\n"
+    owner: root
+    group: root
+    mode: "0644"
+  notify: Restart Docker
+
+# --- Swap (#583 section 10: 8 GiB needs 4 GiB of swap) --------------------------------------------------------------
+
+- name: Look for the swap file
+  ansible.builtin.stat:
+    path: "{{ agent_compute_swapfile }}"
+  register: agent_compute_swap
+
+- name: Create the swap file
+  ansible.builtin.command:
+    argv: [sh, -c, "fallocate -l {{ agent_compute_swap_mib }}M {{ agent_compute_swapfile }} && chmod 0600 {{ agent_compute_swapfile }} && mkswap {{ agent_compute_swapfile }}"]
+  changed_when: true
+  when: not agent_compute_swap.stat.exists
+
+- name: Mount the swap file at boot
+  ansible.posix.mount:
+    src: "{{ agent_compute_swapfile }}"
+    path: none
+    fstype: swap
+    opts: sw
+    state: present
+
+- name: Read the active swap
+  ansible.builtin.command:
+    argv: [swapon, --show=NAME, --noheadings]
+  register: agent_compute_swap_active
+  changed_when: false
+  check_mode: false
+
+- name: Turn the swap file on
+  ansible.builtin.command:
+    argv: [swapon, "{{ agent_compute_swapfile }}"]
+  changed_when: true
+  when: agent_compute_swapfile not in agent_compute_swap_active.stdout_lines and not ansible_check_mode

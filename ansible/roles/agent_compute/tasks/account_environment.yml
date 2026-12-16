@@ -1,0 +1,38 @@
+---
+# The layout's environment of one account, in that account's own files: the shared values and its own caches. The
+# global profile script carries only the shared values (tasks/layout.yml).
+- name: Write the caches of {{ agent_compute_account }} for its login shells
+  ansible.builtin.blockinfile:
+    path: "/home/{{ agent_compute_account }}/.profile"
+    create: true
+    owner: "{{ agent_compute_account }}"
+    group: "{{ agent_compute_account }}"
+    mode: "0644"
+    marker: "# {mark} homelab-iac agent_compute layout"
+    block: |
+      {% for name, value in agent_layout_account_environment.items() %}
+      export {{ name }}={{ value | replace('{account}', agent_compute_account) | quote }}
+      {% endfor %}
+
+- name: Create the environment.d directory of {{ agent_compute_account }}
+  ansible.builtin.file:
+    path: "/home/{{ agent_compute_account }}/.config/environment.d"
+    state: directory
+    owner: "{{ agent_compute_account }}"
+    group: "{{ agent_compute_account }}"
+    mode: "0755"
+
+- name: Write the layout's environment for the user units of {{ agent_compute_account }}
+  ansible.builtin.copy:
+    dest: "/home/{{ agent_compute_account }}/.config/environment.d/60-dokulab-layout.conf"
+    owner: "{{ agent_compute_account }}"
+    group: "{{ agent_compute_account }}"
+    mode: "0644"
+    content: |
+      # Managed by homelab-iac (ansible/roles/agent_compute) from ansible/vars/agent-layout.yml.
+      {% for name, value in agent_layout_environment.items() %}
+      {{ name }}={{ value }}
+      {% endfor %}
+      {% for name, value in agent_layout_account_environment.items() %}
+      {{ name }}={{ value | replace('{account}', agent_compute_account) }}
+      {% endfor %}

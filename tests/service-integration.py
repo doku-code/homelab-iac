@@ -55,6 +55,7 @@ NO_CARD = {
     "accessibility-service": "the access probes (TASK-104); the accessibility dashboard in Grafana stays",
     "ci-runners-service": "the Forgejo Actions runner VMs",
     "validation-guest-service": "the merge gate's validation guest (TASK-118)",
+    "agent-compute-service": "the headless orchestration VM agent-compute-01 (#595); no card without the operator's approval",
 }
 
 # The same kind of mechanism by directory, where it runs a CronJob without a route (which would otherwise ask for an

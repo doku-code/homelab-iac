@@ -64,8 +64,9 @@ clean() { LC_ALL=C tr -d '\000-\010\013-\037\177' | LC_ALL=C sed -u ':a; s/\xc2[
 # Every MERGE_GATE_* and LEAD_INTEGRATE_* variable set for this run changes what it checks or where (the gate's PATH
 # and interpreter, the roots searched for strays, the addresses the steps unit may not reach, ...): named in a NOTE
 # and in the stamp (env_override=<name>), never with its value (MERGE_GATE_PUBLIC_IPV4 is the site's address).
+# LEAD_WORKTREES_ROOT (#595: where the integration worktrees go) is recorded the same way.
 env_overrides=()
-mapfile -t env_overrides < <(compgen -e | LC_ALL=C grep -E '^(MERGE_GATE|LEAD_INTEGRATE)_[A-Za-z0-9_]*$' | LC_ALL=C sort || true)
+mapfile -t env_overrides < <(compgen -e | LC_ALL=C grep -E '^((MERGE_GATE|LEAD_INTEGRATE)_[A-Za-z0-9_]*|LEAD_WORKTREES_ROOT)$' | LC_ALL=C sort || true)
 [[ ${#env_overrides[@]} == 0 ]] \
   || echo "lead-integrate: NOTE environment overrides for this run (names only, recorded in the stamp): ${env_overrides[*]}"
 # Git's own environment changes what every git call below sees (GIT_DIR, GIT_WORK_TREE, GIT_INDEX_FILE, GIT_NAMESPACE,
@@ -203,6 +204,16 @@ fi
 
 repo=$(git rev-parse --show-toplevel)
 cd "$repo"
+# Where the integration worktrees go (#595): $LEAD_WORKTREES_ROOT/<path under ~/repos> where the layout sets it
+# (agent-compute-01, ansible/vars/agent-layout.yml), the checkout's .local/integrate otherwise. lead-cleanup.sh derives
+# the same path the same way.
+integrate_root=$repo/.local/integrate
+if [[ -n ${LEAD_WORKTREES_ROOT:-} ]]; then
+  # Keyed by the checkout's path under ~/repos (<repository> or <org>/<repo>): two repositories of the same name differ.
+  [[ $repo == "$HOME"/repos/?* ]] || die "LEAD_WORKTREES_ROOT is set but $repo is not under $HOME/repos, where the layout keeps every checkout"
+  integrate_root=$LEAD_WORKTREES_ROOT/${repo#"$HOME"/repos/}
+fi
+[[ $integrate_root == /* && $integrate_root != *..* ]] || die "LEAD_WORKTREES_ROOT must be an absolute path without '..'"
 # Drivers off for every git call of this script (exported once: helper functions and the worktree's git inherit it).
 # The worktree merge, the fast-forward and any diff of this script handle the candidate's content as the lead, and a
 # .gitattributes can name any driver that some scope configures (on the workstation /etc/gitconfig configures git-lfs
@@ -263,7 +274,7 @@ neutralize
 [[ $(git symbolic-ref -q --short HEAD || true) == main ]] || die "the checkout is not on main"
 git diff --quiet HEAD -- || die "the main checkout has uncommitted changes to tracked files"
 stamps=$repo/.local/merge-gate
-mkdir -p "$stamps" "$repo/.local/integrate"
+mkdir -p "$stamps" "$integrate_root"
 # One integration at a time: runs are cleaned up between them. The time until both locks are held is the run's queue
 # time in the report (both are taken without waiting today: another run stops this one).
 queue_start=${EPOCHREALTIME//[.,]/}
@@ -555,7 +566,7 @@ for module in pkgutil.walk_packages(harness.__path__, "harness."):
     importlib.import_module(module.name)
 PY
 
-wt=$repo/.local/integrate/$(printf '%s' "$ref" | tr -c 'A-Za-z0-9._-' '-')-$(date +%Y%m%d%H%M%S)
+wt=$integrate_root/$(printf '%s' "$ref" | tr -c 'A-Za-z0-9._-' '-')-$(date +%Y%m%d%H%M%S)
 # Hooks: every git call that checks out or merges (this one's post-checkout, the merge, the amend, the fast-forward's
 # post-merge) runs with core.hooksPath=/dev/null; only the final push runs the installed pre-push hook, which requires
 # the stamp.

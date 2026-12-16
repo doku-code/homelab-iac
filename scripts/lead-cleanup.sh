@@ -121,6 +121,15 @@ repo=$(git_ rev-parse --show-toplevel 2>/dev/null) || refuse "run it in the lead
 [[ $(git_ -C "$repo" rev-parse --path-format=absolute --git-dir) == "$(git_ -C "$repo" rev-parse --path-format=absolute --git-common-dir)" ]] \
   || refuse "run it in the lead's main checkout, not in a worktree"
 g() { git_ -C "$repo" "$@"; }
+# The integration worktrees' directory, derived as lead-integrate.sh derives it (#595): $LEAD_WORKTREES_ROOT/<repository>
+# where the layout sets it (agent-compute-01, ansible/vars/agent-layout.yml), the checkout's .local/integrate otherwise.
+integrate_root=$repo/.local/integrate
+if [[ -n ${LEAD_WORKTREES_ROOT:-} ]]; then
+  # Keyed by the checkout's path under ~/repos (<repository> or <org>/<repo>): two repositories of the same name differ.
+  [[ $repo == "$HOME"/repos/?* ]] || die "LEAD_WORKTREES_ROOT is set but $repo is not under $HOME/repos, where the layout keeps every checkout"
+  integrate_root=$LEAD_WORKTREES_ROOT/${repo#"$HOME"/repos/}
+fi
+[[ $integrate_root == /* && $integrate_root != *..* ]] || die "LEAD_WORKTREES_ROOT must be an absolute path without '..'"
 # Drivers off for every git call: `git status` in an integration worktree reads candidate content as the lead, and a
 # .gitattributes there can name any filter, textconv or merge driver some scope configures (git-lfs in
 # /etc/gitconfig). The same overrides as lead-integrate.sh, copied verbatim (tests/lead-cleanup.py compares the two
@@ -200,7 +209,7 @@ gate_check() {
 worktrees_part() {
   local main integrate integrate_real now
   main=$(g rev-parse --verify -q 'refs/heads/main^{commit}') || refuse "no branch main in $repo"
-  integrate=$repo/.local/integrate
+  integrate=$integrate_root
   integrate_real=$integrate
   [[ -d $integrate && ! -L $integrate ]] && integrate_real=$(cd -- "$integrate" && pwd -P)
   now=$(date +%s)

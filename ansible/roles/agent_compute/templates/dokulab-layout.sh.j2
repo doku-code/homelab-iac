@@ -1,0 +1,5 @@
+# Managed by homelab-iac (ansible/roles/agent_compute) from ansible/vars/agent-layout.yml; edit that file instead.
+# The orchestration's paths (docs/guides/agent-compute.md "Layout"), the same for every account.
+{% for name, value in agent_layout_environment.items() %}
+export {{ name }}={{ value | quote }}
+{% endfor %}

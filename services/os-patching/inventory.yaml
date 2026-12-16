@@ -211,6 +211,27 @@ classes:
     not_managed:
       - snaps refresh on their own schedule (snapd), outside apt and this report
 
+  - id: orchestration-vm
+    title: Headless orchestration VM
+    os: Ubuntu Server 26.04, VM
+    members:
+      - {group: agent_compute}
+    mechanism: unattended-upgrades
+    source: Ubuntu's default (security origin) of the cloud image; role agent_compute does not change it
+    verified: false
+    owner: operator
+    restarts: >-
+      No automatic reboot. agent-compute-01 (#595, not applied yet) takes over the lead, the workers, the merge gate's
+      local runs and the orchestration's timers from mgmt-control-01: a reboot stops every session; reboot between
+      sessions, never during a gate run.
+    window: none defined
+    proposal: when no session is active, at least monthly
+    pending_reboot: /run/reboot-required (Ubuntu sets it); running against newest installed kernel
+    last_patch: /var/lib/apt/periodic/upgrade-stamp; dpkg.log
+    collected: true
+    not_managed:
+      - snaps refresh on their own schedule (snapd), outside apt and this report
+
   - id: disposable-vms
     title: Disposable and recovery VMs
     os: Debian 13 (cloud image), short-lived
