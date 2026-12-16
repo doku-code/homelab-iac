@@ -566,6 +566,11 @@ jobs:
       - name: Test the OpenProject export offline
         run: .venv/bin/python tests/openproject-export.py
 
+      # The lead's OpenProject helper (scripts/openproject_lead.py): every subcommand, the workflow-status refusal, the
+      # refused transition and the secret-free output, against an in-memory transport.
+      - name: Test the lead's OpenProject helper offline
+        run: .venv/bin/python tests/openproject-lead.py
+
       # Before a merge, not only when the export publishes on main: credential patterns, links, domains (TASK-088), the
       # retired Forgejo-wiki publication and the Wiki tab tool against a fake Forgejo (TASK-111).
       # The chart part prints SKIPPED where helm is not installed; no credential, no network for the export.

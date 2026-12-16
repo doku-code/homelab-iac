@@ -6,11 +6,11 @@ type: guide
 status: current
 importance: 4
 created: 2026-12-04
-updated: 2026-12-13
+updated: 2026-12-14
 last_verified: 2026-12-04
 tags: [guide, agents, orchestration, claude-code]
 topics: [orchestration, delegation, subagents, background-sessions, worktrees, backlog, session-recovery, intake, worker-broker, messages, merge-gate, renovate]
-source_paths: [CLAUDE.md, .claude/settings.json, .claude/worker-settings.json, scripts/agent-worker.sh, ansible/roles/agent_worker, scripts/openproject_ready.py, scripts/openproject_cycle.py, scripts/openproject_dispatch.py, services/openproject/agents.yaml, scripts/openproject-export.py, scripts/lead-integrate.sh, scripts/lead-cleanup.sh, scripts/merge-gate.sh, scripts/merge-gate-steps.py, scripts/merge-gate-report.py, scripts/merge-gate-remote.sh, scripts/install-hooks.sh, .githooks/pre-push]
+source_paths: [CLAUDE.md, .claude/settings.json, .claude/worker-settings.json, scripts/agent-worker.sh, ansible/roles/agent_worker, scripts/openproject_ready.py, scripts/openproject_cycle.py, scripts/openproject_dispatch.py, services/openproject/agents.yaml, scripts/openproject-export.py, scripts/openproject_lead.py, scripts/lead-integrate.sh, scripts/lead-cleanup.sh, scripts/merge-gate.sh, scripts/merge-gate-steps.py, scripts/merge-gate-report.py, scripts/merge-gate-remote.sh, scripts/install-hooks.sh, .githooks/pre-push]
 related: [M016, TASK-047, TASK-048, TASK-056, TASK-064, TASK-097, GUIDE-handoff, GUIDE-plane, GUIDE-agent-worker-rules, GUIDE-openproject-cutover-runbook, ADR-021, ADR-030, ARCH-dokulab-program, REF-claude-code-2-1-335-cleanupperioddays-and-what-bounds-a-work]
 ---
 
@@ -172,6 +172,15 @@ milestones as versions shared from the parent.
 - `make openproject-export` writes a readable copy of every work package of the hierarchy (fields, relations,
   comments with author and time, attachments' digests) to `.local/openproject-export/`, readable without OpenProject.
   It replaced Plane's export.
+- **The lead's helper**, `scripts/openproject_lead.py` (test: `tests/openproject-lead.py`), writes and reads one work
+  package at a time as the lead's service account: `new` (project, status, priority, subject, description file,
+  `--parent`, `--blocked-by`, `--assignee`, `--label`, `--notify`), `note` (a free comment from a file), `status`,
+  `state`, `desc`, `setdesc`, `last` and `operator` (the operator's open work packages). `new` and `status` accept
+  only the statuses declared in `services/openproject/structure.yaml` (OpenProject's seeded `New` and `In progress`
+  have no way out in the workflow); `status` asks the work package's form first and prints the allowed statuses when the
+  transition is refused. Failures are one line, never a token or a response body. Run it directly, as the Make targets'
+  comments do for the secret store: `doku-secrets … run /openproject-lead -- env OPENPROJECT_URL=… .venv/bin/python
+  scripts/openproject_lead.py <command> …`; a two-line local wrapper may keep the short `op.py` name.
 - **Plane** is decommissioned (TASK-126): the repository deploys, synchronizes and relays nothing of Plane's; its
   final state is in the encrypted recovery archive ([Plane's decommissioning](plane-decommissioning.md)).
 - **The cycle**: each loop iteration starts with `make openproject-cycle` (below). Nothing in a work package is an
