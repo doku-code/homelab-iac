@@ -142,12 +142,22 @@ class World:
         return subprocess.run(["git", *args], cwd=cwd or self.repo, env=self.env, check=True, text=True,
                               capture_output=True).stdout.strip()
 
-    def worktree(self, name: str, commit: bool = False, at: str = "main") -> Path:
+    def worktree(self, name: str, commit: bool = False, at: str = "main", own: str | None = "candidate") -> Path:
         path = self.repo / ".local/integrate" / name
         self.git("worktree", "add", "-q", "--detach", str(path), at)
         if commit:
             self.git("commit", "-q", "--allow-empty", "-m", f"work in {name}", cwd=path)
+        if own:
+            self.own(path, own)
         return path
+
+    def own(self, path: Path, purpose: str = "candidate"):
+        """Record a worktree as lead-integrate.sh does: a gate candidate whose run passed, or a prepared review one."""
+        if purpose == "candidate":
+            record(self, path, "running", pid=999999999)
+            record(self, path, "integrated", purpose="-")
+        else:
+            record(self, path, "prepared", purpose="review")
 
     def run(self, *args, check_rc=None) -> subprocess.CompletedProcess:
         done = subprocess.run(["bash", str(SCRIPT), *args], cwd=self.repo, env=self.env, text=True, capture_output=True)
@@ -204,7 +214,7 @@ def row_of(out: str, path) -> str:
 def test_worktrees_and_branches():
     w = World("part1")
     merged = w.worktree("merged")
-    unmerged = w.worktree("unmerged", commit=True)
+    unmerged = w.worktree("unmerged", commit=True, own="review")
     named = w.worktree("named", commit=True)
     dirty = w.worktree("dirty")
     (dirty / "notes.txt").write_text("not committed")
@@ -221,7 +231,7 @@ def test_worktrees_and_branches():
     (target / "keep.txt").write_text("the link's target stays")
     venv = w.worktree("venv")
     (venv / ".venv").symlink_to(target)
-    odd = w.worktree("-dash\nnewline")
+    odd = w.worktree("-dash\nnewline", own=None)  # a path the record refuses: never owned, so never removed alone
     # an ignored entry outside the caches keeps it: `git worktree remove` without --force would delete ignored files
     (w.repo / ".git/info/exclude").write_text("build/\n__pycache__/\n")
     ignored = w.worktree("ignored")
@@ -231,9 +241,11 @@ def test_worktrees_and_branches():
     w.git("branch", "task/merged-here")
     on_merged = w.repo / ".local/integrate/on-merged"
     w.git("worktree", "add", "-q", str(on_merged), "task/merged-here")
+    w.own(on_merged)
     w.git("branch", "task/open-here")
     on_open = w.repo / ".local/integrate/on-open"
     w.git("worktree", "add", "-q", str(on_open), "task/open-here")
+    w.own(on_open, "review")
     w.git("commit", "-q", "--allow-empty", "-m", "not merged", cwd=on_open)
     # a HEAD git cannot read: the commit's object is gone ("Not a valid commit name")
     lost = w.worktree("lost", commit=True)
@@ -265,16 +277,15 @@ def test_worktrees_and_branches():
     assert "would remove the registration" in row_of(out, gone)
     assert "reported (only below .local/integrate" in row_of(out, gone_elsewhere)
     assert "would remove" in row_of(out, venv)
-    assert "would remove" in line_of(out, "/integrate/-dash?newline ")
+    assert "unclassified" in line_of(out, "/integrate/-dash?newline ") and "no record" in line_of(out, "/integrate/-dash?newline ")
     assert "ignored entries outside the caches (1: build/)" in row_of(out, ignored)
     assert "would remove" in row_of(out, on_merged)
     # its commit is on its branch: kept-by-ref, the retention delay waived by --name
     assert "kept-by-ref refs/heads/task/open-here" in row_of(out, on_open) and "would remove" in row_of(out, on_open)
     assert "HEAD unreadable" in row_of(out, lost) or "status unreadable" in row_of(out, lost), row_of(out, lost)
-    assert "would delete (-d)" in line_of(out, "branch task/merged-here ")
-    assert "kept: not contained in main" in line_of(out, "branch task/open-here ")
-    assert "would delete (-d)" in line_of(out, "branch cand/done ")
-    assert "would delete (-d)" in line_of(out, "branch cand/amb ")
+    assert "branch task/merged-here" not in out and "branch task/open-here" not in out, "not a candidate prefix, not named"
+    assert "deletable (-d): --delete-branches --name cand/done" in line_of(out, "branch cand/done ")
+    assert "deletable (-d)" in line_of(out, "branch cand/amb ")
     assert "kept: checked out in" in line_of(out, "branch cand/held ")
     assert "kept: not contained in main" in line_of(out, "branch cand/open ")
     assert "branch task/other" not in out
@@ -282,15 +293,16 @@ def test_worktrees_and_branches():
     assert re.search(r"free space on \S+: before [0-9.]+[KMGTP]?B, after [0-9.]+[KMGTP]?B", out), out
     # the default output: the summary, no per-worktree rows
     plain = w.run(check_rc=0).stdout
-    assert str(merged) not in plain and re.search(r"releasable +4 ", plain), plain
+    assert str(merged) not in plain and re.search(r"releasable +3 ", plain), plain  # merged, venv, on-merged
+    assert re.search(r"unclassified +1 ", plain) and "none deleted by this run; deletable 2" in plain, plain
     assert "not examined by design: .local/pbs .local/recovery" in plain and "*.tfstate*" in plain, plain
     assert re.search(r"kept .*retention 2", plain), plain  # on-open and unmerged wait out the delay without --name
 
     applied = w.run("--apply", "--verbose", "--name", "on-open", check_rc=0)
     out = applied.stdout
-    for gone_path in (merged, venv, odd, on_merged, on_open):
+    for gone_path in (merged, venv, on_merged, on_open):
         assert not gone_path.exists(), f"{gone_path} still there\n{out}"
-    for kept in (unmerged, named, dirty, locked, lost, ignored):
+    for kept in (unmerged, named, dirty, locked, lost, ignored, odd):
         assert kept.exists(), f"{kept} removed\n{out}"
     assert (ignored / "build/out").exists()
     assert (dirty / "notes.txt").exists()
@@ -299,10 +311,8 @@ def test_worktrees_and_branches():
     assert "/integrate/gone" not in listed, "the gone directory's registration was not reconciled"
     assert str(gone_elsewhere) in listed, "a missing worktree outside .local/integrate lost its registration"
     branches = w.git("branch", "--format=%(refname:lstrip=2)").split("\n")
-    assert "cand/done" not in branches and "cand/held" in branches and "cand/open" in branches, branches
-    assert "cand/amb" not in branches and "cand/amb" in w.git("tag"), branches
-    assert "task/other" in branches and "main" in branches
-    assert "task/merged-here" not in branches and "task/open-here" in branches, branches
+    for b in ("cand/done", "cand/amb", "cand/held", "cand/open", "task/other", "main", "task/merged-here", "task/open-here"):
+        assert b in branches, f"{b}: the worktrees' run deleted a branch\n{branches}"
     assert not w.sudo_log.exists(), "part 1 used sudo"
     # each removal recorded; the odd name (a newline) cannot be: said, not recorded
     states = {(r[1], r[2]) for r in records(w)}
@@ -322,6 +332,29 @@ def test_worktrees_and_branches():
     w.run("--name", "cand/open", check_rc=1)
     w.run("--apply", "--name", "cand/open", check_rc=1)
     assert "cand/open" in w.git("branch", "--format=%(refname:lstrip=2)")
+
+    # Branches are deleted only by a --delete-branches run, only the named ones, -d, merged, checked out nowhere; that run
+    # removes no worktree and writes no record. A branch named in an ordinary run is refused.
+    w.git("branch", "cand/later")
+    refused = w.run("--apply", "--name", "cand/later", check_rc=1).stdout
+    assert "a branch is deleted only by a --delete-branches run" in refused and "cand/later" in w.git("branch"), refused
+    assert w.run("--delete-branches").returncode == 2 and w.run("--delete-branches", "--count").returncode == 2
+    keep_me = w.worktree("merged-again")  # releasable, but this run is about branches
+    lines = records(w)
+    dry = w.run("--delete-branches", "--name", "cand/done", "--name", "task/merged-here", "--verbose", check_rc=0).stdout
+    assert "would delete (-d)" in line_of(dry, "branch cand/done ") and "would delete (-d)" in line_of(dry, "branch task/merged-here ")
+    assert "deletable (-d)" in line_of(dry, "branch cand/amb "), "not named: not deleted"
+    done = w.run("--apply", "--delete-branches", "--name", "cand/done", "--name", "cand/amb", "--name", "task/merged-here",
+                 "--verbose", check_rc=0).stdout
+    branches = w.git("branch", "--format=%(refname:lstrip=2)").split("\n")
+    assert "cand/done" not in branches and "cand/amb" not in branches and "task/merged-here" not in branches, done
+    assert "cand/amb" in w.git("tag") and "cand/later" in branches and "cand/held" in branches, branches
+    assert keep_me.exists() and records(w) == lines, "a --delete-branches run removed or recorded a worktree"
+    for name, why in (("cand/open", "not contained in main"), ("cand/held", "checked out in"), ("main", "main"),
+                      ("merged-again", "takes branch names, not worktrees")):
+        out = w.run("--apply", "--delete-branches", "--name", name, "--verbose", check_rc=1).stdout
+        assert "REFUSED (named)" in out and why in out, out
+    assert "cand/open" in w.git("branch") and keep_me.exists()
 
 
 def test_caches_only():
@@ -384,10 +417,31 @@ def test_integrated_otherwise():
     w.git("add", "evil.txt", cwd=evil)
     w.git("commit", "-q", "--no-edit", cwd=evil)
     # unmerged detached HEADs: one whose commit a branch keeps, one no ref keeps
-    kept = w.worktree("kept", commit=True)
+    kept = w.worktree("kept", commit=True, own="review")
     w.git("branch", "review/kept", w.git("rev-parse", "HEAD", cwd=kept))
     orphan = w.worktree("orphan", commit=True)
+    # a commit only a remote-tracking ref keeps: not preserved (the next fetch --prune ends it)
+    remote = w.worktree("remote", commit=True, own="review")
+    w.git("update-ref", "refs/remotes/origin/remote", w.git("rev-parse", "HEAD", cwd=remote))
+    # whitespace counts: two commits in the worktree, one commit on main with the same change but one space less
+    spaces = w.worktree("spaces", at="main")
+    commit_file(spaces, "s1.txt", "x  y\n", "s1")
+    commit_file(spaces, "s2.txt", "z\n", "s2")
+    (w.repo / "s1.txt").write_text("x y\n")
+    (w.repo / "s2.txt").write_text("z\n")
+    w.git("add", "s1.txt", "s2.txt")
+    w.git("commit", "-q", "-m", "s1 and s2, one space less")
+    single = w.worktree("single", at="main~1")
+    commit_file(single, "s3.txt", "p  q\n", "s3")
+    (w.repo / "s3.txt").write_text("p q\n")
+    w.git("add", "s3.txt")
+    w.git("commit", "-q", "-m", "s3, one space less")
+    objects = sorted(str(f) for f in (w.repo / ".git/objects").rglob("*"))
     out = w.run("--verbose", check_rc=0).stdout
+    assert sorted(str(f) for f in (w.repo / ".git/objects").rglob("*")) == objects, "the dry run wrote objects"
+    assert "not integrated: 1 commit(s)" in row_of(out, remote), row_of(out, remote)
+    assert "not integrated: 2 commit(s)" in row_of(out, spaces), row_of(out, spaces)
+    assert "not integrated: 1 commit(s)" in row_of(out, single), row_of(out, single)
     assert "patch-equivalent" in row_of(out, squash) and "would remove" in row_of(out, squash), row_of(out, squash)
     assert "patch-equivalent" in row_of(out, picked) and "would remove" in row_of(out, picked), out
     assert "gate-merge" in row_of(out, gate) and "would remove" in row_of(out, gate)
@@ -411,10 +465,10 @@ def test_superseded_candidates():
     w.git("checkout", "-q", "-b", "worker/wp-77", "main")
     w.git("commit", "-q", "--allow-empty", "-m", "first revision")
     w.git("checkout", "-q", "main")
-    cand = w.worktree("cand-wp-77-1")
+    cand = w.worktree("cand-wp-77-1", own=None)
     w.git("merge", "-q", "--no-ff", "--no-edit", "-m", "merge: worker/wp-77", "worker/wp-77", cwd=cand)
     merge = w.git("rev-parse", "HEAD", cwd=cand)
-    unrecorded = w.worktree("cand-old")
+    unrecorded = w.worktree("cand-old", own=None)
     w.git("merge", "-q", "--no-ff", "--no-edit", "-m", "merge: worker/wp-77", "worker/wp-77", cwd=unrecorded)
     old = int(time.time()) - 10 * 86400
     record(w, cand, "running", ref="worker/wp-77", base=base, wp=77, pid=1, when=old)
@@ -487,8 +541,10 @@ def test_in_use_and_operations():
 
 
 def test_scope_and_paths():
-    """Every registered worktree of the repository, outside .local/integrate too; a path through a symbolic link, one
-    in a protected area, and a name that is no registered worktree are never acted on."""
+    """Every registered worktree of the repository is examined, outside .local/integrate too, but only one below it with
+    a record of lead-integrate.sh goes on its own: the others (by hand, Claude Code's .claude/worktrees, outside the
+    checkout) are unclassified until the lead names them (a full path; a bare name only below .local/integrate). A path
+    through a symbolic link, one in a protected area, and a name that is no registered worktree are never acted on."""
     w = World("scope")
     scratch = w.base / "scratch"
     scratch.mkdir()
@@ -506,12 +562,27 @@ def test_scope_and_paths():
     linked_parent.symlink_to(moved)
     protected = w.repo / ".local/recovery/wt"
     w.git("worktree", "add", "-q", "--detach", str(protected), "main")
+    claude = w.repo / ".claude/worktrees/session"
+    w.git("worktree", "add", "-q", "--detach", str(claude), "main")
+    by_hand = w.worktree("review-12", own=None)
+    released = w.worktree("again")  # recorded, released, then made again by hand at the same path
+    record(w, released, "released")
     out = w.run("--verbose", check_rc=0).stdout
-    assert f"outside {scratch}" in row_of(out, outside) and "would remove" in row_of(out, outside)
+    assert f"outside {scratch}" in row_of(out, outside) and "unclassified" in row_of(out, outside), row_of(out, outside)
+    assert "--name <path> opts it in" in row_of(out, outside)
+    assert "checkout" in row_of(out, claude) and "unclassified" in row_of(out, claude), row_of(out, claude)
+    assert "no record of lead-integrate.sh (merged)" in row_of(out, by_hand) and "unclassified" in row_of(out, released)
     assert "path through a symbolic link" in row_of(out, via_link)
     assert "protected" in row_of(out, protected) and "not examined by design" in row_of(out, protected)
     w.run("--apply", check_rc=0)
-    assert not outside.exists() and (moved / "wt").exists() and protected.exists()
+    for p in (outside, claude, by_hand, released, moved / "wt", protected):
+        assert p.exists(), f"{p} removed without a record or a name"
+    # a bare name opts in below .local/integrate only: "review-1" names nothing there, and never the outside one
+    w.run("--apply", "--name", "review-1", check_rc=1)
+    assert outside.exists()
+    done = w.run("--apply", "--verbose", "--name", str(outside), "--name", str(claude), "--name", "review-12", check_rc=0)
+    assert not outside.exists() and not claude.exists() and not by_hand.exists(), done.stdout
+    assert released.exists() and protected.exists()
     assert w.run("--apply", "--name", str(moved / "wt"), check_rc=1).returncode == 1, "a path git does not report"
 
 
@@ -617,6 +688,112 @@ def test_count_and_json():
     assert "scripts/lead-cleanup.sh --count" in recipe and "exit $$rc" in recipe, recipe
 
 
+def python_stub(w, action: str):
+    """A python3 first on PATH that does ACTION (shell) for the worktrees' process scan, the real one otherwise."""
+    real = shutil.which("python3")
+    (w.bin / "python3").write_text(f"""#!/bin/bash
+if [[ "$*" == *"lead-worktrees process scan"* ]]; then {action}; fi
+exec {real} "$@"
+""")
+    (w.bin / "python3").chmod(0o755)
+
+
+def test_process_scan_fails_closed():
+    """A scanner that dies, is killed or prints no final line: nothing is free. A process of the account that cannot be
+    read (made non-dumpable, prctl): every worktree kept, named; one of the daemons that work from / (ssh-agent): not."""
+    w = World("scan")
+    wt = w.worktree("merged")
+    for action in ("exit 1", "kill -9 $$", "echo busy 9 1 cwd; exit 0"):
+        python_stub(w, action)
+        out = w.run("--apply", "--verbose", check_rc=0).stdout
+        assert "process check incomplete: the process scan did not complete" in row_of(out, wt), (action, out)
+        assert wt.exists()
+    (w.bin / "python3").unlink()
+    hidden = subprocess.Popen([sys.executable, "-c", NON_DUMPABLE, "worktree-editor"], cwd=wt, start_new_session=True,
+                              stdout=subprocess.PIPE)
+    agent = subprocess.Popen([sys.executable, "-c", NON_DUMPABLE, "ssh-agent"], cwd="/", start_new_session=True,
+                             stdout=subprocess.PIPE)
+    try:
+        assert hidden.stdout.readline() and agent.stdout.readline(), "the helpers did not start"
+        out = w.run("--apply", "--verbose", check_rc=0).stdout
+        assert f"process {hidden.pid} (worktree-editor) could not be read" in row_of(out, wt), out
+        assert f"process {agent.pid}" not in out, out
+        assert wt.exists()
+    finally:
+        for proc in (hidden, agent):
+            os.killpg(proc.pid, signal.SIGKILL)
+            proc.wait()
+    w.run("--apply", check_rc=0)
+    assert not wt.exists(), "released once the unreadable process is gone"
+
+
+# A process that names itself (PR_SET_NAME) and makes itself non-dumpable (PR_SET_DUMPABLE 0): its /proc links are then
+# unreadable to its own account, as an ssh-agent's are; it prints a line once it is so, then waits.
+NON_DUMPABLE = """
+import ctypes, sys, time
+libc = ctypes.CDLL(None, use_errno=True)
+libc.prctl(15, sys.argv[1].encode(), 0, 0, 0)
+assert libc.prctl(4, 0, 0, 0, 0) == 0
+print("ready", flush=True)
+time.sleep(60)
+"""
+
+
+def test_head_and_reflog():
+    """A commit made between the assessment and the removal (by a du that commits) keeps the worktree, recorded; a commit
+    only the worktree's reflog or one of its own refs (refs/worktree) holds keeps it, named as the reason."""
+    w = World("reflog")
+    moving = w.worktree("moving")
+    (w.bin / "du").write_text(f"""#!/bin/bash
+for a in "$@"; do
+  if [[ $a == {moving} ]]; then git -C "$a" commit -q --allow-empty -m "made meanwhile"; fi
+done
+exec /usr/bin/du "$@"
+""")
+    (w.bin / "du").chmod(0o755)
+    done = w.run("--apply", "--verbose", check_rc=1).stdout
+    assert "FAILED: HEAD moved since the assessment" in row_of(done, moving), done
+    assert moving.exists() and "made meanwhile" in w.git("log", "-1", "--format=%s", cwd=moving)
+    assert records(w)[-1][1:3] == [str(moving), "release-failed: HEAD moved since the assessment"], records(w)[-1]
+    (w.bin / "du").unlink()
+    # a fix committed in a detached review worktree, then another checkout: only the reflog has it
+    switched = w.worktree("switched")
+    w.git("commit", "-q", "--allow-empty", "-m", "a fix", cwd=switched)
+    w.git("checkout", "-q", "--detach", "main", cwd=switched)
+    marked = w.worktree("marked")
+    w.git("commit", "-q", "--allow-empty", "-m", "kept by a per-worktree ref", cwd=marked)
+    w.git("update-ref", "refs/worktree/keep", "HEAD", cwd=marked)
+    w.git("checkout", "-q", "--detach", "main", cwd=marked)
+    # the ref alone holds it now (--single-worktree: --all alone would expire every worktree's HEAD reflog)
+    w.git("reflog", "expire", "--expire=now", "--single-worktree", "--all", cwd=marked)
+    assert "kept by a per-worktree ref" not in w.git("log", "-g", "--format=%s", "HEAD", cwd=marked)
+    out = w.run("--apply", "--verbose", check_rc=0).stdout
+    assert "reflog-only commits (1)" in row_of(out, switched), row_of(out, switched)
+    assert "reflog-only commits (1)" in row_of(out, marked), row_of(out, marked)
+    assert switched.exists() and marked.exists()
+    # once a branch keeps the fix, it may go (the branch stays)
+    w.git("branch", "review/fix", "HEAD@{1}", cwd=switched)
+    w.run("--apply", "--days", "0", check_rc=0)
+    assert not switched.exists() and w.git("rev-parse", "review/fix")
+
+
+def test_release_keeps_the_others_scan():
+    """One release's own process scan does not replace what the run knows about the next worktrees: a busy worktree
+    after a released one stays active, with no failed removal recorded for it."""
+    w = World("order")
+    first = w.worktree("a-first")
+    busy = w.worktree("b-busy")
+    sleeper = subprocess.Popen(["sleep", "60"], cwd=busy, start_new_session=True)
+    try:
+        time.sleep(0.3)
+        out = w.run("--apply", "--verbose", check_rc=0).stdout
+        assert not first.exists() and "active" in row_of(out, busy) and busy.exists(), out
+        assert not any(r[1] == str(busy) and r[2].startswith("release-failed") for r in records(w)), records(w)
+    finally:
+        os.killpg(sleeper.pid, signal.SIGKILL)
+        sleeper.wait()
+
+
 class HeldLock:
     """flock(1) holding LOCK in a process group of its own, released (the group killed) on exit."""
 
@@ -675,6 +852,7 @@ def test_gate_running_refuses():
     assert "cannot be opened" in done.stderr, done.stderr
     (w.repo / ".local/merge-gate").unlink()
     (w.repo / ".local/merge-gate").mkdir()
+    w.own(merged)  # its record went with the directory: without one it would be unclassified
     # the gate root's lock exists but cannot be opened (a dangling link): refused
     (w.gate / ".integrate.lock").unlink()
     (w.gate / ".integrate.lock").symlink_to(w.gate / "nothing")
@@ -692,8 +870,8 @@ def test_gate_running_refuses():
     del w.env["FAKE_LOCK_PROBE"]
     assert merged.exists()
     # units unreadable but the locks readable and free: it runs
-    w.run("--apply", check_rc=0)
-    assert not merged.exists()
+    final = w.run("--apply", "--verbose", check_rc=0)
+    assert not merged.exists(), final.stdout
 
 
 def make_dir(path: Path, content: str = "x" * 4096) -> Path:
@@ -761,7 +939,7 @@ def test_workers_area():
     assert "not a cache shape" in line_of(out, "/-dash/.venv ")
     assert "not a cache shape" in line_of(out, "/nl?x/.venv ")
     assert "not the cache shape" in line_of(out, "clone-c/.local/tofu-check ")
-    assert "would remove" in line_of(out, ".verify.abcd1234 ")
+    assert "older than a day" in line_of(out, ".verify.abcd1234 ") and "kept (reported)" in line_of(out, ".verify.abcd1234 ")
     assert "younger than a day" in line_of(out, ".verify.efgh5678 ")
     assert "would remove" in line_of(out, "aaaaaaaa/tmp ")
     assert "session blocked" in line_of(out, "bbbbbbbb/tmp ")
@@ -769,11 +947,11 @@ def test_workers_area():
     assert ".git/sub" not in out and ".relay" not in out
 
     w.run("workers", "--apply", "--keep", "clone-keep", check_rc=0)
-    for gone in (venv_a, tofu_a, tofu_wt, old_verify, done_tmp):
+    for gone in (venv_a, tofu_a, tofu_wt, done_tmp):
         assert not gone.exists(), f"{gone} still there"
     assert (target / "file").exists(), "clone-c's kept tofu-check link points at clone-b's .venv: it stays"
     assert not (wt / ".venv").is_symlink(), "the link stays"
-    for kept in (deep, live, keep, dash, newline, new_verify, relay, live_tmp, odd_job, a / "clone-a/.git/sub/.venv"):
+    for kept in (deep, live, keep, dash, newline, old_verify, new_verify, relay, live_tmp, odd_job, a / "clone-a/.git/sub/.venv"):
         assert kept.exists(), f"{kept} removed"
     assert tofu_link.is_symlink()
     assert (jobs / "aaaaaaaa/state.json").exists() and (jobs / "aaaaaaaa/timeline.jsonl").exists()

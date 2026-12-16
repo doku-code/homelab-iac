@@ -14,21 +14,30 @@
 #
 # A worktree is releasable only when every check holds; the first that fails is its reason:
 #   registered by `git worktree list --porcelain` for this repository; not in a protected area; its directory present
-#   and its registered path its real path (no symbolic link on the way); not locked; no process with its cwd or an
-#   open file in it (/proc; a process of the lead's own account that cannot be read: kept, the check is incomplete);
-#   its own toplevel, its admin directory this repository's; no merge, rebase, cherry-pick, revert, bisect, sequencer or
-#   index lock in progress; no assume-unchanged or skip-worktree entry; no tracked modification; no untracked entry
-#   (except a .venv link, which goes first, as a link); no ignored entry outside the regenerable caches (lw_regenerable,
-#   the allowlist the clones part uses; .terraform excluded here: backend state can live there);
-#   and its HEAD integrated or preserved (lw_content): `merged` (an ancestor of main); `gate-merge` (a merge commit the
+#   and its registered path its real path (no symbolic link on the way); not locked; no process with its cwd, root or an
+#   open file in it (/proc; a process that cannot be read and could be there makes the check incomplete: see
+#   lw_scan_processes); its own toplevel, its admin directory this repository's; no mount point at or below it; no
+#   merge, rebase, cherry-pick, revert, bisect, sequencer or index lock in progress; no assume-unchanged or skip-worktree
+#   entry; no tracked modification; no untracked entry (except a .venv link, which goes first, as a link); no ignored
+#   entry outside the regenerable caches (lw_regenerable, the allowlist the clones part uses; .terraform excluded here:
+#   backend state can live there);
+#   its HEAD integrated or preserved (lw_content): `merged` (an ancestor of main); `gate-merge` (a merge commit the
 #   gate made, by its record, or that git's own merge of its parents reproduces exactly, whose other commits qualify);
-#   `patch-equivalent` (each commit that removal would leave unreachable has its patch in main, `git cherry`, or the
-#   whole range does: a squash); `kept-by-ref <ref>` (each such commit is reachable from a branch, tag or remote-tracking
-#   ref, which this tooling never deletes unless it is merged). A gate candidate whose own commits are kept only by a
-#   ref (superseded) is releasable only when a later candidate of the same work package, by the record, is in main;
-#   without a record it is `unclassified`. A retention delay (lw_days) then holds back a worktree the gate kept after a
-#   failure or interruption, a prepared review worktree, and a `kept-by-ref` one, counted from the later of its record
-#   and its last Git activity; `--name` waives the delay and nothing else.
+#   `patch-equivalent` (each commit that removal would leave unreachable has its patch in main byte for byte, patch-id
+#   --verbatim, or the whole range does: a squash); `kept-by-ref <ref>` (each such commit is reachable from a branch or
+#   tag, which this tooling never deletes unless it is merged and named; a remote-tracking ref does not count). A gate
+#   candidate whose own commits are kept only by a ref (superseded) is releasable only when a later candidate of the
+#   same work package, by the record, is in main; without a record it is `unclassified`;
+#   the same for what only the worktree holds, which removal deletes (lw_reflog): each commit of its HEAD reflog and of
+#   its refs/worktree, refs/bisect and refs/rewritten is in main, on a branch or tag, reachable from HEAD, an accepted
+#   merge or patch-equivalent;
+#   owned: below .local/integrate with a live record of lead-integrate.sh (the gate's or prepare's), or named by the lead
+#   (its full path; below .local/integrate also its directory's name); otherwise `unclassified`;
+#   and a retention delay (lw_days) then holds back a worktree the gate kept after a failure or interruption, a
+#   prepared review worktree, and a `kept-by-ref` one, counted from the later of its record and its last Git activity;
+#   naming it waives the delay and nothing else.
+# lw_release reads the processes, the status, HEAD (still the assessed commit) and the reflog again before `git worktree
+# remove` (never --force). Nothing here deletes a branch.
 lw_cache_names=(.venv __pycache__ .pytest_cache .terraform node_modules)
 # Never looked into: the bootstrap and recovery material and the operator's state; a worktree registered inside one is
 # listed as "protected", nothing else.
@@ -64,7 +73,8 @@ lw_init() {  # lw_init <repo>: the repository, its common directory, main, the r
   lw_main=$(lw_git -C "$lw_repo" rev-parse --verify -q 'refs/heads/main^{commit}') || return 1
   lw_records=$lw_repo/.local/merge-gate/worktrees.tsv
   lw_now=$(date +%s)
-  declare -gA lw_named=()
+  declare -gA lw_named=() lw_busy=() lw_incomplete_of=()
+  lw_proc_incomplete=""
 }
 
 lw_text() {  # a record field: no control character, at most 200 bytes, '-' when empty
@@ -115,7 +125,9 @@ lw_load_records() {
       lw_r_wp[$path]=$wp lw_r_pid[$path]=$pid lw_r_commits[$path]="" lw_r_error[$path]=""
     fi
     lw_r_state[$path]=$state lw_r_time[$path]=$when
-    [[ $commit == - ]] || lw_r_commits[$path]+=" $commit"
+    # the gate's own commits (lw_merge_ok's "recorded"): only from the lines lead-integrate.sh writes about its run;
+    # a cleanup's released/release-failed/gone line names whatever HEAD was then, a commit of anyone's
+    case $state in integrated|interrupted|failed:*) [[ $commit == - ]] || lw_r_commits[$path]+=" $commit" ;; esac
     [[ $wp == - || ${lw_r_wp[$path]} != - ]] || lw_r_wp[$path]=$wp
     case $state in
       release-failed:*) lw_r_error[$path]=${state#release-failed: } ;;
@@ -143,62 +155,178 @@ lw_list_worktrees() {
   return 0
 }
 
-# Processes with their cwd, root or an open file at or below one of the paths: lw_busy[path]="pid <n> (<what>)";
-# lw_proc_incomplete names a process of the lead's own account that could not be read (then nothing is "free").
-lw_scan_processes() {  # lw_scan_processes <path>...
-  declare -gA lw_busy=()
+# Processes with their cwd, root or an open file at or below one of the paths: lw_busy[path]="pid <n> (<what>)".
+# A process whose links cannot be read and that could be in a path makes the check incomplete, for every path
+# (lw_proc_incomplete) or for the paths it could reach (lw_incomplete_of[path]); nothing is then "free":
+#   - a process of the lead's own account (a non-dumpable one), except the daemons in lw_unreadable_ok;
+#   - a root process started from the lead's account (an ancestor of this account's: `sudo -i`, `sudo bash`), except
+#     the same daemons; a root process the system started (a service, a kernel thread) is not considered;
+#   - a process of another account, for a path that account can reach (no directory of the lead's on the way that
+#     denies it the search permission: the lead's home, 0750 with a group of the lead alone, shields its checkout);
+#   - anything the scanner does not expect (an error, a scanner that dies or prints no final `complete`).
+# lw_unreadable_ok (work package 590, measured read-only on the workstation 2026-12-16: the lead's account runs two
+# ssh-agent, and the only root process descended from it is a fusermount3 under gvfsd-fuse): daemons that make
+# themselves non-dumpable and work from / by construction (ssh-agent chdirs to / when it daemonizes; fusermount3's
+# auto-unmount helper runs from /). Matched by the process's name (comm): a process of the lead's own account could
+# take that name, which this check does not defend against (it guards against accidents, not against the lead).
+lw_unreadable_ok=(ssh-agent fusermount3)
+lw_scan_processes() {  # lw_scan_processes <path>...: fills the caller's lw_busy, lw_incomplete_of, lw_proc_incomplete
+  lw_busy=() lw_incomplete_of=()
   lw_proc_incomplete=""
   (($#)) || return 0
   local -a paths=("$@")
-  local line idx pid what
+  local line kind idx pid what complete=0
   while IFS= read -r line; do
-    read -r idx pid what <<<"$line"
-    if [[ $idx == incomplete ]]; then lw_proc_incomplete="process $pid ($(lw_show "$what")) of this account could not be read"; continue; fi
-    [[ $idx =~ ^[0-9]+$ && -n ${paths[idx]+x} ]] || continue
-    [[ -n ${lw_busy[${paths[idx]}]:-} ]] || lw_busy[${paths[idx]}]="pid $pid ($what)"
+    read -r kind idx pid what <<<"$line"
+    case $kind in
+      complete) complete=1 ;;
+      busy) [[ $idx =~ ^[0-9]+$ && -n ${paths[idx]+x} && -z ${lw_busy[${paths[idx]}]:-} ]] \
+              && lw_busy[${paths[idx]}]="pid $pid ($what)" ;;
+      incomplete)
+        what="process $pid ($(lw_show "$what")) could not be read"
+        if [[ $idx == all ]]; then [[ -n $lw_proc_incomplete ]] || lw_proc_incomplete=$what
+        elif [[ $idx =~ ^[0-9]+$ && -n ${paths[idx]+x} ]]; then
+          [[ -n ${lw_incomplete_of[${paths[idx]}]:-} ]] || lw_incomplete_of[${paths[idx]}]=$what
+        fi ;;
+    esac
   done < <(printf '%s\0' "${paths[@]}" | python3 -I -c '
-import os, sys
+# lead-worktrees process scan (work package 590)
+import grp, os, pwd, sys, time
 paths = [p for p in sys.stdin.buffer.read().split(b"\0") if p]
+ok_names = set(sys.argv[1:])
 me, own = os.getuid(), os.getpid()
+
+def group_of_others(gid):  # does the group hold an account other than the lead?
+    try:
+        names = set(grp.getgrgid(gid).gr_mem) | {u.pw_name for u in pwd.getpwall() if u.pw_gid == gid}
+        return bool(names - {pwd.getpwuid(me).pw_name})
+    except KeyError:
+        return True
+
+def shielded(path):  # no other non-root account can reach it: a directory of the lead'"'"'s on the way denies the search
+    cur = b""
+    for part in path.split(b"/")[1:]:
+        cur += b"/" + part
+        st = os.lstat(cur)
+        if st.st_uid == me and not st.st_mode & 0o001 and (not st.st_mode & 0o010 or not group_of_others(st.st_gid)):
+            return True
+    return False
+
+def status(pid):  # (uids, ppid, name) from /proc/<pid>/status, readable for every process; None when it ended
+    try:
+        with open(b"/proc/" + pid + b"/status", "rb") as handle:
+            fields = dict(line.split(b":", 1) for line in handle.read().splitlines() if b":" in line)
+    except FileNotFoundError:
+        return None
+    name = "".join(c if c.isalnum() or c in "._-" else "?" for c in fields[b"Name"].strip().decode("ascii", "replace")) or "?"
+    return {int(u) for u in fields[b"Uid"].split()}, fields[b"PPid"].strip(), name
+
+def from_lead(pid):  # an ancestor of the lead'"'"'s own account
+    for _ in range(64):
+        st = status(pid)
+        if st is None or pid in (b"0", b"1"):
+            return False
+        if me in st[0]:
+            return True
+        pid = st[1]
+    return True  # deeper than that: assume so
+
+open_to = [i for i, p in enumerate(paths) if not shielded(p)]
+
 def hit(target):
     for i, p in enumerate(paths):
         if target == p or target.startswith(p + b"/"):
             return i
     return None
-def comm(base):  # the name of a process whose links cannot be read (a non-dumpable one, such as an ssh-agent)
+
+def examine(pid):  # ("gone",), ("links", links) or ("denied", uids, ppid, name)
+    base = b"/proc/" + pid
+    st = status(pid)
+    if st is None:
+        return ("gone",)
     try:
-        with open(base + b"/comm", "rb") as handle:
-            return "".join(c if c.isalnum() or c in "._-" else "?" for c in handle.read(32).decode("ascii", "replace").strip()) or "?"
-    except OSError:
-        return "?"
+        links = [("cwd", os.readlink(base + b"/cwd")), ("root", os.readlink(base + b"/root"))]
+        for fd in os.listdir(base + b"/fd"):
+            try:
+                links.append(("open file", os.readlink(base + b"/fd/" + fd)))
+            except FileNotFoundError:
+                pass  # closed meanwhile
+    except FileNotFoundError:
+        return ("gone",)  # ended meanwhile
+    except PermissionError:
+        return ("denied",) + st
+    return ("links", links)
+
+def report(pid, result):
+    if result[0] == "links":
+        for what, target in result[1]:
+            i = hit(target)
+            if i is not None:
+                print("busy", i, pid.decode(), what)
+                break
+        return
+    if result[0] != "denied":
+        return
+    uids, ppid, name = result[1:]
+    if me in uids or (0 in uids and from_lead(ppid)):
+        if name not in ok_names:
+            print("incomplete all", pid.decode(), name)
+    elif 0 not in uids:
+        for i in open_to:
+            print("incomplete", i, pid.decode(), name)
+
+def matters(result):  # a denial that would make the check incomplete
+    uids, ppid, name = result[1:]
+    if me in uids or (0 in uids and from_lead(ppid)):
+        return name not in ok_names
+    return 0 not in uids and bool(open_to)
+
+pending = {}
 for pid in os.listdir(b"/proc"):
     if not pid.isdigit() or int(pid) == own:
         continue
-    base = b"/proc/" + pid
     try:
-        uid = os.stat(base).st_uid
-        links = [("cwd", os.readlink(base + b"/cwd")), ("root", os.readlink(base + b"/root"))]
-        fds = os.listdir(base + b"/fd")
-    except FileNotFoundError:
-        continue  # ended meanwhile
-    except PermissionError:
-        if uid == me:
-            print("incomplete", pid.decode(), comm(base))
-        continue  # another account: it cannot reach the lead'"'"'s checkout
-    for fd in fds:
+        result = examine(pid)
+        if result[0] == "denied" and matters(result):
+            pending[pid] = result
+        else:
+            report(pid, result)
+    except Exception as error:  # anything else: the check is incomplete, never "no process"
+        print("incomplete all", pid.decode(), type(error).__name__)
+# A process caught while it changes accounts (sudo between setuid and exec) is briefly not dumpable: asked again
+# three times; one that stays unreadable makes the check incomplete.
+for _ in range(3):
+    if not pending:
+        break
+    time.sleep(0.2)
+    for pid in list(pending):
         try:
-            links.append(("open file", os.readlink(base + b"/fd/" + fd)))
-        except FileNotFoundError:
-            pass
-        except PermissionError:
-            if uid == me:
-                print("incomplete", pid.decode(), comm(base))
-    for what, target in links:
-        i = hit(target)
-        if i is not None:
-            print(i, pid.decode(), what)
-            break
-')
+            result = examine(pid)
+        except Exception as error:
+            print("incomplete all", pid.decode(), type(error).__name__)
+            del pending[pid]
+            continue
+        if result[0] != "denied" or not matters(result):
+            report(pid, result)
+            del pending[pid]
+        else:
+            pending[pid] = result
+for pid, result in pending.items():
+    report(pid, result)
+print("complete")
+' "${lw_unreadable_ok[@]}" || true)
+  ((complete)) || lw_proc_incomplete="the process scan did not complete"
+  return 0
+}
+
+# A mount point at or below the path (`git worktree remove` would delete into it): lw_why set, status 1.
+lw_mounts_under() {  # lw_mounts_under <path>
+  local _a _b _c _d mp _rest
+  [[ -r /proc/self/mountinfo ]] || { lw_why="mount table unreadable"; return 1; }
+  while read -r _a _b _c _d mp _rest; do
+    mp=${mp//\\040/ } mp=${mp//\\011/$'\t'} mp=${mp//\\012/$'\n'} mp=${mp//\\134/\\}
+    if [[ $mp == "$1" || $mp == "$1/"* ]]; then lw_why="a mount point inside ($(lw_show "$mp"))"; return 1; fi
+  done < /proc/self/mountinfo
   return 0
 }
 
@@ -215,6 +343,7 @@ lw_status() {  # lw_status <path>
   gd=$(lw_git -C "$p" rev-parse --absolute-git-dir 2>/dev/null) || { lw_why="no admin directory"; return; }
   [[ $gd == "$lw_common/worktrees/"* && ${gd#"$lw_common/worktrees/"} != */* ]] || { lw_why="admin directory $(lw_show "$gd") is not this repository's"; return; }
   lw_gitdir=$gd
+  lw_mounts_under "$p" || return 0
   for op in MERGE_HEAD REBASE_HEAD CHERRY_PICK_HEAD REVERT_HEAD BISECT_LOG rebase-merge rebase-apply sequencer index.lock; do
     [[ -e $gd/$op || -L $gd/$op ]] && { lw_why="operation in progress ($op)"; return; }
   done
@@ -259,8 +388,29 @@ lw_merge_ok() {  # lw_merge_ok <commit> <recorded commits>: sets lw_merge_how
   read -r -a parents <<<"$(lw_git -C "$lw_repo" rev-list --parents -n 1 "$c" 2>/dev/null)" || return 1
   (( ${#parents[@]} == 3 )) || return 1
   tree=$(lw_git -C "$lw_repo" rev-parse --verify -q "$c^{tree}") || return 1
-  want=$(lw_git -C "$lw_repo" merge-tree --write-tree --no-messages "${parents[1]}" "${parents[2]}" 2>/dev/null | head -n 1) || return 1
-  [[ $want == "$tree" ]] && lw_merge_how=reproducible
+  local objects scratch
+  objects=$(lw_git -C "$lw_repo" rev-parse --path-format=absolute --git-path objects) || return 1
+  scratch=$(mktemp -d "${TMPDIR:-/tmp}/lead-worktrees.objects.XXXXXX") || return 1
+  want=$(GIT_OBJECT_DIRECTORY=$scratch GIT_ALTERNATE_OBJECT_DIRECTORIES=$objects \
+           lw_git -C "$lw_repo" merge-tree --write-tree --no-messages "${parents[1]}" "${parents[2]}" 2>/dev/null | head -n 1) || want=""
+  rm -rf -- "$scratch"
+  [[ -n $want && $want == "$tree" ]] && lw_merge_how=reproducible
+}
+
+# The commits among <commits> whose patch is in main, byte for byte (patch-id --verbatim), counting only main's commits
+# that <tips> do not have: git cherry's question without its tolerance of whitespace. Prints those commits.
+lw_equivalent() {  # lw_equivalent "<tips>" "<commits>"
+  local main_ids id c
+  local -a log=(log -p --no-color --no-ext-diff --no-textconv --no-renames --full-index --no-merges --format='commit %H')
+  # shellcheck disable=SC2086
+  main_ids=$(lw_git -C "$lw_repo" "${log[@]}" "$lw_main" --not $1 2>/dev/null | git patch-id --verbatim | cut -d' ' -f1) \
+    || return 0
+  [[ -n $main_ids ]] || return 0
+  # shellcheck disable=SC2086
+  while read -r id c; do
+    grep -qxF -- "$id" <<<"$main_ids" && printf '%s\n' "$c"
+  done < <(lw_git -C "$lw_repo" "${log[@]}" --no-walk=unsorted $2 2>/dev/null | git patch-id --verbatim)
+  return 0
 }
 
 # Integrated or preserved (see the header): lw_class releasable|kept|unclassified, lw_rule, lw_why
@@ -275,12 +425,13 @@ lw_content() {  # lw_content <path> <head>
   if lw_git -C "$lw_repo" merge-base --is-ancestor "$head" "$lw_main" 2>/dev/null; then lw_class=releasable lw_rule=merged; return
   else rc=$?; ((rc == 1)) || { lw_why="ancestry unknown"; return; }
   fi
-  # what removal would leave unreachable: neither in main nor on a branch, tag or remote-tracking ref
-  orphans=$(lw_git -C "$lw_repo" rev-list "$head" --not "$lw_main" --branches --tags --remotes 2>/dev/null) \
+  # what removal would leave unreachable: neither in main nor on a branch or tag (a remote-tracking ref does not count:
+  # it ends at the next `fetch --prune`)
+  orphans=$(lw_git -C "$lw_repo" rev-list "$head" --not "$lw_main" --branches --tags 2>/dev/null) \
     || { lw_why="reachability unknown"; return; }
   unique=$(lw_git -C "$lw_repo" rev-list --count "$head" --not "$lw_main" 2>/dev/null) || { lw_why="reachability unknown"; return; }
   if [[ -n $orphans ]]; then
-    minus=$(lw_git -C "$lw_repo" cherry "$lw_main" "$head" 2>/dev/null | sed -n 's/^- //p') || minus=""
+    minus=$(lw_equivalent "$head" "$orphans")
     for c in $orphans; do
       n=$(lw_git -C "$lw_repo" rev-list --parents -n 1 "$c" 2>/dev/null | wc -w) || n=0
       nparents=$((n - 1))
@@ -295,9 +446,9 @@ lw_content() {  # lw_content <path> <head>
       mb=$(lw_git -C "$lw_repo" merge-base "$lw_main" "$head" 2>/dev/null) || mb=""
       if [[ -n $mb ]]; then
         squash=$(lw_git -C "$lw_repo" diff --no-color --no-ext-diff --no-textconv --no-renames --full-index "$mb" "$head" \
-                   2>/dev/null | git patch-id --stable | cut -d' ' -f1)
+                   2>/dev/null | git patch-id --verbatim | cut -d' ' -f1)
         main_ids=$(lw_git -C "$lw_repo" log -p --no-color --no-ext-diff --no-textconv --no-renames --full-index --no-merges \
-                     "$mb..$lw_main" 2>/dev/null | git patch-id --stable | cut -d' ' -f1)
+                     "$mb..$lw_main" 2>/dev/null | git patch-id --verbatim | cut -d' ' -f1)
         [[ -n $squash ]] && grep -qxF -- "$squash" <<<"$main_ids" && bad=0
       fi
     fi
@@ -308,7 +459,7 @@ lw_content() {  # lw_content <path> <head>
   n=$(wc -w <<<"$orphans")
   if (( unique > n )); then  # some commits only a ref keeps
     kc=$(lw_git -C "$lw_repo" rev-list "$head" --not "$lw_main" 2>/dev/null | grep -vxF -f <(printf '%s\n' $orphans x) | head -n 1)
-    ref=$(lw_git -C "$lw_repo" for-each-ref --contains "$kc" --count=1 --format='%(refname)' refs/heads refs/tags refs/remotes 2>/dev/null)
+    ref=$(lw_git -C "$lw_repo" for-each-ref --contains "$kc" --count=1 --format='%(refname)' refs/heads refs/tags 2>/dev/null)
     [[ -n $ref ]] || { lw_why="a commit is kept by no ref"; return; }
     if [[ $purpose == candidate || ( -z $recorded && $merge_head == 1 ) ]]; then
       if [[ -z ${lw_r_state[$path]+x} ]]; then
@@ -330,10 +481,52 @@ lw_content() {  # lw_content <path> <head>
   if ((merge_head)); then lw_class=releasable lw_rule=gate-merge; else lw_class=releasable lw_rule=patch-equivalent; fi
 }
 
+# The commits only the worktree's own records keep, which its removal deletes: the HEAD reflog of its admin directory
+# and its per-worktree refs (refs/worktree, refs/bisect, refs/rewritten). Each must be in main, on a branch or tag,
+# reachable from HEAD (lw_content judged those), a merge lw_merge_ok accepts, or have its patch in main; else lw_why.
+lw_reflog() {  # lw_reflog <admin dir> <head> <recorded commits>
+  local admin=$1 head=$2 tips refs orphans c t minus bad=0
+  lw_why=""
+  [[ -d $admin && ! -L $admin ]] || { lw_why="admin directory missing"; return 0; }
+  refs=$(lw_git --git-dir="$admin" for-each-ref --format='%(objectname)' refs/worktree refs/bisect refs/rewritten) \
+    || { lw_why="per-worktree refs unreadable"; return 0; }
+  if [[ -e $admin/logs/HEAD || -L $admin/logs/HEAD ]]; then
+    [[ -f $admin/logs/HEAD && ! -L $admin/logs/HEAD && -r $admin/logs/HEAD ]] || { lw_why="reflog unreadable"; return 0; }
+  fi
+  tips=$( { [[ ! -f $admin/logs/HEAD ]] || cut -d' ' -f1,2 < "$admin/logs/HEAD" | tr ' ' '\n'; printf '%s\n' "$refs"; } \
+          | grep -E '^[0-9a-f]{40}([0-9a-f]{24})?$' | grep -vE '^0+$' | sort -u) || true
+  [[ -n $tips ]] || return 0
+  # shellcheck disable=SC2086
+  orphans=$(lw_git -C "$lw_repo" rev-list --ignore-missing $tips --not "$head" "$lw_main" --branches --tags 2>/dev/null) \
+    || { lw_why="reflog reachability unknown"; return 0; }
+  [[ -n $orphans ]] || return 0
+  minus=$(lw_equivalent "$(for t in $tips; do lw_git -C "$lw_repo" cat-file -e "$t^{commit}" 2>/dev/null && echo "$t"; done)" "$orphans")
+  for c in $orphans; do
+    if (( $(lw_git -C "$lw_repo" rev-list --parents -n 1 "$c" 2>/dev/null | wc -w) > 2 )); then
+      lw_merge_ok "$c" "$3" || bad=$((bad + 1))
+    elif ! grep -qxF -- "$c" <<<"$minus"; then
+      bad=$((bad + 1))
+    fi
+  done
+  ((bad == 0)) || lw_why="reflog-only commits ($bad): kept by the worktree's reflog or its own refs alone"
+  return 0
+}
+
+# The admin directory of a registered worktree, from git's own back-pointer (for one whose directory is gone)
+lw_admin_of() {  # lw_admin_of <path>
+  local d
+  for d in "$lw_common"/worktrees/*/; do
+    d=${d%/}
+    [[ -f $d/gitdir && ! -L $d ]] || continue
+    if [[ $(head -n 1 -- "$d/gitdir") == "$1/.git" ]]; then printf '%s' "$d"; return 0; fi
+  done
+  return 1
+}
+
 # Everything about worktree i (lw_list_worktrees, lw_load_records and lw_scan_processes first): lw_class one of active,
 # releasable, kept, unclassified, registration (its directory is gone), protected; lw_rule, lw_why, lw_group, lw_checks.
 lw_assess() {  # lw_assess <i>
-  local i=$1 path real p base when act t state
+  local i=$1 path real p base when act t state admin named=0 owned=0
   path=${lw_w_path[i]} base=${path##*/}
   lw_class=kept lw_rule="" lw_why="" lw_checks="registered" lw_delayed=0
   case $path in
@@ -341,13 +534,24 @@ lw_assess() {  # lw_assess <i>
     "$lw_repo/"*) lw_group=checkout ;;
     *) lw_group="outside ${path%/*}" ;;
   esac
+  # The lead's name opts a worktree in: its full path, or its directory's name below .local/integrate only
+  [[ -n ${lw_named[$path]:-} || ( $lw_group == integrate && -n ${lw_named[$base]:-} ) ]] && named=1
+  # Owned: below .local/integrate with a live record of lead-integrate.sh (made by the gate or by `prepare`)
+  if [[ $lw_group == integrate && -n ${lw_r_state[$path]+x} ]]; then
+    case ${lw_r_state[$path]} in released|gone) ;; *) owned=1 ;; esac
+  fi
   for p in "${lw_protected[@]}"; do
     if [[ $path == "$lw_repo/$p" || $path == "$lw_repo/$p/"* ]]; then lw_class=protected lw_why="in $p: not examined by design"; return; fi
   done
   if ((lw_w_prunable[i])) || [[ ! -e $path && ! -L $path ]]; then
     # its HEAD would be left unreachable with the registration: the same content rules decide (lw_rule kept when met)
     lw_content "$path" "${lw_w_head[i]}"
-    if [[ $lw_class == releasable ]]; then lw_why="registration without directory"
+    if [[ $lw_class == releasable ]]; then
+      if ! admin=$(lw_admin_of "$path"); then lw_why="admin directory not found"
+      else lw_reflog "$admin" "${lw_w_head[i]}" "${lw_r_commits[$path]:-}"; fi
+      if [[ -n $lw_why ]]; then lw_why="registration without directory; $lw_why" lw_rule=""
+      elif ((owned || named)); then lw_why="registration without directory"
+      else lw_why="registration without directory; no record of lead-integrate.sh: --name opts it in" lw_rule=""; fi
     else lw_why="registration without directory; HEAD not preserved: $lw_why" lw_rule=""; fi
     lw_class=registration
     return 0
@@ -360,6 +564,7 @@ lw_assess() {  # lw_assess <i>
   state=${lw_r_state[$path]:-}
   if [[ -n ${lw_busy[$path]:-} ]]; then lw_class=active lw_why="in use: ${lw_busy[$path]}"; return; fi
   [[ -z $lw_proc_incomplete ]] || { lw_why="process check incomplete: $lw_proc_incomplete"; return; }
+  [[ -z ${lw_incomplete_of[$path]:-} ]] || { lw_why="process check incomplete: ${lw_incomplete_of[$path]}"; return; }
   lw_checks+=",no-process"
   lw_status "$path"
   [[ -z $lw_why ]] || return 0
@@ -367,6 +572,18 @@ lw_assess() {  # lw_assess <i>
   lw_content "$path" "${lw_w_head[i]}"
   [[ $lw_class == releasable ]] || return 0
   lw_checks+=",${lw_rule%% *}"
+  lw_reflog "$lw_gitdir" "${lw_w_head[i]}" "${lw_r_commits[$path]:-}"
+  if [[ -n $lw_why ]]; then lw_class=kept lw_rule=""; return 0; fi
+  lw_checks+=",reflog"
+  # Ownership: what lead-integrate.sh did not make and record is never removed unless the lead names it
+  if ((!owned && !named)); then
+    lw_class=unclassified
+    if [[ $lw_group == integrate ]]; then lw_why="no record of lead-integrate.sh ($lw_rule): --name opts it in"
+    else lw_why="not below .local/integrate ($lw_rule): --name <path> opts it in"; fi
+    lw_rule=""
+    return 0
+  fi
+  lw_checks+=",$( ((owned)) && echo recorded || echo named)"
   # the retention delay: a failure or interruption the gate kept, a prepared worktree, a worktree not integrated
   if [[ $state == failed:* || $state == interrupted || $state == running || $state == prepared \
         || ${lw_r_purpose[$path]:-} == review || $lw_rule == kept-by-ref* ]]; then
@@ -376,7 +593,7 @@ lw_assess() {  # lw_assess <i>
       act=$(stat -c %Y -- "$t" 2>/dev/null) || continue
       (( act > when )) && when=$act
     done
-    if (( lw_now - when < lw_days * 86400 )) && [[ -z ${lw_named[$path]:-}${lw_named[$base]:-} ]]; then
+    if (( lw_now - when < lw_days * 86400 )) && ((!named)); then
       lw_delayed=1 lw_class=kept
       lw_why="retention: $(( (lw_days * 86400 - (lw_now - when) + 3599) / 3600 ))h left of ${lw_days}d ($lw_rule)"
       return
@@ -388,14 +605,21 @@ lw_assess() {  # lw_assess <i>
 # Remove one releasable worktree (the caller holds the lock and assessed it just before): the process check and the
 # status again, the .venv link, then `git worktree remove` without --force; recorded either way. Sets lw_error.
 lw_release() {  # lw_release <path> <head>
-  local path=$1 err
+  local path=$1 err now
+  # this release's own scan and status: the caller's (the other worktrees' assessment) stay as they were
+  local -A lw_busy=() lw_incomplete_of=()
+  local lw_proc_incomplete="" lw_why="" lw_gitdir=""
   lw_error=""
   lw_scan_processes "$path"
   if [[ -n ${lw_busy[$path]:-} ]]; then lw_error="in use: ${lw_busy[$path]}"
-  elif [[ -n $lw_proc_incomplete ]]; then lw_error="process check incomplete"
+  elif [[ -n $lw_proc_incomplete || -n ${lw_incomplete_of[$path]:-} ]]; then lw_error="process check incomplete"
   else
     lw_status "$path"
     if [[ -n $lw_why ]]; then lw_error=$lw_why
+    # HEAD as assessed (a commit made since would be left unreachable), and its reflog judged again
+    elif ! now=$(lw_git -C "$path" rev-parse --verify -q HEAD 2>/dev/null) || [[ $now != "$2" ]]; then
+      lw_error="HEAD moved since the assessment"
+    elif lw_reflog "$lw_gitdir" "$2" "${lw_r_commits[$path]:-}"; [[ -n $lw_why ]]; then lw_error=$lw_why
     elif [[ -L $path/.venv ]] && ! rm -f -- "$path/.venv"; then lw_error="the .venv link could not be removed"
     elif ! err=$(lw_git -C "$lw_repo" worktree remove -- "$path" 2>&1); then
       err=${err//[[:cntrl:]]/ }; lw_error="git worktree remove: ${err:0:160}"
@@ -409,6 +633,9 @@ lw_release() {  # lw_release <path> <head>
 lw_unregister() {  # lw_unregister <path> <head>
   local err
   lw_error=""
+  if [[ -e $1 || -L $1 ]]; then
+    lw_error="its directory exists again"; lw_record "$1" "release-failed: $lw_error" - - - "$2" || true; return 1
+  fi
   if ! err=$(lw_git -C "$lw_repo" worktree remove -- "$1" 2>&1); then
     err=${err//[[:cntrl:]]/ }; lw_error="git worktree remove: ${err:0:160}"
     lw_record "$1" "release-failed: $lw_error" - - - "$2" || true; return 1

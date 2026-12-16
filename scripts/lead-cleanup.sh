@@ -1,8 +1,9 @@
 #!/usr/bin/env bash
 # Remove the lead's finished by-products, dry run by default (TASK-121; whole clones: #585).
 #
-#   scripts/lead-cleanup.sh [--apply] [--days <n>] [--name <worktree-or-branch>]... [--verbose|--json]
-#                                                                         the repository's worktrees and the lead's branches
+#   scripts/lead-cleanup.sh [--apply] [--days <n>] [--name <worktree>]... [--verbose|--json]
+#                                                                         the repository's worktrees (branches: reported)
+#   scripts/lead-cleanup.sh --delete-branches --name <branch>... [--apply]   `git branch -d` of the named branches only
 #   scripts/lead-cleanup.sh --count                                       the cycle's one line (read-only, no lock)
 #   scripts/lead-cleanup.sh workers [--apply] [--keep <slug>[,<slug>...]] the regenerable caches in the workers' area
 #   scripts/lead-cleanup.sh clones [--apply] [--days <n>] [--keep <slug>[,<slug>...]]   whole finished worker clones
@@ -19,19 +20,26 @@
 # repository, wherever it lives (its group shown: integrate, checkout, outside <directory>), and every local branch
 # cand/*, integrate/*, review/*, gate/*, worker/*. Which worktree is releasable, and why the others stay, is decided by
 # scripts/lead-worktrees.sh (its header lists every check and rule; lead-integrate.sh uses the same code): clean but
-# for the regenerable caches, no process in it, no operation in progress, not locked, its HEAD integrated or preserved
-# (merged, gate-merge, patch-equivalent, kept-by-ref <ref>), a superseded candidate only once a later one of its work
-# package is in main (by the record; without one: unclassified), and the retention delay (--days, default 3) for what
-# the gate kept after a failure, prepared review worktrees and what only a ref keeps. A worktree is removed with
-# `git worktree remove`, never --force, after the process check and the status are read again; each removal or failure
-# is recorded in .local/merge-gate/worktrees.tsv, and a failure is reported at every run until a removal succeeds.
-# --name <name or path> waives the retention delay of that worktree, never a check: a named worktree that stays is
-# REFUSED. A registration whose directory is gone is reconciled only below .local/integrate and only when its HEAD
-# is preserved (`git worktree remove` of that path, never `git worktree prune`); elsewhere it is reported. Records of
-# worktrees that no longer exist are closed (state gone). Branches are a separate step: `git branch -d` only, only when
-# contained in main and no remaining worktree has it checked out. The default output is the summary (counts and sizes
-# per class, the failures, the branches, the records, what is not examined by design); --verbose (or
-# LEAD_CLEANUP_VERBOSE=yes) adds the per-worktree table; --json prints the plan as JSON on stdout and nothing else.
+# for the regenerable caches, no process in it (a process that cannot be read: kept), no operation in progress, no
+# mount point inside, not locked, its HEAD integrated or preserved (merged, gate-merge, patch-equivalent, kept-by-ref
+# <branch or tag>) and so every commit its reflog and own refs hold, a superseded candidate only once a later one of
+# its work package is in main (by the record), and the retention delay (--days, default 3) for what the gate kept
+# after a failure, prepared review worktrees and what only a ref keeps. Ownership: only a worktree below
+# .local/integrate with a live record of lead-integrate.sh (the gate's or `prepare`'s) is removed on its own; any
+# other one (made by hand, Claude Code's .claude/worktrees, outside the checkout) is `unclassified` unless the lead
+# names it: --name <path> (or, below .local/integrate, its directory's name) opts it in and waives the retention
+# delay, never a check; a named worktree that stays is REFUSED. A worktree is removed with `git worktree remove`, never
+# --force, after the process check, the status, HEAD and its reflog are read again; each removal or failure is recorded
+# in .local/merge-gate/worktrees.tsv, and a failure is reported at every run until a removal succeeds. A registration
+# whose directory is gone is reconciled only below .local/integrate, only when recorded or named and its HEAD and
+# reflog are preserved (`git worktree remove` of that path, never `git worktree prune`); elsewhere it is reported.
+# Records of worktrees that no longer exist are closed (state gone). Branches are never deleted by this run: they are
+# reported (merged and free: "deletable"); `--delete-branches --name <branch>... --apply` is its own run, which removes
+# no worktree and deletes only the named branches, `git branch -d`, only when contained in main and checked out
+# nowhere. The default output is the summary (counts and sizes per class, the failures, the branches, the records, what
+# is not examined by design); --verbose (or LEAD_CLEANUP_VERBOSE=yes) adds the per-worktree table; --json prints the
+# plan as JSON on stdout and nothing else. `make lead-cleanup-apply` needs LEAD_CLEANUP_APPROVED=yes on its command
+# line, which any session that can run make can type: it marks the step, it does not authorize anyone.
 #
 # Part 2 (`workers`, needs agent-worker.sh's sudo: systemd-run into the workers' slice, then -u claude-worker; part 1
 # never does): as the worker, never as the lead's own process, which does not read the work area,
@@ -43,7 +51,7 @@
 #     sessionId starting with <id>) shows a finished state and that the session list does not show live
 #     (state.json and timeline.jsonl stay); anything unreadable or mismatched is kept, and the jobs part is refused
 #     when a background session the list shows as not finished has no job directory;
-#   - <root>/.verify.* directories older than a day.
+#   - <root>/.verify.* directories: reported only (age alone never removes them; nothing ties one to a session).
 #   Never on another filesystem (`find -xdev`, the device compared, `rm -rf --one-file-system`).
 #
 # Part 3 (`clones`, #585; needs `sudo -n -u claude-worker` like part 2): whole worker clones <root>/<slug>, removed only
@@ -109,7 +117,7 @@ show() { local s=${1//[[:cntrl:]]/?}; printf '%s' "$s"; }  # a path as printed: 
 clean() { LC_ALL=C tr -d '\000-\010\013-\037\177' | LC_ALL=C sed -u ':a; s/\xc2[\x80-\x9f]//g; ta'; }
 wshow() { show "$(printf '%s' "$1" | clean)"; }  # text the worker wrote (a reflog, a ref or path name): C0 and C1 out
 
-part=worktrees apply=0 names=() keeps=() days=3 count_only=0 json=0 verbose=0
+part=worktrees apply=0 names=() keeps=() days=3 count_only=0 json=0 verbose=0 delete_branches=0
 [[ ${LEAD_CLEANUP_VERBOSE:-} == yes ]] && verbose=1
 if [[ ${1:-} == workers || ${1:-} == worktrees || ${1:-} == clones ]]; then part=$1; shift; fi
 while (($#)); do
@@ -126,6 +134,7 @@ while (($#)); do
     --count) [[ $part == worktrees ]] || die "--count is for the worktrees part"; count_only=1 ;;
     --json) [[ $part == worktrees ]] || die "--json is for the worktrees part"; json=1 ;;
     --verbose) verbose=1 ;;
+    --delete-branches) [[ $part == worktrees ]] || die "--delete-branches is for the worktrees part"; delete_branches=1 ;;
     -h|--help) sed -n '2,/^set -euo/{/^set -euo/d;s/^# \{0,1\}//;p}' "$0"; exit 0 ;;
     *) die "unknown argument '$(show "$1")' (see --help)" ;;
   esac
@@ -133,6 +142,8 @@ while (($#)); do
 done
 ((count_only == 0 || (apply == 0 && ${#names[@]} == 0 && json == 0))) || die "--count stands alone"
 ((json == 0 || apply == 0)) || die "--json prints the dry run's plan: not with --apply"
+((delete_branches == 0 || (${#names[@]} > 0 && count_only == 0 && json == 0))) \
+  || die "--delete-branches deletes the branches named with --name, nothing else (not with --count or --json)"
 slug_re='^[a-z0-9][a-z0-9._-]{0,62}$'
 # The worktrees' judgement and the regenerable caches' allowlist: one implementation, shared with lead-integrate.sh
 lib=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)/lead-worktrees.sh
@@ -186,6 +197,7 @@ neutralize -C "$repo"
 human() { if [[ $1 == - ]]; then printf -; elif [[ $1 =~ ^[0-9]+$ ]]; then numfmt --to=iec --suffix=B -- "$1"; else printf '?'; fi; }
 free_of() { df -B1 --output=avail -- "$1" 2>/dev/null | sed -n '2{s/[^0-9]//g;p}'; }
 rows=() total=0 count=0 failed=0 named_refused=0 jobs_refused="" stale=0 unregistered=0 branches_deleted=0 branches_kept=0
+branches_deletable=0
 o_failed=()
 row() {  # row <what> <state> <bytes|-> <action>
   rows+=("$(printf '%-72s  %-44s  %9s  %s' "$(wshow "$1")" "$(wshow "$2")" "$(human "$3")" "$4")")
@@ -228,7 +240,10 @@ gate_check() {
 worktrees_part() {
   lw_init "$repo" || refuse "no branch main in $repo"
   lw_days=$days
-  local n i path base size action
+  local n i path base size action named
+  # a --delete-branches run is about branches only: its worktrees are planned, never removed or recorded
+  local apply_wt=$apply
+  ((delete_branches == 0)) || apply_wt=0
   for n in "${names[@]}"; do lw_named[$n]=1; done
   lw_list_worktrees
   lw_load_records  # after the listing: a worktree prepare adds meanwhile is locked until its record is written
@@ -249,7 +264,7 @@ worktrees_part() {
     fi
     interrupted+=("$path")
   done
-  if ((apply)); then
+  if ((apply_wt)); then
     for path in "${interrupted[@]}"; do
       lw_record "$path" interrupted || true; lw_r_state[$path]=interrupted
     done
@@ -262,8 +277,11 @@ worktrees_part() {
   for ((i = 0; i < ${#lw_w_path[@]}; i++)); do
     path=${lw_w_path[i]} base=${path##*/}
     lw_assess "$i" || true
-    [[ -n ${lw_named[$path]:-} ]] && named_hit[$path]=1
-    [[ -n ${lw_named[$base]:-} ]] && named_hit[$base]=1
+    # named: its full path, or below .local/integrate its directory's name (as lw_assess reads it)
+    named=""
+    if [[ -n ${lw_named[$path]:-} ]]; then named=$path
+    elif [[ $lw_group == integrate && -n ${lw_named[$base]:-} ]]; then named=$base; fi
+    [[ -n $named ]] && named_hit[$named]=1
     size=-
     if ((!count_only)) && [[ $lw_class != registration && $lw_class != protected && -d $path ]]; then
       size=$(du -sxb -- "$path" 2>/dev/null | cut -f1) || size='?'
@@ -272,7 +290,7 @@ worktrees_part() {
     action=kept
     case $lw_class in
       releasable)
-        if ((apply)); then
+        if ((apply_wt)); then
           if lw_release "$path" "${lw_w_head[i]}"; then action=removed; counted "$size"; removed_wt[$path]=1
           else action="FAILED: $lw_error"; failed=1; o_failed+=("$path"$'\t'"$lw_error"); fi
         else
@@ -280,7 +298,7 @@ worktrees_part() {
         fi ;;
       registration)
         if [[ $lw_group == integrate && -n $lw_rule ]]; then
-          if ((apply)); then
+          if ((apply_wt)); then
             if lw_unregister "$path" "${lw_w_head[i]}"; then action="registration removed"; count=$((count + 1))
             else action="FAILED: $lw_error"; failed=1; o_failed+=("$path"$'\t'"$lw_error"); fi
           else
@@ -290,7 +308,9 @@ worktrees_part() {
           action="reported (only below .local/integrate is a registration reconciled)"
         fi ;;
     esac
-    if [[ ($lw_class != releasable && $lw_class != registration) && ( -n ${lw_named[$path]:-} || -n ${lw_named[$base]:-} ) ]]; then
+    if [[ -n $named ]] && ((delete_branches)); then
+      action="REFUSED (named): --delete-branches takes branch names, not worktrees"; named_refused=1
+    elif [[ -n $named && ( $lw_class != releasable && ( $lw_class != registration || -z $lw_rule ) ) ]]; then
       action="REFUSED (named): ${lw_why}"; named_refused=1
     fi
     # an earlier removal that failed: reported at every run until one succeeds
@@ -311,7 +331,7 @@ worktrees_part() {
       row "$path" "recorded, not a registered worktree" - "kept (reported)"
     else
       stale=$((stale + 1))
-      ((apply)) && { lw_record "$path" gone || true; }
+      ((apply_wt)) && { lw_record "$path" gone || true; }
     fi
   done
   # entries of .local/integrate that git does not know as worktrees
@@ -325,9 +345,11 @@ worktrees_part() {
   fi
   ((count_only)) && return
 
-  # candidate branches: `git branch -d` only, merged only, a separate step
+  # Branches: never deleted with the worktrees. Reported: the lead's prefixes, and any local branch the lead names.
+  # Deleted only in a --delete-branches run, only when named, contained in main and checked out nowhere: -d.
   local name sha when holder merged rc unpushed st
   while IFS=$'\t' read -r name sha when; do
+    [[ -z ${seen[$name]:-} ]] || continue
     seen[$name]=1
     if g merge-base --is-ancestor "$sha" "${lw_main}" 2>/dev/null; then merged=yes
     else rc=$?; if ((rc == 1)); then merged=no; else merged=unknown; fi
@@ -335,38 +357,38 @@ worktrees_part() {
     unpushed=$(g rev-list --count "$sha" --not "$lw_main" --remotes 2>/dev/null) || unpushed='?'
     st="merged=$merged unpushed=$unpushed $(( (lw_now - when) / 86400 ))d"
     holder=${checked_out[$name]:-}
-    if [[ -n $holder && -z ${removed_wt[$holder]:-} ]]; then
+    if [[ $name == main ]]; then
+      action="kept: main"
+    elif [[ -n $holder ]]; then
       action="kept: checked out in $(show "$holder")"
     elif [[ $merged != yes ]]; then
       action="kept: not contained in main (-d only)"
-    elif ((apply)); then
-      if g branch -q -d -- "$name" 2>/dev/null; then action=deleted; branches_deleted=$((branches_deleted + 1))
-      else action="FAILED: git branch -d refused"; failed=1; fi
+    elif ((delete_branches)) && [[ -n ${lw_named[$name]:-} ]]; then
+      if ((apply)); then
+        if g branch -q -d -- "$name" 2>/dev/null; then action=deleted; branches_deleted=$((branches_deleted + 1))
+        else action="FAILED: git branch -d refused"; failed=1; fi
+      else
+        action="would delete (-d)"; branches_deleted=$((branches_deleted + 1))
+      fi
     else
-      action="would delete (-d)"; branches_deleted=$((branches_deleted + 1))
+      action="deletable (-d): --delete-branches --name $(show "$name")"; branches_deletable=$((branches_deletable + 1))
     fi
     [[ $action == kept:* ]] && branches_kept=$((branches_kept + 1))
-    if [[ $action == kept:* && -n ${lw_named[$name]:-} ]]; then action="REFUSED (named): ${action#kept: }"; named_refused=1; fi
-    [[ -n ${lw_named[$name]:-} ]] && named_hit[$name]=1
+    if [[ -n ${lw_named[$name]:-} ]]; then
+      named_hit[$name]=1
+      if [[ $action == kept:* ]]; then action="REFUSED (named): ${action#kept: }"; named_refused=1
+      elif ((!delete_branches)); then action="REFUSED (named): a branch is deleted only by a --delete-branches run"; named_refused=1
+      fi
+    fi
     row "branch $name" "$st" - "$action"
   # lstrip=2, not :short, which gives heads/cand/x when a tag or remote ref has the same name
   done < <(g for-each-ref --format='%(refname:lstrip=2)%09%(objectname)%09%(committerdate:unix)' \
-             refs/heads/cand/ refs/heads/integrate/ refs/heads/review/ refs/heads/gate/ refs/heads/worker/)
-  # the branch of a removed worktree outside those prefixes: -d, merged only, never main
-  for ((i = 0; i < ${#lw_w_path[@]}; i++)); do
-    name=${lw_w_branch[i]}
-    [[ -n $name && -z ${seen[$name]:-} && $name != main && -n ${removed_wt[${lw_w_path[i]}]:-} ]] || continue
-    seen[$name]=1
-    if g merge-base --is-ancestor "refs/heads/$name" "$lw_main" 2>/dev/null; then
-      if ((apply)); then
-        if g branch -q -d -- "$name" 2>/dev/null; then action=deleted; else action="FAILED: git branch -d refused"; failed=1; fi
-      else action="would delete (-d)"; fi
-      branches_deleted=$((branches_deleted + 1))
-    else
-      action="kept: not contained in main (-d only)"; branches_kept=$((branches_kept + 1))
-    fi
-    row "branch $name" "of a removed worktree" - "$action"
-  done
+             refs/heads/cand/ refs/heads/integrate/ refs/heads/review/ refs/heads/gate/ refs/heads/worker/
+           for n in "${names[@]}"; do
+             [[ $n == */* || $n =~ ^[A-Za-z0-9._-]+$ ]] || continue
+             g for-each-ref --format='%(refname:lstrip=2)%09%(objectname)%09%(committerdate:unix)' "refs/heads/$n" \
+               | awk -F '\t' -v n="$n" '$1 == n'  # that branch exactly, not the ones below it
+           done)
   for n in "${names[@]}"; do
     [[ -n ${named_hit[$n]:-} ]] || { row "$n" "named, not found (a worktree's name or path, or a branch)" - "REFUSED (named)"; named_refused=1; }
   done
@@ -435,7 +457,11 @@ print()' "$apply" >&3
   done
   echo "  failed removals ${#o_failed[@]}"
   for k in "${o_failed[@]}"; do printf '    %s: %s\n' "$(show "${k%%$'\t'*}")" "$(show "${k#*$'\t'}")"; done
-  echo "  branches: $( ((apply)) && echo deleted || echo 'would delete') $branches_deleted (-d, merged only), kept $branches_kept"
+  if ((delete_branches)); then
+    echo "  branches: $( ((apply)) && echo deleted || echo 'would delete') $branches_deleted (-d, named and merged only), kept $branches_kept"
+  else
+    echo "  branches: none deleted by this run; deletable $branches_deletable (merged, checked out nowhere: --delete-branches --name <branch>), kept $branches_kept"
+  fi
   echo "  records: ${#lw_r_paths[@]} worktree(s) in $(show "$lw_records") (malformed lines $lw_r_malformed, stale $stale$( ((apply)) && ((stale)) && echo ', closed'))"
   ((unregistered)) && echo "  not a registered worktree in .local/integrate: $unregistered (kept)"
   echo "  not examined by design: ${lw_protected[*]}, any *.tfstate* or plan; only paths git worktree list reports"
@@ -645,10 +671,9 @@ print("ok", state)' "$1" || echo "bad state.json unreadable"
     t=${e%% *}; e=${e#* }; dev=${e%% *}; e=${e#* }; mtime=${e%% *}; path=${e#* }; rel=${path#"$root"/}
     if [[ $path != "$root"/* || ! $rel =~ $shape_v || $t != d ]]; then row "$path" "not a verify directory" - "kept (reported)"; continue; fi
     if [[ $dev != "$root_dev" ]]; then row "$path" "another filesystem" - kept; continue; fi
-    if (( now - ${mtime%.*} < 86400 )); then row "$path" "younger than a day" - kept; continue; fi
+    # age alone never removes one: nothing ties a verify directory to a session the list could show finished
     size=$(size_of d "$path")
-    remove d "$path" "$size"
-    row "$path" "older than a day" "$size" "$action"
+    row "$path" "$( (( now - ${mtime%.*} < 86400 )) && echo 'younger than a day' || echo 'older than a day')" "$size" "kept (reported)"
   done < "$list/verify"
   for k in "${keeps[@]}"; do [[ -d $root/$k || -L $root/$k ]] || echo "lead-cleanup: NOTE --keep $k: no such clone"; done
 }

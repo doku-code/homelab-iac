@@ -92,7 +92,8 @@ help:
 	@echo 'Integrating a worker branch (lead only): scripts/lead-integrate.sh <ref> (runs scripts/merge-gate.sh).'
 	@echo 'Review worktrees (lead only): make lead-worktree REF=<ref> [WP=<n>] [PURPOSE=review|candidate] (recorded, released by lead-cleanup).'
 	@echo 'Cleaning up after it (lead only): make lead-cleanup (status and plan; LEAD_CLEANUP_VERBOSE=yes for the table;'
-	@echo '  LEAD_CLEANUP_ARGS="--json" for the plan as JSON; LEAD_CLEANUP_ARGS="workers" for the work area'"'"'s'
+	@echo '  LEAD_CLEANUP_ARGS="--json" for the plan as JSON; branches: never with the worktrees, make lead-cleanup-apply'
+	@echo '  LEAD_CLEANUP_APPROVED=yes LEAD_CLEANUP_ARGS="--delete-branches --name <branch>"; LEAD_CLEANUP_ARGS="workers" for the work area'"'"'s'
 	@echo '  caches, LEAD_CLEANUP_ARGS="clones [--days 3] [--keep slug,...]" for finished worker clones); scripts/lead-cleanup.sh --help.'
 	@echo 'Every target: grep -E "^[a-z0-9-]+:" Makefile'
 
@@ -102,10 +103,12 @@ install-hooks:
 # The lead's by-products (TASK-121; worktree lifecycle: work package 590): the repository's secondary worktrees (status
 # and plan: counts and sizes per class, failures, what is not examined; LEAD_CLEANUP_VERBOSE=yes adds the per-worktree
 # table, LEAD_CLEANUP_ARGS="--json" prints the plan as JSON, LEAD_CLEANUP_ARGS="--days N" the retention delay) and
-# merged candidate branches, or with
+# the candidate branches (reported; deleted only by LEAD_CLEANUP_ARGS="--delete-branches --name <branch>"), or with
 # LEAD_CLEANUP_ARGS="workers [--keep slug,...]" the workers' regenerable caches, or with
 # LEAD_CLEANUP_ARGS="clones [--days N] [--keep slug,...]" whole worker clones that are finished, integrated, clean and
 # older than N days (default 3), removed through agent-worker.sh remove (#585). lead-cleanup only prints.
+# LEAD_CLEANUP_APPROVED=yes is typed on the command line, by anyone who can run make: it marks the step, it authorizes
+# nobody.
 # The arguments reach the shell single-quoted (each ' escaped) and are only split into words there (globbing off),
 # never run as shell text: a branch name may hold $, ;, | or a backquote. A name that came from a worker: call the
 # script directly, quoted.
