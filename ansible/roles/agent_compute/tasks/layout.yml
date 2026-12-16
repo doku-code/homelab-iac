@@ -25,8 +25,9 @@
     - "{{ agent_layout.workspace }}/artifacts"
     - "{{ agent_layout.workspace }}/quarantine"
 
-# root-owned and not writable by either account: neither can plant or swap a sibling of the other's directory.
-- name: Create the agents tree and the per-account parents
+# root-owned and not writable by either account: neither can plant or swap a sibling of the other's directory (the
+# scratch's claude-<uid> directories are created below, before any session could create one for the other account).
+- name: Create the agents tree and the scratch's parent
   ansible.builtin.file:
     path: "{{ item }}"
     state: directory
@@ -36,28 +37,22 @@
   loop:
     - "{{ agent_layout.agents_root }}"
     - "{{ agent_layout.scratch }}"
-    - "{{ agent_layout.cache }}"
 
-# The lead's alone: worktrees hold candidates under integration, reviews and briefs the lead's findings.
-- name: Create the lead's directories in the agents tree
+# The lead's alone: disposable working copies of candidates for review and the merge gate.
+- name: Create the lead's worktrees directory
   ansible.builtin.file:
-    path: "{{ item }}"
+    path: "{{ agent_layout.worktrees }}"
     state: directory
     owner: "{{ agent_compute_lead }}"
     group: "{{ agent_compute_lead }}"
     mode: "0700"
-  loop:
-    - "{{ agent_layout.worktrees }}"
-    - "{{ agent_layout.reviews }}"
-    - "{{ agent_layout.briefs }}"
 
-- name: Create the lead's scratch and caches
+- name: Create the lead's scratch
   ansible.builtin.include_tasks: account_dirs.yml
   vars:
     agent_compute_account: "{{ agent_compute_lead }}"
 
-# Login shells of every account (the worker's commands run as `bash -lc`, scripts/agent-worker.sh). Per-account paths
-# are set for the two accounts of the layout only.
+# Login shells of every account (the worker's commands run as `bash -lc`, scripts/agent-worker.sh).
 - name: Write the layout's environment for login shells
   ansible.builtin.template:
     src: dokulab-layout.sh.j2

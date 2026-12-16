@@ -16,5 +16,5 @@
     content: |
       # Managed by homelab-iac (ansible/roles/agent_compute) from ansible/vars/agent-layout.yml.
       {% for name, value in agent_layout_environment.items() %}
-      {{ name }}={{ value | replace('{account}', agent_compute_account) }}
+      {{ name }}={{ value }}
       {% endfor %}

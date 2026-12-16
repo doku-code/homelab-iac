@@ -1,16 +1,15 @@
 ---
-# One account's scratch (Claude Code appends claude-<uid>/ to CLAUDE_CODE_TMPDIR) and caches, 0700: another account
-# can neither read them nor plant a file in them.
-- name: Create the scratch and cache directories of {{ agent_compute_account }}
+# One account's scratch: Claude Code appends claude-<uid>/ to CLAUDE_CODE_TMPDIR and keeps each session below it.
+# Created here, 0700, so that no other account can create it first or look inside.
+- name: Read the uid of {{ agent_compute_account }}
+  ansible.builtin.getent:
+    database: passwd
+    key: "{{ agent_compute_account }}"
+
+- name: Create the scratch directory of {{ agent_compute_account }}
   ansible.builtin.file:
-    path: "{{ item }}"
+    path: "{{ agent_layout.scratch }}/claude-{{ ansible_facts.getent_passwd[agent_compute_account][1] }}"
     state: directory
     owner: "{{ agent_compute_account }}"
     group: "{{ agent_compute_account }}"
     mode: "0700"
-  loop:
-    - "{{ agent_layout.scratch }}/{{ agent_compute_account }}"
-    - "{{ agent_layout.cache }}/{{ agent_compute_account }}"
-    - "{{ agent_layout.cache }}/{{ agent_compute_account }}/tofu-plugins"
-    - "{{ agent_layout.cache }}/{{ agent_compute_account }}/pip"
-    - "{{ agent_layout.cache }}/{{ agent_compute_account }}/npm"

@@ -1,14 +1,5 @@
 # Managed by homelab-iac (ansible/roles/agent_compute) from ansible/vars/agent-layout.yml; edit that file instead.
-# The orchestration's paths (docs/guides/agent-compute.md "Layout"). Per-account paths only for the layout's accounts.
-{% for name, value in agent_layout_environment.items() if '{account}' not in value %}
+# The orchestration's paths (docs/guides/agent-compute.md "Layout"), the same for every account.
+{% for name, value in agent_layout_environment.items() %}
 export {{ name }}={{ value | quote }}
 {% endfor %}
-case "$(id -un)" in
-{% for account in [agent_layout.accounts.lead, agent_layout.accounts.worker] %}
-  {{ account }})
-{% for name, value in agent_layout_environment.items() if '{account}' in value %}
-    export {{ name }}={{ value | replace('{account}', account) | quote }}
-{% endfor %}
-    ;;
-{% endfor %}
-esac

@@ -5,11 +5,15 @@
 # scripts/lead-integrate.sh, scripts/agent-worker.sh, the lifecycle work of #590) reads the environment variable named
 # here, or this file, never a copy of the path. Plain YAML on purpose: Python reads it with yaml.safe_load.
 #
-# Rules (the guide gives the reasons):
+# Rules (the guide gives the reasons; layout confirmed by the operator on #595, 2026-12-15):
 # - Repositories hold nothing temporary but their own .local/ state (OpenTofu states, recovery material, plans).
 # - Everything agents create lives under agents_root: one tree to inspect and clean.
-# - Two accounts, two of everything that one could plant for the other: scratch and caches are per account, never
-#   shared (a worker that could write the lead's provider or pip cache could run code as the lead).
+# - No reviews or briefs folders: a worker's brief is its work package's description, review findings are comments on
+#   the work package.
+# - Scratch is per session below a directory per account that only that account can open; the download caches are
+#   shared through the work group where the tool checks what it takes against the repository's lock file (OpenTofu's
+#   providers, npm's packages). pip checks no hash for the repository's requirements, so its cache stays per account:
+#   a wheel the worker planted would run in the lead's .venv.
 agent_layout:
   accounts:
     lead: ubuntu
@@ -22,27 +26,22 @@ agent_layout:
   # Everything the orchestration creates.
   agents_root: /srv/agents
   workers: /srv/agents/workers            # worker clones, one per assignment (was /srv/agent-work)
-  worktrees: /srv/agents/worktrees        # the lead's integration and review worktrees: <worktrees>/<repository>/<name> (was .local/integrate)
-  scratch: /srv/agents/scratch            # per account: <scratch>/<account>/claude-<uid>/ (Claude Code's CLAUDE_CODE_TMPDIR)
-  cache: /srv/agents/cache                # per account: <cache>/<account>/{tofu-plugins,pip,npm}; safe to delete at any time
-  reviews: /srv/agents/reviews            # review findings (was .local/reviews); kept, small; the lead's only
-  briefs: /srv/agents/briefs              # briefs given to agents; kept, small; the lead's only
+  worktrees: /srv/agents/worktrees        # disposable working copies for review and the merge gate: <worktrees>/<repository>/<name> (was .local/integrate)
+  scratch: /srv/agents/scratch            # session temporary files: <scratch>/claude-<uid>/<project>/<session>/ (CLAUDE_CODE_TMPDIR; Claude Code adds claude-<uid>)
+  cache: /srv/agents/cache                # shared download caches: <cache>/{tofu-plugins,npm}, work group; safe to delete at any time
   # Unchanged from mgmt-control-01: owned by the worker role's merge-gate tasks (ansible/roles/agent_worker/defaults).
   merge_gate: /srv/merge-gate
   review_repository: /srv/agent-review
 
 # What each path is called in the environment (/etc/profile.d/dokulab-layout.sh for login shells,
 # ~/.config/environment.d/60-dokulab-layout.conf for each account's systemd user units). The scripts already read
-# AGENT_WORKER_ROOT and MERGE_GATE_ROOT; LEAD_WORKTREES_ROOT is new with #595. {account} is the account's name.
+# AGENT_WORKER_ROOT and MERGE_GATE_ROOT; LEAD_WORKTREES_ROOT is new with #595. The same values for every account.
 # Literal values, not templates, so a reader needs no Jinja; tests/agent-compute.py checks they agree with agent_layout.
 agent_layout_environment:
   AGENT_WORKER_ROOT: /srv/agents/workers
   MERGE_GATE_ROOT: /srv/merge-gate
   LEAD_WORKTREES_ROOT: /srv/agents/worktrees
   DOKULAB_AGENTS_ROOT: /srv/agents
-  DOKULAB_REVIEWS_DIR: /srv/agents/reviews
-  DOKULAB_BRIEFS_DIR: /srv/agents/briefs
-  CLAUDE_CODE_TMPDIR: "/srv/agents/scratch/{account}"
-  TF_PLUGIN_CACHE_DIR: "/srv/agents/cache/{account}/tofu-plugins"
-  PIP_CACHE_DIR: "/srv/agents/cache/{account}/pip"
-  npm_config_cache: "/srv/agents/cache/{account}/npm"
+  CLAUDE_CODE_TMPDIR: /srv/agents/scratch
+  TF_PLUGIN_CACHE_DIR: /srv/agents/cache/tofu-plugins
+  npm_config_cache: /srv/agents/cache/npm

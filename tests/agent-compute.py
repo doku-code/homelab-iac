@@ -6,8 +6,9 @@ check.
 It checks what the root's own tests cannot:
 - one allocation, the same in the root, its example and the Make targets (VM 300 at .30 on pve-compute, a proposal
   until the lead confirms it), and no other current root that admits it;
-- the layout file is plain YAML, its environment agrees with its paths, every per-account path is per account, and the
-  rendered profile script and user-unit environment give each account its own scratch and caches;
+- the layout file is the operator's (#595, 2026-12-15): plain YAML, no reviews or briefs folders, its environment
+  agrees with its paths; scratch is per account below a root-owned parent, the shared caches are only those whose tool
+  checks a lock file (pip's is not shared), and the rendered profile script and user-unit environment carry them;
 - the playbook loads the layout and gives the agent_worker role this host's paths and budget; the role reuses that
   role (never a copy), reads no secret, keeps SSH key-only and the firewall closed but for SSH;
 - the scripts that knew one path read the layout's variable (LEAD_WORKTREES_ROOT, AGENT_WORKER_ROOT, MERGE_GATE_ROOT);
@@ -62,20 +63,32 @@ def test_layout_file():
     paths, env, accounts = data["agent_layout"], data["agent_layout_environment"], data["agent_layout"]["accounts"]
     assert accounts == {"lead": LEAD, "worker": WORKER, "gate": "claude-gate", "work_group": "agent-work"}
     root = paths["agents_root"]
-    for key in ("workers", "worktrees", "scratch", "cache", "reviews", "briefs"):
+    for key in ("workers", "worktrees", "scratch", "cache"):
         assert paths[key] == f"{root}/{key}", key
+    # The operator's layout: a brief is the work package's description, findings are its comments.
+    assert not {"reviews", "briefs"} & set(paths) and not any("REVIEWS" in n or "BRIEFS" in n for n in env)
     assert paths["repos"] == f"/home/{LEAD}/repos" and paths["workspace"] == f"/home/{LEAD}/workspace"
     # The environment repeats the paths literally (no Jinja for a reader) and agrees with them.
     for name, value in env.items():
         assert "{{" not in value, name
     assert env["AGENT_WORKER_ROOT"] == paths["workers"] and env["MERGE_GATE_ROOT"] == paths["merge_gate"]
     assert env["LEAD_WORKTREES_ROOT"] == paths["worktrees"] and env["DOKULAB_AGENTS_ROOT"] == root
-    assert env["DOKULAB_REVIEWS_DIR"] == paths["reviews"] and env["DOKULAB_BRIEFS_DIR"] == paths["briefs"]
-    assert env["CLAUDE_CODE_TMPDIR"] == paths["scratch"] + "/{account}"
-    # Nothing one account writes is found by the other's tools: every scratch and cache path is per account.
-    for name, value in env.items():
-        if value.startswith((paths["scratch"], paths["cache"])):
-            assert "/{account}" in value, f"{name} would be shared between the lead and the worker"
+    assert env["CLAUDE_CODE_TMPDIR"] == paths["scratch"]
+    # Shared caches only where the tool checks what it takes against the repository's lock file; pip's would hand the
+    # lead's .venv a wheel the worker planted (the requirements carry no hashes).
+    shared = {name for name, value in env.items() if value.startswith(paths["cache"])}
+    assert shared == {"TF_PLUGIN_CACHE_DIR", "npm_config_cache"} and "PIP_CACHE_DIR" not in env, shared
+    assert "--hash" not in (ROOT / "requirements-controller.txt").read_text(), "pip's cache could be shared now"
+    tasks = yaml.safe_load((ROLE / "tasks/worker_layout.yml").read_text())
+    caches = next(t for t in tasks if t["name"] == "Create the shared caches")["ansible.builtin.file"]
+    assert caches["mode"] == "2770" and caches["owner"] == "root"
+    # Each account's scratch: claude-<uid>, its own, 0700, below a parent neither account can write.
+    dirs = yaml.safe_load((ROLE / "tasks/account_dirs.yml").read_text())[1]["ansible.builtin.file"]
+    assert dirs["path"].endswith("/claude-{{ ansible_facts.getent_passwd[agent_compute_account][1] }}")
+    assert dirs["mode"] == "0700"
+    layout_tasks = yaml.safe_load((ROLE / "tasks/layout.yml").read_text())
+    parent = next(t for t in layout_tasks if t["name"] == "Create the agents tree and the scratch's parent")
+    assert parent["ansible.builtin.file"]["owner"] == "root" and parent["ansible.builtin.file"]["mode"] == "0755"
     # The gate's paths stay those of the agent_worker role.
     defaults = load("ansible/roles/agent_worker/defaults/main.yml")
     assert paths["merge_gate"] == defaults["agent_gate_root"] and paths["review_repository"] == defaults["agent_review_root"]
@@ -99,17 +112,15 @@ def test_rendered_environment():
     data = layout()
     script = render((ROLE / "templates/dokulab-layout.sh.j2").read_text(), **data)
     subprocess.run(["bash", "-n"], input=script, text=True, check=True)
-    for account in (LEAD, WORKER):
+    for account in (LEAD, WORKER, "someone"):
         seen = sourced(script, account)
-        assert seen["CLAUDE_CODE_TMPDIR"] == f"/srv/agents/scratch/{account}", account
-        assert seen["TF_PLUGIN_CACHE_DIR"] == f"/srv/agents/cache/{account}/tofu-plugins", account
+        assert seen["CLAUDE_CODE_TMPDIR"] == "/srv/agents/scratch", account
+        assert seen["TF_PLUGIN_CACHE_DIR"] == "/srv/agents/cache/tofu-plugins", account
         assert seen["AGENT_WORKER_ROOT"] == "/srv/agents/workers" and seen["LEAD_WORKTREES_ROOT"] == "/srv/agents/worktrees"
-    seen = sourced(script, "someone")
-    assert "CLAUDE_CODE_TMPDIR" not in seen and seen["AGENT_WORKER_ROOT"] == "/srv/agents/workers"
     tasks = yaml.safe_load((ROLE / "tasks/account_environment.yml").read_text())
     content = tasks[1]["ansible.builtin.copy"]["content"]
     conf = render(content, agent_layout_environment=data["agent_layout_environment"], agent_compute_account=WORKER)
-    assert f"\nCLAUDE_CODE_TMPDIR=/srv/agents/scratch/{WORKER}\n" in conf and "{account}" not in conf
+    assert "\nCLAUDE_CODE_TMPDIR=/srv/agents/scratch\n" in conf and "PIP_CACHE_DIR" not in conf
 
 
 def test_playbook_and_role():
