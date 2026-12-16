@@ -90,14 +90,18 @@ help:
 	@echo '  docs-maps          regenerate the maps in docs/home.md and docs/hubs/ (docs-maps-check: verify)'
 	@echo '  <name>-check       offline validation of a root, its role and Make guards (e.g. mgmt-check)'
 	@echo 'Integrating a worker branch (lead only): scripts/lead-integrate.sh <ref> (runs scripts/merge-gate.sh).'
-	@echo 'Cleaning up after it (lead only): make lead-cleanup (dry run; LEAD_CLEANUP_ARGS="workers" for the work area'"'"'s'
+	@echo 'Cleaning up after it (lead only): make lead-cleanup (status and plan; LEAD_CLEANUP_VERBOSE=yes for the table;'
+	@echo '  LEAD_CLEANUP_ARGS="--json" for the plan as JSON; LEAD_CLEANUP_ARGS="workers" for the work area'"'"'s'
 	@echo '  caches, LEAD_CLEANUP_ARGS="clones [--days 3] [--keep slug,...]" for finished worker clones); scripts/lead-cleanup.sh --help.'
 	@echo 'Every target: grep -E "^[a-z0-9-]+:" Makefile'
 
 install-hooks:
 	scripts/install-hooks.sh
 
-# The lead's by-products (TASK-121): left integration worktrees and merged candidate branches, or with
+# The lead's by-products (TASK-121; worktree lifecycle: work package 590): the repository's secondary worktrees (status
+# and plan: counts and sizes per class, failures, what is not examined; LEAD_CLEANUP_VERBOSE=yes adds the per-worktree
+# table, LEAD_CLEANUP_ARGS="--json" prints the plan as JSON, LEAD_CLEANUP_ARGS="--days N" the retention delay) and
+# merged candidate branches, or with
 # LEAD_CLEANUP_ARGS="workers [--keep slug,...]" the workers' regenerable caches, or with
 # LEAD_CLEANUP_ARGS="clones [--days N] [--keep slug,...]" whole worker clones that are finished, integrated, clean and
 # older than N days (default 3), removed through agent-worker.sh remove (#585). lead-cleanup only prints.
@@ -106,12 +110,14 @@ install-hooks:
 # script directly, quoted.
 LEAD_CLEANUP_QUOTED = '$(subst ','\'',$(LEAD_CLEANUP_ARGS))'
 .PHONY: lead-cleanup lead-cleanup-apply
+LEAD_CLEANUP_VERBOSE_FLAG = $(if $(filter yes,$(LEAD_CLEANUP_VERBOSE)), --verbose)
 lead-cleanup:
-	@set -f; args=$(LEAD_CLEANUP_QUOTED); scripts/lead-cleanup.sh $$args
+	@set -f; args=$(LEAD_CLEANUP_QUOTED); scripts/lead-cleanup.sh $$args$(LEAD_CLEANUP_VERBOSE_FLAG)
 
 lead-cleanup-apply:
 	@test "$(LEAD_CLEANUP_APPROVED)" = yes || (echo "Read make lead-cleanup first; then LEAD_CLEANUP_APPROVED=yes"; exit 1)
-	@set -f; args=$(LEAD_CLEANUP_QUOTED); scripts/lead-cleanup.sh $$args --apply
+	@set -f; args=$(LEAD_CLEANUP_QUOTED); scripts/lead-cleanup.sh $$args --apply$(LEAD_CLEANUP_VERBOSE_FLAG)
+
 
 setup-controller:
 	"$(CONTROLLER_PYTHON)" -m venv --clear $(VENV)
@@ -3127,8 +3133,12 @@ openproject-ready:
 # strict patterns.
 OPENPROJECT_CYCLE_PREFIX = $(if $(OPENPROJECT_PREFIX), --prefix '$(OPENPROJECT_PREFIX)')
 .PHONY: openproject-cycle openproject-ack openproject-assign openproject-release
+# Its last line (work package 590): the worktrees' count, read-only and lock-free (scripts/lead-cleanup.sh --count:
+# releasable, kept with reason, unclassified, failed removals; "integration running, not counted" while a gate runs);
+# nothing is applied. The cycle's own exit status is kept.
 openproject-cycle:
-	$(DOKU_SECRETS) run /openproject-lead -- $(OPENPROJECT_STRUCTURE) cycle$(OPENPROJECT_CYCLE_PREFIX)
+	$(DOKU_SECRETS) run /openproject-lead -- $(OPENPROJECT_STRUCTURE) cycle$(OPENPROJECT_CYCLE_PREFIX); rc=$$?; \
+	  scripts/lead-cleanup.sh --count || echo "lead-cleanup: worktrees: not counted (exit $$?)"; exit $$rc
 openproject-ack:
 	@test -n "$(IDS)" || (echo "openproject-ack needs IDS=\"<notification id> ...\" (from make openproject-cycle)" >&2; exit 1)
 	$(DOKU_SECRETS) run /openproject-lead -- $(OPENPROJECT_STRUCTURE) ack --ids '$(IDS)'$(OPENPROJECT_CYCLE_PREFIX)
