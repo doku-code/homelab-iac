@@ -1,37 +1,11 @@
 ---
 # The worker's half of the layout, after the agent_worker role created the account (configure-agent-compute.yml).
-- name: Create the worker's scratch
+- name: Create the worker's scratch and caches
   ansible.builtin.include_tasks: account_dirs.yml
   vars:
     agent_compute_account: "{{ agent_worker_user }}"
 
-- name: Write the layout's environment for the worker's user units
+- name: Write the layout's environment for the worker
   ansible.builtin.include_tasks: account_environment.yml
   vars:
     agent_compute_account: "{{ agent_worker_user }}"
-
-# Shared download caches (the operator's layout), here because the work group exists only after the agent_worker
-# role: the work group (the lead and the worker) writes them; setgid and a
-# default ACL keep every new file group-writable whatever the writer's umask. Only caches whose tool checks what it
-# takes against the repository's lock file are here (agent-layout.yml); pip's stays in each account's ~/.cache.
-- name: Create the shared caches
-  ansible.builtin.file:
-    path: "{{ item }}"
-    state: directory
-    owner: root
-    group: "{{ agent_layout.accounts.work_group }}"
-    mode: "2770"
-  loop:
-    - "{{ agent_layout.cache }}"
-    - "{{ agent_layout_environment.TF_PLUGIN_CACHE_DIR }}"
-    - "{{ agent_layout_environment.npm_config_cache }}"
-
-- name: Keep what the shared caches receive group-writable
-  ansible.posix.acl:
-    path: "{{ item[0] }}"
-    etype: group
-    entity: "{{ agent_layout.accounts.work_group }}"
-    permissions: rwX
-    default: "{{ item[1] }}"
-    state: present
-  loop: "{{ [agent_layout.cache, agent_layout_environment.TF_PLUGIN_CACHE_DIR, agent_layout_environment.npm_config_cache] | product([false, true]) | list }}"

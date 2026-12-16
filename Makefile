@@ -327,11 +327,16 @@ homepage-install:
 
 # PostgreSQL host bootstrap state stays local; apply only the reviewed saved plan.
 TFSTATE_DIR := terraform/stacks/pve-core-tfstate
+# Refused outright (#595): CT 300 at 192.168.0.30 was removed before 2026-11-24 and the slot is proposed for
+# agent-compute-01. The endpoint guard alone passes when the private tfvars are missing, and the root's endpoint
+# defaults to pve-core (.11), a node of the cluster: a plan would then create CT 300 at .30 there.
+TFSTATE_REFUSED = @echo "$(TFSTATE_DIR): the tfstate container (CT 300, 192.168.0.30) was removed; its slot is proposed for agent-compute-01 (work package 595). This legacy root is refused." >&2; exit 1
 TFSTATE_SSH_PUBLIC_KEY_FILE ?= $(HOME)/.ssh/id_ed25519.pub
 
 .PHONY: tfstate-plan tfstate-apply
 tfstate-plan:
 	$(call LEGACY_ENDPOINT_GUARD,$(TFSTATE_DIR))
+	$(TFSTATE_REFUSED)
 	@test -r "$(TFSTATE_SSH_PUBLIC_KEY_FILE)" || (echo "Missing controller public SSH key"; exit 1)
 	rm -f "$(TFSTATE_DIR)/tfstate.tfplan"
 	terraform -chdir=$(TFSTATE_DIR) fmt -check
@@ -341,6 +346,7 @@ tfstate-plan:
 
 tfstate-apply:
 	$(call LEGACY_ENDPOINT_GUARD,$(TFSTATE_DIR))
+	$(TFSTATE_REFUSED)
 	@test -f "$(TFSTATE_DIR)/tfstate.tfplan" || (echo "Missing reviewed tfstate plan; run make tfstate-plan first"; exit 1)
 	$(call INFISICAL_RUN,terraform -chdir=$(TFSTATE_DIR) apply -input=false tfstate.tfplan)
 
@@ -1080,6 +1086,8 @@ AGENT_COMPUTE_DIR := terraform/stacks/agent-compute
 AGENT_COMPUTE_PLAN := agent-compute.tfplan
 # 8192 to start (operator, #595); 12288 or 16384 later, a new plan with the same preflight.
 AGENT_COMPUTE_MEMORY_MIB ?= 8192
+# The VM's memory while it runs, for a later raise (0 for the first creation): the root then counts only the increase.
+AGENT_COMPUTE_RUNNING_MEMORY_MIB ?= 0
 # The memory preflight (scripts/ci-runner-pool-preflight.py on the saved plan, as for validation-guest) is always
 # enforced; AGENT_COMPUTE_EXCLUDE_STOPPED=<vmid>,… leaves out the stopped Windows VMs the operator keeps stopped.
 AGENT_COMPUTE_EXCLUDE_STOPPED ?=
@@ -1099,14 +1107,15 @@ agent-compute-plan:
 	@test "$(AGENT_COMPUTE_ALLOCATION_REVIEWED)" = yes || (echo "Confirm the allocation (VM 300, 192.168.0.30, reserved in NetBox), then set AGENT_COMPUTE_ALLOCATION_REVIEWED=yes" >&2; exit 1)
 	@printf '%s' "$(AGENT_COMPUTE_AVAILABLE_MIB)" | grep -Eq '^[1-9][0-9]{2,4}$$' || (echo "Set AGENT_COMPUTE_AVAILABLE_MIB to pve-compute's MemAvailable in MiB, read just now (docs/guides/agent-compute.md)" >&2; exit 1)
 	@printf '%s' "$(AGENT_COMPUTE_MEMORY_MIB)" | grep -Eq '^(8192|12288|16384)$$' || (echo "AGENT_COMPUTE_MEMORY_MIB is 8192, 12288 or 16384" >&2; exit 1)
+	@printf '%s' "$(AGENT_COMPUTE_RUNNING_MEMORY_MIB)" | grep -Eq '^(0|8192|12288|16384)$$' || (echo "AGENT_COMPUTE_RUNNING_MEMORY_MIB is 0 or the running VM's 8192, 12288 or 16384" >&2; exit 1)
 	@printf '%s\n' "$(AGENT_COMPUTE_EXCLUDE_STOPPED)" | grep -Eq '^([0-9]{3,4}(,[0-9]{3,4})*)?$$' || (echo "AGENT_COMPUTE_EXCLUDE_STOPPED is a comma-separated list of VMIDs" >&2; exit 1)
-	@echo "memory_mib=$(AGENT_COMPUTE_MEMORY_MIB) available_mib=$(AGENT_COMPUTE_AVAILABLE_MIB) exclude_stopped=$(or $(AGENT_COMPUTE_EXCLUDE_STOPPED),none) (record them on the work package)"
+	@echo "memory_mib=$(AGENT_COMPUTE_MEMORY_MIB) running_memory_mib=$(AGENT_COMPUTE_RUNNING_MEMORY_MIB) available_mib=$(AGENT_COMPUTE_AVAILABLE_MIB) exclude_stopped=$(or $(AGENT_COMPUTE_EXCLUDE_STOPPED),none) (record them on the work package)"
 	$(MGMT_REQUIRE_SOURCE)
 	@test -f "$(AGENT_COMPUTE_DIR)/terraform.tfvars" || (echo "Create the private $(AGENT_COMPUTE_DIR)/terraform.tfvars from terraform.tfvars.example" >&2; exit 1)
 	@test -f "$(AGENT_COMPUTE_DIR)/terraform.tfstate" || test "$(AGENT_COMPUTE_NEW_STATE)" = yes || (echo "No $(AGENT_COMPUTE_DIR)/terraform.tfstate here. Only the first creation starts from an empty state (AGENT_COMPUTE_NEW_STATE=yes); otherwise copy the state from the workstation that holds it." >&2; exit 1)
 	@test ! -e "$(AGENT_COMPUTE_DIR)/$(AGENT_COMPUTE_PLAN)" || mv -f "$(AGENT_COMPUTE_DIR)/$(AGENT_COMPUTE_PLAN)" "$(AGENT_COMPUTE_DIR)/agent-compute.previous.tfplan"
 	$(TOFU) -chdir=$(AGENT_COMPUTE_DIR) init -input=false -lockfile=readonly
-	$(call MGMT_RUN,$(TOFU) -chdir=$(AGENT_COMPUTE_DIR) plan -input=false -var available_mib=$(AGENT_COMPUTE_AVAILABLE_MIB) -var memory_mib=$(AGENT_COMPUTE_MEMORY_MIB) -out=$(AGENT_COMPUTE_PLAN))
+	$(call MGMT_RUN,$(TOFU) -chdir=$(AGENT_COMPUTE_DIR) plan -input=false -var available_mib=$(AGENT_COMPUTE_AVAILABLE_MIB) -var memory_mib=$(AGENT_COMPUTE_MEMORY_MIB) -var running_memory_mib=$(AGENT_COMPUTE_RUNNING_MEMORY_MIB) -out=$(AGENT_COMPUTE_PLAN))
 	$(call NETBOX_ALLOCATION,agent-compute,$(AGENT_COMPUTE_PLAN))
 	@set -euo pipefail; umask 077; json="$(CURDIR)/.local/agent-compute-plan.json"; mkdir -p "$(CURDIR)/.local"; \
 	$(TOFU) -chdir=$(AGENT_COMPUTE_DIR) show -json $(AGENT_COMPUTE_PLAN) > "$$json"

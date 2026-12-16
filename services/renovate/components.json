@@ -894,12 +894,10 @@
   },
   {
    "app": null,
-   "class": null,
+   "class": "missing coverage",
    "component": "OpenTofu (orchestration VM)",
-   "constraint": true,
-   "deps": [
-    "opentofu/opentofu"
-   ],
+   "constraint": false,
+   "deps": [],
    "desired": "1.13.9",
    "files": [
     "ansible/roles/agent_compute/defaults/main.yml"
@@ -910,12 +908,10 @@
   },
   {
    "app": null,
-   "class": null,
+   "class": "missing coverage",
    "component": "SOPS (orchestration VM)",
    "constraint": false,
-   "deps": [
-    "getsops/sops"
-   ],
+   "deps": [],
    "desired": "3.13.3",
    "files": [
     "ansible/roles/agent_compute/defaults/main.yml"

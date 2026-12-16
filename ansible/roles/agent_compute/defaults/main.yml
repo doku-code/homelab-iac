@@ -7,7 +7,7 @@
 #   apt   Ubuntu packages (system tools, CLI utilities, Docker)
 #   mise  language runtimes and versioned CLIs for the lead (per-tool versions; the worker's are the agent_worker
 #         role's agent_worker_mise_tools)
-#   pinned release binaries verified against their published checksums (OpenTofu, SOPS)
+#   pinned release binaries verified against a SHA256 pinned here (OpenTofu, SOPS)
 
 # The lead (ansible_user, `ubuntu`); the layout file names it too and the play checks they agree.
 agent_compute_lead: "{{ ansible_user }}"
@@ -15,8 +15,9 @@ agent_compute_lead: "{{ ansible_user }}"
 # The operator's Mac and the workstation that plans and configures (keys/): SSH by key only, no password ever.
 agent_compute_authorized_keys: [doku-lab-admin.pub, mgmt-control-01.pub]
 
-# Sources allowed to reach SSH. The LAN; the tailnet (the subnet routers forward to the LAN, #583's remote access);
-# nothing else listens.
+# Sources allowed to reach SSH. The LAN; the tailnet (the subnet routers forward to the LAN, #583's remote access).
+# ufw admits nothing else; Docker's published ports bypass ufw (its own iptables chains), so the daemon publishes on
+# 127.0.0.1 unless a command names another address (agent_compute_docker_daemon, tasks/base.yml).
 agent_compute_ssh_allowed_networks:
   - 192.168.0.0/24
   - 100.64.0.0/10
@@ -63,6 +64,11 @@ agent_compute_apt:
   - docker.io
   - docker-compose-v2
 
+# /etc/docker/daemon.json. "ip": the default host address of published ports (`-p 8080:80` binds 127.0.0.1:8080):
+# ufw does not see Docker's NAT rules, so a port published on every address would be open to the LAN past the firewall.
+agent_compute_docker_daemon:
+  ip: 127.0.0.1
+
 # The lead's tools through mise, the same catalog as mgmt-control-01 (admin_workstation_mise_tools) without the
 # desktop. Exact versions match the repository's pins; "latest"/"lts" float as there.
 agent_compute_mise_tools:
@@ -83,11 +89,19 @@ agent_compute_mise_signing_url: https://mise.jdx.dev/gpg-key.pub
 agent_compute_mise_signing_sha256: 91c72340c5cc84ae2ba98c1070083feacf789b0a4a3d34b2416147769e475d96
 agent_compute_mise_repo: https://mise.jdx.dev/deb
 
-# Pinned like configure-mgmt-control.yml (and CI's validate.yml and the gate's tools for OpenTofu).
-# renovate: datasource=github-releases depName=opentofu/opentofu extractVersion=^v(?<version>.+)$
-agent_compute_opentofu_version: "1.13.9"
-# renovate: datasource=github-releases depName=getsops/sops extractVersion=^v(?<version>.+)$
-agent_compute_sops_version: "3.13.3"
+# Release binaries pinned with their SHA256 in Git, not checked against a checksum file fetched from the same release.
+# OpenTofu: the version and hash the merge gate's tools pin (agent_worker's agent_gate_tools.tofu, which CI's
+# validate.yml and scripts/merge-gate-steps.py repeat); tests/agent-compute.py requires them equal. SOPS: the version of
+# configure-mgmt-control.yml; its hash read once from the v3.13.3 release's checksums file on 2026-12-15.
+# An update moves version, URL and hash together (services/renovate/coverage.yaml: missing coverage, as the gate's tools).
+agent_compute_opentofu:
+  version: "1.13.9"
+  url: https://github.com/opentofu/opentofu/releases/download/v1.13.9/tofu_1.13.9_linux_amd64.zip
+  sha256: bc44eb6b06446ba83bd4072114891987f590f66cca712737a7f1147c50c539ce
+agent_compute_sops:
+  version: "3.13.3"
+  url: https://github.com/getsops/sops/releases/download/v3.13.3/sops-v3.13.3.linux.amd64
+  sha256: e5bec3346a873ae91d871550f3e698c1aad962aff462a080e40f25fde17fef6b
 
 # Docker group membership is root-equivalent; the lead has sudo already. The worker is never in it (agent_worker
 # refuses that).

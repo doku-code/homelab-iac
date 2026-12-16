@@ -75,6 +75,24 @@
     default: deny
     direction: incoming
 
+# Docker's port publishing goes around ufw: published ports bind the loopback address by default.
+- name: Create Docker's configuration directory
+  ansible.builtin.file:
+    path: /etc/docker
+    state: directory
+    owner: root
+    group: root
+    mode: "0755"
+
+- name: Publish container ports on the loopback address by default
+  ansible.builtin.copy:
+    dest: /etc/docker/daemon.json
+    content: "{{ agent_compute_docker_daemon | to_nice_json }}\n"
+    owner: root
+    group: root
+    mode: "0644"
+  notify: Restart Docker
+
 # --- Swap (#583 section 10: 8 GiB needs 4 GiB of swap) --------------------------------------------------------------
 
 - name: Look for the swap file

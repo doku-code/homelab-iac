@@ -75,10 +75,21 @@ variable "memory_mib" {
     error_message = "8192, 12288 or 16384 MiB: the sizes of #583 section 10 the operator chose from."
   }
   # The guard against overcommitting the host at plan time, as validation-guest: no default for available_mib, so no
-  # plan without a fresh read. The plan target also runs the memory preflight on the saved plan.
+  # plan without a fresh read. The plan target also runs the memory preflight on the saved plan. Only what the plan
+  # adds counts: when the VM already runs, MemAvailable no longer includes its memory (running_memory_mib).
   validation {
-    condition     = var.memory_mib + var.host_reserve_mib <= var.available_mib
-    error_message = "memory_mib plus host_reserve_mib is more than available_mib, the memory pve-compute has available now: the VM would overcommit the host. Free memory first (#583 section 14, step 7) or read it again."
+    condition     = var.memory_mib - var.running_memory_mib + var.host_reserve_mib <= var.available_mib
+    error_message = "memory_mib minus running_memory_mib plus host_reserve_mib is more than available_mib, the memory pve-compute has available now: the VM would overcommit the host. Free memory first (#583 section 14, step 7) or read it again."
+  }
+}
+
+variable "running_memory_mib" {
+  description = "Memory the VM has now, while it runs (0 for the first creation, or when it is stopped): a raise counts only the increase against available_mib. Leaving it at 0 for a running VM only makes the check stricter."
+  type        = number
+  default     = 0
+  validation {
+    condition     = contains([0, 8192, 12288, 16384], var.running_memory_mib)
+    error_message = "running_memory_mib is 0 or the VM's current size (8192, 12288 or 16384)."
   }
 }
 

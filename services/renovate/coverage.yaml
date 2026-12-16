@@ -419,14 +419,18 @@ components:
 - component: OpenTofu (orchestration VM)
   runs: agent-compute-01
   file: ansible/roles/agent_compute/defaults/main.yml
-  pin: '^agent_compute_opentofu_version: "(?P<version>[^"]+)"$'
-  dep: opentofu/opentofu
-  constraint: the version CI (validate.yml) and the merge gate's tools (agent_worker) run, as on the workstation
+  pin: 'agent_compute_opentofu:\n\s+version: "(?P<version>[^"]+)"'
+  class: missing coverage
+  reason: >-
+    pinned with its download URL and sha256, the same as the merge gate's tools (agent_worker, tests/agent-compute.py
+    compares them). Not closed: an update moves the version, the URL and the checksum together, as for the gate's tools
 - component: SOPS (orchestration VM)
   runs: agent-compute-01
   file: ansible/roles/agent_compute/defaults/main.yml
-  pin: '^agent_compute_sops_version: "(?P<version>[^"]+)"$'
-  dep: getsops/sops
+  pin: 'agent_compute_sops:\n\s+version: "(?P<version>[^"]+)"'
+  class: missing coverage
+  reason: >-
+    pinned with its download URL and sha256. Not closed: an update moves the version, the URL and the checksum together
 - component: CI runner images (labels homelab-iac, forgejo-theme)
   runs: VM ci-runner
   file: ansible/vars/forgejo-runner-ct301.yml

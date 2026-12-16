@@ -1,11 +1,11 @@
 ---
-# --- Pinned release binaries, verified against the published checksums (as configure-mgmt-control.yml) -------------
+# --- Pinned release binaries, verified against the SHA256 pinned in defaults/main.yml ---------------------------------
 
-- name: Fetch OpenTofu, verified against the release SHA256SUMS
+- name: Fetch OpenTofu, verified against its pinned SHA256
   ansible.builtin.get_url:
-    url: "https://github.com/opentofu/opentofu/releases/download/v{{ agent_compute_opentofu_version }}/tofu_{{ agent_compute_opentofu_version }}_linux_amd64.zip"
-    dest: "/var/tmp/tofu_{{ agent_compute_opentofu_version }}_linux_amd64.zip"
-    checksum: "sha256:https://github.com/opentofu/opentofu/releases/download/v{{ agent_compute_opentofu_version }}/tofu_{{ agent_compute_opentofu_version }}_SHA256SUMS"
+    url: "{{ agent_compute_opentofu.url }}"
+    dest: "/var/tmp/tofu_{{ agent_compute_opentofu.version }}_linux_amd64.zip"
+    checksum: "sha256:{{ agent_compute_opentofu.sha256 }}"
     mode: "0600"
 
 - name: Read the installed OpenTofu version
@@ -19,17 +19,17 @@
 # Replaced when the pin moves (`creates:` alone would keep an old binary forever).
 - name: Install the pinned OpenTofu binary
   ansible.builtin.unarchive:
-    src: "/var/tmp/tofu_{{ agent_compute_opentofu_version }}_linux_amd64.zip"
+    src: "/var/tmp/tofu_{{ agent_compute_opentofu.version }}_linux_amd64.zip"
     dest: /usr/local/bin
     remote_src: true
     include: [tofu]
-  when: ('OpenTofu v' ~ agent_compute_opentofu_version) not in (agent_compute_tofu_installed.stdout | default(''))
+  when: ('OpenTofu v' ~ agent_compute_opentofu.version) not in (agent_compute_tofu_installed.stdout | default(''))
 
-- name: Install SOPS, verified against the release checksums
+- name: Install SOPS, verified against its pinned SHA256
   ansible.builtin.get_url:
-    url: "https://github.com/getsops/sops/releases/download/v{{ agent_compute_sops_version }}/sops-v{{ agent_compute_sops_version }}.linux.amd64"
+    url: "{{ agent_compute_sops.url }}"
     dest: /usr/local/bin/sops
-    checksum: "sha256:https://github.com/getsops/sops/releases/download/v{{ agent_compute_sops_version }}/sops-v{{ agent_compute_sops_version }}.checksums.txt"
+    checksum: "sha256:{{ agent_compute_sops.sha256 }}"
     mode: "0755"
 
 # --- mise, system-wide (the agent_worker role installs the worker's tools with it) ----------------------------------

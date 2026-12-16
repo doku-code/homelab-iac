@@ -25,9 +25,9 @@
     - "{{ agent_layout.workspace }}/artifacts"
     - "{{ agent_layout.workspace }}/quarantine"
 
-# root-owned and not writable by either account: neither can plant or swap a sibling of the other's directory (the
-# scratch's claude-<uid> directories are created below, before any session could create one for the other account).
-- name: Create the agents tree and the scratch's parent
+# root-owned and not writable by either account: neither can plant or swap a sibling of the other's directory (each
+# account's claude-<uid> scratch and cache directory are created below, before any session could create one).
+- name: Create the agents tree and the parents of the per-account directories
   ansible.builtin.file:
     path: "{{ item }}"
     state: directory
@@ -37,6 +37,7 @@
   loop:
     - "{{ agent_layout.agents_root }}"
     - "{{ agent_layout.scratch }}"
+    - "{{ agent_layout.cache }}"
 
 # The lead's alone: disposable working copies of candidates for review and the merge gate.
 - name: Create the lead's worktrees directory
@@ -47,7 +48,7 @@
     group: "{{ agent_compute_lead }}"
     mode: "0700"
 
-- name: Create the lead's scratch
+- name: Create the lead's scratch and caches
   ansible.builtin.include_tasks: account_dirs.yml
   vars:
     agent_compute_account: "{{ agent_compute_lead }}"
@@ -61,7 +62,7 @@
     group: root
     mode: "0644"
 
-- name: Write the layout's environment for the lead's user units (timers, the dispatch)
+- name: Write the layout's environment for the lead (login shells' caches; user units, the timers and the dispatch)
   ansible.builtin.include_tasks: account_environment.yml
   vars:
     agent_compute_account: "{{ agent_compute_lead }}"

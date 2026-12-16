@@ -89,6 +89,25 @@ run "refuses_overcommitting_pve_compute" {
   expect_failures = [var.memory_mib]
 }
 
+# A later raise while the VM runs: MemAvailable no longer includes its 8 GiB, only the 4 GiB added count.
+run "a_raise_counts_only_the_increase" {
+  command = plan
+  variables {
+    memory_mib         = 12288
+    running_memory_mib = 8192
+    available_mib      = 7200
+  }
+}
+
+run "the_same_raise_counted_whole_is_refused" {
+  command = plan
+  variables {
+    memory_mib    = 12288
+    available_mib = 7200
+  }
+  expect_failures = [var.memory_mib]
+}
+
 run "refuses_an_unchosen_size" {
   command = plan
   variables {
