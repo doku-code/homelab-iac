@@ -9,13 +9,13 @@ tags:
 - orchestration
 - claude-code
 editor: markdown
-date: '2026-12-13T00:00:00.000Z'
+date: '2026-12-14T00:00:00.000Z'
 dateCreated: '2026-12-04T00:00:00.000Z'
 ---
 
 # Engineering orchestration
 
-> **ID:** GUIDE-engineering-orchestration · **Type:** guide · **Status:** current · **Updated:** 2026-12-13 · **Source:** Homelab/homelab-iac · commit [a796070e6ae8](https://git.doku-lab.net/Homelab/homelab-iac/src/commit/a796070e6ae8c2beb22119ef4aa7f347a8896667/docs/guides/engineering-orchestration.md) · `docs/guides/engineering-orchestration.md` · [on main](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/docs/guides/engineering-orchestration.md)
+> **ID:** GUIDE-engineering-orchestration · **Type:** guide · **Status:** current · **Updated:** 2026-12-14 · **Source:** Homelab/homelab-iac · commit [eabc90635683](https://git.doku-lab.net/Homelab/homelab-iac/src/commit/eabc906356836768feb0eef23f77a4b0cd9c75ee/docs/guides/engineering-orchestration.md) · `docs/guides/engineering-orchestration.md` · [on main](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/docs/guides/engineering-orchestration.md)
 >
 > **Related:** [M016 — Engineering orchestration and the modular platform program](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/milestones/M016-engineering-orchestration-and-the-modular-platform-program.md) · [TASK-047 — Orchestration foundations: lead role, worker boundaries, program backlog fields and session recovery](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/tasks/TASK-047-orchestration-foundations-lead-role-worker-boundaries-progra.md) · [TASK-048 — Separate Unix identity for delegated worker sessions on mgmt-control-01](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/tasks/TASK-048-separate-unix-identity-for-delegated-worker-sessions-on-mgmt.md) · [TASK-056 — Plane as the program's task interface: API integration for tasks, dependencies, boards and agent assignments](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/tasks/TASK-056-plane-as-the-program-s-task-interface-api-integration-for-ta.md) · [TASK-064 — Enforced pre-merge validation of homelab-iac merge candidates](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/tasks/TASK-064-enforced-pre-merge-validation-of-homelab-iac-merge-candidate.md) · [TASK-097 — Cutover to OpenProject as the one operational backlog, lead scheduling through it, and the live acceptance scenario](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/tasks/TASK-097-cutover-to-openproject-as-the-one-operational-backlog-lead-s.md) · [Current handoff and next steps](/docs/handoff) · [Plane Community Edition on k3s](/docs/guides/plane) · [Project agent contract](/docs/guides/agent-worker-rules) · [OpenProject cutover runbook](/docs/guides/openproject-cutover-runbook) · [ADR-021: autonomous engineering program, standing authorization and repository organizations](/docs/decisions/adr-021-autonomous-engineering-program-standing-authorization-approv) · [ADR-030 — OpenProject owns the operational backlog after the cutover; Git keeps desired state, decisions and evidence](/docs/decisions/adr-030-openproject-owns-the-operational-backlog-after-the-cutover-g) · [DokuLab engineering program](/docs/architecture/dokulab-program) · [Claude Code 2.1.335: cleanupPeriodDays and what bounds a worker's ~/.claude](/docs/reference/external/claude-code-2-1-335-cleanupperioddays-and-what-bounds-a-work)
 
@@ -175,6 +175,15 @@ milestones as versions shared from the parent.
 - `make openproject-export` writes a readable copy of every work package of the hierarchy (fields, relations,
   comments with author and time, attachments' digests) to `.local/openproject-export/`, readable without OpenProject.
   It replaced Plane's export.
+- **The lead's helper**, `scripts/openproject_lead.py` (test: `tests/openproject-lead.py`), writes and reads one work
+  package at a time as the lead's service account: `new` (project, status, priority, subject, description file,
+  `--parent`, `--blocked-by`, `--assignee`, `--label`, `--notify`), `note` (a free comment from a file), `status`,
+  `state`, `desc`, `setdesc`, `last` and `operator` (the operator's open work packages). `new` and `status` accept
+  only the statuses declared in `services/openproject/structure.yaml` (OpenProject's seeded `New` and `In progress`
+  have no way out in the workflow); `status` asks the work package's form first and prints the allowed statuses when the
+  transition is refused. Failures are one line, never a token or a response body. Run it directly, as the Make targets'
+  comments do for the secret store: `doku-secrets … run /openproject-lead -- env OPENPROJECT_URL=… .venv/bin/python
+  scripts/openproject_lead.py <command> …`; a two-line local wrapper may keep the short `op.py` name.
 - **Plane** is decommissioned (TASK-126): the repository deploys, synchronizes and relays nothing of Plane's; its
   final state is in the encrypted recovery archive ([Plane's decommissioning](/docs/guides/plane-decommissioning)).
 - **The cycle**: each loop iteration starts with `make openproject-cycle` (below). Nothing in a work package is an

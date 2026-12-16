@@ -14,7 +14,7 @@ dateCreated: '2026-12-05T00:00:00.000Z'
 
 # OpenProject structure as code
 
-> **ID:** GUIDE-openproject-structure · **Type:** guide · **Status:** current · **Updated:** 2026-12-13 · **Source:** Homelab/homelab-iac · commit [5b48585a221c](https://git.doku-lab.net/Homelab/homelab-iac/src/commit/5b48585a221ce35c4a4443027f4efbe1ae0b7967/docs/guides/openproject-structure.md) · `docs/guides/openproject-structure.md` · [on main](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/docs/guides/openproject-structure.md)
+> **ID:** GUIDE-openproject-structure · **Type:** guide · **Status:** current · **Updated:** 2026-12-13 · **Source:** Homelab/homelab-iac · commit [eabc90635683](https://git.doku-lab.net/Homelab/homelab-iac/src/commit/eabc906356836768feb0eef23f77a4b0cd9c75ee/docs/guides/openproject-structure.md) · `docs/guides/openproject-structure.md` · [on main](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/docs/guides/openproject-structure.md)
 >
 > **Related:** [Migrating the task records into OpenProject](/docs/guides/openproject-migration) · [OpenProject 18.0.1 API v3 and administration for the structure and the migration](/docs/reference/external/openproject-18-0-1-api-v3-and-administration) · [OpenProject 18.0.1 administration pages and forms](/docs/reference/external/openproject-18-admin-forms) · [ADR-021: autonomous engineering program, standing authorization and repository organizations](/docs/decisions/adr-021-autonomous-engineering-program-standing-authorization-approv) · [ADR-022 — Plane owns the work state of program tasks; Git keeps their definition (proposal)](/docs/decisions/adr-022-plane-owns-the-work-state-of-program-tasks-git-keeps-their-d) · [DokuLab engineering program](/docs/architecture/dokulab-program) · [Plane Community Edition on k3s](/docs/guides/plane) · [Engineering orchestration](/docs/guides/engineering-orchestration)
 
@@ -164,7 +164,7 @@ after the answer. The four sections after "What has been implemented" are what t
 open (the operator's feedback of 2026-12-13):
 
 - **Before you start**: every prerequisite, each one **verified** by the lead before the work package is assigned, not
-  assumed: the machine and directory (`mgmt-control-01`, `~/homelab-iac`), the access that works (which account
+  assumed: the machine and directory (`mgmt-control-01`, `~/repos/homelab-iac`), the access that works (which account
   signs in where), each credential as its secret store path and key name (`/pbs`, `PBS_ROOT_PASSWORD`; never a
   value), the tools installed, the time it takes and what is unavailable meanwhile.
 - **Steps**: numbered `1.`, `2.`, …, one action each: the exact URL and what to click, or the exact command in a code
