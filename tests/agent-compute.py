@@ -115,7 +115,7 @@ def test_rendered_environment():
 def test_playbook_and_role():
     play = yaml.safe_load(PLAYBOOK.read_text())[0]
     assert play["hosts"] == "agent_compute" and play["vars_files"] == ["../vars/agent-layout.yml"]
-    assert [r["role"] for r in play["roles"]] == ["agent_compute", "agent_worker"], "the worker role is reused, not copied"
+    assert [r["role"] for r in play["roles"]] == ["doku.infra.headless_baseline", "agent_compute", "agent_worker"], "the worker role is reused, not copied"
     v = play["vars"]
     assert v["agent_worker_root"] == "{{ agent_layout.workers }}" and v["agent_worker_lead"] == "{{ agent_layout.accounts.lead }}"
     assert v["agent_gate_root"] == "{{ agent_layout.merge_gate }}"
@@ -137,7 +137,7 @@ def test_playbook_and_role():
     assert defaults["agent_compute_authorized_keys"] == ["doku-lab-admin.pub", "mgmt-control-01.pub"]
     for key in defaults["agent_compute_authorized_keys"]:
         assert (ROOT / "keys" / key).read_text().startswith("ssh-ed25519 "), key
-    for tool in ("tmux", "git-lfs", "docker.io", "docker-compose-v2", "qemu-guest-agent", "rsync"):
+    for tool in ("tmux", "git-lfs", "docker.io", "docker-compose-v2", "rsync"):
         assert tool in defaults["agent_compute_apt"], tool
     for desktop in ("ubuntu-desktop-minimal", "gnome-remote-desktop", "flatpak", "xrdp"):
         assert desktop not in defaults["agent_compute_apt"], desktop
@@ -155,9 +155,18 @@ def test_playbook_and_role():
 def test_scripts_read_the_layout():
     for name in ("lead-integrate.sh", "lead-cleanup.sh"):
         text = (ROOT / "scripts" / name).read_text()
-        assert "LEAD_WORKTREES_ROOT" in text, name
-        assert "$repo/.local/integrate" not in text.replace('"$repo/.local/integrate"}', ""), \
-            f"{name}: the integration worktrees' path is read from one place"
+        assert "integrate_root=${LEAD_WORKTREES_ROOT:+$LEAD_WORKTREES_ROOT/${repo##*/}}\n" in text, name
+        # .local/integrate stays the fallback only: no other line builds a path from it.
+        assert text.count("$repo/.local/integrate") == 1 and "integrate_root=${integrate_root:-$repo/.local/integrate}" in text, \
+            f"{name}: the integration worktrees' path is derived in one place"
+    # The derivation, run: the layout's root per repository, else the checkout's .local/integrate.
+    integrate = (ROOT / "scripts/lead-integrate.sh").read_text()
+    derive = "\n".join(line for line in integrate.splitlines() if line.startswith("integrate_root="))
+    for value, expected in (("/srv/agents/worktrees", "/srv/agents/worktrees/homelab-iac"),
+                            ("", "/home/ubuntu/repos/homelab-iac/.local/integrate")):
+        out = subprocess.run(["bash", "-c", f'repo=/home/ubuntu/repos/homelab-iac\n{derive}\nprintf %s "$integrate_root"'],
+                             env={"PATH": "/usr/bin:/bin", "LEAD_WORKTREES_ROOT": value}, capture_output=True, text=True, check=True)
+        assert out.stdout == expected, (value, out.stdout)
     assert "${AGENT_WORKER_ROOT:-/srv/agent-work}" in (ROOT / "scripts/agent-worker.sh").read_text()
     assert '"-/srv/agents"' in (ROOT / "scripts/merge-gate-steps.py").read_text(), \
         "the gate's steps unit cannot reach the agents tree"
@@ -171,7 +180,12 @@ def test_integrations():
                for r in inventory["ranges"])
     agents = yaml.safe_load((ROOT / "ansible/playbooks/configure-observability-agents.yml").read_text())
     assert any("agent_compute" in play["hosts"].split(":") for play in agents)
-    assert re.search(rf"vmid: {VMID}, name: {NAME},", (ROOT / "services/pbs/backup-jobs.yaml").read_text())
+    # The backup job's line is added once the VM exists (a job naming a missing guest fails every night): the runbook
+    # gives the line, the coverage matrix the row; the job file has no line for it yet.
+    guide = (ROOT / "docs/guides/agent-compute.md").read_text()
+    line = f"- {{vmid: {VMID}, name: {NAME}, node: {NODE}, kind: qemu, gib: 96,"
+    assert line in guide and "pbs-recovery-daily" in guide
+    assert "`agent-compute`" in (ROOT / "docs/architecture/backup-and-recovery.md").read_text()
     assert "terraform/stacks/agent-compute/**" in (ROOT / "renovate.json").read_text()
     assert "terraform/stacks/agent-compute/*.tf" in (ROOT / "services/renovate/coverage.yaml").read_text()
     assert NAME not in (ROOT / "services/homepage/config/services.yaml").read_text(), \

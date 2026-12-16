@@ -1,4 +1,6 @@
 ---
+# The guest baseline (host name, ca-certificates, curl, python3, the QEMU guest agent and time sync, running) is
+# doku.infra.headless_baseline's, which the playbook runs first; this file adds what the orchestration host needs.
 - name: Install the host's packages
   ansible.builtin.apt:
     update_cache: true
@@ -9,12 +11,6 @@
 - name: Set the timezone
   community.general.timezone:
     name: "{{ agent_compute_timezone }}"
-
-- name: Run the QEMU guest agent (address reporting to Proxmox, consistent backups)
-  ansible.builtin.service:
-    name: qemu-guest-agent
-    state: started
-    enabled: true
 
 # Public certificates (keys/): OpenTofu, curl and Python verify pve-management, and the Phase CLI, curl and helm the
 # k3s ingress, without flags (as configure-mgmt-control.yml).

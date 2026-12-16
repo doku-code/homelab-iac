@@ -28,17 +28,14 @@ agent_compute_timezone: America/Toronto
 agent_compute_swapfile: /swap.img
 agent_compute_swap_mib: 4096
 
+# ca-certificates, curl, python3 and qemu-guest-agent come from doku.infra.headless_baseline (the playbook's first role).
 agent_compute_apt:
-  # Base and guest integration
+  # Base
   - acl # lets Ansible become the unprivileged users
   - age
-  - ca-certificates
-  - curl
   - git
   - make
-  - python3
   - python3-venv
-  - qemu-guest-agent
   - rsync # the migration copies (docs/guides/agent-compute.md, runbook)
   - unzip
   - ufw
@@ -86,8 +83,10 @@ agent_compute_mise_signing_url: https://mise.jdx.dev/gpg-key.pub
 agent_compute_mise_signing_sha256: 91c72340c5cc84ae2ba98c1070083feacf789b0a4a3d34b2416147769e475d96
 agent_compute_mise_repo: https://mise.jdx.dev/deb
 
-# Pinned like configure-mgmt-control.yml (and CI's validate.yml for OpenTofu).
+# Pinned like configure-mgmt-control.yml (and CI's validate.yml and the gate's tools for OpenTofu).
+# renovate: datasource=github-releases depName=opentofu/opentofu extractVersion=^v(?<version>.+)$
 agent_compute_opentofu_version: "1.13.9"
+# renovate: datasource=github-releases depName=getsops/sops extractVersion=^v(?<version>.+)$
 agent_compute_sops_version: "3.13.3"
 
 # Docker group membership is root-equivalent; the lead has sudo already. The worker is never in it (agent_worker

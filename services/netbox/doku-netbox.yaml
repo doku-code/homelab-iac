@@ -79,6 +79,9 @@ roles:
 - name: Validation guest
   slug: validation-guest
   color: 795548
+- name: Agent compute
+  slug: agent-compute
+  color: 3f51b5
 - name: Kiosk
   slug: kiosk
   color: 607d8b
@@ -152,6 +155,10 @@ prefixes:
   status: reserved
   description: 'Disposable-VM workflow (TASK-058): slots lab-disp-01..04 at .241-.244 (VMIDs 901-904, pve-lab), above the DHCP pool; agents may write metrics and logs (ansible/vars/edge.yml)'
 ranges:
+- start: 192.168.0.30
+  end: 192.168.0.30
+  role: agent-compute
+  description: 'The headless orchestration VM agent-compute-01 (VMID 300, root agent-compute, #595, not applied yet; the lead''s proposal until confirmed): replaces mgmt-control-01'
 - start: 192.168.0.33
   end: 192.168.0.34
   role: ci-runner
@@ -339,6 +346,23 @@ config_contexts:
         cores: 2
         memory_mb: 2560
         disk_gb: 32
+- name: role-agent-compute
+  description: 'Provisioning rules of the headless orchestration VM (terraform/stacks/agent-compute, #595)'
+  roles:
+  - agent-compute
+  data:
+    provisioning:
+      opentofu_root: terraform/stacks/agent-compute
+      ansible_group: agent_compute
+      vmid_range:
+      - 300
+      - 300
+      proxmox_hosts:
+      - pve-compute
+      minimum:
+        cores: 8
+        memory_mb: 8192
+        disk_gb: 96
 - name: role-kiosk
   description: 'Provisioning rules of the rack display''s kiosk VM (terraform/stacks/kiosk, #465)'
   roles:
@@ -1195,6 +1219,11 @@ iac:
     group: validation_guest
     role: validation-guest
     platform: debian-13
+  - root: agent-compute
+    group: agent_compute
+    role: agent-compute
+    platform: ubuntu-26-04
+    unapplied: true
   - root: kiosk
     group: kiosk
     role: kiosk

@@ -211,6 +211,11 @@ jobs:
       - name: Validate OpenTofu root terraform/stacks/validation-guest, its role and Make guards offline
         run: make validation-guest-check
 
+      # Offline only: mocked provider, rendered layout environment, playbook syntax; no host, no key, no credential. init
+      # fetches the module tag of doku-tofu-modules anonymously, as for validation-guest.
+      - name: Validate OpenTofu root terraform/stacks/agent-compute, its role, layout and Make guards offline
+        run: make agent-compute-check
+
       # Offline only: mocked provider, a fake sysfs for the display hand-over hook, a synthetic VFCT table; the host
       # play is syntax-checked, never run. init fetches the module tag of doku-tofu-modules anonymously.
       - name: Validate OpenTofu root terraform/stacks/kiosk, the kiosk display's host play, hook and Make guards offline (make kiosk-check runs the kiosk VM test)

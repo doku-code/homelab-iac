@@ -24,6 +24,15 @@
   roles:
     - alloy_agent
 
+# The same agent, with the same workstation filtering, on agent-compute-01 (group agent_compute, #595), which replaces
+# mgmt-control-01 (make observability-agent-compute).
+- name: Install and configure the Alloy agent on the orchestration VM
+  hosts: agent_compute
+  become: true
+  gather_facts: true
+  roles:
+    - alloy_agent
+
 # The same agent on the Proxmox hosts, with their hardware sensors (make observability-hosts). It installs one
 # package and restarts nothing but itself.
 - name: Install and configure the Alloy agent on the Proxmox hosts

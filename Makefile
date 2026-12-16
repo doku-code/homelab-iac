@@ -1137,6 +1137,7 @@ agent-compute-hostkeys:
 agent-compute-configure:
 	@test "$(AGENT_COMPUTE_CONFIGURE_APPROVED)" = yes || (echo "Approve configuration of agent-compute-01 with AGENT_COMPUTE_CONFIGURE_APPROVED=yes" >&2; exit 1)
 	@if [ ! -x "$(ANSIBLE)" ]; then $(MAKE) setup-controller; fi
+	@$(COLLECTIONS_STEP) # the verified doku.infra release, reinstalled from its checked file
 	@set -euo pipefail; umask 077; inventory="$(CURDIR)/.local/agent-compute-inventory.json"; mkdir -p "$(CURDIR)/.local"; \
 	$(TOFU) -chdir=$(AGENT_COMPUTE_DIR) output -json ansible_inventory > "$$inventory"; \
 	ANSIBLE_HOST_KEY_CHECKING=True $(ANSIBLE) -i "$$inventory" ansible/playbooks/configure-agent-compute.yml --diff $(AGENT_COMPUTE_ANSIBLE_ARGS)
@@ -1939,6 +1940,16 @@ observability-workstation:
 	@set -euo pipefail; umask 077; inventory="$(CURDIR)/.local/mgmt-control-inventory.json"; mkdir -p "$(CURDIR)/.local"; \
 	$(TOFU) -chdir=$(MGMT_DIR) output -json ansible_inventory > "$$inventory"; \
 	ANSIBLE_HOST_KEY_CHECKING=True $(ANSIBLE) -i "$$inventory" ansible/playbooks/configure-observability-agents.yml --limit mgmt_control --diff $(OBS_ANSIBLE_ARGS)
+
+# The same agent on agent-compute-01 (#595), with the workstation's filtering (alloy_agent_workstation) and the inventory
+# of agent-compute-configure. The observability VM must admit its address first (docs/guides/agent-compute.md).
+.PHONY: observability-agent-compute
+observability-agent-compute:
+	@test "$(OBSERVABILITY_AGENT_COMPUTE_APPROVED)" = yes || (echo "Approve the agent on agent-compute-01 with OBSERVABILITY_AGENT_COMPUTE_APPROVED=yes" >&2; exit 1)
+	@if [ ! -x "$(ANSIBLE)" ]; then $(MAKE) setup-controller; fi
+	@set -euo pipefail; umask 077; inventory="$(CURDIR)/.local/agent-compute-inventory.json"; mkdir -p "$(CURDIR)/.local"; \
+	$(TOFU) -chdir=$(AGENT_COMPUTE_DIR) output -json ansible_inventory > "$$inventory"; \
+	ANSIBLE_HOST_KEY_CHECKING=True $(ANSIBLE) -i "$$inventory" ansible/playbooks/configure-observability-agents.yml --limit agent_compute --diff $(OBS_ANSIBLE_ARGS)
 
 # The same agent on the five Proxmox hosts, with their hardware sensors (temperatures). Installs the pinned Alloy
 # package and its configuration; restarts nothing else. OBS_HOSTS_LIMIT="pve-core" limits it to one host.

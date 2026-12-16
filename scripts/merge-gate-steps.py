@@ -99,7 +99,7 @@ GATE_NETWORK = {
     "inaccessible": ("-/run/dbus", "-/run/cups", "-/run/docker.sock", "-/run/containerd", "-/run/snapd.socket",
                      "-/run/snapd-snap.socket", "-/run/avahi-daemon", "-/run/xrdp", "-/run/user",
                      "-/run/systemd/resolve/io.systemd.Resolve", "-/run/systemd/resolve/io.systemd.Resolve.Monitor",
-                     "-/srv/agent-work", "-/srv/agent-review"),
+                     "-/srv/agent-work", "-/srv/agent-review", "-/srv/agents"),
 }
 EDGE_LIMIT = ("every name and port on the edge pair's shared address is reachable from the steps unit "
               "(IPAddressAllow= is per address)")

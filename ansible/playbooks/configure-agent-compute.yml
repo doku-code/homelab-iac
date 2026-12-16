@@ -40,6 +40,7 @@
         fail_msg: agent-compute-01 is Ubuntu Server 26.04 LTS or later, x86_64, reached as the lead's account (terraform/stacks/agent-compute).
       tags: [always]
   roles:
+    - role: doku.infra.headless_baseline # host name, base packages, the QEMU guest agent and time sync
     - role: agent_compute
     - role: agent_worker
   post_tasks:

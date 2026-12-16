@@ -203,6 +203,12 @@ fi
 
 repo=$(git rev-parse --show-toplevel)
 cd "$repo"
+# Where the integration worktrees go (#595): $LEAD_WORKTREES_ROOT/<repository> where the layout sets it
+# (agent-compute-01, ansible/vars/agent-layout.yml), the checkout's .local/integrate otherwise. lead-cleanup.sh derives
+# the same path the same way.
+integrate_root=${LEAD_WORKTREES_ROOT:+$LEAD_WORKTREES_ROOT/${repo##*/}}
+integrate_root=${integrate_root:-$repo/.local/integrate}
+[[ $integrate_root == /* && $integrate_root != *..* ]] || die "LEAD_WORKTREES_ROOT must be an absolute path without '..'"
 # Drivers off for every git call of this script (exported once: helper functions and the worktree's git inherit it).
 # The worktree merge, the fast-forward and any diff of this script handle the candidate's content as the lead, and a
 # .gitattributes can name any driver that some scope configures (on the workstation /etc/gitconfig configures git-lfs
@@ -263,7 +269,7 @@ neutralize
 [[ $(git symbolic-ref -q --short HEAD || true) == main ]] || die "the checkout is not on main"
 git diff --quiet HEAD -- || die "the main checkout has uncommitted changes to tracked files"
 stamps=$repo/.local/merge-gate
-mkdir -p "$stamps" "$repo/.local/integrate"
+mkdir -p "$stamps" "$integrate_root"
 # One integration at a time: runs are cleaned up between them. The time until both locks are held is the run's queue
 # time in the report (both are taken without waiting today: another run stops this one).
 queue_start=${EPOCHREALTIME//[.,]/}
@@ -555,7 +561,7 @@ for module in pkgutil.walk_packages(harness.__path__, "harness."):
     importlib.import_module(module.name)
 PY
 
-wt=$repo/.local/integrate/$(printf '%s' "$ref" | tr -c 'A-Za-z0-9._-' '-')-$(date +%Y%m%d%H%M%S)
+wt=$integrate_root/$(printf '%s' "$ref" | tr -c 'A-Za-z0-9._-' '-')-$(date +%Y%m%d%H%M%S)
 # Hooks: every git call that checks out or merges (this one's post-checkout, the merge, the amend, the fast-forward's
 # post-merge) runs with core.hooksPath=/dev/null; only the final push runs the installed pre-push hook, which requires
 # the stamp.

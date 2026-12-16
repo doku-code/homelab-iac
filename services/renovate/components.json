@@ -894,6 +894,38 @@
   },
   {
    "app": null,
+   "class": null,
+   "component": "OpenTofu (orchestration VM)",
+   "constraint": true,
+   "deps": [
+    "opentofu/opentofu"
+   ],
+   "desired": "1.13.9",
+   "files": [
+    "ansible/roles/agent_compute/defaults/main.yml"
+   ],
+   "id": "opentofu-orchestration-vm",
+   "image": null,
+   "risk": "ordinary"
+  },
+  {
+   "app": null,
+   "class": null,
+   "component": "SOPS (orchestration VM)",
+   "constraint": false,
+   "deps": [
+    "getsops/sops"
+   ],
+   "desired": "3.13.3",
+   "files": [
+    "ansible/roles/agent_compute/defaults/main.yml"
+   ],
+   "id": "sops-orchestration-vm",
+   "image": null,
+   "risk": "ordinary"
+  },
+  {
+   "app": null,
    "class": "missing coverage",
    "component": "CI runner images (labels homelab-iac, forgejo-theme)",
    "constraint": false,
@@ -1193,7 +1225,7 @@
   {
    "app": null,
    "class": "missing coverage",
-   "component": "doku-tofu-modules (headless-vm, lxc-container; authentik, ci-runner, ci-runner-pool, deploy-runner, disposable-vm, dns, edge, k3s, media, observability, phase, postgresql, storage, validation-guest, vaultwarden, kiosk) and its provider",
+   "component": "doku-tofu-modules (headless-vm, lxc-container; authentik, ci-runner, ci-runner-pool, deploy-runner, disposable-vm, dns, edge, k3s, media, observability, phase, postgresql, storage, validation-guest, vaultwarden, kiosk, agent-compute) and its provider",
    "constraint": false,
    "deps": [
     "git.doku-lab.net/doku-automation/doku-tofu-modules",
@@ -1217,7 +1249,8 @@
     "terraform/stacks/vaultwarden/*.tf",
     "terraform/stacks/deploy-runner/versions.tf",
     "terraform/stacks/validation-guest/*.tf",
-    "terraform/stacks/kiosk/*.tf"
+    "terraform/stacks/kiosk/*.tf",
+    "terraform/stacks/agent-compute/*.tf"
    ],
    "id": "doku-tofu-modules-headless-vm-lxc-container-authentik-ci-run",
    "image": null,
