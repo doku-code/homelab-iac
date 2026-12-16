@@ -1,0 +1,15 @@
+# Copy to terraform.tfvars (git-ignored). Everything but the endpoint and the image has its decided default (#595):
+# agent-compute-01 on pve-compute (lab-vms), 16 vCPU, 8192 MiB, 96 GB thin. VMID 300 and 192.168.0.30 are the
+# PROPOSAL of variables.tf: the lead confirms them and reserves both in NetBox before the first plan (the plan
+# target's allocation check reads NetBox).
+#
+# available_mib is not set here: `make agent-compute-plan AGENT_COMPUTE_AVAILABLE_MIB=<n>` passes the fresh read of
+# pve-compute's MemAvailable (docs/guides/agent-compute.md), and the root refuses memory_mib + host_reserve_mib above it.
+proxmox_endpoint = "https://192.168.0.10:8006/"
+
+# Ubuntu Server 26.04 LTS, cloud image of 2026-12-12; the SHA256 is that release's SHA256SUMS line for the file
+# (read 2026-12-15). Take a newer release the same way: the dated directory and its SHA256SUMS.
+image = {
+  url    = "https://cloud-images.ubuntu.com/releases/resolute/release-20261212/ubuntu-26.04-server-cloudimg-amd64.img"
+  sha256 = "3deac6366b7ab3a2f0c60e96292362ec707ea245c8a5d3cbdff02f5afaa6f1c0"
+}
