@@ -1,0 +1,161 @@
+---
+# --- Pinned release binaries, verified against the published checksums (as configure-mgmt-control.yml) -------------
+
+- name: Fetch OpenTofu, verified against the release SHA256SUMS
+  ansible.builtin.get_url:
+    url: "https://github.com/opentofu/opentofu/releases/download/v{{ agent_compute_opentofu_version }}/tofu_{{ agent_compute_opentofu_version }}_linux_amd64.zip"
+    dest: "/var/tmp/tofu_{{ agent_compute_opentofu_version }}_linux_amd64.zip"
+    checksum: "sha256:https://github.com/opentofu/opentofu/releases/download/v{{ agent_compute_opentofu_version }}/tofu_{{ agent_compute_opentofu_version }}_SHA256SUMS"
+    mode: "0600"
+
+- name: Read the installed OpenTofu version
+  ansible.builtin.command:
+    argv: [/usr/local/bin/tofu, version]
+  register: agent_compute_tofu_installed
+  changed_when: false
+  failed_when: false
+  check_mode: false
+
+# Replaced when the pin moves (`creates:` alone would keep an old binary forever).
+- name: Install the pinned OpenTofu binary
+  ansible.builtin.unarchive:
+    src: "/var/tmp/tofu_{{ agent_compute_opentofu_version }}_linux_amd64.zip"
+    dest: /usr/local/bin
+    remote_src: true
+    include: [tofu]
+  when: ('OpenTofu v' ~ agent_compute_opentofu_version) not in (agent_compute_tofu_installed.stdout | default(''))
+
+- name: Install SOPS, verified against the release checksums
+  ansible.builtin.get_url:
+    url: "https://github.com/getsops/sops/releases/download/v{{ agent_compute_sops_version }}/sops-v{{ agent_compute_sops_version }}.linux.amd64"
+    dest: /usr/local/bin/sops
+    checksum: "sha256:https://github.com/getsops/sops/releases/download/v{{ agent_compute_sops_version }}/sops-v{{ agent_compute_sops_version }}.checksums.txt"
+    mode: "0755"
+
+# --- mise, system-wide (the agent_worker role installs the worker's tools with it) ----------------------------------
+
+- name: Install the mise apt key (pinned by SHA256)
+  ansible.builtin.get_url:
+    url: "{{ agent_compute_mise_signing_url }}"
+    dest: /etc/apt/keyrings/mise-archive-keyring.asc
+    checksum: "sha256:{{ agent_compute_mise_signing_sha256 }}"
+    mode: "0644"
+
+- name: Add the mise apt repository
+  ansible.builtin.deb822_repository:
+    name: mise
+    types: [deb]
+    uris: ["{{ agent_compute_mise_repo }}"]
+    suites: [stable]
+    components: [main]
+    architectures: [amd64]
+    signed_by: /etc/apt/keyrings/mise-archive-keyring.asc
+
+- name: Install mise
+  ansible.builtin.apt:
+    update_cache: true
+    name: mise
+    state: present
+
+- name: Create the lead's mise configuration directory
+  ansible.builtin.file:
+    path: "/home/{{ agent_compute_lead }}/.config/mise"
+    state: directory
+    owner: "{{ agent_compute_lead }}"
+    group: "{{ agent_compute_lead }}"
+    mode: "0755"
+
+- name: Declare the lead's global tools
+  ansible.builtin.copy:
+    dest: "/home/{{ agent_compute_lead }}/.config/mise/config.toml"
+    owner: "{{ agent_compute_lead }}"
+    group: "{{ agent_compute_lead }}"
+    mode: "0644"
+    content: |
+      # Managed by homelab-iac (ansible/roles/agent_compute). Edit the role catalog instead.
+      [tools]
+      {% for tool, version in agent_compute_mise_tools.items() %}
+      "{{ tool }}" = "{{ version }}"
+      {% endfor %}
+
+# The mise steps run as the lead (tools live in ~/.local/share/mise), never as root.
+- name: Find the lead's declared tools that are not installed yet
+  become: true
+  become_user: "{{ agent_compute_lead }}"
+  ansible.builtin.command:
+    argv: [mise, install, --dry-run-code]
+    chdir: "/home/{{ agent_compute_lead }}"
+  environment:
+    HOME: "/home/{{ agent_compute_lead }}"
+  register: agent_compute_mise_missing
+  changed_when: false
+  failed_when: agent_compute_mise_missing.rc not in [0, 1]
+  check_mode: false
+  when: not ansible_check_mode
+
+- name: Install the lead's missing tools
+  become: true
+  become_user: "{{ agent_compute_lead }}"
+  ansible.builtin.command:
+    argv: [mise, install, --yes]
+    chdir: "/home/{{ agent_compute_lead }}"
+  environment:
+    HOME: "/home/{{ agent_compute_lead }}"
+  changed_when: true
+  when: not ansible_check_mode and agent_compute_mise_missing.rc == 1
+
+- name: Activate mise in the lead's interactive shells
+  ansible.builtin.lineinfile:
+    path: "/home/{{ agent_compute_lead }}/.bashrc"
+    line: 'eval "$(mise activate bash)"'
+    create: true
+    owner: "{{ agent_compute_lead }}"
+    group: "{{ agent_compute_lead }}"
+    mode: "0644"
+
+# Non-interactive SSH commands (Zed's remote server, `ssh host make …`) read no .bashrc: the shims make the tools
+# visible to them too.
+- name: Put the lead's mise shims on PATH for login shells
+  ansible.builtin.blockinfile:
+    path: "/home/{{ agent_compute_lead }}/.profile"
+    create: true
+    owner: "{{ agent_compute_lead }}"
+    group: "{{ agent_compute_lead }}"
+    mode: "0644"
+    marker: "# {mark} homelab-iac agent_compute"
+    block: |
+      export PATH="$HOME/.local/bin:$HOME/.local/share/mise/shims:$PATH"
+
+- name: Let the lead run Docker
+  ansible.builtin.user:
+    name: "{{ agent_compute_lead }}"
+    groups: [docker]
+    append: true
+  when: agent_compute_docker_group | bool
+
+- name: Report the toolchain versions (the guide's inventory compares them)
+  become: true
+  become_user: "{{ agent_compute_lead }}"
+  ansible.builtin.shell: |
+    set -u
+    export PATH="$HOME/.local/share/mise/shims:$PATH"
+    for c in "tofu version" "sops --version" "age --version" "terraform version" "python --version" "node --version" \
+             "uv --version" "kubectl version --client" "helm version --short" "claude --version" "codex --version" \
+             "phase --version" "infisical --version" "git --version" "git lfs version" "gh --version" "docker --version" \
+             "docker compose version" "jq --version" "go version" "mise --version"; do
+      printf '%s: ' "${c%% *}"; $c 2>&1 | head -n 1
+    done
+  args:
+    executable: /bin/bash
+    chdir: "/home/{{ agent_compute_lead }}"
+  environment:
+    HOME: "/home/{{ agent_compute_lead }}"
+  register: agent_compute_versions
+  changed_when: false
+  check_mode: false
+  when: not ansible_check_mode
+
+- name: Show the toolchain versions
+  ansible.builtin.debug:
+    var: agent_compute_versions.stdout_lines
+  when: not ansible_check_mode

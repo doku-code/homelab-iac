@@ -1,0 +1,29 @@
+---
+# agent-compute-01 (#595): the host's own part. Order: the base (packages, SSH, firewall, swap), the pinned tools and
+# the lead's mise tools, then the layout of ansible/vars/agent-layout.yml for the lead. The worker's half of the
+# layout (tasks/worker_layout.yml) runs after the agent_worker role has created that account. Every task is safe to
+# rerun; a second run reports no changes. No secret is read or written here: every sign-in (Claude Code, Phase,
+# Forgejo, the Git credential store) is the operator's step at the keyboard (docs/guides/agent-compute.md).
+
+- name: Require the layout file and the lead to agree
+  ansible.builtin.assert:
+    that:
+      - agent_layout is defined
+      - agent_layout.accounts.lead == agent_compute_lead
+      - agent_layout.repos == '/home/' ~ agent_compute_lead ~ '/repos'
+      - agent_layout.workers == agent_worker_root
+      - agent_layout.accounts.worker == agent_worker_user
+    fail_msg: Load ansible/vars/agent-layout.yml (vars_files) and keep its accounts and the agent_worker variables in step.
+  tags: [always]
+
+- name: Base system (packages, SSH, firewall, swap, guest agent)
+  ansible.builtin.import_tasks: base.yml
+  tags: [base]
+
+- name: Toolchain (pinned binaries, mise and the lead's tools, Docker)
+  ansible.builtin.import_tasks: toolchain.yml
+  tags: [toolchain]
+
+- name: Layout and environment for the lead
+  ansible.builtin.import_tasks: layout.yml
+  tags: [layout]

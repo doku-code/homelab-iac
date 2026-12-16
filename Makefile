@@ -1066,6 +1066,82 @@ validation-guest-configure:
 	  -e validation_guest_driver_key_file="$(abspath $(VALIDATION_GUEST_DRIVER_KEY))" $(VALIDATION_GUEST_ANSIBLE_ARGS)
 
 # ─────────────────────────────────────────────
+# The headless orchestration VM (#595, docs/guides/agent-compute.md, OpenTofu on doku-tofu-modules v1.4.0):
+# agent-compute-01 on pve-compute, which replaces mgmt-control-01 as the place where the lead and the workers run.
+# VM 300 at .30 is the proposal of terraform/stacks/agent-compute/variables.tf until the lead confirms it in NetBox.
+# Order of a first deployment (each step is the lead's, after review; the operator approved creating it at 8 GiB):
+#   make agent-compute-plan AGENT_COMPUTE_ALLOCATION_REVIEWED=yes AGENT_COMPUTE_NEW_STATE=yes AGENT_COMPUTE_AVAILABLE_MIB=<fresh read> [AGENT_COMPUTE_EXCLUDE_STOPPED=<vmid>,…] MGMT_INPUT_SOURCE=…
+#   make agent-compute-apply AGENT_COMPUTE_APPLY_APPROVED=yes AGENT_COMPUTE_PLAN_SHA256=<printed by the plan> MGMT_INPUT_SOURCE=…
+#   make agent-compute-hostkeys
+#   make agent-compute-configure AGENT_COMPUTE_CONFIGURE_APPROVED=yes AGENT_COMPUTE_ANSIBLE_ARGS=--check
+#   make agent-compute-configure AGENT_COMPUTE_CONFIGURE_APPROVED=yes
+# ─────────────────────────────────────────────
+AGENT_COMPUTE_DIR := terraform/stacks/agent-compute
+AGENT_COMPUTE_PLAN := agent-compute.tfplan
+# 8192 to start (operator, #595); 12288 or 16384 later, a new plan with the same preflight.
+AGENT_COMPUTE_MEMORY_MIB ?= 8192
+# The memory preflight (scripts/ci-runner-pool-preflight.py on the saved plan, as for validation-guest) is always
+# enforced; AGENT_COMPUTE_EXCLUDE_STOPPED=<vmid>,… leaves out the stopped Windows VMs the operator keeps stopped.
+AGENT_COMPUTE_EXCLUDE_STOPPED ?=
+
+.PHONY: agent-compute-check agent-compute-plan agent-compute-apply agent-compute-hostkeys agent-compute-configure
+
+agent-compute-check:
+	@set -euo pipefail; $(call TOFU_CHECK_CACHE,agent-compute); d="$(DEPLOY_RUNNER_CHECK_DATA)/agent-compute"; mkdir -p "$$d"; \
+	$(TOFU) -chdir=$(AGENT_COMPUTE_DIR) fmt -check -recursive; \
+	TF_DATA_DIR="$$d" $(TOFU) -chdir=$(AGENT_COMPUTE_DIR) init -backend=false -input=false -lockfile=readonly -no-color >/dev/null; \
+	TF_DATA_DIR="$$d" $(TOFU) -chdir=$(AGENT_COMPUTE_DIR) validate -no-color >/dev/null; \
+	TF_DATA_DIR="$$d" $(TOFU) -chdir=$(AGENT_COMPUTE_DIR) test -no-color | tail -n 1
+	$(ANSIBLE) ansible/playbooks/configure-agent-compute.yml --syntax-check -i ansible/inventories/homelab.yml
+	$(VENV)/bin/python tests/agent-compute.py
+
+agent-compute-plan:
+	@test "$(AGENT_COMPUTE_ALLOCATION_REVIEWED)" = yes || (echo "Confirm the allocation (VM 300, 192.168.0.30, reserved in NetBox), then set AGENT_COMPUTE_ALLOCATION_REVIEWED=yes" >&2; exit 1)
+	@printf '%s' "$(AGENT_COMPUTE_AVAILABLE_MIB)" | grep -Eq '^[1-9][0-9]{2,4}$$' || (echo "Set AGENT_COMPUTE_AVAILABLE_MIB to pve-compute's MemAvailable in MiB, read just now (docs/guides/agent-compute.md)" >&2; exit 1)
+	@printf '%s' "$(AGENT_COMPUTE_MEMORY_MIB)" | grep -Eq '^(8192|12288|16384)$$' || (echo "AGENT_COMPUTE_MEMORY_MIB is 8192, 12288 or 16384" >&2; exit 1)
+	@printf '%s\n' "$(AGENT_COMPUTE_EXCLUDE_STOPPED)" | grep -Eq '^([0-9]{3,4}(,[0-9]{3,4})*)?$$' || (echo "AGENT_COMPUTE_EXCLUDE_STOPPED is a comma-separated list of VMIDs" >&2; exit 1)
+	@echo "memory_mib=$(AGENT_COMPUTE_MEMORY_MIB) available_mib=$(AGENT_COMPUTE_AVAILABLE_MIB) exclude_stopped=$(or $(AGENT_COMPUTE_EXCLUDE_STOPPED),none) (record them on the work package)"
+	$(MGMT_REQUIRE_SOURCE)
+	@test -f "$(AGENT_COMPUTE_DIR)/terraform.tfvars" || (echo "Create the private $(AGENT_COMPUTE_DIR)/terraform.tfvars from terraform.tfvars.example" >&2; exit 1)
+	@test -f "$(AGENT_COMPUTE_DIR)/terraform.tfstate" || test "$(AGENT_COMPUTE_NEW_STATE)" = yes || (echo "No $(AGENT_COMPUTE_DIR)/terraform.tfstate here. Only the first creation starts from an empty state (AGENT_COMPUTE_NEW_STATE=yes); otherwise copy the state from the workstation that holds it." >&2; exit 1)
+	@test ! -e "$(AGENT_COMPUTE_DIR)/$(AGENT_COMPUTE_PLAN)" || mv -f "$(AGENT_COMPUTE_DIR)/$(AGENT_COMPUTE_PLAN)" "$(AGENT_COMPUTE_DIR)/agent-compute.previous.tfplan"
+	$(TOFU) -chdir=$(AGENT_COMPUTE_DIR) init -input=false -lockfile=readonly
+	$(call MGMT_RUN,$(TOFU) -chdir=$(AGENT_COMPUTE_DIR) plan -input=false -var available_mib=$(AGENT_COMPUTE_AVAILABLE_MIB) -var memory_mib=$(AGENT_COMPUTE_MEMORY_MIB) -out=$(AGENT_COMPUTE_PLAN))
+	$(call NETBOX_ALLOCATION,agent-compute,$(AGENT_COMPUTE_PLAN))
+	@set -euo pipefail; umask 077; json="$(CURDIR)/.local/agent-compute-plan.json"; mkdir -p "$(CURDIR)/.local"; \
+	$(TOFU) -chdir=$(AGENT_COMPUTE_DIR) show -json $(AGENT_COMPUTE_PLAN) > "$$json"
+	$(call MGMT_RUN,$(VENV)/bin/python scripts/ci-runner-pool-preflight.py --plan-json $(CURDIR)/.local/agent-compute-plan.json --exclude-stopped "$(AGENT_COMPUTE_EXCLUDE_STOPPED)") || \
+	  { rm -f "$(CURDIR)/.local/agent-compute-plan.json"; mv -f "$(AGENT_COMPUTE_DIR)/$(AGENT_COMPUTE_PLAN)" "$(AGENT_COMPUTE_DIR)/agent-compute.refused.tfplan"; exit 1; }
+	@rm -f "$(CURDIR)/.local/agent-compute-plan.json"
+	@shasum -a 256 "$(AGENT_COMPUTE_DIR)/$(AGENT_COMPUTE_PLAN)"
+
+# Mutates the doku-lab cluster (agent-compute-01 on pve-compute): only with explicit approval of the exact saved plan.
+agent-compute-apply:
+	@test "$(AGENT_COMPUTE_APPLY_APPROVED)" = yes || (echo "Explicit approval of the exact saved plan required: AGENT_COMPUTE_APPLY_APPROVED=yes" >&2; exit 1)
+	@test -n "$(AGENT_COMPUTE_PLAN_SHA256)" || (echo "Supply AGENT_COMPUTE_PLAN_SHA256 as printed by make agent-compute-plan" >&2; exit 1)
+	$(MGMT_REQUIRE_SOURCE)
+	@printf '%s  %s\n' '$(AGENT_COMPUTE_PLAN_SHA256)' '$(AGENT_COMPUTE_DIR)/$(AGENT_COMPUTE_PLAN)' | shasum -a 256 -c
+	$(call MGMT_RUN,$(TOFU) -chdir=$(AGENT_COMPUTE_DIR) apply -input=false $(AGENT_COMPUTE_PLAN))
+	@mv -f "$(AGENT_COMPUTE_DIR)/$(AGENT_COMPUTE_PLAN)" "$(AGENT_COMPUTE_DIR)/agent-compute.applied.tfplan"
+	@chmod 0600 "$(AGENT_COMPUTE_DIR)/terraform.tfstate"
+	@echo "State updated locally: $(AGENT_COMPUTE_DIR)/terraform.tfstate (this workstation only, never in Git; it moves with the migration, docs/guides/agent-compute.md)"
+
+agent-compute-hostkeys:
+	@set -euo pipefail; \
+	$(TOFU) -chdir=$(AGENT_COMPUTE_DIR) output -json ansible_inventory | \
+	jq -r '.all.children.agent_compute.hosts | to_entries[] | select(.value.proxmox_node == "pve-compute") | "192.168.0.14 \(.value.vm_id) \(.value.ansible_host)"' | \
+	while read -r node vmid ip; do scripts/pin-guest-hostkey.sh "$$node" "$$vmid" "$$ip"; done
+
+# No secret: the play installs packages and pinned tools, creates the accounts and the layout. AGENT_COMPUTE_ANSIBLE_ARGS
+# adds arguments to ansible-playbook, e.g. --check (a dry run) or --tags layout.
+agent-compute-configure:
+	@test "$(AGENT_COMPUTE_CONFIGURE_APPROVED)" = yes || (echo "Approve configuration of agent-compute-01 with AGENT_COMPUTE_CONFIGURE_APPROVED=yes" >&2; exit 1)
+	@if [ ! -x "$(ANSIBLE)" ]; then $(MAKE) setup-controller; fi
+	@set -euo pipefail; umask 077; inventory="$(CURDIR)/.local/agent-compute-inventory.json"; mkdir -p "$(CURDIR)/.local"; \
+	$(TOFU) -chdir=$(AGENT_COMPUTE_DIR) output -json ansible_inventory > "$$inventory"; \
+	ANSIBLE_HOST_KEY_CHECKING=True $(ANSIBLE) -i "$$inventory" ansible/playbooks/configure-agent-compute.yml --diff $(AGENT_COMPUTE_ANSIBLE_ARGS)
+
+# ─────────────────────────────────────────────
 # The rack display's kiosk VM (#465; docs/architecture/kiosk-display.md, runbook docs/guides/kiosk-vm.md, OpenTofu on
 # doku-tofu-modules v1.5.0): infra-kiosk-01 on pve-lab, on its virtual display until the operator decides the host
 # steps. Order of a first deployment:

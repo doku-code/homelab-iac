@@ -1,0 +1,79 @@
+---
+# The layout of ansible/vars/agent-layout.yml (docs/guides/agent-compute.md "Layout"). Directories only: nothing is
+# moved here (the migration runbook moves state, by hand, with its checks). The worker's clones directory is the
+# agent_worker role's (agent_worker_root); the gate's two trees are its merge-gate tasks'.
+
+# The worker role refuses a lead's home that others can read or traverse (the worker would reach its credentials).
+- name: Keep the lead's home closed to other users
+  ansible.builtin.file:
+    path: "/home/{{ agent_compute_lead }}"
+    state: directory
+    owner: "{{ agent_compute_lead }}"
+    group: "{{ agent_compute_lead }}"
+    mode: "0750"
+
+- name: Create the lead's repositories and workspace directories
+  ansible.builtin.file:
+    path: "{{ item }}"
+    state: directory
+    owner: "{{ agent_compute_lead }}"
+    group: "{{ agent_compute_lead }}"
+    mode: "0750"
+  loop:
+    - "{{ agent_layout.repos }}"
+    - "{{ agent_layout.workspace }}"
+    - "{{ agent_layout.workspace }}/artifacts"
+    - "{{ agent_layout.workspace }}/quarantine"
+
+# root-owned and not writable by either account: neither can plant or swap a sibling of the other's directory.
+- name: Create the agents tree and the per-account parents
+  ansible.builtin.file:
+    path: "{{ item }}"
+    state: directory
+    owner: root
+    group: root
+    mode: "0755"
+  loop:
+    - "{{ agent_layout.agents_root }}"
+    - "{{ agent_layout.scratch }}"
+    - "{{ agent_layout.cache }}"
+
+# The lead's alone: worktrees hold candidates under integration, reviews and briefs the lead's findings.
+- name: Create the lead's directories in the agents tree
+  ansible.builtin.file:
+    path: "{{ item }}"
+    state: directory
+    owner: "{{ agent_compute_lead }}"
+    group: "{{ agent_compute_lead }}"
+    mode: "0700"
+  loop:
+    - "{{ agent_layout.worktrees }}"
+    - "{{ agent_layout.reviews }}"
+    - "{{ agent_layout.briefs }}"
+
+- name: Create the lead's scratch and caches
+  ansible.builtin.include_tasks: account_dirs.yml
+  vars:
+    agent_compute_account: "{{ agent_compute_lead }}"
+
+# Login shells of every account (the worker's commands run as `bash -lc`, scripts/agent-worker.sh). Per-account paths
+# are set for the two accounts of the layout only.
+- name: Write the layout's environment for login shells
+  ansible.builtin.template:
+    src: dokulab-layout.sh.j2
+    dest: /etc/profile.d/dokulab-layout.sh
+    owner: root
+    group: root
+    mode: "0644"
+
+- name: Write the layout's environment for the lead's user units (timers, the dispatch)
+  ansible.builtin.include_tasks: account_environment.yml
+  vars:
+    agent_compute_account: "{{ agent_compute_lead }}"
+
+# The orchestration's timers are user units of the lead (installed by their Make targets from the checkout, the
+# runbook's step): on a server nobody is logged in, so they run only with lingering.
+- name: Keep the lead's user manager running without a login
+  ansible.builtin.command:
+    argv: [loginctl, enable-linger, "{{ agent_compute_lead }}"]
+    creates: "/var/lib/systemd/linger/{{ agent_compute_lead }}"

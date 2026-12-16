@@ -1,0 +1,95 @@
+---
+# agent-compute-01 (work package #595, docs/guides/agent-compute.md): the headless orchestration host. This role is the
+# host's own part: packages, pinned tools, the lead's account and SSH, the layout of ansible/vars/agent-layout.yml and
+# its environment. The worker account, the merge gate's account and the execution budget come from the agent_worker
+# role, which the playbook runs after this one. Catalog: add a tool by adding one line in its channel, then rerun
+# `make agent-compute-configure`; the guide's toolchain inventory says where each one was measured.
+#   apt   Ubuntu packages (system tools, CLI utilities, Docker)
+#   mise  language runtimes and versioned CLIs for the lead (per-tool versions; the worker's are the agent_worker
+#         role's agent_worker_mise_tools)
+#   pinned release binaries verified against their published checksums (OpenTofu, SOPS)
+
+# The lead (ansible_user, `ubuntu`); the layout file names it too and the play checks they agree.
+agent_compute_lead: "{{ ansible_user }}"
+
+# The operator's Mac and the workstation that plans and configures (keys/): SSH by key only, no password ever.
+agent_compute_authorized_keys: [doku-lab-admin.pub, mgmt-control-01.pub]
+
+# Sources allowed to reach SSH. The LAN; the tailnet (the subnet routers forward to the LAN, #583's remote access);
+# nothing else listens.
+agent_compute_ssh_allowed_networks:
+  - 192.168.0.0/24
+  - 100.64.0.0/10
+
+# Same as mgmt-control-01, so the operator reads one clock; logs and our timers keep UTC in their own output.
+agent_compute_timezone: America/Toronto
+
+# #583 section 10: 8 GiB is acceptable for the coexistence period only with 4 GiB of swap. The cloud image has none.
+agent_compute_swapfile: /swap.img
+agent_compute_swap_mib: 4096
+
+agent_compute_apt:
+  # Base and guest integration
+  - acl # lets Ansible become the unprivileged users
+  - age
+  - ca-certificates
+  - curl
+  - git
+  - make
+  - python3
+  - python3-venv
+  - qemu-guest-agent
+  - rsync # the migration copies (docs/guides/agent-compute.md, runbook)
+  - unzip
+  - ufw
+  # Build and language tooling
+  - build-essential
+  - pipx
+  # Git and code tools
+  - git-lfs
+  - gh
+  - lazygit
+  - shellcheck
+  - yamllint
+  # Everyday CLI; tmux keeps a session (the lead's, a Remote Control server) alive across SSH disconnects
+  - bat
+  - btop
+  - direnv
+  - fd-find
+  - fzf
+  - htop
+  - jq
+  - ripgrep
+  - tmux
+  - tree
+  # Local containers: compose-config checks and local tests (docker-compose -f … config)
+  - docker.io
+  - docker-compose-v2
+
+# The lead's tools through mise, the same catalog as mgmt-control-01 (admin_workstation_mise_tools) without the
+# desktop. Exact versions match the repository's pins; "latest"/"lts" float as there.
+agent_compute_mise_tools:
+  node: lts
+  python: "3.13"
+  go: latest
+  uv: latest
+  terraform: "1.16.1" # legacy roots only (ADR-003); new roots use OpenTofu
+  kubectl: "1.35.8"
+  helm: latest
+  infisical: latest # Make targets of MGMT_INPUT_SOURCE=infisical still call it
+  "github:phasehq/cli[bin=phase]": "2.3.3" # Phase CLI, the secret store (scripts/secrets.py)
+  claude: latest # Claude Code, native binary
+  codex: latest # OpenAI Codex CLI, native binary
+
+# mise apt repository, the same pinned key as the admin_workstation role (a key rotation fails explicitly).
+agent_compute_mise_signing_url: https://mise.jdx.dev/gpg-key.pub
+agent_compute_mise_signing_sha256: 91c72340c5cc84ae2ba98c1070083feacf789b0a4a3d34b2416147769e475d96
+agent_compute_mise_repo: https://mise.jdx.dev/deb
+
+# Pinned like configure-mgmt-control.yml (and CI's validate.yml for OpenTofu).
+agent_compute_opentofu_version: "1.13.9"
+agent_compute_sops_version: "3.13.3"
+
+# Docker group membership is root-equivalent; the lead has sudo already. The worker is never in it (agent_worker
+# refuses that).
+agent_compute_docker_group: true
