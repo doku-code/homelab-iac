@@ -10,7 +10,7 @@ read_from:
   ports: {repository: "https://github.com/pfsense/FreeBSD-ports", branch: devel, commit: a621624266b19a7f48b1f94a60821d2c2fc6ee4c}
   suricata: {port: security/pfSense-pkg-suricata, version: 7.0.8_13, installed: 7.0.10}
   syslog_ng: {port: sysutils/pfSense-pkg-syslog-ng, version: 1.16.5, installed: 1.16.5}
-  core: {repository: "https://github.com/pfsense/pfsense", branch: master, commit: 9363ac5b8651a1c7a333180425ce7719070f95f9, files: [src/usr/local/www/pkg_edit.php, src/etc/inc/filter.inc, src/etc/inc/config.lib.inc]}
+  core: {repository: "https://github.com/pfsense/pfsense", branch: master, commit: 9363ac5b8651a1c7a333180425ce7719070f95f9, files: [src/usr/local/www/pkg_edit.php, src/etc/inc/filter.inc, src/etc/inc/config.lib.inc, src/etc/inc/util.inc]}
 files:
   global: /usr/local/www/suricata/suricata_global.php
   logs_mgmt: /usr/local/www/suricata/suricata_logs_mgmt.php
@@ -28,6 +28,7 @@ files:
   pkg_edit: /usr/local/www/pkg_edit.php
   filter_inc: /etc/inc/filter.inc
   config_lib: /etc/inc/config.lib.inc
+  util_inc: /etc/inc/util.inc
 unmapped:
   home_net_list.wanips:
     why: the pass list form of 7.0.8_13 has no WAN IPs field and its save never writes wanips; suricata_build_list reads $list['wanips'] and adds the WAN address only when it is 'yes'
@@ -1880,6 +1881,16 @@ calls:
     anchor: $natrules .= discover_pkg_rules("nat");
   - src: filter_inc:4883
     anchor: array_from_filter_lines(discover_pkg_rules("pfearly"))
+  # config_read_file(false, false) replaces the global configuration with the file's: the parsed file is set at the
+  # empty path, which array_set_path assigns to the root.
   config_reread:
-    src: config_lib:1286
+  - src: config_lib:1286
     anchor: 'function config_read_file(bool $use_backup = false, bool $use_cache = true) {'
+  - src: config_lib:1327
+    anchor: is_array(config_set_path('', $parsed_config))) {
+  - src: config_lib:1195
+    anchor: 'return is_array($config) ? array_set_path($config, $path, $value, $default) : $default;'
+  - src: util_inc:4726
+    anchor: function array_set_path(array &$arr, string $path, $value, $default = null) {
+  - src: util_inc:4746
+    anchor: '$arr = (is_array($value)) ? $value : [$value];'

@@ -10,13 +10,17 @@
  * The packages' own functions write more (their cron jobs, their generated files, a pf reload by syslog-ng's resync):
  * the driver's plan names them.
  *
- * Every write: the configuration is read again from /conf/config.xml and must still be the one the plan was made
- * from (hash), a copy of config.xml is taken (mode 0600, exclusive), and the result must still be a passive IDS
- * (ids_violations) before write_config. Nothing here starts a service except the two start operations.
+ * Every write, in this order: the configuration is read again from /conf/config.xml and must still be the one the
+ * plan was made from (hash); the change is set in memory; the result must be a passive IDS (ids_violations) and, for
+ * syslog-ng, listen on lo0 only; only then a copy of config.xml is taken (exclusive, mode 0600) and write_config runs.
+ * Nothing here starts a service except the two start operations.
  *
  * Input: the driver replaces the INPUT placeholder below with base64 JSON. Output: one line
  * "SURICATA-PFSENSE-RESULT <json>" on standard output (anything else printed by pfSense's functions is ignored).
+ * tests/suricata-pfsense.py runs this program under php-cli with stubs for pfSense's functions, replacing the two
+ * marked blocks below.
  */
+// BEGIN pfSense includes
 require_once("config.inc");
 require_once("functions.inc");
 require_once("util.inc");
@@ -25,12 +29,19 @@ require_once("filter.inc");
 require_once("service-utils.inc");
 require_once("pkg-utils.inc");
 require_once("xmlparse.inc");
+// END pfSense includes
 global $g, $rebuild_rules;
 
 $INPUT = json_decode(base64_decode('@@INPUT@@'), true);
 
-const RESULT = 'SURICATA-PFSENSE-RESULT ';
+// BEGIN paths
 const BACKUP_DIR = '/root/suricata-pfsense';
+const CONFIG_XML = '/conf/config.xml';
+const SURICATA_INC = '/usr/local/pkg/suricata/suricata.inc';
+const SYSLOGNG_INC = '/usr/local/pkg/syslog-ng.inc';
+// END paths
+const RESULT = 'SURICATA-PFSENSE-RESULT ';
+const JSON_FLAGS = JSON_INVALID_UTF8_SUBSTITUTE | JSON_PARTIAL_OUTPUT_ON_ERROR;
 const BACKUP_NAME = '/^config-\d{8}T\d{12}Z\.xml$/';
 const WRITABLE = array(
 	'installedpackages/suricata/config/0',
@@ -51,7 +62,7 @@ function sp_finish($result) {
 	if ($WRITTEN !== null) {
 		$result['written'] = $WRITTEN;
 	}
-	echo "\n" . RESULT . json_encode($result) . "\n";
+	echo "\n" . RESULT . json_encode($result, JSON_FLAGS) . "\n";
 	exit(empty($result['ok']) ? 1 : 0);
 }
 
@@ -73,7 +84,7 @@ register_shutdown_function(function () {
 	$why = $last ? "{$last['message']} ({$last['file']}:{$last['line']})" : 'no error recorded';
 	$state = ($WRITTEN !== null) ? "the configuration WAS written (copy " . BACKUP_DIR . "/{$WRITTEN}), then the program stopped"
 		: 'the program stopped before writing anything';
-	echo "\n" . RESULT . json_encode(array('ok' => false, 'written' => $WRITTEN, 'error' => "{$state}: {$why}")) . "\n";
+	echo "\n" . RESULT . json_encode(array('ok' => false, 'written' => $WRITTEN, 'error' => "{$state}: {$why}"), JSON_FLAGS) . "\n";
 });
 
 function sp_after_write($step) {
@@ -85,11 +96,11 @@ function sp_after_write($step) {
 }
 
 function packages_present() {
-	return file_exists('/usr/local/pkg/suricata/suricata.inc') && file_exists('/usr/local/pkg/syslog-ng.inc');
+	return file_exists(SURICATA_INC) && file_exists(SYSLOGNG_INC);
 }
 
 function packages_loaded() {
-	foreach (array('/usr/local/pkg/suricata/suricata.inc', '/usr/local/pkg/syslog-ng.inc') as $file) {
+	foreach (array(SURICATA_INC, SYSLOGNG_INC) as $file) {
 		if (!file_exists($file)) {
 			sp_fail("{$file} is missing: is the package installed?");
 		}
@@ -107,11 +118,12 @@ function sp_sections() {
 
 // Always computed after packages_loaded(), in read_state as in every write, so the two hashes compare like with like.
 function state_hash() {
-	return hash('sha256', json_encode(sp_sections()));
+	return hash('sha256', (string)json_encode(sp_sections(), JSON_FLAGS));
 }
 
 // Read /conf/config.xml again (no cache) and compare with the state the plan was made from: a Save in the web
-// interface since the read is never overwritten. Called immediately before config_set_path.
+// interface since the read is never overwritten. config_read_file() replaces the global configuration
+// (config.lib.inc:1327 sets the parsed file at the empty path, :1182 and :1195; util.inc:4746 assigns the root).
 function reread_unchanged($input) {
 	config_read_file(false, false);
 	if (state_hash() !== $input['hash']) {
@@ -119,9 +131,16 @@ function reread_unchanged($input) {
 	}
 }
 
+function rule_list($rules) {
+	if (!is_array($rules)) {
+		return array();
+	}
+	return isset($rules['uuid']) ? array($rules) : $rules;
+}
+
 function ids_violations($rules) {
 	$found = array();
-	foreach ((is_array($rules) ? $rules : array()) as $rule) {
+	foreach (rule_list($rules) as $rule) {
 		if (!is_array($rule)) {
 			continue;
 		}
@@ -168,12 +187,19 @@ function cron_jobs() {
 	return $jobs;
 }
 
+function backup_names() {
+	$names = array_values(array_filter(array_map('basename', glob(BACKUP_DIR . '/config-*.xml') ?: array()),
+		function ($name) { return preg_match(BACKUP_NAME, $name); }));
+	sort($names);
+	return $names;
+}
+
 function read_state($input) {
 	if (packages_present()) {
 		packages_loaded();
 	}
 	$state = array('ok' => true, 'sections' => sp_sections(), 'hash' => state_hash());
-	$state['pfsense'] = trim(@file_get_contents('/etc/version'));
+	$state['pfsense'] = trim((string)@file_get_contents('/etc/version'));
 	$names = array('pfSense-pkg-suricata', 'pfSense-pkg-syslog-ng', 'suricata', 'syslog-ng');
 	$lines = array();
 	exec('/usr/sbin/pkg query ' . escapeshellarg('%n %v') . ' ' . implode(' ', array_map('escapeshellarg', $names)) . ' 2>/dev/null', $lines);
@@ -196,18 +222,18 @@ function read_state($input) {
 	$state['syslogng_running'] = false;
 	$state['cron_jobs'] = cron_jobs();
 	if (packages_present()) {
-		foreach (config_get_path('installedpackages/suricata/rule', array()) as $rule) {
+		foreach (rule_list(config_get_path('installedpackages/suricata/rule', array())) as $rule) {
 			$real = get_real_interface($rule['interface']);
 			$state['instances'][] = array('uuid' => $rule['uuid'], 'interface' => $rule['interface'], 'real' => $real,
-				'running' => ($real != '' && suricata_is_running($rule['uuid'], $real)));
+				'enabled' => (($rule['enable'] ?? '') == 'on'), 'running' => ($real != '' && suricata_is_running($rule['uuid'], $real)));
 		}
-		$state['et_open_rule_files'] = count(glob(SURICATA_RULES_DIR . ET_OPEN_FILE_PREFIX . '*.rules'));
+		$state['et_open_rule_files'] = count(glob(SURICATA_RULES_DIR . ET_OPEN_FILE_PREFIX . '*.rules') ?: array());
 		$state['syslogng_running'] = (bool)is_service_running('syslog-ng');
 	}
 	// The mapping's source lines, looked up in the installed files (whitespace collapsed on both sides).
 	$state['files'] = array();
 	$state['missing_anchors'] = array();
-	foreach ($input['files'] as $name => $path) {
+	foreach ($input['files'] ?? array() as $name => $path) {
 		$text = @file_get_contents($path);
 		$state['files'][$name] = ($text === false) ? null : hash('sha256', $text);
 		$normal = ($text === false) ? '' : trim(preg_replace('/\s+/', ' ', $text));
@@ -217,9 +243,8 @@ function read_state($input) {
 			}
 		}
 	}
-	$state['backups'] = array_values(array_filter(array_map('basename', glob(BACKUP_DIR . '/config-*.xml') ?: array()),
-		function ($name) { return preg_match(BACKUP_NAME, $name); }));
-	sort($state['backups']);
+	$state['backups'] = backup_names();
+	$state['backups_bytes'] = array_sum(array_map(function ($name) { return (int)@filesize(BACKUP_DIR . "/{$name}"); }, $state['backups']));
 	return $state;
 }
 
@@ -242,14 +267,31 @@ function syslogng_check($writes) {
 	return $errors;
 }
 
-// A copy of /conf/config.xml before every write: created exclusively, mode 0600, a name unique to the microsecond.
-function take_backup() {
-	if (!is_dir(BACKUP_DIR) && !mkdir(BACKUP_DIR, 0700, true)) {
+// The copies' directory: a real directory, owned by the user running this, closed to everyone else.
+function backup_dir_ready() {
+	if (!file_exists(BACKUP_DIR) && !mkdir(BACKUP_DIR, 0700, true)) {
 		sp_fail('could not create ' . BACKUP_DIR);
 	}
-	$content = file_get_contents('/conf/config.xml');
+	clearstatcache();
+	if (is_link(BACKUP_DIR) || !is_dir(BACKUP_DIR)) {
+		sp_fail(BACKUP_DIR . ' is not a directory: nothing was written');
+	}
+	$mode = fileperms(BACKUP_DIR) & 0777;
+	if ($mode & 0077) {
+		sp_fail(sprintf('%s has mode %o, open to others (chmod 700 it): nothing was written', BACKUP_DIR, $mode));
+	}
+	if (function_exists('posix_geteuid') && fileowner(BACKUP_DIR) !== posix_geteuid()) {
+		sp_fail(BACKUP_DIR . ' belongs to another user: nothing was written');
+	}
+}
+
+// A copy of /conf/config.xml right before write_config: created exclusively, mode 0600, a name unique to the
+// microsecond. config_set_path changes only memory, so the file is still the configuration before this write.
+function take_backup() {
+	backup_dir_ready();
+	$content = file_get_contents(CONFIG_XML);
 	if ($content === false || $content === '') {
-		sp_fail('could not read /conf/config.xml');
+		sp_fail('could not read ' . CONFIG_XML);
 	}
 	$mask = umask(0077);
 	$handle = false;
@@ -263,7 +305,7 @@ function take_backup() {
 	}
 	umask($mask);
 	if ($handle === false) {
-		sp_fail('could not create a copy of /conf/config.xml in ' . BACKUP_DIR);
+		sp_fail('could not create a copy of ' . CONFIG_XML . ' in ' . BACKUP_DIR);
 	}
 	$complete = (fwrite($handle, $content) === strlen($content));
 	fclose($handle);
@@ -274,11 +316,14 @@ function take_backup() {
 	return $name;
 }
 
-function sp_write($description, $backup) {
+// The one place that writes: the guard, then the copy, then write_config. Returns the copy's name.
+function sp_write($description) {
 	global $WRITTEN;
 	require_ids_only();
+	$backup = take_backup();
 	write_config($description);
 	$WRITTEN = $backup;
+	return $backup;
 }
 
 function op_apply($input) {
@@ -288,19 +333,18 @@ function op_apply($input) {
 			sp_fail("refusing to write {$path}: not one of the package paths this program may write");
 		}
 	}
-	$syslog = array_intersect(array_keys($input['writes']), array('installedpackages/syslogng/config/0', 'installedpackages/syslogngadvanced/config'));
+	$syslog = array_values(array_intersect(array_keys($input['writes']), array('installedpackages/syslogng/config/0', 'installedpackages/syslogngadvanced/config')));
 	if ($syslog && ($errors = syslogng_check($input['writes']))) {
 		sp_fail(implode("\n", $errors));
 	}
 	reread_unchanged($input);
-	$backup = take_backup();
 	foreach ($input['writes'] as $path => $value) {
 		config_set_path($path, $value);
 	}
 	if ($syslog) {
 		require_loopback_only();
 	}
-	sp_write($input['description'], $backup);
+	$backup = sp_write($input['description']);
 	sp_after_write(function () use ($input, $syslog) {
 		if (array_diff(array_keys($input['writes']), $syslog)) {
 			sync_suricata_package_config();
@@ -315,7 +359,7 @@ function op_apply($input) {
 }
 
 function lan_instance($uuid) {
-	foreach (config_get_path('installedpackages/suricata/rule', array()) as $idx => $rule) {
+	foreach (rule_list(config_get_path('installedpackages/suricata/rule', array())) as $idx => $rule) {
 		if ($rule['uuid'] == $uuid && $rule['interface'] == 'lan') {
 			return $idx;
 		}
@@ -329,10 +373,9 @@ function op_start_rules($input) {
 		sp_fail("{$input['interval']} is not an update interval of the Global Settings page");
 	}
 	reread_unchanged($input);
-	$backup = take_backup();
 	// Global Settings saved with the YAML's Update Interval: the sync installs the package's rule-update cron job.
 	config_set_path('installedpackages/suricata/config/0/autoruleupdate', $input['interval']);
-	sp_write($input['description'], $backup);
+	$backup = sp_write($input['description']);
 	sp_after_write(function () {
 		sync_suricata_package_config();
 	});
@@ -352,15 +395,13 @@ function op_start_rules($input) {
 }
 
 function op_start_suricata($input) {
-	global $rebuild_rules;
 	packages_loaded();
 	reread_unchanged($input);
 	$idx = lan_instance($input['uuid']);
-	$backup = take_backup();
 	// The instance's Enable box saved (suricata_interfaces_edit.php), then the start icon's sequence
 	// (suricata_interfaces.php): rebuild the rules and suricata.yaml, then suricata_start().
 	config_set_path("installedpackages/suricata/rule/{$idx}/enable", 'on');
-	sp_write($input['description'], $backup);
+	$backup = sp_write($input['description']);
 	$cfg = config_get_path("installedpackages/suricata/rule/{$idx}");
 	$real = get_real_interface($cfg['interface']);
 	$already = ($real != '' && suricata_is_running($cfg['uuid'], $real));
@@ -390,11 +431,10 @@ function op_start_syslog_ng($input) {
 	packages_loaded();
 	reread_unchanged($input);
 	require_loopback_only();
-	$backup = take_backup();
 	// The General tab saved with Enable checked: pkg_edit.php stores the form, then calls syslogng_resync(), which
 	// starts the service when it is enabled.
 	config_set_path('installedpackages/syslogng/config/0/enable', 'on');
-	sp_write($input['description'], $backup);
+	$backup = sp_write($input['description']);
 	sp_after_write(function () {
 		syslogng_resync();
 	});
@@ -407,55 +447,85 @@ function op_start_syslog_ng($input) {
 	return $state;
 }
 
-function op_rollback($input) {
-	packages_loaded();
-	$name = $input['backup'];
-	if (!preg_match(BACKUP_NAME, $name) || !is_file(BACKUP_DIR . "/{$name}")) {
+// The three package sections a rollback to this copy writes: the copy's, with every instance disabled, syslog-ng's
+// Enable cleared and the scheduled rule download off, whatever the copy held. A rollback never starts anything.
+function rollback_target($name) {
+	if (!is_string($name) || !preg_match(BACKUP_NAME, $name) || !is_file(BACKUP_DIR . "/{$name}")) {
 		sp_fail("no copy {$name} in " . BACKUP_DIR);
 	}
 	$old = parse_xml_config(BACKUP_DIR . "/{$name}", function_exists('g_get') ? g_get('xml_rootobj') : $GLOBALS['g']['xml_rootobj']);
 	if (!is_array($old)) {
 		sp_fail("could not parse " . BACKUP_DIR . "/{$name}");
 	}
-	config_read_file(false, false);
+	$target = array();
+	foreach (SECTIONS as $section) {
+		$target[$section] = $old['installedpackages'][$section] ?? null;
+	}
+	if (is_array($target['suricata']) && isset($target['suricata']['rule'])) {
+		$rules = rule_list($target['suricata']['rule']);
+		foreach (array_keys($rules) as $idx) {
+			if (is_array($rules[$idx])) {
+				$rules[$idx]['enable'] = 'off';
+			}
+		}
+		$target['suricata']['rule'] = $rules;
+	}
+	if (is_array($target['syslogng']['config'][0] ?? null)) {
+		$target['syslogng']['config'][0]['enable'] = '';
+	}
+	if (is_array($target['suricata']['config'][0] ?? null)) {
+		$target['suricata']['config'][0]['autoruleupdate'] = 'never_up';
+	}
+	return $target;
+}
+
+// What a rollback would write, read only: the driver shows it redacted, with a digest the rollback must be given.
+// With no copy named, the oldest: the configuration before this program's first write.
+function op_rollback_preview($input) {
+	packages_loaded();
+	$backups = backup_names();
+	$name = $input['backup'] ?? ($backups[0] ?? null);
+	if ($name === null) {
+		sp_fail('no copy taken by this program in ' . BACKUP_DIR);
+	}
+	$target = rollback_target($name);
+	return array('ok' => true, 'backup' => $name, 'backups' => $backups, 'sections' => sp_sections(),
+		'target' => $target, 'hash' => state_hash(), 'violations' => ids_violations($target['suricata']['rule'] ?? array()));
+}
+
+function op_rollback($input) {
+	packages_loaded();
+	$target = rollback_target($input['backup']);
+	if ($found = ids_violations($target['suricata']['rule'] ?? array())) {
+		sp_fail('refusing to roll back to a copy that blocks or drops: ' . implode('; ', $found));
+	}
+	reread_unchanged($input);
 	// Stop: what the stop icon does for each running instance.
-	foreach (config_get_path('installedpackages/suricata/rule', array()) as $rule) {
+	foreach (rule_list(config_get_path('installedpackages/suricata/rule', array())) as $rule) {
 		$real = get_real_interface($rule['interface']);
 		if ($real != '' && suricata_is_running($rule['uuid'], $real)) {
 			suricata_stop($rule, $real);
 		}
 	}
-	$backup = take_backup();
 	foreach (SECTIONS as $section) {
-		if (isset($old['installedpackages'][$section])) {
-			config_set_path("installedpackages/{$section}", $old['installedpackages'][$section]);
+		if ($target[$section] !== null) {
+			config_set_path("installedpackages/{$section}", $target[$section]);
 		} else {
 			config_del_path("installedpackages/{$section}");
 		}
 	}
-	// A rollback never starts anything, whatever the copy held: every instance disabled, syslog-ng's Enable cleared,
-	// the scheduled rule download off.
-	foreach (array_keys(config_get_path('installedpackages/suricata/rule', array())) as $idx) {
-		config_set_path("installedpackages/suricata/rule/{$idx}/enable", 'off');
-	}
-	if (is_array(config_get_path('installedpackages/syslogng/config/0'))) {
-		config_set_path('installedpackages/syslogng/config/0/enable', '');
-	}
-	if (is_array(config_get_path('installedpackages/suricata/config/0'))) {
-		config_set_path('installedpackages/suricata/config/0/autoruleupdate', 'never_up');
-	}
-	sp_write($input['description'], $backup);
+	$backup = sp_write($input['description']);
 	sp_after_write(function () {
 		sync_suricata_package_config();
 		// sync returns before its cron calls when no instance is left (suricata.inc:928): remove the rule-update
 		// job with the package's own function, as the sync does for never_up. The log-size job stays (reported).
-		if (count(config_get_path('installedpackages/suricata/rule', array())) < 1) {
+		if (count(rule_list(config_get_path('installedpackages/suricata/rule', array()))) < 1) {
 			suricata_rules_up_install_cron(false);
 		}
 		syslogng_resync();
 	});
 	$state = read_state($input);
-	$state['restored_from'] = $name;
+	$state['restored_from'] = $input['backup'];
 	$state['backup'] = $backup;
 	return $state;
 }
@@ -474,6 +544,8 @@ switch ($INPUT['op']) {
 		sp_finish(op_start_suricata($INPUT));
 	case 'start_syslog_ng':
 		sp_finish(op_start_syslog_ng($INPUT));
+	case 'rollback_preview':
+		sp_finish(op_rollback_preview($INPUT));
 	case 'rollback':
 		sp_finish(op_rollback($INPUT));
 	default:

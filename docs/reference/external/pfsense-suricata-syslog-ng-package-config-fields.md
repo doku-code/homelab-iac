@@ -11,7 +11,7 @@ source: https://github.com/pfsense/FreeBSD-ports/tree/devel/security/pfSense-pkg
 source_authority: official
 verified: 2026-12-13
 created: 2026-12-13
-updated: 2026-12-14
+updated: 2026-12-15
 tags: [reference, external, pfsense, suricata, syslog-ng, ids, security]
 related: [ADR-033, GUIDE-suricata-ids-activation, REF-pfsense-pkg-suricata-7-0-settings-eve-output-and-log-management, REF-freebsd-syslogd-forward-length-and-pfsense-syslog-ng-package]
 related_tasks: []
@@ -38,7 +38,8 @@ source line's text, is [`services/suricata/pfsense-fields.yaml`](../../../servic
   - `security/pfSense-pkg-suricata` there is **7.0.8_13**. pfSense CE 2.9.0 installs **7.0.10**, and no public tree
     of that version was found.
   - `sysutils/pfSense-pkg-syslog-ng` is 1.16.5, the installed version.
-- `pkg_edit.php`, the generic page that stores syslog-ng's forms, comes from
+- `pkg_edit.php`, the generic page that stores syslog-ng's forms, and the core files cited below (`filter.inc`,
+  `config.lib.inc`, `util.inc`) come from
   [pfsense/pfsense](https://github.com/pfsense/pfsense), `master`, commit `9363ac5b8651a1c7a333180425ce7719070f95f9`.
 - **Caveat, and how the script handles it:** every mapped field carries its source line's text (`anchor`). Before
   planning, the script looks up each anchor in the installed files on pfSense (paths under `files:` in the mapping,
@@ -110,9 +111,12 @@ The script calls these same functions:
 - `start suricata` saves the instance's *Enable* and runs the start sequence. It does not call `suricata_start()`
   when the instance already runs.
 - `start syslog-ng` saves syslog-ng's *Enable* and resyncs.
-- `rollback` does the following:
+- `rollback` without approval only shows what it would write (`rollback_preview`: the copy parsed with
+  `parse_xml_config()` and forced off as below, redacted) and the digest of that change and the state it was read
+  from. With the digest it does the following:
+  - re-reads and compares, as every write does;
   - stops the running instances;
-  - restores the three sections from a copy with `parse_xml_config()`;
+  - restores the three sections from the copy;
   - sets every instance's `enable` to `off`, clears syslog-ng's `enable` and sets `autoruleupdate=never_up`,
     whatever the copy held;
   - calls both resyncs.
@@ -120,11 +124,21 @@ The script calls these same functions:
   With no instance left, the sync returns before its cron calls (suricata_inc:928). The rollback then removes the
   rule-download job with the package's own `suricata_rules_up_install_cron(false)` (suricata_inc:695).
 
-Before every write, `config.xml` is read again with `config_read_file(false, false)` (config.lib.inc:1286, no
-cache) and its package sections must hash as they did when the plan was made. A copy of `/conf/config.xml` goes to
-`/root/suricata-pfsense/config-<UTC to the microsecond>Z.xml`: opened exclusively (`fopen` mode `x`), umask 077,
-mode 0600. The configuration as it would be written must have no blocking, inline, drop, reject or modify setting
-on any instance. A syslog-ng write must keep `interfaces=lo0`.
+Before every write, `config.xml` is read again with `config_read_file(false, false)` (config.lib.inc:1286; no
+backup, no cache) and its package sections must hash as they did when the plan was made. The re-read replaces the
+global configuration: the parsed file is set with `config_set_path('', $parsed_config)` (config.lib.inc:1327), which
+for the empty path calls `array_set_path($config, ...)` on the global (config.lib.inc:1182, 1195), and
+`array_set_path()` assigns the root (util.inc:4726, 4746). The configuration as it would be written must then have no
+blocking, inline, drop, reject or modify setting on any instance, and a syslog-ng write must keep `interfaces=lo0`.
+Only then does a copy of `/conf/config.xml` go to `/root/suricata-pfsense/config-<UTC to the microsecond>Z.xml`:
+opened exclusively (`fopen` mode `x`), umask 077, mode 0600, in a directory that must be a real directory, mode 0700
+or stricter and owned by the user running the program. The copies are never pruned: the rollback's default is the
+oldest, and the plan prints their count and size.
+
+The approval digest (`SURICATA_PFSENSE_PLAN`) covers the writes and the hash of the state they were computed from:
+the same writes from another state (syslog-ng enabled in the web interface since the plan, say) are another
+approval, because the packages' functions do something else with them. The syslog-ng objects are pinned to their
+exact text (`SYSLOG_OBJECTS` in the driver), not filtered by a list of forbidden drivers.
 
 ## Beside the package sections
 
@@ -141,8 +155,10 @@ Every line cited above is an anchor in the mapping (`calls`), looked up on pfSen
 ## Known limitations
 
 - The sources are 7.0.8_13's, and the installed package is 7.0.10 (the anchor check above).
-- The core files `filter.inc` and `config.lib.inc` were read from pfSense master, not from the 2.9.0 tag; their
-  anchors are checked on pfSense as well.
+- The core files `filter.inc`, `config.lib.inc` and `util.inc` were read from pfSense master, not from the 2.9.0
+  tag; their anchors are checked on pfSense as well.
+- `apply` on a running instance changes the stored settings only: the running Suricata keeps those it started with
+  until the instance is restarted (apply prints this).
 - A rollback leaves the removed instance's directories under `/usr/local/etc/suricata` in place, as deleting it in
   the web interface does. It also leaves the 5-minute log-size cron job (harmless; it checks the log directory's
   size) until the package is removed; the rollback prints the Suricata cron jobs left.

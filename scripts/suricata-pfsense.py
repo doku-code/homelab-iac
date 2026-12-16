@@ -11,9 +11,11 @@
                              the named step (SURICATA_PFSENSE_APPROVED=yes): the YAML's rule-update interval and the
                              package's rule download (Updates > Update); enable and start the LAN instance; enable
                              syslog-ng, which its resync starts. Each copies /conf/config.xml before writing.
-  rollback [--backup NAME]   stops the instances and restores the three package sections from a copy taken before a
-                             write (the newest by default), then resyncs; never starts anything: every instance, syslog-ng
-                             and the scheduled rule download are left off (SURICATA_PFSENSE_APPROVED=yes)
+  rollback [--backup NAME]   shows (redacted) the three package sections a copy taken before a write would restore (the
+                             oldest by default) and the rollback's digest; with SURICATA_PFSENSE_PLAN=<that digest> and
+                             SURICATA_PFSENSE_APPROVED=yes it stops the instances, restores them and resyncs; it never
+                             starts anything: every instance, syslog-ng and the scheduled rule download are left off.
+                             It reads neither the YAML nor the mapping, so a broken YAML never blocks it.
 
 How. One PHP program (scripts/suricata-pfsense.php) is sent on standard input to /usr/local/bin/php on pfSense over the
 lead's existing SSH access (admin@192.168.0.1; SURICATA_PFSENSE_SSH overrides). It reads the sections
@@ -24,8 +26,8 @@ path, encoding and source line of each key, read from the package sources) and t
 a copy of the live sections (tests/fixtures/pfsense-package-config.json).
 
 Refusals, before anything is written: Block Offenders, Inline mode, Kill States, Block On DROP Only, an IPS policy, a
-drop, reject or modify SID list on any instance; syslog-ng other than one loopback listener and the one forwarding
-target (objects, interfaces, port, directory and the drivers they use are pinned); an instance on another interface than
+drop, reject or modify SID list on any instance; syslog-ng other than one loopback listener and its three objects, each
+pinned to its exact text in SYSLOG_OBJECTS (interfaces, port, directory checked too); an instance on another interface than
 LAN, or a YAML instance other than LAN;
 installed package versions other than the YAML's; a YAML key with no known field in that package version (the mapping
 lists it under `unmapped`); a source line of the mapping missing from the installed files (the mapping was read from
@@ -57,14 +59,16 @@ APPROVAL = "SURICATA_PFSENSE_APPROVED"
 PLAN_DIGEST = "SURICATA_PFSENSE_PLAN"
 MARKER = "SURICATA-PFSENSE-RESULT "
 BACKUP_DIR = "/root/suricata-pfsense"
-# syslog-ng carries the EVE file to one target and nothing else (ADR-033): the three objects by type and name, the
-# destination's exact text (the Alloy listener on the observability VM), a listener on the loopback only, and none of
-# the drivers that open a socket, run a command or write elsewhere.
+# syslog-ng carries the EVE file to one target and nothing else (ADR-033): the three objects, each pinned to its exact
+# text (an allowlist: syslog-ng's drivers are too many to deny, and a source reads any file it is pointed at), and a
+# listener on the loopback only. Changing an object means changing this table in a reviewed commit, not only the YAML.
 ALLOY_PORT = 5515
-SYSLOG_OBJECTS = {("source", "s_suricata_eve"), ("destination", "d_alloy_eve"), ("log", "l_suricata_eve")}
-SYSLOG_DESTINATION = ("destination", "d_alloy_eve",
-                      '{ syslog("192.168.0.55" transport("tcp") port(5515) time-reopen(10) log-fifo-size(10000)); };')
-SYSLOG_FORBIDDEN = re.compile(r"\b(network|syslog|tcp6?|udp6?|program|pipe)\s*\(|unix-", re.I)
+SYSLOG_OBJECTS = {
+    ("source", "s_suricata_eve"): '{ wildcard-file(base-dir("/var/log/suricata") filename-pattern("eve.json") recursive(yes) '
+                                  'follow-freq(1) flags(no-parse) program-override("suricata") log-msg-size(65536)); };',
+    ("destination", "d_alloy_eve"): '{ syslog("192.168.0.55" transport("tcp") port(5515) time-reopen(10) log-fifo-size(10000)); };',
+    ("log", "l_suricata_eve"): '{ source(s_suricata_eve); destination(d_alloy_eve); flags(flow-control, final); };',
+}
 LOGDIR = re.compile(r"^/[^?*:;{}\\]+[^/]$")    # syslogng_validate_general (syslog-ng.inc:76)
 LOGFILE = re.compile(r"^[^/?*:;{}\\]+$")       # syslog-ng.inc:82
 SENSITIVE = re.compile(r"code|key|pass|secret", re.I)
@@ -456,12 +460,12 @@ def plan(desired, fields, read, rng=None):
               "installedpackages/syslogngadvanced/config": objects}
     writes = {path: value for path, value in result.items() if not same(node(current, path), value)}
     return {"writes": writes, "refusals": refusals, "pending": pending, "notes": notes, "result": result,
-            "lan_uuid": instance.get("uuid"), "rule_update_interval": interval, "digest": digest(writes),
+            "lan_uuid": instance.get("uuid"), "rule_update_interval": interval, "digest": digest(read.get("hash"), writes),
             "effects": side_effects(writes)}
 
 
 def syslog_target_refusals(syslog, general):
-    """syslog-ng pinned to its one job: a loopback listener, the three objects, the one destination, no other driver."""
+    """syslog-ng pinned to its one job: a loopback listener and exactly the three objects, each with its exact text."""
     refusals = []
     interfaces = str(general.get("interfaces", ""))
     if interfaces != "lo0":
@@ -474,28 +478,25 @@ def syslog_target_refusals(syslog, general):
         refusals.append(f"syslog_ng.general.default_logdir is {logdir!r}: not a directory the package accepts (/var/log is pfSense's)")
     if not LOGFILE.fullmatch(logfile):
         refusals.append(f"syslog_ng.general.default_logfile is {logfile!r}: not a file name the package accepts")
-    objects = {(o["type"], o["name"]): str(o["parameters"]).strip() for o in syslog["objects"]}
-    if set(objects) != SYSLOG_OBJECTS or len(syslog["objects"]) != len(SYSLOG_OBJECTS):
+    # Compared as the package stores them (object_parameters: Unix newlines, trimmed).
+    objects = {(o["type"], o["name"]): str(o["parameters"]).replace("\r\n", "\n").strip() for o in syslog["objects"]}
+    if set(objects) != set(SYSLOG_OBJECTS) or len(syslog["objects"]) != len(SYSLOG_OBJECTS):
         refusals.append("syslog_ng.objects must be exactly " + ", ".join(f"{t} {n}" for t, n in sorted(SYSLOG_OBJECTS))
                         + "; the YAML has " + ", ".join(f"{t} {n}" for t, n in objects))
-    kind, name, text = SYSLOG_DESTINATION
-    if objects.get((kind, name)) != text:
-        refusals.append(f"syslog_ng.objects {kind} {name} must be exactly {text} (the Alloy listener, ADR-033); "
-                        f"the YAML has {objects.get((kind, name))!r}")
-    for (kind, name), text in objects.items():
-        rest = text if (kind, name) != SYSLOG_DESTINATION[:2] else text.replace(SYSLOG_DESTINATION[2], "")
-        found = sorted({m.group(0) for m in SYSLOG_FORBIDDEN.finditer(rest)})
-        if found:
-            refusals.append(f"syslog_ng.objects {kind} {name} uses {', '.join(found)}: no listener, command, pipe or other "
-                            "target beside the one destination")
+    for (kind, name), text in sorted(SYSLOG_OBJECTS.items()):
+        if (kind, name) in objects and objects[(kind, name)] != text:
+            refusals.append(f"syslog_ng.objects {kind} {name} must be exactly {text} (pinned in scripts/suricata-pfsense.py, "
+                            f"ADR-033); the YAML has {objects[(kind, name)]!r}")
     return refusals
 
 
-def digest(writes):
-    """What `apply` is approved for: the writes of the plan that was read, as JSON with sorted keys."""
-    if not writes:
+def digest(state, change):
+    """What a write is approved for: the change of the plan that was read and the state it was computed from (the hash
+    of the three package sections), as JSON with sorted keys. The state counts because it decides what the packages'
+    functions do with the same writes: an Enable saved in the web interface since the plan turns a resync into a start."""
+    if not change:
         return None
-    text = json.dumps(writes, sort_keys=True, separators=(",", ":"), ensure_ascii=True)
+    text = json.dumps({"state": state, "change": change}, sort_keys=True, separators=(",", ":"), ensure_ascii=True)
     return hashlib.sha256(text.encode()).hexdigest()[:16]
 
 
@@ -578,6 +579,8 @@ def report(read, outcome):
           + f"; ET Open rule files: {read.get('et_open_rule_files', 0)}; syslog-ng {'running' if read.get('syslogng_running') else 'stopped'}")
     count = sum(len(v) for v in anchors(load(FIELDS)).values())
     print(f"mapping: {count - len(read.get('missing_anchors', []))} of {count} source lines found in the installed files")
+    print(f"copies of config.xml in {BACKUP_DIR}: {len(read.get('backups', []))} ({read.get('backups_bytes', 0)} bytes); "
+          "kept until removed by hand (the rollback's default is the oldest)")
     for note in outcome["notes"]:
         print(f"note: {note}")
     if outcome["refusals"]:
@@ -647,13 +650,26 @@ def remote(payload, timeout=300):
     lines = [line for line in result.stdout.splitlines() if line.startswith(MARKER)]
     if not lines:
         raise Failure(f"{SSH_TARGET}: no result (exit {result.returncode}): {redacted((result.stderr or result.stdout).strip()[-500:])}")
-    answer = json.loads(lines[-1][len(MARKER):])
+    try:
+        answer = json.loads(lines[-1][len(MARKER):])
+    except ValueError as error:
+        raise Failure(f"{SSH_TARGET}: unreadable result ({error}); whether it wrote is unknown: run the plan, and list "
+                      f"{BACKUP_DIR} on pfSense") from None
+    if not isinstance(answer, dict):
+        raise Failure(f"{SSH_TARGET}: unreadable result; whether it wrote is unknown: run the plan, and list {BACKUP_DIR} on pfSense")
     if not answer.get("ok"):
-        raise Failure(f"pfSense: {redacted(str(answer.get('error', 'failed')))}")
+        error = redacted(str(answer.get("error", "failed")))
+        if answer.get("written") and "WAS written" not in error:
+            error = (f"the configuration WAS written (copy of the configuration before it: {BACKUP_DIR}/{answer['written']}), "
+                     f"then: {error}; to undo, read and run the rollback (make suricata-pfsense-rollback)")
+        raise Failure(f"pfSense: {error}")
     return answer
 
 
 def request(op, fields, **extra):
+    """fields None: no source lines looked up (the rollback, which must not depend on the mapping or the YAML)."""
+    if fields is None:
+        return {"op": op, "files": {}, "anchors": {}, **extra}
     return {"op": op, "files": fields["files"], "anchors": anchors(fields), **extra}
 
 
@@ -666,6 +682,44 @@ def description(text):
     return f"suricata-pfsense.py (#588): {text}"
 
 
+def rollback(backup):
+    """Restores the three package sections from a copy, everything left off. Without approval it only shows what it would
+    write (redacted) and the digest to approve; with SURICATA_PFSENSE_APPROVED=yes it needs that digest."""
+    preview = remote(request("rollback_preview", None, backup=backup))
+    name, backups = preview["backup"], preview.get("backups", [])
+    print(f"copies in {BACKUP_DIR}: " + (", ".join(backups) or "none"))
+    print(f"rollback to {BACKUP_DIR}/{name}" + (" (the oldest, taken before this program's first write)" if backup is None else "")
+          + ": the three package sections as they were in it, every instance and syslog-ng off, the scheduled rule download "
+          "never; running instances are stopped first; pf reloaded by syslog-ng's resync (no rule added)")
+    if preview.get("violations"):
+        raise Failure("the copy blocks or drops, refused: " + "; ".join(preview["violations"]))
+    for section in ("suricata", "syslogng", "syslogngadvanced"):
+        print("\n".join(describe(section, preview["sections"].get(section), preview["target"].get(section), redact=True))
+              or f"{section}: unchanged")
+    change = {"backup": name, "sections": preview["target"]}
+    code = digest(preview["hash"], change)
+    again = f"make suricata-pfsense-rollback{'' if backup is None else f' SURICATA_PFSENSE_BACKUP={name}'}"
+    print(f"rollback digest: {code} (roll back as shown: {again} {PLAN_DIGEST}={code} {APPROVAL}=yes)")
+    if os.environ.get(APPROVAL) != "yes":
+        print("rollback: nothing written (shown only)")
+        return 2
+    given = os.environ.get(PLAN_DIGEST, "")
+    if given != code:
+        raise Failure(f"{PLAN_DIGEST}={given or '(unset)'} is not this rollback ({code}): the approval is for the rollback "
+                      "that was shown; read it above and approve its digest")
+    after = remote(request("rollback", None, backup=name, hash=preview["hash"],
+                           description=description(f"rollback: package sections from {name}, rollback {code}")), timeout=300)
+    print(f"rollback: written; copy of the configuration before the rollback: {BACKUP_DIR}/{after['backup']}")
+    for section in ("suricata", "syslogng", "syslogngadvanced"):
+        print("\n".join(describe(section, preview["sections"].get(section), after["sections"].get(section), redact=True))
+              or f"{section}: unchanged")
+    jobs = after.get("cron_jobs", [])
+    print("Suricata cron jobs left: " + ("; ".join(jobs) if jobs else "none")
+          + ". The rule-download job goes (never_up; with no instance left the package's own removal is called); the "
+          "5-minute log-size check stays until the package is removed (rollback step 2 of the guide).")
+    return 0
+
+
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     sub = parser.add_subparsers(dest="command", required=True)
@@ -673,16 +727,19 @@ def main(argv=None):
     sub.add_parser("apply")
     start = sub.add_parser("start")
     start.add_argument("step", choices=["rules", "suricata", "syslog-ng"])
-    rollback = sub.add_parser("rollback")
-    rollback.add_argument("--backup", help="the copy to restore from (config-YYYYmmddTHHMMSSffffffZ.xml); default: the oldest, "
+    back = sub.add_parser("rollback")
+    back.add_argument("--backup", help="the copy to restore from (config-YYYYmmddTHHMMSSffffffZ.xml); default: the oldest, "
                                            "taken before this program's first write")
     sub.add_parser("fields-table", help="print the reference's field table (offline)")
     args = parser.parse_args(argv)
-    desired, fields = load(DESIRED), load(FIELDS)
     if args.command == "fields-table":
-        print(fields_table(fields))
+        print(fields_table(load(FIELDS)))
         return 0
     try:
+        if args.command == "rollback":
+            # First, and on its own: an emergency rollback needs neither the YAML nor the mapping to be readable.
+            return rollback(args.backup)
+        desired, fields = load(DESIRED), load(FIELDS)
         if args.command != "plan":
             approved()
         read = remote(request("read", fields))
@@ -709,6 +766,11 @@ def main(argv=None):
             again = plan(desired, fields, after)
             if again["writes"] or again["refusals"]:
                 raise Failure("the configuration read back still differs from the desired state: run the plan and read it")
+            running = [i for i in after.get("instances", []) if i.get("running")]
+            if set(outcome["writes"]) - SYSLOG_PATHS and running:
+                print("Suricata on " + ", ".join(f"{i['interface']} ({i['real']})" for i in running) + " is running with the "
+                      "settings it started with: restart the instance to apply the new ones (Services > Suricata > Interfaces, "
+                      "the restart icon); the plan compares the configuration, not the running process")
             for step, why in again["pending"]:
                 print(f"start {step}: {why}")
             return 0
@@ -735,26 +797,6 @@ def main(argv=None):
                 after = remote(request("start_syslog_ng", fields, hash=read["hash"], description=description("start: syslog-ng enabled")))
                 print(f"syslog-ng: {'running' if after['syslogng_running'] else 'stopped'}; pf reloaded by its resync (no rule added); "
                       f"copy before the write: {BACKUP_DIR}/{after['backup']}")
-            return 0
-        if args.command == "rollback":
-            backups = read.get("backups", [])
-            name = args.backup or (backups[0] if backups else None)
-            if not name:
-                raise Failure(f"no copy taken by this program on pfSense ({BACKUP_DIR})")
-            if name not in backups:
-                raise Failure(f"no copy {name} in {BACKUP_DIR}; there are: {', '.join(backups)}")
-            after = remote(request("rollback", fields, backup=name, description=description(f"rollback: package sections from {name}")), timeout=300)
-            print(f"rollback: instances stopped, package sections restored from {BACKUP_DIR}/{name} "
-                  f"(copy of the configuration before the rollback: {BACKUP_DIR}/{after['backup']})")
-            print("left off, whatever the copy held: every instance, syslog-ng, the scheduled rule download; pf reloaded by "
-                  "syslog-ng's resync (no rule added)")
-            for section in ("suricata", "syslogng", "syslogngadvanced"):
-                print("\n".join(describe(section, read["sections"].get(section), after["sections"].get(section), redact=True))
-                      or f"{section}: unchanged")
-            jobs = after.get("cron_jobs", [])
-            print("Suricata cron jobs left: " + ("; ".join(jobs) if jobs else "none")
-                  + ". The rule-download job goes (never_up; with no instance left the package's own removal is called); the "
-                  "5-minute log-size check stays until the package is removed (rollback step 2 of the guide).")
             return 0
     except Failure as error:
         print(f"suricata-pfsense: {error}", file=sys.stderr)
