@@ -6,11 +6,11 @@ type: guide
 status: current
 importance: 4
 created: 2026-12-04
-updated: 2026-12-13
+updated: 2026-12-15
 last_verified: 2026-12-04
 tags: [guide, agents, orchestration, claude-code]
 topics: [orchestration, delegation, subagents, background-sessions, worktrees, backlog, session-recovery, intake, worker-broker, messages, merge-gate, renovate]
-source_paths: [CLAUDE.md, .claude/settings.json, .claude/worker-settings.json, scripts/agent-worker.sh, ansible/roles/agent_worker, scripts/openproject_ready.py, scripts/openproject_cycle.py, scripts/openproject_dispatch.py, services/openproject/agents.yaml, scripts/openproject-export.py, scripts/lead-integrate.sh, scripts/lead-cleanup.sh, scripts/merge-gate.sh, scripts/merge-gate-steps.py, scripts/merge-gate-report.py, scripts/merge-gate-remote.sh, scripts/install-hooks.sh, .githooks/pre-push]
+source_paths: [CLAUDE.md, .claude/settings.json, .claude/worker-settings.json, scripts/agent-worker.sh, ansible/roles/agent_worker, scripts/openproject_ready.py, scripts/openproject_cycle.py, scripts/openproject_dispatch.py, services/openproject/agents.yaml, scripts/openproject-export.py, scripts/lead-integrate.sh, scripts/lead-cleanup.sh, scripts/lead-worktrees.sh, scripts/merge-gate.sh, scripts/merge-gate-steps.py, scripts/merge-gate-report.py, scripts/merge-gate-remote.sh, scripts/install-hooks.sh, .githooks/pre-push]
 related: [M016, TASK-047, TASK-048, TASK-056, TASK-064, TASK-097, GUIDE-handoff, GUIDE-plane, GUIDE-agent-worker-rules, GUIDE-openproject-cutover-runbook, ADR-021, ADR-030, ARCH-dokulab-program, REF-claude-code-2-1-335-cleanupperioddays-and-what-bounds-a-work]
 ---
 
@@ -855,21 +855,23 @@ that the trusted checks passed; it does not prove a hostile candidate harmless. 
 **Cleaning up after integrations** ([TASK-121](../../tasks/TASK-121-cleanup-of-the-lead-s-integration-worktrees-and-candidate-br.md)).
 A run that stops leaves its worktree under `.local/integrate/` on purpose, and candidate branches pile up (on
 2026-12-07 the disk filled and the lead cleaned by hand). `make lead-cleanup` (`scripts/lead-cleanup.sh`, in the
-main checkout) prints a table (what, state, size, action), the totals and the free space; it changes nothing.
-`make lead-cleanup-apply LEAD_CLEANUP_APPROVED=yes` then removes what the table said. The lead runs it **after a
-candidate has landed** and **when the disk alert fires**. What it does:
+main checkout) prints the plan: a summary per class, the branches, the totals and the free space; it changes nothing
+(`LEAD_CLEANUP_VERBOSE=yes`: one row per worktree; `scripts/lead-cleanup.sh --json`: the dry run's plan as JSON on
+stdout, no file contents). `make lead-cleanup-apply LEAD_CLEANUP_APPROVED=yes` then removes what the plan said. The
+lead runs it **after a candidate has landed** and **when the disk alert fires**; `make openproject-cycle` ends with one
+read-only count line (`scripts/lead-cleanup.sh --count`: no lock, nothing written; "integration running, not counted"
+while a gate run is live). What it does:
 
 - **Holds the integration lock** (`lead-integrate.sh`'s `.local/merge-gate/.integrate.lock`, flock) for the whole
   run. It refuses to start while an integration holds it, or when it cannot open it, and an integration started
   meanwhile stops at its own lock. It also refuses while the gate root's lock, if it exists, is held or cannot be
   opened, or while a `merge-gate-*` unit is active (a failed unit is only a note).
-- **Worktrees** directly under `.local/integrate/`: removed with `git worktree remove`, never `--force`, only
-  when clean and not locked, and only when its HEAD is contained in `main` or the lead names it
-  (`--name <dir>`; a name that came from a worker, such as a branch name, goes to `scripts/lead-cleanup.sh --name
-  '<name>'` directly, quoted, not through `LEAD_CLEANUP_ARGS`, which Make splits into words). Clean means no
-  uncommitted, untracked or ignored entry except a `.venv` link; the link goes first, never its target. `git
-  status` runs with every configured driver overridden, as in `lead-integrate.sh`. A commit git cannot read counts
-  as not merged. A directory already gone is unregistered by its own path, never with `git worktree prune`.
+- **Worktrees** (work package 590): every secondary worktree `git worktree list --porcelain` reports for this
+  repository, in groups (`integrate` for `.local/integrate/`, `checkout`, `outside <dir>`); nothing else is a
+  worktree to it. Removed with `git worktree remove`, never `--force`, only when every check below holds; the lead's
+  name (`--name <dir>`; a name that came from a worker, such as a branch name, goes to `scripts/lead-cleanup.sh
+  --name '<name>'` directly, quoted, not through `LEAD_CLEANUP_ARGS`, which Make splits into words) only waives the
+  retention delay, never a check. See [The worktree lifecycle](#the-worktree-lifecycle).
 - **Branches** `cand/*`, `integrate/*`, `review/*`, `gate/*` and `worker/*`: `git branch -d` only, only when
   contained in `main` and checked out nowhere else.
 - **Exit status:** a name it refuses (dirty, locked, not merged, not found) or a failed removal gives 1. The other
@@ -1434,6 +1436,66 @@ bundle (`# v2`/`# v3 git bundle` header, `git bundle verify`), refuses a bundle 
 `core.hooksPath`, `core.sshCommand`, `core.pager`, `core.editor`, `core.askPass`, `uploadpack.*`, `include.*`,
 `includeIf.*`, `filter.*`, `diff.*.command`, `credential.*` and the like), a config that does not parse, and a `.git`
 that is a file or a link.
+
+### The worktree lifecycle
+
+Work package 590. One judgement decides whether a worktree may go: `scripts/lead-worktrees.sh`, sourced by
+`lead-cleanup.sh` (the plan and `--apply`) and by `lead-integrate.sh` (its own worktree after a pass, and those of
+earlier runs at its start). No second collector, no timer; the record is a file beside the stamps.
+
+**Allocation.** `lead-integrate.sh` makes its candidate worktree under `.local/integrate/` and records it in
+`.local/merge-gate/worktrees.tsv` (append-only, one tab-separated line per event: time, path, state, purpose, ref,
+base, candidate commit, work package taken from `wp-N` or `#N` in the ref or message, pid). States: `running` →
+`integrated` (pass), `failed: <step>`, `interrupted` (a signal, or a `running` line whose process is gone, reconciled
+by the next run or cleanup), then `released`, `release-failed: <error>` or `gone` (its directory had vanished).
+`make lead-worktree REF=<ref> [WP=<n>] [PURPOSE=review]` (`lead-integrate.sh prepare`) makes a review worktree on
+the same safe path (hooks off, drivers neutralized, the checkout only after the config check), recorded `prepared`,
+and prints its path. Review worktrees made by hand still count: the cleanup sees every registered worktree.
+
+**Release.** After a pass and the push, `lead-integrate.sh` removes its own worktree with `git worktree remove`
+(never `--force`); a removal that fails is recorded and reported, never fails the integration. A failed run keeps
+its worktree for the lead and records why. At its start a run releases the recorded worktrees of earlier runs that
+qualify; the rest is the cleanup's.
+
+**Checks**, all of them, in this order; any doubt keeps the worktree:
+
+1. registered by `git worktree list --porcelain` of this repository, not the main checkout, not in a protected area
+   (`.local/pbs`, `.local/recovery`, `.local/rehearsal`, `.local/postgresql-backups`, `.local/media-backups`,
+   `.local/audit`, `.local/disposable`, `.local/secret-store`: "not examined by design", never entered);
+2. its path is a real directory reached through no symbolic link (git records real paths), not locked;
+3. no process uses it: no cwd, root or open file in it (`/proc`, the account's own processes); a process of the
+   account that cannot be read keeps everything ("incomplete");
+4. no merge, rebase, cherry-pick, revert, bisect or sequencer in progress, no index lock, no assume-unchanged or
+   skip-worktree entry;
+5. clean: no tracked modification, no untracked entry, no ignored entry outside the regenerable caches (the clones
+   part's allowlist: `.venv`, `__pycache__`, `.pytest_cache`, `node_modules`; a `.terraform` keeps it, backend state
+   can live there; `.local/` keeps it); a `.venv` link goes first, never its target;
+6. its change is integrated or preserved, by one rule, named in the plan:
+   - `merged`: HEAD is contained in `main`;
+   - `gate-merge`: every commit missing from `main` is a merge whose parents are in `main` and whose tree git's own
+     merge of those parents reproduces, or that the record names as the gate commit (an evil merge is not);
+   - `patch-equivalent`: every other commit has its patch in `main` (`git cherry`, or one squashed patch-id);
+   - `kept-by-ref <ref>`: a branch or tag keeps every such commit (age and retention below);
+   - a gate candidate whose source only a ref keeps is "superseded, preserved by <ref>" and goes once a later
+     candidate of the same work package is recorded integrated; without a record it is `unclassified` and stays;
+7. retention: a failed, interrupted, running or prepared record, a review worktree, or `kept-by-ref` waits
+   `--days` (3) after its last Git activity (record time, index, HEAD, reflog). Age never makes anything removable;
+   it only delays a removal the checks allow, and `--name` waives only this delay.
+
+**Classes** in the plan: `releasable` (with its rule), `kept` (with its reason), `unclassified`, `active` (a process
+uses it), `registration` (the directory is gone: below `.local/integrate/` the registration is removed by its own
+path, never with `git worktree prune`; elsewhere it is only reported), `protected`. The summary counts and sizes each
+class, lists every failed removal from the record at every run until one succeeds, and names the protected areas.
+
+**Kept apart:** removing a worktree, reconciling a registration without directory, deleting a branch (`git branch
+-d` of a merged one, its own step and lines), removing a clone (the workers part), preserving a commit (a ref the
+lead creates by hand). Nothing here deletes an unmerged branch or a commit.
+
+**Operator commands:** `make lead-cleanup` (plan), `LEAD_CLEANUP_VERBOSE=yes` (rows), `make lead-cleanup-apply
+LEAD_CLEANUP_APPROVED=yes` (apply), `LEAD_CLEANUP_ARGS="--days 7"`, `scripts/lead-cleanup.sh --name '<dir>'`,
+`scripts/lead-cleanup.sh --json`. Exit 1: a name refused or a removal failed; 3: an integration holds the lock.
+To keep an unmerged worktree's work durably before releasing it: `git branch review/<name> <commit>`; it is then
+`kept-by-ref` and goes after the delay, the branch stays.
 
 ## Renovate pull requests
 
