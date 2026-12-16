@@ -82,7 +82,9 @@ and `pg-01` on `pve-core` (volumes and database of the k3s workloads on the othe
 workstation VM, `mgmt-secrets-01` (Phase), `mgmt-vault-01` (Vaultwarden) and `k3s-server-01` on `pve-management`
 (since 2026-12-14/15; `ts-router-02`, `infra-observability-01` and `home-assistant-01` moved from it to `pve-infra` on
 2026-12-14, WP #594), guest migrations and backups into either host. Throughput collapses rather than connections
-failing, so nothing reports an error.
+failing, so nothing reports an error. While this is open, `k3s-server-01` is labelled `buffer`
+(`services/scheduling/placement.yaml`): no application workload prefers it, they prefer `k3s-server-02`; it remains an
+etcd member and still runs the system pods.
 
 ## Workaround
 
