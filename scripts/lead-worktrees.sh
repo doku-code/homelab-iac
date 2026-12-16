@@ -388,12 +388,14 @@ lw_merge_ok() {  # lw_merge_ok <commit> <recorded commits>: sets lw_merge_how
   read -r -a parents <<<"$(lw_git -C "$lw_repo" rev-list --parents -n 1 "$c" 2>/dev/null)" || return 1
   (( ${#parents[@]} == 3 )) || return 1
   tree=$(lw_git -C "$lw_repo" rev-parse --verify -q "$c^{tree}") || return 1
-  local objects scratch
+  local objects
   objects=$(lw_git -C "$lw_repo" rev-parse --path-format=absolute --git-path objects) || return 1
-  scratch=$(mktemp -d "${TMPDIR:-/tmp}/lead-worktrees.objects.XXXXXX") || return 1
-  want=$(GIT_OBJECT_DIRECTORY=$scratch GIT_ALTERNATE_OBJECT_DIRECTORIES=$objects \
-           lw_git -C "$lw_repo" merge-tree --write-tree --no-messages "${parents[1]}" "${parents[2]}" 2>/dev/null | head -n 1) || want=""
-  rm -rf -- "$scratch"
+  # in a subshell whose EXIT trap removes the throwaway object directory, however merge-tree ends
+  want=$(scratch=$(mktemp -d "${TMPDIR:-/tmp}/lead-worktrees.objects.XXXXXX") || exit 1
+         trap 'rm -rf -- "$scratch"' EXIT
+         GIT_OBJECT_DIRECTORY=$scratch GIT_ALTERNATE_OBJECT_DIRECTORIES=$objects \
+           lw_git -C "$lw_repo" merge-tree --write-tree --no-messages "${parents[1]}" "${parents[2]}" 2>/dev/null | head -n 1) \
+    || want=""
   [[ -n $want && $want == "$tree" ]] && lw_merge_how=reproducible
 }
 
