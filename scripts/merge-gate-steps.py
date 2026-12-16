@@ -239,7 +239,8 @@ SKIPS = {
         "installs gitleaks into /usr/local/bin; the gate uses the role's verified copy", ("gitleaks",)),
     ("validate.yml", "Install validation tools",
      "8235dede96d9187995bd2808d63d0db51af881b448c68db2ec413e6ac7e51945"): (
-        "apt-get on the CI container; the workstation has the packages", ("python3", "unzip")),
+        "apt-get on the CI container; the validation guest and the workstation have the packages (php-cli since #588)",
+        ("php", "python3", "unzip")),
     ("validate.yml", "Install standalone Compose v2 for static validation",
      "ea0c80f62b9819b854172f220b80afc55c09e7a71dc73280efff6d6432ca8c31"): (
         "installs docker-compose into /usr/local/bin; the gate uses the role's verified copy", ("docker-compose",)),
@@ -273,6 +274,10 @@ SKIPS_NEXT = {
         ("validate.yml", "Check out repository", "010d258d43bec766c81641c3ba351dcd8dd84f37bcdb333adeb7eb4e7b4dfaca"),
     ("harness-docs-validate.yml", "Check out repository", "a986859dda2e8e0cb2d46ca54990994368c5b4c5b38e8a2e830ddbc93fec2b73"):
         ("harness-docs-validate.yml", "Check out repository", "010d258d43bec766c81641c3ba351dcd8dd84f37bcdb333adeb7eb4e7b4dfaca"),
+    # php-cli added to the apt-get list (#588: tests/suricata-pfsense.py runs the PHP program it sends to pfSense). The
+    # gate requires php on PATH in its place (the SKIPS entry), under either text.
+    ("validate.yml", "Install validation tools", "140e69233c978c8f1bc6c339cf1730ed6ccdf074854caec3f71817914db9e90e"):
+        ("validate.yml", "Install validation tools", "8235dede96d9187995bd2808d63d0db51af881b448c68db2ec413e6ac7e51945"),
 }
 # workflow -> [(CI machine path, replacement)]: applied to every step of that workflow that the gate runs.
 SUBSTITUTIONS = {

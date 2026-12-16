@@ -45,7 +45,8 @@ validation_guest_denied_fallback:
 # What the steps call from /usr/bin (the gate's PATH is /usr/bin:/bin plus the verified tools): the Debian cloud image
 # lacks make, git, jq, zip and shasum (perl); procps, util-linux and tar are listed for the remote runner (pgrep,
 # flock, findmnt, tar) although the image has them; nodejs lets tests/renovate.py check the Renovate configuration instead of
-# skipping it. bash 5.2, python3 and openssl are in the image. Not here on purpose: helm
+# skipping it; php-cli lets tests/suricata-pfsense.py run the PHP program it sends to pfSense (#588), which the gate
+# requires (SKIPS of `Install validation tools`). bash 5.2, python3 and openssl are in the image. Not here on purpose: helm
 # and age (their cases skip themselves, as on the workstation), docker (the compose check uses the pinned
 # docker-compose binary). qemu-guest-agent: the VM has the agent enabled, and without it every OpenTofu read of the
 # guest waits the provider's 15 minutes for an answer.
@@ -61,6 +62,7 @@ validation_guest_packages:
   - nodejs
   - openssh-client
   - perl
+  - php-cli
   - procps
   - prometheus-node-exporter
   - python3
