@@ -6,7 +6,7 @@ type: guide
 status: current
 importance: 3
 created: 2026-12-13
-updated: 2026-12-14
+updated: 2026-12-15
 tags: [guide, k3s, scheduling]
 topics: [node-affinity, descheduler, placement]
 source_paths: [services/scheduling/placement.yaml, services/scheduling/descheduler.yaml, services/scheduling/descheduler-policy.yaml, services/scheduling/descheduler-gate.py, services/scheduling/descheduler-dry-run.py, ansible/roles/k3s/tasks/main.yml, tests/node-placement.py]
@@ -35,7 +35,7 @@ application there carries its reason (`why`). The k3s role labels each node `dok
 | Node | Host | Memory | Slot | Applications homed there |
 |------|------|--------|------|--------------------------|
 | k3s-server-02 | pve-core | 12 GB | `core` | OpenProject, Homepage, Wiki.js, Headlamp |
-| k3s-server-01 | pve-compute | 8 GB, 6 cores | `compute` | Windmill, NetBox, monitoring (Alloy, kube-state-metrics, TrueNAS exporters), Renovate runs |
+| k3s-server-01 | pve-management | 8 GB, 6 cores | `compute` | Windmill, NetBox, monitoring (Alloy, kube-state-metrics, TrueNAS exporters), Renovate runs |
 | k3s-server-03 | pve-lab | 8 GB | `buffer` | none: pve-lab is the buffer host, last choice |
 
 Every workload gets the same two terms: weight 100 for its slot, weight 10 for "any node but the buffer". A node

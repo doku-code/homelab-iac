@@ -43,12 +43,12 @@ variable "image_datastore" {
 }
 
 variable "disk_datastore" {
-  description = "Storage of the container's root filesystem. Since the boot disk change of 2026-12-06: lab-vms on pve-compute, core-vms on pve-core, local-lvm elsewhere. The provider replaces a container whose root filesystem datastore changes: match the live value."
+  description = "Storage of the container's root filesystem. Since the boot disk change of 2026-12-06: lab-vms on pve-compute, core-vms on pve-core, mgmt-vms on pve-management (the thin pool on vg_mgmt_vms), local-lvm elsewhere. The provider replaces a container whose root filesystem datastore changes: match the live value."
   type        = string
   default     = "local-lvm"
   validation {
-    condition     = (var.disk_datastore != "lab-vms" || var.container.node == "pve-compute") && (var.disk_datastore != "core-vms" || var.container.node == "pve-core")
-    error_message = "lab-vms exists on pve-compute only, core-vms on pve-core only."
+    condition     = (var.disk_datastore != "lab-vms" || var.container.node == "pve-compute") && (var.disk_datastore != "core-vms" || var.container.node == "pve-core") && (var.disk_datastore != "mgmt-vms" || var.container.node == "pve-management")
+    error_message = "lab-vms exists on pve-compute only, core-vms on pve-core only, mgmt-vms on pve-management only."
   }
 }
 

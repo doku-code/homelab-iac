@@ -10,7 +10,8 @@ override_resource {
 variables {
   proxmox_endpoint = "https://pve-management.invalid:8006/"
   ssh_public_key   = null
-  vm               = { node = "pve-compute", vm_id = 308, name = "mgmt-secrets-01", ipv4 = "192.168.0.38/24", cores = 2, memory = 4096, os_disk_gb = 20 }
+  disk_datastore   = "mgmt-vms"
+  vm               = { node = "pve-management", vm_id = 308, name = "mgmt-secrets-01", ipv4 = "192.168.0.38/24", cores = 2, memory = 4096, os_disk_gb = 20 }
   image = {
     url    = "https://cloud.debian.org/images/cloud/trixie/20261116-2664/debian-13-genericcloud-amd64-20261116-2664.qcow2"
     sha512 = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
@@ -23,7 +24,8 @@ run "one_vm_for_the_secret_store" {
     condition = (
       module.phase.vm.name == "mgmt-secrets-01" &&
       module.phase.vm.vm_id == 308 &&
-      module.phase.vm.node_name == "pve-compute" &&
+      module.phase.vm.node_name == "pve-management" &&
+      module.phase.vm.disk[0].datastore_id == "mgmt-vms" && module.phase.vm.initialization[0].datastore_id == "mgmt-vms" &&
       module.phase.vm.on_boot &&
       !module.phase.vm.network_device[0].firewall &&
       module.phase.vm.initialization[0].ip_config[0].ipv4[0].address == "192.168.0.38/24" &&
@@ -31,7 +33,7 @@ run "one_vm_for_the_secret_store" {
       output.ansible_inventory.all.children.phase.hosts["mgmt-secrets-01"].ansible_host == "192.168.0.38" &&
       output.ansible_inventory.all.children.phase.hosts["mgmt-secrets-01"].ansible_user == "debian"
     )
-    error_message = "mgmt-secrets-01 is VM 308 at .38, started at boot, without the Proxmox firewall bridge, from this root's own image copy."
+    error_message = "mgmt-secrets-01 is VM 308 at .38 on pve-management (mgmt-vms), started at boot, without the Proxmox firewall bridge, from this root's own image copy."
   }
 }
 
@@ -54,6 +56,7 @@ run "rejects_old_environment" {
 run "lab_vms_on_pve_compute" {
   command = plan
   variables {
+    vm             = { node = "pve-compute", vm_id = 308, name = "mgmt-secrets-01", ipv4 = "192.168.0.38/24", cores = 2, memory = 4096, os_disk_gb = 20 }
     disk_datastore = "lab-vms"
   }
   assert {
@@ -66,6 +69,14 @@ run "rejects_core_vms_outside_pve_core" {
   command = plan
   variables {
     disk_datastore = "core-vms"
+  }
+  expect_failures = [var.disk_datastore]
+}
+
+run "rejects_mgmt_vms_outside_pve_management" {
+  command = plan
+  variables {
+    vm = { node = "pve-compute", vm_id = 308, name = "mgmt-secrets-01", ipv4 = "192.168.0.38/24", cores = 2, memory = 4096, os_disk_gb = 20 }
   }
   expect_failures = [var.disk_datastore]
 }

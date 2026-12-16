@@ -1,9 +1,9 @@
-# Copy to terraform.tfvars (git-ignored). On pve-compute until the network port of pve-management is repaired
-# (performance audit of 2026-12-01, finding H1); then it moves next to the workstation.
+# Copy to terraform.tfvars (git-ignored). On pve-management, next to the workstation, since 2026-12-15 (Proxmox
+# migration from pve-compute through pve-infra, WP #594).
 proxmox_endpoint = "https://192.168.0.10:8006/"
 
 vm = {
-  node       = "pve-compute"
+  node       = "pve-management"
   vm_id      = 308
   name       = "mgmt-secrets-01"
   ipv4       = "192.168.0.38/24"
@@ -12,8 +12,8 @@ vm = {
   os_disk_gb = 20
 }
 
-# Disk and cloud-init drive (2026-12-06): lab-vms on pve-compute.
-disk_datastore = "lab-vms"
+# Disk and cloud-init drive: mgmt-vms on pve-management (2026-12-15; lab-vms on pve-compute before).
+disk_datastore = "mgmt-vms"
 
 image = {
   url    = "https://cloud.debian.org/images/cloud/trixie/20261116-2664/debian-13-genericcloud-amd64-20261116-2664.qcow2"

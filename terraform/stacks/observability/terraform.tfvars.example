@@ -1,10 +1,10 @@
-# Copy to terraform.tfvars (git-ignored). On pve-management: the node with memory to spare. Its network port
-# loses inbound packets at high rates only (performance audit of 2026-12-01, finding H1); what this VM receives
-# is a few hundred kilobits per second.
+# Copy to terraform.tfvars (git-ignored). On pve-infra (local-lvm) since 2026-12-14: moved from pve-management by a
+# Proxmox migration while that node's network port loses inbound frames (WP #594). The CPU type stays x86-64-v2-AES
+# (pve-infra has no AVX).
 proxmox_endpoint = "https://192.168.0.10:8006/"
 
 vm = {
-  node       = "pve-management"
+  node       = "pve-infra"
   vm_id      = 355
   name       = "infra-observability-01"
   ipv4       = "192.168.0.55/24"

@@ -6,11 +6,13 @@ proxmox_endpoint = "https://192.168.0.10:8006/" # cluster API via pve-management
 
 # Memory (2026-12-07, TASK-115): after the loss of pve-core the two remaining servers (8 + 6 GiB) were about 1.8 GiB
 # short of the workload plus margin, and the smaller one stalled. server-02 12 GiB and server-03 8 GiB: any two
-# servers now hold at least 16 GiB (need with margin: about 15.3 GiB). server-01 stays at 8 GiB: pve-compute's
-# running guests already use its reserve.
-# Disks and cloud-init drives (2026-12-06): pve-compute's guests on lab-vms, pve-core's on core-vms, others on local-lvm.
+# servers now hold at least 16 GiB (need with margin: about 15.3 GiB). server-01 stays at 8 GiB.
+# Disks and cloud-init drives (2026-12-06): pve-compute's guests on lab-vms, pve-core's on core-vms, pve-management's
+# on mgmt-vms, others on local-lvm.
+# server-01 moved from pve-compute to pve-management (mgmt-vms) on 2026-12-15 by a Proxmox migration (WP #594); it
+# keeps x86-64-v3 (the host's i5-10500T has AVX2).
 nodes = {
-  "k3s-server-01" = { node = "pve-compute", vm_id = 310, role = "server", ipv4 = "192.168.0.40/24", cores = 6, memory = 8192, disk_gb = 64, cpu_type = "x86-64-v3", nic_queues = 6, nic_firewall = false, disk_datastore = "lab-vms" }
+  "k3s-server-01" = { node = "pve-management", vm_id = 310, role = "server", ipv4 = "192.168.0.40/24", cores = 6, memory = 8192, disk_gb = 64, cpu_type = "x86-64-v3", nic_queues = 6, nic_firewall = false, disk_datastore = "mgmt-vms" }
   "k3s-server-02" = { node = "pve-core", vm_id = 311, role = "server", ipv4 = "192.168.0.41/24", cores = 4, memory = 12288, disk_gb = 64, cpu_type = "x86-64-v3", nic_queues = 4, nic_firewall = false, disk_datastore = "core-vms" }
   # Operator decision 2026-11-18: the third etcd member also runs on pve-lab for now. Losing pve-lab then
   # stops the Kubernetes API (two of three members) until it is back; losing pve-core is tolerated.

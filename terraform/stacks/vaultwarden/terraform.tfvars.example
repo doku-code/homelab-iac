@@ -1,8 +1,9 @@
-# Copy to terraform.tfvars (git-ignored).
+# Copy to terraform.tfvars (git-ignored). On pve-management since 2026-12-14 (Proxmox migration from pve-compute,
+# WP #594).
 proxmox_endpoint = "https://192.168.0.10:8006/"
 
 container = {
-  node    = "pve-compute"
+  node    = "pve-management"
   vm_id   = 309
   name    = "mgmt-vault-01"
   ipv4    = "192.168.0.31/24"
@@ -12,8 +13,9 @@ container = {
   disk_gb = 6
 }
 
-# Root filesystem (2026-12-06): lab-vms on pve-compute. A wrong value REPLACES the container: match the live one.
-disk_datastore = "lab-vms"
+# Root filesystem: mgmt-vms on pve-management (2026-12-14; lab-vms on pve-compute before). A wrong value REPLACES the
+# container: match the live one.
+disk_datastore = "mgmt-vms"
 
 template = {
   url    = "http://download.proxmox.com/images/system/debian-13-standard_13.6-1_amd64.tar.zst"

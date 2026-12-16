@@ -6,7 +6,7 @@ type: known-issue
 status: open
 severity: medium
 created: 2026-11-21
-updated: 2026-12-02
+updated: 2026-12-15
 tags: [issue, network, proxmox]
 component: network
 related_tasks: []
@@ -79,8 +79,10 @@ which had the same port and the same symptom, no longer shows it since it uses i
 
 Everything received by guests and services on those two hosts from a faster or burstier sender: `storage-01`
 and `pg-01` on `pve-core` (volumes and database of the k3s workloads on the other nodes), `k3s-server-02`, the
-workstation VM and `ts-router-02` on `pve-management`, guest migrations and backups into either host.
-Throughput collapses rather than connections failing, so nothing reports an error.
+workstation VM, `mgmt-secrets-01` (Phase), `mgmt-vault-01` (Vaultwarden) and `k3s-server-01` on `pve-management`
+(since 2026-12-14/15; `ts-router-02`, `infra-observability-01` and `home-assistant-01` moved from it to `pve-infra` on
+2026-12-14, WP #594), guest migrations and backups into either host. Throughput collapses rather than connections
+failing, so nothing reports an error.
 
 ## Workaround
 
