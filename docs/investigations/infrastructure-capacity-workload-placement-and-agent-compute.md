@@ -5,7 +5,7 @@ summary: Read-only inventory, 120 hours of utilization, three placement scenario
 type: investigation
 status: current
 created: 2026-12-13
-updated: 2026-12-14
+updated: 2026-12-15
 tags: [investigation, capacity, proxmox, placement]
 related_tasks: []
 related: []
@@ -13,7 +13,11 @@ related: []
 
 # Infrastructure capacity, workload placement and agent-compute-01: assessment of 2026-12-13
 
-> **Current plan: [section 15](#15-second-revision-pve-infra-stays-five-nodes) (2026-12-14, #587).** `pve-infra`
+> **What was done: [section 16](#16-as-executed-on-2026-12-14-and-15-and-what-the-operator-decided) (2026-12-14 and
+> 15)** records the operator's decisions and the moves carried out; it supersedes section 15's sequence and placement
+> where they differ.
+>
+> **Plan: [section 15](#15-second-revision-pve-infra-stays-five-nodes) (2026-12-14, #587).** `pve-infra`
 > stays in the cluster (five nodes, no QDevice) and ends as the rack display's host. Section 15 replaces the
 > recommendation of sections 1 and 7, section 9's advice on `pve-infra`, the sequences of sections 11 and 14 and the
 > decision lists of sections 13 and 14. [Section 14](#14-revision-scenario-c-without-pve-infra) (the four-node plan of
@@ -27,7 +31,7 @@ migrated, resized, provisioned, renamed or retired. Machine-readable exports: [`
 
 ## 1. Executive summary
 
-- **Current plan (section 15):** five nodes. `pve-compute` runs only the agent VM, CI and the merge gate;
+- **Planned in section 15, executed differently (section 16):** five nodes. `pve-compute` runs only the agent VM, CI and the merge gate;
   `pve-management` takes `k3s-server-01`, `pg-02`, `storage-01`, Phase and Vaultwarden once the desktop VM is
   retired; the media containers go to `pve-core`; `pve-infra` ends with the kiosk VM and one edge proxy, and serves
   as swing space on the way; `pve-lab` stays the buffer with no single instance. The tightest stage is the
@@ -786,6 +790,9 @@ do with that move, not before. The rollout of #544 is therefore compatible with 
 
 ## 15. Second revision: `pve-infra` stays, five nodes
 
+> Its sequence is superseded by [section 16](#16-as-executed-on-2026-12-14-and-15-and-what-the-operator-decided)
+> (what the operator decided and what was executed on 2026-12-14 and 15).
+
 The operator's decision of 2026-12-14 (#587, his words): "we will keep pve-infra in the cluster, you can use it
 finaly its fine, if you need it to move some workload around while we move k3s over pve-management its fine, just
 keep in mind it will be used for the kiosk display at the end". The decisions of 2026-12-13 (#584) that section 14
@@ -1136,6 +1143,73 @@ brings them back when it is Ready.
 5. Each move, when its prerequisites are met (steps 3 to 7, 10, 11 and 13).
 6. Which Windows VMs must be able to run beside agents and CI, when that is known.
 7. The check to try on `pve-compute` (#586).
+
+## 16. As executed on 2026-12-14 and 15, and what the operator decided
+
+The operator decided at the terminal, and the lead carried out, a placement that differs from section 15. The table
+below is read live after the moves. The memory figures count VM memory in full and container limits in full. "Left"
+is what remains after the 3 GiB host reserve.
+
+**Decisions (operator):**
+- The media containers stay on `pve-infra`.
+- `infra-observability-01`, `home-assistant-01` and `ts-router-02` are placed on `pve-infra`. They are not parked.
+- No k3s node goes on `pve-infra`.
+- The runners, `storage-01` and `pg-02` stay on `pve-compute`. `pve-core`'s 1 TB NVMe is the candidate for
+  `storage-01` later.
+- The kiosk goes to `pve-infra` at the end (#587).
+- Phase keeps 4 GiB: no reduction was made.
+- Guests moved to `pve-management` land on its PM981a NVMe (`mgmt-vms`).
+- `agent-compute-01`: on `pve-compute`, Ubuntu Server, 16 vCPU (overcommit accepted), 8 GiB to start and resized
+  later if needed, 96 GiB thin disk.
+
+**Moves (Proxmox migration):**
+| Guest | From | To | How |
+|---|---|---|---|
+| CT 307 `ts-router-02` | `pve-management` | `pve-infra` | container migration |
+| VM 355 `infra-observability-01`, VM 390 `home-assistant-01` | `pve-management` | `pve-infra` (`local-lvm`) | live |
+| CT 309 `mgmt-vault-01` | `pve-compute` | `pve-management` (`mgmt-vms`) | container migration |
+| VM 308 `mgmt-secrets-01` | `pve-compute` | `pve-management` (`mgmt-vms`) | switched off, two hops through `pve-infra`; off about 10 minutes |
+| VM 310 `k3s-server-01` | `pve-compute` | `pve-management` (`mgmt-vms`) | switched off, two hops through `pve-infra`; off 36 minutes |
+
+**Resulting placement:**
+
+| Host | Guests | Assigned GiB / usable | Left after the reserve |
+|---|---|---|---|
+| `pve-management` | `mgmt-control-01`, `mgmt-secrets-01`, `mgmt-vault-01`, `k3s-server-01` | 28.5 / 31.0 | -0.5 |
+| `pve-core` | `ts-router-01`, `k3s-server-02`, `infra-identity-01`, `pg-01`, `dns-01`, `infra-edge-02` | 22.0 / 31.0 | 6.0 |
+| `pve-infra` | `infra-edge-01`, media x5, `ts-router-02`, `infra-observability-01`, `home-assistant-01` | 18.8 / 15.4 (11.1 really used) | -6.4 by assignment; 1.3 against real use |
+| `pve-lab` | `k3s-server-03`, `infra-kiosk-01`, `pg-03`, `dns-02` | 15.0 / 28.1 | 10.1 |
+| `pve-compute` | `deploy-runner-01`, `ci-runner-01`, `validation-01`, `storage-01`, `pg-02` | 14.4 / 30.0 (22.4 with `agent-compute-01` at 8 GiB) | 12.6 (4.6 with the agent VM) |
+
+How to read the two negative rows:
+- **`pve-infra` is over-assigned only on paper.** Its 8.75 GiB of container limits are ceilings, not reservations.
+  Its two VMs hold 10 GiB in full, and the host's real use is 11.1 GiB.
+- **`pve-management` is 0.5 GiB inside its reserve** while the desktop VM keeps 16 GiB. The deficit ends when the
+  desktop VM is retired.
+
+**Findings:**
+- **`pve-management`'s I219 port is still faulty.** Copies into the host ran at about 4 MB/s from the 10 Gbit/s
+  hosts and at about 44 MB/s from `pve-infra`. A sender-side rate cap of 12, 25 or 50 MB/s changed nothing. That is
+  why 308 and 310 went switched off, in two hops through `pve-infra`. The operator intends a "real NIC like the
+  others" for this host. Until then, application pods should not prefer `k3s-server-01` (#594). This changes what
+  section 15 said about the `compute` slot under #544.
+- **Live migration to lvmthin arrives fully allocated; offline migration keeps sparseness.** After the live moves of
+  355 and 390, `pve-infra`'s pool stood at 73 %. A reboot and a trim of both brought it to 19 %: closed.
+- **Trimming before a move pays.** Removing unused container images and a trim took `k3s-server-01` from 38 to
+  20 GiB of real data before its move.
+- **`k3s-server-01` was moved, not rebuilt.** A rebuild with `K3S_CLUSTER_REPLACE` would write `cluster-init` on an
+  empty init node, which creates a second cluster instead of rejoining the existing one.
+
+**Still open:**
+1. A new network card for `pve-management`, then the return of application preference to `k3s-server-01` (#594).
+2. `storage-01`'s later move (candidate: `pve-core`'s 1 TB NVMe), and `pg-02`'s place.
+3. The kiosk's move to `pve-infra` (#587). The design is AMD-specific, and the open questions of section 15 apply.
+   On `pve-infra` the kiosk and Jellyfin would contend for the N5095A's only graphics device, which section 15
+   shows they cannot share. That conflict now has to be resolved before the move, because the media containers stay.
+4. The desktop VM's retirement, after `agent-compute-01` has been provisioned and validated. It also ends
+   `pve-management`'s deficit.
+5. Windows VMs: with the agent VM at 8 GiB, `pve-compute` has 4.6 GiB left and none of them fits (the smallest needs
+   6.0). Starting one means checking the table above first.
 
 ## Evidence
 
