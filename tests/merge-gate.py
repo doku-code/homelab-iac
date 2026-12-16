@@ -2963,15 +2963,16 @@ def check_integration_leftovers(tmp: Path):
 
 
 def check_integration_worktree_lifecycle(tmp: Path):
-    """Work package 590: each worktree lead-integrate.sh makes is recorded (.local/merge-gate/worktrees.tsv) and released
-    without --force: on success by a checked removal after the push, which may fail without failing the integration; a
-    failed run's worktree is kept and recorded; at its start a run records an interrupted one and releases the recorded
-    worktrees of earlier runs that qualify (lead-worktrees.sh, the judgement lead-cleanup.sh uses). `prepare` makes a
-    recorded review worktree."""
+    """Work package 590: each worktree lead-integrate.sh makes is recorded (.local/merge-gate/worktrees.tsv). Reporting
+    mode: a run never removes the worktrees of earlier runs (it records an interrupted one and counts the others), and
+    keeps its own after a pass unless the operator turned the release on (LEAD_INTEGRATE_RELEASE_WORKTREE=yes): then a
+    checked removal without --force, which may fail without failing the integration. A failed run's worktree is kept
+    and recorded. `prepare` makes a recorded review worktree."""
     env, origin, lead = setup_integration(tmp, fake_gate_files("main"))
     stamps = lead / ".local/merge-gate"
     table = stamps / "worktrees.tsv"
     mode = tmp / "fake-gate.mode"
+    release = dict(env, LEAD_INTEGRATE_RELEASE_WORKTREE="yes")
 
     def rows():
         return [line.split("\t") for line in table.read_text().splitlines()] if table.exists() else []
@@ -3003,47 +3004,43 @@ exec {real_git} "$@"
     first = next(r for r in rows() if r[1] == failed)
     assert first[3] == "candidate" and first[4] == "worker/wp-41" and first[7] == "41", first
 
-    # 2. An interrupted run (recorded running, its process gone) and the failed one: the next run records the first
-    # interrupted; the failed one stays while its retention delay runs.
+    # 2. A pass, default (reporting mode): an interrupted run (recorded running, its process gone) is recorded so; the
+    # earlier worktrees are counted, none removed; its own is kept, recorded integrated.
     ghost = lead / ".local/integrate/ghost"
     with open(table, "a") as handle:
         handle.write(f"{int(time.time())}\t{ghost}\trunning\tcandidate\tworker/x\t-\t-\t-\t999999999\n")
     mode.write_text("pass")
-    remove_fails.touch()
     worker_branch(lead, env, "worker/wp-42", {"feature-42.txt": "two\n"})
     rc, out = integrate(lead, env, "worker/wp-42")
-    # 3. ... and its own removal fails: the integration still succeeds, the worktree kept and recorded
     assert rc == 0 and "pushed main" in out, out
     assert f"the run of {ghost} was interrupted: recorded" in out and states(ghost)[-1] == "interrupted", out
+    assert "worktrees of earlier runs: releasable 0, kept 1 (nothing removed here" in out, out
+    (own42,) = [p for p in registered() if p != failed]
+    assert "worktree kept: " + own42 in out and states(own42)[-1] == "integrated", (out, rows())
+    assert "LEAD_INTEGRATE_RELEASE_WORKTREE" not in out.split("environment overrides", 1)[-1].split("\n", 1)[0]
+
+    # 3. Opted in, and its own removal fails: the integration still succeeds, the worktree kept and recorded; the earlier
+    # integrated one is releasable now, and still not removed by an integration.
+    remove_fails.touch()
+    worker_branch(lead, env, "worker/wp-43", {"feature-43.txt": "three\n"})
+    rc, out = integrate(lead, release, "worker/wp-43")
+    assert rc == 0 and "pushed main" in out, out
+    assert "environment overrides" in out and "LEAD_INTEGRATE_RELEASE_WORKTREE" in out, "named as an override"
+    assert "worktrees of earlier runs: releasable 1, kept 1 (nothing removed here" in out, out
     assert "worktree kept:" in out and "git worktree remove: fatal: simulated" in out, out
-    own = next(p for p in registered() if p != failed)
-    assert states(own)[-2:] == ["integrated", states(own)[-1]] and states(own)[-1].startswith("release-failed: git worktree remove"), rows()
-    assert states(failed)[-1].startswith("failed:"), "a failed run's worktree waits out the retention delay"
+    (own43,) = [p for p in registered() if p not in (failed, own42)]
+    assert states(own43)[-2] == "integrated" and states(own43)[-1].startswith("release-failed: git worktree remove"), rows()
     assert git(lead, env, "rev-parse", "main") == git(lead, env, "--git-dir", str(origin), "rev-parse", "main")
 
-    # 4. The next run releases the earlier ones that qualify: the integrated one at once; the failed one only once its
-    # source is in main (wp-41 integrated again here) and its delay has passed (its record and Git activity made old)
+    # 4. Opted in, the removal works: its own worktree goes (checked, no --force); the earlier ones stay, whatever their
+    # state (make lead-cleanup-apply is what removes them)
     remove_fails.unlink()
-    rc, out = integrate(lead, env, "worker/wp-41")
-    assert rc == 0, out
-    assert f"released the worktree of an earlier run {own} (merged)" in out, out
-    assert "recorded worktree(s) of earlier runs kept" in out and Path(failed).is_dir(), out
-    old = int(time.time()) - 10 * 86400
-    lines = table.read_text().splitlines()
-    table.write_text("".join((f"{old}\t" + line.split("\t", 1)[1] if line.split("\t")[1] == failed else line) + "\n"
-                             for line in lines))
-    gitdir = Path(git(Path(failed), env, "rev-parse", "--absolute-git-dir"))
-    for name in ("index", "HEAD", "logs/HEAD"):
-        if (gitdir / name).exists():
-            os.utime(gitdir / name, (old, old))
-    worker_branch(lead, env, "worker/wp-43", {"feature-43.txt": "three\n"})
-    rc, out = integrate(lead, env, "worker/wp-43")
-    assert rc == 0, out
-    assert f"released the worktree of an earlier run {failed} (gate-merge)" in out, out
-    assert registered() == [], registered()
-    assert states(own)[-1] == "released" and states(failed)[-1] == "released"
-    for path in {r[1] for r in rows()} - {failed, own, str(ghost)}:
-        assert states(path) == ["running", "integrated", "released"], rows()
+    worker_branch(lead, env, "worker/wp-44", {"feature-44.txt": "four\n"})
+    rc, out = integrate(lead, release, "worker/wp-44")
+    assert rc == 0 and "worktree " in out and " removed" in out, out
+    assert sorted(registered()) == sorted([failed, own42, own43]), registered()
+    (own44,) = {r[1] for r in rows()} - {failed, own42, own43, str(ghost)}
+    assert states(own44) == ["running", "integrated", "released"], rows()
 
     # 5. prepare: a recorded review worktree under .local/integrate, unlocked once recorded, its work package named
     done = run(["bash", str(INTEGRATE), "prepare", "worker/wp-43", "--purpose", "review"], lead, env)
@@ -3054,7 +3051,7 @@ exec {real_git} "$@"
     assert prepared[2:4] == ["prepared", "review"] and prepared[7] == "43", prepared
     bad = run(["bash", str(INTEGRATE), "prepare", "no-such-ref"], lead, env, check=False)
     assert bad.returncode != 0 and "unknown ref" in bad.stderr, bad.stderr
-    assert registered() == [path], "a refused prepare leaves no worktree"
+    assert sorted(registered()) == sorted([failed, own42, own43, path]), "a refused prepare leaves no worktree"
 
 
 def check_gate(tmp: Path):
@@ -4003,7 +4000,10 @@ def check_integration(tmp: Path):
     assert any(line.startswith(f"checks=merge-gate: CHECKS-PASS sha={sha} tree={tree} secret-scan=clean") for line in stamp), stamp
     assert "changed_step=validate.yml: third" in stamp and "tools=unverified (MERGE_GATE_TOOLS=none)" in stamp, stamp
     assert not list(runs.iterdir()), "the run directories are removed"
-    assert git(lead, env, "worktree", "list", "--porcelain").count("worktree ") == 1, "the worktree is removed"
+    # its worktree is kept after a pass (reporting mode, work package 590), recorded integrated
+    assert git(lead, env, "worktree", "list", "--porcelain").count("worktree ") == 2, "the worktree is kept"
+    assert (stamps / "worktrees.tsv").read_text().splitlines()[-1].split("\t")[2] == "integrated"
+    drop_worktrees(lead, env)
     assert f"refs/heads/gate/{sha}" not in git(lead, env, "--git-dir", str(cand), "for-each-ref"), "its gate ref is removed"
     git(lead, env, "push", "-q", "origin", "main")  # the stamp lets the lead push later through the hook
     before = origin_main()

@@ -34,6 +34,13 @@
 #     `git push origin main` (which the installed pre-push hook checks against the stamp).
 # Any failure stops the chain before main moves or anything is pushed.
 #
+# Its worktrees (work package 590, scripts/lead-worktrees.sh): each is recorded in .local/merge-gate/worktrees.tsv
+# (running, then integrated, failed: <step> or interrupted). After a pass the worktree is kept, recorded integrated,
+# unless LEAD_INTEGRATE_RELEASE_WORKTREE=yes (the operator's choice; off by default): then it is removed by the same
+# checked `git worktree remove` as lead-cleanup.sh's, without --force, a failure recorded and never failing the run. A
+# failed run keeps its worktree. At its start a run records an interrupted one and counts the recorded worktrees of
+# earlier runs; it removes none (make lead-cleanup shows them, make lead-cleanup-apply removes).
+#
 # --gate-host <name> (TASK-118, work package 312): the steps units (main's, and the candidate's when its executor
 # differs) run on a validation guest named in the lead-owned .local/merge-gate/gate-hosts.conf (never in the candidate,
 # never from the environment); its `default <name>` line sets the host when the flag is absent; without the file, or
@@ -475,11 +482,10 @@ done < "$refs_record"
 mv -- "$refs_record.new" "$refs_record"
 
 # The worktrees of earlier runs (work package 590), under this lock, through lead-worktrees.sh (lead-cleanup.sh's own
-# judgement): a run recorded as running can only be an interrupted one now (recorded so); then each recorded worktree
-# of the gate that is integrated (its release failed then), failed or interrupted, or whose release failed, is released
-# when it qualifies now: clean but for the caches, no process or operation in it, integrated or preserved, a failure's
-# retention delay passed; `git worktree remove` without --force. Whatever happens here never stops the integration:
-# a failure is recorded and printed (and reported by every `make lead-cleanup` until a removal succeeds).
+# judgement), in reporting mode: a run recorded as running can only be an interrupted one now (recorded so, a line of
+# the record, nothing removed); then the recorded worktrees of the gate (integrated, interrupted, failed, or whose
+# release failed) are assessed and counted, never removed here: `make lead-cleanup` shows them and
+# `make lead-cleanup-apply` removes them. Whatever happens here never stops the integration.
 release_earlier() {
   local p i n=0 kept=0
   lw_init "$repo" || { echo "lead-integrate: NOTE no branch main: earlier worktrees not examined"; return 0; }
@@ -500,16 +506,10 @@ release_earlier() {
   ((${#mine[@]})) || return 0
   lw_scan_processes "${mine[@]}"
   for i in "${idx[@]}"; do
-    p=${lw_w_path[i]}
     lw_assess "$i" || true
-    if [[ $lw_class == releasable ]]; then
-      if lw_release "$p" "${lw_w_head[i]}"; then echo "lead-integrate: released the worktree of an earlier run $(clean <<<"$p") ($lw_rule)"; n=$((n + 1))
-      else echo "lead-integrate: NOTE could not release $(clean <<<"$p"): $(clean <<<"$lw_error") (recorded)"; fi
-    else
-      kept=$((kept + 1))
-    fi
+    if [[ $lw_class == releasable ]]; then n=$((n + 1)); else kept=$((kept + 1)); fi
   done
-  ((kept == 0)) || echo "lead-integrate: $kept recorded worktree(s) of earlier runs kept (make lead-cleanup says why)"
+  echo "lead-integrate: worktrees of earlier runs: releasable $n, kept $kept (nothing removed here: make lead-cleanup shows them, make lead-cleanup-apply removes)"
   return 0
 }
 release_earlier || echo "lead-integrate: NOTE the earlier worktrees could not be examined"
@@ -1610,13 +1610,18 @@ fi
 # Only now: a fast-forward or a push that fails ends the run with its exit status, and the report says fail.
 outcome=pass
 
-# The run's own worktree (work package 590): recorded integrated, then released by the same checked removal as
-# lead-cleanup.sh's (clean but for the caches, no process in it, its HEAD now in main; `git worktree remove` without
-# --force). A removal that fails keeps it, recorded with its error, and changes nothing of the result: the change is
-# integrated; the next run or make lead-cleanup releases it.
+# The run's own worktree (work package 590): recorded integrated. Released here only when the operator turned it on
+# (LEAD_INTEGRATE_RELEASE_WORKTREE=yes; off by default: automatic enforcement starts in reporting mode), by the same
+# checked removal as lead-cleanup.sh's (clean but for the caches, no process in it, its HEAD and reflog in main; `git
+# worktree remove` without --force). Otherwise, or when the removal fails, it is kept and recorded, and nothing of the
+# result changes: the change is integrated; make lead-cleanup-apply releases it.
 release_own() {
   local i
   lw_record "$wt" integrated - - - "$sha" || true
+  if [[ ${LEAD_INTEGRATE_RELEASE_WORKTREE:-} != yes ]]; then
+    echo "lead-integrate: worktree kept: $wt (recorded integrated; make lead-cleanup-apply releases it, LEAD_INTEGRATE_RELEASE_WORKTREE=yes here)"
+    return 0
+  fi
   lw_init "$repo" && lw_load_records && lw_list_worktrees || { echo "lead-integrate: NOTE worktree kept: $wt (the worktrees could not be listed)"; return 0; }
   for ((i = 0; i < ${#lw_w_path[@]}; i++)); do
     [[ ${lw_w_path[i]} == "$wt" ]] || continue
@@ -1628,7 +1633,7 @@ release_own() {
       lw_error="kept: $lw_why"
       lw_record "$wt" "release-failed: $lw_error" - - - "${lw_w_head[i]}" || true
     fi
-    echo "lead-integrate: NOTE worktree kept: $wt: $(clean <<<"$lw_error") (recorded; the next integration or make lead-cleanup releases it)"
+    echo "lead-integrate: NOTE worktree kept: $wt: $(clean <<<"$lw_error") (recorded; make lead-cleanup-apply releases it)"
     return 0
   done
   echo "lead-integrate: NOTE the worktree $wt is no longer registered"
