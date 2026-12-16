@@ -55,8 +55,9 @@ verification from the Mac is its own step (a decision work package).
   in the server's Zed settings.
 - **Settings files on the server**: `~/.config/zed/settings.json` (server settings); project settings in
   `.zed/settings.json` or `.editorconfig`.
-- **Limits**: `zed` cannot open files from the remote terminal; very large directories (e.g. `/` or `~` with more than
-  100,000 files) are handled badly: open a repository, not the home directory.
+- **Limits**: `zed` cannot open files from the remote terminal; "Zed does not currently handle opening very large
+  directories": open a repository, not the home directory. (An earlier reading gave a figure of 100,000 files; the
+  page read again on 2026-12-15 gives no figure.)
 
 What this means for agent-compute-01 [inferred]: SSH by key with TCP forwarding allowed (sshd's default), outbound
 HTTPS to `zed.dev` from the lead's account (or `upload_binary_over_ssh` on the Mac), `~/.zed_server` writable by the
@@ -136,15 +137,39 @@ then open the printed URL on claude.ai/code. In Zed, add the host and the projec
 
 ## Known limitations
 
-- Zed: `zed` cannot open files from the remote terminal; directories over 100,000 files are handled badly; the
-  server binary must match the Mac's Zed version exactly.
+- Zed: `zed` cannot open files from the remote terminal; very large directories are handled badly; the server
+  binary must match the Mac's Zed version exactly.
 - Remote Control: no API key, long-lived token, gateway or base URL; the process must keep running (tmux); in
   server mode a persistent 403 ends the server after about 10 minutes; the transcript is stored on Anthropic's servers
   while connected.
 - Neither was tried on agent-compute-01 yet: the operator's verification from the Mac is pending.
 
+## Cited lines
+
+The statements the lead's review on #595 could not verify, with the documentation's own words (read again on
+2026-12-15). Line numbers are those of the page as fetched; they move with the page.
+
+| Statement | Source and line |
+|---|---|
+| The server binary lives in `~/.zed_server` | zed.dev/docs/remote-development: "Zed will check to see if the remote server binary is present in `~/.zed_server` on the remote." |
+| It is downloaded from zed.dev, or uploaded from the Mac | same page: "If it is not there or the version mismatches, Zed will try to download the latest version" … "it will download from `https://zed.dev` directly"; `upload_binary_over_ssh`: "When this is true, it'll be downloaded to your laptop and uploaded over SSH." |
+| Very large directories | same page: "Zed does not currently handle opening very large directories" (no file count given) |
+| One ControlMaster per project | same page: "We create one SSH control master per project, and then use that to multiplex SSH connections for the Zed protocol itself, any terminals you open and tasks you run." |
+| Server platforms | same page: "The following platforms should work, though note that we have not exhaustively tested every Linux distribution": macOS 12+, Linux x86_64 or arm64, Windows |
+| The commands | code.claude.com/docs/en/remote-control, lines 50–60: three CLI modes and `/remote-control`; "`claude rc` is an alias for this command." |
+| The login it needs | same page, line 36: "API keys are not supported."; line 38: "run `claude` and use `/login` to sign in through claude.ai"; lines 465–467: a `claude setup-token` / `CLAUDE_CODE_OAUTH_TOKEN` token "can't establish Remote Control sessions"; lines 40–41: not on Bedrock, Agent Platform, Foundry, or an `ANTHROPIC_BASE_URL` other than `api.anthropic.com` |
+| The variables that turn it off | same page, line 44: "If you set `CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC` or `CLAUDE_CODE_DISABLE_FEATURE_FLAGS`, Remote Control is unavailable."; line 489 adds `DISABLE_GROWTHBOOK` |
+| Network | same page, line 270: "makes outbound HTTPS requests only and never opens inbound ports on your machine" |
+| Workspace trust | same page, line 46: asks `Trust <directory>? [y/N]`; "Answering `y` saves the choice, except in your home directory." |
+| Resume | same page, lines 247–250: `--continue`, `--session-id <id>`; "These commands work for about four hours after the server stopped." |
+| Server mode on 403 | same page, line 398: "Claude Code gives up after roughly 10 minutes and the `claude remote-control` process exits." |
+| `claude` and `codex` through mise | mise.jdx.dev/registry: `claude` → `aqua:anthropics/claude-code`, `http:claude`; `codex` → `aqua:openai/codex`, `npm:@openai/codex` |
+
+Still unverified: that a re-keyed session resumes from the new path (the guide's runbook, "Session history", step 4).
+
 ## Verification
 
-Read from the three official pages named in `source` on 2026-12-15 (WebFetch); not exercised on a host. Both features
+Read from the three official pages named in `source` on 2026-12-15 (WebFetch), and the Zed and Remote Control pages
+again for the cited lines above; not exercised on a host. Both features
 change quickly: read the pages again before the operator's verification, and when a behaviour differs from this
 page, correct it here with the date.

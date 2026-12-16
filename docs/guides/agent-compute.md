@@ -23,7 +23,7 @@ is no desktop, no RDP and no GPU. Sizing and placement come from the capacity as
 
 **State of this guide (2026-12-15):** the root, role and playbook exist and pass their offline tests; nothing is
 applied, nothing is moved. The VMID and address are a proposal; the layout is the operator's, confirmed on #595 on
-2026-12-15, with one restriction on the shared caches (below).
+2026-12-15, with the download caches per account instead of shared (the lead's review, below).
 
 ## What is where
 
@@ -73,9 +73,12 @@ If the lead chooses another slot, it changes in the root's two validations, its 
 The operator approved creating the VM at 8 GiB; each step below is still the lead's, after review.
 
 1. **Capacity.** #583 found that the VM does not fit on `pve-compute` until memory is freed there (section 14, step
-   7). The plan target refuses otherwise: the root's own check (`memory_mib + host_reserve_mib <= available_mib`,
-   reserve 3 GiB) and the memory preflight on the saved plan (`scripts/ci-runner-pool-preflight.py`, as for
-   validation-01), which counts every guest's configured memory; the stopped Windows VMs are left out only by name.
+   7). Two checks refuse a plan that overcommits it: the root's own (`memory_mib - running_memory_mib +
+   host_reserve_mib <= available_mib`, reserve 3 GiB; `running_memory_mib` is 0 at creation and the running VM's size
+   for a later raise, `AGENT_COMPUTE_RUNNING_MEMORY_MIB`) and the memory preflight on the saved plan
+   (`scripts/ci-runner-pool-preflight.py`, as for validation-01), which counts every guest's configured memory. The
+   preflight can be loosened by hand: `AGENT_COMPUTE_EXCLUDE_STOPPED` leaves out the stopped guests it names (the
+   Windows VMs the operator keeps stopped); whoever sets it answers for those guests staying stopped.
 2. `make agent-compute-plan AGENT_COMPUTE_ALLOCATION_REVIEWED=yes AGENT_COMPUTE_NEW_STATE=yes AGENT_COMPUTE_AVAILABLE_MIB=<MemAvailable of pve-compute, read now> [AGENT_COMPUTE_EXCLUDE_STOPPED=501,502,700,701] MGMT_INPUT_SOURCE=…`
    Record the printed values and the plan summary on the work package.
 3. `make agent-compute-apply AGENT_COMPUTE_APPLY_APPROVED=yes AGENT_COMPUTE_PLAN_SHA256=<printed> MGMT_INPUT_SOURCE=…`
@@ -108,9 +111,9 @@ The layout the operator confirmed on #595 (2026-12-15):
 |---|---|---|---|---|
 | `~/repos/<repository>`, `~/repos/<org>/<repo>` | the checkout, with its `.local/` and `.env` exactly as today (private variables, tfvars, OpenTofu state, recovery material); the lead's only | ubuntu, 0750 | — | never automatic |
 | `/srv/agents/workers/<name>` | worker clones (was `/srv/agent-work`) | root:agent-work, 3770 (the worker role) | `AGENT_WORKER_ROOT` | `make lead-cleanup … clones` (#585) |
-| `/srv/agents/worktrees/<repository>/<name>` | disposable working copies for review and the merge gate (was `.local/integrate`) | ubuntu, 0700 | `LEAD_WORKTREES_ROOT` | `make lead-cleanup` part 1; Git-native removal by #590's lifecycle tooling |
+| `/srv/agents/worktrees/<path under ~/repos>/<name>` | disposable working copies for review and the merge gate (was `.local/integrate`) | ubuntu, 0700 | `LEAD_WORKTREES_ROOT` | `make lead-cleanup` part 1; Git-native removal by #590's lifecycle tooling |
 | `/srv/agents/scratch/claude-<uid>/<project>/<session>/` | session temporary files (was `/tmp/claude-<uid>/`); Claude Code adds `claude-<uid>` and the session's directories itself | parent root 0755; `claude-<uid>` the account's, 0700 | `CLAUDE_CODE_TMPDIR` | with the session; anything left is safe to remove when no session of that account runs |
-| `/srv/agents/cache/{tofu-plugins,npm}` | shared download caches | root:agent-work, 2770, default ACL group rwX | `TF_PLUGIN_CACHE_DIR`, `npm_config_cache` | safe to delete at any time |
+| `/srv/agents/cache/<account>/{tofu-plugins,npm,pip}` | download caches, one set per account | parent root 0755; `<account>` and below the account's, 0700 | `TF_PLUGIN_CACHE_DIR`, `npm_config_cache`, `PIP_CACHE_DIR`, set in each account's own `~/.profile` block and `environment.d` | safe to delete at any time |
 | `/srv/merge-gate`, `/srv/agent-review` | the gate's candidates and runs, the workers' review repository (unchanged) | the worker role | `MERGE_GATE_ROOT` | the gate's own |
 | `~/workspace` (`artifacts/`, `quarantine/<date>/`) | what the operator wants to keep; what a cleanup was not sure about | ubuntu, 0750 | — | by hand only |
 
@@ -122,15 +125,25 @@ How the separation of the two accounts holds in a shared tree:
 - **Scratch**: `CLAUDE_CODE_TMPDIR=/srv/agents/scratch` for every account; Claude Code appends `/claude-<uid>/` and
   keeps each session below it. The role creates each account's `claude-<uid>` (0700) in a parent only root can write,
   so neither account can create the other's directory first or look inside.
-- **Shared caches, with one restriction.** The work group (the lead and the worker) writes them; setgid and a default
-  ACL keep new files group-writable whatever the writer's umask. A file the worker puts there is used by the lead's
-  next run, so only caches whose tool checks what it takes against a lock file in the repository are shared: OpenTofu
-  verifies cached providers against `.terraform.lock.hcl`, npm verifies packages against the lock file's integrity
-  hashes. **pip's cache is not shared** (it stays in each account's `~/.cache/pip`): `requirements-controller.txt`
-  and `requirements-agents.txt` carry no hashes, so a wheel the worker planted would be installed into the lead's
-  `.venv`, which runs Ansible with the lead's credentials. Sharing it becomes possible once those requirements are
-  hash-pinned (`tests/agent-compute.py` fails the day they are, as a reminder). The lead may overrule this restriction;
-  it is the only difference from the confirmed table.
+- **Caches per account, not shared** (the lead's review on #595, replacing the shared caches of the confirmed table).
+  Whatever one account can write in a cache the other reads runs as the reader, so no cache is shared:
+  - OpenTofu links a cached provider into `.terraform/providers`, checks its hash against `.terraform.lock.hcl` when it
+    links it, and launches it later: a binary the worker swapped in between would run as the lead, with the Proxmox
+    credentials and the states. Terraform on the legacy roots reads the same `TF_PLUGIN_CACHE_DIR`.
+  - npm: the repository has no `package-lock.json`, so what the lead installs with npm is checked against nothing
+    the worker cannot also write (a planted metadata entry and its tarball pass npm's integrity check), and install
+    scripts run as the lead. Claude Code and Codex come through mise: its registry lists `claude` with the backends
+    `aqua:anthropics/claude-code` and `http:claude`, and `codex` with `aqua:openai/codex` first and
+    `npm:@openai/codex` second (mise.jdx.dev/registry, read 2026-12-15), so Codex can reach npm; with per-account caches
+    that path stays the lead's own.
+  - pip: `requirements-controller.txt` and `requirements-agents.txt` carry no hashes, so a wheel the worker planted
+    would be installed into the lead's `.venv`, which runs Ansible with the lead's credentials.
+
+  Each account's caches are `/srv/agents/cache/<account>/`, 0700, below a parent only root can write. The variables
+  are set per account in the account's own files (a managed block in `~/.profile`, and `environment.d`), never in the
+  global profile script, so no account is ever pointed at another's cache. `tests/agent-compute.py` evaluates the
+  permissions (`test_permission_model`): no directory the lead reads from, nor any directory above it, is writable by
+  the worker or the gate.
 
 Rules carried over from the [workstation layout](engineering-orchestration.md#workstation-layout): `$HOME` is not a
 workspace; nothing is removed with `rm -rf` over a pattern; finished clones and worktrees go with their own commands;
@@ -144,7 +157,7 @@ Code files the lead's sessions by path, and the existing ones sit under an older
 | Where | What it assumed | Now |
 |---|---|---|
 | `scripts/agent-worker.sh` (ROOT), `scripts/lead-cleanup.sh` (workers, clones), `scripts/openproject_dispatch.py` (area) | `/srv/agent-work` | already `${AGENT_WORKER_ROOT:-/srv/agent-work}`; the layout sets the variable |
-| `scripts/lead-integrate.sh`, `scripts/lead-cleanup.sh` | `$repo/.local/integrate` | `integrate_root`, derived once in each from `LEAD_WORKTREES_ROOT` (`<root>/<repository>`), else `.local/integrate` (#595) |
+| `scripts/lead-integrate.sh`, `scripts/lead-cleanup.sh` | `$repo/.local/integrate` | `integrate_root`, derived the same way in each from `LEAD_WORKTREES_ROOT` (`<root>/<path under ~/repos>`, so two repositories of the same name differ; a checkout outside `~/repos` is refused while the variable is set), else `.local/integrate` (#595); `lead-integrate.sh` records the variable's name in the gate stamp's overrides |
 | `scripts/lead-integrate.sh`, `scripts/lead-cleanup.sh` | `/srv/merge-gate` | already `${MERGE_GATE_ROOT:-/srv/merge-gate}`; unchanged path |
 | `scripts/merge-gate-steps.py` (`inaccessible`) | `/srv/agent-work`, `/srv/agent-review` | `/srv/agents` added: the gate's steps unit cannot reach the agents tree |
 | `ansible/roles/alloy_agent` (`alloy_agent_workstation_mount_points_exclude`) | `/srv/agent-work` | `/srv/agents` added; the workstation filtering applies to the group `agent_compute` too |
@@ -157,10 +170,12 @@ Code files the lead's sessions by path, and the existing ones sit under an older
 ## Access from the Mac
 
 - **SSH**: key only (`keys/doku-lab-admin.pub` is the operator's, `keys/mgmt-control-01.pub` the planning
-  workstation's), from the LAN and the tailnet only (ufw; nothing else listens). An entry in the Mac's
+  workstation's), from the LAN and the tailnet only (ufw). Docker's published ports go around ufw, so the daemon publishes them on
+  127.0.0.1 by default (`/etc/docker/daemon.json`); a command that names another address (`-p 0.0.0.0:…`) is still
+  open to the LAN. An entry in the Mac's
   `~/.ssh/config` with `HostName 192.168.0.30` and `User ubuntu` gives Zed and the terminal one name.
-- **Zed**: open a repository (`~/repos/homelab-iac`), never the home directory (Zed handles directories over 100,000
-  files badly; the checkout's `.local/` is large). The server downloads `zed-remote-server` from zed.dev into
+- **Zed**: open a repository (`~/repos/homelab-iac`), never the home directory (Zed "does not currently handle opening
+  very large directories"; the checkout's `.local/` is large). The server downloads `zed-remote-server` from zed.dev into
   `~/.zed_server`, or the Mac uploads it with `"upload_binary_over_ssh": true`. Language servers run on the VM with
   its Node and Python (the mise shims are on the PATH of non-interactive SSH sessions).
 - **Claude Code Remote Control**: sign in once per account with the operator's claude.ai account (`claude auth login`,
@@ -178,7 +193,7 @@ mgmt-control-01 (`make agent-compute-configure` prints the new VM's versions at 
 | Tool | mgmt-control-01 (measured) | Channel on agent-compute-01 |
 |---|---|---|
 | OS, kernel | Ubuntu 26.04.1 LTS, 7.0.0-48-generic | Ubuntu Server 26.04 cloud image |
-| OpenTofu | v1.13.9 (`/usr/local/bin/tofu`) | release zip, SHA256SUMS, pin 1.13.9 |
+| OpenTofu | v1.13.9 (`/usr/local/bin/tofu`) | release zip, 1.13.9, checked against the SHA256 pinned in Git (the merge gate's, `agent_worker`) |
 | Terraform (legacy roots only) | v1.16.1 (mise) | mise, 1.16.1 |
 | Python (mise) | 3.13.18 | mise, 3.13 |
 | Python (system) | 3.14.4 | apt |
@@ -192,12 +207,16 @@ mgmt-control-01 (`make agent-compute-configure` prints the new VM's versions at 
 | Claude Code (lead), Codex | not measured | mise `latest` |
 | kubectl, helm | not measured (refused to the worker session); declared 1.35.8 and `latest` | mise, same |
 | Phase CLI, Infisical CLI | not measured; declared 2.3.3 and `latest` | mise, same |
-| SOPS, age | not measured; SOPS pinned 3.13.3 | SOPS release binary by checksum; age from apt |
+| SOPS, age | not measured; SOPS pinned 3.13.3 | SOPS release binary, checked against the SHA256 pinned in Git; age from apt |
 | Go | not measured; declared `latest` | mise, `latest` |
 | Docker, Compose v2, docker-compose (gate) | not measured | apt `docker.io`, `docker-compose-v2`; the gate's pinned 2.39.4 (worker role) |
 | gh, lazygit, shellcheck, yamllint, ripgrep, fd, fzf, bat, btop, htop, tmux, direnv, tree | not measured | apt |
 | The gate's tools (gitleaks 8.30.1, Terraform, OpenTofu, kubectl, Python 3.14.0) | pinned by checksum in `agent_worker` | same role |
 | mise | not measured | apt repository, key pinned by SHA256 |
+
+The mise tools declared `latest` or `lts` (Node, uv, Go, helm, Infisical CLI, Claude Code, Codex) float, as on
+mgmt-control-01 (the same catalog as `admin_workstation_mise_tools`): each configure run installs what is current then.
+Pinning them is a change to both catalogs together, not made here.
 
 Left out on purpose: the desktop, RDP, Flatpak applications (Zed, Obsidian, Sublime Merge: Zed now runs on the Mac),
 the GPU's media drivers, snaps.
@@ -220,35 +239,55 @@ the GPU's media drivers, snaps.
 
 Directives AH and AK apply: no session history, state or recovery material may be lost; nothing is deleted on
 mgmt-control-01 by this runbook; it is retired separately, on the operator's word. Every step is the lead's, after
-review; steps marked **operator** need the operator at the keyboard.
+review; steps marked **operator** need the operator at the keyboard. Copies are byte for byte: nothing is
+re-initialised, rebuilt over or cleaned on the way, and nothing is applied until the way back is closed (below).
+
+### Decisions before anything is copied (decision work packages for the operator)
+
+- **The nine legacy roots.** AGENTS.md: their directories under `terraform/stacks/`, with the untracked state beside
+  the code, are never moved, renamed, deleted or re-initialised. Copying the checkout to another host carries them
+  along. The runbook proposes: copy them with the checkout, byte for byte including `.terraform/`, leave the originals
+  untouched on mgmt-control-01 until the retirement, and run no Terraform command against them on either host (their
+  Make targets are refused anyway, `RETIRED_ROOT` / `LEGACY_ENDPOINT_GUARD`); they are verified by SHA256 only. The
+  operator decides whether that copy is allowed, or whether they stay on mgmt-control-01 only (then they are excluded
+  from the copy and kept with its retirement backup).
+- **The SSH key** (before item 6): copy the workstation's key pair (every guest already authorizes
+  `keys/mgmt-control-01.pub`, nothing else changes; the copy on mgmt-control-01 goes with its retirement), or create
+  a new key for agent-compute-01 (a new `keys/agent-compute-01.pub`, authorized on every guest and in Forgejo first: a
+  change across every root and role). Recommended: copy, then rotate later as its own change.
 
 ### What moves, and how each is checked
 
+The lead's account (`ubuntu`) unless said otherwise. "Excluded" files are the role's: the copy would overwrite what
+`make agent-compute-configure` wrote, so they are left out and the role runs again after the copy (Order, step 5).
+
 | # | Piece (mgmt-control-01) | Moves to | How | Verified by |
 |---|---|---|---|---|
-| 1 | `~/repos/homelab-iac` with `.local/`, the untracked state beside the roots (`terraform.tfstate*`, `terraform.tfvars`, saved plans), the nine legacy roots' local files | same path | `rsync -aHAX` | manifest compare (below); `git status`, refs, stashes and worktrees identical; `tofu state list` counts equal per root; one credentialed `make mgmt-plan` with no change |
+| 1 | `~/repos/homelab-iac` with `.local/`, `.env`, the state, tfvars and saved plans beside the OpenTofu roots, and every `.terraform/` | same path | `rsync -aHAX`, nothing excluded but `.venv/` | manifest (below); `git status`, refs, stashes and worktrees identical; each `terraform.tfstate*` by SHA256; one credentialed `make mgmt-plan` with no change (an OpenTofu root; plan only) |
+| 1a | the nine legacy roots' directories (inside item 1) | same paths, if the operator allows it (decision above) | as item 1, `.terraform/` included, never `init` | SHA256 only, the whole directory; no Terraform command |
 | 2 | `~/repos/<org>/<repo>` (shared repositories) | same paths | `rsync -aHAX` | manifest; refs and stashes |
 | 3 | `.local/` protected material: `pbs/`, `recovery/`, `rehearsal/`, `postgresql-backups/`, `media-backups/`, `audit/cilium/`, `disposable/` (#590's list) | inside item 1 | as item 1, never cleaned on the way | manifest line by line; the recovery bundle opens with the age identity (**operator**) |
-| 4 | the lead's Claude Code configuration and history: `~/.claude/`, `~/.claude.json` | same paths, then the project directories re-keyed ("Session history" below) | `rsync -aHAX` | `claude --resume` from `~/repos/homelab-iac` lists the lead's sessions and one resumes with its history; the auto memory shows its files |
-| 5 | `~/.codex`, `~/.gitconfig`, `~/.config/` (gh, user units' definitions), `~/.kube`, `~/.gnupg` | same paths | `rsync -aHAX` | each tool reads its configuration |
-| 6 | `~/.ssh` (keys and `known_hosts`) | same path | `rsync -aHAX`, modes kept | `ssh` to a guest and `git fetch` from Forgejo; see the decision below |
-| 7 | the worker's Claude Code configuration and history: `/home/claude-worker/.claude/`, `.claude.json` (it holds the worker's OpenProject token) | same paths, then the clones' project directories re-keyed ("Session history") | `sudo rsync` (both ends), owner kept | a worker session resumed from its clone's new path; the OpenProject MCP server of a worker session answers `current_user` |
-| 8 | unmerged worker clones `/srv/agent-work/<slug>` and the `.source.<slug>.*` records | `/srv/agents/workers/<slug>` | `sudo rsync -aHAX`, after `make lead-cleanup … clones` removed the finished ones | each clone's branches and tips identical (`git for-each-ref`), `git worktree repair` inside clones that have worktrees |
-| 9 | crontabs, Docker volumes, files outside the paths above | — | listed first: `crontab -l` (both accounts), `docker volume ls`, `ls /srv /opt /usr/local/bin` | the list is empty or each entry has a decision |
-| 10 | the user timers (ci-collector, netbox-autosync, os-patching-report, the OpenProject dispatch) | reinstalled | their `make …-install` targets from the moved checkout | `systemctl --user list-timers`; one run each |
+| 4 | the lead's Claude Code configuration and history: `~/.claude/`, `~/.claude.json` | same paths, then re-keyed ("Session history") | `rsync -aHAX` | `claude --resume` from `~/repos/homelab-iac` lists the lead's sessions and one resumes with its history; the auto memory shows its files; no trust prompt in the checkout and its MCP servers listed (`claude mcp list`) |
+| 5 | `~/.codex`, `~/.gitconfig`, `~/.config/` (gh, user units' definitions), `~/.kube`, `~/.gnupg`, `~/.phase`, `~/.terraform.d`, `~/.ansible`, `~/.docker/config.json`, `~/.netrc`, `~/.git-credentials` (those that exist) | same paths | `rsync -aHAX`, modes kept; excluded: `~/.config/mise/`, `~/.config/environment.d/` | each tool reads its configuration (`phase`, `gh auth status`, `git ls-remote` over HTTPS, `kubectl config get-contexts`) |
+| 6 | `~/.ssh` (keys, `config`, `known_hosts`) | same path | `rsync -aHAX`, modes kept; excluded: `authorized_keys` | `ssh` to a guest and `git fetch` from Forgejo; the SSH key decision above |
+| 7 | `~/workspace`, `~/.local/bin`, `~/.local/share` (without `mise/`) | same paths | `rsync -aHAX` | manifest |
+| 8 | the worker's Claude Code configuration and history: `/home/claude-worker/.claude/`, `.claude.json` (it holds the worker's OpenProject token: copied, never displayed) | same paths, then re-keyed ("Session history") | `sudo rsync` (both ends), owner kept; excluded: the worker's `.profile`, `.gitconfig`, `.config/mise/`, `.config/environment.d/` (the roles') | a worker session resumed from its clone's new path; the OpenProject MCP server of a worker session answers `current_user` |
+| 9 | unmerged worker clones `/srv/agent-work/<slug>` and the `.source.<slug>.*` records | `/srv/agents/workers/<slug>` | `sudo rsync -aHAX`, after `make lead-cleanup … clones` removed the finished ones | each clone's branches and tips identical (`git for-each-ref`), `git worktree repair` inside clones that have worktrees |
+| 10 | system configuration: `/etc/sudoers.d/`, `/etc/hosts`, system units and timers (`/etc/systemd/system/`), crontabs (both accounts), Docker volumes, `/srv`, `/opt`, `/usr/local/bin` | not copied | listed on both hosts and compared (`sudo ls -l /etc/sudoers.d`, `diff` of `/etc/hosts`, `systemctl list-unit-files --state=enabled`, `systemctl list-timers --all`, `crontab -l`, `docker volume ls`) | each difference is the role's (expected) or gets a decision; nothing copied by hand into `/etc` |
+| 11 | the user timers (ci-collector, netbox-autosync, os-patching-report, the OpenProject dispatch) | reinstalled | their `make …-install` targets from the moved checkout | `systemctl --user list-timers`; one run each |
 
-Rebuilt, not moved: `.venv`, `.terraform/` and provider caches, mise installs, `~/.cache`, `~/.npm`, `.local/tofu-check`,
-`.local/integrate` (finished worktrees are removed before the move: `make lead-cleanup`), the gate's account, trees and
-tools (the worker role), `/srv/agent-review` (the role, empty).
+Not on mgmt-control-01, so not moved: the recovery bundle's **age identity** is the operator's, kept off-site
+(ADR-004); a command that needs it reads it from where the operator provides it (`DOKU_SECRETS_AGE_IDENTITY`, else
+`AGE_IDENTITY_FILE`), never from a file this runbook copies.
+
+Rebuilt, not moved: `.venv`, mise installs (`~/.local/share/mise`), `~/.cache` (pip's, npm's and the OpenTofu plugin
+cache live per account under `/srv/agents/cache/<account>/` on the new VM), `.local/tofu-check`, `.local/integrate`
+(finished worktrees are removed before the move: `make lead-cleanup`), the gate's account, trees and tools (the worker
+role), `/srv/agent-review` (the role, empty).
 
 Sign-ins entered again (**operator**): Claude Code for both accounts (`claude auth login`; the copied credentials are
 replaced, Remote Control needs a full-scope claude.ai login), the Phase CLI, the Forgejo credential for Git over HTTPS
 if one is used, Codex, `gh` if it was signed in. None of them is written into a file of the repository.
-
-**Decision for the operator before step 6** (a decision work package): copy the workstation's SSH key pair (every guest
-already authorizes `keys/mgmt-control-01.pub`, nothing else changes; the copy on mgmt-control-01 goes with its
-retirement), or create a new key for agent-compute-01 (a new `keys/agent-compute-01.pub`, authorized on every guest and
-in Forgejo first: a change across every root and role). Recommended: copy, then rotate later as its own change.
 
 ### Session history
 
@@ -259,16 +298,17 @@ that directory's key, so history copied under the old key is invisible from the 
 the lead's three sessions and its memory are under `-home-ubuntu-homelab-iac` (started before the checkout moved to
 `~/repos/homelab-iac`); the operator's `claude --resume` from `~/repos/homelab-iac` found none. The worker's sessions are
 keyed by their clone (`-srv-agent-work-<slug>`, and `-srv-agent-work-<slug>--claude-worktrees-<name>` for a worktree
-in it), and the clones move.
+in it), and the clones move. `~/.claude.json` also keys per-directory settings by absolute path (`projects`: the
+workspace trust, allowed tools, MCP servers; the lead's review on #595), so the same move applies there.
 
-On agent-compute-01, after the copy of items 4 and 7 and before any session starts there (nothing is renamed on
+On agent-compute-01, after the copy of items 4 and 8 and before any session starts there (nothing is renamed on
 mgmt-control-01; the old keys stay on the new VM too, until the retirement):
 
 | Old key (mgmt-control-01) | New key (agent-compute-01) | Account |
 |---|---|---|
-| `-home-ubuntu-homelab-iac` | `-home-ubuntu-repos-homelab-iac` | ubuntu |
+| `-home-ubuntu-homelab-iac`, `/home/ubuntu/homelab-iac` | `-home-ubuntu-repos-homelab-iac`, `/home/ubuntu/repos/homelab-iac` | ubuntu |
 | `-home-ubuntu-repos-homelab-iac` (sessions since the move) | same | ubuntu |
-| `-srv-agent-work-<slug>…` | `-srv-agents-workers-<slug>…` | claude-worker |
+| `-srv-agent-work-<slug>…`, `/srv/agent-work/<slug>…` | `-srv-agents-workers-<slug>…`, `/srv/agents/workers/<slug>…` | claude-worker |
 
 1. Into each new key, copy the old key's session files and directories without overwriting anything:
    `rsync -a --ignore-existing ~/.claude/projects/-home-ubuntu-homelab-iac/ ~/.claude/projects/-home-ubuntu-repos-homelab-iac/`.
@@ -280,59 +320,88 @@ mgmt-control-01; the old keys stay on the new VM too, until the retirement):
    `MEMORY.md`, the lead merges the two indexes by hand (one line per memory). If `.claude/settings.local.json` pins
    `autoMemoryDirectory`, point it at the new key's `memory/` (or leave it where it points, if that path exists on the
    new VM), never at a path of mgmt-control-01 that does not exist here.
-3. Verify from the new path: `cd ~/repos/homelab-iac && claude --resume` lists the three old sessions and the newer
-   ones; resume the lead's checkpoint session and see its history; `/memory` lists the memory files. For the worker,
-   `claude --resume` in one moved clone lists its sessions. A session records the directory it started in; whether
-   resuming one under the new key also needs its recorded path changed was not tried [unverified]: if the resume
-   refuses or opens elsewhere, stop and report, do not edit session files.
+3. `~/.claude.json`, with no Claude Code process of that account running: list the path keys only
+   (`jq -r '.projects | keys[]' ~/.claude.json`, never the whole file: the worker's holds a token). For each old path
+   whose new path has no entry, copy the entry under the new path
+   (`jq --arg o <old> --arg n <new> '.projects[$n] = .projects[$o]' ~/.claude.json > ~/.claude.json.new`, then
+   `mv` over it after a `cp -p` backup); where both exist, keep the new one and compare the two entries' trust and
+   allowed tools by hand. The worker's file is edited as claude-worker.
+4. Verify from the new path: `cd ~/repos/homelab-iac && claude --resume` lists the three old sessions and the newer
+   ones; resume the lead's checkpoint session and see its history; `/memory` lists the memory files; no trust prompt.
+   For the worker, `claude --resume` in one moved clone lists its sessions. A session records the directory it
+   started in; whether resuming one under the new key also needs its recorded path changed was not tried
+   [unverified]: if the resume refuses or opens elsewhere, stop and report, do not edit session files.
 
 ### Order
 
 0. **Prerequisites.** The VM applied and configured, the acceptance on the empty VM done, the allow-lists of
    the integration items admit .30 (applied by the lead), the PBS job of mgmt-control-01 has a verified recent backup
-   (or, while TASK-066 is open, a full `vzdump` of VM 100 the lead has restored once). The operator confirmed the
-   layout.
+   (or, while TASK-066 is open, a full `vzdump` of VM 100 the lead has restored once). The operator's two decisions
+   above are recorded.
 1. **Freeze.** No worker session running (each finished, its work committed and fetched), the lead at a checkpoint
    with its session id written down; on mgmt-control-01: `systemctl --user stop` the four timers above and
    `disable` them, so that nothing pushes or dispatches from two hosts.
 2. **Manifest on mgmt-control-01** (in the lead's account, into `~/workspace/artifacts/<date>-agent-compute-move/`):
-   `find ~/repos ~/.claude ~/.claude.json ~/.codex ~/.ssh ~/.gnupg ~/.config ~/.kube ~/.phase ~/.gitconfig -xdev -type f ! -path '*/.venv/*' ! -path '*/.terraform/*' ! -path '*/__pycache__/*' ! -path '*/.local/tofu-check/*' -print0 | xargs -0 sha256sum > lead.sha256`,
-   the same as root for `/home/claude-worker/.claude*` and `/srv/agent-work` (`worker.sha256`); for every repository
-   and clone `git for-each-ref`, `git stash list`, `git worktree list` (`refs.txt`); for every root with a local state
-   `tofu -chdir=<root> state list | wc -l` (`states.txt`).
+   `find ~/repos ~/workspace ~/.claude ~/.claude.json ~/.codex ~/.ssh ~/.gnupg ~/.config ~/.kube ~/.phase ~/.terraform.d ~/.ansible ~/.docker ~/.netrc ~/.git-credentials ~/.gitconfig ~/.local/bin ~/.local/share -xdev -type f ! -path '*/.venv/*' ! -path '*/__pycache__/*' ! -path '*/.local/tofu-check/*' ! -path "$HOME/.local/share/mise/*" -print0 | xargs -0 sha256sum > lead.sha256`
+   (paths that do not exist are reported by `find` and skipped), the same as root for `/home/claude-worker/.claude*`
+   and `/srv/agent-work` (`worker.sha256`); for every repository and clone `git for-each-ref`, `git stash list`,
+   `git worktree list` (`refs.txt`); the system lists of item 10 (`system.txt`).
 3. **Copy**, from mgmt-control-01 (its key is authorized on the new VM): `rsync -aHAX --numeric-ids` of each item of
-   the table to `ubuntu@192.168.0.30`, the worker's and the clones with `--rsync-path='sudo rsync'` and `sudo` on this
-   side. The clones go to `/srv/agents/workers/`.
+   the table to `ubuntu@192.168.0.30`, with the table's exclusions; the worker's and the clones with
+   `--rsync-path='sudo rsync'` and `sudo` on this side. The clones go to `/srv/agents/workers/`.
 4. **Verify on agent-compute-01**: `sha256sum -c` of both manifests (paths of the clones rewritten to
-   `/srv/agents/workers`), the refs, stashes and worktrees compared, the states' counts compared. Any difference stops
-   the runbook; nothing on mgmt-control-01 has changed.
-5. **Rebuild**: `make setup-controller` and `.venv/bin/python -m pip install -r requirements-agents.txt` in the
-   checkout, `.venv/bin/harness hooks install`, `git worktree repair` where worktrees exist, `make collections`; the
-   session history and memory re-keyed for both accounts ("Session history", steps 1 and 2).
+   `/srv/agents/workers`; the excluded files are expected to differ), the refs, stashes and worktrees compared, the
+   system lists compared. Any other difference stops the runbook; nothing on mgmt-control-01 has changed.
+5. **Rebuild**: `make agent-compute-configure` again from the planning workstation (it restores every file the role
+   manages); in the checkout `make setup-controller`, `.venv/bin/python -m pip install -r requirements-agents.txt`,
+   `.venv/bin/harness hooks install`, `git worktree repair` where worktrees exist, `make collections`; the session
+   history, memory and `~/.claude.json` re-keyed for both accounts ("Session history", steps 1 to 3). Nothing is
+   initialised in a legacy root.
 6. **Sign-ins** (**operator**, at the keyboard over SSH): the list above.
-7. **Verify the orchestration from the new VM**: a credentialed `make mgmt-plan` shows no change; a candidate merged
+7. **Switch, before anything acts from the new VM.** On mgmt-control-01 the lead session ends (its id recorded) and
+   a file `~/repos/homelab-iac/.local/MOVED-TO-agent-compute-01` says so with the date; nothing runs there that
+   writes state: no Make target, no timer, no session. From here on one lead only, on agent-compute-01.
+8. **Verify the orchestration from the new VM**: a credentialed `make mgmt-plan` shows no change; a candidate merged
    through the gate (`.local/merge-gate/gate-hosts.conf` reaches validation-01 from .30); `make openproject-cycle`; a
    worker prepared, dispatched and fetched; the lead's session found by `claude --resume` from `~/repos/homelab-iac`
-   and resumed with its history ("Session history", step 3); the timers installed and
-   one run of each seen.
-8. **Operator's verification from the Mac** (a decision work package): SSH, Zed remote development on
+   and resumed with its history ("Session history", step 4); the timers installed and one run of each seen. No apply
+   in this step.
+9. **Operator's verification from the Mac** (a decision work package): SSH, Zed remote development on
    `~/repos/homelab-iac`, a Claude Code Remote Control session from claude.ai.
-9. **Switch.** The lead works only from agent-compute-01. On mgmt-control-01 nothing runs that writes state: no Make
-   target, no timer, no session; a file `~/repos/homelab-iac/.local/MOVED-TO-agent-compute-01` says so with the date.
-   Its states are now stale copies, kept until the retirement.
+
+### The way back
+
+Open from step 7 until the first `apply` from agent-compute-01. If step 8 or 9 fails:
+
+1. On agent-compute-01: end the lead session, `systemctl --user disable --now` its timers, stop any worker session.
+2. On mgmt-control-01: `git fetch` in each checkout (what step 8 merged went through Forgejo, the source of truth),
+   remove `.local/MOVED-TO-agent-compute-01`, `systemctl --user enable --now` the four timers, resume the lead's
+   session by its recorded id.
+3. The states on mgmt-control-01 are still current: nothing was applied from the new VM (steps 1 to 9 apply nothing).
+   The copies on agent-compute-01 stay until the cause is understood, then the runbook starts again from step 1.
+
+The way back closes with the first apply from agent-compute-01: from then on the states on mgmt-control-01 are stale
+copies, and only a restore of the new VM's checkout is a way back.
 
 ### What stays until mgmt-control-01 is retired
 
-Everything: the VM, its disk, its checkout and `.local/`, both accounts' homes and the clones, untouched after step
-1. The retirement (#583 section 14, step 10) is a separate approval: a final backup restored once, then removal. The
-operator's own directories outside this program are not inventoried here; the operator decides about them before
-the retirement.
+Everything: the VM, its disk, its checkout and `.local/` (the legacy roots included), both accounts' homes and the
+clones, untouched after step 1. The retirement (#583 section 14, step 10) is a separate approval: a final backup
+restored once, then removal. The operator's own directories outside this program are not inventoried here; the
+operator decides about them before the retirement.
 
 ## Open items for the lead
 
 - Confirm VM 300 / .30 in NetBox, or choose another slot (above).
 - Free memory on `pve-compute` first (#583 section 14, step 7), or the plan is refused.
-- The allow-lists that name .39 (integration items), the DNS decision, the SSH key decision.
+- The allow-lists that name .39 (integration items), the DNS decision; the operator's two decisions before the copy
+  (the legacy roots, the SSH key).
+- `pve-core-tfstate` still names VM 300 and .30. Its Make targets were held only by `LEGACY_ENDPOINT_GUARD`, which
+  refuses when its private `terraform.tfvars` names a cluster endpoint; without that file the root's endpoint defaults
+  to pve-core (`https://192.168.0.11:8006/`), a node of the cluster, and a plan would create CT 300 at .30 there.
+  #595 adds an unconditional refusal (`TFSTATE_REFUSED`) to `tfstate-plan` and `tfstate-apply`; the lead decides
+  whether to keep it. `pve-compute-forgejo-runner` (also VM 300, .30 in its example) is already refused outright
+  (`RETIRED_ROOT`) in every target that reaches Proxmox.
 - The documentation of the orchestration ([workstation layout](engineering-orchestration.md#workstation-layout),
   handoff) describes mgmt-control-01 and stays as it is until the switch; it changes in the change that records the
   switch.

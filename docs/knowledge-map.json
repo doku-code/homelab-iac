@@ -5655,9 +5655,11 @@
         "Toolchain inventory",
         "Integration items",
         "Migration runbook",
+        "Decisions before anything is copied (decision work packages for the operator)",
         "What moves, and how each is checked",
         "Session history",
         "Order",
+        "The way back",
         "What stays until mgmt-control-01 is retired",
         "Open items for the lead"
       ],
@@ -16174,6 +16176,7 @@
         "Commands",
         "Usage example",
         "Known limitations",
+        "Cited lines",
         "Verification"
       ],
       "relations": {
