@@ -23,7 +23,7 @@ ROOT = pathlib.Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "scripts"))
 import http_json  # noqa: E402 - the scripts' HTTP client and redirect rule (scripts/http_json.py)
 PACKAGES = ROOT / "services/home-assistant/packages"
-NODE, VMID, URL = "192.168.0.10", "390", "http://192.168.0.91"
+NODE, VMID, URL = "192.168.0.12", "390", "http://192.168.0.91"
 INCLUDE = "homeassistant:\n  packages: !include_dir_named packages\n"
 RELOAD = ("input_boolean", "script", "automation")
 

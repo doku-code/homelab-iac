@@ -146,7 +146,8 @@ def dig(values, path):
 def test_declaration():
     nodes = PLACEMENT["nodes"]
     slots = [n["slot"] for n in nodes.values()]
-    assert sorted(slots) == ["buffer", "compute", "core"] and len(set(slots)) == len(slots), "one slot per node"
+    # core on one node, compute on at most one (vacant while its node's host is unfit, WP #594), buffer on the rest.
+    assert slots.count("core") == 1 and slots.count("compute") <= 1 and set(slots) <= {"buffer", "compute", "core"}, slots
     assert PLACEMENT["label"] == "doku-lab.net/slot"
     assert PLACEMENT["weights"]["preferred"] > PLACEMENT["weights"]["not_buffer"] > 0
     # The nodes as the OpenTofu root's example declares them (host, cores, memory).
@@ -157,14 +158,20 @@ def test_declaration():
         assert f"memory = {node['memory_gib'] * 1024}," in row, name
     assert nodes["k3s-server-03"]["slot"] == "buffer" and nodes["k3s-server-03"]["host"] == "pve-lab", "pve-lab is the buffer host"
     # The larger main node gets the larger budget; the buffer none.
-    by_slot = {n["slot"]: n for n in nodes.values()}
+    by_slot = {n["slot"]: n for n in nodes.values() if n["slot"] != "buffer"}
     budget = PLACEMENT["budget_mib"]
     assert set(budget) == {"core", "compute"}
-    assert (by_slot["core"]["memory_gib"] > by_slot["compute"]["memory_gib"]) == (budget["core"] > budget["compute"])
+    if "compute" in by_slot:
+        assert (by_slot["core"]["memory_gib"] > by_slot["compute"]["memory_gib"]) == (budget["core"] > budget["compute"])
     for slot, limit in budget.items():
-        assert limit < by_slot[slot]["memory_gib"] * 1024 / 2, f"{slot}: room left for the other main node's pods"
         homed = sum(a["requests_mib"] for a in PLACEMENT["applications"].values() if a["slot"] == slot)
         assert homed <= limit, f"{slot}: {homed} MiB of requests homed, budget {limit} MiB"
+        if slot in by_slot:
+            assert limit < by_slot[slot]["memory_gib"] * 1024 / 2, f"{slot}: room left for the other main node's pods"
+    # A vacant compute slot: the core node holds its own budget and the room the compute budget needs (the case the
+    # budgets were sized for: the other main node away).
+    if "compute" not in by_slot:
+        assert budget["core"] + budget["compute"] < by_slot["core"]["memory_gib"] * 1024, "core cannot hold both homes"
     # Every Argo CD application, once.
     declared = set(PLACEMENT["applications"]) | set(PLACEMENT["not_applications"])
     assert not set(PLACEMENT["applications"]) & set(PLACEMENT["not_applications"])
@@ -454,9 +461,16 @@ def test_policy_decides_the_observed_pods():
                 "affinity": expected_affinity("core")}
     assert would_evict(policy, headlamp, buffer, nodes), "headlamp on the buffer scores 0 against 110 at home"
     assert not would_evict(policy, headlamp, home["core"], nodes), "at home nothing scores more"
-    assert would_evict(policy, headlamp, home["compute"], nodes), "on the other main node: 10 against 110"
     netbox = dict(headlamp, namespace="netbox", affinity=expected_affinity("compute"))
     assert would_evict(policy, netbox, buffer, nodes)
+    if "compute" in home:
+        assert would_evict(policy, headlamp, home["compute"], nodes), "on the other main node: 10 against 110"
+    else:
+        # Vacant compute slot (WP #594): every buffer scores 0 for a compute application, the core node 10.
+        assert not would_evict(policy, netbox, home["core"], nodes), "with compute vacant the core node is the best"
+        for name, n in PLACEMENT["nodes"].items():
+            if n["slot"] == "buffer":
+                assert would_evict(policy, netbox, name, nodes) and would_evict(policy, headlamp, name, nodes), name
     assert not would_evict(policy, dict(headlamp, age_minutes=10), buffer, nodes), "minPodAge"
     assert not would_evict(policy, dict(headlamp, claim_classes=["local-path"]), buffer, nodes), "node-local data"
     assert not would_evict(policy, dict(headlamp, priority=100000), buffer, nodes), "doku-high stays"

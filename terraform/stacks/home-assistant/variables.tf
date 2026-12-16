@@ -19,8 +19,8 @@ variable "profile" {
     disk_gb = number
   })
   validation {
-    condition     = var.profile.node == "pve-management"
-    error_message = "Home Assistant runs on pve-management (TASK-040)."
+    condition     = var.profile.node == "pve-infra"
+    error_message = "Home Assistant runs on pve-infra (TASK-040; moved from pve-management on 2026-12-14, WP #594)."
   }
   validation {
     condition     = var.profile.vm_id >= 390 && var.profile.vm_id <= 399 && can(regex("^192\\.168\\.0\\.9[1-9]/24$", var.profile.ipv4))

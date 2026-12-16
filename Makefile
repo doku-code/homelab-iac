@@ -2041,7 +2041,7 @@ edge-status:
 	@$(TOFU) -chdir=$(EDGE_DIR) output -json ansible_inventory | $(VENV)/bin/python scripts/edge-status.py
 
 # ─────────────────────────────────────────────
-# Home Assistant OS (TASK-040): home-assistant-01 on pve-management, the home automation hub. An appliance:
+# Home Assistant OS (TASK-040): home-assistant-01 on pve-infra, the home automation hub. An appliance:
 # no cloud-init, no SSH user, no Ansible. Order of a first deployment:
 #   make home-assistant-image HOME_ASSISTANT_IMAGE_APPROVED=yes      the pinned image on the media storage, checksum verified
 #   scripts/secrets.py run /pve-management -- make home-assistant-plan MGMT_INPUT_SOURCE=env HOME_ASSISTANT_ALLOCATION_REVIEWED=yes HOME_ASSISTANT_NEW_STATE=yes
@@ -2094,7 +2094,7 @@ home-assistant-plan:
 	$(call NETBOX_ALLOCATION,home-assistant,$(HOME_ASSISTANT_PLAN))
 	@shasum -a 256 "$(HOME_ASSISTANT_DIR)/$(HOME_ASSISTANT_PLAN)"
 
-# Mutates the doku-lab cluster (home-assistant-01 on pve-management): only with explicit approval of the exact saved plan.
+# Mutates the doku-lab cluster (home-assistant-01 on pve-infra): only with explicit approval of the exact saved plan.
 home-assistant-apply:
 	@test "$(HOME_ASSISTANT_APPLY_APPROVED)" = yes || (echo "Explicit approval of the exact saved plan required: HOME_ASSISTANT_APPLY_APPROVED=yes" >&2; exit 1)
 	@test -n "$(HOME_ASSISTANT_PLAN_SHA256)" || (echo "Supply HOME_ASSISTANT_PLAN_SHA256 as printed by make home-assistant-plan" >&2; exit 1)

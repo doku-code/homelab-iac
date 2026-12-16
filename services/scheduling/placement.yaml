@@ -16,9 +16,14 @@ label: doku-lab.net/slot
 
 # One slot per node. pve-lab is a buffer host (operator's rule): node 3 carries application workloads only when the
 # others cannot. memory_gib and cores: the VMs as read live on 2026-12-13 (terraform/stacks/k3s, private tfvars).
+# A main slot may be vacant: its node is then labelled buffer and the slot's applications, with no node scoring 110,
+# take the 10 of the other main node (tests/node-placement.py checks that node holds both homes).
+# TEMPORARY (WP #594): k3s-server-01 moved to pve-management on 2026-12-15, whose network port loses inbound frames
+# (known issue): its slot is buffer, not compute, so no application prefers it and the descheduler returns what runs
+# there to k3s-server-02. Revert this one line (slot: compute) once the port is repaired, then configure the labels.
 nodes:
   k3s-server-02: {slot: core, host: pve-core, memory_gib: 12, cores: 4}
-  k3s-server-01: {slot: compute, host: pve-compute, memory_gib: 8, cores: 6}
+  k3s-server-01: {slot: buffer, host: pve-management, memory_gib: 8, cores: 6}
   k3s-server-03: {slot: buffer, host: pve-lab, memory_gib: 8, cores: 4}
 
 weights: {preferred: 100, not_buffer: 10}
