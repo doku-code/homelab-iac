@@ -77,7 +77,7 @@ agent_compute_mise_tools:
   kubectl: "1.35.8"
   helm: latest
   infisical: latest # Make targets of MGMT_INPUT_SOURCE=infisical still call it
-  "github:phasehq/cli[bin=phase]": "2.3.3" # Phase CLI, the secret store (scripts/secrets.py)
+  "github:phasehq/cli[bin=phase]": "2.3.3" # Phase CLI, the secret store's command line
   claude: latest # Claude Code, native binary
   codex: latest # OpenAI Codex CLI, native binary
 
