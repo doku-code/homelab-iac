@@ -90,6 +90,7 @@ help:
 	@echo '  docs-maps          regenerate the maps in docs/home.md and docs/hubs/ (docs-maps-check: verify)'
 	@echo '  <name>-check       offline validation of a root, its role and Make guards (e.g. mgmt-check)'
 	@echo 'Integrating a worker branch (lead only): scripts/lead-integrate.sh <ref> (runs scripts/merge-gate.sh).'
+	@echo 'Review worktrees (lead only): make lead-worktree REF=<ref> [WP=<n>] [PURPOSE=review|candidate] (recorded, released by lead-cleanup).'
 	@echo 'Cleaning up after it (lead only): make lead-cleanup (status and plan; LEAD_CLEANUP_VERBOSE=yes for the table;'
 	@echo '  LEAD_CLEANUP_ARGS="--json" for the plan as JSON; LEAD_CLEANUP_ARGS="workers" for the work area'"'"'s'
 	@echo '  caches, LEAD_CLEANUP_ARGS="clones [--days 3] [--keep slug,...]" for finished worker clones); scripts/lead-cleanup.sh --help.'
@@ -118,6 +119,13 @@ lead-cleanup-apply:
 	@test "$(LEAD_CLEANUP_APPROVED)" = yes || (echo "Read make lead-cleanup first; then LEAD_CLEANUP_APPROVED=yes"; exit 1)
 	@set -f; args=$(LEAD_CLEANUP_QUOTED); scripts/lead-cleanup.sh $$args --apply$(LEAD_CLEANUP_VERBOSE_FLAG)
 
+# A review or preparation worktree of the lead's (work package 590), made and recorded by lead-integrate.sh prepare under
+# .local/integrate/ (never by hand): its path is printed; lead-cleanup releases it after the retention delay. REF, WP and
+# PURPOSE reach the script single-quoted, as one word each.
+.PHONY: lead-worktree
+lead-worktree:
+	@test -n "$(REF)" || (echo "lead-worktree needs REF=<ref> [WP=<n>] [PURPOSE=review|candidate]" >&2; exit 1)
+	@scripts/lead-integrate.sh prepare '$(subst ','\'',$(REF))'$(if $(WP), --wp '$(subst ','\'',$(WP))')$(if $(PURPOSE), --purpose '$(subst ','\'',$(PURPOSE))')
 
 setup-controller:
 	"$(CONTROLLER_PYTHON)" -m venv --clear $(VENV)
