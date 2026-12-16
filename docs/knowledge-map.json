@@ -726,6 +726,10 @@
           "field": "related_decisions"
         },
         {
+          "from": "GUIDE-agent-compute",
+          "field": "related"
+        },
+        {
           "from": "GUIDE-ci-runners-the-pool-the-publication-process-rebuild-and-capa",
           "field": "related"
         },
@@ -2481,6 +2485,10 @@
           "field": "related"
         },
         {
+          "from": "GUIDE-agent-compute",
+          "field": "related"
+        },
+        {
           "from": "GUIDE-alerts",
           "field": "related"
         },
@@ -2680,6 +2688,10 @@
         {
           "from": "ARCH-windmill-forms-for-homelab-iac",
           "field": "related_decisions"
+        },
+        {
+          "from": "GUIDE-agent-compute",
+          "field": "related"
         },
         {
           "from": "GUIDE-agent-worker-rules",
@@ -5572,6 +5584,10 @@
           "field": "related"
         },
         {
+          "from": "GUIDE-agent-compute",
+          "field": "related"
+        },
+        {
           "from": "GUIDE-garage",
           "field": "related"
         },
@@ -5584,6 +5600,90 @@
           "field": "related"
         }
       ]
+    },
+    {
+      "id": "GUIDE-agent-compute",
+      "title": "agent-compute-01: the headless orchestration VM, its layout, toolchain and migration from mgmt-control-01",
+      "summary": "agent-compute-01, the headless orchestration VM on pve-compute: deployment, /srv/agents layout, toolchain inventory, access from the Mac, and the migration runbook from mgmt-control-01",
+      "importance": 4,
+      "lifecycle": "active",
+      "topics": [
+        "agent-compute",
+        "workstation-layout",
+        "toolchain",
+        "migration-runbook",
+        "remote-development"
+      ],
+      "applies_to": [],
+      "source_paths": [
+        "terraform/stacks/agent-compute",
+        "ansible/roles/agent_compute",
+        "ansible/playbooks/configure-agent-compute.yml",
+        "ansible/vars/agent-layout.yml",
+        "ansible/roles/agent_worker",
+        "tests/agent-compute.py"
+      ],
+      "last_verified": null,
+      "review_after": null,
+      "type": "guide",
+      "status": "draft",
+      "path": "docs/guides/agent-compute.md",
+      "tags": [
+        "guide",
+        "agents",
+        "orchestration",
+        "pve-compute",
+        "migration",
+        "workstation"
+      ],
+      "component": null,
+      "technology": null,
+      "priority": null,
+      "milestone": null,
+      "source": null,
+      "version": null,
+      "headings": [
+        "agent-compute-01: the headless orchestration VM",
+        "What is where",
+        "The VM",
+        "Allocation (proposal for the lead)",
+        "Plan, apply, configure (the lead's steps)",
+        "Acceptance on the empty VM (before anything moves)",
+        "Layout",
+        "Paths and tooling the scripts assume (scope item 5, with #590)",
+        "Access from the Mac",
+        "Toolchain inventory",
+        "Integration items",
+        "Migration runbook",
+        "What moves, and how each is checked",
+        "Session history",
+        "Order",
+        "What stays until mgmt-control-01 is retired",
+        "Open items for the lead"
+      ],
+      "relations": {
+        "related": [
+          "INV-infrastructure-capacity-workload-placement-and-agent-compute",
+          "GUIDE-engineering-orchestration",
+          "GUIDE-shared-building-blocks",
+          "GUIDE-adding-a-service",
+          "GUIDE-agent-worker-rules",
+          "REF-zed-remote-development-and-claude-code-remote-control",
+          "REF-claude-code-2-1-335-cleanupperioddays-and-what-bounds-a-work",
+          "ADR-008",
+          "ADR-020",
+          "ADR-021"
+        ],
+        "source_paths": [
+          "terraform/stacks/agent-compute",
+          "ansible/roles/agent_compute",
+          "ansible/playbooks/configure-agent-compute.yml",
+          "ansible/vars/agent-layout.yml",
+          "ansible/roles/agent_worker",
+          "tests/agent-compute.py"
+        ]
+      },
+      "backrefs": []
     },
     {
       "id": "GUIDE-agent-worker-rules",
@@ -5655,6 +5755,10 @@
         },
         {
           "from": "ARCH-dokulab-program",
+          "field": "related"
+        },
+        {
+          "from": "GUIDE-agent-compute",
           "field": "related"
         },
         {
@@ -6151,6 +6255,10 @@
         },
         {
           "from": "ARCH-dokulab-program",
+          "field": "related"
+        },
+        {
+          "from": "GUIDE-agent-compute",
           "field": "related"
         },
         {
@@ -9168,7 +9276,12 @@
         "What validation refuses"
       ],
       "relations": {},
-      "backrefs": []
+      "backrefs": [
+        {
+          "from": "GUIDE-agent-compute",
+          "field": "related"
+        }
+      ]
     },
     {
       "id": "GUIDE-suricata-ids-activation",
@@ -10231,7 +10344,12 @@
         "Evidence"
       ],
       "relations": {},
-      "backrefs": []
+      "backrefs": [
+        {
+          "from": "GUIDE-agent-compute",
+          "field": "related"
+        }
+      ]
     },
     {
       "id": "INV-legacy-inventory",
@@ -13837,6 +13955,10 @@
       },
       "backrefs": [
         {
+          "from": "GUIDE-agent-compute",
+          "field": "related"
+        },
+        {
           "from": "GUIDE-engineering-orchestration",
           "field": "related"
         }
@@ -16011,6 +16133,60 @@
         ]
       },
       "backrefs": []
+    },
+    {
+      "id": "REF-zed-remote-development-and-claude-code-remote-control",
+      "title": "Zed remote development and Claude Code Remote Control: what a headless server needs",
+      "summary": "What Zed's SSH remote development and Claude Code's Remote Control need on a headless server (agent-compute-01, #595); official documentation read on 2026-12-15",
+      "importance": 3,
+      "lifecycle": "active",
+      "topics": [],
+      "applies_to": [],
+      "source_paths": [],
+      "last_verified": null,
+      "review_after": null,
+      "type": "cli-reference",
+      "status": "current",
+      "path": "docs/reference/external/zed-remote-development-and-claude-code-remote-control.md",
+      "tags": [
+        "reference",
+        "external",
+        "cli",
+        "zed",
+        "claude-code",
+        "remote",
+        "agent-compute"
+      ],
+      "component": null,
+      "technology": "Zed remote development (SSH), Claude Code Remote Control",
+      "priority": null,
+      "milestone": null,
+      "source": "https://zed.dev/docs/remote-development ; https://code.claude.com/docs/en/remote-control ; https://code.claude.com/docs/en/env-vars",
+      "version": "Zed documentation as published 2026-12-15 (minimum Zed v0.159; example stable 0.217.3); Claude Code documentation as published 2026-12-15 (features up to v2.1.3xx named in it)",
+      "headings": [
+        "Zed remote development and Claude Code Remote Control: what a headless server needs",
+        "Purpose",
+        "Zed remote development (SSH)",
+        "Claude Code Remote Control",
+        "Claude Code temporary directory",
+        "Commands",
+        "Usage example",
+        "Known limitations",
+        "Verification"
+      ],
+      "relations": {
+        "related_implementations": [
+          "ansible/roles/agent_compute/tasks/base.yml",
+          "ansible/roles/agent_compute/defaults/main.yml",
+          "ansible/vars/agent-layout.yml"
+        ]
+      },
+      "backrefs": [
+        {
+          "from": "GUIDE-agent-compute",
+          "field": "related"
+        }
+      ]
     },
     {
       "id": "TASK-001",
@@ -25477,7 +25653,8 @@
       "REF-forgejo-runner-13-0-0-configuration-capacity-timeouts-contai",
       "REF-pgbackrest-2-60-s3-repository-on-garage-encryption-and-patro",
       "REF-proxmox-backup-server-4-2-unattended-installation-proxmox-ba",
-      "REF-systemd-resolved-257-server-switching-and-routing-domains"
+      "REF-systemd-resolved-257-server-switching-and-routing-domains",
+      "REF-zed-remote-development-and-claude-code-remote-control"
     ],
     "decision": [
       "ADR-001",
@@ -25516,6 +25693,7 @@
     ],
     "guide": [
       "GUIDE-adding-a-service",
+      "GUIDE-agent-compute",
       "GUIDE-agent-worker-rules",
       "GUIDE-alerts",
       "GUIDE-charcoal-titanium-the-shared-design-system-and-each-service",
@@ -25806,9 +25984,13 @@
       "ADR-004",
       "TASK-011"
     ],
+    "agent-compute": [
+      "REF-zed-remote-development-and-claude-code-remote-control"
+    ],
     "agents": [
       "ADR-021",
       "ADR-031",
+      "GUIDE-agent-compute",
       "GUIDE-agent-worker-rules",
       "GUIDE-engineering-orchestration",
       "M016",
@@ -25984,6 +26166,7 @@
     "claude-code": [
       "GUIDE-engineering-orchestration",
       "REF-claude-code-2-1-335-cleanupperioddays-and-what-bounds-a-work",
+      "REF-zed-remote-development-and-claude-code-remote-control",
       "TASK-047"
     ],
     "cleanup": [
@@ -25995,7 +26178,8 @@
       "REF-forgejo-runner-13-0-0-configuration-capacity-timeouts-contai",
       "REF-pgbackrest-2-60-s3-repository-on-garage-encryption-and-patro",
       "REF-proxmox-backup-server-4-2-unattended-installation-proxmox-ba",
-      "REF-systemd-resolved-257-server-switching-and-routing-domains"
+      "REF-systemd-resolved-257-server-switching-and-routing-domains",
+      "REF-zed-remote-development-and-claude-code-remote-control"
     ],
     "cluster": [
       "ADR-010",
@@ -26187,7 +26371,8 @@
       "REF-wiki-js-3-4-requirements-container-settings-and-migration-fr",
       "REF-wiki-js-3-5-git-storage-navigation-and-metrics",
       "REF-wiki-js-3-8-1-text-in-braces-markdown-it-mdc-and-markdown-it",
-      "REF-windmill-1-864-schedule-failure-handling-and-the-victoriamet"
+      "REF-windmill-1-864-schedule-failure-handling-and-the-victoriamet",
+      "REF-zed-remote-development-and-claude-code-remote-control"
     ],
     "flux": [
       "ADR-006"
@@ -26260,6 +26445,7 @@
     ],
     "guide": [
       "GUIDE-adding-a-service",
+      "GUIDE-agent-compute",
       "GUIDE-agent-worker-rules",
       "GUIDE-alerts",
       "GUIDE-charcoal-titanium-the-shared-design-system-and-each-service",
@@ -26534,6 +26720,7 @@
     ],
     "migration": [
       "ADR-001",
+      "GUIDE-agent-compute",
       "GUIDE-openproject-migration",
       "REF-wiki-js-3-4-requirements-container-settings-and-migration-fr",
       "TASK-005",
@@ -26677,6 +26864,7 @@
       "ADR-027",
       "ADR-030",
       "ADR-031",
+      "GUIDE-agent-compute",
       "GUIDE-agent-worker-rules",
       "GUIDE-engineering-orchestration",
       "GUIDE-openproject-cutover-runbook",
@@ -26896,6 +27084,7 @@
       "ADR-029"
     ],
     "pve-compute": [
+      "GUIDE-agent-compute",
       "GUIDE-validation-guest-the-merge-gate-s-steps-units-on-pve-compute"
     ],
     "pve-core": [
@@ -26996,7 +27185,8 @@
       "REF-wiki-js-3-4-requirements-container-settings-and-migration-fr",
       "REF-wiki-js-3-5-git-storage-navigation-and-metrics",
       "REF-wiki-js-3-8-1-text-in-braces-markdown-it-mdc-and-markdown-it",
-      "REF-windmill-1-864-schedule-failure-handling-and-the-victoriamet"
+      "REF-windmill-1-864-schedule-failure-handling-and-the-victoriamet",
+      "REF-zed-remote-development-and-claude-code-remote-control"
     ],
     "registry": [
       "TASK-114"
@@ -27012,6 +27202,9 @@
       "GUIDE-name-resolution-on-guests",
       "TASK-091",
       "TASK-106"
+    ],
+    "remote": [
+      "REF-zed-remote-development-and-claude-code-remote-control"
     ],
     "renovate": [
       "ARCH-dokulab-program",
@@ -27300,6 +27493,7 @@
     ],
     "workstation": [
       "ADR-009",
+      "GUIDE-agent-compute",
       "GUIDE-handoff",
       "TASK-028",
       "TASK-048",
@@ -27307,6 +27501,9 @@
       "TASK-119",
       "TASK-120",
       "TASK-122"
+    ],
+    "zed": [
+      "REF-zed-remote-development-and-claude-code-remote-control"
     ]
   },
   "broken_references": []
