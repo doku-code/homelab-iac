@@ -1,0 +1,4 @@
+# ripgrep and fd read this file even where .gitignore is switched off (rg -u); -uu also disables it.
+# These trees are not the repository: .local/ holds old worktrees (133,000 files), .venv/ the environment.
+.local/
+.venv/

@@ -111,10 +111,9 @@ def definitions():
         pass
     # The scope: the k3s servers and the Proxmox hosts that run them, from the k3s root's declaration.
     declared = P.cluster_hosts()
-    assert declared == {"k3s-server-01": "pve-compute", "k3s-server-02": "pve-core", "k3s-server-03": "pve-lab"}, declared
+    assert declared == {"k3s-server-01": "pve-management", "k3s-server-02": "pve-core", "k3s-server-03": "pve-lab"}, declared
     assert set(declared) == {n["metadata"]["name"] for n in NODES["items"]}, "the declaration names the nodes the API reports"
     assert all(re.fullmatch(r"k3s-server-.+", n) for n in declared), "the k3s alerts' node=~\"k3s-server-.+\""
-    assert "pve-management" not in declared.values()
     try:
         P.cluster_hosts("nodes = {}\n")
         raise AssertionError("an empty declaration must refuse")
@@ -202,12 +201,14 @@ def scenarios():
         (alert("PBSDown", "critical", state="unprocessed"), 1, "PBSDown firing (critical)"),
         (alert("PBSDown", "critical", state="suppressed"), 1, "PBSDown firing (critical)"),
         (alert("PostgresMemberMissing", "warning", "postgresql-02"), 0, "alert PostgresMemberMissing postgresql-02 (warning, active): noted"),
-        # The host scope: pve-management runs no k3s server (its standing memory alerts, live 2026-12-08).
-        (alert("MemoryAvailableLow", "warning", "pve-management"), 0, "alert MemoryAvailableLow pve-management (warning, active): noted"),
+        # The host scope: pve-compute runs no k3s server since k3s-server-01 moved to pve-management (WP #594).
+        (alert("MemoryAvailableLow", "warning", "pve-compute"), 0, "alert MemoryAvailableLow pve-compute (warning, active): noted"),
         # Its critical form too, silenced or not: a capacity alert outside its scope measures a machine the run puts
         # no load on, and must not block a run in k3s (operator, 2026-12-08; it refused as "critical" before).
-        (alert("MemoryAvailableCritical", "critical", "pve-management", silenced=True), 0, "noted (outside the run's scope)"),
-        (alert("MemoryAvailableCritical", "critical", "pve-management"), 0, "noted (outside the run's scope)"),
+        (alert("MemoryAvailableCritical", "critical", "pve-compute", silenced=True), 0, "noted (outside the run's scope)"),
+        (alert("MemoryAvailableCritical", "critical", "pve-compute"), 0, "noted (outside the run's scope)"),
+        # pve-management runs k3s-server-01 since 2026-12-15: its memory alerts are in the scope now.
+        (alert("MemoryAvailableLow", "warning", "pve-management"), 1, "MemoryAvailableLow pve-management firing (capacity)"),
         (alert("DiskAlmostFull", "warning", "pve-core"), 0, "noted (outside the run's scope)"),      # scope "nodes": a host is outside
         (alert("MemoryAvailableCritical", "critical", "pve-core"), 1, "MemoryAvailableCritical pve-core firing (capacity)"),
         (alert("CpuSaturated", "critical", "pve-management"), 1, "CpuSaturated pve-management firing (critical)"),   # not a scoped alert: rule (b) stands

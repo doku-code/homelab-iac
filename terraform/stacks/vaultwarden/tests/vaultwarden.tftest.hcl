@@ -10,7 +10,8 @@ override_resource {
 variables {
   proxmox_endpoint = "https://pve-management.invalid:8006/"
   ssh_public_key   = null
-  container        = { node = "pve-compute", vm_id = 309, name = "mgmt-vault-01", ipv4 = "192.168.0.31/24", cores = 1, memory = 512, swap = 256, disk_gb = 6 }
+  disk_datastore   = "mgmt-vms"
+  container        = { node = "pve-management", vm_id = 309, name = "mgmt-vault-01", ipv4 = "192.168.0.31/24", cores = 1, memory = 512, swap = 256, disk_gb = 6 }
   template = {
     url    = "http://download.proxmox.com/images/system/debian-13-standard_13.6-1_amd64.tar.zst"
     sha512 = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
@@ -22,7 +23,8 @@ run "one_container_for_the_password_manager" {
   assert {
     condition = (
       module.vault.container.vm_id == 309 &&
-      module.vault.container.node_name == "pve-compute" &&
+      module.vault.container.node_name == "pve-management" &&
+      module.vault.container.disk[0].datastore_id == "mgmt-vms" &&
       module.vault.container.unprivileged &&
       module.vault.container.start_on_boot &&
       module.vault.container.features[0].nesting &&
@@ -31,7 +33,7 @@ run "one_container_for_the_password_manager" {
       proxmox_download_file.template.file_name == "vault-debian-13-standard_13.6-1_amd64.tar.zst" &&
       output.ansible_inventory.all.children.vaultwarden.hosts["mgmt-vault-01"].ansible_host == "192.168.0.31"
     )
-    error_message = "mgmt-vault-01 is the unprivileged container 309 at .31, started at boot, from this root's own template copy."
+    error_message = "mgmt-vault-01 is the unprivileged container 309 at .31 on pve-management (mgmt-vms), started at boot, from this root's own template copy."
   }
 }
 
@@ -54,6 +56,7 @@ run "rejects_old_environment" {
 run "lab_vms_on_pve_compute" {
   command = plan
   variables {
+    container      = { node = "pve-compute", vm_id = 309, name = "mgmt-vault-01", ipv4 = "192.168.0.31/24", cores = 1, memory = 512, swap = 256, disk_gb = 6 }
     disk_datastore = "lab-vms"
   }
   assert {
@@ -66,6 +69,14 @@ run "rejects_core_vms_outside_pve_core" {
   command = plan
   variables {
     disk_datastore = "core-vms"
+  }
+  expect_failures = [var.disk_datastore]
+}
+
+run "rejects_mgmt_vms_outside_pve_management" {
+  command = plan
+  variables {
+    container = { node = "pve-compute", vm_id = 309, name = "mgmt-vault-01", ipv4 = "192.168.0.31/24", cores = 1, memory = 512, swap = 256, disk_gb = 6 }
   }
   expect_failures = [var.disk_datastore]
 }

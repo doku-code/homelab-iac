@@ -26,12 +26,13 @@ variable "nodes" {
     nic_firewall = optional(bool, true)
     # Storage of this node's disk and cloud-init drive when it is not var.disk_datastore: since the boot disk change of
     # 2026-12-06 pve-compute keeps its guests on lab-vms and pve-core on core-vms (their service NVMe); the boot
-    # disks carry Proxmox only. Other nodes keep local-lvm.
+    # disks carry Proxmox only. pve-management keeps its guests on mgmt-vms (the thin pool on vg_mgmt_vms). Other
+    # nodes keep local-lvm.
     disk_datastore = optional(string)
   }))
   validation {
-    condition     = alltrue([for n in values(var.nodes) : (n.disk_datastore != "lab-vms" || n.node == "pve-compute") && (n.disk_datastore != "core-vms" || n.node == "pve-core")])
-    error_message = "lab-vms exists on pve-compute only, core-vms on pve-core only."
+    condition     = alltrue([for n in values(var.nodes) : (n.disk_datastore != "lab-vms" || n.node == "pve-compute") && (n.disk_datastore != "core-vms" || n.node == "pve-core") && (n.disk_datastore != "mgmt-vms" || n.node == "pve-management")])
+    error_message = "lab-vms exists on pve-compute only, core-vms on pve-core only, mgmt-vms on pve-management only."
   }
   validation {
     condition     = alltrue([for n in values(var.nodes) : contains(["x86-64-v2-AES", "x86-64-v3"], n.cpu_type) && n.nic_queues >= 0 && n.nic_queues <= n.cores])
@@ -46,8 +47,9 @@ variable "nodes" {
     error_message = "At least one k3s server is required."
   }
   validation {
-    condition     = alltrue([for n in values(var.nodes) : contains(["pve-core", "pve-infra", "pve-lab", "pve-compute"], n.node)])
-    error_message = "k3s VMs run on pve-core, pve-infra, pve-lab or pve-compute; pve-management hosts the workstation."
+    # pve-management joined on 2026-12-15, when k3s-server-01 moved there from pve-compute (WP #594).
+    condition     = alltrue([for n in values(var.nodes) : contains(["pve-management", "pve-core", "pve-infra", "pve-lab", "pve-compute"], n.node)])
+    error_message = "k3s VMs run on nodes of doku-lab: pve-management, pve-core, pve-infra, pve-lab or pve-compute."
   }
   validation {
     condition     = alltrue([for n in values(var.nodes) : contains(["server", "agent"], n.role)])
