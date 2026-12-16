@@ -16,6 +16,7 @@ editor: markdown
 | Document | Status | Summary |
 |----------|--------|---------|
 | [Adding a service](/docs/guides/adding-a-service) | current | Where a new service's deployment goes, and the service integration contract as the checklist its change and its task must meet |
+| [agent-compute-01: the headless orchestration VM](/docs/guides/agent-compute) | draft | agent-compute-01, the headless orchestration VM on pve-compute: deployment, /srv/agents layout, toolchain inventory, access from the Mac, and the migration runbook from mgmt-control-01 |
 | [Project agent contract](/docs/guides/agent-worker-rules) | current | The provider-neutral contract every project agent and delegated worker follows: discovery, claim, report, block, resume, recovery and security rules. |
 | [Alerts: what fires, what to read first](/docs/guides/alerts) | current | What the alerts added after the 2026-12-07 outage mean and what to read first, the inhibitions, Kubernetes rules without kube-state-metrics, the safe delivery test, the platform's own metrics. |
 | [Charcoal Titanium](/docs/guides/charcoal-titanium-the-shared-design-system-and-each-service) | current | The design tokens, the preview, what each service takes from them and how, how to change, deploy and undo a theme. |
