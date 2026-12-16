@@ -8,17 +8,17 @@ tags:
 - home-assistant
 - smart-home
 editor: markdown
-date: '2026-12-03T00:00:00.000Z'
+date: '2026-12-15T00:00:00.000Z'
 dateCreated: '2026-11-30T00:00:00.000Z'
 ---
 
 # Home Assistant
 
-> **ID:** GUIDE-home-assistant-the-vm-first-sign-in-devices-backups-and-rest · **Type:** guide · **Status:** current · **Updated:** 2026-12-03 · **Source:** Homelab/homelab-iac · commit [e1bc284937da](https://git.doku-lab.net/Homelab/homelab-iac/src/commit/e1bc284937daf60e836a58c06c5da0c3d85434b3/docs/guides/home-assistant-the-vm-first-sign-in-devices-backups-and-rest.md) · `docs/guides/home-assistant-the-vm-first-sign-in-devices-backups-and-rest.md` · [on main](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/docs/guides/home-assistant-the-vm-first-sign-in-devices-backups-and-rest.md)
+> **ID:** GUIDE-home-assistant-the-vm-first-sign-in-devices-backups-and-rest · **Type:** guide · **Status:** current · **Updated:** 2026-12-15 · **Source:** Homelab/homelab-iac · commit [2873a9d441a1](https://git.doku-lab.net/Homelab/homelab-iac/src/commit/2873a9d441a1754e40e5c9a0b85eeaa159cd261b/docs/guides/home-assistant-the-vm-first-sign-in-devices-backups-and-rest.md) · `docs/guides/home-assistant-the-vm-first-sign-in-devices-backups-and-rest.md` · [on main](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/docs/guides/home-assistant-the-vm-first-sign-in-devices-backups-and-rest.md)
 >
 > **Related:** [TASK-040 — Home Assistant OS on pve-management: a dedicated VM for home automation](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/tasks/TASK-040-home-assistant-os-on-pve-management-a-dedicated-vm-for-home.md) · [ADR-011: k3s first, Argo CD for GitOps, Headlamp for administration](/docs/decisions/adr-011-k3s-first-argocd-headlamp) · [ADR-016: NetBox is the inventory and IPAM source of truth, populated from Git and read-only discovery](/docs/decisions/adr-016-netbox-is-the-inventory-and-ipam-source-of-truth-populated-f) · [ADR-017: Authentik is the single sign-on of the platform, declared in Git, never a bootstrap dependency](/docs/decisions/adr-017-authentik-is-the-single-sign-on-of-the-platform-declared-in)
 
-`home-assistant-01` is the home automation hub: VM 390 on `pve-management`, Home Assistant OS, at
+`home-assistant-01` is the home automation hub: VM 390 on `pve-infra` (since 2026-12-14; `pve-management` before), Home Assistant OS, at
 `192.168.0.91`.
 
 | Address | Path | Use |
@@ -60,7 +60,7 @@ refuses to destroy it (`prevent_destroy`). Never rebuild the VM to update Home A
 | Address, resolvers and IPv6 state as the guest reports them | `make home-assistant-status` |
 | Offline checks | `make home-assistant-check` |
 | Set the fixed address again (after a restore to a fresh VM) | `make home-assistant-network HOME_ASSISTANT_NETWORK_APPROVED=yes` |
-| A command inside the guest, from `pve-management` | `qm guest exec 390 -- ha info` (`ha core logs`, `ha supervisor logs`, `ha backups list`) |
+| A command inside the guest, from `pve-infra` | `qm guest exec 390 -- ha info` (`ha core logs`, `ha supervisor logs`, `ha backups list`) |
 
 A first deployment is four steps, listed above the targets in the `Makefile`: image, plan, apply, network.
 `scripts/haos-image.sh` downloads the release asset on the node, compares its SHA256 with the pinned one and
@@ -122,7 +122,7 @@ Rules:
 | Path to the Wi-Fi | one flat LAN: the VM's bridge (no Proxmox firewall, unknown multicast flooded), the switch, the access points. No VLAN, no mDNS reflector |
 
 Repeat the checks: `make home-assistant-status` (address and IPv6);
-`qm guest exec 390 -- ha apps info core_matter_server` and `ha apps logs core_matter_server` on `pve-management`.
+`qm guest exec 390 -- ha apps info core_matter_server` and `ha apps logs core_matter_server` on `pve-infra`.
 
 ### Owner's steps
 
@@ -240,7 +240,7 @@ did not exit (a zombie in `io_ring_exit_work`, the kernel's io_uring teardown), 
 and every Docker command blocked: Home Assistant was down until the VM was reset (`qm reboot` could not finish,
 `qm reset 390`; back in 35 s, all four bulbs reconnected, the recorder noted an unclean shutdown). Kernel
 `6.18.58-haos`. If Settings > System > Restart or an update ever leaves the interface down for more than five
-minutes and `qm guest exec 390 -- ha core info` times out, the same applies: `qm reset 390` on `pve-management`.
+minutes and `qm guest exec 390 -- ha core info` times out, the same applies: `qm reset 390` on `pve-infra`.
 Pushes now only reload; watch the next Home Assistant OS release notes.
 
 ## Backups and restore

@@ -9,13 +9,13 @@ tags:
 - network
 - proxmox
 editor: markdown
-date: '2026-12-02T00:00:00.000Z'
+date: '2026-12-15T00:00:00.000Z'
 dateCreated: '2026-11-21T00:00:00.000Z'
 ---
 
 # Bursts of full-size frames are lost on the way into the Intel I219 hosts
 
-> **ID:** ISSUE-bursts-of-full-size-frames-are-lost-on-the-way-into-the-inte · **Type:** known-issue · **Status:** open · **Updated:** 2026-12-02 · **Source:** Homelab/homelab-iac · commit [e118cd1c8f07](https://git.doku-lab.net/Homelab/homelab-iac/src/commit/e118cd1c8f07483ab4728445e890571ae9a795de/docs/issues/bursts-of-full-size-frames-are-lost-on-the-way-into-the-inte.md) · `docs/issues/bursts-of-full-size-frames-are-lost-on-the-way-into-the-inte.md` · [on main](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/docs/issues/bursts-of-full-size-frames-are-lost-on-the-way-into-the-inte.md)
+> **ID:** ISSUE-bursts-of-full-size-frames-are-lost-on-the-way-into-the-inte · **Type:** known-issue · **Status:** open · **Updated:** 2026-12-15 · **Source:** Homelab/homelab-iac · commit [60757def407c](https://git.doku-lab.net/Homelab/homelab-iac/src/commit/60757def407c9a28a974b3b62aca2e015d6e7564/docs/issues/bursts-of-full-size-frames-are-lost-on-the-way-into-the-inte.md) · `docs/issues/bursts-of-full-size-frames-are-lost-on-the-way-into-the-inte.md` · [on main](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/docs/issues/bursts-of-full-size-frames-are-lost-on-the-way-into-the-inte.md)
 
 ## Description
 
@@ -80,8 +80,12 @@ which had the same port and the same symptom, no longer shows it since it uses i
 
 Everything received by guests and services on those two hosts from a faster or burstier sender: `storage-01`
 and `pg-01` on `pve-core` (volumes and database of the k3s workloads on the other nodes), `k3s-server-02`, the
-workstation VM and `ts-router-02` on `pve-management`, guest migrations and backups into either host.
-Throughput collapses rather than connections failing, so nothing reports an error.
+workstation VM, `mgmt-secrets-01` (Phase), `mgmt-vault-01` (Vaultwarden) and `k3s-server-01` on `pve-management`
+(since 2026-12-14/15; `ts-router-02`, `infra-observability-01` and `home-assistant-01` moved from it to `pve-infra` on
+2026-12-14, WP #594), guest migrations and backups into either host. Throughput collapses rather than connections
+failing, so nothing reports an error. While this is open, `k3s-server-01` is labelled `buffer`
+(`services/scheduling/placement.yaml`): no application workload prefers it, they prefer `k3s-server-02`; it remains an
+etcd member and still runs the system pods.
 
 ## Workaround
 

@@ -14,7 +14,7 @@ dateCreated: '2026-11-25T00:00:00.000Z'
 
 # homelab-iac
 
-> **ID:** GUIDE-home · **Type:** guide · **Status:** current · **Updated:** 2026-12-07 · **Source:** Homelab/homelab-iac · commit [72a0a418dc45](https://git.doku-lab.net/Homelab/homelab-iac/src/commit/72a0a418dc456caf9c69e64057e5dc0c09fef3c8/docs/home.md) · `docs/home.md` · [on main](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/docs/home.md)
+> **ID:** GUIDE-home · **Type:** guide · **Status:** current · **Updated:** 2026-12-07 · **Source:** Homelab/homelab-iac · commit [2873a9d441a1](https://git.doku-lab.net/Homelab/homelab-iac/src/commit/2873a9d441a1754e40e5c9a0b85eeaa159cd261b/docs/home.md) · `docs/home.md` · [on main](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/docs/home.md)
 >
 > **Related:** [homelab-iac — project vision and overview](/docs/project-overview) · [Target homelab platform architecture](/docs/architecture/platform) · [Current handoff and next steps](/docs/handoff)
 
@@ -61,9 +61,6 @@ flowchart TB
   subgraph pve_compute["pve-compute · 192.168.0.14"]
     deploy_runner_01["deploy-runner-01<br/>Deployment runner"]
     ci_runner_01["ci-runner-01<br/>CI runner"]
-    mgmt_secrets_01["mgmt-secrets-01<br/>Secret store"]
-    mgmt_vault_01["mgmt-vault-01<br/>Password manager"]
-    k3s_server_01["k3s-server-01<br/>k3s server"]
     storage_01["storage-01<br/>Storage"]
     pg_03["pg-03<br/>PostgreSQL"]
   end
@@ -75,12 +72,15 @@ flowchart TB
     infra_edge_02["infra-edge-02<br/>Edge proxy"]
   end
   subgraph pve_infra["pve-infra · 192.168.0.12"]
+    ts_router_02["ts-router-02<br/>Tailscale router"]
+    infra_observability_01["infra-observability-01<br/>Observability"]
     infra_edge_01["infra-edge-01<br/>Edge proxy"]
     jellyfin["jellyfin<br/>Media"]
     seerr["seerr<br/>Media"]
     radarr["radarr<br/>Media"]
     sonarr["sonarr<br/>Media"]
     prowlarr["prowlarr<br/>Media"]
+    home_assistant_01["home-assistant-01<br/>Home automation"]
   end
   subgraph pve_lab["pve-lab · 192.168.0.16"]
     k3s_server_03["k3s-server-03<br/>k3s server"]
@@ -91,9 +91,9 @@ flowchart TB
   end
   subgraph pve_management["pve-management · 192.168.0.10"]
     mgmt_control_01["mgmt-control-01<br/>Admin workstation"]
-    ts_router_02["ts-router-02<br/>Tailscale router"]
-    infra_observability_01["infra-observability-01<br/>Observability"]
-    home_assistant_01["home-assistant-01<br/>Home automation"]
+    mgmt_secrets_01["mgmt-secrets-01<br/>Secret store"]
+    mgmt_vault_01["mgmt-vault-01<br/>Password manager"]
+    k3s_server_01["k3s-server-01<br/>k3s server"]
   end
   switch["switch · 192.168.0.3<br/>Switch"]
   subgraph truenas["truenas · 192.168.0.13"]

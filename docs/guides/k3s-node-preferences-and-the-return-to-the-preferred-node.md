@@ -8,13 +8,13 @@ tags:
 - k3s
 - scheduling
 editor: markdown
-date: '2026-12-14T00:00:00.000Z'
+date: '2026-12-15T00:00:00.000Z'
 dateCreated: '2026-12-13T00:00:00.000Z'
 ---
 
 # k3s node preferences and the return to the preferred node
 
-> **ID:** GUIDE-k3s-node-preferences-and-the-return-to-the-preferred-node · **Type:** guide · **Status:** current · **Updated:** 2026-12-14 · **Source:** Homelab/homelab-iac · commit [098f5759632e](https://git.doku-lab.net/Homelab/homelab-iac/src/commit/098f5759632e9b2d215ea9421f7b020be948174a/docs/guides/k3s-node-preferences-and-the-return-to-the-preferred-node.md) · `docs/guides/k3s-node-preferences-and-the-return-to-the-preferred-node.md` · [on main](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/docs/guides/k3s-node-preferences-and-the-return-to-the-preferred-node.md)
+> **ID:** GUIDE-k3s-node-preferences-and-the-return-to-the-preferred-node · **Type:** guide · **Status:** current · **Updated:** 2026-12-15 · **Source:** Homelab/homelab-iac · commit [60757def407c](https://git.doku-lab.net/Homelab/homelab-iac/src/commit/60757def407c9a28a974b3b62aca2e015d6e7564/docs/guides/k3s-node-preferences-and-the-return-to-the-preferred-node.md) · `docs/guides/k3s-node-preferences-and-the-return-to-the-preferred-node.md` · [on main](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/docs/guides/k3s-node-preferences-and-the-return-to-the-preferred-node.md)
 >
 > **Related:** [Kubernetes descheduler 0.37.0: node affinity plugin, evictor and limits](/docs/reference/external/kubernetes-descheduler-0-37-0-node-affinity-plugin-evictor-a) · [ADR-011: k3s first, Argo CD for GitOps, Headlamp for administration](/docs/decisions/adr-011-k3s-first-argocd-headlamp) · [ADR-021: autonomous engineering program, standing authorization and repository organizations](/docs/decisions/adr-021-autonomous-engineering-program-standing-authorization-approv)
 
@@ -38,8 +38,18 @@ application there carries its reason (`why`). The k3s role labels each node `dok
 | Node | Host | Memory | Slot | Applications homed there |
 |------|------|--------|------|--------------------------|
 | k3s-server-02 | pve-core | 12 GB | `core` | OpenProject, Homepage, Wiki.js, Headlamp |
-| k3s-server-01 | pve-compute | 8 GB, 6 cores | `compute` | Windmill, NetBox, monitoring (Alloy, kube-state-metrics, TrueNAS exporters), Renovate runs |
+| k3s-server-01 | pve-management | 8 GB, 6 cores | `buffer` (normally `compute`) | none while `pve-management`'s port is faulty (below); normally Windmill, NetBox, monitoring (Alloy, kube-state-metrics, TrueNAS exporters), Renovate runs |
 | k3s-server-03 | pve-lab | 8 GB | `buffer` | none: pve-lab is the buffer host, last choice |
+
+**Temporary: the `compute` slot is vacant** (WP #594). `k3s-server-01` moved from `pve-compute` to `pve-management`
+on 2026-12-15, whose network port loses inbound frames ([known
+issue](../issues/bursts-of-full-size-frames-are-lost-on-the-way-into-the-inte.md)). Its slot in `placement.yaml` is
+`buffer`, so the applications homed on `compute` find no node scoring 110 and take the 10 of `k3s-server-02`; the
+descheduler returns what runs on `k3s-server-01` there. The workloads' affinity blocks are unchanged. `k3s-server-02`
+then carries both homes: 5008 + 2640 MiB of requests on 12 GB, within the two budgets (5120 + 3584 MiB), which is the
+case the budgets were sized for (the other main node away). Renovate's run cannot land beside OpenProject's web pod
+and goes to a buffer. To end it: set `slot: compute` back on that line, merge, then run `make k3s-cluster-configure` so the role
+relabels the node.
 
 Every workload gets the same two terms: weight 100 for its slot, weight 10 for "any node but the buffer". A node
 therefore scores 110, 10 or 0. The split follows memory: OpenProject, the largest consumer, is on the 12 GB node, and

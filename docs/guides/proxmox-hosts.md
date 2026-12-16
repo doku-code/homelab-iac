@@ -9,13 +9,13 @@ tags:
 - storage
 - opentofu
 editor: markdown
-date: '2026-12-09T00:00:00.000Z'
+date: '2026-12-15T00:00:00.000Z'
 dateCreated: '2026-12-06T00:00:00.000Z'
 ---
 
 # Proxmox hosts
 
-> **ID:** GUIDE-proxmox-hosts · **Type:** guide · **Status:** current · **Updated:** 2026-12-09 · **Source:** Homelab/homelab-iac · commit [b6c9aaf3d559](https://git.doku-lab.net/Homelab/homelab-iac/src/commit/b6c9aaf3d559d2881216d482c8c7d7255f2c1a36/docs/guides/proxmox-hosts.md) · `docs/guides/proxmox-hosts.md` · [on main](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/docs/guides/proxmox-hosts.md)
+> **ID:** GUIDE-proxmox-hosts · **Type:** guide · **Status:** current · **Updated:** 2026-12-15 · **Source:** Homelab/homelab-iac · commit [2873a9d441a1](https://git.doku-lab.net/Homelab/homelab-iac/src/commit/2873a9d441a1754e40e5c9a0b85eeaa159cd261b/docs/guides/proxmox-hosts.md) · `docs/guides/proxmox-hosts.md` · [on main](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/docs/guides/proxmox-hosts.md)
 >
 > **Related:** [New Proxmox cluster inventory](/docs/investigations/new-proxmox-cluster-inventory) · [Current handoff and next steps](/docs/handoff) · [bpg/proxmox 0.112.0: NFS storage, download_file and datastores](/docs/reference/external/bpg-proxmox-0-112-shared-nfs-storage-and-download-file) · [ADR-012: External NVMe-backed Kubernetes storage, TrueNAS for backups, Ceph later](/docs/decisions/adr-012-external-nvme-storage-truenas-backups) · [Adding a service](/docs/guides/adding-a-service)
 
@@ -33,7 +33,7 @@ only, and a second NVMe for the guests; `pve-management` got a second NVMe on 20
 |------|---------------|-----------|-------------|
 | `pve-core` | **`core-vms`** (lvmthin, `nodes pve-core`) | Samsung 970 EVO 1 TB, VG `vg_core_vms`, thin pool 907 GiB | 168 GiB on the 256 GB boot disk: no guest |
 | `pve-compute` | **`lab-vms`** (lvmthin, `nodes pve-compute`) | Samsung 990 PRO 2 TB, VG `vg_lab_vms` | 144 GiB on the 256 GB boot disk: no guest |
-| `pve-management` | **`mgmt-vms`** (lvmthin, `nodes pve-management`) | Samsung PM981a 256 GB (added 2026-12-09), VG `vg_mgmt_vms`, thin pool 218 GiB: `mgmt-control-01` | on the 256 GB boot disk: still holds the node's three other guests |
+| `pve-management` | **`mgmt-vms`** (lvmthin, `nodes pve-management`) | Samsung PM981a 256 GB (added 2026-12-09), VG `vg_mgmt_vms`, thin pool 218 GiB: `mgmt-control-01`, and since 2026-12-14/15 `mgmt-vault-01`, `mgmt-secrets-01`, `k3s-server-01` (WP #594) | on the 256 GB boot disk: no guest (its three former guests moved to `pve-infra` on 2026-12-14) |
 | `pve-infra` | `local-lvm` | its only disk (256 GB SATA) | |
 | `pve-lab` | `local-lvm` | its only disk (512 GB) | |
 
