@@ -221,7 +221,7 @@ classes:
     verified: false
     owner: operator
     restarts: >-
-      No automatic reboot. agent-compute-01 (#595, not applied yet) takes over the lead, the workers, the merge gate's
+      No automatic reboot. agent-compute-01 (#595, applied 2026-12-16) takes over the lead, the workers, the merge gate's
       local runs and the orchestration's timers from mgmt-control-01: a reboot stops every session; reboot between
       sessions, never during a gate run.
     window: none defined

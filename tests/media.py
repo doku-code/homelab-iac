@@ -98,8 +98,9 @@ def test_firewall():
         text = render("firewall.nft.j2", name)
         (rule,) = [line for line in text.splitlines() if f"tcp dport {port} accept" in line]
         sources = set(re.search(r"\{ (.+) \}", rule).group(1).split(", "))
-        assert sources == {"192.168.0.40/29", "192.168.0.48/31", "192.168.0.39/32"} | {f"{a}/32" for a in SERVICES.values()}, sources
+        assert sources == {"192.168.0.40/29", "192.168.0.48/31", "192.168.0.39/32", "192.168.0.30/32"} | {f"{a}/32" for a in SERVICES.values()}, sources
         assert lan not in rule, "the tools answer Traefik (after Authentik), each other and the workstation only"
+        assert all(s.endswith("/32") for s in sources - {"192.168.0.40/29", "192.168.0.48/31"}), "one host each"
         assert f"ip saddr {lan} tcp dport 22 accept" in text and "8080" not in text
 
 

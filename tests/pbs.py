@@ -1098,7 +1098,7 @@ def coverage():
     """Every guest of the cluster once: in a job or excluded with a reason; the Windows VMs excluded."""
     listed = [g for job in JOBS["jobs"] for g in job["guests"]] + JOBS["excluded"]
     vmids = [g["vmid"] for g in listed]
-    assert len(vmids) == len(set(vmids)) == 31, len(vmids)
+    assert len(vmids) == len(set(vmids)) == 32, len(vmids)
     windows = {g["vmid"] for g in JOBS["excluded"] if g["name"].startswith(("w10-", "w11-"))}
     assert windows == {501, 502, 700, 701} and sum(g["gib"] for g in JOBS["excluded"] if g["vmid"] in windows) == 788
     assert all(g.get("reason") for g in JOBS["excluded"]) and all(g.get("why") for job in JOBS["jobs"] for g in job["guests"])
@@ -1106,7 +1106,7 @@ def coverage():
     # Recovery-critical (ADR-020, ADR-015) and management guests every night.
     assert {100, 308, 309, 354, 355, 361, 362, 363, 370, 371, 372, 373} <= daily and JOBS["jobs"][0]["schedule"] == "01:30"
     assert {g["vmid"] for g in JOBS["jobs"][1]["guests"]} == {381, 382, 383, 384, 385}, "the media containers"
-    assert round(sum(g["gib"] + g.get("data_gib", 0) for g in JOBS["jobs"][0]["guests"]), 1) == 841.2
+    assert round(sum(g["gib"] + g.get("data_gib", 0) for g in JOBS["jobs"][0]["guests"]), 1) == 937.2
 
 
 # Synthetic key material in the shape proxmox-backup-client writes (`key create --kdf none`): not a real key.
@@ -1349,7 +1349,7 @@ def proxmox(tmp):
         ("storage-create", "pbs-k3s", ("password", "encryption-key", "master-pubkey"))]
     assert [name for _, name, _, _ in cluster.held] == ["pbs-recovery-daily", "pbs-media-daily", "pbs-k3s-weekly"]
     assert f"storage pbs-k3s: to create on 192.168.0.15 (main, namespace doku-lab/k3s), to encrypt with {KEY_FP}, master public key to write" in cluster.lines
-    assert "job pbs-recovery-daily: to create (01:30, 17 guests): held until the key's recovery is verified (no record of the key's recovery)" in cluster.lines
+    assert "job pbs-recovery-daily: to create (01:30, 18 guests): held until the key's recovery is verified (no record of the key's recovery)" in cluster.lines
     assert f"storage pbs: to create on 192.168.0.15 (main, namespace doku-lab), to encrypt with {KEY_FP}, master public key to write" in cluster.lines
     # Nothing is written without every sensitive value; each refusal names the store's name for it.
     for missing, name in (("password", "PBS_DOKU_LAB_TOKEN_SECRET"), ("encryption-key", "PBS_DOKU_LAB_ENCRYPTION_KEY"),
@@ -1918,14 +1918,14 @@ def capacity():
     vms = sum(g["gib"] + g.get("data_gib", 0) for g in guests if g["kind"] == "qemu")
     assert sum(g.get("data_gib", 0) for g in guests) == 420, "pg-01..03 40 GiB each, storage-01 300 GiB"
     result = module.estimate(resources, JOBS, 500, config=config)
-    assert result["total"]["guests"] == 25 and [g["vmid"] for g in result["unlisted_guests"]] == [950]
+    assert result["total"]["guests"] == 26 and [g["vmid"] for g in result["unlisted_guests"]] == [950]
     assert abs(result["first_backup_gib"]["low"] - containers) < 0.2 and abs(result["first_backup_gib"]["high"] - containers - vms) < 0.5
     assert abs(result["total"]["allocated"] - sum(g["gib"] + g.get("data_gib", 0) for g in guests)) < 0.5, "second disks counted"
-    assert sum(n["guests"] for n in result["nodes"].values()) == 25 and set(result["nodes"]) == {"pve-management", "pve-core", "pve-infra", "pve-compute", "pve-lab"}
+    assert sum(n["guests"] for n in result["nodes"].values()) == 26 and set(result["nodes"]) == {"pve-management", "pve-core", "pve-infra", "pve-compute", "pve-lab"}
     assert result["allocation_from_maxdisk_only"] == [] and len(result["use_unknown"]) == sum(g["kind"] == "qemu" for g in guests)
     # Without the configuration: maxdisk (the boot disk), and the guests named.
     boot_only = module.estimate(resources, JOBS, 500)
-    assert boot_only["total"]["allocated"] < result["total"]["allocated"] - 419 and len(boot_only["allocation_from_maxdisk_only"]) == 25
+    assert boot_only["total"]["allocated"] < result["total"]["allocated"] - 419 and len(boot_only["allocation_from_maxdisk_only"]) == 26
     # A running VM's use comes from its agent (get-fsinfo): each device once, read-only images left out; no answer, unknown.
     fsinfo = {"result": [{"name": "sda1", "mountpoint": "/", "type": "ext4", "used-bytes": 6 * gib, "total-bytes": 20 * gib},
                          {"name": "sda1", "mountpoint": "/var/lib/x", "type": "ext4", "used-bytes": 6 * gib, "total-bytes": 20 * gib},
@@ -2001,7 +2001,7 @@ def capacity():
     assert "VM 361: use unknown, the agent reports no file system on scsi1" in text and "VM 308: use unknown, not running" in text
     assert "assumptions:" in text and "pbs-k3s-weekly: stored over first backup on the worst day" in text
     assert "no credit for deduplication across guests" in text
-    assert "  pbs-recovery-daily (daily, keep-last 3, keep-daily 7, keep-weekly 3, keep-monthly 1): 17 guests" in text
+    assert "  pbs-recovery-daily (daily, keep-last 3, keep-daily 7, keep-weekly 3, keep-monthly 1): 18 guests" in text
     assert "  pbs-k3s-weekly (weekly, keep-last 2): 3 guests" in text and "up to 2 snapshots, the oldest 7 days" in text
     # Every guest's use known (308 running, every agent reporting every disk, discard=on): a verdict.
     resources[[r.get("vmid") for r in resources].index(308)]["status"] = "running"
@@ -2694,7 +2694,7 @@ def main():
           "replaced only when said lost, namespaces per client), cluster registration (encrypted, jobs held until the key's "
           "recovery is recorded, pvesm/pvesh only, read-only API plan, no repointing, secrets on stdin), keys (created, "
           "recovered with the master key, copies compared by their bytes), restore test with the key drill on fakes, alert check (no existing lock, unlock checked), master key decrypted in memory and removed on failure, "
-          "capacity (PBS's prune selection, disks from the configuration, no verdict without every guest's use), coverage of the 30 guests, Make gates, backup alerts")
+          "capacity (PBS's prune selection, disks from the configuration, no verdict without every guest's use), coverage of the 32 guests, Make gates, backup alerts")
 
 
 if __name__ == "__main__":

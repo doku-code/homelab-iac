@@ -14,6 +14,7 @@ vaultwarden_database_host: 192.168.0.60
 vaultwarden_database_name: vaultwarden
 vaultwarden_database_user: vaultwarden
 vaultwarden_database_password: "{{ lookup('ansible.builtin.env', 'PG_APP_VAULTWARDEN_PASSWORD') }}"
-# Who may reach the service: the edge proxy pair and the workstation. People use https://vault.doku-lab.net.
+# Who may reach the service: the edge proxy pair, the workstation (.39) and its successor agent-compute-01 (.30,
+# #595) while both run; .39 goes with the workstation's retirement. People use https://vault.doku-lab.net.
 vaultwarden_lan: 192.168.0.0/24
-vaultwarden_clients: [192.168.0.72, 192.168.0.73, 192.168.0.39]
+vaultwarden_clients: [192.168.0.72, 192.168.0.73, 192.168.0.39, 192.168.0.30]

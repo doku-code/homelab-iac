@@ -84,7 +84,7 @@
   when: not ansible_check_mode or ansible_facts.getent_passwd[validation_guest_driver] is not none
 
 # Root-owned, outside the account's home: the account itself cannot add a key. restrict: no forwarding of ports, agents,
-# X11 or a tunnel, no pty; from=: the workstation only (the packet filter says the same).
+# X11 or a tunnel, no pty; from=: the lead's hosts only (the packet filter says the same).
 - name: Create the root-owned authorized keys directory
   ansible.builtin.file:
     path: /etc/ssh/authorized_keys
@@ -98,12 +98,12 @@
     dest: "/etc/ssh/authorized_keys/{{ validation_guest_driver }}"
     content: |
       # Managed by Ansible (roles/validation_guest). The lead holds the private half; nothing else may log in as {{ validation_guest_driver }}.
-      restrict,from="{{ validation_guest_lead_address }}" {{ validation_guest_driver_key }}
+      restrict,from="{{ validation_guest_lead_addresses | join(',') }}" {{ validation_guest_driver_key }}
     owner: root
     group: root
     mode: "0644"
 
-- name: Harden SSH (keys only, no forwarding, two accounts, from the workstation only)
+- name: Harden SSH (keys only, no forwarding, two accounts, from the lead's hosts only)
   ansible.builtin.copy:
     dest: /etc/ssh/sshd_config.d/10-validation-guest.conf
     content: |
@@ -119,7 +119,7 @@
       X11Forwarding no
       PermitTunnel no
       AuthorizedKeysFile /etc/ssh/authorized_keys/%u .ssh/authorized_keys
-      AllowUsers debian@{{ validation_guest_lead_address }} {{ validation_guest_driver }}@{{ validation_guest_lead_address }}
+      AllowUsers {{ (['debian', validation_guest_driver] | product(validation_guest_lead_addresses) | map('join', '@')) | join(' ') }}
     owner: root
     group: root
     mode: "0644"

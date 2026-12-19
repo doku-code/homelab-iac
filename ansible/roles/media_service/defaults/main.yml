@@ -13,10 +13,11 @@ media_checksums: {}
 
 media_ports: {jellyfin: 8096, seerr: 5055, radarr: 7878, sonarr: 8989, prowlarr: 9696}
 # Who may reach the service's port. Jellyfin and Seerr have their own sign-in and serve the LAN (TV and phone
-# apps); the three tools only answer Traefik (which puts Authentik in front), each other and the workstation.
+# apps); the three tools only answer Traefik (which puts Authentik in front), each other and the workstation: .39 and
+# its successor agent-compute-01 .30 (#595) while both run, one host each; .39 goes with the workstation's retirement.
 media_lan: 192.168.0.0/24
 media_ingress_sources: [192.168.0.40/29, 192.168.0.48/31]
-media_workstation: 192.168.0.39/32
+media_workstations: [192.168.0.39/32, 192.168.0.30/32]
 media_open_services: [jellyfin, seerr]
 
 media_test_movies: /data/media/test-movies

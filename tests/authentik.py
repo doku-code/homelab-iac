@@ -114,7 +114,7 @@ def role():
     forward = [line.strip() for line in firewall[firewall.index("chain forward"):].splitlines() if line.strip().startswith("iifname")]
     assert forward == ['iifname "eth0" ct state new tcp dport 6636 ip saddr != { 192.168.0.40/29, 192.168.0.48/31 } drop',
                        'iifname "eth0" ct state new tcp dport 6636 accept',
-                       'iifname "eth0" ct state new ip saddr != { 192.168.0.72, 192.168.0.73, 192.168.0.40/29, 192.168.0.39 } drop'], \
+                       'iifname "eth0" ct state new ip saddr != { 192.168.0.72, 192.168.0.73, 192.168.0.40/29, 192.168.0.39, 192.168.0.30 } drop'], \
         "LDAPS from the k3s nodes only; the HTTP port for the edge pair, the k3s servers and the workstation"
     assert defaults["authentik_ldap_clients"] == yaml.safe_load((ROOT / "ansible/vars/storage.yml").read_text())["nfs_server_clients"], \
         "the k3s nodes, as the other services name them"

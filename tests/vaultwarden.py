@@ -57,7 +57,8 @@ def main():
 
     firewall = render("firewall.nft.j2")
     assert "policy drop;" in firewall and "ip saddr 192.168.0.0/24 tcp dport 22 accept" in firewall
-    assert "ip saddr { 192.168.0.72, 192.168.0.73, 192.168.0.39 } tcp dport 8080 accept" in firewall, "the edge pair and the workstation only"
+    assert "ip saddr { 192.168.0.72, 192.168.0.73, 192.168.0.39, 192.168.0.30 } tcp dport 8080 accept" in firewall, \
+        "the edge pair, the workstation and agent-compute-01 only"
 
     tasks = {t["name"]: t for t in yaml.safe_load((ROLE / "tasks/main.yml").read_text())}
     for name in ("Check that the database password is in the environment", "Write the database address with its password"):

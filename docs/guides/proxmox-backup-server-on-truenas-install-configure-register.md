@@ -397,7 +397,7 @@ Without the token secret (Phase and the bundle both lost), root@pam on PBS can r
 
 | Job | Schedule | Guests | Provisioned |
 |---|---|---|---|
-| `pbs-recovery-daily` | daily 01:30 | 100 mgmt-control-01 (holds the only state of pve-management-control), 302 deploy-runner-01, 306/307 ts-router-01/02, 308 mgmt-secrets-01, 309 mgmt-vault-01, 350 storage-01, 354 infra-identity-01, 355 infra-observability-01, 361/362/363 pg-01..03, 370/371 dns-01/02, 372/373 infra-edge-01/02, 390 home-assistant-01 | 841 GiB (17 guests; 421 GiB of boot disks, plus the data disks of pg-01..03 and storage-01) |
+| `pbs-recovery-daily` | daily 01:30 | 100 mgmt-control-01 (holds the only state of pve-management-control), 300 agent-compute-01 (its successor, #595), 302 deploy-runner-01, 306/307 ts-router-01/02, 308 mgmt-secrets-01, 309 mgmt-vault-01, 350 storage-01, 354 infra-identity-01, 355 infra-observability-01, 361/362/363 pg-01..03, 370/371 dns-01/02, 372/373 infra-edge-01/02, 390 home-assistant-01 | 937 GiB (18 guests; 517 GiB of boot disks, plus the data disks of pg-01..03 and storage-01) |
 | `pbs-media-daily` | daily 03:00 | 381 jellyfin, 382 seerr, 383 radarr, 384 sonarr, 385 prowlarr | 64 GiB, 10.7 GiB used |
 | `pbs-k3s-weekly` | Sunday 02:30 | 310/311/312 k3s-server-01..03 (rebuilt from Git and PostgreSQL; a weekly image shortens a full-cluster recovery) | 192 GiB |
 | excluded | | 303 ci-runner-01 (rebuilt from code, caches only); 501 w11-game, 502 w11-dev, 700 w10-d2services, 701 w10-d2farmers: stopped Windows VMs, 788 GiB provisioned on a 500 GiB datastore, the operator's own; a one-off `vzdump` when one is needed | 836 GiB |
@@ -792,7 +792,7 @@ backup jobs (step 11) do.
 scripts/secrets.py run /pve-management -- make pbs-capacity
 mkdir -p .local/pbs
 scripts/secrets.py run /pve-management -- make pbs-capacity PBS_CAPACITY_ARGS=--json > .local/pbs/capacity.json
-#    prints: a table per node, one line per job ("pbs-recovery-daily (daily, keep-last 3, keep-daily 7, …): 17 guests,
+#    prints: a table per node, one line per job ("pbs-recovery-daily (daily, keep-last 3, keep-daily 7, …): 18 guests,
 #    N GiB used; up to 14 snapshots, the oldest 61 days; stored … at 1%/day, …"), then (guests, allocated GiB from each guest's disks, used GiB known, use unknown counted at its
 #    allocation), "first backup: L to H GiB … of a 500 GiB datastore (N% at most)", one "with retention, R%/day changed"
 #    line per rate, then "assumptions:" (retention, factors per job, garbage collection, disks left out) and any guest
