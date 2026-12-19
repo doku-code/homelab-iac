@@ -15,7 +15,7 @@ dateCreated: '2026-12-08T00:00:00.000Z'
 
 # Validation guest: the merge gate's steps units on pve-compute
 
-> **ID:** GUIDE-validation-guest-the-merge-gate-s-steps-units-on-pve-compute · **Type:** guide · **Status:** draft · **Updated:** 2026-12-09 · **Source:** Homelab/homelab-iac · commit [ef7ee8c4c8dd](https://git.doku-lab.net/Homelab/homelab-iac/src/commit/ef7ee8c4c8dd26420e987fbb0c2c45ed4e07e0ac/docs/guides/validation-guest.md) · `docs/guides/validation-guest.md` · [on main](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/docs/guides/validation-guest.md)
+> **ID:** GUIDE-validation-guest-the-merge-gate-s-steps-units-on-pve-compute · **Type:** guide · **Status:** draft · **Updated:** 2026-12-09 · **Source:** Homelab/homelab-iac · commit [b665b7b9a36b](https://git.doku-lab.net/Homelab/homelab-iac/src/commit/b665b7b9a36bf5a0ede75071436e6d4023631b6c/docs/guides/validation-guest.md) · `docs/guides/validation-guest.md` · [on main](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/docs/guides/validation-guest.md)
 >
 > **Related:** [Remote validation capacity for merge candidates and its trust model](/docs/investigations/remote-validation-capacity-for-merge-candidates-and-its-trus) · [Engineering orchestration](/docs/guides/engineering-orchestration) · [CI runners: the pool, the publication process, rebuild and capacity expansion](/docs/guides/ci-runners) · [Operating-system patching: how each class of host is patched, read and restarted](/docs/guides/operating-system-patching) · [ADR-008: Workstation bootstrap, validation-only CI](/docs/decisions/adr-008-workstation-bootstrap-ct301-validation-only) · [ADR-021: autonomous engineering program, standing authorization and repository organizations](/docs/decisions/adr-021-autonomous-engineering-program-standing-authorization-approv) · [ADR-025: CI execution architecture](/docs/decisions/adr-025-ci-execution-architecture-one-validation-label-on-a-general)
 
@@ -146,7 +146,7 @@ ssh-keygen -t ed25519 -N '' -C gate-driver@validation-01 -f .local/validation-gu
    On a fresh guest check mode reports what it would create: the accounts are not there yet, so the merge_gate tasks
    print "would install" for each tool, skip what needs the gate's group, and skip the proof; the packet filter is
    rendered from the fallback list (main's `GATE_NETWORK`), not loaded. The real run creates `gate-driver`, its key
-   (root-owned, `restrict,from="192.168.0.39"`), the SSH hardening, the sudo rule, then the agent_worker role's
+   (root-owned, `restrict,from="192.168.0.39,192.168.0.30"`), the SSH hardening, the sudo rule, then the agent_worker role's
    merge_gate tasks with `gate-driver` in the lead's part: `claude-gate`, `/srv/merge-gate`, the tools and the
    provider mirror (main's lock files, from `refs/heads/main` of the workstation's checkout), and **the proof**: a
    sandboxed unit as `claude-gate` started by `gate-driver` with `sudo -n`, and the steps unit's network (from main's
@@ -184,8 +184,9 @@ not on the workstation (or the reverse) is a difference in what `/usr/bin` holds
 
 `gate-driver` is in its own group and `claude-gate`'s (the lead's part of `merge_gate.yml`: owner of `/srv/merge-gate`,
 which is `2750 gate-driver:claude-gate`). Its key is in `/etc/ssh/authorized_keys/gate-driver`, root-owned, with
-`restrict` (no port, agent or X11 forwarding, no tunnel, no pty) and `from="192.168.0.39"`. SSH admits only `debian`
-and `gate-driver`, and only from the workstation; passwords are off.
+`restrict` (no port, agent or X11 forwarding, no tunnel, no pty) and `from="192.168.0.39,192.168.0.30"`. SSH admits only
+`debian` and `gate-driver`, and only from the lead's hosts (`validation_guest_lead_addresses`: the workstation .39 and
+its successor agent-compute-01 .30 while both run, #595; .39 goes with the workstation's retirement); passwords are off.
 
 The sudo rule (`/etc/sudoers.d/validation-guest`, from the role's one variable `validation_guest_sudo_rules`) lets
 `gate-driver` run as root, without a password, the command lines the remote runner runs with `sudo -n`, each as narrow
@@ -208,8 +209,8 @@ lists its exact command lines, the test compares the rules with that list.
 **`systemd-run` cannot be narrowed, so this rule is root on the guest**: later `-p User=` and other properties are
 free, and sudo cannot pin them to the gate's argv. The narrow forms of the other commands bound mistakes, not this
 account. It is the same power the lead's own sudo has on the workstation. What bounds it: the private key only the
-lead holds, SSH from the workstation only, nothing but main's helper and the lead's own command lines running as
-`gate-driver`, and a guest that holds nothing worth taking. A candidate never gets it: candidate code runs as
+lead holds, SSH from the lead's hosts only (the workstation and agent-compute-01), nothing but main's helper and the
+lead's own command lines running as `gate-driver`, and a guest that holds nothing worth taking. A candidate never gets it: candidate code runs as
 `claude-gate` (no sudo, own group only, checked by the role) in a unit with `NoNewPrivileges`, `ProtectSystem=strict`
 and `ProtectHome`.
 
@@ -226,7 +227,7 @@ everything on the guest, the role's own downloads and root included.
 
 | Direction | Destination or source | Why |
 |---|---|---|
-| in | 192.168.0.39 tcp 22 | the lead (`gate-driver`) and Ansible (`debian`) from the workstation; nothing else may log in |
+| in | 192.168.0.39, 192.168.0.30 tcp 22 | the lead (`gate-driver`) and Ansible (`debian`) from the workstation and agent-compute-01; nothing else may log in |
 | in | 192.168.0.55 tcp 9100 | the observability VM scrapes the node exporter (the guest pushes nothing: candidate code runs on it) |
 | in | ICMP, ICMPv6 errors and neighbour discovery (`meta l4proto icmpv6`, so MLD behind a hop-by-hop header matches too) | path MTU, reachability |
 | out | 192.168.0.20 udp/tcp 53 | the guest's resolver: `getent ahosts git.doku-lab.net`, which `--unit-network` runs to write the unit's hosts file, and the guest's own lookups |
@@ -241,8 +242,8 @@ later failure cannot leave the file written and the rules unloaded. Router adver
 make every LAN host reachable from the guest by its global address.
 | forward | nothing | not a router |
 
-Ansible must run from the workstation (192.168.0.39): from anywhere else the filter locks it out (recover through the
-Proxmox console).
+Ansible must run from the workstation (192.168.0.39) or agent-compute-01 (192.168.0.30): from anywhere else the filter
+locks it out (recover through the Proxmox console).
 
 ## Patching and monitoring
 
