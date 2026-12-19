@@ -16,14 +16,14 @@ table inet validation_guest {
     elements = { {{ v6 | join(', ') }} }
   }
 
-  # Inbound: SSH from the workstation only (the driving account and Ansible's debian), the node exporter for the
+  # Inbound: SSH from the lead's hosts only (the driving account and Ansible's debian), the node exporter for the
   # observability VM only, ICMP for path MTU and neighbour discovery. Everything else is dropped.
   chain input {
     type filter hook input priority 0; policy drop;
     iif "lo" accept
     ct state established,related accept
     ct state invalid drop
-    ip saddr {{ validation_guest_lead_address }} tcp dport 22 accept
+    ip saddr { {{ validation_guest_lead_addresses | join(', ') }} } tcp dport 22 accept
     ip saddr {{ validation_guest_metrics_reader }} tcp dport 9100 accept
     ip protocol icmp icmp type { echo-request, destination-unreachable, time-exceeded, parameter-problem } accept
     meta l4proto icmpv6 icmpv6 type { echo-request, destination-unreachable, packet-too-big, time-exceeded, parameter-problem, nd-neighbor-solicit, nd-neighbor-advert, nd-router-advert } accept

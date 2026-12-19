@@ -13,7 +13,7 @@ table inet filter {
 {% if media_service in media_open_services %}
     ip saddr {{ media_lan }} tcp dport {{ media_ports[media_service] }} accept
 {% else %}
-    ip saddr { {{ (media_ingress_sources + [media_workstation] + (groups['media'] | map('extract', hostvars, 'ansible_host') | map('regex_replace', '$', '/32') | list)) | join(', ') }} } tcp dport {{ media_ports[media_service] }} accept
+    ip saddr { {{ (media_ingress_sources + media_workstations + (groups['media'] | map('extract', hostvars, 'ansible_host') | map('regex_replace', '$', '/32') | list)) | join(', ') }} } tcp dport {{ media_ports[media_service] }} accept
 {% endif %}
   }
   chain forward {

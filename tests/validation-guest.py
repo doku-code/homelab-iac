@@ -19,6 +19,7 @@ It checks what the root's own tests cannot:
 """
 import importlib.util
 import ipaddress
+import itertools
 import json
 import os
 import re
@@ -33,7 +34,9 @@ ROOT = Path(__file__).resolve().parents[1]
 ROLE = ROOT / "ansible/roles/validation_guest"
 STACK = ROOT / "terraform/stacks/validation-guest"
 NAME, VMID, ADDRESS, NODE = "validation-01", 305, "192.168.0.35", "pve-compute"
-LEAD, READER, RESOLVER, EDGE = "192.168.0.39", "192.168.0.55", "192.168.0.20", "192.168.0.21"
+READER, RESOLVER, EDGE = "192.168.0.55", "192.168.0.20", "192.168.0.21"
+# The lead's hosts: the workstation mgmt-control-01 and its successor agent-compute-01 while both run (#634).
+LEADS = ("192.168.0.39", "192.168.0.30")
 
 
 def load(path):
@@ -189,7 +192,7 @@ def test_sudo_rule_is_lead_integrates_commands():
     assert names.index("Require sudo 1.9.10 or later") < names.index(next(n for n in names if n.startswith("Allow the driving account")))
     keys = next(t for t in tasks if t["name"] == "Authorize the lead's key for the driving account")["ansible.builtin.copy"]
     assert keys["owner"] == "root" and keys["dest"].startswith("/etc/ssh/authorized_keys/")
-    assert 'restrict,from="{{ validation_guest_lead_address }}" {{ validation_guest_driver_key }}' in keys["content"]
+    assert 'restrict,from="{{ validation_guest_lead_addresses | join(\',\') }}" {{ validation_guest_driver_key }}' in keys["content"]
     harden = next(t for t in tasks if t["name"].startswith("Harden SSH"))
     sshd = harden["ansible.builtin.copy"]["content"]
     # Review of TASK-118, finding 1: the reload hangs on the tasks that change the configuration, not on a check that
@@ -207,7 +210,15 @@ def test_sudo_rule_is_lead_integrates_commands():
     for line in ("PasswordAuthentication no", "AllowAgentForwarding no", "AllowTcpForwarding no", "PermitRootLogin no",
                  "AuthorizedKeysFile /etc/ssh/authorized_keys/%u .ssh/authorized_keys"):
         assert line in sshd, line
-    assert defaults["validation_guest_lead_address"] == LEAD
+    assert tuple(defaults["validation_guest_lead_addresses"]) == LEADS
+    # Rendered: each of the lead's hosts, one address each, for both accounts and in the key's from=; nothing else.
+    env = jinja2.Environment(undefined=jinja2.StrictUndefined)
+    env.filters["product"] = lambda a, b: list(itertools.product(a, b))
+    values = {**defaults, "validation_guest_driver_key": "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIMockKey lead"}
+    assert env.from_string(keys["content"]).render(**values).splitlines()[1] == \
+        'restrict,from="192.168.0.39,192.168.0.30" ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIMockKey lead'
+    (allow,) = [line for line in env.from_string(sshd).render(**values).splitlines() if line.startswith("AllowUsers")]
+    assert allow == "AllowUsers debian@192.168.0.39 debian@192.168.0.30 gate-driver@192.168.0.39 gate-driver@192.168.0.30", allow
     key = next(t for t in tasks if t["name"] == "Require the driving account's Ed25519 public key")["ansible.builtin.assert"]
     pattern = re.search(r"match\('(.+)'\)", key["that"][1]).group(1)
     assert re.match(pattern, "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIMockKey lead@mgmt-control-01")
@@ -252,7 +263,7 @@ def test_packet_filter():
         accepts = [line.strip() for line in inbound.splitlines() if line.strip().endswith("accept")]
         assert accepts == [
             'iif "lo" accept', "ct state established,related accept",
-            f"ip saddr {LEAD} tcp dport 22 accept", f"ip saddr {READER} tcp dport 9100 accept",
+            f"ip saddr {{ {', '.join(LEADS)} }} tcp dport 22 accept", f"ip saddr {READER} tcp dport 9100 accept",
             "ip protocol icmp icmp type { echo-request, destination-unreachable, time-exceeded, parameter-problem } accept",
             "meta l4proto icmpv6 icmpv6 type { echo-request, destination-unreachable, packet-too-big, time-exceeded, "
             "parameter-problem, nd-neighbor-solicit, nd-neighbor-advert, nd-router-advert } accept"], accepts
@@ -268,7 +279,7 @@ def test_packet_filter():
         # Every LAN address but the two admitted ones falls in a denied range: the Proxmox hosts, the workstation,
         # the other guests, the gateway.
         lan = ipaddress.ip_network("192.168.0.0/24")
-        for host in (lan.network_address + 1, ipaddress.ip_address("192.168.0.14"), ipaddress.ip_address(LEAD)):
+        for host in (lan.network_address + 1, ipaddress.ip_address("192.168.0.14"), *map(ipaddress.ip_address, LEADS)):
             assert any(host in ipaddress.ip_network(n) for n in v4), host
 
     tasks = yaml.safe_load((ROLE / "tasks/main.yml").read_text())

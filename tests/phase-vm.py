@@ -72,7 +72,8 @@ def main():
 
     firewall = render("firewall.nft.j2")
     assert "policy drop;" in firewall and "ip saddr 192.168.0.0/24 tcp dport 22 accept" in firewall
-    assert "ip saddr { 192.168.0.72, 192.168.0.73, 192.168.0.39 } tcp dport { 3000, 8000 } accept" in firewall, "the edge pair and the workstation only"
+    assert "ip saddr { 192.168.0.72, 192.168.0.73, 192.168.0.39, 192.168.0.30 } tcp dport { 3000, 8000 } accept" in firewall, \
+        "the edge pair, the workstation and agent-compute-01 only"
     assert "6379" not in firewall
     daemon = yaml.safe_load(render("daemon.json.j2"))
     assert daemon["iptables"] is False and daemon["bridge"] == "none", "Docker adds no network and no packet rule of its own"

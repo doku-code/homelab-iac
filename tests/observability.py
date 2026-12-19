@@ -1632,7 +1632,7 @@ def charts_and_collectors():
     assert "vmalert" in vm_defaults["observability_images"]
     firewall = render_vm("firewall.nft.j2")
     assert "flush ruleset" not in firewall and "policy drop;" in firewall
-    assert 'iifname "eth0" ct state new ip saddr != { 192.168.0.72, 192.168.0.73, 192.168.0.40/29, 192.168.0.39 } drop' in firewall, \
+    assert 'iifname "eth0" ct state new ip saddr != { 192.168.0.72, 192.168.0.73, 192.168.0.40/29, 192.168.0.39, 192.168.0.30 } drop' in firewall, \
         "the published ports are for the edge pair, the k3s servers and the workstation"
     # No host posts to Alertmanager (TASK-066, ADR-024 item 5): backup failures come from metrics and the journal.
     assert "9093" not in firewall

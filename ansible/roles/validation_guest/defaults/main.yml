@@ -10,8 +10,10 @@ validation_guest_driver: gate-driver
 # Its public key, read on the controller from this file (the lead generates the pair and keeps the private half in
 # .local/; nothing secret in Git). Ed25519, one line; `make validation-guest-configure` passes the path.
 validation_guest_driver_key_file: ""
-# The only source address of SSH (the driving account and Ansible's debian): the operator workstation mgmt-control-01.
-validation_guest_lead_address: 192.168.0.39
+# The only source addresses of SSH (the driving account and Ansible's debian): the operator workstation
+# mgmt-control-01 (.39) and its successor agent-compute-01 (.30, #595) while both run; .39 goes with the workstation's
+# retirement. A list (each in the packet filter, the key's from= and AllowUsers), never a CIDR wider than one host.
+validation_guest_lead_addresses: [192.168.0.39, 192.168.0.30]
 # The only reader of the node exporter (services/observability/infrastructure.alloy scrapes it; nothing is pushed).
 validation_guest_metrics_reader: 192.168.0.55
 # What the guest itself may reach on the LAN (everything else private is dropped, the internet is not): the LAN
@@ -78,7 +80,7 @@ validation_guest_packages:
 # as sudoers requires), find as one exact line (a wildcard would admit -exec). They name the gate's root
 # /srv/merge-gate and user claude-gate (agent_worker's agent_gate_root and agent_gate_user): regenerate them if either
 # changes. systemd-run cannot be narrowed (later -p User= arguments are free), so this account is root on the guest
-# whatever the other rules say; what bounds it is the key only the lead holds, SSH from the workstation only, and a
+# whatever the other rules say; what bounds it is the key only the lead holds, SSH from the lead's hosts only, and a
 # guest that holds nothing worth taking (docs/guides/validation-guest.md). tests/validation-guest.py compares the
 # commands with the script's `sudo -n` lines.
 validation_guest_sudo_rules:

@@ -27,9 +27,10 @@ observability_grafana_database_password: "{{ lookup('ansible.builtin.env', 'PG_A
 observability_grafana_client_secret: "{{ lookup('ansible.builtin.env', 'SSO_GRAFANA_CLIENT_SECRET') }}"
 observability_discord_webhook: "{{ lookup('ansible.builtin.env', 'DISCORD_ALERT_WEBHOOK') }}"
 # Who may reach the published ports: the edge proxy pair (Grafana for people, the two write paths for the
-# agents), the k3s servers (the cluster's collector writes, the Homepage reads) and the workstation.
+# agents), the k3s servers (the cluster's collector writes, the Homepage reads), the workstation (.39) and its
+# successor agent-compute-01 (.30, #595) while both run; .39 goes with the workstation's retirement.
 observability_lan: 192.168.0.0/24
-observability_clients: [192.168.0.72, 192.168.0.73, 192.168.0.40/29, 192.168.0.39]
+observability_clients: [192.168.0.72, 192.168.0.73, 192.168.0.40/29, 192.168.0.39, 192.168.0.30]
 # pfSense's firewall events (work package #399): syslog over UDP to the Alloy agent on this VM, from pfSense's LAN
 # address only. The port is the listener's in services/observability/firewall-log.alloy (tests/pfsense-filterlog.py
 # keeps the two equal).

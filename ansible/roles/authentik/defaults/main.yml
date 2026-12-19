@@ -28,9 +28,10 @@ authentik_secret_names: "{{ ['AUTHENTIK_SECRET_KEY', 'AUTHENTIK_BOOTSTRAP_PASSWO
 authentik_database_password: "{{ lookup('ansible.builtin.env', 'PG_APP_AUTHENTIK_PASSWORD') }}"
 # Who may reach Authentik's port: the edge proxy pair (people, and applications exchanging tokens through
 # https://auth.doku-lab.net), the k3s servers (Traefik's forward authentication and the sign-in paths of the
-# names served in the cluster) and the workstation.
+# names served in the cluster), the workstation (.39) and its successor agent-compute-01 (.30, #595) while both
+# run; .39 goes with the workstation's retirement.
 authentik_lan: 192.168.0.0/24
-authentik_clients_allowed: [192.168.0.72, 192.168.0.73, 192.168.0.40/29, 192.168.0.39]
+authentik_clients_allowed: [192.168.0.72, 192.168.0.73, 192.168.0.40/29, 192.168.0.39, 192.168.0.30]
 
 # The LDAP outpost (OpenProject's sign-in): the publisher's image of the same release beside the server, connected
 # with the token of the store (deployed by this role, not by Authentik: there is no Docker socket). LDAPS only (the
