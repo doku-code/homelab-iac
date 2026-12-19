@@ -317,16 +317,20 @@ def new_derivation(text):
 def test_integrations():
     inventory = load("services/netbox/inventory.yaml")
     roots = {r["root"]: r for r in inventory["iac_roots"]}
-    assert roots["agent-compute"]["group"] == "agent_compute" and roots["agent-compute"].get("unapplied") is True
+    assert roots["agent-compute"]["group"] == "agent_compute" and "unapplied" not in roots["agent-compute"]
     assert any(r.get("start") == ADDRESS and r.get("end") == ADDRESS and r.get("role") == "agent-compute"
                for r in inventory["ranges"])
     agents = yaml.safe_load((ROOT / "ansible/playbooks/configure-observability-agents.yml").read_text())
     assert any("agent_compute" in play["hosts"].split(":") for play in agents)
-    # The backup job's line is added once the VM exists (a job naming a missing guest fails every night): the runbook
-    # gives the line, the coverage matrix the row; the job file has no line for it yet.
+    # The backup job's line, added once the VM existed (#634; a job naming a missing guest fails every night): the
+    # runbook gives the line, the coverage matrix the row, the job file holds it.
     guide = (ROOT / "docs/guides/agent-compute.md").read_text()
     line = f"- {{vmid: {VMID}, name: {NAME}, node: {NODE}, kind: qemu, gib: 96,"
     assert line in guide and "pbs-recovery-daily" in guide
+    daily = next(j for j in load("services/pbs/backup-jobs.yaml")["jobs"] if j["id"] == "pbs-recovery-daily")
+    assert {"vmid": VMID, "name": NAME, "node": NODE, "kind": "qemu", "gib": 96} == \
+        {k: v for k, v in next(g for g in daily["guests"] if g["vmid"] == VMID).items() if k != "why"}
+    assert line + ' why: "' + next(g for g in daily["guests"] if g["vmid"] == VMID)["why"] + '"}' in guide, "guide and job agree"
     assert "`agent-compute`" in (ROOT / "docs/architecture/backup-and-recovery.md").read_text()
     assert "terraform/stacks/agent-compute/**" in (ROOT / "renovate.json").read_text()
     assert "terraform/stacks/agent-compute/*.tf" in (ROOT / "services/renovate/coverage.yaml").read_text()

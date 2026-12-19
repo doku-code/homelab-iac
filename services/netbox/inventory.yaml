@@ -49,7 +49,7 @@ address_roles:
 # Address plan as enforced by the variable validations of the OpenTofu roots (terraform/stacks/*/variables.tf).
 # "role" ties a range to the machines that use it (an IPAM role with the slug of the machine role).
 ranges:
-  - {start: 192.168.0.30, end: 192.168.0.30, role: agent-compute, description: "The headless orchestration VM agent-compute-01 (VMID 300, root agent-compute, #595, not applied yet; the lead's proposal until confirmed): replaces mgmt-control-01"}
+  - {start: 192.168.0.30, end: 192.168.0.30, role: agent-compute, description: "The headless orchestration VM agent-compute-01 (VMID 300, root agent-compute, #595, applied 2026-12-16): replaces mgmt-control-01"}
   - {start: 192.168.0.33, end: 192.168.0.34, role: ci-runner, description: "CI runners (VMIDs 303-304): .33 ci-runner-01, the trusted runner; .34 the pool for public repositories (root ci-runner-pool, ADR-025, not applied yet)"}
   - {start: 192.168.0.35, end: 192.168.0.35, role: validation-guest, description: "The merge gate's validation guest (VMID 305, root validation-guest, TASK-118, not applied yet): the CI block's last slot; no credential"}
   - {start: 192.168.0.40, end: 192.168.0.49, role: k3s-server, description: "k3s nodes (VMIDs 310-349)"}
@@ -450,7 +450,7 @@ iac_roots:
   - {root: ci-runner, group: ci_runner, role: ci-runner, platform: debian-13}
   - {root: ci-runner-pool, group: ci_runner, role: ci-runner, platform: debian-13, unapplied: true}
   - {root: validation-guest, group: validation_guest, role: validation-guest, platform: debian-13}
-  - {root: agent-compute, group: agent_compute, role: agent-compute, platform: ubuntu-26-04, unapplied: true}
+  - {root: agent-compute, group: agent_compute, role: agent-compute, platform: ubuntu-26-04}
   - {root: kiosk, group: kiosk, role: kiosk, platform: debian-13}
   - {root: k3s, group: k3s_cluster, role: k3s-server, platform: debian-13}
   - {root: storage, group: storage, role: storage, platform: debian-13}

@@ -41,13 +41,14 @@ storages:
 # opened on the observability VM for it.
 
 jobs:
-  # Recovery-critical and management guests (ADR-020, ADR-015), every night. 17 guests, 841 GiB provisioned (421 GiB boot disks).
+  # Recovery-critical and management guests (ADR-020, ADR-015), every night. 18 guests, 937 GiB provisioned (517 GiB boot disks).
   - id: pbs-recovery-daily
     schedule: "01:30"
     mode: snapshot
     comment: Recovery-critical and management guests (TASK-066)
     guests:
       - {vmid: 100, name: mgmt-control-01, node: pve-management, kind: qemu, gib: 120, why: "operator workstation; holds the only OpenTofu state of pve-management-control"}
+      - {vmid: 300, name: agent-compute-01, node: pve-compute, kind: qemu, gib: 96, why: "orchestration VM: repositories with their .local/ and the local OpenTofu states, both accounts' Claude Code history (#595)"}
       - {vmid: 302, name: deploy-runner-01, node: pve-compute, kind: qemu, gib: 24, why: "deployment runner of main (ADR-014)"}
       - {vmid: 306, name: ts-router-01, node: pve-core, kind: lxc, gib: 7.8, used: 0.8, why: "remote access to the LAN"}
       - {vmid: 307, name: ts-router-02, node: pve-infra, kind: lxc, gib: 7.8, used: 0.8, why: "remote access to the LAN"}

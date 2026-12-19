@@ -158,7 +158,7 @@ ranges:
 - start: 192.168.0.30
   end: 192.168.0.30
   role: agent-compute
-  description: 'The headless orchestration VM agent-compute-01 (VMID 300, root agent-compute, #595, not applied yet; the lead''s proposal until confirmed): replaces mgmt-control-01'
+  description: 'The headless orchestration VM agent-compute-01 (VMID 300, root agent-compute, #595, applied 2026-12-16): replaces mgmt-control-01'
 - start: 192.168.0.33
   end: 192.168.0.34
   role: ci-runner
@@ -1223,7 +1223,6 @@ iac:
     group: agent_compute
     role: agent-compute
     platform: ubuntu-26-04
-    unapplied: true
   - root: kiosk
     group: kiosk
     role: kiosk
