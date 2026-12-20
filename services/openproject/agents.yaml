@@ -7,18 +7,23 @@
 # lead_user_id: the lead's account (dokulab-lead) by user id; the dispatcher runs only as it. Neither id may be in
 #   structure.yaml operator_user_ids.
 # max_busy: busy worker sessions in all, at most 4 (the program's limit).
+# idle_grace_minutes: a live worker session idle this long is stopped by the launcher's reap, which each applying run
+#   calls first (#643); its clone, branches and conversation stay, and its next launch resumes the conversation.
 # defaults: model and effort of a project agent; a project may name its own.
 # orchestrator: the lead's background session the dispatcher wakes (only with wake: true), in this checkout; at most
 #   one wake per min_interval_minutes, unless an operator event is among the events. Never while an interactive session
 #   of the lead's account is in the checkout: its `make openproject-wait` delivers the events (#363).
 # projects: per repository project of structure.yaml. managed: local (the launcher prepares, starts or resumes its
 #   agent; repository: the lead's clone it starts from, '~' is the lead's home, a relative path is this repository),
-#   external (never started: reported as awaiting execution). A project not listed: "no agent configured".
+#   external (never started: reported as awaiting execution). A project not listed: "no agent configured". The agent
+#   is the repository (#643): structure.yaml's forgejo <organization>/<repository> names its clone
+#   (<work area>/<organization>/<repository>) and its session ("Worker - <repository>"); no agent name here.
 format: homelab-iac-openproject-agents/1
 apply: true
 pool_user_id: 8
 lead_user_id: 5
 max_busy: 4
+idle_grace_minutes: 30
 defaults: {model: claude-sonnet-5-5, effort: medium}
 orchestrator:
   wake: true
@@ -28,5 +33,5 @@ orchestrator:
   model: claude-fable-5-2
   effort: medium
 projects:
-  homelab-iac: {managed: local, agent: agent-homelab-iac, repository: .}
-  doku-tofu-modules: {managed: local, agent: agent-doku-tofu-modules, repository: ~/repos/doku-automation/doku-tofu-modules}
+  homelab-iac: {managed: local, repository: .}
+  doku-tofu-modules: {managed: local, repository: ~/repos/doku-automation/doku-tofu-modules}

@@ -46,6 +46,26 @@
     group: "{{ agent_worker_group }}"
     mode: "3770"
 
+# A repository's worker clone is <root>/<organization>/<repository> (#643). The organization directory is root's, like
+# the work area: agent-worker.sh prepare refuses one the worker made (the work area is the group's to write) or one
+# without the sticky bit.
+- name: Require plain organization names
+  ansible.builtin.assert:
+    that:
+      - agent_worker_organizations | length > 0
+      - agent_worker_organizations | reject('match', '^[A-Za-z0-9][A-Za-z0-9._-]{0,62}$') | list | length == 0
+    fail_msg: structure.yaml's forgejo values must be <organization>/<repository> with plain names
+    quiet: true
+
+- name: Create the organization directories of the work area
+  ansible.builtin.file:
+    path: "{{ agent_worker_root }}/{{ item }}"
+    state: directory
+    owner: root
+    group: "{{ agent_worker_group }}"
+    mode: "3770"
+  loop: "{{ agent_worker_organizations }}"
+
 - name: Read the lead's home permissions
   ansible.builtin.stat:
     path: "/home/{{ agent_worker_lead }}"

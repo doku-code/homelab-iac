@@ -619,6 +619,9 @@ for name, project in projects.items():
     python3 -I -c '
 import json, re, sys
 root, slug_re = sys.argv[1], re.compile(r"[a-z0-9][a-z0-9._-]{0,62}\Z")
+# a repository clone <root>/<organization>/<repository> (agent-worker.sh, #643) maps to "<organization>/<repository>":
+# accounted for, never "unmapped"; it names no top-level clone, so nothing below is decided by it
+repo_re = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,62}\Z")
 rows = json.loads(sys.stdin.read())
 if not isinstance(rows, list) or not all(isinstance(r, dict) for r in rows):
     raise SystemExit("not a list of sessions")
@@ -630,9 +633,11 @@ for r in rows:
     slugs = set()
     cwd = r.get("cwd")
     if isinstance(cwd, str) and cwd.startswith(root + "/"):
-        slug = cwd[len(root) + 1:].split("/")[0]
-        if slug_re.match(slug):
-            slugs.add(slug)
+        parts = cwd[len(root) + 1:].split("/")
+        if slug_re.match(parts[0]):
+            slugs.add(parts[0])
+        elif len(parts) > 1 and repo_re.match(parts[0]) and repo_re.match(parts[1]):
+            slugs.add(parts[0] + "/" + parts[1])
     if isinstance(r.get("name"), str) and slug_re.match(r["name"]):
         slugs.add(r["name"])
     sid = r.get("sessionId") if isinstance(r.get("sessionId"), str) else r.get("id")

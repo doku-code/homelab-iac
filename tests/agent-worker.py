@@ -877,6 +877,45 @@ def check_repository_workers():
         assert git("rev-parse", "refs/remotes/worker-wp/homelab-iac/643-launcher") == git("rev-parse", "HEAD", cwd=clone)
 
 
+def check_organization_directories():
+    """#643: the role creates <root>/<organization> for each organization of structure.yaml's repositories (forgejo
+    <organization>/<repository>), root's, the work group's, 3770 like the work area; the list is derived (Ansible's own
+    templating with the role's defaults), and a name that is not plain fails the play."""
+    here = Path(__file__).resolve().parent
+    saved = sys.path[:]
+    sys.path[:] = [entry for entry in sys.path if Path(entry or ".").resolve() != here]
+    try:
+        from ansible.parsing.dataloader import DataLoader
+        from ansible.plugins.loader import init_plugin_loader
+        from ansible.template import Templar, trust_as_template
+        init_plugin_loader()   # the file lookup of the defaults
+    finally:
+        sys.path[:] = saved
+    defaults = yaml.safe_load((ROLE / "defaults/main.yml").read_text())
+    values = dict(defaults, playbook_dir=str(ROOT / "ansible/playbooks"))
+    templar = Templar(loader=DataLoader(), variables=values)
+    values["agent_worker_structure"] = templar.template(trust_as_template(defaults["agent_worker_structure"]))
+    templar = Templar(loader=DataLoader(), variables=values)
+    organizations = templar.template(trust_as_template(defaults["agent_worker_organizations"]))
+    structure = yaml.safe_load((ROOT / "services/openproject/structure.yaml").read_text())
+    expected = sorted({spec["forgejo"].split("/")[0] for spec in structure["projects"]["repositories"].values()})
+    # (Jinja sorts without case: the order is the template's, the set and the uniqueness are checked)
+    assert sorted(organizations) == expected and len(set(organizations)) == len(organizations), organizations
+    assert {"Homelab", "doku-automation"} <= set(expected), expected
+    tasks = {t["name"]: t for t in yaml.safe_load((ROLE / "tasks/main.yml").read_text())}
+    names = list(tasks)
+    create = tasks["Create the organization directories of the work area"]
+    assert create["ansible.builtin.file"] == {"path": "{{ agent_worker_root }}/{{ item }}", "state": "directory",
+                                              "owner": "root", "group": "{{ agent_worker_group }}", "mode": "3770"}
+    assert create["loop"] == "{{ agent_worker_organizations }}"
+    assert (names.index("Create the shared work area") < names.index("Require plain organization names")
+            < names.index("Create the organization directories of the work area"))
+    that = tasks["Require plain organization names"]["ansible.builtin.assert"]["that"]
+    for orgs, ok in ((expected, True), ([], False), (["Homelab", "../etc"], False), (["a b"], False), (["x/y"], False)):
+        judged = Templar(loader=DataLoader(), variables={"agent_worker_organizations": orgs})
+        assert all(judged.evaluate_conditional(trust_as_template(c)) for c in that) == ok, (orgs, ok)
+
+
 def check_role_check_mode():
     """--check runs through: every read a later task depends on runs in check mode (check_mode: false, changed_when:
     false); every task that acts (starts a unit, installs) is skipped in check mode, and nothing consumes its result
@@ -1071,9 +1110,11 @@ def main():
     # snippet keeps the other projects and the file's other keys, and leaves the file 0600.
     for name, following in (("start", "send"), ("send", "status")):
         branch = helper[helper.index(f"\n  {name})"):helper.index(f"\n  {following})")]
-        assert "record_trust " in branch and branch.index("record_trust ") < branch.index("launch "), name
+        assert "launch " in branch and "record_trust" not in branch and "claude --bg" not in branch, name
     launch = helper[helper.index("\nlaunch() {"):helper.index("\n}\n", helper.index("\nlaunch() {"))]
-    assert launch.index("take_lock") < launch.index("gate ") < launch.index("claude --bg"), "the gate under the lock first"
+    # the trust under the lock too: two launches at once would race on the account file's one temporary name (#643)
+    assert (launch.index("take_lock") < launch.index("record_trust \"$dir\"") < launch.index("gate ")
+            < launch.index("claude --bg")), "the trust and the gate under the lock first"
     # a background session never inherits the lock (it would hold it for its whole life)
     assert launch.count("claude --bg") == 2 and launch.count("</dev/null\" 9>&-") == 2, launch
     function = helper[helper.index("record_trust() {"):]
@@ -1144,6 +1185,7 @@ def main():
     check_fetch()
     check_project_agent()
     check_repository_workers()
+    check_organization_directories()
     check_role_check_mode()
     check_budget()
     check_budget_proofs()

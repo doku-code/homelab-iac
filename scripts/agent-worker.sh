@@ -241,7 +241,8 @@ check_configs() {  # prints one FAIL line per offending clone config; returns th
 }
 # The lead prepared the clone from a program repository: record the workspace trust Claude Code asks for. Before every
 # start and every send: a session of another clone that ends can write the account's file back without it (seen on
-# 2026-12-08: a send to a clone started twenty minutes earlier was refused as "Workspace not trusted").
+# 2026-12-08: a send to a clone started twenty minutes earlier was refused as "Workspace not trusted"). Under the launch
+# lock (launch): two launches at once would race on the one temporary name (#643).
 record_trust() {
   as_worker "python3 - '$1' <<'PY'
 import json, os, sys
@@ -389,6 +390,7 @@ gate() {
 launch() {
   local resume=$1 i
   take_lock
+  record_trust "$dir"
   gate "$2"
   # The lock's descriptor is closed for the session (9>&-): a background session that kept it would hold the lock for
   # its whole life (sudo's closefrom would drop it too, but nothing here depends on sudo's configuration).
@@ -474,7 +476,6 @@ case "$cmd" in
       contract=$(contract_file "$fkey")
       prompt="You are the project agent $key of the OpenProject project $project. Read AGENTS.md and the project agent contract in $contract (main's docs/guides/agent-worker-rules.md, given by the lead). Connect to OpenProject (MCP server openproject), retrieve your actionable assignments in the project $project, proceed, and stop when none remains."
     fi
-    record_trust "$dir"
     launch "" 0 "$prompt"
     ;;
   send)
@@ -498,7 +499,6 @@ case "$cmd" in
     # again; only while no session of the worker is live (the gate): a live one gets the lead's message.
     id=$(agents_json | sessions resume) || die "the session list could not be read"
     [[ -n $id ]] || die "no session of $slug to resume (start it)"
-    record_trust "$dir"
     launch "$id" "$resume_live" "$msg"
     ;;
   status)  # status <worker>: its live sessions, or the conversation a send would resume

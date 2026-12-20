@@ -808,6 +808,15 @@ def test_clones_neighbours_and_late_sessions():
         result = w.run("clones", "--apply", check_rc=3)
         assert "maps to no clone" in result.stderr + result.stdout and "/area/a.b" not in result.stdout, result
         assert w.listing() == before and not (w.base / "removed").exists()
+    # a repository worker's live session in <area>/<organization>/<repository> (#643) is accounted for: the part runs,
+    # the task-named clones are judged as before, the organization directory is not removed
+    org = a / "Homelab"
+    (org / "homelab-iac").mkdir(parents=True)
+    repo_row = {"id": "0000abcd", "sessionId": "0000abcd-1", "kind": "background", "state": "working", "pid": 7,
+                "cwd": str(org / "homelab-iac/.claude/worktrees/wp-1"), "name": "Worker - homelab-iac"}
+    w.sessions.write_text(json.dumps([*w.rows, repo_row]))
+    out = w.run("clones", check_rc=0).stdout
+    assert "would remove" in line_of(out, "/area/a.b ") and "not a clone name" in line_of(out, "/area/Homelab "), out
     # the same session finished is history, not a reason
     w.sessions.write_text(json.dumps([*w.rows, {"id": "0000ffff", "kind": "background", "state": "done"}]))
     assert "would remove" in line_of(w.run("clones", check_rc=0).stdout, "/area/a.b ")

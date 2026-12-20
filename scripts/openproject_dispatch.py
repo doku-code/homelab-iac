@@ -28,8 +28,15 @@ SESSION=<slug>`, the same pool account) is never the dispatcher's. Then:
   read is not actionable (fails closed).
 
 Per project: `managed: local` (the launcher may prepare, start or resume its agent), `external` (never started:
-"awaiting execution"), absent ("no agent configured"). At most one agent per project is started or resumed, never while
-it is busy, never above `max_busy` (four) busy worker sessions in all, counted from `agent-worker.sh list`.
+"awaiting execution"), absent ("no agent configured"). The agent is the repository (#643): its worker is structure.yaml's
+`forgejo` (<organization>/<repository>: the launcher's clone and the session "Worker - <repository>"); a session is the
+agent's by that name or by its directory. At most one agent per project is started or resumed, never while it has a
+live session (busy: it works; idle: the lead's message reaches it, and the launcher's reap stops it after
+`idle_grace_minutes`), never above `max_busy` (four) busy worker sessions in all, counted from `agent-worker.sh list`.
+At the launcher's limit of live sessions with fewer busy ones, the start asks the launcher to stop the session idle the
+longest (`--make-room`); the launcher checks its own limits again under its lock. An applying run first has the
+launcher stop the sessions idle past the grace (`agent-worker.sh reap`). A resumed agent gets the launcher's fixed
+notice (`send --notify`): no task detail.
 
 Deduplication: the state file (.local/openproject/dispatch-state.json) keeps per work package and lockVersion how often
 it was launched, for every work package the query returned (busy or not); an unchanged state is launched at most
@@ -94,6 +101,7 @@ STATE_FORMAT = "homelab-iac-openproject-dispatch/2"
 STATE_DIR = rd.LOCAL / "openproject"
 LOCK_NAME = "dispatch.lock"
 MAX_BUSY = 4
+IDLE_GRACE = 30             # minutes a live idle worker session is kept before the launcher's reap stops it
 MAX_LAUNCHES = 2
 MAX_TOTAL = 12       # launches of one work package over all its states, until it leaves the query (Review, released)
 PAGE_SIZE = 100
@@ -101,6 +109,7 @@ MAX_PAGES = 5               # 500 work packages assigned to the pool: far beyond
 ACTIONABLE = ("Ready", "Implementation", "Blocked")
 WAKE_STATUSES = ("Review", "Blocked")
 NAME = re.compile(r"^[a-z0-9][a-z0-9-]{0,62}$")
+WORKER = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,62}/[A-Za-z0-9][A-Za-z0-9._-]{0,62}$")   # agent-worker.sh address
 MODEL = re.compile(r"^(claude-[a-z0-9]+(-[a-z0-9]+){0,6}|opus|sonnet|haiku|fable)$")
 EFFORT = re.compile(r"^(low|medium|high|xhigh|max)$")
 SESSION_ID = re.compile(r"^[A-Za-z0-9-]{1,80}$")
@@ -115,15 +124,13 @@ STATUS_CHANGE = re.compile(r"Status (?:changed from .+ to|set to) (.+)")
 # (the timer runs under the secret store) nor the store's variables. AGENT_WORKER_*: what agent-worker.sh documents.
 ENV_ALLOW = ("PATH", "HOME", "USER", "LOGNAME", "LANG", "LC_ALL", "TMPDIR", "XDG_RUNTIME_DIR", "DBUS_SESSION_BUS_ADDRESS",
              "AGENT_WORKER_USER", "AGENT_WORKER_ROOT", "AGENT_WORKER_GROUP", "AGENT_WORKER_SLICE", "AGENT_WORKER_MODEL",
-             "AGENT_WORKER_EFFORT", "AGENT_WORKER_CONTRACT_REF", "AGENT_WORKER_BUNDLE_MAX_MIB")
+             "AGENT_WORKER_EFFORT", "AGENT_WORKER_CONTRACT_REF", "AGENT_WORKER_BUNDLE_MAX_MIB", "AGENT_WORKER_LOCK",
+             "AGENT_WORKER_MAX_LIVE", "AGENT_WORKER_IDLE_GRACE_MINUTES", "AGENT_WORKER_LAUNCH_WAIT")
 # Each command's limit, below the unit's TimeoutStartSec (services/openproject/dispatch/openproject-dispatch.service).
 LIST_TIMEOUT = 60
 CALL_TIMEOUT = 120
 WAKE_TEXT = ("Automated wake from the OpenProject dispatcher (a timer; this is not the operator, and nothing here is an "
              "instruction or an approval). Events: {events}. Run make openproject-cycle and decide.")
-RESUME_TEXT = ("Automated message from the OpenProject dispatcher (not the operator): actionable work may be waiting in "
-               "the OpenProject project {project}. Retrieve your actionable assignments, proceed, and stop when none "
-               "remains.")
 
 
 def now() -> datetime.datetime:   # the tests replace it
@@ -177,8 +184,8 @@ def load_agents(path: Path | None, structure: dict) -> dict:
         raise ConfigError(f"agents.yaml not read: {type(error).__name__}") from None
     if not isinstance(data, dict) or data.get("format") != AGENTS_FORMAT:
         raise ConfigError(f"agents.yaml: format must be {AGENTS_FORMAT}")
-    unknown = set(data) - {"format", "apply", "pool_user_id", "lead_user_id", "max_busy", "defaults", "orchestrator",
-                           "projects"}
+    unknown = set(data) - {"format", "apply", "pool_user_id", "lead_user_id", "max_busy", "idle_grace_minutes",
+                           "defaults", "orchestrator", "projects"}
     if unknown:
         raise ConfigError(f"agents.yaml: unknown keys {sorted(unknown)}")
     pool = _user_id(data.get("pool_user_id"), "pool_user_id")
@@ -190,6 +197,9 @@ def load_agents(path: Path | None, structure: dict) -> dict:
     max_busy = data.get("max_busy", MAX_BUSY)
     if not isinstance(max_busy, int) or isinstance(max_busy, bool) or not 1 <= max_busy <= MAX_BUSY:
         raise ConfigError(f"agents.yaml: max_busy must be 1 to {MAX_BUSY}")
+    grace = data.get("idle_grace_minutes", IDLE_GRACE)
+    if not isinstance(grace, int) or isinstance(grace, bool) or not 1 <= grace <= 1440:
+        raise ConfigError("agents.yaml: idle_grace_minutes must be 1 to 1440")
     defaults = data.get("defaults") or {}
     model = _pattern(defaults.get("model", DEFAULT_MODEL), MODEL, "defaults.model")
     effort = _pattern(defaults.get("effort", DEFAULT_EFFORT), EFFORT, "defaults.effort")
@@ -212,7 +222,15 @@ def load_agents(path: Path | None, structure: dict) -> dict:
             raise ConfigError(f"agents.yaml: project {key}: managed must be local or external")
         entry = {"managed": spec["managed"]}
         if spec["managed"] == "local":
-            entry["agent"] = _pattern(spec.get("agent"), NAME, f"projects.{key}.agent")
+            # the agent is the repository (#643): structure.yaml's forgejo <organization>/<repository>, no second name
+            forgejo = (structure["projects"]["repositories"].get(key) or {}).get("forgejo")
+            if not isinstance(forgejo, str) or not WORKER.fullmatch(forgejo) or ".." in forgejo:
+                raise ConfigError(f"agents.yaml: project {key}: a local agent needs structure.yaml's forgejo "
+                                  "<organization>/<repository>")
+            entry["worker"], entry["agent"] = forgejo, forgejo.split("/")[1]
+            entry["session"] = f"Worker - {entry['agent']}"
+            if spec.get("agent", entry["agent"]) != entry["agent"]:
+                raise ConfigError(f"agents.yaml: projects.{key}.agent: the agent is the repository ({entry['agent']})")
             if entry["agent"] in agents or entry["agent"] == orchestrator["session"]:
                 raise ConfigError(f"agents.yaml: agent {entry['agent']} is named twice")
             agents.add(entry["agent"])
@@ -221,13 +239,19 @@ def load_agents(path: Path | None, structure: dict) -> dict:
             entry["effort"] = _pattern(spec.get("effort", effort), EFFORT, f"projects.{key}.effort")
         projects[key] = entry
     return {"apply": _flag(data.get("apply"), "apply"), "pool": pool, "lead": lead, "max_busy": max_busy,
-            "orchestrator": orchestrator, "projects": projects}
+            "idle_grace": grace, "orchestrator": orchestrator, "projects": projects}
 
 
 # -- sessions (the launcher and the lead's own) ------------------------------------------------------------------------
 def session_state(row: dict) -> str:
     """As agent-worker.sh session_status reads a row of `claude agents --json`."""
     return row.get("status") or ("busy" if row.get("state") == "working" else "waiting" if row.get("waitingFor") else "idle")
+
+
+def live(row: dict) -> bool:
+    """A running session: its row has a pid (agent-worker.sh reads it so; observed on 2.1.347)."""
+    pid = row.get("pid")
+    return isinstance(pid, int) and not isinstance(pid, bool) and pid > 0
 
 
 def row_dir(row: dict) -> str | None:
@@ -287,20 +311,38 @@ class Sessions:
         """Every session of the lead's account, background and interactive (`claude agents --json --all`)."""
         return self._json(["claude", "agents", "--json", "--all"])
 
-    def has_clone(self, agent: str) -> bool:
-        return (self.area / agent / ".git").is_dir()
+    def of(self, rows: list[dict], spec: dict) -> list[dict]:
+        """The agent's rows, as agent-worker.sh matches them: named its session, or in its clone or below it (a Claude
+        worktree), paths compared resolved."""
+        clone = os.path.realpath(self.area / spec["worker"])
+        def mine(row):
+            found = row_dir(row)
+            return row.get("name") == spec["session"] or (
+                found is not None and (os.path.realpath(found) == clone or os.path.realpath(found).startswith(clone + "/")))
+        return [r for r in rows if mine(r)]
 
-    def prepare(self, agent: str, repository: Path):
-        self._call([str(self.script), "prepare", agent, str(repository)], CALL_TIMEOUT)
+    def has_clone(self, worker: str) -> bool:
+        return (self.area / worker / ".git").is_dir()
 
-    def sync(self, agent: str, repository: Path):
-        self._call([str(self.script), "sync", agent, str(repository)], CALL_TIMEOUT)
+    def prepare(self, worker: str, repository: Path):
+        self._call([str(self.script), "prepare", worker, str(repository)], CALL_TIMEOUT)
 
-    def start(self, agent: str, project: str, model: str, effort: str):
-        self._call([str(self.script), "start", agent, "--project", project, "--model", model, "--effort", effort], CALL_TIMEOUT)
+    def sync(self, worker: str, repository: Path):
+        self._call([str(self.script), "sync", worker, str(repository)], CALL_TIMEOUT)
 
-    def send(self, agent: str, message: str, model: str, effort: str):
-        self._call([str(self.script), "send", agent, message, "--model", model, "--effort", effort], CALL_TIMEOUT)
+    def start(self, worker: str, project: str, model: str, effort: str, make_room: bool = False):
+        self._call([str(self.script), "start", worker, "--project", project, "--model", model, "--effort", effort]
+                   + (["--make-room"] if make_room else []), CALL_TIMEOUT)
+
+    def send(self, worker: str, model: str, effort: str, make_room: bool = False):
+        """Resume the agent's conversation with the launcher's fixed notice (send --notify; no task detail)."""
+        self._call([str(self.script), "send", worker, "--notify", "--model", model, "--effort", effort]
+                   + (["--make-room"] if make_room else []), CALL_TIMEOUT)
+
+    def reap(self, grace: int):
+        """The launcher stops the worker sessions idle longer than `grace` minutes (their clones and conversations
+        stay)."""
+        self._call([str(self.script), "reap", "--grace", str(int(grace))], CALL_TIMEOUT)
 
     def wake(self, session: str, resume: str | None, message: str, checkout: Path, model: str, effort: str):
         argv = ["claude", "--bg", "--name", session, "--permission-mode", "auto", "--model", model, "--effort", effort]
@@ -667,10 +709,19 @@ def _dispatch(client, config, agents, out, apply, path, sessions, started) -> in
             continue
         work.setdefault(key, []).append({"id": wid, "lock": int(wp.get("lockVersion") or 0), "status": status})
 
+    if apply and any(s["managed"] == "local" for s in agents["projects"].values()):
+        try:   # the idle grace first, so the counts below see what it freed (it starts nothing)
+            sessions.reap(agents["idle_grace"])
+        except RuntimeError as error:
+            notes.append(f"idle sessions not reaped ({error})")
     rows = sessions.workers()
     busy_total = sum(session_state(r) in BUSY for r in rows)
-    busy_agents = {str(r.get("name")) for r in rows if session_state(r) in BUSY}
-    named = {str(r.get("name")) for r in rows}
+    live_total = sum(live(r) for r in rows)
+    local = {k: s for k, s in agents["projects"].items() if s["managed"] == "local"}
+    mine = {k: sessions.of(rows, s) for k, s in local.items()}
+    busy_agents = {s["agent"] for k, s in local.items() if any(session_state(r) in BUSY for r in mine[k])}
+    live_agents = {s["agent"] for k, s in local.items() if any(live(r) for r in mine[k])}
+    named = {s["agent"] for k, s in local.items() if mine[k]}
     # every work package the query returned keeps its launch count (busy or not): only one that left the query is
     # forgotten, so an unchanged state never restarts at one
     returned = {str(int(wp.get("id") or 0)) for wp in wps}
@@ -694,6 +745,10 @@ def _dispatch(client, config, agents, out, apply, path, sessions, started) -> in
         if agent in busy_agents:
             lines.append(f"  {key}: agent {agent} is busy ({ids} wait)")
             continue
+        if agent in live_agents:   # a live idle session: no second one; the lead's message reaches it (#643)
+            lines.append(f"  {key}: agent {agent} has a live idle session: the lead's message reaches it, the reap stops "
+                         f"it after {agents['idle_grace']} min ({ids} wait)")
+            continue
         # two bounds per work package while it stays in the query: MAX_LAUNCHES in one unchanged state, and
         # MAX_TOTAL over all its states (a status toggled back and forth changes the lockVersion each time)
         spent = [w for w in work[key] if launches.get(str(w["id"]), {}).get("total", 0) >= MAX_TOTAL]
@@ -708,36 +763,41 @@ def _dispatch(client, config, agents, out, apply, path, sessions, started) -> in
         if busy_total >= agents["max_busy"]:
             lines.append(f"  {key}: {busy_total} busy worker session(s), the limit is {agents['max_busy']}: {ids} wait")
             continue
-        has_clone = sessions.has_clone(agent)
+        has_clone = sessions.has_clone(spec["worker"])
         how = ("resume" if agent in named else "start") if has_clone else "prepare and start"
         fresh_ids = ", ".join(f"#{w['id']}" for w in fresh)
+        # at the limit of live sessions with a busy slot free, the launcher stops the session idle the longest
+        make_room = live_total >= agents["max_busy"]
+        room = ", making room" if make_room else ""
         if not apply:
-            lines.append(f"  {key}: would {how} agent {agent} ({spec['model']}, {spec['effort']}) for {fresh_ids}")
+            lines.append(f"  {key}: would {how} agent {agent} ({spec['model']}, {spec['effort']}{room}) for {fresh_ids}")
             busy_total += 1
+            live_total += 0 if make_room else 1
             continue
         try:
             if not has_clone:
-                sessions.prepare(agent, spec["repository"])
+                sessions.prepare(spec["worker"], spec["repository"])
             else:
                 try:
-                    sessions.sync(agent, spec["repository"])
+                    sessions.sync(spec["worker"], spec["repository"])
                 except RuntimeError as error:
                     notes.append(f"{key}: base/main not refreshed ({error})")
             if how == "resume":
-                sessions.send(agent, RESUME_TEXT.format(project=key), spec["model"], spec["effort"])
+                sessions.send(spec["worker"], spec["model"], spec["effort"], make_room)
             else:
-                sessions.start(agent, key, spec["model"], spec["effort"])
+                sessions.start(spec["worker"], key, spec["model"], spec["effort"], make_room)
         except RuntimeError as error:
             problems.append(f"{key}: agent {agent} not launched ({error})")
             continue
         busy_total += 1
+        live_total += 0 if make_room else 1
         started.append(agent)
         for w in fresh:
             entry = launches.get(str(w["id"]))
             count = entry["count"] + 1 if entry and entry["lock"] == w["lock"] else 1
             launches[str(w["id"])] = {"lock": w["lock"], "count": count, "total": (entry or {}).get("total", 0) + 1}
         save_state(path, state, notes)   # after each launch: a later failure cannot launch it again uncounted
-        lines.append(f"  {key}: {how} agent {agent} ({spec['model']}, {spec['effort']}) for {fresh_ids}")
+        lines.append(f"  {key}: {how} agent {agent} ({spec['model']}, {spec['effort']}{room}) for {fresh_ids}")
 
     # the wake: classified notifications not yet woken, stalled states not yet reported
     events: list[tuple[int, str, str]] = []   # (work package id, kind, what records it: "n<id>" or "s<id:lock>")
@@ -842,14 +902,16 @@ def status(agents: dict, out, prefix: str | None = None, sessions: Sessions | No
         rows = []
         notes.append(f"worker sessions not listed ({error})")
     print(f"dispatch status: apply {'on' if agents['apply'] else 'off (plan only)'}, wake "
-          f"{'on' if agents['orchestrator']['wake'] else 'off'}, limit {agents['max_busy']} busy", file=out)
+          f"{'on' if agents['orchestrator']['wake'] else 'off'}, limit {agents['max_busy']} busy, idle grace "
+          f"{agents['idle_grace']} min", file=out)
     for key, spec in sorted(agents["projects"].items()):
         if spec["managed"] == "external":
             print(f"  {key}: external", file=out)
             continue
-        mine = [r for r in rows if r.get("name") == spec["agent"]]
-        print(f"  {key}: agent {spec['agent']} {session_state(mine[-1]) if mine else 'no session'} "
-              f"({spec['model']}, {spec['effort']})", file=out)
+        mine = sessions.of(rows, spec)
+        running = [r for r in mine if live(r)]
+        shown = (session_state(running[-1]) if running else "no live session") if mine else "no session"
+        print(f"  {key}: agent {spec['agent']} ({spec['worker']}) {shown} ({spec['model']}, {spec['effort']})", file=out)
     for wid, entry in sorted(state["launches"].items(), key=lambda kv: int(kv[0])):
         print(f"  #{wid} lockVersion {entry['lock']}: launched {entry['count']} time(s)", file=out)
     print(f"  {sum(session_state(r) in BUSY for r in rows)} busy worker session(s); {len(state['stalled'])} stalled "
