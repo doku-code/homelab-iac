@@ -26,7 +26,7 @@
     - "{{ agent_layout.workspace }}/quarantine"
 
 # root-owned and not writable by either account: neither can plant or swap a sibling of the other's directory (each
-# account's claude-<uid> scratch and cache directory are created below, before any session could create one).
+# account's scratch and cache directory are created below, before any session could create one).
 - name: Create the agents tree and the parents of the per-account directories
   ansible.builtin.file:
     path: "{{ item }}"

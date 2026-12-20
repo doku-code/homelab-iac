@@ -112,7 +112,7 @@ The layout the operator confirmed on #595 (2026-12-15):
 | `~/repos/<repository>`, `~/repos/<org>/<repo>` | the checkout, with its `.local/` and `.env` exactly as today (private variables, tfvars, OpenTofu state, recovery material); the lead's only | ubuntu, 0750 | — | never automatic |
 | `/srv/agents/workers/<name>` | worker clones (was `/srv/agent-work`) | root:agent-work, 3770 (the worker role) | `AGENT_WORKER_ROOT` | `make lead-cleanup … clones` (#585) |
 | `/srv/agents/worktrees/<path under ~/repos>/<name>` | disposable working copies for review and the merge gate (was `.local/integrate`) | ubuntu, 0700 | `LEAD_WORKTREES_ROOT` | `make lead-cleanup` part 1; Git-native removal by #590's lifecycle tooling |
-| `/srv/agents/scratch/claude-<uid>/<project>/<session>/` | session temporary files (was `/tmp/claude-<uid>/`); Claude Code adds `claude-<uid>` and the session's directories itself | parent root 0755; `claude-<uid>` the account's, 0700 | `CLAUDE_CODE_TMPDIR` | with the session; anything left is safe to remove when no session of that account runs |
+| `/srv/agents/scratch/<account>/claude-<uid>/<project>/<session>/` | session temporary files (was `/tmp/claude-<uid>/`); `<account>` is `CLAUDE_CODE_TMPDIR`, Claude Code adds `claude-<uid>` and the session's directories itself | parent root 0755; `<account>` the account's, 0700 | `CLAUDE_CODE_TMPDIR`, set in each account's own `~/.profile` block and `environment.d` | with the session; anything left is safe to remove when no session of that account runs |
 | `/srv/agents/cache/<account>/{tofu-plugins,npm,pip}` | download caches, one set per account | parent root 0755; `<account>` and below the account's, 0700 | `TF_PLUGIN_CACHE_DIR`, `npm_config_cache`, `PIP_CACHE_DIR`, set in each account's own `~/.profile` block and `environment.d` | safe to delete at any time |
 | `/srv/merge-gate`, `/srv/agent-review` | the gate's candidates and runs, the workers' review repository (unchanged) | the worker role | `MERGE_GATE_ROOT` | the gate's own |
 | `~/workspace` (`artifacts/`, `quarantine/<date>/`) | what the operator wants to keep; what a cleanup was not sure about | ubuntu, 0750 | — | by hand only |
@@ -122,9 +122,14 @@ findings are comments on the work package, and a worker is started with only the
 
 How the separation of the two accounts holds in a shared tree:
 
-- **Scratch**: `CLAUDE_CODE_TMPDIR=/srv/agents/scratch` for every account; Claude Code appends `/claude-<uid>/` and
-  keeps each session below it. The role creates each account's `claude-<uid>` (0700) in a parent only root can write,
-  so neither account can create the other's directory first or look inside.
+- **Scratch**: `CLAUDE_CODE_TMPDIR=/srv/agents/scratch/<account>` for each account, set like the cache variables (its own
+  `~/.profile` block and `environment.d`, never the global script); Claude Code appends `/claude-<uid>/` and keeps each
+  session below it. The role creates `<account>` (0700) in a parent only root can write, so neither account can create
+  the other's directory first or look inside. It is per account because the shell tool also writes a file with a
+  predictable name (`claude-<4 hex>-cwd`) directly into `CLAUDE_CODE_TMPDIR` [observed: Claude Code 2.1.347, #641]: in
+  the shared root-owned parent every command ended with "Permission denied" and exit 1, and making the parent writable
+  by both accounts would let one plant a link the other writes through. A session started before the role is applied
+  keeps the old value; the earlier `claude-<uid>` directories are left in place.
 - **Caches per account, not shared** (the lead's review on #595, replacing the shared caches of the confirmed table).
   Whatever one account can write in a cache the other reads runs as the reader, so no cache is shared:
   - OpenTofu links a cached provider into `.terraform/providers`, checks its hash against `.terraform.lock.hcl` when it
@@ -161,7 +166,7 @@ Code files the lead's sessions by path, and the existing ones sit under an older
 | `scripts/lead-integrate.sh`, `scripts/lead-cleanup.sh` | `/srv/merge-gate` | already `${MERGE_GATE_ROOT:-/srv/merge-gate}`; unchanged path |
 | `scripts/merge-gate-steps.py` (`inaccessible`) | `/srv/agent-work`, `/srv/agent-review` | `/srv/agents` added: the gate's steps unit cannot reach the agents tree |
 | `ansible/roles/alloy_agent` (`alloy_agent_workstation_mount_points_exclude`) | `/srv/agent-work` | `/srv/agents` added; the workstation filtering applies to the group `agent_compute` too |
-| the session scratchpad | `/tmp/claude-<uid>/` | `CLAUDE_CODE_TMPDIR=/srv/agents/scratch` |
+| the session scratchpad | `/tmp/claude-<uid>/` | `CLAUDE_CODE_TMPDIR=/srv/agents/scratch/<account>` |
 | `scripts/agent-worker.sh start <slug> <brief-file>` | a brief file (in practice under `.local/reviews/` or the scratchpad) | **open, for #590**: `start` should accept a work package number in place of a brief file and start the worker with only that work package to read (the operator's layout decision); not changed by #595 |
 | `.local/reviews` (CLAUDE.md, the orchestration guide) | review briefs and findings in the checkout | **open, for #590 and the lead**: retired by the same decision (findings are work-package comments); the convention text changes with the cutover to the new VM |
 | `.local/merge-gate/` (stamps, lock, `gate-hosts.conf`) | the checkout's `.local/` | unchanged: they stay with the checkout |
@@ -284,7 +289,7 @@ the Mac, nobody's own browser profile.
   `/usr/local/bin/dokulab-playwright-mcp` as the server `playwright` (`claude mcp add --scope user`, by the role). A
   session starts its own server over stdin and stdout; the server starts its own Chromium at the first browser call and
   closes it after 10 minutes without one. The profile is kept in memory (`isolated`): sessions share no cookie or
-  sign-in, and nothing is left on disk. Screenshots without a path go to `/srv/agents/scratch/claude-<uid>/playwright-mcp`,
+  sign-in, and nothing is left on disk. Screenshots without a path go to `/srv/agents/scratch/<account>/claude-<uid>/playwright-mcp`,
   never into a checkout.
 - **Sandbox on, and what that costs.** Ubuntu refuses unprivileged user namespaces to programs without an AppArmor
   profile, which is what makes people pass `--no-sandbox`. The role installs the profile `dokulab-playwright-chromium`,

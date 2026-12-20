@@ -27,7 +27,7 @@ agent_layout:
   agents_root: /srv/agents
   workers: /srv/agents/workers            # worker clones, one per assignment (was /srv/agent-work)
   worktrees: /srv/agents/worktrees        # disposable working copies for review and the merge gate: <worktrees>/<path under ~/repos>/<name> (was .local/integrate)
-  scratch: /srv/agents/scratch            # session temporary files: <scratch>/claude-<uid>/<project>/<session>/ (CLAUDE_CODE_TMPDIR; Claude Code adds claude-<uid>)
+  scratch: /srv/agents/scratch            # session temporary files, per account: <scratch>/<account>/claude-<uid>/<project>/<session>/ (CLAUDE_CODE_TMPDIR=<scratch>/<account>; Claude Code adds claude-<uid>)
   cache: /srv/agents/cache                # download caches, per account: <cache>/<account>/{tofu-plugins,npm,pip}; safe to delete at any time
   # Unchanged from mgmt-control-01: owned by the worker role's merge-gate tasks (ansible/roles/agent_worker/defaults).
   merge_gate: /srv/merge-gate
@@ -42,11 +42,14 @@ agent_layout_environment:
   MERGE_GATE_ROOT: /srv/merge-gate
   LEAD_WORKTREES_ROOT: /srv/agents/worktrees
   DOKULAB_AGENTS_ROOT: /srv/agents
-  CLAUDE_CODE_TMPDIR: /srv/agents/scratch
 
 # Per account ({account} is the account's name): written only into that account's own ~/.profile (a managed block) and
-# ~/.config/environment.d, never into the global profile script, so no account is pointed at another's cache.
+# ~/.config/environment.d, never into the global profile script, so no account is pointed at another's cache or scratch.
+# CLAUDE_CODE_TMPDIR is per account because Claude Code writes a file with a predictable name directly into it (the shell
+# tool's claude-<4 hex>-cwd, Claude Code 2.1.347, #641): in a directory shared by two accounts it fails with
+# "Permission denied" (exit 1) or, if made writable by both, would let one account plant a link the other writes through.
 agent_layout_account_environment:
+  CLAUDE_CODE_TMPDIR: "/srv/agents/scratch/{account}"
   TF_PLUGIN_CACHE_DIR: "/srv/agents/cache/{account}/tofu-plugins"
   npm_config_cache: "/srv/agents/cache/{account}/npm"
   PIP_CACHE_DIR: "/srv/agents/cache/{account}/pip"
