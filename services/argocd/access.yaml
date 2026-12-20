@@ -50,6 +50,7 @@ spec:
     - https://grafana.github.io/helm-charts
     - https://windmill-labs.github.io/windmill-helm-charts/
     - https://charts.openproject.org
+    - https://helm.penpot.app
   destinations:
     - {server: https://kubernetes.default.svc, namespace: netbox}
     - {server: https://kubernetes.default.svc, namespace: headlamp}
@@ -61,6 +62,7 @@ spec:
     - {server: https://kubernetes.default.svc, namespace: renovate}
     - {server: https://kubernetes.default.svc, namespace: openproject}
     - {server: https://kubernetes.default.svc, namespace: vulnerability-lookup}
+    - {server: https://kubernetes.default.svc, namespace: penpot}
   clusterResourceWhitelist:
     - {group: "", kind: Namespace}
     - {group: rbac.authorization.k8s.io, kind: ClusterRole}

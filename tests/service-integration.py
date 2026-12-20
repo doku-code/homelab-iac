@@ -453,6 +453,11 @@ def main():
     assert entries["openproject-service"]["href"] == "https://openproject.doku-lab.net" and health["openproject-service"] == "openproject"
     assert entries["openproject-service"]["group"] == "Services" and entries["openproject-service"]["icon"] == "openproject.png"
     assert sources["services"]["openproject"]["url"] == "https://openproject.doku-lab.net/health_checks/default", "the application and its database"
+    # Penpot (#683): routed by its IngressRoute, card in the Services group, status from the backend's readiness.
+    assert hosts["penpot.doku-lab.net"] == "services/penpot/access.yaml" and dns["penpot.doku-lab.net"] == CLUSTER
+    assert entries["penpot-service"]["href"] == "https://penpot.doku-lab.net" and health["penpot-service"] == "penpot"
+    assert entries["penpot-service"]["group"] == "Services" and entries["penpot-service"]["icon"] == "penpot.png"
+    assert sources["services"]["penpot"]["url"] == "https://penpot.doku-lab.net/readyz", "the backend and its database"
     # The operator's portal (2026-12-09): the media applications in their own group, the workstation beside the
     # remote desktops; the engineering mechanisms of NO_CARD have neither a card nor a status line.
     assert [card_id for card_id, card in entries.items() if card["group"] == "Media"] == [

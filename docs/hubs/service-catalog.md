@@ -32,6 +32,7 @@ on <https://argocd.doku-lab.net>.
 | [monitoring](../../services/observability) |  | `monitoring` | kube-state-metrics 9.1.1, alloy 1.16.0 |  |  |
 | [netbox](../../services/netbox) | <https://netbox.doku-lab.net> | `netbox` | netbox 8.3.107 | Authentik (OpenID Connect) | shared PostgreSQL |
 | [openproject](../../services/openproject) | <https://openproject.doku-lab.net>, <https://s3.doku-lab.net> | `openproject` | openproject 15.0.0 | Authentik identity over LDAP | shared PostgreSQL |
+| [penpot](../../services/penpot) | <https://penpot.doku-lab.net> | `penpot` | penpot 1.17.0 | Authentik (OpenID Connect) | shared PostgreSQL |
 | [renovate](../../services/renovate) |  | `renovate` | manifests of this repository |  |  |
 | [scheduling](../../services/scheduling) |  | `kube-system` | manifests of this repository |  |  |
 | [storage](../../services/storage) |  | `kube-system` | csi-driver-nfs 4.13.6 |  |  |

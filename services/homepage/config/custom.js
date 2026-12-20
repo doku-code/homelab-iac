@@ -33,6 +33,7 @@
     "headlamp-service": "headlamp",
     "hubble-service": "hubble",
     "openproject-service": "openproject",
+    "penpot-service": "penpot",
     "vulnerability-lookup-service": "vulnlookup",
     "renovate-service": "renovate",
     "workstation-service": "workstation",

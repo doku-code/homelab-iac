@@ -34,6 +34,8 @@ WORKLOADS = {"Deployment", "StatefulSet", "DaemonSet", "CronJob", "Job"}
 # not; the rendering then proves every pod of the chart got it.
 VALUE_PATHS = {
     "services/openproject/values.yaml": [("affinity",)],
+    "services/penpot/values.yaml": [("backend", "affinity"), ("frontend", "affinity"), ("exporter", "affinity"), ("mcp", "affinity"),
+                                    ("adminConsole", "affinity")],
     "services/wiki/values.yaml": [("affinity",)],
     "services/headlamp/values.yaml": [("affinity",)],
     "services/netbox/values.yaml": [("affinity",), ("worker", "affinity")],

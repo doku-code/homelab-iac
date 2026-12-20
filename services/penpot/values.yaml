@@ -1,0 +1,189 @@
+# Penpot 2.20.0 with the official chart 1.17.0 (#683). The specification is the readiness assessment of #682
+# (docs/investigations/penpot-2-20-deployment-readiness-chart-1-17-mcp-and-data-services.md, "Chosen architecture");
+# the defaults in force are the operator's decision #695 (no SMTP, Authentik group penpot-users, admin console off).
+# Deviations from the assessment are named where they are made (requests, frontend probe).
+#
+# Data services (ADR-023): the shared PostgreSQL (database and role penpot), Garage (bucket penpot-assets, a key of its
+# own), and the namespace's own Valkey (services/penpot/access.yaml; services/data-services-exceptions.yaml, TASK-072).
+# The chart bundles none. No credential is in this file: every one comes from a Secret `make penpot-secrets` writes
+# before the first sync (penpot-secrets, penpot-database, penpot-valkey, penpot-s3, penpot-oidc).
+
+serviceAccount:
+  enabled: true
+  name: penpot
+
+config:
+  publicUri: "https://penpot.doku-lab.net"
+  # Registration closed: a profile is created by the first sign-in through Authentik (whose application admits the
+  # group penpot-users) or by an administrator. Password login stays for the local administrator (ADR-017). The admin
+  # console is off until its access model is known (#695). enable-mcp renders the MCP server (#684 validates it).
+  flags: "disable-registration enable-login-with-password enable-login-with-oidc enable-oidc-registration disable-email-verification enable-mcp disable-admin-console"
+  existingSecret: penpot-secrets
+  secretKeys:
+    apiSecretKey: secret-key
+  telemetryEnabled: false
+  # Enforcing breaks the plugin runtime the MCP server needs unless 'unsafe-eval' is added (#682): report-only, the
+  # chart's default, until #684 has proved the plugin.
+  cspMode: "report-only"
+  postgresql:
+    # The URI carries the address and sslmode=require (the cluster accepts hostssl only); the chart builds no URI with
+    # parameters. The role and its password are separate keys of the same Secret.
+    existingSecret: penpot-database
+    secretKeys:
+      postgresqlUriKey: uri
+      usernameKey: username
+      passwordKey: password
+  redis:
+    # redis://:<password>@penpot-valkey:6379/0, the namespace's own Valkey (access.yaml).
+    existingSecret: penpot-valkey
+    secretKeys:
+      redisUriKey: uri
+  objectsStorage:
+    storageBackend: s3
+    s3:
+      # Garage behind the edge pair, LAN only. With an endpoint set the backend uses path-style requests; the browser
+      # never talks to Garage (the frontend's nginx follows the presigned redirect itself), so no CORS rule.
+      region: garage
+      bucket: penpot-assets
+      endpointURI: "https://s3.doku-lab.net"
+      existingSecret: penpot-s3
+      secretKeys:
+        accessKeyIDKey: access-key-id
+        secretAccessKey: secret-access-key
+  # The chart still defaults to legacy-db, a read-only alias since 2.20.0: file data in the database, which the
+  # cluster's pgBackRest covers.
+  fileDataBackend: db
+  smtp:
+    enabled: false
+  providers:
+    oidc:
+      enabled: true
+      baseURI: "https://auth.doku-lab.net/application/o/penpot/"
+      # Who may sign in is Authentik's policy binding (group penpot-users), not a Penpot role check: both empty.
+      roles: ""
+      rolesAttribute: ""
+      scopes: "openid profile email"
+    existingSecret: penpot-oidc
+    secretKeys:
+      oidcClientIDKey: client-id
+      oidcClientSecretKey: client-secret
+
+persistence:
+  assets:
+    enabled: false
+
+ingress:
+  enabled: false
+gateway:
+  enabled: false
+
+# Images: the five components of one release, pinned by digest (#682, Docker Hub, amd64 and arm64). The chart composes
+# <repository>:<tag>, so the tag carries the digest; Renovate's helm-values manager reads each pair and the group
+# "Penpot images" moves them together (renovate.json).
+# Requests: the compute slot's budget had 944 MiB left (services/scheduling/placement.yaml), so they are set low on
+# purpose, as for Vulnerability-Lookup, and the limits are what a component may burst to (deviation from the
+# assessment's starting points, which asked 1.9 GiB of requests). Measure after the first week and revisit.
+# Node preference (services/scheduling/placement.yaml): compute first, then any node but the buffer.
+backend:
+  image:
+    repository: docker.io/penpotapp/backend
+    tag: "2.20.0@sha256:0a851b670861bc58386c352bfa3b951af3b55842510951cb44a2c8019f7e5291"
+  replicaCount: 1
+  resources:
+    requests: {cpu: 100m, memory: 512Mi}
+    limits: {cpu: "2", memory: 2Gi}
+  extraEnvs:
+    # The shared cluster has 200 connections for every application; the default pool is 60.
+    - {name: PENPOT_DATABASE_MAX_POOL_SIZE, value: "10"}
+    # Authentik answers at a site-local address, which the backend's SSRF check refuses for the generic OIDC
+    # provider: without this, OIDC sign-in fails (#682, verified in app.util.ssrf and app.auth.oidc).
+    - {name: PENPOT_SSRF_ALLOWED_HOSTS, value: "auth.doku-lab.net"}
+  affinity:
+    nodeAffinity:
+      preferredDuringSchedulingIgnoredDuringExecution:
+        - weight: 100
+          preference:
+            matchExpressions: [{key: doku-lab.net/slot, operator: In, values: [compute]}]
+        - weight: 10
+          preference:
+            matchExpressions: [{key: doku-lab.net/slot, operator: NotIn, values: [buffer]}]
+
+# The chart gives the frontend no probe value (deviation: the assessment asked for one). Its health is the route
+# check of the Homepage card and the accessibility probe, which go through it.
+frontend:
+  image:
+    repository: docker.io/penpotapp/frontend
+    tag: "2.20.0@sha256:5b4669098f62e3d4dffc1fb692322bb3a2e9ba2c9c8f314ae093e45841e2306e"
+  replicaCount: 1
+  resources:
+    requests: {cpu: 10m, memory: 64Mi}
+    limits: {cpu: 500m, memory: 256Mi}
+  affinity:
+    nodeAffinity:
+      preferredDuringSchedulingIgnoredDuringExecution:
+        - weight: 100
+          preference:
+            matchExpressions: [{key: doku-lab.net/slot, operator: In, values: [compute]}]
+        - weight: 10
+          preference:
+            matchExpressions: [{key: doku-lab.net/slot, operator: NotIn, values: [buffer]}]
+
+exporter:
+  image:
+    repository: docker.io/penpotapp/exporter
+    tag: "2.20.0@sha256:0f9594701fbdf085a1c143baf3660ff0c17db864201b4c2a7657651a29a5fe75"
+  replicaCount: 1
+  resources:
+    requests: {cpu: 50m, memory: 256Mi}
+    limits: {cpu: "1", memory: 1Gi}
+  affinity:
+    nodeAffinity:
+      preferredDuringSchedulingIgnoredDuringExecution:
+        - weight: 100
+          preference:
+            matchExpressions: [{key: doku-lab.net/slot, operator: In, values: [compute]}]
+        - weight: 10
+          preference:
+            matchExpressions: [{key: doku-lab.net/slot, operator: NotIn, values: [buffer]}]
+
+# The MCP server (enable-mcp above). Its validation and the clients' configuration are #684.
+mcp:
+  image:
+    repository: docker.io/penpotapp/mcp
+    tag: "2.20.0@sha256:b47fb79fb8db9c2a15a4be6325a758f9d0c0ea6683967c73229266ba37b75f55"
+  replicaCount: 1
+  resources:
+    requests: {cpu: 10m, memory: 64Mi}
+    limits: {cpu: 500m, memory: 256Mi}
+  extraEnvs:
+    # OAuth sign-in for MCP clients; without it only a key in the URL works.
+    - {name: PENPOT_MCP_AUTH_URI, value: "https://penpot.doku-lab.net/api/mcp/oauth"}
+  affinity:
+    nodeAffinity:
+      preferredDuringSchedulingIgnoredDuringExecution:
+        - weight: 100
+          preference:
+            matchExpressions: [{key: doku-lab.net/slot, operator: In, values: [compute]}]
+        - weight: 10
+          preference:
+            matchExpressions: [{key: doku-lab.net/slot, operator: NotIn, values: [buffer]}]
+
+# The chart always renders the admin console; with disable-admin-console and no replica it runs no pod and holds no
+# database connection (#695: off until its access model is known).
+adminConsole:
+  image:
+    repository: docker.io/penpotapp/admin-console
+    tag: "2.20.0@sha256:a63f5abc131274612235360ae94e062cda3f7c9dd2a05c097ebd9cbe18779e39"
+  replicaCount: 0
+  resources:
+    requests: {cpu: 10m, memory: 64Mi}
+    limits: {cpu: 500m, memory: 256Mi}
+  affinity:
+    nodeAffinity:
+      preferredDuringSchedulingIgnoredDuringExecution:
+        - weight: 100
+          preference:
+            matchExpressions: [{key: doku-lab.net/slot, operator: In, values: [compute]}]
+        - weight: 10
+          preference:
+            matchExpressions: [{key: doku-lab.net/slot, operator: NotIn, values: [buffer]}]

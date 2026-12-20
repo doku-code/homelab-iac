@@ -172,11 +172,17 @@ def call(command, args=(), env=None):
 def buckets():
     config = buckets_tool.load()
     # The committed file: the self-test's two keys and buckets, OpenProject's bucket with its one key, quota and CORS
-    # rule (TASK-092) and PostgreSQL's backup bucket with its two keys and quota (TASK-070). Plane's bucket and its three
+    # rule (TASK-092), Penpot's bucket with its one key (#683) and PostgreSQL's backup bucket with its two keys and quota (TASK-070). Plane's bucket and its three
     # keys left the file with Plane (TASK-126); Garage keeps them until the lead deletes them by hand (left alone).
     pg_keys = {"doku-pg-backup", "doku-pg-backup-read"}
-    assert set(config["keys"]) == {"garage-selftest-a", "garage-selftest-b", "openproject-attachments"} | pg_keys
-    assert set(config["buckets"]) == {"garage-selftest-a", "garage-selftest-b", "openproject-attachments", "doku-pg-backup"}
+    assert set(config["keys"]) == {"garage-selftest-a", "garage-selftest-b", "openproject-attachments", "penpot-assets"} | pg_keys
+    assert set(config["buckets"]) == {"garage-selftest-a", "garage-selftest-b", "openproject-attachments", "penpot-assets", "doku-pg-backup"}
+    # Penpot's assets (#683): one key of its own, read and write; no CORS rule (the browser never talks to Garage).
+    penpot = config["buckets"]["penpot-assets"]
+    assert penpot["grants"] == {"penpot-assets": ["read", "write"]} and "cors" not in penpot
+    assert config["keys"]["penpot-assets"] == {"store": "/penpot"}
+    penpot_values = yaml.safe_load((ROOT / "services/penpot/values.yaml").read_text())["config"]["objectsStorage"]
+    assert penpot_values["s3"]["bucket"] == "penpot-assets" and urllib.parse.urlsplit(penpot_values["s3"]["endpointURI"]).hostname == "s3.doku-lab.net"
     # PostgreSQL's backups (TASK-070): the members' key writes, the drill's key only reads; both in /postgresql, a
     # bootstrap path of the recovery bundle. The quotas leave at least half of the 120 GiB to the other consumers.
     assert config["buckets"]["doku-pg-backup"]["grants"] == {"doku-pg-backup": ["read", "write"], "doku-pg-backup-read": ["read"]}
@@ -208,7 +214,7 @@ def buckets():
     assert config["layout"]["capacity"] == 120 * 1024 ** 3, "the data dataset's quota (TASK-065)"
     assert config["admin_url"] == "http://192.168.0.13:30190"
     assert {n: k["store"] for n, k in config["keys"].items()} == {"garage-selftest-a": "/garage-selftest", "garage-selftest-b": "/garage-selftest",
-                                                                 "openproject-attachments": "/openproject",
+                                                                 "openproject-attachments": "/openproject", "penpot-assets": "/penpot",
                                                                  "doku-pg-backup": "/postgresql", "doku-pg-backup-read": "/postgresql"}, \
         "each key to its consumer's store path"
 
@@ -227,11 +233,11 @@ def buckets():
     code, out = call(buckets_tool.cmd_apply, env=env)
     assert code == 1 and "GARAGE_APPLY_APPROVED=yes" in out and not garage.calls
 
-    # First plan on an empty Garage: layout, five keys, four buckets, their grants, two buckets' settings; nothing changes.
+    # First plan on an empty Garage: layout, six keys, five buckets, their grants, two buckets' settings; nothing changes.
     code, out = call(buckets_tool.cmd_plan, env=env)
     assert code == 2, out
     assert f"layout: would assign node {garage.node[:16]} to zone doku-lab with capacity 128.8 GB and apply layout version 1" in out
-    assert out.count("would create") == 9 and out.count("would allow read, write\n") == 4, out
+    assert out.count("would create") == 11 and out.count("would allow read, write\n") == 5, out
     assert 'bucket openproject-attachments: would set the quota to {"maxSize": 21474836480, "maxObjects": null}' in out, out
     assert 'bucket openproject-attachments: would set the CORS rules to [{"AllowedOrigin": ["https://openproject.doku-lab.net"], ' \
            '"AllowedMethod": ["GET", "HEAD"], "MaxAgeSeconds": 3600}]' in out, out
@@ -246,7 +252,7 @@ def buckets():
     assert code == 0 and "Garage matches services/garage/buckets.yaml" in out, out
     assert garage.layout["version"] == 1 and garage.layout["roles"][0]["capacity"] == 128849018880 and garage.layout["roles"][0]["zone"] == "doku-lab"
     names = {k["name"]: i for i, k in garage.keys.items()}
-    assert set(names) == {"garage-selftest-a", "garage-selftest-b", "openproject-attachments", "doku-pg-backup", "doku-pg-backup-read"}
+    assert set(names) == {"garage-selftest-a", "garage-selftest-b", "openproject-attachments", "penpot-assets", "doku-pg-backup", "doku-pg-backup-read"}
     by_alias = {b["aliases"][0]: b for b in garage.buckets.values()}
     for side in "ab":
         assert by_alias[f"garage-selftest-{side}"]["grants"] == {names[f"garage-selftest-{side}"]: {"read": True, "write": True, "owner": False}}

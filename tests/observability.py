@@ -1695,6 +1695,12 @@ def charts_and_collectors():
     for rule in vl_rules:
         for metric in re.findall(r"\bvulnerability_lookup_[a-z_]+", rule["expr"]):
             assert re.fullmatch(vl_keep, metric), f"{rule['alert']}: {metric} is dropped by Vulnerability-Lookup's keep-list"
+    # Penpot (#683): the backend's /metrics inside the cluster, a bounded keep-list without timing summaries; losing
+    # the scrape is an alert of its own, which waits for the Deployment.
+    pp_keep = re.search(r'prometheus.relabel "penpot".*?regex\s*=\s*"([^"]+)"', cluster, re.S).group(1)
+    assert '"penpot-backend.penpot.svc:6060"' in cluster and re.fullmatch(pp_keep, "up") and "timing" not in pp_keep
+    pp_rules = {r["alert"]: r for r in rules if r["alert"].startswith("Penpot")}
+    assert set(pp_rules) == {"PenpotMetricsMissing"} and 'deployment="penpot-backend"' in pp_rules["PenpotMetricsMissing"]["expr"]
     for moved in ('prometheus.exporter.snmp "switch"', 'prometheus.scrape "pfsense"', 'prometheus.scrape "edge"', 'prometheus.exporter.blackbox "net"'):
         assert moved in infra and moved not in cluster, moved
     in_cluster = set(re.findall(r'name\s*=\s*"([^"]+)"\s*\n\s*address\s*=\s*"([^"]+)"', cluster))

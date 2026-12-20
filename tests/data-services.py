@@ -75,6 +75,9 @@ CHART_TOGGLES = {
     "wiki": [(("postgresql", "enabled"), True, "postgresql")],
     "openproject": [(("postgresql", "bundled"), True, "postgresql"), (("memcached", "bundled"), True, "memcached"),
                     (("rustfs", "bundled"), False, "object-storage")],
+    # penpot 1.17.0 has no sub-chart: install-validation.yaml fails a render that sets the old Bitnami switches
+    # (global.postgresqlEnabled, valkeyEnabled, redisEnabled), so nothing can switch one on (#682).
+    "penpot": [],
     "headlamp": [],
     "cert-manager": [],
     "kube-state-metrics": [],
@@ -415,7 +418,7 @@ def main():
         print("FAIL: data-service policy (ADR-023)\n  " + "\n  ".join(failures))
         sys.exit(1)
     # The audit's findings (TASK-069): a change to the scanner that stops seeing one fails here.
-    expected = {("argocd", "redis"), ("netbox", "redis"), ("openproject", "memcached"), ("phase_console", "redis"),
+    expected = {("argocd", "redis"), ("netbox", "redis"), ("openproject", "memcached"), ("penpot", "redis"), ("phase_console", "redis"),
                 ("patroni_postgresql", "postgresql"), ("patroni_postgresql", "etcd")}
     assert expected <= set(scan.findings), sorted(expected - set(scan.findings))
     assert {service for service, component in scan.findings if component == "postgresql"} == {

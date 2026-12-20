@@ -24,6 +24,7 @@ postgresql_apps:
       - {name: btree_gist, schema: pg_catalog}
       - {name: unaccent, schema: pg_catalog}
   - name: vulnlookup # Vulnerability-Lookup (#543): accounts, KEV catalogues, comments; records stay in its Kvrocks
+  - name: penpot # Penpot (#683): profiles, teams, files (file data in the database: fileDataBackend db); no extension
   # Media stack on media-01 (TASK-036, Docker Compose outside k3s). The Arr tools need two databases each and
   # do not create them; Jellyfin supports SQLite only and keeps its database on the VM.
   - name: seerr # Seerr, the request interface

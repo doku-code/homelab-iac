@@ -1,0 +1,207 @@
+# Namespace, route, key-value store and network policies of Penpot (#683). The chart (values.yaml) brings the five
+# Deployments; this file what the chart does not: the namespace, the Traefik route with its LAN restriction, the
+# Valkey the backend, the exporter and the MCP server need (services/data-services-exceptions.yaml), and who may
+# connect to which pod.
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: penpot
+---
+# Only the administration LAN may reach Penpot, and the pods of the cluster (the dashboard checks it). No forward
+# authentication in front of it: people sign in through Authentik's OpenID Connect from Penpot's own page, and the
+# MCP clients (#684) call /mcp/stream with their own tokens. Needs the real client address: the k3s role sets
+# externalTrafficPolicy: Local on Traefik.
+apiVersion: traefik.io/v1alpha1
+kind: Middleware
+metadata:
+  name: admin-lan
+  namespace: penpot
+spec:
+  ipAllowList:
+    sourceRange:
+      - 192.168.0.0/24
+      - 10.42.0.0/16
+---
+# One route to the frontend's nginx, which serves the application and proxies /api, /assets, /ws/notifications,
+# /mcp/stream and /mcp/ws to the other components (WebSockets pass through Traefik as they are).
+apiVersion: traefik.io/v1alpha1
+kind: IngressRoute
+metadata:
+  name: penpot
+  namespace: penpot
+spec:
+  entryPoints:
+    - websecure
+  routes:
+    - kind: Rule
+      match: Host(`penpot.doku-lab.net`)
+      middlewares:
+        - name: admin-lan
+      services:
+        - name: penpot
+          port: 8080
+  tls: {}
+---
+# Notification coordination and the MCP server's task routing only: transient by design (upstream: no replication
+# needed), so no volume and no persistence, as NetBox's. There is no central Valkey yet (TASK-072). The password
+# comes from the Secret penpot-valkey that `make penpot-secrets` writes; the URI the chart passes on is in the same
+# Secret. Upstream tests Valkey 8.1; 9.1 is validated before the first sync (docs/guides/penpot.md, runbook step 6).
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: penpot-valkey
+  namespace: penpot
+  labels: {app.kubernetes.io/name: penpot-valkey}
+spec:
+  replicas: 1
+  strategy: {type: Recreate}
+  selector:
+    matchLabels: {app.kubernetes.io/name: penpot-valkey}
+  template:
+    metadata:
+      labels: {app.kubernetes.io/name: penpot-valkey}
+    spec:
+      automountServiceAccountToken: false
+      # Node preference (services/scheduling/placement.yaml): compute first, then any node but the buffer.
+      affinity:
+        nodeAffinity:
+          preferredDuringSchedulingIgnoredDuringExecution:
+            - weight: 100
+              preference:
+                matchExpressions: [{key: doku-lab.net/slot, operator: In, values: [compute]}]
+            - weight: 10
+              preference:
+                matchExpressions: [{key: doku-lab.net/slot, operator: NotIn, values: [buffer]}]
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 999
+        runAsGroup: 1000
+        fsGroup: 1000
+        seccompProfile: {type: RuntimeDefault}
+      containers:
+        - name: valkey
+          image: docker.io/valkey/valkey:9.1.3-alpine@sha256:bf09d58e96d6b4524a15396b65b242bbe18beebbcc15a04d8ee75ddac62fae0b
+          args: ["valkey-server", "--requirepass", "$(VALKEY_PASSWORD)", "--save", "", "--appendonly", "no", "--maxmemory", "128mb", "--maxmemory-policy", "noeviction"]
+          env:
+            - name: VALKEY_PASSWORD
+              valueFrom:
+                secretKeyRef: {name: penpot-valkey, key: password}
+          ports:
+            - {name: valkey, containerPort: 6379}
+          readinessProbe:
+            tcpSocket: {port: valkey}
+            periodSeconds: 10
+          livenessProbe:
+            tcpSocket: {port: valkey}
+            periodSeconds: 20
+          resources:
+            requests: {cpu: 10m, memory: 32Mi}
+            limits: {cpu: 250m, memory: 192Mi}
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities: {drop: ["ALL"]}
+          volumeMounts:
+            - {name: data, mountPath: /data}
+      volumes:
+        - name: data
+          emptyDir: {}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: penpot-valkey
+  namespace: penpot
+  labels: {app.kubernetes.io/name: penpot-valkey, app.kubernetes.io/part-of: penpot}
+spec:
+  selector: {app.kubernetes.io/name: penpot-valkey}
+  ports:
+    - {name: valkey, port: 6379, targetPort: valkey}
+---
+# Who may connect to Penpot's pods (enforced by Cilium): nothing reaches a pod of the namespace unless a policy below
+# admits it. The kubelet's probes come from the node itself, which Cilium admits without a policy; the blackbox probe
+# and the dashboard go through Traefik. Outgoing traffic is not restricted (PostgreSQL, Garage, Authentik, image pulls).
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: default-deny-ingress
+  namespace: penpot
+spec:
+  podSelector: {}
+  policyTypes: [Ingress]
+---
+# Traefik (kube-system) reaches the frontend behind the route, on its service port only.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: traefik-to-frontend
+  namespace: penpot
+spec:
+  podSelector:
+    matchLabels: {app.kubernetes.io/instance: penpot, app.kubernetes.io/name: penpot-frontend}
+  policyTypes: [Ingress]
+  ingress:
+    - from:
+        - namespaceSelector:
+            matchLabels: {kubernetes.io/metadata.name: kube-system}
+          podSelector:
+            matchLabels: {app.kubernetes.io/name: traefik}
+      ports:
+        - {protocol: TCP, port: 8080}
+---
+# The components of the release reach one another (labels as chart 1.17.0 renders them): the frontend proxies to the
+# backend (6060), the exporter (6061) and the MCP server (4401, 4402); the exporter loads pages from the frontend
+# (8080); the MCP server calls the backend. The Valkey is not of the release: its own policy below.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: release-internal
+  namespace: penpot
+spec:
+  podSelector:
+    matchLabels: {app.kubernetes.io/instance: penpot}
+  policyTypes: [Ingress]
+  ingress:
+    - from:
+        - podSelector:
+            matchLabels: {app.kubernetes.io/instance: penpot}
+---
+# The cluster's Alloy scrapes the backend's /metrics (services/observability/cluster.alloy). The frontend's nginx does
+# not proxy that path, so it is reached inside the cluster only.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: alloy-to-backend-metrics
+  namespace: penpot
+spec:
+  podSelector:
+    matchLabels: {app.kubernetes.io/instance: penpot, app.kubernetes.io/name: penpot-backend}
+  policyTypes: [Ingress]
+  ingress:
+    - from:
+        - namespaceSelector:
+            matchLabels: {kubernetes.io/metadata.name: monitoring}
+          podSelector:
+            matchLabels: {app.kubernetes.io/name: alloy}
+      ports:
+        - {protocol: TCP, port: 6060}
+---
+# The Valkey, from the components that use it: backend, exporter and MCP server (PENPOT_REDIS_URI,
+# PENPOT_MCP_REDIS_URI in chart 1.17.0), and the one-off administrator pod while it exists (make penpot-admin).
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: clients-to-valkey
+  namespace: penpot
+spec:
+  podSelector:
+    matchLabels: {app.kubernetes.io/name: penpot-valkey}
+  policyTypes: [Ingress]
+  ingress:
+    - from:
+        - podSelector:
+            matchExpressions:
+              - {key: app.kubernetes.io/instance, operator: In, values: [penpot]}
+              - {key: app.kubernetes.io/name, operator: In, values: [penpot-backend, penpot-exporter, penpot-mcp, penpot-admin]}
+      ports:
+        - {protocol: TCP, port: 6379}

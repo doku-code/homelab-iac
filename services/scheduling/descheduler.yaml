@@ -100,7 +100,7 @@ spec:
                 # still be pulling images or restarting k3s) is not trusted at once.
                 - {name: SETTLE_SECONDS, value: "900"}
                 # The namespaces of the policy (descheduler-policy.yaml, checked by tests/node-placement.py).
-                - {name: NAMESPACES, value: "headlamp,homepage,monitoring,netbox,openproject,wiki,windmill"}
+                - {name: NAMESPACES, value: "headlamp,homepage,monitoring,netbox,openproject,penpot,wiki,windmill"}
               resources:
                 requests: {cpu: 10m, memory: 32Mi}
                 limits: {cpu: 200m, memory: 64Mi}

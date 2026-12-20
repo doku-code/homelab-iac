@@ -676,3 +676,25 @@ prometheus.relabel "vulnerability_lookup" {
 		action        = "keep"
 	}
 }
+
+// Penpot (#683): the backend's own /metrics on its Service, port 6060 (the frontend does not proxy the path; the network
+// policy alloy-to-backend-metrics admits this collector only). Bounded counters and gauges, no timing summary: open
+// WebSocket connections, the HTTP connector's errors, storage requests and retries against Garage, background job
+// retries and the log events by level.
+prometheus.scrape "penpot" {
+	targets         = [{"__address__" = "penpot-backend.penpot.svc:6060", "instance" = "penpot"}]
+	metrics_path    = "/metrics"
+	job_name        = "penpot"
+	scrape_interval = "60s"
+	forward_to      = [prometheus.relabel.penpot.receiver]
+}
+
+prometheus.relabel "penpot" {
+	forward_to = [prometheus.remote_write.default.receiver]
+
+	rule {
+		source_labels = ["__name__"]
+		regex         = "up|penpot_(websocket_active_connections|http_connector_errors_total|storage_s3_requests_total|storage_s3_retries_total|jobs_retries_total|log_events_total)"
+		action        = "keep"
+	}
+}

@@ -538,6 +538,11 @@ jobs:
       - name: Test OpenProject's deployment (pins, external data services, secrets by reference, Make targets) offline
         run: make openproject-check
 
+      # #683: values, pins, network policies, the Secrets written from the environment (a stand-in kubectl), the guarded
+      # targets, the one-off workloads, and the committed rendering (tests/fixtures/penpot/rendered.yaml, written by
+      # `make penpot-render` where helm is; compared with a live rendering there, checked as committed here).
+      - name: Test Penpot's deployment (pins, values, Secrets by reference, one-off workloads, rendering) offline
+        run: make penpot-check
 
       # Offline only: a fake Forgejo and registry on 127.0.0.1, a fake twine, a sentinel credential (TASK-113).
       - name: Test the SDK release check and the workstation upload offline

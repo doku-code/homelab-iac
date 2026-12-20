@@ -3427,6 +3427,143 @@ openproject-status:
 	  --data '{"jsonrpc":"2.0","id":1,"method":"tools/list"}' $(OPENPROJECT_URL)/mcp
 
 # ─────────────────────────────────────────────
+# Penpot (#683): the shared design platform on k3s (services/penpot), official chart, shared PostgreSQL, assets on
+# Garage, a Valkey of its own (TASK-072), sign-in through Authentik's OpenID Connect with a local administrator.
+# Installed and kept in sync by Argo CD (services/argocd/apps/penpot.yaml pins the chart). Order of a first
+# installation: docs/guides/penpot.md, "Deployment runbook" (penpot-check, penpot-secrets-init, postgresql-configure,
+# garage-buckets-apply, authentik-secrets and authentik-deploy, dns-configure, argocd-access, penpot-compat,
+# penpot-deploy, penpot-admin; then homepage-deploy, observability-agents, observability-configure).
+# ─────────────────────────────────────────────
+
+# renovate: datasource=helm depName=penpot registryUrl=https://helm.penpot.app
+PENPOT_CHART_VERSION := 1.17.0
+PENPOT_REPO := https://helm.penpot.app
+PENPOT_URL ?= https://penpot.doku-lab.net
+# Store paths: /penpot (secret key, Valkey password, local administrator's password; the Garage key written by
+# garage-buckets-apply), /postgresql (the database role's password) and /authentik (the OIDC client secret,
+# make authentik-secrets).
+PENPOT_SECRET_INPUTS := PENPOT_SECRET_KEY PENPOT_VALKEY_PASSWORD PG_APP_PENPOT_PASSWORD \
+  PENPOT_ASSETS_ACCESS_KEY_ID PENPOT_ASSETS_SECRET_ACCESS_KEY SSO_PENPOT_CLIENT_SECRET
+# The namespace penpot-secrets writes to: penpot, or penpot-compat for the compatibility check (penpot-compat).
+PENPOT_NAMESPACE ?= penpot
+# The local administrator (penpot-admin): its address is not a secret; its password is PENPOT_ADMIN_PASSWORD (/penpot).
+PENPOT_ADMIN_EMAIL ?=
+PENPOT_ADMIN_NAME ?= Penpot administrator
+PENPOT_ADMIN_ACTION ?= create
+PENPOT_ONEOFF := $(VENV)/bin/python scripts/penpot-oneoff.py
+
+.PHONY: penpot-check penpot-render penpot-secrets-init penpot-secrets penpot-compat penpot-deploy penpot-admin penpot-status
+
+# Offline: pins, values, route, Secrets wiring, network policies, the one-off manifests and the Make targets; checks
+# the committed rendering of the chart (tests/fixtures/penpot/rendered.yaml), and renders the pinned chart again where
+# helm and the chart download are available (it must then equal the fixture).
+penpot-check:
+	$(VENV)/bin/python tests/penpot.py
+
+# Rewrites tests/fixtures/penpot/rendered.yaml: the pinned chart rendered by helm with services/penpot/values.yaml
+# (downloads the chart, reaches no cluster). Run after changing the values or the chart pin, then commit the result.
+penpot-render:
+	$(VENV)/bin/python tests/penpot.py --write-fixture
+
+# Generates the values the store does not hold yet (never replaces one, never prints one). The Garage key is not
+# generated here: garage-buckets-apply creates it and writes it to /penpot; the OIDC client secret is authentik-secrets'.
+penpot-secrets-init:
+	@test "$(PENPOT_SECRETS_INIT_APPROVED)" = yes || (echo "Approve the creation of the missing Penpot secrets with PENPOT_SECRETS_INIT_APPROVED=yes" >&2; exit 1)
+	scripts/ensure-secrets.py /postgresql PG_APP_PENPOT_PASSWORD
+	scripts/ensure-secrets.py /penpot PENPOT_SECRET_KEY PENPOT_VALKEY_PASSWORD
+	scripts/ensure-secrets.py --mixed /penpot PENPOT_ADMIN_PASSWORD
+
+# Writes the five Secrets services/penpot/values.yaml and access.yaml name, from the environment only; values never on
+# a command line or in the output (printf is a shell builtin; kubectl reads them from a file descriptor). Only the
+# names are printed.
+#   scripts/secrets.py run /penpot /postgresql /authentik -- make penpot-secrets PENPOT_SECRETS_APPROVED=yes
+penpot-secrets:
+	@test "$(PENPOT_SECRETS_APPROVED)" = yes || (echo "Approve writing the Penpot Secrets with PENPOT_SECRETS_APPROVED=yes" >&2; exit 1)
+	@case "$(PENPOT_NAMESPACE)" in penpot|penpot-compat) ;; *) echo "PENPOT_NAMESPACE must be penpot or penpot-compat" >&2; exit 1;; esac
+	@for v in $(PENPOT_SECRET_INPUTS); do test -n "$${!v:-}" || { echo "Set $$v in the environment (store paths /penpot, /postgresql and /authentik; make penpot-secrets-init, garage-buckets-apply and authentik-secrets create them)" >&2; exit 1; }; done
+	@safe='^[A-Za-z0-9._~-]+$$'; for v in $(PENPOT_SECRET_INPUTS); do \
+	  [[ "$${!v}" =~ $$safe ]] || { echo "$$v: letters, digits and . _ ~ - only (the generators write such values)" >&2; exit 1; }; done
+	@kubectl --context doku-lab create namespace $(PENPOT_NAMESPACE) --dry-run=client -o yaml | kubectl --context doku-lab apply -f - >/dev/null
+	@set -euo pipefail; k="kubectl --context doku-lab -n $(PENPOT_NAMESPACE)"; \
+	  $$k create secret generic penpot-secrets --dry-run=client -o yaml \
+	    --from-env-file=<(printf 'secret-key=%s\n' "$$PENPOT_SECRET_KEY") | $$k apply -f - >/dev/null; \
+	  $$k create secret generic penpot-database --dry-run=client -o yaml \
+	    --from-env-file=<(printf 'uri=postgresql://192.168.0.60:5432/penpot?sslmode=require\nusername=penpot\npassword=%s\n' "$$PG_APP_PENPOT_PASSWORD") | $$k apply -f - >/dev/null; \
+	  $$k create secret generic penpot-valkey --dry-run=client -o yaml \
+	    --from-env-file=<(printf 'password=%s\nuri=redis://:%s@penpot-valkey:6379/0\n' "$$PENPOT_VALKEY_PASSWORD" "$$PENPOT_VALKEY_PASSWORD") | $$k apply -f - >/dev/null; \
+	  $$k create secret generic penpot-s3 --dry-run=client -o yaml \
+	    --from-env-file=<(printf 'access-key-id=%s\nsecret-access-key=%s\n' "$$PENPOT_ASSETS_ACCESS_KEY_ID" "$$PENPOT_ASSETS_SECRET_ACCESS_KEY") | $$k apply -f - >/dev/null; \
+	  $$k create secret generic penpot-oidc --dry-run=client -o yaml \
+	    --from-env-file=<(printf 'client-id=penpot\nclient-secret=%s\n' "$$SSO_PENPOT_CLIENT_SECRET") | $$k apply -f - >/dev/null; \
+	  echo "secrets penpot-secrets penpot-database penpot-valkey penpot-s3 penpot-oidc applied in $(PENPOT_NAMESPACE)"
+
+# The operator's condition before the first sync (#695): Penpot 2.20.0's migrations and start-up against the shared
+# PostgreSQL 18 and against Valkey 9.1, on disposable resources. The backend Deployment the chart renders, as a
+# one-off in the namespace penpot-compat with its own Valkey (scripts/penpot-oneoff.py compat), against the database
+# penpot (empty until then: its migrations stay for the real start). Prints the Valkey version and its connected
+# clients and the backend's log lines about migrations, the database and Valkey; removes the namespace on success,
+# keeps it on a failure for inspection (runbook step 6). The database and its role must exist (postgresql-configure).
+#   scripts/secrets.py run /penpot /postgresql /authentik -- make penpot-compat PENPOT_COMPAT_APPROVED=yes
+penpot-compat:
+	@test "$(PENPOT_COMPAT_APPROVED)" = yes || (echo "Approve the compatibility check (namespace penpot-compat, migrations on the database penpot) with PENPOT_COMPAT_APPROVED=yes" >&2; exit 1)
+	@set -euo pipefail; manifests="$$(mktemp)"; trap 'rm -f "$$manifests"' EXIT; \
+	  helm template penpot penpot --repo $(PENPOT_REPO) --version $(PENPOT_CHART_VERSION) -n penpot -f services/penpot/values.yaml \
+	    --show-only templates/backend-deployment.yml | $(PENPOT_ONEOFF) compat > "$$manifests"; \
+	  $(MAKE) --no-print-directory penpot-secrets PENPOT_SECRETS_APPROVED=yes PENPOT_NAMESPACE=penpot-compat; \
+	  k="kubectl --context doku-lab -n penpot-compat"; \
+	  kubectl --context doku-lab apply -f "$$manifests"; \
+	  if ! $$k rollout status deployment/penpot-valkey --timeout=180s || ! $$k rollout status deployment/penpot-compat-backend --timeout=600s; then \
+	    $$k logs deployment/penpot-compat-backend --tail=80 || true; \
+	    echo "penpot-compat: FAIL, the backend did not become ready; namespace penpot-compat kept for inspection (kubectl --context doku-lab delete namespace penpot-compat removes it)" >&2; exit 1; fi; \
+	  $$k exec deployment/penpot-valkey -- sh -c 'valkey-cli --no-auth-warning -a "$$VALKEY_PASSWORD" info server | grep -E "^valkey_version:"; valkey-cli --no-auth-warning -a "$$VALKEY_PASSWORD" info clients | grep -E "^connected_clients:"'; \
+	  $$k logs deployment/penpot-compat-backend | grep -Ei 'migrat|postgres|redis|valkey|error' | tail -n 40 || true; \
+	  kubectl --context doku-lab delete namespace penpot-compat --wait=false; \
+	  echo "penpot-compat: PASS, the backend started and is ready on PostgreSQL and Valkey (lines above); record the result on #683"
+
+# Writes the Secrets, then hands Penpot to Argo CD and waits until it is in sync and healthy. Refuses before writing
+# anything unless Argo CD's project allows the chart repository and the namespace (make argocd-access). Run only after
+# penpot-compat passed and its result is recorded on #683 (the operator's condition).
+#   scripts/secrets.py run /penpot /postgresql /authentik -- make penpot-deploy PENPOT_DEPLOY_APPROVED=yes
+penpot-deploy:
+	@test "$(PENPOT_DEPLOY_APPROVED)" = yes || (echo "Approve the Penpot deployment with PENPOT_DEPLOY_APPROVED=yes" >&2; exit 1)
+	@set -euo pipefail; p="kubectl --context doku-lab -n argocd get appproject platform -o jsonpath"; \
+	  repos=" $$($$p='{.spec.sourceRepos[*]}') "; spaces=" $$($$p='{.spec.destinations[*].namespace}') "; \
+	  [[ "$$repos" == *" $(PENPOT_REPO) "* && "$$spaces" == *" penpot "* ]] || { \
+	    echo "Argo CD's project platform does not allow $(PENPOT_REPO) and the namespace penpot yet: make argocd-access ARGOCD_ACCESS_APPROVED=yes first" >&2; exit 1; }
+	@set -euo pipefail; $(RUN_PREFLIGHT) --values services/penpot/values.yaml --key backend.resources.requests.memory; \
+	  $(MAKE) --no-print-directory penpot-secrets PENPOT_SECRETS_APPROVED=yes; \
+	  echo "kubectl --context doku-lab apply -f services/argocd/apps/penpot.yaml"; \
+	  kubectl --context doku-lab apply -f services/argocd/apps/penpot.yaml; \
+	  $(call ARGOCD_WAIT,penpot)
+
+# The local administrator (ADR-017): a one-off pod with the backend's own environment and the REPL manage.py needs
+# (scripts/penpot-oneoff.py admin), removed afterwards. PENPOT_ADMIN_ACTION=create makes the profile, =reset sets the
+# password of an existing one again (the way back for a locked-out administrator; no mail exists). The password goes to
+# manage.py on its standard input, never on a command line.
+#   scripts/secrets.py run /penpot -- make penpot-admin PENPOT_ADMIN_APPROVED=yes PENPOT_ADMIN_EMAIL=<address>
+penpot-admin:
+	@test "$(PENPOT_ADMIN_APPROVED)" = yes || (echo "Approve the local administrator's $(PENPOT_ADMIN_ACTION) with PENPOT_ADMIN_APPROVED=yes" >&2; exit 1)
+	@test -n "$(PENPOT_ADMIN_EMAIL)" || { echo "Set PENPOT_ADMIN_EMAIL=<the administrator's address>" >&2; exit 1; }
+	@test -n "$${PENPOT_ADMIN_PASSWORD:-}" || { echo "Set PENPOT_ADMIN_PASSWORD in the environment (store path /penpot, make penpot-secrets-init)" >&2; exit 1; }
+	@case "$(PENPOT_ADMIN_ACTION)" in create|reset) ;; *) echo "PENPOT_ADMIN_ACTION must be create or reset" >&2; exit 1;; esac
+	@set -euo pipefail; k="kubectl --context doku-lab -n penpot"; \
+	  case "$(PENPOT_ADMIN_ACTION)" in create) action=(create-profile --skip-tutorial --skip-walkthrough -n "$(PENPOT_ADMIN_NAME)");; *) action=(update-profile);; esac; \
+	  trap '$$k delete pod penpot-admin-once --ignore-not-found --wait=false >/dev/null' EXIT; \
+	  $$k get deployment penpot-backend -o json | $(PENPOT_ONEOFF) admin | $$k apply -f -; \
+	  $$k wait pod/penpot-admin-once --for=condition=Ready --timeout=600s; \
+	  $$k exec -i penpot-admin-once -- python3 manage.py "$${action[@]}" -e "$(PENPOT_ADMIN_EMAIL)" < <(printf '%s\n' "$$PENPOT_ADMIN_PASSWORD"); \
+	  echo "penpot-admin: $(PENPOT_ADMIN_ACTION) done for $(PENPOT_ADMIN_EMAIL); the one-off pod is removed"
+
+# Read-only: Argo CD's view, the workloads and their resource use, the sign-in page and the backend's readiness through
+# the route. No credential is read.
+penpot-status:
+	@kubectl --context doku-lab -n argocd get application penpot -o jsonpath='{"application penpot: "}{.status.sync.status}{" "}{.status.health.status}{"\n"}'
+	@kubectl --context doku-lab -n penpot get deployments,pods
+	@kubectl --context doku-lab -n penpot top pods || echo "(no resource metrics: metrics-server unavailable)"
+	@curl -sS --max-time 15 -o /dev/null -w 'sign-in page: HTTP %{http_code}\n' $(PENPOT_URL)/
+	@curl -sS --max-time 15 -o /dev/null -w 'backend readiness (/readyz through the route): HTTP %{http_code}\n' $(PENPOT_URL)/readyz
+
+# ─────────────────────────────────────────────
 # NetBox (M013, ADR-016): inventory and IPAM on k3s (services/netbox), official chart, shared PostgreSQL.
 # Installed and kept in sync by Argo CD (services/argocd/apps/netbox.yaml pins the chart). Nothing below is
 # needed to build or rebuild the platform: every root keeps its own variables and inventory, NetBox is
@@ -3682,7 +3819,7 @@ windmill-push:
 AUTHENTIK_DIR := terraform/stacks/authentik
 AUTHENTIK_PLAN := authentik.tfplan
 # One OIDC client secret per application that signs in through Authentik: SSO_<NAME>_CLIENT_SECRET.
-AUTHENTIK_CLIENTS := ARGOCD GRAFANA HEADLAMP NETBOX PBS PROXMOX WIKI WINDMILL
+AUTHENTIK_CLIENTS := ARGOCD GRAFANA HEADLAMP NETBOX PBS PENPOT PROXMOX WIKI WINDMILL
 # Applications without a login of their own, protected by forward authentication at Traefik (no secret to share).
 AUTHENTIK_FORWARD_AUTH := HOMEPAGE HUBBLE MEDIA VULNERABILITY-LOOKUP
 # OpenProject signs in over LDAP instead (an Enterprise licence would be needed for OpenID Connect): the LDAP bind
