@@ -13,6 +13,7 @@ editor: markdown
 
 | Document | Type | Status | Summary |
 |----------|------|--------|---------|
+| [Agent orchestration references: OpenAI Symphony, OpenHands V1 and ACP against our harness](/docs/investigations/agent-orchestration-references-openai-symphony-openhands-v1) | investigation | current | Symphony, OpenHands V1 and ACP compared with our worker launcher and dispatcher on the problems met in #643; build versus reuse; prioritized recommendations for review |
 | [CI/CD baseline and runner topology (2026-12-04)](/docs/investigations/ci-cd-baseline-and-runner-topology-2026-12-04) | investigation | current | Measured runner topology, run durations and where a Validate run spends its time, before the M024 optimisations; the numbers TASK-082 compares against. |
 | [Engineering audit 2026-12, part 1: repository architecture, SDK adoption and duplicate implementations](/docs/investigations/engineering-audit-2026-12-part-1-repository-architecture-sdk) | investigation | current | Inventory, six-stage adoption matrix, libraries without consumers, duplicate implementations and ownership boundaries of the DokuLab packages against homelab-iac, 2026-12-07. |
 | [Engineering audit 2026-12, part 2: packaging, releases, CI/CD performance and supply chain](/docs/investigations/engineering-audit-2026-12-part-2-packaging-releases-ci-cd-pe) | investigation | current | Read-only audit of published packages, releases, CI/CD durations, workflow structure and supply chain across homelab-iac and the doku SDKs (TASK-107, findings A2). |

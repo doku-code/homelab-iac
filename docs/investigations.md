@@ -15,6 +15,7 @@ editor: markdown
 
 | Document | Status | Summary |
 |----------|--------|---------|
+| [Agent orchestration references: OpenAI Symphony, OpenHands V1 and ACP against our harness](/docs/investigations/agent-orchestration-references-openai-symphony-openhands-v1) | current | Symphony, OpenHands V1 and ACP compared with our worker launcher and dispatcher on the problems met in #643; build versus reuse; prioritized recommendations for review |
 | [CI/CD baseline and runner topology (2026-12-04)](/docs/investigations/ci-cd-baseline-and-runner-topology-2026-12-04) | current | Measured runner topology, run durations and where a Validate run spends its time, before the M024 optimisations; the numbers TASK-082 compares against. |
 | [Engineering audit 2026-12: executive assessment and remediation backlog](/docs/investigations/engineering-audit-2026-12-executive-assessment-and-remediati) | current | What the four audit parts of 2026-12-07 establish, what the lead verified live, and the remediation order with its tasks |
 | [Engineering audit 2026-12, part 1: repository architecture, SDK adoption and duplicate implementations](/docs/investigations/engineering-audit-2026-12-part-1-repository-architecture-sdk) | current | Inventory, six-stage adoption matrix, libraries without consumers, duplicate implementations and ownership boundaries of the DokuLab packages against homelab-iac, 2026-12-07. |
