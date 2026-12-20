@@ -32,7 +32,7 @@
     checksum: "sha256:{{ agent_compute_sops.sha256 }}"
     mode: "0755"
 
-# --- mise, system-wide (the agent_worker role installs the worker's tools with it) ----------------------------------
+# --- mise: the shared tools system-wide, then what each account keeps for itself ------------------------------------
 
 - name: Install the mise apt key (pinned by SHA256)
   ansible.builtin.get_url:
@@ -57,6 +57,83 @@
     name: mise
     state: present
 
+# The shared tools (agent_compute_system_tools): installed by root into {{ agent_compute_system_mise_dir }}, which no
+# account can write. /etc/mise/config.toml selects their versions for every account.
+- name: Create the system-wide mise configuration directory
+  ansible.builtin.file:
+    path: /etc/mise
+    state: directory
+    owner: root
+    group: root
+    mode: "0755"
+
+- name: Declare the shared tools
+  ansible.builtin.copy:
+    dest: /etc/mise/config.toml
+    owner: root
+    group: root
+    mode: "0644"
+    content: |
+      # Managed by homelab-iac (ansible/roles/agent_compute). Edit the role catalog instead.
+      [tools]
+      {% for tool, version in agent_compute_system_tools.items() %}
+      "{{ tool }}" = "{{ version }}"
+      {% endfor %}
+
+- name: Find the shared tools that are not installed yet
+  ansible.builtin.command:
+    argv: [mise, install, --system, --dry-run-code]
+    chdir: /etc/mise
+  environment:
+    HOME: /root
+  register: agent_compute_system_missing
+  changed_when: false
+  failed_when: agent_compute_system_missing.rc not in [0, 1]
+  check_mode: false
+  when: not ansible_check_mode
+
+- name: Install the missing shared tools
+  ansible.builtin.command:
+    argv: [mise, install, --system, --yes]
+    chdir: /etc/mise
+  environment:
+    HOME: /root
+  changed_when: true
+  when: not ansible_check_mode and agent_compute_system_missing.rc == 1
+
+# Whatever the archives carried, nothing below the shared directory is writable by anyone but root.
+- name: Keep the shared tools writable by root only
+  ansible.builtin.command:
+    argv: [chmod, -R, "go-w", "{{ agent_compute_system_mise_dir }}"]
+  changed_when: true
+  when: not ansible_check_mode and agent_compute_system_missing.rc == 1
+
+- name: Rebuild the shared shims
+  ansible.builtin.command:
+    argv: [mise, reshim, --system]
+    chdir: /etc/mise
+  environment:
+    HOME: /root
+  changed_when: true
+  when: not ansible_check_mode and agent_compute_system_missing.rc == 1
+
+# Login shells of people and agents (uid 1000 and above; never root or a service account such as the gate's, whose
+# units set their own PATH). An account's own shims, added by its ~/.profile, come first.
+- name: Put the shared shims on PATH for login shells
+  ansible.builtin.copy:
+    dest: /etc/profile.d/dokulab-tools.sh
+    owner: root
+    group: root
+    mode: "0644"
+    content: |
+      # Managed by homelab-iac (ansible/roles/agent_compute): the shared, root-owned tools.
+      if [ "$(id -u)" -ge 1000 ]; then
+        case ":$PATH:" in
+          *:{{ agent_compute_system_mise_dir }}/shims:*) ;;
+          *) PATH="{{ agent_compute_system_mise_dir }}/shims:$PATH" ;;
+        esac
+      fi
+
 - name: Create the lead's mise configuration directory
   ansible.builtin.file:
     path: "/home/{{ agent_compute_lead }}/.config/mise"
@@ -65,7 +142,7 @@
     group: "{{ agent_compute_lead }}"
     mode: "0755"
 
-- name: Declare the lead's global tools
+- name: Declare the lead's own tools
   ansible.builtin.copy:
     dest: "/home/{{ agent_compute_lead }}/.config/mise/config.toml"
     owner: "{{ agent_compute_lead }}"
@@ -78,7 +155,7 @@
       "{{ tool }}" = "{{ version }}"
       {% endfor %}
 
-# The mise steps run as the lead (tools live in ~/.local/share/mise), never as root.
+# The lead's own tools are installed as the lead (they live in ~/.local/share/mise).
 - name: Find the lead's declared tools that are not installed yet
   become: true
   become_user: "{{ agent_compute_lead }}"
@@ -103,6 +180,11 @@
     HOME: "/home/{{ agent_compute_lead }}"
   changed_when: true
   when: not ansible_check_mode and agent_compute_mise_missing.rc == 1
+
+- name: Remove the lead's own copies of the shared tools
+  ansible.builtin.include_tasks: shared_tool_copies.yml
+  vars:
+    agent_compute_account: "{{ agent_compute_lead }}"
 
 - name: Activate mise in the lead's interactive shells
   ansible.builtin.lineinfile:
@@ -138,7 +220,7 @@
   become_user: "{{ agent_compute_lead }}"
   ansible.builtin.shell: |
     set -u
-    export PATH="$HOME/.local/share/mise/shims:$PATH"
+    export PATH="$HOME/.local/share/mise/shims:{{ agent_compute_system_mise_dir }}/shims:$PATH"
     for c in "tofu version" "sops --version" "age --version" "terraform version" "python --version" "node --version" \
              "uv --version" "kubectl version --client" "helm version --short" "claude --version" "codex --version" \
              "phase --version" "infisical --version" "git --version" "git lfs version" "gh --version" "docker --version" \

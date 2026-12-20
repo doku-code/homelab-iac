@@ -5,8 +5,8 @@
 # role, which the playbook runs after this one. Catalog: add a tool by adding one line in its channel, then rerun
 # `make agent-compute-configure`; the guide's toolchain inventory says where each one was measured.
 #   apt   Ubuntu packages (system tools, CLI utilities, Docker)
-#   mise  language runtimes and versioned CLIs for the lead (per-tool versions; the worker's are the agent_worker
-#         role's agent_worker_mise_tools)
+#   mise  language runtimes and versioned CLIs, system-wide (agent_compute_system_tools); per account only what signs
+#         in as that account (agent_compute_mise_tools, the worker's agent_worker_mise_tools)
 #   pinned release binaries verified against a SHA256 pinned here (OpenTofu, SOPS)
 
 # The lead (ansible_user, `ubuntu`); the layout file names it too and the play checks they agree.
@@ -69,20 +69,69 @@ agent_compute_apt:
 agent_compute_docker_daemon:
   ip: 127.0.0.1
 
-# The lead's tools through mise, the same catalog as mgmt-control-01 (admin_workstation_mise_tools) without the
-# desktop. Exact versions match the repository's pins; "latest"/"lts" float as there.
-agent_compute_mise_tools:
-  node: lts
+# Installation scopes (docs/guides/agent-compute.md "Installation scopes"). Three, chosen per tool:
+#   system   root-owned, the same for every account: apt, the pinned binaries in /usr/local/bin, and the tools below,
+#            installed by `mise install --system` into /usr/local/share/mise (declared in /etc/mise/config.toml). No
+#            account can change them and none depends on another account's home.
+#   user     what signs in or updates itself per account: Claude Code and Codex (agent_compute_mise_tools for the lead,
+#            agent_worker_mise_tools for the worker), with every credential, session and cache.
+#   project  what a repository pins for itself (.venv, lock files, .terraform): never installed here.
+# The catalog is the one of mgmt-control-01 (admin_workstation_mise_tools) without the desktop; where the workstation
+# floats ("latest", "lts") the shared scope pins the release measured on 2026-12-20, so a clean rebuild gives the same
+# tools (tests/agent-compute.py compares the two catalogs). An update is one line here and a rerun.
+agent_compute_system_tools:
+  node: "26.15.0" # also runs the browser server below, by its full path
   python: "3.13"
-  go: latest
-  uv: latest
+  go: "1.27.5"
+  uv: "0.13.15"
   terraform: "1.16.1" # legacy roots only (ADR-003); new roots use OpenTofu
   kubectl: "1.35.8"
-  helm: latest
-  infisical: latest # Make targets of MGMT_INPUT_SOURCE=infisical still call it
-  "github:phasehq/cli[bin=phase]": "2.3.3" # Phase CLI, the secret store's command line
+  helm: "4.3.3"
+  infisical: "0.45.21" # Make targets of MGMT_INPUT_SOURCE=infisical still call it
+  "github:phasehq/cli[bin=phase]": "2.3.3" # Phase CLI: the executable only; who signs in is the guide's "Phase"
+agent_compute_system_mise_dir: /usr/local/share/mise
+
+# The lead's own tools (user scope): each signs in as its account and updates itself in that account's home.
+agent_compute_mise_tools:
   claude: latest # Claude Code, native binary
   codex: latest # OpenAI Codex CLI, native binary
+
+# Headless browser for the agents (docs/guides/agent-compute.md "Browser"): the Playwright MCP server, pinned by the
+# lock file in files/playwright-mcp/ (npm ci checks every package against its integrity hash), and the Chromium build
+# that release names. Root-owned; each Claude Code session starts its own server, which starts its own browser on the
+# first browser call with a profile kept in memory, and both end with the session.
+agent_compute_browser_root: /opt/playwright-mcp
+agent_compute_browser_cache: /opt/playwright-browsers
+agent_compute_browser_command: /usr/local/bin/dokulab-playwright-mcp
+# Minutes without a browser call after which the server closes its browser (the upstream default is an hour).
+agent_compute_browser_idle_minutes: 10
+# What Chromium links against on Ubuntu Server (the release's own list for Chromium, without the X server and Xvfb that
+# only a headed browser needs).
+agent_compute_browser_apt:
+  - fonts-freefont-ttf
+  - fonts-liberation
+  - fonts-noto-color-emoji
+  - libasound2t64
+  - libatk-bridge2.0-0t64
+  - libatk1.0-0t64
+  - libatspi2.0-0t64
+  - libcairo2
+  - libcups2t64
+  - libdbus-1-3
+  - libdrm2
+  - libgbm1
+  - libglib2.0-0t64
+  - libnspr4
+  - libnss3
+  - libpango-1.0-0
+  - libx11-6
+  - libxcb1
+  - libxcomposite1
+  - libxdamage1
+  - libxext6
+  - libxfixes3
+  - libxkbcommon0
+  - libxrandr2
 
 # mise apt repository, the same pinned key as the admin_workstation role (a key rotation fails explicitly).
 agent_compute_mise_signing_url: https://mise.jdx.dev/gpg-key.pub

@@ -1,0 +1,13 @@
+# Managed by homelab-iac (ansible/roles/agent_compute, tasks/browser.yml).
+# Ubuntu refuses unprivileged user namespaces to programs without a profile, and Chromium's sandbox is built on them.
+# This names the root-owned Chromium of the browser server and allows it exactly that, as Ubuntu's own profile does for
+# /opt/google/chrome/chrome: the sandbox stays on, and no other program gains anything.
+abi <abi/5.0>,
+include <tunables/global>
+
+profile dokulab-playwright-chromium {{ agent_compute_browser_cache }}/chromium{,_headless_shell}-*/chrome-{linux64,headless-shell-linux64}/{chrome,chrome-headless-shell} flags=(unconfined) {
+  userns,
+  @{exec_path} mr,
+
+  include if exists <local/dokulab-playwright-chromium>
+}

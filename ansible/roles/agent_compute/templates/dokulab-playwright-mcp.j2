@@ -1,0 +1,11 @@
+#!/bin/sh
+# Managed by homelab-iac (ansible/roles/agent_compute, tasks/browser.yml). The browser server a Claude Code session
+# starts for itself (MCP over stdin and stdout: it opens no port). Root-owned code and browser; the session's own
+# account runs them. Files it writes (screenshots, traces) go to that account's scratch folder, never into a checkout.
+set -eu
+out="{{ agent_layout.scratch }}/claude-$(id -u)/playwright-mcp"
+mkdir -p "$out" 2>/dev/null || out="${TMPDIR:-/tmp}/playwright-mcp-$(id -u)"
+export PLAYWRIGHT_BROWSERS_PATH={{ agent_compute_browser_cache }}
+exec {{ agent_compute_system_mise_dir }}/installs/node/{{ agent_compute_system_tools.node }}/bin/node \
+  {{ agent_compute_browser_root }}/node_modules/@playwright/mcp/cli.js \
+  --config /etc/dokulab/playwright-mcp.json --output-dir "$out" "$@"

@@ -23,6 +23,10 @@
     agent_gate_user: "{{ agent_layout.accounts.gate }}"
     agent_gate_root: "{{ agent_layout.merge_gate }}"
     agent_review_root: "{{ agent_layout.review_repository }}"
+    # The runtimes and CLIs are the host's shared tools here (agent_compute_system_tools, root-owned); the worker keeps
+    # only what signs in as the worker.
+    agent_worker_mise_tools:
+      claude: latest
     # The execution budget for 16 vCPU and 8 GiB (#583 section 10; hypotheses to compare against the gate's reports,
     # as on mgmt-control-01): the workers together at most 8 of 16 CPUs and reclaimed above 4 GiB (8 GiB holds four
     # workers only while two run tests); a local gate unit at most 6 CPUs (the gate runs mostly on validation-01).
@@ -48,4 +52,22 @@
       ansible.builtin.include_role:
         name: agent_compute
         tasks_from: worker_layout.yml
+        apply:
+          tags: [layout]
       tags: [layout]
+    - name: Remove the worker's own copies of the shared tools
+      ansible.builtin.include_role:
+        name: agent_compute
+        tasks_from: shared_tool_copies.yml
+        apply:
+          tags: [toolchain]
+      vars:
+        agent_compute_account: "{{ agent_layout.accounts.worker }}"
+      tags: [toolchain]
+    - name: Register the browser server for the lead and the worker
+      ansible.builtin.include_role:
+        name: agent_compute
+        tasks_from: browser_clients.yml
+        apply:
+          tags: [browser]
+      tags: [browser]

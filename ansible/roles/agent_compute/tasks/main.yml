@@ -24,6 +24,10 @@
   ansible.builtin.import_tasks: toolchain.yml
   tags: [toolchain]
 
+- name: Headless browser for the agents (pinned server and Chromium, sandbox profile)
+  ansible.builtin.import_tasks: browser.yml
+  tags: [browser]
+
 - name: Layout and environment for the lead
   ansible.builtin.import_tasks: layout.yml
   tags: [layout]

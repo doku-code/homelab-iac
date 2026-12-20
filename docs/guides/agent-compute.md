@@ -6,7 +6,7 @@ type: guide
 status: draft
 importance: 4
 created: 2026-12-15
-updated: 2026-12-15
+updated: 2026-12-20
 tags: [guide, agents, orchestration, pve-compute, migration, workstation]
 topics: [agent-compute, workstation-layout, toolchain, migration-runbook, remote-development]
 related: [INV-infrastructure-capacity-workload-placement-and-agent-compute, GUIDE-engineering-orchestration, GUIDE-shared-building-blocks, GUIDE-adding-a-service, GUIDE-agent-worker-rules, REF-zed-remote-development-and-claude-code-remote-control, REF-claude-code-2-1-335-cleanupperioddays-and-what-bounds-a-work, ADR-008, ADR-020, ADR-021]
@@ -194,32 +194,136 @@ mgmt-control-01 (`make agent-compute-configure` prints the new VM's versions at 
 |---|---|---|
 | OS, kernel | Ubuntu 26.04.1 LTS, 7.0.0-48-generic | Ubuntu Server 26.04 cloud image |
 | OpenTofu | v1.13.9 (`/usr/local/bin/tofu`) | release zip, 1.13.9, checked against the SHA256 pinned in Git (the merge gate's, `agent_worker`) |
-| Terraform (legacy roots only) | v1.16.1 (mise) | mise, 1.16.1 |
-| Python (mise) | 3.13.18 | mise, 3.13 |
+| Terraform (legacy roots only) | v1.16.1 (mise) | shared mise, 1.16.1 |
+| Python (mise) | 3.13.18 | shared mise, 3.13 (3.13.18 on 2026-12-20) |
 | Python (system) | 3.14.4 | apt |
-| Node, npm | v26.14.0, 11.21.3 (mise `lts`) | mise, `lts` |
-| uv | 0.13.12 | mise, `latest` |
+| Node, npm | v26.14.0, 11.21.3 (mise `lts`) | shared mise, 26.15.0 |
+| uv | 0.13.12 | shared mise, 0.13.15 |
 | Git, Git LFS | 2.53.0, 3.7.1 | apt |
 | GNU Make, jq | 4.4.1, 1.8.1 | apt |
 | Ansible (repository `.venv`) | core 2.21.7 | `make setup-controller` (the repository's pins) |
 | harness CLI (`.venv`) | 0.1.0 | `pip install -r requirements-agents.txt` |
-| Claude Code (worker) | 2.1.335 on 2026-12-13 ([reference](../reference/external/claude-code-2-1-335-cleanupperioddays-and-what-bounds-a-work.md)); not measured today | mise `latest`, both accounts |
-| Claude Code (lead), Codex | not measured | mise `latest` |
-| kubectl, helm | not measured (refused to the worker session); declared 1.35.8 and `latest` | mise, same |
-| Phase CLI, Infisical CLI | not measured; declared 2.3.3 and `latest` | mise, same |
+| Claude Code (worker) | 2.1.335 on 2026-12-13 ([reference](../reference/external/claude-code-2-1-335-cleanupperioddays-and-what-bounds-a-work.md)); not measured today | mise `latest`, each account's own (2.1.347 on 2026-12-20) |
+| Claude Code (lead), Codex | not measured | mise `latest`, the lead's own |
+| kubectl, helm | not measured (refused to the worker session); declared 1.35.8 and `latest` | shared mise, 1.35.8 and 4.3.3 |
+| Phase CLI, Infisical CLI | not measured; declared 2.3.3 and `latest` | shared mise, 2.3.3 and 0.45.21 |
 | SOPS, age | not measured; SOPS pinned 3.13.3 | SOPS release binary, checked against the SHA256 pinned in Git; age from apt |
-| Go | not measured; declared `latest` | mise, `latest` |
+| Go | not measured; declared `latest` | shared mise, 1.27.5 |
 | Docker, Compose v2, docker-compose (gate) | not measured | apt `docker.io`, `docker-compose-v2`; the gate's pinned 2.39.4 (worker role) |
 | gh, lazygit, shellcheck, yamllint, ripgrep, fd, fzf, bat, btop, htop, tmux, direnv, tree | not measured | apt |
 | The gate's tools (gitleaks 8.30.1, Terraform, OpenTofu, kubectl, Python 3.14.0) | pinned by checksum in `agent_worker` | same role |
 | mise | not measured | apt repository, key pinned by SHA256 |
 
-The mise tools declared `latest` or `lts` (Node, uv, Go, helm, Infisical CLI, Claude Code, Codex) float, as on
-mgmt-control-01 (the same catalog as `admin_workstation_mise_tools`): each configure run installs what is current then.
-Pinning them is a change to both catalogs together, not made here.
+Only Claude Code and Codex float (`latest`, each account's own copy, which updates itself). The shared tools are
+pinned to the releases measured on 2026-12-20, where `admin_workstation_mise_tools` still says `latest` or `lts`;
+`tests/agent-compute.py` holds the two catalogs together.
+
+### Installation scopes
+
+Every tool has one scope, chosen by who uses it and what it stores. Until 2026-12-20 the runtimes and CLIs were
+installed twice, once in each account's own mise directory, and the Phase CLI only in the lead's: `phase` as
+`claude-worker` answered `command not found`.
+
+| Scope | What | Where | Who can change it |
+|---|---|---|---|
+| System | Ubuntu packages (Git, Docker, jq, tmux, age, gh, mise itself) | apt | root |
+| System | OpenTofu, SOPS | `/usr/local/bin`, release binaries checked against a SHA256 in Git | root |
+| System | Node, Python, Go, uv, Terraform, kubectl, Helm, Infisical CLI, Phase CLI | `/usr/local/share/mise` (`mise install --system`), versions in `/etc/mise/config.toml` | root |
+| System | The browser server and its Chromium ([Browser](#browser)) | `/opt/playwright-mcp`, `/opt/playwright-browsers`, `/usr/local/bin/dokulab-playwright-mcp` | root |
+| System | The merge gate's tools | `/opt/merge-gate-tools` (the `agent_worker` role) | root |
+| User | Claude Code (lead and worker), Codex (lead) | `~/.local/share/mise` of that account | that account |
+| User | Every sign-in, session, credential, key, cache and personal configuration | that account's home, `/srv/agents/cache/<account>` | that account |
+| Project | Ansible, the harness CLI, Python packages, providers, lock files | the checkout (`.venv`, `.terraform`, lock files) | whoever owns the checkout |
+
+- Claude Code and Codex stay per account on purpose: each updates itself in place and keeps its sign-in beside it, which
+  is the installation model their vendors support. Nothing else is installed per account.
+- Login shells of accounts with uid 1000 and above get `/usr/local/share/mise/shims` on `PATH` from
+  `/etc/profile.d/dokulab-tools.sh`, after the account's own shims. Root and service accounts (the gate) do not: the
+  gate's units set their own `PATH`. Everything the orchestration starts as the worker is a login shell
+  (`scripts/agent-worker.sh`: `bash -lc` in a scope of `dokulab-workers.slice`), and the user timers take the lead's
+  `PATH` when their `make …-install` target writes the unit. A plain `ssh host command` or `sudo -u account command`
+  without a login shell sees only apt and `/usr/local/bin`: write `bash -lc '…'`.
+- The worker's home is 0700 and the lead's 0750 without the worker in its group: neither reads the other's, and no
+  shared executable resolves into a home (`mise which phase` as the worker:
+  `/usr/local/share/mise/installs/github-phasehq-cli/2.3.3/phase`).
+- A repository's `.venv` built before 2026-12-20 pointed at the lead's own Python; when that copy went, the link was
+  repointed (`ln -sfn /usr/local/share/mise/installs/python/3.13/bin/python3 .venv/bin/python3`). A new `.venv` needs
+  nothing.
+
+### Phase
+
+The Phase CLI is an executable for every account; being able to run it gives nothing. Who is signed in:
+
+| Identity | Phase access | How |
+|---|---|---|
+| The operator | The Phase console, from the Mac's browser | their own account |
+| The lead (`ubuntu`) | The CLI, signed in | today the operator's own account, signed in with `phase auth --mode token` on 2026-12-20 (a headless host has no browser for the web sign-in; the CLI keeps the sign-in in `~/.phase`, 0700) |
+| Workers (`claude-worker`) | None | never signed in, no `~/.phase`. A worker holds one credential, the shared OpenProject worker account's ([worker rules](agent-worker-rules.md)). What a job needs from the store, the lead reads with `scripts/secrets.py run <path> -- …` and applies itself |
+| The merge gate (`claude-gate`) | None | no credential at all |
+
+The lead signed in as the operator's own account reaches everything the operator does. The narrower arrangement is a
+Phase service account for the lead, limited to the application the repository's paths live in, with the operator's
+personal sign-in removed from this host afterwards. Creating that identity is the operator's decision (a decision work
+package); nothing is changed or revoked until then.
 
 Left out on purpose: the desktop, RDP, Flatpak applications (Zed, Obsidian, Sublime Merge: Zed now runs on the Mac),
 the GPU's media drivers, snaps.
+
+## Browser
+
+Agents open web pages themselves: internal applications, Grafana dashboards, a page they just changed. The Playwright
+MCP server gives a Claude Code session navigation, clicks and typing, the accessibility tree, screenshots, the
+JavaScript console, the network requests and viewport sizes, in a headless Chromium on this host. No desktop, nothing on
+the Mac, nobody's own browser profile.
+
+- **Pinned.** `@playwright/mcp` 0.0.88 by `ansible/roles/agent_compute/files/playwright-mcp/package-lock.json` (three
+  packages, each with its integrity hash; `npm ci --ignore-scripts`), which names its Chromium build (160.0.8195.19).
+  Root-owned in `/opt/playwright-mcp` and `/opt/playwright-browsers`; run by Node at its full shared path.
+- **On demand, one per session.** Each account's Claude Code user configuration names
+  `/usr/local/bin/dokulab-playwright-mcp` as the server `playwright` (`claude mcp add --scope user`, by the role). A
+  session starts its own server over stdin and stdout; the server starts its own Chromium at the first browser call and
+  closes it after 10 minutes without one. The profile is kept in memory (`isolated`): sessions share no cookie or
+  sign-in, and nothing is left on disk. Screenshots without a path go to `/srv/agents/scratch/claude-<uid>/playwright-mcp`,
+  never into a checkout.
+- **Sandbox on.** Ubuntu refuses unprivileged user namespaces to programs without an AppArmor profile, which is what
+  makes people pass `--no-sandbox`. The role installs the profile `dokulab-playwright-chromium`, which allows exactly
+  this Chromium its user namespaces, as Ubuntu's own profile does for Google Chrome.
+- **No listener.** The server speaks MCP on its standard streams and drives Chromium over a pipe: no debugging port,
+  nothing for ufw to refuse.
+- **Resources.** The VM has 16 vCPU and 8 GiB with 4 GiB of swap. A worker's browser lives in that worker's scope of
+  `dokulab-workers.slice`, so all workers' browsers together stay inside the slice's budget (8 CPUs, reclaimed above
+  4 GiB). Measured on 2026-12-20: four sessions with one small page each, about 560 MiB resident per session by the
+  per-process sum (shared pages counted more than once). A Grafana dashboard is several times heavier than that page:
+  **the lead gives browser work to at most two workers at a time** while the VM has 8 GiB; four workers remain the
+  limit for everything else.
+- **Proof.** `python3 scripts/agent-browser-check.py --sessions 4`, as the account under test (the worker: inside a
+  scope of its slice). It checks the server, the tools, the sandbox seen from outside (a renderer in its own PID
+  namespace under a seccomp filter), a page, a screenshot, the console error, the network request, that a second
+  session sees no cookie of the first, that nothing listens and that no process is left. Observed on 2026-12-20: 22 of 22
+  as the lead (two sessions), 38 of 38 as the worker (four sessions); `claude mcp list` answers `playwright … Connected`
+  for both accounts.
+- **What it does not do yet.** A page behind Authentik needs a sign-in; no identity for agents exists (a read-only
+  Grafana identity is #427). Until one does, an agent sees public pages, sign-in pages and what it serves itself.
+
+### Watching and taking over a browser later (recommendation, nothing deployed)
+
+The aim: see an agent's browser from the Mac, take the keyboard for a sign-in or a second factor, and give it back.
+Not built; no package, name, route or firewall rule exists for it. What is recommended when it is wanted:
+
+1. A second, separate server entry (say `playwright-supervised`), started only for a session that needs a person: the
+   same pinned package and Chromium, headed, on a private X display (`Xvfb`), with a profile directory of its own under
+   that account's scratch. The headless entry stays the default and stays as it is.
+2. `x11vnc` on that display, listening on 127.0.0.1 only and with a per-session password; the operator reaches it
+   through `ssh -L` from the Mac (key-only SSH, already allowed) and any VNC viewer. That needs no DNS name, no route
+   and no firewall change. noVNC behind Authentik on the edge proxy is the later option if a browser tab is preferred
+   over a viewer; it is a new routed name and goes through the service integration contract.
+3. The agent pauses (it asks in its session; Claude Code Remote Control carries that question to the operator and is
+   otherwise unrelated: it shows the session, not the browser), the person signs in on the shared display, the agent
+   continues in the same browser. The signed-in profile belongs to that one session and is removed with it unless the
+   operator decides to keep it.
+
+Nothing in the present setup stands in the way: the server is a command per session, so a second command with other
+options sits beside it; the packages are apt's (`xvfb`, `x11vnc`), left out of the role for now on purpose.
 
 ## Integration items
 

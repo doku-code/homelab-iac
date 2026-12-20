@@ -1,0 +1,13 @@
+{
+  "browser": {
+    "browserName": "chromium",
+    "isolated": true,
+    "launchOptions": {
+      "headless": true,
+      "chromiumSandbox": true
+    }
+  },
+  "timeouts": {
+    "idle": {{ agent_compute_browser_idle_minutes * 60000 }}
+  }
+}
