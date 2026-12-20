@@ -13,13 +13,13 @@ tags:
 - remote
 - agent-compute
 editor: markdown
-date: '2026-12-15T00:00:00.000Z'
+date: '2026-12-20T00:00:00.000Z'
 dateCreated: '2026-12-15T00:00:00.000Z'
 ---
 
 # Zed remote development and Claude Code Remote Control: what a headless server needs
 
-> **ID:** REF-zed-remote-development-and-claude-code-remote-control · **Type:** cli-reference · **Status:** current · **Updated:** 2026-12-15 · **Source:** Homelab/homelab-iac · commit [f38d1402392c](https://git.doku-lab.net/Homelab/homelab-iac/src/commit/f38d1402392c5e216e6b545b17a30cce2fd2701e/docs/reference/external/zed-remote-development-and-claude-code-remote-control.md) · `docs/reference/external/zed-remote-development-and-claude-code-remote-control.md` · [on main](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/docs/reference/external/zed-remote-development-and-claude-code-remote-control.md)
+> **ID:** REF-zed-remote-development-and-claude-code-remote-control · **Type:** cli-reference · **Status:** current · **Updated:** 2026-12-20 · **Source:** Homelab/homelab-iac · commit [abfc4aa9c335](https://git.doku-lab.net/Homelab/homelab-iac/src/commit/abfc4aa9c335c198b387b79e154fca258b93fd90/docs/reference/external/zed-remote-development-and-claude-code-remote-control.md) · `docs/reference/external/zed-remote-development-and-claude-code-remote-control.md` · [on main](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/docs/reference/external/zed-remote-development-and-claude-code-remote-control.md)
 
 ## Purpose
 
@@ -98,9 +98,11 @@ installs it); the directory is trusted once interactively.
 - `CLAUDE_CONFIG_DIR`: the configuration directory (default `~/.claude`): settings, session history, plugins.
 - `DISABLE_AUTOUPDATER=1` disables background updates (`claude update` still works).
 
-The layout sets `CLAUDE_CODE_TMPDIR=/srv/agents/scratch` for every account, so a session's scratch lives at
-`/srv/agents/scratch/claude-<uid>/…` on the VM's disk, not on a `/tmp` tmpfs; the role creates each account's
-`claude-<uid>` itself, 0700 \[inferred from the description; to verify on the VM\].
+The layout sets `CLAUDE_CODE_TMPDIR=/srv/agents/scratch/<account>` for each account, so a session's scratch lives at
+`/srv/agents/scratch/<account>/claude-<uid>/…` on the VM's disk, not on a `/tmp` tmpfs; the role creates `<account>`
+itself, 0700. The directory must be the account's own: besides `claude-<uid>/`, the shell tool writes a file
+`claude-<4 hex>-cwd` straight into `CLAUDE_CODE_TMPDIR` \[observed 2026-12-20, Claude Code 2.1.347: in a root-owned
+shared parent every command ended with "Permission denied" and exit 1\].
 
 Session history is filed by directory: `~/.claude/projects/<key>/` with the key the start directory's path, `/` and
 `.` written as `-` \[observed: project, on mgmt-control-01 and in this worker's own sessions\]; `claude --resume` lists
