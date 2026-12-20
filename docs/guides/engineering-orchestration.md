@@ -9,13 +9,13 @@ tags:
 - orchestration
 - claude-code
 editor: markdown
-date: '2026-12-14T00:00:00.000Z'
+date: '2026-12-20T00:00:00.000Z'
 dateCreated: '2026-12-04T00:00:00.000Z'
 ---
 
 # Engineering orchestration
 
-> **ID:** GUIDE-engineering-orchestration · **Type:** guide · **Status:** current · **Updated:** 2026-12-14 · **Source:** Homelab/homelab-iac · commit [eabc90635683](https://git.doku-lab.net/Homelab/homelab-iac/src/commit/eabc906356836768feb0eef23f77a4b0cd9c75ee/docs/guides/engineering-orchestration.md) · `docs/guides/engineering-orchestration.md` · [on main](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/docs/guides/engineering-orchestration.md)
+> **ID:** GUIDE-engineering-orchestration · **Type:** guide · **Status:** current · **Updated:** 2026-12-20 · **Source:** Homelab/homelab-iac · commit [aec2515daa04](https://git.doku-lab.net/Homelab/homelab-iac/src/commit/aec2515daa04edef874b985d8be3003cf8eee138/docs/guides/engineering-orchestration.md) · `docs/guides/engineering-orchestration.md` · [on main](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/docs/guides/engineering-orchestration.md)
 >
 > **Related:** [M016 — Engineering orchestration and the modular platform program](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/milestones/M016-engineering-orchestration-and-the-modular-platform-program.md) · [TASK-047 — Orchestration foundations: lead role, worker boundaries, program backlog fields and session recovery](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/tasks/TASK-047-orchestration-foundations-lead-role-worker-boundaries-progra.md) · [TASK-048 — Separate Unix identity for delegated worker sessions on mgmt-control-01](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/tasks/TASK-048-separate-unix-identity-for-delegated-worker-sessions-on-mgmt.md) · [TASK-056 — Plane as the program's task interface: API integration for tasks, dependencies, boards and agent assignments](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/tasks/TASK-056-plane-as-the-program-s-task-interface-api-integration-for-ta.md) · [TASK-064 — Enforced pre-merge validation of homelab-iac merge candidates](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/tasks/TASK-064-enforced-pre-merge-validation-of-homelab-iac-merge-candidate.md) · [TASK-097 — Cutover to OpenProject as the one operational backlog, lead scheduling through it, and the live acceptance scenario](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/tasks/TASK-097-cutover-to-openproject-as-the-one-operational-backlog-lead-s.md) · [Current handoff and next steps](/docs/handoff) · [Plane Community Edition on k3s](/docs/guides/plane) · [Project agent contract](/docs/guides/agent-worker-rules) · [OpenProject cutover runbook](/docs/guides/openproject-cutover-runbook) · [ADR-021: autonomous engineering program, standing authorization and repository organizations](/docs/decisions/adr-021-autonomous-engineering-program-standing-authorization-approv) · [ADR-030 — OpenProject owns the operational backlog after the cutover; Git keeps desired state, decisions and evidence](/docs/decisions/adr-030-openproject-owns-the-operational-backlog-after-the-cutover-g) · [DokuLab engineering program](/docs/architecture/dokulab-program) · [Claude Code 2.1.335: cleanupPeriodDays and what bounds a worker's ~/.claude](/docs/reference/external/claude-code-2-1-335-cleanupperioddays-and-what-bounds-a-work)
 
@@ -1596,6 +1596,9 @@ At the start of a resumed lead session (after compaction, a usage limit, a termi
    after each event, see [Message loop](#message-loop)): while it sits in the checkout the dispatcher never starts a
    second lead. A background lead started by the dispatcher's wake does not run the wait: it handles the events it
    was woken for and stops; the next event wakes it again.
+7. On agent-compute-01 the lead's Remote Control session can be brought back after a reboot by a user unit (installed
+   and enabled by the operator's steps in [the orchestrator's session](/docs/guides/agent-compute#the-orchestrators-session-after-a-reboot-642)):
+   it starts nothing when a lead session exists in the checkout, so it never makes a second lead.
 
 ## Security boundaries
 

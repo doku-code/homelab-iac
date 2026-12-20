@@ -17,7 +17,7 @@ dateCreated: '2026-12-15T00:00:00.000Z'
 
 # agent-compute-01: the headless orchestration VM
 
-> **ID:** GUIDE-agent-compute · **Type:** guide · **Status:** draft · **Updated:** 2026-12-20 · **Source:** Homelab/homelab-iac · commit [abfc4aa9c335](https://git.doku-lab.net/Homelab/homelab-iac/src/commit/abfc4aa9c335c198b387b79e154fca258b93fd90/docs/guides/agent-compute.md) · `docs/guides/agent-compute.md` · [on main](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/docs/guides/agent-compute.md)
+> **ID:** GUIDE-agent-compute · **Type:** guide · **Status:** draft · **Updated:** 2026-12-20 · **Source:** Homelab/homelab-iac · commit [aec2515daa04](https://git.doku-lab.net/Homelab/homelab-iac/src/commit/aec2515daa04edef874b985d8be3003cf8eee138/docs/guides/agent-compute.md) · `docs/guides/agent-compute.md` · [on main](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/docs/guides/agent-compute.md)
 >
 > **Related:** [Infrastructure capacity, workload placement and agent-compute-01: assessment of 2026-12-13](/docs/investigations/infrastructure-capacity-workload-placement-and-agent-compute) · [Engineering orchestration](/docs/guides/engineering-orchestration) · [Shared building blocks: modules, the collection and the packages](/docs/guides/shared-building-blocks) · [Adding a service](/docs/guides/adding-a-service) · [Project agent contract](/docs/guides/agent-worker-rules) · [Zed remote development and Claude Code Remote Control: what a headless server needs](/docs/reference/external/zed-remote-development-and-claude-code-remote-control) · [Claude Code 2.1.335: cleanupPeriodDays and what bounds a worker's ~/.claude](/docs/reference/external/claude-code-2-1-335-cleanupperioddays-and-what-bounds-a-work) · [ADR-008: Workstation bootstrap, validation-only CI](/docs/decisions/adr-008-workstation-bootstrap-ct301-validation-only) · [ADR-020: recovery-critical services on their own guests outside k3s, behind an edge proxy pair](/docs/decisions/adr-020-recovery-critical-services-run-on-their-own-guests-outside-k) · [ADR-021: autonomous engineering program, standing authorization and repository organizations](/docs/decisions/adr-021-autonomous-engineering-program-standing-authorization-approv)
 
@@ -194,6 +194,34 @@ Code files the lead's sessions by path, and the existing ones sit under an older
   trust the repository's directory once interactively. Outbound HTTPS only. Nothing may set `ANTHROPIC_API_KEY`,
   `ANTHROPIC_BASE_URL`, `CLAUDE_CODE_OAUTH_TOKEN` or `CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC` in either account's
   environment or settings, or Remote Control is off ([reference](/docs/reference/external/zed-remote-development-and-claude-code-remote-control)).
+
+### The orchestrator's session after a reboot (#642)
+
+The lead runs as `claude remote-control` in the tmux session `lead`, in `~/repos/homelab-iac`. A user unit of the lead's
+account (`services/lead-session/lead-session.service`, started by `scripts/lead-session.py`; linger is on) brings it
+back by itself after a reboot, from a login shell (`bash -lc`): `/etc/profile.d` puts the shared tools (`phase`,
+`terraform`, `kubectl`) on its PATH and `~/.profile` sets `CLAUDE_CODE_TMPDIR` (#641), which a user unit has only from
+`~/.config/environment.d` unless it starts a login shell. A session started by hand before the shared tool directory
+existed lacks that PATH until it is restarted.
+
+- **Install** (reads and writes only the lead's own unit directory; installed, not enabled, not started):
+  `make lead-session-install LEAD_SESSION_APPROVED=yes`. Read-only status: `make lead-session-status`.
+- **Start now** (the operator's step): `systemctl --user start lead-session.service`; the log is
+  `journalctl --user -u lead-session`. **At boot**: `systemctl --user enable lead-session.service`; **off**:
+  `systemctl --user disable lead-session.service`. Removing the unit is deleting the file under
+  `~/.config/systemd/user/` and a `systemctl --user daemon-reload`.
+- **Never a second lead.** The start does nothing, and prints why, when a session of the lead's account is in the checkout
+  (background or interactive, busy or idle: the dispatcher's own definition, `openproject_dispatch.Sessions.lead()` and
+  `same_dir()`, [one lead at a time](/docs/guides/engineering-orchestration#session-recovery)), when the sessions cannot be read,
+  or when the tmux session `lead` exists without a listed session (look at it before starting another).
+- **What it starts.** `claude remote-control --continue` (reattach to the session recorded for the directory: refused
+  after about four hours); when that ends with an error, a new server with `--spawn same-dir --capacity 1 --name
+  "Homelab - Orchestrator"`. `--continue` cannot be combined with `--spawn` or `--capacity`, and the saved spawn mode of
+  the checkout is `worktree` today, so the fresh start states same-dir itself.
+- **Limits.** Sign-in is the account's own claude.ai login; a server stopped for more than about four hours starts a new
+  conversation. The unit's `KillMode=process` is what lets the tmux server outlive the starter; that, and `bash -lc`
+  finding the shared tools, are checked on the VM after the merge, not offline (`tests/lead-session.py`). A reboot test
+  is the operator's decision.
 
 ## Toolchain inventory
 
