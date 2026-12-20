@@ -431,6 +431,22 @@ components:
   class: missing coverage
   reason: >-
     pinned with its download URL and sha256. Not closed: an update moves the version, the URL and the checksum together
+- component: Shared tools through mise (orchestration VM; Node shown, with Python, Go, uv, Terraform, kubectl, Helm, Infisical CLI, Phase CLI)
+  runs: agent-compute-01
+  file: ansible/roles/agent_compute/defaults/main.yml
+  pin: 'agent_compute_system_tools:\n\s+node: "(?P<version>[^"]+)"'
+  class: missing coverage
+  reason: >-
+    exact releases in a mise catalog inside an Ansible variable, a form no manager reads. Not closed: the catalog follows
+    mgmt-control-01's (tests/agent-compute.py compares them) until that host is retired
+- component: Playwright MCP server and its Chromium (orchestration VM)
+  runs: agent-compute-01
+  file: ansible/roles/agent_compute/files/playwright-mcp/package.json
+  pin: '"@playwright/mcp": "(?P<version>[^"]+)"'
+  class: missing coverage
+  reason: >-
+    an npm package.json with its lock file inside a role's files, outside the paths Renovate's npm manager is given.
+    Not closed: an update is tested with scripts/agent-browser-check.py on the host before it merges
 - component: CI runner images (labels homelab-iac, forgejo-theme)
   runs: VM ci-runner
   file: ansible/vars/forgejo-runner-ct301.yml

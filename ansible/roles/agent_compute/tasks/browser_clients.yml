@@ -1,0 +1,47 @@
+# Each Claude Code account gets the browser server in its own user configuration, through Claude Code's own command
+# (the file is the application's). Runs after the agent_worker role has created the worker. A session starts its own
+# server; nothing is shared between accounts or sessions.
+- name: Read each account's registered browser server
+  become: true
+  become_user: "{{ item }}"
+  ansible.builtin.command:
+    argv: ["/home/{{ item }}/.local/share/mise/shims/claude", mcp, get, playwright]
+    chdir: "/home/{{ item }}"
+  environment:
+    HOME: "/home/{{ item }}"
+  loop: ["{{ agent_layout.accounts.lead }}", "{{ agent_layout.accounts.worker }}"]
+  register: agent_compute_browser_registered
+  changed_when: false
+  failed_when: false
+  check_mode: false
+  when: not ansible_check_mode
+
+# An entry of that name with another command (an earlier path) is replaced, so the registration converges.
+- name: Remove a browser server entry that names another command
+  become: true
+  become_user: "{{ item.item }}"
+  ansible.builtin.command:
+    argv: ["/home/{{ item.item }}/.local/share/mise/shims/claude", mcp, remove, --scope, user, playwright]
+    chdir: "/home/{{ item.item }}"
+  environment:
+    HOME: "/home/{{ item.item }}"
+  loop: "{{ agent_compute_browser_registered.results | default([]) }}"
+  loop_control:
+    label: "{{ item.item }}"
+  changed_when: true
+  when: not ansible_check_mode and item.rc == 0 and agent_compute_browser_command not in (item.stdout | default(''))
+
+- name: Register the browser server for the accounts that lack it
+  become: true
+  become_user: "{{ item.item }}"
+  ansible.builtin.command:
+    argv: ["/home/{{ item.item }}/.local/share/mise/shims/claude", mcp, add, --scope, user, playwright, --,
+           "{{ agent_compute_browser_command }}"]
+    chdir: "/home/{{ item.item }}"
+  environment:
+    HOME: "/home/{{ item.item }}"
+  loop: "{{ agent_compute_browser_registered.results | default([]) }}"
+  loop_control:
+    label: "{{ item.item }}"
+  changed_when: true
+  when: not ansible_check_mode and agent_compute_browser_command not in (item.stdout | default(''))

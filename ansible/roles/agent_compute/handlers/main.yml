@@ -7,3 +7,8 @@
   ansible.builtin.service:
     name: docker
     state: restarted
+
+- name: Reload the browser's AppArmor profile
+  ansible.builtin.command:
+    argv: [apparmor_parser, -r, /etc/apparmor.d/dokulab-playwright-chromium]
+  changed_when: true

@@ -1,0 +1,9 @@
+{
+  "name": "dokulab-playwright-mcp",
+  "version": "1.0.0",
+  "private": true,
+  "description": "The browser server of agent-compute-01 (ansible/roles/agent_compute, tasks/browser.yml). Update: change the version, run `npm install --package-lock-only --ignore-scripts`, commit both files.",
+  "dependencies": {
+    "@playwright/mcp": "0.0.88"
+  }
+}

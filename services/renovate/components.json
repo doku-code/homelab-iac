@@ -923,6 +923,34 @@
   {
    "app": null,
    "class": "missing coverage",
+   "component": "Shared tools through mise (orchestration VM; Node shown, with Python, Go, uv, Terraform, kubectl, Helm, Infisical CLI, Phase CLI)",
+   "constraint": false,
+   "deps": [],
+   "desired": "26.15.0",
+   "files": [
+    "ansible/roles/agent_compute/defaults/main.yml"
+   ],
+   "id": "shared-tools-through-mise-orchestration-vm-node-shown-with-p",
+   "image": null,
+   "risk": "ordinary"
+  },
+  {
+   "app": null,
+   "class": "missing coverage",
+   "component": "Playwright MCP server and its Chromium (orchestration VM)",
+   "constraint": false,
+   "deps": [],
+   "desired": "0.0.88",
+   "files": [
+    "ansible/roles/agent_compute/files/playwright-mcp/package.json"
+   ],
+   "id": "playwright-mcp-server-and-its-chromium-orchestration-vm",
+   "image": null,
+   "risk": "ordinary"
+  },
+  {
+   "app": null,
+   "class": "missing coverage",
    "component": "CI runner images (labels homelab-iac, forgejo-theme)",
    "constraint": false,
    "deps": [],

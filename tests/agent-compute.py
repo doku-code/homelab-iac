@@ -15,6 +15,7 @@ It checks what the root's own tests cannot:
 - the integrations: NetBox, monitoring, backup, Renovate, OS patching, CI, no Homepage card;
 - the Make targets' guards refuse without their approvals, and the plan always runs the memory preflight.
 """
+import json
 import os
 import re
 import shlex
@@ -239,7 +240,8 @@ def test_playbook_and_role():
     assert v["agent_gate_root"] == "{{ agent_layout.merge_gate }}"
     # #583 section 10: on 8 GiB the workers are reclaimed above about 4 GiB.
     assert v["agent_worker_slice_memory_high"] == "4G" and v["agent_worker_slice_cpu_quota"] <= 1600
-    assert play["post_tasks"][0]["ansible.builtin.include_role"] == {"name": "agent_compute", "tasks_from": "worker_layout.yml"}
+    assert play["post_tasks"][0]["ansible.builtin.include_role"] == {"name": "agent_compute", "tasks_from": "worker_layout.yml",
+                                                                 "apply": {"tags": ["layout"]}}
     role_text = "\n".join(p.read_text() for p in sorted(ROLE.rglob("*")) if p.is_file())
     for word in ("secrets.py", "password:", "ansible.builtin.env", "token", "no_log"):
         assert word not in role_text, f"the role handles no secret ({word})"
@@ -259,11 +261,49 @@ def test_playbook_and_role():
         assert tool in defaults["agent_compute_apt"], tool
     for desktop in ("ubuntu-desktop-minimal", "gnome-remote-desktop", "flatpak", "xrdp"):
         assert desktop not in defaults["agent_compute_apt"], desktop
-    assert defaults["agent_compute_mise_tools"]["claude"] == "latest"
+    # Installation scopes: the shared tools are root-owned and system-wide, each account keeps only what signs in as
+    # that account, and together they are the workstation's catalog (a floating entry there is a pinned release here).
+    toolchain_text = (ROLE / "tasks/toolchain.yml").read_text()
+    shared, own = defaults["agent_compute_system_tools"], defaults["agent_compute_mise_tools"]
+    assert set(own) == {"claude", "codex"} and not set(own) & set(shared), "per account: only what signs in per account"
+    assert v["agent_worker_mise_tools"] == {"claude": "latest"}, "the worker's runtimes are the host's shared tools"
     admin = load("ansible/roles/admin_workstation/defaults/main.yml")
     assert defaults["agent_compute_mise_signing_sha256"] == admin["admin_workstation_mise_signing_sha256"]
     for tool, version in admin["admin_workstation_mise_tools"].items():
-        assert defaults["agent_compute_mise_tools"].get(tool) == version, f"{tool}: the lead keeps the workstation's tools"
+        here = {**shared, **own}.get(tool)
+        floats = version in ("latest", "lts") or (here or "").startswith(version + ".")
+        assert here == version or (floats and tool in shared and re.fullmatch(r"\d+\.\d+\.\d+", here or "")), \
+            f"{tool}: the workstation's tool, at its version or a pinned release"
+    assert all(re.fullmatch(r"\d+\.\d+\.\d+", x) for x in shared.values()), "every shared tool is an exact release"
+    assert "chown -R -h root:root" in toolchain_text and "chmod -R go-w" in toolchain_text, "root owns the shared tools"
+    assert "mktemp -d" in (ROLE / "templates/dokulab-playwright-mcp.j2").read_text()
+    assert any(t.endswith("[bin=phase]") for t in shared), "the Phase CLI is a shared executable"
+    assert "[mise, install, --system, --yes]" in toolchain_text and "dest: /etc/mise/config.toml" in toolchain_text
+    assert defaults["agent_compute_system_mise_dir"] == "/usr/local/share/mise"
+    profile = next(t for t in yaml.safe_load(toolchain_text) if t["name"] == "Put the shared shims on PATH for login shells")
+    assert profile["ansible.builtin.copy"]["dest"] == "/etc/profile.d/dokulab-tools.sh"
+    assert '"$(id -u)" -ge 1000' in profile["ansible.builtin.copy"]["content"], "never for root or a service account"
+    for text in (toolchain_text, (ROLE / "templates/dokulab-playwright-mcp.j2").read_text(), PLAYBOOK.read_text()):
+        assert "/home/ubuntu" not in text, "nothing shared depends on the lead's home"
+    # The browser: pinned by a lock file with integrity hashes, sandbox on, a profile in memory, no listener.
+    package = json.loads((ROLE / "files/playwright-mcp/package.json").read_text())
+    lock = json.loads((ROLE / "files/playwright-mcp/package-lock.json").read_text())
+    pinned = package["dependencies"]["@playwright/mcp"]
+    assert re.fullmatch(r"\d+\.\d+\.\d+", pinned) and lock["packages"]["node_modules/@playwright/mcp"]["version"] == pinned
+    assert all(e["integrity"].startswith("sha512-") for name, e in lock["packages"].items() if name)
+    browser = (ROLE / "tasks/browser.yml").read_text()
+    assert "npm ci --omit=dev --ignore-scripts" in browser and "install-deps" not in browser
+    config = (ROLE / "templates/playwright-mcp.json.j2").read_text()
+    assert '"isolated": true' in config and '"headless": true' in config and '"chromiumSandbox": true' in config
+    for text in (config, browser, (ROLE / "templates/dokulab-playwright-mcp.j2").read_text()):
+        for word in ("no-sandbox", "--port", "--host", "cdp", "userDataDir", "storageState"):
+            assert word not in text, f"the browser keeps its sandbox, opens no port and shares no profile ({word})"
+    apparmor = (ROLE / "templates/apparmor-playwright-chromium.j2").read_text()
+    assert "userns," in apparmor and "{{ agent_compute_browser_cache }}/chromium" in apparmor
+    for package_name in ("xvfb", "ubuntu-desktop-minimal", "chromium-browser", "x11vnc", "novnc"):
+        assert package_name not in defaults["agent_compute_browser_apt"] + defaults["agent_compute_apt"], package_name
+    assert [t["ansible.builtin.include_role"]["tasks_from"] for t in play["post_tasks"]] == \
+        ["worker_layout.yml", "shared_tool_copies.yml", "browser_clients.yml"]
     mgmt = (PLAYBOOK.parent / "configure-mgmt-control.yml").read_text()
     assert f'opentofu_version: "{defaults["agent_compute_opentofu"]["version"]}"' in mgmt
     assert f'sops_version: "{defaults["agent_compute_sops"]["version"]}"' in mgmt
