@@ -5617,6 +5617,9 @@
       "applies_to": [],
       "source_paths": [
         "terraform/stacks/agent-compute",
+        "services/lead-session",
+        "scripts/lead-session.py",
+        "tests/lead-session.py",
         "ansible/roles/agent_compute",
         "ansible/playbooks/configure-agent-compute.yml",
         "ansible/vars/agent-layout.yml",
@@ -5652,6 +5655,7 @@
         "Layout",
         "Paths and tooling the scripts assume (scope item 5, with #590)",
         "Access from the Mac",
+        "The orchestrator's session after a reboot (#642)",
         "Toolchain inventory",
         "Installation scopes",
         "Phase",
@@ -5682,6 +5686,9 @@
         ],
         "source_paths": [
           "terraform/stacks/agent-compute",
+          "services/lead-session",
+          "scripts/lead-session.py",
+          "tests/lead-session.py",
           "ansible/roles/agent_compute",
           "ansible/playbooks/configure-agent-compute.yml",
           "ansible/vars/agent-layout.yml",
