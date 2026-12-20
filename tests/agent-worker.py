@@ -984,12 +984,15 @@ def check_repository_workers():
         for value in ("0", "4", "601", "x"):
             result = helper("list", AGENT_WORKER_LAUNCH_WAIT=value)
             assert result.returncode == 2 and ("must be 5 to 600" in result.stderr or "not a number" in result.stderr), result
-        # The lock only in a directory of the lead's own, mode 0700; never a link (review 1, item 7).
-        (tmp / "open").mkdir(mode=0o755)
+        # The lock only in a directory of the lead's own, mode 0700; never a link (review 1, item 7). Every mode is set
+        # here explicitly: the merge gate runs with umask 077, where a directory made without a mode is 0700.
+        (tmp / "open").mkdir()
         (tmp / "open").chmod(0o755)
+        (tmp / "shared").mkdir()
+        (tmp / "shared").chmod(0o3770)   # like the work area: the group may enter and write
         (tmp / "lead-home/link.lock").symlink_to(tmp / "elsewhere/x")
         for lock, why in ((tmp / "open/launch.lock", "is not the lead's own without access for group and others"),
-                          (area / "launch.lock", "is not the lead's own without access for group and others"),
+                          (tmp / "shared/launch.lock", "is not the lead's own without access for group and others"),
                           (tmp / "lead-home/link.lock", "is not a regular file of the lead's")):
             result = helper("reap", AGENT_WORKER_LOCK=str(lock))
             assert result.returncode == 2 and why in result.stderr, (lock, result)
