@@ -1,0 +1,22 @@
+# The orchestrator's Remote Control session after a reboot (work package #642; docs/guides/agent-compute.md "The
+# orchestrator's session"). Installed for the lead's user by `make lead-session-install`, which writes the checkout and
+# that user's PATH here (the secret store's client and Claude Code live in directories a service does not search by
+# itself). Installed, not enabled: `systemctl --user enable lead-session.service` starts it at boot (linger), `disable`
+# stops that. A start does nothing when a lead session exists in the checkout or the tmux session `lead` does
+# (scripts/lead-session.py says which, journalctl --user -u lead-session). The tmux server it starts keeps running after
+# the command ends (KillMode=process: only the starter is stopped, never the lead).
+[Unit]
+Description=Start the orchestrator's Remote Control session in tmux unless a lead exists
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+WorkingDirectory=@REPOSITORY@
+Environment=PATH=@PATH@
+ExecStart=@REPOSITORY@/.venv/bin/python @REPOSITORY@/scripts/lead-session.py start --checkout @REPOSITORY@
+KillMode=process
+TimeoutStartSec=2min
+
+[Install]
+WantedBy=default.target

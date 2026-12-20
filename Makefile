@@ -3299,6 +3299,23 @@ openproject-dispatch-install:
 	@systemctl --user daemon-reload && systemctl --user enable --now openproject-dispatch.timer
 	@systemctl --user list-timers openproject-dispatch.timer --no-pager | sed -n 1,2p
 
+# The orchestrator's Remote Control session after a reboot (#642; docs/guides/agent-compute.md "The orchestrator's
+# session"): installs the user unit (services/lead-session/) for this user, on the pattern of netbox-autosync-install,
+# and does NOT enable or start it: `systemctl --user enable lead-session.service` (start at boot) and
+# `systemctl --user start lead-session.service` are the operator's to say. `make lead-session-status` only reads.
+.PHONY: lead-session-install lead-session-status lead-session-check
+lead-session-install:
+	@test "$(LEAD_SESSION_APPROVED)" = yes || (echo "Approve the unit that starts the orchestrator's session with LEAD_SESSION_APPROVED=yes (it is installed, not enabled)" >&2; exit 1)
+	@install -d "$(HOME)/.config/systemd/user"
+	@command -v claude >/dev/null && command -v tmux >/dev/null || (echo "claude and tmux must be on PATH when installing" >&2; exit 1)
+	@sed -e 's#@REPOSITORY@#$(CURDIR)#g' -e "s#@PATH@#$$(dirname "$$(command -v claude)"):/usr/local/bin:/usr/bin:/bin#" services/lead-session/lead-session.service > "$(HOME)/.config/systemd/user/lead-session.service"
+	@systemctl --user daemon-reload
+	@systemctl --user is-enabled lead-session.service || true
+lead-session-status:
+	@$(VENV)/bin/python scripts/lead-session.py status
+lead-session-check:
+	$(VENV)/bin/python tests/lead-session.py
+
 # The durable export of the work packages (TASK-097; it replaced Plane's export at the cutover), read-only:
 # the hierarchy's projects, versions, every work package with its fields, relations, comments and attachments'
 # digests, to .local/openproject-export/openproject-export-<UTC>.json and .md. As the lead (OPENPROJECT_LEAD_TOKEN at

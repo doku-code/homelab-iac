@@ -6,7 +6,7 @@ type: guide
 status: current
 importance: 4
 created: 2026-12-04
-updated: 2026-12-14
+updated: 2026-12-20
 last_verified: 2026-12-04
 tags: [guide, agents, orchestration, claude-code]
 topics: [orchestration, delegation, subagents, background-sessions, worktrees, backlog, session-recovery, intake, worker-broker, messages, merge-gate, renovate]
@@ -1593,6 +1593,9 @@ At the start of a resumed lead session (after compaction, a usage limit, a termi
    after each event, see [Message loop](#message-loop)): while it sits in the checkout the dispatcher never starts a
    second lead. A background lead started by the dispatcher's wake does not run the wait: it handles the events it
    was woken for and stops; the next event wakes it again.
+7. On agent-compute-01 the lead's Remote Control session can be brought back after a reboot by a user unit (installed
+   and enabled by the operator's steps in [the orchestrator's session](agent-compute.md#the-orchestrators-session-after-a-reboot-642)):
+   it starts nothing when a lead session exists in the checkout, so it never makes a second lead.
 
 ## Security boundaries
 
