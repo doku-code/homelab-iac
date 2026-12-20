@@ -36,7 +36,8 @@ live session (busy: it works; idle: the lead's message reaches it, and the launc
 At the launcher's limit of live sessions with fewer busy ones, the start asks the launcher to stop the session idle the
 longest (`--make-room`); the launcher checks its own limits again under its lock. An applying run first has the
 launcher stop the sessions idle past the grace (`agent-worker.sh reap`). A resumed agent gets the launcher's fixed
-notice (`send --notify`): no task detail.
+notice (`send --notify`): no task detail, and no model or effort: its conversation continues with the ones it was
+started with (#687; agents.yaml's model and effort apply to a start).
 
 Deduplication: the state file (.local/openproject/dispatch-state.json) keeps per work package and lockVersion how often
 it was launched, for every work package the query returned (busy or not); an unchanged state is launched at most
@@ -334,10 +335,10 @@ class Sessions:
         self._call([str(self.script), "start", worker, "--project", project, "--model", model, "--effort", effort]
                    + (["--make-room"] if make_room else []), CALL_TIMEOUT)
 
-    def send(self, worker: str, model: str, effort: str, make_room: bool = False):
-        """Resume the agent's conversation with the launcher's fixed notice (send --notify; no task detail)."""
-        self._call([str(self.script), "send", worker, "--notify", "--model", model, "--effort", effort]
-                   + (["--make-room"] if make_room else []), CALL_TIMEOUT)
+    def send(self, worker: str, make_room: bool = False):
+        """Resume the agent's conversation with the launcher's fixed notice (send --notify; no task detail). No model or
+        effort: the same conversation continues with its own (#687; the launcher refuses either flag on send)."""
+        self._call([str(self.script), "send", worker, "--notify"] + (["--make-room"] if make_room else []), CALL_TIMEOUT)
 
     def reap(self, grace: int):
         """The launcher stops the worker sessions idle longer than `grace` minutes (their clones and conversations
@@ -769,8 +770,10 @@ def _dispatch(client, config, agents, out, apply, path, sessions, started) -> in
         # at the limit of live sessions with a busy slot free, the launcher stops the session idle the longest
         make_room = live_total >= agents["max_busy"]
         room = ", making room" if make_room else ""
+        # a resumed conversation keeps its own model and effort (#687)
+        runs = "its own model and effort" if how == "resume" else f"{spec['model']}, {spec['effort']}"
         if not apply:
-            lines.append(f"  {key}: would {how} agent {agent} ({spec['model']}, {spec['effort']}{room}) for {fresh_ids}")
+            lines.append(f"  {key}: would {how} agent {agent} ({runs}{room}) for {fresh_ids}")
             busy_total += 1
             live_total += 0 if make_room else 1
             continue
@@ -783,7 +786,7 @@ def _dispatch(client, config, agents, out, apply, path, sessions, started) -> in
                 except RuntimeError as error:
                     notes.append(f"{key}: base/main not refreshed ({error})")
             if how == "resume":
-                sessions.send(spec["worker"], spec["model"], spec["effort"], make_room)
+                sessions.send(spec["worker"], make_room)
             else:
                 sessions.start(spec["worker"], key, spec["model"], spec["effort"], make_room)
         except RuntimeError as error:
@@ -797,7 +800,7 @@ def _dispatch(client, config, agents, out, apply, path, sessions, started) -> in
             count = entry["count"] + 1 if entry and entry["lock"] == w["lock"] else 1
             launches[str(w["id"])] = {"lock": w["lock"], "count": count, "total": (entry or {}).get("total", 0) + 1}
         save_state(path, state, notes)   # after each launch: a later failure cannot launch it again uncounted
-        lines.append(f"  {key}: {how} agent {agent} ({spec['model']}, {spec['effort']}{room}) for {fresh_ids}")
+        lines.append(f"  {key}: {how} agent {agent} ({runs}{room}) for {fresh_ids}")
 
     # the wake: classified notifications not yet woken, stalled states not yet reported
     events: list[tuple[int, str, str]] = []   # (work package id, kind, what records it: "n<id>" or "s<id:lock>")

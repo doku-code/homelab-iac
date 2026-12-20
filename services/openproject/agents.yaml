@@ -9,7 +9,8 @@
 # max_busy: busy worker sessions in all, at most 4 (the program's limit).
 # idle_grace_minutes: a live worker session idle this long is stopped by the launcher's reap, which each applying run
 #   calls first (#643); its clone, branches and conversation stay, and its next launch resumes the conversation.
-# defaults: model and effort of a project agent; a project may name its own.
+# defaults: model and effort of a project agent when it is started (a resumed conversation keeps its own, #687); a
+# project may name its own.
 # orchestrator: the lead's background session the dispatcher wakes (only with wake: true), in this checkout; at most
 #   one wake per min_interval_minutes, unless an operator event is among the events. Never while an interactive session
 #   of the lead's account is in the checkout: its `make openproject-wait` delivers the events (#363).
