@@ -263,6 +263,7 @@ def test_playbook_and_role():
         assert desktop not in defaults["agent_compute_apt"], desktop
     # Installation scopes: the shared tools are root-owned and system-wide, each account keeps only what signs in as
     # that account, and together they are the workstation's catalog (a floating entry there is a pinned release here).
+    toolchain_text = (ROLE / "tasks/toolchain.yml").read_text()
     shared, own = defaults["agent_compute_system_tools"], defaults["agent_compute_mise_tools"]
     assert set(own) == {"claude", "codex"} and not set(own) & set(shared), "per account: only what signs in per account"
     assert v["agent_worker_mise_tools"] == {"claude": "latest"}, "the worker's runtimes are the host's shared tools"
@@ -270,10 +271,13 @@ def test_playbook_and_role():
     assert defaults["agent_compute_mise_signing_sha256"] == admin["admin_workstation_mise_signing_sha256"]
     for tool, version in admin["admin_workstation_mise_tools"].items():
         here = {**shared, **own}.get(tool)
-        assert here == version or (version in ("latest", "lts") and tool in shared and re.fullmatch(r"\d+\.\d+\.\d+", here or "")), \
+        floats = version in ("latest", "lts") or (here or "").startswith(version + ".")
+        assert here == version or (floats and tool in shared and re.fullmatch(r"\d+\.\d+\.\d+", here or "")), \
             f"{tool}: the workstation's tool, at its version or a pinned release"
+    assert all(re.fullmatch(r"\d+\.\d+\.\d+", x) for x in shared.values()), "every shared tool is an exact release"
+    assert "chown -R -h root:root" in toolchain_text and "chmod -R go-w" in toolchain_text, "root owns the shared tools"
+    assert "mktemp -d" in (ROLE / "templates/dokulab-playwright-mcp.j2").read_text()
     assert any(t.endswith("[bin=phase]") for t in shared), "the Phase CLI is a shared executable"
-    toolchain_text = (ROLE / "tasks/toolchain.yml").read_text()
     assert "[mise, install, --system, --yes]" in toolchain_text and "dest: /etc/mise/config.toml" in toolchain_text
     assert defaults["agent_compute_system_mise_dir"] == "/usr/local/share/mise"
     profile = next(t for t in yaml.safe_load(toolchain_text) if t["name"] == "Put the shared shims on PATH for login shells")

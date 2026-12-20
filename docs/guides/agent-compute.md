@@ -195,7 +195,7 @@ mgmt-control-01 (`make agent-compute-configure` prints the new VM's versions at 
 | OS, kernel | Ubuntu 26.04.1 LTS, 7.0.0-48-generic | Ubuntu Server 26.04 cloud image |
 | OpenTofu | v1.13.9 (`/usr/local/bin/tofu`) | release zip, 1.13.9, checked against the SHA256 pinned in Git (the merge gate's, `agent_worker`) |
 | Terraform (legacy roots only) | v1.16.1 (mise) | shared mise, 1.16.1 |
-| Python (mise) | 3.13.18 | shared mise, 3.13 (3.13.18 on 2026-12-20) |
+| Python (mise) | 3.13.18 | shared mise, 3.13.18 |
 | Python (system) | 3.14.4 | apt |
 | Node, npm | v26.14.0, 11.21.3 (mise `lts`) | shared mise, 26.15.0 |
 | uv | 0.13.12 | shared mise, 0.13.15 |
@@ -215,7 +215,7 @@ mgmt-control-01 (`make agent-compute-configure` prints the new VM's versions at 
 | mise | not measured | apt repository, key pinned by SHA256 |
 
 Only Claude Code and Codex float (`latest`, each account's own copy, which updates itself). The shared tools are
-pinned to the releases measured on 2026-12-20, where `admin_workstation_mise_tools` still says `latest` or `lts`;
+pinned to the releases measured on 2026-12-20, where `admin_workstation_mise_tools` still says `latest`, `lts` or `3.13`;
 `tests/agent-compute.py` holds the two catalogs together.
 
 ### Installation scopes
@@ -277,7 +277,8 @@ JavaScript console, the network requests and viewport sizes, in a headless Chrom
 the Mac, nobody's own browser profile.
 
 - **Pinned.** `@playwright/mcp` 0.0.88 by `ansible/roles/agent_compute/files/playwright-mcp/package-lock.json` (three
-  packages, each with its integrity hash; `npm ci --ignore-scripts`), which names its Chromium build (160.0.8195.19).
+  packages, each with its integrity hash; `npm ci --ignore-scripts`), which names its Chromium build (160.0.8195.19; fetched by that
+  release from its download host over TLS, no hash of it in Git).
   Root-owned in `/opt/playwright-mcp` and `/opt/playwright-browsers`; run by Node at its full shared path.
 - **On demand, one per session.** Each account's Claude Code user configuration names
   `/usr/local/bin/dokulab-playwright-mcp` as the server `playwright` (`claude mcp add --scope user`, by the role). A
@@ -285,9 +286,12 @@ the Mac, nobody's own browser profile.
   closes it after 10 minutes without one. The profile is kept in memory (`isolated`): sessions share no cookie or
   sign-in, and nothing is left on disk. Screenshots without a path go to `/srv/agents/scratch/claude-<uid>/playwright-mcp`,
   never into a checkout.
-- **Sandbox on.** Ubuntu refuses unprivileged user namespaces to programs without an AppArmor profile, which is what
-  makes people pass `--no-sandbox`. The role installs the profile `dokulab-playwright-chromium`, which allows exactly
-  this Chromium its user namespaces, as Ubuntu's own profile does for Google Chrome.
+- **Sandbox on, and what that costs.** Ubuntu refuses unprivileged user namespaces to programs without an AppArmor
+  profile, which is what makes people pass `--no-sandbox`. The role installs the profile `dokulab-playwright-chromium`,
+  which allows this Chromium its user namespaces, as Ubuntu's own profile does for Google Chrome. Accepted with it: an
+  account that can start that binary can make it load code of its own, and that code can then create user namespaces
+  as well, which the restriction otherwise denies to a worker. The alternatives were no sandbox around pages an agent
+  opens, or no browser for workers.
 - **No listener.** The server speaks MCP on its standard streams and drives Chromium over a pipe: no debugging port,
   nothing for ufw to refuse.
 - **Resources.** The VM has 16 vCPU and 8 GiB with 4 GiB of swap. A worker's browser lives in that worker's scope of

@@ -1,7 +1,9 @@
 # Managed by homelab-iac (ansible/roles/agent_compute, tasks/browser.yml).
 # Ubuntu refuses unprivileged user namespaces to programs without a profile, and Chromium's sandbox is built on them.
-# This names the root-owned Chromium of the browser server and allows it exactly that, as Ubuntu's own profile does for
-# /opt/google/chrome/chrome: the sandbox stays on, and no other program gains anything.
+# This names the root-owned Chromium of the browser server and allows it that, as Ubuntu's own profile does for
+# /opt/google/chrome/chrome, so the sandbox stays on. Accepted with it (docs/guides/agent-compute.md "Browser"): an
+# account that can start this binary can make it load its own code (LD_PRELOAD, a command prefix), and that code may
+# then create user namespaces too. No other path on the host gains the right.
 abi <abi/5.0>,
 include <tunables/global>
 

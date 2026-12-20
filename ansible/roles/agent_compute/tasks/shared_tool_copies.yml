@@ -1,13 +1,16 @@
 # An account that had a shared tool in its own mise directory before the tool became system-wide keeps that copy, and
-# its copy would be the one it runs. This removes exactly those versions (mise's own uninstall, of the tools named in
-# agent_compute_system_tools, under that account's home) and nothing else; with no such copy it changes nothing.
+# its copy would be the one it runs. This removes every version of a tool named in agent_compute_system_tools that is
+# installed under that account's home (mise's own uninstall), and nothing else: on this host the shared tools have
+# one source. A repository that needs another version of one of them adds it to the shared catalog. With no such copy
+# it changes nothing.
 # Variable: agent_compute_account.
 - name: Remove the copies of shared tools from the home of {{ agent_compute_account }}
   become: true
   become_user: "{{ agent_compute_account }}"
   ansible.builtin.shell: |
     set -eu
-    own=$(mise ls --json | jq -r --arg home "$HOME/" --argjson shared "$SHARED" '
+    listed=$(mise ls --json)
+    own=$(printf '%s' "$listed" | jq -r --arg home "$HOME/" --argjson shared "$SHARED" '
       to_entries[] | select(.key as $k | $shared | index($k)) | .key as $k
       | .value[] | select(.installed and (.install_path | startswith($home))) | "\($k)@\(.version)"')
     [ -n "$own" ] || exit 0

@@ -77,11 +77,13 @@ agent_compute_docker_daemon:
 #            agent_worker_mise_tools for the worker), with every credential, session and cache.
 #   project  what a repository pins for itself (.venv, lock files, .terraform): never installed here.
 # The catalog is the one of mgmt-control-01 (admin_workstation_mise_tools) without the desktop; where the workstation
-# floats ("latest", "lts") the shared scope pins the release measured on 2026-12-20, so a clean rebuild gives the same
-# tools (tests/agent-compute.py compares the two catalogs). An update is one line here and a rerun.
+# floats ("latest", "lts", a minor line) the shared scope pins the release measured on 2026-12-20, so a clean rebuild
+# asks for the same versions (tests/agent-compute.py compares the two catalogs). mise fetches them from each tool's
+# release channel over TLS; unlike OpenTofu and SOPS above, no hash of them is in Git. An update is one line here and
+# a rerun.
 agent_compute_system_tools:
   node: "26.15.0" # also runs the browser server below, by its full path
-  python: "3.13"
+  python: "3.13.18"
   go: "1.27.5"
   uv: "0.13.15"
   terraform: "1.16.1" # legacy roots only (ADR-003); new roots use OpenTofu

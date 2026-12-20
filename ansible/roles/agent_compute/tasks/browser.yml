@@ -32,7 +32,7 @@
 
 - name: Look for the browser server's install stamp
   ansible.builtin.command:
-    argv: [sha256sum, --check, --status, .installed]
+    argv: [sh, -c, "sha256sum --check --status .installed && ls -d {{ agent_compute_browser_cache }}/chromium-*/ node_modules/@playwright/mcp >/dev/null"]
     chdir: "{{ agent_compute_browser_root }}"
   register: agent_compute_browser_stamp
   changed_when: false
@@ -50,6 +50,7 @@
     export npm_config_cache=/var/cache/dokulab-npm npm_config_update_notifier=false
     npm ci --omit=dev --ignore-scripts --no-audit --no-fund
     node node_modules/playwright/cli.js install chromium
+    chown -R -h root:root . "$PLAYWRIGHT_BROWSERS_PATH" && chmod -R go-w . "$PLAYWRIGHT_BROWSERS_PATH"
     sha256sum package-lock.json > .installed
   args:
     executable: /bin/sh

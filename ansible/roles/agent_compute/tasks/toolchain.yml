@@ -101,12 +101,21 @@
   changed_when: true
   when: not ansible_check_mode and agent_compute_system_missing.rc == 1
 
-# Whatever the archives carried, nothing below the shared directory is writable by anyone but root.
-- name: Keep the shared tools writable by root only
-  ansible.builtin.command:
-    argv: [chmod, -R, "go-w", "{{ agent_compute_system_mise_dir }}"]
-  changed_when: true
-  when: not ansible_check_mode and agent_compute_system_missing.rc == 1
+# Whatever an archive carried (an owner id, group-writable modes), everything below the shared directory belongs to
+# root and only root writes it. Checked on every run, changed only when something was off.
+- name: Keep the shared tools root-owned and writable by root only
+  ansible.builtin.shell: |
+    set -eu
+    off=$(find "{{ agent_compute_system_mise_dir }}" \( ! -user root -o ! -group root -o -perm /022 \) ! -type l -print -quit)
+    [ -n "$off" ] || exit 0
+    chown -R -h root:root "{{ agent_compute_system_mise_dir }}"
+    chmod -R go-w "{{ agent_compute_system_mise_dir }}"
+    echo "corrected"
+  args:
+    executable: /bin/sh
+  register: agent_compute_system_owner
+  changed_when: "'corrected' in agent_compute_system_owner.stdout"
+  when: not ansible_check_mode
 
 - name: Rebuild the shared shims
   ansible.builtin.command:
