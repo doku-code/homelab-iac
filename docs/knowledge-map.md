@@ -511,6 +511,7 @@ How to use: find the row that matches your task (by type, tag, component or ID),
 
 ### Investigation result
 
+- **INV-agent-orchestration-references-openai-symphony-openhands-v1** [Agent orchestration references: OpenAI Symphony, OpenHands V1 and ACP against our harness](investigations/agent-orchestration-references-openai-symphony-openhands-v1.md) (current) `investigation, orchestration, workers, research` — Symphony, OpenHands V1 and ACP compared with our worker launcher and dispatcher on the problems met in #643; build versus reuse; prioritized recommendations for review
 - **INV-ci-cd-baseline-and-runner-topology-2026-12-04** [CI/CD baseline and runner topology (2026-12-04)](investigations/ci-cd-baseline-and-runner-topology-2026-12-04.md) (current) `investigation, ci, runners, performance` — Measured runner topology, run durations and where a Validate run spends its time, before the M024 optimisations; the numbers TASK-082 compares against.
 - **INV-engineering-audit-2026-12-executive-assessment-and-remediati** [Engineering audit 2026-12: executive assessment and remediation backlog](investigations/engineering-audit-2026-12-executive-assessment-and-remediati.md) (current) `investigation, audit, sdk, ci, documentation` — What the four audit parts of 2026-12-07 establish, what the lead verified live, and the remediation order with its tasks
 - **INV-engineering-audit-2026-12-part-1-repository-architecture-sdk** [Engineering audit 2026-12, part 1: repository architecture, SDK adoption and duplicate implementations](investigations/engineering-audit-2026-12-part-1-repository-architecture-sdk.md) (current) `investigation, audit, sdk, architecture, adoption` — Inventory, six-stage adoption matrix, libraries without consumers, duplicate implementations and ownership boundaries of the DokuLab packages against homelab-iac, 2026-12-07.
@@ -691,7 +692,7 @@ _No commit records. Generate with `harness history sync`._
 - **infrastructure**: GUIDE-map-infrastructure
 - **ingress**: GUIDE-map-network, TASK-022
 - **inventory**: ADR-016, ADR-018, DOC-infrastructure-inventory, INV-legacy-inventory, INV-new-proxmox-cluster-inventory, M000, M013, REF-ansible-core-2-21-inventory-sources-that-fail-to-parse, TASK-002, TASK-003, TASK-023, TASK-030, TASK-099, TASK-132
-- **investigation**: INV-ci-cd-baseline-and-runner-topology-2026-12-04, INV-engineering-audit-2026-12-executive-assessment-and-remediati, INV-engineering-audit-2026-12-part-1-repository-architecture-sdk, INV-engineering-audit-2026-12-part-2-packaging-releases-ci-cd-pe, INV-engineering-audit-2026-12-part-3-repository-presentation-doc, INV-engineering-audit-2026-12-part-4-operational-workflows-proje, INV-guest-definitions-of-the-live-roots-against-doku-tofu-module, INV-infrastructure-capacity-workload-placement-and-agent-compute, INV-legacy-inventory, INV-local-ansible-roles-against-the-doku-infra-collection, INV-new-proxmox-cluster-inventory, INV-performance-audit-baseline-and-cilium-adoption-plan-2026-12, INV-plane-to-openproject-migration-source-inventory-field-author, INV-pve-core-outage-of-2026-12-07-resilience-assessment, INV-pve-management-bootstrap, INV-remote-validation-capacity-for-merge-candidates-and-its-trus, INV-tooling-inventory-of-scripts-repetition-and-extraction-candi
+- **investigation**: INV-agent-orchestration-references-openai-symphony-openhands-v1, INV-ci-cd-baseline-and-runner-topology-2026-12-04, INV-engineering-audit-2026-12-executive-assessment-and-remediati, INV-engineering-audit-2026-12-part-1-repository-architecture-sdk, INV-engineering-audit-2026-12-part-2-packaging-releases-ci-cd-pe, INV-engineering-audit-2026-12-part-3-repository-presentation-doc, INV-engineering-audit-2026-12-part-4-operational-workflows-proje, INV-guest-definitions-of-the-live-roots-against-doku-tofu-module, INV-infrastructure-capacity-workload-placement-and-agent-compute, INV-legacy-inventory, INV-local-ansible-roles-against-the-doku-infra-collection, INV-new-proxmox-cluster-inventory, INV-performance-audit-baseline-and-cilium-adoption-plan-2026-12, INV-plane-to-openproject-migration-source-inventory-field-author, INV-pve-core-outage-of-2026-12-07-resilience-assessment, INV-pve-management-bootstrap, INV-remote-validation-capacity-for-merge-candidates-and-its-trus, INV-tooling-inventory-of-scripts-repetition-and-extraction-candi
 - **ipam**: ADR-016, TASK-023
 - **issue**: ISSUE-bursts-of-full-size-frames-are-lost-on-the-way-into-the-inte
 - **jellyfin**: GUIDE-media-stack, TASK-036
@@ -728,7 +729,7 @@ _No commit records. Generate with `harness history sync`._
 - **openproject**: ADR-027, ADR-030, ADR-031, GUIDE-agent-worker-rules, GUIDE-openproject, GUIDE-openproject-cutover-runbook, GUIDE-openproject-migration, GUIDE-openproject-structure, GUIDE-plane-decommissioning, INV-engineering-audit-2026-12-part-4-operational-workflows-proje, INV-tooling-inventory-of-scripts-repetition-and-extraction-candi, M025, REF-openproject-18-0-1-helm-chart-15-0-0-external-postgresql-gar, REF-openproject-18-0-1-ldap-and-authentik-2026-8-5-ldap-outpost, REF-openproject-18-admin-forms, REF-openproject-api-v3, TASK-092, TASK-093, TASK-094, TASK-095, TASK-096, TASK-097, TASK-100, TASK-114
 - **opentofu**: ADR-003, GUIDE-disposable-vm, GUIDE-map-deployment, GUIDE-proxmox-hosts, INV-guest-definitions-of-the-live-roots-against-doku-tofu-module, REF-bpg-proxmox-0-112-shared-nfs-storage-and-download-file, TASK-006, TASK-008, TASK-014, TASK-015, TASK-017, TASK-018, TASK-122
 - **operations**: GUIDE-map-operations, GUIDE-operating-system-patching, TASK-132
-- **orchestration**: ADR-021, ADR-027, ADR-030, ADR-031, GUIDE-agent-compute, GUIDE-agent-worker-rules, GUIDE-engineering-orchestration, GUIDE-openproject-cutover-runbook, INV-engineering-audit-2026-12-part-4-operational-workflows-proje, M016, M025, TASK-047, TASK-096, TASK-097, TASK-121
+- **orchestration**: ADR-021, ADR-027, ADR-030, ADR-031, GUIDE-agent-compute, GUIDE-agent-worker-rules, GUIDE-engineering-orchestration, GUIDE-openproject-cutover-runbook, INV-agent-orchestration-references-openai-symphony-openhands-v1, INV-engineering-audit-2026-12-part-4-operational-workflows-proje, M016, M025, TASK-047, TASK-096, TASK-097, TASK-121
 - **overview**: DOC-project-overview
 - **ownership**: ADR-022, ADR-030
 - **packages**: ADR-021, ADR-028, ARCH-dokulab-program, M016
@@ -772,6 +773,7 @@ _No commit records. Generate with `harness history sync`._
 - **remote**: REF-zed-remote-development-and-claude-code-remote-control
 - **renovate**: ARCH-dokulab-program, REF-renovate-45-14-1-the-run-report-reporttype-file-and-what-it
 - **repository**: TASK-001
+- **research**: INV-agent-orchestration-references-openai-symphony-openhands-v1
 - **resilience**: INV-pve-core-outage-of-2026-12-07-resilience-assessment
 - **retention**: REF-claude-code-2-1-335-cleanupperioddays-and-what-bounds-a-work
 - **retirement**: TASK-098
@@ -821,6 +823,7 @@ _No commit records. Generate with `harness history sync`._
 - **wiki**: ADR-029, ARCH-dokulab-program, GUIDE-wiki, INV-engineering-audit-2026-12-part-3-repository-presentation-doc, REF-wiki-js-3-4-requirements-container-settings-and-migration-fr, REF-wiki-js-3-5-git-storage-navigation-and-metrics, REF-wiki-js-3-8-1-text-in-braces-markdown-it-mdc-and-markdown-it, TASK-029, TASK-035, TASK-088
 - **wikijs**: ADR-029, REF-wiki-js-3-8-1-text-in-braces-markdown-it-mdc-and-markdown-it, TASK-111, TASK-129
 - **windmill**: ADR-005, ADR-011, ARCH-windmill-forms-for-homelab-iac, TASK-025, TASK-026
+- **workers**: INV-agent-orchestration-references-openai-symphony-openhands-v1
 - **workflow**: TASK-094
 - **workflows**: INV-engineering-audit-2026-12-part-4-operational-workflows-proje
 - **workstation**: ADR-009, GUIDE-agent-compute, GUIDE-handoff, TASK-028, TASK-048, TASK-118, TASK-119, TASK-120, TASK-122
