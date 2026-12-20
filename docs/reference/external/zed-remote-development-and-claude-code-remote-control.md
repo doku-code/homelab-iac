@@ -11,7 +11,7 @@ source: https://zed.dev/docs/remote-development ; https://code.claude.com/docs/e
 source_authority: official
 verified: 2026-12-15
 created: 2026-12-15
-updated: 2026-12-15
+updated: 2026-12-20
 tags: [reference, external, cli, zed, claude-code, remote, agent-compute]
 related_tasks: []
 related_milestones: []
@@ -102,9 +102,11 @@ installs it); the directory is trusted once interactively.
 - `CLAUDE_CONFIG_DIR`: the configuration directory (default `~/.claude`): settings, session history, plugins.
 - `DISABLE_AUTOUPDATER=1` disables background updates (`claude update` still works).
 
-The layout sets `CLAUDE_CODE_TMPDIR=/srv/agents/scratch` for every account, so a session's scratch lives at
-`/srv/agents/scratch/claude-<uid>/…` on the VM's disk, not on a `/tmp` tmpfs; the role creates each account's
-`claude-<uid>` itself, 0700 [inferred from the description; to verify on the VM].
+The layout sets `CLAUDE_CODE_TMPDIR=/srv/agents/scratch/<account>` for each account, so a session's scratch lives at
+`/srv/agents/scratch/<account>/claude-<uid>/…` on the VM's disk, not on a `/tmp` tmpfs; the role creates `<account>`
+itself, 0700. The directory must be the account's own: besides `claude-<uid>/`, the shell tool writes a file
+`claude-<4 hex>-cwd` straight into `CLAUDE_CODE_TMPDIR` [observed 2026-12-20, Claude Code 2.1.347: in a root-owned
+shared parent every command ended with "Permission denied" and exit 1].
 
 Session history is filed by directory: `~/.claude/projects/<key>/` with the key the start directory's path, `/` and
 `.` written as `-` [observed: project, on mgmt-control-01 and in this worker's own sessions]; `claude --resume` lists

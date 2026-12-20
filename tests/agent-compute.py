@@ -102,13 +102,15 @@ def test_layout_file():
         assert "{{" not in value, name
     assert env["AGENT_WORKER_ROOT"] == paths["workers"] and env["MERGE_GATE_ROOT"] == paths["merge_gate"]
     assert env["LEAD_WORKTREES_ROOT"] == paths["worktrees"] and env["DOKULAB_AGENTS_ROOT"] == root
-    assert env["CLAUDE_CODE_TMPDIR"] == paths["scratch"]
+    # Scratch is per account (#641): Claude Code writes a file with a predictable name into CLAUDE_CODE_TMPDIR, so the
+    # directory cannot be shared, and it is not in the global environment.
+    assert "CLAUDE_CODE_TMPDIR" not in env and per_account["CLAUDE_CODE_TMPDIR"] == paths["scratch"] + "/{account}"
     # No cache is shared (the lead's review): a file the worker writes in a cache the lead reads would run as the lead
     # (OpenTofu launches a provider after checking it, npm installs here have no lock file, pip's requirements no hashes).
     assert not any(value.startswith(paths["cache"]) for value in env.values()), "a cache in the shared environment"
-    assert set(per_account) == {"TF_PLUGIN_CACHE_DIR", "npm_config_cache", "PIP_CACHE_DIR"}
+    assert set(per_account) == {"CLAUDE_CODE_TMPDIR", "TF_PLUGIN_CACHE_DIR", "npm_config_cache", "PIP_CACHE_DIR"}
     for name, value in per_account.items():
-        assert value.startswith(paths["cache"] + "/{account}/"), name
+        assert value.startswith((paths["scratch"] if name == "CLAUDE_CODE_TMPDIR" else paths["cache"]) + "/{account}"), name
     # The gate's paths stay those of the agent_worker role.
     defaults = load("ansible/roles/agent_worker/defaults/main.yml")
     assert paths["merge_gate"] == defaults["agent_gate_root"] and paths["review_repository"] == defaults["agent_review_root"]
@@ -171,7 +173,7 @@ def test_permission_model():
     tree = {"/": ("root", "root", 0o755), "/srv": ("root", "root", 0o755), "/home": ("root", "root", 0o755),
             f"/home/{LEAD}": (LEAD, LEAD, 0o750), **dirs}
     paths, per_account = layout()["agent_layout"], layout()["agent_layout_account_environment"]
-    lead_private = [paths["worktrees"], f"{paths['scratch']}/claude-{UIDS[LEAD]}", f"{paths['cache']}/{LEAD}",
+    lead_private = [paths["worktrees"], f"{paths['cache']}/{LEAD}",
                     *[v.replace("{account}", LEAD) for v in per_account.values()]]
     lead_used = [paths["repos"], paths["workspace"], *lead_private]
     for path in lead_used:
@@ -186,7 +188,7 @@ def test_permission_model():
         for other in (WORKER, "claude-gate"):
             assert not can_enter(other, tree[path]), f"{other} can enter the lead's {path}"
     # The worker's own scratch and caches: its own, closed to the gate, and not writable by the lead either.
-    for path in [f"{paths['scratch']}/claude-{UIDS[WORKER]}", *[v.replace("{account}", WORKER) for v in per_account.values()]]:
+    for path in [f"{paths['scratch']}/{WORKER}", *[v.replace("{account}", WORKER) for v in per_account.values()]]:
         assert tree[path][0] == WORKER and not can_enter("claude-gate", tree[path]) and not can_write(LEAD, tree[path]), path
     for path, entry in tree.items():
         assert not entry[2] & 0o002, f"{path} is world-writable"
@@ -215,7 +217,7 @@ def test_rendered_environment():
     subprocess.run(["bash", "-n"], input=script, text=True, check=True)
     for account in (LEAD, WORKER, "someone"):
         seen = sourced(script, account)
-        assert seen["CLAUDE_CODE_TMPDIR"] == "/srv/agents/scratch", account
+        assert "CLAUDE_CODE_TMPDIR" not in seen, "scratch is per account, never in the global script"
         assert seen["AGENT_WORKER_ROOT"] == "/srv/agents/workers" and seen["LEAD_WORKTREES_ROOT"] == "/srv/agents/worktrees"
         assert not {"TF_PLUGIN_CACHE_DIR", "npm_config_cache", "PIP_CACHE_DIR"} & set(seen), "caches in the global script"
     tasks = yaml.safe_load((ROLE / "tasks/account_environment.yml").read_text())
@@ -226,8 +228,9 @@ def test_rendered_environment():
         seen = sourced(script + "\n" + block, account)
         for name in ("TF_PLUGIN_CACHE_DIR", "npm_config_cache", "PIP_CACHE_DIR"):
             assert seen[name].startswith(f"/srv/agents/cache/{account}/"), (account, name)
+        assert seen["CLAUDE_CODE_TMPDIR"] == f"/srv/agents/scratch/{account}", account
         conf = render(tasks[2]["ansible.builtin.copy"]["content"], **values)
-        assert "\nCLAUDE_CODE_TMPDIR=/srv/agents/scratch\n" in conf
+        assert f"\nCLAUDE_CODE_TMPDIR=/srv/agents/scratch/{account}\n" in conf
         assert f"\nTF_PLUGIN_CACHE_DIR=/srv/agents/cache/{account}/tofu-plugins\n" in conf and "{account}" not in conf
 
 
