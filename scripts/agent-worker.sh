@@ -41,8 +41,8 @@
 # stop of an idle session (reap, --make-room, send --resume) reads the list again first and skips a session no longer
 # idle. Every call made as the worker under the lock has a time limit. Every session starts with
 # `--remote-control "<name>"`: the worker's own conversation on the operator's account. Idle since: its job's last state
-# change (state.json updatedAt; one in the future: its start), else now. Two organizations' repositories of the same name are
-# refused (the name is the worker's key).
+# change (state.json updatedAt; one in the future: its start), else the lead's first look at it idle (a record beside the
+# lock). Two organizations' repositories of the same name are refused (the name is the worker's key).
 #
 # Model and effort: --model/--effort, else AGENT_WORKER_MODEL/AGENT_WORKER_EFFORT, else claude-sonnet-5-5 and medium,
 # on start and on every send (a resumed session is a new session). The bootstrap text names the agent, the project
@@ -51,9 +51,9 @@
 #   agent-worker.sh stop <worker> | remove <worker> [--force]  stop its live sessions by short id (clone, branches and
 #                                                              conversation stay) / delete the clone and its record;
 #                                                              remove refuses a busy or waiting session unless --force;
-#                                                              both only for a clone prepare made (a .git directory and
-#                                                              the lead's source record), never an organization's
-#                                                              directory
+#                                                              neither for an organization's directory; remove only for
+#                                                              a clone (a .git directory), moved aside under the lock and
+#                                                              deleted after it is released
 #   agent-worker.sh probe                                      negative-access tests: exit 1 if one access works
 #   agent-worker.sh configs                                    report: exit 1 if a clone's Git config sets an
 #                                                              executable option, does not parse, or .git is a file
@@ -102,33 +102,47 @@ address() {
   dir=$ROOT/$slug
 }
 # The organizations of the program's repositories: structure.yaml's `forgejo: <organization>/<repository>` values in
-# this repository (read as text; no second list). Empty when the file is absent (a copy of the script elsewhere).
+# this repository (read as text; no second list). Only the one-line flow form that file uses is read
+# (`<project>: {identifier: …, forgejo: <organization>/<repository>}`); a block-style entry would not be seen. Empty
+# when the file is absent (a copy of the script elsewhere).
 organizations() {
   local f=$REPO/services/openproject/structure.yaml
   [[ -f $f ]] || return 0
   sed -nE 's/.*[{ ,]forgejo: *([A-Za-z0-9][A-Za-z0-9._-]{0,62})\/[A-Za-z0-9][A-Za-z0-9._-]{0,62} *[},].*/\1/p' -- "$f" | sort -u
 }
 is_organization() { organizations | grep -qxF -- "$1"; }
-# need_clone: stop and remove act only on a clone the lead prepared (review 1 of #643: an organization's name is a
-# valid slug, and its directory holds every clone of that organization): a real .git directory and the lead's source
-# record, and never an organization's directory.
+# not_organization: a slug never names an organization's directory (review 1 of #643: a lowercase organization is a
+# valid slug, and its directory holds every clone of that organization, so stop or remove would reach them all): an
+# organization of structure.yaml, or a directory without a .git of its own that holds a clone.
+not_organization() {
+  local e
+  [[ -z $org ]] || return 0
+  ! is_organization "$slug" || die "$slug is an organization's directory, not a worker: name the worker as $slug/<repository>"
+  if [[ -d $dir && ! -e $dir/.git && ! -L $dir/.git ]]; then
+    for e in "$dir"/*/.git; do
+      [[ ! -d $e || -L $e ]] || die "$dir holds clones and is none itself (an organization's directory?): name the worker as $slug/<repository>"
+    done
+  fi
+  return 0
+}
+# need_clone: remove deletes only a clone (a real .git directory), never an organization's directory. A clone without
+# the lead's source record (made before #585, accepted by lead-cleanup through its reflog) is still a clone.
 need_clone() {
-  [[ -n $org ]] || ! is_organization "$slug" || die "$slug is an organization's directory, not a worker: name the worker as $slug/<repository>"
+  not_organization
   [[ -d $dir && ! -L $dir && -d $dir/.git && ! -L $dir/.git ]] || die "$dir is not a clone (no .git directory): nothing done"
-  local f
-  for f in "$ROOT/.source.$fkey."??????; do
-    [[ -f $f && ! -L $f && -O $f ]] && return 0
-  done
-  die "$dir has no source record of the lead's ($ROOT/.source.$fkey.*): not a clone prepare made, nothing done"
 }
 # A repository name is one worker's key, session name and refs: two organizations with the same repository name would
-# share them, so the second is refused.
+# share them, so the second is refused. Only the organizations' directories are looked at (structure.yaml's, the
+# lead's own: review 2 of #643), never a directory a worker could make.
 need_unique_key() {
-  local d
+  local o d
   [[ -n $org ]] || return 0
-  for d in "$ROOT"/*/"$key"; do
-    [[ $d == "$dir" || ! -e $d ]] || die "$d exists: the repository name $key would name two workers"
-  done
+  while read -r o; do
+    [[ -n $o && $o != "$org" ]] || continue
+    d=$ROOT/$o
+    [[ -d $d && ! -L $d && -O $d ]] || continue
+    [[ ! -e $d/$key && ! -L $d/$key ]] || die "$d/$key exists: the repository name $key would name two workers"
+  done < <(organizations)
 }
 # Strict patterns for everything the bootstrap text, a claude option or a ref name takes from an argument.
 project_ok() { [[ $1 =~ ^[a-z0-9][a-z0-9-]{0,62}$ ]] || die "invalid project identifier '$1'"; }
@@ -384,11 +398,25 @@ stop_short() {
   [[ $1 =~ ^[0-9a-f]{8}$ ]] || { echo "agent-worker: no short id to stop ('$1')" >&2; return 1; }
   as_worker_t "$CALL_LIMIT" "claude stop '$1'" </dev/null >/dev/null
 }
+# idle_seen <short id>: when the lead first saw that session idle without a readable state.json (review 2 of #643), kept
+# in a file of the lead's beside the lock (its own 0700 directory, checked by take_lock; called under the lock): the
+# first look records now. reap keeps only the sessions it sees idle, so a session seen busy starts again from now.
+IDLE_SEEN=${LOCK%/*}/idle-seen
+idle_seen() {
+  local t=""
+  [[ -f $IDLE_SEEN && ! -L $IDLE_SEEN ]] && t=$(awk -v s="$1" '$1 == s && $2 ~ /^[0-9]+$/ {print $2; exit}' "$IDLE_SEEN")
+  if [[ ! $t =~ ^[0-9]{1,12}$ ]]; then
+    t=$(date +%s)
+    [[ -L $IDLE_SEEN ]] || printf '%s %s\n' "$1" "$t" >> "$IDLE_SEEN"
+  fi
+  echo "$t"
+}
 # idle_since <short id> <started, epoch s>: the job's last state change (its state.json updatedAt, read as the worker, a
-# regular file only, at most 64 KiB, within 10 s, as data) in epoch seconds; now when it cannot be read (review 1 of
-# #643: never the start, which would reap a long session the moment it goes idle). A time in the future (the worker
-# writes that file) is not believed: the session's start counts then (never later than now), so it cannot make itself
-# unreapable.
+# regular file only, at most 64 KiB, within 10 s, as data) in epoch seconds; when it cannot be read, the first time the
+# lead saw the session idle without it (idle_seen: never the start, which would reap a long session the moment it goes
+# idle, and not "now" on every look, which a worker that deletes the file would turn into never). A time in the future
+# (the worker writes that file) is not believed: the session's start counts then (never later than now), so it cannot
+# make itself unreapable.
 idle_since() {
   local out="" now start=${2:-0}
   now=$(date +%s)
@@ -405,7 +433,7 @@ if isinstance(value, str) and re.fullmatch(r"\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(\.\d
     print(int(when.timestamp()))' 2>/dev/null) || out=""
   fi
   [[ $start =~ ^[0-9]{1,12}$ ]] && (( start <= now )) || start=$now
-  if [[ ! $out =~ ^[0-9]{1,12}$ ]]; then echo "$now"
+  if [[ ! $out =~ ^[0-9]{1,12}$ ]]; then idle_seen "$1"
   elif (( out > now )); then echo "$start"
   else echo "$out"; fi
 }
@@ -469,7 +497,7 @@ gate() {
 # worker can write (a name there could be a link the worker planted). A resumed session is not given the permission
 # mode again (as before #643).
 launch() {
-  local resume="" i
+  local resume="" i rc
   take_lock
   need_unique_key
   record_trust "$dir" || die "the workspace trust could not be recorded: $slug not started"
@@ -480,11 +508,17 @@ launch() {
   fi
   # The lock's descriptor is closed for the session (9>&-): a background session that kept it would hold the lock for
   # its whole life (sudo's closefrom would drop it too, but nothing here depends on sudo's configuration).
+  rc=0
   if [[ -n $resume ]]; then
-    printf '%s\n' "$3" | as_worker_t 120 "cd '$dir' && msg=\$(cat) && exec claude --bg --name '$name' --remote-control '$name' --resume '$resume' --model '$MODEL' --effort '$EFFORT' \"\$msg\" </dev/null" 9>&-
+    printf '%s\n' "$3" | as_worker_t 120 "cd '$dir' && msg=\$(cat) && exec claude --bg --name '$name' --remote-control '$name' --resume '$resume' --model '$MODEL' --effort '$EFFORT' \"\$msg\" </dev/null" 9>&- || rc=$?
   else
-    printf '%s\n' "$3" | as_worker_t 120 "cd '$dir' && brief=\$(cat) && exec claude --bg --name '$name' --remote-control '$name' --permission-mode auto --model '$MODEL' --effort '$EFFORT' \"\$brief\" </dev/null" 9>&-
+    printf '%s\n' "$3" | as_worker_t 120 "cd '$dir' && brief=\$(cat) && exec claude --bg --name '$name' --remote-control '$name' --permission-mode auto --model '$MODEL' --effort '$EFFORT' \"\$brief\" </dev/null" 9>&- || rc=$?
   fi
+  case $rc in
+    0) ;;
+    124|137) die "claude --bg for $slug did not return within 120 s and was stopped (exit $rc): look at agent-worker.sh status $slug before starting again" ;;
+    *) die "claude --bg for $slug failed (exit $rc)" ;;
+  esac
   for ((i = 0; i <= LAUNCH_WAIT; i++)); do
     [[ -n $(agents_json 2>/dev/null | sessions live 2>/dev/null) ]] && return 0
     (( i < LAUNCH_WAIT )) && sleep 1
@@ -623,6 +657,11 @@ case "$cmd" in
         echo "stopped $short ($label): idle $minutes min; clone, branches and conversation stay"; stopped=$((stopped + 1))
       else echo "FAILED  $short ($label): claude stop"; rc=1; fi
     done 3<<<"$idle"
+    # the first-seen-idle record keeps only the sessions idle now (one seen busy, or gone, starts again from now)
+    if [[ -f $IDLE_SEEN && ! -L $IDLE_SEEN ]]; then
+      awk 'NR == FNR { if ($1 != "") keep[$1] = 1; next } ($1 in keep)' <(printf '%s\n' "$idle") "$IDLE_SEEN" > "$IDLE_SEEN.new" \
+        && mv -f -- "$IDLE_SEEN.new" "$IDLE_SEEN"
+    fi
     echo "reap: $stopped session(s) stopped"
     exit "$rc"
     ;;
@@ -732,7 +771,9 @@ case "$cmd" in
     address "${1:?worker}"; force=""
     case ${2:-} in "") ;; --force) [[ $cmd == remove ]] || die "--force is for remove"; force=1 ;; *) die "unknown argument '$2'" ;; esac
     (( $# <= 2 )) || die "one option at most"
-    need_clone
+    # stop: any worker's live sessions, even when its clone is gone or has no record; never an organization's directory.
+    # remove: a clone only (review 2 of #643).
+    if [[ $cmd == stop ]]; then not_organization; else need_clone; fi
     take_lock   # no launch decides on a list this changes
     # remove deletes the clone: never under a session that is working or waiting for a permission, unless the lead says
     # so (--force). An unreadable status refuses too. stop is for exactly that session and needs no option.
@@ -757,13 +798,20 @@ case "$cmd" in
       exit "$rc"
     fi
     while read -r -u 3 short; do
-      [[ -n $short ]] && { as_worker "claude rm '$short'" </dev/null >/dev/null || true; }
+      [[ -n $short ]] && { as_worker_t "$CALL_LIMIT" "claude rm '$short'" </dev/null >/dev/null || true; }
     done 3< <(sessions shorts <<<"$json")
     if [[ -d $dir && ! -L $dir ]]; then
-      # The worker deletes the contents (a tree it can change while anyone walks it: its own rights only), then the
-      # lead removes the empty top directory, which no other account can rename or replace (sticky work area).
-      as_worker "find '$dir' -mindepth 1 -delete" || die "the worker could not delete the contents of $dir"
-      rmdir -- "$dir" || die "$dir is not empty after the worker's delete: nothing more removed"
+      # Under the lock, the lead moves the clone out of its name into a directory of its own (no start finds it there),
+      # then releases the lock before the delete, which can take long (review 2 of #643). The worker deletes the
+      # contents (a tree it can change while anyone walks it: its own rights only), then the lead removes the empty
+      # directories, which no other account can rename or replace.
+      [[ $(stat -c %d -- "$dir") == $(stat -c %d -- "$ROOT") ]] || die "$dir is on another filesystem than $ROOT: nothing removed"
+      hold=$(mktemp -d "$ROOT/.removing.$fkey.XXXXXX")
+      chmod 0750 -- "$hold"
+      mv -T -- "$dir" "$hold/clone" || { rmdir -- "$hold"; die "$dir could not be moved aside: nothing removed"; }
+      exec 9>&-
+      as_worker "find '$hold/clone' -mindepth 1 -delete" || die "the worker could not delete the contents of $dir (moved to $hold/clone)"
+      rmdir -- "$hold/clone" "$hold" || die "$hold is not empty after the worker's delete: nothing more removed"
     fi
     # Files of the former start/send, if any, and the clone's source records: unlink only, never followed.
     rm -f -- "$ROOT/.$fkey.brief.md" "$ROOT/.$fkey.msg.md" 2>/dev/null || true

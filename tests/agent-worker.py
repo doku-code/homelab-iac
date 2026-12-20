@@ -509,9 +509,15 @@ printf '%s\\0' "$@" >> {calls}
     assert not list(area.glob(".source.one.??????")), "the clone's source record goes with it"
     assert list(area.glob(".source.one.b.??????")), "another slug's record stays"
     sudo = (tmp / "sudo.log").read_text()
-    assert f"bash -lc find '{clone}' -mindepth 1 -delete" in sudo, "the worker deletes the contents"
+    assert re.search(rf"bash -lc find '{re.escape(str(area))}/\.removing\.one\.\w{{6}}/clone' -mindepth 1 -delete", sudo), \
+        "the worker deletes the contents, moved aside"
+    assert not list(area.glob(".removing.*"))
     remove = helper[helper.index("  stop|remove)"):helper.index("  probe)")]
-    assert "rm -rf" not in remove and 'rmdir -- "$dir"' in remove
+    assert "rm -rf" not in remove and 'rmdir -- "$hold/clone" "$hold"' in remove
+    # review 2 of #643, C: claude rm has a time limit; the lock is released before the (long) delete, after the clone has
+    # been moved out of its name
+    assert "as_worker_t \"$CALL_LIMIT\" \"claude rm" in remove
+    assert remove.index('mv -T -- "$dir" "$hold/clone"') < remove.index("exec 9>&-") < remove.index("-mindepth 1 -delete")
     assert 'sticky=$(mktemp "$ROOT/.sticky-probe.XXXXXX")' in helper
 
 
@@ -802,6 +808,10 @@ def check_repository_workers():
         result = helper("prepare", "doku-automation/homelab-iac", str(lead))
         assert result.returncode == 2 and "would name two workers" in result.stderr, result
         assert not (area / "doku-automation/homelab-iac").exists()
+        # a directory of that name that is not in an organization's directory (one a worker could make: in a directory of
+        # its own, or inside a task-named clone) does not block the repository's worker (review 2, B)
+        (area / "x/homelab-iac").mkdir(parents=True)
+        (area / "pa/homelab-iac").mkdir()
         (tmp / "brief.md").write_text("a brief\n")
 
         # start: the session's name and its Remote Control name; the agent named by its repository.
@@ -861,15 +871,30 @@ def check_repository_workers():
         tofu_clone = area / "doku-automation/doku-tofu-modules"
         (tofu_clone / "uncommitted.txt").write_text("work in progress\n")
         (area / "plain").mkdir()
-        (area / "norecord/.git").mkdir(parents=True)
+        (area / "otherorg/repo/.git").mkdir(parents=True)   # an organization's directory structure.yaml does not name
         for args, why in ((("stop", "doku-automation"), "is an organization's directory"),
                           (("remove", "doku-automation", "--force"), "is an organization's directory"),
-                          (("stop", "plain"), "is not a clone (no .git directory)"),
-                          (("remove", "plain", "--force"), "is not a clone (no .git directory)"),
-                          (("remove", "norecord", "--force"), "has no source record of the lead's")):
+                          (("stop", "otherorg"), "holds clones and is none itself"),
+                          (("remove", "otherorg", "--force"), "holds clones and is none itself"),
+                          (("remove", "plain", "--force"), "is not a clone (no .git directory)")):
             result = helper(*args)
             assert result.returncode == 2 and why in result.stderr and taken() == [], (args, result)
-        assert (tofu_clone / "uncommitted.txt").is_file() and len(live()) == 2 and (area / "norecord/.git").is_dir()
+        assert (tofu_clone / "uncommitted.txt").is_file() and len(live()) == 2 and (area / "otherorg/repo/.git").is_dir()
+        # stop reaches a worker's live session when its clone has no record or is gone (review 2, A); remove deletes a
+        # clone without a record (made before #585: lead-cleanup accepts it through its reflog)
+        for gone in ("norecord", "removed-by-hand"):
+            (area / gone / ".git").mkdir(parents=True)
+            edit(lambda data, gone=gone: data.append({"id": f"{len(gone):08x}", "sessionId": f"{len(gone):08x}-1",
+                                                     "name": gone, "cwd": str(area / gone), "pid": 9, "status": "busy"}))
+        subprocess.run(["rm", "-rf", str(area / "removed-by-hand")], check=True)
+        for gone in ("norecord", "removed-by-hand"):
+            result = helper("stop", gone)
+            assert result.returncode == 0 and f"{gone}: stopped {len(gone):08x}" in result.stdout, result
+            assert taken() == [["stop", f"{len(gone):08x}"]]
+        result = helper("remove", "norecord")
+        assert result.returncode == 0 and not (area / "norecord").exists(), result
+        assert not list(area.glob(".removing.*")), "the holding directory goes with the clone"
+        taken()
         result = helper("start", "pa", str(tmp / "brief.md"), AGENT_WORKER_MAX_LIVE="2")
         assert result.returncode == 2 and "2 live worker session(s), the limit is 2" in result.stderr, result
         result = helper("start", "pa", str(tmp / "brief.md"), "--make-room", AGENT_WORKER_MAX_LIVE="2")
@@ -922,9 +947,23 @@ def check_repository_workers():
         result = helper("reap")
         assert f"kept    {pa_id} (pa): idle 0 min" in result.stdout and time.time() - began < 30, result
         (home / ".claude/jobs" / pa_id / "state.json").unlink()
-        job(pa_id, -600)   # ten hours ahead
+        # without state.json the idle time counts from the lead's first look (a file of the lead's beside the lock), not
+        # from "now" on every reap: a worker that deletes the file is still reaped (review 2, D)
+        seen = tmp / "lead-home/idle-seen"
+        (first_seen,) = [line.split() for line in seen.read_text().splitlines() if line.startswith(pa_id + " ")]
+        assert abs(int(first_seen[1]) - time.time()) < 60, first_seen
+        seen.write_text(f"{pa_id} {int(time.time()) - 3600}\nffffffff 1\n")
         result = helper("reap")
-        assert f"stopped {pa_id} (pa): idle 120 min" in result.stdout and taken() == [["stop", pa_id]], result
+        assert f"stopped {pa_id} (pa): idle 60 min" in result.stdout and taken() == [["stop", pa_id]], result
+        assert "ffffffff" not in seen.read_text(), "the record keeps only the sessions idle now"
+        assert helper("send", "pa", "go on").returncode == 0
+        taken()
+        (pa_again,) = [r for r in live() if r["name"] == "pa"]
+        edit(lambda data: [r.update(status="idle", startedAt=int((time.time() - 7200) * 1000))
+                           for r in data if r["name"] == "pa" and "pid" in r])
+        job(pa_again["id"], -600)   # ten hours ahead
+        result = helper("reap")
+        assert f"stopped {pa_again['id']} (pa): idle 120 min" in result.stdout and taken() == [["stop", pa_again["id"]]], result
 
         # --make-room: the idle session chosen from the first list went busy meanwhile: not stopped, nothing started.
         assert helper("send", "pa", "go on").returncode == 0
@@ -1232,7 +1271,7 @@ def main():
     assert (launch.index("take_lock") < launch.index("record_trust \"$dir\"") < launch.index("gate ")
             < launch.index("claude --bg")), "the trust and the gate under the lock first"
     # a background session never inherits the lock (it would hold it for its whole life)
-    assert launch.count("claude --bg") == 2 and launch.count("</dev/null\" 9>&-") == 2, launch
+    assert launch.count("exec claude --bg") == 2 and launch.count("</dev/null\" 9>&-") == 2, launch
     # every call made as the worker while the lock is held has a time limit, and no worker process gets fd 9
     # (review 1, item 6); the re-exec forwards every launch variable (item 7)
     assert 'as_worker() { "${in_slice[@]}" sudo -n -u "$WORKER" -H bash -lc "$1" 9>&-; }' in helper
@@ -1241,6 +1280,7 @@ def main():
         body = helper[helper.index(function):helper.index("\n}\n", helper.index(function))]
         assert "as_worker_t " in body and "as_worker " not in body.replace("as_worker_t ", ""), function
     assert launch.count("as_worker_t 120 ") == 2 and "as_worker " not in launch, launch
+    assert "did not return within 120 s and was stopped" in launch, "a time limit that fires is said in one line"
     reexec = helper[helper.index("  exec sudo -n -u"):helper.index("\nfi\n", helper.index("  exec sudo -n -u"))]
     for variable in ("LOCK", "LOCK_WAIT", "LAUNCH_WAIT", "MAX_LIVE", "IDLE_GRACE_MINUTES"):
         assert f'AGENT_WORKER_{variable}="${{AGENT_WORKER_{variable}:-}}"' in reexec, variable

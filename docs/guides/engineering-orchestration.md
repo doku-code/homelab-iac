@@ -518,8 +518,10 @@ A project agent is one worker session per repository project of OpenProject; the
   (`worker-wp/<repository>/<id>-<words>`) use the repository; the lead's files in the work area use
   `<organization>+<repository>` (`.contract.…`, `.source.…`, `.sync.…`). A slug still names a task-named clone
   `/srv/agents/workers/<slug>` (session `<slug>`); the clones that exist are left as they are. `agents.yaml` names no
-  agent: the dispatcher derives the address from `structure.yaml`. One repository name is one worker: a second
-  organization's repository of the same name is refused (`prepare`, every launch).
+  agent: the dispatcher derives the address from `structure.yaml` (the launcher reads only its one-line form,
+  `<project>: {…, forgejo: <organization>/<repository>}`). One repository name is one worker: a second organization's
+  repository of the same name is refused (`prepare`, every launch; only the organizations' directories of the lead's
+  are looked at, never a directory a worker could make).
 - **Task-named sessions are not the repository's worker**: a session named otherwise (`agent-homelab-iac`, or a flat
   clone `homelab-iac` and its session) is neither counted as that repository's live session nor stopped by its reap
   rules as such; retire those sessions (`stop`, then `remove` once their branches are integrated) before the dispatcher
@@ -542,7 +544,10 @@ A project agent is one worker session per repository project of OpenProject; the
   directory of the lead's own with mode 0700, anything else refused; held by `start`, `send`, `reap`, `stop` and
   `remove`, and by a launch until the new session is listed, at most `AGENT_WORKER_LAUNCH_WAIT` seconds, 5 to 600,
   default 30; a launch not listed in time exits 3, because the next start could not count it; every call made as the
-  worker under the lock has a time limit and none inherits the lock's descriptor): at most one live session per worker (a row of `claude agents --json --all` with a `pid`, the worker's by its name
+  worker under the lock has a time limit, `claude --bg` 120 s, said in one line when it fires, and none inherits the
+  lock's descriptor; a launch can therefore take longer than the dispatcher's 120 s call limit in the worst case (lock
+  wait, list, trust, stops for room, `claude --bg`, the wait to be listed): the dispatcher then reports the start as
+  failed and the next run finds the session through the list): at most one live session per worker (a row of `claude agents --json --all` with a `pid`, the worker's by its name
   or by its directory, a Claude worktree of the clone included; the supervisor's spare process is not listed), and at
   most `AGENT_WORKER_MAX_LIVE` live worker sessions in all (4, refused above 4). Two starts racing for the last slot
   give exactly one session. `--make-room`: at the limit, the other worker's session idle the longest is stopped first
@@ -559,15 +564,19 @@ A project agent is one worker session per repository project of OpenProject; the
 - **Idle grace**: `reap [--grace <minutes>]` stops every live worker session idle longer than the grace
   (`AGENT_WORKER_IDLE_GRACE_MINUTES`, 30; the dispatcher passes `agents.yaml` `idle_grace_minutes` on each applying
   run); idle since its job's last state change (`~/.claude/jobs/<short id>/state.json` `updatedAt`, a regular file read
-  as data); when that cannot be read, since now (never its start: a long session that just went idle is not reaped at
-  once); a time in the future, which the worker could write, counts from the session's start instead, so a session
-  cannot make itself unreapable. A busy or waiting session is never stopped. Stopping keeps the clone, the branches and
+  as data); when that cannot be read, since the lead first saw it idle without it (a record beside the lock, kept only
+  for the sessions idle at each reap): never its start, so a long session that just went idle is not reaped at once,
+  and a worker that deletes the file is still reaped; a time in the future, which the worker could write, counts from
+  the session's start instead, so a session cannot make itself unreapable. A busy or waiting session is never stopped. Stopping keeps the clone, the branches and
   the conversation; the next launch resumes it.
 - `stop <worker>` stops its live sessions by their short id (2.1.347 answers the full session id "No session
   matching"; the 8-character id works) and no longer removes the entry from the list; `remove` stops, removes the
-  entries (`claude rm`) and deletes the clone as before. Both act only on a clone `prepare` made (a `.git` directory and
-  the lead's `.source.…` record) and refuse an organization's directory, whose lowercase name is a valid slug and
-  holds every clone of that organization; a clone without a source record (made before #585) is removed by hand.
+  entries (`claude rm`, time-limited) and deletes the clone: it moves the clone aside under the lock (no start finds
+  it), releases the lock, then the worker deletes the contents. Neither acts on an organization's directory, whose
+  lowercase name is a valid slug and holds every clone of that organization (one of `structure.yaml`, or a directory
+  without a `.git` that holds clones); `stop` reaches a worker's live session also when its clone has no source record
+  or is gone; `remove` needs a clone (a `.git` directory), with or without the lead's `.source.…` record (a clone of
+  before #585 is accepted, as `lead-cleanup.sh clones` accepts it through its reflog).
 - Model and effort on `start` and on every `send` (a resumed session is a new session): `--model`/`--effort`, else
   `AGENT_WORKER_MODEL`/`AGENT_WORKER_EFFORT`, else `claude-sonnet-5-5` and `medium`; `services/openproject/agents.yaml`
   names them per project for the dispatcher.
