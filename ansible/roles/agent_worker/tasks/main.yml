@@ -46,6 +46,28 @@
     group: "{{ agent_worker_group }}"
     mode: "3770"
 
+# A repository's worker clone is <root>/<organization>/<repository> (#643). The organization directory is the lead's,
+# group agent-work, writable by no one else (2750; review 1 of #643): the lead creates the clones in it, the worker only
+# enters it (no entry of the worker's there, so no .git that would hide the clones from configs and probe), and setgid
+# keeps each clone in the work group. agent-worker.sh prepare refuses any other owner or a group- or other-writable
+# directory, the hand-made 3770 of 2026-12-20 included.
+- name: Require plain organization names
+  ansible.builtin.assert:
+    that:
+      - agent_worker_organizations | length > 0
+      - agent_worker_organizations | reject('match', '^[A-Za-z0-9][A-Za-z0-9._-]{0,62}$') | list | length == 0
+    fail_msg: structure.yaml's forgejo values must be <organization>/<repository> with plain names
+    quiet: true
+
+- name: Create the organization directories of the work area
+  ansible.builtin.file:
+    path: "{{ agent_worker_root }}/{{ item }}"
+    state: directory
+    owner: "{{ agent_worker_lead }}"
+    group: "{{ agent_worker_group }}"
+    mode: "2750"
+  loop: "{{ agent_worker_organizations }}"
+
 - name: Read the lead's home permissions
   ansible.builtin.stat:
     path: "/home/{{ agent_worker_lead }}"
