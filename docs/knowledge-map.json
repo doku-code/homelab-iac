@@ -5781,6 +5781,10 @@
         {
           "from": "GUIDE-plane",
           "field": "related"
+        },
+        {
+          "from": "INV-agent-orchestration-references-openai-symphony-openhands-v1",
+          "field": "related"
         }
       ]
     },
@@ -6294,6 +6298,10 @@
         },
         {
           "from": "GUIDE-validation-guest-the-merge-gate-s-steps-units-on-pve-compute",
+          "field": "related"
+        },
+        {
+          "from": "INV-agent-orchestration-references-openai-symphony-openhands-v1",
           "field": "related"
         },
         {
@@ -9858,6 +9866,80 @@
           "field": "related"
         }
       ]
+    },
+    {
+      "id": "INV-agent-orchestration-references-openai-symphony-openhands-v1",
+      "title": "Agent orchestration references: OpenAI Symphony, OpenHands V1 and ACP against our harness",
+      "summary": "Symphony, OpenHands V1 and ACP compared with our worker launcher and dispatcher on the problems met in #643; build versus reuse; prioritized recommendations for review",
+      "importance": null,
+      "lifecycle": "active",
+      "topics": [
+        "symphony",
+        "openhands",
+        "acp",
+        "worker-lifecycle",
+        "concurrency",
+        "idle-detection",
+        "build-versus-reuse"
+      ],
+      "applies_to": [],
+      "source_paths": [
+        "scripts/agent-worker.sh",
+        "scripts/openproject_dispatch.py",
+        "scripts/lead-integrate.sh",
+        "scripts/lead-cleanup.sh"
+      ],
+      "last_verified": null,
+      "review_after": null,
+      "type": "investigation",
+      "status": "current",
+      "path": "docs/investigations/agent-orchestration-references-openai-symphony-openhands-v1.md",
+      "tags": [
+        "investigation",
+        "orchestration",
+        "workers",
+        "research"
+      ],
+      "component": null,
+      "technology": null,
+      "priority": null,
+      "milestone": null,
+      "source": null,
+      "version": null,
+      "headings": [
+        "Agent orchestration references: OpenAI Symphony, OpenHands V1 and ACP against our harness",
+        "Question",
+        "Method",
+        "1. Executive summary",
+        "2. Symphony: architecture and implementation",
+        "3. OpenHands V1: architecture and implementation",
+        "4. Our current architecture",
+        "5. Comparative responsibility matrix",
+        "6. Source files, functions and tests worth reading",
+        "7. The #643 problems, one by one",
+        "8. Components worth reusing directly",
+        "9. Patterns worth adopting",
+        "10. Approaches to avoid deliberately",
+        "11. Build versus reuse",
+        "12. Licensing and maintenance",
+        "13. Prioritized recommendations for the homelab (for review; nothing started)",
+        "14. Lessons for a future dedicated orchestration platform",
+        "15. Minimal experiments proposed",
+        "Open questions"
+      ],
+      "relations": {
+        "related": [
+          "GUIDE-engineering-orchestration",
+          "GUIDE-agent-worker-rules"
+        ],
+        "source_paths": [
+          "scripts/agent-worker.sh",
+          "scripts/openproject_dispatch.py",
+          "scripts/lead-integrate.sh",
+          "scripts/lead-cleanup.sh"
+        ]
+      },
+      "backrefs": []
     },
     {
       "id": "INV-ci-cd-baseline-and-runner-topology-2026-12-04",
@@ -25761,6 +25843,7 @@
       "GUIDE-wiki"
     ],
     "investigation": [
+      "INV-agent-orchestration-references-openai-symphony-openhands-v1",
       "INV-ci-cd-baseline-and-runner-topology-2026-12-04",
       "INV-engineering-audit-2026-12-executive-assessment-and-remediati",
       "INV-engineering-audit-2026-12-part-1-repository-architecture-sdk",
@@ -26590,6 +26673,7 @@
       "TASK-132"
     ],
     "investigation": [
+      "INV-agent-orchestration-references-openai-symphony-openhands-v1",
       "INV-ci-cd-baseline-and-runner-topology-2026-12-04",
       "INV-engineering-audit-2026-12-executive-assessment-and-remediati",
       "INV-engineering-audit-2026-12-part-1-repository-architecture-sdk",
@@ -26884,6 +26968,7 @@
       "GUIDE-agent-worker-rules",
       "GUIDE-engineering-orchestration",
       "GUIDE-openproject-cutover-runbook",
+      "INV-agent-orchestration-references-openai-symphony-openhands-v1",
       "INV-engineering-audit-2026-12-part-4-operational-workflows-proje",
       "M016",
       "M025",
@@ -27229,6 +27314,9 @@
     "repository": [
       "TASK-001"
     ],
+    "research": [
+      "INV-agent-orchestration-references-openai-symphony-openhands-v1"
+    ],
     "resilience": [
       "INV-pve-core-outage-of-2026-12-07-resilience-assessment"
     ],
@@ -27500,6 +27588,9 @@
       "ARCH-windmill-forms-for-homelab-iac",
       "TASK-025",
       "TASK-026"
+    ],
+    "workers": [
+      "INV-agent-orchestration-references-openai-symphony-openhands-v1"
     ],
     "workflow": [
       "TASK-094"
