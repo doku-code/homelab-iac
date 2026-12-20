@@ -1145,6 +1145,10 @@
           "field": "related"
         },
         {
+          "from": "INV-penpot-2-20-deployment-readiness",
+          "field": "related"
+        },
+        {
           "from": "INV-performance-audit-baseline-and-cilium-adoption-plan-2026-12",
           "field": "related"
         },
@@ -2131,6 +2135,10 @@
         },
         {
           "from": "GUIDE-wiki",
+          "field": "related"
+        },
+        {
+          "from": "INV-penpot-2-20-deployment-readiness",
           "field": "related"
         },
         {
@@ -3213,6 +3221,10 @@
           "field": "related"
         },
         {
+          "from": "INV-penpot-2-20-deployment-readiness",
+          "field": "related"
+        },
+        {
           "from": "M025",
           "field": "related_decisions"
         },
@@ -4089,6 +4101,10 @@
         {
           "from": "GUIDE-postgresql-backups",
           "field": "related"
+        },
+        {
+          "from": "INV-penpot-2-20-deployment-readiness",
+          "field": "related"
         }
       ]
     },
@@ -4194,6 +4210,10 @@
         },
         {
           "from": "GUIDE-garage",
+          "field": "related"
+        },
+        {
+          "from": "INV-penpot-2-20-deployment-readiness",
           "field": "related"
         },
         {
@@ -5598,6 +5618,10 @@
         {
           "from": "GUIDE-proxmox-hosts",
           "field": "related"
+        },
+        {
+          "from": "INV-penpot-2-20-deployment-readiness",
+          "field": "related"
         }
       ]
     },
@@ -5696,7 +5720,12 @@
           "tests/agent-compute.py"
         ]
       },
-      "backrefs": []
+      "backrefs": [
+        {
+          "from": "INV-penpot-2-20-deployment-readiness",
+          "field": "related"
+        }
+      ]
     },
     {
       "id": "GUIDE-agent-worker-rules",
@@ -10743,6 +10772,86 @@
           "field": "related"
         }
       ]
+    },
+    {
+      "id": "INV-penpot-2-20-deployment-readiness",
+      "title": "Penpot 2.20.0 deployment readiness: chart 1.17.0, the MCP server, and fit with our data services",
+      "summary": "Penpot 2.20.0 and chart penpot-1.17.0: versions, dependencies, MCP architecture (a connected browser tab is required), chosen values for #683, one Valkey exception",
+      "importance": null,
+      "lifecycle": "active",
+      "topics": [
+        "penpot",
+        "penpot-helm",
+        "penpot-mcp",
+        "valkey",
+        "garage",
+        "postgresql",
+        "authentik",
+        "oidc",
+        "smtp",
+        "registration"
+      ],
+      "applies_to": [],
+      "source_paths": [
+        "services/data-services.yaml",
+        "services/data-services-exceptions.yaml",
+        "services/garage/buckets.yaml",
+        "ansible/vars/postgresql-apps.yml",
+        "services/openproject/access.yaml"
+      ],
+      "last_verified": null,
+      "review_after": null,
+      "type": "investigation",
+      "status": "current",
+      "path": "docs/investigations/penpot-2-20-deployment-readiness-chart-1-17-mcp-and-data-services.md",
+      "tags": [
+        "investigation",
+        "penpot",
+        "mcp",
+        "k3s",
+        "argocd",
+        "data-services"
+      ],
+      "component": null,
+      "technology": null,
+      "priority": null,
+      "milestone": null,
+      "source": null,
+      "version": null,
+      "headings": [
+        "Penpot 2.20.0 deployment readiness",
+        "Question",
+        "Method",
+        "Sources (read on 2026-12-20)",
+        "Findings",
+        "Components and dependencies (chart 1.17.0, verified in its templates)",
+        "Can it use our shared services?",
+        "How the MCP server works",
+        "Inferences",
+        "Chosen architecture (the specification for #683)",
+        "Fit with the service integration contract",
+        "Open questions",
+        "Not verified"
+      ],
+      "relations": {
+        "related": [
+          "ADR-011",
+          "ADR-017",
+          "ADR-023",
+          "GUIDE-adding-a-service",
+          "ARCH-data-services",
+          "ARCH-backup-and-recovery",
+          "GUIDE-agent-compute"
+        ],
+        "source_paths": [
+          "services/data-services.yaml",
+          "services/data-services-exceptions.yaml",
+          "services/garage/buckets.yaml",
+          "ansible/vars/postgresql-apps.yml",
+          "services/openproject/access.yaml"
+        ]
+      },
+      "backrefs": []
     },
     {
       "id": "INV-performance-audit-baseline-and-cilium-adoption-plan-2026-12",
@@ -25855,6 +25964,7 @@
       "INV-legacy-inventory",
       "INV-local-ansible-roles-against-the-doku-infra-collection",
       "INV-new-proxmox-cluster-inventory",
+      "INV-penpot-2-20-deployment-readiness",
       "INV-performance-audit-baseline-and-cilium-adoption-plan-2026-12",
       "INV-plane-to-openproject-migration-source-inventory-field-author",
       "INV-pve-core-outage-of-2026-12-07-resilience-assessment",
@@ -26148,6 +26258,7 @@
       "GUIDE-map-deployment",
       "GUIDE-openproject",
       "GUIDE-plane",
+      "INV-penpot-2-20-deployment-readiness",
       "REF-openproject-18-0-1-helm-chart-15-0-0-external-postgresql-gar",
       "TASK-024",
       "TASK-026",
@@ -26319,6 +26430,7 @@
       "ADR-023",
       "ARCH-data-services",
       "GUIDE-garage",
+      "INV-penpot-2-20-deployment-readiness",
       "REF-helm-charts-bundled-data-services"
     ],
     "database": [
@@ -26685,6 +26797,7 @@
       "INV-legacy-inventory",
       "INV-local-ansible-roles-against-the-doku-infra-collection",
       "INV-new-proxmox-cluster-inventory",
+      "INV-penpot-2-20-deployment-readiness",
       "INV-performance-audit-baseline-and-cilium-adoption-plan-2026-12",
       "INV-plane-to-openproject-migration-source-inventory-field-author",
       "INV-pve-core-outage-of-2026-12-07-resilience-assessment",
@@ -26713,6 +26826,7 @@
       "GUIDE-openproject",
       "GUIDE-plane",
       "GUIDE-vulnerability-lookup",
+      "INV-penpot-2-20-deployment-readiness",
       "INV-performance-audit-baseline-and-cilium-adoption-plan-2026-12",
       "REF-kubernetes-descheduler-0-37-0-node-affinity-plugin-evictor-a",
       "TASK-015",
@@ -26804,6 +26918,7 @@
     ],
     "mcp": [
       "ADR-027",
+      "INV-penpot-2-20-deployment-readiness",
       "REF-openproject-18-0-1-helm-chart-15-0-0-external-postgresql-gar",
       "TASK-096"
     ],
@@ -27016,6 +27131,9 @@
       "GUIDE-proxmox-backup-server-on-truenas-install-configure-register",
       "REF-proxmox-backup-server-4-2-unattended-installation-proxmox-ba",
       "TASK-004"
+    ],
+    "penpot": [
+      "INV-penpot-2-20-deployment-readiness"
     ],
     "performance": [
       "INV-ci-cd-baseline-and-runner-topology-2026-12-04",
