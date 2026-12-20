@@ -6,7 +6,7 @@ type: guide
 status: current
 importance: 4
 created: 2026-12-04
-updated: 2026-12-13
+updated: 2026-12-20
 tags: [guide, agents, orchestration, openproject]
 topics: [project-agent, worker-rules, brief-template, reporting, discovered-work, lifecycle]
 source_paths: [services/openproject/structure.yaml, scripts/openproject_cycle.py, scripts/agent-worker.sh]
@@ -68,7 +68,12 @@ Work
   and observed results; never claim a result you did not see.
 - Report on your work package, one comment at each major step:
   `Progress (agent <name>): <done> | next: <what> | branch <branch> tip <short sha>`
-- When done, comment, then move it from Implementation to Review:
+- Before requesting review, run `scripts/worker-preflight.sh` in your clone, on the commit you will report. It applies
+  the merge gate's conditions: umask 077, a setgid temporary parent, a clean checkout. A repository without this
+  script: run your tests under `umask 077` from a fresh clone of the commit. A FAIL is yours to fix first; an `inherited=` test also fails at the base and is reported, not fixed. Exit 4
+  means a merge gate is running on the host: run it again later, do not work around it.
+- When done, comment, then move it from Implementation to Review. Put the preflight's last line (`preflight: PASS …`)
+  under tests run:
   `Review requested (agent <name>): branch <branch>, tip <short sha>; tests run: <which, results>; not verified: <what>`
 - A discovery never pulls you off your assignment: one comment line, exactly
   `Discovered work: <type> | <one-line subject> | <why, one sentence>`

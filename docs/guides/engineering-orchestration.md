@@ -679,6 +679,29 @@ activity's `details` (both handled when they differ: the second as "no wake").
 
 ## Integrating a change
 
+**Before the gate: the worker's preflight** (#689, decision #680 A). Two of the three gate runs of #643 failed on the
+environment, not the change: a test assumed the caller's umask, another a directory without a setgid parent. Before
+"Review requested", a worker runs `scripts/worker-preflight.sh` in its clone, as itself, with no credential and no
+sudo. It runs under the gate's conditions that differ from a worker's shell:
+
+- umask 077;
+- a temporary directory below a setgid parent;
+- a clean checkout of the candidate commit, with the clone's `.venv` linked in.
+
+It runs the test files the commit changes or that name a changed path, then `git diff --check` against `base/main`,
+`harness check` and `scripts/check-quality.py`. A failing test the commit does not change runs again at the base
+under the same conditions. If it fails there too, it is **inherited**: a package or tool the clone lacks and the gate
+has, or main's own failure. It is named (`inherited=…`) but not counted, and the gate still runs it. `--full` adds the whole gate in its local mode (`MERGE_GATE_TOOLS=none`,
+the CI tools on `PATH`). It refuses to start while a `merge-gate-*` unit is active on the host (exit 4), or when that
+cannot be read. Its last line, `preflight: PASS sha=… base=… tests=<n> checks=<n> …` or `preflight: FAIL … failed=…`,
+goes into the review request (`tests/worker-preflight.py` tests it offline). It does not replace the gate: it finds the
+environment failures before the gate's turn.
+
+**Three failed gate runs of one work package**: the lead stops re-running it. It raises a decision work package for the
+operator, with the three failures (step, output tail, stamp), whether the worker's preflight passed on those commits,
+and the options (the fix the lead sees, a change to the gate or to the preflight, deferral). The work package stays in
+Review until that decision.
+
 `scripts/lead-integrate.sh <worker-ref|branch> [--message M] [--no-push] [--accept-gate-change]
 [--accept-removed-steps] [--accept-scan-exception <fingerprint>]...`, run in `~/repos/homelab-iac` on `main`, is the lead's only path to `main` in homelab-iac
 ([TASK-064](../../tasks/TASK-064-enforced-pre-merge-validation-of-homelab-iac-merge-candidate.md)). It stops at the
