@@ -33,12 +33,16 @@
 #                                                              worker-wp/<key>/<id>-<words>), through a bundle the
 #                                                              worker writes: the lead's git never reads a clone
 #
-# Launch limits (#643), checked by start and send under one lock (AGENT_WORKER_LOCK, a file in the lead's home), held
-# until the new session is listed (AGENT_WORKER_LAUNCH_WAIT seconds at most): one live session per worker (a row of
-# `claude agents --json` with a pid, matched by its name or its directory), at most AGENT_WORKER_MAX_LIVE live worker
-# sessions in all (4, never more). --make-room: at the limit, the other worker's session idle the longest is stopped
-# first (none idle: refused). Every session starts with `--remote-control "<name>"`: the worker's own conversation on
-# the operator's account. Idle since: its job's last state change (state.json updatedAt), else its start.
+# Launch limits (#643), checked by start and send under one lock (AGENT_WORKER_LOCK, a file in a directory of the lead's
+# own, mode 0700; also taken by reap, stop and remove), held until the new session is listed (AGENT_WORKER_LAUNCH_WAIT,
+# 5 to 600 s, 30; not listed in time: exit 3): one live session per worker (a row of `claude agents --json` with a pid,
+# matched by its name or its directory), at most AGENT_WORKER_MAX_LIVE live worker sessions in all (4, never more).
+# --make-room: at the limit, the other worker's session idle the longest is stopped first (none idle: refused). Every
+# stop of an idle session (reap, --make-room, send --resume) reads the list again first and skips a session no longer
+# idle. Every call made as the worker under the lock has a time limit. Every session starts with
+# `--remote-control "<name>"`: the worker's own conversation on the operator's account. Idle since: its job's last state
+# change (state.json updatedAt; one in the future: its start), else now. Two organizations' repositories of the same name are
+# refused (the name is the worker's key).
 #
 # Model and effort: --model/--effort, else AGENT_WORKER_MODEL/AGENT_WORKER_EFFORT, else claude-sonnet-5-5 and medium,
 # on start and on every send (a resumed session is a new session). The bootstrap text names the agent, the project
@@ -46,7 +50,10 @@
 # the lead's in the work area that the worker can read and not change (sticky, 0640). Nothing else is interpolated.
 #   agent-worker.sh stop <worker> | remove <worker> [--force]  stop its live sessions by short id (clone, branches and
 #                                                              conversation stay) / delete the clone and its record;
-#                                                              remove refuses a busy or waiting session unless --force
+#                                                              remove refuses a busy or waiting session unless --force;
+#                                                              both only for a clone prepare made (a .git directory and
+#                                                              the lead's source record), never an organization's
+#                                                              directory
 #   agent-worker.sh probe                                      negative-access tests: exit 1 if one access works
 #   agent-worker.sh configs                                    report: exit 1 if a clone's Git config sets an
 #                                                              executable option, does not parse, or .git is a file
@@ -74,7 +81,8 @@ umask 007
 if ! id -nG | tr ' ' '\n' | grep -qx agent-work && [[ -z ${AGENT_WORKER_REEXEC:-} ]]; then
   exec sudo -n -u "$(id -un)" -g agent-work AGENT_WORKER_REEXEC=1 AGENT_WORKER_USER="$WORKER" AGENT_WORKER_ROOT="$ROOT" \
     AGENT_WORKER_LOCK="${AGENT_WORKER_LOCK:-}" AGENT_WORKER_MAX_LIVE="${AGENT_WORKER_MAX_LIVE:-}" \
-    AGENT_WORKER_IDLE_GRACE_MINUTES="${AGENT_WORKER_IDLE_GRACE_MINUTES:-}" -- "$0" "$@"
+    AGENT_WORKER_IDLE_GRACE_MINUTES="${AGENT_WORKER_IDLE_GRACE_MINUTES:-}" \
+    AGENT_WORKER_LAUNCH_WAIT="${AGENT_WORKER_LAUNCH_WAIT:-}" AGENT_WORKER_LOCK_WAIT="${AGENT_WORKER_LOCK_WAIT:-}" -- "$0" "$@"
 fi
 
 die() { echo "agent-worker: $*" >&2; exit 2; }
@@ -93,6 +101,35 @@ address() {
   fi
   dir=$ROOT/$slug
 }
+# The organizations of the program's repositories: structure.yaml's `forgejo: <organization>/<repository>` values in
+# this repository (read as text; no second list). Empty when the file is absent (a copy of the script elsewhere).
+organizations() {
+  local f=$REPO/services/openproject/structure.yaml
+  [[ -f $f ]] || return 0
+  sed -nE 's/.*[{ ,]forgejo: *([A-Za-z0-9][A-Za-z0-9._-]{0,62})\/[A-Za-z0-9][A-Za-z0-9._-]{0,62} *[},].*/\1/p' -- "$f" | sort -u
+}
+is_organization() { organizations | grep -qxF -- "$1"; }
+# need_clone: stop and remove act only on a clone the lead prepared (review 1 of #643: an organization's name is a
+# valid slug, and its directory holds every clone of that organization): a real .git directory and the lead's source
+# record, and never an organization's directory.
+need_clone() {
+  [[ -n $org ]] || ! is_organization "$slug" || die "$slug is an organization's directory, not a worker: name the worker as $slug/<repository>"
+  [[ -d $dir && ! -L $dir && -d $dir/.git && ! -L $dir/.git ]] || die "$dir is not a clone (no .git directory): nothing done"
+  local f
+  for f in "$ROOT/.source.$fkey."??????; do
+    [[ -f $f && ! -L $f && -O $f ]] && return 0
+  done
+  die "$dir has no source record of the lead's ($ROOT/.source.$fkey.*): not a clone prepare made, nothing done"
+}
+# A repository name is one worker's key, session name and refs: two organizations with the same repository name would
+# share them, so the second is refused.
+need_unique_key() {
+  local d
+  [[ -n $org ]] || return 0
+  for d in "$ROOT"/*/"$key"; do
+    [[ $d == "$dir" || ! -e $d ]] || die "$d exists: the repository name $key would name two workers"
+  done
+}
 # Strict patterns for everything the bootstrap text, a claude option or a ref name takes from an argument.
 project_ok() { [[ $1 =~ ^[a-z0-9][a-z0-9-]{0,62}$ ]] || die "invalid project identifier '$1'"; }
 model_ok() { [[ $1 =~ ^(claude-[a-z0-9]+(-[a-z0-9]+){0,6}|opus|sonnet|haiku|fable)$ ]] || die "invalid model '$1'"; }
@@ -110,6 +147,12 @@ LOCK_WAIT=${AGENT_WORKER_LOCK_WAIT:-60}
 LAUNCH_WAIT=${AGENT_WORKER_LAUNCH_WAIT:-30}
 for _n in "$GRACE" "$LOCK_WAIT" "$LAUNCH_WAIT"; do [[ $_n =~ ^[0-9]{1,5}$ ]] || die "a minute or second count is not a number: '$_n'"; done
 unset _n
+# A launch holds the lock until its session is listed: a wait too short to see it would let the next start count
+# without it (review 1 of #643), so there is a floor.
+(( LAUNCH_WAIT >= 5 && LAUNCH_WAIT <= 600 )) || die "AGENT_WORKER_LAUNCH_WAIT must be 5 to 600 seconds"
+# Every call made as the worker while the lock is held has a limit (seconds): a call that hangs (a FIFO the worker put
+# where a file was expected, a claude that does not answer) must not keep the lock for ever.
+CALL_LIMIT=60
 [[ $LOCK == /* && $LOCK != *[[:cntrl:]]* && $LOCK != */ ]] || die "AGENT_WORKER_LOCK must be an absolute file path"
 # The notice a worker gets to look at its work: fixed text, no task detail (#643). The dispatcher sends the same words.
 NOTICE="Check your assigned work packages and execute the next actionable one."
@@ -145,7 +188,10 @@ need_slice() {  # the slice must be installed: refuse otherwise (one line, namin
   state=$(systemctl show -p LoadState --value -- "$SLICE" 2>/dev/null || true)
   [[ $state == loaded ]] || die "the workers' slice $SLICE is not installed (LoadState '${state:-unknown}'): apply the agent_worker role (make agent-worker-configure); no worker command runs outside the budget"
 }
-as_worker() { "${in_slice[@]}" sudo -n -u "$WORKER" -H bash -lc "$1"; }
+# fd 9 (the launch lock) is never passed on: a worker process that kept it would hold the lock.
+as_worker() { "${in_slice[@]}" sudo -n -u "$WORKER" -H bash -lc "$1" 9>&-; }
+# as_worker_t <seconds> <command>: the same, killed after that many seconds (calls made while the lock is held).
+as_worker_t() { timeout -k 5 "$1" "${in_slice[@]}" sudo -n -u "$WORKER" -H bash -lc "$2" 9>&-; }
 # A cgroup path is a scope directly in the workers' slice (compared as text: the slice's dots are no pattern).
 in_workers_slice() {
   [[ $1 == "$SLICE_CGROUP"/* && ${1#"$SLICE_CGROUP"/} =~ ^[^/]+\.scope$ ]]
@@ -200,14 +246,19 @@ if not stat.S_ISREG(info.st_mode) or info.st_size > 1 << 20:
 sys.stdout.buffer.write(os.read(fd, (1 << 20) + 1)[: 1 << 20])' "$1" 2>/dev/null
 }
 # The clones: <root>/<slug>, and <root>/<organization>/<repository> below a directory of the work area that is no
-# clone itself (#643). Sets the array CLONES; no link is followed.
+# clone itself (#643). An organization's directory (structure.yaml) is always descended into, and a .git in it is
+# listed in ORG_GIT (check_configs fails on it: it would hide the clones below). Sets CLONES and ORG_GIT; no link is
+# followed.
 clone_dirs() {
-  local d e
-  CLONES=()
+  local d e orgs
+  CLONES=() ORG_GIT=()
+  orgs=$(organizations)
   for d in "$ROOT"/*/; do
     d=${d%/}
     [[ -L $d ]] && continue
-    if [[ -e $d/.git || -L $d/.git ]]; then CLONES+=("$d"); continue; fi
+    if grep -qxF -- "${d##*/}" <<<"$orgs"; then
+      [[ ! -e $d/.git && ! -L $d/.git ]] || ORG_GIT+=("$d")
+    elif [[ -e $d/.git || -L $d/.git ]]; then CLONES+=("$d"); continue; fi
     for e in "$d"/*/; do
       e=${e%/}
       [[ ! -L $e && ( -e $e/.git || -L $e/.git ) ]] && CLONES+=("$e")
@@ -219,6 +270,9 @@ check_configs() {  # prints one FAIL line per offending clone config; returns th
   local cfg names bad found=0 d content
   local -a configs=()
   clone_dirs
+  for d in "${ORG_GIT[@]}"; do
+    echo "FAIL $d/.git: an organization's directory holds a .git (it would hide the clones below)"; found=$((found + 1))
+  done
   for d in "${CLONES[@]}"; do
     if [[ -L $d/.git || ( -e $d/.git && ! -d $d/.git ) ]]; then
       echo "FAIL $d/.git is not a directory (a gitdir file or link can point anywhere)"; found=$((found + 1))
@@ -244,7 +298,7 @@ check_configs() {  # prints one FAIL line per offending clone config; returns th
 # 2026-12-08: a send to a clone started twenty minutes earlier was refused as "Workspace not trusted"). Under the launch
 # lock (launch): two launches at once would race on the one temporary name (#643).
 record_trust() {
-  as_worker "python3 - '$1' <<'PY'
+  as_worker_t "$CALL_LIMIT" "python3 - '$1' <<'PY'
 import json, os, sys
 p = os.path.expanduser('~/.claude.json')
 d = json.load(open(p)) if os.path.exists(p) else {}
@@ -252,16 +306,17 @@ d.setdefault('projects', {}).setdefault(sys.argv[1], {})['hasTrustDialogAccepted
 tmp = p + '.tmp'; json.dump(d, open(tmp, 'w'), indent=2); os.chmod(tmp, 0o600); os.replace(tmp, p)
 PY"
 }
-agents_json() { as_worker "claude agents --json --all" </dev/null; }
+agents_json() { as_worker_t "$CALL_LIMIT" "claude agents --json --all" </dev/null; }
 # sessions <mode>: reads `claude agents --json --all` on stdin; the worker's rows are those named $name or whose
 # directory is the clone $dir or below it (a Claude worktree), resolved. Live: a row with a pid (observed on 2.1.347:
 # only a running session has one; the supervisor's spare process is not listed). Modes: status (the worker's busy or
 # waiting session, else its newest), resume (the newest conversation id of the worker), live ("<short id> <status>
 # <pid>" per live session of the worker), shorts (the short id of each of the worker's rows), count (live worker
-# sessions in all), idle ("<short id> <started, epoch s> <name>" per live idle session of another worker).
+# sessions in all), idle ("<short id> <started, epoch s> <name>" per live idle session of another worker),
+# check <short id> (the state of that live session, of any worker, or "gone": read again right before a stop).
 SESSIONS_PY='
 import json, os, re, sys
-mode, name, clone = sys.argv[1], sys.argv[2], sys.argv[3]
+mode, name, clone, wanted = sys.argv[1], sys.argv[2], sys.argv[3], sys.argv[4]
 try:
     rows = json.load(sys.stdin)
 except ValueError:
@@ -312,23 +367,33 @@ elif mode == "idle":
     for r in rows:
         if live(r) and status(r) == "idle" and short(r) != "?" and not mine(r):
             print(short(r), int(started(r) // 1000), word(r.get("name") or "-", " "))
+elif mode == "check":
+    found = [r for r in rows if live(r) and short(r) == wanted]
+    print(word(status(found[-1])) if found else "gone")
 else:
     sys.exit("agent-worker: unknown sessions mode " + mode)
 '
-sessions() { python3 -I -c "$SESSIONS_PY" "$1" "${name:-}" "${dir:-}"; }
+sessions() { python3 -I -c "$SESSIONS_PY" "$1" "${name:-}" "${dir:-}" "${2:-}"; }
+# still_idle <short id>: the session is live and idle in a list read now (the lead's message can make it busy at any
+# time without the lock: review 1 of #643), so a stop decided on an older list is checked again first.
+still_idle() { [[ $(agents_json | sessions check "$1") == idle ]]; }
 session_status() { agents_json | sessions status; }
 # claude stop takes the short id (2.1.347: the full session id is answered "No session matching"); the conversation
 # stays resumable.
 stop_short() {
   [[ $1 =~ ^[0-9a-f]{8}$ ]] || { echo "agent-worker: no short id to stop ('$1')" >&2; return 1; }
-  as_worker "claude stop '$1'" </dev/null >/dev/null
+  as_worker_t "$CALL_LIMIT" "claude stop '$1'" </dev/null >/dev/null
 }
-# idle_since <short id> <fallback>: the job's last state change (its state.json updatedAt, read as the worker, at most
-# 64 KiB, as data) in epoch seconds; the fallback (its start) when that cannot be read.
+# idle_since <short id> <started, epoch s>: the job's last state change (its state.json updatedAt, read as the worker, a
+# regular file only, at most 64 KiB, within 10 s, as data) in epoch seconds; now when it cannot be read (review 1 of
+# #643: never the start, which would reap a long session the moment it goes idle). A time in the future (the worker
+# writes that file) is not believed: the session's start counts then (never later than now), so it cannot make itself
+# unreapable.
 idle_since() {
-  local out=""
+  local out="" now start=${2:-0}
+  now=$(date +%s)
   if [[ $1 =~ ^[0-9a-f]{8}$ ]]; then
-    out=$(as_worker "head -c 65536 -- ~/.claude/jobs/$1/state.json" </dev/null 2>/dev/null | python3 -I -c '
+    out=$(as_worker_t 10 "f=~/.claude/jobs/$1/state.json; [ -f \"\$f\" ] && [ ! -L \"\$f\" ] && head -c 65536 -- \"\$f\"" </dev/null 2>/dev/null | python3 -I -c '
 import datetime, json, re, sys
 try:
     doc = json.loads(sys.stdin.buffer.read().decode("utf-8"))
@@ -339,12 +404,21 @@ if isinstance(value, str) and re.fullmatch(r"\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(\.\d
     when = datetime.datetime.strptime(value[:19], "%Y-%m-%dT%H:%M:%S").replace(tzinfo=datetime.timezone.utc)
     print(int(when.timestamp()))' 2>/dev/null) || out=""
   fi
-  [[ $out =~ ^[0-9]{1,12}$ ]] && echo "$out" || echo "$2"
+  [[ $start =~ ^[0-9]{1,12}$ ]] && (( start <= now )) || start=$now
+  if [[ ! $out =~ ^[0-9]{1,12}$ ]]; then echo "$now"
+  elif (( out > now )); then echo "$start"
+  else echo "$out"; fi
 }
 # The launch lock: a file in the lead's home (no other account can reach or plant it), one per lead account, so the
 # dispatcher's starts and the lead's own serialize. Held on fd 9 until the script ends.
 take_lock() {
-  mkdir -p -m 0700 -- "${LOCK%/*}" || die "cannot create ${LOCK%/*}"
+  local d=${LOCK%/*}
+  mkdir -p -m 0700 -- "$d" || die "cannot create $d"
+  # Only the lead may reach the lock (review 1 of #643): a directory another account can enter or write (the work area)
+  # would let it hold or swap the lock.
+  [[ -d $d && ! -L $d && $(stat -c '%u %a' -- "$d") == "$(id -u) 700" ]] \
+    || die "the launch lock's directory $d is not the lead's own with mode 0700: refusing"
+  [[ ! -L $LOCK && ( ! -e $LOCK || ( -f $LOCK && -O $LOCK ) ) ]] || die "the launch lock $LOCK is not a regular file of the lead's: refusing"
   exec 9>>"$LOCK" || die "cannot open the launch lock $LOCK"
   flock -w "$LOCK_WAIT" 9 || die "another launch held $LOCK for ${LOCK_WAIT}s: nothing started"
 }
@@ -352,7 +426,7 @@ take_lock() {
 # are stopped first), and fewer than MAX_LIVE live worker sessions run (--make-room: the other worker's session idle
 # the longest is stopped first).
 gate() {
-  local json mine total short state pid victim since started label best="" bestsince=""
+  local json mine total short state pid since started label stopped=""
   json=$(agents_json) || die "the session list could not be read: $slug not started"
   mine=$(sessions live <<<"$json") || die "the session list could not be read: $slug not started"
   if [[ -n $mine ]]; then
@@ -361,6 +435,7 @@ gate() {
       [[ $state == idle ]] || die "$slug's live session $short is $state: not stopped; send when it is idle"
     done 3<<<"$mine"
     while read -r -u 3 short state pid; do
+      still_idle "$short" || die "$slug's live session $short is no longer idle: not stopped, nothing started"
       stop_short "$short" || die "$slug's live session $short could not be stopped: nothing started"
       echo "agent-worker: stopped $slug's idle session $short (its conversation is resumed)" >&2
     done 3<<<"$mine"
@@ -369,41 +444,53 @@ gate() {
   fi
   total=$(sessions count <<<"$json")
   if (( total >= MAX_LIVE )) && [[ -n ${make_room:-} ]]; then
-    while read -r -u 3 short started label; do
+    # the other workers' idle sessions, the one idle the longest first; each is checked again right before its stop
+    # (it may have gone busy since the list was read), and the first still idle is stopped
+    while read -r -u 3 since short label; do
       [[ -n $short ]] || continue
-      since=$(idle_since "$short" "$started")
-      if [[ -z $best ]] || (( since < bestsince )); then best="$short $label" bestsince=$since; fi
-    done 3< <(sessions idle <<<"$json")
-    [[ -n $best ]] || die "$total live worker session(s), the limit is $MAX_LIVE, and none of another worker is idle: $slug not started"
-    stop_short "${best%% *}" || die "the idle session ${best%% *} could not be stopped: $slug not started"
-    echo "agent-worker: stopped ${best#* }'s idle session ${best%% *} (idle since $(date -u -d "@$bestsince" +%H:%MZ)) to make room for $slug" >&2
+      still_idle "$short" || { echo "agent-worker: $label's session $short is no longer idle: not stopped" >&2; continue; }
+      stop_short "$short" || die "the idle session $short could not be stopped: $slug not started"
+      echo "agent-worker: stopped $label's idle session $short (idle since $(date -u -d "@$since" +%H:%MZ)) to make room for $slug" >&2
+      stopped=1
+      break
+    done 3< <(while read -r short started label; do
+                [[ -n $short ]] && printf '%s %s %s\n' "$(idle_since "$short" "$started")" "$short" "$label"
+              done < <(sessions idle <<<"$json") | sort -n -k1,1)
+    [[ -n $stopped ]] || die "$total live worker session(s), the limit is $MAX_LIVE, and none of another worker is idle: $slug not started"
     json=$(agents_json) || die "the session list could not be read: $slug not started"
     total=$(sessions count <<<"$json")
   fi
   (( total < MAX_LIVE )) || die "$total live worker session(s), the limit is $MAX_LIVE: $slug not started (--make-room stops the session idle the longest)"
 }
-# launch <resume id or empty> <stop live idle: 0|1> <prompt>: under the lock, the gate, then claude --bg as the worker
-# with its Remote Control name; the lock is held until the new session is listed live, so the next launch counts it.
+# launch <start|resume> <stop live idle: 0|1> <prompt>: under the lock, the gate, then claude --bg as the worker with its
+# Remote Control name (resume: the worker's newest conversation, read under the lock after the gate); the lock is held
+# until the new session is listed live, so the next launch counts it, and a launch not listed in time fails (exit 3).
 # The prompt reaches the worker's shell on stdin (sudo passes it): the lead writes nothing into the clone, which the
 # worker can write (a name there could be a link the worker planted). A resumed session is not given the permission
 # mode again (as before #643).
 launch() {
-  local resume=$1 i
+  local resume="" i
   take_lock
-  record_trust "$dir"
+  need_unique_key
+  record_trust "$dir" || die "the workspace trust could not be recorded: $slug not started"
   gate "$2"
+  if [[ $1 == resume ]]; then
+    resume=$(agents_json | sessions resume) || die "the session list could not be read"
+    [[ -n $resume ]] || die "no session of $slug to resume (start it)"
+  fi
   # The lock's descriptor is closed for the session (9>&-): a background session that kept it would hold the lock for
   # its whole life (sudo's closefrom would drop it too, but nothing here depends on sudo's configuration).
   if [[ -n $resume ]]; then
-    printf '%s\n' "$3" | as_worker "cd '$dir' && msg=\$(cat) && exec claude --bg --name '$name' --remote-control '$name' --resume '$resume' --model '$MODEL' --effort '$EFFORT' \"\$msg\" </dev/null" 9>&-
+    printf '%s\n' "$3" | as_worker_t 120 "cd '$dir' && msg=\$(cat) && exec claude --bg --name '$name' --remote-control '$name' --resume '$resume' --model '$MODEL' --effort '$EFFORT' \"\$msg\" </dev/null" 9>&-
   else
-    printf '%s\n' "$3" | as_worker "cd '$dir' && brief=\$(cat) && exec claude --bg --name '$name' --remote-control '$name' --permission-mode auto --model '$MODEL' --effort '$EFFORT' \"\$brief\" </dev/null" 9>&-
+    printf '%s\n' "$3" | as_worker_t 120 "cd '$dir' && brief=\$(cat) && exec claude --bg --name '$name' --remote-control '$name' --permission-mode auto --model '$MODEL' --effort '$EFFORT' \"\$brief\" </dev/null" 9>&-
   fi
   for ((i = 0; i <= LAUNCH_WAIT; i++)); do
     [[ -n $(agents_json 2>/dev/null | sessions live 2>/dev/null) ]] && return 0
     (( i < LAUNCH_WAIT )) && sleep 1
   done
-  echo "agent-worker: $slug was started but is not listed live after ${LAUNCH_WAIT}s (agent-worker.sh status $slug)" >&2
+  echo "agent-worker: $slug was started but is not listed live after ${LAUNCH_WAIT}s: the lock is released, the next start may not count it (agent-worker.sh status $slug)" >&2
+  exit 3
 }
 
 cmd=${1:-}; shift || true
@@ -423,9 +510,12 @@ case "$cmd" in
     if [[ -n $org ]]; then
       parent=$ROOT/$org
       [[ -d $parent && ! -L $parent ]] || die "$parent does not exist: the organization directories are the agent_worker role's (make agent-worker-configure)"
-      owner=$(stat -c %U -- "$parent")
-      [[ ( $owner == root || $owner == "$(id -un)" ) && -k $parent ]] \
-        || die "$parent is not the role's directory (owner $owner, sticky bit $([[ -k $parent ]] && echo set || echo missing)): refusing"
+      # The lead's, writable by nobody else (review 1 of #643: a worker that can create entries there could plant a
+      # .git that hides the clones from configs and probe).
+      read -r owner mode < <(stat -c '%U %a' -- "$parent")
+      [[ $owner == "$(id -un)" && $(( 8#$mode & 8#022 )) == 0 ]] \
+        || die "$parent is not the role's directory (owner $owner, mode $mode; the lead's, not group- or other-writable): refusing"
+      need_unique_key
     fi
     # mkdir is atomic and refuses an existing entry, a symlink included: nothing a worker pre-created in the work area
     # becomes the clone. The directory is the lead's alone (0700, umask 077) until every lead-side git call is
@@ -476,7 +566,7 @@ case "$cmd" in
       contract=$(contract_file "$fkey")
       prompt="You are the project agent $key of the OpenProject project $project. Read AGENTS.md and the project agent contract in $contract (main's docs/guides/agent-worker-rules.md, given by the lead). Connect to OpenProject (MCP server openproject), retrieve your actionable assignments in the project $project, proceed, and stop when none remains."
     fi
-    launch "" 0 "$prompt"
+    launch start 0 "$prompt"
     ;;
   send)
     address "${1:?worker}"; msg=${2:?message (or --notify)}; shift 2; resume_live=0 make_room=""
@@ -495,11 +585,10 @@ case "$cmd" in
     (( ${#msg} < 120000 )) || die "the message is larger than 120 kB: it is passed as one argument; shorten it"
     [[ -d $dir/.git ]] || die "no clone $dir"
     # A resumed background session is a new session (2.1.347: a new id and a new entry in the operator's app, also
-    # after a stop): it continues the worker's newest conversation under the worker's name, with its model and effort
-    # again; only while no session of the worker is live (the gate): a live one gets the lead's message.
-    id=$(agents_json | sessions resume) || die "the session list could not be read"
-    [[ -n $id ]] || die "no session of $slug to resume (start it)"
-    launch "$id" "$resume_live" "$msg"
+    # after a stop): it continues the worker's newest conversation (read under the lock) under the worker's name, with
+    # its model and effort again; only while no session of the worker is live (the gate): a live one gets the lead's
+    # message.
+    launch resume "$resume_live" "$msg"
     ;;
   status)  # status <worker>: its live sessions, or the conversation a send would resume
     address "${1:?worker}"
@@ -529,6 +618,7 @@ case "$cmd" in
       since=$(idle_since "$short" "$started")
       minutes=$(( (now - since) / 60 ))
       if (( minutes < grace )); then echo "kept    $short ($label): idle $minutes min, the grace is $grace min"
+      elif ! still_idle "$short"; then echo "kept    $short ($label): no longer idle"
       elif stop_short "$short"; then
         echo "stopped $short ($label): idle $minutes min; clone, branches and conversation stay"; stopped=$((stopped + 1))
       else echo "FAILED  $short ($label): claude stop"; rc=1; fi
@@ -642,6 +732,8 @@ case "$cmd" in
     address "${1:?worker}"; force=""
     case ${2:-} in "") ;; --force) [[ $cmd == remove ]] || die "--force is for remove"; force=1 ;; *) die "unknown argument '$2'" ;; esac
     (( $# <= 2 )) || die "one option at most"
+    need_clone
+    take_lock   # no launch decides on a list this changes
     # remove deletes the clone: never under a session that is working or waiting for a permission, unless the lead says
     # so (--force). An unreadable status refuses too. stop is for exactly that session and needs no option.
     if ! json=$(agents_json) || ! sessions status <<<"$json" >/dev/null 2>&1; then

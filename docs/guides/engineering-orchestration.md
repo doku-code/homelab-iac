@@ -510,13 +510,21 @@ A project agent is one worker session per repository project of OpenProject; the
 
 - **Address**: `<organization>/<repository>`, as `services/openproject/structure.yaml` has it in `forgejo`. The clone is
   `/srv/agents/workers/<organization>/<repository>` (`prepare` refuses when `<organization>` is missing, a link, not
-  root's or the lead's, or without the sticky bit: the directories are the `agent_worker` role's, one per organization
-  of `structure.yaml`, `root:agent-work 3770` like the work area); the session's name, and its Remote Control name, is
+  the lead's, or writable by the group or others: the directories are the `agent_worker` role's, one per organization
+  of `structure.yaml`, `<lead>:agent-work 2750`; the worker only enters them, so it cannot plant a `.git` there that
+  would hide the clones from `configs` and `probe`; the hand-made `Homelab` of 2026-12-20, 3770, is refused until the
+  role has run); the session's name, and its Remote Control name, is
   "Worker - <repository>"; the agent in its bootstrap, the `task/<repository>` branch and the fetched refs
   (`worker-wp/<repository>/<id>-<words>`) use the repository; the lead's files in the work area use
   `<organization>+<repository>` (`.contract.…`, `.source.…`, `.sync.…`). A slug still names a task-named clone
   `/srv/agents/workers/<slug>` (session `<slug>`); the clones that exist are left as they are. `agents.yaml` names no
-  agent: the dispatcher derives the address from `structure.yaml`.
+  agent: the dispatcher derives the address from `structure.yaml`. One repository name is one worker: a second
+  organization's repository of the same name is refused (`prepare`, every launch).
+- **Task-named sessions are not the repository's worker**: a session named otherwise (`agent-homelab-iac`, or a flat
+  clone `homelab-iac` and its session) is neither counted as that repository's live session nor stopped by its reap
+  rules as such; retire those sessions (`stop`, then `remove` once their branches are integrated) before the dispatcher
+  is enabled. A flat clone `<repository>` and `<organization>/<repository>` also share `refs/remotes/worker/<repository>`
+  (and `worker-wp/<repository>/…`) in the lead's repository: fetch from one of them only.
 - `agent-worker.sh start <worker> --project <identifier> [--model M] [--effort E] [--make-room]` sends a fixed text:
   the agent's name, the project identifier, "read AGENTS.md and the project agent contract, connect to OpenProject,
   retrieve your actionable assignments, proceed, stop when none remains". The identifier and the name are checked
@@ -530,13 +538,17 @@ A project agent is one worker session per repository project of OpenProject; the
   per worker) is not used: in the same test it gave the worker tools that reach the operator's other sessions, and it
   ignores `--model`. Grouping of worker sessions by folder in the operator's app is not guaranteed by the background
   mode; it is cosmetic and must not cost isolation.
-- **Limits, under one lock** (`AGENT_WORKER_LOCK`, by default `~/.cache/agent-worker/launch.lock` of the lead, held by
-  `start`, `send` and `reap`, and by a launch until the new session is listed, at most `AGENT_WORKER_LAUNCH_WAIT` = 30
-  s): at most one live session per worker (a row of `claude agents --json --all` with a `pid`, the worker's by its name
+- **Limits, under one lock** (`AGENT_WORKER_LOCK`, by default `~/.cache/agent-worker/launch.lock` of the lead, in a
+  directory of the lead's own with mode 0700, anything else refused; held by `start`, `send`, `reap`, `stop` and
+  `remove`, and by a launch until the new session is listed, at most `AGENT_WORKER_LAUNCH_WAIT` seconds, 5 to 600,
+  default 30; a launch not listed in time exits 3, because the next start could not count it; every call made as the
+  worker under the lock has a time limit and none inherits the lock's descriptor): at most one live session per worker (a row of `claude agents --json --all` with a `pid`, the worker's by its name
   or by its directory, a Claude worktree of the clone included; the supervisor's spare process is not listed), and at
   most `AGENT_WORKER_MAX_LIVE` live worker sessions in all (4, refused above 4). Two starts racing for the last slot
   give exactly one session. `--make-room`: at the limit, the other worker's session idle the longest is stopped first
-  (none idle: refused). The dispatcher keeps its own checks.
+  (none idle: refused). Every stop of an idle session (`reap`, `--make-room`, `send --resume`) reads the list again
+  right before it and skips a session that is no longer idle: the lead's message takes no lock and can make a session
+  busy at any moment. The dispatcher keeps its own checks.
 - **A follow-up**: `claude --bg --resume` on 2.1.347 always starts a new session id and a new entry in the operator's
   app, also after `claude stop`, so a live worker is never resumed: its follow-up is the lead's cross-session message
   ([message loop](#message-loop)), which continues the same conversation. The script cannot reach a live session;
@@ -546,12 +558,16 @@ A project agent is one worker session per repository project of OpenProject; the
   `status <worker>` prints the live session (short id, state, pid) or the conversation a `send` would resume.
 - **Idle grace**: `reap [--grace <minutes>]` stops every live worker session idle longer than the grace
   (`AGENT_WORKER_IDLE_GRACE_MINUTES`, 30; the dispatcher passes `agents.yaml` `idle_grace_minutes` on each applying
-  run); idle since its job's last state change (`~/.claude/jobs/<short id>/state.json` `updatedAt`, read as data),
-  else its start. A busy or waiting session is never stopped. Stopping keeps the clone, the branches and the
-  conversation; the next launch resumes it.
+  run); idle since its job's last state change (`~/.claude/jobs/<short id>/state.json` `updatedAt`, a regular file read
+  as data); when that cannot be read, since now (never its start: a long session that just went idle is not reaped at
+  once); a time in the future, which the worker could write, counts from the session's start instead, so a session
+  cannot make itself unreapable. A busy or waiting session is never stopped. Stopping keeps the clone, the branches and
+  the conversation; the next launch resumes it.
 - `stop <worker>` stops its live sessions by their short id (2.1.347 answers the full session id "No session
   matching"; the 8-character id works) and no longer removes the entry from the list; `remove` stops, removes the
-  entries (`claude rm`) and deletes the clone as before.
+  entries (`claude rm`) and deletes the clone as before. Both act only on a clone `prepare` made (a `.git` directory and
+  the lead's `.source.…` record) and refuse an organization's directory, whose lowercase name is a valid slug and
+  holds every clone of that organization; a clone without a source record (made before #585) is removed by hand.
 - Model and effort on `start` and on every `send` (a resumed session is a new session): `--model`/`--effort`, else
   `AGENT_WORKER_MODEL`/`AGENT_WORKER_EFFORT`, else `claude-sonnet-5-5` and `medium`; `services/openproject/agents.yaml`
   names them per project for the dispatcher.
@@ -560,7 +576,14 @@ A project agent is one worker session per repository project of OpenProject; the
   never reads a clone.
 - `fetch <worker> [<repo>] --branch wp/<id>-<words>` takes one work package branch (strict pattern) into
   `worker-wp/<key>/<id>-<words>`; without `--branch`, `task/<key>` or `worktree-<key>` as before.
-- `configs` (and `probe`) read the clones below the organization directories too.
+- `configs` (and `probe`) read the clones below the organization directories too, and fail on a `.git` in an
+  organization's directory (it would hide the clones below it).
+- **Live checks after the merge** (the offline tests cannot tell): whether a crashed session's row keeps its `pid` (it
+  would count as live until stopped: `stop` it); the `status` values an idle background session reports on 2.1.347
+  (the tests assume `idle`, `busy`, `waiting`); whether `claude stop` returns only once the session is gone (`gate`
+  reads the list again and refuses if it is still live). Observed on 2026-12-20: the worker's git 2.53 accepts the
+  nested match of `safe.directory = /srv/agents/workers/*` for `/srv/agents/workers/Homelab/homelab-iac`, a clone of
+  the lead's.
 
 ### The dispatcher
 

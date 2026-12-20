@@ -817,6 +817,21 @@ def test_clones_neighbours_and_late_sessions():
     w.sessions.write_text(json.dumps([*w.rows, repo_row]))
     out = w.run("clones", check_rc=0).stdout
     assert "would remove" in line_of(out, "/area/a.b ") and "not a clone name" in line_of(out, "/area/Homelab "), out
+    # a lowercase organization is a valid slug (review 1 of #643): with a live worker below it, it is kept for that
+    # session; without one, it is judged as a clone and kept (no .git); never removed, its clones never touched
+    low = a / "doku-automation"
+    (low / "doku-tofu-modules/.git").mkdir(parents=True)
+    (low / "doku-tofu-modules/work.txt").write_text("uncommitted\n")
+    tofu_row = {**repo_row, "id": "0000abce", "sessionId": "0000abce-1", "name": "Worker - doku-tofu-modules",
+                "cwd": str(low / "doku-tofu-modules")}
+    for rows, why in (([*w.rows, repo_row, tofu_row], "session working"), ([*w.rows], "no .git directory")):
+        w.sessions.write_text(json.dumps(rows))
+        before = w.listing()
+        out = w.run("clones", "--days", "0", check_rc=0).stdout
+        assert why in line_of(out, "/area/doku-automation ") and "kept" in line_of(out, "/area/doku-automation "), (why, out)
+        assert (low / "doku-tofu-modules/work.txt").is_file() and w.listing() == before, out
+    w.sessions.write_text(json.dumps([*w.rows, repo_row]))
+    out = w.run("clones", check_rc=0).stdout
     # the same session finished is history, not a reason
     w.sessions.write_text(json.dumps([*w.rows, {"id": "0000ffff", "kind": "background", "state": "done"}]))
     assert "would remove" in line_of(w.run("clones", check_rc=0).stdout, "/area/a.b ")
