@@ -2,6 +2,7 @@
 
 Checks the agent_worker role, its playbooks and the lead-side helper without touching any host.
 """
+import datetime
 import json
 import os
 from pathlib import Path
@@ -10,6 +11,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import time
 
 import yaml
 
@@ -57,6 +59,14 @@ def install_stubs(stubs: Path):
         (stubs / name).chmod(0o755)
 
 
+def launch_env(tmp: Path) -> dict:
+    """#643: the launch lock in the test's directory (never the account's own), no wait for a session the stub does
+    not list, and the limits' defaults (nothing inherited from the account running the test)."""
+    env = {key: "" for key in ("AGENT_WORKER_MAX_LIVE", "AGENT_WORKER_IDLE_GRACE_MINUTES", "AGENT_WORKER_MODEL",
+                               "AGENT_WORKER_EFFORT")}
+    return {**env, "AGENT_WORKER_LOCK": str(tmp / "lead-home/launch.lock"), "AGENT_WORKER_LAUNCH_WAIT": "0"}
+
+
 def check_slice():
     """TASK-118: every command that acts as the worker runs in a scope of the workers' slice, through the lead's sudo,
     then sudo -u to the worker; without the slice installed it refuses with one line naming the role and runs nothing
@@ -71,7 +81,8 @@ def check_slice():
         (stubs / "claude").chmod(0o755)
         log = tmp / "sudo.log"
         env = {**os.environ, "HOME": str(tmp), "AGENT_WORKER_ROOT": str(area), "AGENT_WORKER_REEXEC": "1",
-               "PATH": f"{stubs}:{os.environ['PATH']}", "SUDO_LOG": str(log), "SLICE_MISSING": str(tmp / "missing")}
+               "PATH": f"{stubs}:{os.environ['PATH']}", "SUDO_LOG": str(log), "SLICE_MISSING": str(tmp / "missing"),
+               **launch_env(tmp)}
         helper = lambda *a, **e: subprocess.run([str(ROOT / "scripts/agent-worker.sh"), *a], env={**env, **e},  # noqa: E731
                                                 capture_output=True, text=True)
         result = helper("list")
@@ -310,7 +321,7 @@ def check_fetch():
         env = {**os.environ, "HOME": str(home), "GIT_CONFIG_NOSYSTEM": "1", "AGENT_WORKER_ROOT": str(area),
                "AGENT_WORKER_GROUP": group,
                "AGENT_WORKER_REEXEC": "1", "PATH": f"{stubs}:{os.environ['PATH']}", "SUDO_LOG": str(tmp / "sudo.log"),
-               "SUDO_JUNK": str(tmp / "junk"), "TMPDIR": str(tmp)}
+               "SUDO_JUNK": str(tmp / "junk"), "TMPDIR": str(tmp), **launch_env(tmp)}
         git = lambda *a, cwd=tmp: subprocess.run(["git", *a], cwd=cwd, env=env, check=True,  # noqa: E731
                                                  capture_output=True, text=True).stdout.strip()
         lead = tmp / "lead"
@@ -472,7 +483,9 @@ printf '%s\\0' "$@" >> {calls}
         assert result.returncode == 2 and word in result.stderr and (area / "one/.git").is_dir(), result
         assert not calls.exists(), "a refused remove stopped the session"
     assert run("stop", "one", "--force").returncode == 2 and run("remove", "one", "--bogus").returncode == 2
-    agents("""echo '[{"name": "one", "sessionId": "s-1", "status": "busy"}]'; exit 0""")
+    row = json.dumps({"name": "one", "id": "5c523fd6", "sessionId": "5c523fd6-732c-443e-a182-b25f8bac466f", "pid": 4242,
+                      "status": "busy"})
+    agents(f"echo '[{row}]'; exit 0")
     # remove: a link inside the clone to the lead's files is deleted as a link; its target stays.
     outside = tmp / "lead-files"
     outside.mkdir()
@@ -483,7 +496,8 @@ printf '%s\\0' "$@" >> {calls}
     (clone / "deep/er/f").write_text("x")
     result = run("remove", "one", "--force")  # the session is busy: removed only because the lead says so
     assert result.returncode == 0, result
-    assert "stop\0s-1" in calls.read_text(), "--force stops the session before the clone goes"
+    # by its short id: 2.1.347 answers the full session id "No session matching" (#643)
+    assert "stop\x005c523fd6\x00" in calls.read_text() and "rm\x005c523fd6\x00" in calls.read_text(), calls.read_text()
     assert not clone.exists() and (outside / "keep.txt").read_text() == "keep\n" and victim.exists()
     assert not (area / ".one.brief.md").exists() and not (area / ".one.msg.md").exists(), "the former files are unlinked"
     assert not list(area.glob(".source.one.??????")), "the clone's source record goes with it"
@@ -515,7 +529,7 @@ printf '%s\\0' "$@" >> {calls}; printf '\\n' >> {calls}
         group = subprocess.run(["id", "-gn"], capture_output=True, text=True, check=True).stdout.strip()
         env = {**os.environ, "HOME": str(home), "GIT_CONFIG_NOSYSTEM": "1", "AGENT_WORKER_ROOT": str(area),
                "AGENT_WORKER_GROUP": group, "AGENT_WORKER_REEXEC": "1", "PATH": f"{stubs}:{os.environ['PATH']}",
-               "SUDO_LOG": str(tmp / "sudo.log"), "SUDO_JUNK": str(tmp / "junk"), "TMPDIR": str(tmp)}
+               "SUDO_LOG": str(tmp / "sudo.log"), "SUDO_JUNK": str(tmp / "junk"), "TMPDIR": str(tmp), **launch_env(tmp)}
         for key in ("AGENT_WORKER_MODEL", "AGENT_WORKER_EFFORT", "AGENT_WORKER_CONTRACT_REF"):
             env.pop(key, None)
         git = lambda *a, cwd=lead: subprocess.run(["git", *a], cwd=cwd, env=env, check=True,  # noqa: E731
@@ -563,9 +577,9 @@ printf '%s\\0' "$@" >> {calls}; printf '\\n' >> {calls}
         result = helper("start", "pa", "--project", "doku-tofu-modules")
         assert result.returncode == 0, result
         (argv,) = started()
-        assert argv[:9] == ["--bg", "--name", "pa", "--permission-mode", "auto", "--model", "claude-sonnet-5-5",
-                            "--effort", "medium"], argv
-        prompt = argv[9]
+        assert argv[:11] == ["--bg", "--name", "pa", "--remote-control", "pa", "--permission-mode", "auto", "--model",
+                             "claude-sonnet-5-5", "--effort", "medium"], argv
+        prompt = argv[11]
         contract = re.search(r"contract in (\S+) \(", prompt).group(1)
         assert prompt == (f"You are the project agent pa of the OpenProject project doku-tofu-modules. Read AGENTS.md and the "
                           f"project agent contract in {contract} (main's docs/guides/agent-worker-rules.md, given by the "
@@ -579,22 +593,23 @@ printf '%s\\0' "$@" >> {calls}; printf '\\n' >> {calls}
         (area / ".contract.pa.planted").symlink_to(tmp / "home/.gitconfig")
         assert helper("start", "pa", "--project", "doku-tofu-modules", "--model", "claude-opus-5-5", "--effort", "high").returncode == 0
         (argv,) = started()
-        assert argv[5:9] == ["--model", "claude-opus-5-5", "--effort", "high"], argv
+        assert argv[7:11] == ["--model", "claude-opus-5-5", "--effort", "high"], argv
         assert not contract.exists() and (area / ".contract.pa.planted").is_symlink()
         assert "[user]" in (home / ".gitconfig").read_text()
         # The environment overrides the defaults; send passes model and effort on every resume.
         assert helper("send", "pa", "go on", AGENT_WORKER_MODEL="claude-opus-5-5").returncode == 0
         (argv,) = started()
-        assert argv == ["--bg", "--name", "pa", "--resume", "s-1", "--model", "claude-opus-5-5", "--effort", "medium", "go on"], argv
+        assert argv == ["--bg", "--name", "pa", "--remote-control", "pa", "--resume", "s-1", "--model", "claude-opus-5-5",
+                        "--effort", "medium", "go on"], argv
         assert helper("send", "pa", "again", "--effort", "low").returncode == 0
         (argv,) = started()
-        assert argv[5:9] == ["--model", "claude-sonnet-5-5", "--effort", "low"], argv
+        assert argv[7:11] == ["--model", "claude-sonnet-5-5", "--effort", "low"], argv
         # The brief-file form stays (until the bootstrap path is verified).
         brief = tmp / "brief.md"
         brief.write_text("a brief\n")
         assert helper("start", "pa", str(brief)).returncode == 0
         (argv,) = started()
-        assert argv[-1] == "a brief" and argv[5:9] == ["--model", "claude-sonnet-5-5", "--effort", "medium"], argv
+        assert argv[-1] == "a brief" and argv[7:11] == ["--model", "claude-sonnet-5-5", "--effort", "medium"], argv
         # sync: the lead's main reaches the clone as base/main through a bundle; the worker's branch is not touched.
         (lead / "docs/guides/agent-worker-rules.md").write_text("the contract as main has it\n")
         (lead / "new.txt").write_text("new\n")
@@ -619,6 +634,247 @@ printf '%s\\0' "$@" >> {calls}; printf '\\n' >> {calls}
         assert result.returncode == 2 and "no branch wp/263-missing" in result.stderr, result
         assert helper("fetch", "pa", str(lead)).returncode == 0
         assert git("rev-parse", "refs/remotes/worker/pa") == task_head
+
+
+# A stateful stub of claude (#643): the session list in $FAKE_SESSIONS; `--bg` adds a live row (a pid, busy), after
+# $FAKE_DELAY seconds from a detached child when that is set (the launcher must hold its lock until the row is listed);
+# `stop <short id>` ends a live row (no pid) and fails for an id it does not know (2.1.347 answers a full session id
+# "No session matching"); every call but the listing is recorded in $FAKE_CALLS, one NUL-separated line each.
+FAKE_CLAUDE = r'''#!/usr/bin/env python3
+import fcntl, json, os, sys, time, uuid
+path, calls = os.environ["FAKE_SESSIONS"], os.environ["FAKE_CALLS"]
+def update(change):
+    with open(path + ".lock", "w") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        rows = json.load(open(path)) if os.path.exists(path) else []
+        result = change(rows)
+        json.dump(rows, open(path + ".tmp", "w"))
+        os.replace(path + ".tmp", path)
+        return result
+args = sys.argv[1:]
+if args[:1] == ["agents"]:
+    print(open(path).read() if os.path.exists(path) else "[]")
+    sys.exit(0)
+with open(calls, "a") as f:
+    f.write("\0".join(args) + "\0\n")
+if args[:1] == ["stop"]:
+    def stop(rows):
+        hit = [r for r in rows if r.get("id") == args[1] and "pid" in r]
+        for r in hit:
+            r.pop("pid"), r.pop("status", None)
+            r["state"] = "stopped"
+        return hit
+    sys.exit(0 if update(stop) else 1)
+if "--bg" in args:
+    sid = str(uuid.uuid4())
+    row = {"id": sid[:8], "sessionId": sid, "name": args[args.index("--name") + 1], "cwd": os.getcwd(),
+           "kind": "background", "pid": 40000 + len(sid), "status": "busy", "startedAt": int(time.time() * 1000)}
+    delay = float(os.environ.get("FAKE_DELAY") or 0)
+    if delay:
+        if os.fork():
+            sys.exit(0)
+        os.setsid()
+        null = os.open(os.devnull, os.O_RDWR)
+        for fd in (0, 1, 2):
+            os.dup2(null, fd)
+        time.sleep(delay)
+    update(lambda rows: rows.append(row))
+'''
+
+
+def check_repository_workers():
+    """#643: a worker named by its repository (<organization>/<repository>: clone <root>/<organization>/<repository>
+    below the role's directory, session "Worker - <repository>" with that Remote Control name); one live session per
+    worker (by name or directory), a follow-up to a live one refused by send unless --resume stops an idle one first;
+    at most AGENT_WORKER_MAX_LIVE live sessions, the race for the last slot decided under the lock; --make-room and reap
+    stop idle sessions by their idle time; stop by the short id keeps the clone and the conversation."""
+    with tempfile.TemporaryDirectory() as tmp:
+        tmp = Path(tmp)
+        home, stubs, area, lead = tmp / "home", tmp / "stubs", tmp / "area", tmp / "lead"
+        for d in (home, stubs, area, lead):
+            d.mkdir()
+        (home / ".gitconfig").write_text("[user]\n\tname = T\n\temail = t@example.invalid\n[init]\n\tdefaultBranch = main\n")
+        install_stubs(stubs)
+        (stubs / "claude").write_text(FAKE_CLAUDE)
+        (stubs / "claude").chmod(0o755)
+        sessions, calls = tmp / "sessions.json", tmp / "claude.calls"
+        group = subprocess.run(["id", "-gn"], capture_output=True, text=True, check=True).stdout.strip()
+        env = {**os.environ, "HOME": str(home), "GIT_CONFIG_NOSYSTEM": "1", "AGENT_WORKER_ROOT": str(area),
+               "AGENT_WORKER_GROUP": group, "AGENT_WORKER_REEXEC": "1", "PATH": f"{stubs}:{os.environ['PATH']}",
+               "SUDO_LOG": str(tmp / "sudo.log"), "TMPDIR": str(tmp), **launch_env(tmp), "AGENT_WORKER_LAUNCH_WAIT": "5",
+               "FAKE_SESSIONS": str(sessions), "FAKE_CALLS": str(calls), "AGENT_WORKER_CONTRACT_REF": ""}
+        git = lambda *a, cwd=lead: subprocess.run(["git", *a], cwd=cwd, env=env, check=True,  # noqa: E731
+                                                  capture_output=True, text=True).stdout.strip()
+        git("init", "-q")
+        (lead / "scripts").mkdir()
+        (lead / "scripts/agent-worker.sh").write_text((ROOT / "scripts/agent-worker.sh").read_text())
+        (lead / "scripts/agent-worker.sh").chmod(0o755)
+        (lead / "docs/guides").mkdir(parents=True)
+        (lead / "docs/guides/agent-worker-rules.md").write_text("the contract\n")
+        git("add", "-A")
+        git("commit", "-q", "-m", "base")
+        script = str(lead / "scripts/agent-worker.sh")
+        helper = lambda *a, **e: subprocess.run([script, *a], cwd=lead, env={**env, **e},  # noqa: E731
+                                                capture_output=True, text=True)
+
+        def rows():
+            return json.loads(sessions.read_text()) if sessions.exists() else []
+
+        def live():
+            return [r for r in rows() if "pid" in r]
+
+        def edit(change):
+            data = rows()
+            change(data)
+            sessions.write_text(json.dumps(data))
+
+        def taken():  # the calls since the last look, each an argument list
+            text = calls.read_text() if calls.exists() else ""
+            calls.unlink(missing_ok=True)
+            return [line.split("\0")[:-1] for line in text.split("\n") if line]
+
+        def job(short, minutes_ago):  # the job's state.json as Claude Code writes it, its last change minutes ago
+            when = datetime.datetime.now(datetime.timezone.utc) - datetime.timedelta(minutes=minutes_ago)
+            (home / ".claude/jobs" / short).mkdir(parents=True, exist_ok=True)
+            (home / ".claude/jobs" / short / "state.json").write_text(json.dumps(
+                {"sessionId": short, "state": "blocked", "updatedAt": when.strftime("%Y-%m-%dT%H:%M:%S.000Z")}))
+
+        # The address: <organization>/<repository> or a slug, nothing else; the clone path and names derived from it.
+        for bad in ("Homelab/../x", "a/b/c", "/x", "Homelab/", "Bad Name", "-x/y", "x/.y", "../x"):
+            result = helper("prepare", bad, str(lead))
+            assert result.returncode == 2 and "invalid worker" in result.stderr, (bad, result)
+        worker, name = "Homelab/homelab-iac", "Worker - homelab-iac"
+        # The organization directory is the role's: missing, a link, or without the sticky bit, prepare refuses.
+        result = helper("prepare", worker, str(lead))
+        assert result.returncode == 2 and "the organization directories are the agent_worker role's" in result.stderr, result
+        (tmp / "elsewhere").mkdir()
+        (area / "Linked").symlink_to(tmp / "elsewhere")
+        result = helper("prepare", "Linked/x", str(lead))
+        assert result.returncode == 2 and "does not exist" in result.stderr and not list((tmp / "elsewhere").iterdir())
+        (area / "Homelab").mkdir()
+        (area / "Homelab").chmod(0o770)
+        result = helper("prepare", worker, str(lead))
+        assert result.returncode == 2 and "is not the role's directory" in result.stderr, result
+        for org in ("Homelab", "doku-automation"):
+            (area / org).mkdir(exist_ok=True)
+            (area / org).chmod(0o3770)
+        result = helper("prepare", worker, str(lead))
+        assert result.returncode == 0, result
+        clone = area / "Homelab/homelab-iac"
+        assert git("branch", "--show-current", cwd=clone) == "task/homelab-iac"
+        assert len(list(area.glob(".source.Homelab+homelab-iac.??????"))) == 1
+        assert helper("prepare", "doku-automation/doku-tofu-modules", str(lead)).returncode == 0
+        assert helper("prepare", "pa", str(lead)).returncode == 0
+        (tmp / "brief.md").write_text("a brief\n")
+
+        # start: the session's name and its Remote Control name; the agent named by its repository.
+        result = helper("start", worker, "--project", "homelab-iac")
+        assert result.returncode == 0, result
+        (argv,) = taken()
+        assert argv[:11] == ["--bg", "--name", name, "--remote-control", name, "--permission-mode", "auto", "--model",
+                             "claude-sonnet-5-5", "--effort", "medium"], argv
+        assert argv[11].startswith("You are the project agent homelab-iac of the OpenProject project homelab-iac. "), argv
+        assert f" {area}/.contract.Homelab+homelab-iac." in argv[11], argv
+        (first,) = live()
+        assert first["cwd"] == str(clone) and Path(env["AGENT_WORKER_LOCK"]).is_file()
+        # One live session per worker: a second start is refused, also when the live session is found by its directory
+        # only (a session named otherwise, in a Claude worktree of the clone).
+        for rename in (None, {"name": "homelab-iac", "cwd": str(clone / ".claude/worktrees/wp-1")}):
+            if rename:
+                edit(lambda data: data[0].update(rename))
+            result = helper("start", worker, "--project", "homelab-iac")
+            assert result.returncode == 2 and "has a live session" in result.stderr and taken() == [], result
+        edit(lambda data: data[0].update(name=name, cwd=str(clone)))
+        result = helper("status", worker)
+        assert result.stdout == f"{name}: live {first['id']} busy pid {first['pid']} ({clone})\n", result
+        # A follow-up to a live worker is the lead's message: send refuses, and --resume refuses a busy session.
+        for args, why in ((("--notify",), "has a live session"), (("--notify", "--resume"), "is busy: not stopped")):
+            result = helper("send", worker, *args)
+            assert result.returncode == 2 and why in result.stderr and taken() == [], (args, result)
+        # --resume with an idle session: stopped by its short id, then its conversation resumed with the fixed notice.
+        edit(lambda data: data[0].update(status="idle"))
+        result = helper("send", worker, "--notify", "--resume")
+        assert result.returncode == 0, result
+        stop, argv = taken()
+        assert stop == ["stop", first["id"]], stop
+        assert argv == ["--bg", "--name", name, "--remote-control", name, "--resume", first["sessionId"], "--model",
+                        "claude-sonnet-5-5", "--effort", "medium",
+                        "Check your assigned work packages and execute the next actionable one."], argv
+        (second,) = live()
+        assert second["sessionId"] != first["sessionId"]
+        # stop: the live session by its short id; no rm, the clone and the conversation stay; then nothing is live.
+        result = helper("stop", worker)
+        assert result.returncode == 0 and taken() == [["stop", second["id"]]] and (clone / ".git").is_dir(), result
+        assert live() == [] and helper("stop", worker).stdout == f"{name}: no live session\n"
+        assert helper("status", worker).stdout == f"{name}: no live session (send resumes conversation {second['id']})\n"
+        # Without a live session, send resumes the newest conversation (no --resume needed).
+        result = helper("send", worker, "go on")
+        assert result.returncode == 0, result
+        (argv,) = taken()
+        assert argv[5:7] == ["--resume", second["sessionId"]] and argv[-1] == "go on", argv
+
+        # The limit: AGENT_WORKER_MAX_LIVE live sessions in all (never more than four).
+        result = helper("list", AGENT_WORKER_MAX_LIVE="5")
+        assert result.returncode == 2 and "must be 1 to 4" in result.stderr, result
+        assert helper("start", "doku-automation/doku-tofu-modules", "--project", "doku-tofu-modules",
+                      AGENT_WORKER_MAX_LIVE="2").returncode == 0
+        taken()
+        result = helper("start", "pa", str(tmp / "brief.md"), AGENT_WORKER_MAX_LIVE="2")
+        assert result.returncode == 2 and "2 live worker session(s), the limit is 2" in result.stderr, result
+        result = helper("start", "pa", str(tmp / "brief.md"), "--make-room", AGENT_WORKER_MAX_LIVE="2")
+        assert result.returncode == 2 and "none of another worker is idle" in result.stderr and taken() == [], result
+        # --make-room stops the session idle the longest: homelab-iac's job changed two hours ago, the other's now.
+        edit(lambda data: [r.update(status="idle") for r in data if "pid" in r])
+        iac, tofu = (next(r for r in live() if r["name"] == n) for n in (name, "Worker - doku-tofu-modules"))
+        job(iac["id"], 120)
+        job(tofu["id"], 0)
+        result = helper("start", "pa", str(tmp / "brief.md"), "--make-room", AGENT_WORKER_MAX_LIVE="2")
+        assert result.returncode == 0 and f"stopped {name}'s idle session {iac['id']}" in result.stderr, result
+        stop, argv = taken()
+        assert stop == ["stop", iac["id"]] and argv[2] == "pa", (stop, argv)
+        assert sorted(r["name"] for r in live()) == ["Worker - doku-tofu-modules", "pa"]
+
+        # reap: an idle session past the grace is stopped (idle since its job's last change, else its start); a newer
+        # one and a busy one are kept.
+        edit(lambda data: [r.update(status="idle") for r in data if r["name"] == "pa"])
+        job(tofu["id"], 45)
+        result = helper("reap")
+        pa_id = next(r["id"] for r in live() if r["name"] == "pa")
+        assert result.returncode == 0 and f"stopped {tofu['id']} (Worker - doku-tofu-modules): idle 45 min" in result.stdout, result
+        assert f"kept    {pa_id} (pa): idle 0 min, the grace is 30 min" in result.stdout, result
+        assert taken() == [["stop", tofu["id"]]] and [r["name"] for r in live()] == ["pa"]
+        edit(lambda data: [r.update(status="busy", startedAt=1) for r in data if r["name"] == "pa"])
+        result = helper("reap", "--grace", "0")
+        assert result.returncode == 0 and "reap: 0 session(s) stopped" in result.stdout and taken() == [], result
+        assert helper("reap", "--grace", "x").returncode == 2
+
+        # The race for the last slot: two starts at once with one slot free, each new session listed a second after
+        # claude --bg returns (3 s). The lock is held until it is listed: exactly one starts.
+        helper("stop", "pa")
+        taken()
+        race = {**env, "AGENT_WORKER_MAX_LIVE": "1", "FAKE_DELAY": "3"}
+        runs = [subprocess.Popen([script, "start", w, "--project", p], cwd=lead, env=race, stdout=subprocess.PIPE,
+                                 stderr=subprocess.PIPE, text=True)
+                for w, p in ((worker, "homelab-iac"), ("doku-automation/doku-tofu-modules", "doku-tofu-modules"))]
+        outcomes = sorted((run.wait(timeout=60), run.stderr.read()) for run in runs)
+        assert [code for code, _ in outcomes] == [0, 2] and "the limit is 1" in outcomes[1][1], outcomes
+        time.sleep(3.5)
+        assert len(live()) == 1 and len([a for a in taken() if "--bg" in a]) == 1, live()
+
+        # configs reads the clones below an organization directory too.
+        git("config", "core.pager", "sh", cwd=clone)
+        result = helper("configs")
+        assert result.returncode != 0 and f"{clone}/.git/config sets an executable option" in result.stdout, result
+        git("config", "--unset", "core.pager", cwd=clone)
+        assert helper("configs").returncode == 0
+        # fetch: a work package branch of the repository's clone into worker-wp/<repository>/<id>-<words>.
+        git("checkout", "-q", "-b", "wp/643-launcher", cwd=clone)
+        (clone / "w.txt").write_text("w\n")
+        git("add", "-A", cwd=clone)
+        git("commit", "-q", "-m", "feat: work package 643", cwd=clone)
+        result = helper("fetch", worker, str(lead), "--branch", "wp/643-launcher")
+        assert result.returncode == 0 and "feat: work package 643" in result.stdout, result
+        assert git("rev-parse", "refs/remotes/worker-wp/homelab-iac/643-launcher") == git("rev-parse", "HEAD", cwd=clone)
 
 
 def check_role_check_mode():
@@ -813,9 +1069,13 @@ def main():
     # The workspace trust is recorded before every start and every send (a send to a clone was refused as "Workspace
     # not trusted" on 2026-12-08: another clone's session had written the account's file back without the entry). The
     # snippet keeps the other projects and the file's other keys, and leaves the file 0600.
-    for name, following in (("start", "send"), ("send", "list")):
+    for name, following in (("start", "send"), ("send", "status")):
         branch = helper[helper.index(f"\n  {name})"):helper.index(f"\n  {following})")]
-        assert "record_trust " in branch and branch.index("record_trust ") < branch.index("claude --bg"), name
+        assert "record_trust " in branch and branch.index("record_trust ") < branch.index("launch "), name
+    launch = helper[helper.index("\nlaunch() {"):helper.index("\n}\n", helper.index("\nlaunch() {"))]
+    assert launch.index("take_lock") < launch.index("gate ") < launch.index("claude --bg"), "the gate under the lock first"
+    # a background session never inherits the lock (it would hold it for its whole life)
+    assert launch.count("claude --bg") == 2 and launch.count("</dev/null\" 9>&-") == 2, launch
     function = helper[helper.index("record_trust() {"):]
     snippet = function[function.index("<<'PY'\n") + 6:function.index("\nPY\"")]
     with tempfile.TemporaryDirectory() as home:
@@ -883,6 +1143,7 @@ def main():
 
     check_fetch()
     check_project_agent()
+    check_repository_workers()
     check_role_check_mode()
     check_budget()
     check_budget_proofs()
