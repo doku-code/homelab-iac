@@ -15,7 +15,7 @@ dateCreated: '2026-12-04T00:00:00.000Z'
 
 # Engineering orchestration
 
-> **ID:** GUIDE-engineering-orchestration · **Type:** guide · **Status:** current · **Updated:** 2026-12-20 · **Source:** Homelab/homelab-iac · commit [a0b83433c221](https://git.doku-lab.net/Homelab/homelab-iac/src/commit/a0b83433c221327f03109bef7ef3ca165f1e75f1/docs/guides/engineering-orchestration.md) · `docs/guides/engineering-orchestration.md` · [on main](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/docs/guides/engineering-orchestration.md)
+> **ID:** GUIDE-engineering-orchestration · **Type:** guide · **Status:** current · **Updated:** 2026-12-20 · **Source:** Homelab/homelab-iac · commit [516fbbf911a2](https://git.doku-lab.net/Homelab/homelab-iac/src/commit/516fbbf911a28ee8c137e964acefef20b26dca08/docs/guides/engineering-orchestration.md) · `docs/guides/engineering-orchestration.md` · [on main](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/docs/guides/engineering-orchestration.md)
 >
 > **Related:** [M016 — Engineering orchestration and the modular platform program](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/milestones/M016-engineering-orchestration-and-the-modular-platform-program.md) · [TASK-047 — Orchestration foundations: lead role, worker boundaries, program backlog fields and session recovery](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/tasks/TASK-047-orchestration-foundations-lead-role-worker-boundaries-progra.md) · [TASK-048 — Separate Unix identity for delegated worker sessions on mgmt-control-01](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/tasks/TASK-048-separate-unix-identity-for-delegated-worker-sessions-on-mgmt.md) · [TASK-056 — Plane as the program's task interface: API integration for tasks, dependencies, boards and agent assignments](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/tasks/TASK-056-plane-as-the-program-s-task-interface-api-integration-for-ta.md) · [TASK-064 — Enforced pre-merge validation of homelab-iac merge candidates](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/tasks/TASK-064-enforced-pre-merge-validation-of-homelab-iac-merge-candidate.md) · [TASK-097 — Cutover to OpenProject as the one operational backlog, lead scheduling through it, and the live acceptance scenario](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/tasks/TASK-097-cutover-to-openproject-as-the-one-operational-backlog-lead-s.md) · [Current handoff and next steps](/docs/handoff) · [Plane Community Edition on k3s](/docs/guides/plane) · [Project agent contract](/docs/guides/agent-worker-rules) · [OpenProject cutover runbook](/docs/guides/openproject-cutover-runbook) · [ADR-021: autonomous engineering program, standing authorization and repository organizations](/docs/decisions/adr-021-autonomous-engineering-program-standing-authorization-approv) · [ADR-030 — OpenProject owns the operational backlog after the cutover; Git keeps desired state, decisions and evidence](/docs/decisions/adr-030-openproject-owns-the-operational-backlog-after-the-cutover-g) · [DokuLab engineering program](/docs/architecture/dokulab-program) · [Claude Code 2.1.335: cleanupPeriodDays and what bounds a worker's ~/.claude](/docs/reference/external/claude-code-2-1-335-cleanupperioddays-and-what-bounds-a-work)
 
@@ -557,13 +557,24 @@ A project agent is one worker session per repository project of OpenProject; the
   (none idle: refused). Every stop of an idle session (`reap`, `--make-room`, `send --resume`) reads the list again
   right before it and skips a session that is no longer idle: the lead's message takes no lock and can make a session
   busy at any moment. The dispatcher keeps its own checks.
-- **A follow-up**: `claude --bg --resume` on 2.1.347 always starts a new session id and a new entry in the operator's
-  app, also after `claude stop`, so a live worker is never resumed: its follow-up is the lead's cross-session message
+- **A follow-up**: a live worker is never resumed: its follow-up is the lead's cross-session message
   ([message loop](#message-loop)), which continues the same conversation. The script cannot reach a live session;
   `send <worker> <message>|--notify` is the fallback when none is live and refuses otherwise, unless `--resume`, which
   stops a live **idle** session first and resumes its conversation (a busy or waiting one is refused). `--notify`
   sends the fixed notice "Check your assigned work packages and execute the next actionable one.": no task detail.
   `status <worker>` prints the live session (short id, state, pid) or the conversation a `send` would resume.
+- **The same conversation** (#687, decision #680 A). `send` runs `claude --bg --name <name> --remote-control <name>
+  --resume <id>` with **no `--model` or `--effort`**. On 2.1.347 a resume with either flag starts a copy under a new id
+  and a new entry in the operator's app. Without them the same session continues: `claude --help` says "continues
+  that session in the background under the same ID, or starts a copy and says so when the session is already
+  running". `send --model`/`--effort` is refused, and `AGENT_WORKER_MODEL`/`_EFFORT` do not apply to a send. Two
+  refusals replace a fresh start under the worker's name:
+  - a conversation without its transcript (`~/.claude/projects/<directory>/<id>.jsonl` of the worker) is refused
+    before anything runs;
+  - a session that comes up under another conversation id (a copy) is stopped and the send fails.
+
+  The worker's newest conversation is then that copy's, which a later `send` resumes. The lead's live check (recorded
+  on #687) confirms the same id, no new Remote Control entry, the earlier context, and the model in the transcript.
 - **Idle grace**: `reap [--grace <minutes>]` stops every live worker session idle longer than the grace
   (`AGENT_WORKER_IDLE_GRACE_MINUTES`, 30; the dispatcher passes `agents.yaml` `idle_grace_minutes` on each applying
   run); idle since its job's last state change (`~/.claude/jobs/<short id>/state.json` `updatedAt`, a regular file read
@@ -580,9 +591,10 @@ A project agent is one worker session per repository project of OpenProject; the
   without a `.git` that holds clones); `stop` reaches a worker's live session also when its clone has no source record
   or is gone; `remove` needs a clone (a `.git` directory), with or without the lead's `.source.…` record (a clone of
   before #585 is accepted, as `lead-cleanup.sh clones` accepts it through its reflog).
-- Model and effort on `start` and on every `send` (a resumed session is a new session): `--model`/`--effort`, else
-  `AGENT_WORKER_MODEL`/`AGENT_WORKER_EFFORT`, else `claude-sonnet-5-5` and `medium`; `services/openproject/agents.yaml`
-  names them per project for the dispatcher.
+- Model and effort on `start` only: `--model`/`--effort`, else `AGENT_WORKER_MODEL`/`AGENT_WORKER_EFFORT`, else
+  `claude-sonnet-5-5` and `medium`. `services/openproject/agents.yaml` names them per project for the dispatcher's
+  starts. A resumed conversation keeps the ones it was started with (#687); the dispatcher's `send --notify` passes
+  neither. To change a worker's model, start a new conversation.
 - `sync <worker> <repository> [<ref>]` (default `main`): the lead bundles the ref in its own temporary directory, copies
   it into a new file of its own in the work area, and the worker's git fetches it as `base/main`. The lead's git still
   never reads a clone.
