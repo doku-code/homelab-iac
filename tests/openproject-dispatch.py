@@ -199,9 +199,8 @@ class FakeSessions(dp.Sessions):
         self.rows.append({"name": f"Worker - {worker.split('/')[1]}", "sessionId": f"s-{worker}", "status": "busy",
                           "pid": 100 + len(self.rows)})
 
-    def send(self, worker, model, effort, make_room=False):
-        self._record(["send", worker, "--notify", "--model", model, "--effort", effort]
-                     + (["--make-room"] if make_room else []))
+    def send(self, worker, make_room=False):
+        self._record(["send", worker, "--notify"] + (["--make-room"] if make_room else []))
         for row in self.rows:
             if row["name"] == f"Worker - {worker.split('/')[1]}":
                 row["status"], row["pid"] = "busy", 100 + len(self.rows)
@@ -282,8 +281,9 @@ def check_actionable_rules():
     code, out = run(fake, sessions, client, agents)
     assert [c[0] for c in sessions.launched()] == ["send"] and ["sync", "Homelab/homelab-iac", str(ROOT)] in sessions.calls, sessions.calls
     send = sessions.launched()[0]
-    # the launcher's fixed notice, no task detail (#643)
-    assert send[1:] == ["Homelab/homelab-iac", "--notify", "--model", "claude-sonnet-5-5", "--effort", "medium"], send
+    # the launcher's fixed notice, no task detail (#643), and no model or effort: the same conversation continues (#687)
+    assert send[1:] == ["Homelab/homelab-iac", "--notify"], send
+    assert "homelab-iac: resume agent homelab-iac (its own model and effort) for #" in out, out
     assert ["reap", "--grace", "30"] in sessions.calls and sessions.calls.index(["reap", "--grace", "30"]) < sessions.calls.index(send)
     # Ready while the agent is busy: waits
     fake.wps.clear()
@@ -910,8 +910,8 @@ def check_sessions_environment():
         real.sync("Homelab/x", Path("/repo"))
         real.start("Homelab/x", "homelab-iac", "claude-sonnet-5-5", "medium")
         real.start("Homelab/x", "homelab-iac", "claude-sonnet-5-5", "medium", make_room=True)
-        real.send("Homelab/x", "claude-sonnet-5-5", "medium")
-        real.send("Homelab/x", "claude-sonnet-5-5", "medium", make_room=True)
+        real.send("Homelab/x")
+        real.send("Homelab/x", make_room=True)
         real.reap(30)
         real.wake("lead", "abc-1", dp.wake_message([(1, "operator")]), ROOT, "claude-fable-5-2", "medium")
     finally:
@@ -924,8 +924,8 @@ def check_sessions_environment():
         [script, "start", "Homelab/x", "--project", "homelab-iac", "--model", "claude-sonnet-5-5", "--effort", "medium"],
         [script, "start", "Homelab/x", "--project", "homelab-iac", "--model", "claude-sonnet-5-5", "--effort", "medium",
          "--make-room"],
-        [script, "send", "Homelab/x", "--notify", "--model", "claude-sonnet-5-5", "--effort", "medium"],
-        [script, "send", "Homelab/x", "--notify", "--model", "claude-sonnet-5-5", "--effort", "medium", "--make-room"],
+        [script, "send", "Homelab/x", "--notify"],
+        [script, "send", "Homelab/x", "--notify", "--make-room"],
         [script, "reap", "--grace", "30"],
         ["claude", "--bg", "--name", "lead", "--permission-mode", "auto", "--model", "claude-fable-5-2", "--effort",
          "medium", "--resume", "abc-1", dp.wake_message([(1, "operator")])]], seen

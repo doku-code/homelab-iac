@@ -16,11 +16,13 @@
 #   agent-worker.sh start <worker> --project <identifier> [--model M] [--effort E] [--make-room]
 #                                                              start a project agent there from bootstrap text only
 #   agent-worker.sh start <worker> <brief-file> [--model M] [--effort E] [--make-room]   ... or from a brief file
-#   agent-worker.sh send <worker> <message>|--notify [--resume] [--make-room] [--model M] [--effort E]
+#   agent-worker.sh send <worker> <message>|--notify [--resume] [--make-room]
 #                                                              resume the worker's conversation with a message, or with
 #                                                              the fixed notice; refused while it has a live session
 #                                                              (that one gets the lead's message: `status` names it)
-#                                                              unless --resume, which stops a live idle session first
+#                                                              unless --resume, which stops a live idle session first;
+#                                                              the same conversation continues (no model or effort
+#                                                              flag: it keeps the ones it was started with), or nothing
 #   agent-worker.sh status <worker>                            its live session (short id, state, pid), or none
 #   agent-worker.sh reap [--grace <minutes>]                   stop every live worker session idle longer than that
 #                                                              (AGENT_WORKER_IDLE_GRACE_MINUTES, 30); its clone, its
@@ -46,7 +48,10 @@
 # lock). Two organizations' repositories of the same name are refused (the name is the worker's key).
 #
 # Model and effort: --model/--effort, else AGENT_WORKER_MODEL/AGENT_WORKER_EFFORT, else claude-sonnet-5-5 and medium,
-# on start and on every send (a resumed session is a new session). The bootstrap text names the agent, the project
+# on start only. send resumes the worker's newest conversation with neither flag (#687: on 2.1.347 a resume with them
+# starts a copy under a new id and a new Remote Control entry; without them the same session continues): it is refused
+# when that conversation's transcript is missing, and a session that comes up under another id is stopped and refused,
+# never kept as a fresh conversation under the worker's name. The bootstrap text names the agent, the project
 # identifier and the contract: main's docs/guides/agent-worker-rules.md of this repository, written as a new file of
 # the lead's in the work area that the worker can read and not change (sticky, 0640). Nothing else is interpolated.
 #   agent-worker.sh stop <worker> | remove <worker> [--force]  stop its live sessions by short id (clone, branches and
@@ -328,7 +333,8 @@ agents_json() { as_worker_t "$CALL_LIMIT" "claude agents --json --all" </dev/nul
 # waiting session, else its newest), resume (the newest conversation id of the worker), live ("<short id> <status>
 # <pid>" per live session of the worker), shorts (the short id of each of the worker's rows), count (live worker
 # sessions in all), idle ("<short id> <started, epoch s> <name>" per live idle session of another worker),
-# check <short id> (the state of that live session, of any worker, or "gone": read again right before a stop).
+# check <short id> (the state of that live session, of any worker, or "gone": read again right before a stop),
+# liveid ("<short id> <conversation id>" per live session of the worker).
 SESSIONS_PY='
 import json, os, re, sys
 mode, name, clone, wanted = sys.argv[1], sys.argv[2], sys.argv[3], sys.argv[4]
@@ -385,6 +391,11 @@ elif mode == "idle":
 elif mode == "check":
     found = [r for r in rows if live(r) and short(r) == wanted]
     print(word(status(found[-1])) if found else "gone")
+elif mode == "liveid":
+    for r in own:
+        if live(r):
+            sid = r.get("sessionId")
+            print(short(r), sid if isinstance(sid, str) and re.fullmatch(r"[A-Za-z0-9-]{1,80}", sid) else "-")
 else:
     sys.exit("agent-worker: unknown sessions mode " + mode)
 '
@@ -500,9 +511,9 @@ gate() {
 # until the new session is listed live, so the next launch counts it, and a launch not listed in time fails (exit 3).
 # The prompt reaches the worker's shell on stdin (sudo passes it): the lead writes nothing into the clone, which the
 # worker can write (a name there could be a link the worker planted). A resumed session is not given the permission
-# mode again (as before #643).
+# mode again (as before #643), nor a model or an effort (#687): it is the same conversation, or it is refused.
 launch() {
-  local resume="" i rc
+  local resume="" i rc rows copy conv
   take_lock
   need_unique_key
   record_trust "$dir" || die "the workspace trust could not be recorded: $slug not started"
@@ -510,12 +521,16 @@ launch() {
   if [[ $1 == resume ]]; then
     resume=$(agents_json | sessions resume) || die "the session list could not be read"
     [[ -n $resume ]] || die "no session of $slug to resume (start it)"
+    # Its transcript, where Claude Code keeps it (~/.claude/projects/<directory>/<conversation id>.jsonl): without it
+    # claude --resume has nothing to continue. The id comes from the list, checked against [A-Za-z0-9-] (sessions).
+    as_worker_t "$CALL_LIMIT" "test -n \"\$(find \"\$HOME/.claude/projects\" -mindepth 2 -maxdepth 2 -type f -name '$resume.jsonl' -print -quit 2>/dev/null)\"" </dev/null \
+      || die "$slug's conversation ${resume:0:8} cannot be resumed (no transcript of it): refused rather than started fresh under the worker's name; start a new conversation with agent-worker.sh start"
   fi
   # The lock's descriptor is closed for the session (9>&-): a background session that kept it would hold the lock for
   # its whole life (sudo's closefrom would drop it too, but nothing here depends on sudo's configuration).
   rc=0
   if [[ -n $resume ]]; then
-    printf '%s\n' "$3" | as_worker_t 120 "cd '$dir' && msg=\$(cat) && exec claude --bg --name '$name' --remote-control '$name' --resume '$resume' --model '$MODEL' --effort '$EFFORT' \"\$msg\" </dev/null" 9>&- || rc=$?
+    printf '%s\n' "$3" | as_worker_t 120 "cd '$dir' && msg=\$(cat) && exec claude --bg --name '$name' --remote-control '$name' --resume '$resume' \"\$msg\" </dev/null" 9>&- || rc=$?
   else
     printf '%s\n' "$3" | as_worker_t 120 "cd '$dir' && brief=\$(cat) && exec claude --bg --name '$name' --remote-control '$name' --permission-mode auto --model '$MODEL' --effort '$EFFORT' \"\$brief\" </dev/null" 9>&- || rc=$?
   fi
@@ -525,7 +540,17 @@ launch() {
     *) die "claude --bg for $slug failed (exit $rc)" ;;
   esac
   for ((i = 0; i <= LAUNCH_WAIT; i++)); do
-    [[ -n $(agents_json 2>/dev/null | sessions live 2>/dev/null) ]] && return 0
+    rows=$(agents_json 2>/dev/null | sessions liveid 2>/dev/null) || rows=""
+    if [[ -n $rows ]]; then
+      [[ -z $resume ]] && return 0
+      # The same conversation, or a copy (another id): a copy is stopped and refused (#687).
+      while read -r copy conv; do
+        [[ $conv == "$resume" ]] && return 0
+      done <<<"$rows"
+      read -r copy conv <<<"$rows"
+      stop_short "$copy" || echo "agent-worker: the copy $copy could not be stopped: stop it (agent-worker.sh stop $slug)" >&2
+      die "$slug's conversation ${resume:0:8} was not continued: claude started a copy ($copy, conversation ${conv:0:8}), now stopped; nothing is live under the worker's name (agent-worker.sh status $slug)"
+    fi
     (( i < LAUNCH_WAIT )) && sleep 1
   done
   echo "agent-worker: $slug was started but is not listed live after ${LAUNCH_WAIT}s: the lock is released, the next start may not count it (agent-worker.sh status $slug)" >&2
@@ -612,21 +637,18 @@ case "$cmd" in
     [[ $msg != --notify ]] || msg=$NOTICE
     while (( $# )); do
       case $1 in
-        --model|--effort) [[ $# -ge 2 ]] || die "$1 needs a value"
-          if [[ $1 == --model ]]; then MODEL=$2; else EFFORT=$2; fi; shift 2 ;;
+        --model|--effort) die "send resumes the same conversation, which keeps the model and effort it was started with (#687): $1 is refused; a new conversation is agent-worker.sh start" ;;
         --resume) resume_live=1; shift ;;
         --make-room) make_room=1; shift ;;
         *) die "unknown argument '$1'" ;;
       esac
     done
-    model_ok "$MODEL"; effort_ok "$EFFORT"
     # On stdin, like the brief: nothing written into the work area.
     (( ${#msg} < 120000 )) || die "the message is larger than 120 kB: it is passed as one argument; shorten it"
     [[ -d $dir/.git ]] || die "no clone $dir"
-    # A resumed background session is a new session (2.1.347: a new id and a new entry in the operator's app, also
-    # after a stop): it continues the worker's newest conversation (read under the lock) under the worker's name, with
-    # its model and effort again; only while no session of the worker is live (the gate): a live one gets the lead's
-    # message.
+    # The worker's newest conversation (read under the lock) continues under the worker's name with neither model nor
+    # effort (#687: with them, 2.1.347 starts a copy under a new id and a new entry in the operator's app); only while no
+    # session of the worker is live (the gate): a live one gets the lead's message.
     launch resume "$resume_live" "$msg"
     ;;
   status)  # status <worker>: its live sessions, or the conversation a send would resume

@@ -554,13 +554,24 @@ A project agent is one worker session per repository project of OpenProject; the
   (none idle: refused). Every stop of an idle session (`reap`, `--make-room`, `send --resume`) reads the list again
   right before it and skips a session that is no longer idle: the lead's message takes no lock and can make a session
   busy at any moment. The dispatcher keeps its own checks.
-- **A follow-up**: `claude --bg --resume` on 2.1.347 always starts a new session id and a new entry in the operator's
-  app, also after `claude stop`, so a live worker is never resumed: its follow-up is the lead's cross-session message
+- **A follow-up**: a live worker is never resumed: its follow-up is the lead's cross-session message
   ([message loop](#message-loop)), which continues the same conversation. The script cannot reach a live session;
   `send <worker> <message>|--notify` is the fallback when none is live and refuses otherwise, unless `--resume`, which
   stops a live **idle** session first and resumes its conversation (a busy or waiting one is refused). `--notify`
   sends the fixed notice "Check your assigned work packages and execute the next actionable one.": no task detail.
   `status <worker>` prints the live session (short id, state, pid) or the conversation a `send` would resume.
+- **The same conversation** (#687, decision #680 A). `send` runs `claude --bg --name <name> --remote-control <name>
+  --resume <id>` with **no `--model` or `--effort`**. On 2.1.347 a resume with either flag starts a copy under a new id
+  and a new entry in the operator's app. Without them the same session continues: `claude --help` says "continues
+  that session in the background under the same ID, or starts a copy and says so when the session is already
+  running". `send --model`/`--effort` is refused, and `AGENT_WORKER_MODEL`/`_EFFORT` do not apply to a send. Two
+  refusals replace a fresh start under the worker's name:
+  - a conversation without its transcript (`~/.claude/projects/<directory>/<id>.jsonl` of the worker) is refused
+    before anything runs;
+  - a session that comes up under another conversation id (a copy) is stopped and the send fails.
+
+  The worker's newest conversation is then that copy's, which a later `send` resumes. The lead's live check (recorded
+  on #687) confirms the same id, no new Remote Control entry, the earlier context, and the model in the transcript.
 - **Idle grace**: `reap [--grace <minutes>]` stops every live worker session idle longer than the grace
   (`AGENT_WORKER_IDLE_GRACE_MINUTES`, 30; the dispatcher passes `agents.yaml` `idle_grace_minutes` on each applying
   run); idle since its job's last state change (`~/.claude/jobs/<short id>/state.json` `updatedAt`, a regular file read
@@ -577,9 +588,10 @@ A project agent is one worker session per repository project of OpenProject; the
   without a `.git` that holds clones); `stop` reaches a worker's live session also when its clone has no source record
   or is gone; `remove` needs a clone (a `.git` directory), with or without the lead's `.source.…` record (a clone of
   before #585 is accepted, as `lead-cleanup.sh clones` accepts it through its reflog).
-- Model and effort on `start` and on every `send` (a resumed session is a new session): `--model`/`--effort`, else
-  `AGENT_WORKER_MODEL`/`AGENT_WORKER_EFFORT`, else `claude-sonnet-5-5` and `medium`; `services/openproject/agents.yaml`
-  names them per project for the dispatcher.
+- Model and effort on `start` only: `--model`/`--effort`, else `AGENT_WORKER_MODEL`/`AGENT_WORKER_EFFORT`, else
+  `claude-sonnet-5-5` and `medium`. `services/openproject/agents.yaml` names them per project for the dispatcher's
+  starts. A resumed conversation keeps the ones it was started with (#687); the dispatcher's `send --notify` passes
+  neither. To change a worker's model, start a new conversation.
 - `sync <worker> <repository> [<ref>]` (default `main`): the lead bundles the ref in its own temporary directory, copies
   it into a new file of its own in the work area, and the worker's git fetches it as `base/main`. The lead's git still
   never reads a clone.

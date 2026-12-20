@@ -59,6 +59,15 @@ def install_stubs(stubs: Path):
         (stubs / name).chmod(0o755)
 
 
+def transcript(home: Path, conversation: str, directory: str = "-area-clone") -> Path:
+    """#687: the conversation's transcript where Claude Code keeps it (~/.claude/projects/<directory>/<id>.jsonl);
+    send resumes only a conversation that has one."""
+    path = Path(home) / ".claude/projects" / directory / f"{conversation}.jsonl"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text('{"type": "user"}\n')
+    return path
+
+
 def launch_env(tmp: Path) -> dict:
     """#643: the launch lock in the test's directory (never the account's own), the shortest wait for a session the
     stub does not list (the floor), and the limits' defaults (nothing inherited from the account running the test)."""
@@ -449,6 +458,7 @@ case " $* " in *" --bg "*) : > {launched} ;; esac
 """)
     (stubs / "claude").chmod(0o755)
     run = lambda *a: subprocess.run([str(script), *a], cwd=lead, env=env, capture_output=True, text=True)  # noqa: E731
+    transcript(env["HOME"], "s-1")
     victim = tmp / "terraform.tfstate"
     victim.write_text("the only state file\n")
     brief = tmp / "brief.md"
@@ -578,7 +588,8 @@ printf '%s\\0' "$@" >> {calls}; printf '\\n' >> {calls}
                           (("start", "pa", "--project", "homelab-iac", "--effort", "extreme"), "invalid effort"),
                           (("start", "pa", "--project"), "--project needs a value"),
                           (("start", "pa", "--projekt", "x"), "unknown option"),
-                          (("send", "pa", "m", "--model", "$(id)"), "invalid model"),
+                          (("send", "pa", "m", "--model", "$(id)"), "--model is refused"),
+                          (("send", "pa", "m", "--effort", "low"), "--effort is refused"),
                           (("send", "pa", "m", "extra"), "unknown argument"),
                           (("fetch", "pa", str(lead), "--branch", "wp/12-Foo"), "invalid work package branch"),
                           (("fetch", "pa", str(lead), "--branch", "task/pa"), "invalid work package branch"),
@@ -613,14 +624,16 @@ printf '%s\\0' "$@" >> {calls}; printf '\\n' >> {calls}
         assert argv[7:11] == ["--model", "claude-opus-5-5", "--effort", "high"], argv
         assert not contract.exists() and (area / ".contract.pa.planted").is_symlink()
         assert "[user]" in (home / ".gitconfig").read_text()
-        # The environment overrides the defaults; send passes model and effort on every resume.
-        assert helper("send", "pa", "go on", AGENT_WORKER_MODEL="claude-opus-5-5").returncode == 0
+        # send resumes the same conversation with neither model nor effort, whatever the environment says (#687: with
+        # them, 2.1.347 starts a copy); a conversation without its transcript is refused, nothing started.
+        transcript(home, "s-0")   # another conversation's transcript is not this one's
+        result = helper("send", "pa", "go on", AGENT_WORKER_MODEL="claude-opus-5-5")
+        assert result.returncode == 2 and "cannot be resumed (no transcript of it)" in result.stderr, result
+        assert started() == []
+        transcript(home, "s-1")
+        assert helper("send", "pa", "go on", AGENT_WORKER_MODEL="claude-opus-5-5", AGENT_WORKER_EFFORT="high").returncode == 0
         (argv,) = started()
-        assert argv == ["--bg", "--name", "pa", "--remote-control", "pa", "--resume", "s-1", "--model", "claude-opus-5-5",
-                        "--effort", "medium", "go on"], argv
-        assert helper("send", "pa", "again", "--effort", "low").returncode == 0
-        (argv,) = started()
-        assert argv[7:11] == ["--model", "claude-sonnet-5-5", "--effort", "low"], argv
+        assert argv == ["--bg", "--name", "pa", "--remote-control", "pa", "--resume", "s-1", "go on"], argv
         # The brief-file form stays (until the bootstrap path is verified).
         brief = tmp / "brief.md"
         brief.write_text("a brief\n")
@@ -692,9 +705,18 @@ if args[:1] == ["stop"]:
         return hit
     sys.exit(0 if update(stop) else 1)
 if "--bg" in args:
-    sid = str(uuid.uuid4())
+    # --resume <id> continues that conversation under its id (2.1.347, without --model/--effort); with either flag, or
+    # with $FAKE_FORK, it starts a copy under a new id (#687). Each conversation has its transcript.
+    resumed = args[args.index("--resume") + 1] if "--resume" in args else None
+    same = resumed and not {"--model", "--effort"} & set(args) and not os.environ.get("FAKE_FORK")
+    sid = resumed if same else str(uuid.uuid4())
+    log = os.path.expanduser("~/.claude/projects/" + os.getcwd().replace("/", "-").replace(".", "-") + "/" + sid + ".jsonl")
+    os.makedirs(os.path.dirname(log), exist_ok=True)
+    open(log, "a").write("{}\n")
     row = {"id": sid[:8], "sessionId": sid, "name": args[args.index("--name") + 1], "cwd": os.getcwd(),
            "kind": "background", "pid": 40000 + len(sid), "status": "busy", "startedAt": int(time.time() * 1000)}
+    if same:
+        row = None
     delay = float(os.environ.get("FAKE_DELAY") or 0)
     if delay < 0:   # a session that is never listed
         sys.exit(0)
@@ -706,7 +728,15 @@ if "--bg" in args:
         for fd in (0, 1, 2):
             os.dup2(null, fd)
         time.sleep(delay)
-    update(lambda rows: rows.append(row))
+    def add(rows):
+        if row:
+            rows.append(row)
+            return
+        for r in rows:   # the same conversation, running again
+            if r.get("sessionId") == sid:
+                r.update(pid=40000 + len(sid), status="busy", startedAt=int(time.time() * 1000))
+                r.pop("state", None)
+    update(add)
 '''
 
 
@@ -844,11 +874,11 @@ def check_repository_workers():
         assert result.returncode == 0, result
         stop, argv = taken()
         assert stop == ["stop", first["id"]], stop
-        assert argv == ["--bg", "--name", name, "--remote-control", name, "--resume", first["sessionId"], "--model",
-                        "claude-sonnet-5-5", "--effort", "medium",
+        assert argv == ["--bg", "--name", name, "--remote-control", name, "--resume", first["sessionId"],
                         "Check your assigned work packages and execute the next actionable one."], argv
         (second,) = live()
-        assert second["sessionId"] != first["sessionId"]
+        assert (second["sessionId"], second["id"]) == (first["sessionId"], first["id"]), "the same conversation (#687)"
+        assert len(rows()) == 1, rows()
         # stop: the live session by its short id; no rm, the clone and the conversation stay; then nothing is live.
         result = helper("stop", worker)
         assert result.returncode == 0 and taken() == [["stop", second["id"]]] and (clone / ".git").is_dir(), result
@@ -859,6 +889,17 @@ def check_repository_workers():
         assert result.returncode == 0, result
         (argv,) = taken()
         assert argv[5:7] == ["--resume", second["sessionId"]] and argv[-1] == "go on", argv
+        # A resume that comes up as a copy (another id) is stopped and refused, never kept as a fresh conversation
+        # under the worker's name (#687).
+        assert helper("stop", worker).returncode == 0 and taken() == [["stop", second["id"]]]
+        result = helper("send", worker, "go on", FAKE_FORK="1")
+        assert result.returncode == 2 and f"conversation {second['id']} was not continued: claude started a copy" in result.stderr, result
+        (argv, stop) = taken()
+        copy = [r for r in rows() if r["sessionId"] != second["sessionId"]][-1]
+        assert argv[5:7] == ["--resume", second["sessionId"]] and stop == ["stop", copy["id"]], (argv, stop)
+        assert live() == [], "nothing live under the worker's name"
+        result = helper("send", worker, "go on")   # its newest conversation is now the copy's
+        assert result.returncode == 0 and taken()[0][5:7] == ["--resume", copy["sessionId"]], result
 
         # The limit: AGENT_WORKER_MAX_LIVE live sessions in all (never more than four).
         result = helper("list", AGENT_WORKER_MAX_LIVE="5")
