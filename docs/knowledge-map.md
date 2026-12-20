@@ -570,6 +570,7 @@ How to use: find the row that matches your task (by type, tag, component or ID),
 - **GUIDE-openproject-migration** [Migrating the task records into OpenProject](guides/openproject-migration.md) (archived) `guide, openproject, program, migration` — scripts/openproject-migrate.py plan|apply|verify: the task records and the last Plane export into OpenProject, scratch run first, then the real run, rerun, verify, and the cutover freeze.
 - **GUIDE-openproject-structure** [OpenProject structure as code](guides/openproject-structure.md) (current) `guide, openproject, program` — The DokuLab structure in OpenProject 18.0.1 CE: structure.yaml, the administration checklist, plan/apply through API v3, queries, boards, roles, live checks.
 - **GUIDE-operating-system-patching** [Operating-system patching: how each class of host is patched, read and restarted](guides/operating-system-patching.md) (current) `guide, patching, operations, observability` — Per class of host: patch mechanism, owner, restarts, window, pending reboot and last patch; the read-only daily report, its metrics, alerts and dashboard, and what is not managed
+- **GUIDE-penpot** [Penpot: access, onboarding without mail, invitations, lost access, deployment runbook, upgrade and rollback](guides/penpot.md) (current) `guide, penpot, k3s, argocd, postgresql, garage, valkey, authentik, oidc, mcp` — Penpot 2.20.0 on k3s (chart 1.17.0): shared PostgreSQL, Garage, own Valkey, Authentik OIDC, no SMTP; runbook with the compatibility check (#683)
 - **GUIDE-plane** [Plane Community Edition on k3s: deployment, sign-in, backups and operation](guides/plane.md) (archived) `guide, plane, k3s, argocd` — Plane CE in k3s: deployment, sign-in, backups, and the program in Plane: projects, states, ownership, reconciliation, events, the worker broker, messages, promotion, recovery.
 - **GUIDE-plane-decommissioning** [Plane decommissioning: what was removed, the recovery archive, how to restore](guides/plane-decommissioning.md) (current) `guide, plane, decommissioning, recovery, openproject` — TASK-126: Plane destroyed live on 2026-12-09; the age-encrypted final archive (where, checksum, contents), how to restore its database, what stays on purpose and the five live steps after the removal is merged
 - **GUIDE-postgresql-backups** [PostgreSQL backups: pgBackRest into Garage, key custody, restore drill](guides/postgresql-backups.md) (current) `guide, postgresql, patroni, backup, pgbackrest, garage, recovery` — Native backups of doku-pg with pgBackRest into the Garage bucket doku-pg-backup: design, sizing, key custody and recovery, alerts, the restore drill and the lead's live checklist
@@ -616,10 +617,10 @@ _No commit records. Generate with `harness history sync`._
 - **api**: REF-openproject-api-v3, REF-truenas-25-10-7-virtual-machine-api
 - **architecture**: ARCH-backup-and-recovery, ARCH-data-services, ARCH-dokulab-program, ARCH-kiosk-display, ARCH-platform, ARCH-security-operations-platform, ARCH-topology-in-grafana, ARCH-windmill-forms-for-homelab-iac, GUIDE-map-architecture, INV-engineering-audit-2026-12-part-1-repository-architecture-sdk
 - **archive**: ADR-007
-- **argocd**: ADR-006, ADR-011, GUIDE-map-deployment, GUIDE-openproject, GUIDE-plane, INV-penpot-2-20-deployment-readiness, REF-openproject-18-0-1-helm-chart-15-0-0-external-postgresql-gar, TASK-024, TASK-026, TASK-092
+- **argocd**: ADR-006, ADR-011, GUIDE-map-deployment, GUIDE-openproject, GUIDE-penpot, GUIDE-plane, INV-penpot-2-20-deployment-readiness, REF-openproject-18-0-1-helm-chart-15-0-0-external-postgresql-gar, TASK-024, TASK-026, TASK-092
 - **audit**: INV-engineering-audit-2026-12-executive-assessment-and-remediati, INV-engineering-audit-2026-12-part-1-repository-architecture-sdk, INV-engineering-audit-2026-12-part-2-packaging-releases-ci-cd-pe, INV-engineering-audit-2026-12-part-3-repository-presentation-doc, INV-engineering-audit-2026-12-part-4-operational-workflows-proje, INV-performance-audit-baseline-and-cilium-adoption-plan-2026-12, TASK-107
 - **authentication**: ADR-017
-- **authentik**: ADR-017, GUIDE-map-identity, GUIDE-openproject, GUIDE-tracing-a-failed-request, M014, M026, REF-openproject-18-0-1-ldap-and-authentik-2026-8-5-ldap-outpost, TASK-026, TASK-027, TASK-029, TASK-045, TASK-099, TASK-101, TASK-102, TASK-103
+- **authentik**: ADR-017, GUIDE-map-identity, GUIDE-openproject, GUIDE-penpot, GUIDE-tracing-a-failed-request, M014, M026, REF-openproject-18-0-1-ldap-and-authentik-2026-8-5-ldap-outpost, TASK-026, TASK-027, TASK-029, TASK-045, TASK-099, TASK-101, TASK-102, TASK-103
 - **authorization**: ADR-021, ADR-031
 - **automation**: TASK-025
 - **backup**: ADR-012, ADR-024, ARCH-backup-and-recovery, GUIDE-postgresql-backups, GUIDE-proxmox-backup-server-on-truenas-install-configure-register, M023, REF-pgbackrest-2-60-s3-repository-on-garage-encryption-and-patro, REF-proxmox-backup-server-4-2-unattended-installation-proxmox-ba, TASK-003, TASK-004, TASK-010, TASK-093
@@ -669,13 +670,13 @@ _No commit records. Generate with `harness history sync`._
 - **forms**: ARCH-windmill-forms-for-homelab-iac
 - **forward-auth**: TASK-027
 - **freebsd**: REF-freebsd-syslogd-forward-length-and-pfsense-syslog-ng-package
-- **garage**: ADR-023, ARCH-backup-and-recovery, ARCH-data-services, GUIDE-garage, GUIDE-openproject, GUIDE-postgresql-backups, REF-garage-v2-admin-api, REF-openproject-18-0-1-helm-chart-15-0-0-external-postgresql-gar, REF-pgbackrest-2-60-s3-repository-on-garage-encryption-and-patro, REF-plane-external-s3-garage, TASK-092, TASK-100, TASK-101
+- **garage**: ADR-023, ARCH-backup-and-recovery, ARCH-data-services, GUIDE-garage, GUIDE-openproject, GUIDE-penpot, GUIDE-postgresql-backups, REF-garage-v2-admin-api, REF-openproject-18-0-1-helm-chart-15-0-0-external-postgresql-gar, REF-pgbackrest-2-60-s3-repository-on-garage-encryption-and-patro, REF-plane-external-s3-garage, TASK-092, TASK-100, TASK-101
 - **geoip**: GUIDE-firewall-log-pipeline
 - **git**: TASK-121
 - **gitops**: ADR-005, TASK-024
 - **gpu**: REF-proxmox-pci-usb-mapping-and-radeon-680m-passthrough, TASK-028
 - **grafana**: ADR-032, ARCH-topology-in-grafana, GUIDE-rack-display-kiosk, GUIDE-topology-views, REF-grafana-13-node-graph-and-sql-expressions-for-topology, REF-grafana-kiosk-1-0-14-cage-0-2-0-and-chromium-156-for-an-unat, REF-grafana-network-map-panels-esnet-network-map-3-1-0-and-mapgl, TASK-020, TASK-026, TASK-046
-- **guide**: GUIDE-adding-a-service, GUIDE-agent-compute, GUIDE-agent-worker-rules, GUIDE-alerts, GUIDE-charcoal-titanium-the-shared-design-system-and-each-service, GUIDE-ci-runners-the-pool-the-publication-process-rebuild-and-capa, GUIDE-disposable-vm, GUIDE-engineering-orchestration, GUIDE-firewall-log-pipeline, GUIDE-garage, GUIDE-handoff, GUIDE-home-assistant-the-vm-first-sign-in-devices-backups-and-rest, GUIDE-k3s-node-preferences-and-the-return-to-the-preferred-node, GUIDE-kiosk-vm, GUIDE-media-stack, GUIDE-name-resolution-on-guests, GUIDE-openproject, GUIDE-openproject-cutover-runbook, GUIDE-openproject-migration, GUIDE-openproject-structure, GUIDE-operating-system-patching, GUIDE-plane, GUIDE-plane-decommissioning, GUIDE-postgresql-backups, GUIDE-postgresql-major-version-upgrade-how-the-shared-cluster-move, GUIDE-proxmox-backup-server-on-truenas-install-configure-register, GUIDE-proxmox-hosts, GUIDE-proxmox-installation-media, GUIDE-rack-display, GUIDE-rack-display-kiosk, GUIDE-security-dashboards, GUIDE-shared-building-blocks, GUIDE-suricata-ids-activation, GUIDE-topology-views, GUIDE-tracing-a-failed-request, GUIDE-truenas-metrics-alerts-and-apps-as-files, GUIDE-validation-guest-the-merge-gate-s-steps-units-on-pve-compute, GUIDE-vulnerability-lookup, GUIDE-wiki
+- **guide**: GUIDE-adding-a-service, GUIDE-agent-compute, GUIDE-agent-worker-rules, GUIDE-alerts, GUIDE-charcoal-titanium-the-shared-design-system-and-each-service, GUIDE-ci-runners-the-pool-the-publication-process-rebuild-and-capa, GUIDE-disposable-vm, GUIDE-engineering-orchestration, GUIDE-firewall-log-pipeline, GUIDE-garage, GUIDE-handoff, GUIDE-home-assistant-the-vm-first-sign-in-devices-backups-and-rest, GUIDE-k3s-node-preferences-and-the-return-to-the-preferred-node, GUIDE-kiosk-vm, GUIDE-media-stack, GUIDE-name-resolution-on-guests, GUIDE-openproject, GUIDE-openproject-cutover-runbook, GUIDE-openproject-migration, GUIDE-openproject-structure, GUIDE-operating-system-patching, GUIDE-penpot, GUIDE-plane, GUIDE-plane-decommissioning, GUIDE-postgresql-backups, GUIDE-postgresql-major-version-upgrade-how-the-shared-cluster-move, GUIDE-proxmox-backup-server-on-truenas-install-configure-register, GUIDE-proxmox-hosts, GUIDE-proxmox-installation-media, GUIDE-rack-display, GUIDE-rack-display-kiosk, GUIDE-security-dashboards, GUIDE-shared-building-blocks, GUIDE-suricata-ids-activation, GUIDE-topology-views, GUIDE-tracing-a-failed-request, GUIDE-truenas-metrics-alerts-and-apps-as-files, GUIDE-validation-guest-the-merge-gate-s-steps-units-on-pve-compute, GUIDE-vulnerability-lookup, GUIDE-wiki
 - **handoff**: GUIDE-handoff
 - **hardware**: ADR-018, DOC-infrastructure-inventory, INV-new-proxmox-cluster-inventory, TASK-030, TASK-105
 - **harness**: TASK-001
@@ -697,7 +698,7 @@ _No commit records. Generate with `harness history sync`._
 - **ipam**: ADR-016, TASK-023
 - **issue**: ISSUE-bursts-of-full-size-frames-are-lost-on-the-way-into-the-inte
 - **jellyfin**: GUIDE-media-stack, TASK-036
-- **k3s**: ADR-006, ADR-011, ADR-019, ADR-020, GUIDE-k3s-node-preferences-and-the-return-to-the-preferred-node, GUIDE-map-services, GUIDE-openproject, GUIDE-plane, GUIDE-vulnerability-lookup, INV-penpot-2-20-deployment-readiness, INV-performance-audit-baseline-and-cilium-adoption-plan-2026-12, REF-kubernetes-descheduler-0-37-0-node-affinity-plugin-evictor-a, TASK-015, TASK-016, TASK-017, TASK-019, TASK-021, TASK-041, TASK-092, TASK-101
+- **k3s**: ADR-006, ADR-011, ADR-019, ADR-020, GUIDE-k3s-node-preferences-and-the-return-to-the-preferred-node, GUIDE-map-services, GUIDE-openproject, GUIDE-penpot, GUIDE-plane, GUIDE-vulnerability-lookup, INV-penpot-2-20-deployment-readiness, INV-performance-audit-baseline-and-cilium-adoption-plan-2026-12, REF-kubernetes-descheduler-0-37-0-node-affinity-plugin-evictor-a, TASK-015, TASK-016, TASK-017, TASK-019, TASK-021, TASK-041, TASK-092, TASK-101
 - **keepalived**: TASK-042
 - **kiosk**: ARCH-kiosk-display, GUIDE-kiosk-vm, GUIDE-rack-display-kiosk, REF-grafana-kiosk-1-0-14-cage-0-2-0-and-chromium-156-for-an-unat
 - **kubernetes**: ADR-006, ADR-011, GUIDE-alerts
@@ -715,7 +716,7 @@ _No commit records. Generate with `harness history sync`._
 - **map**: GUIDE-home, GUIDE-map-architecture, GUIDE-map-ci-cd, GUIDE-map-decisions, GUIDE-map-dependencies, GUIDE-map-deployment, GUIDE-map-history, GUIDE-map-identity, GUIDE-map-infrastructure, GUIDE-map-network, GUIDE-map-operations, GUIDE-map-services
 - **maps**: TASK-035
 - **markdown**: REF-wiki-js-3-8-1-text-in-braces-markdown-it-mdc-and-markdown-it
-- **mcp**: ADR-027, INV-penpot-2-20-deployment-readiness, REF-openproject-18-0-1-helm-chart-15-0-0-external-postgresql-gar, TASK-096
+- **mcp**: ADR-027, GUIDE-penpot, INV-penpot-2-20-deployment-readiness, REF-openproject-18-0-1-helm-chart-15-0-0-external-postgresql-gar, TASK-096
 - **media**: GUIDE-media-stack, TASK-036
 - **merge-gate**: GUIDE-validation-guest-the-merge-gate-s-steps-units-on-pve-compute, INV-remote-validation-capacity-for-merge-candidates-and-its-trus, TASK-090, TASK-118, TASK-119
 - **migration**: ADR-001, GUIDE-agent-compute, GUIDE-openproject-migration, REF-wiki-js-3-4-requirements-container-settings-and-migration-fr, TASK-005, TASK-019, TASK-027, TASK-029, TASK-032, TASK-033, TASK-093, TASK-095
@@ -727,6 +728,7 @@ _No commit records. Generate with `harness history sync`._
 - **nfs**: TASK-017
 - **nvme**: ADR-012
 - **observability**: ADR-026, ADR-032, ADR-033, ARCH-security-operations-platform, ARCH-topology-in-grafana, GUIDE-alerts, GUIDE-firewall-log-pipeline, GUIDE-name-resolution-on-guests, GUIDE-operating-system-patching, GUIDE-rack-display-kiosk, GUIDE-suricata-ids-activation, GUIDE-topology-views, GUIDE-tracing-a-failed-request, M026, REF-alloy-1-22-loki-source-syslog-stage-geoip-and-structured-met, REF-alloy-1-22-prometheus-exporter-blackbox-target-labels-and-wh, REF-cilium-1-20-5-hubble-metrics-with-source-and-destination-con, REF-forgejo-actions-17-runs-jobs-and-runner-queues-for-ci-metric, REF-grafana-13-node-graph-and-sql-expressions-for-topology, REF-grafana-network-map-panels-esnet-network-map-3-1-0-and-mapgl, REF-grafana-network-topology-exporter-1-0-0-snmp-topology-discov, REF-loki-3-6-ruler-recording-rules-and-remote-write-to-victoriam, REF-pfsense-2-9-filterlog-format-and-remote-logging, REF-scanopy-the-four-topology-views-as-the-reference-experience, TASK-020, TASK-031, TASK-034, TASK-046, TASK-091, TASK-103, TASK-112, TASK-120, TASK-132
+- **oidc**: GUIDE-penpot
 - **openproject**: ADR-027, ADR-030, ADR-031, GUIDE-agent-worker-rules, GUIDE-openproject, GUIDE-openproject-cutover-runbook, GUIDE-openproject-migration, GUIDE-openproject-structure, GUIDE-plane-decommissioning, INV-engineering-audit-2026-12-part-4-operational-workflows-proje, INV-tooling-inventory-of-scripts-repetition-and-extraction-candi, M025, REF-openproject-18-0-1-helm-chart-15-0-0-external-postgresql-gar, REF-openproject-18-0-1-ldap-and-authentik-2026-8-5-ldap-outpost, REF-openproject-18-admin-forms, REF-openproject-api-v3, TASK-092, TASK-093, TASK-094, TASK-095, TASK-096, TASK-097, TASK-100, TASK-114
 - **opentofu**: ADR-003, GUIDE-disposable-vm, GUIDE-map-deployment, GUIDE-proxmox-hosts, INV-guest-definitions-of-the-live-roots-against-doku-tofu-module, REF-bpg-proxmox-0-112-shared-nfs-storage-and-download-file, TASK-006, TASK-008, TASK-014, TASK-015, TASK-017, TASK-018, TASK-122
 - **operations**: GUIDE-map-operations, GUIDE-operating-system-patching, TASK-132
@@ -739,7 +741,7 @@ _No commit records. Generate with `harness history sync`._
 - **patching**: GUIDE-operating-system-patching, TASK-132
 - **patroni**: ADR-013, ADR-015, GUIDE-postgresql-backups, GUIDE-postgresql-major-version-upgrade-how-the-shared-cluster-move, TASK-018, TASK-038
 - **pbs**: ADR-024, ARCH-backup-and-recovery, GUIDE-proxmox-backup-server-on-truenas-install-configure-register, REF-proxmox-backup-server-4-2-unattended-installation-proxmox-ba, TASK-004
-- **penpot**: INV-penpot-2-20-deployment-readiness
+- **penpot**: GUIDE-penpot, INV-penpot-2-20-deployment-readiness
 - **performance**: INV-ci-cd-baseline-and-runner-topology-2026-12-04, INV-engineering-audit-2026-12-part-2-packaging-releases-ci-cd-pe, INV-performance-audit-baseline-and-cilium-adoption-plan-2026-12, INV-remote-validation-capacity-for-merge-candidates-and-its-trus, TASK-028, TASK-112, TASK-118
 - **pfsense**: ADR-033, ARCH-security-operations-platform, GUIDE-firewall-log-pipeline, GUIDE-suricata-ids-activation, REF-freebsd-syslogd-forward-length-and-pfsense-syslog-ng-package, REF-pfsense-2-9-filterlog-format-and-remote-logging, REF-pfsense-pkg-suricata-7-0-settings-eve-output-and-log-management
 - **pgbackrest**: ARCH-backup-and-recovery, GUIDE-postgresql-backups, REF-pgbackrest-2-60-s3-repository-on-garage-encryption-and-patro
@@ -750,7 +752,7 @@ _No commit records. Generate with `harness history sync`._
 - **planning**: M000, TASK-005
 - **platform**: ARCH-platform
 - **podman**: TASK-044
-- **postgresql**: ADR-013, ADR-015, ADR-023, ARCH-backup-and-recovery, ARCH-data-services, GUIDE-openproject, GUIDE-postgresql-backups, GUIDE-postgresql-major-version-upgrade-how-the-shared-cluster-move, INV-performance-audit-baseline-and-cilium-adoption-plan-2026-12, REF-openproject-18-0-1-helm-chart-15-0-0-external-postgresql-gar, REF-pgbackrest-2-60-s3-repository-on-garage-encryption-and-patro, TASK-018, TASK-038, TASK-092
+- **postgresql**: ADR-013, ADR-015, ADR-023, ARCH-backup-and-recovery, ARCH-data-services, GUIDE-openproject, GUIDE-penpot, GUIDE-postgresql-backups, GUIDE-postgresql-major-version-upgrade-how-the-shared-cluster-move, INV-performance-audit-baseline-and-cilium-adoption-plan-2026-12, REF-openproject-18-0-1-helm-chart-15-0-0-external-postgresql-gar, REF-pgbackrest-2-60-s3-repository-on-garage-encryption-and-patro, TASK-018, TASK-038, TASK-092
 - **probes**: GUIDE-tracing-a-failed-request, TASK-104
 - **processes**: TASK-122
 - **program**: ADR-022, ARCH-dokulab-program, GUIDE-openproject-migration, GUIDE-openproject-structure, M017, M018, M019, M020, M021, M022, M023, TASK-049, TASK-050, TASK-051, TASK-052, TASK-053, TASK-054, TASK-055, TASK-056, TASK-057, TASK-058, TASK-059, TASK-060, TASK-061, TASK-062, TASK-065, TASK-066, TASK-067, TASK-068, TASK-069, TASK-070, TASK-071, TASK-072, TASK-073, TASK-074, TASK-075, TASK-076, TASK-077, TASK-078, TASK-079, TASK-080, TASK-081, TASK-082, TASK-115, TASK-116, TASK-117
@@ -815,7 +817,7 @@ _No commit records. Generate with `harness history sync`._
 - **truenas**: ADR-012, ADR-024, GUIDE-garage, GUIDE-proxmox-backup-server-on-truenas-install-configure-register, GUIDE-proxmox-installation-media, M023, REF-garage-v2-admin-api, REF-helm-charts-bundled-data-services, REF-truenas-25-10-7-api-boot-pool-apps-pool-and-firmware-entries, REF-truenas-25-10-7-virtual-machine-api, TASK-037, TASK-105
 - **upgrade**: GUIDE-postgresql-major-version-upgrade-how-the-shared-cluster-move, TASK-038
 - **usb**: REF-proxmox-pci-usb-mapping-and-radeon-680m-passthrough
-- **valkey**: ADR-023, ARCH-data-services
+- **valkey**: ADR-023, ARCH-data-services, GUIDE-penpot
 - **vaultwarden**: TASK-032, TASK-044
 - **victoriametrics**: REF-loki-3-6-ruler-recording-rules-and-remote-write-to-victoriam, TASK-034, TASK-046
 - **vision**: DOC-project-overview
