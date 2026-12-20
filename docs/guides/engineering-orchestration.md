@@ -541,8 +541,8 @@ A project agent is one worker session per repository project of OpenProject; the
   ignores `--model`. Grouping of worker sessions by folder in the operator's app is not guaranteed by the background
   mode; it is cosmetic and must not cost isolation.
 - **Limits, under one lock** (`AGENT_WORKER_LOCK`, by default `~/.cache/agent-worker/launch.lock` of the lead, in a
-  directory of the lead's own with mode 0700, anything else refused; held by `start`, `send`, `reap`, `stop` and
-  `remove`, and by a launch until the new session is listed, at most `AGENT_WORKER_LAUNCH_WAIT` seconds, 5 to 600,
+  directory of the lead's own without access for group or others (setgid inherited from a parent is fine), anything
+  else refused; held by `start`, `send`, `reap`, `stop` and `remove`, and by a launch until the new session is listed, at most `AGENT_WORKER_LAUNCH_WAIT` seconds, 5 to 600,
   default 30; a launch not listed in time exits 3, because the next start could not count it; every call made as the
   worker under the lock has a time limit, `claude --bg` 120 s, said in one line when it fires, and none inherits the
   lock's descriptor; a launch can therefore take longer than the dispatcher's 120 s call limit in the worst case (lock

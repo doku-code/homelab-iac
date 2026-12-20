@@ -988,11 +988,21 @@ def check_repository_workers():
         (tmp / "open").mkdir(mode=0o755)
         (tmp / "open").chmod(0o755)
         (tmp / "lead-home/link.lock").symlink_to(tmp / "elsewhere/x")
-        for lock, why in ((tmp / "open/launch.lock", "is not the lead's own with mode 0700"),
-                          (area / "launch.lock", "is not the lead's own with mode 0700"),
+        for lock, why in ((tmp / "open/launch.lock", "is not the lead's own without access for group and others"),
+                          (area / "launch.lock", "is not the lead's own without access for group and others"),
                           (tmp / "lead-home/link.lock", "is not a regular file of the lead's")):
             result = helper("reap", AGENT_WORKER_LOCK=str(lock))
             assert result.returncode == 2 and why in result.stderr, (lock, result)
+        # below a setgid parent (the merge gate's run directory) the directory made 0700 reads 2700: still the lead's
+        # alone, accepted; group access is refused there too
+        (tmp / "setgid").mkdir()
+        (tmp / "setgid").chmod(0o2755)
+        result = helper("reap", AGENT_WORKER_LOCK=str(tmp / "setgid/lock-dir/launch.lock"))
+        assert result.returncode == 0, result
+        assert (tmp / "setgid/lock-dir").stat().st_mode & 0o7777 == 0o2700, oct((tmp / "setgid/lock-dir").stat().st_mode)
+        (tmp / "setgid/lock-dir").chmod(0o2750)
+        result = helper("reap", AGENT_WORKER_LOCK=str(tmp / "setgid/lock-dir/launch.lock"))
+        assert result.returncode == 2 and "without access for group and others" in result.stderr, result
 
         # The race for the last slot: two starts at once with one slot free, each new session listed a second after
         # claude --bg returns (3 s). The lock is held until it is listed: exactly one starts.

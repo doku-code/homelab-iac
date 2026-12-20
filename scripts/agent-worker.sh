@@ -34,9 +34,10 @@
 #                                                              worker writes: the lead's git never reads a clone
 #
 # Launch limits (#643), checked by start and send under one lock (AGENT_WORKER_LOCK, a file in a directory of the lead's
-# own, mode 0700; also taken by reap, stop and remove), held until the new session is listed (AGENT_WORKER_LAUNCH_WAIT,
-# 5 to 600 s, 30; not listed in time: exit 3): one live session per worker (a row of `claude agents --json` with a pid,
-# matched by its name or its directory), at most AGENT_WORKER_MAX_LIVE live worker sessions in all (4, never more).
+# own without access for group and others; also taken by reap, stop and remove), held until the new session is listed
+# (AGENT_WORKER_LAUNCH_WAIT, 5 to 600 s, 30; not listed in time: exit 3): one live session per worker (a row of
+# `claude agents --json` with a pid, matched by its name or its directory), at most AGENT_WORKER_MAX_LIVE live worker
+# sessions in all (4, never more).
 # --make-room: at the limit, the other worker's session idle the longest is stopped first (none idle: refused). Every
 # stop of an idle session (reap, --make-room, send --resume) reads the list again first and skips a session no longer
 # idle. Every call made as the worker under the lock has a time limit. Every session starts with
@@ -443,9 +444,13 @@ take_lock() {
   local d=${LOCK%/*}
   mkdir -p -m 0700 -- "$d" || die "cannot create $d"
   # Only the lead may reach the lock (review 1 of #643): a directory another account can enter or write (the work area)
-  # would let it hold or swap the lock.
-  [[ -d $d && ! -L $d && $(stat -c '%u %a' -- "$d") == "$(id -u) 700" ]] \
-    || die "the launch lock's directory $d is not the lead's own with mode 0700: refusing"
+  # would let it hold or swap the lock. Owned by the lead, no permission bit for group or others; the setgid, setuid and
+  # sticky bits grant nobody access (a directory made below a setgid parent inherits setgid: 2700, seen in the merge
+  # gate's run directory).
+  local owner mode
+  read -r owner mode < <(stat -c '%u %a' -- "$d" 2>/dev/null) || true
+  [[ -d $d && ! -L $d && $owner == "$(id -u)" && $mode =~ ^[0-7]{3,4}$ && $(( 8#$mode & 8#077 )) == 0 ]] \
+    || die "the launch lock's directory $d is not the lead's own without access for group and others: refusing"
   [[ ! -L $LOCK && ( ! -e $LOCK || ( -f $LOCK && -O $LOCK ) ) ]] || die "the launch lock $LOCK is not a regular file of the lead's: refusing"
   exec 9>>"$LOCK" || die "cannot open the launch lock $LOCK"
   flock -w "$LOCK_WAIT" 9 || die "another launch held $LOCK for ${LOCK_WAIT}s: nothing started"
