@@ -276,6 +276,7 @@ def make_targets(data):
     compat_database()
     restore_drill_dump()
     restore_script()
+    restore_targets()
 
     wanted = referenced_secrets(data)
     base = {"PATH": os.environ.get("PATH", "/usr/bin:/bin"), "HOME": os.environ.get("HOME", "/nonexistent")}
@@ -578,6 +579,117 @@ def restore_script():
         result = reaper.run([sys.executable, str(ROOT / "scripts/penpot-restore.py"), "check", url, "/nonexistent", "/nonexistent"],
                             capture_output=True, text=True, env={"PATH": os.environ.get("PATH", "/usr/bin:/bin"), **env})
         assert result.returncode == 1 and ("port-forward" in result.stderr or "PENPOT_RESTORE_TEST_EMAIL" in result.stderr), result.stderr
+
+
+def restore_targets():
+    """make penpot-restore-exercise and penpot-restore-cleanup, read from the Makefile (they reach the cluster, Garage
+    and the members, so the offline test reads their recipes): every refusal before anything runs, the cleanup armed
+    before anything is created and removing everything in order, pass or fail; values never on a command line."""
+    module = restore_module()
+    for name, value in (("PENPOT_RESTORE_DATABASE", "penpot_restore"), ("PENPOT_RESTORE_NAMESPACE", "penpot-restore"),
+                        ("PENPOT_RESTORE_BUCKET", "penpot-restore"), ("PENPOT_RESTORE_ASSETS_FROM", "bucket")):
+        assert make_var(name) == value, name
+    module.guard(make_var("PENPOT_RESTORE_DATABASE"), make_var("PENPOT_RESTORE_NAMESPACE"), make_var("PENPOT_RESTORE_BUCKET"))
+    inputs = re.search(r"^PENPOT_RESTORE_INPUTS := ((?:.*\\\n)*.*)$", (ROOT / "Makefile").read_text(), re.M).group(1)
+    assert set(inputs.replace("\\", " ").split()) == {"PENPOT_SECRET_KEY", "PENPOT_ASSETS_READ_ACCESS_KEY_ID", "PENPOT_ASSETS_READ_SECRET_ACCESS_KEY",
+                                                      "GARAGE_ADMIN_TOKEN", "PENPOT_RESTORE_TEST_EMAIL", "PENPOT_RESTORE_TEST_PASSWORD",
+                                                      "$(POSTGRESQL_DRILL_SECRETS)"}, inputs
+    exercise = recipe("penpot-restore-exercise")
+    lines = [line.strip() for line in exercise.splitlines()]
+    first_action = next(i for i, line in enumerate(lines) if "$(POSTGRESQL_INVENTORY)" in line)
+    refusals = [
+        '@test "$(PENPOT_RESTORE_APPROVED)" = yes ||',
+        '@$(PENPOT_RESTORE) guard "$(PENPOT_RESTORE_DATABASE)" "$(PENPOT_RESTORE_NAMESPACE)" "$(PENPOT_RESTORE_BUCKET)"',
+        '@case "$(PENPOT_RESTORE_ASSETS_FROM)" in bucket) ;;',
+        '@case "$(DISPOSABLE_NAME)" in lab-disp-0[1-4]) ;;',
+        '@case "$(PENPOT_RESTORE_PORT)" in',
+        "@test -f .local/penpot-restore/expect.json ||",
+        "@for v in $(PENPOT_RESTORE_INPUTS); do test -n",
+        "@safe='^[A-Za-z0-9._~-]+$$'; for v in PENPOT_SECRET_KEY PENPOT_ASSETS_READ_ACCESS_KEY_ID PENPOT_ASSETS_READ_SECRET_ACCESS_KEY;",
+    ]
+    at = [next(i for i, line in enumerate(lines) if line.startswith(r)) for r in refusals]
+    assert at == sorted(at) and at[0] == 0 and at[-1] < first_action, "the approval first, then every refusal, all before any action"
+    body = exercise[exercise.index("$(POSTGRESQL_INVENTORY)"):]
+    armed = body.index("trap cleanup EXIT")
+    for step in ("postgresql-restore-drill", "database create;", "bucket-create", "create namespace", "copy-job", "manifests"):
+        assert armed < body.index(step), f"the cleanup is armed before {step}"
+    cleanup = body[body.index("cleanup() {"):armed]
+    order = ["kill \"$$pf\"", "logs \"$$w\"", "delete namespace \"$$ns\"", "$(PENPOT_RESTORE) bucket-delete", "database drop",
+             'rm -f "$$dump" "$$facts" "$$vars" "$$keyfile"', "exit $$rc"]
+    assert [cleanup.index(o) for o in order] == sorted(cleanup.index(o) for o in order), \
+        "port-forward stopped, logs saved, then the namespace, the bucket, the database, the local files, pass or fail"
+    assert cleanup.count("rc=1;") == 3, "a namespace that stays, a bucket or a database left each fail the target"
+    assert "make penpot-restore-cleanup PENPOT_RESTORE_APPROVED=yes" in cleanup
+    # The database is read from the backup only, its dump goes under .local/, and the throwaway database is written.
+    assert "POSTGRESQL_RESTORE_DUMP_DATABASE=penpot POSTGRESQL_RESTORE_DUMP_DEST=\"$$dump\"" in body
+    assert 'dir="$(CURDIR)/.local/penpot-restore"' in body and 'dump="$$dir/penpot-$$run.dump"' in body
+    assert "-e penpot_scratch_name=$(PENPOT_RESTORE_DATABASE)" in body and "database load -e \"@$$vars\"" in body
+    assert "5432/$(PENPOT_RESTORE_DATABASE)?sslmode=require\\nusername=$(PENPOT_RESTORE_DATABASE)" in body
+    assert "5432/penpot?" not in body and "username=penpot\\n" not in body and "-n penpot " not in body
+    # The Secrets: the live secret key and the read-only key from the environment, the rest throwaway; never a literal.
+    assert body.count("create secret generic") == 5 and "--from-literal" not in body
+    assert "penpot-s3 --dry-run=client -o yaml --from-env-file=\"$$keyfile\"" in body, "the throwaway key from bucket-create's file"
+    assert "\"$$PENPOT_ASSETS_READ_ACCESS_KEY_ID\" \"$$PENPOT_ASSETS_READ_SECRET_ACCESS_KEY\"" in body and "penpot-restore-source" in body
+    assert "secrets.token_hex(32)" in body and "PG_APP_PENPOT_PASSWORD" not in body and "PENPOT_ASSETS_ACCESS_KEY_ID" not in body, \
+        "neither the live database's password nor the live bucket's write key"
+    assert "$(PENPOT_RESTORE) copy-job $(PENPOT_RESTORE_ASSETS_FROM) | kubectl --context doku-lab apply -f -" in body
+    assert '$(PENPOT_RESTORE) manifests "http://localhost:$(PENPOT_RESTORE_PORT)"' in body
+    assert body.index("wait job/penpot-restore-copy") < body.index("manifests \"http") < body.index("port-forward") < body.index(") check "), \
+        "assets copied, then Penpot, then the checks"
+    assert 'check "http://localhost:$(PENPOT_RESTORE_PORT)" "$$facts" .local/penpot-restore/expect.json' in body
+    assert body.count("mark \"") == 6 and "total $$(( $$(date +%s) - start )) s" in body, "every step timed, and the total"
+    assert 'if [ "$(PENPOT_RESTORE_HOLD)" = yes ]' in body and "read -r _ < /dev/tty" in body
+    # The way out: approval, the names, the token, then the three removals; nothing else.
+    out = recipe("penpot-restore-cleanup")
+    assert out.lstrip().startswith('@test "$(PENPOT_RESTORE_APPROVED)" = yes ||')
+    assert out.index("guard") < out.index("GARAGE_ADMIN_TOKEN") < out.index("delete namespace") < out.index("bucket-delete") \
+        < out.index("penpot_scratch_action=drop")
+    assert out.count("kubectl") == 1 and "-e penpot_scratch_name=$(PENPOT_RESTORE_DATABASE)" in out
+
+    # The copy Job: the committed template passes; one source only until option B; every way to touch more is refused.
+    (job,) = module.copy_job("bucket")
+    (container,) = job["spec"]["template"]["spec"]["containers"]
+    assert re.fullmatch(r"docker\.io/rclone/rclone:\d+\.\d+\.\d+@sha256:[0-9a-f]{64}", container["image"]), "pinned by digest"
+    assert container["securityContext"]["readOnlyRootFilesystem"] is True and job["spec"]["backoffLimit"] == 0
+    for source in ("volume", "penpot-assets", ""):
+        try:
+            module.copy_job(source)
+        except module.Refused as error:
+            assert "option B" in str(error)
+        else:
+            raise AssertionError(source)
+    original = module.COPY_JOB
+    tmp = Path(tempfile.mkdtemp(prefix="penpot-copy-")) / "job.yaml"
+    module.COPY_JOB = tmp
+
+    def refused(mutate):
+        doc = yaml.safe_load(original.read_text())
+        mutate(doc)
+        tmp.write_text(yaml.safe_dump(doc))
+        try:
+            module.copy_job("bucket")
+        except module.Refused:
+            return True
+        return False
+
+    def args(doc):
+        return doc["spec"]["template"]["spec"]["containers"][0]["args"]
+
+    def env(doc, name):
+        return [e for e in doc["spec"]["template"]["spec"]["containers"][0]["env"] if e["name"] == name][0]
+
+    assert refused(lambda d: d["metadata"].__setitem__("namespace", "penpot")), "another namespace"
+    assert refused(lambda d: args(d).__setitem__(0, "sync")), "sync deletes at the target"
+    assert refused(lambda d: args(d).insert(1, "--delete-after") or args(d).insert(0, "delete")), "a deleting command"
+    assert refused(lambda d: args(d).__setitem__(args(d).index("target:penpot-restore"), "target:penpot-assets")), "the live bucket as target"
+    assert refused(lambda d: args(d).__setitem__(args(d).index("source:penpot-assets"), "source:openproject-attachments")), "another source"
+    assert refused(lambda d: env(d, "RCLONE_CONFIG_TARGET_ACCESS_KEY_ID")["valueFrom"]["secretKeyRef"].__setitem__("name", "penpot-restore-source"))
+    assert refused(lambda d: env(d, "RCLONE_CONFIG_SOURCE_SECRET_ACCESS_KEY")["valueFrom"]["secretKeyRef"].__setitem__("name", "penpot-s3"))
+    assert refused(lambda d: d["spec"]["template"]["spec"].__setitem__("automountServiceAccountToken", True))
+    module.COPY_JOB = original
+    app = yaml.safe_load(APP.read_text())
+    included = [s.get("directory", {}).get("include") for s in app["spec"]["sources"] if s.get("path") == "services/penpot"]
+    assert included == ["access.yaml"], "Argo CD never applies the copy Job: the exercise does, in its own namespace"
 
 
 def synthetic_backend():

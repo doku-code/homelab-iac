@@ -217,7 +217,7 @@ its name. Where the dashboard's main is behind this tree, it shows older values 
 graphite exporter without a version).
 
 <!-- map:renovate-coverage:start -->
-106 components: automatically tracked 5, tracked with a constraint 3, pending update 22, intentionally pinned 12, not supported by Renovate 4, missing coverage 33, unknown 1, snapshot older than pin 26. Extraction: local dry run of Renovate 45.14.1 (platform local, lookup only, doku-platform/renovate-config#v1.1.0 inlined, no token), 2026-12-08T03:22Z, tree 6f058292136e. Dashboard: 2026-12-08T01:07Z (issue 2). Live: 2026-12-08T03:36Z.
+107 components: automatically tracked 5, tracked with a constraint 3, pending update 22, intentionally pinned 12, not supported by Renovate 4, missing coverage 33, unknown 1, snapshot older than pin 27. Extraction: local dry run of Renovate 45.14.1 (platform local, lookup only, doku-platform/renovate-config#v1.1.0 inlined, no token), 2026-12-08T03:22Z, tree 6f058292136e. Dashboard: 2026-12-08T01:07Z (issue 2). Live: 2026-12-08T03:36Z.
 
 | Component | Runs on | Pinned at | Pinned | Live | Extracted by (manager / datasource) | On the dashboard | Class | Reason |
 |---|---|---|---|---|---|---|---|---|
@@ -253,6 +253,7 @@ graphite exporter without a version).
 | Penpot MCP server (image) | k3s (penpot) | [services/penpot/values.yaml](../penpot/values.yaml) | `2.20.0` |  | none | not listed | snapshot older than pin | docker.io/penpotapp/mcp is not in the extraction snapshot yet; refresh it (`make renovate-coverage-refresh`) |
 | Penpot admin console (image) | k3s (penpot) | [services/penpot/values.yaml](../penpot/values.yaml) | `2.20.0` |  | none | not listed | snapshot older than pin | docker.io/penpotapp/admin-console is not in the extraction snapshot yet; refresh it (`make renovate-coverage-refresh`) |
 | Penpot coordination (Valkey) | k3s (penpot) | [services/penpot/access.yaml](../penpot/access.yaml) | `9.1.3-alpine@sha256:bf09d58e96d6b4524a15396b65b242bbe18beebbcc15a04d8ee75ddac62fae0b` |  | none | not listed | snapshot older than pin | docker.io/valkey/valkey is not in the extraction snapshot yet; refresh it (`make renovate-coverage-refresh`) |
+| Penpot restore exercise, assets copy (rclone) | k3s (penpot-restore, only during make penpot-restore-exercise) | [services/penpot/restore-copy.yaml](../penpot/restore-copy.yaml) | `1.76.1` |  | none | not listed | snapshot older than pin | docker.io/rclone/rclone is not in the extraction snapshot yet; refresh it (`make renovate-coverage-refresh`) |
 | Wiki.js (chart) | k3s (wiki) | [services/argocd/apps/wiki.yaml](../argocd/apps/wiki.yaml) | `3.8.1` |  | argocd / docker | listed | snapshot older than pin | the extraction saw 3.5.0; refresh it (`make renovate-coverage-refresh`) |
 | Wiki.js (image) | k3s (wiki) | [services/wiki/values.yaml](../wiki/values.yaml) | `3.8.1` | wiki sha256:3de0495234db | helm-values / docker (disabled); regex / docker | not listed | snapshot older than pin | the extraction saw 3.5.0; refresh it (`make renovate-coverage-refresh`) |
 | Windmill | k3s (windmill) | [services/argocd/apps/windmill.yaml](../argocd/apps/windmill.yaml) | `4.0.324` | windmill 1.876.1 | argocd / helm; regex / helm | listed | pending update | proposed: 4.0.347 (patch) |

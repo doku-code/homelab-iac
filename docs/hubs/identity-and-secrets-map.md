@@ -65,7 +65,7 @@ The table lists paths, never values.
 | `/forgejo-runner/connections` | `make ci-runner-configure` |
 | `/forgejo-runner/publish` | `make ci-runner-configure` |
 | `/forgejo-runner/registry` | `make ci-runner-configure`, `make ci-runner-pool-configure` |
-| `/garage` | `make garage-buckets-apply`, `make garage-buckets-plan`, `make observability-agents`, `make truenas-apply`, `make truenas-plan` |
+| `/garage` | `make garage-buckets-apply`, `make garage-buckets-plan`, `make observability-agents`, `make penpot-restore-cleanup`, `make penpot-restore-exercise`, `make truenas-apply`, `make truenas-plan` |
 | `/garage-selftest` | `make garage-selftest` |
 | `/home-assistant` | `make home-assistant-config`, `make home-assistant-config-status` |
 | `/homepage` | `make homepage-deploy`, `make homepage-pbs-token-check`, `make media-connect` |
@@ -77,9 +77,9 @@ The table lists paths, never values.
 | `/netbox` | `make netbox-apply`, `make netbox-autosync`, `make netbox-deploy`, `make netbox-docs`, `make netbox-export`, `make netbox-identities`, `make netbox-inventory`, `make netbox-plan`, `make netbox-prune`, `make os-patching-report`, `make topology-model-print`, `make windmill-bootstrap` |
 | `/openproject` | `make openproject-deploy`, `make openproject-secrets` |
 | `/pbs` | `make homepage-pbs-token`, `make pbs-config-backup`, `make pbs-configure`, `make pbs-forget-check`, `make pbs-iso`, `make pbs-key-check`, `make pbs-keys`, `make pbs-proxmox-apply`, `make pbs-proxmox-plan`, `make pbs-proxmox-plan-api`, `make pbs-restore-test` |
-| `/penpot` | `make penpot-admin`, `make penpot-deploy`, `make penpot-secrets` |
+| `/penpot` | `make penpot-admin`, `make penpot-deploy`, `make penpot-restore-exercise`, `make penpot-secrets` |
 | `/phase` | `make phase-configure` |
-| `/postgresql` | `make authentik-deploy`, `make media-configure`, `make netbox-deploy`, `make observability-configure`, `make openproject-deploy`, `make openproject-secrets`, `make penpot-deploy`, `make penpot-secrets`, `make phase-configure`, `make postgresql-backup-configure`, `make postgresql-backup-secrets`, `make postgresql-configure`, `make postgresql-restore-drill`, `make postgresql-upgrade`, `make vaultwarden-configure`, `make vulnerability-lookup-deploy`, `make wiki-deploy`, `make windmill-deploy` |
+| `/postgresql` | `make authentik-deploy`, `make media-configure`, `make netbox-deploy`, `make observability-configure`, `make openproject-deploy`, `make openproject-secrets`, `make penpot-deploy`, `make penpot-restore-exercise`, `make penpot-secrets`, `make phase-configure`, `make postgresql-backup-configure`, `make postgresql-backup-secrets`, `make postgresql-configure`, `make postgresql-restore-drill`, `make postgresql-upgrade`, `make vaultwarden-configure`, `make vulnerability-lookup-deploy`, `make wiki-deploy`, `make windmill-deploy` |
 | `/pve-management` | `make home-assistant-apply`, `make home-assistant-plan`, `make media-audit`, `make netbox-autosync`, `make netbox-discover`, `make pbs-capacity`, `make pbs-proxmox-plan-api`, `make pve-media-apply`, `make pve-media-plan`, `make pve-media-storage-import`, `make pve-media-storage-plan` |
 | `/renovate` | `make renovate-deploy`, `make renovate-secret` |
 | `/switch` | `make observability-agents` |

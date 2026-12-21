@@ -1,0 +1,74 @@
+# The assets step of Penpot's restore exercise (#685, make penpot-restore-exercise; docs/guides/penpot.md, "Backup
+# and recovery"). Not synced by Argo CD (services/argocd/apps/penpot.yaml includes access.yaml only): the target applies
+# it in the throwaway namespace penpot-restore through scripts/penpot-restore.py copy-job, which checks it first.
+#
+# Source (PENPOT_RESTORE_ASSETS_FROM=bucket): the live bucket penpot-assets, read with the key penpot-assets-read
+# (grant read only, services/garage/buckets.yaml; Secret penpot-restore-source, written by the target from /penpot).
+# Target: the throwaway bucket penpot-restore with its own key (Secret penpot-s3). `rclone copy` never deletes at the
+# target, and the source key cannot write: the live bucket is only read. --size-only: Penpot never rewrites an object
+# under its id (app.storage put-object!, 2.20.0), so a size comparison is enough and no extra request per object is
+# made. Once the operator decides on the scheduled copy (option B, #685), its volume replaces the source here.
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: penpot-restore-copy
+  namespace: penpot-restore
+  labels:
+    app.kubernetes.io/instance: penpot-restore
+    app.kubernetes.io/name: penpot-restore-copy
+spec:
+  backoffLimit: 0
+  activeDeadlineSeconds: 1800
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/instance: penpot-restore
+        app.kubernetes.io/name: penpot-restore-copy
+    spec:
+      restartPolicy: Never
+      automountServiceAccountToken: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 65534
+        runAsGroup: 65534
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: rclone
+          image: docker.io/rclone/rclone:1.76.1@sha256:62dae32d3bf7a5d665b6bdb184ae8a154f94a4ef3481de0172d9f25768166134
+          args: [copy, --size-only, --checkers=8, --transfers=4, --stats=0, --stats-log-level=NOTICE, -v,
+                 "source:penpot-assets", "target:penpot-restore"]
+          env:
+            - {name: HOME, value: /tmp}
+            - {name: RCLONE_CONFIG, value: /tmp/rclone.conf}
+            - {name: RCLONE_CONFIG_SOURCE_TYPE, value: s3}
+            - {name: RCLONE_CONFIG_SOURCE_PROVIDER, value: Other}
+            - {name: RCLONE_CONFIG_SOURCE_ENDPOINT, value: "https://s3.doku-lab.net"}
+            - {name: RCLONE_CONFIG_SOURCE_REGION, value: garage}
+            - {name: RCLONE_CONFIG_SOURCE_FORCE_PATH_STYLE, value: "true"}
+            - name: RCLONE_CONFIG_SOURCE_ACCESS_KEY_ID
+              valueFrom: {secretKeyRef: {name: penpot-restore-source, key: access-key-id}}
+            - name: RCLONE_CONFIG_SOURCE_SECRET_ACCESS_KEY
+              valueFrom: {secretKeyRef: {name: penpot-restore-source, key: secret-access-key}}
+            - {name: RCLONE_CONFIG_TARGET_TYPE, value: s3}
+            - {name: RCLONE_CONFIG_TARGET_PROVIDER, value: Other}
+            - {name: RCLONE_CONFIG_TARGET_ENDPOINT, value: "https://s3.doku-lab.net"}
+            - {name: RCLONE_CONFIG_TARGET_REGION, value: garage}
+            - {name: RCLONE_CONFIG_TARGET_FORCE_PATH_STYLE, value: "true"}
+            - name: RCLONE_CONFIG_TARGET_ACCESS_KEY_ID
+              valueFrom: {secretKeyRef: {name: penpot-s3, key: access-key-id}}
+            - name: RCLONE_CONFIG_TARGET_SECRET_ACCESS_KEY
+              valueFrom: {secretKeyRef: {name: penpot-s3, key: secret-access-key}}
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: [ALL]
+          resources:
+            requests: {cpu: 50m, memory: 64Mi}
+            limits: {memory: 256Mi}
+          volumeMounts:
+            - {name: tmp, mountPath: /tmp}
+      volumes:
+        - name: tmp
+          emptyDir: {}

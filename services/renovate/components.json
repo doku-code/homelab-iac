@@ -557,6 +557,22 @@
    "risk": "ordinary"
   },
   {
+   "app": null,
+   "class": null,
+   "component": "Penpot restore exercise, assets copy (rclone)",
+   "constraint": true,
+   "deps": [
+    "docker.io/rclone/rclone"
+   ],
+   "desired": "1.76.1",
+   "files": [
+    "services/penpot/restore-copy.yaml"
+   ],
+   "id": "penpot-restore-exercise-assets-copy-rclone",
+   "image": null,
+   "risk": "ordinary"
+  },
+  {
    "app": "wiki",
    "class": null,
    "component": "Wiki.js (chart)",

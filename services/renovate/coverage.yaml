@@ -278,6 +278,12 @@ components:
   app: penpot
   namespace: penpot
   live: [docker.io/valkey/valkey]
+- component: Penpot restore exercise, assets copy (rclone)
+  runs: k3s (penpot-restore, only during make penpot-restore-exercise)
+  file: services/penpot/restore-copy.yaml
+  pin: 'image: docker\.io/rclone/rclone:(?P<version>[^@\s]+)@sha256:'
+  dep: docker.io/rclone/rclone
+  constraint: not deployed by Argo CD; applied by the exercise in its throwaway namespace, so a new version is proven by the next run of the exercise (docs/guides/penpot.md)
 - component: Wiki.js (chart)
   runs: k3s (wiki)
   file: services/argocd/apps/wiki.yaml

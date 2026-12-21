@@ -4,6 +4,7 @@
   penpot-restore.py guard <database> <namespace> <bucket>   refuses the live names and anything but the restore names
   penpot-restore.py manifests <public-uri>                  the namespace penpot-restore, YAML on stdout
   penpot-restore.py bucket-create <secret-file>             the throwaway bucket and key (Garage admin API)
+  penpot-restore.py copy-job <source>                       the Job that copies the assets into it, YAML on stdout
   penpot-restore.py bucket-delete                           empties and removes them; nothing else
   penpot-restore.py check <url> <inventory> <expect>        what the API answers of the restored synthetic file
 
@@ -30,6 +31,12 @@ bucket-create: CreateKey penpot-restore, CreateBucket penpot-restore, grant read
 penpot-assets on it (the two-thirds bound of tests/garage.py holds while it exists); the key's id and secret go to
 <secret-file> (under .local/penpot-restore/, created 0600, an env file for kubectl), never to the screen. Refuses when
 a bucket or a key of that name is left from an earlier run (bucket-delete first).
+copy-job: services/penpot/restore-copy.yaml, checked: one Job in penpot-restore, `rclone copy` (never sync, move,
+delete or purge) from source:penpot-assets to target:penpot-restore, the source read with the Secret
+penpot-restore-source (the read-only key penpot-assets-read), the target written with penpot-s3 (the throwaway key).
+<source> is bucket, a read-only copy of the live bucket taken at the exercise's start; the copy volume of option B
+replaces it once the operator decides on B (refused until then).
+
 bucket-delete: the bucket whose only alias is penpot-restore, emptied with the key penpot-restore (its secret read
 from the admin API, never shown), then removed, then every key named penpot-restore. What is absent is skipped.
 Environment: GARAGE_ADMIN_TOKEN (store path /garage); optional GARAGE_ADMIN_URL, GARAGE_S3_URL, GARAGE_S3_REGION.
@@ -58,6 +65,9 @@ ROOT = Path(__file__).resolve().parents[1]
 FIXTURE = ROOT / "tests/fixtures/penpot/rendered.yaml"
 ACCESS = ROOT / "services/penpot/access.yaml"
 BUCKETS = ROOT / "services/garage/buckets.yaml"
+COPY_JOB = ROOT / "services/penpot/restore-copy.yaml"
+SOURCES = {"bucket": "the live bucket penpot-assets, read with the key penpot-assets-read"}
+FORBIDDEN_RCLONE = {"sync", "move", "moveto", "delete", "deletefile", "purge", "rmdir", "rmdirs", "cleanup"}
 LIVE = {"database": "penpot", "namespace": "penpot", "bucket": "penpot-assets"}
 RESTORE = {"database": "penpot_restore", "namespace": "penpot-restore", "bucket": "penpot-restore"}
 KEY = "penpot-restore"
@@ -239,6 +249,37 @@ def bucket_create(secret_file):
     print(f"bucket {RESTORE['bucket']} and key {KEY} created (read and write, quota of {LIVE['bucket']}); the key is in {secret_file}")
 
 
+def copy_job(source):
+    """The assets step: the Job template, checked against what the exercise may do."""
+    if source not in SOURCES:
+        raise Refused(f"the assets source is one of {sorted(SOURCES)} (got {source!r}); the copy volume of option B "
+                      "comes once the operator has decided on B")
+    docs = load(COPY_JOB)
+    if len(docs) != 1 or docs[0].get("kind") != "Job":
+        raise Refused(f"{COPY_JOB}: expected one Job")
+    job = docs[0]
+    if job["metadata"].get("namespace") != RESTORE["namespace"]:
+        raise Refused(f"the copy Job runs in {RESTORE['namespace']} only")
+    pod = job["spec"]["template"]["spec"]
+    (container,) = pod["containers"]
+    args = [str(a) for a in container.get("args") or []]
+    if not args or args[0] != "copy" or FORBIDDEN_RCLONE & set(args):
+        raise Refused(f"the copy Job runs rclone copy and nothing that deletes (args {args})")
+    remotes = [a for a in args if ":" in a and not a.startswith("-")]
+    if remotes != [f"source:{LIVE['bucket']}", f"target:{RESTORE['bucket']}"]:
+        raise Refused(f"the copy goes from source:{LIVE['bucket']} to target:{RESTORE['bucket']} only (got {remotes})")
+    refs = {e["name"]: secret_of(e) for e in container.get("env") or [] if secret_of(e)}
+    for name, secret in refs.items():
+        wanted = "penpot-restore-source" if name.startswith("RCLONE_CONFIG_SOURCE_") else "penpot-s3"
+        if not name.startswith(("RCLONE_CONFIG_SOURCE_", "RCLONE_CONFIG_TARGET_")) or secret != wanted:
+            raise Refused(f"{name} reads the Secret {secret}: the source key is penpot-restore-source, the target's penpot-s3")
+    if sorted(refs.values()) != sorted(["penpot-restore-source"] * 2 + ["penpot-s3"] * 2):
+        raise Refused("the copy Job needs both keys of both remotes, and nothing else")
+    if pod.get("automountServiceAccountToken") is not False:
+        raise Refused("the copy Job gets no ServiceAccount token")
+    return docs
+
+
 def list_keys(s3, bucket):
     from xml.etree import ElementTree
     keys, token = [], None
@@ -365,6 +406,9 @@ def main(argv):
             return 0
         if argv[:1] == ["bucket-create"] and len(argv) == 2:
             bucket_create(argv[1])
+            return 0
+        if argv[:1] == ["copy-job"] and len(argv) == 2:
+            sys.stdout.write(yaml.safe_dump_all(copy_job(argv[1]), sort_keys=False))
             return 0
         if argv == ["bucket-delete"]:
             bucket_delete()
