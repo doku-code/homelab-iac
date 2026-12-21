@@ -284,6 +284,12 @@ components:
   pin: 'image: docker\.io/rclone/rclone:(?P<version>[^@\s]+)@sha256:'
   dep: docker.io/rclone/rclone
   constraint: not deployed by Argo CD; applied by the exercise in its throwaway namespace, so a new version is proven by the next run of the exercise (docs/guides/penpot.md)
+- component: Penpot assets copy, its marker's one-off Job (rclone)
+  runs: k3s (penpot, only during make penpot-assets-copy-init)
+  file: services/penpot/assets-copy-init.yaml
+  pin: 'image: docker\.io/rclone/rclone:(?P<version>[^@\s]+)@sha256:'
+  dep: docker.io/rclone/rclone
+  constraint: not deployed by Argo CD; the same image as the copy's CronJobs (tests/penpot.py checks it), in the same pull request; run once per dataset, so a new version is proven by the next run of the target, if any (docs/guides/penpot.md)
 - component: Penpot assets copy and its check (rclone)
   runs: k3s (penpot, CronJobs penpot-assets-copy and penpot-assets-verify)
   file: services/penpot/assets-backup.yaml

@@ -573,6 +573,22 @@
    "risk": "ordinary"
   },
   {
+   "app": null,
+   "class": null,
+   "component": "Penpot assets copy, its marker's one-off Job (rclone)",
+   "constraint": true,
+   "deps": [
+    "docker.io/rclone/rclone"
+   ],
+   "desired": "1.76.1",
+   "files": [
+    "services/penpot/assets-copy-init.yaml"
+   ],
+   "id": "penpot-assets-copy-its-marker-s-one-off-job-rclone",
+   "image": null,
+   "risk": "ordinary"
+  },
+  {
    "app": "penpot",
    "class": null,
    "component": "Penpot assets copy and its check (rclone)",
