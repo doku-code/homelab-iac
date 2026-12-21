@@ -355,6 +355,10 @@
           "field": "related_decisions"
         },
         {
+          "from": "GUIDE-penpot-project-onboarding",
+          "field": "related"
+        },
+        {
           "from": "GUIDE-plane-decommissioning",
           "field": "related"
         },
@@ -2130,6 +2134,10 @@
           "field": "related"
         },
         {
+          "from": "GUIDE-penpot-project-onboarding",
+          "field": "related"
+        },
+        {
           "from": "GUIDE-plane",
           "field": "related"
         },
@@ -2739,6 +2747,10 @@
         },
         {
           "from": "GUIDE-penpot",
+          "field": "related"
+        },
+        {
+          "from": "GUIDE-penpot-project-onboarding",
           "field": "related"
         },
         {
@@ -8242,7 +8254,8 @@
           "ADR-021",
           "ADR-023",
           "GUIDE-openproject",
-          "GUIDE-garage"
+          "GUIDE-garage",
+          "GUIDE-penpot-project-onboarding"
         ],
         "source_paths": [
           "services/penpot/values.yaml",
@@ -8256,7 +8269,91 @@
           "tests/penpot.py"
         ]
       },
-      "backrefs": []
+      "backrefs": [
+        {
+          "from": "GUIDE-penpot-project-onboarding",
+          "field": "related"
+        }
+      ]
+    },
+    {
+      "id": "GUIDE-penpot-project-onboarding",
+      "title": "Penpot project onboarding: an independent project's identity, MCP key and Claude Code client",
+      "summary": "How an independent project uses the shared Penpot over MCP: team, automation identity, key in its own Phase application, Claude Code entry, validation, rotation",
+      "importance": 3,
+      "lifecycle": "active",
+      "topics": [
+        "penpot",
+        "mcp",
+        "claude-code",
+        "automation-identity",
+        "mcp-key",
+        "phase",
+        "plugin",
+        "validation",
+        "troubleshooting",
+        "key-rotation"
+      ],
+      "applies_to": [],
+      "source_paths": [
+        "services/penpot/values.yaml",
+        "docs/guides/penpot.md",
+        "tests/penpot.py"
+      ],
+      "last_verified": null,
+      "review_after": null,
+      "type": "guide",
+      "status": "current",
+      "path": "docs/guides/penpot-project-onboarding.md",
+      "tags": [
+        "guide",
+        "penpot",
+        "mcp",
+        "claude-code",
+        "phase",
+        "onboarding"
+      ],
+      "component": null,
+      "technology": null,
+      "priority": null,
+      "milestone": null,
+      "source": null,
+      "version": null,
+      "headings": [
+        "Penpot project onboarding",
+        "How the MCP integration works (2.20.0)",
+        "1. A Penpot team for the project",
+        "2. The project's automation identity",
+        "3. The MCP key",
+        "4. Storing the key in the project's Phase application",
+        "5. The Claude Code client entry",
+        "6. Activating the plugin in a tab",
+        "7. Validation in five levels",
+        "Troubleshooting",
+        "Recovery",
+        "Rotation and revocation",
+        "Unattended operation",
+        "What this setup does not give"
+      ],
+      "relations": {
+        "related": [
+          "GUIDE-penpot",
+          "ADR-004",
+          "ADR-017",
+          "ADR-021"
+        ],
+        "source_paths": [
+          "services/penpot/values.yaml",
+          "docs/guides/penpot.md",
+          "tests/penpot.py"
+        ]
+      },
+      "backrefs": [
+        {
+          "from": "GUIDE-penpot",
+          "field": "related"
+        }
+      ]
     },
     {
       "id": "GUIDE-plane",
@@ -26059,6 +26156,7 @@
       "GUIDE-openproject-structure",
       "GUIDE-operating-system-patching",
       "GUIDE-penpot",
+      "GUIDE-penpot-project-onboarding",
       "GUIDE-plane",
       "GUIDE-plane-decommissioning",
       "GUIDE-postgresql-backups",
@@ -26504,6 +26602,7 @@
     ],
     "claude-code": [
       "GUIDE-engineering-orchestration",
+      "GUIDE-penpot-project-onboarding",
       "REF-claude-code-2-1-335-cleanupperioddays-and-what-bounds-a-work",
       "REF-zed-remote-development-and-claude-code-remote-control",
       "TASK-047"
@@ -26807,6 +26906,7 @@
       "GUIDE-openproject-structure",
       "GUIDE-operating-system-patching",
       "GUIDE-penpot",
+      "GUIDE-penpot-project-onboarding",
       "GUIDE-plane",
       "GUIDE-plane-decommissioning",
       "GUIDE-postgresql-backups",
@@ -27051,6 +27151,7 @@
     "mcp": [
       "ADR-027",
       "GUIDE-penpot",
+      "GUIDE-penpot-project-onboarding",
       "INV-penpot-2-20-deployment-readiness",
       "REF-openproject-18-0-1-helm-chart-15-0-0-external-postgresql-gar",
       "TASK-096"
@@ -27164,6 +27265,9 @@
     "oidc": [
       "GUIDE-penpot"
     ],
+    "onboarding": [
+      "GUIDE-penpot-project-onboarding"
+    ],
     "openproject": [
       "ADR-027",
       "ADR-030",
@@ -27270,6 +27374,7 @@
     ],
     "penpot": [
       "GUIDE-penpot",
+      "GUIDE-penpot-project-onboarding",
       "INV-penpot-2-20-deployment-readiness"
     ],
     "performance": [
@@ -27298,6 +27403,7 @@
     "phase": [
       "ADR-004",
       "GUIDE-map-identity",
+      "GUIDE-penpot-project-onboarding",
       "REF-helm-charts-bundled-data-services",
       "TASK-019",
       "TASK-043"
