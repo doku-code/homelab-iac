@@ -35,6 +35,9 @@ keys:
   # Penpot's assets (#683): one key, read and write on its bucket, nothing else; no CORS rule (the browser never talks
   # to Garage: Penpot's frontend follows the presigned redirect itself).
   penpot-assets: {store: /penpot}
+  # Penpot's assets, read only (#685): the hourly copy to backup-pool (services/penpot/assets-backup.yaml) and its daily
+  # check read with it, and the restore exercise when it copies the live bucket (PENPOT_RESTORE_ASSETS_FROM=bucket).
+  penpot-assets-read: {store: /penpot}
   # PostgreSQL native backups (TASK-070, docs/guides/postgresql-backups.md), two keys on the one bucket doku-pg-backup.
   # Store path /postgresql: a bootstrap path of the recovery bundle, so restoring the cluster never needs Phase, whose
   # own database is in these backups.
@@ -72,6 +75,7 @@ buckets:
   penpot-assets:
     grants:
       penpot-assets: [read, write]
+      penpot-assets-read: [read]
     quota:
       max_size: 21474836480
   # PostgreSQL (TASK-070). 40 GiB of the 120 GiB data quota, sized in the guide ("Sizing"): two full backups, a week

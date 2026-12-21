@@ -1,7 +1,9 @@
 # Penpot under Argo CD (#683): the pinned official chart with the values from this repository, plus the manifests of
-# services/penpot/access.yaml (namespace, route, Valkey, network policies). The Secrets penpot-secrets,
-# penpot-database, penpot-valkey, penpot-s3 and penpot-oidc are not in Git: `make penpot-secrets` writes them from the
-# secret store before this file is applied (docs/guides/penpot.md, "Deployment runbook").
+# services/penpot/access.yaml (namespace, route, Valkey, network policies) and services/penpot/assets-backup.yaml (the
+# copy of the assets on the NAS, #685). Never restore-copy.yaml: the restore exercise applies it in its own namespace.
+# The Secrets penpot-secrets, penpot-database, penpot-valkey, penpot-s3, penpot-oidc and penpot-assets-read are not in
+# Git: `make penpot-secrets` writes them from the secret store before this file is applied (docs/guides/penpot.md,
+# "Deployment runbook").
 apiVersion: argoproj.io/v1alpha1
 kind: Application
 metadata:
@@ -27,7 +29,7 @@ spec:
       targetRevision: main
       path: services/penpot
       directory:
-        include: access.yaml
+        include: "{access.yaml,assets-backup.yaml}"
   syncPolicy:
     # A change merged on main is applied; a change made by hand in the cluster is reverted. Nothing is deleted
     # automatically: removing an object from Git leaves it in the cluster until a person prunes it.

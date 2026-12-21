@@ -1,0 +1,58 @@
+# The marker of Penpot's assets copy (#685, review round 4; docs/guides/penpot.md, "Putting the copy in place"): a
+# one-off Job that make penpot-assets-copy-init applies once, after the NAS apply created the dataset and the claim
+# penpot-assets-copy is Bound, then deletes. Never applied by Argo CD (the application penpot includes access.yaml and
+# assets-backup.yaml only).
+#
+# It runs the copy's own script (the ConfigMap penpot-assets-copy of assets-backup.yaml) in its init mode: the marker
+# .penpot-assets-copy is written only when the mounted filesystem's size is the dataset's quota (COPY_QUOTA_KIB, 50 GiB
+# as services/truenas/storage.yaml declares it; tests/penpot.py checks they agree), proof that the child dataset is
+# what is mounted and not the parent's directory, and the directory is empty. No key: it reads no bucket.
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: penpot-assets-copy-init
+  namespace: penpot
+  labels: {app.kubernetes.io/name: penpot-assets-copy-init, app.kubernetes.io/part-of: penpot}
+spec:
+  backoffLimit: 0
+  activeDeadlineSeconds: 600
+  ttlSecondsAfterFinished: 3600
+  template:
+    metadata:
+      labels: {app.kubernetes.io/name: penpot-assets-copy-init, app.kubernetes.io/part-of: penpot}
+    spec:
+      restartPolicy: Never
+      automountServiceAccountToken: false
+      enableServiceLinks: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 65534
+        runAsGroup: 65534
+        seccompProfile: {type: RuntimeDefault}
+      containers:
+        - name: rclone
+          image: docker.io/rclone/rclone:1.76.1@sha256:62dae32d3bf7a5d665b6bdb184ae8a154f94a4ef3481de0172d9f25768166134
+          command: [/bin/sh, /opt/assets-copy/assets-copy.sh]
+          args: [init]
+          env:
+            - {name: HOME, value: /tmp}
+            - {name: COPY_ROOT, value: /copy}
+            - {name: COPY_QUOTA_KIB, value: "52428800"}  # 50 GiB
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities: {drop: [ALL]}
+          resources:
+            requests: {cpu: 10m, memory: 16Mi}
+            limits: {memory: 64Mi}
+          volumeMounts:
+            - {name: script, mountPath: /opt/assets-copy, readOnly: true}
+            - {name: tmp, mountPath: /tmp}
+            - {name: copy, mountPath: /copy}
+      volumes:
+        - name: script
+          configMap: {name: penpot-assets-copy}
+        - name: tmp
+          emptyDir: {sizeLimit: 16Mi}
+        - name: copy
+          persistentVolumeClaim: {claimName: penpot-assets-copy}

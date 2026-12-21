@@ -12,6 +12,9 @@
 #    itself goes with make disposable-vm-down.
 #
 # drill_target_time (POSTGRESQL_RESTORE_TARGET): a point in time to recover to instead of the newest backup's end.
+# drill_dump_database and drill_dump_dest (the restore exercise of an application, e.g. make penpot-restore-exercise):
+# after the proof, that one database is dumped from the restored copy (pg_dump custom archive) and fetched to
+# drill_dump_dest on the controller, under .local/ (git-ignored); the copy on the VM is removed with the rest.
 - name: Read the newest backup and its marker on the primary
   hosts: postgresql
   become: true
@@ -80,6 +83,9 @@
     drill_s3_key_secret: "{{ lookup('ansible.builtin.env', 'DOKU_PG_BACKUP_READ_SECRET_ACCESS_KEY') }}"
     drill_bin: /usr/lib/postgresql/18/bin
     drill_socket: /run/postgresql-drill
+    drill_dump_database: ""
+    drill_dump_dest: ""
+    drill_dump_file: /var/tmp/drill-dump.dump
   pre_tasks:
     - name: Require what the primary answered (the backup to restore and its marker)
       ansible.builtin.assert:
@@ -110,6 +116,17 @@
           (ansible_facts.mounts | selectattr('mount', 'equalto', '/') | first).size_available
           > (drill_expected.database_bytes | int) * 2 + 2147483648
         fail_msg: "The backup holds {{ (drill_expected.database_bytes | int / 1073741824) | round(1) }} GiB; take a bigger VM (DISPOSABLE_SIZE=medium)."
+
+    - name: Require a dump's database name and a destination under .local/, or neither
+      ansible.builtin.assert:
+        that:
+          - (drill_dump_database | length == 0) == (drill_dump_dest | length == 0)
+          - drill_dump_database | length == 0 or drill_dump_database is match('^[a-z_][a-z0-9_]{0,62}$')
+          - drill_dump_dest | length == 0 or drill_dump_dest is match('^/.+/\\.local/[^ ]+\\.dump$')
+          - drill_dump_dest is not search('(^|/)\\.\\.(/|$)')
+        fail_msg: >-
+          drill_dump_database (a database name) and drill_dump_dest (a .dump path under .local/, without ..) go
+          together.
   tasks:
     - name: Create the postgresql-common configuration directory
       ansible.builtin.file:
@@ -273,6 +290,28 @@
               restore drill passed: backup {{ drill_expected.label }} ({{ drill_expected.type }}), marker {{ drill_marker.stdout }},
               {{ drill_databases.stdout_lines | length }} databases read
 
+        - name: Require the database to dump among the restored ones
+          ansible.builtin.assert:
+            that:
+              - drill_dump_database in drill_databases.stdout_lines
+            fail_msg: "{{ drill_dump_database }} is not in the restored copy ({{ drill_databases.stdout_lines | join(', ') }})"
+          when: drill_dump_database | length > 0
+
+        - name: Dump {{ drill_dump_database }} from the restored copy
+          ansible.builtin.command:
+            argv: ["{{ drill_bin }}/pg_dump", -h, "{{ drill_socket }}", -p, "5433", -d, "{{ drill_dump_database }}",
+                   --format=custom, -f, "{{ drill_dump_file }}"]
+          become_user: postgres
+          changed_when: true
+          when: drill_dump_database | length > 0
+
+        - name: Fetch the dump to the controller
+          ansible.builtin.fetch:
+            src: "{{ drill_dump_file }}"
+            dest: "{{ drill_dump_dest }}"
+            flat: true
+          when: drill_dump_database | length > 0
+
       always:
         - name: Stop the restored copy
           ansible.builtin.command:
@@ -295,6 +334,7 @@
             - "{{ pgbackrest_pg_path }}"
             - /var/spool/pgbackrest
             - "{{ drill_socket }}"
+            - "{{ drill_dump_file }}"
 
         - name: Confirm the clean-up
           ansible.builtin.stat:

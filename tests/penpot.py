@@ -17,13 +17,18 @@
 No cluster, no network beyond the chart download (and only where helm is installed).
 """
 import hashlib
+import http.server
+import importlib.util
 import json
 import os
 import re
+import shutil
 import stat
 import subprocess
 import sys
 import tempfile
+import threading
+import time
 from pathlib import Path
 
 import yaml
@@ -49,7 +54,8 @@ FLAGS = {"disable-registration", "enable-login-with-password", "enable-login-wit
 SECRET_ENV = re.compile(r"PASSWORD|SECRET|_KEY$|_KEY_ID$|ACCESS_KEY|DATABASE_URI|REDIS_URI")
 SYNTHETIC = {"PENPOT_SECRET_KEY": "k" * 64, "PENPOT_VALKEY_PASSWORD": "v" * 40, "PG_APP_PENPOT_PASSWORD": "p" * 40,
              "PENPOT_ASSETS_ACCESS_KEY_ID": "GKsyntheticaccesskey", "PENPOT_ASSETS_SECRET_ACCESS_KEY": "s" * 64,
-             "SSO_PENPOT_CLIENT_SECRET": "o" * 48}
+             "SSO_PENPOT_CLIENT_SECRET": "o" * 48, "PENPOT_ASSETS_READ_ACCESS_KEY_ID": "GKsyntheticreadkey",
+             "PENPOT_ASSETS_READ_SECRET_ACCESS_KEY": "r" * 64}
 
 
 def load_all(path):
@@ -84,7 +90,8 @@ def pins():
     assert (chart["repoURL"], chart["chart"], chart["targetRevision"]) == (make_var("PENPOT_REPO"), "penpot", make_var("PENPOT_CHART_VERSION"))
     assert chart["targetRevision"] == "1.17.0", "the chart #682 assessed (appVersion 2.20.0)"
     assert chart["helm"] == {"releaseName": "penpot", "valueFiles": ["$values/services/penpot/values.yaml"]} and ref["ref"] == "values"
-    assert manifests["path"] == "services/penpot" and manifests["directory"] == {"include": "access.yaml"}, "only access.yaml is applied"
+    assert manifests["path"] == "services/penpot" and manifests["directory"] == {"include": "{access.yaml,assets-backup.yaml}"}, \
+        "access.yaml and the assets copy (#685); never restore-copy.yaml"
     assert app["spec"]["destination"]["namespace"] == "penpot"
     assert app["spec"]["syncPolicy"]["automated"] == {"prune": False, "selfHeal": True}
     data = values()
@@ -223,8 +230,10 @@ def referenced_secrets(data):
               config["redis"]["existingSecret"]: set(config["redis"]["secretKeys"].values()),
               config["objectsStorage"]["s3"]["existingSecret"]: set(config["objectsStorage"]["s3"]["secretKeys"].values()),
               config["providers"]["existingSecret"]: set(config["providers"]["secretKeys"].values())}
-    for doc in load_all(DIR / "access.yaml"):
-        for container in (doc.get("spec", {}).get("template", {}).get("spec", {}).get("containers") or []):
+    for doc in load_all(DIR / "access.yaml") + load_all(DIR / "assets-backup.yaml"):
+        spec = doc.get("spec", {})
+        pod = (spec.get("jobTemplate", {}).get("spec", {}) if doc.get("kind") == "CronJob" else spec).get("template", {}).get("spec", {})
+        for container in (pod.get("containers") or []):
             for env in container.get("env") or []:
                 ref = env.get("valueFrom", {}).get("secretKeyRef")
                 if ref:
@@ -262,7 +271,7 @@ def make_targets(data):
     assert "secrets.token_hex(32)" in compat and "PENPOT_SECRET_KEY" not in compat and "PG_APP_PENPOT_PASSWORD" not in compat, "nothing from the store"
     assert "REDISCLI_AUTH=" in compat and "-a " not in compat, "the Valkey password never in argv"
     assert recipe("penpot-compat").lstrip().splitlines()[1].strip().startswith('@test "$(PENPOT_COMPAT_DATABASE)" = penpot_compat ||')
-    assert recipe("penpot-compat-drop").rstrip().endswith("-e penpot_compat_action=drop")
+    assert recipe("penpot-compat-drop").rstrip().endswith("-e penpot_scratch_name=penpot_compat -e penpot_scratch_action=drop")
     admin = recipe("penpot-admin")
     assert "$(PENPOT_ONEOFF) admin" in admin and "< <(printf '%s\\n' \"$$PENPOT_ADMIN_PASSWORD\")" in admin, "the password on stdin"
     assert "-p " not in admin and "--password" not in admin, "never on a command line"
@@ -273,6 +282,9 @@ def make_targets(data):
     assert "no Authentik account holds" in (ROOT / "Makefile").read_text().split("PENPOT_ADMIN_EMAIL ?=")[0][-600:], \
         "an OIDC sign-in is matched to a profile by its address (app.auth.oidc)"
     compat_database()
+    restore_drill_dump()
+    restore_script()
+    restore_targets()
 
     wanted = referenced_secrets(data)
     base = {"PATH": os.environ.get("PATH", "/usr/bin:/bin"), "HOME": os.environ.get("HOME", "/nonexistent")}
@@ -299,7 +311,7 @@ def make_targets(data):
         for namespace in ("penpot",):
             result, applied, lines = run({})
             assert result.returncode == 0, result.stderr
-            assert result.stdout.strip().splitlines()[-1] == f"secrets penpot-secrets penpot-database penpot-valkey penpot-s3 penpot-oidc applied in {namespace}"
+            assert result.stdout.strip().splitlines()[-1] == f"secrets penpot-secrets penpot-database penpot-valkey penpot-s3 penpot-oidc penpot-assets-read applied in {namespace}"
             for value in SYNTHETIC.values():
                 assert value not in lines and value not in result.stdout + result.stderr, "a value on a command line or in the output"
             secrets = {}
@@ -316,6 +328,8 @@ def make_targets(data):
             assert secrets["penpot-valkey"]["uri"] == f"redis://:{SYNTHETIC['PENPOT_VALKEY_PASSWORD']}@penpot-valkey:6379/0"
             assert secrets["penpot-oidc"] == {"client-id": "penpot", "client-secret": SYNTHETIC["SSO_PENPOT_CLIENT_SECRET"]}
             assert secrets["penpot-s3"] == {"access-key-id": SYNTHETIC["PENPOT_ASSETS_ACCESS_KEY_ID"], "secret-access-key": SYNTHETIC["PENPOT_ASSETS_SECRET_ACCESS_KEY"]}
+            assert secrets["penpot-assets-read"] == {"access-key-id": SYNTHETIC["PENPOT_ASSETS_READ_ACCESS_KEY_ID"],
+                                                     "secret-access-key": SYNTHETIC["PENPOT_ASSETS_READ_SECRET_ACCESS_KEY"]}, "the read-only key only"
         # Refusals before anything is written: no approval, a missing value, a value with a character the env file
         # would misread, another namespace.
         for extra, why in (({"PENPOT_SECRETS_APPROVED": None}, "Approve writing the Penpot Secrets"),
@@ -328,7 +342,7 @@ def make_targets(data):
         assert result.returncode != 0 and not applied and "make argocd-access ARGOCD_ACCESS_APPROVED=yes first" in result.stderr
         result, applied, lines = run({"PENPOT_DEPLOY_APPROVED": "yes"}, "penpot-deploy")
         assert result.returncode == 0, result.stderr
-        assert [a["args"][-1] for a in applied][-1] == "services/argocd/apps/penpot.yaml" and len(applied) == 7, "namespace, five Secrets, the application"
+        assert [a["args"][-1] for a in applied][-1] == "services/argocd/apps/penpot.yaml" and len(applied) == 8, "namespace, six Secrets, the application"
         assert '"wait"' in lines and "application/penpot" in lines
         assert "preflight: ok, stubbed --values services/penpot/values.yaml --key backend.resources.requests.memory" in result.stdout
         # The compatibility check never on the database penpot: refused before any tool runs.
@@ -338,13 +352,18 @@ def make_targets(data):
 
 
 def compat_database():
-    """ansible/playbooks/penpot-compat-database.yml: penpot_compat only, created as an application login, dropped whole."""
-    (play,) = yaml.safe_load((ROOT / "ansible/playbooks/penpot-compat-database.yml").read_text())
-    assert play["hosts"] == "postgresql" and play["vars"]["penpot_compat_name"] == "penpot_compat"
+    """ansible/playbooks/penpot-scratch-database.yml: penpot_compat or penpot_restore only, created as an application
+    login, loaded (penpot_restore only) from a dump under .local/penpot-restore/ with every object owned by the scratch
+    role, the dump removed from the primary pass or fail, dropped whole."""
+    path = ROOT / "ansible/playbooks/penpot-scratch-database.yml"
+    (play,) = yaml.safe_load(path.read_text())
+    assert play["hosts"] == "postgresql" and play["vars"]["penpot_scratch_name"] == "", "no default name: the target names it"
     assert "../roles/patroni_postgresql/defaults/main.yml" in play["vars_files"], "the group the pg_hba rule names, from the role"
     tasks = {t["name"]: t for t in play["tasks"]}
     guard = tasks["Refuse an unknown action or another database"]["ansible.builtin.assert"]["that"]
-    assert "penpot_compat_name == 'penpot_compat'" in guard and "penpot_compat_action in ['create', 'drop']" in guard
+    assert "penpot_scratch_name in ['penpot_compat', 'penpot_restore']" in guard
+    assert "penpot_scratch_action in ['create', 'load', 'drop']" in guard
+    assert "penpot_scratch_action != 'load' or penpot_scratch_name == 'penpot_restore'" in guard
     on_primary = [t for t in play["tasks"] if "community.postgresql" in " ".join(t)]
     assert on_primary and all("inventory_hostname == pgbackrest_leaders[0]" in t["when"] for t in on_primary), "the primary only"
     assert all(t.get("no_log") for t in on_primary if "password" in str(t)), "the password never logged"
@@ -352,9 +371,822 @@ def compat_database():
     assert role["role_attr_flags"] == "LOGIN,NOSUPERUSER,NOCREATEDB,NOCREATEROLE,NOREPLICATION"
     assert tasks["Mark it as an application login"]["community.postgresql.postgresql_membership"]["groups"] == ["{{ postgresql_app_group }}"]
     drop = tasks["Drop the database, ending its connections"]["community.postgresql.postgresql_db"]
-    assert drop["state"] == "absent" and drop["force"] is True and drop["name"] == "{{ penpot_compat_name }}"
+    assert drop["state"] == "absent" and drop["force"] is True and drop["name"] == "{{ penpot_scratch_name }}"
     assert tasks["Drop the role"]["community.postgresql.postgresql_user"]["state"] == "absent"
-    assert "penpot\"" not in (ROOT / "ansible/playbooks/penpot-compat-database.yml").read_text()
+    where = tasks["Require the dump, the file to inventory and where the inventory goes, under .local/penpot-restore/"]
+    assert where["delegate_to"] == "localhost" and where["when"] == "penpot_scratch_action == 'load'"
+    assert any(r"\\.local/penpot-restore/[^/]+\\.dump$" in c for c in where["ansible.builtin.assert"]["that"])
+    load = tasks["Load the dump and inventory the synthetic file"]
+    assert load["when"] == "penpot_scratch_action == 'load' and inventory_hostname == pgbackrest_leaders[0]"
+    steps = {t["name"]: t for t in load["block"]}
+    restore = steps["Restore the dump into {{ penpot_scratch_name }}"]["ansible.builtin.command"]["argv"]
+    assert {"--no-owner", "--no-privileges", "--role={{ penpot_scratch_name }}", "--exit-on-error",
+            "--dbname={{ penpot_scratch_name }}"} <= set(restore), restore
+    read = steps["Read the synthetic file, its images and their storage objects"]["ansible.builtin.command"]["argv"]
+    assert "--dbname={{ penpot_scratch_name }}" in read and "ON_ERROR_STOP=1" in read
+    sql = read[-1]
+    assert not re.search(r"\b(INSERT|UPDATE|DELETE|DROP|ALTER|TRUNCATE|CREATE)\b", sql, re.I), "the inventory only reads"
+    assert ":'name'" in sql and "name={{ penpot_scratch_file }}" in read, "the file's name as a psql variable, quoted by psql"
+    assert [t["ansible.builtin.file"] for t in load["always"]] == [{"path": "{{ penpot_scratch_remote_dump }}", "state": "absent"}], \
+        "the dump leaves the primary, pass or fail"
+    assert play["vars"]["penpot_scratch_remote_dump"] == "{{ patroni_data_mount }}/{{ penpot_scratch_name }}.dump"
+    text = path.read_text()
+    assert "penpot\"" not in text and "name: penpot\n" not in text and "=penpot " not in text
+    # No .. in the controller's paths (a dump or an inventory outside .local/penpot-restore/).
+    dots = [c for c in where["ansible.builtin.assert"]["that"] if "is not search(" in c]
+    assert dots and refuses_dots(dots[0]), dots
+    # Room on the data disk (#685, review round 3): every member before the copy (the primary with the dump's copy too),
+    # the primary again before pg_restore; the copy is removed by the block's always when the second check fails.
+    order = [t["name"] for t in play["tasks"]]
+    assert order.index("Require one primary, named alike by every member that answered, and reachable") \
+        < order.index("Read the free space of the data disk on every member that answered") \
+        < order.index("Require room for the load on every member's data disk") < order.index("Load the dump and inventory the synthetic file")
+    # Round 4: one check over every member's figure (a member missing from it refuses), and the play stops for all
+    # hosts at the first failure, so no replica short of space drops out while the primary loads.
+    room_task = tasks["Require room for the load on every member's data disk"]
+    room = " ".join(room_task["ansible.builtin.assert"]["that"])
+    assert room_task["run_once"] is True and room_task["loop"] == "{{ groups['postgresql'] }}", "every member, in one check"
+    assert "hostvars[item].penpot_scratch_free.stdout_lines is defined" in room, "a member that did not answer refuses the load"
+    assert "penpot_scratch_space_factor" in room and "penpot_scratch_space_headroom" in room and "item == pgbackrest_leaders[0]" in room
+    assert play["any_errors_fatal"] is True
+    assert play["vars"]["penpot_scratch_space_factor"] >= 10 and play["vars"]["penpot_scratch_space_headroom"] >= 2 * 1024 ** 3
+    assert "/var/lib/postgresql" not in path.read_text(), "the role's patroni_data_mount, never a copy of its value"
+    df = tasks["Read the free space of the data disk on every member that answered"]["ansible.builtin.command"]["argv"]
+    assert df == ["df", "-P", "-B1", "--output=avail", "{{ patroni_data_mount }}"]
+    assert "when" in tasks["Read the free space of the data disk on every member that answered"]
+    names = [s["name"] for s in load["block"]]
+    assert names.index("Copy the dump to the primary, readable by postgres only") < names.index("Require room for the restored database before pg_restore") \
+        < names.index("Restore the dump into {{ penpot_scratch_name }}")
+
+
+def refuses_dots(condition):
+    """The playbooks' `x is not search('<regex>')` against .. as a path element: Jinja's search is Python's re.search."""
+    regex = re.search(r"is not search\('(.+)'\)", condition).group(1).replace("\\\\", "\\")
+    bad = ["/r/.local/../etc/x.dump", "/r/.local/penpot-restore/../x.dump", "../x.dump"]
+    good = ["/r/.local/penpot-restore/x.dump", "/r/.local/penpot-restore/a..b.dump"]
+    return all(re.search(regex, b) for b in bad) and not any(re.search(regex, g) for g in good)
+
+
+def restore_drill_dump():
+    """ansible/playbooks/restore-drill-postgresql.yml: the optional dump of one restored database, fetched under .local/,
+    removed from the VM with the rest of the drill."""
+    plays = yaml.safe_load((ROOT / "ansible/playbooks/restore-drill-postgresql.yml").read_text())
+    restore = plays[1]
+    assert restore["vars"]["drill_dump_database"] == "" and restore["vars"]["drill_dump_dest"] == "", "off unless asked"
+    pre = {t["name"]: t for t in restore["pre_tasks"]}
+    that = pre["Require a dump's database name and a destination under .local/, or neither"]["ansible.builtin.assert"]["that"]
+    assert any("\\.local/" in c for c in that) and any("[a-z_][a-z0-9_]{0,62}" in c for c in that)
+    (dots,) = [c for c in that if "is not search(" in c]
+    assert "drill_dump_dest" in dots and refuses_dots(dots), "a destination with .. is refused"
+    (block,) = [t for t in restore["tasks"] if "block" in t]
+    names = [t["name"] for t in block["block"]]
+    assert names.index("Prove the restore") < names.index("Require the database to dump among the restored ones") \
+        < names.index("Dump {{ drill_dump_database }} from the restored copy") < names.index("Fetch the dump to the controller"), \
+        "dumped only after the proof passed"
+    dump = block["block"][names.index("Dump {{ drill_dump_database }} from the restored copy")]["ansible.builtin.command"]["argv"]
+    assert "{{ drill_socket }}" in dump and "5433" in dump and "--format=custom" in dump, "from the restored copy on the VM"
+    removal = [t for t in block["always"] if t["name"] == "Remove the restored data, the key and the passphrase from the VM"][0]
+    assert "{{ drill_dump_file }}" in removal["loop"], "the dump leaves the VM, pass or fail"
+
+
+def restore_module():
+    spec = importlib.util.spec_from_file_location("penpot_restore", ROOT / "scripts/penpot-restore.py")
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+class FakeAdmin:
+    """Garage's admin API as far as the restore exercise uses it, recording every call."""
+
+    def __init__(self, buckets=(), keys=()):
+        self.buckets, self.keys, self.calls = [dict(b) for b in buckets], [dict(k) for k in keys], []
+
+    def call(self, endpoint, query=None, body=None):
+        self.calls.append((endpoint, query, body))
+        if endpoint == "ListBuckets":
+            return self.buckets
+        if endpoint == "ListKeys":
+            return self.keys
+        if endpoint == "CreateKey":
+            self.keys.append({"id": "GKrestore", "name": body["name"]})
+            return {"accessKeyId": "GKrestore", "secretAccessKey": "z" * 64}
+        if endpoint == "CreateBucket":
+            self.buckets.append({"id": "b-restore", "globalAliases": [body["globalAlias"]]})
+            return {"id": "b-restore"}
+        if endpoint == "GetKeyInfo":
+            return {"accessKeyId": query["id"], "secretAccessKey": "z" * 64}
+        return {}
+
+
+def restore_script():
+    """scripts/penpot-restore.py: every refusal path of the restore exercise, the manifests, the bucket's lifecycle."""
+    module = restore_module()
+    # The names: the live ones refused one by one, anything but the restore names refused, the restore names accepted.
+    good = ("penpot_restore", "penpot-restore", "penpot-restore")
+    for position, live in ((0, "penpot"), (1, "penpot"), (2, "penpot-assets")):
+        names = list(good)
+        names[position] = live
+        result = reaper.run([sys.executable, str(ROOT / "scripts/penpot-restore.py"), "guard", *names], capture_output=True, text=True)
+        assert result.returncode == 1 and "is the live one" in result.stderr, (names, result.stderr)
+    for position, other in ((0, "penpot_compat"), (1, "penpot-compat"), (2, "penpot-assets-copy")):
+        names = list(good)
+        names[position] = other
+        try:
+            module.guard(*names)
+        except module.Refused as error:
+            assert "must be" in str(error)
+        else:
+            raise AssertionError(f"accepted {names}")
+    module.guard(*good)
+    # The manifests: the namespace only, the restore bucket, the port-forward's address, no OIDC, no MCP, no token.
+    for uri in ("https://penpot.doku-lab.net", "http://penpot.example:9001", "http://localhost"):
+        try:
+            module.manifests(uri)
+        except module.Refused:
+            pass
+        else:
+            raise AssertionError(f"accepted the public address {uri}")
+    docs = module.manifests("http://localhost:9001")
+    kinds = [(d["kind"], d["metadata"]["name"]) for d in docs]
+    assert kinds == [("Namespace", "penpot-restore"), ("NetworkPolicy", "default-deny-ingress"), ("NetworkPolicy", "namespace-internal"),
+                     ("Deployment", "penpot-valkey"), ("Service", "penpot-valkey"), ("Deployment", "penpot-backend"),
+                     ("Service", "penpot-backend"), ("Deployment", "penpot-frontend"), ("Service", "penpot-frontend"),
+                     ("Service", "penpot-exporter")], kinds
+    assert all(d["metadata"].get("namespace", "penpot-restore") == "penpot-restore" for d in docs)
+    assert "selector" not in docs[-1]["spec"], "the exporter is a name the frontend resolves, nothing answers behind it"
+    for doc in docs:
+        if doc["kind"] != "Deployment":
+            continue
+        pod = doc["spec"]["template"]["spec"]
+        (container,) = pod["containers"]
+        env = {e["name"]: e for e in container.get("env") or []}
+        if doc["metadata"]["name"] != "penpot-valkey":
+            assert pod["automountServiceAccountToken"] is False and "serviceAccountName" not in pod
+            assert env["PENPOT_PUBLIC_URI"]["value"] == "http://localhost:9001"
+            flags = set(env["PENPOT_FLAGS"]["value"].split())
+            assert "enable-login-with-password" in flags and not flags & {"enable-login-with-oidc", "enable-oidc-registration", "enable-mcp"}
+            assert not [n for n in env if n.startswith(("PENPOT_OIDC_", "PENPOT_MCP_")) or n == "PENPOT_ADMIN_CONSOLE_URI"]
+        for item in env.values():
+            ref = item.get("valueFrom", {}).get("secretKeyRef")
+            assert not ref or ref["name"] in {"penpot-secrets", "penpot-database", "penpot-valkey", "penpot-s3"}, ref
+            assert "penpot.doku-lab.net" not in str(item.get("value", "")) and ".penpot.svc" not in str(item.get("value", ""))
+        if doc["metadata"]["name"] == "penpot-backend":
+            assert env["PENPOT_OBJECTS_STORAGE_S3_BUCKET"]["value"] == "penpot-restore"
+            assert env["PENPOT_SECRET_KEY"]["valueFrom"]["secretKeyRef"]["name"] == "penpot-secrets", "the live key, from the store"
+            assert container["readinessProbe"]["httpGet"]["path"] == "/readyz"
+    # The last line of defence: a document that points at a live resource is refused.
+    for mutate, why in ((lambda d: d[5]["metadata"].__setitem__("namespace", "penpot"), "namespace penpot"),
+                        (lambda d: d[5]["spec"]["template"]["spec"]["containers"][0]["env"].append(
+                            {"name": "X", "valueFrom": {"secretKeyRef": {"name": "penpot-oidc", "key": "client-secret"}}}), "Secret penpot-oidc"),
+                        (lambda d: module.set_env(d[5]["spec"]["template"]["spec"]["containers"][0], "PENPOT_OBJECTS_STORAGE_S3_BUCKET", "penpot-assets"), "bucket"),
+                        (lambda d: module.set_env(d[7]["spec"]["template"]["spec"]["containers"][0], "PENPOT_BACKEND_URI", "http://penpot-backend.penpot.svc:6060"), "live")):
+        copy_ = module.manifests("http://localhost:9001")
+        mutate(copy_)
+        try:
+            module.verify(copy_)
+        except module.Refused as error:
+            assert why.split()[-1] in str(error) or "live" in str(error), (why, error)
+        else:
+            raise AssertionError(f"verify accepted {why}")
+    # The bucket: created only under .local/penpot-restore/, never over a leftover, read and write, a 1 GiB quota.
+    local = Path(tempfile.mkdtemp(prefix="penpot-restore-")) / ".local/penpot-restore"
+    local.mkdir(parents=True)
+    quota = yaml.safe_load((ROOT / "services/garage/buckets.yaml").read_text())["buckets"]["penpot-assets"]["quota"]["max_size"]
+    for path in ("/tmp/key.env", str(local / "key.txt"), str(local.parent / "key.env")):
+        try:
+            module.bucket_create(path)
+        except module.Refused as error:
+            assert ".local/penpot-restore/" in str(error)
+        else:
+            raise AssertionError(path)
+    live = {"id": "b-live", "globalAliases": ["penpot-assets"]}
+    config = yaml.safe_load((ROOT / "services/garage/buckets.yaml").read_text())
+    for leftover in ({"buckets": [live, {"id": "b-old", "globalAliases": ["penpot-restore"]}]}, {"keys": [{"id": "GKold", "name": "penpot-restore"}]}):
+        fake = FakeAdmin(**leftover)
+        module.admin = lambda fake=fake: (None, fake, config)
+        try:
+            module.bucket_create(str(local / "key.env"))
+        except module.Refused as error:
+            assert "make penpot-restore-cleanup first" in str(error)
+        else:
+            raise AssertionError(leftover)
+        assert not [c for c in fake.calls if c[0].startswith(("Create", "Allow", "Update", "Delete"))], "nothing written"
+    fake = FakeAdmin(buckets=[live])
+    module.admin = lambda: (None, fake, config)
+    module.bucket_create(str(local / "key.env"))
+    assert stat.S_IMODE((local / "key.env").stat().st_mode) == 0o600 and "secret-access-key=" + "z" * 64 in (local / "key.env").read_text()
+    allow = [c for c in fake.calls if c[0] == "AllowBucketKey"][0][2]
+    assert allow == {"bucketId": "b-restore", "accessKeyId": "GKrestore", "permissions": {"read": True, "write": True}}, "never owner"
+    assert [c for c in fake.calls if c[0] == "UpdateBucket"][0][2]["quotas"] == {"maxSize": 1024 ** 3, "maxObjects": None}, \
+        "1 GiB: the two-thirds bound of Garage's capacity holds while the throwaway bucket exists"
+    assert quota > 1024 ** 3, "smaller than the live bucket's quota"
+    assert not [c for c in fake.calls if c[0] in ("CreateBucket", "AllowBucketKey") and "b-live" in json.dumps(c)]
+    # The deletion: refused for a bucket that also answers to the live name; otherwise emptied, removed, keys removed.
+    fake = FakeAdmin(buckets=[{"id": "b-live", "globalAliases": ["penpot-assets", "penpot-restore"]}], keys=[{"id": "GKrestore", "name": "penpot-restore"}])
+    module.admin = lambda: (None, fake, config)
+    try:
+        module.bucket_delete()
+    except module.Refused as error:
+        assert "left alone" in str(error)
+    else:
+        raise AssertionError("deleted a bucket that answers to penpot-assets")
+    assert not [c for c in fake.calls if c[0].startswith("Delete")]
+    deleted = []
+
+    class FakeS3:
+        def __init__(self, *args):
+            pass
+
+        def request(self, method, bucket, query=None):
+            assert bucket == "penpot-restore"
+            return 200, {}, b"<ListBucketResult><Contents><Key>a/1</Key></Contents><Contents><Key>b/2</Key></Contents></ListBucketResult>"
+
+        def delete(self, bucket, key):
+            assert bucket == "penpot-restore"
+            deleted.append(key)
+
+    real_module = module.module
+    module.module = lambda name, path: type("selftest", (), {"S3": FakeS3, "DEFAULT_URL": "https://s3.example", "DEFAULT_REGION": "garage"}) \
+        if name == "garage_selftest" else real_module(name, path)
+    fake = FakeAdmin(buckets=[live, {"id": "b-restore", "globalAliases": ["penpot-restore"]}],
+                     keys=[{"id": "GKrestore", "name": "penpot-restore"}, {"id": "GKlive", "name": "penpot-assets"}])
+    module.admin = lambda: (None, fake, config)
+    module.bucket_delete()
+    assert deleted == ["a/1", "b/2"]
+    removals = [(c[0], c[1]) for c in fake.calls if c[0].startswith("Delete")]
+    assert removals == [("DeleteBucket", {"id": "b-restore"}), ("DeleteKey", {"id": "GKrestore"})], removals
+    fake = FakeAdmin(buckets=[live])
+    module.admin = lambda: (None, fake, config)
+    module.bucket_delete()
+    assert not [c for c in fake.calls if c[0].startswith("Delete")], "nothing left: nothing removed"
+    # The check: against the port-forward only, with the test identity.
+    for url, env in (("https://penpot.doku-lab.net", {"PENPOT_RESTORE_TEST_EMAIL": "t@example", "PENPOT_RESTORE_TEST_PASSWORD": "x"}),
+                     ("http://localhost:9001", {})):
+        result = reaper.run([sys.executable, str(ROOT / "scripts/penpot-restore.py"), "check", url, "/nonexistent", "/nonexistent"],
+                            capture_output=True, text=True, env={"PATH": os.environ.get("PATH", "/usr/bin:/bin"), **env})
+        assert result.returncode == 1 and ("port-forward" in result.stderr or "PENPOT_RESTORE_TEST_EMAIL" in result.stderr), result.stderr
+
+
+def restore_targets():
+    """make penpot-restore-exercise and penpot-restore-cleanup, read from the Makefile (they reach the cluster, Garage
+    and the members, so the offline test reads their recipes): every refusal before anything runs, the cleanup armed
+    before anything is created and removing everything in order, pass or fail; values never on a command line."""
+    module = restore_module()
+    for name, value in (("PENPOT_RESTORE_DATABASE", "penpot_restore"), ("PENPOT_RESTORE_NAMESPACE", "penpot-restore"),
+                        ("PENPOT_RESTORE_BUCKET", "penpot-restore"), ("PENPOT_RESTORE_ASSETS_FROM", "copy")):
+        assert make_var(name) == value, name
+    module.guard(make_var("PENPOT_RESTORE_DATABASE"), make_var("PENPOT_RESTORE_NAMESPACE"), make_var("PENPOT_RESTORE_BUCKET"))
+    inputs = re.search(r"^PENPOT_RESTORE_INPUTS := ((?:.*\\\n)*.*)$", (ROOT / "Makefile").read_text(), re.M).group(1)
+    assert set(inputs.replace("\\", " ").split()) == {"PENPOT_SECRET_KEY", "PENPOT_ASSETS_READ_ACCESS_KEY_ID", "PENPOT_ASSETS_READ_SECRET_ACCESS_KEY",
+                                                      "GARAGE_ADMIN_TOKEN", "PENPOT_RESTORE_TEST_EMAIL", "PENPOT_RESTORE_TEST_PASSWORD",
+                                                      "$(POSTGRESQL_DRILL_SECRETS)"}, inputs
+    exercise = recipe("penpot-restore-exercise")
+    lines = [line.strip() for line in exercise.splitlines()]
+    first_action = next(i for i, line in enumerate(lines) if "$(POSTGRESQL_INVENTORY)" in line)
+    refusals = [
+        '@test "$(PENPOT_RESTORE_APPROVED)" = yes ||',
+        '@$(PENPOT_RESTORE) guard "$(PENPOT_RESTORE_DATABASE)" "$(PENPOT_RESTORE_NAMESPACE)" "$(PENPOT_RESTORE_BUCKET)"',
+        '@case "$(PENPOT_RESTORE_ASSETS_FROM)" in bucket|copy) ;;',
+        '@case "$(PENPOT_RESTORE_ASSETS_POINT)" in "") ;;',
+        '@case "$(DISPOSABLE_NAME)" in lab-disp-0[1-4]) ;;',
+        '@case "$(PENPOT_RESTORE_PORT)" in',
+        "@test -f .local/penpot-restore/expect.json ||",
+        "@for v in $(PENPOT_RESTORE_INPUTS); do test -n",
+        "@safe='^[A-Za-z0-9._~-]+$$'; for v in PENPOT_SECRET_KEY PENPOT_ASSETS_READ_ACCESS_KEY_ID PENPOT_ASSETS_READ_SECRET_ACCESS_KEY;",
+        # Review round 4: a volume left by an earlier run keeps its old claim's uid (the new claim would wait 1800 s).
+        '@pv="$$(kubectl --context doku-lab get persistentvolume penpot-restore-copy --ignore-not-found -o name)" ||',
+    ]
+    at = [next(i for i, line in enumerate(lines) if line.startswith(r)) for r in refusals]
+    assert at == sorted(at) and at[0] == 0 and at[-1] < first_action, "the approval first, then every refusal, all before any action"
+    body = exercise[exercise.index("$(POSTGRESQL_INVENTORY)"):]
+    armed = body.index("trap cleanup EXIT")
+    for step in ("postgresql-restore-drill", "database create;", "bucket-create", "create namespace", "copy-job", "manifests"):
+        assert armed < body.index(step), f"the cleanup is armed before {step}"
+    cleanup = body[body.index("cleanup() {"):armed]
+    order = ["kill \"$$pf\"", "logs \"$$w\"", "delete namespace \"$$ns\"", "delete persistentvolume penpot-restore-copy",
+             "$(PENPOT_RESTORE) bucket-delete", "database drop",
+             'rm -f "$$dump" "$$facts" "$$vars" "$$keyfile"', "exit $$rc"]
+    assert [cleanup.index(o) for o in order] == sorted(cleanup.index(o) for o in order), \
+        "port-forward stopped, logs saved, then the namespace, the copy's volume, the bucket, the database, the local files"
+    assert cleanup.count("rc=1;") == 4, "a namespace or a volume that stays, a bucket or a database left each fail the target"
+    assert "make penpot-restore-cleanup PENPOT_RESTORE_APPROVED=yes" in cleanup
+    # The database is read from the backup only, its dump goes under .local/, and the throwaway database is written.
+    assert "POSTGRESQL_RESTORE_DUMP_DATABASE=penpot POSTGRESQL_RESTORE_DUMP_DEST=\"$$dump\"" in body
+    assert 'dir="$(CURDIR)/.local/penpot-restore"' in body and 'dump="$$dir/penpot-$$run.dump"' in body
+    assert "-e penpot_scratch_name=$(PENPOT_RESTORE_DATABASE)" in body and "database load -e \"@$$vars\"" in body
+    assert "5432/$(PENPOT_RESTORE_DATABASE)?sslmode=require\\nusername=$(PENPOT_RESTORE_DATABASE)" in body
+    assert "5432/penpot?" not in body and "username=penpot\\n" not in body and "-n penpot " not in body
+    # The Secrets: the live secret key and the read-only key from the environment, the rest throwaway; never a literal.
+    assert body.count("create secret generic") == 5 and "--from-literal" not in body
+    assert "penpot-s3 --dry-run=client -o yaml --from-env-file=\"$$keyfile\"" in body, "the throwaway key from bucket-create's file"
+    assert "\"$$PENPOT_ASSETS_READ_ACCESS_KEY_ID\" \"$$PENPOT_ASSETS_READ_SECRET_ACCESS_KEY\"" in body and "penpot-restore-source" in body
+    assert "secrets.token_hex(32)" in body and "PG_APP_PENPOT_PASSWORD" not in body and "PENPOT_ASSETS_ACCESS_KEY_ID" not in body, \
+        "neither the live database's password nor the live bucket's write key"
+    assert "$(PENPOT_RESTORE) copy-job $(PENPOT_RESTORE_ASSETS_FROM) $(PENPOT_RESTORE_ASSETS_POINT) | kubectl --context doku-lab apply -f -" in body
+    assert make_var("PENPOT_RESTORE_ASSETS_POINT") == "", "no recovery point by default: current/ only"
+    assert '$(PENPOT_RESTORE) manifests "http://localhost:$(PENPOT_RESTORE_PORT)"' in body
+    assert body.index("wait job/penpot-restore-copy") < body.index("manifests \"http") < body.index("port-forward") < body.index(") check "), \
+        "assets copied, then Penpot, then the checks"
+    assert 'check "http://localhost:$(PENPOT_RESTORE_PORT)" "$$facts" .local/penpot-restore/expect.json' in body
+    assert body.count("mark \"") == 6 and "total $$(( $$(date +%s) - start )) s" in body, "every step timed, and the total"
+    assert 'if [ "$(PENPOT_RESTORE_HOLD)" = yes ]' in body and "read -r _ < /dev/tty" in body
+    # The way out: approval, the names, the token, then the four removals; nothing else.
+    out = recipe("penpot-restore-cleanup")
+    assert out.lstrip().startswith('@test "$(PENPOT_RESTORE_APPROVED)" = yes ||')
+    assert out.index("guard") < out.index("GARAGE_ADMIN_TOKEN") < out.index("delete namespace") \
+        < out.index("delete persistentvolume penpot-restore-copy --ignore-not-found") < out.index("bucket-delete") \
+        < out.index("penpot_scratch_action=drop")
+    assert out.count("kubectl") == 2 and "-e penpot_scratch_name=$(PENPOT_RESTORE_DATABASE)" in out
+
+    # The copy Job: the committed templates pass, one per source; every way to touch more is refused.
+    (job,) = module.copy_job("bucket")
+    script, volume, claim, from_copy = module.copy_job("copy")
+    assert [d["kind"] for d in (volume, claim)] == ["PersistentVolume", "PersistentVolumeClaim"]
+    assert "soft" in volume["spec"]["mountOptions"] and "ro" in volume["spec"]["mountOptions"], "read-only, and soft as the copy's own"
+    (copy_volume,) = load_all(ROOT / "services/storage/backup-copies.yaml")
+    assert volume["spec"]["nfs"]["path"] == copy_volume["spec"]["nfs"]["path"] and \
+        set(copy_volume["spec"]["mountOptions"]) <= set(volume["spec"]["mountOptions"]), "the same export, the same soft mount"
+    for one in (job, from_copy):
+        (container,) = one["spec"]["template"]["spec"]["containers"]
+        assert re.fullmatch(r"docker\.io/rclone/rclone:\d+\.\d+\.\d+@sha256:[0-9a-f]{64}", container["image"]), "pinned by digest"
+        assert container["securityContext"]["readOnlyRootFilesystem"] is True and one["spec"]["backoffLimit"] == 0
+        assert one["metadata"]["name"] == "penpot-restore-copy" and one["metadata"]["namespace"] == "penpot-restore"
+    (live_config,) = [d for d in load_all(DIR / "assets-backup.yaml") if d["kind"] == "ConfigMap"]
+    assert script["kind"] == "ConfigMap" and script["metadata"]["namespace"] == "penpot-restore" and script["data"] == live_config["data"], \
+        "the copy's own script, in the throwaway namespace"
+    (container,) = from_copy["spec"]["template"]["spec"]["containers"]
+    assert container["args"] == ["restore", "target:penpot-restore"]
+    assert module.copy_job("copy", "2026-12-20T031500Z")[-1]["spec"]["template"]["spec"]["containers"][0]["args"][-1] == "2026-12-20T031500Z"
+    for source, point in (("volume", ""), ("penpot-assets", ""), ("", ""), ("bucket", "2026-12-20T031500Z"), ("copy", "yesterday"),
+                          ("copy", "2026-12-20T03:15:00Z")):
+        try:
+            module.copy_job(source, point)
+        except module.Refused:
+            pass
+        else:
+            raise AssertionError((source, point))
+    original = module.COPY_JOB
+    tmp = Path(tempfile.mkdtemp(prefix="penpot-copy-")) / "job.yaml"
+    module.COPY_JOB = tmp
+
+    def refused(mutate, source="bucket", kind="Job"):
+        docs = list(yaml.safe_load_all(original.read_text()))
+        (doc,) = [d for d in docs if d["metadata"]["annotations"]["doku-lab.net/assets-from"] == source and d["kind"] == kind]
+        mutate(doc)
+        tmp.write_text(yaml.safe_dump_all(docs))
+        try:
+            module.copy_job(source)
+        except module.Refused:
+            return True
+        return False
+
+    def pod(doc):
+        return doc["spec"]["template"]["spec"]
+
+    def args(doc):
+        return pod(doc)["containers"][0]["args"]
+
+    def env(doc, name):
+        return [e for e in pod(doc)["containers"][0]["env"] if e["name"] == name][0]
+
+    assert not refused(lambda d: None) and not refused(lambda d: None, "copy"), "the committed file passes"
+    for source in ("bucket", "copy"):
+        assert refused(lambda d: d["metadata"].__setitem__("namespace", "penpot"), source), "another namespace"
+        assert refused(lambda d: d["metadata"]["annotations"].__setitem__("doku-lab.net/assets-from", "other"), source), "no template"
+        assert refused(lambda d: pod(d).__setitem__("automountServiceAccountToken", True), source)
+        assert refused(lambda d: env(d, "RCLONE_CONFIG_TARGET_ACCESS_KEY_ID")["valueFrom"]["secretKeyRef"].__setitem__("name", "penpot-assets-read"), source)
+    assert refused(lambda d: args(d).__setitem__(0, "sync")), "sync deletes at the target"
+    assert refused(lambda d: args(d).insert(1, "--delete-after") or args(d).insert(0, "delete")), "a deleting command"
+    assert refused(lambda d: args(d).__setitem__(args(d).index("target:penpot-restore"), "target:penpot-assets")), "the live bucket as target"
+    assert refused(lambda d: args(d).__setitem__(args(d).index("source:penpot-assets"), "source:openproject-attachments")), "another source"
+    assert refused(lambda d: env(d, "RCLONE_CONFIG_TARGET_ACCESS_KEY_ID")["valueFrom"]["secretKeyRef"].__setitem__("name", "penpot-restore-source"))
+    assert refused(lambda d: env(d, "RCLONE_CONFIG_SOURCE_SECRET_ACCESS_KEY")["valueFrom"]["secretKeyRef"].__setitem__("name", "penpot-s3"))
+    # From the copy: read-only everywhere, restore mode into the throwaway bucket, no key of the live bucket.
+    assert refused(lambda d: args(d).__setitem__(1, "target:penpot-assets"), "copy"), "the live bucket as target"
+    assert refused(lambda d: args(d).__setitem__(0, "copy"), "copy"), "the copy mode writes to the copy"
+    copy_vol = "PersistentVolume"
+    assert refused(lambda d: d["spec"]["nfs"].pop("readOnly"), "copy", copy_vol), "a writable export"
+    assert refused(lambda d: d["spec"]["nfs"].__setitem__("path", "/mnt/backup-pool/media"), "copy", copy_vol), "another export"
+    # The mount soft (review round 3): a hard mount, or one without timeo or retrans, or writable, is refused.
+    for options in (["ro", "hard", "timeo=100", "retrans=3"], ["ro", "soft", "retrans=3"], ["ro", "soft", "timeo=100"],
+                    ["soft", "timeo=100", "retrans=3"], ["ro", "rw", "soft", "timeo=100", "retrans=3"], None):
+        assert refused(lambda d: d["spec"].__setitem__("mountOptions", options), "copy", copy_vol), options
+    assert refused(lambda d: d["spec"].__setitem__("accessModes", ["ReadWriteMany"]), "copy", copy_vol)
+    assert refused(lambda d: d["spec"].__setitem__("persistentVolumeReclaimPolicy", "Delete"), "copy", copy_vol), "never deletes on the NAS"
+    assert refused(lambda d: d["spec"]["claimRef"].__setitem__("namespace", "penpot"), "copy", copy_vol), "bound in the throwaway namespace"
+    assert refused(lambda d: d["metadata"].__setitem__("name", "penpot-assets-copy"), "copy", copy_vol), "the live copy's volume"
+    assert refused(lambda d: d["metadata"]["labels"].pop("app.kubernetes.io/instance"), "copy", copy_vol)
+    assert refused(lambda d: d["spec"].__setitem__("csi", {"driver": "nfs.csi.k8s.io"}), "copy", copy_vol), "nothing but the export"
+    assert refused(lambda d: d["spec"].__setitem__("volumeName", "penpot-assets-copy"), "copy", "PersistentVolumeClaim")
+    assert refused(lambda d: d["metadata"].__setitem__("namespace", "penpot"), "copy", "PersistentVolumeClaim")
+    assert refused(lambda d: d["spec"].__setitem__("accessModes", ["ReadWriteMany"]), "copy", "PersistentVolumeClaim")
+    assert refused(lambda d: d["metadata"]["annotations"].__setitem__("doku-lab.net/assets-from", "bucket"), "copy", "PersistentVolumeClaim"), \
+        "the copy from the bucket mounts nothing"
+    assert refused(lambda d: [m for m in pod(d)["containers"][0]["volumeMounts"] if m["name"] == "copy"][0].pop("readOnly"), "copy")
+    assert refused(lambda d: [v for v in pod(d)["volumes"] if v["name"] == "copy"][0]["persistentVolumeClaim"].pop("readOnly"), "copy")
+    assert refused(lambda d: [v for v in pod(d)["volumes"] if v["name"] == "copy"][0].update(
+        {"nfs": {"server": "192.168.0.13", "path": "/mnt/backup-pool/backups/penpot-assets", "readOnly": True}}) or
+        [v for v in pod(d)["volumes"] if v["name"] == "copy"][0].pop("persistentVolumeClaim"), "copy"), "an inline (hard) mount"
+    assert refused(lambda d: pod(d)["containers"][0]["env"].append(
+        {"name": "RCLONE_CONFIG_SOURCE_ACCESS_KEY_ID", "valueFrom": {"secretKeyRef": {"name": "penpot-restore-source", "key": "access-key-id"}}}), "copy"), \
+        "no key of the live bucket"
+    assert refused(lambda d: pod(d)["containers"][0].__setitem__("command", ["/bin/sh", "-c", "rm -rf /copy"]), "copy")
+    module.COPY_JOB = original
+    app = yaml.safe_load(APP.read_text())
+    included = [s.get("directory", {}).get("include") for s in app["spec"]["sources"] if s.get("path") == "services/penpot"]
+    assert included == ["{access.yaml,assets-backup.yaml}"], "Argo CD never applies the copy Job: the exercise does, in its own namespace"
+
+
+# A stand-in rclone for services/penpot/assets-backup.yaml's script: "<remote>:<bucket>" is $FAKE_S3/<bucket>, a path is
+# itself. lsf, sync (with --backup-dir and --max-delete), check (--one-way, --combined) and copy, on whole files; every
+# call is logged as JSON. FAKE_RCLONE_FAIL=lsf-remote makes a remote's listing fail.
+FAKE_RCLONE = r"""
+import filecmp, json, os, shutil, sys
+from pathlib import Path
+argv = sys.argv[1:]
+with open(os.environ["FAKE_RCLONE_LOG"], "a") as log:
+    log.write(json.dumps(argv) + "\n")
+def where(spec):
+    if ":" in spec and not spec.startswith("/"):
+        return Path(os.environ["FAKE_S3"]) / spec.split(":", 1)[1], True
+    return Path(spec), False
+def files(root):
+    return sorted(str(p.relative_to(root)) for p in root.rglob("*") if p.is_file()) if root.is_dir() else []
+def option(name, default=None):
+    return argv[argv.index(name) + 1] if name in argv else default
+VALUED = ("--backup-dir", "--max-delete", "--checkers", "--transfers", "--stats", "--stats-log-level", "--combined", "--min-age")
+positional = [a for i, a in enumerate(argv[1:], 1) if not a.startswith("-") and argv[i - 1] not in VALUED]
+command = argv[0]
+if command == "lsf":
+    root, remote = where(positional[0])
+    if remote and os.environ.get("FAKE_RCLONE_FAIL") == "lsf-remote":
+        sys.exit("listing failed")
+    names = files(root)
+    print("\n".join(names), end="\n" if names else "")
+elif command in ("sync", "copy"):
+    if command == "sync" and os.environ.get("FAKE_RCLONE_FAIL") == "sync":
+        sys.exit("sync failed")
+    (src, _), (dst, _) = where(positional[0]), where(positional[1])
+    wanted, present = set(files(src)), set(files(dst))
+    differ = {f for f in wanted & present if not filecmp.cmp(src / f, dst / f, shallow=False)}
+    gone = present - wanted if command == "sync" else set()
+    backup = option("--backup-dir")
+
+    def away(f):
+        if backup:
+            (Path(backup) / f).parent.mkdir(parents=True, exist_ok=True)
+            shutil.move(dst / f, Path(backup) / f)
+        else:
+            (dst / f).unlink()
+    # As rclone with --delete-after: the transfers first (a replaced object's old version moved away), then the
+    # removals, stopping at --max-delete with an error after as many as it allows.
+    for f in sorted(differ if backup else set()):
+        away(f)
+    for f in sorted((wanted - present) | differ):
+        (dst / f).parent.mkdir(parents=True, exist_ok=True)
+        shutil.copyfile(src / f, dst / f)
+    limit = int(option("--max-delete", "-1"))
+    for n, f in enumerate(sorted(gone)):
+        if 0 <= limit <= n:
+            sys.exit("max-delete exceeded")
+        away(f)
+elif command == "check":
+    (src, _), (dst, _) = where(positional[0]), where(positional[1])
+    lines = []
+    for f in files(src):
+        if not (dst / f).is_file():
+            lines.append(f"- {f}")
+        elif not filecmp.cmp(src / f, dst / f, shallow=False):
+            lines.append(f"* {f}")
+        else:
+            lines.append(f"= {f}")
+    Path(option("--combined")).write_text("\n".join(lines) + "\n")
+    sys.exit(1 if any(not line.startswith("=") for line in lines) else 0)
+else:
+    sys.exit(f"the fake does not know {command}")
+"""
+
+
+def assets_copy_declared():
+    """The ConfigMap and the two CronJobs of services/penpot/assets-backup.yaml as #685 specifies them."""
+    config, claim, copy_job, verify_job = load_all(DIR / "assets-backup.yaml")
+    assert config["kind"] == "ConfigMap" and config["metadata"]["name"] == "penpot-assets-copy" and config["metadata"]["namespace"] == "penpot"
+    nfs = {"server": "192.168.0.13", "path": "/mnt/backup-pool/backups/penpot-assets"}
+    storage = yaml.safe_load((ROOT / "services/truenas/storage.yaml").read_text())
+    assert any(s["path"] == nfs["path"] and s.get("mapall_user") == "nobody" for s in storage["nfs"]), "the export is declared"
+    # The export through a PersistentVolume mounted soft (review round 3): a backup-pool that stops answering fails the
+    # I/O instead of leaving a pod Terminating in uninterruptible sleep. Cluster-wide, so the storage application applies
+    # it; reserved to the claim of the namespace penpot.
+    (volume,) = load_all(ROOT / "services/storage/backup-copies.yaml")
+    spec = volume["spec"]
+    assert volume["kind"] == "PersistentVolume" and volume["metadata"]["name"] == "penpot-assets-copy" and spec["nfs"] == nfs
+    options = set(spec["mountOptions"])
+    assert "soft" in options and "hard" not in options and any(o.startswith("timeo=") for o in options) \
+        and any(o.startswith("retrans=") for o in options), options
+    assert spec["claimRef"] == {"namespace": "penpot", "name": "penpot-assets-copy"} and spec["persistentVolumeReclaimPolicy"] == "Retain"
+    assert spec["storageClassName"] == "" and spec["accessModes"] == ["ReadWriteMany"]
+    assert claim["kind"] == "PersistentVolumeClaim" and claim["metadata"] == {**claim["metadata"], "name": "penpot-assets-copy", "namespace": "penpot"}
+    assert claim["spec"]["volumeName"] == "penpot-assets-copy" and claim["spec"]["storageClassName"] == ""
+    storage_app = yaml.safe_load((ROOT / "services/argocd/apps/storage.yaml").read_text())
+    assert storage_app["spec"]["project"] == "infrastructure"
+    assert [s["directory"]["include"] for s in storage_app["spec"]["sources"] if s.get("path") == "services/storage"] == [
+        "{storageclass.yaml,backup-copies.yaml}"], "the storage application applies the volume"
+    for job, mode, schedule in ((copy_job, "copy", "20 * * * *"), (verify_job, "verify", "40 4 * * *")):
+        spec = job["spec"]
+        assert job["kind"] == "CronJob" and job["metadata"]["namespace"] == "penpot" and spec["schedule"] == schedule
+        assert job["metadata"]["name"] == f"penpot-assets-{mode}" and spec["timeZone"] == "Etc/UTC"
+        assert spec["concurrencyPolicy"] == "Forbid" and spec["jobTemplate"]["spec"]["backoffLimit"] == 0
+        pod = spec["jobTemplate"]["spec"]["template"]["spec"]
+        assert pod["automountServiceAccountToken"] is False and pod["securityContext"]["runAsUser"] == 65534, "nobody, the export's mapall"
+        (container,) = pod["containers"]
+        assert container["command"] == ["/bin/sh", "/opt/assets-copy/assets-copy.sh"] and container["args"] == [mode]
+        assert re.fullmatch(r"docker\.io/rclone/rclone:\d+\.\d+\.\d+@sha256:[0-9a-f]{64}", container["image"])
+        assert container["securityContext"]["readOnlyRootFilesystem"] is True
+        refs = {e["valueFrom"]["secretKeyRef"]["name"] for e in container["env"] if "valueFrom" in e}
+        assert refs == {"penpot-assets-read"}, "the read-only key only: nothing here can write to the bucket"
+        env = {e["name"]: e.get("value") for e in container["env"]}
+        assert env["SOURCE"] == "source:penpot-assets" and env["COPY_ROOT"] == "/copy"
+        (mounted,) = [v for v in pod["volumes"] if v["name"] == "copy"]
+        assert mounted == {"name": "copy", "persistentVolumeClaim": {"claimName": "penpot-assets-copy"}}, "never an inline (hard) NFS mount"
+        assert ("METRICS_URL" in env) is (mode == "copy"), "the copy sends its figures, the check does not"
+        (mount,) = [m for m in container["volumeMounts"] if m["name"] == "copy"]
+        assert mount.get("readOnly", False) is (mode == "verify"), "the check only reads the copy"
+    buckets = yaml.safe_load((ROOT / "services/garage/buckets.yaml").read_text())
+    assert buckets["buckets"]["penpot-assets"]["grants"]["penpot-assets-read"] == ["read"]
+    # The marker's one-off Job (review round 4): the copy's script in init mode, the claim mounted writable, no key,
+    # the dataset's quota as storage.yaml declares it; applied and removed by make penpot-assets-copy-init only.
+    (init,) = load_all(DIR / "assets-copy-init.yaml")
+    assert init["kind"] == "Job" and init["metadata"]["name"] == "penpot-assets-copy-init" and init["metadata"]["namespace"] == "penpot"
+    assert init["spec"]["backoffLimit"] == 0 and init["spec"]["activeDeadlineSeconds"] <= 600
+    pod = init["spec"]["template"]["spec"]
+    assert pod["automountServiceAccountToken"] is False and pod["securityContext"]["runAsUser"] == 65534
+    (container,) = pod["containers"]
+    (copy_container,) = copy_job["spec"]["jobTemplate"]["spec"]["template"]["spec"]["containers"]
+    assert container["image"] == copy_container["image"] and container["command"] == copy_container["command"] and container["args"] == ["init"]
+    assert container["securityContext"]["readOnlyRootFilesystem"] is True and not [e for e in container["env"] if "valueFrom" in e], "no key"
+    env = {e["name"]: e["value"] for e in container["env"]}
+    (dataset,) = [d for d in storage["datasets"] if d["name"] == "backup-pool/backups/penpot-assets"]
+    gib = re.fullmatch(r"(\d+)GiB", dataset["quota"])
+    assert gib and env["COPY_QUOTA_KIB"] == str(int(gib.group(1)) * 1024 * 1024) and env["COPY_ROOT"] == "/copy", (env, dataset["quota"])
+    assert [v for v in pod["volumes"] if v["name"] == "copy"] == [{"name": "copy", "persistentVolumeClaim": {"claimName": "penpot-assets-copy"}}]
+    assert [m for m in container["volumeMounts"] if m["name"] == "copy"] == [{"name": "copy", "mountPath": "/copy"}], "writable: it writes the marker"
+    assert {"name": "script", "configMap": {"name": "penpot-assets-copy"}} in pod["volumes"], "the copy's own script"
+    target = recipe("penpot-assets-copy-init")
+    assert target.lstrip().startswith('@test "$(PENPOT_ASSETS_COPY_INIT_APPROVED)" = yes ||')
+    assert target.index("get persistentvolumeclaim penpot-assets-copy") < target.index("test \"$$phase\" = Bound") \
+        < target.index("apply -f services/penpot/assets-copy-init.yaml") < target.index("logs job/penpot-assets-copy-init") \
+        < target.rindex("delete job penpot-assets-copy-init"), "the claim bound first; the Job removed at the end, pass or fail"
+    assert "exit $$rc" in target and "PENPOT_ASSETS_COPY_INIT_APPROVED=yes" in (ROOT / "docs/guides/penpot.md").read_text()
+    return config["data"]["assets-copy.sh"]
+
+
+def assets_copy():
+    """The copy's script with the system's sh and, where it is installed, busybox's (the rclone image is Alpine's)."""
+    script = assets_copy_declared()
+    shells = [["sh"]] + ([["busybox", "sh"]] if shutil.which("busybox") else [])
+    for shell in shells:
+        assets_copy_script(script, shell)
+    return shells
+
+
+def assets_copy_script(script, shell):
+    """The copy's script against a stand-in rclone and a local receiver of its figures. The refusals (a listing that fails, an empty or shrunken
+    source, a copy that is not mounted, not the copy's dataset (no marker) or not writable, a restore into the live
+    bucket) write nothing and prune nothing; removals are moves into removed/<UTC time>, pruned after 35 days before the
+    sync, and counted to the metrics URL; the check fails on a damaged copy; a restore takes the point's versions."""
+    tmp = Path(tempfile.mkdtemp(prefix="penpot-assets-copy-"))
+    (tmp / "bin").mkdir()
+    fake = tmp / "bin/rclone"
+    fake.write_text(f"#!{sys.executable}\n" + FAKE_RCLONE)
+    fake.chmod(0o755)
+    (tmp / "assets-copy.sh").write_text(script)
+    s3, root, log = tmp / "s3", tmp / "copy", tmp / "rclone.jsonl"
+    bucket = s3 / "penpot-assets"
+    bucket.mkdir(parents=True)
+    root.mkdir()
+    marker = ".penpot-assets-copy"
+    (root / marker).write_text("")
+
+    # The import API: a local receiver of the POSTs (wget is busybox's applet under busybox sh, as in the Alpine image,
+    # and GNU wget under dash: a stand-in on PATH would not be called by the first).
+    posts = []
+
+    class Receiver(http.server.BaseHTTPRequestHandler):
+        def do_POST(self):  # noqa: N802 - the handler's name
+            posts.append((self.path, self.rfile.read(int(self.headers["Content-Length"])).decode()))
+            self.send_response(204)
+            self.end_headers()
+
+        def log_message(self, *args):
+            pass
+    receiver = http.server.HTTPServer(("127.0.0.1", 0), Receiver)
+    threading.Thread(target=receiver.serve_forever, daemon=True).start()
+    metrics_url = f"http://127.0.0.1:{receiver.server_port}/api/v1/import/prometheus"
+
+    def figures():
+        assert len(posts) == 1, posts
+        path, body = posts.pop()
+        assert path == "/api/v1/import/prometheus"
+        return {line.split("{")[0]: int(line.rsplit(" ", 1)[1]) for line in body.splitlines()
+                if '{job="penpot-assets-copy"} ' in line}
+
+    def run(*args, **extra):
+        log.write_text("")
+        env = {"PATH": f"{tmp / 'bin'}:{os.environ.get('PATH', '/usr/bin:/bin')}", "FAKE_S3": str(s3), "FAKE_RCLONE_LOG": str(log),
+               "SOURCE": "source:penpot-assets", "COPY_ROOT": str(root), "HOME": str(tmp), **extra}
+        result = reaper.run([*shell, str(tmp / "assets-copy.sh"), *args], capture_output=True, text=True, env=env, timeout=60)
+        return result, [json.loads(line) for line in log.read_text().splitlines()]
+
+    def put(name, body):
+        (bucket / name).parent.mkdir(parents=True, exist_ok=True)
+        (bucket / name).write_text(body)
+
+    def tree(path):
+        return sorted(str(p.relative_to(path)) for p in path.rglob("*") if p.is_file() and p.name != marker) if path.is_dir() else []
+
+    put("ab/cd/1", "one")
+    put("ab/cd/2", "two")
+    put("ef/3", "three")
+    result, calls = run("copy")
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert tree(root / "current") == ["ab/cd/1", "ab/cd/2", "ef/3"] and tree(root / "removed") == []
+    (sync,) = [c for c in calls if c[0] == "sync"]
+    assert sync[1:3] == ["source:penpot-assets", str(root / "current")] and "--use-server-modtime" in sync
+    stamp = sync[sync.index("--backup-dir") + 1].rsplit("/", 1)[1]
+    assert re.fullmatch(r"\d{4}-\d\d-\d\dT\d{6}Z", stamp) and sync[sync.index("--max-delete") + 1] == "20"
+
+    # A removed and a replaced object move to removed/<stamp>; an interrupted transfer's leftover is dropped first.
+    (bucket / "ab/cd/2").unlink()
+    put("ef/3", "three, replaced")
+    put("gh/4", "four")
+    (root / "current/ef/x.abc123.partial").write_text("half")
+    result, calls = run("copy", METRICS_URL=metrics_url)
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert tree(root / "current") == ["ab/cd/1", "ef/3", "gh/4"] and (root / "current/ef/3").read_text() == "three, replaced"
+    (moved,) = list((root / "removed").iterdir())
+    assert tree(moved) == ["ab/cd/2", "ef/3"] and (moved / "ef/3").read_text() == "three", "the version the copy held"
+    assert posts, result.stdout + result.stderr
+    assert figures() == {"homelab_penpot_assets_copy_removed_objects": 2, "homelab_penpot_assets_copy_source_objects": 3,
+                         "homelab_penpot_assets_copy_copy_objects": 3}, "what this run moved to removed/"
+    # The figures are sent only with METRICS_URL; a push that fails is a warning, never a failed copy.
+    result, _ = run("copy", METRICS_URL="http://127.0.0.1:9/api/v1/import/prometheus")  # nothing listens
+    assert result.returncode == 0 and "WARNING: the run's figures could not be sent" in result.stdout and not posts, result.stdout
+    assert run("copy")[0].returncode == 0 and not posts
+
+    # Refusals: nothing listed while the copy holds objects, a listing that fails, a shrink past the bound; rclone sync
+    # never runs and the copy is untouched.
+    before = tree(root)
+    for name in tree(bucket):
+        (bucket / name).unlink()
+    result, calls = run("copy")
+    assert result.returncode == 3 and "REFUSED: the source lists no object while the copy holds 3" in result.stdout, result.stdout
+    assert not [c for c in calls if c[0] == "sync"] and tree(root) == before
+    put("ab/cd/1", "one")
+    result, calls = run("copy", FAKE_RCLONE_FAIL="lsf-remote")
+    assert result.returncode == 3 and "REFUSED: the source source:penpot-assets cannot be listed" in result.stdout, result.stdout
+    assert not [c for c in calls if c[0] == "sync"] and tree(root) == before
+    for n in range(30):
+        put(f"bulk/{n:02d}", f"object {n}")
+    assert run("copy")[0].returncode == 0 and len(tree(root / "current")) == 31
+    for n in range(10):
+        (bucket / f"bulk/{n:02d}").unlink()  # 21 of 31: a third fewer
+    expired = time.strftime("%Y-%m-%dT%H%M%SZ", time.gmtime(time.time() - 40 * 86400))
+    (root / "removed" / expired).mkdir()
+    (root / "removed" / expired / "kept").write_text("what an earlier run removed")
+    before = tree(root)
+    result, calls = run("copy")
+    assert result.returncode == 3 and "more than 20 % fewer than the copy's 31" in result.stdout, result.stdout
+    assert not [c for c in calls if c[0] == "sync"] and tree(root) == before, "a refused run prunes nothing either"
+    # A run that gets past the guards prunes before the sync: a sync that then fails has already freed the space.
+    result, calls = run("copy", FAKE_RCLONE_FAIL="sync", MAX_SHRINK_PERCENT="40")
+    assert result.returncode != 0 and [c[0] for c in calls].count("sync") == 1 and not (root / "removed" / expired).exists(), result.stdout
+    assert f"removed/{expired} is older than 35 days: pruned" in result.stdout
+    result, calls = run("copy", MAX_SHRINK_PERCENT="40")  # a bound widened on purpose lets it through
+    assert result.returncode == 0 and len(tree(root / "current")) == 21, result.stdout
+    # --max-delete: as many objects renamed as the copy holds a fifth of passes the count guard (the source is no
+    # smaller), and rclone stops at the bound (the larger of a fifth of the copy and GUARD_MIN_OBJECTS) after moving
+    # that many to removed/: the run fails (PenpotAssetsCopyStale if it goes on) and still sends what it moved
+    # (review round 4: the figures are sent at exit once the guards have passed, pass or fail).
+    for n in range(30, 100):
+        put(f"bulk/{n:02d}", f"object {n}")  # 91 objects
+    assert run("copy")[0].returncode == 0 and len(tree(root / "current")) == 91
+    for n in range(10, 35):  # 25 renamed: more than max(91 / 5, 20) = 20
+        (bucket / f"bulk/{n:02d}").rename(bucket / f"bulk/renamed-{n:02d}")
+    time.sleep(1.1)  # a stamp of its own: stamps are per second, and the runs above may share this one
+    result, calls = run("copy", METRICS_URL=metrics_url)
+    (sync,) = [c for c in calls if c[0] == "sync"]
+    assert result.returncode != 0 and sync[sync.index("--max-delete") + 1] == "20", result.stdout
+    stopped = root / "removed" / sync[sync.index("--backup-dir") + 1].rsplit("/", 1)[1]
+    assert len(tree(stopped)) == 20 and "FAILED (exit 1) after moving 20 objects" in result.stdout, result.stdout
+    assert figures() == {"homelab_penpot_assets_copy_removed_objects": 20, "homelab_penpot_assets_copy_source_objects": 91,
+                         "homelab_penpot_assets_copy_copy_objects": 96}, "a stopped run still counts what it moved"
+    # A run refused by a guard sends nothing (PenpotAssetsCopyStale and PenpotAssetsCopyFiguresMissing cover it).
+    assert run("copy", COPY_ROOT=str(tmp / "absent"), METRICS_URL=metrics_url)[0].returncode == 3 and not posts
+    for n in range(10, 35):
+        (bucket / f"bulk/renamed-{n:02d}").rename(bucket / f"bulk/{n:02d}")
+    # The stopped run left the 25 renamed copies in current/: a bound widened on purpose settles them in one run.
+    result, _ = run("copy", MAX_SHRINK_PERCENT="40")
+    assert result.returncode == 0 and len(tree(root / "current")) == 91, result.stdout
+    small = tmp / "small"  # under GUARD_MIN_OBJECTS the shrink bound does not apply (a first copy, a small bucket)
+    small.mkdir()
+    (small / marker).write_text("")
+    assert run("copy", COPY_ROOT=str(small))[0].returncode == 0
+    # ... nor to a small copy shrinking below it: 10 objects down to 2 pass, every one of the 8 moved to removed/ and
+    # counted (PenpotAssetsRemovalsHigh judges the day, not the run).
+    shrink_s3, small = tmp / "shrink-s3", tmp / "shrink"
+    (shrink_s3 / "penpot-assets").mkdir(parents=True)
+    small.mkdir()
+    (small / marker).write_text("")
+    for n in range(10):
+        (shrink_s3 / "penpot-assets" / f"o{n}").write_text(str(n))
+    assert run("copy", COPY_ROOT=str(small), FAKE_S3=str(shrink_s3))[0].returncode == 0 and len(tree(small / "current")) == 10
+    for n in range(2, 10):
+        (shrink_s3 / "penpot-assets" / f"o{n}").unlink()
+    result, _ = run("copy", COPY_ROOT=str(small), FAKE_S3=str(shrink_s3), METRICS_URL=metrics_url)
+    assert result.returncode == 0 and tree(small / "current") == ["o0", "o1"] and len(tree(small / "removed")) == 8, result.stdout
+    assert figures()["homelab_penpot_assets_copy_removed_objects"] == 8
+    # Not mounted, not the copy's dataset, not writable: refused before any listing.
+    result, calls = run("copy", COPY_ROOT=str(tmp / "absent"))
+    assert result.returncode == 3 and "is not mounted" in result.stdout and not calls, result.stdout
+    unmarked = tmp / "unmarked"  # an empty mount point, the parent dataset: no marker
+    unmarked.mkdir()
+    for mode in (("copy",), ("verify",), ("restore", "target:penpot-restore")):
+        result, calls = run(*mode, COPY_ROOT=str(unmarked))
+        assert result.returncode == 3 and f"no {marker} in it" in result.stdout and not calls and not any(unmarked.iterdir()), (mode, result.stdout)
+    if os.geteuid() != 0:
+        frozen = tmp / "frozen"
+        frozen.mkdir()
+        (frozen / marker).write_text("")
+        frozen.chmod(0o555)
+        result, calls = run("copy", COPY_ROOT=str(frozen))
+        frozen.chmod(0o755)
+        assert result.returncode == 3 and "cannot be written" in result.stdout and not calls, result.stdout
+
+    # Retention: removed/<stamp> older than 35 days is pruned; younger ones and anything else are kept.
+    now = time.time()
+    old = time.strftime("%Y-%m-%dT%H%M%SZ", time.gmtime(now - 36 * 86400))
+    young = time.strftime("%Y-%m-%dT%H%M%SZ", time.gmtime(now - 34 * 86400))
+    for name in (old, young, "notes"):
+        (root / "removed" / name).mkdir(parents=True)
+        (root / "removed" / name / "ef").mkdir()
+        (root / "removed" / name / "ef/3").write_text("three" if name == young else name)
+    result, _ = run("copy")
+    assert result.returncode == 0 and f"removed/{old} is older than 35 days: pruned" in result.stdout, result.stdout
+    kept = {d.name for d in (root / "removed").iterdir()}
+    assert old not in kept and {young, "notes"} <= kept, kept
+
+    # Verify: every object in the copy with its content; a damaged copy fails the run.
+    result, calls = run("verify")
+    assert result.returncode == 0, result.stdout + result.stderr
+    (check,) = calls
+    assert check[:3] == ["check", "source:penpot-assets", str(root / "current")] and "--one-way" in check
+    assert check[check.index("--min-age") + 1] == "90m", "objects the hourly copy may not have yet are left out"
+    (root / "current/ab/cd/1").write_text("bit rot")
+    result, _ = run("verify")
+    assert result.returncode == 1 and "* ab/cd/1" in result.stdout, result.stdout
+    (root / "current/ab/cd/1").write_text("one")
+    assert run("verify", SOURCE="")[0].returncode != 0, "copy and verify need their source"
+
+    # Restore: current/, then what was removed since the point, newest first; never into the live bucket.
+    target = s3 / "penpot-restore"
+    target.mkdir()
+    result, calls = run("restore", "target:penpot-assets")
+    assert result.returncode == 3 and "the live bucket is never a restore target" in result.stdout and not calls
+    result, calls = run("restore", "target:penpot-restore", "yesterday")
+    assert result.returncode == 3 and "UTC YYYY-MM-DDTHHMMSSZ" in result.stdout and not calls
+    result, calls = run("restore", "target:penpot-restore", SOURCE="")
+    assert result.returncode == 0 and [c[0] for c in calls] == ["copy"] and tree(target) == tree(root / "current"), result.stdout
+    stamps = sorted(d.name for d in (root / "removed").iterdir() if re.fullmatch(r"\d{4}-\d\d-\d\dT\d{6}Z", d.name))
+    result, calls = run("restore", "target:penpot-restore", young)
+    assert result.returncode == 0, result.stdout + result.stderr
+    applied = [c[1].rsplit("/", 1)[1] for c in calls[1:]]
+    assert applied == sorted((s for s in stamps if s >= young), reverse=True) and applied[-1] == young, (applied, stamps)
+    assert (target / "ef/3").read_text() == "three", "the version the recovery point saw"
+    # Init (review round 4, make penpot-assets-copy-init): the marker only into an empty directory whose filesystem is
+    # the dataset's quota (within 1 %; here the scratch directory's own filesystem stands for the dataset); already
+    # there, nothing written; another size (the parent dataset), a directory that holds anything, or no quota: refused.
+    fresh = tmp / "fresh"
+    fresh.mkdir()
+    fs = os.statvfs(fresh)
+    quota = fs.f_blocks * fs.f_frsize // 1024
+    result, calls = run("init", COPY_ROOT=str(fresh), COPY_QUOTA_KIB=str(quota * 2))
+    assert result.returncode == 3 and "not the dataset's quota" in result.stdout and not any(fresh.iterdir()) and not calls, result.stdout
+    (fresh / "other").write_text("")
+    result, _ = run("init", COPY_ROOT=str(fresh), COPY_QUOTA_KIB=str(quota))
+    assert result.returncode == 3 and "is not empty" in result.stdout and not (fresh / marker).exists(), result.stdout
+    (fresh / "other").unlink()
+    assert run("init", COPY_ROOT=str(fresh))[0].returncode != 0 and not (fresh / marker).exists(), "no quota, no marker"
+    result, _ = run("init", COPY_ROOT=str(tmp / "absent"), COPY_QUOTA_KIB=str(quota))
+    assert result.returncode == 3 and "is not mounted" in result.stdout, result.stdout
+    result, calls = run("init", COPY_ROOT=str(fresh), COPY_QUOTA_KIB=str(quota))
+    assert result.returncode == 0 and (fresh / marker).is_file() and [p.name for p in fresh.iterdir()] == [marker] and not calls, result.stdout
+    result, _ = run("init", COPY_ROOT=str(fresh), COPY_QUOTA_KIB=str(quota))
+    assert result.returncode == 0 and "already in" in result.stdout, result.stdout
+    for args in ((), ("unknown",)):
+        assert run(*args)[0].returncode == 2
+    receiver.shutdown()
+    receiver.server_close()
 
 
 def synthetic_backend():
@@ -547,6 +1379,7 @@ def main():
     declared = yaml.safe_load((ROOT / "services/scheduling/placement.yaml").read_text())["applications"]["penpot"]
     assert declared["slot"] == "compute" and declared["requests_mib"] == sum(mib(q) for q in requests.values()) + mib(valkey)
     make_targets(data)
+    assets_copy()
     oneoff_workloads()
     check_rendered(fixture(), data)
     print("PASS: Penpot pinned (chart 1.17.0, five images of 2.20.0 by digest), values as #682 and #695 specify (registration "
