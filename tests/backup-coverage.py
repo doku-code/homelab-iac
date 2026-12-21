@@ -3,7 +3,8 @@
 
 Fails when an Argo CD application (services/argocd/apps/*.yaml) or a service with services/<name>/service.yaml has no
 row, when a service of TASK-070 is missing, when a guest of the PBS jobs or a Garage bucket is not mentioned, or when
-a row lacks a column or a known state. Offline: reads files only.
+a row lacks a column or a known state; and the storage policy (#685) where it is cheap to check: no copy on a volume
+served from a compute node, every backup dataset of backup-pool named in a row. Offline: reads files only.
 """
 import re
 import sys
@@ -99,10 +100,26 @@ def main():
     targets = set(re.findall(r"^([a-z0-9][a-z0-9-]*):", (ROOT / "Makefile").read_text(), re.M))
     stale = sorted(set(re.findall(r"`make ([a-z0-9][a-z0-9-]*)", text)) - targets)
     assert not stale, f"make targets named in the document but not in the Makefile: {stale}"
-    # Penpot (#685): the database's restore is rehearsed by the exercise, and the assets' missing copy stays listed.
+    # Penpot (#685): database and assets are rehearsed by the exercise; the assets' copy is on backup-pool.
     (penpot,) = [row for row in rows if "`penpot`" in row[0]]
-    assert "`make penpot-restore-exercise`" in penpot[2] and "**none**" in penpot[2], penpot[2]
-    assert "8. Penpot's assets (Garage `penpot-assets`): no copy of any kind yet" in text
+    assert "`make penpot-restore-exercise`" in penpot[2] and "`backup-pool/backups/penpot-assets`" in penpot[2], penpot[2]
+    assert "**none**" not in penpot[2], penpot[2]
+
+    # Storage policy (operator, #685): durable backups land on TrueNAS, backup-pool mandatory, never a repository on a
+    # Proxmox compute node or a volume served from one. Checked where it is cheap: the section exists, no row's
+    # "Covered by" names a volume of storage-01 (nvme-shared) as its copy, and every backup dataset the NAS declares
+    # (backup-pool/backups/<service>) is named in a row's "Covered by".
+    assert "### Storage policy" in text and "**Durable backups land on TrueNAS.**" in text
+    covered = COLUMNS.index("Covered by")
+    on_compute = [row[0] for row in rows if "nvme-shared" in row[covered]]
+    assert not on_compute, f"rows whose copy is on a volume served from a compute node: {on_compute}"
+    storage = yaml.safe_load((ROOT / "services/truenas/storage.yaml").read_text())
+    copies = [d["name"] for d in storage["datasets"] if d["name"].startswith("backup-pool/backups/")]
+    assert copies, "the backup datasets are declared on backup-pool"
+    for name in copies:
+        assert any(f"`{name}`" in row[covered] for row in rows), f"{name}: a backup dataset no row's 'Covered by' names"
+    assert not [d["name"] for d in storage["datasets"] if "/backups/" in d["name"] and not d["name"].startswith("backup-pool/")], \
+        "backup datasets live on backup-pool only"
     # Every consumer bucket in Garage is named (the self-test's are not data).
     buckets = yaml.safe_load((ROOT / "services/garage/buckets.yaml").read_text())["buckets"]
     for bucket in buckets:
@@ -110,7 +127,7 @@ def main():
             assert f"`{bucket}`" in text, f"bucket {bucket} is not in the matrix's document"
 
     # The shared failure domain is said plainly, with the data that needs another copy.
-    assert "not 3-2-1" in text and "same single USB disk" in text
+    assert "not 3-2-1" in text and "**single USB disk**" in text and "**single NVMe disk**" in text and "one chassis" in text
     assert "### Data that needs a copy outside `backup-pool`" in text
     # Follow-ups referenced in the matrix exist in the list.
     listed = {int(n) for n in re.findall(r"^(\d+)\. \*\*", text.split("## Follow-up tasks", 1)[1], re.M)}
