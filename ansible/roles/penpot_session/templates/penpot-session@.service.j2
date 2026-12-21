@@ -1,0 +1,62 @@
+# Managed by homelab-iac (ansible/roles/penpot_session, #696; docs/guides/penpot-agent-sessions.md).
+# The design session %i: the supervisor and its headless Chromium, as the session's own account, started by its socket
+# and stopped by the supervisor when idle. The limits are in penpot-session@%i.service.d/10-limits.conf.
+[Unit]
+Description=Penpot design session %i (headless Chromium, MCP plugin connected)
+Requires=penpot-session@%i.socket
+After=penpot-session@%i.socket network-online.target
+Wants=network-online.target
+StartLimitIntervalSec=10min
+StartLimitBurst=5
+
+[Service]
+Type=exec
+User=penpot-session-%i
+Group=penpot-session-%i
+Slice={{ penpot_session_slice }}
+ExecStart={{ penpot_session_node }} {{ penpot_session_lib }}/supervisor.mjs {{ penpot_session_etc }}/%i.json
+Environment=PLAYWRIGHT_BROWSERS_PATH={{ penpot_session_browsers }}
+Environment=HOME=/var/lib/penpot-session/%i
+StateDirectory=penpot-session/%i
+StateDirectoryMode=0700
+UMask=0077
+# Decrypted for this unit only, into a directory only its account reads; the supervisor never writes them anywhere.
+LoadCredentialEncrypted=email:{{ penpot_session_credstore }}/penpot-session-%i.email
+LoadCredentialEncrypted=password:{{ penpot_session_credstore }}/penpot-session-%i.password
+LoadCredentialEncrypted=mcp-key:{{ penpot_session_credstore }}/penpot-session-%i.mcp-key
+# A crash of the browser: the supervisor leaves with 1 and comes back with its tabs, without their leases; after a
+# failed run (an OOM kill, a crash) one tab only, after two in a row none (review N2: a tab that exhausts memory is not
+# reopened into the next kill). How the run ended is systemd's own word, kept for the next start:
+ExecStopPost=/bin/sh -c 'printf "%%s\n" "$$SERVICE_RESULT" > "$$STATE_DIRECTORY/last-result"'
+# 78: a configuration or credential error, which a restart would not cure; 243 (CREDENTIALS): systemd could not load a
+# credential, before the supervisor ran. The role enables the socket only when all three credential files exist; after
+# one is stored or fixed: systemctl reset-failed penpot-session@<key>.service, then restart penpot-session@<key>.socket.
+Restart=on-failure
+RestartSec=5s
+RestartPreventExitStatus=78 243
+TimeoutStopSec=30s
+KillMode=control-group
+OOMPolicy=stop
+# Hardening that leaves Chromium's own sandbox working. Not set, on purpose: RestrictNamespaces= (the sandbox is built
+# on user namespaces, allowed to this Chromium by agent_compute's AppArmor profile), MemoryDenyWriteExecute= (V8's
+# JIT), SystemCallFilter= (Chromium installs its own seccomp filters).
+NoNewPrivileges=yes
+CapabilityBoundingSet=
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectKernelLogs=yes
+ProtectControlGroups=yes
+ProtectClock=yes
+ProtectHostname=yes
+LockPersonality=yes
+RestrictRealtime=yes
+RestrictSUIDSGID=yes
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6 AF_NETLINK
+# Penpot's front door and systemd-resolved's stub only (review S3): code run in a tab through the MCP key reaches
+# nothing outside Traefik's front door, not the rest of loopback either (what the lead or the workers serve there).
+IPAddressDeny=any
+IPAddressAllow={{ penpot_session_stub_resolver }} {{ penpot_session_front_door }}

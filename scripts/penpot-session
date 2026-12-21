@@ -1,0 +1,134 @@
+#!/usr/bin/env python3
+"""Drive a project's Penpot design session on agent-compute-01 (#696, docs/guides/penpot-agent-sessions.md).
+
+    penpot-session [--json] start   <project> <file-id>              open the file in the session's browser, connected
+    penpot-session [--json] status  <project>                        the tabs, their state, the session ids of tabs not leased
+    penpot-session [--json] connect <project> <file-id> [--lease L]  lease the tab; prints the MCP session id to use
+    penpot-session [--json] release <project> <file-id> --lease L    give the tab back
+    penpot-session [--json] stop    <project>                        close the tabs and the browser (refused while leased)
+
+Installed as /usr/local/bin/penpot-session by the role penpot_session. It talks to the session's socket
+(/run/penpot-session/<project>.sock), which only the project's consumers (group penpot-use-<project>) may open; the
+first command starts the session (socket activation), no sudo. It holds no credential: the MCP key a consumer sends to
+the MCP server comes from the project's own store.
+
+`connect` prints the session id on the first line and the lease on the second (`lease <token> until <time>`); pass the
+session id as `sessionId` on every MCP tool call, and the lease to `release` (or to `connect` again, to renew it).
+Exit status: 0 done, 1 refused by the session (the reason on standard error), 2 wrong usage, 3 session unreachable.
+"""
+import argparse
+import json
+import os
+import re
+import socket
+import sys
+
+RUNTIME = os.environ.get("PENPOT_SESSION_RUNTIME", "/run/penpot-session")
+PROJECT = re.compile(r"[a-z][a-z0-9-]{1,16}")
+UUID = re.compile(r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}")
+LEASE = re.compile(r"[0-9a-f]{32}")
+# start and connect wait for the readiness sequence (sign-in, load, Connect, check): up to about three minutes.
+TIMEOUT = float(os.environ.get("PENPOT_SESSION_TIMEOUT", "240"))
+
+
+class Usage(Exception):
+    pass
+
+
+def parse(argv):
+    parser = argparse.ArgumentParser(prog="penpot-session", description=__doc__.split("\n\n")[0])
+    parser.add_argument("--json", action="store_true", help="print the session's answer as JSON")
+    sub = parser.add_subparsers(dest="op", required=True)
+    for op in ("start", "status", "connect", "release", "stop"):
+        p = sub.add_parser(op)
+        p.add_argument("project")
+        if op in ("start", "connect", "release"):
+            p.add_argument("file")
+        if op in ("connect", "release"):
+            p.add_argument("--lease", required=op == "release")
+    args = parser.parse_args(argv)
+    if not PROJECT.fullmatch(args.project):
+        raise Usage(f"not a project key: {args.project!r}")
+    if getattr(args, "file", None) is not None and not UUID.fullmatch(args.file):
+        raise Usage(f"not a file id (a lowercase UUID): {args.file!r}")
+    if getattr(args, "lease", None) is not None and not LEASE.fullmatch(args.lease):
+        raise Usage("not a lease (32 hexadecimal characters)")
+    return args
+
+
+def ask(project, request):
+    path = os.path.join(RUNTIME, f"{project}.sock")
+    with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as s:
+        s.settimeout(TIMEOUT)
+        try:
+            s.connect(path)
+        except FileNotFoundError:
+            raise ConnectionError(f"no session {project!r} on this host ({path} does not exist)")
+        except PermissionError:
+            raise ConnectionError(f"not a consumer of {project!r} (group penpot-use-{project})")
+        s.sendall((json.dumps(request) + "\n").encode())
+        data = b""
+        while not data.endswith(b"\n"):
+            chunk = s.recv(65536)
+            if not chunk:
+                break
+            data += chunk
+    if not data:
+        raise ConnectionError(f"session {project!r} closed the connection without an answer")
+    return json.loads(data)
+
+
+def show(op, answer):
+    if op == "connect":
+        print(answer["sessionId"])
+        print(f"lease {answer['lease']} until {answer['leaseExpires']}")
+    elif op == "status":
+        print(f"session {answer['session']}: browser {'running' if answer['browser'] else 'stopped'}, idle {answer['idleSeconds']} s")
+        for tab in answer["tabs"]:
+            line = f"  {tab['file']} {tab['state']}"
+            if tab["sessionId"]:
+                line += f" session {tab['sessionId']}"
+            if tab["leased"]:
+                line += f" leased until {tab['leaseExpires']}"
+            if tab["error"]:
+                line += f" ({tab['error']})"
+            print(line)
+    elif op == "start":
+        if answer.get("sessionId"):
+            print(f"{answer['file']} ready, session {answer['sessionId']}{' (reused)' if answer.get('reused') else ''}")
+        else:  # leased: its session id goes to the lease holder only (connect with the lease)
+            print(f"{answer['file']} ready, leased until {answer['leaseExpires']}")
+    elif op == "release":
+        print(f"{answer['file']} released")
+    elif op == "stop":
+        print("stopped")
+
+
+def main(argv):
+    try:
+        args = parse(argv)
+    except Usage as error:
+        print(f"penpot-session: {error}", file=sys.stderr)
+        return 2
+    request = {"op": args.op}
+    if getattr(args, "file", None):
+        request["file"] = args.file
+    if getattr(args, "lease", None):
+        request["lease"] = args.lease
+    try:
+        answer = ask(args.project, request)
+    except (ConnectionError, OSError, ValueError) as error:
+        print(f"penpot-session: {error}", file=sys.stderr)
+        return 3
+    if args.json:
+        print(json.dumps(answer, indent=2))
+    if not answer.get("ok"):
+        print(f"penpot-session: refused: {answer.get('error', 'no reason given')}", file=sys.stderr)
+        return 1
+    if not args.json:
+        show(args.op, answer)
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))

@@ -1,0 +1,9 @@
+{{ {
+  "key": item.key,
+  "base_url": penpot_session_base_url,
+  "playwright_root": penpot_session_playwright_root,
+  "max_tabs": item.value.max_tabs,
+  "idle_minutes": item.value.idle_minutes,
+  "lease_minutes": item.value.lease_minutes,
+  "max_concurrent_sessions": penpot_sessions_host.max_concurrent_sessions
+} | to_nice_json }}

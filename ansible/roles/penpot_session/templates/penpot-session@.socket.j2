@@ -1,0 +1,17 @@
+# Managed by homelab-iac (ansible/roles/penpot_session, #696).
+# The control socket of the design session %i: a Unix socket, never a network port. Owned by the session's account,
+# open to its consumers' group only; the first connection starts penpot-session@%i.service.
+[Unit]
+Description=Control socket of the Penpot design session %i
+
+[Socket]
+ListenStream={{ penpot_session_runtime }}/%i.sock
+SocketUser=penpot-session-%i
+SocketGroup=penpot-use-%i
+SocketMode=0660
+DirectoryMode=0755
+Accept=no
+RemoveOnStop=yes
+
+[Install]
+WantedBy=sockets.target

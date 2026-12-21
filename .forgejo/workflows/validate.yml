@@ -216,6 +216,11 @@ jobs:
       - name: Validate OpenTofu root terraform/stacks/agent-compute, its role, layout and Make guards offline
         run: make agent-compute-check
 
+      # Offline only: the registry, the role's rendered units and limits, the CLI against a fake socket, the supervisor's
+      # state machine with a fake browser (under node when the runner has it); no host, no browser, no credential.
+      - name: Validate the Penpot design sessions offline (registry, role, units, supervisor logic, CLI)
+        run: make penpot-sessions-check
+
       # Offline only: mocked provider, a fake sysfs for the display hand-over hook, a synthetic VFCT table; the host
       # play is syntax-checked, never run. init fetches the module tag of doku-tofu-modules anonymously.
       - name: Validate OpenTofu root terraform/stacks/kiosk, the kiosk display's host play, hook and Make guards offline (make kiosk-check runs the kiosk VM test)

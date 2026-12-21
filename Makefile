@@ -1152,6 +1152,45 @@ agent-compute-configure:
 	ANSIBLE_HOST_KEY_CHECKING=True $(ANSIBLE) -i "$$inventory" ansible/playbooks/configure-agent-compute.yml --diff $(AGENT_COMPUTE_ANSIBLE_ARGS)
 
 # ─────────────────────────────────────────────
+# Penpot design sessions on agent-compute-01 (#696, docs/guides/penpot-agent-sessions.md): a supervised headless
+# Chromium per registered project (ansible/vars/penpot-sessions.yml), started by a consumer's `penpot-session start`.
+#   make penpot-sessions-check                      offline: the registry, the role, the units, the supervisor's logic
+#   scripts/secrets.py run /penpot -- make penpot-sessions-configure PENPOT_SESSIONS_CONFIGURE_APPROVED=yes
+#                                                   accounts, sockets, units, limits, and the credentials the registry
+#                                                   names, from the environment (without them: the rest, and their names)
+#   scripts/secrets.py run /penpot -- make penpot-session-validate PENPOT_SESSION_VALIDATE_APPROVED=yes \
+#     PENPOT_SESSION_FILE_A=<id of mcp-poc-a> PENPOT_SESSION_FILE_B=<id of mcp-poc-b>
+#                                                   the live validation, on the host, as a consumer of infra-validation
+# ─────────────────────────────────────────────
+PENPOT_SESSION_PROJECT ?= infra-validation
+PENPOT_SESSION_FILE_A ?=
+PENPOT_SESSION_FILE_B ?=
+# PENPOT_SESSIONS_ANSIBLE_ARGS adds arguments to ansible-playbook, e.g. --check or --tags credentials.
+PENPOT_SESSIONS_ANSIBLE_ARGS ?=
+PENPOT_SESSION_UUID := ^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$$
+
+.PHONY: penpot-sessions-check penpot-sessions-configure penpot-session-validate
+
+penpot-sessions-check:
+	$(ANSIBLE) ansible/playbooks/configure-penpot-sessions.yml --syntax-check -i ansible/inventories/homelab.yml
+	$(VENV)/bin/python tests/penpot-session.py
+
+penpot-sessions-configure:
+	@test "$(PENPOT_SESSIONS_CONFIGURE_APPROVED)" = yes || (echo "Approve configuration of the Penpot design sessions on agent-compute-01 with PENPOT_SESSIONS_CONFIGURE_APPROVED=yes" >&2; exit 1)
+	@if [ ! -x "$(ANSIBLE)" ]; then $(MAKE) setup-controller; fi
+	@set -euo pipefail; umask 077; inventory="$(CURDIR)/.local/agent-compute-inventory.json"; mkdir -p "$(CURDIR)/.local"; \
+	$(TOFU) -chdir=$(AGENT_COMPUTE_DIR) output -json ansible_inventory > "$$inventory"; \
+	ANSIBLE_HOST_KEY_CHECKING=True $(ANSIBLE) -i "$$inventory" ansible/playbooks/configure-penpot-sessions.yml --diff $(PENPOT_SESSIONS_ANSIBLE_ARGS)
+
+# On agent-compute-01, as a consumer of the session (the lead, for infra-validation), with the identity's MCP key in the
+# environment (PENPOT_MCP_TEST_KEY, /penpot). Touches only the two disposable files: a scratch page it creates and removes.
+penpot-session-validate:
+	@test "$(PENPOT_SESSION_VALIDATE_APPROVED)" = yes || (echo "Approve the live validation of the Penpot design session with PENPOT_SESSION_VALIDATE_APPROVED=yes" >&2; exit 1)
+	@printf '%s' "$(PENPOT_SESSION_FILE_A)" | grep -Eq '$(PENPOT_SESSION_UUID)' && printf '%s' "$(PENPOT_SESSION_FILE_B)" | grep -Eq '$(PENPOT_SESSION_UUID)' || \
+	  (echo "Set PENPOT_SESSION_FILE_A and PENPOT_SESSION_FILE_B to the ids of the disposable files mcp-poc-a and mcp-poc-b" >&2; exit 1)
+	$(VENV)/bin/python scripts/penpot-session-validate.py --project "$(PENPOT_SESSION_PROJECT)" --file-a "$(PENPOT_SESSION_FILE_A)" --file-b "$(PENPOT_SESSION_FILE_B)"
+
+# ─────────────────────────────────────────────
 # The rack display's kiosk VM (#465; docs/architecture/kiosk-display.md, runbook docs/guides/kiosk-vm.md, OpenTofu on
 # doku-tofu-modules v1.5.0): infra-kiosk-01 on pve-lab, on its virtual display until the operator decides the host
 # steps. Order of a first deployment:

@@ -8272,6 +8272,96 @@
       },
       "backrefs": [
         {
+          "from": "GUIDE-penpot-agent-sessions",
+          "field": "related"
+        },
+        {
+          "from": "GUIDE-penpot-project-onboarding",
+          "field": "related"
+        }
+      ]
+    },
+    {
+      "id": "GUIDE-penpot-agent-sessions",
+      "title": "Penpot agent sessions: a supervised headless browser per project on agent-compute-01",
+      "summary": "Unattended Penpot MCP for a project's agents: one headless Chromium per project as its own account, one tab per file, readiness verified, leases, idle stop, limits, recovery, key rotation",
+      "importance": 3,
+      "lifecycle": "active",
+      "topics": [
+        "penpot",
+        "mcp",
+        "design-session",
+        "headless-browser",
+        "playwright",
+        "socket-activation",
+        "systemd-credentials",
+        "lease",
+        "isolation",
+        "sign-in-expiry",
+        "key-rotation"
+      ],
+      "applies_to": [],
+      "source_paths": [
+        "ansible/vars/penpot-sessions.yml",
+        "ansible/roles/penpot_session",
+        "ansible/playbooks/configure-penpot-sessions.yml",
+        "scripts/penpot-session",
+        "scripts/penpot-session-validate.py",
+        "tests/penpot-session.py",
+        "tests/fixtures/penpot-session/core-check.mjs"
+      ],
+      "last_verified": null,
+      "review_after": null,
+      "type": "guide",
+      "status": "current",
+      "path": "docs/guides/penpot-agent-sessions.md",
+      "tags": [
+        "guide",
+        "penpot",
+        "mcp",
+        "agent-compute",
+        "playwright",
+        "systemd"
+      ],
+      "component": null,
+      "technology": null,
+      "priority": null,
+      "milestone": null,
+      "source": null,
+      "version": null,
+      "headings": [
+        "Penpot agent sessions",
+        "How it is built",
+        "Why a socket started by systemd",
+        "Commands",
+        "Readiness is verified, never assumed",
+        "Safety rules",
+        "Lifecycle",
+        "Limits and resources",
+        "Isolation, and what it does not give",
+        "The lead's steps",
+        "Adding a project",
+        "Recovery",
+        "Sign-in expiry, key rotation and revocation",
+        "What is verified, documented, unsupported, untested"
+      ],
+      "relations": {
+        "related": [
+          "GUIDE-penpot-project-onboarding",
+          "GUIDE-penpot"
+        ],
+        "source_paths": [
+          "ansible/vars/penpot-sessions.yml",
+          "ansible/roles/penpot_session",
+          "ansible/playbooks/configure-penpot-sessions.yml",
+          "scripts/penpot-session",
+          "scripts/penpot-session-validate.py",
+          "tests/penpot-session.py",
+          "tests/fixtures/penpot-session/core-check.mjs"
+        ]
+      },
+      "backrefs": [
+        {
           "from": "GUIDE-penpot-project-onboarding",
           "field": "related"
         }
@@ -8339,6 +8429,7 @@
       "relations": {
         "related": [
           "GUIDE-penpot",
+          "GUIDE-penpot-agent-sessions",
           "ADR-004",
           "ADR-017",
           "ADR-021"
@@ -8352,6 +8443,10 @@
       "backrefs": [
         {
           "from": "GUIDE-penpot",
+          "field": "related"
+        },
+        {
+          "from": "GUIDE-penpot-agent-sessions",
           "field": "related"
         }
       ]
@@ -26157,6 +26252,7 @@
       "GUIDE-openproject-structure",
       "GUIDE-operating-system-patching",
       "GUIDE-penpot",
+      "GUIDE-penpot-agent-sessions",
       "GUIDE-penpot-project-onboarding",
       "GUIDE-plane",
       "GUIDE-plane-decommissioning",
@@ -26420,6 +26516,7 @@
       "TASK-011"
     ],
     "agent-compute": [
+      "GUIDE-penpot-agent-sessions",
       "REF-zed-remote-development-and-claude-code-remote-control"
     ],
     "agents": [
@@ -26907,6 +27004,7 @@
       "GUIDE-openproject-structure",
       "GUIDE-operating-system-patching",
       "GUIDE-penpot",
+      "GUIDE-penpot-agent-sessions",
       "GUIDE-penpot-project-onboarding",
       "GUIDE-plane",
       "GUIDE-plane-decommissioning",
@@ -27152,6 +27250,7 @@
     "mcp": [
       "ADR-027",
       "GUIDE-penpot",
+      "GUIDE-penpot-agent-sessions",
       "GUIDE-penpot-project-onboarding",
       "INV-penpot-2-20-deployment-readiness",
       "REF-openproject-18-0-1-helm-chart-15-0-0-external-postgresql-gar",
@@ -27375,6 +27474,7 @@
     ],
     "penpot": [
       "GUIDE-penpot",
+      "GUIDE-penpot-agent-sessions",
       "GUIDE-penpot-project-onboarding",
       "INV-penpot-2-20-deployment-readiness"
     ],
@@ -27439,6 +27539,9 @@
     ],
     "platform": [
       "ARCH-platform"
+    ],
+    "playwright": [
+      "GUIDE-penpot-agent-sessions"
     ],
     "podman": [
       "TASK-044"
@@ -27845,6 +27948,9 @@
     ],
     "syslog-ng": [
       "REF-freebsd-syslogd-forward-length-and-pfsense-syslog-ng-package"
+    ],
+    "systemd": [
+      "GUIDE-penpot-agent-sessions"
     ],
     "terraform": [
       "ADR-003"

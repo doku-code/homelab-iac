@@ -1,0 +1,461 @@
+// Managed by homelab-iac (ansible/roles/penpot_session; #696, docs/guides/penpot-agent-sessions.md).
+// The design session's logic without I/O: tabs and their readiness, leases, the command lock, idleness and every
+// refusal. supervisor.mjs gives it a driver (the browser, the MCP check) and a clock; tests/penpot-session.py gives it
+// fakes. Nothing here reads a credential, opens a socket or starts a process.
+import { randomBytes } from "node:crypto";
+
+export const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
+export const NIL_UUID = "00000000-0000-0000-0000-000000000000";
+export const KEY = /^[a-z][a-z0-9-]{1,16}$/;
+export const LEASE = /^[0-9a-f]{32}$/;
+export const OPS = ["start", "status", "connect", "release", "stop"];
+// A tab whose plugin has not reported "connected" for this long while ready is reloaded and connected again.
+export const STALE_MS = 60_000;
+// A supervisor with no browser (a status call, a refusal) leaves after this long without a request.
+export const EMPTY_IDLE_MS = 60_000;
+
+export class Refusal extends Error {}
+// A reason written by this program, safe to show a consumer and to log. Nothing else is ever passed on: the text of a
+// driver's error (Playwright's call log can list request headers, the session cookie among them) or of a server's
+// answer stays inside the process; a consumer sees "<step>: timeout" or "<step>: failed" instead (review B1).
+export class Reason extends Error {}
+// The session answers as another profile or with another file open: the tab is not what it claims to be.
+export class Mismatch extends Reason {}
+// The MCP server says, definitively, that it holds no such session (after an MCP pod restart the tab's plugin
+// reconnects under a new session id, or not at all): the tab's session id is dead and the tab is repaired (review N1).
+// A timeout or an HTTP error is not this: it changes nothing.
+export class Gone extends Reason {}
+
+// The plugin's report, as any frame of the page can post it (exposeBinding): a status of a few lowercase letters and a
+// session id of letters, digits and = _ -, or nothing; anything else is "invalid" and no session id (review N3). Only
+// these reach a tab, a consumer or the log.
+export const PLUGIN_STATUS = /^[a-z-]{1,24}$/;
+export const PLUGIN_SESSION = /^[A-Za-z0-9=_-]{8,128}$/;
+export function pluginReport(status, sessionId) {
+  const s = typeof status === "string" && PLUGIN_STATUS.test(status) ? status : "invalid";
+  const id = typeof sessionId === "string" && PLUGIN_SESSION.test(sessionId) ? sessionId : null;
+  return { status: s, sessionId: s === "invalid" ? null : id };
+}
+
+// What a restart restores (review N2). lastResult: systemd's $SERVICE_RESULT for the previous run, written by the
+// unit's ExecStopPost ("success" for a stop, an idle exit or a SIGTERM; "oom-kill", "exit-code", "signal", ... when it
+// failed); failures: how many runs in a row failed before it. After a run that ended well, every saved tab; after one
+// failed run, one tab (the first saved), so that a tab that exhausted memory is not reopened with the others; after
+// two in a row, none: the consumers start their files again. Returns { files, failures, note }.
+export function restorePlan(files, lastResult, failures) {
+  const saved = (Array.isArray(files) ? files : []).filter((f) => UUID.test(f));
+  const result = /^[a-z-]{1,32}$/.test(lastResult ?? "") ? lastResult : "unknown";
+  if (result === "success") return { files: saved, failures: 0, note: null };
+  const failed = (Number.isInteger(failures) && failures >= 0 ? failures : 0) + 1;
+  const keep = failed === 1 ? saved.slice(0, 1) : [];
+  return { files: keep, failures: failed,
+    note: `the previous run ended with ${result} (${failed} in a row): ${keep.length} of ${saved.length} tab(s) restored` };
+}
+
+export function reason(step, error) {
+  if (error instanceof Reason || error instanceof Refusal) return error.message;
+  const name = error && error.name;
+  return `${step}: ${name === "TimeoutError" || name === "AbortError" ? "timeout" : "failed"}`;
+}
+
+export function checkConfig(c) {
+  const problems = [];
+  if (!KEY.test(c.key ?? "")) problems.push("key");
+  if (!/^https:\/\/[a-z0-9.-]+$/.test(c.base_url ?? "")) problems.push("base_url");
+  for (const name of ["max_tabs", "idle_minutes", "lease_minutes", "max_concurrent_sessions"]) {
+    if (!Number.isInteger(c[name]) || c[name] < 1) problems.push(name);
+  }
+  if (problems.length) throw new Error(`invalid configuration: ${problems.join(", ")}`);
+  return c;
+}
+
+// How many other sessions run on the host: the instance cgroups below the sessions' slice that hold a process,
+// without the caller's own. entries: [{ name, procs }] as read from the slice's directory.
+export function otherSessions(entries, own) {
+  return entries.filter((e) => /^penpot-session@[a-z0-9-]+\.service$/.test(e.name) && e.name !== own && e.procs > 0).length;
+}
+
+// One JSON-RPC answer from the MCP endpoint's body: plain JSON, or Server-Sent Events whose data lines carry it.
+export function mcpMessage(contentType, text, id) {
+  const candidates = [];
+  if ((contentType ?? "").includes("text/event-stream")) {
+    for (const event of text.split(/\r?\n\r?\n/)) {
+      const data = event.split(/\r?\n/).filter((l) => l.startsWith("data:")).map((l) => l.slice(5).trimStart()).join("\n");
+      if (data) candidates.push(data);
+    }
+  } else if (text.trim()) {
+    candidates.push(text);
+  }
+  for (const raw of candidates) {
+    let message;
+    try { message = JSON.parse(raw); } catch { continue; }
+    for (const m of Array.isArray(message) ? message : [message]) {
+      if (m && m.id === id) return m;
+    }
+  }
+  throw new Reason(`no answer to request ${id} from the MCP endpoint`);
+}
+
+// The identity check's answer, wherever the tool put the JSON the check returned (as text, possibly quoted again).
+// The server's and the tab's own text are never passed on: a fixed reason per case.
+export function identityFrom(message) {
+  if (message.error) {
+    const text = String(message.error.message ?? "");
+    if (/Penpot sessions? (is|are) connected|session.*not (connected|found)/i.test(text)) {
+      throw new Gone("MCP: the session is not connected to the server");
+    }
+    throw new Reason("MCP: the server answered with an error");
+  }
+  const result = message.result ?? {};
+  const text = (result.content ?? []).filter((c) => c.type === "text").map((c) => c.text).join("\n");
+  if (result.isError) throw new Reason("the identity check failed in the tab");
+  for (const candidate of [text, text.replace(/\\"/g, '"')]) {
+    const match = candidate.match(/\{"penpotSessionCheck":\{"user":("[^"]*"|null),"file":("[^"]*"|null)\}\}/);
+    if (match) {
+      const found = JSON.parse(match[0]).penpotSessionCheck;
+      return { user: found.user, file: found.file };
+    }
+  }
+  throw new Reason("the identity check's answer is not in the tool's result");
+}
+
+// The read-only check sent through the MCP endpoint: the signed-in profile and the open file, nothing else.
+export const IDENTITY_CODE =
+  'return JSON.stringify({penpotSessionCheck: {user: penpot.currentUser ? penpot.currentUser.id : null, ' +
+  "file: penpot.currentFile ? penpot.currentFile.id : null}});";
+
+export class Session {
+  constructor({ config, driver, now = () => Date.now(), token = () => randomBytes(16).toString("hex"), log = () => {}, refuseAll = null }) {
+    this.config = checkConfig(config);
+    this.driver = driver;
+    this.now = now;
+    this.token = token;
+    this.log = log;
+    this.refuseAll = refuseAll; // the host-wide cap: every command is refused, nothing starts
+    this.tabs = new Map(); // file id -> tab
+    this.browser = false;
+    this.profile = null; // the signed-in profile's id, read again at every readiness
+    this.lastActivity = now();
+    this.queue = Promise.resolve();
+    this.exitCode = null; // set when the supervisor must leave: 0 stopped or idle, 1 browser lost (systemd restarts it)
+  }
+
+  // Every command and every repair runs alone, in arrival order: two starts for one file never open two tabs.
+  serialized(work) {
+    const run = this.queue.then(work, work);
+    this.queue = run.catch(() => {});
+    return run;
+  }
+
+  async handle(request) {
+    try {
+      // status reads only: it answers at once, also while a start waits for its readiness.
+      if (request && request.op === "status" && !this.refuseAll) return { ok: true, ...this.status() };
+      return await this.serialized(() => this.dispatch(request ?? {}));
+    } catch (error) {
+      if (!(error instanceof Refusal)) this.log(`command failed: ${reason("command", error)}`);
+      return { ok: false, error: error instanceof Refusal ? error.message : `failed: ${reason("command", error)}` };
+    }
+  }
+
+  async dispatch({ op, file, lease }) {
+    if (!OPS.includes(op)) throw new Refusal(`unknown command ${JSON.stringify(op)}`);
+    if (this.refuseAll) throw new Refusal(this.refuseAll);
+    // Decided to stop (stop, idle) or lost the browser: nothing more is done here; the next command after the unit
+    // ended starts it again through its socket.
+    if (this.exitCode !== null) throw new Refusal("the session is stopping: send the command again in a few seconds");
+    if (op === "status") return { ok: true, ...this.status() };
+    if (op === "stop") return this.stop();
+    if (!UUID.test(file ?? "")) throw new Refusal("a file id is a lowercase UUID");
+    if (lease !== undefined && lease !== null && !LEASE.test(lease)) throw new Refusal("malformed lease");
+    this.lastActivity = this.now();
+    if (op === "start") return this.start(file);
+    if (op === "connect") return this.connect(file, lease);
+    return this.release(file, lease);
+  }
+
+  async start(file) {
+    let tab = this.tabs.get(file);
+    if (tab && tab.state === "ready") {
+      // Checked again, as connect does (review M4): a transport error refuses and changes nothing; a mismatch, or a
+      // session the server no longer holds (N1), makes the tab ready again from scratch, its lease gone.
+      try {
+        await this.verify(tab, tab.sessionId);
+        return { ok: true, reused: true, ...this.view(tab) };
+      } catch (error) {
+        if (!(error instanceof Mismatch || error instanceof Gone)) {
+          return { ok: false, ...this.view(tab), error: `the session could not be checked now (${reason("verifying", error)}): nothing changed, try again` };
+        }
+        this.invalidate(tab, error.message);
+      }
+    }
+    if (!tab) {
+      if (this.tabs.size >= this.config.max_tabs) {
+        throw new Refusal(`tab limit reached (${this.config.max_tabs} per session): stop a file's work first`);
+      }
+      tab = { file, state: "new", handle: null, sessionId: null, lease: null, announced: null, error: null };
+      this.tabs.set(file, tab);
+      this.changed();
+    }
+    await this.ready(tab);
+    if (tab.state !== "ready") return { ok: false, ...this.view(tab), error: `not ready: ${tab.error}` };
+    return { ok: true, reused: false, ...this.view(tab) };
+  }
+
+  // The readiness sequence: browser, profile (signed in again when the sign-in expired), the file, Connect, then the
+  // check through the MCP endpoint itself. Only its success makes a tab ready; a reload or a failure invalidates the
+  // lease and the session id.
+  async ready(tab) {
+    tab.sessionId = null;
+    tab.lease = null;
+    tab.error = null;
+    try {
+      tab.state = "starting";
+      if (!this.browser) {
+        await this.driver.launch();
+        this.browser = true;
+      }
+      tab.state = "signing-in";
+      this.profile = await this.driver.signIn();
+      if (!UUID.test(this.profile ?? "") || this.profile === NIL_UUID) throw new Reason("no signed-in profile");
+      tab.state = "opening";
+      if (tab.handle) await this.driver.reload(tab.handle);
+      else tab.handle = await this.driver.openTab(tab.file);
+      tab.state = "connecting";
+      const sessionId = await this.driver.connect(tab.handle);
+      if (!sessionId) throw new Reason("the plugin reported no session id");
+      tab.state = "verifying";
+      await this.verify(tab, sessionId);
+      tab.sessionId = sessionId;
+      tab.announced = { status: "connected", sessionId, at: this.now() };
+      tab.state = "ready";
+      this.log(`ready: file ${tab.file}`);
+    } catch (error) {
+      tab.error = reason(tab.state, error);
+      tab.state = "failed";
+      this.log(`not ready: file ${tab.file}: ${tab.error}`);
+    }
+  }
+
+  async verify(tab, sessionId) {
+    const seen = await this.driver.verify(sessionId);
+    if (seen.user !== this.profile) throw new Mismatch("the session answers as another profile than the signed-in identity");
+    if (seen.file !== tab.file) throw new Mismatch("the session has another file open than the requested one");
+  }
+
+  async connect(file, lease) {
+    const tab = this.tabs.get(file);
+    if (!tab) throw new Refusal("no tab for this file: start it first");
+    if (tab.state !== "ready") throw new Refusal(`not ready (${tab.state}${tab.error ? `: ${tab.error}` : ""})`);
+    this.expireLeases();
+    if (tab.lease && tab.lease.token !== lease) throw new Refusal("the tab is leased to another consumer");
+    try {
+      await this.verify(tab, tab.sessionId);
+    } catch (error) {
+      // Only a real mismatch invalidates the tab (review S5). A timeout while the holder's own long task runs, or a
+      // 502 while the MCP server restarts, refuses this connect and leaves the tab and its lease as they were; a tab
+      // whose plugin really lost its server is repaired by the tick (STALE_MS).
+      if (!(error instanceof Mismatch || error instanceof Gone)) {
+        throw new Refusal(`the session could not be checked now (${reason("verifying", error)}): nothing changed, try again`);
+      }
+      // The server no longer holds the session (an MCP restart; review N1): the tab goes stale, its lease with it, and
+      // the next tick makes it ready again under a new session id.
+      if (error instanceof Gone) {
+        this.invalidate(tab, error.message);
+        throw new Refusal(`${error.message}: the tab is being reconnected; start it again in a minute, then connect`);
+      }
+      tab.state = "failed";
+      tab.error = error.message;
+      tab.sessionId = null;
+      tab.lease = null;
+      throw new Refusal(`not ready: ${error.message}`);
+    }
+    const token = tab.lease ? tab.lease.token : this.token();
+    tab.lease = { token, expires: this.now() + this.config.lease_minutes * 60_000 };
+    return { ok: true, file, sessionId: tab.sessionId, lease: token, leaseExpires: new Date(tab.lease.expires).toISOString() };
+  }
+
+  async release(file, lease) {
+    const tab = this.tabs.get(file);
+    if (!tab) throw new Refusal("no tab for this file");
+    this.expireLeases();
+    if (!tab.lease) throw new Refusal("the tab holds no lease");
+    if (tab.lease.token !== lease) throw new Refusal("this lease is not the tab's");
+    tab.lease = null;
+    return { ok: true, file, released: true };
+  }
+
+  async stop() {
+    this.expireLeases();
+    const held = [...this.tabs.values()].filter((t) => t.lease).map((t) => t.file);
+    if (held.length) throw new Refusal(`a lease is held (${held.join(", ")}): release it first`);
+    this.exitCode = 0; // first: every command queued behind this one is refused
+    await this.shutdown();
+    return { ok: true, stopped: true };
+  }
+
+  async shutdown() {
+    for (const tab of this.tabs.values()) {
+      if (tab.handle) await this.driver.closeTab(tab.handle).catch(() => {});
+    }
+    this.tabs.clear();
+    this.changed();
+    if (this.browser) await this.driver.close().catch(() => {});
+    this.browser = false;
+  }
+
+  status() {
+    this.expireLeases();
+    return {
+      session: this.config.key,
+      browser: this.browser,
+      idleSeconds: Math.floor((this.now() - this.lastActivity) / 1000),
+      tabs: [...this.tabs.values()].map((t) => this.view(t)),
+    };
+  }
+
+  // A leased tab's session id is given to its lease holder only (connect), never by start or status (review M4).
+  // Inside the consumers' group this is advisory: every consumer holds the project's MCP key, and the MCP server lists
+  // the connected session ids to any client with that key (a call without sessionId while two are connected).
+  view(tab) {
+    return {
+      file: tab.file,
+      state: tab.state,
+      sessionId: tab.state === "ready" && !tab.lease ? tab.sessionId : null,
+      leased: Boolean(tab.lease),
+      leaseExpires: tab.lease ? new Date(tab.lease.expires).toISOString() : null,
+      error: tab.error,
+    };
+  }
+
+  expireLeases() {
+    for (const tab of this.tabs.values()) {
+      if (tab.lease && tab.lease.expires <= this.now()) tab.lease = null;
+    }
+  }
+
+  // What the driver observed in a tab.
+  //   traffic   an MCP task arrived over the plugin's WebSocket: activity, and the tab's lease lasts longer
+  //   status    the plugin's own report (status, session id): a changed session id is a new session
+  //   reloaded  the page navigated or its renderer crashed: the session id is gone
+  //   closed    the page is gone
+  event(file, kind, detail = {}) {
+    const tab = this.tabs.get(file);
+    if (!tab) return;
+    if (kind === "traffic") {
+      this.lastActivity = this.now();
+      if (tab.lease) tab.lease.expires = Math.max(tab.lease.expires, this.now() + this.config.lease_minutes * 60_000);
+      return;
+    }
+    if (kind === "status") {
+      const { status, sessionId } = pluginReport(detail.status, detail.sessionId);
+      detail = { status, sessionId };
+      tab.announced = { status, sessionId, at: this.now() };
+      if (tab.state === "ready" && detail.sessionId && detail.sessionId !== tab.sessionId) this.invalidate(tab, "the session id changed");
+      return;
+    }
+    if (kind === "closed") tab.handle = null;
+    if (tab.state === "ready") this.invalidate(tab, kind === "closed" ? "the tab closed" : "the tab reloaded");
+  }
+
+  invalidate(tab, why) {
+    tab.state = "stale";
+    tab.error = why;
+    tab.sessionId = null;
+    tab.lease = null;
+    this.log(`stale: file ${tab.file}: ${why}`);
+  }
+
+  // The browser exited on its own (crash, killed): every tab and lease is gone. The supervisor leaves with 1; systemd
+  // restarts it and the tabs are opened again from the persisted list, without leases.
+  browserLost() {
+    for (const tab of this.tabs.values()) {
+      tab.handle = null;
+      tab.lease = null;
+      tab.sessionId = null;
+      tab.state = "lost";
+    }
+    this.browser = false;
+    this.exitCode = 1;
+  }
+
+  // Called periodically: leases expire, a tab whose plugin stopped reporting "connected" is repaired, a stale tab is
+  // made ready again, and an idle session stops. Returns what it did, for the log and the tests.
+  async tick() {
+    if (this.exitCode !== null) return "exiting";
+    this.expireLeases();
+    const now = this.now();
+    for (const tab of this.tabs.values()) {
+      const a = tab.announced;
+      if (tab.state === "ready" && a && a.status !== "connected" && now - a.at >= STALE_MS) {
+        this.invalidate(tab, `the plugin reports ${a.status}`);
+      }
+    }
+    const repair = [...this.tabs.values()].filter((t) => t.state === "stale");
+    for (const tab of repair) await this.serialized(() => (tab.state === "stale" && this.exitCode === null ? this.ready(tab) : null));
+    // Decided inside the serialized section, with the clock and the leases as they are then (review S1): a connect
+    // queued behind a repair has run by now, with its lease and its activity.
+    const idle = await this.serialized(async () => {
+      if (this.exitCode !== null) return false;
+      this.expireLeases();
+      const leased = [...this.tabs.values()].some((t) => t.lease);
+      const limit = this.browser ? this.config.idle_minutes * 60_000 : EMPTY_IDLE_MS;
+      if (leased || this.now() - this.lastActivity < limit) return false;
+      this.exitCode = 0; // first: every command queued behind this one is refused
+      await this.shutdown();
+      return true;
+    });
+    if (idle) return "idle";
+    return repair.length ? "repaired" : "ok";
+  }
+
+  // The files to open again after a restart (never leases or session ids).
+  persisted() {
+    return [...this.tabs.keys()];
+  }
+
+  changed() {
+    if (this.onChange) this.onChange(this.persisted());
+  }
+
+  // After a restart by systemd: the files of the persisted list (same boot, recent), opened again, without leases.
+  async restore(files) {
+    for (const file of files.filter((f) => UUID.test(f)).slice(0, this.config.max_tabs)) {
+      await this.serialized(() => this.start(file)).catch(() => {});
+    }
+  }
+}
+
+// One connection on the control socket: one JSON line in (at most MAX_LINE bytes), one JSON line out, then the
+// connection ends; anything after the first line is ignored, malformed JSON is an unknown command, an oversized line
+// or a silent client is cut off without an answer. after() runs once the answer is written (the supervisor leaves there
+// when the session decided to stop).
+export const MAX_LINE = 4096;
+export function lineHandler(session, after = () => {}, idleMs = 300_000) {
+  return (socket) => {
+    socket.setEncoding("utf8");
+    socket.setTimeout(idleMs, () => socket.destroy());
+    let buffer = "";
+    let answered = false;
+    socket.on("data", async (chunk) => {
+      if (answered) return;
+      buffer += chunk;
+      const newline = buffer.indexOf("\n");
+      if (newline < 0) {
+        if (buffer.length > MAX_LINE) socket.destroy();
+        return;
+      }
+      answered = true;
+      const line = buffer.slice(0, newline);
+      buffer = "";
+      if (line.length > MAX_LINE) return socket.destroy();
+      let request;
+      try { request = JSON.parse(line); } catch { request = {}; }
+      if (!request || typeof request !== "object" || Array.isArray(request)) request = {};
+      const answer = await session.handle(request);
+      socket.end(`${JSON.stringify(answer)}\n`);
+      after();
+    });
+    socket.on("error", () => {});
+  };
+}

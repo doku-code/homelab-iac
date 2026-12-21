@@ -1,0 +1,263 @@
+---
+# Penpot design sessions on agent-compute-01 (#696, docs/guides/penpot-agent-sessions.md). For each project of
+# ansible/vars/penpot-sessions.yml: its account and its consumers' group, its configuration, its unit's limits and its
+# control socket. Nothing here starts a browser: the socket does, at a consumer's first command. Credentials only from
+# the controller's environment (tasks/credentials.yml, tag credentials), encrypted on the host for the unit alone.
+
+- name: Require a valid registry
+  ansible.builtin.assert:
+    that:
+      - penpot_sessions is mapping and penpot_sessions | length > 0
+      - item.key is match('^[a-z][a-z0-9-]{1,16}$')
+      - item.value.consumers | length > 0
+      - item.value.consumers | intersect(penpot_session_forbidden_consumers) | length == 0
+      - item.value.credentials.store_path is match('^/[a-z0-9/-]*$')
+      - item.value.credentials.email_var is match('^[A-Z][A-Z0-9_]+$')
+      - item.value.credentials.password_var is match('^[A-Z][A-Z0-9_]+$')
+      - item.value.credentials.mcp_key_var is match('^[A-Z][A-Z0-9_]+$')
+    fail_msg: "{{ item.key }}: a key of at most 17 characters, consumers other than {{ penpot_session_forbidden_consumers | join(', ') }}, three variable names"
+    quiet: true
+  loop: "{{ penpot_sessions | dict2items }}"
+  loop_control:
+    label: "{{ item.key }}"
+  tags: [always]
+
+# The units allow one resolver address, systemd-resolved's stub (IPAddressAllow=, review S3): a host whose resolv.conf
+# names another nameserver would leave the browser without names.
+- name: Read the host's resolver configuration
+  ansible.builtin.slurp:
+    src: /etc/resolv.conf
+  register: penpot_session_resolv
+  tags: [always]
+
+- name: Require systemd-resolved's stub as the only nameserver
+  ansible.builtin.assert:
+    that:
+      - >-
+        (penpot_session_resolv.content | b64decode).splitlines() | map('trim') | select('match', '^nameserver\s')
+        | map('regex_replace', '^nameserver\s+', '') | list == [penpot_session_stub_resolver]
+    fail_msg: >-
+      /etc/resolv.conf must name {{ penpot_session_stub_resolver }} (systemd-resolved's stub) as its only nameserver: the
+      sessions' units allow no other resolver address
+    quiet: true
+  tags: [always]
+
+- name: Work out each session's settings (the registry's defaults, overridden per entry)
+  ansible.builtin.set_fact:
+    penpot_session_effective: >-
+      {{ penpot_session_effective | default({}) | combine({item.key: penpot_sessions_defaults | combine(item.value)}) }}
+  loop: "{{ penpot_sessions | dict2items }}"
+  loop_control:
+    label: "{{ item.key }}"
+  tags: [always]
+
+- name: Create each session's own group and its consumers' group
+  ansible.builtin.group:
+    name: "{{ item }}"
+    system: true
+  loop: "{{ penpot_sessions | list | map('regex_replace', '^', 'penpot-session-') | list + penpot_sessions | list | map('regex_replace', '^', 'penpot-use-') | list }}"
+
+# No login shell, no password, no sudo, no Docker group, no group of the lead or the workers: the account runs one unit.
+- name: Create each session's account
+  ansible.builtin.user:
+    name: "penpot-session-{{ item }}"
+    group: "penpot-session-{{ item }}"
+    groups: []
+    system: true
+    shell: /usr/sbin/nologin
+    home: "/var/lib/penpot-session/{{ item }}"
+    create_home: false
+    password: "!"
+  loop: "{{ penpot_sessions | list }}"
+
+- name: Read the consumers' groups
+  ansible.builtin.getent:
+    database: group
+  tags: [always]
+
+# Exactly the registry's consumers: someone removed from the list loses access at their next login.
+- name: Set each consumers' group to exactly its consumers
+  ansible.builtin.command:
+    argv: [gpasswd, -M, "{{ item.value.consumers | join(',') }}", "penpot-use-{{ item.key }}"]
+  loop: "{{ penpot_sessions | dict2items }}"
+  loop_control:
+    label: "{{ item.key }}"
+  when: (ansible_facts.getent_group['penpot-use-' ~ item.key][2] | default('')).split(',') | reject('equalto', '') | sort != item.value.consumers | sort
+  changed_when: true
+
+- name: Create the sessions' directories
+  ansible.builtin.file:
+    path: "{{ item.path }}"
+    state: directory
+    owner: root
+    group: root
+    mode: "{{ item.mode }}"
+  loop:
+    - { path: "{{ penpot_session_lib }}", mode: "0755" }
+    - { path: "{{ penpot_session_etc }}", mode: "0755" }
+    - { path: "{{ penpot_session_credstore }}", mode: "0700" }
+
+- name: Install the supervisor
+  ansible.builtin.copy:
+    src: "{{ item }}"
+    dest: "{{ penpot_session_lib }}/{{ item }}"
+    owner: root
+    group: root
+    mode: "0644"
+  loop: [core.mjs, supervisor.mjs]
+
+- name: Install the command consumers use
+  ansible.builtin.copy:
+    src: "{{ role_path }}/../../../scripts/penpot-session"
+    dest: "{{ penpot_session_cli }}"
+    owner: root
+    group: root
+    mode: "0755"
+
+- name: Write each session's configuration (no secret)
+  ansible.builtin.template:
+    src: session.json.j2
+    dest: "{{ penpot_session_etc }}/{{ item.key }}.json"
+    owner: root
+    group: root
+    mode: "0644"
+  loop: "{{ penpot_session_effective | dict2items }}"
+  loop_control:
+    label: "{{ item.key }}"
+
+- name: Install the sessions' slice and unit templates
+  ansible.builtin.template:
+    src: "{{ item }}.j2"
+    dest: "/etc/systemd/system/{{ item }}"
+    owner: root
+    group: root
+    mode: "0644"
+  loop: [penpotsessions.slice, penpot-session@.service, penpot-session@.socket]
+  register: penpot_session_units
+
+- name: Create each session's drop-in directory
+  ansible.builtin.file:
+    path: "/etc/systemd/system/penpot-session@{{ item }}.service.d"
+    state: directory
+    owner: root
+    group: root
+    mode: "0755"
+  loop: "{{ penpot_sessions | list }}"
+
+- name: Install each session's limits
+  ansible.builtin.template:
+    src: limits.conf.j2
+    dest: "/etc/systemd/system/penpot-session@{{ item.key }}.service.d/10-limits.conf"
+    owner: root
+    group: root
+    mode: "0644"
+  loop: "{{ penpot_session_effective | dict2items }}"
+  loop_control:
+    label: "{{ item.key }}"
+  register: penpot_session_limits
+
+# Sessions removed from the registry: their socket stops, their configuration, limits and credentials go. Their account
+# and browser profile (the persistent sign-in) stay until the lead removes them.
+- name: Find the configurations of every session on the host
+  ansible.builtin.find:
+    paths: "{{ penpot_session_etc }}"
+    patterns: "*.json"
+  register: penpot_session_found
+
+- name: Work out the sessions that are no longer registered
+  ansible.builtin.set_fact:
+    penpot_session_gone: >-
+      {{ penpot_session_found.files | map(attribute='path') | map('basename') | map('regex_replace', '[.]json$', '')
+         | difference(penpot_sessions | list) }}
+
+- name: Stop the sockets (and with them the sessions) that are no longer registered
+  ansible.builtin.systemd_service:
+    name: "penpot-session@{{ item }}.socket"
+    state: stopped
+    enabled: false
+  loop: "{{ penpot_session_gone }}"
+  when: not ansible_check_mode
+
+- name: Remove what the unregistered sessions had
+  ansible.builtin.file:
+    path: "{{ item }}"
+    state: absent
+  loop: >-
+    {{ penpot_session_gone | map('regex_replace', '^', penpot_session_etc ~ '/') | map('regex_replace', '$', '.json') | list
+       + penpot_session_gone | map('regex_replace', '^', '/etc/systemd/system/penpot-session@') | map('regex_replace', '$', '.service.d') | list
+       + penpot_session_gone | product(['email', 'password', 'mcp-key']) | map('join', '.')
+         | map('regex_replace', '^', penpot_session_credstore ~ '/penpot-session-') | list }}
+
+# Not a handler: the sockets below must start with the new units.
+- name: Reload the service manager when a unit changed
+  ansible.builtin.systemd_service:
+    daemon_reload: true
+  when: not ansible_check_mode and (penpot_session_units.changed or penpot_session_limits.changed)
+
+- name: Store the identities' credentials
+  ansible.builtin.import_tasks: credentials.yml
+  tags: [credentials]
+
+# A socket whose unit cannot load its credentials would start a service that fails before the supervisor runs (exit
+# 243), again at every command (review S4): a session listens only once its three credential files exist.
+- name: Look for each session's credential files
+  ansible.builtin.stat:
+    path: "{{ penpot_session_credstore }}/penpot-session-{{ item.0 }}.{{ item.1.0 }}"
+  loop: "{{ penpot_sessions | list | product(penpot_session_credential_fields) | list }}"
+  loop_control:
+    label: "{{ item.0 }} {{ item.1.0 }}"
+  register: penpot_session_credential_files
+  tags: [always]
+
+- name: Work out the sessions whose credentials are all stored
+  ansible.builtin.set_fact:
+    penpot_session_complete: >-
+      {{ penpot_sessions | list | difference(penpot_session_credential_files.results
+         | rejectattr('stat.exists') | map(attribute='item') | map('first') | unique | list) }}
+  tags: [always]
+
+- name: Listen on each complete session's control socket (no browser runs until a consumer's first command)
+  ansible.builtin.systemd_service:
+    name: "penpot-session@{{ item }}.socket"
+    state: started
+    enabled: true
+  loop: "{{ penpot_session_complete }}"
+  when: not ansible_check_mode
+
+- name: Keep the socket of a session without all its credentials closed
+  ansible.builtin.systemd_service:
+    name: "penpot-session@{{ item }}.socket"
+    state: stopped
+    enabled: false
+  loop: "{{ penpot_sessions | list | difference(penpot_session_complete) }}"
+  when: not ansible_check_mode
+
+- name: Name the sessions that do not listen yet
+  ansible.builtin.debug:
+    msg: >-
+      Session {{ item }} does not listen: a credential file is missing in {{ penpot_session_credstore }}. Store the
+      three (the play under the store's run wrapper), then run the play again.
+  loop: "{{ penpot_sessions | list | difference(penpot_session_complete) }}"
+
+# The design session opens no port: nothing listens on TCP or UDP as a session's account (Playwright drives Chromium
+# over a pipe; the control socket is a Unix socket). Read from the kernel, whatever runs at the moment.
+- name: Read the listening sockets
+  ansible.builtin.command:
+    argv: [ss, -H, -t, -u, -l, -n, -e]
+  register: penpot_session_listeners
+  changed_when: false
+  check_mode: false
+
+- name: Read the sessions' account ids
+  ansible.builtin.getent:
+    database: passwd
+  tags: [always]
+
+- name: Prove that no session listens on a network port
+  ansible.builtin.assert:
+    that:
+      - penpot_session_listeners.stdout is not search(' uid:' ~ ansible_facts.getent_passwd['penpot-session-' ~ item][1] ~ ' ')
+    fail_msg: "penpot-session-{{ item }} listens on a network port: {{ penpot_session_listeners.stdout_lines | select('search', ' uid:' ~ ansible_facts.getent_passwd['penpot-session-' ~ item][1] ~ ' ') | list }}"
+    quiet: true
+  loop: "{{ penpot_sessions | list }}"
+  when: ('penpot-session-' ~ item) in ansible_facts.getent_passwd

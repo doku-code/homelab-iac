@@ -6,7 +6,7 @@ type: guide
 status: draft
 importance: 4
 created: 2026-12-15
-updated: 2026-12-20
+updated: 2026-12-21
 tags: [guide, agents, orchestration, pve-compute, migration, workstation]
 topics: [agent-compute, workstation-layout, toolchain, migration-runbook, remote-development]
 related: [INV-infrastructure-capacity-workload-placement-and-agent-compute, GUIDE-engineering-orchestration, GUIDE-shared-building-blocks, GUIDE-adding-a-service, GUIDE-agent-worker-rules, REF-zed-remote-development-and-claude-code-remote-control, REF-claude-code-2-1-335-cleanupperioddays-and-what-bounds-a-work, ADR-008, ADR-020, ADR-021]
@@ -341,6 +341,12 @@ the Mac, nobody's own browser profile.
   for both accounts.
 - **What it does not do yet.** A page behind Authentik needs a sign-in; no identity for agents exists (a read-only
   Grafana identity is #427). Until one does, an agent sees public pages, sign-in pages and what it serves itself.
+
+- **Penpot design sessions.** A second use of the same Playwright and Chromium, by path, nothing installed again: a
+  supervised headless browser per registered project, as that project's own account, started by a socket unit and
+  stopped when idle, in the top-level `penpotsessions.slice` ([Penpot agent sessions](penpot-agent-sessions.md), #696). An update
+  of the browser's pin (Node or Playwright) moves `ansible/roles/penpot_session/defaults/main.yml` with it
+  (`tests/penpot-session.py` compares them).
 
 ### Watching and taking over a browser later (recommendation, nothing deployed)
 
