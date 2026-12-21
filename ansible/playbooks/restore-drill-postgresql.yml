@@ -101,14 +101,6 @@
           - groups['disposable'] | length == 1
         fail_msg: The drill restores into one disposable VM of TASK-058 (lab-disp-01..04) only.
 
-    - name: Require a dump's database name and a destination under .local/, or neither
-      ansible.builtin.assert:
-        that:
-          - (drill_dump_database | length == 0) == (drill_dump_dest | length == 0)
-          - drill_dump_database | length == 0 or drill_dump_database is match('^[a-z_][a-z0-9_]{0,62}$')
-          - drill_dump_dest | length == 0 or drill_dump_dest is match('^/.+/\\.local/[^ ]+\\.dump$')
-        fail_msg: drill_dump_database (a database name) and drill_dump_dest (a .dump path under .local/) go together.
-
     - name: Require the read-only key and the passphrase
       ansible.builtin.assert:
         that:
@@ -124,6 +116,14 @@
           (ansible_facts.mounts | selectattr('mount', 'equalto', '/') | first).size_available
           > (drill_expected.database_bytes | int) * 2 + 2147483648
         fail_msg: "The backup holds {{ (drill_expected.database_bytes | int / 1073741824) | round(1) }} GiB; take a bigger VM (DISPOSABLE_SIZE=medium)."
+
+    - name: Require a dump's database name and a destination under .local/, or neither
+      ansible.builtin.assert:
+        that:
+          - (drill_dump_database | length == 0) == (drill_dump_dest | length == 0)
+          - drill_dump_database | length == 0 or drill_dump_database is match('^[a-z_][a-z0-9_]{0,62}$')
+          - drill_dump_dest | length == 0 or drill_dump_dest is match('^/.+/\\.local/[^ ]+\\.dump$')
+        fail_msg: drill_dump_database (a database name) and drill_dump_dest (a .dump path under .local/) go together.
   tasks:
     - name: Create the postgresql-common configuration directory
       ansible.builtin.file:

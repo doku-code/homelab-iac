@@ -1806,10 +1806,15 @@ postgresql-backup-info:
 # newest backup and its marker on the primary, restores with the read-only key, checks, removes data and secrets.
 #   scripts/secrets.py run /postgresql -- make postgresql-restore-drill POSTGRESQL_RESTORE_DRILL_APPROVED=yes DISPOSABLE_NAME=lab-disp-0N
 # POSTGRESQL_RESTORE_TARGET="2026-12-06 10:00:00+00" recovers to that time instead (point in time).
+# POSTGRESQL_RESTORE_DUMP_DATABASE and POSTGRESQL_RESTORE_DUMP_DEST (set by an application's restore exercise, e.g.
+# penpot-restore-exercise): that database dumped from the restored copy to a .dump file under .local/.
 POSTGRESQL_RESTORE_TARGET ?=
+POSTGRESQL_RESTORE_DUMP_DATABASE ?=
+POSTGRESQL_RESTORE_DUMP_DEST ?=
 postgresql-restore-drill:
 	@test "$(POSTGRESQL_RESTORE_DRILL_APPROVED)" = yes || (echo "Approve the restore drill into the disposable VM with POSTGRESQL_RESTORE_DRILL_APPROVED=yes" >&2; exit 1)
 	@case "$(DISPOSABLE_NAME)" in lab-disp-0[1-4]) ;; *) echo "DISPOSABLE_NAME is the disposable VM to restore into: lab-disp-01..04 (make disposable-vm-up)" >&2; exit 1;; esac
+	@case '$(POSTGRESQL_RESTORE_DUMP_DATABASE)$(POSTGRESQL_RESTORE_DUMP_DEST)' in *[!a-zA-Z0-9_./-]*) echo "POSTGRESQL_RESTORE_DUMP_DATABASE and _DEST: a database name and a path under .local/" >&2; exit 1;; esac
 	@case '$(POSTGRESQL_RESTORE_TARGET)' in ''|[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]\ [0-9][0-9]:[0-9][0-9]:[0-9][0-9][+-][0-9][0-9]) ;; *) echo "POSTGRESQL_RESTORE_TARGET is empty or a time like 2026-12-06 10:00:00+00" >&2; exit 1;; esac
 	@test -f ".local/disposable/$(DISPOSABLE_NAME)/inventory.json" || { echo "No .local/disposable/$(DISPOSABLE_NAME)/inventory.json: make disposable-vm-up first" >&2; exit 1; }
 	@for v in $(POSTGRESQL_DRILL_SECRETS); do test -n "$${!v:-}" || { echo "Set $$v in the environment (store path /postgresql, or the recovery bundle for the key-recovery run)" >&2; exit 1; }; done
@@ -1817,7 +1822,7 @@ postgresql-restore-drill:
 	@$(POSTGRESQL_INVENTORY); \
 	$(POSTGRESQL_DRILL_ENV_FILTER); \
 	ANSIBLE_HOST_KEY_CHECKING=True $(ANSIBLE) -i "$$inventory" -i ".local/disposable/$(DISPOSABLE_NAME)/inventory.json" \
-	  ansible/playbooks/restore-drill-postgresql.yml -e '{"drill_target_time": "$(POSTGRESQL_RESTORE_TARGET)"}'
+	  ansible/playbooks/restore-drill-postgresql.yml -e '{"drill_target_time": "$(POSTGRESQL_RESTORE_TARGET)", "drill_dump_database": "$(POSTGRESQL_RESTORE_DUMP_DATABASE)", "drill_dump_dest": "$(POSTGRESQL_RESTORE_DUMP_DEST)"}'
 
 # ─────────────────────────────────────────────
 # Lean observability (TASK-020): Prometheus, Loki and Grafana on k3s, Alloy as the only collector (one in

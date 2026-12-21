@@ -17,6 +17,7 @@
 No cluster, no network beyond the chart download (and only where helm is installed).
 """
 import hashlib
+import importlib.util
 import json
 import os
 import re
@@ -274,6 +275,7 @@ def make_targets(data):
         "an OIDC sign-in is matched to a profile by its address (app.auth.oidc)"
     compat_database()
     restore_drill_dump()
+    restore_script()
 
     wanted = referenced_secrets(data)
     base = {"PATH": os.environ.get("PATH", "/usr/bin:/bin"), "HOME": os.environ.get("HOME", "/nonexistent")}
@@ -399,6 +401,183 @@ def restore_drill_dump():
     assert "{{ drill_socket }}" in dump and "5433" in dump and "--format=custom" in dump, "from the restored copy on the VM"
     removal = [t for t in block["always"] if t["name"] == "Remove the restored data, the key and the passphrase from the VM"][0]
     assert "{{ drill_dump_file }}" in removal["loop"], "the dump leaves the VM, pass or fail"
+
+
+def restore_module():
+    spec = importlib.util.spec_from_file_location("penpot_restore", ROOT / "scripts/penpot-restore.py")
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+class FakeAdmin:
+    """Garage's admin API as far as the restore exercise uses it, recording every call."""
+
+    def __init__(self, buckets=(), keys=()):
+        self.buckets, self.keys, self.calls = [dict(b) for b in buckets], [dict(k) for k in keys], []
+
+    def call(self, endpoint, query=None, body=None):
+        self.calls.append((endpoint, query, body))
+        if endpoint == "ListBuckets":
+            return self.buckets
+        if endpoint == "ListKeys":
+            return self.keys
+        if endpoint == "CreateKey":
+            self.keys.append({"id": "GKrestore", "name": body["name"]})
+            return {"accessKeyId": "GKrestore", "secretAccessKey": "z" * 64}
+        if endpoint == "CreateBucket":
+            self.buckets.append({"id": "b-restore", "globalAliases": [body["globalAlias"]]})
+            return {"id": "b-restore"}
+        if endpoint == "GetKeyInfo":
+            return {"accessKeyId": query["id"], "secretAccessKey": "z" * 64}
+        return {}
+
+
+def restore_script():
+    """scripts/penpot-restore.py: every refusal path of the restore exercise, the manifests, the bucket's lifecycle."""
+    module = restore_module()
+    # The names: the live ones refused one by one, anything but the restore names refused, the restore names accepted.
+    good = ("penpot_restore", "penpot-restore", "penpot-restore")
+    for position, live in ((0, "penpot"), (1, "penpot"), (2, "penpot-assets")):
+        names = list(good)
+        names[position] = live
+        result = reaper.run([sys.executable, str(ROOT / "scripts/penpot-restore.py"), "guard", *names], capture_output=True, text=True)
+        assert result.returncode == 1 and "is the live one" in result.stderr, (names, result.stderr)
+    for position, other in ((0, "penpot_compat"), (1, "penpot-compat"), (2, "penpot-assets-copy")):
+        names = list(good)
+        names[position] = other
+        try:
+            module.guard(*names)
+        except module.Refused as error:
+            assert "must be" in str(error)
+        else:
+            raise AssertionError(f"accepted {names}")
+    module.guard(*good)
+    # The manifests: the namespace only, the restore bucket, the port-forward's address, no OIDC, no MCP, no token.
+    for uri in ("https://penpot.doku-lab.net", "http://penpot.example:9001", "http://localhost"):
+        try:
+            module.manifests(uri)
+        except module.Refused:
+            pass
+        else:
+            raise AssertionError(f"accepted the public address {uri}")
+    docs = module.manifests("http://localhost:9001")
+    kinds = [(d["kind"], d["metadata"]["name"]) for d in docs]
+    assert kinds == [("Namespace", "penpot-restore"), ("NetworkPolicy", "default-deny-ingress"), ("NetworkPolicy", "namespace-internal"),
+                     ("Deployment", "penpot-valkey"), ("Service", "penpot-valkey"), ("Deployment", "penpot-backend"),
+                     ("Service", "penpot-backend"), ("Deployment", "penpot-frontend"), ("Service", "penpot-frontend"),
+                     ("Service", "penpot-exporter")], kinds
+    assert all(d["metadata"].get("namespace", "penpot-restore") == "penpot-restore" for d in docs)
+    assert "selector" not in docs[-1]["spec"], "the exporter is a name the frontend resolves, nothing answers behind it"
+    for doc in docs:
+        if doc["kind"] != "Deployment":
+            continue
+        pod = doc["spec"]["template"]["spec"]
+        (container,) = pod["containers"]
+        env = {e["name"]: e for e in container.get("env") or []}
+        if doc["metadata"]["name"] != "penpot-valkey":
+            assert pod["automountServiceAccountToken"] is False and "serviceAccountName" not in pod
+            assert env["PENPOT_PUBLIC_URI"]["value"] == "http://localhost:9001"
+            flags = set(env["PENPOT_FLAGS"]["value"].split())
+            assert "enable-login-with-password" in flags and not flags & {"enable-login-with-oidc", "enable-oidc-registration", "enable-mcp"}
+            assert not [n for n in env if n.startswith(("PENPOT_OIDC_", "PENPOT_MCP_")) or n == "PENPOT_ADMIN_CONSOLE_URI"]
+        for item in env.values():
+            ref = item.get("valueFrom", {}).get("secretKeyRef")
+            assert not ref or ref["name"] in {"penpot-secrets", "penpot-database", "penpot-valkey", "penpot-s3"}, ref
+            assert "penpot.doku-lab.net" not in str(item.get("value", "")) and ".penpot.svc" not in str(item.get("value", ""))
+        if doc["metadata"]["name"] == "penpot-backend":
+            assert env["PENPOT_OBJECTS_STORAGE_S3_BUCKET"]["value"] == "penpot-restore"
+            assert env["PENPOT_SECRET_KEY"]["valueFrom"]["secretKeyRef"]["name"] == "penpot-secrets", "the live key, from the store"
+            assert container["readinessProbe"]["httpGet"]["path"] == "/readyz"
+    # The last line of defence: a document that points at a live resource is refused.
+    for mutate, why in ((lambda d: d[5]["metadata"].__setitem__("namespace", "penpot"), "namespace penpot"),
+                        (lambda d: d[5]["spec"]["template"]["spec"]["containers"][0]["env"].append(
+                            {"name": "X", "valueFrom": {"secretKeyRef": {"name": "penpot-oidc", "key": "client-secret"}}}), "Secret penpot-oidc"),
+                        (lambda d: module.set_env(d[5]["spec"]["template"]["spec"]["containers"][0], "PENPOT_OBJECTS_STORAGE_S3_BUCKET", "penpot-assets"), "bucket"),
+                        (lambda d: module.set_env(d[7]["spec"]["template"]["spec"]["containers"][0], "PENPOT_BACKEND_URI", "http://penpot-backend.penpot.svc:6060"), "live")):
+        copy_ = module.manifests("http://localhost:9001")
+        mutate(copy_)
+        try:
+            module.verify(copy_)
+        except module.Refused as error:
+            assert why.split()[-1] in str(error) or "live" in str(error), (why, error)
+        else:
+            raise AssertionError(f"verify accepted {why}")
+    # The bucket: created only under .local/penpot-restore/, never over a leftover, read and write, the live quota.
+    local = Path(tempfile.mkdtemp(prefix="penpot-restore-")) / ".local/penpot-restore"
+    local.mkdir(parents=True)
+    quota = yaml.safe_load((ROOT / "services/garage/buckets.yaml").read_text())["buckets"]["penpot-assets"]["quota"]["max_size"]
+    for path in ("/tmp/key.env", str(local / "key.txt"), str(local.parent / "key.env")):
+        try:
+            module.bucket_create(path)
+        except module.Refused as error:
+            assert ".local/penpot-restore/" in str(error)
+        else:
+            raise AssertionError(path)
+    live = {"id": "b-live", "globalAliases": ["penpot-assets"]}
+    config = yaml.safe_load((ROOT / "services/garage/buckets.yaml").read_text())
+    for leftover in ({"buckets": [live, {"id": "b-old", "globalAliases": ["penpot-restore"]}]}, {"keys": [{"id": "GKold", "name": "penpot-restore"}]}):
+        fake = FakeAdmin(**leftover)
+        module.admin = lambda fake=fake: (None, fake, config)
+        try:
+            module.bucket_create(str(local / "key.env"))
+        except module.Refused as error:
+            assert "make penpot-restore-cleanup first" in str(error)
+        else:
+            raise AssertionError(leftover)
+        assert not [c for c in fake.calls if c[0].startswith(("Create", "Allow", "Update", "Delete"))], "nothing written"
+    fake = FakeAdmin(buckets=[live])
+    module.admin = lambda: (None, fake, config)
+    module.bucket_create(str(local / "key.env"))
+    assert stat.S_IMODE((local / "key.env").stat().st_mode) == 0o600 and "secret-access-key=" + "z" * 64 in (local / "key.env").read_text()
+    allow = [c for c in fake.calls if c[0] == "AllowBucketKey"][0][2]
+    assert allow == {"bucketId": "b-restore", "accessKeyId": "GKrestore", "permissions": {"read": True, "write": True}}, "never owner"
+    assert [c for c in fake.calls if c[0] == "UpdateBucket"][0][2]["quotas"]["maxSize"] == quota
+    assert not [c for c in fake.calls if c[0] in ("CreateBucket", "AllowBucketKey") and "b-live" in json.dumps(c)]
+    # The deletion: refused for a bucket that also answers to the live name; otherwise emptied, removed, keys removed.
+    fake = FakeAdmin(buckets=[{"id": "b-live", "globalAliases": ["penpot-assets", "penpot-restore"]}], keys=[{"id": "GKrestore", "name": "penpot-restore"}])
+    module.admin = lambda: (None, fake, config)
+    try:
+        module.bucket_delete()
+    except module.Refused as error:
+        assert "left alone" in str(error)
+    else:
+        raise AssertionError("deleted a bucket that answers to penpot-assets")
+    assert not [c for c in fake.calls if c[0].startswith("Delete")]
+    deleted = []
+
+    class FakeS3:
+        def __init__(self, *args):
+            pass
+
+        def request(self, method, bucket, query=None):
+            assert bucket == "penpot-restore"
+            return 200, {}, b"<ListBucketResult><Contents><Key>a/1</Key></Contents><Contents><Key>b/2</Key></Contents></ListBucketResult>"
+
+        def delete(self, bucket, key):
+            assert bucket == "penpot-restore"
+            deleted.append(key)
+
+    real_module = module.module
+    module.module = lambda name, path: type("selftest", (), {"S3": FakeS3, "DEFAULT_URL": "https://s3.example", "DEFAULT_REGION": "garage"}) \
+        if name == "garage_selftest" else real_module(name, path)
+    fake = FakeAdmin(buckets=[live, {"id": "b-restore", "globalAliases": ["penpot-restore"]}],
+                     keys=[{"id": "GKrestore", "name": "penpot-restore"}, {"id": "GKlive", "name": "penpot-assets"}])
+    module.admin = lambda: (None, fake, config)
+    module.bucket_delete()
+    assert deleted == ["a/1", "b/2"]
+    removals = [(c[0], c[1]) for c in fake.calls if c[0].startswith("Delete")]
+    assert removals == [("DeleteBucket", {"id": "b-restore"}), ("DeleteKey", {"id": "GKrestore"})], removals
+    fake = FakeAdmin(buckets=[live])
+    module.admin = lambda: (None, fake, config)
+    module.bucket_delete()
+    assert not [c for c in fake.calls if c[0].startswith("Delete")], "nothing left: nothing removed"
+    # The check: against the port-forward only, with the test identity.
+    for url, env in (("https://penpot.doku-lab.net", {"PENPOT_RESTORE_TEST_EMAIL": "t@example", "PENPOT_RESTORE_TEST_PASSWORD": "x"}),
+                     ("http://localhost:9001", {})):
+        result = reaper.run([sys.executable, str(ROOT / "scripts/penpot-restore.py"), "check", url, "/nonexistent", "/nonexistent"],
+                            capture_output=True, text=True, env={"PATH": os.environ.get("PATH", "/usr/bin:/bin"), **env})
+        assert result.returncode == 1 and ("port-forward" in result.stderr or "PENPOT_RESTORE_TEST_EMAIL" in result.stderr), result.stderr
 
 
 def synthetic_backend():
