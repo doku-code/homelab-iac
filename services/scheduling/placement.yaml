@@ -82,6 +82,14 @@ applications:
     slot: compute
     requests_mib: 1024  # app 384, default worker 512, native worker 128
     return: false  # out of the return while it is relieved (#736)
+    relief:
+      node: k3s-server-03
+      until: "#594: pve-management's network port repaired and k3s-server-01 back to slot compute"
+      reason: >-
+        The operator's decision on #724: k3s-server-02 holds both homes while compute is vacant and had no room left.
+        Windmill (0.7 GiB used, no volume) goes to the buffer host, which the operator's rule keeps for what the main
+        nodes cannot hold. It is never a recovery dependency (ADR-005), so the buffer host's place as last choice
+        costs nothing in a repair. A job running when the pods move is interrupted: the rollout waits for none.
     why: >-
       Scripts run on its workers: the 6-core node. Kept off the node of OpenProject, the other large consumer.
   netbox:
