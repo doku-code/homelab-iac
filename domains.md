@@ -24,9 +24,9 @@ editor: markdown
 | [Garage object storage](/domains/garage) | The S3-compatible object store and its buckets. | 13 |
 | [Backup and recovery](/domains/recovery) | Backups, the recovery bundle and how the platform comes back after a loss. | 20 |
 | [Forgejo and CI/CD](/domains/forgejo) | The source of truth, its workflows, runners and checks. | 28 |
-| [Work tracking and orchestration](/domains/plane) | OpenProject, the retired Plane, and how the agents of the program are coordinated. | 27 |
+| [Work tracking and orchestration](/domains/plane) | OpenProject, the retired Plane, and how the agents of the program are coordinated. | 28 |
 | [SDK catalog and interfaces](/domains/sdk) | The DokuLab repositories and packages, and the external interfaces used. | 58 |
-| [Procedures](/domains/procedures) | How to do things: the guides and the day-to-day operations. | 41 |
+| [Procedures](/domains/procedures) | How to do things: the guides and the day-to-day operations. | 42 |
 | [Troubleshooting](/domains/troubleshooting) | Known issues, investigations and what they found. | 20 |
-| [Security and access](/domains/security) | Sign-in, secrets, credentials and who may do what. | 36 |
+| [Security and access](/domains/security) | Sign-in, secrets, credentials and who may do what. | 37 |
 | [Decisions and contracts](/domains/decisions) | Decision records and the contracts the platform keeps. | 34 |

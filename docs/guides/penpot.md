@@ -15,21 +15,21 @@ tags:
 - oidc
 - mcp
 editor: markdown
-date: '2026-12-20T00:00:00.000Z'
+date: '2026-12-21T00:00:00.000Z'
 dateCreated: '2026-12-20T00:00:00.000Z'
 ---
 
 # Penpot
 
-> **ID:** GUIDE-penpot · **Type:** guide · **Status:** current · **Updated:** 2026-12-20 · **Source:** Homelab/homelab-iac · commit [a724ed074f49](https://git.doku-lab.net/Homelab/homelab-iac/src/commit/a724ed074f49f49b119bb9d44a1b52315b082cce/docs/guides/penpot.md) · `docs/guides/penpot.md` · [on main](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/docs/guides/penpot.md)
+> **ID:** GUIDE-penpot · **Type:** guide · **Status:** current · **Updated:** 2026-12-21 · **Source:** Homelab/homelab-iac · commit [8ad6a2960d38](https://git.doku-lab.net/Homelab/homelab-iac/src/commit/8ad6a2960d3875cfc7b50886ae1a70ced959bbb8/docs/guides/penpot.md) · `docs/guides/penpot.md` · [on main](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/docs/guides/penpot.md)
 >
-> **Related:** [ADR-011: k3s first, Argo CD for GitOps, Headlamp for administration](/docs/decisions/adr-011-k3s-first-argocd-headlamp) · [ADR-017: Authentik is the single sign-on of the platform, declared in Git, never a bootstrap dependency](/docs/decisions/adr-017-authentik-is-the-single-sign-on-of-the-platform-declared-in) · [ADR-021: autonomous engineering program, standing authorization and repository organizations](/docs/decisions/adr-021-autonomous-engineering-program-standing-authorization-approv) · [ADR-023: data services — PostgreSQL first, Garage for S3, central caches and brokers, explicit exceptions](/docs/decisions/adr-023-data-services-postgresql-first-on-the-shared-cluster-garage) · [OpenProject Community Edition](/docs/guides/openproject) · [Garage](/docs/guides/garage)
+> **Related:** [ADR-011: k3s first, Argo CD for GitOps, Headlamp for administration](/docs/decisions/adr-011-k3s-first-argocd-headlamp) · [ADR-017: Authentik is the single sign-on of the platform, declared in Git, never a bootstrap dependency](/docs/decisions/adr-017-authentik-is-the-single-sign-on-of-the-platform-declared-in) · [ADR-021: autonomous engineering program, standing authorization and repository organizations](/docs/decisions/adr-021-autonomous-engineering-program-standing-authorization-approv) · [ADR-023: data services — PostgreSQL first, Garage for S3, central caches and brokers, explicit exceptions](/docs/decisions/adr-023-data-services-postgresql-first-on-the-shared-cluster-garage) · [OpenProject Community Edition](/docs/guides/openproject) · [Garage](/docs/guides/garage) · [Penpot project onboarding](/docs/guides/penpot-project-onboarding)
 
 `https://penpot.doku-lab.net` runs Penpot **2.20.0**, the open-source design and prototyping platform, on k3s from the
 official chart `penpot` **1.17.0** (`https://helm.penpot.app`). Argo CD installs it and keeps it in sync
 ([`services/argocd/apps/penpot.yaml`](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/services/argocd/apps/penpot.yaml)) with the values in
 [`services/penpot/values.yaml`](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/services/penpot/values.yaml). It is shared by the operator and the agents. Its
-MCP server is deployed with it; validating that agents can use it is #684. The specification is the
+MCP server is deployed with it; how a project's agents use it is the [project onboarding](/docs/guides/penpot-project-onboarding) guide (#684). The specification is the
 [readiness investigation](/docs/investigations/penpot-2-20-deployment-readiness-chart-1-17-mcp-and-data-services)
 ("Chosen architecture"); the defaults are the operator's decision #695. Deviations are listed
 [at the end](#deviations-from-the-investigation).
@@ -63,8 +63,9 @@ backend, exporter, MCP server and the one-off administrator pod to Valkey.
   The password is `PENPOT_ADMIN_PASSWORD` in the store path `/penpot`. Penpot has no instance-administrator role: this
   account is an ordinary profile that works without Authentik.
 - **Agents** use the MCP server at `https://penpot.doku-lab.net/mcp/stream`. Its tool calls run inside a browser tab where
-  a person chose *MCP → Connect*. How agents work with it, and with which identity, is #684; nothing here grants an
-  agent a credential.
+  someone chose *MCP server → Connect*. A project's agents work as that project's own automation identity, with its
+  key in the project's own Phase application: [project onboarding](/docs/guides/penpot-project-onboarding) (#684). Nothing here
+  grants an agent a credential.
 
 ## Onboarding without mail
 
@@ -295,4 +296,4 @@ their own files. After real use, roll back a version only by restoring the datab
   - the key `redirect-uri` in `POST /api/auth/oidc` and `get-profile` in `scripts/sso-check.py`;
   - Cilium admitting the kubelet's probes under the default-deny policy;
   - the dashboard icon `penpot.png`.
-- **MCP validation**: #684. **Backup of the assets**: #685.
+- **Unattended MCP** (no person keeping a tab connected): #696. **Backup of the assets**: #685.
