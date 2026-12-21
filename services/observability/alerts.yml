@@ -72,7 +72,9 @@ groups:
         for: 5m
         labels: {severity: critical}
         annotations: {summary: "Tasks on {{ $labels.instance }} waited for memory {{ $value | humanizePercentage }} of the time over 5 minutes: it is thrashing (load climbs, services time out)"}
-      # The kernel's global OOM killer (vmstat oom_kill; a container killed at its own limit is PodContainerRestarted).
+      # Every OOM kill on the host: vmstat oom_kill counts the kernel's global OOM killer and kills at a cgroup's own limit
+      # (a container's) alike. Which container: ContainerOomKilled; PodContainerRestarted only when the process killed was
+      # the container's main one (a child process killed leaves the container running, with no restart, #717).
       # increase_prometheus, here and for K3sServiceRestarted: VictoriaMetrics' increase() counts the first sample of
       # a series that appears above zero as an increase from 0, so a counter collected for the first time (a new
       # host, the day the collector is enabled) alerted for what happened since boot (seen at deployment,
@@ -510,6 +512,33 @@ groups:
         for: 30m
         labels: {severity: warning}
         annotations: {summary: "The pods need {{ $value | humanize1024 }}B of memory, more than the nodes left after losing the largest one hold: one node down means pods that cannot be scheduled"}
+      # The same question by observed use (#717: on 2026-12-21 the pods used 16.2 GiB, 15.9 GiB was left without the
+      # largest node, while requests still fitted): the containers' working set (cache that can be dropped excluded, the
+      # pod-level cgroup series excluded so nothing counts twice) against the same capacity. Blind to what the requests
+      # rule is blind to, and to a peak between two scrapes; the requests rule stays, both are needed.
+      - alert: KubernetesMemoryNotN1ByUse
+        expr: 'sum(container_memory_working_set_bytes{container!=""}) > sum(kube_node_status_allocatable{resource="memory"}) - max(kube_node_status_allocatable{resource="memory"})'
+        for: 30m
+        labels: {severity: warning}
+        annotations: {summary: "The pods use {{ $value | humanize1024 }}B of memory, more than the nodes left after losing the largest one hold: one node down means pods evicted or killed for memory"}
+      # A process killed at its container's memory limit (cadvisor's container_oom_events_total, the cgroup's oom_kill):
+      # a child process too, which PodContainerRestarted never sees since the container keeps running. A main process
+      # killed raises both. increase_prometheus as for HostOomKill: a counter collected for the first time is no kill.
+      - alert: ContainerOomKilled
+        expr: 'increase_prometheus(container_oom_events_total{container!=""}[10m]) > 0'
+        for: 0m
+        labels: {severity: warning}
+        annotations: {summary: "{{ $labels.namespace }}/{{ $labels.pod }} container {{ $labels.container }}: the kernel killed {{ $value | humanize }} process(es) at its memory limit in 10 minutes (a child process leaves no restart); kubectl describe pod, then raise the limit or find the growth"}
+      # A container near its memory limit while its node stalls on memory: the working set at 90 % of the limit for
+      # 15 minutes and the node's pressure (PSI some) over 5 %. At its limit the kernel reclaims the container's own cache
+      # and its tasks wait, which shows in the node's PSI "some" whatever else runs there. The node's figure, not the
+      # container's: cadvisor's per-container pressure and fault series are not collected (keeping them restarts the
+      # collector: the operator's list on #717), so a container at its limit on a calm node is not reported here.
+      - alert: ContainerMemoryNearLimit
+        expr: '(max by (namespace, pod, container, node) (container_memory_working_set_bytes{container!=""}) / on (namespace, pod, container) group_left () max by (namespace, pod, container) (kube_pod_container_resource_limits{resource="memory"}) > 0.9) and on (node) (label_replace(rate(node_pressure_memory_waiting_seconds_total{instance=~"k3s-.+"}[5m]), "node", "$1", "instance", "(.+)") > 0.05)'
+        for: 15m
+        labels: {severity: warning}
+        annotations: {summary: "{{ $labels.namespace }}/{{ $labels.pod }} container {{ $labels.container }} uses {{ $value | humanizePercentage }} of its memory limit while {{ $labels.node }} stalls on memory: next comes an OOM kill; raise the limit or find the growth"}
       # The return to the preferred node (#544, services/scheduling/descheduler.yaml) runs every 10 minutes and succeeds
       # even when its gate pauses it; a run fails only when it cannot read the cluster or the descheduler errs. Broken,
       # it is silent: pods displaced by a node's restart stay where they landed. Not while suspended on purpose. A CronJob
