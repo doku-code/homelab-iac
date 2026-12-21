@@ -1,0 +1,267 @@
+---
+title: Penpot agent sessions
+description: 'Unattended Penpot MCP for a project''s agents: one headless Chromium per project as its own account, one tab per file, readiness verified, leases, idle stop, limits, recovery, key rotation'
+published: true
+tags:
+- guide
+- current
+- penpot
+- mcp
+- agent-compute
+- playwright
+- systemd
+editor: markdown
+date: '2026-12-21T00:00:00.000Z'
+dateCreated: '2026-12-21T00:00:00.000Z'
+---
+
+# Penpot agent sessions
+
+> **ID:** GUIDE-penpot-agent-sessions · **Type:** guide · **Status:** current · **Updated:** 2026-12-21 · **Source:** Homelab/homelab-iac · commit [02c038639ec4](https://git.doku-lab.net/Homelab/homelab-iac/src/commit/02c038639ec44e21f4673672c34a726e077a06fb/docs/guides/penpot-agent-sessions.md) · `docs/guides/penpot-agent-sessions.md` · [on main](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/docs/guides/penpot-agent-sessions.md)
+>
+> **Related:** [Penpot project onboarding](/docs/guides/penpot-project-onboarding) · [Penpot](/docs/guides/penpot)
+
+Penpot 2.20.0's MCP server works through a browser tab: each tool call runs in the Penpot plugin of a tab signed in as
+the profile whose key the client presents ([how it works](/docs/guides/penpot-project-onboarding#how-the-mcp-integration-works-220)).
+A **design session** keeps that tab without a person: a headless Chromium on agent-compute-01, signed in as a project's
+own automation identity, with one tab per requested file and the plugin connected. The operator approved this
+architecture on #681 (comment 1815), after the proof of concept of #696 (comment 1811).
+
+**State (2026-12-21):** the registry, the role, the supervisor, the command and the offline tests exist (#696). Nothing
+is applied: the accounts, the sockets and the stored credentials are the lead's steps (below), and every number in
+[What is verified](#what-is-verified-documented-unsupported-untested) marked *not measured yet* waits for the lead's
+live validation.
+
+## How it is built
+
+| Piece | Where | What it does |
+|---|---|---|
+| Registry | `ansible/vars/penpot-sessions.yml` | the projects allowed a session, their consumers, the names of their credentials, the limits. Registering starts nothing |
+| Role | `ansible/roles/penpot_session` (playbook `configure-penpot-sessions.yml`) | per project: the account `penpot-session-<key>`, the group `penpot-use-<key>`, the configuration `/etc/penpot-session/<key>.json`, the limits, the socket; the encrypted credentials |
+| Supervisor | `/usr/local/lib/penpot-session/supervisor.mjs` and `core.mjs` (Node, Playwright's own installation by path) | the browser, the tabs, readiness, leases, idleness. `core.mjs` holds the logic without I/O (tested offline); `supervisor.mjs` drives the browser |
+| Units | `penpot-session@<key>.socket`, `penpot-session@<key>.service`, `penpotsessions.slice` | the socket listens; the first command starts the service as the project's account, in the sessions' slice |
+| Command | `penpot-session` (`scripts/penpot-session`) | what a consumer runs: `start`, `status`, `connect`, `release`, `stop` |
+
+Nothing new is installed: the supervisor runs the shared Node (`/usr/local/share/mise/installs/node/26.15.0`) and the
+Playwright and Chromium that agent_compute installed and pins (`/opt/playwright-mcp`, `/opt/playwright-browsers`,
+[Browser](/docs/guides/agent-compute#browser)). `tests/penpot-session.py` requires both roles to name the same paths.
+
+### Why a socket started by systemd
+
+The consumer must start the session without sudo, and nothing may run when nobody uses it. A socket unit does both:
+systemd listens on `/run/penpot-session/<key>.sock` (owner the session's account, group `penpot-use-<key>`, mode 0660),
+and the first connection starts `penpot-session@<key>.service` as the session's account. The supervisor stops itself
+when idle and the socket keeps listening; no process of the project runs in between. The other choices were worse: a
+socket the supervisor binds itself needs a permanent process, and starting the unit directly needs a polkit rule or
+sudo for every consumer. The supervisor refuses to run without the socket from systemd (exit 78), and binds nothing
+itself.
+
+## Commands
+
+```
+penpot-session start   <project> <file-id>              open the file, connected; waits for readiness (up to about 3 minutes)
+penpot-session status  <project>                        the tabs, their state, leases, session ids of tabs not leased
+penpot-session connect <project> <file-id> [--lease L]  lease the tab; prints the session id, then "lease <L> until <time>"
+penpot-session release <project> <file-id> --lease L    give the tab back
+penpot-session stop    <project>                        close the tabs and the browser; refused while a lease is held
+```
+
+`--json` prints the session's answer as JSON. Exit status: 0 done, 1 refused (the reason on standard error), 2 wrong
+usage (nothing is sent), 3 the session is unreachable (not registered here, or not a consumer). File ids are lowercase
+UUIDs.
+
+An agent's work on a file:
+
+1. `penpot-session start <project> <file>`: reuses a healthy tab for that file, opens one otherwise (at most
+   `max_tabs` per session).
+2. `penpot-session connect <project> <file>`: the first line is the MCP session id. The tab is leased to this consumer.
+3. Every MCP tool call names `sessionId` (the session id), with the project's key as `Authorization: Bearer` from the
+   project's own store ([client entry](/docs/guides/penpot-project-onboarding#5-the-claude-code-client-entry)). The session never
+   hands out the key.
+4. `penpot-session release <project> <file> --lease <L>` when done. Running `connect` again with `--lease <L>` renews it.
+
+## Readiness is verified, never assumed
+
+`start` answers *ready* only after this sequence, and after any reload the supervisor runs it again:
+
+1. **Browser**: a persistent profile of the project's own (`/var/lib/penpot-session/<key>/profile`, 0700), headless,
+   sandbox on.
+2. **Sign-in**: the profile's sign-in is read (`get-profile`); when it has expired, the supervisor signs in again with
+   the identity's address and password (`login-with-password`). A profile whose address is not the identity's is
+   refused.
+3. **File**: the file is opened by its id, in its team (read from the file through the API as the identity).
+4. **Connect**: *MCP → Connect* is clicked (Penpot remembers nothing of it), and the plugin's own report gives the
+   session id: the page posts its status and session id to a browser extension that says hello (`penpot-mcp:session`,
+   frontend `mcp.cljs`); the supervisor reads that report. Any frame of the page could post one, so only a status of a
+   few lowercase letters and a session id of letters, digits and `= _ -` are kept; anything else is `invalid`.
+5. **Check through the MCP endpoint itself**: with the project's key and that session id, a read-only `execute_code`
+   returns the tab's profile and open file. Only when both are the expected ones is the tab *ready*. `connect` repeats
+   the check before every lease.
+
+Any failure leaves the tab *failed* with the reason, and `connect` refuses. States: `starting`, `signing-in`,
+`opening`, `connecting`, `verifying`, `ready`, `stale` (reloaded, closed, or its plugin stopped reporting `connected`
+for a minute: repaired by itself within about 15 s), `failed`, `lost` (the browser exited).
+
+## Safety rules
+
+- **The session id is always explicit.** A consumer gets it from `connect` and passes it on every call. With two tabs
+  connected, the server refuses a call without one, which `penpot-session-validate.py` checks.
+- **One consumer per tab.** `connect` takes a lease (a random 128-bit token); a second `connect` without that token is
+  refused until it is released or expires. A lease lasts `lease_minutes` (120) after its `connect` or the last MCP task
+  seen in its tab. A leased tab's session id goes to its holder only (`connect`); `start` and `status` show it for a
+  tab without a lease. **Inside a project's consumers' group the lease is advisory**: every consumer holds the
+  project's MCP key, and the MCP server lists the connected session ids to any client with that key (its refusal of a
+  call without `sessionId`). It keeps cooperating agents apart; it does not stop one that ignores it.
+- **A check that cannot be made changes nothing.** `start` on a ready tab and every `connect` check the session again
+  through the MCP endpoint. A timeout (the lease holder's own long task, a tool call is limited to 120 s), an HTTP
+  error (a 502 while the MCP server restarts) or another error answer refuses the command with `the session could not
+  be checked now (…): nothing changed, try again` and leaves the tab and its lease as they were.
+- **A definitive answer does.** A mismatch (another profile, another file) fails the tab. The server's own answer that
+  it holds no such session (`No Penpot sessions are connected`, a session not found: after an MCP pod restart the
+  plugin reconnects under a new session id) makes the tab *stale*, its lease gone: `connect` answers `the session is
+  not connected to the server: the tab is being reconnected`, the next tick (15 s) makes it ready again, and `start`
+  on such a tab rebuilds it at once. The consumer then `connect`s for the new session id.
+- **No driver or server text is passed on.** A failure reaches the log, `status` and the consumer as a reason this
+  program wrote: `<step>: timeout`, `<step>: failed`, an HTTP status, or a named mismatch. Playwright's error messages
+  carry a call log that can list request headers, the identity's session cookie among them: they stay inside the
+  process, as does anything Node would report for an error that escapes (the supervisor logs its kind and leaves).
+- **A reload ends the lease.** A reload, a renderer crash, a changed session id or a closed tab makes the tab *stale*:
+  its session id and lease are gone, and the consumer must `connect` again for the new session id.
+- **The supervisor changes nothing.** Its only MCP call is the read-only identity check. It never replays anything
+  after a failure: a call interrupted by a reload fails at the server (`The plugin connection closed before the task
+  finished`), and the consumer checks what was applied before it repeats anything.
+- **One supervisor per project.** systemd runs one instance per unit name. Inside it, commands run one at a time (two
+  `start` calls for one file open one tab), and Chromium's own profile lock refuses a second browser on the profile.
+
+## Lifecycle
+
+- **Idle**: no lease held, no `start`, `connect` or `release`, and no MCP task arriving in any tab for `idle_minutes`
+  (30): the tabs close, the browser closes, the unit stops. The profile (the sign-in) stays. A supervisor without a
+  browser (after a `status`) leaves after a minute.
+- **How idleness is seen**: the supervisor watches the plugin's WebSocket in each tab and counts the frames that carry
+  a task. Its limit: an agent that holds no lease and sends nothing for 30 minutes loses its tabs; `status` does not
+  count as activity, so a monitor that only asks for status does not keep a browser running.
+- **Never while leased**: neither the idle stop nor `stop` closes a session with a lease held. Stopping the unit by
+  hand (`systemctl stop`) is the lead's override and does. The decision to stop is taken inside the command queue: a
+  `connect` that waited behind a repair has its lease before idleness is judged, and once the session decided to stop
+  it refuses every command still queued (`the session is stopping`) and closes its socket before the browser.
+- **Stopped from outside** (`systemctl stop`, the kernel's OOM kill with `OOMPolicy=stop`): the list of open files is
+  kept; `stop` and the idle stop clear it. How the run ended is systemd's own word (`$SERVICE_RESULT`, written to the
+  state directory by the unit's `ExecStopPost`), and the next start within `idle_minutes` restores by it: after a run
+  that ended well (`systemctl stop`), every tab; after a failed run (`oom-kill`, a crash's `exit-code`), the first tab
+  only, so that the tab that exhausted memory is not reopened with the others into the next kill; after two failed runs
+  in a row, none, and the consumers `start` their files again. The log says which (`the previous run ended with …`).
+- **Crash**: when the browser exits on its own, the supervisor leaves with 1 and systemd starts it again (5 s later; at
+  most 5 starts in 10 minutes). It opens files again from `/var/lib/penpot-session/<key>/tabs.json` (same boot, recent
+  only): after a crash, a failed run, the first of them only (above); it signs in, connects and checks it; every lease
+  is gone, every session id is new.
+
+## Limits and resources
+
+| | Value | Why |
+|---|---|---|
+| Tabs per session | 2 (`max_tabs`) | the proof of concept measured about 0.8 GiB for the browser and about 0.67 GiB per open file |
+| Sessions at once, host-wide | 1 | agent-compute-01 has 8 GiB with 4 GiB of swap: 7.9 GiB total and 6.6 GiB available on 2026-12-21, the workers' slice reclaimed above 4 GiB. With 12 GiB or more: 2, and the slice's memory with it. A supervisor that finds another session running refuses every command |
+| Per session | `MemoryHigh` 2304M, `MemoryMax` 2816M, `MemorySwapMax` 1G, `CPUQuota` 200 %, `TasksMax` 512, `OOMPolicy=stop` | 0.8 + 2 × 0.67 GiB, plus headroom; the kernel kills inside the session only |
+| Slice `penpotsessions.slice` | `CPUQuota` 200 %, `CPUWeight` 50, `IOWeight` 50, `MemoryHigh` 2560M, `MemoryMax` 3G | a top-level slice (in systemd a dash is a level: `penpot-sessions.slice` would sit alone below an implicit `penpot.slice`, its weights competing with nothing). At the top its weights compete with `user.slice` (the lead), `dokulab.slice` (holding the workers' `dokulab-workers.slice`) and `system.slice`, each at 100: the lead and the workers win when the host is contended; a browser cannot take the workers' memory |
+| Network | `IPAddressDeny=any`, `IPAddressAllow=127.0.0.53 192.168.0.45` | whoever holds a project's MCP key runs code in its tab; the browser reaches nothing outside Traefik's front door (the answer of `penpot.doku-lab.net`; every application behind it stays reachable by name) and systemd-resolved's stub, which asks the internal resolvers from its own process. Not the rest of loopback, where the lead or the workers may serve something. The role refuses a host whose `/etc/resolv.conf` names another nameserver than the stub (agent-compute-01's names only it). Penpot proxies the fonts it offers through its own address (`/internal/gfonts/`); anything else a page asks for fails |
+
+The numbers are in the registry; `tests/penpot-session.py` checks that the tabs fit the session and the sessions fit
+the slice.
+
+## Isolation, and what it does not give
+
+Per project: its own system account (no login shell, no password, no sudo, no Docker group, no other group), its own
+browser profile and home (0700), its own state directory, its own credentials (encrypted on the host with systemd's
+host key, decrypted by systemd for that unit only), its own socket (its consumers' group only). The control socket is a
+Unix socket; Playwright drives Chromium over a pipe. The role's check that nothing listens on TCP or UDP as a session's
+account sees only what runs at that moment, usually nothing: the proof is the live validation's, which checks it before
+and while the browser runs. Chromium's sandbox stays on (agent_compute's AppArmor profile allows its user namespaces); the
+unit adds the systemd hardening that leaves it working and leaves out `RestrictNamespaces=`, `MemoryDenyWriteExecute=`
+and `SystemCallFilter=`. The program's worker and gate accounts can never be consumers (the role refuses them).
+
+What it does **not** give:
+
+- **The key is the boundary, not the socket.** The MCP server pairs a client with the identity's tabs by key alone
+  and does not check the key with Penpot's backend. Anyone holding a project's key, from any machine that reaches the
+  MCP endpoint, can drive that project's connected tabs, with or without a lease. Session ids are not secrets in
+  Penpot's model (the server lists them in its refusal). The lease is a rule between a project's own consumers.
+- **The identity's full power.** The plugin can do everything the profile may do: projects are kept apart by Penpot
+  profile and team membership.
+- **Root and the lead** can read everything on the host, credentials included.
+- **The AppArmor trade-off** of the shared browser ([Browser](/docs/guides/agent-compute#browser)) applies to the session's
+  account as to any other.
+
+## The lead's steps
+
+1. **Configure** (accounts, groups, sockets, units, limits; the credentials):
+   `scripts/secrets.py run /penpot -- make penpot-sessions-configure PENPOT_SESSIONS_CONFIGURE_APPROVED=yes`.
+   The credentials are the identity's address, password and MCP key, by the variable names the registry gives
+   (`PENPOT_MCP_TEST_EMAIL`, `PENPOT_MCP_TEST_PASSWORD`, `PENPOT_MCP_TEST_KEY` for `infra-validation`). The play names
+   any variable that is missing and stores the others. Without the store's wrapper, it configures everything but the
+   credentials. A session's socket listens only once its three credential files exist; until then the play names it
+   and keeps the socket stopped. A consumer added to `penpot-use-<key>` gets access at its next login.
+2. **Live validation**, on agent-compute-01 as a consumer (the lead for `infra-validation`):
+   `scripts/secrets.py run /penpot -- make penpot-session-validate PENPOT_SESSION_VALIDATE_APPROVED=yes PENPOT_SESSION_FILE_A=<id of mcp-poc-a> PENPOT_SESSION_FILE_B=<id of mcp-poc-b>`.
+   `scripts/penpot-session-validate.py` runs eight steps and prints PASS or FAIL with times: readiness, lease, the
+   design round trip (a scratch page, a board, a rectangle and a text: created, read, changed, exported, read again),
+   two sessions with their own files, the lease rules and the sandbox (every renderer in a user namespace other than
+   the browser's and under a seccomp filter, read with `sudo -n readlink` and `/proc/<pid>/status`), the kill and
+   recovery (`sudo pkill` of the session's browser), cleanup (scratch page removed, leases released, unit inactive),
+   and no port.
+3. **What needs the operator** (decision work packages, not run by the script): a person editing the same file while
+   an agent works, a restart of the MCP pod at an agreed time, the measurements over hours.
+
+### Adding a project
+
+An entry in the registry: the key, the project agent's Unix account as consumer, the store path and variable names of
+the project's own identity (created as in [onboarding](/docs/guides/penpot-project-onboarding#2-the-projects-automation-identity),
+its password and key in the project's own Phase application). Then step 1 with that store path. The project's agent
+never receives the password; it needs only its key, from its own store.
+
+## Recovery
+
+| Symptom | Cause | What to do |
+|---|---|---|
+| `refused: not ready (failed: …)` | the readiness sequence failed at the step named | the reason says which step; `status` shows it. After a fix, `start` again |
+| `not ready (stale …)` | the tab reloaded or its plugin disconnected | wait about 15 s: the supervisor repairs it; then `connect` again (new session id) |
+| `credential … missing` in the unit's log (`journalctl -u penpot-session@<key>`), exit 78; or the unit failed with 243 (`CREDENTIALS`) before the supervisor ran | a credential was never stored, or its file was removed or cannot be decrypted | step 1 under the store's wrapper, then `sudo systemctl reset-failed penpot-session@<key>.service` and `sudo systemctl restart penpot-session@<key>.socket`. Neither status is restarted by systemd |
+| `the session could not be checked now (verifying: timeout)` | the MCP endpoint did not answer the check in time: the lease holder's own long task, an MCP restart | nothing changed: try again a little later |
+| `the session is not connected to the server: the tab is being reconnected` | the MCP server holds no such session any more (it restarted) | wait about 15 s, then `connect` again: the tab is ready under a new session id |
+| fewer tabs, or none, after a restart; `the previous run ended with oom-kill` in the log | the previous run was killed (memory) or crashed: one tab restored after one such run, none after two | `start` the other files again; if it repeats, lower the tabs per session or raise the limits with the VM's memory |
+| `sign-in refused: HTTP …` | the password changed, or the identity was disabled | store the current password (step 1), or reset it ([onboarding](/docs/guides/penpot-project-onboarding#recovery)) |
+| `host-wide limit reached` | another project's session is running | wait for it to stop (idle or `stop`), or raise the limit with the VM's memory |
+| `tab limit reached` | `max_tabs` files open | finish another file's work: `release`, then let it idle out, or `stop` |
+| `the session answers as another profile` or `another file open` | the tab drifted (navigation, a profile switch) | the tab is *failed*; `start` again reloads it and checks again |
+| the unit does not start again after crashes | five starts within 10 minutes | read the log, then `sudo systemctl reset-failed penpot-session@<key>.service` |
+
+## Sign-in expiry, key rotation and revocation
+
+- **Sign-in**: a Penpot browser sign-in lasts 168 hours without use and 720 hours at most. The supervisor reads the
+  profile at every readiness and signs in again with the stored password when it expired: no step for anyone.
+- **Rotating the MCP key**: signed in as the identity, *Settings → Integrations → Regenerate*; the old key stops at once.
+  Store the new value in the project's store (for `infra-validation`, `/penpot`), run step 1, then
+  `penpot-session stop <project>` (or let it idle) so that the next start reads it. The plugin reads its key from the
+  backend when the tab loads, so open tabs keep working until they reload; the supervisor's check uses the stored one.
+- **Rotating the password**: the same, with the identity's password.
+- **Revoking a project**: remove its entry and run step 1: the socket stops and its configuration, limits and
+  credentials are removed. The account and its browser profile stay until the lead deletes them
+  (`userdel penpot-session-<key>`, `rm -r /var/lib/penpot-session/<key>`). On Penpot's side: delete the key or turn MCP
+  off for the identity, and remove it from the project's team.
+
+## What is verified, documented, unsupported, untested
+
+| Item | State |
+|---|---|
+| The supervisor's logic: readiness order, the lock, the tab limit, leases (one consumer, renewal, expiry, extension by traffic, the session id to the holder only), invalidation on reload, repair, stop and idle rules decided inside the queue, refusal once stopping, a failed check that changes nothing, a session the server lost made stale and repaired, the plugin's report filtered, crash and restore (all tabs, one, none by how the previous run ended), the host-wide limit, the MCP answer formats, no driver error text in an answer or the log, the control socket's line handling (size cap, malformed JSON, a second line ignored) | **verified offline**: `tests/fixtures/penpot-session/core-check.mjs`, 34 checks with a fake browser and clock (`make penpot-sessions-check`) |
+| The command: requests, outputs, exit statuses, refusals before sending | **verified offline** against a fake socket |
+| The units, limits, slice and configuration as rendered; the registry's arithmetic | **verified offline**; the rendered units pass `systemd-analyze verify`, exposure 4.3 by `systemd-analyze security --offline` (2026-12-21) |
+| The supervisor under socket activation: refuses without systemd's socket, answers `status`, refusals, `stop`, persists its tabs | **verified** on agent-compute-01 as the worker with `systemd-socket-activate` and synthetic credentials (no browser, no Penpot), 2026-12-21 |
+| The Playwright calls the driver uses (persistent profile with the sandbox on, init script, exposed function, the hello and report, the menu click), on this host's Chromium 160.0.8195.19 | **verified** against a local stand-in page, not Penpot, 2026-12-21 |
+| The role's tasks and expressions | **verified** in check mode on agent-compute-01 without root (nothing changed) |
+| The menu's test id `mcp-btn`, the item *Connect*, the report `penpot-mcp:session`, the workspace address `?screen=workspace&team-id=…&file-id=…` | **documented**: Penpot 2.20.0's source (`mcp_menu.cljs`, `mcp.cljs`, `routes.cljs`), not run against our Penpot by this change |
+| The readiness sequence, the design round trip, two sessions, kill and recovery against our Penpot | **untested** until the lead's live validation: not measured yet |
+| Chromium's sandbox under the unit's `NoNewPrivileges=` with agent_compute's AppArmor profile | **untested** until the live validation's step 5 (expected to work: the transition is from an unconfined process) |
+| `IPAddressAllow=` against our Penpot (the frontend, the API, the MCP WebSocket through the front door; no request elsewhere that the workspace needs) | **untested** until the live validation |
+| A person editing the same file while an agent works; a restart of the MCP pod; stability over hours; memory per tab under the unit | **untested**: they need the operator or time |
+| A browser-independent mode, a service identity, a check of the key by the backend | **unsupported** by Penpot 2.20.0 (upstream issue 12760 open) |

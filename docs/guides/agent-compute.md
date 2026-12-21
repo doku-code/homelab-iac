@@ -11,13 +11,13 @@ tags:
 - migration
 - workstation
 editor: markdown
-date: '2026-12-20T00:00:00.000Z'
+date: '2026-12-21T00:00:00.000Z'
 dateCreated: '2026-12-15T00:00:00.000Z'
 ---
 
 # agent-compute-01: the headless orchestration VM
 
-> **ID:** GUIDE-agent-compute · **Type:** guide · **Status:** draft · **Updated:** 2026-12-20 · **Source:** Homelab/homelab-iac · commit [f1c6af375b8a](https://git.doku-lab.net/Homelab/homelab-iac/src/commit/f1c6af375b8ade2682d951d72db79e9ba0eee098/docs/guides/agent-compute.md) · `docs/guides/agent-compute.md` · [on main](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/docs/guides/agent-compute.md)
+> **ID:** GUIDE-agent-compute · **Type:** guide · **Status:** draft · **Updated:** 2026-12-21 · **Source:** Homelab/homelab-iac · commit [a249099b5099](https://git.doku-lab.net/Homelab/homelab-iac/src/commit/a249099b50999c16cb991613435cc8f3ce5662b7/docs/guides/agent-compute.md) · `docs/guides/agent-compute.md` · [on main](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/docs/guides/agent-compute.md)
 >
 > **Related:** [Infrastructure capacity, workload placement and agent-compute-01: assessment of 2026-12-13](/docs/investigations/infrastructure-capacity-workload-placement-and-agent-compute) · [Engineering orchestration](/docs/guides/engineering-orchestration) · [Shared building blocks: modules, the collection and the packages](/docs/guides/shared-building-blocks) · [Adding a service](/docs/guides/adding-a-service) · [Project agent contract](/docs/guides/agent-worker-rules) · [Zed remote development and Claude Code Remote Control: what a headless server needs](/docs/reference/external/zed-remote-development-and-claude-code-remote-control) · [Claude Code 2.1.335: cleanupPeriodDays and what bounds a worker's ~/.claude](/docs/reference/external/claude-code-2-1-335-cleanupperioddays-and-what-bounds-a-work) · [ADR-008: Workstation bootstrap, validation-only CI](/docs/decisions/adr-008-workstation-bootstrap-ct301-validation-only) · [ADR-020: recovery-critical services on their own guests outside k3s, behind an edge proxy pair](/docs/decisions/adr-020-recovery-critical-services-run-on-their-own-guests-outside-k) · [ADR-021: autonomous engineering program, standing authorization and repository organizations](/docs/decisions/adr-021-autonomous-engineering-program-standing-authorization-approv)
 
@@ -347,6 +347,12 @@ the Mac, nobody's own browser profile.
   for both accounts.
 - **What it does not do yet.** A page behind Authentik needs a sign-in; no identity for agents exists (a read-only
   Grafana identity is #427). Until one does, an agent sees public pages, sign-in pages and what it serves itself.
+
+- **Penpot design sessions.** A second use of the same Playwright and Chromium, by path, nothing installed again: a
+  supervised headless browser per registered project, as that project's own account, started by a socket unit and
+  stopped when idle, in the top-level `penpotsessions.slice` ([Penpot agent sessions](/docs/guides/penpot-agent-sessions), #696). An update
+  of the browser's pin (Node or Playwright) moves `ansible/roles/penpot_session/defaults/main.yml` with it
+  (`tests/penpot-session.py` compares them).
 
 ### Watching and taking over a browser later (recommendation, nothing deployed)
 

@@ -17,9 +17,9 @@ dateCreated: '2026-12-21T00:00:00.000Z'
 
 # Penpot project onboarding
 
-> **ID:** GUIDE-penpot-project-onboarding · **Type:** guide · **Status:** current · **Updated:** 2026-12-21 · **Source:** Homelab/homelab-iac · commit [8ad6a2960d38](https://git.doku-lab.net/Homelab/homelab-iac/src/commit/8ad6a2960d3875cfc7b50886ae1a70ced959bbb8/docs/guides/penpot-project-onboarding.md) · `docs/guides/penpot-project-onboarding.md` · [on main](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/docs/guides/penpot-project-onboarding.md)
+> **ID:** GUIDE-penpot-project-onboarding · **Type:** guide · **Status:** current · **Updated:** 2026-12-21 · **Source:** Homelab/homelab-iac · commit [e7945b6e14f2](https://git.doku-lab.net/Homelab/homelab-iac/src/commit/e7945b6e14f2e851ac2c730e488257a1763fd241/docs/guides/penpot-project-onboarding.md) · `docs/guides/penpot-project-onboarding.md` · [on main](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/docs/guides/penpot-project-onboarding.md)
 >
-> **Related:** [Penpot](/docs/guides/penpot) · [ADR-004: Secrets — Phase at runtime, SOPS + age for bootstrap](/docs/decisions/adr-004-secrets-phase-runtime-sops-bootstrap) · [ADR-017: Authentik is the single sign-on of the platform, declared in Git, never a bootstrap dependency](/docs/decisions/adr-017-authentik-is-the-single-sign-on-of-the-platform-declared-in) · [ADR-021: autonomous engineering program, standing authorization and repository organizations](/docs/decisions/adr-021-autonomous-engineering-program-standing-authorization-approv)
+> **Related:** [Penpot](/docs/guides/penpot) · [Penpot agent sessions](/docs/guides/penpot-agent-sessions) · [ADR-004: Secrets — Phase at runtime, SOPS + age for bootstrap](/docs/decisions/adr-004-secrets-phase-runtime-sops-bootstrap) · [ADR-017: Authentik is the single sign-on of the platform, declared in Git, never a bootstrap dependency](/docs/decisions/adr-017-authentik-is-the-single-sign-on-of-the-platform-declared-in) · [ADR-021: autonomous engineering program, standing authorization and repository organizations](/docs/decisions/adr-021-autonomous-engineering-program-standing-authorization-approv)
 
 This guide is for an **independent project** that wants its agents to work in the shared Penpot
 (`https://penpot.doku-lab.net`, 2.20.0) through the official MCP server. It covers the project's own team, its own
@@ -164,7 +164,7 @@ Run them in order. Each level assumes the previous one passed.
 | 2 | Authentication | the Claude Code session of step 5: `claude mcp list`, then `/mcp` | `penpot` connected, four tools listed. Before *Connect*, a tool call answers `No Penpot sessions are connected…`: the key is accepted, but no tab serves it |
 | 3 | Plugin connected | ask the agent to run `execute_code` with `return { user: penpot.currentUser.name, file: penpot.currentFile.name }` | the identity's name and the file opened in step 6 |
 | 4 | Design manipulation | ask the agent to create a board with a rectangle and a text on a scratch page, read them back, change the colour, export the board with `export_shape`, then delete the scratch page | each step answers within seconds. The exported image shows the change, and the change is visible in the tab |
-| 5 | Unattended manipulation | the same as level 4 with nobody at the browser | **not available yet** (see [Unattended operation](#unattended-operation)) |
+| 5 | Unattended manipulation | the same as level 4 with nobody at the browser: a design session's `start` and `connect` instead of step 6 ([Unattended operation](#unattended-operation)) | built (#696); `scripts/penpot-session-validate.py` runs it with the test identity, not measured yet |
 
 Levels 1 to 4 were observed on 2.20.0 with a test identity, disposable files and a scripted MCP client over
 Streamable HTTP (#696). The Claude Code commands of levels 2 to 4 are the documented equivalents and were not run for
@@ -209,9 +209,21 @@ this guide.
 
 ## Unattended operation
 
-**Not available yet.** Running the browser tab without a person (a supervised headless browser on the agent host,
-one tab per file, session ids handed to the agents) is being built under #696. Until its guide is merged, an agent can
-use Penpot only while someone keeps a tab connected as described in [step 6](#6-activating-the-plugin-in-a-tab).
+A **design session** keeps the tab without a person: a supervised headless Chromium on agent-compute-01, signed in as
+the project's identity, one tab per file, connected and checked before an agent gets its session id
+([Penpot agent sessions](/docs/guides/penpot-agent-sessions), #696). What changes for the project:
+
+1. The lead registers the project (`ansible/vars/penpot-sessions.yml`: the key, the project agent's Unix account as
+   consumer, the store path and names of the identity's address, password and key) and stores the credentials for the
+   session's unit. The project's agent never receives the password.
+2. The agent replaces [step 6](#6-activating-the-plugin-in-a-tab) by `penpot-session start <project> <file-id>`, then
+   `penpot-session connect <project> <file-id>`: the first line is the session id to pass as `sessionId` on every call.
+   It keeps its client entry of [step 5](#5-the-claude-code-client-entry) and its key from its own store.
+3. It releases the tab when done (`penpot-session release … --lease <L>`). A reload of the tab ends the lease and the
+   session id: `connect` again.
+
+Until the lead has registered the project and run the live validation, an agent uses Penpot only while someone keeps a
+tab connected as in step 6.
 
 ## What this setup does not give
 
