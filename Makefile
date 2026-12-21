@@ -3481,7 +3481,7 @@ PENPOT_RESTORE := $(VENV)/bin/python scripts/penpot-restore.py
 PENPOT_RESTORE_INPUTS := PENPOT_SECRET_KEY PENPOT_ASSETS_READ_ACCESS_KEY_ID PENPOT_ASSETS_READ_SECRET_ACCESS_KEY GARAGE_ADMIN_TOKEN \
   PENPOT_RESTORE_TEST_EMAIL PENPOT_RESTORE_TEST_PASSWORD $(POSTGRESQL_DRILL_SECRETS)
 
-.PHONY: penpot-check penpot-render penpot-secrets-init penpot-secrets penpot-compat penpot-compat-drop penpot-deploy penpot-admin penpot-status penpot-restore-exercise penpot-restore-cleanup
+.PHONY: penpot-check penpot-render penpot-secrets-init penpot-secrets penpot-compat penpot-compat-drop penpot-deploy penpot-admin penpot-status penpot-restore-exercise penpot-restore-cleanup penpot-assets-copy-init
 
 # Offline: pins, values, route, Secrets wiring, network policies, the one-off manifests and the Make targets; checks
 # the committed rendering of the chart (tests/fixtures/penpot/rendered.yaml), and renders the pinned chart again where
@@ -3623,6 +3623,8 @@ penpot-restore-exercise:
 	@for v in $(PENPOT_RESTORE_INPUTS); do test -n "$${!v:-}" || { echo "Set $$v in the environment (store paths /postgresql, /penpot and /garage; the test identity's address and password)" >&2; exit 1; }; done
 	@safe='^[A-Za-z0-9._~-]+$$'; for v in PENPOT_SECRET_KEY PENPOT_ASSETS_READ_ACCESS_KEY_ID PENPOT_ASSETS_READ_SECRET_ACCESS_KEY; do \
 	  [[ "$${!v}" =~ $$safe ]] || { echo "$$v: letters, digits and . _ ~ - only (the generators write such values)" >&2; exit 1; }; done
+	@pv="$$(kubectl --context doku-lab get persistentvolume penpot-restore-copy --ignore-not-found -o name)" || { echo "penpot-restore: the cluster's volumes cannot be read" >&2; exit 1; }; \
+	  test -z "$$pv" || { echo "penpot-restore: the volume penpot-restore-copy is left from an earlier run (it keeps its old claim, the new one would stay Pending): make penpot-restore-cleanup PENPOT_RESTORE_APPROVED=yes" >&2; exit 1; }
 	@if [ ! -x "$(ANSIBLE)" ]; then $(MAKE) setup-controller; fi
 	@$(POSTGRESQL_INVENTORY); \
 	  dir="$(CURDIR)/.local/penpot-restore"; run="$$(date -u +%Y%m%dT%H%M%SZ)"; mkdir -p "$$dir"; \
@@ -3690,6 +3692,28 @@ penpot-restore-exercise:
 	    echo "penpot-restore: the browser checks now, at http://localhost:$(PENPOT_RESTORE_PORT) (docs/guides/penpot.md); press Enter to remove everything"; \
 	    read -r _ < /dev/tty; mark "browser checks"; fi; \
 	  echo "penpot-restore: PASS, the synthetic file restored from the backups opens with its pages and images (lines above); record the times on #685"
+
+# The marker of Penpot's assets copy (#685), once, after the NAS apply created the dataset and Argo CD bound the claim
+# penpot-assets-copy (docs/guides/penpot.md, "Putting the copy in place"): the one-off Job of
+# services/penpot/assets-copy-init.yaml mounts the claim and writes .penpot-assets-copy only when the mounted
+# filesystem's size is the dataset's quota (the child dataset is mounted, not the parent's directory) and the directory
+# is empty; already there: nothing written. The Job is removed at the end, pass or fail. Reaches the cluster.
+#   make penpot-assets-copy-init PENPOT_ASSETS_COPY_INIT_APPROVED=yes
+penpot-assets-copy-init:
+	@test "$(PENPOT_ASSETS_COPY_INIT_APPROVED)" = yes || (echo "Approve writing the marker of Penpot's assets copy (one-off Job penpot-assets-copy-init in penpot) with PENPOT_ASSETS_COPY_INIT_APPROVED=yes" >&2; exit 1)
+	@set -uo pipefail; k="kubectl --context doku-lab -n penpot"; \
+	  phase="$$($$k get persistentvolumeclaim penpot-assets-copy -o jsonpath='{.status.phase}')" || exit 1; \
+	  test "$$phase" = Bound || { echo "The claim penpot-assets-copy is $${phase:-absent}, not Bound: the NAS apply and the Argo CD applications storage and penpot first" >&2; exit 1; }; \
+	  $$k delete job penpot-assets-copy-init --ignore-not-found --wait=true >/dev/null || exit 1; \
+	  $$k apply -f services/penpot/assets-copy-init.yaml >/dev/null || exit 1; \
+	  rc=1; for i in $$(seq 1 150); do \
+	    s="$$($$k get job penpot-assets-copy-init -o jsonpath='{.status.succeeded}/{.status.failed}')"; \
+	    case "$$s" in 1/*) rc=0; break;; */1) break;; esac; sleep 2; done; \
+	  $$k logs job/penpot-assets-copy-init --tail=20 || true; \
+	  $$k delete job penpot-assets-copy-init --ignore-not-found >/dev/null; \
+	  if [ $$rc -eq 0 ]; then echo "penpot-assets-copy-init: the marker is in place (the Job's log above)"; \
+	  else echo "penpot-assets-copy-init: FAIL, no marker written (a REFUSED line above says why; no line: the pod did not start within 5 minutes)" >&2; fi; \
+	  exit $$rc
 
 # The way out when penpot-restore-exercise could not remove what it created (a cluster, Garage or the members
 # unreachable at that moment): the namespace penpot-restore, the volume penpot-restore-copy (the copy's export, read

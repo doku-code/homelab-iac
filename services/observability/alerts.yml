@@ -844,6 +844,14 @@ groups:
         for: 1d
         labels: {severity: warning}
         annotations: {summary: "The CronJob {{ $labels.cronjob }} has been suspended for over a day: Penpot's assets copy ages (resume it, or record why it stays suspended)"}
+      # The figures each copy run past its guards sends (pass or fail) never arrive: the push from the namespace penpot to
+      # the import API fails (the Job's log says WARNING), or no run got past its guards for 3 hours (with
+      # PenpotAssetsCopyStale). Without them PenpotAssetsRemovalsHigh cannot fire. Asks for the backend first.
+      - alert: PenpotAssetsCopyFiguresMissing
+        expr: 'absent_over_time(homelab_penpot_assets_copy_source_objects{job="penpot-assets-copy"}[3h]) and on() (max(kube_deployment_spec_replicas{namespace="penpot",deployment="penpot-backend"}) >= 1)'
+        for: 1h
+        labels: {severity: warning}
+        annotations: {summary: "No figure from the copy of Penpot's assets for 4 hours (hourly): kubectl -n penpot logs job/<last penpot-assets-copy-…>; a WARNING line means the push to VictoriaMetrics' import API fails, a REFUSED line that no run passes its guards; PenpotAssetsRemovalsHigh cannot fire meanwhile"}
       # Asks for the backend first, as PenpotMetricsMissing: nothing fires before Penpot is deployed.
       - alert: PenpotAssetsCopyUnobserved
         expr: '(absent(kube_cronjob_spec_suspend{namespace="penpot", cronjob="penpot-assets-copy"}) or absent(kube_cronjob_spec_suspend{namespace="penpot", cronjob="penpot-assets-verify"})) and on() (max(kube_deployment_spec_replicas{namespace="penpot",deployment="penpot-backend"}) >= 1)'

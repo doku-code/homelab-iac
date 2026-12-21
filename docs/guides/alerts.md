@@ -6,7 +6,7 @@ type: guide
 status: current
 importance: 3
 created: 2026-12-07
-updated: 2026-12-20
+updated: 2026-12-21
 tags: [guide, observability, alerting, kubernetes, etcd]
 topics: [alerts, self-monitoring, vmalert, alertmanager, inhibition, kube-state-metrics, etcd, memory]
 related: [ADR-020, GUIDE-firewall-log-pipeline, GUIDE-name-resolution-on-guests, GUIDE-tracing-a-failed-request, TASK-104]
@@ -220,6 +220,7 @@ A rule on a series that is gone is silent, not firing. `KubernetesMetricsSourceM
 | `PenpotAssetsVerifyFailed` | no |
 | `PenpotAssetsCopySuspended` | no |
 | `PenpotAssetsCopyUnobserved` | no (it asks for the Deployment first) |
+| `PenpotAssetsCopyFiguresMissing` | no (it asks for the Deployment first) |
 | `VolumeAlmostFull` | yes (kubelet) |
 | `CiliumAgentDown` | yes (Cilium) |
 | `CiliumNodeUnreachable` | yes (Cilium) |

@@ -389,7 +389,7 @@ def compat_database():
     assert ":'name'" in sql and "name={{ penpot_scratch_file }}" in read, "the file's name as a psql variable, quoted by psql"
     assert [t["ansible.builtin.file"] for t in load["always"]] == [{"path": "{{ penpot_scratch_remote_dump }}", "state": "absent"}], \
         "the dump leaves the primary, pass or fail"
-    assert play["vars"]["penpot_scratch_remote_dump"] == "/var/lib/postgresql/{{ penpot_scratch_name }}.dump"
+    assert play["vars"]["penpot_scratch_remote_dump"] == "{{ patroni_data_mount }}/{{ penpot_scratch_name }}.dump"
     text = path.read_text()
     assert "penpot\"" not in text and "name: penpot\n" not in text and "=penpot " not in text
     # No .. in the controller's paths (a dump or an inventory outside .local/penpot-restore/).
@@ -401,12 +401,19 @@ def compat_database():
     assert order.index("Require one primary, named alike by every member that answered, and reachable") \
         < order.index("Read the free space of the data disk on every member that answered") \
         < order.index("Require room for the load on every member's data disk") < order.index("Load the dump and inventory the synthetic file")
-    room = tasks["Require room for the load on every member's data disk"]["ansible.builtin.assert"]["that"]
-    assert "penpot_scratch_space_factor" in room and "penpot_scratch_space_headroom" in room and "pgbackrest_leaders[0]" in room
+    # Round 4: one check over every member's figure (a member missing from it refuses), and the play stops for all
+    # hosts at the first failure, so no replica short of space drops out while the primary loads.
+    room_task = tasks["Require room for the load on every member's data disk"]
+    room = " ".join(room_task["ansible.builtin.assert"]["that"])
+    assert room_task["run_once"] is True and room_task["loop"] == "{{ groups['postgresql'] }}", "every member, in one check"
+    assert "hostvars[item].penpot_scratch_free.stdout_lines is defined" in room, "a member that did not answer refuses the load"
+    assert "penpot_scratch_space_factor" in room and "penpot_scratch_space_headroom" in room and "item == pgbackrest_leaders[0]" in room
+    assert play["any_errors_fatal"] is True
     assert play["vars"]["penpot_scratch_space_factor"] >= 10 and play["vars"]["penpot_scratch_space_headroom"] >= 2 * 1024 ** 3
-    assert play["vars"]["penpot_scratch_data_mount"] in play["vars"]["penpot_scratch_remote_dump"], "the dump's copy is on the measured disk"
+    assert "/var/lib/postgresql" not in path.read_text(), "the role's patroni_data_mount, never a copy of its value"
     df = tasks["Read the free space of the data disk on every member that answered"]["ansible.builtin.command"]["argv"]
-    assert df[:4] == ["df", "-P", "-B1", "--output=avail"] and "when" in tasks["Read the free space of the data disk on every member that answered"]
+    assert df == ["df", "-P", "-B1", "--output=avail", "{{ patroni_data_mount }}"]
+    assert "when" in tasks["Read the free space of the data disk on every member that answered"]
     names = [s["name"] for s in load["block"]]
     assert names.index("Copy the dump to the primary, readable by postgres only") < names.index("Require room for the restored database before pg_restore") \
         < names.index("Restore the dump into {{ penpot_scratch_name }}")
@@ -647,6 +654,8 @@ def restore_targets():
         "@test -f .local/penpot-restore/expect.json ||",
         "@for v in $(PENPOT_RESTORE_INPUTS); do test -n",
         "@safe='^[A-Za-z0-9._~-]+$$'; for v in PENPOT_SECRET_KEY PENPOT_ASSETS_READ_ACCESS_KEY_ID PENPOT_ASSETS_READ_SECRET_ACCESS_KEY;",
+        # Review round 4: a volume left by an earlier run keeps its old claim's uid (the new claim would wait 1800 s).
+        '@pv="$$(kubectl --context doku-lab get persistentvolume penpot-restore-copy --ignore-not-found -o name)" ||',
     ]
     at = [next(i for i, line in enumerate(lines) if line.startswith(r)) for r in refusals]
     assert at == sorted(at) and at[0] == 0 and at[-1] < first_action, "the approval first, then every refusal, all before any action"
@@ -822,18 +831,26 @@ elif command in ("sync", "copy"):
     wanted, present = set(files(src)), set(files(dst))
     differ = {f for f in wanted & present if not filecmp.cmp(src / f, dst / f, shallow=False)}
     gone = present - wanted if command == "sync" else set()
-    if command == "sync" and len(gone) > int(option("--max-delete", "-1")) >= 0:
-        sys.exit("max-delete exceeded")
     backup = option("--backup-dir")
-    for f in sorted(gone | (differ if backup else set())):
+
+    def away(f):
         if backup:
             (Path(backup) / f).parent.mkdir(parents=True, exist_ok=True)
             shutil.move(dst / f, Path(backup) / f)
         else:
             (dst / f).unlink()
+    # As rclone with --delete-after: the transfers first (a replaced object's old version moved away), then the
+    # removals, stopping at --max-delete with an error after as many as it allows.
+    for f in sorted(differ if backup else set()):
+        away(f)
     for f in sorted((wanted - present) | differ):
         (dst / f).parent.mkdir(parents=True, exist_ok=True)
         shutil.copyfile(src / f, dst / f)
+    limit = int(option("--max-delete", "-1"))
+    for n, f in enumerate(sorted(gone)):
+        if 0 <= limit <= n:
+            sys.exit("max-delete exceeded")
+        away(f)
 elif command == "check":
     (src, _), (dst, _) = where(positional[0]), where(positional[1])
     lines = []
@@ -897,6 +914,30 @@ def assets_copy_declared():
         assert mount.get("readOnly", False) is (mode == "verify"), "the check only reads the copy"
     buckets = yaml.safe_load((ROOT / "services/garage/buckets.yaml").read_text())
     assert buckets["buckets"]["penpot-assets"]["grants"]["penpot-assets-read"] == ["read"]
+    # The marker's one-off Job (review round 4): the copy's script in init mode, the claim mounted writable, no key,
+    # the dataset's quota as storage.yaml declares it; applied and removed by make penpot-assets-copy-init only.
+    (init,) = load_all(DIR / "assets-copy-init.yaml")
+    assert init["kind"] == "Job" and init["metadata"]["name"] == "penpot-assets-copy-init" and init["metadata"]["namespace"] == "penpot"
+    assert init["spec"]["backoffLimit"] == 0 and init["spec"]["activeDeadlineSeconds"] <= 600
+    pod = init["spec"]["template"]["spec"]
+    assert pod["automountServiceAccountToken"] is False and pod["securityContext"]["runAsUser"] == 65534
+    (container,) = pod["containers"]
+    (copy_container,) = copy_job["spec"]["jobTemplate"]["spec"]["template"]["spec"]["containers"]
+    assert container["image"] == copy_container["image"] and container["command"] == copy_container["command"] and container["args"] == ["init"]
+    assert container["securityContext"]["readOnlyRootFilesystem"] is True and not [e for e in container["env"] if "valueFrom" in e], "no key"
+    env = {e["name"]: e["value"] for e in container["env"]}
+    (dataset,) = [d for d in storage["datasets"] if d["name"] == "backup-pool/backups/penpot-assets"]
+    gib = re.fullmatch(r"(\d+)GiB", dataset["quota"])
+    assert gib and env["COPY_QUOTA_KIB"] == str(int(gib.group(1)) * 1024 * 1024) and env["COPY_ROOT"] == "/copy", (env, dataset["quota"])
+    assert [v for v in pod["volumes"] if v["name"] == "copy"] == [{"name": "copy", "persistentVolumeClaim": {"claimName": "penpot-assets-copy"}}]
+    assert [m for m in container["volumeMounts"] if m["name"] == "copy"] == [{"name": "copy", "mountPath": "/copy"}], "writable: it writes the marker"
+    assert {"name": "script", "configMap": {"name": "penpot-assets-copy"}} in pod["volumes"], "the copy's own script"
+    target = recipe("penpot-assets-copy-init")
+    assert target.lstrip().startswith('@test "$(PENPOT_ASSETS_COPY_INIT_APPROVED)" = yes ||')
+    assert target.index("get persistentvolumeclaim penpot-assets-copy") < target.index("test \"$$phase\" = Bound") \
+        < target.index("apply -f services/penpot/assets-copy-init.yaml") < target.index("logs job/penpot-assets-copy-init") \
+        < target.rindex("delete job penpot-assets-copy-init"), "the claim bound first; the Job removed at the end, pass or fail"
+    assert "exit $$rc" in target and "PENPOT_ASSETS_COPY_INIT_APPROVED=yes" in (ROOT / "docs/guides/penpot.md").read_text()
     return config["data"]["assets-copy.sh"]
 
 
@@ -1024,19 +1065,29 @@ def assets_copy_script(script, shell):
     result, calls = run("copy", MAX_SHRINK_PERCENT="40")  # a bound widened on purpose lets it through
     assert result.returncode == 0 and len(tree(root / "current")) == 21, result.stdout
     # --max-delete: as many objects renamed as the copy holds a fifth of passes the count guard (the source is no
-    # smaller), and rclone stops at the bound (the larger of a fifth of the copy and GUARD_MIN_OBJECTS): the run fails,
-    # nothing is removed, and PenpotAssetsCopyStale follows if it goes on.
+    # smaller), and rclone stops at the bound (the larger of a fifth of the copy and GUARD_MIN_OBJECTS) after moving
+    # that many to removed/: the run fails (PenpotAssetsCopyStale if it goes on) and still sends what it moved
+    # (review round 4: the figures are sent at exit once the guards have passed, pass or fail).
     for n in range(30, 100):
         put(f"bulk/{n:02d}", f"object {n}")  # 91 objects
     assert run("copy")[0].returncode == 0 and len(tree(root / "current")) == 91
     for n in range(10, 35):  # 25 renamed: more than max(91 / 5, 20) = 20
         (bucket / f"bulk/{n:02d}").rename(bucket / f"bulk/renamed-{n:02d}")
-    before = tree(root / "current")
-    result, calls = run("copy")
+    time.sleep(1.1)  # a stamp of its own: stamps are per second, and the runs above may share this one
+    result, calls = run("copy", METRICS_URL=metrics_url)
     (sync,) = [c for c in calls if c[0] == "sync"]
-    assert result.returncode != 0 and sync[sync.index("--max-delete") + 1] == "20" and tree(root / "current") == before, result.stdout
+    assert result.returncode != 0 and sync[sync.index("--max-delete") + 1] == "20", result.stdout
+    stopped = root / "removed" / sync[sync.index("--backup-dir") + 1].rsplit("/", 1)[1]
+    assert len(tree(stopped)) == 20 and "FAILED (exit 1) after moving 20 objects" in result.stdout, result.stdout
+    assert figures() == {"homelab_penpot_assets_copy_removed_objects": 20, "homelab_penpot_assets_copy_source_objects": 91,
+                         "homelab_penpot_assets_copy_copy_objects": 96}, "a stopped run still counts what it moved"
+    # A run refused by a guard sends nothing (PenpotAssetsCopyStale and PenpotAssetsCopyFiguresMissing cover it).
+    assert run("copy", COPY_ROOT=str(tmp / "absent"), METRICS_URL=metrics_url)[0].returncode == 3 and not posts
     for n in range(10, 35):
         (bucket / f"bulk/renamed-{n:02d}").rename(bucket / f"bulk/{n:02d}")
+    # The stopped run left the 25 renamed copies in current/: a bound widened on purpose settles them in one run.
+    result, _ = run("copy", MAX_SHRINK_PERCENT="40")
+    assert result.returncode == 0 and len(tree(root / "current")) == 91, result.stdout
     small = tmp / "small"  # under GUARD_MIN_OBJECTS the shrink bound does not apply (a first copy, a small bucket)
     small.mkdir()
     (small / marker).write_text("")
@@ -1112,6 +1163,26 @@ def assets_copy_script(script, shell):
     applied = [c[1].rsplit("/", 1)[1] for c in calls[1:]]
     assert applied == sorted((s for s in stamps if s >= young), reverse=True) and applied[-1] == young, (applied, stamps)
     assert (target / "ef/3").read_text() == "three", "the version the recovery point saw"
+    # Init (review round 4, make penpot-assets-copy-init): the marker only into an empty directory whose filesystem is
+    # the dataset's quota (within 1 %; here the scratch directory's own filesystem stands for the dataset); already
+    # there, nothing written; another size (the parent dataset), a directory that holds anything, or no quota: refused.
+    fresh = tmp / "fresh"
+    fresh.mkdir()
+    fs = os.statvfs(fresh)
+    quota = fs.f_blocks * fs.f_frsize // 1024
+    result, calls = run("init", COPY_ROOT=str(fresh), COPY_QUOTA_KIB=str(quota * 2))
+    assert result.returncode == 3 and "not the dataset's quota" in result.stdout and not any(fresh.iterdir()) and not calls, result.stdout
+    (fresh / "other").write_text("")
+    result, _ = run("init", COPY_ROOT=str(fresh), COPY_QUOTA_KIB=str(quota))
+    assert result.returncode == 3 and "is not empty" in result.stdout and not (fresh / marker).exists(), result.stdout
+    (fresh / "other").unlink()
+    assert run("init", COPY_ROOT=str(fresh))[0].returncode != 0 and not (fresh / marker).exists(), "no quota, no marker"
+    result, _ = run("init", COPY_ROOT=str(tmp / "absent"), COPY_QUOTA_KIB=str(quota))
+    assert result.returncode == 3 and "is not mounted" in result.stdout, result.stdout
+    result, calls = run("init", COPY_ROOT=str(fresh), COPY_QUOTA_KIB=str(quota))
+    assert result.returncode == 0 and (fresh / marker).is_file() and [p.name for p in fresh.iterdir()] == [marker] and not calls, result.stdout
+    result, _ = run("init", COPY_ROOT=str(fresh), COPY_QUOTA_KIB=str(quota))
+    assert result.returncode == 0 and "already in" in result.stdout, result.stdout
     for args in ((), ("unknown",)):
         assert run(*args)[0].returncode == 2
     receiver.shutdown()

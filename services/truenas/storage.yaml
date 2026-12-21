@@ -58,7 +58,7 @@ datasets:
 
   # Penpot's assets (Garage penpot-assets), copied hourly by the CronJob penpot-assets-copy (services/penpot/
   # assets-backup.yaml; docs/guides/penpot.md, "Backup and recovery"). Quota: the current copy is at most the bucket's
-  # 20 GiB quota, the removed objects kept 16 days at most one more bucket, 20 GiB: 40 GiB is TrueNASQuotaFilling's
+  # 20 GiB quota, the removed objects kept 35 days at most one more bucket, 20 GiB: 40 GiB is TrueNASQuotaFilling's
   # 80 % of 50 GiB. Written over NFS as nobody (the share's mapall below), hence the owner.
   - name: backup-pool/backups/penpot-assets
     type: filesystem

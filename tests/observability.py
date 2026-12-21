@@ -962,6 +962,19 @@ def penpot_removal_rule():
     for metric in ("homelab_penpot_assets_copy_removed_objects", "homelab_penpot_assets_copy_copy_objects"):
         assert metric in script and metric in rule["expr"], metric
     assert 'job="penpot-assets-copy"' in script
+    # PenpotAssetsCopyFiguresMissing (review round 4): no figure for 3 hours plus its hour, once Penpot runs; silent while
+    # a run sends one, and before Penpot is deployed.
+    missing = rules["PenpotAssetsCopyFiguresMissing"]
+    assert missing["labels"] == {"severity": "warning"} and missing["for"] == "1h"
+    backend = ({"__name__": "kube_deployment_spec_replicas", "namespace": "penpot", "deployment": "penpot-backend"},
+               [(t, 1.0) for t in range(start - 6 * 3600, at + 1, 60)])
+    sent = ({"__name__": "homelab_penpot_assets_copy_source_objects", **job}, [(t, 400.0) for t in range(start, at + 1, 3600)])
+    assert firing(missing, [backend], at), "nothing arrives while Penpot runs"
+    assert not firing(missing, [backend, sent], at), "an hourly figure"
+    assert not firing(missing, [], at), "Penpot not deployed"
+    last = ({"__name__": "homelab_penpot_assets_copy_source_objects", **job}, [(at - 3 * 3600 - 30 * 60, 400.0)])
+    assert not firing(missing, [backend, last], at), "the last figure 3.5 hours ago: within the 3 hours plus the hour"
+    assert "homelab_penpot_assets_copy_source_objects" in script
 
 
 def disk_rules():
@@ -1733,7 +1746,8 @@ def charts_and_collectors():
     assert '"penpot-backend.penpot.svc:6060"' in cluster and re.fullmatch(pp_keep, "up") and "timing" not in pp_keep
     pp_rules = {r["alert"]: r for r in rules if r["alert"].startswith("Penpot")}
     assert set(pp_rules) == {"PenpotMetricsMissing", "PenpotAssetsCopyStale", "PenpotAssetsVerifyStale", "PenpotAssetsVerifyFailed",
-                             "PenpotAssetsCopySuspended", "PenpotAssetsCopyUnobserved", "PenpotAssetsRemovalsHigh"}, sorted(pp_rules)
+                             "PenpotAssetsCopySuspended", "PenpotAssetsCopyUnobserved", "PenpotAssetsRemovalsHigh",
+                             "PenpotAssetsCopyFiguresMissing"}, sorted(pp_rules)
     assert 'deployment="penpot-backend"' in pp_rules["PenpotMetricsMissing"]["expr"]
     # The assets copy (#685, services/penpot/assets-backup.yaml): hourly, stale after three schedules; the daily check
     # after a day and two hours; a failed check while its Job is kept; neither fires before Penpot is deployed.

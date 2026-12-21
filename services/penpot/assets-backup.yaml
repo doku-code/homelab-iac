@@ -18,8 +18,9 @@
 # The script is the ConfigMap below (tests/penpot.py runs it against a fake rclone). A source that cannot be listed,
 # lists nothing while the copy holds objects, or shrank by more than MAX_SHRINK_PERCENT against the copy is refused
 # before anything is written; rclone's --max-delete bounds a run's removals again, and every removal is a move into
-# removed/, never a deletion, until its 35 days are over. Each run sends how many objects it moved to removed/
-# (PenpotAssetsRemovalsHigh on a sustained or large removal). The restore exercise (make penpot-restore-exercise
+# removed/, never a deletion, until its 35 days are over. Each run past the guards sends how many objects it moved to
+# removed/, also when it fails (PenpotAssetsRemovalsHigh on a sustained or large removal; PenpotAssetsCopyFiguresMissing
+# when no figure arrives). The marker is written once by make penpot-assets-copy-init (assets-copy-init.yaml). The restore exercise (make penpot-restore-exercise
 # PENPOT_RESTORE_ASSETS_FROM=copy) runs the same script's restore mode, with the export mounted read-only.
 apiVersion: v1
 kind: ConfigMap
@@ -30,7 +31,7 @@ metadata:
 data:
   assets-copy.sh: |
     #!/bin/sh
-    # assets-copy.sh copy | verify | restore <target-remote> [<recovery point, UTC YYYY-MM-DDTHHMMSSZ>]
+    # assets-copy.sh copy | verify | restore <target-remote> [<recovery point, UTC YYYY-MM-DDTHHMMSSZ>] | init
     # SOURCE (an rclone remote and bucket) and COPY_ROOT (the mounted export) come from the environment.
     set -eu
     mode="${1:-}"
@@ -47,7 +48,25 @@ data:
     COPY_MARKER="${COPY_MARKER:-.penpot-assets-copy}"
     STAMP_GLOB='[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]T[0-9][0-9][0-9][0-9][0-9][0-9]Z'
     work="$(mktemp -d)"
-    trap 'rm -rf "$work"' EXIT
+    # The copy's figures are sent at exit once its guards have passed (stamp set), whatever the result: a run that rclone
+    # stopped at --max-delete, or that failed mid-sync, has already moved objects to removed/<stamp> (review of #685).
+    stamp=""
+    dst=0
+    finish() {
+      rc=$?
+      set +e
+      if [ -n "$stamp" ]; then
+        moved=0
+        [ ! -d "$REMOVED/$stamp" ] || moved="$(find "$REMOVED/$stamp" -type f | wc -l | tr -d ' ')"
+        if rclone lsf -R --files-only "$CURRENT" > "$work/after" 2>/dev/null; then kept="$(count "$work/after")"; else kept="$dst"; fi
+        report "$moved" "$kept"
+        if [ "$rc" -eq 0 ]; then log "done: $moved objects removed or replaced, kept in removed/$stamp"
+        else log "FAILED (exit $rc) after moving $moved objects to removed/$stamp"; fi
+      fi
+      rm -rf "$work"
+      exit "$rc"
+    }
+    trap finish EXIT
     log() { echo "assets-copy $mode: $*"; }
     refuse() { log "REFUSED: $*"; exit 3; }
     count() { wc -l < "$1" | tr -d ' '; }
@@ -102,17 +121,30 @@ data:
       max_delete=$((dst * MAX_SHRINK_PERCENT / 100))
       [ "$max_delete" -ge "$GUARD_MIN_OBJECTS" ] || max_delete="$GUARD_MIN_OBJECTS"
       prune
+      # From here a run reports its figures at exit (finish), pass or fail.
       stamp="$(date -u +%Y-%m-%dT%H%M%SZ)"
       # Size and the bucket's modification time decide (no request per object); a replaced or removed object moves to
       # removed/<stamp>/ under its own name. rclone deletes nothing when the run met an error (--delete-after), and
       # stops removing at --max-delete (the run then fails: PenpotAssetsCopyStale).
       rclone sync "$SOURCE" "$CURRENT" --backup-dir "$REMOVED/$stamp" --max-delete "$max_delete" \
         --use-server-modtime --checkers 8 --transfers 4 --stats 0 --stats-log-level NOTICE -v
-      moved=0
-      [ ! -d "$REMOVED/$stamp" ] || moved="$(find "$REMOVED/$stamp" -type f | wc -l | tr -d ' ')"
-      rclone lsf -R --files-only "$CURRENT" > "$work/after" || true
-      report "$moved" "$(count "$work/after")"
-      log "done: $moved objects removed or replaced, kept in removed/$stamp"
+    }
+
+    # Once, after the NAS created the dataset (make penpot-assets-copy-init, services/penpot/assets-copy-init.yaml): the
+    # marker, written only into the dataset itself. The mounted filesystem's size is the dataset's quota (COPY_QUOTA_KIB,
+    # within 1 %: ZFS reports a dataset with a quota as a filesystem of that size, the parent dataset as the pool's
+    # terabytes), and the directory is empty. Already there: nothing written.
+    init() {
+      : "${COPY_QUOTA_KIB:?COPY_QUOTA_KIB is the dataset's quota in KiB}"
+      [ -d "$COPY_ROOT" ] || refuse "the copy $COPY_ROOT is not mounted"
+      if [ -f "$COPY_ROOT/$COPY_MARKER" ]; then log "$COPY_MARKER is already in $COPY_ROOT: nothing written"; return 0; fi
+      size="$(df -P -k "$COPY_ROOT" | awk 'NR == 2 {print $2}')"
+      case "$size" in ''|*[!0-9]*) refuse "the size of $COPY_ROOT cannot be read";; esac
+      [ $((size * 100)) -ge $((COPY_QUOTA_KIB * 99)) ] && [ $((size * 100)) -le $((COPY_QUOTA_KIB * 101)) ] \
+        || refuse "$COPY_ROOT is a filesystem of $size KiB, not the dataset's quota of $COPY_QUOTA_KIB KiB: not the copy's dataset"
+      [ -z "$(ls -A "$COPY_ROOT")" ] || refuse "$COPY_ROOT is not empty: the marker goes only into the new dataset"
+      : > "$COPY_ROOT/$COPY_MARKER"
+      log "$COPY_MARKER written into $COPY_ROOT ($size KiB, the dataset's quota)"
     }
 
     verify() {
@@ -147,7 +179,8 @@ data:
       copy) copy;;
       verify) verify;;
       restore) shift; restore "$@";;
-      *) echo "usage: assets-copy.sh copy | verify | restore <target> [<point>]" >&2; exit 2;;
+      init) init;;
+      *) echo "usage: assets-copy.sh copy | verify | restore <target> [<point>] | init" >&2; exit 2;;
     esac
 ---
 # The copy's dataset, bound to the PersistentVolume penpot-assets-copy (services/storage/backup-copies.yaml, applied by

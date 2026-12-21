@@ -25,21 +25,23 @@
   hosts: postgresql
   become: true
   gather_facts: false
+  # A member that fails a check stops the play for all (review of #685, round 4): never a load that goes on without a
+  # replica short of space, which would then receive the database by streaming all the same.
+  any_errors_fatal: true
   vars_files:
-    - ../roles/patroni_postgresql/defaults/main.yml  # postgresql_app_group, the group the pg_hba rule names
+    - ../roles/patroni_postgresql/defaults/main.yml  # postgresql_app_group and patroni_data_mount, from the role
   vars:
     penpot_scratch_action: ""
     penpot_scratch_name: ""
     penpot_scratch_dump: ""
     penpot_scratch_file: ""
     penpot_scratch_inventory: ""
-    penpot_scratch_remote_dump: "/var/lib/postgresql/{{ penpot_scratch_name }}.dump"
+    penpot_scratch_remote_dump: "{{ patroni_data_mount }}/{{ penpot_scratch_name }}.dump"
     # Room the load needs on the members' data disk (the dump's copy and the database share it, patroni_data_mount):
     # the restored database counted as penpot_scratch_space_factor times the custom-format dump (compressed; Penpot's
     # tables and their indexes come back larger, about 3 to 5 times for its JSON and blobs), plus the WAL the load writes
     # (archived to doku-pg-backup and replayed by each replica, whose disk receives the same database), plus a fixed
     # headroom, so that the exercise never fills the disk of the live cluster. The primary also holds the dump's copy.
-    penpot_scratch_data_mount: /var/lib/postgresql
     penpot_scratch_space_factor: 10
     penpot_scratch_space_headroom: 2147483648  # 2 GiB
   tasks:
@@ -155,23 +157,29 @@
 
     - name: Read the free space of the data disk on every member that answered
       ansible.builtin.command:
-        argv: [df, -P, -B1, --output=avail, "{{ penpot_scratch_data_mount }}"]
+        argv: [df, -P, -B1, --output=avail, "{{ patroni_data_mount }}"]
       register: penpot_scratch_free
       changed_when: false
       when: penpot_scratch_action == 'load'
 
-    # Before anything is copied: each member needs room for the restored database and its WAL; the primary for the
-    # dump's copy too.
+    # Before anything is copied, once over every member of the cluster (not each member for itself): each needs room for
+    # the restored database and its WAL, the primary for the dump's copy too. A member that did not answer, or whose
+    # figure is missing, refuses the load: it would receive the database by streaming without its disk being measured.
     - name: Require room for the load on every member's data disk
       ansible.builtin.assert:
-        that: >-
-          (penpot_scratch_free.stdout_lines[-1] | trim | int) >
-          (penpot_scratch_dump_stat.stat.size | int) * (penpot_scratch_space_factor | int
-          + (1 if inventory_hostname == pgbackrest_leaders[0] else 0)) + (penpot_scratch_space_headroom | int)
+        that:
+          - hostvars[item].penpot_scratch_free.stdout_lines is defined
+          - >-
+            (hostvars[item].penpot_scratch_free.stdout_lines[-1] | trim | int) >
+            (penpot_scratch_dump_stat.stat.size | int) * (penpot_scratch_space_factor | int
+            + (1 if item == pgbackrest_leaders[0] else 0)) + (penpot_scratch_space_headroom | int)
         fail_msg: >-
-          {{ inventory_hostname }} has {{ ((penpot_scratch_free.stdout_lines[-1] | trim | int) / 1073741824) | round(1) }} GiB free on
-          {{ penpot_scratch_data_mount }}; the load of a {{ ((penpot_scratch_dump_stat.stat.size | int) / 1048576) | round(1) }} MiB dump
-          needs {{ penpot_scratch_space_factor }} times it and 2 GiB: nothing was copied
+          {{ item }}: {{ (((hostvars[item].penpot_scratch_free.stdout_lines | default(['0']))[-1] | trim | int) / 1073741824) | round(1) }}
+          GiB free on {{ patroni_data_mount }} (0 when it did not answer); the load of a
+          {{ ((penpot_scratch_dump_stat.stat.size | int) / 1048576) | round(1) }} MiB dump needs {{ penpot_scratch_space_factor }}
+          times it and 2 GiB on every member: nothing was copied
+      loop: "{{ groups['postgresql'] }}"
+      run_once: true
       when: penpot_scratch_action == 'load'
 
     - name: Load the dump and inventory the synthetic file
@@ -187,7 +195,7 @@
 
         - name: Read the primary's free space again, the dump's copy on it
           ansible.builtin.command:
-            argv: [df, -P, -B1, --output=avail, "{{ penpot_scratch_data_mount }}"]
+            argv: [df, -P, -B1, --output=avail, "{{ patroni_data_mount }}"]
           register: penpot_scratch_free_after
           changed_when: false
 
@@ -198,7 +206,7 @@
               (penpot_scratch_dump_stat.stat.size | int) * (penpot_scratch_space_factor | int) + (penpot_scratch_space_headroom | int)
             fail_msg: >-
               {{ ((penpot_scratch_free_after.stdout_lines[-1] | trim | int) / 1073741824) | round(1) }} GiB free on
-              {{ penpot_scratch_data_mount }} after the copy: not enough for the restore; the copy is removed
+              {{ patroni_data_mount }} after the copy: not enough for the restore; the copy is removed
 
         # --no-owner --role: every object is created by, and belongs to, the scratch role, never penpot (which owns the
         # objects in the dump). --exit-on-error: a partial load fails the exercise instead of passing on half a schema.

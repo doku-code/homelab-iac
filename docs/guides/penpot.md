@@ -272,22 +272,31 @@ The lead, after the merge, in this order (each target refuses without its approv
    `backup-pool/backups/penpot-assets` (quota 50 GiB, owner 65534:65534 0700) and the NFS share for the three k3s nodes
    (192.168.0.40, .41, .42) to create; then `… make truenas-storage-apply TRUENAS_STORAGE_APPROVED=yes` and the plan
    again (clean).
-2. **The marker**: an empty file `.penpot-assets-copy` at the top of the dataset, owned by 65534:65534, created once on
-   the NAS's shell (`install -o 65534 -g 65534 -m 0600 /dev/null /mnt/backup-pool/backups/penpot-assets/.penpot-assets-copy`).
-   The script refuses every mode (copy, verify, restore) in a directory without it: an empty mount point or another
-   dataset is never written to, nor read as the copy. Re-create it after a dataset is recreated, never elsewhere.
-3. `scripts/secrets.py run /garage -- make garage-buckets-plan` lists `key penpot-assets-read: would create` and its
+2. `scripts/secrets.py run /garage -- make garage-buckets-plan` lists `key penpot-assets-read: would create` and its
    `read` grant on `penpot-assets`; `… make garage-buckets-apply GARAGE_APPLY_APPROVED=yes` writes the key to `/penpot`.
-4. `scripts/secrets.py run /penpot /postgresql /authentik -- make penpot-secrets PENPOT_SECRETS_APPROVED=yes`: the last
+3. `scripts/secrets.py run /penpot /postgresql /authentik -- make penpot-secrets PENPOT_SECRETS_APPROVED=yes`: the last
    line now names `penpot-assets-read`.
-5. Argo CD syncs the application `storage` (the PersistentVolume `penpot-assets-copy` of
+4. Argo CD syncs the application `storage` (the PersistentVolume `penpot-assets-copy` of
    [`services/storage/backup-copies.yaml`](../../services/storage/backup-copies.yaml): cluster-wide, so not in Penpot's
    project) and the application `penpot` from main (it includes `assets-backup.yaml`, with the claim that binds it:
    `kubectl --context doku-lab -n penpot get pvc penpot-assets-copy` shows `Bound`); `make observability-configure`
    (its usual store paths) loads the new rules.
+5. **The marker**, at once (until it exists every copy run is refused and fails):
+   `make penpot-assets-copy-init PENPOT_ASSETS_COPY_INIT_APPROVED=yes`. A one-off Job
+   ([`assets-copy-init.yaml`](../../services/penpot/assets-copy-init.yaml)) mounts the claim and writes the empty file
+   `.penpot-assets-copy` only when the mounted filesystem's size is the dataset's quota (50 GiB within 1 %: the child
+   dataset is what is mounted, not the parent's directory, which reports the pool's terabytes) and the directory is
+   empty; the last line says `the marker is in place`. The script refuses every mode (copy, verify, restore) in a
+   directory without it: an empty mount point or another dataset is never written to, nor read as the copy. After a
+   dataset is recreated, run the target again; never write the marker by hand elsewhere.
 6. After the next :20, `kubectl --context doku-lab -n penpot logs job/<the penpot-assets-copy job>`: `source N objects,
-   copy 0`, then `done: 0 objects removed or replaced …`; the series `homelab_penpot_assets_copy_source_objects` has a
-   sample in VictoriaMetrics. The next day, the verify job's last line: `every object older than 90m is in the copy …`.
+   copy 0`, then `done: 0 objects removed or replaced …`, and no `WARNING: the run's figures could not be sent` line.
+   That the push from the namespace `penpot` reaches the metrics store: the series
+   `homelab_penpot_assets_copy_source_objects{job="penpot-assets-copy"}` has a sample in VictoriaMetrics (Grafana's
+   Explore, or `curl -s 'http://192.168.0.55:8428/api/v1/query?query=homelab_penpot_assets_copy_source_objects'` from the
+   workstation) with the run's object count; if not, the Job's log names the failure and
+   `PenpotAssetsCopyFiguresMissing` fires four hours later. The next day, the verify job's last line: `every object
+   older than 90m is in the copy …`.
 
 ### Requirements, one by one
 
@@ -302,8 +311,8 @@ The lead, after the merge, in this order (each target refuses without its approv
 | Destination full | each run prunes expired `removed/` first, then syncs; rclone's writes fail, the Job fails, `PenpotAssetsCopyStale` after three hours; `TrueNASQuotaFilling` (80 %) and `TrueNASQuotaNearlyFull` (90 %) fire before, from the exporter's `truenas_dataset_*` of the dataset |
 | Source unavailable | the listing fails: the script refuses before `rclone sync` runs (exit 3), nothing is touched, `PenpotAssetsCopyStale` follows |
 | Source unexpectedly empty or shrunken | refused before anything is written: a source that lists nothing while the copy holds objects, or (from 20 objects in the copy) more than 20 % fewer objects than the copy; `--max-delete` (a fifth of the copy, at least 20) bounds a run's removals again, the run failing at the bound; and a removal is a move into `removed/`, kept 35 days. The guard compares one run with the copy, so a source shrinking a little at every run passes each time: each run sends how many objects it moved to `removed/`, and `PenpotAssetsRemovalsHigh` fires on 20 or more in a day that are also more than a tenth of the copy. Below 20 objects in the copy no bound applies (a small copy can shrink to anything but empty). `tests/penpot.py` runs the script against a stand-in rclone, under dash and busybox, the shrink below 20 and the `--max-delete` stop included |
-| Destination unavailable | the volume does not mount, the pod does not start, the Job fails at its deadline (40 minutes): `PenpotAssetsCopyStale`. The NAS stops answering while mounted: the mount is **soft** (`timeo=100,retrans=3`, the PersistentVolume's `mountOptions`), so an NFS operation fails with an I/O error after about 30 seconds of tries instead of blocking; rclone fails, the pod ends at its deadline instead of staying `Terminating` beside the next hour's Job. Mounted but not writable, absent, or without the marker: the script refuses. `TrueNASPoolUnhealthy` covers `backup-pool` itself |
-| Space for the restore exercise's database | `penpot-scratch-database.yml` loads the dump on the live cluster only after every member has more free space on its data disk than 10 times the dump plus 2 GiB (the primary: 11 times, for the dump's copy), and checks the primary again after the copy, before `pg_restore` |
+| Destination unavailable | the volume does not mount, the pod does not start, the Job fails at its deadline (40 minutes): `PenpotAssetsCopyStale`. The NAS stops answering while mounted: the mount is **soft** (`timeo=100,retrans=3`, the PersistentVolume's `mountOptions`), so an NFS operation fails with an I/O error after a minute or two of tries instead of blocking (over TCP each retry waits longer: 10, 20, 30 s and so on); rclone fails, the pod ends at its deadline instead of staying `Terminating` beside the next hour's Job. Mounted but not writable, absent, or without the marker: the script refuses. `TrueNASPoolUnhealthy` covers `backup-pool` itself |
+| Space for the restore exercise's database | `penpot-scratch-database.yml` loads the dump on the live cluster only after every member has more free space on its data disk (`patroni_data_mount`) than 10 times the dump plus 2 GiB (the primary: 11 times, for the dump's copy), checked once over every member's figure: a member that did not answer or lacks the room refuses the load for all (the play stops at the first failure, `any_errors_fatal`), since every replica receives the database by streaming; then the primary again after the copy, before `pg_restore` |
 
 ### Shared failure domains
 
@@ -342,9 +351,11 @@ pruned before the recovery point (older than 35 days), a copy that deletes what 
   `PenpotAssetsCopyStale` (no successful copy for 3 hours: three schedules), `PenpotAssetsVerifyStale` (no successful
   check for 26 hours), `PenpotAssetsVerifyFailed` (a failed check, while its Job is kept: delete it once understood),
   `PenpotAssetsCopySuspended` (a CronJob suspended for a day), `PenpotAssetsCopyUnobserved` (no series of either
-  CronJob once Penpot runs), `PenpotAssetsRemovalsHigh` (from the figures each copy run sends to VictoriaMetrics'
-  import API: at least 20 objects moved to `removed/` in a day, and more than a tenth of the copy; a send that fails
-  is a warning in the Job's log, never a failed copy). The dataset's fill: `TrueNASQuotaFilling` and `TrueNASQuotaNearlyFull`; the pool's health:
+  CronJob once Penpot runs), `PenpotAssetsRemovalsHigh` (from the figures each copy run past its guards sends to
+  VictoriaMetrics' import API, also a run that failed or stopped at `--max-delete`: at least 20 objects moved to
+  `removed/` in a day, and more than a tenth of the copy; a send that fails is a warning in the Job's log, never a
+  failed copy), `PenpotAssetsCopyFiguresMissing` (no figure for 3 hours plus 1 once Penpot runs: the push fails, or no
+  run passes its guards; meanwhile `PenpotAssetsRemovalsHigh` cannot fire). The dataset's fill: `TrueNASQuotaFilling` and `TrueNASQuotaNearlyFull`; the pool's health:
   `TrueNASPoolUnhealthy`.
 
 ### Recovery procedure
@@ -387,7 +398,9 @@ Then a throwaway Penpot in the namespace `penpot-restore` pointed at both with t
 port-forward only. It never writes to the database `penpot`, the bucket `penpot-assets`, the namespace `penpot` or the
 copy ([`scripts/penpot-restore.py`](../../scripts/penpot-restore.py) refuses those names and a writable export;
 `tests/penpot.py` tests every refusal), and it removes everything at the end, pass or fail
-(`make penpot-restore-cleanup` when that removal itself failed).
+(`make penpot-restore-cleanup` when that removal itself failed). A volume `penpot-restore-copy` left by an earlier run
+is refused before anything starts, with that command: it keeps its old claim, and the new claim would wait in
+`Pending` until the copy step's 30 minutes ran out.
 
 **Before the run** (the lead):
 

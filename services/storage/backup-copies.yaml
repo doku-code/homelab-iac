@@ -5,8 +5,9 @@
 #
 # Mounted soft (#685, review round 3): backup-pool is a single USB disk that dropped off the bus twice on 2026-12-19/20
 # while the NAS kept answering. With a hard mount a job blocked in uninterruptible I/O stays Terminating and its next
-# run starts beside it; soft, an operation fails with EIO after timeo (tenths of a second) x retrans tries, the job
-# fails, its freshness alert follows and the pod ends. A soft mount can leave a partly written file when the server
+# run starts beside it; soft, an operation fails with EIO after retrans tries (timeo in tenths of a second, growing at
+# each retry over TCP: a minute or two here), the job fails, its freshness alert follows and the pod ends. A soft mount
+# can leave a partly written file when the server
 # stops answering mid-write: rclone writes to a .partial name and renames, the copy job drops leftovers first, and the
 # daily check compares every object with the bucket.
 apiVersion: v1
