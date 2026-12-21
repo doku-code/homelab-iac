@@ -1,6 +1,7 @@
 # Managed by homelab-iac (ansible/roles/penpot_session, #696): edit ansible/vars/penpot-sessions.yml instead.
-# Every Penpot design session together: below the workers' slice and the lead in CPU and IO weight, with a memory
-# ceiling of its own, so a browser cannot starve dokulab-workers.slice or the lead.
+# Every Penpot design session together, a top-level slice: its CPU and IO weights compete with user.slice (the lead),
+# dokulab.slice (the workers) and system.slice, each at 100; a memory ceiling of its own, so a browser cannot starve
+# dokulab-workers.slice or the lead.
 [Unit]
 Description=Penpot design sessions (headless browsers, #696)
 

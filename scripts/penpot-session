@@ -2,7 +2,7 @@
 """Drive a project's Penpot design session on agent-compute-01 (#696, docs/guides/penpot-agent-sessions.md).
 
     penpot-session [--json] start   <project> <file-id>              open the file in the session's browser, connected
-    penpot-session [--json] status  <project>                        the session's tabs, their state and session ids
+    penpot-session [--json] status  <project>                        the tabs, their state, the session ids of tabs not leased
     penpot-session [--json] connect <project> <file-id> [--lease L]  lease the tab; prints the MCP session id to use
     penpot-session [--json] release <project> <file-id> --lease L    give the tab back
     penpot-session [--json] stop    <project>                        close the tabs and the browser (refused while leased)
@@ -94,7 +94,10 @@ def show(op, answer):
                 line += f" ({tab['error']})"
             print(line)
     elif op == "start":
-        print(f"{answer['file']} ready, session {answer['sessionId']}{' (reused)' if answer.get('reused') else ''}")
+        if answer.get("sessionId"):
+            print(f"{answer['file']} ready, session {answer['sessionId']}{' (reused)' if answer.get('reused') else ''}")
+        else:  # leased: its session id goes to the lease holder only (connect with the lease)
+            print(f"{answer['file']} ready, leased until {answer['leaseExpires']}")
     elif op == "release":
         print(f"{answer['file']} released")
     elif op == "stop":

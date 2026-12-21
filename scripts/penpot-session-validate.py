@@ -12,7 +12,8 @@ number of failed steps (0: everything passed).
                   text, read back, changed, exported (export_shape), read back again
  4 two sessions   start and connect B: another session id; each answers with its own file; a call without a session
                   id is refused by the server because two sessions are connected
- 5 lease rules    release with a wrong lease is refused; stop is refused while a lease is held
+ 5 lease rules    release with a wrong lease is refused; stop is refused while a lease is held; the sandbox is
+                  engaged (every renderer in a user namespace other than the browser's, seccomp filtering on)
  6 kill, recovery the browser killed (sudo pkill as the session's account): the session comes back by itself with both
                   tabs ready, new session ids, no lease; the scratch board is still there, changed
  7 cleanup        the scratch page removed; leases released; stop; the unit is inactive
@@ -93,6 +94,32 @@ def cli(*args, check=True):
     if check and result.returncode != 0:
         raise RuntimeError(f"penpot-session {args[0]} exited {result.returncode}: {result.stderr.strip()}")
     return result.returncode, answer
+
+
+def sandboxed(account):
+    """Chromium's sandbox, as the kernel shows it: every renderer in a user namespace of its own (not the browser
+    process's) and under a seccomp filter (Seccomp: 2). The namespace links need sudo (another account's processes)."""
+    pids = subprocess.run(["pgrep", "-u", account, "-f", "chrom"], capture_output=True, text=True).stdout.split()
+    argv = {}
+    for pid in pids:
+        try:
+            with open(f"/proc/{pid}/cmdline") as handle:
+                argv[pid] = handle.read().split("\0")
+        except OSError:
+            continue
+    renderers = [pid for pid, a in argv.items() if "--type=renderer" in a]
+    browsers = [pid for pid, a in argv.items() if not any(x.startswith("--type=") for x in a) and "chrom" in a[0]]
+    assert renderers and len(browsers) == 1, f"renderers {renderers}, browser processes {browsers}"
+
+    def userns(pid):
+        return subprocess.run(["sudo", "-n", "readlink", f"/proc/{pid}/ns/user"], capture_output=True, text=True, check=True).stdout.strip()
+    browser_ns = userns(browsers[0])
+    for pid in renderers:
+        with open(f"/proc/{pid}/status") as handle:
+            seccomp = next((l.split()[1] for l in handle if l.startswith("Seccomp:")), None)
+        assert seccomp == "2", f"renderer {pid}: Seccomp {seccomp}"
+        assert userns(pid) != browser_ns, f"renderer {pid} shares the browser's user namespace"
+    return len(renderers)
 
 
 def listening(uid):
@@ -227,7 +254,8 @@ def main(argv):
         code, answer = cli("stop", args.project, check=False)
         assert code == 1 and "lease is held" in answer.get("error", ""), answer
         assert not listening(uid), "a port is open while the browser runs"
-        return "wrong lease refused, stop refused while leased, no port open"
+        renderers = sandboxed(account)
+        return f"wrong lease refused, stop refused while leased, no port open, {renderers} renderer(s) sandboxed"
 
     def recovery():
         subprocess.run(["sudo", "-n", "pkill", "-KILL", "-u", account, "-f", "chrom"], check=True)

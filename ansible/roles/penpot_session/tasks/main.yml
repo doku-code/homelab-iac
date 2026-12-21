@@ -112,7 +112,7 @@
     owner: root
     group: root
     mode: "0644"
-  loop: [penpot-sessions.slice, penpot-session@.service, penpot-session@.socket]
+  loop: [penpotsessions.slice, penpot-session@.service, penpot-session@.socket]
   register: penpot_session_units
 
 - name: Create each session's drop-in directory
@@ -174,17 +174,50 @@
     daemon_reload: true
   when: not ansible_check_mode and (penpot_session_units.changed or penpot_session_limits.changed)
 
-- name: Listen on each session's control socket (no browser runs until a consumer's first command)
+- name: Store the identities' credentials
+  ansible.builtin.import_tasks: credentials.yml
+  tags: [credentials]
+
+# A socket whose unit cannot load its credentials would start a service that fails before the supervisor runs (exit
+# 243), again at every command (review S4): a session listens only once its three credential files exist.
+- name: Look for each session's credential files
+  ansible.builtin.stat:
+    path: "{{ penpot_session_credstore }}/penpot-session-{{ item.0 }}.{{ item.1.0 }}"
+  loop: "{{ penpot_sessions | list | product(penpot_session_credential_fields) | list }}"
+  loop_control:
+    label: "{{ item.0 }} {{ item.1.0 }}"
+  register: penpot_session_credential_files
+  tags: [always]
+
+- name: Work out the sessions whose credentials are all stored
+  ansible.builtin.set_fact:
+    penpot_session_complete: >-
+      {{ penpot_sessions | list | difference(penpot_session_credential_files.results
+         | rejectattr('stat.exists') | map(attribute='item') | map('first') | unique | list) }}
+  tags: [always]
+
+- name: Listen on each complete session's control socket (no browser runs until a consumer's first command)
   ansible.builtin.systemd_service:
     name: "penpot-session@{{ item }}.socket"
     state: started
     enabled: true
-  loop: "{{ penpot_sessions | list }}"
+  loop: "{{ penpot_session_complete }}"
   when: not ansible_check_mode
 
-- name: Store the identities' credentials
-  ansible.builtin.import_tasks: credentials.yml
-  tags: [credentials]
+- name: Keep the socket of a session without all its credentials closed
+  ansible.builtin.systemd_service:
+    name: "penpot-session@{{ item }}.socket"
+    state: stopped
+    enabled: false
+  loop: "{{ penpot_sessions | list | difference(penpot_session_complete) }}"
+  when: not ansible_check_mode
+
+- name: Name the sessions that do not listen yet
+  ansible.builtin.debug:
+    msg: >-
+      Session {{ item }} does not listen: a credential file is missing in {{ penpot_session_credstore }}. Store the
+      three (the play under the store's run wrapper), then run the play again.
+  loop: "{{ penpot_sessions | list | difference(penpot_session_complete) }}"
 
 # The design session opens no port: nothing listens on TCP or UDP as a session's account (Playwright drives Chromium
 # over a pipe; the control socket is a Unix socket). Read from the kernel, whatever runs at the moment.

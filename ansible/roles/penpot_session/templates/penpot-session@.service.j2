@@ -25,10 +25,12 @@ LoadCredentialEncrypted=email:{{ penpot_session_credstore }}/penpot-session-%i.e
 LoadCredentialEncrypted=password:{{ penpot_session_credstore }}/penpot-session-%i.password
 LoadCredentialEncrypted=mcp-key:{{ penpot_session_credstore }}/penpot-session-%i.mcp-key
 # A crash of the browser: the supervisor leaves with 1 and comes back with the same tabs, without their leases.
-# 78: a configuration or credential error, which a restart would not cure.
+# 78: a configuration or credential error, which a restart would not cure; 243 (CREDENTIALS): systemd could not load a
+# credential, before the supervisor ran. The role enables the socket only when all three credential files exist; after
+# one is stored or fixed: systemctl reset-failed penpot-session@<key>.service, then restart penpot-session@<key>.socket.
 Restart=on-failure
 RestartSec=5s
-RestartPreventExitStatus=78
+RestartPreventExitStatus=78 243
 TimeoutStopSec=30s
 KillMode=control-group
 OOMPolicy=stop
@@ -51,3 +53,6 @@ LockPersonality=yes
 RestrictRealtime=yes
 RestrictSUIDSGID=yes
 RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6 AF_NETLINK
+# Penpot's front door, the resolvers and localhost only: code run in a tab through the MCP key reaches nothing else.
+IPAddressDeny=any
+IPAddressAllow=localhost {{ penpot_session_front_door }} {{ penpot_session_resolvers | join(' ') }}

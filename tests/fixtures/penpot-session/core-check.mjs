@@ -1,10 +1,16 @@
 // The design session's state machine with a fake browser and a fake clock (#696; run by tests/penpot-session.py when
 // node is available): node core-check.mjs <path of core.mjs>. Prints one line per check, exits 1 on the first failure.
 import assert from "node:assert/strict";
+import { mkdtempSync, rmSync } from "node:fs";
+import { createConnection, createServer } from "node:net";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 
 const core = await import(pathToFileURL(process.argv[2]).href);
-const { Session, otherSessions, mcpMessage, identityFrom, checkConfig, STALE_MS, EMPTY_IDLE_MS } = core;
+const { Session, otherSessions, mcpMessage, identityFrom, checkConfig, lineHandler, MAX_LINE, STALE_MS, EMPTY_IDLE_MS } = core;
+// What a Playwright error can carry in its call log (review B1): never shown to a consumer, never logged.
+const COOKIE = "Cookie: auth-token=SECRET-SESSION-COOKIE";
 
 const PROFILE = "11111111-1111-4111-8111-111111111111";
 const A = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
@@ -40,10 +46,17 @@ class FakeDriver {
 function make(overrides = {}) {
   const clock = { t: 1_000_000 };
   const driver = new FakeDriver();
+  const logs = [];
   let n = 0;
   const session = new Session({ config: { ...CONFIG, ...overrides }, driver, now: () => clock.t,
-    token: () => (++n).toString(16).padStart(32, "0") });
-  return { session, driver, clock };
+    token: () => (++n).toString(16).padStart(32, "0"), log: (line) => logs.push(line) });
+  return { session, driver, clock, logs };
+}
+
+function timeout() {
+  const error = new Error(`page.goto: Timeout 90000ms exceeded.\nCall log:\n  - navigating, waiting until "load"\n  - ${COOKIE}`);
+  error.name = "TimeoutError";
+  return error;
 }
 
 let count = 0;
@@ -117,7 +130,7 @@ await check("connect refused before start and while not ready", async () => {
   const start = await session.handle({ op: "start", file: A });
   assert.equal(start.ok, false);
   assert.equal(start.state, "failed");
-  assert.match((await session.handle({ op: "connect", file: A })).error, /not ready \(failed: the plugin did not connect\)/);
+  assert.match((await session.handle({ op: "connect", file: A })).error, /not ready \(failed: connecting: failed\)/);
 });
 
 await check("lease: one consumer per tab, renewal, release", async () => {
@@ -306,12 +319,138 @@ await check("MCP answers as JSON and as events; the identity check's result", as
   assert.deepEqual(identityFrom(mcpMessage("text/event-stream", sse, 2)), { user: "u", file: null });
   assert.throws(() => mcpMessage("application/json", "{}", 2), /no answer/);
   assert.throws(() => identityFrom({ result: { isError: true, content: [{ type: "text", text: "boom" }] } }), /failed in the tab/);
-  assert.throws(() => identityFrom({ error: { message: "No Penpot sessions are connected" } }), /No Penpot sessions/);
+  assert.throws(() => identityFrom({ error: { message: "No Penpot sessions are connected" } }), /^Error: MCP: the session is not connected to the server$/);
+  assert.throws(() => identityFrom({ error: { message: COOKIE } }), (e) => e.message === "MCP: the server answered with an error");
+  assert.throws(() => identityFrom({ result: { isError: true, content: [{ type: "text", text: COOKIE }] } }),
+    (e) => !e.message.includes("SECRET"));
 });
 
 await check("configuration checked", async () => {
   for (const bad of [{ key: "../x" }, { base_url: "http://x" }, { max_tabs: 0 }, { idle_minutes: "30" }]) {
     assert.throws(() => checkConfig({ ...CONFIG, ...bad }), /invalid configuration/);
+  }
+});
+
+await check("a driver's error text reaches neither a consumer nor the log (B1)", async () => {
+  const { session, driver, logs } = make();
+  driver.openTab = async () => { throw timeout(); };
+  const start = await session.handle({ op: "start", file: A });
+  assert.equal(start.ok, false);
+  assert.equal(start.error, "not ready: opening: timeout");
+  driver.signIn = async () => { throw new Error(`apiRequestContext.post: ${COOKIE}`); };
+  const again = await session.handle({ op: "start", file: A });
+  assert.equal(again.error, "not ready: signing-in: failed");
+  const status = await session.handle({ op: "status" });
+  const everything = JSON.stringify([start, again, status, logs]);
+  assert.ok(!everything.includes("SECRET") && !everything.includes("Cookie") && !everything.includes("Call log"), everything);
+  const failing = make();
+  failing.session.stop = async () => { throw new Error(COOKIE); };
+  const stop = await failing.session.handle({ op: "stop" });
+  assert.equal(stop.error, "failed: command: failed");
+  assert.ok(!JSON.stringify(failing.logs).includes("SECRET"));
+});
+
+await check("connect queued behind a repair, then an idle tick: the lease holds, nothing closes (S1)", async () => {
+  const { session, driver, clock } = make();
+  await session.handle({ op: "start", file: A });
+  clock.t += 31 * 60_000; // idle by the clock
+  session.event(A, "reloaded");
+  let finish;
+  driver.reload = (handle) => { driver.calls.push(`reload ${handle.file}`); return new Promise((r) => { finish = r; }); };
+  const tick = session.tick();
+  await new Promise((r) => setTimeout(r, 5));
+  const connect = session.handle({ op: "connect", file: A }); // queued behind the repair
+  finish();
+  assert.equal(await tick, "repaired");
+  const answer = await connect;
+  assert.equal(answer.ok, true, JSON.stringify(answer));
+  assert.equal(session.exitCode, null);
+  assert.equal(session.status().tabs[0].leased, true);
+  assert.ok(!driver.calls.includes("close"));
+});
+
+await check("once stopping, every queued command is refused (S1)", async () => {
+  const { session, clock } = make();
+  await session.handle({ op: "start", file: A });
+  clock.t += 31 * 60_000;
+  const tick = session.tick();
+  const late = session.handle({ op: "start", file: B });
+  assert.equal(await tick, "idle");
+  assert.match((await late).error, /the session is stopping/);
+  assert.match((await session.handle({ op: "connect", file: A })).error, /the session is stopping/);
+});
+
+await check("a transport error in connect's check refuses and changes nothing (S5)", async () => {
+  const { session, driver } = make();
+  await session.handle({ op: "start", file: A });
+  const lease = await session.handle({ op: "connect", file: A });
+  const verify = driver.verify.bind(driver);
+  driver.verify = async () => { throw timeout(); };
+  const refused = await session.handle({ op: "connect", file: A, lease: lease.lease });
+  assert.match(refused.error, /could not be checked now \(verifying: timeout\): nothing changed/);
+  assert.ok(!refused.error.includes("SECRET"));
+  const tab = session.status().tabs[0];
+  assert.equal(tab.state, "ready");
+  assert.equal(tab.leased, true);
+  driver.verify = verify;
+  const renewed = await session.handle({ op: "connect", file: A, lease: lease.lease });
+  assert.equal(renewed.ok, true);
+  assert.equal(renewed.sessionId, "session-1");
+});
+
+await check("start checks a ready tab again; a leased tab's session id goes to its holder only (M4)", async () => {
+  const { session, driver } = make();
+  await session.handle({ op: "start", file: A });
+  const before = driver.calls.filter((c) => c.startsWith("verify")).length;
+  const reused = await session.handle({ op: "start", file: A });
+  assert.equal(reused.reused, true);
+  assert.equal(reused.sessionId, "session-1");
+  assert.equal(driver.calls.filter((c) => c.startsWith("verify")).length, before + 1);
+  const lease = await session.handle({ op: "connect", file: A });
+  assert.equal(lease.sessionId, "session-1");
+  assert.equal((await session.handle({ op: "start", file: A })).sessionId, null);
+  assert.equal((await session.handle({ op: "status" })).tabs[0].sessionId, null);
+  assert.equal((await session.handle({ op: "status" })).tabs[0].leased, true);
+  // A mismatch found by start: the tab is made ready again from scratch, its lease gone.
+  driver.seen["session-1"] = { user: PROFILE, file: B };
+  const fresh = await session.handle({ op: "start", file: A });
+  assert.equal(fresh.ok, true);
+  assert.equal(fresh.sessionId, "session-2");
+  assert.equal(fresh.leased, false);
+  assert.ok(driver.calls.includes(`reload ${A}`));
+});
+
+await check("the control socket: one line, a size cap, malformed JSON, nothing after the first line (M3)", async () => {
+  const { session } = make();
+  const dir = mkdtempSync(join(tmpdir(), "penpot-session-"));
+  const path = join(dir, "s.sock");
+  let after = 0;
+  const server = createServer(lineHandler(session, () => { after += 1; }, 2000));
+  await new Promise((r) => server.listen(path, r));
+  const talk = (payload) => new Promise((resolve) => {
+    const client = createConnection(path);
+    let data = "";
+    client.setEncoding("utf8");
+    client.on("data", (d) => { data += d; });
+    client.on("close", () => resolve(data));
+    client.on("error", () => resolve(data));
+    client.write(payload);
+  });
+  try {
+    const status = JSON.parse(await talk('{"op":"status"}\n'));
+    assert.equal(status.ok, true);
+    assert.match(JSON.parse(await talk("not json\n")).error, /unknown command/);
+    assert.match(JSON.parse(await talk("[1,2]\n")).error, /unknown command/);
+    assert.equal(await talk("x".repeat(MAX_LINE + 10)), "", "an oversized line is cut off without an answer");
+    assert.equal(await talk(`{"op":"status","pad":"${"x".repeat(MAX_LINE)}"}\n`), "", "also when its newline came with it");
+    const two = await talk('{"op":"status"}\n{"op":"stop"}\n');
+    assert.equal(two.trim().split("\n").length, 1);
+    assert.equal(JSON.parse(two).session, "infra-validation");
+    assert.equal(session.exitCode, null, "the second line was never run");
+    assert.equal(after, 4);
+  } finally {
+    server.close();
+    rmSync(dir, { recursive: true, force: true });
   }
 });
 

@@ -106,6 +106,14 @@ def test_role_reuses_the_browser():
     assert user["shell"] == "/usr/sbin/nologin" and user["system"] is True and user["groups"] == [] and user["password"] == "!"
     dirs = next(t for t in main if t["name"] == "Create the sessions' directories")["loop"]
     assert {"path": "{{ penpot_session_credstore }}", "mode": "0700"} in dirs
+    # A socket only for a session whose three credential files exist (review S4).
+    names = [t["name"] for t in main]
+    assert names.index("Store the identities' credentials") < names.index("Look for each session's credential files") \
+        < names.index("Listen on each complete session's control socket (no browser runs until a consumer's first command)")
+    listen_socket = next(t for t in main if t["name"].startswith("Listen on each complete session's control socket"))
+    assert listen_socket["loop"] == "{{ penpot_session_complete }}"
+    closed = next(t for t in main if t["name"] == "Keep the socket of a session without all its credentials closed")
+    assert closed["ansible.builtin.systemd_service"]["state"] == "stopped" and closed["ansible.builtin.systemd_service"]["enabled"] is False
     listen = next(t for t in main if t["name"] == "Prove that no session listens on a network port")
     assert "uid:" in listen["ansible.builtin.assert"]["that"][0]
     assert next(t for t in main if t["name"] == "Read the listening sockets")["ansible.builtin.command"]["argv"] == \
@@ -136,11 +144,25 @@ def test_units():
     registry, sessions = effective()
     service = directives(render("penpot-session@.service.j2"))
     assert service["User"] == ["penpot-session-%i"] and service["Group"] == ["penpot-session-%i"]
-    assert service["Slice"] == ["penpot-sessions.slice"]
+    # A top-level slice (review S2): a dash is a level, and a slice alone below an implicit parent competes with
+    # nothing; at the top it competes with user.slice (the lead), dokulab.slice (the workers) and system.slice.
+    assert service["Slice"] == ["penpotsessions.slice"]
+    name = service["Slice"][0].removesuffix(".slice")
+    assert "-" not in name, "the effective hierarchy: one level, beside the lead's and the workers' top-level slices"
+    workers = load(ROOT / "ansible/roles/agent_worker/defaults/main.yml")["agent_worker_slice"]
+    assert workers.split("-")[0] + ".slice" != service["Slice"][0] and workers.count("-") >= 1, \
+        "the workers' slice sits below its own top-level parent, a sibling of this one"
+    # Egress (review S3): Penpot's front door, the internal resolvers and localhost only.
+    assert service["IPAddressDeny"] == ["any"]
+    allowed = service["IPAddressAllow"][0].split()
+    front = next(d["answer"] for d in load(ROOT / "ansible/vars/dns.yml")["adguard_rewrites"] if d["domain"] == "penpot.doku-lab.net")
+    resolvers = load(ROOT / "ansible/vars/internal-resolvers.yml")["internal_resolvers_servers"]
+    assert allowed == ["localhost", front, *resolvers], (allowed, front, resolvers)
     assert service["ExecStart"] == ["/usr/local/share/mise/installs/node/26.15.0/bin/node /usr/local/lib/penpot-session/supervisor.mjs /etc/penpot-session/%i.json"]
     assert sorted(v.split(":")[0] for v in service["LoadCredentialEncrypted"]) == ["email", "mcp-key", "password"]
     assert all(v.split(":", 1)[1].startswith("/etc/credstore.encrypted/penpot-session-%i.") for v in service["LoadCredentialEncrypted"])
-    assert service["Restart"] == ["on-failure"] and service["RestartPreventExitStatus"] == ["78"]
+    # 78: the supervisor's configuration or credential error; 243: systemd could not load a credential (review S4).
+    assert service["Restart"] == ["on-failure"] and service["RestartPreventExitStatus"] == ["78 243"]
     assert service["OOMPolicy"] == ["stop"] and service["StateDirectoryMode"] == ["0700"] and service["UMask"] == ["0077"]
     assert service["Requires"] == ["penpot-session@%i.socket"]
     for key in ("NoNewPrivileges", "ProtectHome", "PrivateTmp", "PrivateDevices", "ProtectKernelTunables", "RestrictSUIDSGID"):
@@ -155,7 +177,7 @@ def test_units():
     assert socket_unit["SocketMode"] == ["0660"] and socket_unit["Accept"] == ["no"]
     assert not any(k.startswith(("ListenDatagram", "ListenSequential", "BindToDevice")) for k in socket_unit)
     host = registry["penpot_sessions_host"]
-    slice_unit = directives(render("penpot-sessions.slice.j2"))
+    slice_unit = directives(render("penpotsessions.slice.j2"))
     assert slice_unit == {"Description": ["Penpot design sessions (headless browsers, #696)"],
                           "CPUQuota": [f"{host['slice_cpu_quota']}%"], "CPUWeight": [str(host["slice_cpu_weight"])],
                           "IOWeight": [str(host["slice_io_weight"])], "MemoryHigh": [host["slice_memory_high"]],
@@ -175,8 +197,22 @@ def test_supervisor_text():
     core = (ROLE / "files/core.mjs").read_text()
     assert "chromiumSandbox: true" in text and "launchPersistentContext" in text and "headless: true" in text
     assert "server.listen({ fd: 3 })" in text and 'process.env.LISTEN_FDS !== "1"' in text, "the socket from systemd only"
-    for word in ("remote-debugging", "cdpPort", "connectOverCDP", "--no-sandbox", "ignoreHTTPSErrors", "listen(0"):
+    for word in ("remote-debugging", "cdpPort", "connectOverCDP", "--no-sandbox", "ignoreHTTPSErrors", "listen(0",
+                 "--disable-setuid-sandbox", "--no-zygote", "ignoreDefaultArgs", "--single-process", "--disable-seccomp"):
         assert word not in text, f"no debugging port, no sandbox bypass, no listener of its own ({word})"
+    # Chromium's arguments: Playwright's own only; an argument added here needs an entry in this allow-list (review M3).
+    allowed_args = set()
+    for found in re.findall(r"\bargs\s*:\s*\[([^\]]*)\]", text):
+        assert set(re.findall(r'"([^"]+)"', found)) <= allowed_args, found
+    assert not re.search(r"\bargs\s*:", text), "no Chromium argument at all today"
+    # Errors (review B1): only a Reason written here is ever thrown; the socket's handling is core's lineHandler.
+    assert "new Error(" not in text and "throw new Reason(" in text
+    assert "createServer(lineHandler(session" in text and 'socket.on("data"' not in text
+    assert re.search(r'process\.on\(event, \(error\) => \{\n\s+log\(`penpot-session: unexpected error \(\$\{reason\("internal", error\)\}\)', text), \
+        "an error escaping a command is logged by its kind, never by its text"
+    assert "${error.message}" not in text.replace("fatal(`cannot read", "")
+    assert "persist([])" not in text.split("async function leave", 1)[1].split("\n}\n", 1)[0], "a SIGTERM keeps the tabs (M1)"
+    assert "server.close();" in text.split("async function leave", 1)[1].split("\n}\n", 1)[0], "the listener closes first (S1)"
     assert not re.search(r"\bport\s*:", text), "no port option anywhere"
     assert text.count(".listen(") == 1
     assert "process.env.CREDENTIALS_DIRECTORY" in text and "readFileSync(join(credentials, name)" in text
@@ -238,7 +274,7 @@ def test_cli():
         "start": {"ok": True, "reused": False, "file": file, "state": "ready", "sessionId": "SID-A", "leased": False,
                   "leaseExpires": None, "error": None},
         "status": {"ok": True, "session": "infra-validation", "browser": True, "idleSeconds": 4, "tabs": [
-            {"file": file, "state": "ready", "sessionId": "SID-A", "leased": True, "leaseExpires": "2026-12-21T16:00:00.000Z", "error": None}]},
+            {"file": file, "state": "ready", "sessionId": None, "leased": True, "leaseExpires": "2026-12-21T16:00:00.000Z", "error": None}]},
         "connect": {"ok": True, "file": file, "sessionId": "SID-A", "lease": lease, "leaseExpires": "2026-12-21T16:00:00.000Z"},
         "release": {"ok": False, "error": "this lease is not the tab's"},
         "stop": {"ok": False, "error": "a lease is held (" + file + "): release it first"},
@@ -251,7 +287,8 @@ def test_cli():
             out = cli(directory, "connect", "infra-validation", file)
             assert out.returncode == 0 and out.stdout.splitlines() == ["SID-A", f"lease {lease} until 2026-12-21T16:00:00.000Z"]
             out = cli(directory, "status", "infra-validation")
-            assert out.returncode == 0 and "SID-A leased until" in out.stdout and "browser running" in out.stdout
+            assert out.returncode == 0 and f"{file} ready leased until" in out.stdout and "browser running" in out.stdout
+            assert "SID-A" not in out.stdout, "a leased tab's session id goes to its holder only"
             out = cli(directory, "release", "infra-validation", file, "--lease", lease)
             assert out.returncode == 1 and "refused: this lease is not the tab's" in out.stderr and not out.stdout
             out = cli(directory, "--json", "stop", "infra-validation")

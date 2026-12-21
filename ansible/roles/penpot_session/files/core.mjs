@@ -15,6 +15,18 @@ export const STALE_MS = 60_000;
 export const EMPTY_IDLE_MS = 60_000;
 
 export class Refusal extends Error {}
+// A reason written by this program, safe to show a consumer and to log. Nothing else is ever passed on: the text of a
+// driver's error (Playwright's call log can list request headers, the session cookie among them) or of a server's
+// answer stays inside the process; a consumer sees "<step>: timeout" or "<step>: failed" instead (review B1).
+export class Reason extends Error {}
+// The session answers as another profile or with another file open: the tab is not what it claims to be.
+export class Mismatch extends Reason {}
+
+export function reason(step, error) {
+  if (error instanceof Reason || error instanceof Refusal) return error.message;
+  const name = error && error.name;
+  return `${step}: ${name === "TimeoutError" || name === "AbortError" ? "timeout" : "failed"}`;
+}
 
 export function checkConfig(c) {
   const problems = [];
@@ -51,15 +63,20 @@ export function mcpMessage(contentType, text, id) {
       if (m && m.id === id) return m;
     }
   }
-  throw new Error(`no answer to request ${id} from the MCP endpoint`);
+  throw new Reason(`no answer to request ${id} from the MCP endpoint`);
 }
 
 // The identity check's answer, wherever the tool put the JSON the check returned (as text, possibly quoted again).
+// The server's and the tab's own text are never passed on: a fixed reason per case.
 export function identityFrom(message) {
-  if (message.error) throw new Error(`MCP error: ${message.error.message ?? JSON.stringify(message.error)}`);
+  if (message.error) {
+    const text = String(message.error.message ?? "");
+    throw new Reason(/Penpot sessions? (is|are) connected|session.*not (connected|found)/i.test(text)
+      ? "MCP: the session is not connected to the server" : "MCP: the server answered with an error");
+  }
   const result = message.result ?? {};
   const text = (result.content ?? []).filter((c) => c.type === "text").map((c) => c.text).join("\n");
-  if (result.isError) throw new Error(`the identity check failed in the tab: ${text.slice(0, 300)}`);
+  if (result.isError) throw new Reason("the identity check failed in the tab");
   for (const candidate of [text, text.replace(/\\"/g, '"')]) {
     const match = candidate.match(/\{"penpotSessionCheck":\{"user":("[^"]*"|null),"file":("[^"]*"|null)\}\}/);
     if (match) {
@@ -67,7 +84,7 @@ export function identityFrom(message) {
       return { user: found.user, file: found.file };
     }
   }
-  throw new Error("the identity check's answer is not in the tool's result");
+  throw new Reason("the identity check's answer is not in the tool's result");
 }
 
 // The read-only check sent through the MCP endpoint: the signed-in profile and the open file, nothing else.
@@ -104,13 +121,17 @@ export class Session {
       if (request && request.op === "status" && !this.refuseAll) return { ok: true, ...this.status() };
       return await this.serialized(() => this.dispatch(request ?? {}));
     } catch (error) {
-      return { ok: false, error: error instanceof Refusal ? error.message : `failed: ${error.message}` };
+      if (!(error instanceof Refusal)) this.log(`command failed: ${reason("command", error)}`);
+      return { ok: false, error: error instanceof Refusal ? error.message : `failed: ${reason("command", error)}` };
     }
   }
 
   async dispatch({ op, file, lease }) {
     if (!OPS.includes(op)) throw new Refusal(`unknown command ${JSON.stringify(op)}`);
     if (this.refuseAll) throw new Refusal(this.refuseAll);
+    // Decided to stop (stop, idle) or lost the browser: nothing more is done here; the next command after the unit
+    // ended starts it again through its socket.
+    if (this.exitCode !== null) throw new Refusal("the session is stopping: send the command again in a few seconds");
     if (op === "status") return { ok: true, ...this.status() };
     if (op === "stop") return this.stop();
     if (!UUID.test(file ?? "")) throw new Refusal("a file id is a lowercase UUID");
@@ -123,7 +144,19 @@ export class Session {
 
   async start(file) {
     let tab = this.tabs.get(file);
-    if (tab && tab.state === "ready") return { ok: true, reused: true, ...this.view(tab) };
+    if (tab && tab.state === "ready") {
+      // Checked again, as connect does (review M4): a transport error refuses and changes nothing; a mismatch makes
+      // the tab ready again from scratch, its lease gone.
+      try {
+        await this.verify(tab, tab.sessionId);
+        return { ok: true, reused: true, ...this.view(tab) };
+      } catch (error) {
+        if (!(error instanceof Mismatch)) {
+          return { ok: false, ...this.view(tab), error: `the session could not be checked now (${reason("verifying", error)}): nothing changed, try again` };
+        }
+        this.invalidate(tab, error.message);
+      }
+    }
     if (!tab) {
       if (this.tabs.size >= this.config.max_tabs) {
         throw new Refusal(`tab limit reached (${this.config.max_tabs} per session): stop a file's work first`);
@@ -133,7 +166,7 @@ export class Session {
       this.changed();
     }
     await this.ready(tab);
-    if (tab.state !== "ready") return { ok: false, error: `not ready: ${tab.error}`, ...this.view(tab) };
+    if (tab.state !== "ready") return { ok: false, ...this.view(tab), error: `not ready: ${tab.error}` };
     return { ok: true, reused: false, ...this.view(tab) };
   }
 
@@ -152,13 +185,13 @@ export class Session {
       }
       tab.state = "signing-in";
       this.profile = await this.driver.signIn();
-      if (!UUID.test(this.profile ?? "") || this.profile === NIL_UUID) throw new Error("no signed-in profile");
+      if (!UUID.test(this.profile ?? "") || this.profile === NIL_UUID) throw new Reason("no signed-in profile");
       tab.state = "opening";
       if (tab.handle) await this.driver.reload(tab.handle);
       else tab.handle = await this.driver.openTab(tab.file);
       tab.state = "connecting";
       const sessionId = await this.driver.connect(tab.handle);
-      if (!sessionId) throw new Error("the plugin reported no session id");
+      if (!sessionId) throw new Reason("the plugin reported no session id");
       tab.state = "verifying";
       await this.verify(tab, sessionId);
       tab.sessionId = sessionId;
@@ -166,16 +199,16 @@ export class Session {
       tab.state = "ready";
       this.log(`ready: file ${tab.file}`);
     } catch (error) {
+      tab.error = reason(tab.state, error);
       tab.state = "failed";
-      tab.error = error.message;
-      this.log(`not ready: file ${tab.file}: ${error.message}`);
+      this.log(`not ready: file ${tab.file}: ${tab.error}`);
     }
   }
 
   async verify(tab, sessionId) {
     const seen = await this.driver.verify(sessionId);
-    if (seen.user !== this.profile) throw new Error("the session answers as another profile than the signed-in identity");
-    if (seen.file !== tab.file) throw new Error("the session has another file open than the requested one");
+    if (seen.user !== this.profile) throw new Mismatch("the session answers as another profile than the signed-in identity");
+    if (seen.file !== tab.file) throw new Mismatch("the session has another file open than the requested one");
   }
 
   async connect(file, lease) {
@@ -187,6 +220,12 @@ export class Session {
     try {
       await this.verify(tab, tab.sessionId);
     } catch (error) {
+      // Only a real mismatch invalidates the tab (review S5). A timeout while the holder's own long task runs, or a
+      // 502 while the MCP server restarts, refuses this connect and leaves the tab and its lease as they were; a tab
+      // whose plugin really lost its server is repaired by the tick (STALE_MS).
+      if (!(error instanceof Mismatch)) {
+        throw new Refusal(`the session could not be checked now (${reason("verifying", error)}): nothing changed, try again`);
+      }
       tab.state = "failed";
       tab.error = error.message;
       tab.sessionId = null;
@@ -212,8 +251,8 @@ export class Session {
     this.expireLeases();
     const held = [...this.tabs.values()].filter((t) => t.lease).map((t) => t.file);
     if (held.length) throw new Refusal(`a lease is held (${held.join(", ")}): release it first`);
+    this.exitCode = 0; // first: every command queued behind this one is refused
     await this.shutdown();
-    this.exitCode = 0;
     return { ok: true, stopped: true };
   }
 
@@ -237,11 +276,14 @@ export class Session {
     };
   }
 
+  // A leased tab's session id is given to its lease holder only (connect), never by start or status (review M4).
+  // Inside the consumers' group this is advisory: every consumer holds the project's MCP key, and the MCP server lists
+  // the connected session ids to any client with that key (a call without sessionId while two are connected).
   view(tab) {
     return {
       file: tab.file,
       state: tab.state,
-      sessionId: tab.state === "ready" ? tab.sessionId : null,
+      sessionId: tab.state === "ready" && !tab.lease ? tab.sessionId : null,
       leased: Boolean(tab.lease),
       leaseExpires: tab.lease ? new Date(tab.lease.expires).toISOString() : null,
       error: tab.error,
@@ -310,14 +352,20 @@ export class Session {
       }
     }
     const repair = [...this.tabs.values()].filter((t) => t.state === "stale");
-    for (const tab of repair) await this.serialized(() => (tab.state === "stale" ? this.ready(tab) : null));
-    const leased = [...this.tabs.values()].some((t) => t.lease);
-    const limit = this.browser ? this.config.idle_minutes * 60_000 : EMPTY_IDLE_MS;
-    if (!leased && now - this.lastActivity >= limit) {
-      await this.serialized(() => this.shutdown());
-      this.exitCode = 0;
-      return "idle";
-    }
+    for (const tab of repair) await this.serialized(() => (tab.state === "stale" && this.exitCode === null ? this.ready(tab) : null));
+    // Decided inside the serialized section, with the clock and the leases as they are then (review S1): a connect
+    // queued behind a repair has run by now, with its lease and its activity.
+    const idle = await this.serialized(async () => {
+      if (this.exitCode !== null) return false;
+      this.expireLeases();
+      const leased = [...this.tabs.values()].some((t) => t.lease);
+      const limit = this.browser ? this.config.idle_minutes * 60_000 : EMPTY_IDLE_MS;
+      if (leased || this.now() - this.lastActivity < limit) return false;
+      this.exitCode = 0; // first: every command queued behind this one is refused
+      await this.shutdown();
+      return true;
+    });
+    if (idle) return "idle";
     return repair.length ? "repaired" : "ok";
   }
 
@@ -336,4 +384,38 @@ export class Session {
       await this.serialized(() => this.start(file)).catch(() => {});
     }
   }
+}
+
+// One connection on the control socket: one JSON line in (at most MAX_LINE bytes), one JSON line out, then the
+// connection ends; anything after the first line is ignored, malformed JSON is an unknown command, an oversized line
+// or a silent client is cut off without an answer. after() runs once the answer is written (the supervisor leaves there
+// when the session decided to stop).
+export const MAX_LINE = 4096;
+export function lineHandler(session, after = () => {}, idleMs = 300_000) {
+  return (socket) => {
+    socket.setEncoding("utf8");
+    socket.setTimeout(idleMs, () => socket.destroy());
+    let buffer = "";
+    let answered = false;
+    socket.on("data", async (chunk) => {
+      if (answered) return;
+      buffer += chunk;
+      const newline = buffer.indexOf("\n");
+      if (newline < 0) {
+        if (buffer.length > MAX_LINE) socket.destroy();
+        return;
+      }
+      answered = true;
+      const line = buffer.slice(0, newline);
+      buffer = "";
+      if (line.length > MAX_LINE) return socket.destroy();
+      let request;
+      try { request = JSON.parse(line); } catch { request = {}; }
+      if (!request || typeof request !== "object" || Array.isArray(request)) request = {};
+      const answer = await session.handle(request);
+      socket.end(`${JSON.stringify(answer)}\n`);
+      after();
+    });
+    socket.on("error", () => {});
+  };
 }

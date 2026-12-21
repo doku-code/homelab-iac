@@ -344,7 +344,7 @@ the Mac, nobody's own browser profile.
 
 - **Penpot design sessions.** A second use of the same Playwright and Chromium, by path, nothing installed again: a
   supervised headless browser per registered project, as that project's own account, started by a socket unit and
-  stopped when idle, in `penpot-sessions.slice` ([Penpot agent sessions](penpot-agent-sessions.md), #696). An update
+  stopped when idle, in the top-level `penpotsessions.slice` ([Penpot agent sessions](penpot-agent-sessions.md), #696). An update
   of the browser's pin (Node or Playwright) moves `ansible/roles/penpot_session/defaults/main.yml` with it
   (`tests/penpot-session.py` compares them).
 

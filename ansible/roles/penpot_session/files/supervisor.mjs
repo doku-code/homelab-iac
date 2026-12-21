@@ -6,16 +6,25 @@
 // itself, never opens a debugging port (Playwright drives Chromium over a pipe), never sends a design change.
 //
 // Credentials come from systemd ($CREDENTIALS_DIRECTORY: email, password, mcp-key, decrypted for this unit only) and
-// stay in this process: never in an argument, a log line or a file.
+// stay in this process: never in an argument, a log line or a file. Errors: only a Reason (text written here) reaches a
+// log line or a consumer; a driver's or a server's error text never does (core.mjs, reason()).
 import { readFileSync, writeFileSync, renameSync, readdirSync } from "node:fs";
 import { createRequire } from "node:module";
 import { createServer } from "node:net";
 import { join } from "node:path";
-import { IDENTITY_CODE, Session, identityFrom, mcpMessage, otherSessions } from "./core.mjs";
+import { IDENTITY_CODE, Reason, Session, identityFrom, lineHandler, mcpMessage, otherSessions, reason } from "./core.mjs";
 
 const EX_CONFIG = 78; // the unit does not restart on it (RestartPreventExitStatus=78)
 const configPath = process.argv[2];
 const log = (line) => process.stdout.write(`${line}\n`);
+// Whatever escapes (a driver call outside a command): a fixed line, never Node's report with the error's text and
+// stack; exit 1, and systemd restarts the session.
+for (const event of ["uncaughtException", "unhandledRejection"]) {
+  process.on(event, (error) => {
+    log(`penpot-session: unexpected error (${reason("internal", error)}): leaving`);
+    process.exit(1);
+  });
+}
 
 function fatal(message) {
   log(`penpot-session: ${message}`);
@@ -26,7 +35,7 @@ let config;
 try {
   config = JSON.parse(readFileSync(configPath, "utf8"));
 } catch (error) {
-  fatal(`cannot read the configuration ${configPath}: ${error.message}`);
+  fatal(`cannot read the configuration ${configPath} (${error.code ?? "not JSON"})`);
 }
 const state = process.env.STATE_DIRECTORY;
 const credentials = process.env.CREDENTIALS_DIRECTORY;
@@ -96,7 +105,7 @@ class Driver {
 
   async rpc(command, body) {
     const response = await this.context.request.post(`${base}/api/rpc/command/${command}`, { data: body, headers: json });
-    if (!response.ok()) throw new Error(`${command}: HTTP ${response.status()}`);
+    if (!response.ok()) throw new Reason(`${command}: HTTP ${response.status()}`);
     return response.json();
   }
 
@@ -108,10 +117,10 @@ class Driver {
       const response = await this.context.request.post(`${base}/api/rpc/command/login-with-password`, {
         data: { email: secret.email, password: secret.password }, headers: json,
       });
-      if (!response.ok()) throw new Error(`sign-in refused: HTTP ${response.status()}`);
+      if (!response.ok()) throw new Reason(`sign-in refused: HTTP ${response.status()}`);
       profile = await this.rpc("get-profile", {});
     }
-    if ((profile.email ?? "").toLowerCase() !== secret.email.toLowerCase()) throw new Error("signed in as another profile than the identity");
+    if ((profile.email ?? "").toLowerCase() !== secret.email.toLowerCase()) throw new Reason("signed in as another profile than the identity");
     return profile.id;
   }
 
@@ -120,7 +129,7 @@ class Driver {
     const projectId = found["project-id"] ?? found.projectId;
     const project = await this.rpc("get-project", { id: projectId });
     const teamId = project["team-id"] ?? project.teamId;
-    if (!teamId) throw new Error("the file's team is not readable by the identity");
+    if (!teamId) throw new Reason("the file's team is not readable by the identity");
     const page = await this.context.newPage();
     const handle = { file, page, url: `${base}/?screen=workspace&team-id=${teamId}&file-id=${file}`, navigating: true, reported: null, waiters: [] };
     this.pages.set(page, handle);
@@ -172,7 +181,7 @@ class Driver {
           await item.waitFor({ state: "visible", timeout: 2000 });
           break;
         } catch (error) {
-          if (attempt === 3) throw new Error("the MCP menu shows no Connect item");
+          if (attempt === 3) throw new Reason("the MCP menu shows no Connect item");
         }
       }
       await item.click();
@@ -180,7 +189,10 @@ class Driver {
     }
     const deadline = Date.now() + timeouts.connect;
     while (!(handle.reported && handle.reported.status === "connected" && handle.reported.sessionId)) {
-      if (Date.now() > deadline) throw new Error(`the plugin did not connect (last report: ${handle.reported ? handle.reported.status : "none"})`);
+      if (Date.now() > deadline) {
+        const last = handle.reported && /^[a-z-]{1,24}$/.test(handle.reported.status) ? handle.reported.status : "none";
+        throw new Reason(`the plugin did not connect (last report: ${last})`);
+      }
       await page.evaluate(() => window.postMessage({ type: "penpot-mcp-extension:hello" }, window.location.origin));
       await new Promise((resolve) => {
         handle.waiters.push(resolve);
@@ -200,7 +212,7 @@ class Driver {
         method: "POST", headers: { ...headers, ...extra }, body: JSON.stringify({ jsonrpc: "2.0", id, method, params }),
         signal: AbortSignal.timeout(timeouts.request),
       });
-      if (!response.ok) throw new Error(`${method}: HTTP ${response.status}`);
+      if (!response.ok) throw new Reason(`${method}: HTTP ${response.status}`);
       return { response, message: id === undefined ? null : mcpMessage(response.headers.get("content-type"), await response.text(), id) };
     };
     const init = await call(1, "initialize", { protocolVersion: "2025-06-18", capabilities: {}, clientInfo: { name: "penpot-session-supervisor", version: "1" } });
@@ -263,33 +275,20 @@ const session = new Session({ config, driver, log, refuseAll: capReached() });
 driver.session = session;
 let leaving = false;
 
+// stop and idle have closed the tabs already (and persisted an empty list); a lost browser, a SIGTERM (systemctl stop,
+// OOMPolicy=stop) keep the list, so that the next start within the idle time comes back with the same tabs (review M1).
 async function leave(code) {
   if (leaving) return;
   leaving = true;
-  if (code === 0) persist([]);
+  server.close(); // first: no command is accepted once the session leaves (review S1)
   await driver.close().catch(() => {});
   log(`leaving (${code === 0 ? "stopped" : "browser lost: systemd restarts the session"})`);
   process.exit(code);
 }
 
-const server = createServer((socket) => {
-  socket.setEncoding("utf8");
-  socket.setTimeout(300_000, () => socket.destroy());
-  let buffer = "";
-  socket.on("data", async (chunk) => {
-    buffer += chunk;
-    if (buffer.length > 4096) return socket.destroy();
-    const newline = buffer.indexOf("\n");
-    if (newline < 0) return;
-    let request;
-    try { request = JSON.parse(buffer.slice(0, newline)); } catch { request = {}; }
-    buffer = "";
-    const answer = await session.handle(request);
-    socket.end(`${JSON.stringify(answer)}\n`);
-    if (session.exitCode !== null) setTimeout(() => leave(session.exitCode), 100);
-  });
-  socket.on("error", () => {});
-});
+const server = createServer(lineHandler(session, () => {
+  if (session.exitCode !== null) setTimeout(() => leave(session.exitCode), 100);
+}));
 server.listen({ fd: 3 });
 
 session.onChange = (files) => { if (!leaving) persist(files); };
@@ -302,6 +301,8 @@ setInterval(async () => {
     const outcome = await session.tick();
     if (outcome !== "ok") log(`tick: ${outcome}`);
     if (session.exitCode !== null) await leave(session.exitCode);
+  } catch (error) {
+    log(`tick failed: ${reason("tick", error)}`);
   } finally {
     ticking = false;
   }
