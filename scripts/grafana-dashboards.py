@@ -299,6 +299,11 @@ MEMORY_TERMS = ("**Allocated**: memory set aside, not necessarily used (pods: th
 K3S_NODES = 'job="integrations/unix",instance=~"k3s-.+"'
 REQUESTED = ('sum(max by (namespace, pod, container) (kube_pod_container_resource_requests{resource="memory"}) * on (namespace, pod) '
              'group_left () max by (namespace, pod) (kube_pod_status_phase{phase=~"Pending|Running"} == 1))')
+# What KubernetesMemoryNotN1 compares with the capacity: the requests, plus the working set of containers that request
+# nothing (tests/observability.py checks it is the rule's left side, character for character).
+UNREQUESTED = ('(sum(container_memory_working_set_bytes{container!~"|POD"} unless on (namespace, pod, container) '
+               'kube_pod_container_resource_requests{resource="memory"}) or vector(0))')
+N1_NEED = f"{REQUESTED} + {UNREQUESTED}"
 N1_CAPACITY = 'sum(kube_node_status_allocatable{resource="memory"}) - max(kube_node_status_allocatable{resource="memory"})'
 POD_USE = 'sum(container_memory_working_set_bytes{container!=""})'
 
@@ -316,13 +321,15 @@ def kubernetes():
     b.stat("Deployments short of replicas", f"count(kube_deployment_status_replicas_available{{{ns}}} < kube_deployment_spec_replicas{{{ns}}}) or vector(0)", steps=BAD_GOOD)
     b.stat("Restarts in 24 h", f"sum(increase(kube_pod_container_status_restarts_total{{{ns}}}[24h]))", steps=[("green", None), ("yellow", 5), ("red", 20)])
     b.stat("OOM kills, 24 h", f"sum(increase(container_oom_events_total{{{ctr}}}[24h])) or vector(0)", steps=BAD_GOOD,
-           description="Processes killed at their container's memory limit, child processes included (those restart nothing). Alert: ContainerOomKilled.")
+           description="The kernel's kills in the containers' cgroups as cAdvisor counts them. A child process's kill is expected to count (it restarts "
+                       "nothing), not yet observed here; a main process's kill restarts the container and its counter (Restarts). Alert: ContainerOomKilled.")
     b.row("Memory: the cluster (all namespaces)")
     b.text("Terms", MEMORY_TERMS, h=5)
     b.stat("Allocatable", 'sum(kube_node_status_allocatable{resource="memory"})', "bytes",
            description="What the nodes offer pods: their memory minus what k3s reserves (nothing is reserved here, so the OS and k3s count as free).")
     b.stat("Allocated (requests)", REQUESTED, "bytes",
-           description="Memory the Pending and Running pods request: what the scheduler places by. KubernetesMemoryNotN1 compares it with the nodes left after losing the largest.")
+           description="Memory the Pending and Running pods request: what the scheduler places by. KubernetesMemoryNotN1 adds the working set of "
+                       "containers that request nothing before it compares with the nodes left after losing the largest (the graph below shows that sum).")
     b.stat("Observed use (pods)", POD_USE, "bytes",
            description="The containers' working set: memory in use, cache that can be dropped excluded. KubernetesMemoryNotN1ByUse compares it with the nodes left after losing the largest.")
     b.stat("Estimated available (nodes)", f"sum(node_memory_MemAvailable_bytes{{{K3S_NODES}}})", "bytes",
@@ -331,7 +338,8 @@ def kubernetes():
            description="Page cache and buffers of the k3s nodes: mostly reclaimable, counted neither as used nor as free.")
     b.stat("Pressure (worst node)", f"max(rate(node_pressure_memory_waiting_seconds_total{{{K3S_NODES}}}[5m]))", "percentunit",
            [("green", None), ("yellow", 0.05), ("red", 0.10)], description="PSI memory some of the most stalled k3s node. MemoryStalling above 10 %.")
-    b.graph("One node lost: what must fit", [(N1_CAPACITY, "allocatable without the largest node"), (REQUESTED, "allocated (requests)"),
+    b.graph("One node lost: what must fit", [(N1_CAPACITY, "allocatable without the largest node"),
+                                            (N1_NEED, "requests, plus the use of containers that request none"),
                                             (POD_USE, "observed use (pods)")], "bytes", w=24,
             description="Above the first line, the pods would not fit on the nodes left after losing the largest one: by requests (KubernetesMemoryNotN1), by observed use (KubernetesMemoryNotN1ByUse).")
     b.row("Memory: per node")
@@ -344,7 +352,7 @@ def kubernetes():
                                                        ('kube_node_status_allocatable{resource="memory"}', "{{node}} allocatable")], "bytes",
             description="The containers' working set on each node beside what the node offers pods.")
     b.graph("Node memory pressure", [(f"rate(node_pressure_memory_waiting_seconds_total{{{K3S_NODES}}}[5m])", "{{instance}}")], "percentunit", maximum=1,
-            description="PSI memory some. MemoryStalling above 10 %, MemoryThrashing above 30 %; ContainerMemoryNearLimit reads it above 5 %.")
+            description="PSI memory some. MemoryStalling above 10 %, MemoryThrashing above 30 %; ContainerMemoryNearLimit reads it above 10 %.")
     b.row("What uses the cluster")
     b.graph("Processor per namespace", [(f'sum by (namespace) (rate(container_cpu_usage_seconds_total{{{ctr}}}[5m]))', "{{namespace}}")], "cores", stack=True,
             description="Cores in use. The three nodes have their own dashboard (Virtual machines).")
@@ -356,9 +364,10 @@ def kubernetes():
     b.graph("Containers nearest their memory limit",
             [(f'topk(10, max by (namespace, pod, container) (container_memory_working_set_bytes{{{ctr}}}) / on (namespace, pod, container) '
               f'max by (namespace, pod, container) (kube_pod_container_resource_limits{{resource="memory",{ns}}}))', "{{namespace}}/{{pod}} {{container}}")],
-            "percentunit", w=24, maximum=1,
-            description="Working set over the memory limit. At the limit the kernel reclaims the container's cache, then kills a process (ContainerOomKilled); "
-                        "ContainerMemoryNearLimit above 90 % with the node under pressure.")
+            "percentunit", w=24,
+            description="Working set over the memory limit (not clipped: above 100 % the working set's file cache exceeds the limit). At the limit the kernel "
+                        "reclaims the container's cache, then kills a process (ContainerOomKilled); ContainerMemoryNearLimit above 90 % while the node's "
+                        "pressure is over 10 %.")
     b.row("Trouble")
     b.graph("Restarts per hour", [(f"sum by (namespace, pod) (increase(kube_pod_container_status_restarts_total{{{ns}}}[1h])) > 0", "{{namespace}}/{{pod}}")])
     b.graph("Containers waiting, by reason", [(f"sum by (namespace, pod, reason) (kube_pod_container_status_waiting_reason{{{ns}}}) > 0", "{{namespace}}/{{pod}} {{reason}}")],

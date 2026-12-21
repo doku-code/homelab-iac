@@ -389,7 +389,7 @@
         "x": 20,
         "y": 1
       },
-      "description": "Processes killed at their container's memory limit, child processes included (those restart nothing). Alert: ContainerOomKilled.",
+      "description": "The kernel's kills in the containers' cgroups as cAdvisor counts them. A child process's kill is expected to count (it restarts nothing), not yet observed here; a main process's kill restarts the container and its counter (Restarts). Alert: ContainerOomKilled.",
       "targets": [
         {
           "refId": "A",
@@ -533,7 +533,7 @@
         "x": 4,
         "y": 11
       },
-      "description": "Memory the Pending and Running pods request: what the scheduler places by. KubernetesMemoryNotN1 compares it with the nodes left after losing the largest.",
+      "description": "Memory the Pending and Running pods request: what the scheduler places by. KubernetesMemoryNotN1 adds the working set of containers that request nothing before it compares with the nodes left after losing the largest (the graph below shows that sum).",
       "targets": [
         {
           "refId": "A",
@@ -834,12 +834,12 @@
         },
         {
           "refId": "B",
-          "expr": "sum(max by (namespace, pod, container) (kube_pod_container_resource_requests{resource=\"memory\"}) * on (namespace, pod) group_left () max by (namespace, pod) (kube_pod_status_phase{phase=~\"Pending|Running\"} == 1))",
+          "expr": "sum(max by (namespace, pod, container) (kube_pod_container_resource_requests{resource=\"memory\"}) * on (namespace, pod) group_left () max by (namespace, pod) (kube_pod_status_phase{phase=~\"Pending|Running\"} == 1)) + (sum(container_memory_working_set_bytes{container!~\"|POD\"} unless on (namespace, pod, container) kube_pod_container_resource_requests{resource=\"memory\"}) or vector(0))",
           "datasource": {
             "type": "prometheus",
             "uid": "prometheus"
           },
-          "legendFormat": "allocated (requests)"
+          "legendFormat": "requests, plus the use of containers that request none"
         },
         {
           "refId": "C",
@@ -1136,7 +1136,7 @@
         "x": 12,
         "y": 32
       },
-      "description": "PSI memory some. MemoryStalling above 10 %, MemoryThrashing above 30 %; ContainerMemoryNearLimit reads it above 5 %.",
+      "description": "PSI memory some. MemoryStalling above 10 %, MemoryThrashing above 30 %; ContainerMemoryNearLimit reads it above 10 %.",
       "targets": [
         {
           "refId": "A",
@@ -1426,7 +1426,7 @@
         "x": 0,
         "y": 57
       },
-      "description": "Working set over the memory limit. At the limit the kernel reclaims the container's cache, then kills a process (ContainerOomKilled); ContainerMemoryNearLimit above 90 % with the node under pressure.",
+      "description": "Working set over the memory limit (not clipped: above 100 % the working set's file cache exceeds the limit). At the limit the kernel reclaims the container's cache, then kills a process (ContainerOomKilled); ContainerMemoryNearLimit above 90 % while the node's pressure is over 10 %.",
       "targets": [
         {
           "refId": "A",
@@ -1448,9 +1448,7 @@
             "stacking": {
               "mode": "none"
             }
-          },
-          "min": 0,
-          "max": 1
+          }
         },
         "overrides": []
       },

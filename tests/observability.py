@@ -876,7 +876,8 @@ def memory_rules():
     groups = {r["alert"]: g["name"] for g in yaml.safe_load((OBS / "alerts.yml").read_text())["groups"] for r in g["rules"]}
     gib = 2 ** 30
     start, at = hm("12:00"), hm("14:00")
-    for name, wait in (("KubernetesMemoryNotN1ByUse", "30m"), ("ContainerOomKilled", "0m"), ("ContainerMemoryNearLimit", "15m")):
+    # One hour for the use rule: it sits within 2 % of its threshold after rollout, and must not flap (review of #725).
+    for name, wait in (("KubernetesMemoryNotN1ByUse", "1h"), ("ContainerOomKilled", "0m"), ("ContainerMemoryNearLimit", "15m")):
         assert groups[name] == "kubernetes" and rules[name]["for"] == wait and rules[name]["labels"] == {"severity": "warning"}, name
     assert 'container!=""' in rules["KubernetesMemoryNotN1ByUse"]["expr"] and 'container!=""' in rules["ContainerOomKilled"]["expr"], \
         "the pod-level cgroup series would count every container twice"
@@ -909,7 +910,8 @@ def memory_rules():
     first_seen = [series_of(hm("13:58"), at, labels, 3.0)]
     assert not firing(rules["ContainerOomKilled"], first_seen, at), "a counter collected for the first time above zero is no kill"
 
-    # A container at 95 % of its 512 MiB limit; its node stalls 20 % of the time, or 1 %.
+    # A container at 95 % of its 512 MiB limit; its node stalls 20 % of the time, 7 % (below MemoryStalling's 10 %, the
+    # same threshold here), or 1 %.
     def near(node_share):
         def counter(t):
             return node_share * (t - start)
@@ -922,6 +924,10 @@ def memory_rules():
     fired = firing(rules["ContainerMemoryNearLimit"], near(0.20), at)
     assert fired == {(("container", "alloy"), ("namespace", "monitoring"), ("node", "k3s-server-02"), ("pod", "alloy-0"))}, fired
     assert not firing(rules["ContainerMemoryNearLimit"], near(0.01), at), "near the limit on a calm node: not this rule (another node's pressure does not count)"
+    assert not firing(rules["ContainerMemoryNearLimit"], near(0.07), at), "a slight stall of the node, below MemoryStalling's 10 %"
+    assert "> 0.10" in rules["ContainerMemoryNearLimit"]["expr"] and "> 0.10" in rules["MemoryStalling"]["expr"], "one pressure threshold"
+    for name in ("ContainerOomKilled", "ContainerMemoryNearLimit"):
+        assert not firing(rules[name], [], at), f"{name}: no series, no alert"
     guide = (ROOT / "docs/guides/alerts.md").read_text()
     for name in ("KubernetesMemoryNotN1ByUse", "ContainerOomKilled", "ContainerMemoryNearLimit"):
         assert f"| `{name}` |" in guide, f"the guide's table does not explain {name}"
@@ -940,13 +946,24 @@ def memory_dashboards():
     for name in ("kubernetes", "rack-kubernetes", "homelab-overview"):
         for query in queries(board(name)):
             for selector in re.findall(r"\bcontainer_[a-z_]+(\{[^}]*\})?", query):
-                assert 'container!=""' in selector, f"{name}: {query} merges the pod-level series with its containers"
+                # container!~"|POD" (KubernetesMemoryNotN1's own selector, anchored) leaves out the pod-level series too
+                assert 'container!=""' in selector or 'container!~"|POD"' in selector, f"{name}: {query} merges the pod-level series with its containers"
     kubernetes = board("kubernetes")
     titles = [p["title"] for p in kubernetes["panels"]]
     for title in ("Memory: the cluster (all namespaces)", "Allocatable", "Allocated (requests)", "Observed use (pods)", "Estimated available (nodes)",
                   "Cache (nodes)", "Pressure (worst node)", "One node lost: what must fit", "Memory: per node", "Observed memory use per namespace",
                   "Observed memory use, top 10 pods", "Containers nearest their memory limit"):
         assert title in titles, title
+    # The N-1 graph shows what each rule compares (review of #725): its requests line is KubernetesMemoryNotN1's left side.
+    rules = {r["alert"]: r for g in yaml.safe_load((OBS / "alerts.yml").read_text())["groups"] for r in g["rules"]}
+    n1 = {t["legendFormat"]: t["expr"] for t in next(p for p in kubernetes["panels"] if p["title"] == "One node lost: what must fit")["targets"]}
+    need = n1["requests, plus the use of containers that request none"]
+    assert rules["KubernetesMemoryNotN1"]["expr"].startswith(f"({need}) > "), "the graph's line differs from the rule's sum"
+    assert rules["KubernetesMemoryNotN1ByUse"]["expr"].startswith(f'{n1["observed use (pods)"]} > ')
+    capacity = n1["allocatable without the largest node"]
+    assert rules["KubernetesMemoryNotN1"]["expr"].endswith(f" > {capacity}") and rules["KubernetesMemoryNotN1ByUse"]["expr"].endswith(f" > {capacity}")
+    nearest = next(p for p in kubernetes["panels"] if p["title"] == "Containers nearest their memory limit")
+    assert "max" not in nearest["fieldConfig"]["defaults"], "a ratio above 1 is shown, not clipped"
     terms = next(p for p in kubernetes["panels"] if p["title"] == "Terms")["options"]["content"]
     assert all(f"**{term}**" in terms for term in ("Allocated", "Observed use", "Estimated available", "Cache", "Pressure"))
     assert {link["url"] for link in kubernetes["links"]} == {"/d/virtual-machines", "/d/proxmox-hosts"}, "drill-down to guest and host"

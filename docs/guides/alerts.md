@@ -86,9 +86,9 @@ TrueNAS alerts): empty is the healthy case or the source alerts say it. The test
 | `PodTerminatingStuck` | warning | a pod deleted over 10 minutes ago is still there (5 minutes) | its node (down?) and its finalizers |
 | `WorkloadReplicasUnavailable` | warning | a Deployment or StatefulSet short of replicas for 15 minutes | `kubectl get pods` of the workload; Pending pods and why |
 | `KubernetesMemoryNotN1` | warning | the pods' memory would not fit on the nodes left after losing the largest one (30 minutes) | `kubectl describe nodes` (Allocated resources); lower requests or add memory |
-| `KubernetesMemoryNotN1ByUse` | warning | the same question by observed use: the containers' working set exceeds the nodes left after losing the largest one (30 minutes); fires while requests still fit (#717) | the Kubernetes dashboard's Memory row; the namespaces and pods that grew; set requests to what they use |
-| `ContainerOomKilled` | warning | a process was killed at its container's memory limit in 10 minutes, a child process included, which restarts nothing (`container_oom_events_total`) | `kubectl describe pod`; the container's memory on the Kubernetes dashboard; raise the limit or find the growth |
-| `ContainerMemoryNearLimit` | warning | a container at 90 % of its memory limit for 15 minutes while its node's memory pressure is over 5 %; the node's pressure, not the container's (not collected) | as above, before the kill |
+| `KubernetesMemoryNotN1ByUse` | warning | the same question by observed use: the containers' working set exceeds the nodes left after losing the largest one (one hour: it sits within 2 % of its threshold and must not flap); fires while requests still fit (#717), and is expected to fire at rollout (16.2 GiB used against 15.9 GiB). It errs low by the memory used outside pods (k3s, etcd, the OS) and high by the DaemonSet pods, which are counted although they do not move | the Kubernetes dashboard's Memory row; the namespaces and pods that grew; set requests to what they use |
+| `ContainerOomKilled` | warning | cAdvisor counted a kill by the kernel in a container's cgroup in 10 minutes (`container_oom_events_total`). A child process's kill is expected to count (it restarts nothing, so `PodContainerRestarted` never sees it), not yet observed here. A main process's kill restarts the container and its counter starts again as a new series, whose first sample is not counted: that kill is `PodContainerRestarted`'s | `kubectl describe pod`; the container's memory on the Kubernetes dashboard; raise the limit or find the growth |
+| `ContainerMemoryNearLimit` | warning | a container at 90 % of its memory limit for 15 minutes while its node's memory pressure is over 10 % (`MemoryStalling`'s threshold); the node's pressure, not the container's (not collected) | as above, before the kill |
 | `NodePreferenceReturnStale` | warning | the descheduler (return to the preferred node) has not completed a run in an hour, or never an hour after its creation, while not suspended (30 minutes); its log rule `NodePreferenceEvictionsRepeated` (log-alerts.yml): one workload evicted 3 times in 6 hours | `kubectl -n kube-system logs job/<last> -c gate`, then `-c descheduler`; [node preferences](k3s-node-preferences-and-the-return-to-the-preferred-node.md) |
 | `KubernetesMetricsSourceMissing` | warning | an in-cluster source (`kube-state-metrics`, `etcd`, `cilium`, `kubelet`, `cadvisor`) gave nothing for 5 minutes | `kubectl -n monitoring get pods`; the table below says which alerts are blind meanwhile |
 | `PostgreSQLTimelineChanged` | warning | doku-pg moved to a new timeline in the last 30 minutes (failover or switchover) | `make postgresql-status`; after an unplanned failover take a backup (below) |
@@ -149,6 +149,13 @@ memory, not room to start a guest (room is *Total* minus *Allocated*); TrueNAS c
 ci-runner-02 and validation-01 were missing from *Virtual machines* (other jobs, scraped by the observability VM).
 Not collected, so not shown: container rss, cache and fault series, per-container pressure, guests without an agent
 (the operator's list on #717).
+
+One container kill can raise three alerts: `HostOomKill` (the node's kernel counter counts cgroup-limit kills too),
+`ContainerOomKilled` (the container's cgroup) and, when the main process was killed, `PodContainerRestarted`. They
+say the same event at three levels; no inhibition holds one for another, so read them together. The Kubernetes
+dashboard's *One node lost* graph shows both N-1 comparisons as the rules make them: the requests line adds the
+working set of containers that request nothing, as `KubernetesMemoryNotN1` does; the *Allocated (requests)* figure is
+the requests alone.
 
 ## One cause, one alert
 
