@@ -115,11 +115,13 @@ nfs:
     enabled: true
     comment: Proxmox installation media (TASK-067)
 
-  # The k3s nodes (192.168.0.40-49, terraform/stacks/k3s) mount it for the CronJobs penpot-assets-copy (read and
-  # write) and penpot-assets-verify and the restore exercise's copy step (read only, by their pod spec). Every user is
-  # squashed to nobody (mapall): a pod, or root on a node, writes as 65534 and nothing else.
+  # The three k3s nodes (k3s-server-01 to -03, terraform/stacks/k3s) mount it for the CronJobs penpot-assets-copy (read
+  # and write) and penpot-assets-verify and the restore exercise's copy step (read only, by their pod spec). A pod
+  # leaves its node with the node's address, so the hosts are the nodes; kube-vip's shared address (.45) never mounts
+  # anything. Any pod of the cluster can therefore mount the export (docs/guides/penpot.md). Every user is squashed to
+  # nobody (mapall): a pod, or root on a node, writes as 65534 and nothing else.
   - path: /mnt/backup-pool/backups/penpot-assets
-    networks: [192.168.0.40/29, 192.168.0.48/31]
+    hosts: [192.168.0.40, 192.168.0.41, 192.168.0.42]
     mapall_user: nobody
     mapall_group: nogroup
     ro: false

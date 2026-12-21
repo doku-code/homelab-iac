@@ -27,8 +27,9 @@ by make penpot-check), the backend and the frontend as the release runs them, wi
 The live namespace admits nothing from another namespace (services/penpot/access.yaml), the role penpot_restore reaches
 only its own database (pg_hba "sameuser"), the key penpot-restore only its own bucket.
 
-bucket-create: CreateKey penpot-restore, CreateBucket penpot-restore, grant read and write (never owner), the quota of
-penpot-assets on it (the two-thirds bound of tests/garage.py holds while it exists); the key's id and secret go to
+bucket-create: CreateKey penpot-restore, CreateBucket penpot-restore, grant read and write (never owner), a quota of
+1 GiB on it (RESTORE_QUOTA: the live assets hold well under 1 MiB, and Garage's capacity stays inside the two-thirds
+bound of tests/garage.py while the bucket exists; assets past it fail the copy step plainly); the key's id and secret go to
 <secret-file> (under .local/penpot-restore/, created 0600, an env file for kubectl), never to the screen. Refuses when
 a bucket or a key of that name is left from an earlier run (bucket-delete first).
 copy-job <source> [<point>]: the Job of services/penpot/restore-copy.yaml annotated doku-lab.net/assets-from: <source>,
@@ -37,7 +38,9 @@ checked; it runs in penpot-restore and writes only to target:penpot-restore with
           penpot-restore-source (the read-only key penpot-assets-read): the live bucket as it is at the exercise.
   copy    the copy on backup-pool (services/penpot/assets-backup.yaml): its NFS export mounted read-only, the copy's
           own script in restore mode (current/, then removed/ since <point>, UTC YYYY-MM-DDTHHMMSSZ, when given),
-          printed with that script as a ConfigMap of penpot-restore. No key of the live bucket at all.
+          printed with that script as a ConfigMap of penpot-restore, and the export's PersistentVolume
+          penpot-restore-copy (read-only, mounted soft) with its claim. No key of the live bucket at all. The volume is
+          cluster-wide: the exercise and penpot-restore-cleanup delete it by name after the namespace.
 
 bucket-delete: the bucket whose only alias is penpot-restore, emptied with the key penpot-restore (its secret read
 from the admin API, never shown), then removed, then every key named penpot-restore. What is absent is skipped.
@@ -74,11 +77,14 @@ SOURCES = {"bucket": "the live bucket penpot-assets, read with the key penpot-as
 FROM = "doku-lab.net/assets-from"
 COPY_EXPORT = "/mnt/backup-pool/backups/penpot-assets"
 SCRIPT_DIR = "/opt/assets-copy"
+COPY_VOLUME = "penpot-restore-copy"  # the PersistentVolume and its claim of the source copy (removed by the exercise)
+SOFT_OPTIONS = {"ro", "soft"}  # and a timeo= and a retrans=: a backup-pool that stops answering fails the I/O
 POINT = re.compile(r"\d{4}-\d\d-\d\dT\d{6}Z")
 FORBIDDEN_RCLONE = {"sync", "move", "moveto", "delete", "deletefile", "purge", "rmdir", "rmdirs", "cleanup"}
 LIVE = {"database": "penpot", "namespace": "penpot", "bucket": "penpot-assets"}
 RESTORE = {"database": "penpot_restore", "namespace": "penpot-restore", "bucket": "penpot-restore"}
 KEY = "penpot-restore"
+RESTORE_QUOTA = 1024 ** 3  # the throwaway bucket's quota, bytes
 INSTANCE = "penpot-restore"
 SECRETS = {"penpot-secrets", "penpot-database", "penpot-valkey", "penpot-s3"}
 OFF_FLAGS = {"enable-login-with-oidc", "enable-oidc-registration", "enable-mcp"}
@@ -245,7 +251,6 @@ def bucket_create(secret_file):
     _, api, config = admin()
     if restore_bucket(api) or restore_keys(api):
         raise Refused(f"a bucket or a key {RESTORE['bucket']} is left from an earlier run: make penpot-restore-cleanup first")
-    quota = config["buckets"][LIVE["bucket"]]["quota"]
     created = api.call("CreateKey", body={"name": KEY})
     descriptor = os.open(secret_file, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
     with os.fdopen(descriptor, "w") as handle:
@@ -253,8 +258,8 @@ def bucket_create(secret_file):
     bucket = api.call("CreateBucket", body={"globalAlias": RESTORE["bucket"]})["id"]
     api.call("AllowBucketKey", body={"bucketId": bucket, "accessKeyId": created["accessKeyId"],
                                      "permissions": {"read": True, "write": True}})
-    api.call("UpdateBucket", {"id": bucket}, body={"quotas": {"maxSize": quota["max_size"], "maxObjects": quota.get("max_objects")}})
-    print(f"bucket {RESTORE['bucket']} and key {KEY} created (read and write, quota of {LIVE['bucket']}); the key is in {secret_file}")
+    api.call("UpdateBucket", {"id": bucket}, body={"quotas": {"maxSize": RESTORE_QUOTA, "maxObjects": None}})
+    print(f"bucket {RESTORE['bucket']} and key {KEY} created (read and write, quota 1 GiB); the key is in {secret_file}")
 
 
 def copy_job(source, point=""):
@@ -265,12 +270,16 @@ def copy_job(source, point=""):
     if point and (source != "copy" or not POINT.fullmatch(point)):
         raise Refused(f"a recovery point is for the source copy only, as UTC YYYY-MM-DDTHHMMSSZ (got {point!r})")
     docs = load(COPY_JOB)
-    if not docs or any(d.get("kind") != "Job" for d in docs):
-        raise Refused(f"{COPY_JOB}: Jobs only")
-    chosen = [d for d in docs if (d["metadata"].get("annotations") or {}).get(FROM) == source]
+    if not docs or any(d.get("kind") not in ("Job", "PersistentVolume", "PersistentVolumeClaim") for d in docs):
+        raise Refused(f"{COPY_JOB}: Jobs and the copy's volume and claim only")
+    mine = [d for d in docs if (d["metadata"].get("annotations") or {}).get(FROM) == source]
+    chosen = [d for d in mine if d["kind"] == "Job"]
     if len(chosen) != 1:
         raise Refused(f"{COPY_JOB}: no single Job annotated {FROM}: {source}")
     job = chosen[0]
+    storage = [d for d in mine if d["kind"] != "Job"]
+    if source == "bucket" and storage:
+        raise Refused("the copy from the bucket mounts nothing")
     if job["metadata"].get("namespace") != RESTORE["namespace"] or job["metadata"].get("name") != "penpot-restore-copy":
         raise Refused(f"the copy Job is penpot-restore-copy in {RESTORE['namespace']} only")
     pod = job["spec"]["template"]["spec"]
@@ -300,9 +309,12 @@ def copy_job(source, point=""):
         raise Refused(f"the copy Job runs assets-copy.sh restore target:{RESTORE['bucket']} (got {container.get('command')} {args})")
     if sorted(refs.values()) != ["penpot-s3", "penpot-s3"]:
         raise Refused("the restore from the copy needs the throwaway key and no other")
-    exports = [v for v in pod.get("volumes") or [] if "nfs" in v]
-    if len(exports) != 1 or exports[0]["nfs"].get("readOnly") is not True or exports[0]["nfs"].get("path") != COPY_EXPORT:
-        raise Refused(f"the copy Job mounts {COPY_EXPORT} read-only, and no other export")
+    if any("nfs" in v for v in pod.get("volumes") or []):
+        raise Refused("the copy Job mounts the export through its read-only claim, never inline")
+    volume, claim = copy_storage(storage)
+    exports = [v for v in pod.get("volumes") or [] if "persistentVolumeClaim" in v]
+    if len(exports) != 1 or exports[0]["persistentVolumeClaim"] != {"claimName": claim["metadata"]["name"], "readOnly": True}:
+        raise Refused(f"the copy Job mounts the claim {COPY_VOLUME} read-only, and no other claim")
     mounts = [m for m in container.get("volumeMounts") or [] if m["name"] == exports[0]["name"]]
     if not mounts or any(m.get("readOnly") is not True for m in mounts):
         raise Refused("the copy is mounted read-only in the container too")
@@ -317,7 +329,36 @@ def copy_job(source, point=""):
         raise Refused(f"the copy Job mounts the ConfigMap {script['metadata']['name']}")
     if point:
         container["args"] = args + [point]
-    return [script, job]
+    return [script, volume, claim, job]
+
+
+def copy_storage(docs):
+    """The source copy's PersistentVolume and claim: the export of the copy, read-only and soft, bound to each other in
+    the throwaway namespace only."""
+    volumes = [d for d in docs if d["kind"] == "PersistentVolume"]
+    claims = [d for d in docs if d["kind"] == "PersistentVolumeClaim"]
+    if len(volumes) != 1 or len(claims) != 1:
+        raise Refused(f"the copy from backup-pool needs one PersistentVolume and one claim {COPY_VOLUME}")
+    (volume,), (claim,) = volumes, claims
+    spec, wanted = volume["spec"], {"namespace": RESTORE["namespace"], "name": COPY_VOLUME}
+    if volume["metadata"].get("name") != COPY_VOLUME or (volume["metadata"].get("labels") or {}).get("app.kubernetes.io/instance") != INSTANCE:
+        raise Refused(f"the copy's volume is {COPY_VOLUME}, labelled {INSTANCE} (the exercise deletes it by that name)")
+    if spec.get("nfs", {}).get("path") != COPY_EXPORT or spec["nfs"].get("readOnly") is not True or set(spec) - {
+            "capacity", "accessModes", "persistentVolumeReclaimPolicy", "storageClassName", "claimRef", "mountOptions", "nfs"}:
+        raise Refused(f"the copy's volume is the export {COPY_EXPORT}, read-only, and nothing else")
+    options = set(spec.get("mountOptions") or [])
+    if not SOFT_OPTIONS <= options or not any(o.startswith("timeo=") for o in options) or not any(o.startswith("retrans=") for o in options) \
+            or "hard" in options or "rw" in options:
+        raise Refused(f"the copy's volume is mounted ro and soft, with timeo= and retrans= (got {sorted(options)})")
+    if spec.get("accessModes") != ["ReadOnlyMany"] or spec.get("persistentVolumeReclaimPolicy") != "Retain" or spec.get("storageClassName") != "":
+        raise Refused("the copy's volume is ReadOnlyMany, Retain (nothing on the NAS is ever deleted), without a storage class")
+    if {k: v for k, v in (spec.get("claimRef") or {}).items() if k in ("namespace", "name")} != wanted:
+        raise Refused(f"the copy's volume is reserved to the claim {COPY_VOLUME} of {RESTORE['namespace']}")
+    if claim["metadata"].get("name") != COPY_VOLUME or claim["metadata"].get("namespace") != RESTORE["namespace"] \
+            or claim["spec"].get("volumeName") != COPY_VOLUME or claim["spec"].get("accessModes") != ["ReadOnlyMany"] \
+            or claim["spec"].get("storageClassName") != "":
+        raise Refused(f"the claim is {COPY_VOLUME} in {RESTORE['namespace']}, read-only, on that volume only")
+    return volume, claim
 
 
 def list_keys(s3, bucket):

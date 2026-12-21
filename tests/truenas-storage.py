@@ -215,7 +215,11 @@ def owners(document):
     owner; one that holds files under another owner, or carries an ACL, is refused; others are never looked at."""
     assert entry(document, "fast-pool/garage/data")["owner"] == entry(document, "fast-pool/garage/meta")["owner"] == {
         "user": 568, "group": 568, "mode": 0o750}
-    assert entry(document, "backup-pool/backups/penpot-assets")["owner"] == {"user": 65534, "group": 65534, "mode": 0o700}
+    # Every backup copy under backup-pool/backups/ belongs to the uid its copying job runs as and that the NFS export
+    # squashes every user to (nobody, 65534), mode 0700: required on each one, not merely allowed. The parent has none.
+    copies = [d for d in document["datasets"] if d["name"].startswith("backup-pool/backups/")]
+    assert copies and all(d.get("owner") == {"user": 65534, "group": 65534, "mode": 0o700} for d in copies), copies
+    assert "owner" not in entry(document, "backup-pool/backups"), "the parent is never re-owned"
     assert not any("owner" in d for d in document["datasets"]
                    if not d["name"].startswith(("fast-pool/garage/", "backup-pool/backups/"))), "only where an app needs it"
     without = variant(lambda d: [x.pop("owner", None) for x in d["datasets"]])
@@ -273,7 +277,12 @@ def main():
 
     def promised(pool):
         return sum(d["volsize"] if d["type"] == "volume" else d.get("quota", 0) for d in document["datasets"] if d["name"].startswith(pool + "/"))
-    # PBS's zvol, the media and the backup copies (#685): at most 80 % of backup-pool, ZFS's comfortable fill.
+    # PBS's zvol, the media and the backup copies (#685): at most 80 % of backup-pool promised. The bound was a third
+    # free (67 %) when the pool held only PBS's zvol and the media; the durable copies of the storage policy
+    # (docs/architecture/backup-and-recovery.md) now land here too, and 80 % is the fill below which ZFS keeps its
+    # copy-on-write allocation fast (fragmentation and write amplification rise past it). Promised is not used: the
+    # quotas are ceilings, the 50 GiB of Penpot's copy holds well under 1 MiB today. The operator's decision on the
+    # bound: #726 (the lead merges this change only with that answer).
     assert promised("backup-pool") == 650 * GiB and promised("backup-pool") <= 0.8 * 899 * GiB, "a fifth of backup-pool stays free"
     copy = entry(document, "backup-pool/backups/penpot-assets")
     assert copy["quota"] == 50 * GiB and copy["owner"] == {"user": 65534, "group": 65534, "mode": 0o700}, copy
@@ -281,9 +290,10 @@ def main():
     assert promised("fast-pool") == 162 * GiB, "Garage's quotas and the PBS system disk; the apps' datasets are not capped"
     share, copy_share = document["nfs"]
     assert share["path"] == "/mnt/backup-pool/media" and share["ro"] is False and share["enabled"] is True
-    # Penpot's assets copy (#685): the k3s node range only, every user squashed to the dataset's owner.
+    # Penpot's assets copy (#685): the three k3s nodes by address (pods leave with their node's), every user squashed
+    # to the dataset's owner; no network range, no kube-vip address.
     assert copy_share["path"] == "/mnt/backup-pool/backups/penpot-assets" and copy_share["enabled"] is True
-    assert copy_share["networks"] == ["192.168.0.40/29", "192.168.0.48/31"] and not copy_share.get("hosts"), copy_share
+    assert copy_share["hosts"] == ["192.168.0.40", "192.168.0.41", "192.168.0.42"] and not copy_share.get("networks"), copy_share
     assert copy_share["mapall_user"] == "nobody" and copy_share["mapall_group"] == "nogroup", copy_share
     assert not any(k.startswith("maproot") for k in copy_share), "nobody is root on the copy"
     assert share["hosts"] == sorted(f"192.168.0.{n}" for n in (10, 11, 12, 14, 16)) and share["maproot_user"] == "root"

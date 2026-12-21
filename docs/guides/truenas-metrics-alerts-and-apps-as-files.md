@@ -6,7 +6,7 @@ type: guide
 status: current
 importance: 3
 created: 2026-11-27
-updated: 2026-12-09
+updated: 2026-12-21
 tags: [guide]
 related: [TASK-065]
 ---
@@ -142,12 +142,16 @@ back with the configuration:
 |---|---|---|---|
 | `backup-pool/pbs-datastore` | zvol, reserved | 500 GiB | volblocksize 64K (PBS writes chunk files of up to 4 MiB into its own filesystem) |
 | `backup-pool/media` | dataset | quota 100 GiB | recordsize 1M; NFS to the five Proxmox hosts .10, .11, .12, .14, .16, root kept as root; the Proxmox storage `media` ([installation media guide](proxmox-installation-media.md)) |
+| `backup-pool/backups` | dataset | none | parent of the durable backup copies ([storage policy](../architecture/backup-and-recovery.md)); each child carries its own quota |
+| `backup-pool/backups/penpot-assets` | dataset | quota 50 GiB | owner 65534:65534 0700; NFS to the three k3s nodes .40, .41, .42, every user squashed to `nobody`; Penpot's assets copy ([Penpot guide](penpot.md)) |
 | `fast-pool/garage/data` | dataset | quota 120 GiB | recordsize 1M (Garage's 1 MiB blocks); on `backup-pool` until 2026-12-06 |
 | `fast-pool/garage/meta` | dataset | quota 10 GiB | recordsize 16K (metadata database); on `backup-pool` until 2026-12-06 |
 | `fast-pool/vms/pbs-os` | zvol, reserved | 32 GiB | PBS system disk; on `apps-pool` (destroyed since) until 2026-12-06 |
 
-backup-pool (899 GiB usable) has 600 GiB reserved or capped, about 300 GiB (33 %) free once the kept copy
-`backup-pool/garage` is removed. fast-pool (928 GiB) has 162 GiB capped or reserved by the file; the apps' datasets have
+backup-pool (899 GiB usable) has 650 GiB reserved or capped (72 %), about 250 GiB free once the kept copy
+`backup-pool/garage` is removed. The test's bound is 80 % promised (it was a third free before the backup copies;
+ZFS's copy-on-write allocation slows past about 80 % full): the operator's decision on that bound is #726. Promised is
+not used: a quota is a ceiling. fast-pool (928 GiB) has 162 GiB capped or reserved by the file; the apps' datasets have
 no quota. The moves of 2026-12-06 were a snapshot and a one-time local replication with the properties kept, then
 `app.update` of the host paths. The old copy `backup-pool/garage*` (640 KiB) is not in the file and stays until the
 operator's word (removed by hand: the tool never deletes); `apps-pool`, with the other sources, is gone.

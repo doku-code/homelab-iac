@@ -123,7 +123,10 @@
           - (drill_dump_database | length == 0) == (drill_dump_dest | length == 0)
           - drill_dump_database | length == 0 or drill_dump_database is match('^[a-z_][a-z0-9_]{0,62}$')
           - drill_dump_dest | length == 0 or drill_dump_dest is match('^/.+/\\.local/[^ ]+\\.dump$')
-        fail_msg: drill_dump_database (a database name) and drill_dump_dest (a .dump path under .local/) go together.
+          - drill_dump_dest is not search('(^|/)\\.\\.(/|$)')
+        fail_msg: >-
+          drill_dump_database (a database name) and drill_dump_dest (a .dump path under .local/, without ..) go
+          together.
   tasks:
     - name: Create the postgresql-common configuration directory
       ansible.builtin.file:

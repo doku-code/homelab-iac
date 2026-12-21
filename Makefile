@@ -3605,8 +3605,9 @@ penpot-compat-drop:
 #   5. a port-forward to its frontend on localhost:PENPOT_RESTORE_PORT and the API checks of the synthetic file
 #      (scripts/penpot-restore.py check, against .local/penpot-restore/expect.json); with PENPOT_RESTORE_HOLD=yes it
 #      then waits for Enter, for the browser checks of the guide;
-#   always, pass or fail: the logs saved to .local/penpot-restore/, the namespace removed, the bucket emptied and removed
-#   with its key, the database and role dropped, the dump and the inventory deleted; a failure exits 1 after that.
+#   always, pass or fail: the logs saved to .local/penpot-restore/, the namespace and the volume penpot-restore-copy
+#   removed, the bucket emptied and removed with its key, the database and role dropped, the dump and the inventory
+#   deleted; a failure exits 1 after that.
 # Never writes to the database penpot, the bucket penpot-assets or the namespace penpot: refused by name before
 # anything runs, and the read-only key cannot write the live bucket.
 #   scripts/secrets.py run /postgresql /penpot /garage -- make penpot-restore-exercise PENPOT_RESTORE_APPROVED=yes \
@@ -3636,6 +3637,8 @@ penpot-restore-exercise:
 	      $$k logs "$$w" --tail=-1 > "$$logs/$${w#*/}.log" 2>&1; done; echo "penpot-restore: logs in $$logs"; \
 	    if kubectl --context doku-lab delete namespace "$$ns" --ignore-not-found --wait=true --timeout=300s >/dev/null; then echo "penpot-restore: namespace $$ns removed"; \
 	    else echo "penpot-restore: removing the namespace $$ns failed or timed out: make penpot-restore-cleanup PENPOT_RESTORE_APPROVED=yes" >&2; rc=1; fi; \
+	    if kubectl --context doku-lab delete persistentvolume penpot-restore-copy --ignore-not-found --wait=true --timeout=120s >/dev/null; then echo "penpot-restore: volume penpot-restore-copy removed"; \
+	    else echo "penpot-restore: removing the volume penpot-restore-copy failed: make penpot-restore-cleanup PENPOT_RESTORE_APPROVED=yes" >&2; rc=1; fi; \
 	    if ! $(PENPOT_RESTORE) bucket-delete; then echo "penpot-restore: removing the bucket $(PENPOT_RESTORE_BUCKET) failed: make penpot-restore-cleanup PENPOT_RESTORE_APPROVED=yes" >&2; rc=1; fi; \
 	    if out="$$(database drop 2>&1)"; then echo "penpot-restore: database and role $(PENPOT_RESTORE_DATABASE) dropped"; \
 	    else printf '%s\n' "$$out" >&2; echo "penpot-restore: dropping the database $(PENPOT_RESTORE_DATABASE) failed (Ansible's output above): make penpot-restore-cleanup PENPOT_RESTORE_APPROVED=yes" >&2; rc=1; fi; \
@@ -3689,8 +3692,9 @@ penpot-restore-exercise:
 	  echo "penpot-restore: PASS, the synthetic file restored from the backups opens with its pages and images (lines above); record the times on #685"
 
 # The way out when penpot-restore-exercise could not remove what it created (a cluster, Garage or the members
-# unreachable at that moment): the namespace penpot-restore, the throwaway bucket and key, the database and role
-# penpot_restore; what is already gone is skipped. Nothing else.
+# unreachable at that moment): the namespace penpot-restore, the volume penpot-restore-copy (the copy's export, read
+# only; deleting it removes nothing on the NAS), the throwaway bucket and key, the database and role penpot_restore;
+# what is already gone is skipped. Nothing else.
 #   scripts/secrets.py run /garage -- make penpot-restore-cleanup PENPOT_RESTORE_APPROVED=yes
 penpot-restore-cleanup:
 	@test "$(PENPOT_RESTORE_APPROVED)" = yes || (echo "Approve removing the restore exercise's throwaway resources with PENPOT_RESTORE_APPROVED=yes" >&2; exit 1)
@@ -3699,6 +3703,7 @@ penpot-restore-cleanup:
 	@if [ ! -x "$(ANSIBLE)" ]; then $(MAKE) setup-controller; fi
 	@$(POSTGRESQL_INVENTORY); rc=0; \
 	  kubectl --context doku-lab delete namespace "$(PENPOT_RESTORE_NAMESPACE)" --ignore-not-found --wait=true --timeout=300s || rc=1; \
+	  kubectl --context doku-lab delete persistentvolume penpot-restore-copy --ignore-not-found --wait=true --timeout=120s || rc=1; \
 	  $(PENPOT_RESTORE) bucket-delete || rc=1; \
 	  ANSIBLE_HOST_KEY_CHECKING=True $(ANSIBLE) -i "$$inventory" ansible/playbooks/penpot-scratch-database.yml \
 	    -e penpot_scratch_name=$(PENPOT_RESTORE_DATABASE) -e penpot_scratch_action=drop || rc=1; \

@@ -9,7 +9,9 @@
 # Penpot never rewrites an object under its id (app.storage put-object!, 2.20.0), so a size comparison is enough.
 # PENPOT_RESTORE_ASSETS_FROM=copy: the copy on backup-pool (services/penpot/assets-backup.yaml), its NFS export mounted
 # read-only, restored by the copy's own script (restore mode: current/, then removed/ since PENPOT_RESTORE_ASSETS_POINT
-# when one is given); copy-job adds that script as a ConfigMap of penpot-restore and the point to the arguments.
+# when one is given); copy-job adds that script as a ConfigMap of penpot-restore and the point to the arguments. The
+# export comes through the PersistentVolume penpot-restore-copy below (read-only, soft, as the copy's own volume in
+# services/storage/backup-copies.yaml) and its claim; the exercise deletes that volume with the namespace, pass or fail.
 apiVersion: batch/v1
 kind: Job
 metadata:
@@ -138,4 +140,37 @@ spec:
         - name: tmp
           emptyDir: {}
         - name: copy
-          nfs: {server: 192.168.0.13, path: /mnt/backup-pool/backups/penpot-assets, readOnly: true}
+          persistentVolumeClaim: {claimName: penpot-restore-copy, readOnly: true}
+---
+apiVersion: v1
+kind: PersistentVolume
+metadata:
+  name: penpot-restore-copy
+  annotations: {doku-lab.net/assets-from: copy}
+  labels:
+    app.kubernetes.io/instance: penpot-restore
+    app.kubernetes.io/name: penpot-restore-copy
+spec:
+  capacity: {storage: 50Gi}
+  accessModes: [ReadOnlyMany]
+  persistentVolumeReclaimPolicy: Retain
+  storageClassName: ""
+  claimRef: {namespace: penpot-restore, name: penpot-restore-copy}
+  mountOptions: [ro, soft, timeo=100, retrans=3, noatime]
+  nfs: {server: 192.168.0.13, path: /mnt/backup-pool/backups/penpot-assets, readOnly: true}
+---
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: penpot-restore-copy
+  namespace: penpot-restore
+  annotations: {doku-lab.net/assets-from: copy}
+  labels:
+    app.kubernetes.io/instance: penpot-restore
+    app.kubernetes.io/name: penpot-restore-copy
+spec:
+  accessModes: [ReadOnlyMany]
+  storageClassName: ""
+  volumeName: penpot-restore-copy
+  resources:
+    requests: {storage: 50Gi}

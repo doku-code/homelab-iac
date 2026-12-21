@@ -1,0 +1,24 @@
+# The durable backup copies on the NAS's backup-pool, as PersistentVolumes (storage policy,
+# docs/architecture/backup-and-recovery.md; datasets and exports in services/truenas/storage.yaml). Cluster-wide
+# objects, so the Argo CD application storage applies them (project infrastructure), not the service's application;
+# each volume is reserved to one claim of its service's namespace (claimRef), so no other claim can bind it.
+#
+# Mounted soft (#685, review round 3): backup-pool is a single USB disk that dropped off the bus twice on 2026-12-19/20
+# while the NAS kept answering. With a hard mount a job blocked in uninterruptible I/O stays Terminating and its next
+# run starts beside it; soft, an operation fails with EIO after timeo (tenths of a second) x retrans tries, the job
+# fails, its freshness alert follows and the pod ends. A soft mount can leave a partly written file when the server
+# stops answering mid-write: rclone writes to a .partial name and renames, the copy job drops leftovers first, and the
+# daily check compares every object with the bucket.
+apiVersion: v1
+kind: PersistentVolume
+metadata:
+  name: penpot-assets-copy
+  labels: {app.kubernetes.io/name: penpot-assets-copy, app.kubernetes.io/part-of: penpot}
+spec:
+  capacity: {storage: 50Gi}
+  accessModes: [ReadWriteMany]
+  persistentVolumeReclaimPolicy: Retain
+  storageClassName: ""
+  claimRef: {namespace: penpot, name: penpot-assets-copy}
+  mountOptions: [soft, timeo=100, retrans=3, noatime]
+  nfs: {server: 192.168.0.13, path: /mnt/backup-pool/backups/penpot-assets}

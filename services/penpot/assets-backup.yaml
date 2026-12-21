@@ -2,20 +2,24 @@
 # docs/architecture/backup-and-recovery.md). Applied by the Argo CD application penpot (services/argocd/apps/penpot.yaml).
 #
 #   penpot-assets-copy    hourly at :20, the bucket penpot-assets to backup-pool/backups/penpot-assets over NFS:
-#                         current/ mirrors the bucket, removed/<UTC time>/ keeps what a run removed or replaced, 16 days
+#                         current/ mirrors the bucket, removed/<UTC time>/ keeps what a run removed or replaced, 35 days
 #   penpot-assets-verify  daily at 04:40, every object of the bucket older than 90 minutes is in current/ with the same
 #                         size and MD5 (rclone check --one-way); a difference fails the Job (PenpotAssetsVerifyFailed)
 #
 # Source: the read-only key penpot-assets-read (grant read on penpot-assets only, services/garage/buckets.yaml), in the
 # Secret penpot-assets-read that make penpot-secrets writes from /penpot. Nothing here can write to the bucket.
-# Destination: the NFS export of the dataset (services/truenas/storage.yaml), k3s nodes only, every user squashed to
-# nobody (65534), the uid the pods run as. An unavailable export keeps the pod from starting: the Job fails at its
-# deadline and the freshness alert follows.
+# Destination: the NFS export of the dataset (services/truenas/storage.yaml), the three k3s nodes only, every user
+# squashed to nobody (65534), the uid the pods run as; mounted through the claim penpot-assets-copy below, bound to the
+# PersistentVolume of services/storage/backup-copies.yaml, which mounts it soft: a backup-pool that stops answering
+# (its USB disk dropped twice on 2026-12-19/20) fails rclone's I/O after timeo x retrans instead of blocking it, so the
+# pod ends at its deadline and is not left Terminating while the next hour's Job starts beside it. An export that does
+# not mount keeps the pod from starting: the Job fails at its deadline and the freshness alert follows.
 #
 # The script is the ConfigMap below (tests/penpot.py runs it against a fake rclone). A source that cannot be listed,
 # lists nothing while the copy holds objects, or shrank by more than MAX_SHRINK_PERCENT against the copy is refused
 # before anything is written; rclone's --max-delete bounds a run's removals again, and every removal is a move into
-# removed/, never a deletion, until its 16 days are over. The restore exercise (make penpot-restore-exercise
+# removed/, never a deletion, until its 35 days are over. Each run sends how many objects it moved to removed/
+# (PenpotAssetsRemovalsHigh on a sustained or large removal). The restore exercise (make penpot-restore-exercise
 # PENPOT_RESTORE_ASSETS_FROM=copy) runs the same script's restore mode, with the export mounted read-only.
 apiVersion: v1
 kind: ConfigMap
@@ -36,8 +40,11 @@ data:
     REMOVED="$COPY_ROOT/removed"
     MAX_SHRINK_PERCENT="${MAX_SHRINK_PERCENT:-20}"
     GUARD_MIN_OBJECTS="${GUARD_MIN_OBJECTS:-20}"
-    KEEP_REMOVED_DAYS="${KEEP_REMOVED_DAYS:-16}"
+    KEEP_REMOVED_DAYS="${KEEP_REMOVED_DAYS:-35}"
     VERIFY_MIN_AGE="${VERIFY_MIN_AGE:-90m}"
+    # Created once with the dataset (docs/guides/penpot.md, "Putting the copy in place"): a directory without it is not
+    # the copy's dataset (an empty mount point, the parent dataset), and nothing is written to or read from it.
+    COPY_MARKER="${COPY_MARKER:-.penpot-assets-copy}"
     STAMP_GLOB='[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]T[0-9][0-9][0-9][0-9][0-9][0-9]Z'
     work="$(mktemp -d)"
     trap 'rm -rf "$work"' EXIT
@@ -45,8 +52,33 @@ data:
     refuse() { log "REFUSED: $*"; exit 3; }
     count() { wc -l < "$1" | tr -d ' '; }
     is_stamp() { case "$1" in $STAMP_GLOB) return 0;; *) return 1;; esac; }
-    # Destination unavailable: the pod does not start (NFS); mounted but read-only or gone: refused here.
-    need_copy_root() { [ -d "$COPY_ROOT" ] || refuse "the copy $COPY_ROOT is not mounted"; }
+    # Destination unavailable: the pod does not start (NFS); mounted elsewhere, read-only or gone: refused here.
+    need_copy_root() {
+      [ -d "$COPY_ROOT" ] && [ -f "$COPY_ROOT/$COPY_MARKER" ] \
+        || refuse "the copy $COPY_ROOT is not mounted, or is not the copy's dataset (no $COPY_MARKER in it)"
+    }
+    # removed/<stamp> older than KEEP_REMOVED_DAYS: before the sync, so that a full dataset frees itself first.
+    prune() {
+      cutoff="$(date -u -d "@$(( $(date -u +%s) - KEEP_REMOVED_DAYS * 86400 ))" +%Y-%m-%dT%H%M%SZ)"
+      for dir in "$REMOVED"/*; do
+        [ -d "$dir" ] || continue
+        name="${dir##*/}"
+        is_stamp "$name" || continue
+        if expr "$name" \< "$cutoff" > /dev/null; then
+          log "removed/$name is older than $KEEP_REMOVED_DAYS days: pruned"
+          rm -rf "$dir"
+        fi
+      done
+    }
+    # One sample per run to VictoriaMetrics' import API (METRICS_URL; unset: nothing is sent). A failed push is logged
+    # and does not fail the copy: the copy matters more than its figure.
+    report() {
+      [ -n "${METRICS_URL:-}" ] || return 0
+      printf '%s{job="penpot-assets-copy"} %s\n' homelab_penpot_assets_copy_removed_objects "$1" \
+        homelab_penpot_assets_copy_source_objects "$src" homelab_penpot_assets_copy_copy_objects "$2" > "$work/metrics"
+      wget -q -T 20 -O /dev/null --post-file="$work/metrics" "$METRICS_URL" \
+        || log "WARNING: the run's figures could not be sent to $METRICS_URL"
+    }
 
     copy() {
       need_source; need_copy_root
@@ -62,27 +94,25 @@ data:
       if [ "$src" -eq 0 ] && [ "$dst" -gt 0 ]; then
         refuse "the source lists no object while the copy holds $dst: an emptied or wrong bucket is never mirrored"
       fi
+      # Per run only: a source shrinking a little at every run passes each time; the removals per run are reported
+      # (report) and a sustained or large removal raises PenpotAssetsRemovalsHigh.
       if [ "$dst" -ge "$GUARD_MIN_OBJECTS" ] && [ $((src * 100)) -lt $((dst * (100 - MAX_SHRINK_PERCENT))) ]; then
         refuse "the source lists $src objects, more than $MAX_SHRINK_PERCENT % fewer than the copy's $dst"
       fi
       max_delete=$((dst * MAX_SHRINK_PERCENT / 100))
       [ "$max_delete" -ge "$GUARD_MIN_OBJECTS" ] || max_delete="$GUARD_MIN_OBJECTS"
+      prune
       stamp="$(date -u +%Y-%m-%dT%H%M%SZ)"
       # Size and the bucket's modification time decide (no request per object); a replaced or removed object moves to
-      # removed/<stamp>/ under its own name. rclone deletes nothing when the run met an error (--delete-after).
+      # removed/<stamp>/ under its own name. rclone deletes nothing when the run met an error (--delete-after), and
+      # stops removing at --max-delete (the run then fails: PenpotAssetsCopyStale).
       rclone sync "$SOURCE" "$CURRENT" --backup-dir "$REMOVED/$stamp" --max-delete "$max_delete" \
         --use-server-modtime --checkers 8 --transfers 4 --stats 0 --stats-log-level NOTICE -v
-      cutoff="$(date -u -d "@$(( $(date -u +%s) - KEEP_REMOVED_DAYS * 86400 ))" +%Y-%m-%dT%H%M%SZ)"
-      for dir in "$REMOVED"/*; do
-        [ -d "$dir" ] || continue
-        name="${dir##*/}"
-        is_stamp "$name" || continue
-        if expr "$name" \< "$cutoff" > /dev/null; then
-          log "removed/$name is older than $KEEP_REMOVED_DAYS days: pruned"
-          rm -rf "$dir"
-        fi
-      done
-      log "done: removed/$stamp holds what this run removed or replaced, if anything"
+      moved=0
+      [ ! -d "$REMOVED/$stamp" ] || moved="$(find "$REMOVED/$stamp" -type f | wc -l | tr -d ' ')"
+      rclone lsf -R --files-only "$CURRENT" > "$work/after" || true
+      report "$moved" "$(count "$work/after")"
+      log "done: $moved objects removed or replaced, kept in removed/$stamp"
     }
 
     verify() {
@@ -119,6 +149,21 @@ data:
       restore) shift; restore "$@";;
       *) echo "usage: assets-copy.sh copy | verify | restore <target> [<point>]" >&2; exit 2;;
     esac
+---
+# The copy's dataset, bound to the PersistentVolume penpot-assets-copy (services/storage/backup-copies.yaml, applied by
+# the Argo CD application storage: a PersistentVolume is cluster-wide). No storage class: nothing is provisioned.
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: penpot-assets-copy
+  namespace: penpot
+  labels: {app.kubernetes.io/name: penpot-assets-copy, app.kubernetes.io/part-of: penpot}
+spec:
+  accessModes: [ReadWriteMany]
+  storageClassName: ""
+  volumeName: penpot-assets-copy
+  resources:
+    requests: {storage: 50Gi}
 ---
 apiVersion: batch/v1
 kind: CronJob
@@ -170,6 +215,8 @@ spec:
                 - {name: RCLONE_CONFIG, value: /tmp/rclone.conf}
                 - {name: SOURCE, value: "source:penpot-assets"}
                 - {name: COPY_ROOT, value: /copy}
+                # The import API on the observability VM (services/observability/access.yaml), no credential.
+                - {name: METRICS_URL, value: "http://victoria-metrics.monitoring.svc:8428/api/v1/import/prometheus"}
                 - {name: RCLONE_CONFIG_SOURCE_TYPE, value: s3}
                 - {name: RCLONE_CONFIG_SOURCE_PROVIDER, value: Other}
                 - {name: RCLONE_CONFIG_SOURCE_ENDPOINT, value: "https://s3.doku-lab.net"}
@@ -196,7 +243,7 @@ spec:
             - name: tmp
               emptyDir: {sizeLimit: 256Mi}
             - name: copy
-              nfs: {server: 192.168.0.13, path: /mnt/backup-pool/backups/penpot-assets}
+              persistentVolumeClaim: {claimName: penpot-assets-copy}
 ---
 apiVersion: batch/v1
 kind: CronJob
@@ -274,4 +321,4 @@ spec:
             - name: tmp
               emptyDir: {sizeLimit: 256Mi}
             - name: copy
-              nfs: {server: 192.168.0.13, path: /mnt/backup-pool/backups/penpot-assets}
+              persistentVolumeClaim: {claimName: penpot-assets-copy}

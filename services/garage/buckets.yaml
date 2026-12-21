@@ -35,8 +35,8 @@ keys:
   # Penpot's assets (#683): one key, read and write on its bucket, nothing else; no CORS rule (the browser never talks
   # to Garage: Penpot's frontend follows the presigned redirect itself).
   penpot-assets: {store: /penpot}
-  # Penpot's assets, read only (#685): the restore exercise copies the live bucket with it into its throwaway bucket
-  # (make penpot-restore-exercise), and the scheduled copy of option B would read with it, once the operator decides.
+  # Penpot's assets, read only (#685): the hourly copy to backup-pool (services/penpot/assets-backup.yaml) and its daily
+  # check read with it, and the restore exercise when it copies the live bucket (PENPOT_RESTORE_ASSETS_FROM=bucket).
   penpot-assets-read: {store: /penpot}
   # PostgreSQL native backups (TASK-070, docs/guides/postgresql-backups.md), two keys on the one bucket doku-pg-backup.
   # Store path /postgresql: a bootstrap path of the recovery bundle, so restoring the cluster never needs Phase, whose

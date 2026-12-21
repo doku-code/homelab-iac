@@ -246,12 +246,18 @@ copies land on TrueNAS, `backup-pool` mandatory, never on a Proxmox compute node
 | Data | Mechanism | Schedule | Retention | Where the bytes are | Recovery point |
 |---|---|---|---|---|---|
 | Database `penpot` (profiles, teams, projects, the file data: `fileDataBackend: db`) | the shared cluster's pgBackRest ([PostgreSQL backups](postgresql-backups.md)) | full on Sunday, differential the other days at 04:15; WAL continuously, at least every 15 minutes while anything is written | two full backups and everything between (`pgbackrest_retention_full: 2`): any point of the last 7 to 14 days | Garage bucket `doku-pg-backup`, encrypted, on the NAS's single NVMe disk (`fast-pool`) | 15 minutes |
-| Assets, Garage `penpot-assets` (uploaded images, fonts, thumbnails) | CronJob `penpot-assets-copy` ([`services/penpot/assets-backup.yaml`](../../services/penpot/assets-backup.yaml)): `rclone sync` with the read-only key `penpot-assets-read` into `current/`, every object it removes or replaces moved to `removed/<UTC time>/` | hourly at :20 (UTC); the check `penpot-assets-verify` daily at 04:40 | `current/` mirrors the bucket; `removed/` 16 days (pgBackRest's longest window, 14 days, plus 2) | dataset `backup-pool/backups/penpot-assets` (quota 50 GiB) on the NAS's single USB disk, over NFS (k3s nodes only, every user squashed to `nobody`) | 1 hour |
+| Assets, Garage `penpot-assets` (uploaded images, fonts, thumbnails) | CronJob `penpot-assets-copy` ([`services/penpot/assets-backup.yaml`](../../services/penpot/assets-backup.yaml)): `rclone sync` with the read-only key `penpot-assets-read` into `current/`, every object it removes or replaces moved to `removed/<UTC time>/` | hourly at :20 (UTC); the check `penpot-assets-verify` daily at 04:40 | `current/` mirrors the bucket; `removed/` 35 days (below) | dataset `backup-pool/backups/penpot-assets` (quota 50 GiB) on the NAS's single USB disk, over NFS (the three k3s nodes only, every user squashed to `nobody`), mounted soft through the PersistentVolume `penpot-assets-copy` | 1 hour |
 | Secrets (`PENPOT_SECRET_KEY` above all, the Valkey and administrator passwords, the Garage keys) | Phase `/penpot`; Phase's own database is in the pgBackRest backup | with every change | Phase's | Phase, and its database in `doku-pg-backup` | — |
 | Valkey, the pods' `emptyDir` volumes | nothing to copy: coordination and caches only | — | — | — | — |
 
+**Why 35 days for `removed/`**: pgBackRest expires the oldest full backup only after a new full succeeds. With
+`pgbackrest_retention_full: 2` and a full every Sunday, the oldest recovery point is about 14 days old when every full
+succeeds, about 21 days after one failed full, 28 after two; 35 days covers three failed fulls in a row (the backup
+alerts fire long before). Past that, a database recovery point can be older than the oldest `removed/<time>/`, and the
+pair no longer fits (the rule below).
+
 **Capacity**: the copy's `current/` is at most the bucket's quota, 20 GiB; `removed/` holds at most one more bucket's
-worth in 16 days (Penpot rewrites nothing, so in practice far less), 20 GiB: 40 GiB is `TrueNASQuotaFilling`'s 80 % of
+worth in 35 days (Penpot rewrites nothing, so in practice far less), 20 GiB: 40 GiB is `TrueNASQuotaFilling`'s 80 % of
 the 50 GiB quota. `backup-pool` had 394.5 GiB free for new datasets on 2026-12-21 (PBS's zvol is fully reserved and does
 not compete). The source held 29 objects, under 1 MiB, that day.
 
@@ -263,31 +269,41 @@ The coverage row and the list of data without a copy outside `backup-pool` are i
 The lead, after the merge, in this order (each target refuses without its approval):
 
 1. `scripts/secrets.py run /truenas -- make truenas-storage-plan` lists `backup-pool/backups` and
-   `backup-pool/backups/penpot-assets` (quota 50 GiB, owner 65534:65534 0700) and the NFS share for the k3s range to
-   create; then `… make truenas-storage-apply TRUENAS_STORAGE_APPROVED=yes` and the plan again (clean).
-2. `scripts/secrets.py run /garage -- make garage-buckets-plan` lists `key penpot-assets-read: would create` and its
+   `backup-pool/backups/penpot-assets` (quota 50 GiB, owner 65534:65534 0700) and the NFS share for the three k3s nodes
+   (192.168.0.40, .41, .42) to create; then `… make truenas-storage-apply TRUENAS_STORAGE_APPROVED=yes` and the plan
+   again (clean).
+2. **The marker**: an empty file `.penpot-assets-copy` at the top of the dataset, owned by 65534:65534, created once on
+   the NAS's shell (`install -o 65534 -g 65534 -m 0600 /dev/null /mnt/backup-pool/backups/penpot-assets/.penpot-assets-copy`).
+   The script refuses every mode (copy, verify, restore) in a directory without it: an empty mount point or another
+   dataset is never written to, nor read as the copy. Re-create it after a dataset is recreated, never elsewhere.
+3. `scripts/secrets.py run /garage -- make garage-buckets-plan` lists `key penpot-assets-read: would create` and its
    `read` grant on `penpot-assets`; `… make garage-buckets-apply GARAGE_APPLY_APPROVED=yes` writes the key to `/penpot`.
-3. `scripts/secrets.py run /penpot /postgresql /authentik -- make penpot-secrets PENPOT_SECRETS_APPROVED=yes`: the last
+4. `scripts/secrets.py run /penpot /postgresql /authentik -- make penpot-secrets PENPOT_SECRETS_APPROVED=yes`: the last
    line now names `penpot-assets-read`.
-4. Argo CD syncs the application `penpot` from main (it includes `assets-backup.yaml`); `make observability-configure`
+5. Argo CD syncs the application `storage` (the PersistentVolume `penpot-assets-copy` of
+   [`services/storage/backup-copies.yaml`](../../services/storage/backup-copies.yaml): cluster-wide, so not in Penpot's
+   project) and the application `penpot` from main (it includes `assets-backup.yaml`, with the claim that binds it:
+   `kubectl --context doku-lab -n penpot get pvc penpot-assets-copy` shows `Bound`); `make observability-configure`
    (its usual store paths) loads the new rules.
-5. After the next :20, `kubectl --context doku-lab -n penpot logs job/<the penpot-assets-copy job>`: `source N objects,
-   copy 0`, then `done`. The next day, the verify job's last line: `every object older than 90m is in the copy …`.
+6. After the next :20, `kubectl --context doku-lab -n penpot logs job/<the penpot-assets-copy job>`: `source N objects,
+   copy 0`, then `done: 0 objects removed or replaced …`; the series `homelab_penpot_assets_copy_source_objects` has a
+   sample in VictoriaMetrics. The next day, the verify job's last line: `every object older than 90m is in the copy …`.
 
 ### Requirements, one by one
 
 | Requirement | How the design answers it |
 |---|---|
-| A deleted object | the next run moves it from `current/` to `removed/<time>/`; kept 16 days |
+| A deleted object | the next run moves it from `current/` to `removed/<time>/`; kept 35 days, pruned at the start of a run that passed the guards (never by a refused one) |
 | An overwritten object | Penpot never rewrites an object under its id (below); if one changed anyway, its size or modification time differs and the old version moves to `removed/<time>/` like a deletion |
 | An interrupted transfer | rclone writes to `<name>.<random>.partial` and renames it when complete; the next run removes leftover `.partial` files first and copies the object again. rclone removes nothing in a run that met an error |
 | An object created and deleted between two runs | **not copied**: it lived less than an hour and is lost with the bucket. The recovery point of the assets is one hour |
 | Integrity | `penpot-assets-verify` daily: `rclone check --one-way` compares size and MD5 (the bucket's ETag) of every object older than 90 minutes with `current/`; a difference fails its Job (`PenpotAssetsVerifyFailed`). An object uploaded in parts has no MD5 ETag and is compared by size only (not verified against Garage yet) |
-| Consistency with a PostgreSQL recovery point | the rule below; the 16 days of `removed/` cover pgBackRest's actual window (`pgbackrest_retention_full: 2`, a weekly full: at most 14 days) |
-| Destination full | rclone's writes fail, the Job fails, `PenpotAssetsCopyStale` after three hours; `TrueNASQuotaFilling` (80 %) and `TrueNASQuotaNearlyFull` (90 %) fire before, from the exporter's `truenas_dataset_*` of the dataset |
+| Consistency with a PostgreSQL recovery point | the rule below; the 35 days of `removed/` cover pgBackRest's window (`pgbackrest_retention_full: 2`, a weekly full: 14 days, longer while fulls fail; above) |
+| Destination full | each run prunes expired `removed/` first, then syncs; rclone's writes fail, the Job fails, `PenpotAssetsCopyStale` after three hours; `TrueNASQuotaFilling` (80 %) and `TrueNASQuotaNearlyFull` (90 %) fire before, from the exporter's `truenas_dataset_*` of the dataset |
 | Source unavailable | the listing fails: the script refuses before `rclone sync` runs (exit 3), nothing is touched, `PenpotAssetsCopyStale` follows |
-| Source unexpectedly empty or shrunken | refused before anything is written: a source that lists nothing while the copy holds objects, or (from 20 objects in the copy) more than 20 % fewer objects than the copy; `--max-delete` bounds a run's removals again; and a removal is a move into `removed/`, kept 16 days. `tests/penpot.py` runs the script against a stand-in rclone, under dash and busybox |
-| Destination unavailable | the NFS volume does not mount, the pod does not start, the Job fails at its deadline (40 minutes): `PenpotAssetsCopyStale`. Mounted but not writable, or absent: the script refuses. `TrueNASPoolUnhealthy` covers `backup-pool` itself |
+| Source unexpectedly empty or shrunken | refused before anything is written: a source that lists nothing while the copy holds objects, or (from 20 objects in the copy) more than 20 % fewer objects than the copy; `--max-delete` (a fifth of the copy, at least 20) bounds a run's removals again, the run failing at the bound; and a removal is a move into `removed/`, kept 35 days. The guard compares one run with the copy, so a source shrinking a little at every run passes each time: each run sends how many objects it moved to `removed/`, and `PenpotAssetsRemovalsHigh` fires on 20 or more in a day that are also more than a tenth of the copy. Below 20 objects in the copy no bound applies (a small copy can shrink to anything but empty). `tests/penpot.py` runs the script against a stand-in rclone, under dash and busybox, the shrink below 20 and the `--max-delete` stop included |
+| Destination unavailable | the volume does not mount, the pod does not start, the Job fails at its deadline (40 minutes): `PenpotAssetsCopyStale`. The NAS stops answering while mounted: the mount is **soft** (`timeo=100,retrans=3`, the PersistentVolume's `mountOptions`), so an NFS operation fails with an I/O error after about 30 seconds of tries instead of blocking; rclone fails, the pod ends at its deadline instead of staying `Terminating` beside the next hour's Job. Mounted but not writable, absent, or without the marker: the script refuses. `TrueNASPoolUnhealthy` covers `backup-pool` itself |
+| Space for the restore exercise's database | `penpot-scratch-database.yml` loads the dump on the live cluster only after every member has more free space on its data disk than 10 times the dump plus 2 GiB (the primary: 11 times, for the dump's copy), and checks the primary again after the copy, before `pg_restore` |
 
 ### Shared failure domains
 
@@ -315,7 +331,7 @@ deletes the bytes (`storage/gc_deleted.clj`). Files, projects, teams and fonts a
 still holds every object removed from the bucket between T and C. With this copy: `current/` plus every
 `removed/<time>/` from T onwards (the restore mode does exactly that, newest first, so the version T saw is written
 last). What breaks it: a recovery point later than the last successful copy (newer images are missing), removed objects
-pruned before the recovery point (older than 16 days), a copy that deletes what the bucket deleted, and the flag
+pruned before the recovery point (older than 35 days), a copy that deletes what the bucket deleted, and the flag
 `tiered-file-data-storage` (off here: with it the file data itself would move into the bucket).
 
 ### Monitoring
@@ -326,7 +342,9 @@ pruned before the recovery point (older than 16 days), a copy that deletes what 
   `PenpotAssetsCopyStale` (no successful copy for 3 hours: three schedules), `PenpotAssetsVerifyStale` (no successful
   check for 26 hours), `PenpotAssetsVerifyFailed` (a failed check, while its Job is kept: delete it once understood),
   `PenpotAssetsCopySuspended` (a CronJob suspended for a day), `PenpotAssetsCopyUnobserved` (no series of either
-  CronJob once Penpot runs). The dataset's fill: `TrueNASQuotaFilling` and `TrueNASQuotaNearlyFull`; the pool's health:
+  CronJob once Penpot runs), `PenpotAssetsRemovalsHigh` (from the figures each copy run sends to VictoriaMetrics'
+  import API: at least 20 objects moved to `removed/` in a day, and more than a tenth of the copy; a send that fails
+  is a warning in the Job's log, never a failed copy). The dataset's fill: `TrueNASQuotaFilling` and `TrueNASQuotaNearlyFull`; the pool's health:
   `TrueNASPoolUnhealthy`.
 
 ### Recovery procedure
@@ -358,8 +376,9 @@ writes to the bucket `penpot-assets`).
 restore drill into the throwaway database `penpot_restore`; the assets into the throwaway bucket `penpot-restore` from
 `PENPOT_RESTORE_ASSETS_FROM`:
 
-- `copy` (the default): the copy on `backup-pool`, its NFS export mounted **read-only**, the copy's own script in restore
-  mode (the copy template of [`services/penpot/restore-copy.yaml`](../../services/penpot/restore-copy.yaml); no key of
+- `copy` (the default): the copy on `backup-pool`, its NFS export mounted **read-only** and soft through the
+  PersistentVolume `penpot-restore-copy` and its claim (the exercise deletes the volume after the namespace; deleting
+  it removes nothing on the NAS), the copy's own script in restore mode (the copy template of [`services/penpot/restore-copy.yaml`](../../services/penpot/restore-copy.yaml); no key of
   the live bucket at all). `PENPOT_RESTORE_ASSETS_POINT=<UTC YYYY-MM-DDTHHMMSSZ>` adds what was removed since then;
 - `bucket`: a read-only copy of the live bucket taken now with `penpot-assets-read`, for a run before the first copy
   exists. It proves the restore path, not the backup.
@@ -427,8 +446,10 @@ replaces "not measured yet" with the measured values.
 - One site, one NAS: the live assets, their copy and the database backups are in one chassis; `backup-pool` is a single
   USB disk. No off-site copy is designed.
 - Assets uploaded and removed within the same hour are not copied.
-- Whoever controls the cluster can delete the copy (root on a k3s node writes to the export as `nobody`, the copy's
-  owner). Nothing is immutable: no ZFS snapshot task holds the dataset.
+- Whoever controls the cluster can delete the copy: the export admits the three nodes' addresses, and a pod leaves
+  with its node's address, so **any pod of the cluster** that mounts the export (an inline `nfs` volume needs no
+  PersistentVolume) writes to it as `nobody`, the copy's owner. Nothing is immutable: no ZFS snapshot task holds the
+  dataset.
 - The live restore of the assets (procedure step 3) has no target of its own; the exercise proves it on throwaway names.
 - The browser checks are done by hand (Playwright), not by the target.
 
