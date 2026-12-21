@@ -6,7 +6,7 @@ type: guide
 status: current
 importance: 3
 created: 2026-12-07
-updated: 2026-12-22
+updated: 2026-12-23
 tags: [guide, observability, alerting, kubernetes, etcd]
 topics: [alerts, self-monitoring, vmalert, alertmanager, inhibition, kube-state-metrics, etcd, memory]
 related: [ADR-020, GUIDE-firewall-log-pipeline, GUIDE-name-resolution-on-guests, GUIDE-tracing-a-failed-request, TASK-104]
@@ -92,7 +92,7 @@ TrueNAS alerts): empty is the healthy case or the source alerts say it. The test
 | `NodePreferenceReturnStale` | warning | the descheduler (return to the preferred node) has not completed a run in an hour, or never an hour after its creation, while not suspended (30 minutes); its log rule `NodePreferenceEvictionsRepeated` (log-alerts.yml): one workload evicted 3 times in 6 hours | `kubectl -n kube-system logs job/<last> -c gate`, then `-c descheduler`; [node preferences](k3s-node-preferences-and-the-return-to-the-preferred-node.md) |
 | `KubernetesMetricsSourceMissing` | warning | an in-cluster source (`kube-state-metrics`, `etcd`, `cilium`, `kubelet`, `cadvisor`) gave nothing for 5 minutes | `kubectl -n monitoring get pods`; the table below says which alerts are blind meanwhile |
 | `PostgreSQLTimelineChanged` | warning | doku-pg moved to a new timeline in the last 30 minutes (failover or switchover) | `make postgresql-status`; after an unplanned failover take a backup (below) |
-| `AutomationJobUnobserved` | warning | `netbox-autosync` or `wiki-publication` reported no success in seven days, or never | `systemctl --user status netbox-autosync.timer` on the workstation; the Windmill schedule |
+| `AutomationJobUnobserved` | warning | `netbox-autosync` or `wiki-publication` reported no success in seven days, or never | `systemctl --user status netbox-autosync.timer` on the orchestration host (agent-compute-01; mgmt-control-01 until it is retired); the Windmill schedule |
 
 Changed: `MemoryPressure` (under 8 % for 15 minutes) is replaced by the two available-memory levels. `HostSilent`
 and `ProxmoxHostSilent` look back seven days instead of one hour, so they fire for as long as the host is silent, up

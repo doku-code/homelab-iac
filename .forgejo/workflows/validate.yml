@@ -406,6 +406,11 @@ jobs:
       - name: Test the operating-system patching inventory, report and metrics offline
         run: .venv/bin/python tests/os-patching.py
 
+      # Offline: the four user timers' install targets run with HOME in a temporary directory; sudo, systemctl and
+      # loginctl are stubs; nothing is installed or enabled on the runner (#644).
+      - name: Test the user timers' units as rendered for the orchestration host offline
+        run: .venv/bin/python tests/user-timers.py
+
       # Offline: fake stores, a loopback NetBox, fake tools. The chart renderings print SKIPPED without helm or a way
       # out (the merge gate's steps unit).
       - name: Test NetBox's reconciliation and units and Windmill's scripts offline

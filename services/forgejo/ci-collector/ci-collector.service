@@ -1,5 +1,6 @@
-# CI metrics from Forgejo Actions to VictoriaMetrics (scripts/ci-collector.py, TASK-112). Installed for the operator's
-# user on the workstation by `make ci-collector-install`, in the pattern of services/netbox/autosync/. Read-only and
+# CI metrics from Forgejo Actions to VictoriaMetrics (scripts/ci-collector.py, TASK-112). Installed for the lead's user
+# on the orchestration host (agent-compute-01; mgmt-control-01 until it is retired) by `make ci-collector-install`, in
+# the pattern of services/netbox/autosync/. Read-only and
 # anonymous for the public repositories; a private one needs CI_COLLECTOR_TOKEN (read-only) in the optional
 # environment file below, which only the operator writes. The collector pushes its own last-run time:
 # CiCollectorNotRunning (services/observability/alerts.yml) fires when it stops.

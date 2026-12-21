@@ -892,7 +892,8 @@ sdk-release-upload:
 # CI metrics (TASK-112): scripts/ci-collector.py reads the Forgejo Actions runs of the repositories in
 # services/forgejo/ci-collector/repositories.yaml (GET only, anonymous for public ones) and the merge gate's reports
 # in .local/merge-gate, and pushes queue time, duration, conclusion and the runners' queues to VictoriaMetrics
-# (dashboard "CI", alert CiCollectorNotRunning). A user timer runs it every 5 minutes on the workstation.
+# (dashboard "CI", alert CiCollectorNotRunning). A user timer runs it every 5 minutes on the orchestration host
+# (agent-compute-01; mgmt-control-01 until it is retired; docs/guides/agent-compute.md "User timers").
 #   make ci-collector                  one collection now (CI_COLLECTOR_METRICS_URL=off: no push, state unchanged)
 #   make ci-collector-baseline         median and p90 of the last 20 successful runs; warnings only, never fails
 #   make ci-collector-install CI_COLLECTOR_INSTALL_APPROVED=yes
@@ -911,7 +912,8 @@ ci-collector-install:
 	@test "$(CI_COLLECTOR_INSTALL_APPROVED)" = yes || (echo "Approve the timer that pushes CI metrics every 5 minutes with CI_COLLECTOR_INSTALL_APPROVED=yes" >&2; exit 1)
 	@test ! -e .local/ci-collector.env || test "$$(stat -c %a .local/ci-collector.env)" = 600 || (echo ".local/ci-collector.env holds a token: chmod 600 it first" >&2; exit 1)
 	@install -d "$(HOME)/.config/systemd/user"
-	@sed -e 's#@REPOSITORY@#$(CURDIR)#g' services/forgejo/ci-collector/ci-collector.service > "$(HOME)/.config/systemd/user/ci-collector.service"
+	@sed -e 's#@REPOSITORY@#$(CURDIR)#g' services/forgejo/ci-collector/ci-collector.service > "$(HOME)/.config/systemd/user/ci-collector.service.new"
+	@install -m 0644 "$(HOME)/.config/systemd/user/ci-collector.service.new" "$(HOME)/.config/systemd/user/ci-collector.service" && rm -f "$(HOME)/.config/systemd/user/ci-collector.service.new"
 	@install -m 0644 services/forgejo/ci-collector/ci-collector.timer "$(HOME)/.config/systemd/user/ci-collector.timer"
 	@sudo loginctl enable-linger "$(USER)"
 	@systemctl --user daemon-reload && systemctl --user enable --now ci-collector.timer
@@ -3499,9 +3501,10 @@ openproject-wait:
 	  rc=$$?; case $$rc in 0) exit 0;; 3|5) sleep $(OPENPROJECT_WAIT_SECONDS);; *) exit $$rc;; esac; \
 	done
 # Installs and starts the timer for this user (units in services/openproject/dispatch/), on the pattern of
-# netbox-autosync-install; it runs without an open session (linger).
+# netbox-autosync-install; it runs without an open session (linger). On the orchestration host only; it stays off until
+# the launcher's checks are tested (the operator, 2026-12-20; docs/guides/agent-compute.md "User timers").
 openproject-dispatch-install:
-	@test "$(OPENPROJECT_DISPATCH_TIMER_APPROVED)" = yes || (echo "Approve the dispatcher timer on this workstation with OPENPROJECT_DISPATCH_TIMER_APPROVED=yes" >&2; exit 1)
+	@test "$(OPENPROJECT_DISPATCH_TIMER_APPROVED)" = yes || (echo "Approve the dispatcher timer on this host (the orchestration host only) with OPENPROJECT_DISPATCH_TIMER_APPROVED=yes" >&2; exit 1)
 	@install -d "$(HOME)/.config/systemd/user"
 	@command -v phase >/dev/null && command -v claude >/dev/null || (echo "phase and claude must be on PATH when installing" >&2; exit 1)
 	@sed -e 's#@REPOSITORY@#$(CURDIR)#g' -e "s#@PATH@#$$(dirname "$$(command -v phase)"):$$(dirname "$$(command -v claude)"):/usr/local/bin:/usr/bin:/bin#" services/openproject/dispatch/openproject-dispatch.service > "$(HOME)/.config/systemd/user/openproject-dispatch.service.new"
@@ -4091,7 +4094,7 @@ netbox-apply:
 # NetBox follows the live state by itself: reads the cluster (GET requests only) and the hosts' own hardware and
 # switch port (root SSH, read-only), and writes what changed, with the
 # same rules as `netbox-apply` (never deletes, never overwrites what a person entered). Run by the timer below,
-# every 15 minutes, on the workstation: the roots' states and the secret store session are only there.
+# every 15 minutes, on the orchestration host: the roots' states and the secret store session are only there.
 #   scripts/secrets.py run /pve-management /netbox -- make netbox-autosync NETBOX_AUTOSYNC_APPROVED=yes
 netbox-autosync:
 	@test "$(NETBOX_AUTOSYNC_APPROVED)" = yes || (echo "Approve the unattended inventory write with NETBOX_AUTOSYNC_APPROVED=yes" >&2; exit 1)
@@ -4108,12 +4111,14 @@ topology-model-print:
 	$(VENV)/bin/python scripts/topology-model.py print $(TOPOLOGY_SERIES)
 
 # Installs and starts the timer for this user (units in services/netbox/autosync/), and lets it run without an
-# open session. `systemctl --user list-timers netbox-autosync.timer`; log: `journalctl --user -u netbox-autosync`.
+# open session. On the orchestration host only, and on one host at a time (it writes NetBox; docs/guides/agent-compute.md
+# "User timers"). `systemctl --user list-timers netbox-autosync.timer`; log: `journalctl --user -u netbox-autosync`.
 netbox-autosync-install:
 	@test "$(NETBOX_AUTOSYNC_APPROVED)" = yes || (echo "Approve the unattended inventory write with NETBOX_AUTOSYNC_APPROVED=yes" >&2; exit 1)
 	@install -d "$(HOME)/.config/systemd/user"
 	@command -v phase >/dev/null && command -v tofu >/dev/null || (echo "phase and tofu must be on PATH when installing" >&2; exit 1)
-	@sed -e 's#@REPOSITORY@#$(CURDIR)#g' -e "s#@PATH@#$$(dirname "$$(command -v phase)"):$$(dirname "$$(command -v tofu)"):/usr/local/bin:/usr/bin:/bin#" services/netbox/autosync/netbox-autosync.service > "$(HOME)/.config/systemd/user/netbox-autosync.service"
+	@sed -e 's#@REPOSITORY@#$(CURDIR)#g' -e "s#@PATH@#$$(dirname "$$(command -v phase)"):$$(dirname "$$(command -v tofu)"):/usr/local/bin:/usr/bin:/bin#" services/netbox/autosync/netbox-autosync.service > "$(HOME)/.config/systemd/user/netbox-autosync.service.new"
+	@install -m 0644 "$(HOME)/.config/systemd/user/netbox-autosync.service.new" "$(HOME)/.config/systemd/user/netbox-autosync.service" && rm -f "$(HOME)/.config/systemd/user/netbox-autosync.service.new"
 	@install -m 0644 services/netbox/autosync/netbox-autosync.timer "$(HOME)/.config/systemd/user/netbox-autosync.timer"
 	@sudo loginctl enable-linger "$(USER)"
 	@systemctl --user daemon-reload && systemctl --user enable --now netbox-autosync.timer
@@ -4182,8 +4187,8 @@ os-patching-report:
 	fi; \
 	if [ "$$rc" -ne 0 ]; then exit "$$rc"; fi; exit "$$mrc"
 
-# The report once a day, unattended (TASK-132, open item 2 of the guide): a user timer on the workstation, on the
-# pattern of netbox-autosync. The unit reads the read-only NetBox token from the secret store when it runs
+# The report once a day, unattended (TASK-132, open item 2 of the guide): a user timer on the orchestration host
+# (agent-compute-01; mgmt-control-01 until it is retired), on the pattern of netbox-autosync. The unit reads the read-only NetBox token from the secret store when it runs
 # (scripts/secrets.py run /netbox); no credential is in a unit file or in Git. It pushes the metrics
 # (OS_PATCHING_PUSH=yes) and runs with OS_PATCHING_PARTIAL_OK=yes: a host that failed or did not answer
 # (ansible-playbook exit 2 or 4) is a partial report, not a failed unit. The unit fails when no report was written,
@@ -4194,7 +4199,7 @@ os-patching-report:
 # `systemctl --user list-timers os-patching-report.timer`; log: `journalctl --user -u os-patching-report`.
 #   make os-patching-report-install OS_PATCHING_TIMER_APPROVED=yes
 os-patching-report-install:
-	@test "$(OS_PATCHING_TIMER_APPROVED)" = yes || (echo "Approve the daily report timer on this workstation with OS_PATCHING_TIMER_APPROVED=yes" >&2; exit 1)
+	@test "$(OS_PATCHING_TIMER_APPROVED)" = yes || (echo "Approve the daily report timer on this host (the orchestration host only) with OS_PATCHING_TIMER_APPROVED=yes" >&2; exit 1)
 	@install -d "$(HOME)/.config/systemd/user"
 	@command -v phase >/dev/null || (echo "phase must be on PATH when installing" >&2; exit 1)
 	@sed -e 's#@REPOSITORY@#$(CURDIR)#g' -e "s#@PATH@#$$(dirname "$$(command -v phase)"):/usr/local/bin:/usr/bin:/bin#" services/os-patching/os-patching-report.service > "$(HOME)/.config/systemd/user/os-patching-report.service.new"

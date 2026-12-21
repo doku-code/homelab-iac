@@ -6,7 +6,7 @@ type: guide
 status: current
 importance: 4
 created: 2026-12-05
-updated: 2026-12-10
+updated: 2026-12-23
 tags: [guide, ci, runner, forgejo]
 related: [ADR-025, ADR-028, ADR-008, ADR-014, REF-forgejo-runner-13-0-0-configuration-capacity-timeouts-contai, REF-forgejo-17-actions-workflows-of-fork-pull-requests-need-appr, REF-forgejo-actions-17-runs-jobs-and-runner-queues-for-ci-metric]
 source_paths: [ansible/playbooks/configure-ci-runner.yml, scripts/ci-collector.py, services/forgejo/ci-collector, ansible/vars/forgejo-runner.yml, terraform/stacks/ci-runner, terraform/stacks/ci-runner-pool, scripts/ci-runner-pool-preflight.py, scripts/ci-base-digest.sh, scripts/sdk-release-upload.py, scripts/sdk_release_check.py, services/ci-images/base/Dockerfile, .forgejo/workflows/publish-ci-base.yml, tests/ci-runner.py, tests/sdk-release.py]
@@ -645,7 +645,8 @@ warnings): `CiCollectorNotRunning` when the collector has not pushed for 30 minu
   value in `http://<victoria-metrics>:8428/flags`, and the same `count_over_time(...[14d] offset 1d)` with and
   without `&nocache=1` on `/api/v1/query`: equal means nothing to reset.
 - **Running it.** `make ci-collector` (once; `CI_COLLECTOR_METRICS_URL=off` writes the report and leaves the state),
-  `make ci-collector-install CI_COLLECTOR_INSTALL_APPROVED=yes` (user timer, every 5 minutes;
+  `make ci-collector-install CI_COLLECTOR_INSTALL_APPROVED=yes` on the orchestration host (user timer, every 5 minutes;
+  [what it needs and writes there](agent-compute.md#user-timers);
   `journalctl --user -u ci-collector`). The unit has no sandboxing options: user units cannot set up namespaces on
   this machine (`apparmor_restrict_unprivileged_userns=1`).
 - **Baseline.** `make ci-collector-baseline` prints, per repository and workflow (and job, from its task's times),
