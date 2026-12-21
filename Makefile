@@ -3526,9 +3526,11 @@ penpot-compat:
 	  database() { ANSIBLE_HOST_KEY_CHECKING=True $(ANSIBLE) -i "$$inventory" ansible/playbooks/penpot-compat-database.yml -e penpot_compat_action=$$1; }; \
 	  cleanup() { rc=$$?; set +e; \
 	    $$k logs deployment/penpot-compat-backend --tail=-1 > "$$logs" 2>&1 && echo "penpot-compat: the backend's log is in $$logs"; \
-	    kubectl --context doku-lab delete namespace penpot-compat --ignore-not-found --wait=true --timeout=300s >/dev/null; \
-	    database drop >/dev/null && echo "penpot-compat: namespace penpot-compat removed, database and role $(PENPOT_COMPAT_DATABASE) dropped" \
-	      || { echo "penpot-compat: dropping the database $(PENPOT_COMPAT_DATABASE) failed: run make penpot-compat-drop PENPOT_COMPAT_APPROVED=yes" >&2; rc=1; }; \
+	    if kubectl --context doku-lab delete namespace penpot-compat --ignore-not-found --wait=true --timeout=300s >/dev/null; then \
+	      echo "penpot-compat: namespace penpot-compat removed"; \
+	    else echo "penpot-compat: removing the namespace penpot-compat failed or timed out: check it with kubectl --context doku-lab get namespace penpot-compat and delete it" >&2; rc=1; fi; \
+	    if out="$$(database drop 2>&1)"; then echo "penpot-compat: database and role $(PENPOT_COMPAT_DATABASE) dropped"; \
+	    else printf '%s\n' "$$out" >&2; echo "penpot-compat: dropping the database $(PENPOT_COMPAT_DATABASE) failed (Ansible's output above): run make penpot-compat-drop PENPOT_COMPAT_APPROVED=yes" >&2; rc=1; fi; \
 	    rm -f "$$manifests"; exit $$rc; }; \
 	  helm template penpot penpot --repo $(PENPOT_REPO) --version $(PENPOT_CHART_VERSION) -n penpot -f services/penpot/values.yaml \
 	    --show-only templates/backend-deployment.yml | $(PENPOT_ONEOFF) compat > "$$manifests"; \

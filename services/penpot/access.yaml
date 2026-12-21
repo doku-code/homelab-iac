@@ -45,7 +45,7 @@ spec:
 # Notification coordination and the MCP server's task routing only: transient by design (upstream: no replication
 # needed), so no volume and no persistence, as NetBox's. There is no central Valkey yet (TASK-072). The password
 # comes from the Secret penpot-valkey that `make penpot-secrets` writes; the URI the chart passes on is in the same
-# Secret. Upstream tests Valkey 8.1; 9.1 is validated before the first sync (docs/guides/penpot.md, runbook step 6).
+# Secret. Upstream tests Valkey 8.1; 9.1 is validated before the first sync (docs/guides/penpot.md, runbook step 8).
 apiVersion: apps/v1
 kind: Deployment
 metadata:

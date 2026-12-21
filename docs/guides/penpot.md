@@ -111,11 +111,19 @@ target prints no address.
 
 ### The administrator's address
 
-Penpot matches an OpenID sign-in to an existing profile **by its e-mail address** (`app.auth.oidc` in 2.20.0: the
-callback looks the profile up by the address Authentik sends, and signs it in when the address is reported verified).
-An Authentik account holding the local administrator's address would therefore sign in as the administrator. Give
-the administrator an address that no Authentik account holds, now or later; the address is not a secret, and it is
-not written to the repository or to OpenProject.
+Penpot matches an OpenID sign-in to an existing profile **by its e-mail address** (`app.auth.oidc` in 2.20.0, the
+callback handler). It looks the profile up by the `email` claim and signs an existing, unblocked profile in when one
+of these holds: the profile was created by this provider, it already carries the provider's properties, or the
+claims say `email_verified: true`. Otherwise the sign-in is refused (`auth-provider-not-allowed`).
+
+**What our Authentik sends.** The blueprint maps the scope `email` to Authentik's managed mapping
+`goauthentik.io/providers/oauth2/scope-email`, unchanged. That mapping is expected to send `email_verified: true` for
+every account, whether or not anyone checked the address. **Not verified from this repository**: the lead reads the
+live value before step 10, for example from the claims `make sso-check SSO_APPLICATIONS=penpot` obtains. If it is
+`true`, an Authentik account holding the local administrator's address would sign in **as the administrator**.
+
+Therefore give the administrator an address that no Authentik account holds, now or later. The address is not a
+secret, and it is written neither to the repository nor to OpenProject.
 
 ## Secrets
 
@@ -254,6 +262,16 @@ their own files. After real use, roll back a version only by restoring the datab
   `make authentik-deploy` reads it there), not in `/penpot`.
 - **The REPL for the local administrator** runs in a one-off pod instead of turning the flag on and off on the
   Deployment. The running backend never has it, and Argo CD sees no drift.
+- **Pod hardening is the chart's own.** Every component runs as a non-root user (1001), with no privilege escalation
+  and all capabilities dropped. Three things are not tightened:
+  - **No `seccompProfile`.** The kubelet's default (`Unconfined`) applies. The chart passes `podSecurityContext`
+    through as written, so `seccompProfile: {type: RuntimeDefault}` can be added for each component in `values.yaml`.
+    That changes the rendering, so it is left for a change that renders again (`make penpot-render`).
+  - **A writable root filesystem** (`readOnlyRootFilesystem: false`, the chart's default). The images were not tried
+    read-only. The frontend's nginx and the exporter's browser usually write temporary files, so tightening this
+    needs a test of each component with `emptyDir` volumes for those paths.
+  - **The service-account token is mounted.** The chart's ServiceAccount `penpot` has no RBAC binding and the chart
+    offers no value for `automountServiceAccountToken`, so the token grants only what an unbound account may do.
 
 ## Open items
 

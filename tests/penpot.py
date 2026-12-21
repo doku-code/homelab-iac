@@ -254,6 +254,8 @@ def make_targets(data):
     assert cleanup.index("logs deployment/penpot-compat-backend") < cleanup.index("delete namespace penpot-compat") < cleanup.index("database drop"), \
         "log saved, then the namespace (no restart loop on the shared cluster), then the database and role, pass or fail"
     assert '.local/penpot-compat/backend-' in compat
+    assert "timed out" in cleanup and cleanup.count("rc=1;") == 2, "a namespace that stays and a failed drop each fail the target"
+    assert 'out="$$(database drop 2>&1)"' in cleanup and 'printf \'%s\\n\' "$$out" >&2' in cleanup, "a failed drop shows Ansible's output"
     assert "5432/penpot?" not in compat and "username=penpot\\n" not in compat and "5432/$(PENPOT_COMPAT_DATABASE)?sslmode=require" in compat
     assert compat.count("create secret generic") == 3 and "penpot-s3" not in compat and "penpot-oidc" not in compat, \
         "secret key, database and Valkey only, throwaway values"
