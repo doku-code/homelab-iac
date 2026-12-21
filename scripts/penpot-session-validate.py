@@ -82,10 +82,24 @@ class Mcp:
 
     def run(self, code, session_id):
         _, text = self.tool("execute_code", {"code": code, **({"sessionId": session_id} if session_id else {})})
-        match = re.search(r"\{\"check\":.*\}", text.replace('\\"', '"'), re.S)
-        if not match:
+        # The tool answers {"result": <what the code returned>, "log": "..."}: the object that starts at {"check": is
+        # decoded alone (raw_decode), whatever follows it.
+        plain = text.replace('\\"', '"')
+        start = plain.find('{"check":')
+        if start < 0:
             raise RuntimeError(f"no result in the tool's answer: {text[:200]}")
-        return json.loads(match.group(0))["check"]
+        return json.JSONDecoder().raw_decode(plain, start)[0]["check"]
+
+    def on_page(self, page_id, session_id):
+        """Open the page and wait until it is the tab's current page (at most 20 s)."""
+        for _ in range(20):
+            seen = self.run(scratch_open(page_id), session_id)
+            if not seen["found"]:
+                raise RuntimeError("the scratch page is not in the file")
+            if seen["current"]:
+                return
+            time.sleep(1)
+        raise RuntimeError("the scratch page did not become the current page in 20 s")
 
 
 def cli(*args, check=True):
@@ -104,7 +118,8 @@ def sandboxed(account):
     for pid in pids:
         try:
             with open(f"/proc/{pid}/cmdline") as handle:
-                argv[pid] = handle.read().split("\0")
+                # Chromium rewrites its title: the arguments come separated by NUL or by spaces
+                argv[pid] = re.split(r"[\0 ]+", handle.read().strip("\0 "))
         except OSError:
             continue
     renderers = [pid for pid, a in argv.items() if "--type=renderer" in a]
@@ -127,8 +142,15 @@ def listening(uid):
     return [l for l in out.splitlines() if f" uid:{uid} " in l]
 
 
-SCRATCH_CREATE = f"""
+# penpot.openPage takes effect after the call returns: a page is opened in one call (scratch_open) and worked on in
+# the next, once it is the current page (Mcp.on_page waits for that). Shapes are made on the current page only.
+SCRATCH_PAGE = f"""
 const page = penpot.createPage(); page.name = "{SCRATCH}"; penpot.openPage(page);
+return JSON.stringify({{check: {{page: page.id}}}});
+"""
+
+SCRATCH_CREATE = f"""
+const page = penpot.currentPage;
 const board = penpot.createBoard(); board.name = "check-board"; board.resize(400, 300);
 const rect = penpot.createRectangle(); rect.name = "check-rect"; board.appendChild(rect);
 rect.fills = [{{ fillColor: "#3366ff", fillOpacity: 1 }}];
@@ -137,11 +159,18 @@ return JSON.stringify({{check: {{page: page.id, board: board.id, rect: rect.id, 
 """
 
 
+def scratch_open(page_id):
+    return f"""
+const page = penpot.currentFile.pages.find((p) => p.id === "{page_id}");
+if (page && penpot.currentPage.id !== page.id) penpot.openPage(page);
+return JSON.stringify({{check: {{found: Boolean(page), current: penpot.currentPage.id === "{page_id}"}}}});
+"""
+
+
 def scratch_read(ids):
     return f"""
-const page = penpot.currentFile.pages.find((p) => p.id === "{ids['page']}");
-if (!page) return JSON.stringify({{check: {{page: null}}}});
-penpot.openPage(page);
+const page = penpot.currentPage;
+if (page.id !== "{ids['page']}") return JSON.stringify({{check: {{page: null}}}});
 const rect = page.getShapeById("{ids['rect']}"), text = page.getShapeById("{ids['text']}");
 return JSON.stringify({{check: {{page: page.id, fill: rect && rect.fills[0] && rect.fills[0].fillColor,
   text: text && text.characters, board: Boolean(page.getShapeById("{ids['board']}"))}}}});
@@ -150,7 +179,8 @@ return JSON.stringify({{check: {{page: page.id, fill: rect && rect.fills[0] && r
 
 def scratch_change(ids):
     return f"""
-const page = penpot.currentFile.pages.find((p) => p.id === "{ids['page']}"); penpot.openPage(page);
+const page = penpot.currentPage;
+if (page.id !== "{ids['page']}") throw new Error("the scratch page is not the current page");
 page.getShapeById("{ids['rect']}").fills = [{{ fillColor: "#ff6633", fillOpacity: 1 }}];
 page.getShapeById("{ids['text']}").characters = "session check changed";
 return JSON.stringify({{check: {{changed: true}}}});
@@ -159,9 +189,14 @@ return JSON.stringify({{check: {{changed: true}}}});
 
 def scratch_remove(ids):
     return f"""
-const pages = penpot.currentFile.pages, page = pages.find((p) => p.id === "{ids['page']}");
-if (page) {{ penpot.openPage(pages.find((p) => p.id !== page.id)); page.remove(); }}
-return JSON.stringify({{check: {{removed: !penpot.currentFile.pages.some((p) => p.id === "{ids['page']}")}}}});
+const scratch = penpot.currentFile.pages.filter((p) => p.name === "{SCRATCH}");
+const keep = penpot.currentFile.pages.find((p) => p.name !== "{SCRATCH}");
+if (scratch.some((p) => p.id === penpot.currentPage.id)) {{
+  penpot.openPage(keep);
+  return JSON.stringify({{check: {{removed: false, left: scratch.length}}}});
+}}
+for (const p of scratch) p.remove();
+return JSON.stringify({{check: {{removed: !penpot.currentFile.pages.some((p) => p.name === "{SCRATCH}"), left: 0}}}});
 """
 
 
@@ -212,7 +247,11 @@ def main(argv):
 
     def round_trip():
         mcp = Mcp(key).open()
-        ids = mcp.run(SCRATCH_CREATE, state["a"]["sessionId"])
+        sid = state["a"]["sessionId"]
+        page = mcp.run(SCRATCH_PAGE, sid)["page"]
+        state["ids"] = {"page": page}
+        mcp.on_page(page, sid)
+        ids = mcp.run(SCRATCH_CREATE, sid)
         state["ids"] = ids
         before = mcp.run(scratch_read(ids), state["a"]["sessionId"])
         assert before["fill"].lower() == "#3366ff" and before["text"] == "session check", before
@@ -267,7 +306,8 @@ def main(argv):
             except Exception:  # the unit is restarting
                 status = {"tabs": []}
             tabs = {t["file"]: t for t in status["tabs"]}
-            if all(tabs.get(f, {}).get("state") == "ready" for f in (args.file_a, args.file_b)):
+            # After a failed run the supervisor restores one tab, the first saved (core.mjs, restorePlan): file A.
+            if tabs.get(args.file_a, {}).get("state") == "ready":
                 break
             if time.monotonic() > deadline:
                 raise AssertionError(f"not ready again after {args.recovery_timeout} s: {tabs}")
@@ -276,15 +316,24 @@ def main(argv):
         _, a = cli("connect", args.project, args.file_a)
         assert a["sessionId"] != state["a"]["sessionId"], "the session id did not change"
         state["a"] = a
+        assert args.file_b not in tabs, "the second tab was restored after a failed run"
+        cli("start", args.project, args.file_b)
         _, b = cli("connect", args.project, args.file_b)
         state["b"] = b
-        seen = Mcp(key).open().run(scratch_read(state["ids"]), a["sessionId"])
+        mcp = Mcp(key).open()
+        mcp.on_page(state["ids"]["page"], a["sessionId"])
+        seen = mcp.run(scratch_read(state["ids"]), a["sessionId"])
         assert seen["fill"].lower() == "#ff6633" and seen["text"] == "session check changed", seen
-        return f"both tabs ready again {took:.0f} s after the kill, new session ids, no lease; the change persisted"
+        return f"the first tab ready again {took:.0f} s after the kill, the second started again, new session ids, no lease; the change persisted"
 
     def cleanup():
         if "ids" in state:
-            removed = Mcp(key).open().run(scratch_remove(state["ids"]), state["a"]["sessionId"])
+            mcp = Mcp(key).open()
+            for _ in range(20):  # the first call leaves the scratch page, a later one removes every page of that name
+                removed = mcp.run(scratch_remove(state["ids"]), state["a"]["sessionId"])
+                if removed["removed"]:
+                    break
+                time.sleep(1)
             assert removed["removed"], "the scratch page is still there"
         for name in ("a", "b"):
             if name in state:
