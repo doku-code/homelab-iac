@@ -10,13 +10,13 @@ tags:
 - truenas
 - data-services
 editor: markdown
-date: '2026-12-09T00:00:00.000Z'
+date: '2026-12-20T00:00:00.000Z'
 dateCreated: '2026-12-04T00:00:00.000Z'
 ---
 
 # Garage
 
-> **ID:** GUIDE-garage · **Type:** guide · **Status:** current · **Updated:** 2026-12-09 · **Source:** Homelab/homelab-iac · commit [977bf5df0eee](https://git.doku-lab.net/Homelab/homelab-iac/src/commit/977bf5df0eeef506f3820f396340e2db0e591415/docs/guides/garage.md) · `docs/guides/garage.md` · [on main](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/docs/guides/garage.md)
+> **ID:** GUIDE-garage · **Type:** guide · **Status:** current · **Updated:** 2026-12-20 · **Source:** Homelab/homelab-iac · commit [cd3cb1285919](https://git.doku-lab.net/Homelab/homelab-iac/src/commit/cd3cb1285919093811a16db6abaf6963f98b4fe0/docs/guides/garage.md) · `docs/guides/garage.md` · [on main](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/docs/guides/garage.md)
 >
 > **Related:** [TASK-068 — Garage on TrueNAS: s3.doku-lab.net, scoped buckets and keys, compatibility and negative-access tests](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/tasks/TASK-068-garage-on-truenas-s3-doku-lab-net-scoped-buckets-and-keys-co.md) · [TASK-065 — Storage foundation on backup-pool: datasets, zvols and quotas as code, capacity monitoring](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/tasks/TASK-065-storage-foundation-on-backup-pool-datasets-zvols-and-quotas.md) · [TASK-070 — Backup and recovery integration: PostgreSQL, Plane, Forgejo, Phase, Authentik, Vaultwarden, NetBox, state](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/tasks/TASK-070-backup-and-recovery-integration-postgresql-plane-forgejo-pha.md) · [TASK-071 — Object-storage consolidation: Plane's bundled MinIO and other S3 consumers move to Garage](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/tasks/TASK-071-object-storage-consolidation-plane-s-bundled-minio-and-other.md) · [ADR-023: data services — PostgreSQL first, Garage for S3, central caches and brokers, explicit exceptions](/docs/decisions/adr-023-data-services-postgresql-first-on-the-shared-cluster-garage) · [ADR-020: recovery-critical services on their own guests outside k3s, behind an edge proxy pair](/docs/decisions/adr-020-recovery-critical-services-run-on-their-own-guests-outside-k) · [ADR-004: Secrets — Phase at runtime, SOPS + age for bootstrap](/docs/decisions/adr-004-secrets-phase-runtime-sops-bootstrap) · [Garage v2 admin API](/docs/reference/external/garage-v2-admin-api) · [Plane 1.5.1 on an external S3 store, and Garage v2.6.0's S3 API](/docs/reference/external/plane-1-5-1-external-s3-and-garage-s3-api) · [Plane Community Edition on k3s](/docs/guides/plane) · [Data services: inventory and consolidation](/docs/architecture/data-services) · [TrueNAS: metrics, alerts, apps and storage as files](/docs/guides/truenas-metrics-alerts-and-apps-as-files) · [Adding a service](/docs/guides/adding-a-service)
 
@@ -203,6 +203,28 @@ In order; each step says what it prints. Steps 1 to 3 assume TASK-065 created th
 3. The application reads `<PREFIX>_ACCESS_KEY_ID`/`_SECRET_ACCESS_KEY` from its store path (written to its
    Secret by its own Make target), endpoint and region as above.
 4. Its row in the [data-service inventory](/docs/architecture/data-services) names the bucket.
+
+### Quotas
+
+A bucket may carry a quota (`quota.max_size` in `services/garage/buckets.yaml`). `tests/garage.py` holds the sum of
+all quotas to **at most two thirds** of the layout's capacity (120 GiB: at most 80 GiB). Today the sum is exactly 80:
+`doku-pg-backup` 40, `openproject-attachments` 20, `penpot-assets` 20. A further quota, or a larger one, means lowering
+another first, or a decision to raise the bound.
+
+Why two thirds. The bound was one half when TASK-070 set it (commit `9b29c557c`). It kept room for the buckets without
+a quota (Plane's uploads at the time), not for an operational or recovery reason. #683 raised it so that Penpot's
+assets could get a cap instead of none. The operator approved the change on 2026-12-21 (#683), after the lead checked
+(read-only, the same day):
+
+- **120 GiB is usable capacity.** One node and replication factor 1 keep one copy per object. The layout's capacity is
+  the data dataset's quota, and Garage reported 116.9 of 120.0 GiB available for data.
+- **Actual use is small.** 2.94 GiB in all buckets, nearly all of it `doku-pg-backup` (1,161 objects).
+- **The PostgreSQL backups fit their quota widely.** Two weeks after the first backup the repository used 7 % of its
+  40 GiB; the sizing rule of the [PostgreSQL backups guide](/docs/guides/postgresql-backups) (peak under 32 GiB) holds.
+- **A capped bucket protects the backups better** than an uncapped one beside them.
+
+The third left over (40 GiB) is for buckets without a quota (today the two self-test buckets) and for headroom. The
+test still rejects more than two thirds.
 
 Removing a grant, a key or a bucket is never done by the script (it lists them as "left alone"): with the
 admin token, `garage bucket deny`, `garage key delete` or `garage bucket delete` in the app's shell (TrueNAS →

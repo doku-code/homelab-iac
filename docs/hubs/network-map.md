@@ -16,7 +16,7 @@ dateCreated: '2026-11-25T00:00:00.000Z'
 
 # Network and names
 
-> **ID:** GUIDE-map-network · **Type:** guide · **Status:** current · **Updated:** 2026-11-25 · **Source:** Homelab/homelab-iac · commit [ed901fd4bb26](https://git.doku-lab.net/Homelab/homelab-iac/src/commit/ed901fd4bb267a3051d87930f5824bde06b80cb7/docs/hubs/network-map.md) · `docs/hubs/network-map.md` · [on main](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/docs/hubs/network-map.md)
+> **ID:** GUIDE-map-network · **Type:** guide · **Status:** current · **Updated:** 2026-11-25 · **Source:** Homelab/homelab-iac · commit [f65a191d4c08](https://git.doku-lab.net/Homelab/homelab-iac/src/commit/f65a191d4c082c18e694ff03982ddbad2b918161/docs/hubs/network-map.md) · `docs/hubs/network-map.md` · [on main](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/docs/hubs/network-map.md)
 >
 > **Related:** [Infrastructure inventory](/docs/reference/infrastructure-inventory) · [ADR-016: NetBox is the inventory and IPAM source of truth, populated from Git and read-only discovery](/docs/decisions/adr-016-netbox-is-the-inventory-and-ipam-source-of-truth-populated-f)
 
@@ -64,6 +64,7 @@ is the file that names the host for Traefik.
 | `netbox.doku-lab.net` | 192.168.0.45 | Traefik on k3s (shared address) | [`services/netbox/access.yaml`](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/services/netbox/access.yaml) |
 | `openproject.doku-lab.net` | 192.168.0.45 | Traefik on k3s (shared address) | [`services/openproject/access.yaml`](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/services/openproject/access.yaml) |
 | `pbs.doku-lab.net` | 192.168.0.21 |  |  |
+| `penpot.doku-lab.net` | 192.168.0.45 | Traefik on k3s (shared address) | [`services/penpot/access.yaml`](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/services/penpot/access.yaml) |
 | `pfsense.doku-lab.net` | 192.168.0.21 |  |  |
 | `phase.doku-lab.net` | 192.168.0.21 |  |  |
 | `plex.doku-lab.net` | 192.168.0.21 |  |  |

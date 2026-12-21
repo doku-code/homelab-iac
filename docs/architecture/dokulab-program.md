@@ -13,13 +13,13 @@ tags:
 - plane
 - wiki
 editor: markdown
-date: '2026-12-11T00:00:00.000Z'
+date: '2026-12-20T00:00:00.000Z'
 dateCreated: '2026-12-04T00:00:00.000Z'
 ---
 
 # DokuLab engineering program
 
-> **ID:** ARCH-dokulab-program · **Type:** architecture · **Status:** current · **Updated:** 2026-12-11 · **Source:** Homelab/homelab-iac · commit [ed24707ccc92](https://git.doku-lab.net/Homelab/homelab-iac/src/commit/ed24707ccc92826fe0e928029d3ebba425859cd5/docs/architecture/dokulab-program.md) · `docs/architecture/dokulab-program.md` · [on main](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/docs/architecture/dokulab-program.md)
+> **ID:** ARCH-dokulab-program · **Type:** architecture · **Status:** current · **Updated:** 2026-12-20 · **Source:** Homelab/homelab-iac · commit [46ef6dbd1b36](https://git.doku-lab.net/Homelab/homelab-iac/src/commit/46ef6dbd1b3685b39012b865261035a304b928d1/docs/architecture/dokulab-program.md) · `docs/architecture/dokulab-program.md` · [on main](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/docs/architecture/dokulab-program.md)
 >
 > **Related:** [ADR-021: autonomous engineering program, standing authorization and repository organizations](/docs/decisions/adr-021-autonomous-engineering-program-standing-authorization-approv) · [ADR-022 — Plane owns the work state of program tasks; Git keeps their definition (proposal)](/docs/decisions/adr-022-plane-owns-the-work-state-of-program-tasks-git-keeps-their-d) · [Engineering orchestration](/docs/guides/engineering-orchestration) · [Plane Community Edition on k3s](/docs/guides/plane) · [OpenProject Community Edition](/docs/guides/openproject) · [Project agent contract](/docs/guides/agent-worker-rules) · [Wiki.js documentation portal](/docs/guides/wiki) · [Target homelab platform architecture](/docs/architecture/platform) · [M016 — Engineering orchestration and the modular platform program](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/milestones/M016-engineering-orchestration-and-the-modular-platform-program.md) · [M017 — Engineering infrastructure: Forgejo organizations, package publication, Renovate and Plane](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/milestones/M017-engineering-infrastructure-forgejo-organizations-package-pub.md) · [M018 — Automation SDK foundation](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/milestones/M018-automation-sdk-foundation.md) · [M019 — First operational workflow: a disposable Linux VM end to end](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/milestones/M019-first-operational-workflow-a-disposable-linux-vm-end-to-end.md) · [M020 — Independent sandbox consumer](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/milestones/M020-independent-sandbox-consumer.md) · [M021 — Incremental homelab adoption of the SDKs](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/milestones/M021-incremental-homelab-adoption-of-the-sdks.md) · [M022 — Advanced infrastructure engineering](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/milestones/M022-advanced-infrastructure-engineering.md) · [ADR-004: Secrets — Phase at runtime, SOPS + age for bootstrap](/docs/decisions/adr-004-secrets-phase-runtime-sops-bootstrap) · [ADR-005: Windmill over a versioned service catalog](/docs/decisions/adr-005-windmill-service-catalog) · [ADR-011: k3s first, Argo CD for GitOps, Headlamp for administration](/docs/decisions/adr-011-k3s-first-argocd-headlamp) · [ADR-016: NetBox is the inventory and IPAM source of truth, populated from Git and read-only discovery](/docs/decisions/adr-016-netbox-is-the-inventory-and-ipam-source-of-truth-populated-f) · [ADR-017: Authentik is the single sign-on of the platform, declared in Git, never a bootstrap dependency](/docs/decisions/adr-017-authentik-is-the-single-sign-on-of-the-platform-declared-in) · [ADR-020: recovery-critical services on their own guests outside k3s, behind an edge proxy pair](/docs/decisions/adr-020-recovery-critical-services-run-on-their-own-guests-outside-k)
 
@@ -88,6 +88,8 @@ flowchart LR
   OpenProject Community Edition (`https://openproject.doku-lab.net`, TASK-092, [guide](/docs/guides/openproject)) is
   the operational backlog since the cutover (TASK-097); Plane is decommissioned
   ([TASK-126](/docs/guides/plane-decommissioning)).
+  Penpot (`https://penpot.doku-lab.net`, #683, [guide](/docs/guides/penpot)) is the shared design platform of the
+  operator and the agents; its MCP server is deployed with it, and how agents use it is #684.
 
 ## Projects and collaboration in OpenProject
 

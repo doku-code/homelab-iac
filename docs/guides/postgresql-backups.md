@@ -12,13 +12,13 @@ tags:
 - garage
 - recovery
 editor: markdown
-date: '2026-12-05T00:00:00.000Z'
+date: '2026-12-20T00:00:00.000Z'
 dateCreated: '2026-12-05T00:00:00.000Z'
 ---
 
 # PostgreSQL backups
 
-> **ID:** GUIDE-postgresql-backups · **Type:** guide · **Status:** current · **Updated:** 2026-12-05 · **Source:** Homelab/homelab-iac · commit [54b4cc0e971c](https://git.doku-lab.net/Homelab/homelab-iac/src/commit/54b4cc0e971cc01b42abde1f04c1f748189d82c7/docs/guides/postgresql-backups.md) · `docs/guides/postgresql-backups.md` · [on main](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/docs/guides/postgresql-backups.md)
+> **ID:** GUIDE-postgresql-backups · **Type:** guide · **Status:** current · **Updated:** 2026-12-20 · **Source:** Homelab/homelab-iac · commit [cd3cb1285919](https://git.doku-lab.net/Homelab/homelab-iac/src/commit/cd3cb1285919093811a16db6abaf6963f98b4fe0/docs/guides/postgresql-backups.md) · `docs/guides/postgresql-backups.md` · [on main](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/docs/guides/postgresql-backups.md)
 >
 > **Related:** [TASK-070 — Backup and recovery integration: PostgreSQL, Plane, Forgejo, Phase, Authentik, Vaultwarden, NetBox, state](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/tasks/TASK-070-backup-and-recovery-integration-postgresql-plane-forgejo-pha.md) · [ADR-015: PostgreSQL runs on three Patroni VMs outside k3s](/docs/decisions/adr-015-postgresql-runs-on-three-patroni-vms-outside-k3s) · [ADR-023: data services — PostgreSQL first, Garage for S3, central caches and brokers, explicit exceptions](/docs/decisions/adr-023-data-services-postgresql-first-on-the-shared-cluster-garage) · [ADR-024: Proxmox Backup Server on TrueNAS, client-side encryption, the cluster side as a controlled operation](/docs/decisions/adr-024-backups-go-to-proxmox-backup-server-on-truenas-without-clien) · [ADR-004: Secrets — Phase at runtime, SOPS + age for bootstrap](/docs/decisions/adr-004-secrets-phase-runtime-sops-bootstrap) · [ADR-012: External NVMe-backed Kubernetes storage, TrueNAS for backups, Ceph later](/docs/decisions/adr-012-external-nvme-storage-truenas-backups) · [Backup and recovery](/docs/architecture/backup-and-recovery) · [Garage](/docs/guides/garage) · [pgBackRest 2.60: S3 repository on Garage, encryption and Patroni](/docs/reference/external/pgbackrest-2-60-s3-repository-on-garage-encryption-and-patro)
 
@@ -98,7 +98,9 @@ make postgresql-backup-size
 and after the first week from `make postgresql-backup-info` (each backup's repository size, the WAL range) or the
 metrics `pgbackrest_backup_last_repository_bytes`. If `peak` exceeds 32 GiB: first `pgbackrest_retention_full: 1`
 (6 to 7 days of recovery, a third less), then a larger quota in `services/garage/buckets.yaml` at the expense of the
-other consumers (record the arithmetic in TASK-070).
+other consumers (record the arithmetic in TASK-070). The quotas together may take at most two thirds of Garage's
+120 GiB, and since #683 they take exactly that, so a larger quota here means a smaller one elsewhere
+([Garage guide, Quotas](/docs/guides/garage#quotas)).
 
 ## Key custody and recovery
 

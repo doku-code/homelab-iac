@@ -10,13 +10,13 @@ tags:
 - kubernetes
 - etcd
 editor: markdown
-date: '2026-12-12T00:00:00.000Z'
+date: '2026-12-20T00:00:00.000Z'
 dateCreated: '2026-12-07T00:00:00.000Z'
 ---
 
 # Alerts: what fires, what to read first
 
-> **ID:** GUIDE-alerts · **Type:** guide · **Status:** current · **Updated:** 2026-12-12 · **Source:** Homelab/homelab-iac · commit [264c04d1d471](https://git.doku-lab.net/Homelab/homelab-iac/src/commit/264c04d1d47173836aec7a1f0962db2877ecc8cd/docs/guides/alerts.md) · `docs/guides/alerts.md` · [on main](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/docs/guides/alerts.md)
+> **ID:** GUIDE-alerts · **Type:** guide · **Status:** current · **Updated:** 2026-12-20 · **Source:** Homelab/homelab-iac · commit [46ef6dbd1b36](https://git.doku-lab.net/Homelab/homelab-iac/src/commit/46ef6dbd1b3685b39012b865261035a304b928d1/docs/guides/alerts.md) · `docs/guides/alerts.md` · [on main](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/docs/guides/alerts.md)
 >
 > **Related:** [ADR-020: recovery-critical services on their own guests outside k3s, behind an edge proxy pair](/docs/decisions/adr-020-recovery-critical-services-run-on-their-own-guests-outside-k) · [Firewall log pipeline](/docs/guides/firewall-log-pipeline) · [Name resolution on guests](/docs/guides/name-resolution-on-guests) · [Tracing a failed request](/docs/guides/tracing-a-failed-request) · [TASK-104 — Automated accessibility verification: synthetic checks of every user-facing URL (DNS, TLS, expected response or login redirect) with alerts and an overview](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/tasks/TASK-104-automated-accessibility-verification-synthetic-checks-of-eve.md)
 
@@ -219,6 +219,7 @@ A rule on a series that is gone is silent, not firing. `KubernetesMetricsSourceM
 | `KubernetesMetricsSourceMissing` | yes: it is the alert for it |
 | `OpenProjectWorkerUnavailable` | no |
 | `OpenProjectSeederFailed` | no |
+| `PenpotMetricsMissing` | no (it asks for the Deployment first) |
 | `VolumeAlmostFull` | yes (kubelet) |
 | `CiliumAgentDown` | yes (Cilium) |
 | `CiliumNodeUnreachable` | yes (Cilium) |
