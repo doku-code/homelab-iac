@@ -11,12 +11,16 @@ and writes no credential: the environment keeps its references to the Secrets (s
 
 compat: the namespace penpot-compat with its own Valkey (the Deployment and Service of services/penpot/access.yaml,
 the same pinned image) and the backend as Deployment penpot-compat-backend: assets on an emptyDir (the backend never
-touches Garage), the MCP and OIDC flags kept (they change nothing at start-up), a readiness probe on /readyz. Its
-migrations run against the database the Secret penpot-database names (docs/guides/penpot.md, runbook step 6).
+touches Garage), a readiness probe on /readyz. Only three Secrets are read there, penpot-secrets, penpot-database and
+penpot-valkey (make penpot-compat writes them with throwaway values and the disposable database penpot_compat): every
+other Secret reference (the Garage key, the OIDC client) is left out, and the backend's OIDC settings with it. Its
+migrations run against the database the Secret penpot-database names (docs/guides/penpot.md, runbook step 8).
 
 admin: Pod penpot-admin-once in penpot with the backend's environment plus the flag enable-prepl-server, which opens
-the REPL manage.py talks to on localhost:6063 inside this pod only (never the Deployment's). Labelled
-penpot-admin, not penpot-backend: no Service sends traffic to it; the Valkey's policy admits it.
+the REPL manage.py talks to, bound to localhost:6063 (PENPOT_PREPL_HOST set explicitly) inside this pod only, never
+the Deployment's. Labelled instance penpot-oneoff, name penpot-admin: outside the release, so the release-internal
+policy neither admits it to the release's pods nor anything to it, and no Service sends traffic to it; the Valkey's
+policy admits it by those two labels.
 """
 import copy
 import json
@@ -28,6 +32,8 @@ import yaml
 ROOT = Path(__file__).resolve().parents[1]
 ACCESS = ROOT / "services/penpot/access.yaml"
 COMPAT_NAMESPACE = "penpot-compat"
+COMPAT_SECRETS = {"penpot-secrets", "penpot-database", "penpot-valkey"}
+ONEOFF_LABELS = {"app.kubernetes.io/instance": "penpot-oneoff", "app.kubernetes.io/name": "penpot-admin"}
 READYZ = {"httpGet": {"path": "/readyz", "port": "http"}, "periodSeconds": 10}
 
 
@@ -67,6 +73,11 @@ def get_env(container, name):
     return None
 
 
+def secret_of(item):
+    """The Secret an environment entry reads, or None for a literal or another source."""
+    return ((item.get("valueFrom") or {}).get("secretKeyRef") or {}).get("name")
+
+
 def add_flag(container, flag):
     flags = get_env(container, "PENPOT_FLAGS")
     if flags is None:
@@ -94,7 +105,9 @@ def compat(deployment):
     (container,) = spec["containers"]
     set_env(container, "PENPOT_OBJECTS_STORAGE_BACKEND", "fs")
     set_env(container, "PENPOT_OBJECTS_STORAGE_FS_DIRECTORY", "/opt/data/assets")
-    container["env"] = [e for e in env_list(container) if not e["name"].startswith("PENPOT_OBJECTS_STORAGE_S3_")]
+    container["env"] = [e for e in env_list(container) if not e["name"].startswith("PENPOT_OBJECTS_STORAGE_S3_")
+                        and secret_of(e) in COMPAT_SECRETS | {None}]
+    container.pop("envFrom", None)
     container["readinessProbe"] = READYZ
     spec["volumes"] = [{"name": "app-data", "emptyDir": {}}] + [v for v in spec.get("volumes") or [] if v["name"] != "app-data"]
     spec["automountServiceAccountToken"] = False
@@ -115,6 +128,7 @@ def admin(deployment):
     spec = pod_template(deployment)
     (container,) = spec["containers"]
     add_flag(container, "enable-prepl-server")
+    set_env(container, "PENPOT_PREPL_HOST", "localhost")
     container["readinessProbe"] = READYZ
     container.pop("startupProbe", None)
     container.pop("livenessProbe", None)
@@ -123,7 +137,7 @@ def admin(deployment):
     pod = {
         "apiVersion": "v1", "kind": "Pod",
         "metadata": {"name": "penpot-admin-once", "namespace": namespace,
-                     "labels": {"app.kubernetes.io/instance": "penpot", "app.kubernetes.io/name": "penpot-admin"}},
+                     "labels": dict(ONEOFF_LABELS)},
         "spec": spec,
     }
     return [pod]

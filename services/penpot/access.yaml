@@ -202,6 +202,9 @@ spec:
         - podSelector:
             matchExpressions:
               - {key: app.kubernetes.io/instance, operator: In, values: [penpot]}
-              - {key: app.kubernetes.io/name, operator: In, values: [penpot-backend, penpot-exporter, penpot-mcp, penpot-admin]}
+              - {key: app.kubernetes.io/name, operator: In, values: [penpot-backend, penpot-exporter, penpot-mcp]}
+        # The local administrator's one-off pod (make penpot-admin, scripts/penpot-oneoff.py): outside the release.
+        - podSelector:
+            matchLabels: {app.kubernetes.io/instance: penpot-oneoff, app.kubernetes.io/name: penpot-admin}
       ports:
         - {protocol: TCP, port: 6379}

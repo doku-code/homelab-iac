@@ -9,7 +9,7 @@ created: 2026-12-20
 updated: 2026-12-20
 tags: [guide, penpot, k3s, argocd, postgresql, garage, valkey, authentik, oidc, mcp]
 topics: [penpot, design, k3s, argocd, postgresql, garage, s3, valkey, secrets, sign-in, oidc, invitations, mcp, upgrade]
-source_paths: [services/penpot/values.yaml, services/penpot/access.yaml, services/argocd/apps/penpot.yaml, services/authentik/blueprints/homelab-penpot.yaml, scripts/penpot-oneoff.py, services/garage/buckets.yaml, ansible/vars/postgresql-apps.yml, tests/penpot.py]
+source_paths: [services/penpot/values.yaml, services/penpot/access.yaml, services/argocd/apps/penpot.yaml, services/authentik/blueprints/homelab-penpot.yaml, scripts/penpot-oneoff.py, ansible/playbooks/penpot-compat-database.yml, services/garage/buckets.yaml, ansible/vars/postgresql-apps.yml, tests/penpot.py]
 related: [ADR-011, ADR-017, ADR-021, ADR-023, GUIDE-openproject, GUIDE-garage]
 ---
 
@@ -102,16 +102,26 @@ When an SMTP relay exists, set `config.smtp` (host, port, a Secret for the crede
 | the local administrator | forgot or lost the password | `scripts/secrets.py run /penpot -- make penpot-admin PENPOT_ADMIN_APPROVED=yes PENPOT_ADMIN_ACTION=reset PENPOT_ADMIN_EMAIL=<address>` sets the password again to the value in `/penpot`. To use another password, change `PENPOT_ADMIN_PASSWORD` in the store first |
 
 `make penpot-admin` starts a one-off pod with the backend's own environment and the REPL that `manage.py` needs
-(`enable-prepl-server`, on `localhost:6063` inside that pod only), runs `manage.py create-profile` or `update-profile`
-with the password on its standard input, and removes the pod, also on a failure. The running backend never gets the
-REPL. The pod is built by [`scripts/penpot-oneoff.py`](../../scripts/penpot-oneoff.py) `admin` from the live
-`penpot-backend` Deployment.
+(`enable-prepl-server`, bound to `localhost:6063` by `PENPOT_PREPL_HOST` inside that pod only; the pod is labelled
+outside the release, so no other pod of it reaches the pod and it reaches only Valkey among them), runs `manage.py
+create-profile` or `update-profile` with the password on its standard input, and removes the pod, also on a failure.
+The running backend never gets the REPL. The pod is built by
+[`scripts/penpot-oneoff.py`](../../scripts/penpot-oneoff.py) `admin` from the live `penpot-backend` Deployment. The
+target prints no address.
+
+### The administrator's address
+
+Penpot matches an OpenID sign-in to an existing profile **by its e-mail address** (`app.auth.oidc` in 2.20.0: the
+callback looks the profile up by the address Authentik sends, and signs it in when the address is reported verified).
+An Authentik account holding the local administrator's address would therefore sign in as the administrator. Give
+the administrator an address that no Authentik account holds, now or later; the address is not a secret, and it is
+not written to the repository or to OpenProject.
 
 ## Secrets
 
 | Store path | Name | Created by | Used as |
 |---|---|---|---|
-| `/penpot` | `PENPOT_SECRET_KEY` | `make penpot-secrets-init` | Secret `penpot-secrets` key `secret-key`: signs sessions and tokens; restore it with the database |
+| `/penpot` | `PENPOT_SECRET_KEY` | `make penpot-secrets-init` (512 bits: 128 hexadecimal characters) | Secret `penpot-secrets` key `secret-key`: signs sessions and tokens; restore it with the database |
 | `/penpot` | `PENPOT_VALKEY_PASSWORD` | `make penpot-secrets-init` | Secret `penpot-valkey` (`password`, and inside `uri`) |
 | `/penpot` | `PENPOT_ADMIN_PASSWORD` | `make penpot-secrets-init` (mixed characters) | the local administrator, `make penpot-admin` only; never in the cluster |
 | `/penpot` | `PENPOT_ASSETS_ACCESS_KEY_ID`, `PENPOT_ASSETS_SECRET_ACCESS_KEY` | `make garage-buckets-apply` | Secret `penpot-s3` |
@@ -125,22 +135,23 @@ never contain it.
 
 ## Deployment runbook
 
-The lead runs these on the workstation from the main checkout after the merge, in this order. Each mutating target
-refuses without its approval variable. Record the observed output of each step on #683. **No first sync (step 9)
-before step 8 passed and its result is recorded** (the operator's condition, #695).
+Step 1 belongs to the change itself, before the merge. The lead runs the others on the workstation from the main
+checkout after the merge, in this order. Each mutating target refuses without its approval variable. Record the
+observed output of each step on #683; no output names a person's address. **No first sync (step 9) before step 8
+passed and its result is recorded** (the operator's condition, #695).
 
 | # | Step | Command | Expected |
 |---|---|---|---|
-| 1 | Offline checks and the rendering | `make penpot-render` (helm and the chart download, no cluster), commit `tests/fixtures/penpot/rendered.yaml` if it changed, then `make penpot-check` | `wrote tests/fixtures/penpot/rendered.yaml`; then `PASS: Penpot pinned (chart 1.17.0, five images of 2.20.0 by digest), …` with no `SKIPPED` line. The check confirms five Deployments, the MCP locations in the frontend, no PVC and no credential in the rendering. Where helm is installed it also renders live and requires the same result |
+| 1 | Offline checks and the rendering, **before the merge** | the rendering `tests/fixtures/penpot/rendered.yaml` is committed with the change (`make penpot-render`: helm and the chart download, no cluster; again after any change of the values or the chart pin); `make penpot-check` on the candidate | `PASS: Penpot pinned (chart 1.17.0, five images of 2.20.0 by digest), …`; where helm is installed no `SKIPPED` line, since it also renders live and requires the committed result. The check confirms five Deployments, the MCP locations in the frontend, no PVC and no credential in the rendering, and runs `scripts/penpot-oneoff.py` on the rendered backend |
 | 2 | Generated secrets | `make penpot-secrets-init PENPOT_SECRETS_INIT_APPROVED=yes` | `PG_APP_PENPOT_PASSWORD`, `PENPOT_SECRET_KEY`, `PENPOT_VALKEY_PASSWORD` and `PENPOT_ADMIN_PASSWORD` reported as created (or already present); no value printed |
 | 3 | Database and role | `scripts/secrets.py run /postgresql -- make postgresql-configure POSTGRESQL_CONFIGURE_APPROVED=yes` | Ansible's recap with `failed=0`; the role `penpot` (not a superuser) and the database `penpot` created on the first run, `ok` on later ones. No extension |
-| 4 | Garage key and bucket | `scripts/secrets.py run /garage -- make garage-buckets-plan`, then `… make garage-buckets-apply GARAGE_APPLY_APPROVED=yes`, then the plan again | the plan lists `key penpot-assets: would create; its secret goes to /penpot as PENPOT_ASSETS_ACCESS_KEY_ID and PENPOT_ASSETS_SECRET_ACCESS_KEY` and the bucket `penpot-assets` with `read, write` for that key; after the apply the plan prints `Garage matches services/garage/buckets.yaml` (exit 0). No quota ([open items](#open-items)) |
+| 4 | Garage key and bucket | `scripts/secrets.py run /garage -- make garage-buckets-plan`, then `… make garage-buckets-apply GARAGE_APPLY_APPROVED=yes`, then the plan again | the plan lists `key penpot-assets: would create; its secret goes to /penpot as PENPOT_ASSETS_ACCESS_KEY_ID and PENPOT_ASSETS_SECRET_ACCESS_KEY` and the bucket `penpot-assets` with `read, write` for that key; `bucket penpot-assets: would set the quota to {"maxSize": 21474836480, "maxObjects": null}` (20 GiB, a starting value); after the apply the plan prints `Garage matches services/garage/buckets.yaml` (exit 0) |
 | 5 | Authentik | `make authentik-secrets AUTHENTIK_SECRETS_APPROVED=yes`, then `scripts/secrets.py run /authentik /postgresql -- make authentik-deploy AUTHENTIK_DEPLOY_APPROVED=yes` | `SSO_PENPOT_CLIENT_SECRET` created in `/authentik`; the deploy ends with every blueprint applied, `Homelab - Penpot` among them; the application `penpot` and the group `penpot-users` exist |
 | 6 | DNS | `scripts/secrets.py run /dns -- make dns-configure-plan`, then `scripts/secrets.py run /dns -- make dns-configure DNS_CONFIGURE_APPROVED=yes` | before: only `penpot.doku-lab.net` differs between `ansible/vars/dns.yml` and what `dig @192.168.0.70` / `@192.168.0.71` answer; after: `dig +short penpot.doku-lab.net @192.168.0.70` prints `192.168.0.45`, the same at `.71` |
 | 7 | Argo CD project | `make argocd-access ARGOCD_ACCESS_APPROVED=yes` | `appproject.argoproj.io/platform configured`; `kubectl --context doku-lab -n argocd get appproject platform -o jsonpath='{.spec.sourceRepos}'` lists `https://helm.penpot.app`. From the main checkout only: the file holds every project's whole list |
-| 8 | **Compatibility check** (PostgreSQL 18, Valkey 9.1) | `scripts/secrets.py run /penpot /postgresql /authentik -- make penpot-compat PENPOT_COMPAT_APPROVED=yes` | `secrets … applied in penpot-compat`; both rollouts succeed (the backend within 10 minutes: it runs every migration); `valkey_version:9.1.3`; `connected_clients:` at least 2; the backend's log lines about migrations with no `error`; the last line `penpot-compat: PASS, …`. The namespace `penpot-compat` is removed. See [below](#the-compatibility-check) |
+| 8 | **Compatibility check** (PostgreSQL 18, Valkey 9.1), disposable | `make penpot-compat PENPOT_COMPAT_APPROVED=yes` (no store path: every value is generated for the run) | Ansible's recap of the creation with `failed=0`; `secrets penpot-secrets penpot-database penpot-valkey applied in penpot-compat (throwaway values)`; both rollouts succeed (the backend within 10 minutes: it runs every migration); `valkey_version:9.1.3`; `connected_clients:` at least 2; the backend's log lines about migrations with no `error`; `penpot-compat: PASS, …`; then `the backend's log is in .local/penpot-compat/…` and `namespace penpot-compat removed, database and role penpot_compat dropped`. See [below](#the-compatibility-check) |
 | 9 | First sync | `scripts/secrets.py run /penpot /postgresql /authentik -- make penpot-deploy PENPOT_DEPLOY_APPROVED=yes`, then `make penpot-status` | the preflight line, `secrets … applied in penpot`, the application created, then Argo CD's wait reports `Synced Healthy`. `penpot-status`: `application penpot: Synced Healthy`; backend, frontend, exporter, mcp and valkey `1/1`, admin console `0/0`; `sign-in page: HTTP 200`; `backend readiness (/readyz through the route): HTTP 200` |
-| 10 | Local administrator | `scripts/secrets.py run /penpot -- make penpot-admin PENPOT_ADMIN_APPROVED=yes PENPOT_ADMIN_EMAIL=<address>` | `pod/penpot-admin-once created`, `condition met`, then `penpot-admin: create done for <address>; the one-off pod is removed`. Signing in with that address and the password from `/penpot` opens the dashboard |
+| 10 | Local administrator | `scripts/secrets.py run /penpot -- make penpot-admin PENPOT_ADMIN_APPROVED=yes PENPOT_ADMIN_EMAIL=<address>`, with an address **no Authentik account holds** ([why](#the-administrators-address)) | `pod/penpot-admin-once created`, `pod/penpot-admin-once condition met`, then `penpot-admin: create done for the local administrator; the one-off pod is removed` (the address is not printed). Signing in with that address and the password from `/penpot` opens the dashboard |
 | 11 | A person's first OIDC sign-in | the operator, in a browser: *OpenID* on the sign-in page, with an account in `penpot-users`; then `scripts/secrets.py run /authentik -- make sso-check SSO_APPLICATIONS=penpot` | the browser lands on the dashboard with a new profile; `sso-check` prints the profile's address for `penpot`. A team invitation of that address from the administrator's team adds them at once ([onboarding](#a-new-person)) |
 | 12 | Assets survive a restart | upload an image to a file, `kubectl --context doku-lab -n penpot rollout restart deployment/penpot-backend`, reload the file | the image is still there; `make garage-buckets-plan` still clean |
 | 13 | Dashboard card | Argo CD syncs the application `homepage` from main (card, status line) | card *Penpot* in *Services*, status line green (`/readyz`) |
@@ -152,18 +163,22 @@ before step 8 passed and its result is recorded** (the operator's condition, #69
 The operator's condition before the first sync (#695): Penpot 2.20.0's migrations and start-up must be validated
 against the shared PostgreSQL 18 and against Valkey 9.1 (upstream tests 8.1) on disposable resources.
 
-- **What it runs.** `make penpot-compat` renders the chart's backend Deployment with our values. It turns that
-  Deployment into a one-off with [`scripts/penpot-oneoff.py`](../../scripts/penpot-oneoff.py) `compat`, in the namespace
-  `penpot-compat`, with its own copy of the Valkey from `access.yaml`. The copy uses local file storage instead of
-  Garage, has no service account, and is ready when `/readyz` answers. The backend runs against the database
-  `penpot`.
-- **The database.** It is not a separate database: it is the real `penpot`, empty before the first sync. Its
-  migrations stay applied, and the first sync finds them done.
-- **On a PASS**, the namespace is removed.
-- **On a FAIL**, the namespace stays for inspection (`kubectl --context doku-lab -n penpot-compat logs
-  deployment/penpot-compat-backend`). If the database is half migrated, drop it on the leader as `postgres`
-  (`dropdb penpot`), then run step 3 again, which recreates it empty. Remove the namespace with
-  `kubectl --context doku-lab delete namespace penpot-compat`. Record the failure on #683 and do not run step 9.
+- **The database.** A role and a database `penpot_compat`, created on the primary for the check by
+  [`ansible/playbooks/penpot-compat-database.yml`](../../ansible/playbooks/penpot-compat-database.yml) (the access of
+  `make postgresql-configure`: the members' local socket) and dropped at its end, pass or fail. The role is an
+  application login, so the existing rule `hostssl sameuser +app` admits it to its own database only; no `pg_hba`
+  change. Its password is generated for the run and never stored. The target refuses any other database name: the
+  database `penpot` is never touched, and the first sync (step 9) runs the migrations on it, empty.
+- **What runs in the cluster.** The chart's backend Deployment rendered with our values, turned into a one-off by
+  [`scripts/penpot-oneoff.py`](../../scripts/penpot-oneoff.py) `compat`, in the namespace `penpot-compat`, with its own
+  copy of the Valkey from `access.yaml`. It reads three Secrets with throwaway values (secret key, database, Valkey);
+  no Garage key and no OIDC client reach that namespace. Assets go to local storage, there is no service account, and
+  the pod is ready when `/readyz` answers.
+- **At the end, pass or fail**: the backend's log is saved to `.local/penpot-compat/backend-<time>.log`, the namespace
+  is removed (no restart loop stays against the shared PostgreSQL), then the database and the role are dropped. If the
+  drop itself fails (the members unreachable at that moment), the target says so and exits 1:
+  `make penpot-compat-drop PENPOT_COMPAT_APPROVED=yes` drops them later.
+- **On a FAIL**: read the saved log, record the failure on #683, and do not run step 9.
 
 ## Upgrade
 
@@ -179,8 +194,9 @@ and admin console are one release, and the MCP plugin warns on a version mismatc
    Migrations run when the new backend starts, and there is no way down except a restore.
 4. Merge. Argo CD syncs, the backend runs its migrations at start-up, then `make penpot-status`.
 
-A minor version that adds migrations may also need `make penpot-compat` first, with the new pins, if the release notes
-mention PostgreSQL or Valkey requirements.
+When the release notes name new PostgreSQL or Valkey requirements, run `make penpot-compat` on the branch with the new
+pins before merging: it runs the new version's migrations on a fresh disposable database, never on `penpot`. It proves
+the start-up on our versions, not the migration of the existing data; the backup of step 3 is the way back for that.
 
 ## Resources
 
@@ -232,22 +248,22 @@ their own files. After real use, roll back a version only by restoring the datab
 - **No frontend probe.** The chart has no probe value for the frontend; the route's probe and `/readyz` stand in.
 - **Machine path `/readyz`**, not `/api/`. `/readyz` answers without a session and checks the backend and its database
   through the frontend; a path under `/api/` that answers without a session was not established offline.
-- **No Garage quota.** The sum of the quotas may not exceed half of Garage's 120 GiB (`tests/garage.py`), and
-  OpenProject (20) and pgBackRest (40) already use it all.
+- **Garage quota 20 GiB**, a starting value (the lead's decision in review). With it the quotas take 80 of Garage's
+  120 GiB; `tests/garage.py` now allows two thirds instead of half.
 - **The OIDC client secret** is in `/authentik` with the other clients' (`make authentik-secrets` creates it,
   `make authentik-deploy` reads it there), not in `/penpot`.
-- **The compatibility check** uses the real, still empty database `penpot` instead of a separate one. That avoids a
-  second role and database to create and remove; a failure is undone by dropping and recreating it (step 8).
 - **The REPL for the local administrator** runs in a one-off pod instead of turning the flag on and off on the
   Deployment. The running backend never has it, and Argo CD sees no drift.
 
 ## Open items
 
-- **Garage quota** for `penpot-assets`: lower another bucket's quota or raise Garage's share; the lead's or operator's choice.
+- **Garage quota** of `penpot-assets`: 20 GiB to start with; raise it in `services/garage/buckets.yaml` when the
+  usage approaches it.
 - **Requests** measured after a day of use (step 15).
 - **Not verified offline**:
-  - the chart rendering itself where helm is missing (the committed fixture stands in once step 1 wrote it);
-  - the secret key's length from the generator (Penpot recommends 512 bits);
+  - the chart's `helm test` Pod `penpot-test-connection` (hook `test`, image `curlimages/curl:8.11.1` not pinned by
+    digest; the chart has no switch for it): Argo CD is expected to leave a test hook out of the sync;
+  - `manage.py` reading the password from standard input when no terminal is attached;
   - the key `redirect-uri` in `POST /api/auth/oidc` and `get-profile` in `scripts/sso-check.py`;
   - Cilium admitting the kubelet's probes under the default-deny policy;
   - the dashboard icon `penpot.png`.

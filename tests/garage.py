@@ -184,10 +184,12 @@ def buckets():
     penpot_values = yaml.safe_load((ROOT / "services/penpot/values.yaml").read_text())["config"]["objectsStorage"]
     assert penpot_values["s3"]["bucket"] == "penpot-assets" and urllib.parse.urlsplit(penpot_values["s3"]["endpointURI"]).hostname == "s3.doku-lab.net"
     # PostgreSQL's backups (TASK-070): the members' key writes, the drill's key only reads; both in /postgresql, a
-    # bootstrap path of the recovery bundle. The quotas leave at least half of the 120 GiB to the other consumers.
+    # bootstrap path of the recovery bundle. The quotas together take at most two thirds of the 120 GiB (OpenProject
+    # 20, Penpot 20, PostgreSQL 40: #683 raised the bound from a half), so at least 40 GiB stay for buckets without one.
     assert config["buckets"]["doku-pg-backup"]["grants"] == {"doku-pg-backup": ["read", "write"], "doku-pg-backup-read": ["read"]}
     assert config["buckets"]["doku-pg-backup"]["quota"] == {"max_size": 40 * 1024 ** 3} and "cors" not in config["buckets"]["doku-pg-backup"]
-    assert sum(b.get("quota", {}).get("max_size", 0) for b in config["buckets"].values()) <= config["layout"]["capacity"] // 2
+    assert sum(b.get("quota", {}).get("max_size", 0) for b in config["buckets"].values()) <= config["layout"]["capacity"] * 2 // 3
+    assert config["buckets"]["penpot-assets"]["quota"] == {"max_size": 20 * 1024 ** 3}, "the lead's starting value (#683)"
     openproject = config["buckets"]["openproject-attachments"]
     assert openproject["grants"] == {"openproject-attachments": ["read", "write"]}, "one key of its own, never owner"
     assert openproject["quota"] == {"max_size": 20 * 1024 ** 3} and openproject["quota"]["max_size"] < config["layout"]["capacity"]
@@ -242,7 +244,8 @@ def buckets():
     assert 'bucket openproject-attachments: would set the CORS rules to [{"AllowedOrigin": ["https://openproject.doku-lab.net"], ' \
            '"AllowedMethod": ["GET", "HEAD"], "MaxAgeSeconds": 3600}]' in out, out
     assert 'bucket doku-pg-backup: would set the quota to {"maxSize": 42949672960, "maxObjects": null}' in out, out
-    assert out.count("would set") == 3, "only the buckets that declare settings"
+    assert 'bucket penpot-assets: would set the quota to {"maxSize": 21474836480, "maxObjects": null}' in out, out
+    assert out.count("would set") == 4, "only the buckets that declare settings"
     assert "grant doku-pg-backup-read on doku-pg-backup: would allow read\n" in out and "owner" not in out, out
     assert "key doku-pg-backup: would create; its secret goes to /postgresql as DOKU_PG_BACKUP_ACCESS_KEY_ID and DOKU_PG_BACKUP_SECRET_ACCESS_KEY" in out, out
     assert not garage.keys and not garage.buckets and garage.layout["version"] == 0
@@ -263,8 +266,9 @@ def buckets():
     assert by_alias["doku-pg-backup"]["grants"] == {names["doku-pg-backup"]: {"read": True, "write": True, "owner": False},
                                                     names["doku-pg-backup-read"]: {"read": True, "write": False, "owner": False}}
     assert by_alias["doku-pg-backup"]["quotas"] == {"maxSize": 42949672960, "maxObjects": None} and not by_alias["doku-pg-backup"].get("corsRules")
-    assert {u[0] for u in garage.updates} == {i for i, b in garage.buckets.items() if b["aliases"][0] in ("openproject-attachments", "doku-pg-backup")} \
-        and len(garage.updates) == 2, "the two buckets with settings, once each"
+    assert by_alias["penpot-assets"]["quotas"] == {"maxSize": 21474836480, "maxObjects": None} and not by_alias["penpot-assets"].get("corsRules")
+    assert {u[0] for u in garage.updates} == {i for i, b in garage.buckets.items() if b["aliases"][0] in ("openproject-attachments", "doku-pg-backup", "penpot-assets")} \
+        and len(garage.updates) == 3, "the three buckets with settings, once each"
     written = stored.read_text()
     for name, key in names.items():
         prefix = name.upper().replace("-", "_")

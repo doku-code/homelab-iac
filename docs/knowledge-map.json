@@ -8185,6 +8185,7 @@
         "services/argocd/apps/penpot.yaml",
         "services/authentik/blueprints/homelab-penpot.yaml",
         "scripts/penpot-oneoff.py",
+        "ansible/playbooks/penpot-compat-database.yml",
         "services/garage/buckets.yaml",
         "ansible/vars/postgresql-apps.yml",
         "tests/penpot.py"
@@ -8221,6 +8222,7 @@
         "Invitations",
         "What does not work without mail",
         "Lost access",
+        "The administrator's address",
         "Secrets",
         "Deployment runbook",
         "The compatibility check",
@@ -8247,6 +8249,7 @@
           "services/argocd/apps/penpot.yaml",
           "services/authentik/blueprints/homelab-penpot.yaml",
           "scripts/penpot-oneoff.py",
+          "ansible/playbooks/penpot-compat-database.yml",
           "services/garage/buckets.yaml",
           "ansible/vars/postgresql-apps.yml",
           "tests/penpot.py"

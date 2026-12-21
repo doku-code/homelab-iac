@@ -172,8 +172,14 @@ def access():
     assert by[("NetworkPolicy", "default-deny-ingress")]["spec"] == {"podSelector": {}, "policyTypes": ["Ingress"]}
     clients = by[("NetworkPolicy", "clients-to-valkey")]["spec"]
     (rule,) = clients["ingress"]
-    names = [e for e in rule["from"][0]["podSelector"]["matchExpressions"] if e["key"] == "app.kubernetes.io/name"][0]["values"]
-    assert set(names) == {"penpot-backend", "penpot-exporter", "penpot-mcp", "penpot-admin"} and rule["ports"] == [{"protocol": "TCP", "port": 6379}]
+    release, oneoff_pod = rule["from"]
+    expressions = {e["key"]: e["values"] for e in release["podSelector"]["matchExpressions"]}
+    assert expressions == {"app.kubernetes.io/instance": ["penpot"], "app.kubernetes.io/name": ["penpot-backend", "penpot-exporter", "penpot-mcp"]}
+    assert oneoff_pod == {"podSelector": {"matchLabels": {"app.kubernetes.io/instance": "penpot-oneoff", "app.kubernetes.io/name": "penpot-admin"}}}, \
+        "the administrator's one-off pod, outside the release (scripts/penpot-oneoff.py)"
+    assert rule["ports"] == [{"protocol": "TCP", "port": 6379}]
+    internal = by[("NetworkPolicy", "release-internal")]["spec"]
+    assert internal["podSelector"] == {"matchLabels": {"app.kubernetes.io/instance": "penpot"}} == internal["ingress"][0]["from"][0]["podSelector"]
     traefik = by[("NetworkPolicy", "traefik-to-frontend")]["spec"]
     assert traefik["podSelector"]["matchLabels"]["app.kubernetes.io/name"] == "penpot-frontend" and traefik["ingress"][0]["ports"] == [{"protocol": "TCP", "port": 8080}]
     metrics = by[("NetworkPolicy", "alloy-to-backend-metrics")]["spec"]
@@ -229,7 +235,8 @@ def referenced_secrets(data):
 def make_targets(data):
     """Each mutating target behind its approval; penpot-secrets and penpot-deploy against a stand-in kubectl."""
     for target, variable in (("penpot-secrets-init", "PENPOT_SECRETS_INIT_APPROVED"), ("penpot-secrets", "PENPOT_SECRETS_APPROVED"),
-                             ("penpot-compat", "PENPOT_COMPAT_APPROVED"), ("penpot-deploy", "PENPOT_DEPLOY_APPROVED"),
+                             ("penpot-compat", "PENPOT_COMPAT_APPROVED"), ("penpot-compat-drop", "PENPOT_COMPAT_APPROVED"),
+                             ("penpot-deploy", "PENPOT_DEPLOY_APPROVED"),
                              ("penpot-admin", "PENPOT_ADMIN_APPROVED")):
         assert recipe(target).lstrip().startswith(f'@test "$({variable})" = yes ||'), f"{target}: the approval comes first"
     assert recipe("penpot-render").strip() == "$(VENV)/bin/python tests/penpot.py --write-fixture", "only helm template: no cluster"
@@ -237,14 +244,33 @@ def make_targets(data):
     inputs = re.search(r"^PENPOT_SECRET_INPUTS := ((?:.*\\\n)*.*)$", (ROOT / "Makefile").read_text(), re.M).group(1)
     assert set(inputs.replace("\\", " ").split()) == set(SYNTHETIC), inputs
     init = recipe("penpot-secrets-init")
-    assert "/postgresql PG_APP_PENPOT_PASSWORD" in init and "/penpot PENPOT_SECRET_KEY PENPOT_VALKEY_PASSWORD" in init and "--mixed /penpot PENPOT_ADMIN_PASSWORD" in init
+    assert "/postgresql PG_APP_PENPOT_PASSWORD" in init and "--mixed /penpot PENPOT_ADMIN_PASSWORD" in init
+    assert "--hex-chars 128 /penpot PENPOT_SECRET_KEY\n" in init, "512 bits, as the investigation specifies (#683 review)"
     compat = recipe("penpot-compat")
-    assert "--show-only templates/backend-deployment.yml | $(PENPOT_ONEOFF) compat" in compat and "PENPOT_NAMESPACE=penpot-compat" in compat
-    assert "delete namespace penpot-compat" in compat and "kept for inspection" in compat, "removed on success, kept on a failure"
+    assert "--show-only templates/backend-deployment.yml | $(PENPOT_ONEOFF) compat" in compat
+    # Disposable resources only (the operator's condition, #695): the database penpot_compat, created and dropped here.
+    assert compat.index("trap cleanup EXIT") < compat.index("database create;"), "the cleanup is armed before anything is created"
+    cleanup = compat[compat.index("cleanup() {"):compat.index("rm -f \"$$manifests\"; exit $$rc; }")]
+    assert cleanup.index("logs deployment/penpot-compat-backend") < cleanup.index("delete namespace penpot-compat") < cleanup.index("database drop"), \
+        "log saved, then the namespace (no restart loop on the shared cluster), then the database and role, pass or fail"
+    assert '.local/penpot-compat/backend-' in compat
+    assert "5432/penpot?" not in compat and "username=penpot\\n" not in compat and "5432/$(PENPOT_COMPAT_DATABASE)?sslmode=require" in compat
+    assert compat.count("create secret generic") == 3 and "penpot-s3" not in compat and "penpot-oidc" not in compat, \
+        "secret key, database and Valkey only, throwaway values"
+    assert "secrets.token_hex(32)" in compat and "PENPOT_SECRET_KEY" not in compat and "PG_APP_PENPOT_PASSWORD" not in compat, "nothing from the store"
+    assert "REDISCLI_AUTH=" in compat and "-a " not in compat, "the Valkey password never in argv"
+    assert recipe("penpot-compat").lstrip().splitlines()[1].strip().startswith('@test "$(PENPOT_COMPAT_DATABASE)" = penpot_compat ||')
+    assert recipe("penpot-compat-drop").rstrip().endswith("-e penpot_compat_action=drop")
     admin = recipe("penpot-admin")
     assert "$(PENPOT_ONEOFF) admin" in admin and "< <(printf '%s\\n' \"$$PENPOT_ADMIN_PASSWORD\")" in admin, "the password on stdin"
     assert "-p " not in admin and "--password" not in admin, "never on a command line"
     assert "delete pod penpot-admin-once" in admin and "trap" in admin, "the one-off pod is removed, also on a failure"
+    assert not [l for l in admin.splitlines() if "echo" in l and "PENPOT_ADMIN_EMAIL" in l and "Set PENPOT_ADMIN_EMAIL" not in l], \
+        "the address is not printed: the output goes on the work package"
+    assert '"$(PENPOT_ADMIN_EMAIL)" < <(printf' in admin and ') >/dev/null;' in admin, "manage.py's own output (it names the profile) discarded"
+    assert "no Authentik account holds" in (ROOT / "Makefile").read_text().split("PENPOT_ADMIN_EMAIL ?=")[0][-600:], \
+        "an OIDC sign-in is matched to a profile by its address (app.auth.oidc)"
+    compat_database()
 
     wanted = referenced_secrets(data)
     base = {"PATH": os.environ.get("PATH", "/usr/bin:/bin"), "HOME": os.environ.get("HOME", "/nonexistent")}
@@ -268,8 +294,8 @@ def make_targets(data):
             lines = argv.read_text() if argv.exists() else ""
             return result, applied, lines
 
-        for namespace in ("penpot", "penpot-compat"):
-            result, applied, lines = run({"PENPOT_NAMESPACE": namespace} if namespace != "penpot" else {})
+        for namespace in ("penpot",):
+            result, applied, lines = run({})
             assert result.returncode == 0, result.stderr
             assert result.stdout.strip().splitlines()[-1] == f"secrets penpot-secrets penpot-database penpot-valkey penpot-s3 penpot-oidc applied in {namespace}"
             for value in SYNTHETIC.values():
@@ -292,8 +318,7 @@ def make_targets(data):
         # would misread, another namespace.
         for extra, why in (({"PENPOT_SECRETS_APPROVED": None}, "Approve writing the Penpot Secrets"),
                            ({"SSO_PENPOT_CLIENT_SECRET": None}, "Set SSO_PENPOT_CLIENT_SECRET in the environment"),
-                           ({"PENPOT_VALKEY_PASSWORD": "a\nb"}, "PENPOT_VALKEY_PASSWORD: letters, digits"),
-                           ({"PENPOT_NAMESPACE": "default"}, "PENPOT_NAMESPACE must be penpot or penpot-compat")):
+                           ({"PENPOT_VALKEY_PASSWORD": "a\nb"}, "PENPOT_VALKEY_PASSWORD: letters, digits")):
             result, applied, _ = run(extra)
             assert result.returncode != 0 and why in result.stderr and not applied, (extra, result.stderr)
         # The deployment: refused while Argo CD's project does not allow the repository and the namespace.
@@ -304,6 +329,30 @@ def make_targets(data):
         assert [a["args"][-1] for a in applied][-1] == "services/argocd/apps/penpot.yaml" and len(applied) == 7, "namespace, five Secrets, the application"
         assert '"wait"' in lines and "application/penpot" in lines
         assert "preflight: ok, stubbed --values services/penpot/values.yaml --key backend.resources.requests.memory" in result.stdout
+        # The compatibility check never on the database penpot: refused before any tool runs.
+        for database in ("penpot", "penpot_other"):
+            result, applied, lines = run({"PENPOT_COMPAT_APPROVED": "yes", "PENPOT_COMPAT_DATABASE": database}, "penpot-compat")
+            assert result.returncode != 0 and not applied and not lines and "must be penpot_compat" in result.stderr, result.stderr
+
+
+def compat_database():
+    """ansible/playbooks/penpot-compat-database.yml: penpot_compat only, created as an application login, dropped whole."""
+    (play,) = yaml.safe_load((ROOT / "ansible/playbooks/penpot-compat-database.yml").read_text())
+    assert play["hosts"] == "postgresql" and play["vars"]["penpot_compat_name"] == "penpot_compat"
+    assert "../roles/patroni_postgresql/defaults/main.yml" in play["vars_files"], "the group the pg_hba rule names, from the role"
+    tasks = {t["name"]: t for t in play["tasks"]}
+    guard = tasks["Refuse an unknown action or another database"]["ansible.builtin.assert"]["that"]
+    assert "penpot_compat_name == 'penpot_compat'" in guard and "penpot_compat_action in ['create', 'drop']" in guard
+    on_primary = [t for t in play["tasks"] if "community.postgresql" in " ".join(t)]
+    assert on_primary and all("inventory_hostname == pgbackrest_leaders[0]" in t["when"] for t in on_primary), "the primary only"
+    assert all(t.get("no_log") for t in on_primary if "password" in str(t)), "the password never logged"
+    role = tasks["Create the role"]["community.postgresql.postgresql_user"]
+    assert role["role_attr_flags"] == "LOGIN,NOSUPERUSER,NOCREATEDB,NOCREATEROLE,NOREPLICATION"
+    assert tasks["Mark it as an application login"]["community.postgresql.postgresql_membership"]["groups"] == ["{{ postgresql_app_group }}"]
+    drop = tasks["Drop the database, ending its connections"]["community.postgresql.postgresql_db"]
+    assert drop["state"] == "absent" and drop["force"] is True and drop["name"] == "{{ penpot_compat_name }}"
+    assert tasks["Drop the role"]["community.postgresql.postgresql_user"]["state"] == "absent"
+    assert "penpot\"" not in (ROOT / "ansible/playbooks/penpot-compat-database.yml").read_text()
 
 
 def synthetic_backend():
@@ -316,7 +365,8 @@ def synthetic_backend():
            {"name": "PENPOT_REDIS_URI", **ref("penpot-valkey", "uri")},
            {"name": "PENPOT_OBJECTS_STORAGE_BACKEND", "value": "s3"},
            {"name": "PENPOT_OBJECTS_STORAGE_S3_BUCKET", "value": "penpot-assets"},
-           {"name": "PENPOT_OBJECTS_STORAGE_S3_ACCESS_KEY_ID", **ref("penpot-s3", "access-key-id")}]
+           {"name": "PENPOT_OBJECTS_STORAGE_S3_ACCESS_KEY_ID", **ref("penpot-s3", "access-key-id")},
+           {"name": "PENPOT_OIDC_CLIENT_SECRET", **ref("penpot-oidc", "client-secret")}]
     return {"apiVersion": "apps/v1", "kind": "Deployment", "metadata": {"name": "penpot-backend", "namespace": "penpot"},
             "spec": {"template": {"metadata": {"labels": {"app.kubernetes.io/name": "penpot-backend"}}, "spec": {
                 "serviceAccountName": "penpot", "containers": [{"name": "penpot-backend", "image": "docker.io/penpotapp/backend:x",
@@ -346,12 +396,17 @@ def oneoff_workloads(backend=None):
     assert env["PENPOT_DATABASE_URI"] == {"name": "PENPOT_DATABASE_URI", "valueFrom": {"secretKeyRef": {"name": "penpot-database", "key": "uri"}}}
     assert container["readinessProbe"]["httpGet"]["path"] == "/readyz" and spec["automountServiceAccountToken"] is False and "serviceAccountName" not in spec
     assert {"name": "app-data", "emptyDir": {}} in spec["volumes"]
+    read = {e["valueFrom"]["secretKeyRef"]["name"] for e in container["env"] if "secretKeyRef" in e.get("valueFrom", {})}
+    assert read <= {"penpot-secrets", "penpot-database", "penpot-valkey"} and {"penpot-database", "penpot-valkey"} <= read, \
+        f"compat reads {read}: no Garage key, no OIDC client in the disposable namespace"
+    assert "envFrom" not in container
     (pod,) = oneoff("admin", backend)
     assert pod["kind"] == "Pod" and pod["metadata"]["name"] == "penpot-admin-once" and pod["metadata"]["namespace"] == "penpot"
-    assert pod["metadata"]["labels"] == {"app.kubernetes.io/instance": "penpot", "app.kubernetes.io/name": "penpot-admin"}, \
-        "not penpot-backend: no Service sends traffic to it"
+    assert pod["metadata"]["labels"] == {"app.kubernetes.io/instance": "penpot-oneoff", "app.kubernetes.io/name": "penpot-admin"}, \
+        "outside the release: no Service sends traffic to it, the release-internal policy does not cover it"
     (container,) = pod["spec"]["containers"]
     flags = {e["name"]: e for e in container["env"]}["PENPOT_FLAGS"]["value"].split()
+    assert {e["name"]: e for e in container["env"]}["PENPOT_PREPL_HOST"] == {"name": "PENPOT_PREPL_HOST", "value": "localhost"}
     assert "enable-prepl-server" in flags and pod["spec"]["restartPolicy"] == "Never" and "startupProbe" not in container
     for doc in docs + [pod]:
         for c in doc.get("spec", {}).get("template", {}).get("spec", doc.get("spec", {})).get("containers") or []:
