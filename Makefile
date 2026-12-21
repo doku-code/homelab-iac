@@ -3445,11 +3445,12 @@ openproject-status:
 PENPOT_CHART_VERSION := 1.17.0
 PENPOT_REPO := https://helm.penpot.app
 PENPOT_URL ?= https://penpot.doku-lab.net
-# Store paths: /penpot (secret key, Valkey password, local administrator's password; the Garage key written by
-# garage-buckets-apply), /postgresql (the database role's password) and /authentik (the OIDC client secret,
-# make authentik-secrets).
+# Store paths: /penpot (secret key, Valkey password, local administrator's password; the Garage keys penpot-assets and
+# penpot-assets-read written by garage-buckets-apply), /postgresql (the database role's password) and /authentik (the
+# OIDC client secret, make authentik-secrets).
 PENPOT_SECRET_INPUTS := PENPOT_SECRET_KEY PENPOT_VALKEY_PASSWORD PG_APP_PENPOT_PASSWORD \
-  PENPOT_ASSETS_ACCESS_KEY_ID PENPOT_ASSETS_SECRET_ACCESS_KEY SSO_PENPOT_CLIENT_SECRET
+  PENPOT_ASSETS_ACCESS_KEY_ID PENPOT_ASSETS_SECRET_ACCESS_KEY SSO_PENPOT_CLIENT_SECRET \
+  PENPOT_ASSETS_READ_ACCESS_KEY_ID PENPOT_ASSETS_READ_SECRET_ACCESS_KEY
 # The compatibility check's disposable database and role (penpot-compat): never penpot.
 PENPOT_COMPAT_DATABASE ?= penpot_compat
 # The local administrator (penpot-admin). Its address must be one no Authentik account holds: Penpot matches an OIDC
@@ -3501,7 +3502,8 @@ penpot-secrets-init:
 	scripts/ensure-secrets.py /penpot PENPOT_VALKEY_PASSWORD
 	scripts/ensure-secrets.py --mixed /penpot PENPOT_ADMIN_PASSWORD
 
-# Writes the five Secrets services/penpot/values.yaml and access.yaml name, in the namespace penpot, from the
+# Writes the six Secrets services/penpot/values.yaml, access.yaml and assets-backup.yaml name (penpot-assets-read: the
+# read-only key of the assets copy, #685), in the namespace penpot, from the
 # environment only; values never on a command line or in the output (printf is a shell builtin; kubectl reads them
 # from a file descriptor). Only the names are printed.
 #   scripts/secrets.py run /penpot /postgresql /authentik -- make penpot-secrets PENPOT_SECRETS_APPROVED=yes
@@ -3522,7 +3524,9 @@ penpot-secrets:
 	    --from-env-file=<(printf 'access-key-id=%s\nsecret-access-key=%s\n' "$$PENPOT_ASSETS_ACCESS_KEY_ID" "$$PENPOT_ASSETS_SECRET_ACCESS_KEY") | $$k apply -f - >/dev/null; \
 	  $$k create secret generic penpot-oidc --dry-run=client -o yaml \
 	    --from-env-file=<(printf 'client-id=penpot\nclient-secret=%s\n' "$$SSO_PENPOT_CLIENT_SECRET") | $$k apply -f - >/dev/null; \
-	  echo "secrets penpot-secrets penpot-database penpot-valkey penpot-s3 penpot-oidc applied in penpot"
+	  $$k create secret generic penpot-assets-read --dry-run=client -o yaml \
+	    --from-env-file=<(printf 'access-key-id=%s\nsecret-access-key=%s\n' "$$PENPOT_ASSETS_READ_ACCESS_KEY_ID" "$$PENPOT_ASSETS_READ_SECRET_ACCESS_KEY") | $$k apply -f - >/dev/null; \
+	  echo "secrets penpot-secrets penpot-database penpot-valkey penpot-s3 penpot-oidc penpot-assets-read applied in penpot"
 
 # The operator's condition before the first sync (#695): Penpot 2.20.0's migrations and start-up against the shared
 # PostgreSQL 18 and against Valkey 9.1, on disposable resources only (runbook step 8). In order:

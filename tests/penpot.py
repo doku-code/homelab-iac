@@ -21,10 +21,12 @@ import importlib.util
 import json
 import os
 import re
+import shutil
 import stat
 import subprocess
 import sys
 import tempfile
+import time
 from pathlib import Path
 
 import yaml
@@ -50,7 +52,8 @@ FLAGS = {"disable-registration", "enable-login-with-password", "enable-login-wit
 SECRET_ENV = re.compile(r"PASSWORD|SECRET|_KEY$|_KEY_ID$|ACCESS_KEY|DATABASE_URI|REDIS_URI")
 SYNTHETIC = {"PENPOT_SECRET_KEY": "k" * 64, "PENPOT_VALKEY_PASSWORD": "v" * 40, "PG_APP_PENPOT_PASSWORD": "p" * 40,
              "PENPOT_ASSETS_ACCESS_KEY_ID": "GKsyntheticaccesskey", "PENPOT_ASSETS_SECRET_ACCESS_KEY": "s" * 64,
-             "SSO_PENPOT_CLIENT_SECRET": "o" * 48}
+             "SSO_PENPOT_CLIENT_SECRET": "o" * 48, "PENPOT_ASSETS_READ_ACCESS_KEY_ID": "GKsyntheticreadkey",
+             "PENPOT_ASSETS_READ_SECRET_ACCESS_KEY": "r" * 64}
 
 
 def load_all(path):
@@ -85,7 +88,8 @@ def pins():
     assert (chart["repoURL"], chart["chart"], chart["targetRevision"]) == (make_var("PENPOT_REPO"), "penpot", make_var("PENPOT_CHART_VERSION"))
     assert chart["targetRevision"] == "1.17.0", "the chart #682 assessed (appVersion 2.20.0)"
     assert chart["helm"] == {"releaseName": "penpot", "valueFiles": ["$values/services/penpot/values.yaml"]} and ref["ref"] == "values"
-    assert manifests["path"] == "services/penpot" and manifests["directory"] == {"include": "access.yaml"}, "only access.yaml is applied"
+    assert manifests["path"] == "services/penpot" and manifests["directory"] == {"include": "{access.yaml,assets-backup.yaml}"}, \
+        "access.yaml and the assets copy (#685); never restore-copy.yaml"
     assert app["spec"]["destination"]["namespace"] == "penpot"
     assert app["spec"]["syncPolicy"]["automated"] == {"prune": False, "selfHeal": True}
     data = values()
@@ -224,8 +228,10 @@ def referenced_secrets(data):
               config["redis"]["existingSecret"]: set(config["redis"]["secretKeys"].values()),
               config["objectsStorage"]["s3"]["existingSecret"]: set(config["objectsStorage"]["s3"]["secretKeys"].values()),
               config["providers"]["existingSecret"]: set(config["providers"]["secretKeys"].values())}
-    for doc in load_all(DIR / "access.yaml"):
-        for container in (doc.get("spec", {}).get("template", {}).get("spec", {}).get("containers") or []):
+    for doc in load_all(DIR / "access.yaml") + load_all(DIR / "assets-backup.yaml"):
+        spec = doc.get("spec", {})
+        pod = (spec.get("jobTemplate", {}).get("spec", {}) if doc.get("kind") == "CronJob" else spec).get("template", {}).get("spec", {})
+        for container in (pod.get("containers") or []):
             for env in container.get("env") or []:
                 ref = env.get("valueFrom", {}).get("secretKeyRef")
                 if ref:
@@ -303,7 +309,7 @@ def make_targets(data):
         for namespace in ("penpot",):
             result, applied, lines = run({})
             assert result.returncode == 0, result.stderr
-            assert result.stdout.strip().splitlines()[-1] == f"secrets penpot-secrets penpot-database penpot-valkey penpot-s3 penpot-oidc applied in {namespace}"
+            assert result.stdout.strip().splitlines()[-1] == f"secrets penpot-secrets penpot-database penpot-valkey penpot-s3 penpot-oidc penpot-assets-read applied in {namespace}"
             for value in SYNTHETIC.values():
                 assert value not in lines and value not in result.stdout + result.stderr, "a value on a command line or in the output"
             secrets = {}
@@ -320,6 +326,8 @@ def make_targets(data):
             assert secrets["penpot-valkey"]["uri"] == f"redis://:{SYNTHETIC['PENPOT_VALKEY_PASSWORD']}@penpot-valkey:6379/0"
             assert secrets["penpot-oidc"] == {"client-id": "penpot", "client-secret": SYNTHETIC["SSO_PENPOT_CLIENT_SECRET"]}
             assert secrets["penpot-s3"] == {"access-key-id": SYNTHETIC["PENPOT_ASSETS_ACCESS_KEY_ID"], "secret-access-key": SYNTHETIC["PENPOT_ASSETS_SECRET_ACCESS_KEY"]}
+            assert secrets["penpot-assets-read"] == {"access-key-id": SYNTHETIC["PENPOT_ASSETS_READ_ACCESS_KEY_ID"],
+                                                     "secret-access-key": SYNTHETIC["PENPOT_ASSETS_READ_SECRET_ACCESS_KEY"]}, "the read-only key only"
         # Refusals before anything is written: no approval, a missing value, a value with a character the env file
         # would misread, another namespace.
         for extra, why in (({"PENPOT_SECRETS_APPROVED": None}, "Approve writing the Penpot Secrets"),
@@ -332,7 +340,7 @@ def make_targets(data):
         assert result.returncode != 0 and not applied and "make argocd-access ARGOCD_ACCESS_APPROVED=yes first" in result.stderr
         result, applied, lines = run({"PENPOT_DEPLOY_APPROVED": "yes"}, "penpot-deploy")
         assert result.returncode == 0, result.stderr
-        assert [a["args"][-1] for a in applied][-1] == "services/argocd/apps/penpot.yaml" and len(applied) == 7, "namespace, five Secrets, the application"
+        assert [a["args"][-1] for a in applied][-1] == "services/argocd/apps/penpot.yaml" and len(applied) == 8, "namespace, six Secrets, the application"
         assert '"wait"' in lines and "application/penpot" in lines
         assert "preflight: ok, stubbed --values services/penpot/values.yaml --key backend.resources.requests.memory" in result.stdout
         # The compatibility check never on the database penpot: refused before any tool runs.
@@ -689,7 +697,239 @@ def restore_targets():
     module.COPY_JOB = original
     app = yaml.safe_load(APP.read_text())
     included = [s.get("directory", {}).get("include") for s in app["spec"]["sources"] if s.get("path") == "services/penpot"]
-    assert included == ["access.yaml"], "Argo CD never applies the copy Job: the exercise does, in its own namespace"
+    assert included == ["{access.yaml,assets-backup.yaml}"], "Argo CD never applies the copy Job: the exercise does, in its own namespace"
+
+
+# A stand-in rclone for services/penpot/assets-backup.yaml's script: "<remote>:<bucket>" is $FAKE_S3/<bucket>, a path is
+# itself. lsf, sync (with --backup-dir and --max-delete), check (--one-way, --combined) and copy, on whole files; every
+# call is logged as JSON. FAKE_RCLONE_FAIL=lsf-remote makes a remote's listing fail.
+FAKE_RCLONE = r"""
+import filecmp, json, os, shutil, sys
+from pathlib import Path
+argv = sys.argv[1:]
+with open(os.environ["FAKE_RCLONE_LOG"], "a") as log:
+    log.write(json.dumps(argv) + "\n")
+def where(spec):
+    if ":" in spec and not spec.startswith("/"):
+        return Path(os.environ["FAKE_S3"]) / spec.split(":", 1)[1], True
+    return Path(spec), False
+def files(root):
+    return sorted(str(p.relative_to(root)) for p in root.rglob("*") if p.is_file()) if root.is_dir() else []
+def option(name, default=None):
+    return argv[argv.index(name) + 1] if name in argv else default
+VALUED = ("--backup-dir", "--max-delete", "--checkers", "--transfers", "--stats", "--stats-log-level", "--combined", "--min-age")
+positional = [a for i, a in enumerate(argv[1:], 1) if not a.startswith("-") and argv[i - 1] not in VALUED]
+command = argv[0]
+if command == "lsf":
+    root, remote = where(positional[0])
+    if remote and os.environ.get("FAKE_RCLONE_FAIL") == "lsf-remote":
+        sys.exit("listing failed")
+    names = files(root)
+    print("\n".join(names), end="\n" if names else "")
+elif command in ("sync", "copy"):
+    (src, _), (dst, _) = where(positional[0]), where(positional[1])
+    wanted, present = set(files(src)), set(files(dst))
+    differ = {f for f in wanted & present if not filecmp.cmp(src / f, dst / f, shallow=False)}
+    gone = present - wanted if command == "sync" else set()
+    if command == "sync" and len(gone) > int(option("--max-delete", "-1")) >= 0:
+        sys.exit("max-delete exceeded")
+    backup = option("--backup-dir")
+    for f in sorted(gone | (differ if backup else set())):
+        if backup:
+            (Path(backup) / f).parent.mkdir(parents=True, exist_ok=True)
+            shutil.move(dst / f, Path(backup) / f)
+        else:
+            (dst / f).unlink()
+    for f in sorted((wanted - present) | differ):
+        (dst / f).parent.mkdir(parents=True, exist_ok=True)
+        shutil.copyfile(src / f, dst / f)
+elif command == "check":
+    (src, _), (dst, _) = where(positional[0]), where(positional[1])
+    lines = []
+    for f in files(src):
+        if not (dst / f).is_file():
+            lines.append(f"- {f}")
+        elif not filecmp.cmp(src / f, dst / f, shallow=False):
+            lines.append(f"* {f}")
+        else:
+            lines.append(f"= {f}")
+    Path(option("--combined")).write_text("\n".join(lines) + "\n")
+    sys.exit(1 if any(not line.startswith("=") for line in lines) else 0)
+else:
+    sys.exit(f"the fake does not know {command}")
+"""
+
+
+def assets_copy_declared():
+    """The ConfigMap and the two CronJobs of services/penpot/assets-backup.yaml as #685 specifies them."""
+    config, copy_job, verify_job = load_all(DIR / "assets-backup.yaml")
+    assert config["kind"] == "ConfigMap" and config["metadata"]["name"] == "penpot-assets-copy" and config["metadata"]["namespace"] == "penpot"
+    nfs = {"server": "192.168.0.13", "path": "/mnt/backup-pool/backups/penpot-assets"}
+    storage = yaml.safe_load((ROOT / "services/truenas/storage.yaml").read_text())
+    assert any(s["path"] == nfs["path"] and s.get("mapall_user") == "nobody" for s in storage["nfs"]), "the export is declared"
+    for job, mode, schedule in ((copy_job, "copy", "20 * * * *"), (verify_job, "verify", "40 4 * * *")):
+        spec = job["spec"]
+        assert job["kind"] == "CronJob" and job["metadata"]["namespace"] == "penpot" and spec["schedule"] == schedule
+        assert job["metadata"]["name"] == f"penpot-assets-{mode}" and spec["timeZone"] == "Etc/UTC"
+        assert spec["concurrencyPolicy"] == "Forbid" and spec["jobTemplate"]["spec"]["backoffLimit"] == 0
+        pod = spec["jobTemplate"]["spec"]["template"]["spec"]
+        assert pod["automountServiceAccountToken"] is False and pod["securityContext"]["runAsUser"] == 65534, "nobody, the export's mapall"
+        (container,) = pod["containers"]
+        assert container["command"] == ["/bin/sh", "/opt/assets-copy/assets-copy.sh"] and container["args"] == [mode]
+        assert re.fullmatch(r"docker\.io/rclone/rclone:\d+\.\d+\.\d+@sha256:[0-9a-f]{64}", container["image"])
+        assert container["securityContext"]["readOnlyRootFilesystem"] is True
+        refs = {e["valueFrom"]["secretKeyRef"]["name"] for e in container["env"] if "valueFrom" in e}
+        assert refs == {"penpot-assets-read"}, "the read-only key only: nothing here can write to the bucket"
+        env = {e["name"]: e.get("value") for e in container["env"]}
+        assert env["SOURCE"] == "source:penpot-assets" and env["COPY_ROOT"] == "/copy"
+        (volume,) = [v for v in pod["volumes"] if v["name"] == "copy"]
+        assert volume["nfs"] == nfs
+        (mount,) = [m for m in container["volumeMounts"] if m["name"] == "copy"]
+        assert mount.get("readOnly", False) is (mode == "verify"), "the check only reads the copy"
+    buckets = yaml.safe_load((ROOT / "services/garage/buckets.yaml").read_text())
+    assert buckets["buckets"]["penpot-assets"]["grants"]["penpot-assets-read"] == ["read"]
+    return config["data"]["assets-copy.sh"]
+
+
+def assets_copy():
+    """The copy's script with the system's sh and, where it is installed, busybox's (the rclone image is Alpine's)."""
+    script = assets_copy_declared()
+    shells = [["sh"]] + ([["busybox", "sh"]] if shutil.which("busybox") else [])
+    for shell in shells:
+        assets_copy_script(script, shell)
+    return shells
+
+
+def assets_copy_script(script, shell):
+    """The copy's script against a stand-in rclone. The refusals (a listing that fails, an empty or shrunken source, a
+    copy that is not mounted or not writable, a restore into the live bucket) write nothing; removals are moves into
+    removed/<UTC time>, pruned after 16 days; the check fails on a damaged copy; a restore takes the point's versions."""
+    tmp = Path(tempfile.mkdtemp(prefix="penpot-assets-copy-"))
+    (tmp / "bin").mkdir()
+    fake = tmp / "bin/rclone"
+    fake.write_text(f"#!{sys.executable}\n" + FAKE_RCLONE)
+    fake.chmod(0o755)
+    (tmp / "assets-copy.sh").write_text(script)
+    s3, root, log = tmp / "s3", tmp / "copy", tmp / "rclone.jsonl"
+    bucket = s3 / "penpot-assets"
+    bucket.mkdir(parents=True)
+    root.mkdir()
+
+    def run(*args, **extra):
+        log.write_text("")
+        env = {"PATH": f"{tmp / 'bin'}:{os.environ.get('PATH', '/usr/bin:/bin')}", "FAKE_S3": str(s3), "FAKE_RCLONE_LOG": str(log),
+               "SOURCE": "source:penpot-assets", "COPY_ROOT": str(root), "HOME": str(tmp), **extra}
+        result = reaper.run([*shell, str(tmp / "assets-copy.sh"), *args], capture_output=True, text=True, env=env, timeout=60)
+        return result, [json.loads(line) for line in log.read_text().splitlines()]
+
+    def put(name, body):
+        (bucket / name).parent.mkdir(parents=True, exist_ok=True)
+        (bucket / name).write_text(body)
+
+    def tree(path):
+        return sorted(str(p.relative_to(path)) for p in path.rglob("*") if p.is_file()) if path.is_dir() else []
+
+    put("ab/cd/1", "one")
+    put("ab/cd/2", "two")
+    put("ef/3", "three")
+    result, calls = run("copy")
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert tree(root / "current") == ["ab/cd/1", "ab/cd/2", "ef/3"] and tree(root / "removed") == []
+    (sync,) = [c for c in calls if c[0] == "sync"]
+    assert sync[1:3] == ["source:penpot-assets", str(root / "current")] and "--use-server-modtime" in sync
+    stamp = sync[sync.index("--backup-dir") + 1].rsplit("/", 1)[1]
+    assert re.fullmatch(r"\d{4}-\d\d-\d\dT\d{6}Z", stamp) and sync[sync.index("--max-delete") + 1] == "20"
+
+    # A removed and a replaced object move to removed/<stamp>; an interrupted transfer's leftover is dropped first.
+    (bucket / "ab/cd/2").unlink()
+    put("ef/3", "three, replaced")
+    put("gh/4", "four")
+    (root / "current/ef/x.abc123.partial").write_text("half")
+    result, calls = run("copy")
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert tree(root / "current") == ["ab/cd/1", "ef/3", "gh/4"] and (root / "current/ef/3").read_text() == "three, replaced"
+    (moved,) = list((root / "removed").iterdir())
+    assert tree(moved) == ["ab/cd/2", "ef/3"] and (moved / "ef/3").read_text() == "three", "the version the copy held"
+
+    # Refusals: nothing listed while the copy holds objects, a listing that fails, a shrink past the bound; rclone sync
+    # never runs and the copy is untouched.
+    before = tree(root)
+    for name in tree(bucket):
+        (bucket / name).unlink()
+    result, calls = run("copy")
+    assert result.returncode == 3 and "REFUSED: the source lists no object while the copy holds 3" in result.stdout, result.stdout
+    assert not [c for c in calls if c[0] == "sync"] and tree(root) == before
+    put("ab/cd/1", "one")
+    result, calls = run("copy", FAKE_RCLONE_FAIL="lsf-remote")
+    assert result.returncode == 3 and "REFUSED: the source source:penpot-assets cannot be listed" in result.stdout, result.stdout
+    assert not [c for c in calls if c[0] == "sync"] and tree(root) == before
+    for n in range(30):
+        put(f"bulk/{n:02d}", f"object {n}")
+    assert run("copy")[0].returncode == 0 and len(tree(root / "current")) == 31
+    for n in range(10):
+        (bucket / f"bulk/{n:02d}").unlink()  # 21 of 31: a third fewer
+    before = tree(root)
+    result, calls = run("copy")
+    assert result.returncode == 3 and "more than 20 % fewer than the copy's 31" in result.stdout, result.stdout
+    assert not [c for c in calls if c[0] == "sync"] and tree(root) == before
+    result, calls = run("copy", MAX_SHRINK_PERCENT="40")  # a bound widened on purpose lets it through
+    assert result.returncode == 0 and len(tree(root / "current")) == 21, result.stdout
+    small = tmp / "small"  # under GUARD_MIN_OBJECTS the shrink bound does not apply (a first copy, a small bucket)
+    small.mkdir()
+    assert run("copy", COPY_ROOT=str(small))[0].returncode == 0
+    # Not mounted, not writable: refused before any listing.
+    result, calls = run("copy", COPY_ROOT=str(tmp / "absent"))
+    assert result.returncode == 3 and "is not mounted" in result.stdout and not calls, result.stdout
+    if os.geteuid() != 0:
+        frozen = tmp / "frozen"
+        frozen.mkdir()
+        frozen.chmod(0o555)
+        result, calls = run("copy", COPY_ROOT=str(frozen))
+        frozen.chmod(0o755)
+        assert result.returncode == 3 and "cannot be written" in result.stdout and not calls, result.stdout
+
+    # Retention: removed/<stamp> older than 16 days is pruned; younger ones and anything else are kept.
+    now = time.time()
+    old = time.strftime("%Y-%m-%dT%H%M%SZ", time.gmtime(now - 17 * 86400))
+    young = time.strftime("%Y-%m-%dT%H%M%SZ", time.gmtime(now - 15 * 86400))
+    for name in (old, young, "notes"):
+        (root / "removed" / name).mkdir(parents=True)
+        (root / "removed" / name / "ef").mkdir()
+        (root / "removed" / name / "ef/3").write_text("three" if name == young else name)
+    result, _ = run("copy")
+    assert result.returncode == 0 and f"removed/{old} is older than 16 days: pruned" in result.stdout, result.stdout
+    kept = {d.name for d in (root / "removed").iterdir()}
+    assert old not in kept and {young, "notes"} <= kept, kept
+
+    # Verify: every object in the copy with its content; a damaged copy fails the run.
+    result, calls = run("verify")
+    assert result.returncode == 0, result.stdout + result.stderr
+    (check,) = calls
+    assert check[:3] == ["check", "source:penpot-assets", str(root / "current")] and "--one-way" in check
+    assert check[check.index("--min-age") + 1] == "90m", "objects the hourly copy may not have yet are left out"
+    (root / "current/ab/cd/1").write_text("bit rot")
+    result, _ = run("verify")
+    assert result.returncode == 1 and "* ab/cd/1" in result.stdout, result.stdout
+    (root / "current/ab/cd/1").write_text("one")
+    assert run("verify", SOURCE="")[0].returncode != 0, "copy and verify need their source"
+
+    # Restore: current/, then what was removed since the point, newest first; never into the live bucket.
+    target = s3 / "penpot-restore"
+    target.mkdir()
+    result, calls = run("restore", "target:penpot-assets")
+    assert result.returncode == 3 and "the live bucket is never a restore target" in result.stdout and not calls
+    result, calls = run("restore", "target:penpot-restore", "yesterday")
+    assert result.returncode == 3 and "UTC YYYY-MM-DDTHHMMSSZ" in result.stdout and not calls
+    result, calls = run("restore", "target:penpot-restore", SOURCE="")
+    assert result.returncode == 0 and [c[0] for c in calls] == ["copy"] and tree(target) == tree(root / "current"), result.stdout
+    stamps = sorted(d.name for d in (root / "removed").iterdir() if re.fullmatch(r"\d{4}-\d\d-\d\dT\d{6}Z", d.name))
+    result, calls = run("restore", "target:penpot-restore", young)
+    assert result.returncode == 0, result.stdout + result.stderr
+    applied = [c[1].rsplit("/", 1)[1] for c in calls[1:]]
+    assert applied == sorted((s for s in stamps if s >= young), reverse=True) and applied[-1] == young, (applied, stamps)
+    assert (target / "ef/3").read_text() == "three", "the version the recovery point saw"
+    for args in ((), ("unknown",)):
+        assert run(*args)[0].returncode == 2
 
 
 def synthetic_backend():
@@ -849,6 +1089,7 @@ def main():
     declared = yaml.safe_load((ROOT / "services/scheduling/placement.yaml").read_text())["applications"]["penpot"]
     assert declared["slot"] == "compute" and declared["requests_mib"] == sum(mib(q) for q in requests.values()) + mib(valkey)
     make_targets(data)
+    assets_copy()
     oneoff_workloads()
     check_rendered(fixture(), data)
     print("PASS: Penpot pinned (chart 1.17.0, five images of 2.20.0 by digest), values as #682 and #695 specify (registration "

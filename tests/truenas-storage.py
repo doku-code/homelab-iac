@@ -215,7 +215,9 @@ def owners(document):
     owner; one that holds files under another owner, or carries an ACL, is refused; others are never looked at."""
     assert entry(document, "fast-pool/garage/data")["owner"] == entry(document, "fast-pool/garage/meta")["owner"] == {
         "user": 568, "group": 568, "mode": 0o750}
-    assert not any("owner" in d for d in document["datasets"] if not d["name"].startswith("fast-pool/garage/")), "only where an app needs it"
+    assert entry(document, "backup-pool/backups/penpot-assets")["owner"] == {"user": 65534, "group": 65534, "mode": 0o700}
+    assert not any("owner" in d for d in document["datasets"]
+                   if not d["name"].startswith(("fast-pool/garage/", "backup-pool/backups/"))), "only where an app needs it"
     without = variant(lambda d: [x.pop("owner", None) for x in d["datasets"]])
     nas = today()
     assert run(storage.cmd_apply, nas, without)[0] == 0
@@ -224,11 +226,13 @@ def owners(document):
     # Live state: created without an owner (root:root 0755), empty.
     code, out = run(storage.cmd_plan, nas, document)
     assert code == 2 and out.count("  owner: 0:0 0755 -> 568:568 0750") == 2 and "fast-pool/garage/data: 1 to change" in out, out
+    assert "  owner: 0:0 0755 -> 65534:65534 0700" in out, out
     assert not [c for c in nas.calls if c[0] == "filesystem.stat" and "media" in c[1]], "datasets without owner are not read"
     mark = len(nas.writes())
     code, out = run(storage.cmd_apply, nas, document)
     assert code == 0 and "/mnt/fast-pool/garage/meta: owner set to 568:568 0750" in out, out
-    assert [c[1]["path"] for c in nas.writes()[mark:]] == ["/mnt/fast-pool/garage/data", "/mnt/fast-pool/garage/meta"]
+    assert [c[1]["path"] for c in nas.writes()[mark:]] == ["/mnt/backup-pool/backups/penpot-assets", "/mnt/fast-pool/garage/data",
+                                                          "/mnt/fast-pool/garage/meta"]
     assert run(storage.cmd_plan, nas, document)[0] == 0, "idempotent"
 
     # Files present and the owner already right: nothing to do, nothing refused.
@@ -269,10 +273,19 @@ def main():
 
     def promised(pool):
         return sum(d["volsize"] if d["type"] == "volume" else d.get("quota", 0) for d in document["datasets"] if d["name"].startswith(pool + "/"))
-    assert promised("backup-pool") == 600 * GiB and promised("backup-pool") <= 0.67 * 899 * GiB, "a third of backup-pool stays free"
+    # PBS's zvol, the media and the backup copies (#685): at most 80 % of backup-pool, ZFS's comfortable fill.
+    assert promised("backup-pool") == 650 * GiB and promised("backup-pool") <= 0.8 * 899 * GiB, "a fifth of backup-pool stays free"
+    copy = entry(document, "backup-pool/backups/penpot-assets")
+    assert copy["quota"] == 50 * GiB and copy["owner"] == {"user": 65534, "group": 65534, "mode": 0o700}, copy
+    assert "quota" not in entry(document, "backup-pool/backups"), "each copy carries its own quota"
     assert promised("fast-pool") == 162 * GiB, "Garage's quotas and the PBS system disk; the apps' datasets are not capped"
-    (share,) = document["nfs"]
+    share, copy_share = document["nfs"]
     assert share["path"] == "/mnt/backup-pool/media" and share["ro"] is False and share["enabled"] is True
+    # Penpot's assets copy (#685): the k3s node range only, every user squashed to the dataset's owner.
+    assert copy_share["path"] == "/mnt/backup-pool/backups/penpot-assets" and copy_share["enabled"] is True
+    assert copy_share["networks"] == ["192.168.0.40/29", "192.168.0.48/31"] and not copy_share.get("hosts"), copy_share
+    assert copy_share["mapall_user"] == "nobody" and copy_share["mapall_group"] == "nogroup", copy_share
+    assert not any(k.startswith("maproot") for k in copy_share), "nobody is root on the copy"
     assert share["hosts"] == sorted(f"192.168.0.{n}" for n in (10, 11, 12, 14, 16)) and share["maproot_user"] == "root"
     assert not any(k.startswith("mapall") for k in share), "Proxmox writes as root: maproot, never mapall"
     assert [d["name"].count("/") for d in document["datasets"]] == sorted(d["name"].count("/") for d in document["datasets"])
@@ -285,22 +298,24 @@ def main():
     assert "apps-pool" not in out
     assert "fast-pool/apps: on TrueNAS, not in the file (left alone, with 1 below it)" in out and "fast-pool/apps/forgejo:" not in out
     assert "nfs /mnt/tank/plex_media: on TrueNAS, not in the file (left alone)" in out and "\ntank/plex_media:" not in out
-    assert "backup-pool: the file reserves or caps 600.0 GiB of 899.0 GiB (67 %)" in out, out
+    assert "backup-pool: the file reserves or caps 650.0 GiB of 899.0 GiB (72 %)" in out, out
     assert "fast-pool: the file reserves or caps 162.0 GiB of 928.0 GiB (17 %)" in out, out
 
     # Apply: parents before children, datasets before the share, then read again: no difference left.
     code, out = run(storage.cmd_apply, nas, document)
     assert code == 0, out
     created = [call[1]["name"] if call[0] == "pool.dataset.create" else call[1]["path"] for call in nas.writes()]
-    assert created == ["backup-pool/pbs-datastore", "backup-pool/media", "fast-pool/garage", "fast-pool/vms",
-                       "fast-pool/garage/data", "fast-pool/garage/meta", "fast-pool/vms/pbs-os",
-                       "/mnt/fast-pool/garage/data", "/mnt/fast-pool/garage/meta", "/mnt/backup-pool/media"], created
+    assert created == ["backup-pool/pbs-datastore", "backup-pool/media", "backup-pool/backups", "fast-pool/garage", "fast-pool/vms",
+                       "backup-pool/backups/penpot-assets", "fast-pool/garage/data", "fast-pool/garage/meta", "fast-pool/vms/pbs-os",
+                       "/mnt/backup-pool/backups/penpot-assets", "/mnt/fast-pool/garage/data", "/mnt/fast-pool/garage/meta",
+                       "/mnt/backup-pool/media", "/mnt/backup-pool/backups/penpot-assets"], created
     volume = nas.writes()[0][1]
     assert volume == {"name": "backup-pool/pbs-datastore", "type": "VOLUME", "volsize": 500 * GiB, "volblocksize": "64K",
                       "sparse": False, "compression": "LZ4", "comments": entry(document, "backup-pool/pbs-datastore")["comments"]}, volume
-    assert {"recordsize": "16K", "quota": 10 * GiB}.items() <= nas.writes()[5][1].items()
+    assert {"recordsize": "16K", "quota": 10 * GiB}.items() <= nas.writes()[7][1].items()
     assert all(call[0].endswith(".create") or call[0] == "filesystem.setperm" for call in nas.writes()), "a new layout only creates"
     assert [c[1] for c in nas.writes() if c[0] == "filesystem.setperm"] == [
+        {"path": "/mnt/backup-pool/backups/penpot-assets", "uid": 65534, "gid": 65534, "mode": "700", "options": SETPERM_OPTIONS}] + [
         {"path": f"/mnt/fast-pool/garage/{d}", "uid": 568, "gid": 568, "mode": "750", "options": SETPERM_OPTIONS} for d in ("data", "meta")]
     assert "  owner: set to 568:568 0750 after creation" in out
     assert out.count("-- read again from TrueNAS --") == 1 and out.split("-- read again from TrueNAS --")[1].count("to change") == 0
@@ -325,7 +340,7 @@ def main():
     # Update: only what differs is sent; lowering a quota above what is used is allowed; the share is corrected.
     set_prop(nas.datasets["backup-pool/media"], "compression", "OFF")
     set_prop(nas.datasets["fast-pool/garage/data"], "quota", 200 * GiB)
-    nas.shares[-1]["hosts"] = ["192.168.0.10"]
+    nas.shares[-2]["hosts"] = ["192.168.0.10"]
     code, out = run(storage.cmd_plan, nas, document)
     assert code == 2 and "  compression: OFF -> LZ4" in out and "  quota: 200.0 GiB -> 120.0 GiB" in out, out
     code, out = run(storage.cmd_apply, nas, document)
@@ -447,7 +462,7 @@ def main():
     assert f'truenas_dataset_used_bytes{{dataset="fast-pool/garage/data"}} {float(100 * GiB)}' in lines
     assert 'truenas_dataset_available_bytes{dataset="backup-pool"} ' + str(float(899 * GiB)) in lines
     assert {line.split('"')[1] for line in lines if line.startswith("truenas_dataset_quota_bytes")} == {
-        "backup-pool/media", "fast-pool/garage/data", "fast-pool/garage/meta"}, "only datasets with a quota"
+        "backup-pool/backups/penpot-assets", "backup-pool/media", "fast-pool/garage/data", "fast-pool/garage/meta"}, "only datasets with a quota"
     assert not any('"apps-pool/apps/forgejo"' in line for line in lines), "deeper datasets without a quota stay out"
     print("PASS: allocation as decided, plan, create, update, idempotent re-read; shrink, quota below usage, block size,"
           " type, unknown pool, orphan and duplicate share refused before any write; nothing deleted; apply gated;"
