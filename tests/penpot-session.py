@@ -16,6 +16,7 @@ browser, no Penpot, no credential. `make penpot-sessions-check` runs it after th
 - the CLI against a fake session socket: requests, answers, exit statuses, refusals before anything is sent;
 - the playbook, the Make targets' guards and the validation step in CI.
 """
+import contextlib
 import json
 import os
 import re
@@ -270,14 +271,27 @@ def fake_session(directory, answers):
             requests.append(request)
             self.wfile.write((json.dumps(answers[request["op"]]) + "\n").encode())
 
-    server = FakeSession(str(Path(directory) / "infra-validation.sock"), Handler)
+    with inside(directory):
+        server = FakeSession("infra-validation.sock", Handler)
     threading.Thread(target=server.serve_forever, daemon=True).start()
     return server, requests
 
 
+# A socket's path has at most 107 bytes, and a temporary directory can be deeper (the merge gate's is): the sockets are
+# bound and reached by their name relative to their directory, whatever TMPDIR is.
+@contextlib.contextmanager
+def inside(directory):
+    before = os.getcwd()
+    os.chdir(directory)
+    try:
+        yield
+    finally:
+        os.chdir(before)
+
+
 def cli(directory, *args):
-    env = {**os.environ, "PENPOT_SESSION_RUNTIME": str(directory), "PENPOT_SESSION_TIMEOUT": "10"}
-    return subprocess.run([sys.executable, str(CLI), *args], capture_output=True, text=True, env=env, timeout=30)
+    env = {**os.environ, "PENPOT_SESSION_RUNTIME": ".", "PENPOT_SESSION_TIMEOUT": "10"}
+    return subprocess.run([sys.executable, str(CLI), *args], capture_output=True, text=True, env=env, timeout=30, cwd=directory)
 
 
 def test_cli():
@@ -323,8 +337,8 @@ def test_cli():
             server.shutdown()
             server.server_close()
         locked = Path(directory) / "locked.sock"
-        with socket.socket(socket.AF_UNIX) as s:
-            s.bind(str(locked))
+        with socket.socket(socket.AF_UNIX) as s, inside(directory):
+            s.bind(locked.name)
             s.listen()
             locked.chmod(0)
             out = cli(directory, "status", "locked")

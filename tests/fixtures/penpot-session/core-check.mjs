@@ -431,7 +431,11 @@ await check("start checks a ready tab again; a leased tab's session id goes to i
 await check("the control socket: one line, a size cap, malformed JSON, nothing after the first line (M3)", async () => {
   const { session } = make();
   const dir = mkdtempSync(join(tmpdir(), "penpot-session-"));
-  const path = join(dir, "s.sock");
+  // A socket's path has at most 107 bytes and TMPDIR can be deeper (the merge gate's is): bound and reached by its name
+  // relative to its directory.
+  const before = process.cwd();
+  process.chdir(dir);
+  const path = "s.sock";
   let after = 0;
   const server = createServer(lineHandler(session, () => { after += 1; }, 2000));
   await new Promise((r) => server.listen(path, r));
@@ -458,6 +462,7 @@ await check("the control socket: one line, a size cap, malformed JSON, nothing a
     assert.equal(after, 4);
   } finally {
     server.close();
+    process.chdir(before);
     rmSync(dir, { recursive: true, force: true });
   }
 });
