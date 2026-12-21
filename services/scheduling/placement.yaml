@@ -10,6 +10,17 @@
 # so a node scores 110 (preferred), 10 (the other main node) or 0 (the buffer). The descheduler moves a pod only to a
 # node that scores more than the one it runs on (services/scheduling/descheduler-policy.yaml): from the buffer to the
 # other main node while its own is away, then home.
+#
+# A relief (an application's `relief`, below) is a temporary exception: one more preferred term, first,
+#   weight 100  label kubernetes.io/hostname In [<the relief node>]
+# for a buffer node that is not the application's slot, the two terms above kept, so the application still falls back
+# to a main node when the relief node is away. 100 is the most one term may weigh (the API refuses more): the relief
+# node scores 100, the core node 10, and tests/node-placement.py requires that the relief node score the most of all
+# nodes as this file labels them. A relieved application is out of the return (`return: false`): what the scheduler
+# placed elsewhere while its relief node was away stays there, never evicted back. Its requests count on its relief
+# node, against relief_budget_mib, not on its slot. To remove a relief: delete its `relief` and `return: false` here
+# and the hostname term in its values, then check the slot's budget (the test does). Guide:
+# docs/guides/k3s-node-preferences-and-the-return-to-the-preferred-node.md#relief.
 
 # The node label (set by ansible/roles/k3s from `nodes` below, at every configure run).
 label: doku-lab.net/slot
@@ -26,7 +37,7 @@ nodes:
   k3s-server-01: {slot: buffer, host: pve-management, memory_gib: 8, cores: 6}
   k3s-server-03: {slot: buffer, host: pve-lab, memory_gib: 8, cores: 4}
 
-weights: {preferred: 100, not_buffer: 10}
+weights: {preferred: 100, not_buffer: 10, relief: 100}
 
 # The memory requests (MiB) of the application pods homed on each main slot may not exceed this: the rest of the node
 # is room to take the other main node's pods while it is away, and what the budget does not count. The split follows
@@ -36,6 +47,11 @@ weights: {preferred: 100, not_buffer: 10}
 # and Renovate's run (1536 MiB requested for up to an hour every four hours, preferring compute). A home that is full
 # by requests anyway shows as the same workload evicted again and again: NodePreferenceEvictionsRepeated.
 budget_mib: {core: 5120, compute: 3584}
+
+# The memory requests (MiB) of the relieved applications a buffer node may hold (#736, operator's decision on #724):
+# about a quarter of each 8 GB node, under half of it, so the node keeps room for what falls to it when a main node is
+# away. A buffer node with no entry takes no relief.
+relief_budget_mib: {k3s-server-01: 2048, k3s-server-03: 2048}
 
 # Every Argo CD application is either here (application workloads, with a slot) or in `not_applications`.
 # requests_mib: the sum of the memory requests of its long-running pods (Jobs and CronJobs not counted, nor the
@@ -65,11 +81,13 @@ applications:
   windmill:
     slot: compute
     requests_mib: 1024  # app 384, default worker 512, native worker 128
+    return: false  # out of the return while it is relieved (#736)
     why: >-
       Scripts run on its workers: the 6-core node. Kept off the node of OpenProject, the other large consumer.
   netbox:
     slot: compute
     requests_mib: 1344  # netbox 768, worker 512, valkey 64
+    return: false  # out of the return while it is relieved (#736)
     why: >-
       Moderate memory; data in PostgreSQL and on nvme-shared. Its Valkey keeps nothing on disk (no save, no
       append-only file): its emptyDir is empty after every start anyway.

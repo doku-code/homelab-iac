@@ -6877,6 +6877,7 @@
         "k3s node preferences and the return to the preferred node",
         "Where each workload prefers to run",
         "How to read and change a preference",
+        "Relief",
         "The return: what moves, when, and the bounds",
         "What moved, and the alert",
         "How to pause it",
