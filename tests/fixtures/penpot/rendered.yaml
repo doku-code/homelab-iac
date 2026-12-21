@@ -2,7 +2,7 @@
 # services/penpot/values.yaml. Never edited by hand.
 provenance:
   chart: penpot 1.17.0 https://helm.penpot.app
-  values.yaml sha256: 2279aac0f96bfd5961886ce00f4d381df22dda9df4d105026065a172b9097e4c
+  values.yaml sha256: 0d6aa18b6e15efd1bdf73a0a7c664e6f56cbb4c6de1c7a4c0623b702ed48dfd6
 ---
 apiVersion: v1
 kind: ServiceAccount
@@ -472,10 +472,10 @@ spec:
         resources:
           limits:
             cpu: '1'
-            memory: 1Gi
+            memory: 2Gi
           requests:
             cpu: 50m
-            memory: 256Mi
+            memory: 1Gi
         securityContext:
           allowPrivilegeEscalation: false
           capabilities:

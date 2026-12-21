@@ -43,8 +43,9 @@ on 2026-12-15, whose network port loses inbound frames ([known
 issue](../issues/bursts-of-full-size-frames-are-lost-on-the-way-into-the-inte.md)). Its slot in `placement.yaml` is
 `buffer`, so the applications homed on `compute` find no node scoring 110 and take the 10 of `k3s-server-02`; the
 descheduler returns what runs on `k3s-server-01` there. The workloads' affinity blocks are unchanged. `k3s-server-02`
-then carries both homes: 5008 + 2640 MiB of requests on 12 GB, within the two budgets (5120 + 3584 MiB), which is the
-case the budgets were sized for (the other main node away). Renovate's run cannot land beside OpenProject's web pod
+then carried both homes, the case the budgets were sized for (the other main node away), until it had no room left:
+since #736 NetBox and Windmill are relieved to the two buffer nodes ([Relief](#relief)), and `k3s-server-02` holds
+5008 + 1968 MiB of requests on 12 GB. Renovate's run cannot land beside OpenProject's web pod
 and goes to a buffer. To end it: set `slot: compute` back on that line, merge, then run `make k3s-cluster-configure` so the role
 relabels the node.
 
