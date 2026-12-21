@@ -17,7 +17,7 @@ dateCreated: '2026-11-25T00:00:00.000Z'
 
 # Identity and secrets map
 
-> **ID:** GUIDE-map-identity · **Type:** guide · **Status:** current · **Updated:** 2026-11-25 · **Source:** Homelab/homelab-iac · commit [d64e597f69d5](https://git.doku-lab.net/Homelab/homelab-iac/src/commit/d64e597f69d55ff9fbd5b3f84fd621311b7a5c1d/docs/hubs/identity-and-secrets-map.md) · `docs/hubs/identity-and-secrets-map.md` · [on main](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/docs/hubs/identity-and-secrets-map.md)
+> **ID:** GUIDE-map-identity · **Type:** guide · **Status:** current · **Updated:** 2026-11-25 · **Source:** Homelab/homelab-iac · commit [10825cef77c6](https://git.doku-lab.net/Homelab/homelab-iac/src/commit/10825cef77c627e8c5ba4f0c0050ea3fb13824c4/docs/hubs/identity-and-secrets-map.md) · `docs/hubs/identity-and-secrets-map.md` · [on main](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/docs/hubs/identity-and-secrets-map.md)
 >
 > **Related:** [Target homelab platform architecture](/docs/architecture/platform) · [ADR-004: Secrets — Phase at runtime, SOPS + age for bootstrap](/docs/decisions/adr-004-secrets-phase-runtime-sops-bootstrap) · [ADR-017: Authentik is the single sign-on of the platform, declared in Git, never a bootstrap dependency](/docs/decisions/adr-017-authentik-is-the-single-sign-on-of-the-platform-declared-in)
 
@@ -70,7 +70,7 @@ The table lists paths, never values.
 | `/forgejo-runner/connections` | `make ci-runner-configure` |
 | `/forgejo-runner/publish` | `make ci-runner-configure` |
 | `/forgejo-runner/registry` | `make ci-runner-configure`, `make ci-runner-pool-configure` |
-| `/garage` | `make garage-buckets-apply`, `make garage-buckets-plan`, `make observability-agents`, `make truenas-apply`, `make truenas-plan` |
+| `/garage` | `make garage-buckets-apply`, `make garage-buckets-plan`, `make observability-agents`, `make penpot-restore-cleanup`, `make penpot-restore-exercise`, `make truenas-apply`, `make truenas-plan` |
 | `/garage-selftest` | `make garage-selftest` |
 | `/home-assistant` | `make home-assistant-config`, `make home-assistant-config-status` |
 | `/homepage` | `make homepage-deploy`, `make homepage-pbs-token-check`, `make media-connect` |
@@ -82,9 +82,9 @@ The table lists paths, never values.
 | `/netbox` | `make netbox-apply`, `make netbox-autosync`, `make netbox-deploy`, `make netbox-docs`, `make netbox-export`, `make netbox-identities`, `make netbox-inventory`, `make netbox-plan`, `make netbox-prune`, `make os-patching-report`, `make topology-model-print`, `make windmill-bootstrap` |
 | `/openproject` | `make openproject-deploy`, `make openproject-secrets` |
 | `/pbs` | `make homepage-pbs-token`, `make pbs-config-backup`, `make pbs-configure`, `make pbs-forget-check`, `make pbs-iso`, `make pbs-key-check`, `make pbs-keys`, `make pbs-proxmox-apply`, `make pbs-proxmox-plan`, `make pbs-proxmox-plan-api`, `make pbs-restore-test` |
-| `/penpot` | `make penpot-admin`, `make penpot-deploy`, `make penpot-secrets`, `make penpot-session-validate`, `make penpot-sessions-configure` |
+| `/penpot` | `make penpot-admin`, `make penpot-deploy`, `make penpot-restore-exercise`, `make penpot-secrets`, `make penpot-session-validate`, `make penpot-sessions-configure` |
 | `/phase` | `make phase-configure` |
-| `/postgresql` | `make authentik-deploy`, `make media-configure`, `make netbox-deploy`, `make observability-configure`, `make openproject-deploy`, `make openproject-secrets`, `make penpot-deploy`, `make penpot-secrets`, `make phase-configure`, `make postgresql-backup-configure`, `make postgresql-backup-secrets`, `make postgresql-configure`, `make postgresql-restore-drill`, `make postgresql-upgrade`, `make vaultwarden-configure`, `make vulnerability-lookup-deploy`, `make wiki-deploy`, `make windmill-deploy` |
+| `/postgresql` | `make authentik-deploy`, `make media-configure`, `make netbox-deploy`, `make observability-configure`, `make openproject-deploy`, `make openproject-secrets`, `make penpot-deploy`, `make penpot-restore-exercise`, `make penpot-secrets`, `make phase-configure`, `make postgresql-backup-configure`, `make postgresql-backup-secrets`, `make postgresql-configure`, `make postgresql-restore-drill`, `make postgresql-upgrade`, `make vaultwarden-configure`, `make vulnerability-lookup-deploy`, `make wiki-deploy`, `make windmill-deploy` |
 | `/pve-management` | `make home-assistant-apply`, `make home-assistant-plan`, `make media-audit`, `make netbox-autosync`, `make netbox-discover`, `make pbs-capacity`, `make pbs-proxmox-plan-api`, `make pve-media-apply`, `make pve-media-plan`, `make pve-media-storage-import`, `make pve-media-storage-plan` |
 | `/renovate` | `make renovate-deploy`, `make renovate-secret` |
 | `/switch` | `make observability-agents` |

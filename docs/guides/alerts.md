@@ -16,7 +16,7 @@ dateCreated: '2026-12-07T00:00:00.000Z'
 
 # Alerts: what fires, what to read first
 
-> **ID:** GUIDE-alerts · **Type:** guide · **Status:** current · **Updated:** 2026-12-21 · **Source:** Homelab/homelab-iac · commit [5703e66f2ddf](https://git.doku-lab.net/Homelab/homelab-iac/src/commit/5703e66f2ddfe60379d7e6f0506625ed4fd843ca/docs/guides/alerts.md) · `docs/guides/alerts.md` · [on main](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/docs/guides/alerts.md)
+> **ID:** GUIDE-alerts · **Type:** guide · **Status:** current · **Updated:** 2026-12-21 · **Source:** Homelab/homelab-iac · commit [10825cef77c6](https://git.doku-lab.net/Homelab/homelab-iac/src/commit/10825cef77c627e8c5ba4f0c0050ea3fb13824c4/docs/guides/alerts.md) · `docs/guides/alerts.md` · [on main](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/docs/guides/alerts.md)
 >
 > **Related:** [ADR-020: recovery-critical services on their own guests outside k3s, behind an edge proxy pair](/docs/decisions/adr-020-recovery-critical-services-run-on-their-own-guests-outside-k) · [Firewall log pipeline](/docs/guides/firewall-log-pipeline) · [Name resolution on guests](/docs/guides/name-resolution-on-guests) · [Tracing a failed request](/docs/guides/tracing-a-failed-request) · [TASK-104 — Automated accessibility verification: synthetic checks of every user-facing URL (DNS, TLS, expected response or login redirect) with alerts and an overview](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/tasks/TASK-104-automated-accessibility-verification-synthetic-checks-of-eve.md)
 
@@ -254,6 +254,12 @@ A rule on a series that is gone is silent, not firing. `KubernetesMetricsSourceM
 | `OpenProjectWorkerUnavailable` | no |
 | `OpenProjectSeederFailed` | no |
 | `PenpotMetricsMissing` | no (it asks for the Deployment first) |
+| `PenpotAssetsCopyStale` | no |
+| `PenpotAssetsVerifyStale` | no |
+| `PenpotAssetsVerifyFailed` | no |
+| `PenpotAssetsCopySuspended` | no |
+| `PenpotAssetsCopyUnobserved` | no (it asks for the Deployment first) |
+| `PenpotAssetsCopyFiguresMissing` | no (it asks for the Deployment first) |
 | `VolumeAlmostFull` | yes (kubelet) |
 | `CiliumAgentDown` | yes (Cilium) |
 | `CiliumNodeUnreachable` | yes (Cilium) |

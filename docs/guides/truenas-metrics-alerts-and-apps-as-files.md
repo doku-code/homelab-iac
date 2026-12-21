@@ -6,13 +6,13 @@ tags:
 - guide
 - current
 editor: markdown
-date: '2026-12-09T00:00:00.000Z'
+date: '2026-12-21T00:00:00.000Z'
 dateCreated: '2026-11-27T00:00:00.000Z'
 ---
 
 # TrueNAS: metrics, alerts, apps and storage as files
 
-> **ID:** GUIDE-truenas-metrics-alerts-and-apps-as-files · **Type:** guide · **Status:** current · **Updated:** 2026-12-09 · **Source:** Homelab/homelab-iac · commit [e8db2451590e](https://git.doku-lab.net/Homelab/homelab-iac/src/commit/e8db2451590e1ff9724bf2644c4f9f91d2409085/docs/guides/truenas-metrics-alerts-and-apps-as-files.md) · `docs/guides/truenas-metrics-alerts-and-apps-as-files.md` · [on main](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/docs/guides/truenas-metrics-alerts-and-apps-as-files.md)
+> **ID:** GUIDE-truenas-metrics-alerts-and-apps-as-files · **Type:** guide · **Status:** current · **Updated:** 2026-12-21 · **Source:** Homelab/homelab-iac · commit [a467056b7780](https://git.doku-lab.net/Homelab/homelab-iac/src/commit/a467056b778018be182c160d6b2a6ea3e5a01b13/docs/guides/truenas-metrics-alerts-and-apps-as-files.md) · `docs/guides/truenas-metrics-alerts-and-apps-as-files.md` · [on main](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/docs/guides/truenas-metrics-alerts-and-apps-as-files.md)
 >
 > **Related:** [TASK-065 — Storage foundation on backup-pool: datasets, zvols and quotas as code, capacity monitoring](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/tasks/TASK-065-storage-foundation-on-backup-pool-datasets-zvols-and-quotas.md)
 
@@ -145,12 +145,19 @@ back with the configuration:
 |---|---|---|---|
 | `backup-pool/pbs-datastore` | zvol, reserved | 500 GiB | volblocksize 64K (PBS writes chunk files of up to 4 MiB into its own filesystem) |
 | `backup-pool/media` | dataset | quota 100 GiB | recordsize 1M; NFS to the five Proxmox hosts .10, .11, .12, .14, .16, root kept as root; the Proxmox storage `media` ([installation media guide](/docs/guides/proxmox-installation-media)) |
+| `backup-pool/backups` | dataset | none | parent of the durable backup copies ([storage policy](/docs/architecture/backup-and-recovery)); each child carries its own quota |
+| `backup-pool/backups/penpot-assets` | dataset | quota 50 GiB | owner 65534:65534 0700; NFS to the three k3s nodes .40, .41, .42, every user squashed to `nobody`; Penpot's assets copy ([Penpot guide](/docs/guides/penpot)) |
 | `fast-pool/garage/data` | dataset | quota 120 GiB | recordsize 1M (Garage's 1 MiB blocks); on `backup-pool` until 2026-12-06 |
 | `fast-pool/garage/meta` | dataset | quota 10 GiB | recordsize 16K (metadata database); on `backup-pool` until 2026-12-06 |
 | `fast-pool/vms/pbs-os` | zvol, reserved | 32 GiB | PBS system disk; on `apps-pool` (destroyed since) until 2026-12-06 |
 
-backup-pool (899 GiB usable) has 600 GiB reserved or capped, about 300 GiB (33 %) free once the kept copy
-`backup-pool/garage` is removed. fast-pool (928 GiB) has 162 GiB capped or reserved by the file; the apps' datasets have
+backup-pool (899 GiB usable) has 650 GiB reserved or capped (72 %), about 250 GiB free once the kept copy
+`backup-pool/garage` is removed. The test's bound is 75 % of the usable capacity promised (the operator's decision of
+2026-12-21, #726; two thirds before the backup copies; not raised further without another decision). The figures, kept
+apart: the disk is 1 TB (931 GiB); usable ZFS capacity 899 GiB; reservations 502 GiB (PBS's zvol, untouched); quotas
+150 GiB (media 100, Penpot's copy 50); promised 652 GiB (72.5 %); actually written 3 GiB; unpromised 247 GiB, of which
+about 22 GiB fits under the ceiling for further protection: the copies proposed by the audit (#716) do not fit and
+need their own sizing decision. Promised is not used: a quota is a ceiling. fast-pool (928 GiB) has 162 GiB capped or reserved by the file; the apps' datasets have
 no quota. The moves of 2026-12-06 were a snapshot and a one-time local replication with the properties kept, then
 `app.update` of the host paths. The old copy `backup-pool/garage*` (640 KiB) is not in the file and stays until the
 operator's word (removed by hand: the tool never deletes); `apps-pool`, with the other sources, is gone.

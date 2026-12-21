@@ -22,7 +22,7 @@ editor: markdown
 | [Platform services](/domains/services) | The services people use and how each is integrated. | 54 |
 | [Databases and data services](/domains/data-services) | The shared PostgreSQL, caches and brokers. | 19 |
 | [Garage object storage](/domains/garage) | The S3-compatible object store and its buckets. | 13 |
-| [Backup and recovery](/domains/recovery) | Backups, the recovery bundle and how the platform comes back after a loss. | 20 |
+| [Backup and recovery](/domains/recovery) | Backups, the recovery bundle and how the platform comes back after a loss. | 21 |
 | [Forgejo and CI/CD](/domains/forgejo) | The source of truth, its workflows, runners and checks. | 28 |
 | [Work tracking and orchestration](/domains/plane) | OpenProject, the retired Plane, and how the agents of the program are coordinated. | 28 |
 | [SDK catalog and interfaces](/domains/sdk) | The DokuLab repositories and packages, and the external interfaces used. | 58 |
