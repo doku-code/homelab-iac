@@ -287,27 +287,83 @@ def postgresql():
     return b
 
 
+# Memory terms (#717), the same on every board: allocated, observed use (cache excluded), estimated available, cache,
+# pressure. Container series select container!="": the pod-level cgroup series (container="") holds the same memory
+# again, and summing both inflated a namespace (Penpot read 2991 MiB for 1827).
+MEMORY_TERMS = ("**Allocated**: memory set aside, not necessarily used (pods: their requests; Proxmox: a guest's configured memory). "
+                "**Observed use**: what the processes hold, cache that can be dropped excluded (nodes: MemTotal - MemAvailable; containers: "
+                "their working set). **Estimated available**: what the kernel could hand out without swapping (MemAvailable). "
+                "**Cache**: page cache and buffers, mostly reclaimable, so neither used nor free. **Pressure**: share of time tasks "
+                "waited for memory (PSI some); above a few percent the other figures stop being comfortable, whatever they say. "
+                "Drill-down: the cluster here, a node below and on Virtual machines (guest), Proxmox hosts (host), then namespace and pod.")
+K3S_NODES = 'job="integrations/unix",instance=~"k3s-.+"'
+REQUESTED = ('sum(max by (namespace, pod, container) (kube_pod_container_resource_requests{resource="memory"}) * on (namespace, pod) '
+             'group_left () max by (namespace, pod) (kube_pod_status_phase{phase=~"Pending|Running"} == 1))')
+N1_CAPACITY = 'sum(kube_node_status_allocatable{resource="memory"}) - max(kube_node_status_allocatable{resource="memory"})'
+POD_USE = 'sum(container_memory_working_set_bytes{container!=""})'
+
+
 def kubernetes():
     b = Board("kubernetes", "Kubernetes", ["kubernetes", "k3s"], [("namespace", "Namespace", "label_values(kube_pod_info, namespace)")])
+    b.links = [{"title": "Virtual machines (a node as a guest)", "type": "link", "url": "/d/virtual-machines"},
+               {"title": "Proxmox hosts", "type": "link", "url": "/d/proxmox-hosts"}]
     ns = 'namespace=~"$namespace"'
+    ctr = f'{ns},container!=""'  # containers only: the pod-level series would count each container twice
     b.row("Cluster")
     b.stat("Nodes ready", 'sum(kube_node_status_condition{condition="Ready",status="true"})', steps=[("red", None), ("yellow", 2), ("green", 3)])
     b.stat("Pods running", f'sum(kube_pod_status_phase{{phase="Running",{ns}}})')
     b.stat("Pods not running", f'sum(kube_pod_status_phase{{phase=~"Pending|Failed|Unknown",{ns}}}) or vector(0)', steps=BAD_GOOD)
     b.stat("Deployments short of replicas", f"count(kube_deployment_status_replicas_available{{{ns}}} < kube_deployment_spec_replicas{{{ns}}}) or vector(0)", steps=BAD_GOOD)
     b.stat("Restarts in 24 h", f"sum(increase(kube_pod_container_status_restarts_total{{{ns}}}[24h]))", steps=[("green", None), ("yellow", 5), ("red", 20)])
-    b.stat("OOM kills, 24 h", f"sum(increase(container_oom_events_total{{{ns}}}[24h])) or vector(0)", steps=BAD_GOOD)
+    b.stat("OOM kills, 24 h", f"sum(increase(container_oom_events_total{{{ctr}}}[24h])) or vector(0)", steps=BAD_GOOD,
+           description="Processes killed at their container's memory limit, child processes included (those restart nothing). Alert: ContainerOomKilled.")
+    b.row("Memory: the cluster (all namespaces)")
+    b.text("Terms", MEMORY_TERMS, h=5)
+    b.stat("Allocatable", 'sum(kube_node_status_allocatable{resource="memory"})', "bytes",
+           description="What the nodes offer pods: their memory minus what k3s reserves (nothing is reserved here, so the OS and k3s count as free).")
+    b.stat("Allocated (requests)", REQUESTED, "bytes",
+           description="Memory the Pending and Running pods request: what the scheduler places by. KubernetesMemoryNotN1 compares it with the nodes left after losing the largest.")
+    b.stat("Observed use (pods)", POD_USE, "bytes",
+           description="The containers' working set: memory in use, cache that can be dropped excluded. KubernetesMemoryNotN1ByUse compares it with the nodes left after losing the largest.")
+    b.stat("Estimated available (nodes)", f"sum(node_memory_MemAvailable_bytes{{{K3S_NODES}}})", "bytes",
+           description="MemAvailable of the k3s nodes together: what their kernels could hand out without swapping.")
+    b.stat("Cache (nodes)", f"sum(node_memory_Cached_bytes{{{K3S_NODES}}}) + sum(node_memory_Buffers_bytes{{{K3S_NODES}}})", "bytes",
+           description="Page cache and buffers of the k3s nodes: mostly reclaimable, counted neither as used nor as free.")
+    b.stat("Pressure (worst node)", f"max(rate(node_pressure_memory_waiting_seconds_total{{{K3S_NODES}}}[5m]))", "percentunit",
+           [("green", None), ("yellow", 0.05), ("red", 0.10)], description="PSI memory some of the most stalled k3s node. MemoryStalling above 10 %.")
+    b.graph("One node lost: what must fit", [(N1_CAPACITY, "allocatable without the largest node"), (REQUESTED, "allocated (requests)"),
+                                            (POD_USE, "observed use (pods)")], "bytes", w=24,
+            description="Above the first line, the pods would not fit on the nodes left after losing the largest one: by requests (KubernetesMemoryNotN1), by observed use (KubernetesMemoryNotN1ByUse).")
+    b.row("Memory: per node")
+    b.graph("Node observed use", [(f"node_memory_MemTotal_bytes{{{K3S_NODES}}} - node_memory_MemAvailable_bytes{{{K3S_NODES}}}", "{{instance}}")], "bytes", w=8,
+            description="MemTotal - MemAvailable: the OS, k3s and the pods, cache excluded.")
+    b.graph("Node cache", [(f"node_memory_Cached_bytes{{{K3S_NODES}}} + node_memory_Buffers_bytes{{{K3S_NODES}}}", "{{instance}}")], "bytes", w=8)
+    b.graph("Node estimated available", [(f"node_memory_MemAvailable_bytes{{{K3S_NODES}}}", "{{instance}}")], "bytes", w=8,
+            description="MemoryAvailableLow under 15 % of the node's memory for 10 minutes, MemoryAvailableCritical under 10 %.")
+    b.graph("Pods' observed use against allocatable", [('sum by (node) (container_memory_working_set_bytes{container!=""})', "{{node}} pods"),
+                                                       ('kube_node_status_allocatable{resource="memory"}', "{{node}} allocatable")], "bytes",
+            description="The containers' working set on each node beside what the node offers pods.")
+    b.graph("Node memory pressure", [(f"rate(node_pressure_memory_waiting_seconds_total{{{K3S_NODES}}}[5m])", "{{instance}}")], "percentunit", maximum=1,
+            description="PSI memory some. MemoryStalling above 10 %, MemoryThrashing above 30 %; ContainerMemoryNearLimit reads it above 5 %.")
     b.row("What uses the cluster")
-    b.graph("Processor per namespace", [(f'sum by (namespace) (rate(container_cpu_usage_seconds_total{{{ns}}}[5m]))', "{{namespace}}")], "cores", stack=True,
+    b.graph("Processor per namespace", [(f'sum by (namespace) (rate(container_cpu_usage_seconds_total{{{ctr}}}[5m]))', "{{namespace}}")], "cores", stack=True,
             description="Cores in use. The three nodes have their own dashboard (Virtual machines).")
-    b.graph("Memory per namespace", [(f"sum by (namespace) (container_memory_working_set_bytes{{{ns}}})", "{{namespace}}")], "bytes", stack=True)
-    b.graph("Processor, top 10 pods", [(f"topk(10, sum by (namespace, pod) (rate(container_cpu_usage_seconds_total{{{ns}}}[5m])))", "{{namespace}}/{{pod}}")], "cores")
-    b.graph("Memory, top 10 pods", [(f"topk(10, sum by (namespace, pod) (container_memory_working_set_bytes{{{ns}}}))", "{{namespace}}/{{pod}}")], "bytes")
+    b.graph("Observed memory use per namespace", [(f"sum by (namespace) (container_memory_working_set_bytes{{{ctr}}})", "{{namespace}}")], "bytes", stack=True,
+            description="The containers' working set, cache that can be dropped excluded; the pod-level series is left out so nothing counts twice.")
+    b.graph("Processor, top 10 pods", [(f"topk(10, sum by (namespace, pod) (rate(container_cpu_usage_seconds_total{{{ctr}}}[5m])))", "{{namespace}}/{{pod}}")], "cores")
+    b.graph("Observed memory use, top 10 pods", [(f"topk(10, sum by (namespace, pod) (container_memory_working_set_bytes{{{ctr}}}))", "{{namespace}}/{{pod}}")], "bytes",
+            description="The working set of each pod's containers together.")
+    b.graph("Containers nearest their memory limit",
+            [(f'topk(10, max by (namespace, pod, container) (container_memory_working_set_bytes{{{ctr}}}) / on (namespace, pod, container) '
+              f'max by (namespace, pod, container) (kube_pod_container_resource_limits{{resource="memory",{ns}}}))', "{{namespace}}/{{pod}} {{container}}")],
+            "percentunit", w=24, maximum=1,
+            description="Working set over the memory limit. At the limit the kernel reclaims the container's cache, then kills a process (ContainerOomKilled); "
+                        "ContainerMemoryNearLimit above 90 % with the node under pressure.")
     b.row("Trouble")
     b.graph("Restarts per hour", [(f"sum by (namespace, pod) (increase(kube_pod_container_status_restarts_total{{{ns}}}[1h])) > 0", "{{namespace}}/{{pod}}")])
     b.graph("Containers waiting, by reason", [(f"sum by (namespace, pod, reason) (kube_pod_container_status_waiting_reason{{{ns}}}) > 0", "{{namespace}}/{{pod}} {{reason}}")],
             description="ImagePullBackOff, CrashLoopBackOff and the like. Empty is good.")
-    b.graph("Processor throttled", [(f"topk(10, sum by (namespace, pod) (rate(container_cpu_cfs_throttled_periods_total{{{ns}}}[5m])))", "{{namespace}}/{{pod}}")], "ops",
+    b.graph("Processor throttled", [(f"topk(10, sum by (namespace, pod) (rate(container_cpu_cfs_throttled_periods_total{{{ctr}}}[5m])))", "{{namespace}}/{{pod}}")], "ops",
             description="Periods per second in which a container wanted more processor than its limit allows.")
     b.graph("Pods per node", [("kubelet_running_pods", "{{instance}}")])
     b.row("Volumes")
@@ -318,22 +374,34 @@ def kubernetes():
 
 
 def machines():
-    b = Board("virtual-machines", "Virtual machines", ["vm", "hosts"], [("host", "Machine", 'label_values(node_uname_info{job="integrations/unix",instance!~"pve-.+"}, instance)')])
-    host = 'job="integrations/unix",instance=~"$host",instance!~"pve-.+"'  # the Proxmox hosts have their own dashboard
+    # The guests with an agent, and those this VM scrapes because they push nothing: the CI runners and the validation
+    # guest (infrastructure.alloy; no disk series for them). The Proxmox hosts have their own dashboard.
+    jobs = 'job=~"integrations/unix|ci-runners|validation-guest"'
+    b = Board("virtual-machines", "Virtual machines", ["vm", "hosts"], [("host", "Machine", f'label_values(node_uname_info{{{jobs},instance!~"pve-.+"}}, instance)')])
+    host = f'{jobs},instance=~"$host",instance!~"pve-.+"'
     b.row("Now")
     b.stat("Machines reporting", f"count(node_uname_info{{{host}}})")
     b.stat("Fullest disk", f'max(100 * (1 - node_filesystem_avail_bytes{{{host},fstype!=""}} / node_filesystem_size_bytes{{{host},fstype!=""}}))', "percent",
            [("green", None), ("yellow", 80), ("red", 90)])
-    b.stat("Highest memory use", f"max(100 * (1 - node_memory_MemAvailable_bytes{{{host}}} / node_memory_MemTotal_bytes{{{host}}}))", "percent", [("green", None), ("yellow", 85), ("red", 95)])
+    b.stat("Highest observed memory use", f"max(100 * (1 - node_memory_MemAvailable_bytes{{{host}}} / node_memory_MemTotal_bytes{{{host}}}))", "percent",
+           [("green", None), ("yellow", 85), ("red", 95)],
+           description="Observed use: MemTotal - MemAvailable, cache excluded. Proxmox shows a VM without ballooning near 100 % once it has touched its memory: "
+                       "that is the host's commitment, not the guest's use.")
     b.stat("Highest processor use", f'max(100 * (1 - avg by (instance) (rate(node_cpu_seconds_total{{{host},mode="idle"}}[5m]))))', "percent", [("green", None), ("yellow", 80), ("red", 95)])
     b.stat("Highest load (1 min)", f"max(node_load1{{{host}}})", steps=[("green", None), ("yellow", 4), ("red", 8)])
     b.stat("Read-only filesystems", f"sum(node_filesystem_readonly{{{host},fstype=~\"ext4|xfs|btrfs\"}}) or vector(0)", steps=BAD_GOOD)
     b.row("Processor and memory")
     b.graph("Processor in use", [(f'100 * (1 - avg by (instance) (rate(node_cpu_seconds_total{{{host},mode="idle"}}[5m])))', "{{instance}}")], "percent", maximum=100)
-    b.graph("Memory in use", [(f"100 * (1 - node_memory_MemAvailable_bytes{{{host}}} / node_memory_MemTotal_bytes{{{host}}})", "{{instance}}")], "percent", maximum=100)
+    b.graph("Observed memory use", [(f"100 * (1 - node_memory_MemAvailable_bytes{{{host}}} / node_memory_MemTotal_bytes{{{host}}})", "{{instance}}")], "percent", maximum=100,
+            description="MemTotal - MemAvailable, of MemTotal: cache excluded. Misleads inside a container (LXC) and on ZFS, whose ARC counts as used "
+                        "(TrueNAS has its own dashboard, with the ARC counted as reclaimable).")
     b.graph("Load average (1 min)", [(f"node_load1{{{host}}}", "{{instance}}")])
     b.graph("Processor steal", [(f'100 * avg by (instance) (rate(node_cpu_seconds_total{{{host},mode="steal"}}[5m]))', "{{instance}}")], "percent",
             description="Time the VM wanted the processor and the Proxmox host gave it to another guest.")
+    b.graph("Memory cache", [(f"node_memory_Cached_bytes{{{host}}} + node_memory_Buffers_bytes{{{host}}}", "{{instance}}")], "bytes",
+            description="Page cache and buffers: mostly reclaimable, counted neither as used nor as free.")
+    b.graph("Memory pressure", [(f"rate(node_pressure_memory_waiting_seconds_total{{{host}}}[5m])", "{{instance}}")], "percentunit", maximum=1,
+            description="PSI memory some: share of time tasks waited for memory. MemoryStalling above 10 %, MemoryThrashing above 30 %.")
     b.row("Disks")
     b.graph("Filesystems in use", [(f'100 * (1 - node_filesystem_avail_bytes{{{host},fstype!=""}} / node_filesystem_size_bytes{{{host},fstype!=""}})', "{{instance}} {{mountpoint}}")], "percent", maximum=100)
     b.graph("Disk busy", [(f"100 * rate(node_disk_io_time_seconds_total{{{host}}}[5m])", "{{instance}} {{device}}")], "percent", maximum=100)

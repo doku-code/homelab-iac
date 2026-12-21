@@ -29,10 +29,10 @@
           "uid": "prometheus"
         },
         "query": {
-          "query": "label_values(node_uname_info{job=\"integrations/unix\",instance!~\"pve-.+\"}, instance)",
+          "query": "label_values(node_uname_info{job=~\"integrations/unix|ci-runners|validation-guest\",instance!~\"pve-.+\"}, instance)",
           "refId": "host"
         },
-        "definition": "label_values(node_uname_info{job=\"integrations/unix\",instance!~\"pve-.+\"}, instance)",
+        "definition": "label_values(node_uname_info{job=~\"integrations/unix|ci-runners|validation-guest\",instance!~\"pve-.+\"}, instance)",
         "refresh": 2,
         "includeAll": true,
         "multi": true,
@@ -78,7 +78,7 @@
       "targets": [
         {
           "refId": "A",
-          "expr": "count(node_uname_info{job=\"integrations/unix\",instance=~\"$host\",instance!~\"pve-.+\"})",
+          "expr": "count(node_uname_info{job=~\"integrations/unix|ci-runners|validation-guest\",instance=~\"$host\",instance!~\"pve-.+\"})",
           "datasource": {
             "type": "prometheus",
             "uid": "prometheus"
@@ -134,7 +134,7 @@
       "targets": [
         {
           "refId": "A",
-          "expr": "max(100 * (1 - node_filesystem_avail_bytes{job=\"integrations/unix\",instance=~\"$host\",instance!~\"pve-.+\",fstype!=\"\"} / node_filesystem_size_bytes{job=\"integrations/unix\",instance=~\"$host\",instance!~\"pve-.+\",fstype!=\"\"}))",
+          "expr": "max(100 * (1 - node_filesystem_avail_bytes{job=~\"integrations/unix|ci-runners|validation-guest\",instance=~\"$host\",instance!~\"pve-.+\",fstype!=\"\"} / node_filesystem_size_bytes{job=~\"integrations/unix|ci-runners|validation-guest\",instance=~\"$host\",instance!~\"pve-.+\",fstype!=\"\"}))",
           "datasource": {
             "type": "prometheus",
             "uid": "prometheus"
@@ -183,7 +183,7 @@
     {
       "id": 4,
       "type": "stat",
-      "title": "Highest memory use",
+      "title": "Highest observed memory use",
       "datasource": {
         "type": "prometheus",
         "uid": "prometheus"
@@ -194,11 +194,11 @@
         "x": 8,
         "y": 1
       },
-      "description": "",
+      "description": "Observed use: MemTotal - MemAvailable, cache excluded. Proxmox shows a VM without ballooning near 100 % once it has touched its memory: that is the host's commitment, not the guest's use.",
       "targets": [
         {
           "refId": "A",
-          "expr": "max(100 * (1 - node_memory_MemAvailable_bytes{job=\"integrations/unix\",instance=~\"$host\",instance!~\"pve-.+\"} / node_memory_MemTotal_bytes{job=\"integrations/unix\",instance=~\"$host\",instance!~\"pve-.+\"}))",
+          "expr": "max(100 * (1 - node_memory_MemAvailable_bytes{job=~\"integrations/unix|ci-runners|validation-guest\",instance=~\"$host\",instance!~\"pve-.+\"} / node_memory_MemTotal_bytes{job=~\"integrations/unix|ci-runners|validation-guest\",instance=~\"$host\",instance!~\"pve-.+\"}))",
           "datasource": {
             "type": "prometheus",
             "uid": "prometheus"
@@ -262,7 +262,7 @@
       "targets": [
         {
           "refId": "A",
-          "expr": "max(100 * (1 - avg by (instance) (rate(node_cpu_seconds_total{job=\"integrations/unix\",instance=~\"$host\",instance!~\"pve-.+\",mode=\"idle\"}[5m]))))",
+          "expr": "max(100 * (1 - avg by (instance) (rate(node_cpu_seconds_total{job=~\"integrations/unix|ci-runners|validation-guest\",instance=~\"$host\",instance!~\"pve-.+\",mode=\"idle\"}[5m]))))",
           "datasource": {
             "type": "prometheus",
             "uid": "prometheus"
@@ -326,7 +326,7 @@
       "targets": [
         {
           "refId": "A",
-          "expr": "max(node_load1{job=\"integrations/unix\",instance=~\"$host\",instance!~\"pve-.+\"})",
+          "expr": "max(node_load1{job=~\"integrations/unix|ci-runners|validation-guest\",instance=~\"$host\",instance!~\"pve-.+\"})",
           "datasource": {
             "type": "prometheus",
             "uid": "prometheus"
@@ -390,7 +390,7 @@
       "targets": [
         {
           "refId": "A",
-          "expr": "sum(node_filesystem_readonly{job=\"integrations/unix\",instance=~\"$host\",instance!~\"pve-.+\",fstype=~\"ext4|xfs|btrfs\"}) or vector(0)",
+          "expr": "sum(node_filesystem_readonly{job=~\"integrations/unix|ci-runners|validation-guest\",instance=~\"$host\",instance!~\"pve-.+\",fstype=~\"ext4|xfs|btrfs\"}) or vector(0)",
           "datasource": {
             "type": "prometheus",
             "uid": "prometheus"
@@ -463,7 +463,7 @@
       "targets": [
         {
           "refId": "A",
-          "expr": "100 * (1 - avg by (instance) (rate(node_cpu_seconds_total{job=\"integrations/unix\",instance=~\"$host\",instance!~\"pve-.+\",mode=\"idle\"}[5m])))",
+          "expr": "100 * (1 - avg by (instance) (rate(node_cpu_seconds_total{job=~\"integrations/unix|ci-runners|validation-guest\",instance=~\"$host\",instance!~\"pve-.+\",mode=\"idle\"}[5m])))",
           "datasource": {
             "type": "prometheus",
             "uid": "prometheus"
@@ -505,7 +505,7 @@
     {
       "id": 10,
       "type": "timeseries",
-      "title": "Memory in use",
+      "title": "Observed memory use",
       "datasource": {
         "type": "prometheus",
         "uid": "prometheus"
@@ -516,11 +516,11 @@
         "x": 12,
         "y": 6
       },
-      "description": "",
+      "description": "MemTotal - MemAvailable, of MemTotal: cache excluded. Misleads inside a container (LXC) and on ZFS, whose ARC counts as used (TrueNAS has its own dashboard, with the ARC counted as reclaimable).",
       "targets": [
         {
           "refId": "A",
-          "expr": "100 * (1 - node_memory_MemAvailable_bytes{job=\"integrations/unix\",instance=~\"$host\",instance!~\"pve-.+\"} / node_memory_MemTotal_bytes{job=\"integrations/unix\",instance=~\"$host\",instance!~\"pve-.+\"})",
+          "expr": "100 * (1 - node_memory_MemAvailable_bytes{job=~\"integrations/unix|ci-runners|validation-guest\",instance=~\"$host\",instance!~\"pve-.+\"} / node_memory_MemTotal_bytes{job=~\"integrations/unix|ci-runners|validation-guest\",instance=~\"$host\",instance!~\"pve-.+\"})",
           "datasource": {
             "type": "prometheus",
             "uid": "prometheus"
@@ -577,7 +577,7 @@
       "targets": [
         {
           "refId": "A",
-          "expr": "node_load1{job=\"integrations/unix\",instance=~\"$host\",instance!~\"pve-.+\"}",
+          "expr": "node_load1{job=~\"integrations/unix|ci-runners|validation-guest\",instance=~\"$host\",instance!~\"pve-.+\"}",
           "datasource": {
             "type": "prometheus",
             "uid": "prometheus"
@@ -632,7 +632,7 @@
       "targets": [
         {
           "refId": "A",
-          "expr": "100 * avg by (instance) (rate(node_cpu_seconds_total{job=\"integrations/unix\",instance=~\"$host\",instance!~\"pve-.+\",mode=\"steal\"}[5m]))",
+          "expr": "100 * avg by (instance) (rate(node_cpu_seconds_total{job=~\"integrations/unix|ci-runners|validation-guest\",instance=~\"$host\",instance!~\"pve-.+\",mode=\"steal\"}[5m]))",
           "datasource": {
             "type": "prometheus",
             "uid": "prometheus"
@@ -671,6 +671,118 @@
     },
     {
       "id": 13,
+      "type": "timeseries",
+      "title": "Memory cache",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "gridPos": {
+        "h": 8,
+        "w": 12,
+        "x": 0,
+        "y": 22
+      },
+      "description": "Page cache and buffers: mostly reclaimable, counted neither as used nor as free.",
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "node_memory_Cached_bytes{job=~\"integrations/unix|ci-runners|validation-guest\",instance=~\"$host\",instance!~\"pve-.+\"} + node_memory_Buffers_bytes{job=~\"integrations/unix|ci-runners|validation-guest\",instance=~\"$host\",instance!~\"pve-.+\"}",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "legendFormat": "{{instance}}"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "bytes",
+          "custom": {
+            "lineWidth": 1,
+            "fillOpacity": 8,
+            "showPoints": "never",
+            "stacking": {
+              "mode": "none"
+            }
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "table",
+          "placement": "bottom",
+          "calcs": [
+            "lastNotNull",
+            "max"
+          ]
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      }
+    },
+    {
+      "id": 14,
+      "type": "timeseries",
+      "title": "Memory pressure",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "gridPos": {
+        "h": 8,
+        "w": 12,
+        "x": 12,
+        "y": 22
+      },
+      "description": "PSI memory some: share of time tasks waited for memory. MemoryStalling above 10 %, MemoryThrashing above 30 %.",
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "rate(node_pressure_memory_waiting_seconds_total{job=~\"integrations/unix|ci-runners|validation-guest\",instance=~\"$host\",instance!~\"pve-.+\"}[5m])",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "legendFormat": "{{instance}}"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "percentunit",
+          "custom": {
+            "lineWidth": 1,
+            "fillOpacity": 8,
+            "showPoints": "never",
+            "stacking": {
+              "mode": "none"
+            }
+          },
+          "min": 0,
+          "max": 1
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "table",
+          "placement": "bottom",
+          "calcs": [
+            "lastNotNull",
+            "max"
+          ]
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      }
+    },
+    {
+      "id": 15,
       "type": "row",
       "title": "Disks",
       "collapsed": false,
@@ -679,11 +791,11 @@
         "h": 1,
         "w": 24,
         "x": 0,
-        "y": 22
+        "y": 30
       }
     },
     {
-      "id": 14,
+      "id": 16,
       "type": "timeseries",
       "title": "Filesystems in use",
       "datasource": {
@@ -694,13 +806,13 @@
         "h": 8,
         "w": 12,
         "x": 0,
-        "y": 23
+        "y": 31
       },
       "description": "",
       "targets": [
         {
           "refId": "A",
-          "expr": "100 * (1 - node_filesystem_avail_bytes{job=\"integrations/unix\",instance=~\"$host\",instance!~\"pve-.+\",fstype!=\"\"} / node_filesystem_size_bytes{job=\"integrations/unix\",instance=~\"$host\",instance!~\"pve-.+\",fstype!=\"\"})",
+          "expr": "100 * (1 - node_filesystem_avail_bytes{job=~\"integrations/unix|ci-runners|validation-guest\",instance=~\"$host\",instance!~\"pve-.+\",fstype!=\"\"} / node_filesystem_size_bytes{job=~\"integrations/unix|ci-runners|validation-guest\",instance=~\"$host\",instance!~\"pve-.+\",fstype!=\"\"})",
           "datasource": {
             "type": "prometheus",
             "uid": "prometheus"
@@ -740,7 +852,7 @@
       }
     },
     {
-      "id": 15,
+      "id": 17,
       "type": "timeseries",
       "title": "Disk busy",
       "datasource": {
@@ -751,13 +863,13 @@
         "h": 8,
         "w": 12,
         "x": 12,
-        "y": 23
+        "y": 31
       },
       "description": "",
       "targets": [
         {
           "refId": "A",
-          "expr": "100 * rate(node_disk_io_time_seconds_total{job=\"integrations/unix\",instance=~\"$host\",instance!~\"pve-.+\"}[5m])",
+          "expr": "100 * rate(node_disk_io_time_seconds_total{job=~\"integrations/unix|ci-runners|validation-guest\",instance=~\"$host\",instance!~\"pve-.+\"}[5m])",
           "datasource": {
             "type": "prometheus",
             "uid": "prometheus"
@@ -797,7 +909,7 @@
       }
     },
     {
-      "id": 16,
+      "id": 18,
       "type": "timeseries",
       "title": "Read and written",
       "datasource": {
@@ -808,13 +920,13 @@
         "h": 8,
         "w": 12,
         "x": 0,
-        "y": 31
+        "y": 39
       },
       "description": "",
       "targets": [
         {
           "refId": "A",
-          "expr": "sum by (instance) (rate(node_disk_read_bytes_total{job=\"integrations/unix\",instance=~\"$host\",instance!~\"pve-.+\"}[5m]))",
+          "expr": "sum by (instance) (rate(node_disk_read_bytes_total{job=~\"integrations/unix|ci-runners|validation-guest\",instance=~\"$host\",instance!~\"pve-.+\"}[5m]))",
           "datasource": {
             "type": "prometheus",
             "uid": "prometheus"
@@ -823,7 +935,7 @@
         },
         {
           "refId": "B",
-          "expr": "sum by (instance) (rate(node_disk_written_bytes_total{job=\"integrations/unix\",instance=~\"$host\",instance!~\"pve-.+\"}[5m]))",
+          "expr": "sum by (instance) (rate(node_disk_written_bytes_total{job=~\"integrations/unix|ci-runners|validation-guest\",instance=~\"$host\",instance!~\"pve-.+\"}[5m]))",
           "datasource": {
             "type": "prometheus",
             "uid": "prometheus"
@@ -861,7 +973,7 @@
       }
     },
     {
-      "id": 17,
+      "id": 19,
       "type": "timeseries",
       "title": "Disk pressure",
       "datasource": {
@@ -872,13 +984,13 @@
         "h": 8,
         "w": 12,
         "x": 12,
-        "y": 31
+        "y": 39
       },
       "description": "Share of time tasks waited for the disk (PSI io some).",
       "targets": [
         {
           "refId": "A",
-          "expr": "rate(node_pressure_io_waiting_seconds_total{job=\"integrations/unix\",instance=~\"$host\",instance!~\"pve-.+\"}[5m])",
+          "expr": "rate(node_pressure_io_waiting_seconds_total{job=~\"integrations/unix|ci-runners|validation-guest\",instance=~\"$host\",instance!~\"pve-.+\"}[5m])",
           "datasource": {
             "type": "prometheus",
             "uid": "prometheus"
@@ -916,7 +1028,7 @@
       }
     },
     {
-      "id": 18,
+      "id": 20,
       "type": "row",
       "title": "Network",
       "collapsed": false,
@@ -925,11 +1037,11 @@
         "h": 1,
         "w": 24,
         "x": 0,
-        "y": 39
+        "y": 47
       }
     },
     {
-      "id": 19,
+      "id": 21,
       "type": "timeseries",
       "title": "Received",
       "datasource": {
@@ -940,13 +1052,13 @@
         "h": 8,
         "w": 12,
         "x": 0,
-        "y": 40
+        "y": 48
       },
       "description": "",
       "targets": [
         {
           "refId": "A",
-          "expr": "sum by (instance) (rate(node_network_receive_bytes_total{job=\"integrations/unix\",instance=~\"$host\",instance!~\"pve-.+\"}[5m])) * 8",
+          "expr": "sum by (instance) (rate(node_network_receive_bytes_total{job=~\"integrations/unix|ci-runners|validation-guest\",instance=~\"$host\",instance!~\"pve-.+\"}[5m])) * 8",
           "datasource": {
             "type": "prometheus",
             "uid": "prometheus"
@@ -984,7 +1096,7 @@
       }
     },
     {
-      "id": 20,
+      "id": 22,
       "type": "timeseries",
       "title": "Sent",
       "datasource": {
@@ -995,13 +1107,13 @@
         "h": 8,
         "w": 12,
         "x": 12,
-        "y": 40
+        "y": 48
       },
       "description": "",
       "targets": [
         {
           "refId": "A",
-          "expr": "sum by (instance) (rate(node_network_transmit_bytes_total{job=\"integrations/unix\",instance=~\"$host\",instance!~\"pve-.+\"}[5m])) * 8",
+          "expr": "sum by (instance) (rate(node_network_transmit_bytes_total{job=~\"integrations/unix|ci-runners|validation-guest\",instance=~\"$host\",instance!~\"pve-.+\"}[5m])) * 8",
           "datasource": {
             "type": "prometheus",
             "uid": "prometheus"
@@ -1039,7 +1151,7 @@
       }
     },
     {
-      "id": 21,
+      "id": 23,
       "type": "row",
       "title": "Workstation (mgmt-control-01)",
       "collapsed": false,
@@ -1048,11 +1160,11 @@
         "h": 1,
         "w": 24,
         "x": 0,
-        "y": 48
+        "y": 56
       }
     },
     {
-      "id": 22,
+      "id": 24,
       "type": "timeseries",
       "title": "CPU pressure",
       "datasource": {
@@ -1063,7 +1175,7 @@
         "h": 8,
         "w": 6,
         "x": 0,
-        "y": 49
+        "y": 57
       },
       "description": "PSI cpu some. CpuPressureHigh above 60 % for 30 minutes, CpuSaturated above 90 % for 15.",
       "targets": [
@@ -1109,7 +1221,7 @@
       }
     },
     {
-      "id": 23,
+      "id": 25,
       "type": "timeseries",
       "title": "Memory pressure",
       "datasource": {
@@ -1120,7 +1232,7 @@
         "h": 8,
         "w": 6,
         "x": 6,
-        "y": 49
+        "y": 57
       },
       "description": "PSI memory some. MemoryStalling above 10 %, MemoryThrashing above 30 %.",
       "targets": [
@@ -1166,7 +1278,7 @@
       }
     },
     {
-      "id": 24,
+      "id": 26,
       "type": "timeseries",
       "title": "Swap in use",
       "datasource": {
@@ -1177,7 +1289,7 @@
         "h": 8,
         "w": 6,
         "x": 12,
-        "y": 49
+        "y": 57
       },
       "description": "SwapFilling above 75 % for 30 minutes, SwapNearlyFull above 95 % for 10.",
       "targets": [
@@ -1223,7 +1335,7 @@
       }
     },
     {
-      "id": 25,
+      "id": 27,
       "type": "timeseries",
       "title": "Load per CPU",
       "datasource": {
@@ -1234,7 +1346,7 @@
         "h": 8,
         "w": 6,
         "x": 18,
-        "y": 49
+        "y": 57
       },
       "description": "Above 1: more runnable (or disk-waiting) tasks than CPUs. 2026-12-07: load above 20 on 12 CPUs.",
       "targets": [
