@@ -280,6 +280,10 @@ fires for each source.
   runs of the 15-minute timer). A job that never ran has no series, and one silent for seven days leaves the window:
   `AutomationJobUnobserved` names the jobs expected to report (the NetBox sync and the wiki publication) and fires in
   both cases.
+- **RemoteControlServerFailed** (#697) covers a Remote Control server under systemd (`claude-rc@<project>`) that
+  systemd stopped restarting: user units are neither in the node exporter's systemd collector nor in the
+  workstation's shipped journal, so the unit's failure handler pushes `homelab_remote_control_failed` and the next
+  successful start pushes 0 ([Remote Control under systemd](claude-rc.md#failure-report)).
 - **PostgreSQL backups and a failover.** The `PostgreSQLBackup*` and `PostgreSQLWAL*` rules take the newest value
   over the members, and only the primary reports archiving (a standby writes no archiver series), so a new archiving
   member or timeline makes none of them fire falsely; after a failover the new primary has no archiver series until

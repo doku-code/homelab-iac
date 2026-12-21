@@ -1177,6 +1177,15 @@ groups:
         for: 5m
         labels: {severity: warning}
         annotations: {summary: "{{ $labels.job }} has not succeeded for {{ $value | humanizeDuration }}"}
+      # A Remote Control server under systemd (claude-rc@<project>, #697, docs/guides/claude-rc.md) that systemd stopped
+      # restarting: its failure unit pushed 1 (five failed starts in ten minutes, an invalid project file, or a second
+      # lead refused); its next successful start pushes 0. User units are not in the node exporter's systemd collector
+      # nor in the workstation's shipped journal, hence the push. 7d: a server left failed stays visible for a week.
+      - alert: RemoteControlServerFailed
+        expr: 'max by (project, instance) (last_over_time(homelab_remote_control_failed[7d])) == 1'
+        for: 1m
+        labels: {severity: warning}
+        annotations: {summary: "The Remote Control server of {{ $labels.project }} on {{ $labels.instance }} failed and is not restarted (systemctl --user status claude-rc@{{ $labels.project }}; make claude-rc-status)"}
       # The topology model (scripts/topology-model.py, #430), pushed whole at the end of each NetBox sync, every 15
       # minutes: older than an hour, the views show the last model, marked stale (a failed read publishes nothing).
       # A model never pushed is AutomationJobUnobserved's case for the sync itself, not this rule's.

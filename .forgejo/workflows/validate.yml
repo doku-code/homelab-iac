@@ -393,6 +393,12 @@ jobs:
       - name: Test the orchestrator's session unit and starter offline
         run: .venv/bin/python tests/lead-session.py
 
+      # Offline: Remote Control servers under systemd (#697): the project file, the command and its environment, one
+      # lead per directory in both directions, the failure report, the units and `make claude-rc-install` with HOME in a
+      # temporary directory and systemctl, tmux and claude as stand-ins; nothing is installed or started on the runner.
+      - name: Test the Remote Control template unit and its checks offline
+        run: .venv/bin/python tests/claude-rc.py
+
       # Offline: Ansible renders the role for every kind of host, at HEAD and at the commit before the workstation
       # joined (full history, fetch-depth 0 above).
       - name: Test the workstation's Alloy agent (journal allow-list, other hosts unchanged) offline

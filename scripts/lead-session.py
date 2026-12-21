@@ -11,7 +11,11 @@ Never a second lead: `start` does nothing, and says why, when
 - a session of the lead's account is in the checkout, background or interactive, busy or idle, or one cannot be told
   (`claude agents --json --all`, read by scripts/openproject_dispatch.py Sessions.lead() and same_dir(): the one
   definition of "a lead exists", the dispatcher's "one lead at a time" rule of #363, not repeated here), or
-- the tmux session `lead` exists (a lead that is starting, or a terminal left behind: look at it, do not start another).
+- the tmux session `lead` exists (a lead that is starting, or a terminal left behind: look at it, do not start another),
+  or
+- a Remote Control unit claude-rc@<project> whose file names the checkout is active, starting or waiting to restart
+  (scripts/claude_rc.py active_for(), #697: the two start mechanisms never run at once for one directory); systemctl
+  that cannot be asked starts nothing (exit 1).
 
 Started: first `claude remote-control --continue` (reattach to the session recorded for this directory, refused after
 about four hours); when that ends with an error, a new one: `--spawn same-dir --capacity 1 --name "Homelab -
@@ -28,6 +32,7 @@ import subprocess
 import sys
 from pathlib import Path
 
+import claude_rc
 import openproject_dispatch as dp
 
 TMUX_SESSION = "lead"
@@ -52,6 +57,9 @@ def decide(sessions, checkout: Path, run=subprocess.run) -> tuple[bool, str]:
     if mine:
         kinds = ", ".join(sorted({f"{r.get('kind', 'unknown')} {dp.session_state(r)}" for r in mine}))
         return False, f"a lead session already exists in {checkout} ({kinds}): nothing started"
+    unit = claude_rc.active_for(checkout, run)
+    if unit:
+        return False, f"{unit}: nothing started"
     has = run(["tmux", "has-session", "-t", f"={TMUX_SESSION}"], capture_output=True, timeout=TIMEOUT)
     if has.returncode == 0:
         return False, f"the tmux session {TMUX_SESSION} exists but no lead session is listed in {checkout}: nothing started"

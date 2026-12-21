@@ -1420,6 +1420,29 @@ def disk_rules():
         assert f"| `{name}` |" in guide, f"the guide's table does not explain {name}"
 
 
+def remote_control_rule():
+    """RemoteControlServerFailed (#697): one push of 1 by the failure unit fires within minutes and stays for days, per
+    project and host; the next successful start's push of 0 ends it; a project that only ever pushed 0 never fires.
+    The series and labels are the ones scripts/claude_rc.py writes."""
+    rules = {r["alert"]: r for g in yaml.safe_load((OBS / "alerts.yml").read_text())["groups"] for r in g["rules"]}
+    rule = rules["RemoteControlServerFailed"]
+    assert rule["labels"]["severity"] == "warning" and rule["for"] == "1m", rule
+    source = (ROOT / "scripts/claude_rc.py").read_text()
+    assert 'homelab_remote_control_failed{{project="{project}",instance="{instance()}"}}' in source, "the series the rule reads"
+    name, at = "homelab_remote_control_failed", hm("10:00")
+
+    def pushes(project, *samples, host="agent-compute-01"):
+        """One series: the pushes of one project on one host, (time, value) each."""
+        return ({"__name__": name, "project": project, "instance": host}, list(samples))
+    failed = [pushes("homelab", (at - 3600, 0.0), (at, 1.0)), pushes("other", (at, 0.0))]
+    assert firing(rule, failed, at + 120) == {(("instance", "agent-compute-01"), ("project", "homelab"))}, firing(rule, failed, at + 120)
+    assert not firing(rule, failed, at + 30), "pending for a minute first"
+    assert firing(rule, failed, at + 3 * 86400), "a server left failed stays visible for days"
+    restarted = [pushes("homelab", (at - 3600, 0.0), (at, 1.0), (at + 600, 0.0)), failed[1]]
+    assert not firing(rule, restarted, at + 900), "a successful start ends it"
+    assert not firing(rule, failed, at + 8 * 86400), "older than the window"
+
+
 def ci_metrics():
     """The CI dashboard and its alert (TASK-112): every series they ask for is on the allow-list, the series
     scripts/ci-collector.py writes (its METRICS) and the merge gate report's push; every label they match, group or
@@ -2290,6 +2313,7 @@ def main():
     memory_rules()
     memory_dashboards()
     workstation_rules()
+    remote_control_rule()
     disk_rules()
     penpot_removal_rule()
     penpot_copy_capacity_rules()

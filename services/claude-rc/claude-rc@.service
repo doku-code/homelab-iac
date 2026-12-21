@@ -1,0 +1,40 @@
+# A Claude Code Remote Control server for one project, under systemd (work package #697; docs/guides/claude-rc.md).
+# Installed for the account by `make claude-rc-install PROJECT=<project>`, which writes this template, the failure unit
+# and ~/.config/claude-rc/<project>.env; installed, not enabled: `systemctl --user enable --now claude-rc@<project>` is
+# the operator's. scripts/claude_rc.py reads and checks that file, refuses a second lead in the directory (a running
+# session there, or the tmux session `lead` in it), then replaces itself with `claude remote-control` with the file's
+# spawn mode, capacity, permission mode and name. Started through a login shell (the shared tools on PATH,
+# CLAUDE_CODE_TMPDIR from ~/.profile) and without ANTHROPIC_* variables (the account's claude.ai login only). Nothing
+# here re-sends or replays a turn: a conversation reconnects by Claude Code's own doing.
+[Unit]
+Description=Claude Code Remote Control server: %i
+# After lead-session.service: when both are queued (at boot), the tmux path's starter finishes first and this unit's
+# check sees its tmux session, so the two never start together for one directory. Ordering only, no dependency.
+After=network-online.target lead-session.service
+Wants=network-online.target
+# Five failed starts within ten minutes and the unit stays failed (start-limit-hit); OnFailure= reports it.
+StartLimitIntervalSec=600
+StartLimitBurst=5
+OnFailure=claude-rc-failed@%i.service
+
+[Service]
+Type=exec
+WorkingDirectory=~
+ExecStart=/bin/bash -lc 'exec "$$@"' claude-rc @REPOSITORY@/.venv/bin/python @REPOSITORY@/scripts/claude_rc.py run %i
+# 10 s, 20 s, 40 s, 80 s, then 160 s between attempts. RestartMode=direct skips the failed state between attempts, so
+# OnFailure= runs once, when systemd gives up, not after every attempt.
+Restart=on-failure
+RestartSec=10
+RestartSteps=4
+RestartMaxDelaySec=160
+RestartMode=direct
+# 2: the project's file is invalid or claude is not on PATH; 3: a lead already runs in the directory. Retrying
+# changes neither.
+RestartPreventExitStatus=2 3
+StandardInput=null
+KillMode=control-group
+TimeoutStopSec=30
+UnsetEnvironment=ANTHROPIC_API_KEY ANTHROPIC_AUTH_TOKEN ANTHROPIC_BASE_URL ANTHROPIC_MODEL
+
+[Install]
+WantedBy=default.target

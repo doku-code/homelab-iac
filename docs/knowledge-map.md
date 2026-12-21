@@ -573,6 +573,7 @@ How to use: find the row that matches your task (by type, tag, component or ID),
 - **GUIDE-alerts** [Alerts: what fires, what to read first](guides/alerts.md) (current) `guide, observability, alerting, kubernetes, etcd` — What the alerts added after the 2026-12-07 outage mean and what to read first, the inhibitions, Kubernetes rules without kube-state-metrics, the safe delivery test, the platform's own metrics.
 - **GUIDE-charcoal-titanium-the-shared-design-system-and-each-service** [Charcoal Titanium: the shared design system and each service's theme adapter](guides/charcoal-titanium-the-shared-design-system-and-each-service.md) (current) `guide, theme, design-system` — The design tokens, the preview, what each service takes from them and how, how to change, deploy and undo a theme.
 - **GUIDE-ci-runners-the-pool-the-publication-process-rebuild-and-capa** [CI runners: the pool, the publication process, rebuild and capacity expansion](guides/ci-runners.md) (current) `guide, ci, runner, forgejo` — Which runner serves whom, what a job can reach, how to deploy or add a runner, run a publication, an SDK release or a new ci-base version, and verify the boundaries.
+- **GUIDE-claude-rc** [Remote Control servers under systemd: one template user unit per project](guides/claude-rc.md) (draft) `guide, agents, orchestration, remote-control, systemd` — claude-rc@<project>: a Remote Control server under systemd; project file, one lead per directory, restart, failure alert, validation runbook, transition from tmux
 - **GUIDE-disposable-vm** [Disposable VM: one command for a verified, monitored Linux VM on pve-lab, and its removal](guides/disposable-vm.md) (current) `guide, disposable-vm, opentofu, ansible, netbox` — How make disposable-vm-up|down|list|check claim a NetBox slot, plan and guard one VM, apply, configure and verify it, and remove it again; exit codes, state, guards and recovery.
 - **GUIDE-engineering-orchestration** [Engineering orchestration: lead session, delegated agents, program backlog and recovery](guides/engineering-orchestration.md) (current) `guide, agents, orchestration, claude-code` — How the lead Claude Code session delegates, isolates and tracks work across repositories, how many agents run at once, what a worker may touch, and how a resumed session reconciles state.
 - **GUIDE-firewall-log-pipeline** [Firewall log pipeline](guides/firewall-log-pipeline.md) (current) `guide, observability, loki, alloy, pfsense, security, geoip` — pfSense logs into Loki via the observability VM's Alloy: firewall events (contract, DB-IP Lite GeoIP, alerts, the per-minute metrics Loki records) and other programs' lines as a second stream; pfSense settings, troubleshooting, rollback.
@@ -642,7 +643,7 @@ _No commit records. Generate with `harness history sync`._
 - **adr**: TASK-108
 - **age**: ADR-004, TASK-011
 - **agent-compute**: GUIDE-penpot-agent-sessions, REF-zed-remote-development-and-claude-code-remote-control
-- **agents**: ADR-021, ADR-031, GUIDE-agent-compute, GUIDE-agent-worker-rules, GUIDE-engineering-orchestration, M016, TASK-047, TASK-048
+- **agents**: ADR-021, ADR-031, GUIDE-agent-compute, GUIDE-agent-worker-rules, GUIDE-claude-rc, GUIDE-engineering-orchestration, M016, TASK-047, TASK-048
 - **alerting**: GUIDE-alerts, TASK-120
 - **alerts**: TASK-104
 - **alloy**: ARCH-security-operations-platform, GUIDE-firewall-log-pipeline, REF-alloy-1-22-loki-source-syslog-stage-geoip-and-structured-met, REF-alloy-1-22-prometheus-exporter-blackbox-target-labels-and-wh, REF-freebsd-syslogd-forward-length-and-pfsense-syslog-ng-package, TASK-020, TASK-120
@@ -709,7 +710,7 @@ _No commit records. Generate with `harness history sync`._
 - **gitops**: ADR-005, TASK-024
 - **gpu**: REF-proxmox-pci-usb-mapping-and-radeon-680m-passthrough, TASK-028
 - **grafana**: ADR-032, ARCH-topology-in-grafana, GUIDE-rack-display-kiosk, GUIDE-topology-views, REF-grafana-13-node-graph-and-sql-expressions-for-topology, REF-grafana-kiosk-1-0-14-cage-0-2-0-and-chromium-156-for-an-unat, REF-grafana-network-map-panels-esnet-network-map-3-1-0-and-mapgl, TASK-020, TASK-026, TASK-046
-- **guide**: GUIDE-adding-a-service, GUIDE-agent-compute, GUIDE-agent-worker-rules, GUIDE-alerts, GUIDE-charcoal-titanium-the-shared-design-system-and-each-service, GUIDE-ci-runners-the-pool-the-publication-process-rebuild-and-capa, GUIDE-disposable-vm, GUIDE-engineering-orchestration, GUIDE-firewall-log-pipeline, GUIDE-forgejo-backup, GUIDE-garage, GUIDE-handoff, GUIDE-home-assistant-the-vm-first-sign-in-devices-backups-and-rest, GUIDE-k3s-node-preferences-and-the-return-to-the-preferred-node, GUIDE-kiosk-vm, GUIDE-media-stack, GUIDE-name-resolution-on-guests, GUIDE-openproject, GUIDE-openproject-cutover-runbook, GUIDE-openproject-migration, GUIDE-openproject-structure, GUIDE-operating-system-patching, GUIDE-penpot, GUIDE-penpot-agent-sessions, GUIDE-penpot-project-onboarding, GUIDE-plane, GUIDE-plane-decommissioning, GUIDE-postgresql-backups, GUIDE-postgresql-major-version-upgrade-how-the-shared-cluster-move, GUIDE-proxmox-backup-server-on-truenas-install-configure-register, GUIDE-proxmox-hosts, GUIDE-proxmox-installation-media, GUIDE-rack-display, GUIDE-rack-display-kiosk, GUIDE-security-dashboards, GUIDE-shared-building-blocks, GUIDE-suricata-ids-activation, GUIDE-topology-views, GUIDE-tracing-a-failed-request, GUIDE-truenas-metrics-alerts-and-apps-as-files, GUIDE-validation-guest-the-merge-gate-s-steps-units-on-pve-compute, GUIDE-vulnerability-lookup, GUIDE-wiki
+- **guide**: GUIDE-adding-a-service, GUIDE-agent-compute, GUIDE-agent-worker-rules, GUIDE-alerts, GUIDE-charcoal-titanium-the-shared-design-system-and-each-service, GUIDE-ci-runners-the-pool-the-publication-process-rebuild-and-capa, GUIDE-claude-rc, GUIDE-disposable-vm, GUIDE-engineering-orchestration, GUIDE-firewall-log-pipeline, GUIDE-forgejo-backup, GUIDE-garage, GUIDE-handoff, GUIDE-home-assistant-the-vm-first-sign-in-devices-backups-and-rest, GUIDE-k3s-node-preferences-and-the-return-to-the-preferred-node, GUIDE-kiosk-vm, GUIDE-media-stack, GUIDE-name-resolution-on-guests, GUIDE-openproject, GUIDE-openproject-cutover-runbook, GUIDE-openproject-migration, GUIDE-openproject-structure, GUIDE-operating-system-patching, GUIDE-penpot, GUIDE-penpot-agent-sessions, GUIDE-penpot-project-onboarding, GUIDE-plane, GUIDE-plane-decommissioning, GUIDE-postgresql-backups, GUIDE-postgresql-major-version-upgrade-how-the-shared-cluster-move, GUIDE-proxmox-backup-server-on-truenas-install-configure-register, GUIDE-proxmox-hosts, GUIDE-proxmox-installation-media, GUIDE-rack-display, GUIDE-rack-display-kiosk, GUIDE-security-dashboards, GUIDE-shared-building-blocks, GUIDE-suricata-ids-activation, GUIDE-topology-views, GUIDE-tracing-a-failed-request, GUIDE-truenas-metrics-alerts-and-apps-as-files, GUIDE-validation-guest-the-merge-gate-s-steps-units-on-pve-compute, GUIDE-vulnerability-lookup, GUIDE-wiki
 - **handoff**: GUIDE-handoff
 - **hardware**: ADR-018, DOC-infrastructure-inventory, INV-new-proxmox-cluster-inventory, TASK-030, TASK-105
 - **harness**: TASK-001
@@ -767,7 +768,7 @@ _No commit records. Generate with `harness history sync`._
 - **openproject**: ADR-027, ADR-030, ADR-031, GUIDE-agent-worker-rules, GUIDE-openproject, GUIDE-openproject-cutover-runbook, GUIDE-openproject-migration, GUIDE-openproject-structure, GUIDE-plane-decommissioning, INV-engineering-audit-2026-12-part-4-operational-workflows-proje, INV-tooling-inventory-of-scripts-repetition-and-extraction-candi, M025, REF-openproject-18-0-1-helm-chart-15-0-0-external-postgresql-gar, REF-openproject-18-0-1-ldap-and-authentik-2026-8-5-ldap-outpost, REF-openproject-18-admin-forms, REF-openproject-api-v3, TASK-092, TASK-093, TASK-094, TASK-095, TASK-096, TASK-097, TASK-100, TASK-114
 - **opentofu**: ADR-003, GUIDE-disposable-vm, GUIDE-map-deployment, GUIDE-proxmox-hosts, INV-guest-definitions-of-the-live-roots-against-doku-tofu-module, REF-bpg-proxmox-0-112-shared-nfs-storage-and-download-file, TASK-006, TASK-008, TASK-014, TASK-015, TASK-017, TASK-018, TASK-122
 - **operations**: GUIDE-map-operations, GUIDE-operating-system-patching, TASK-132
-- **orchestration**: ADR-021, ADR-027, ADR-030, ADR-031, GUIDE-agent-compute, GUIDE-agent-worker-rules, GUIDE-engineering-orchestration, GUIDE-openproject-cutover-runbook, INV-agent-orchestration-references-openai-symphony-openhands-v1, INV-engineering-audit-2026-12-part-4-operational-workflows-proje, M016, M025, TASK-047, TASK-096, TASK-097, TASK-121
+- **orchestration**: ADR-021, ADR-027, ADR-030, ADR-031, GUIDE-agent-compute, GUIDE-agent-worker-rules, GUIDE-claude-rc, GUIDE-engineering-orchestration, GUIDE-openproject-cutover-runbook, INV-agent-orchestration-references-openai-symphony-openhands-v1, INV-engineering-audit-2026-12-part-4-operational-workflows-proje, M016, M025, TASK-047, TASK-096, TASK-097, TASK-121
 - **overview**: DOC-project-overview
 - **ownership**: ADR-022, ADR-030
 - **packages**: ADR-021, ADR-028, ARCH-dokulab-program, M016
@@ -811,6 +812,7 @@ _No commit records. Generate with `harness history sync`._
 - **releases**: INV-engineering-audit-2026-12-part-2-packaging-releases-ci-cd-pe
 - **reliability**: ADR-026, GUIDE-name-resolution-on-guests, TASK-091, TASK-106
 - **remote**: REF-zed-remote-development-and-claude-code-remote-control
+- **remote-control**: GUIDE-claude-rc
 - **renovate**: ARCH-dokulab-program, REF-renovate-45-14-1-the-run-report-reporttype-file-and-what-it
 - **repository**: TASK-001
 - **research**: INV-agent-orchestration-references-openai-symphony-openhands-v1
@@ -845,7 +847,7 @@ _No commit records. Generate with `harness history sync`._
 - **suricata**: ADR-033, ARCH-security-operations-platform, GUIDE-suricata-ids-activation, REF-pfsense-pkg-suricata-7-0-settings-eve-output-and-log-management, REF-pfsense-suricata-syslog-ng-package-config-fields
 - **syslog**: ADR-033, REF-freebsd-syslogd-forward-length-and-pfsense-syslog-ng-package
 - **syslog-ng**: REF-freebsd-syslogd-forward-length-and-pfsense-syslog-ng-package, REF-pfsense-suricata-syslog-ng-package-config-fields
-- **systemd**: GUIDE-penpot-agent-sessions
+- **systemd**: GUIDE-claude-rc, GUIDE-penpot-agent-sessions
 - **terraform**: ADR-003
 - **tests**: TASK-122, TASK-123
 - **theme**: GUIDE-charcoal-titanium-the-shared-design-system-and-each-service, TASK-039, TASK-129
