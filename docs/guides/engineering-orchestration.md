@@ -6,11 +6,11 @@ type: guide
 status: current
 importance: 4
 created: 2026-12-04
-updated: 2026-12-20
+updated: 2026-12-21
 last_verified: 2026-12-04
 tags: [guide, agents, orchestration, claude-code]
 topics: [orchestration, delegation, subagents, background-sessions, worktrees, backlog, session-recovery, intake, worker-broker, messages, merge-gate, renovate]
-source_paths: [CLAUDE.md, .claude/settings.json, .claude/worker-settings.json, scripts/agent-worker.sh, ansible/roles/agent_worker, scripts/openproject_ready.py, scripts/openproject_cycle.py, scripts/openproject_dispatch.py, services/openproject/agents.yaml, scripts/openproject-export.py, scripts/openproject_lead.py, scripts/lead-integrate.sh, scripts/lead-cleanup.sh, scripts/merge-gate.sh, scripts/merge-gate-steps.py, scripts/merge-gate-report.py, scripts/merge-gate-remote.sh, scripts/install-hooks.sh, .githooks/pre-push]
+source_paths: [CLAUDE.md, .claude/settings.json, .claude/worker-settings.json, scripts/agent-worker.sh, scripts/worker-preflight.sh, ansible/roles/agent_worker, scripts/openproject_ready.py, scripts/openproject_cycle.py, scripts/openproject_dispatch.py, services/openproject/agents.yaml, scripts/openproject-export.py, scripts/openproject_lead.py, scripts/lead-integrate.sh, scripts/lead-cleanup.sh, scripts/merge-gate.sh, scripts/merge-gate-steps.py, scripts/merge-gate-report.py, scripts/merge-gate-remote.sh, scripts/install-hooks.sh, .githooks/pre-push]
 related: [M016, TASK-047, TASK-048, TASK-056, TASK-064, TASK-097, GUIDE-handoff, GUIDE-plane, GUIDE-agent-worker-rules, GUIDE-openproject-cutover-runbook, ADR-021, ADR-030, ARCH-dokulab-program, REF-claude-code-2-1-335-cleanupperioddays-and-what-bounds-a-work]
 ---
 
@@ -682,20 +682,30 @@ activity's `details` (both handled when they differ: the second as "no wake").
 **Before the gate: the worker's preflight** (#689, decision #680 A). Two of the three gate runs of #643 failed on the
 environment, not the change: a test assumed the caller's umask, another a directory without a setgid parent. Before
 "Review requested", a worker runs `scripts/worker-preflight.sh` in its clone, as itself, with no credential and no
-sudo. It runs under the gate's conditions that differ from a worker's shell:
+sudo. It refuses any account but `claude-worker`: it runs the candidate's tests with the caller's reach, so **the lead
+never runs it on a candidate** (the gate's units are the lead's way to run a candidate). It runs under the gate's
+conditions that differ from a worker's shell:
 
 - umask 077;
 - a temporary directory below a setgid parent;
 - a clean checkout of the candidate commit, with the clone's `.venv` linked in.
 
-It runs the test files the commit changes or that name a changed path, then `git diff --check` against `base/main`,
-`harness check` and `scripts/check-quality.py`. A failing test the commit does not change runs again at the base
-under the same conditions. If it fails there too, it is **inherited**: a package or tool the clone lacks and the gate
-has, or main's own failure. It is named (`inherited=…`) but not counted, and the gate still runs it. `--full` adds the whole gate in its local mode (`MERGE_GATE_TOOLS=none`,
-the CI tools on `PATH`). It refuses to start while a `merge-gate-*` unit is active on the host (exit 4), or when that
-cannot be read. Its last line, `preflight: PASS sha=… base=… tests=<n> checks=<n> …` or `preflight: FAIL … failed=…`,
-goes into the review request (`tests/worker-preflight.py` tests it offline). It does not replace the gate: it finds the
-environment failures before the gate's turn.
+It runs the test files the commit changes, those that name a changed path, and those that load a changed Python
+module of `scripts/` or `tests/fixtures/` by its name; then `git diff --check` against `base/main`, `harness check` and
+`scripts/check-quality.py`. A failing test the commit does not change runs again at the base under the same
+conditions. If it fails there too, it is **inherited**: a package or tool the clone lacks and the gate has, or main's
+own failure. It is named (`inherited=…`) and the gate still runs it. Since an inherited test is one that exercises a
+changed path and did not run green, the result is then `PASS-INHERITED`, never plain `PASS`: a regression can hide
+behind the base's failure, and the lead reads such a test's gate result first.
+
+It refuses to start while a `merge-gate-*` unit is in any state but inactive or failed (starting and stopping count;
+exit 4), and when the units cannot be listed (exit 2). That check covers the moment of start only: a gate that starts
+during the preflight runs beside it. An unexpected failure of the preflight itself is `preflight: ERROR …` (exit 3),
+never a FAIL without a result line. Its last line, `preflight: PASS|PASS-INHERITED sha=… base=… tests=<n> checks=<n> …`
+or `preflight: FAIL … failed=…`, goes into the review request as printed (`tests/worker-preflight.py` tests it
+offline). It is the candidate's own copy of the script, run by the worker: it is no gate result and replaces no gate
+step; it finds the environment failures before the gate's turn. There is no `--full` mode: a copy of the gate run
+from the candidate would check nothing the gate trusts.
 
 **Three failed gate runs of one work package**: the lead stops re-running it. It raises a decision work package for the
 operator, with the three failures (step, output tail, stamp), whether the worker's preflight passed on those commits,

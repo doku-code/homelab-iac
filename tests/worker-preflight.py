@@ -8,7 +8,9 @@ Each case works in a temporary repository of its own, created on the spot:
 - a work package branch adds the fixtures.
 
 The interpreter is this one. `harness` and scripts/check-quality.py are stubs that pass. `systemctl` is a stub that
-lists the merge-gate units a case gives it. `sudo` is a stub that records any call (there must be none).
+lists the merge-gate units a case gives it. `sudo` is a stub that records any call (there must be none). `mktemp`
+fails on request for a test's temporary directory, `chmod` for the setgid bit. The script's copy names the account that runs this test as the
+worker account (the script's own line; nothing at run time changes it); no PREFLIGHT_* of the caller is passed on.
 
 Covered:
 - a test that depends on the caller's umask passes in a umask-022 shell and fails in the preflight;
@@ -18,14 +20,20 @@ Covered:
 - a test that names a changed path runs, an unrelated one does not;
 - a failing test the change does not touch that fails at the base too is inherited (named, not counted); one that
   passes at the base is the change's;
-- the PASS line once the tests set their modes explicitly;
-- refusal while a merge-gate unit is active (exit 4, nothing run);
+- PASS-INHERITED, never plain PASS, while an inherited test is named; plain PASS without one;
+- a changed module of scripts/ or tests/fixtures/ selects the tests that load it by name; a changed path with
+  non-ASCII characters selects the test naming it;
+- a read-only directory a test leaves behind is removed;
+- refusal for any account but the worker's (exit 2, nothing run);
+- refusal while a merge-gate unit is active, activating or deactivating (exit 4, nothing run); inactive or failed
+  units do not count;
 - refusal when the listing fails (exit 2);
-- no sudo.
-
-Not covered: --full, which runs the whole gate (scripts/merge-gate.sh has its own tests).
+- an unexpected failure, and a candidate that tracks .venv: `preflight: ERROR`, exit 3, no work directory left;
+- no sudo, called or written in the script.
 """
+import getpass
 import os
+import re
 import subprocess
 import sys
 import tempfile
@@ -55,12 +63,24 @@ d = os.path.join(tempfile.mkdtemp(), "made")
 os.mkdir(d)
 os.chmod(d, 0o755)
 assert os.stat(d).st_mode & 0o777 == 0o755
+# Left behind read-only, with a file in it: the preflight must still remove its work directory.
+os.mkdir(os.path.join(d, "ro"))
+open(os.path.join(d, "ro", "f"), "w").close()
+os.chmod(os.path.join(d, "ro"), 0o500)
 '''
 SYSTEMCTL = '''#!/usr/bin/env bash
 [ -e "$FAKE_SYSTEMCTL_FAIL" ] && exit 1
-[ "$1 $2 $3 $4 $5" = "list-units --plain --no-legend --type=service --state=active" ] || { echo "systemctl stub: $*" >&2; exit 64; }
+[ "$*" = "list-units --plain --no-legend --type=service --all merge-gate-*" ] || { echo "systemctl stub: $*" >&2; exit 64; }
 cat "$FAKE_UNITS" 2>/dev/null
 exit 0
+'''
+MKTEMP = '''#!/usr/bin/env bash
+[ -n "$FAKE_MKTEMP_FAIL" ] && [[ $* == *"/tmp.XXXXXX"* ]] && exit 1
+exec /usr/bin/mktemp "$@"
+'''
+CHMOD = '''#!/usr/bin/env bash
+[ -n "$FAKE_CHMOD_FAIL" ] && [ "$1" = 2700 ] && exit 1
+exec /usr/bin/chmod "$@"
 '''
 SUDO = '#!/usr/bin/env bash\necho "$*" >> "$SUDO_LOG"\nexit 1\n'
 PASS = "#!/usr/bin/env bash\nexit 0\n"
@@ -71,24 +91,34 @@ def main():
         tmp = Path(tmp)
         repo, stubs = tmp / "repo", tmp / "stubs"
         stubs.mkdir()
-        for name, text in (("systemctl", SYSTEMCTL), ("sudo", SUDO), ("harness", PASS)):
+        for name, text in (("systemctl", SYSTEMCTL), ("sudo", SUDO), ("harness", PASS), ("mktemp", MKTEMP),
+                           ("chmod", CHMOD)):
             (stubs / name).write_text(text)
             (stubs / name).chmod(0o755)
         units, fail = tmp / "units", tmp / "systemctl-fails"
-        env = {**os.environ, "PATH": f"{stubs}:{os.environ['PATH']}", "HOME": str(tmp), "GIT_CONFIG_NOSYSTEM": "1",
+        inherited = {k: v for k, v in os.environ.items() if not k.startswith("PREFLIGHT_")}
+        env = {**inherited, "PATH": f"{stubs}:{os.environ['PATH']}", "HOME": str(tmp), "GIT_CONFIG_NOSYSTEM": "1",
+               "GIT_CONFIG_GLOBAL": "/dev/null",
                "GIT_AUTHOR_NAME": "T", "GIT_AUTHOR_EMAIL": "t@example.invalid", "GIT_COMMITTER_NAME": "T",
                "GIT_COMMITTER_EMAIL": "t@example.invalid", "PREFLIGHT_PYTHON": sys.executable,
                "PREFLIGHT_HARNESS": str(stubs / "harness"), "FAKE_UNITS": str(units), "FAKE_SYSTEMCTL_FAIL": str(fail),
                "SUDO_LOG": str(tmp / "sudo.log"), "TMPDIR": str(tmp)}
-        env.pop("PREFLIGHT_KEEP", None)
         git = lambda *a: subprocess.run(["git", *a], cwd=repo, env=env, check=True,  # noqa: E731
                                         capture_output=True, text=True).stdout.strip()
         repo.mkdir()
         git("init", "-q", "-b", "main")
         (repo / "scripts").mkdir()
         (repo / "tests").mkdir()
-        (repo / "scripts/worker-preflight.sh").write_text(SCRIPT.read_text())
+        text = SCRIPT.read_text()
+        account = re.compile(r"^worker_account=claude-worker$", re.M)
+        assert len(account.findall(text)) == 1, "the script names the worker account on one line of its own"
+        # No sudo in the script, outside its comments.
+        assert not [line for line in text.splitlines() if re.search(r"\bsudo\b", line.split("#", 1)[0])], "sudo in the script"
+        (repo / "scripts/worker-preflight.sh").write_text(account.sub("worker_account=" + getpass.getuser(), text))
         (repo / "scripts/worker-preflight.sh").chmod(0o755)
+        other = tmp / "other-account.sh"
+        other.write_text(account.sub("worker_account=nobody-such-account", text))
+        other.chmod(0o755)
         (repo / "scripts/check-quality.py").write_text("print('PASS')\n")
         (repo / "scripts/tool.sh").write_text("echo tool\n")
         (repo / "tests/tool.py").write_text("# exercises scripts/tool.sh\n"
@@ -97,6 +127,15 @@ def main():
         (repo / "tests/env_broken.py").write_text("# exercises scripts/tool.sh\nimport no_such_package_here\n")
         (repo / "tests/changed_broken.py").write_text("# exercises scripts/tool.sh\nimport no_such_package_here\n")
         (repo / "tests/unrelated.py").write_text("print('unrelated')\n")
+        # Loaded by module name, not by path; and a path with non-ASCII characters and a space.
+        (repo / "scripts/some_mod.py").write_text("X = 1\n")
+        (repo / "tests/fixtures").mkdir()
+        (repo / "tests/fixtures/helper.py").write_text("Y = 1\n")
+        (repo / "tests/loads_mod.py").write_text("# loads the script as a module: some_mod\n")
+        (repo / "tests/uses_helper.py").write_text("# import helper (from tests/fixtures)\n")
+        odd = "scripts/t\u00fcl \u00f6.sh"
+        (repo / odd).write_text("echo odd\n")
+        (repo / "tests/names_odd.py").write_text(f"# exercises {odd}\n")
         git("add", "-A")
         git("commit", "-q", "-m", "base")
         git("update-ref", "refs/remotes/base/main", "HEAD")
@@ -146,8 +185,10 @@ def main():
         result = preflight()
         assert result.returncode == 0, result
         last = result.stdout.splitlines()[-1]
-        assert last.startswith("preflight: PASS sha=" + git("rev-parse", "--short=12", "HEAD")), last
-        assert last.endswith("tests=5 checks=3 full=no umask=077 tmp=setgid checkout=clean inherited=tests/env_broken.py"), last
+        assert last.startswith("preflight: PASS-INHERITED sha=" + git("rev-parse", "--short=12", "HEAD")), \
+            ("never plain PASS while a test is inherited", last)
+        assert last.endswith("tests=5 checks=3 umask=077 tmp=setgid checkout=clean inherited=tests/env_broken.py"), last
+        assert not list(tmp.glob("preflight.*")), "a read-only directory a test left is removed too"
 
         # A test the change breaks, which passes at the base, is the change's.
         (repo / "scripts/tool.sh").write_text("echo broken\n")
@@ -164,11 +205,59 @@ def main():
         assert result.returncode == 1 and "FAIL git diff --check" in result.stdout, result
         git("reset", "-q", "--hard", "HEAD~1")
 
-        # Never beside a running gate, and not when that cannot be known.
-        units.write_text("merge-gate-0123456789ab-candidate-steps-77-1.service loaded active running gate\n")
+        # Modules loaded by name and a non-ASCII path select their tests; no inherited test: plain PASS.
+        branch_tip, base_main = git("rev-parse", "HEAD"), git("rev-parse", "refs/remotes/base/main")
+        git("update-ref", "refs/remotes/base/main", branch_tip)   # this commit alone is the candidate's change
+        (repo / "scripts/some_mod.py").write_text("X = 2\n")
+        (repo / "tests/fixtures/helper.py").write_text("Y = 2\n")
+        (repo / odd).write_text("echo odd, changed\n")
+        git("commit", "-q", "-am", "chore: modules")
         result = preflight()
-        assert result.returncode == 4 and "a merge gate is running on this host" in result.stderr, result
-        assert "merge-gate-0123456789ab-candidate-steps-77-1.service" in result.stderr and result.stdout == "", result
+        assert result.returncode == 0, result
+        for name in ("loads_mod", "uses_helper", "names_odd"):
+            assert f"ok   tests/{name}.py" in result.stdout, (name, result.stdout)
+        assert "tests/tool.py" not in result.stdout and "tests/unrelated.py" not in result.stdout, result.stdout
+        last = result.stdout.splitlines()[-1]
+        assert last.startswith("preflight: PASS sha=") and last.endswith("tests=3 checks=3 umask=077 tmp=setgid checkout=clean"), last
+        git("reset", "-q", "--hard", branch_tip)
+        git("update-ref", "refs/remotes/base/main", base_main)
+
+        # Only the worker account runs it: the candidate's tests run with the caller's reach.
+        result = subprocess.run([str(other)], cwd=repo, env=env, capture_output=True, text=True)
+        assert result.returncode == 2 and "only the worker account nobody-such-account runs it" in result.stderr, result
+        assert result.stdout == "" and not list(tmp.glob("preflight.*")), result
+
+        # An unexpected failure is an ERROR (exit 3), never a FAIL without a result line; the work directory goes.
+        result = subprocess.run([str(repo / "scripts/worker-preflight.sh")], cwd=repo, env={**env, "FAKE_MKTEMP_FAIL": "1"},
+                                capture_output=True, text=True)
+        assert result.returncode == 3 and "preflight: ERROR could not create a temporary directory" in result.stderr, result
+        assert "preflight: PASS" not in result.stdout and not list(tmp.glob("preflight.*")), result
+        # Any other command that fails under set -e: the ERR trap names it, exit 3.
+        result = subprocess.run([str(repo / "scripts/worker-preflight.sh")], cwd=repo, env={**env, "FAKE_CHMOD_FAIL": "1"},
+                                capture_output=True, text=True)
+        assert result.returncode == 3 and re.search(r"preflight: ERROR line \d+: chmod 2700", result.stderr), result
+        assert result.stdout == "" and not list(tmp.glob("preflight.*")), result
+        # A candidate that tracks .venv while the clone has one: said, exit 3.
+        (repo / ".venv").write_text("tracked\n")
+        git("add", ".venv")
+        git("commit", "-q", "-m", "chore: track .venv")
+        result = preflight()
+        assert result.returncode == 3 and "tracks .venv" in result.stderr, result
+        git("reset", "-q", "--hard", branch_tip)
+        (repo / ".venv").unlink(missing_ok=True)
+
+        # Never beside a gate in any state but inactive or failed, and not when that cannot be known.
+        for state in ("active running", "activating start", "deactivating stop-sigterm"):
+            units.write_text("merge-gate-0123456789ab-candidate-steps-77-1.service loaded " + state + " gate\n"
+                             "merge-gate-0123456789ab-main-steps-76-1.service loaded inactive dead gate\n")
+            result = preflight()
+            assert result.returncode == 4 and "a merge gate is running on this host" in result.stderr, (state, result)
+            assert "merge-gate-0123456789ab-candidate-steps-77-1.service" in result.stderr and result.stdout == "", result
+            assert "main-steps-76" not in result.stderr, result
+        units.write_text("merge-gate-0123456789ab-main-steps-76-1.service loaded inactive dead gate\n"
+                         "\u25cf merge-gate-0123456789ab-main-steps-75-1.service loaded failed failed gate\n")
+        result = preflight()
+        assert result.returncode == 0 and result.stdout.splitlines()[-1].startswith("preflight: PASS-INHERITED"), result
         units.unlink()
         fail.touch()
         result = preflight()
@@ -177,7 +266,7 @@ def main():
 
         # Usage errors.
         for args, why in ((("--base", "nosuch"), "no base nosuch"), (("nosuch",), "no commit nosuch"),
-                          (("--bogus",), "unknown option")):
+                          (("--bogus",), "unknown option"), (("--full",), "unknown option")):
             result = preflight(*args)
             assert result.returncode == 2 and why in result.stderr, (args, result)
 
