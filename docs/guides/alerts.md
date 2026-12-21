@@ -10,13 +10,13 @@ tags:
 - kubernetes
 - etcd
 editor: markdown
-date: '2026-12-20T00:00:00.000Z'
+date: '2026-12-21T00:00:00.000Z'
 dateCreated: '2026-12-07T00:00:00.000Z'
 ---
 
 # Alerts: what fires, what to read first
 
-> **ID:** GUIDE-alerts · **Type:** guide · **Status:** current · **Updated:** 2026-12-20 · **Source:** Homelab/homelab-iac · commit [46ef6dbd1b36](https://git.doku-lab.net/Homelab/homelab-iac/src/commit/46ef6dbd1b3685b39012b865261035a304b928d1/docs/guides/alerts.md) · `docs/guides/alerts.md` · [on main](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/docs/guides/alerts.md)
+> **ID:** GUIDE-alerts · **Type:** guide · **Status:** current · **Updated:** 2026-12-21 · **Source:** Homelab/homelab-iac · commit [5703e66f2ddf](https://git.doku-lab.net/Homelab/homelab-iac/src/commit/5703e66f2ddfe60379d7e6f0506625ed4fd843ca/docs/guides/alerts.md) · `docs/guides/alerts.md` · [on main](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/docs/guides/alerts.md)
 >
 > **Related:** [ADR-020: recovery-critical services on their own guests outside k3s, behind an edge proxy pair](/docs/decisions/adr-020-recovery-critical-services-run-on-their-own-guests-outside-k) · [Firewall log pipeline](/docs/guides/firewall-log-pipeline) · [Name resolution on guests](/docs/guides/name-resolution-on-guests) · [Tracing a failed request](/docs/guides/tracing-a-failed-request) · [TASK-104 — Automated accessibility verification: synthetic checks of every user-facing URL (DNS, TLS, expected response or login redirect) with alerts and an overview](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/tasks/TASK-104-automated-accessibility-verification-synthetic-checks-of-eve.md)
 
@@ -71,7 +71,7 @@ TrueNAS alerts): empty is the healthy case or the source alerts say it. The test
 | `DiskFillingUp` | warning | a disk (not tmpfs) over 75 %, or over 60 % and full within 4 days at the last day's rate, for an hour (TASK-125: the workstation's 53 to 76 % of 2026-12-07 warns near 70 % when it takes three days, at 75 % when it takes six) | `df -h`, `du -xh -d1` from the mount; on the workstation `make lead-cleanup` (dry run), then `make lead-cleanup-apply LEAD_CLEANUP_APPROVED=yes` |
 | `DiskAlmostFull` | warning | over 85 % for 15 minutes (unchanged); holds `DiskFillingUp` of the same disk | as above, now |
 | `TmpfsFilling` | warning | a tmpfs `/tmp` (the workstation's, 7.6 GB of memory, the sessions' scratch) three quarters full for 10 minutes; holds `DiskAlmostFull` of the same mount | `du -xh -d1 /tmp`; `make lead-cleanup` as above (finished sessions' temporary directories) |
-| `HostOomKill` | warning | the kernel's global OOM killer ran (any host, agent counter `node_vmstat_oom_kill`) | `journalctl -k -g 'Out of memory'` on the host: what was killed |
+| `HostOomKill` | warning | the kernel killed a process for lack of memory (any host, agent counter `node_vmstat_oom_kill`): the global OOM killer or a cgroup's own limit (a container's) alike | `journalctl -k -g 'Out of memory'` on the host: what was killed; in k3s, `ContainerOomKilled` names the container |
 | `KubernetesApiDown` | critical | `https://192.168.0.45:6443` (kube-vip) gives no answer for 2 minutes, probed from the observability VM | `KubernetesApiServerNotAnswering`, `EtcdNoLeader`; `journalctl -u k3s` on the servers |
 | `KubernetesApiServerNotAnswering` | warning | one server's port 6443 gives no answer for 3 minutes | `systemctl status k3s` and `journalctl -u k3s` on it |
 | `K3sServiceRestarted` | warning | systemd restarted `k3s.service` (its `NRestarts` rose) in 15 minutes | `journalctl -u k3s -b`: the lines before "Main process exited" (no leader, OOM) |
@@ -91,6 +91,9 @@ TrueNAS alerts): empty is the healthy case or the source alerts say it. The test
 | `PodTerminatingStuck` | warning | a pod deleted over 10 minutes ago is still there (5 minutes) | its node (down?) and its finalizers |
 | `WorkloadReplicasUnavailable` | warning | a Deployment or StatefulSet short of replicas for 15 minutes | `kubectl get pods` of the workload; Pending pods and why |
 | `KubernetesMemoryNotN1` | warning | the pods' memory would not fit on the nodes left after losing the largest one (30 minutes) | `kubectl describe nodes` (Allocated resources); lower requests or add memory |
+| `KubernetesMemoryNotN1ByUse` | warning | the same question by observed use: the containers' working set exceeds the nodes left after losing the largest one (one hour: it sits within 2 % of its threshold and must not flap); fires while requests still fit (#717), and is expected to fire at rollout (16.2 GiB used against 15.9 GiB). It errs low by the memory used outside pods (k3s, etcd, the OS) and high by the DaemonSet pods, which are counted although they do not move | the Kubernetes dashboard's Memory row; the namespaces and pods that grew; set requests to what they use |
+| `ContainerOomKilled` | warning | cAdvisor counted a kill by the kernel in a container's cgroup in 10 minutes (`container_oom_events_total`). A child process's kill is expected to count (it restarts nothing, so `PodContainerRestarted` never sees it), not yet observed here. A main process's kill restarts the container and its counter starts again as a new series, whose first sample is not counted: that kill is `PodContainerRestarted`'s | `kubectl describe pod`; the container's memory on the Kubernetes dashboard; raise the limit or find the growth |
+| `ContainerMemoryNearLimit` | warning | a container at 90 % of its memory limit for 15 minutes while its node's memory pressure is over 10 % (`MemoryStalling`'s threshold); the node's pressure, not the container's (not collected) | as above, before the kill |
 | `NodePreferenceReturnStale` | warning | the descheduler (return to the preferred node) has not completed a run in an hour, or never an hour after its creation, while not suspended (30 minutes); its log rule `NodePreferenceEvictionsRepeated` (log-alerts.yml): one workload evicted 3 times in 6 hours | `kubectl -n kube-system logs job/<last> -c gate`, then `-c descheduler`; [node preferences](/docs/guides/k3s-node-preferences-and-the-return-to-the-preferred-node) |
 | `KubernetesMetricsSourceMissing` | warning | an in-cluster source (`kube-state-metrics`, `etcd`, `cilium`, `kubelet`, `cadvisor`) gave nothing for 5 minutes | `kubectl -n monitoring get pods`; the table below says which alerts are blind meanwhile |
 | `PostgreSQLTimelineChanged` | warning | doku-pg moved to a new timeline in the last 30 minutes (failover or switchover) | `make postgresql-status`; after an unplanned failover take a backup (below) |
@@ -130,6 +133,34 @@ the node's memory: it follows the kubelet's reserved memory and eviction thresho
 are 8, 12 and 8 GiB since 2026-12-07 14:19 UTC, so the largest one lost is the 12 GiB server). Until the
 reservation is set, memory used outside pods (k3s, etcd, the OS) counts as free. It cannot see placement (the sum
 may fit while no single node does), limits above requests, or pods that cannot move (local volumes, node affinity).
+
+## Memory: what each figure means (#717)
+
+Every board, the Homepage header and these alerts use five terms (the Kubernetes dashboard's *Terms* panel says the
+same):
+
+| Term | Means | Where |
+|---|---|---|
+| allocated | memory set aside, not necessarily used | a pod's request (`KubernetesMemoryNotN1`); a Proxmox guest's configured memory (Homepage's *Allocated*) |
+| observed use | what the processes hold, cache that can be dropped excluded | a node: MemTotal - MemAvailable; a container: its working set (`KubernetesMemoryNotN1ByUse`) |
+| estimated available | what the kernel could hand out without swapping | MemAvailable (`MemoryAvailableLow`, Homepage's *Available*); TrueNAS: available plus the ZFS cache (ARC), an upper bound |
+| cache | page cache and buffers, mostly reclaimable | neither used nor free |
+| pressure | share of time tasks waited for memory (PSI some) | `MemoryStalling`, `MemoryThrashing`, `ContainerMemoryNearLimit` |
+
+What misled before: Proxmox shows a VM without ballooning near 100 % once the guest has touched its memory (host
+commitment, not the guest's use); the namespace and top-pod panels summed the pod-level cgroup series with its
+containers (Penpot read 2991 MiB for 1827): they select `container!=""` now; Homepage's *Free* was available
+memory, not room to start a guest (room is *Total* minus *Allocated*); TrueNAS counts its ARC as used; ci-runner-01,
+ci-runner-02 and validation-01 were missing from *Virtual machines* (other jobs, scraped by the observability VM).
+Not collected, so not shown: container rss, cache and fault series, per-container pressure, guests without an agent
+(the operator's list on #717).
+
+One container kill can raise three alerts: `HostOomKill` (the node's kernel counter counts cgroup-limit kills too),
+`ContainerOomKilled` (the container's cgroup) and, when the main process was killed, `PodContainerRestarted`. They
+say the same event at three levels; no inhibition holds one for another, so read them together. The Kubernetes
+dashboard's *One node lost* graph shows both N-1 comparisons as the rules make them: the requests line adds the
+working set of containers that request nothing, as `KubernetesMemoryNotN1` does; the *Allocated (requests)* figure is
+the requests alone.
 
 ## One cause, one alert
 
@@ -215,6 +246,9 @@ A rule on a series that is gone is silent, not firing. `KubernetesMetricsSourceM
 | `PodTerminatingStuck` | no |
 | `WorkloadReplicasUnavailable` | no |
 | `KubernetesMemoryNotN1` | no |
+| `KubernetesMemoryNotN1ByUse` | no (allocatable is kube-state-metrics') |
+| `ContainerOomKilled` | yes (cadvisor) |
+| `ContainerMemoryNearLimit` | no (the limit is kube-state-metrics') |
 | `NodePreferenceReturnStale` | no |
 | `KubernetesMetricsSourceMissing` | yes: it is the alert for it |
 | `OpenProjectWorkerUnavailable` | no |
@@ -488,6 +522,6 @@ host as `instance`, and those win over the scrape's `job_name`; no series arrive
 - Which hosts sit under 15 % available today
   (`avg_over_time(node_memory_MemAvailable_bytes[1h]) / node_memory_MemTotal_bytes < 0.15`): each would raise
   `MemoryAvailableLow` at deployment.
-- `HostOomKill`, `K3sServiceRestarted` and `PodContainerRestarted` use `increase` on counters that may already stand
+- `HostOomKill`, `ContainerOomKilled`, `K3sServiceRestarted` and `PodContainerRestarted` use `increase` on counters that may already stand
   above zero when their series first appears; VictoriaMetrics' `increase` ignores a first value it judges too large,
   which should keep them from firing once at deployment. Read it after deploying.
