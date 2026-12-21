@@ -18,7 +18,7 @@ penpot_session_credstore: /etc/credstore.encrypted # penpot-session-<key>.{email
 penpot_session_slice: penpot-sessions.slice
 
 # The credentials a session's unit loads: [its name for systemd and the supervisor, the registry's field].
-penpot_session_credential_fields: [[email, email], [password, password], [mcp-key, mcp_key]]
+penpot_session_credential_fields: [[email, email_var], [password, password_var], [mcp-key, mcp_key_var]]
 
 # Accounts that may never consume a session: the program's worker and gate accounts, and root.
 penpot_session_forbidden_consumers: [root, claude-worker, claude-gate]

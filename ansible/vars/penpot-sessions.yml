@@ -39,12 +39,12 @@ penpot_sessions_defaults:
 # /run/penpot-session/<key>.sock.
 #   consumers   Unix accounts allowed to drive the session (members of penpot-use-<key>): the project's agent account.
 #               Never the worker account of this program, never root.
-#   credentials the store path and the variable names of the identity's address, password and MCP key.
+#   credentials the store path and the names of the variables that hold the identity's address, password and MCP key.
 penpot_sessions:
   infra-validation:
     consumers: [ubuntu] # the lead runs the live validation with the test identity (#696)
     credentials:
       store_path: /penpot
-      email: PENPOT_MCP_TEST_EMAIL
-      password: PENPOT_MCP_TEST_PASSWORD
-      mcp_key: PENPOT_MCP_TEST_KEY
+      email_var: PENPOT_MCP_TEST_EMAIL
+      password_var: PENPOT_MCP_TEST_PASSWORD
+      mcp_key_var: PENPOT_MCP_TEST_KEY

@@ -12,9 +12,9 @@
       - item.value.consumers | length > 0
       - item.value.consumers | intersect(penpot_session_forbidden_consumers) | length == 0
       - item.value.credentials.store_path is match('^/[a-z0-9/-]*$')
-      - item.value.credentials.email is match('^[A-Z][A-Z0-9_]+$')
-      - item.value.credentials.password is match('^[A-Z][A-Z0-9_]+$')
-      - item.value.credentials.mcp_key is match('^[A-Z][A-Z0-9_]+$')
+      - item.value.credentials.email_var is match('^[A-Z][A-Z0-9_]+$')
+      - item.value.credentials.password_var is match('^[A-Z][A-Z0-9_]+$')
+      - item.value.credentials.mcp_key_var is match('^[A-Z][A-Z0-9_]+$')
     fail_msg: "{{ item.key }}: a key of at most 17 characters, consumers other than {{ penpot_session_forbidden_consumers | join(', ') }}, three variable names"
     quiet: true
   loop: "{{ penpot_sessions | dict2items }}"

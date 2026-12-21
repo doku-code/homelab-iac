@@ -64,8 +64,8 @@ def test_registry():
         assert len(f"penpot-session-{key}") <= 32 and len(f"penpot-use-{key}") <= 32
         assert s["consumers"] and not set(s["consumers"]) & FORBIDDEN, "never the worker, the gate or root"
         creds = s["credentials"]
-        assert set(creds) == {"store_path", "email", "password", "mcp_key"}
-        assert all(re.fullmatch(r"[A-Z][A-Z0-9_]+", creds[k]) for k in ("email", "password", "mcp_key")), "names, not values"
+        assert set(creds) == {"store_path", "email_var", "password_var", "mcp_key_var"}
+        assert all(re.fullmatch(r"[A-Z][A-Z0-9_]+", creds[k]) for k in ("email_var", "password_var", "mcp_key_var")), "names, not values"
         # The proof of concept's measurements: about 0.8 GiB for the browser, about 0.67 GiB per open file.
         assert mib(s["memory_high"]) >= 800 + 670 * s["max_tabs"], key
         assert mib(s["memory_high"]) < mib(s["memory_max"])
