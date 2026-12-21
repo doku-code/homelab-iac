@@ -23,10 +23,12 @@ penpot_session_slice: penpotsessions.slice
 # The only addresses a session's processes may reach (IPAddressDeny=any, IPAddressAllow=; review S3): whoever holds a
 # project's MCP key runs code in its tab, so the browser must not lend them the host's network position. Penpot's front
 # door (the answer of penpot.doku-lab.net, ansible/vars/dns.yml, Traefik in k3s: the frontend, the API, the MCP
-# endpoint and its WebSocket), the internal resolvers (ansible/vars/internal-resolvers.yml) in case a resolver is asked
-# directly, and localhost (systemd-resolved's stub). tests/penpot-session.py compares them with those files.
+# endpoint and its WebSocket; every other application behind Traefik stays reachable by name too), and
+# systemd-resolved's stub, the only nameserver of /etc/resolv.conf on agent-compute-01 (the role asserts it): the stub
+# asks the internal resolvers from its own process, outside the unit. Not the rest of loopback (review S3, round 2).
+# tests/penpot-session.py compares the front door with ansible/vars/dns.yml.
 penpot_session_front_door: 192.168.0.45
-penpot_session_resolvers: [192.168.0.70, 192.168.0.71]
+penpot_session_stub_resolver: 127.0.0.53
 
 # The credentials a session's unit loads: [its name for systemd and the supervisor, the registry's field].
 penpot_session_credential_fields: [[email, email_var], [password, password_var], [mcp-key, mcp_key_var]]

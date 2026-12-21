@@ -8,7 +8,8 @@ import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 
 const core = await import(pathToFileURL(process.argv[2]).href);
-const { Session, otherSessions, mcpMessage, identityFrom, checkConfig, lineHandler, MAX_LINE, STALE_MS, EMPTY_IDLE_MS } = core;
+const { Session, otherSessions, mcpMessage, identityFrom, checkConfig, lineHandler, MAX_LINE, STALE_MS, EMPTY_IDLE_MS, Gone,
+  pluginReport, restorePlan } = core;
 // What a Playwright error can carry in its call log (review B1): never shown to a consumer, never logged.
 const COOKIE = "Cookie: auth-token=SECRET-SESSION-COOKIE";
 
@@ -38,7 +39,14 @@ class FakeDriver {
     this.seen[id] = { user: this.profile, file: handle.file };
     return id;
   }
-  async verify(sessionId) { this.calls.push(`verify ${sessionId}`); return this.seen[sessionId] ?? { user: null, file: null }; }
+  async verify(sessionId) {
+    this.calls.push(`verify ${sessionId}`);
+    // After an MCP pod restart the server holds none of the old session ids: its definitive answer (review N1).
+    if (this.restarted && this.restarted.has(sessionId)) {
+      return identityFrom({ jsonrpc: "2.0", id: 2, error: { code: -32000, message: `No Penpot sessions are connected (${COOKIE})` } });
+    }
+    return this.seen[sessionId] ?? { user: null, file: null };
+  }
   async closeTab(handle) { this.calls.push(`close ${handle.file}`); }
   async close() { this.calls.push("close"); }
 }
@@ -213,7 +221,7 @@ await check("a changed session id or a closed tab invalidates", async () => {
   await session.handle({ op: "start", file: A });
   session.event(A, "status", { status: "connected", sessionId: "session-1" });
   assert.equal(session.status().tabs[0].state, "ready");
-  session.event(A, "status", { status: "connected", sessionId: "other" });
+  session.event(A, "status", { status: "connected", sessionId: "other-session" });
   assert.equal(session.status().tabs[0].state, "stale");
   await session.tick();
   session.event(A, "closed");
@@ -452,6 +460,68 @@ await check("the control socket: one line, a size cap, malformed JSON, nothing a
     server.close();
     rmSync(dir, { recursive: true, force: true });
   }
+});
+
+await check("the server no longer holds the session (an MCP restart): connect marks the tab stale, the tick repairs it, start rebuilds it (N1)", async () => {
+  const { session, driver, clock, logs } = make();
+  await session.handle({ op: "start", file: A });
+  const first = await session.handle({ op: "connect", file: A });
+  assert.equal(first.ok, true);
+  driver.restarted = new Set(["session-1"]);
+  const refused = await session.handle({ op: "connect", file: A, lease: first.lease });
+  assert.equal(refused.ok, false);
+  assert.match(refused.error, /not connected to the server: the tab is being reconnected/);
+  assert.equal(session.tabs.get(A).state, "stale", "not left ready with a dead session id");
+  assert.equal(session.tabs.get(A).lease, null, "the dead session's lease goes with it");
+  clock.t += 15_000;
+  assert.equal(await session.tick(), "repaired");
+  const again = await session.handle({ op: "connect", file: A });
+  assert.equal(again.ok, true);
+  assert.equal(again.sessionId, "session-2");
+  // start on a ready tab whose session the server lost: rebuilt at once, under a new id.
+  driver.restarted.add("session-2");
+  await session.handle({ op: "release", file: A, lease: again.lease });
+  const started = await session.handle({ op: "start", file: A });
+  assert.equal(started.ok, true);
+  assert.equal(started.reused, false);
+  assert.equal(started.sessionId, "session-3");
+  // A timeout is still not this: it changes nothing (S5).
+  driver.verify = async () => { throw Object.assign(new Error("fetch timed out"), { name: "TimeoutError" }); };
+  const lease = (await session.handle({ op: "connect", file: A })).lease;
+  assert.equal(lease, undefined);
+  assert.equal(session.tabs.get(A).state, "ready");
+  assert.ok(!JSON.stringify(logs).includes("SECRET-SESSION-COOKIE"));
+  assert.ok(new Gone("x") instanceof core.Reason);
+});
+
+await check("a restart restores every tab after a good run, one after a failed run, none after two (N2)", async () => {
+  const saved = [A, B, "not-a-uuid"];
+  assert.deepEqual(restorePlan(saved, "success", 3), { files: [A, B], failures: 0, note: null });
+  const once = restorePlan(saved, "oom-kill", 0);
+  assert.deepEqual([once.files, once.failures], [[A], 1]);
+  assert.match(once.note, /ended with oom-kill \(1 in a row\): 1 of 2 tab\(s\) restored/);
+  const twice = restorePlan(saved, "exit-code", once.failures);
+  assert.deepEqual([twice.files, twice.failures], [[], 2]);
+  assert.deepEqual(restorePlan(saved, "success", twice.failures).files, [A, B], "a good run resets the count");
+  assert.deepEqual(restorePlan(saved, "<script>", undefined).files, [A], "an unreadable result counts as a failure");
+  assert.match(restorePlan(saved, "<script>", undefined).note, /ended with unknown/);
+  assert.deepEqual(restorePlan(null, "success", 0).files, []);
+});
+
+await check("the plugin's report is filtered before it reaches a tab, a consumer or the log (N3)", async () => {
+  assert.deepEqual(pluginReport("connected", "ABCDEF234567QRST"), { status: "connected", sessionId: "ABCDEF234567QRST" });
+  assert.deepEqual(pluginReport(`x ${COOKIE}`, "ABCDEF234567QRST"), { status: "invalid", sessionId: null });
+  assert.deepEqual(pluginReport("connected", "bad id with spaces"), { status: "connected", sessionId: null });
+  assert.deepEqual(pluginReport(42, null), { status: "invalid", sessionId: null });
+  const { session, clock, logs } = make();
+  await session.handle({ op: "start", file: A });
+  session.event(A, "status", { status: COOKIE, sessionId: "session-1" });
+  clock.t += STALE_MS;
+  await session.tick();
+  const view = await session.handle({ op: "status" });
+  assert.ok(!JSON.stringify(view).includes("SECRET-SESSION-COOKIE"), "not in status");
+  assert.ok(!logs.join("\n").includes("SECRET-SESSION-COOKIE"), "not in the log");
+  assert.ok(logs.some((l) => l.includes("the plugin reports invalid")), logs.join("\n"));
 });
 
 console.log(`core: ${count} checks passed`);

@@ -86,7 +86,8 @@ An agent's work on a file:
 3. **File**: the file is opened by its id, in its team (read from the file through the API as the identity).
 4. **Connect**: *MCP → Connect* is clicked (Penpot remembers nothing of it), and the plugin's own report gives the
    session id: the page posts its status and session id to a browser extension that says hello (`penpot-mcp:session`,
-   frontend `mcp.cljs`); the supervisor reads that report.
+   frontend `mcp.cljs`); the supervisor reads that report. Any frame of the page could post one, so only a status of a
+   few lowercase letters and a session id of letters, digits and `= _ -` are kept; anything else is `invalid`.
 5. **Check through the MCP endpoint itself**: with the project's key and that session id, a read-only `execute_code`
    returns the tab's profile and open file. Only when both are the expected ones is the tab *ready*. `connect` repeats
    the check before every lease.
@@ -106,10 +107,14 @@ for a minute: repaired by itself within about 15 s), `failed`, `lost` (the brows
   project's MCP key, and the MCP server lists the connected session ids to any client with that key (its refusal of a
   call without `sessionId`). It keeps cooperating agents apart; it does not stop one that ignores it.
 - **A check that cannot be made changes nothing.** `start` on a ready tab and every `connect` check the session again
-  through the MCP endpoint. Only a real mismatch (another profile, another file) invalidates the tab; a timeout (the
-  lease holder's own long task, a tool call is limited to 120 s) or an error of the server (an MCP restart) refuses the
-  command with `the session could not be checked now (…): nothing changed, try again` and leaves the tab and its lease
-  as they were.
+  through the MCP endpoint. A timeout (the lease holder's own long task, a tool call is limited to 120 s), an HTTP
+  error (a 502 while the MCP server restarts) or another error answer refuses the command with `the session could not
+  be checked now (…): nothing changed, try again` and leaves the tab and its lease as they were.
+- **A definitive answer does.** A mismatch (another profile, another file) fails the tab. The server's own answer that
+  it holds no such session (`No Penpot sessions are connected`, a session not found: after an MCP pod restart the
+  plugin reconnects under a new session id) makes the tab *stale*, its lease gone: `connect` answers `the session is
+  not connected to the server: the tab is being reconnected`, the next tick (15 s) makes it ready again, and `start`
+  on such a tab rebuilds it at once. The consumer then `connect`s for the new session id.
 - **No driver or server text is passed on.** A failure reaches the log, `status` and the consumer as a reason this
   program wrote: `<step>: timeout`, `<step>: failed`, an HTTP status, or a named mismatch. Playwright's error messages
   carry a call log that can list request headers, the identity's session cookie among them: they stay inside the
@@ -135,11 +140,15 @@ for a minute: repaired by itself within about 15 s), `failed`, `lost` (the brows
   `connect` that waited behind a repair has its lease before idleness is judged, and once the session decided to stop
   it refuses every command still queued (`the session is stopping`) and closes its socket before the browser.
 - **Stopped from outside** (`systemctl stop`, the kernel's OOM kill with `OOMPolicy=stop`): the list of open files is
-  kept, so a start within `idle_minutes` comes back with the same tabs, as after a crash; `stop` and the idle stop clear
-  it.
+  kept; `stop` and the idle stop clear it. How the run ended is systemd's own word (`$SERVICE_RESULT`, written to the
+  state directory by the unit's `ExecStopPost`), and the next start within `idle_minutes` restores by it: after a run
+  that ended well (`systemctl stop`), every tab; after a failed run (`oom-kill`, a crash's `exit-code`), the first tab
+  only, so that the tab that exhausted memory is not reopened with the others into the next kill; after two failed runs
+  in a row, none, and the consumers `start` their files again. The log says which (`the previous run ended with …`).
 - **Crash**: when the browser exits on its own, the supervisor leaves with 1 and systemd starts it again (5 s later; at
-  most 5 starts in 10 minutes). It opens the same files again from `/var/lib/penpot-session/<key>/tabs.json` (same
-  boot, recent only), signs in, connects and checks them; every lease is gone, every session id is new.
+  most 5 starts in 10 minutes). It opens files again from `/var/lib/penpot-session/<key>/tabs.json` (same boot, recent
+  only): after a crash, a failed run, the first of them only (above); it signs in, connects and checks it; every lease
+  is gone, every session id is new.
 
 ## Limits and resources
 
@@ -149,7 +158,7 @@ for a minute: repaired by itself within about 15 s), `failed`, `lost` (the brows
 | Sessions at once, host-wide | 1 | agent-compute-01 has 8 GiB with 4 GiB of swap: 7.9 GiB total and 6.6 GiB available on 2026-12-21, the workers' slice reclaimed above 4 GiB. With 12 GiB or more: 2, and the slice's memory with it. A supervisor that finds another session running refuses every command |
 | Per session | `MemoryHigh` 2304M, `MemoryMax` 2816M, `MemorySwapMax` 1G, `CPUQuota` 200 %, `TasksMax` 512, `OOMPolicy=stop` | 0.8 + 2 × 0.67 GiB, plus headroom; the kernel kills inside the session only |
 | Slice `penpotsessions.slice` | `CPUQuota` 200 %, `CPUWeight` 50, `IOWeight` 50, `MemoryHigh` 2560M, `MemoryMax` 3G | a top-level slice (in systemd a dash is a level: `penpot-sessions.slice` would sit alone below an implicit `penpot.slice`, its weights competing with nothing). At the top its weights compete with `user.slice` (the lead), `dokulab.slice` (holding the workers' `dokulab-workers.slice`) and `system.slice`, each at 100: the lead and the workers win when the host is contended; a browser cannot take the workers' memory |
-| Network | `IPAddressDeny=any`, `IPAddressAllow=localhost 192.168.0.45 192.168.0.70 192.168.0.71` | whoever holds a project's MCP key runs code in its tab; the browser reaches Penpot's front door (Traefik, the answer of `penpot.doku-lab.net`) and the resolvers only, never the rest of the network. Penpot proxies the fonts it offers through its own address (`/internal/gfonts/`); anything else a page asks for fails |
+| Network | `IPAddressDeny=any`, `IPAddressAllow=127.0.0.53 192.168.0.45` | whoever holds a project's MCP key runs code in its tab; the browser reaches nothing outside Traefik's front door (the answer of `penpot.doku-lab.net`; every application behind it stays reachable by name) and systemd-resolved's stub, which asks the internal resolvers from its own process. Not the rest of loopback, where the lead or the workers may serve something. The role refuses a host whose `/etc/resolv.conf` names another nameserver than the stub (agent-compute-01's names only it). Penpot proxies the fonts it offers through its own address (`/internal/gfonts/`); anything else a page asks for fails |
 
 The numbers are in the registry; `tests/penpot-session.py` checks that the tabs fit the session and the sessions fit
 the slice.
@@ -212,6 +221,8 @@ never receives the password; it needs only its key, from its own store.
 | `not ready (stale …)` | the tab reloaded or its plugin disconnected | wait about 15 s: the supervisor repairs it; then `connect` again (new session id) |
 | `credential … missing` in the unit's log (`journalctl -u penpot-session@<key>`), exit 78; or the unit failed with 243 (`CREDENTIALS`) before the supervisor ran | a credential was never stored, or its file was removed or cannot be decrypted | step 1 under the store's wrapper, then `sudo systemctl reset-failed penpot-session@<key>.service` and `sudo systemctl restart penpot-session@<key>.socket`. Neither status is restarted by systemd |
 | `the session could not be checked now (verifying: timeout)` | the MCP endpoint did not answer the check in time: the lease holder's own long task, an MCP restart | nothing changed: try again a little later |
+| `the session is not connected to the server: the tab is being reconnected` | the MCP server holds no such session any more (it restarted) | wait about 15 s, then `connect` again: the tab is ready under a new session id |
+| fewer tabs, or none, after a restart; `the previous run ended with oom-kill` in the log | the previous run was killed (memory) or crashed: one tab restored after one such run, none after two | `start` the other files again; if it repeats, lower the tabs per session or raise the limits with the VM's memory |
 | `sign-in refused: HTTP …` | the password changed, or the identity was disabled | store the current password (step 1), or reset it ([onboarding](penpot-project-onboarding.md#recovery)) |
 | `host-wide limit reached` | another project's session is running | wait for it to stop (idle or `stop`), or raise the limit with the VM's memory |
 | `tab limit reached` | `max_tabs` files open | finish another file's work: `release`, then let it idle out, or `stop` |
@@ -236,7 +247,7 @@ never receives the password; it needs only its key, from its own store.
 
 | Item | State |
 |---|---|
-| The supervisor's logic: readiness order, the lock, the tab limit, leases (one consumer, renewal, expiry, extension by traffic, the session id to the holder only), invalidation on reload, repair, stop and idle rules decided inside the queue, refusal once stopping, a failed check that changes nothing, crash and restore, the host-wide limit, the MCP answer formats, no driver error text in an answer or the log, the control socket's line handling (size cap, malformed JSON, a second line ignored) | **verified offline**: `tests/fixtures/penpot-session/core-check.mjs`, 31 checks with a fake browser and clock (`make penpot-sessions-check`) |
+| The supervisor's logic: readiness order, the lock, the tab limit, leases (one consumer, renewal, expiry, extension by traffic, the session id to the holder only), invalidation on reload, repair, stop and idle rules decided inside the queue, refusal once stopping, a failed check that changes nothing, a session the server lost made stale and repaired, the plugin's report filtered, crash and restore (all tabs, one, none by how the previous run ended), the host-wide limit, the MCP answer formats, no driver error text in an answer or the log, the control socket's line handling (size cap, malformed JSON, a second line ignored) | **verified offline**: `tests/fixtures/penpot-session/core-check.mjs`, 34 checks with a fake browser and clock (`make penpot-sessions-check`) |
 | The command: requests, outputs, exit statuses, refusals before sending | **verified offline** against a fake socket |
 | The units, limits, slice and configuration as rendered; the registry's arithmetic | **verified offline**; the rendered units pass `systemd-analyze verify`, exposure 4.3 by `systemd-analyze security --offline` (2026-12-21) |
 | The supervisor under socket activation: refuses without systemd's socket, answers `status`, refusals, `stop`, persists its tabs | **verified** on agent-compute-01 as the worker with `systemd-socket-activate` and synthetic credentials (no browser, no Penpot), 2026-12-21 |

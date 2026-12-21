@@ -22,6 +22,26 @@
     label: "{{ item.key }}"
   tags: [always]
 
+# The units allow one resolver address, systemd-resolved's stub (IPAddressAllow=, review S3): a host whose resolv.conf
+# names another nameserver would leave the browser without names.
+- name: Read the host's resolver configuration
+  ansible.builtin.slurp:
+    src: /etc/resolv.conf
+  register: penpot_session_resolv
+  tags: [always]
+
+- name: Require systemd-resolved's stub as the only nameserver
+  ansible.builtin.assert:
+    that:
+      - >-
+        (penpot_session_resolv.content | b64decode).splitlines() | map('trim') | select('match', '^nameserver\s')
+        | map('regex_replace', '^nameserver\s+', '') | list == [penpot_session_stub_resolver]
+    fail_msg: >-
+      /etc/resolv.conf must name {{ penpot_session_stub_resolver }} (systemd-resolved's stub) as its only nameserver: the
+      sessions' units allow no other resolver address
+    quiet: true
+  tags: [always]
+
 - name: Work out each session's settings (the registry's defaults, overridden per entry)
   ansible.builtin.set_fact:
     penpot_session_effective: >-

@@ -21,6 +21,36 @@ export class Refusal extends Error {}
 export class Reason extends Error {}
 // The session answers as another profile or with another file open: the tab is not what it claims to be.
 export class Mismatch extends Reason {}
+// The MCP server says, definitively, that it holds no such session (after an MCP pod restart the tab's plugin
+// reconnects under a new session id, or not at all): the tab's session id is dead and the tab is repaired (review N1).
+// A timeout or an HTTP error is not this: it changes nothing.
+export class Gone extends Reason {}
+
+// The plugin's report, as any frame of the page can post it (exposeBinding): a status of a few lowercase letters and a
+// session id of letters, digits and = _ -, or nothing; anything else is "invalid" and no session id (review N3). Only
+// these reach a tab, a consumer or the log.
+export const PLUGIN_STATUS = /^[a-z-]{1,24}$/;
+export const PLUGIN_SESSION = /^[A-Za-z0-9=_-]{8,128}$/;
+export function pluginReport(status, sessionId) {
+  const s = typeof status === "string" && PLUGIN_STATUS.test(status) ? status : "invalid";
+  const id = typeof sessionId === "string" && PLUGIN_SESSION.test(sessionId) ? sessionId : null;
+  return { status: s, sessionId: s === "invalid" ? null : id };
+}
+
+// What a restart restores (review N2). lastResult: systemd's $SERVICE_RESULT for the previous run, written by the
+// unit's ExecStopPost ("success" for a stop, an idle exit or a SIGTERM; "oom-kill", "exit-code", "signal", ... when it
+// failed); failures: how many runs in a row failed before it. After a run that ended well, every saved tab; after one
+// failed run, one tab (the first saved), so that a tab that exhausted memory is not reopened with the others; after
+// two in a row, none: the consumers start their files again. Returns { files, failures, note }.
+export function restorePlan(files, lastResult, failures) {
+  const saved = (Array.isArray(files) ? files : []).filter((f) => UUID.test(f));
+  const result = /^[a-z-]{1,32}$/.test(lastResult ?? "") ? lastResult : "unknown";
+  if (result === "success") return { files: saved, failures: 0, note: null };
+  const failed = (Number.isInteger(failures) && failures >= 0 ? failures : 0) + 1;
+  const keep = failed === 1 ? saved.slice(0, 1) : [];
+  return { files: keep, failures: failed,
+    note: `the previous run ended with ${result} (${failed} in a row): ${keep.length} of ${saved.length} tab(s) restored` };
+}
 
 export function reason(step, error) {
   if (error instanceof Reason || error instanceof Refusal) return error.message;
@@ -71,8 +101,10 @@ export function mcpMessage(contentType, text, id) {
 export function identityFrom(message) {
   if (message.error) {
     const text = String(message.error.message ?? "");
-    throw new Reason(/Penpot sessions? (is|are) connected|session.*not (connected|found)/i.test(text)
-      ? "MCP: the session is not connected to the server" : "MCP: the server answered with an error");
+    if (/Penpot sessions? (is|are) connected|session.*not (connected|found)/i.test(text)) {
+      throw new Gone("MCP: the session is not connected to the server");
+    }
+    throw new Reason("MCP: the server answered with an error");
   }
   const result = message.result ?? {};
   const text = (result.content ?? []).filter((c) => c.type === "text").map((c) => c.text).join("\n");
@@ -145,13 +177,13 @@ export class Session {
   async start(file) {
     let tab = this.tabs.get(file);
     if (tab && tab.state === "ready") {
-      // Checked again, as connect does (review M4): a transport error refuses and changes nothing; a mismatch makes
-      // the tab ready again from scratch, its lease gone.
+      // Checked again, as connect does (review M4): a transport error refuses and changes nothing; a mismatch, or a
+      // session the server no longer holds (N1), makes the tab ready again from scratch, its lease gone.
       try {
         await this.verify(tab, tab.sessionId);
         return { ok: true, reused: true, ...this.view(tab) };
       } catch (error) {
-        if (!(error instanceof Mismatch)) {
+        if (!(error instanceof Mismatch || error instanceof Gone)) {
           return { ok: false, ...this.view(tab), error: `the session could not be checked now (${reason("verifying", error)}): nothing changed, try again` };
         }
         this.invalidate(tab, error.message);
@@ -223,8 +255,14 @@ export class Session {
       // Only a real mismatch invalidates the tab (review S5). A timeout while the holder's own long task runs, or a
       // 502 while the MCP server restarts, refuses this connect and leaves the tab and its lease as they were; a tab
       // whose plugin really lost its server is repaired by the tick (STALE_MS).
-      if (!(error instanceof Mismatch)) {
+      if (!(error instanceof Mismatch || error instanceof Gone)) {
         throw new Refusal(`the session could not be checked now (${reason("verifying", error)}): nothing changed, try again`);
+      }
+      // The server no longer holds the session (an MCP restart; review N1): the tab goes stale, its lease with it, and
+      // the next tick makes it ready again under a new session id.
+      if (error instanceof Gone) {
+        this.invalidate(tab, error.message);
+        throw new Refusal(`${error.message}: the tab is being reconnected; start it again in a minute, then connect`);
       }
       tab.state = "failed";
       tab.error = error.message;
@@ -310,7 +348,9 @@ export class Session {
       return;
     }
     if (kind === "status") {
-      tab.announced = { status: detail.status, sessionId: detail.sessionId ?? null, at: this.now() };
+      const { status, sessionId } = pluginReport(detail.status, detail.sessionId);
+      detail = { status, sessionId };
+      tab.announced = { status, sessionId, at: this.now() };
       if (tab.state === "ready" && detail.sessionId && detail.sessionId !== tab.sessionId) this.invalidate(tab, "the session id changed");
       return;
     }

@@ -114,6 +114,11 @@ def test_role_reuses_the_browser():
     assert listen_socket["loop"] == "{{ penpot_session_complete }}"
     closed = next(t for t in main if t["name"] == "Keep the socket of a session without all its credentials closed")
     assert closed["ansible.builtin.systemd_service"]["state"] == "stopped" and closed["ansible.builtin.systemd_service"]["enabled"] is False
+    # The units allow the stub resolver only: the role refuses a host whose resolv.conf names another nameserver.
+    assert names.index("Read the host's resolver configuration") < names.index("Require systemd-resolved's stub as the only nameserver") \
+        < names.index("Create each session's own group and its consumers' group")
+    resolv = next(t for t in main if t["name"] == "Require systemd-resolved's stub as the only nameserver")["ansible.builtin.assert"]["that"][0]
+    assert "== [penpot_session_stub_resolver]" in resolv and load(ROLE / "defaults/main.yml")["penpot_session_stub_resolver"] == "127.0.0.53"
     listen = next(t for t in main if t["name"] == "Prove that no session listens on a network port")
     assert "uid:" in listen["ansible.builtin.assert"]["that"][0]
     assert next(t for t in main if t["name"] == "Read the listening sockets")["ansible.builtin.command"]["argv"] == \
@@ -152,12 +157,15 @@ def test_units():
     workers = load(ROOT / "ansible/roles/agent_worker/defaults/main.yml")["agent_worker_slice"]
     assert workers.split("-")[0] + ".slice" != service["Slice"][0] and workers.count("-") >= 1, \
         "the workers' slice sits below its own top-level parent, a sibling of this one"
-    # Egress (review S3): Penpot's front door, the internal resolvers and localhost only.
+    # Egress (review S3, round 2): Penpot's front door and systemd-resolved's stub only; not the rest of loopback, where
+    # the lead or the workers may serve something, nor the resolvers (the stub asks them from its own process).
     assert service["IPAddressDeny"] == ["any"]
     allowed = service["IPAddressAllow"][0].split()
     front = next(d["answer"] for d in load(ROOT / "ansible/vars/dns.yml")["adguard_rewrites"] if d["domain"] == "penpot.doku-lab.net")
-    resolvers = load(ROOT / "ansible/vars/internal-resolvers.yml")["internal_resolvers_servers"]
-    assert allowed == ["localhost", front, *resolvers], (allowed, front, resolvers)
+    assert allowed == ["127.0.0.53", front], (allowed, front)
+    assert not {"localhost", "127.0.0.1", "127.0.0.0/8", "::1", "any"} & set(allowed)
+    # How the run ended, for the next start's restore plan (review N2): systemd's own result, into the state directory.
+    assert service["ExecStopPost"] == ["""/bin/sh -c 'printf "%%s\\n" "$$SERVICE_RESULT" > "$$STATE_DIRECTORY/last-result"'"""], service["ExecStopPost"]
     assert service["ExecStart"] == ["/usr/local/share/mise/installs/node/26.15.0/bin/node /usr/local/lib/penpot-session/supervisor.mjs /etc/penpot-session/%i.json"]
     assert sorted(v.split(":")[0] for v in service["LoadCredentialEncrypted"]) == ["email", "mcp-key", "password"]
     assert all(v.split(":", 1)[1].startswith("/etc/credstore.encrypted/penpot-session-%i.") for v in service["LoadCredentialEncrypted"])
@@ -228,6 +236,11 @@ def test_supervisor_text():
     for word in ("create", "remove(", "appendChild", "fills"):
         assert word not in core.split("IDENTITY_CODE =", 1)[1].split(";\n", 1)[0], f"the check changes nothing ({word})"
     assert "exitCode = 1" in core and "browserLost" in text, "a lost browser restarts the session through systemd"
+    # The plugin's report filtered where the page hands it over (N3); a restart restores by core's plan (N2).
+    binding = text.split('exposeBinding("__penpotSessionReport"', 1)[1].split("});", 1)[0]
+    assert "pluginReport(rawStatus, rawSessionId)" in binding and "handle.reported = { status, sessionId }" in binding
+    assert "restorePlan(saved.files, lastResult(), saved.failures)" in text and 'join(state, "last-result")' in text
+    assert "session.restore(plan.files)" in text and "session.restore(files)" not in text
 
 
 def test_core_under_node():

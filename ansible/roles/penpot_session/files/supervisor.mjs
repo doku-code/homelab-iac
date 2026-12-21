@@ -12,7 +12,7 @@ import { readFileSync, writeFileSync, renameSync, readdirSync } from "node:fs";
 import { createRequire } from "node:module";
 import { createServer } from "node:net";
 import { join } from "node:path";
-import { IDENTITY_CODE, Reason, Session, identityFrom, lineHandler, mcpMessage, otherSessions, reason } from "./core.mjs";
+import { IDENTITY_CODE, Reason, Session, identityFrom, lineHandler, mcpMessage, otherSessions, pluginReport, reason, restorePlan } from "./core.mjs";
 
 const EX_CONFIG = 78; // the unit does not restart on it (RestartPreventExitStatus=78)
 const configPath = process.argv[2];
@@ -88,9 +88,11 @@ class Driver {
     });
     this.context.setDefaultTimeout(timeouts.request);
     await this.context.addInitScript({ content: INIT_SCRIPT });
-    await this.context.exposeBinding("__penpotSessionReport", ({ page }, status, sessionId) => {
+    // Any frame of the page can call it: only a filtered report is kept (core.mjs, pluginReport; review N3).
+    await this.context.exposeBinding("__penpotSessionReport", ({ page }, rawStatus, rawSessionId) => {
       const handle = this.pages.get(page);
       if (!handle) return;
+      const { status, sessionId } = pluginReport(rawStatus, rawSessionId);
       handle.reported = { status, sessionId };
       for (const waiter of handle.waiters.splice(0)) waiter();
       this.session.event(handle.file, "status", { status, sessionId });
@@ -190,7 +192,7 @@ class Driver {
     const deadline = Date.now() + timeouts.connect;
     while (!(handle.reported && handle.reported.status === "connected" && handle.reported.sessionId)) {
       if (Date.now() > deadline) {
-        const last = handle.reported && /^[a-z-]{1,24}$/.test(handle.reported.status) ? handle.reported.status : "none";
+        const last = handle.reported ? handle.reported.status : "none";
         throw new Reason(`the plugin did not connect (last report: ${last})`);
       }
       await page.evaluate(() => window.postMessage({ type: "penpot-mcp-extension:hello" }, window.location.origin));
@@ -254,19 +256,29 @@ function capReached() {
 }
 
 // The files to open again after a restart: written on every change, read only when written in this boot and within
-// the idle time (a session that stopped long ago starts empty).
+// the idle time (a session that stopped long ago starts empty), with the count of failed runs in a row (review N2).
 const tabsFile = join(state, "tabs.json");
 const bootId = readFileSync("/proc/sys/kernel/random/boot_id", "utf8").trim();
+let failures = 0;
 function persist(files) {
-  writeFileSync(`${tabsFile}.new`, JSON.stringify({ boot: bootId, at: Date.now(), files }), { mode: 0o600 });
+  writeFileSync(`${tabsFile}.new`, JSON.stringify({ boot: bootId, at: Date.now(), files, failures }), { mode: 0o600 });
   renameSync(`${tabsFile}.new`, tabsFile);
 }
 function restorable() {
   try {
     const saved = JSON.parse(readFileSync(tabsFile, "utf8"));
-    return saved.boot === bootId && Date.now() - saved.at < config.idle_minutes * 60_000 ? saved.files : [];
+    if (saved.boot !== bootId || Date.now() - saved.at >= config.idle_minutes * 60_000) return { files: [], failures: 0 };
+    return { files: saved.files, failures: saved.failures };
   } catch {
-    return [];
+    return { files: [], failures: 0 };
+  }
+}
+// How the previous run ended: systemd's $SERVICE_RESULT, written by the unit's ExecStopPost. None yet: a first run.
+function lastResult() {
+  try {
+    return readFileSync(join(state, "last-result"), "utf8").trim();
+  } catch {
+    return "success";
   }
 }
 
@@ -276,7 +288,8 @@ driver.session = session;
 let leaving = false;
 
 // stop and idle have closed the tabs already (and persisted an empty list); a lost browser, a SIGTERM (systemctl stop,
-// OOMPolicy=stop) keep the list, so that the next start within the idle time comes back with the same tabs (review M1).
+// OOMPolicy=stop) keep the list for the next start within the idle time (review M1), which restores by core's
+// restorePlan: all of it after a run that ended well, one tab after a failed run, none after two (review N2).
 async function leave(code) {
   if (leaving) return;
   leaving = true;
@@ -309,10 +322,14 @@ setInterval(async () => {
 }, 15_000);
 
 if (!session.refuseAll) {
-  const files = restorable();
-  if (files.length) {
-    log(`restoring ${files.length} tab(s) after a restart`);
-    session.restore(files);
+  const saved = restorable();
+  const plan = restorePlan(saved.files, lastResult(), saved.failures);
+  failures = plan.failures;
+  if (plan.note) log(plan.note);
+  persist(plan.files); // the count of failed runs is kept before any tab can exhaust memory again
+  if (plan.files.length) {
+    log(`restoring ${plan.files.length} tab(s) after a restart`);
+    session.restore(plan.files);
   }
 } else {
   log(session.refuseAll);
