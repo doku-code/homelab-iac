@@ -213,7 +213,7 @@ never receives the password; it needs only its key, from its own store.
 
 | Item | State |
 |---|---|
-| The supervisor's logic: readiness order, the lock, the tab limit, leases (one consumer, renewal, expiry, extension by traffic), invalidation on reload, repair, stop and idle rules, crash and restore, the host-wide limit, the MCP answer formats | **verified offline**: `tests/fixtures/penpot-session/core-check.mjs`, 24 checks with a fake browser and clock (`make penpot-sessions-check`) |
+| The supervisor's logic: readiness order, the lock, the tab limit, leases (one consumer, renewal, expiry, extension by traffic), invalidation on reload, repair, stop and idle rules, crash and restore, the host-wide limit, the MCP answer formats | **verified offline**: `tests/fixtures/penpot-session/core-check.mjs`, 25 checks with a fake browser and clock (`make penpot-sessions-check`) |
 | The command: requests, outputs, exit statuses, refusals before sending | **verified offline** against a fake socket |
 | The units, limits, slice and configuration as rendered; the registry's arithmetic | **verified offline**; the rendered units pass `systemd-analyze verify`, exposure 4.3 by `systemd-analyze security --offline` (2026-12-21) |
 | The supervisor under socket activation: refuses without systemd's socket, answers `status`, refusals, `stop`, persists its tabs | **verified** on agent-compute-01 as the worker with `systemd-socket-activate` and synthetic credentials (no browser, no Penpot), 2026-12-21 |

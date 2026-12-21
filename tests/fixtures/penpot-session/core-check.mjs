@@ -79,6 +79,18 @@ await check("the lock: two simultaneous starts open one tab", async () => {
   assert.equal(two.reused, true);
 });
 
+await check("status answers at once while a start waits", async () => {
+  const { session, driver } = make();
+  let open;
+  driver.openTab = (file) => new Promise((resolve) => { open = () => resolve({ file }); });
+  const start = session.handle({ op: "start", file: A });
+  await new Promise((r) => setTimeout(r, 5));
+  const status = await session.handle({ op: "status" });
+  assert.equal(status.tabs[0].state, "opening");
+  open();
+  assert.equal((await start).state, "ready");
+});
+
 await check("tab limit", async () => {
   const { session } = make();
   await session.handle({ op: "start", file: A });

@@ -130,8 +130,10 @@ class Driver {
         if (typeof frame.payload === "string" && frame.payload.includes('"task"')) this.session.event(file, "traffic");
       });
     });
-    page.on("framenavigated", (frame) => {
-      if (frame === page.mainFrame() && !handle.navigating) this.session.event(file, "reloaded");
+    // A document load the supervisor did not ask for (Penpot reloading itself): the plugin and its session are new. Not
+    // framenavigated, which also fires for the application's own address changes inside the page.
+    page.on("load", () => {
+      if (!handle.navigating) this.session.event(file, "reloaded");
     });
     page.on("crash", () => this.session.event(file, "reloaded"));
     page.on("close", () => {
@@ -162,9 +164,18 @@ class Driver {
   async connect(handle) {
     const { page } = handle;
     if (!(handle.reported && handle.reported.status === "connected" && handle.reported.sessionId)) {
-      await page.locator('[data-testid="mcp-btn"]').click();
-      const item = page.getByRole("menuitem", { name: "Connect", exact: true }).or(page.locator("li", { hasText: /^Connect$/ }));
-      await item.first().click();
+      // The menu also opens on hover, so a click can close it again: click until the item shows, at most three times.
+      const item = page.getByRole("menuitem", { name: "Connect", exact: true }).or(page.locator("li", { hasText: /^Connect$/ })).first();
+      for (let attempt = 1; ; attempt += 1) {
+        await page.locator('[data-testid="mcp-btn"]').click();
+        try {
+          await item.waitFor({ state: "visible", timeout: 2000 });
+          break;
+        } catch (error) {
+          if (attempt === 3) throw new Error("the MCP menu shows no Connect item");
+        }
+      }
+      await item.click();
       await page.keyboard.press("Escape");
     }
     const deadline = Date.now() + timeouts.connect;
@@ -283,10 +294,17 @@ server.listen({ fd: 3 });
 
 session.onChange = (files) => { if (!leaving) persist(files); };
 for (const signal of ["SIGTERM", "SIGINT"]) process.on(signal, () => leave(0));
+let ticking = false; // a repair can take minutes: ticks never overlap
 setInterval(async () => {
-  const outcome = await session.tick();
-  if (outcome !== "ok") log(`tick: ${outcome}`);
-  if (session.exitCode !== null) await leave(session.exitCode);
+  if (ticking) return;
+  ticking = true;
+  try {
+    const outcome = await session.tick();
+    if (outcome !== "ok") log(`tick: ${outcome}`);
+    if (session.exitCode !== null) await leave(session.exitCode);
+  } finally {
+    ticking = false;
+  }
 }, 15_000);
 
 if (!session.refuseAll) {

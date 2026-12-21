@@ -100,6 +100,8 @@ export class Session {
 
   async handle(request) {
     try {
+      // status reads only: it answers at once, also while a start waits for its readiness.
+      if (request && request.op === "status" && !this.refuseAll) return { ok: true, ...this.status() };
       return await this.serialized(() => this.dispatch(request ?? {}));
     } catch (error) {
       return { ok: false, error: error instanceof Refusal ? error.message : `failed: ${error.message}` };

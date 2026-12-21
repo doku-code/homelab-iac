@@ -184,6 +184,7 @@ def test_supervisor_text():
         if re.search(r"\blog\(|console\.", line):
             assert "secret" not in line and "password" not in line.lower().replace("password (", ""), line
     assert "createRequire(join(config.playwright_root" in text, "Playwright by its installed path"
+    assert 'page.on("load"' in text and 'page.on("framenavigated"' not in text, "the application's own address changes are no reload"
     assert 'data-testid="mcp-btn"' in text and '"penpot-mcp-extension:hello"' in text and '"penpot-mcp:session"' in text
     # The supervisor's own MCP call is the read-only identity check, nothing else.
     assert text.count('name: "execute_code"') == 1 and "arguments: { code: IDENTITY_CODE, sessionId }" in text
