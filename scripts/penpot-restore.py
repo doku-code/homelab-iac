@@ -4,7 +4,7 @@
   penpot-restore.py guard <database> <namespace> <bucket>   refuses the live names and anything but the restore names
   penpot-restore.py manifests <public-uri>                  the namespace penpot-restore, YAML on stdout
   penpot-restore.py bucket-create <secret-file>             the throwaway bucket and key (Garage admin API)
-  penpot-restore.py copy-job <source>                       the Job that copies the assets into it, YAML on stdout
+  penpot-restore.py copy-job <source> [<point>]             the Job that copies the assets into it, YAML on stdout
   penpot-restore.py bucket-delete                           empties and removes them; nothing else
   penpot-restore.py check <url> <inventory> <expect>        what the API answers of the restored synthetic file
 
@@ -31,11 +31,13 @@ bucket-create: CreateKey penpot-restore, CreateBucket penpot-restore, grant read
 penpot-assets on it (the two-thirds bound of tests/garage.py holds while it exists); the key's id and secret go to
 <secret-file> (under .local/penpot-restore/, created 0600, an env file for kubectl), never to the screen. Refuses when
 a bucket or a key of that name is left from an earlier run (bucket-delete first).
-copy-job: services/penpot/restore-copy.yaml, checked: one Job in penpot-restore, `rclone copy` (never sync, move,
-delete or purge) from source:penpot-assets to target:penpot-restore, the source read with the Secret
-penpot-restore-source (the read-only key penpot-assets-read), the target written with penpot-s3 (the throwaway key).
-<source> is bucket, a read-only copy of the live bucket taken at the exercise's start; the copy volume of option B
-replaces it once the operator decides on B (refused until then).
+copy-job <source> [<point>]: the Job of services/penpot/restore-copy.yaml annotated doku-lab.net/assets-from: <source>,
+checked; it runs in penpot-restore and writes only to target:penpot-restore with penpot-s3 (the throwaway key).
+  bucket  `rclone copy` (never sync, move, delete or purge) from source:penpot-assets, read with the Secret
+          penpot-restore-source (the read-only key penpot-assets-read): the live bucket as it is at the exercise.
+  copy    the copy on backup-pool (services/penpot/assets-backup.yaml): its NFS export mounted read-only, the copy's
+          own script in restore mode (current/, then removed/ since <point>, UTC YYYY-MM-DDTHHMMSSZ, when given),
+          printed with that script as a ConfigMap of penpot-restore. No key of the live bucket at all.
 
 bucket-delete: the bucket whose only alias is penpot-restore, emptied with the key penpot-restore (its secret read
 from the admin API, never shown), then removed, then every key named penpot-restore. What is absent is skipped.
@@ -66,7 +68,13 @@ FIXTURE = ROOT / "tests/fixtures/penpot/rendered.yaml"
 ACCESS = ROOT / "services/penpot/access.yaml"
 BUCKETS = ROOT / "services/garage/buckets.yaml"
 COPY_JOB = ROOT / "services/penpot/restore-copy.yaml"
-SOURCES = {"bucket": "the live bucket penpot-assets, read with the key penpot-assets-read"}
+ASSETS_BACKUP = ROOT / "services/penpot/assets-backup.yaml"
+SOURCES = {"bucket": "the live bucket penpot-assets, read with the key penpot-assets-read",
+           "copy": "the copy on backup-pool (services/penpot/assets-backup.yaml), its export mounted read-only"}
+FROM = "doku-lab.net/assets-from"
+COPY_EXPORT = "/mnt/backup-pool/backups/penpot-assets"
+SCRIPT_DIR = "/opt/assets-copy"
+POINT = re.compile(r"\d{4}-\d\d-\d\dT\d{6}Z")
 FORBIDDEN_RCLONE = {"sync", "move", "moveto", "delete", "deletefile", "purge", "rmdir", "rmdirs", "cleanup"}
 LIVE = {"database": "penpot", "namespace": "penpot", "bucket": "penpot-assets"}
 RESTORE = {"database": "penpot_restore", "namespace": "penpot-restore", "bucket": "penpot-restore"}
@@ -249,35 +257,67 @@ def bucket_create(secret_file):
     print(f"bucket {RESTORE['bucket']} and key {KEY} created (read and write, quota of {LIVE['bucket']}); the key is in {secret_file}")
 
 
-def copy_job(source):
-    """The assets step: the Job template, checked against what the exercise may do."""
+def copy_job(source, point=""):
+    """The assets step: the Job template of <source>, checked against what the exercise may do; for the copy, with the
+    copy's script as a ConfigMap of the throwaway namespace and the recovery point (optional) as its last argument."""
     if source not in SOURCES:
-        raise Refused(f"the assets source is one of {sorted(SOURCES)} (got {source!r}); the copy volume of option B "
-                      "comes once the operator has decided on B")
+        raise Refused(f"the assets source is one of {sorted(SOURCES)} (got {source!r})")
+    if point and (source != "copy" or not POINT.fullmatch(point)):
+        raise Refused(f"a recovery point is for the source copy only, as UTC YYYY-MM-DDTHHMMSSZ (got {point!r})")
     docs = load(COPY_JOB)
-    if len(docs) != 1 or docs[0].get("kind") != "Job":
-        raise Refused(f"{COPY_JOB}: expected one Job")
-    job = docs[0]
-    if job["metadata"].get("namespace") != RESTORE["namespace"]:
-        raise Refused(f"the copy Job runs in {RESTORE['namespace']} only")
+    if not docs or any(d.get("kind") != "Job" for d in docs):
+        raise Refused(f"{COPY_JOB}: Jobs only")
+    chosen = [d for d in docs if (d["metadata"].get("annotations") or {}).get(FROM) == source]
+    if len(chosen) != 1:
+        raise Refused(f"{COPY_JOB}: no single Job annotated {FROM}: {source}")
+    job = chosen[0]
+    if job["metadata"].get("namespace") != RESTORE["namespace"] or job["metadata"].get("name") != "penpot-restore-copy":
+        raise Refused(f"the copy Job is penpot-restore-copy in {RESTORE['namespace']} only")
     pod = job["spec"]["template"]["spec"]
     (container,) = pod["containers"]
     args = [str(a) for a in container.get("args") or []]
-    if not args or args[0] != "copy" or FORBIDDEN_RCLONE & set(args):
-        raise Refused(f"the copy Job runs rclone copy and nothing that deletes (args {args})")
-    remotes = [a for a in args if ":" in a and not a.startswith("-")]
-    if remotes != [f"source:{LIVE['bucket']}", f"target:{RESTORE['bucket']}"]:
-        raise Refused(f"the copy goes from source:{LIVE['bucket']} to target:{RESTORE['bucket']} only (got {remotes})")
     refs = {e["name"]: secret_of(e) for e in container.get("env") or [] if secret_of(e)}
-    for name, secret in refs.items():
-        wanted = "penpot-restore-source" if name.startswith("RCLONE_CONFIG_SOURCE_") else "penpot-s3"
-        if not name.startswith(("RCLONE_CONFIG_SOURCE_", "RCLONE_CONFIG_TARGET_")) or secret != wanted:
-            raise Refused(f"{name} reads the Secret {secret}: the source key is penpot-restore-source, the target's penpot-s3")
-    if sorted(refs.values()) != sorted(["penpot-restore-source"] * 2 + ["penpot-s3"] * 2):
-        raise Refused("the copy Job needs both keys of both remotes, and nothing else")
     if pod.get("automountServiceAccountToken") is not False:
         raise Refused("the copy Job gets no ServiceAccount token")
-    return docs
+    if any(not name.startswith("RCLONE_CONFIG_TARGET_") and not name.startswith("RCLONE_CONFIG_SOURCE_") for name in refs):
+        raise Refused(f"the copy Job reads the keys of its remotes and nothing else (got {sorted(refs)})")
+    if any(name.startswith("RCLONE_CONFIG_TARGET_") and secret != "penpot-s3" for name, secret in refs.items()):
+        raise Refused("the target is written with penpot-s3, the throwaway key, only")
+    if source == "bucket":
+        if container.get("command") or not args or args[0] != "copy" or FORBIDDEN_RCLONE & set(args):
+            raise Refused(f"the copy Job runs rclone copy and nothing that deletes (args {args})")
+        remotes = [a for a in args if ":" in a and not a.startswith("-")]
+        if remotes != [f"source:{LIVE['bucket']}", f"target:{RESTORE['bucket']}"]:
+            raise Refused(f"the copy goes from source:{LIVE['bucket']} to target:{RESTORE['bucket']} only (got {remotes})")
+        for name, secret in refs.items():
+            if name.startswith("RCLONE_CONFIG_SOURCE_") and secret != "penpot-restore-source":
+                raise Refused(f"{name} reads the Secret {secret}: the source key is penpot-restore-source")
+        if sorted(refs.values()) != sorted(["penpot-restore-source"] * 2 + ["penpot-s3"] * 2):
+            raise Refused("the copy Job needs both keys of both remotes, and nothing else")
+        return [job]
+    # source == "copy": the export mounted read-only, the copy's script in restore mode, the target key only.
+    if container.get("command") != ["/bin/sh", f"{SCRIPT_DIR}/assets-copy.sh"] or args != ["restore", f"target:{RESTORE['bucket']}"]:
+        raise Refused(f"the copy Job runs assets-copy.sh restore target:{RESTORE['bucket']} (got {container.get('command')} {args})")
+    if sorted(refs.values()) != ["penpot-s3", "penpot-s3"]:
+        raise Refused("the restore from the copy needs the throwaway key and no other")
+    exports = [v for v in pod.get("volumes") or [] if "nfs" in v]
+    if len(exports) != 1 or exports[0]["nfs"].get("readOnly") is not True or exports[0]["nfs"].get("path") != COPY_EXPORT:
+        raise Refused(f"the copy Job mounts {COPY_EXPORT} read-only, and no other export")
+    mounts = [m for m in container.get("volumeMounts") or [] if m["name"] == exports[0]["name"]]
+    if not mounts or any(m.get("readOnly") is not True for m in mounts):
+        raise Refused("the copy is mounted read-only in the container too")
+    config = [d for d in load(ASSETS_BACKUP) if d.get("kind") == "ConfigMap"]
+    if len(config) != 1 or set(config[0].get("data") or {}) != {"assets-copy.sh"}:
+        raise Refused(f"{ASSETS_BACKUP}: one ConfigMap with assets-copy.sh")
+    script = {"apiVersion": "v1", "kind": "ConfigMap",
+              "metadata": {"name": config[0]["metadata"]["name"], "namespace": RESTORE["namespace"],
+                           "labels": {"app.kubernetes.io/instance": INSTANCE}},
+              "data": dict(config[0]["data"])}
+    if not any(v.get("configMap", {}).get("name") == script["metadata"]["name"] for v in pod.get("volumes") or []):
+        raise Refused(f"the copy Job mounts the ConfigMap {script['metadata']['name']}")
+    if point:
+        container["args"] = args + [point]
+    return [script, job]
 
 
 def list_keys(s3, bucket):
@@ -407,8 +447,8 @@ def main(argv):
         if argv[:1] == ["bucket-create"] and len(argv) == 2:
             bucket_create(argv[1])
             return 0
-        if argv[:1] == ["copy-job"] and len(argv) == 2:
-            sys.stdout.write(yaml.safe_dump_all(copy_job(argv[1]), sort_keys=False))
+        if argv[:1] == ["copy-job"] and len(argv) in (2, 3):
+            sys.stdout.write(yaml.safe_dump_all(copy_job(*argv[1:]), sort_keys=False))
             return 0
         if argv == ["bucket-delete"]:
             bucket_delete()

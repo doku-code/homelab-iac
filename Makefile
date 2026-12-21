@@ -3461,13 +3461,16 @@ PENPOT_ADMIN_NAME ?= Penpot administrator
 PENPOT_ADMIN_ACTION ?= create
 PENPOT_ONEOFF := $(VENV)/bin/python scripts/penpot-oneoff.py
 # The restore exercise (#685, penpot-restore-exercise): its throwaway names, checked by scripts/penpot-restore.py guard
-# (never penpot, penpot-assets or the namespace penpot), the assets' source, the local port of the port-forward, an
-# optional point in time for the database (empty: the newest backup), and PENPOT_RESTORE_HOLD=yes to keep everything
+# (never penpot, penpot-assets or the namespace penpot), the assets' source (bucket: a read-only copy of the live bucket
+# taken now; copy: the copy on backup-pool, services/penpot/assets-backup.yaml), an optional recovery point for the
+# assets copy (UTC YYYY-MM-DDTHHMMSSZ: what was removed since then comes back too), the local port of the port-forward,
+# an optional point in time for the database (empty: the newest backup), and PENPOT_RESTORE_HOLD=yes to keep everything
 # until Enter is pressed, for the browser checks.
 PENPOT_RESTORE_DATABASE ?= penpot_restore
 PENPOT_RESTORE_NAMESPACE ?= penpot-restore
 PENPOT_RESTORE_BUCKET ?= penpot-restore
-PENPOT_RESTORE_ASSETS_FROM ?= bucket
+PENPOT_RESTORE_ASSETS_FROM ?= copy
+PENPOT_RESTORE_ASSETS_POINT ?=
 PENPOT_RESTORE_PORT ?= 9001
 PENPOT_RESTORE_TARGET ?=
 PENPOT_RESTORE_HOLD ?=
@@ -3611,7 +3614,8 @@ penpot-compat-drop:
 penpot-restore-exercise:
 	@test "$(PENPOT_RESTORE_APPROVED)" = yes || (echo "Approve the restore exercise (throwaway database $(PENPOT_RESTORE_DATABASE), namespace $(PENPOT_RESTORE_NAMESPACE), bucket $(PENPOT_RESTORE_BUCKET)) with PENPOT_RESTORE_APPROVED=yes" >&2; exit 1)
 	@$(PENPOT_RESTORE) guard "$(PENPOT_RESTORE_DATABASE)" "$(PENPOT_RESTORE_NAMESPACE)" "$(PENPOT_RESTORE_BUCKET)"
-	@case "$(PENPOT_RESTORE_ASSETS_FROM)" in bucket) ;; *) echo "PENPOT_RESTORE_ASSETS_FROM is bucket (a read-only copy of the live bucket); the copy volume of option B comes with the operator's decision" >&2; exit 1;; esac
+	@case "$(PENPOT_RESTORE_ASSETS_FROM)" in bucket|copy) ;; *) echo "PENPOT_RESTORE_ASSETS_FROM is copy (the copy on backup-pool) or bucket (a read-only copy of the live bucket)" >&2; exit 1;; esac
+	@case "$(PENPOT_RESTORE_ASSETS_POINT)" in "") ;; [0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]T[0-9][0-9][0-9][0-9][0-9][0-9]Z) test "$(PENPOT_RESTORE_ASSETS_FROM)" = copy || { echo "PENPOT_RESTORE_ASSETS_POINT is for PENPOT_RESTORE_ASSETS_FROM=copy only" >&2; exit 1; };; *) echo "PENPOT_RESTORE_ASSETS_POINT is empty or UTC YYYY-MM-DDTHHMMSSZ" >&2; exit 1;; esac
 	@case "$(DISPOSABLE_NAME)" in lab-disp-0[1-4]) ;; *) echo "DISPOSABLE_NAME is the disposable VM the drill restores into: lab-disp-01..04 (make disposable-vm-up)" >&2; exit 1;; esac
 	@case "$(PENPOT_RESTORE_PORT)" in [1-9][0-9][0-9][0-9]|[1-5][0-9][0-9][0-9][0-9]) ;; *) echo "PENPOT_RESTORE_PORT is a local port from 1000 to 59999" >&2; exit 1;; esac
 	@test -f .local/penpot-restore/expect.json || { echo "Write .local/penpot-restore/expect.json first: the synthetic file's team, name, pages and images (docs/guides/penpot.md)" >&2; exit 1; }
@@ -3663,7 +3667,7 @@ penpot-restore-exercise:
 	  $$k create secret generic penpot-restore-source --dry-run=client -o yaml \
 	    --from-env-file=<(printf 'access-key-id=%s\nsecret-access-key=%s\n' "$$PENPOT_ASSETS_READ_ACCESS_KEY_ID" "$$PENPOT_ASSETS_READ_SECRET_ACCESS_KEY") | $$k apply -f - >/dev/null; \
 	  echo "secrets penpot-secrets penpot-database penpot-valkey penpot-s3 penpot-restore-source applied in $$ns"; \
-	  $(PENPOT_RESTORE) copy-job $(PENPOT_RESTORE_ASSETS_FROM) | kubectl --context doku-lab apply -f -; \
+	  $(PENPOT_RESTORE) copy-job $(PENPOT_RESTORE_ASSETS_FROM) $(PENPOT_RESTORE_ASSETS_POINT) | kubectl --context doku-lab apply -f -; \
 	  if ! $$k wait job/penpot-restore-copy --for=condition=Complete --timeout=1800s; then \
 	    echo "penpot-restore: FAIL, the assets copy did not complete (its log is saved)" >&2; exit 1; fi; \
 	  $$k logs job/penpot-restore-copy --tail=20 || true; \

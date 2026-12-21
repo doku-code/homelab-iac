@@ -595,7 +595,7 @@ def restore_targets():
     before anything is created and removing everything in order, pass or fail; values never on a command line."""
     module = restore_module()
     for name, value in (("PENPOT_RESTORE_DATABASE", "penpot_restore"), ("PENPOT_RESTORE_NAMESPACE", "penpot-restore"),
-                        ("PENPOT_RESTORE_BUCKET", "penpot-restore"), ("PENPOT_RESTORE_ASSETS_FROM", "bucket")):
+                        ("PENPOT_RESTORE_BUCKET", "penpot-restore"), ("PENPOT_RESTORE_ASSETS_FROM", "copy")):
         assert make_var(name) == value, name
     module.guard(make_var("PENPOT_RESTORE_DATABASE"), make_var("PENPOT_RESTORE_NAMESPACE"), make_var("PENPOT_RESTORE_BUCKET"))
     inputs = re.search(r"^PENPOT_RESTORE_INPUTS := ((?:.*\\\n)*.*)$", (ROOT / "Makefile").read_text(), re.M).group(1)
@@ -608,7 +608,8 @@ def restore_targets():
     refusals = [
         '@test "$(PENPOT_RESTORE_APPROVED)" = yes ||',
         '@$(PENPOT_RESTORE) guard "$(PENPOT_RESTORE_DATABASE)" "$(PENPOT_RESTORE_NAMESPACE)" "$(PENPOT_RESTORE_BUCKET)"',
-        '@case "$(PENPOT_RESTORE_ASSETS_FROM)" in bucket) ;;',
+        '@case "$(PENPOT_RESTORE_ASSETS_FROM)" in bucket|copy) ;;',
+        '@case "$(PENPOT_RESTORE_ASSETS_POINT)" in "") ;;',
         '@case "$(DISPOSABLE_NAME)" in lab-disp-0[1-4]) ;;',
         '@case "$(PENPOT_RESTORE_PORT)" in',
         "@test -f .local/penpot-restore/expect.json ||",
@@ -640,7 +641,8 @@ def restore_targets():
     assert "\"$$PENPOT_ASSETS_READ_ACCESS_KEY_ID\" \"$$PENPOT_ASSETS_READ_SECRET_ACCESS_KEY\"" in body and "penpot-restore-source" in body
     assert "secrets.token_hex(32)" in body and "PG_APP_PENPOT_PASSWORD" not in body and "PENPOT_ASSETS_ACCESS_KEY_ID" not in body, \
         "neither the live database's password nor the live bucket's write key"
-    assert "$(PENPOT_RESTORE) copy-job $(PENPOT_RESTORE_ASSETS_FROM) | kubectl --context doku-lab apply -f -" in body
+    assert "$(PENPOT_RESTORE) copy-job $(PENPOT_RESTORE_ASSETS_FROM) $(PENPOT_RESTORE_ASSETS_POINT) | kubectl --context doku-lab apply -f -" in body
+    assert make_var("PENPOT_RESTORE_ASSETS_POINT") == "", "no recovery point by default: current/ only"
     assert '$(PENPOT_RESTORE) manifests "http://localhost:$(PENPOT_RESTORE_PORT)"' in body
     assert body.index("wait job/penpot-restore-copy") < body.index("manifests \"http") < body.index("port-forward") < body.index(") check "), \
         "assets copied, then Penpot, then the checks"
@@ -654,46 +656,74 @@ def restore_targets():
         < out.index("penpot_scratch_action=drop")
     assert out.count("kubectl") == 1 and "-e penpot_scratch_name=$(PENPOT_RESTORE_DATABASE)" in out
 
-    # The copy Job: the committed template passes; one source only until option B; every way to touch more is refused.
+    # The copy Job: the committed templates pass, one per source; every way to touch more is refused.
     (job,) = module.copy_job("bucket")
-    (container,) = job["spec"]["template"]["spec"]["containers"]
-    assert re.fullmatch(r"docker\.io/rclone/rclone:\d+\.\d+\.\d+@sha256:[0-9a-f]{64}", container["image"]), "pinned by digest"
-    assert container["securityContext"]["readOnlyRootFilesystem"] is True and job["spec"]["backoffLimit"] == 0
-    for source in ("volume", "penpot-assets", ""):
+    script, from_copy = module.copy_job("copy")
+    for one in (job, from_copy):
+        (container,) = one["spec"]["template"]["spec"]["containers"]
+        assert re.fullmatch(r"docker\.io/rclone/rclone:\d+\.\d+\.\d+@sha256:[0-9a-f]{64}", container["image"]), "pinned by digest"
+        assert container["securityContext"]["readOnlyRootFilesystem"] is True and one["spec"]["backoffLimit"] == 0
+        assert one["metadata"]["name"] == "penpot-restore-copy" and one["metadata"]["namespace"] == "penpot-restore"
+    (live_config,) = [d for d in load_all(DIR / "assets-backup.yaml") if d["kind"] == "ConfigMap"]
+    assert script["kind"] == "ConfigMap" and script["metadata"]["namespace"] == "penpot-restore" and script["data"] == live_config["data"], \
+        "the copy's own script, in the throwaway namespace"
+    (container,) = from_copy["spec"]["template"]["spec"]["containers"]
+    assert container["args"] == ["restore", "target:penpot-restore"]
+    assert module.copy_job("copy", "2026-12-20T031500Z")[1]["spec"]["template"]["spec"]["containers"][0]["args"][-1] == "2026-12-20T031500Z"
+    for source, point in (("volume", ""), ("penpot-assets", ""), ("", ""), ("bucket", "2026-12-20T031500Z"), ("copy", "yesterday"),
+                          ("copy", "2026-12-20T03:15:00Z")):
         try:
-            module.copy_job(source)
-        except module.Refused as error:
-            assert "option B" in str(error)
+            module.copy_job(source, point)
+        except module.Refused:
+            pass
         else:
-            raise AssertionError(source)
+            raise AssertionError((source, point))
     original = module.COPY_JOB
     tmp = Path(tempfile.mkdtemp(prefix="penpot-copy-")) / "job.yaml"
     module.COPY_JOB = tmp
 
-    def refused(mutate):
-        doc = yaml.safe_load(original.read_text())
+    def refused(mutate, source="bucket"):
+        docs = list(yaml.safe_load_all(original.read_text()))
+        (doc,) = [d for d in docs if d["metadata"]["annotations"]["doku-lab.net/assets-from"] == source]
         mutate(doc)
-        tmp.write_text(yaml.safe_dump(doc))
+        tmp.write_text(yaml.safe_dump_all(docs))
         try:
-            module.copy_job("bucket")
+            module.copy_job(source)
         except module.Refused:
             return True
         return False
 
+    def pod(doc):
+        return doc["spec"]["template"]["spec"]
+
     def args(doc):
-        return doc["spec"]["template"]["spec"]["containers"][0]["args"]
+        return pod(doc)["containers"][0]["args"]
 
     def env(doc, name):
-        return [e for e in doc["spec"]["template"]["spec"]["containers"][0]["env"] if e["name"] == name][0]
+        return [e for e in pod(doc)["containers"][0]["env"] if e["name"] == name][0]
 
-    assert refused(lambda d: d["metadata"].__setitem__("namespace", "penpot")), "another namespace"
+    assert not refused(lambda d: None) and not refused(lambda d: None, "copy"), "the committed file passes"
+    for source in ("bucket", "copy"):
+        assert refused(lambda d: d["metadata"].__setitem__("namespace", "penpot"), source), "another namespace"
+        assert refused(lambda d: d["metadata"]["annotations"].__setitem__("doku-lab.net/assets-from", "other"), source), "no template"
+        assert refused(lambda d: pod(d).__setitem__("automountServiceAccountToken", True), source)
+        assert refused(lambda d: env(d, "RCLONE_CONFIG_TARGET_ACCESS_KEY_ID")["valueFrom"]["secretKeyRef"].__setitem__("name", "penpot-assets-read"), source)
     assert refused(lambda d: args(d).__setitem__(0, "sync")), "sync deletes at the target"
     assert refused(lambda d: args(d).insert(1, "--delete-after") or args(d).insert(0, "delete")), "a deleting command"
     assert refused(lambda d: args(d).__setitem__(args(d).index("target:penpot-restore"), "target:penpot-assets")), "the live bucket as target"
     assert refused(lambda d: args(d).__setitem__(args(d).index("source:penpot-assets"), "source:openproject-attachments")), "another source"
     assert refused(lambda d: env(d, "RCLONE_CONFIG_TARGET_ACCESS_KEY_ID")["valueFrom"]["secretKeyRef"].__setitem__("name", "penpot-restore-source"))
     assert refused(lambda d: env(d, "RCLONE_CONFIG_SOURCE_SECRET_ACCESS_KEY")["valueFrom"]["secretKeyRef"].__setitem__("name", "penpot-s3"))
-    assert refused(lambda d: d["spec"]["template"]["spec"].__setitem__("automountServiceAccountToken", True))
+    # From the copy: read-only everywhere, restore mode into the throwaway bucket, no key of the live bucket.
+    assert refused(lambda d: args(d).__setitem__(1, "target:penpot-assets"), "copy"), "the live bucket as target"
+    assert refused(lambda d: args(d).__setitem__(0, "copy"), "copy"), "the copy mode writes to the copy"
+    assert refused(lambda d: [v for v in pod(d)["volumes"] if v["name"] == "copy"][0]["nfs"].pop("readOnly"), "copy"), "a writable export"
+    assert refused(lambda d: [m for m in pod(d)["containers"][0]["volumeMounts"] if m["name"] == "copy"][0].pop("readOnly"), "copy")
+    assert refused(lambda d: [v for v in pod(d)["volumes"] if v["name"] == "copy"][0]["nfs"].__setitem__("path", "/mnt/backup-pool/media"), "copy")
+    assert refused(lambda d: pod(d)["containers"][0]["env"].append(
+        {"name": "RCLONE_CONFIG_SOURCE_ACCESS_KEY_ID", "valueFrom": {"secretKeyRef": {"name": "penpot-restore-source", "key": "access-key-id"}}}), "copy"), \
+        "no key of the live bucket"
+    assert refused(lambda d: pod(d)["containers"][0].__setitem__("command", ["/bin/sh", "-c", "rm -rf /copy"]), "copy")
     module.COPY_JOB = original
     app = yaml.safe_load(APP.read_text())
     included = [s.get("directory", {}).get("include") for s in app["spec"]["sources"] if s.get("path") == "services/penpot"]
