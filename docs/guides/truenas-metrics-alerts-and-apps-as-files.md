@@ -149,9 +149,12 @@ back with the configuration:
 | `fast-pool/vms/pbs-os` | zvol, reserved | 32 GiB | PBS system disk; on `apps-pool` (destroyed since) until 2026-12-06 |
 
 backup-pool (899 GiB usable) has 650 GiB reserved or capped (72 %), about 250 GiB free once the kept copy
-`backup-pool/garage` is removed. The test's bound is 80 % promised (it was a third free before the backup copies;
-ZFS's copy-on-write allocation slows past about 80 % full): the operator's decision on that bound is #726. Promised is
-not used: a quota is a ceiling. fast-pool (928 GiB) has 162 GiB capped or reserved by the file; the apps' datasets have
+`backup-pool/garage` is removed. The test's bound is 75 % of the usable capacity promised (the operator's decision of
+2026-12-21, #726; two thirds before the backup copies; not raised further without another decision). The figures, kept
+apart: the disk is 1 TB (931 GiB); usable ZFS capacity 899 GiB; reservations 502 GiB (PBS's zvol, untouched); quotas
+150 GiB (media 100, Penpot's copy 50); promised 652 GiB (72.5 %); actually written 3 GiB; unpromised 247 GiB, of which
+about 22 GiB fits under the ceiling for further protection: the copies proposed by the audit (#716) do not fit and
+need their own sizing decision. Promised is not used: a quota is a ceiling. fast-pool (928 GiB) has 162 GiB capped or reserved by the file; the apps' datasets have
 no quota. The moves of 2026-12-06 were a snapshot and a one-time local replication with the properties kept, then
 `app.update` of the host paths. The old copy `backup-pool/garage*` (640 KiB) is not in the file and stays until the
 operator's word (removed by hand: the tool never deletes); `apps-pool`, with the other sources, is gone.

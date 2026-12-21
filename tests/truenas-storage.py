@@ -277,13 +277,14 @@ def main():
 
     def promised(pool):
         return sum(d["volsize"] if d["type"] == "volume" else d.get("quota", 0) for d in document["datasets"] if d["name"].startswith(pool + "/"))
-    # PBS's zvol, the media and the backup copies (#685): at most 80 % of backup-pool promised. The bound was a third
-    # free (67 %) when the pool held only PBS's zvol and the media; the durable copies of the storage policy
-    # (docs/architecture/backup-and-recovery.md) now land here too, and 80 % is the fill below which ZFS keeps its
-    # copy-on-write allocation fast (fragmentation and write amplification rise past it). Promised is not used: the
-    # quotas are ceilings, the 50 GiB of Penpot's copy holds well under 1 MiB today. The operator's decision on the
-    # bound: #726 (the lead merges this change only with that answer).
-    assert promised("backup-pool") == 650 * GiB and promised("backup-pool") <= 0.8 * 899 * GiB, "a fifth of backup-pool stays free"
+    # PBS's zvol, the media and the backup copies (#685): at most 75 % of backup-pool's usable capacity promised (the
+    # operator's decision of 2026-12-21, #726; it was two thirds when the pool held only PBS's zvol and the media, and it
+    # is not raised further without another decision). What the figures are: the disk is 1 TB (931 GiB), the pool's
+    # usable ZFS capacity 899 GiB; promised = reservations (PBS's 500 GiB zvol, 502 GiB with its metadata) plus quotas
+    # (media 100 GiB, Penpot's copy 50 GiB) = 650 GiB by this file's count, 652 GiB on the pool: 72.5 %; actually
+    # written: 3 GiB. A quota is a ceiling, not consumption. A quarter (225 GiB) stays unpromised: 23 GiB of it under
+    # the ceiling for further copies, the rest the headroom ZFS keeps its copy-on-write allocation fast with.
+    assert promised("backup-pool") == 650 * GiB and promised("backup-pool") <= 0.75 * 899 * GiB, "a quarter of backup-pool stays unpromised"
     copy = entry(document, "backup-pool/backups/penpot-assets")
     assert copy["quota"] == 50 * GiB and copy["owner"] == {"user": 65534, "group": 65534, "mode": 0o700}, copy
     assert "quota" not in entry(document, "backup-pool/backups"), "each copy carries its own quota"
