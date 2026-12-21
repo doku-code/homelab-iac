@@ -5,7 +5,7 @@
   scripts/ensure-secrets.py --mixed /openproject OPENPROJECT_ADMIN_PASSWORD
 
 Every missing key gets 32 random bytes as 64 hexadecimal characters, written with `scripts/secrets.py set`;
---hex-chars N (even, 16 to 64) gives N/2 random bytes as N characters instead, for a consumer with a length limit
+--hex-chars N (even, 16 to 128) gives N/2 random bytes as N characters instead, for a consumer with a length limit
 (a SPICE display password: at most 60).
 --mixed puts "Aa1-" in front: a password for an application whose rules ask for an upper-case and a lower-case
 letter, a digit and a special character (OpenProject's default rules); the random bits stay the same.
@@ -43,8 +43,8 @@ def main(argv):
         if argv[0] == "--mixed":
             mixed, argv = True, argv[1:]
             continue
-        if len(argv) < 2 or not argv[1].isdigit() or int(argv[1]) % 2 or not 16 <= int(argv[1]) <= 64:
-            die("--hex-chars takes an even number from 16 to 64")
+        if len(argv) < 2 or not argv[1].isdigit() or int(argv[1]) % 2 or not 16 <= int(argv[1]) <= 128:
+            die("--hex-chars takes an even number from 16 to 128")
         chars, argv = int(argv[1]), argv[2:]
     if len(argv) < 2 or not argv[0].startswith("/"):
         die("usage: ensure-secrets.py [--hex-chars N] [--mixed] /path KEY [KEY ...]")
