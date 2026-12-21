@@ -233,9 +233,9 @@ def widget_api():
     resources = [
         {"type": "node", "node": "pve-core", "status": "online", "cpu": 0.25, "maxcpu": 16, "mem": 8 * gib, "maxmem": 32 * gib, "uptime": 90000},
         {"type": "node", "node": "pve-lab", "status": "offline"},
-        {"type": "qemu", "node": "pve-core", "vmid": 311, "name": "k3s-server-02", "status": "running"},
-        {"type": "qemu", "node": "pve-core", "vmid": 9000, "name": "template", "status": "stopped", "template": 1},
-        {"type": "lxc", "node": "pve-core", "vmid": 120, "name": "ct", "status": "stopped"},
+        {"type": "qemu", "node": "pve-core", "vmid": 311, "name": "k3s-server-02", "status": "running", "maxmem": 12 * gib, "mem": 12 * gib},
+        {"type": "qemu", "node": "pve-core", "vmid": 9000, "name": "template", "status": "stopped", "template": 1, "maxmem": 2 * gib},
+        {"type": "lxc", "node": "pve-core", "vmid": 120, "name": "ct", "status": "stopped", "maxmem": 1 * gib},
         {"type": "storage", "node": "pve-core", "storage": "local-lvm", "status": "available", "disk": 10 * gib, "maxdisk": 100 * gib},
         {"type": "storage", "node": "pve-core", "storage": "nfs", "shared": 1, "status": "available", "disk": 5 * gib, "maxdisk": 50 * gib},
         {"type": "storage", "node": "pve-infra", "storage": "nfs", "shared": 1, "status": "available", "disk": 5 * gib, "maxdisk": 50 * gib},
@@ -245,6 +245,10 @@ def widget_api():
     assert (core["online"], core["cpu_percent"], core["cores"], core["load1"], core["ram_percent"]) == (True, 25.0, 16, 0.5, 25.0)
     assert (core["vms_running"], core["vms_total"], core["lxc_running"], core["lxc_total"]) == (1, 1, 0, 1), "templates are not guests"
     assert (core["storage_used_bytes"], core["storage_total_bytes"]) == (10 * gib, 100 * gib), "a node's storage is what it holds itself"
+    assert core["ram_allocated_bytes"] == 12 * gib, "allocated: memory configured on the running guests, not templates or stopped ones"
+    assert nodes["pve_lab"]["ram_allocated_bytes"] == 0
+    script = (DIR / "config/custom.js").read_text()
+    assert '"Allocated"' in script and '"Available"' in script and "compute.ram_allocated_bytes" in script, "the header shows allocated beside available memory"
     assert nodes["pve_lab"]["online"] is False and nodes["pve_lab"]["error"] == "offline"
     assert nodes["pve_management"]["error"] == "not in the cluster"
     assert server.shared_storage(resources) == (5 * gib, 50 * gib), "shared storage is counted once"

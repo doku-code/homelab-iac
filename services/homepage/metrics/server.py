@@ -120,7 +120,7 @@ def proxmox_get(cluster, path):
 
 def empty_node(label, error=None):
     node = {"label": label, "online": False, "cpu_percent": 0.0, "cores": 0, "load1": 0.0, "uptime_seconds": 0,
-            "ram_used_bytes": 0, "ram_total_bytes": 0, "ram_percent": 0.0,
+            "ram_used_bytes": 0, "ram_total_bytes": 0, "ram_percent": 0.0, "ram_allocated_bytes": 0,
             "storage_used_bytes": 0, "storage_total_bytes": 0, "storage_percent": 0.0,
             "vms_running": 0, "vms_total": 0, "lxc_running": 0, "lxc_total": 0}
     if error:
@@ -130,7 +130,10 @@ def empty_node(label, error=None):
 
 def proxmox_nodes(cluster, resources, loads):
     """Per-node figures from /cluster/resources. Templates are not counted as guests; a node's storage is what
-    it holds itself (shared storage is counted once, in the cluster total)."""
+    it holds itself (shared storage is counted once, in the cluster total). ram_used_bytes is the node's own figure
+    (MemTotal - MemAvailable, so its page cache is not counted); ram_allocated_bytes is the memory configured on its
+    running guests (maxmem), which a VM without ballooning holds on the host once it has touched it: room to start
+    another guest is ram_total_bytes - ram_allocated_bytes, not the available memory (#717)."""
     nodes = {}
     for name, spec in cluster["nodes"].items():
         entry = next((r for r in resources if r["type"] == "node" and r["node"] == name), None)
@@ -148,6 +151,7 @@ def proxmox_nodes(cluster, resources, loads):
             "load1": loads.get(name, 0.0), "uptime_seconds": entry.get("uptime", 0),
             "ram_used_bytes": entry.get("mem", 0), "ram_total_bytes": entry.get("maxmem", 0),
             "ram_percent": percent(entry.get("mem", 0), entry.get("maxmem", 0)),
+            "ram_allocated_bytes": sum(g.get("maxmem", 0) for g in guests if g.get("status") == "running"),
             "storage_used_bytes": used, "storage_total_bytes": total, "storage_percent": percent(used, total),
             "vms_running": sum(1 for g in guests if g["type"] == "qemu" and g.get("status") == "running"),
             "vms_total": sum(1 for g in guests if g["type"] == "qemu"),
@@ -201,12 +205,14 @@ def collect_proxmox(state, sources):
             storage[1] += shared[1] + sum(n["storage_total_bytes"] for n in found.values())
     cores = sum(n["cores"] for n in summary_nodes)
     ram_used, ram_total = sum(n["ram_used_bytes"] for n in summary_nodes), sum(n["ram_total_bytes"] for n in summary_nodes)
+    ram_allocated = sum(n["ram_allocated_bytes"] for n in summary_nodes)
     state.put("nodes", nodes)
     state.put("guests", guests)
     state.put("summary", {
         "compute": {"cpu_percent": round(sum(n["cpu_percent"] * n["cores"] for n in summary_nodes) / cores, 1) if cores else 0.0,
                     "cpu_load": round(sum(n["load1"] for n in summary_nodes), 2), "cores": cores,
                     "ram_used_bytes": ram_used, "ram_free_bytes": ram_total - ram_used, "ram_total_bytes": ram_total,
+                    "ram_allocated_bytes": ram_allocated,
                     "ram_percent": percent(ram_used, ram_total)},
         "storage": {"used_bytes": storage[0], "free_bytes": storage[1] - storage[0], "total_bytes": storage[1],
                     "percent": percent(storage[0], storage[1])},

@@ -640,15 +640,33 @@
       "targets": [
         {
           "refId": "A",
-          "expr": "truenas_memory_bytes{job=\"truenas\"}",
+          "expr": "truenas_memory_bytes{job=\"truenas\",kind=\"total\"}",
           "datasource": {
             "type": "prometheus",
             "uid": "prometheus"
           },
-          "legendFormat": "{{kind}}"
+          "legendFormat": "total"
         },
         {
           "refId": "B",
+          "expr": "truenas_memory_bytes{job=\"truenas\",kind=\"available\"}",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "legendFormat": "available, ARC counted as used (raw)"
+        },
+        {
+          "refId": "C",
+          "expr": "truenas_memory_bytes{job=\"truenas\",kind=\"available\"} + ignoring (kind) truenas_arc_bytes{job=\"truenas\",kind=\"size\"}",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "legendFormat": "estimated available, ARC counted as reclaimable"
+        },
+        {
+          "refId": "D",
           "expr": "truenas_arc_bytes{job=\"truenas\",kind=\"size\"}",
           "datasource": {
             "type": "prometheus",
@@ -682,7 +700,8 @@
           "mode": "multi",
           "sort": "desc"
         }
-      }
+      },
+      "description": "The kernel's available memory counts the ZFS cache (ARC) as used, so a NAS that caches well looks full. Estimated available adds the ARC back: an upper bound, since ZFS gives the ARC back under pressure only down to its minimum. Raw available beside it; the terms are those of the Kubernetes dashboard."
     },
     {
       "id": 14,

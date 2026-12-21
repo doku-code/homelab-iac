@@ -219,12 +219,13 @@
     return box;
   }
 
-  function summaryMetric(kind, valueA, labelA, valueB, labelB, pct) {
+  /* items: [value, label] pairs, one line each. */
+  function summaryMetric(kind, items, pct) {
     var node = el("div", "nith-summary-metric");
     node.appendChild(icon(kind));
     var body = el("div", "nith-summary-body");
     var grid = el("div", "nith-summary-grid");
-    [[valueA, labelA], [valueB, labelB]].forEach(function (item) {
+    items.forEach(function (item) {
       grid.appendChild(el("span", "nith-sv", item[0]));
       grid.appendChild(el("span", "nith-sl", item[1]));
     });
@@ -247,9 +248,15 @@
     var load = missing(compute.cpu_load) ? "-" : Number(compute.cpu_load).toFixed(2);
     box.textContent = "";
     box.title = "The four nodes of the doku-lab cluster together";
-    box.appendChild(summaryMetric("cpu", fmtPct(compute.cpu_percent), "CPU", load, "Load", compute.cpu_percent));
-    box.appendChild(summaryMetric("ram", fmtBytes(compute.ram_free_bytes), "Free", fmtBytes(compute.ram_total_bytes), "Total", compute.ram_percent));
-    box.appendChild(summaryMetric("storage", fmtBytes(storage.free_bytes), "Free", fmtBytes(storage.total_bytes), "Total", storage.percent));
+    box.appendChild(summaryMetric("cpu", [[fmtPct(compute.cpu_percent), "CPU"], [load, "Load"]], compute.cpu_percent));
+    /* Memory: what the hosts have available (their page cache counts as available) is not room to start a guest;
+       allocated is the memory configured on the running guests, which they hold on the hosts (#717). */
+    var ram = summaryMetric("ram", [[fmtBytes(compute.ram_free_bytes), "Available"], [fmtBytes(compute.ram_allocated_bytes), "Allocated"],
+                                    [fmtBytes(compute.ram_total_bytes), "Total"]], compute.ram_percent);
+    ram.title = "Available: the hosts' memory not in use (MemAvailable). Allocated: memory configured on the running guests. " +
+                "Room to start a guest is Total minus Allocated.";
+    box.appendChild(ram);
+    box.appendChild(summaryMetric("storage", [[fmtBytes(storage.free_bytes), "Free"], [fmtBytes(storage.total_bytes), "Total"]], storage.percent));
   }
 
   /* ── Proxmox nodes ──────────────────────────────────────────────────────────────────────────────────── */
@@ -283,7 +290,8 @@
     ]);
     var rows = bars.querySelectorAll(".nith-resource-row");
     setProgress(rows[0], node.cpu_percent, fmtPct(node.cpu_percent) + " · " + (node.cores || 0) + " threads");
-    setProgress(rows[1], node.ram_percent, fmtBytes(node.ram_used_bytes) + " / " + fmtBytes(node.ram_total_bytes));
+    setProgress(rows[1], node.ram_percent, fmtBytes(node.ram_used_bytes) + " / " + fmtBytes(node.ram_total_bytes) +
+                (missing(node.ram_allocated_bytes) ? "" : " · " + fmtBytes(node.ram_allocated_bytes) + " allocated"));
     setProgress(rows[2], node.storage_percent, fmtBytes(node.storage_used_bytes) + " / " + fmtBytes(node.storage_total_bytes));
   }
 

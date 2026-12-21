@@ -604,6 +604,7 @@ EMPTY_IS_SILENT = {
     "EtcdBackendCommitSlow": "a latency per member; no etcd series is KubernetesMetricsSourceMissing",
     "PodNotReady": "a count of bad pods per pod: none is the healthy case",
     "KubernetesMemoryNotN1": "a demand: no request series is KubernetesMetricsSourceMissing (kube-state-metrics)",
+    "KubernetesMemoryNotN1ByUse": "a use: no working-set series is KubernetesMetricsSourceMissing (cadvisor)",
     "CiliumPolicyDrops": "a rate of drops: none is the healthy case",
     "PostgreSQLWALArchiveUnreported": "an expectation the members export, unless the archiver's series are counted: "
                                       "with no member reporting at all there is no expectation, which is "
@@ -864,6 +865,124 @@ def outage_rules():
     assert by_name["EtcdNoLeader"]["expr"] == 'etcd_server_has_leader{job="etcd"} == 0' and 'node="alert-delivery-test"} 0' in guide
     boards = " ".join(p.read_text() for p in (OBS / "dashboards").glob("*/*.json")) + (ROOT / "scripts/grafana-dashboards.py").read_text()
     assert "node_vmstat_oom_kill" not in boards and "etcd_server_has_leader" not in boards, "a delivery test series would show on a dashboard"
+
+
+def memory_rules():
+    """The memory rules of #717, replayed on fixtures: the cluster on 2026-12-21 (16.2 GiB used, 15.9 GiB left without
+    the largest node, requests still fitting), a child process killed at its container's limit (no restart), a
+    container at 95 % of its limit on a thrashing node and on a calm one. No existing rule weakened: the requests rule
+    and HostOomKill keep their expressions."""
+    rules = {r["alert"]: r for g in yaml.safe_load((OBS / "alerts.yml").read_text())["groups"] for r in g["rules"]}
+    groups = {r["alert"]: g["name"] for g in yaml.safe_load((OBS / "alerts.yml").read_text())["groups"] for r in g["rules"]}
+    gib = 2 ** 30
+    start, at = hm("12:00"), hm("14:00")
+    # One hour for the use rule: it sits within 2 % of its threshold after rollout, and must not flap (review of #725).
+    for name, wait in (("KubernetesMemoryNotN1ByUse", "1h"), ("ContainerOomKilled", "0m"), ("ContainerMemoryNearLimit", "15m")):
+        assert groups[name] == "kubernetes" and rules[name]["for"] == wait and rules[name]["labels"] == {"severity": "warning"}, name
+    assert 'container!=""' in rules["KubernetesMemoryNotN1ByUse"]["expr"] and 'container!=""' in rules["ContainerOomKilled"]["expr"], \
+        "the pod-level cgroup series would count every container twice"
+    assert "kube_pod_container_resource_requests" in rules["KubernetesMemoryNotN1"]["expr"], "the requests rule stays"
+    assert rules["HostOomKill"]["expr"] == "increase_prometheus(node_vmstat_oom_kill[10m]) > 0"
+    text = (OBS / "alerts.yml").read_text()
+    assert "a container killed at its own limit is PodContainerRestarted" not in text, "the wrong comment about OOM and restarts"
+
+    # N-1 by use: 31.8 GiB allocatable on three nodes, 15.9 GiB of it left without the largest (the report's figures).
+    def cluster(used):
+        nodes = [series_of(start, at, {"__name__": "kube_node_status_allocatable", "resource": "memory", "node": n}, size * gib)
+                 for n, size in (("k3s-server-01", 15.9), ("k3s-server-02", 7.95), ("k3s-server-03", 7.95))]
+        pods = [series_of(start, at, {"__name__": "container_memory_working_set_bytes", "namespace": "a", "pod": "p", "container": "c",
+                                      "node": "k3s-server-01"}, used * gib),
+                # the pod-level series (container="") of the same pod: never summed
+                series_of(start, at, {"__name__": "container_memory_working_set_bytes", "namespace": "a", "pod": "p", "container": "",
+                                      "node": "k3s-server-01"}, used * gib)]
+        return nodes + pods
+    assert firing(rules["KubernetesMemoryNotN1ByUse"], cluster(16.2), at) == {()}, "16.2 GiB used, 15.9 left: one node down does not fit"
+    assert not firing(rules["KubernetesMemoryNotN1ByUse"], cluster(9.0), at), "9 GiB fits twice over (counted once, not twice)"
+    assert not firing(rules["KubernetesMemoryNotN1ByUse"], [], at), "no series: the source alert's case"
+
+    # A child process killed at the limit: the counter rises by one, the container never restarts.
+    labels = {"__name__": "container_oom_events_total", "namespace": "monitoring", "pod": "alloy-0", "container": "alloy", "node": "k3s-server-02"}
+    child = [series_of(start, at, labels, lambda t: 0.0 if t < hm("13:55") else 1.0),
+             series_of(start, at, {**labels, "container": ""}, lambda t: 0.0 if t < hm("13:55") else 1.0)]
+    expected = {tuple(sorted((k, v) for k, v in labels.items() if k != "__name__"))}
+    assert firing(rules["ContainerOomKilled"], child, at) == expected, "one alert per container, not one more for the pod's cgroup"
+    assert not firing(rules["ContainerOomKilled"], child, hm("14:10")), "an old kill is no new kill"
+    first_seen = [series_of(hm("13:58"), at, labels, 3.0)]
+    assert not firing(rules["ContainerOomKilled"], first_seen, at), "a counter collected for the first time above zero is no kill"
+
+    # A container at 95 % of its 512 MiB limit; its node stalls 20 % of the time, 7 % (below MemoryStalling's 10 %, the
+    # same threshold here), or 1 %.
+    def near(node_share):
+        def counter(t):
+            return node_share * (t - start)
+        c = {"namespace": "monitoring", "pod": "alloy-0", "container": "alloy"}
+        return [series_of(start, at, {"__name__": "container_memory_working_set_bytes", **c, "node": "k3s-server-02"}, 0.95 * 512 * 2 ** 20),
+                series_of(start, at, {"__name__": "container_memory_working_set_bytes", **c, "container": "", "node": "k3s-server-02"}, 0.95 * 512 * 2 ** 20),
+                series_of(start, at, {"__name__": "kube_pod_container_resource_limits", **c, "resource": "memory", "node": "k3s-server-02"}, 512 * 2 ** 20),
+                series_of(start, at, {"__name__": "node_pressure_memory_waiting_seconds_total", "instance": "k3s-server-02"}, counter),
+                series_of(start, at, {"__name__": "node_pressure_memory_waiting_seconds_total", "instance": "k3s-server-01"}, lambda t: 0.5 * (t - start))]
+    fired = firing(rules["ContainerMemoryNearLimit"], near(0.20), at)
+    assert fired == {(("container", "alloy"), ("namespace", "monitoring"), ("node", "k3s-server-02"), ("pod", "alloy-0"))}, fired
+    assert not firing(rules["ContainerMemoryNearLimit"], near(0.01), at), "near the limit on a calm node: not this rule (another node's pressure does not count)"
+    assert not firing(rules["ContainerMemoryNearLimit"], near(0.07), at), "a slight stall of the node, below MemoryStalling's 10 %"
+    assert "> 0.10" in rules["ContainerMemoryNearLimit"]["expr"] and "> 0.10" in rules["MemoryStalling"]["expr"], "one pressure threshold"
+    for name in ("ContainerOomKilled", "ContainerMemoryNearLimit"):
+        assert not firing(rules[name], [], at), f"{name}: no series, no alert"
+    guide = (ROOT / "docs/guides/alerts.md").read_text()
+    for name in ("KubernetesMemoryNotN1ByUse", "ContainerOomKilled", "ContainerMemoryNearLimit"):
+        assert f"| `{name}` |" in guide, f"the guide's table does not explain {name}"
+
+
+def memory_dashboards():
+    """The dashboard corrections of #717: container series without the pod-level duplicate, the memory terms and the
+    cluster row, the VM board's scope (the scraped runners and the validation guest), TrueNAS's ARC counted as
+    reclaimable beside the raw figure."""
+    def board(name):
+        (path,) = (OBS / "dashboards").glob(f"*/{name}.json")
+        return json.loads(path.read_text())
+
+    def queries(b):
+        return [t["expr"] for panel in b["panels"] for t in panel.get("targets", [])]
+    for name in ("kubernetes", "rack-kubernetes", "homelab-overview"):
+        for query in queries(board(name)):
+            for selector in re.findall(r"\bcontainer_[a-z_]+(\{[^}]*\})?", query):
+                # container!~"|POD" (KubernetesMemoryNotN1's own selector, anchored) leaves out the pod-level series too
+                assert 'container!=""' in selector or 'container!~"|POD"' in selector, f"{name}: {query} merges the pod-level series with its containers"
+    kubernetes = board("kubernetes")
+    titles = [p["title"] for p in kubernetes["panels"]]
+    for title in ("Memory: the cluster (all namespaces)", "Allocatable", "Allocated (requests)", "Observed use (pods)", "Estimated available (nodes)",
+                  "Cache (nodes)", "Pressure (worst node)", "One node lost: what must fit", "Memory: per node", "Observed memory use per namespace",
+                  "Observed memory use, top 10 pods", "Containers nearest their memory limit"):
+        assert title in titles, title
+    # The N-1 graph shows what each rule compares (review of #725): its requests line is KubernetesMemoryNotN1's left side.
+    rules = {r["alert"]: r for g in yaml.safe_load((OBS / "alerts.yml").read_text())["groups"] for r in g["rules"]}
+    n1 = {t["legendFormat"]: t["expr"] for t in next(p for p in kubernetes["panels"] if p["title"] == "One node lost: what must fit")["targets"]}
+    need = n1["requests, plus the use of containers that request none"]
+    assert rules["KubernetesMemoryNotN1"]["expr"].startswith(f"({need}) > "), "the graph's line differs from the rule's sum"
+    assert rules["KubernetesMemoryNotN1ByUse"]["expr"].startswith(f'{n1["observed use (pods)"]} > ')
+    capacity = n1["allocatable without the largest node"]
+    assert rules["KubernetesMemoryNotN1"]["expr"].endswith(f" > {capacity}") and rules["KubernetesMemoryNotN1ByUse"]["expr"].endswith(f" > {capacity}")
+    nearest = next(p for p in kubernetes["panels"] if p["title"] == "Containers nearest their memory limit")
+    assert "max" not in nearest["fieldConfig"]["defaults"], "a ratio above 1 is shown, not clipped"
+    terms = next(p for p in kubernetes["panels"] if p["title"] == "Terms")["options"]["content"]
+    assert all(f"**{term}**" in terms for term in ("Allocated", "Observed use", "Estimated available", "Cache", "Pressure"))
+    assert {link["url"] for link in kubernetes["links"]} == {"/d/virtual-machines", "/d/proxmox-hosts"}, "drill-down to guest and host"
+    infra = (OBS / "infrastructure.alloy").read_text()
+    jobs = set(re.findall(r'job_name\s*=\s*"(ci-runners|validation-guest)"', infra))
+    vms = board("virtual-machines")
+    variable = vms["templating"]["list"][0]["query"]["query"]
+    assert jobs == {"ci-runners", "validation-guest"} and all(job in variable for job in jobs), variable
+    assert all(job in query for query in queries(vms) if "$host" in query for job in jobs), "every panel of the VM board covers the scraped guests"
+    runner_keep = re.search(r'prometheus.relabel "ci_runners".*?regex\s*=\s*"([^"]+)"', infra, re.S).group(1).replace("\\\\", "\\")
+    for query in queries(vms):
+        if "$host" in query and "node_disk_" not in query:
+            for metric in re.findall(r"\bnode_[A-Za-z0-9_]+", query):
+                assert re.fullmatch(runner_keep, metric), f"{metric}: not collected from the runners"
+    truenas = next(p for p in board("truenas")["panels"] if p["title"] == "Memory")
+    legends = {t["legendFormat"]: t["expr"] for t in truenas["targets"]}
+    reclaimable = legends["estimated available, ARC counted as reclaimable"]
+    assert 'kind="available"' in reclaimable and 'truenas_arc_bytes{job="truenas",kind="size"}' in reclaimable and "ignoring (kind)" in reclaimable
+    assert legends["available, ARC counted as used (raw)"] == 'truenas_memory_bytes{job="truenas",kind="available"}', "the raw figure stays beside it"
 
 
 def workstation_rules():
@@ -1566,6 +1685,8 @@ def main():
     os_patching()
     resolver_probe()
     outage_rules()
+    memory_rules()
+    memory_dashboards()
     workstation_rules()
     disk_rules()
     fixture_rules()

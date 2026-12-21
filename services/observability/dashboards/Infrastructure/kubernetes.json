@@ -17,7 +17,18 @@
   "annotations": {
     "list": []
   },
-  "links": [],
+  "links": [
+    {
+      "title": "Virtual machines (a node as a guest)",
+      "type": "link",
+      "url": "/d/virtual-machines"
+    },
+    {
+      "title": "Proxmox hosts",
+      "type": "link",
+      "url": "/d/proxmox-hosts"
+    }
+  ],
   "templating": {
     "list": [
       {
@@ -378,11 +389,11 @@
         "x": 20,
         "y": 1
       },
-      "description": "",
+      "description": "The kernel's kills in the containers' cgroups as cAdvisor counts them. A child process's kill is expected to count (it restarts nothing), not yet observed here; a main process's kill restarts the container and its counter (Restarts). Alert: ContainerOomKilled.",
       "targets": [
         {
           "refId": "A",
-          "expr": "sum(increase(container_oom_events_total{namespace=~\"$namespace\"}[24h])) or vector(0)",
+          "expr": "sum(increase(container_oom_events_total{namespace=~\"$namespace\",container!=\"\"}[24h])) or vector(0)",
           "datasource": {
             "type": "prometheus",
             "uid": "prometheus"
@@ -427,7 +438,7 @@
     {
       "id": 8,
       "type": "row",
-      "title": "What uses the cluster",
+      "title": "Memory: the cluster (all namespaces)",
       "collapsed": false,
       "panels": [],
       "gridPos": {
@@ -439,6 +450,750 @@
     },
     {
       "id": 9,
+      "type": "text",
+      "title": "Terms",
+      "gridPos": {
+        "h": 5,
+        "w": 24,
+        "x": 0,
+        "y": 6
+      },
+      "options": {
+        "mode": "markdown",
+        "content": "**Allocated**: memory set aside, not necessarily used (pods: their requests; Proxmox: a guest's configured memory). **Observed use**: what the processes hold, cache that can be dropped excluded (nodes: MemTotal - MemAvailable; containers: their working set). **Estimated available**: what the kernel could hand out without swapping (MemAvailable). **Cache**: page cache and buffers, mostly reclaimable, so neither used nor free. **Pressure**: share of time tasks waited for memory (PSI some); above a few percent the other figures stop being comfortable, whatever they say. Drill-down: the cluster here, a node below and on Virtual machines (guest), Proxmox hosts (host), then namespace and pod."
+      }
+    },
+    {
+      "id": 10,
+      "type": "stat",
+      "title": "Allocatable",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "gridPos": {
+        "h": 4,
+        "w": 4,
+        "x": 0,
+        "y": 11
+      },
+      "description": "What the nodes offer pods: their memory minus what k3s reserves (nothing is reserved here, so the OS and k3s count as free).",
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "sum(kube_node_status_allocatable{resource=\"memory\"})",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "legendFormat": "",
+          "instant": true
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "bytes",
+          "color": {
+            "mode": "thresholds"
+          },
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "green",
+                "value": null
+              }
+            ]
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ]
+        },
+        "colorMode": "value",
+        "graphMode": "none",
+        "textMode": "auto"
+      }
+    },
+    {
+      "id": 11,
+      "type": "stat",
+      "title": "Allocated (requests)",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "gridPos": {
+        "h": 4,
+        "w": 4,
+        "x": 4,
+        "y": 11
+      },
+      "description": "Memory the Pending and Running pods request: what the scheduler places by. KubernetesMemoryNotN1 adds the working set of containers that request nothing before it compares with the nodes left after losing the largest (the graph below shows that sum).",
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "sum(max by (namespace, pod, container) (kube_pod_container_resource_requests{resource=\"memory\"}) * on (namespace, pod) group_left () max by (namespace, pod) (kube_pod_status_phase{phase=~\"Pending|Running\"} == 1))",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "legendFormat": "",
+          "instant": true
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "bytes",
+          "color": {
+            "mode": "thresholds"
+          },
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "green",
+                "value": null
+              }
+            ]
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ]
+        },
+        "colorMode": "value",
+        "graphMode": "none",
+        "textMode": "auto"
+      }
+    },
+    {
+      "id": 12,
+      "type": "stat",
+      "title": "Observed use (pods)",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "gridPos": {
+        "h": 4,
+        "w": 4,
+        "x": 8,
+        "y": 11
+      },
+      "description": "The containers' working set: memory in use, cache that can be dropped excluded. KubernetesMemoryNotN1ByUse compares it with the nodes left after losing the largest.",
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "sum(container_memory_working_set_bytes{container!=\"\"})",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "legendFormat": "",
+          "instant": true
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "bytes",
+          "color": {
+            "mode": "thresholds"
+          },
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "green",
+                "value": null
+              }
+            ]
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ]
+        },
+        "colorMode": "value",
+        "graphMode": "none",
+        "textMode": "auto"
+      }
+    },
+    {
+      "id": 13,
+      "type": "stat",
+      "title": "Estimated available (nodes)",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "gridPos": {
+        "h": 4,
+        "w": 4,
+        "x": 12,
+        "y": 11
+      },
+      "description": "MemAvailable of the k3s nodes together: what their kernels could hand out without swapping.",
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "sum(node_memory_MemAvailable_bytes{job=\"integrations/unix\",instance=~\"k3s-.+\"})",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "legendFormat": "",
+          "instant": true
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "bytes",
+          "color": {
+            "mode": "thresholds"
+          },
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "green",
+                "value": null
+              }
+            ]
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ]
+        },
+        "colorMode": "value",
+        "graphMode": "none",
+        "textMode": "auto"
+      }
+    },
+    {
+      "id": 14,
+      "type": "stat",
+      "title": "Cache (nodes)",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "gridPos": {
+        "h": 4,
+        "w": 4,
+        "x": 16,
+        "y": 11
+      },
+      "description": "Page cache and buffers of the k3s nodes: mostly reclaimable, counted neither as used nor as free.",
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "sum(node_memory_Cached_bytes{job=\"integrations/unix\",instance=~\"k3s-.+\"}) + sum(node_memory_Buffers_bytes{job=\"integrations/unix\",instance=~\"k3s-.+\"})",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "legendFormat": "",
+          "instant": true
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "bytes",
+          "color": {
+            "mode": "thresholds"
+          },
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "green",
+                "value": null
+              }
+            ]
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ]
+        },
+        "colorMode": "value",
+        "graphMode": "none",
+        "textMode": "auto"
+      }
+    },
+    {
+      "id": 15,
+      "type": "stat",
+      "title": "Pressure (worst node)",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "gridPos": {
+        "h": 4,
+        "w": 4,
+        "x": 20,
+        "y": 11
+      },
+      "description": "PSI memory some of the most stalled k3s node. MemoryStalling above 10 %.",
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "max(rate(node_pressure_memory_waiting_seconds_total{job=\"integrations/unix\",instance=~\"k3s-.+\"}[5m]))",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "legendFormat": "",
+          "instant": true
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "percentunit",
+          "color": {
+            "mode": "thresholds"
+          },
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "green",
+                "value": null
+              },
+              {
+                "color": "yellow",
+                "value": 0.05
+              },
+              {
+                "color": "red",
+                "value": 0.1
+              }
+            ]
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ]
+        },
+        "colorMode": "value",
+        "graphMode": "none",
+        "textMode": "auto"
+      }
+    },
+    {
+      "id": 16,
+      "type": "timeseries",
+      "title": "One node lost: what must fit",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "gridPos": {
+        "h": 8,
+        "w": 24,
+        "x": 0,
+        "y": 15
+      },
+      "description": "Above the first line, the pods would not fit on the nodes left after losing the largest one: by requests (KubernetesMemoryNotN1), by observed use (KubernetesMemoryNotN1ByUse).",
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "sum(kube_node_status_allocatable{resource=\"memory\"}) - max(kube_node_status_allocatable{resource=\"memory\"})",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "legendFormat": "allocatable without the largest node"
+        },
+        {
+          "refId": "B",
+          "expr": "sum(max by (namespace, pod, container) (kube_pod_container_resource_requests{resource=\"memory\"}) * on (namespace, pod) group_left () max by (namespace, pod) (kube_pod_status_phase{phase=~\"Pending|Running\"} == 1)) + (sum(container_memory_working_set_bytes{container!~\"|POD\"} unless on (namespace, pod, container) kube_pod_container_resource_requests{resource=\"memory\"}) or vector(0))",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "legendFormat": "requests, plus the use of containers that request none"
+        },
+        {
+          "refId": "C",
+          "expr": "sum(container_memory_working_set_bytes{container!=\"\"})",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "legendFormat": "observed use (pods)"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "bytes",
+          "custom": {
+            "lineWidth": 1,
+            "fillOpacity": 8,
+            "showPoints": "never",
+            "stacking": {
+              "mode": "none"
+            }
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "table",
+          "placement": "bottom",
+          "calcs": [
+            "lastNotNull",
+            "max"
+          ]
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      }
+    },
+    {
+      "id": 17,
+      "type": "row",
+      "title": "Memory: per node",
+      "collapsed": false,
+      "panels": [],
+      "gridPos": {
+        "h": 1,
+        "w": 24,
+        "x": 0,
+        "y": 23
+      }
+    },
+    {
+      "id": 18,
+      "type": "timeseries",
+      "title": "Node observed use",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "gridPos": {
+        "h": 8,
+        "w": 8,
+        "x": 0,
+        "y": 24
+      },
+      "description": "MemTotal - MemAvailable: the OS, k3s and the pods, cache excluded.",
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "node_memory_MemTotal_bytes{job=\"integrations/unix\",instance=~\"k3s-.+\"} - node_memory_MemAvailable_bytes{job=\"integrations/unix\",instance=~\"k3s-.+\"}",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "legendFormat": "{{instance}}"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "bytes",
+          "custom": {
+            "lineWidth": 1,
+            "fillOpacity": 8,
+            "showPoints": "never",
+            "stacking": {
+              "mode": "none"
+            }
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "table",
+          "placement": "bottom",
+          "calcs": [
+            "lastNotNull",
+            "max"
+          ]
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      }
+    },
+    {
+      "id": 19,
+      "type": "timeseries",
+      "title": "Node cache",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "gridPos": {
+        "h": 8,
+        "w": 8,
+        "x": 8,
+        "y": 24
+      },
+      "description": "",
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "node_memory_Cached_bytes{job=\"integrations/unix\",instance=~\"k3s-.+\"} + node_memory_Buffers_bytes{job=\"integrations/unix\",instance=~\"k3s-.+\"}",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "legendFormat": "{{instance}}"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "bytes",
+          "custom": {
+            "lineWidth": 1,
+            "fillOpacity": 8,
+            "showPoints": "never",
+            "stacking": {
+              "mode": "none"
+            }
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "table",
+          "placement": "bottom",
+          "calcs": [
+            "lastNotNull",
+            "max"
+          ]
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      }
+    },
+    {
+      "id": 20,
+      "type": "timeseries",
+      "title": "Node estimated available",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "gridPos": {
+        "h": 8,
+        "w": 8,
+        "x": 16,
+        "y": 24
+      },
+      "description": "MemoryAvailableLow under 15 % of the node's memory for 10 minutes, MemoryAvailableCritical under 10 %.",
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "node_memory_MemAvailable_bytes{job=\"integrations/unix\",instance=~\"k3s-.+\"}",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "legendFormat": "{{instance}}"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "bytes",
+          "custom": {
+            "lineWidth": 1,
+            "fillOpacity": 8,
+            "showPoints": "never",
+            "stacking": {
+              "mode": "none"
+            }
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "table",
+          "placement": "bottom",
+          "calcs": [
+            "lastNotNull",
+            "max"
+          ]
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      }
+    },
+    {
+      "id": 21,
+      "type": "timeseries",
+      "title": "Pods' observed use against allocatable",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "gridPos": {
+        "h": 8,
+        "w": 12,
+        "x": 0,
+        "y": 32
+      },
+      "description": "The containers' working set on each node beside what the node offers pods.",
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "sum by (node) (container_memory_working_set_bytes{container!=\"\"})",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "legendFormat": "{{node}} pods"
+        },
+        {
+          "refId": "B",
+          "expr": "kube_node_status_allocatable{resource=\"memory\"}",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "legendFormat": "{{node}} allocatable"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "bytes",
+          "custom": {
+            "lineWidth": 1,
+            "fillOpacity": 8,
+            "showPoints": "never",
+            "stacking": {
+              "mode": "none"
+            }
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "table",
+          "placement": "bottom",
+          "calcs": [
+            "lastNotNull",
+            "max"
+          ]
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      }
+    },
+    {
+      "id": 22,
+      "type": "timeseries",
+      "title": "Node memory pressure",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "gridPos": {
+        "h": 8,
+        "w": 12,
+        "x": 12,
+        "y": 32
+      },
+      "description": "PSI memory some. MemoryStalling above 10 %, MemoryThrashing above 30 %; ContainerMemoryNearLimit reads it above 10 %.",
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "rate(node_pressure_memory_waiting_seconds_total{job=\"integrations/unix\",instance=~\"k3s-.+\"}[5m])",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "legendFormat": "{{instance}}"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "percentunit",
+          "custom": {
+            "lineWidth": 1,
+            "fillOpacity": 8,
+            "showPoints": "never",
+            "stacking": {
+              "mode": "none"
+            }
+          },
+          "min": 0,
+          "max": 1
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "table",
+          "placement": "bottom",
+          "calcs": [
+            "lastNotNull",
+            "max"
+          ]
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      }
+    },
+    {
+      "id": 23,
+      "type": "row",
+      "title": "What uses the cluster",
+      "collapsed": false,
+      "panels": [],
+      "gridPos": {
+        "h": 1,
+        "w": 24,
+        "x": 0,
+        "y": 40
+      }
+    },
+    {
+      "id": 24,
       "type": "timeseries",
       "title": "Processor per namespace",
       "datasource": {
@@ -449,13 +1204,13 @@
         "h": 8,
         "w": 12,
         "x": 0,
-        "y": 6
+        "y": 41
       },
       "description": "Cores in use. The three nodes have their own dashboard (Virtual machines).",
       "targets": [
         {
           "refId": "A",
-          "expr": "sum by (namespace) (rate(container_cpu_usage_seconds_total{namespace=~\"$namespace\"}[5m]))",
+          "expr": "sum by (namespace) (rate(container_cpu_usage_seconds_total{namespace=~\"$namespace\",container!=\"\"}[5m]))",
           "datasource": {
             "type": "prometheus",
             "uid": "prometheus"
@@ -493,9 +1248,9 @@
       }
     },
     {
-      "id": 10,
+      "id": 25,
       "type": "timeseries",
-      "title": "Memory per namespace",
+      "title": "Observed memory use per namespace",
       "datasource": {
         "type": "prometheus",
         "uid": "prometheus"
@@ -504,13 +1259,13 @@
         "h": 8,
         "w": 12,
         "x": 12,
-        "y": 6
+        "y": 41
       },
-      "description": "",
+      "description": "The containers' working set, cache that can be dropped excluded; the pod-level series is left out so nothing counts twice.",
       "targets": [
         {
           "refId": "A",
-          "expr": "sum by (namespace) (container_memory_working_set_bytes{namespace=~\"$namespace\"})",
+          "expr": "sum by (namespace) (container_memory_working_set_bytes{namespace=~\"$namespace\",container!=\"\"})",
           "datasource": {
             "type": "prometheus",
             "uid": "prometheus"
@@ -548,7 +1303,7 @@
       }
     },
     {
-      "id": 11,
+      "id": 26,
       "type": "timeseries",
       "title": "Processor, top 10 pods",
       "datasource": {
@@ -559,13 +1314,13 @@
         "h": 8,
         "w": 12,
         "x": 0,
-        "y": 14
+        "y": 49
       },
       "description": "",
       "targets": [
         {
           "refId": "A",
-          "expr": "topk(10, sum by (namespace, pod) (rate(container_cpu_usage_seconds_total{namespace=~\"$namespace\"}[5m])))",
+          "expr": "topk(10, sum by (namespace, pod) (rate(container_cpu_usage_seconds_total{namespace=~\"$namespace\",container!=\"\"}[5m])))",
           "datasource": {
             "type": "prometheus",
             "uid": "prometheus"
@@ -603,9 +1358,9 @@
       }
     },
     {
-      "id": 12,
+      "id": 27,
       "type": "timeseries",
-      "title": "Memory, top 10 pods",
+      "title": "Observed memory use, top 10 pods",
       "datasource": {
         "type": "prometheus",
         "uid": "prometheus"
@@ -614,13 +1369,13 @@
         "h": 8,
         "w": 12,
         "x": 12,
-        "y": 14
+        "y": 49
       },
-      "description": "",
+      "description": "The working set of each pod's containers together.",
       "targets": [
         {
           "refId": "A",
-          "expr": "topk(10, sum by (namespace, pod) (container_memory_working_set_bytes{namespace=~\"$namespace\"}))",
+          "expr": "topk(10, sum by (namespace, pod) (container_memory_working_set_bytes{namespace=~\"$namespace\",container!=\"\"}))",
           "datasource": {
             "type": "prometheus",
             "uid": "prometheus"
@@ -658,7 +1413,62 @@
       }
     },
     {
-      "id": 13,
+      "id": 28,
+      "type": "timeseries",
+      "title": "Containers nearest their memory limit",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "gridPos": {
+        "h": 8,
+        "w": 24,
+        "x": 0,
+        "y": 57
+      },
+      "description": "Working set over the memory limit (not clipped: above 100 % the working set's file cache exceeds the limit). At the limit the kernel reclaims the container's cache, then kills a process (ContainerOomKilled); ContainerMemoryNearLimit above 90 % while the node's pressure is over 10 %.",
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "topk(10, max by (namespace, pod, container) (container_memory_working_set_bytes{namespace=~\"$namespace\",container!=\"\"}) / on (namespace, pod, container) max by (namespace, pod, container) (kube_pod_container_resource_limits{resource=\"memory\",namespace=~\"$namespace\"}))",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "legendFormat": "{{namespace}}/{{pod}} {{container}}"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "percentunit",
+          "custom": {
+            "lineWidth": 1,
+            "fillOpacity": 8,
+            "showPoints": "never",
+            "stacking": {
+              "mode": "none"
+            }
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "table",
+          "placement": "bottom",
+          "calcs": [
+            "lastNotNull",
+            "max"
+          ]
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      }
+    },
+    {
+      "id": 29,
       "type": "row",
       "title": "Trouble",
       "collapsed": false,
@@ -667,11 +1477,11 @@
         "h": 1,
         "w": 24,
         "x": 0,
-        "y": 22
+        "y": 65
       }
     },
     {
-      "id": 14,
+      "id": 30,
       "type": "timeseries",
       "title": "Restarts per hour",
       "datasource": {
@@ -682,7 +1492,7 @@
         "h": 8,
         "w": 12,
         "x": 0,
-        "y": 23
+        "y": 66
       },
       "description": "",
       "targets": [
@@ -726,7 +1536,7 @@
       }
     },
     {
-      "id": 15,
+      "id": 31,
       "type": "timeseries",
       "title": "Containers waiting, by reason",
       "datasource": {
@@ -737,7 +1547,7 @@
         "h": 8,
         "w": 12,
         "x": 12,
-        "y": 23
+        "y": 66
       },
       "description": "ImagePullBackOff, CrashLoopBackOff and the like. Empty is good.",
       "targets": [
@@ -781,7 +1591,7 @@
       }
     },
     {
-      "id": 16,
+      "id": 32,
       "type": "timeseries",
       "title": "Processor throttled",
       "datasource": {
@@ -792,13 +1602,13 @@
         "h": 8,
         "w": 12,
         "x": 0,
-        "y": 31
+        "y": 74
       },
       "description": "Periods per second in which a container wanted more processor than its limit allows.",
       "targets": [
         {
           "refId": "A",
-          "expr": "topk(10, sum by (namespace, pod) (rate(container_cpu_cfs_throttled_periods_total{namespace=~\"$namespace\"}[5m])))",
+          "expr": "topk(10, sum by (namespace, pod) (rate(container_cpu_cfs_throttled_periods_total{namespace=~\"$namespace\",container!=\"\"}[5m])))",
           "datasource": {
             "type": "prometheus",
             "uid": "prometheus"
@@ -836,7 +1646,7 @@
       }
     },
     {
-      "id": 17,
+      "id": 33,
       "type": "timeseries",
       "title": "Pods per node",
       "datasource": {
@@ -847,7 +1657,7 @@
         "h": 8,
         "w": 12,
         "x": 12,
-        "y": 31
+        "y": 74
       },
       "description": "",
       "targets": [
@@ -891,7 +1701,7 @@
       }
     },
     {
-      "id": 18,
+      "id": 34,
       "type": "row",
       "title": "Volumes",
       "collapsed": false,
@@ -900,11 +1710,11 @@
         "h": 1,
         "w": 24,
         "x": 0,
-        "y": 39
+        "y": 82
       }
     },
     {
-      "id": 19,
+      "id": 35,
       "type": "timeseries",
       "title": "Volumes in use",
       "datasource": {
@@ -915,7 +1725,7 @@
         "h": 8,
         "w": 16,
         "x": 0,
-        "y": 40
+        "y": 83
       },
       "description": "",
       "targets": [
@@ -961,7 +1771,7 @@
       }
     },
     {
-      "id": 20,
+      "id": 36,
       "type": "stat",
       "title": "Volume claims not bound",
       "datasource": {
@@ -972,7 +1782,7 @@
         "h": 4,
         "w": 8,
         "x": 16,
-        "y": 40
+        "y": 83
       },
       "description": "",
       "targets": [
