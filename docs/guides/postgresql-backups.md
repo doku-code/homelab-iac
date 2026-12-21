@@ -6,7 +6,7 @@ type: guide
 status: current
 importance: 4
 created: 2026-12-05
-updated: 2026-12-05
+updated: 2026-12-20
 tags: [guide, postgresql, patroni, backup, pgbackrest, garage, recovery]
 topics: [postgresql, pgbackrest, wal-archiving, point-in-time-recovery, key-recovery, restore-drill, garage]
 source_paths: [ansible/roles/pgbackrest, ansible/vars/postgresql-backup.yml, ansible/playbooks/configure-postgresql-backup.yml, ansible/playbooks/restart-postgresql-pending.yml, ansible/playbooks/restore-drill-postgresql.yml, ansible/roles/patroni_postgresql, services/garage/buckets.yaml, services/observability/alerts.yml, services/observability/log-alerts.yml, tests/postgresql-backup.py]
@@ -91,7 +91,9 @@ make postgresql-backup-size
 and after the first week from `make postgresql-backup-info` (each backup's repository size, the WAL range) or the
 metrics `pgbackrest_backup_last_repository_bytes`. If `peak` exceeds 32 GiB: first `pgbackrest_retention_full: 1`
 (6 to 7 days of recovery, a third less), then a larger quota in `services/garage/buckets.yaml` at the expense of the
-other consumers (record the arithmetic in TASK-070).
+other consumers (record the arithmetic in TASK-070). The quotas together may take at most two thirds of Garage's
+120 GiB, and since #683 they take exactly that, so a larger quota here means a smaller one elsewhere
+([Garage guide, Quotas](garage.md#quotas)).
 
 ## Key custody and recovery
 

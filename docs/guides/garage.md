@@ -6,7 +6,7 @@ type: guide
 status: current
 importance: 3
 created: 2026-12-04
-updated: 2026-12-09
+updated: 2026-12-20
 tags: [guide, garage, s3, truenas, data-services]
 topics: [garage, s3, object-storage, truenas, buckets, backup]
 source_paths: [services/truenas/apps/garage.yaml, services/truenas/schemas/garage-1.3.0.json, scripts/truenas-apps.py, services/garage/buckets.yaml, scripts/garage-buckets.py, scripts/garage-selftest.py, tests/garage.py, tests/truenas.py, ansible/vars/edge.yml, services/observability/alerts.yml, services/observability/infrastructure.alloy]
@@ -198,6 +198,28 @@ In order; each step says what it prints. Steps 1 to 3 assume TASK-065 created th
 3. The application reads `<PREFIX>_ACCESS_KEY_ID`/`_SECRET_ACCESS_KEY` from its store path (written to its
    Secret by its own Make target), endpoint and region as above.
 4. Its row in the [data-service inventory](../architecture/data-services.md) names the bucket.
+
+### Quotas
+
+A bucket may carry a quota (`quota.max_size` in `services/garage/buckets.yaml`). `tests/garage.py` holds the sum of
+all quotas to **at most two thirds** of the layout's capacity (120 GiB: at most 80 GiB). Today the sum is exactly 80:
+`doku-pg-backup` 40, `openproject-attachments` 20, `penpot-assets` 20. A further quota, or a larger one, means lowering
+another first, or a decision to raise the bound.
+
+Why two thirds. The bound was one half when TASK-070 set it (commit `9b29c557c`). It kept room for the buckets without
+a quota (Plane's uploads at the time), not for an operational or recovery reason. #683 raised it so that Penpot's
+assets could get a cap instead of none. The operator approved the change on 2026-12-21 (#683), after the lead checked
+(read-only, the same day):
+
+- **120 GiB is usable capacity.** One node and replication factor 1 keep one copy per object. The layout's capacity is
+  the data dataset's quota, and Garage reported 116.9 of 120.0 GiB available for data.
+- **Actual use is small.** 2.94 GiB in all buckets, nearly all of it `doku-pg-backup` (1,161 objects).
+- **The PostgreSQL backups fit their quota widely.** Two weeks after the first backup the repository used 7 % of its
+  40 GiB; the sizing rule of the [PostgreSQL backups guide](postgresql-backups.md) (peak under 32 GiB) holds.
+- **A capped bucket protects the backups better** than an uncapped one beside them.
+
+The third left over (40 GiB) is for buckets without a quota (today the two self-test buckets) and for headroom. The
+test still rejects more than two thirds.
 
 Removing a grant, a key or a bucket is never done by the script (it lists them as "left alone"): with the
 admin token, `garage bucket deny`, `garage key delete` or `garage bucket delete` in the app's shell (TrueNAS →
