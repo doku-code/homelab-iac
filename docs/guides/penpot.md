@@ -6,11 +6,11 @@ type: guide
 status: current
 importance: 3
 created: 2026-12-20
-updated: 2026-12-20
+updated: 2026-12-21
 tags: [guide, penpot, k3s, argocd, postgresql, garage, valkey, authentik, oidc, mcp]
-topics: [penpot, design, k3s, argocd, postgresql, garage, s3, valkey, secrets, sign-in, oidc, invitations, mcp, upgrade]
-source_paths: [services/penpot/values.yaml, services/penpot/access.yaml, services/argocd/apps/penpot.yaml, services/authentik/blueprints/homelab-penpot.yaml, scripts/penpot-oneoff.py, ansible/playbooks/penpot-compat-database.yml, services/garage/buckets.yaml, ansible/vars/postgresql-apps.yml, tests/penpot.py]
-related: [ADR-011, ADR-017, ADR-021, ADR-023, GUIDE-openproject, GUIDE-garage]
+topics: [penpot, design, k3s, argocd, postgresql, garage, s3, valkey, secrets, sign-in, oidc, invitations, mcp, upgrade, backup, restore-exercise]
+source_paths: [services/penpot/values.yaml, services/penpot/access.yaml, services/argocd/apps/penpot.yaml, services/authentik/blueprints/homelab-penpot.yaml, scripts/penpot-oneoff.py, scripts/penpot-restore.py, services/penpot/restore-copy.yaml, ansible/playbooks/penpot-scratch-database.yml, ansible/playbooks/restore-drill-postgresql.yml, services/garage/buckets.yaml, ansible/vars/postgresql-apps.yml, tests/penpot.py]
+related: [ADR-011, ADR-017, ADR-021, ADR-023, GUIDE-openproject, GUIDE-garage, GUIDE-postgresql-backups]
 ---
 
 # Penpot
@@ -172,7 +172,7 @@ The operator's condition before the first sync (#695): Penpot 2.20.0's migration
 against the shared PostgreSQL 18 and against Valkey 9.1 (upstream tests 8.1) on disposable resources.
 
 - **The database.** A role and a database `penpot_compat`, created on the primary for the check by
-  [`ansible/playbooks/penpot-compat-database.yml`](../../ansible/playbooks/penpot-compat-database.yml) (the access of
+  [`ansible/playbooks/penpot-scratch-database.yml`](../../ansible/playbooks/penpot-scratch-database.yml) (the access of
   `make postgresql-configure`: the members' local socket) and dropped at its end, pass or fail. The role is an
   application login, so the existing rule `hostssl sameuser +app` admits it to its own database only; no `pg_hba`
   change. Its password is generated for the run and never stored. The target refuses any other database name: the
@@ -237,10 +237,136 @@ One replica each: an update or a node failure makes Penpot unavailable for a min
 
 ## Backup and recovery
 
-The database `penpot` is in the shared cluster's pgBackRest backup. Restore it **together with** `PENPOT_SECRET_KEY`
-from `/penpot`, then `make penpot-deploy`. The assets bucket `penpot-assets` has one copy on Garage and no backup
-yet; uploaded images cannot be restored (#685). Valkey holds nothing to back up. The coverage row is in
+### What is copied, where, how often
+
+| Data | Mechanism | Schedule | Retention | Where the bytes are | Recovery point |
+|---|---|---|---|---|---|
+| Database `penpot` (profiles, teams, projects, the file data: `fileDataBackend: db`) | the shared cluster's pgBackRest ([PostgreSQL backups](postgresql-backups.md)) | full on Sunday, differential the other days at 04:15; WAL continuously, at least every 15 minutes while anything is written | two full backups and everything between: any point of the last 7 to 14 days | Garage bucket `doku-pg-backup`, encrypted, on the NAS's single NVMe disk (`fast-pool`) | 15 minutes |
+| Assets, Garage `penpot-assets` (uploaded images, fonts, thumbnails) | **none yet**: a scheduled copy to an `nvme-shared` volume on pve-compute (option B of #685) awaits the operator's decision | — | — | only the live bucket, on the NAS's `fast-pool` | none: lost with the bucket or its disk |
+| Secrets (`PENPOT_SECRET_KEY` above all, the Valkey and administrator passwords, the Garage keys) | Phase `/penpot`; Phase's own database is in the pgBackRest backup | with every change | Phase's | Phase, and its database in `doku-pg-backup` | — |
+| Valkey, the pods' `emptyDir` volumes | nothing to copy: coordination and caches only | — | — | — | — |
+
+The coverage row and the list of data without a second copy are in
 [backup and recovery](../architecture/backup-and-recovery.md).
+
+### Shared failure domains
+
+- **The NAS's NVMe disk** (`fast-pool`) holds the live assets **and** the PostgreSQL repository. Losing it loses the
+  assets for good (no copy) and every database backup; the live database on doku-pg survives it.
+- **The whole NAS**: the same, plus Garage itself. Nothing of Penpot is outside the one site.
+- **Phase**: the secret key is needed for a restore; Phase is recovered from the same PostgreSQL backup (and its
+  bootstrap paths from the recovery bundle, ADR-004).
+
+### Database and assets: which pairs fit together
+
+Penpot 2.20.0 never rewrites an object in the bucket under its id: `put-object!` (`app/storage.clj`) always creates a new
+one, and deduplication reuses only a live object. Objects leave the bucket only through a chain of daily jobs (all at
+00:00, `main.clj`): `file-gc` marks unused file media (`tasks/file_gc.clj`, files unmodified for 2 days), `objects-gc`
+removes those rows and touches the storage object (`tasks/objects_gc.clj`), `storage-gc-touched` marks it deleted once
+no reference remains and it was touched at least 2 hours earlier (`storage/gc_touched.clj`), `storage-gc-deleted`
+deletes the bytes (`storage/gc_deleted.clj`). Files, projects, teams and fonts are first soft-deleted for 7 days
+(`deletion-delay`). So an object can leave the bucket a little over 2 hours after the database stopped referring to it.
+
+**The rule:** a database restored to the point T fits an assets copy taken at C when C is later than T and the copy
+still holds every object removed from the bucket between T and C. What breaks it: a recovery point later than the last
+copy (newer images are missing), removed objects pruned before the recovery point, a copy that deletes what the bucket
+deleted, and the flag `tiered-file-data-storage` (off here: with it the file data itself would move into the bucket).
+
+### Monitoring
+
+- **Database**: the PostgreSQL backup alerts (stale or failing backups and WAL archiving,
+  [PostgreSQL backups](postgresql-backups.md)).
+- **Assets**: nothing to watch until a copy exists; option B would add an alert when the last copy is older than three
+  hours.
+
+### Recovery procedure
+
+The restore exercise below is this procedure on throwaway names; it is the rehearsal and its numbers are the
+expectations. On the live names every step is an operator-approved operation (it replaces the database `penpot`).
+
+1. **Secrets**: `/penpot` must hold the `PENPOT_SECRET_KEY` of the backup's time (it signs sessions and tokens); recover
+   Phase first if it is gone.
+2. **Database**: restore the cluster's backup into a disposable VM and dump `penpot` from it
+   (`make postgresql-restore-drill … POSTGRESQL_RESTORE_DUMP_DATABASE=penpot POSTGRESQL_RESTORE_DUMP_DEST=<.local path>`,
+   with `POSTGRESQL_RESTORE_TARGET` for a point in time). With the operator's approval: stop Penpot (Argo CD
+   application suspended, the backend scaled to 0), recreate the database `penpot` empty, load the dump with
+   `pg_restore --no-owner --role=penpot`, start Penpot again. A lost cluster is recovered as a whole instead
+   ([PostgreSQL backups](postgresql-backups.md)).
+3. **Assets**: today there is nothing to restore from: images whose objects are gone show as broken. Once a copy exists,
+   copy it back into `penpot-assets` (recreated by `make garage-buckets-apply` if needed) with Penpot's own key,
+   following the rule above for the recovery point.
+4. **Check** the files as the exercise does (API and browser).
+
+### The restore exercise
+
+`make penpot-restore-exercise` (the Makefile's comment lists every step): the database from pgBackRest through the
+restore drill into the throwaway database `penpot_restore`, the assets copied from the live bucket with the read-only
+key `penpot-assets-read` into the throwaway bucket `penpot-restore` (the Job of
+[`services/penpot/restore-copy.yaml`](../../services/penpot/restore-copy.yaml); the source becomes option B's copy once it
+exists), a throwaway Penpot in the namespace `penpot-restore` pointed at both with the live secret key, reached through a
+port-forward only. It never writes to the database `penpot`, the bucket `penpot-assets` or the namespace `penpot`
+([`scripts/penpot-restore.py`](../../scripts/penpot-restore.py) refuses those names; `tests/penpot.py` tests every
+refusal), and it removes everything at the end, pass or fail (`make penpot-restore-cleanup` when that removal itself
+failed).
+
+**Before the run** (the lead):
+
+1. With the test identity, in a dedicated test team (never an existing team or file), a synthetic file: two pages, a
+   board with a few layers, two uploaded images, a component with two copies. Note its counts.
+2. Wait until a backup holds it: the next differential (04:15), or WAL archiving (at most 15 minutes) with
+   `PENPOT_RESTORE_TARGET` set to a time after the file was saved.
+3. Write `.local/penpot-restore/expect.json`:
+   `{"team": "<test team>", "file": "<synthetic file>", "pages": 2, "images": 2}` (the script checks those; boards,
+   layers and copies are checked in the browser).
+4. `make disposable-vm-up` (the drill's VM).
+
+**The run**:
+
+```
+PENPOT_RESTORE_TEST_EMAIL=… PENPOT_RESTORE_TEST_PASSWORD=… \
+scripts/secrets.py run /postgresql /penpot /garage -- make penpot-restore-exercise PENPOT_RESTORE_APPROVED=yes \
+  DISPOSABLE_NAME=lab-disp-0N PENPOT_RESTORE_HOLD=yes
+```
+
+then `make disposable-vm-down`.
+
+**What is checked, and how:**
+
+| Check | How |
+|---|---|
+| The backup holds the file: the restored database has one file of that name, in the test team | the scratch playbook's inventory (SQL, read only) |
+| The file opens, at the revision the database holds | API (`get-file`), the script |
+| Its pages are there | API (`data.pages`), the script |
+| Its images load from the restored bucket, at the recorded size | API (`/assets/by-file-media-id/<id>` through the restored frontend), the script |
+| Its boards and layers are there | browser: the layers panel matches the counts noted |
+| A component and its copies keep their relation | browser: the component in the assets panel; selecting a copy shows its main component |
+| The file is editable | browser: rename a layer, reload, the new name stays |
+
+The API's JSON does not carry a page's objects in a form a script decodes reliably, hence the browser for the last three
+(Playwright on the workstation, at `http://localhost:9001` while `PENPOT_RESTORE_HOLD=yes` waits).
+
+**Measured** (the target prints each step's time and the total; recorded on #685):
+
+| Step | Time |
+|---|---|
+| Database restored from pgBackRest and dumped | not measured yet |
+| Dump loaded into `penpot_restore` | not measured yet |
+| Assets copied into `penpot-restore` | not measured yet |
+| Restored Penpot ready | not measured yet |
+| API checks | not measured yet |
+| Total, cleanup included | not measured yet |
+
+**Expectations**: recovery point 15 minutes for the database, none for the assets until a copy exists; recovery time
+about the exercise's total plus the approvals and the stop and start of the live Penpot.
+
+### Remaining limits
+
+- **No copy of the assets** until the operator decides on option B; the exercise's assets source is the live bucket, so
+  it proves the restore path, not a backup of the assets.
+- The exercise restores only the objects still in the live bucket: anything removed since the recovery point is missing
+  (the rule above).
+- Everything is on one site; the assets and the database backups share the NAS's NVMe disk.
+- The browser checks are done by hand (Playwright), not by the target.
 
 ## Rollback
 
@@ -285,4 +411,4 @@ their own files. After real use, roll back a version only by restoring the datab
   - the key `redirect-uri` in `POST /api/auth/oidc` and `get-profile` in `scripts/sso-check.py`;
   - Cilium admitting the kubelet's probes under the default-deny policy;
   - the dashboard icon `penpot.png`.
-- **MCP validation**: #684. **Backup of the assets**: #685.
+- **MCP validation**: #684. **A copy of the assets** (option B of #685): the operator's decision.

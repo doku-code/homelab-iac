@@ -95,6 +95,14 @@ def main():
     assert mentioned_numbers(probe) == {361, 362, 363, 372, 373, 302, 303, 100}, mentioned_numbers(probe)
     unnamed = sorted(f"{vmid} {name}" for vmid, name in guests.items() if vmid not in numbers)
     assert not unnamed, f"PBS guests the matrix does not mention: {unnamed}"
+    # Every `make <target>` the document names exists: a restore line never points at a target that is gone.
+    targets = set(re.findall(r"^([a-z0-9][a-z0-9-]*):", (ROOT / "Makefile").read_text(), re.M))
+    stale = sorted(set(re.findall(r"`make ([a-z0-9][a-z0-9-]*)", text)) - targets)
+    assert not stale, f"make targets named in the document but not in the Makefile: {stale}"
+    # Penpot (#685): the database's restore is rehearsed by the exercise, and the assets' missing copy stays listed.
+    (penpot,) = [row for row in rows if "`penpot`" in row[0]]
+    assert "`make penpot-restore-exercise`" in penpot[2] and "**none**" in penpot[2], penpot[2]
+    assert "8. Penpot's assets (Garage `penpot-assets`): no copy of any kind yet" in text
     # Every consumer bucket in Garage is named (the self-test's are not data).
     buckets = yaml.safe_load((ROOT / "services/garage/buckets.yaml").read_text())["buckets"]
     for bucket in buckets:

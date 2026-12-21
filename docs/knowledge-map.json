@@ -8177,7 +8177,9 @@
         "oidc",
         "invitations",
         "mcp",
-        "upgrade"
+        "upgrade",
+        "backup",
+        "restore-exercise"
       ],
       "applies_to": [],
       "source_paths": [
@@ -8186,7 +8188,10 @@
         "services/argocd/apps/penpot.yaml",
         "services/authentik/blueprints/homelab-penpot.yaml",
         "scripts/penpot-oneoff.py",
-        "ansible/playbooks/penpot-compat-database.yml",
+        "scripts/penpot-restore.py",
+        "services/penpot/restore-copy.yaml",
+        "ansible/playbooks/penpot-scratch-database.yml",
+        "ansible/playbooks/restore-drill-postgresql.yml",
         "services/garage/buckets.yaml",
         "ansible/vars/postgresql-apps.yml",
         "tests/penpot.py"
@@ -8231,6 +8236,13 @@
         "Resources",
         "Integrations",
         "Backup and recovery",
+        "What is copied, where, how often",
+        "Shared failure domains",
+        "Database and assets: which pairs fit together",
+        "Monitoring",
+        "Recovery procedure",
+        "The restore exercise",
+        "Remaining limits",
         "Rollback",
         "Deviations from the investigation",
         "Open items"
@@ -8242,7 +8254,8 @@
           "ADR-021",
           "ADR-023",
           "GUIDE-openproject",
-          "GUIDE-garage"
+          "GUIDE-garage",
+          "GUIDE-postgresql-backups"
         ],
         "source_paths": [
           "services/penpot/values.yaml",
@@ -8250,7 +8263,10 @@
           "services/argocd/apps/penpot.yaml",
           "services/authentik/blueprints/homelab-penpot.yaml",
           "scripts/penpot-oneoff.py",
-          "ansible/playbooks/penpot-compat-database.yml",
+          "scripts/penpot-restore.py",
+          "services/penpot/restore-copy.yaml",
+          "ansible/playbooks/penpot-scratch-database.yml",
+          "ansible/playbooks/restore-drill-postgresql.yml",
           "services/garage/buckets.yaml",
           "ansible/vars/postgresql-apps.yml",
           "tests/penpot.py"
@@ -8656,6 +8672,10 @@
       "backrefs": [
         {
           "from": "ARCH-backup-and-recovery",
+          "field": "related"
+        },
+        {
+          "from": "GUIDE-penpot",
           "field": "related"
         }
       ]
