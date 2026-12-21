@@ -262,7 +262,7 @@ def make_targets(data):
     assert "secrets.token_hex(32)" in compat and "PENPOT_SECRET_KEY" not in compat and "PG_APP_PENPOT_PASSWORD" not in compat, "nothing from the store"
     assert "REDISCLI_AUTH=" in compat and "-a " not in compat, "the Valkey password never in argv"
     assert recipe("penpot-compat").lstrip().splitlines()[1].strip().startswith('@test "$(PENPOT_COMPAT_DATABASE)" = penpot_compat ||')
-    assert recipe("penpot-compat-drop").rstrip().endswith("-e penpot_compat_action=drop")
+    assert recipe("penpot-compat-drop").rstrip().endswith("-e penpot_scratch_name=penpot_compat -e penpot_scratch_action=drop")
     admin = recipe("penpot-admin")
     assert "$(PENPOT_ONEOFF) admin" in admin and "< <(printf '%s\\n' \"$$PENPOT_ADMIN_PASSWORD\")" in admin, "the password on stdin"
     assert "-p " not in admin and "--password" not in admin, "never on a command line"
@@ -273,6 +273,7 @@ def make_targets(data):
     assert "no Authentik account holds" in (ROOT / "Makefile").read_text().split("PENPOT_ADMIN_EMAIL ?=")[0][-600:], \
         "an OIDC sign-in is matched to a profile by its address (app.auth.oidc)"
     compat_database()
+    restore_drill_dump()
 
     wanted = referenced_secrets(data)
     base = {"PATH": os.environ.get("PATH", "/usr/bin:/bin"), "HOME": os.environ.get("HOME", "/nonexistent")}
@@ -338,13 +339,18 @@ def make_targets(data):
 
 
 def compat_database():
-    """ansible/playbooks/penpot-compat-database.yml: penpot_compat only, created as an application login, dropped whole."""
-    (play,) = yaml.safe_load((ROOT / "ansible/playbooks/penpot-compat-database.yml").read_text())
-    assert play["hosts"] == "postgresql" and play["vars"]["penpot_compat_name"] == "penpot_compat"
+    """ansible/playbooks/penpot-scratch-database.yml: penpot_compat or penpot_restore only, created as an application
+    login, loaded (penpot_restore only) from a dump under .local/penpot-restore/ with every object owned by the scratch
+    role, the dump removed from the primary pass or fail, dropped whole."""
+    path = ROOT / "ansible/playbooks/penpot-scratch-database.yml"
+    (play,) = yaml.safe_load(path.read_text())
+    assert play["hosts"] == "postgresql" and play["vars"]["penpot_scratch_name"] == "", "no default name: the target names it"
     assert "../roles/patroni_postgresql/defaults/main.yml" in play["vars_files"], "the group the pg_hba rule names, from the role"
     tasks = {t["name"]: t for t in play["tasks"]}
     guard = tasks["Refuse an unknown action or another database"]["ansible.builtin.assert"]["that"]
-    assert "penpot_compat_name == 'penpot_compat'" in guard and "penpot_compat_action in ['create', 'drop']" in guard
+    assert "penpot_scratch_name in ['penpot_compat', 'penpot_restore']" in guard
+    assert "penpot_scratch_action in ['create', 'load', 'drop']" in guard
+    assert "penpot_scratch_action != 'load' or penpot_scratch_name == 'penpot_restore'" in guard
     on_primary = [t for t in play["tasks"] if "community.postgresql" in " ".join(t)]
     assert on_primary and all("inventory_hostname == pgbackrest_leaders[0]" in t["when"] for t in on_primary), "the primary only"
     assert all(t.get("no_log") for t in on_primary if "password" in str(t)), "the password never logged"
@@ -352,9 +358,47 @@ def compat_database():
     assert role["role_attr_flags"] == "LOGIN,NOSUPERUSER,NOCREATEDB,NOCREATEROLE,NOREPLICATION"
     assert tasks["Mark it as an application login"]["community.postgresql.postgresql_membership"]["groups"] == ["{{ postgresql_app_group }}"]
     drop = tasks["Drop the database, ending its connections"]["community.postgresql.postgresql_db"]
-    assert drop["state"] == "absent" and drop["force"] is True and drop["name"] == "{{ penpot_compat_name }}"
+    assert drop["state"] == "absent" and drop["force"] is True and drop["name"] == "{{ penpot_scratch_name }}"
     assert tasks["Drop the role"]["community.postgresql.postgresql_user"]["state"] == "absent"
-    assert "penpot\"" not in (ROOT / "ansible/playbooks/penpot-compat-database.yml").read_text()
+    where = tasks["Require the dump, the file to inventory and where the inventory goes, under .local/penpot-restore/"]
+    assert where["delegate_to"] == "localhost" and where["when"] == "penpot_scratch_action == 'load'"
+    assert any(r"\\.local/penpot-restore/[^/]+\\.dump$" in c for c in where["ansible.builtin.assert"]["that"])
+    load = tasks["Load the dump and inventory the synthetic file"]
+    assert load["when"] == "penpot_scratch_action == 'load' and inventory_hostname == pgbackrest_leaders[0]"
+    steps = {t["name"]: t for t in load["block"]}
+    restore = steps["Restore the dump into {{ penpot_scratch_name }}"]["ansible.builtin.command"]["argv"]
+    assert {"--no-owner", "--no-privileges", "--role={{ penpot_scratch_name }}", "--exit-on-error",
+            "--dbname={{ penpot_scratch_name }}"} <= set(restore), restore
+    read = steps["Read the synthetic file, its images and their storage objects"]["ansible.builtin.command"]["argv"]
+    assert "--dbname={{ penpot_scratch_name }}" in read and "ON_ERROR_STOP=1" in read
+    sql = read[-1]
+    assert not re.search(r"\b(INSERT|UPDATE|DELETE|DROP|ALTER|TRUNCATE|CREATE)\b", sql, re.I), "the inventory only reads"
+    assert ":'name'" in sql and "name={{ penpot_scratch_file }}" in read, "the file's name as a psql variable, quoted by psql"
+    assert [t["ansible.builtin.file"] for t in load["always"]] == [{"path": "{{ penpot_scratch_remote_dump }}", "state": "absent"}], \
+        "the dump leaves the primary, pass or fail"
+    assert play["vars"]["penpot_scratch_remote_dump"] == "/var/lib/postgresql/{{ penpot_scratch_name }}.dump"
+    text = path.read_text()
+    assert "penpot\"" not in text and "name: penpot\n" not in text and "=penpot " not in text
+
+
+def restore_drill_dump():
+    """ansible/playbooks/restore-drill-postgresql.yml: the optional dump of one restored database, fetched under .local/,
+    removed from the VM with the rest of the drill."""
+    plays = yaml.safe_load((ROOT / "ansible/playbooks/restore-drill-postgresql.yml").read_text())
+    restore = plays[1]
+    assert restore["vars"]["drill_dump_database"] == "" and restore["vars"]["drill_dump_dest"] == "", "off unless asked"
+    pre = {t["name"]: t for t in restore["pre_tasks"]}
+    that = pre["Require a dump's database name and a destination under .local/, or neither"]["ansible.builtin.assert"]["that"]
+    assert any("\\.local/" in c for c in that) and any("[a-z_][a-z0-9_]{0,62}" in c for c in that)
+    (block,) = [t for t in restore["tasks"] if "block" in t]
+    names = [t["name"] for t in block["block"]]
+    assert names.index("Prove the restore") < names.index("Require the database to dump among the restored ones") \
+        < names.index("Dump {{ drill_dump_database }} from the restored copy") < names.index("Fetch the dump to the controller"), \
+        "dumped only after the proof passed"
+    dump = block["block"][names.index("Dump {{ drill_dump_database }} from the restored copy")]["ansible.builtin.command"]["argv"]
+    assert "{{ drill_socket }}" in dump and "5433" in dump and "--format=custom" in dump, "from the restored copy on the VM"
+    removal = [t for t in block["always"] if t["name"] == "Remove the restored data, the key and the passphrase from the VM"][0]
+    assert "{{ drill_dump_file }}" in removal["loop"], "the dump leaves the VM, pass or fail"
 
 
 def synthetic_backend():

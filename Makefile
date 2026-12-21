@@ -3504,7 +3504,7 @@ penpot-secrets:
 
 # The operator's condition before the first sync (#695): Penpot 2.20.0's migrations and start-up against the shared
 # PostgreSQL 18 and against Valkey 9.1, on disposable resources only (runbook step 8). In order:
-#   1. the disposable role and database penpot_compat on the primary (ansible/playbooks/penpot-compat-database.yml),
+#   1. the disposable role and database penpot_compat on the primary (ansible/playbooks/penpot-scratch-database.yml),
 #      with a throwaway password generated here and never stored;
 #   2. the namespace penpot-compat with three Secrets of throwaway values (secret key, database, Valkey: no Garage key,
 #      no OIDC client), its own Valkey and the backend Deployment the chart renders, as a one-off
@@ -3523,7 +3523,7 @@ penpot-compat:
 	@$(POSTGRESQL_INVENTORY); set -euo pipefail; \
 	  manifests="$$(mktemp)"; logs="$(CURDIR)/.local/penpot-compat/backend-$$(date -u +%Y%m%dT%H%M%SZ).log"; mkdir -p "$(CURDIR)/.local/penpot-compat"; \
 	  k="kubectl --context doku-lab -n penpot-compat"; \
-	  database() { ANSIBLE_HOST_KEY_CHECKING=True $(ANSIBLE) -i "$$inventory" ansible/playbooks/penpot-compat-database.yml -e penpot_compat_action=$$1; }; \
+	  database() { ANSIBLE_HOST_KEY_CHECKING=True $(ANSIBLE) -i "$$inventory" ansible/playbooks/penpot-scratch-database.yml -e penpot_scratch_name=$(PENPOT_COMPAT_DATABASE) -e penpot_scratch_action=$$1; }; \
 	  cleanup() { rc=$$?; set +e; \
 	    $$k logs deployment/penpot-compat-backend --tail=-1 > "$$logs" 2>&1 && echo "penpot-compat: the backend's log is in $$logs"; \
 	    if kubectl --context doku-lab delete namespace penpot-compat --ignore-not-found --wait=true --timeout=300s >/dev/null; then \
@@ -3535,14 +3535,14 @@ penpot-compat:
 	  helm template penpot penpot --repo $(PENPOT_REPO) --version $(PENPOT_CHART_VERSION) -n penpot -f services/penpot/values.yaml \
 	    --show-only templates/backend-deployment.yml | $(PENPOT_ONEOFF) compat > "$$manifests"; \
 	  gen() { $(VENV)/bin/python -c 'import secrets; print(secrets.token_hex(32))'; }; \
-	  PENPOT_COMPAT_DB_PASSWORD="$$(gen)"; export PENPOT_COMPAT_DB_PASSWORD; key="$$(gen)$$(gen)"; valkey="$$(gen)"; \
+	  PENPOT_SCRATCH_DB_PASSWORD="$$(gen)"; export PENPOT_SCRATCH_DB_PASSWORD; key="$$(gen)$$(gen)"; valkey="$$(gen)"; \
 	  trap cleanup EXIT; \
 	  database create; \
 	  kubectl --context doku-lab create namespace penpot-compat --dry-run=client -o yaml | kubectl --context doku-lab apply -f - >/dev/null; \
 	  $$k create secret generic penpot-secrets --dry-run=client -o yaml \
 	    --from-env-file=<(printf 'secret-key=%s\n' "$$key") | $$k apply -f - >/dev/null; \
 	  $$k create secret generic penpot-database --dry-run=client -o yaml \
-	    --from-env-file=<(printf 'uri=postgresql://192.168.0.60:5432/$(PENPOT_COMPAT_DATABASE)?sslmode=require\nusername=$(PENPOT_COMPAT_DATABASE)\npassword=%s\n' "$$PENPOT_COMPAT_DB_PASSWORD") | $$k apply -f - >/dev/null; \
+	    --from-env-file=<(printf 'uri=postgresql://192.168.0.60:5432/$(PENPOT_COMPAT_DATABASE)?sslmode=require\nusername=$(PENPOT_COMPAT_DATABASE)\npassword=%s\n' "$$PENPOT_SCRATCH_DB_PASSWORD") | $$k apply -f - >/dev/null; \
 	  $$k create secret generic penpot-valkey --dry-run=client -o yaml \
 	    --from-env-file=<(printf 'password=%s\nuri=redis://:%s@penpot-valkey:6379/0\n' "$$valkey" "$$valkey") | $$k apply -f - >/dev/null; \
 	  echo "secrets penpot-secrets penpot-database penpot-valkey applied in penpot-compat (throwaway values)"; \
@@ -3558,7 +3558,7 @@ penpot-compat:
 penpot-compat-drop:
 	@test "$(PENPOT_COMPAT_APPROVED)" = yes || (echo "Approve dropping the disposable database penpot_compat with PENPOT_COMPAT_APPROVED=yes" >&2; exit 1)
 	@if [ ! -x "$(ANSIBLE)" ]; then $(MAKE) setup-controller; fi
-	@$(POSTGRESQL_INVENTORY); ANSIBLE_HOST_KEY_CHECKING=True $(ANSIBLE) -i "$$inventory" ansible/playbooks/penpot-compat-database.yml -e penpot_compat_action=drop
+	@$(POSTGRESQL_INVENTORY); ANSIBLE_HOST_KEY_CHECKING=True $(ANSIBLE) -i "$$inventory" ansible/playbooks/penpot-scratch-database.yml -e penpot_scratch_name=penpot_compat -e penpot_scratch_action=drop
 
 # Writes the Secrets, then hands Penpot to Argo CD and waits until it is in sync and healthy. Refuses before writing
 # anything unless Argo CD's project allows the chart repository and the namespace (make argocd-access). Run only after
