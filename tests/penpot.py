@@ -17,7 +17,6 @@
 No cluster, no network beyond the chart download (and only where helm is installed).
 """
 import hashlib
-import http.server
 import importlib.util
 import json
 import os
@@ -27,7 +26,6 @@ import stat
 import subprocess
 import sys
 import tempfile
-import threading
 import time
 from pathlib import Path
 
@@ -798,6 +796,22 @@ def restore_targets():
     assert included == ["{access.yaml,assets-backup.yaml}"], "Argo CD never applies the copy Job: the exercise does, in its own namespace"
 
 
+# A stand-in wget for the same script's push of its figures: records its arguments and the posted file's content as
+# JSON in $FAKE_WGET_LOG; FAKE_WGET_FAIL makes it fail as wget does when the server cannot be reached.
+FAKE_WGET = r"""
+import json, os, sys
+argv = sys.argv[1:]
+body = None
+for arg in argv:
+    if arg.startswith("--post-file="):
+        with open(arg.split("=", 1)[1]) as posted:
+            body = posted.read()
+with open(os.environ["FAKE_WGET_LOG"], "a") as log:
+    log.write(json.dumps({"argv": argv, "body": body}) + "\n")
+sys.exit(4 if os.environ.get("FAKE_WGET_FAIL") else 0)
+"""
+
+
 # A stand-in rclone for services/penpot/assets-backup.yaml's script: "<remote>:<bucket>" is $FAKE_S3/<bucket>, a path is
 # itself. lsf, sync (with --backup-dir and --max-delete), check (--one-way, --combined) and copy, on whole files; every
 # call is logged as JSON. FAKE_RCLONE_FAIL=lsf-remote makes a remote's listing fail.
@@ -951,7 +965,7 @@ def assets_copy():
 
 
 def assets_copy_script(script, shell):
-    """The copy's script against a stand-in rclone and a local receiver of its figures. The refusals (a listing that fails, an empty or shrunken
+    """The copy's script against a stand-in rclone and a stand-in wget for its figures (nothing listens). The refusals (a listing that fails, an empty or shrunken
     source, a copy that is not mounted, not the copy's dataset (no marker) or not writable, a restore into the live
     bucket) write nothing and prune nothing; removals are moves into removed/<UTC time>, pruned after 35 days before the
     sync, and counted to the metrics URL; the check fails on a damaged copy; a restore takes the point's versions."""
@@ -968,32 +982,40 @@ def assets_copy_script(script, shell):
     marker = ".penpot-assets-copy"
     (root / marker).write_text("")
 
-    # The import API: a local receiver of the POSTs (wget is busybox's applet under busybox sh, as in the Alpine image,
-    # and GNU wget under dash: a stand-in on PATH would not be called by the first).
-    posts = []
+    # The import API: a stand-in wget first in PATH records its arguments and the file it posts (FAKE_WGET_FAIL: it
+    # fails). Nothing listens: the merge gate's steps have no loopback. busybox sh runs its own wget applet whatever PATH
+    # says, as in the Alpine image: under it the stand-in is never called, every push takes the warning path (the URL's
+    # name is in .invalid and resolves nowhere), and the applet's options are checked against its own help instead.
+    applet = "busybox" in shell[0]
+    wget_log = tmp / "wget.jsonl"
+    fake_wget = tmp / "bin/wget"
+    fake_wget.write_text(f"#!{sys.executable}\n" + FAKE_WGET)
+    fake_wget.chmod(0o755)
+    metrics_url = "http://victoria-metrics.invalid/api/v1/import/prometheus"
+    if applet:
+        usage = reaper.run(["busybox", "wget", "--help"], capture_output=True, text=True, timeout=30)
+        for option in ("-q", "-T SEC", "-O FILE", "--post-file"):
+            assert option in usage.stdout + usage.stderr, f"busybox wget lacks {option}, which the script uses"
 
-    class Receiver(http.server.BaseHTTPRequestHandler):
-        def do_POST(self):  # noqa: N802 - the handler's name
-            posts.append((self.path, self.rfile.read(int(self.headers["Content-Length"])).decode()))
-            self.send_response(204)
-            self.end_headers()
+    def sent():
+        return [json.loads(line) for line in wget_log.read_text().splitlines()] if wget_log.exists() else []
 
-        def log_message(self, *args):
-            pass
-    receiver = http.server.HTTPServer(("127.0.0.1", 0), Receiver)
-    threading.Thread(target=receiver.serve_forever, daemon=True).start()
-    metrics_url = f"http://127.0.0.1:{receiver.server_port}/api/v1/import/prometheus"
-
-    def figures():
-        assert len(posts) == 1, posts
-        path, body = posts.pop()
-        assert path == "/api/v1/import/prometheus"
-        return {line.split("{")[0]: int(line.rsplit(" ", 1)[1]) for line in body.splitlines()
+    def figures(result):
+        """The figures the run posted (dash), or None under busybox, where the warning is asserted instead."""
+        if applet:
+            assert not sent() and "WARNING: the run's figures could not be sent" in result.stdout, result.stdout
+            return None
+        (call,) = sent()
+        assert call["argv"][:5] == ["-q", "-T", "20", "-O", "/dev/null"] and call["argv"][-1] == metrics_url, call
+        assert call["argv"][5].startswith("--post-file=") and len(call["argv"]) == 7, call
+        return {line.split("{")[0]: int(line.rsplit(" ", 1)[1]) for line in call["body"].splitlines()
                 if '{job="penpot-assets-copy"} ' in line}
 
     def run(*args, **extra):
         log.write_text("")
+        wget_log.write_text("")
         env = {"PATH": f"{tmp / 'bin'}:{os.environ.get('PATH', '/usr/bin:/bin')}", "FAKE_S3": str(s3), "FAKE_RCLONE_LOG": str(log),
+               "FAKE_WGET_LOG": str(wget_log),
                "SOURCE": "source:penpot-assets", "COPY_ROOT": str(root), "HOME": str(tmp), **extra}
         result = reaper.run([*shell, str(tmp / "assets-copy.sh"), *args], capture_output=True, text=True, env=env, timeout=60)
         return result, [json.loads(line) for line in log.read_text().splitlines()]
@@ -1026,13 +1048,14 @@ def assets_copy_script(script, shell):
     assert tree(root / "current") == ["ab/cd/1", "ef/3", "gh/4"] and (root / "current/ef/3").read_text() == "three, replaced"
     (moved,) = list((root / "removed").iterdir())
     assert tree(moved) == ["ab/cd/2", "ef/3"] and (moved / "ef/3").read_text() == "three", "the version the copy held"
-    assert posts, result.stdout + result.stderr
-    assert figures() == {"homelab_penpot_assets_copy_removed_objects": 2, "homelab_penpot_assets_copy_source_objects": 3,
-                         "homelab_penpot_assets_copy_copy_objects": 3}, "what this run moved to removed/"
+    assert figures(result) in (None, {"homelab_penpot_assets_copy_removed_objects": 2, "homelab_penpot_assets_copy_source_objects": 3,
+                                      "homelab_penpot_assets_copy_copy_objects": 3}), "what this run moved to removed/"
     # The figures are sent only with METRICS_URL; a push that fails is a warning, never a failed copy.
-    result, _ = run("copy", METRICS_URL="http://127.0.0.1:9/api/v1/import/prometheus")  # nothing listens
-    assert result.returncode == 0 and "WARNING: the run's figures could not be sent" in result.stdout and not posts, result.stdout
-    assert run("copy")[0].returncode == 0 and not posts
+    result, _ = run("copy", METRICS_URL=metrics_url, FAKE_WGET_FAIL="1")
+    assert result.returncode == 0 and "WARNING: the run's figures could not be sent" in result.stdout, result.stdout
+    assert len(sent()) == (0 if applet else 1), "tried once"
+    result, _ = run("copy")
+    assert result.returncode == 0 and not sent() and "WARNING" not in result.stdout
 
     # Refusals: nothing listed while the copy holds objects, a listing that fails, a shrink past the bound; rclone sync
     # never runs and the copy is untouched.
@@ -1079,10 +1102,11 @@ def assets_copy_script(script, shell):
     assert result.returncode != 0 and sync[sync.index("--max-delete") + 1] == "20", result.stdout
     stopped = root / "removed" / sync[sync.index("--backup-dir") + 1].rsplit("/", 1)[1]
     assert len(tree(stopped)) == 20 and "FAILED (exit 1) after moving 20 objects" in result.stdout, result.stdout
-    assert figures() == {"homelab_penpot_assets_copy_removed_objects": 20, "homelab_penpot_assets_copy_source_objects": 91,
-                         "homelab_penpot_assets_copy_copy_objects": 96}, "a stopped run still counts what it moved"
+    assert figures(result) in (None, {"homelab_penpot_assets_copy_removed_objects": 20, "homelab_penpot_assets_copy_source_objects": 91,
+                                      "homelab_penpot_assets_copy_copy_objects": 96}), "a stopped run still counts what it moved"
     # A run refused by a guard sends nothing (PenpotAssetsCopyStale and PenpotAssetsCopyFiguresMissing cover it).
-    assert run("copy", COPY_ROOT=str(tmp / "absent"), METRICS_URL=metrics_url)[0].returncode == 3 and not posts
+    result, _ = run("copy", COPY_ROOT=str(tmp / "absent"), METRICS_URL=metrics_url)
+    assert result.returncode == 3 and not sent() and "WARNING" not in result.stdout, result.stdout
     for n in range(10, 35):
         (bucket / f"bulk/renamed-{n:02d}").rename(bucket / f"bulk/{n:02d}")
     # The stopped run left the 25 renamed copies in current/: a bound widened on purpose settles them in one run.
@@ -1105,7 +1129,7 @@ def assets_copy_script(script, shell):
         (shrink_s3 / "penpot-assets" / f"o{n}").unlink()
     result, _ = run("copy", COPY_ROOT=str(small), FAKE_S3=str(shrink_s3), METRICS_URL=metrics_url)
     assert result.returncode == 0 and tree(small / "current") == ["o0", "o1"] and len(tree(small / "removed")) == 8, result.stdout
-    assert figures()["homelab_penpot_assets_copy_removed_objects"] == 8
+    assert (figures(result) or {"homelab_penpot_assets_copy_removed_objects": 8})["homelab_penpot_assets_copy_removed_objects"] == 8
     # Not mounted, not the copy's dataset, not writable: refused before any listing.
     result, calls = run("copy", COPY_ROOT=str(tmp / "absent"))
     assert result.returncode == 3 and "is not mounted" in result.stdout and not calls, result.stdout
@@ -1185,8 +1209,6 @@ def assets_copy_script(script, shell):
     assert result.returncode == 0 and "already in" in result.stdout, result.stdout
     for args in ((), ("unknown",)):
         assert run(*args)[0].returncode == 2
-    receiver.shutdown()
-    receiver.server_close()
 
 
 def synthetic_backend():
