@@ -28,8 +28,9 @@
 pools: [backup-pool, fast-pool]
 
 datasets:
-  # backup-pool (899 GiB usable): 500 + 100 = 600 GiB promised, about 300 GiB (33 %) free once the kept copy of
-  # Garage's datasets (backup-pool/garage, outside this file) is removed.
+  # backup-pool (899 GiB usable): 500 + 100 + 50 = 650 GiB promised (72 %), about 250 GiB free once the kept copy
+  # of Garage's datasets (backup-pool/garage, outside this file) is removed. Durable backups land here (storage policy,
+  # docs/architecture/backup-and-recovery.md): one dataset per copied service under backup-pool/backups.
   - name: backup-pool/pbs-datastore
     type: volume
     volsize: 500GiB
@@ -47,6 +48,25 @@ datasets:
     recordsize: 1M             # installation images and templates: large files read sequentially
     compression: LZ4
     comments: Shared Proxmox installation media over NFS (TASK-067)
+
+  # Copies of services' data that live elsewhere (#685). No quota on the parent: each copy has its own, sized in its
+  # service's guide, and PBS's zvol above is fully reserved, so no copy can starve it.
+  - name: backup-pool/backups
+    type: filesystem
+    compression: LZ4
+    comments: Backup copies of services' data, one dataset per service (#685)
+
+  # Penpot's assets (Garage penpot-assets), copied hourly by the CronJob penpot-assets-copy (services/penpot/
+  # assets-backup.yaml; docs/guides/penpot.md, "Backup and recovery"). Quota: the current copy is at most the bucket's
+  # 20 GiB quota, the removed objects kept 35 days at most one more bucket, 20 GiB: 40 GiB is TrueNASQuotaFilling's
+  # 80 % of 50 GiB. Written over NFS as nobody (the share's mapall below), hence the owner.
+  - name: backup-pool/backups/penpot-assets
+    type: filesystem
+    quota: 50GiB
+    recordsize: 1M             # images and fonts, written once and read whole
+    compression: LZ4
+    comments: Copy of Penpot's assets bucket (#685)
+    owner: {user: 65534, group: 65534, mode: "0700"}   # nobody:nogroup, the share's mapall and the job's uid
 
   # fast-pool (928 GiB usable, one disk): 120 + 10 + 32 = 162 GiB capped or reserved here; the apps' datasets
   # outside this file (Forgejo, Plex, Nextcloud, qbit-vpn, ix-apps) have no quota and share the rest.
@@ -94,3 +114,16 @@ nfs:
     ro: false
     enabled: true
     comment: Proxmox installation media (TASK-067)
+
+  # The three k3s nodes (k3s-server-01 to -03, terraform/stacks/k3s) mount it for the CronJobs penpot-assets-copy (read
+  # and write) and penpot-assets-verify and the restore exercise's copy step (read only, by their pod spec). A pod
+  # leaves its node with the node's address, so the hosts are the nodes; kube-vip's shared address (.45) never mounts
+  # anything. Any pod of the cluster can therefore mount the export (docs/guides/penpot.md). Every user is squashed to
+  # nobody (mapall): a pod, or root on a node, writes as 65534 and nothing else.
+  - path: /mnt/backup-pool/backups/penpot-assets
+    hosts: [192.168.0.40, 192.168.0.41, 192.168.0.42]
+    mapall_user: nobody
+    mapall_group: nogroup
+    ro: false
+    enabled: true
+    comment: Copy of Penpot's assets, k3s nodes only (#685)

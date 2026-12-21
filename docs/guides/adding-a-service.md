@@ -6,7 +6,7 @@ type: guide
 status: current
 importance: 3
 created: 2026-12-04
-updated: 2026-12-09
+updated: 2026-12-21
 tags: [guide, service, homepage]
 related: [TASK-062, TASK-104, ADR-023, ARCH-data-services, ADR-011, ADR-017, ADR-020, ADR-016, ADR-004]
 topics: [service, homepage, integration]
@@ -67,7 +67,11 @@ Guests come from the shared modules and generic roles from `doku.infra`: [shared
 - [ ] **Monitoring and alerting**: metrics or a probe, and an alert where an outage matters.
 - [ ] **Backup and recovery**: what holds state, where its backup goes, how it is restored; or "stateless". Its row in
   the [coverage matrix](../architecture/backup-and-recovery.md#coverage-matrix) (`tests/backup-coverage.py` fails for
-  an Argo CD application without one); a database on `doku-pg` is covered by the cluster's backups.
+  an Argo CD application without one); a database on `doku-pg` is covered by the cluster's backups. The destination
+  follows the [storage policy](../architecture/backup-and-recovery.md#storage-policy): a durable copy on TrueNAS's
+  `backup-pool` (a dataset of its own under `backup-pool/backups/`, with a quota), never only on `fast-pool`, never on a
+  Proxmox compute node or a volume served from one (`nvme-shared`); the job itself may run anywhere. A Garage bucket's
+  objects follow Penpot's assets copy (`services/penpot/assets-backup.yaml`, [guide](penpot.md#backup-and-recovery)).
 - [ ] **Documentation**: a guide in `docs/guides/` and the architecture or catalog entry
       ([program](../architecture/dokulab-program.md), [platform](../architecture/platform.md)).
 - [ ] **Dependency maintenance**: its pins reachable by Renovate (`services/renovate/README.md`).

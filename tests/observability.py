@@ -247,7 +247,7 @@ class PromQL:
     """The subset of PromQL the fixture rules use, evaluated offline over fixture series (no PromQL engine is installed
     where the tests run): selectors with matchers, offset and ranges; count/sum/max/min [by]; comparisons as filters;
     + - * /; and/or/unless [on]; group_left; absent, vector, count_over_time, max_over_time, min_over_time, last_over_time (the
-    newest sample of the window), avg_over_time, absent_over_time, quantile_over_time (linear interpolation
+    newest sample of the window), avg_over_time, sum_over_time, absent_over_time, quantile_over_time (linear interpolation
     between ranks, as Prometheus), label_replace, time, predict_linear (least squares over the window, the value `horizon` seconds after the
     evaluation time, as Prometheus), rate (the increase between the first and last sample of the
     window, resets counted from 0, over their distance: no extrapolation to the window's edges). Staleness: an
@@ -330,7 +330,7 @@ class PromQL:
             inner = self.binary(0)
             self.take(")")
             return ("aggregate", value, by, inner)
-        if value in ("absent", "vector", "count_over_time", "max_over_time", "min_over_time", "avg_over_time", "last_over_time", "absent_over_time",
+        if value in ("absent", "vector", "count_over_time", "max_over_time", "min_over_time", "avg_over_time", "sum_over_time", "last_over_time", "absent_over_time",
                      "quantile_over_time", "label_replace", "time", "rate", "increase_prometheus", "predict_linear"):
             self.take()
             self.take("(")
@@ -445,6 +445,8 @@ class PromQL:
                 return [({k: v for k, v in labels.items() if k != "__name__"}, float(max(values))) for labels, values in self.eval(args[0], series, at) if values]
             if name == "min_over_time":
                 return [({k: v for k, v in labels.items() if k != "__name__"}, float(min(values))) for labels, values in self.eval(args[0], series, at) if values]
+            if name == "sum_over_time":
+                return [({k: v for k, v in labels.items() if k != "__name__"}, float(sum(values))) for labels, values in self.eval(args[0], series, at) if values]
             if name == "avg_over_time":
                 return [({k: v for k, v in labels.items() if k != "__name__"}, sum(values) / len(values)) for labels, values in self.eval(args[0], series, at) if values]
             if name == "quantile_over_time":
@@ -1050,6 +1052,48 @@ def workstation_rules():
     guide = (ROOT / "docs/guides/alerts.md").read_text()
     for name in ("CpuPressureHigh", "CpuSaturated", "SwapFilling", "SwapNearlyFull"):
         assert f"| `{name}` |" in guide, f"the guide's table does not explain {name}"
+
+
+def penpot_removal_rule():
+    """PenpotAssetsRemovalsHigh (#685, review round 3), evaluated on the figures the copy pushes once per run: a bucket
+    shrinking 5 % per run (each run passes the copy's 20 % guard) fires within the day; Penpot's own few removals a day
+    and a single small removal do not; nothing pushed, nothing fires (the copy's freshness alert covers a copy that
+    does not run)."""
+    rules = {r["alert"]: r for g in yaml.safe_load((OBS / "alerts.yml").read_text())["groups"] for r in g["rules"]}
+    rule = rules["PenpotAssetsRemovalsHigh"]
+    assert rule["labels"] == {"severity": "warning"} and rule["for"] == "0m"
+    job = {"job": "penpot-assets-copy"}
+    start, at = hm("00:20"), hm("23:20")
+
+    def runs(copy_at, removed_at):
+        hours = range(start, at + 1, 3600)
+        return [({"__name__": "homelab_penpot_assets_copy_removed_objects", **job}, [(t, float(removed_at(t))) for t in hours]),
+                ({"__name__": "homelab_penpot_assets_copy_copy_objects", **job}, [(t, float(copy_at(t))) for t in hours])]
+
+    def size(t):
+        return round(400 * 0.95 ** ((t - start) // 3600))
+    shrinking = runs(size, lambda t: 0 if t == start else size(t - 3600) - size(t))
+    assert firing(rule, shrinking, at) == {(("job", "penpot-assets-copy"),)}, "5 % per run: each passes the guard, the day does not"
+    assert not firing(rule, runs(lambda t: 400, lambda t: 1 if (t - start) % 7200 == 0 else 0), at), "Penpot's garbage collection"
+    assert not firing(rule, runs(lambda t: 30, lambda t: 5 if t == at else 0), at), "under 20 objects"
+    assert not firing(rule, [], at)
+    script = (ROOT / "services/penpot/assets-backup.yaml").read_text()
+    for metric in ("homelab_penpot_assets_copy_removed_objects", "homelab_penpot_assets_copy_copy_objects"):
+        assert metric in script and metric in rule["expr"], metric
+    assert 'job="penpot-assets-copy"' in script
+    # PenpotAssetsCopyFiguresMissing (review round 4): no figure for 3 hours plus its hour, once Penpot runs; silent while
+    # a run sends one, and before Penpot is deployed.
+    missing = rules["PenpotAssetsCopyFiguresMissing"]
+    assert missing["labels"] == {"severity": "warning"} and missing["for"] == "1h"
+    backend = ({"__name__": "kube_deployment_spec_replicas", "namespace": "penpot", "deployment": "penpot-backend"},
+               [(t, 1.0) for t in range(start - 6 * 3600, at + 1, 60)])
+    sent = ({"__name__": "homelab_penpot_assets_copy_source_objects", **job}, [(t, 400.0) for t in range(start, at + 1, 3600)])
+    assert firing(missing, [backend], at), "nothing arrives while Penpot runs"
+    assert not firing(missing, [backend, sent], at), "an hourly figure"
+    assert not firing(missing, [], at), "Penpot not deployed"
+    last = ({"__name__": "homelab_penpot_assets_copy_source_objects", **job}, [(at - 3 * 3600 - 30 * 60, 400.0)])
+    assert not firing(missing, [backend, last], at), "the last figure 3.5 hours ago: within the 3 hours plus the hour"
+    assert "homelab_penpot_assets_copy_source_objects" in script
 
 
 def disk_rules():
@@ -1689,6 +1733,7 @@ def main():
     memory_dashboards()
     workstation_rules()
     disk_rules()
+    penpot_removal_rule()
     fixture_rules()
     ci_metrics()
     ci_regressions()
@@ -1821,7 +1866,21 @@ def charts_and_collectors():
     pp_keep = re.search(r'prometheus.relabel "penpot".*?regex\s*=\s*"([^"]+)"', cluster, re.S).group(1)
     assert '"penpot-backend.penpot.svc:6060"' in cluster and re.fullmatch(pp_keep, "up") and "timing" not in pp_keep
     pp_rules = {r["alert"]: r for r in rules if r["alert"].startswith("Penpot")}
-    assert set(pp_rules) == {"PenpotMetricsMissing"} and 'deployment="penpot-backend"' in pp_rules["PenpotMetricsMissing"]["expr"]
+    assert set(pp_rules) == {"PenpotMetricsMissing", "PenpotAssetsCopyStale", "PenpotAssetsVerifyStale", "PenpotAssetsVerifyFailed",
+                             "PenpotAssetsCopySuspended", "PenpotAssetsCopyUnobserved", "PenpotAssetsRemovalsHigh",
+                             "PenpotAssetsCopyFiguresMissing"}, sorted(pp_rules)
+    assert 'deployment="penpot-backend"' in pp_rules["PenpotMetricsMissing"]["expr"]
+    # The assets copy (#685, services/penpot/assets-backup.yaml): hourly, stale after three schedules; the daily check
+    # after a day and two hours; a failed check while its Job is kept; neither fires before Penpot is deployed.
+    assert "> 10800" in pp_rules["PenpotAssetsCopyStale"]["expr"] and "> 93600" in pp_rules["PenpotAssetsVerifyStale"]["expr"]
+    for name, cronjob in (("PenpotAssetsCopyStale", "penpot-assets-copy"), ("PenpotAssetsVerifyStale", "penpot-assets-verify")):
+        expr = pp_rules[name]["expr"]
+        assert expr.count(f'cronjob="{cronjob}"') == 4 and "kube_cronjob_created" in expr and "kube_cronjob_spec_suspend" in expr, name
+    assert 'job_name=~"penpot-assets-verify-.+"' in pp_rules["PenpotAssetsVerifyFailed"]["expr"]
+    assert 'deployment="penpot-backend"' in pp_rules["PenpotAssetsCopyUnobserved"]["expr"]
+    schedules = {d["metadata"]["name"]: d["spec"]["schedule"] for d in yaml.safe_load_all((ROOT / "services/penpot/assets-backup.yaml").read_text())
+                 if d["kind"] == "CronJob"}
+    assert schedules == {"penpot-assets-copy": "20 * * * *", "penpot-assets-verify": "40 4 * * *"}, "the thresholds assume these schedules"
     for moved in ('prometheus.exporter.snmp "switch"', 'prometheus.scrape "pfsense"', 'prometheus.scrape "edge"', 'prometheus.exporter.blackbox "net"'):
         assert moved in infra and moved not in cluster, moved
     in_cluster = set(re.findall(r'name\s*=\s*"([^"]+)"\s*\n\s*address\s*=\s*"([^"]+)"', cluster))

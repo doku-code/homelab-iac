@@ -1,0 +1,292 @@
+---
+# The disposable databases of Penpot's procedures (docs/guides/penpot.md): a role and a database of the same name,
+# created for one run and dropped at its end, pass or fail. Never the database penpot: the name is one of two fixed
+# names and anything else is refused here.
+#   penpot_compat   the compatibility check before the first sync (#683, make penpot-compat; runbook step 8)
+#   penpot_restore  the restore exercise (#685, make penpot-restore-exercise): the database penpot as the restore
+#                   drill read it back from pgBackRest, loaded from that dump
+# On the current primary only, through the local socket as the postgres OS user, the same access as
+# make postgresql-configure.
+#
+# penpot_scratch_action:
+#   create  the role (LOGIN, member of the application group, so the existing rule "hostssl sameuser +app" from the
+#           k3s nodes admits it to its own database and to nothing else; no pg_hba change) with the password in
+#           PENPOT_SCRATCH_DB_PASSWORD (a throwaway value the target generates and never stores), and its database
+#           (UTF8, owned by it, closed to every other role)
+#   load    penpot_restore only: the dump penpot_scratch_dump (a pg_dump custom archive the restore drill fetched to
+#           .local/penpot-restore/ on the controller) copied to the primary, restored into the database with every
+#           object owned by the role (--no-owner --role), the copy removed again, pass or fail; then an inventory of
+#           the file penpot_scratch_file (its id, revision and pages, its images and the storage objects behind them)
+#           written to penpot_scratch_inventory on the controller, for the checks of the exercise
+#   drop    the database (its open connections ended first) and the role; nothing else
+# The primary is the one the members that answer name alike, and it must answer itself (roles/pgbackrest/tasks/
+# primary.yml): never the first name in the inventory.
+- name: A disposable database of a Penpot procedure
+  hosts: postgresql
+  become: true
+  gather_facts: false
+  # A member that fails a check stops the play for all (review of #685, round 4): never a load that goes on without a
+  # replica short of space, which would then receive the database by streaming all the same.
+  any_errors_fatal: true
+  vars_files:
+    - ../roles/patroni_postgresql/defaults/main.yml  # postgresql_app_group and patroni_data_mount, from the role
+  vars:
+    penpot_scratch_action: ""
+    penpot_scratch_name: ""
+    penpot_scratch_dump: ""
+    penpot_scratch_file: ""
+    penpot_scratch_inventory: ""
+    penpot_scratch_remote_dump: "{{ patroni_data_mount }}/{{ penpot_scratch_name }}.dump"
+    # Room the load needs on the members' data disk (the dump's copy and the database share it, patroni_data_mount):
+    # the restored database counted as penpot_scratch_space_factor times the custom-format dump (compressed; Penpot's
+    # tables and their indexes come back larger, about 3 to 5 times for its JSON and blobs), plus the WAL the load writes
+    # (archived to doku-pg-backup and replayed by each replica, whose disk receives the same database), plus a fixed
+    # headroom, so that the exercise never fills the disk of the live cluster. The primary also holds the dump's copy.
+    penpot_scratch_space_factor: 10
+    penpot_scratch_space_headroom: 2147483648  # 2 GiB
+  tasks:
+    - name: Refuse an unknown action or another database
+      ansible.builtin.assert:
+        that:
+          - penpot_scratch_action in ['create', 'load', 'drop']
+          - penpot_scratch_name in ['penpot_compat', 'penpot_restore']
+          - penpot_scratch_action != 'load' or penpot_scratch_name == 'penpot_restore'
+        fail_msg: >-
+          penpot_scratch_action is create, load or drop; the database is penpot_compat or penpot_restore only (never
+          penpot), and only penpot_restore is loaded
+      run_once: true
+
+    - name: Require the throwaway password for a creation
+      ansible.builtin.assert:
+        that:
+          - lookup('ansible.builtin.env', 'PENPOT_SCRATCH_DB_PASSWORD') | length >= 32
+        fail_msg: "Set PENPOT_SCRATCH_DB_PASSWORD (>= 32 characters; the make target generates it)"
+      run_once: true
+      no_log: true
+      when: penpot_scratch_action == 'create'
+
+    - name: Require the dump, the file to inventory and where the inventory goes, under .local/penpot-restore/
+      ansible.builtin.assert:
+        that:
+          - penpot_scratch_dump is match('^/.+/\\.local/penpot-restore/[^/]+\\.dump$')
+          - penpot_scratch_inventory is match('^/.+/\\.local/penpot-restore/[^/]+\\.json$')
+          - (penpot_scratch_dump ~ ' ' ~ penpot_scratch_inventory) is not search('(^|/)\\.\\.(/|$)')
+          - penpot_scratch_file | length > 0
+          - lookup('ansible.builtin.fileglob', penpot_scratch_dump) | length > 0
+        fail_msg: >-
+          load needs penpot_scratch_dump (an existing .dump under .local/penpot-restore/), penpot_scratch_inventory (a
+          .json there) and penpot_scratch_file (the synthetic file's name)
+      run_once: true
+      delegate_to: localhost
+      become: false
+      when: penpot_scratch_action == 'load'
+
+    - name: Reach this member
+      ansible.builtin.ping:
+      register: penpot_scratch_reach
+      ignore_unreachable: true
+
+    - name: Pass over a member that cannot be reached
+      ansible.builtin.meta: end_host
+      when: penpot_scratch_reach.unreachable | default(false)
+
+    - name: Find the primary (each member that answers says who it is)
+      ansible.builtin.include_tasks: ../roles/pgbackrest/tasks/primary.yml
+
+    - name: Require one primary, named alike by every member that answered, and reachable
+      ansible.builtin.assert:
+        that:
+          - pgbackrest_leaders | length == 1
+          - pgbackrest_unsure | length == 0
+          - pgbackrest_leaders[0] in groups['postgresql']
+          - pgbackrest_leaders[0] in pgbackrest_answered
+        fail_msg: >-
+          The members that answered ({{ pgbackrest_answered | join(', ') or 'none' }}) name
+          {{ pgbackrest_leaders | length }} primary ({{ pgbackrest_leaders | join(', ') }}), or the primary did not answer
+      run_once: true
+
+    - name: Create the role
+      community.postgresql.postgresql_user:
+        login_unix_socket: /var/run/postgresql
+        login_db: postgres
+        name: "{{ penpot_scratch_name }}"
+        password: "{{ lookup('ansible.builtin.env', 'PENPOT_SCRATCH_DB_PASSWORD') }}"
+        role_attr_flags: LOGIN,NOSUPERUSER,NOCREATEDB,NOCREATEROLE,NOREPLICATION
+      become_user: postgres
+      no_log: true
+      when: penpot_scratch_action == 'create' and inventory_hostname == pgbackrest_leaders[0]
+
+    - name: Mark it as an application login
+      community.postgresql.postgresql_membership:
+        login_unix_socket: /var/run/postgresql
+        login_db: postgres
+        groups: ["{{ postgresql_app_group }}"]
+        target_roles: ["{{ penpot_scratch_name }}"]
+      become_user: postgres
+      when: penpot_scratch_action == 'create' and inventory_hostname == pgbackrest_leaders[0]
+
+    - name: Create its database
+      community.postgresql.postgresql_db:
+        login_unix_socket: /var/run/postgresql
+        name: "{{ penpot_scratch_name }}"
+        owner: "{{ penpot_scratch_name }}"
+        encoding: UTF8
+      become_user: postgres
+      when: penpot_scratch_action == 'create' and inventory_hostname == pgbackrest_leaders[0]
+
+    - name: Close the database to every other role
+      community.postgresql.postgresql_privs:
+        login_unix_socket: /var/run/postgresql
+        login_db: "{{ penpot_scratch_name }}"
+        type: database
+        objs: "{{ penpot_scratch_name }}"
+        privs: CONNECT,TEMPORARY
+        roles: PUBLIC
+        state: absent
+      become_user: postgres
+      when: penpot_scratch_action == 'create' and inventory_hostname == pgbackrest_leaders[0]
+
+    - name: Measure the dump
+      ansible.builtin.stat:
+        path: "{{ penpot_scratch_dump }}"
+      register: penpot_scratch_dump_stat
+      run_once: true
+      delegate_to: localhost
+      become: false
+      when: penpot_scratch_action == 'load'
+
+    - name: Read the free space of the data disk on every member that answered
+      ansible.builtin.command:
+        argv: [df, -P, -B1, --output=avail, "{{ patroni_data_mount }}"]
+      register: penpot_scratch_free
+      changed_when: false
+      when: penpot_scratch_action == 'load'
+
+    # Before anything is copied, once over every member of the cluster (not each member for itself): each needs room for
+    # the restored database and its WAL, the primary for the dump's copy too. A member that did not answer, or whose
+    # figure is missing, refuses the load: it would receive the database by streaming without its disk being measured.
+    - name: Require room for the load on every member's data disk
+      ansible.builtin.assert:
+        that:
+          - hostvars[item].penpot_scratch_free.stdout_lines is defined
+          - >-
+            (hostvars[item].penpot_scratch_free.stdout_lines[-1] | trim | int) >
+            (penpot_scratch_dump_stat.stat.size | int) * (penpot_scratch_space_factor | int
+            + (1 if item == pgbackrest_leaders[0] else 0)) + (penpot_scratch_space_headroom | int)
+        fail_msg: >-
+          {{ item }}: {{ (((hostvars[item].penpot_scratch_free.stdout_lines | default(['0']))[-1] | trim | int) / 1073741824) | round(1) }}
+          GiB free on {{ patroni_data_mount }} (0 when it did not answer); the load of a
+          {{ ((penpot_scratch_dump_stat.stat.size | int) / 1048576) | round(1) }} MiB dump needs {{ penpot_scratch_space_factor }}
+          times it and 2 GiB on every member: nothing was copied
+      loop: "{{ groups['postgresql'] }}"
+      run_once: true
+      when: penpot_scratch_action == 'load'
+
+    - name: Load the dump and inventory the synthetic file
+      when: penpot_scratch_action == 'load' and inventory_hostname == pgbackrest_leaders[0]
+      block:
+        - name: Copy the dump to the primary, readable by postgres only
+          ansible.builtin.copy:
+            src: "{{ penpot_scratch_dump }}"
+            dest: "{{ penpot_scratch_remote_dump }}"
+            owner: postgres
+            group: postgres
+            mode: "0600"
+
+        - name: Read the primary's free space again, the dump's copy on it
+          ansible.builtin.command:
+            argv: [df, -P, -B1, --output=avail, "{{ patroni_data_mount }}"]
+          register: penpot_scratch_free_after
+          changed_when: false
+
+        - name: Require room for the restored database before pg_restore
+          ansible.builtin.assert:
+            that: >-
+              (penpot_scratch_free_after.stdout_lines[-1] | trim | int) >
+              (penpot_scratch_dump_stat.stat.size | int) * (penpot_scratch_space_factor | int) + (penpot_scratch_space_headroom | int)
+            fail_msg: >-
+              {{ ((penpot_scratch_free_after.stdout_lines[-1] | trim | int) / 1073741824) | round(1) }} GiB free on
+              {{ patroni_data_mount }} after the copy: not enough for the restore; the copy is removed
+
+        # --no-owner --role: every object is created by, and belongs to, the scratch role, never penpot (which owns the
+        # objects in the dump). --exit-on-error: a partial load fails the exercise instead of passing on half a schema.
+        # The schema has no extension (Penpot's migration 0152 dropped the last) and plpgsql functions only, which the
+        # role may create in its own database.
+        - name: Restore the dump into {{ penpot_scratch_name }}
+          ansible.builtin.command:
+            argv: [pg_restore, --no-owner, --no-privileges, "--role={{ penpot_scratch_name }}", --exit-on-error,
+                   --host=/var/run/postgresql, "--dbname={{ penpot_scratch_name }}", "{{ penpot_scratch_remote_dump }}"]
+          become_user: postgres
+          changed_when: true
+
+        # Read only. The file is found by name among the files not deleted; more than one or none fails the exercise
+        # (the synthetic file must have a name no other file holds).
+        - name: Read the synthetic file, its images and their storage objects
+          ansible.builtin.command:
+            argv:
+              - psql
+              - -X
+              - -At
+              - --host=/var/run/postgresql
+              - "--dbname={{ penpot_scratch_name }}"
+              - -v
+              - ON_ERROR_STOP=1
+              - -v
+              - "name={{ penpot_scratch_file }}"
+              - -c
+              - >-
+                SELECT json_build_object(
+                  'files', (SELECT count(*) FROM file WHERE name = :'name' AND deleted_at IS NULL),
+                  'file', (SELECT json_build_object('id', f.id, 'revn', f.revn, 'team',
+                             (SELECT t.name FROM project p JOIN team t ON t.id = p.team_id WHERE p.id = f.project_id))
+                           FROM file f WHERE f.name = :'name' AND f.deleted_at IS NULL LIMIT 1),
+                  'media', (SELECT coalesce(json_agg(json_build_object('id', m.id, 'name', m.name, 'media', m.media_id,
+                              'size', s.size, 'backend', s.backend) ORDER BY m.name, m.id), '[]')
+                            FROM file f JOIN file_media_object m ON m.file_id = f.id AND m.deleted_at IS NULL
+                            LEFT JOIN storage_object s ON s.id = m.media_id AND s.deleted_at IS NULL
+                            WHERE f.name = :'name' AND f.deleted_at IS NULL),
+                  'storage_objects', (SELECT count(*) FROM storage_object WHERE deleted_at IS NULL),
+                  'storage_backends', (SELECT coalesce(json_agg(DISTINCT backend), '[]') FROM storage_object
+                                       WHERE deleted_at IS NULL))
+          become_user: postgres
+          register: penpot_scratch_read
+          changed_when: false
+
+        - name: Write the inventory on the controller
+          ansible.builtin.copy:
+            content: "{{ penpot_scratch_read.stdout | from_json | to_nice_json }}\n"
+            dest: "{{ penpot_scratch_inventory }}"
+            mode: "0600"
+          delegate_to: localhost
+          become: false
+
+        - name: Show what the restored database holds of the synthetic file
+          ansible.builtin.debug:
+            msg: >-
+              {{ penpot_scratch_name }}: {{ (penpot_scratch_read.stdout | from_json).files }} file named as the
+              synthetic one, {{ (penpot_scratch_read.stdout | from_json).media | length }} image(s) on it,
+              {{ (penpot_scratch_read.stdout | from_json).storage_objects }} storage objects in all
+
+      always:
+        - name: Remove the dump from the primary
+          ansible.builtin.file:
+            path: "{{ penpot_scratch_remote_dump }}"
+            state: absent
+
+    - name: Drop the database, ending its connections
+      community.postgresql.postgresql_db:
+        login_unix_socket: /var/run/postgresql
+        name: "{{ penpot_scratch_name }}"
+        state: absent
+        force: true
+      become_user: postgres
+      when: penpot_scratch_action == 'drop' and inventory_hostname == pgbackrest_leaders[0]
+
+    - name: Drop the role
+      community.postgresql.postgresql_user:
+        login_unix_socket: /var/run/postgresql
+        login_db: postgres
+        name: "{{ penpot_scratch_name }}"
+        state: absent
+      become_user: postgres
+      when: penpot_scratch_action == 'drop' and inventory_hostname == pgbackrest_leaders[0]

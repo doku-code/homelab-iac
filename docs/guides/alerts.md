@@ -249,6 +249,12 @@ A rule on a series that is gone is silent, not firing. `KubernetesMetricsSourceM
 | `OpenProjectWorkerUnavailable` | no |
 | `OpenProjectSeederFailed` | no |
 | `PenpotMetricsMissing` | no (it asks for the Deployment first) |
+| `PenpotAssetsCopyStale` | no |
+| `PenpotAssetsVerifyStale` | no |
+| `PenpotAssetsVerifyFailed` | no |
+| `PenpotAssetsCopySuspended` | no |
+| `PenpotAssetsCopyUnobserved` | no (it asks for the Deployment first) |
+| `PenpotAssetsCopyFiguresMissing` | no (it asks for the Deployment first) |
 | `VolumeAlmostFull` | yes (kubelet) |
 | `CiliumAgentDown` | yes (Cilium) |
 | `CiliumNodeUnreachable` | yes (Cilium) |

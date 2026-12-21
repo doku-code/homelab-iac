@@ -1845,10 +1845,15 @@ postgresql-backup-info:
 # newest backup and its marker on the primary, restores with the read-only key, checks, removes data and secrets.
 #   scripts/secrets.py run /postgresql -- make postgresql-restore-drill POSTGRESQL_RESTORE_DRILL_APPROVED=yes DISPOSABLE_NAME=lab-disp-0N
 # POSTGRESQL_RESTORE_TARGET="2026-12-06 10:00:00+00" recovers to that time instead (point in time).
+# POSTGRESQL_RESTORE_DUMP_DATABASE and POSTGRESQL_RESTORE_DUMP_DEST (set by an application's restore exercise, e.g.
+# penpot-restore-exercise): that database dumped from the restored copy to a .dump file under .local/.
 POSTGRESQL_RESTORE_TARGET ?=
+POSTGRESQL_RESTORE_DUMP_DATABASE ?=
+POSTGRESQL_RESTORE_DUMP_DEST ?=
 postgresql-restore-drill:
 	@test "$(POSTGRESQL_RESTORE_DRILL_APPROVED)" = yes || (echo "Approve the restore drill into the disposable VM with POSTGRESQL_RESTORE_DRILL_APPROVED=yes" >&2; exit 1)
 	@case "$(DISPOSABLE_NAME)" in lab-disp-0[1-4]) ;; *) echo "DISPOSABLE_NAME is the disposable VM to restore into: lab-disp-01..04 (make disposable-vm-up)" >&2; exit 1;; esac
+	@case '$(POSTGRESQL_RESTORE_DUMP_DATABASE)$(POSTGRESQL_RESTORE_DUMP_DEST)' in *[!a-zA-Z0-9_./-]*) echo "POSTGRESQL_RESTORE_DUMP_DATABASE and _DEST: a database name and a path under .local/" >&2; exit 1;; esac
 	@case '$(POSTGRESQL_RESTORE_TARGET)' in ''|[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]\ [0-9][0-9]:[0-9][0-9]:[0-9][0-9][+-][0-9][0-9]) ;; *) echo "POSTGRESQL_RESTORE_TARGET is empty or a time like 2026-12-06 10:00:00+00" >&2; exit 1;; esac
 	@test -f ".local/disposable/$(DISPOSABLE_NAME)/inventory.json" || { echo "No .local/disposable/$(DISPOSABLE_NAME)/inventory.json: make disposable-vm-up first" >&2; exit 1; }
 	@for v in $(POSTGRESQL_DRILL_SECRETS); do test -n "$${!v:-}" || { echo "Set $$v in the environment (store path /postgresql, or the recovery bundle for the key-recovery run)" >&2; exit 1; }; done
@@ -1856,7 +1861,7 @@ postgresql-restore-drill:
 	@$(POSTGRESQL_INVENTORY); \
 	$(POSTGRESQL_DRILL_ENV_FILTER); \
 	ANSIBLE_HOST_KEY_CHECKING=True $(ANSIBLE) -i "$$inventory" -i ".local/disposable/$(DISPOSABLE_NAME)/inventory.json" \
-	  ansible/playbooks/restore-drill-postgresql.yml -e '{"drill_target_time": "$(POSTGRESQL_RESTORE_TARGET)"}'
+	  ansible/playbooks/restore-drill-postgresql.yml -e '{"drill_target_time": "$(POSTGRESQL_RESTORE_TARGET)", "drill_dump_database": "$(POSTGRESQL_RESTORE_DUMP_DATABASE)", "drill_dump_dest": "$(POSTGRESQL_RESTORE_DUMP_DEST)"}'
 
 # ─────────────────────────────────────────────
 # Lean observability (TASK-020): Prometheus, Loki and Grafana on k3s, Alloy as the only collector (one in
@@ -3479,11 +3484,12 @@ openproject-status:
 PENPOT_CHART_VERSION := 1.17.0
 PENPOT_REPO := https://helm.penpot.app
 PENPOT_URL ?= https://penpot.doku-lab.net
-# Store paths: /penpot (secret key, Valkey password, local administrator's password; the Garage key written by
-# garage-buckets-apply), /postgresql (the database role's password) and /authentik (the OIDC client secret,
-# make authentik-secrets).
+# Store paths: /penpot (secret key, Valkey password, local administrator's password; the Garage keys penpot-assets and
+# penpot-assets-read written by garage-buckets-apply), /postgresql (the database role's password) and /authentik (the
+# OIDC client secret, make authentik-secrets).
 PENPOT_SECRET_INPUTS := PENPOT_SECRET_KEY PENPOT_VALKEY_PASSWORD PG_APP_PENPOT_PASSWORD \
-  PENPOT_ASSETS_ACCESS_KEY_ID PENPOT_ASSETS_SECRET_ACCESS_KEY SSO_PENPOT_CLIENT_SECRET
+  PENPOT_ASSETS_ACCESS_KEY_ID PENPOT_ASSETS_SECRET_ACCESS_KEY SSO_PENPOT_CLIENT_SECRET \
+  PENPOT_ASSETS_READ_ACCESS_KEY_ID PENPOT_ASSETS_READ_SECRET_ACCESS_KEY
 # The compatibility check's disposable database and role (penpot-compat): never penpot.
 PENPOT_COMPAT_DATABASE ?= penpot_compat
 # The local administrator (penpot-admin). Its address must be one no Authentik account holds: Penpot matches an OIDC
@@ -3493,8 +3499,28 @@ PENPOT_ADMIN_EMAIL ?=
 PENPOT_ADMIN_NAME ?= Penpot administrator
 PENPOT_ADMIN_ACTION ?= create
 PENPOT_ONEOFF := $(VENV)/bin/python scripts/penpot-oneoff.py
+# The restore exercise (#685, penpot-restore-exercise): its throwaway names, checked by scripts/penpot-restore.py guard
+# (never penpot, penpot-assets or the namespace penpot), the assets' source (bucket: a read-only copy of the live bucket
+# taken now; copy: the copy on backup-pool, services/penpot/assets-backup.yaml), an optional recovery point for the
+# assets copy (UTC YYYY-MM-DDTHHMMSSZ: what was removed since then comes back too), the local port of the port-forward,
+# an optional point in time for the database (empty: the newest backup), and PENPOT_RESTORE_HOLD=yes to keep everything
+# until Enter is pressed, for the browser checks.
+PENPOT_RESTORE_DATABASE ?= penpot_restore
+PENPOT_RESTORE_NAMESPACE ?= penpot-restore
+PENPOT_RESTORE_BUCKET ?= penpot-restore
+PENPOT_RESTORE_ASSETS_FROM ?= copy
+PENPOT_RESTORE_ASSETS_POINT ?=
+PENPOT_RESTORE_PORT ?= 9001
+PENPOT_RESTORE_TARGET ?=
+PENPOT_RESTORE_HOLD ?=
+PENPOT_RESTORE := $(VENV)/bin/python scripts/penpot-restore.py
+# From the store: /penpot (the live secret key, the read-only key penpot-assets-read), /garage (the admin token, for the
+# throwaway bucket and key), /postgresql (the drill's read-only key and passphrase); the test identity's address and
+# password from wherever the lead keeps them.
+PENPOT_RESTORE_INPUTS := PENPOT_SECRET_KEY PENPOT_ASSETS_READ_ACCESS_KEY_ID PENPOT_ASSETS_READ_SECRET_ACCESS_KEY GARAGE_ADMIN_TOKEN \
+  PENPOT_RESTORE_TEST_EMAIL PENPOT_RESTORE_TEST_PASSWORD $(POSTGRESQL_DRILL_SECRETS)
 
-.PHONY: penpot-check penpot-render penpot-secrets-init penpot-secrets penpot-compat penpot-compat-drop penpot-deploy penpot-admin penpot-status
+.PHONY: penpot-check penpot-render penpot-secrets-init penpot-secrets penpot-compat penpot-compat-drop penpot-deploy penpot-admin penpot-status penpot-restore-exercise penpot-restore-cleanup penpot-assets-copy-init
 
 # Offline: pins, values, route, Secrets wiring, network policies, the one-off manifests and the Make targets; checks
 # the committed rendering of the chart (tests/fixtures/penpot/rendered.yaml), and renders the pinned chart again where
@@ -3518,7 +3544,8 @@ penpot-secrets-init:
 	scripts/ensure-secrets.py /penpot PENPOT_VALKEY_PASSWORD
 	scripts/ensure-secrets.py --mixed /penpot PENPOT_ADMIN_PASSWORD
 
-# Writes the five Secrets services/penpot/values.yaml and access.yaml name, in the namespace penpot, from the
+# Writes the six Secrets services/penpot/values.yaml, access.yaml and assets-backup.yaml name (penpot-assets-read: the
+# read-only key of the assets copy, #685), in the namespace penpot, from the
 # environment only; values never on a command line or in the output (printf is a shell builtin; kubectl reads them
 # from a file descriptor). Only the names are printed.
 #   scripts/secrets.py run /penpot /postgresql /authentik -- make penpot-secrets PENPOT_SECRETS_APPROVED=yes
@@ -3539,11 +3566,13 @@ penpot-secrets:
 	    --from-env-file=<(printf 'access-key-id=%s\nsecret-access-key=%s\n' "$$PENPOT_ASSETS_ACCESS_KEY_ID" "$$PENPOT_ASSETS_SECRET_ACCESS_KEY") | $$k apply -f - >/dev/null; \
 	  $$k create secret generic penpot-oidc --dry-run=client -o yaml \
 	    --from-env-file=<(printf 'client-id=penpot\nclient-secret=%s\n' "$$SSO_PENPOT_CLIENT_SECRET") | $$k apply -f - >/dev/null; \
-	  echo "secrets penpot-secrets penpot-database penpot-valkey penpot-s3 penpot-oidc applied in penpot"
+	  $$k create secret generic penpot-assets-read --dry-run=client -o yaml \
+	    --from-env-file=<(printf 'access-key-id=%s\nsecret-access-key=%s\n' "$$PENPOT_ASSETS_READ_ACCESS_KEY_ID" "$$PENPOT_ASSETS_READ_SECRET_ACCESS_KEY") | $$k apply -f - >/dev/null; \
+	  echo "secrets penpot-secrets penpot-database penpot-valkey penpot-s3 penpot-oidc penpot-assets-read applied in penpot"
 
 # The operator's condition before the first sync (#695): Penpot 2.20.0's migrations and start-up against the shared
 # PostgreSQL 18 and against Valkey 9.1, on disposable resources only (runbook step 8). In order:
-#   1. the disposable role and database penpot_compat on the primary (ansible/playbooks/penpot-compat-database.yml),
+#   1. the disposable role and database penpot_compat on the primary (ansible/playbooks/penpot-scratch-database.yml),
 #      with a throwaway password generated here and never stored;
 #   2. the namespace penpot-compat with three Secrets of throwaway values (secret key, database, Valkey: no Garage key,
 #      no OIDC client), its own Valkey and the backend Deployment the chart renders, as a one-off
@@ -3562,7 +3591,7 @@ penpot-compat:
 	@$(POSTGRESQL_INVENTORY); set -euo pipefail; \
 	  manifests="$$(mktemp)"; logs="$(CURDIR)/.local/penpot-compat/backend-$$(date -u +%Y%m%dT%H%M%SZ).log"; mkdir -p "$(CURDIR)/.local/penpot-compat"; \
 	  k="kubectl --context doku-lab -n penpot-compat"; \
-	  database() { ANSIBLE_HOST_KEY_CHECKING=True $(ANSIBLE) -i "$$inventory" ansible/playbooks/penpot-compat-database.yml -e penpot_compat_action=$$1; }; \
+	  database() { ANSIBLE_HOST_KEY_CHECKING=True $(ANSIBLE) -i "$$inventory" ansible/playbooks/penpot-scratch-database.yml -e penpot_scratch_name=$(PENPOT_COMPAT_DATABASE) -e penpot_scratch_action=$$1; }; \
 	  cleanup() { rc=$$?; set +e; \
 	    $$k logs deployment/penpot-compat-backend --tail=-1 > "$$logs" 2>&1 && echo "penpot-compat: the backend's log is in $$logs"; \
 	    if kubectl --context doku-lab delete namespace penpot-compat --ignore-not-found --wait=true --timeout=300s >/dev/null; then \
@@ -3574,14 +3603,14 @@ penpot-compat:
 	  helm template penpot penpot --repo $(PENPOT_REPO) --version $(PENPOT_CHART_VERSION) -n penpot -f services/penpot/values.yaml \
 	    --show-only templates/backend-deployment.yml | $(PENPOT_ONEOFF) compat > "$$manifests"; \
 	  gen() { $(VENV)/bin/python -c 'import secrets; print(secrets.token_hex(32))'; }; \
-	  PENPOT_COMPAT_DB_PASSWORD="$$(gen)"; export PENPOT_COMPAT_DB_PASSWORD; key="$$(gen)$$(gen)"; valkey="$$(gen)"; \
+	  PENPOT_SCRATCH_DB_PASSWORD="$$(gen)"; export PENPOT_SCRATCH_DB_PASSWORD; key="$$(gen)$$(gen)"; valkey="$$(gen)"; \
 	  trap cleanup EXIT; \
 	  database create; \
 	  kubectl --context doku-lab create namespace penpot-compat --dry-run=client -o yaml | kubectl --context doku-lab apply -f - >/dev/null; \
 	  $$k create secret generic penpot-secrets --dry-run=client -o yaml \
 	    --from-env-file=<(printf 'secret-key=%s\n' "$$key") | $$k apply -f - >/dev/null; \
 	  $$k create secret generic penpot-database --dry-run=client -o yaml \
-	    --from-env-file=<(printf 'uri=postgresql://192.168.0.60:5432/$(PENPOT_COMPAT_DATABASE)?sslmode=require\nusername=$(PENPOT_COMPAT_DATABASE)\npassword=%s\n' "$$PENPOT_COMPAT_DB_PASSWORD") | $$k apply -f - >/dev/null; \
+	    --from-env-file=<(printf 'uri=postgresql://192.168.0.60:5432/$(PENPOT_COMPAT_DATABASE)?sslmode=require\nusername=$(PENPOT_COMPAT_DATABASE)\npassword=%s\n' "$$PENPOT_SCRATCH_DB_PASSWORD") | $$k apply -f - >/dev/null; \
 	  $$k create secret generic penpot-valkey --dry-run=client -o yaml \
 	    --from-env-file=<(printf 'password=%s\nuri=redis://:%s@penpot-valkey:6379/0\n' "$$valkey" "$$valkey") | $$k apply -f - >/dev/null; \
 	  echo "secrets penpot-secrets penpot-database penpot-valkey applied in penpot-compat (throwaway values)"; \
@@ -3597,7 +3626,151 @@ penpot-compat:
 penpot-compat-drop:
 	@test "$(PENPOT_COMPAT_APPROVED)" = yes || (echo "Approve dropping the disposable database penpot_compat with PENPOT_COMPAT_APPROVED=yes" >&2; exit 1)
 	@if [ ! -x "$(ANSIBLE)" ]; then $(MAKE) setup-controller; fi
-	@$(POSTGRESQL_INVENTORY); ANSIBLE_HOST_KEY_CHECKING=True $(ANSIBLE) -i "$$inventory" ansible/playbooks/penpot-compat-database.yml -e penpot_compat_action=drop
+	@$(POSTGRESQL_INVENTORY); ANSIBLE_HOST_KEY_CHECKING=True $(ANSIBLE) -i "$$inventory" ansible/playbooks/penpot-scratch-database.yml -e penpot_scratch_name=penpot_compat -e penpot_scratch_action=drop
+
+# The restore exercise (#685; docs/guides/penpot.md, "Backup and recovery"): Penpot's database from pgBackRest and its
+# assets from the live bucket's read-only copy, restored into throwaway resources only, a throwaway Penpot pointed at
+# both, the synthetic file checked. In order, each step timed:
+#   1. the restore drill (postgresql-restore-drill, into the disposable VM DISPOSABLE_NAME: make disposable-vm-up first,
+#      disposable-vm-down after) restores the newest backup, or PENPOT_RESTORE_TARGET, and dumps the database penpot
+#      from that restored copy to .local/penpot-restore/; nothing is read from the live database;
+#   2. the role and database penpot_restore on the primary, the dump loaded into it, the synthetic file inventoried
+#      (ansible/playbooks/penpot-scratch-database.yml);
+#   3. the throwaway bucket and key penpot-restore (scripts/penpot-restore.py bucket-create), the namespace
+#      penpot-restore with its Secrets (the live secret key from the store, the throwaway database, Valkey and bucket),
+#      the assets copied into the bucket by the Job of services/penpot/restore-copy.yaml (source: the live bucket, read
+#      with the read-only key penpot-assets-read);
+#   4. the restored Penpot (backend, frontend, Valkey; scripts/penpot-restore.py manifests) until ready;
+#   5. a port-forward to its frontend on localhost:PENPOT_RESTORE_PORT and the API checks of the synthetic file
+#      (scripts/penpot-restore.py check, against .local/penpot-restore/expect.json); with PENPOT_RESTORE_HOLD=yes it
+#      then waits for Enter, for the browser checks of the guide;
+#   always, pass or fail: the logs saved to .local/penpot-restore/, the namespace and the volume penpot-restore-copy
+#   removed, the bucket emptied and removed with its key, the database and role dropped, the dump and the inventory
+#   deleted; a failure exits 1 after that.
+# Never writes to the database penpot, the bucket penpot-assets or the namespace penpot: refused by name before
+# anything runs, and the read-only key cannot write the live bucket.
+#   scripts/secrets.py run /postgresql /penpot /garage -- make penpot-restore-exercise PENPOT_RESTORE_APPROVED=yes \
+#     DISPOSABLE_NAME=lab-disp-0N   (PENPOT_RESTORE_TEST_EMAIL and PENPOT_RESTORE_TEST_PASSWORD in the environment)
+penpot-restore-exercise:
+	@test "$(PENPOT_RESTORE_APPROVED)" = yes || (echo "Approve the restore exercise (throwaway database $(PENPOT_RESTORE_DATABASE), namespace $(PENPOT_RESTORE_NAMESPACE), bucket $(PENPOT_RESTORE_BUCKET)) with PENPOT_RESTORE_APPROVED=yes" >&2; exit 1)
+	@$(PENPOT_RESTORE) guard "$(PENPOT_RESTORE_DATABASE)" "$(PENPOT_RESTORE_NAMESPACE)" "$(PENPOT_RESTORE_BUCKET)"
+	@case "$(PENPOT_RESTORE_ASSETS_FROM)" in bucket|copy) ;; *) echo "PENPOT_RESTORE_ASSETS_FROM is copy (the copy on backup-pool) or bucket (a read-only copy of the live bucket)" >&2; exit 1;; esac
+	@case "$(PENPOT_RESTORE_ASSETS_POINT)" in "") ;; [0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]T[0-9][0-9][0-9][0-9][0-9][0-9]Z) test "$(PENPOT_RESTORE_ASSETS_FROM)" = copy || { echo "PENPOT_RESTORE_ASSETS_POINT is for PENPOT_RESTORE_ASSETS_FROM=copy only" >&2; exit 1; };; *) echo "PENPOT_RESTORE_ASSETS_POINT is empty or UTC YYYY-MM-DDTHHMMSSZ" >&2; exit 1;; esac
+	@case "$(DISPOSABLE_NAME)" in lab-disp-0[1-4]) ;; *) echo "DISPOSABLE_NAME is the disposable VM the drill restores into: lab-disp-01..04 (make disposable-vm-up)" >&2; exit 1;; esac
+	@case "$(PENPOT_RESTORE_PORT)" in [1-9][0-9][0-9][0-9]|[1-5][0-9][0-9][0-9][0-9]) ;; *) echo "PENPOT_RESTORE_PORT is a local port from 1000 to 59999" >&2; exit 1;; esac
+	@test -f .local/penpot-restore/expect.json || { echo "Write .local/penpot-restore/expect.json first: the synthetic file's team, name, pages and images (docs/guides/penpot.md)" >&2; exit 1; }
+	@for v in $(PENPOT_RESTORE_INPUTS); do test -n "$${!v:-}" || { echo "Set $$v in the environment (store paths /postgresql, /penpot and /garage; the test identity's address and password)" >&2; exit 1; }; done
+	@safe='^[A-Za-z0-9._~-]+$$'; for v in PENPOT_SECRET_KEY PENPOT_ASSETS_READ_ACCESS_KEY_ID PENPOT_ASSETS_READ_SECRET_ACCESS_KEY; do \
+	  [[ "$${!v}" =~ $$safe ]] || { echo "$$v: letters, digits and . _ ~ - only (the generators write such values)" >&2; exit 1; }; done
+	@pv="$$(kubectl --context doku-lab get persistentvolume penpot-restore-copy --ignore-not-found -o name)" || { echo "penpot-restore: the cluster's volumes cannot be read" >&2; exit 1; }; \
+	  test -z "$$pv" || { echo "penpot-restore: the volume penpot-restore-copy is left from an earlier run (it keeps its old claim, the new one would stay Pending): make penpot-restore-cleanup PENPOT_RESTORE_APPROVED=yes" >&2; exit 1; }
+	@if [ ! -x "$(ANSIBLE)" ]; then $(MAKE) setup-controller; fi
+	@$(POSTGRESQL_INVENTORY); \
+	  dir="$(CURDIR)/.local/penpot-restore"; run="$$(date -u +%Y%m%dT%H%M%SZ)"; mkdir -p "$$dir"; \
+	  dump="$$dir/penpot-$$run.dump"; facts="$$dir/inventory-$$run.json"; vars="$$dir/vars-$$run.json"; keyfile="$$dir/key-$$run.env"; logs="$$dir/logs-$$run"; \
+	  ns="$(PENPOT_RESTORE_NAMESPACE)"; k="kubectl --context doku-lab -n $$ns"; pf=""; start=$$(date +%s); last=$$start; times=""; \
+	  mark() { now=$$(date +%s); times="$$times$$1 $$((now - last)) s, "; echo "penpot-restore: $$1 took $$((now - last)) s"; last=$$now; }; \
+	  database() { action=$$1; shift; ANSIBLE_HOST_KEY_CHECKING=True $(ANSIBLE) -i "$$inventory" ansible/playbooks/penpot-scratch-database.yml \
+	    -e penpot_scratch_name=$(PENPOT_RESTORE_DATABASE) -e penpot_scratch_action=$$action "$$@"; }; \
+	  cleanup() { rc=$$?; set +e; \
+	    if [ -n "$$pf" ]; then kill "$$pf" 2>/dev/null; fi; \
+	    mkdir -p "$$logs"; for w in deployment/penpot-backend deployment/penpot-frontend job/penpot-restore-copy; do \
+	      $$k logs "$$w" --tail=-1 > "$$logs/$${w#*/}.log" 2>&1; done; echo "penpot-restore: logs in $$logs"; \
+	    if kubectl --context doku-lab delete namespace "$$ns" --ignore-not-found --wait=true --timeout=300s >/dev/null; then echo "penpot-restore: namespace $$ns removed"; \
+	    else echo "penpot-restore: removing the namespace $$ns failed or timed out: make penpot-restore-cleanup PENPOT_RESTORE_APPROVED=yes" >&2; rc=1; fi; \
+	    if kubectl --context doku-lab delete persistentvolume penpot-restore-copy --ignore-not-found --wait=true --timeout=120s >/dev/null; then echo "penpot-restore: volume penpot-restore-copy removed"; \
+	    else echo "penpot-restore: removing the volume penpot-restore-copy failed: make penpot-restore-cleanup PENPOT_RESTORE_APPROVED=yes" >&2; rc=1; fi; \
+	    if ! $(PENPOT_RESTORE) bucket-delete; then echo "penpot-restore: removing the bucket $(PENPOT_RESTORE_BUCKET) failed: make penpot-restore-cleanup PENPOT_RESTORE_APPROVED=yes" >&2; rc=1; fi; \
+	    if out="$$(database drop 2>&1)"; then echo "penpot-restore: database and role $(PENPOT_RESTORE_DATABASE) dropped"; \
+	    else printf '%s\n' "$$out" >&2; echo "penpot-restore: dropping the database $(PENPOT_RESTORE_DATABASE) failed (Ansible's output above): make penpot-restore-cleanup PENPOT_RESTORE_APPROVED=yes" >&2; rc=1; fi; \
+	    rm -f "$$dump" "$$facts" "$$vars" "$$keyfile"; \
+	    echo "penpot-restore: $${times}total $$(( $$(date +%s) - start )) s"; exit $$rc; }; \
+	  trap cleanup EXIT; \
+	  echo "penpot-restore: 1/5 the database penpot from pgBackRest, restored into $(DISPOSABLE_NAME) and dumped from there"; \
+	  $(MAKE) --no-print-directory postgresql-restore-drill POSTGRESQL_RESTORE_DRILL_APPROVED=yes DISPOSABLE_NAME=$(DISPOSABLE_NAME) \
+	    POSTGRESQL_RESTORE_TARGET='$(PENPOT_RESTORE_TARGET)' POSTGRESQL_RESTORE_DUMP_DATABASE=penpot POSTGRESQL_RESTORE_DUMP_DEST="$$dump"; \
+	  mark "database restored from pgBackRest and dumped"; \
+	  echo "penpot-restore: 2/5 the dump into the throwaway database $(PENPOT_RESTORE_DATABASE)"; \
+	  gen() { $(VENV)/bin/python -c 'import secrets; print(secrets.token_hex(32))'; }; \
+	  PENPOT_SCRATCH_DB_PASSWORD="$$(gen)"; export PENPOT_SCRATCH_DB_PASSWORD; valkey="$$(gen)"; \
+	  $(VENV)/bin/python -c 'import json, sys; e = json.load(open(sys.argv[1])); json.dump({"penpot_scratch_dump": sys.argv[2], "penpot_scratch_inventory": sys.argv[3], "penpot_scratch_file": e["file"]}, open(sys.argv[4], "w"))' \
+	    .local/penpot-restore/expect.json "$$dump" "$$facts" "$$vars"; \
+	  database create; \
+	  database load -e "@$$vars"; \
+	  mark "dump loaded into $(PENPOT_RESTORE_DATABASE)"; \
+	  echo "penpot-restore: 3/5 the throwaway bucket, the namespace $$ns and the assets copied into the bucket"; \
+	  $(PENPOT_RESTORE) bucket-create "$$keyfile"; \
+	  kubectl --context doku-lab create namespace "$$ns" --dry-run=client -o yaml | kubectl --context doku-lab apply -f - >/dev/null; \
+	  $$k create secret generic penpot-secrets --dry-run=client -o yaml \
+	    --from-env-file=<(printf 'secret-key=%s\n' "$$PENPOT_SECRET_KEY") | $$k apply -f - >/dev/null; \
+	  $$k create secret generic penpot-database --dry-run=client -o yaml \
+	    --from-env-file=<(printf 'uri=postgresql://192.168.0.60:5432/$(PENPOT_RESTORE_DATABASE)?sslmode=require\nusername=$(PENPOT_RESTORE_DATABASE)\npassword=%s\n' "$$PENPOT_SCRATCH_DB_PASSWORD") | $$k apply -f - >/dev/null; \
+	  $$k create secret generic penpot-valkey --dry-run=client -o yaml \
+	    --from-env-file=<(printf 'password=%s\nuri=redis://:%s@penpot-valkey:6379/0\n' "$$valkey" "$$valkey") | $$k apply -f - >/dev/null; \
+	  $$k create secret generic penpot-s3 --dry-run=client -o yaml --from-env-file="$$keyfile" | $$k apply -f - >/dev/null; \
+	  $$k create secret generic penpot-restore-source --dry-run=client -o yaml \
+	    --from-env-file=<(printf 'access-key-id=%s\nsecret-access-key=%s\n' "$$PENPOT_ASSETS_READ_ACCESS_KEY_ID" "$$PENPOT_ASSETS_READ_SECRET_ACCESS_KEY") | $$k apply -f - >/dev/null; \
+	  echo "secrets penpot-secrets penpot-database penpot-valkey penpot-s3 penpot-restore-source applied in $$ns"; \
+	  $(PENPOT_RESTORE) copy-job $(PENPOT_RESTORE_ASSETS_FROM) $(PENPOT_RESTORE_ASSETS_POINT) | kubectl --context doku-lab apply -f -; \
+	  if ! $$k wait job/penpot-restore-copy --for=condition=Complete --timeout=1800s; then \
+	    echo "penpot-restore: FAIL, the assets copy did not complete (its log is saved)" >&2; exit 1; fi; \
+	  $$k logs job/penpot-restore-copy --tail=20 || true; \
+	  mark "assets copied into $(PENPOT_RESTORE_BUCKET)"; \
+	  echo "penpot-restore: 4/5 the restored Penpot"; \
+	  $(PENPOT_RESTORE) manifests "http://localhost:$(PENPOT_RESTORE_PORT)" | kubectl --context doku-lab apply -f -; \
+	  if ! $$k rollout status deployment/penpot-valkey --timeout=180s || ! $$k rollout status deployment/penpot-backend --timeout=600s \
+	    || ! $$k rollout status deployment/penpot-frontend --timeout=300s; then \
+	    echo "penpot-restore: FAIL, the restored Penpot did not become ready (its logs are saved)" >&2; exit 1; fi; \
+	  mark "restored Penpot ready"; \
+	  echo "penpot-restore: 5/5 the synthetic file through the API, at http://localhost:$(PENPOT_RESTORE_PORT)"; \
+	  $$k port-forward service/penpot-frontend $(PENPOT_RESTORE_PORT):8080 >/dev/null 2>&1 & pf=$$!; \
+	  for i in $$(seq 1 30); do curl -sS --max-time 2 -o /dev/null "http://localhost:$(PENPOT_RESTORE_PORT)/" 2>/dev/null && break; sleep 1; done; \
+	  $(PENPOT_RESTORE) check "http://localhost:$(PENPOT_RESTORE_PORT)" "$$facts" .local/penpot-restore/expect.json; \
+	  mark "API checks"; \
+	  if [ "$(PENPOT_RESTORE_HOLD)" = yes ]; then \
+	    echo "penpot-restore: the browser checks now, at http://localhost:$(PENPOT_RESTORE_PORT) (docs/guides/penpot.md); press Enter to remove everything"; \
+	    read -r _ < /dev/tty; mark "browser checks"; fi; \
+	  echo "penpot-restore: PASS, the synthetic file restored from the backups opens with its pages and images (lines above); record the times on #685"
+
+# The marker of Penpot's assets copy (#685), once, after the NAS apply created the dataset and Argo CD bound the claim
+# penpot-assets-copy (docs/guides/penpot.md, "Putting the copy in place"): the one-off Job of
+# services/penpot/assets-copy-init.yaml mounts the claim and writes .penpot-assets-copy only when the mounted
+# filesystem's size is the dataset's quota (the child dataset is mounted, not the parent's directory) and the directory
+# is empty; already there: nothing written. The Job is removed at the end, pass or fail. Reaches the cluster.
+#   make penpot-assets-copy-init PENPOT_ASSETS_COPY_INIT_APPROVED=yes
+penpot-assets-copy-init:
+	@test "$(PENPOT_ASSETS_COPY_INIT_APPROVED)" = yes || (echo "Approve writing the marker of Penpot's assets copy (one-off Job penpot-assets-copy-init in penpot) with PENPOT_ASSETS_COPY_INIT_APPROVED=yes" >&2; exit 1)
+	@set -uo pipefail; k="kubectl --context doku-lab -n penpot"; \
+	  phase="$$($$k get persistentvolumeclaim penpot-assets-copy -o jsonpath='{.status.phase}')" || exit 1; \
+	  test "$$phase" = Bound || { echo "The claim penpot-assets-copy is $${phase:-absent}, not Bound: the NAS apply and the Argo CD applications storage and penpot first" >&2; exit 1; }; \
+	  $$k delete job penpot-assets-copy-init --ignore-not-found --wait=true >/dev/null || exit 1; \
+	  $$k apply -f services/penpot/assets-copy-init.yaml >/dev/null || exit 1; \
+	  rc=1; for i in $$(seq 1 150); do \
+	    s="$$($$k get job penpot-assets-copy-init -o jsonpath='{.status.succeeded}/{.status.failed}')"; \
+	    case "$$s" in 1/*) rc=0; break;; */1) break;; esac; sleep 2; done; \
+	  $$k logs job/penpot-assets-copy-init --tail=20 || true; \
+	  $$k delete job penpot-assets-copy-init --ignore-not-found >/dev/null; \
+	  if [ $$rc -eq 0 ]; then echo "penpot-assets-copy-init: the marker is in place (the Job's log above)"; \
+	  else echo "penpot-assets-copy-init: FAIL, no marker written (a REFUSED line above says why; no line: the pod did not start within 5 minutes)" >&2; fi; \
+	  exit $$rc
+
+# The way out when penpot-restore-exercise could not remove what it created (a cluster, Garage or the members
+# unreachable at that moment): the namespace penpot-restore, the volume penpot-restore-copy (the copy's export, read
+# only; deleting it removes nothing on the NAS), the throwaway bucket and key, the database and role penpot_restore;
+# what is already gone is skipped. Nothing else.
+#   scripts/secrets.py run /garage -- make penpot-restore-cleanup PENPOT_RESTORE_APPROVED=yes
+penpot-restore-cleanup:
+	@test "$(PENPOT_RESTORE_APPROVED)" = yes || (echo "Approve removing the restore exercise's throwaway resources with PENPOT_RESTORE_APPROVED=yes" >&2; exit 1)
+	@$(PENPOT_RESTORE) guard "$(PENPOT_RESTORE_DATABASE)" "$(PENPOT_RESTORE_NAMESPACE)" "$(PENPOT_RESTORE_BUCKET)"
+	@test -n "$${GARAGE_ADMIN_TOKEN:-}" || { echo "Set GARAGE_ADMIN_TOKEN in the environment (store path /garage)" >&2; exit 1; }
+	@if [ ! -x "$(ANSIBLE)" ]; then $(MAKE) setup-controller; fi
+	@$(POSTGRESQL_INVENTORY); rc=0; \
+	  kubectl --context doku-lab delete namespace "$(PENPOT_RESTORE_NAMESPACE)" --ignore-not-found --wait=true --timeout=300s || rc=1; \
+	  kubectl --context doku-lab delete persistentvolume penpot-restore-copy --ignore-not-found --wait=true --timeout=120s || rc=1; \
+	  $(PENPOT_RESTORE) bucket-delete || rc=1; \
+	  ANSIBLE_HOST_KEY_CHECKING=True $(ANSIBLE) -i "$$inventory" ansible/playbooks/penpot-scratch-database.yml \
+	    -e penpot_scratch_name=$(PENPOT_RESTORE_DATABASE) -e penpot_scratch_action=drop || rc=1; \
+	  exit $$rc
 
 # Writes the Secrets, then hands Penpot to Argo CD and waits until it is in sync and healthy. Refuses before writing
 # anything unless Argo CD's project allows the chart repository and the namespace (make argocd-access). Run only after
