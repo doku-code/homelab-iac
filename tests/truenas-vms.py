@@ -496,14 +496,14 @@ def ensure_lengths():
         with contextlib.redirect_stdout(io.StringIO()):
             ensure.main(["--hex-chars", "32", "/truenas", "TRUENAS_VM_DISPLAY_PASSWORD_PBS"])
             ensure.main(["/demo", "OTHER"])
-        refusals = [quiet(ensure.main, bad) for bad in (["--hex-chars", "70", "/x", "K"], ["--hex-chars", "31", "/x", "K"],
+        refusals = [quiet(ensure.main, bad) for bad in (["--hex-chars", "130", "/x", "K"], ["--hex-chars", "31", "/x", "K"],
                                                          ["--hex-chars", "8", "/x", "K"], ["--hex-chars"])]
     finally:
         subprocess.run = real_run
     assert re.fullmatch(r"TRUENAS_VM_DISPLAY_PASSWORD_PBS=[0-9a-f]{32}\n", stored[0]), "32 characters, under SPICE's 60"
     assert re.fullmatch(r"OTHER=[0-9a-f]{64}\n", stored[1]), "the default is unchanged"
     for code, text in refusals:
-        assert code == 2 and "--hex-chars takes an even number from 16 to 64" in text, text
+        assert code == 2 and "--hex-chars takes an even number from 16 to 128" in text, text
     assert len(stored) == 2
 
 
