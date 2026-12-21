@@ -1,0 +1,323 @@
+#!/usr/bin/env python3
+"""Penpot design sessions on agent-compute-01 (#696, docs/guides/penpot-agent-sessions.md), offline: no host, no
+browser, no Penpot, no credential. `make penpot-sessions-check` runs it after the playbook's syntax check.
+
+- the registry: one project (infra-validation), keys and names that fit Linux's 32 characters, consumers that are
+  never the worker, the gate or root, variable names only, a memory budget that holds the measured browser and tabs
+  and that the slice holds;
+- the role uses agent_compute's browser by path (the same node, Playwright and Chromium), installs nothing, and is the
+  only place credentials pass (an encrypted file per credential, from the environment, never logged);
+- the rendered units: the session's own account and slice, its limits, the credentials loaded by systemd, Chromium's
+  sandbox left working, restart on a crash but not on a configuration error, a Unix control socket open to the
+  consumers' group only and no network listener;
+- the supervisor: sandbox on, Playwright's pipe (no debugging port), the socket from systemd only, credentials never
+  in a log line; its state machine (tests/fixtures/penpot-session/core-check.mjs, with a fake browser and clock) under
+  node when available;
+- the CLI against a fake session socket: requests, answers, exit statuses, refusals before anything is sent;
+- the playbook, the Make targets' guards and the validation step in CI.
+"""
+import json
+import os
+import re
+import shutil
+import socket
+import socketserver
+import subprocess
+import sys
+import tempfile
+import threading
+from pathlib import Path
+
+import jinja2
+import yaml
+
+sys.path.append(str(Path(__file__).resolve().parent / "fixtures"))  # last: nothing there shadows another module
+import reaper  # noqa: E402 - make and what its recipe started end with the run, a timeout included
+
+ROOT = Path(__file__).resolve().parents[1]
+ROLE = ROOT / "ansible/roles/penpot_session"
+REGISTRY = ROOT / "ansible/vars/penpot-sessions.yml"
+CLI = ROOT / "scripts/penpot-session"
+FORBIDDEN = {"root", "claude-worker", "claude-gate"}
+
+
+def load(path):
+    return yaml.safe_load(Path(path).read_text())
+
+
+def mib(value):
+    number, unit = re.fullmatch(r"(\d+)([MG])", value).groups()
+    return int(number) * (1024 if unit == "G" else 1)
+
+
+def effective():
+    registry = load(REGISTRY)
+    return registry, {key: {**registry["penpot_sessions_defaults"], **entry} for key, entry in registry["penpot_sessions"].items()}
+
+
+def test_registry():
+    registry, sessions = effective()
+    assert set(sessions) == {"infra-validation"}, "one entry: the test identity; no entry for the operator's own project"
+    host = registry["penpot_sessions_host"]
+    for key, s in sessions.items():
+        assert re.fullmatch(r"[a-z][a-z0-9-]{1,16}", key), key
+        assert len(f"penpot-session-{key}") <= 32 and len(f"penpot-use-{key}") <= 32
+        assert s["consumers"] and not set(s["consumers"]) & FORBIDDEN, "never the worker, the gate or root"
+        creds = s["credentials"]
+        assert set(creds) == {"store_path", "email", "password", "mcp_key"}
+        assert all(re.fullmatch(r"[A-Z][A-Z0-9_]+", creds[k]) for k in ("email", "password", "mcp_key")), "names, not values"
+        # The proof of concept's measurements: about 0.8 GiB for the browser, about 0.67 GiB per open file.
+        assert mib(s["memory_high"]) >= 800 + 670 * s["max_tabs"], key
+        assert mib(s["memory_high"]) < mib(s["memory_max"])
+        assert 1 <= s["max_tabs"] <= 4 and s["idle_minutes"] >= 5 and s["lease_minutes"] >= s["idle_minutes"]
+        assert s["tasks_max"] >= 256 and s["cpu_quota"] <= host["slice_cpu_quota"]
+        assert host["max_concurrent_sessions"] * mib(s["memory_max"]) <= mib(host["slice_memory_max"]), \
+            "every session the cap admits fits the slice"
+    assert mib(host["slice_memory_high"]) < mib(host["slice_memory_max"])
+    # 8 GiB VM: the workers' 4 GiB, the lead, and one session (raised with the VM's memory).
+    assert host["max_concurrent_sessions"] == 1 and mib(host["slice_memory_max"]) <= 3072
+    assert host["slice_cpu_weight"] < 100 and host["slice_io_weight"] < 100, "the lead and the workers win when contended"
+    text = REGISTRY.read_text()
+    assert not re.search(r"[\w.+-]+@[\w-]+\.[\w.]+", text), "no address in the registry"
+
+
+def test_role_reuses_the_browser():
+    mine = load(ROLE / "defaults/main.yml")
+    theirs = load(ROOT / "ansible/roles/agent_compute/defaults/main.yml")
+    node = f"{theirs['agent_compute_system_mise_dir']}/installs/node/{theirs['agent_compute_system_tools']['node']}/bin/node"
+    assert mine["penpot_session_node"] == node
+    assert mine["penpot_session_playwright_root"] == theirs["agent_compute_browser_root"]
+    assert mine["penpot_session_browsers"] == theirs["agent_compute_browser_cache"]
+    assert set(mine["penpot_session_forbidden_consumers"]) == FORBIDDEN
+    tasks = "\n".join(p.read_text() for p in sorted((ROLE / "tasks").glob("*.yml")))
+    for word in ("ansible.builtin.apt", "npm ", "ansible.builtin.pip", "get_url", "unarchive", "install chromium"):
+        assert word not in tasks, f"the role installs nothing ({word})"
+    main = yaml.safe_load((ROLE / "tasks/main.yml").read_text())
+    assert not any("lookup('ansible.builtin.env'" in json.dumps(t) for t in main), "credentials only in credentials.yml"
+    creds = yaml.safe_load((ROLE / "tasks/credentials.yml").read_text())
+    encrypt = next(t for t in creds if "ansible.builtin.command" in t)
+    assert encrypt["no_log"] is True and encrypt["ansible.builtin.command"]["stdin_add_newline"] is False
+    argv = encrypt["ansible.builtin.command"]["argv"]
+    assert argv[:3] == ["systemd-creds", "encrypt", "--with-key=host"] and argv[4] == "-", "the value on standard input only"
+    for task in creds:
+        if "ansible.builtin.debug" in task:
+            assert "lookup" not in task["ansible.builtin.debug"]["msg"], "a missing credential is named, never shown"
+    user = next(t for t in main if "ansible.builtin.user" in t)["ansible.builtin.user"]
+    assert user["shell"] == "/usr/sbin/nologin" and user["system"] is True and user["groups"] == [] and user["password"] == "!"
+    dirs = next(t for t in main if t["name"] == "Create the sessions' directories")["loop"]
+    assert {"path": "{{ penpot_session_credstore }}", "mode": "0700"} in dirs
+    listen = next(t for t in main if t["name"] == "Prove that no session listens on a network port")
+    assert "uid:" in listen["ansible.builtin.assert"]["that"][0]
+    assert next(t for t in main if t["name"] == "Read the listening sockets")["ansible.builtin.command"]["argv"] == \
+        ["ss", "-H", "-t", "-u", "-l", "-n", "-e"]
+    # agent_compute stays free of secrets: nothing of this role moved there.
+    assert "penpot" not in "\n".join(p.read_text() for p in sorted((ROOT / "ansible/roles/agent_compute").rglob("*")) if p.is_file())
+
+
+def render(name, **extra):
+    registry, sessions = effective()
+    defaults = load(ROLE / "defaults/main.yml")
+    env = jinja2.Environment(undefined=jinja2.StrictUndefined, keep_trailing_newline=True, trim_blocks=True)
+    env.filters["to_nice_json"] = lambda v: json.dumps(v, indent=4, sort_keys=True)
+    values = {**defaults, **registry, **extra}
+    return env.from_string((ROLE / "templates" / name).read_text()).render(**values)
+
+
+def directives(text):
+    found = {}
+    for line in text.splitlines():
+        if line and not line.startswith(("#", "[")) and "=" in line:
+            key, value = line.split("=", 1)
+            found.setdefault(key, []).append(value)
+    return found
+
+
+def test_units():
+    registry, sessions = effective()
+    service = directives(render("penpot-session@.service.j2"))
+    assert service["User"] == ["penpot-session-%i"] and service["Group"] == ["penpot-session-%i"]
+    assert service["Slice"] == ["penpot-sessions.slice"]
+    assert service["ExecStart"] == ["/usr/local/share/mise/installs/node/26.15.0/bin/node /usr/local/lib/penpot-session/supervisor.mjs /etc/penpot-session/%i.json"]
+    assert sorted(v.split(":")[0] for v in service["LoadCredentialEncrypted"]) == ["email", "mcp-key", "password"]
+    assert all(v.split(":", 1)[1].startswith("/etc/credstore.encrypted/penpot-session-%i.") for v in service["LoadCredentialEncrypted"])
+    assert service["Restart"] == ["on-failure"] and service["RestartPreventExitStatus"] == ["78"]
+    assert service["OOMPolicy"] == ["stop"] and service["StateDirectoryMode"] == ["0700"] and service["UMask"] == ["0077"]
+    assert service["Requires"] == ["penpot-session@%i.socket"]
+    for key in ("NoNewPrivileges", "ProtectHome", "PrivateTmp", "PrivateDevices", "ProtectKernelTunables", "RestrictSUIDSGID"):
+        assert service[key] == ["yes"], key
+    assert service["ProtectSystem"] == ["strict"] and service["CapabilityBoundingSet"] == [""]
+    for key in ("RestrictNamespaces", "MemoryDenyWriteExecute", "SystemCallFilter", "PrivateNetwork"):
+        assert key not in service, f"{key} would break Chromium's sandbox or JIT, or the session's reach to Penpot"
+    assert "Environment" in service and "PLAYWRIGHT_BROWSERS_PATH=/opt/playwright-browsers" in service["Environment"]
+    socket_unit = directives(render("penpot-session@.socket.j2"))
+    assert socket_unit["ListenStream"] == ["/run/penpot-session/%i.sock"], "a Unix socket, never a port"
+    assert socket_unit["SocketUser"] == ["penpot-session-%i"] and socket_unit["SocketGroup"] == ["penpot-use-%i"]
+    assert socket_unit["SocketMode"] == ["0660"] and socket_unit["Accept"] == ["no"]
+    assert not any(k.startswith(("ListenDatagram", "ListenSequential", "BindToDevice")) for k in socket_unit)
+    host = registry["penpot_sessions_host"]
+    slice_unit = directives(render("penpot-sessions.slice.j2"))
+    assert slice_unit == {"Description": ["Penpot design sessions (headless browsers, #696)"],
+                          "CPUQuota": [f"{host['slice_cpu_quota']}%"], "CPUWeight": [str(host["slice_cpu_weight"])],
+                          "IOWeight": [str(host["slice_io_weight"])], "MemoryHigh": [host["slice_memory_high"]],
+                          "MemoryMax": [host["slice_memory_max"]]}
+    for key, s in sessions.items():
+        limits = directives(render("limits.conf.j2", item={"key": key, "value": s}))
+        assert limits == {"MemoryHigh": [s["memory_high"]], "MemoryMax": [s["memory_max"]], "MemorySwapMax": ["1G"],
+                          "CPUQuota": [f"{s['cpu_quota']}%"], "TasksMax": [str(s["tasks_max"])]}
+        config = json.loads(render("session.json.j2", item={"key": key, "value": s}))
+        assert config == {"key": key, "base_url": "https://penpot.doku-lab.net", "playwright_root": "/opt/playwright-mcp",
+                          "max_tabs": s["max_tabs"], "idle_minutes": s["idle_minutes"], "lease_minutes": s["lease_minutes"],
+                          "max_concurrent_sessions": host["max_concurrent_sessions"]}, "no secret in the configuration"
+
+
+def test_supervisor_text():
+    text = (ROLE / "files/supervisor.mjs").read_text()
+    core = (ROLE / "files/core.mjs").read_text()
+    assert "chromiumSandbox: true" in text and "launchPersistentContext" in text and "headless: true" in text
+    assert "server.listen({ fd: 3 })" in text and 'process.env.LISTEN_FDS !== "1"' in text, "the socket from systemd only"
+    for word in ("remote-debugging", "cdpPort", "connectOverCDP", "--no-sandbox", "ignoreHTTPSErrors", "listen(0"):
+        assert word not in text, f"no debugging port, no sandbox bypass, no listener of its own ({word})"
+    assert not re.search(r"\bport\s*:", text), "no port option anywhere"
+    assert text.count(".listen(") == 1
+    assert "process.env.CREDENTIALS_DIRECTORY" in text and "readFileSync(join(credentials, name)" in text
+    for line in text.splitlines():
+        if re.search(r"\blog\(|console\.", line):
+            assert "secret" not in line and "password" not in line.lower().replace("password (", ""), line
+    assert "createRequire(join(config.playwright_root" in text, "Playwright by its installed path"
+    assert 'data-testid="mcp-btn"' in text and '"penpot-mcp-extension:hello"' in text and '"penpot-mcp:session"' in text
+    # The supervisor's own MCP call is the read-only identity check, nothing else.
+    assert text.count('name: "execute_code"') == 1 and "arguments: { code: IDENTITY_CODE, sessionId }" in text
+    assert re.search(r"IDENTITY_CODE =\s+'return JSON\.stringify\(\{penpotSessionCheck", core)
+    for word in ("create", "remove(", "appendChild", "fills"):
+        assert word not in core.split("IDENTITY_CODE =", 1)[1].split(";\n", 1)[0], f"the check changes nothing ({word})"
+    assert "exitCode = 1" in core and "browserLost" in text, "a lost browser restarts the session through systemd"
+
+
+def test_core_under_node():
+    node = shutil.which("node")
+    if not node:
+        print("note: node not found, the supervisor's state machine was checked textually only")
+        return
+    for path in ("files/core.mjs", "files/supervisor.mjs"):
+        subprocess.run([node, "--check", str(ROLE / path)], check=True)
+    out = subprocess.run([node, str(ROOT / "tests/fixtures/penpot-session/core-check.mjs"), str(ROLE / "files/core.mjs")],
+                         capture_output=True, text=True, timeout=120)
+    assert out.returncode == 0, out.stdout + out.stderr
+    assert out.stdout.strip().endswith("checks passed"), out.stdout
+    print(out.stdout.strip().splitlines()[-1])
+
+
+class FakeSession(socketserver.ThreadingMixIn, socketserver.UnixStreamServer):
+    daemon_threads = True
+
+
+def fake_session(directory, answers):
+    requests = []
+
+    class Handler(socketserver.StreamRequestHandler):
+        def handle(self):
+            request = json.loads(self.rfile.readline())
+            requests.append(request)
+            self.wfile.write((json.dumps(answers[request["op"]]) + "\n").encode())
+
+    server = FakeSession(str(Path(directory) / "infra-validation.sock"), Handler)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    return server, requests
+
+
+def cli(directory, *args):
+    env = {**os.environ, "PENPOT_SESSION_RUNTIME": str(directory), "PENPOT_SESSION_TIMEOUT": "10"}
+    return subprocess.run([sys.executable, str(CLI), *args], capture_output=True, text=True, env=env, timeout=30)
+
+
+def test_cli():
+    file = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa"
+    lease = "0123456789abcdef0123456789abcdef"
+    answers = {
+        "start": {"ok": True, "reused": False, "file": file, "state": "ready", "sessionId": "SID-A", "leased": False,
+                  "leaseExpires": None, "error": None},
+        "status": {"ok": True, "session": "infra-validation", "browser": True, "idleSeconds": 4, "tabs": [
+            {"file": file, "state": "ready", "sessionId": "SID-A", "leased": True, "leaseExpires": "2026-12-21T16:00:00.000Z", "error": None}]},
+        "connect": {"ok": True, "file": file, "sessionId": "SID-A", "lease": lease, "leaseExpires": "2026-12-21T16:00:00.000Z"},
+        "release": {"ok": False, "error": "this lease is not the tab's"},
+        "stop": {"ok": False, "error": "a lease is held (" + file + "): release it first"},
+    }
+    with tempfile.TemporaryDirectory() as directory:
+        server, requests = fake_session(directory, answers)
+        try:
+            out = cli(directory, "start", "infra-validation", file)
+            assert out.returncode == 0 and out.stdout == f"{file} ready, session SID-A\n", out
+            out = cli(directory, "connect", "infra-validation", file)
+            assert out.returncode == 0 and out.stdout.splitlines() == ["SID-A", f"lease {lease} until 2026-12-21T16:00:00.000Z"]
+            out = cli(directory, "status", "infra-validation")
+            assert out.returncode == 0 and "SID-A leased until" in out.stdout and "browser running" in out.stdout
+            out = cli(directory, "release", "infra-validation", file, "--lease", lease)
+            assert out.returncode == 1 and "refused: this lease is not the tab's" in out.stderr and not out.stdout
+            out = cli(directory, "--json", "stop", "infra-validation")
+            assert out.returncode == 1 and json.loads(out.stdout)["ok"] is False
+            out = cli(directory, "connect", "infra-validation", file, "--lease", lease)
+            assert requests[-1] == {"op": "connect", "file": file, "lease": lease}
+            assert [r["op"] for r in requests] == ["start", "connect", "status", "release", "stop", "connect"]
+            assert requests[0] == {"op": "start", "file": file}
+            before = len(requests)
+            for bad in (["start", "infra-validation", "NOT-A-UUID"], ["status", "../etc/passwd"], ["status", "Infra"],
+                        ["release", "infra-validation", file], ["release", "infra-validation", file, "--lease", "xyz"],
+                        ["connect", "infra-validation"]):
+                out = cli(directory, *bad)
+                assert out.returncode == 2, (bad, out)
+            assert len(requests) == before, "a wrong usage sends nothing"
+            out = cli(directory, "status", "other-project")
+            assert out.returncode == 3 and "no session 'other-project'" in out.stderr
+        finally:
+            server.shutdown()
+            server.server_close()
+        locked = Path(directory) / "locked.sock"
+        with socket.socket(socket.AF_UNIX) as s:
+            s.bind(str(locked))
+            s.listen()
+            locked.chmod(0)
+            out = cli(directory, "status", "locked")
+            if os.geteuid() != 0:
+                assert out.returncode == 3 and "not a consumer of 'locked' (group penpot-use-locked)" in out.stderr, out
+
+
+def make(*args):
+    env = {k: v for k, v in os.environ.items() if not k.startswith(("PENPOT_", "MGMT_", "INFISICAL_", "PROXMOX_"))}
+    return reaper.run(["make", "--no-print-directory", *args], cwd=ROOT, capture_output=True, text=True, env=env, timeout=60)
+
+
+def test_playbook_make_and_ci():
+    play = yaml.safe_load((ROOT / "ansible/playbooks/configure-penpot-sessions.yml").read_text())[0]
+    assert play["hosts"] == "agent_compute" and play["vars_files"] == ["../vars/penpot-sessions.yml"]
+    assert [r["role"] for r in play["roles"]] == ["penpot_session"]
+    agent = yaml.safe_load((ROOT / "ansible/playbooks/configure-agent-compute.yml").read_text())[0]
+    assert "penpot_session" not in json.dumps(agent), "the host's own play stays free of credentials"
+    makefile = (ROOT / "Makefile").read_text()
+    body = makefile.split("\npenpot-sessions-check:\n", 1)[1].split("\n\n", 1)[0]
+    assert "\t$(VENV)/bin/python tests/penpot-session.py" in body
+    validate = (ROOT / ".forgejo/workflows/validate.yml").read_text()
+    assert "        run: make penpot-sessions-check\n" in validate
+    for target, approval in (("penpot-sessions-configure", "PENPOT_SESSIONS_CONFIGURE_APPROVED"),
+                             ("penpot-session-validate", "PENPOT_SESSION_VALIDATE_APPROVED")):
+        out = make(target)
+        assert out.returncode != 0 and approval in out.stderr, (target, out.stderr)
+        assert "ansible-playbook" not in out.stdout and "penpot-session-validate.py" not in out.stdout
+    out = make("penpot-session-validate", "PENPOT_SESSION_VALIDATE_APPROVED=yes",
+               "PENPOT_SESSION_FILE_A=aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa", "PENPOT_SESSION_FILE_B=mcp-poc-b")
+    assert out.returncode != 0 and "ids of the disposable files" in out.stderr and "validate.py" not in out.stdout, out
+    script = (ROOT / "scripts/penpot-session-validate.py").read_text()
+    assert 'os.environ.get("PENPOT_MCP_KEY") or os.environ.get("PENPOT_MCP_TEST_KEY")' in script
+    assert "print(key" not in script and "{key}" not in script, "the key is never printed"
+    assert '["sudo", "-n", "pkill", "-KILL", "-u", account, "-f", "chrom"]' in script, "only the session's browser is killed"
+
+
+def main():
+    tests = [test_registry, test_role_reuses_the_browser, test_units, test_supervisor_text, test_core_under_node, test_cli,
+             test_playbook_make_and_ci]
+    for test in tests:
+        test()
+    print(f"penpot-session: {len(tests)} tests passed")
+
+
+if __name__ == "__main__":
+    sys.exit(main())

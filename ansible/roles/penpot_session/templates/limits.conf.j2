@@ -1,0 +1,8 @@
+# Managed by homelab-iac (ansible/roles/penpot_session, #696): edit ansible/vars/penpot-sessions.yml instead.
+# {{ item.key }}: {{ item.value.max_tabs }} tab(s) at about 0.67 GiB each over about 0.8 GiB for the browser.
+[Service]
+MemoryHigh={{ item.value.memory_high }}
+MemoryMax={{ item.value.memory_max }}
+MemorySwapMax=1G
+CPUQuota={{ item.value.cpu_quota }}%
+TasksMax={{ item.value.tasks_max }}

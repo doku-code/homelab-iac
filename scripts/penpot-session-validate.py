@@ -1,0 +1,283 @@
+#!/usr/bin/env python3
+"""Live validation of a Penpot design session (#696, docs/guides/penpot-agent-sessions.md "Live validation").
+
+Run by the lead on agent-compute-01, as a consumer of the session (`make penpot-session-validate`), with the identity's
+MCP key in PENPOT_MCP_KEY or PENPOT_MCP_TEST_KEY (never printed). It uses only the two disposable files it is given and
+creates and removes one scratch page in the first. Each step prints PASS or FAIL with its time; the exit status is the
+number of failed steps (0: everything passed).
+
+ 1 readiness      start A: ready, with a session id; status shows it
+ 2 lease          connect A: session id and lease; a second connect without the lease is refused
+ 3 round trip     on A through the MCP endpoint, with A's session id: a scratch page, a board with a rectangle and a
+                  text, read back, changed, exported (export_shape), read back again
+ 4 two sessions   start and connect B: another session id; each answers with its own file; a call without a session
+                  id is refused by the server because two sessions are connected
+ 5 lease rules    release with a wrong lease is refused; stop is refused while a lease is held
+ 6 kill, recovery the browser killed (sudo pkill as the session's account): the session comes back by itself with both
+                  tabs ready, new session ids, no lease; the scratch board is still there, changed
+ 7 cleanup        the scratch page removed; leases released; stop; the unit is inactive
+ 8 no port        nothing listens on TCP or UDP as the session's account, before and while the browser runs
+"""
+import argparse
+import json
+import os
+import pwd
+import re
+import subprocess
+import sys
+import time
+import urllib.error
+import urllib.request
+
+BASE = "https://penpot.doku-lab.net"
+CLI = os.environ.get("PENPOT_SESSION_CLI", "penpot-session")
+SCRATCH = "penpot-session-validation"
+
+
+class Mcp:
+    """A minimal client of the MCP endpoint (Streamable HTTP), as an agent would call it."""
+
+    def __init__(self, key):
+        self.key, self.session, self.version, self.next_id = key, None, "2025-06-18", 0
+
+    def post(self, body):
+        headers = {"Authorization": f"Bearer {self.key}", "Accept": "application/json, text/event-stream",
+                   "Content-Type": "application/json"}
+        if self.session:
+            headers.update({"Mcp-Session-Id": self.session, "MCP-Protocol-Version": self.version})
+        request = urllib.request.Request(f"{BASE}/mcp/stream", json.dumps(body).encode(), headers, method="POST")
+        with urllib.request.urlopen(request, timeout=150) as response:
+            self.session = response.headers.get("mcp-session-id") or self.session
+            return response.headers.get("content-type", ""), response.read().decode()
+
+    def call(self, method, params=None):
+        self.next_id += 1
+        kind, text = self.post({"jsonrpc": "2.0", "id": self.next_id, "method": method, "params": params or {}})
+        chunks = [l[5:].strip() for l in text.splitlines() if l.startswith("data:")] if "event-stream" in kind else [text]
+        for chunk in chunks:
+            try:
+                message = json.loads(chunk)
+            except ValueError:
+                continue
+            if isinstance(message, dict) and message.get("id") == self.next_id:
+                if "error" in message:
+                    raise RuntimeError(message["error"].get("message", str(message["error"])))
+                return message["result"]
+        raise RuntimeError(f"no answer to {method}")
+
+    def open(self):
+        result = self.call("initialize", {"protocolVersion": self.version, "capabilities": {},
+                                          "clientInfo": {"name": "penpot-session-validate", "version": "1"}})
+        self.version = result.get("protocolVersion", self.version)
+        self.post({"jsonrpc": "2.0", "method": "notifications/initialized"})
+        return self
+
+    def tool(self, name, arguments):
+        result = self.call("tools/call", {"name": name, "arguments": arguments})
+        text = "\n".join(c.get("text", "") for c in result.get("content", []) if c.get("type") == "text")
+        if result.get("isError"):
+            raise RuntimeError(text[:300])
+        return result, text
+
+    def run(self, code, session_id):
+        _, text = self.tool("execute_code", {"code": code, **({"sessionId": session_id} if session_id else {})})
+        match = re.search(r"\{\"check\":.*\}", text.replace('\\"', '"'), re.S)
+        if not match:
+            raise RuntimeError(f"no result in the tool's answer: {text[:200]}")
+        return json.loads(match.group(0))["check"]
+
+
+def cli(*args, check=True):
+    result = subprocess.run([CLI, "--json", *args], capture_output=True, text=True, timeout=300)
+    answer = json.loads(result.stdout) if result.stdout.strip().startswith("{") else {}
+    if check and result.returncode != 0:
+        raise RuntimeError(f"penpot-session {args[0]} exited {result.returncode}: {result.stderr.strip()}")
+    return result.returncode, answer
+
+
+def listening(uid):
+    out = subprocess.run(["ss", "-H", "-t", "-u", "-l", "-n", "-e"], capture_output=True, text=True, check=True).stdout
+    return [l for l in out.splitlines() if f" uid:{uid} " in l]
+
+
+SCRATCH_CREATE = f"""
+const page = penpot.createPage(); page.name = "{SCRATCH}"; penpot.openPage(page);
+const board = penpot.createBoard(); board.name = "check-board"; board.resize(400, 300);
+const rect = penpot.createRectangle(); rect.name = "check-rect"; board.appendChild(rect);
+rect.fills = [{{ fillColor: "#3366ff", fillOpacity: 1 }}];
+const text = penpot.createText("session check"); text.name = "check-text"; board.appendChild(text);
+return JSON.stringify({{check: {{page: page.id, board: board.id, rect: rect.id, text: text.id}}}});
+"""
+
+
+def scratch_read(ids):
+    return f"""
+const page = penpot.currentFile.pages.find((p) => p.id === "{ids['page']}");
+if (!page) return JSON.stringify({{check: {{page: null}}}});
+penpot.openPage(page);
+const rect = page.getShapeById("{ids['rect']}"), text = page.getShapeById("{ids['text']}");
+return JSON.stringify({{check: {{page: page.id, fill: rect && rect.fills[0] && rect.fills[0].fillColor,
+  text: text && text.characters, board: Boolean(page.getShapeById("{ids['board']}"))}}}});
+"""
+
+
+def scratch_change(ids):
+    return f"""
+const page = penpot.currentFile.pages.find((p) => p.id === "{ids['page']}"); penpot.openPage(page);
+page.getShapeById("{ids['rect']}").fills = [{{ fillColor: "#ff6633", fillOpacity: 1 }}];
+page.getShapeById("{ids['text']}").characters = "session check changed";
+return JSON.stringify({{check: {{changed: true}}}});
+"""
+
+
+def scratch_remove(ids):
+    return f"""
+const pages = penpot.currentFile.pages, page = pages.find((p) => p.id === "{ids['page']}");
+if (page) {{ penpot.openPage(pages.find((p) => p.id !== page.id)); page.remove(); }}
+return JSON.stringify({{check: {{removed: !penpot.currentFile.pages.some((p) => p.id === "{ids['page']}")}}}});
+"""
+
+
+OPEN_FILE = 'return JSON.stringify({check: {file: penpot.currentFile ? penpot.currentFile.id : null}});'
+
+
+def main(argv):
+    parser = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
+    parser.add_argument("--project", default="infra-validation")
+    parser.add_argument("--file-a", required=True)
+    parser.add_argument("--file-b", required=True)
+    parser.add_argument("--recovery-timeout", type=int, default=300)
+    args = parser.parse_args(argv)
+    key = os.environ.get("PENPOT_MCP_KEY") or os.environ.get("PENPOT_MCP_TEST_KEY")
+    if not key:
+        print("The identity's MCP key is not in the environment (PENPOT_MCP_KEY or PENPOT_MCP_TEST_KEY).", file=sys.stderr)
+        return 2
+    account = f"penpot-session-{args.project}"
+    uid = pwd.getpwnam(account).pw_uid
+    failures, state = 0, {}
+
+    def step(name, work):
+        nonlocal failures
+        started = time.monotonic()
+        try:
+            detail = work()
+            print(f"PASS {name} ({time.monotonic() - started:.1f} s){': ' + detail if detail else ''}", flush=True)
+            return True
+        except Exception as error:  # every step reports, the run goes on where it can
+            failures += 1
+            print(f"FAIL {name} ({time.monotonic() - started:.1f} s): {error}", flush=True)
+            return False
+
+    def readiness():
+        assert not listening(uid), "a port is open before the browser runs"
+        _, answer = cli("start", args.project, args.file_a)
+        _, status = cli("status", args.project)
+        tab = next(t for t in status["tabs"] if t["file"] == args.file_a)
+        assert tab["state"] == "ready" and tab["sessionId"] == answer["sessionId"], tab
+        return f"session id received, {'reused' if answer['reused'] else 'new tab'}"
+
+    def lease():
+        _, a = cli("connect", args.project, args.file_a)
+        state["a"] = a
+        code, refused = cli("connect", args.project, args.file_a, check=False)
+        assert code == 1 and "leased" in refused.get("error", ""), refused
+        return f"lease until {a['leaseExpires']}; a second consumer refused"
+
+    def round_trip():
+        mcp = Mcp(key).open()
+        ids = mcp.run(SCRATCH_CREATE, state["a"]["sessionId"])
+        state["ids"] = ids
+        before = mcp.run(scratch_read(ids), state["a"]["sessionId"])
+        assert before["fill"].lower() == "#3366ff" and before["text"] == "session check", before
+        mcp.run(scratch_change(ids), state["a"]["sessionId"])
+        after = mcp.run(scratch_read(ids), state["a"]["sessionId"])
+        assert after["fill"].lower() == "#ff6633" and after["text"] == "session check changed", after
+        tools = {t["name"]: t for t in mcp.call("tools/list")["tools"]}
+        schema = tools["export_shape"]["inputSchema"].get("properties", {})
+        arguments = {"sessionId": state["a"]["sessionId"]}
+        for name in schema:
+            if re.search("shape", name, re.I):
+                arguments[name] = ids["board"]
+            elif re.search("format", name, re.I):
+                arguments[name] = "png"
+        result, _ = mcp.tool("export_shape", arguments)
+        images = [c for c in result.get("content", []) if c.get("type") == "image"]
+        assert images and len(images[0].get("data", "")) > 100, "no image in export_shape's answer"
+        return f"created, read, changed, exported ({len(images[0]['data'])} characters of PNG)"
+
+    def two_sessions():
+        cli("start", args.project, args.file_b)
+        _, b = cli("connect", args.project, args.file_b)
+        state["b"] = b
+        assert b["sessionId"] != state["a"]["sessionId"]
+        mcp = Mcp(key).open()
+        assert mcp.run(OPEN_FILE, state["a"]["sessionId"])["file"] == args.file_a
+        assert mcp.run(OPEN_FILE, state["b"]["sessionId"])["file"] == args.file_b
+        try:
+            mcp.run(OPEN_FILE, None)
+        except RuntimeError as error:
+            assert "ultiple" in str(error), error
+        else:
+            raise AssertionError("a call without a session id was accepted with two sessions connected")
+        return "two session ids, each with its own file; a call without one refused"
+
+    def lease_rules():
+        code, answer = cli("release", args.project, args.file_a, "--lease", "0" * 32, check=False)
+        assert code == 1 and "not the tab's" in answer.get("error", ""), answer
+        code, answer = cli("stop", args.project, check=False)
+        assert code == 1 and "lease is held" in answer.get("error", ""), answer
+        assert not listening(uid), "a port is open while the browser runs"
+        return "wrong lease refused, stop refused while leased, no port open"
+
+    def recovery():
+        subprocess.run(["sudo", "-n", "pkill", "-KILL", "-u", account, "-f", "chrom"], check=True)
+        started, deadline = time.monotonic(), time.monotonic() + args.recovery_timeout
+        while True:
+            time.sleep(5)
+            try:
+                _, status = cli("status", args.project)
+            except Exception:  # the unit is restarting
+                status = {"tabs": []}
+            tabs = {t["file"]: t for t in status["tabs"]}
+            if all(tabs.get(f, {}).get("state") == "ready" for f in (args.file_a, args.file_b)):
+                break
+            if time.monotonic() > deadline:
+                raise AssertionError(f"not ready again after {args.recovery_timeout} s: {tabs}")
+        took = time.monotonic() - started
+        assert not any(t["leased"] for t in tabs.values()), "a lease survived the restart"
+        _, a = cli("connect", args.project, args.file_a)
+        assert a["sessionId"] != state["a"]["sessionId"], "the session id did not change"
+        state["a"] = a
+        _, b = cli("connect", args.project, args.file_b)
+        state["b"] = b
+        seen = Mcp(key).open().run(scratch_read(state["ids"]), a["sessionId"])
+        assert seen["fill"].lower() == "#ff6633" and seen["text"] == "session check changed", seen
+        return f"both tabs ready again {took:.0f} s after the kill, new session ids, no lease; the change persisted"
+
+    def cleanup():
+        if "ids" in state:
+            removed = Mcp(key).open().run(scratch_remove(state["ids"]), state["a"]["sessionId"])
+            assert removed["removed"], "the scratch page is still there"
+        for name in ("a", "b"):
+            if name in state:
+                cli("release", args.project, args.file_a if name == "a" else args.file_b, "--lease", state[name]["lease"])
+        cli("stop", args.project)
+        time.sleep(3)
+        active = subprocess.run(["systemctl", "is-active", f"penpot-session@{args.project}.service"],
+                                capture_output=True, text=True).stdout.strip()
+        assert active in ("inactive", "deactivating"), active
+        return f"scratch page removed, leases released, unit {active}"
+
+    if step("1 readiness", readiness) and step("2 lease", lease):
+        step("3 round trip", round_trip)
+        if step("4 two sessions", two_sessions):
+            step("5 lease rules", lease_rules)
+            step("6 kill and recovery", recovery)
+    step("7 cleanup", cleanup)
+    step("8 no port", lambda: "none" if not listening(uid) else (_ for _ in ()).throw(AssertionError(listening(uid))))
+    print(f"penpot-session-validate: {'PASS' if not failures else f'{failures} step(s) failed'}")
+    return failures
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))

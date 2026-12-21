@@ -1,0 +1,24 @@
+---
+# Penpot design sessions on agent-compute-01 (#696, docs/guides/penpot-agent-sessions.md). The registry
+# (penpot_sessions, penpot_sessions_defaults, penpot_sessions_host) is ansible/vars/penpot-sessions.yml.
+
+penpot_session_base_url: https://penpot.doku-lab.net
+
+# The browser is agent_compute's, pinned there and used by path; nothing is installed here (#696 brief). The node and
+# Playwright paths must equal agent_compute's defaults (tests/penpot-session.py compares them).
+penpot_session_node: /usr/local/share/mise/installs/node/26.15.0/bin/node
+penpot_session_playwright_root: /opt/playwright-mcp
+penpot_session_browsers: /opt/playwright-browsers
+
+penpot_session_lib: /usr/local/lib/penpot-session # supervisor.mjs, core.mjs (root-owned)
+penpot_session_etc: /etc/penpot-session # <key>.json: the session's configuration, no secret
+penpot_session_cli: /usr/local/bin/penpot-session
+penpot_session_runtime: /run/penpot-session # <key>.sock, the control sockets
+penpot_session_credstore: /etc/credstore.encrypted # penpot-session-<key>.{email,password,mcp-key}
+penpot_session_slice: penpot-sessions.slice
+
+# The credentials a session's unit loads: [its name for systemd and the supervisor, the registry's field].
+penpot_session_credential_fields: [[email, email], [password, password], [mcp-key, mcp_key]]
+
+# Accounts that may never consume a session: the program's worker and gate accounts, and root.
+penpot_session_forbidden_consumers: [root, claude-worker, claude-gate]

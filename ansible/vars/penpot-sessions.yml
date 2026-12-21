@@ -1,0 +1,50 @@
+---
+# Penpot design sessions on agent-compute-01 (#696, docs/guides/penpot-agent-sessions.md): the projects allowed a
+# supervised headless Chromium signed in as their own Penpot automation identity, with the MCP plugin connected in one
+# tab per requested file. Read by ansible/playbooks/configure-penpot-sessions.yml (role penpot_session) and
+# tests/penpot-session.py.
+#
+# Registering a project starts nothing: the role creates the project's accounts, its control socket and its unit
+# template instance; a browser runs only after a consumer's `penpot-session start`, and stops when idle. No credential
+# here: `credentials` names the environment variables that hold them when the lead runs the play under
+# `scripts/secrets.py run <store_path> -- make penpot-sessions-configure …`; the play encrypts them on the host
+# (systemd-creds, host key) and only the project's unit can read them back.
+#
+# The operator's own project has no entry: its agent integrates itself later (#696 brief).
+
+# Host-wide budget (agent-compute-01: 8 GiB, 4 GiB of swap, 16 vCPU). Measured by the proof of concept (#696,
+# 2026-12-21): about 0.8 GiB fixed per browser plus about 0.67 GiB per open file. Observed the same day on the host:
+# 7.9 GiB total, 6.6 GiB available, the workers' slice at 1.7 GiB of its 4 GiB MemoryHigh. One session at a time fits
+# beside the workers' 4 GiB and the lead; with 12 GiB or more, two (raise the slice's memory with it).
+penpot_sessions_host:
+  max_concurrent_sessions: 1
+  slice_cpu_quota: 200 # percent of one CPU, all sessions together (the workers' slice has 800)
+  slice_cpu_weight: 50 # against 100 for the lead and the system: they win when the CPUs are contended
+  slice_io_weight: 50
+  slice_memory_high: 2560M # reclaimed above it
+  slice_memory_max: 3G # the kernel's OOM killer acts inside the slice only, never against the workers or the lead
+
+# Per session, unless an entry overrides one of them (a key of its own with the same name).
+penpot_sessions_defaults:
+  max_tabs: 2 # 0.8 + 2 × 0.67 ≈ 2.1 GiB
+  idle_minutes: 30 # no lease, no start/connect/release and no MCP task seen in any tab for this long: tabs close, the unit stops
+  lease_minutes: 120 # a lease lasts this long after its connect or the last MCP task seen in its tab
+  memory_high: 2304M
+  memory_max: 2816M
+  cpu_quota: 200
+  tasks_max: 512
+
+# One entry per project. The key names everything else: the account penpot-session-<key> (at most 32 characters, so a
+# key of at most 17), the consumers' group penpot-use-<key>, the unit penpot-session@<key>, the socket
+# /run/penpot-session/<key>.sock.
+#   consumers   Unix accounts allowed to drive the session (members of penpot-use-<key>): the project's agent account.
+#               Never the worker account of this program, never root.
+#   credentials the store path and the variable names of the identity's address, password and MCP key.
+penpot_sessions:
+  infra-validation:
+    consumers: [ubuntu] # the lead runs the live validation with the test identity (#696)
+    credentials:
+      store_path: /penpot
+      email: PENPOT_MCP_TEST_EMAIL
+      password: PENPOT_MCP_TEST_PASSWORD
+      mcp_key: PENPOT_MCP_TEST_KEY

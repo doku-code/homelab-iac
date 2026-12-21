@@ -1,0 +1,53 @@
+# Managed by homelab-iac (ansible/roles/penpot_session, #696; docs/guides/penpot-agent-sessions.md).
+# The design session %i: the supervisor and its headless Chromium, as the session's own account, started by its socket
+# and stopped by the supervisor when idle. The limits are in penpot-session@%i.service.d/10-limits.conf.
+[Unit]
+Description=Penpot design session %i (headless Chromium, MCP plugin connected)
+Requires=penpot-session@%i.socket
+After=penpot-session@%i.socket network-online.target
+Wants=network-online.target
+StartLimitIntervalSec=10min
+StartLimitBurst=5
+
+[Service]
+Type=exec
+User=penpot-session-%i
+Group=penpot-session-%i
+Slice={{ penpot_session_slice }}
+ExecStart={{ penpot_session_node }} {{ penpot_session_lib }}/supervisor.mjs {{ penpot_session_etc }}/%i.json
+Environment=PLAYWRIGHT_BROWSERS_PATH={{ penpot_session_browsers }}
+Environment=HOME=/var/lib/penpot-session/%i
+StateDirectory=penpot-session/%i
+StateDirectoryMode=0700
+UMask=0077
+# Decrypted for this unit only, into a directory only its account reads; the supervisor never writes them anywhere.
+LoadCredentialEncrypted=email:{{ penpot_session_credstore }}/penpot-session-%i.email
+LoadCredentialEncrypted=password:{{ penpot_session_credstore }}/penpot-session-%i.password
+LoadCredentialEncrypted=mcp-key:{{ penpot_session_credstore }}/penpot-session-%i.mcp-key
+# A crash of the browser: the supervisor leaves with 1 and comes back with the same tabs, without their leases.
+# 78: a configuration or credential error, which a restart would not cure.
+Restart=on-failure
+RestartSec=5s
+RestartPreventExitStatus=78
+TimeoutStopSec=30s
+KillMode=control-group
+OOMPolicy=stop
+# Hardening that leaves Chromium's own sandbox working. Not set, on purpose: RestrictNamespaces= (the sandbox is built
+# on user namespaces, allowed to this Chromium by agent_compute's AppArmor profile), MemoryDenyWriteExecute= (V8's
+# JIT), SystemCallFilter= (Chromium installs its own seccomp filters).
+NoNewPrivileges=yes
+CapabilityBoundingSet=
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectKernelLogs=yes
+ProtectControlGroups=yes
+ProtectClock=yes
+ProtectHostname=yes
+LockPersonality=yes
+RestrictRealtime=yes
+RestrictSUIDSGID=yes
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6 AF_NETLINK

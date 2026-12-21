@@ -1,0 +1,306 @@
+// The design session's state machine with a fake browser and a fake clock (#696; run by tests/penpot-session.py when
+// node is available): node core-check.mjs <path of core.mjs>. Prints one line per check, exits 1 on the first failure.
+import assert from "node:assert/strict";
+import { pathToFileURL } from "node:url";
+
+const core = await import(pathToFileURL(process.argv[2]).href);
+const { Session, otherSessions, mcpMessage, identityFrom, checkConfig, STALE_MS, EMPTY_IDLE_MS } = core;
+
+const PROFILE = "11111111-1111-4111-8111-111111111111";
+const A = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
+const B = "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb";
+const C = "cccccccc-cccc-4ccc-8ccc-cccccccccccc";
+const CONFIG = { key: "infra-validation", base_url: "https://penpot.doku-lab.net", playwright_root: "/opt/playwright-mcp",
+  max_tabs: 2, idle_minutes: 30, lease_minutes: 120, max_concurrent_sessions: 1 };
+
+class FakeDriver {
+  constructor() {
+    this.calls = [];
+    this.profile = PROFILE;
+    this.seen = {}; // sessionId -> { user, file }
+    this.counter = 0;
+    this.failConnect = false;
+  }
+  async launch() { this.calls.push("launch"); }
+  async signIn() { this.calls.push("signIn"); return this.profile; }
+  async openTab(file) { this.calls.push(`open ${file}`); await new Promise((r) => setTimeout(r, 5)); return { file }; }
+  async reload(handle) { this.calls.push(`reload ${handle.file}`); }
+  async connect(handle) {
+    this.calls.push(`connect ${handle.file}`);
+    if (this.failConnect) throw new Error("the plugin did not connect");
+    const id = `session-${++this.counter}`;
+    this.seen[id] = { user: this.profile, file: handle.file };
+    return id;
+  }
+  async verify(sessionId) { this.calls.push(`verify ${sessionId}`); return this.seen[sessionId] ?? { user: null, file: null }; }
+  async closeTab(handle) { this.calls.push(`close ${handle.file}`); }
+  async close() { this.calls.push("close"); }
+}
+
+function make(overrides = {}) {
+  const clock = { t: 1_000_000 };
+  const driver = new FakeDriver();
+  let n = 0;
+  const session = new Session({ config: { ...CONFIG, ...overrides }, driver, now: () => clock.t,
+    token: () => (++n).toString(16).padStart(32, "0") });
+  return { session, driver, clock };
+}
+
+let count = 0;
+async function check(name, work) {
+  await work();
+  count += 1;
+  console.log(`ok ${name}`);
+}
+
+await check("readiness sequence, in order, before ready", async () => {
+  const { session, driver } = make();
+  const answer = await session.handle({ op: "start", file: A });
+  assert.equal(answer.ok, true);
+  assert.equal(answer.state, "ready");
+  assert.equal(answer.sessionId, "session-1");
+  assert.deepEqual(driver.calls, ["launch", "signIn", `open ${A}`, `connect ${A}`, "verify session-1"]);
+});
+
+await check("start reuses a ready tab", async () => {
+  const { session, driver } = make();
+  await session.handle({ op: "start", file: A });
+  const again = await session.handle({ op: "start", file: A });
+  assert.equal(again.reused, true);
+  assert.equal(driver.calls.filter((c) => c.startsWith("open")).length, 1);
+});
+
+await check("the lock: two simultaneous starts open one tab", async () => {
+  const { session, driver } = make();
+  const [one, two] = await Promise.all([session.handle({ op: "start", file: A }), session.handle({ op: "start", file: A })]);
+  assert.equal(one.ok && two.ok, true);
+  assert.equal(driver.calls.filter((c) => c === `open ${A}`).length, 1);
+  assert.equal(driver.calls.filter((c) => c === "launch").length, 1);
+  assert.equal(two.reused, true);
+});
+
+await check("tab limit", async () => {
+  const { session } = make();
+  await session.handle({ op: "start", file: A });
+  await session.handle({ op: "start", file: B });
+  const third = await session.handle({ op: "start", file: C });
+  assert.equal(third.ok, false);
+  assert.match(third.error, /tab limit reached \(2 per session\)/);
+});
+
+await check("malformed requests refused", async () => {
+  const { session, driver } = make();
+  for (const request of [{ op: "start", file: "A" }, { op: "start" }, { op: "connect", file: "../../etc" },
+    { op: "explode" }, {}, { op: "release", file: A, lease: "short" }]) {
+    const answer = await session.handle(request);
+    assert.equal(answer.ok, false, JSON.stringify(request));
+  }
+  assert.deepEqual(driver.calls, []);
+});
+
+await check("connect refused before start and while not ready", async () => {
+  const { session, driver } = make();
+  assert.match((await session.handle({ op: "connect", file: A })).error, /start it first/);
+  driver.failConnect = true;
+  const start = await session.handle({ op: "start", file: A });
+  assert.equal(start.ok, false);
+  assert.equal(start.state, "failed");
+  assert.match((await session.handle({ op: "connect", file: A })).error, /not ready \(failed: the plugin did not connect\)/);
+});
+
+await check("lease: one consumer per tab, renewal, release", async () => {
+  const { session } = make();
+  await session.handle({ op: "start", file: A });
+  const first = await session.handle({ op: "connect", file: A });
+  assert.equal(first.ok, true);
+  assert.equal(first.sessionId, "session-1");
+  assert.match(first.lease, /^[0-9a-f]{32}$/);
+  const second = await session.handle({ op: "connect", file: A });
+  assert.match(second.error, /leased to another consumer/);
+  const renewed = await session.handle({ op: "connect", file: A, lease: first.lease });
+  assert.equal(renewed.lease, first.lease);
+  assert.match((await session.handle({ op: "release", file: A, lease: "f".repeat(32) })).error, /not the tab's/);
+  assert.equal((await session.handle({ op: "release", file: A, lease: first.lease })).released, true);
+  assert.match((await session.handle({ op: "release", file: A, lease: first.lease })).error, /holds no lease/);
+  assert.equal((await session.handle({ op: "connect", file: A })).ok, true);
+});
+
+await check("a lease expires, and MCP traffic in its tab extends it", async () => {
+  const { session, clock } = make();
+  await session.handle({ op: "start", file: A });
+  const lease = await session.handle({ op: "connect", file: A });
+  clock.t += 100 * 60_000;
+  session.event(A, "traffic");
+  clock.t += 100 * 60_000; // 200 minutes after connect, 100 after the traffic
+  assert.match((await session.handle({ op: "connect", file: A })).error, /leased/);
+  clock.t += 21 * 60_000;
+  const other = await session.handle({ op: "connect", file: A });
+  assert.equal(other.ok, true);
+  assert.notEqual(other.lease, lease.lease);
+});
+
+await check("a session answering as another profile or file is not ready", async () => {
+  const { session, driver } = make();
+  driver.verify = async () => ({ user: "22222222-2222-4222-8222-222222222222", file: A });
+  const start = await session.handle({ op: "start", file: A });
+  assert.equal(start.ok, false);
+  assert.match(start.error, /another profile/);
+  const other = make();
+  other.driver.verify = async () => ({ user: PROFILE, file: B });
+  assert.match((await other.session.handle({ op: "start", file: A })).error, /another file/);
+});
+
+await check("connect checks again, and refuses on a mismatch", async () => {
+  const { session, driver } = make();
+  await session.handle({ op: "start", file: A });
+  driver.seen["session-1"] = { user: PROFILE, file: B };
+  const answer = await session.handle({ op: "connect", file: A });
+  assert.match(answer.error, /not ready: the session has another file open/);
+  assert.equal(session.status().tabs[0].state, "failed");
+  assert.equal(session.status().tabs[0].sessionId, null);
+});
+
+await check("no signed-in profile, not ready", async () => {
+  const { session, driver } = make();
+  driver.profile = "00000000-0000-0000-0000-000000000000";
+  assert.match((await session.handle({ op: "start", file: A })).error, /no signed-in profile/);
+});
+
+await check("a reload invalidates the lease and the session id; the tick repairs the tab", async () => {
+  const { session, driver } = make();
+  await session.handle({ op: "start", file: A });
+  await session.handle({ op: "connect", file: A });
+  session.event(A, "reloaded");
+  let tab = session.status().tabs[0];
+  assert.equal(tab.state, "stale");
+  assert.equal(tab.leased, false);
+  assert.equal(tab.sessionId, null);
+  assert.match((await session.handle({ op: "connect", file: A })).error, /not ready \(stale/);
+  assert.equal(await session.tick(), "repaired");
+  tab = session.status().tabs[0];
+  assert.equal(tab.state, "ready");
+  assert.equal(tab.sessionId, "session-2");
+  assert.ok(driver.calls.includes(`reload ${A}`));
+});
+
+await check("a changed session id or a closed tab invalidates", async () => {
+  const { session, driver } = make();
+  await session.handle({ op: "start", file: A });
+  session.event(A, "status", { status: "connected", sessionId: "session-1" });
+  assert.equal(session.status().tabs[0].state, "ready");
+  session.event(A, "status", { status: "connected", sessionId: "other" });
+  assert.equal(session.status().tabs[0].state, "stale");
+  await session.tick();
+  session.event(A, "closed");
+  assert.equal(session.status().tabs[0].state, "stale");
+  await session.tick();
+  assert.equal(driver.calls.filter((c) => c === `open ${A}`).length, 2, "a closed tab is opened again");
+});
+
+await check("a plugin that stopped reporting connected is reconnected after a minute", async () => {
+  const { session, clock } = make();
+  await session.handle({ op: "start", file: A });
+  session.event(A, "status", { status: "disconnected", sessionId: null });
+  clock.t += STALE_MS - 1000;
+  assert.equal(await session.tick(), "ok");
+  clock.t += 2000;
+  assert.equal(await session.tick(), "repaired");
+  assert.equal(session.status().tabs[0].state, "ready");
+});
+
+await check("stop refused while a lease is held, then stops everything", async () => {
+  const { session, driver } = make();
+  await session.handle({ op: "start", file: A });
+  const lease = await session.handle({ op: "connect", file: A });
+  assert.match((await session.handle({ op: "stop" })).error, /a lease is held/);
+  assert.equal(session.exitCode, null);
+  await session.handle({ op: "release", file: A, lease: lease.lease });
+  assert.equal((await session.handle({ op: "stop" })).stopped, true);
+  assert.equal(session.exitCode, 0);
+  assert.deepEqual(session.persisted(), []);
+  assert.ok(driver.calls.includes(`close ${A}`) && driver.calls.at(-1) === "close");
+});
+
+await check("idle: never while leased, after the idle time otherwise; status does not count as activity", async () => {
+  const { session, clock } = make();
+  await session.handle({ op: "start", file: A });
+  const lease = await session.handle({ op: "connect", file: A });
+  clock.t += 31 * 60_000;
+  assert.equal(await session.tick(), "ok");
+  await session.handle({ op: "release", file: A, lease: lease.lease });
+  clock.t += 29 * 60_000;
+  await session.handle({ op: "status" });
+  assert.equal(await session.tick(), "ok");
+  clock.t += 2 * 60_000;
+  assert.equal(await session.tick(), "idle");
+  assert.equal(session.exitCode, 0);
+  assert.equal(session.browser, false);
+});
+
+await check("traffic keeps a session without lease alive", async () => {
+  const { session, clock } = make();
+  await session.handle({ op: "start", file: A });
+  clock.t += 29 * 60_000;
+  session.event(A, "traffic");
+  clock.t += 29 * 60_000;
+  assert.equal(await session.tick(), "ok");
+});
+
+await check("a supervisor without browser leaves after a minute", async () => {
+  const { session, clock } = make();
+  await session.handle({ op: "status" });
+  clock.t += EMPTY_IDLE_MS;
+  assert.equal(await session.tick(), "idle");
+});
+
+await check("browser lost: leases gone, the files kept for the restart, exit 1", async () => {
+  const { session } = make();
+  await session.handle({ op: "start", file: A });
+  await session.handle({ op: "start", file: B });
+  await session.handle({ op: "connect", file: A });
+  session.browserLost();
+  assert.equal(session.exitCode, 1);
+  assert.deepEqual(session.persisted(), [A, B]);
+  assert.ok(session.status().tabs.every((t) => !t.leased && t.sessionId === null && t.state === "lost"));
+});
+
+await check("restore after a restart opens the files again, without leases, within the tab limit", async () => {
+  const { session, driver } = make();
+  await session.restore([A, B, C, "not-a-file"]);
+  assert.deepEqual(session.persisted(), [A, B]);
+  assert.ok(session.status().tabs.every((t) => t.state === "ready" && !t.leased));
+  assert.equal(driver.calls.filter((c) => c === "launch").length, 1);
+});
+
+await check("the host-wide limit refuses every command and starts nothing", async () => {
+  const driver = new FakeDriver();
+  const session = new Session({ config: CONFIG, driver, refuseAll: "host-wide limit reached: 1 other session(s) running (at most 1)" });
+  for (const op of ["start", "status", "connect", "stop"]) {
+    assert.match((await session.handle({ op, file: A })).error, /host-wide limit/);
+  }
+  assert.deepEqual(driver.calls, []);
+});
+
+await check("other sessions on the host", async () => {
+  const entries = [{ name: "penpot-session@a.service", procs: 3 }, { name: "penpot-session@b.service", procs: 0 },
+    { name: "penpot-session@me.service", procs: 5 }, { name: "something.scope", procs: 1 }];
+  assert.equal(otherSessions(entries, "penpot-session@me.service"), 1);
+});
+
+await check("MCP answers as JSON and as events; the identity check's result", async () => {
+  const result = { content: [{ type: "text", text: '"{\\"penpotSessionCheck\\":{\\"user\\":\\"u\\",\\"file\\":\\"f\\"}}"' }] };
+  assert.deepEqual(identityFrom(mcpMessage("application/json", JSON.stringify({ jsonrpc: "2.0", id: 2, result }), 2)), { user: "u", file: "f" });
+  const sse = `event: message\ndata: ${JSON.stringify({ jsonrpc: "2.0", id: 1, result: {} })}\n\nevent: message\ndata: ${JSON.stringify({ jsonrpc: "2.0", id: 2, result: { content: [{ type: "text", text: '{"penpotSessionCheck":{"user":"u","file":null}}' }] } })}\n\n`;
+  assert.deepEqual(identityFrom(mcpMessage("text/event-stream", sse, 2)), { user: "u", file: null });
+  assert.throws(() => mcpMessage("application/json", "{}", 2), /no answer/);
+  assert.throws(() => identityFrom({ result: { isError: true, content: [{ type: "text", text: "boom" }] } }), /failed in the tab/);
+  assert.throws(() => identityFrom({ error: { message: "No Penpot sessions are connected" } }), /No Penpot sessions/);
+});
+
+await check("configuration checked", async () => {
+  for (const bad of [{ key: "../x" }, { base_url: "http://x" }, { max_tabs: 0 }, { idle_minutes: "30" }]) {
+    assert.throws(() => checkConfig({ ...CONFIG, ...bad }), /invalid configuration/);
+  }
+});
+
+console.log(`core: ${count} checks passed`);

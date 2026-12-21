@@ -1,0 +1,27 @@
+---
+# Penpot design sessions on agent-compute-01 (#696, docs/guides/penpot-agent-sessions.md): the accounts, control
+# sockets, units and limits of the projects in ansible/vars/penpot-sessions.yml, and (tag credentials) their identities'
+# credentials from the controller's environment. Run through `make penpot-sessions-configure`, under the store's
+# `run <store_path> --` wrapper when credentials are to be stored. Uses the browser agent_compute installed; installs
+# nothing else.
+- name: Configure the Penpot design sessions
+  hosts: agent_compute
+  become: true
+  gather_facts: true
+  force_handlers: true
+  vars_files:
+    - ../vars/penpot-sessions.yml
+  pre_tasks:
+    - name: Look for the browser agent_compute installs
+      ansible.builtin.stat:
+        path: /opt/playwright-mcp/node_modules/playwright/package.json
+      register: penpot_sessions_playwright
+      tags: [always]
+    - name: Require that browser
+      ansible.builtin.assert:
+        that: [penpot_sessions_playwright.stat.exists]
+        fail_msg: Run make agent-compute-configure first (its tag browser installs Playwright and Chromium).
+        quiet: true
+      tags: [always]
+  roles:
+    - role: penpot_session
