@@ -1700,7 +1700,20 @@ def charts_and_collectors():
     pp_keep = re.search(r'prometheus.relabel "penpot".*?regex\s*=\s*"([^"]+)"', cluster, re.S).group(1)
     assert '"penpot-backend.penpot.svc:6060"' in cluster and re.fullmatch(pp_keep, "up") and "timing" not in pp_keep
     pp_rules = {r["alert"]: r for r in rules if r["alert"].startswith("Penpot")}
-    assert set(pp_rules) == {"PenpotMetricsMissing"} and 'deployment="penpot-backend"' in pp_rules["PenpotMetricsMissing"]["expr"]
+    assert set(pp_rules) == {"PenpotMetricsMissing", "PenpotAssetsCopyStale", "PenpotAssetsVerifyStale", "PenpotAssetsVerifyFailed",
+                             "PenpotAssetsCopySuspended", "PenpotAssetsCopyUnobserved"}, sorted(pp_rules)
+    assert 'deployment="penpot-backend"' in pp_rules["PenpotMetricsMissing"]["expr"]
+    # The assets copy (#685, services/penpot/assets-backup.yaml): hourly, stale after three schedules; the daily check
+    # after a day and two hours; a failed check while its Job is kept; neither fires before Penpot is deployed.
+    assert "> 10800" in pp_rules["PenpotAssetsCopyStale"]["expr"] and "> 93600" in pp_rules["PenpotAssetsVerifyStale"]["expr"]
+    for name, cronjob in (("PenpotAssetsCopyStale", "penpot-assets-copy"), ("PenpotAssetsVerifyStale", "penpot-assets-verify")):
+        expr = pp_rules[name]["expr"]
+        assert expr.count(f'cronjob="{cronjob}"') == 4 and "kube_cronjob_created" in expr and "kube_cronjob_spec_suspend" in expr, name
+    assert 'job_name=~"penpot-assets-verify-.+"' in pp_rules["PenpotAssetsVerifyFailed"]["expr"]
+    assert 'deployment="penpot-backend"' in pp_rules["PenpotAssetsCopyUnobserved"]["expr"]
+    schedules = {d["metadata"]["name"]: d["spec"]["schedule"] for d in yaml.safe_load_all((ROOT / "services/penpot/assets-backup.yaml").read_text())
+                 if d["kind"] == "CronJob"}
+    assert schedules == {"penpot-assets-copy": "20 * * * *", "penpot-assets-verify": "40 4 * * *"}, "the thresholds assume these schedules"
     for moved in ('prometheus.exporter.snmp "switch"', 'prometheus.scrape "pfsense"', 'prometheus.scrape "edge"', 'prometheus.exporter.blackbox "net"'):
         assert moved in infra and moved not in cluster, moved
     in_cluster = set(re.findall(r'name\s*=\s*"([^"]+)"\s*\n\s*address\s*=\s*"([^"]+)"', cluster))

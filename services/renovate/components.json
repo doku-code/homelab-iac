@@ -573,6 +573,26 @@
    "risk": "ordinary"
   },
   {
+   "app": "penpot",
+   "class": null,
+   "component": "Penpot assets copy and its check (rclone)",
+   "constraint": true,
+   "deps": [
+    "docker.io/rclone/rclone"
+   ],
+   "desired": "1.76.1",
+   "files": [
+    "services/penpot/assets-backup.yaml"
+   ],
+   "id": "penpot-assets-copy-and-its-check-rclone",
+   "image": {
+    "kind": "CronJob",
+    "namespace": "penpot",
+    "repository": "docker.io/rclone/rclone"
+   },
+   "risk": "ordinary"
+  },
+  {
    "app": "wiki",
    "class": null,
    "component": "Wiki.js (chart)",

@@ -807,6 +807,39 @@ groups:
         for: 30m
         labels: {severity: warning}
         annotations: {summary: "Penpot's backend metrics are not scraped (port 6060 inside the cluster; the network policy alloy-to-backend-metrics, the backend pod's state: make penpot-status)"}
+      # The copy of the assets on backup-pool (#685, services/penpot/assets-backup.yaml; docs/guides/penpot.md "Backup and
+      # recovery"), from kube-state-metrics' series of its two CronJobs. A run that fails (a refused source, an export
+      # that does not mount, a full quota, Garage away) leaves the last success behind: three hourly schedules is stale.
+      # A CronJob that never completed a run counts from its creation. The quota's fill and backup-pool's health are
+      # TrueNASQuotaFilling and TrueNASPoolUnhealthy (dataset backup-pool/backups/penpot-assets).
+      - alert: PenpotAssetsCopyStale
+        expr: '((time() - kube_cronjob_status_last_successful_time{namespace="penpot", cronjob="penpot-assets-copy"} > 10800) or ((time() - kube_cronjob_created{namespace="penpot", cronjob="penpot-assets-copy"} > 10800) unless on(namespace, cronjob) kube_cronjob_status_last_successful_time{namespace="penpot", cronjob="penpot-assets-copy"})) and on(namespace, cronjob) (kube_cronjob_spec_suspend{namespace="penpot", cronjob="penpot-assets-copy"} == 0)'
+        for: 15m
+        labels: {severity: warning}
+        annotations: {summary: "Penpot's assets were last copied to backup-pool {{ $value | humanizeDuration }} ago (hourly): kubectl -n penpot logs job/<last penpot-assets-copy-…>; a REFUSED line means the bucket listed nothing or far fewer objects than the copy"}
+      # The daily check (size and MD5 of every object older than 90 minutes): a day and two hours without a success.
+      - alert: PenpotAssetsVerifyStale
+        expr: '((time() - kube_cronjob_status_last_successful_time{namespace="penpot", cronjob="penpot-assets-verify"} > 93600) or ((time() - kube_cronjob_created{namespace="penpot", cronjob="penpot-assets-verify"} > 93600) unless on(namespace, cronjob) kube_cronjob_status_last_successful_time{namespace="penpot", cronjob="penpot-assets-verify"})) and on(namespace, cronjob) (kube_cronjob_spec_suspend{namespace="penpot", cronjob="penpot-assets-verify"} == 0)'
+        for: 15m
+        labels: {severity: warning}
+        annotations: {summary: "The integrity check of Penpot's assets copy last succeeded {{ $value | humanizeDuration }} ago (daily): kubectl -n penpot logs job/<last penpot-assets-verify-…>"}
+      # A failed check stays visible while its Job is kept (7 days): delete the Job once the difference is understood.
+      - alert: PenpotAssetsVerifyFailed
+        expr: 'kube_job_status_failed{namespace="penpot", job_name=~"penpot-assets-verify-.+"} > 0 or kube_job_failed{namespace="penpot", job_name=~"penpot-assets-verify-.+", condition="true"} > 0'
+        for: 5m
+        labels: {severity: warning}
+        annotations: {summary: "The integrity check {{ $labels.job_name }} found objects missing or different in Penpot's assets copy, or could not run: its log lists them (kubectl -n penpot logs job/{{ $labels.job_name }}); delete the Job once understood"}
+      - alert: PenpotAssetsCopySuspended
+        expr: 'kube_cronjob_spec_suspend{namespace="penpot", cronjob=~"penpot-assets-(copy|verify)"} == 1'
+        for: 1d
+        labels: {severity: warning}
+        annotations: {summary: "The CronJob {{ $labels.cronjob }} has been suspended for over a day: Penpot's assets copy ages (resume it, or record why it stays suspended)"}
+      # Asks for the backend first, as PenpotMetricsMissing: nothing fires before Penpot is deployed.
+      - alert: PenpotAssetsCopyUnobserved
+        expr: '(absent(kube_cronjob_spec_suspend{namespace="penpot", cronjob="penpot-assets-copy"}) or absent(kube_cronjob_spec_suspend{namespace="penpot", cronjob="penpot-assets-verify"})) and on() (max(kube_deployment_spec_replicas{namespace="penpot",deployment="penpot-backend"}) >= 1)'
+        for: 1h
+        labels: {severity: warning}
+        annotations: {summary: "A CronJob of Penpot's assets copy (penpot-assets-copy, penpot-assets-verify) has no series: it is not deployed (the Argo CD application penpot) or kube-state-metrics does not report it, and its alerts cannot fire"}
   # Scheduled automation outside Prometheus' reach (group `automation`): workstation timers and Windmill scripts push
   # their status to VictoriaMetrics after each run (homelab_job_*, scripts/job_metrics.py). last_over_time keeps a
   # job that stopped pushing visible for a week; a job that never succeeded is caught by the failure count.
