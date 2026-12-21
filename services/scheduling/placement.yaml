@@ -88,6 +88,16 @@ applications:
     slot: compute
     requests_mib: 1344  # netbox 768, worker 512, valkey 64
     return: false  # out of the return while it is relieved (#736)
+    relief:
+      node: k3s-server-01
+      until: "#594: pve-management's network port repaired and k3s-server-01 back to slot compute"
+      reason: >-
+        The operator's decision on #724: k3s-server-02 holds both homes while compute is vacant and had no room left.
+        The larger of the two relieved applications (1.2 GiB used) goes to the buffer node with the most room. That
+        node's host port still loses some inbound frames (#594): NetBox's page loads and API calls are short
+        requests that TCP retransmits, so a rare lost frame shows at most as a slower page, and nothing that
+        repairs the platform depends on NetBox (ADR-016). Its volumes are ReadWriteMany on nvme-shared (NFS),
+        mountable from any node.
     why: >-
       Moderate memory; data in PostgreSQL and on nvme-shared. Its Valkey keeps nothing on disk (no save, no
       append-only file): its emptyDir is empty after every start anyway.

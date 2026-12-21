@@ -176,11 +176,14 @@ extraEnvs:
 resources:
   requests: {cpu: 200m, memory: 768Mi}
   limits: {cpu: 2000m, memory: 2Gi}
-# Node preference (services/scheduling/placement.yaml): compute first, then any node but the buffer. The
-# worker reuses it.
+# Node preference (services/scheduling/placement.yaml): its relief node k3s-server-01 while the relief stands (#736;
+# remove this first term with it), then compute, then any node but the buffer. The worker reuses it.
 affinity: &placement
   nodeAffinity:
     preferredDuringSchedulingIgnoredDuringExecution:
+      - weight: 100
+        preference:
+          matchExpressions: [{key: kubernetes.io/hostname, operator: In, values: [k3s-server-01]}]
       - weight: 100
         preference:
           matchExpressions: [{key: doku-lab.net/slot, operator: In, values: [compute]}]

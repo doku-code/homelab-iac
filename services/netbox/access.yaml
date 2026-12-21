@@ -22,10 +22,14 @@ spec:
       labels: {app.kubernetes.io/name: netbox-valkey}
     spec:
       automountServiceAccountToken: false
-      # Node preference (services/scheduling/placement.yaml): compute first, then any node but the buffer.
+      # Node preference (services/scheduling/placement.yaml): its relief node k3s-server-01 while the relief stands
+      # (#736; remove this first term with it), then compute, then any node but the buffer.
       affinity:
         nodeAffinity:
           preferredDuringSchedulingIgnoredDuringExecution:
+            - weight: 100
+              preference:
+                matchExpressions: [{key: kubernetes.io/hostname, operator: In, values: [k3s-server-01]}]
             - weight: 100
               preference:
                 matchExpressions: [{key: doku-lab.net/slot, operator: In, values: [compute]}]

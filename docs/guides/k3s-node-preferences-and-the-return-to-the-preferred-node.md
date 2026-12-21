@@ -35,7 +35,7 @@ application there carries its reason (`why`). The k3s role labels each node `dok
 | Node | Host | Memory | Slot | Applications homed there |
 |------|------|--------|------|--------------------------|
 | k3s-server-02 | pve-core | 12 GB | `core` | OpenProject, Homepage, Wiki.js, Headlamp |
-| k3s-server-01 | pve-management | 8 GB, 6 cores | `buffer` (normally `compute`) | none while `pve-management`'s port is faulty (below); normally Windmill, NetBox, monitoring (Alloy, kube-state-metrics, TrueNAS exporters), Renovate runs |
+| k3s-server-01 | pve-management | 8 GB, 6 cores | `buffer` (normally `compute`) | NetBox, relieved ([Relief](#relief)) while `pve-management`'s port is faulty (below); normally Windmill, NetBox, monitoring (Alloy, kube-state-metrics, TrueNAS exporters), Renovate runs |
 | k3s-server-03 | pve-lab | 8 GB | `buffer` | none: pve-lab is the buffer host, last choice |
 
 **Temporary: the `compute` slot is vacant** (WP #594). `k3s-server-01` moved from `pve-compute` to `pve-management`
