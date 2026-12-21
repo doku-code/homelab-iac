@@ -5895,6 +5895,7 @@
         "Alerts: what fires, what to read first",
         "The outage of 2026-12-07 and what was missing",
         "The new alerts",
+        "Memory: what each figure means (#717)",
         "One cause, one alert",
         "Accessibility (TASK-104)",
         "Kubernetes alerts with kube-state-metrics down",
