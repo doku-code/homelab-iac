@@ -6,11 +6,11 @@ type: guide
 status: current
 importance: 3
 created: 2026-12-20
-updated: 2026-12-20
+updated: 2026-12-21
 tags: [guide, penpot, k3s, argocd, postgresql, garage, valkey, authentik, oidc, mcp]
 topics: [penpot, design, k3s, argocd, postgresql, garage, s3, valkey, secrets, sign-in, oidc, invitations, mcp, upgrade]
 source_paths: [services/penpot/values.yaml, services/penpot/access.yaml, services/argocd/apps/penpot.yaml, services/authentik/blueprints/homelab-penpot.yaml, scripts/penpot-oneoff.py, ansible/playbooks/penpot-compat-database.yml, services/garage/buckets.yaml, ansible/vars/postgresql-apps.yml, tests/penpot.py]
-related: [ADR-011, ADR-017, ADR-021, ADR-023, GUIDE-openproject, GUIDE-garage]
+related: [ADR-011, ADR-017, ADR-021, ADR-023, GUIDE-openproject, GUIDE-garage, GUIDE-penpot-project-onboarding]
 ---
 
 # Penpot
@@ -19,7 +19,7 @@ related: [ADR-011, ADR-017, ADR-021, ADR-023, GUIDE-openproject, GUIDE-garage]
 official chart `penpot` **1.17.0** (`https://helm.penpot.app`). Argo CD installs it and keeps it in sync
 ([`services/argocd/apps/penpot.yaml`](../../services/argocd/apps/penpot.yaml)) with the values in
 [`services/penpot/values.yaml`](../../services/penpot/values.yaml). It is shared by the operator and the agents. Its
-MCP server is deployed with it; validating that agents can use it is #684. The specification is the
+MCP server is deployed with it; how a project's agents use it is the [project onboarding](penpot-project-onboarding.md) guide (#684). The specification is the
 [readiness investigation](../investigations/penpot-2-20-deployment-readiness-chart-1-17-mcp-and-data-services.md)
 ("Chosen architecture"); the defaults are the operator's decision #695. Deviations are listed
 [at the end](#deviations-from-the-investigation).
@@ -53,8 +53,9 @@ backend, exporter, MCP server and the one-off administrator pod to Valkey.
   The password is `PENPOT_ADMIN_PASSWORD` in the store path `/penpot`. Penpot has no instance-administrator role: this
   account is an ordinary profile that works without Authentik.
 - **Agents** use the MCP server at `https://penpot.doku-lab.net/mcp/stream`. Its tool calls run inside a browser tab where
-  a person chose *MCP → Connect*. How agents work with it, and with which identity, is #684; nothing here grants an
-  agent a credential.
+  someone chose *MCP server → Connect*. A project's agents work as that project's own automation identity, with its
+  key in the project's own Phase application: [project onboarding](penpot-project-onboarding.md) (#684). Nothing here
+  grants an agent a credential.
 
 ## Onboarding without mail
 
@@ -285,4 +286,4 @@ their own files. After real use, roll back a version only by restoring the datab
   - the key `redirect-uri` in `POST /api/auth/oidc` and `get-profile` in `scripts/sso-check.py`;
   - Cilium admitting the kubelet's probes under the default-deny policy;
   - the dashboard icon `penpot.png`.
-- **MCP validation**: #684. **Backup of the assets**: #685.
+- **Unattended MCP** (no person keeping a tab connected): #696. **Backup of the assets**: #685.

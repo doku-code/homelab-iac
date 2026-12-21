@@ -504,7 +504,40 @@ def check_rendered(docs, data):
     oneoff_workloads(by[("Deployment", "penpot-backend")])
 
 
+def slug(heading):
+    """The anchor a Markdown heading gets (GitHub's and Wiki.js's rule for these headings)."""
+    return re.sub(r"[^a-z0-9 _-]", "", heading.strip().lower()).replace(" ", "-")
+
+
+def onboarding_guide():
+    """#684: the project onboarding guide's links resolve (files and anchors), the Penpot guide links it, and its Claude
+    Code entry references the key from the environment instead of holding one."""
+    guides = ROOT / "docs/guides"
+    path = guides / "penpot-project-onboarding.md"
+    text = path.read_text()
+    assert re.search(r"^id: GUIDE-penpot-project-onboarding$", text, re.M)
+    anchors = lambda p: {slug(h) for h in re.findall(r"^#+ (.+)$", p.read_text(), re.M)}  # noqa: E731
+    links = re.findall(r"\]\(([^)\s]+)\)", text)
+    assert links, "the guide links its sources"
+    for link in links:
+        if re.match(r"[a-z][a-z0-9+.-]*:", link):
+            continue
+        target, _, anchor = link.partition("#")
+        file = (guides / target).resolve() if target else path
+        assert file.is_file(), f"{link}: no file"
+        assert not anchor or anchor in anchors(file), f"{link}: no heading #{anchor} in {file.name}"
+    assert "](penpot-project-onboarding.md)" in (guides / "penpot.md").read_text(), "the Penpot guide links the onboarding"
+    entry = json.loads(re.search(r"```json\n(.*?)```", text, re.S).group(1))["mcpServers"]["penpot"]
+    assert entry["type"] == "http" and entry["url"] == "https://penpot.doku-lab.net/mcp/stream", entry
+    assert entry["headers"] == {"Authorization": "Bearer ${PENPOT_MCP_KEY}"}, "the key comes from the environment"
+    # The command-line form keeps the variable unexpanded (single quotes): double quotes would store the value.
+    adds = re.findall(r"claude mcp add [^`]*", text)
+    assert adds and all("--scope project" in c and "'Authorization: Bearer ${PENPOT_MCP_KEY}'" in c for c in adds), adds
+    assert not re.search(r"Bearer (?!\$\{PENPOT_MCP_KEY\})", text), "no key value in the guide"
+
+
 def main():
+    onboarding_guide()
     data = pins()
     requests = configuration(data)
     valkey = access()
@@ -519,7 +552,8 @@ def main():
     print("PASS: Penpot pinned (chart 1.17.0, five images of 2.20.0 by digest), values as #682 and #695 specify (registration "
           "closed, Authentik OIDC, local administrator, admin console off, no SMTP, MCP on), shared PostgreSQL over TLS, "
           "Garage, own Valkey, no credential in Git, the Secrets written from the environment only, guarded targets, "
-          "the one-off workloads, and the committed rendering (five Deployments, no PVC, no credential)")
+          "the one-off workloads, the committed rendering (five Deployments, no PVC, no credential), and the project "
+          "onboarding guide (links, the key read from the environment)")
 
 
 if __name__ == "__main__":
