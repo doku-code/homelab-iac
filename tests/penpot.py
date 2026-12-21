@@ -1,0 +1,526 @@
+#!/usr/bin/env python3
+"""Offline: Penpot on k3s (#683), as services/penpot, services/argocd/apps/penpot.yaml and the Makefile declare it.
+
+- pins: the chart (Argo CD and the Makefile agree), the five images by digest, all of one release;
+- values: the specification of #682 ("Chosen architecture") and the defaults of decision #695 (registration closed,
+  OIDC with Authentik, password sign-in for the local administrator, admin console off, no SMTP, MCP on), the shared
+  PostgreSQL over TLS, Garage, no PVC, no Ingress, no credential (every one from a Secret), requests and limits;
+- access.yaml: the namespace, the LAN-only route to the frontend, the Valkey (NetBox's pin, nothing persisted, a
+  password), the network policies;
+- the Secrets: each name and key the values and manifests refer to is written by make penpot-secrets, from the
+  environment only (a stand-in kubectl logs every command line: no value on one); the approval guards of every
+  mutating target; penpot-compat and penpot-admin build their workloads with scripts/penpot-oneoff.py;
+- scripts/penpot-oneoff.py on a backend Deployment: the compatibility namespace and the administrator's pod;
+- the rendering (the operator's condition, #695): the committed tests/fixtures/penpot/rendered.yaml is from the
+  current values and chart pin and holds five Deployments, the MCP locations, no PVC and no credential; where helm
+  and the chart download are available the live rendering must equal it (`make penpot-render` writes it again).
+No cluster, no network beyond the chart download (and only where helm is installed).
+"""
+import hashlib
+import json
+import os
+import re
+import stat
+import subprocess
+import sys
+import tempfile
+from pathlib import Path
+
+import yaml
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.append(str(ROOT / "tests"))
+from chart_render import ChartUnavailable, template  # noqa: E402
+
+sys.path.append(str(ROOT / "tests/fixtures"))  # last: nothing there shadows another module
+import reaper  # noqa: E402 - the processes a test starts end with it (TASK-122)
+import scratch  # noqa: E402 - one temporary directory for the run, removed when it ends (TASK-112)
+
+scratch.install(Path(__file__).stem)
+
+DIR = ROOT / "services/penpot"
+APP = ROOT / "services/argocd/apps/penpot.yaml"
+FIXTURE = ROOT / "tests/fixtures/penpot/rendered.yaml"
+ONEOFF = ROOT / "scripts/penpot-oneoff.py"
+COMPONENTS = {"backend": "backend", "frontend": "frontend", "exporter": "exporter", "mcp": "mcp", "adminConsole": "admin-console"}
+VERSION = "2.20.0"
+FLAGS = {"disable-registration", "enable-login-with-password", "enable-login-with-oidc", "enable-oidc-registration",
+         "disable-email-verification", "enable-mcp", "disable-admin-console"}
+SECRET_ENV = re.compile(r"PASSWORD|SECRET|_KEY$|_KEY_ID$|ACCESS_KEY|DATABASE_URI|REDIS_URI")
+SYNTHETIC = {"PENPOT_SECRET_KEY": "k" * 64, "PENPOT_VALKEY_PASSWORD": "v" * 40, "PG_APP_PENPOT_PASSWORD": "p" * 40,
+             "PENPOT_ASSETS_ACCESS_KEY_ID": "GKsyntheticaccesskey", "PENPOT_ASSETS_SECRET_ACCESS_KEY": "s" * 64,
+             "SSO_PENPOT_CLIENT_SECRET": "o" * 48}
+
+
+def load_all(path):
+    return [d for d in yaml.safe_load_all(Path(path).read_text()) if d]
+
+
+def make_var(name):
+    match = re.search(rf"^{name} [:?]?= ?(.*)$", (ROOT / "Makefile").read_text(), re.M)
+    assert match, name
+    return match.group(1).strip()
+
+
+def recipe(target):
+    text = (ROOT / "Makefile").read_text()
+    match = re.search(rf"^{re.escape(target)}:.*\n((?:\t.*\n)+)", text, re.M)
+    assert match, target
+    return match.group(1)
+
+
+def values():
+    return yaml.safe_load((DIR / "values.yaml").read_text())
+
+
+def application():
+    (app,) = load_all(APP)
+    return app
+
+
+def pins():
+    app = application()
+    chart, ref, manifests = app["spec"]["sources"]
+    assert (chart["repoURL"], chart["chart"], chart["targetRevision"]) == (make_var("PENPOT_REPO"), "penpot", make_var("PENPOT_CHART_VERSION"))
+    assert chart["targetRevision"] == "1.17.0", "the chart #682 assessed (appVersion 2.20.0)"
+    assert chart["helm"] == {"releaseName": "penpot", "valueFiles": ["$values/services/penpot/values.yaml"]} and ref["ref"] == "values"
+    assert manifests["path"] == "services/penpot" and manifests["directory"] == {"include": "access.yaml"}, "only access.yaml is applied"
+    assert app["spec"]["destination"]["namespace"] == "penpot"
+    assert app["spec"]["syncPolicy"]["automated"] == {"prune": False, "selfHeal": True}
+    data = values()
+    for key, image in COMPONENTS.items():
+        pinned = data[key]["image"]
+        assert pinned["repository"] == f"docker.io/penpotapp/{image}", key
+        assert re.fullmatch(rf"{re.escape(VERSION)}@sha256:[0-9a-f]{{64}}", pinned["tag"]), f"{key}: one release, pinned by digest"
+    digests = [data[key]["image"]["tag"] for key in COMPONENTS]
+    assert len(set(digests)) == len(digests), "a digest of each image, not one copied"
+    # The Renovate group keeps the five together; the Makefile pin carries the Renovate annotation.
+    rules = json.loads((ROOT / "renovate.json").read_text())["packageRules"]
+    assert any(r.get("groupName") == "Penpot images" and r.get("matchFileNames") == ["services/penpot/values.yaml"] for r in rules)
+    assert "# renovate: datasource=helm depName=penpot registryUrl=https://helm.penpot.app\nPENPOT_CHART_VERSION :=" in (ROOT / "Makefile").read_text()
+    return data
+
+
+def configuration(data):
+    config = data["config"]
+    assert config["publicUri"] == "https://penpot.doku-lab.net"
+    assert set(config["flags"].split()) == FLAGS and len(config["flags"].split()) == len(FLAGS), config["flags"]
+    assert config["telemetryEnabled"] is False and config["cspMode"] == "report-only"
+    assert config["existingSecret"] == "penpot-secrets" and config["secretKeys"] == {"apiSecretKey": "secret-key"}
+    assert "apiSecretKey" not in config, "the chart's default key is public: never a value here"
+    pg = config["postgresql"]
+    assert pg == {"existingSecret": "penpot-database", "secretKeys": {"postgresqlUriKey": "uri", "usernameKey": "username", "passwordKey": "password"}}
+    assert config["redis"] == {"existingSecret": "penpot-valkey", "secretKeys": {"redisUriKey": "uri"}}
+    store = config["objectsStorage"]
+    assert store["storageBackend"] == "s3" and store["s3"]["region"] == "garage" and store["s3"]["bucket"] == "penpot-assets"
+    assert store["s3"]["endpointURI"] == "https://s3.doku-lab.net" and store["s3"]["existingSecret"] == "penpot-s3"
+    assert not {"accessKeyID", "secretAccessKey"} & set(store["s3"]), "the key pair comes from the Secret only"
+    assert config["fileDataBackend"] == "db", "legacy-db is a read-only alias in 2.20.0"
+    assert config["smtp"] == {"enabled": False}, "no SMTP relay exists (decision #695)"
+    assert "extraEnvs" not in config, "config.extraEnvs reaches every component: each setting goes to its own component"
+    assert data["persistence"] == {"assets": {"enabled": False}} and data["ingress"] == {"enabled": False} and data["gateway"] == {"enabled": False}
+    backend_env = {e["name"]: e["value"] for e in data["backend"]["extraEnvs"]}
+    assert backend_env == {"PENPOT_DATABASE_MAX_POOL_SIZE": "10", "PENPOT_SSRF_ALLOWED_HOSTS": "auth.doku-lab.net"}, \
+        "a small pool on the shared cluster; Authentik's site-local address allowed for OIDC (#682)"
+    assert {e["name"]: e["value"] for e in data["mcp"]["extraEnvs"]} == {"PENPOT_MCP_AUTH_URI": "https://penpot.doku-lab.net/api/mcp/oauth"}
+    assert data["adminConsole"]["replicaCount"] == 0, "admin console off (#695): no pod, no database connection"
+    for key in COMPONENTS:
+        resources = data[key]["resources"]
+        assert resources["requests"]["memory"] and resources["limits"]["memory"] and resources["requests"]["cpu"], key
+        assert data[key].get("replicaCount", 1) <= 1, f"{key}: one replica (operator's rule)"
+    # Nothing in the values looks like a credential.
+    def literals(node, path=()):
+        """(path, value) of every scalar outside a secretKeys map (those hold key names of a Secret, not values)."""
+        if isinstance(node, dict):
+            for key, value in node.items():
+                if key != "secretKeys":
+                    yield from literals(value, path + (key,))
+        elif isinstance(node, list):
+            for item in node:
+                yield from literals(item, path)
+        else:
+            yield path, node
+    credential = re.compile(r"(?i)password|secret(?!Keys)|accesskey|clientsecret|token")
+    found = [p for p, v in literals(data) if p and credential.search(p[-1]) and p[-1] != "existingSecret" and v not in (None, "")]
+    assert not found, f"a credential in values.yaml: {found}"
+    requests = {key: data[key]["resources"]["requests"]["memory"] for key in COMPONENTS if data[key].get("replicaCount", 1)}
+    return requests
+
+
+def access():
+    docs = load_all(DIR / "access.yaml")
+    by = {(d["kind"], d["metadata"]["name"]): d for d in docs}
+    assert ("Namespace", "penpot") in by and all(d["metadata"].get("namespace", "penpot") == "penpot" for d in docs)
+    lan = by[("Middleware", "admin-lan")]["spec"]["ipAllowList"]["sourceRange"]
+    assert lan == ["192.168.0.0/24", "10.42.0.0/16"], "the administration LAN and the cluster's pods: not public"
+    (route,) = by[("IngressRoute", "penpot")]["spec"]["routes"]
+    assert route["match"] == "Host(`penpot.doku-lab.net`)" and route["middlewares"] == [{"name": "admin-lan"}]
+    assert route["services"] == [{"name": "penpot", "port": 8080}], "the frontend's Service (chart 1.17.0: the release name)"
+    assert by[("IngressRoute", "penpot")]["spec"]["entryPoints"] == ["websecure"] and by[("IngressRoute", "penpot")]["spec"]["tls"] == {}
+    # The Valkey: NetBox's pin, nothing persisted, a password from the Secret.
+    valkey = by[("Deployment", "penpot-valkey")]["spec"]["template"]["spec"]
+    (container,) = valkey["containers"]
+    netbox = [d for d in load_all(ROOT / "services/netbox/access.yaml") if d["kind"] == "Deployment"][0]
+    assert container["image"] == netbox["spec"]["template"]["spec"]["containers"][0]["image"], "one Valkey pin in the cluster"
+    args = container["args"]
+    assert args[args.index("--save") + 1] == "" and args[args.index("--appendonly") + 1] == "no" and "noeviction" in args
+    assert args[args.index("--requirepass") + 1] == "$(VALKEY_PASSWORD)"
+    assert container["env"] == [{"name": "VALKEY_PASSWORD", "valueFrom": {"secretKeyRef": {"name": "penpot-valkey", "key": "password"}}}]
+    assert valkey["automountServiceAccountToken"] is False and container["securityContext"]["readOnlyRootFilesystem"] is True
+    assert all("emptyDir" in v for v in valkey["volumes"]), "no persistent volume"
+    # Network policies: everything denied but what is admitted below.
+    assert by[("NetworkPolicy", "default-deny-ingress")]["spec"] == {"podSelector": {}, "policyTypes": ["Ingress"]}
+    clients = by[("NetworkPolicy", "clients-to-valkey")]["spec"]
+    (rule,) = clients["ingress"]
+    release, oneoff_pod = rule["from"]
+    expressions = {e["key"]: e["values"] for e in release["podSelector"]["matchExpressions"]}
+    assert expressions == {"app.kubernetes.io/instance": ["penpot"], "app.kubernetes.io/name": ["penpot-backend", "penpot-exporter", "penpot-mcp"]}
+    assert oneoff_pod == {"podSelector": {"matchLabels": {"app.kubernetes.io/instance": "penpot-oneoff", "app.kubernetes.io/name": "penpot-admin"}}}, \
+        "the administrator's one-off pod, outside the release (scripts/penpot-oneoff.py)"
+    assert rule["ports"] == [{"protocol": "TCP", "port": 6379}]
+    internal = by[("NetworkPolicy", "release-internal")]["spec"]
+    assert internal["podSelector"] == {"matchLabels": {"app.kubernetes.io/instance": "penpot"}} == internal["ingress"][0]["from"][0]["podSelector"]
+    traefik = by[("NetworkPolicy", "traefik-to-frontend")]["spec"]
+    assert traefik["podSelector"]["matchLabels"]["app.kubernetes.io/name"] == "penpot-frontend" and traefik["ingress"][0]["ports"] == [{"protocol": "TCP", "port": 8080}]
+    metrics = by[("NetworkPolicy", "alloy-to-backend-metrics")]["spec"]
+    assert metrics["ingress"][0]["ports"] == [{"protocol": "TCP", "port": 6060}]
+    assert not [d for d in docs if d["kind"] == "Secret"], "no Secret in Git"
+    return container["resources"]["requests"]["memory"]
+
+
+FAKE_KUBECTL = r'''
+"""Stand-in for kubectl: `create ... --dry-run=client -o yaml` prints the object, `apply -f -` records it; every
+command line is logged so the test can prove no value is on one."""
+import json, os, sys
+args = sys.argv[1:]
+with open(os.environ["FAKE_KUBECTL_ARGV"], "a") as out:
+    out.write(json.dumps(args) + "\n")
+if "get" in args and "appproject" in args:
+    path = [a for a in args if a.startswith("jsonpath=")][0]
+    print(os.environ["FAKE_PROJECT_REPOS" if "sourceRepos" in path else "FAKE_PROJECT_NAMESPACES"], end="")
+elif "wait" in args:
+    pass
+elif "apply" in args:
+    with open(os.environ["FAKE_KUBECTL_LOG"], "a") as out:
+        out.write(json.dumps({"args": args, "stdin": sys.stdin.read() if args[-1] == "-" else ""}) + "\n")
+elif args[args.index("create") + 1] == "namespace":
+    print("apiVersion: v1\nkind: Namespace\nmetadata:\n  name: " + args[args.index("namespace") + 1])
+else:
+    name = args[args.index("generic") + 1]
+    namespace = args[args.index("-n") + 1]
+    env_files = [a.split("=", 1)[1] for a in args if a.startswith("--from-env-file=")]
+    assert len(env_files) == 1 and not [a for a in args if a.startswith("--from-literal")], args
+    data = dict(line.split("=", 1) for line in open(env_files[0]).read().splitlines() if line)
+    print(json.dumps({"apiVersion": "v1", "kind": "Secret", "metadata": {"name": name, "namespace": namespace}, "stringData": data}))
+'''
+
+
+def referenced_secrets(data):
+    """Secret name -> the keys the values and access.yaml read from it."""
+    config = data["config"]
+    wanted = {config["existingSecret"]: set(config["secretKeys"].values()),
+              config["postgresql"]["existingSecret"]: set(config["postgresql"]["secretKeys"].values()),
+              config["redis"]["existingSecret"]: set(config["redis"]["secretKeys"].values()),
+              config["objectsStorage"]["s3"]["existingSecret"]: set(config["objectsStorage"]["s3"]["secretKeys"].values()),
+              config["providers"]["existingSecret"]: set(config["providers"]["secretKeys"].values())}
+    for doc in load_all(DIR / "access.yaml"):
+        for container in (doc.get("spec", {}).get("template", {}).get("spec", {}).get("containers") or []):
+            for env in container.get("env") or []:
+                ref = env.get("valueFrom", {}).get("secretKeyRef")
+                if ref:
+                    wanted.setdefault(ref["name"], set()).add(ref["key"])
+    return wanted
+
+
+def make_targets(data):
+    """Each mutating target behind its approval; penpot-secrets and penpot-deploy against a stand-in kubectl."""
+    for target, variable in (("penpot-secrets-init", "PENPOT_SECRETS_INIT_APPROVED"), ("penpot-secrets", "PENPOT_SECRETS_APPROVED"),
+                             ("penpot-compat", "PENPOT_COMPAT_APPROVED"), ("penpot-compat-drop", "PENPOT_COMPAT_APPROVED"),
+                             ("penpot-deploy", "PENPOT_DEPLOY_APPROVED"),
+                             ("penpot-admin", "PENPOT_ADMIN_APPROVED")):
+        assert recipe(target).lstrip().startswith(f'@test "$({variable})" = yes ||'), f"{target}: the approval comes first"
+    assert recipe("penpot-render").strip() == "$(VENV)/bin/python tests/penpot.py --write-fixture", "only helm template: no cluster"
+    assert recipe("penpot-check").strip() == "$(VENV)/bin/python tests/penpot.py"
+    inputs = re.search(r"^PENPOT_SECRET_INPUTS := ((?:.*\\\n)*.*)$", (ROOT / "Makefile").read_text(), re.M).group(1)
+    assert set(inputs.replace("\\", " ").split()) == set(SYNTHETIC), inputs
+    init = recipe("penpot-secrets-init")
+    assert "/postgresql PG_APP_PENPOT_PASSWORD" in init and "--mixed /penpot PENPOT_ADMIN_PASSWORD" in init
+    assert "--hex-chars 128 /penpot PENPOT_SECRET_KEY\n" in init, "512 bits, as the investigation specifies (#683 review)"
+    compat = recipe("penpot-compat")
+    assert "--show-only templates/backend-deployment.yml | $(PENPOT_ONEOFF) compat" in compat
+    # Disposable resources only (the operator's condition, #695): the database penpot_compat, created and dropped here.
+    assert compat.index("trap cleanup EXIT") < compat.index("database create;"), "the cleanup is armed before anything is created"
+    cleanup = compat[compat.index("cleanup() {"):compat.index("rm -f \"$$manifests\"; exit $$rc; }")]
+    assert cleanup.index("logs deployment/penpot-compat-backend") < cleanup.index("delete namespace penpot-compat") < cleanup.index("database drop"), \
+        "log saved, then the namespace (no restart loop on the shared cluster), then the database and role, pass or fail"
+    assert '.local/penpot-compat/backend-' in compat
+    assert "timed out" in cleanup and cleanup.count("rc=1;") == 2, "a namespace that stays and a failed drop each fail the target"
+    assert 'out="$$(database drop 2>&1)"' in cleanup and 'printf \'%s\\n\' "$$out" >&2' in cleanup, "a failed drop shows Ansible's output"
+    assert "5432/penpot?" not in compat and "username=penpot\\n" not in compat and "5432/$(PENPOT_COMPAT_DATABASE)?sslmode=require" in compat
+    assert compat.count("create secret generic") == 3 and "penpot-s3" not in compat and "penpot-oidc" not in compat, \
+        "secret key, database and Valkey only, throwaway values"
+    assert "secrets.token_hex(32)" in compat and "PENPOT_SECRET_KEY" not in compat and "PG_APP_PENPOT_PASSWORD" not in compat, "nothing from the store"
+    assert "REDISCLI_AUTH=" in compat and "-a " not in compat, "the Valkey password never in argv"
+    assert recipe("penpot-compat").lstrip().splitlines()[1].strip().startswith('@test "$(PENPOT_COMPAT_DATABASE)" = penpot_compat ||')
+    assert recipe("penpot-compat-drop").rstrip().endswith("-e penpot_compat_action=drop")
+    admin = recipe("penpot-admin")
+    assert "$(PENPOT_ONEOFF) admin" in admin and "< <(printf '%s\\n' \"$$PENPOT_ADMIN_PASSWORD\")" in admin, "the password on stdin"
+    assert "-p " not in admin and "--password" not in admin, "never on a command line"
+    assert "delete pod penpot-admin-once" in admin and "trap" in admin, "the one-off pod is removed, also on a failure"
+    assert not [l for l in admin.splitlines() if "echo" in l and "PENPOT_ADMIN_EMAIL" in l and "Set PENPOT_ADMIN_EMAIL" not in l], \
+        "the address is not printed: the output goes on the work package"
+    assert '"$(PENPOT_ADMIN_EMAIL)" < <(printf' in admin and ') >/dev/null;' in admin, "manage.py's own output (it names the profile) discarded"
+    assert "no Authentik account holds" in (ROOT / "Makefile").read_text().split("PENPOT_ADMIN_EMAIL ?=")[0][-600:], \
+        "an OIDC sign-in is matched to a profile by its address (app.auth.oidc)"
+    compat_database()
+
+    wanted = referenced_secrets(data)
+    base = {"PATH": os.environ.get("PATH", "/usr/bin:/bin"), "HOME": os.environ.get("HOME", "/nonexistent")}
+    with tempfile.TemporaryDirectory(prefix="penpot-test-") as tmp:
+        kubectl = Path(tmp) / "kubectl"
+        kubectl.write_text(f"#!{sys.executable}\n" + FAKE_KUBECTL)
+        kubectl.chmod(kubectl.stat().st_mode | stat.S_IXUSR)
+        log, argv = Path(tmp) / "applied.jsonl", Path(tmp) / "argv.jsonl"
+        allowed = {"FAKE_PROJECT_REPOS": f"https://charts.example {make_var('PENPOT_REPO')}", "FAKE_PROJECT_NAMESPACES": "wiki penpot"}
+
+        def run(extra, target="penpot-secrets"):
+            for path in (log, argv):
+                if path.exists():
+                    path.unlink()
+            env = {**base, **SYNTHETIC, "PATH": f"{tmp}:{base['PATH']}", "FAKE_KUBECTL_LOG": str(log), "FAKE_KUBECTL_ARGV": str(argv),
+                   "PENPOT_SECRETS_APPROVED": "yes", **allowed, **extra}
+            env = {k: v for k, v in env.items() if v is not None}
+            result = reaper.run(["make", "--no-print-directory", "-C", str(ROOT), target, "RUN_PREFLIGHT=echo preflight: ok, stubbed"],
+                                capture_output=True, text=True, env=env, timeout=120)
+            applied = [json.loads(line) for line in log.read_text().splitlines()] if log.exists() else []
+            lines = argv.read_text() if argv.exists() else ""
+            return result, applied, lines
+
+        for namespace in ("penpot",):
+            result, applied, lines = run({})
+            assert result.returncode == 0, result.stderr
+            assert result.stdout.strip().splitlines()[-1] == f"secrets penpot-secrets penpot-database penpot-valkey penpot-s3 penpot-oidc applied in {namespace}"
+            for value in SYNTHETIC.values():
+                assert value not in lines and value not in result.stdout + result.stderr, "a value on a command line or in the output"
+            secrets = {}
+            for entry in applied:
+                doc = yaml.safe_load(entry["stdin"])
+                if doc["kind"] == "Secret":
+                    assert doc["metadata"]["namespace"] == namespace
+                    secrets[doc["metadata"]["name"]] = doc["stringData"]
+            assert set(secrets) == set(wanted), f"written {sorted(secrets)}, referenced {sorted(wanted)}"
+            for name, keys in wanted.items():
+                assert set(secrets[name]) == keys, f"{name}: written {sorted(secrets[name])}, read {sorted(keys)}"
+            assert secrets["penpot-database"]["uri"] == "postgresql://192.168.0.60:5432/penpot?sslmode=require", "hostssl only"
+            assert secrets["penpot-database"]["username"] == "penpot" and secrets["penpot-database"]["password"] == SYNTHETIC["PG_APP_PENPOT_PASSWORD"]
+            assert secrets["penpot-valkey"]["uri"] == f"redis://:{SYNTHETIC['PENPOT_VALKEY_PASSWORD']}@penpot-valkey:6379/0"
+            assert secrets["penpot-oidc"] == {"client-id": "penpot", "client-secret": SYNTHETIC["SSO_PENPOT_CLIENT_SECRET"]}
+            assert secrets["penpot-s3"] == {"access-key-id": SYNTHETIC["PENPOT_ASSETS_ACCESS_KEY_ID"], "secret-access-key": SYNTHETIC["PENPOT_ASSETS_SECRET_ACCESS_KEY"]}
+        # Refusals before anything is written: no approval, a missing value, a value with a character the env file
+        # would misread, another namespace.
+        for extra, why in (({"PENPOT_SECRETS_APPROVED": None}, "Approve writing the Penpot Secrets"),
+                           ({"SSO_PENPOT_CLIENT_SECRET": None}, "Set SSO_PENPOT_CLIENT_SECRET in the environment"),
+                           ({"PENPOT_VALKEY_PASSWORD": "a\nb"}, "PENPOT_VALKEY_PASSWORD: letters, digits")):
+            result, applied, _ = run(extra)
+            assert result.returncode != 0 and why in result.stderr and not applied, (extra, result.stderr)
+        # The deployment: refused while Argo CD's project does not allow the repository and the namespace.
+        result, applied, _ = run({"PENPOT_DEPLOY_APPROVED": "yes", "FAKE_PROJECT_NAMESPACES": "wiki"}, "penpot-deploy")
+        assert result.returncode != 0 and not applied and "make argocd-access ARGOCD_ACCESS_APPROVED=yes first" in result.stderr
+        result, applied, lines = run({"PENPOT_DEPLOY_APPROVED": "yes"}, "penpot-deploy")
+        assert result.returncode == 0, result.stderr
+        assert [a["args"][-1] for a in applied][-1] == "services/argocd/apps/penpot.yaml" and len(applied) == 7, "namespace, five Secrets, the application"
+        assert '"wait"' in lines and "application/penpot" in lines
+        assert "preflight: ok, stubbed --values services/penpot/values.yaml --key backend.resources.requests.memory" in result.stdout
+        # The compatibility check never on the database penpot: refused before any tool runs.
+        for database in ("penpot", "penpot_other"):
+            result, applied, lines = run({"PENPOT_COMPAT_APPROVED": "yes", "PENPOT_COMPAT_DATABASE": database}, "penpot-compat")
+            assert result.returncode != 0 and not applied and not lines and "must be penpot_compat" in result.stderr, result.stderr
+
+
+def compat_database():
+    """ansible/playbooks/penpot-compat-database.yml: penpot_compat only, created as an application login, dropped whole."""
+    (play,) = yaml.safe_load((ROOT / "ansible/playbooks/penpot-compat-database.yml").read_text())
+    assert play["hosts"] == "postgresql" and play["vars"]["penpot_compat_name"] == "penpot_compat"
+    assert "../roles/patroni_postgresql/defaults/main.yml" in play["vars_files"], "the group the pg_hba rule names, from the role"
+    tasks = {t["name"]: t for t in play["tasks"]}
+    guard = tasks["Refuse an unknown action or another database"]["ansible.builtin.assert"]["that"]
+    assert "penpot_compat_name == 'penpot_compat'" in guard and "penpot_compat_action in ['create', 'drop']" in guard
+    on_primary = [t for t in play["tasks"] if "community.postgresql" in " ".join(t)]
+    assert on_primary and all("inventory_hostname == pgbackrest_leaders[0]" in t["when"] for t in on_primary), "the primary only"
+    assert all(t.get("no_log") for t in on_primary if "password" in str(t)), "the password never logged"
+    role = tasks["Create the role"]["community.postgresql.postgresql_user"]
+    assert role["role_attr_flags"] == "LOGIN,NOSUPERUSER,NOCREATEDB,NOCREATEROLE,NOREPLICATION"
+    assert tasks["Mark it as an application login"]["community.postgresql.postgresql_membership"]["groups"] == ["{{ postgresql_app_group }}"]
+    drop = tasks["Drop the database, ending its connections"]["community.postgresql.postgresql_db"]
+    assert drop["state"] == "absent" and drop["force"] is True and drop["name"] == "{{ penpot_compat_name }}"
+    assert tasks["Drop the role"]["community.postgresql.postgresql_user"]["state"] == "absent"
+    assert "penpot\"" not in (ROOT / "ansible/playbooks/penpot-compat-database.yml").read_text()
+
+
+def synthetic_backend():
+    """A backend Deployment in the shape chart 1.17.0 renders (names and references only, no value)."""
+    ref = lambda name, key: {"valueFrom": {"secretKeyRef": {"name": name, "key": key}}}  # noqa: E731
+    env = [{"name": "PENPOT_PUBLIC_URI", "value": "https://penpot.doku-lab.net"},
+           {"name": "PENPOT_FLAGS", "value": "$PENPOT_FLAGS " + values()["config"]["flags"]},
+           {"name": "PENPOT_SECRET_KEY", **ref("penpot-secrets", "secret-key")},
+           {"name": "PENPOT_DATABASE_URI", **ref("penpot-database", "uri")},
+           {"name": "PENPOT_REDIS_URI", **ref("penpot-valkey", "uri")},
+           {"name": "PENPOT_OBJECTS_STORAGE_BACKEND", "value": "s3"},
+           {"name": "PENPOT_OBJECTS_STORAGE_S3_BUCKET", "value": "penpot-assets"},
+           {"name": "PENPOT_OBJECTS_STORAGE_S3_ACCESS_KEY_ID", **ref("penpot-s3", "access-key-id")},
+           {"name": "PENPOT_OIDC_CLIENT_SECRET", **ref("penpot-oidc", "client-secret")}]
+    return {"apiVersion": "apps/v1", "kind": "Deployment", "metadata": {"name": "penpot-backend", "namespace": "penpot"},
+            "spec": {"template": {"metadata": {"labels": {"app.kubernetes.io/name": "penpot-backend"}}, "spec": {
+                "serviceAccountName": "penpot", "containers": [{"name": "penpot-backend", "image": "docker.io/penpotapp/backend:x",
+                                                                 "env": env, "startupProbe": {"httpGet": {"path": "/readyz", "port": "http"}},
+                                                                 "ports": [{"name": "http", "containerPort": 6060}]}],
+                "volumes": [{"name": "app-data", "emptyDir": {}}]}}}}
+
+
+def oneoff(mode, deployment, expect=0):
+    result = subprocess.run([sys.executable, str(ONEOFF), mode], input=yaml.safe_dump(deployment), capture_output=True, text=True, timeout=60)
+    assert result.returncode == expect, result.stderr
+    return [d for d in yaml.safe_load_all(result.stdout) if d] if expect == 0 else result.stderr
+
+
+def oneoff_workloads(backend=None):
+    backend = backend or synthetic_backend()
+    docs = oneoff("compat", backend)
+    by = {(d["kind"], d["metadata"]["name"]): d for d in docs}
+    assert set(by) == {("Namespace", "penpot-compat"), ("Deployment", "penpot-valkey"), ("Service", "penpot-valkey"), ("Deployment", "penpot-compat-backend")}
+    assert all(d["metadata"].get("namespace", "penpot-compat") == "penpot-compat" for d in docs), "everything in the disposable namespace"
+    access_valkey = [d for d in load_all(DIR / "access.yaml") if d["kind"] == "Deployment"][0]
+    assert by[("Deployment", "penpot-valkey")]["spec"]["template"] == access_valkey["spec"]["template"], "the Valkey Penpot runs on"
+    spec = by[("Deployment", "penpot-compat-backend")]["spec"]["template"]["spec"]
+    (container,) = spec["containers"]
+    env = {e["name"]: e for e in container["env"]}
+    assert env["PENPOT_OBJECTS_STORAGE_BACKEND"]["value"] == "fs" and not [n for n in env if n.startswith("PENPOT_OBJECTS_STORAGE_S3_")], "Garage untouched"
+    assert env["PENPOT_DATABASE_URI"] == {"name": "PENPOT_DATABASE_URI", "valueFrom": {"secretKeyRef": {"name": "penpot-database", "key": "uri"}}}
+    assert container["readinessProbe"]["httpGet"]["path"] == "/readyz" and spec["automountServiceAccountToken"] is False and "serviceAccountName" not in spec
+    assert {"name": "app-data", "emptyDir": {}} in spec["volumes"]
+    read = {e["valueFrom"]["secretKeyRef"]["name"] for e in container["env"] if "secretKeyRef" in e.get("valueFrom", {})}
+    assert read <= {"penpot-secrets", "penpot-database", "penpot-valkey"} and {"penpot-database", "penpot-valkey"} <= read, \
+        f"compat reads {read}: no Garage key, no OIDC client in the disposable namespace"
+    assert "envFrom" not in container
+    (pod,) = oneoff("admin", backend)
+    assert pod["kind"] == "Pod" and pod["metadata"]["name"] == "penpot-admin-once" and pod["metadata"]["namespace"] == "penpot"
+    assert pod["metadata"]["labels"] == {"app.kubernetes.io/instance": "penpot-oneoff", "app.kubernetes.io/name": "penpot-admin"}, \
+        "outside the release: no Service sends traffic to it, the release-internal policy does not cover it"
+    (container,) = pod["spec"]["containers"]
+    flags = {e["name"]: e for e in container["env"]}["PENPOT_FLAGS"]["value"].split()
+    assert {e["name"]: e for e in container["env"]}["PENPOT_PREPL_HOST"] == {"name": "PENPOT_PREPL_HOST", "value": "localhost"}
+    assert "enable-prepl-server" in flags and pod["spec"]["restartPolicy"] == "Never" and "startupProbe" not in container
+    for doc in docs + [pod]:
+        for c in doc.get("spec", {}).get("template", {}).get("spec", doc.get("spec", {})).get("containers") or []:
+            for item in c.get("env") or []:
+                if SECRET_ENV.search(item["name"]) and item["name"] != "VALKEY_PASSWORD":
+                    assert "value" not in item, f"{item['name']}: a value instead of a Secret reference"
+    # Refusals: anything but one penpot-backend Deployment.
+    assert "expected exactly one Deployment named penpot-backend" in oneoff("compat", {**backend, "metadata": {"name": "other"}}, expect=1)
+    result = subprocess.run([sys.executable, str(ONEOFF), "drop"], input="", capture_output=True, text=True, timeout=60)
+    assert result.returncode == 2
+
+
+def provenance(values_text):
+    chart = application()["spec"]["sources"][0]
+    return {"chart": f"{chart['chart']} {chart['targetRevision']} {chart['repoURL']}",
+            "values.yaml sha256": hashlib.sha256(values_text.encode()).hexdigest()}
+
+
+def render_live():
+    """The pinned chart rendered by helm with our values (raw text); None, with one SKIPPED line, where it cannot."""
+    chart = application()["spec"]["sources"][0]
+    try:
+        return template(["penpot", chart["chart"], "--repo", chart["repoURL"], "--version", chart["targetRevision"],
+                         "--namespace", "penpot", "-f", str(DIR / "values.yaml")])
+    except ChartUnavailable as reason:
+        print(f"SKIPPED: the live chart rendering ({reason}): the committed rendering ({FIXTURE.relative_to(ROOT)}) "
+              "was checked instead; where helm is, it must equal the live one")
+        return None
+
+
+def fixture_text(raw, values_text):
+    origin = yaml.safe_dump({"provenance": provenance(values_text)}, sort_keys=False)
+    docs = [d for d in yaml.safe_load_all(raw) if d]
+    return ("# Written by `make penpot-render` (tests/penpot.py --write-fixture): the pinned chart rendered by helm with\n"
+            "# services/penpot/values.yaml. Never edited by hand.\n" + origin + "---\n" + yaml.safe_dump_all(docs, sort_keys=True))
+
+
+def write_fixture():
+    raw = render_live()
+    assert raw is not None, "helm and the chart download are needed to render"
+    FIXTURE.parent.mkdir(parents=True, exist_ok=True)
+    FIXTURE.write_text(fixture_text(raw, (DIR / "values.yaml").read_text()))
+    print(f"wrote {FIXTURE.relative_to(ROOT)}")
+
+
+def fixture():
+    """The committed rendering: from the current values and chart pin, and equal to a live rendering where helm is."""
+    assert FIXTURE.exists(), (f"{FIXTURE.relative_to(ROOT)} is missing: the chart rendered with the chosen values is a condition "
+                              "before deployment (#695); write it with `make penpot-render` (helm, the chart download, no cluster)")
+    head, *docs = [d for d in yaml.safe_load_all(FIXTURE.read_text()) if d]
+    expected = provenance((DIR / "values.yaml").read_text())
+    stale = [k for k in expected if head["provenance"].get(k) != expected[k]]
+    assert not stale, f"{FIXTURE.relative_to(ROOT)} was rendered from another {', '.join(stale)}: render again with `make penpot-render`"
+    raw = render_live()
+    if raw is not None:
+        live = [d for d in yaml.safe_load_all(raw) if d]
+        assert sorted(json.dumps(d, sort_keys=True) for d in live) == sorted(json.dumps(d, sort_keys=True) for d in docs), \
+            "the live rendering differs from the committed one: render again with `make penpot-render`"
+    return docs
+
+
+def check_rendered(docs, data):
+    kinds = {(d["kind"], d["metadata"]["name"]) for d in docs}
+    deployments = {n for k, n in kinds if k == "Deployment"}
+    assert deployments == {"penpot-backend", "penpot-frontend", "penpot-exporter", "penpot-mcp", "penpot-admin-console"}, deployments
+    assert not {k for k, _ in kinds} & {"PersistentVolumeClaim", "Ingress", "HTTPRoute", "Route", "Secret", "StatefulSet"}, kinds
+    by = {(d["kind"], d["metadata"]["name"]): d for d in docs}
+    assert by[("Deployment", "penpot-admin-console")]["spec"]["replicas"] == 0
+    assert ("Service", "penpot") in kinds and ("Service", "penpot-backend") in kinds and ("Service", "penpot-mcp") in kinds
+    images = {}
+    for name in deployments:
+        spec = by[("Deployment", name)]["spec"]["template"]["spec"]
+        for container in spec["containers"]:
+            images[name] = container["image"]
+            assert container["resources"]["requests"] and container["resources"]["limits"], f"{name}: requests and limits"
+            for item in container.get("env") or []:
+                if SECRET_ENV.search(item["name"]):
+                    assert "valueFrom" in item, f"{name}: {item['name']} is a literal, not a Secret reference"
+        assert not any("persistentVolumeClaim" in v for v in spec.get("volumes") or []), f"{name}: a PVC"
+    for key, image in COMPONENTS.items():
+        assert images[f"penpot-{image}"] == f"docker.io/penpotapp/{image}:{data[key]['image']['tag']}", key
+    frontend = {e["name"]: e.get("value") for e in by[("Deployment", "penpot-frontend")]["spec"]["template"]["spec"]["containers"][0]["env"]}
+    assert "PENPOT_MCP_URI" in frontend and "PENPOT_MCP_URI_WS" in frontend, "the frontend proxies /mcp/stream and /mcp/ws"
+    assert "PENPOT_SSRF_ALLOWED_HOSTS" not in frontend, "backend settings stay on the backend"
+    backend = {e["name"]: e for e in by[("Deployment", "penpot-backend")]["spec"]["template"]["spec"]["containers"][0]["env"]}
+    assert backend["PENPOT_SSRF_ALLOWED_HOSTS"]["value"] == "auth.doku-lab.net" and backend["PENPOT_TELEMETRY_ENABLED"]["value"] == "false"
+    assert backend["PENPOT_DATABASE_URI"]["valueFrom"]["secretKeyRef"] == {"name": "penpot-database", "key": "uri"}
+    assert backend["PENPOT_OIDC_BASE_URI"]["value"] == "https://auth.doku-lab.net/application/o/penpot/"
+    assert "PENPOT_OIDC_ROLES" not in backend and "PENPOT_OIDC_ROLES_ATTR" not in backend, "no role check of Penpot's own"
+    mcp = {e["name"]: e for e in by[("Deployment", "penpot-mcp")]["spec"]["template"]["spec"]["containers"][0]["env"]}
+    assert mcp["PENPOT_MCP_REDIS_URI"]["valueFrom"]["secretKeyRef"] == {"name": "penpot-valkey", "key": "uri"}
+    # scripts/penpot-oneoff.py on the real rendering, too.
+    oneoff_workloads(by[("Deployment", "penpot-backend")])
+
+
+def main():
+    data = pins()
+    requests = configuration(data)
+    valkey = access()
+    # The placement declares what the rendering requests (services/scheduling/placement.yaml; tests/node-placement.py
+    # recomputes it from the rendering where helm is).
+    mib = lambda q: int(q[:-2]) * (1024 if q.endswith("Gi") else 1)  # noqa: E731
+    declared = yaml.safe_load((ROOT / "services/scheduling/placement.yaml").read_text())["applications"]["penpot"]
+    assert declared["slot"] == "compute" and declared["requests_mib"] == sum(mib(q) for q in requests.values()) + mib(valkey)
+    make_targets(data)
+    oneoff_workloads()
+    check_rendered(fixture(), data)
+    print("PASS: Penpot pinned (chart 1.17.0, five images of 2.20.0 by digest), values as #682 and #695 specify (registration "
+          "closed, Authentik OIDC, local administrator, admin console off, no SMTP, MCP on), shared PostgreSQL over TLS, "
+          "Garage, own Valkey, no credential in Git, the Secrets written from the environment only, guarded targets, "
+          "the one-off workloads, and the committed rendering (five Deployments, no PVC, no credential)")
+
+
+if __name__ == "__main__":
+    write_fixture() if sys.argv[1:] == ["--write-fixture"] else main()

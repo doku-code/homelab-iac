@@ -73,6 +73,13 @@ applications:
     why: >-
       Moderate memory; data in PostgreSQL and on nvme-shared. Its Valkey keeps nothing on disk (no save, no
       append-only file): its emptyDir is empty after every start anyway.
+  penpot:
+    slot: compute
+    requests_mib: 928  # backend 512, exporter 256, frontend 64, mcp 64, valkey 32; the admin console has no replica
+    why: >-
+      The 944 MiB left under compute's budget: its requests are set low on purpose to fit (values.yaml), its limits
+      (4.5 GiB) are what the JVM and the exporter's Chromium may burst to. No data on the node: assets on Garage, file
+      data in PostgreSQL, the Valkey keeps nothing.
   monitoring:
     slot: compute
     requests_mib: 272  # alloy 128 + reloader 16, kube-state-metrics 48, graphite exporter 48, TrueNAS exporter 32

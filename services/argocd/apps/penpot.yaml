@@ -1,0 +1,41 @@
+# Penpot under Argo CD (#683): the pinned official chart with the values from this repository, plus the manifests of
+# services/penpot/access.yaml (namespace, route, Valkey, network policies). The Secrets penpot-secrets,
+# penpot-database, penpot-valkey, penpot-s3 and penpot-oidc are not in Git: `make penpot-secrets` writes them from the
+# secret store before this file is applied (docs/guides/penpot.md, "Deployment runbook").
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: penpot
+  namespace: argocd
+spec:
+  project: platform
+  destination:
+    server: https://kubernetes.default.svc
+    namespace: penpot
+  sources:
+    - repoURL: https://helm.penpot.app
+      chart: penpot
+      targetRevision: 1.17.0
+      helm:
+        releaseName: penpot
+        valueFiles:
+          - $values/services/penpot/values.yaml
+    - repoURL: https://git.doku-lab.net/Homelab/homelab-iac.git
+      targetRevision: main
+      ref: values
+    - repoURL: https://git.doku-lab.net/Homelab/homelab-iac.git
+      targetRevision: main
+      path: services/penpot
+      directory:
+        include: access.yaml
+  syncPolicy:
+    # A change merged on main is applied; a change made by hand in the cluster is reverted. Nothing is deleted
+    # automatically: removing an object from Git leaves it in the cluster until a person prunes it.
+    automated:
+      prune: false
+      selfHeal: true
+    # The backend runs its migrations at start-up (no hook): a failed start shows as a Deployment that does not become
+    # ready, not as a failed sync. Three more attempts with backoff for a sync that fails on its own (an API hiccup).
+    retry:
+      limit: 3
+      backoff: {duration: 30s, factor: 2, maxDuration: 5m}

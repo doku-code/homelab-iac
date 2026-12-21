@@ -6,7 +6,7 @@ type: architecture
 status: current
 importance: 5
 created: 2026-12-04
-updated: 2026-12-11
+updated: 2026-12-20
 tags: [architecture, program, sdk, packages, forgejo, renovate, plane, wiki]
 component: program
 related: [ADR-021, ADR-022, GUIDE-engineering-orchestration, GUIDE-plane, GUIDE-openproject, GUIDE-agent-worker-rules, GUIDE-wiki, ARCH-platform, M016, M017, M018, M019, M020, M021, M022]
@@ -79,6 +79,8 @@ flowchart LR
   OpenProject Community Edition (`https://openproject.doku-lab.net`, TASK-092, [guide](../guides/openproject.md)) is
   the operational backlog since the cutover (TASK-097); Plane is decommissioned
   ([TASK-126](../guides/plane-decommissioning.md)).
+  Penpot (`https://penpot.doku-lab.net`, #683, [guide](../guides/penpot.md)) is the shared design platform of the
+  operator and the agents; its MCP server is deployed with it, and how agents use it is #684.
 
 ## Projects and collaboration in OpenProject
 

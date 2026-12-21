@@ -355,7 +355,20 @@ def clients():
     assert pbs_tasks["Make the configuration match"]["environment"] == {"PBS_OIDC_CLIENT_KEY": "{{ pbs_oidc_client_key }}"}
     assert "SSO_PBS_CLIENT_SECRET" in recipe("pbs-configure") and "@pam" not in (pbs_role / "templates/identities.yml.j2").read_text()
 
-    checked = {"ARGOCD", "GRAFANA", "HEADLAMP", "NETBOX", "PBS", "PROXMOX", "WIKI", "WINDMILL"}
+    # Penpot (#683): the chart's OIDC provider with Authentik's issuer, the client from the Secret penpot-oidc that
+    # make penpot-secrets writes from the environment (client id penpot, secret SSO_PENPOT_CLIENT_SECRET); no role
+    # check of Penpot's own (the blueprint's group binding decides); password sign-in stays for the local administrator.
+    penpot = yaml.safe_load((ROOT / "services/penpot/values.yaml").read_text())["config"]
+    oidc = penpot["providers"]["oidc"]
+    assert oidc["enabled"] is True and oidc["baseURI"] == f"{ISSUER}/penpot/" and oidc["roles"] == "" and oidc["rolesAttribute"] == ""
+    assert penpot["providers"]["existingSecret"] == "penpot-oidc" and penpot["providers"]["secretKeys"] == {
+        "oidcClientIDKey": "client-id", "oidcClientSecretKey": "client-secret"}
+    flags = penpot["flags"].split()
+    assert {"enable-login-with-oidc", "enable-oidc-registration", "enable-login-with-password", "disable-registration"} <= set(flags), flags
+    secrets = recipe("penpot-secrets")
+    assert "SSO_PENPOT_CLIENT_SECRET" in secrets and "client-id=penpot" in secrets and "penpot-oidc" in secrets
+
+    checked = {"ARGOCD", "GRAFANA", "HEADLAMP", "NETBOX", "PBS", "PENPOT", "PROXMOX", "WIKI", "WINDMILL"}
     assert set(make_var("AUTHENTIK_CLIENTS").split()) == checked, "add the new client's own side to this test"
 
 

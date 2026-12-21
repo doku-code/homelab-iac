@@ -1,0 +1,123 @@
+---
+# The disposable database of Penpot's compatibility check (#683, make penpot-compat; docs/guides/penpot.md, runbook
+# step 8): a role and a database of the same name, created for the check and dropped at its end, pass or fail. Never
+# the database penpot: the name is fixed to penpot_compat here and refused otherwise. On the current primary only,
+# through the local socket as the postgres OS user, the same access as make postgresql-configure.
+#
+# penpot_compat_action:
+#   create  the role (LOGIN, member of the application group, so the existing rule "hostssl sameuser +app" from the
+#           k3s nodes admits it to its own database and to nothing else; no pg_hba change) with the password in
+#           PENPOT_COMPAT_DB_PASSWORD (a throwaway value the target generates and never stores), and its database
+#           (UTF8, owned by it, closed to every other role)
+#   drop    the database (its open connections ended first) and the role; nothing else
+# The primary is the one the members that answer name alike, and it must answer itself (roles/pgbackrest/tasks/
+# primary.yml): never the first name in the inventory.
+- name: The disposable database of Penpot's compatibility check
+  hosts: postgresql
+  become: true
+  gather_facts: false
+  vars_files:
+    - ../roles/patroni_postgresql/defaults/main.yml  # postgresql_app_group, the group the pg_hba rule names
+  vars:
+    penpot_compat_action: ""
+    penpot_compat_name: penpot_compat
+  tasks:
+    - name: Refuse an unknown action or another database
+      ansible.builtin.assert:
+        that:
+          - penpot_compat_action in ['create', 'drop']
+          - penpot_compat_name == 'penpot_compat'
+        fail_msg: "penpot_compat_action is create or drop, and the database is penpot_compat only (never penpot)"
+      run_once: true
+
+    - name: Require the throwaway password for a creation
+      ansible.builtin.assert:
+        that:
+          - lookup('ansible.builtin.env', 'PENPOT_COMPAT_DB_PASSWORD') | length >= 32
+        fail_msg: "Set PENPOT_COMPAT_DB_PASSWORD (>= 32 characters; make penpot-compat generates it)"
+      run_once: true
+      no_log: true
+      when: penpot_compat_action == 'create'
+
+    - name: Reach this member
+      ansible.builtin.ping:
+      register: penpot_compat_reach
+      ignore_unreachable: true
+
+    - name: Pass over a member that cannot be reached
+      ansible.builtin.meta: end_host
+      when: penpot_compat_reach.unreachable | default(false)
+
+    - name: Find the primary (each member that answers says who it is)
+      ansible.builtin.include_tasks: ../roles/pgbackrest/tasks/primary.yml
+
+    - name: Require one primary, named alike by every member that answered, and reachable
+      ansible.builtin.assert:
+        that:
+          - pgbackrest_leaders | length == 1
+          - pgbackrest_unsure | length == 0
+          - pgbackrest_leaders[0] in groups['postgresql']
+          - pgbackrest_leaders[0] in pgbackrest_answered
+        fail_msg: >-
+          The members that answered ({{ pgbackrest_answered | join(', ') or 'none' }}) name
+          {{ pgbackrest_leaders | length }} primary ({{ pgbackrest_leaders | join(', ') }}), or the primary did not answer
+      run_once: true
+
+    - name: Create the role
+      community.postgresql.postgresql_user:
+        login_unix_socket: /var/run/postgresql
+        login_db: postgres
+        name: "{{ penpot_compat_name }}"
+        password: "{{ lookup('ansible.builtin.env', 'PENPOT_COMPAT_DB_PASSWORD') }}"
+        role_attr_flags: LOGIN,NOSUPERUSER,NOCREATEDB,NOCREATEROLE,NOREPLICATION
+      become_user: postgres
+      no_log: true
+      when: penpot_compat_action == 'create' and inventory_hostname == pgbackrest_leaders[0]
+
+    - name: Mark it as an application login
+      community.postgresql.postgresql_membership:
+        login_unix_socket: /var/run/postgresql
+        login_db: postgres
+        groups: ["{{ postgresql_app_group }}"]
+        target_roles: ["{{ penpot_compat_name }}"]
+      become_user: postgres
+      when: penpot_compat_action == 'create' and inventory_hostname == pgbackrest_leaders[0]
+
+    - name: Create its database
+      community.postgresql.postgresql_db:
+        login_unix_socket: /var/run/postgresql
+        name: "{{ penpot_compat_name }}"
+        owner: "{{ penpot_compat_name }}"
+        encoding: UTF8
+      become_user: postgres
+      when: penpot_compat_action == 'create' and inventory_hostname == pgbackrest_leaders[0]
+
+    - name: Close the database to every other role
+      community.postgresql.postgresql_privs:
+        login_unix_socket: /var/run/postgresql
+        login_db: "{{ penpot_compat_name }}"
+        type: database
+        objs: "{{ penpot_compat_name }}"
+        privs: CONNECT,TEMPORARY
+        roles: PUBLIC
+        state: absent
+      become_user: postgres
+      when: penpot_compat_action == 'create' and inventory_hostname == pgbackrest_leaders[0]
+
+    - name: Drop the database, ending its connections
+      community.postgresql.postgresql_db:
+        login_unix_socket: /var/run/postgresql
+        name: "{{ penpot_compat_name }}"
+        state: absent
+        force: true
+      become_user: postgres
+      when: penpot_compat_action == 'drop' and inventory_hostname == pgbackrest_leaders[0]
+
+    - name: Drop the role
+      community.postgresql.postgresql_user:
+        login_unix_socket: /var/run/postgresql
+        login_db: postgres
+        name: "{{ penpot_compat_name }}"
+        state: absent
+      become_user: postgres
+      when: penpot_compat_action == 'drop' and inventory_hostname == pgbackrest_leaders[0]

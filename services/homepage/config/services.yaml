@@ -66,6 +66,13 @@
         icon: openproject.png
         href: https://openproject.doku-lab.net
         description: Engineering management · projects and work packages
+    # Penpot (#683), the shared design platform: its status line asks the backend's readiness (/readyz: the backend
+    # and its database) through Traefik, as a browser on the LAN would.
+    - Penpot:
+        id: penpot-service
+        icon: penpot.png
+        href: https://penpot.doku-lab.net
+        description: Design and prototyping · shared with the agents
     # Renovate has no interface of its own: the card opens the version dashboard (TASK-131: per component the pin,
     # upstream, pending pull requests, what runs; it links the bot's Forgejo page); its status line is the last run
     # of the CronJob (metrics/sources.json, kind "cronjob").

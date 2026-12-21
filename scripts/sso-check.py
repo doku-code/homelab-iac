@@ -300,9 +300,29 @@ def wiki(browser, password):
     return ok, f"signed in as {who.get('email') or who.get('name')}, groups {groups}, administration API HTTP {pages}"
 
 
+def penpot(browser, password):
+    """Penpot (#683): the sign-in page asks the backend for Authentik's address (POST /api/auth/oidc, the provider
+    "oidc"); the callback gives a session cookie. A first sign-in creates the person's profile (enable-oidc-registration).
+    Anonymous, get-profile answers a profile with the nil id; signed in, the person's own."""
+    base = "https://penpot.doku-lab.net"
+    status, _, text = browser.request("POST", f"{base}/api/auth/oidc", {"provider": "oidc"}, headers={"Accept": "application/json"})
+    if status != 200:
+        raise Stop(f"Penpot did not start the sign-in: HTTP {status} {text[:200]}")
+    answer = json.loads(text)
+    start = answer.get("redirect-uri") or answer.get("redirectUri")
+    if not start:
+        raise Stop(f"Penpot gave no address to sign in at: {sorted(answer)}")
+    callback = browser.sign_in(start, password, f"{base}/api/auth/oidc/callback")
+    browser.follow(callback, lambda u: "/api/auth/" not in u)
+    status, _, text = browser.request("POST", f"{base}/api/rpc/command/get-profile", {}, headers={"Accept": "application/json"})
+    profile = json.loads(text) if status == 200 else {}
+    ok = bool(profile.get("email")) and profile.get("id") not in (None, "00000000-0000-0000-0000-000000000000")
+    return ok, f"signed in as {profile.get('email')}, profile {profile.get('id')}"
+
+
 CHECKS = {"argocd": argocd, "grafana": grafana, "netbox": netbox, "windmill": windmill, "homepage": homepage, "proxmox": proxmox, "pbs": pbs, "wiki": wiki,
           "headlamp": headlamp, "media": media, "hubble": hubble,
-          "vulnerability-lookup": vulnerability_lookup}
+          "vulnerability-lookup": vulnerability_lookup, "penpot": penpot}
 
 
 def main(argv):

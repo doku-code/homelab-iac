@@ -1,0 +1,723 @@
+# Written by `make penpot-render` (tests/penpot.py --write-fixture): the pinned chart rendered by helm with
+# services/penpot/values.yaml. Never edited by hand.
+provenance:
+  chart: penpot 1.17.0 https://helm.penpot.app
+  values.yaml sha256: 2279aac0f96bfd5961886ce00f4d381df22dda9df4d105026065a172b9097e4c
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  labels:
+    app.kubernetes.io/instance: penpot
+    app.kubernetes.io/managed-by: Helm
+    app.kubernetes.io/name: penpot
+    app.kubernetes.io/version: 2.20.0
+    helm.sh/chart: penpot-1.17.0
+  name: penpot
+  namespace: penpot
+---
+apiVersion: v1
+kind: Service
+metadata:
+  labels:
+    app.kubernetes.io/instance: penpot
+    app.kubernetes.io/managed-by: Helm
+    app.kubernetes.io/name: penpot
+    app.kubernetes.io/version: 2.20.0
+    helm.sh/chart: penpot-1.17.0
+  name: penpot-admin-console
+  namespace: penpot
+spec:
+  ports:
+  - name: http
+    port: 3000
+    protocol: TCP
+    targetPort: 3000
+  selector:
+    app.kubernetes.io/instance: penpot
+    app.kubernetes.io/name: penpot-admin-console
+  type: ClusterIP
+---
+apiVersion: v1
+kind: Service
+metadata:
+  labels:
+    app.kubernetes.io/instance: penpot
+    app.kubernetes.io/managed-by: Helm
+    app.kubernetes.io/name: penpot
+    app.kubernetes.io/version: 2.20.0
+    helm.sh/chart: penpot-1.17.0
+  name: penpot-backend
+  namespace: penpot
+spec:
+  ports:
+  - name: http
+    port: 6060
+    protocol: TCP
+    targetPort: 6060
+  selector:
+    app.kubernetes.io/instance: penpot
+    app.kubernetes.io/name: penpot-backend
+  type: ClusterIP
+---
+apiVersion: v1
+kind: Service
+metadata:
+  labels:
+    app.kubernetes.io/instance: penpot
+    app.kubernetes.io/managed-by: Helm
+    app.kubernetes.io/name: penpot
+    app.kubernetes.io/version: 2.20.0
+    helm.sh/chart: penpot-1.17.0
+  name: penpot-exporter
+  namespace: penpot
+spec:
+  ports:
+  - name: http
+    port: 6061
+    protocol: TCP
+    targetPort: 6061
+  selector:
+    app.kubernetes.io/instance: penpot
+    app.kubernetes.io/name: penpot-exporter
+  type: ClusterIP
+---
+apiVersion: v1
+kind: Service
+metadata:
+  labels:
+    app.kubernetes.io/instance: penpot
+    app.kubernetes.io/managed-by: Helm
+    app.kubernetes.io/name: penpot
+    app.kubernetes.io/version: 2.20.0
+    helm.sh/chart: penpot-1.17.0
+  name: penpot
+  namespace: penpot
+spec:
+  ports:
+  - name: http
+    port: 8080
+    protocol: TCP
+    targetPort: 8080
+  selector:
+    app.kubernetes.io/instance: penpot
+    app.kubernetes.io/name: penpot-frontend
+  type: ClusterIP
+---
+apiVersion: v1
+kind: Service
+metadata:
+  labels:
+    app.kubernetes.io/instance: penpot
+    app.kubernetes.io/managed-by: Helm
+    app.kubernetes.io/name: penpot
+    app.kubernetes.io/version: 2.20.0
+    helm.sh/chart: penpot-1.17.0
+  name: penpot-mcp
+  namespace: penpot
+spec:
+  ports:
+  - name: http
+    port: 4401
+    protocol: TCP
+    targetPort: 4401
+  - name: ws
+    port: 4402
+    protocol: TCP
+    targetPort: 4402
+  selector:
+    app.kubernetes.io/instance: penpot
+    app.kubernetes.io/name: penpot-mcp
+  type: ClusterIP
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  labels:
+    app.kubernetes.io/instance: penpot
+    app.kubernetes.io/managed-by: Helm
+    app.kubernetes.io/name: penpot
+    app.kubernetes.io/version: 2.20.0
+    helm.sh/chart: penpot-1.17.0
+  name: penpot-admin-console
+  namespace: penpot
+spec:
+  replicas: 0
+  selector:
+    matchLabels:
+      app.kubernetes.io/instance: penpot
+      app.kubernetes.io/name: penpot-admin-console
+  strategy:
+    type: RollingUpdate
+  template:
+    metadata:
+      labels:
+        app: penpot-admin-console
+        app.kubernetes.io/instance: penpot
+        app.kubernetes.io/name: penpot-admin-console
+    spec:
+      affinity:
+        nodeAffinity:
+          preferredDuringSchedulingIgnoredDuringExecution:
+          - preference:
+              matchExpressions:
+              - key: doku-lab.net/slot
+                operator: In
+                values:
+                - compute
+            weight: 100
+          - preference:
+              matchExpressions:
+              - key: doku-lab.net/slot
+                operator: NotIn
+                values:
+                - buffer
+            weight: 10
+      containers:
+      - env:
+        - name: PENPOT_PUBLIC_URI
+          value: https://penpot.doku-lab.net
+        - name: PENPOT_INTERNAL_URI
+          value: http://penpot:8080
+        - name: PENPOT_SECRET_KEY
+          valueFrom:
+            secretKeyRef:
+              key: secret-key
+              name: penpot-secrets
+        - name: PENPOT_DATABASE_URI
+          valueFrom:
+            secretKeyRef:
+              key: uri
+              name: penpot-database
+        - name: PENPOT_DATABASE_USERNAME
+          valueFrom:
+            secretKeyRef:
+              key: username
+              name: penpot-database
+        - name: PENPOT_DATABASE_PASSWORD
+          valueFrom:
+            secretKeyRef:
+              key: password
+              name: penpot-database
+        image: docker.io/penpotapp/admin-console:2.20.0@sha256:a63f5abc131274612235360ae94e062cda3f7c9dd2a05c097ebd9cbe18779e39
+        imagePullPolicy: IfNotPresent
+        name: penpot-admin-console
+        ports:
+        - containerPort: 3000
+          name: http
+          protocol: TCP
+        resources:
+          limits:
+            cpu: 500m
+            memory: 256Mi
+          requests:
+            cpu: 10m
+            memory: 64Mi
+        securityContext:
+          allowPrivilegeEscalation: false
+          capabilities:
+            drop:
+            - all
+          readOnlyRootFilesystem: false
+          runAsNonRoot: true
+          runAsUser: 1001
+        volumeMounts: null
+      securityContext:
+        fsGroup: 1001
+      serviceAccountName: penpot
+      volumes: null
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  labels:
+    app.kubernetes.io/instance: penpot
+    app.kubernetes.io/managed-by: Helm
+    app.kubernetes.io/name: penpot
+    app.kubernetes.io/version: 2.20.0
+    helm.sh/chart: penpot-1.17.0
+  name: penpot-backend
+  namespace: penpot
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app.kubernetes.io/instance: penpot
+      app.kubernetes.io/name: penpot-backend
+  strategy:
+    type: RollingUpdate
+  template:
+    metadata:
+      labels:
+        app: penpot-backend
+        app.kubernetes.io/instance: penpot
+        app.kubernetes.io/name: penpot-backend
+    spec:
+      affinity:
+        nodeAffinity:
+          preferredDuringSchedulingIgnoredDuringExecution:
+          - preference:
+              matchExpressions:
+              - key: doku-lab.net/slot
+                operator: In
+                values:
+                - compute
+            weight: 100
+          - preference:
+              matchExpressions:
+              - key: doku-lab.net/slot
+                operator: NotIn
+                values:
+                - buffer
+            weight: 10
+      containers:
+      - env:
+        - name: PENPOT_PUBLIC_URI
+          value: https://penpot.doku-lab.net
+        - name: PENPOT_FLAGS
+          value: $PENPOT_FLAGS disable-registration enable-login-with-password enable-login-with-oidc
+            enable-oidc-registration disable-email-verification enable-mcp disable-admin-console
+        - name: PENPOT_HTTP_SERVER_MAX_BODY_SIZE
+          value: '367001600'
+        - name: PENPOT_SECRET_KEY
+          valueFrom:
+            secretKeyRef:
+              key: secret-key
+              name: penpot-secrets
+        - name: PENPOT_TELEMETRY_ENABLED
+          value: 'false'
+        - name: PENPOT_TELEMETRY_REFERER
+          value: kubernetes
+        - name: PENPOT_DATABASE_URI
+          valueFrom:
+            secretKeyRef:
+              key: uri
+              name: penpot-database
+        - name: PENPOT_DATABASE_USERNAME
+          valueFrom:
+            secretKeyRef:
+              key: username
+              name: penpot-database
+        - name: PENPOT_DATABASE_PASSWORD
+          valueFrom:
+            secretKeyRef:
+              key: password
+              name: penpot-database
+        - name: PENPOT_ADMIN_CONSOLE_URI
+          value: http://penpot-admin-console:3000
+        - name: PENPOT_REDIS_URI
+          valueFrom:
+            secretKeyRef:
+              key: uri
+              name: penpot-valkey
+        - name: PENPOT_OBJECTS_STORAGE_BACKEND
+          value: s3
+        - name: PENPOT_OBJECTS_STORAGE_S3_REGION
+          value: garage
+        - name: PENPOT_OBJECTS_STORAGE_S3_BUCKET
+          value: penpot-assets
+        - name: AWS_ACCESS_KEY_ID
+          valueFrom:
+            secretKeyRef:
+              key: access-key-id
+              name: penpot-s3
+        - name: AWS_SECRET_ACCESS_KEY
+          valueFrom:
+            secretKeyRef:
+              key: secret-access-key
+              name: penpot-s3
+        - name: PENPOT_OBJECTS_STORAGE_S3_ENDPOINT
+          value: https://s3.doku-lab.net
+        - name: PENPOT_FILE_DATA_BACKEND
+          value: db
+        - name: PENPOT_OIDC_BASE_URI
+          value: https://auth.doku-lab.net/application/o/penpot/
+        - name: PENPOT_OIDC_CLIENT_ID
+          valueFrom:
+            secretKeyRef:
+              key: client-id
+              name: penpot-oidc
+        - name: PENPOT_OIDC_CLIENT_SECRET
+          valueFrom:
+            secretKeyRef:
+              key: client-secret
+              name: penpot-oidc
+        - name: PENPOT_OIDC_SCOPES
+          value: openid profile email
+        - name: PENPOT_AUTO_FILE_SNAPSHOT_EVERY
+          value: '5'
+        - name: PENPOT_AUTO_FILE_SNAPSHOT_TIMEOUT
+          value: 3h
+        - name: PENPOT_DATABASE_MAX_POOL_SIZE
+          value: '10'
+        - name: PENPOT_SSRF_ALLOWED_HOSTS
+          value: auth.doku-lab.net
+        image: docker.io/penpotapp/backend:2.20.0@sha256:0a851b670861bc58386c352bfa3b951af3b55842510951cb44a2c8019f7e5291
+        imagePullPolicy: IfNotPresent
+        name: penpot-backend
+        ports:
+        - containerPort: 6060
+          name: http
+          protocol: TCP
+        resources:
+          limits:
+            cpu: '2'
+            memory: 2Gi
+          requests:
+            cpu: 100m
+            memory: 512Mi
+        securityContext:
+          allowPrivilegeEscalation: false
+          capabilities:
+            drop:
+            - all
+          readOnlyRootFilesystem: false
+          runAsNonRoot: true
+          runAsUser: 1001
+        startupProbe:
+          failureThreshold: 30
+          httpGet:
+            path: /readyz
+            port: http
+          periodSeconds: 10
+        volumeMounts:
+        - mountPath: /opt/data/assets
+          name: app-data
+          readOnly: false
+      securityContext:
+        fsGroup: 1001
+      serviceAccountName: penpot
+      volumes:
+      - emptyDir: {}
+        name: app-data
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  labels:
+    app.kubernetes.io/instance: penpot
+    app.kubernetes.io/managed-by: Helm
+    app.kubernetes.io/name: penpot
+    app.kubernetes.io/version: 2.20.0
+    helm.sh/chart: penpot-1.17.0
+  name: penpot-exporter
+  namespace: penpot
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app.kubernetes.io/instance: penpot
+      app.kubernetes.io/name: penpot-exporter
+  strategy:
+    type: RollingUpdate
+  template:
+    metadata:
+      labels:
+        app: penpot-exporter
+        app.kubernetes.io/instance: penpot
+        app.kubernetes.io/name: penpot-exporter
+    spec:
+      affinity:
+        nodeAffinity:
+          preferredDuringSchedulingIgnoredDuringExecution:
+          - preference:
+              matchExpressions:
+              - key: doku-lab.net/slot
+                operator: In
+                values:
+                - compute
+            weight: 100
+          - preference:
+              matchExpressions:
+              - key: doku-lab.net/slot
+                operator: NotIn
+                values:
+                - buffer
+            weight: 10
+      containers:
+      - env:
+        - name: PENPOT_PUBLIC_URI
+          value: https://penpot.doku-lab.net
+        - name: PENPOT_INTERNAL_URI
+          value: http://penpot:8080
+        - name: PENPOT_SECRET_KEY
+          valueFrom:
+            secretKeyRef:
+              key: secret-key
+              name: penpot-secrets
+        - name: PENPOT_REDIS_URI
+          valueFrom:
+            secretKeyRef:
+              key: uri
+              name: penpot-valkey
+        - name: PENPOT_TEMPDIR
+          value: /tmp/penpot-exporter
+        image: docker.io/penpotapp/exporter:2.20.0@sha256:0f9594701fbdf085a1c143baf3660ff0c17db864201b4c2a7657651a29a5fe75
+        imagePullPolicy: IfNotPresent
+        lifecycle:
+          preStop:
+            exec:
+              command:
+              - sleep
+              - '5'
+        name: penpot-exporter
+        ports:
+        - containerPort: 6061
+          name: http
+          protocol: TCP
+        readinessProbe:
+          httpGet:
+            path: /readyz
+            port: http
+        resources:
+          limits:
+            cpu: '1'
+            memory: 1Gi
+          requests:
+            cpu: 50m
+            memory: 256Mi
+        securityContext:
+          allowPrivilegeEscalation: false
+          capabilities:
+            drop:
+            - all
+          readOnlyRootFilesystem: false
+          runAsNonRoot: true
+          runAsUser: 1001
+        volumeMounts: null
+      securityContext:
+        fsGroup: 1001
+      serviceAccountName: penpot
+      volumes: null
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  labels:
+    app.kubernetes.io/instance: penpot
+    app.kubernetes.io/managed-by: Helm
+    app.kubernetes.io/name: penpot
+    app.kubernetes.io/version: 2.20.0
+    helm.sh/chart: penpot-1.17.0
+  name: penpot-frontend
+  namespace: penpot
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app.kubernetes.io/instance: penpot
+      app.kubernetes.io/name: penpot-frontend
+  strategy:
+    type: RollingUpdate
+  template:
+    metadata:
+      labels:
+        app: penpot-frontend
+        app.kubernetes.io/instance: penpot
+        app.kubernetes.io/name: penpot-frontend
+    spec:
+      affinity:
+        nodeAffinity:
+          preferredDuringSchedulingIgnoredDuringExecution:
+          - preference:
+              matchExpressions:
+              - key: doku-lab.net/slot
+                operator: In
+                values:
+                - compute
+            weight: 100
+          - preference:
+              matchExpressions:
+              - key: doku-lab.net/slot
+                operator: NotIn
+                values:
+                - buffer
+            weight: 10
+      containers:
+      - env:
+        - name: PENPOT_FLAGS
+          value: $PENPOT_FLAGS disable-registration enable-login-with-password enable-login-with-oidc
+            enable-oidc-registration disable-email-verification enable-mcp disable-admin-console
+        - name: PENPOT_PUBLIC_URI
+          value: https://penpot.doku-lab.net
+        - name: PENPOT_BACKEND_URI
+          value: http://penpot-backend:6060
+        - name: PENPOT_EXPORTER_URI
+          value: http://penpot-exporter:6061
+        - name: PENPOT_MCP_URI
+          value: http://penpot-mcp.penpot.svc.cluster.local:4401
+        - name: PENPOT_MCP_URI_WS
+          value: http://penpot-mcp.penpot.svc.cluster.local:4402
+        - name: PENPOT_ADMIN_CONSOLE_URI
+          value: http://penpot-admin-console.penpot.svc.cluster.local:3000
+        - name: PENPOT_TERMS_OF_SERVICE_URI
+          value: ''
+        - name: PENPOT_PRIVACY_POLICY_URI
+          value: ''
+        - name: PENPOT_HTTP_SERVER_MAX_BODY_SIZE
+          value: '367001600'
+        - name: PENPOT_CSP_MODE
+          value: report-only
+        image: docker.io/penpotapp/frontend:2.20.0@sha256:5b4669098f62e3d4dffc1fb692322bb3a2e9ba2c9c8f314ae093e45841e2306e
+        imagePullPolicy: IfNotPresent
+        name: penpot-frontend
+        ports:
+        - containerPort: 8080
+          name: http
+          protocol: TCP
+        resources:
+          limits:
+            cpu: 500m
+            memory: 256Mi
+          requests:
+            cpu: 10m
+            memory: 64Mi
+        securityContext:
+          allowPrivilegeEscalation: false
+          capabilities:
+            drop:
+            - all
+          readOnlyRootFilesystem: false
+          runAsNonRoot: true
+          runAsUser: 1001
+        volumeMounts:
+        - mountPath: /opt/data/assets
+          name: app-data
+          readOnly: false
+      securityContext:
+        fsGroup: 1001
+      serviceAccountName: penpot
+      volumes:
+      - emptyDir: {}
+        name: app-data
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  labels:
+    app.kubernetes.io/instance: penpot
+    app.kubernetes.io/managed-by: Helm
+    app.kubernetes.io/name: penpot
+    app.kubernetes.io/version: 2.20.0
+    helm.sh/chart: penpot-1.17.0
+  name: penpot-mcp
+  namespace: penpot
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app.kubernetes.io/instance: penpot
+      app.kubernetes.io/name: penpot-mcp
+  strategy:
+    type: RollingUpdate
+  template:
+    metadata:
+      labels:
+        app: penpot-mcp
+        app.kubernetes.io/instance: penpot
+        app.kubernetes.io/name: penpot-mcp
+    spec:
+      affinity:
+        nodeAffinity:
+          preferredDuringSchedulingIgnoredDuringExecution:
+          - preference:
+              matchExpressions:
+              - key: doku-lab.net/slot
+                operator: In
+                values:
+                - compute
+            weight: 100
+          - preference:
+              matchExpressions:
+              - key: doku-lab.net/slot
+                operator: NotIn
+                values:
+                - buffer
+            weight: 10
+      containers:
+      - env:
+        - name: PENPOT_MCP_SERVER_PORT
+          value: '4401'
+        - name: PENPOT_MCP_WEBSOCKET_PORT
+          value: '4402'
+        - name: PENPOT_MCP_REMOTE_MODE
+          value: 'true'
+        - name: PENPOT_MCP_REDIS_URI
+          valueFrom:
+            secretKeyRef:
+              key: uri
+              name: penpot-valkey
+        - name: PENPOT_MCP_AUTH_URI
+          value: https://penpot.doku-lab.net/api/mcp/oauth
+        image: docker.io/penpotapp/mcp:2.20.0@sha256:b47fb79fb8db9c2a15a4be6325a758f9d0c0ea6683967c73229266ba37b75f55
+        imagePullPolicy: IfNotPresent
+        name: penpot-mcp
+        ports:
+        - containerPort: 4401
+          name: http
+          protocol: TCP
+        - containerPort: 4402
+          name: ws
+          protocol: TCP
+        resources:
+          limits:
+            cpu: 500m
+            memory: 256Mi
+          requests:
+            cpu: 10m
+            memory: 64Mi
+        securityContext:
+          allowPrivilegeEscalation: false
+          capabilities:
+            drop:
+            - all
+          readOnlyRootFilesystem: false
+          runAsNonRoot: true
+          runAsUser: 1001
+        volumeMounts: null
+      securityContext:
+        fsGroup: 1001
+      serviceAccountName: penpot
+      volumes: null
+---
+apiVersion: v1
+kind: Pod
+metadata:
+  annotations:
+    helm.sh/hook: test
+    helm.sh/hook-delete-policy: before-hook-creation,hook-succeeded
+  labels:
+    app.kubernetes.io/instance: penpot
+    app.kubernetes.io/managed-by: Helm
+    app.kubernetes.io/name: penpot
+    app.kubernetes.io/version: 2.20.0
+    helm.sh/chart: penpot-1.17.0
+  name: penpot-test-connection
+  namespace: penpot
+spec:
+  containers:
+  - args:
+    - --fail
+    - --silent
+    - --show-error
+    - --max-time
+    - '10'
+    - --retry
+    - '12'
+    - --retry-delay
+    - '5'
+    - --retry-connrefused
+    - http://penpot:8080/readyz
+    image: curlimages/curl:8.11.1
+    name: readyz
+    securityContext:
+      allowPrivilegeEscalation: false
+      capabilities:
+        drop:
+        - all
+      readOnlyRootFilesystem: false
+      runAsNonRoot: true
+      runAsUser: 1001
+  restartPolicy: Never
+  securityContext:
+    fsGroup: 1001

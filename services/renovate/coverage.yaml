@@ -223,6 +223,61 @@ components:
   dep: docker.io/memcached
   app: openproject
   live: [docker.io/library/memcached]
+- component: Penpot (chart)
+  runs: k3s (penpot)
+  file: services/argocd/apps/penpot.yaml
+  pin: 'chart: penpot\n\s+targetRevision: (?P<version>\S+)'
+  dep: penpot
+  covers: [Makefile]
+  app: penpot
+  reason: the Makefile pin moves in the same branch
+- component: Penpot backend (image)
+  runs: k3s (penpot)
+  file: services/penpot/values.yaml
+  pin: 'repository: docker\.io/penpotapp/backend\n\s+tag: "(?P<version>[^"@]+)@sha256:'
+  dep: docker.io/penpotapp/backend
+  app: penpot
+  live: [docker.io/penpotapp/backend]
+  constraint: one pull request with the other four images (group "Penpot images"); read the release notes for migrations first (docs/guides/penpot.md, "Upgrade")
+- component: Penpot frontend (image)
+  runs: k3s (penpot)
+  file: services/penpot/values.yaml
+  pin: 'repository: docker\.io/penpotapp/frontend\n\s+tag: "(?P<version>[^"@]+)@sha256:'
+  dep: docker.io/penpotapp/frontend
+  app: penpot
+  live: [docker.io/penpotapp/frontend]
+  constraint: one pull request with the other four images (group "Penpot images"); read the release notes for migrations first (docs/guides/penpot.md, "Upgrade")
+- component: Penpot exporter (image)
+  runs: k3s (penpot)
+  file: services/penpot/values.yaml
+  pin: 'repository: docker\.io/penpotapp/exporter\n\s+tag: "(?P<version>[^"@]+)@sha256:'
+  dep: docker.io/penpotapp/exporter
+  app: penpot
+  live: [docker.io/penpotapp/exporter]
+  constraint: one pull request with the other four images (group "Penpot images"); read the release notes for migrations first (docs/guides/penpot.md, "Upgrade")
+- component: Penpot MCP server (image)
+  runs: k3s (penpot)
+  file: services/penpot/values.yaml
+  pin: 'repository: docker\.io/penpotapp/mcp\n\s+tag: "(?P<version>[^"@]+)@sha256:'
+  dep: docker.io/penpotapp/mcp
+  app: penpot
+  live: [docker.io/penpotapp/mcp]
+  constraint: one pull request with the other four images (group "Penpot images"); read the release notes for migrations first (docs/guides/penpot.md, "Upgrade")
+- component: Penpot admin console (image)
+  runs: k3s (penpot)
+  file: services/penpot/values.yaml
+  pin: 'repository: docker\.io/penpotapp/admin-console\n\s+tag: "(?P<version>[^"@]+)@sha256:'
+  dep: docker.io/penpotapp/admin-console
+  app: penpot
+  constraint: one pull request with the other four images (group "Penpot images"); read the release notes for migrations first (docs/guides/penpot.md, "Upgrade")
+- component: Penpot coordination (Valkey)
+  runs: k3s (penpot)
+  file: services/penpot/access.yaml
+  pin: 'image: docker\.io/valkey/valkey:(?P<version>\S+)'
+  dep: docker.io/valkey/valkey
+  app: penpot
+  namespace: penpot
+  live: [docker.io/valkey/valkey]
 - component: Wiki.js (chart)
   runs: k3s (wiki)
   file: services/argocd/apps/wiki.yaml

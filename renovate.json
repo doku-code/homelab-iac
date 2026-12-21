@@ -267,6 +267,16 @@
       "enabled": false
     },
     {
+      "description": "Penpot's five images are one release (backend, frontend, exporter, MCP server, admin console): one pull request moves them together, never a mix of versions (#683)",
+      "matchFileNames": [
+        "services/penpot/values.yaml"
+      ],
+      "matchPackageNames": [
+        "docker.io/penpotapp/**"
+      ],
+      "groupName": "Penpot images"
+    },
+    {
       "description": "Operator approval (a checkbox on the Dependency Dashboard) before any major update: a major is a migration, not maintenance",
       "matchUpdateTypes": [
         "major"

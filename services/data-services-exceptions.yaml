@@ -48,6 +48,13 @@ exceptions:
     reason: the TrueNAS catalog app always deploys its Redis (file locking and cache, no volume); decided with the database move
     task: TASK-074
     unmanaged: the Nextcloud TrueNAS app is not described in services/truenas/apps yet (TASK-037)
+  - service: penpot
+    component: redis
+    reason: >-
+      a pinned Valkey of its own (services/penpot/access.yaml) for Penpot's notification coordination and the MCP
+      server's task routing; Penpot cannot run without one, the data is transient (no volume, no persistence), and no
+      central cache exists yet (#683)
+    task: TASK-072
   - service: vulnerability-lookup
     component: redis
     reason: >-

@@ -1141,6 +1141,10 @@
           "field": "related"
         },
         {
+          "from": "GUIDE-penpot",
+          "field": "related"
+        },
+        {
           "from": "GUIDE-plane",
           "field": "related"
         },
@@ -2122,6 +2126,10 @@
           "field": "related"
         },
         {
+          "from": "GUIDE-penpot",
+          "field": "related"
+        },
+        {
           "from": "GUIDE-plane",
           "field": "related"
         },
@@ -2730,6 +2738,10 @@
           "field": "related"
         },
         {
+          "from": "GUIDE-penpot",
+          "field": "related"
+        },
+        {
           "from": "GUIDE-plane",
           "field": "related"
         },
@@ -3210,6 +3222,10 @@
         },
         {
           "from": "GUIDE-openproject",
+          "field": "related"
+        },
+        {
+          "from": "GUIDE-penpot",
           "field": "related"
         },
         {
@@ -6502,6 +6518,7 @@
         "Client settings",
         "Deployment checklist (the lead, at the workstation)",
         "Adding a consumer",
+        "Quotas",
         "S3 consumers (audit, TASK-071)",
         "Backup and recovery",
         "Monitoring",
@@ -6540,6 +6557,10 @@
       "backrefs": [
         {
           "from": "GUIDE-openproject",
+          "field": "related"
+        },
+        {
+          "from": "GUIDE-penpot",
           "field": "related"
         },
         {
@@ -7704,6 +7725,10 @@
           "field": "related"
         },
         {
+          "from": "GUIDE-penpot",
+          "field": "related"
+        },
+        {
           "from": "REF-openproject-18-0-1-helm-chart-15-0-0-external-postgresql-gar",
           "field": "related"
         },
@@ -8131,6 +8156,107 @@
           "field": "related"
         }
       ]
+    },
+    {
+      "id": "GUIDE-penpot",
+      "title": "Penpot: access, onboarding without mail, invitations, lost access, deployment runbook, upgrade and rollback",
+      "summary": "Penpot 2.20.0 on k3s (chart 1.17.0): shared PostgreSQL, Garage, own Valkey, Authentik OIDC, no SMTP; runbook with the compatibility check (#683)",
+      "importance": 3,
+      "lifecycle": "active",
+      "topics": [
+        "penpot",
+        "design",
+        "k3s",
+        "argocd",
+        "postgresql",
+        "garage",
+        "s3",
+        "valkey",
+        "secrets",
+        "sign-in",
+        "oidc",
+        "invitations",
+        "mcp",
+        "upgrade"
+      ],
+      "applies_to": [],
+      "source_paths": [
+        "services/penpot/values.yaml",
+        "services/penpot/access.yaml",
+        "services/argocd/apps/penpot.yaml",
+        "services/authentik/blueprints/homelab-penpot.yaml",
+        "scripts/penpot-oneoff.py",
+        "ansible/playbooks/penpot-compat-database.yml",
+        "services/garage/buckets.yaml",
+        "ansible/vars/postgresql-apps.yml",
+        "tests/penpot.py"
+      ],
+      "last_verified": null,
+      "review_after": null,
+      "type": "guide",
+      "status": "current",
+      "path": "docs/guides/penpot.md",
+      "tags": [
+        "guide",
+        "penpot",
+        "k3s",
+        "argocd",
+        "postgresql",
+        "garage",
+        "valkey",
+        "authentik",
+        "oidc",
+        "mcp"
+      ],
+      "component": null,
+      "technology": null,
+      "priority": null,
+      "milestone": null,
+      "source": null,
+      "version": null,
+      "headings": [
+        "Penpot",
+        "What runs where",
+        "Access",
+        "Onboarding without mail",
+        "A new person",
+        "Invitations",
+        "What does not work without mail",
+        "Lost access",
+        "The administrator's address",
+        "Secrets",
+        "Deployment runbook",
+        "The compatibility check",
+        "Upgrade",
+        "Resources",
+        "Integrations",
+        "Backup and recovery",
+        "Rollback",
+        "Deviations from the investigation",
+        "Open items"
+      ],
+      "relations": {
+        "related": [
+          "ADR-011",
+          "ADR-017",
+          "ADR-021",
+          "ADR-023",
+          "GUIDE-openproject",
+          "GUIDE-garage"
+        ],
+        "source_paths": [
+          "services/penpot/values.yaml",
+          "services/penpot/access.yaml",
+          "services/argocd/apps/penpot.yaml",
+          "services/authentik/blueprints/homelab-penpot.yaml",
+          "scripts/penpot-oneoff.py",
+          "ansible/playbooks/penpot-compat-database.yml",
+          "services/garage/buckets.yaml",
+          "ansible/vars/postgresql-apps.yml",
+          "tests/penpot.py"
+        ]
+      },
+      "backrefs": []
     },
     {
       "id": "GUIDE-plane",
@@ -25932,6 +26058,7 @@
       "GUIDE-openproject-migration",
       "GUIDE-openproject-structure",
       "GUIDE-operating-system-patching",
+      "GUIDE-penpot",
       "GUIDE-plane",
       "GUIDE-plane-decommissioning",
       "GUIDE-postgresql-backups",
@@ -26257,6 +26384,7 @@
       "ADR-011",
       "GUIDE-map-deployment",
       "GUIDE-openproject",
+      "GUIDE-penpot",
       "GUIDE-plane",
       "INV-penpot-2-20-deployment-readiness",
       "REF-openproject-18-0-1-helm-chart-15-0-0-external-postgresql-gar",
@@ -26280,6 +26408,7 @@
       "ADR-017",
       "GUIDE-map-identity",
       "GUIDE-openproject",
+      "GUIDE-penpot",
       "GUIDE-tracing-a-failed-request",
       "M014",
       "M026",
@@ -26619,6 +26748,7 @@
       "ARCH-data-services",
       "GUIDE-garage",
       "GUIDE-openproject",
+      "GUIDE-penpot",
       "GUIDE-postgresql-backups",
       "REF-garage-v2-admin-api",
       "REF-openproject-18-0-1-helm-chart-15-0-0-external-postgresql-gar",
@@ -26676,6 +26806,7 @@
       "GUIDE-openproject-migration",
       "GUIDE-openproject-structure",
       "GUIDE-operating-system-patching",
+      "GUIDE-penpot",
       "GUIDE-plane",
       "GUIDE-plane-decommissioning",
       "GUIDE-postgresql-backups",
@@ -26824,6 +26955,7 @@
       "GUIDE-k3s-node-preferences-and-the-return-to-the-preferred-node",
       "GUIDE-map-services",
       "GUIDE-openproject",
+      "GUIDE-penpot",
       "GUIDE-plane",
       "GUIDE-vulnerability-lookup",
       "INV-penpot-2-20-deployment-readiness",
@@ -26918,6 +27050,7 @@
     ],
     "mcp": [
       "ADR-027",
+      "GUIDE-penpot",
       "INV-penpot-2-20-deployment-readiness",
       "REF-openproject-18-0-1-helm-chart-15-0-0-external-postgresql-gar",
       "TASK-096"
@@ -27028,6 +27161,9 @@
       "TASK-120",
       "TASK-132"
     ],
+    "oidc": [
+      "GUIDE-penpot"
+    ],
     "openproject": [
       "ADR-027",
       "ADR-030",
@@ -27133,6 +27269,7 @@
       "TASK-004"
     ],
     "penpot": [
+      "GUIDE-penpot",
       "INV-penpot-2-20-deployment-readiness"
     ],
     "performance": [
@@ -27206,6 +27343,7 @@
       "ARCH-backup-and-recovery",
       "ARCH-data-services",
       "GUIDE-openproject",
+      "GUIDE-penpot",
       "GUIDE-postgresql-backups",
       "GUIDE-postgresql-major-version-upgrade-how-the-shared-cluster-move",
       "INV-performance-audit-baseline-and-cilium-adoption-plan-2026-12",
@@ -27659,7 +27797,8 @@
     ],
     "valkey": [
       "ADR-023",
-      "ARCH-data-services"
+      "ARCH-data-services",
+      "GUIDE-penpot"
     ],
     "vaultwarden": [
       "TASK-032",

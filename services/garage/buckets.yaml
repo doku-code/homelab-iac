@@ -32,6 +32,9 @@ keys:
   # OpenProject's attachments (TASK-092): one key, read and write on its bucket, nothing else. The bucket's CORS rule
   # and quota are set through the admin API (below), so no owner key exists for it.
   openproject-attachments: {store: /openproject}
+  # Penpot's assets (#683): one key, read and write on its bucket, nothing else; no CORS rule (the browser never talks
+  # to Garage: Penpot's frontend follows the presigned redirect itself).
+  penpot-assets: {store: /penpot}
   # PostgreSQL native backups (TASK-070, docs/guides/postgresql-backups.md), two keys on the one bucket doku-pg-backup.
   # Store path /postgresql: a bootstrap path of the recovery bundle, so restoring the cluster never needs Phase, whose
   # own database is in these backups.
@@ -62,6 +65,15 @@ buckets:
       - origins: [https://openproject.doku-lab.net]
         methods: [GET, HEAD]
         max_age: 3600
+  # Penpot (#683, docs/guides/penpot.md): uploaded images, fonts and file thumbnails; the file data itself is in the
+  # database. Requests come from Penpot's backend and frontend only (the frontend's nginx follows the presigned
+  # redirect), so no CORS rule. Quota 20 GiB, as OpenProject's: a starting value (the lead's decision, #683), raised
+  # when the usage approaches it.
+  penpot-assets:
+    grants:
+      penpot-assets: [read, write]
+    quota:
+      max_size: 21474836480
   # PostgreSQL (TASK-070). 40 GiB of the 120 GiB data quota, sized in the guide ("Sizing"): two full backups, a week
   # of differentials and two weeks of WAL, compressed and encrypted, with room for the third full taken before
   # pgBackRest expires the oldest.

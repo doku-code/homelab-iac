@@ -31,6 +31,7 @@
     "headlamp": {"label": "Headlamp", "url": "http://headlamp.headlamp.svc/"},
     "hubble": {"label": "Hubble", "kind": "deployments", "namespace": "kube-system", "deployments": ["hubble-ui", "hubble-relay"]},
     "openproject": {"label": "OpenProject", "url": "https://openproject.doku-lab.net/health_checks/default"},
+    "penpot": {"label": "Penpot", "url": "https://penpot.doku-lab.net/readyz"},
     "vulnlookup": {"label": "Vulnerability-Lookup", "url": "http://vulnerability-lookup.vulnerability-lookup.svc:10001/api/system/checkProcess"},
     "renovate": {"label": "Renovate", "kind": "cronjob", "namespace": "renovate", "cronjob": "renovate", "max_age_hours": 5},
     "workstation": {"label": "Management Workstation", "kind": "hosts", "instances": ["mgmt-control-01"]},

@@ -58,6 +58,7 @@ is the file that names the host for Traefik.
 | `netbox.doku-lab.net` | 192.168.0.45 | Traefik on k3s (shared address) | [`services/netbox/access.yaml`](../../services/netbox/access.yaml) |
 | `openproject.doku-lab.net` | 192.168.0.45 | Traefik on k3s (shared address) | [`services/openproject/access.yaml`](../../services/openproject/access.yaml) |
 | `pbs.doku-lab.net` | 192.168.0.21 |  |  |
+| `penpot.doku-lab.net` | 192.168.0.45 | Traefik on k3s (shared address) | [`services/penpot/access.yaml`](../../services/penpot/access.yaml) |
 | `pfsense.doku-lab.net` | 192.168.0.21 |  |  |
 | `phase.doku-lab.net` | 192.168.0.21 |  |  |
 | `plex.doku-lab.net` | 192.168.0.21 |  |  |

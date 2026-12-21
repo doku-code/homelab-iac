@@ -796,6 +796,17 @@ groups:
         for: 30m
         labels: {severity: warning}
         annotations: {summary: "Vulnerability-Lookup's metrics endpoint is not scraped: the feed-freshness alerts are blind (WEB_MODULES metrics in config/website.py; the pod's state)"}
+  # Penpot (#683), the shared design platform. What a person meets is the access probes' (the page and /readyz through
+  # the route, AccessNotAsDeclared), a component without a replica is WorkloadReplicasUnavailable's. The backend's own
+  # series (services/observability/cluster.alloy) are for the dashboard and for investigation; losing them is this
+  # alert, which asks for the Deployment first so nothing fires before Penpot is deployed.
+  - name: penpot
+    rules:
+      - alert: PenpotMetricsMissing
+        expr: '(max(up{job="penpot"}) == 0 or absent(up{job="penpot"})) and on() (max(kube_deployment_spec_replicas{namespace="penpot",deployment="penpot-backend"}) >= 1)'
+        for: 30m
+        labels: {severity: warning}
+        annotations: {summary: "Penpot's backend metrics are not scraped (port 6060 inside the cluster; the network policy alloy-to-backend-metrics, the backend pod's state: make penpot-status)"}
   # Scheduled automation outside Prometheus' reach (group `automation`): workstation timers and Windmill scripts push
   # their status to VictoriaMetrics after each run (homelab_job_*, scripts/job_metrics.py). last_over_time keeps a
   # job that stopped pushing visible for a week; a job that never succeeded is caught by the failure count.
