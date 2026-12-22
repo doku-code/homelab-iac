@@ -69,3 +69,6 @@ You are the primary agent: you read the documentation path, pick the task, imple
 - TrueNAS storage (operator, 2026-12-21, #741): five pools with fixed responsibilities, `boot-pool`, `app-pool`,
   `fast-pool`, `tank`, `backup-pool` ([table](docs/architecture/data-services.md#truenas-storage)); k3s, the Patroni VMs
   and the other Proxmox workloads do not move to TrueNAS; each move to `app-pool` is its own decision.
+- Storage placement (operator, 2026-12-22, #749): active data on SSD or NVMe; `backup-pool` holds backups only and no
+  live application may need it, the backup services excepted ([policy and known violations](docs/architecture/data-services.md#placement-policy);
+  `tests/backup-coverage.py`).

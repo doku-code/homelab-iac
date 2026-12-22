@@ -4187,6 +4187,8 @@
         "Central services (the targets)",
         "Application instances and bundled services",
         "TrueNAS storage",
+        "Placement policy",
+        "Known placement violations",
         "Where the TrueNAS apps keep their data (since 2026-12-06)",
         "Embedded engines (not violations, ADR-023 §5)",
         "Services with no data service of their own",
@@ -4215,7 +4217,8 @@
           "services/data-services.yaml",
           "services/data-services-exceptions.yaml",
           "tests/data-services.py",
-          "ansible/vars/postgresql-apps.yml"
+          "ansible/vars/postgresql-apps.yml",
+          "tests/backup-coverage.py"
         ],
         "source_paths": [
           "services/data-services.yaml",

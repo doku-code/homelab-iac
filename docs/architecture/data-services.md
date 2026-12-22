@@ -12,7 +12,7 @@ component: data-services
 topics: [postgresql, s3, cache, broker, bundled-database, backup]
 related: [ADR-023, ADR-015, ADR-012, ADR-020, ARCH-platform, M023, TASK-069]
 related_decisions: [ADR-023, ADR-015, ADR-012, ADR-020]
-related_implementations: [services/data-services.yaml, services/data-services-exceptions.yaml, tests/data-services.py, ansible/vars/postgresql-apps.yml]
+related_implementations: [services/data-services.yaml, services/data-services-exceptions.yaml, tests/data-services.py, ansible/vars/postgresql-apps.yml, tests/backup-coverage.py]
 source_paths: [services/data-services.yaml, services/truenas/apps/garage.yaml, services/garage/buckets.yaml, services/data-services-exceptions.yaml, tests/data-services.py]
 ---
 
@@ -61,8 +61,8 @@ checked ([chart toggles and catalog apps](../reference/external/helm-charts-and-
 
 ### TrueNAS storage
 
-What each pool of the NAS is for: the operator's decision of 2026-12-21 (#728, #741), the one authoritative table; the
-other documents link here. *Holds today* is the state of 2026-12-21: what is on another pool than its row's
+What each pool of the NAS is for: the operator's decisions of 2026-12-21 (#728, #741) and 2026-12-22 (the placement
+policy below, #749), the one authoritative table; the other documents link here. *Holds today* is the state of 2026-12-21: what is on another pool than its row's
 responsibilities stays there until its own decision moves it (#730, #731, #732; the PBS system disk moved on 2026-12-22, #731).
 
 | Pool | Device | Responsibilities | Holds today | Resilience |
@@ -70,8 +70,8 @@ responsibilities stays there until its own decision moves it (#730, #731, #732; 
 | `boot-pool` | Intel SATA SSD, 180 GB | TrueNAS's operating system only; never touched by the repository | TrueNAS 25.10 | none: one disk ([recovery](../guides/truenas-metrics-alerts-and-apps-as-files.md#boot-disk-recovery)) |
 | `app-pool` (created 2026-12-21) | Intel SATA SSD, 400 GB, enterprise, power-loss protection; single-disk vdev | the TrueNAS-hosted apps' installations, configuration and internal state; application datasets where appropriate; the system disks of the VMs TrueNAS runs | the PBS system disk (`app-pool/vms/pbs-os`, since 2026-12-22, #731) | none: one disk |
 | `fast-pool` | Kingston NVMe, 1 TB; single-disk stripe | Garage's data and metadata, Forgejo's Git repositories, performance-sensitive datasets; not app installations or general VM system disks | Garage, the PBS system disk's detached rollback copy until 2027-01-05 at least (#731), the apps' datasets (`fast-pool/apps/{forgejo,plex,nextcloud,qbit-vpn}`, their bundled PostgreSQL), TrueNAS's `fast-pool/ix-apps`, the system dataset | none: one disk; its snapshots are not a backup, Garage's replica on `backup-pool` is (#720) |
-| `tank` (name and topology kept) | two HDDs, 8 TB each, mirror | media, documents, archives, bulk and capacity-oriented data, large binary objects where appropriate | Forgejo's repositories (`tank/forgejo_repos`), Nextcloud's files, Plex's media | a mirror |
-| `backup-pool` | external USB disk, 1 TB | periodic recoverable backups: of Garage, of the apps' configuration and state, dedicated backup datasets, PBS's datastore, other durable backups | PBS's datastore, the installation media, `backup-pool/backups` (Penpot's assets copy; Garage's replica, `backup-pool/backups/garage`, declared by #720, not applied yet); no copy of Forgejo (#738) | none: one disk, SUSPENDED once (2026-12-06) |
+| `tank` (name and topology kept) | two HDDs, 8 TB each, mirror | bulk media, documents, archives, installation images, explicitly designated capacity-oriented data, large binary objects where appropriate | Forgejo's repositories (`tank/forgejo_repos`), Nextcloud's files, Plex's media | a mirror |
+| `backup-pool` | external USB disk, 1 TB | exclusively backup copies, replication targets, recovery datasets and PBS's datastore: of Garage, of the apps' configuration and state, other durable backups | PBS's datastore, the installation media, `backup-pool/backups` (Penpot's assets copy; Garage's replica, `backup-pool/backups/garage`, declared by #720, not applied yet); no copy of Forgejo (#738) | none: one disk, SUSPENDED once (2026-12-06) |
 
 Rules: no permanent backup repository on a Proxmox compute node (temporary processing and disposable restore
 environments are fine; a backup job may run on k3s or a compute node when its durable destination is `backup-pool`:
@@ -79,6 +79,49 @@ environments are fine; a backup job may run on k3s or a compute node when its du
 Proxmox workloads do not move to TrueNAS. Outside the five: `fastpool` (a USB SSD, 1 TB) holds `fastpool/downloads`
 until that disk dies (the operator's word); `apps-pool` was destroyed on 2026-12-06. Datasets, zvols and shares:
 [TrueNAS guide](../guides/truenas-metrics-alerts-and-apps-as-files.md#storage-as-files).
+
+### Placement policy
+
+The operator's decision of 2026-12-22 (#749), stated here once; the other documents link to it. It decides where a
+new service's data goes ([adding a service](../guides/adding-a-service.md)) and every move of existing data.
+
+- **Active data on SSD or NVMe.** Every active application workload and its performance-sensitive data live on SSD or
+  NVMe: runtime data, databases, configuration, Git repositories, active object storage (Penpot's production assets
+  included), active application metadata.
+- **`app-pool`** (the Intel enterprise SSD): application installations, runtime state, configuration, and VM system
+  disks where appropriate.
+- **`fast-pool`** (NVMe): high-performance application datasets, Garage's S3 storage, Forgejo's Git repositories.
+- **`tank`** (HDD mirror): bulk media, archives, installation images, and data explicitly designated as
+  capacity-oriented.
+- **`backup-pool`** (HDD): backup copies, replication targets, recovery datasets and PBS's datastore, **exclusively**.
+- **No live application may need `backup-pool`** for normal operation, the backup services themselves excepted: an
+  outage of the backup storage must not keep an application from starting or running. A backup job that mounts it
+  mounts it `soft`, so that its I/O fails instead of hanging when the disk drops.
+
+Checked by `tests/backup-coverage.py`: in the k3s manifests, only the backup and recovery Jobs and CronJobs it lists
+mount a PersistentVolume or an NFS volume on `backup-pool`, every such PersistentVolume is mounted `soft`, and every
+other file that names a path on `backup-pool` is a backup or recovery tool, the storage declaration, or a known
+violation below. A new consumer fails the test until it is one of those.
+
+### Known placement violations
+
+The audit of 2026-12-22 (read-only: the repository, the application storage inventory #730, the Forgejo study #719,
+the cluster's PersistentVolumes). Each one stays until its own work package moves it; none is moved by this policy.
+
+| Item | Where today | Verdict | Remediation | Work package |
+|---|---|---|---|---|
+| Forgejo's Git repositories | `tank/forgejo_repos` (HDD), 48.7 GiB | violation: active Git data on HDD | replicate to `fast-pool` and change the host path, Forgejo stopped for the copy | #719, #732 (after a demonstrated backup, #738, and a separate approval) |
+| Proxmox storage `media` (installation images, NFS `hard` on the five nodes) | `backup-pool/media` | violation: live nodes depend on `backup-pool` | move to `tank` | #743 (follow-up, planned) |
+| PBS VM's CD-ROM | the installer ISO in `backup-pool/media` | minor: an installation leftover | detach | #743, with the media move |
+| The TrueNAS apps' installations and configuration (`fast-pool/ix-apps`, Plex, qbit-vpn, Nextcloud's html and database, Garage's ix volumes), the system dataset | `fast-pool` (NVMe) | on the SSD tier, but the policy names `app-pool` | each move is its own decision | #730 |
+| Nextcloud's user files | `tank/nextcloud/data`, 212 GB | doubtful: user documents on HDD | the operator's decision | to be opened |
+| qBittorrent's downloads | `fastpool/downloads` (a USB SSD outside the five pools), 312 GB | doubtful: active scratch on a USB disk | the operator's decision | to be opened |
+| `tank/smb_share` | 938 GB, purpose not documented | to confirm as bulk data | the operator's word | to be opened |
+
+Conform: Penpot (its assets in Garage on `fast-pool`; the copy on `backup-pool` mounted only by the backup jobs, the
+lead's check of 2026-12-22 on the cluster and the test above), Garage, PBS's datastore, the k3s volumes (NVMe), the
+Patroni VMs (NVMe), the media containers (SATA SSD). Not determined without a live read: whether a Proxmox guest has
+an ISO of `media` attached; Forgejo's and Nextcloud's internal storage settings; what `tank/smb_share` holds.
 
 ### Where the TrueNAS apps keep their data (since 2026-12-06)
 

@@ -54,6 +54,9 @@ column follows it, and every new service's backup item does too ([adding a servi
 - **What each pool of the NAS is for** (the operator's decision of 2026-12-21): the five-pool table in
   [data services](data-services.md#truenas-storage). The k3s cluster, the PostgreSQL members and the other Proxmox
   workloads do not move to TrueNAS.
+- **`backup-pool` holds backups only, and nothing live needs it** (the operator's placement policy of 2026-12-22,
+  stated once in [data services](data-services.md#placement-policy), with its known violations): an outage of the
+  backup storage must not keep an application from starting or running.
 
 Honest limit: both pools are in one NAS chassis, `backup-pool` is a single USB disk that has dropped off the bus before,
 and nothing leaves the site. Off-site copies are not designed here.
