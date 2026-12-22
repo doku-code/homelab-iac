@@ -2,7 +2,7 @@
 """Penpot design sessions on agent-compute-01 (#696, docs/guides/penpot-agent-sessions.md), offline: no host, no
 browser, no Penpot, no credential. `make penpot-sessions-check` runs it after the playbook's syntax check.
 
-- the registry: one project (infra-validation), keys and names that fit Linux's 32 characters, consumers that are
+- the registry: the registered projects (infra-validation, trame), keys and names that fit Linux's 32 characters, consumers that are
   never the worker, the gate or root, variable names only, a memory budget that holds the measured browser and tabs
   and that the slice holds;
 - the role uses agent_compute's browser by path (the same node, Playwright and Chromium), installs nothing, and is the
@@ -58,7 +58,10 @@ def effective():
 
 def test_registry():
     registry, sessions = effective()
-    assert set(sessions) == {"infra-validation"}, "one entry: the test identity; no entry for the operator's own project"
+    assert set(sessions) == {"infra-validation", "trame"}, \
+        "the test identity, and the operator's own project on their explicit authorization of 2026-12-22; any other entry is a decision"
+    stores = [tuple(s["credentials"][k] for k in ("email_var", "password_var", "mcp_key_var")) for s in sessions.values()]
+    assert len({name for names in stores for name in names}) == 3 * len(stores), "no session shares a credential variable with another"
     host = registry["penpot_sessions_host"]
     for key, s in sessions.items():
         assert re.fullmatch(r"[a-z][a-z0-9-]{1,16}", key), key
