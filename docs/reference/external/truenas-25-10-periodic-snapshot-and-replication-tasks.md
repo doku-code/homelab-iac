@@ -151,6 +151,10 @@ The fields the tool sends, and the value it fixes where the file has no say:
   whenever the cron job is disabled or failing (`TrueNASReplicaUnguarded` after 30 minutes). It holds the newest copy
   only: the older ones still expire by retention while a decision is pending (the Garage guide's `make
   garage-replica-hold` keeps them).
+- A refused or interrupted receive can leave a partial receive (`receive_resume_token`) on the replica; zettarepl then
+  keeps the job RUNNING and retries every minute ("contains partially-complete state. Allowing ZFS to catch up")
+  instead of ending in ERROR. Seen on the scratch pair (#720); `zfs receive -A <dataset>` clears it (Garage guide,
+  "Before a rollback" step 5; `TrueNASReplicationRunningLong`, #756).
 - The replica shares the NAS chassis, its power supply and its controller with the source: another pool, not another
   failure domain.
 

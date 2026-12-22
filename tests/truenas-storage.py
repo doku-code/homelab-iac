@@ -1112,10 +1112,12 @@ def main():
 
     exporter.connect = Read
     queried = []
-    # The replica's child, as pool.dataset.query lists it (the fake NAS holds only the file's datasets).
-    nas.datasets["backup-pool/backups/garage/fast-pool-garage/data"] = {**nas.datasets["backup-pool/backups/garage"],
-                                                                         "id": "backup-pool/backups/garage/fast-pool-garage/data",
-                                                                         "quota": prop(0), "refquota": prop(0)}
+    # The replica and its child, as pool.dataset.query lists them (the fake NAS holds only the file's datasets); the
+    # exporter asks for the snapshots of datasets that exist only (#756).
+    for name in ("backup-pool/backups/garage/fast-pool-garage", "backup-pool/backups/garage/fast-pool-garage/data"):
+        nas.datasets[name] = {**nas.datasets["backup-pool/backups/garage"], "id": name, "quota": prop(0), "refquota": prop(0)}
+    exporter.clock = lambda: hour + 7200
+    exporter.Replicated.running.clear()
     lines = [line for line in exporter.collect() if not line.startswith("#")]
     assert len(queried) == len(set(queried)) and {"backup-pool/backups/garage/fast-pool-garage",
             "backup-pool/backups/garage/fast-pool-garage/data", "tank/forgejo_repos", "fast-pool/garage"} <= set(queried), queried
@@ -1149,6 +1151,9 @@ def main():
             f'target="backup-pool/backups/garage/fast-pool-garage"}} {float(hour - 3600)}') in lines
     assert 'truenas_replication_state{name="garage-to-backup-pool",state="FINISHED"} 1.0' in lines
     assert 'truenas_replication_failed{name="garage-to-backup-pool"} 0.0' in lines
+    # #756: not RUNNING, 0; its period is the shortest of the tasks it follows (hourly and daily: an hour).
+    assert 'truenas_replication_running_seconds{name="garage-to-backup-pool"} 0.0' in lines, lines
+    assert 'truenas_replication_period_seconds{name="garage-to-backup-pool"} 3600.0' in lines, lines
     replica = 'name="garage-to-backup-pool",target="backup-pool/backups/garage/fast-pool-garage"'
     assert f"truenas_replication_destination_snapshots{{{replica}}} 2.0" in lines, lines
     assert f"truenas_replication_destination_held_snapshots{{{replica}}} 1.0" in lines, "the guard's own hold is not counted"
@@ -1160,6 +1165,53 @@ def main():
     lines = [line for line in exporter.collect() if not line.startswith("#")]
     assert f"truenas_replication_destination_guarded{{{replica}}} 0.0" in lines, lines
     assert "truenas_protection_collect_success 1.0" in lines
+    # #756: a replica that does not exist (not received yet, or gone): not asked for, unguarded, nothing copied.
+    kept = {name: nas.datasets.pop(name) for name in list(nas.datasets) if name.startswith("backup-pool/backups/garage/fast-pool-garage")}
+    queried.clear()
+    lines = [line for line in exporter.collect() if not line.startswith("#")]
+    assert not [d for d in queried if d.startswith("backup-pool/backups/garage/fast-pool-garage")], queried
+    assert f"truenas_replication_destination_guarded{{{replica}}} 0.0" in lines, "the guard holds nothing and exits 0: unguarded"
+    assert f"truenas_replication_destination_snapshots{{{replica}}} 0.0" in lines
+    assert f"truenas_replication_destination_last_snapshot_timestamp_seconds{{{replica}}} 0.0" in lines
+    nas.datasets.update(kept)
+    # A replica that exists with no snapshot: the same.
+    saved_snapshots = list(snapshots)
+    snapshots[:] = [s for s in snapshots if not s["dataset"].startswith("backup-pool/backups/garage/fast-pool-garage")]
+    lines = [line for line in exporter.collect() if not line.startswith("#")]
+    assert f"truenas_replication_destination_guarded{{{replica}}} 0.0" in lines, lines
+    snapshots[:] = saved_snapshots
+    # #756: a run that loops in RUNNING (a partial receive state on the replica). Its seconds count from the earliest
+    # start known while it stays RUNNING (the state's time, or when the exporter first saw it); a later state time at a
+    # retry does not reset it; any other state does.
+    last_success = dict(exporter.Replicated.last)
+    replication_state = {"state": "RUNNING", "datetime": {"$date": (hour + 3600) * 1000}}
+    lines = [line for line in exporter.collect() if not line.startswith("#")]
+    assert 'truenas_replication_running_seconds{name="garage-to-backup-pool"} 3600.0' in lines, lines
+    replication_state = {"state": "RUNNING", "datetime": {"$date": (hour + 7000) * 1000}}
+    exporter.clock = lambda: hour + 9000
+    lines = [line for line in exporter.collect() if not line.startswith("#")]
+    assert 'truenas_replication_running_seconds{name="garage-to-backup-pool"} 5400.0' in lines, \
+        "RUNNING since hour + 3600 without a break: a retry's later state time does not shorten it"
+    replication_state = {"state": "RUNNING"}
+    lines = [line for line in exporter.collect() if not line.startswith("#")]
+    assert 'truenas_replication_running_seconds{name="garage-to-backup-pool"} 5400.0' in lines, "no state time: the start already known"
+    exporter.Replicated.running.clear()
+    lines = [line for line in exporter.collect() if not line.startswith("#")]
+    assert 'truenas_replication_running_seconds{name="garage-to-backup-pool"} 0.0' in lines, "no state time, first seen now"
+    replication_state = {"state": "FINISHED", "datetime": {"$date": (hour + 9000) * 1000}}
+    lines = [line for line in exporter.collect() if not line.startswith("#")]
+    assert 'truenas_replication_running_seconds{name="garage-to-backup-pool"} 0.0' in lines and not exporter.Replicated.running
+    # Its period: its own schedule when it has one; otherwise the tasks it follows, by id or expanded.
+    tasks = nas.call("pool.snapshottask.query")
+    hourly_task = next(t for t in tasks if t["naming_schema"].startswith("garage-hourly"))
+    daily_task = next(t for t in tasks if t["naming_schema"].startswith("garage-daily"))
+    assert exporter.replication_period({"periodic_snapshot_tasks": [daily_task["id"], hourly_task["id"]]}, tasks) == 3600
+    assert exporter.replication_period({"periodic_snapshot_tasks": [daily_task]}, tasks) == 86400
+    assert exporter.replication_period({"schedule": {"minute": "0", "hour": "3", "dom": "*", "month": "*", "dow": "*"},
+                                        "periodic_snapshot_tasks": [hourly_task]}, tasks) == 86400
+    assert exporter.replication_period({"periodic_snapshot_tasks": []}, tasks) == 0
+    replication_state = {"state": "FINISHED", "datetime": {"$date": (hour + 120) * 1000}}
+    exporter.Replicated.last = last_success
     # A call answered otherwise than documented costs the snapshot series only: the rest is still served.
     original = Read.call
 

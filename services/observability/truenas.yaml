@@ -88,6 +88,11 @@ spec:
   template:
     metadata:
       labels: {app.kubernetes.io/name: truenas-exporter}
+      # The script's SHA-256 (#756). Its ConfigMap keeps one name (kustomization.yaml: no name suffix, and the
+      # application does not prune, so hashed names would pile up), and a changed ConfigMap alone does not restart the
+      # pod: this annotation does. tests/observability.py fails until it is the script's
+      # (sha256sum services/observability/truenas-exporter.py).
+      annotations: {doku-lab.net/truenas-exporter-sha256: "90cfc03c27010e10342f8071bad369863dce52a5683d3cca59172bc043b79468"}
     spec:
       securityContext: {runAsNonRoot: true, runAsUser: 65534, seccompProfile: {type: RuntimeDefault}}
       # Node preference (services/scheduling/placement.yaml): compute first, then any node but the buffer.
