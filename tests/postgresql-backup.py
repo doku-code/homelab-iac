@@ -309,6 +309,7 @@ class FakeCommands:
         self.last_wal = "000000010000000A000000F0"
         self.archived_at = 1766000000  # last_archived_time the drill's coverage check reads
         self.failed_count, self.data_directory = 3, "/nonexistent-data"
+        self.listing = None  # `pgbackrest repo-ls` of the WAL archive: lines, or None for a failed listing
 
     def select_marker(self, sql):
         """The drill's marker query against the rows in self.markers."""
@@ -348,6 +349,8 @@ class FakeCommands:
             rc = self.backup_rc
         elif argv[0] == "pgbackrest" and argv[-1] == "info":
             rc, out = (0, json.dumps(self.info)) if self.info is not None else (1, "")
+        elif argv[0] == "pgbackrest" and "repo-ls" in argv:
+            rc, out = (0, "\n".join(self.listing)) if self.listing is not None else (1, "")
         result = subprocess.CompletedProcess(argv, rc, out, "ERROR: [039]: synthetic" if rc else "")
         if check and rc:
             raise run_module.Failure("synthetic failure")
@@ -595,7 +598,8 @@ def test_script():
     assert archiver == {"archived": 1765000000, "failed": 1764990000, "failed_count": 3, "last_wal": "000000010000000A000000F0",
                         "segment_size": 16777216, "data_directory": "/nonexistent-data"}, archiver
     text = run_module.render_metrics(INFO, {**archiver, "ready_bytes": 0, "queue_max": 4 * 1024 ** 3}, 1765090000,
-                                       {"detected": 1765080000, "dropped": 3}, 1)
+                                       {"detected": 1765080000, "dropped": 3}, 1, {"timelines": {"00000001": 0}})
+    assert 'pgbackrest_archive_missing_segments{timeline="00000001"} 0' in text and "pgbackrest_archive_listing_success 1" in text
     assert "pgbackrest_wal_archiving_expected 1" in text
     assert "pgbackrest_archive_repository_behind_segments 0" in text and "pgbackrest_archive_gap_timestamp_seconds 1765080000" in text
     assert 'pgbackrest_backup_last_completed_timestamp_seconds{stanza="doku-pg",type="diff"} 1765087000' in text
@@ -616,6 +620,7 @@ def test_script():
     assert run_module.read_archiver(FakeCommands(recovery="t")) is None
     test_dropped_wal(archiver)
     test_garage_outage()
+    test_missing_segments()
     test_demoted_member()
     # No archiver series unless archiving is in effect: switch set but not yet restarted (mode off), "retiring"
     # (/bin/true, mode still on until the restart), a rollback to "off" (mode off, or on with an empty command).
@@ -628,6 +633,95 @@ def test_script():
     for line in text.splitlines():
         assert line.startswith("#") or re.fullmatch(r'[a-z_]+(\{[a-z_]+="[^"]*"(,[a-z_]+="[^"]*")*\})? -?\d+', line), line
     return text
+
+
+def listed(timeline, number, partial=False):
+    """A WAL segment as `pgbackrest repo-ls --recurse` lists it below archive/<stanza>/<archive id>."""
+    segment = f"{timeline:08X}{number >> 8:08X}{number & 0xFF:08X}"
+    return f"{segment[:16]}/{segment}{'.partial' if partial else ''}-{'a' * 40}.zst"
+
+
+def test_missing_segments():
+    """#722: the missing-segment figure from the repository's own listing, per timeline, read only. The shape of the
+    investigation's listing (timelines 22, 23, 24, a .partial at each switch, a history file and a backup label)."""
+    size = 16 * 1024 ** 2
+    names = [listed(0x16, n) for n in range(0xA00, 0xA53)] + [listed(0x16, 0xA53, True)]
+    names += [listed(0x17, n) for n in range(0xA53, 0xC3C)] + [listed(0x17, 0xC3C, True)]
+    names += [listed(0x18, n) for n in range(0xC3C, 0xD85)]
+    names += ["0000001600000000", "00000018.history", "000000160000000A/000000160000000A00000010.00000028.backup"]
+    start = "000000160000000A00000010"
+    assert run_module.missing_segments(names, start, size) == {"00000016": 0, "00000017": 0, "00000018": 0}
+    cases = (
+        (listed(0x17, 0xB00), {"00000017": 1}, "a hole inside a timeline"),
+        (listed(0x18, 0xC3C), {"00000018": 1}, "a new timeline's first segment, after the old one's .partial"),
+        (listed(0x16, 0xA52), {"00000016": 1}, "the old timeline's last segment before its .partial"),
+        (listed(0x16, 0xA10), {"00000016": 1}, "the oldest backup's start segment"),
+    )
+    for gone, expected, why in cases:
+        result = run_module.missing_segments([n for n in names if n != gone], start, size)
+        assert result == {"00000016": 0, "00000017": 0, "00000018": 0, **expected}, (why, result)
+    # Before the oldest backup's start, and on an earlier timeline: expire's business, not counted.
+    assert run_module.missing_segments([n for n in names if n not in (listed(0x16, 0xA05),)] + [listed(0x15, 0x900)],
+                                       start, size)["00000016"] == 0
+    # A branch from an older point (a restore to a past time on timeline 25) starts below timeline 24's end: no hole.
+    branch = names + [listed(0x19, n) for n in range(0xB00, 0xB10)]
+    assert run_module.missing_segments(branch, start, size)["00000019"] == 0
+    assert run_module.missing_segments([], start, size) == {"00000016": 1}
+    # Across log ids (0x...FF to the next log's 00): consecutive, as segment_number counts them.
+    across = [listed(0x16, n) for n in range(0xA10, 0xB05)]
+    assert run_module.missing_segments(across, start, size) == {"00000016": 0}
+
+    # The metrics run: the current archive id and the oldest good backup's start from info, one read-only listing on
+    # the primary, nothing on a standby or without a backup that says where it started.
+    info = [{**INFO[0], "archive": [{"id": "17-1", "database": {"id": 1}, "max": "000000010000000100000001"},
+                                    {"id": "18-2", "database": {"id": 2}, "max": "000000180000000D00000084"}],
+             "backup": [{**INFO[0]["backup"][0], "database": {"id": 2},
+                         "archive": {"start": start, "stop": "000000160000000A00000011"}},
+                        {**INFO[0]["backup"][1], "database": {"id": 2},
+                         "archive": {"start": "000000180000000D00000000", "stop": "000000180000000D00000001"}},
+                        {**INFO[0]["backup"][2], "database": {"id": 2}, "timestamp": {"start": 1, "stop": 2},
+                         "archive": {"start": "000000140000000100000000", "stop": "000000140000000100000001"}},
+                        {**INFO[0]["backup"][0], "label": "old", "database": {"id": 1}, "timestamp": {"start": 0, "stop": 1},
+                         "archive": {"start": "000000010000000100000000", "stop": "000000010000000100000001"}}]}]
+    assert run_module.oldest_backup_start(info) == ("18-2", start), "the errored backup and the old database's are left out"
+    assert run_module.oldest_backup_start(INFO) is None, "no backup records its start"
+    with tempfile.TemporaryDirectory() as directory:
+        base = Path(directory)
+        for path in (base / "metrics", base / "log"):
+            path.mkdir()
+        config = {**run_module.settings({"LOG_DIRECTORY": str(base / "log")}), "metrics_directory": str(base / "metrics")}
+
+        def run(fake):
+            with redirect_stdout(io.StringIO()) as out:
+                code = run_module.metrics(config, runner=fake, now=1766300000)
+            return code, (base / "metrics" / "pgbackrest.prom").read_text(), out.getvalue()
+
+        fake = FakeCommands(info=info)
+        fake.listing = [n for n in names if n != listed(0x17, 0xB00)]
+        code, prom, _ = run(fake)
+        listings = [c for c in fake.calls if "repo-ls" in c]
+        assert listings == [["pgbackrest", "--recurse", "--output=text", "repo-ls", "archive/doku-pg/18-2"]], listings
+        assert code == 0 and "pgbackrest_archive_listing_success 1" in prom
+        assert 'pgbackrest_archive_missing_segments{timeline="00000017"} 1' in prom
+        assert 'pgbackrest_archive_missing_segments{timeline="00000016"} 0' in prom
+        assert 'pgbackrest_archive_missing_segments{timeline="00000018"} 0' in prom
+        # Read only: info and repo-ls, never expire, backup, archive-push or any repository writer.
+        commands = {next(a for a in c[1:] if not a.startswith("-")) for c in fake.calls if c[0] == "pgbackrest"}
+        assert commands == {"info", "repo-ls"}, commands
+        # A failed listing: its own series at 0 (PostgreSQLWALArchiveUnlisted), no figure, the run still succeeds.
+        fake = FakeCommands(info=info)
+        code, prom, out = run(fake)
+        assert code == 0 and "pgbackrest_archive_listing_success 0" in prom and "missing_segments{" not in prom
+        assert "WAL archive could not be listed (exit 1)" in out
+        # A standby lists nothing, and neither does a primary whose repository holds no backup with a start.
+        for fake in (FakeCommands(info=info, recovery="t"), FakeCommands(info=INFO)):
+            fake.listing = names
+            code, prom, _ = run(fake)
+            assert not [c for c in fake.calls if "repo-ls" in c] and "listing_success" not in prom
+    # The waiting segments: .ready files, in segments.
+    text = run_module.render_metrics(INFO, {"archived": 1, "failed": 0, "failed_count": 0, "last_wal": "", "segment_size": size,
+                                            "data_directory": "/x", "ready_bytes": 5 * size, "queue_max": 4 * 1024 ** 3}, 1766300000)
+    assert "pgbackrest_archive_ready_segments 5" in text
 
 
 class BrokenPsql(FakeCommands):
@@ -985,7 +1079,22 @@ def test_alerts(metrics_text):
     assert set(rules) == {"PostgreSQLBackupTooOld", "PostgreSQLBackupNeverCompleted", "PostgreSQLBackupRepositoryUnreadable",
                           "PostgreSQLWALArchiveFailing", "PostgreSQLWALArchiveStale", "PostgreSQLBackupUnobserved",
                           "PostgreSQLWALDropped", "PostgreSQLWALArchiveRetrying", "PostgreSQLBackupChecksumErrors",
-                          "PostgreSQLWALArchiveQueueFilling", "PostgreSQLWALArchiveUnreported"}, sorted(rules)
+                          "PostgreSQLWALArchiveQueueFilling", "PostgreSQLWALArchiveUnreported", "PostgreSQLFullBackupTooOld",
+                          "PostgreSQLDifferentialBackupTooOld", "PostgreSQLWALArchiveWaiting", "PostgreSQLWALSegmentsMissing",
+                          "PostgreSQLWALArchiveUnlisted"}, sorted(rules)
+    # #722: per type (a weekly full, daily differentials), the thresholds the investigation set.
+    assert rules["PostgreSQLFullBackupTooOld"]["expr"] == \
+        'time() - max(pgbackrest_backup_last_completed_timestamp_seconds{type="full"}) > 691200', "8 days"
+    assert rules["PostgreSQLDifferentialBackupTooOld"]["expr"] == \
+        'time() - max(pgbackrest_backup_last_completed_timestamp_seconds{type="diff"}) > 172800', "2 days"
+    assert load_yaml("ansible/roles/pgbackrest/defaults/main.yml")["pgbackrest_full_weekday"] == 7, "the 8 days assume a weekly full"
+    assert rules["PostgreSQLWALArchiveStale"]["expr"].endswith("> 2700"), "45 minutes"
+    assert rules["PostgreSQLBackupRepositoryUnreadable"]["for"] == "30m"
+    waiting = rules["PostgreSQLWALArchiveWaiting"]
+    assert waiting["expr"] == "max(pgbackrest_archive_ready_segments) >= 4" and waiting["for"] == "10m"
+    missing = rules["PostgreSQLWALSegmentsMissing"]
+    assert missing["expr"] == "max by (timeline) (pgbackrest_archive_missing_segments) > 0" and missing["labels"]["severity"] == "critical"
+    assert rules["PostgreSQLWALArchiveUnlisted"]["expr"] == "max(pgbackrest_archive_listing_success) == 0"
     # Archiving configured and no member reporting the archiver (the primary's export broken, or promoted without
     # archiving in effect): the series every member writes, against the one only the primary writes.
     unreported = rules["PostgreSQLWALArchiveUnreported"]
@@ -1016,7 +1125,7 @@ def test_alerts(metrics_text):
         # selector matched nothing, so no backup alert could fire).
         assert "job=" not in rule["expr"], f"{name}: no job selector on the textfile collector's series"
         # Every member reports; the rules take the newest over all of them, so a failover changes nothing.
-        assert "max(" in rule["expr"], name
+        assert re.search(r"\bmax( by \([a-z_, ]+\) )?\(", rule["expr"]), name
     assert "> 129600" in rules["PostgreSQLBackupTooOld"]["expr"], "36 hours for a daily backup"
     assert rules["PostgreSQLWALArchiveFailing"]["labels"]["severity"] == "critical"
     pattern, exclusion = log_alert_pattern()

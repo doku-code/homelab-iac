@@ -66,3 +66,6 @@ You are the primary agent: you read the documentation path, pick the task, imple
 - Backup storage policy (operator, 2026-12-21, #685): durable backups land on TrueNAS, `backup-pool` mandatory
   (`fast-pool` only as an additional copy), never a permanent backup repository on a Proxmox compute node or a volume
   served from one; jobs may run anywhere ([storage policy](docs/architecture/backup-and-recovery.md#storage-policy)).
+- TrueNAS storage (operator, 2026-12-21, #741): five pools with fixed responsibilities, `boot-pool`, `app-pool`,
+  `fast-pool`, `tank`, `backup-pool` ([table](docs/architecture/data-services.md#truenas-storage)); k3s, the Patroni VMs
+  and the other Proxmox workloads do not move to TrueNAS; each move to `app-pool` is its own decision.

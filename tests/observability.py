@@ -1054,6 +1054,64 @@ def workstation_rules():
         assert f"| `{name}` |" in guide, f"the guide's table does not explain {name}"
 
 
+def pgbackrest_rules():
+    """The pgBackRest rules of #722, evaluated on what the members' textfile collector exports (every member the same
+    repository series, the primary alone the archiver's): the age of each backup type, the stale archive at 45
+    minutes, the waiting segments, the repository's own missing segments per timeline, the unreadable repository at
+    30 minutes and the listing that failed."""
+    rules = {r["alert"]: r for g in yaml.safe_load((OBS / "alerts.yml").read_text())["groups"] for r in g["rules"]}
+    at, day = hm("12:00") + 30 * 86400, 86400
+
+    def members(name, value, labels=None, start=None, only=("pg-01", "pg-02", "pg-03")):
+        return [series_of(start if start is not None else at - 2 * day, at, {"__name__": name, "instance": member, **(labels or {})},
+                          value, step=60) for member in only]
+
+    def backups(full_age, diff_age):
+        return (members("pgbackrest_backup_last_completed_timestamp_seconds", at - full_age, {"stanza": "doku-pg", "type": "full"})
+                + members("pgbackrest_backup_last_completed_timestamp_seconds", at - diff_age, {"stanza": "doku-pg", "type": "diff"}))
+    full, diff = rules["PostgreSQLFullBackupTooOld"], rules["PostgreSQLDifferentialBackupTooOld"]
+    assert firing(full, backups(8 * day + 2 * 3600, 3600), at) == {()}, "the Sunday full missed: 8 days and 2 hours"
+    assert not firing(full, backups(7 * day + 6 * 3600, 3600), at), "a full every Sunday"
+    assert firing(diff, backups(3 * day, 2 * day + 2 * 3600), at) == {()}, "two differentials missed"
+    assert not firing(diff, backups(3 * day, day + 3600), at) and not firing(diff, backups(day, day * 2 + 1800), at), \
+        "a day's differential, and a late Monday's run within its hour"
+    assert not firing(full, [], at) and not firing(diff, backups(3 * day, 3600)[:3], at), "a type never taken: NeverCompleted's"
+    # The archiver, from the primary: 45 minutes without a segment (three archive_timeout) and its 15 minutes.
+    stale = rules["PostgreSQLWALArchiveStale"]
+    assert firing(stale, members("pgbackrest_archive_last_archived_timestamp_seconds", at - 3700, only=("pg-02",)), at) == {()}
+    assert not firing(stale, members("pgbackrest_archive_last_archived_timestamp_seconds", at - 3000, only=("pg-02",)), at), \
+        "50 minutes now, under 45 minutes 15 minutes ago"
+    waiting = rules["PostgreSQLWALArchiveWaiting"]
+    for count, since, fires in ((4, 11, True), (12, 30, True), (3, 60, False), (4, 5, False)):
+        series = members("pgbackrest_archive_ready_segments", 0, only=("pg-02",))[0]
+        series = (series[0], [(t, float(count) if t >= at - since * 60 else 0.0) for t, _ in series[1]])
+        assert bool(firing(waiting, [series], at)) == fires, (count, since)
+    # Missing segments per timeline: the timeline named, one alert each; a member's 0 does not hide another's count.
+    missing = rules["PostgreSQLWALSegmentsMissing"]
+    figures = (members("pgbackrest_archive_missing_segments", 0, {"timeline": "00000017"}, only=("pg-02",))
+               + members("pgbackrest_archive_missing_segments", 2, {"timeline": "00000018"}, only=("pg-02",))
+               + members("pgbackrest_archive_missing_segments", 0, {"timeline": "00000018"}, only=("pg-01",)))
+    assert firing(missing, figures, at) == {(("timeline", "00000018"),)}, firing(missing, figures, at)
+    assert not firing(missing, figures[:1], at) and not firing(missing, [], at)
+    # The repository: unreadable for 30 minutes on every member; one member reading it is enough.
+    unreadable = rules["PostgreSQLBackupRepositoryUnreadable"]
+    assert firing(unreadable, members("pgbackrest_info_success", 0, start=at - 31 * 60), at) == {()}
+    assert not firing(unreadable, members("pgbackrest_info_success", 0, start=at - 25 * 60), at), "under 30 minutes"
+    readable = members("pgbackrest_info_success", 0, only=("pg-01", "pg-03")) + members("pgbackrest_info_success", 1, only=("pg-02",))
+    assert not firing(unreadable, readable, at)
+    unlisted = rules["PostgreSQLWALArchiveUnlisted"]
+    assert firing(unlisted, members("pgbackrest_archive_listing_success", 0, only=("pg-02",)), at) == {()}
+    assert not firing(unlisted, members("pgbackrest_archive_listing_success", 1, only=("pg-02",)), at)
+    # The dashboard plots the failures per hour, not the cumulative counter since the statistics reset.
+    board = json.loads((OBS / "dashboards/Maintenance/backups.json").read_text())
+    exprs = [target["expr"] for panel in board["panels"] for target in panel.get("targets", [])]
+    assert any("increase(pgbackrest_archive_failed_count[1h])" in e for e in exprs), exprs
+    assert not [e for e in exprs if "pgbackrest_archive_failed_count" in e and "increase(" not in e], "never the raw counter"
+    print("PASS: pgBackRest rules (#722): full backup late after 8 days, differential after 2, the archive stale at 45 "
+          "minutes, 4 segments waiting for 10 minutes, missing segments per timeline, the repository unreadable for 30 "
+          "minutes, the listing failed; failed archive pushes plotted per hour")
+
+
 def penpot_removal_rule():
     """PenpotAssetsRemovalsHigh (#685, review round 3), evaluated on the figures the copy pushes once per run: a bucket
     shrinking 5 % per run (each run passes the copy's 20 % guard) fires within the day; Penpot's own few removals a day
@@ -1734,6 +1792,7 @@ def main():
     workstation_rules()
     disk_rules()
     penpot_removal_rule()
+    pgbackrest_rules()
     fixture_rules()
     ci_metrics()
     ci_regressions()

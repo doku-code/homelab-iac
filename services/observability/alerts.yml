@@ -684,6 +684,19 @@ groups:
         for: 1h
         labels: {severity: warning}
         annotations: {summary: "The newest PostgreSQL backup in Garage ended {{ $value | humanizeDuration }} ago (journalctl -u 'pgbackrest-backup@*' on the primary)"}
+      # Per type (#722): a full every Sunday (FULL_WEEKDAY), a differential the other days. The full is late after
+      # 8 days; the differential after 2, which the Monday's run crosses by its own few minutes (the Sunday has none):
+      # hence the hour. A missing type (no differential yet after the first full) fires nothing: NeverCompleted.
+      - alert: PostgreSQLFullBackupTooOld
+        expr: 'time() - max(pgbackrest_backup_last_completed_timestamp_seconds{type="full"}) > 691200'
+        for: 1h
+        labels: {severity: warning}
+        annotations: {summary: "The newest full PostgreSQL backup ended {{ $value | humanizeDuration }} ago: the weekly full did not run or failed; differentials depend on it and expire keeps two fulls (journalctl -u 'pgbackrest-backup@*' on the primary)"}
+      - alert: PostgreSQLDifferentialBackupTooOld
+        expr: 'time() - max(pgbackrest_backup_last_completed_timestamp_seconds{type="diff"}) > 172800'
+        for: 1h
+        labels: {severity: warning}
+        annotations: {summary: "The newest differential PostgreSQL backup ended {{ $value | humanizeDuration }} ago (journalctl -u 'pgbackrest-backup@*' on the primary)"}
       - alert: PostgreSQLBackupNeverCompleted
         expr: 'max(pgbackrest_info_success) == 1 unless on() max(pgbackrest_backup_last_completed_timestamp_seconds)'
         for: 36h
@@ -698,7 +711,7 @@ groups:
         annotations: {summary: "{{ $value }} PostgreSQL backup(s) in Garage found invalid page checksums: data on the primary of doku-pg is damaged (pgbackrest info --set=<label>)"}
       - alert: PostgreSQLBackupRepositoryUnreadable
         expr: 'max(pgbackrest_info_success) == 0'
-        for: 1h
+        for: 30m
         labels: {severity: warning}
         annotations: {summary: "No member of doku-pg can read the backup repository in Garage (pgbackrest info): Garage, the key or the passphrase"}
       - alert: PostgreSQLWALArchiveFailing
@@ -722,16 +735,37 @@ groups:
         for: 5m
         labels: {severity: warning}
         annotations: {summary: "WAL waiting to be archived on the primary of doku-pg reached {{ $value | humanizePercentage }} of archive-push-queue-max: past it pgBackRest drops it (guide: Dropped WAL, Before the drop)"}
+      # Segments waiting on the primary (#722): pushes are one at a time and take seconds, so four .ready files for two
+      # metrics runs is a push that stalls (Garage slow or unreachable, the resolver), long before the queue fills.
+      - alert: PostgreSQLWALArchiveWaiting
+        expr: 'max(pgbackrest_archive_ready_segments) >= 4'
+        for: 10m
+        labels: {severity: warning}
+        annotations: {summary: "{{ $value }} WAL segments wait to be archived on the primary of doku-pg (/var/log/pgbackrest on the primary; Garage and s3.doku-lab.net reachable?)"}
+      # The repository's own listing (#722): per timeline, the segments missing between where recovery needs them
+      # (the oldest backup's start) and the newest held. Any is a hole point-in-time recovery cannot cross, whatever
+      # PostgreSQL and pgBackRest's log reported. Read only (pgbackrest repo-ls), on the primary at each metrics run.
+      - alert: PostgreSQLWALSegmentsMissing
+        expr: 'max by (timeline) (pgbackrest_archive_missing_segments) > 0'
+        for: 10m
+        labels: {severity: critical}
+        annotations: {summary: "The backup repository lacks {{ $value }} WAL segment(s) on timeline {{ $labels.timeline }}: no point-in-time recovery across them; take a full backup at once (make postgresql-backup-now POSTGRESQL_BACKUP_TYPE=full) and find the cause (guide: Missing segments)"}
+      - alert: PostgreSQLWALArchiveUnlisted
+        expr: 'max(pgbackrest_archive_listing_success) == 0'
+        for: 1h
+        labels: {severity: warning}
+        annotations: {summary: "The primary of doku-pg cannot list the repository's WAL archive (pgbackrest repo-ls): PostgreSQLWALSegmentsMissing cannot fire (journalctl -u pgbackrest-metrics on the primary)"}
       # Failures that later succeed: the archive queue grows meanwhile, on its way to the drop above.
       - alert: PostgreSQLWALArchiveRetrying
         expr: 'max(increase(pgbackrest_archive_failed_count[6h])) > 0'
         for: 5m
         labels: {severity: warning}
         annotations: {summary: "The primary of doku-pg failed {{ $value }} WAL archive attempts in 6 hours (/var/log/pgbackrest on the primary)"}
-      # archive_timeout ends a segment every 15 minutes while anything is written; two hours of nothing archived is
-      # an archiver that stopped, not a quiet database.
+      # archive_timeout ends a segment every 15 minutes while anything is written, and the applications always write:
+      # 45 minutes, three of them, with nothing archived is an archiver that stopped (#722; it was 2 hours). The longest
+      # interval measured, during the outage of 2026-12-07, was 1,523 s.
       - alert: PostgreSQLWALArchiveStale
-        expr: 'time() - max(pgbackrest_archive_last_archived_timestamp_seconds) > 7200'
+        expr: 'time() - max(pgbackrest_archive_last_archived_timestamp_seconds) > 2700'
         for: 15m
         labels: {severity: warning}
         annotations: {summary: "The primary of doku-pg archived no WAL for {{ $value | humanizeDuration }}"}
