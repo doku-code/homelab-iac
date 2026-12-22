@@ -1116,6 +1116,46 @@ def pgbackrest_rules():
           "minutes, the listing failed; failed archive pushes plotted per hour")
 
 
+def penpot_copy_capacity_rules():
+    """#748 (#743: the copy's quota 50 -> 25 GiB, the bucket's 20 once plus 5): PenpotAssetsRemovedLarge fires when the
+    bytes the copy keeps in removed/ outgrow the bucket's, on the one sample per run each figure has; and the copy's
+    dataset at 80 % of its 25 GiB raises TrueNASQuotaFilling, which covers every dataset with a quota."""
+    rules = {r["alert"]: r for g in yaml.safe_load((OBS / "alerts.yml").read_text())["groups"] for r in g["rules"]}
+    rule = rules["PenpotAssetsRemovedLarge"]
+    assert rule["labels"] == {"severity": "warning"} and rule["for"] == "1h"
+    job = {"job": "penpot-assets-copy"}
+    start, at = hm("00:20"), hm("12:20")
+    MiB = 1024 ** 2
+
+    def runs(source, removed, until=at):
+        hours = range(start, until + 1, 3600)
+        return [({"__name__": "homelab_penpot_assets_copy_source_bytes", **job}, [(t, float(source(t))) for t in hours]),
+                ({"__name__": "homelab_penpot_assets_copy_removed_bytes", **job}, [(t, float(removed(t))) for t in hours])]
+    # removed/ grows 50 MiB a run, passes the bucket's 400 MiB at 09:20 and stays past it: fires an hour later.
+    growing = runs(lambda t: 400 * MiB, lambda t: (t - start) // 3600 * 50 * MiB)
+    assert firing(rule, growing, at) == {(("job", "penpot-assets-copy"),)}, "removed/ larger than the bucket"
+    assert not firing(rule, growing, hm("09:50")) and firing(rule, growing, hm("10:20")), "after its hour, not before"
+    assert not firing(rule, runs(lambda t: 400 * MiB, lambda t: 390 * MiB), at), "as large as the bucket at most"
+    # Samples an hour apart: the comparison holds between runs, and still two hours after the last one.
+    assert firing(rule, runs(lambda t: 1 * MiB, lambda t: 2 * MiB, until=hm("10:20")), at), "between the hourly samples"
+    assert not firing(rule, [], at) and not firing(rule, runs(lambda t: 1 * MiB, lambda t: 2 * MiB)[1:], at), "both sizes needed"
+    script = (ROOT / "services/penpot/assets-backup.yaml").read_text()
+    for metric in ("homelab_penpot_assets_copy_source_bytes", "homelab_penpot_assets_copy_removed_bytes"):
+        assert metric.split("homelab_penpot_assets_copy_")[1] in script and metric in rule["expr"], metric
+    filling = rules["TrueNASQuotaFilling"]
+    GiB = 1024 ** 3
+    dataset = {"job": "truenas", "dataset": "backup-pool/backups/penpot-assets"}
+
+    def nas(used):
+        minutes = range(at - 7200, at + 1, 60)
+        return [({"__name__": "truenas_dataset_used_bytes", **dataset}, [(t, float(used)) for t in minutes]),
+                ({"__name__": "truenas_dataset_quota_bytes", **dataset}, [(t, float(25 * GiB)) for t in minutes])]
+    assert firing(filling, nas(21 * GiB), at) == {(("dataset", dataset["dataset"]), ("job", "truenas"))}, "84 % of 25 GiB"
+    assert not firing(filling, nas(20 * GiB), at), "80 %: the bucket full once, nothing removed"
+    print("PASS: Penpot's copy at 25 GiB (#748): removed/ larger than the bucket fires after an hour on the hourly "
+          "figures, both sizes needed; the dataset at 84 % of its quota raises TrueNASQuotaFilling, at 80 % not")
+
+
 def penpot_removal_rule():
     """PenpotAssetsRemovalsHigh (#685, review round 3), evaluated on the figures the copy pushes once per run: a bucket
     shrinking 5 % per run (each run passes the copy's 20 % guard) fires within the day; Penpot's own few removals a day
@@ -1831,6 +1871,7 @@ def main():
     workstation_rules()
     disk_rules()
     penpot_removal_rule()
+    penpot_copy_capacity_rules()
     pgbackrest_rules()
     fixture_rules()
     ci_metrics()
@@ -1966,7 +2007,7 @@ def charts_and_collectors():
     pp_rules = {r["alert"]: r for r in rules if r["alert"].startswith("Penpot")}
     assert set(pp_rules) == {"PenpotMetricsMissing", "PenpotAssetsCopyStale", "PenpotAssetsVerifyStale", "PenpotAssetsVerifyFailed",
                              "PenpotAssetsCopySuspended", "PenpotAssetsCopyUnobserved", "PenpotAssetsRemovalsHigh",
-                             "PenpotAssetsCopyFiguresMissing"}, sorted(pp_rules)
+                             "PenpotAssetsCopyFiguresMissing", "PenpotAssetsRemovedLarge"}, sorted(pp_rules)
     assert 'deployment="penpot-backend"' in pp_rules["PenpotMetricsMissing"]["expr"]
     # The assets copy (#685, services/penpot/assets-backup.yaml): hourly, stale after three schedules; the daily check
     # after a day and two hours; a failed check while its Job is kept; neither fires before Penpot is deployed.

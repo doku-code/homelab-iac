@@ -39,12 +39,12 @@
 pools: [app-pool, backup-pool, fast-pool]
 
 datasets:
-  # backup-pool (899 GiB usable): 500 + 25 + 50 + 25 = 600 GiB promised by this file (the reallocation decided on #743:
-  # media 100 -> 25, Garage's replica 25; Penpot's copy stays 50 until the checks #743 asks before lowering it), plus
+  # backup-pool (899 GiB usable): 500 + 25 + 25 + 25 = 575 GiB promised by this file (the operator's modified option A
+  # on #743, 2026-12-22: PBS's zvol 500, fully reserved; quotas media 25, Penpot's copy 25, Garage's replica 25), plus
   # the restore exercise's parent backup-pool/garage-restore (2 GiB quota, only while make garage-restore-exercise
-  # runs; not declared here): 600 + 2 = 602 GiB (66.9 %, under the 75 % ceiling of #726; 604 GiB on the pool with PBS's
-  # zvol metadata, 67.2 %). Forgejo's copy (80 GiB) and the configuration copy (8 GiB) of #743 come with their
-  # implementations, not before. Durable backups land here (storage policy, docs/architecture/backup-and-recovery.md):
+  # runs; not declared here): 575 + 2 = 577 GiB (64.2 %, under the 75 % ceiling of #726, 674 GiB; 579 GiB on the pool
+  # with PBS's zvol metadata, 64.4 %: a margin of 95 GiB to the ceiling). Forgejo's copy (80 GiB) and the configuration
+  # copy (8 GiB) of #743 come with their implementations, not before (then 667 GiB on the pool, 74.2 %). Durable backups land here (storage policy, docs/architecture/backup-and-recovery.md):
   # one dataset per copied service under backup-pool/backups.
   - name: backup-pool/pbs-datastore
     type: volume
@@ -72,12 +72,15 @@ datasets:
     comments: Backup copies of services' data, one dataset per service (#685)
 
   # Penpot's assets (Garage penpot-assets), copied hourly by the CronJob penpot-assets-copy (services/penpot/
-  # assets-backup.yaml; docs/guides/penpot.md, "Backup and recovery"). Quota: the current copy is at most the bucket's
-  # 20 GiB quota, the removed objects kept 35 days at most one more bucket, 20 GiB: 40 GiB is TrueNASQuotaFilling's
-  # 80 % of 50 GiB. Written over NFS as nobody (the share's mapall below), hence the owner.
+  # assets-backup.yaml; docs/guides/penpot.md, "Backup and recovery"). Quota 25 GiB (#743, was 50): the bucket once at
+  # its 20 GiB quota (current/) plus 5 GiB of objects removed or replaced within 35 days (removed/). It does not hold the
+  # full retention of a full bucket: past 25 GiB the copy's writes fail and the run fails (PenpotAssetsCopyStale), the
+  # bucket and Penpot are unaffected. TrueNASQuotaFilling warns at 80 % (20 GiB), PenpotAssetsRemovedLarge when removed/
+  # outgrows the bucket. The marker job checks this figure (COPY_QUOTA_KIB, services/penpot/assets-copy-init.yaml).
+  # Written over NFS as nobody (the share's mapall below), hence the owner.
   - name: backup-pool/backups/penpot-assets
     type: filesystem
-    quota: 50GiB
+    quota: 25GiB               # the tool refuses a quota below what is used (used counts removed/ and any snapshot)
     recordsize: 1M             # images and fonts, written once and read whole
     compression: LZ4
     comments: Copy of Penpot's assets bucket (#685)

@@ -853,8 +853,9 @@ sys.exit(4 if os.environ.get("FAKE_WGET_FAIL") else 0)
 
 
 # A stand-in rclone for services/penpot/assets-backup.yaml's script: "<remote>:<bucket>" is $FAKE_S3/<bucket>, a path is
-# itself. lsf, sync (with --backup-dir and --max-delete), check (--one-way, --combined) and copy, on whole files; every
-# call is logged as JSON. FAKE_RCLONE_FAIL=lsf-remote makes a remote's listing fail.
+# itself. lsf, sync (with --backup-dir and --max-delete), check (--one-way, --combined), copy and size --json (as rclone
+# prints it), on whole files; every call is logged as JSON. FAKE_RCLONE_FAIL=lsf-remote makes a remote's listing fail,
+# =size every size.
 FAKE_RCLONE = r"""
 import filecmp, json, os, shutil, sys
 from pathlib import Path
@@ -933,6 +934,12 @@ elif command == "check":
             lines.append(f"= {f}")
     Path(option("--combined")).write_text("\n".join(lines) + "\n")
     sys.exit(1 if any(not line.startswith("=") for line in lines) else 0)
+elif command == "size":
+    if os.environ.get("FAKE_RCLONE_FAIL") == "size" or "--json" not in argv:
+        sys.exit("size failed")
+    root, _ = where(positional[0])
+    names = files(root)
+    print(json.dumps({"count": len(names), "bytes": sum((root / n).stat().st_size for n in names), "sizeless": 0}, separators=(",", ":")))
 else:
     sys.exit(f"the fake does not know {command}")
 """
@@ -1080,6 +1087,9 @@ def assets_copy_script(script, shell):
         (bucket / name).parent.mkdir(parents=True, exist_ok=True)
         (bucket / name).write_text(body)
 
+    def nbytes(path):
+        return sum(p.stat().st_size for p in path.rglob("*") if p.is_file())
+
     def tree(path):
         return sorted(str(p.relative_to(path)) for p in path.rglob("*") if p.is_file() and p.name != marker) if path.is_dir() else []
 
@@ -1105,7 +1115,16 @@ def assets_copy_script(script, shell):
     (moved,) = list((root / "removed").iterdir())
     assert tree(moved) == ["ab/cd/2", "ef/3"] and (moved / "ef/3").read_text() == "three", "the version the copy held"
     assert figures(result) in (None, {"homelab_penpot_assets_copy_removed_objects": 2, "homelab_penpot_assets_copy_source_objects": 3,
-                                      "homelab_penpot_assets_copy_copy_objects": 3}), "what this run moved to removed/"
+                                      "homelab_penpot_assets_copy_copy_objects": 3,
+                                      # #743: the bucket's bytes (3 + 15 + 4) and all of removed/'s (3 + 5)
+                                      "homelab_penpot_assets_copy_source_bytes": 22,
+                                      "homelab_penpot_assets_copy_removed_bytes": 8}), "what this run moved to removed/"
+    # A size that cannot be read is left out, never sent as 0; the counts still go.
+    result, _ = run("copy", METRICS_URL=metrics_url, FAKE_RCLONE_FAIL="size")
+    sizeless = figures(result)
+    assert result.returncode == 0 and (sizeless is None or set(sizeless) == {
+        "homelab_penpot_assets_copy_removed_objects", "homelab_penpot_assets_copy_source_objects",
+        "homelab_penpot_assets_copy_copy_objects"}), (result.stdout, sizeless)
     # The figures are sent only with METRICS_URL; a push that fails is a warning, never a failed copy.
     result, _ = run("copy", METRICS_URL=metrics_url, FAKE_WGET_FAIL="1")
     assert result.returncode == 0 and "WARNING: the run's figures could not be sent" in result.stdout, result.stdout
@@ -1159,7 +1178,9 @@ def assets_copy_script(script, shell):
     stopped = root / "removed" / sync[sync.index("--backup-dir") + 1].rsplit("/", 1)[1]
     assert len(tree(stopped)) == 20 and "FAILED (exit 1) after moving 20 objects" in result.stdout, result.stdout
     assert figures(result) in (None, {"homelab_penpot_assets_copy_removed_objects": 20, "homelab_penpot_assets_copy_source_objects": 91,
-                                      "homelab_penpot_assets_copy_copy_objects": 96}), "a stopped run still counts what it moved"
+                                      "homelab_penpot_assets_copy_copy_objects": 96,
+                                      "homelab_penpot_assets_copy_source_bytes": nbytes(bucket),
+                                      "homelab_penpot_assets_copy_removed_bytes": nbytes(root / "removed")}), "a stopped run still counts what it moved"
     # A run refused by a guard sends nothing (PenpotAssetsCopyStale and PenpotAssetsCopyFiguresMissing cover it).
     result, _ = run("copy", COPY_ROOT=str(tmp / "absent"), METRICS_URL=metrics_url)
     assert result.returncode == 3 and not sent() and "WARNING" not in result.stdout, result.stdout

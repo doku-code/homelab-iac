@@ -152,19 +152,20 @@ back with the configuration:
 | `backup-pool/media` | dataset | quota 25 GiB (#743; 100 GiB before) | recordsize 1M; NFS to the five Proxmox hosts .10, .11, .12, .14, .16, root kept as root; the Proxmox storage `media` ([installation media guide](proxmox-installation-media.md)) |
 | `backup-pool/backups` | dataset | none | parent of the durable backup copies ([storage policy](../architecture/backup-and-recovery.md)); each child carries its own quota |
 | `backup-pool/backups/garage` | dataset | quota 25 GiB | parent of Garage's replica `fast-pool-garage` (written by the replication `garage-to-backup-pool`, read-only, its newest copies held by the replication's guard; [Garage guide](garage.md#backup-and-recovery)); #743 |
-| `backup-pool/backups/penpot-assets` | dataset | quota 50 GiB | owner 65534:65534 0700; NFS to the three k3s nodes .40, .41, .42, every user squashed to `nobody`; Penpot's assets copy ([Penpot guide](penpot.md)) |
+| `backup-pool/backups/penpot-assets` | dataset | quota 25 GiB (#743; 50 GiB before) | owner 65534:65534 0700; NFS to the three k3s nodes .40, .41, .42, every user squashed to `nobody`; Penpot's assets copy ([Penpot guide](penpot.md)) |
 | `fast-pool/garage/data` | dataset | refquota 120 GiB | recordsize 1M (Garage's 1 MiB blocks); on `backup-pool` until 2026-12-06 |
 | `fast-pool/garage/meta` | dataset | refquota 10 GiB | recordsize 16K (metadata database); on `backup-pool` until 2026-12-06 |
 | `fast-pool/garage/metadata-snapshots` | dataset | refquota 1 GiB | Garage's own hourly metadata snapshots (two kept), inside the recursive ZFS snapshot of `fast-pool/garage` (#720) |
 | `fast-pool/vms/pbs-os` | zvol, reserved | 32 GiB | **rollback material** (#731): the PBS system disk from 2026-12-06 (before, on `apps-pool`, destroyed since) until 2026-12-22, detached, kept until 2027-01-05 at least; released only by its own follow-up with the operator's word |
 | `app-pool/vms/pbs-os` | zvol, reserved | 32 GiB | PBS system disk since 2026-12-22 (#731): a local replication of the fast-pool zvol, serial unchanged, adopted by the file; app-pool has 32 GiB of 360 reserved (9 %) |
 
-backup-pool (899 GiB usable) has 600 GiB reserved or capped by the file (66.7 %, after the reallocation of #743), plus the restore exercise's parent `backup-pool/garage-restore` (2 GiB quota, only while `make garage-restore-exercise` runs): 602 GiB (66.9 %), about 297 GiB not promised. The test's bound is 75 % of the usable capacity promised (the operator's decision of
+backup-pool (899 GiB usable) has 575 GiB reserved or capped by the file (64.0 %, the operator's modified option A on #743), plus the restore exercise's parent `backup-pool/garage-restore` (2 GiB quota, only while `make garage-restore-exercise` runs): 577 GiB (64.2 %), about 322 GiB not promised. The test's bound is 75 % of the usable capacity promised (the operator's decision of
 2026-12-21, #726; two thirds before the backup copies; not raised further without another decision). The figures, kept
 apart: the disk is 1 TB (931 GiB); usable ZFS capacity 899 GiB; reservations 502 GiB (PBS's zvol, untouched); quotas
-100 GiB (media 25, Penpot's copy 50, Garage's replica 25: #743); promised 604 GiB on the pool with PBS's zvol metadata and the exercise's parent (67.2 %); Forgejo's copy (80 GiB) and the configuration copy (8 GiB) of #743 come with their implementations; actually
-written 3 GiB before the replica; unpromised 227 GiB, of which about 2 GiB fits under the ceiling for further
-protection: the copies proposed by the audit (#716) do not fit and need their own sizing decision. Promised is not
+75 GiB (media 25, Penpot's copy 25, Garage's replica 25: #743); promised 579 GiB on the pool with PBS's zvol metadata and the exercise's parent (64.4 %), a margin of 95 GiB to the ceiling (674 GiB); actually
+written 3 GiB before the replica; unpromised 320 GiB. Forgejo's copy (80 GiB) and the configuration copy (8 GiB) of
+#743 come with their implementations and take 88 GiB of that margin (667 GiB, 74.2 %); any further copy needs its own
+sizing decision. Promised is not
 used: a quota is a ceiling. fast-pool (928 GiB) has 163 GiB capped or reserved by the file; the apps' datasets have
 no quota; 32 GiB of them is the PBS system disk's rollback copy, given back when it is released. The moves of 2026-12-06 were a snapshot and a one-time local replication with the properties kept, then
 `app.update` of the host paths. The old copy `backup-pool/garage*` (640 KiB) was deleted by the operator on

@@ -19,8 +19,9 @@
 # lists nothing while the copy holds objects, or shrank by more than MAX_SHRINK_PERCENT against the copy is refused
 # before anything is written; rclone's --max-delete bounds a run's removals again, and every removal is a move into
 # removed/, never a deletion, until its 35 days are over. Each run past the guards sends how many objects it moved to
-# removed/, also when it fails (PenpotAssetsRemovalsHigh on a sustained or large removal; PenpotAssetsCopyFiguresMissing
-# when no figure arrives). The marker is written once by make penpot-assets-copy-init (assets-copy-init.yaml). The restore exercise (make penpot-restore-exercise
+# removed/, also when it fails, and the bytes of the bucket and of removed/ (PenpotAssetsRemovalsHigh on a sustained or
+# large removal, PenpotAssetsRemovedLarge when removed/ outgrows the bucket; PenpotAssetsCopyFiguresMissing when no
+# figure arrives). The marker is written once by make penpot-assets-copy-init (assets-copy-init.yaml). The restore exercise (make penpot-restore-exercise
 # PENPOT_RESTORE_ASSETS_FROM=copy) runs the same script's restore mode, with the export mounted read-only.
 # The copy keeps an object's bytes, not its Content-Type (a file has none): the restore takes each object's type from
 # the restored database (storage_object.metadata, the list CONTENT_TYPES) and uploads it with it, because Penpot serves
@@ -95,11 +96,18 @@ data:
       done
     }
     # One sample per run to VictoriaMetrics' import API (METRICS_URL; unset: nothing is sent). A failed push is logged
-    # and does not fail the copy: the copy matters more than its figure.
+    # and does not fail the copy: the copy matters more than its figure. With the counts go the bytes of the bucket and
+    # of the whole of removed/ (#743: PenpotAssetsRemovedLarge when removed/ outgrows the bucket, which the dataset's
+    # 25 GiB cannot hold for long); a size that cannot be read is left out, never sent as 0.
+    bytes_of() { rclone size --json "$1" 2>/dev/null | sed -n 's/.*"bytes": *\([0-9][0-9]*\).*/\1/p'; }
     report() {
       [ -n "${METRICS_URL:-}" ] || return 0
       printf '%s{job="penpot-assets-copy"} %s\n' homelab_penpot_assets_copy_removed_objects "$1" \
         homelab_penpot_assets_copy_source_objects "$src" homelab_penpot_assets_copy_copy_objects "$2" > "$work/metrics"
+      for pair in "source_bytes $SOURCE" "removed_bytes $REMOVED"; do
+        value="$(bytes_of "${pair#* }")"
+        [ -z "$value" ] || printf '%s{job="penpot-assets-copy"} %s\n' "homelab_penpot_assets_copy_${pair%% *}" "$value" >> "$work/metrics"
+      done
       wget -q -T 20 -O /dev/null --post-file="$work/metrics" "$METRICS_URL" \
         || log "WARNING: the run's figures could not be sent to $METRICS_URL"
     }

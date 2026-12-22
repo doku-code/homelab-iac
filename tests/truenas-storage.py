@@ -728,6 +728,35 @@ def test_task_declarations():
     refused(nas, storage.load(), "snapshot task fast-pool/garage garage-hourly-%Y-%m-%d_%H-%M: 2 tasks on TrueNAS")
 
 
+def test_option_a(document):
+    """#748 (the operator's modified option A on #743): against the NAS as the file stood before it (media 100 GiB,
+    Penpot's copy 50 GiB), the plan shows exactly two quota changes and the apply sends exactly those; a quota below
+    what the dataset uses (its data, removed/ and any snapshot: `used`) is refused and nothing at all is written."""
+    nas = today()
+    assert run(storage.cmd_apply, nas, document)[0] == 0
+    set_prop(nas.datasets["backup-pool/media"], "quota", 100 * GiB)
+    set_prop(nas.datasets["backup-pool/backups/penpot-assets"], "quota", 50 * GiB)
+    nas.datasets["backup-pool/media"]["used"] = prop(3 * GiB)
+    nas.datasets["backup-pool/backups/penpot-assets"]["used"] = prop(1 * GiB)
+    code, out = run(storage.cmd_plan, nas, document)
+    changes = [line for line in out.splitlines() if " -> " in line]
+    assert code == 2 and changes == ["  quota: 100.0 GiB -> 25.0 GiB", "  quota: 50.0 GiB -> 25.0 GiB"], out
+    assert "backup-pool/media: 1 to change" in out and "backup-pool/backups/penpot-assets: 1 to change" in out, out
+    mark = len(nas.writes())
+    assert run(storage.cmd_apply, nas, document)[0] == 0
+    assert nas.writes()[mark:] == [("pool.dataset.update", "backup-pool/media", {"quota": 25 * GiB}),
+                                   ("pool.dataset.update", "backup-pool/backups/penpot-assets", {"quota": 25 * GiB})], nas.writes()[mark:]
+    # The copy grown past 25 GiB before the apply (removed/ after a mass removal): refused, the media's allowed
+    # lowering held back with it.
+    set_prop(nas.datasets["backup-pool/media"], "quota", 100 * GiB)
+    set_prop(nas.datasets["backup-pool/backups/penpot-assets"], "quota", 50 * GiB)
+    nas.datasets["backup-pool/backups/penpot-assets"]["used"] = prop(30 * GiB)
+    refused(nas, document, "backup-pool/backups/penpot-assets: quota 25.0 GiB would be below the 30.0 GiB already used")
+    nas.datasets["backup-pool/backups/penpot-assets"]["used"] = prop(25 * GiB)   # exactly at the ceiling: allowed
+    code, out = run(storage.cmd_plan, nas, document)
+    assert code == 2 and "REFUSED" not in out, out
+
+
 def main():
     document = storage.load()
 
@@ -773,22 +802,23 @@ def main():
     # operator's decision of 2026-12-21, #726; it was two thirds when the pool held only PBS's zvol and the media, and it
     # is not raised further without another decision). What the figures are: the disk is 1 TB (931 GiB), the pool's
     # usable ZFS capacity 899 GiB; promised = reservations (PBS's 500 GiB zvol, 502 GiB with its metadata) plus quotas
-    # (media 25 GiB, Penpot's copy 50 GiB, Garage's replica 25 GiB: the reallocation of #743) = 600 GiB by this file's
-    # count, 602 GiB on the pool: 67 %; actually written: 3 GiB before the replica. A quota is a ceiling, not
-    # consumption. A quarter (225 GiB) stays unpromised; Forgejo's copy (80 GiB) and the configuration copy (8 GiB) of
-    # #743 come with their implementations and must still fit under the ceiling then.
+    # (media 25 GiB, Penpot's copy 25 GiB, Garage's replica 25 GiB: the operator's modified option A on #743) = 575 GiB
+    # by this file's count, 577 GiB on the pool: 64 %; actually written: 3 GiB before the replica. A quota is a
+    # ceiling, not consumption. A quarter (225 GiB) stays unpromised; Forgejo's copy (80 GiB) and the configuration copy
+    # (8 GiB) of #743 come with their implementations and must still fit under the ceiling then (667 GiB, 74.2 %).
     # The restore exercise's parent (scripts/garage-restore.py, PARENT_QUOTA) exists only while it runs, outside this
-    # file; it counts all the same: 600 + 2 = 602 GiB, 66.9 % (604 GiB on the pool, 67.2 %).
+    # file; it counts all the same: 575 + 2 = 577 GiB, 64.2 % (579 GiB on the pool, 64.4 %).
     restore_spec = importlib.util.spec_from_file_location("garage_restore", ROOT / "scripts/garage-restore.py")
     restore = importlib.util.module_from_spec(restore_spec)
     restore_spec.loader.exec_module(restore)
     assert restore.PARENT_QUOTA == 2 * GiB and restore.PARENT.startswith("backup-pool/")
-    assert promised("backup-pool") == 600 * GiB and promised("backup-pool") + restore.PARENT_QUOTA <= 0.75 * 899 * GiB, "a quarter of backup-pool stays unpromised"
+    assert promised("backup-pool") == 575 * GiB and promised("backup-pool") + restore.PARENT_QUOTA <= 0.75 * 899 * GiB, "a quarter of backup-pool stays unpromised"
+    assert promised("backup-pool") + restore.PARENT_QUOTA + (80 + 8) * GiB <= 0.75 * 899 * GiB, "#743's Forgejo and configuration copies still fit"
     header_text = (ROOT / "services/truenas/storage.yaml").read_text()
-    assert "600 + 2 = 602 GiB" in header_text, "the file's own arithmetic counts the exercise's parent"
+    assert "500 + 25 + 25 + 25 = 575 GiB" in header_text and "575 + 2 = 577 GiB" in header_text, "the file's own arithmetic counts the exercise's parent"
     assert entry(document, "backup-pool/backups/garage")["quota"] == 25 * GiB, "#743: Garage's replica 25 GiB"
     copy = entry(document, "backup-pool/backups/penpot-assets")
-    assert copy["quota"] == 50 * GiB and copy["owner"] == {"user": 65534, "group": 65534, "mode": 0o700}, copy
+    assert copy["quota"] == 25 * GiB and copy["owner"] == {"user": 65534, "group": 65534, "mode": 0o700}, copy
     assert "quota" not in entry(document, "backup-pool/backups"), "each copy carries its own quota"
     assert promised("fast-pool") == 163 * GiB, "Garage's refquotas and the PBS system disk's rollback copy; the apps' datasets are not capped"
     assert promised("app-pool") == 32 * GiB, "the PBS system disk"
@@ -812,7 +842,7 @@ def main():
     assert "apps-pool" not in out
     assert "fast-pool/apps: on TrueNAS, not in the file (left alone, with 3 below it)" in out and "fast-pool/apps/forgejo:" not in out
     assert "nfs /mnt/tank/plex_media: on TrueNAS, not in the file (left alone)" in out and "\ntank/plex_media:" not in out
-    assert "backup-pool: the file reserves or caps 600.0 GiB of 899.0 GiB (67 %)" in out, out
+    assert "backup-pool: the file reserves or caps 575.0 GiB of 899.0 GiB (64 %)" in out, out
     assert "fast-pool: the file reserves or caps 163.0 GiB of 928.0 GiB (18 %)" in out, out
     assert "app-pool: the file reserves or caps 32.0 GiB of 360.0 GiB (9 %)" in out, out
 
@@ -981,6 +1011,7 @@ def main():
     owners(document)
     test_task_declarations()
     test_guard_scenarios()
+    test_option_a(document)
 
     # The file is checked before any connection: pools, types, sizes, shares.
     invalid(lambda d: entry_of(d, "fast-pool/garage/data").update(owner={"user": 568, "group": 568, "mode": "999"}), "owner is {user")
