@@ -11,13 +11,13 @@ tags:
 - api
 - vm
 editor: markdown
-date: '2026-12-05T00:00:00.000Z'
+date: '2026-12-22T00:00:00.000Z'
 dateCreated: '2026-12-05T00:00:00.000Z'
 ---
 
 # TrueNAS 25.10.7 virtual machine API
 
-> **ID:** REF-truenas-25-10-7-virtual-machine-api · **Type:** api-reference · **Status:** current · **Updated:** 2026-12-05 · **Source:** Homelab/homelab-iac · commit [9356836dc7c3](https://git.doku-lab.net/Homelab/homelab-iac/src/commit/9356836dc7c3eaa14aa04d60e990905399dbccb6/docs/reference/external/truenas-25-10-7-virtual-machine-api.md) · `docs/reference/external/truenas-25-10-7-virtual-machine-api.md` · [on main](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/docs/reference/external/truenas-25-10-7-virtual-machine-api.md)
+> **ID:** REF-truenas-25-10-7-virtual-machine-api · **Type:** api-reference · **Status:** current · **Updated:** 2026-12-22 · **Source:** Homelab/homelab-iac · commit [6c4c4911bdd5](https://git.doku-lab.net/Homelab/homelab-iac/src/commit/6c4c4911bdd564189842a7b5f2a31d35aedee17e/docs/reference/external/truenas-25-10-7-virtual-machine-api.md) · `docs/reference/external/truenas-25-10-7-virtual-machine-api.md` · [on main](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/docs/reference/external/truenas-25-10-7-virtual-machine-api.md)
 >
 > **Related:** [TASK-066 — Proxmox Backup Server on TrueNAS through IaC: datastore, retention, verification, Proxmox registration, restore test](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/tasks/TASK-066-proxmox-backup-server-on-truenas-through-iac-datastore-reten.md) · [M023 — P0 storage: backup-pool, Proxmox Backup Server, shared installation media, Garage and centralized data services](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/milestones/M023-p0-storage-backup-pool-proxmox-backup-server-shared-installa.md)
 
@@ -82,8 +82,12 @@ device as `vm.query` returns it, which the tool reads back after every disk it c
   \[observed: live, 2026-12-05\]
 - The schema gives `attributes.password` as `string|null` and sets no length; SPICE refuses a ticket over 60
   characters (spice-server). Whether `vm.query` returns the password itself to an API key: \[unverified\]; if it
-  does not, every plan prints `password: not comparable (TrueNAS does not return it)` for the display (TASK-066's
-  checklist records which, step 3).
+  does not, every plan prints `password: not comparable (TrueNAS does not return it)` for the display.
+- TrueNAS 25.10 gives every DISPLAY device, SPICE and VNC alike, the QXL video model (middleware
+  `plugins/vm/devices/display.py`, `model type='qxl'`); without a DISPLAY device, `ensure_display_device: true` gives the
+  VM libvirt's default video (Cirrus in the guest) and the interface has no display to open. The guest's QXL driver
+  stalled and blocked the PBS guest's shutdown, so its file declares no display since 2026-12-22 and its console is
+  the serial one (*Serial Shell*). \[reported on #745 from the middleware's source; not read here\]
 
 ### libvirt on first use
 
