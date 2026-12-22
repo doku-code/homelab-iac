@@ -18,7 +18,7 @@ dateCreated: '2026-12-21T00:00:00.000Z'
 
 # TrueNAS 25.10 periodic snapshot and replication tasks
 
-> **ID:** REF-truenas-25-10-periodic-snapshot-and-replication-tasks · **Type:** api-reference · **Status:** current · **Updated:** 2026-12-22 · **Source:** Homelab/homelab-iac · commit [1c1bbcc3a9a4](https://git.doku-lab.net/Homelab/homelab-iac/src/commit/1c1bbcc3a9a46ec7399d11e303af55bd92434035/docs/reference/external/truenas-25-10-periodic-snapshot-and-replication-tasks.md) · `docs/reference/external/truenas-25-10-periodic-snapshot-and-replication-tasks.md` · [on main](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/docs/reference/external/truenas-25-10-periodic-snapshot-and-replication-tasks.md)
+> **ID:** REF-truenas-25-10-periodic-snapshot-and-replication-tasks · **Type:** api-reference · **Status:** current · **Updated:** 2026-12-22 · **Source:** Homelab/homelab-iac · commit [a2d2d898525d](https://git.doku-lab.net/Homelab/homelab-iac/src/commit/a2d2d898525da55fb0e6f3f7df10d0e13688878c/docs/reference/external/truenas-25-10-periodic-snapshot-and-replication-tasks.md) · `docs/reference/external/truenas-25-10-periodic-snapshot-and-replication-tasks.md` · [on main](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/docs/reference/external/truenas-25-10-periodic-snapshot-and-replication-tasks.md)
 >
 > **Related:** [M023 — P0 storage: backup-pool, Proxmox Backup Server, shared installation media, Garage and centralized data services](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/milestones/M023-p0-storage-backup-pool-proxmox-backup-server-shared-installa.md)
 
@@ -153,6 +153,10 @@ The fields the tool sends, and the value it fixes where the file has no say:
   whenever the cron job is disabled or failing (`TrueNASReplicaUnguarded` after 30 minutes). It holds the newest copy
   only: the older ones still expire by retention while a decision is pending (the Garage guide's `make
   garage-replica-hold` keeps them).
+- A refused or interrupted receive can leave a partial receive (`receive_resume_token`) on the replica; zettarepl then
+  keeps the job RUNNING and retries every minute ("contains partially-complete state. Allowing ZFS to catch up")
+  instead of ending in ERROR. Seen on the scratch pair (#720); `zfs receive -A <dataset>` clears it (Garage guide,
+  "Before a rollback" step 5; `TrueNASReplicationRunningLong`, #756).
 - The replica shares the NAS chassis, its power supply and its controller with the source: another pool, not another
   failure domain.
 

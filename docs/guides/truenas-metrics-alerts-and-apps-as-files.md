@@ -12,7 +12,7 @@ dateCreated: '2026-11-27T00:00:00.000Z'
 
 # TrueNAS: metrics, alerts, apps and storage as files
 
-> **ID:** GUIDE-truenas-metrics-alerts-and-apps-as-files · **Type:** guide · **Status:** current · **Updated:** 2026-12-22 · **Source:** Homelab/homelab-iac · commit [19e336e10ab5](https://git.doku-lab.net/Homelab/homelab-iac/src/commit/19e336e10ab5feb566f09de4a6be6759d59af85c/docs/guides/truenas-metrics-alerts-and-apps-as-files.md) · `docs/guides/truenas-metrics-alerts-and-apps-as-files.md` · [on main](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/docs/guides/truenas-metrics-alerts-and-apps-as-files.md)
+> **ID:** GUIDE-truenas-metrics-alerts-and-apps-as-files · **Type:** guide · **Status:** current · **Updated:** 2026-12-22 · **Source:** Homelab/homelab-iac · commit [2ba2841210c9](https://git.doku-lab.net/Homelab/homelab-iac/src/commit/2ba2841210c906812c68f2071ff80c23c3a3730c/docs/guides/truenas-metrics-alerts-and-apps-as-files.md) · `docs/guides/truenas-metrics-alerts-and-apps-as-files.md` · [on main](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/docs/guides/truenas-metrics-alerts-and-apps-as-files.md)
 >
 > **Related:** [TASK-065 — Storage foundation on backup-pool: datasets, zvols and quotas as code, capacity monitoring](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/tasks/TASK-065-storage-foundation-on-backup-pool-datasets-zvols-and-quotas.md)
 
@@ -39,12 +39,12 @@ Two sources, both read by Alloy under `job="truenas"`:
 | Source | What | Where |
 |---|---|---|
 | Graphite stream | processor, load, memory, ZFS cache, disk and network activity, every 15 s | TrueNAS pushes to `192.168.0.45:9109` (Reporting → Exporters); `services/observability/truenas.yaml`, names in `truenas-mapping.yml` |
-| API exporter | pools, datasets (used, available, quota), disk temperatures, apps, alerts; per snapshot task its newest snapshot, per replication its state, last success and the newest snapshot on its destination (#720) | `services/observability/truenas-exporter.py`, read-only calls, key in the Secret `truenas-api` |
+| API exporter | pools, datasets (used, available, quota), disk temperatures, apps, alerts; per snapshot task its newest snapshot, per replication its state, last success, how long it has been RUNNING, its period and the newest snapshot on its destination (#720, #756) | `services/observability/truenas-exporter.py`, read-only calls, key in the Secret `truenas-api` |
 
 - Dashboard: Grafana → Infrastructure → **TrueNAS** (`services/observability/dashboards/Infrastructure/truenas.json`).
 - Alerts (`services/observability/alerts.yml`, group `truenas`, through Alertmanager to Discord): NAS silent, no
   metrics pushed, pool not healthy, disk over 50 °C, app not running, new critical alert in TrueNAS, snapshots and
-  replications (#720: a stale snapshot, a failed task, a failed or stale replication, a declared one missing;
+  replications (#720: a stale snapshot, a failed task, a failed, stale or endlessly running replication, a declared one missing;
   [Garage guide](/docs/guides/garage#monitoring)), and capacity:
   - per pool at 80 % (warning) and 90 % (critical), measured on the pool's root dataset as used / (used + available),
     so reservations count: the PBS zvol takes its 500 GiB of backup-pool the day it is created, written or not
@@ -55,6 +55,10 @@ Two sources, both read by Alloy under `job="truenas"`:
     ([TASK-066](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/tasks/TASK-066-proxmox-backup-server-on-truenas-through-iac-datastore-reten.md)), not here.
 - `pve-pool` is left out of the pool alerts: its disk died in November 2026.
 - After a restart of the Graphite exporter, TrueNAS takes a few minutes to reconnect.
+- The API exporter's script reaches its pod through the ConfigMap `truenas-exporter`, whose name stays the same: the
+  Deployment carries the script's SHA-256 as the annotation `doku-lab.net/truenas-exporter-sha256`, so a changed
+  script rolls the pod when Argo CD syncs (#756). `tests/observability.py` fails until the annotation matches
+  (`sha256sum services/observability/truenas-exporter.py`).
 - Deploy: `make observability-deploy` (writes the Secret, needs the store path `/truenas` too).
 
 ## Apps as files
