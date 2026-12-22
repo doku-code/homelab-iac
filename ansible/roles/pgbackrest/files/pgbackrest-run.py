@@ -2,7 +2,8 @@
 """Scheduled pgBackRest runs on a member of doku-pg (TASK-070; installed by the role pgbackrest).
 
     pgbackrest-run backup auto|full|diff   on the primary only: a marker row, then the backup; a no-op elsewhere
-    pgbackrest-run metrics                 the repository's state as node_exporter text, for Alloy's textfile collector
+    pgbackrest-run metrics                 the repository's state as node_exporter text, for Alloy's textfile collector;
+                                           on the primary also the WAL archive's listing (pgbackrest repo-ls, read only)
     pgbackrest-run drill-expect [TARGET]   read only: the backup the restore drill restores and the marker it must find
     pgbackrest-run expire 1|2              on the primary only: expire, keeping that many full backups (a full quota)
 
@@ -291,8 +292,10 @@ def drill_expect(config, target_text="", runner=run):
             "target": target_text}
 
 
-def render_metrics(info, archiver, now, gap=None, expected=None):
-    """node_exporter text from `pgbackrest info --output=json` (a list of stanzas) and pg_stat_archiver."""
+def render_metrics(info, archiver, now, gap=None, expected=None, missing=None):
+    """node_exporter text from `pgbackrest info --output=json` (a list of stanzas) and pg_stat_archiver; `missing`: what
+    list_archive returned ({"timelines": …}, {"failed": True}, or None when nothing was listed: a standby, no backup
+    with a start segment yet, the repository unreadable)."""
     lines = []
 
     def metric(name, kind, help_text, samples):
@@ -346,8 +349,16 @@ def render_metrics(info, archiver, now, gap=None, expected=None):
         metric("pgbackrest_archive_ready_bytes", "gauge",
                "WAL waiting to be archived (.ready files times the segment size; pgBackRest drops past the limit below).",
                [({}, archiver["ready_bytes"])])
+        metric("pgbackrest_archive_ready_segments", "gauge", "WAL segments waiting to be archived (.ready files).",
+               [({}, archiver["ready_bytes"] // archiver["segment_size"])])
         metric("pgbackrest_archive_push_queue_max_bytes", "gauge", "pgBackRest's archive-push-queue-max.",
                [({}, archiver["queue_max"])])
+    if missing is not None:
+        metric("pgbackrest_archive_listing_success", "gauge",
+               "1 if the repository's WAL archive was listed (pgbackrest repo-ls; primary only).", [({}, 0 if missing.get("failed") else 1)])
+        metric("pgbackrest_archive_missing_segments", "gauge",
+               "WAL segments missing from the repository on each timeline, from the oldest backup's start to the newest segment held.",
+               [({"timeline": timeline}, count) for timeline, count in sorted((missing.get("timelines") or {}).items())])
     if gap is not None:
         metric("pgbackrest_archive_gap_timestamp_seconds", "gauge",
                "When dropped WAL was first detected on this member; written until a backup started after the last drop completes.",
@@ -387,6 +398,86 @@ def segments_behind(info, archiver):
     if pushed is None or held is None:
         return None
     return max(pushed - held, 0)
+
+
+# A segment in the repository's archive as `pgbackrest repo-ls --recurse` lists it below archive/<stanza>/<archive id>:
+# <timeline and log id>/<segment>[.partial]-<SHA-1>[.<compression>]. A .partial is the old timeline's last segment,
+# archived by the member promoted at a switch: it bounds the timeline, it is no segment of it. Backup labels
+# (<segment>.<offset>.backup) and history files (<timeline>.history) are neither.
+LISTED_SEGMENT = re.compile(r"[0-9A-F]{16}/([0-9A-F]{24})(\.partial)?-[0-9a-f]{40}(\.[a-z0-9]+)?")
+
+
+def oldest_backup_start(info):
+    """The current archive's id (archive/<stanza>/<id>) and the WAL segment the oldest good backup of its database
+    starts at: recovery needs every segment from there on. None when there is no such backup."""
+    archives = [a for stanza in info or [] for a in stanza.get("archive") or [] if a.get("id")]
+    if not archives:
+        return None
+    current = max(archives, key=lambda a: ((a.get("database") or {}).get("id", 0), a.get("max") or ""))
+    database = (current.get("database") or {}).get("id")
+    starts = [(b["timestamp"]["start"], b["archive"]["start"]) for stanza in info for b in stanza.get("backup") or []
+              if not b.get("error") and (b.get("archive") or {}).get("start") and SEGMENT.fullmatch(b["archive"]["start"])
+              and (database is None or (b.get("database") or {}).get("id", database) == database)]
+    return (current["id"], min(starts)[1]) if starts else None
+
+
+def missing_segments(names, start, segment_size):
+    """Per timeline (8 hex digits), the segments the listing lacks in that timeline's span. The span ends at its newest
+    segment, or before its .partial (every segment before the switch was complete). It begins: on the oldest backup's
+    timeline, at the backup's start segment; on a later one, at its first listed segment or, when lower, where the
+    previous timeline ended (its .partial included): a promotion starts the new timeline in the segment the old one
+    ended in, so a hole at the new timeline's start is seen, and a branch from an older point (a restore) starts below
+    and counts nothing. Earlier timelines and older segments are left out (expire removes them)."""
+    first_timeline, first = int(start[:8], 16), segment_number(start, segment_size)
+    full, partial = {}, {}
+    for name in names:
+        match = LISTED_SEGMENT.fullmatch(name.strip())
+        if not match:
+            continue
+        segment = match.group(1)
+        timeline, number = int(segment[:8], 16), segment_number(segment, segment_size)
+        if timeline < first_timeline:
+            continue
+        if match.group(2):
+            partial[timeline] = max(partial.get(timeline, number), number)
+        else:
+            full.setdefault(timeline, set()).add(number)
+    result, previous = {}, None
+    for timeline in sorted(set(full) | set(partial)):
+        numbers = full.get(timeline, set())
+        ends = [n for n in (max(numbers, default=None), partial.get(timeline)) if n is not None]
+        high = max(max(numbers, default=-1), partial.get(timeline, 0) - 1)
+        if timeline == first_timeline:
+            low = first
+        else:
+            low = min(numbers) if numbers else high + 1
+            if previous is not None:
+                low = min(low, previous)
+        span = [n for n in numbers if low <= n <= high]
+        if timeline == first_timeline or numbers:
+            result[f"{timeline:08X}"] = max(high - low + 1 - len(span), 0)
+        previous = max(ends)
+    if f"{first_timeline:08X}" not in result:
+        result[f"{first_timeline:08X}"] = 1  # nothing of the oldest backup's timeline: its start segment, at least
+    return result
+
+
+def list_archive(config, info, archiver, runner=run):
+    """The missing-segment figure on the primary (where segment_size is known): read only, `pgbackrest repo-ls` of the
+    current archive id. None when there is nothing to list against (no backup yet, the repository unreadable); a failed
+    listing is {"failed": True}."""
+    if archiver is None or info is None:
+        return None
+    found = oldest_backup_start(info)
+    if found is None:
+        return None
+    archive_id, start = found
+    result = runner(["pgbackrest", "--recurse", "--output=text", "repo-ls", f"archive/{config['stanza']}/{archive_id}"], check=False)
+    if result.returncode != 0:
+        print(f"pgbackrest-run: the repository's WAL archive could not be listed (exit {result.returncode}): "
+              f"{result.stderr.strip()[-300:]}")
+        return {"failed": True}
+    return {"timelines": missing_segments(result.stdout.splitlines(), start, archiver["segment_size"])}
 
 
 def update_gap(path, info, archiver, now, dropped=(), previous=None):
@@ -635,7 +726,8 @@ def locked_metrics(config, runner=run, now=None):
     if dropped:
         print(f"pgbackrest-run: pgBackRest dropped {len(dropped)} WAL segment(s), {dropped[0]} to {dropped[-1]}: "
               "no point-in-time recovery across them until the next backup")
-    text = render_metrics(info, archiver, now, gap, config.get("archiving_expected"))
+    missing = list_archive(config, info, archiver, runner)
+    text = render_metrics(info, archiver, now, gap, config.get("archiving_expected"), missing)
     with tempfile.NamedTemporaryFile("w", dir=directory, prefix=".pgbackrest-", suffix=".tmp", delete=False) as handle:
         handle.write(text)
     os.chmod(handle.name, 0o644)

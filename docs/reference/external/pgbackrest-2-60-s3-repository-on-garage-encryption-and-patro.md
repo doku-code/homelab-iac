@@ -11,7 +11,7 @@ source: https://pgbackrest.org/configuration.html
 source_authority: official
 verified: 2026-12-05
 created: 2026-12-05
-updated: 2026-12-05
+updated: 2026-12-21
 tags: [reference, external, cli, pgbackrest, postgresql, garage, s3, backup]
 related_tasks: [TASK-070]
 related_milestones: [M023]
@@ -51,6 +51,7 @@ gives the repository priority 100, so the role installs the exact version (`pgba
 | `pgbackrest --stanza=doku-pg --type=full\|diff --annotation=marker=<id> backup` | a backup; a diff with no full in the repository becomes a full | `expire-auto` (default on) expires after a successful backup [verified: configuration.html]; `annotation` is a hash option of `backup` (and `annotate`), repeatable `key=value`, "always appear[s] in the JSON output" of `info` as `annotation: {key: value}` [verified: source 2.60.1 `build/config.yaml`, `doc/xml/reference.xml`, `src/command/info/info.c`] |
 | `pgbackrest --stanza=doku-pg archive-push %p` | PostgreSQL's `archive_command` | with `archive-async=y` segments go through `spool-path` [verified: configuration.html] |
 | `pgbackrest --stanza=doku-pg --output=json info` | the repository: stanzas, backups, WAL range | `text` or `json` [verified: command.html] |
+| `pgbackrest --recurse --output=text repo-ls archive/doku-pg/<archive id>` | read only: the WAL archive's objects (`pgbackrest-run metrics`, the missing-segment figure, #722) | at most one path, relative to the repository path; text output is one name per line, `.` omitted for a path; with `--recurse` the names carry the partial path (`<timeline+log id>/<segment>[.partial]-<sha1>.zst`, `<timeline>.history`, `<segment>.<offset>.backup`); `--output=json` is one object keyed by name, starting with `"."`, each `{"type": "file\|path\|link\|special", "size", "time"}`; `--filter` takes a regular expression, `--sort` an order [verified: source 2.60.1 `src/command/repo/ls.c`] |
 | `pgbackrest --stanza=doku-pg restore` | restore into `pg1-path` | options below [verified: command.html] |
 
 Restore options the drill uses [verified: command.html]:
@@ -71,7 +72,8 @@ backups, 3 missing stanza data, 4 mixed, 5 database mismatch, 6 backup missing, 
 history: `id` such as `18-1`, `database.id`, `min`/`max`, the oldest and newest WAL segment in the repository, null when
 none), and `backup[]` with `label`, `type` (`full`/`diff`/`incr`), `timestamp.start`/`timestamp.stop` (epoch seconds),
 `info.size` (database bytes), `info.repository.delta` (`info.repository.size` is absent when block incremental keeps a
-size map), `annotation` (when given) and `error`, present when known: true when a file of the backup has a page checksum
+size map), `archive.start`/`archive.stop` (the backup's first and last WAL segment), `database.id` (the `archive[]` entry it
+belongs to), `annotation` (when given) and `error`, present when known: true when a file of the backup has a page checksum
 error. [verified: source 2.60.1 `src/command/info/info.c`, `src/info/infoBackup.c`; the first real output is still the
 lead's to read]
 

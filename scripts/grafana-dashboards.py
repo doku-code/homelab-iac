@@ -492,6 +492,15 @@ def backups():
     b.stat("Repository readable", "max(pgbackrest_info_success) or vector(0)", steps=GOOD_BAD, w=6)
     b.stat("Checksum errors", "max(pgbackrest_backup_error_count)", steps=BAD_GOOD, w=6, description="In the last backup. No data: no series from the members.")
     b.stat("WAL segments behind", "max(pgbackrest_archive_repository_behind_segments)", steps=BAD_GOOD, w=6, description="No data: no series from the members.")
+    # #722: failures per hour, not pg_stat_archiver's cumulative count (it only grows until the statistics reset).
+    b.graph("WAL archive failures per hour", [("max(increase(pgbackrest_archive_failed_count[1h]))", "failed pushes")], w=12,
+            description="Failed archive pushes on the primary in the past hour; a push retried and accepted later still counts. "
+                        "PostgreSQLWALArchiveRetrying over 6 hours.")
+    b.stat("WAL segments waiting", "max(pgbackrest_archive_ready_segments)", steps=[("green", None), ("yellow", 4), ("red", 64)], w=6,
+           description="Segments on the primary not yet archived (.ready files): PostgreSQLWALArchiveWaiting at 4 for 10 minutes.")
+    b.stat("WAL segments missing", "max(pgbackrest_archive_missing_segments)", steps=BAD_GOOD, w=6,
+           description="Missing from the repository's listing on any timeline since the oldest backup started (PostgreSQLWALSegmentsMissing). "
+                       "No data: the primary lists nothing (no backup yet, or the listing failed: PostgreSQLWALArchiveUnlisted).")
     return b
 
 

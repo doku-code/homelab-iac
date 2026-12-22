@@ -8750,6 +8750,7 @@
         "Key custody and recovery",
         "Monitoring",
         "Dropped WAL",
+        "Missing segments",
         "A full bucket",
         "Restore drill",
         "After a major-version upgrade",

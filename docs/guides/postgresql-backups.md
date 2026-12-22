@@ -6,7 +6,7 @@ type: guide
 status: current
 importance: 4
 created: 2026-12-05
-updated: 2026-12-20
+updated: 2026-12-21
 tags: [guide, postgresql, patroni, backup, pgbackrest, garage, recovery]
 topics: [postgresql, pgbackrest, wal-archiving, point-in-time-recovery, key-recovery, restore-drill, garage]
 source_paths: [ansible/roles/pgbackrest, ansible/vars/postgresql-backup.yml, ansible/playbooks/configure-postgresql-backup.yml, ansible/playbooks/restart-postgresql-pending.yml, ansible/playbooks/restore-drill-postgresql.yml, ansible/roles/patroni_postgresql, services/garage/buckets.yaml, services/observability/alerts.yml, services/observability/log-alerts.yml, tests/postgresql-backup.py]
@@ -135,13 +135,18 @@ failover changes nothing):
 | Alert | Fires when |
 |---|---|
 | `PostgreSQLBackupTooOld` | the newest backup ended more than 36 hours ago, for an hour (37 h after the last one) |
+| `PostgreSQLFullBackupTooOld` | the newest full backup ended more than 8 days ago, for an hour (the Sunday full missed; #722) |
+| `PostgreSQLDifferentialBackupTooOld` | the newest differential ended more than 2 days ago, for an hour (two daily runs missed; #722) |
 | `PostgreSQLBackupNeverCompleted` | the repository is readable and has held no backup for 36 hours |
 | `PostgreSQLBackupChecksumErrors` (critical) | a backup in the repository found invalid page checksums: pgBackRest completes such a backup with exit 0, the run reports it as FAILED (damaged data on the primary) |
-| `PostgreSQLBackupRepositoryUnreadable` | no member can read the repository for an hour (Garage, key, passphrase) |
+| `PostgreSQLBackupRepositoryUnreadable` | no member can read the repository for 30 minutes (Garage, key, passphrase) |
 | `PostgreSQLWALArchiveFailing` (critical) | the primary's last archive attempt failed, for 15 minutes |
-| `PostgreSQLWALArchiveStale` | nothing archived for two hours |
+| `PostgreSQLWALArchiveStale` | nothing archived for 45 minutes (three `archive_timeout` periods), for 15 minutes |
 | `PostgreSQLWALDropped` (critical) | pgBackRest logged a drop, the archived segment advanced while the repository was unreadable, or the repository lags behind what PostgreSQL counts as archived; held until a backup that started after the last drop (see below) |
 | `PostgreSQLWALArchiveQueueFilling` | WAL waiting to be archived reached 75 % of `archive-push-queue-max` (3 GiB of 4): act before pgBackRest drops it |
+| `PostgreSQLWALArchiveWaiting` | 4 segments or more wait on the primary (`.ready` files, `pgbackrest_archive_ready_segments`) for 10 minutes: a push that stalls, long before the queue fills |
+| `PostgreSQLWALSegmentsMissing` (critical) | the repository's own listing lacks segments on a timeline, between the oldest backup's start and the newest segment held ("Missing segments" below) |
+| `PostgreSQLWALArchiveUnlisted` | the primary could not list the repository's WAL archive for an hour: `PostgreSQLWALSegmentsMissing` cannot fire |
 | `PostgreSQLWALArchiveRetrying` | any failed archive attempt in six hours, even one that later succeeded |
 | `PostgreSQLWALArchiveUnreported` (critical) | WAL archiving configured (every member exports `pgbackrest_wal_archiving_expected 1`) and no member reports the archiver for 30 minutes: the primary's metrics or Alloy are broken, or it runs without archiving (promoted with `archive_mode` still pending a restart). A switchover moves the series within one metrics run. It also fires when `postgresql_wal_archive` is "pgbackrest" and the rolling restart that turns `archive_mode` on is left for more than 30 minutes, and when archiving is switched to "retiring" by `make postgresql-configure` alone: the expectation comes from the backup role, so run `make postgresql-backup-configure` too ("Before the drop") |
 | `PostgreSQLBackupUnobserved` | members that reported in the last seven days stopped for an hour, or the file is no longer rewritten (timer, Alloy, the textfile collector); silent before the first report |
@@ -231,6 +236,22 @@ and `/var/log/pgbackrest/doku-pg-archive-push-async.log` on the primary say whic
 recovery is possible to the end of an existing backup, not to a point between them past the gap. The record is on the
 member that was primary when it was seen, and stays there after a failover: every member reads its own logs and clears
 its record only after such a backup.
+
+### Missing segments
+
+The metrics run on the primary also lists the repository's WAL archive (`pgbackrest repo-ls --recurse` of
+`archive/doku-pg/<current archive id>`: read only, nothing expired or deleted) and exports, per timeline, the segments
+missing from the span recovery needs (`pgbackrest_archive_missing_segments{timeline}`; #722). The span starts at the
+oldest good backup's start segment on its timeline; a later timeline starts at its first segment or where the previous
+one ended (its `.partial`), whichever is lower, so a hole at a promotion is seen and a branch from an older point is
+not one; each ends at its newest segment, or before its `.partial`. Older timelines and segments are left out (expire
+removes them). It proves that the segments are there, not what they hold; the restore drill reads them. On the Backups
+dashboard: failed archive pushes per hour (`increase(pgbackrest_archive_failed_count[1h])`, not pg_stat_archiver's
+cumulative count), segments waiting, segments missing.
+
+When `PostgreSQLWALSegmentsMissing` fires: the hole is what `PostgreSQLWALDropped` would show had it been seen at the
+time (the same repair: the cause, then a full backup at once); `pgbackrest repo-ls --recurse archive/doku-pg/<id>`
+on a member names the segments around it.
 
 ### A full bucket
 
