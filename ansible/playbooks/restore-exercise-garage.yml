@@ -1,0 +1,236 @@
+---
+# Restore exercise of Garage (#720). Run only through `make garage-restore-exercise`, with one disposable VM's
+# inventory (.local/disposable/<name>/inventory.json, TASK-058) and the inventory scripts/garage-restore.py prepare wrote
+# (garage_restore_inventory, an absolute path: the clones' NFS paths, the snapshot, the live Garage's identity, buckets and keys). Guide:
+# docs/guides/garage.md, "Restore exercise".
+#
+# 1. On the VM: the clones of the replicated snapshot mounted by NFS (data read-write: the clone's own writes stay in
+#    the clone; meta and metadata-snapshots read-only), the metadata copied to the VM's own disk (LMDB and SQLite are
+#    not used over NFS), from the live database copied in the snapshot (garage_restore_metadata: live) or from Garage's
+#    newest own metadata snapshot (snapshot), the way docs/guides/garage.md restores it.
+# 2. Garage v2.6.0 (the official static binary, checksum pinned) as uid 568 (the files' owner on the NAS), every port
+#    on 127.0.0.1, a throwaway RPC secret and admin token: with another RPC secret the live node refuses any handshake
+#    (the network key differs), and the copied peer list is removed, so the copy can never join the live cluster.
+# 3. scripts/garage-restore.py check on the VM: identity, layout, buckets, keys and grants as live, sampled objects
+#    by size and checksum.
+# 4. garage_restore_keep: true leaves it running for the PostgreSQL drill (make runs it next with
+#    pgbackrest_s3_address=127.0.0.1 and pgbackrest_s3_storage_host=http://127.0.0.1:3900) and for the stop play
+#    below; otherwise, and always after a failure: Garage stopped, mounts, copy, binary and configuration removed.
+# The clones and their NFS shares on TrueNAS are removed by make (scripts/garage-restore.py cleanup), always.
+- name: Run a throwaway Garage from the replicated snapshot and check it
+  hosts: "{{ 'disposable:!all' if (garage_restore_stop | default(false) | bool) else 'disposable' }}"
+  become: true
+  gather_facts: true
+  any_errors_fatal: true
+  vars:
+    garage_restore_inventory: ""
+    garage_restore_metadata: live
+    garage_restore_keep: false
+    garage_restore_version: v2.6.0
+    garage_restore_sha256: c270bd65431ca32f0b0d5df23bab71e3b64a08517fdf9037968f146ed17c51c7
+    garage_restore_root: /var/lib/garage-restore
+    garage_restore_unit: garage-restore
+    garage_restore_expected: "{{ lookup('ansible.builtin.file', garage_restore_inventory) | from_json }}"
+  pre_tasks:
+    - name: Refuse anything but one of the four disposable slots
+      ansible.builtin.assert:
+        that:
+          - inventory_hostname is match('^lab-disp-0[1-4]$')
+          - ansible_host == '192.168.0.24' ~ inventory_hostname[-1]
+          - groups['disposable'] | length == 1
+        fail_msg: The exercise runs in one disposable VM of TASK-058 (lab-disp-01..04) only.
+
+    - name: Require the clones of the exercise, nothing else
+      ansible.builtin.assert:
+        that:
+          - garage_restore_inventory is match('^/.+/\.local/garage-restore/inventory-[0-9TZ]+\.json$')
+          - garage_restore_expected.paths | dict2items | map(attribute='value')
+            | select('match', '^/mnt/backup-pool/garage-restore/(data|meta|metadata-snapshots)$') | list | length == 3
+          - garage_restore_metadata in ['live', 'snapshot']
+        fail_msg: The inventory is scripts/garage-restore.py prepare's (an absolute path under .local/garage-restore/); garage_restore_metadata is live or snapshot.
+
+    - name: Require uid and gid 568 free or already the exercise's
+      ansible.builtin.shell: |
+        set -eu
+        user="$(getent passwd 568 | cut -d: -f1)"; group="$(getent group 568 | cut -d: -f1)"
+        case "$user:$group" in ":"|"garage-restore:garage-restore"|":garage-restore"|"garage-restore:") ;; *) echo "568 is $user:$group"; exit 1;; esac
+      args: {executable: /bin/bash}
+      changed_when: false
+  tasks:
+    - name: Run, check and (unless kept) remove
+      block:
+        - name: Install the NFS client
+          ansible.builtin.apt: {name: nfs-common, state: present, update_cache: true}
+
+        - name: Create the group and user of the files (568, as on the NAS)
+          ansible.builtin.shell: |
+            set -eu
+            getent group garage-restore >/dev/null || groupadd --system --gid 568 garage-restore
+            getent passwd garage-restore >/dev/null || useradd --system --uid 568 --gid 568 --no-create-home --shell /usr/sbin/nologin garage-restore
+          args: {executable: /bin/bash}
+          changed_when: true
+
+        - name: Create the exercise's directories
+          ansible.builtin.file: {path: "{{ item.path }}", state: directory, owner: "{{ item.owner }}", group: "{{ item.owner }}", mode: "0750"}
+          loop:
+            - {path: "{{ garage_restore_root }}", owner: root}
+            - {path: "{{ garage_restore_root }}/bin", owner: root}
+            - {path: "{{ garage_restore_root }}/nfs", owner: root}
+            - {path: "{{ garage_restore_root }}/nfs/data", owner: root}
+            - {path: "{{ garage_restore_root }}/nfs/meta", owner: root}
+            - {path: "{{ garage_restore_root }}/nfs/metadata-snapshots", owner: root}
+            - {path: "{{ garage_restore_root }}/meta", owner: garage-restore}
+            - {path: "{{ garage_restore_root }}/check", owner: root}
+
+        - name: Download Garage {{ garage_restore_version }} (official static binary, checksum pinned)
+          ansible.builtin.get_url:
+            url: "https://garagehq.deuxfleurs.fr/_releases/{{ garage_restore_version }}/x86_64-unknown-linux-musl/garage"
+            dest: "{{ garage_restore_root }}/bin/garage"
+            checksum: "sha256:{{ garage_restore_sha256 }}"
+            mode: "0755"
+
+        - name: Mount the clones (data read-write, the rest read-only; soft, so a lost NAS ends the exercise)
+          ansible.builtin.command:
+            argv: [mount, -t, nfs, -o, "{{ 'rw' if item == 'data' else 'ro' }},soft,timeo=600,retrans=2,nfsvers=4.1",
+                   "{{ garage_restore_expected.nas }}:{{ garage_restore_expected.paths[item] }}", "{{ garage_restore_root }}/nfs/{{ item }}"]
+          loop: [data, meta, metadata-snapshots]
+          changed_when: true
+
+        - name: Copy the metadata to the VM's disk, without the peer list
+          ansible.builtin.shell: |
+            set -eu
+            cp -a {{ garage_restore_root }}/nfs/meta/. {{ garage_restore_root }}/meta/
+            rm -f {{ garage_restore_root }}/meta/peer_list
+            chown -R 568:568 {{ garage_restore_root }}/meta
+            if [ -d {{ garage_restore_root }}/meta/db.lmdb ]; then echo lmdb; elif [ -f {{ garage_restore_root }}/meta/db.sqlite ]; then echo sqlite; else echo none; fi
+          args: {executable: /bin/bash}
+          register: garage_restore_engine
+          changed_when: true
+
+        - name: Require a metadata database in the snapshot
+          ansible.builtin.assert:
+            that: garage_restore_engine.stdout_lines[-1] in ['lmdb', 'sqlite']
+            fail_msg: The snapshot's meta holds neither db.lmdb nor db.sqlite.
+
+        # docs/guides/garage.md: the snapshot replaces db.lmdb (a directory) or db.sqlite (a file).
+        - name: Take Garage's newest own metadata snapshot instead (garage_restore_metadata=snapshot)
+          ansible.builtin.shell: |
+            set -eu
+            newest="$(ls -1 {{ garage_restore_root }}/nfs/metadata-snapshots | grep -E '^[0-9]{4}-[0-9]{2}-[0-9]{2}T' | sort | tail -n 1)"
+            test -n "$newest" || { echo "no metadata snapshot in the clone"; exit 1; }
+            cd {{ garage_restore_root }}/meta
+            if [ "{{ garage_restore_engine.stdout_lines[-1] }}" = lmdb ]; then rm -rf db.lmdb; cp -r "../nfs/metadata-snapshots/$newest" db.lmdb
+            else rm -f db.sqlite; cp "../nfs/metadata-snapshots/$newest" db.sqlite; fi
+            chown -R 568:568 {{ garage_restore_root }}/meta
+            echo "$newest"
+          args: {executable: /bin/bash}
+          when: garage_restore_metadata == 'snapshot'
+          changed_when: true
+
+        - name: Make the throwaway RPC secret and admin token (never the live ones)
+          ansible.builtin.shell: |
+            set -eu
+            umask 077
+            test -s {{ garage_restore_root }}/secrets || printf 'rpc=%s\nadmin=%s\n' "$(od -An -tx1 -N32 /dev/urandom | tr -d ' \n')" "$(od -An -tx1 -N32 /dev/urandom | tr -d ' \n')" > {{ garage_restore_root }}/secrets
+          args: {executable: /bin/bash}
+          changed_when: true
+
+        - name: Read them
+          ansible.builtin.slurp: {src: "{{ garage_restore_root }}/secrets"}
+          register: garage_restore_secrets
+          no_log: true
+
+        - name: Keep them for the configuration and the check
+          ansible.builtin.set_fact:
+            garage_restore_rpc: "{{ (garage_restore_secrets.content | b64decode).splitlines() | select('match', '^rpc=') | first | replace('rpc=', '') }}"
+            garage_restore_admin: "{{ (garage_restore_secrets.content | b64decode).splitlines() | select('match', '^admin=') | first | replace('admin=', '') }}"
+          no_log: true
+
+        - name: Write the configuration (every port on 127.0.0.1, no bootstrap peer)
+          ansible.builtin.copy:
+            dest: "{{ garage_restore_root }}/garage.toml"
+            owner: garage-restore
+            group: garage-restore
+            mode: "0600"
+            content: |
+              metadata_dir = "{{ garage_restore_root }}/meta"
+              data_dir = "{{ garage_restore_root }}/nfs/data"
+              db_engine = "{{ garage_restore_engine.stdout_lines[-1] }}"
+              replication_factor = 1
+              rpc_bind_addr = "127.0.0.1:3901"
+              rpc_public_addr = "127.0.0.1:3901"
+              rpc_secret = "{{ garage_restore_rpc }}"
+              bootstrap_peers = []
+
+              [s3_api]
+              s3_region = "garage"
+              api_bind_addr = "127.0.0.1:3900"
+
+              [admin]
+              api_bind_addr = "127.0.0.1:3903"
+              admin_token = "{{ garage_restore_admin }}"
+          no_log: true
+
+        - name: Start Garage as uid 568 (a transient unit, gone when stopped)
+          ansible.builtin.command:
+            argv: [systemd-run, "--unit={{ garage_restore_unit }}", --uid=568, --gid=568, --property=NoNewPrivileges=yes,
+                   "{{ garage_restore_root }}/bin/garage", -c, "{{ garage_restore_root }}/garage.toml", server]
+          changed_when: true
+
+        - name: Wait for the admin API
+          ansible.builtin.uri: {url: "http://127.0.0.1:3903/health", status_code: [200]}
+          register: garage_restore_health
+          until: garage_restore_health.status == 200
+          retries: 30
+          delay: 2
+
+        - name: Copy the check and the live inventory
+          ansible.builtin.copy: {src: "{{ item.src }}", dest: "{{ garage_restore_root }}/check/{{ item.dest }}", mode: "0600"}
+          loop:
+            - {src: "{{ playbook_dir }}/../../scripts/garage-restore.py", dest: garage-restore.py}
+            - {src: "{{ playbook_dir }}/../../scripts/garage-selftest.py", dest: garage-selftest.py}
+            - {src: "{{ playbook_dir }}/../../scripts/http_json.py", dest: http_json.py}
+            - {src: "{{ garage_restore_inventory }}", dest: inventory.json}
+
+        - name: Check the restored Garage against the live one
+          ansible.builtin.command:
+            argv: [python3, "{{ garage_restore_root }}/check/garage-restore.py", check, "{{ garage_restore_root }}/check/inventory.json"]
+          environment:
+            GARAGE_RESTORE_ADMIN_TOKEN: "{{ garage_restore_admin }}"
+          register: garage_restore_check
+          changed_when: false
+          failed_when: false
+
+        - name: Show the check
+          ansible.builtin.debug: {var: garage_restore_check.stdout_lines}
+
+        - name: Require every check to pass
+          ansible.builtin.assert:
+            that: garage_restore_check.rc == 0
+            fail_msg: "The restored Garage differs (FAIL lines above): {{ garage_restore_check.stderr | default('') | truncate(400) }}"
+      rescue:
+        - name: Remember the failure (the throwaway Garage is removed below)
+          ansible.builtin.set_fact:
+            garage_restore_failed: true
+      always:
+        - name: Remove the throwaway Garage unless it is kept for the PostgreSQL drill
+          ansible.builtin.include_tasks: tasks/garage-restore-remove.yml
+          when: not (garage_restore_keep | bool) or (garage_restore_failed | default(false))
+
+    - name: End in failure after the removal
+      ansible.builtin.fail:
+        msg: The exercise failed; the throwaway Garage is removed (the clones are removed by make).
+      when: garage_restore_failed | default(false)
+
+- name: Stop the throwaway Garage after the PostgreSQL drill
+  hosts: disposable
+  become: true
+  gather_facts: false
+  vars:
+    garage_restore_root: /var/lib/garage-restore
+    garage_restore_unit: garage-restore
+    garage_restore_stop: false
+  tasks:
+    - name: Remove the throwaway Garage
+      ansible.builtin.include_tasks: tasks/garage-restore-remove.yml
+      when: garage_restore_stop | bool

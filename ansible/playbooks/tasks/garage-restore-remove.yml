@@ -1,0 +1,31 @@
+---
+# The throwaway Garage of restore-exercise-garage.yml removed from the disposable VM: the unit stopped, the clones
+# unmounted, the metadata copy, the binary, the configuration and its secrets deleted. Only under
+# garage_restore_root, which the play pins; the clones themselves are removed on TrueNAS by make.
+- name: Refuse any root but the exercise's
+  ansible.builtin.assert:
+    that: garage_restore_root == '/var/lib/garage-restore'
+    fail_msg: The removal only knows /var/lib/garage-restore.
+
+- name: Stop the throwaway Garage
+  ansible.builtin.shell: |
+    set -u
+    systemctl stop {{ garage_restore_unit }}.service 2>/dev/null
+    systemctl reset-failed {{ garage_restore_unit }}.service 2>/dev/null
+    true
+  args: {executable: /bin/bash}
+  changed_when: true
+
+- name: Unmount the clones
+  ansible.builtin.shell: |
+    set -u
+    for d in data meta metadata-snapshots; do
+      if mountpoint -q {{ garage_restore_root }}/nfs/$d; then umount {{ garage_restore_root }}/nfs/$d || umount -f -l {{ garage_restore_root }}/nfs/$d; fi
+    done
+    for d in data meta metadata-snapshots; do if mountpoint -q {{ garage_restore_root }}/nfs/$d; then echo "still mounted: $d"; exit 1; fi; done
+  args: {executable: /bin/bash}
+  changed_when: true
+
+# Never while a clone is still mounted (the task above fails first): the deletion stays on the VM's own disk.
+- name: Remove the copy, the binary, the configuration and the secrets
+  ansible.builtin.file: {path: "{{ garage_restore_root }}", state: absent}
