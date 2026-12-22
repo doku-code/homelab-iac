@@ -1,7 +1,7 @@
 # Proxmox Backup Server (TASK-066), a VM run by TrueNAS itself: scripts/truenas-vms.py plans and applies this file
 # (make truenas-vms-plan / truenas-vms-apply). Its two disks are zvols of the storage file of TASK-065: the system on
-# fast-pool (one NVMe disk, not redundant; moved from apps-pool on 2026-12-06), the datastore on backup-pool (a single
-# USB disk, not resilient). Guide: docs/guides/proxmox-backup-server-on-truenas-install-configure-register.md.
+# app-pool (one enterprise SATA SSD, not redundant; on apps-pool until 2026-12-06, on fast-pool until 2026-12-22, #731),
+# the datastore on backup-pool (a single USB disk, not resilient). Guide: docs/guides/proxmox-backup-server-on-truenas-install-configure-register.md.
 name: pbs
 description: Proxmox Backup Server (TASK-066), pbs.doku-lab.net, 192.168.0.15. Managed by scripts/truenas-vms.py
 vcpus: 2
@@ -29,10 +29,11 @@ devices:
   # tool sends this value at creation; if TrueNAS stores another, the apply says so: record that one here, then
   # rebuild the ISO (make pbs-iso) and copy it again. A serial is at most 20 characters of A-Z a-z 0-9 . _ - (the
   # kernel keeps 20 bytes of a virtio disk's serial; udev names the disk by it: tests/truenas-vms.py).
-  # The disk moved from apps-pool to fast-pool on 2026-12-06 (replication, then vm.device.update of the path): the
-  # serial stayed.
+  # The disk moved from apps-pool to fast-pool on 2026-12-06 and from fast-pool to app-pool on 2026-12-22 (#731), each
+  # time by a local replication, then vm.device.update of the path: the serial stayed. The fast-pool copy is detached
+  # rollback material (services/truenas/storage.yaml); rollback points this path back at it.
   - dtype: DISK
-    path: /dev/zvol/fast-pool/vms/pbs-os
+    path: /dev/zvol/app-pool/vms/pbs-os
     type: VIRTIO
     serial: LvZQ5aZp
     order: 1000

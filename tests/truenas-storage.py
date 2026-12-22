@@ -270,13 +270,22 @@ def main():
     assert entry(document, "fast-pool/garage/data")["quota"] == 120 * GiB
     meta = entry(document, "fast-pool/garage/meta")
     assert meta["quota"] == 10 * GiB and meta["recordsize"] <= 32 * 1024, "small records for the metadata database"
-    os_disk = entry(document, "fast-pool/vms/pbs-os")
-    assert os_disk["type"] == "volume" and os_disk["volsize"] == 32 * GiB
+    # The PBS system disk on app-pool since 2026-12-22 (#731); the fast-pool zvol it was copied from stays declared, as
+    # detached rollback material until 2027-01-05 at least: same properties, so this file can neither shrink nor alter it.
+    os_disk = entry(document, "app-pool/vms/pbs-os")
+    rollback = entry(document, "fast-pool/vms/pbs-os")
+    for disk in (os_disk, rollback):
+        assert {k: disk.get(k) for k in ("type", "volsize", "sparse", "volblocksize", "compression")} == {
+            "type": "volume", "volsize": 32 * GiB, "sparse": False, "volblocksize": 16 * 1024, "compression": "LZ4"}, disk
+        # Live, each zvol carries a label set at the move (the rollback note on fast-pool): the file states none, so the
+        # plan never rewrites it.
+        assert "comments" not in disk, disk
+    vms_file = (ROOT / "services/truenas/vms/pbs.yaml").read_text()
+    assert "path: /dev/zvol/app-pool/vms/pbs-os" in vms_file and "path: /dev/zvol/fast-pool/vms/pbs-os" not in vms_file
     assert document["pools"] == ["app-pool", "backup-pool", "fast-pool"], "a pool the file does not name is never read"
     assert not any(d["name"].startswith(("apps-pool/", "backup-pool/garage")) for d in document["datasets"]), "gone from the NAS"
-    # app-pool (#741) is declared, so it must exist and is read, but nothing is declared on it: each move there is its
-    # own decision (#730, #731, #732).
-    assert not any(d["name"].startswith("app-pool/") for d in document["datasets"]), "no dataset on app-pool yet"
+    # app-pool (#741): each move there is its own decision (#730, #731, #732); only the PBS system disk has moved.
+    assert sorted(d["name"] for d in document["datasets"] if d["name"].startswith("app-pool/")) == ["app-pool/vms", "app-pool/vms/pbs-os"]
     header = (ROOT / "services/truenas/storage.yaml").read_text().split("\npools:")[0]
     assert "backup-pool/garage" in header and "deleted by the operator on 2026-12-07" in header and "kept" not in header.split("Garage's old datasets")[1].split("apps-pool")[0]
     assert not re.search(r"\b(serial|WWN|wwn-0x|[0-9A-Z]{12,})\b", header.replace("TrueNAS", "")), "no private hardware identifier"
@@ -294,7 +303,8 @@ def main():
     copy = entry(document, "backup-pool/backups/penpot-assets")
     assert copy["quota"] == 50 * GiB and copy["owner"] == {"user": 65534, "group": 65534, "mode": 0o700}, copy
     assert "quota" not in entry(document, "backup-pool/backups"), "each copy carries its own quota"
-    assert promised("fast-pool") == 162 * GiB, "Garage's quotas and the PBS system disk; the apps' datasets are not capped"
+    assert promised("fast-pool") == 162 * GiB, "Garage's quotas and the PBS system disk's rollback copy; the apps' datasets are not capped"
+    assert promised("app-pool") == 32 * GiB, "the PBS system disk"
     share, copy_share = document["nfs"]
     assert share["path"] == "/mnt/backup-pool/media" and share["ro"] is False and share["enabled"] is True
     # Penpot's assets copy (#685): the three k3s nodes by address (pods leave with their node's), every user squashed
@@ -317,19 +327,21 @@ def main():
     assert "nfs /mnt/tank/plex_media: on TrueNAS, not in the file (left alone)" in out and "\ntank/plex_media:" not in out
     assert "backup-pool: the file reserves or caps 650.0 GiB of 899.0 GiB (72 %)" in out, out
     assert "fast-pool: the file reserves or caps 162.0 GiB of 928.0 GiB (17 %)" in out, out
+    assert "app-pool: the file reserves or caps 32.0 GiB of 360.0 GiB (9 %)" in out, out
 
     # Apply: parents before children, datasets before the share, then read again: no difference left.
     code, out = run(storage.cmd_apply, nas, document)
     assert code == 0, out
     created = [call[1]["name"] if call[0] == "pool.dataset.create" else call[1]["path"] for call in nas.writes()]
     assert created == ["backup-pool/pbs-datastore", "backup-pool/media", "backup-pool/backups", "fast-pool/garage", "fast-pool/vms",
-                       "backup-pool/backups/penpot-assets", "fast-pool/garage/data", "fast-pool/garage/meta", "fast-pool/vms/pbs-os",
+                       "app-pool/vms", "backup-pool/backups/penpot-assets", "fast-pool/garage/data", "fast-pool/garage/meta",
+                       "fast-pool/vms/pbs-os", "app-pool/vms/pbs-os",
                        "/mnt/backup-pool/backups/penpot-assets", "/mnt/fast-pool/garage/data", "/mnt/fast-pool/garage/meta",
                        "/mnt/backup-pool/media", "/mnt/backup-pool/backups/penpot-assets"], created
     volume = nas.writes()[0][1]
     assert volume == {"name": "backup-pool/pbs-datastore", "type": "VOLUME", "volsize": 500 * GiB, "volblocksize": "64K",
                       "sparse": False, "compression": "LZ4", "comments": entry(document, "backup-pool/pbs-datastore")["comments"]}, volume
-    assert {"recordsize": "16K", "quota": 10 * GiB}.items() <= nas.writes()[7][1].items()
+    assert {"recordsize": "16K", "quota": 10 * GiB}.items() <= nas.writes()[8][1].items()
     assert all(call[0].endswith(".create") or call[0] == "filesystem.setperm" for call in nas.writes()), "a new layout only creates"
     assert [c[1] for c in nas.writes() if c[0] == "filesystem.setperm"] == [
         {"path": "/mnt/backup-pool/backups/penpot-assets", "uid": 65534, "gid": 65534, "mode": "700", "options": SETPERM_OPTIONS}] + [
@@ -337,14 +349,23 @@ def main():
     assert "  owner: set to 568:568 0750 after creation" in out
     assert out.count("-- read again from TrueNAS --") == 1 and out.split("-- read again from TrueNAS --")[1].count("to change") == 0
 
-    # The NAS as it is since 2026-12-21: the plan is clean, says nothing of app-pool while it is empty and reports a
-    # dataset made there outside this file without touching it; with apps-pool still there (2026-12-06, before it was
-    # destroyed) it was clean too, and nothing is written for either.
+    # The NAS as it is since 2026-12-22 (#731): the PBS system disk replicated to app-pool, the fast-pool original
+    # detached, each zvol labelled at the move (a user property comments, the rollback note on the original). The plan
+    # is clean: no change to either zvol, their labels left as they are; a dataset made on app-pool outside this file
+    # is reported and left alone; with apps-pool still there (2026-12-06, before it was destroyed) it was clean too,
+    # and nothing is written for any of them.
     nas_live = live()
+    labels = {"fast-pool/vms/pbs-os": "ROLLBACK MATERIAL (#731): the PBS system disk until 2026-12-22, keep until 2027-01-05 at least",
+              "app-pool/vms/pbs-os": "Proxmox Backup Server system disk (#731)"}
+    for name, label in labels.items():
+        set_prop(nas_live.datasets[name], "comments", label)
     mark = len(nas_live.writes())
     code, out = run(storage.cmd_plan, nas_live, document)
     assert code == 0 and "to change" not in out and "create" not in out, out
-    assert "backup-pool/garage" not in out and "app-pool" not in out, out
+    assert "fast-pool/vms/pbs-os: no change" in out and "app-pool/vms/pbs-os: no change" in out, out
+    assert "backup-pool/garage" not in out, out
+    assert run(storage.cmd_apply, nas_live, document)[0] == 0 and len(nas_live.writes()) == mark, "the labels stay as they are"
+    assert all(nas_live.datasets[n]["user_properties"]["comments"]["value"] == label for n, label in labels.items())
     assert "apps-pool" not in out and "REFUSED" not in out, out
     nas_live.datasets["app-pool/apps"] = dataset("app-pool/apps", size=360 * GiB)
     code, out = run(storage.cmd_plan, nas_live, document)

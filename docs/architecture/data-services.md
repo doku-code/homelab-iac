@@ -6,7 +6,7 @@ type: architecture
 status: current
 importance: 4
 created: 2026-12-04
-updated: 2026-12-21
+updated: 2026-12-22
 tags: [architecture, data-services, postgresql, garage, valkey, redis, rabbitmq, minio]
 component: data-services
 topics: [postgresql, s3, cache, broker, bundled-database, backup]
@@ -63,13 +63,13 @@ checked ([chart toggles and catalog apps](../reference/external/helm-charts-and-
 
 What each pool of the NAS is for: the operator's decision of 2026-12-21 (#728, #741), the one authoritative table; the
 other documents link here. *Holds today* is the state of 2026-12-21: what is on another pool than its row's
-responsibilities stays there until its own decision moves it (none approved yet: #730, #731, #732).
+responsibilities stays there until its own decision moves it (#730, #731, #732; the PBS system disk moved on 2026-12-22, #731).
 
 | Pool | Device | Responsibilities | Holds today | Resilience |
 |---|---|---|---|---|
 | `boot-pool` | Intel SATA SSD, 180 GB | TrueNAS's operating system only; never touched by the repository | TrueNAS 25.10 | none: one disk ([recovery](../guides/truenas-metrics-alerts-and-apps-as-files.md#boot-disk-recovery)) |
-| `app-pool` (created 2026-12-21) | Intel SATA SSD, 400 GB, enterprise, power-loss protection; single-disk vdev | the TrueNAS-hosted apps' installations, configuration and internal state; application datasets where appropriate; the system disks of the VMs TrueNAS runs | nothing yet (declared in `services/truenas/storage.yaml`, no dataset) | none: one disk |
-| `fast-pool` | Kingston NVMe, 1 TB; single-disk stripe | Garage's data and metadata, Forgejo's Git repositories, performance-sensitive datasets; not app installations or general VM system disks | Garage, the PBS system disk, the apps' datasets (`fast-pool/apps/{forgejo,plex,nextcloud,qbit-vpn}`, their bundled PostgreSQL), TrueNAS's `fast-pool/ix-apps`, the system dataset | none: one disk; a snapshot on it is not a backup |
+| `app-pool` (created 2026-12-21) | Intel SATA SSD, 400 GB, enterprise, power-loss protection; single-disk vdev | the TrueNAS-hosted apps' installations, configuration and internal state; application datasets where appropriate; the system disks of the VMs TrueNAS runs | the PBS system disk (`app-pool/vms/pbs-os`, since 2026-12-22, #731) | none: one disk |
+| `fast-pool` | Kingston NVMe, 1 TB; single-disk stripe | Garage's data and metadata, Forgejo's Git repositories, performance-sensitive datasets; not app installations or general VM system disks | Garage, the PBS system disk's detached rollback copy until 2027-01-05 at least (#731), the apps' datasets (`fast-pool/apps/{forgejo,plex,nextcloud,qbit-vpn}`, their bundled PostgreSQL), TrueNAS's `fast-pool/ix-apps`, the system dataset | none: one disk; a snapshot on it is not a backup |
 | `tank` (name and topology kept) | two HDDs, 8 TB each, mirror | media, documents, archives, bulk and capacity-oriented data, large binary objects where appropriate | Forgejo's repositories (`tank/forgejo_repos`), Nextcloud's files, Plex's media | a mirror |
 | `backup-pool` | external USB disk, 1 TB | periodic recoverable backups: of Garage, of the apps' configuration and state, dedicated backup datasets, PBS's datastore, other durable backups | PBS's datastore, the installation media, `backup-pool/backups` (Penpot's assets copy); **no copy of Garage or Forgejo** (#737, #738) | none: one disk, SUSPENDED once (2026-12-06) |
 
