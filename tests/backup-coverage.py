@@ -35,7 +35,7 @@ BACKUP_WORKLOADS = {
 BACKUP_MOUNT = "/mnt/backup-pool"
 # Every other file that names a path on backup-pool, and why it may. A new one fails until it is placed here, and an
 # entry whose file (or, for a prefix ending in /, every file under it) no longer names backup-pool fails too, so a
-# reason cannot outlive what it explains (after the media move, #743).
+# reason cannot outlive what it explains.
 BACKUP_POOL_FILES = {
     "services/truenas/storage.yaml": "declares backup-pool's datasets and exports",
     "services/storage/backup-copies.yaml": "the PersistentVolume of Penpot's copy, mounted by backup jobs only (checked)",
@@ -43,11 +43,21 @@ BACKUP_POOL_FILES = {
     "scripts/penpot-restore.py": "the Penpot restore exercise",
     "scripts/garage-restore.py": "Garage's restore exercise: clones of the replica on a disposable VM",
     "ansible/playbooks/restore-exercise-garage.yml": "Garage's restore exercise",
-    "services/pbs/pbs.yaml": "known violation: PBS's installer ISO in backup-pool/media, detached with the media move (#743)",
-    "services/truenas/vms/pbs.yaml": "known violation: PBS's installer ISO in backup-pool/media, detached with the media move (#743)",
-    "scripts/pve-media-storage.py": "known violation: the Proxmox storage media on backup-pool/media, moved to tank (#743)",
-    "terraform/stacks/pve-media-storage/": "known violation: the Proxmox storage media on backup-pool/media, moved to tank (#743)",
+    "services/pbs/pbs.yaml": "declared exception: PBS's installer ISO in backup-pool/media (#757)",
+    "services/truenas/vms/pbs.yaml": "declared exception: PBS's installer ISO on the VM's CD-ROM, in backup-pool/media (#757)",
+    "scripts/pve-media-storage.py": "declared exception: the Proxmox storage media on backup-pool/media (#757)",
+    "terraform/stacks/pve-media-storage/": "declared exception: the Proxmox storage media on backup-pool/media (#757)",
 }
+# The one declared exception (the operator's decision of 2026-12-22, #757): the installation and recovery media stay
+# on backup-pool/media. A file listed for it may name that dataset and nothing else on backup-pool.
+MEDIA_EXCEPTION = BACKUP_MOUNT + "/media"
+BACKUP_PATHS = re.compile(re.escape(BACKUP_MOUNT) + r"(?:/[^\s\"'`),;]*)?")
+
+
+def outside_exception(text):
+    """The paths on backup-pool a file of the declared exception names outside backup-pool/media."""
+    return sorted({p for p in BACKUP_PATHS.findall(text) if p.rstrip("/") != MEDIA_EXCEPTION
+                   and not p.startswith(MEDIA_EXCEPTION + "/")})
 
 
 def unlisted_and_stale(naming, allowed):
@@ -205,6 +215,19 @@ def placement(text):
     for reason in BACKUP_POOL_FILES.values():
         for package in re.findall(r"#\d+", reason) if reason.startswith("known violation") else []:
             assert package in violations, f"{package}: a known violation the table does not name"
+    # The declared exception (#757): the document names it, and its files name backup-pool/media and nothing else.
+    exception = services_doc.split("### Declared exception: installation media on `backup-pool`", 1)[1].split("\n### ", 1)[0]
+    assert "#757" in exception and "`backup-pool/media`" in exception and "`backup-pool/media`" not in violations, \
+        "the media are the declared exception, not a known violation"
+    excepted = [k for k, reason in BACKUP_POOL_FILES.items() if reason.startswith("declared exception")]
+    assert excepted and all("(#757)" in BACKUP_POOL_FILES[k] for k in excepted)
+    for name in sorted(n for n in naming for k in excepted if n == k or (k.endswith("/") and n.startswith(k))):
+        assert not outside_exception((ROOT / name).read_text()), \
+            f"{name}: part of the media exception, names another path on backup-pool: {outside_exception((ROOT / name).read_text())}"
+    # Self-test: the media and their files pass; a sibling with a longer name, another dataset and the pool's root do not.
+    assert outside_exception("export /mnt/backup-pool/media\n path: /mnt/backup-pool/media/template/iso/x.iso\n") == []
+    assert outside_exception('a: "/mnt/backup-pool/media-old/x" b: /mnt/backup-pool/backups/y c: /mnt/backup-pool') == [
+        "/mnt/backup-pool", "/mnt/backup-pool/backups/y", "/mnt/backup-pool/media-old/x"]
     return len(users), len(naming)
 
 

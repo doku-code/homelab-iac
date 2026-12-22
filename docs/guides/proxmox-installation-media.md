@@ -6,7 +6,7 @@ type: guide
 status: current
 importance: 3
 created: 2026-12-04
-updated: 2026-12-05
+updated: 2026-12-22
 tags: [guide, proxmox, storage, truenas]
 related: [TASK-067, TASK-065, TASK-083, ADR-012, ADR-021, GUIDE-truenas-metrics-alerts-and-apps-as-files, REF-bpg-proxmox-0-112-shared-nfs-storage-and-download-file]
 source_paths: [terraform/stacks/pve-media-storage, terraform/stacks/pve-media, terraform/modules/media-datastore, scripts/pve-media-storage.py, scripts/tofu-plan-policy.py, scripts/media-audit.py, scripts/haos-image.sh, scripts/disposable-vm.py]
@@ -16,7 +16,9 @@ source_paths: [terraform/stacks/pve-media-storage, terraform/stacks/pve-media, t
 
 Installation media live once, on the NAS, and every node installs from the same file
 ([TASK-067](../../tasks/TASK-067-shared-proxmox-installation-media-on-truenas-nfs-storage-on.md)). The dataset
-`backup-pool/media` (quota 25 GiB since #743, 100 GiB before; recordsize 1M) and its NFS export are described in `services/truenas/storage.yaml`
+`backup-pool/media` (quota 25 GiB since #743, 100 GiB before; recordsize 1M; on `backup-pool` by the operator's
+decision of 2026-12-22, a declared exception to "backups only", #757:
+[placement](../architecture/data-services.md#declared-exception-installation-media-on-backup-pool)) and its NFS export are described in `services/truenas/storage.yaml`
 ([TrueNAS guide](truenas-metrics-alerts-and-apps-as-files.md)). Provider details and API privileges:
 [bpg/proxmox reference](../reference/external/bpg-proxmox-0-112-shared-nfs-storage-and-download-file.md).
 

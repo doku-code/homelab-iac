@@ -43,8 +43,9 @@ datasets:
   # on #743, 2026-12-22: PBS's zvol 500, fully reserved; quotas media 25, Penpot's copy 25, Garage's replica 25), plus
   # the restore exercise's parent backup-pool/garage-restore (2 GiB quota, only while make garage-restore-exercise
   # runs; not declared here): 575 + 2 = 577 GiB (64.2 %, under the 75 % ceiling of #726, 674 GiB; 579 GiB on the pool
-  # with PBS's zvol metadata, 64.4 %: a margin of 95 GiB to the ceiling). Forgejo's copy (80 GiB) and the configuration
-  # copy (8 GiB) of #743 come with their implementations, not before (then 667 GiB on the pool, 74.2 %). Durable backups land here (storage policy, docs/architecture/backup-and-recovery.md):
+  # with PBS's zvol metadata, 64.4 %: a margin of 95 GiB to the ceiling). Not the final budget: the operator's target of
+  # 2026-12-22 (#757) adds Forgejo's copy (80 GiB) and the configuration copy (8 GiB) with their implementations, not
+  # before: 664.96 GiB with PBS's zvol metadata (667 GiB while the exercise runs, 74.2 %). Durable backups land here (storage policy, docs/architecture/backup-and-recovery.md):
   # one dataset per copied service under backup-pool/backups.
   - name: backup-pool/pbs-datastore
     type: volume
@@ -63,6 +64,7 @@ datasets:
     recordsize: 1M             # installation images and templates: large files read sequentially
     compression: LZ4
     comments: Shared Proxmox installation media over NFS (TASK-067)
+    # Stays on backup-pool: the operator's declared exception to "backups only" (2026-12-22, #757; no move to tank).
 
   # Copies of services' data that live elsewhere (#685). No quota on the parent: each copy has its own, sized in its
   # service's guide, and PBS's zvol above is fully reserved, so no copy can starve it.

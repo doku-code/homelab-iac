@@ -66,9 +66,11 @@ You are the primary agent: you read the documentation path, pick the task, imple
 - Backup storage policy (operator, 2026-12-21, #685): durable backups land on TrueNAS, `backup-pool` mandatory
   (`fast-pool` only as an additional copy), never a permanent backup repository on a Proxmox compute node or a volume
   served from one; jobs may run anywhere ([storage policy](docs/architecture/backup-and-recovery.md#storage-policy)).
-- TrueNAS storage (operator, 2026-12-21, #741): five pools with fixed responsibilities, `boot-pool`, `app-pool`,
+- TrueNAS storage (operator, 2026-12-21, #741; 2026-12-22, #757): five pools with fixed responsibilities, `boot-pool`, `app-pool`,
   `fast-pool`, `tank`, `backup-pool` ([table](docs/architecture/data-services.md#truenas-storage)); k3s, the Patroni VMs
   and the other Proxmox workloads do not move to TrueNAS; each move to `app-pool` is its own decision.
-- Storage placement (operator, 2026-12-22, #749): active data on SSD or NVMe; `backup-pool` holds backups only and no
-  live application may need it, the backup services excepted ([policy and known violations](docs/architecture/data-services.md#placement-policy);
-  `tests/backup-coverage.py`).
+- Storage placement (operator, 2026-12-22, #749, #757): active data on SSD or NVMe; `backup-pool` holds backups and,
+  as one declared exception, the installation and recovery media (`backup-pool/media`); no live application may need
+  it, the backup services and approved installation or recovery operations excepted; at most 75 % of it promised
+  ([policy, exception and known violations](docs/architecture/data-services.md#placement-policy), [capacity
+  budget](docs/architecture/backup-and-recovery.md#storage-policy); `tests/backup-coverage.py`).
