@@ -16,13 +16,22 @@ Periodic snapshot tasks (by dataset and naming schema) and local replication tas
 way (#720): created and updated, never deleted, a task not in the file reported and left alone. A replication is
 always a local push of snapshots (never a full `-R` stream) that never starts from scratch, keeps its own retention on
 the destination (never "same as source"), holds the source's snapshots until they are sent and requires a read-only
-destination: the file cannot say otherwise (UNSAFE below). `observed` names datasets the file does not manage (other
-pools, the apps' own datasets) so that a snapshot task may name them: they must exist, nothing of them is compared.
+destination: the file cannot say otherwise (UNSAFE below). No option of TrueNAS stops a forced receive from
+removing the destination's snapshots newer than its base (after a rollback or a deletion of the source's newest
+snapshots), so every replication also gets its guard: a cron job on TrueNAS (cronjob.*, by its description, run as
+root every 5 minutes) that keeps a ZFS user hold GUARD_TAG on the newest snapshot of each dataset of the destination
+and releases that tag from the older ones (guard_command). A forced receive that would remove a held snapshot fails
+(EBUSY) and removes nothing: the replication stops and reports instead. The guard is created and corrected like a
+task, never deleted; one not in the file is reported and left alone. `observed` names datasets the file does not
+manage (other pools, the apps' own datasets) so that a snapshot task may name them: they must exist, nothing of them is
+compared.
 
 A filesystem dataset with `owner: {user, group, mode}` gets that owner and mode on its mountpoint directory
 (filesystem.setperm, not recursive, ACL kept: TASK-068). Refused: a path that is not the dataset's mountpoint, an
 extended ACL, and a dataset that already holds files while its owner differs (changing it then would leave the files
 behind: do that by hand). A dataset without `owner` is never touched.
+  guard-command <target>   prints the guard's command for a replica (offline: the lead's scratch test, the guide)
+
 Environment: TRUENAS_API_KEY, TRUENAS_URL and TRUENAS_VERIFY as for services/observability/truenas-exporter.py.
 """
 import os
@@ -68,6 +77,24 @@ UNSAFE = {
     "hold_pending_snapshots": (True, "without it the source's retention can delete a snapshot not yet sent"),
     "exclude": ([], "an exclusion replaces `zfs snapshot -r` by a channel program: one instant is no longer established"),
 }
+# The guard (above): its tag is also what the exporter looks for (services/observability/truenas-exporter.py).
+GUARD_TAG = "homelab-iac-guard"
+GUARD_PREFIX = "homelab-iac replica guard: "
+GUARD_SCHEDULE = {"minute": "*/5", "hour": "*", "dom": "*", "month": "*", "dow": "*"}
+GUARD_FIELDS = ("user", "command", "schedule", "stdout", "stderr", "enabled")
+ZFS = "/usr/sbin/zfs"
+DATASET_NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.:-]*(/[A-Za-z0-9][A-Za-z0-9_.:-]*)+")
+# One line (TrueNAS removes newlines and runs `sudo -H -u root sh -c '<command> > /dev/null'`): per dataset of the
+# replica, its snapshots oldest first (createtxg); the newest gets the tag unless it has it, then every older one that
+# has it is released. Hold before release: a moment with two held, never one with none. A replica not received yet is
+# skipped silently; any zfs failure ends the run non-zero (TrueNAS marks the job failed and mails its stderr).
+GUARD_TEMPLATE = (
+    "z=@ZFS@; t=@TAG@; $z list -H -o name -t filesystem -r @TARGET@ 2>/dev/null | while read -r f; do "
+    "s=$($z list -H -o name -t snapshot -s createtxg -d 1 \"$f\") || exit 1; [ -n \"$s\" ] || continue; "
+    "n=$(printf '%s\\n' \"$s\" | tail -n 1); "
+    "$z holds -H \"$n\" | awk -F '\\t' -v t=\"$t\" '$2 == t {f = 1} END {exit !f}' || $z hold \"$t\" \"$n\" || exit 1; "
+    "$z holds -H $s | awk -F '\\t' -v t=\"$t\" -v n=\"$n\" '$2 == t && $1 != n {print $1}' | "
+    "while read -r h; do $z release \"$t\" \"$h\" || exit 1; done || exit 1; done")
 
 
 class Invalid(Exception):
@@ -228,6 +255,20 @@ def cron(schedule, defaults=CRON_DEFAULTS, keys=CRON_KEYS + ("begin", "end")):
     return {key: cron_field(value) if key in CRON_KEYS else value for key, value in full.items()}
 
 
+def guard_command(target):
+    """The guard's command for the replica `target` (GUARD_TEMPLATE)."""
+    if not DATASET_NAME.fullmatch(str(target)):
+        raise Invalid(f"{target!r}: not a dataset name the guard can name in a shell command")
+    return GUARD_TEMPLATE.replace("@ZFS@", ZFS).replace("@TAG@", GUARD_TAG).replace("@TARGET@", target)
+
+
+def guard_job(rep):
+    """cronjob.create's argument for a replication's guard. Enabled whatever the replication's state: a hold on its
+    newest copy costs nothing while the replication is off. stdout hidden (it prints nothing), stderr mailed."""
+    return {"description": GUARD_PREFIX + rep["name"], "user": "root", "command": guard_command(rep["target"]),
+            "schedule": dict(GUARD_SCHEDULE), "stdout": True, "stderr": False, "enabled": True}
+
+
 def describe_schedule(schedule):
     return " ".join(schedule[k] for k in CRON_KEYS)
 
@@ -285,6 +326,8 @@ def load_tasks(document, readable, declared, pools, problems):
         if target in declared or parent not in declared or target.split("/")[0] not in pools:
             problems.append(f"{where}: target {target or '(none)'} is a new child of a dataset this file declares "
                             "(the receive creates it; the parent holds its quota)")
+        if target and not DATASET_NAME.fullmatch(target):
+            problems.append(f"{where}: target {target!r} is not a plain dataset name (its guard names it in a shell command)")
         if source.split("/")[0] == target.split("/")[0]:
             problems.append(f"{where}: target on the source's own pool: a replica on the same disk is no backup")
         if target == source or target.startswith(source + "/") or source.startswith(target + "/"):
@@ -555,6 +598,32 @@ def plan_tasks(session, document, live):
     for name in sorted(set(by_name) - {r["name"] for r in document["replications"]}):
         for entry in by_name[name]:
             print(f"replication {name} (id {entry['id']}): on TrueNAS, not in the file (left alone)")
+    guards = {}
+    for entry in session.call("cronjob.query"):
+        if str(entry.get("description") or "").startswith(GUARD_PREFIX):
+            guards.setdefault(entry["description"], []).append(entry)
+    for rep in document["replications"]:
+        wanted, where = guard_job(rep), f"guard of replication {rep['name']}"
+        found = guards.get(wanted["description"], [])
+        if len(found) > 1:
+            refusals.append(f"{where}: {len(found)} cron jobs on TrueNAS have its description; keep one")
+            continue
+        if not found:
+            print(f"{where}: create, a cron job as root every 5 minutes: a ZFS hold {GUARD_TAG} on the newest snapshot "
+                  f"of each dataset of {rep['target']}, released from the older ones")
+            actions.append(("cronjob.create", wanted["description"], wanted))
+            continue
+        (entry,) = found
+        current = {**entry, "schedule": {k: v for k, v in (entry.get("schedule") or {}).items() if k in CRON_KEYS}}
+        changes = {k: wanted[k] for k in GUARD_FIELDS if current.get(k) != wanted[k]}
+        print(f"{where}: " + (f"{len(changes)} to change" if changes else "no change"))
+        for k, v in changes.items():
+            print(f"  {k}: {current.get(k)!r} -> {v!r}")
+        if changes:
+            actions.append(("cronjob.update", entry["id"], changes))
+    for description in sorted(set(guards) - {guard_job(r)["description"] for r in document["replications"]}):
+        for entry in guards[description]:
+            print(f"cron job {description!r} (id {entry['id']}): on TrueNAS, not in the file (left alone)")
     return actions, refusals
 
 
@@ -678,7 +747,8 @@ def cmd_apply(session, document):
             session.call(method, payload)
         else:
             session.call(method, target, payload)
-        what = "snapshot task" if "snapshottask" in method else "replication" if method.startswith("replication") else ""
+        what = ("snapshot task" if "snapshottask" in method else "replication" if method.startswith("replication")
+                else "guard cron job" if method.startswith("cronjob") else "")
         shown_target = " ".join(target) if isinstance(target, tuple) else target
         print(f"{what + ' ' if what else ''}{shown_target}: {method.rsplit('.', 1)[1]}d")
     print("-- read again from TrueNAS --")
@@ -691,8 +761,14 @@ def cmd_apply(session, document):
 
 def main(argv):
     commands = {"plan": cmd_plan, "apply": cmd_apply}
+    if len(argv) == 2 and argv[0] == "guard-command":
+        try:
+            print(guard_command(argv[1]))
+        except Invalid as error:
+            die(str(error))
+        return 0
     if len(argv) != 1 or argv[0] not in commands:
-        die("usage: truenas-storage.py plan | apply")
+        die("usage: truenas-storage.py plan | apply | guard-command <target>")
     if argv[0] == "apply" and os.environ.get("TRUENAS_STORAGE_APPROVED") != "yes":
         die("read the plan first, then approve with TRUENAS_STORAGE_APPROVED=yes")
     try:

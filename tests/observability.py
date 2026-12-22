@@ -150,7 +150,7 @@ def truenas(cluster, rules):
     dashboard = json.loads((OBS / "dashboards/Infrastructure/truenas.json").read_text())
     queries = [t["expr"] for panel in dashboard["panels"] for t in panel.get("targets", [])]
     own = [rule for rule in rules if rule["alert"].startswith("TrueNAS")]
-    assert len(own) == 19 and len(queries) >= 15
+    assert len(own) == 21 and len(queries) >= 15
     protection_rules(own)
     capacity = {rule["alert"]: rule for rule in own if re.fullmatch(r"TrueNAS(Pool|Quota)(Filling|NearlyFull)", rule["alert"])}
     assert {name: (rule["expr"].rsplit("> ", 1)[1], rule["labels"]["severity"]) for name, rule in capacity.items()} == {
@@ -1803,6 +1803,13 @@ def protection_rules(own):
     held = by["TrueNASReplicaHeld"]
     assert "truenas_replication_destination_held_snapshots" in held["expr"] and held["for"] == "3d"
     assert "garage-replica-release" in held["annotations"]["summary"]
+    # The standing protection (comment 1968 of #720): the guard's hold on the newest copy, critical when it lapses;
+    # and the snapshots of Garage's refquota'd datasets watched, since no quota counts them any more.
+    unguarded = by["TrueNASReplicaUnguarded"]
+    assert unguarded["expr"] == 'truenas_replication_destination_guarded{job="truenas"} == 0' and unguarded["for"] == "30m"
+    assert unguarded["labels"]["severity"] == "critical"
+    space = by["TrueNASSnapshotSpaceLarge"]["expr"]
+    assert "truenas_dataset_snapshots_used_bytes" in space and "truenas_dataset_refquota_bytes" in space
     stale = by["TrueNASSnapshotStale"]["expr"]
     assert "1.25 * truenas_snapshot_task_period_seconds" in stale and "truenas_snapshot_task_enabled" in stale and "> 0" in stale
     # The replica's quota is watched by the generic quota rules: the dataset has a quota, the exporter publishes it.

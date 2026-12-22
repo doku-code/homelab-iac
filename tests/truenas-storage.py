@@ -24,7 +24,8 @@ storage = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(storage)
 GiB = 1024 ** 3
 WRITES = {"pool.dataset.create", "pool.dataset.update", "sharing.nfs.create", "sharing.nfs.update", "filesystem.setperm",
-          "pool.snapshottask.create", "pool.snapshottask.update", "replication.create", "replication.update"}
+          "pool.snapshottask.create", "pool.snapshottask.update", "replication.create", "replication.update",
+          "cronjob.create", "cronjob.update"}
 SETPERM_OPTIONS = {"recursive": False, "traverse": False, "stripacl": False}
 
 
@@ -69,6 +70,7 @@ class FakeTrueNAS:
         self.datasets = {d["id"]: d for d in datasets}
         self.shares = [dict(share) for share in shares]
         self.tasks, self.replications = [], []  # pool.snapshottask and replication entries as TrueNAS 25.10 stores them
+        self.crons = []  # cronjob entries (TrueNAS 25.10 CronJobEntry: id, enabled, stderr, stdout, schedule, command, description, user)
         self.calls = []
         self.files = {}  # path -> directory state, as a new dataset's mountpoint comes: root:root 0755, empty
 
@@ -165,6 +167,20 @@ class FakeTrueNAS:
             (entry,) = [r for r in self.replications if r["id"] == params[0]]
             entry.update(copy.deepcopy(data))
             return entry
+        if method == "cronjob.query":
+            assert params == (), params
+            return copy.deepcopy(self.crons)
+        if method == "cronjob.create":
+            (data,) = params
+            assert set(data) == {"description", "user", "command", "schedule", "stdout", "stderr", "enabled"}, data
+            assert data["user"] == "root" and set(data["schedule"]) == set(storage.CRON_KEYS) and "\n" not in data["command"], data
+            self.crons.append({"id": 300 + len(self.crons), **copy.deepcopy(data)})
+            return self.crons[-1]
+        if method == "cronjob.update":
+            number, data = params
+            (job,) = [x for x in self.crons if x["id"] == number]
+            job.update(copy.deepcopy(data))
+            return job
         if method == "sharing.nfs.update":
             number, data = params
             (share,) = [s for s in self.shares if s["id"] == number]
@@ -334,6 +350,31 @@ def test_replication_created(nas, document):
     assert {(t["lifetime_value"], t["lifetime_unit"]) for t in forgejo} == {(48, "HOUR"), (14, "DAY")}
     assert not [r for r in nas.replications if r["source_datasets"][0].startswith(("tank", "fast-pool/apps"))], "no Forgejo replication yet"
 
+    # Its guard (comment 1968 of #720): one cron job as root every 5 minutes, its command the tool's, stderr mailed.
+    (job,) = nas.crons
+    assert job["description"] == "homelab-iac replica guard: garage-to-backup-pool" and job["user"] == "root"
+    assert job["command"] == storage.guard_command("backup-pool/backups/garage/fast-pool-garage") and job["enabled"]
+    assert job["schedule"] == {"minute": "*/5", "hour": "*", "dom": "*", "month": "*", "dow": "*"}
+    assert (job["stdout"], job["stderr"]) == (True, False), "stdout hidden (silent on success), stderr mailed"
+    # Disabled by hand (the procedure's step before an accepted loss) or edited: the plan shows it, the apply restores it.
+    job.update(enabled=False, command="true", schedule={**job["schedule"], "minute": "0"})
+    code, out = run(storage.cmd_plan, nas, document)
+    assert code == 2 and "guard of replication garage-to-backup-pool: 3 to change" in out and "  enabled: False -> True" in out, out
+    assert run(storage.cmd_apply, nas, document)[0] == 0
+    assert nas.crons[0]["enabled"] and nas.crons[0]["command"] == storage.guard_command(rep["target_dataset"])
+    assert nas.writes()[-1][0] == "cronjob.update" and set(nas.writes()[-1][2]) == {"enabled", "command", "schedule"}
+    # Another guard (a scratch test's) is reported and left alone; two of one description are refused.
+    nas.crons.append({**copy.deepcopy(nas.crons[0]), "id": 399, "description": "homelab-iac replica guard: scratch"})
+    nas.crons.append({"id": 398, "description": "a job of the operator's", "user": "root", "command": "true",
+                      "schedule": dict(storage.GUARD_SCHEDULE), "stdout": True, "stderr": False, "enabled": True})
+    code, out = run(storage.cmd_plan, nas, document)
+    assert code == 0 and "cron job 'homelab-iac replica guard: scratch' (id 399): on TrueNAS, not in the file (left alone)" in out, out
+    assert "operator" not in out, "cron jobs other than guards are not the file's business"
+    nas.crons.append({**copy.deepcopy(nas.crons[0]), "id": 397})
+    code, out = run(storage.cmd_plan, nas, document)
+    assert code == 1 and "REFUSED guard of replication garage-to-backup-pool: 2 cron jobs on TrueNAS have its description" in out, out
+    del nas.crons[1:]
+
     # Somebody loosens the replication on TrueNAS: the plan shows each unsafe value and the apply puts back the safe one.
     rep.update(allow_from_scratch=True, retention_policy="SOURCE", readonly="IGNORE", hold_pending_snapshots=False)
     code, out = run(storage.cmd_plan, nas, document)
@@ -369,6 +410,214 @@ def test_replication_created(nas, document):
     assert code == 2 and "snapshot task fast-pool/garage garage-hourly-%Y-%m-%d_%H-%M: 2 to change" in out, out
     assert run(storage.cmd_apply, nas, document)[0] == 0
     assert nas.writes()[-1][0] == "pool.snapshottask.update" and set(nas.writes()[-1][2]) == {"lifetime_value", "schedule"}
+
+
+class FakeZFS:
+    """`zfs` as the guard calls it (list, holds, hold, release), on a JSON state: {dataset: [snapshot, ...]} oldest first,
+    a snapshot {name, guid, hour, holds}. Any other use fails the test (exit 2)."""
+
+    SCRIPT = r'''
+import json, os, sys
+path = os.environ["FAKE_ZFS"]
+state = json.load(open(path))
+a = sys.argv[1:]
+def snap(full):
+    fs, name = full.split("@")
+    found = [s for s in state.get(fs, []) if s["name"] == name]
+    if not found:
+        sys.exit(f"cannot open '{full}': dataset does not exist")
+    return found[0]
+if a[:6] == ["list", "-H", "-o", "name", "-t", "filesystem"] and a[6] == "-r" and len(a) == 8:
+    if a[7] not in state:
+        sys.exit(f"cannot open '{a[7]}': dataset does not exist")
+    print("\n".join(sorted(d for d in state if d == a[7] or d.startswith(a[7] + "/"))))
+elif a[:9] == ["list", "-H", "-o", "name", "-t", "snapshot", "-s", "createtxg", "-d"] and a[9] == "1" and len(a) == 11:
+    for s in state[a[10]]:
+        print(f"{a[10]}@{s['name']}")
+elif a[:2] == ["holds", "-H"] and len(a) > 2:
+    for full in a[2:]:
+        for tag in snap(full)["holds"]:
+            print(f"{full}\t{tag}\tMon Dec 21 07:00 2026")
+elif a[0] == "hold" and len(a) == 3:
+    s = snap(a[2])
+    if a[1] in s["holds"]:
+        sys.exit(f"cannot hold snapshot '{a[2]}': tag already exists on this dataset")
+    s["holds"].append(a[1])
+elif a[0] == "release" and len(a) == 3:
+    s = snap(a[2])
+    if a[1] not in s["holds"]:
+        sys.exit(f"cannot release hold from snapshot '{a[2]}': no such tag on this dataset")
+    s["holds"].remove(a[1])
+else:
+    print("fake zfs: unexpected", a, file=sys.stderr)
+    sys.exit(2)
+json.dump(state, open(path, "w"))
+'''
+
+    def __init__(self, directory):
+        self.directory = Path(directory)
+        self.binary = self.directory / "zfs"
+        self.binary.write_text(f"#!{sys.executable}\n{self.SCRIPT}")
+        self.binary.chmod(0o755)
+        self.path = self.directory / "state.json"
+        self.save({})
+
+    def load(self):
+        import json
+        return json.loads(self.path.read_text())
+
+    def save(self, state):
+        import json
+        self.path.write_text(json.dumps(state))
+
+    def guard(self, target):
+        """Runs the tool's command as TrueNAS does (`sh -c`, newlines removed), with this fake for /usr/sbin/zfs."""
+        command = storage.guard_command(target).replace("\n", "")
+        assert command.count(storage.ZFS) == 1, "one place names zfs: the variable z"
+        result = subprocess.run(["sh", "-c", command.replace(storage.ZFS, str(self.binary)) + " > /dev/null"],
+                                env={**os.environ, "FAKE_ZFS": str(self.path)}, capture_output=True, text=True)
+        return result.returncode, result.stderr
+
+
+def replicate(source, destination, target, now=None):
+    """A model of one run of the replication as zettarepl 25.10.7 and OpenZFS 2.3.4 do it (the reference doc, "Incremental
+    base", "Receive", "What stops it"); returns None or the error the run ends with. Per dataset of the source, in
+    order: the base is the newest snapshot whose name both sides have (no GUID check in 25.10.7); none: the run fails
+    (allow_from_scratch false). zfs recv -F: the destination's snapshots newer than the base are removed, unless one is
+    held (EBUSY) or the base differs in GUID (the stream's from-snapshot is not there), which fails that receive and
+    removes nothing. `source` None: unavailable; `destination` None: unavailable."""
+    if source is None:
+        return "source: dataset does not exist"
+    if destination is None:
+        return "destination pool: I/O error (SUSPENDED)"
+    for rel, snapshots in source.items():
+        name = target + rel
+        mine = destination.setdefault(name, [])
+        theirs = {s["name"]: s for s in snapshots}
+        common = [s for s in mine if s["name"] in theirs]
+        if not mine:
+            mine.extend(copy.deepcopy([{**s, "holds": []} for s in snapshots]))
+            continue
+        if not common:
+            return f"{name}: no incremental base on the destination (replication from scratch is not allowed)"
+        base = max(common, key=lambda s: [x["name"] for x in snapshots].index(s["name"]))
+        if base["guid"] != theirs[base["name"]]["guid"]:
+            return f"{name}: destination has snapshot {base['name']} of another dataset (its GUID differs): receive refused"
+        newer = mine[mine.index(base) + 1:]
+        if any(s["holds"] for s in newer):
+            return f"{name}@{next(s for s in newer if s['holds'])['name']}: dataset is busy (held): forced receive refused"
+        del mine[mine.index(base) + 1:]
+        order = [x["name"] for x in snapshots]
+        mine.extend(copy.deepcopy([{**s, "holds": []} for s in snapshots[order.index(base["name"]) + 1:]]))
+    return None
+
+
+def expire(destination, now, lifetime):
+    """The destination's own retention: snapshots older than `lifetime` hours removed, held ones skipped."""
+    for name, snapshots in destination.items():
+        destination[name] = [s for s in snapshots if s["holds"] or now - s["hour"] < lifetime]
+
+
+def test_guard_scenarios():
+    """Comment 1968 of #720, requirement 1: per scenario the documented behaviour, on the guard's real command against
+    a fake zfs, and on a model of the receive (replicate above). What only the live NAS can show (that zettarepl and ZFS
+    do what the model says) is the lead's scratch test: docs/guides/garage.md, "Live check of the guard"."""
+    target = "backup-pool/backups/garage/fast-pool-garage"
+    children = ("", "/data", "/meta")
+    with tempfile.TemporaryDirectory() as directory:
+        zfs = FakeZFS(directory)
+        # Nothing received yet: the guard does nothing and succeeds.
+        assert zfs.guard(target) == (0, ""), zfs.guard(target)
+
+        def source_at(hours, guid="a"):
+            return {rel: [{"name": f"garage-hourly-{h:02d}", "guid": f"{guid}{rel}{h}", "hour": h, "holds": []} for h in hours]
+                    for rel in children}
+
+        def held(state):
+            return {(name, s["name"]) for name, snaps in state.items() for s in snaps if storage.GUARD_TAG in s["holds"]}
+
+        def names(state, rel=""):
+            return [s["name"] for s in state[target + rel]]
+
+        def run_guard():
+            code, err = zfs.guard(target)
+            assert code == 0, err
+
+        def step(source):
+            state = zfs.load()
+            error = replicate(source, state, target)
+            zfs.save(state)
+            run_guard()
+            return error
+
+        # Normal runs: each newest copy held, the older ones released; the receive is never stopped by the guard
+        # (nothing newer than its base exists on the replica).
+        assert step(source_at(range(0, 4))) is None
+        assert held(zfs.load()) == {(target + rel, "garage-hourly-03") for rel in children}
+        for hour in range(4, 8):
+            assert step(source_at(range(0, hour + 1))) is None
+        assert held(zfs.load()) == {(target + rel, "garage-hourly-07") for rel in children}
+        assert zfs.guard(target)[0] == 0 and held(zfs.load()) == {(target + rel, "garage-hourly-07") for rel in children}, "idempotent"
+        before = copy.deepcopy(zfs.load())
+
+        # 1. A source snapshot deleted by hand (not the newest): the next run succeeds, the replica keeps its copy
+        #    until its own retention.
+        source = source_at([h for h in range(0, 9) if h != 4])
+        assert step(source) is None and "garage-hourly-04" in names(zfs.load())
+        before = copy.deepcopy(zfs.load())
+        # 2. The source's newest snapshots deleted, 3. a rollback (which removes them the same way): the run fails on
+        #    the held newest copy and removes nothing; it keeps failing (7. repeated failures) and reports each time.
+        for rolled_back in (source_at(range(0, 6)), source_at(list(range(0, 6)) + [9])):
+            for _ in range(3):
+                error = step(rolled_back)
+                assert error and "busy (held)" in error, error
+                assert zfs.load() == before, "nothing removed from the replica"
+        # 4. An inconsistent chain: no common snapshot, or the same names on a recreated source (other GUIDs): refused.
+        error = step(source_at(range(20, 22)))
+        assert error and "no incremental base" in error and zfs.load() == before, error
+        error = step(source_at(range(0, 9), guid="b"))
+        assert error and "GUID differs" in error and zfs.load() == before, error
+        # 6. The destination unavailable: the run fails, the replica is untouched; the source keeps the snapshots not
+        #    yet sent (hold_pending_snapshots: tested as the fixed option above).
+        assert replicate(source_at(range(0, 12)), None, target).startswith("destination pool")
+        assert zfs.load() == before
+        # 5. The source unavailable (fast-pool lost): runs fail; the replica's retention goes on, the guard's hold
+        #    keeps the newest copy of each dataset past its lifetime: one recovery point never expires by itself.
+        assert replicate(None, zfs.load(), target).startswith("source")
+        state = zfs.load()
+        expire(state, now=8 + 72, lifetime=48)
+        zfs.save(state)
+        run_guard()
+        assert {rel: names(zfs.load(), rel) for rel in children} == {rel: ["garage-hourly-08"] for rel in children}, zfs.load()
+
+        # The operator's decision after a rollback (the guide's procedure): guard disabled, holds released, one run:
+        # then and only then the newer copies go, and the guard holds the new newest again.
+        state = copy.deepcopy(before)
+        for snaps in state.values():
+            for s in snaps:
+                s["holds"] = []
+        assert replicate(source_at(list(range(0, 6)) + [9]), state, target) is None
+        assert names(state)[-2:] == ["garage-hourly-05", "garage-hourly-09"] and "garage-hourly-08" not in names(state)
+        zfs.save(state)
+        run_guard()
+        assert held(zfs.load()) == {(target + rel, "garage-hourly-09") for rel in children}
+
+        # A zfs failure ends the guard non-zero (TrueNAS marks the job failed and mails stderr): a snapshot vanishing
+        # under it, here a hold that cannot be placed.
+        state = zfs.load()
+        state[target][-1]["holds"] = []
+        zfs.save(state)
+        broken = FakeZFS.SCRIPT.replace('elif a[0] == "hold" and len(a) == 3:', 'elif a[0] == "hold" and len(a) == 3:\n    sys.exit("cannot hold: pool I/O is currently suspended")')
+        zfs.binary.write_text(f"#!{sys.executable}\n{broken}")
+        code, err = zfs.guard(target)
+        assert code != 0 and "suspended" in err, (code, err)
+    # The command names its target only through the tool, after the name is checked.
+    for bad in ("backup-pool/x; rm -rf /", "backup-pool/$(id)", "noslash", "backup-pool/a b"):
+        try:
+            storage.guard_command(bad)
+        except storage.Invalid:
+            continue
+        raise AssertionError(f"{bad!r} accepted")
 
 
 def test_task_declarations():
@@ -417,7 +666,7 @@ def main():
     # The committed allocation (TASK-065, operator 2026-12-04).
     pbs = entry(document, "backup-pool/pbs-datastore")
     assert pbs["type"] == "volume" and pbs["volsize"] == 500 * GiB and pbs["sparse"] is False and pbs["volblocksize"] >= 16 * 1024
-    assert entry(document, "backup-pool/media")["quota"] == 100 * GiB
+    assert entry(document, "backup-pool/media")["quota"] == 25 * GiB, "#743: 100 -> 25 GiB"
     # #720: Garage's live datasets are capped by refquota (their own data), never by a quota that would count the
     # snapshots (48 hourly, 35 daily, and those the replication holds while it fails) against production writes.
     garage_caps = {name: (entry(document, name).get("quota"), entry(document, name).get("refquota")) for name in
@@ -456,19 +705,20 @@ def main():
     # operator's decision of 2026-12-21, #726; it was two thirds when the pool held only PBS's zvol and the media, and it
     # is not raised further without another decision). What the figures are: the disk is 1 TB (931 GiB), the pool's
     # usable ZFS capacity 899 GiB; promised = reservations (PBS's 500 GiB zvol, 502 GiB with its metadata) plus quotas
-    # (media 100 GiB, Penpot's copy 50 GiB, Garage's replica 20 GiB, #720, provisional until #733) = 670 GiB by this
-    # file's count, 672 GiB on the pool: 74.7 %; actually written: 3 GiB before the replica. A quota is a ceiling, not
-    # consumption. A quarter (225 GiB) stays unpromised: 2 GiB of it under the ceiling for further copies, the rest the
-    # headroom ZFS keeps its copy-on-write allocation fast with.
+    # (media 25 GiB, Penpot's copy 50 GiB, Garage's replica 25 GiB: the reallocation of #743) = 600 GiB by this file's
+    # count, 602 GiB on the pool: 67 %; actually written: 3 GiB before the replica. A quota is a ceiling, not
+    # consumption. A quarter (225 GiB) stays unpromised; Forgejo's copy (80 GiB) and the configuration copy (8 GiB) of
+    # #743 come with their implementations and must still fit under the ceiling then.
     # The restore exercise's parent (scripts/garage-restore.py, PARENT_QUOTA) exists only while it runs, outside this
-    # file; it counts all the same: 670 + 2 = 672 GiB, 74.7 % (674 GiB on the pool, 74.97 %).
+    # file; it counts all the same: 600 + 2 = 602 GiB, 66.9 % (604 GiB on the pool, 67.2 %).
     restore_spec = importlib.util.spec_from_file_location("garage_restore", ROOT / "scripts/garage-restore.py")
     restore = importlib.util.module_from_spec(restore_spec)
     restore_spec.loader.exec_module(restore)
     assert restore.PARENT_QUOTA == 2 * GiB and restore.PARENT.startswith("backup-pool/")
-    assert promised("backup-pool") == 670 * GiB and promised("backup-pool") + restore.PARENT_QUOTA <= 0.75 * 899 * GiB, "a quarter of backup-pool stays unpromised"
+    assert promised("backup-pool") == 600 * GiB and promised("backup-pool") + restore.PARENT_QUOTA <= 0.75 * 899 * GiB, "a quarter of backup-pool stays unpromised"
     header_text = (ROOT / "services/truenas/storage.yaml").read_text()
-    assert "670 + 2 = 672 GiB" in header_text, "the file's own arithmetic counts the exercise's parent"
+    assert "600 + 2 = 602 GiB" in header_text, "the file's own arithmetic counts the exercise's parent"
+    assert entry(document, "backup-pool/backups/garage")["quota"] == 25 * GiB, "#743: Garage's replica 25 GiB"
     copy = entry(document, "backup-pool/backups/penpot-assets")
     assert copy["quota"] == 50 * GiB and copy["owner"] == {"user": 65534, "group": 65534, "mode": 0o700}, copy
     assert "quota" not in entry(document, "backup-pool/backups"), "each copy carries its own quota"
@@ -494,7 +744,7 @@ def main():
     assert "apps-pool" not in out
     assert "fast-pool/apps: on TrueNAS, not in the file (left alone, with 3 below it)" in out and "fast-pool/apps/forgejo:" not in out
     assert "nfs /mnt/tank/plex_media: on TrueNAS, not in the file (left alone)" in out and "\ntank/plex_media:" not in out
-    assert "backup-pool: the file reserves or caps 670.0 GiB of 899.0 GiB (75 %)" in out, out
+    assert "backup-pool: the file reserves or caps 600.0 GiB of 899.0 GiB (67 %)" in out, out
     assert "fast-pool: the file reserves or caps 163.0 GiB of 928.0 GiB (18 %)" in out, out
     assert "app-pool: the file reserves or caps 32.0 GiB of 360.0 GiB (9 %)" in out, out
 
@@ -509,6 +759,8 @@ def main():
             return f"task {data['dataset']} {data['naming_schema'].split('-%')[0]}"
         if method == "replication.create":
             return f"replication {data['name']}"
+        if method == "cronjob.create":
+            return f"guard {data['description'].split(': ', 1)[1]}"
         return data["path"]
     created = [written(call) for call in nas.writes()]
     tasks = [f"task {d} {kind}" for d, kind in (("fast-pool/garage", "garage-hourly"), ("fast-pool/garage", "garage-daily"))] + [
@@ -520,7 +772,7 @@ def main():
                        "/mnt/backup-pool/backups/penpot-assets", "/mnt/fast-pool/garage/data", "/mnt/fast-pool/garage/meta",
                        "/mnt/fast-pool/garage/metadata-snapshots",
                        "/mnt/backup-pool/media", "/mnt/backup-pool/backups/penpot-assets"] + tasks + [
-                       "replication garage-to-backup-pool"], created
+                       "replication garage-to-backup-pool", "guard garage-to-backup-pool"], created
     volume = nas.writes()[0][1]
     assert volume == {"name": "backup-pool/pbs-datastore", "type": "VOLUME", "volsize": 500 * GiB, "volblocksize": "64K",
                       "sparse": False, "compression": "LZ4", "comments": entry(document, "backup-pool/pbs-datastore")["comments"]}, volume
@@ -639,13 +891,14 @@ def main():
     assert code == 0 and "fast-pool/garage/meta: on TrueNAS, not in the file (left alone)" in out
     assert "fast-pool/garage/meta" in nas.datasets and not [c for c in nas.calls[mark:] if c[0] in WRITES]
     source = (ROOT / "scripts/truenas-storage.py").read_text()
-    named = set(re.findall(r'"((?:pool|sharing|zfs|filesystem|replication)\.[a-z_.]+)"', source))
+    named = set(re.findall(r'"((?:pool|sharing|zfs|filesystem|replication|cronjob)\.[a-z_.]+)"', source))
     assert named == {"pool.query", "pool.dataset.query", "sharing.nfs.query", "filesystem.stat", "filesystem.listdir",
-                     "pool.snapshottask.query", "replication.query"} | WRITES, named
+                     "pool.snapshottask.query", "replication.query", "cronjob.query"} | WRITES, named
     assert not re.search(r"\.delete|destroy", source), "no delete anywhere in the script"
 
     owners(document)
     test_task_declarations()
+    test_guard_scenarios()
 
     # The file is checked before any connection: pools, types, sizes, shares.
     invalid(lambda d: entry_of(d, "fast-pool/garage/data").update(owner={"user": 568, "group": 568, "mode": "999"}), "owner is {user")
@@ -682,7 +935,8 @@ def main():
     exporter_spec.loader.exec_module(exporter)
     nas = today()
     run(storage.cmd_apply, nas, document)
-    nas.datasets["backup-pool/media"]["used"] = prop(60 * GiB)
+    nas.datasets["backup-pool/media"]["used"] = prop(20 * GiB)
+    nas.datasets["fast-pool/garage/data"]["usedbysnapshots"] = prop(3 * GiB)
     answers = {"system.info": {"version": "TrueNAS-25.10.7"}, "disk.query": [], "disk.temperatures": {}, "app.query": [], "alert.list": []}
     # Snapshots as pool.snapshot.query answers with extra.properties ["creation"] (rawvalue: epoch seconds); the
     # replication's last run FINISHED at a {"$date": ms}, as the middleware serializes a datetime.
@@ -692,6 +946,13 @@ def main():
     snapshots += [{"dataset": "fast-pool/garage", "snapshot_name": "garage-daily-2025-12-21_00-30",
                    "properties": {"creation": {"rawvalue": str(hour - 6 * 3600 - 1800)}}},
                   {"dataset": "backup-pool/backups/garage/fast-pool-garage", "snapshot_name": "garage-hourly-2025-12-21_06-00",
+                   "properties": {"creation": {"rawvalue": str(hour - 3600)}}, "holds": {storage.GUARD_TAG: 1}},
+                  # The replica's children: the guard holds each one's newest; the exporter reads them by prefix.
+                  {"dataset": "backup-pool/backups/garage/fast-pool-garage/data", "snapshot_name": "garage-hourly-2025-12-21_06-00",
+                   "properties": {"creation": {"rawvalue": str(hour - 3600)}}, "holds": {storage.GUARD_TAG: 1}},
+                  {"dataset": "backup-pool/backups/garage/fast-pool-garage/data", "snapshot_name": "garage-daily-2025-12-21_00-30",
+                   "properties": {"creation": {"rawvalue": str(hour - 6 * 3600 - 1800)}}},
+                  {"dataset": "backup-pool/backups/garage/fast-pool-garage-other", "snapshot_name": "garage-hourly-2025-12-21_06-00",
                    "properties": {"creation": {"rawvalue": str(hour - 3600)}}},
                   {"dataset": "backup-pool/backups/garage/fast-pool-garage", "snapshot_name": "garage-daily-2025-12-21_00-30",
                    "properties": {"creation": {"rawvalue": str(hour - 6 * 3600 - 1800)}}, "holds": {"truenas": 1}},
@@ -708,12 +969,15 @@ def main():
                 return [{**r, "state": replication_state} for r in nas.call(method)]
             if method == "pool.snapshot.query":
                 ((filters,), options) = params
-                assert filters[:2] == ["dataset", "in"] and options["extra"] == {"properties": ["creation"], "holds": True}, params
-                assert "holds" in options["select"], params
+                assert options["extra"] == {"properties": ["creation"], "holds": True} and "holds" in options["select"], params
+                if filters[1] == "^":   # the replica's children, by prefix (the middleware's startswith operator)
+                    assert filters == ["dataset", "^", "backup-pool/backups/garage/fast-pool-garage/"], params
+                    return [s for s in snapshots if s["dataset"].startswith(filters[2])]
+                assert filters[:2] == ["dataset", "in"], params
                 assert "backup-pool/backups/garage/fast-pool-garage" in filters[2] and "tank/forgejo_repos" in filters[2]
                 return [s for s in snapshots if s["dataset"] in filters[2]]
             if method == "pool.dataset.query":
-                assert params[1]["extra"]["properties"] == ["used", "available", "quota"], params
+                assert params[1]["extra"]["properties"] == ["used", "available", "quota", "refquota", "usedbysnapshots"], params
                 return nas.call(method, [], {"extra": {"flat": True}})
             if method == "pool.query":
                 return [{**pool, "status": "ONLINE", "size": 0} for pool in nas.call(method)]
@@ -724,8 +988,13 @@ def main():
 
     exporter.connect = Read
     lines = [line for line in exporter.collect() if not line.startswith("#")]
-    assert f'truenas_dataset_quota_bytes{{dataset="backup-pool/media"}} {float(100 * GiB)}' in lines, lines
-    assert f'truenas_dataset_used_bytes{{dataset="backup-pool/media"}} {float(60 * GiB)}' in lines
+    assert f'truenas_dataset_quota_bytes{{dataset="backup-pool/media"}} {float(25 * GiB)}' in lines, lines
+    assert f'truenas_dataset_used_bytes{{dataset="backup-pool/media"}} {float(20 * GiB)}' in lines
+    # Garage's live datasets: their refquota and what their snapshots hold (TrueNASSnapshotSpaceLarge), nothing else.
+    assert f'truenas_dataset_refquota_bytes{{dataset="fast-pool/garage/data"}} {float(120 * GiB)}' in lines, lines
+    assert f'truenas_dataset_snapshots_used_bytes{{dataset="fast-pool/garage/data"}} {float(3 * GiB)}' in lines, lines
+    assert {line.split('"')[1] for line in lines if line.startswith("truenas_dataset_snapshots_used_bytes")} == {
+        "fast-pool/garage/data", "fast-pool/garage/meta", "fast-pool/garage/metadata-snapshots"}
     assert 'truenas_dataset_available_bytes{dataset="backup-pool"} ' + str(float(899 * GiB)) in lines
     assert {line.split('"')[1] for line in lines if line.startswith("truenas_dataset_quota_bytes")} == {
         "backup-pool/backups/penpot-assets", "backup-pool/backups/garage", "backup-pool/media"}, (
@@ -747,7 +1016,14 @@ def main():
     assert 'truenas_replication_failed{name="garage-to-backup-pool"} 0.0' in lines
     replica = 'name="garage-to-backup-pool",target="backup-pool/backups/garage/fast-pool-garage"'
     assert f"truenas_replication_destination_snapshots{{{replica}}} 2.0" in lines, lines
-    assert f"truenas_replication_destination_held_snapshots{{{replica}}} 1.0" in lines, lines
+    assert f"truenas_replication_destination_held_snapshots{{{replica}}} 1.0" in lines, "the guard's own hold is not counted"
+    # The guard's hold on the newest snapshot of the replica and of its child: guarded. A sibling with a longer name
+    # (fast-pool-garage-other) is not a child. The child's newest losing its hold: unguarded.
+    assert exporter.GUARD_TAG == storage.GUARD_TAG
+    assert f"truenas_replication_destination_guarded{{{replica}}} 1.0" in lines, lines
+    snapshots[snapshots.index(next(s for s in snapshots if s["dataset"].endswith("fast-pool-garage/data")))]["holds"] = {"truenas": 1}
+    lines = [line for line in exporter.collect() if not line.startswith("#")]
+    assert f"truenas_replication_destination_guarded{{{replica}}} 0.0" in lines, lines
     assert "truenas_protection_collect_success 1.0" in lines
     # A call answered otherwise than documented costs the snapshot series only: the rest is still served.
     original = Read.call
@@ -769,7 +1045,8 @@ def main():
     print("PASS: allocation as decided, plan, create, update, idempotent re-read; shrink, quota below usage, block size,"
           " type, unknown pool, orphan and duplicate share refused before any write; nothing deleted; apply gated;"
           " used and quota exported for every dataset with a quota; owner set on empty datasets only, never recursively;"
-          " snapshot tasks and replications (#720) created and corrected, never deleted, unsafe replication options refused")
+          " snapshot tasks and replications (#720) created and corrected, never deleted, unsafe replication options refused;"
+          " the replica guard (a cron job) created and corrected, its command run on a fake zfs through seven failure scenarios")
 
 
 if __name__ == "__main__":

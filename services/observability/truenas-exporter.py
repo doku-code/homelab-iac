@@ -160,21 +160,35 @@ class Replicated:
     last = {}
 
 
+GUARD_TAG = "homelab-iac-guard"   # scripts/truenas-storage.py: the replica guard's ZFS hold (tests compare the two)
+
+
 def protection(session, metric):
     """Snapshot tasks and replications (#720), from query calls only."""
     tasks = session.call("pool.snapshottask.query")
     replications = session.call("replication.query")
-    wanted = sorted({t["dataset"] for t in tasks} | {r["target_dataset"] for r in replications if r.get("target_dataset")})
-    snapshots = session.call("pool.snapshot.query", [["dataset", "in", wanted]],
-                             {"select": ["dataset", "snapshot_name", "properties", "holds"],
-                              "extra": {"properties": ["creation"], "holds": True}}) if wanted else []
-    created, counted, held = {}, {}, {}
+    targets = sorted({r["target_dataset"] for r in replications if r.get("target_dataset")})
+    wanted = sorted({t["dataset"] for t in tasks} | set(targets))
+    options = {"select": ["dataset", "snapshot_name", "properties", "holds"], "extra": {"properties": ["creation"], "holds": True}}
+    snapshots = session.call("pool.snapshot.query", [["dataset", "in", wanted]], options) if wanted else []
+    for target in targets:   # the replica's children (data, meta, ...): the guard holds each one's newest snapshot
+        snapshots += [s for s in session.call("pool.snapshot.query", [["dataset", "^", f"{target}/"]], options)
+                      if s["dataset"].startswith(f"{target}/")]
+    created, counted, held, newest_tags = {}, {}, {}, {}
     for snapshot in snapshots:
-        counted[snapshot["dataset"]] = counted.get(snapshot["dataset"], 0) + 1
-        held[snapshot["dataset"]] = held.get(snapshot["dataset"], 0) + bool(snapshot.get("holds"))
+        dataset, tags = snapshot["dataset"], set(snapshot.get("holds") or {})
+        counted[dataset] = counted.get(dataset, 0) + 1
+        held[dataset] = held.get(dataset, 0) + bool(tags - {GUARD_TAG})
         stamp = when((snapshot.get("properties") or {}).get("creation"))
         if stamp is not None:
-            created.setdefault(snapshot["dataset"], []).append((snapshot["snapshot_name"], stamp))
+            created.setdefault(dataset, []).append((snapshot["snapshot_name"], stamp))
+            if stamp >= newest_tags.get(dataset, (-1, set()))[0]:
+                newest_tags[dataset] = (stamp, tags)
+
+    def guarded(target):
+        """1 when the newest snapshot of the replica and of each child carries the guard's hold; None without any."""
+        tree = [d for d in newest_tags if d == target or d.startswith(f"{target}/")]
+        return all(GUARD_TAG in newest_tags[d][1] for d in tree) if tree else None
 
     def newest(dataset, pattern=None):
         stamps = [s for name, s in created.get(dataset, []) if pattern is None or pattern.fullmatch(name)]
@@ -189,7 +203,7 @@ def protection(session, metric):
     metric("truenas_snapshot_task_failed", "1 when the task's last run ended in ERROR.",
            [(k, (t.get("state") or {}).get("state") == "ERROR") for k, t in keyed])
     states = ("PENDING", "RUNNING", "WAITING", "HOLD", "FINISHED", "ERROR")
-    samples = {"state": [], "failed": [], "success": [], "destination": [], "enabled": [], "count": [], "held": []}
+    samples = {"state": [], "failed": [], "success": [], "destination": [], "enabled": [], "count": [], "held": [], "guarded": []}
     for r in replications:
         state = r.get("state") or {}
         name = r["name"]
@@ -204,6 +218,8 @@ def protection(session, metric):
         samples["destination"].append((where, newest(r.get("target_dataset"))))
         samples["count"].append((where, counted.get(r.get("target_dataset"), 0)))
         samples["held"].append((where, held.get(r.get("target_dataset"), 0)))
+        if guarded(r.get("target_dataset")) is not None:
+            samples["guarded"].append((where, guarded(r.get("target_dataset"))))
     metric("truenas_replication_enabled", "1 when the replication is enabled.", samples["enabled"])
     metric("truenas_replication_state", "State of the replication's last run, as a label.", samples["state"])
     metric("truenas_replication_failed", "1 when the replication's last run ended in ERROR.", samples["failed"])
@@ -216,8 +232,11 @@ def protection(session, metric):
            "Snapshots on the destination's top dataset: a sudden drop is a forced receive after a rollback or a "
            "deletion on the source, or a deletion on the replica.", samples["count"])
     metric("truenas_replication_destination_held_snapshots",
-           "Snapshots on the destination's top dataset with a ZFS user hold (make garage-replica-hold): kept past "
-           "their retention until released.", samples["held"])
+           "Snapshots on the destination's top dataset with a ZFS user hold other than the guard's (make "
+           "garage-replica-hold): kept past their retention until released.", samples["held"])
+    metric("truenas_replication_destination_guarded",
+           f"1 when the newest snapshot of each dataset of the destination carries the guard's hold ({GUARD_TAG}): a "
+           "forced receive that would destroy it fails instead (no series before the first snapshot).", samples["guarded"])
 
 
 def collect():
@@ -241,8 +260,10 @@ def collect():
         metric("truenas_pool_size_bytes", "Raw size of the pool.", [({"pool": p["name"]}, p["size"]) for p in sized])
         metric("truenas_pool_allocated_bytes", "Space written in the pool.", [({"pool": p["name"]}, p["allocated"]) for p in sized])
         metric("truenas_pool_free_bytes", "Space left in the pool.", [({"pool": p["name"]}, p["free"]) for p in sized])
-        everything = session.call("pool.dataset.query", [], {"extra": {"flat": True, "properties": ["used", "available", "quota"]}})
+        everything = session.call("pool.dataset.query", [], {"extra": {"flat": True, "properties": [
+            "used", "available", "quota", "refquota", "usedbysnapshots"]}})
         quotas = {d["id"]: quota for d in everything if (quota := (d.get("quota") or {}).get("parsed"))}
+        refquotas = {d["id"]: value for d in everything if (value := (d.get("refquota") or {}).get("parsed"))}
         datasets = [d for d in everything if (d["id"].count("/") <= 1 or d["id"] in quotas) and d.get("used")]
         metric("truenas_dataset_used_bytes", "Space used by the dataset and what is under it, reservations included "
                "(pools, their first level and every dataset with a quota).",
@@ -251,6 +272,11 @@ def collect():
                [({"dataset": d["id"]}, d["available"]["parsed"]) for d in datasets])
         metric("truenas_dataset_quota_bytes", "Quota of the dataset (only datasets that have one).",
                [({"dataset": name}, quota) for name, quota in sorted(quotas.items())])
+        metric("truenas_dataset_refquota_bytes", "Refquota of the dataset: its own data, snapshots not counted (only "
+               "datasets that have one: Garage's live datasets, #720).", [({"dataset": n}, v) for n, v in sorted(refquotas.items())])
+        metric("truenas_dataset_snapshots_used_bytes", "Space only the dataset's snapshots hold (usedbysnapshots), for "
+               "the datasets with a refquota: what their snapshots take from the pool.",
+               [({"dataset": d["id"]}, (d.get("usedbysnapshots") or {}).get("parsed") or 0) for d in everything if d["id"] in refquotas])
         disks = session.call("disk.query", [], {"extra": {"pools": True}})
         metric("truenas_disk_info", "Which device name and pool a disk identifier (WWN) of the Graphite metrics is.",
                [({"disk": d["name"], "disk_id": d.get("lunid") or "", "pool": d.get("pool") or ""}, 1) for d in disks])

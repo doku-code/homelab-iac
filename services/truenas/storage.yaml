@@ -37,11 +37,13 @@
 pools: [app-pool, backup-pool, fast-pool]
 
 datasets:
-  # backup-pool (899 GiB usable): 500 + 100 + 50 + 20 = 670 GiB promised by this file, plus the restore exercise's
-  # parent backup-pool/garage-restore (2 GiB quota, only while make garage-restore-exercise runs; not declared here):
-  # 670 + 2 = 672 GiB (74.7 %, under the 75 % ceiling of #726; 674 GiB on the pool with PBS's zvol metadata, 74.97 %),
-  # about 227 GiB not promised; nothing more fits under the ceiling without a decision (#733). Durable backups land here (storage policy, docs/architecture/backup-and-recovery.md): one dataset per copied service under
-  # backup-pool/backups.
+  # backup-pool (899 GiB usable): 500 + 25 + 50 + 25 = 600 GiB promised by this file (the reallocation decided on #743:
+  # media 100 -> 25, Garage's replica 25; Penpot's copy stays 50 until the checks #743 asks before lowering it), plus
+  # the restore exercise's parent backup-pool/garage-restore (2 GiB quota, only while make garage-restore-exercise
+  # runs; not declared here): 600 + 2 = 602 GiB (66.9 %, under the 75 % ceiling of #726; 604 GiB on the pool with PBS's
+  # zvol metadata, 67.2 %). Forgejo's copy (80 GiB) and the configuration copy (8 GiB) of #743 come with their
+  # implementations, not before. Durable backups land here (storage policy, docs/architecture/backup-and-recovery.md):
+  # one dataset per copied service under backup-pool/backups.
   - name: backup-pool/pbs-datastore
     type: volume
     volsize: 500GiB
@@ -55,7 +57,7 @@ datasets:
 
   - name: backup-pool/media
     type: filesystem
-    quota: 100GiB
+    quota: 25GiB               # #743 (was 100 GiB; 2.8 GiB used): the tool refuses a quota below what is used
     recordsize: 1M             # installation images and templates: large files read sequentially
     compression: LZ4
     comments: Shared Proxmox installation media over NFS (TASK-067)
@@ -79,12 +81,12 @@ datasets:
     comments: Copy of Penpot's assets bucket (#685)
     owner: {user: 65534, group: 65534, mode: "0700"}   # nobody:nogroup, the share's mapall and the job's uid
 
-  # Garage's replica (#720, the operator's decision on #737: 20 GiB, provisional until the capacity budget #733). The
+  # Garage's replica (#720; 25 GiB, the operator's decision on #743: the PostgreSQL repository grew 0.33 GiB a day). The
   # replication garage-to-backup-pool below receives fast-pool/garage into the child fast-pool-garage, which it
   # creates; this parent only holds the quota over the replica and its snapshots, so a receive never rewrites it.
   - name: backup-pool/backups/garage
     type: filesystem
-    quota: 20GiB
+    quota: 25GiB
     compression: LZ4
     comments: Garage's replica, written by the replication garage-to-backup-pool (#720)
 
@@ -94,7 +96,12 @@ datasets:
   # 48 hourly and 35 daily ZFS snapshots (35 days of deleted blocks on data, about 83 full copies of the metadata
   # database on metadata-snapshots), and the snapshots the replication holds while it fails, would turn into write
   # errors in production Garage. A refquota caps only the live data; the snapshots take room from fast-pool itself
-  # (TrueNASPoolFilling), and Garage reports the room under its refquota (GarageAlmostFull).
+  # (TrueNASPoolFilling), and Garage reports the room under its refquota (GarageAlmostFull). The production safeguard
+  # removed, written down as #720's review asks: the quota on data (120 GiB) and meta (10 GiB). Kept: the same figures
+  # as refquota, so Garage's own writes are capped exactly as before; what is no longer capped per dataset is the room
+  # its snapshots take, which is bounded by their retention (48 h, 35 d), by fast-pool's capacity and watched by
+  # TrueNASSnapshotSpaceLarge and TrueNASPoolFilling. A backup failure (the replication failing, its snapshots held)
+  # can fill fast-pool slowly, never stop Garage's writes under its refquota (docs/guides/garage.md, "Failures").
   - name: fast-pool/garage
     type: filesystem
     compression: LZ4
@@ -228,7 +235,11 @@ snapshot_tasks:
 # incremental receive destroys the destination's snapshots newer than its base. After a rollback of the source, or a
 # deletion of its newest snapshots, the next run destroys their copies here (the reference doc, "Receive"). Hold the
 # replica first (make garage-replica-hold: a held snapshot makes that run fail instead), as docs/guides/garage.md
-# says before any rollback; TrueNASReplicaSnapshotsDropped reports a loss after the fact.
+# says before any rollback; TrueNASReplicaSnapshotsDropped reports a loss after the fact. Standing protection: every
+# replication gets its guard from the tool (a cron job on TrueNAS, every 5 minutes, holding the newest snapshot of
+# each dataset of the replica with the tag homelab-iac-guard, scripts/truenas-storage.py): a forced receive that would
+# destroy the newest copy fails and destroys nothing, so the replication stops and reports (TrueNASReplicationFailed)
+# until the operator decides (docs/guides/garage.md, "Before a rollback"); TrueNASReplicaUnguarded when it lapses.
 replications:
   - name: garage-to-backup-pool
     source: fast-pool/garage

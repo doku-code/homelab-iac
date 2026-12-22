@@ -400,6 +400,23 @@ groups:
         for: 3d
         labels: {severity: warning}
         annotations: {summary: "{{ $value }} snapshots of {{ $labels.target }} have been held for three days and no longer expire: make garage-replica-release once the rollback or recovery is over"}
+      # The guard (scripts/truenas-storage.py, a cron job on TrueNAS every 5 minutes) holds the replica's newest snapshot
+      # of each dataset, so that a forced receive after a rollback fails instead of destroying copies. Without it, the
+      # next rollback on the source destroys recovery points silently. 30 minutes: six runs missed, or the cron job
+      # disabled (the replication's "Before a rollback" step) and forgotten.
+      - alert: TrueNASReplicaUnguarded
+        expr: 'truenas_replication_destination_guarded{job="truenas"} == 0'
+        for: 30m
+        labels: {severity: critical}
+        annotations: {summary: "The newest snapshot of {{ $labels.target }} is not held by the guard: a rollback on the source would destroy its newer copies (the cron job homelab-iac replica guard, make truenas-storage-plan)"}
+      # Garage's live datasets are capped by refquota (their own data): their snapshots take room from fast-pool itself.
+      # Snapshots holding more than the live cap, and over 10 GiB, mean heavy churn or snapshots kept past their
+      # retention (the replication failing with hold_pending_snapshots): fast-pool fills before Garage notices.
+      - alert: TrueNASSnapshotSpaceLarge
+        expr: 'truenas_dataset_snapshots_used_bytes{job="truenas"} > truenas_dataset_refquota_bytes{job="truenas"} and truenas_dataset_snapshots_used_bytes{job="truenas"} > 10737418240'
+        for: 1h
+        labels: {severity: warning}
+        annotations: {summary: "The snapshots of {{ $labels.dataset }} hold {{ $value | humanize1024 }}B, more than its refquota: is the replication failing (TrueNASReplicationFailed)? fast-pool fills, Garage does not"}
       # What the storage file declares and TrueNAS does not have (not applied yet, or removed by hand): both fire until
       # the lead applies the file. tests/observability.py keeps the names and the count equal to the file's.
       - alert: TrueNASReplicationMissing
