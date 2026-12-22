@@ -21,7 +21,7 @@ dateCreated: '2026-12-20T00:00:00.000Z'
 
 # Penpot
 
-> **ID:** GUIDE-penpot · **Type:** guide · **Status:** current · **Updated:** 2026-12-22 · **Source:** Homelab/homelab-iac · commit [53a794e9a199](https://git.doku-lab.net/Homelab/homelab-iac/src/commit/53a794e9a199692b5816f5e708c5b61c599ed957/docs/guides/penpot.md) · `docs/guides/penpot.md` · [on main](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/docs/guides/penpot.md)
+> **ID:** GUIDE-penpot · **Type:** guide · **Status:** current · **Updated:** 2026-12-22 · **Source:** Homelab/homelab-iac · commit [ddd1dd78ac96](https://git.doku-lab.net/Homelab/homelab-iac/src/commit/ddd1dd78ac96ef0387a0111c637000f769c1b2c8/docs/guides/penpot.md) · `docs/guides/penpot.md` · [on main](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/docs/guides/penpot.md)
 >
 > **Related:** [ADR-011: k3s first, Argo CD for GitOps, Headlamp for administration](/docs/decisions/adr-011-k3s-first-argocd-headlamp) · [ADR-017: Authentik is the single sign-on of the platform, declared in Git, never a bootstrap dependency](/docs/decisions/adr-017-authentik-is-the-single-sign-on-of-the-platform-declared-in) · [ADR-021: autonomous engineering program, standing authorization and repository organizations](/docs/decisions/adr-021-autonomous-engineering-program-standing-authorization-approv) · [ADR-023: data services — PostgreSQL first, Garage for S3, central caches and brokers, explicit exceptions](/docs/decisions/adr-023-data-services-postgresql-first-on-the-shared-cluster-garage) · [OpenProject Community Edition](/docs/guides/openproject) · [Garage](/docs/guides/garage) · [PostgreSQL backups](/docs/guides/postgresql-backups) · [Penpot project onboarding](/docs/guides/penpot-project-onboarding)
 
@@ -220,13 +220,13 @@ the start-up on our versions, not the migration of the existing data; the backup
 
 ## Resources
 
-Requests are low to fit the compute slot's budget (`services/scheduling/placement.yaml`, 1696 MiB for this
+Requests are low to fit the compute slot's budget (`services/scheduling/placement.yaml`, 2208 MiB for this
 application). Limits are what a burst (an export, an import of a large file) may take. The exporter's figures are the
 operator's decision on #724 (#736), made once NetBox and Windmill left k3s-server-02:
 
 | Component | Requests | Limits |
 |---|---|---|
-| backend | 512 Mi | 2 Gi |
+| backend | 1 Gi | 3 Gi (heap `-Xms512m -Xmx1792m`) |
 | exporter | 1 Gi | 2 Gi |
 | frontend | 64 Mi | 256 Mi |
 | MCP server | 64 Mi | 256 Mi |
@@ -234,6 +234,20 @@ operator's decision on #724 (#736), made once NetBox and Windmill left k3s-serve
 | admin console | 0 replicas | — |
 
 One replica each: an update or a node failure makes Penpot unavailable for a minute.
+
+### Backend heap
+
+The backend's heap is set explicitly through `JVM_OPTS` (`backend.extraEnvs`; the image's `run.sh` appends it to the
+`java` command). Without it the JVM takes a quarter of the container limit: 512 MiB at 2 GiB. A save decodes the file,
+applies the changes, validates and re-encodes the whole file in memory, so large saves on a large file then failed with
+`java.lang.OutOfMemoryError: Java heap space`, which the client sees as HTTP 500 on `update-file`, a read-only editor
+and lost pending changes (#754, 2026-12-22). The container was never short of memory: this is not a kernel OOM kill.
+
+- Check the effective heap in the running process, not in the values:
+  `kubectl -n penpot exec deploy/penpot-backend -- jcmd 1 GC.heap_info` and `jcmd 1 VM.flags` (`MaxHeapSize`).
+- The limit is the heap plus what the JVM uses outside it (about 0.7 GiB observed) plus a margin; `tests/penpot.py`
+  refuses a limit with less than 768 MiB above `-Xmx`. Raise both together.
+- Never add a heap dump on OutOfMemoryError: a dump holds design content.
 
 ### Exporter settings
 

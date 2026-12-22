@@ -14,7 +14,7 @@ dateCreated: '2026-12-13T00:00:00.000Z'
 
 # k3s node preferences and the return to the preferred node
 
-> **ID:** GUIDE-k3s-node-preferences-and-the-return-to-the-preferred-node · **Type:** guide · **Status:** current · **Updated:** 2026-12-21 · **Source:** Homelab/homelab-iac · commit [7d69c235f977](https://git.doku-lab.net/Homelab/homelab-iac/src/commit/7d69c235f977e42c32c45ca69c6666fa3fa541fa/docs/guides/k3s-node-preferences-and-the-return-to-the-preferred-node.md) · `docs/guides/k3s-node-preferences-and-the-return-to-the-preferred-node.md` · [on main](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/docs/guides/k3s-node-preferences-and-the-return-to-the-preferred-node.md)
+> **ID:** GUIDE-k3s-node-preferences-and-the-return-to-the-preferred-node · **Type:** guide · **Status:** current · **Updated:** 2026-12-21 · **Source:** Homelab/homelab-iac · commit [ddd1dd78ac96](https://git.doku-lab.net/Homelab/homelab-iac/src/commit/ddd1dd78ac96ef0387a0111c637000f769c1b2c8/docs/guides/k3s-node-preferences-and-the-return-to-the-preferred-node.md) · `docs/guides/k3s-node-preferences-and-the-return-to-the-preferred-node.md` · [on main](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/docs/guides/k3s-node-preferences-and-the-return-to-the-preferred-node.md)
 >
 > **Related:** [Kubernetes descheduler 0.37.0: node affinity plugin, evictor and limits](/docs/reference/external/kubernetes-descheduler-0-37-0-node-affinity-plugin-evictor-a) · [ADR-011: k3s first, Argo CD for GitOps, Headlamp for administration](/docs/decisions/adr-011-k3s-first-argocd-headlamp) · [ADR-021: autonomous engineering program, standing authorization and repository organizations](/docs/decisions/adr-021-autonomous-engineering-program-standing-authorization-approv)
 
@@ -48,7 +48,7 @@ issue](../issues/bursts-of-full-size-frames-are-lost-on-the-way-into-the-inte.md
 descheduler returns what runs on `k3s-server-01` there. The workloads' affinity blocks are unchanged. `k3s-server-02`
 then carried both homes, the case the budgets were sized for (the other main node away), until it had no room left:
 since #736 NetBox and Windmill are relieved to the two buffer nodes ([Relief](#relief)), and `k3s-server-02` holds
-5008 + 1968 MiB of requests on 12 GB. Renovate's run cannot land beside OpenProject's web pod
+5008 + 2480 MiB of requests on 12 GB. Renovate's run cannot land beside OpenProject's web pod
 and goes to a buffer. To end it: set `slot: compute` back on that line, merge, then run `make k3s-cluster-configure` so the role
 relabels the node.
 
