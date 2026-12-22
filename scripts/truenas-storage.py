@@ -83,12 +83,24 @@ GUARD_PREFIX = "homelab-iac replica guard: "
 GUARD_SCHEDULE = {"minute": "*/5", "hour": "*", "dom": "*", "month": "*", "dow": "*"}
 GUARD_FIELDS = ("user", "command", "schedule", "stdout", "stderr", "enabled")
 ZFS = "/usr/sbin/zfs"
+ZPOOL = "/usr/sbin/zpool"
+FLOCK = "/usr/bin/flock"
+# One lock per replica (its target, / as _): a run still going when the next starts makes the next one end at once.
+GUARD_LOCK = "/run/homelab-iac-guard-@NAME@.lock"
 DATASET_NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.:-]*(/[A-Za-z0-9][A-Za-z0-9_.:-]*)+")
-# One line (TrueNAS removes newlines and runs `sudo -H -u root sh -c '<command> > /dev/null'`): per dataset of the
-# replica, its snapshots oldest first (createtxg); the newest gets the tag unless it has it, then every older one that
-# has it is released. Hold before release: a moment with two held, never one with none. A replica not received yet is
-# skipped silently; any zfs failure ends the run non-zero (TrueNAS marks the job failed and mails its stderr).
+# One line (TrueNAS removes newlines and runs `sudo -H -u root sh -c '<command> > /dev/null'`). First, without
+# waiting: the replica's lock (flock -n; held by a run still going, this one ends at once, exit 0: runs never pile up
+# or overlap), then the destination pool's health (zpool list, which answers on a suspended pool where zfs hold and
+# release would block): anything but ONLINE or DEGRADED ends the run at once, exit 0, a line on stdout (hidden), since
+# the pool's own state is alerted (TrueNASPoolUnhealthy) and a mail every 5 minutes would say nothing more. Then per
+# dataset of the replica, its snapshots oldest first (createtxg); the newest gets the tag unless it has it, then every
+# older one that has it is released. Hold before release: a moment with two held, never one with none. A replica not
+# received yet is skipped silently; any zfs or zpool failure ends the run non-zero (TrueNAS marks the job failed and
+# mails its stderr).
 GUARD_TEMPLATE = (
+    "exec 9>@LOCK@ && @FLOCK@ -n 9 || exit 0; "
+    "h=$(@ZPOOL@ list -H -o health @POOL@) || exit 1; "
+    "case \"$h\" in ONLINE|DEGRADED) ;; *) echo \"guard skipped: @POOL@ is $h\"; exit 0;; esac; "
     "z=@ZFS@; t=@TAG@; $z list -H -o name -t filesystem -r @TARGET@ 2>/dev/null | while read -r f; do "
     "s=$($z list -H -o name -t snapshot -s createtxg -d 1 \"$f\") || exit 1; [ -n \"$s\" ] || continue; "
     "n=$(printf '%s\\n' \"$s\" | tail -n 1); "
@@ -259,7 +271,10 @@ def guard_command(target):
     """The guard's command for the replica `target` (GUARD_TEMPLATE)."""
     if not DATASET_NAME.fullmatch(str(target)):
         raise Invalid(f"{target!r}: not a dataset name the guard can name in a shell command")
-    return GUARD_TEMPLATE.replace("@ZFS@", ZFS).replace("@TAG@", GUARD_TAG).replace("@TARGET@", target)
+    lock = GUARD_LOCK.replace("@NAME@", target.replace("/", "_"))
+    return (GUARD_TEMPLATE.replace("@LOCK@", lock).replace("@FLOCK@", FLOCK).replace("@ZPOOL@", ZPOOL)
+            .replace("@POOL@", target.split("/")[0]).replace("@ZFS@", ZFS).replace("@TAG@", GUARD_TAG)
+            .replace("@TARGET@", target))
 
 
 def guard_job(rep):

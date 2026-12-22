@@ -11,6 +11,7 @@ import importlib.util
 import io
 import os
 import re
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -470,13 +471,35 @@ json.dump(state, open(path, "w"))
         import json
         self.path.write_text(json.dumps(state))
 
-    def guard(self, target):
-        """Runs the tool's command as TrueNAS does (`sh -c`, newlines removed), with this fake for /usr/sbin/zfs."""
+    def guard(self, target, health="ONLINE", stdout=False):
+        """Runs the tool's command as TrueNAS does (`sh -c`, newlines removed, stdout to /dev/null), with this fake for
+        /usr/sbin/zfs, a fake zpool answering `health` (None: the pool cannot be read), the lock in this directory and
+        flock where the system has it (otherwise a stand-in that takes the lock as `flock -n` would)."""
         command = storage.guard_command(target).replace("\n", "")
         assert command.count(storage.ZFS) == 1, "one place names zfs: the variable z"
-        result = subprocess.run(["sh", "-c", command.replace(storage.ZFS, str(self.binary)) + " > /dev/null"],
+        pool = target.split("/")[0]
+        zpool = self.directory / "zpool"
+        answer = f"print({health!r})" if health else "sys.exit(\"cannot open '%s': no such pool\" % sys.argv[-1])"
+        zpool.write_text(f"#!{sys.executable}\nimport sys\nassert sys.argv[1:] == ['list', '-H', '-o', 'health', {pool!r}], sys.argv\n{answer}\n")
+        zpool.chmod(0o755)
+        lock = storage.GUARD_LOCK.replace("@NAME@", target.replace("/", "_"))
+        assert command.count(lock) == 1 and command.count(storage.ZPOOL) == 1 and command.count(storage.FLOCK) == 1
+        flock = shutil.which("flock") or str(self.stand_in_flock())
+        command = (command.replace(lock, str(self.lock(target))).replace(storage.FLOCK, flock)
+                   .replace(storage.ZPOOL, str(zpool)).replace(storage.ZFS, str(self.binary)))
+        result = subprocess.run(["sh", "-c", command + ("" if stdout else " > /dev/null")],
                                 env={**os.environ, "FAKE_ZFS": str(self.path)}, capture_output=True, text=True)
-        return result.returncode, result.stderr
+        return (result.returncode, result.stderr) + ((result.stdout,) if stdout else ())
+
+    def lock(self, target):
+        return self.directory / f"guard-{target.replace('/', '_')}.lock"
+
+    def stand_in_flock(self):
+        path = self.directory / "flock"
+        path.write_text(f"#!{sys.executable}\nimport fcntl, sys\nassert sys.argv[1:] == ['-n', '9']\n"
+                        "try:\n    fcntl.flock(9, fcntl.LOCK_EX | fcntl.LOCK_NB)\nexcept OSError:\n    sys.exit(1)\n")
+        path.chmod(0o755)
+        return path
 
 
 def replicate(source, destination, target, now=None):
@@ -611,6 +634,38 @@ def test_guard_scenarios():
         zfs.binary.write_text(f"#!{sys.executable}\n{broken}")
         code, err = zfs.guard(target)
         assert code != 0 and "suspended" in err, (code, err)
+        zfs.binary.write_text(f"#!{sys.executable}\n{FakeZFS.SCRIPT}")
+
+        # Review 1990, finding 1: the destination pool unavailable (SUSPENDED, FAULTED, UNAVAIL: zfs hold and release
+        # would block): the run ends at once, exit 0, before any zfs call, one line on stdout (hidden by TrueNAS);
+        # TrueNASPoolUnhealthy says it. DEGRADED still guards. A pool zpool cannot read: exit 1 (the job marked failed).
+        calls = Path(directory) / "zfs-called"
+        trap = f"#!{sys.executable}\nopen({str(calls)!r}, 'a').write('called\\n')\nimport sys\nsys.exit(3)\n"
+        saved = zfs.binary.read_text()
+        zfs.binary.write_text(trap)
+        for health in ("SUSPENDED", "FAULTED", "UNAVAIL", "OFFLINE", "REMOVED"):
+            code, err, out = zfs.guard(target, health=health, stdout=True)
+            assert (code, err, out) == (0, "", f"guard skipped: backup-pool is {health}\n"), (health, code, err, out)
+        assert not calls.exists(), "no zfs call on an unavailable pool"
+        code, err = zfs.guard(target, health=None)
+        assert code == 1 and "no such pool" in err and not calls.exists(), (code, err)
+        zfs.binary.write_text(saved)
+        state = zfs.load()
+        state[target][-1]["holds"] = []
+        zfs.save(state)
+        assert zfs.guard(target, health="DEGRADED") == (0, "") and storage.GUARD_TAG in zfs.load()[target][-1]["holds"]
+        # Two runs never overlap: while one holds the replica's lock, the next ends at once (exit 0), no zfs call.
+        import fcntl
+        zfs.binary.write_text(trap)
+        with open(zfs.lock(target), "w") as held_lock:
+            fcntl.flock(held_lock, fcntl.LOCK_EX)
+            assert zfs.guard(target) == (0, "") and not calls.exists(), "a second run while the first holds the lock"
+        zfs.guard(target)
+        assert calls.exists(), "the lock released: the next run reaches zfs again"
+        zfs.binary.write_text(saved)
+        # Each replica has its own lock, under /run.
+        other = storage.guard_command("backup-pool/backups/other/x")
+        assert "/run/homelab-iac-guard-backup-pool_backups_other_x.lock" in other and "/run/homelab-iac-guard-backup-pool_backups_garage" not in other
     # The command names its target only through the tool, after the name is checked.
     for bad in ("backup-pool/x; rm -rf /", "backup-pool/$(id)", "noslash", "backup-pool/a b"):
         try:
@@ -858,6 +913,20 @@ def main():
     refused(nas, document, "fast-pool/garage/data: refquota 120.0 GiB would be below the 130.0 GiB already used")
     nas.datasets["fast-pool/garage/data"]["usedbydataset"] = prop(1 * GiB)
     set_prop(nas.datasets["fast-pool/garage/data"], "refquota", 120 * GiB)
+    # A quota (snapshots included in `used`), here the media's, lowered from 100 to 25 GiB by #743: refused while more
+    # than 25 GiB is used (review 1990, finding 9).
+    used_before = nas.datasets["backup-pool/media"].get("used")
+    nas.datasets["backup-pool/media"]["used"] = prop(30 * GiB)
+    set_prop(nas.datasets["backup-pool/media"], "quota", 100 * GiB)
+    refused(nas, document, "backup-pool/media: quota 25.0 GiB would be below the 30.0 GiB already used")
+    nas.datasets["backup-pool/media"]["used"] = prop(25 * GiB)
+    code, out = run(storage.cmd_plan, nas, document)
+    assert "backup-pool/media: quota 25.0 GiB would be below" not in out and "quota: 100.0 GiB -> 25.0 GiB" in out, out
+    if used_before is None:
+        nas.datasets["backup-pool/media"].pop("used")
+    else:
+        nas.datasets["backup-pool/media"]["used"] = used_before
+    set_prop(nas.datasets["backup-pool/media"], "quota", 25 * GiB)
     set_prop(nas.datasets["fast-pool/vms/pbs-os"], "volblocksize", "8K")
     refused(nas, document, "fast-pool/vms/pbs-os: volblocksize 8K -> 16K: fixed at creation")
     set_prop(nas.datasets["fast-pool/vms/pbs-os"], "volblocksize", "16K")
@@ -937,6 +1006,7 @@ def main():
     run(storage.cmd_apply, nas, document)
     nas.datasets["backup-pool/media"]["used"] = prop(20 * GiB)
     nas.datasets["fast-pool/garage/data"]["usedbysnapshots"] = prop(3 * GiB)
+    nas.datasets["fast-pool/garage/data"]["usedbydataset"] = prop(4 * GiB)
     answers = {"system.info": {"version": "TrueNAS-25.10.7"}, "disk.query": [], "disk.temperatures": {}, "app.query": [], "alert.list": []}
     # Snapshots as pool.snapshot.query answers with extra.properties ["creation"] (rawvalue: epoch seconds); the
     # replication's last run FINISHED at a {"$date": ms}, as the middleware serializes a datetime.
@@ -970,14 +1040,11 @@ def main():
             if method == "pool.snapshot.query":
                 ((filters,), options) = params
                 assert options["extra"] == {"properties": ["creation"], "holds": True} and "holds" in options["select"], params
-                if filters[1] == "^":   # the replica's children, by prefix (the middleware's startswith operator)
-                    assert filters == ["dataset", "^", "backup-pool/backups/garage/fast-pool-garage/"], params
-                    return [s for s in snapshots if s["dataset"].startswith(filters[2])]
-                assert filters[:2] == ["dataset", "in"], params
-                assert "backup-pool/backups/garage/fast-pool-garage" in filters[2] and "tank/forgejo_repos" in filters[2]
-                return [s for s in snapshots if s["dataset"] in filters[2]]
+                assert filters[:2] == ["dataset", "="], f"one dataset per call (review 1990): {params}"
+                queried.append(filters[2])
+                return [s for s in snapshots if s["dataset"] == filters[2]]
             if method == "pool.dataset.query":
-                assert params[1]["extra"]["properties"] == ["used", "available", "quota", "refquota", "usedbysnapshots"], params
+                assert params[1]["extra"]["properties"] == ["used", "available", "quota", "refquota", "usedbysnapshots", "usedbydataset"], params
                 return nas.call(method, [], {"extra": {"flat": True}})
             if method == "pool.query":
                 return [{**pool, "status": "ONLINE", "size": 0} for pool in nas.call(method)]
@@ -987,12 +1054,23 @@ def main():
             pass
 
     exporter.connect = Read
+    queried = []
+    # The replica's child, as pool.dataset.query lists it (the fake NAS holds only the file's datasets).
+    nas.datasets["backup-pool/backups/garage/fast-pool-garage/data"] = {**nas.datasets["backup-pool/backups/garage"],
+                                                                         "id": "backup-pool/backups/garage/fast-pool-garage/data",
+                                                                         "quota": prop(0), "refquota": prop(0)}
     lines = [line for line in exporter.collect() if not line.startswith("#")]
+    assert len(queried) == len(set(queried)) and {"backup-pool/backups/garage/fast-pool-garage",
+            "backup-pool/backups/garage/fast-pool-garage/data", "tank/forgejo_repos", "fast-pool/garage"} <= set(queried), queried
+    assert "backup-pool/backups/garage/fast-pool-garage-other" not in queried, "a sibling is not a child"
     assert f'truenas_dataset_quota_bytes{{dataset="backup-pool/media"}} {float(25 * GiB)}' in lines, lines
     assert f'truenas_dataset_used_bytes{{dataset="backup-pool/media"}} {float(20 * GiB)}' in lines
     # Garage's live datasets: their refquota and what their snapshots hold (TrueNASSnapshotSpaceLarge), nothing else.
     assert f'truenas_dataset_refquota_bytes{{dataset="fast-pool/garage/data"}} {float(120 * GiB)}' in lines, lines
     assert f'truenas_dataset_snapshots_used_bytes{{dataset="fast-pool/garage/data"}} {float(3 * GiB)}' in lines, lines
+    assert f'truenas_dataset_live_bytes{{dataset="fast-pool/garage/data"}} {float(4 * GiB)}' in lines, lines
+    assert {line.split('"')[1] for line in lines if line.startswith("truenas_dataset_live_bytes")} == {
+        "fast-pool/garage/data", "fast-pool/garage/meta", "fast-pool/garage/metadata-snapshots"}
     assert {line.split('"')[1] for line in lines if line.startswith("truenas_dataset_snapshots_used_bytes")} == {
         "fast-pool/garage/data", "fast-pool/garage/meta", "fast-pool/garage/metadata-snapshots"}
     assert 'truenas_dataset_available_bytes{dataset="backup-pool"} ' + str(float(899 * GiB)) in lines
@@ -1046,7 +1124,7 @@ def main():
           " type, unknown pool, orphan and duplicate share refused before any write; nothing deleted; apply gated;"
           " used and quota exported for every dataset with a quota; owner set on empty datasets only, never recursively;"
           " snapshot tasks and replications (#720) created and corrected, never deleted, unsafe replication options refused;"
-          " the replica guard (a cron job) created and corrected, its command run on a fake zfs through seven failure scenarios")
+          " the replica guard (a cron job) created and corrected, its command run on a fake zfs through seven failure scenarios, skipped on an unavailable destination pool and while a run holds its lock")
 
 
 if __name__ == "__main__":

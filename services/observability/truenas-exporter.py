@@ -163,17 +163,20 @@ class Replicated:
 GUARD_TAG = "homelab-iac-guard"   # scripts/truenas-storage.py: the replica guard's ZFS hold (tests compare the two)
 
 
-def protection(session, metric):
-    """Snapshot tasks and replications (#720), from query calls only."""
+def protection(session, metric, datasets):
+    """Snapshot tasks and replications (#720), from query calls only. `datasets`: every dataset's name (the scrape's
+    pool.dataset.query), where the replicas' children (data, meta, ...) are found: the guard holds each one's newest.
+    One pool.snapshot.query per dataset with an `=` filter on it (review 1990): TrueNAS hands that one to zfs as the
+    dataset to list, where `in` or `^` lists every snapshot of the NAS and filters afterwards."""
     tasks = session.call("pool.snapshottask.query")
     replications = session.call("replication.query")
     targets = sorted({r["target_dataset"] for r in replications if r.get("target_dataset")})
-    wanted = sorted({t["dataset"] for t in tasks} | set(targets))
+    children = {d for d in datasets for target in targets if d.startswith(f"{target}/")}
+    wanted = sorted({t["dataset"] for t in tasks} | set(targets) | children)
     options = {"select": ["dataset", "snapshot_name", "properties", "holds"], "extra": {"properties": ["creation"], "holds": True}}
-    snapshots = session.call("pool.snapshot.query", [["dataset", "in", wanted]], options) if wanted else []
-    for target in targets:   # the replica's children (data, meta, ...): the guard holds each one's newest snapshot
-        snapshots += [s for s in session.call("pool.snapshot.query", [["dataset", "^", f"{target}/"]], options)
-                      if s["dataset"].startswith(f"{target}/")]
+    snapshots = []
+    for dataset in wanted:
+        snapshots += [s for s in session.call("pool.snapshot.query", [["dataset", "=", dataset]], options) if s["dataset"] == dataset]
     created, counted, held, newest_tags = {}, {}, {}, {}
     for snapshot in snapshots:
         dataset, tags = snapshot["dataset"], set(snapshot.get("holds") or {})
@@ -261,7 +264,7 @@ def collect():
         metric("truenas_pool_allocated_bytes", "Space written in the pool.", [({"pool": p["name"]}, p["allocated"]) for p in sized])
         metric("truenas_pool_free_bytes", "Space left in the pool.", [({"pool": p["name"]}, p["free"]) for p in sized])
         everything = session.call("pool.dataset.query", [], {"extra": {"flat": True, "properties": [
-            "used", "available", "quota", "refquota", "usedbysnapshots"]}})
+            "used", "available", "quota", "refquota", "usedbysnapshots", "usedbydataset"]}})
         quotas = {d["id"]: quota for d in everything if (quota := (d.get("quota") or {}).get("parsed"))}
         refquotas = {d["id"]: value for d in everything if (value := (d.get("refquota") or {}).get("parsed"))}
         datasets = [d for d in everything if (d["id"].count("/") <= 1 or d["id"] in quotas) and d.get("used")]
@@ -277,6 +280,9 @@ def collect():
         metric("truenas_dataset_snapshots_used_bytes", "Space only the dataset's snapshots hold (usedbysnapshots), for "
                "the datasets with a refquota: what their snapshots take from the pool.",
                [({"dataset": d["id"]}, (d.get("usedbysnapshots") or {}).get("parsed") or 0) for d in everything if d["id"] in refquotas])
+        metric("truenas_dataset_live_bytes", "Space the dataset's own live data takes (usedbydataset: what its refquota "
+               "counts), for the datasets with a refquota: what their snapshots are compared with.",
+               [({"dataset": d["id"]}, (d.get("usedbydataset") or {}).get("parsed") or 0) for d in everything if d["id"] in refquotas])
         disks = session.call("disk.query", [], {"extra": {"pools": True}})
         metric("truenas_disk_info", "Which device name and pool a disk identifier (WWN) of the Graphite metrics is.",
                [({"disk": d["name"], "disk_id": d.get("lunid") or "", "pool": d.get("pool") or ""}, 1) for d in disks])
@@ -289,7 +295,7 @@ def collect():
                [({"app": a["name"]}, bool(a.get("upgrade_available"))) for a in apps])
         # Isolated (#720): a call TrueNAS answers differently than documented costs these series only, never the rest.
         try:
-            protection(session, metric)
+            protection(session, metric, [d["id"] for d in everything])
             protected = 1
         except Exception as error:  # noqa: BLE001 - reported in a metric and the log, the other series still served
             print(f"snapshot and replication state failed: {type(error).__name__}: {error}", flush=True)

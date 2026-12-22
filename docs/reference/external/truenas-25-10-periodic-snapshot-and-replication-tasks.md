@@ -40,7 +40,7 @@ the NAS (the lead's plan is the first live call).
 | `replication.run(id, really_run)` | write (job) | not used by the tool: the replication runs after its snapshot tasks |
 | `pool.snapshot.hold(id, {recursive})` / `pool.snapshot.release(id, {recursive})` | write (SNAPSHOT_WRITE) | `make garage-replica-hold` / `garage-replica-release` (`scripts/garage-restore.py hold|release`): a ZFS user hold with the tag `truenas`; `release` removes **every** tag on the snapshot; `recursive` holds or releases the snapshot of the same name on each child [verified: middleware release/25.10.7 pool_/snapshot.py, zfs_/snapshot_actions.py] |
 | `pool.snapshot.query` with `extra.holds` | read | adds `holds {tag: …}` to a held snapshot (`{truenas: …}` for the API's own hold, `{homelab-iac-guard: …}` for the guard's); the exporter counts the replica's snapshots held by any tag but the guard's, and whether each dataset's newest carries the guard's |
-| `pool.snapshot.query` filter `["dataset", "^", "<replica>/"]` | read | the replica's children; `^` is `filter_list`'s startswith. With `extra.holds` or `extra.properties` the middleware lists every snapshot and filters afterwards (only a single `=` on dataset narrows the listing) [verified: release/25.10.7 zfs_/snapshot.py, utils/filter_list.py] |
+| `pool.snapshot.query` filter `["dataset", "=", "<dataset>"]` | read | the only filter that narrows the listing: with `extra.holds` or `extra.properties`, `in` or `^` (`filter_list`'s startswith) make the middleware list every snapshot of the NAS and filter afterwards. The exporter therefore makes one `=` call per dataset it watches, the replica's children taken from the scrape's `pool.dataset.query` (review 1990 of #720) [verified: release/25.10.7 zfs_/snapshot.py, utils/filter_list.py] |
 | `cronjob.query` / `cronjob.create(data)` / `cronjob.update(id, data)` | read / write (SYSTEM_CRON_WRITE) | the replication's guard, matched by its `description` (`homelab-iac replica guard: <name>`); never `.delete`. Fields: `enabled`, `stderr` (true: ignore it), `stdout` (true: ignore it), `schedule {minute, hour, dom, month, dow}`, `command`, `description`, `user`. Run by `midclt call cronjob.run <id>` from cron, as `sudo -H -u <user> sh -c '<command>'` with `PATH` set; newlines in the command are removed; what reaches the job's output (here stderr only) is mailed to the user and a non-zero exit fails the job [verified: release/25.10.7 api/v25_10_0/cronjob.py, plugins/cron.py, etc_files/cron.d/middlewared.mako] |
 
 ## pool.snapshottask.create
@@ -120,7 +120,10 @@ The fields the tool sends, and the value it fixes where the file has no say:
   base), so the guard never stops it; zettarepl's retention never meets the newest. After the loss of the source the
   newest copy of each dataset is kept past its lifetime. `pool.snapshot.release` (the API) removes every tag, the
   guard's included: the guard places it again at its next run, unless it is disabled first (the Garage guide's step
-  for an accepted loss). Only root can hold (no API key is involved).
+  for an accepted loss). Only root can hold (no API key is involved). Each run first takes the replica's lock without
+  waiting (`flock -n` on a file under `/run`; held: the run ends, exit 0) and reads the destination pool's health
+  (`zpool list -H -o health`): anything but ONLINE or DEGRADED ends the run, exit 0, before any `zfs` call, since a
+  hold or release on a suspended pool blocks and the 5-minute runs would pile up (review 1990 of #720).
 - **Snapshots taken on the destination** (a snapshot task on the replica, a manual snapshot) are newer than the base
   at the next run, so the forced receive destroys them every time. Never protect the replica that way.
 - **A source recreated or replaced** (same names, other GUIDs): `zfs send -i` from a base the destination does not

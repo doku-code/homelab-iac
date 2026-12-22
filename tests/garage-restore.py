@@ -36,7 +36,8 @@ class FakeTrueNAS:
         self.snapshots = snapshots if snapshots is not None else [
             {"dataset": f"{restore.REPLICA}/{c}", "snapshot_name": f"garage-hourly-2025-12-21_0{h}-00", "properties": creation(HOUR + (h - 7) * 3600)}
             for c in restore.CHILDREN for h in (6, 7)]
-        self.datasets, self.shares, self.calls, self.holds = {}, [], [], set()
+        # holds: {snapshot name: set of tags}, as ZFS keeps them (one hold per tag).
+        self.datasets, self.shares, self.calls, self.holds = {}, [], [], {}
 
     def call(self, method, *params):
         self.calls.append((method, params))
@@ -45,16 +46,21 @@ class FakeTrueNAS:
             if filters[:2] == ["dataset", "="]:   # hold and release: the replica's top dataset, with its holds
                 assert filters[2] == restore.REPLICA and options["extra"] == {"holds": True} and "holds" in options["select"]
                 names = sorted({s["snapshot_name"] for s in self.snapshots})
-                return [{"dataset": restore.REPLICA, "snapshot_name": n, **({"holds": {"truenas": 1}} if n in self.holds else {})}
-                        for n in names]
+                return [{"dataset": restore.REPLICA, "snapshot_name": n,
+                         **({"holds": {tag: 1 for tag in sorted(self.holds[n])}} if self.holds.get(n) else {})} for n in names]
             assert filters[:2] == ["dataset", "in"] and options["extra"] == {"properties": ["creation"]}
             return [s for s in self.snapshots if s["dataset"] in filters[2]]
         if method in ("pool.snapshot.hold", "pool.snapshot.release"):
             snapshot, options = params
             assert snapshot.startswith(restore.REPLICA + "@") and options == {"recursive": True}, params
             name = snapshot.split("@", 1)[1]
-            assert (name in self.holds) == (method == "pool.snapshot.release"), "only what needs it"
-            (self.holds.add if method == "pool.snapshot.hold" else self.holds.discard)(name)
+            tags = self.holds.setdefault(name, set())
+            if method == "pool.snapshot.hold":
+                assert "truenas" not in tags, "only what lacks the tag: ZFS refuses a tag held twice"
+                tags.add("truenas")
+            else:
+                assert tags, "only what is held"
+                tags.clear()   # pool.snapshot.release drops every tag
             return None
         if method == "pool.dataset.query":
             (flt,), options = params[0], params[1]
@@ -188,14 +194,17 @@ def test_prepare_and_cleanup():
 
 def test_hold_and_release():
     nas = FakeTrueNAS()
-    nas.holds.add("garage-hourly-2025-12-21_06-00")   # held already: not held twice
+    nas.holds["garage-hourly-2025-12-21_06-00"] = {"truenas"}              # held already: not held twice
+    nas.holds["garage-hourly-2025-12-21_07-00"] = {"homelab-iac-guard"}    # the guard's tag only: still held here
     code, out = quiet(restore.hold, nas)
-    assert code == 0 and nas.holds == {"garage-hourly-2025-12-21_06-00", "garage-hourly-2025-12-21_07-00"}, out
+    assert code == 0 and nas.holds == {"garage-hourly-2025-12-21_06-00": {"truenas"},
+                                       "garage-hourly-2025-12-21_07-00": {"homelab-iac-guard", "truenas"}}, out
     assert [c[1][0] for c in nas.calls if c[0] == "pool.snapshot.hold"] == [f"{restore.REPLICA}@garage-hourly-2025-12-21_07-00"]
     assert "TrueNASReplicationFailed" in out and "garage-replica-release" in out
     code, out = quiet(restore.release, nas)
-    assert code == 0 and not nas.holds, out
+    assert code == 0 and not any(nas.holds.values()), out
     assert len([c for c in nas.calls if c[0] == "pool.snapshot.release"]) == 2
+    assert "The guard's hold on the newest copy went too" in out, "release says it drops the guard's tag"
     assert quiet(restore.release, nas)[0] == 0, "nothing held: nothing to do"
     refused(restore.hold, FakeTrueNAS([]), expected="holds no snapshot")
     assert not [c for c in nas.calls if c[0] not in ("pool.snapshot.query", "pool.snapshot.hold", "pool.snapshot.release")]

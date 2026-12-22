@@ -90,8 +90,9 @@ datasets:
     compression: LZ4
     comments: Garage's replica, written by the replication garage-to-backup-pool (#720)
 
-  # fast-pool (928 GiB usable, one disk): 120 + 10 + 1 + 32 = 163 GiB capped or reserved here; the apps' datasets
-  # outside this file (Forgejo, Plex, Nextcloud, qbit-vpn, ix-apps) have no quota and share the rest.
+  # fast-pool (928 GiB usable, one disk): 120 + 10 + 1 + 32 (the PBS system disk's rollback copy, #746) = 163 GiB capped
+  # or reserved here; the apps' datasets outside this file (Forgejo, Plex, Nextcloud, qbit-vpn, ix-apps) have no quota
+  # and share the rest.
   # Garage's three datasets are capped by refquota, not quota (#720): a quota counts the dataset's snapshots, so the
   # 48 hourly and 35 daily ZFS snapshots (35 days of deleted blocks on data, about 83 full copies of the metadata
   # database on metadata-snapshots), and the snapshots the replication holds while it fails, would turn into write

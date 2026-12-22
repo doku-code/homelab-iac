@@ -387,12 +387,14 @@ groups:
       # A forced receive (zfs recv -F) destroys the replica's snapshots newer than its base: after a rollback or a
       # deletion of the source's newest snapshots (docs/guides/garage.md, "Before a rollback"), or a deletion on the
       # replica. Retention removes about as many as arrive (one an hour), so more than three fewer than in the last
-      # three hours is a loss of recovery points, not retention.
+      # three hours is a loss of recovery points, not retention. It also fires after an intended make
+      # garage-replica-release when the holds kept more than three expired snapshots: the replication's next run
+      # removes them at once; expected then, said in the summary.
       - alert: TrueNASReplicaSnapshotsDropped
         expr: 'max_over_time(truenas_replication_destination_snapshots{job="truenas"}[3h]) - truenas_replication_destination_snapshots{job="truenas"} > 3'
         for: 5m
         labels: {severity: critical}
-        annotations: {summary: "{{ $labels.target }} lost {{ $value }} snapshots within three hours: hold the replica (make garage-replica-hold) and find out why"}
+        annotations: {summary: "{{ $labels.target }} lost {{ $value }} snapshots within three hours: hold the replica (make garage-replica-hold) and find out why; expected once after make garage-replica-release (the expired snapshots the holds kept go at the next run)"}
       # Held snapshots never expire (zettarepl skips them): the replica's quota fills. Holds belong to a rollback or a
       # recovery in progress; three days is long enough for either.
       - alert: TrueNASReplicaHeld
@@ -410,13 +412,15 @@ groups:
         labels: {severity: critical}
         annotations: {summary: "The newest snapshot of {{ $labels.target }} is not held by the guard: a rollback on the source would destroy its newer copies (the cron job homelab-iac replica guard, make truenas-storage-plan)"}
       # Garage's live datasets are capped by refquota (their own data): their snapshots take room from fast-pool itself.
-      # Snapshots holding more than the live cap, and over 10 GiB, mean heavy churn or snapshots kept past their
-      # retention (the replication failing with hold_pending_snapshots): fast-pool fills before Garage notices.
+      # Compared with the live data, not the cap (review 1990 of #720: the cap is 120 GiB, the data 3.6 GiB in 2026-12):
+      # 35 days of retention on what was written and deleted (PostgreSQL's weekly fulls) can hold about as much as the
+      # live data; more than twice, and over 10 GiB, is heavy churn or snapshots kept past their retention (the
+      # replication failing with hold_pending_snapshots): fast-pool fills before Garage notices.
       - alert: TrueNASSnapshotSpaceLarge
-        expr: 'truenas_dataset_snapshots_used_bytes{job="truenas"} > truenas_dataset_refquota_bytes{job="truenas"} and truenas_dataset_snapshots_used_bytes{job="truenas"} > 10737418240'
+        expr: 'truenas_dataset_snapshots_used_bytes{job="truenas"} > 2 * truenas_dataset_live_bytes{job="truenas"} and truenas_dataset_snapshots_used_bytes{job="truenas"} > 10737418240'
         for: 1h
         labels: {severity: warning}
-        annotations: {summary: "The snapshots of {{ $labels.dataset }} hold {{ $value | humanize1024 }}B, more than its refquota: is the replication failing (TrueNASReplicationFailed)? fast-pool fills, Garage does not"}
+        annotations: {summary: "The snapshots of {{ $labels.dataset }} hold {{ $value | humanize1024 }}B, more than twice its live data: is the replication failing (TrueNASReplicationFailed)? fast-pool fills, Garage does not"}
       # What the storage file declares and TrueNAS does not have (not applied yet, or removed by hand): both fire until
       # the lead applies the file. tests/observability.py keeps the names and the count equal to the file's.
       - alert: TrueNASReplicationMissing

@@ -302,6 +302,10 @@ state: the metadata database (buckets, keys, object index, the node's identity a
   `TrueNASReplicaUnguarded` (critical) fires when a newest copy has gone unheld for 30 minutes;
   `TrueNASReplicaSnapshotsDropped` (critical) still reports a loss after the fact. The guard runs as root because
   only root can place ZFS holds on TrueNAS (no API key is involved); it releases only its own tag and removes nothing.
+  It never waits: a run still going holds the replica's lock (`flock -n`), and the next one ends at once, so runs never
+  overlap or pile up; and it reads the destination pool's health first (`zpool list`, which answers even on a
+  suspended pool where a hold would block): anything but ONLINE or DEGRADED ends the run at once, without an error
+  mail every 5 minutes, since `TrueNASPoolUnhealthy` already reports the pool.
   What each failure does: the table "Failures" below, and the offline scenarios in `tests/truenas-storage.py`.
 - **RPO** (designed; not shown until the restore exercise passes): about **1 h 15** from `backup-pool` after the loss
   of `fast-pool` (the newest copy is at most one hour plus the replication's run old; `TrueNASReplicaStale` fires at
@@ -340,11 +344,12 @@ A backup failure never stops Garage: no limit that counts snapshots or the repli
 | Failure | Production Garage | Seen by | What to do |
 |---|---|---|---|
 | The replication fails (`backup-pool` full, suspended, unplugged; a bug) | unaffected; the source keeps the snapshots not yet sent (`hold_pending_snapshots`), on `fast-pool` | `TrueNASReplicationFailed`, `TrueNASReplicaStale` (2 h) | repair the destination; the next run sends the backlog |
-| That failure lasts days | still unaffected under its refquota; `fast-pool` fills with the held snapshots | `TrueNASSnapshotSpaceLarge` (snapshots over the refquota and 10 GiB), `TrueNASPoolFilling` | repair the replication; if `fast-pool` nears full, the operator decides which source snapshots go (never the newest one the replica shares) |
+| That failure lasts days | still unaffected under its refquota; `fast-pool` fills with the held snapshots | `TrueNASSnapshotSpaceLarge` (snapshots over twice the live data and 10 GiB), `TrueNASPoolFilling` | repair the replication; if `fast-pool` nears full, the operator decides which source snapshots go (never the newest one the replica shares) |
 | A rollback or a deletion of the newest snapshots on `fast-pool` | as rolled back | `TrueNASReplicationFailed` (the guard's hold stops the receive) | "Before a rollback": the operator's decision |
 | The guard lapses (job disabled, failing) | unaffected | `TrueNASReplicaUnguarded` (30 min) | `make truenas-storage-plan`, then the apply |
 | Snapshot retention on `fast-pool` (48 h, 35 d) | none: only expired snapshots go, and snapshots never count against the refquota | `TrueNASSnapshotTaskFailed`, `TrueNASSnapshotStale` | repair the task |
 | Garage's data reaches its refquota | writes refused, Garage's own limit as with the quota before #720 | `GarageAlmostFull` (under 15 % free) | raise the refquota in the storage file |
+| `backup-pool` suspended or faulted | unaffected | `TrueNASPoolUnhealthy`, then `TrueNASReplicationFailed`; the guard skips its runs without failing | repair the pool; the guard resumes by itself |
 | The replica's quota fills | unaffected | `TrueNASQuotaFilling` (80 %), then `TrueNASReplicationFailed` | raise the quota (a decision) |
 | A restore exercise's clone left behind | unaffected; one replica snapshot pinned | the exercise's non-zero exit | `make garage-restore-cleanup` the same day |
 
@@ -446,7 +451,8 @@ Either one would make the replication's next run destroy the replica's copies of
    one-time local replication into its own dataset under `backup-pool/backups/garage` (the quota counts it).
 6. Only when the operator accepts losing them: disable the guard (TrueNAS → System → Advanced Settings → Cron Jobs,
    `homelab-iac replica guard: garage-to-backup-pool`), then `make garage-replica-release GARAGE_REPLICA_APPROVED=yes`
-   (every hold goes, the guard's too), then run the replication once (Run Now): it destroys the newer copies and
+   (every hold goes, the guard's too: `pool.snapshot.release` removes every tag; an enabled guard would put its
+   hold back within 5 minutes, hence disabling it first), then run the replication once (Run Now): it destroys the newer copies and
    continues from the rollback point. Then `make truenas-storage-plan` shows the guard disabled, and
    `make truenas-storage-apply TRUENAS_STORAGE_APPROVED=yes` enables it again.
 
@@ -546,11 +552,13 @@ values: the consumers' S3 keys live in the metadata and keep working.
   and `TrueNASSnapshotTasksMissing` (declared in the storage file, absent on TrueNAS: both fire until it is applied),
   `TrueNASProtectionUnread` (the exporter cannot read them; its other series are still served),
   `TrueNASReplicaSnapshotsDropped` (critical: more than three fewer snapshots on the replica than in the last three
-  hours, a forced receive after a rollback or a deletion), `TrueNASReplicaUnguarded` (critical: a newest copy without
+  hours, a forced receive after a rollback or a deletion; expected once after `make garage-replica-release`, when the
+  expired snapshots the holds kept go at the next run), `TrueNASReplicaUnguarded` (critical: a newest copy without
   the guard's hold for 30 minutes), `TrueNASReplicaHeld` (holds other than the guard's for three days: release them
   once the rollback or recovery is over), `TrueNASQuotaFilling` / `TrueNASQuotaNearlyFull` on
   `backup-pool/backups/garage`. Garage's live datasets have a refquota, not a quota: `GarageAlmostFull` watches their
-  room, `TrueNASSnapshotSpaceLarge` their snapshots (more than the refquota and over 10 GiB).
+  room, `TrueNASSnapshotSpaceLarge` their snapshots (more than twice their live data, `truenas_dataset_live_bytes`,
+  and over 10 GiB).
 
 ## Verification
 

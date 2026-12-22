@@ -1809,7 +1809,8 @@ def protection_rules(own):
     assert unguarded["expr"] == 'truenas_replication_destination_guarded{job="truenas"} == 0' and unguarded["for"] == "30m"
     assert unguarded["labels"]["severity"] == "critical"
     space = by["TrueNASSnapshotSpaceLarge"]["expr"]
-    assert "truenas_dataset_snapshots_used_bytes" in space and "truenas_dataset_refquota_bytes" in space
+    assert "truenas_dataset_snapshots_used_bytes{job=\"truenas\"} > 2 * truenas_dataset_live_bytes" in space and "> 10737418240" in space, space
+    assert "expected once after make garage-replica-release" in dropped["annotations"]["summary"]
     stale = by["TrueNASSnapshotStale"]["expr"]
     assert "1.25 * truenas_snapshot_task_period_seconds" in stale and "truenas_snapshot_task_enabled" in stale and "> 0" in stale
     # The replica's quota is watched by the generic quota rules: the dataset has a quota, the exporter publishes it.

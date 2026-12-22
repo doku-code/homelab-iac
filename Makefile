@@ -2497,13 +2497,15 @@ garage-restore-cleanup:
 # instead of destroying it, and retention skips it (TrueNASReplicaHeld after three days). Nothing else is written.
 #   scripts/secrets.py run /truenas -- make garage-replica-hold GARAGE_REPLICA_APPROVED=yes
 #   scripts/secrets.py run /truenas -- make garage-replica-release GARAGE_REPLICA_APPROVED=yes
+# release removes every tag (pool.snapshot.release), the guard's on the newest copy included: the guard places it again
+# at its next run, within 5 minutes, unless it is disabled (docs/guides/garage.md, "Before a rollback").
 .PHONY: garage-replica-hold garage-replica-release
 garage-replica-hold:
 	@test "$(GARAGE_REPLICA_APPROVED)" = yes || (echo "Approve holding every snapshot of Garage's replica on backup-pool (they stop expiring until released) with GARAGE_REPLICA_APPROVED=yes" >&2; exit 1)
 	@$(GARAGE_RESTORE) hold
 
 garage-replica-release:
-	@test "$(GARAGE_REPLICA_APPROVED)" = yes || (echo "Approve releasing every hold on Garage's replica (retention then deletes the expired snapshots at the next run) with GARAGE_REPLICA_APPROVED=yes" >&2; exit 1)
+	@test "$(GARAGE_REPLICA_APPROVED)" = yes || (echo "Approve releasing every hold on Garage's replica, the guard's included (retention then deletes the expired snapshots at the next run) with GARAGE_REPLICA_APPROVED=yes" >&2; exit 1)
 	@$(GARAGE_RESTORE) release
 
 # The NAS's storage objects (TASK-065): datasets, zvols, quotas and NFS shares in services/truenas/storage.yaml,

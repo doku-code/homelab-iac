@@ -275,19 +275,25 @@ def cleanup(session):
     return leftover
 
 
+# The tag pool.snapshot.hold places (TrueNAS 25.10; the reference doc). The guard's own tag (homelab-iac-guard, on the
+# newest copy) is not this one: a snapshot held only by the guard still gets this hold.
+HOLD_TAG = "truenas"
+
+
 def replica_snapshots(session):
-    """{snapshot name: held?} of the replica's top dataset (a recursive hold or release covers its children)."""
+    """{snapshot name: its hold tags} of the replica's top dataset (a recursive hold or release covers its children)."""
     found = session.call("pool.snapshot.query", [["dataset", "=", REPLICA]],
                          {"select": ["dataset", "snapshot_name", "holds"], "extra": {"holds": True}})
-    return {s["snapshot_name"]: bool(s.get("holds")) for s in found if s.get("dataset") == REPLICA}
+    return {s["snapshot_name"]: set(s.get("holds") or {}) for s in found if s.get("dataset") == REPLICA}
 
 
 def hold(session):
-    """A ZFS user hold on every snapshot of the replica (and its children) that has none. Returns 0."""
+    """A ZFS user hold (tag truenas) on every snapshot of the replica (and its children) that lacks it, whatever other
+    tag it has (the guard's). Returns 0."""
     snapshots = replica_snapshots(session)
     if not snapshots:
         raise Refused(f"{REPLICA} holds no snapshot: nothing to protect (has the replication ever run?)")
-    for name in sorted(n for n, held in snapshots.items() if not held):
+    for name in sorted(n for n, tags in snapshots.items() if HOLD_TAG not in tags):
         session.call("pool.snapshot.hold", f"{REPLICA}@{name}", {"recursive": True})
         print(f"{REPLICA}@{name}: held (and its children's)")
     print(f"{REPLICA}: {len(snapshots)} snapshots held; they no longer expire and a forced receive cannot destroy them: "
@@ -296,12 +302,15 @@ def hold(session):
 
 
 def release(session):
-    """Every hold removed from every held snapshot of the replica (and its children). Returns 0."""
+    """Every hold removed from every held snapshot of the replica (and its children): pool.snapshot.release drops every
+    tag, the guard's included; the guard holds the newest copy again at its next run (within 5 minutes). Returns 0."""
     snapshots = replica_snapshots(session)
-    for name in sorted(n for n, held in snapshots.items() if held):
+    for name in sorted(n for n, tags in snapshots.items() if tags):
         session.call("pool.snapshot.release", f"{REPLICA}@{name}", {"recursive": True})
-        print(f"{REPLICA}@{name}: released (and its children's)")
-    print(f"{REPLICA}: no snapshot held; retention applies again (an expired one goes at the replication's next run)")
+        print(f"{REPLICA}@{name}: released (and its children's), every tag")
+    print(f"{REPLICA}: no snapshot held; retention applies again (an expired one goes at the replication's next run). "
+          "The guard's hold on the newest copy went too: the guard puts it back within 5 minutes, unless it is disabled "
+          "(the guide's procedure before a rollback).")
     return 0
 
 
