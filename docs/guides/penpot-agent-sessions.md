@@ -6,7 +6,7 @@ type: guide
 status: current
 importance: 3
 created: 2026-12-21
-updated: 2026-12-21
+updated: 2026-12-22
 tags: [guide, penpot, mcp, agent-compute, playwright, systemd]
 topics: [penpot, mcp, design-session, headless-browser, playwright, socket-activation, systemd-credentials, lease, isolation, sign-in-expiry, key-rotation]
 source_paths: [ansible/vars/penpot-sessions.yml, ansible/roles/penpot_session, ansible/playbooks/configure-penpot-sessions.yml, scripts/penpot-session, scripts/penpot-session-validate.py, tests/penpot-session.py, tests/fixtures/penpot-session/core-check.mjs]
@@ -212,6 +212,26 @@ An entry in the registry: the key, the project agent's Unix account as consumer,
 the project's own identity (created as in [onboarding](penpot-project-onboarding.md#2-the-projects-automation-identity),
 its password and key in the project's own Phase application). Then step 1 with that store path. The project's agent
 never receives the password; it needs only its key, from its own store.
+
+### Registered projects
+
+| Key | Consumer | Identity | Notes |
+|---|---|---|---|
+| `infra-validation` | the lead | the infrastructure test identity | live validation only |
+| `trame` | the operator's account, as which the project's agent runs | a dedicated automation profile, created by the lead; its address, password and MCP key under the store path `/penpot` (`PENPOT_SESSION_TRAME_*`) | registered on the operator's authorization of 2026-12-22. The project's team, files, repository and agent are its own: the infrastructure provisions the session only |
+
+What a registered project should know:
+
+- **One session host-wide.** While one project's browser runs, another's `start` is refused (`host-wide limit reached`).
+- **Same Unix account, no separation by account.** Two sessions whose consumers are the same account are kept apart
+  only by Penpot identity and team membership.
+- **Nothing to keep awake.** The browser is headless and supervised: no window, no foreground tab, no person's
+  computer. It stops after `idle_minutes` without a lease or a task and starts again on the next `start`; after a reboot
+  the socket listens again and the next `start` brings the browser back.
+- **A person can work in the same file** from their own browser under their own profile: the session is another
+  participant of the file, not a replacement of theirs.
+- **Prototypes.** The session opens files in the workspace for the MCP plugin. It has no command that opens the
+  prototype viewer or drives clicks in it: not provided yet.
 
 ## Recovery
 

@@ -10,7 +10,8 @@
 # `scripts/secrets.py run <store_path> -- make penpot-sessions-configure …`; the play encrypts them on the host
 # (systemd-creds, host key) and only the project's unit can read them back.
 #
-# The operator's own project has no entry: its agent integrates itself later (#696 brief).
+# The operator's own project was registered on the operator's explicit authorization of 2026-12-22 (`trame`): the
+# infrastructure provisions the session and its automation identity; the project's files, repository and agent stay its own.
 
 # Host-wide budget (agent-compute-01: 8 GiB, 4 GiB of swap, 16 vCPU). Measured by the proof of concept (#696,
 # 2026-12-21): about 0.8 GiB fixed per browser plus about 0.67 GiB per open file. Observed the same day on the host:
@@ -48,3 +49,13 @@ penpot_sessions:
       email_var: PENPOT_MCP_TEST_EMAIL
       password_var: PENPOT_MCP_TEST_PASSWORD
       mcp_key_var: PENPOT_MCP_TEST_KEY
+  trame:
+    # The project's agent runs as the operator's account on agent-compute-01. That account also consumes
+    # infra-validation: the two sessions are not isolated from each other by Unix account (the guide's limitation);
+    # they are by Penpot identity and team membership.
+    consumers: [ubuntu]
+    credentials:
+      store_path: /penpot
+      email_var: PENPOT_SESSION_TRAME_EMAIL
+      password_var: PENPOT_SESSION_TRAME_PASSWORD
+      mcp_key_var: PENPOT_SESSION_TRAME_MCP_KEY
