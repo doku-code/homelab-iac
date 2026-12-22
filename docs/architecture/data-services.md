@@ -13,13 +13,13 @@ tags:
 - rabbitmq
 - minio
 editor: markdown
-date: '2026-12-21T00:00:00.000Z'
+date: '2026-12-22T00:00:00.000Z'
 dateCreated: '2026-12-04T00:00:00.000Z'
 ---
 
 # Data services: inventory and consolidation
 
-> **ID:** ARCH-data-services · **Type:** architecture · **Status:** current · **Updated:** 2026-12-21 · **Source:** Homelab/homelab-iac · commit [5467caa5eaf4](https://git.doku-lab.net/Homelab/homelab-iac/src/commit/5467caa5eaf429706067a9aec8d31546a3c39cd7/docs/architecture/data-services.md) · `docs/architecture/data-services.md` · [on main](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/docs/architecture/data-services.md)
+> **ID:** ARCH-data-services · **Type:** architecture · **Status:** current · **Updated:** 2026-12-22 · **Source:** Homelab/homelab-iac · commit [b822a140fc4f](https://git.doku-lab.net/Homelab/homelab-iac/src/commit/b822a140fc4f7e33aad8a2de28528a6d808cb498/docs/architecture/data-services.md) · `docs/architecture/data-services.md` · [on main](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/docs/architecture/data-services.md)
 >
 > **Related:** [ADR-023: data services — PostgreSQL first, Garage for S3, central caches and brokers, explicit exceptions](/docs/decisions/adr-023-data-services-postgresql-first-on-the-shared-cluster-garage) · [ADR-015: PostgreSQL runs on three Patroni VMs outside k3s](/docs/decisions/adr-015-postgresql-runs-on-three-patroni-vms-outside-k3s) · [ADR-012: External NVMe-backed Kubernetes storage, TrueNAS for backups, Ceph later](/docs/decisions/adr-012-external-nvme-storage-truenas-backups) · [ADR-020: recovery-critical services on their own guests outside k3s, behind an edge proxy pair](/docs/decisions/adr-020-recovery-critical-services-run-on-their-own-guests-outside-k) · [Target homelab platform architecture](/docs/architecture/platform) · [M023 — P0 storage: backup-pool, Proxmox Backup Server, shared installation media, Garage and centralized data services](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/milestones/M023-p0-storage-backup-pool-proxmox-backup-server-shared-installa.md) · [TASK-069 — Data-service audit and the PostgreSQL-first contract: inventory, ADR, validation of new deployments](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/tasks/TASK-069-data-service-audit-and-the-postgresql-first-contract-invento.md)
 
@@ -68,13 +68,13 @@ checked ([chart toggles and catalog apps](/docs/reference/external/helm-charts-a
 
 What each pool of the NAS is for: the operator's decision of 2026-12-21 (#728, #741), the one authoritative table; the
 other documents link here. *Holds today* is the state of 2026-12-21: what is on another pool than its row's
-responsibilities stays there until its own decision moves it (none approved yet: #730, #731, #732).
+responsibilities stays there until its own decision moves it (#730, #731, #732; the PBS system disk moved on 2026-12-22, #731).
 
 | Pool | Device | Responsibilities | Holds today | Resilience |
 |---|---|---|---|---|
 | `boot-pool` | Intel SATA SSD, 180 GB | TrueNAS's operating system only; never touched by the repository | TrueNAS 25.10 | none: one disk ([recovery](/docs/guides/truenas-metrics-alerts-and-apps-as-files#boot-disk-recovery)) |
-| `app-pool` (created 2026-12-21) | Intel SATA SSD, 400 GB, enterprise, power-loss protection; single-disk vdev | the TrueNAS-hosted apps' installations, configuration and internal state; application datasets where appropriate; the system disks of the VMs TrueNAS runs | nothing yet (declared in `services/truenas/storage.yaml`, no dataset) | none: one disk |
-| `fast-pool` | Kingston NVMe, 1 TB; single-disk stripe | Garage's data and metadata, Forgejo's Git repositories, performance-sensitive datasets; not app installations or general VM system disks | Garage, the PBS system disk, the apps' datasets (`fast-pool/apps/{forgejo,plex,nextcloud,qbit-vpn}`, their bundled PostgreSQL), TrueNAS's `fast-pool/ix-apps`, the system dataset | none: one disk; a snapshot on it is not a backup |
+| `app-pool` (created 2026-12-21) | Intel SATA SSD, 400 GB, enterprise, power-loss protection; single-disk vdev | the TrueNAS-hosted apps' installations, configuration and internal state; application datasets where appropriate; the system disks of the VMs TrueNAS runs | the PBS system disk (`app-pool/vms/pbs-os`, since 2026-12-22, #731) | none: one disk |
+| `fast-pool` | Kingston NVMe, 1 TB; single-disk stripe | Garage's data and metadata, Forgejo's Git repositories, performance-sensitive datasets; not app installations or general VM system disks | Garage, the PBS system disk's detached rollback copy until 2027-01-05 at least (#731), the apps' datasets (`fast-pool/apps/{forgejo,plex,nextcloud,qbit-vpn}`, their bundled PostgreSQL), TrueNAS's `fast-pool/ix-apps`, the system dataset | none: one disk; a snapshot on it is not a backup |
 | `tank` (name and topology kept) | two HDDs, 8 TB each, mirror | media, documents, archives, bulk and capacity-oriented data, large binary objects where appropriate | Forgejo's repositories (`tank/forgejo_repos`), Nextcloud's files, Plex's media | a mirror |
 | `backup-pool` | external USB disk, 1 TB | periodic recoverable backups: of Garage, of the apps' configuration and state, dedicated backup datasets, PBS's datastore, other durable backups | PBS's datastore, the installation media, `backup-pool/backups` (Penpot's assets copy); **no copy of Garage or Forgejo** (#737, #738) | none: one disk, SUSPENDED once (2026-12-06) |
 
