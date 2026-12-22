@@ -21,7 +21,7 @@ dateCreated: '2026-12-20T00:00:00.000Z'
 
 # Penpot
 
-> **ID:** GUIDE-penpot · **Type:** guide · **Status:** current · **Updated:** 2026-12-22 · **Source:** Homelab/homelab-iac · commit [ddd1dd78ac96](https://git.doku-lab.net/Homelab/homelab-iac/src/commit/ddd1dd78ac96ef0387a0111c637000f769c1b2c8/docs/guides/penpot.md) · `docs/guides/penpot.md` · [on main](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/docs/guides/penpot.md)
+> **ID:** GUIDE-penpot · **Type:** guide · **Status:** current · **Updated:** 2026-12-22 · **Source:** Homelab/homelab-iac · commit [36fc0c55c481](https://git.doku-lab.net/Homelab/homelab-iac/src/commit/36fc0c55c481eddaf01a9745c463b8148863c93a/docs/guides/penpot.md) · `docs/guides/penpot.md` · [on main](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/docs/guides/penpot.md)
 >
 > **Related:** [ADR-011: k3s first, Argo CD for GitOps, Headlamp for administration](/docs/decisions/adr-011-k3s-first-argocd-headlamp) · [ADR-017: Authentik is the single sign-on of the platform, declared in Git, never a bootstrap dependency](/docs/decisions/adr-017-authentik-is-the-single-sign-on-of-the-platform-declared-in) · [ADR-021: autonomous engineering program, standing authorization and repository organizations](/docs/decisions/adr-021-autonomous-engineering-program-standing-authorization-approv) · [ADR-023: data services — PostgreSQL first, Garage for S3, central caches and brokers, explicit exceptions](/docs/decisions/adr-023-data-services-postgresql-first-on-the-shared-cluster-garage) · [OpenProject Community Edition](/docs/guides/openproject) · [Garage](/docs/guides/garage) · [PostgreSQL backups](/docs/guides/postgresql-backups) · [Penpot project onboarding](/docs/guides/penpot-project-onboarding)
 
@@ -273,6 +273,74 @@ the render worker pool's options).
 At worst, memory grows with the browser instances and render workers in use at once, plus each worker's image store.
 Lowering `PENPOT_BROWSER_POOL_MAX` or `PENPOT_EXPORTER_MAX_CONCURRENT_JOBS` bounds it without more memory, at the cost
 of exports waiting in the queue.
+
+### Memory: heap or container
+
+The backend is one JVM in one container, and its memory can run out in two places (#754, #758):
+
+| | The JVM's heap is full | The container reaches its memory limit |
+|---|---|---|
+| Bound | the heap's maximum (`-Xmx`, inside the container) | the container's limit (cgroup `memory.max`) |
+| What happens | `java.lang.OutOfMemoryError`; requests fail with HTTP 500, saves (`update-file`) first; the container keeps running | the kernel kills the JVM; the container restarts (last state `OOMKilled`) |
+| Seen by | `PenpotHeapAfterGCHigh` (the heap's floor over 15 minutes, what the collections cannot free, above 85 % of its maximum), `PenpotBackendOutOfMemory` (the log line), `PenpotBackendUnexpectedError`, `PenpotSaveFailed` | `PenpotBackendNearMemoryLimit` (working set above 90 % of the limit), then the generic `PodContainerRestarted` (reason `OOMKilled`) and `ContainerOomKilled` |
+| Remedy | a larger heap within the limit, or the cause of the growth ([backend heap](#backend-heap)) | a larger limit, or a smaller heap: the limit holds the heap plus what the JVM uses outside it ([backend heap](#backend-heap)) |
+
+Both show on Grafana's Kubernetes board, row "Penpot backend": the heap (used, committed, maximum, after each pool's
+last collection), non-heap use, the container's working set against its limit, the share of time spent collecting,
+update-file's average time and the saves, changes and handler errors per minute. The series come from the backend's
+own `/metrics` (`simpleclient_hotspot` 0.16.0, registered by Penpot 2.20.0). Penpot records no HTTP status per RPC
+method, so a failed save is found in the logs: read them in Loki through Grafana's Explore, with the selector each
+alert's summary gives, not in the pods' raw logs while #742 is open (the Valkey credential appears there; Loki's copy
+is redacted). `PenpotBackendUnexpectedError` counts the backend's
+`app.http.errors` lines with `hint="unexpected error"` (any request answered 500: the line does not name the method,
+so a save from the editor shows only this way). `PenpotSaveFailed` counts the MCP server's "Changes could not be
+saved" (an agent's save). `PenpotBackendOutOfMemory` counts `OutOfMemoryError`, which the backend logs on the lines
+after its error report. These patterns were checked against the line shapes #754's diagnosis read in Loki (logger,
+hint, exception and the MCP server's message with `update-file` and `:status 500`), not against complete copied
+lines. `PenpotBackendCPUThrottled` reports the processor limit holding the backend back (over a quarter of the 100 ms
+periods for 15 minutes), which slows saves and collections.
+
+### Persistence check
+
+`make penpot-persistence-check PENPOT_PERSISTENCE_APPROVED=yes`, with the test identity's
+`PENPOT_RESTORE_TEST_EMAIL` and `PENPOT_RESTORE_TEST_PASSWORD` in the environment (`scripts/penpot-persistence-check.py`):
+a bounded, repeatable run of saves on the live instance, to tell whether the backend persists the editor's work and
+what that costs its heap. `scripts/penpot-persistence-forward.sh` opens the port-forward to the backend's Service
+on a local port that kubectl chooses and holds on 127.0.0.1, and starts the check only once kubectl has reported that
+port, the forward is alive and the backend's `/readyz` answers 2xx through it. No port is fixed in advance that
+another process on the workstation could already hold and receive the test identity's password; a forward that dies
+stops the target with kubectl's own output. The check signs in as the test identity, creates a team
+`persistence-check <UTC time>` with one file, and touches nothing else (every id it uses is one it created and
+recorded in `.local/penpot-persistence/state.json`; a team of that name left from an earlier run stops it).
+
+| Step | Saves | Changes |
+|---|---|---|
+| small saves, one shape each | 20 | 20 |
+| one large batch: a board with 400 shapes | 1 | 401 |
+| 10 components (main board and a shape), then 30 instances | 2 | 90 |
+| 10 boards with 5 shapes, a flex layout on each, then its direction changed | 3 | 80 |
+| 5 boards of 40 shapes in one save | 1 | 205 |
+| the same, one board per save | 5 | 205 |
+| a board growing by 100 shapes per save | 5 | 501 |
+| reopen: get-file at the last revision, get-page with every shape | | |
+
+Bounds, fixed in the script and its test: 2000 changes, 16 MiB sent in all and 2 MiB per save, 2000 shapes in the
+file, 15 minutes for the whole run (samples and reopen included, the deletion excepted; one call may overrun by its
+own timeout), one second between saves, one save at a time. The first answer other than 200, or no answer, stops it,
+with the HTTP status and Penpot's error type and code; that failure is printed even when the sample after it fails.
+Before the first step and after each one it reads, from the backend
+pod, the heap used and committed, the heap after a requested collection (`jcmd` `GC.heap_info`, `GC.run`, `VM.flags`
+only; never a heap dump), the collectors' count and time (the backend's `/metrics`), the container's working set and
+the node's available memory. The table holds counts, sizes and durations; no shape name, content or credential. At
+the end it deletes its team, which deletes the team's project and file with it; it never deletes a file on its own.
+Penpot deletes softly: the team, its file and the test shapes stay in the database, marked deleted, until Penpot's own
+garbage collection removes them. If the deletion fails, the state file keeps the team and
+`make penpot-persistence-cleanup PENPOT_PERSISTENCE_APPROVED=yes` deletes it. It deletes only teams the state file
+records that the test identity still has under the check's name; one already gone counts as done, and one under
+another name is left alone and reported. Each requested collection pauses the backend briefly (eight in a run): run it at a
+quiet time. Not verified until the lead's first run: that 2.20.0 accepts the transit the check builds (its offline
+test decodes it against the schema's required attributes), the backend image's `jcmd` (the module `jdk.jcmd` is in
+its runtime) and the format of `GC.heap_info` for the collector in use.
 
 ## Integrations
 
