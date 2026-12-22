@@ -8,13 +8,17 @@
 #              only. RPC and the website endpoint are not published: a single node talks to no other, and no
 #              bucket is served anonymously. /metrics needs GARAGE_METRICS_TOKEN (an environment variable Garage
 #              reads; the form has no field for it), scraped with it by the observability VM.
-#   storage    data and metadata on fast-pool/garage/{data,meta} (services/truenas/storage.yaml, quotas 120 GiB and
-#              10 GiB; moved from backup-pool on 2026-12-06); the configuration file and the metadata snapshots in
-#              TrueNAS's own volumes (ix-apps), also on fast-pool since then: the SAME disk as the metadata, so a
-#              metadata snapshot protects against a corrupt database, not against the loss of that disk. Nothing on
-#              fast-pool is backed up today.
-#   options    a metadata snapshot every 6 hours (Garage keeps the last two), fsync of the metadata database
-#              (a single node has no other copy to resync from after a power cut).
+#   storage    data, metadata and Garage's own metadata snapshots on fast-pool/garage/{data,meta,metadata-snapshots}
+#              (services/truenas/storage.yaml, quotas 120 GiB, 10 GiB and 1 GiB; moved from backup-pool on
+#              2026-12-06; the metadata snapshots moved out of TrueNAS's apps volumes by #720). The recursive ZFS
+#              snapshot of fast-pool/garage takes all three at one instant every hour, and the replication
+#              garage-to-backup-pool copies them to backup-pool (docs/guides/garage.md, "Backup and recovery"). The
+#              configuration file stays in TrueNAS's own volume (ix-apps): it is rewritten from this form at each start.
+#   options    a metadata snapshot every hour (Garage keeps the last two: the fallback when the live database copied
+#              in a ZFS snapshot does not open), fsync of the metadata database (a single node has no other copy to
+#              resync from after a power cut).
+#   change     moving metadata_snapshots to its host path restarts the app (the lead applies it): every S3 client
+#              waits meanwhile, PostgreSQL's WAL archiving included (archive-push retries, the queue absorbs it).
 # Secrets (admin token, RPC secret, metrics token) come from the store path /garage: scripts/secrets.py run /truenas /garage -- make truenas-plan
 name: garage
 kind: catalog
@@ -34,7 +38,7 @@ values:
       value: ''
     - type: string
       path: .metadata_auto_snapshot_interval
-      value: 6h
+      value: 1h
     - type: bool
       path: .metadata_fsync
       value: 'true'
@@ -80,10 +84,10 @@ values:
         acl_enable: false
         path: /mnt/fast-pool/garage/data
     metadata_snapshots:
-      type: ix_volume
-      ix_volume_config:
+      type: host_path
+      host_path_config:
         acl_enable: false
-        dataset_name: metadata_snapshots
+        path: /mnt/fast-pool/garage/metadata-snapshots
     additional_storage: []
   labels: []
   resources:

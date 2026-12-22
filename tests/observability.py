@@ -132,7 +132,8 @@ def truenas(cluster, rules):
     assert env["TRUENAS_URL"]["value"].startswith("wss://"), "TrueNAS revokes a key sent without TLS"
     source = (OBS / "truenas-exporter.py").read_text()
     called = set(re.findall(r'session\.call\("([a-z_.]+)"', source))
-    assert called == {"auth.login_with_api_key", "system.info", "pool.query", "pool.dataset.query", "disk.query", "disk.temperatures", "app.query", "alert.list"}, "read-only calls"
+    assert called == {"auth.login_with_api_key", "system.info", "pool.query", "pool.dataset.query", "disk.query", "disk.temperatures", "app.query", "alert.list",
+                      "pool.snapshottask.query", "replication.query", "pool.snapshot.query"}, "read-only calls"
     mapping = yaml.safe_load((OBS / "truenas-mapping.yml").read_text())["mappings"]
     assert mapping[-1] == {"match": ".", "match_type": "regex", "action": "drop", "name": "dropped"}, "what is not named is dropped"
     assert all(set(m.get("labels", {})) <= {"disk_id", "direction"} for m in mapping if "serial" in m["match"]), "of a serial line only the WWN is kept"
@@ -149,7 +150,8 @@ def truenas(cluster, rules):
     dashboard = json.loads((OBS / "dashboards/Infrastructure/truenas.json").read_text())
     queries = [t["expr"] for panel in dashboard["panels"] for t in panel.get("targets", [])]
     own = [rule for rule in rules if rule["alert"].startswith("TrueNAS")]
-    assert len(own) == 10 and len(queries) >= 15
+    assert len(own) == 16 and len(queries) >= 15
+    protection_rules(own)
     capacity = {rule["alert"]: rule for rule in own if re.fullmatch(r"TrueNAS(Pool|Quota)(Filling|NearlyFull)", rule["alert"])}
     assert {name: (rule["expr"].rsplit("> ", 1)[1], rule["labels"]["severity"]) for name, rule in capacity.items()} == {
         "TrueNASPoolFilling": ("0.8", "warning"), "TrueNASPoolNearlyFull": ("0.9", "critical"),
@@ -601,6 +603,8 @@ EMPTY_FIRES = {"PostgresNoPrimary", "PostgresMemberMissing", "PostgresSingleMemb
                "KubernetesMetricsSourceMissing", "ObservabilityComponentNotScraped"}
 EMPTY_IS_SILENT = {
     "TrueNASNewCriticalAlert": "a rise of the count; no TrueNAS series is TrueNASSilent / TrueNASMetricsMissing",
+    "TrueNASSnapshotTasksMissing": "fewer tasks than declared while the exporter answers; no exporter series is "
+                                   "TrueNASSilent",
     "EtcdWalFsyncSlow": "a latency per member; no etcd series is KubernetesMetricsSourceMissing",
     "EtcdWalFsyncVerySlow": "a latency per member; no etcd series is KubernetesMetricsSourceMissing",
     "EtcdBackendCommitSlow": "a latency per member; no etcd series is KubernetesMetricsSourceMissing",
@@ -1777,6 +1781,24 @@ def dashboard_folders():
         assert on_vm == placed | set(folders), sorted(on_vm ^ (placed | set(folders)))
     print("PASS: the dashboards in nine Grafana folders from the file structure, every uid unchanged, short titles, "
           "no refresh faster than its scrape; the role keeps exactly Git's files and folders on the VM (#318)")
+
+
+def protection_rules(own):
+    """#720: snapshot and replication alerts, tied to what services/truenas/storage.yaml declares."""
+    storage = yaml.safe_load((ROOT / "services/truenas/storage.yaml").read_text())
+    by = {rule["alert"]: rule for rule in own}
+    missing = by["TrueNASReplicationMissing"]["expr"]
+    assert sorted(re.findall(r'name="([a-z0-9-]+)"', missing)) == sorted(r["name"] for r in storage["replications"]), missing
+    assert f"< {len(storage['snapshot_tasks'])} or" in by["TrueNASSnapshotTasksMissing"]["expr"], "the file's count of tasks"
+    assert all("truenas_exporter_up" in by[name]["expr"] for name in ("TrueNASReplicationMissing", "TrueNASSnapshotTasksMissing")), \
+        "a silent exporter is TrueNASSilent, not a missing task"
+    assert by["TrueNASReplicationFailed"]["labels"]["severity"] == by["TrueNASReplicaStale"]["labels"]["severity"] == "critical"
+    assert "> 7200" in by["TrueNASReplicaStale"]["expr"] and "truenas_replication_destination_last_snapshot_timestamp_seconds" in by["TrueNASReplicaStale"]["expr"]
+    stale = by["TrueNASSnapshotStale"]["expr"]
+    assert "1.25 * truenas_snapshot_task_period_seconds" in stale and "truenas_snapshot_task_enabled" in stale and "> 0" in stale
+    # The replica's quota is watched by the generic quota rules: the dataset has a quota, the exporter publishes it.
+    assert any(d["name"] == "backup-pool/backups/garage" and d.get("quota") for d in storage["datasets"])
+    assert "truenas_dataset_quota_bytes" in by["TrueNASQuotaFilling"]["expr"]
 
 
 def main():

@@ -37,8 +37,8 @@
 pools: [app-pool, backup-pool, fast-pool]
 
 datasets:
-  # backup-pool (899 GiB usable): 500 + 100 + 50 = 650 GiB promised (72 %), about 250 GiB not promised. Durable backups
-  # land here (storage policy, docs/architecture/backup-and-recovery.md): one dataset per copied service under
+  # backup-pool (899 GiB usable): 500 + 100 + 50 + 20 = 670 GiB promised (74.5 %, under the 75 % ceiling of #726),
+  # about 229 GiB not promised. Durable backups land here (storage policy, docs/architecture/backup-and-recovery.md): one dataset per copied service under
   # backup-pool/backups.
   - name: backup-pool/pbs-datastore
     type: volume
@@ -77,7 +77,16 @@ datasets:
     comments: Copy of Penpot's assets bucket (#685)
     owner: {user: 65534, group: 65534, mode: "0700"}   # nobody:nogroup, the share's mapall and the job's uid
 
-  # fast-pool (928 GiB usable, one disk): 120 + 10 + 32 = 162 GiB capped or reserved here; the apps' datasets
+  # Garage's replica (#720, the operator's decision on #737: 20 GiB, provisional until the capacity budget #733). The
+  # replication garage-to-backup-pool below receives fast-pool/garage into the child fast-pool-garage, which it
+  # creates; this parent only holds the quota over the replica and its snapshots, so a receive never rewrites it.
+  - name: backup-pool/backups/garage
+    type: filesystem
+    quota: 20GiB
+    compression: LZ4
+    comments: Garage's replica, written by the replication garage-to-backup-pool (#720)
+
+  # fast-pool (928 GiB usable, one disk): 120 + 10 + 1 + 32 = 163 GiB capped or reserved here; the apps' datasets
   # outside this file (Forgejo, Plex, Nextcloud, qbit-vpn, ix-apps) have no quota and share the rest.
   - name: fast-pool/garage
     type: filesystem
@@ -98,6 +107,16 @@ datasets:
     recordsize: 16K            # the metadata database writes small pages at random
     compression: LZ4
     comments: Garage metadata database (TASK-068)
+    owner: {user: 568, group: 568, mode: "0750"}   # the app's run_as (apps:apps), nobody else
+
+  # Garage's own metadata snapshots (every hour, the last two kept: services/truenas/apps/garage.yaml), here rather
+  # than in TrueNAS's apps volumes since #720 so that the recursive snapshot of fast-pool/garage holds them: the
+  # fallback when the live database copied in a ZFS snapshot does not open (docs/guides/garage.md).
+  - name: fast-pool/garage/metadata-snapshots
+    type: filesystem
+    quota: 1GiB
+    compression: LZ4
+    comments: Garage metadata snapshots (#720)
     owner: {user: 568, group: 568, mode: "0750"}   # the app's run_as (apps:apps), nobody else
 
   # ROLLBACK MATERIAL (#731), not in use: the PBS system disk until 2026-12-22, detached since the VM moved to
@@ -152,3 +171,55 @@ nfs:
     ro: false
     enabled: true
     comment: Copy of Penpot's assets, k3s nodes only (#685)
+
+# Datasets this file does not manage, read only so that a snapshot task below may name them: Forgejo's, made by its
+# TrueNAS app (fast-pool/apps, outside this file) and on tank (a pool this file does not name). They must exist;
+# nothing of them is compared, created or changed.
+observed:
+  - fast-pool/apps/forgejo/data
+  - fast-pool/apps/forgejo/postgres
+  - tank/forgejo_repos
+
+# Periodic snapshot tasks (#720), by dataset and naming schema: created and updated, never deleted; one not listed is
+# reported and left alone. TrueNAS (zettarepl) removes a task's own snapshots past its lifetime, by the time in their
+# name. schedule: cron fields minute, hour, dom, month, dow (TrueNAS's defaults for the rest); lifetime: 48h, 35d, ...
+snapshot_tasks:
+  # Garage: one recursive task takes `zfs snapshot -r fast-pool/garage@...`, one atomic instant across data, meta and
+  # metadata-snapshots (OpenZFS: "Recursive snapshots created through the -r option are all created at the same
+  # time"), so an object's blocks and the metadata that points at them come from the same moment. No exclusion: one
+  # would make zettarepl snapshot through a channel program instead (refused by the tool).
+  - dataset: fast-pool/garage
+    recursive: true
+    naming_schema: garage-hourly-%Y-%m-%d_%H-%M
+    schedule: {minute: "0", hour: "*"}
+    lifetime: 48h
+  - dataset: fast-pool/garage
+    recursive: true
+    naming_schema: garage-daily-%Y-%m-%d_%H-%M
+    schedule: {minute: "30", hour: "0"}      # not on the hour: never at the same minute as the hourly one
+    lifetime: 35d
+  # Forgejo (the immediate part of #738): snapshots on the same disks, no replication yet (its room is not decided).
+  # Each dataset alone: the repositories (tank) and the database (fast-pool) are on two pools, so they are not one
+  # instant (a push between the two snapshots is in one only).
+  - {dataset: fast-pool/apps/forgejo/data, recursive: false, naming_schema: forgejo-hourly-%Y-%m-%d_%H-%M, schedule: {minute: "0", hour: "*"}, lifetime: 48h}
+  - {dataset: fast-pool/apps/forgejo/data, recursive: false, naming_schema: forgejo-daily-%Y-%m-%d_%H-%M, schedule: {minute: "30", hour: "0"}, lifetime: 14d}
+  - {dataset: fast-pool/apps/forgejo/postgres, recursive: false, naming_schema: forgejo-hourly-%Y-%m-%d_%H-%M, schedule: {minute: "0", hour: "*"}, lifetime: 48h}
+  - {dataset: fast-pool/apps/forgejo/postgres, recursive: false, naming_schema: forgejo-daily-%Y-%m-%d_%H-%M, schedule: {minute: "30", hour: "0"}, lifetime: 14d}
+  - {dataset: tank/forgejo_repos, recursive: false, naming_schema: forgejo-hourly-%Y-%m-%d_%H-%M, schedule: {minute: "0", hour: "*"}, lifetime: 48h}
+  - {dataset: tank/forgejo_repos, recursive: false, naming_schema: forgejo-daily-%Y-%m-%d_%H-%M, schedule: {minute: "30", hour: "0"}, lifetime: 14d}
+
+# Local replication tasks (#720), by name. Each runs after the snapshot tasks it names and sends their snapshots
+# incrementally. Fixed by the tool, never written here: a local push (never a full -R stream), never from scratch,
+# destination read-only (REQUIRE: a destination someone made writable is refused, not rolled back), the source's
+# snapshots held until sent, and the destination's own retention: `lifetime` for every snapshot, `lifetimes` for the
+# snapshots whose time matches a schedule. A snapshot deleted on the source stays on the destination for its own
+# lifetime; a source recreated from scratch makes the replication fail rather than overwrite the destination.
+replications:
+  - name: garage-to-backup-pool
+    source: fast-pool/garage
+    target: backup-pool/backups/garage/fast-pool-garage
+    recursive: true
+    snapshot_tasks: [garage-hourly-%Y-%m-%d_%H-%M, garage-daily-%Y-%m-%d_%H-%M]
+    lifetime: 48h
+    lifetimes:
+      - {schedule: {minute: "30", hour: "0"}, lifetime: 35d}   # the daily snapshots: 35 days on backup-pool

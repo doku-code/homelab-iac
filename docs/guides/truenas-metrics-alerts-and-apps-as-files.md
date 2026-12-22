@@ -36,11 +36,13 @@ Two sources, both read by Alloy under `job="truenas"`:
 | Source | What | Where |
 |---|---|---|
 | Graphite stream | processor, load, memory, ZFS cache, disk and network activity, every 15 s | TrueNAS pushes to `192.168.0.45:9109` (Reporting → Exporters); `services/observability/truenas.yaml`, names in `truenas-mapping.yml` |
-| API exporter | pools, datasets (used, available, quota), disk temperatures, apps, alerts | `services/observability/truenas-exporter.py`, read-only calls, key in the Secret `truenas-api` |
+| API exporter | pools, datasets (used, available, quota), disk temperatures, apps, alerts; per snapshot task its newest snapshot, per replication its state, last success and the newest snapshot on its destination (#720) | `services/observability/truenas-exporter.py`, read-only calls, key in the Secret `truenas-api` |
 
 - Dashboard: Grafana → Infrastructure → **TrueNAS** (`services/observability/dashboards/Infrastructure/truenas.json`).
 - Alerts (`services/observability/alerts.yml`, group `truenas`, through Alertmanager to Discord): NAS silent, no
-  metrics pushed, pool not healthy, disk over 50 °C, app not running, new critical alert in TrueNAS, and capacity:
+  metrics pushed, pool not healthy, disk over 50 °C, app not running, new critical alert in TrueNAS, snapshots and
+  replications (#720: a stale snapshot, a failed task, a failed or stale replication, a declared one missing;
+  [Garage guide](garage.md#monitoring)), and capacity:
   - per pool at 80 % (warning) and 90 % (critical), measured on the pool's root dataset as used / (used + available),
     so reservations count: the PBS zvol takes its 500 GiB of backup-pool the day it is created, written or not
     (the raw "space written" of the pool would not show it);
@@ -149,16 +151,18 @@ back with the configuration:
 | `fast-pool/vms/pbs-os` | zvol, reserved | 32 GiB | **rollback material** (#731): the PBS system disk from 2026-12-06 (before, on `apps-pool`, destroyed since) until 2026-12-22, detached, kept until 2027-01-05 at least; released only by its own follow-up with the operator's word |
 | `app-pool/vms/pbs-os` | zvol, reserved | 32 GiB | PBS system disk since 2026-12-22 (#731): a local replication of the fast-pool zvol, serial unchanged, adopted by the file; app-pool has 32 GiB of 360 reserved (9 %) |
 
-backup-pool (899 GiB usable) has 650 GiB reserved or capped (72 %), about 250 GiB not promised. The test's bound is 75 % of the usable capacity promised (the operator's decision of
+backup-pool (899 GiB usable) has 670 GiB reserved or capped (74.5 %, with Garage's replica, #720), about 229 GiB not promised. The test's bound is 75 % of the usable capacity promised (the operator's decision of
 2026-12-21, #726; two thirds before the backup copies; not raised further without another decision). The figures, kept
 apart: the disk is 1 TB (931 GiB); usable ZFS capacity 899 GiB; reservations 502 GiB (PBS's zvol, untouched); quotas
-150 GiB (media 100, Penpot's copy 50); promised 652 GiB (72.5 %); actually written 3 GiB; unpromised 247 GiB, of which
-about 22 GiB fits under the ceiling for further protection: the copies proposed by the audit (#716) do not fit and
-need their own sizing decision. Promised is not used: a quota is a ceiling. fast-pool (928 GiB) has 162 GiB capped or reserved by the file; the apps' datasets have
+170 GiB (media 100, Penpot's copy 50, Garage's replica 20, provisional until #733); promised 672 GiB (74.7 %); actually
+written 3 GiB before the replica; unpromised 227 GiB, of which about 2 GiB fits under the ceiling for further
+protection: the copies proposed by the audit (#716) do not fit and need their own sizing decision. Promised is not
+used: a quota is a ceiling. fast-pool (928 GiB) has 163 GiB capped or reserved by the file; the apps' datasets have
 no quota; 32 GiB of them is the PBS system disk's rollback copy, given back when it is released. The moves of 2026-12-06 were a snapshot and a one-time local replication with the properties kept, then
 `app.update` of the host paths. The old copy `backup-pool/garage*` (640 KiB) was deleted by the operator on
-2026-12-07 (by hand: the tool never deletes): there is no copy of Garage on `backup-pool`, and Garage and Forgejo have
-no backup today (decisions #737, #738). `apps-pool`, with the other sources, is gone.
+2026-12-07 (by hand: the tool never deletes). Garage's copy on `backup-pool` and Forgejo's snapshots are declared by
+#720 (snapshot tasks and a replication in the same file, [Garage guide](garage.md#backup-and-recovery)); until the
+lead applies them neither exists. `apps-pool`, with the other sources, is gone.
 
 ### Failure domain: one USB disk
 

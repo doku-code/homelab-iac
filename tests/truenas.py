@@ -151,7 +151,8 @@ def garage():
     assert garage_values["replication_factor"] == 1 and garage_values["region"] == "garage"
     options = {o["path"]: o["value"] for o in garage_values["additional_options"]}
     assert ".s3_api.root_domain" not in options, "path style first: vhost style needs *.s3.doku-lab.net (docs/guides/garage.md)"
-    assert options[".metadata_auto_snapshot_interval"] == "6h" and options[".metadata_fsync"] == "true"
+    # Hourly since #720: the recursive ZFS snapshot of fast-pool/garage holds a Garage snapshot at most an hour old.
+    assert options[".metadata_auto_snapshot_interval"] == "1h" and options[".metadata_fsync"] == "true"
     assert not any("token" in path or "secret" in path for path in options), "secrets only through the form's private fields"
     assert (network["s3_port"]["port_number"], network["admin_port"]["port_number"]) == (30188, 30190)
     assert network["s3_port"]["host_ips"] == network["admin_port"]["host_ips"] == ["192.168.0.13"], "the NAS's LAN address only"
@@ -164,7 +165,15 @@ def garage():
     assert network["rpc_port"]["bind_mode"] == "exposed" and network["host_network"] is False
     assert storage["data"]["host_path_config"]["path"] == "/mnt/fast-pool/garage/data"
     assert storage["metadata"]["host_path_config"]["path"] == "/mnt/fast-pool/garage/meta"
-    assert sorted(apps.host_paths(values)) == ["/mnt/fast-pool/garage/data", "/mnt/fast-pool/garage/meta"]
+    assert storage["metadata_snapshots"]["host_path_config"]["path"] == "/mnt/fast-pool/garage/metadata-snapshots"
+    assert sorted(apps.host_paths(values)) == ["/mnt/fast-pool/garage/data", "/mnt/fast-pool/garage/meta",
+                                               "/mnt/fast-pool/garage/metadata-snapshots"]
+    # Every host path is a dataset the storage file declares, owned by the app's user, under the recursive snapshot
+    # task that the replication sends (#720).
+    declared = yaml.safe_load((ROOT / "services/truenas/storage.yaml").read_text())
+    owned = {f"/mnt/{d['name']}" for d in declared["datasets"] if d.get("owner", {}).get("user") == values["run_as"]["user"]}
+    assert set(apps.host_paths(values)) <= owned, set(apps.host_paths(values)) - owned
+    assert any(t["dataset"] == "fast-pool/garage" and t["recursive"] for t in declared["snapshot_tasks"])
     limits = values["resources"]["limits"]
     assert limits["cpus"] <= 2 and limits["memory"] <= 2048, "an N100 with 16 GiB shared with Plex, Nextcloud, Forgejo"
     edge = {s["name"]: s for s in yaml.safe_load((ROOT / "ansible/vars/edge.yml").read_text())["edge_sites"]}
@@ -178,7 +187,7 @@ def installation():
     plex = {"name": "plex", "version": "1.3.25", "custom_app": False}
     plex_config = yaml.safe_load((ROOT / "services/truenas/apps/plex.yaml").read_text())["values"]
     secrets = {"GARAGE_ADMIN_TOKEN": "synthetic-admin-token", "GARAGE_RPC_SECRET": "0f" * 32, "GARAGE_METRICS_TOKEN": "synthetic-metrics-token"}
-    datasets = {"/mnt/fast-pool/garage/data", "/mnt/fast-pool/garage/meta"}
+    datasets = {"/mnt/fast-pool/garage/data", "/mnt/fast-pool/garage/meta", "/mnt/fast-pool/garage/metadata-snapshots"}
 
     session = FakeSession({"plex": (plex, plex_config)}, datasets)
     code, out = run(apps.cmd_plan, session, ["plex", "garage"], secrets)
@@ -186,7 +195,7 @@ def installation():
     assert "host path" not in out and not any(m in ("app.create", "app.update") for m, _ in session.calls)
 
     # A dataset that does not exist yet (TASK-065) is named; apply refuses to install before it exists.
-    session = FakeSession({"plex": (plex, plex_config)}, {"/mnt/fast-pool/garage/data"})
+    session = FakeSession({"plex": (plex, plex_config)}, {"/mnt/fast-pool/garage/data", "/mnt/fast-pool/garage/metadata-snapshots"})
     code, out = run(apps.cmd_plan, session, ["garage"], secrets)
     assert code == 2 and "host path /mnt/fast-pool/garage/meta: filesystem.stat: Path /mnt/fast-pool/garage/meta not found" in out, out
     code, out = run(apps.cmd_apply, session, ["garage"], {**secrets, "TRUENAS_APPS_APPROVED": "yes", "TRUENAS_APPS_INSTALL": "garage"})
@@ -195,7 +204,7 @@ def installation():
     # Datasets as created without an owner (root:root): the app (run_as 568:568) could not write there; refused.
     session = FakeSession({"plex": (plex, plex_config)}, {path: (0, 0) for path in datasets})
     code, out = run(apps.cmd_plan, session, ["garage"], secrets)
-    assert code == 2 and out.count("owned by 0:0, the app runs as 568:568; set the dataset's owner in services/truenas/storage.yaml") == 2, out
+    assert code == 2 and out.count("owned by 0:0, the app runs as 568:568; set the dataset's owner in services/truenas/storage.yaml") == 3, out
     code, out = run(apps.cmd_apply, session, ["garage"], {**secrets, "TRUENAS_APPS_APPROVED": "yes", "TRUENAS_APPS_INSTALL": "garage"})
     assert code == 1 and "create them first" in out and "app.create" not in [m for m, _ in session.calls], out
 

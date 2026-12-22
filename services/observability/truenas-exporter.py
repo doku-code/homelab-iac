@@ -1,15 +1,19 @@
 """State of the NAS for the monitoring stack (TASK-037): what TrueNAS does not push in its Graphite stream.
 
 Asks TrueNAS's own API (JSON-RPC over a WebSocket, the one that replaces the deprecated REST API) for the pools,
-the datasets, the disks and their temperatures, the apps and the alerts, and serves them as metrics on :9110/metrics.
+the datasets, the disks and their temperatures, the apps, the alerts, the periodic snapshot tasks and the replications
+(#720: the newest snapshot of each task, each replication's state, last success and the newest snapshot on its
+destination), and serves them as metrics on :9110/metrics.
 Read-only: it only calls query methods. Standard library only, so it runs from a ConfigMap on a stock image.
 
 Environment: TRUENAS_URL (wss://host:port/api/current), TRUENAS_API_KEY, TRUENAS_VERIFY=false for the
 self-signed certificate TrueNAS ships with.
 """
 import base64
+import datetime
 import json
 import os
+import re
 import socket
 import ssl
 import struct
@@ -116,6 +120,94 @@ def label(value):
     return str(value).replace("\\", "\\\\").replace('"', '\\"').replace("\n", " ")
 
 
+def when(value):
+    """Unix seconds from what TrueNAS returns for a time: {"$date": ms}, epoch seconds (a ZFS rawvalue), ISO text."""
+    if isinstance(value, dict):
+        if "$date" in value:
+            return value["$date"] / 1000
+        return when(value.get("rawvalue") if value.get("rawvalue") not in (None, "-") else value.get("parsed"))
+    if isinstance(value, (int, float)) and not isinstance(value, bool):
+        return float(value)
+    if isinstance(value, str) and value:
+        if re.fullmatch(r"\d+(\.\d+)?", value):
+            return float(value)
+        try:
+            return datetime.datetime.fromisoformat(value).timestamp()
+        except ValueError:
+            return None
+    return None
+
+
+def schema_pattern(schema):
+    """The snapshot names a naming schema produces (strftime codes as digits)."""
+    out, codes = "", {"Y": r"\d{4}", "m": r"\d{2}", "d": r"\d{2}", "H": r"\d{2}", "M": r"\d{2}", "S": r"\d{2}", "z": r"[+-]\d{4}"}
+    for part in re.split(r"(%.)", schema):
+        out += codes.get(part[1:], ".+") if part.startswith("%") else re.escape(part)
+    return re.compile(out)
+
+
+def period(schedule):
+    """Seconds between two runs of a cron schedule when it is every hour or every day at one time; 0 otherwise."""
+    single = lambda field: re.fullmatch(r"\d+", str(schedule.get(field, "")))
+    if not single("minute") or any(str(schedule.get(f, "*")) != "*" for f in ("dom", "month", "dow")):
+        return 0
+    hour = str(schedule.get("hour", "*"))
+    return 3600 if hour == "*" else 86400 if single("hour") else 0
+
+
+class Replicated:
+    """The last success seen per replication: TrueNAS's state shows only the last run."""
+    last = {}
+
+
+def protection(session, metric):
+    """Snapshot tasks and replications (#720), from query calls only."""
+    tasks = session.call("pool.snapshottask.query")
+    replications = session.call("replication.query")
+    wanted = sorted({t["dataset"] for t in tasks} | {r["target_dataset"] for r in replications if r.get("target_dataset")})
+    snapshots = session.call("pool.snapshot.query", [["dataset", "in", wanted]],
+                             {"select": ["dataset", "snapshot_name", "properties"], "extra": {"properties": ["creation"]}}) if wanted else []
+    created = {}
+    for snapshot in snapshots:
+        stamp = when((snapshot.get("properties") or {}).get("creation"))
+        if stamp is not None:
+            created.setdefault(snapshot["dataset"], []).append((snapshot["snapshot_name"], stamp))
+
+    def newest(dataset, pattern=None):
+        stamps = [s for name, s in created.get(dataset, []) if pattern is None or pattern.fullmatch(name)]
+        return max(stamps, default=0)
+
+    keyed = [({"dataset": t["dataset"], "naming_schema": t["naming_schema"]}, t) for t in tasks]
+    metric("truenas_snapshot_task_enabled", "1 when the periodic snapshot task is enabled.", [(k, bool(t.get("enabled"))) for k, t in keyed])
+    metric("truenas_snapshot_task_period_seconds", "Seconds between two runs (hourly or daily schedules; 0 for others).",
+           [(k, period(t.get("schedule") or {})) for k, t in keyed])
+    metric("truenas_snapshot_task_last_snapshot_timestamp_seconds", "Creation time of the task's newest snapshot (0: none).",
+           [(k, newest(t["dataset"], schema_pattern(t["naming_schema"]))) for k, t in keyed])
+    metric("truenas_snapshot_task_failed", "1 when the task's last run ended in ERROR.",
+           [(k, (t.get("state") or {}).get("state") == "ERROR") for k, t in keyed])
+    states = ("PENDING", "RUNNING", "WAITING", "HOLD", "FINISHED", "ERROR")
+    samples = {"state": [], "failed": [], "success": [], "destination": [], "enabled": []}
+    for r in replications:
+        state = r.get("state") or {}
+        name = r["name"]
+        if state.get("state") == "FINISHED" and when(state.get("datetime")) is not None:
+            Replicated.last[name] = max(Replicated.last.get(name, 0), when(state["datetime"]))
+        samples["state"] += [({"name": name, "state": s}, state.get("state") == s) for s in states]
+        samples["failed"].append(({"name": name}, state.get("state") == "ERROR"))
+        samples["enabled"].append(({"name": name}, bool(r.get("enabled"))))
+        if name in Replicated.last:
+            samples["success"].append(({"name": name}, Replicated.last[name]))
+        samples["destination"].append(({"name": name, "target": r.get("target_dataset") or ""}, newest(r.get("target_dataset"))))
+    metric("truenas_replication_enabled", "1 when the replication is enabled.", samples["enabled"])
+    metric("truenas_replication_state", "State of the replication's last run, as a label.", samples["state"])
+    metric("truenas_replication_failed", "1 when the replication's last run ended in ERROR.", samples["failed"])
+    metric("truenas_replication_last_success_timestamp_seconds", "End of the last run seen FINISHED since the exporter started.",
+           samples["success"])
+    metric("truenas_replication_destination_last_snapshot_timestamp_seconds",
+           "Creation time of the newest snapshot on the destination's top dataset (a received snapshot keeps the "
+           "source's creation time): the copy's age (0: none).", samples["destination"])
+
+
 def collect():
     lines = []
 
@@ -157,6 +249,7 @@ def collect():
         metric("truenas_app_running", "1 when the app is in the state RUNNING.", [({"app": a["name"]}, a["state"] == "RUNNING") for a in apps])
         metric("truenas_app_upgrade_available", "1 when the catalog has a newer version of the app.",
                [({"app": a["name"]}, bool(a.get("upgrade_available"))) for a in apps])
+        protection(session, metric)
         alerts = [a for a in session.call("alert.list") if not a.get("dismissed")]
         metric("truenas_alerts", "Alerts TrueNAS shows that nobody dismissed, by level.",
                [({"level": level}, sum(a["level"] == level for a in alerts)) for level in ("INFO", "NOTICE", "WARNING", "ERROR", "CRITICAL", "ALERT", "EMERGENCY")])

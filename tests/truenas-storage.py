@@ -23,7 +23,8 @@ spec = importlib.util.spec_from_file_location("truenas_storage", ROOT / "scripts
 storage = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(storage)
 GiB = 1024 ** 3
-WRITES = {"pool.dataset.create", "pool.dataset.update", "sharing.nfs.create", "sharing.nfs.update", "filesystem.setperm"}
+WRITES = {"pool.dataset.create", "pool.dataset.update", "sharing.nfs.create", "sharing.nfs.update", "filesystem.setperm",
+          "pool.snapshottask.create", "pool.snapshottask.update", "replication.create", "replication.update"}
 SETPERM_OPTIONS = {"recursive": False, "traverse": False, "stripacl": False}
 
 
@@ -67,6 +68,7 @@ class FakeTrueNAS:
         self.pools = list(pools)
         self.datasets = {d["id"]: d for d in datasets}
         self.shares = [dict(share) for share in shares]
+        self.tasks, self.replications = [], []  # pool.snapshottask and replication entries as TrueNAS 25.10 stores them
         self.calls = []
         self.files = {}  # path -> directory state, as a new dataset's mountpoint comes: root:root 0755, empty
 
@@ -129,6 +131,40 @@ class FakeTrueNAS:
             return 41
         if method == "core.get_jobs":
             return [{"id": params[0][0][2], "state": "SUCCESS"}]
+        if method == "pool.snapshottask.query":
+            assert params == (), params
+            return copy.deepcopy(self.tasks)
+        if method == "pool.snapshottask.create":
+            (data,) = params
+            assert set(data) == {"dataset", "naming_schema", *storage.COMPARED_TASK}, data
+            assert data["exclude"] == [] and set(data["schedule"]) == set(storage.CRON_DEFAULTS), data
+            self.tasks.append({"id": 100 + len(self.tasks), "state": {"state": "PENDING"}, **copy.deepcopy(data)})
+            return self.tasks[-1]
+        if method == "pool.snapshottask.update":
+            number, data = params
+            (task,) = [x for x in self.tasks if x["id"] == number]
+            task.update(copy.deepcopy(data))
+            return task
+        if method == "replication.query":
+            assert params == (), params
+            # As replication.query answers: the bound tasks expanded, state and job added (middleware's extend).
+            return [{**copy.deepcopy(r), "periodic_snapshot_tasks": [copy.deepcopy(x) for x in self.tasks
+                                                                     if x["id"] in r["periodic_snapshot_tasks"]],
+                     "state": {"state": "PENDING"}, "job": None} for r in self.replications]
+        if method in ("replication.create", "replication.update"):
+            data = params[-1]
+            ids = {x["id"] for x in self.tasks}
+            if "periodic_snapshot_tasks" in data:
+                assert data["periodic_snapshot_tasks"] and set(data["periodic_snapshot_tasks"]) <= ids, data
+            for key, (safe, _) in storage.UNSAFE.items():
+                assert data.get(key, safe) == safe, f"{key}: {data.get(key)!r} sent to TrueNAS"
+            if method == "replication.create":
+                assert data["transport"] == "LOCAL" and data["retention_policy"] == "CUSTOM" and data["lifetime_value"], data
+                self.replications.append({"id": 200 + len(self.replications), **copy.deepcopy(data)})
+                return self.replications[-1]
+            (entry,) = [r for r in self.replications if r["id"] == params[0]]
+            entry.update(copy.deepcopy(data))
+            return entry
         if method == "sharing.nfs.update":
             number, data = params
             (share,) = [s for s in self.shares if s["id"] == number]
@@ -148,6 +184,8 @@ def today():
         ["fastpool", "tank", "backup-pool", "fast-pool", "app-pool"],
         [dataset("app-pool", size=360 * GiB), dataset("backup-pool"), dataset("fast-pool", size=928 * GiB),
          dataset("fast-pool/apps", size=928 * GiB), dataset("fast-pool/apps/forgejo", size=928 * GiB),
+         dataset("fast-pool/apps/forgejo/data", size=928 * GiB), dataset("fast-pool/apps/forgejo/postgres", size=928 * GiB),
+         dataset("tank/forgejo_repos"),
          dataset("fast-pool/ix-apps", size=928 * GiB), dataset("tank"), dataset("tank/plex_media")],
         [{"id": 1, "path": "/mnt/tank/plex_media", "hosts": [], "networks": ["192.168.0.0/24"]},
          {"id": 2, "path": "/mnt/fastpool/downloads", "hosts": [], "networks": ["192.168.0.0/24"]}])
@@ -200,6 +238,15 @@ def invalid(edit, expected):
     raise AssertionError(f"accepted although {expected}")
 
 
+def refused(session, doc, expected):
+    """Plan and apply both refuse with `expected`; nothing at all is written."""
+    mark = len(session.writes())
+    code, out = run(storage.cmd_plan, session, doc)
+    assert code == 1 and f"REFUSED {expected}" in out, (expected, out)
+    code, out = run(storage.cmd_apply, session, doc)
+    assert code == 1 and "nothing applied" in out and len(session.writes()) == mark, (expected, out)
+
+
 def entry(document, name):
     (found,) = [d for d in document["datasets"] if d["name"] == name]
     return found
@@ -215,10 +262,14 @@ def owners(document):
     owner; one that holds files under another owner, or carries an ACL, is refused; others are never looked at."""
     assert entry(document, "fast-pool/garage/data")["owner"] == entry(document, "fast-pool/garage/meta")["owner"] == {
         "user": 568, "group": 568, "mode": 0o750}
-    # Every backup copy under backup-pool/backups/ belongs to the uid its copying job runs as and that the NFS export
-    # squashes every user to (nobody, 65534), mode 0700: required on each one, not merely allowed. The parent has none.
-    copies = [d for d in document["datasets"] if d["name"].startswith("backup-pool/backups/")]
+    # Every backup copy under backup-pool/backups/ written over NFS belongs to the uid its copying job runs as and that
+    # the NFS export squashes every user to (nobody, 65534), mode 0700: required on each one, not merely allowed. The
+    # parent has none, and neither has a replica's parent (#720): ZFS receives into it as root, nothing mounts it.
+    replica_parents = {r["target"].rsplit("/", 1)[0] for r in document["replications"]}
+    copies = [d for d in document["datasets"] if d["name"].startswith("backup-pool/backups/") and d["name"] not in replica_parents]
     assert copies and all(d.get("owner") == {"user": 65534, "group": 65534, "mode": 0o700} for d in copies), copies
+    assert replica_parents == {"backup-pool/backups/garage"} and "owner" not in entry(document, "backup-pool/backups/garage")
+    assert not [s for s in document["nfs"] if s["path"].startswith("/mnt/backup-pool/backups/garage")], "the replica is exported to nobody"
     assert "owner" not in entry(document, "backup-pool/backups"), "the parent is never re-owned"
     assert not any("owner" in d for d in document["datasets"]
                    if not d["name"].startswith(("fast-pool/garage/", "backup-pool/backups/"))), "only where an app needs it"
@@ -229,14 +280,14 @@ def owners(document):
 
     # Live state: created without an owner (root:root 0755), empty.
     code, out = run(storage.cmd_plan, nas, document)
-    assert code == 2 and out.count("  owner: 0:0 0755 -> 568:568 0750") == 2 and "fast-pool/garage/data: 1 to change" in out, out
+    assert code == 2 and out.count("  owner: 0:0 0755 -> 568:568 0750") == 3 and "fast-pool/garage/data: 1 to change" in out, out
     assert "  owner: 0:0 0755 -> 65534:65534 0700" in out, out
     assert not [c for c in nas.calls if c[0] == "filesystem.stat" and "media" in c[1]], "datasets without owner are not read"
     mark = len(nas.writes())
     code, out = run(storage.cmd_apply, nas, document)
     assert code == 0 and "/mnt/fast-pool/garage/meta: owner set to 568:568 0750" in out, out
     assert [c[1]["path"] for c in nas.writes()[mark:]] == ["/mnt/backup-pool/backups/penpot-assets", "/mnt/fast-pool/garage/data",
-                                                          "/mnt/fast-pool/garage/meta"]
+                                                          "/mnt/fast-pool/garage/meta", "/mnt/fast-pool/garage/metadata-snapshots"]
     assert run(storage.cmd_plan, nas, document)[0] == 0, "idempotent"
 
     # Files present and the owner already right: nothing to do, nothing refused.
@@ -258,6 +309,106 @@ def owners(document):
     assert run(storage.cmd_apply, nas, document)[0] == 0
     assert nas.writes()[mark:] == [("filesystem.setperm", {"path": "/mnt/fast-pool/garage/meta", "uid": 568, "gid": 568, "mode": "750",
                                                            "options": SETPERM_OPTIONS})], nas.writes()[mark:]
+
+
+def test_replication_created(nas, document):
+    """#720: what the apply sent for Garage's replication, and what keeps it safe afterwards."""
+    (rep,) = nas.replications
+    garage = {t["naming_schema"]: t["id"] for t in nas.tasks if t["dataset"] == "fast-pool/garage"}
+    assert sorted(rep["periodic_snapshot_tasks"]) == sorted(garage.values()), "sent after both of Garage's tasks"
+    assert rep["source_datasets"] == ["fast-pool/garage"] and rep["target_dataset"] == "backup-pool/backups/garage/fast-pool-garage"
+    assert {k: rep[k] for k in ("direction", "transport", "replicate", "allow_from_scratch", "retention_policy", "readonly",
+                                "hold_pending_snapshots", "recursive", "auto", "schedule", "exclude")} == {
+        "direction": "PUSH", "transport": "LOCAL", "replicate": False, "allow_from_scratch": False, "retention_policy": "CUSTOM",
+        "readonly": "REQUIRE", "hold_pending_snapshots": True, "recursive": True, "auto": True, "schedule": None, "exclude": []}, rep
+    assert (rep["lifetime_value"], rep["lifetime_unit"]) == (48, "HOUR")
+    assert rep["lifetimes"] == [{"schedule": {"minute": "30", "hour": "0", "dom": "*", "month": "*", "dow": "*"},
+                                 "lifetime_value": 35, "lifetime_unit": "DAY"}], "the daily snapshots: 35 days on backup-pool"
+    daily = [t for t in nas.tasks if t["naming_schema"].startswith("garage-daily")][0]
+    assert daily["schedule"]["minute"] == "30" and daily["schedule"]["hour"] == "0", "the destination's 35 days match its time"
+    hourly = [t for t in nas.tasks if t["naming_schema"].startswith("garage-hourly")][0]
+    assert hourly["recursive"] and hourly["exclude"] == [] and (hourly["lifetime_value"], hourly["lifetime_unit"]) == (48, "HOUR")
+    assert (daily["lifetime_value"], daily["lifetime_unit"]) == (35, "DAY")
+    forgejo = [t for t in nas.tasks if t["naming_schema"].startswith("forgejo")]
+    assert len(forgejo) == 6 and not any(t["recursive"] for t in forgejo)
+    assert {(t["lifetime_value"], t["lifetime_unit"]) for t in forgejo} == {(48, "HOUR"), (14, "DAY")}
+    assert not [r for r in nas.replications if r["source_datasets"][0].startswith(("tank", "fast-pool/apps"))], "no Forgejo replication yet"
+
+    # Somebody loosens the replication on TrueNAS: the plan shows each unsafe value and the apply puts back the safe one.
+    rep.update(allow_from_scratch=True, retention_policy="SOURCE", readonly="IGNORE", hold_pending_snapshots=False)
+    code, out = run(storage.cmd_plan, nas, document)
+    assert code == 2 and "replication garage-to-backup-pool: 4 to change" in out, out
+    assert "  allow_from_scratch: True -> False (unsafe: on a diverged or unrelated destination it wipes every destination snapshot)" in out, out
+    assert "  retention_policy: SOURCE -> CUSTOM (unsafe: SOURCE deletes destination snapshots the source deleted" in out, out
+    assert run(storage.cmd_apply, nas, document)[0] == 0
+    assert (rep["allow_from_scratch"], rep["retention_policy"], rep["readonly"], rep["hold_pending_snapshots"]) == (False, "CUSTOM", "REQUIRE", True)
+    # A target changed on TrueNAS is never changed back in place (it would start into another dataset): refused.
+    rep["target_dataset"] = "backup-pool/elsewhere"
+    code, out = run(storage.cmd_plan, nas, document)
+    assert code == 1 and "REFUSED replication garage-to-backup-pool: source or target differ on TrueNAS" in out, out
+    rep["target_dataset"] = "backup-pool/backups/garage/fast-pool-garage"
+    # Its received datasets are the replication's, not unknown ones; tasks and replications not in the file are left alone.
+    for name in ("backup-pool/backups/garage/fast-pool-garage", "backup-pool/backups/garage/fast-pool-garage/data"):
+        nas.datasets[name] = dataset(name)
+    nas.tasks.append({"id": 900, "dataset": "tank/plex_media", "naming_schema": "auto-%Y-%m-%d_%H-%M", "recursive": False,
+                      "exclude": [], "lifetime_value": 2, "lifetime_unit": "WEEK", "schedule": dict(storage.CRON_DEFAULTS),
+                      "allow_empty": True, "enabled": True})
+    nas.replications.append({"id": 901, "name": "by-hand", "source_datasets": ["tank/plex_media"], "periodic_snapshot_tasks": [900]})
+    mark = len(nas.writes())
+    code, out = run(storage.cmd_plan, nas, document)
+    assert code == 0 and "REFUSED" not in out, out
+    assert "backup-pool/backups/garage/fast-pool-garage: written by replication garage-to-backup-pool (left alone, with 1 below it)" in out, out
+    assert "snapshot task tank/plex_media auto-%Y-%m-%d_%H-%M (id 900): on TrueNAS, not in the file (left alone)" in out, out
+    assert "replication by-hand (id 901): on TrueNAS, not in the file (left alone)" in out, out
+    assert "backup-pool/backups/garage/fast-pool-garage: on TrueNAS" not in out
+    assert len(nas.writes()) == mark
+    nas.tasks.pop(), nas.replications.pop()
+    # A task changed by hand comes back to the file's schedule and lifetime, with nothing else sent.
+    hourly["lifetime_value"], hourly["schedule"]["minute"] = 6, "15"
+    code, out = run(storage.cmd_plan, nas, document)
+    assert code == 2 and "snapshot task fast-pool/garage garage-hourly-%Y-%m-%d_%H-%M: 2 to change" in out, out
+    assert run(storage.cmd_apply, nas, document)[0] == 0
+    assert nas.writes()[-1][0] == "pool.snapshottask.update" and set(nas.writes()[-1][2]) == {"lifetime_value", "schedule"}
+
+
+def test_task_declarations():
+    """#720: the file's snapshot tasks and replications refused before any connection when unsafe or incoherent."""
+    def rep(change):
+        return lambda d: d["replications"][0].update(change)
+    for key, value in (("allow_from_scratch", True), ("retention_policy", "SOURCE"), ("retention_policy", "NONE"),
+                       ("readonly", "IGNORE"), ("readonly", "SET"), ("replicate", True), ("hold_pending_snapshots", False),
+                       ("transport", "SSH"), ("direction", "PULL"), ("exclude", ["fast-pool/garage/data"])):
+        invalid(rep({key: value}), f"replication garage-to-backup-pool: {key} {value!r} refused: {storage.UNSAFE[key][1]}")
+    # Stating a safe value is allowed (and changes nothing).
+    assert variant(rep({"allow_from_scratch": False, "readonly": "REQUIRE"}))["replications"] == storage.load()["replications"]
+    invalid(lambda d: d["snapshot_tasks"][0].update(exclude=["fast-pool/garage/data"]),
+            "snapshot task fast-pool/garage garage-hourly-%Y-%m-%d_%H-%M: exclude")
+    invalid(rep({"target": "fast-pool/garage-copy"}), "target on the source's own pool: a replica on the same disk is no backup")
+    invalid(rep({"target": "backup-pool/elsewhere/garage"}), "is a new child of a dataset this file declares")
+    invalid(rep({"target": "backup-pool/backups/garage"}), "is a new child of a dataset this file declares")
+    invalid(rep({"snapshot_tasks": ["forgejo-hourly-%Y-%m-%d_%H-%M"]}), "no snapshot task of fast-pool/garage with naming_schema forgejo-hourly")
+    invalid(rep({"recursive": False}), "recursive differs from its snapshot task garage-hourly")
+    invalid(rep({"lifetime": "forever"}), "a lifetime is a number and h, d, w, m or y")
+    invalid(rep({"lifetimes": [{"schedule": {"minute": "30", "hour": "0"}}]}), "a lifetimes entry is {schedule, lifetime}")
+    invalid(rep({"source": "tank/plex_media"}), "source tank/plex_media is neither declared nor under `observed`")
+    invalid(lambda d: d["snapshot_tasks"][0].update(naming_schema="garage-%Y-%m-%d"), "naming_schema holds %Y, %m, %d, %H and %M")
+    invalid(lambda d: d["snapshot_tasks"].append(dict(d["snapshot_tasks"][0])), "listed twice")
+    invalid(lambda d: d["snapshot_tasks"][0].update(dataset="tank/plex_media"), "tank/plex_media is neither declared nor under `observed`")
+    invalid(lambda d: d["snapshot_tasks"][0].update(schedule={"minute": "0", "second": "1"}), "a schedule has the keys")
+    invalid(lambda d: d["observed"].append("fast-pool/garage"), "observed fast-pool/garage: a dataset path that this file does not declare")
+    # An observed dataset missing on TrueNAS, and a replication target that exists before its first run: refused.
+    nas = today()
+    del nas.datasets["tank/forgejo_repos"]
+    refused(nas, storage.load(), "observed tank/forgejo_repos: no such dataset on TrueNAS")
+    nas = today()
+    nas.datasets["backup-pool/backups"] = dataset("backup-pool/backups")
+    nas.datasets["backup-pool/backups/garage"] = dataset("backup-pool/backups/garage")
+    nas.datasets["backup-pool/backups/garage/fast-pool-garage"] = dataset("backup-pool/backups/garage/fast-pool-garage")
+    refused(nas, storage.load(), "replication garage-to-backup-pool: its target backup-pool/backups/garage/fast-pool-garage exists already")
+    # Two live tasks with the file's key: refused rather than guessed.
+    nas = live()
+    nas.tasks.append(dict(nas.tasks[0], id=999))
+    refused(nas, storage.load(), "snapshot task fast-pool/garage garage-hourly-%Y-%m-%d_%H-%M: 2 tasks on TrueNAS")
 
 
 def main():
@@ -296,14 +447,15 @@ def main():
     # operator's decision of 2026-12-21, #726; it was two thirds when the pool held only PBS's zvol and the media, and it
     # is not raised further without another decision). What the figures are: the disk is 1 TB (931 GiB), the pool's
     # usable ZFS capacity 899 GiB; promised = reservations (PBS's 500 GiB zvol, 502 GiB with its metadata) plus quotas
-    # (media 100 GiB, Penpot's copy 50 GiB) = 650 GiB by this file's count, 652 GiB on the pool: 72.5 %; actually
-    # written: 3 GiB. A quota is a ceiling, not consumption. A quarter (225 GiB) stays unpromised: 23 GiB of it under
-    # the ceiling for further copies, the rest the headroom ZFS keeps its copy-on-write allocation fast with.
-    assert promised("backup-pool") == 650 * GiB and promised("backup-pool") <= 0.75 * 899 * GiB, "a quarter of backup-pool stays unpromised"
+    # (media 100 GiB, Penpot's copy 50 GiB, Garage's replica 20 GiB, #720, provisional until #733) = 670 GiB by this
+    # file's count, 672 GiB on the pool: 74.7 %; actually written: 3 GiB before the replica. A quota is a ceiling, not
+    # consumption. A quarter (225 GiB) stays unpromised: 2 GiB of it under the ceiling for further copies, the rest the
+    # headroom ZFS keeps its copy-on-write allocation fast with.
+    assert promised("backup-pool") == 670 * GiB and promised("backup-pool") + 2 * GiB <= 0.75 * 899 * GiB, "a quarter of backup-pool stays unpromised"
     copy = entry(document, "backup-pool/backups/penpot-assets")
     assert copy["quota"] == 50 * GiB and copy["owner"] == {"user": 65534, "group": 65534, "mode": 0o700}, copy
     assert "quota" not in entry(document, "backup-pool/backups"), "each copy carries its own quota"
-    assert promised("fast-pool") == 162 * GiB, "Garage's quotas and the PBS system disk's rollback copy; the apps' datasets are not capped"
+    assert promised("fast-pool") == 163 * GiB, "Garage's quotas and the PBS system disk's rollback copy; the apps' datasets are not capped"
     assert promised("app-pool") == 32 * GiB, "the PBS system disk"
     share, copy_share = document["nfs"]
     assert share["path"] == "/mnt/backup-pool/media" and share["ro"] is False and share["enabled"] is True
@@ -323,29 +475,46 @@ def main():
     assert code == 2 and not nas.writes(), out
     assert "backup-pool/pbs-datastore: create volume, volsize 500.0 GiB, volblocksize 64K, sparse False, compression LZ4" in out, out
     assert "apps-pool" not in out
-    assert "fast-pool/apps: on TrueNAS, not in the file (left alone, with 1 below it)" in out and "fast-pool/apps/forgejo:" not in out
+    assert "fast-pool/apps: on TrueNAS, not in the file (left alone, with 3 below it)" in out and "fast-pool/apps/forgejo:" not in out
     assert "nfs /mnt/tank/plex_media: on TrueNAS, not in the file (left alone)" in out and "\ntank/plex_media:" not in out
-    assert "backup-pool: the file reserves or caps 650.0 GiB of 899.0 GiB (72 %)" in out, out
-    assert "fast-pool: the file reserves or caps 162.0 GiB of 928.0 GiB (17 %)" in out, out
+    assert "backup-pool: the file reserves or caps 670.0 GiB of 899.0 GiB (75 %)" in out, out
+    assert "fast-pool: the file reserves or caps 163.0 GiB of 928.0 GiB (18 %)" in out, out
     assert "app-pool: the file reserves or caps 32.0 GiB of 360.0 GiB (9 %)" in out, out
 
     # Apply: parents before children, datasets before the share, then read again: no difference left.
     code, out = run(storage.cmd_apply, nas, document)
     assert code == 0, out
-    created = [call[1]["name"] if call[0] == "pool.dataset.create" else call[1]["path"] for call in nas.writes()]
+    def written(call):
+        method, data = call[0], call[1]
+        if method == "pool.dataset.create":
+            return data["name"]
+        if method == "pool.snapshottask.create":
+            return f"task {data['dataset']} {data['naming_schema'].split('-%')[0]}"
+        if method == "replication.create":
+            return f"replication {data['name']}"
+        return data["path"]
+    created = [written(call) for call in nas.writes()]
+    tasks = [f"task {d} {kind}" for d, kind in (("fast-pool/garage", "garage-hourly"), ("fast-pool/garage", "garage-daily"))] + [
+        f"task {d} forgejo-{kind}" for d in ("fast-pool/apps/forgejo/data", "fast-pool/apps/forgejo/postgres", "tank/forgejo_repos")
+        for kind in ("hourly", "daily")]
     assert created == ["backup-pool/pbs-datastore", "backup-pool/media", "backup-pool/backups", "fast-pool/garage", "fast-pool/vms",
-                       "app-pool/vms", "backup-pool/backups/penpot-assets", "fast-pool/garage/data", "fast-pool/garage/meta",
-                       "fast-pool/vms/pbs-os", "app-pool/vms/pbs-os",
+                       "app-pool/vms", "backup-pool/backups/penpot-assets", "backup-pool/backups/garage", "fast-pool/garage/data",
+                       "fast-pool/garage/meta", "fast-pool/garage/metadata-snapshots", "fast-pool/vms/pbs-os", "app-pool/vms/pbs-os",
                        "/mnt/backup-pool/backups/penpot-assets", "/mnt/fast-pool/garage/data", "/mnt/fast-pool/garage/meta",
-                       "/mnt/backup-pool/media", "/mnt/backup-pool/backups/penpot-assets"], created
+                       "/mnt/fast-pool/garage/metadata-snapshots",
+                       "/mnt/backup-pool/media", "/mnt/backup-pool/backups/penpot-assets"] + tasks + [
+                       "replication garage-to-backup-pool"], created
     volume = nas.writes()[0][1]
     assert volume == {"name": "backup-pool/pbs-datastore", "type": "VOLUME", "volsize": 500 * GiB, "volblocksize": "64K",
                       "sparse": False, "compression": "LZ4", "comments": entry(document, "backup-pool/pbs-datastore")["comments"]}, volume
-    assert {"recordsize": "16K", "quota": 10 * GiB}.items() <= nas.writes()[8][1].items()
+    meta = next(c[1] for c in nas.writes() if c[0] == "pool.dataset.create" and c[1]["name"] == "fast-pool/garage/meta")
+    assert {"recordsize": "16K", "quota": 10 * GiB}.items() <= meta.items()
     assert all(call[0].endswith(".create") or call[0] == "filesystem.setperm" for call in nas.writes()), "a new layout only creates"
     assert [c[1] for c in nas.writes() if c[0] == "filesystem.setperm"] == [
         {"path": "/mnt/backup-pool/backups/penpot-assets", "uid": 65534, "gid": 65534, "mode": "700", "options": SETPERM_OPTIONS}] + [
-        {"path": f"/mnt/fast-pool/garage/{d}", "uid": 568, "gid": 568, "mode": "750", "options": SETPERM_OPTIONS} for d in ("data", "meta")]
+        {"path": f"/mnt/fast-pool/garage/{d}", "uid": 568, "gid": 568, "mode": "750", "options": SETPERM_OPTIONS}
+        for d in ("data", "meta", "metadata-snapshots")]
+    test_replication_created(nas, document)
     assert "  owner: set to 568:568 0750 after creation" in out
     assert out.count("-- read again from TrueNAS --") == 1 and out.split("-- read again from TrueNAS --")[1].count("to change") == 0
 
@@ -401,13 +570,7 @@ def main():
     assert nas.writes()[mark:] == [("pool.dataset.update", "backup-pool/pbs-datastore", {"volsize": 600 * GiB}),
                                    ("pool.dataset.update", "fast-pool/vms/pbs-os", {"refreservation": 32 * GiB})], nas.writes()[mark:]
 
-    # Refusals: nothing at all is written, not even the changes that would be allowed.
-    def refused(session, doc, expected):
-        mark = len(session.writes())
-        code, out = run(storage.cmd_plan, session, doc)
-        assert code == 1 and f"REFUSED {expected}" in out, (expected, out)
-        code, out = run(storage.cmd_apply, session, doc)
-        assert code == 1 and "nothing applied" in out and len(session.writes()) == mark, (expected, out)
+    # Refusals: nothing at all is written, not even the changes that would be allowed (refused).
 
     nas = today()
     run(storage.cmd_apply, nas, document)
@@ -436,7 +599,11 @@ def main():
     # The NAS before 2026-12-21 (no app-pool yet): refused before any write, as every pool the file names must exist.
     refused(FakeTrueNAS(["fastpool", "tank", "backup-pool", "fast-pool"], [dataset("backup-pool"), dataset("fast-pool")]), document,
             "app-pool: no such pool on TrueNAS")
-    orphan = variant(lambda d: d["datasets"].remove([x for x in d["datasets"] if x["name"] == "fast-pool/garage"][0]))
+    def drop_garage_parent(d):
+        d["datasets"].remove([x for x in d["datasets"] if x["name"] == "fast-pool/garage"][0])
+        d["snapshot_tasks"] = [x for x in d["snapshot_tasks"] if x["dataset"] != "fast-pool/garage"]
+        d["replications"] = []
+    orphan = variant(drop_garage_parent)
     refused(today(), orphan, "fast-pool/garage/data: its parent fast-pool/garage is neither on TrueNAS nor in the file")
 
     # Delete: a dataset taken out of the file is reported, never removed (the fake fails on any other method).
@@ -448,11 +615,13 @@ def main():
     assert code == 0 and "fast-pool/garage/meta: on TrueNAS, not in the file (left alone)" in out
     assert "fast-pool/garage/meta" in nas.datasets and not [c for c in nas.calls[mark:] if c[0] in WRITES]
     source = (ROOT / "scripts/truenas-storage.py").read_text()
-    named = set(re.findall(r'"((?:pool|sharing|zfs|filesystem)\.[a-z_.]+)"', source))
-    assert named == {"pool.query", "pool.dataset.query", "sharing.nfs.query", "filesystem.stat", "filesystem.listdir"} | WRITES, named
+    named = set(re.findall(r'"((?:pool|sharing|zfs|filesystem|replication)\.[a-z_.]+)"', source))
+    assert named == {"pool.query", "pool.dataset.query", "sharing.nfs.query", "filesystem.stat", "filesystem.listdir",
+                     "pool.snapshottask.query", "replication.query"} | WRITES, named
     assert not re.search(r"\.delete|destroy", source), "no delete anywhere in the script"
 
     owners(document)
+    test_task_declarations()
 
     # The file is checked before any connection: pools, types, sizes, shares.
     invalid(lambda d: entry_of(d, "fast-pool/garage/data").update(owner={"user": 568, "group": 568, "mode": "999"}), "owner is {user")
@@ -489,9 +658,31 @@ def main():
     run(storage.cmd_apply, nas, document)
     nas.datasets["fast-pool/garage/data"]["used"] = prop(100 * GiB)
     answers = {"system.info": {"version": "TrueNAS-25.10.7"}, "disk.query": [], "disk.temperatures": {}, "app.query": [], "alert.list": []}
+    # Snapshots as pool.snapshot.query answers with extra.properties ["creation"] (rawvalue: epoch seconds); the
+    # replication's last run FINISHED at a {"$date": ms}, as the middleware serializes a datetime.
+    hour = 1_766_300_400  # 2025-12-21 07:00 UTC, any whole hour
+    snapshots = [{"dataset": "fast-pool/garage", "snapshot_name": f"garage-hourly-2025-12-21_0{h}-00",
+                  "properties": {"creation": {"rawvalue": str(hour + (h - 7) * 3600), "parsed": None}}} for h in (5, 6, 7)]
+    snapshots += [{"dataset": "fast-pool/garage", "snapshot_name": "garage-daily-2025-12-21_00-30",
+                   "properties": {"creation": {"rawvalue": str(hour - 6 * 3600 - 1800)}}},
+                  {"dataset": "backup-pool/backups/garage/fast-pool-garage", "snapshot_name": "garage-hourly-2025-12-21_06-00",
+                   "properties": {"creation": {"rawvalue": str(hour - 3600)}}},
+                  {"dataset": "fast-pool/garage", "snapshot_name": "manual-2025-12-21", "properties": {"creation": {"rawvalue": str(hour + 60)}}}]
+    nas.tasks[0]["state"] = {"state": "FINISHED"}
+    nas.tasks[1]["state"] = {"state": "ERROR", "error": "synthetic"}
+    replication_state = {"state": "FINISHED", "datetime": {"$date": (hour + 120) * 1000}}
 
     class Read:
         def call(self, method, *params):
+            if method == "pool.snapshottask.query":
+                return nas.call(method)
+            if method == "replication.query":
+                return [{**r, "state": replication_state} for r in nas.call(method)]
+            if method == "pool.snapshot.query":
+                ((filters,), options) = params
+                assert filters[:2] == ["dataset", "in"] and options["extra"] == {"properties": ["creation"]}, params
+                assert "backup-pool/backups/garage/fast-pool-garage" in filters[2] and "tank/forgejo_repos" in filters[2]
+                return [s for s in snapshots if s["dataset"] in filters[2]]
             if method == "pool.dataset.query":
                 assert params[1]["extra"]["properties"] == ["used", "available", "quota"], params
                 return nas.call(method, [], {"extra": {"flat": True}})
@@ -508,11 +699,32 @@ def main():
     assert f'truenas_dataset_used_bytes{{dataset="fast-pool/garage/data"}} {float(100 * GiB)}' in lines
     assert 'truenas_dataset_available_bytes{dataset="backup-pool"} ' + str(float(899 * GiB)) in lines
     assert {line.split('"')[1] for line in lines if line.startswith("truenas_dataset_quota_bytes")} == {
-        "backup-pool/backups/penpot-assets", "backup-pool/media", "fast-pool/garage/data", "fast-pool/garage/meta"}, "only datasets with a quota"
+        "backup-pool/backups/penpot-assets", "backup-pool/backups/garage", "backup-pool/media", "fast-pool/garage/data",
+        "fast-pool/garage/meta", "fast-pool/garage/metadata-snapshots"}, "only datasets with a quota"
     assert not any('"apps-pool/apps/forgejo"' in line for line in lines), "deeper datasets without a quota stay out"
+    # #720: per task the newest snapshot of its own schema (not a manual one, not the other task's), its period and
+    # its failure; per replication its state, last success and the newest snapshot on the destination.
+    hourly = 'dataset="fast-pool/garage",naming_schema="garage-hourly-%Y-%m-%d_%H-%M"'
+    daily = 'dataset="fast-pool/garage",naming_schema="garage-daily-%Y-%m-%d_%H-%M"'
+    assert f"truenas_snapshot_task_last_snapshot_timestamp_seconds{{{hourly}}} {float(hour)}" in lines, lines
+    assert f"truenas_snapshot_task_last_snapshot_timestamp_seconds{{{daily}}} {float(hour - 6 * 3600 - 1800)}" in lines
+    assert f"truenas_snapshot_task_period_seconds{{{hourly}}} 3600.0" in lines and f"truenas_snapshot_task_period_seconds{{{daily}}} 86400.0" in lines
+    assert f"truenas_snapshot_task_failed{{{daily}}} 1.0" in lines and f"truenas_snapshot_task_failed{{{hourly}}} 0.0" in lines
+    assert 'truenas_snapshot_task_last_snapshot_timestamp_seconds{dataset="tank/forgejo_repos",naming_schema="forgejo-hourly-%Y-%m-%d_%H-%M"} 0.0' in lines
+    assert f'truenas_replication_last_success_timestamp_seconds{{name="garage-to-backup-pool"}} {float(hour + 120)}' in lines
+    assert ('truenas_replication_destination_last_snapshot_timestamp_seconds{name="garage-to-backup-pool",'
+            f'target="backup-pool/backups/garage/fast-pool-garage"}} {float(hour - 3600)}') in lines
+    assert 'truenas_replication_state{name="garage-to-backup-pool",state="FINISHED"} 1.0' in lines
+    assert 'truenas_replication_failed{name="garage-to-backup-pool"} 0.0' in lines
+    # A failed run keeps the last success seen; TrueNAS shows only the last run.
+    replication_state = {"state": "ERROR", "error": "synthetic", "datetime": {"$date": (hour + 3720) * 1000}}
+    lines = [line for line in exporter.collect() if not line.startswith("#")]
+    assert 'truenas_replication_failed{name="garage-to-backup-pool"} 1.0' in lines
+    assert f'truenas_replication_last_success_timestamp_seconds{{name="garage-to-backup-pool"}} {float(hour + 120)}' in lines
     print("PASS: allocation as decided, plan, create, update, idempotent re-read; shrink, quota below usage, block size,"
           " type, unknown pool, orphan and duplicate share refused before any write; nothing deleted; apply gated;"
-          " used and quota exported for every dataset with a quota; owner set on empty datasets only, never recursively")
+          " used and quota exported for every dataset with a quota; owner set on empty datasets only, never recursively;"
+          " snapshot tasks and replications (#720) created and corrected, never deleted, unsafe replication options refused")
 
 
 if __name__ == "__main__":

@@ -359,6 +359,43 @@ groups:
         for: 1m
         labels: {severity: warning}
         annotations: {summary: "TrueNAS shows a new critical alert in its interface"}
+      # Snapshots and replications (#720), declared in services/truenas/storage.yaml. The destination's quota
+      # (backup-pool/backups/garage) is watched by TrueNASQuotaFilling and TrueNASQuotaNearlyFull above. A task is
+      # stale when its newest snapshot is older than a quarter more than its period plus 15 minutes (hourly: 1 h 30,
+      # daily: 30 h 15). The replica's age is its newest snapshot's creation time (kept by the receive): with hourly
+      # snapshots it stays near one hour; two hours mean at least one hourly copy missed.
+      - alert: TrueNASSnapshotStale
+        expr: '(time() - truenas_snapshot_task_last_snapshot_timestamp_seconds{job="truenas"}) > (1.25 * truenas_snapshot_task_period_seconds{job="truenas"} + 900) and truenas_snapshot_task_period_seconds{job="truenas"} > 0 and truenas_snapshot_task_enabled{job="truenas"} == 1'
+        for: 10m
+        labels: {severity: warning}
+        annotations: {summary: "No new snapshot {{ $labels.naming_schema }} of {{ $labels.dataset }} on TrueNAS for {{ $value | humanizeDuration }}"}
+      - alert: TrueNASSnapshotTaskFailed
+        expr: 'truenas_snapshot_task_failed{job="truenas"} == 1'
+        for: 15m
+        labels: {severity: warning}
+        annotations: {summary: "The snapshot task {{ $labels.naming_schema }} of {{ $labels.dataset }} on TrueNAS ended in ERROR"}
+      - alert: TrueNASReplicationFailed
+        expr: 'truenas_replication_failed{job="truenas"} == 1'
+        for: 30m
+        labels: {severity: critical}
+        annotations: {summary: "The replication {{ $labels.name }} on TrueNAS ended in ERROR (it never restarts from scratch: read the error before anything else)"}
+      - alert: TrueNASReplicaStale
+        expr: '(time() - truenas_replication_destination_last_snapshot_timestamp_seconds{job="truenas"}) > 7200 and on(name) truenas_replication_enabled{job="truenas"} == 1'
+        for: 15m
+        labels: {severity: critical}
+        annotations: {summary: "The newest snapshot copied by {{ $labels.name }} to {{ $labels.target }} is {{ $value | humanizeDuration }} old"}
+      # What the storage file declares and TrueNAS does not have (not applied yet, or removed by hand): both fire until
+      # the lead applies the file. tests/observability.py keeps the names and the count equal to the file's.
+      - alert: TrueNASReplicationMissing
+        expr: 'absent(truenas_replication_enabled{job="truenas",name="garage-to-backup-pool"}) and on() truenas_exporter_up{job="truenas"} == 1'
+        for: 30m
+        labels: {severity: warning}
+        annotations: {summary: "The replication garage-to-backup-pool of services/truenas/storage.yaml is not on TrueNAS: Garage has no copy"}
+      - alert: TrueNASSnapshotTasksMissing
+        expr: '(count(truenas_snapshot_task_enabled{job="truenas"} == 1) < 8 or absent(truenas_snapshot_task_enabled{job="truenas"} == 1)) and on() truenas_exporter_up{job="truenas"} == 1'
+        for: 30m
+        labels: {severity: warning}
+        annotations: {summary: "TrueNAS has fewer enabled snapshot tasks than the 8 of services/truenas/storage.yaml"}
   # Garage, the central S3 service (TASK-068): one node, one copy; its outage is every consumer's (docs/guides/garage.md).
   - name: garage
     rules:

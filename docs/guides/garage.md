@@ -1,7 +1,7 @@
 ---
 id: GUIDE-garage
 title: Garage
-summary: "The central S3 service on TrueNAS: deployment checklist, adding a consumer, metadata backup, recovery, path vs virtual-host style"
+summary: "The central S3 service on TrueNAS: deployment checklist, adding a consumer, ZFS snapshots and the replica on backup-pool, restore exercise, recovery, path vs virtual-host style"
 type: guide
 status: current
 importance: 3
@@ -9,8 +9,8 @@ created: 2026-12-04
 updated: 2026-12-21
 tags: [guide, garage, s3, truenas, data-services]
 topics: [garage, s3, object-storage, truenas, buckets, backup]
-source_paths: [services/truenas/apps/garage.yaml, services/truenas/schemas/garage-1.3.0.json, scripts/truenas-apps.py, services/garage/buckets.yaml, scripts/garage-buckets.py, scripts/garage-selftest.py, tests/garage.py, tests/truenas.py, ansible/vars/edge.yml, services/observability/alerts.yml, services/observability/infrastructure.alloy]
-related: [TASK-068, TASK-065, TASK-070, TASK-071, ADR-023, ADR-020, ADR-004, REF-garage-v2-admin-api, REF-plane-external-s3-garage, GUIDE-plane, ARCH-data-services, GUIDE-truenas-metrics-alerts-and-apps-as-files, GUIDE-adding-a-service]
+source_paths: [services/truenas/apps/garage.yaml, services/truenas/storage.yaml, scripts/garage-restore.py, ansible/playbooks/restore-exercise-garage.yml, tests/garage-restore.py, services/truenas/schemas/garage-1.3.0.json, scripts/truenas-apps.py, services/garage/buckets.yaml, scripts/garage-buckets.py, scripts/garage-selftest.py, tests/garage.py, tests/truenas.py, ansible/vars/edge.yml, services/observability/alerts.yml, services/observability/infrastructure.alloy]
+related: [TASK-068, TASK-065, TASK-070, TASK-071, ADR-023, ADR-020, ADR-004, REF-garage-v2-admin-api, REF-truenas-25-10-periodic-snapshot-and-replication-tasks, REF-plane-external-s3-garage, GUIDE-plane, ARCH-data-services, GUIDE-truenas-metrics-alerts-and-apps-as-files, GUIDE-adding-a-service]
 ---
 
 # Garage
@@ -26,10 +26,10 @@ API reference: [REF-garage-v2-admin-api](../reference/external/garage-v2-admin-a
 | Part | Where | Notes |
 |---|---|---|
 | Garage, one node, replication factor 1 | TrueNAS app `garage`, 2 CPUs, 2 GiB | one copy of every object: **not resilient** |
-| Disk (since 2026-12-06) | pool `fast-pool`: one NVMe disk (1 TB, pve-core's former boot disk), a single-disk stripe | **one disk, not redundant; nothing on it is backed up today**. Moved from `backup-pool` (USB) on 2026-12-06; the old datasets `backup-pool/garage*` were deleted by the operator on 2026-12-07: **no copy of Garage exists on `backup-pool`**, and its data has no backup (decision pending, #737, #738) |
+| Disk (since 2026-12-06) | pool `fast-pool`: one NVMe disk (1 TB, pve-core's former boot disk), a single-disk stripe | **one disk, not redundant**. Moved from `backup-pool` (USB) on 2026-12-06 (the old datasets there deleted on 2026-12-07). Its copy: hourly ZFS snapshots replicated to `backup-pool` (#720, [Backup and recovery](#backup-and-recovery)); **until the lead applies them, no copy exists** |
 | Data | `/mnt/fast-pool/garage/data` (dataset quota 120 GiB, TASK-065) | on `fast-pool` |
-| Metadata (LMDB) | `/mnt/fast-pool/garage/meta` (quota 10 GiB) | fsync on; a snapshot every 6 hours |
-| Metadata snapshots | the app's volume `metadata_snapshots` in TrueNAS's apps dataset `fast-pool/ix-apps` | **the same disk as the metadata** since 2026-12-06 (they were on another disk before): they cover a corrupt database, not a lost disk; Garage keeps the last two |
+| Metadata (LMDB) | `/mnt/fast-pool/garage/meta` (quota 10 GiB) | fsync on; Garage's own snapshot every hour |
+| Metadata snapshots | `/mnt/fast-pool/garage/metadata-snapshots` (quota 1 GiB, #720; before: the app's volume in `fast-pool/ix-apps`) | Garage keeps the last two; inside the recursive ZFS snapshot of `fast-pool/garage`, so they travel to `backup-pool` with the rest |
 | Configuration file | the app's volume `config` | rewritten from the form at every start |
 | S3 API | port 30188 on 192.168.0.13 only, `https://s3.doku-lab.net` through the edge pair (LAN only) | path style, region `garage` |
 | Admin API | `http://192.168.0.13:30190`, bound to that address only, **not routed** | `/health`, `/metrics` (token), `scripts/garage-buckets.py` |
@@ -264,30 +264,127 @@ Plane, TASK-126).
 
 ## Backup and recovery
 
-- **What holds state**: the metadata database (buckets, keys, object index) and the data blocks. The data is a
-  single copy on `fast-pool`'s one disk, **backed up by nothing today**: no copy on `backup-pool` (the old datasets
-  there were deleted on 2026-12-07); its backup lands on `backup-pool` ([pools](../architecture/data-services.md#truenas-storage))
-  once the operator decides it (#737, #738). Only a consumer's own copy exists twice (Penpot's assets, #685).
-- **Metadata snapshots**: every 6 hours into the `metadata_snapshots` volume (Garage keeps two), on the same disk
-  as the metadata: a snapshot there is not a backup. An extra one on
-  demand, before an upgrade or a repair:
+Designed by #720 on the operator's decisions (#737, #738); **applied by the lead** (the order below). What holds
+state: the metadata database (buckets, keys, object index, the node's identity and layout) and the data blocks, on
+`fast-pool`'s one disk.
+
+| Layer | What | Frequency, retention | Covers |
+|---|---|---|---|
+| ZFS snapshots on `fast-pool` | `fast-pool/garage` recursive (`data`, `meta`, `metadata-snapshots`): `garage-hourly-*`, `garage-daily-*` (`services/truenas/storage.yaml`) | every hour at :00, kept 48 h; every day at 00:30, kept 35 d | a deleted object, a bad consumer, a broken upgrade; **not** the disk |
+| Replica on `backup-pool` | `backup-pool/backups/garage/fast-pool-garage`, the replication `garage-to-backup-pool` (local, incremental, after each snapshot) | its own retention: 48 h, the daily snapshots 35 d | the loss of `fast-pool`'s disk |
+| Garage's metadata snapshots | `metadata-snapshots` (hourly, the last two) | inside both layers above | a database that does not open |
+
+- **Consistency, established**: zettarepl takes `zfs snapshot -r fast-pool/garage@…`, and OpenZFS creates recursive
+  snapshots "all … at the same time", atomically
+  ([REF](../reference/external/truenas-25-10-periodic-snapshot-and-replication-tasks.md)): an object's blocks and the
+  metadata that points at them are from one instant, the state a power cut leaves. LMDB is built to reopen from that
+  state (copy-on-write, `metadata_fsync` on); if it does not, Garage's hourly metadata snapshot in the same ZFS
+  snapshot is the fallback (below). The restore exercise shows which one serves; until it has run, this is designed,
+  not proven.
+- **The replica protects itself**: read-only (`readonly` REQUIRE: a replica someone made writable stops the
+  replication instead of being reset), never from scratch (a source recreated or diverged makes the replication fail
+  rather than wipe the replica), no full `-R` stream, the source's snapshots held until sent, and a retention
+  independent of the source's: a snapshot deleted on `fast-pool`, or the whole dataset, lives on in the replica for its
+  own 48 h or 35 d. The tool refuses any other value (`scripts/truenas-storage.py`, `UNSAFE`).
+- **RPO**: about **1 h 15** from `backup-pool` after the loss of `fast-pool` (the newest copy is at most one hour plus
+  the replication's run old; `TrueNASReplicaStale` fires at two hours); about one hour for anything a snapshot on
+  `fast-pool` can repair.
+- **RTO** (estimated, not measured): once the disk is replaced, the copy back of what Garage holds (USB speed: minutes
+  per 10 GiB), the app's reinstallation and the checks: one to two hours. The restore exercise measures the restore
+  from a clone, not the copy back.
+- **What it does not cover**: the NAS chassis, its power supply and its controller are one failure domain for both
+  pools; nothing leaves the house (the backup matrix's *Outside `backup-pool`*). Garage has **no S3 versioning or
+  object lock**: an object overwritten or deleted through S3 is gone from Garage at once and lives on only in the
+  snapshots, 48 h for the hourly ones and 35 d for the daily ones; one you must keep longer is gone after that.
+- **Quota**: the replica's parent `backup-pool/backups/garage` holds 20 GiB, provisional until the capacity budget
+  (#733); `TrueNASQuotaFilling` warns at 80 %. When it fills, the receive fails (`TrueNASReplicationFailed`): raise
+  the quota in the storage file; never shorten the retention under pressure without a decision.
+
+### Applying it (the lead)
+
+1. `make truenas-storage-plan` (store path `/truenas`): it shows `fast-pool/garage/metadata-snapshots` and
+   `backup-pool/backups/garage` to create, the eight snapshot tasks and the replication; nothing else changes. Then
+   `make truenas-storage-apply TRUENAS_STORAGE_APPROVED=yes`.
+2. Garage's metadata snapshots on their dataset, hourly: `make truenas-plan TRUENAS_APPS=garage`, then the apply.
+   **This restarts Garage**: every S3 client waits for it (a minute or two), PostgreSQL's WAL archiving included
+   (`archive-push` retries; the asynchronous queue absorbs it; `PostgreSQLWALArchiveWaiting` may fire briefly), and
+   OpenProject's and Penpot's uploads. The old metadata snapshots stay in the app's volume until TrueNAS removes it.
+3. After the next hour: `TrueNASReplicaStale` silent, the replica holding a `garage-hourly-*` snapshot; then the
+   restore exercise.
+
+### Restore exercise
+
+`make garage-restore-exercise` (the Makefile's comment gives every step): a clone of the newest replicated snapshot
+on `backup-pool`, never the live datasets, the replica itself or a live key, mounted on a disposable VM; Garage
+v2.6.0 started there from it with a throwaway RPC secret and admin token, every port on 127.0.0.1 (with another RPC
+secret the live node refuses any handshake, and the copied peer list is removed); then the check: node id and layout
+as live, every bucket, key and grant as live (a live one created after the snapshot excepted), up to five objects per
+bucket read whole, size and MD5 against the ETag. With `GARAGE_RESTORE_POSTGRESQL=yes` (#718) the PostgreSQL restore
+drill runs next in the same VM against the restored Garage, with the read-only key's restored copy, recovered to the
+snapshot's time minus 45 minutes: PostgreSQL as after the loss of `fast-pool`. Always, pass or fail, the throwaway
+Garage, the NFS shares and the clones are removed.
+
+```sh
+make disposable-vm-up DISPOSABLE_NAME=lab-disp-01 DISPOSABLE_SIZE=medium
+# store paths /truenas, /garage and /postgresql in the environment
+make garage-restore-exercise GARAGE_RESTORE_APPROVED=yes DISPOSABLE_NAME=lab-disp-01 GARAGE_RESTORE_POSTGRESQL=yes
+make disposable-vm-down DISPOSABLE_NAME=lab-disp-01
+```
+
+`GARAGE_RESTORE_METADATA=snapshot` starts from Garage's own newest metadata snapshot instead of the database in the
+ZFS snapshot: run it once too, it is the fallback. A clone pins its origin snapshot until the cleanup; a cleanup that
+failed is `make garage-restore-cleanup GARAGE_RESTORE_APPROVED=yes`. Record on the work package: the snapshot, each
+check line, the drill's result and the times.
+
+### Recovery
+
+- **A deleted or overwritten object, a bad consumer** (`fast-pool` intact): find the snapshot before the damage
+  (TrueNAS, Datasets → Snapshots), clone it and copy the object out through a throwaway Garage (the exercise's way),
+  or roll the whole of `fast-pool/garage` back (**every** bucket goes back: the operator's decision).
+- **Corrupted metadata** (after a power cut): stop the app; in `/mnt/fast-pool/garage/meta` move `db.lmdb` to
+  `db.lmdb.bak`; copy the newest directory of `/mnt/fast-pool/garage/metadata-snapshots` to `db.lmdb`; start the app;
+  in its shell `garage repair -a --yes tables`. Objects written after that snapshot are lost (one node: nothing to
+  resync from). Then `make garage-selftest`. An extra snapshot on demand, before an upgrade or a repair (with
+  `GARAGE_ADMIN_TOKEN` from `/garage` in the environment; it prints a JSON object whose `error` map is empty):
 
   ```sh
   curl -s -X POST -H "Authorization: Bearer $GARAGE_ADMIN_TOKEN" 'http://192.168.0.13:30190/v2/CreateMetadataSnapshot?node=self'
   ```
 
-  (under `scripts/secrets.py run /garage -- sh -c '…'`; prints a JSON object whose `error` map is empty).
-  ZFS snapshots of `fast-pool/garage/meta` are a second layer (same disk again); LMDB may be mid-write in one, so prefer Garage's.
-- **Corrupted metadata** (after a power cut): stop the app; in `/mnt/fast-pool/garage/meta` move `db.lmdb` to
-  `db.lmdb.bak`; copy the newest snapshot directory from the snapshots volume to `db.lmdb`; start the app; in its
-  shell `garage repair -a --yes tables`. Objects written after the snapshot are lost (one node: nothing to
-  resync from). Then `make garage-selftest`.
-- **Lost `fast-pool` disk**: the data, the metadata and its snapshots are gone together. Recreate the datasets (TASK-065), reinstall (steps 2 to 7), restore from
-  TASK-070's copies; consumers keep their names but get new keys (`garage-buckets-apply` writes them).
+- **Lost `fast-pool` disk** (the operator decides each step; nothing here runs by itself):
+  1. Keep the replica untouched: disable the replication `garage-to-backup-pool` in TrueNAS (it would fail anyway: it
+     never sends from scratch). The newest replicated snapshot is the restore point.
+  2. New disk, pool `fast-pool` recreated, then the storage file applied **without** `fast-pool/garage` and its
+     children (they come back from the replica; an empty dataset there would be in the way).
+  3. Copy the replica back: a one-time local replication in TrueNAS (Data Protection → Replication Tasks, or the
+     API's `replication.run_onetime`) from `backup-pool/backups/garage/fast-pool-garage` to `fast-pool/garage`,
+     recursive, the newest snapshot; then `readonly` off on `fast-pool/garage` (the replica's property came with it).
+     *Unverified until first done*: the exact form and its duration.
+  4. `make truenas-storage-plan` (no change for Garage's datasets now; the owners 568:568 come back with the data),
+     reinstall the app (steps 2 to 7 of the checklist; its secrets from `/garage`, or from the recovery bundle when
+     Phase is down: below). The restored node keeps its identity, layout, buckets and keys: consumers keep their keys.
+  5. `make garage-selftest`; the PostgreSQL archive (`make postgresql-backup-info`): WAL pushed to the lost disk after
+     the last copy is missing (`PostgreSQLWALSegmentsMissing`): take a full backup at once (`make
+     postgresql-backup-now POSTGRESQL_BACKUP_NOW_APPROVED=yes POSTGRESQL_BACKUP_TYPE=full`); then enable the replication again: it continues incrementally from the restored
+     snapshot.
 - **Upgrade**: TrueNAS shows a newer catalog version; read Garage's release notes and the admin API changes, take a
-  snapshot, put the version in `garage.yaml`, `truenas-plan`, `truenas-apply`, self-test. No Renovate rule covers
-  TrueNAS catalog versions (Renovate has no datasource for the TrueNAS catalog); `truenas-plan` and the app list
-  in TrueNAS are where an update shows.
+  metadata snapshot (above), put the version in `garage.yaml`, `truenas-plan`, `truenas-apply`, self-test; the hourly
+  ZFS snapshot from before the upgrade is the way back. No Renovate rule covers TrueNAS catalog versions (Renovate has
+  no datasource for the TrueNAS catalog); `truenas-plan` and the app list in TrueNAS are where an update shows.
+
+### Recovery credentials (proposal, #720)
+
+Garage's reinstallation reads `/garage` from Phase (`GARAGE_RPC_SECRET`, `GARAGE_ADMIN_TOKEN`,
+`GARAGE_METRICS_TOKEN`). Phase's database is in the shared PostgreSQL, whose repository is in Garage: with `fast-pool`
+lost and Phase down too, the chain is circular. **Proposal**: make `/garage` a bootstrap path of the recovery bundle
+(ADR-004), beside `/postgresql`, `/phase` and `/pbs`, so that Garage can be reinstalled with nothing but the age
+identity. The lead's step, the way `/pbs` became one: add `"/garage"` to `bootstrap_paths` in `doku-secrets.toml`
+with the matching default in the secrets tool and its test, export the bundle again with the tool's `recovery-export`
+(it reads the values from the store and writes the encrypted bundle; nothing is shown), and hand the operator the new
+bundle for the copy outside the homelab. No value appears in Git, a terminal or a work package. Not done by #720 (the
+brief: propose, do not change the bundle). The exercise also shows what a one-node restore needs at the least: it
+runs with a throwaway RPC secret and admin token, so the bundle's values keep the tooling, the metrics scrape and the
+app's form unchanged rather than being the only way in.
 
 ## Monitoring
 
@@ -297,6 +394,11 @@ Plane, TASK-126).
   free on the data or metadata dataset), `GarageBlockErrors`. They go through the existing Alertmanager route.
 - `TrueNASAppDown` (app `garage`), `TrueNASPoolUnhealthy` and `TrueNASPoolFilling` / `TrueNASPoolNearlyFull`
   (`fast-pool`) from the NAS's own exporter.
+- Snapshots and replica (#720), from the same exporter: `TrueNASSnapshotStale` (a task's newest snapshot older than
+  its period by a quarter plus 15 minutes), `TrueNASSnapshotTaskFailed`, `TrueNASReplicationFailed` and
+  `TrueNASReplicaStale` (critical: the newest snapshot on `backup-pool` over two hours old), `TrueNASReplicationMissing`
+  and `TrueNASSnapshotTasksMissing` (declared in the storage file, absent on TrueNAS: both fire until it is applied),
+  `TrueNASQuotaFilling` / `TrueNASQuotaNearlyFull` on `backup-pool/backups/garage`.
 
 ## Verification
 
