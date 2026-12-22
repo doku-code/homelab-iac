@@ -11,7 +11,7 @@ source: "core.get_methods of the installed system (read by the lead on 2026-12-0
 source_authority: official
 verified: 2026-12-05
 created: 2026-12-05
-updated: 2026-12-05
+updated: 2026-12-22
 tags: [reference, external, truenas, api, vm]
 related_tasks: [TASK-066]
 related_milestones: [M023]
@@ -81,8 +81,12 @@ device as `vm.query` returns it, which the tool reads back after every disk it c
   [observed: live, 2026-12-05]
 - The schema gives `attributes.password` as `string|null` and sets no length; SPICE refuses a ticket over 60
   characters (spice-server). Whether `vm.query` returns the password itself to an API key: [unverified]; if it
-  does not, every plan prints `password: not comparable (TrueNAS does not return it)` for the display (TASK-066's
-  checklist records which, step 3).
+  does not, every plan prints `password: not comparable (TrueNAS does not return it)` for the display.
+- TrueNAS 25.10 gives every DISPLAY device, SPICE and VNC alike, the QXL video model (middleware
+  `plugins/vm/devices/display.py`, `model type='qxl'`); without a DISPLAY device, `ensure_display_device: true` gives the
+  VM libvirt's default video (Cirrus in the guest) and the interface has no display to open. The guest's QXL driver
+  stalled and blocked the PBS guest's shutdown, so its file declares no display since 2026-12-22 and its console is
+  the serial one (*Serial Shell*). [reported on #745 from the middleware's source; not read here]
 
 ### libvirt on first use
 

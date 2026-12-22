@@ -15,6 +15,7 @@ import os
 import re
 import subprocess
 import sys
+import tempfile
 from pathlib import Path
 
 import yaml
@@ -182,6 +183,36 @@ def quiet(function, *args, **kwargs):
     return result, out.getvalue() + err.getvalue()
 
 
+GUIDE = ROOT / "docs/guides/proxmox-backup-server-on-truenas-install-configure-register.md"
+
+
+def rollback_display():
+    """The display the guide's rollback re-declares (#753), from its one YAML block: what it documents is what is tested."""
+    (block,) = re.findall(r"```yaml\n(  - dtype: DISPLAY\n.*?)```", GUIDE.read_text(), re.S)
+    (device,) = yaml.safe_load(block)
+    return device
+
+
+def with_display(documents):
+    """The VM files with the rollback's display added at the end of pbs's devices."""
+    variant = copy.deepcopy(documents)
+    variant["pbs"]["devices"].append(rollback_display())
+    return variant
+
+
+@contextlib.contextmanager
+def rollback_files(documents):
+    """vms.main reads the files: pointed at a directory holding pbs.yaml with the rollback's display."""
+    with tempfile.TemporaryDirectory(prefix="truenas-vms-") as tmp:
+        (Path(tmp) / "pbs.yaml").write_text(yaml.safe_dump(with_display(documents)["pbs"], sort_keys=False))
+        original = vms.VMS
+        vms.VMS = Path(tmp)
+        try:
+            yield
+        finally:
+            vms.VMS = original
+
+
 def committed():
     """The committed file: the PBS VM as TASK-066 sizes it, its datastore disk kept from the installer."""
     files = sorted((ROOT / "services/truenas/vms").glob("*.yaml"))
@@ -200,9 +231,15 @@ def committed():
     (nic,) = [d for d in pbs["devices"] if d["dtype"] == "NIC"]
     assert disks[0]["order"] < cdrom["order"], "an installed system boots from its disk, not again from the installer"
     assert nic["type"] == "VIRTIO" and nic["nic_attach"] == "bond0" and re.fullmatch(r"([0-9a-f]{2}:){5}[0-9a-f]{2}", nic["mac"])
-    # A console in the TrueNAS interface (the installer, the host key fingerprints), on the NAS's loopback only.
-    (display,) = [d for d in pbs["devices"] if d["dtype"] == "DISPLAY"]
-    assert (display["type"], display["bind"], display["web"]) == ("SPICE", "127.0.0.1", True) and "password" not in display
+    # No display (#745, #753): TrueNAS 25.10 gives every display the QXL model, whose guest driver blocked the
+    # shutdown; the console is the serial one. The guide's rollback re-declares the display as it was.
+    assert not [d for d in pbs["devices"] if d["dtype"] == "DISPLAY"] and pbs["ensure_display_device"] is True
+    source = (ROOT / "services/truenas/vms/pbs.yaml").read_text()
+    assert "qxl" in source and "Serial Shell" in source and "serial-getty@ttyS0" in source and "Rollback" in source
+    display = rollback_display()
+    assert (display["type"], display["bind"], display["web"], display["order"]) == ("SPICE", "127.0.0.1", True, 1004) \
+        and "password" not in display, "on the NAS's loopback only, the password from the store"
+    assert vms.validate("pbs", with_display(documents)["pbs"])
     assert pbs["description"].endswith(vms.MARKER), "the tool knows its own VMs by the marker"
     # The answer file selects exactly these: the system disk's serial (rendered from this file by scripts/pbs-iso.py,
     # no literal in the template: tests/pbs.py) and this card's name.
@@ -220,7 +257,7 @@ def committed():
     schemas = {}
     for variant in methods["vm.device.create"]["accepts"][0]["properties"]["attributes"]["oneOf"]:
         schemas[variant["properties"]["dtype"]["const"]] = variant
-    for device in pbs["devices"]:
+    for device in pbs["devices"] + [display]:
         schema = schemas[device["dtype"]]
         assert set(device) - vms.OWN_KEYS <= set(schema["properties"]) | {"dtype"}, device
         for key, value in device.items():
@@ -233,7 +270,7 @@ def lifecycle(documents):
     # Nothing exists: plan lists the VM and three devices; the datastore disk waits for the installation.
     fake = FakeTrueNAS(vms=[{"id": 7, "name": "windows", "devices": [], "status": {"state": "STOPPED"}}])
     plan = vms.compare(fake, documents)
-    assert set(plan.create_vm) == {"pbs"} and [d["dtype"] for d in plan.create_devices["pbs"]] == ["DISK", "CDROM", "NIC", "DISPLAY"]
+    assert set(plan.create_vm) == {"pbs"} and [d["dtype"] for d in plan.create_devices["pbs"]] == ["DISK", "CDROM", "NIC"]
     assert [d["serial"] for d in plan.waiting["pbs"]] == ["pt2uzfEL"]
     assert "windows: runs on TrueNAS without a file here (left alone)" in plan.lines
     assert fake.methods() <= {"vm.query", "vm.device.disk_choices", "filesystem.stat", "vm.device.nic_attach_choices"}, "plan only reads"
@@ -246,7 +283,7 @@ def lifecycle(documents):
     assert code == 0, "nothing left but what waits for the installation"
     (created,) = [vm for vm in fake.vms if vm["name"] == "pbs"]
     assert created["memory"] == 4096 and created["cpu_mode"] == "HOST-PASSTHROUGH" and "devices" not in fake.calls[[m for m, _ in fake.calls].index("vm.create")][1][0]
-    assert [(d["attributes"]["dtype"], d["order"]) for d in created["devices"]] == [("DISK", 1000), ("CDROM", 1001), ("NIC", 1002), ("DISPLAY", 1004)]
+    assert [(d["attributes"]["dtype"], d["order"]) for d in created["devices"]] == [("DISK", 1000), ("CDROM", 1001), ("NIC", 1002)]
     assert created["description"].endswith(vms.MARKER)
     assert "attach" not in created["devices"][0]["attributes"] and created["devices"][0]["attributes"]["serial"] == "LvZQ5aZp"
     assert next(vm for vm in fake.vms if vm["name"] == "windows")["devices"] == []
@@ -265,7 +302,7 @@ def lifecycle(documents):
         assert code == 1 and "no file for windows" in text
         # The datastore disk is never attached to a running VM (the installer could still be at work).
         code, text = quiet(vms.main, ["apply", "pbs", "--installed"])
-        assert code == 1 and "stop the VM" in text and len(created["devices"]) == 4
+        assert code == 1 and "stop the VM" in text and len(created["devices"]) == 3
         created["status"] = {"state": "STOPPED"}
         code, text = quiet(vms.main, ["apply", "pbs", "--installed"])
         assert code == 0 and created["devices"][-1]["attributes"]["serial"] == "pt2uzfEL" and created["devices"][-1]["order"] == 1003
@@ -294,7 +331,7 @@ def lifecycle(documents):
     code, text = quiet(vms.apply, fake, documents, True)
     assert code == 1 and "this tool changes no device setting: edit it in the TrueNAS interface" in text
     assert fake.methods() <= {"vm.query", "vm.device.disk_choices", "filesystem.stat", "vm.device.nic_attach_choices"}
-    assert len(created["devices"]) == 5
+    assert len(created["devices"]) == 4
     # A manual difference blocks the whole apply, even what could be changed (a setting): nothing half-done.
     created["memory"] = 1024
     fake.calls.clear()
@@ -331,7 +368,7 @@ def serials(documents):
     code, text = quiet(vms.apply, fake, documents)
     (created,) = fake.vms
     stored = created["devices"][0]["attributes"]["serial"]
-    assert code == 1 and stored != "LvZQ5aZp" and len(created["devices"]) == 4, text
+    assert code == 1 and stored != "LvZQ5aZp" and len(created["devices"]) == 3, text
     assert (f"pbs: TrueNAS stored serial {stored!r} for DISK /dev/zvol/app-pool/vms/pbs-os, not the 'LvZQ5aZp' sent; "
             "TrueNAS 25.10.7 does not change a disk's serial after creation") in text
     assert f"record the live serial in services/truenas/vms/pbs.yaml (serial: '{stored}'), then rebuild" in text
@@ -339,34 +376,30 @@ def serials(documents):
     plan = vms.compare(fake, documents)
     assert not plan.changes() and len(plan.manual) == 1 and f"serial is {stored!r}, the file says 'LvZQ5aZp'" in plan.manual[0]
     assert "vm.device.update" not in fake.methods()
-    # The VM as it is live today (id 2, stopped, the generated serial now in the file, no display yet): the plan shows
-    # only the display to attach and the datastore disk waiting (exit 2); apply attaches the display (exit 0); the plan
-    # is clean (exit 0); start is allowed.
+    # The VM as it is live since 2026-12-22 (#753; id 2, installed and running, its datastore disk attached, no display):
+    # nothing to do, with or without --installed (exit 0); start is allowed.
     live = {"dtype": "DISK", "path": "/dev/zvol/app-pool/vms/pbs-os", "type": "VIRTIO", "create_zvol": False,
             "zvol_name": None, "zvol_volsize": None, "logical_sectorsize": None, "physical_sectorsize": None,
             "iotype": "THREADS", "serial": "LvZQ5aZp"}
-    today = [{"id": 2, "name": "pbs", "status": {"state": "STOPPED"}, **{k: v for k, v in documents["pbs"].items() if k != "devices"},
+    today = [{"id": 2, "name": "pbs", "status": {"state": "RUNNING"}, **{k: v for k, v in documents["pbs"].items() if k != "devices"},
               "devices": [{"id": 6, "order": 1000, "attributes": live},
                           {"id": 7, "order": 1001, "attributes": {"dtype": "CDROM", "path": ISO}},
                           {"id": 8, "order": 1002, "attributes": {"dtype": "NIC", "type": "VIRTIO", "nic_attach": "bond0",
-                                                                  "mac": "00:a0:98:66:00:15", "trust_guest_rx_filters": False}}]}]
+                                                                  "mac": "00:a0:98:66:00:15", "trust_guest_rx_filters": False}},
+                          {"id": 9, "order": 1003, "attributes": dict(live, path="/dev/zvol/backup-pool/pbs-datastore", serial="pt2uzfEL")}]}]
     fake = FakeTrueNAS(vms=today)
     vm = fake.vms[0]
     original = vms.connect
     vms.connect = lambda: fake
     os.environ["TRUENAS_VMS_APPROVED"] = "yes"
     try:
-        code, text = quiet(vms.main, ["plan", "pbs"])
-        assert code == 2 and text.splitlines() == [
-            "pbs: exists (id 2, STOPPED)",
-            "  device DISK /dev/zvol/backup-pool/pbs-datastore: attached after the installation (run again with --installed)",
-            "  device DISPLAY: to attach (order 1004); password: set from the environment"], text
-        code, text = quiet(vms.main, ["apply", "pbs"])
-        assert code == 0 and "pbs: attached DISPLAY" in text and [d["attributes"]["dtype"] for d in vm["devices"]][-1] == "DISPLAY"
-        code, text = quiet(vms.main, ["plan", "pbs"])
-        assert code == 0, text
+        for argv in (["plan", "pbs"], ["plan", "pbs", "--installed"]):
+            code, text = quiet(vms.main, argv)
+            assert code == 0 and text.splitlines() == ["pbs: exists (id 2, RUNNING)"], (argv, text)
+        assert not fake.methods() & {"vm.device.create", "vm.device.update", "vm.update", "vm.create"}
+        vm["status"] = {"state": "STOPPED"}
         code, text = quiet(vms.main, ["start", "pbs"])
-        assert code == 0 and vm["status"]["state"] == "RUNNING", text
+        assert code == 0 and vm["status"]["state"] == "RUNNING" and "console: the VM's Serial Shell" in text, text
         # A serial that differs (whatever the VM's state): the manual line with the error and the remedy, exit 1, start
         # refused, nothing changed.
         for state in ("RUNNING", "STOPPED"):
@@ -393,32 +426,35 @@ def serials(documents):
     finally:
         vms.connect = original
         del os.environ["TRUENAS_VMS_APPROVED"]
-    # vm.query without the display's password (unobserved live): the plans of steps 3 and 5 add the "not comparable"
-    # line, exit 0 both, and the start goes on.
-    fake = FakeTrueNAS(vms=today, hide_password=True)
-    vm = fake.vms[0]
-    vms.connect = lambda: fake
-    os.environ["TRUENAS_VMS_APPROVED"] = "yes"
-    try:
-        code, text = quiet(vms.main, ["apply", "pbs"])
-        assert code == 0 and "pbs: attached DISPLAY" in text, text
-        display_id = vm["devices"][-1]["id"]
-        code, text = quiet(vms.main, ["plan", "pbs"])
-        assert code == 0 and text.splitlines() == [
-            "pbs: exists (id 2, STOPPED)",
-            "  device DISK /dev/zvol/backup-pool/pbs-datastore: attached after the installation (run again with --installed)",
-            f"  device DISPLAY (id {display_id}): password: not comparable (TrueNAS does not return it)"], text
-        code, text = quiet(vms.main, ["apply", "pbs", "--installed"])
-        assert code == 0, text
-        code, text = quiet(vms.main, ["plan", "pbs", "--installed"])
-        assert code == 0 and text.splitlines() == [
-            "pbs: exists (id 2, STOPPED)",
-            f"  device DISPLAY (id {display_id}): password: not comparable (TrueNAS does not return it)"], text
-        code, text = quiet(vms.main, ["start", "pbs"])
-        assert code == 0 and vm["status"]["state"] == "RUNNING", text
-    finally:
-        vms.connect = original
-        del os.environ["TRUENAS_VMS_APPROVED"]
+    # The rollback (the guide's "Console"): the display re-declared, the VM stopped: the plan shows it to attach (exit 2),
+    # apply attaches it with the store's password, the plan is clean again and start goes on. vm.query without the
+    # display's password (unobserved live): the plan's "not comparable" line, still exit 0.
+    for hidden in (False, True):
+        fake = FakeTrueNAS(vms=today, hide_password=hidden)
+        vm = fake.vms[0]
+        vm["status"] = {"state": "STOPPED"}
+        vms.connect = lambda fake=fake: fake
+        os.environ["TRUENAS_VMS_APPROVED"] = "yes"
+        try:
+            with rollback_files(documents):
+                code, text = quiet(vms.main, ["plan", "pbs"])
+                assert code == 2 and text.splitlines() == [
+                    "pbs: exists (id 2, STOPPED)",
+                    "  device DISPLAY: to attach (order 1004); password: set from the environment"], text
+                code, text = quiet(vms.main, ["apply", "pbs"])
+                assert code == 0 and "pbs: attached DISPLAY" in text and DISPLAY_SECRET not in text, text
+                (display,) = [d for d in vm["devices"] if d["attributes"]["dtype"] == "DISPLAY"]
+                assert display["order"] == 1004 and display["attributes"]["bind"] == "127.0.0.1"
+                code, text = quiet(vms.main, ["plan", "pbs", "--installed"])
+                expected = ["pbs: exists (id 2, STOPPED)"]
+                if hidden:
+                    expected.append(f"  device DISPLAY (id {display['id']}): password: not comparable (TrueNAS does not return it)")
+                assert code == 0 and text.splitlines() == expected, text
+                code, text = quiet(vms.main, ["start", "pbs"])
+                assert code == 0 and vm["status"]["state"] == "RUNNING", text
+        finally:
+            vms.connect = original
+            del os.environ["TRUENAS_VMS_APPROVED"]
     # vm.query fails in the read-back right after a disk's creation: said with the state the run leaves, exit 1.
     class FailingReadBack(FakeTrueNAS):
         def call(self, method, *params):
@@ -663,7 +699,7 @@ def libvirt_first_use(documents):
         while fake.vms[0].get("_error_reads"):
             fake.call("vm.query")
         code, text = quiet(vms.apply, fake, documents)
-        assert code == 0 and len(fake.vms) == 1 and [d["attributes"]["dtype"] for d in fake.vms[0]["devices"]] == ["DISK", "CDROM", "NIC", "DISPLAY"], text
+        assert code == 0 and len(fake.vms) == 1 and [d["attributes"]["dtype"] for d in fake.vms[0]["devices"]] == ["DISK", "CDROM", "NIC"], text
         # libvirt never comes up: CREATE_ATTEMPTS tries, nothing made, exit 3 with the same advice.
         paused.clear()
         fake = FakeTrueNAS(creates=("libvirt",) * vms.CREATE_ATTEMPTS)
@@ -908,9 +944,9 @@ def start_refusals(documents):
         code, text, started = start()
         assert code == 1 and not started and "serial is 'PBS-OS', the file says 'LvZQ5aZp'" in text and "not started: the plan above" in text
         disk["attributes"]["serial"] = "LvZQ5aZp"
-        removed = vm["devices"].pop()  # the display: to create
+        removed = vm["devices"].pop()  # the card: to create
         code, text, started = start()
-        assert code == 1 and not started and "device DISPLAY: to attach" in text
+        assert code == 1 and not started and "device NIC bond0: to attach" in text
         vm["devices"].append(removed)
         vm["memory"] = 1024  # a setting to update
         code, text, started = start()
@@ -975,18 +1011,19 @@ def guide_iso_steps():
     step2 = text[text.index("# 2. The prepared ISO"):text.index("# 3. The VM without its datastore disk")]
     assert "grep '^filter.ID_SERIAL' .local/pbs/answer.toml" in step2 and 'filter.ID_SERIAL = "LvZQ5aZp"' in step2
     assert "rm -f /mnt/pve/media/template/iso/pbs-installer.iso" in step2 and '"600 0"' in step2 and "same hex twice" in step2
-    # Step 3: the live VM's exact plan (only the datastore disk waiting and the display to attach), and the fresh NAS.
+    # Step 3: the exact plan of a VM with its system disk only (the datastore disk waiting, no display: #753), and the
+    # fresh NAS.
     step3 = text[text.index("# 3. The VM without its datastore disk"):text.index("# 4. Installed and powered off")]
     assert ("#      pbs: exists (id 2, STOPPED)\n"
-            "#        device DISK /dev/zvol/backup-pool/pbs-datastore: attached after the installation (run again with --installed)\n"
-            "#        device DISPLAY: to attach (order 1004); password: set from the environment\n") in step3
+            "#        device DISK /dev/zvol/backup-pool/pbs-datastore: attached after the installation (run again with --installed)\n") in step3
     assert "TrueNAS stored serial 'X' for DISK /dev/zvol/app-pool/vms/pbs-os, not the 'LvZQ5aZp' sent" in step3
-    assert 'For the VM of the first run: "pbs: attached DISPLAY"; exit 0' in step3
+    assert "DISPLAY" not in step3 and "TRUENAS_VM_DISPLAY_PASSWORD" not in step3, "no display to attach or to watch"
     assert "exits 0 (nothing to do), 2 (changes to apply: the plan's other success), 3 (a VM not ready" in text.replace("\n", " ")
     assert "`make truenas-vms-plan` succeeds on 0 and 2" in text
-    # Step 3's live check of the display password's comparison, and its place in the evidence list.
-    assert "neither `differs from the store` nor `not comparable`" in flat_text(text)
-    assert "what the plan said of the display password in step 3" in flat_text(text)
+    # The console is the serial one (#753): the host key's second channel in step 6, and in the evidence list.
+    step6 = text[text.index("# 6. Pin the host key"):text.index("# 7. Record the installed version")]
+    assert "Serial Shell" in step6 and "display" not in step6
+    assert "the serial console's login screen in step 6" in flat_text(text) and "display password in step 3" not in flat_text(text)
     # Apply's exit 1 for changes left, start's 3 only for "not ready" alone; no "Error 2 for an apply".
     flat = " ".join(text.split())
     assert "apply uses 3 for \"not ready\" too, and 1 when changes are left after it" in flat
@@ -995,9 +1032,8 @@ def guide_iso_steps():
     assert "the shape `vm.device.update` accepts (its `accepts` was" not in text
     step5 = text[text.index("# 5. Attach the datastore disk"):text.index("# 6. Pin the host key")]
     # Step 5 reads the datastore disk's stored serial (the plan after --installed) before make pbs-configure.
-    assert "not the\n#    'PBS-DATASTORE' sent" in step5 and 'prints exactly "pbs: exists (id N, STOPPED)", and' in step5
-    assert 'possibly the "password: not comparable" line recorded in\n#    step 3 (exit 0)' in step5
-    assert 'possibly "device DISPLAY (id N): password: not comparable (TrueNAS does not return it)"' in step3
+    assert "not the\n#    'PBS-DATASTORE' sent" in step5 and 'prints exactly "pbs: exists (id N, STOPPED)" (exit 0)' in step5
+    assert "not comparable" not in step5
     # A stale ISO is caught by nothing in the code: step 3's last commands before the start are the filter's grep and
     # the checksum of the NAS copy against the local ISO, and every remedy that changes the serial repeats step 2, in bold.
     start = step3.index("make truenas-vms-start")
@@ -1104,7 +1140,7 @@ def main():
     documents = committed()
     lifecycle(documents)
     serials(documents)
-    display_password(documents)
+    display_password(with_display(documents))
     libvirt_first_use(documents)
     start_refusals(documents)
     reconnects(documents)

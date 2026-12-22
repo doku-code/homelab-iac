@@ -57,6 +57,14 @@
     update_cache: true
     cache_valid_time: 3600
 
+# The VM has no display (#753, services/truenas/vms/pbs.yaml): its console is the serial port, TrueNAS's Serial Shell.
+# services/pbs/first-boot.sh enables this login on a new installation; enabled by hand on the running one (2026-12-22).
+- name: Keep a login on the serial console
+  ansible.builtin.systemd_service:
+    name: serial-getty@ttyS0.service
+    enabled: true
+    state: started
+
 # ── The datastore disk: formatted only when it carries nothing, mounted by UUID.
 # \Z, not $ (which also matches before a final newline), as the tool's re.fullmatch.
 # Before anything looks at a disk: the files name exactly one datastore disk, with a serial udev keeps as is (1 to 20

@@ -2438,7 +2438,9 @@ truenas-storage-apply:
 #   scripts/secrets.py run /truenas -- make truenas-vms-plan [TRUENAS_VMS=pbs] [TRUENAS_VMS_INSTALLED=yes]
 #   (/truenas also holds TRUENAS_VM_DISPLAY_PASSWORD_<VM>, the display password TrueNAS requires: make truenas-vms-secrets)
 .PHONY: truenas-vms-check truenas-vms-secrets truenas-vms-plan truenas-vms-apply truenas-vms-start
-# One display password per VM file with a display device: 32 hexadecimal characters (SPICE refuses over 60).
+# One display password per VM with a display device in its file or in its documented rollback: 32 hexadecimal
+# characters (SPICE refuses over 60). The PBS VM has none since #753; its password stays in /truenas for the rollback
+# (the PBS guide's "Console").
 TRUENAS_VM_DISPLAY_PASSWORDS = TRUENAS_VM_DISPLAY_PASSWORD_PBS
 # TRUENAS_VMS_ADOPT=yes takes over a VM of the same name that lacks the "Managed by scripts/truenas-vms.py" marker.
 TRUENAS_VMS_FLAGS = $(if $(filter yes,$(TRUENAS_VMS_INSTALLED)),--installed) $(if $(filter yes,$(TRUENAS_VMS_ADOPT)),--adopt)
