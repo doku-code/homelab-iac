@@ -682,7 +682,12 @@ def restore_targets():
     assert "\"$$PENPOT_ASSETS_READ_ACCESS_KEY_ID\" \"$$PENPOT_ASSETS_READ_SECRET_ACCESS_KEY\"" in body and "penpot-restore-source" in body
     assert "secrets.token_hex(32)" in body and "PG_APP_PENPOT_PASSWORD" not in body and "PENPOT_ASSETS_ACCESS_KEY_ID" not in body, \
         "neither the live database's password nor the live bucket's write key"
-    assert "$(PENPOT_RESTORE) copy-job $(PENPOT_RESTORE_ASSETS_FROM) $(PENPOT_RESTORE_ASSETS_POINT) | kubectl --context doku-lab apply -f -" in body
+    # The copy Job with the objects' types from the restored database (the inventory, after the load); refused, it stops
+    # the exercise there with its reason.
+    assert 'copy="$$($(PENPOT_RESTORE) copy-job $(PENPOT_RESTORE_ASSETS_FROM) "$$facts" $(PENPOT_RESTORE_ASSETS_POINT))" || {' in body
+    assert body.index('database load -e "@$$vars"') < body.index("copy-job")
+    assert "FAIL, the copy Job was refused" in body and \
+        body.index("copy-job") < body.index('printf \'%s\\n\' "$$copy" | kubectl --context doku-lab apply -f -') < body.index("wait job/penpot-restore-copy")
     assert make_var("PENPOT_RESTORE_ASSETS_POINT") == "", "no recovery point by default: current/ only"
     assert '$(PENPOT_RESTORE) manifests "http://localhost:$(PENPOT_RESTORE_PORT)"' in body
     assert body.index("wait job/penpot-restore-copy") < body.index("manifests \"http") < body.index("port-forward") < body.index(") check "), \
@@ -699,8 +704,39 @@ def restore_targets():
     assert out.count("kubectl") == 2 and "-e penpot_scratch_name=$(PENPOT_RESTORE_DATABASE)" in out
 
     # The copy Job: the committed templates pass, one per source; every way to touch more is refused.
+    types = {"0a1b2c3d-4e5f-4a6b-8c7d-9e0f1a2b3c4d": "image/png", "ffeeddcc-bbaa-4998-8776-655443322110": "image/svg+xml"}
     (job,) = module.copy_job("bucket")
-    script, volume, claim, from_copy = module.copy_job("copy")
+    script, volume, claim, from_copy = module.copy_job("copy", content_types=types)
+    # The objects' types beside the script, at Penpot's object paths (app.storage.impl/id->path).
+    assert script["data"]["content-types"] == "image/png\t0a/1b/2c3d4e5f4a6b8c7d9e0f1a2b3c4d\nimage/svg+xml\tff/ee/ddccbbaa49988776655443322110\n"
+    (copy_container,) = from_copy["spec"]["template"]["spec"]["containers"]
+    assert {"name": "CONTENT_TYPES", "value": "/opt/assets-copy/content-types"} in copy_container["env"]
+    for bad in (None, {}, {"not-a-uuid": "image/png"}, {"0a1b2c3d-4e5f-4a6b-8c7d-9e0f1a2b3c4d": "image/png\tx"},
+                {"0a1b2c3d-4e5f-4a6b-8c7d-9e0f1a2b3c4d": "png"}, {"0a1b2c3d-4e5f-4a6b-8c7d-9e0f1a2b3c4d": "image/png\nx/y"},
+                {"0a1b2c3d-4e5f-4a6b-8c7d-9e0f1a2b3c4d": None}):
+        try:
+            module.copy_job("copy", content_types=bad)
+        except module.Refused:
+            pass
+        else:
+            raise AssertionError(f"copy-job took the types {bad!r}")
+    assert module.content_types_file({"0a1b2c3d-4e5f-4a6b-8c7d-9e0f1a2b3c4d": "text/plain; charset=utf-8"}) == \
+        "text/plain; charset=utf-8\t0a/1b/2c3d4e5f4a6b8c7d9e0f1a2b3c4d\n", "a type with parameters"
+    # The inventory query reads both of Penpot's metadata encodings, S3 objects only.
+    playbook = (ROOT / "ansible/playbooks/penpot-scratch-database.yml").read_text()
+    assert "'content_types', (SELECT coalesce(json_object_agg(id, coalesce(metadata->>'~:content-type'," in playbook
+    assert "metadata->>'content-type')), '{}') FROM storage_object" in playbook and "WHERE backend = 's3'" in playbook
+    # From the command line: the inventory's content_types, and a refusal when it has none.
+    inventory = Path(tempfile.mkdtemp(prefix="penpot-inventory-")) / "inventory.json"
+    inventory.write_text(json.dumps({"content_types": types}))
+    cli = subprocess.run([sys.executable, str(ROOT / "scripts/penpot-restore.py"), "copy-job", "copy", str(inventory)],
+                         capture_output=True, text=True, timeout=60)
+    printed = [d for d in yaml.safe_load_all(cli.stdout) if d] if cli.returncode == 0 else []
+    assert cli.returncode == 0 and printed[0]["data"]["content-types"] == script["data"]["content-types"], cli.stderr
+    inventory.write_text(json.dumps({"files": 1}))
+    cli = subprocess.run([sys.executable, str(ROOT / "scripts/penpot-restore.py"), "copy-job", "copy", str(inventory)],
+                         capture_output=True, text=True, timeout=60)
+    assert cli.returncode == 1 and "application/octet-stream" in cli.stderr and not cli.stdout, cli.stderr
     assert [d["kind"] for d in (volume, claim)] == ["PersistentVolume", "PersistentVolumeClaim"]
     assert "soft" in volume["spec"]["mountOptions"] and "ro" in volume["spec"]["mountOptions"], "read-only, and soft as the copy's own"
     (copy_volume,) = load_all(ROOT / "services/storage/backup-copies.yaml")
@@ -712,15 +748,16 @@ def restore_targets():
         assert container["securityContext"]["readOnlyRootFilesystem"] is True and one["spec"]["backoffLimit"] == 0
         assert one["metadata"]["name"] == "penpot-restore-copy" and one["metadata"]["namespace"] == "penpot-restore"
     (live_config,) = [d for d in load_all(DIR / "assets-backup.yaml") if d["kind"] == "ConfigMap"]
-    assert script["kind"] == "ConfigMap" and script["metadata"]["namespace"] == "penpot-restore" and script["data"] == live_config["data"], \
-        "the copy's own script, in the throwaway namespace"
+    assert script["kind"] == "ConfigMap" and script["metadata"]["namespace"] == "penpot-restore" and \
+        script["data"]["assets-copy.sh"] == live_config["data"]["assets-copy.sh"] and set(script["data"]) == {"assets-copy.sh", "content-types"}, \
+        "the copy's own script, in the throwaway namespace, and the types"
     (container,) = from_copy["spec"]["template"]["spec"]["containers"]
     assert container["args"] == ["restore", "target:penpot-restore"]
-    assert module.copy_job("copy", "2026-12-20T031500Z")[-1]["spec"]["template"]["spec"]["containers"][0]["args"][-1] == "2026-12-20T031500Z"
+    assert module.copy_job("copy", "2026-12-20T031500Z", types)[-1]["spec"]["template"]["spec"]["containers"][0]["args"][-1] == "2026-12-20T031500Z"
     for source, point in (("volume", ""), ("penpot-assets", ""), ("", ""), ("bucket", "2026-12-20T031500Z"), ("copy", "yesterday"),
                           ("copy", "2026-12-20T03:15:00Z")):
         try:
-            module.copy_job(source, point)
+            module.copy_job(source, point, types)
         except module.Refused:
             pass
         else:
@@ -735,7 +772,7 @@ def restore_targets():
         mutate(doc)
         tmp.write_text(yaml.safe_dump_all(docs))
         try:
-            module.copy_job(source)
+            module.copy_job(source, content_types=types)
         except module.Refused:
             return True
         return False
@@ -791,6 +828,8 @@ def restore_targets():
         {"name": "RCLONE_CONFIG_SOURCE_ACCESS_KEY_ID", "valueFrom": {"secretKeyRef": {"name": "penpot-restore-source", "key": "access-key-id"}}}), "copy"), \
         "no key of the live bucket"
     assert refused(lambda d: pod(d)["containers"][0].__setitem__("command", ["/bin/sh", "-c", "rm -rf /copy"]), "copy")
+    assert refused(lambda d: pod(d)["containers"][0]["env"].remove({"name": "CONTENT_TYPES", "value": "/opt/assets-copy/content-types"}), "copy"), \
+        "a restore without the objects' types"
     module.COPY_JOB = original
     app = yaml.safe_load(APP.read_text())
     included = [s.get("directory", {}).get("include") for s in app["spec"]["sources"] if s.get("path") == "services/penpot"]
@@ -830,7 +869,8 @@ def files(root):
     return sorted(str(p.relative_to(root)) for p in root.rglob("*") if p.is_file()) if root.is_dir() else []
 def option(name, default=None):
     return argv[argv.index(name) + 1] if name in argv else default
-VALUED = ("--backup-dir", "--max-delete", "--checkers", "--transfers", "--stats", "--stats-log-level", "--combined", "--min-age")
+VALUED = ("--backup-dir", "--max-delete", "--checkers", "--transfers", "--stats", "--stats-log-level", "--combined", "--min-age",
+          "--files-from-raw", "--header-upload")
 positional = [a for i, a in enumerate(argv[1:], 1) if not a.startswith("-") and argv[i - 1] not in VALUED]
 command = argv[0]
 if command == "lsf":
@@ -842,9 +882,21 @@ if command == "lsf":
 elif command in ("sync", "copy"):
     if command == "sync" and os.environ.get("FAKE_RCLONE_FAIL") == "sync":
         sys.exit("sync failed")
-    (src, _), (dst, _) = where(positional[0]), where(positional[1])
+    (src, _), (dst, to_bucket) = where(positional[0]), where(positional[1])
     wanted, present = set(files(src)), set(files(dst))
+    listed = option("--files-from-raw")
+    if listed:  # only these; one that is not in the source is an error here (the script lists only what it holds)
+        chosen = set(Path(listed).read_text().splitlines())
+        if chosen - wanted:
+            sys.exit(f"files-from: not in the source: {sorted(chosen - wanted)}")
+        wanted = chosen
     differ = {f for f in wanted & present if not filecmp.cmp(src / f, dst / f, shallow=False)}
+    # A bucket keeps each object's Content-Type (a sidecar beside it): the --header-upload type, otherwise what rclone
+    # guesses for a file without extension. A local copy keeps none.
+    header = option("--header-upload")
+    kind = header.split(":", 1)[1].strip() if header and header.lower().startswith("content-type:") else "application/octet-stream"
+    types_file = dst.parent / (dst.name + ".content-types.json")
+    types = json.loads(types_file.read_text()) if to_bucket and types_file.exists() else {}
     gone = present - wanted if command == "sync" else set()
     backup = option("--backup-dir")
 
@@ -861,6 +913,9 @@ elif command in ("sync", "copy"):
     for f in sorted((wanted - present) | differ):
         (dst / f).parent.mkdir(parents=True, exist_ok=True)
         shutil.copyfile(src / f, dst / f)
+        types[f] = kind
+    if to_bucket:
+        types_file.write_text(json.dumps(types, sort_keys=True))
     limit = int(option("--max-delete", "-1"))
     for n, f in enumerate(sorted(gone)):
         if 0 <= limit <= n:
@@ -1173,21 +1228,46 @@ def assets_copy_script(script, shell):
     (root / "current/ab/cd/1").write_text("one")
     assert run("verify", SOURCE="")[0].returncode != 0, "copy and verify need their source"
 
-    # Restore: current/, then what was removed since the point, newest first; never into the live bucket.
+    # Restore: current/, then what was removed since the point, newest first; never into the live bucket. Each object
+    # with the Content-Type the restored database gives it (CONTENT_TYPES; the restore exercise of 2026-12-22 served
+    # every asset as application/octet-stream without them); an object the database does not type keeps rclone's guess.
     target = s3 / "penpot-restore"
     target.mkdir()
-    result, calls = run("restore", "target:penpot-assets")
+    target_types = s3 / "penpot-restore.content-types.json"
+    types = tmp / "content-types"
+    # ef/3 is only in removed/ by now: typed when the recovery point brings its version back.
+    types.write_text("image/png\tab/cd/1\nimage/svg+xml\tbulk/10\nimage/svg+xml\tef/3\nimage/jpeg\tzz/zz/not-in-the-copy\n")
+    typed = {"CONTENT_TYPES": str(types)}
+    result, calls = run("restore", "target:penpot-assets", **typed)
     assert result.returncode == 3 and "the live bucket is never a restore target" in result.stdout and not calls
-    result, calls = run("restore", "target:penpot-restore", "yesterday")
+    result, calls = run("restore", "target:penpot-restore", "yesterday", **typed)
     assert result.returncode == 3 and "UTC YYYY-MM-DDTHHMMSSZ" in result.stdout and not calls
-    result, calls = run("restore", "target:penpot-restore", SOURCE="")
-    assert result.returncode == 0 and [c[0] for c in calls] == ["copy"] and tree(target) == tree(root / "current"), result.stdout
+    for bad in ({}, {"CONTENT_TYPES": str(tmp / "absent-types")}, {"CONTENT_TYPES": str(tmp / "empty-types")}):
+        (tmp / "empty-types").write_text("")
+        result, calls = run("restore", "target:penpot-restore", **bad)
+        assert result.returncode == 3 and "CONTENT_TYPES" in result.stdout and not calls and not any(target.iterdir()), (bad, result.stdout)
+    for line in ("image/png ab/cd/1\n", "image/png\t\n", "\tab/cd/1\n", "image/png\tab/cd/1\textra\n"):
+        (tmp / "bad-types").write_text(line)
+        result, calls = run("restore", "target:penpot-restore", CONTENT_TYPES=str(tmp / "bad-types"))
+        assert result.returncode == 3 and "a line is not <type><TAB><path>" in result.stdout and not calls, (line, result.stdout)
+    result, calls = run("restore", "target:penpot-restore", SOURCE="", **typed)
+    assert result.returncode == 0 and tree(target) == tree(root / "current"), result.stdout
+    # One upload per type present in current/ (the absent jpeg's path never listed), then the rest as it is.
+    uploads = [(c[c.index("--header-upload") + 1] if "--header-upload" in c else None,
+                Path(c[c.index("--files-from-raw") + 1]).name if "--files-from-raw" in c else None) for c in calls]
+    assert [c[0] for c in calls] == ["copy"] * 3 and [u[0] for u in uploads] == ["Content-Type: image/png", "Content-Type: image/svg+xml", None], \
+        (calls, result.stdout)
+    restored = json.loads(target_types.read_text())
+    assert restored["ab/cd/1"] == "image/png" and restored["bulk/10"] == "image/svg+xml" and "ef/3" not in restored, restored
+    assert all(kind == "application/octet-stream" for path, kind in restored.items() if path not in ("ab/cd/1", "bulk/10")), restored
+    assert "current: 2 objects with the type the database gives" in result.stdout, result.stdout
     stamps = sorted(d.name for d in (root / "removed").iterdir() if re.fullmatch(r"\d{4}-\d\d-\d\dT\d{6}Z", d.name))
-    result, calls = run("restore", "target:penpot-restore", young)
+    result, calls = run("restore", "target:penpot-restore", young, **typed)
     assert result.returncode == 0, result.stdout + result.stderr
-    applied = [c[1].rsplit("/", 1)[1] for c in calls[1:]]
+    applied = list(dict.fromkeys(c[1].rsplit("/", 1)[1] for c in calls if "/removed/" in c[1]))
     assert applied == sorted((s for s in stamps if s >= young), reverse=True) and applied[-1] == young, (applied, stamps)
     assert (target / "ef/3").read_text() == "three", "the version the recovery point saw"
+    assert json.loads(target_types.read_text())["ef/3"] == "image/svg+xml", "the point's version uploaded with its type too"
     # Init (review round 4, make penpot-assets-copy-init): the marker only into an empty directory whose filesystem is
     # the dataset's quota (within 1 %; here the scratch directory's own filesystem stands for the dataset); already
     # there, nothing written; another size (the parent dataset), a directory that holds anything, or no quota: refused.

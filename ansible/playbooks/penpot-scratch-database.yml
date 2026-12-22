@@ -220,7 +220,10 @@
           changed_when: true
 
         # Read only. The file is found by name among the files not deleted; more than one or none fails the exercise
-        # (the synthetic file must have a name no other file holds).
+        # (the synthetic file must have a name no other file holds). content_types: every S3 object's type, deleted or
+        # not (an object stays in the bucket until Penpot's collector removes it), from its metadata in either of
+        # Penpot's encodings (Transit "~:content-type", the default in 2.20.0, or plain JSON): the restore from the copy
+        # uploads each object with it (scripts/penpot-restore.py copy-job), since a file on the copy keeps none.
         - name: Read the synthetic file, its images and their storage objects
           ansible.builtin.command:
             argv:
@@ -247,7 +250,11 @@
                           WHERE f.name = :'name' AND f.deleted_at IS NULL),
                 'storage_objects', (SELECT count(*) FROM storage_object WHERE deleted_at IS NULL),
                 'storage_backends', (SELECT coalesce(json_agg(DISTINCT backend), '[]') FROM storage_object
-                                     WHERE deleted_at IS NULL))
+                                     WHERE deleted_at IS NULL),
+                'content_types', (SELECT coalesce(json_object_agg(id, coalesce(metadata->>'~:content-type',
+                                    metadata->>'content-type')), '{}') FROM storage_object
+                                  WHERE backend = 's3' AND coalesce(metadata->>'~:content-type',
+                                    metadata->>'content-type') IS NOT NULL))
           become_user: postgres
           register: penpot_scratch_read
           changed_when: false

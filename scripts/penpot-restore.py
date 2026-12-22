@@ -4,7 +4,7 @@
   penpot-restore.py guard <database> <namespace> <bucket>   refuses the live names and anything but the restore names
   penpot-restore.py manifests <public-uri>                  the namespace penpot-restore, YAML on stdout
   penpot-restore.py bucket-create <secret-file>             the throwaway bucket and key (Garage admin API)
-  penpot-restore.py copy-job <source> [<point>]             the Job that copies the assets into it, YAML on stdout
+  penpot-restore.py copy-job <source> <inventory> [<point>] the Job that copies the assets into it, YAML on stdout
   penpot-restore.py bucket-delete                           empties and removes them; nothing else
   penpot-restore.py check <url> <inventory> <expect>        what the API answers of the restored synthetic file
 
@@ -32,15 +32,21 @@ bucket-create: CreateKey penpot-restore, CreateBucket penpot-restore, grant read
 bound of tests/garage.py while the bucket exists; assets past it fail the copy step plainly); the key's id and secret go to
 <secret-file> (under .local/penpot-restore/, created 0600, an env file for kubectl), never to the screen. Refuses when
 a bucket or a key of that name is left from an earlier run (bucket-delete first).
-copy-job <source> [<point>]: the Job of services/penpot/restore-copy.yaml annotated doku-lab.net/assets-from: <source>,
-checked; it runs in penpot-restore and writes only to target:penpot-restore with penpot-s3 (the throwaway key).
+copy-job <source> <inventory> [<point>]: the Job of services/penpot/restore-copy.yaml annotated doku-lab.net/assets-from:
+<source>, checked; it runs in penpot-restore and writes only to target:penpot-restore with penpot-s3 (the throwaway key).
+<inventory> is what the scratch playbook read from the restored database; its content_types (each S3 storage object's
+Content-Type, from storage_object.metadata) are what the copy cannot keep.
   bucket  `rclone copy` (never sync, move, delete or purge) from source:penpot-assets, read with the Secret
           penpot-restore-source (the read-only key penpot-assets-read): the live bucket as it is at the exercise.
   copy    the copy on backup-pool (services/penpot/assets-backup.yaml): its NFS export mounted read-only, the copy's
           own script in restore mode (current/, then removed/ since <point>, UTC YYYY-MM-DDTHHMMSSZ, when given),
           printed with that script as a ConfigMap of penpot-restore, and the export's PersistentVolume
           penpot-restore-copy (read-only, mounted soft) with its claim. No key of the live bucket at all. The volume is
-          cluster-wide: the exercise and penpot-restore-cleanup delete it by name after the namespace.
+          cluster-wide: the exercise and penpot-restore-cleanup delete it by name after the namespace. The ConfigMap
+          also holds content-types, "<type><TAB><object path>" per object of <inventory> (the Job's CONTENT_TYPES):
+          a file keeps no Content-Type, and Penpot serves an asset with the one the bucket holds, so the script uploads
+          each object with its type (application/octet-stream otherwise: the restore exercise of 2026-12-22).
+          From the bucket, rclone carries each object's type over itself.
 
 bucket-delete: the bucket whose only alias is penpot-restore, emptied with the key penpot-restore (its secret read
 from the admin API, never shown), then removed, then every key named penpot-restore. What is absent is skipped.
@@ -80,6 +86,10 @@ SCRIPT_DIR = "/opt/assets-copy"
 COPY_VOLUME = "penpot-restore-copy"  # the PersistentVolume and its claim of the source copy (removed by the exercise)
 SOFT_OPTIONS = {"ro", "soft"}  # and a timeo= and a retrans=: a backup-pool that stops answering fails the I/O
 POINT = re.compile(r"\d{4}-\d\d-\d\dT\d{6}Z")
+UUID = re.compile(r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}")
+# A media type (RFC 6838 names), optionally with parameters: printable ASCII, no tab, no line break.
+CONTENT_TYPE = re.compile(r"[A-Za-z0-9][A-Za-z0-9!#$&^_.+-]*/[A-Za-z0-9][A-Za-z0-9!#$&^_.+-]*(;[ -~]*)?")
+TYPES_KEY = "content-types"  # the key of the script's ConfigMap the restore reads (CONTENT_TYPES)
 FORBIDDEN_RCLONE = {"sync", "move", "moveto", "delete", "deletefile", "purge", "rmdir", "rmdirs", "cleanup"}
 LIVE = {"database": "penpot", "namespace": "penpot", "bucket": "penpot-assets"}
 RESTORE = {"database": "penpot_restore", "namespace": "penpot-restore", "bucket": "penpot-restore"}
@@ -262,9 +272,32 @@ def bucket_create(secret_file):
     print(f"bucket {RESTORE['bucket']} and key {KEY} created (read and write, quota 1 GiB); the key is in {secret_file}")
 
 
-def copy_job(source, point=""):
+def object_path(object_id):
+    """Where Penpot keeps a storage object in its bucket (2.20.0 app.storage.impl/id->path, no prefix configured):
+    the id's hex, its first two pairs as directories."""
+    if not UUID.fullmatch(object_id):
+        raise Refused(f"a storage object id is a UUID (got {object_id!r})")
+    digits = object_id.replace("-", "")
+    return f"{digits[:2]}/{digits[2:4]}/{digits[4:]}"
+
+
+def content_types_file(content_types):
+    """The restore's CONTENT_TYPES: "<type><TAB><path>" per object, from the inventory's content_types."""
+    if not isinstance(content_types, dict) or not content_types:
+        raise Refused("the inventory gives no storage object's type (content_types): the restored assets would all be "
+                      "served as application/octet-stream")
+    lines = []
+    for object_id, kind in sorted(content_types.items()):
+        if not isinstance(kind, str) or not CONTENT_TYPE.fullmatch(kind):
+            raise Refused(f"storage object {object_id}: {kind!r} is not a content type")
+        lines.append(f"{kind}\t{object_path(object_id)}")
+    return "\n".join(lines) + "\n"
+
+
+def copy_job(source, point="", content_types=None):
     """The assets step: the Job template of <source>, checked against what the exercise may do; for the copy, with the
-    copy's script as a ConfigMap of the throwaway namespace and the recovery point (optional) as its last argument."""
+    copy's script and the objects' types (content_types: id -> type, from the restored database) as a ConfigMap of the
+    throwaway namespace and the recovery point (optional) as its last argument."""
     if source not in SOURCES:
         raise Refused(f"the assets source is one of {sorted(SOURCES)} (got {source!r})")
     if point and (source != "copy" or not POINT.fullmatch(point)):
@@ -327,6 +360,9 @@ def copy_job(source, point=""):
               "data": dict(config[0]["data"])}
     if not any(v.get("configMap", {}).get("name") == script["metadata"]["name"] for v in pod.get("volumes") or []):
         raise Refused(f"the copy Job mounts the ConfigMap {script['metadata']['name']}")
+    if not any(e == {"name": "CONTENT_TYPES", "value": f"{SCRIPT_DIR}/{TYPES_KEY}"} for e in container.get("env") or []):
+        raise Refused(f"the copy Job reads the objects' types from {SCRIPT_DIR}/{TYPES_KEY} (CONTENT_TYPES)")
+    script["data"][TYPES_KEY] = content_types_file(content_types)
     if point:
         container["args"] = args + [point]
     return [script, volume, claim, job]
@@ -488,8 +524,10 @@ def main(argv):
         if argv[:1] == ["bucket-create"] and len(argv) == 2:
             bucket_create(argv[1])
             return 0
-        if argv[:1] == ["copy-job"] and len(argv) in (2, 3):
-            sys.stdout.write(yaml.safe_dump_all(copy_job(*argv[1:]), sort_keys=False))
+        if argv[:1] == ["copy-job"] and len(argv) in (3, 4):
+            inventory = json.loads(Path(argv[2]).read_text())
+            point = argv[3] if len(argv) == 4 else ""
+            sys.stdout.write(yaml.safe_dump_all(copy_job(argv[1], point, inventory.get("content_types")), sort_keys=False))
             return 0
         if argv == ["bucket-delete"]:
             bucket_delete()

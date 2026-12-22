@@ -9,7 +9,8 @@
 # Penpot never rewrites an object under its id (app.storage put-object!, 2.20.0), so a size comparison is enough.
 # PENPOT_RESTORE_ASSETS_FROM=copy: the copy on backup-pool (services/penpot/assets-backup.yaml), its NFS export mounted
 # read-only, restored by the copy's own script (restore mode: current/, then removed/ since PENPOT_RESTORE_ASSETS_POINT
-# when one is given); copy-job adds that script as a ConfigMap of penpot-restore and the point to the arguments. The
+# when one is given); copy-job adds that script as a ConfigMap of penpot-restore, with each object's type from the
+# restored database beside it (content-types: a file keeps no Content-Type), and the point to the arguments. The
 # export comes through the PersistentVolume penpot-restore-copy below (read-only, soft, as the copy's own volume in
 # services/storage/backup-copies.yaml) and its claim; the exercise deletes that volume with the namespace, pass or fail.
 apiVersion: batch/v1
@@ -113,6 +114,8 @@ spec:
             - {name: HOME, value: /tmp}
             - {name: RCLONE_CONFIG, value: /tmp/rclone.conf}
             - {name: COPY_ROOT, value: /copy}
+            # Each object's type, from the restored database: written into the script's ConfigMap by copy-job.
+            - {name: CONTENT_TYPES, value: /opt/assets-copy/content-types}
             - {name: RCLONE_CONFIG_TARGET_TYPE, value: s3}
             - {name: RCLONE_CONFIG_TARGET_PROVIDER, value: Other}
             - {name: RCLONE_CONFIG_TARGET_ENDPOINT, value: "https://s3.doku-lab.net"}
