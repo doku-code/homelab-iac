@@ -9,19 +9,27 @@ list is refused; leftovers, a non-local address and missing credentials are refu
 deletion that failed leaves the state for cleanup, which deletes only recorded teams the test identity still has under
 the check's name, counts a team already gone as done and leaves another alone; only jcmd's GC.heap_info, GC.run and
 VM.flags are sent; the output holds counts only; the forward script starts the check only through a forward kubectl
-opened and reported, alive and ready; the Make targets are gated (review 1 of #758)."""
+opened and reported, alive and ready; the Make targets are gated (review 1 of #758).
+
+Nothing here listens on loopback (the merge gate's steps unit denies it): the stub serves HTTP on an abstract Unix
+socket, reached through a handler added to the RPC client's opener for the stub's placeholder address, and the forward
+script's test stands in for curl and the check as well as for kubectl."""
+import http.client
 import importlib.util
 import io
 import json
 import os
 import re
+import socket
+import socketserver
 import subprocess
 import sys
 import tempfile
 import threading
+import urllib.request
 import uuid
 from contextlib import redirect_stderr, redirect_stdout
-from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from http.server import BaseHTTPRequestHandler
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -29,6 +37,43 @@ spec = importlib.util.spec_from_file_location("penpot_persistence", ROOT / "scri
 check = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(check)
 EMAIL, PASSWORD = "tester@example.invalid", "a-test-password-7f3"
+
+# The stubs' transport: HTTP on abstract Unix sockets (no path length limit, no file), one per stub, named by the
+# placeholder port of the stub's URL. The URL keeps the form the check requires (http://127.0.0.1:<port>); no TCP
+# socket is ever opened.
+SOCKETS = {}
+
+
+class UnixHTTPServer(socketserver.ThreadingMixIn, socketserver.UnixStreamServer):
+    daemon_threads = True
+
+
+class UnixConnection(http.client.HTTPConnection):
+    def connect(self):
+        if self.port not in SOCKETS:
+            raise ConnectionRefusedError(f"no stub behind port {self.port}")
+        self.sock = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+        if self.timeout is not socket._GLOBAL_DEFAULT_TIMEOUT:
+            self.sock.settimeout(self.timeout)
+        self.sock.connect(SOCKETS[self.port])
+
+
+class UnixHandler(urllib.request.HTTPHandler):
+    handler_order = 100  # before urllib's own HTTP handler
+
+    def http_open(self, req):
+        return self.do_open(UnixConnection, req)
+
+
+_api_init = check.R.Api.__init__
+
+
+def _api_over_unix(self, url):
+    _api_init(self, url)
+    self.opener.add_handler(UnixHandler())
+
+
+check.R.Api.__init__ = _api_over_unix
 ZERO = str(uuid.UUID(int=0))
 
 
@@ -194,9 +239,12 @@ def serve(penpot):
             self.end_headers()
             self.wfile.write(body)
 
-    server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+    name = f"\0penpot-persistence-{uuid.uuid4().hex}"
+    server = UnixHTTPServer(name, Handler)
+    port = 20000 + len(SOCKETS)
+    SOCKETS[port] = name
     threading.Thread(target=server.serve_forever, daemon=True).start()
-    return server, f"http://localhost:{server.server_address[1]}"
+    return server, f"http://127.0.0.1:{port}"
 
 
 FAKE_KUBECTL = r'''
@@ -213,7 +261,7 @@ if args == ["-n", "penpot", "port-forward", "--address", "127.0.0.1", "service/p
     if os.environ.get("FAKE_FORWARD") == "fail":
         sys.exit("Unable to listen on any of the requested ports")
     print(f"Forwarding from 127.0.0.1:{os.environ['FAKE_FORWARD_PORT']} -> 6060", flush=True)
-    time.sleep(120)
+    time.sleep(1.5 if os.environ.get("FAKE_FORWARD") == "short" else 120)
 elif args[2:4] == ["get", "pods"]:
     print(json.dumps({"items": [{"metadata": {"name": "penpot-backend-6d9f-x2kqz"}, "spec": {"nodeName": "k3s-server-02"},
                                  "status": {"phase": "Running"}}]}))
@@ -483,47 +531,62 @@ def test_review_failures():
             server.shutdown()
 
 
+FAKE_CURL = """#!/bin/sh
+echo "$*" >> "$FAKE_CURL_LOG"
+[ "${FAKE_READY:-yes}" = yes ] || exit 22
+exit 0
+"""
+FAKE_PYTHON = """#!/bin/sh
+printf '%s\\n' "$@" > "$FAKE_PYTHON_ARGS"
+sleep "${FAKE_PYTHON_SLEEP:-0}"
+exit 0
+"""
+
+
 def test_forward():
-    """The forward script (review 1 of #758): the check runs only through the forward kubectl opened, reported and kept
-    alive, once /readyz answers 2xx; a forward that ends, or a backend not ready, stops it before the password is sent."""
+    """The forward script (review 1 of #758), with stand-ins for kubectl, curl and the check: the check runs only through
+    the forward kubectl opened and reported, alive, once /readyz answers 2xx through it (curl -f); a forward that ends,
+    or a backend not ready, stops it before it starts (no password sent); a forward that ends during the check fails
+    the target."""
     script = ROOT / "scripts/penpot-persistence-forward.sh"
     with tempfile.TemporaryDirectory() as tmp:
         work = Path(tmp)
+        bindir = work / "bin"
+        bindir.mkdir()
+        for name, text in (("curl", FAKE_CURL), ("python", FAKE_PYTHON)):
+            (bindir / name).write_text(text)
+            (bindir / name).chmod(0o755)
         fake = work / "kubectl.py"
         fake.write_text(FAKE_KUBECTL)
-        penpot = Penpot()
-        server, url = serve(penpot)
-        port = url.rsplit(":", 1)[1]
-        team = str(uuid.uuid4())
-        penpot.teams[team] = {"name": "persistence-check 2026-12-22T140000Z", "projects": []}
-        state = work / "state.json"
+        state, args, curl_log = work / "state.json", work / "check.args", work / "curl.log"
 
         def forward(log, **extra):
-            env = {**os.environ, "KUBECTL": f"{sys.executable} {fake} {log}", "FAKE_FORWARD_PORT": port, "PENPOT_FORWARD_WAIT": "6",
-                   "PENPOT_RESTORE_TEST_EMAIL": EMAIL, "PENPOT_RESTORE_TEST_PASSWORD": PASSWORD, **extra}
-            return subprocess.run([str(script), sys.executable, "cleanup", str(state)], env=env, capture_output=True, text=True, timeout=60)
-        try:
-            # Not ready: refused, nothing posted.
-            penpot.ready = False
-            state.write_text(json.dumps({"teams": [team], "files": []}))
-            result = forward(work / "k1.log")
-            assert result.returncode == 1 and "no ready backend through the port-forward (port " + port + ")" in result.stderr, result.stderr
-            assert "login-with-password" not in penpot.calls
-            # The forward ends (its port taken): refused with kubectl's own words, nothing posted.
-            penpot.ready = True
-            result = forward(work / "k2.log", FAKE_FORWARD="fail")
-            assert result.returncode == 1 and "the port-forward ended before the check started" in result.stderr, result.stderr
-            assert "Unable to listen on any of the requested ports" in result.stderr and "login-with-password" not in penpot.calls
-            # Reported, alive, ready: the check runs on that port (here cleanup) and the forward is stopped after.
-            result = forward(work / "k3.log")
-            assert result.returncode == 0 and "removed what the recorded run created" in result.stdout, (result.stdout, result.stderr)
-            assert team not in penpot.teams and "login-with-password" in penpot.calls
-            first = json.loads((work / "k3.log").read_text().splitlines()[0])
-            assert first == ["-n", "penpot", "port-forward", "--address", "127.0.0.1", "service/penpot-backend", ":6060"], first
-            assert PASSWORD not in result.stdout + result.stderr
-        finally:
-            server.shutdown()
-
+            args.unlink(missing_ok=True)
+            env = {**os.environ, "PATH": f"{bindir}{os.pathsep}{os.environ['PATH']}", "KUBECTL": f"{sys.executable} {fake} {log}",
+                   "FAKE_FORWARD_PORT": "43117", "PENPOT_FORWARD_WAIT": "6", "FAKE_CURL_LOG": str(curl_log),
+                   "FAKE_PYTHON_ARGS": str(args), **extra}
+            return subprocess.run([str(script), str(bindir / "python"), "cleanup", str(state)], env=env, capture_output=True,
+                                  text=True, timeout=60)
+        # Not ready: refused, the check never started.
+        result = forward(work / "k1.log", FAKE_READY="no")
+        assert result.returncode == 1 and "no ready backend through the port-forward (port 43117)" in result.stderr, result.stderr
+        assert not args.exists()
+        assert "-fsS --max-time 2 -o /dev/null http://127.0.0.1:43117/readyz" in curl_log.read_text(), curl_log.read_text()
+        # The forward ends (its port taken): refused with kubectl's own words, the check never started.
+        result = forward(work / "k2.log", FAKE_FORWARD="fail")
+        assert result.returncode == 1 and "the port-forward ended before the check started" in result.stderr, result.stderr
+        assert "Unable to listen on any of the requested ports" in result.stderr and not args.exists()
+        # Reported, alive, ready: the check runs on that port with the action and state given.
+        result = forward(work / "k3.log")
+        assert result.returncode == 0, (result.stdout, result.stderr)
+        assert args.read_text().splitlines() == [str(script.parent / "penpot-persistence-check.py"), "cleanup",
+                                                 "http://127.0.0.1:43117", str(state)], args.read_text()
+        first = json.loads((work / "k3.log").read_text().splitlines()[0])
+        assert first == ["-n", "penpot", "port-forward", "--address", "127.0.0.1", "service/penpot-backend", ":6060"], first
+        # The forward ends while the check runs: the target fails, with kubectl's output.
+        result = forward(work / "k4.log", FAKE_FORWARD="short", FAKE_PYTHON_SLEEP="3")
+        assert result.returncode == 1 and "the port-forward ended during the check" in result.stderr, result.stderr
+        assert args.exists()
 
 def recipe(text, target):
     match = re.search(rf"^{re.escape(target)}:.*?\n((?:\t.*\n)+)", text, re.M)
