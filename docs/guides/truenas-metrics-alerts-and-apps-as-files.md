@@ -99,7 +99,9 @@ scripts/secrets.py run /truenas -- make truenas-storage-apply TRUENAS_STORAGE_AP
   shrink a zvol; set a quota or refquota below what is already used; change a dataset's type or a zvol's block size
   (both fixed at creation); touch a pool not listed under `pools`, a pool TrueNAS does not have, or a dataset whose
   parent exists nowhere. Any refusal stops the whole apply before the first change.
-- Growing a zvol or a quota, or raising a reservation, is an edit of the file and an apply.
+- Growing a zvol or a quota, or raising a reservation, is an edit of the file and an apply. `quota: none` removes a
+  quota (raising the ceiling, never refused): Garage's live datasets are capped by `refquota`, which does not count
+  their snapshots, so that snapshots never turn into write errors (#720).
 
 ### Pools
 
@@ -145,13 +147,15 @@ back with the configuration:
 | `backup-pool/pbs-datastore` | zvol, reserved | 500 GiB | volblocksize 64K (PBS writes chunk files of up to 4 MiB into its own filesystem) |
 | `backup-pool/media` | dataset | quota 100 GiB | recordsize 1M; NFS to the five Proxmox hosts .10, .11, .12, .14, .16, root kept as root; the Proxmox storage `media` ([installation media guide](proxmox-installation-media.md)) |
 | `backup-pool/backups` | dataset | none | parent of the durable backup copies ([storage policy](../architecture/backup-and-recovery.md)); each child carries its own quota |
+| `backup-pool/backups/garage` | dataset | quota 20 GiB | parent of Garage's replica `fast-pool-garage` (written by the replication `garage-to-backup-pool`, read-only; [Garage guide](garage.md#backup-and-recovery)); provisional until #733 |
 | `backup-pool/backups/penpot-assets` | dataset | quota 50 GiB | owner 65534:65534 0700; NFS to the three k3s nodes .40, .41, .42, every user squashed to `nobody`; Penpot's assets copy ([Penpot guide](penpot.md)) |
-| `fast-pool/garage/data` | dataset | quota 120 GiB | recordsize 1M (Garage's 1 MiB blocks); on `backup-pool` until 2026-12-06 |
-| `fast-pool/garage/meta` | dataset | quota 10 GiB | recordsize 16K (metadata database); on `backup-pool` until 2026-12-06 |
+| `fast-pool/garage/data` | dataset | refquota 120 GiB | recordsize 1M (Garage's 1 MiB blocks); on `backup-pool` until 2026-12-06 |
+| `fast-pool/garage/meta` | dataset | refquota 10 GiB | recordsize 16K (metadata database); on `backup-pool` until 2026-12-06 |
+| `fast-pool/garage/metadata-snapshots` | dataset | refquota 1 GiB | Garage's own hourly metadata snapshots (two kept), inside the recursive ZFS snapshot of `fast-pool/garage` (#720) |
 | `fast-pool/vms/pbs-os` | zvol, reserved | 32 GiB | **rollback material** (#731): the PBS system disk from 2026-12-06 (before, on `apps-pool`, destroyed since) until 2026-12-22, detached, kept until 2027-01-05 at least; released only by its own follow-up with the operator's word |
 | `app-pool/vms/pbs-os` | zvol, reserved | 32 GiB | PBS system disk since 2026-12-22 (#731): a local replication of the fast-pool zvol, serial unchanged, adopted by the file; app-pool has 32 GiB of 360 reserved (9 %) |
 
-backup-pool (899 GiB usable) has 670 GiB reserved or capped (74.5 %, with Garage's replica, #720), about 229 GiB not promised. The test's bound is 75 % of the usable capacity promised (the operator's decision of
+backup-pool (899 GiB usable) has 670 GiB reserved or capped by the file (74.5 %, with Garage's replica, #720), plus the restore exercise's parent `backup-pool/garage-restore` (2 GiB quota, only while `make garage-restore-exercise` runs): 672 GiB (74.7 %), about 227 GiB not promised. The test's bound is 75 % of the usable capacity promised (the operator's decision of
 2026-12-21, #726; two thirds before the backup copies; not raised further without another decision). The figures, kept
 apart: the disk is 1 TB (931 GiB); usable ZFS capacity 899 GiB; reservations 502 GiB (PBS's zvol, untouched); quotas
 170 GiB (media 100, Penpot's copy 50, Garage's replica 20, provisional until #733); promised 672 GiB (74.7 %); actually

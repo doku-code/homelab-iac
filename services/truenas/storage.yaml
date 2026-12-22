@@ -37,8 +37,10 @@
 pools: [app-pool, backup-pool, fast-pool]
 
 datasets:
-  # backup-pool (899 GiB usable): 500 + 100 + 50 + 20 = 670 GiB promised (74.5 %, under the 75 % ceiling of #726),
-  # about 229 GiB not promised. Durable backups land here (storage policy, docs/architecture/backup-and-recovery.md): one dataset per copied service under
+  # backup-pool (899 GiB usable): 500 + 100 + 50 + 20 = 670 GiB promised by this file, plus the restore exercise's
+  # parent backup-pool/garage-restore (2 GiB quota, only while make garage-restore-exercise runs; not declared here):
+  # 670 + 2 = 672 GiB (74.7 %, under the 75 % ceiling of #726; 674 GiB on the pool with PBS's zvol metadata, 74.97 %),
+  # about 227 GiB not promised; nothing more fits under the ceiling without a decision (#733). Durable backups land here (storage policy, docs/architecture/backup-and-recovery.md): one dataset per copied service under
   # backup-pool/backups.
   - name: backup-pool/pbs-datastore
     type: volume
@@ -88,6 +90,11 @@ datasets:
 
   # fast-pool (928 GiB usable, one disk): 120 + 10 + 1 + 32 = 163 GiB capped or reserved here; the apps' datasets
   # outside this file (Forgejo, Plex, Nextcloud, qbit-vpn, ix-apps) have no quota and share the rest.
+  # Garage's three datasets are capped by refquota, not quota (#720): a quota counts the dataset's snapshots, so the
+  # 48 hourly and 35 daily ZFS snapshots (35 days of deleted blocks on data, about 83 full copies of the metadata
+  # database on metadata-snapshots), and the snapshots the replication holds while it fails, would turn into write
+  # errors in production Garage. A refquota caps only the live data; the snapshots take room from fast-pool itself
+  # (TrueNASPoolFilling), and Garage reports the room under its refquota (GarageAlmostFull).
   - name: fast-pool/garage
     type: filesystem
     compression: LZ4
@@ -95,7 +102,8 @@ datasets:
 
   - name: fast-pool/garage/data
     type: filesystem
-    quota: 120GiB
+    quota: none                # removes the 120 GiB quota set before #720
+    refquota: 120GiB
     recordsize: 1M             # Garage stores objects in blocks of 1 MiB
     compression: LZ4
     comments: Garage data blocks (TASK-068)
@@ -103,7 +111,8 @@ datasets:
 
   - name: fast-pool/garage/meta
     type: filesystem
-    quota: 10GiB
+    quota: none                # removes the 10 GiB quota set before #720
+    refquota: 10GiB
     recordsize: 16K            # the metadata database writes small pages at random
     compression: LZ4
     comments: Garage metadata database (TASK-068)
@@ -114,7 +123,8 @@ datasets:
   # fallback when the live database copied in a ZFS snapshot does not open (docs/guides/garage.md).
   - name: fast-pool/garage/metadata-snapshots
     type: filesystem
-    quota: 1GiB
+    quota: none
+    refquota: 1GiB             # two copies of the database (7 MiB in 2026-12)
     compression: LZ4
     comments: Garage metadata snapshots (#720)
     owner: {user: 568, group: 568, mode: "0750"}   # the app's run_as (apps:apps), nobody else
@@ -212,8 +222,13 @@ snapshot_tasks:
 # incrementally. Fixed by the tool, never written here: a local push (never a full -R stream), never from scratch,
 # destination read-only (REQUIRE: a destination someone made writable is refused, not rolled back), the source's
 # snapshots held until sent, and the destination's own retention: `lifetime` for every snapshot, `lifetimes` for the
-# snapshots whose time matches a schedule. A snapshot deleted on the source stays on the destination for its own
-# lifetime; a source recreated from scratch makes the replication fail rather than overwrite the destination.
+# snapshots whose time matches a schedule. Retention never follows the source: an old snapshot deleted there stays
+# on the destination for its own lifetime, and a source recreated from scratch makes the replication fail rather
+# than overwrite the destination. NOT protected by any option: every receive is forced (zfs recv -F), and a forced
+# incremental receive destroys the destination's snapshots newer than its base. After a rollback of the source, or a
+# deletion of its newest snapshots, the next run destroys their copies here (the reference doc, "Receive"). Hold the
+# replica first (make garage-replica-hold: a held snapshot makes that run fail instead), as docs/guides/garage.md
+# says before any rollback; TrueNASReplicaSnapshotsDropped reports a loss after the fact.
 replications:
   - name: garage-to-backup-pool
     source: fast-pool/garage

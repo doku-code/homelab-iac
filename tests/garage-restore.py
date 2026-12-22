@@ -36,14 +36,26 @@ class FakeTrueNAS:
         self.snapshots = snapshots if snapshots is not None else [
             {"dataset": f"{restore.REPLICA}/{c}", "snapshot_name": f"garage-hourly-2025-12-21_0{h}-00", "properties": creation(HOUR + (h - 7) * 3600)}
             for c in restore.CHILDREN for h in (6, 7)]
-        self.datasets, self.shares, self.calls = {}, [], []
+        self.datasets, self.shares, self.calls, self.holds = {}, [], [], set()
 
     def call(self, method, *params):
         self.calls.append((method, params))
         if method == "pool.snapshot.query":
             (filters,), options = params[0], params[1]
+            if filters[:2] == ["dataset", "="]:   # hold and release: the replica's top dataset, with its holds
+                assert filters[2] == restore.REPLICA and options["extra"] == {"holds": True} and "holds" in options["select"]
+                names = sorted({s["snapshot_name"] for s in self.snapshots})
+                return [{"dataset": restore.REPLICA, "snapshot_name": n, **({"holds": {"truenas": 1}} if n in self.holds else {})}
+                        for n in names]
             assert filters[:2] == ["dataset", "in"] and options["extra"] == {"properties": ["creation"]}
             return [s for s in self.snapshots if s["dataset"] in filters[2]]
+        if method in ("pool.snapshot.hold", "pool.snapshot.release"):
+            snapshot, options = params
+            assert snapshot.startswith(restore.REPLICA + "@") and options == {"recursive": True}, params
+            name = snapshot.split("@", 1)[1]
+            assert (name in self.holds) == (method == "pool.snapshot.release"), "only what needs it"
+            (self.holds.add if method == "pool.snapshot.hold" else self.holds.discard)(name)
+            return None
         if method == "pool.dataset.query":
             (flt,), options = params[0], params[1]
             assert flt[:2] == ["id", "^"] and options["extra"]["flat"]
@@ -154,6 +166,108 @@ def test_prepare_and_cleanup():
     assert restore.CLONES["meta"] not in nas.datasets, "the exercise's own clones still go"
     assert "left alone" in out and f"{restore.PARENT}: kept" in out
 
+    # A parent of that name without the exercise's comment: kept, even when empty (not the exercise's to remove).
+    nas = FakeTrueNAS()
+    nas.datasets[restore.PARENT] = {"id": restore.PARENT, "user_properties": {"comments": {"value": "someone else's"}}}
+    code, out = quiet(restore.cleanup, nas)
+    assert code == 1 and restore.PARENT in nas.datasets and f"{restore.PARENT}: kept (not the exercise)" in out, out
+    assert not [c for c in nas.calls if c[0] == "pool.dataset.delete"], "nothing deleted"
+    # preflight refuses the same leftovers prepare refuses, and creates nothing.
+    refused(restore.preflight, nas, expected="left from an earlier run")
+    assert quiet(restore.preflight, FakeTrueNAS())[0] is None
+    assert not [c for c in nas.calls if c[0].endswith((".create", ".clone", ".delete"))]
+
+
+def test_hold_and_release():
+    nas = FakeTrueNAS()
+    nas.holds.add("garage-hourly-2025-12-21_06-00")   # held already: not held twice
+    code, out = quiet(restore.hold, nas)
+    assert code == 0 and nas.holds == {"garage-hourly-2025-12-21_06-00", "garage-hourly-2025-12-21_07-00"}, out
+    assert [c[1][0] for c in nas.calls if c[0] == "pool.snapshot.hold"] == [f"{restore.REPLICA}@garage-hourly-2025-12-21_07-00"]
+    assert "TrueNASReplicationFailed" in out and "garage-replica-release" in out
+    code, out = quiet(restore.release, nas)
+    assert code == 0 and not nas.holds, out
+    assert len([c for c in nas.calls if c[0] == "pool.snapshot.release"]) == 2
+    assert quiet(restore.release, nas)[0] == 0, "nothing held: nothing to do"
+    refused(restore.hold, FakeTrueNAS([]), expected="holds no snapshot")
+    assert not [c for c in nas.calls if c[0] not in ("pool.snapshot.query", "pool.snapshot.hold", "pool.snapshot.release")]
+
+
+def test_pick_metadata():
+    import struct
+    import tempfile
+
+    def lmdb(psize, last_pages, txnids, length):
+        pages = bytearray()
+        for last, txnid in zip(last_pages, txnids):
+            page = bytearray(psize)
+            struct.pack_into("<I", page, 16, 0xBEEFC0DE)
+            struct.pack_into("<I", page, 40, psize)
+            struct.pack_into("<QQ", page, 136, last, txnid)
+            pages += page
+        return bytes(pages) + bytes(max(0, length - len(pages)))
+
+    def sqlite(page_size, pages, length):
+        head = bytearray(b"SQLite format 3\0" + bytes(84))
+        struct.pack_into(">H", head, 16, page_size)
+        struct.pack_into(">I", head, 28, pages)
+        return bytes(head) + bytes(length - 100)
+
+    with tempfile.TemporaryDirectory() as directory:
+        base = Path(directory)
+        for name, body in (("2026-12-21T09:00:00Z", lmdb(4096, (9, 7), (6, 5), 10 * 4096)),
+                           ("2026-12-21T10:00:00Z", lmdb(4096, (9, 12), (7, 8), 10 * 4096)),   # the newer meta wants 13 pages
+                           ("2026-12-21T11:00:00Z", b"")):                                     # written as the snapshot was taken
+            (base / name).mkdir()
+            (base / name / "data.mdb").write_bytes(body)
+        (base / "notes").mkdir()
+        assert restore.pick_metadata(directory, "lmdb") == ("2026-12-21T09:00:00Z", ["2026-12-21T11:00:00Z", "2026-12-21T10:00:00Z"])
+        (base / "2026-12-21T09:00:00Z" / "data.mdb").write_bytes(lmdb(4096, (9, 7), (6, 5), 5 * 4096))
+        refused(restore.pick_metadata, directory, "lmdb", expected="all incomplete")
+    with tempfile.TemporaryDirectory() as directory:
+        Path(directory, "2026-12-21T10:00:00Z").write_bytes(sqlite(4096, 3, 2 * 4096))
+        Path(directory, "2026-12-21T09:00:00Z").write_bytes(sqlite(4096, 3, 3 * 4096))
+        assert restore.pick_metadata(directory, "sqlite") == ("2026-12-21T09:00:00Z", ["2026-12-21T10:00:00Z"])
+
+
+def test_read_buckets():
+    body = b"x" * 1000
+    whole = (body, hashlib.md5(body).hexdigest())
+    calls = []
+
+    def call(endpoint, body=None):
+        calls.append((endpoint, body))
+        return {}
+
+    class Buckets(FakeS3):
+        def __init__(self, by_bucket):
+            self.by_bucket = by_bucket
+
+        def request(self, method, bucket="", key="", query=None):
+            self.objects = self.by_bucket[bucket]
+            return FakeS3.request(self, method, bucket, key, query)
+
+    alias = restore.CHECK_ALIAS.format("b2aaaaaaaaaa")
+    buckets = {"b1": {"aliases": ["doku-pg-backup"], "objects": 1}, "b2aaaaaaaaaaaaaa": {"aliases": [], "objects": 1},
+               "b3": {"aliases": ["empty"], "objects": 0}}
+    s3 = Buckets({"doku-pg-backup": {"a": whole}, alias: {"p": (b"y" * 10, "0" * 32 + "-2")}, "empty": {}})
+    results = restore.read_buckets(call, s3, "GK1", buckets, {"b1": {"objects": 4}})
+    assert all(ok for _, ok, _ in results), results
+    assert ("AddBucketAlias", {"bucketId": "b2aaaaaaaaaaaaaa", "globalAlias": alias}) in calls, "a bucket without an alias is read too"
+    assert all(b["permissions"] == {"read": True, "write": False, "owner": False} for e, b in calls if e == "AllowBucketKey")
+    assert results[-1] == ("objects verified by MD5", True, "1")
+    # Nothing verified by MD5 (multipart only): the check fails.
+    results = restore.read_buckets(call, Buckets({alias: {"p": (b"y" * 10, "0" * 32 + "-2")}}), "GK1",
+                                   {"b2aaaaaaaaaaaaaa": {"aliases": [], "objects": 1}}, {})
+    assert results[-1][1] is False and "none" in results[-1][2], results
+    # Listed but none read (all over the limit), or listing nothing while the bucket counts objects: failures.
+    big = (b"z" * (restore.SAMPLE_BYTES + 1), "0" * 32)
+    results = restore.read_buckets(call, Buckets({"doku-pg-backup": {"big": big}}), "GK1", {"b1": {"aliases": ["doku-pg-backup"], "objects": 1}}, {})
+    assert [d for n, ok, d in results if n == "objects of doku-pg-backup"] == ["lists 1 objects and none could be read (1 over 64 MiB) (live now: None objects)"]
+    assert not results[0][1]
+    results = restore.read_buckets(call, Buckets({"doku-pg-backup": {}}), "GK1", {"b1": {"aliases": ["doku-pg-backup"], "objects": 2}}, {})
+    assert not results[0][1] and "counts 2 objects" in results[0][2], results
+
 
 def test_compare():
     restored = {**LIVE, "buckets": dict(LIVE["buckets"]), "keys": dict(LIVE["keys"])}
@@ -188,8 +302,8 @@ def test_sample():
     body = b"x" * 1000
     good = {"a": (body, hashlib.md5(body).hexdigest()), "b": (b"y" * 10, "0" * 32 + "-2")}
     results, total, large = restore.sample(FakeS3(good), "bucket")
-    assert total == 2 and large == 0 and all(ok for _, ok, _ in results), results
-    assert "uploaded in parts" in results[1][2]
+    assert total == 2 and large == 0 and all(ok for _, ok, _, _ in results), results
+    assert "uploaded in parts" in results[1][2] and [r[3] for r in results] == [True, False], "only the whole upload is MD5-verified"
     bad = {"a": (body, hashlib.md5(b"other").hexdigest())}
     assert not restore.sample(FakeS3(bad), "bucket")[0][0][1], "an MD5 that differs from the ETag fails"
     big = {"a": (body, hashlib.md5(body).hexdigest())}
@@ -213,28 +327,52 @@ def test_playbook_and_make():
     assert [t["name"] for t in removal].index("Unmount the clones") < [t["name"] for t in removal].index(
         "Remove the copy, the binary, the configuration and the secrets"), "never delete through a mounted clone"
     assert "rescue" in plays[0]["tasks"][0] and "always" in plays[0]["tasks"][0]
+    # #720 review: the shares map no user, so root on the VM is nobody to the NAS: every read of a clone is uid 568's.
+    block = plays[0]["tasks"][0]["block"]
+    by_name = {task["name"]: task for task in block}
+    copy = next(task for name, task in by_name.items() if name.startswith("Copy the metadata"))["ansible.builtin.shell"]
+    assert "as568 cp -a {{ garage_restore_root }}/nfs/meta/." in copy and "setpriv --reuid=568 --regid=568 --clear-groups" in copy
+    pick = next(task for name, task in by_name.items() if name.startswith("Take Garage's newest complete"))["ansible.builtin.shell"]
+    assert "as568 python3" in pick and "pick-metadata" in pick and "ls -1" not in pick, "the newest complete one, read as 568"
+    assert [n for n in by_name].index(next(n for n in by_name if n.startswith("Copy the scripts"))) < \
+        [n for n in by_name].index(next(n for n in by_name if n.startswith("Take Garage's newest complete"))), "the script is there first"
+    dirs = next(task for name, task in by_name.items() if name == "Create the exercise's directories")["loop"]
+    passed = {d["path"].replace("{{ garage_restore_root }}", "") or "/": d["group"] for d in dirs}
+    assert passed["/"] == passed["/bin"] == passed["/nfs"] == passed["/check"] == "garage-restore", "uid 568 reaches what it runs"
+    check_task = by_name["Check the restored Garage against the live one"]
+    assert check_task.get("no_log") is True and "GARAGE_RESTORE_ADMIN_TOKEN" in check_task["environment"]
 
     makefile = (ROOT / "Makefile").read_text()
     recipe = makefile.split("\ngarage-restore-exercise:", 1)[1].split("\n\n", 1)[0]
     assert recipe.lstrip().startswith('@test "$(GARAGE_RESTORE_APPROVED)" = yes'), "approval first"
     assert "trap cleanup EXIT" in recipe and "$(GARAGE_RESTORE) cleanup" in recipe and "garage_restore_stop=true" in recipe
     assert recipe.index("trap cleanup EXIT") < recipe.index("prepare"), "the cleanup is armed before anything is created"
+    assert recipe.index("$(GARAGE_RESTORE) preflight") < recipe.index("trap cleanup EXIT"), \
+        "leftovers are refused before the cleanup is armed: that refusal removes nothing"
     assert "POSTGRESQL_RESTORE_GARAGE=restored" in recipe and "lab-disp-0[1-4]" in recipe
     drill = makefile.split("\npostgresql-restore-drill:", 1)[1].split("\n\n", 1)[0]
     assert "$(if $(filter restored,$(POSTGRESQL_RESTORE_GARAGE)),-e pgbackrest_s3_address=127.0.0.1 -e pgbackrest_s3_storage_host=http://127.0.0.1:3900)" in drill
     assert "run: make garage-restore-check" in (ROOT / ".forgejo/workflows/validate.yml").read_text(), "run by the validation"
     cleanup = makefile.split("\ngarage-restore-cleanup:", 1)[1].split("\n\n", 1)[0]
     assert cleanup.lstrip().startswith('@test "$(GARAGE_RESTORE_APPROVED)" = yes')
+    for target, command in (("garage-replica-hold", "hold"), ("garage-replica-release", "release")):
+        recipe = makefile.split(f"\n{target}:", 1)[1].split("\n\n", 1)[0]
+        assert recipe.lstrip().startswith('@test "$(GARAGE_REPLICA_APPROVED)" = yes') and f"$(GARAGE_RESTORE) {command}" in recipe, target
     source = (ROOT / "scripts/garage-restore.py").read_text()
     assert set(re.findall(r'session\.call\("([a-z_.]+)"', source)) == {
         "pool.snapshot.query", "pool.dataset.query", "pool.dataset.create", "pool.snapshot.clone", "sharing.nfs.query",
-        "sharing.nfs.create", "sharing.nfs.delete", "pool.dataset.delete"}, "no other TrueNAS call"
+        "sharing.nfs.create", "sharing.nfs.delete", "pool.dataset.delete", "pool.snapshot.hold", "pool.snapshot.release"}, \
+        "no other TrueNAS call"
     assert '"recursive": False, "force": False' in source and "pool.snapshot.delete" not in source
     # Every Garage admin call to the live node is a read; the writes (CreateKey, AllowBucketKey) are the check's, on
     # the restored node only (GARAGE_RESTORE_ADMIN_URL, 127.0.0.1).
     check = source.split("def check(", 1)[1].split("\ndef ", 1)[0]
-    assert "CreateKey" in check and "AllowBucketKey" in check and "GARAGE_RESTORE_ADMIN_URL" in check
-    assert not re.search(r"CreateKey|AllowBucketKey|Delete|Update", source.split("def check(", 1)[0]), "nothing written before check"
+    assert "CreateKey" in check and "read_buckets(" in check and "GARAGE_RESTORE_ADMIN_URL" in check
+    reader = source.split("def read_buckets(", 1)[1].split("\ndef ", 1)[0]
+    assert "admin(" not in reader and 'call("AllowBucketKey"' in reader and 'call("AddBucketAlias"' in reader, \
+        "read_buckets writes only through the call check gives it: the restored node's"
+    before = source.split("def read_buckets(", 1)[0]
+    assert not re.search(r"CreateKey|AllowBucketKey|AddBucketAlias|Delete|Update", before), "nothing written to Garage before check"
 
 
 def main():
@@ -242,6 +380,9 @@ def main():
     test_prepare_and_cleanup()
     test_compare()
     test_sample()
+    test_hold_and_release()
+    test_pick_metadata()
+    test_read_buckets()
     test_playbook_and_make()
     print("PASS: clones of one replicated snapshot only, exported to one disposable address, leftovers refused; cleanup removes"
           " only the exercise's shares and clones, never recursively; identity, buckets, keys and grants compared, sampled"

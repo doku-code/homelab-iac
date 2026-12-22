@@ -9,6 +9,8 @@ Only what the file names is touched: datasets and zvols (by name) and NFS shares
 beyond the file is reported and left alone. Nothing is ever deleted. Refused, before any change: a pool that is not
 in the file's `pools` or not on TrueNAS, a zvol that would shrink, a quota below what is already used, a change of
 type or of a zvol's block size (both fixed at creation), a dataset whose parent does not exist, two shares of a path.
+`quota: none` (or `refquota: none`) removes that ceiling: raising it, never refused (#720: a live dataset whose
+snapshots must not count against its writes is capped by `refquota` instead).
 
 Periodic snapshot tasks (by dataset and naming schema) and local replication tasks (by name) are declared the same
 way (#720): created and updated, never deleted, a task not in the file reported and left alone. A replication is
@@ -135,14 +137,16 @@ def load(path=FILE):
         wanted = {"name": name, "type": kind}
         try:
             for key in SIZES + BLOCKS:
-                if key in entry:
+                if key in ("quota", "refquota") and entry.get(key) == "none":
+                    wanted[key] = 0   # no ceiling (TrueNAS takes 0)
+                elif key in entry:
                     wanted[key] = size(entry[key])
         except Invalid as error:
             problems.append(f"{where}: {error}")
             continue
         for key in ("quota", "refquota"):
-            if key in wanted and wanted[key] < GiB:
-                problems.append(f"{where}: {key} is at least 1 GiB (TrueNAS's minimum)")
+            if key in wanted and 0 < wanted[key] < GiB or entry.get(key) in (0, "0"):
+                problems.append(f"{where}: {key} is at least 1 GiB (TrueNAS's minimum), or none")
         record = wanted.get("recordsize")
         if record is not None and (record & (record - 1) or not 512 <= record <= 16 * 1024 ** 2):
             problems.append(f"{where}: recordsize is a power of two from 512 to 16M")
@@ -381,7 +385,7 @@ def compare_dataset(wanted, live):
             refusals.append(f"{name}: volblocksize {human(current)} -> {human(value)}: fixed at creation")
         elif key in ("quota", "refquota"):
             used = live_value(live, "used" if key == "quota" else "usedbydataset")
-            if value < used:
+            if value and value < used:   # 0: the ceiling removed
                 refusals.append(f"{name}: {key} {human(value)} would be below the {human(used)} already used")
         payload[key] = block(value) if key in BLOCKS else value
     return changes, payload, refusals
@@ -635,7 +639,7 @@ def plan(session, document):
         actions += task_actions
         refusals += task_refusals
     for pool in document["pools"]:
-        promised = sum(d["volsize"] if d["type"] == "volume" and not d["sparse"] else d.get("quota", 0)
+        promised = sum(d["volsize"] if d["type"] == "volume" and not d["sparse"] else d.get("quota") or d.get("refquota", 0)
                        for d in document["datasets"] if d["name"].split("/")[0] == pool)
         capacity = live_value(live[pool], "used") + live_value(live[pool], "available") if pool in live else 0
         if promised and capacity:

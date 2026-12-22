@@ -150,7 +150,7 @@ def truenas(cluster, rules):
     dashboard = json.loads((OBS / "dashboards/Infrastructure/truenas.json").read_text())
     queries = [t["expr"] for panel in dashboard["panels"] for t in panel.get("targets", [])]
     own = [rule for rule in rules if rule["alert"].startswith("TrueNAS")]
-    assert len(own) == 17 and len(queries) >= 15
+    assert len(own) == 19 and len(queries) >= 15
     protection_rules(own)
     capacity = {rule["alert"]: rule for rule in own if re.fullmatch(r"TrueNAS(Pool|Quota)(Filling|NearlyFull)", rule["alert"])}
     assert {name: (rule["expr"].rsplit("> ", 1)[1], rule["labels"]["severity"]) for name, rule in capacity.items()} == {
@@ -1795,6 +1795,14 @@ def protection_rules(own):
     assert by["TrueNASProtectionUnread"]["expr"] == 'truenas_protection_collect_success{job="truenas"} == 0'
     assert by["TrueNASReplicationFailed"]["labels"]["severity"] == by["TrueNASReplicaStale"]["labels"]["severity"] == "critical"
     assert "> 7200" in by["TrueNASReplicaStale"]["expr"] and "truenas_replication_destination_last_snapshot_timestamp_seconds" in by["TrueNASReplicaStale"]["expr"]
+    # A forced receive destroys the replica's newer snapshots (the reference's "Receive"): seen as a drop of the count,
+    # critical; and held snapshots (the procedure's protection) never expire: a reminder after three days.
+    dropped = by["TrueNASReplicaSnapshotsDropped"]
+    assert "max_over_time(truenas_replication_destination_snapshots" in dropped["expr"] and dropped["expr"].endswith("> 3")
+    assert dropped["labels"]["severity"] == "critical" and "garage-replica-hold" in dropped["annotations"]["summary"]
+    held = by["TrueNASReplicaHeld"]
+    assert "truenas_replication_destination_held_snapshots" in held["expr"] and held["for"] == "3d"
+    assert "garage-replica-release" in held["annotations"]["summary"]
     stale = by["TrueNASSnapshotStale"]["expr"]
     assert "1.25 * truenas_snapshot_task_period_seconds" in stale and "truenas_snapshot_task_enabled" in stale and "> 0" in stale
     # The replica's quota is watched by the generic quota rules: the dataset has a quota, the exporter publishes it.

@@ -384,6 +384,22 @@ groups:
         for: 15m
         labels: {severity: critical}
         annotations: {summary: "The newest snapshot copied by {{ $labels.name }} to {{ $labels.target }} is {{ $value | humanizeDuration }} old"}
+      # A forced receive (zfs recv -F) destroys the replica's snapshots newer than its base: after a rollback or a
+      # deletion of the source's newest snapshots (docs/guides/garage.md, "Before a rollback"), or a deletion on the
+      # replica. Retention removes about as many as arrive (one an hour), so more than three fewer than in the last
+      # three hours is a loss of recovery points, not retention.
+      - alert: TrueNASReplicaSnapshotsDropped
+        expr: 'max_over_time(truenas_replication_destination_snapshots{job="truenas"}[3h]) - truenas_replication_destination_snapshots{job="truenas"} > 3'
+        for: 5m
+        labels: {severity: critical}
+        annotations: {summary: "{{ $labels.target }} lost {{ $value }} snapshots within three hours: hold the replica (make garage-replica-hold) and find out why"}
+      # Held snapshots never expire (zettarepl skips them): the replica's quota fills. Holds belong to a rollback or a
+      # recovery in progress; three days is long enough for either.
+      - alert: TrueNASReplicaHeld
+        expr: 'truenas_replication_destination_held_snapshots{job="truenas"} > 0'
+        for: 3d
+        labels: {severity: warning}
+        annotations: {summary: "{{ $value }} snapshots of {{ $labels.target }} have been held for three days and no longer expire: make garage-replica-release once the rollback or recovery is over"}
       # What the storage file declares and TrueNAS does not have (not applied yet, or removed by hand): both fire until
       # the lead applies the file. tests/observability.py keeps the names and the count equal to the file's.
       - alert: TrueNASReplicationMissing

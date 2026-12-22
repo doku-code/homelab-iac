@@ -2433,6 +2433,9 @@ garage-selftest:
 #      GARAGE_RESTORE_PITR_MARGIN minutes: PostgreSQL as after the loss of fast-pool;
 #   always, pass or fail: the throwaway Garage removed from the VM, the NFS shares and the clones removed (one by one,
 #   only the exercise's: scripts/garage-restore.py cleanup), the inventory deleted; a failure exits 1 after that.
+#   Leftovers of an earlier run are refused before the cleanup is armed (preflight): that refusal removes nothing.
+#   Rehearsed: the restore path from the replica alone. Read from live systems, as the proof's reference: the live
+#   Garage's inventory, and in the drill the backup and marker row on the production primary (scripts/garage-restore.py).
 #   scripts/secrets.py run /truenas /garage /postgresql -- make garage-restore-exercise GARAGE_RESTORE_APPROVED=yes \
 #     DISPOSABLE_NAME=lab-disp-0N [GARAGE_RESTORE_POSTGRESQL=yes]
 GARAGE_RESTORE := $(VENV)/bin/python scripts/garage-restore.py
@@ -2455,6 +2458,7 @@ garage-restore-exercise:
 	@test -f ".local/disposable/$(DISPOSABLE_NAME)/inventory.json" || { echo "No .local/disposable/$(DISPOSABLE_NAME)/inventory.json: make disposable-vm-up first" >&2; exit 1; }
 	@for v in TRUENAS_API_KEY GARAGE_ADMIN_TOKEN $(if $(GARAGE_RESTORE_POSTGRESQL),$(POSTGRESQL_DRILL_SECRETS)); do test -n "$${!v:-}" || { echo "Set $$v in the environment (store paths /truenas and /garage; /postgresql with GARAGE_RESTORE_POSTGRESQL=yes)" >&2; exit 1; }; done
 	@if [ ! -x "$(ANSIBLE)" ]; then $(MAKE) setup-controller; fi
+	@$(GARAGE_RESTORE) preflight
 	@set -euo pipefail; umask 077; dir="$(CURDIR)/.local/garage-restore"; mkdir -p "$$dir"; \
 	  inv="$$dir/inventory-$$(date -u +%Y%m%dT%H%M%SZ).json"; n="$(DISPOSABLE_NAME)"; addr="192.168.0.24$${n: -1}"; start=$$(date +%s); \
 	  vm() { ANSIBLE_HOST_KEY_CHECKING=True $(ANSIBLE) -i ".local/disposable/$(DISPOSABLE_NAME)/inventory.json" ansible/playbooks/restore-exercise-garage.yml "$$@"; }; \
@@ -2481,6 +2485,21 @@ garage-restore-exercise:
 garage-restore-cleanup:
 	@test "$(GARAGE_RESTORE_APPROVED)" = yes || (echo "Approve removing the exercise's clones and shares under backup-pool/garage-restore with GARAGE_RESTORE_APPROVED=yes" >&2; exit 1)
 	@$(GARAGE_RESTORE) cleanup
+
+# The replica's protection (docs/guides/garage.md, "Before a rollback" and "Recovery"): a ZFS user hold on every
+# snapshot of backup-pool/backups/garage/fast-pool-garage and its children, or every hold removed. A held snapshot
+# cannot be destroyed: the forced receive after a rollback or a deletion of the source's newest snapshots fails
+# instead of destroying it, and retention skips it (TrueNASReplicaHeld after three days). Nothing else is written.
+#   scripts/secrets.py run /truenas -- make garage-replica-hold GARAGE_REPLICA_APPROVED=yes
+#   scripts/secrets.py run /truenas -- make garage-replica-release GARAGE_REPLICA_APPROVED=yes
+.PHONY: garage-replica-hold garage-replica-release
+garage-replica-hold:
+	@test "$(GARAGE_REPLICA_APPROVED)" = yes || (echo "Approve holding every snapshot of Garage's replica on backup-pool (they stop expiring until released) with GARAGE_REPLICA_APPROVED=yes" >&2; exit 1)
+	@$(GARAGE_RESTORE) hold
+
+garage-replica-release:
+	@test "$(GARAGE_REPLICA_APPROVED)" = yes || (echo "Approve releasing every hold on Garage's replica (retention then deletes the expired snapshots at the next run) with GARAGE_REPLICA_APPROVED=yes" >&2; exit 1)
+	@$(GARAGE_RESTORE) release
 
 # The NAS's storage objects (TASK-065): datasets, zvols, quotas and NFS shares in services/truenas/storage.yaml,
 # compared with and applied to TrueNAS by scripts/truenas-storage.py. Apply creates and updates only: it never

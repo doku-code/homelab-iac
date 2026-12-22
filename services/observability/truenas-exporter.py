@@ -166,9 +166,12 @@ def protection(session, metric):
     replications = session.call("replication.query")
     wanted = sorted({t["dataset"] for t in tasks} | {r["target_dataset"] for r in replications if r.get("target_dataset")})
     snapshots = session.call("pool.snapshot.query", [["dataset", "in", wanted]],
-                             {"select": ["dataset", "snapshot_name", "properties"], "extra": {"properties": ["creation"]}}) if wanted else []
-    created = {}
+                             {"select": ["dataset", "snapshot_name", "properties", "holds"],
+                              "extra": {"properties": ["creation"], "holds": True}}) if wanted else []
+    created, counted, held = {}, {}, {}
     for snapshot in snapshots:
+        counted[snapshot["dataset"]] = counted.get(snapshot["dataset"], 0) + 1
+        held[snapshot["dataset"]] = held.get(snapshot["dataset"], 0) + bool(snapshot.get("holds"))
         stamp = when((snapshot.get("properties") or {}).get("creation"))
         if stamp is not None:
             created.setdefault(snapshot["dataset"], []).append((snapshot["snapshot_name"], stamp))
@@ -186,7 +189,7 @@ def protection(session, metric):
     metric("truenas_snapshot_task_failed", "1 when the task's last run ended in ERROR.",
            [(k, (t.get("state") or {}).get("state") == "ERROR") for k, t in keyed])
     states = ("PENDING", "RUNNING", "WAITING", "HOLD", "FINISHED", "ERROR")
-    samples = {"state": [], "failed": [], "success": [], "destination": [], "enabled": []}
+    samples = {"state": [], "failed": [], "success": [], "destination": [], "enabled": [], "count": [], "held": []}
     for r in replications:
         state = r.get("state") or {}
         name = r["name"]
@@ -197,7 +200,10 @@ def protection(session, metric):
         samples["enabled"].append(({"name": name}, bool(r.get("enabled"))))
         if name in Replicated.last:
             samples["success"].append(({"name": name}, Replicated.last[name]))
-        samples["destination"].append(({"name": name, "target": r.get("target_dataset") or ""}, newest(r.get("target_dataset"))))
+        where = {"name": name, "target": r.get("target_dataset") or ""}
+        samples["destination"].append((where, newest(r.get("target_dataset"))))
+        samples["count"].append((where, counted.get(r.get("target_dataset"), 0)))
+        samples["held"].append((where, held.get(r.get("target_dataset"), 0)))
     metric("truenas_replication_enabled", "1 when the replication is enabled.", samples["enabled"])
     metric("truenas_replication_state", "State of the replication's last run, as a label.", samples["state"])
     metric("truenas_replication_failed", "1 when the replication's last run ended in ERROR.", samples["failed"])
@@ -206,6 +212,12 @@ def protection(session, metric):
     metric("truenas_replication_destination_last_snapshot_timestamp_seconds",
            "Creation time of the newest snapshot on the destination's top dataset (a received snapshot keeps the "
            "source's creation time): the copy's age (0: none).", samples["destination"])
+    metric("truenas_replication_destination_snapshots",
+           "Snapshots on the destination's top dataset: a sudden drop is a forced receive after a rollback or a "
+           "deletion on the source, or a deletion on the replica.", samples["count"])
+    metric("truenas_replication_destination_held_snapshots",
+           "Snapshots on the destination's top dataset with a ZFS user hold (make garage-replica-hold): kept past "
+           "their retention until released.", samples["held"])
 
 
 def collect():

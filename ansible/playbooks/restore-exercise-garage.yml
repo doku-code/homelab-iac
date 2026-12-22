@@ -7,7 +7,8 @@
 # 1. On the VM: the clones of the replicated snapshot mounted by NFS (data read-write: the clone's own writes stay in
 #    the clone; meta and metadata-snapshots read-only), the metadata copied to the VM's own disk (LMDB and SQLite are
 #    not used over NFS), from the live database copied in the snapshot (garage_restore_metadata: live) or from Garage's
-#    newest own metadata snapshot (snapshot), the way docs/guides/garage.md restores it.
+#    newest complete own metadata snapshot (snapshot), the way docs/guides/garage.md restores it. Every read of a
+#    clone is made as uid 568: the shares map no user, so the VM's root is nobody to the NAS.
 # 2. Garage v2.6.0 (the official static binary, checksum pinned) as uid 568 (the files' owner on the NAS), every port
 #    on 127.0.0.1, a throwaway RPC secret and admin token: with another RPC secret the live node refuses any handshake
 #    (the network key differs), and the copied peer list is removed, so the copy can never join the live cluster.
@@ -70,17 +71,19 @@
           args: {executable: /bin/bash}
           changed_when: true
 
+        # Root's, with group 568 where uid 568 must pass (Garage reaches its binary, meta and nfs/data; the copies and
+        # pick-metadata read the clones and the scripts as 568); nobody else.
         - name: Create the exercise's directories
-          ansible.builtin.file: {path: "{{ item.path }}", state: directory, owner: "{{ item.owner }}", group: "{{ item.owner }}", mode: "0750"}
+          ansible.builtin.file: {path: "{{ item.path }}", state: directory, owner: "{{ item.owner }}", group: "{{ item.group }}", mode: "0750"}
           loop:
-            - {path: "{{ garage_restore_root }}", owner: root}
-            - {path: "{{ garage_restore_root }}/bin", owner: root}
-            - {path: "{{ garage_restore_root }}/nfs", owner: root}
-            - {path: "{{ garage_restore_root }}/nfs/data", owner: root}
-            - {path: "{{ garage_restore_root }}/nfs/meta", owner: root}
-            - {path: "{{ garage_restore_root }}/nfs/metadata-snapshots", owner: root}
-            - {path: "{{ garage_restore_root }}/meta", owner: garage-restore}
-            - {path: "{{ garage_restore_root }}/check", owner: root}
+            - {path: "{{ garage_restore_root }}", owner: root, group: garage-restore}
+            - {path: "{{ garage_restore_root }}/bin", owner: root, group: garage-restore}
+            - {path: "{{ garage_restore_root }}/nfs", owner: root, group: garage-restore}
+            - {path: "{{ garage_restore_root }}/nfs/data", owner: root, group: root}
+            - {path: "{{ garage_restore_root }}/nfs/meta", owner: root, group: root}
+            - {path: "{{ garage_restore_root }}/nfs/metadata-snapshots", owner: root, group: root}
+            - {path: "{{ garage_restore_root }}/meta", owner: garage-restore, group: garage-restore}
+            - {path: "{{ garage_restore_root }}/check", owner: root, group: garage-restore}
 
         - name: Download Garage {{ garage_restore_version }} (official static binary, checksum pinned)
           ansible.builtin.get_url:
@@ -96,12 +99,26 @@
           loop: [data, meta, metadata-snapshots]
           changed_when: true
 
-        - name: Copy the metadata to the VM's disk, without the peer list
+        # The shares map no user (scripts/garage-restore.py prepare): root on the VM is squashed to nobody by the NAS,
+        # and the clones' directories are 0750 568:568. Every read of a clone is therefore made as uid 568, the
+        # files' owner, like Garage itself. The node's key (node_key, node_key.pub) is copied with the rest: it is the
+        # node's identity, the id the layout assigns the role to; without it the restored node is another node and
+        # holds no data. It never leaves the VM's copy, is removed with it, and cannot join the live node: the
+        # throwaway RPC secret below is another network key.
+        - name: Copy the scripts the VM runs (readable by uid 568) and the live inventory (root only)
+          ansible.builtin.copy: {src: "{{ item.src }}", dest: "{{ garage_restore_root }}/check/{{ item.dest }}", mode: "{{ item.mode }}"}
+          loop:
+            - {src: "{{ playbook_dir }}/../../scripts/garage-restore.py", dest: garage-restore.py, mode: "0644"}
+            - {src: "{{ playbook_dir }}/../../scripts/garage-selftest.py", dest: garage-selftest.py, mode: "0644"}
+            - {src: "{{ playbook_dir }}/../../scripts/http_json.py", dest: http_json.py, mode: "0644"}
+            - {src: "{{ garage_restore_inventory }}", dest: inventory.json, mode: "0600"}
+
+        - name: Copy the metadata to the VM's disk as uid 568, without the peer list
           ansible.builtin.shell: |
             set -eu
-            cp -a {{ garage_restore_root }}/nfs/meta/. {{ garage_restore_root }}/meta/
-            rm -f {{ garage_restore_root }}/meta/peer_list
-            chown -R 568:568 {{ garage_restore_root }}/meta
+            as568() { setpriv --reuid=568 --regid=568 --clear-groups -- "$@"; }
+            as568 cp -a {{ garage_restore_root }}/nfs/meta/. {{ garage_restore_root }}/meta/
+            as568 rm -f {{ garage_restore_root }}/meta/peer_list
             if [ -d {{ garage_restore_root }}/meta/db.lmdb ]; then echo lmdb; elif [ -f {{ garage_restore_root }}/meta/db.sqlite ]; then echo sqlite; else echo none; fi
           args: {executable: /bin/bash}
           register: garage_restore_engine
@@ -112,17 +129,18 @@
             that: garage_restore_engine.stdout_lines[-1] in ['lmdb', 'sqlite']
             fail_msg: The snapshot's meta holds neither db.lmdb nor db.sqlite.
 
-        # docs/guides/garage.md: the snapshot replaces db.lmdb (a directory) or db.sqlite (a file).
-        - name: Take Garage's newest own metadata snapshot instead (garage_restore_metadata=snapshot)
+        # docs/guides/garage.md: the snapshot replaces db.lmdb (a directory) or db.sqlite (a file). The newest whole
+        # one: a ZFS snapshot taken while Garage wrote one holds it cut short (scripts/garage-restore.py pick-metadata
+        # checks the database's length against its own header and names the ones it skipped).
+        - name: Take Garage's newest complete metadata snapshot instead (garage_restore_metadata=snapshot)
           ansible.builtin.shell: |
             set -eu
-            newest="$(ls -1 {{ garage_restore_root }}/nfs/metadata-snapshots | grep -E '^[0-9]{4}-[0-9]{2}-[0-9]{2}T' | sort | tail -n 1)"
-            test -n "$newest" || { echo "no metadata snapshot in the clone"; exit 1; }
+            as568() { setpriv --reuid=568 --regid=568 --clear-groups -- "$@"; }
+            chosen="$(as568 python3 {{ garage_restore_root }}/check/garage-restore.py pick-metadata {{ garage_restore_root }}/nfs/metadata-snapshots {{ garage_restore_engine.stdout_lines[-1] }})"
             cd {{ garage_restore_root }}/meta
-            if [ "{{ garage_restore_engine.stdout_lines[-1] }}" = lmdb ]; then rm -rf db.lmdb; cp -r "../nfs/metadata-snapshots/$newest" db.lmdb
-            else rm -f db.sqlite; cp "../nfs/metadata-snapshots/$newest" db.sqlite; fi
-            chown -R 568:568 {{ garage_restore_root }}/meta
-            echo "$newest"
+            if [ "{{ garage_restore_engine.stdout_lines[-1] }}" = lmdb ]; then as568 rm -rf db.lmdb; as568 cp -r "../nfs/metadata-snapshots/$chosen" db.lmdb
+            else as568 rm -f db.sqlite; as568 cp "../nfs/metadata-snapshots/$chosen" db.sqlite; fi
+            echo "$chosen"
           args: {executable: /bin/bash}
           when: garage_restore_metadata == 'snapshot'
           changed_when: true
@@ -184,14 +202,7 @@
           retries: 30
           delay: 2
 
-        - name: Copy the check and the live inventory
-          ansible.builtin.copy: {src: "{{ item.src }}", dest: "{{ garage_restore_root }}/check/{{ item.dest }}", mode: "0600"}
-          loop:
-            - {src: "{{ playbook_dir }}/../../scripts/garage-restore.py", dest: garage-restore.py}
-            - {src: "{{ playbook_dir }}/../../scripts/garage-selftest.py", dest: garage-selftest.py}
-            - {src: "{{ playbook_dir }}/../../scripts/http_json.py", dest: http_json.py}
-            - {src: "{{ garage_restore_inventory }}", dest: inventory.json}
-
+        # no_log: the task's environment carries the throwaway admin token; its lines are shown by the next task.
         - name: Check the restored Garage against the live one
           ansible.builtin.command:
             argv: [python3, "{{ garage_restore_root }}/check/garage-restore.py", check, "{{ garage_restore_root }}/check/inventory.json"]
@@ -200,6 +211,7 @@
           register: garage_restore_check
           changed_when: false
           failed_when: false
+          no_log: true
 
         - name: Show the check
           ansible.builtin.debug: {var: garage_restore_check.stdout_lines}

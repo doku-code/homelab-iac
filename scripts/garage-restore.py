@@ -7,6 +7,11 @@
                                                  buckets, keys and grants (no secret), writes <out> (JSON)
   garage-restore.py check <inventory>            on the disposable VM: the restored Garage against <inventory>
   garage-restore.py cleanup                      removes the exercise's NFS shares and clones; nothing else
+  garage-restore.py preflight                    refuses when an earlier run left clones or shares (before make
+                                                 arms its cleanup: a refusal for leftovers removes nothing)
+  garage-restore.py pick-metadata <dir> <engine> on the VM: the newest complete metadata snapshot in <dir>
+  garage-restore.py hold | release               the replica's snapshots: a ZFS user hold on every one (recursive),
+                                                 or every hold removed (docs/guides/garage.md, "Before a rollback")
 
 What it touches. On TrueNAS (TRUENAS_API_KEY, store path /truenas): it creates backup-pool/garage-restore (quota
 2 GiB, its comment the MARKER), clones into it the snapshot <S> of the replica's three datasets (data, meta,
@@ -26,14 +31,34 @@ cleanup deletes, one by one and never recursively, the NFS shares whose comment 
 replica's dataset of the same name, then backup-pool/garage-restore when its comment is the MARKER (ZFS refuses it
 while anything is left under it). What is absent is skipped; anything else found there is reported and left alone.
 
+hold places a ZFS user hold (pool.snapshot.hold, tag truenas, recursive) on each snapshot of the replica that has none;
+release removes every hold from each held one (pool.snapshot.release removes all tags, recursive). A held snapshot
+cannot be destroyed: a forced receive that would destroy it (the replication's next run after a rollback or a
+deletion of the source's newest snapshots) fails instead, and the replication's retention skips it. Nothing else is
+written; only the replica's snapshots are named (REPLICA, a constant).
+
+pick-metadata: Garage writes each metadata snapshot into a directory named by its time; a ZFS snapshot taken while
+one was being written holds it incomplete. Newest first, the first whose database is whole: LMDB data.mdb at least as
+long as its newest meta page says ((last page + 1) x page size), SQLite db.sqlite at least page count x page size.
+
+What the exercise rehearses and what it does not: the path from the replicated snapshot alone (a clone of
+backup-pool, a Garage started from it with nothing of the live node but its copied files, pgBackRest restoring
+PostgreSQL from that Garage) is the path after the loss of fast-pool. Its expectations are read from live systems,
+because that is what proves the copy right: the live Garage's inventory (prepare), and in the PostgreSQL drill the
+backup to restore and the marker row, read on the production primary from the live repository (restore-drill-
+postgresql.yml, drill-expect). After a real loss neither exists: the backup is then chosen from the restored
+repository (pgbackrest info against it), and nothing is compared.
+
 check (on the VM, standard library and the scripts http_json.py and garage-selftest.py beside it): the restored node's
 admin API at GARAGE_RESTORE_ADMIN_URL (default http://127.0.0.1:3903) with GARAGE_RESTORE_ADMIN_TOKEN (the exercise's
 throwaway token), its S3 API at GARAGE_RESTORE_S3_URL (default http://127.0.0.1:3900). Checks: the node id and the
 layout are the live node's; every bucket (id, aliases, quotas) and key (id, name) and grant of the restore is the live
 one; a live bucket or key missing from the restore is a failure unless it was created after <S>; then, with a key
-created on the restored node and granted read on every bucket (it exists only in the clone), up to SAMPLES objects per
-bucket of at most SAMPLE_BYTES each are read whole: the size listed, and the MD5 against the ETag when the object was
-not uploaded in parts. One line per check; exit 0 when all pass.
+created on the restored node and granted read on every bucket (it exists only in the clone; a bucket without a global
+alias gets a throwaway one there, CHECK_ALIAS), up to SAMPLES objects per bucket of at most SAMPLE_BYTES each are read
+whole: the size listed, and the MD5 against the ETag when the object was not uploaded in parts. A bucket that lists
+objects of which none could be read fails, as does a bucket listing nothing while its restored info counts objects,
+and the whole check fails without at least one object verified by MD5. One line per check; exit 0 when all pass.
 """
 import datetime
 import hashlib
@@ -60,6 +85,7 @@ SNAPSHOT = re.compile(r"garage-hourly-\d{4}-\d{2}-\d{2}_\d{2}-\d{2}")
 SAMPLES = 5
 SAMPLE_BYTES = 64 * 1024 ** 2
 CHECK_KEY = "garage-restore-check"
+CHECK_ALIAS = "garage-restore-check-{}"   # a bucket's id prefix; only on the restored node
 
 
 class Refused(Exception):
@@ -151,16 +177,22 @@ def pick(session, wanted=None):
     return name, stamps.pop()
 
 
-def prepare(session, address, live, wanted=None, margin_minutes=45):
-    """Clones and shares; returns what the playbook and the check need."""
-    if not re.fullmatch(r"192\.168\.0\.24[1-4]", address):
-        raise Refused(f"{address}: the clones are exported to a disposable VM (lab-disp-01..04, 192.168.0.241-244) only")
+def preflight(session):
+    """Refused when an earlier run left datasets or shares: make runs it before it arms the cleanup, so that this
+    refusal removes nothing (the leftovers may be another run's, still in use)."""
     present = {d["id"] for d in session.call("pool.dataset.query", [["id", "^", PARENT]], {"extra": {"flat": True, "properties": []}})}
     if present & {PARENT, *CLONES.values()}:
         raise Refused(f"{', '.join(sorted(present))} left from an earlier run: make garage-restore-cleanup GARAGE_RESTORE_APPROVED=yes")
     shares = [s for s in session.call("sharing.nfs.query") if s["path"].startswith(f"/mnt/{PARENT}")]
     if shares:
         raise Refused(f"NFS shares under /mnt/{PARENT} left from an earlier run: make garage-restore-cleanup GARAGE_RESTORE_APPROVED=yes")
+
+
+def prepare(session, address, live, wanted=None, margin_minutes=45):
+    """Clones and shares; returns what the playbook and the check need."""
+    if not re.fullmatch(r"192\.168\.0\.24[1-4]", address):
+        raise Refused(f"{address}: the clones are exported to a disposable VM (lab-disp-01..04, 192.168.0.241-244) only")
+    preflight(session)
     name, created = pick(session, wanted)
     guard([PARENT, *CLONES.values()])
     session.call("pool.dataset.create", {"name": PARENT, "type": "FILESYSTEM", "quota": PARENT_QUOTA, "comments": MARKER})
@@ -220,6 +252,91 @@ def cleanup(session):
     return leftover
 
 
+def replica_snapshots(session):
+    """{snapshot name: held?} of the replica's top dataset (a recursive hold or release covers its children)."""
+    found = session.call("pool.snapshot.query", [["dataset", "=", REPLICA]],
+                         {"select": ["dataset", "snapshot_name", "holds"], "extra": {"holds": True}})
+    return {s["snapshot_name"]: bool(s.get("holds")) for s in found if s.get("dataset") == REPLICA}
+
+
+def hold(session):
+    """A ZFS user hold on every snapshot of the replica (and its children) that has none. Returns 0."""
+    snapshots = replica_snapshots(session)
+    if not snapshots:
+        raise Refused(f"{REPLICA} holds no snapshot: nothing to protect (has the replication ever run?)")
+    for name in sorted(n for n, held in snapshots.items() if not held):
+        session.call("pool.snapshot.hold", f"{REPLICA}@{name}", {"recursive": True})
+        print(f"{REPLICA}@{name}: held (and its children's)")
+    print(f"{REPLICA}: {len(snapshots)} snapshots held; they no longer expire and a forced receive cannot destroy them: "
+          "the replication fails instead (TrueNASReplicationFailed). make garage-replica-release when it is over.")
+    return 0
+
+
+def release(session):
+    """Every hold removed from every held snapshot of the replica (and its children). Returns 0."""
+    snapshots = replica_snapshots(session)
+    for name in sorted(n for n, held in snapshots.items() if held):
+        session.call("pool.snapshot.release", f"{REPLICA}@{name}", {"recursive": True})
+        print(f"{REPLICA}@{name}: released (and its children's)")
+    print(f"{REPLICA}: no snapshot held; retention applies again (an expired one goes at the replication's next run)")
+    return 0
+
+
+def lmdb_meta(head, offset):
+    """(txnid, last page, page size) of the 64-bit LMDB meta page at `offset`, or None. Page header 16 bytes, then
+    MDB_meta: magic, version, address, mapsize (24 bytes), dbs[2] of 48 bytes (the free DB's md_pad holds the page
+    size), last_pg, txnid."""
+    import struct
+    if len(head) < offset + 152 or struct.unpack_from("<I", head, offset + 16)[0] != 0xBEEFC0DE:
+        return None
+    psize = struct.unpack_from("<I", head, offset + 40)[0]
+    last_pg, txnid = struct.unpack_from("<QQ", head, offset + 136)
+    return (txnid, last_pg, psize) if psize >= 512 and not psize & (psize - 1) else None
+
+
+def lmdb_complete(path):
+    """True when data.mdb is at least as long as its newest meta page says ((last page + 1) x page size). Both copy
+    modes of LMDB write the two meta pages first, so a copy cut short is shorter than its metas promise."""
+    data = Path(path, "data.mdb")
+    if not data.is_file():
+        return False
+    with data.open("rb") as handle:
+        head = handle.read(2 * 65536)
+    first = lmdb_meta(head, 0)
+    if first is None:
+        return False
+    metas = [first] + [m for m in [lmdb_meta(head, first[2])] if m and m[2] == first[2]]
+    txnid, last_pg, psize = max(metas)
+    return data.stat().st_size >= (last_pg + 1) * psize
+
+
+def sqlite_complete(path):
+    """True when the file is at least page count x page size long (the header's fields at 16 and 28)."""
+    import struct
+    try:
+        head = Path(path).read_bytes()[:100]
+    except OSError:
+        return False
+    if len(head) < 100 or not head.startswith(b"SQLite format 3\0"):
+        return False
+    size, = struct.unpack_from(">H", head, 16)
+    pages, = struct.unpack_from(">I", head, 28)
+    size = 65536 if size == 1 else size
+    return pages > 0 and Path(path).stat().st_size >= pages * size
+
+
+def pick_metadata(directory, engine):
+    """(name, skipped): the newest complete metadata snapshot of Garage in `directory`, and the incomplete newer ones."""
+    names = sorted((n for n in os.listdir(directory) if re.match(r"\d{4}-\d{2}-\d{2}T", n)), reverse=True)
+    skipped = []
+    for name in names:
+        path = Path(directory, name)
+        if lmdb_complete(path) if engine == "lmdb" else sqlite_complete(path):
+            return name, skipped
+        skipped.append(name)
+    raise Refused(f"no complete metadata snapshot in {directory} ({len(names)} found, all incomplete)")
+
+
 def compare(restored, live, snapshot_created):
     """(name, ok, detail) per check of identity, layout, buckets, keys and grants."""
     results = [("node identity", restored["nodes"] == live["nodes"], f"{len(restored['nodes'])} node(s)"),
@@ -263,13 +380,48 @@ def sample(s3, bucket, limit=SAMPLES, largest=SAMPLE_BYTES):
         body = s3.request("GET", bucket, key)[2]
         ok = len(body) == size
         detail = f"{size} bytes"
-        if "-" not in etag and etag:
+        md5 = "-" not in etag and bool(etag)
+        if md5:
             ok = ok and hashlib.md5(body).hexdigest() == etag
             detail += ", MD5 = ETag" if ok else ", MD5 differs from the ETag"
         else:
             detail += ", uploaded in parts (size and a whole read: Garage checks each block's hash)"
-        results.append((key, ok, detail))
+        results.append((key, ok, detail, md5 and ok))
     return results, len(objects), len(objects) - len(small)
+
+
+def read_buckets(call, s3, key_id, buckets, live_buckets):
+    """(name, ok, detail) per sampled object and per bucket of the restored node, then the MD5 total. `call(endpoint,
+    body=...)` is the restored node's admin API, `s3` its S3 API with the check's key `key_id`."""
+    results = []
+    verified = 0
+    for bucket_id, bucket in sorted(buckets.items()):
+        alias = bucket["aliases"][0] if bucket["aliases"] else CHECK_ALIAS.format(bucket_id[:12])
+        if not bucket["aliases"]:
+            # Only the restored node gets it (a throwaway): the bucket is then readable by name like the others.
+            call("AddBucketAlias", body={"bucketId": bucket_id, "globalAlias": alias})
+        call("AllowBucketKey", body={"bucketId": bucket_id, "accessKeyId": key_id,
+                                     "permissions": {"read": True, "write": False, "owner": False}})
+        try:
+            objects, total, large = sample(s3, alias)
+        except Exception as error:   # noqa: BLE001 - one bucket's failure is a result, not the end of the check
+            results.append((f"objects of {alias}", False, f"{type(error).__name__}: {error}"))
+            continue
+        results += [(f"object {alias}/{key}", ok, detail) for key, ok, detail, _ in objects]
+        verified += sum(1 for *_, md5 in objects if md5)
+        counted = bucket.get("objects") or 0
+        if total and not objects:
+            ok, why = False, f"lists {total} objects and none could be read ({large} over 64 MiB)"
+        elif not total and counted:
+            ok, why = False, f"lists nothing while the restored bucket counts {counted} objects"
+        else:
+            ok, why = True, (f"{len(objects)} read of {total} listed{f', {large} over 64 MiB not read' if large else ''}"
+                             if total else "empty, as the restored bucket counts")
+        live_objects = (live_buckets.get(bucket_id) or {}).get("objects")
+        results.append((f"objects of {alias}", ok, f"{why} (live now: {live_objects} objects)"))
+    results.append(("objects verified by MD5", verified > 0,
+                    f"{verified}" if verified else "none: no object of the restore was compared with its checksum"))
+    return results
 
 
 def check(expected):
@@ -284,19 +436,8 @@ def check(expected):
     created = admin(url, token, "CreateKey", body={"name": CHECK_KEY})
     s3 = selftest.S3(os.environ.get("GARAGE_RESTORE_S3_URL", "http://127.0.0.1:3900"), "garage", created["accessKeyId"],
                      created["secretAccessKey"])
-    for bucket_id, bucket in sorted(restored["buckets"].items()):
-        if not bucket["aliases"]:
-            continue
-        admin(url, token, "AllowBucketKey", body={"bucketId": bucket_id, "accessKeyId": created["accessKeyId"],
-                                                   "permissions": {"read": True, "write": False, "owner": False}})
-        try:
-            objects, total, large = sample(s3, bucket["aliases"][0])
-        except Exception as error:   # noqa: BLE001 - one bucket's failure is a result, not the end of the check
-            results.append((f"objects of {bucket['aliases'][0]}", False, f"{type(error).__name__}: {error}"))
-            continue
-        results += [(f"object {bucket['aliases'][0]}/{key}", ok, detail) for key, ok, detail in objects]
-        results.append((f"objects of {bucket['aliases'][0]}", True, f"{len(objects)} read of {total} listed"
-                        f"{f', {large} over 64 MiB not read' if large else ''} (live: {expected['live']['buckets'].get(bucket_id, {}).get('objects')} objects)"))
+    results += read_buckets(lambda *a, **k: admin(url, token, *a, **k), s3, created["accessKeyId"], restored["buckets"],
+                            expected["live"]["buckets"])
     for name, ok, detail in results:
         print(f"{'PASS' if ok else 'FAIL'} {name}: {detail}")
     return 0 if results and all(ok for _, ok, _ in results) else 1
@@ -309,12 +450,23 @@ def main(argv):
             return 0
         if argv[:1] == ["check"] and len(argv) == 2:
             return check(json.loads(Path(argv[1]).read_text()))
-        if argv[:1] in (["prepare"], ["cleanup"]):
+        if argv[:1] == ["pick-metadata"] and len(argv) == 3 and argv[2] in ("lmdb", "sqlite"):
+            name, skipped = pick_metadata(argv[1], argv[2])
+            for other in skipped:
+                print(f"garage-restore: metadata snapshot {other} is incomplete: skipped", file=sys.stderr)
+            print(name)
+            return 0
+        if argv[:1] in (["prepare"], ["cleanup"], ["preflight"], ["hold"], ["release"]) and len(argv) in (1, 3):
             import truenas_session   # the controller only: the check on the VM needs neither TrueNAS nor PyYAML
             session = truenas_session.connect(die)
             try:
                 if argv[0] == "cleanup" and len(argv) == 1:
                     return cleanup(session)
+                if argv[0] == "preflight" and len(argv) == 1:
+                    preflight(session)
+                    return 0
+                if argv[0] in ("hold", "release") and len(argv) == 1:
+                    return hold(session) if argv[0] == "hold" else release(session)
                 if argv[0] == "prepare" and len(argv) == 3:
                     token = os.environ.get("GARAGE_ADMIN_TOKEN") or die("set GARAGE_ADMIN_TOKEN (store path /garage)")
                     import yaml
@@ -331,7 +483,8 @@ def main(argv):
                 session.close()
     except Refused as error:
         die(str(error))
-    die("usage: garage-restore.py guard <dataset>... | prepare <vm-address> <out> | check <inventory> | cleanup", 2)
+    die("usage: garage-restore.py guard <dataset>... | preflight | prepare <vm-address> <out> | check <inventory> | cleanup"
+        " | pick-metadata <dir> lmdb|sqlite | hold | release", 2)
 
 
 if __name__ == "__main__":

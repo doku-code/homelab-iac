@@ -6,12 +6,12 @@ type: api-reference
 status: current
 importance: 3
 technology: TrueNAS SCALE middleware, zettarepl, OpenZFS
-version: "TrueNAS 25.10 (API pages v25.10.5, middleware release/25.10.1, the NAS runs 25.10.7); zettarepl master as of 2026-12-21"
+version: "TrueNAS 25.10 (API pages v25.10.5, middleware release/25.10.1 and release/25.10.7, the NAS runs 25.10.7); zettarepl release/25.10.7 (bbf25266); OpenZFS zfs-2.3.4"
 source: https://api.truenas.com/v25.10/api_methods_replication.create.html
 source_authority: official
-verified: 2026-12-21
+verified: 2026-12-22
 created: 2026-12-21
-updated: 2026-12-21
+updated: 2026-12-22
 tags: [reference, external, truenas, zfs, backup, garage]
 related_tasks: []
 related_milestones: [M023]
@@ -38,6 +38,8 @@ the NAS (the lead's plan is the first live call).
 | `replication.create(data)` / `.update(id, data)` | write | the file's replications; never `.delete` |
 | `pool.snapshot.query` | read (SNAPSHOT_READ) | fields `id`, `name`, `snapshot_name`, `dataset`, `createtxg`, `properties`; `extra.properties` lists the ZFS properties to read (the exporter asks for `creation` and reads its `rawvalue`, epoch seconds: *unverified* against the NAS, so the exporter isolates this part, `truenas_protection_collect_success`); `extra.retention` adds `retention {datetime, source}` |
 | `replication.run(id, really_run)` | write (job) | not used by the tool: the replication runs after its snapshot tasks |
+| `pool.snapshot.hold(id, {recursive})` / `pool.snapshot.release(id, {recursive})` | write (SNAPSHOT_WRITE) | `make garage-replica-hold` / `garage-replica-release` (`scripts/garage-restore.py hold|release`): a ZFS user hold with the tag `truenas`; `release` removes **every** tag on the snapshot; `recursive` holds or releases the snapshot of the same name on each child [verified: middleware release/25.10.7 pool_/snapshot.py, zfs_/snapshot_actions.py] |
+| `pool.snapshot.query` with `extra.holds` | read | adds `holds {truenas: n}` to a held snapshot; the exporter counts the replica's held snapshots |
 
 ## pool.snapshottask.create
 
@@ -71,7 +73,7 @@ The fields the tool sends, and the value it fixes where the file has no say:
 | `auto`, `schedule` | true, null | runs after each bound task; a schedule is only allowed with `auto` |
 | `properties` | true | dataset properties sent with each stream |
 | `replicate` | **false** | true sends `zfs send -R` (full replication stream); with `recv -F` the destination loses snapshots the source no longer has |
-| `allow_from_scratch` | **false** | see "Divergence" |
+| `allow_from_scratch` | **false** | true runs `zfs destroy -r` on the target when no common snapshot is found ("A source recreated or replaced") |
 | `readonly` (SET, REQUIRE, IGNORE; default SET) | **REQUIRE** | SET and REQUIRE both set `readonly=on`; REQUIRE refuses a run into an existing target without it instead of resetting it |
 | `hold_pending_snapshots` | **true** | the source keeps snapshots not yet sent, past their lifetime (PULL cannot hold) |
 | `retention_policy` (SOURCE, CUSTOM, NONE; required) | **CUSTOM** | SOURCE deletes destination snapshots the source deleted; NONE never deletes, the quota fills |
@@ -84,19 +86,37 @@ The fields the tool sends, and the value it fixes where the file has no say:
 
 ## Behaviour the tool relies on
 
-[verified: zettarepl replication/run.py, retention_policy.py, snapshot/create.py, transport/zfscli; OpenZFS zfs-snapshot(8)]
+[verified: zettarepl release/25.10.7 replication/run.py, replication/snapshots_to_send.py, snapshot/destroy.py, snapshot/create.py, transport/zfscli; OpenZFS zfs-2.3.4 module/zfs/dmu_recv.c, dsl_destroy.c; zfs-snapshot(8)]
 
 - **Atomic recursive snapshot**: without `exclude`, zettarepl runs `zfs snapshot -r dataset@name`. OpenZFS:
   "Snapshots are created atomically" and "Recursive snapshots created through the -r option are all created at the
   same time". With exclude rules it snapshots through a channel program (`zfs program`) instead; the tool refuses
   `exclude` so the guarantee holds.
-- **Receive**: always `zfs recv -s -F` (resumable, rolls the destination back to its newest snapshot before the
-  incremental). The destination's own changes are therefore lost at each run, hence read-only.
-- **Divergence** (destination snapshots whose GUIDs do not match the source's): with `allow_from_scratch` false the
-  run fails with "Replication cannot continue..." and nothing is deleted; with true zettarepl deletes the diverged
-  destination snapshots, or the whole target (`zfs destroy -r`) and sends from scratch. A snapshot missing on one side
-  counts as matching (`snapshot_guids_match`). Without common snapshots and with from-scratch off, the target must
-  hold no data (`ensure_has_no_data`).
+- **Incremental base**: the newest snapshot whose name is on both sides (`get_parsed_incremental_base`, by the time
+  parsed from the name); every source snapshot newer than it is sent, `zfs send -i <base> <snapshot>` one by one.
+- **Receive**: always `zfs recv -s -F` (resumable, forced). **A forced incremental receive destroys every destination
+  snapshot newer than the stream's base** (OpenZFS `dmu_recv_end_check` / `dmu_recv_end_sync`: "Destroy any snapshots
+  of drc_tofs (origin_head) after the origin"), and the destination's own changes since the base. In normal running
+  the base is the destination's newest snapshot and nothing is lost. But when the source's newest snapshots are gone,
+  **the next run destroys their copies on the destination**. This happens after `zfs rollback -r` on the source (it
+  destroys the later snapshots there), after deleting them by hand, or when a snapshot task is recreated. Example:
+  rolling `fast-pool/garage` back to `@…_10-00` at 12:30 removes 11:00 and 12:00 on the source. The 13:00 run sends
+  `-i 10-00 13-00`, and the receive destroys the replica's 11:00 and 12:00. zettarepl 25.10.7 does not check for
+  this first: it neither compares GUIDs nor looks for destination snapshots newer than the base. Its "diverged
+  snapshots" handling (`check_incremental_base_guid`) exists in zettarepl master only, not in 25.10.
+- **What stops it**: the forced receive first checks each snapshot it would destroy (`dsl_destroy_snapshot_check_impl`)
+  and fails the whole receive with EBUSY when one has a **user hold** (`ds_userrefs > 0`), or EEXIST when one has a
+  clone. A held snapshot, or one later than it, therefore makes the run fail (`TrueNASReplicationFailed`) instead of
+  destroying anything. zettarepl's retention skips a held snapshot (`destroy_snapshots`: "it's being held", reason
+  `held`) and goes on with the others, so a hold also stops expiry without breaking the replication. TrueNAS has no
+  option that places holds on a replica by itself: `pool.snapshot.hold` is a single call per snapshot.
+- **Snapshots taken on the destination** (a snapshot task on the replica, a manual snapshot) are newer than the base
+  at the next run, so the forced receive destroys them every time. Never protect the replica that way.
+- **A source recreated or replaced** (same names, other GUIDs): `zfs send -i` from a base the destination does not
+  hold by GUID fails in the receive (ENODEV); nothing is destroyed. Without any common name and with
+  `allow_from_scratch` false the run stops (`NoIncrementalBaseReplicationError`); a target that does not exist yet
+  must hold no data (`ensure_has_no_data`). With `allow_from_scratch` true zettarepl runs `zfs destroy -r` on the
+  target and sends everything again: the reason the tool refuses it.
 - **Retention on the destination**: CUSTOM deletes a destination snapshot when its time (parsed from its name) is
   older than now minus the lifetime of the first `lifetimes` entry whose schedule matches that time (entries tried by
   lifetime, longest first), else the default `lifetime_value/unit`. It does not look at the source, so a snapshot
@@ -110,6 +130,9 @@ The fields the tool sends, and the value it fixes where the file has no say:
   refused; a new replication under a new name is the way.
 - `lifetimes` match by the snapshot's parsed time, not by which task took it: the daily task's minute and hour must be
   ones the hourly task never uses (here 00:30 against :00).
+- No standing protection against the forced receive (above): until a scheduled hold exists, a rollback or a
+  deletion of the source's newest snapshots costs the replica its copies of them, unless the procedure in the Garage
+  guide (hold the replica first) is followed. `TrueNASReplicaSnapshotsDropped` reports it after the fact.
 - The replica shares the NAS chassis, its power supply and its controller with the source: another pool, not another
   failure domain.
 
@@ -118,6 +141,7 @@ The fields the tool sends, and the value it fixes where the file has no say:
 | Date | Method | Result |
 |------|--------|--------|
 | 2026-12-21 | read the API pages (v25.10.5), middleware release/25.10.1 and zettarepl master sources, OpenZFS zfs-snapshot(8) | fields, validation and behaviour above; the NAS runs 25.10.7 |
+| 2026-12-22 | read zettarepl release/25.10.7 (the NAS's version), middleware release/25.10.7 and OpenZFS zfs-2.3.4 `dmu_recv.c` / `dsl_destroy.c` (#720 review) | forced receive destroys destination snapshots newer than the base; holds and clones make it fail; retention skips held snapshots; no GUID check in 25.10.7 |
 | 2026-12-21 | `tests/truenas-storage.py` against a fake answering as above | payloads, corrections and refusals as described; no live call yet |
 
 Sources: [pool.snapshottask.create](https://api.truenas.com/v25.10/api_methods_pool.snapshottask.create.html),
@@ -125,5 +149,8 @@ Sources: [pool.snapshottask.create](https://api.truenas.com/v25.10/api_methods_p
 [replication.query](https://api.truenas.com/v25.10/api_methods_replication.query.html),
 [pool.snapshot.query](https://api.truenas.com/v25.10/api_methods_pool.snapshot.query.html),
 [middleware replication.py](https://github.com/truenas/middleware/blob/release/25.10.1/src/middlewared/middlewared/plugins/replication.py),
-[zettarepl](https://github.com/truenas/zettarepl/tree/master/zettarepl),
+[zettarepl release/25.10.7](https://github.com/truenas/zettarepl/tree/release/25.10.7/zettarepl),
+[middleware pool_/snapshot.py 25.10.7](https://github.com/truenas/middleware/blob/release/25.10.7/src/middlewared/middlewared/plugins/pool_/snapshot.py),
+[OpenZFS dmu_recv.c](https://github.com/openzfs/zfs/blob/zfs-2.3.4/module/zfs/dmu_recv.c),
+[OpenZFS dsl_destroy.c](https://github.com/openzfs/zfs/blob/zfs-2.3.4/module/zfs/dsl_destroy.c),
 [zfs-snapshot(8)](https://openzfs.github.io/openzfs-docs/man/master/8/zfs-snapshot.8.html).

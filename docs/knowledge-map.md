@@ -393,7 +393,7 @@ How to use: find the row that matches your task (by type, tag, component or ID),
 
 | ID | Type | Status | Version | Title |
 |----|------|--------|---------|-------|
-| REF-truenas-25-10-periodic-snapshot-and-replication-tasks | api-reference | current | TrueNAS 25.10 (API pages v25.10.5, middleware release/25.10.1, the NAS runs 25.10.7); zettarepl master as of 2026-12-21 | [TrueNAS 25.10 periodic snapshot and replication tasks](reference/external/truenas-25-10-periodic-snapshot-and-replication-tasks.md) |
+| REF-truenas-25-10-periodic-snapshot-and-replication-tasks | api-reference | current | TrueNAS 25.10 (API pages v25.10.5, middleware release/25.10.1 and release/25.10.7, the NAS runs 25.10.7); zettarepl release/25.10.7 (bbf25266); OpenZFS zfs-2.3.4 | [TrueNAS 25.10 periodic snapshot and replication tasks](reference/external/truenas-25-10-periodic-snapshot-and-replication-tasks.md) |
 
 ### TrueNAS middleware JSON-RPC API (WebSocket)
 
