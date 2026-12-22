@@ -1859,7 +1859,8 @@ def protection_rules(own):
     # The standing protection (comment 1968 of #720): the guard's hold on the newest copy, critical when it lapses;
     # and the snapshots of Garage's refquota'd datasets watched, since no quota counts them any more.
     unguarded = by["TrueNASReplicaUnguarded"]
-    assert unguarded["expr"].startswith('truenas_replication_destination_guarded{job="truenas"} == 0 and on(name) ') and unguarded["for"] == "30m"
+    assert unguarded["expr"] == ('truenas_replication_destination_guarded{job="truenas"} == 0 and on(name) truenas_replication_enabled{job="truenas"} '
+                                 'offset 2h >= 0 and on(name) truenas_replication_enabled{job="truenas"} == 1') and unguarded["for"] == "30m"
     assert unguarded["labels"]["severity"] == "critical"
     space = by["TrueNASSnapshotSpaceLarge"]["expr"]
     assert "truenas_dataset_snapshots_used_bytes{job=\"truenas\"} > 2 * truenas_dataset_live_bytes" in space and "> 10737418240" in space, space
@@ -1907,10 +1908,13 @@ def protection_behaviour(by):
     # A replication that loops in RUNNING (a refused receive left a partial state): never ERROR, alerts past its period.
     running = by["TrueNASReplicationRunningLong"]
     assert running["labels"]["severity"] == "critical" and running["for"] == "5m" and "zfs receive -A" not in running["annotations"]["summary"]
+    assert "Check for a resume token first" in running["annotations"]["summary"]
     loop = [series(replication, "truenas_replication_running_seconds", lambda t: t - t0),
             series(replication, "truenas_replication_period_seconds", 3600),
             series(replication, "truenas_replication_failed", 0)]
-    assert not firing(running, loop, t0 + 3600 + 4 * 60) and firing(running, loop, t0 + 3600 + 6 * 60), "RUNNING past its hour"
+    assert not firing(running, loop, t0 + 2 * 3600 + 4 * 60) and firing(running, loop, t0 + 2 * 3600 + 6 * 60), "RUNNING past twice its hour"
+    backlog = [series(replication, "truenas_replication_running_seconds", lambda t: min(t - t0, 6600)), loop[1]]
+    assert not firing(running, backlog, t0 + 3 * 3600), "a first run after an outage, 1 h 50 min of backlog: no page"
     assert not firing(by["TrueNASReplicationFailed"], loop, t0 + 3 * 3600), "the case TrueNASReplicationFailed does not see"
     short = [series(replication, "truenas_replication_running_seconds", lambda t: (t - t0) % 600), loop[1]]
     assert not firing(running, short, t0 + 5 * 3600), "runs of minutes, every hour, are normal"
@@ -1937,6 +1941,10 @@ def protection_behaviour(by):
         "an established replica's lapse: 30 minutes, as before"
     disabled = [series(replication, "truenas_replication_enabled", 0), behind[1]]
     assert not firing(replica_stale, disabled, t0 + 10 * 3600), "a disabled replication is not stale"
+    switched_off = [series(replication, "truenas_replication_enabled", 0), new[2]]
+    assert not firing(unguarded, switched_off, t0 + 10 * 3600), "a disabled replication's missing replica does not page"
+    turned_off = [series(replication, "truenas_replication_enabled", lambda t: 1 if t < t0 + 5 * 3600 else 0), lapsed[1]]
+    assert not firing(unguarded, turned_off, t0 + 5 * 3600 + 31 * 60), "nor once it is switched off"
 
 
 def main():

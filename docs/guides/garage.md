@@ -348,7 +348,7 @@ A backup failure never stops Garage: no limit that counts snapshots or the repli
 | Failure | Production Garage | Seen by | What to do |
 |---|---|---|---|
 | The replication fails (`backup-pool` full, suspended, unplugged; a bug) | unaffected; the source keeps the snapshots not yet sent (`hold_pending_snapshots`), on `fast-pool` | `TrueNASReplicationFailed`, `TrueNASReplicaStale` (2 h) | repair the destination; the next run sends the backlog |
-| A receive refused once (by the guard's hold, or interrupted) left a partial receive on the replica | unaffected; nothing new reaches the replica | `TrueNASReplicationRunningLong` (RUNNING longer than an hour: the job loops instead of failing), then `TrueNASReplicaStale` | "Before a rollback", step 5: `zfs receive -A` on the replica |
+| A receive refused once (by the guard's hold, or interrupted) left a partial receive on the replica | unaffected; nothing new reaches the replica | `TrueNASReplicationRunningLong` (RUNNING longer than two hours, twice its period: the job loops instead of failing), then `TrueNASReplicaStale` | "Before a rollback", step 5: `zfs receive -A` on the replica |
 | That failure lasts days | still unaffected under its refquota; `fast-pool` fills with the held snapshots | `TrueNASSnapshotSpaceLarge` (snapshots over twice the live data and 10 GiB), `TrueNASPoolFilling` | repair the replication; if `fast-pool` nears full, the operator decides which source snapshots go (never the newest one the replica shares) |
 | A rollback or a deletion of the newest snapshots on `fast-pool` | as rolled back | `TrueNASReplicationFailed` (the guard's hold stops the receive) | "Before a rollback": the operator's decision |
 | The guard lapses (job disabled, failing) | unaffected | `TrueNASReplicaUnguarded` (30 min) | `make truenas-storage-plan`, then the apply |
@@ -457,8 +457,9 @@ Either one would make the replication's next run destroy the replica's copies of
    **A refused receive can leave a partial receive behind** (seen on the scratch pair, #720): the dataset keeps a
    `receive_resume_token`, and from then on every run stays RUNNING, retrying each minute with *"contains
    partially-complete state. Allowing ZFS to catch up"* in the task's log, instead of failing. The operator sees the
-   task RUNNING in Data Protection → Replication Tasks, no new copy on the replica, `TrueNASReplicationRunningLong`
-   once a run lasts longer than an hour (the period of the tasks it follows) and `TrueNASReplicaStale` after two.
+   task RUNNING in Data Protection → Replication Tasks, no new copy on the replica, `TrueNASReplicaStale` after two
+   hours and `TrueNASReplicationRunningLong` once a run lasts longer than twice the period of the tasks it follows
+   (two hours; a first run after an outage of `backup-pool` sends the backlog and may take long, hence the margin).
    `TrueNASReplicationFailed` stays silent. Find the dataset with
    `zfs get -r -H -o name,value receive_resume_token backup-pool/backups/garage/fast-pool-garage` (a value other than
    `-`), then abort that partial receive in the TrueNAS shell, as root:
@@ -566,7 +567,8 @@ values: the consumers' S3 keys live in the metadata and keep working.
 - Snapshots and replica (#720), from the same exporter: `TrueNASSnapshotStale` (a task's newest snapshot older than
   its period by a quarter plus 15 minutes; a task with no snapshot yet waits that long after it first appears, #756),
   `TrueNASSnapshotTaskFailed`, `TrueNASReplicationFailed`, `TrueNASReplicationRunningLong` (critical: a run longer
-  than the period of the tasks it follows, the loop of a partial receive, "Before a rollback" step 5) and
+  than twice the period of the tasks it follows; check for a resume token first, the loop of a partial receive,
+  "Before a rollback" step 5, else a backlog after an outage) and
   `TrueNASReplicaStale` (critical: the newest snapshot on `backup-pool` over two hours old, or none two hours after
   the replication appeared), `TrueNASReplicationMissing`
   and `TrueNASSnapshotTasksMissing` (declared in the storage file, absent on TrueNAS: both fire until it is applied),
@@ -577,7 +579,11 @@ values: the consumers' S3 keys live in the metadata and keep working.
   the guard's hold for 30 minutes, or a replica that does not exist or has no snapshot once the replication has been
   reported for two hours), `TrueNASReplicaHeld` (holds other than the guard's for three days: release them
   once the rollback or recovery is over), `TrueNASQuotaFilling` / `TrueNASQuotaNearlyFull` on
-  `backup-pool/backups/garage`. Garage's live datasets have a refquota, not a quota: `GarageAlmostFull` watches their
+  `backup-pool/backups/garage`. Two limits of these rules (#756): the exporter keeps a run's RUNNING start in its
+  memory, so a restart of the exporter (the rollout after a change of its script included) starts the count again and
+  delays `TrueNASReplicationRunningLong` by up to its bound, while `TrueNASReplicaStale` still covers the replica's
+  age; and the never-run exemption of `TrueNASSnapshotStale` counts from the task's series one bound earlier, so after
+  a gap in the series it starts again. Garage's live datasets have a refquota, not a quota: `GarageAlmostFull` watches their
   room, `TrueNASSnapshotSpaceLarge` their snapshots (more than twice their live data, `truenas_dataset_live_bytes`,
   and over 10 GiB).
 

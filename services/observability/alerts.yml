@@ -386,10 +386,10 @@ groups:
       # partially-complete state. Allowing ZFS to catch up") instead of failing, so TrueNASReplicationFailed stays
       # silent. The recovery is docs/guides/garage.md, "Before a rollback", step 5 (zfs receive -A).
       - alert: TrueNASReplicationRunningLong
-        expr: 'truenas_replication_running_seconds{job="truenas"} > truenas_replication_period_seconds{job="truenas"} and truenas_replication_period_seconds{job="truenas"} > 0'
+        expr: 'truenas_replication_running_seconds{job="truenas"} > 2 * truenas_replication_period_seconds{job="truenas"} and truenas_replication_period_seconds{job="truenas"} > 0'
         for: 5m
         labels: {severity: critical}
-        annotations: {summary: "The replication {{ $labels.name }} on TrueNAS has been RUNNING for {{ $value | humanizeDuration }}, longer than the time between two runs: no new copy arrives. A partial receive on the replica loops this way (docs/guides/garage.md, Before a rollback, step 5)"}
+        annotations: {summary: "The replication {{ $labels.name }} on TrueNAS has been RUNNING for {{ $value | humanizeDuration }}, over twice the time between two runs: no new copy arrives. Check for a resume token first: a partial receive on the replica loops this way (docs/guides/garage.md, Before a rollback, step 5); without one, a first run after an outage of backup-pool may still be sending the backlog"}
       # A replication that has copied nothing yet: stale once the exporter has reported it for two hours (#756).
       - alert: TrueNASReplicaStale
         expr: '(time() - truenas_replication_destination_last_snapshot_timestamp_seconds{job="truenas"}) > 7200 and truenas_replication_destination_last_snapshot_timestamp_seconds{job="truenas"} > 0 and on(name) truenas_replication_enabled{job="truenas"} == 1 or truenas_replication_destination_last_snapshot_timestamp_seconds{job="truenas"} == 0 and on(name) truenas_replication_enabled{job="truenas"} offset 2h >= 0 and on(name) truenas_replication_enabled{job="truenas"} == 1'
@@ -421,7 +421,7 @@ groups:
       # snapshot is unguarded too (the guard then holds nothing and exits 0, #756), once the replication has been
       # reported for two hours (its first run comes within the hour).
       - alert: TrueNASReplicaUnguarded
-        expr: 'truenas_replication_destination_guarded{job="truenas"} == 0 and on(name) truenas_replication_enabled{job="truenas"} offset 2h >= 0'
+        expr: 'truenas_replication_destination_guarded{job="truenas"} == 0 and on(name) truenas_replication_enabled{job="truenas"} offset 2h >= 0 and on(name) truenas_replication_enabled{job="truenas"} == 1'
         for: 30m
         labels: {severity: critical}
         annotations: {summary: "The newest snapshot of {{ $labels.target }} is not held by the guard: a rollback on the source would destroy its newer copies (the cron job homelab-iac replica guard, make truenas-storage-plan)"}
