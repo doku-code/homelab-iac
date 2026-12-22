@@ -21,7 +21,7 @@ dateCreated: '2026-12-20T00:00:00.000Z'
 
 # Penpot
 
-> **ID:** GUIDE-penpot · **Type:** guide · **Status:** current · **Updated:** 2026-12-21 · **Source:** Homelab/homelab-iac · commit [10825cef77c6](https://git.doku-lab.net/Homelab/homelab-iac/src/commit/10825cef77c627e8c5ba4f0c0050ea3fb13824c4/docs/guides/penpot.md) · `docs/guides/penpot.md` · [on main](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/docs/guides/penpot.md)
+> **ID:** GUIDE-penpot · **Type:** guide · **Status:** current · **Updated:** 2026-12-21 · **Source:** Homelab/homelab-iac · commit [ece6948bacc5](https://git.doku-lab.net/Homelab/homelab-iac/src/commit/ece6948bacc566600e736433c83d8fc32e1c43f3/docs/guides/penpot.md) · `docs/guides/penpot.md` · [on main](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/docs/guides/penpot.md)
 >
 > **Related:** [ADR-011: k3s first, Argo CD for GitOps, Headlamp for administration](/docs/decisions/adr-011-k3s-first-argocd-headlamp) · [ADR-017: Authentik is the single sign-on of the platform, declared in Git, never a bootstrap dependency](/docs/decisions/adr-017-authentik-is-the-single-sign-on-of-the-platform-declared-in) · [ADR-021: autonomous engineering program, standing authorization and repository organizations](/docs/decisions/adr-021-autonomous-engineering-program-standing-authorization-approv) · [ADR-023: data services — PostgreSQL first, Garage for S3, central caches and brokers, explicit exceptions](/docs/decisions/adr-023-data-services-postgresql-first-on-the-shared-cluster-garage) · [OpenProject Community Edition](/docs/guides/openproject) · [Garage](/docs/guides/garage) · [PostgreSQL backups](/docs/guides/postgresql-backups) · [Penpot project onboarding](/docs/guides/penpot-project-onboarding)
 
@@ -220,19 +220,45 @@ the start-up on our versions, not the migration of the existing data; the backup
 
 ## Resources
 
-Requests are low to fit the compute slot's budget (`services/scheduling/placement.yaml`, 928 MiB for this application).
-Limits are what a burst (an export, an import of a large file) may take:
+Requests are low to fit the compute slot's budget (`services/scheduling/placement.yaml`, 1696 MiB for this
+application). Limits are what a burst (an export, an import of a large file) may take. The exporter's figures are the
+operator's decision on #724 (#736), made once NetBox and Windmill left k3s-server-02:
 
 | Component | Requests | Limits |
 |---|---|---|
 | backend | 512 Mi | 2 Gi |
-| exporter | 256 Mi | 1 Gi |
+| exporter | 1 Gi | 2 Gi |
 | frontend | 64 Mi | 256 Mi |
 | MCP server | 64 Mi | 256 Mi |
 | Valkey | 32 Mi | 192 Mi (maxmemory 128 MB, `noeviction`) |
 | admin console | 0 replicas | — |
 
 One replica each: an update or a node failure makes Penpot unavailable for a minute.
+
+### Exporter settings
+
+Read these before raising the exporter's memory again: they decide how much of it an export can use. Every one is an
+environment variable of the exporter (Penpot 2.20.0, `exporter/src/app/config.cljs`), settable through the chart's
+`exporter.extraEnvs` (chart 1.17.0). None is set here: the values below are the defaults, as the exporter's log
+shows them at start (`headless wasm export available, workers=2, image-cache-size=134217728`, the browser pool's and
+the render worker pool's options).
+
+| Variable | Default | What it bounds |
+|---|---|---|
+| `PENPOT_BROWSER_POOL_MAX` | 5 | Headless Chromium instances at once, the largest consumer of memory |
+| `PENPOT_BROWSER_POOL_MIN` | 0 | Instances kept when idle. An idle instance is closed after 10 s (fixed in the code) |
+| `PENPOT_WASM_WORKER_POOL_MAX` | 2 | Render workers (threads, each with its own render-wasm module), raised to 1 if lower |
+| `PENPOT_WASM_WORKER_POOL_MIN` | 1 | Render workers kept. An idle one is closed after 300 s (fixed in the code) |
+| `PENPOT_WASM_WORKER_IDLE_TIMEOUT` | 300 (seconds) | How long a render may report nothing before its worker is presumed wedged and terminated. This is the watchdog, not the pool's idle time |
+| `PENPOT_WASM_WORKER_IMAGE_CACHE_SIZE` | 134217728 (128 MiB) | Image store of each render worker, trimmed to this between requests |
+| `PENPOT_EXPORTER_MAX_CONCURRENT_JOBS` | 4 | Export jobs running at once |
+| `PENPOT_EXPORTER_MAX_JOBS_PER_PROFILE` | 2 | Export jobs running at once for one person |
+| `PENPOT_EXPORTER_QUEUE_MAX` | 64 | Jobs waiting. Beyond this, new jobs are refused |
+| `PENPOT_EXPORTER_JOB_TTL` | 3600 (seconds) | How long a job's record is kept |
+
+At worst, memory grows with the browser instances and render workers in use at once, plus each worker's image store.
+Lowering `PENPOT_BROWSER_POOL_MAX` or `PENPOT_EXPORTER_MAX_CONCURRENT_JOBS` bounds it without more memory, at the cost
+of exports waiting in the queue.
 
 ## Integrations
 
