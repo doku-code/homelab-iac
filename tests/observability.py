@@ -132,7 +132,8 @@ def truenas(cluster, rules):
     assert env["TRUENAS_URL"]["value"].startswith("wss://"), "TrueNAS revokes a key sent without TLS"
     source = (OBS / "truenas-exporter.py").read_text()
     called = set(re.findall(r'session\.call\("([a-z_.]+)"', source))
-    assert called == {"auth.login_with_api_key", "system.info", "pool.query", "pool.dataset.query", "disk.query", "disk.temperatures", "app.query", "alert.list"}, "read-only calls"
+    assert called == {"auth.login_with_api_key", "system.info", "pool.query", "pool.dataset.query", "disk.query", "disk.temperatures", "app.query", "alert.list",
+                      "pool.snapshottask.query", "replication.query", "pool.snapshot.query"}, "read-only calls"
     mapping = yaml.safe_load((OBS / "truenas-mapping.yml").read_text())["mappings"]
     assert mapping[-1] == {"match": ".", "match_type": "regex", "action": "drop", "name": "dropped"}, "what is not named is dropped"
     assert all(set(m.get("labels", {})) <= {"disk_id", "direction"} for m in mapping if "serial" in m["match"]), "of a serial line only the WWN is kept"
@@ -149,7 +150,8 @@ def truenas(cluster, rules):
     dashboard = json.loads((OBS / "dashboards/Infrastructure/truenas.json").read_text())
     queries = [t["expr"] for panel in dashboard["panels"] for t in panel.get("targets", [])]
     own = [rule for rule in rules if rule["alert"].startswith("TrueNAS")]
-    assert len(own) == 10 and len(queries) >= 15
+    assert len(own) == 21 and len(queries) >= 15
+    protection_rules(own)
     capacity = {rule["alert"]: rule for rule in own if re.fullmatch(r"TrueNAS(Pool|Quota)(Filling|NearlyFull)", rule["alert"])}
     assert {name: (rule["expr"].rsplit("> ", 1)[1], rule["labels"]["severity"]) for name, rule in capacity.items()} == {
         "TrueNASPoolFilling": ("0.8", "warning"), "TrueNASPoolNearlyFull": ("0.9", "critical"),
@@ -601,6 +603,8 @@ EMPTY_FIRES = {"PostgresNoPrimary", "PostgresMemberMissing", "PostgresSingleMemb
                "KubernetesMetricsSourceMissing", "ObservabilityComponentNotScraped"}
 EMPTY_IS_SILENT = {
     "TrueNASNewCriticalAlert": "a rise of the count; no TrueNAS series is TrueNASSilent / TrueNASMetricsMissing",
+    "TrueNASSnapshotTasksMissing": "fewer tasks than declared while the exporter answers; no exporter series is "
+                                   "TrueNASSilent",
     "EtcdWalFsyncSlow": "a latency per member; no etcd series is KubernetesMetricsSourceMissing",
     "EtcdWalFsyncVerySlow": "a latency per member; no etcd series is KubernetesMetricsSourceMissing",
     "EtcdBackendCommitSlow": "a latency per member; no etcd series is KubernetesMetricsSourceMissing",
@@ -1110,6 +1114,52 @@ def pgbackrest_rules():
     print("PASS: pgBackRest rules (#722): full backup late after 8 days, differential after 2, the archive stale at 45 "
           "minutes, 4 segments waiting for 10 minutes, missing segments per timeline, the repository unreadable for 30 "
           "minutes, the listing failed; failed archive pushes plotted per hour")
+
+
+def penpot_copy_capacity_rules():
+    """#748 (#743: the copy's quota 50 -> 25 GiB, the bucket's 20 once plus 5): PenpotAssetsRemovedLarge fires when the
+    bytes the copy keeps in removed/ outgrow the bucket's and 1 GiB (the floor: a small bucket stays quiet), on the one
+    sample per run each figure has; and the copy's
+    dataset at 80 % of its 25 GiB raises TrueNASQuotaFilling, which covers every dataset with a quota."""
+    rules = {r["alert"]: r for g in yaml.safe_load((OBS / "alerts.yml").read_text())["groups"] for r in g["rules"]}
+    rule = rules["PenpotAssetsRemovedLarge"]
+    assert rule["labels"] == {"severity": "warning"} and rule["for"] == "1h"
+    job = {"job": "penpot-assets-copy"}
+    start, at = hm("00:20"), hm("12:20")
+    MiB = 1024 ** 2
+
+    def runs(source, removed, until=at):
+        hours = range(start, until + 1, 3600)
+        return [({"__name__": "homelab_penpot_assets_copy_source_bytes", **job}, [(t, float(source(t))) for t in hours]),
+                ({"__name__": "homelab_penpot_assets_copy_removed_bytes", **job}, [(t, float(removed(t))) for t in hours])]
+    # removed/ grows 150 MiB a run, passes the bucket's 1200 MiB at 09:20 and stays past it: fires an hour later.
+    growing = runs(lambda t: 1200 * MiB, lambda t: (t - start) // 3600 * 150 * MiB)
+    assert firing(rule, growing, at) == {(("job", "penpot-assets-copy"),)}, "removed/ larger than the bucket"
+    assert not firing(rule, growing, hm("09:50")) and firing(rule, growing, hm("10:20")), "after its hour, not before"
+    assert not firing(rule, runs(lambda t: 1200 * MiB, lambda t: 1190 * MiB), at), "as large as the bucket at most"
+    # The floor: a bucket of 1 MiB (today's size) with a deleted project of 2 MiB, or of 900 MiB, stays quiet; past 1 GiB
+    # of removed/ the comparison counts again.
+    assert not firing(rule, runs(lambda t: 1 * MiB, lambda t: 2 * MiB), at), "a small removal under the floor"
+    assert not firing(rule, runs(lambda t: 1 * MiB, lambda t: 1024 * MiB), at), "1 GiB exactly is not above the floor"
+    assert firing(rule, runs(lambda t: 1 * MiB, lambda t: 1100 * MiB), at), "past the floor and the bucket"
+    # Samples an hour apart: the comparison holds between runs, and still two hours after the last one.
+    assert firing(rule, runs(lambda t: 2048 * MiB, lambda t: 3072 * MiB, until=hm("10:20")), at), "between the hourly samples"
+    assert not firing(rule, [], at) and not firing(rule, runs(lambda t: 1 * MiB, lambda t: 2048 * MiB)[1:], at), "both sizes needed"
+    script = (ROOT / "services/penpot/assets-backup.yaml").read_text()
+    for metric in ("homelab_penpot_assets_copy_source_bytes", "homelab_penpot_assets_copy_removed_bytes"):
+        assert metric.split("homelab_penpot_assets_copy_")[1] in script and metric in rule["expr"], metric
+    filling = rules["TrueNASQuotaFilling"]
+    GiB = 1024 ** 3
+    dataset = {"job": "truenas", "dataset": "backup-pool/backups/penpot-assets"}
+
+    def nas(used):
+        minutes = range(at - 7200, at + 1, 60)
+        return [({"__name__": "truenas_dataset_used_bytes", **dataset}, [(t, float(used)) for t in minutes]),
+                ({"__name__": "truenas_dataset_quota_bytes", **dataset}, [(t, float(25 * GiB)) for t in minutes])]
+    assert firing(filling, nas(21 * GiB), at) == {(("dataset", dataset["dataset"]), ("job", "truenas"))}, "84 % of 25 GiB"
+    assert not firing(filling, nas(20 * GiB), at), "80 %: the bucket full once, nothing removed"
+    print("PASS: Penpot's copy at 25 GiB (#748): removed/ larger than the bucket fires after an hour on the hourly "
+          "figures, both sizes needed; the dataset at 84 % of its quota raises TrueNASQuotaFilling, at 80 % not")
 
 
 def penpot_removal_rule():
@@ -1779,6 +1829,41 @@ def dashboard_folders():
           "no refresh faster than its scrape; the role keeps exactly Git's files and folders on the VM (#318)")
 
 
+def protection_rules(own):
+    """#720: snapshot and replication alerts, tied to what services/truenas/storage.yaml declares."""
+    storage = yaml.safe_load((ROOT / "services/truenas/storage.yaml").read_text())
+    by = {rule["alert"]: rule for rule in own}
+    missing = by["TrueNASReplicationMissing"]["expr"]
+    assert sorted(re.findall(r'name="([a-z0-9-]+)"', missing)) == sorted(r["name"] for r in storage["replications"]), missing
+    assert f"< {len(storage['snapshot_tasks'])} or" in by["TrueNASSnapshotTasksMissing"]["expr"], "the file's count of tasks"
+    assert all("truenas_exporter_up" in by[name]["expr"] for name in ("TrueNASReplicationMissing", "TrueNASSnapshotTasksMissing")), \
+        "a silent exporter is TrueNASSilent, not a missing task"
+    assert by["TrueNASProtectionUnread"]["expr"] == 'truenas_protection_collect_success{job="truenas"} == 0'
+    assert by["TrueNASReplicationFailed"]["labels"]["severity"] == by["TrueNASReplicaStale"]["labels"]["severity"] == "critical"
+    assert "> 7200" in by["TrueNASReplicaStale"]["expr"] and "truenas_replication_destination_last_snapshot_timestamp_seconds" in by["TrueNASReplicaStale"]["expr"]
+    # A forced receive destroys the replica's newer snapshots (the reference's "Receive"): seen as a drop of the count,
+    # critical; and held snapshots (the procedure's protection) never expire: a reminder after three days.
+    dropped = by["TrueNASReplicaSnapshotsDropped"]
+    assert "max_over_time(truenas_replication_destination_snapshots" in dropped["expr"] and dropped["expr"].endswith("> 3")
+    assert dropped["labels"]["severity"] == "critical" and "garage-replica-hold" in dropped["annotations"]["summary"]
+    held = by["TrueNASReplicaHeld"]
+    assert "truenas_replication_destination_held_snapshots" in held["expr"] and held["for"] == "3d"
+    assert "garage-replica-release" in held["annotations"]["summary"]
+    # The standing protection (comment 1968 of #720): the guard's hold on the newest copy, critical when it lapses;
+    # and the snapshots of Garage's refquota'd datasets watched, since no quota counts them any more.
+    unguarded = by["TrueNASReplicaUnguarded"]
+    assert unguarded["expr"] == 'truenas_replication_destination_guarded{job="truenas"} == 0' and unguarded["for"] == "30m"
+    assert unguarded["labels"]["severity"] == "critical"
+    space = by["TrueNASSnapshotSpaceLarge"]["expr"]
+    assert "truenas_dataset_snapshots_used_bytes{job=\"truenas\"} > 2 * truenas_dataset_live_bytes" in space and "> 10737418240" in space, space
+    assert "expected once after make garage-replica-release" in dropped["annotations"]["summary"]
+    stale = by["TrueNASSnapshotStale"]["expr"]
+    assert "1.25 * truenas_snapshot_task_period_seconds" in stale and "truenas_snapshot_task_enabled" in stale and "> 0" in stale
+    # The replica's quota is watched by the generic quota rules: the dataset has a quota, the exporter publishes it.
+    assert any(d["name"] == "backup-pool/backups/garage" and d.get("quota") for d in storage["datasets"])
+    assert "truenas_dataset_quota_bytes" in by["TrueNASQuotaFilling"]["expr"]
+
+
 def main():
     # The guard is the module's: headless-vm carries prevent_destroy, headless-vm-disposable does not (WP #353).
     assert_protected_vm(ROOT / "terraform/stacks/observability", "observability", "the VM holds the measurement history")
@@ -1792,6 +1877,7 @@ def main():
     workstation_rules()
     disk_rules()
     penpot_removal_rule()
+    penpot_copy_capacity_rules()
     pgbackrest_rules()
     fixture_rules()
     ci_metrics()
@@ -1927,7 +2013,7 @@ def charts_and_collectors():
     pp_rules = {r["alert"]: r for r in rules if r["alert"].startswith("Penpot")}
     assert set(pp_rules) == {"PenpotMetricsMissing", "PenpotAssetsCopyStale", "PenpotAssetsVerifyStale", "PenpotAssetsVerifyFailed",
                              "PenpotAssetsCopySuspended", "PenpotAssetsCopyUnobserved", "PenpotAssetsRemovalsHigh",
-                             "PenpotAssetsCopyFiguresMissing"}, sorted(pp_rules)
+                             "PenpotAssetsCopyFiguresMissing", "PenpotAssetsRemovedLarge"}, sorted(pp_rules)
     assert 'deployment="penpot-backend"' in pp_rules["PenpotMetricsMissing"]["expr"]
     # The assets copy (#685, services/penpot/assets-backup.yaml): hourly, stale after three schedules; the daily check
     # after a day and two hours; a failed check while its Job is kept; neither fires before Penpot is deployed.

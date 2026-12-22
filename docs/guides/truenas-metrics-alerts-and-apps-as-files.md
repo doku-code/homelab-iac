@@ -36,11 +36,13 @@ Two sources, both read by Alloy under `job="truenas"`:
 | Source | What | Where |
 |---|---|---|
 | Graphite stream | processor, load, memory, ZFS cache, disk and network activity, every 15 s | TrueNAS pushes to `192.168.0.45:9109` (Reporting → Exporters); `services/observability/truenas.yaml`, names in `truenas-mapping.yml` |
-| API exporter | pools, datasets (used, available, quota), disk temperatures, apps, alerts | `services/observability/truenas-exporter.py`, read-only calls, key in the Secret `truenas-api` |
+| API exporter | pools, datasets (used, available, quota), disk temperatures, apps, alerts; per snapshot task its newest snapshot, per replication its state, last success and the newest snapshot on its destination (#720) | `services/observability/truenas-exporter.py`, read-only calls, key in the Secret `truenas-api` |
 
 - Dashboard: Grafana → Infrastructure → **TrueNAS** (`services/observability/dashboards/Infrastructure/truenas.json`).
 - Alerts (`services/observability/alerts.yml`, group `truenas`, through Alertmanager to Discord): NAS silent, no
-  metrics pushed, pool not healthy, disk over 50 °C, app not running, new critical alert in TrueNAS, and capacity:
+  metrics pushed, pool not healthy, disk over 50 °C, app not running, new critical alert in TrueNAS, snapshots and
+  replications (#720: a stale snapshot, a failed task, a failed or stale replication, a declared one missing;
+  [Garage guide](garage.md#monitoring)), and capacity:
   - per pool at 80 % (warning) and 90 % (critical), measured on the pool's root dataset as used / (used + available),
     so reservations count: the PBS zvol takes its 500 GiB of backup-pool the day it is created, written or not
     (the raw "space written" of the pool would not show it);
@@ -97,7 +99,13 @@ scripts/secrets.py run /truenas -- make truenas-storage-apply TRUENAS_STORAGE_AP
   shrink a zvol; set a quota or refquota below what is already used; change a dataset's type or a zvol's block size
   (both fixed at creation); touch a pool not listed under `pools`, a pool TrueNAS does not have, or a dataset whose
   parent exists nowhere. Any refusal stops the whole apply before the first change.
-- Growing a zvol or a quota, or raising a reservation, is an edit of the file and an apply.
+- Growing a zvol or a quota, or raising a reservation, is an edit of the file and an apply. `quota: none` removes a
+  quota (raising the ceiling, never refused): Garage's live datasets are capped by `refquota`, which does not count
+  their snapshots, so that snapshots never turn into write errors (#720).
+- Each replication also gets its **guard**, a cron job on TrueNAS (`homelab-iac replica guard: <name>`, root, every
+  5 minutes): it holds the newest snapshot of each dataset of the destination (ZFS tag `homelab-iac-guard`) so that
+  a forced receive after a rollback on the source fails instead of removing copies. Created and corrected like a
+  task, never deleted; another cron job is never read ([Garage guide](garage.md#backup-and-recovery)).
 
 ### Pools
 
@@ -141,24 +149,29 @@ back with the configuration:
 | Object | Kind | Size | Notes |
 |---|---|---|---|
 | `backup-pool/pbs-datastore` | zvol, reserved | 500 GiB | volblocksize 64K (PBS writes chunk files of up to 4 MiB into its own filesystem) |
-| `backup-pool/media` | dataset | quota 100 GiB | recordsize 1M; NFS to the five Proxmox hosts .10, .11, .12, .14, .16, root kept as root; the Proxmox storage `media` ([installation media guide](proxmox-installation-media.md)) |
+| `backup-pool/media` | dataset | quota 25 GiB (#743; 100 GiB before) | recordsize 1M; NFS to the five Proxmox hosts .10, .11, .12, .14, .16, root kept as root; the Proxmox storage `media` ([installation media guide](proxmox-installation-media.md)) |
 | `backup-pool/backups` | dataset | none | parent of the durable backup copies ([storage policy](../architecture/backup-and-recovery.md)); each child carries its own quota |
-| `backup-pool/backups/penpot-assets` | dataset | quota 50 GiB | owner 65534:65534 0700; NFS to the three k3s nodes .40, .41, .42, every user squashed to `nobody`; Penpot's assets copy ([Penpot guide](penpot.md)) |
-| `fast-pool/garage/data` | dataset | quota 120 GiB | recordsize 1M (Garage's 1 MiB blocks); on `backup-pool` until 2026-12-06 |
-| `fast-pool/garage/meta` | dataset | quota 10 GiB | recordsize 16K (metadata database); on `backup-pool` until 2026-12-06 |
+| `backup-pool/backups/garage` | dataset | quota 25 GiB | parent of Garage's replica `fast-pool-garage` (written by the replication `garage-to-backup-pool`, read-only, its newest copies held by the replication's guard; [Garage guide](garage.md#backup-and-recovery)); #743 |
+| `backup-pool/backups/penpot-assets` | dataset | quota 25 GiB (#743; 50 GiB before) | owner 65534:65534 0700; NFS to the three k3s nodes .40, .41, .42, every user squashed to `nobody`; Penpot's assets copy ([Penpot guide](penpot.md)) |
+| `fast-pool/garage/data` | dataset | refquota 120 GiB | recordsize 1M (Garage's 1 MiB blocks); on `backup-pool` until 2026-12-06 |
+| `fast-pool/garage/meta` | dataset | refquota 10 GiB | recordsize 16K (metadata database); on `backup-pool` until 2026-12-06 |
+| `fast-pool/garage/metadata-snapshots` | dataset | refquota 1 GiB | Garage's own hourly metadata snapshots (two kept), inside the recursive ZFS snapshot of `fast-pool/garage` (#720) |
 | `fast-pool/vms/pbs-os` | zvol, reserved | 32 GiB | **rollback material** (#731): the PBS system disk from 2026-12-06 (before, on `apps-pool`, destroyed since) until 2026-12-22, detached, kept until 2027-01-05 at least; released only by its own follow-up with the operator's word |
 | `app-pool/vms/pbs-os` | zvol, reserved | 32 GiB | PBS system disk since 2026-12-22 (#731): a local replication of the fast-pool zvol, serial unchanged, adopted by the file; app-pool has 32 GiB of 360 reserved (9 %) |
 
-backup-pool (899 GiB usable) has 650 GiB reserved or capped (72 %), about 250 GiB not promised. The test's bound is 75 % of the usable capacity promised (the operator's decision of
+backup-pool (899 GiB usable) has 575 GiB reserved or capped by the file (64.0 %, the operator's modified option A on #743), plus the restore exercise's parent `backup-pool/garage-restore` (2 GiB quota, only while `make garage-restore-exercise` runs): 577 GiB (64.2 %), about 322 GiB not promised. The test's bound is 75 % of the usable capacity promised (the operator's decision of
 2026-12-21, #726; two thirds before the backup copies; not raised further without another decision). The figures, kept
 apart: the disk is 1 TB (931 GiB); usable ZFS capacity 899 GiB; reservations 502 GiB (PBS's zvol, untouched); quotas
-150 GiB (media 100, Penpot's copy 50); promised 652 GiB (72.5 %); actually written 3 GiB; unpromised 247 GiB, of which
-about 22 GiB fits under the ceiling for further protection: the copies proposed by the audit (#716) do not fit and
-need their own sizing decision. Promised is not used: a quota is a ceiling. fast-pool (928 GiB) has 162 GiB capped or reserved by the file; the apps' datasets have
+75 GiB (media 25, Penpot's copy 25, Garage's replica 25: #743); promised 579 GiB on the pool with PBS's zvol metadata and the exercise's parent (64.4 %), a margin of 95 GiB to the ceiling (674 GiB); actually
+written 3 GiB before the replica; unpromised 320 GiB. Forgejo's copy (80 GiB) and the configuration copy (8 GiB) of
+#743 come with their implementations and take 88 GiB of that margin (667 GiB, 74.2 %); any further copy needs its own
+sizing decision. Promised is not
+used: a quota is a ceiling. fast-pool (928 GiB) has 163 GiB capped or reserved by the file; the apps' datasets have
 no quota; 32 GiB of them is the PBS system disk's rollback copy, given back when it is released. The moves of 2026-12-06 were a snapshot and a one-time local replication with the properties kept, then
 `app.update` of the host paths. The old copy `backup-pool/garage*` (640 KiB) was deleted by the operator on
-2026-12-07 (by hand: the tool never deletes): there is no copy of Garage on `backup-pool`, and Garage and Forgejo have
-no backup today (decisions #737, #738). `apps-pool`, with the other sources, is gone.
+2026-12-07 (by hand: the tool never deletes). Garage's copy on `backup-pool` and Forgejo's snapshots are declared by
+#720 (snapshot tasks and a replication in the same file, [Garage guide](garage.md#backup-and-recovery)); until the
+lead applies them neither exists. `apps-pool`, with the other sources, is gone.
 
 ### Failure domain: one USB disk
 

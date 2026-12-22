@@ -4187,6 +4187,8 @@
         "Central services (the targets)",
         "Application instances and bundled services",
         "TrueNAS storage",
+        "Placement policy",
+        "Known placement violations",
         "Where the TrueNAS apps keep their data (since 2026-12-06)",
         "Embedded engines (not violations, ADR-023 §5)",
         "Services with no data service of their own",
@@ -4215,7 +4217,8 @@
           "services/data-services.yaml",
           "services/data-services-exceptions.yaml",
           "tests/data-services.py",
-          "ansible/vars/postgresql-apps.yml"
+          "ansible/vars/postgresql-apps.yml",
+          "tests/backup-coverage.py"
         ],
         "source_paths": [
           "services/data-services.yaml",
@@ -6483,7 +6486,7 @@
     {
       "id": "GUIDE-garage",
       "title": "Garage",
-      "summary": "The central S3 service on TrueNAS: deployment checklist, adding a consumer, metadata backup, recovery, path vs virtual-host style",
+      "summary": "The central S3 service on TrueNAS: deployment checklist, adding a consumer, ZFS snapshots and the replica on backup-pool, restore exercise, recovery, path vs virtual-host style",
       "importance": 3,
       "lifecycle": "active",
       "topics": [
@@ -6497,6 +6500,10 @@
       "applies_to": [],
       "source_paths": [
         "services/truenas/apps/garage.yaml",
+        "services/truenas/storage.yaml",
+        "scripts/garage-restore.py",
+        "ansible/playbooks/restore-exercise-garage.yml",
+        "tests/garage-restore.py",
         "services/truenas/schemas/garage-1.3.0.json",
         "scripts/truenas-apps.py",
         "services/garage/buckets.yaml",
@@ -6536,6 +6543,14 @@
         "Quotas",
         "S3 consumers (audit, TASK-071)",
         "Backup and recovery",
+        "Failures: what reaches production Garage",
+        "Applying it (the lead)",
+        "Restore exercise",
+        "store paths /truenas and /postgresql in the environment (/garage only with GARAGE_RESTORE_COMPARE_LIVE=yes)",
+        "Before a rollback or a snapshot deletion on `fast-pool`",
+        "Live check of the guard (the lead, on a scratch pair)",
+        "Recovery",
+        "Recovery credentials (proposal, #720; decision pending)",
         "Monitoring",
         "Verification"
       ],
@@ -6549,6 +6564,7 @@
           "ADR-020",
           "ADR-004",
           "REF-garage-v2-admin-api",
+          "REF-truenas-25-10-periodic-snapshot-and-replication-tasks",
           "REF-plane-external-s3-garage",
           "GUIDE-plane",
           "ARCH-data-services",
@@ -6557,6 +6573,10 @@
         ],
         "source_paths": [
           "services/truenas/apps/garage.yaml",
+          "services/truenas/storage.yaml",
+          "scripts/garage-restore.py",
+          "ansible/playbooks/restore-exercise-garage.yml",
+          "tests/garage-restore.py",
           "services/truenas/schemas/garage-1.3.0.json",
           "scripts/truenas-apps.py",
           "services/garage/buckets.yaml",
@@ -13657,6 +13677,10 @@
           "field": "related_milestones"
         },
         {
+          "from": "REF-truenas-25-10-periodic-snapshot-and-replication-tasks",
+          "field": "related_milestones"
+        },
+        {
           "from": "TASK-065",
           "field": "milestone"
         },
@@ -16416,6 +16440,62 @@
         ]
       },
       "backrefs": []
+    },
+    {
+      "id": "REF-truenas-25-10-periodic-snapshot-and-replication-tasks",
+      "title": "TrueNAS 25.10 periodic snapshot and replication tasks",
+      "summary": "TrueNAS 25.10 snapshot task, replication and cron job API; zettarepl's receive and retention; the options and the guard that keep a local replica safe",
+      "importance": 3,
+      "lifecycle": "active",
+      "topics": [],
+      "applies_to": [],
+      "source_paths": [],
+      "last_verified": null,
+      "review_after": null,
+      "type": "api-reference",
+      "status": "current",
+      "path": "docs/reference/external/truenas-25-10-periodic-snapshot-and-replication-tasks.md",
+      "tags": [
+        "reference",
+        "external",
+        "truenas",
+        "zfs",
+        "backup",
+        "garage"
+      ],
+      "component": null,
+      "technology": "TrueNAS SCALE middleware, zettarepl, OpenZFS",
+      "priority": null,
+      "milestone": null,
+      "source": "https://api.truenas.com/v25.10/api_methods_replication.create.html",
+      "version": "TrueNAS 25.10 (API pages v25.10.5, middleware release/25.10.1 and release/25.10.7, the NAS runs 25.10.7); zettarepl release/25.10.7 (bbf25266); OpenZFS zfs-2.3.4",
+      "headings": [
+        "TrueNAS 25.10 periodic snapshot and replication tasks",
+        "Purpose",
+        "Calls",
+        "pool.snapshottask.create",
+        "replication.create",
+        "Behaviour the tool relies on",
+        "Known limitations",
+        "Verification"
+      ],
+      "relations": {
+        "related_milestones": [
+          "M023"
+        ],
+        "related_implementations": [
+          "scripts/truenas-storage.py",
+          "services/truenas/storage.yaml",
+          "services/observability/truenas-exporter.py",
+          "tests/truenas-storage.py"
+        ]
+      },
+      "backrefs": [
+        {
+          "from": "GUIDE-garage",
+          "field": "related"
+        }
+      ]
     },
     {
       "id": "REF-vulnerability-lookup-7-3-0-deployment-feeders-api-and-metrics",
@@ -26190,6 +26270,7 @@
       "REF-renovate-45-14-1-the-run-report-reporttype-file-and-what-it",
       "REF-truenas-25-10-7-api-boot-pool-apps-pool-and-firmware-entries",
       "REF-truenas-25-10-7-virtual-machine-api",
+      "REF-truenas-25-10-periodic-snapshot-and-replication-tasks",
       "REF-vulnerability-lookup-7-3-0-deployment-feeders-api-and-metrics",
       "REF-wiki-js-3-8-1-text-in-braces-markdown-it-mdc-and-markdown-it",
       "REF-windmill-1-864-schedule-failure-handling-and-the-victoriamet"
@@ -26665,6 +26746,7 @@
       "M023",
       "REF-pgbackrest-2-60-s3-repository-on-garage-encryption-and-patro",
       "REF-proxmox-backup-server-4-2-unattended-installation-proxmox-ba",
+      "REF-truenas-25-10-periodic-snapshot-and-replication-tasks",
       "TASK-003",
       "TASK-004",
       "TASK-010",
@@ -26935,6 +27017,7 @@
       "REF-systemd-resolved-257-server-switching-and-routing-domains",
       "REF-truenas-25-10-7-api-boot-pool-apps-pool-and-firmware-entries",
       "REF-truenas-25-10-7-virtual-machine-api",
+      "REF-truenas-25-10-periodic-snapshot-and-replication-tasks",
       "REF-vulnerability-lookup-7-3-0-deployment-feeders-api-and-metrics",
       "REF-wiki-js-3-4-requirements-container-settings-and-migration-fr",
       "REF-wiki-js-3-5-git-storage-navigation-and-metrics",
@@ -26982,6 +27065,7 @@
       "REF-openproject-18-0-1-helm-chart-15-0-0-external-postgresql-gar",
       "REF-pgbackrest-2-60-s3-repository-on-garage-encryption-and-patro",
       "REF-plane-external-s3-garage",
+      "REF-truenas-25-10-periodic-snapshot-and-replication-tasks",
       "TASK-092",
       "TASK-100",
       "TASK-101"
@@ -27779,6 +27863,7 @@
       "REF-systemd-resolved-257-server-switching-and-routing-domains",
       "REF-truenas-25-10-7-api-boot-pool-apps-pool-and-firmware-entries",
       "REF-truenas-25-10-7-virtual-machine-api",
+      "REF-truenas-25-10-periodic-snapshot-and-replication-tasks",
       "REF-vulnerability-lookup-7-3-0-deployment-feeders-api-and-metrics",
       "REF-wiki-js-3-4-requirements-container-settings-and-migration-fr",
       "REF-wiki-js-3-5-git-storage-navigation-and-metrics",
@@ -28029,6 +28114,7 @@
       "REF-helm-charts-bundled-data-services",
       "REF-truenas-25-10-7-api-boot-pool-apps-pool-and-firmware-entries",
       "REF-truenas-25-10-7-virtual-machine-api",
+      "REF-truenas-25-10-periodic-snapshot-and-replication-tasks",
       "TASK-037",
       "TASK-105"
     ],
@@ -28112,6 +28198,9 @@
     ],
     "zed": [
       "REF-zed-remote-development-and-claude-code-remote-control"
+    ],
+    "zfs": [
+      "REF-truenas-25-10-periodic-snapshot-and-replication-tasks"
     ]
   },
   "broken_references": []

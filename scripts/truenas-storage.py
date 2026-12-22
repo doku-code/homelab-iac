@@ -9,11 +9,29 @@ Only what the file names is touched: datasets and zvols (by name) and NFS shares
 beyond the file is reported and left alone. Nothing is ever deleted. Refused, before any change: a pool that is not
 in the file's `pools` or not on TrueNAS, a zvol that would shrink, a quota below what is already used, a change of
 type or of a zvol's block size (both fixed at creation), a dataset whose parent does not exist, two shares of a path.
+`quota: none` (or `refquota: none`) removes that ceiling: raising it, never refused (#720: a live dataset whose
+snapshots must not count against its writes is capped by `refquota` instead).
+
+Periodic snapshot tasks (by dataset and naming schema) and local replication tasks (by name) are declared the same
+way (#720): created and updated, never deleted, a task not in the file reported and left alone. A replication is
+always a local push of snapshots (never a full `-R` stream) that never starts from scratch, keeps its own retention on
+the destination (never "same as source"), holds the source's snapshots until they are sent and requires a read-only
+destination: the file cannot say otherwise (UNSAFE below). No option of TrueNAS stops a forced receive from
+removing the destination's snapshots newer than its base (after a rollback or a deletion of the source's newest
+snapshots), so every replication also gets its guard: a cron job on TrueNAS (cronjob.*, by its description, run as
+root every 5 minutes) that keeps a ZFS user hold GUARD_TAG on the newest snapshot of each dataset of the destination
+and releases that tag from the older ones (guard_command). A forced receive that would remove a held snapshot fails
+(EBUSY) and removes nothing: the replication stops and reports instead. The guard is created and corrected like a
+task, never deleted; one not in the file is reported and left alone. `observed` names datasets the file does not
+manage (other pools, the apps' own datasets) so that a snapshot task may name them: they must exist, nothing of them is
+compared.
 
 A filesystem dataset with `owner: {user, group, mode}` gets that owner and mode on its mountpoint directory
 (filesystem.setperm, not recursive, ACL kept: TASK-068). Refused: a path that is not the dataset's mountpoint, an
 extended ACL, and a dataset that already holds files while its owner differs (changing it then would leave the files
 behind: do that by hand). A dataset without `owner` is never touched.
+  guard-command <target>   prints the guard's command for a replica (offline: the lead's scratch test, the guide)
+
 Environment: TRUENAS_API_KEY, TRUENAS_URL and TRUENAS_VERIFY as for services/observability/truenas-exporter.py.
 """
 import os
@@ -40,6 +58,58 @@ NFS_FIELDS = {"path", "hosts", "networks", "maproot_user", "maproot_group", "map
 NFS_LISTS = ("hosts", "networks", "security")
 VOLBLOCKSIZES = ("4K", "8K", "16K", "32K", "64K", "128K")  # of the API's choices, those that suit 4K-sector disks
 COMPRESSION = re.compile(r"ON|OFF|LZ4|ZLE|LZJB|GZIP(-[19])?|ZSTD(-([1-9]|1[0-9]))?|ZSTD-FAST(-\d+)?")
+
+
+CRON_KEYS = ("minute", "hour", "dom", "month", "dow")
+CRON_DEFAULTS = {"minute": "00", "hour": "*", "dom": "*", "month": "*", "dow": "*", "begin": "00:00", "end": "23:59"}
+UNITS = {"h": "HOUR", "d": "DAY", "w": "WEEK", "m": "MONTH", "y": "YEAR"}
+TASK_FIELDS = {"dataset", "recursive", "naming_schema", "schedule", "lifetime", "enabled"}
+REPLICATION_FIELDS = {"name", "source", "target", "recursive", "snapshot_tasks", "lifetime", "lifetimes", "enabled"}
+# What a replication always is, and why the file may not say otherwise (TrueNAS 25.10 replication.create; zettarepl's
+# behaviour in docs/reference/external/truenas-25-10-periodic-snapshot-and-replication-tasks.md).
+UNSAFE = {
+    "direction": ("PUSH", "a push from this NAS; a pull needs a remote and cannot hold the source's snapshots"),
+    "transport": ("LOCAL", "within this NAS; SSH needs a credential this file does not hold"),
+    "replicate": (False, "a full `-R` stream received with -F removes destination snapshots the source no longer has"),
+    "allow_from_scratch": (False, "on a diverged or unrelated destination it wipes every destination snapshot"),
+    "retention_policy": ("CUSTOM", "SOURCE deletes destination snapshots the source deleted; NONE fills the quota"),
+    "readonly": ("REQUIRE", "a writable destination is rolled back by the next receive (-F); REQUIRE refuses instead"),
+    "hold_pending_snapshots": (True, "without it the source's retention can delete a snapshot not yet sent"),
+    "exclude": ([], "an exclusion replaces `zfs snapshot -r` by a channel program: one instant is no longer established"),
+}
+# The guard (above): its tag is also what the exporter looks for (services/observability/truenas-exporter.py).
+GUARD_TAG = "homelab-iac-guard"
+GUARD_PREFIX = "homelab-iac replica guard: "
+GUARD_SCHEDULE = {"minute": "*/5", "hour": "*", "dom": "*", "month": "*", "dow": "*"}
+GUARD_FIELDS = ("user", "command", "schedule", "stdout", "stderr", "enabled")
+ZFS = "/usr/sbin/zfs"
+ZPOOL = "/usr/sbin/zpool"
+FLOCK = "/usr/bin/flock"
+# One lock per replica (its target, / as _): a run still going when the next starts makes the next one end at once.
+GUARD_LOCK = "/run/homelab-iac-guard-@NAME@.lock"
+DATASET_NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.:-]*(/[A-Za-z0-9][A-Za-z0-9_.:-]*)+")
+# One line (TrueNAS removes newlines and runs `sudo -H -u root sh -c '<command> > /dev/null'`). First, without
+# waiting: the replica's lock (flock -n -E 75; held by a run still going, flock exits 75 and this run ends at once,
+# exit 0: runs never pile up or overlap; any other failure, a lock file that cannot be opened or a flock that is gone
+# after an update, exits non-zero with a line on stderr, so TrueNAS marks the job failed and mails it), then the destination
+# pool's health (zpool list, expected to answer on a suspended pool, not yet seen live, where zfs hold and
+# release would block): anything but ONLINE or DEGRADED ends the run at once, exit 0, a line on stdout (hidden), since
+# the pool's own state is alerted (TrueNASPoolUnhealthy) and a mail every 5 minutes would say nothing more. Then per
+# dataset of the replica, its snapshots oldest first (createtxg); the newest gets the tag unless it has it, then every
+# older one that has it is released. Hold before release: a moment with two held, never one with none. A replica not
+# received yet is skipped silently; any zfs or zpool failure ends the run non-zero (TrueNAS marks the job failed and
+# mails its stderr).
+GUARD_TEMPLATE = (
+    "exec 9>@LOCK@ || exit 1; @FLOCK@ -n -E 75 9; r=$?; if [ \"$r\" -eq 75 ]; then exit 0; "
+    "elif [ \"$r\" -ne 0 ]; then echo \"guard: flock exited $r\" >&2; exit 1; fi; "
+    "h=$(@ZPOOL@ list -H -o health @POOL@) || exit 1; "
+    "case \"$h\" in ONLINE|DEGRADED) ;; *) echo \"guard skipped: @POOL@ is $h\"; exit 0;; esac; "
+    "z=@ZFS@; t=@TAG@; $z list -H -o name -t filesystem -r @TARGET@ 2>/dev/null | while read -r f; do "
+    "s=$($z list -H -o name -t snapshot -s createtxg -d 1 \"$f\") || exit 1; [ -n \"$s\" ] || continue; "
+    "n=$(printf '%s\\n' \"$s\" | tail -n 1); "
+    "$z holds -H \"$n\" | awk -F '\\t' -v t=\"$t\" '$2 == t {f = 1} END {exit !f}' || $z hold \"$t\" \"$n\" || exit 1; "
+    "$z holds -H $s | awk -F '\\t' -v t=\"$t\" -v n=\"$n\" '$2 == t && $1 != n {print $1}' | "
+    "while read -r h; do $z release \"$t\" \"$h\" || exit 1; done || exit 1; done")
 
 
 class Invalid(Exception):
@@ -109,14 +179,16 @@ def load(path=FILE):
         wanted = {"name": name, "type": kind}
         try:
             for key in SIZES + BLOCKS:
-                if key in entry:
+                if key in ("quota", "refquota") and entry.get(key) == "none":
+                    wanted[key] = 0   # no ceiling (TrueNAS takes 0)
+                elif key in entry:
                     wanted[key] = size(entry[key])
         except Invalid as error:
             problems.append(f"{where}: {error}")
             continue
         for key in ("quota", "refquota"):
-            if key in wanted and wanted[key] < GiB:
-                problems.append(f"{where}: {key} is at least 1 GiB (TrueNAS's minimum)")
+            if key in wanted and 0 < wanted[key] < GiB or entry.get(key) in (0, "0"):
+                problems.append(f"{where}: {key} is at least 1 GiB (TrueNAS's minimum), or none")
         record = wanted.get("recordsize")
         if record is not None and (record & (record - 1) or not 512 <= record <= 16 * 1024 ** 2):
             problems.append(f"{where}: recordsize is a power of two from 512 to 16M")
@@ -163,10 +235,151 @@ def load(path=FILE):
         if not entry.get("hosts") and not entry.get("networks"):
             problems.append(f"{where}: name the hosts or networks allowed; empty lists let everyone in")
         shares.append({key: sorted(str(v) for v in value) if key in NFS_LISTS else value for key, value in entry.items()})
+    observed = [str(name) for name in document.get("observed") or []]
+    for name in observed:
+        if "/" not in name or name in names:
+            problems.append(f"observed {name}: a dataset path that this file does not declare")
+    tasks, replications = load_tasks(document, names | set(observed), names, pools, problems)
     if problems:
         raise Invalid("\n".join(problems))
     datasets.sort(key=lambda d: d["name"].count("/"))  # parents first, file order otherwise (the sort is stable)
-    return {"pools": list(pools), "datasets": datasets, "nfs": shares}
+    return {"pools": list(pools), "datasets": datasets, "nfs": shares, "observed": observed,
+            "snapshot_tasks": tasks, "replications": replications}
+
+
+def lifetime(value):
+    """(lifetime_value, lifetime_unit) from "48h", "35d", "2w", "6m" or "1y"; Invalid otherwise."""
+    match = re.fullmatch(r"\s*([1-9]\d*)\s*([hdwmy])\s*", str(value))
+    if not match:
+        raise Invalid(f"a lifetime is a number and h, d, w, m or y: {value!r}")
+    return int(match.group(1)), UNITS[match.group(2)]
+
+
+def cron_field(value):
+    """A cron field as TrueNAS compares it: "0" and "00" are the same minute."""
+    text = str(value).strip()
+    return str(int(text)) if text.isdigit() else text
+
+
+def cron(schedule, defaults=CRON_DEFAULTS, keys=CRON_KEYS + ("begin", "end")):
+    """A schedule with TrueNAS's defaults filled in, numbers normalized; Invalid for unknown keys."""
+    schedule = schedule or {}
+    if not isinstance(schedule, dict) or set(schedule) - set(keys):
+        raise Invalid(f"a schedule has the keys {', '.join(keys)}: {schedule!r}")
+    full = {key: str(schedule.get(key, defaults.get(key, "*"))) for key in keys}
+    return {key: cron_field(value) if key in CRON_KEYS else value for key, value in full.items()}
+
+
+def guard_command(target):
+    """The guard's command for the replica `target` (GUARD_TEMPLATE)."""
+    if not DATASET_NAME.fullmatch(str(target)):
+        raise Invalid(f"{target!r}: not a dataset name the guard can name in a shell command")
+    lock = GUARD_LOCK.replace("@NAME@", target.replace("/", "_"))
+    return (GUARD_TEMPLATE.replace("@LOCK@", lock).replace("@FLOCK@", FLOCK).replace("@ZPOOL@", ZPOOL)
+            .replace("@POOL@", target.split("/")[0]).replace("@ZFS@", ZFS).replace("@TAG@", GUARD_TAG)
+            .replace("@TARGET@", target))
+
+
+def guard_job(rep):
+    """cronjob.create's argument for a replication's guard. Enabled whatever the replication's state: a hold on its
+    newest copy costs nothing while the replication is off. stdout hidden (it prints nothing), stderr mailed."""
+    return {"description": GUARD_PREFIX + rep["name"], "user": "root", "command": guard_command(rep["target"]),
+            "schedule": dict(GUARD_SCHEDULE), "stdout": True, "stderr": False, "enabled": True}
+
+
+def describe_schedule(schedule):
+    return " ".join(schedule[k] for k in CRON_KEYS)
+
+
+def load_tasks(document, readable, declared, pools, problems):
+    """The snapshot tasks and replications of the file, checked; problems are appended."""
+    tasks, keys = [], set()
+    for entry in document.get("snapshot_tasks") or []:
+        entry = entry if isinstance(entry, dict) else {}
+        dataset, schema = str(entry.get("dataset") or ""), str(entry.get("naming_schema") or "")
+        where = f"snapshot task {dataset} {schema}".strip()
+        for key in set(entry) - TASK_FIELDS:
+            if key in UNSAFE and entry[key] != UNSAFE[key][0]:
+                problems.append(f"{where}: {key} {entry[key]!r} refused: {UNSAFE[key][1]}")
+            elif key not in UNSAFE:
+                problems.append(f"{where}: not a field of a snapshot task: {key}")
+        if dataset not in readable:
+            problems.append(f"{where}: {dataset or 'its dataset'} is neither declared nor under `observed`")
+        if not all(code in schema for code in ("%Y", "%m", "%d", "%H", "%M")) or "/" in schema or "@" in schema:
+            problems.append(f"{where}: naming_schema holds %Y, %m, %d, %H and %M (a snapshot name, no / or @)")
+        if (dataset, schema) in keys:
+            problems.append(f"{where}: listed twice")
+        keys.add((dataset, schema))
+        if not isinstance(entry.get("recursive"), bool):
+            problems.append(f"{where}: recursive is true or false")
+        try:
+            value, unit = lifetime(entry.get("lifetime"))
+            schedule = cron(entry.get("schedule"))
+        except Invalid as error:
+            problems.append(f"{where}: {error}")
+            continue
+        tasks.append({"dataset": dataset, "naming_schema": schema, "recursive": entry.get("recursive") is True,
+                      "exclude": [], "lifetime_value": value, "lifetime_unit": unit, "schedule": schedule,
+                      "allow_empty": True, "enabled": entry.get("enabled", True) is not False})
+    replications, names = [], set()
+    by_schema = {}
+    for task in tasks:
+        by_schema.setdefault(task["naming_schema"], []).append(task)
+    for entry in document.get("replications") or []:
+        entry = entry if isinstance(entry, dict) else {}
+        name = str(entry.get("name") or "")
+        where = f"replication {name or '(no name)'}"
+        for key in set(entry) - REPLICATION_FIELDS:
+            if key in UNSAFE and entry[key] != UNSAFE[key][0]:
+                problems.append(f"{where}: {key} {entry[key]!r} refused: {UNSAFE[key][1]}")
+            elif key not in UNSAFE:
+                problems.append(f"{where}: not a field of a replication: {key}")
+        if not name or name in names:
+            problems.append(f"{where}: a name, once")
+        names.add(name)
+        source, target = str(entry.get("source") or ""), str(entry.get("target") or "")
+        if source not in readable:
+            problems.append(f"{where}: source {source or '(none)'} is neither declared nor under `observed`")
+        parent = target.rsplit("/", 1)[0] if "/" in target else ""
+        if target in declared or parent not in declared or target.split("/")[0] not in pools:
+            problems.append(f"{where}: target {target or '(none)'} is a new child of a dataset this file declares "
+                            "(the receive creates it; the parent holds its quota)")
+        if target and not DATASET_NAME.fullmatch(target):
+            problems.append(f"{where}: target {target!r} is not a plain dataset name (its guard names it in a shell command)")
+        if source.split("/")[0] == target.split("/")[0]:
+            problems.append(f"{where}: target on the source's own pool: a replica on the same disk is no backup")
+        if target == source or target.startswith(source + "/") or source.startswith(target + "/"):
+            problems.append(f"{where}: source and target overlap")
+        if not isinstance(entry.get("recursive"), bool):
+            problems.append(f"{where}: recursive is true or false")
+        bound = []
+        for schema in entry.get("snapshot_tasks") or []:
+            found = [t for t in by_schema.get(str(schema), []) if t["dataset"] == source]
+            if not found:
+                problems.append(f"{where}: no snapshot task of {source} with naming_schema {schema}")
+            else:
+                bound.append((source, str(schema)))
+                if found[0]["recursive"] != entry.get("recursive"):
+                    problems.append(f"{where}: recursive differs from its snapshot task {schema}")
+        if not bound:
+            problems.append(f"{where}: snapshot_tasks names the snapshot tasks it sends (by naming_schema)")
+        try:
+            value, unit = lifetime(entry.get("lifetime"))
+            extra = []
+            for item in entry.get("lifetimes") or []:
+                item = item if isinstance(item, dict) else {}
+                if set(item) != {"schedule", "lifetime"}:
+                    raise Invalid(f"a lifetimes entry is {{schedule, lifetime}}: {item!r}")
+                item_value, item_unit = lifetime(item["lifetime"])
+                extra.append({"schedule": cron(item["schedule"], {}, CRON_KEYS), "lifetime_value": item_value,
+                              "lifetime_unit": item_unit})
+        except Invalid as error:
+            problems.append(f"{where}: {error}")
+            continue
+        replications.append({"name": name, "source": source, "target": target, "recursive": entry.get("recursive") is True,
+                             "snapshot_tasks": bound, "lifetime_value": value, "lifetime_unit": unit, "lifetimes": extra,
+                             "enabled": entry.get("enabled", True) is not False})
+    return tasks, replications
 
 
 def live_value(dataset, key):
@@ -233,7 +446,7 @@ def compare_dataset(wanted, live):
             refusals.append(f"{name}: volblocksize {human(current)} -> {human(value)}: fixed at creation")
         elif key in ("quota", "refquota"):
             used = live_value(live, "used" if key == "quota" else "usedbydataset")
-            if value < used:
+            if value and value < used:   # 0: the ceiling removed
                 refusals.append(f"{name}: {key} {human(value)} would be below the {human(used)} already used")
         payload[key] = block(value) if key in BLOCKS else value
     return changes, payload, refusals
@@ -271,6 +484,167 @@ def plan_owner(session, wanted, exists):
     return ("filesystem.setperm", path, setperm_payload(path, owner)), []
 
 
+COMPARED_TASK = ("recursive", "exclude", "lifetime_value", "lifetime_unit", "schedule", "allow_empty", "enabled")
+
+
+def task_key(task):
+    return task["dataset"], task["naming_schema"]
+
+
+def task_payload(task):
+    """pool.snapshottask.create's argument."""
+    return {"dataset": task["dataset"], "naming_schema": task["naming_schema"],
+            **{key: task[key] for key in COMPARED_TASK}}
+
+
+def live_task(entry):
+    """A pool.snapshottask.query entry as the file writes a task."""
+    out = {key: entry.get(key) for key in COMPARED_TASK}
+    out["exclude"] = list(entry.get("exclude") or [])
+    schedule = {k: v for k, v in (entry.get("schedule") or {}).items() if k in CRON_DEFAULTS}
+    out["schedule"] = cron(schedule)
+    return out
+
+
+def describe_task(task):
+    return (f"{'recursive, ' if task['recursive'] else ''}schedule {describe_schedule(task['schedule'])}, "
+            f"kept {task['lifetime_value']} {task['lifetime_unit']}{'' if task['enabled'] else ', disabled'}")
+
+
+def replication_payload(rep):
+    """replication.create's argument without the snapshot task ids (resolved when applied)."""
+    payload = {"name": rep["name"], "source_datasets": [rep["source"]], "target_dataset": rep["target"],
+               "recursive": rep["recursive"], "auto": True, "schedule": None, "properties": True, "encryption": False,
+               "lifetime_value": rep["lifetime_value"], "lifetime_unit": rep["lifetime_unit"],
+               "lifetimes": rep["lifetimes"], "enabled": rep["enabled"]}
+    payload.update({key: value for key, (value, _) in UNSAFE.items()})
+    return payload
+
+
+def live_lifetimes(entries):
+    return [{"schedule": cron({k: v for k, v in (e.get("schedule") or {}).items() if k in CRON_KEYS}, {}, CRON_KEYS),
+             "lifetime_value": e.get("lifetime_value"), "lifetime_unit": e.get("lifetime_unit")} for e in entries or []]
+
+
+def compare_replication(rep, live, live_ids):
+    """(changes as (key, live, wanted), update payload without task ids, refusals, ids differ)."""
+    name, wanted = rep["name"], replication_payload(rep)
+    refusals = []
+    if live.get("source_datasets") != wanted["source_datasets"] or live.get("target_dataset") != wanted["target_dataset"]:
+        refusals.append(f"replication {name}: source or target differ on TrueNAS ({live.get('source_datasets')} -> "
+                        f"{live.get('target_dataset')}); they are never changed in place (a new replication, a new name)")
+        return [], {}, refusals, False
+    changes, payload = [], {}
+    for key, value in wanted.items():
+        if key in ("name", "source_datasets", "target_dataset"):
+            continue
+        current = live_lifetimes(live.get(key)) if key == "lifetimes" else live.get(key)
+        if key in ("exclude",):
+            current = list(current or [])
+        if current != value:
+            note = f" (unsafe: {UNSAFE[key][1]})" if key in UNSAFE else ""
+            changes.append((key, current, f"{value}{note}"))
+            payload[key] = value
+    ids = sorted(task.get("id") if isinstance(task, dict) else task for task in live.get("periodic_snapshot_tasks") or [])
+    differ = None in live_ids or ids != sorted(live_ids)
+    if differ:
+        changes.append(("periodic_snapshot_tasks", ids, f"the tasks {', '.join(s for _, s in rep['snapshot_tasks'])}"))
+    return changes, payload, refusals, differ
+
+
+def plan_tasks(session, document, live):
+    """Snapshot tasks and replications: (actions, refusals); prints the differences."""
+    actions, refusals = [], []
+    by_key = {}
+    for entry in session.call("pool.snapshottask.query"):
+        by_key.setdefault(task_key(entry), []).append(entry)
+    ids = {}
+    for task in document["snapshot_tasks"]:
+        key, where = task_key(task), f"snapshot task {task['dataset']} {task['naming_schema']}"
+        found = by_key.get(key, [])
+        if len(found) > 1:
+            refusals.append(f"{where}: {len(found)} tasks on TrueNAS have this dataset and naming schema; keep one")
+            continue
+        if not found:
+            print(f"{where}: create, {describe_task(task)}")
+            actions.append(("pool.snapshottask.create", key, task_payload(task)))
+            ids[key] = None
+            continue
+        (entry,) = found
+        ids[key] = entry["id"]
+        current = live_task(entry)
+        changes = {k: v for k, v in task_payload(task).items() if k in COMPARED_TASK and current.get(k) != v}
+        print(f"{where}: " + (f"{len(changes)} to change" if changes else "no change"))
+        for k, v in changes.items():
+            print(f"  {k}: {current.get(k)} -> {v}")
+        if changes:
+            actions.append(("pool.snapshottask.update", entry["id"], changes))
+    for key in sorted(set(by_key) - set(ids)):
+        for entry in by_key[key]:
+            print(f"snapshot task {key[0]} {key[1]} (id {entry['id']}): on TrueNAS, not in the file (left alone)")
+    by_name = {}
+    for entry in session.call("replication.query"):
+        by_name.setdefault(entry.get("name"), []).append(entry)
+    for rep in document["replications"]:
+        where, found = f"replication {rep['name']}", by_name.get(rep["name"], [])
+        wanted_ids = [ids.get(key) for key in rep["snapshot_tasks"]]
+        if len(found) > 1:
+            refusals.append(f"{where}: {len(found)} replications on TrueNAS have this name; keep one")
+            continue
+        if not found:
+            if rep["target"] in live:
+                refusals.append(f"{where}: its target {rep['target']} exists already; a replication starts only into a "
+                                "target it creates (never over an unrelated dataset)")
+                continue
+            print(f"{where}: create, {rep['source']} -> {rep['target']}{' recursive' if rep['recursive'] else ''}, after "
+                  f"{', '.join(s for _, s in rep['snapshot_tasks'])}, destination keeps {rep['lifetime_value']} "
+                  f"{rep['lifetime_unit']}" + "".join(f", {describe_schedule(l['schedule'])}: {l['lifetime_value']} "
+                                                      f"{l['lifetime_unit']}" for l in rep["lifetimes"])
+                  + ", read-only, never from scratch, source snapshots held until sent")
+            actions.append(("replication.create", rep["name"], replication_payload(rep), rep["snapshot_tasks"]))
+            continue
+        (entry,) = found
+        changes, payload, refused, differ = compare_replication(rep, entry, wanted_ids)
+        refusals += refused
+        if refused:
+            continue
+        print(f"{where}: " + (f"{len(changes)} to change" if changes else "no change"))
+        for k, old, new in changes:
+            print(f"  {k}: {old} -> {new}")
+        if changes:
+            actions.append(("replication.update", entry["id"], payload, rep["snapshot_tasks"] if differ else None))
+    for name in sorted(set(by_name) - {r["name"] for r in document["replications"]}):
+        for entry in by_name[name]:
+            print(f"replication {name} (id {entry['id']}): on TrueNAS, not in the file (left alone)")
+    guards = {}
+    for entry in session.call("cronjob.query"):
+        if str(entry.get("description") or "").startswith(GUARD_PREFIX):
+            guards.setdefault(entry["description"], []).append(entry)
+    for rep in document["replications"]:
+        wanted, where = guard_job(rep), f"guard of replication {rep['name']}"
+        found = guards.get(wanted["description"], [])
+        if len(found) > 1:
+            refusals.append(f"{where}: {len(found)} cron jobs on TrueNAS have its description; keep one")
+            continue
+        if not found:
+            print(f"{where}: create, a cron job as root every 5 minutes: a ZFS hold {GUARD_TAG} on the newest snapshot "
+                  f"of each dataset of {rep['target']}, released from the older ones")
+            actions.append(("cronjob.create", wanted["description"], wanted))
+            continue
+        (entry,) = found
+        current = {**entry, "schedule": {k: v for k, v in (entry.get("schedule") or {}).items() if k in CRON_KEYS}}
+        changes = {k: wanted[k] for k in GUARD_FIELDS if current.get(k) != wanted[k]}
+        print(f"{where}: " + (f"{len(changes)} to change" if changes else "no change"))
+        for k, v in changes.items():
+            print(f"  {k}: {current.get(k)!r} -> {v!r}")
+        if changes:
+            actions.append(("cronjob.update", entry["id"], changes))
+    for description in sorted(set(guards) - {guard_job(r)["description"] for r in document["replications"]}):
+        for entry in guards[description]:
+            print(f"cron job {description!r} (id {entry['id']}): on TrueNAS, not in the file (left alone)")
+    return actions, refusals
+
+
 def plan(session, document):
     """Prints the differences; returns (actions in the order to run them, refusals)."""
     pools = {pool["name"] for pool in session.call("pool.query")}
@@ -281,9 +655,13 @@ def plan(session, document):
             print(f"REFUSED {refusal}")
         return [], refusals
     managed = set(document["pools"])
-    live = {d["id"]: d for d in session.call("pool.dataset.query", [], {"extra": {"flat": True}})
-            if d["id"].split("/")[0] in managed}
+    everything = session.call("pool.dataset.query", [], {"extra": {"flat": True}})
+    live = {d["id"]: d for d in everything if d["id"].split("/")[0] in managed}
     actions, refusals, owners = [], [], []
+    present = {d["id"] for d in everything}
+    for name in document.get("observed", []):
+        if name not in present:
+            refusals.append(f"observed {name}: no such dataset on TrueNAS")
     names = {d["name"] for d in document["datasets"]}
     for wanted in document["datasets"]:
         name = wanted["name"]
@@ -311,8 +689,13 @@ def plan(session, document):
             owners.append(owner_action)
     actions += owners  # after every dataset exists
     reported = []
+    for rep in document.get("replications", []):
+        if rep["target"] in live:
+            reported.append(rep["target"])
+            below = sum(other.startswith(rep["target"] + "/") for other in live)
+            print(f"{rep['target']}: written by replication {rep['name']} (left alone{f', with {below} below it' if below else ''})")
     for name in sorted(live):
-        if "/" in name and name not in names and not any(name.startswith(r + "/") for r in reported):
+        if "/" in name and name not in names and name not in reported and not any(name.startswith(r + "/") for r in reported):
             reported.append(name)
             below = sum(other.startswith(name + "/") for other in live)
             print(f"{name}: on TrueNAS, not in the file (left alone{f', with {below} below it' if below else ''})")
@@ -338,8 +721,12 @@ def plan(session, document):
             actions.append(("sharing.nfs.update", share["id"], changes))
     for path in sorted(set(shares) - {s["path"] for s in document["nfs"]}):
         print(f"nfs {path}: on TrueNAS, not in the file (left alone)")
+    if document.get("snapshot_tasks") or document.get("replications"):
+        task_actions, task_refusals = plan_tasks(session, document, live)
+        actions += task_actions
+        refusals += task_refusals
     for pool in document["pools"]:
-        promised = sum(d["volsize"] if d["type"] == "volume" and not d["sparse"] else d.get("quota", 0)
+        promised = sum(d["volsize"] if d["type"] == "volume" and not d["sparse"] else d.get("quota") or d.get("refquota", 0)
                        for d in document["datasets"] if d["name"].split("/")[0] == pool)
         capacity = live_value(live[pool], "used") + live_value(live[pool], "available") if pool in live else 0
         if promised and capacity:
@@ -364,7 +751,12 @@ def cmd_apply(session, document):
     if refusals:
         print("truenas-storage: nothing applied: resolve what is refused first", file=sys.stderr)
         return 1
-    for method, target, payload in actions:
+    for action in actions:
+        method, target, payload = action[:3]
+        if method.startswith("replication.") and (action[3] is not None):
+            # The snapshot tasks exist by now (created above when new): their ids, read again.
+            by_key = {task_key(t): t["id"] for t in session.call("pool.snapshottask.query")}
+            payload = {**payload, "periodic_snapshot_tasks": [by_key[key] for key in action[3]]}
         if method == "filesystem.setperm":
             wait(session, session.call(method, payload), f"{target}: owner")
             print(f"{target}: owner set to {owner_text(payload['uid'], payload['gid'], int(payload['mode'], 8))}")
@@ -373,7 +765,10 @@ def cmd_apply(session, document):
             session.call(method, payload)
         else:
             session.call(method, target, payload)
-        print(f"{target}: {method.rsplit('.', 1)[1]}d")
+        what = ("snapshot task" if "snapshottask" in method else "replication" if method.startswith("replication")
+                else "guard cron job" if method.startswith("cronjob") else "")
+        shown_target = " ".join(target) if isinstance(target, tuple) else target
+        print(f"{what + ' ' if what else ''}{shown_target}: {method.rsplit('.', 1)[1]}d")
     print("-- read again from TrueNAS --")
     left, refusals = plan(session, document)
     if left or refusals:
@@ -384,8 +779,14 @@ def cmd_apply(session, document):
 
 def main(argv):
     commands = {"plan": cmd_plan, "apply": cmd_apply}
+    if len(argv) == 2 and argv[0] == "guard-command":
+        try:
+            print(guard_command(argv[1]))
+        except Invalid as error:
+            die(str(error))
+        return 0
     if len(argv) != 1 or argv[0] not in commands:
-        die("usage: truenas-storage.py plan | apply")
+        die("usage: truenas-storage.py plan | apply | guard-command <target>")
     if argv[0] == "apply" and os.environ.get("TRUENAS_STORAGE_APPROVED") != "yes":
         die("read the plan first, then approve with TRUENAS_STORAGE_APPROVED=yes")
     try:

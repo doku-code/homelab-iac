@@ -16,15 +16,17 @@
 #                runs; each move there is its own decision (#730, #731, #732). Holds the PBS system disk since
 #                2026-12-22 (#731).
 #   fast-pool    one NVMe disk (Kingston NV1 1 TB, pve-core's former boot disk), a single-disk stripe, 928 GiB. NOT
-#                redundant: a snapshot on it is on the same disk and is not a backup. Nothing on fast-pool is backed
-#                up today. Holds Garage, the PBS system disk's rollback copy (#731), and outside this file the apps' own datasets
+#                redundant: a snapshot on it is on the same disk and is not a backup. Garage's copy is its replica on
+#                backup-pool (below), once the replication is applied and its restore exercise has passed; nothing
+#                else on fast-pool is backed up. Holds Garage, the PBS system disk's rollback copy (#731), and outside this file the apps' own datasets
 #                (fast-pool/apps, created with the APPS share preset: an ACL type and preset this file cannot express),
 #                Docker's apps volumes (fast-pool/ix-apps) and the system dataset.
 #   backup-pool  one 1 TB USB disk, no redundancy: PBS's datastore, the shared installation media and the backup
 #                copies. It was SUSPENDED after an I/O fault on 2026-12-06 (cleared, scrub clean): it may fail again.
 # Garage's old datasets on backup-pool (backup-pool/garage{,/data,/meta}, left behind by the move to fast-pool on
-# 2026-12-06) were deleted by the operator on 2026-12-07: there is no copy of Garage on backup-pool, and Garage and
-# Forgejo have no backup today (decisions #737, #738). apps-pool, the previous home of the apps and of the PBS system
+# 2026-12-06) were deleted by the operator on 2026-12-07. Garage's copy on backup-pool is the replication declared
+# below (#720, decision #737): a backup once it is applied and its restore exercise has passed, not before. Forgejo
+# has snapshots on its own disks only (#738). apps-pool, the previous home of the apps and of the PBS system
 # disk, was destroyed on 2026-12-06 with the operator's go (its SSD is the boot pool since 2026-12-07).
 #
 # Sizes: a number of bytes or a string with a binary unit (KiB, MiB, GiB, TiB); block sizes as TrueNAS writes them
@@ -37,9 +39,13 @@
 pools: [app-pool, backup-pool, fast-pool]
 
 datasets:
-  # backup-pool (899 GiB usable): 500 + 100 + 50 = 650 GiB promised (72 %), about 250 GiB not promised. Durable backups
-  # land here (storage policy, docs/architecture/backup-and-recovery.md): one dataset per copied service under
-  # backup-pool/backups.
+  # backup-pool (899 GiB usable): 500 + 25 + 25 + 25 = 575 GiB promised by this file (the operator's modified option A
+  # on #743, 2026-12-22: PBS's zvol 500, fully reserved; quotas media 25, Penpot's copy 25, Garage's replica 25), plus
+  # the restore exercise's parent backup-pool/garage-restore (2 GiB quota, only while make garage-restore-exercise
+  # runs; not declared here): 575 + 2 = 577 GiB (64.2 %, under the 75 % ceiling of #726, 674 GiB; 579 GiB on the pool
+  # with PBS's zvol metadata, 64.4 %: a margin of 95 GiB to the ceiling). Forgejo's copy (80 GiB) and the configuration
+  # copy (8 GiB) of #743 come with their implementations, not before (then 667 GiB on the pool, 74.2 %). Durable backups land here (storage policy, docs/architecture/backup-and-recovery.md):
+  # one dataset per copied service under backup-pool/backups.
   - name: backup-pool/pbs-datastore
     type: volume
     volsize: 500GiB
@@ -53,7 +59,7 @@ datasets:
 
   - name: backup-pool/media
     type: filesystem
-    quota: 100GiB
+    quota: 25GiB               # #743 (was 100 GiB; 2.8 GiB used): the tool refuses a quota below what is used
     recordsize: 1M             # installation images and templates: large files read sequentially
     compression: LZ4
     comments: Shared Proxmox installation media over NFS (TASK-067)
@@ -66,19 +72,42 @@ datasets:
     comments: Backup copies of services' data, one dataset per service (#685)
 
   # Penpot's assets (Garage penpot-assets), copied hourly by the CronJob penpot-assets-copy (services/penpot/
-  # assets-backup.yaml; docs/guides/penpot.md, "Backup and recovery"). Quota: the current copy is at most the bucket's
-  # 20 GiB quota, the removed objects kept 35 days at most one more bucket, 20 GiB: 40 GiB is TrueNASQuotaFilling's
-  # 80 % of 50 GiB. Written over NFS as nobody (the share's mapall below), hence the owner.
+  # assets-backup.yaml; docs/guides/penpot.md, "Backup and recovery"). Quota 25 GiB (#743, was 50): the bucket once at
+  # its 20 GiB quota (current/) plus 5 GiB of objects removed or replaced within 35 days (removed/). It does not hold the
+  # full retention of a full bucket: past 25 GiB the copy's writes fail and the run fails (PenpotAssetsCopyStale), the
+  # bucket and Penpot are unaffected. TrueNASQuotaFilling warns at 80 % (20 GiB), PenpotAssetsRemovedLarge when removed/
+  # outgrows the bucket. The marker job checks this figure (COPY_QUOTA_KIB, services/penpot/assets-copy-init.yaml).
+  # Written over NFS as nobody (the share's mapall below), hence the owner.
   - name: backup-pool/backups/penpot-assets
     type: filesystem
-    quota: 50GiB
+    quota: 25GiB               # the tool refuses a quota below what is used (used counts removed/ and any snapshot)
     recordsize: 1M             # images and fonts, written once and read whole
     compression: LZ4
     comments: Copy of Penpot's assets bucket (#685)
     owner: {user: 65534, group: 65534, mode: "0700"}   # nobody:nogroup, the share's mapall and the job's uid
 
-  # fast-pool (928 GiB usable, one disk): 120 + 10 + 32 = 162 GiB capped or reserved here; the apps' datasets
-  # outside this file (Forgejo, Plex, Nextcloud, qbit-vpn, ix-apps) have no quota and share the rest.
+  # Garage's replica (#720; 25 GiB, the operator's decision on #743: the PostgreSQL repository grew 0.33 GiB a day). The
+  # replication garage-to-backup-pool below receives fast-pool/garage into the child fast-pool-garage, which it
+  # creates; this parent only holds the quota over the replica and its snapshots, so a receive never rewrites it.
+  - name: backup-pool/backups/garage
+    type: filesystem
+    quota: 25GiB
+    compression: LZ4
+    comments: Garage's replica, written by the replication garage-to-backup-pool (#720)
+
+  # fast-pool (928 GiB usable, one disk): 120 + 10 + 1 + 32 (the PBS system disk's rollback copy, #746) = 163 GiB capped
+  # or reserved here; the apps' datasets outside this file (Forgejo, Plex, Nextcloud, qbit-vpn, ix-apps) have no quota
+  # and share the rest.
+  # Garage's three datasets are capped by refquota, not quota (#720): a quota counts the dataset's snapshots, so the
+  # 48 hourly and 35 daily ZFS snapshots (35 days of deleted blocks on data, about 83 full copies of the metadata
+  # database on metadata-snapshots), and the snapshots the replication holds while it fails, would turn into write
+  # errors in production Garage. A refquota caps only the live data; the snapshots take room from fast-pool itself
+  # (TrueNASPoolFilling), and Garage reports the room under its refquota (GarageAlmostFull). The production safeguard
+  # removed, written down as #720's review asks: the quota on data (120 GiB) and meta (10 GiB). Kept: the same figures
+  # as refquota, so Garage's own writes are capped exactly as before; what is no longer capped per dataset is the room
+  # its snapshots take, which is bounded by their retention (48 h, 35 d), by fast-pool's capacity and watched by
+  # TrueNASSnapshotSpaceLarge and TrueNASPoolFilling. A backup failure (the replication failing, its snapshots held)
+  # can fill fast-pool slowly, never stop Garage's writes under its refquota (docs/guides/garage.md, "Failures").
   - name: fast-pool/garage
     type: filesystem
     compression: LZ4
@@ -86,7 +115,8 @@ datasets:
 
   - name: fast-pool/garage/data
     type: filesystem
-    quota: 120GiB
+    quota: none                # removes the 120 GiB quota set before #720
+    refquota: 120GiB
     recordsize: 1M             # Garage stores objects in blocks of 1 MiB
     compression: LZ4
     comments: Garage data blocks (TASK-068)
@@ -94,10 +124,22 @@ datasets:
 
   - name: fast-pool/garage/meta
     type: filesystem
-    quota: 10GiB
+    quota: none                # removes the 10 GiB quota set before #720
+    refquota: 10GiB
     recordsize: 16K            # the metadata database writes small pages at random
     compression: LZ4
     comments: Garage metadata database (TASK-068)
+    owner: {user: 568, group: 568, mode: "0750"}   # the app's run_as (apps:apps), nobody else
+
+  # Garage's own metadata snapshots (every hour, the last two kept: services/truenas/apps/garage.yaml), here rather
+  # than in TrueNAS's apps volumes since #720 so that the recursive snapshot of fast-pool/garage holds them: the
+  # fallback when the live database copied in a ZFS snapshot does not open (docs/guides/garage.md).
+  - name: fast-pool/garage/metadata-snapshots
+    type: filesystem
+    quota: none
+    refquota: 1GiB             # two copies of the database (7 MiB in 2026-12)
+    compression: LZ4
+    comments: Garage metadata snapshots (#720)
     owner: {user: 568, group: 568, mode: "0750"}   # the app's run_as (apps:apps), nobody else
 
   # ROLLBACK MATERIAL (#731), not in use: the PBS system disk until 2026-12-22, detached since the VM moved to
@@ -152,3 +194,64 @@ nfs:
     ro: false
     enabled: true
     comment: Copy of Penpot's assets, k3s nodes only (#685)
+
+# Datasets this file does not manage, read only so that a snapshot task below may name them: Forgejo's, made by its
+# TrueNAS app (fast-pool/apps, outside this file) and on tank (a pool this file does not name). They must exist;
+# nothing of them is compared, created or changed.
+observed:
+  - fast-pool/apps/forgejo/data
+  - fast-pool/apps/forgejo/postgres
+  - tank/forgejo_repos
+
+# Periodic snapshot tasks (#720), by dataset and naming schema: created and updated, never deleted; one not listed is
+# reported and left alone. TrueNAS (zettarepl) removes a task's own snapshots past its lifetime, by the time in their
+# name. schedule: cron fields minute, hour, dom, month, dow (TrueNAS's defaults for the rest); lifetime: 48h, 35d, ...
+snapshot_tasks:
+  # Garage: one recursive task takes `zfs snapshot -r fast-pool/garage@...`, one atomic instant across data, meta and
+  # metadata-snapshots (OpenZFS: "Recursive snapshots created through the -r option are all created at the same
+  # time"), so an object's blocks and the metadata that points at them come from the same moment. No exclusion: one
+  # would make zettarepl snapshot through a channel program instead (refused by the tool).
+  - dataset: fast-pool/garage
+    recursive: true
+    naming_schema: garage-hourly-%Y-%m-%d_%H-%M
+    schedule: {minute: "0", hour: "*"}
+    lifetime: 48h
+  - dataset: fast-pool/garage
+    recursive: true
+    naming_schema: garage-daily-%Y-%m-%d_%H-%M
+    schedule: {minute: "30", hour: "0"}      # not on the hour: never at the same minute as the hourly one
+    lifetime: 35d
+  # Forgejo (the immediate part of #738): snapshots on the same disks, no replication yet (its room is not decided).
+  # Each dataset alone: the repositories (tank) and the database (fast-pool) are on two pools, so they are not one
+  # instant (a push between the two snapshots is in one only).
+  - {dataset: fast-pool/apps/forgejo/data, recursive: false, naming_schema: forgejo-hourly-%Y-%m-%d_%H-%M, schedule: {minute: "0", hour: "*"}, lifetime: 48h}
+  - {dataset: fast-pool/apps/forgejo/data, recursive: false, naming_schema: forgejo-daily-%Y-%m-%d_%H-%M, schedule: {minute: "30", hour: "0"}, lifetime: 14d}
+  - {dataset: fast-pool/apps/forgejo/postgres, recursive: false, naming_schema: forgejo-hourly-%Y-%m-%d_%H-%M, schedule: {minute: "0", hour: "*"}, lifetime: 48h}
+  - {dataset: fast-pool/apps/forgejo/postgres, recursive: false, naming_schema: forgejo-daily-%Y-%m-%d_%H-%M, schedule: {minute: "30", hour: "0"}, lifetime: 14d}
+  - {dataset: tank/forgejo_repos, recursive: false, naming_schema: forgejo-hourly-%Y-%m-%d_%H-%M, schedule: {minute: "0", hour: "*"}, lifetime: 48h}
+  - {dataset: tank/forgejo_repos, recursive: false, naming_schema: forgejo-daily-%Y-%m-%d_%H-%M, schedule: {minute: "30", hour: "0"}, lifetime: 14d}
+
+# Local replication tasks (#720), by name. Each runs after the snapshot tasks it names and sends their snapshots
+# incrementally. Fixed by the tool, never written here: a local push (never a full -R stream), never from scratch,
+# destination read-only (REQUIRE: a destination someone made writable is refused, not rolled back), the source's
+# snapshots held until sent, and the destination's own retention: `lifetime` for every snapshot, `lifetimes` for the
+# snapshots whose time matches a schedule. Retention never follows the source: an old snapshot deleted there stays
+# on the destination for its own lifetime, and a source recreated from scratch makes the replication fail rather
+# than overwrite the destination. NOT protected by any option: every receive is forced (zfs recv -F), and a forced
+# incremental receive destroys the destination's snapshots newer than its base. After a rollback of the source, or a
+# deletion of its newest snapshots, the next run destroys their copies here (the reference doc, "Receive"). Hold the
+# replica first (make garage-replica-hold: a held snapshot makes that run fail instead), as docs/guides/garage.md
+# says before any rollback; TrueNASReplicaSnapshotsDropped reports a loss after the fact. Standing protection: every
+# replication gets its guard from the tool (a cron job on TrueNAS, every 5 minutes, holding the newest snapshot of
+# each dataset of the replica with the tag homelab-iac-guard, scripts/truenas-storage.py): a forced receive that would
+# destroy the newest copy fails and destroys nothing, so the replication stops and reports (TrueNASReplicationFailed)
+# until the operator decides (docs/guides/garage.md, "Before a rollback"); TrueNASReplicaUnguarded when it lapses.
+replications:
+  - name: garage-to-backup-pool
+    source: fast-pool/garage
+    target: backup-pool/backups/garage/fast-pool-garage
+    recursive: true
+    snapshot_tasks: [garage-hourly-%Y-%m-%d_%H-%M, garage-daily-%Y-%m-%d_%H-%M]
+    lifetime: 48h
+    lifetimes:
+      - {schedule: {minute: "30", hour: "0"}, lifetime: 35d}   # the daily snapshots: 35 days on backup-pool

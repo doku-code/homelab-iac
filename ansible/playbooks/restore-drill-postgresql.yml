@@ -11,6 +11,11 @@
 # 3. Always, success or not: PostgreSQL stopped, its data, the key and the passphrase removed from the VM. The VM
 #    itself goes with make disposable-vm-down.
 #
+# drill_repository restored (POSTGRESQL_RESTORE_GARAGE=restored, make garage-restore-exercise, #720): the repository is
+# the restored Garage on the VM (127.0.0.1) and nothing else is read, as after the loss of fast-pool. Make passes no
+# cluster inventory, so step 1 has no host; the VM chooses the backup itself from the restored repository
+# (pgbackrest-run drill-choose) and the restored copy must hold at least the marker row the backup carries as its
+# annotation (its nonce cannot be compared without the primary). The recovery reaching its target proves the WAL.
 # drill_target_time (POSTGRESQL_RESTORE_TARGET): a point in time to recover to instead of the newest backup's end.
 # drill_dump_database and drill_dump_dest (the restore exercise of an application, e.g. make penpot-restore-exercise):
 # after the proof, that one database is dumped from the restored copy (pg_dump custom archive) and fetched to
@@ -78,7 +83,8 @@
   vars_files:
     - ../roles/pgbackrest/defaults/main.yml
   vars:
-    drill_expected: "{{ (groups['postgresql'] | map('extract', hostvars) | selectattr('drill_expected', 'defined') | first).drill_expected }}"
+    drill_repository: live
+    drill_expected: "{{ drill_local_expected if drill_repository == 'restored' else (groups['postgresql'] | map('extract', hostvars) | selectattr('drill_expected', 'defined') | first).drill_expected }}"
     drill_s3_key: "{{ lookup('ansible.builtin.env', 'DOKU_PG_BACKUP_READ_ACCESS_KEY_ID') }}"
     drill_s3_key_secret: "{{ lookup('ansible.builtin.env', 'DOKU_PG_BACKUP_READ_SECRET_ACCESS_KEY') }}"
     drill_bin: /usr/lib/postgresql/18/bin
@@ -92,6 +98,7 @@
         that:
           - groups['postgresql'] | map('extract', hostvars) | selectattr('drill_expected', 'defined') | list | length == 1
         fail_msg: The backup and its marker were not read on the primary (the play above); nothing is restored.
+      when: (drill_repository | default('live')) == 'live'
 
     - name: Refuse anything but one of the four disposable slots
       ansible.builtin.assert:
@@ -116,6 +123,17 @@
           (ansible_facts.mounts | selectattr('mount', 'equalto', '/') | first).size_available
           > (drill_expected.database_bytes | int) * 2 + 2147483648
         fail_msg: "The backup holds {{ (drill_expected.database_bytes | int / 1073741824) | round(1) }} GiB; take a bigger VM (DISPOSABLE_SIZE=medium)."
+      when: drill_repository == 'live'
+
+    - name: Require the restored repository alone in restored mode (no cluster, the restored Garage on the VM)
+      ansible.builtin.assert:
+        that:
+          - drill_repository in ['live', 'restored']
+          - drill_repository == 'live' or (groups['postgresql'] | default([]) | length == 0
+            and pgbackrest_s3_address == '127.0.0.1' and pgbackrest_s3_storage_host == 'http://127.0.0.1:3900')
+        fail_msg: >-
+          drill_repository is live or restored; restored reads the restored Garage on 127.0.0.1 of the VM and nothing
+          else: no cluster inventory, no other repository.
 
     - name: Require a dump's database name and a destination under .local/, or neither
       ansible.builtin.assert:
@@ -207,6 +225,39 @@
             pgbackrest_s3_key_secret: "{{ drill_s3_key_secret }}"
           no_log: true
 
+        # Restored mode: the backup is chosen here, from the restored repository (the same choice drill-expect makes
+        # on the primary), with the role's script; nothing but that repository is read.
+        - name: Install pgbackrest-run to read the restored repository
+          ansible.builtin.copy:
+            src: "{{ playbook_dir }}/../roles/pgbackrest/files/pgbackrest-run.py"
+            dest: /usr/local/sbin/pgbackrest-run
+            mode: "0755"
+          when: drill_repository == 'restored'
+
+        - name: Read the backup to restore from the restored repository
+          ansible.builtin.command:
+            argv: "{{ ['/usr/bin/python3', '/usr/local/sbin/pgbackrest-run', 'drill-choose']
+                      + ([drill_target_time] if drill_target_time | default('') | length > 0 else []) }}"
+          become_user: postgres
+          environment:
+            STANZA: "{{ pgbackrest_stanza }}"
+          register: drill_choose
+          changed_when: false
+          when: drill_repository == 'restored'
+
+        - name: Keep what the restored repository answered
+          ansible.builtin.set_fact:
+            drill_local_expected: "{{ drill_choose.stdout | from_json }}"
+          when: drill_repository == 'restored'
+
+        - name: Require room for the restored database (in restored mode, known only now)
+          ansible.builtin.assert:
+            that: >-
+              (ansible_facts.mounts | selectattr('mount', 'equalto', '/') | first).size_available
+              > (drill_expected.database_bytes | int) * 2 + 2147483648
+            fail_msg: "The backup holds {{ (drill_expected.database_bytes | int / 1073741824) | round(1) }} GiB; take a bigger VM (DISPOSABLE_SIZE=medium)."
+          when: drill_repository == 'restored'
+
         # The data directory at the members' path, so that the settings Patroni wrote into it still apply. Archiving
         # off in the restored copy: it must never push WAL, and its key could not anyway.
         - name: Restore the backup
@@ -279,16 +330,21 @@
           register: drill_reads
           changed_when: false
 
+        # Live: the marker row read on the primary, id and nonce. Restored: at least the row the backup's annotation
+        # names (a newer one when recovered to a later time).
         - name: Prove the restore
           ansible.builtin.assert:
             that:
-              - drill_marker.stdout == drill_expected.marker
+              - drill_marker.stdout == drill_expected.marker if drill_repository == 'live' else (drill_marker.stdout is match('^[0-9]+:[0-9a-f]+$') and (drill_marker.stdout.split(':')[0] | int) >= (drill_expected.marker_min_id | int))
               - "'backup_marker' in drill_databases.stdout_lines"
               - drill_reads.results | map(attribute='rc') | max == 0
-            fail_msg: "Marker {{ drill_marker.stdout }} in the restored copy, {{ drill_expected.marker }} on the primary"
+            fail_msg: "Marker {{ drill_marker.stdout }} in the restored copy; expected {{ drill_expected.marker or ('an id of at least ' ~ drill_expected.marker_min_id) }} ({{ drill_repository }} repository)"
             success_msg: >-
               restore drill passed: backup {{ drill_expected.label }} ({{ drill_expected.type }}), marker {{ drill_marker.stdout }},
-              {{ drill_databases.stdout_lines | length }} databases read
+              {{ drill_databases.stdout_lines | length }} databases read{{ '' if drill_repository == 'live' else
+              '. RECOVERY the PostgreSQL repository and its archived WAL: suffices: the backup chosen from the restored
+              repository and recovered' ~ ((' to ' ~ drill_expected.target) if drill_expected.target else '') ~ ', with nothing
+              live read' }}
 
         - name: Require the database to dump among the restored ones
           ansible.builtin.assert:
@@ -335,6 +391,7 @@
             - /var/spool/pgbackrest
             - "{{ drill_socket }}"
             - "{{ drill_dump_file }}"
+            - /usr/local/sbin/pgbackrest-run
 
         - name: Confirm the clean-up
           ansible.builtin.stat:

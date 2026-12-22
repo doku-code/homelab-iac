@@ -359,6 +359,85 @@ groups:
         for: 1m
         labels: {severity: warning}
         annotations: {summary: "TrueNAS shows a new critical alert in its interface"}
+      # Snapshots and replications (#720), declared in services/truenas/storage.yaml. The destination's quota
+      # (backup-pool/backups/garage) is watched by TrueNASQuotaFilling and TrueNASQuotaNearlyFull above. A task is
+      # stale when its newest snapshot is older than a quarter more than its period plus 15 minutes (hourly: 1 h 30,
+      # daily: 30 h 15). The replica's age is its newest snapshot's creation time (kept by the receive): with hourly
+      # snapshots it stays near one hour; two hours mean at least one hourly copy missed.
+      - alert: TrueNASSnapshotStale
+        expr: '(time() - truenas_snapshot_task_last_snapshot_timestamp_seconds{job="truenas"}) > (1.25 * truenas_snapshot_task_period_seconds{job="truenas"} + 900) and truenas_snapshot_task_period_seconds{job="truenas"} > 0 and truenas_snapshot_task_enabled{job="truenas"} == 1'
+        for: 10m
+        labels: {severity: warning}
+        annotations: {summary: "No new snapshot {{ $labels.naming_schema }} of {{ $labels.dataset }} on TrueNAS for {{ $value | humanizeDuration }}"}
+      - alert: TrueNASSnapshotTaskFailed
+        expr: 'truenas_snapshot_task_failed{job="truenas"} == 1'
+        for: 15m
+        labels: {severity: warning}
+        annotations: {summary: "The snapshot task {{ $labels.naming_schema }} of {{ $labels.dataset }} on TrueNAS ended in ERROR"}
+      - alert: TrueNASReplicationFailed
+        expr: 'truenas_replication_failed{job="truenas"} == 1'
+        for: 30m
+        labels: {severity: critical}
+        annotations: {summary: "The replication {{ $labels.name }} on TrueNAS ended in ERROR (it never restarts from scratch: read the error before anything else)"}
+      - alert: TrueNASReplicaStale
+        expr: '(time() - truenas_replication_destination_last_snapshot_timestamp_seconds{job="truenas"}) > 7200 and on(name) truenas_replication_enabled{job="truenas"} == 1'
+        for: 15m
+        labels: {severity: critical}
+        annotations: {summary: "The newest snapshot copied by {{ $labels.name }} to {{ $labels.target }} is {{ $value | humanizeDuration }} old"}
+      # A forced receive (zfs recv -F) destroys the replica's snapshots newer than its base: after a rollback or a
+      # deletion of the source's newest snapshots (docs/guides/garage.md, "Before a rollback"), or a deletion on the
+      # replica. Retention removes about as many as arrive (one an hour), so more than three fewer than in the last
+      # three hours is a loss of recovery points, not retention. It also fires after an intended make
+      # garage-replica-release when the holds kept more than three expired snapshots: the replication's next run
+      # removes them at once; expected then, said in the summary.
+      - alert: TrueNASReplicaSnapshotsDropped
+        expr: 'max_over_time(truenas_replication_destination_snapshots{job="truenas"}[3h]) - truenas_replication_destination_snapshots{job="truenas"} > 3'
+        for: 5m
+        labels: {severity: critical}
+        annotations: {summary: "{{ $labels.target }} lost {{ $value }} snapshots within three hours: hold the replica (make garage-replica-hold) and find out why; expected once after make garage-replica-release (the expired snapshots the holds kept go at the next run)"}
+      # Held snapshots never expire (zettarepl skips them): the replica's quota fills. Holds belong to a rollback or a
+      # recovery in progress; three days is long enough for either.
+      - alert: TrueNASReplicaHeld
+        expr: 'truenas_replication_destination_held_snapshots{job="truenas"} > 0'
+        for: 3d
+        labels: {severity: warning}
+        annotations: {summary: "{{ $value }} snapshots of {{ $labels.target }} have been held for three days and no longer expire: make garage-replica-release once the rollback or recovery is over"}
+      # The guard (scripts/truenas-storage.py, a cron job on TrueNAS every 5 minutes) holds the replica's newest snapshot
+      # of each dataset, so that a forced receive after a rollback fails instead of destroying copies. Without it, the
+      # next rollback on the source destroys recovery points silently. 30 minutes: six runs missed, or the cron job
+      # disabled (the replication's "Before a rollback" step) and forgotten.
+      - alert: TrueNASReplicaUnguarded
+        expr: 'truenas_replication_destination_guarded{job="truenas"} == 0'
+        for: 30m
+        labels: {severity: critical}
+        annotations: {summary: "The newest snapshot of {{ $labels.target }} is not held by the guard: a rollback on the source would destroy its newer copies (the cron job homelab-iac replica guard, make truenas-storage-plan)"}
+      # Garage's live datasets are capped by refquota (their own data): their snapshots take room from fast-pool itself.
+      # Compared with the live data, not the cap (review 1990 of #720: the cap is 120 GiB, the data 3.6 GiB in 2026-12):
+      # 35 days of retention on what was written and deleted (PostgreSQL's weekly fulls) can hold about as much as the
+      # live data; more than twice, and over 10 GiB, is heavy churn or snapshots kept past their retention (the
+      # replication failing with hold_pending_snapshots): fast-pool fills before Garage notices.
+      - alert: TrueNASSnapshotSpaceLarge
+        expr: 'truenas_dataset_snapshots_used_bytes{job="truenas"} > 2 * truenas_dataset_live_bytes{job="truenas"} and truenas_dataset_snapshots_used_bytes{job="truenas"} > 10737418240'
+        for: 1h
+        labels: {severity: warning}
+        annotations: {summary: "The snapshots of {{ $labels.dataset }} hold {{ $value | humanize1024 }}B, more than twice its live data: is the replication failing (TrueNASReplicationFailed)? fast-pool fills, Garage does not"}
+      # What the storage file declares and TrueNAS does not have (not applied yet, or removed by hand): both fire until
+      # the lead applies the file. tests/observability.py keeps the names and the count equal to the file's.
+      - alert: TrueNASReplicationMissing
+        expr: 'absent(truenas_replication_enabled{job="truenas",name="garage-to-backup-pool"}) and on() truenas_exporter_up{job="truenas"} == 1'
+        for: 30m
+        labels: {severity: warning}
+        annotations: {summary: "The replication garage-to-backup-pool of services/truenas/storage.yaml is not on TrueNAS: Garage has no copy"}
+      - alert: TrueNASProtectionUnread
+        expr: 'truenas_protection_collect_success{job="truenas"} == 0'
+        for: 30m
+        labels: {severity: warning}
+        annotations: {summary: "The TrueNAS exporter cannot read the snapshot tasks and replications (its log says why): their alerts are blind"}
+      - alert: TrueNASSnapshotTasksMissing
+        expr: '(count(truenas_snapshot_task_enabled{job="truenas"} == 1) < 8 or absent(truenas_snapshot_task_enabled{job="truenas"} == 1)) and on() truenas_exporter_up{job="truenas"} == 1'
+        for: 30m
+        labels: {severity: warning}
+        annotations: {summary: "TrueNAS has fewer enabled snapshot tasks than the 8 of services/truenas/storage.yaml"}
   # Garage, the central S3 service (TASK-068): one node, one copy; its outage is every consumer's (docs/guides/garage.md).
   - name: garage
     rules:
@@ -911,6 +990,16 @@ groups:
         for: 0m
         labels: {severity: warning}
         annotations: {summary: "The copy of Penpot's assets moved {{ $value | humanize }} objects to removed/ in a day, more than a tenth of the copy: objects deleted from the bucket (by Penpot or not); they stay in removed/ for 35 days (docs/guides/penpot.md)"}
+      # removed/ keeps what the copy moved away for 35 days. More of it than the whole bucket is a mass removal or
+      # rewrite, and more than the copy's dataset holds for long: its 25 GiB are the bucket's 20 once plus 5 (#743).
+      # Each run sends both sizes (one sample per run, hence last_over_time); TrueNASQuotaFilling still warns at 80 %.
+      # The floor (removed/ above 1 GiB, a twentieth of the bucket's quota) keeps a small bucket quiet: under 1 MiB today,
+      # deleting one project would otherwise make removed/ the larger for its 35 days (review of #748).
+      - alert: PenpotAssetsRemovedLarge
+        expr: 'last_over_time(homelab_penpot_assets_copy_removed_bytes{job="penpot-assets-copy"}[3h]) > last_over_time(homelab_penpot_assets_copy_source_bytes{job="penpot-assets-copy"}[3h]) and last_over_time(homelab_penpot_assets_copy_removed_bytes{job="penpot-assets-copy"}[3h]) > 1073741824'
+        for: 1h
+        labels: {severity: warning}
+        annotations: {summary: "The copy of Penpot's assets keeps {{ $value | humanize1024 }}B in removed/, more than the bucket holds and more than 1 GiB: objects removed or rewritten in bulk (by Penpot or not). The copy's 25 GiB quota is the bucket once plus 5 GiB: past it the copy fails, Penpot does not (docs/guides/penpot.md, Capacity)"}
       - alert: PenpotAssetsCopySuspended
         expr: 'kube_cronjob_spec_suspend{namespace="penpot", cronjob=~"penpot-assets-(copy|verify)"} == 1'
         for: 1d

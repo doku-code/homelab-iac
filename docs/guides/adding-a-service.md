@@ -6,7 +6,7 @@ type: guide
 status: current
 importance: 3
 created: 2026-12-04
-updated: 2026-12-21
+updated: 2026-12-22
 tags: [guide, service, homepage]
 related: [TASK-062, TASK-104, ADR-023, ARCH-data-services, ADR-011, ADR-017, ADR-020, ADR-016, ADR-004]
 topics: [service, homepage, integration]
@@ -64,6 +64,10 @@ Guests come from the shared modules and generic roles from `doku.infra`: [shared
       once a `terraform.tfstate` exists. Remove the mark in the change that follows the first apply. An unmarked
       root without a state stops every sync, on purpose: a state missing on the wrong machine must not read as "no
       machines".
+- [ ] **Where the data lives** ([placement policy](../architecture/data-services.md#placement-policy)): active
+      data on SSD or NVMe (`app-pool`, `fast-pool`, the k3s and Proxmox NVMe volumes), bulk data on `tank`, and **no
+      runtime dependency on `backup-pool`**: only a backup or recovery job may mount it (`soft`), and only once it is
+      listed in `tests/backup-coverage.py` (`BACKUP_WORKLOADS`).
 - [ ] **Monitoring and alerting**: metrics or a probe, and an alert where an outage matters.
 - [ ] **Backup and recovery**: what holds state, where its backup goes, how it is restored; or "stateless". Its row in
   the [coverage matrix](../architecture/backup-and-recovery.md#coverage-matrix) (`tests/backup-coverage.py` fails for

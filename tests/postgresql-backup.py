@@ -1216,7 +1216,20 @@ def test_drill():
     assert "--archive-mode=off" in steps["Restore the backup"]["ansible.builtin.command"]["argv"]
     start = " ".join(steps["Start the restored copy on a local socket only"]["ansible.builtin.command"]["argv"])
     assert "listen_addresses=''" in start and "archive_mode=off" in start
-    assert "drill_marker.stdout == drill_expected.marker" in steps["Prove the restore"]["ansible.builtin.assert"]["that"]
+    proof = steps["Prove the restore"]["ansible.builtin.assert"]["that"][0]
+    assert proof.startswith("drill_marker.stdout == drill_expected.marker if drill_repository == 'live' else"), proof
+    assert ">= (drill_expected.marker_min_id | int)" in proof, "restored: at least the annotated marker row"
+    # Restored mode (#720, the restored Garage after the loss of fast-pool): no cluster, the restored repository alone.
+    assert restore["vars"]["drill_repository"] == "live" and "drill_local_expected if drill_repository == 'restored'" in restore["vars"]["drill_expected"]
+    assert restore["pre_tasks"][0]["when"] == "(drill_repository | default('live')) == 'live'"
+    alone = next(t for t in restore["pre_tasks"] if t["name"].startswith("Require the restored repository alone"))
+    assert "groups['postgresql'] | default([]) | length == 0" in alone["ansible.builtin.assert"]["that"][1]
+    assert "pgbackrest_s3_address == '127.0.0.1'" in alone["ansible.builtin.assert"]["that"][1]
+    chooser = steps["Read the backup to restore from the restored repository"]
+    assert "'drill-choose'" in chooser["ansible.builtin.command"]["argv"] and chooser["when"] == "drill_repository == 'restored'"
+    order = [t["name"] for t in block["block"]]
+    assert order.index("Write the read-only key and the passphrase") < order.index(chooser["name"]) < order.index("Restore the backup")
+    assert "/usr/local/sbin/pgbackrest-run" in cleanup_list(block)
     # Every database read to the end by pg_dump (table data, not statistics); its exit code is the proof.
     reads = steps["Read every restored database to the end"]
     assert reads["ansible.builtin.command"]["argv"][0] == "{{ drill_bin }}/pg_dump" and reads["ansible.builtin.command"]["argv"][-2:] == ["-f", "/dev/null"]
@@ -1242,6 +1255,33 @@ def test_drill():
     # The marker the drill compares is the one the scheduled backup writes, in the database the drill reads.
     source = (ROLE / "files/pgbackrest-run.py").read_text()
     assert 'MARKER_DATABASE = "backup_marker"' in source and "-d, backup_marker" in (ROOT / "ansible/playbooks/restore-drill-postgresql.yml").read_text()
+
+
+def cleanup_list(block):
+    return next(t for t in block["always"] if t["name"] == "Remove the restored data, the key and the passphrase from the VM")["loop"]
+
+
+def test_drill_choose():
+    """The repository alone (#720): drill-expect's choice of backup, no psql at all, the annotation as the lowest
+    marker id the restored copy must hold (0 without one)."""
+    config = run_module.settings({})
+    start = 1765000000
+    first = {"label": "F1", "type": "full", "timestamp": {"start": start, "stop": start + 600}, "info": {"size": 7},
+             "annotation": {"marker": "42"}}
+    later = {"label": "F1_D2", "type": "diff", "timestamp": {"start": start + 86400, "stop": start + 86500}, "info": {"size": 9}}
+    broken = {**later, "label": "F1_D3", "timestamp": {"start": start + 2 * 86400, "stop": start + 2 * 86400 + 100}, "error": True}
+    fake = FakeCommands(info=[{"name": "doku-pg", "status": {"code": 0}, "backup": [first, later, broken]}], markers=[])
+    chosen = run_module.drill_choose(config, runner=fake)
+    assert (chosen["label"], chosen["marker"], chosen["marker_min_id"], chosen["database_bytes"]) == ("F1_D2", "", 0, 9), chosen
+    target = datetime.datetime.fromtimestamp(start + 3600, datetime.timezone.utc).strftime("%Y-%m-%d %H:%M:%S+00")
+    chosen = run_module.drill_choose(config, target, runner=fake)
+    assert (chosen["label"], chosen["marker_min_id"], chosen["target"]) == ("F1", 42, target), chosen
+    assert {c[0] for c in fake.calls} == {"pgbackrest"}, "the repository only: no session on any PostgreSQL"
+    try:
+        run_module.drill_choose(config, datetime.datetime.fromtimestamp(start, datetime.timezone.utc).strftime("%Y-%m-%d %H:%M:%S+00"), runner=fake)
+        raise AssertionError("no backup before the target")
+    except run_module.Failure as error:
+        assert "ended before" in str(error)
 
 
 def test_drill_members():
@@ -2255,6 +2295,7 @@ def script_and_alerts():
 def drill_and_gates():
     test_drill_expect()
     test_drill()
+    test_drill_choose()
     test_drill_members()
     test_member_targets()
     test_keys_and_gates()

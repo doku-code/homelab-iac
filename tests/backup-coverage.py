@@ -4,9 +4,12 @@
 Fails when an Argo CD application (services/argocd/apps/*.yaml) or a service with services/<name>/service.yaml has no
 row, when a service of TASK-070 is missing, when a guest of the PBS jobs or a Garage bucket is not mentioned, or when
 a row lacks a column or a known state; and the storage policy (#685) where it is cheap to check: no copy on a volume
-served from a compute node, every backup dataset of backup-pool named in a row. Offline: reads files only.
+served from a compute node, every backup dataset of backup-pool named in a row. The placement policy (#749): nothing
+live mounts backup-pool; only the backup and recovery workloads below do, and every other file that names a path on it
+is a known tool or a known violation with its work package. Offline: reads files only.
 """
 import re
+import subprocess
 import sys
 from pathlib import Path
 
@@ -20,6 +23,40 @@ COLUMNS = ["Service", "Data lives", "Covered by", "Consistency", "Restore (one l
 REQUIRED = {"postgresql", "plane", "forgejo", "phase", "authentik", "vaultwarden", "netbox", "opentofu-state", "wiki",
             "windmill", "grafana", "victoriametrics", "loki", "home-assistant", "dns", "edge", "k3s", "argocd"}
 STATES = ("covered", "designed", "blocked", "out of scope")
+# The placement policy (the operator's decision of 2026-12-22, #749; docs/architecture/data-services.md, "Placement
+# policy"): no live application may need backup-pool. The k3s workloads that may mount one of its exports, by kind,
+# namespace and name: backup and recovery jobs only. A new one is added here on purpose, with its reason.
+BACKUP_WORKLOADS = {
+    ("CronJob", "penpot", "penpot-assets-copy"): "the hourly copy of Penpot's assets (#685)",
+    ("CronJob", "penpot", "penpot-assets-verify"): "the daily check of that copy",
+    ("Job", "penpot", "penpot-assets-copy-init"): "the copy's marker, written once",
+    ("Job", "penpot-restore", "penpot-restore-copy"): "the Penpot restore exercise, read-only",
+}
+BACKUP_MOUNT = "/mnt/backup-pool"
+# Every other file that names a path on backup-pool, and why it may. A new one fails until it is placed here, and an
+# entry whose file (or, for a prefix ending in /, every file under it) no longer names backup-pool fails too, so a
+# reason cannot outlive what it explains (after the media move, #743).
+BACKUP_POOL_FILES = {
+    "services/truenas/storage.yaml": "declares backup-pool's datasets and exports",
+    "services/storage/backup-copies.yaml": "the PersistentVolume of Penpot's copy, mounted by backup jobs only (checked)",
+    "services/penpot/restore-copy.yaml": "the Penpot restore exercise (checked)",
+    "scripts/penpot-restore.py": "the Penpot restore exercise",
+    "scripts/garage-restore.py": "Garage's restore exercise: clones of the replica on a disposable VM",
+    "ansible/playbooks/restore-exercise-garage.yml": "Garage's restore exercise",
+    "services/pbs/pbs.yaml": "known violation: PBS's installer ISO in backup-pool/media, detached with the media move (#743)",
+    "services/truenas/vms/pbs.yaml": "known violation: PBS's installer ISO in backup-pool/media, detached with the media move (#743)",
+    "scripts/pve-media-storage.py": "known violation: the Proxmox storage media on backup-pool/media, moved to tank (#743)",
+    "terraform/stacks/pve-media-storage/": "known violation: the Proxmox storage media on backup-pool/media, moved to tank (#743)",
+}
+
+
+def unlisted_and_stale(naming, allowed):
+    """The files naming backup-pool without an entry, and the entries no file naming it matches any more."""
+    def matches(name, key):
+        return name == key or (key.endswith("/") and name.startswith(key))
+    unknown = sorted(n for n in naming if not any(matches(n, k) for k in allowed))
+    stale = sorted(k for k in allowed if not any(matches(n, k) for n in naming))
+    return unknown, stale
 
 
 def matrix(text):
@@ -67,6 +104,108 @@ def mentioned_numbers(rows):
                 ends = re.split(r"[–-]", part)
                 numbers |= set(range(int(ends[0]), int(ends[-1]) + 1))
     return numbers
+
+
+def manifests(root=ROOT):
+    """(path, document) of every Kubernetes object in the YAML files under services/ and gitops/ (templates that do not
+    parse are skipped: they are not applied as they stand)."""
+    listed = subprocess.run(["git", "-C", str(root), "ls-files", "-z", "--", "services", "gitops"], check=True,
+                            capture_output=True, text=True).stdout.split("\0")
+    found = []
+    for name in listed:
+        if not name.endswith((".yaml", ".yml")):
+            continue
+        try:
+            documents = list(yaml.safe_load_all((root / name).read_text()))
+        except yaml.YAMLError:
+            continue
+        found += [(name, d) for d in documents if isinstance(d, dict) and isinstance(d.get("metadata"), dict) and "kind" in d]
+    return found
+
+
+def pod_spec(document):
+    spec = document.get("spec") or {}
+    kind = document["kind"]
+    if kind == "Pod":
+        return spec
+    if kind == "CronJob":
+        spec = (spec.get("jobTemplate") or {}).get("spec") or {}
+    elif kind not in ("Deployment", "StatefulSet", "DaemonSet", "ReplicaSet", "Job"):
+        return None
+    return (spec.get("template") or {}).get("spec") or {}
+
+
+def backup_pool_mounts(documents):
+    """The PersistentVolumes on backup-pool's exports, and every workload whose pods mount one (through a claim bound to
+    it, or an inline NFS volume): {(kind, namespace, name): path}."""
+    volumes = {d["metadata"]["name"]: d for _, d in documents if d["kind"] == "PersistentVolume"
+               and str(((d.get("spec") or {}).get("nfs") or {}).get("path", "")).startswith(BACKUP_MOUNT)}
+    claims = {(v["spec"]["claimRef"]["namespace"], v["spec"]["claimRef"]["name"]) for v in volumes.values() if v["spec"].get("claimRef")}
+    claims |= {(d["metadata"].get("namespace"), d["metadata"]["name"]) for _, d in documents
+               if d["kind"] == "PersistentVolumeClaim" and (d.get("spec") or {}).get("volumeName") in volumes}
+    users = {}
+    for path, d in documents:
+        spec = pod_spec(d)
+        namespace = d["metadata"].get("namespace")
+        for volume in (spec or {}).get("volumes") or []:
+            claim = (volume.get("persistentVolumeClaim") or {}).get("claimName")
+            inline = str((volume.get("nfs") or {}).get("path", ""))
+            if (namespace, claim) in claims or inline.startswith(BACKUP_MOUNT):
+                users[(d["kind"], namespace, d["metadata"]["name"])] = path
+    return volumes, users
+
+
+def placement(text):
+    """#749: the policy stated once (data services), linked from here; nothing live mounts backup-pool."""
+    services_doc = (ROOT / "docs/architecture/data-services.md").read_text()
+    assert "### Placement policy" in services_doc and "No live application may need `backup-pool`" in services_doc
+    assert "### Known placement violations" in services_doc
+    assert "data-services.md#placement-policy" in text, "the storage policy links to the placement policy"
+    documents = manifests()
+    volumes, users = backup_pool_mounts(documents)
+    assert volumes, "the PersistentVolumes on backup-pool are found"
+    for name, volume in volumes.items():
+        assert "soft" in volume["spec"].get("mountOptions", []), f"{name}: a backup-pool outage must fail the I/O, not hang it"
+    strays = sorted(set(users) - set(BACKUP_WORKLOADS))
+    assert not strays, f"workloads that mount backup-pool but are not backup or recovery jobs: {strays}"
+    assert set(users) == set(BACKUP_WORKLOADS), f"listed but not found: {sorted(set(BACKUP_WORKLOADS) - set(users))}"
+    # Penpot (verified on the cluster on 2026-12-22): its Deployments mount nothing from the copy.
+    penpot = [d for path, d in documents if path.startswith("services/penpot/") and d["kind"] in ("Deployment", "StatefulSet")]
+    assert penpot and not [d for d in penpot if (d["kind"], d["metadata"].get("namespace"), d["metadata"]["name"]) in users]
+    # The check itself: a Deployment mounting the copy's claim, or an inline NFS volume on backup-pool, is found.
+    claim = {"kind": "PersistentVolumeClaim", "metadata": {"namespace": "penpot", "name": "penpot-assets-copy"},
+             "spec": {"volumeName": "penpot-assets-copy"}}
+    app = {"kind": "Deployment", "metadata": {"namespace": "penpot", "name": "penpot-backend"}, "spec": {"template": {"spec": {
+        "volumes": [{"name": "x", "persistentVolumeClaim": {"claimName": "penpot-assets-copy"}}]}}}}
+    inline = {"kind": "StatefulSet", "metadata": {"namespace": "x", "name": "y"}, "spec": {"template": {"spec": {
+        "volumes": [{"name": "x", "nfs": {"server": "192.0.2.1", "path": BACKUP_MOUNT + "/media"}}]}}}}
+    pv = [(p, d) for p, d in documents if d["kind"] == "PersistentVolume" and d["metadata"]["name"] == "penpot-assets-copy"]
+    probe = backup_pool_mounts([*pv, ("x", claim), ("x", app), ("x", inline)])[1]
+    assert set(probe) == {("Deployment", "penpot", "penpot-backend"), ("StatefulSet", "x", "y")}, probe
+    # Outside k3s: every file naming a path on backup-pool is a backup or recovery tool, the declaration, or a known
+    # violation whose work package the violations table names.
+    listed = subprocess.run(["git", "-C", str(ROOT), "ls-files", "-z"], check=True, capture_output=True, text=True).stdout.split("\0")
+    naming = set()
+    for name in listed:
+        if not name or name.startswith(("docs/", "tasks/", "milestones/", "history/", "tests/")) or name.endswith(".md"):
+            continue
+        try:
+            if BACKUP_MOUNT in (ROOT / name).read_text():
+                naming.add(name)
+        except (UnicodeDecodeError, IsADirectoryError, FileNotFoundError):
+            continue
+    unknown, stale = unlisted_and_stale(naming, BACKUP_POOL_FILES)
+    assert not unknown, f"files that name a path on backup-pool without a reason in BACKUP_POOL_FILES: {unknown}"
+    assert not stale, f"entries of BACKUP_POOL_FILES whose files no longer name backup-pool: {stale}"
+    # Self-test (review 1999 of #749): an entry left behind after its file stopped naming the path, a prefix with
+    # nothing under it, and a new file, each reported; a prefix still matched is not stale.
+    assert unlisted_and_stale({"a/x.py", "new.yml"}, {"a/": "r", "gone.py": "r", "empty/": "r"}) == (
+        ["new.yml"], ["empty/", "gone.py"])
+    violations = services_doc.split("### Known placement violations", 1)[1].split("\n### ", 1)[0]
+    for reason in BACKUP_POOL_FILES.values():
+        for package in re.findall(r"#\d+", reason) if reason.startswith("known violation") else []:
+            assert package in violations, f"{package}: a known violation the table does not name"
+    return len(users), len(naming)
 
 
 def main():
@@ -134,12 +273,15 @@ def main():
     for number in re.findall(r"follow-up (\d+)", text):
         assert int(number) in listed, f"follow-up {number} is referenced but not listed"
 
+    mounts, naming = placement(text)
+
     # The check itself: a service added without a row is found.
     assert missing(rows, apps | {"new-thing"}, described) == ["new-thing"]
     assert missing(rows, apps, described | {"another"}) == ["another"]
     print(f"PASS: {len(rows)} rows cover {len(apps)} Argo CD applications, {len(described)} service.yaml files, the "
           f"{len(REQUIRED)} services of TASK-070, {len(guests)} PBS guests and every consumer bucket; one-disk failure "
-          "domain stated; follow-ups listed")
+          "domain stated; follow-ups listed; backup-pool mounted by "
+          f"{mounts} backup or recovery workloads only, {naming} files naming it all accounted for (#749)")
 
 
 if __name__ == "__main__":
