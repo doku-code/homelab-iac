@@ -1,7 +1,7 @@
 ---
 id: REF-truenas-25-10-periodic-snapshot-and-replication-tasks
 title: TrueNAS 25.10 periodic snapshot and replication tasks
-summary: pool.snapshottask and replication API of TrueNAS 25.10, zettarepl's receive, divergence and retention behaviour, and the options that keep a local replica safe
+summary: TrueNAS 25.10 snapshot task, replication and cron job API; zettarepl's receive and retention; the options and the guard that keep a local replica safe
 type: api-reference
 status: current
 importance: 3
@@ -39,7 +39,9 @@ the NAS (the lead's plan is the first live call).
 | `pool.snapshot.query` | read (SNAPSHOT_READ) | fields `id`, `name`, `snapshot_name`, `dataset`, `createtxg`, `properties`; `extra.properties` lists the ZFS properties to read (the exporter asks for `creation` and reads its `rawvalue`, epoch seconds: *unverified* against the NAS, so the exporter isolates this part, `truenas_protection_collect_success`); `extra.retention` adds `retention {datetime, source}` |
 | `replication.run(id, really_run)` | write (job) | not used by the tool: the replication runs after its snapshot tasks |
 | `pool.snapshot.hold(id, {recursive})` / `pool.snapshot.release(id, {recursive})` | write (SNAPSHOT_WRITE) | `make garage-replica-hold` / `garage-replica-release` (`scripts/garage-restore.py hold|release`): a ZFS user hold with the tag `truenas`; `release` removes **every** tag on the snapshot; `recursive` holds or releases the snapshot of the same name on each child [verified: middleware release/25.10.7 pool_/snapshot.py, zfs_/snapshot_actions.py] |
-| `pool.snapshot.query` with `extra.holds` | read | adds `holds {truenas: n}` to a held snapshot; the exporter counts the replica's held snapshots |
+| `pool.snapshot.query` with `extra.holds` | read | adds `holds {tag: …}` to a held snapshot (`{truenas: …}` for the API's own hold, `{homelab-iac-guard: …}` for the guard's); the exporter counts the replica's snapshots held by any tag but the guard's, and whether each dataset's newest carries the guard's |
+| `pool.snapshot.query` filter `["dataset", "^", "<replica>/"]` | read | the replica's children; `^` is `filter_list`'s startswith. With `extra.holds` or `extra.properties` the middleware lists every snapshot and filters afterwards (only a single `=` on dataset narrows the listing) [verified: release/25.10.7 zfs_/snapshot.py, utils/filter_list.py] |
+| `cronjob.query` / `cronjob.create(data)` / `cronjob.update(id, data)` | read / write (SYSTEM_CRON_WRITE) | the replication's guard, matched by its `description` (`homelab-iac replica guard: <name>`); never `.delete`. Fields: `enabled`, `stderr` (true: ignore it), `stdout` (true: ignore it), `schedule {minute, hour, dom, month, dow}`, `command`, `description`, `user`. Run by `midclt call cronjob.run <id>` from cron, as `sudo -H -u <user> sh -c '<command>'` with `PATH` set; newlines in the command are removed; what reaches the job's output (here stderr only) is mailed to the user and a non-zero exit fails the job [verified: release/25.10.7 api/v25_10_0/cronjob.py, plugins/cron.py, etc_files/cron.d/middlewared.mako] |
 
 ## pool.snapshottask.create
 
@@ -110,6 +112,15 @@ The fields the tool sends, and the value it fixes where the file has no say:
   destroying anything. zettarepl's retention skips a held snapshot (`destroy_snapshots`: "it's being held", reason
   `held`) and goes on with the others, so a hold also stops expiry without breaking the replication. TrueNAS has no
   option that places holds on a replica by itself: `pool.snapshot.hold` is a single call per snapshot.
+- **The guard** (`scripts/truenas-storage.py`, one cron job per declared replication, root, every 5 minutes): per
+  dataset of the replica, `zfs hold homelab-iac-guard` on the newest snapshot (by `createtxg`) unless it has it, then
+  `zfs release homelab-iac-guard` on every older one that has it. Since every snapshot a forced receive would destroy
+  is newer than its base, and the replica's newest is among them whenever there are any, holding the newest of each
+  dataset is enough to make that receive fail. A normal run destroys nothing (no destination snapshot is newer than its
+  base), so the guard never stops it; zettarepl's retention never meets the newest. After the loss of the source the
+  newest copy of each dataset is kept past its lifetime. `pool.snapshot.release` (the API) removes every tag, the
+  guard's included: the guard places it again at its next run, unless it is disabled first (the Garage guide's step
+  for an accepted loss). Only root can hold (no API key is involved).
 - **Snapshots taken on the destination** (a snapshot task on the replica, a manual snapshot) are newer than the base
   at the next run, so the forced receive destroys them every time. Never protect the replica that way.
 - **A source recreated or replaced** (same names, other GUIDs): `zfs send -i` from a base the destination does not
@@ -130,9 +141,10 @@ The fields the tool sends, and the value it fixes where the file has no say:
   refused; a new replication under a new name is the way.
 - `lifetimes` match by the snapshot's parsed time, not by which task took it: the daily task's minute and hour must be
   ones the hourly task never uses (here 00:30 against :00).
-- No standing protection against the forced receive (above): until a scheduled hold exists, a rollback or a
-  deletion of the source's newest snapshots costs the replica its copies of them, unless the procedure in the Garage
-  guide (hold the replica first) is followed. `TrueNASReplicaSnapshotsDropped` reports it after the fact.
+- The guard's protection lapses for up to 5 minutes after each receive (the new newest is held at the next run) and
+  whenever the cron job is disabled or failing (`TrueNASReplicaUnguarded` after 30 minutes). It holds the newest copy
+  only: the older ones still expire by retention while a decision is pending (the Garage guide's `make
+  garage-replica-hold` keeps them).
 - The replica shares the NAS chassis, its power supply and its controller with the source: another pool, not another
   failure domain.
 
@@ -143,6 +155,7 @@ The fields the tool sends, and the value it fixes where the file has no say:
 | 2026-12-21 | read the API pages (v25.10.5), middleware release/25.10.1 and zettarepl master sources, OpenZFS zfs-snapshot(8) | fields, validation and behaviour above; the NAS runs 25.10.7 |
 | 2026-12-22 | read zettarepl release/25.10.7 (the NAS's version), middleware release/25.10.7 and OpenZFS zfs-2.3.4 `dmu_recv.c` / `dsl_destroy.c` (#720 review) | forced receive destroys destination snapshots newer than the base; holds and clones make it fail; retention skips held snapshots; no GUID check in 25.10.7 |
 | 2026-12-21 | `tests/truenas-storage.py` against a fake answering as above | payloads, corrections and refusals as described; no live call yet |
+| 2026-12-22 | read middleware release/25.10.7 `cronjob` API and plugin, the cron.d template, `pool.snapshot.query` and `filter_list`; `tests/truenas-storage.py` runs the guard's command with sh against a fake `zfs` through the failure scenarios | cron job fields and execution as above; the guard's hold and release as described; not yet run on TrueNAS (the Garage guide's live check on a scratch pair) |
 
 Sources: [pool.snapshottask.create](https://api.truenas.com/v25.10/api_methods_pool.snapshottask.create.html),
 [replication.create](https://api.truenas.com/v25.10/api_methods_replication.create.html),
@@ -153,4 +166,7 @@ Sources: [pool.snapshottask.create](https://api.truenas.com/v25.10/api_methods_p
 [middleware pool_/snapshot.py 25.10.7](https://github.com/truenas/middleware/blob/release/25.10.7/src/middlewared/middlewared/plugins/pool_/snapshot.py),
 [OpenZFS dmu_recv.c](https://github.com/openzfs/zfs/blob/zfs-2.3.4/module/zfs/dmu_recv.c),
 [OpenZFS dsl_destroy.c](https://github.com/openzfs/zfs/blob/zfs-2.3.4/module/zfs/dsl_destroy.c),
-[zfs-snapshot(8)](https://openzfs.github.io/openzfs-docs/man/master/8/zfs-snapshot.8.html).
+[zfs-snapshot(8)](https://openzfs.github.io/openzfs-docs/man/master/8/zfs-snapshot.8.html),
+[middleware cron.py 25.10.7](https://github.com/truenas/middleware/blob/release/25.10.7/src/middlewared/middlewared/plugins/cron.py),
+[cronjob API 25.10](https://github.com/truenas/middleware/blob/release/25.10.7/src/middlewared/middlewared/api/v25_10_0/cronjob.py),
+[zfs_/snapshot.py 25.10.7](https://github.com/truenas/middleware/blob/release/25.10.7/src/middlewared/middlewared/plugins/zfs_/snapshot.py).

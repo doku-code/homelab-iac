@@ -6,7 +6,7 @@ type: guide
 status: current
 importance: 4
 created: 2026-12-05
-updated: 2026-12-21
+updated: 2026-12-22
 tags: [guide, postgresql, patroni, backup, pgbackrest, garage, recovery]
 topics: [postgresql, pgbackrest, wal-archiving, point-in-time-recovery, key-recovery, restore-drill, garage]
 source_paths: [ansible/roles/pgbackrest, ansible/vars/postgresql-backup.yml, ansible/playbooks/configure-postgresql-backup.yml, ansible/playbooks/restart-postgresql-pending.yml, ansible/playbooks/restore-drill-postgresql.yml, ansible/roles/patroni_postgresql, services/garage/buckets.yaml, services/observability/alerts.yml, services/observability/log-alerts.yml, tests/postgresql-backup.py]
@@ -405,7 +405,11 @@ enough, and the stanza step then runs on that leader if it is in the run, or is 
   back only to the replica's snapshot. Take a full backup as soon as Garage is back (`make postgresql-backup-now
   POSTGRESQL_BACKUP_NOW_APPROVED=yes POSTGRESQL_BACKUP_TYPE=full`). The replica is the repository's secondary only
   once a restore from it has worked: `make garage-restore-exercise GARAGE_RESTORE_POSTGRESQL=yes` runs this drill
-  against a restored Garage, recovered to the snapshot's time minus 45 minutes (#718).
+  against a restored Garage, recovered to the snapshot's time minus 45 minutes (#718), in restored mode
+  (`POSTGRESQL_RESTORE_GARAGE=restored`): no cluster inventory, so neither the primary nor the original repository is
+  read; the backup is chosen from the restored repository (`pgbackrest-run drill-choose`, the same choice as
+  `drill-expect`), and the restored copy must hold at least the marker row the backup's annotation names (its nonce
+  needs the primary). The recovery reaching its target shows the archived WAL is there.
 - **The members' key can delete.** Garage has no object lock and pgBackRest expires its own backups, so the write key
   has delete rights: a compromised member can remove the repository. PBS's images of the members and a second
   repository are the defences.

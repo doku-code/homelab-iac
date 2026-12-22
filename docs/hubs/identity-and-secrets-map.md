@@ -65,7 +65,7 @@ The table lists paths, never values.
 | `/forgejo-runner/connections` | `make ci-runner-configure` |
 | `/forgejo-runner/publish` | `make ci-runner-configure` |
 | `/forgejo-runner/registry` | `make ci-runner-configure`, `make ci-runner-pool-configure` |
-| `/garage` | `make garage-buckets-apply`, `make garage-buckets-plan`, `make garage-restore-exercise`, `make observability-agents`, `make penpot-restore-cleanup`, `make penpot-restore-exercise`, `make truenas-apply`, `make truenas-plan` |
+| `/garage` | `make garage-buckets-apply`, `make garage-buckets-plan`, `make observability-agents`, `make penpot-restore-cleanup`, `make penpot-restore-exercise`, `make truenas-apply`, `make truenas-plan` |
 | `/garage-selftest` | `make garage-selftest` |
 | `/home-assistant` | `make home-assistant-config`, `make home-assistant-config-status` |
 | `/homepage` | `make homepage-deploy`, `make homepage-pbs-token-check`, `make media-connect` |

@@ -16,7 +16,7 @@ source_paths: [terraform/stacks/pve-media-storage, terraform/stacks/pve-media, t
 
 Installation media live once, on the NAS, and every node installs from the same file
 ([TASK-067](../../tasks/TASK-067-shared-proxmox-installation-media-on-truenas-nfs-storage-on.md)). The dataset
-`backup-pool/media` (quota 100 GiB, recordsize 1M) and its NFS export are described in `services/truenas/storage.yaml`
+`backup-pool/media` (quota 25 GiB since #743, 100 GiB before; recordsize 1M) and its NFS export are described in `services/truenas/storage.yaml`
 ([TrueNAS guide](truenas-metrics-alerts-and-apps-as-files.md)). Provider details and API privileges:
 [bpg/proxmox reference](../reference/external/bpg-proxmox-0-112-shared-nfs-storage-and-download-file.md).
 
@@ -127,7 +127,7 @@ Then on each of the five nodes (`make pve-media-storage-command` prints these li
 ssh root@192.168.0.10 'pvesm status --storage media; findmnt -no SOURCE,OPTIONS /mnt/pve/media; ls -d /mnt/pve/media/template/iso /mnt/pve/media/template/cache /mnt/pve/media/import'  # pve-management
 ```
 
-(and the same for .11, .12, .14, .16). Expected per node: `media  nfs  active  …` with the 100 GiB quota as total;
+(and the same for .11, .12, .14, .16). Expected per node: `media  nfs  active  …` with the 25 GiB quota as total;
 `192.168.0.13:/mnt/backup-pool/media` and options containing `vers=4.2`, `hard`, `timeo=600`, `retrans=2`; the three
 directories (Proxmox creates them when it activates the storage; if `import` is missing, `pvesm list media` once
 creates it). Then import, with the temporary grant: `make pve-media-storage-import` prints

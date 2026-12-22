@@ -27,7 +27,7 @@ API reference: [REF-garage-v2-admin-api](../reference/external/garage-v2-admin-a
 |---|---|---|
 | Garage, one node, replication factor 1 | TrueNAS app `garage`, 2 CPUs, 2 GiB | one copy of every object: **not resilient** |
 | Disk (since 2026-12-06) | pool `fast-pool`: one NVMe disk (1 TB, pve-core's former boot disk), a single-disk stripe | **one disk, not redundant**. Moved from `backup-pool` (USB) on 2026-12-06 (the old datasets there deleted on 2026-12-07). Its copy: hourly ZFS snapshots replicated to `backup-pool` (#720, [Backup and recovery](#backup-and-recovery)); **until the lead applies them, no copy exists** |
-| Data | `/mnt/fast-pool/garage/data` (dataset quota 120 GiB, TASK-065) | on `fast-pool` |
+| Data | `/mnt/fast-pool/garage/data` (refquota 120 GiB: a quota until #720, TASK-065) | on `fast-pool` |
 | Metadata (LMDB) | `/mnt/fast-pool/garage/meta` (quota 10 GiB) | fsync on; Garage's own snapshot every hour |
 | Metadata snapshots | `/mnt/fast-pool/garage/metadata-snapshots` (quota 1 GiB, #720; before: the app's volume in `fast-pool/ix-apps`) | Garage keeps the last two; inside the recursive ZFS snapshot of `fast-pool/garage`, so they travel to `backup-pool` with the rest |
 | Configuration file | the app's volume `config` | rewritten from the form at every start |
@@ -271,7 +271,7 @@ state: the metadata database (buckets, keys, object index, the node's identity a
 | Layer | What | Frequency, retention | Covers |
 |---|---|---|---|
 | ZFS snapshots on `fast-pool` | `fast-pool/garage` recursive (`data`, `meta`, `metadata-snapshots`): `garage-hourly-*`, `garage-daily-*` (`services/truenas/storage.yaml`) | every hour at :00, kept 48 h; every day at 00:30, kept 35 d | a deleted object, a bad consumer, a broken upgrade; **not** the disk |
-| Replica on `backup-pool` | `backup-pool/backups/garage/fast-pool-garage`, the replication `garage-to-backup-pool` (local, incremental, after each snapshot) | its own retention: 48 h, the daily snapshots 35 d | the loss of `fast-pool`'s disk |
+| Replica on `backup-pool` | `backup-pool/backups/garage/fast-pool-garage`, the replication `garage-to-backup-pool` (local, incremental, after each snapshot), its guard | its own retention: 48 h, the daily snapshots 35 d | designed for the loss of `fast-pool`'s disk: not shown until the restore exercise passes |
 | Garage's metadata snapshots | `metadata-snapshots` (hourly, the last two) | inside both layers above | a database that does not open |
 
 - **Consistency, established**: zettarepl takes `zfs snapshot -r fast-pool/garage@…`, and OpenZFS creates recursive
@@ -286,20 +286,26 @@ state: the metadata database (buckets, keys, object index, the node's identity a
   rather than wipe the replica), no full `-R` stream, the source's snapshots held until sent, and a retention
   independent of the source's: an old snapshot deleted on `fast-pool`, or the whole dataset, lives on in the replica
   for its own 48 h or 35 d. The tool refuses any other value (`scripts/truenas-storage.py`, `UNSAFE`).
-- **What they do not protect: a rollback or a deletion of the newest snapshots on `fast-pool`.** Every receive is
-  forced (`zfs recv -F`). A forced incremental receive destroys the replica's snapshots newer than the base it starts
-  from, which is the newest snapshot both sides share. So the run after a recursive rollback of `fast-pool/garage` to
-  10:00, or after deleting 11:00 and 12:00 by hand, destroys the replica's 11:00 and 12:00 too. Verified in OpenZFS's
-  receive code and zettarepl 25.10.7, which does not check for this first
+- **What no option protects, and the guard that does: a rollback or a deletion of the newest snapshots on
+  `fast-pool`.** Every receive is forced (`zfs recv -F`). A forced incremental receive destroys the replica's snapshots
+  newer than the base it starts from, which is the newest snapshot both sides share. Unguarded, the run after a
+  recursive rollback of `fast-pool/garage` to 10:00, or after deleting 11:00 and 12:00 by hand, would destroy the
+  replica's 11:00 and 12:00 too. Verified in OpenZFS's receive code and zettarepl 25.10.7, which does not check for
+  this first
   ([REF](../reference/external/truenas-25-10-periodic-snapshot-and-replication-tasks.md#behaviour-the-tool-relies-on)).
-  The protection is a ZFS user hold. A held snapshot cannot be destroyed: that receive then fails
-  (`TrueNASReplicationFailed`) instead of destroying anything, and retention skips the held snapshot. TrueNAS places
-  no hold by itself, so the procedure below ("Before a rollback") is required. A standing hold, for example a
-  scheduled job holding the newest daily snapshot, would need a job with a TrueNAS write key: a decision for the lead,
-  not part of #720. `TrueNASReplicaSnapshotsDropped` (critical) reports a loss after the fact.
-- **RPO**: about **1 h 15** from `backup-pool` after the loss of `fast-pool` (the newest copy is at most one hour plus
-  the replication's run old; `TrueNASReplicaStale` fires at two hours); about one hour for anything a snapshot on
-  `fast-pool` can repair.
+  A ZFS user hold stops it: a held snapshot cannot be destroyed, so that receive fails and destroys nothing. The
+  storage file therefore gives the replication a **guard**: a cron job on TrueNAS (as root, every 5 minutes, created
+  and corrected by `make truenas-storage-apply`) that keeps the hold `homelab-iac-guard` on the newest snapshot of
+  each dataset of the replica and releases it from the older ones (`scripts/truenas-storage.py guard-command` prints
+  its command). After a rollback or such a deletion the replication **stops and reports** (`TrueNASReplicationFailed`,
+  then `TrueNASReplicaStale`), and the replica keeps every copy until the operator decides ("Before a rollback").
+  `TrueNASReplicaUnguarded` (critical) fires when a newest copy has gone unheld for 30 minutes;
+  `TrueNASReplicaSnapshotsDropped` (critical) still reports a loss after the fact. The guard runs as root because
+  only root can place ZFS holds on TrueNAS (no API key is involved); it releases only its own tag and removes nothing.
+  What each failure does: the table "Failures" below, and the offline scenarios in `tests/truenas-storage.py`.
+- **RPO** (designed; not shown until the restore exercise passes): about **1 h 15** from `backup-pool` after the loss
+  of `fast-pool` (the newest copy is at most one hour plus the replication's run old; `TrueNASReplicaStale` fires at
+  two hours); about one hour for anything a snapshot on `fast-pool` can repair.
 - **RTO** (estimated, not measured): once the disk is replaced, the copy back of what Garage holds (USB speed: minutes
   per 10 GiB), the app's reinstallation and the checks: one to two hours. The restore exercise measures the restore
   from a clone, not the copy back.
@@ -313,46 +319,79 @@ state: the metadata database (buckets, keys, object index, the node's identity a
   of the metadata database every hour on `metadata-snapshots` (about 83 kept), and everything the replication holds
   while it fails. They take room from `fast-pool` itself instead (`TrueNASPoolFilling`), and `GarageAlmostFull`
   watches the room under each refquota. Applying the file removes the quotas set before #720: raising a ceiling is
-  never refused.
-- **Room on `backup-pool`**: the replica's parent `backup-pool/backups/garage` holds 20 GiB, provisional until the
-  capacity budget (#733); `TrueNASQuotaFilling` warns at 80 %. The replica holds what Garage holds (3.6 GiB in
+  never refused. The safeguard removed, and why (the operator asked for it in writing, #720): the quota of 120 GiB on
+  `data` and 10 GiB on `meta`. What stays is the same figure as refquota, so Garage's own writes are capped exactly as
+  before. What is no longer capped per dataset is the room the snapshots take, bounded instead by their retention,
+  by `fast-pool`'s capacity and by two alerts (`TrueNASSnapshotSpaceLarge`, `TrueNASPoolFilling`).
+- **Room on `backup-pool`**: the replica's parent `backup-pool/backups/garage` holds 25 GiB (the operator's decision
+  on #743: the repository grew 0.33 GiB a day); `TrueNASQuotaFilling` warns at 80 %. The replica holds what Garage holds (3.6 GiB in
   2026-12) plus what was written and deleted within 35 days. PostgreSQL's repository is most of that: each weekly full
   backup of size F stays pinned 35 days after it expires, about 5 x F, plus the WAL of those days. **Before the
   apply** the lead reads the repository's size (`make postgresql-backup-info`). If 5 x F and the WAL do not fit in
-  about 15 GiB, the quota is raised (a decision under #733) before the replication starts. When the quota fills, the
+  about 20 GiB, the quota is raised (a decision) before the replication starts. When the quota fills, the
   receive fails (`TrueNASReplicationFailed`): raise the quota in the storage file; never shorten the retention under
-  pressure without a decision. Held snapshots never expire (`TrueNASReplicaHeld` after three days).
+  pressure without a decision. Held snapshots never expire (`TrueNASReplicaHeld` after three days; the guard's one
+  newest copy per dataset is not counted).
+
+### Failures: what reaches production Garage
+
+A backup failure never stops Garage: no limit that counts snapshots or the replica sits on Garage's live datasets.
+
+| Failure | Production Garage | Seen by | What to do |
+|---|---|---|---|
+| The replication fails (`backup-pool` full, suspended, unplugged; a bug) | unaffected; the source keeps the snapshots not yet sent (`hold_pending_snapshots`), on `fast-pool` | `TrueNASReplicationFailed`, `TrueNASReplicaStale` (2 h) | repair the destination; the next run sends the backlog |
+| That failure lasts days | still unaffected under its refquota; `fast-pool` fills with the held snapshots | `TrueNASSnapshotSpaceLarge` (snapshots over the refquota and 10 GiB), `TrueNASPoolFilling` | repair the replication; if `fast-pool` nears full, the operator decides which source snapshots go (never the newest one the replica shares) |
+| A rollback or a deletion of the newest snapshots on `fast-pool` | as rolled back | `TrueNASReplicationFailed` (the guard's hold stops the receive) | "Before a rollback": the operator's decision |
+| The guard lapses (job disabled, failing) | unaffected | `TrueNASReplicaUnguarded` (30 min) | `make truenas-storage-plan`, then the apply |
+| Snapshot retention on `fast-pool` (48 h, 35 d) | none: only expired snapshots go, and snapshots never count against the refquota | `TrueNASSnapshotTaskFailed`, `TrueNASSnapshotStale` | repair the task |
+| Garage's data reaches its refquota | writes refused, Garage's own limit as with the quota before #720 | `GarageAlmostFull` (under 15 % free) | raise the refquota in the storage file |
+| The replica's quota fills | unaffected | `TrueNASQuotaFilling` (80 %), then `TrueNASReplicationFailed` | raise the quota (a decision) |
+| A restore exercise's clone left behind | unaffected; one replica snapshot pinned | the exercise's non-zero exit | `make garage-restore-cleanup` the same day |
 
 ### Applying it (the lead)
 
-1. The repository's size first (`make postgresql-backup-info`, "Room on `backup-pool`" above): the 20 GiB must hold
-   about five full backups and their WAL, or the quota is raised by a decision before the apply.
+1. The repository's size first (`make postgresql-backup-info`, "Room on `backup-pool`" above): the 25 GiB must hold
+   about five full backups and their WAL, or the quota is raised by a decision before the apply. The media's
+   consumption too (#743 lowers its quota to 25 GiB; the tool refuses a quota below what is used).
 2. `make truenas-storage-plan` (store path `/truenas`): it shows `fast-pool/garage/metadata-snapshots` and
-   `backup-pool/backups/garage` to create, on `data` and `meta` the quota removed and the refquota set, the eight
-   snapshot tasks and the replication; nothing else changes. Then
+   `backup-pool/backups/garage` to create, on `data` and `meta` the quota removed and the refquota set, the media's
+   quota lowered, the eight snapshot tasks, the replication and its guard (a cron job); nothing else changes. Then
    `make truenas-storage-apply TRUENAS_STORAGE_APPROVED=yes`.
 3. Garage's metadata snapshots on their dataset, hourly: `make truenas-plan TRUENAS_APPS=garage`, then the apply.
    **This restarts Garage**: every S3 client waits for it (a minute or two), PostgreSQL's WAL archiving included
    (`archive-push` retries; the asynchronous queue absorbs it; `PostgreSQLWALArchiveWaiting` may fire briefly), and
    OpenProject's and Penpot's uploads. The old metadata snapshots stay in the app's volume until TrueNAS removes it.
-4. After the next hour: `TrueNASReplicaStale` silent, the replica holding a `garage-hourly-*` snapshot; then the
-   restore exercise.
+4. After the next hour: `TrueNASReplicaStale` and `TrueNASReplicaUnguarded` silent, the replica holding a
+   `garage-hourly-*` snapshot with the guard's hold; then the guard's live check (below) and the restore exercise.
 
 ### Restore exercise
 
-`make garage-restore-exercise` (the Makefile's comment gives every step): a clone of the newest replicated snapshot
-on `backup-pool`, never the live datasets, the replica itself or a live key, mounted on a disposable VM; Garage
-v2.6.0 started there from it with a throwaway RPC secret and admin token, every port on 127.0.0.1 (with another RPC
-secret the live node refuses any handshake, and the copied peer list is removed); then the check: node id and layout
-as live, every bucket, key and grant as live (a live one created after the snapshot excepted), up to five objects per
-bucket read whole, size and MD5 against the ETag. With `GARAGE_RESTORE_POSTGRESQL=yes` (#718) the PostgreSQL restore
-drill runs next in the same VM against the restored Garage, with the read-only key's restored copy, recovered to the
-snapshot's time minus 45 minutes: PostgreSQL as after the loss of `fast-pool`. Always, pass or fail, the throwaway
-Garage, the NFS shares and the clones are removed.
+`make garage-restore-exercise` (the Makefile's comment gives every step) reads **nothing live**: neither the live
+Garage nor the original pgBackRest repository nor the primary. A clone of the newest replicated snapshot on
+`backup-pool` (never the live datasets, the replica itself or a live key) is mounted on a disposable VM. Garage v2.6.0
+is started there from it with a throwaway RPC secret and admin token, every port on 127.0.0.1 (with another RPC
+secret the live node refuses any handshake, and the copied peer list is removed). Then the check, against Git and
+against itself:
+- the node is its own layout's one role, with the zone and capacity of `services/garage/buckets.yaml`;
+- every bucket the file declares is there by its alias, with the declared grants (by key name) and quota, and every
+  declared key by its name (what the restore holds beyond the file is listed);
+- up to five objects per bucket are read whole: size, and MD5 against the ETag.
+
+With `GARAGE_RESTORE_POSTGRESQL=yes` (#718) the PostgreSQL restore drill runs next in the same VM, in restored mode.
+Its repository is the restored Garage alone: Make passes no cluster inventory, and the playbook refuses any other
+repository. pgBackRest chooses the backup from the restored repository (`pgbackrest-run drill-choose`) and recovers to
+the snapshot's time minus 45 minutes. The restored copy must hold at least the marker row the backup names. Always,
+pass or fail, the throwaway Garage, the NFS shares and the clones are removed. `GARAGE_RESTORE_COMPARE_LIVE=yes` adds
+a comparison with the live Garage (store path `/garage`), reported apart and never needed for a pass.
+
+The exports, least privilege (#720): each clone is exported to the one VM's address, by a new share of the clone
+alone. No user is mapped, so the VM's root is nobody to the NAS (root squashing stays on). `meta` and
+`metadata-snapshots` are read-only, and every read of a clone is made as uid 568, the files' owner. No production
+export is touched or widened.
 
 ```sh
 make disposable-vm-up DISPOSABLE_NAME=lab-disp-01 DISPOSABLE_SIZE=medium
-# store paths /truenas, /garage and /postgresql in the environment
+# store paths /truenas and /postgresql in the environment (/garage only with GARAGE_RESTORE_COMPARE_LIVE=yes)
 make garage-restore-exercise GARAGE_RESTORE_APPROVED=yes DISPOSABLE_NAME=lab-disp-01 GARAGE_RESTORE_POSTGRESQL=yes
 make disposable-vm-down DISPOSABLE_NAME=lab-disp-01
 ```
@@ -366,12 +405,20 @@ restored node only. The check fails if a bucket lists objects of which none coul
 while it counts objects, or if no object at all was verified by MD5 (multipart uploads are checked by size and a
 whole read only).
 
-**What it rehearses, and what it does not**: it rehearses the path from the replica alone: a clone of `backup-pool`,
-a Garage started from nothing but the copied files, and pgBackRest restoring PostgreSQL from that Garage. That is the
-path after the loss of `fast-pool`. Its expectations come from live systems, because they are what proves the copy
-right: the live Garage's buckets, keys and grants, and for the drill, the backup to restore and its marker row, read
-on the production primary from the live repository (`drill-expect`). After a real loss neither exists. The backup is
-then chosen from the restored repository (`pgbackrest info` against the restored Garage) and nothing is compared.
+**What it shows**: the path after the loss of `fast-pool`, from the replica alone. It ends with one `RECOVERY` line
+per kind of data, saying whether what the replica holds sufficed in this run (`NOT SHOWN` where it did not). Until a
+run has passed, nothing in this guide claims recovery from the loss of `fast-pool`.
+
+| Kind of data | In the replica | Shown by |
+|---|---|---|
+| Object data | the data blocks (`data`) | sampled objects read whole, MD5 against the ETag |
+| Object metadata | the metadata database (`meta`; `metadata-snapshots` as fallback) | the node opens it, names itself, lists every declared bucket |
+| Bucket configuration | in the metadata; declared in Git too | aliases and quotas as `services/garage/buckets.yaml` |
+| Access configuration | keys (id and secret) and grants, in the metadata | declared keys and grants found; the drill's read-only key authenticates against the restore |
+| Credentials and recovery material | none needed | the node runs on throwaway secrets; pgBackRest's passphrase and key come from `/postgresql` (store or recovery bundle) |
+| The PostgreSQL repository | the bucket `doku-pg-backup` | step 3: a backup chosen from it and restored |
+| The archived WAL needed | the same bucket | step 3: recovery reaches its target time (PostgreSQL stops with an error otherwise) |
+| Application assets | `openproject-attachments`, `penpot-assets` | their objects read like the others |
 
 A clone pins its origin snapshot on the replica. Retention cannot delete that snapshot (zettarepl logs it as cloned
 and goes on), and its space stays taken for as long as the clone exists. The cleanup always removes the clones; if it
@@ -381,8 +428,8 @@ snapshot, each check line, the drill's result and the times.
 
 ### Before a rollback or a snapshot deletion on `fast-pool`
 
-Either one makes the replication's next run destroy the replica's copies of the snapshots that are gone (above). In
-order:
+Either one would make the replication's next run destroy the replica's copies of the snapshots that are gone
+(above). The guard stops that run instead, so nothing is lost silently. The decision stays the operator's. In order:
 
 1. **Prefer a clone to a rollback.** A deleted or overwritten object comes back from a clone of the snapshot through a
    throwaway Garage (the exercise's way), which touches neither `fast-pool/garage` nor the replica. A rollback brings
@@ -390,14 +437,42 @@ order:
 2. Disable the replication `garage-to-backup-pool` (TrueNAS → Data Protection → Replication Tasks; the next
    `make truenas-storage-plan` shows it disabled, and applying the file enables it again).
 3. `make garage-replica-hold GARAGE_REPLICA_APPROVED=yes` (store path `/truenas`): a hold on every snapshot of the
-   replica and its children.
+   replica and its children. The guard holds only the newest of each dataset; the hourly copies would otherwise
+   expire after 48 h while the decision is pending.
 4. Roll back or delete on `fast-pool` (the operator's decision).
 5. Enable the replication again. While the replica holds snapshots newer than the source's newest, every run fails
-   (`TrueNASReplicationFailed`; `TrueNASReplicaStale` after two hours). Those copies are the state the rollback
-   discarded. Keep them as long as they may be needed. To keep one for longer, copy it first with a one-time local
-   replication into its own dataset under `backup-pool/backups/garage` (the quota counts it). Then
-   `make garage-replica-release GARAGE_REPLICA_APPROVED=yes`: the next run destroys them and continues from the
-   rollback point.
+   (`TrueNASReplicationFailed`; `TrueNASReplicaStale` after two hours) and removes nothing. Those copies are the state
+   the rollback discarded. Keep them as long as they may be needed. To keep one for longer, copy it first with a
+   one-time local replication into its own dataset under `backup-pool/backups/garage` (the quota counts it).
+6. Only when the operator accepts losing them: disable the guard (TrueNAS → System → Advanced Settings → Cron Jobs,
+   `homelab-iac replica guard: garage-to-backup-pool`), then `make garage-replica-release GARAGE_REPLICA_APPROVED=yes`
+   (every hold goes, the guard's too), then run the replication once (Run Now): it destroys the newer copies and
+   continues from the rollback point. Then `make truenas-storage-plan` shows the guard disabled, and
+   `make truenas-storage-apply TRUENAS_STORAGE_APPROVED=yes` enables it again.
+
+### Live check of the guard (the lead, on a scratch pair)
+
+What `tests/truenas-storage.py` shows offline is the guard's command and a model of the receive. That zettarepl and
+ZFS behave as the model says is checked once on TrueNAS, on scratch datasets, **never on Garage's**. Record each
+step's output on the work package.
+
+1. Create `fast-pool/scratch-guard` with a child `data`, and `backup-pool/scratch-guard` (quota 1 GiB) by hand. Add a
+   replication `scratch-guard` with the tool's options (push, local, recursive, naming schema
+   `scratch-%Y-%m-%d_%H-%M`, read-only REQUIRE, never from scratch, custom retention 1 day, hold pending snapshots, no
+   schedule) into `backup-pool/scratch-guard/fast-pool-scratch-guard`. Add a cron job `homelab-iac replica guard:
+   scratch` as root, its command printed by
+   `scripts/truenas-storage.py guard-command backup-pool/scratch-guard/fast-pool-scratch-guard`. The storage plan
+   lists it and leaves it alone.
+2. Two recursive snapshots by hand (`scratch-…` names), run the replication, run the cron job: on the replica, the
+   newest snapshot of each dataset carries `homelab-iac-guard` (Datasets → Snapshots, or `zfs holds` in the shell).
+3. A third snapshot, replicate, run the cron job: the hold moves to the third; the second's is released.
+4. Roll the source back recursively to the second snapshot, then run the replication: **it fails** (the held
+   snapshot is busy), and the replica still holds the third. Run it again: the same.
+5. Delete every snapshot of the source, take a new one, run: it fails (no incremental base); nothing changes on the
+   replica.
+6. Disable the cron job, release the replica's holds, run the replication after a new snapshot that follows the
+   second: it succeeds and the third is gone from the replica. This is the operator's step 6 above.
+7. Remove the scratch replication, cron job and datasets by hand.
 
 ### Recovery
 
@@ -419,9 +494,10 @@ order:
 - **Lost `fast-pool` disk** (the operator decides each step; nothing here runs by itself):
   1. **First, within 48 hours: stop the replica's retention.** Disable the replication `garage-to-backup-pool` in
      TrueNAS, then run `make garage-replica-hold GARAGE_REPLICA_APPROVED=yes`. The replica's retention keeps counting
-     after the source is lost: each hourly snapshot expires 48 h after its time and each daily one after 35 days. If
-     nobody acts for two days, the newest point left is the last daily snapshot, up to a day older than the newest
-     hourly one. The newest replicated snapshot is the restore point.
+     after the source is lost: each hourly snapshot expires 48 h after its time and each daily one after 35 days. The
+     guard keeps the newest copy of each dataset whatever happens; the hold keeps the others, so that an earlier point
+     stays available if the newest turns out damaged. The newest replicated snapshot is the restore point. This
+     procedure is designed; the restore exercise shows its restore path, not the copy back.
   2. New disk, pool `fast-pool` recreated, then the storage file applied **without** `fast-pool/garage` and its
      children (they come back from the replica; an empty dataset there would be in the way).
   3. Copy the replica back: a one-time local replication in TrueNAS (Data Protection → Replication Tasks, or the
@@ -470,9 +546,11 @@ values: the consumers' S3 keys live in the metadata and keep working.
   and `TrueNASSnapshotTasksMissing` (declared in the storage file, absent on TrueNAS: both fire until it is applied),
   `TrueNASProtectionUnread` (the exporter cannot read them; its other series are still served),
   `TrueNASReplicaSnapshotsDropped` (critical: more than three fewer snapshots on the replica than in the last three
-  hours, a forced receive after a rollback or a deletion), `TrueNASReplicaHeld` (snapshots held for three days: release
-  them once the rollback or recovery is over), `TrueNASQuotaFilling` / `TrueNASQuotaNearlyFull` on
-  `backup-pool/backups/garage`. Garage's live datasets have a refquota, not a quota: `GarageAlmostFull` watches them.
+  hours, a forced receive after a rollback or a deletion), `TrueNASReplicaUnguarded` (critical: a newest copy without
+  the guard's hold for 30 minutes), `TrueNASReplicaHeld` (holds other than the guard's for three days: release them
+  once the rollback or recovery is over), `TrueNASQuotaFilling` / `TrueNASQuotaNearlyFull` on
+  `backup-pool/backups/garage`. Garage's live datasets have a refquota, not a quota: `GarageAlmostFull` watches their
+  room, `TrueNASSnapshotSpaceLarge` their snapshots (more than the refquota and over 10 GiB).
 
 ## Verification
 
