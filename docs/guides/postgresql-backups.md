@@ -12,13 +12,13 @@ tags:
 - garage
 - recovery
 editor: markdown
-date: '2026-12-20T00:00:00.000Z'
+date: '2026-12-21T00:00:00.000Z'
 dateCreated: '2026-12-05T00:00:00.000Z'
 ---
 
 # PostgreSQL backups
 
-> **ID:** GUIDE-postgresql-backups · **Type:** guide · **Status:** current · **Updated:** 2026-12-20 · **Source:** Homelab/homelab-iac · commit [cd3cb1285919](https://git.doku-lab.net/Homelab/homelab-iac/src/commit/cd3cb1285919093811a16db6abaf6963f98b4fe0/docs/guides/postgresql-backups.md) · `docs/guides/postgresql-backups.md` · [on main](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/docs/guides/postgresql-backups.md)
+> **ID:** GUIDE-postgresql-backups · **Type:** guide · **Status:** current · **Updated:** 2026-12-21 · **Source:** Homelab/homelab-iac · commit [7d86d46e7a4d](https://git.doku-lab.net/Homelab/homelab-iac/src/commit/7d86d46e7a4da4e2d087f47accee570d9364f069/docs/guides/postgresql-backups.md) · `docs/guides/postgresql-backups.md` · [on main](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/docs/guides/postgresql-backups.md)
 >
 > **Related:** [TASK-070 — Backup and recovery integration: PostgreSQL, Plane, Forgejo, Phase, Authentik, Vaultwarden, NetBox, state](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/tasks/TASK-070-backup-and-recovery-integration-postgresql-plane-forgejo-pha.md) · [ADR-015: PostgreSQL runs on three Patroni VMs outside k3s](/docs/decisions/adr-015-postgresql-runs-on-three-patroni-vms-outside-k3s) · [ADR-023: data services — PostgreSQL first, Garage for S3, central caches and brokers, explicit exceptions](/docs/decisions/adr-023-data-services-postgresql-first-on-the-shared-cluster-garage) · [ADR-024: Proxmox Backup Server on TrueNAS, client-side encryption, the cluster side as a controlled operation](/docs/decisions/adr-024-backups-go-to-proxmox-backup-server-on-truenas-without-clien) · [ADR-004: Secrets — Phase at runtime, SOPS + age for bootstrap](/docs/decisions/adr-004-secrets-phase-runtime-sops-bootstrap) · [ADR-012: External NVMe-backed Kubernetes storage, TrueNAS for backups, Ceph later](/docs/decisions/adr-012-external-nvme-storage-truenas-backups) · [Backup and recovery](/docs/architecture/backup-and-recovery) · [Garage](/docs/guides/garage) · [pgBackRest 2.60: S3 repository on Garage, encryption and Patroni](/docs/reference/external/pgbackrest-2-60-s3-repository-on-garage-encryption-and-patro)
 
@@ -142,13 +142,18 @@ failover changes nothing):
 | Alert | Fires when |
 |---|---|
 | `PostgreSQLBackupTooOld` | the newest backup ended more than 36 hours ago, for an hour (37 h after the last one) |
+| `PostgreSQLFullBackupTooOld` | the newest full backup ended more than 8 days ago, for an hour (the Sunday full missed; #722) |
+| `PostgreSQLDifferentialBackupTooOld` | the newest differential ended more than 2 days ago, for an hour (two daily runs missed; #722) |
 | `PostgreSQLBackupNeverCompleted` | the repository is readable and has held no backup for 36 hours |
 | `PostgreSQLBackupChecksumErrors` (critical) | a backup in the repository found invalid page checksums: pgBackRest completes such a backup with exit 0, the run reports it as FAILED (damaged data on the primary) |
-| `PostgreSQLBackupRepositoryUnreadable` | no member can read the repository for an hour (Garage, key, passphrase) |
+| `PostgreSQLBackupRepositoryUnreadable` | no member can read the repository for 30 minutes (Garage, key, passphrase) |
 | `PostgreSQLWALArchiveFailing` (critical) | the primary's last archive attempt failed, for 15 minutes |
-| `PostgreSQLWALArchiveStale` | nothing archived for two hours |
+| `PostgreSQLWALArchiveStale` | nothing archived for 45 minutes (three `archive_timeout` periods), for 15 minutes |
 | `PostgreSQLWALDropped` (critical) | pgBackRest logged a drop, the archived segment advanced while the repository was unreadable, or the repository lags behind what PostgreSQL counts as archived; held until a backup that started after the last drop (see below) |
 | `PostgreSQLWALArchiveQueueFilling` | WAL waiting to be archived reached 75 % of `archive-push-queue-max` (3 GiB of 4): act before pgBackRest drops it |
+| `PostgreSQLWALArchiveWaiting` | 4 segments or more wait on the primary (`.ready` files, `pgbackrest_archive_ready_segments`) for 10 minutes: a push that stalls, long before the queue fills |
+| `PostgreSQLWALSegmentsMissing` (critical) | the repository's own listing lacks segments on a timeline, between the oldest backup's start and the newest segment held ("Missing segments" below) |
+| `PostgreSQLWALArchiveUnlisted` | the primary could not list the repository's WAL archive for an hour: `PostgreSQLWALSegmentsMissing` cannot fire |
 | `PostgreSQLWALArchiveRetrying` | any failed archive attempt in six hours, even one that later succeeded |
 | `PostgreSQLWALArchiveUnreported` (critical) | WAL archiving configured (every member exports `pgbackrest_wal_archiving_expected 1`) and no member reports the archiver for 30 minutes: the primary's metrics or Alloy are broken, or it runs without archiving (promoted with `archive_mode` still pending a restart). A switchover moves the series within one metrics run. It also fires when `postgresql_wal_archive` is "pgbackrest" and the rolling restart that turns `archive_mode` on is left for more than 30 minutes, and when archiving is switched to "retiring" by `make postgresql-configure` alone: the expectation comes from the backup role, so run `make postgresql-backup-configure` too ("Before the drop") |
 | `PostgreSQLBackupUnobserved` | members that reported in the last seven days stopped for an hour, or the file is no longer rewritten (timer, Alloy, the textfile collector); silent before the first report |
@@ -238,6 +243,22 @@ and `/var/log/pgbackrest/doku-pg-archive-push-async.log` on the primary say whic
 recovery is possible to the end of an existing backup, not to a point between them past the gap. The record is on the
 member that was primary when it was seen, and stays there after a failover: every member reads its own logs and clears
 its record only after such a backup.
+
+### Missing segments
+
+The metrics run on the primary also lists the repository's WAL archive (`pgbackrest repo-ls --recurse` of
+`archive/doku-pg/<current archive id>`: read only, nothing expired or deleted) and exports, per timeline, the segments
+missing from the span recovery needs (`pgbackrest_archive_missing_segments{timeline}`; #722). The span starts at the
+oldest good backup's start segment on its timeline; a later timeline starts at its first segment or where the previous
+one ended (its `.partial`), whichever is lower, so a hole at a promotion is seen and a branch from an older point is
+not one; each ends at its newest segment, or before its `.partial`. Older timelines and segments are left out (expire
+removes them). It proves that the segments are there, not what they hold; the restore drill reads them. On the Backups
+dashboard: failed archive pushes per hour (`increase(pgbackrest_archive_failed_count[1h])`, not pg_stat_archiver's
+cumulative count), segments waiting, segments missing.
+
+When `PostgreSQLWALSegmentsMissing` fires: the hole is what `PostgreSQLWALDropped` would show had it been seen at the
+time (the same repair: the cause, then a full backup at once); `pgbackrest repo-ls --recurse archive/doku-pg/<id>`
+on a member names the segments around it.
 
 ### A full bucket
 

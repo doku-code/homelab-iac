@@ -14,13 +14,13 @@ tags:
 - s3
 - backup
 editor: markdown
-date: '2026-12-05T00:00:00.000Z'
+date: '2026-12-21T00:00:00.000Z'
 dateCreated: '2026-12-05T00:00:00.000Z'
 ---
 
 # pgBackRest 2.60: S3 repository on Garage, encryption and Patroni
 
-> **ID:** REF-pgbackrest-2-60-s3-repository-on-garage-encryption-and-patro · **Type:** cli-reference · **Status:** current · **Updated:** 2026-12-05 · **Source:** Homelab/homelab-iac · commit [b5477ec9d0b1](https://git.doku-lab.net/Homelab/homelab-iac/src/commit/b5477ec9d0b13fe4194078202ed06de8db6d0343/docs/reference/external/pgbackrest-2-60-s3-repository-on-garage-encryption-and-patro.md) · `docs/reference/external/pgbackrest-2-60-s3-repository-on-garage-encryption-and-patro.md` · [on main](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/docs/reference/external/pgbackrest-2-60-s3-repository-on-garage-encryption-and-patro.md)
+> **ID:** REF-pgbackrest-2-60-s3-repository-on-garage-encryption-and-patro · **Type:** cli-reference · **Status:** current · **Updated:** 2026-12-21 · **Source:** Homelab/homelab-iac · commit [7d86d46e7a4d](https://git.doku-lab.net/Homelab/homelab-iac/src/commit/7d86d46e7a4da4e2d087f47accee570d9364f069/docs/reference/external/pgbackrest-2-60-s3-repository-on-garage-encryption-and-patro.md) · `docs/reference/external/pgbackrest-2-60-s3-repository-on-garage-encryption-and-patro.md` · [on main](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/docs/reference/external/pgbackrest-2-60-s3-repository-on-garage-encryption-and-patro.md)
 >
 > **Related:** [TASK-070 — Backup and recovery integration: PostgreSQL, Plane, Forgejo, Phase, Authentik, Vaultwarden, NetBox, state](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/tasks/TASK-070-backup-and-recovery-integration-postgresql-plane-forgejo-pha.md) · [M023 — P0 storage: backup-pool, Proxmox Backup Server, shared installation media, Garage and centralized data services](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/milestones/M023-p0-storage-backup-pool-proxmox-backup-server-shared-installa.md)
 
@@ -50,6 +50,7 @@ gives the repository priority 100, so the role installs the exact version (`pgba
 | <code>pgbackrest &#45;&#45;stanza&#61;doku&#45;pg &#45;&#45;type&#61;full&#124;diff &#45;&#45;annotation&#61;marker&#61;&#60;id&#62; backup</code> | a backup; a diff with no full in the repository becomes a full | `expire-auto` (default on) expires after a successful backup \[verified: configuration.html\]; `annotation` is a hash option of `backup` (and `annotate`), repeatable `key=value`, "always appear\[s\] in the JSON output" of `info` as `annotation: {key: value}` \[verified: source 2.60.1 `build/config.yaml`, `doc/xml/reference.xml`, `src/command/info/info.c`\] |
 | `pgbackrest --stanza=doku-pg archive-push %p` | PostgreSQL's `archive_command` | with `archive-async=y` segments go through `spool-path` \[verified: configuration.html\] |
 | `pgbackrest --stanza=doku-pg --output=json info` | the repository: stanzas, backups, WAL range | `text` or `json` \[verified: command.html\] |
+| `pgbackrest --recurse --output=text repo-ls archive/doku-pg/<archive id>` | read only: the WAL archive's objects (`pgbackrest-run metrics`, the missing-segment figure, #722) | at most one path, relative to the repository path; text output is one name per line, `.` omitted for a path; with `--recurse` the names carry the partial path (`<timeline+log id>/<segment>[.partial]-<sha1>.zst`, `<timeline>.history`, `<segment>.<offset>.backup`); `--output=json` is one object keyed by name, starting with `"."`, each <code>&#123;&#34;type&#34;&#58; &#34;file&#124;path&#124;link&#124;special&#34;&#44; &#34;size&#34;&#44; &#34;time&#34;&#125;</code>; `--filter` takes a regular expression, `--sort` an order \[verified: source 2.60.1 `src/command/repo/ls.c`\] |
 | `pgbackrest --stanza=doku-pg restore` | restore into `pg1-path` | options below \[verified: command.html\] |
 
 Restore options the drill uses \[verified: command.html\]:
@@ -70,7 +71,8 @@ backups, 3 missing stanza data, 4 mixed, 5 database mismatch, 6 backup missing, 
 history: `id` such as `18-1`, `database.id`, `min`/`max`, the oldest and newest WAL segment in the repository, null when
 none), and `backup[]` with `label`, `type` (`full`/`diff`/`incr`), `timestamp.start`/`timestamp.stop` (epoch seconds),
 `info.size` (database bytes), `info.repository.delta` (`info.repository.size` is absent when block incremental keeps a
-size map), `annotation` (when given) and `error`, present when known: true when a file of the backup has a page checksum
+size map), `archive.start`/`archive.stop` (the backup's first and last WAL segment), `database.id` (the `archive[]` entry it
+belongs to), `annotation` (when given) and `error`, present when known: true when a file of the backup has a page checksum
 error. \[verified: source 2.60.1 `src/command/info/info.c`, `src/info/infoBackup.c`; the first real output is still the
 lead's to read\]
 

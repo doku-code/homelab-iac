@@ -11,13 +11,13 @@ tags:
 - proxmox
 - recovery
 editor: markdown
-date: '2026-12-08T00:00:00.000Z'
+date: '2026-12-21T00:00:00.000Z'
 dateCreated: '2026-12-04T00:00:00.000Z'
 ---
 
 # Proxmox Backup Server on TrueNAS
 
-> **ID:** GUIDE-proxmox-backup-server-on-truenas-install-configure-register · **Type:** guide · **Status:** current · **Updated:** 2026-12-08 · **Source:** Homelab/homelab-iac · commit [5b0a4dc129d8](https://git.doku-lab.net/Homelab/homelab-iac/src/commit/5b0a4dc129d858cc77f002f9fa1cbddaba9d4c78/docs/guides/proxmox-backup-server-on-truenas-install-configure-register.md) · `docs/guides/proxmox-backup-server-on-truenas-install-configure-register.md` · [on main](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/docs/guides/proxmox-backup-server-on-truenas-install-configure-register.md)
+> **ID:** GUIDE-proxmox-backup-server-on-truenas-install-configure-register · **Type:** guide · **Status:** current · **Updated:** 2026-12-21 · **Source:** Homelab/homelab-iac · commit [5467caa5eaf4](https://git.doku-lab.net/Homelab/homelab-iac/src/commit/5467caa5eaf429706067a9aec8d31546a3c39cd7/docs/guides/proxmox-backup-server-on-truenas-install-configure-register.md) · `docs/guides/proxmox-backup-server-on-truenas-install-configure-register.md` · [on main](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/docs/guides/proxmox-backup-server-on-truenas-install-configure-register.md)
 >
 > **Related:** [TASK-066 — Proxmox Backup Server on TrueNAS through IaC: datastore, retention, verification, Proxmox registration, restore test](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/tasks/TASK-066-proxmox-backup-server-on-truenas-through-iac-datastore-reten.md) · [TASK-065 — Storage foundation on backup-pool: datasets, zvols and quotas as code, capacity monitoring](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/tasks/TASK-065-storage-foundation-on-backup-pool-datasets-zvols-and-quotas.md) · [TASK-067 — Shared Proxmox installation media on TrueNAS NFS: storage on every node, audit and consolidation, consumers](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/tasks/TASK-067-shared-proxmox-installation-media-on-truenas-nfs-storage-on.md) · [TASK-058 — First operational workflow: provision a disposable Linux VM from one CLI](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/tasks/TASK-058-first-operational-workflow-provision-a-disposable-linux-vm-f.md) · [ADR-024: Proxmox Backup Server on TrueNAS, client-side encryption, the cluster side as a controlled operation](/docs/decisions/adr-024-backups-go-to-proxmox-backup-server-on-truenas-without-clien) · [ADR-004: Secrets — Phase at runtime, SOPS + age for bootstrap](/docs/decisions/adr-004-secrets-phase-runtime-sops-bootstrap) · [ADR-012: External NVMe-backed Kubernetes storage, TrueNAS for backups, Ceph later](/docs/decisions/adr-012-external-nvme-storage-truenas-backups) · [ADR-017: Authentik is the single sign-on of the platform, declared in Git, never a bootstrap dependency](/docs/decisions/adr-017-authentik-is-the-single-sign-on-of-the-platform-declared-in) · [ADR-020: recovery-critical services on their own guests outside k3s, behind an edge proxy pair](/docs/decisions/adr-020-recovery-critical-services-run-on-their-own-guests-outside-k) · [Proxmox Backup Server 4.2: unattended installation, proxmox-backup-manager and the cluster side](/docs/reference/external/proxmox-backup-server-4-2-unattended-installation-proxmox-ba) · [Adding a service](/docs/guides/adding-a-service) · [Disposable VM](/docs/guides/disposable-vm)
 
@@ -512,9 +512,10 @@ operator to choose:
 2. **exclude named guests** (`excluded` in `services/pbs/backup-jobs.yaml`, with the reason): the largest used share is
    pve-management's (74.9 GiB, VM 100 and VM 390 among them);
 3. **grow the zvol**: `backup-pool` has 899 GiB, 730 already reserved or capped (TASK-065), so at most about 169 GiB
-   more, which leaves the pool without headroom. Since 2026-12-06 Garage's datasets are on `fast-pool`: 600 GiB are
-   reserved or capped, about 299 GiB could be added once the kept copy `backup-pool/garage` is removed; the pool was
-   SUSPENDED after an I/O fault that day (cleared, scrub clean) and may fail again.
+   more, which leaves the pool without headroom. Since 2026-12-06 Garage's datasets are on `fast-pool` (their old copy
+   on `backup-pool` was deleted on 2026-12-07: no copy of Garage is kept there); what the pool promises now, with the
+   backup copies of #685, is in the [TrueNAS guide](/docs/guides/truenas-metrics-alerts-and-apps-as-files#storage-as-files). The
+   pool was SUSPENDED after an I/O fault on 2026-12-06 (cleared, scrub clean) and may fail again.
 
 The adjustments applied (2026-12-05):
 1. **keep-monthly 3 → 1** (`pbs_prune` in the role): about a third less stored (daily job 3.74 → 2.52 at 2 %/day);

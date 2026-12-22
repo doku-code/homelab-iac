@@ -12,7 +12,7 @@ dateCreated: '2026-11-27T00:00:00.000Z'
 
 # TrueNAS: metrics, alerts, apps and storage as files
 
-> **ID:** GUIDE-truenas-metrics-alerts-and-apps-as-files · **Type:** guide · **Status:** current · **Updated:** 2026-12-21 · **Source:** Homelab/homelab-iac · commit [a467056b7780](https://git.doku-lab.net/Homelab/homelab-iac/src/commit/a467056b778018be182c160d6b2a6ea3e5a01b13/docs/guides/truenas-metrics-alerts-and-apps-as-files.md) · `docs/guides/truenas-metrics-alerts-and-apps-as-files.md` · [on main](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/docs/guides/truenas-metrics-alerts-and-apps-as-files.md)
+> **ID:** GUIDE-truenas-metrics-alerts-and-apps-as-files · **Type:** guide · **Status:** current · **Updated:** 2026-12-21 · **Source:** Homelab/homelab-iac · commit [5467caa5eaf4](https://git.doku-lab.net/Homelab/homelab-iac/src/commit/5467caa5eaf429706067a9aec8d31546a3c39cd7/docs/guides/truenas-metrics-alerts-and-apps-as-files.md) · `docs/guides/truenas-metrics-alerts-and-apps-as-files.md` · [on main](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/docs/guides/truenas-metrics-alerts-and-apps-as-files.md)
 >
 > **Related:** [TASK-065 — Storage foundation on backup-pool: datasets, zvols and quotas as code, capacity monitoring](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/tasks/TASK-065-storage-foundation-on-backup-pool-datasets-zvols-and-quotas.md)
 
@@ -102,17 +102,16 @@ scripts/secrets.py run /truenas -- make truenas-storage-apply TRUENAS_STORAGE_AP
   parent exists nowhere. Any refusal stops the whole apply before the first change.
 - Growing a zvol or a quota, or raising a reservation, is an edit of the file and an apply.
 
-### Pools (2026-12-07)
+### Pools
 
-| Pool | Disk | Holds | Resilience |
-|---|---|---|---|
-| `tank` | 2 x 8 TB, mirror | Forgejo's repositories, Nextcloud's files, Plex's media | a mirror |
-| `fast-pool` | one NVMe disk, 1 TB (pve-core's former boot disk), single-disk stripe, 928 GiB | Garage, the PBS system disk, the apps' datasets (`fast-pool/apps/{forgejo,plex,nextcloud,qbit-vpn}`, Forgejo's and Nextcloud's bundled PostgreSQL included), Docker's apps volumes (`fast-pool/ix-apps`, Garage's configuration and metadata snapshots among them), the system dataset | **none**: one disk; a snapshot on it is on the same disk and is not a backup; nothing on it is backed up today |
-| `fastpool` | USB SSD, 1 TB | `fastpool/downloads` (SMB share, qBittorrent; NFS to the media stack) until that disk dies (operator) | none |
-| `backup-pool` | USB disk, 1 TB | PBS's datastore, the installation media | none (below) |
-| `boot-pool` | SATA SSD, 180 GB, alone since 2026-12-07 | TrueNAS itself | **none**: one disk ([recovery](#boot-disk-recovery)) |
+What each pool is for, its disk and what it holds today: the five-pool table in
+[data services](/docs/architecture/data-services#truenas-storage) (the operator's decision of 2026-12-21), the one
+authoritative table. `services/truenas/storage.yaml` names three of them under `pools` (`app-pool`, `backup-pool`,
+`fast-pool`): those are read and must exist; `boot-pool`, `tank` and `fastpool` (a USB SSD holding `fastpool/downloads`
+until that disk dies) are never read. `app-pool` (created on 2026-12-21 by a guarded one-off outside the file; LZ4, sync
+standard, no deduplication, autotrim off) holds no declared dataset: each move there is its own decision.
 
-`apps-pool` (the same SATA SSD) was destroyed on 2026-12-06 with the operator's go, the kept copies of the app data
+`apps-pool` (on the 180 GB SATA SSD that is now `boot-pool`) was destroyed on 2026-12-06 with the operator's go, the kept copies of the app data
 with it. The SSD then joined `boot-pool` as a mirror of the eUSB module for twenty minutes (resilver without error, one
 boot through the SSD's EFI entry), and the operator detached the eUSB module instead of keeping the mirror: TrueNAS
 25.10.7 booted twice from the SSD, the second time as the only member. The eUSB module is still in the NAS, in no pool,
@@ -151,16 +150,16 @@ back with the configuration:
 | `fast-pool/garage/meta` | dataset | quota 10 GiB | recordsize 16K (metadata database); on `backup-pool` until 2026-12-06 |
 | `fast-pool/vms/pbs-os` | zvol, reserved | 32 GiB | PBS system disk; on `apps-pool` (destroyed since) until 2026-12-06 |
 
-backup-pool (899 GiB usable) has 650 GiB reserved or capped (72 %), about 250 GiB free once the kept copy
-`backup-pool/garage` is removed. The test's bound is 75 % of the usable capacity promised (the operator's decision of
+backup-pool (899 GiB usable) has 650 GiB reserved or capped (72 %), about 250 GiB not promised. The test's bound is 75 % of the usable capacity promised (the operator's decision of
 2026-12-21, #726; two thirds before the backup copies; not raised further without another decision). The figures, kept
 apart: the disk is 1 TB (931 GiB); usable ZFS capacity 899 GiB; reservations 502 GiB (PBS's zvol, untouched); quotas
 150 GiB (media 100, Penpot's copy 50); promised 652 GiB (72.5 %); actually written 3 GiB; unpromised 247 GiB, of which
 about 22 GiB fits under the ceiling for further protection: the copies proposed by the audit (#716) do not fit and
 need their own sizing decision. Promised is not used: a quota is a ceiling. fast-pool (928 GiB) has 162 GiB capped or reserved by the file; the apps' datasets have
 no quota. The moves of 2026-12-06 were a snapshot and a one-time local replication with the properties kept, then
-`app.update` of the host paths. The old copy `backup-pool/garage*` (640 KiB) is not in the file and stays until the
-operator's word (removed by hand: the tool never deletes); `apps-pool`, with the other sources, is gone.
+`app.update` of the host paths. The old copy `backup-pool/garage*` (640 KiB) was deleted by the operator on
+2026-12-07 (by hand: the tool never deletes): there is no copy of Garage on `backup-pool`, and Garage and Forgejo have
+no backup today (decisions #737, #738). `apps-pool`, with the other sources, is gone.
 
 ### Failure domain: one USB disk
 

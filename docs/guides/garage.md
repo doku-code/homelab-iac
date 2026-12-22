@@ -10,13 +10,13 @@ tags:
 - truenas
 - data-services
 editor: markdown
-date: '2026-12-20T00:00:00.000Z'
+date: '2026-12-21T00:00:00.000Z'
 dateCreated: '2026-12-04T00:00:00.000Z'
 ---
 
 # Garage
 
-> **ID:** GUIDE-garage · **Type:** guide · **Status:** current · **Updated:** 2026-12-20 · **Source:** Homelab/homelab-iac · commit [cd3cb1285919](https://git.doku-lab.net/Homelab/homelab-iac/src/commit/cd3cb1285919093811a16db6abaf6963f98b4fe0/docs/guides/garage.md) · `docs/guides/garage.md` · [on main](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/docs/guides/garage.md)
+> **ID:** GUIDE-garage · **Type:** guide · **Status:** current · **Updated:** 2026-12-21 · **Source:** Homelab/homelab-iac · commit [5467caa5eaf4](https://git.doku-lab.net/Homelab/homelab-iac/src/commit/5467caa5eaf429706067a9aec8d31546a3c39cd7/docs/guides/garage.md) · `docs/guides/garage.md` · [on main](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/docs/guides/garage.md)
 >
 > **Related:** [TASK-068 — Garage on TrueNAS: s3.doku-lab.net, scoped buckets and keys, compatibility and negative-access tests](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/tasks/TASK-068-garage-on-truenas-s3-doku-lab-net-scoped-buckets-and-keys-co.md) · [TASK-065 — Storage foundation on backup-pool: datasets, zvols and quotas as code, capacity monitoring](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/tasks/TASK-065-storage-foundation-on-backup-pool-datasets-zvols-and-quotas.md) · [TASK-070 — Backup and recovery integration: PostgreSQL, Plane, Forgejo, Phase, Authentik, Vaultwarden, NetBox, state](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/tasks/TASK-070-backup-and-recovery-integration-postgresql-plane-forgejo-pha.md) · [TASK-071 — Object-storage consolidation: Plane's bundled MinIO and other S3 consumers move to Garage](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/tasks/TASK-071-object-storage-consolidation-plane-s-bundled-minio-and-other.md) · [ADR-023: data services — PostgreSQL first, Garage for S3, central caches and brokers, explicit exceptions](/docs/decisions/adr-023-data-services-postgresql-first-on-the-shared-cluster-garage) · [ADR-020: recovery-critical services on their own guests outside k3s, behind an edge proxy pair](/docs/decisions/adr-020-recovery-critical-services-run-on-their-own-guests-outside-k) · [ADR-004: Secrets — Phase at runtime, SOPS + age for bootstrap](/docs/decisions/adr-004-secrets-phase-runtime-sops-bootstrap) · [Garage v2 admin API](/docs/reference/external/garage-v2-admin-api) · [Plane 1.5.1 on an external S3 store, and Garage v2.6.0's S3 API](/docs/reference/external/plane-1-5-1-external-s3-and-garage-s3-api) · [Plane Community Edition on k3s](/docs/guides/plane) · [Data services: inventory and consolidation](/docs/architecture/data-services) · [TrueNAS: metrics, alerts, apps and storage as files](/docs/guides/truenas-metrics-alerts-and-apps-as-files) · [Adding a service](/docs/guides/adding-a-service)
 
@@ -31,7 +31,7 @@ API reference: [REF-garage-v2-admin-api](/docs/reference/external/garage-v2-admi
 | Part | Where | Notes |
 |---|---|---|
 | Garage, one node, replication factor 1 | TrueNAS app `garage`, 2 CPUs, 2 GiB | one copy of every object: **not resilient** |
-| Disk (since 2026-12-06) | pool `fast-pool`: one NVMe disk (1 TB, pve-core's former boot disk), a single-disk stripe | **one disk, not redundant; nothing on it is backed up today**. Moved from `backup-pool` (USB) on 2026-12-06; the old datasets `backup-pool/garage*` are kept until the operator's go |
+| Disk (since 2026-12-06) | pool `fast-pool`: one NVMe disk (1 TB, pve-core's former boot disk), a single-disk stripe | **one disk, not redundant; nothing on it is backed up today**. Moved from `backup-pool` (USB) on 2026-12-06; the old datasets `backup-pool/garage*` were deleted by the operator on 2026-12-07: **no copy of Garage exists on `backup-pool`**, and its data has no backup (decision pending, #737, #738) |
 | Data | `/mnt/fast-pool/garage/data` (dataset quota 120 GiB, TASK-065) | on `fast-pool` |
 | Metadata (LMDB) | `/mnt/fast-pool/garage/meta` (quota 10 GiB) | fsync on; a snapshot every 6 hours |
 | Metadata snapshots | the app's volume `metadata_snapshots` in TrueNAS's apps dataset `fast-pool/ix-apps` | **the same disk as the metadata** since 2026-12-06 (they were on another disk before): they cover a corrupt database, not a lost disk; Garage keeps the last two |
@@ -270,7 +270,9 @@ Plane, TASK-126).
 ## Backup and recovery
 
 - **What holds state**: the metadata database (buckets, keys, object index) and the data blocks. The data is a
-  single copy on `fast-pool`'s one disk, backed up by nothing today; its backup is TASK-070's (copy the buckets that matter to another pool).
+  single copy on `fast-pool`'s one disk, **backed up by nothing today**: no copy on `backup-pool` (the old datasets
+  there were deleted on 2026-12-07); its backup lands on `backup-pool` ([pools](/docs/architecture/data-services#truenas-storage))
+  once the operator decides it (#737, #738). Only a consumer's own copy exists twice (Penpot's assets, #685).
 - **Metadata snapshots**: every 6 hours into the `metadata_snapshots` volume (Garage keeps two), on the same disk
   as the metadata: a snapshot there is not a backup. An extra one on
   demand, before an upgrade or a repair:
