@@ -1118,7 +1118,8 @@ def pgbackrest_rules():
 
 def penpot_copy_capacity_rules():
     """#748 (#743: the copy's quota 50 -> 25 GiB, the bucket's 20 once plus 5): PenpotAssetsRemovedLarge fires when the
-    bytes the copy keeps in removed/ outgrow the bucket's, on the one sample per run each figure has; and the copy's
+    bytes the copy keeps in removed/ outgrow the bucket's and 1 GiB (the floor: a small bucket stays quiet), on the one
+    sample per run each figure has; and the copy's
     dataset at 80 % of its 25 GiB raises TrueNASQuotaFilling, which covers every dataset with a quota."""
     rules = {r["alert"]: r for g in yaml.safe_load((OBS / "alerts.yml").read_text())["groups"] for r in g["rules"]}
     rule = rules["PenpotAssetsRemovedLarge"]
@@ -1131,14 +1132,19 @@ def penpot_copy_capacity_rules():
         hours = range(start, until + 1, 3600)
         return [({"__name__": "homelab_penpot_assets_copy_source_bytes", **job}, [(t, float(source(t))) for t in hours]),
                 ({"__name__": "homelab_penpot_assets_copy_removed_bytes", **job}, [(t, float(removed(t))) for t in hours])]
-    # removed/ grows 50 MiB a run, passes the bucket's 400 MiB at 09:20 and stays past it: fires an hour later.
-    growing = runs(lambda t: 400 * MiB, lambda t: (t - start) // 3600 * 50 * MiB)
+    # removed/ grows 150 MiB a run, passes the bucket's 1200 MiB at 09:20 and stays past it: fires an hour later.
+    growing = runs(lambda t: 1200 * MiB, lambda t: (t - start) // 3600 * 150 * MiB)
     assert firing(rule, growing, at) == {(("job", "penpot-assets-copy"),)}, "removed/ larger than the bucket"
     assert not firing(rule, growing, hm("09:50")) and firing(rule, growing, hm("10:20")), "after its hour, not before"
-    assert not firing(rule, runs(lambda t: 400 * MiB, lambda t: 390 * MiB), at), "as large as the bucket at most"
+    assert not firing(rule, runs(lambda t: 1200 * MiB, lambda t: 1190 * MiB), at), "as large as the bucket at most"
+    # The floor: a bucket of 1 MiB (today's size) with a deleted project of 2 MiB, or of 900 MiB, stays quiet; past 1 GiB
+    # of removed/ the comparison counts again.
+    assert not firing(rule, runs(lambda t: 1 * MiB, lambda t: 2 * MiB), at), "a small removal under the floor"
+    assert not firing(rule, runs(lambda t: 1 * MiB, lambda t: 1024 * MiB), at), "1 GiB exactly is not above the floor"
+    assert firing(rule, runs(lambda t: 1 * MiB, lambda t: 1100 * MiB), at), "past the floor and the bucket"
     # Samples an hour apart: the comparison holds between runs, and still two hours after the last one.
-    assert firing(rule, runs(lambda t: 1 * MiB, lambda t: 2 * MiB, until=hm("10:20")), at), "between the hourly samples"
-    assert not firing(rule, [], at) and not firing(rule, runs(lambda t: 1 * MiB, lambda t: 2 * MiB)[1:], at), "both sizes needed"
+    assert firing(rule, runs(lambda t: 2048 * MiB, lambda t: 3072 * MiB, until=hm("10:20")), at), "between the hourly samples"
+    assert not firing(rule, [], at) and not firing(rule, runs(lambda t: 1 * MiB, lambda t: 2048 * MiB)[1:], at), "both sizes needed"
     script = (ROOT / "services/penpot/assets-backup.yaml").read_text()
     for metric in ("homelab_penpot_assets_copy_source_bytes", "homelab_penpot_assets_copy_removed_bytes"):
         assert metric.split("homelab_penpot_assets_copy_")[1] in script and metric in rule["expr"], metric

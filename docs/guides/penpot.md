@@ -290,7 +290,8 @@ rewrites nothing and the source held 29 objects, under 1 MiB, on 2026-12-21, so 
 quota the copy's writes fail and the run fails (`PenpotAssetsCopyStale` after three hours); the bucket and Penpot are
 not affected, and the next run prunes `removed/` past its 35 days before it syncs, so the copy resumes once room is
 back. What warns first: `TrueNASQuotaFilling` at 80 % (20 GiB, the bucket full once), and `PenpotAssetsRemovedLarge`
-when `removed/` holds more bytes than the bucket (each run sends both sizes). Then: find why so much was removed
+when `removed/` holds more bytes than the bucket and more than 1 GiB (each run sends both sizes; the floor keeps
+a small bucket quiet, where deleting one project would otherwise make `removed/` the larger for 35 days). Then: find why so much was removed
 (`PenpotAssetsRemovalsHigh`, the Job's log), and if the removed objects must be kept, raise the quota in
 `services/truenas/storage.yaml` (a decision under the ceiling of #726). The bucket's quota stays 20 GiB and `removed/`
 keeps 35 days. Before the apply that lowers the quota, the lead reads the dataset's consumption (`used`, which counts
@@ -392,7 +393,7 @@ pruned before the recovery point (older than 35 days), a copy that deletes what 
   `removed/` in a day, and more than a tenth of the copy; a send that fails is a warning in the Job's log, never a
   failed copy), `PenpotAssetsCopyFiguresMissing` (no figure for 3 hours plus 1 once Penpot runs: the push fails, or no
   run passes its guards; meanwhile `PenpotAssetsRemovalsHigh` cannot fire), `PenpotAssetsRemovedLarge` (`removed/`
-  holds more bytes than the bucket for an hour: the 25 GiB quota is the bucket once plus 5 GiB, #743). The dataset's
+  holds more bytes than the bucket, and more than 1 GiB, for an hour: the 25 GiB quota is the bucket once plus 5 GiB, #743). The dataset's
   fill: `TrueNASQuotaFilling` (80 %) and `TrueNASQuotaNearlyFull` (90 %); the pool's health:
   `TrueNASPoolUnhealthy`.
 

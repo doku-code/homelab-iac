@@ -993,11 +993,13 @@ groups:
       # removed/ keeps what the copy moved away for 35 days. More of it than the whole bucket is a mass removal or
       # rewrite, and more than the copy's dataset holds for long: its 25 GiB are the bucket's 20 once plus 5 (#743).
       # Each run sends both sizes (one sample per run, hence last_over_time); TrueNASQuotaFilling still warns at 80 %.
+      # The floor (removed/ above 1 GiB, a twentieth of the bucket's quota) keeps a small bucket quiet: under 1 MiB today,
+      # deleting one project would otherwise make removed/ the larger for its 35 days (review of #748).
       - alert: PenpotAssetsRemovedLarge
-        expr: 'last_over_time(homelab_penpot_assets_copy_removed_bytes{job="penpot-assets-copy"}[3h]) > last_over_time(homelab_penpot_assets_copy_source_bytes{job="penpot-assets-copy"}[3h])'
+        expr: 'last_over_time(homelab_penpot_assets_copy_removed_bytes{job="penpot-assets-copy"}[3h]) > last_over_time(homelab_penpot_assets_copy_source_bytes{job="penpot-assets-copy"}[3h]) and last_over_time(homelab_penpot_assets_copy_removed_bytes{job="penpot-assets-copy"}[3h]) > 1073741824'
         for: 1h
         labels: {severity: warning}
-        annotations: {summary: "The copy of Penpot's assets keeps {{ $value | humanize1024 }}B in removed/, more than the bucket holds: objects removed or rewritten in bulk (by Penpot or not). The copy's 25 GiB quota is the bucket once plus 5 GiB: past it the copy fails, Penpot does not (docs/guides/penpot.md, Capacity)"}
+        annotations: {summary: "The copy of Penpot's assets keeps {{ $value | humanize1024 }}B in removed/, more than the bucket holds and more than 1 GiB: objects removed or rewritten in bulk (by Penpot or not). The copy's 25 GiB quota is the bucket once plus 5 GiB: past it the copy fails, Penpot does not (docs/guides/penpot.md, Capacity)"}
       - alert: PenpotAssetsCopySuspended
         expr: 'kube_cronjob_spec_suspend{namespace="penpot", cronjob=~"penpot-assets-(copy|verify)"} == 1'
         for: 1d
