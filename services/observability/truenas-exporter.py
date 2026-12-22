@@ -156,8 +156,25 @@ def period(schedule):
 
 
 class Replicated:
-    """The last success seen per replication: TrueNAS's state shows only the last run."""
+    """The last success seen per replication (TrueNAS's state shows only the last run), and since when the exporter has
+    seen each one RUNNING without a break (#756: a receive that cannot complete loops in RUNNING)."""
     last = {}
+    running = {}
+
+
+clock = time.time   # the scrape's time; tests replace it
+
+
+def replication_period(replication, tasks):
+    """Seconds between two runs of a replication: its own schedule's period, or the shortest period of the snapshot
+    tasks it runs after (replication.query expands them into task objects; ids are looked up); 0 when neither is
+    hourly or daily."""
+    if replication.get("schedule"):
+        return period(replication["schedule"])
+    by_id = {t.get("id"): t for t in tasks}
+    linked = [t if isinstance(t, dict) else by_id.get(t) or {} for t in replication.get("periodic_snapshot_tasks") or []]
+    periods = [p for p in (period(t.get("schedule") or by_id.get(t.get("id"), {}).get("schedule") or {}) for t in linked) if p]
+    return min(periods, default=0)
 
 
 GUARD_TAG = "homelab-iac-guard"   # scripts/truenas-storage.py: the replica guard's ZFS hold (tests compare the two)
@@ -167,12 +184,16 @@ def protection(session, metric, datasets):
     """Snapshot tasks and replications (#720), from query calls only. `datasets`: every dataset's name (the scrape's
     pool.dataset.query), where the replicas' children (data, meta, ...) are found: the guard holds each one's newest.
     One pool.snapshot.query per dataset with an `=` filter on it (review 1990): TrueNAS hands that one to zfs as the
-    dataset to list, where `in` or `^` lists every snapshot of the NAS and filters afterwards."""
+    dataset to list, where `in` or `^` lists every snapshot of the NAS and filters afterwards. Only datasets that exist
+    are asked for (#756): a replica not received yet, or gone, has no snapshot and is unguarded, without depending on
+    how pool.snapshot.query answers for a dataset that does not exist."""
+    now = clock()
     tasks = session.call("pool.snapshottask.query")
     replications = session.call("replication.query")
+    existing = set(datasets)
     targets = sorted({r["target_dataset"] for r in replications if r.get("target_dataset")})
     children = {d for d in datasets for target in targets if d.startswith(f"{target}/")}
-    wanted = sorted({t["dataset"] for t in tasks} | set(targets) | children)
+    wanted = sorted(d for d in {t["dataset"] for t in tasks} | set(targets) | children if d in existing)
     options = {"select": ["dataset", "snapshot_name", "properties", "holds"], "extra": {"properties": ["creation"], "holds": True}}
     snapshots = []
     for dataset in wanted:
@@ -189,9 +210,10 @@ def protection(session, metric, datasets):
                 newest_tags[dataset] = (stamp, tags)
 
     def guarded(target):
-        """1 when the newest snapshot of the replica and of each child carries the guard's hold; None without any."""
+        """1 when the newest snapshot of the replica and of each child carries the guard's hold; 0 otherwise, a
+        replica that does not exist or has no snapshot included (#756: the guard then holds nothing and exits 0)."""
         tree = [d for d in newest_tags if d == target or d.startswith(f"{target}/")]
-        return all(GUARD_TAG in newest_tags[d][1] for d in tree) if tree else None
+        return bool(tree) and all(GUARD_TAG in newest_tags[d][1] for d in tree)
 
     def newest(dataset, pattern=None):
         stamps = [s for name, s in created.get(dataset, []) if pattern is None or pattern.fullmatch(name)]
@@ -206,7 +228,8 @@ def protection(session, metric, datasets):
     metric("truenas_snapshot_task_failed", "1 when the task's last run ended in ERROR.",
            [(k, (t.get("state") or {}).get("state") == "ERROR") for k, t in keyed])
     states = ("PENDING", "RUNNING", "WAITING", "HOLD", "FINISHED", "ERROR")
-    samples = {"state": [], "failed": [], "success": [], "destination": [], "enabled": [], "count": [], "held": [], "guarded": []}
+    samples = {"state": [], "failed": [], "success": [], "destination": [], "enabled": [], "count": [], "held": [], "guarded": [],
+               "running": [], "period": []}
     for r in replications:
         state = r.get("state") or {}
         name = r["name"]
@@ -215,17 +238,32 @@ def protection(session, metric, datasets):
         samples["state"] += [({"name": name, "state": s}, state.get("state") == s) for s in states]
         samples["failed"].append(({"name": name}, state.get("state") == "ERROR"))
         samples["enabled"].append(({"name": name}, bool(r.get("enabled"))))
+        if state.get("state") == "RUNNING":
+            # The earliest start known while it stays RUNNING: a loop may refresh the state's time at every retry.
+            started = min(s for s in (Replicated.running.get(name, now), when(state.get("datetime"))) if s is not None)
+            Replicated.running[name] = started
+            samples["running"].append(({"name": name}, max(0.0, now - started)))
+        else:
+            Replicated.running.pop(name, None)
+            samples["running"].append(({"name": name}, 0))
+        samples["period"].append(({"name": name}, replication_period(r, tasks)))
         if name in Replicated.last:
             samples["success"].append(({"name": name}, Replicated.last[name]))
         where = {"name": name, "target": r.get("target_dataset") or ""}
         samples["destination"].append((where, newest(r.get("target_dataset"))))
         samples["count"].append((where, counted.get(r.get("target_dataset"), 0)))
         samples["held"].append((where, held.get(r.get("target_dataset"), 0)))
-        if guarded(r.get("target_dataset")) is not None:
-            samples["guarded"].append((where, guarded(r.get("target_dataset"))))
+        if r.get("target_dataset"):
+            samples["guarded"].append((where, guarded(r["target_dataset"])))
     metric("truenas_replication_enabled", "1 when the replication is enabled.", samples["enabled"])
     metric("truenas_replication_state", "State of the replication's last run, as a label.", samples["state"])
     metric("truenas_replication_failed", "1 when the replication's last run ended in ERROR.", samples["failed"])
+    metric("truenas_replication_running_seconds",
+           "Seconds the replication has been RUNNING without a break (0 otherwise): from the earliest of the state's "
+           "times and the moment the exporter first saw it running.", samples["running"])
+    metric("truenas_replication_period_seconds",
+           "Seconds between two runs: its own schedule's, or the shortest of the snapshot tasks it follows (0: "
+           "neither hourly nor daily).", samples["period"])
     metric("truenas_replication_last_success_timestamp_seconds", "End of the last run seen FINISHED since the exporter started.",
            samples["success"])
     metric("truenas_replication_destination_last_snapshot_timestamp_seconds",
@@ -239,7 +277,8 @@ def protection(session, metric, datasets):
            "garage-replica-hold): kept past their retention until released.", samples["held"])
     metric("truenas_replication_destination_guarded",
            f"1 when the newest snapshot of each dataset of the destination carries the guard's hold ({GUARD_TAG}): a "
-           "forced receive that would destroy it fails instead (no series before the first snapshot).", samples["guarded"])
+           "forced receive that would destroy it fails instead (0 when the destination does not exist or has no "
+           "snapshot).", samples["guarded"])
 
 
 def collect():

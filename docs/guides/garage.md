@@ -299,7 +299,9 @@ state: the metadata database (buckets, keys, object index, the node's identity a
   each dataset of the replica and releases it from the older ones (`scripts/truenas-storage.py guard-command` prints
   its command). After a rollback or such a deletion the replication **stops and reports** (`TrueNASReplicationFailed`,
   then `TrueNASReplicaStale`), and the replica keeps every copy until the operator decides ("Before a rollback").
-  `TrueNASReplicaUnguarded` (critical) fires when a newest copy has gone unheld for 30 minutes;
+  `TrueNASReplicaUnguarded` (critical) fires when a newest copy has gone unheld for 30 minutes, and when the replica
+  does not exist or has no snapshot two hours after the replication appeared (the guard then holds nothing and ends
+  without an error);
   `TrueNASReplicaSnapshotsDropped` (critical) still reports a loss after the fact. The guard runs as root because
   only root can place ZFS holds on TrueNAS (no API key is involved); it releases only its own tag and removes nothing.
   It never waits: a run still going holds the replica's lock (`flock -n -E 75`), and the next one ends at once, so
@@ -346,6 +348,7 @@ A backup failure never stops Garage: no limit that counts snapshots or the repli
 | Failure | Production Garage | Seen by | What to do |
 |---|---|---|---|
 | The replication fails (`backup-pool` full, suspended, unplugged; a bug) | unaffected; the source keeps the snapshots not yet sent (`hold_pending_snapshots`), on `fast-pool` | `TrueNASReplicationFailed`, `TrueNASReplicaStale` (2 h) | repair the destination; the next run sends the backlog |
+| A receive refused once (by the guard's hold, or interrupted) left a partial receive on the replica | unaffected; nothing new reaches the replica | `TrueNASReplicationRunningLong` (RUNNING longer than an hour: the job loops instead of failing), then `TrueNASReplicaStale` | "Before a rollback", step 5: `zfs receive -A` on the replica |
 | That failure lasts days | still unaffected under its refquota; `fast-pool` fills with the held snapshots | `TrueNASSnapshotSpaceLarge` (snapshots over twice the live data and 10 GiB), `TrueNASPoolFilling` | repair the replication; if `fast-pool` nears full, the operator decides which source snapshots go (never the newest one the replica shares) |
 | A rollback or a deletion of the newest snapshots on `fast-pool` | as rolled back | `TrueNASReplicationFailed` (the guard's hold stops the receive) | "Before a rollback": the operator's decision |
 | The guard lapses (job disabled, failing) | unaffected | `TrueNASReplicaUnguarded` (30 min) | `make truenas-storage-plan`, then the apply |
@@ -451,11 +454,23 @@ Either one would make the replication's next run destroy the replica's copies of
    (`TrueNASReplicationFailed`; `TrueNASReplicaStale` after two hours) and removes nothing. Those copies are the state
    the rollback discarded. Keep them as long as they may be needed. To keep one for longer, copy it first with a
    one-time local replication into its own dataset under `backup-pool/backups/garage` (the quota counts it).
+   **A refused receive can leave a partial receive behind** (seen on the scratch pair, #720): the dataset keeps a
+   `receive_resume_token`, and from then on every run stays RUNNING, retrying each minute with *"contains
+   partially-complete state. Allowing ZFS to catch up"* in the task's log, instead of failing. The operator sees the
+   task RUNNING in Data Protection → Replication Tasks, no new copy on the replica, `TrueNASReplicationRunningLong`
+   once a run lasts longer than an hour (the period of the tasks it follows) and `TrueNASReplicaStale` after two.
+   `TrueNASReplicationFailed` stays silent. Find the dataset with
+   `zfs get -r -H -o name,value receive_resume_token backup-pool/backups/garage/fast-pool-garage` (a value other than
+   `-`), then abort that partial receive in the TrueNAS shell, as root:
+   `zfs receive -A <that dataset>`. It discards only the incomplete receive, never a received snapshot. Before
+   step 6, and before running the replication again after any refused or interrupted receive, the replica must
+   carry no resume token.
 6. Only when the operator accepts losing them: disable the guard (TrueNAS → System → Advanced Settings → Cron Jobs,
    `homelab-iac replica guard: garage-to-backup-pool`), then `make garage-replica-release GARAGE_REPLICA_APPROVED=yes`
    (every hold goes, the guard's too: `pool.snapshot.release` removes every tag; an enabled guard would put its
    hold back within 5 minutes, hence disabling it first), then run the replication once (Run Now): it destroys the newer copies and
-   continues from the rollback point. Then `make truenas-storage-plan` shows the guard disabled, and
+   continues from the rollback point (a partial receive left by an earlier refusal goes first: step 5). Then
+   `make truenas-storage-plan` shows the guard disabled, and
    `make truenas-storage-apply TRUENAS_STORAGE_APPROVED=yes` enables it again.
 
 ### Live check of the guard (the lead, on a scratch pair)
@@ -549,14 +564,18 @@ values: the consumers' S3 keys live in the metadata and keep working.
 - `TrueNASAppDown` (app `garage`), `TrueNASPoolUnhealthy` and `TrueNASPoolFilling` / `TrueNASPoolNearlyFull`
   (`fast-pool`) from the NAS's own exporter.
 - Snapshots and replica (#720), from the same exporter: `TrueNASSnapshotStale` (a task's newest snapshot older than
-  its period by a quarter plus 15 minutes), `TrueNASSnapshotTaskFailed`, `TrueNASReplicationFailed` and
-  `TrueNASReplicaStale` (critical: the newest snapshot on `backup-pool` over two hours old), `TrueNASReplicationMissing`
+  its period by a quarter plus 15 minutes; a task with no snapshot yet waits that long after it first appears, #756),
+  `TrueNASSnapshotTaskFailed`, `TrueNASReplicationFailed`, `TrueNASReplicationRunningLong` (critical: a run longer
+  than the period of the tasks it follows, the loop of a partial receive, "Before a rollback" step 5) and
+  `TrueNASReplicaStale` (critical: the newest snapshot on `backup-pool` over two hours old, or none two hours after
+  the replication appeared), `TrueNASReplicationMissing`
   and `TrueNASSnapshotTasksMissing` (declared in the storage file, absent on TrueNAS: both fire until it is applied),
   `TrueNASProtectionUnread` (the exporter cannot read them; its other series are still served),
   `TrueNASReplicaSnapshotsDropped` (critical: more than three fewer snapshots on the replica than in the last three
   hours, a forced receive after a rollback or a deletion; expected once after `make garage-replica-release`, when the
   expired snapshots the holds kept go at the next run), `TrueNASReplicaUnguarded` (critical: a newest copy without
-  the guard's hold for 30 minutes), `TrueNASReplicaHeld` (holds other than the guard's for three days: release them
+  the guard's hold for 30 minutes, or a replica that does not exist or has no snapshot once the replication has been
+  reported for two hours), `TrueNASReplicaHeld` (holds other than the guard's for three days: release them
   once the rollback or recovery is over), `TrueNASQuotaFilling` / `TrueNASQuotaNearlyFull` on
   `backup-pool/backups/garage`. Garage's live datasets have a refquota, not a quota: `GarageAlmostFull` watches their
   room, `TrueNASSnapshotSpaceLarge` their snapshots (more than twice their live data, `truenas_dataset_live_bytes`,

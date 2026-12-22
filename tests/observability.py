@@ -5,6 +5,7 @@ access rules and that every dashboard and alert query uses a metric that is actu
 Needs `helm` and the chart downloads; no cluster access.
 """
 import configparser
+import hashlib
 import importlib.util
 import json
 import os
@@ -150,7 +151,7 @@ def truenas(cluster, rules):
     dashboard = json.loads((OBS / "dashboards/Infrastructure/truenas.json").read_text())
     queries = [t["expr"] for panel in dashboard["panels"] for t in panel.get("targets", [])]
     own = [rule for rule in rules if rule["alert"].startswith("TrueNAS")]
-    assert len(own) == 21 and len(queries) >= 15
+    assert len(own) == 22 and len(queries) >= 15
     protection_rules(own)
     capacity = {rule["alert"]: rule for rule in own if re.fullmatch(r"TrueNAS(Pool|Quota)(Filling|NearlyFull)", rule["alert"])}
     assert {name: (rule["expr"].rsplit("> ", 1)[1], rule["labels"]["severity"]) for name, rule in capacity.items()} == {
@@ -164,6 +165,12 @@ def truenas(cluster, rules):
     assert keep_regexes(cluster)[2] == "up|truenas_.+" and cluster.count('"instance" = "truenas"') == 2 and "truenas-graphite.monitoring.svc:9108" in cluster and "truenas-exporter.monitoring.svc:9110" in cluster
     generator = {g["name"]: g["files"] for g in yaml.safe_load((OBS / "kustomization.yaml").read_text())["configMapGenerator"]}
     assert generator["truenas-graphite-mapping"] == ["truenas-mapping.yml"] and generator["truenas-exporter"] == ["truenas-exporter.py"]
+    # #756: the ConfigMap keeps its name, so the pod rolls on a changed script only through the script's digest in
+    # its template (seen on 2026-12-22: a three-day-old pod still ran the previous script).
+    template = by["Deployment", "truenas-exporter"]["spec"]["template"]["metadata"]
+    digest = hashlib.sha256((OBS / "truenas-exporter.py").read_bytes()).hexdigest()
+    assert template["annotations"]["doku-lab.net/truenas-exporter-sha256"] == digest, \
+        f"truenas-exporter.py changed: set the Deployment's annotation doku-lab.net/truenas-exporter-sha256 to {digest}"
     assert (OBS / "dashboards/Infrastructure/truenas.json").is_file()
 
 
@@ -1852,7 +1859,7 @@ def protection_rules(own):
     # The standing protection (comment 1968 of #720): the guard's hold on the newest copy, critical when it lapses;
     # and the snapshots of Garage's refquota'd datasets watched, since no quota counts them any more.
     unguarded = by["TrueNASReplicaUnguarded"]
-    assert unguarded["expr"] == 'truenas_replication_destination_guarded{job="truenas"} == 0' and unguarded["for"] == "30m"
+    assert unguarded["expr"].startswith('truenas_replication_destination_guarded{job="truenas"} == 0 and on(name) ') and unguarded["for"] == "30m"
     assert unguarded["labels"]["severity"] == "critical"
     space = by["TrueNASSnapshotSpaceLarge"]["expr"]
     assert "truenas_dataset_snapshots_used_bytes{job=\"truenas\"} > 2 * truenas_dataset_live_bytes" in space and "> 10737418240" in space, space
@@ -1862,6 +1869,74 @@ def protection_rules(own):
     # The replica's quota is watched by the generic quota rules: the dataset has a quota, the exporter publishes it.
     assert any(d["name"] == "backup-pool/backups/garage" and d.get("quota") for d in storage["datasets"])
     assert "truenas_dataset_quota_bytes" in by["TrueNASQuotaFilling"]["expr"]
+    protection_behaviour(by)
+
+
+def protection_behaviour(by):
+    """#756: the defects of the live checks of #720, on series as the exporter serves them. A task or a replication
+    that has not run yet waits one bound before it is stale (its series must exist that long ago), then alerts; a
+    replication RUNNING longer than its period alerts though it never ends in ERROR; a replica that does not exist or
+    has no snapshot (guarded 0) is unguarded once the replication has been reported for two hours."""
+    t0 = 1_766_300_400
+    task = {"job": "truenas", "dataset": "fast-pool/garage", "naming_schema": "garage-daily-%Y-%m-%d_%H-%M"}
+    replication = {"job": "truenas", "name": "garage-to-backup-pool"}
+    replica = {**replication, "target": "backup-pool/backups/garage/fast-pool-garage"}
+
+    def series(labels, name, value, start=t0, until=None):
+        until = until or t0 + 40 * 3600
+        return ({"__name__": name, **labels}, [(t, float(value(t) if callable(value) else value)) for t in range(start, until + 1, 60)])
+
+    def task_series(period, last, start=t0):
+        return [series(task, "truenas_snapshot_task_enabled", 1, start), series(task, "truenas_snapshot_task_period_seconds", period, start),
+                series(task, "truenas_snapshot_task_last_snapshot_timestamp_seconds", last, start)]
+    stale = by["TrueNASSnapshotStale"]
+    key = {tuple(sorted(task.items()))}
+    # A new daily task: no snapshot; quiet for its bound (30 h 15) and the rule's 10 minutes, then stale.
+    new_daily = task_series(86400, 0)
+    assert not firing(stale, new_daily, t0 + 3600) and not firing(stale, new_daily, t0 + 30 * 3600), "a new task waits for its first run"
+    assert firing(stale, new_daily, t0 + 1815 * 60 + 11 * 60) == key, "still none after its bound: stale"
+    new_hourly = task_series(3600, 0)
+    assert not firing(stale, new_hourly, t0 + 90 * 60) and firing(stale, new_hourly, t0 + 101 * 60) == key, "an hourly one after 1 h 30"
+    # Once it has run, its age counts as before: fresh is quiet, older than the bound is stale.
+    ran = task_series(86400, lambda t: t0 + 3600 if t >= t0 + 3600 else 0)
+    assert not firing(stale, ran, t0 + 1815 * 60 + 11 * 60), "it ran within its bound"
+    assert firing(stale, ran, t0 + 3600 + 1815 * 60 + 11 * 60) == key, "and then nothing for longer than the bound"
+    disabled = [series(task, "truenas_snapshot_task_enabled", 0)] + new_daily[1:]
+    assert not firing(stale, disabled, t0 + 35 * 3600), "a disabled task is not stale"
+
+    # A replication that loops in RUNNING (a refused receive left a partial state): never ERROR, alerts past its period.
+    running = by["TrueNASReplicationRunningLong"]
+    assert running["labels"]["severity"] == "critical" and running["for"] == "5m" and "zfs receive -A" not in running["annotations"]["summary"]
+    loop = [series(replication, "truenas_replication_running_seconds", lambda t: t - t0),
+            series(replication, "truenas_replication_period_seconds", 3600),
+            series(replication, "truenas_replication_failed", 0)]
+    assert not firing(running, loop, t0 + 3600 + 4 * 60) and firing(running, loop, t0 + 3600 + 6 * 60), "RUNNING past its hour"
+    assert not firing(by["TrueNASReplicationFailed"], loop, t0 + 3 * 3600), "the case TrueNASReplicationFailed does not see"
+    short = [series(replication, "truenas_replication_running_seconds", lambda t: (t - t0) % 600), loop[1]]
+    assert not firing(running, short, t0 + 5 * 3600), "runs of minutes, every hour, are normal"
+    unscheduled = [loop[0], series(replication, "truenas_replication_period_seconds", 0)]
+    assert not firing(running, unscheduled, t0 + 5 * 3600), "no bound without a period"
+
+    # The replica: nothing copied yet waits two hours, then is stale and unguarded; a copy older than 2 h is stale.
+    replica_stale, unguarded = by["TrueNASReplicaStale"], by["TrueNASReplicaUnguarded"]
+    new = [series(replication, "truenas_replication_enabled", 1),
+           series(replica, "truenas_replication_destination_last_snapshot_timestamp_seconds", 0),
+           series(replica, "truenas_replication_destination_guarded", 0)]
+    target = {tuple(sorted(replica.items()))}
+    assert not firing(replica_stale, new, t0 + 3600) and not firing(unguarded, new, t0 + 3600), "a new replication waits for its first run"
+    assert firing(replica_stale, new, t0 + 2 * 3600 + 16 * 60) == target, "nothing copied two hours on"
+    assert not firing(unguarded, new, t0 + 2 * 3600 + 20 * 60) and firing(unguarded, new, t0 + 2 * 3600 + 31 * 60) == target, \
+        "a replica that does not exist or has no snapshot is unguarded (the guard exits 0 then)"
+    copied = [new[0], series(replica, "truenas_replication_destination_last_snapshot_timestamp_seconds", lambda t: t - (t - t0) % 3600),
+              series(replica, "truenas_replication_destination_guarded", 1)]
+    assert not firing(replica_stale, copied, t0 + 10 * 3600) and not firing(unguarded, copied, t0 + 10 * 3600)
+    behind = [new[0], series(replica, "truenas_replication_destination_last_snapshot_timestamp_seconds", t0 + 600)]
+    assert firing(replica_stale, behind, t0 + 600 + 7200 + 16 * 60) == target, "a copy over two hours old"
+    lapsed = [new[0], series(replica, "truenas_replication_destination_guarded", lambda t: 1 if t < t0 + 5 * 3600 else 0)]
+    assert not firing(unguarded, lapsed, t0 + 5 * 3600 + 20 * 60) and firing(unguarded, lapsed, t0 + 5 * 3600 + 31 * 60) == target, \
+        "an established replica's lapse: 30 minutes, as before"
+    disabled = [series(replication, "truenas_replication_enabled", 0), behind[1]]
+    assert not firing(replica_stale, disabled, t0 + 10 * 3600), "a disabled replication is not stale"
 
 
 def main():

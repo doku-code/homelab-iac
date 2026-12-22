@@ -364,11 +364,13 @@ groups:
       # stale when its newest snapshot is older than a quarter more than its period plus 15 minutes (hourly: 1 h 30,
       # daily: 30 h 15). The replica's age is its newest snapshot's creation time (kept by the receive): with hourly
       # snapshots it stays near one hour; two hours mean at least one hourly copy missed.
+      # A task with no snapshot yet (a new one, #756) is stale once the exporter has reported it for that same bound
+      # (its series existed then: offset 90m, 1815m) and still has none; until then it is waiting for its first run.
       - alert: TrueNASSnapshotStale
-        expr: '(time() - truenas_snapshot_task_last_snapshot_timestamp_seconds{job="truenas"}) > (1.25 * truenas_snapshot_task_period_seconds{job="truenas"} + 900) and truenas_snapshot_task_period_seconds{job="truenas"} > 0 and truenas_snapshot_task_enabled{job="truenas"} == 1'
+        expr: '((time() - truenas_snapshot_task_last_snapshot_timestamp_seconds{job="truenas"}) > (1.25 * truenas_snapshot_task_period_seconds{job="truenas"} + 900) and truenas_snapshot_task_last_snapshot_timestamp_seconds{job="truenas"} > 0 or truenas_snapshot_task_last_snapshot_timestamp_seconds{job="truenas"} == 0 and truenas_snapshot_task_period_seconds{job="truenas"} == 3600 and truenas_snapshot_task_enabled{job="truenas"} offset 90m >= 0 or truenas_snapshot_task_last_snapshot_timestamp_seconds{job="truenas"} == 0 and truenas_snapshot_task_period_seconds{job="truenas"} == 86400 and truenas_snapshot_task_enabled{job="truenas"} offset 1815m >= 0) and truenas_snapshot_task_period_seconds{job="truenas"} > 0 and truenas_snapshot_task_enabled{job="truenas"} == 1'
         for: 10m
         labels: {severity: warning}
-        annotations: {summary: "No new snapshot {{ $labels.naming_schema }} of {{ $labels.dataset }} on TrueNAS for {{ $value | humanizeDuration }}"}
+        annotations: {summary: "No new snapshot {{ $labels.naming_schema }} of {{ $labels.dataset }} on TrueNAS {{ if eq $value 0.0 }}since the task appeared: it has never taken one{{ else }}for {{ $value | humanizeDuration }}{{ end }}"}
       - alert: TrueNASSnapshotTaskFailed
         expr: 'truenas_snapshot_task_failed{job="truenas"} == 1'
         for: 15m
@@ -379,11 +381,21 @@ groups:
         for: 30m
         labels: {severity: critical}
         annotations: {summary: "The replication {{ $labels.name }} on TrueNAS ended in ERROR (it never restarts from scratch: read the error before anything else)"}
+      # A run longer than the time between two runs (#756): seen on the scratch pair, a receive refused once leaves a
+      # partial receive state on the replica (receive_resume_token) and every later run loops in RUNNING ("contains
+      # partially-complete state. Allowing ZFS to catch up") instead of failing, so TrueNASReplicationFailed stays
+      # silent. The recovery is docs/guides/garage.md, "Before a rollback", step 5 (zfs receive -A).
+      - alert: TrueNASReplicationRunningLong
+        expr: 'truenas_replication_running_seconds{job="truenas"} > truenas_replication_period_seconds{job="truenas"} and truenas_replication_period_seconds{job="truenas"} > 0'
+        for: 5m
+        labels: {severity: critical}
+        annotations: {summary: "The replication {{ $labels.name }} on TrueNAS has been RUNNING for {{ $value | humanizeDuration }}, longer than the time between two runs: no new copy arrives. A partial receive on the replica loops this way (docs/guides/garage.md, Before a rollback, step 5)"}
+      # A replication that has copied nothing yet: stale once the exporter has reported it for two hours (#756).
       - alert: TrueNASReplicaStale
-        expr: '(time() - truenas_replication_destination_last_snapshot_timestamp_seconds{job="truenas"}) > 7200 and on(name) truenas_replication_enabled{job="truenas"} == 1'
+        expr: '(time() - truenas_replication_destination_last_snapshot_timestamp_seconds{job="truenas"}) > 7200 and truenas_replication_destination_last_snapshot_timestamp_seconds{job="truenas"} > 0 and on(name) truenas_replication_enabled{job="truenas"} == 1 or truenas_replication_destination_last_snapshot_timestamp_seconds{job="truenas"} == 0 and on(name) truenas_replication_enabled{job="truenas"} offset 2h >= 0 and on(name) truenas_replication_enabled{job="truenas"} == 1'
         for: 15m
         labels: {severity: critical}
-        annotations: {summary: "The newest snapshot copied by {{ $labels.name }} to {{ $labels.target }} is {{ $value | humanizeDuration }} old"}
+        annotations: {summary: "The newest snapshot copied by {{ $labels.name }} to {{ $labels.target }} {{ if eq $value 0.0 }}does not exist: nothing copied since the replication appeared{{ else }}is {{ $value | humanizeDuration }} old{{ end }}"}
       # A forced receive (zfs recv -F) destroys the replica's snapshots newer than its base: after a rollback or a
       # deletion of the source's newest snapshots (docs/guides/garage.md, "Before a rollback"), or a deletion on the
       # replica. Retention removes about as many as arrive (one an hour), so more than three fewer than in the last
@@ -405,9 +417,11 @@ groups:
       # The guard (scripts/truenas-storage.py, a cron job on TrueNAS every 5 minutes) holds the replica's newest snapshot
       # of each dataset, so that a forced receive after a rollback fails instead of destroying copies. Without it, the
       # next rollback on the source destroys recovery points silently. 30 minutes: six runs missed, or the cron job
-      # disabled (the replication's "Before a rollback" step) and forgotten.
+      # disabled (the replication's "Before a rollback" step) and forgotten. A replica that does not exist or has no
+      # snapshot is unguarded too (the guard then holds nothing and exits 0, #756), once the replication has been
+      # reported for two hours (its first run comes within the hour).
       - alert: TrueNASReplicaUnguarded
-        expr: 'truenas_replication_destination_guarded{job="truenas"} == 0'
+        expr: 'truenas_replication_destination_guarded{job="truenas"} == 0 and on(name) truenas_replication_enabled{job="truenas"} offset 2h >= 0'
         for: 30m
         labels: {severity: critical}
         annotations: {summary: "The newest snapshot of {{ $labels.target }} is not held by the guard: a rollback on the source would destroy its newer copies (the cron job homelab-iac replica guard, make truenas-storage-plan)"}
