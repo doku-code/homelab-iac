@@ -49,15 +49,38 @@ BACKUP_POOL_FILES = {
     "terraform/stacks/pve-media-storage/": "declared exception: the Proxmox storage media on backup-pool/media (#757)",
 }
 # The one declared exception (the operator's decision of 2026-12-22, #757): the installation and recovery media stay
-# on backup-pool/media. A file listed for it may name that dataset and nothing else on backup-pool.
-MEDIA_EXCEPTION = BACKUP_MOUNT + "/media"
-BACKUP_PATHS = re.compile(re.escape(BACKUP_MOUNT) + r"(?:/[^\s\"'`),;]*)?")
+# on backup-pool/media. Its files are this fixed list (review 1 of #757: a new file whose reason reads "declared
+# exception" is not accepted by itself). Each may name backup-pool/media; the values are what else on backup-pool it
+# may name, and why.
+MEDIA_EXCEPTION = "backup-pool/media"
+MEDIA_EXCEPTION_FILES = {
+    "services/pbs/pbs.yaml": {},
+    "services/truenas/vms/pbs.yaml": {"backup-pool/pbs-datastore": "the PBS VM's datastore disk: the backup service itself"},
+    "scripts/pve-media-storage.py": {},
+    "terraform/stacks/pve-media-storage/": {},
+}
+# A path on backup-pool in any form: its mount (/mnt/backup-pool/...), a zvol (/dev/zvol/backup-pool/...), an NFS
+# export (host:/mnt/backup-pool/...) or the dataset's bare name (backup-pool/...). The pool's name alone is prose, its
+# mount alone is a path.
+POOL_NAME = re.compile(r"(?<![\w.-])backup-pool(/[^\s\"'`),;]*)?")
 
 
-def outside_exception(text):
-    """The paths on backup-pool a file of the declared exception names outside backup-pool/media."""
-    return sorted({p for p in BACKUP_PATHS.findall(text) if p.rstrip("/") != MEDIA_EXCEPTION
-                   and not p.startswith(MEDIA_EXCEPTION + "/")})
+def outside_exception(text, allowed=()):
+    """The paths on backup-pool a file of the declared exception names outside backup-pool/media and its allowed
+    datasets, and every path with a '..' component, whatever it points at."""
+    found = set()
+    for match in POOL_NAME.finditer(text):
+        before = text[:match.start()]
+        prefix = next((p for p in ("/dev/zvol/", "/mnt/") if before.endswith(p)), "")
+        rest = (match.group(1) or "").rstrip(".:")
+        if not rest and prefix != "/mnt/":
+            continue
+        dataset = "backup-pool" + rest.rstrip("/")
+        parts = dataset.split("/")
+        inside = any(dataset == d or dataset.startswith(d + "/") for d in (MEDIA_EXCEPTION, *allowed))
+        if ".." in parts or not inside:
+            found.add(prefix + "backup-pool" + rest)
+    return sorted(found)
 
 
 def unlisted_and_stale(naming, allowed):
@@ -219,15 +242,37 @@ def placement(text):
     exception = services_doc.split("### Declared exception: installation media on `backup-pool`", 1)[1].split("\n### ", 1)[0]
     assert "#757" in exception and "`backup-pool/media`" in exception and "`backup-pool/media`" not in violations, \
         "the media are the declared exception, not a known violation"
-    excepted = [k for k, reason in BACKUP_POOL_FILES.items() if reason.startswith("declared exception")]
-    assert excepted and all("(#757)" in BACKUP_POOL_FILES[k] for k in excepted)
-    for name in sorted(n for n in naming for k in excepted if n == k or (k.endswith("/") and n.startswith(k))):
-        assert not outside_exception((ROOT / name).read_text()), \
-            f"{name}: part of the media exception, names another path on backup-pool: {outside_exception((ROOT / name).read_text())}"
+    excepted = {k for k, reason in BACKUP_POOL_FILES.items() if reason.startswith("declared exception")}
+    assert excepted == set(MEDIA_EXCEPTION_FILES), \
+        f"the media exception's files are the fixed list MEDIA_EXCEPTION_FILES: {sorted(excepted ^ set(MEDIA_EXCEPTION_FILES))}"
+    assert all("(#757)" in BACKUP_POOL_FILES[k] for k in excepted)
+    for key, allowed in sorted(MEDIA_EXCEPTION_FILES.items()):
+        files = [n for n in listed if n and (n == key or (key.endswith("/") and n.startswith(key)))]
+        assert files, f"{key}: in the media exception, no such file"
+        for name in files:
+            try:
+                text = (ROOT / name).read_text()
+            except UnicodeDecodeError:
+                continue
+            assert not outside_exception(text, allowed), \
+                f"{name}: part of the media exception, names another path on backup-pool: {outside_exception(text, allowed)}"
     # Self-test: the media and their files pass; a sibling with a longer name, another dataset and the pool's root do not.
     assert outside_exception("export /mnt/backup-pool/media\n path: /mnt/backup-pool/media/template/iso/x.iso\n") == []
     assert outside_exception('a: "/mnt/backup-pool/media-old/x" b: /mnt/backup-pool/backups/y c: /mnt/backup-pool') == [
         "/mnt/backup-pool", "/mnt/backup-pool/backups/y", "/mnt/backup-pool/media-old/x"]
+    # Review 1 of #757, one refusal each: a '..' that leaves the media, a zvol, the dataset's bare name (also behind an
+    # export's host), and an allowance that covers its own dataset only. Prose naming the pool and a dataset name at
+    # the end of a sentence are not paths outside.
+    assert outside_exception("iso: /mnt/backup-pool/media/../backups/x.iso") == ["/mnt/backup-pool/media/../backups/x.iso"]
+    assert outside_exception("iso: /mnt/backup-pool/media/template/../iso/x.iso") == ["/mnt/backup-pool/media/template/../iso/x.iso"]
+    assert outside_exception("path: /dev/zvol/backup-pool/pbs-datastore") == ["/dev/zvol/backup-pool/pbs-datastore"]
+    assert outside_exception("dataset: backup-pool/garage-replica") == ["backup-pool/garage-replica"]
+    assert outside_exception("export: 192.168.0.13:/mnt/backup-pool/backups") == ["/mnt/backup-pool/backups"]
+    assert outside_exception("disk: /dev/zvol/backup-pool/pbs-datastore", {"backup-pool/pbs-datastore": "r"}) == []
+    assert outside_exception("disk: /dev/zvol/backup-pool/pbs-datastore-2", {"backup-pool/pbs-datastore": "r"}) == [
+        "/dev/zvol/backup-pool/pbs-datastore-2"]
+    assert outside_exception("# the datastore on backup-pool (one USB disk); the dataset backup-pool/media.") == []
+    assert outside_exception("disk: /dev/zvol/fast-backup-pool/x and my-backup-pool/y") == []
     return len(users), len(naming)
 
 

@@ -129,11 +129,15 @@ LXC templates and disk images to import; NFS on the five nodes, quota 25 GiB,
 [installation media](../guides/proxmox-installation-media.md)) and PBS's installer ISO on the VM's CD-ROM (PBS is
 itself a backup service on this pool). No migration to `tank` is planned (#751 is cancelled), and its 25 GiB are part
 of the capacity budget ([storage policy](backup-and-recovery.md#storage-policy)), not space to reclaim. The cost
-accepted with it: a node reads an image from `backup-pool` when it installs or creates a guest, and the NFS mount is
-`hard`, so an outage of the disk stalls those operations
-([installation media, failures](../guides/proxmox-installation-media.md)); running guests do not read it.
-`tests/backup-coverage.py` lists the files of the exception and fails if one of them names any other path on
-`backup-pool`.
+accepted with it: `media` is a `hard` NFS storage on all five nodes, so while `backup-pool` is away a request to it
+waits instead of failing. Installing or creating a guest from an image stalls; the storage status and content listings
+on every node can stall too (the web interface's storage views, `pvesm status`, whatever polls them); and a guest whose
+CD-ROM points at a file there may not start (today PBS's VM, whose installer ISO is still attached until its detachment
+under #745). Running guests that do not read it carry on
+([installation media, failures](../guides/proxmox-installation-media.md)).
+`tests/backup-coverage.py` holds the files of the exception as a fixed list and fails if one of them names any other
+path on `backup-pool` (by its mount, a zvol or the dataset's name), a path with `..`, or if another file claims the
+exception.
 
 Conform: Penpot (its assets in Garage on `fast-pool`; the copy on `backup-pool` mounted only by the backup jobs, the
 lead's check of 2026-12-22 on the cluster and the test above), Garage, PBS's datastore, the k3s volumes (NVMe), the
