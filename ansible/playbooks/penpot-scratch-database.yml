@@ -233,21 +233,21 @@
               - ON_ERROR_STOP=1
               - -v
               - "name={{ penpot_scratch_file }}"
-              - -c
-              - >-
-                SELECT json_build_object(
-                  'files', (SELECT count(*) FROM file WHERE name = :'name' AND deleted_at IS NULL),
-                  'file', (SELECT json_build_object('id', f.id, 'revn', f.revn, 'team',
-                             (SELECT t.name FROM project p JOIN team t ON t.id = p.team_id WHERE p.id = f.project_id))
-                           FROM file f WHERE f.name = :'name' AND f.deleted_at IS NULL LIMIT 1),
-                  'media', (SELECT coalesce(json_agg(json_build_object('id', m.id, 'name', m.name, 'media', m.media_id,
-                              'size', s.size, 'backend', s.backend) ORDER BY m.name, m.id), '[]')
-                            FROM file f JOIN file_media_object m ON m.file_id = f.id AND m.deleted_at IS NULL
-                            LEFT JOIN storage_object s ON s.id = m.media_id AND s.deleted_at IS NULL
-                            WHERE f.name = :'name' AND f.deleted_at IS NULL),
-                  'storage_objects', (SELECT count(*) FROM storage_object WHERE deleted_at IS NULL),
-                  'storage_backends', (SELECT coalesce(json_agg(DISTINCT backend), '[]') FROM storage_object
-                                       WHERE deleted_at IS NULL))
+            # psql replaces :'name' only in a script it reads, never in -c: the query goes to its standard input.
+            stdin: >-
+              SELECT json_build_object(
+                'files', (SELECT count(*) FROM file WHERE name = :'name' AND deleted_at IS NULL),
+                'file', (SELECT json_build_object('id', f.id, 'revn', f.revn, 'team',
+                           (SELECT t.name FROM project p JOIN team t ON t.id = p.team_id WHERE p.id = f.project_id))
+                         FROM file f WHERE f.name = :'name' AND f.deleted_at IS NULL LIMIT 1),
+                'media', (SELECT coalesce(json_agg(json_build_object('id', m.id, 'name', m.name, 'media', m.media_id,
+                            'size', s.size, 'backend', s.backend) ORDER BY m.name, m.id), '[]')
+                          FROM file f JOIN file_media_object m ON m.file_id = f.id AND m.deleted_at IS NULL
+                          LEFT JOIN storage_object s ON s.id = m.media_id AND s.deleted_at IS NULL
+                          WHERE f.name = :'name' AND f.deleted_at IS NULL),
+                'storage_objects', (SELECT count(*) FROM storage_object WHERE deleted_at IS NULL),
+                'storage_backends', (SELECT coalesce(json_agg(DISTINCT backend), '[]') FROM storage_object
+                                     WHERE deleted_at IS NULL))
           become_user: postgres
           register: penpot_scratch_read
           changed_when: false

@@ -382,7 +382,8 @@ def compat_database():
             "--dbname={{ penpot_scratch_name }}"} <= set(restore), restore
     read = steps["Read the synthetic file, its images and their storage objects"]["ansible.builtin.command"]["argv"]
     assert "--dbname={{ penpot_scratch_name }}" in read and "ON_ERROR_STOP=1" in read
-    sql = read[-1]
+    sql = steps["Read the synthetic file, its images and their storage objects"]["ansible.builtin.command"]["stdin"]
+    assert "-c" not in read, "psql does not replace a variable in -c: the query is read from standard input"
     assert not re.search(r"\b(INSERT|UPDATE|DELETE|DROP|ALTER|TRUNCATE|CREATE)\b", sql, re.I), "the inventory only reads"
     assert ":'name'" in sql and "name={{ penpot_scratch_file }}" in read, "the file's name as a psql variable, quoted by psql"
     assert [t["ansible.builtin.file"] for t in load["always"]] == [{"path": "{{ penpot_scratch_remote_dump }}", "state": "absent"}], \
