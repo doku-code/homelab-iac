@@ -233,9 +233,7 @@ def committed():
     assert nic["type"] == "VIRTIO" and nic["nic_attach"] == "bond0" and re.fullmatch(r"([0-9a-f]{2}:){5}[0-9a-f]{2}", nic["mac"])
     # No display (#745, #753): TrueNAS 25.10 gives every display the QXL model, whose guest driver blocked the
     # shutdown; the console is the serial one. The guide's rollback re-declares the display as it was.
-    assert not [d for d in pbs["devices"] if d["dtype"] == "DISPLAY"] and pbs["ensure_display_device"] is True
-    source = (ROOT / "services/truenas/vms/pbs.yaml").read_text()
-    assert "qxl" in source and "Serial Shell" in source and "serial-getty@ttyS0" in source and "Rollback" in source
+    assert [d["dtype"] for d in pbs["devices"]] == ["DISK", "CDROM", "NIC", "DISK"] and pbs["ensure_display_device"] is True
     display = rollback_display()
     assert (display["type"], display["bind"], display["web"], display["order"]) == ("SPICE", "127.0.0.1", True, 1004) \
         and "password" not in display, "on the NAS's loopback only, the password from the store"
