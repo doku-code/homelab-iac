@@ -62,7 +62,8 @@ checked ([chart toggles and catalog apps](../reference/external/helm-charts-and-
 ### TrueNAS storage
 
 What each pool of the NAS is for: the operator's decisions of 2026-12-21 (#728, #741) and 2026-12-22 (the placement
-policy below, #749), the one authoritative table; the other documents link here. *Holds today* is the state of 2026-12-22: what is on another pool than its row's
+policy below, #749; the five pools' responsibilities, the media exception and the capacity budget, #757), the one
+authoritative table; the other documents link here. *Holds today* is the state of 2026-12-22: what is on another pool than its row's
 responsibilities stays there until its own decision moves it (#730, #731, #732; the PBS system disk moved on 2026-12-22, #731).
 
 | Pool | Device | Responsibilities | Holds today | Resilience |
@@ -70,8 +71,8 @@ responsibilities stays there until its own decision moves it (#730, #731, #732; 
 | `boot-pool` | Intel SATA SSD, 180 GB | TrueNAS's operating system only; never touched by the repository | TrueNAS 25.10 | none: one disk ([recovery](../guides/truenas-metrics-alerts-and-apps-as-files.md#boot-disk-recovery)) |
 | `app-pool` (created 2026-12-21) | Intel SATA SSD, 400 GB, enterprise, power-loss protection; single-disk vdev | the TrueNAS-hosted apps' installations, configuration and internal state; application datasets where appropriate; the system disks of the VMs TrueNAS runs | the PBS system disk (`app-pool/vms/pbs-os`, since 2026-12-22, #731) | none: one disk |
 | `fast-pool` | Kingston NVMe, 1 TB; single-disk stripe | Garage's data and metadata, Forgejo's Git repositories, performance-sensitive datasets; not app installations or general VM system disks | Garage, the PBS system disk's detached rollback copy until 2027-01-05 at least (#731), the apps' datasets (`fast-pool/apps/{forgejo,plex,nextcloud,qbit-vpn}`, their bundled PostgreSQL), TrueNAS's `fast-pool/ix-apps`, the system dataset | none: one disk; its snapshots are not a backup, Garage's replica on `backup-pool` is (#720) |
-| `tank` (name and topology kept) | two HDDs, 8 TB each, mirror | bulk media, documents, archives, installation images, explicitly designated capacity-oriented data, large binary objects where appropriate | Forgejo's repositories (`tank/forgejo_repos`), Nextcloud's files, Plex's media | a mirror |
-| `backup-pool` | external USB disk, 1 TB | exclusively backup copies, replication targets, recovery datasets and PBS's datastore: of Garage, of the apps' configuration and state, other durable backups | PBS's datastore, the installation media, `backup-pool/backups` (Penpot's assets copy; Garage's replica, `backup-pool/backups/garage`, declared by #720, not applied yet); no copy of Forgejo (#738) | none: one disk, SUSPENDED once (2026-12-06) |
+| `tank` (name and topology kept) | two HDDs, 8 TB each, mirror | media libraries, documents, archives, bulk user content, explicitly designated capacity-oriented data, large binary objects where appropriate | Forgejo's repositories (`tank/forgejo_repos`), Nextcloud's files, Plex's media | a mirror |
+| `backup-pool` | external USB disk, 1 TB | PBS's datastore, Garage's replica, application backups, configuration and state recovery, other durable backups; and the installation and recovery media (ISO images, LXC templates: the declared exception below, #757) | PBS's datastore, the installation media, `backup-pool/backups` (Penpot's assets copy; Garage's replica, `backup-pool/backups/garage`, declared by #720, not applied yet); no copy of Forgejo (#738) | none: one disk, SUSPENDED once (2026-12-06) |
 
 Rules: no permanent backup repository on a Proxmox compute node (temporary processing and disposable restore
 environments are fine; a backup job may run on k3s or a compute node when its durable destination is `backup-pool`:
@@ -91,18 +92,21 @@ new service's data goes ([adding a service](../guides/adding-a-service.md)) and 
 - **`app-pool`** (the Intel enterprise SSD): application installations, runtime state, configuration, and VM system
   disks where appropriate.
 - **`fast-pool`** (NVMe): high-performance application datasets, Garage's S3 storage, Forgejo's Git repositories.
-- **`tank`** (HDD mirror): bulk media, archives, installation images, and data explicitly designated as
-  capacity-oriented.
-- **`backup-pool`** (HDD): backup copies, replication targets, recovery datasets and PBS's datastore, **exclusively**.
-- **No live application may need `backup-pool`** for normal operation, the backup services themselves excepted: an
-  outage of the backup storage must not keep an application from starting or running. A backup job that mounts it
-  mounts it `soft`, so that its I/O fails instead of hanging when the disk drops.
+- **`tank`** (HDD mirror): media libraries, documents, archives, bulk user content, and data explicitly designated as
+  capacity-oriented. A file on HDD is not by itself a violation: user content belongs on `tank`.
+- **`backup-pool`** (HDD): backup copies, replication targets, recovery datasets and PBS's datastore, and the
+  installation and recovery media (one declared exception, below); nothing else.
+- **No live application may need `backup-pool`** for normal operation, the backup services themselves and approved
+  installation or recovery operations excepted: an outage of the backup storage must not keep an application from
+  starting or running. A backup job that mounts it mounts it `soft`, so that its I/O fails instead of hanging when the
+  disk drops.
 
 Checked by `tests/backup-coverage.py`: in the k3s manifests, only the backup and recovery Jobs and CronJobs it lists
 mount a PersistentVolume or an NFS volume on `backup-pool`, every such PersistentVolume declares the `soft` mount
 option (the manifest; the options in effect on a node are not read), and every other file that names a path on
-`backup-pool` is a backup or recovery tool, the storage declaration, or a known violation below. A new consumer fails
-the test until it is one of those, and an entry whose file no longer names `backup-pool` fails it too.
+`backup-pool` is a backup or recovery tool, the storage declaration, a known violation below, or part of the declared
+exception, which may name `backup-pool/media` and nothing else on the pool. A new consumer fails the test until it is
+one of those, and an entry whose file no longer names `backup-pool` fails it too.
 
 ### Known placement violations
 
@@ -112,12 +116,28 @@ the cluster's PersistentVolumes). Each one stays until its own work package move
 | Item | Where today | Verdict | Remediation | Work package |
 |---|---|---|---|---|
 | Forgejo's Git repositories | `tank/forgejo_repos` (HDD), 48.7 GiB | violation: active Git data on HDD | replicate to `fast-pool` and change the host path, Forgejo stopped for the copy | #719, #732 (after a demonstrated backup, #738, and a separate approval) |
-| Proxmox storage `media` (installation images, NFS `hard` on the five nodes) | `backup-pool/media` | violation: live nodes depend on `backup-pool` | move to `tank` | #743 (follow-up, planned) |
-| PBS VM's CD-ROM | the installer ISO in `backup-pool/media` | minor: an installation leftover | detach | #743, with the media move |
 | The TrueNAS apps' installations and configuration (`fast-pool/ix-apps`, Plex, qbit-vpn, Nextcloud's html and database, Garage's ix volumes), the system dataset | `fast-pool` (NVMe) | on the SSD tier, but the policy names `app-pool` | each move is its own decision | #730 |
 | Nextcloud's user files | `tank/nextcloud/data`, 212 GB | doubtful: user documents on HDD | the operator's decision | to be opened |
 | qBittorrent's downloads | `fastpool/downloads` (a USB SSD outside the five pools), 312 GB | doubtful: active scratch on a USB disk | the operator's decision | to be opened |
 | `tank/smb_share` | 938 GB, purpose not documented | to confirm as bulk data | the operator's word | to be opened |
+
+### Declared exception: installation media on `backup-pool`
+
+The operator's decision of 2026-12-22 (#757): the installation and recovery media stay on `backup-pool/media`, an
+intentional, approved exception to "`backup-pool` holds backups only". It covers the Proxmox storage `media` (ISO images,
+LXC templates and disk images to import; NFS on the five nodes, quota 25 GiB,
+[installation media](../guides/proxmox-installation-media.md)) and PBS's installer ISO on the VM's CD-ROM (PBS is
+itself a backup service on this pool). No migration to `tank` is planned (#751 is cancelled), and its 25 GiB are part
+of the capacity budget ([storage policy](backup-and-recovery.md#storage-policy)), not space to reclaim. The cost
+accepted with it: `media` is a `hard` NFS storage on all five nodes, so while `backup-pool` is away a request to it
+waits instead of failing. Installing or creating a guest from an image stalls; the storage status and content listings
+on every node can stall too (the web interface's storage views, `pvesm status`, whatever polls them); and a guest whose
+CD-ROM points at a file there may not start (today PBS's VM, whose installer ISO is still attached until its detachment
+under #745). Running guests that do not read it carry on
+([installation media, failures](../guides/proxmox-installation-media.md)).
+`tests/backup-coverage.py` holds the files of the exception as a fixed list and fails if one of them names any other
+path on `backup-pool` (by its mount, a zvol or the dataset's name), a path with `..`, or if another file claims the
+exception.
 
 Conform: Penpot (its assets in Garage on `fast-pool`; the copy on `backup-pool` mounted only by the backup jobs, the
 lead's check of 2026-12-22 on the cluster and the test above), Garage, PBS's datastore, the k3s volumes (NVMe), the

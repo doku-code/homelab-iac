@@ -805,7 +805,8 @@ def main():
     # (media 25 GiB, Penpot's copy 25 GiB, Garage's replica 25 GiB: the operator's modified option A on #743) = 575 GiB
     # by this file's count, 577 GiB on the pool: 64 %; actually written: 3 GiB before the replica. A quota is a
     # ceiling, not consumption. A quarter (225 GiB) stays unpromised; Forgejo's copy (80 GiB) and the configuration copy
-    # (8 GiB) of #743 come with their implementations and must still fit under the ceiling then (667 GiB, 74.2 %).
+    # (8 GiB) come with their implementations and must still fit under the ceiling then (667 GiB, 74.2 %): the operator's
+    # target budget of 2026-12-22 (#757), checked below against the file's quotas.
     # The restore exercise's parent (scripts/garage-restore.py, PARENT_QUOTA) exists only while it runs, outside this
     # file; it counts all the same: 575 + 2 = 577 GiB, 64.2 % (579 GiB on the pool, 64.4 %).
     restore_spec = importlib.util.spec_from_file_location("garage_restore", ROOT / "scripts/garage-restore.py")
@@ -814,6 +815,18 @@ def main():
     assert restore.PARENT_QUOTA == 2 * GiB and restore.PARENT.startswith("backup-pool/")
     assert promised("backup-pool") == 575 * GiB and promised("backup-pool") + restore.PARENT_QUOTA <= 0.75 * 899 * GiB, "a quarter of backup-pool stays unpromised"
     assert promised("backup-pool") + restore.PARENT_QUOTA + (80 + 8) * GiB <= 0.75 * 899 * GiB, "#743's Forgejo and configuration copies still fit"
+    # #757: the target budget (docs/architecture/backup-and-recovery.md, "Storage policy"), reservations and quotas apart.
+    budget = {"backup-pool/pbs-datastore": 501.96, "backup-pool/media": 25, "backup-pool/backups/penpot-assets": 25,
+              "backup-pool/backups/garage": 25, "forgejo copy (planned)": 80, "configuration copy (planned)": 8}
+    assert round(sum(budget.values()), 2) == 664.96 and sum(budget.values()) + restore.PARENT_QUOTA / GiB <= 0.75 * 899, budget
+    declared = {n: v for n, v in budget.items() if n.startswith("backup-pool/")}
+    assert set(declared) == {d["name"] for d in document["datasets"] if d["name"].startswith("backup-pool/") and d["name"] != "backup-pool/backups"}, \
+        "every dataset the file declares on backup-pool has its line in the budget"
+    for name, gib in declared.items():
+        size = entry(document, name).get("volsize") or entry(document, name)["quota"]
+        assert size <= gib * GiB and (name == "backup-pool/pbs-datastore" or size == gib * GiB), (name, size)
+    policy = (ROOT / "docs/architecture/backup-and-recovery.md").read_text().split("### Storage policy", 1)[1].split("\n### ", 1)[0]
+    assert "**664.96**" in policy and "| 501.96 | reservation, never reduced |" in policy, "the budget the document states"
     header_text = (ROOT / "services/truenas/storage.yaml").read_text()
     assert "500 + 25 + 25 + 25 = 575 GiB" in header_text and "575 + 2 = 577 GiB" in header_text, "the file's own arithmetic counts the exercise's parent"
     assert entry(document, "backup-pool/backups/garage")["quota"] == 25 * GiB, "#743: Garage's replica 25 GiB"
