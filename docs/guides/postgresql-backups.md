@@ -12,13 +12,13 @@ tags:
 - garage
 - recovery
 editor: markdown
-date: '2026-12-21T00:00:00.000Z'
+date: '2026-12-22T00:00:00.000Z'
 dateCreated: '2026-12-05T00:00:00.000Z'
 ---
 
 # PostgreSQL backups
 
-> **ID:** GUIDE-postgresql-backups · **Type:** guide · **Status:** current · **Updated:** 2026-12-21 · **Source:** Homelab/homelab-iac · commit [7d86d46e7a4d](https://git.doku-lab.net/Homelab/homelab-iac/src/commit/7d86d46e7a4da4e2d087f47accee570d9364f069/docs/guides/postgresql-backups.md) · `docs/guides/postgresql-backups.md` · [on main](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/docs/guides/postgresql-backups.md)
+> **ID:** GUIDE-postgresql-backups · **Type:** guide · **Status:** current · **Updated:** 2026-12-22 · **Source:** Homelab/homelab-iac · commit [e841beec4e82](https://git.doku-lab.net/Homelab/homelab-iac/src/commit/e841beec4e82c863215e46a3c54b22d2c3a1facb/docs/guides/postgresql-backups.md) · `docs/guides/postgresql-backups.md` · [on main](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/docs/guides/postgresql-backups.md)
 >
 > **Related:** [TASK-070 — Backup and recovery integration: PostgreSQL, Plane, Forgejo, Phase, Authentik, Vaultwarden, NetBox, state](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/tasks/TASK-070-backup-and-recovery-integration-postgresql-plane-forgejo-pha.md) · [ADR-015: PostgreSQL runs on three Patroni VMs outside k3s](/docs/decisions/adr-015-postgresql-runs-on-three-patroni-vms-outside-k3s) · [ADR-023: data services — PostgreSQL first, Garage for S3, central caches and brokers, explicit exceptions](/docs/decisions/adr-023-data-services-postgresql-first-on-the-shared-cluster-garage) · [ADR-024: Proxmox Backup Server on TrueNAS, client-side encryption, the cluster side as a controlled operation](/docs/decisions/adr-024-backups-go-to-proxmox-backup-server-on-truenas-without-clien) · [ADR-004: Secrets — Phase at runtime, SOPS + age for bootstrap](/docs/decisions/adr-004-secrets-phase-runtime-sops-bootstrap) · [ADR-012: External NVMe-backed Kubernetes storage, TrueNAS for backups, Ceph later](/docs/decisions/adr-012-external-nvme-storage-truenas-backups) · [Backup and recovery](/docs/architecture/backup-and-recovery) · [Garage](/docs/guides/garage) · [pgBackRest 2.60: S3 repository on Garage, encryption and Patroni](/docs/reference/external/pgbackrest-2-60-s3-repository-on-garage-encryption-and-patro)
 
@@ -401,9 +401,22 @@ enough, and the stanza step then runs on that leader if it is in the run, or is 
 
 ## Limits
 
-- **One disk.** Garage's data is on the USB disk `backup-pool`, the same disk as PBS's datastore: not resilient, not
-  3-2-1. The live data is on the Proxmox hosts' NVMe, the backups on the NAS: two devices, one house. A copy outside
-  `backup-pool` (pgBackRest supports a second repository, `repo2`, with its own retention) is follow-up work.
+- **One disk, then its replica.** The repository is in Garage on `fast-pool`, the NAS's one NVMe disk (since
+  2026-12-06). Its copy is Garage's replica on `backup-pool` (#720, [Garage guide](/docs/guides/garage#backup-and-recovery);
+  until the lead applies it, there is none): the repository as it was at the newest hourly snapshot, up to about
+  1 h 15 old. The live data is on the Proxmox hosts' NVMe, the backups on the NAS: two devices, one house, not 3-2-1.
+  A copy outside the NAS (pgBackRest supports a second repository, `repo2`, with its own retention) is follow-up work.
+- **After the loss of `fast-pool`** (the cluster itself keeps running: it is not on the NAS): archiving waits while
+  Garage is away (below, *Garage down*); restored from the replica, the repository lacks what was pushed after its
+  newest snapshot, so the WAL chain has a hole (`PostgreSQLWALSegmentsMissing`) and a point-in-time restore reaches
+  back only to the replica's snapshot. Take a full backup as soon as Garage is back (`make postgresql-backup-now
+  POSTGRESQL_BACKUP_NOW_APPROVED=yes POSTGRESQL_BACKUP_TYPE=full`). The replica is the repository's secondary only
+  once a restore from it has worked: `make garage-restore-exercise GARAGE_RESTORE_POSTGRESQL=yes` runs this drill
+  against a restored Garage, recovered to the snapshot's time minus 45 minutes (#718), in restored mode
+  (`POSTGRESQL_RESTORE_GARAGE=restored`): no cluster inventory, so neither the primary nor the original repository is
+  read; the backup is chosen from the restored repository (`pgbackrest-run drill-choose`, the same choice as
+  `drill-expect`), and the restored copy must hold at least the marker row the backup's annotation names (its nonce
+  needs the primary). The recovery reaching its target shows the archived WAL is there.
 - **The members' key can delete.** Garage has no object lock and pgBackRest expires its own backups, so the write key
   has delete rights: a compromised member can remove the repository. PBS's images of the members and a second
   repository are the defences.
