@@ -91,10 +91,14 @@ backend:
     repository: docker.io/penpotapp/backend
     tag: "2.20.0@sha256:0a851b670861bc58386c352bfa3b951af3b55842510951cb44a2c8019f7e5291"
   replicaCount: 1
+  # Heap set explicitly (#754): without it the JVM takes a quarter of the limit (512 MiB at 2 GiB), and a save,
+  # which re-encodes the whole file in memory, failed with OutOfMemoryError (HTTP 500 on update-file). The image's
+  # run.sh appends JVM_OPTS to the java command. Limit = heap + about 0.7 GiB observed outside the heap + margin.
   resources:
-    requests: {cpu: 100m, memory: 512Mi}
-    limits: {cpu: "2", memory: 2Gi}
+    requests: {cpu: 100m, memory: 1Gi}
+    limits: {cpu: "2", memory: 3Gi}
   extraEnvs:
+    - {name: JVM_OPTS, value: "-Xms512m -Xmx1792m"}
     # The shared cluster has 200 connections for every application; the default pool is 60.
     - {name: PENPOT_DATABASE_MAX_POOL_SIZE, value: "10"}
     # Authentik answers at a site-local address, which the backend's SSRF check refuses for the generic OIDC

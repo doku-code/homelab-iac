@@ -111,11 +111,11 @@ applications:
       append-only file): its emptyDir is empty after every start anyway.
   penpot:
     slot: compute
-    requests_mib: 1696  # backend 512, exporter 1024, frontend 64, mcp 64, valkey 32; the admin console has no replica
+    requests_mib: 2208  # backend 1024 (#754), exporter 1024, frontend 64, mcp 64, valkey 32; the admin console has no replica
     why: >-
       Its requests are set low on purpose to fit compute's budget (values.yaml), its limits are what the JVM and the
       exporter's Chromium may burst to; the exporter's 1 GiB request and 2 GiB limit are the operator's decision on
-      #724 (#736). With NetBox and Windmill relieved, compute homes 1968 MiB of its 3584. Without those reliefs it would
+      #724 (#736). With NetBox and Windmill relieved, compute homes 2480 MiB of its 3584. Without those reliefs it would
       home 4336 MiB, 752 over its budget: removing a relief fails tests/node-placement.py until the budget or the
       requests are revisited (when #594 ends and compute has its node again). No data on the node: assets on Garage,
       file data in PostgreSQL, the Valkey keeps nothing.
