@@ -6,7 +6,8 @@
   penpot-persistence-check.py plan                         the workloads' counts and the bounds, offline
 
 <url> is http://127.0.0.1:<port>, a port-forward to the backend's Service (port 6060: its API and its /metrics) that
-kubectl opened on a port it chose (scripts/penpot-persistence-forward.sh, which the Make targets run). The check signs in as the test identity (PENPOT_RESTORE_TEST_EMAIL, PENPOT_RESTORE_TEST_PASSWORD: the restore exercise's)
+kubectl opened on a port it chose (scripts/penpot-persistence-forward.sh, which the Make targets run). The check signs in as the test identity: PENPOT_MCP_TEST_EMAIL and PENPOT_MCP_TEST_PASSWORD (the store's names,
+/penpot), or the restore exercise's PENPOT_RESTORE_TEST_EMAIL and PENPOT_RESTORE_TEST_PASSWORD when the first pair is unset,
 with the restore exercise's RPC client (scripts/penpot-restore.py, Api), creates a team named "persistence-check
 <UTC time>" and one file in its default project, and touches nothing else: every call that changes or reads a file or
 team carries an id this run created (recorded in <state-file> before it is used), and a team of that name left from
@@ -301,12 +302,24 @@ def write_state(path, state):
     Path(path).write_text(json.dumps(state, indent=2) + "\n")
 
 
+# The test identity: the store's names (/penpot, the agent sessions' test identity), or the restore exercise's. One pair
+# is taken whole, never one value of each; neither value is ever printed.
+TEST_IDENTITY_VARS = (("PENPOT_MCP_TEST_EMAIL", "PENPOT_MCP_TEST_PASSWORD"), ("PENPOT_RESTORE_TEST_EMAIL", "PENPOT_RESTORE_TEST_PASSWORD"))
+
+
+def identity():
+    for email_var, password_var in TEST_IDENTITY_VARS:
+        email, password = os.environ.get(email_var), os.environ.get(password_var)
+        if email and password:
+            return email, password
+    raise Refused("set PENPOT_MCP_TEST_EMAIL and PENPOT_MCP_TEST_PASSWORD (the test identity, /penpot), or "
+                  "PENPOT_RESTORE_TEST_EMAIL and PENPOT_RESTORE_TEST_PASSWORD")
+
+
 def sign_in(url):
     if not R.PUBLIC_URI.match(url.rstrip("/")):
         raise Refused(f"the check runs against a port-forward, http://localhost:<port> (got {url!r})")
-    email, password = os.environ.get("PENPOT_RESTORE_TEST_EMAIL"), os.environ.get("PENPOT_RESTORE_TEST_PASSWORD")
-    if not email or not password:
-        raise Refused("set PENPOT_RESTORE_TEST_EMAIL and PENPOT_RESTORE_TEST_PASSWORD (the test identity)")
+    email, password = identity()
     api = R.Api(url)
     api.rpc("login-with-password", {"email": email, "password": password}, client=CLIENT)
     if not api.cookie:
@@ -414,6 +427,7 @@ def run(url, state_path, kubectl=None, pause=PAUSE_SECONDS, clock=time.monotonic
         if not pages:
             raise Refused("get-file: the new file has no page")
         page, revn, vern = pages[0], opened["revn"], opened.get("vern", 0)
+        first_revn, saved = revn, 0
         features = set(opened.get("features") or [])
         plan = Workload(uuid.UUID(page), uuid.UUID(file_id))
         totals = plan.totals()
@@ -454,7 +468,18 @@ def run(url, state_path, kubectl=None, pause=PAUSE_SECONDS, clock=time.monotonic
                 finally:
                     sent, sent_total = sent + len(body), sent_total + len(body)
                     slowest = max(slowest, api.last.get("seconds", 0.0))
-                revn = answer.get("revn", revn + 1)
+                # 2.20.0 answers with the revision the save was based on (the file's before it) and stores the file
+                # at that plus one: the next save is based on that. A save based on another revision (another writer),
+                # a repair (plus two) or a change rejected is not the editor's work persisted as sent.
+                if not isinstance(answer, dict) or answer.get("rejected") is not None:
+                    status = "rejected"
+                    fail(f"{name}: update-file rejected changes of the save")
+                    break
+                if answer.get("revn") != revn:
+                    status = "revision"
+                    fail(f"{name}: update-file based the save on revision {answer.get('revn')}, not {revn}")
+                    break
+                revn, saved = revn + 1, saved + 1
                 changes, changes_total, done = changes + len(save), changes_total + len(save), done + 1
                 time.sleep(pause)
             report.append(row(name, done, changes, sent, slowest, status, sample(name)))
@@ -463,10 +488,12 @@ def run(url, state_path, kubectl=None, pause=PAUSE_SECONDS, clock=time.monotonic
             reopened = api.rpc("get-file", {"id": owned.check("files", file_id)}, client=CLIENT)
             objects = (api.rpc("get-page", {"fileId": file_id, "pageId": page}, client=CLIENT) or {}).get("objects") or {}
             present = sum(str(i) in objects for i in plan.alive)
+            # Each save adds one revision: after n saves a file opened at revision r is at r + n (a new file: n).
+            expected = f"expected {revn}: {saved} saves from revision {first_revn}"
             result["ok"] = reopened.get("revn") == revn and present == len(plan.alive)
             if not result["ok"]:
-                fail(f"reopen: revision {reopened.get('revn')} (saved {revn}), {present} of {len(plan.alive)} shapes persisted")
-            report.append(f"reopen: revision {reopened.get('revn')} (last save {revn}); {present} of {len(plan.alive)} shapes "
+                fail(f"reopen: revision {reopened.get('revn')} ({expected}), {present} of {len(plan.alive)} shapes persisted")
+            report.append(f"reopen: revision {reopened.get('revn')} ({expected}); {present} of {len(plan.alive)} shapes "
                           f"persisted; {changes_total} changes, {sent_total / 1024:.0f} KiB sent; {clock() - started:.0f} s")
     except ERRORS as error:
         fail(str(error) if isinstance(error, Refused) else f"{type(error).__name__}: {error}")

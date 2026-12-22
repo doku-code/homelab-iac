@@ -3878,10 +3878,12 @@ penpot-restore-cleanup:
 # (jcmd GC.heap_info, GC.run, VM.flags), working set and node memory around each step; a table of counts and sizes. It
 # writes to the live database (its own team and file, deleted at the end) and requests a full collection in the
 # backend around each step (eight times): run it at a quiet time. docs/guides/penpot.md, "Persistence check".
-#   PENPOT_RESTORE_TEST_EMAIL=... PENPOT_RESTORE_TEST_PASSWORD=... make penpot-persistence-check PENPOT_PERSISTENCE_APPROVED=yes
+# The test identity: PENPOT_MCP_TEST_EMAIL and PENPOT_MCP_TEST_PASSWORD (/penpot), or the restore exercise's
+# PENPOT_RESTORE_TEST_EMAIL and PENPOT_RESTORE_TEST_PASSWORD.
+#   scripts/secrets.py run /penpot -- make penpot-persistence-check PENPOT_PERSISTENCE_APPROVED=yes
 penpot-persistence-check:
 	@test "$(PENPOT_PERSISTENCE_APPROVED)" = yes || (echo "Approve the persistence check (a team and file of its own on the live Penpot, deleted at the end; a full collection in the backend around each step) with PENPOT_PERSISTENCE_APPROVED=yes" >&2; exit 1)
-	@test -n "$${PENPOT_RESTORE_TEST_EMAIL:-}" -a -n "$${PENPOT_RESTORE_TEST_PASSWORD:-}" || { echo "Set PENPOT_RESTORE_TEST_EMAIL and PENPOT_RESTORE_TEST_PASSWORD (the test identity)" >&2; exit 1; }
+	@{ test -n "$${PENPOT_MCP_TEST_EMAIL:-}" -a -n "$${PENPOT_MCP_TEST_PASSWORD:-}"; } || { test -n "$${PENPOT_RESTORE_TEST_EMAIL:-}" -a -n "$${PENPOT_RESTORE_TEST_PASSWORD:-}"; } || { echo "Set PENPOT_MCP_TEST_EMAIL and PENPOT_MCP_TEST_PASSWORD (the test identity, /penpot: scripts/secrets.py run /penpot -- make ...), or PENPOT_RESTORE_TEST_EMAIL and PENPOT_RESTORE_TEST_PASSWORD" >&2; exit 1; }
 	@if [ ! -x "$(VENV)/bin/python" ]; then $(MAKE) setup-controller; fi
 	@mkdir -p .local/penpot-persistence
 	@scripts/penpot-persistence-forward.sh $(VENV)/bin/python run $(PENPOT_PERSISTENCE_STATE)
