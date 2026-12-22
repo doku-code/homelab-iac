@@ -3711,7 +3711,9 @@ penpot-restore-exercise:
 	  $$k create secret generic penpot-restore-source --dry-run=client -o yaml \
 	    --from-env-file=<(printf 'access-key-id=%s\nsecret-access-key=%s\n' "$$PENPOT_ASSETS_READ_ACCESS_KEY_ID" "$$PENPOT_ASSETS_READ_SECRET_ACCESS_KEY") | $$k apply -f - >/dev/null; \
 	  echo "secrets penpot-secrets penpot-database penpot-valkey penpot-s3 penpot-restore-source applied in $$ns"; \
-	  $(PENPOT_RESTORE) copy-job $(PENPOT_RESTORE_ASSETS_FROM) $(PENPOT_RESTORE_ASSETS_POINT) | kubectl --context doku-lab apply -f -; \
+	  copy="$$($(PENPOT_RESTORE) copy-job $(PENPOT_RESTORE_ASSETS_FROM) "$$facts" $(PENPOT_RESTORE_ASSETS_POINT))" || { \
+	    echo "penpot-restore: FAIL, the copy Job was refused (the reason above)" >&2; exit 1; }; \
+	  printf '%s\n' "$$copy" | kubectl --context doku-lab apply -f -; \
 	  if ! $$k wait job/penpot-restore-copy --for=condition=Complete --timeout=1800s; then \
 	    echo "penpot-restore: FAIL, the assets copy did not complete (its log is saved)" >&2; exit 1; fi; \
 	  $$k logs job/penpot-restore-copy --tail=20 || true; \

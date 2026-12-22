@@ -6,7 +6,7 @@ type: guide
 status: current
 importance: 3
 created: 2026-12-20
-updated: 2026-12-21
+updated: 2026-12-22
 tags: [guide, penpot, k3s, argocd, postgresql, garage, valkey, authentik, oidc, mcp]
 topics: [penpot, design, k3s, argocd, postgresql, garage, s3, valkey, secrets, sign-in, oidc, invitations, mcp, upgrade, backup, restore-exercise]
 source_paths: [services/penpot/values.yaml, services/penpot/access.yaml, services/argocd/apps/penpot.yaml, services/authentik/blueprints/homelab-penpot.yaml, scripts/penpot-oneoff.py, scripts/penpot-restore.py, services/penpot/restore-copy.yaml, services/penpot/assets-backup.yaml, services/truenas/storage.yaml, ansible/playbooks/penpot-scratch-database.yml, ansible/playbooks/restore-drill-postgresql.yml, services/garage/buckets.yaml, ansible/vars/postgresql-apps.yml, tests/penpot.py]
@@ -406,6 +406,15 @@ writes to the bucket `penpot-assets`).
    `services/penpot/restore-copy.yaml` with the namespace, target bucket and Secret changed to Penpot's own, reviewed and
    approved as its own operation. Its last argument is the database's recovery point T (UTC `YYYY-MM-DDTHHMMSSZ`);
    without one, `current/` alone comes back (right with the newest database). Resume the CronJob once Penpot runs.
+   **The objects' types come from the restored database, not from the copy.** A file on the copy keeps an object's
+   bytes but not its `Content-Type`, and Penpot serves each asset with the type the bucket holds (2.20.0 sets it at
+   upload from `storage_object.metadata`, and sets no other object metadata: cache headers come from the backend's
+   answer, the bucket name stays in the database). The restore mode therefore refuses to run without `CONTENT_TYPES`,
+   a file of `<type><TAB><object path>` lines. Read them from the restored `penpot` with the `content_types` query of
+   [`ansible/playbooks/penpot-scratch-database.yml`](../../ansible/playbooks/penpot-scratch-database.yml) (it reads both of
+   Penpot's metadata encodings). `scripts/penpot-restore.py copy-job copy <inventory>` turns them into the file, as the
+   `content-types` entry of the script's ConfigMap. Each object is uploaded with its type; one the database does not
+   type keeps rclone's guess (`application/octet-stream`), and the Job's log counts both.
 4. **Check** the files as the exercise does (API and browser).
 
 ### The restore exercise
@@ -458,7 +467,7 @@ then `make disposable-vm-down`.
 | The backup holds the file: the restored database has one file of that name, in the test team | the scratch playbook's inventory (SQL, read only) |
 | The file opens, at the revision the database holds | API (`get-file`), the script |
 | Its pages are there | API (`data.pages`), the script |
-| Its images load from the restored bucket, at the recorded size | API (`/assets/by-file-media-id/<id>` through the restored frontend), the script |
+| Its images load from the restored bucket, at the recorded size, with an image type | API (`/assets/by-file-media-id/<id>` through the restored frontend), the script; the types come from the restored database (Recovery procedure, step 3) |
 | Its boards and layers are there | browser: the layers panel matches the counts noted |
 | A component and its copies keep their relation | browser: the component in the assets panel; selecting a copy shows its main component |
 | The file is editable | browser: rename a layer, reload, the new name stays |
@@ -468,18 +477,20 @@ The API's JSON does not carry a page's objects in a form a script decodes reliab
 
 **Measured** (the target prints each step's time and the total; recorded on #685):
 
-| Step | Time |
+| Step | Time (the lead's run of 2026-12-22, point in time 2026-12-21 23:45Z, 183 objects) |
 |---|---|
-| Database restored from pgBackRest and dumped | not measured yet |
-| Dump loaded into `penpot_restore` | not measured yet |
-| Assets restored into `penpot-restore` (source: copy) | not measured yet |
-| Restored Penpot ready | not measured yet |
-| API checks | not measured yet |
-| Total, cleanup included | not measured yet |
+| Database restored from pgBackRest and dumped | 310 s |
+| Dump loaded into `penpot_restore` | 9 s |
+| Assets restored into `penpot-restore` (source: copy) | 23 s, before the objects' types (one upload per type now) |
+| Restored Penpot ready | 21 s |
+| API checks | not reported separately |
+| Total, cleanup included | 389 s |
+
+That run found the images served as `application/octet-stream`: the restore did not set the objects' types yet (fixed:
+step 3 of the recovery procedure). The browser checks wait for a run that passes.
 
 **Expectations**: recovery point 15 minutes for the database, one hour for the assets (the last successful copy);
-recovery time about the exercise's total plus the approvals and the stop and start of the live Penpot. The lead's run
-replaces "not measured yet" with the measured values.
+recovery time about the exercise's total plus the approvals and the stop and start of the live Penpot.
 
 ### Remaining limits
 

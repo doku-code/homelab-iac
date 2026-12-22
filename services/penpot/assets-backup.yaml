@@ -22,6 +22,10 @@
 # removed/, also when it fails (PenpotAssetsRemovalsHigh on a sustained or large removal; PenpotAssetsCopyFiguresMissing
 # when no figure arrives). The marker is written once by make penpot-assets-copy-init (assets-copy-init.yaml). The restore exercise (make penpot-restore-exercise
 # PENPOT_RESTORE_ASSETS_FROM=copy) runs the same script's restore mode, with the export mounted read-only.
+# The copy keeps an object's bytes, not its Content-Type (a file has none): the restore takes each object's type from
+# the restored database (storage_object.metadata, the list CONTENT_TYPES) and uploads it with it, because Penpot serves
+# an asset with the type the bucket holds (2.20.0: app.storage.s3 put-object sets Content-Type only, from that
+# metadata; the cache headers come from the backend's answer, the bucket name stays in the database).
 apiVersion: v1
 kind: ConfigMap
 metadata:
@@ -32,7 +36,8 @@ data:
   assets-copy.sh: |
     #!/bin/sh
     # assets-copy.sh copy | verify | restore <target-remote> [<recovery point, UTC YYYY-MM-DDTHHMMSSZ>] | init
-    # SOURCE (an rclone remote and bucket) and COPY_ROOT (the mounted export) come from the environment.
+    # SOURCE (an rclone remote and bucket) and COPY_ROOT (the mounted export) come from the environment; for restore,
+    # CONTENT_TYPES: a file of "<content type><TAB><object path>" lines from the restored database.
     set -eu
     mode="${1:-}"
     : "${COPY_ROOT:?COPY_ROOT is the mounted export}"
@@ -157,20 +162,45 @@ data:
       log "every object older than $VERIFY_MIN_AGE is in the copy with its size and checksum"
     }
 
+    # One directory of the copy into the target: each type's objects with their Content-Type (only those present
+    # here), then the rest as they are, which rclone guesses application/octet-stream (no extension); an object already
+    # sent with its type is unchanged for the second pass and skipped.
+    copy_typed() {
+      src="$1"; dst="$2"
+      cut -f1 "$CONTENT_TYPES" | sort -u > "$work/types"
+      typed=0
+      while IFS= read -r type; do
+        awk -F '\t' -v t="$type" '$1 == t { print $2 }' "$CONTENT_TYPES" | while IFS= read -r path; do
+          if [ -f "$src/$path" ]; then printf '%s\n' "$path"; fi
+        done > "$work/files"
+        [ -s "$work/files" ] || continue
+        typed=$((typed + $(count "$work/files")))
+        rclone copy "$src" "$dst" --files-from-raw "$work/files" --no-traverse --header-upload "Content-Type: $type" \
+          --checkers 8 --transfers 4 --stats 0 --stats-log-level NOTICE -v
+      done < "$work/types"
+      rclone copy "$src" "$dst" --checkers 8 --transfers 4 --stats 0 --stats-log-level NOTICE -v
+      all="$(find "$src" -type f | wc -l | tr -d ' ')"
+      log "${src#"$COPY_ROOT"/}: $typed objects with the type the database gives, $((all - typed)) without one"
+    }
+
     restore() {
       target="${1:?the target remote and bucket}"; point="${2:-}"
       case "$target" in *penpot-assets*) refuse "the live bucket is never a restore target";; esac
       need_copy_root
       [ -d "$CURRENT" ] || refuse "no copy under $CURRENT"
       [ -z "$point" ] || is_stamp "$point" || refuse "the recovery point is UTC YYYY-MM-DDTHHMMSSZ (got $point)"
-      rclone copy "$CURRENT" "$target" --checkers 8 --transfers 4 --stats 0 --stats-log-level NOTICE -v
+      # Without the types every asset would be served as application/octet-stream (the restore exercise of 2026-12-22).
+      [ -n "${CONTENT_TYPES:-}" ] && [ -s "$CONTENT_TYPES" ] || \
+        refuse "CONTENT_TYPES: the objects' types from the restored database (docs/guides/penpot.md, recovery)"
+      if grep -qv "$(printf '^[^\t][^\t]*\t[^\t][^\t]*$')" "$CONTENT_TYPES"; then refuse "CONTENT_TYPES: a line is not <type><TAB><path>"; fi
+      copy_typed "$CURRENT" "$target"
       [ -n "$point" ] || { log "current/ restored"; return 0; }
       # Objects removed or replaced after the recovery point: newest first, so the version the point saw comes last.
       for dir in $(ls -1 "$REMOVED" 2>/dev/null | sort -r); do
         is_stamp "$dir" || continue
         expr "$dir" \< "$point" > /dev/null && continue
         log "removed/$dir"
-        rclone copy "$REMOVED/$dir" "$target" --checkers 8 --transfers 4 --stats 0 --stats-log-level NOTICE -v
+        copy_typed "$REMOVED/$dir" "$target"
       done
       log "current/ and what was removed since $point restored"
     }
