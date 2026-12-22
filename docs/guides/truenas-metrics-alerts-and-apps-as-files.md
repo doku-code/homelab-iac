@@ -6,7 +6,7 @@ type: guide
 status: current
 importance: 3
 created: 2026-11-27
-updated: 2026-12-21
+updated: 2026-12-22
 tags: [guide]
 related: [TASK-065]
 ---
@@ -106,7 +106,8 @@ What each pool is for, its disk and what it holds today: the five-pool table in
 authoritative table. `services/truenas/storage.yaml` names three of them under `pools` (`app-pool`, `backup-pool`,
 `fast-pool`): those are read and must exist; `boot-pool`, `tank` and `fastpool` (a USB SSD holding `fastpool/downloads`
 until that disk dies) are never read. `app-pool` (created on 2026-12-21 by a guarded one-off outside the file; LZ4, sync
-standard, no deduplication, autotrim off) holds no declared dataset: each move there is its own decision.
+standard, no deduplication, autotrim off) holds the PBS system disk since 2026-12-22 (#731); each move there is its own
+decision.
 
 `apps-pool` (on the 180 GB SATA SSD that is now `boot-pool`) was destroyed on 2026-12-06 with the operator's go, the kept copies of the app data
 with it. The SSD then joined `boot-pool` as a mirror of the eUSB module for twenty minutes (resilver without error, one
@@ -145,7 +146,8 @@ back with the configuration:
 | `backup-pool/backups/penpot-assets` | dataset | quota 50 GiB | owner 65534:65534 0700; NFS to the three k3s nodes .40, .41, .42, every user squashed to `nobody`; Penpot's assets copy ([Penpot guide](penpot.md)) |
 | `fast-pool/garage/data` | dataset | quota 120 GiB | recordsize 1M (Garage's 1 MiB blocks); on `backup-pool` until 2026-12-06 |
 | `fast-pool/garage/meta` | dataset | quota 10 GiB | recordsize 16K (metadata database); on `backup-pool` until 2026-12-06 |
-| `fast-pool/vms/pbs-os` | zvol, reserved | 32 GiB | PBS system disk; on `apps-pool` (destroyed since) until 2026-12-06 |
+| `fast-pool/vms/pbs-os` | zvol, reserved | 32 GiB | **rollback material** (#731): the PBS system disk from 2026-12-06 (before, on `apps-pool`, destroyed since) until 2026-12-22, detached, kept until 2027-01-05 at least; released only by its own follow-up with the operator's word |
+| `app-pool/vms/pbs-os` | zvol, reserved | 32 GiB | PBS system disk since 2026-12-22 (#731): a local replication of the fast-pool zvol, serial unchanged, adopted by the file; app-pool has 32 GiB of 360 reserved (9 %) |
 
 backup-pool (899 GiB usable) has 650 GiB reserved or capped (72 %), about 250 GiB not promised. The test's bound is 75 % of the usable capacity promised (the operator's decision of
 2026-12-21, #726; two thirds before the backup copies; not raised further without another decision). The figures, kept
@@ -153,7 +155,7 @@ apart: the disk is 1 TB (931 GiB); usable ZFS capacity 899 GiB; reservations 502
 150 GiB (media 100, Penpot's copy 50); promised 652 GiB (72.5 %); actually written 3 GiB; unpromised 247 GiB, of which
 about 22 GiB fits under the ceiling for further protection: the copies proposed by the audit (#716) do not fit and
 need their own sizing decision. Promised is not used: a quota is a ceiling. fast-pool (928 GiB) has 162 GiB capped or reserved by the file; the apps' datasets have
-no quota. The moves of 2026-12-06 were a snapshot and a one-time local replication with the properties kept, then
+no quota; 32 GiB of them is the PBS system disk's rollback copy, given back when it is released. The moves of 2026-12-06 were a snapshot and a one-time local replication with the properties kept, then
 `app.update` of the host paths. The old copy `backup-pool/garage*` (640 KiB) was deleted by the operator on
 2026-12-07 (by hand: the tool never deletes): there is no copy of Garage on `backup-pool`, and Garage and Forgejo have
 no backup today (decisions #737, #738). `apps-pool`, with the other sources, is gone.

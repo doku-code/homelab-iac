@@ -13,10 +13,11 @@
 #                2026-12-21 by a guarded one-off outside this file (this file never creates or destroys a pool).
 #                NOT redundant. Defaults as on the other pools: LZ4, sync standard, no deduplication, autotrim off.
 #                For the TrueNAS apps' installations, configuration and state and the system disks of the VMs TrueNAS
-#                runs; nothing is declared on it yet: each move there is its own decision (#730, #731, #732).
+#                runs; each move there is its own decision (#730, #731, #732). Holds the PBS system disk since
+#                2026-12-22 (#731).
 #   fast-pool    one NVMe disk (Kingston NV1 1 TB, pve-core's former boot disk), a single-disk stripe, 928 GiB. NOT
 #                redundant: a snapshot on it is on the same disk and is not a backup. Nothing on fast-pool is backed
-#                up today. Holds Garage, the PBS system disk, and outside this file the apps' own datasets
+#                up today. Holds Garage, the PBS system disk's rollback copy (#731), and outside this file the apps' own datasets
 #                (fast-pool/apps, created with the APPS share preset: an ACL type and preset this file cannot express),
 #                Docker's apps volumes (fast-pool/ix-apps) and the system dataset.
 #   backup-pool  one 1 TB USB disk, no redundancy: PBS's datastore, the shared installation media and the backup
@@ -99,7 +100,10 @@ datasets:
     comments: Garage metadata database (TASK-068)
     owner: {user: 568, group: 568, mode: "0750"}   # the app's run_as (apps:apps), nobody else
 
-  # The PBS system disk lives on fast storage, apart from the datastore it serves (backup-pool).
+  # ROLLBACK MATERIAL (#731), not in use: the PBS system disk until 2026-12-22, detached since the VM moved to
+  # app-pool/vms/pbs-os, with its snapshot of the move. Kept until 2027-01-05 at least; released only by its own
+  # follow-up with the operator's word (this file never deletes or shrinks anything). Live, its label is the
+  # rollback note set at the move: no comments line here, so the plan leaves the label alone.
   - name: fast-pool/vms
     type: filesystem
     comments: Disks of the virtual machines TrueNAS runs
@@ -110,7 +114,20 @@ datasets:
     sparse: false
     volblocksize: 16K          # a VM's system disk: TrueNAS's default, suited to small random writes
     compression: LZ4
-    comments: Proxmox Backup Server system disk (TASK-066)
+
+  # The PBS system disk (#731, since 2026-12-22): app-pool, apart from the datastore it serves (backup-pool). Made by
+  # a local replication of the fast-pool zvol, then adopted by this file: same size, block size and reservation.
+  # Live, its label is set at the move: no comments line here, so the plan leaves the label alone.
+  - name: app-pool/vms
+    type: filesystem
+    comments: Disks of the virtual machines TrueNAS runs
+
+  - name: app-pool/vms/pbs-os
+    type: volume
+    volsize: 32GiB
+    sparse: false
+    volblocksize: 16K          # a VM's system disk: TrueNAS's default, suited to small random writes
+    compression: LZ4
 
 nfs:
   # The five Proxmox hosts mount it as an NFS storage. Proxmox writes as root, so root stays root (maproot);
