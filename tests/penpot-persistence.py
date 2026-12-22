@@ -261,7 +261,7 @@ def run_check(penpot, url, work, exec_limit=None, **kwargs):
 
 
 def test_plan():
-    plan = check.Plan(uuid.uuid4(), uuid.uuid4())
+    plan = check.Workload(uuid.uuid4(), uuid.uuid4())
     totals = plan.totals()
     assert totals["changes"] <= check.MAX_CHANGES and totals["shapes"] <= check.MAX_FILE_SHAPES, totals
     assert [name for name, _ in plan.steps] == ["small saves", "one large batch", "components and instances", "flex layout",

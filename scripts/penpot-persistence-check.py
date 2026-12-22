@@ -148,7 +148,7 @@ def shape(kind, ident, name, parent, frame, x, y, width, height, **extra):
     return Tagged("shape", attrs)
 
 
-class Plan:
+class Workload:
     """The workloads: steps of saves, each save a list of changes, every id made here. `alive` is every shape the file
     holds at the end (nothing is deleted)."""
 
@@ -415,7 +415,7 @@ def run(url, state_path, kubectl=None, pause=PAUSE_SECONDS, clock=time.monotonic
             raise Refused("get-file: the new file has no page")
         page, revn, vern = pages[0], opened["revn"], opened.get("vern", 0)
         features = set(opened.get("features") or [])
-        plan = Plan(uuid.UUID(page), uuid.UUID(file_id))
+        plan = Workload(uuid.UUID(page), uuid.UUID(file_id))
         totals = plan.totals()
         if totals["changes"] > MAX_CHANGES or totals["shapes"] > MAX_FILE_SHAPES:
             raise Refused(f"the plan exceeds its bounds: {totals}")
@@ -504,7 +504,7 @@ def main(argv):
         if argv[:1] == ["cleanup"] and len(argv) == 3:
             return cleanup(argv[1], argv[2])
         if argv == ["plan"]:
-            plan = Plan(uuid.uuid4(), uuid.uuid4())
+            plan = Workload(uuid.uuid4(), uuid.uuid4())
             print(json.dumps({"steps": [(n, len(s), sum(len(c) for c in s)) for n, s in plan.steps], **plan.totals(),
                               "bounds": {"changes": MAX_CHANGES, "request_bytes": MAX_REQUEST_BYTES, "save_bytes": MAX_SAVE_BYTES,
                                          "shapes": MAX_FILE_SHAPES, "seconds": MAX_SECONDS, "pause": PAUSE_SECONDS}}))

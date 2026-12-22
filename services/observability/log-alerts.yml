@@ -62,12 +62,12 @@ groups:
         expr: 'sum(count_over_time({namespace="penpot", container="penpot-backend"} |= "app.http.errors" |= "unexpected error" [10m])) > 0'
         labels: {severity: warning}
         annotations:
-          summary: "Penpot's backend answered a request with an unexpected error (HTTP 500) in the last 10 minutes; a save in the editor fails this way (kubectl -n penpot logs deploy/penpot-backend; PenpotBackendOutOfMemory as well when it is the heap)"
+          summary: "Penpot's backend answered a request with an unexpected error (HTTP 500) in the last 10 minutes; a save in the editor fails this way. The lines: Grafana, Explore, Loki, {namespace=\"penpot\", container=\"penpot-backend\"} |= \"app.http.errors\" (not the pod's raw log while #742 is open); PenpotBackendOutOfMemory as well when it is the heap"
       - alert: PenpotSaveFailed
         expr: 'sum(count_over_time({namespace="penpot", container="penpot-mcp"} |= "Changes could not be saved" [10m])) > 0'
         labels: {severity: warning}
         annotations:
-          summary: "A save (update-file) of an agent's design session failed in the last 10 minutes, as the MCP server reports it (kubectl -n penpot logs deploy/penpot-mcp; PenpotBackendUnexpectedError or PenpotBackendOutOfMemory for the backend's side)"
+          summary: "A save (update-file) of an agent's design session failed in the last 10 minutes, as the MCP server reports it. The lines: Grafana, Explore, Loki, {namespace=\"penpot\", container=\"penpot-mcp\"} |= \"Changes could not be saved\" (not the pod's raw log while #742 is open); PenpotBackendUnexpectedError or PenpotBackendOutOfMemory for the backend's side"
   # The return to the preferred node (#544, services/scheduling/descheduler.yaml). The descheduler logs each eviction
   # as `"Evicted pod" pod="<namespace>/<pod>" ... strategy="RemovePodsViolatingNodeAffinity" node="<from>"` (klog, level
   # 1). The workload is the pod's name without the ReplicaSet and pod suffixes. The legitimate maximum is two moves per

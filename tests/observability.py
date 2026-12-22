@@ -1262,6 +1262,14 @@ def penpot_memory_rules():
     assert {r["alert"] for g in yaml.safe_load((OBS / "log-alerts.yml").read_text())["groups"] if g["name"] == "penpot" for r in g["rules"]} == set(rules)
     assert all('{namespace="penpot", container=' in log[r]["expr"] and log[r]["expr"].endswith("[10m])) > 0") for r in rules)
     assert log["PenpotBackendOutOfMemory"]["labels"]["severity"] == "critical"
+    # Where to read the lines: Loki through Grafana's Explore (redacted), never the pods' raw logs while #742 is open
+    # (the Valkey credential appears in them).
+    for r in rules:
+        summary = log[r]["annotations"]["summary"]
+        assert "kubectl" not in summary and " logs " not in summary, (r, summary)
+    for r in ("PenpotBackendUnexpectedError", "PenpotSaveFailed"):
+        selector = re.search(r"\{[^}]*\}", log[r]["expr"]).group(0)
+        assert "Grafana, Explore, Loki, " + selector in log[r]["annotations"]["summary"], r
     backend, mcp = "penpot-backend", "penpot-mcp"
     lines = [  # (container, line): which of the three rules it counts for
         (backend, "[2026-12-22 11:37:49.312] E app.http.errors hint=\"unexpected error\", request-id=7f3c", (False, True, False)),

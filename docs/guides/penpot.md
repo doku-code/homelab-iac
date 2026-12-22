@@ -279,7 +279,9 @@ Both show on Grafana's Kubernetes board, row "Penpot backend": the heap (used, c
 last collection), non-heap use, the container's working set against its limit, the share of time spent collecting,
 update-file's average time and the saves, changes and handler errors per minute. The series come from the backend's
 own `/metrics` (`simpleclient_hotspot` 0.16.0, registered by Penpot 2.20.0). Penpot records no HTTP status per RPC
-method, so a failed save is found in the logs. `PenpotBackendUnexpectedError` counts the backend's
+method, so a failed save is found in the logs: read them in Loki through Grafana's Explore, with the selector each
+alert's summary gives, not in the pods' raw logs while #742 is open (the Valkey credential appears there; Loki's copy
+is redacted). `PenpotBackendUnexpectedError` counts the backend's
 `app.http.errors` lines with `hint="unexpected error"` (any request answered 500: the line does not name the method,
 so a save from the editor shows only this way). `PenpotSaveFailed` counts the MCP server's "Changes could not be
 saved" (an agent's save). `PenpotBackendOutOfMemory` counts `OutOfMemoryError`, which the backend logs on the lines
