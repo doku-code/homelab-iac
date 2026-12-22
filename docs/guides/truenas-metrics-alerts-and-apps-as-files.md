@@ -12,7 +12,7 @@ dateCreated: '2026-11-27T00:00:00.000Z'
 
 # TrueNAS: metrics, alerts, apps and storage as files
 
-> **ID:** GUIDE-truenas-metrics-alerts-and-apps-as-files · **Type:** guide · **Status:** current · **Updated:** 2026-12-22 · **Source:** Homelab/homelab-iac · commit [1e1c73499cbb](https://git.doku-lab.net/Homelab/homelab-iac/src/commit/1e1c73499cbb3fcb7d05c8e3667aa2ed5b555c03/docs/guides/truenas-metrics-alerts-and-apps-as-files.md) · `docs/guides/truenas-metrics-alerts-and-apps-as-files.md` · [on main](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/docs/guides/truenas-metrics-alerts-and-apps-as-files.md)
+> **ID:** GUIDE-truenas-metrics-alerts-and-apps-as-files · **Type:** guide · **Status:** current · **Updated:** 2026-12-22 · **Source:** Homelab/homelab-iac · commit [19e336e10ab5](https://git.doku-lab.net/Homelab/homelab-iac/src/commit/19e336e10ab5feb566f09de4a6be6759d59af85c/docs/guides/truenas-metrics-alerts-and-apps-as-files.md) · `docs/guides/truenas-metrics-alerts-and-apps-as-files.md` · [on main](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/docs/guides/truenas-metrics-alerts-and-apps-as-files.md)
 >
 > **Related:** [TASK-065 — Storage foundation on backup-pool: datasets, zvols and quotas as code, capacity monitoring](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/tasks/TASK-065-storage-foundation-on-backup-pool-datasets-zvols-and-quotas.md)
 
@@ -166,9 +166,11 @@ backup-pool (899 GiB usable) has 575 GiB reserved or capped by the file (64.0 %,
 2026-12-21, #726; two thirds before the backup copies; not raised further without another decision). The figures, kept
 apart: the disk is 1 TB (931 GiB); usable ZFS capacity 899 GiB; reservations 502 GiB (PBS's zvol, untouched); quotas
 75 GiB (media 25, Penpot's copy 25, Garage's replica 25: #743); promised 579 GiB on the pool with PBS's zvol metadata and the exercise's parent (64.4 %), a margin of 95 GiB to the ceiling (674 GiB); actually
-written 3 GiB before the replica; unpromised 320 GiB. Forgejo's copy (80 GiB) and the configuration copy (8 GiB) of
-#743 come with their implementations and take 88 GiB of that margin (667 GiB, 74.2 %); any further copy needs its own
-sizing decision. Promised is not
+written 3 GiB before the replica; unpromised 320 GiB. The 575 GiB are a step, not the final budget: the operator's
+target of 2026-12-22 (#757, [storage policy](/docs/architecture/backup-and-recovery#storage-policy)) adds Forgejo's copy
+(80 GiB) and the configuration copy (8 GiB) with their implementations, 88 GiB of that margin (664.96 GiB, 667 GiB while
+the exercise runs, 74.2 %); any further copy needs its own sizing decision. The media's 25 GiB stay (a declared
+exception, #757). Promised is not
 used: a quota is a ceiling. fast-pool (928 GiB) has 163 GiB capped or reserved by the file; the apps' datasets have
 no quota; 32 GiB of them is the PBS system disk's rollback copy, given back when it is released. The moves of 2026-12-06 were a snapshot and a one-time local replication with the properties kept, then
 `app.update` of the host paths. The old copy `backup-pool/garage*` (640 KiB) was deleted by the operator on

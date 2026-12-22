@@ -18,7 +18,7 @@ dateCreated: '2026-12-05T00:00:00.000Z'
 
 # Backup and recovery
 
-> **ID:** ARCH-backup-and-recovery · **Type:** architecture · **Status:** current · **Updated:** 2026-12-22 · **Source:** Homelab/homelab-iac · commit [f24be6e2cf4b](https://git.doku-lab.net/Homelab/homelab-iac/src/commit/f24be6e2cf4b26404f5c99908da604cd0ce80c69/docs/architecture/backup-and-recovery.md) · `docs/architecture/backup-and-recovery.md` · [on main](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/docs/architecture/backup-and-recovery.md)
+> **ID:** ARCH-backup-and-recovery · **Type:** architecture · **Status:** current · **Updated:** 2026-12-22 · **Source:** Homelab/homelab-iac · commit [19e336e10ab5](https://git.doku-lab.net/Homelab/homelab-iac/src/commit/19e336e10ab5feb566f09de4a6be6759d59af85c/docs/architecture/backup-and-recovery.md) · `docs/architecture/backup-and-recovery.md` · [on main](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/docs/architecture/backup-and-recovery.md)
 >
 > **Related:** [TASK-070 — Backup and recovery integration: PostgreSQL, Plane, Forgejo, Phase, Authentik, Vaultwarden, NetBox, state](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/tasks/TASK-070-backup-and-recovery-integration-postgresql-plane-forgejo-pha.md) · [TASK-066 — Proxmox Backup Server on TrueNAS through IaC: datastore, retention, verification, Proxmox registration, restore test](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/tasks/TASK-066-proxmox-backup-server-on-truenas-through-iac-datastore-reten.md) · [TASK-068 — Garage on TrueNAS: s3.doku-lab.net, scoped buckets and keys, compatibility and negative-access tests](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/tasks/TASK-068-garage-on-truenas-s3-doku-lab-net-scoped-buckets-and-keys-co.md) · [TASK-071 — Object-storage consolidation: Plane's bundled MinIO and other S3 consumers move to Garage](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/tasks/TASK-071-object-storage-consolidation-plane-s-bundled-minio-and-other.md) · [TASK-073 — Forgejo's database moves from the TrueNAS app's bundled PostgreSQL to the shared cluster](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/tasks/TASK-073-forgejo-s-database-moves-from-the-truenas-app-s-bundled-post.md) · [ADR-024: Proxmox Backup Server on TrueNAS, client-side encryption, the cluster side as a controlled operation](/docs/decisions/adr-024-backups-go-to-proxmox-backup-server-on-truenas-without-clien) · [ADR-023: data services — PostgreSQL first, Garage for S3, central caches and brokers, explicit exceptions](/docs/decisions/adr-023-data-services-postgresql-first-on-the-shared-cluster-garage) · [ADR-020: recovery-critical services on their own guests outside k3s, behind an edge proxy pair](/docs/decisions/adr-020-recovery-critical-services-run-on-their-own-guests-outside-k) · [ADR-012: External NVMe-backed Kubernetes storage, TrueNAS for backups, Ceph later](/docs/decisions/adr-012-external-nvme-storage-truenas-backups) · [ADR-004: Secrets — Phase at runtime, SOPS + age for bootstrap](/docs/decisions/adr-004-secrets-phase-runtime-sops-bootstrap) · [Data services: inventory and consolidation](/docs/architecture/data-services) · [PostgreSQL backups](/docs/guides/postgresql-backups)
 
@@ -58,9 +58,28 @@ column follows it, and every new service's backup item does too ([adding a servi
 - **What each pool of the NAS is for** (the operator's decision of 2026-12-21): the five-pool table in
   [data services](/docs/architecture/data-services#truenas-storage). The k3s cluster, the PostgreSQL members and the other Proxmox
   workloads do not move to TrueNAS.
-- **`backup-pool` holds backups only, and nothing live needs it** (the operator's placement policy of 2026-12-22,
-  stated once in [data services](/docs/architecture/data-services#placement-policy), with its known violations): an outage of the
-  backup storage must not keep an application from starting or running.
+- **`backup-pool` holds backups, and nothing live needs it** (the operator's placement policy of 2026-12-22, stated
+  once in [data services](/docs/architecture/data-services#placement-policy), with its known violations): an outage of the backup
+  storage must not keep an application from starting or running, the backup services and approved installation or
+  recovery operations excepted. One declared exception: the installation and recovery media stay on
+  `backup-pool/media` (#757, [the exception](/docs/architecture/data-services#declared-exception-installation-media-on-backup-pool)).
+- **Capacity** (the operator's decision of 2026-12-22, #757): at most 75 % of `backup-pool`'s usable 899 GiB promised
+  (674.25 GiB, #726). The target budget, reservations and quotas apart:
+
+  | Item | GiB | Kind |
+  |---|---|---|
+  | PBS's datastore (zvol 500 GiB, with its metadata) | 501.96 | reservation, never reduced |
+  | Installation media `backup-pool/media` | 25 | quota (the declared exception) |
+  | Penpot's assets copy `backup-pool/backups/penpot-assets` | 25 | quota |
+  | Garage's replica `backup-pool/backups/garage` | 25 | quota |
+  | Forgejo's copy (#738, planned) | 80 | quota, with its implementation |
+  | Configuration and state copy (planned) | 8 | quota, with its implementation |
+  | **Target** | **664.96** | about 74 % of 899 GiB (73.95 % as the decision states it) |
+
+  The 575 GiB the storage file promises since the apply of 2026-12-22 (PBS 500, media 25, Penpot 25, Garage 25) is a
+  step, not the final budget. Garage's restore exercise adds 2 GiB while it runs (666.96 GiB). A quota is a ceiling,
+  not consumption; anything beyond this budget needs its own sizing decision. Figures as the pool reports them:
+  [TrueNAS guide](/docs/guides/truenas-metrics-alerts-and-apps-as-files#storage-as-files).
 
 Honest limit: both pools are in one NAS chassis, `backup-pool` is a single USB disk that has dropped off the bus before,
 and nothing leaves the site. Off-site copies are not designed here.

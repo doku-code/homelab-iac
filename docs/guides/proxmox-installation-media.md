@@ -9,19 +9,21 @@ tags:
 - storage
 - truenas
 editor: markdown
-date: '2026-12-05T00:00:00.000Z'
+date: '2026-12-22T00:00:00.000Z'
 dateCreated: '2026-12-04T00:00:00.000Z'
 ---
 
 # Proxmox installation media on the shared storage `media`
 
-> **ID:** GUIDE-proxmox-installation-media · **Type:** guide · **Status:** current · **Updated:** 2026-12-05 · **Source:** Homelab/homelab-iac · commit [e841beec4e82](https://git.doku-lab.net/Homelab/homelab-iac/src/commit/e841beec4e82c863215e46a3c54b22d2c3a1facb/docs/guides/proxmox-installation-media.md) · `docs/guides/proxmox-installation-media.md` · [on main](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/docs/guides/proxmox-installation-media.md)
+> **ID:** GUIDE-proxmox-installation-media · **Type:** guide · **Status:** current · **Updated:** 2026-12-22 · **Source:** Homelab/homelab-iac · commit [19e336e10ab5](https://git.doku-lab.net/Homelab/homelab-iac/src/commit/19e336e10ab5feb566f09de4a6be6759d59af85c/docs/guides/proxmox-installation-media.md) · `docs/guides/proxmox-installation-media.md` · [on main](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/docs/guides/proxmox-installation-media.md)
 >
 > **Related:** [TASK-067 — Shared Proxmox installation media on TrueNAS NFS: storage on every node, audit and consolidation, consumers](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/tasks/TASK-067-shared-proxmox-installation-media-on-truenas-nfs-storage-on.md) · [TASK-065 — Storage foundation on backup-pool: datasets, zvols and quotas as code, capacity monitoring](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/tasks/TASK-065-storage-foundation-on-backup-pool-datasets-zvols-and-quotas.md) · [TASK-083 — Disposable VM: provisioning waits 15 minutes for a guest agent that Ansible installs later](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/tasks/TASK-083-disposable-vm-provisioning-waits-15-minutes-for-a-guest-agen.md) · [ADR-012: External NVMe-backed Kubernetes storage, TrueNAS for backups, Ceph later](/docs/decisions/adr-012-external-nvme-storage-truenas-backups) · [ADR-021: autonomous engineering program, standing authorization and repository organizations](/docs/decisions/adr-021-autonomous-engineering-program-standing-authorization-approv) · [TrueNAS: metrics, alerts, apps and storage as files](/docs/guides/truenas-metrics-alerts-and-apps-as-files) · [bpg/proxmox 0.112.0: NFS storage, download_file and datastores](/docs/reference/external/bpg-proxmox-0-112-shared-nfs-storage-and-download-file)
 
 Installation media live once, on the NAS, and every node installs from the same file
 ([TASK-067](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/tasks/TASK-067-shared-proxmox-installation-media-on-truenas-nfs-storage-on.md)). The dataset
-`backup-pool/media` (quota 25 GiB since #743, 100 GiB before; recordsize 1M) and its NFS export are described in `services/truenas/storage.yaml`
+`backup-pool/media` (quota 25 GiB since #743, 100 GiB before; recordsize 1M; on `backup-pool` by the operator's
+decision of 2026-12-22, a declared exception to "backups only", #757:
+[placement](/docs/architecture/data-services#declared-exception-installation-media-on-backup-pool)) and its NFS export are described in `services/truenas/storage.yaml`
 ([TrueNAS guide](/docs/guides/truenas-metrics-alerts-and-apps-as-files)). Provider details and API privileges:
 [bpg/proxmox reference](/docs/reference/external/bpg-proxmox-0-112-shared-nfs-storage-and-download-file).
 
