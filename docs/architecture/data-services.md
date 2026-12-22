@@ -6,7 +6,7 @@ type: architecture
 status: current
 importance: 4
 created: 2026-12-04
-updated: 2026-12-20
+updated: 2026-12-21
 tags: [architecture, data-services, postgresql, garage, valkey, redis, rabbitmq, minio]
 component: data-services
 topics: [postgresql, s3, cache, broker, bundled-database, backup]
@@ -39,7 +39,7 @@ when they disagree, the files and the test win.
 | --- | --- | --- | --- | --- | --- | --- | --- |
 | `doku-pg` | PostgreSQL 18 (PGDG), Patroni, quorum synchronous replication; virtual address 192.168.0.60 (vip-manager) | platform: role `patroni_postgresql`, [ADR-015](../decisions/ADR-015-postgresql-runs-on-three-patroni-vms-outside-k3s.md) | databases `phase`, `grafana`, `netbox`, `windmill`, `authentik`, `vaultwarden`, `wiki`, `openproject` (extensions `pg_trgm`, `btree_gist`, `unaccent` created by the role, TASK-092), `vulnlookup` (#543), `penpot` (#683), `seerr`, `radarr` (+`radarr_log`), `sonarr` (+`sonarr_log`), `prowlarr` (+`prowlarr_log`) — `ansible/vars/postgresql-apps.yml` | pg-01..03 (VMs 361, 362, 363 on three nodes), data disk `/var/lib/postgresql/18/doku-pg`, three copies | **none scheduled yet**; designed: pgBackRest into Garage `doku-pg-backup`, daily, point in time ([guide](../guides/postgresql-backups.md), TASK-070); a full dump during `make postgresql-upgrade` | TLS and SCRAM only; `hostssl sameuser +app` per client range (`patroni_clients`: k3s nodes, media containers and the guests of the services listed), each database closed to other roles, superuser without a network rule; nftables on 5432; one role per application, no per-role connection limit yet (TASK-076) | central |
 | Patroni's etcd | etcd from Debian (`etcd-server`, not pinned) | role `patroni_postgresql` | Patroni and vip-manager only | `/var/lib/etcd/doku-pg` on pg-01..03 | rebuilt from the members | member addresses only (2379, 2380) | internal to the cluster, not offered to applications |
-| Garage (S3) | TrueNAS community app 1.3.0 (Garage v2.6.0), one node, replication factor 1; `https://s3.doku-lab.net`, path style, region `garage` ([guide](../guides/garage.md)) | TASK-068: `services/truenas/apps/garage.yaml`, buckets and keys `services/garage/buckets.yaml` | `garage-selftest` (two buckets, two keys); `openproject-attachments` (TASK-092: one read-write key, quota 20 GiB, CORS GET/HEAD from OpenProject's origin, set through the admin API); `plane-uploads` (no longer declared: Plane is decommissioned, TASK-126; the bucket and its three keys stay in Garage, left alone by `make garage-buckets-apply`, until the runbook's D6); `doku-pg-backup` (TASK-070: pgBackRest of `doku-pg`, a write key for the members and a read-only key for the restore drill, both in `/postgresql`, quota 40 GiB); all consumers audited in the [guide](../guides/garage.md#s3-consumers-audit-task-071) | data `backup-pool/garage/data` (quota 120 GiB), metadata `backup-pool/garage/meta` (10 GiB), one copy on a USB disk | metadata snapshots every 6 h (last two) on the apps pool; data: none (TASK-070) | a bucket and a key per consumer, key in the consumer's store path; admin token only in `/garage`; S3 through the edge, LAN only; admin API not routed; no anonymous or website access | central in code; **deployment pending** (the lead's checklist in the guide) |
+| Garage (S3) | TrueNAS community app 1.3.0 (Garage v2.6.0), one node, replication factor 1; `https://s3.doku-lab.net`, path style, region `garage` ([guide](../guides/garage.md)) | TASK-068: `services/truenas/apps/garage.yaml`, buckets and keys `services/garage/buckets.yaml` | `garage-selftest` (two buckets, two keys); `openproject-attachments` (TASK-092: one read-write key, quota 20 GiB, CORS GET/HEAD from OpenProject's origin, set through the admin API); `plane-uploads` (no longer declared: Plane is decommissioned, TASK-126; the bucket and its three keys stay in Garage, left alone by `make garage-buckets-apply`, until the runbook's D6); `doku-pg-backup` (TASK-070: pgBackRest of `doku-pg`, a write key for the members and a read-only key for the restore drill, both in `/postgresql`, quota 40 GiB); all consumers audited in the [guide](../guides/garage.md#s3-consumers-audit-task-071) | data `fast-pool/garage/data` (quota 120 GiB), metadata `fast-pool/garage/meta` (10 GiB), one copy on one NVMe disk (moved from `backup-pool` on 2026-12-06; the old datasets there deleted on 2026-12-07) | **none** for the data (decision pending, #737, #738); metadata snapshots every 6 h (last two) on the same disk, `fast-pool/ix-apps` | a bucket and a key per consumer, key in the consumer's store path; admin token only in `/garage`; S3 through the edge, LAN only; admin API not routed; no anonymous or website access | central in code; **deployment pending** (the lead's checklist in the guide) |
 
 ### Application instances and bundled services
 
@@ -59,12 +59,34 @@ checked ([chart toggles and catalog apps](../reference/external/helm-charts-and-
 | Vulnerability-Lookup store | Kvrocks 2.17.0 (`docker.io/apache/kvrocks:2.17.0@sha256:…`, own Deployment in `services/vulnerability-lookup/access.yaml`) | Vulnerability-Lookup (#543) | the website and the feeders (records, indexes, Pub/Sub) | PVC `vulnerability-lookup-kvrocks` 60 GiB on `nvme-shared` (RocksDB) | none: rebuilt from the public sources by the feeders, or upstream's `import_dump` ([guide](../guides/vulnerability-lookup.md#backup-and-recovery)) | no: the application's only store; no password in its client | namespace `vulnerability-lookup`, NetworkPolicy: the application pod only | **keep** (exception, ADR-023): part of the application, directive AG |
 | Vulnerability-Lookup cache | Valkey 9.1.3 (`docker.io/valkey/valkey:9.1.3-alpine`, sidecar of the application pod) | Vulnerability-Lookup | website and feeders through the Unix socket `cache/cache.sock` | memory only, `--save ""`, 256 MB `volatile-lru`; transient | none needed | no: upstream's core reaches the cache only through the socket | TCP off (port 0): nothing outside the pod reaches it | **keep** (exception, ADR-023) |
 
+### TrueNAS storage
+
+What each pool of the NAS is for: the operator's decision of 2026-12-21 (#728, #741), the one authoritative table; the
+other documents link here. *Holds today* is the state of 2026-12-21: what is on another pool than its row's
+responsibilities stays there until its own decision moves it (none approved yet: #730, #731, #732).
+
+| Pool | Device | Responsibilities | Holds today | Resilience |
+|---|---|---|---|---|
+| `boot-pool` | Intel SATA SSD, 180 GB | TrueNAS's operating system only; never touched by the repository | TrueNAS 25.10 | none: one disk ([recovery](../guides/truenas-metrics-alerts-and-apps-as-files.md#boot-disk-recovery)) |
+| `app-pool` (created 2026-12-21) | Intel SATA SSD, 400 GB, enterprise, power-loss protection; single-disk vdev | the TrueNAS-hosted apps' installations, configuration and internal state; application datasets where appropriate; the system disks of the VMs TrueNAS runs | nothing yet (declared in `services/truenas/storage.yaml`, no dataset) | none: one disk |
+| `fast-pool` | Kingston NVMe, 1 TB; single-disk stripe | Garage's data and metadata, Forgejo's Git repositories, performance-sensitive datasets; not app installations or general VM system disks | Garage, the PBS system disk, the apps' datasets (`fast-pool/apps/{forgejo,plex,nextcloud,qbit-vpn}`, their bundled PostgreSQL), TrueNAS's `fast-pool/ix-apps`, the system dataset | none: one disk; a snapshot on it is not a backup |
+| `tank` (name and topology kept) | two HDDs, 8 TB each, mirror | media, documents, archives, bulk and capacity-oriented data, large binary objects where appropriate | Forgejo's repositories (`tank/forgejo_repos`), Nextcloud's files, Plex's media | a mirror |
+| `backup-pool` | external USB disk, 1 TB | periodic recoverable backups: of Garage, of the apps' configuration and state, dedicated backup datasets, PBS's datastore, other durable backups | PBS's datastore, the installation media, `backup-pool/backups` (Penpot's assets copy); **no copy of Garage or Forgejo** (#737, #738) | none: one disk, SUSPENDED once (2026-12-06) |
+
+Rules: no permanent backup repository on a Proxmox compute node (temporary processing and disposable restore
+environments are fine; a backup job may run on k3s or a compute node when its durable destination is `backup-pool`:
+[storage policy](backup-and-recovery.md#storage-policy)). The k3s cluster, the PostgreSQL Patroni members and the other
+Proxmox workloads do not move to TrueNAS. Outside the five: `fastpool` (a USB SSD, 1 TB) holds `fastpool/downloads`
+until that disk dies (the operator's word); `apps-pool` was destroyed on 2026-12-06. Datasets, zvols and shares:
+[TrueNAS guide](../guides/truenas-metrics-alerts-and-apps-as-files.md#storage-as-files).
+
 ### Where the TrueNAS apps keep their data (since 2026-12-06)
 
 Garage, the configuration of the TrueNAS apps (Forgejo, Nextcloud, Plex, qbit-vpn), their bundled PostgreSQL and
 TrueNAS's own `ix-apps` are on `fast-pool`: **one NVMe disk, no redundancy**. A ZFS snapshot on it is on the same disk
 and is not a backup, and nothing on `fast-pool` is backed up today (TASK-070). The bulk data stays on `tank` (a mirror):
-Forgejo's repositories, Nextcloud's files, Plex's media.
+Forgejo's repositories, Nextcloud's files, Plex's media. The apps' installations and state belong on `app-pool` (table
+above); none has moved.
 
 ### Embedded engines (not violations, ADR-023 §5)
 

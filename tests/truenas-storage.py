@@ -141,11 +141,12 @@ class FakeTrueNAS:
 
 
 def today():
-    """The NAS's pools as since 2026-12-07 (apps-pool destroyed; boot-pool is not in pool.query) with none of this
-    file's objects yet (a rebuild), reduced to what matters here: fast-pool holds the apps' own datasets."""
+    """The NAS's pools as since 2026-12-21 (apps-pool destroyed on 2026-12-06, app-pool created on 2026-12-21, empty;
+    boot-pool is not in pool.query) with none of this file's objects yet (a rebuild), reduced to what matters here:
+    fast-pool holds the apps' own datasets."""
     return FakeTrueNAS(
-        ["fastpool", "tank", "backup-pool", "fast-pool"],
-        [dataset("backup-pool"), dataset("fast-pool", size=928 * GiB),
+        ["fastpool", "tank", "backup-pool", "fast-pool", "app-pool"],
+        [dataset("app-pool", size=360 * GiB), dataset("backup-pool"), dataset("fast-pool", size=928 * GiB),
          dataset("fast-pool/apps", size=928 * GiB), dataset("fast-pool/apps/forgejo", size=928 * GiB),
          dataset("fast-pool/ix-apps", size=928 * GiB), dataset("tank"), dataset("tank/plex_media")],
         [{"id": 1, "path": "/mnt/tank/plex_media", "hosts": [], "networks": ["192.168.0.0/24"]},
@@ -154,11 +155,10 @@ def today():
 
 def live():
     """The NAS after the move of 2026-12-06: every object of the file in place with its properties (replicated
-    with them), Garage's directories owned by its user, and the kept old copy backup-pool/garage."""
+    with them) and Garage's directories owned by its user. Garage's old datasets on backup-pool were deleted by the
+    operator on 2026-12-07: no copy of Garage is left there."""
     nas = today()
     assert run(storage.cmd_apply, nas, storage.load())[0] == 0
-    for name in ("backup-pool/garage", "backup-pool/garage/data", "backup-pool/garage/meta"):
-        nas.datasets[name] = dataset(name)
     return nas
 
 
@@ -272,8 +272,14 @@ def main():
     assert meta["quota"] == 10 * GiB and meta["recordsize"] <= 32 * 1024, "small records for the metadata database"
     os_disk = entry(document, "fast-pool/vms/pbs-os")
     assert os_disk["type"] == "volume" and os_disk["volsize"] == 32 * GiB
-    assert document["pools"] == ["backup-pool", "fast-pool"], "a pool the file does not name is never read"
-    assert not any(d["name"].startswith(("apps-pool/", "backup-pool/garage")) for d in document["datasets"]), "the kept old copy is left alone"
+    assert document["pools"] == ["app-pool", "backup-pool", "fast-pool"], "a pool the file does not name is never read"
+    assert not any(d["name"].startswith(("apps-pool/", "backup-pool/garage")) for d in document["datasets"]), "gone from the NAS"
+    # app-pool (#741) is declared, so it must exist and is read, but nothing is declared on it: each move there is its
+    # own decision (#730, #731, #732).
+    assert not any(d["name"].startswith("app-pool/") for d in document["datasets"]), "no dataset on app-pool yet"
+    header = (ROOT / "services/truenas/storage.yaml").read_text().split("\npools:")[0]
+    assert "backup-pool/garage" in header and "deleted by the operator on 2026-12-07" in header and "kept" not in header.split("Garage's old datasets")[1].split("apps-pool")[0]
+    assert not re.search(r"\b(serial|WWN|wwn-0x|[0-9A-Z]{12,})\b", header.replace("TrueNAS", "")), "no private hardware identifier"
 
     def promised(pool):
         return sum(d["volsize"] if d["type"] == "volume" else d.get("quota", 0) for d in document["datasets"] if d["name"].startswith(pool + "/"))
@@ -331,14 +337,19 @@ def main():
     assert "  owner: set to 568:568 0750 after creation" in out
     assert out.count("-- read again from TrueNAS --") == 1 and out.split("-- read again from TrueNAS --")[1].count("to change") == 0
 
-    # The NAS as it is since 2026-12-07: the plan is clean and names the kept old copy it leaves alone; with
-    # apps-pool still there (2026-12-06, before it was destroyed) it was clean too, and nothing is written for either.
+    # The NAS as it is since 2026-12-21: the plan is clean, says nothing of app-pool while it is empty and reports a
+    # dataset made there outside this file without touching it; with apps-pool still there (2026-12-06, before it was
+    # destroyed) it was clean too, and nothing is written for either.
     nas_live = live()
     mark = len(nas_live.writes())
     code, out = run(storage.cmd_plan, nas_live, document)
     assert code == 0 and "to change" not in out and "create" not in out, out
-    assert "backup-pool/garage: on TrueNAS, not in the file (left alone, with 2 below it)" in out, out
+    assert "backup-pool/garage" not in out and "app-pool" not in out, out
     assert "apps-pool" not in out and "REFUSED" not in out, out
+    nas_live.datasets["app-pool/apps"] = dataset("app-pool/apps", size=360 * GiB)
+    code, out = run(storage.cmd_plan, nas_live, document)
+    assert code == 0 and "app-pool/apps: on TrueNAS, not in the file (left alone)" in out and "REFUSED" not in out, out
+    del nas_live.datasets["app-pool/apps"]
     code, out = run(storage.cmd_plan, with_old_pool(nas_live), document)
     assert code == 0 and "REFUSED" not in out and "to change" not in out and "apps-pool" not in out, out
     assert len(nas_live.writes()) == mark, "plans write nothing"
@@ -401,6 +412,9 @@ def main():
             "backup-pool: no such pool on TrueNAS")
     refused(FakeTrueNAS(["backup-pool", "apps-pool"], [dataset("backup-pool"), dataset("apps-pool")]), document,
             "fast-pool: no such pool on TrueNAS")
+    # The NAS before 2026-12-21 (no app-pool yet): refused before any write, as every pool the file names must exist.
+    refused(FakeTrueNAS(["fastpool", "tank", "backup-pool", "fast-pool"], [dataset("backup-pool"), dataset("fast-pool")]), document,
+            "app-pool: no such pool on TrueNAS")
     orphan = variant(lambda d: d["datasets"].remove([x for x in d["datasets"] if x["name"] == "fast-pool/garage"][0]))
     refused(today(), orphan, "fast-pool/garage/data: its parent fast-pool/garage is neither on TrueNAS nor in the file")
 
