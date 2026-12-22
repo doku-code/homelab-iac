@@ -716,6 +716,19 @@ def main():
             f'target="backup-pool/backups/garage/fast-pool-garage"}} {float(hour - 3600)}') in lines
     assert 'truenas_replication_state{name="garage-to-backup-pool",state="FINISHED"} 1.0' in lines
     assert 'truenas_replication_failed{name="garage-to-backup-pool"} 0.0' in lines
+    assert "truenas_protection_collect_success 1.0" in lines
+    # A call answered otherwise than documented costs the snapshot series only: the rest is still served.
+    original = Read.call
+
+    def broken(self, method, *params):
+        if method == "pool.snapshot.query":
+            raise RuntimeError("pool.snapshot.query: synthetic")
+        return original(self, method, *params)
+    Read.call = broken
+    lines = [line for line in exporter.collect() if not line.startswith("#")]
+    assert "truenas_protection_collect_success 0.0" in lines and any(l.startswith("truenas_dataset_quota_bytes") for l in lines)
+    assert not any(l.startswith("truenas_replication_") for l in lines)
+    Read.call = original
     # A failed run keeps the last success seen; TrueNAS shows only the last run.
     replication_state = {"state": "ERROR", "error": "synthetic", "datetime": {"$date": (hour + 3720) * 1000}}
     lines = [line for line in exporter.collect() if not line.startswith("#")]

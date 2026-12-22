@@ -150,7 +150,7 @@ def truenas(cluster, rules):
     dashboard = json.loads((OBS / "dashboards/Infrastructure/truenas.json").read_text())
     queries = [t["expr"] for panel in dashboard["panels"] for t in panel.get("targets", [])]
     own = [rule for rule in rules if rule["alert"].startswith("TrueNAS")]
-    assert len(own) == 16 and len(queries) >= 15
+    assert len(own) == 17 and len(queries) >= 15
     protection_rules(own)
     capacity = {rule["alert"]: rule for rule in own if re.fullmatch(r"TrueNAS(Pool|Quota)(Filling|NearlyFull)", rule["alert"])}
     assert {name: (rule["expr"].rsplit("> ", 1)[1], rule["labels"]["severity"]) for name, rule in capacity.items()} == {
@@ -1792,6 +1792,7 @@ def protection_rules(own):
     assert f"< {len(storage['snapshot_tasks'])} or" in by["TrueNASSnapshotTasksMissing"]["expr"], "the file's count of tasks"
     assert all("truenas_exporter_up" in by[name]["expr"] for name in ("TrueNASReplicationMissing", "TrueNASSnapshotTasksMissing")), \
         "a silent exporter is TrueNASSilent, not a missing task"
+    assert by["TrueNASProtectionUnread"]["expr"] == 'truenas_protection_collect_success{job="truenas"} == 0'
     assert by["TrueNASReplicationFailed"]["labels"]["severity"] == by["TrueNASReplicaStale"]["labels"]["severity"] == "critical"
     assert "> 7200" in by["TrueNASReplicaStale"]["expr"] and "truenas_replication_destination_last_snapshot_timestamp_seconds" in by["TrueNASReplicaStale"]["expr"]
     stale = by["TrueNASSnapshotStale"]["expr"]

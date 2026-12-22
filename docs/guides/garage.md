@@ -398,6 +398,7 @@ app's form unchanged rather than being the only way in.
   its period by a quarter plus 15 minutes), `TrueNASSnapshotTaskFailed`, `TrueNASReplicationFailed` and
   `TrueNASReplicaStale` (critical: the newest snapshot on `backup-pool` over two hours old), `TrueNASReplicationMissing`
   and `TrueNASSnapshotTasksMissing` (declared in the storage file, absent on TrueNAS: both fire until it is applied),
+  `TrueNASProtectionUnread` (the exporter cannot read them; its other series are still served),
   `TrueNASQuotaFilling` / `TrueNASQuotaNearlyFull` on `backup-pool/backups/garage`.
 
 ## Verification

@@ -36,7 +36,7 @@ the NAS (the lead's plan is the first live call).
 | `pool.snapshottask.create(data)` / `.update(id, data)` | write | the file's tasks; never `.delete` |
 | `replication.query` | read | match by name; `periodic_snapshot_tasks` comes back as expanded task objects, `state` and `job` are added by the middleware's `extend` [verified: middleware replication.py] |
 | `replication.create(data)` / `.update(id, data)` | write | the file's replications; never `.delete` |
-| `pool.snapshot.query` | read (SNAPSHOT_READ) | fields `id`, `name`, `snapshot_name`, `dataset`, `createtxg`, `properties`; `extra.retention` adds `retention {datetime, source}` |
+| `pool.snapshot.query` | read (SNAPSHOT_READ) | fields `id`, `name`, `snapshot_name`, `dataset`, `createtxg`, `properties`; `extra.properties` lists the ZFS properties to read (the exporter asks for `creation` and reads its `rawvalue`, epoch seconds: *unverified* against the NAS, so the exporter isolates this part, `truenas_protection_collect_success`); `extra.retention` adds `retention {datetime, source}` |
 | `replication.run(id, really_run)` | write (job) | not used by the tool: the replication runs after its snapshot tasks |
 
 ## pool.snapshottask.create

@@ -249,7 +249,14 @@ def collect():
         metric("truenas_app_running", "1 when the app is in the state RUNNING.", [({"app": a["name"]}, a["state"] == "RUNNING") for a in apps])
         metric("truenas_app_upgrade_available", "1 when the catalog has a newer version of the app.",
                [({"app": a["name"]}, bool(a.get("upgrade_available"))) for a in apps])
-        protection(session, metric)
+        # Isolated (#720): a call TrueNAS answers differently than documented costs these series only, never the rest.
+        try:
+            protection(session, metric)
+            protected = 1
+        except Exception as error:  # noqa: BLE001 - reported in a metric and the log, the other series still served
+            print(f"snapshot and replication state failed: {type(error).__name__}: {error}", flush=True)
+            protected = 0
+        metric("truenas_protection_collect_success", "1 when the snapshot tasks and replications were read.", [({}, protected)])
         alerts = [a for a in session.call("alert.list") if not a.get("dismissed")]
         metric("truenas_alerts", "Alerts TrueNAS shows that nobody dismissed, by level.",
                [({"level": level}, sum(a["level"] == level for a in alerts)) for level in ("INFO", "NOTICE", "WARNING", "ERROR", "CRITICAL", "ALERT", "EMERGENCY")])

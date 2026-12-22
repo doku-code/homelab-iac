@@ -391,6 +391,11 @@ groups:
         for: 30m
         labels: {severity: warning}
         annotations: {summary: "The replication garage-to-backup-pool of services/truenas/storage.yaml is not on TrueNAS: Garage has no copy"}
+      - alert: TrueNASProtectionUnread
+        expr: 'truenas_protection_collect_success{job="truenas"} == 0'
+        for: 30m
+        labels: {severity: warning}
+        annotations: {summary: "The TrueNAS exporter cannot read the snapshot tasks and replications (its log says why): their alerts are blind"}
       - alert: TrueNASSnapshotTasksMissing
         expr: '(count(truenas_snapshot_task_enabled{job="truenas"} == 1) < 8 or absent(truenas_snapshot_task_enabled{job="truenas"} == 1)) and on() truenas_exporter_up{job="truenas"} == 1'
         for: 30m
