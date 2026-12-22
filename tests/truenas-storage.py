@@ -471,7 +471,7 @@ json.dump(state, open(path, "w"))
         import json
         self.path.write_text(json.dumps(state))
 
-    def guard(self, target, health="ONLINE", stdout=False):
+    def guard(self, target, health="ONLINE", stdout=False, flock=None, lock=None):
         """Runs the tool's command as TrueNAS does (`sh -c`, newlines removed, stdout to /dev/null), with this fake for
         /usr/sbin/zfs, a fake zpool answering `health` (None: the pool cannot be read), the lock in this directory and
         flock where the system has it (otherwise a stand-in that takes the lock as `flock -n` would)."""
@@ -482,10 +482,10 @@ json.dump(state, open(path, "w"))
         answer = f"print({health!r})" if health else "sys.exit(\"cannot open '%s': no such pool\" % sys.argv[-1])"
         zpool.write_text(f"#!{sys.executable}\nimport sys\nassert sys.argv[1:] == ['list', '-H', '-o', 'health', {pool!r}], sys.argv\n{answer}\n")
         zpool.chmod(0o755)
-        lock = storage.GUARD_LOCK.replace("@NAME@", target.replace("/", "_"))
-        assert command.count(lock) == 1 and command.count(storage.ZPOOL) == 1 and command.count(storage.FLOCK) == 1
-        flock = shutil.which("flock") or str(self.stand_in_flock())
-        command = (command.replace(lock, str(self.lock(target))).replace(storage.FLOCK, flock)
+        lock_path = storage.GUARD_LOCK.replace("@NAME@", target.replace("/", "_"))
+        assert command.count(lock_path) == 1 and command.count(storage.ZPOOL) == 1 and command.count(storage.FLOCK) == 1
+        flock = flock or shutil.which("flock") or str(self.stand_in_flock())
+        command = (command.replace(lock_path, str(lock or self.lock(target))).replace(storage.FLOCK, flock)
                    .replace(storage.ZPOOL, str(zpool)).replace(storage.ZFS, str(self.binary)))
         result = subprocess.run(["sh", "-c", command + ("" if stdout else " > /dev/null")],
                                 env={**os.environ, "FAKE_ZFS": str(self.path)}, capture_output=True, text=True)
@@ -496,8 +496,8 @@ json.dump(state, open(path, "w"))
 
     def stand_in_flock(self):
         path = self.directory / "flock"
-        path.write_text(f"#!{sys.executable}\nimport fcntl, sys\nassert sys.argv[1:] == ['-n', '9']\n"
-                        "try:\n    fcntl.flock(9, fcntl.LOCK_EX | fcntl.LOCK_NB)\nexcept OSError:\n    sys.exit(1)\n")
+        path.write_text(f"#!{sys.executable}\nimport fcntl, sys\nassert sys.argv[1:] == ['-n', '-E', '75', '9']\n"
+                        "try:\n    fcntl.flock(9, fcntl.LOCK_EX | fcntl.LOCK_NB)\nexcept OSError:\n    sys.exit(75)\n")
         path.chmod(0o755)
         return path
 
@@ -662,6 +662,19 @@ def test_guard_scenarios():
             assert zfs.guard(target) == (0, "") and not calls.exists(), "a second run while the first holds the lock"
         zfs.guard(target)
         assert calls.exists(), "the lock released: the next run reaches zfs again"
+        calls.unlink()
+        # Review 1997: only a busy lock (flock's 75) is a quiet skip. A flock that is gone, or a lock file that cannot be
+        # opened, fails the run (exit 1, a line on stderr, mailed by TrueNAS) before any zfs call.
+        code, err = zfs.guard(target, flock=str(Path(directory) / "no-such-flock"))
+        assert code == 1 and "guard: flock exited 127" in err and not calls.exists(), (code, err)
+        code, err = zfs.guard(target, lock=Path(directory) / "no-such-dir" / "guard.lock")
+        assert code != 0 and err and not calls.exists(), (code, err)
+        failing = Path(directory) / "failing-flock"
+        failing.write_text("#!/bin/sh\nexit 1\n")
+        failing.chmod(0o755)
+        code, err = zfs.guard(target, flock=str(failing))
+        assert code == 1 and "guard: flock exited 1" in err and not calls.exists(), (code, err)
+        assert "-n -E 75 9" in storage.guard_command(target)
         zfs.binary.write_text(saved)
         # Each replica has its own lock, under /run.
         other = storage.guard_command("backup-pool/backups/other/x")

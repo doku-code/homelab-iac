@@ -302,10 +302,12 @@ state: the metadata database (buckets, keys, object index, the node's identity a
   `TrueNASReplicaUnguarded` (critical) fires when a newest copy has gone unheld for 30 minutes;
   `TrueNASReplicaSnapshotsDropped` (critical) still reports a loss after the fact. The guard runs as root because
   only root can place ZFS holds on TrueNAS (no API key is involved); it releases only its own tag and removes nothing.
-  It never waits: a run still going holds the replica's lock (`flock -n`), and the next one ends at once, so runs never
-  overlap or pile up; and it reads the destination pool's health first (`zpool list`, which answers even on a
-  suspended pool where a hold would block): anything but ONLINE or DEGRADED ends the run at once, without an error
-  mail every 5 minutes, since `TrueNASPoolUnhealthy` already reports the pool.
+  It never waits: a run still going holds the replica's lock (`flock -n -E 75`), and the next one ends at once, so
+  runs never overlap or pile up; any other lock failure (a `flock` gone after an update, a lock file that cannot be
+  opened) fails the run, so it cannot fall silent. Then it reads the destination pool's health (`zpool list`, expected
+  to answer on a suspended pool where a hold would block: not yet seen live, the lead's check below): anything but
+  ONLINE or DEGRADED ends the run at once, without an error mail every 5 minutes, since `TrueNASPoolUnhealthy` already
+  reports the pool.
   What each failure does: the table "Failures" below, and the offline scenarios in `tests/truenas-storage.py`.
 - **RPO** (designed; not shown until the restore exercise passes): about **1 h 15** from `backup-pool` after the loss
   of `fast-pool` (the newest copy is at most one hour plus the replication's run old; `TrueNASReplicaStale` fires at

@@ -121,9 +121,12 @@ The fields the tool sends, and the value it fixes where the file has no say:
   newest copy of each dataset is kept past its lifetime. `pool.snapshot.release` (the API) removes every tag, the
   guard's included: the guard places it again at its next run, unless it is disabled first (the Garage guide's step
   for an accepted loss). Only root can hold (no API key is involved). Each run first takes the replica's lock without
-  waiting (`flock -n` on a file under `/run`; held: the run ends, exit 0) and reads the destination pool's health
-  (`zpool list -H -o health`): anything but ONLINE or DEGRADED ends the run, exit 0, before any `zfs` call, since a
-  hold or release on a suspended pool blocks and the 5-minute runs would pile up (review 1990 of #720).
+  waiting (`flock -n -E 75` on a file under `/run`: busy, flock exits 75 and the run ends, exit 0; any other failure,
+  a missing `flock` or a lock file that cannot be opened, exits non-zero with a line on stderr, review 1997) and reads the
+  destination pool's health (`zpool list -H -o health`): anything but ONLINE or DEGRADED ends the run, exit 0, before
+  any `zfs` call, since a hold or release on a suspended pool blocks and the 5-minute runs would pile up (review 1990
+  of #720). *Unverified*: that `zpool list` answers on a suspended pool, that `/usr/bin/flock` exists on 25.10.7 and
+  that `/run` is writable by the root cron job (the lead's live check).
 - **Snapshots taken on the destination** (a snapshot task on the replica, a manual snapshot) are newer than the base
   at the next run, so the forced receive destroys them every time. Never protect the replica that way.
 - **A source recreated or replaced** (same names, other GUIDs): `zfs send -i` from a base the destination does not

@@ -16,15 +16,17 @@
 #                runs; each move there is its own decision (#730, #731, #732). Holds the PBS system disk since
 #                2026-12-22 (#731).
 #   fast-pool    one NVMe disk (Kingston NV1 1 TB, pve-core's former boot disk), a single-disk stripe, 928 GiB. NOT
-#                redundant: a snapshot on it is on the same disk and is not a backup. Nothing on fast-pool is backed
-#                up today. Holds Garage, the PBS system disk's rollback copy (#731), and outside this file the apps' own datasets
+#                redundant: a snapshot on it is on the same disk and is not a backup. Garage's copy is its replica on
+#                backup-pool (below), once the replication is applied and its restore exercise has passed; nothing
+#                else on fast-pool is backed up. Holds Garage, the PBS system disk's rollback copy (#731), and outside this file the apps' own datasets
 #                (fast-pool/apps, created with the APPS share preset: an ACL type and preset this file cannot express),
 #                Docker's apps volumes (fast-pool/ix-apps) and the system dataset.
 #   backup-pool  one 1 TB USB disk, no redundancy: PBS's datastore, the shared installation media and the backup
 #                copies. It was SUSPENDED after an I/O fault on 2026-12-06 (cleared, scrub clean): it may fail again.
 # Garage's old datasets on backup-pool (backup-pool/garage{,/data,/meta}, left behind by the move to fast-pool on
-# 2026-12-06) were deleted by the operator on 2026-12-07: there is no copy of Garage on backup-pool, and Garage and
-# Forgejo have no backup today (decisions #737, #738). apps-pool, the previous home of the apps and of the PBS system
+# 2026-12-06) were deleted by the operator on 2026-12-07. Garage's copy on backup-pool is the replication declared
+# below (#720, decision #737): a backup once it is applied and its restore exercise has passed, not before. Forgejo
+# has snapshots on its own disks only (#738). apps-pool, the previous home of the apps and of the PBS system
 # disk, was destroyed on 2026-12-06 with the operator's go (its SSD is the boot pool since 2026-12-07).
 #
 # Sizes: a number of bytes or a string with a binary unit (KiB, MiB, GiB, TiB); block sizes as TrueNAS writes them
