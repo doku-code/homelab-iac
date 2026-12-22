@@ -410,7 +410,7 @@ def compat_database():
     assert play["vars"]["penpot_scratch_space_factor"] >= 10 and play["vars"]["penpot_scratch_space_headroom"] >= 2 * 1024 ** 3
     assert "/var/lib/postgresql" not in path.read_text(), "the role's patroni_data_mount, never a copy of its value"
     df = tasks["Read the free space of the data disk on every member that answered"]["ansible.builtin.command"]["argv"]
-    assert df == ["df", "-P", "-B1", "--output=avail", "{{ patroni_data_mount }}"]
+    assert df == ["df", "-B1", "--output=avail", "{{ patroni_data_mount }}"]
     assert "when" in tasks["Read the free space of the data disk on every member that answered"]
     names = [s["name"] for s in load["block"]]
     assert names.index("Copy the dump to the primary, readable by postgres only") < names.index("Require room for the restored database before pg_restore") \
