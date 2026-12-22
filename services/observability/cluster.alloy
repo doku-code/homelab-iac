@@ -678,9 +678,12 @@ prometheus.relabel "vulnerability_lookup" {
 }
 
 // Penpot (#683): the backend's own /metrics on its Service, port 6060 (the frontend does not proxy the path; the network
-// policy alloy-to-backend-metrics admits this collector only). Bounded counters and gauges, no timing summary: open
-// WebSocket connections, the HTTP connector's errors, storage requests and retries against Garage, background job
-// retries and the log events by level.
+// policy alloy-to-backend-metrics admits this collector only). Bounded counters and gauges: open WebSocket connections,
+// the HTTP connector's errors, storage requests and retries against Garage, background job retries and the log events
+// by level. Since #758 also the JVM's memory and collections (simpleclient_hotspot 0.16.0, registered by app.metrics in
+// 2.20.0: heap and non-heap used, committed and maximum; each pool's use after its last collection; the collectors'
+// count and time) and update-file's own figures: its changes, its repairs, and the count and sum of its timing (no
+// buckets; the timing of every other RPC method dropped below).
 prometheus.scrape "penpot" {
 	targets         = [{"__address__" = "penpot-backend.penpot.svc:6060", "instance" = "penpot"}]
 	metrics_path    = "/metrics"
@@ -694,7 +697,26 @@ prometheus.relabel "penpot" {
 
 	rule {
 		source_labels = ["__name__"]
-		regex         = "up|penpot_(websocket_active_connections|http_connector_errors_total|storage_s3_requests_total|storage_s3_retries_total|jobs_retries_total|log_events_total)"
+		regex         = "up|penpot_(websocket_active_connections|http_connector_errors_total|storage_s3_requests_total|storage_s3_retries_total|jobs_retries_total|log_events_total|rpc_main_timing_(count|sum)|rpc_update_file_(changes_total|repair_total))|jvm_memory_bytes_(used|committed|max)|jvm_memory_pool_collection_used_bytes|jvm_gc_collection_seconds_(count|sum)"
 		action        = "keep"
+	}
+
+	// The RPC timing of update-file only (the label name is the method): about a hundred methods otherwise.
+	rule {
+		source_labels = ["__name__", "name"]
+		regex         = "penpot_rpc_main_timing_(count|sum);update-file"
+		target_label  = "__tmp_keep"
+		replacement   = "1"
+	}
+
+	rule {
+		source_labels = ["__name__", "__tmp_keep"]
+		regex         = "penpot_rpc_main_timing_(count|sum);"
+		action        = "drop"
+	}
+
+	rule {
+		regex  = "__tmp_keep"
+		action = "labeldrop"
 	}
 }

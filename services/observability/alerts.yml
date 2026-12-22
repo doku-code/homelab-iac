@@ -972,6 +972,31 @@ groups:
         for: 30m
         labels: {severity: warning}
         annotations: {summary: "Penpot's backend metrics are not scraped (port 6060 inside the cluster; the network policy alloy-to-backend-metrics, the backend pod's state: make penpot-status)"}
+      # The backend's memory (#758, after #754): two different failures. The JVM's heap (-Xmx, inside the container)
+      # runs out first: OutOfMemoryError, update-file answers 500, the container keeps running (PenpotHeapAfterGCHigh
+      # here, PenpotBackendOutOfMemory in log-alerts.yml). The container's memory (the heap plus metaspace, threads,
+      # buffers) reaching its limit is the kernel's kill and a restart (PenpotBackendNearMemoryLimit here; the restart
+      # itself is PodContainerRestarted with its reason, OOMKilled, and ContainerOomKilled). The floor of heap used over 15 minutes is what the
+      # collections could not free: the live data, whatever the collector (the use after each pool's last collection,
+      # jvm_memory_pool_collection_used_bytes, is on the dashboard). docs/guides/penpot.md, "Memory: heap or container".
+      - alert: PenpotHeapAfterGCHigh
+        expr: 'min_over_time(jvm_memory_bytes_used{job="penpot",area="heap"}[15m]) / jvm_memory_bytes_max{job="penpot",area="heap"} > 0.85'
+        for: 15m
+        labels: {severity: warning}
+        annotations: {summary: "Penpot's backend keeps {{ $value | humanizePercentage }} of its JVM heap in use even after its collections: saves (update-file) fail with HTTP 500 and OutOfMemoryError before the container's limit is reached; raise -Xmx within the limit or find the growth (docs/guides/penpot.md, Memory: heap or container)"}
+      # Not ContainerMemoryNearLimit: that one waits for the node's own pressure; the backend's limit counts alone here.
+      - alert: PenpotBackendNearMemoryLimit
+        expr: 'max by (namespace, pod, container) (container_memory_working_set_bytes{namespace="penpot",container="penpot-backend"}) / on (namespace, pod, container) group_left () max by (namespace, pod, container) (kube_pod_container_resource_limits{namespace="penpot",container="penpot-backend",resource="memory"}) > 0.9'
+        for: 15m
+        labels: {severity: warning}
+        annotations: {summary: "Penpot's backend container uses {{ $value | humanizePercentage }} of its memory limit: at the limit the kernel kills it (a restart, OOMKilled), unlike a full JVM heap; the heap's maximum plus the JVM's other memory must stay under the limit (docs/guides/penpot.md, Memory: heap or container)"}
+      # The kernel throttles a container that wants more processor than its limit in a 100 ms period: ten periods a second
+      # at most. Over a quarter of them for 15 minutes slows saves and the collector alike.
+      - alert: PenpotBackendCPUThrottled
+        expr: 'sum by (namespace, pod) (rate(container_cpu_cfs_throttled_periods_total{namespace="penpot",container="penpot-backend"}[5m])) > 2.5'
+        for: 15m
+        labels: {severity: warning}
+        annotations: {summary: "Penpot's backend is held back by its processor limit in {{ $value | humanize }} periods a second (of ten): saves and collections slow down; long collection pauses show on the dashboard (Penpot backend)"}
       # The copy of the assets on backup-pool (#685, services/penpot/assets-backup.yaml; docs/guides/penpot.md "Backup and
       # recovery"), from kube-state-metrics' series of its two CronJobs. A run that fails (a refused source, an export
       # that does not mount, a full quota, Garage away) leaves the last success behind: three hourly schedules is stale.

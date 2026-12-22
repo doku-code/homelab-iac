@@ -1703,7 +1703,7 @@
     {
       "id": 34,
       "type": "row",
-      "title": "Volumes",
+      "title": "Penpot backend (#758): JVM heap, container memory, saves",
       "collapsed": false,
       "panels": [],
       "gridPos": {
@@ -1716,6 +1716,357 @@
     {
       "id": 35,
       "type": "timeseries",
+      "title": "Penpot heap",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "gridPos": {
+        "h": 8,
+        "w": 8,
+        "x": 0,
+        "y": 83
+      },
+      "description": "The JVM's heap inside the backend container. Used near the maximum after collections is the failure of #754: OutOfMemoryError, saves answering 500 (PenpotHeapAfterGCHigh, PenpotBackendOutOfMemory).",
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "jvm_memory_bytes_used{job=\"penpot\",area=\"heap\"}",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "legendFormat": "used"
+        },
+        {
+          "refId": "B",
+          "expr": "jvm_memory_bytes_committed{job=\"penpot\",area=\"heap\"}",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "legendFormat": "committed"
+        },
+        {
+          "refId": "C",
+          "expr": "jvm_memory_bytes_max{job=\"penpot\",area=\"heap\"}",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "legendFormat": "maximum (-Xmx)"
+        },
+        {
+          "refId": "D",
+          "expr": "sum(jvm_memory_pool_collection_used_bytes{job=\"penpot\"})",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "legendFormat": "after each pool's last collection"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "bytes",
+          "custom": {
+            "lineWidth": 1,
+            "fillOpacity": 8,
+            "showPoints": "never",
+            "stacking": {
+              "mode": "none"
+            }
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "table",
+          "placement": "bottom",
+          "calcs": [
+            "lastNotNull",
+            "max"
+          ]
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      }
+    },
+    {
+      "id": 36,
+      "type": "timeseries",
+      "title": "Penpot non-heap and container",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "gridPos": {
+        "h": 8,
+        "w": 8,
+        "x": 8,
+        "y": 83
+      },
+      "description": "The container holds the heap plus metaspace, threads and buffers; at its limit the kernel kills it (PenpotBackendNearMemoryLimit; the restart: PodContainerRestarted, ContainerOomKilled): a different failure from a full heap.",
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "jvm_memory_bytes_used{job=\"penpot\",area=\"nonheap\"}",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "legendFormat": "non-heap used"
+        },
+        {
+          "refId": "B",
+          "expr": "max(container_memory_working_set_bytes{namespace=\"penpot\",container!=\"\",container=\"penpot-backend\"})",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "legendFormat": "container working set"
+        },
+        {
+          "refId": "C",
+          "expr": "max(kube_pod_container_resource_limits{namespace=\"penpot\",container=\"penpot-backend\",resource=\"memory\"})",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "legendFormat": "container limit"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "bytes",
+          "custom": {
+            "lineWidth": 1,
+            "fillOpacity": 8,
+            "showPoints": "never",
+            "stacking": {
+              "mode": "none"
+            }
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "table",
+          "placement": "bottom",
+          "calcs": [
+            "lastNotNull",
+            "max"
+          ]
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      }
+    },
+    {
+      "id": 37,
+      "type": "timeseries",
+      "title": "Penpot collection time",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "gridPos": {
+        "h": 8,
+        "w": 8,
+        "x": 16,
+        "y": 83
+      },
+      "description": "Share of time the JVM spends collecting, per collector. Rising with a heap near its maximum: the heap is too small for the work.",
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "sum by (gc) (rate(jvm_gc_collection_seconds_sum{job=\"penpot\"}[5m]))",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "legendFormat": "{{gc}}"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "percentunit",
+          "custom": {
+            "lineWidth": 1,
+            "fillOpacity": 8,
+            "showPoints": "never",
+            "stacking": {
+              "mode": "none"
+            }
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "table",
+          "placement": "bottom",
+          "calcs": [
+            "lastNotNull",
+            "max"
+          ]
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      }
+    },
+    {
+      "id": 38,
+      "type": "timeseries",
+      "title": "Penpot save time (average)",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "gridPos": {
+        "h": 8,
+        "w": 12,
+        "x": 0,
+        "y": 91
+      },
+      "description": "update-file's average time over 5 minutes, from the backend's RPC timing (count and sum only are collected).",
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "rate(penpot_rpc_main_timing_sum{job=\"penpot\",name=\"update-file\"}[5m]) / rate(penpot_rpc_main_timing_count{job=\"penpot\",name=\"update-file\"}[5m])",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "legendFormat": "update-file"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "ms",
+          "custom": {
+            "lineWidth": 1,
+            "fillOpacity": 8,
+            "showPoints": "never",
+            "stacking": {
+              "mode": "none"
+            }
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "table",
+          "placement": "bottom",
+          "calcs": [
+            "lastNotNull",
+            "max"
+          ]
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      }
+    },
+    {
+      "id": 39,
+      "type": "timeseries",
+      "title": "Penpot saves and errors",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "gridPos": {
+        "h": 8,
+        "w": 12,
+        "x": 12,
+        "y": 91
+      },
+      "description": "Penpot records no HTTP status per method: a failed save is in the logs (PenpotBackendUnexpectedError, PenpotSaveFailed).",
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "60 * rate(penpot_rpc_main_timing_count{job=\"penpot\",name=\"update-file\"}[5m])",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "legendFormat": "saves per minute"
+        },
+        {
+          "refId": "B",
+          "expr": "60 * rate(penpot_rpc_update_file_changes_total{job=\"penpot\"}[5m])",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "legendFormat": "changes per minute"
+        },
+        {
+          "refId": "C",
+          "expr": "60 * rate(penpot_http_connector_errors_total{job=\"penpot\"}[5m])",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "legendFormat": "handler errors per minute"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "custom": {
+            "lineWidth": 1,
+            "fillOpacity": 8,
+            "showPoints": "never",
+            "stacking": {
+              "mode": "none"
+            }
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "table",
+          "placement": "bottom",
+          "calcs": [
+            "lastNotNull",
+            "max"
+          ]
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      }
+    },
+    {
+      "id": 40,
+      "type": "row",
+      "title": "Volumes",
+      "collapsed": false,
+      "panels": [],
+      "gridPos": {
+        "h": 1,
+        "w": 24,
+        "x": 0,
+        "y": 99
+      }
+    },
+    {
+      "id": 41,
+      "type": "timeseries",
       "title": "Volumes in use",
       "datasource": {
         "type": "prometheus",
@@ -1725,7 +2076,7 @@
         "h": 8,
         "w": 16,
         "x": 0,
-        "y": 83
+        "y": 100
       },
       "description": "",
       "targets": [
@@ -1771,7 +2122,7 @@
       }
     },
     {
-      "id": 36,
+      "id": 42,
       "type": "stat",
       "title": "Volume claims not bound",
       "datasource": {
@@ -1782,7 +2133,7 @@
         "h": 4,
         "w": 8,
         "x": 16,
-        "y": 83
+        "y": 100
       },
       "description": "",
       "targets": [

@@ -609,6 +609,8 @@ EMPTY_FIRES = {"PostgresNoPrimary", "PostgresMemberMissing", "PostgresSingleMemb
                "KubernetesNodesLost", "EtcdMembersMissing", "EtcdQuorumAtRisk", "PBSWeeklyBackupSeriesMissing",
                "KubernetesMetricsSourceMissing", "ObservabilityComponentNotScraped"}
 EMPTY_IS_SILENT = {
+    "PenpotBackendCPUThrottled": "a rate of throttled periods: none is the healthy case; no cadvisor series is "
+                                 "KubernetesMetricsSourceMissing",
     "TrueNASNewCriticalAlert": "a rise of the count; no TrueNAS series is TrueNASSilent / TrueNASMetricsMissing",
     "TrueNASSnapshotTasksMissing": "fewer tasks than declared while the exporter answers; no exporter series is "
                                    "TrueNASSilent",
@@ -1167,6 +1169,126 @@ def penpot_copy_capacity_rules():
     assert not firing(filling, nas(20 * GiB), at), "80 %: the bucket full once, nothing removed"
     print("PASS: Penpot's copy at 25 GiB (#748): removed/ larger than the bucket fires after an hour on the hourly "
           "figures, both sizes needed; the dataset at 84 % of its quota raises TrueNASQuotaFilling, at 80 % not")
+
+
+def relabel(block, labels):
+    """The rules of one prometheus.relabel block applied to one series' labels, as Alloy does: keep, drop, replace (a
+    full match of the joined source labels, separator ";"), labeldrop. None when the series is dropped."""
+    labels = dict(labels)
+    for rule in re.findall(r"rule \{(.*?)\n\t\}", block, re.S):
+        fields = dict(re.findall(r'(\w+)\s*=\s*("(?:[^"\\]|\\.)*"|\[[^\]]*\])', rule))
+        regex = json.loads(fields["regex"])
+        action = json.loads(fields.get("action", '"replace"'))
+        sources = json.loads(fields.get("source_labels", "[]"))
+        joined = ";".join(labels.get(s, "") for s in sources)
+        if action == "keep" and not re.fullmatch(regex, joined):
+            return None
+        if action == "drop" and re.fullmatch(regex, joined):
+            return None
+        if action == "replace" and re.fullmatch(regex, joined):
+            labels[json.loads(fields["target_label"])] = json.loads(fields["replacement"])
+        if action == "labeldrop":
+            labels = {k: v for k, v in labels.items() if not re.fullmatch(regex, k)}
+    return labels
+
+
+def penpot_memory_rules():
+    """#758 (after #754): the backend's heap and its container are two failures, each with its rule, replayed on series
+    as the scrape and cadvisor serve them. A heap whose floor after collections stays above 85 % of its maximum fires; a
+    busy heap that collects back down does not, however high its peaks. The container near its limit fires on its own
+    (no node pressure needed), another namespace's container does not; throttling over a quarter of the periods fires,
+    a little does not; one restart fires."""
+    by = {r["alert"]: r for g in yaml.safe_load((OBS / "alerts.yml").read_text())["groups"] for r in g["rules"]}
+    t0, mib = 1_766_400_000, 1 << 20
+    jvm = {"job": "penpot", "instance": "penpot"}
+
+    def series(labels, name, value, until=t0 + 3 * 3600, step=60):
+        return ({"__name__": name, **labels}, [(t, float(value(t) if callable(value) else value)) for t in range(t0, until + 1, step)])
+
+    def heap(floor, peak):
+        # a sawtooth: the heap fills to `peak` in ten minutes, a collection brings it back to `floor`
+        return [series({**jvm, "area": "heap"}, "jvm_memory_bytes_used", lambda t: floor + (peak - floor) * ((t - t0) % 600) / 600),
+                series({**jvm, "area": "heap"}, "jvm_memory_bytes_max", 1792 * mib),
+                series({**jvm, "area": "nonheap"}, "jvm_memory_bytes_used", 300 * mib)]
+    high = by["PenpotHeapAfterGCHigh"]
+    assert high["for"] == "15m" and high["labels"]["severity"] == "warning"
+    key = {(("area", "heap"), ("instance", "penpot"), ("job", "penpot"))}
+    assert firing(high, heap(1650 * mib, 1790 * mib), t0 + 3600) == key, "92 % after every collection: the heap is full"
+    assert not firing(high, heap(700 * mib, 1780 * mib), t0 + 3600), "peaks at 99 %, back to 39 %: a heap at work"
+    assert not firing(high, heap(1500 * mib, 1700 * mib), t0 + 3600), "84 % after collections: under the line"
+    assert not firing(high, heap(1650 * mib, 1790 * mib), t0 + 10 * 60), "not before its 15 minutes"
+
+    pod = {"namespace": "penpot", "pod": "penpot-backend-6d9f-x2kqz", "container": "penpot-backend"}
+    near = by["PenpotBackendNearMemoryLimit"]
+    limit = series({**pod, "resource": "memory"}, "kube_pod_container_resource_limits", 3 << 30)
+
+    def wss(labels, gib):
+        return series(labels, "container_memory_working_set_bytes", gib * (1 << 30))
+    assert firing(near, [wss(pod, 2.8), limit], t0 + 3600) == {tuple(sorted(pod.items()))}, "93 % of the limit"
+    assert not firing(near, [wss(pod, 2.5), limit], t0 + 3600), "83 %"
+    other = {"namespace": "openproject", "pod": "openproject-web-1", "container": "openproject"}
+    assert not firing(near, [wss(other, 2.9), series({**other, "resource": "memory"}, "kube_pod_container_resource_limits", 3 << 30)], t0 + 3600)
+    assert "node_pressure" not in near["expr"], "the backend's limit alone, unlike ContainerMemoryNearLimit"
+
+    throttled = by["PenpotBackendCPUThrottled"]
+    assert firing(throttled, [series(pod, "container_cpu_cfs_throttled_periods_total", lambda t: 3.0 * (t - t0))], t0 + 3600)
+    assert not firing(throttled, [series(pod, "container_cpu_cfs_throttled_periods_total", lambda t: 1.0 * (t - t0))], t0 + 3600)
+    # The restart is the generic rules' (review 1 of #758: no Penpot duplicate): PodContainerRestarted names the reason.
+    assert "PenpotBackendRestarted" not in by and {"PodContainerRestarted", "ContainerOomKilled"} <= set(by)
+    restart = by["PodContainerRestarted"]["expr"]
+    assert "kube_pod_container_status_last_terminated_reason" in restart and "{{ $labels.reason }}" in by["PodContainerRestarted"]["annotations"]["summary"]
+    assert "namespace" not in restart.split("kube_pod_container_status_restarts_total", 1)[1].split("]", 1)[0], "every namespace, penpot's too"
+    for name in ("PenpotHeapAfterGCHigh", "PenpotBackendNearMemoryLimit"):
+        assert "Memory: heap or container" in by[name]["annotations"]["summary"], name
+    guide = (ROOT / "docs/guides/penpot.md").read_text()
+    assert "### Memory: heap or container" in guide and "make penpot-persistence-check" in guide
+
+    # Loki's rules (review 1 of #758): each one's stream selector and line filters, on lines of the shapes #754's
+    # diagnosis read in Loki. The backend's 500: app.http.errors with hint="unexpected error", the exception on a later
+    # line, no method named; the MCP server: "Changes could not be saved", update-file and :status 500 on one line.
+    log = {r["alert"]: r for g in yaml.safe_load((OBS / "log-alerts.yml").read_text())["groups"] for r in g["rules"]}
+
+    def matches(expr, container, line):
+        selector = re.search(r'container(=~?)"([^"]*)"', expr)
+        if not (container == selector.group(2) if selector.group(1) == "=" else re.fullmatch(selector.group(2), container)):
+            return False
+        for op, text in re.findall(r'(\|=|\|~|!=|!~)\s*"((?:[^"\\]|\\.)*)"', expr):
+            pattern = text.encode().decode("unicode_escape")
+            found = (pattern in line) if op in ("|=", "!=") else bool(re.search(pattern, line))
+            if found != (op in ("|=", "|~")):
+                return False
+        return True
+    rules = ("PenpotBackendOutOfMemory", "PenpotBackendUnexpectedError", "PenpotSaveFailed")
+    assert {r["alert"] for g in yaml.safe_load((OBS / "log-alerts.yml").read_text())["groups"] if g["name"] == "penpot" for r in g["rules"]} == set(rules)
+    assert all('{namespace="penpot", container=' in log[r]["expr"] and log[r]["expr"].endswith("[10m])) > 0") for r in rules)
+    assert log["PenpotBackendOutOfMemory"]["labels"]["severity"] == "critical"
+    # Where to read the lines: Loki through Grafana's Explore (redacted), never the pods' raw logs while #742 is open
+    # (the Valkey credential appears in them).
+    for r in rules:
+        summary = log[r]["annotations"]["summary"]
+        assert "kubectl" not in summary and " logs " not in summary, (r, summary)
+    for r in ("PenpotBackendUnexpectedError", "PenpotSaveFailed"):
+        selector = re.search(r"\{[^}]*\}", log[r]["expr"]).group(0)
+        assert "Grafana, Explore, Loki, " + selector in log[r]["annotations"]["summary"], r
+    backend, mcp = "penpot-backend", "penpot-mcp"
+    lines = [  # (container, line): which of the three rules it counts for
+        (backend, "[2026-12-22 11:37:49.312] E app.http.errors hint=\"unexpected error\", request-id=7f3c", (False, True, False)),
+        (backend, "java.lang.OutOfMemoryError: Java heap space", (True, False, False)),
+        (backend, "\tat app.common.fressian$encode.invokeStatic(fressian.clj:353)", (False, False, False)),
+        (mcp, "2026-12-22T11:37:49.402Z ERROR Changes could not be saved {:method update-file, :status 500, :commit 1b2c}", (False, False, True)),
+        (backend, "[2026-12-22 11:52:10.004] I app.rpc.commands.files-update - event=\"update-file\", revn=12, changes=4", (False, False, False)),
+        (backend, "[2026-12-22 11:52:11.004] W app.http.errors hint=\"not found\"", (False, False, False)),
+        (backend, "[2026-12-22 12:01:45.000] I app.main - welcome to penpot", (False, False, False)),
+        ("penpot-frontend", "Changes could not be saved", (False, False, False)),
+        (mcp, "java.lang.OutOfMemoryError in a quoted report", (False, False, False)),
+    ]
+    for container, line, wanted in lines:
+        assert tuple(matches(log[r]["expr"], container, line) for r in rules) == wanted, (container, line)
+    guide_logs = guide.split("### Memory: heap or container", 1)[1].split("\n### ", 1)[0]
+    assert "#754" in guide_logs and "line shapes" in guide_logs, "the guide says what the log rules were checked against"
+    print("PASS: Penpot's memory (#758): a heap full after its collections fires, a busy one does not; the container near its "
+          "limit and throttling have their rule, the restart is PodContainerRestarted's; the out-of-memory, unexpected-error and "
+          "failed-save log rules match their lines and containers only")
 
 
 def penpot_removal_rule():
@@ -1961,6 +2083,7 @@ def main():
     disk_rules()
     penpot_removal_rule()
     penpot_copy_capacity_rules()
+    penpot_memory_rules()
     pgbackrest_rules()
     fixture_rules()
     ci_metrics()
@@ -2092,11 +2215,29 @@ def charts_and_collectors():
     # Penpot (#683): the backend's /metrics inside the cluster, a bounded keep-list without timing summaries; losing
     # the scrape is an alert of its own, which waits for the Deployment.
     pp_keep = re.search(r'prometheus.relabel "penpot".*?regex\s*=\s*"([^"]+)"', cluster, re.S).group(1)
-    assert '"penpot-backend.penpot.svc:6060"' in cluster and re.fullmatch(pp_keep, "up") and "timing" not in pp_keep
+    assert '"penpot-backend.penpot.svc:6060"' in cluster and re.fullmatch(pp_keep, "up")
+    # #758: the JVM's memory and collectors, and update-file's timing as its count and sum only: no bucket of any
+    # histogram, and every other RPC method's timing dropped by the rules after the keep-list.
+    for metric in ("penpot_rpc_main_timing_bucket", "penpot_rpc_update_file_validation_timing_bucket",
+                   "penpot_rpc_update_file_validation_timing_count", "penpot_rpc_management_timing_count", "jvm_threads_current"):
+        assert not re.fullmatch(pp_keep, metric), metric
+    block = re.search(r'prometheus.relabel "penpot" \{(.*?)\n\}', cluster, re.S).group(1)
+    job = {"job": "penpot", "instance": "penpot"}
+    for name, extra, kept in (("penpot_rpc_main_timing_count", {"name": "update-file"}, True),
+                              ("penpot_rpc_main_timing_sum", {"name": "update-file"}, True),
+                              ("penpot_rpc_main_timing_count", {"name": "get-file"}, False),
+                              ("penpot_rpc_main_timing_bucket", {"name": "update-file", "le": "100.0"}, False),
+                              ("jvm_memory_bytes_used", {"area": "heap"}, True), ("jvm_memory_bytes_max", {"area": "heap"}, True),
+                              ("jvm_memory_pool_collection_used_bytes", {"pool": "G1 Old Gen"}, True),
+                              ("jvm_gc_collection_seconds_sum", {"gc": "G1 Young Generation"}, True),
+                              ("penpot_rpc_update_file_changes_total", {}, True), ("penpot_websocket_active_connections", {}, True)):
+        result = relabel(block, {"__name__": name, **job, **extra})
+        assert (result is not None) == kept and (result is None or "__tmp_keep" not in result), (name, extra, result)
     pp_rules = {r["alert"]: r for r in rules if r["alert"].startswith("Penpot")}
     assert set(pp_rules) == {"PenpotMetricsMissing", "PenpotAssetsCopyStale", "PenpotAssetsVerifyStale", "PenpotAssetsVerifyFailed",
                              "PenpotAssetsCopySuspended", "PenpotAssetsCopyUnobserved", "PenpotAssetsRemovalsHigh",
-                             "PenpotAssetsCopyFiguresMissing", "PenpotAssetsRemovedLarge"}, sorted(pp_rules)
+                             "PenpotAssetsCopyFiguresMissing", "PenpotAssetsRemovedLarge", "PenpotHeapAfterGCHigh",
+                             "PenpotBackendNearMemoryLimit", "PenpotBackendCPUThrottled"}, sorted(pp_rules)
     assert 'deployment="penpot-backend"' in pp_rules["PenpotMetricsMissing"]["expr"]
     # The assets copy (#685, services/penpot/assets-backup.yaml): hourly, stale after three schedules; the daily check
     # after a day and two hours; a failed check while its Job is kept; neither fires before Penpot is deployed.

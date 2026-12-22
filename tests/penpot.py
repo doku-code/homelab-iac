@@ -249,10 +249,13 @@ def make_targets(data):
     for target, variable in (("penpot-secrets-init", "PENPOT_SECRETS_INIT_APPROVED"), ("penpot-secrets", "PENPOT_SECRETS_APPROVED"),
                              ("penpot-compat", "PENPOT_COMPAT_APPROVED"), ("penpot-compat-drop", "PENPOT_COMPAT_APPROVED"),
                              ("penpot-deploy", "PENPOT_DEPLOY_APPROVED"),
-                             ("penpot-admin", "PENPOT_ADMIN_APPROVED")):
+                             ("penpot-admin", "PENPOT_ADMIN_APPROVED"),
+                             ("penpot-persistence-check", "PENPOT_PERSISTENCE_APPROVED"),
+                             ("penpot-persistence-cleanup", "PENPOT_PERSISTENCE_APPROVED")):
         assert recipe(target).lstrip().startswith(f'@test "$({variable})" = yes ||'), f"{target}: the approval comes first"
     assert recipe("penpot-render").strip() == "$(VENV)/bin/python tests/penpot.py --write-fixture", "only helm template: no cluster"
-    assert recipe("penpot-check").strip() == "$(VENV)/bin/python tests/penpot.py"
+    assert recipe("penpot-check").strip().splitlines() == ["$(VENV)/bin/python tests/penpot.py",
+                                                           "\t$(VENV)/bin/python tests/penpot-persistence.py"], "offline only (#758: its check)"
     inputs = re.search(r"^PENPOT_SECRET_INPUTS := ((?:.*\\\n)*.*)$", (ROOT / "Makefile").read_text(), re.M).group(1)
     assert set(inputs.replace("\\", " ").split()) == set(SYNTHETIC), inputs
     init = recipe("penpot-secrets-init")

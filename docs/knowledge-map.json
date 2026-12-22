@@ -8226,6 +8226,8 @@
         "services/authentik/blueprints/homelab-penpot.yaml",
         "scripts/penpot-oneoff.py",
         "scripts/penpot-restore.py",
+        "scripts/penpot-persistence-check.py",
+        "scripts/penpot-persistence-forward.sh",
         "services/penpot/restore-copy.yaml",
         "services/penpot/assets-backup.yaml",
         "services/truenas/storage.yaml",
@@ -8233,7 +8235,8 @@
         "ansible/playbooks/restore-drill-postgresql.yml",
         "services/garage/buckets.yaml",
         "ansible/vars/postgresql-apps.yml",
-        "tests/penpot.py"
+        "tests/penpot.py",
+        "tests/penpot-persistence.py"
       ],
       "last_verified": null,
       "review_after": null,
@@ -8275,6 +8278,8 @@
         "Resources",
         "Backend heap",
         "Exporter settings",
+        "Memory: heap or container",
+        "Persistence check",
         "Integrations",
         "Backup and recovery",
         "What is copied, where, how often",
@@ -8308,6 +8313,8 @@
           "services/authentik/blueprints/homelab-penpot.yaml",
           "scripts/penpot-oneoff.py",
           "scripts/penpot-restore.py",
+          "scripts/penpot-persistence-check.py",
+          "scripts/penpot-persistence-forward.sh",
           "services/penpot/restore-copy.yaml",
           "services/penpot/assets-backup.yaml",
           "services/truenas/storage.yaml",
@@ -8315,7 +8322,8 @@
           "ansible/playbooks/restore-drill-postgresql.yml",
           "services/garage/buckets.yaml",
           "ansible/vars/postgresql-apps.yml",
-          "tests/penpot.py"
+          "tests/penpot.py",
+          "tests/penpot-persistence.py"
         ]
       },
       "backrefs": [
