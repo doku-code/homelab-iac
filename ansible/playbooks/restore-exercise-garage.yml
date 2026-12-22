@@ -1,8 +1,9 @@
 ---
 # Restore exercise of Garage (#720). Run only through `make garage-restore-exercise`, with one disposable VM's
 # inventory (.local/disposable/<name>/inventory.json, TASK-058) and the inventory scripts/garage-restore.py prepare wrote
-# (garage_restore_inventory, an absolute path: the clones' NFS paths, the snapshot, the live Garage's identity, buckets and keys). Guide:
-# docs/guides/garage.md, "Restore exercise".
+# (garage_restore_inventory, an absolute path: the clones' NFS paths, the snapshot, what services/garage/buckets.yaml
+# declares; the live Garage's inventory only with GARAGE_RESTORE_COMPARE_LIVE=yes). Guide: docs/guides/garage.md,
+# "Restore exercise".
 #
 # 1. On the VM: the clones of the replicated snapshot mounted by NFS (data read-write: the clone's own writes stay in
 #    the clone; meta and metadata-snapshots read-only), the metadata copied to the VM's own disk (LMDB and SQLite are
@@ -12,8 +13,8 @@
 # 2. Garage v2.6.0 (the official static binary, checksum pinned) as uid 568 (the files' owner on the NAS), every port
 #    on 127.0.0.1, a throwaway RPC secret and admin token: with another RPC secret the live node refuses any handshake
 #    (the network key differs), and the copied peer list is removed, so the copy can never join the live cluster.
-# 3. scripts/garage-restore.py check on the VM: identity, layout, buckets, keys and grants as live, sampled objects
-#    by size and checksum.
+# 3. scripts/garage-restore.py check on the VM, nothing live needed: identity and layout, the declared buckets, keys,
+#    grants and quotas, sampled objects by size and checksum, then one RECOVERY line per kind of data.
 # 4. garage_restore_keep: true leaves it running for the PostgreSQL drill (make runs it next with
 #    pgbackrest_s3_address=127.0.0.1 and pgbackrest_s3_storage_host=http://127.0.0.1:3900) and for the stop play
 #    below; otherwise, and always after a failure: Garage stopped, mounts, copy, binary and configuration removed.
@@ -105,7 +106,7 @@
         # node's identity, the id the layout assigns the role to; without it the restored node is another node and
         # holds no data. It never leaves the VM's copy, is removed with it, and cannot join the live node: the
         # throwaway RPC secret below is another network key.
-        - name: Copy the scripts the VM runs (readable by uid 568) and the live inventory (root only)
+        - name: Copy the scripts the VM runs (readable by uid 568) and the exercise's inventory (root only)
           ansible.builtin.copy: {src: "{{ item.src }}", dest: "{{ garage_restore_root }}/check/{{ item.dest }}", mode: "{{ item.mode }}"}
           loop:
             - {src: "{{ playbook_dir }}/../../scripts/garage-restore.py", dest: garage-restore.py, mode: "0644"}
@@ -203,7 +204,7 @@
           delay: 2
 
         # no_log: the task's environment carries the throwaway admin token; its lines are shown by the next task.
-        - name: Check the restored Garage against the live one
+        - name: Check the restored Garage against the repository's declaration and itself
           ansible.builtin.command:
             argv: [python3, "{{ garage_restore_root }}/check/garage-restore.py", check, "{{ garage_restore_root }}/check/inventory.json"]
           environment:

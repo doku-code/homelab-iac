@@ -96,6 +96,11 @@ LIVE = {"nodes": ["n1"], "layout_version": 3, "roles": [("n1", "garage", 400)],
         "keys": {"k1": {"name": "doku-pg-backup", "created": "2026-12-01T00:00:00Z"}, "k2": {"name": "doku-pg-backup-read", "created": None}}}
 
 
+# What services/garage/buckets.yaml declares, as declared() writes it into the inventory: the reference without a live
+# Garage (comment 1968 of #720).
+DECLARED = restore.declared(yaml.safe_load((ROOT / "services/garage/buckets.yaml").read_text()))
+
+
 def quiet(call, *args):
     out = io.StringIO()
     with redirect_stdout(out):
@@ -121,9 +126,12 @@ def test_guard():
 
 def test_prepare_and_cleanup():
     nas = FakeTrueNAS()
-    result, out = quiet(restore.prepare, nas, "192.168.0.242", LIVE)
+    result, out = quiet(restore.prepare, nas, "192.168.0.242", DECLARED)
     assert result["snapshot"] == "garage-hourly-2025-12-21_07-00", "the newest hourly snapshot"
     assert result["pitr_target"] == "2025-12-21 06:15:00+00", result["pitr_target"]   # 07:00 UTC minus 45 minutes
+    assert result["declared"] == DECLARED and result["live"] is None, "nothing live by default"
+    assert DECLARED["buckets"]["doku-pg-backup"] == {"grants": {"doku-pg-backup": ["read", "write"], "doku-pg-backup-read": ["read"]},
+                                                     "quotas": {"maxSize": 42949672960, "maxObjects": None}}
     assert [c[1][0]["snapshot"] for c in nas.calls if c[0] == "pool.snapshot.clone"] == [
         f"{restore.REPLICA}/{c}@garage-hourly-2025-12-21_07-00" for c in restore.CHILDREN]
     assert [(s["path"], s["hosts"], s["ro"]) for s in nas.shares] == [
@@ -133,11 +141,11 @@ def test_prepare_and_cleanup():
     assert not [c for c in nas.calls if c[0].endswith(".delete") or "update" in c[0]], "prepare deletes and changes nothing"
     # A second run before the cleanup: refused, nothing created.
     mark = len(nas.calls)
-    refused(restore.prepare, nas, "192.168.0.242", LIVE, expected="left from an earlier run")
+    refused(restore.prepare, nas, "192.168.0.242", DECLARED, expected="left from an earlier run")
     assert not [c for c in nas.calls[mark:] if c[0].endswith((".create", ".clone"))]
     # Only a disposable address.
-    refused(restore.prepare, FakeTrueNAS(), "192.168.0.13", LIVE, expected="disposable VM")
-    refused(restore.prepare, FakeTrueNAS(), "192.168.0.0/24", LIVE, expected="disposable VM")
+    refused(restore.prepare, FakeTrueNAS(), "192.168.0.13", DECLARED, expected="disposable VM")
+    refused(restore.prepare, FakeTrueNAS(), "192.168.0.0/24", DECLARED, expected="disposable VM")
     # A snapshot missing on one dataset, or taken at different instants: refused.
     partial = FakeTrueNAS([s for s in FakeTrueNAS().snapshots if not s["dataset"].endswith("/meta") or "06-00" in s["snapshot_name"]])
     assert quiet(restore.pick, partial)[0][0] == "garage-hourly-2025-12-21_06-00", "only a snapshot on all three"
@@ -156,7 +164,7 @@ def test_prepare_and_cleanup():
 
     # Something that is not the exercise's: left alone, and the parent kept.
     nas = FakeTrueNAS()
-    quiet(restore.prepare, nas, "192.168.0.241", LIVE)
+    quiet(restore.prepare, nas, "192.168.0.241", DECLARED)
     nas.datasets[restore.CLONES["data"]]["origin"] = {"value": "fast-pool/garage/data@x"}
     nas.datasets[f"{restore.PARENT}/someone"] = {"id": f"{restore.PARENT}/someone"}
     nas.shares.append({"id": 99, "path": f"/mnt/{restore.PARENT}/someone", "comment": "not ours"})
@@ -251,22 +259,76 @@ def test_read_buckets():
     buckets = {"b1": {"aliases": ["doku-pg-backup"], "objects": 1}, "b2aaaaaaaaaaaaaa": {"aliases": [], "objects": 1},
                "b3": {"aliases": ["empty"], "objects": 0}}
     s3 = Buckets({"doku-pg-backup": {"a": whole}, alias: {"p": (b"y" * 10, "0" * 32 + "-2")}, "empty": {}})
-    results = restore.read_buckets(call, s3, "GK1", buckets, {"b1": {"objects": 4}})
+    results = restore.read_buckets(call, s3, "GK1", buckets)
     assert all(ok for _, ok, _ in results), results
     assert ("AddBucketAlias", {"bucketId": "b2aaaaaaaaaaaaaa", "globalAlias": alias}) in calls, "a bucket without an alias is read too"
     assert all(b["permissions"] == {"read": True, "write": False, "owner": False} for e, b in calls if e == "AllowBucketKey")
     assert results[-1] == ("objects verified by MD5", True, "1")
     # Nothing verified by MD5 (multipart only): the check fails.
     results = restore.read_buckets(call, Buckets({alias: {"p": (b"y" * 10, "0" * 32 + "-2")}}), "GK1",
-                                   {"b2aaaaaaaaaaaaaa": {"aliases": [], "objects": 1}}, {})
+                                   {"b2aaaaaaaaaaaaaa": {"aliases": [], "objects": 1}})
     assert results[-1][1] is False and "none" in results[-1][2], results
     # Listed but none read (all over the limit), or listing nothing while the bucket counts objects: failures.
     big = (b"z" * (restore.SAMPLE_BYTES + 1), "0" * 32)
-    results = restore.read_buckets(call, Buckets({"doku-pg-backup": {"big": big}}), "GK1", {"b1": {"aliases": ["doku-pg-backup"], "objects": 1}}, {})
-    assert [d for n, ok, d in results if n == "objects of doku-pg-backup"] == ["lists 1 objects and none could be read (1 over 64 MiB) (live now: None objects)"]
+    results = restore.read_buckets(call, Buckets({"doku-pg-backup": {"big": big}}), "GK1", {"b1": {"aliases": ["doku-pg-backup"], "objects": 1}})
+    assert [d for n, ok, d in results if n == "objects of doku-pg-backup"] == ["lists 1 objects and none could be read (1 over 64 MiB)"]
     assert not results[0][1]
-    results = restore.read_buckets(call, Buckets({"doku-pg-backup": {}}), "GK1", {"b1": {"aliases": ["doku-pg-backup"], "objects": 2}}, {})
+    results = restore.read_buckets(call, Buckets({"doku-pg-backup": {}}), "GK1", {"b1": {"aliases": ["doku-pg-backup"], "objects": 2}})
     assert not results[0][1] and "counts 2 objects" in results[0][2], results
+
+
+def restored_as_declared():
+    """A restored node holding what the file declares, plus a bucket and a key the file no longer has (Plane's)."""
+    keys = {f"GK{i}": {"name": name, "created": None} for i, name in enumerate(DECLARED["keys"] + ["plane-uploads"])}
+    ids = {k["name"]: ident for ident, k in keys.items()}
+    buckets = {f"b{i}": {"aliases": [name], "created": None, "objects": 1, "bytes": 10,
+                         "quotas": bucket["quotas"] or {"maxSize": None, "maxObjects": None},
+                         "grants": {ids[key]: perms for key, perms in bucket["grants"].items()}}
+               for i, (name, bucket) in enumerate(sorted(DECLARED["buckets"].items()))}
+    buckets["bplane"] = {"aliases": ["plane-uploads"], "created": None, "objects": 0, "quotas": {}, "grants": {"GK99": []}}
+    return {"nodes": ["n1"], "layout_version": 1, "roles": [["n1", DECLARED["layout"]["zone"], DECLARED["layout"]["capacity"]]],
+            "buckets": buckets, "keys": keys}
+
+
+def without(mapping, drop):
+    return {k: v for k, v in mapping.items() if not drop(k, v)}
+
+
+def test_against_declared():
+    """Comment 1968 of #720: the restore checked without the live Garage, against Git and itself."""
+    import copy as copying
+    restored = restored_as_declared()
+    results = restore.against_declared(restored, DECLARED)
+    assert all(ok for _, ok, _ in results), [r for r in results if not r[1]]
+    assert ("bucket ['plane-uploads']", True, "in the restore, not in the file (listed only)") in results
+    assert ("key plane-uploads", True, "in the restore, not in services/garage/buckets.yaml (listed only)") in results
+    # A declared bucket missing, a grant or a quota that differs, a key missing, another node's layout: failures.
+    broken = {**restored, "buckets": without(restored["buckets"], lambda i, b: b["aliases"] == ["penpot-assets"])}
+    assert [n for n, ok, _ in restore.against_declared(broken, DECLARED) if not ok] == ["bucket penpot-assets"]
+    broken = copying.deepcopy(restored)
+    pg = next(b for b in broken["buckets"].values() if b["aliases"] == ["doku-pg-backup"])
+    pg["quotas"] = {"maxSize": 1, "maxObjects": None}
+    pg["grants"][next(iter(pg["grants"]))] = ["owner", "read", "write"]
+    assert [d for n, ok, d in restore.against_declared(broken, DECLARED) if not ok] == ["differs from the file: grants, quota"]
+    broken = {**restored, "keys": without(restored["keys"], lambda i, k: k["name"] == "doku-pg-backup-read")}
+    failed = [n for n, ok, _ in restore.against_declared(broken, DECLARED) if not ok]
+    assert "key doku-pg-backup-read" in failed, failed
+    for change in ({"nodes": ["n2"]}, {"roles": [["n1", "elsewhere", 1]]}, {"roles": []}):
+        assert not all(ok for n, ok, _ in restore.against_declared({**restored, **change}, DECLARED)
+                       if n in ("node identity", "layout")), change
+
+    # The RECOVERY lines: one per kind of data, from the results; a failure shows as NOT SHOWN, never as a pass.
+    reads = [("object doku-pg-backup/a", True, "1000 bytes, MD5 = ETag"), ("objects of openproject-attachments", True, "1 read"),
+             ("objects of penpot-assets", True, "1 read"), ("objects verified by MD5", True, "1")]
+    lines = restore.statement(results + reads, DECLARED)
+    kinds = [n.split(" ", 1)[1] for n, _, _ in lines]
+    assert kinds == ["object data", "object metadata", "bucket configuration", "access configuration",
+                     "credentials and recovery material", "application assets", "the PostgreSQL repository and its archived WAL"]
+    assert all(ok for _, ok, _ in lines) and lines[0][2].startswith("suffices: ") and lines[4][2].startswith("not this check: ")
+    lines = restore.statement(restore.against_declared(broken, DECLARED) + reads[:1] + [("objects verified by MD5", False, "none")], DECLARED)
+    shown = {n.split(" ", 1)[1]: (ok, d.split(":")[0]) for n, ok, d in lines}
+    assert shown["object data"] == (False, "NOT SHOWN") and shown["access configuration"] == (False, "NOT SHOWN")
+    assert shown["application assets"] == (False, "NOT SHOWN"), "no read of the assets buckets: not shown"
 
 
 def test_compare():
@@ -339,7 +401,7 @@ def test_playbook_and_make():
     dirs = next(task for name, task in by_name.items() if name == "Create the exercise's directories")["loop"]
     passed = {d["path"].replace("{{ garage_restore_root }}", "") or "/": d["group"] for d in dirs}
     assert passed["/"] == passed["/bin"] == passed["/nfs"] == passed["/check"] == "garage-restore", "uid 568 reaches what it runs"
-    check_task = by_name["Check the restored Garage against the live one"]
+    check_task = by_name["Check the restored Garage against the repository's declaration and itself"]
     assert check_task.get("no_log") is True and "GARAGE_RESTORE_ADMIN_TOKEN" in check_task["environment"]
 
     makefile = (ROOT / "Makefile").read_text()
@@ -351,7 +413,16 @@ def test_playbook_and_make():
         "leftovers are refused before the cleanup is armed: that refusal removes nothing"
     assert "POSTGRESQL_RESTORE_GARAGE=restored" in recipe and "lab-disp-0[1-4]" in recipe
     drill = makefile.split("\npostgresql-restore-drill:", 1)[1].split("\n\n", 1)[0]
-    assert "$(if $(filter restored,$(POSTGRESQL_RESTORE_GARAGE)),-e pgbackrest_s3_address=127.0.0.1 -e pgbackrest_s3_storage_host=http://127.0.0.1:3900)" in drill
+    assert "$(if $(filter restored,$(POSTGRESQL_RESTORE_GARAGE)),-e drill_repository=restored -e pgbackrest_s3_address=127.0.0.1 -e pgbackrest_s3_storage_host=http://127.0.0.1:3900)" in drill
+    # Comment 1968: nothing live. The drill in restored mode gets no cluster inventory (no primary, no original
+    # repository); the exercise needs no Garage token unless the optional live comparison is asked for.
+    assert "$(if $(filter restored,$(POSTGRESQL_RESTORE_GARAGE)),set -euo pipefail; umask 077; cluster=(),$(POSTGRESQL_INVENTORY)" in drill
+    assert '"$${cluster[@]}"' in drill and 'inventory"' not in drill.split("$(POSTGRESQL_DRILL_ENV_FILTER)")[1]
+    exercise = makefile.split("\ngarage-restore-exercise:", 1)[1].split("\n\n", 1)[0]
+    assert "$(if $(GARAGE_RESTORE_COMPARE_LIVE),GARAGE_ADMIN_TOKEN)" in exercise and "TRUENAS_API_KEY GARAGE_ADMIN_TOKEN" not in exercise
+    assert "GARAGE_RESTORE_COMPARE_LIVE='$(GARAGE_RESTORE_COMPARE_LIVE)' $(GARAGE_RESTORE) prepare" in exercise
+    main_source = (ROOT / "scripts/garage-restore.py").read_text().split("def main(", 1)[1]
+    assert main_source.index('os.environ.get("GARAGE_RESTORE_COMPARE_LIVE") == "yes"') < main_source.index("inventory(")
     assert "run: make garage-restore-check" in (ROOT / ".forgejo/workflows/validate.yml").read_text(), "run by the validation"
     cleanup = makefile.split("\ngarage-restore-cleanup:", 1)[1].split("\n\n", 1)[0]
     assert cleanup.lstrip().startswith('@test "$(GARAGE_RESTORE_APPROVED)" = yes')
@@ -378,6 +449,7 @@ def test_playbook_and_make():
 def main():
     test_guard()
     test_prepare_and_cleanup()
+    test_against_declared()
     test_compare()
     test_sample()
     test_hold_and_release()
@@ -385,8 +457,9 @@ def main():
     test_read_buckets()
     test_playbook_and_make()
     print("PASS: clones of one replicated snapshot only, exported to one disposable address, leftovers refused; cleanup removes"
-          " only the exercise's shares and clones, never recursively; identity, buckets, keys and grants compared, sampled"
-          " objects checked by size and MD5; every port on 127.0.0.1 with throwaway secrets and a pinned binary; the Make"
+          " only the exercise's shares and clones, never recursively; the restore checked against the repository's"
+          " declaration and itself, nothing live read (an optional live comparison apart), sampled objects by size and MD5,"
+          " one RECOVERY line per kind of data; every port on 127.0.0.1 with throwaway secrets and a pinned binary; the Make"
           " targets approval-gated and always cleaning up")
 
 

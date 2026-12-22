@@ -3,8 +3,9 @@
 
   garage-restore.py guard <dataset>...           refuses every dataset but the exercise's own clones
   garage-restore.py prepare <vm-address> <out>   clones the newest replicated snapshot on backup-pool, exports the
-                                                 clones to the disposable VM only, reads the live Garage's identity,
-                                                 buckets, keys and grants (no secret), writes <out> (JSON)
+                                                 clones to the disposable VM only, writes <out> (JSON) with what the
+                                                 repository declares (services/garage/buckets.yaml); nothing live is
+                                                 read unless GARAGE_RESTORE_COMPARE_LIVE=yes
   garage-restore.py check <inventory>            on the disposable VM: the restored Garage against <inventory>
   garage-restore.py cleanup                      removes the exercise's NFS shares and clones; nothing else
   garage-restore.py preflight                    refuses when an earlier run left clones or shares (before make
@@ -17,9 +18,13 @@ What it touches. On TrueNAS (TRUENAS_API_KEY, store path /truenas): it creates b
 2 GiB, its comment the MARKER), clones into it the snapshot <S> of the replica's three datasets (data, meta,
 metadata-snapshots: backup-pool/backups/garage/fast-pool-garage/<child>@<S>, the same <S> on all three, i.e. one
 recursive snapshot, one instant) and exports each clone by NFS to <vm-address> alone, without root or user mapping
-(the VM's uid 568 is the files' owner, as on the NAS). It reads the live Garage's admin API (GARAGE_ADMIN_TOKEN, store
-path /garage; GetClusterStatus, GetClusterLayout, ListBuckets, ListKeys, GetBucketInfo: no secret is asked for). It
-never writes to the live Garage, to fast-pool or to the replica: a clone is a new dataset whose writes stay in it.
+(the VM's uid 568 is the files' owner, as on the NAS; root on the VM is squashed, like any NFS client without
+maproot): meta and metadata-snapshots read-only, data read and write, the writes staying in the clone. No production
+export is widened and root squashing is never turned off: the exports are new, of the clones only, to one address.
+It reads nothing live by default: the restore is checked against the repository's declaration and against itself, as
+after the loss of fast-pool. With GARAGE_RESTORE_COMPARE_LIVE=yes it also reads the live Garage's admin API
+(GARAGE_ADMIN_TOKEN, store path /garage; GetClusterStatus, GetClusterLayout, ListBuckets, ListKeys, GetBucketInfo: no
+secret) for an extra comparison, reported apart. It never writes to the live Garage, to fast-pool or to the replica.
 A clone pins its origin snapshot: the replication's retention cannot delete that one snapshot until the cleanup.
 
 <S>: GARAGE_RESTORE_SNAPSHOT (a snapshot name on the replica) or the newest garage-hourly-* one present on all three
@@ -41,19 +46,23 @@ pick-metadata: Garage writes each metadata snapshot into a directory named by it
 one was being written holds it incomplete. Newest first, the first whose database is whole: LMDB data.mdb at least as
 long as its newest meta page says ((last page + 1) x page size), SQLite db.sqlite at least page count x page size.
 
-What the exercise rehearses and what it does not: the path from the replicated snapshot alone (a clone of
-backup-pool, a Garage started from it with nothing of the live node but its copied files, pgBackRest restoring
-PostgreSQL from that Garage) is the path after the loss of fast-pool. Its expectations are read from live systems,
-because that is what proves the copy right: the live Garage's inventory (prepare), and in the PostgreSQL drill the
-backup to restore and the marker row, read on the production primary from the live repository (restore-drill-
-postgresql.yml, drill-expect). After a real loss neither exists: the backup is then chosen from the restored
-repository (pgbackrest info against it), and nothing is compared.
+What the exercise rehearses: the path after the loss of fast-pool, from the replicated snapshot alone. A clone of
+backup-pool; a Garage started from it with nothing of the live node but its copied files and throwaway secrets; its
+expectations from Git (services/garage/buckets.yaml) and from the restored data itself; and with
+GARAGE_RESTORE_POSTGRESQL=yes, pgBackRest choosing the backup from the restored repository (pgbackrest info against the
+restored Garage, never the original repository or the primary: restore-drill-postgresql.yml with
+drill_repository=restored) and restoring PostgreSQL from it. The check ends with one RECOVERY line per kind of data
+(object data, object metadata, bucket configuration, access configuration, credentials and recovery material,
+application assets; the PostgreSQL repository and its archived WAL are the drill's): whether what the replica holds
+suffices for it, from this run's results.
 
 check (on the VM, standard library and the scripts http_json.py and garage-selftest.py beside it): the restored node's
 admin API at GARAGE_RESTORE_ADMIN_URL (default http://127.0.0.1:3903) with GARAGE_RESTORE_ADMIN_TOKEN (the exercise's
-throwaway token), its S3 API at GARAGE_RESTORE_S3_URL (default http://127.0.0.1:3900). Checks: the node id and the
-layout are the live node's; every bucket (id, aliases, quotas) and key (id, name) and grant of the restore is the live
-one; a live bucket or key missing from the restore is a failure unless it was created after <S>; then, with a key
+throwaway token), its S3 API at GARAGE_RESTORE_S3_URL (default http://127.0.0.1:3900). Checks: the restored node is
+the one role of its own layout, with the zone and capacity the repository declares; every bucket the repository
+declares is there by its alias, with the declared grants (by key name) and quota, and every declared key by its name
+(what the restore holds beyond the file is listed, not failed: the buckets tool never deletes); with the live
+comparison, also identity, buckets, keys and grants as live (a live one created after <S> excepted); then, with a key
 created on the restored node and granted read on every bucket (it exists only in the clone; a bucket without a global
 alias gets a throwaway one there, CHECK_ALIAS), up to SAMPLES objects per bucket of at most SAMPLE_BYTES each are read
 whole: the size listed, and the MD5 against the ETag when the object was not uploaded in parts. A bucket that lists
@@ -137,6 +146,18 @@ def inventory(url, token):
             "buckets": buckets, "keys": keys}
 
 
+def declared(config):
+    """What the repository declares of Garage (services/garage/buckets.yaml): the reference after the loss of fast-pool,
+    when no live Garage exists to compare with."""
+    def quotas(bucket):
+        quota = bucket.get("quota") or {}
+        return {"maxSize": quota.get("max_size"), "maxObjects": quota.get("max_objects")} if quota else None
+    return {"layout": {"zone": config["layout"]["zone"], "capacity": config["layout"]["capacity"]},
+            "keys": sorted(config.get("keys") or {}),
+            "buckets": {name: {"grants": {key: sorted(perms) for key, perms in ((b or {}).get("grants") or {}).items()},
+                               "quotas": quotas(b or {})} for name, b in (config.get("buckets") or {}).items()}}
+
+
 def when(value):
     """Unix seconds of a TrueNAS creation property (rawvalue: epoch seconds) or an ISO date (Garage)."""
     if isinstance(value, dict):
@@ -188,8 +209,9 @@ def preflight(session):
         raise Refused(f"NFS shares under /mnt/{PARENT} left from an earlier run: make garage-restore-cleanup GARAGE_RESTORE_APPROVED=yes")
 
 
-def prepare(session, address, live, wanted=None, margin_minutes=45):
-    """Clones and shares; returns what the playbook and the check need."""
+def prepare(session, address, expected, wanted=None, margin_minutes=45, live=None):
+    """Clones and shares; returns what the playbook and the check need: `expected` (declared()), `live` only with the
+    optional comparison."""
     if not re.fullmatch(r"192\.168\.0\.24[1-4]", address):
         raise Refused(f"{address}: the clones are exported to a disposable VM (lab-disp-01..04, 192.168.0.241-244) only")
     preflight(session)
@@ -208,7 +230,8 @@ def prepare(session, address, live, wanted=None, margin_minutes=45):
         print(f"/mnt/{clone}: exported to {address} only ({'read and write' if child == 'data' else 'read-only'})")
     target = datetime.datetime.fromtimestamp(created - margin_minutes * 60, datetime.timezone.utc)
     return {"snapshot": name, "snapshot_created": created, "paths": {c: f"/mnt/{v}" for c, v in CLONES.items()},
-            "nas": "192.168.0.13", "pitr_target": target.strftime("%Y-%m-%d %H:%M:%S+00"), "live": live}
+            "nas": "192.168.0.13", "pitr_target": target.strftime("%Y-%m-%d %H:%M:%S+00"), "declared": expected,
+            "live": live}
 
 
 def cleanup(session):
@@ -337,6 +360,72 @@ def pick_metadata(directory, engine):
     raise Refused(f"no complete metadata snapshot in {directory} ({len(names)} found, all incomplete)")
 
 
+def against_declared(restored, expected):
+    """(name, ok, detail) of the restored node against the repository's declaration: identity and layout, declared
+    buckets (alias, grants by key name, quota) and keys (name); what the restore holds beyond it is listed, not failed."""
+    nodes, roles = restored["nodes"], [list(r) for r in restored["roles"]]
+    layout = expected["layout"]
+    results = [("node identity", len(nodes) == 1 and len(roles) == 1 and roles[0][0] == nodes[0],
+                f"{len(nodes)} node(s), {len(roles)} role(s) in the restored layout: "
+                + ("the node is its own layout's one role" if len(roles) == 1 and nodes and roles[0][0] == nodes[0]
+                   else "not the node's own layout")),
+               ("layout", len(roles) == 1 and roles[0][1:] == [layout["zone"], layout["capacity"]],
+                f"version {restored['layout_version']}, zone and capacity "
+                + ("as services/garage/buckets.yaml" if len(roles) == 1 and roles[0][1:] == [layout["zone"], layout["capacity"]]
+                   else f"{roles[0][1:] if roles else None}, declared {[layout['zone'], layout['capacity']]}"))]
+    names = {ident: key.get("name") for ident, key in restored["keys"].items()}
+    for key in expected["keys"]:
+        results.append((f"key {key}", key in names.values(), "restored (id and secret in the metadata)" if key in names.values()
+                        else "declared, missing from the restore"))
+    for ident, name in sorted(names.items(), key=lambda item: str(item[1])):
+        if name not in expected["keys"]:
+            results.append((f"key {name}", True, "in the restore, not in services/garage/buckets.yaml (listed only)"))
+    by_alias = {alias: bucket for bucket in restored["buckets"].values() for alias in bucket["aliases"]}
+    for name, want in sorted(expected["buckets"].items()):
+        bucket = by_alias.get(name)
+        if bucket is None:
+            results.append((f"bucket {name}", False, "declared, missing from the restore"))
+            continue
+        grants = {names.get(ident, ident): sorted(perms) for ident, perms in bucket["grants"].items() if perms}
+        quotas = {"maxSize": (bucket.get("quotas") or {}).get("maxSize"), "maxObjects": (bucket.get("quotas") or {}).get("maxObjects")}
+        differ = (["grants"] if grants != want["grants"] else []) + (["quota"] if want["quotas"] and quotas != want["quotas"] else [])
+        results.append((f"bucket {name}", not differ, f"differs from the file: {', '.join(differ)}" if differ
+                        else "alias, grants" + (" and quota" if want["quotas"] else "") + " as services/garage/buckets.yaml"))
+    for ident, bucket in sorted(restored["buckets"].items()):
+        if not set(bucket["aliases"]) & set(expected["buckets"]):
+            results.append((f"bucket {bucket['aliases'] or ident[:12]}", True, "in the restore, not in the file (listed only)"))
+    return results
+
+
+def statement(results, expected):
+    """One RECOVERY line per kind of data (comment 1968 of #720): does what the replica holds suffice for it, by this
+    run's results. (name, ok, detail); ok False only where the run showed it does not; the rows this check cannot
+    show say where it is shown instead."""
+    def ok(prefixes):
+        found = [r for r in results if r[0].startswith(prefixes)]
+        return bool(found) and all(r[1] for r in found)
+    declared_buckets = tuple(f"bucket {name}" for name in expected["buckets"])
+    assets = tuple(f"objects of {name}" for name in ("openproject-attachments", "penpot-assets"))
+    md5 = [r for r in results if r[0] == "objects verified by MD5"]
+    rows = [("object data", ok(("object ", "objects of")) and bool(md5) and md5[0][1],
+             "sampled objects read whole from the restored data (size, MD5 against the ETag)"),
+            ("object metadata", ok(("node identity", "layout")) and ok(declared_buckets),
+             "the restored metadata database opens, names its node and lists every declared bucket"),
+            ("bucket configuration", ok(declared_buckets), "aliases and quotas restored as declared (Git keeps the file too)"),
+            ("access configuration", ok(declared_buckets) and ok(tuple(f"key {k}" for k in expected["keys"])),
+             "keys (id and secret) and grants restored: consumers keep their credentials"),
+            ("credentials and recovery material", None,
+             "not needed from the replica: the node ran with a throwaway RPC secret and admin token; the values in the "
+             "store keep tooling and scrape unchanged after a reinstallation; pgBackRest's passphrase and key come from "
+             "/postgresql (store or recovery bundle), never from Garage"),
+            ("application assets", ok(assets), "OpenProject's attachments and Penpot's assets read from the restore"),
+            ("the PostgreSQL repository and its archived WAL", None,
+             "shown by step 3 (GARAGE_RESTORE_POSTGRESQL=yes): a backup chosen from the restored repository and recovered "
+             "to a point in time, which needs its archived WAL up to that time; without step 3, not shown")]
+    prefix = {True: "suffices: ", False: "NOT SHOWN: ", None: "not this check: "}
+    return [(f"RECOVERY {name}", good is not False, prefix[good] + why) for name, good, why in rows]
+
+
 def compare(restored, live, snapshot_created):
     """(name, ok, detail) per check of identity, layout, buckets, keys and grants."""
     results = [("node identity", restored["nodes"] == live["nodes"], f"{len(restored['nodes'])} node(s)"),
@@ -390,7 +479,7 @@ def sample(s3, bucket, limit=SAMPLES, largest=SAMPLE_BYTES):
     return results, len(objects), len(objects) - len(small)
 
 
-def read_buckets(call, s3, key_id, buckets, live_buckets):
+def read_buckets(call, s3, key_id, buckets):
     """(name, ok, detail) per sampled object and per bucket of the restored node, then the MD5 total. `call(endpoint,
     body=...)` is the restored node's admin API, `s3` its S3 API with the check's key `key_id`."""
     results = []
@@ -417,8 +506,7 @@ def read_buckets(call, s3, key_id, buckets, live_buckets):
         else:
             ok, why = True, (f"{len(objects)} read of {total} listed{f', {large} over 64 MiB not read' if large else ''}"
                              if total else "empty, as the restored bucket counts")
-        live_objects = (live_buckets.get(bucket_id) or {}).get("objects")
-        results.append((f"objects of {alias}", ok, f"{why} (live now: {live_objects} objects)"))
+        results.append((f"objects of {alias}", ok, why))
     results.append(("objects verified by MD5", verified > 0,
                     f"{verified}" if verified else "none: no object of the restore was compared with its checksum"))
     return results
@@ -428,7 +516,9 @@ def check(expected):
     url = os.environ.get("GARAGE_RESTORE_ADMIN_URL", "http://127.0.0.1:3903")
     token = os.environ["GARAGE_RESTORE_ADMIN_TOKEN"]
     restored = inventory(url, token)
-    results = compare(restored, expected["live"], expected["snapshot_created"])
+    results = against_declared(restored, expected["declared"])
+    if expected.get("live"):   # GARAGE_RESTORE_COMPARE_LIVE=yes: an extra comparison, never needed for a pass
+        results += [(f"live: {name}", ok, detail) for name, ok, detail in compare(restored, expected["live"], expected["snapshot_created"])]
     import importlib.util
     spec = importlib.util.spec_from_file_location("garage_selftest", HERE / "garage-selftest.py")
     selftest = importlib.util.module_from_spec(spec)
@@ -436,8 +526,8 @@ def check(expected):
     created = admin(url, token, "CreateKey", body={"name": CHECK_KEY})
     s3 = selftest.S3(os.environ.get("GARAGE_RESTORE_S3_URL", "http://127.0.0.1:3900"), "garage", created["accessKeyId"],
                      created["secretAccessKey"])
-    results += read_buckets(lambda *a, **k: admin(url, token, *a, **k), s3, created["accessKeyId"], restored["buckets"],
-                            expected["live"]["buckets"])
+    results += read_buckets(lambda *a, **k: admin(url, token, *a, **k), s3, created["accessKeyId"], restored["buckets"])
+    results += statement(results, expected["declared"])
     for name, ok, detail in results:
         print(f"{'PASS' if ok else 'FAIL'} {name}: {detail}")
     return 0 if results and all(ok for _, ok, _ in results) else 1
@@ -468,13 +558,15 @@ def main(argv):
                 if argv[0] in ("hold", "release") and len(argv) == 1:
                     return hold(session) if argv[0] == "hold" else release(session)
                 if argv[0] == "prepare" and len(argv) == 3:
-                    token = os.environ.get("GARAGE_ADMIN_TOKEN") or die("set GARAGE_ADMIN_TOKEN (store path /garage)")
                     import yaml
                     config = yaml.safe_load((HERE.parent / "services/garage/buckets.yaml").read_text())
-                    live = inventory(os.environ.get("GARAGE_ADMIN_URL") or config["admin_url"], token)
+                    live = None
+                    if os.environ.get("GARAGE_RESTORE_COMPARE_LIVE") == "yes":
+                        token = os.environ.get("GARAGE_ADMIN_TOKEN") or die("set GARAGE_ADMIN_TOKEN (store path /garage)")
+                        live = inventory(os.environ.get("GARAGE_ADMIN_URL") or config["admin_url"], token)
                     out = Path(argv[2])
-                    result = prepare(session, argv[1], live, os.environ.get("GARAGE_RESTORE_SNAPSHOT") or None,
-                                     int(os.environ.get("GARAGE_RESTORE_PITR_MARGIN") or 45))
+                    result = prepare(session, argv[1], declared(config), os.environ.get("GARAGE_RESTORE_SNAPSHOT") or None,
+                                     int(os.environ.get("GARAGE_RESTORE_PITR_MARGIN") or 45), live)
                     out.parent.mkdir(parents=True, exist_ok=True)
                     out.write_text(json.dumps(result, indent=1) + "\n")
                     print(f"{out}: snapshot {result['snapshot']}, PostgreSQL target {result['pitr_target']}")

@@ -1845,6 +1845,8 @@ postgresql-backup-info:
 # newest backup and its marker on the primary, restores with the read-only key, checks, removes data and secrets.
 #   scripts/secrets.py run /postgresql -- make postgresql-restore-drill POSTGRESQL_RESTORE_DRILL_APPROVED=yes DISPOSABLE_NAME=lab-disp-0N
 # POSTGRESQL_RESTORE_TARGET="2026-12-06 10:00:00+00" recovers to that time instead (point in time).
+# POSTGRESQL_RESTORE_GARAGE=restored (make garage-restore-exercise, #720): the repository is the restored Garage on the
+# VM and nothing else: no cluster inventory, no primary, the backup chosen from the restored repository.
 # POSTGRESQL_RESTORE_DUMP_DATABASE and POSTGRESQL_RESTORE_DUMP_DEST (set by an application's restore exercise, e.g.
 # penpot-restore-exercise): that database dumped from the restored copy to a .dump file under .local/.
 POSTGRESQL_RESTORE_TARGET ?=
@@ -1859,11 +1861,11 @@ postgresql-restore-drill:
 	@test -f ".local/disposable/$(DISPOSABLE_NAME)/inventory.json" || { echo "No .local/disposable/$(DISPOSABLE_NAME)/inventory.json: make disposable-vm-up first" >&2; exit 1; }
 	@for v in $(POSTGRESQL_DRILL_SECRETS); do test -n "$${!v:-}" || { echo "Set $$v in the environment (store path /postgresql, or the recovery bundle for the key-recovery run)" >&2; exit 1; }; done
 	@if [ ! -x "$(ANSIBLE)" ]; then $(MAKE) setup-controller; fi
-	@$(POSTGRESQL_INVENTORY); \
+	@$(if $(filter restored,$(POSTGRESQL_RESTORE_GARAGE)),set -euo pipefail; umask 077; cluster=(),$(POSTGRESQL_INVENTORY); cluster=(-i "$$inventory")); \
 	$(POSTGRESQL_DRILL_ENV_FILTER); \
-	ANSIBLE_HOST_KEY_CHECKING=True $(ANSIBLE) -i "$$inventory" -i ".local/disposable/$(DISPOSABLE_NAME)/inventory.json" \
+	ANSIBLE_HOST_KEY_CHECKING=True $(ANSIBLE) "$${cluster[@]}" -i ".local/disposable/$(DISPOSABLE_NAME)/inventory.json" \
 	  ansible/playbooks/restore-drill-postgresql.yml -e '{"drill_target_time": "$(POSTGRESQL_RESTORE_TARGET)", "drill_dump_database": "$(POSTGRESQL_RESTORE_DUMP_DATABASE)", "drill_dump_dest": "$(POSTGRESQL_RESTORE_DUMP_DEST)"}' \
-	  $(if $(filter restored,$(POSTGRESQL_RESTORE_GARAGE)),-e pgbackrest_s3_address=127.0.0.1 -e pgbackrest_s3_storage_host=http://127.0.0.1:3900)
+	  $(if $(filter restored,$(POSTGRESQL_RESTORE_GARAGE)),-e drill_repository=restored -e pgbackrest_s3_address=127.0.0.1 -e pgbackrest_s3_storage_host=http://127.0.0.1:3900)
 
 # ─────────────────────────────────────────────
 # Lean observability (TASK-020): Prometheus, Loki and Grafana on k3s, Alloy as the only collector (one in
@@ -2423,26 +2425,28 @@ garage-selftest:
 #   1. scripts/garage-restore.py prepare: backup-pool/garage-restore (quota 2 GiB) and in it a clone of each of the
 #      replica's three datasets at the newest garage-hourly snapshot (or GARAGE_RESTORE_SNAPSHOT), exported by NFS to
 #      the disposable VM DISPOSABLE_NAME alone (make disposable-vm-up first, DISPOSABLE_SIZE=medium with the
-#      PostgreSQL drill); the live Garage's identity, buckets, keys and grants read (admin API, no secret asked);
+#      PostgreSQL drill); what services/garage/buckets.yaml declares written beside them; nothing live is read
+#      (GARAGE_RESTORE_COMPARE_LIVE=yes adds a comparison with the live Garage, store path /garage, reported apart);
 #   2. ansible/playbooks/restore-exercise-garage.yml on the VM: Garage v2.6.0 from the clones (metadata from the live
 #      database in the snapshot, or GARAGE_RESTORE_METADATA=snapshot: Garage's newest own metadata snapshot), every
-#      port on 127.0.0.1, throwaway RPC secret and admin token, then the check (identity, layout, buckets, keys,
-#      grants as live; sampled objects by size and MD5);
+#      port on 127.0.0.1, throwaway RPC secret and admin token, then the check (identity, layout, the declared buckets,
+#      keys, grants and quotas; sampled objects by size and MD5; one RECOVERY line per kind of data);
 #   3. with GARAGE_RESTORE_POSTGRESQL=yes (#718): postgresql-restore-drill into the same VM, its repository the
-#      restored Garage (127.0.0.1:3900, the read-only key's restored copy), recovered to the snapshot's time minus
+#      restored Garage (127.0.0.1:3900, the read-only key's restored copy) and nothing else (no cluster, no primary:
+#      the backup chosen from the restored repository), recovered to the snapshot's time minus
 #      GARAGE_RESTORE_PITR_MARGIN minutes: PostgreSQL as after the loss of fast-pool;
 #   always, pass or fail: the throwaway Garage removed from the VM, the NFS shares and the clones removed (one by one,
 #   only the exercise's: scripts/garage-restore.py cleanup), the inventory deleted; a failure exits 1 after that.
 #   Leftovers of an earlier run are refused before the cleanup is armed (preflight): that refusal removes nothing.
-#   Rehearsed: the restore path from the replica alone. Read from live systems, as the proof's reference: the live
-#   Garage's inventory, and in the drill the backup and marker row on the production primary (scripts/garage-restore.py).
-#   scripts/secrets.py run /truenas /garage /postgresql -- make garage-restore-exercise GARAGE_RESTORE_APPROVED=yes \
-#     DISPOSABLE_NAME=lab-disp-0N [GARAGE_RESTORE_POSTGRESQL=yes]
+#   Rehearsed: the restore path from the replica alone, nothing live read (the RECOVERY lines say what it showed).
+#   scripts/secrets.py run /truenas /postgresql -- make garage-restore-exercise GARAGE_RESTORE_APPROVED=yes \
+#     DISPOSABLE_NAME=lab-disp-0N [GARAGE_RESTORE_POSTGRESQL=yes] [GARAGE_RESTORE_COMPARE_LIVE=yes, with /garage]
 GARAGE_RESTORE := $(VENV)/bin/python scripts/garage-restore.py
 GARAGE_RESTORE_METADATA ?= live
 GARAGE_RESTORE_POSTGRESQL ?=
 GARAGE_RESTORE_SNAPSHOT ?=
 GARAGE_RESTORE_PITR_MARGIN ?= 45
+GARAGE_RESTORE_COMPARE_LIVE ?=
 .PHONY: garage-restore-check garage-restore-exercise garage-restore-cleanup
 
 garage-restore-check:
@@ -2456,7 +2460,8 @@ garage-restore-exercise:
 	@case '$(GARAGE_RESTORE_SNAPSHOT)' in *[!a-z0-9_-]*) echo "GARAGE_RESTORE_SNAPSHOT is a snapshot name of the replica (garage-hourly-YYYY-MM-DD_HH-MM)" >&2; exit 1;; esac
 	@case '$(GARAGE_RESTORE_PITR_MARGIN)' in [1-9]|[1-9][0-9]|[1-9][0-9][0-9]) ;; *) echo "GARAGE_RESTORE_PITR_MARGIN is minutes, 1 to 999" >&2; exit 1;; esac
 	@test -f ".local/disposable/$(DISPOSABLE_NAME)/inventory.json" || { echo "No .local/disposable/$(DISPOSABLE_NAME)/inventory.json: make disposable-vm-up first" >&2; exit 1; }
-	@for v in TRUENAS_API_KEY GARAGE_ADMIN_TOKEN $(if $(GARAGE_RESTORE_POSTGRESQL),$(POSTGRESQL_DRILL_SECRETS)); do test -n "$${!v:-}" || { echo "Set $$v in the environment (store paths /truenas and /garage; /postgresql with GARAGE_RESTORE_POSTGRESQL=yes)" >&2; exit 1; }; done
+	@case "$(GARAGE_RESTORE_COMPARE_LIVE)" in ""|yes) ;; *) echo "GARAGE_RESTORE_COMPARE_LIVE is empty (nothing live read) or yes (an extra comparison with the live Garage)" >&2; exit 1;; esac
+	@for v in TRUENAS_API_KEY $(if $(GARAGE_RESTORE_COMPARE_LIVE),GARAGE_ADMIN_TOKEN) $(if $(GARAGE_RESTORE_POSTGRESQL),$(POSTGRESQL_DRILL_SECRETS)); do test -n "$${!v:-}" || { echo "Set $$v in the environment (store path /truenas; /postgresql with GARAGE_RESTORE_POSTGRESQL=yes; /garage with GARAGE_RESTORE_COMPARE_LIVE=yes)" >&2; exit 1; }; done
 	@if [ ! -x "$(ANSIBLE)" ]; then $(MAKE) setup-controller; fi
 	@$(GARAGE_RESTORE) preflight
 	@set -euo pipefail; umask 077; dir="$(CURDIR)/.local/garage-restore"; mkdir -p "$$dir"; \
@@ -2469,7 +2474,7 @@ garage-restore-exercise:
 	    rm -f "$$inv"; echo "garage-restore: total $$(( $$(date +%s) - start )) s"; exit $$rc; }; \
 	  trap cleanup EXIT; \
 	  echo "garage-restore: 1/3 clones of the replicated snapshot, exported to $(DISPOSABLE_NAME) ($$addr) only"; \
-	  GARAGE_RESTORE_SNAPSHOT='$(GARAGE_RESTORE_SNAPSHOT)' GARAGE_RESTORE_PITR_MARGIN='$(GARAGE_RESTORE_PITR_MARGIN)' $(GARAGE_RESTORE) prepare "$$addr" "$$inv"; \
+	  GARAGE_RESTORE_SNAPSHOT='$(GARAGE_RESTORE_SNAPSHOT)' GARAGE_RESTORE_PITR_MARGIN='$(GARAGE_RESTORE_PITR_MARGIN)' GARAGE_RESTORE_COMPARE_LIVE='$(GARAGE_RESTORE_COMPARE_LIVE)' $(GARAGE_RESTORE) prepare "$$addr" "$$inv"; \
 	  echo "garage-restore: 2/3 the throwaway Garage on $(DISPOSABLE_NAME) and its check"; \
 	  vm -e garage_restore_inventory="$$inv" -e garage_restore_metadata=$(GARAGE_RESTORE_METADATA) -e garage_restore_keep=$(if $(GARAGE_RESTORE_POSTGRESQL),true,false); \
 	  if [ "$(GARAGE_RESTORE_POSTGRESQL)" = yes ]; then \

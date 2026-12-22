@@ -5,6 +5,8 @@
     pgbackrest-run metrics                 the repository's state as node_exporter text, for Alloy's textfile collector;
                                            on the primary also the WAL archive's listing (pgbackrest repo-ls, read only)
     pgbackrest-run drill-expect [TARGET]   read only: the backup the restore drill restores and the marker it must find
+    pgbackrest-run drill-choose [TARGET]   read only, the repository alone (no primary): the backup to restore and the
+                                           lowest marker id the restored copy must hold (#720: the restored Garage)
     pgbackrest-run expire 1|2              on the primary only: expire, keeping that many full backups (a full quota)
 
 Runs as postgres (local socket, peer authentication). Every outcome is one line on stdout, which systemd puts in the
@@ -255,6 +257,37 @@ def require_archived(info, target, runner=run):
                       f"{wait:%Y-%m-%d %H:%M} UTC, then run the drill again")
 
 
+def choose_backup(info, target_text):
+    """(the backup the drill restores, the target or None): the newest without errors, with a target the newest that
+    ended before it."""
+    good = [b for b in info[0].get("backup") or [] if not b.get("error")]
+    target = parse_target(target_text) if target_text else None
+    if target is not None:
+        good = [b for b in good if int(b["timestamp"]["stop"]) < target.timestamp()]
+    if not good:
+        raise Failure("the repository holds no backup without errors" + (f" that ended before {target_text}" if target else "")
+                      + ": take one first (make postgresql-backup-now)")
+    return max(good, key=lambda b: int(b["timestamp"]["stop"])), target
+
+
+def drill_choose(config, target_text="", runner=run):
+    """What the restore drill must find when the repository is all there is (#720: the restored Garage, as after the
+    loss of fast-pool): no primary, no marker read. The backup is drill_expect's choice. The marker: the restored copy
+    must hold at least the row whose id the backup carries as its annotation (written just before the backup began);
+    0 for a backup without one (any marker row then). Whether the archived WAL reaches the target is shown by the
+    recovery itself: PostgreSQL stops with a FATAL error when recovery ends before its target."""
+    info, result = read_info(config, runner)
+    if not info:
+        raise Failure(f"pgbackrest info failed (exit {result.returncode}): {result.stderr.strip()[-300:]}")
+    chosen, _ = choose_backup(info, target_text)
+    annotated = str((chosen.get("annotation") or {}).get("marker", ""))
+    return {"label": chosen["label"], "type": chosen["type"], "stop": int(chosen["timestamp"]["stop"]),
+            "database_bytes": int((chosen.get("info") or {}).get("size", 0)), "marker": "",
+            "marker_min_id": int(annotated) if annotated.isdigit() else 0,
+            "marker_source": "the restored repository's annotation" if annotated.isdigit() else "any row (no annotation)",
+            "target": target_text}
+
+
 def drill_expect(config, target_text="", runner=run):
     """What the restore drill must find, read on the primary without writing anything.
 
@@ -266,14 +299,7 @@ def drill_expect(config, target_text="", runner=run):
     info, result = read_info(config, runner)
     if not info:
         raise Failure(f"pgbackrest info failed (exit {result.returncode}): {result.stderr.strip()[-300:]}")
-    good = [b for b in info[0].get("backup") or [] if not b.get("error")]
-    target = parse_target(target_text) if target_text else None
-    if target is not None:
-        good = [b for b in good if int(b["timestamp"]["stop"]) < target.timestamp()]
-    if not good:
-        raise Failure("the repository holds no backup without errors" + (f" that ended before {target_text}" if target else "")
-                      + ": take one first (make postgresql-backup-now)")
-    chosen = max(good, key=lambda b: int(b["timestamp"]["stop"]))
+    chosen, target = choose_backup(info, target_text)
     if target is not None:
         require_archived(info, target, runner)
     annotated = str((chosen.get("annotation") or {}).get("marker", ""))
@@ -768,11 +794,12 @@ def main(argv):
         except Failure as error:
             print(f"pgbackrest-run: expire FAILED: {error}", flush=True)
             return 1
-    if argv[:1] == ["drill-expect"] and len(argv) <= 2:
+    if argv[:1] in (["drill-expect"], ["drill-choose"]) and len(argv) <= 2:
+        read = drill_expect if argv[0] == "drill-expect" else drill_choose
         try:
-            print(json.dumps(drill_expect(config, argv[1] if len(argv) == 2 else "", runner=run)))
+            print(json.dumps(read(config, argv[1] if len(argv) == 2 else "", runner=run)))
         except Failure as error:
-            print(f"pgbackrest-run: drill-expect FAILED: {error}", file=sys.stderr)
+            print(f"pgbackrest-run: {argv[0]} FAILED: {error}", file=sys.stderr)
             return 1
         return 0
     print(__doc__.strip().splitlines()[2], file=sys.stderr)
