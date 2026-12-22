@@ -6,6 +6,8 @@ declaration, and everything else agrees with it.
 - every application workload carries exactly the preferred node affinity its slot gives (never a required term),
   in the values (always) and in the rendered charts (where helm renders, tests/chart_render.py); no hostPath;
 - the memory requests homed on each main slot fit its budget, and the declared sums are the manifests' (rendered);
+- a relief (#736): a temporary preferred term for a buffer node, first, the two terms kept; the relief node scores
+  the most; the application is out of the return; its requests count on that node, within its relief budget;
 - the k3s role labels the nodes from the same file;
 - the descheduler: one plugin, preferred node affinity only, no utilisation plugin, and the bounds (interval,
   settling time, evictions per run and per namespace, minimum pod age, priority, protections, namespaces);
@@ -49,12 +51,30 @@ def load_all(path):
     return [d for d in yaml.safe_load_all(Path(path).read_text()) if d]
 
 
-def expected_affinity(slot):
+HOSTNAME = "kubernetes.io/hostname"
+
+
+def expected_affinity(slot, relief=None):
+    """The preferred terms of a slot; with a relief node, its hostname term first (#736)."""
     label, weights = PLACEMENT["label"], PLACEMENT["weights"]
-    return {"preferredDuringSchedulingIgnoredDuringExecution": [
+    terms = [
         {"weight": weights["preferred"], "preference": {"matchExpressions": [{"key": label, "operator": "In", "values": [slot]}]}},
         {"weight": weights["not_buffer"], "preference": {"matchExpressions": [{"key": label, "operator": "NotIn", "values": ["buffer"]}]}},
-    ]}
+    ]
+    if relief:
+        terms.insert(0, {"weight": weights["relief"], "preference": {"matchExpressions": [{"key": HOSTNAME, "operator": "In", "values": [relief]}]}})
+    return {"preferredDuringSchedulingIgnoredDuringExecution": terms}
+
+
+def affinity_of(name):
+    """The affinity placement.yaml gives an application: its slot's, and its relief's while one stands."""
+    app = PLACEMENT["applications"][name]
+    return expected_affinity(app["slot"], app.get("relief", {}).get("node"))
+
+
+def node_labels():
+    """Each node's labels as the scheduler sees them for placement: its slot and its hostname."""
+    return {name: {PLACEMENT["label"]: n["slot"], HOSTNAME: name} for name, n in PLACEMENT["nodes"].items()}
 
 
 def apps():
@@ -112,8 +132,8 @@ def rendered(app):
     return docs
 
 
-def check_workloads(name, docs, slot):
-    """Every workload of the application prefers its slot and nothing else; returns its long-running memory requests."""
+def check_workloads(name, docs, affinity):
+    """Every workload of the application carries exactly its declared preference; returns its long-running memory requests."""
     total = 0.0
     for doc in docs:
         if doc.get("kind") not in WORKLOADS:
@@ -122,7 +142,7 @@ def check_workloads(name, docs, slot):
         assert doc["kind"] != "DaemonSet", f"{label}: an application DaemonSet runs everywhere; no preference applies"
         spec = pod_spec(doc)
         node = spec.get("affinity", {}).get("nodeAffinity")
-        assert node == expected_affinity(slot), f"{label}: node affinity {node}, expected the preference of slot {slot}"
+        assert node == affinity, f"{label}: node affinity {node}, expected {affinity}"
         # A chart's operating-system selector chooses no node here (every node is Linux).
         selector = {k: v for k, v in (spec.get("nodeSelector") or {}).items() if (k, v) != ("kubernetes.io/os", "linux")}
         assert not selector and not spec.get("nodeName"), f"{label}: a hard placement"
@@ -166,7 +186,8 @@ def test_declaration():
     if "compute" in by_slot:
         assert (by_slot["core"]["memory_gib"] > by_slot["compute"]["memory_gib"]) == (budget["core"] > budget["compute"])
     for slot, limit in budget.items():
-        homed = sum(a["requests_mib"] for a in PLACEMENT["applications"].values() if a["slot"] == slot)
+        # A relieved application's requests count on its relief node, not on its slot.
+        homed = sum(a["requests_mib"] for a in PLACEMENT["applications"].values() if a["slot"] == slot and "relief" not in a)
         assert homed <= limit, f"{slot}: {homed} MiB of requests homed, budget {limit} MiB"
         if slot in by_slot:
             assert limit < by_slot[slot]["memory_gib"] * 1024 / 2, f"{slot}: room left for the other main node's pods"
@@ -181,6 +202,41 @@ def test_declaration():
     for name, app in PLACEMENT["applications"].items():
         assert app["slot"] in ("core", "compute"), f"{name}: the buffer is never a home"
         assert app.get("why"), f"{name}: the reason for its slot"
+    test_reliefs()
+
+
+def test_reliefs():
+    """A relief (#736): temporary, stated, on a buffer node with a relief budget, the node scoring the most, out of
+    the return, its requests within that node's relief budget."""
+    nodes, weights = PLACEMENT["nodes"], PLACEMENT["weights"]
+    assert 0 < weights["relief"] <= 100, "the API refuses a preferred term weighing more than 100"
+    bounds = PLACEMENT["relief_budget_mib"]
+    for node, bound in bounds.items():
+        assert nodes[node]["slot"] == "buffer", f"{node}: a relief budget on a node that is not a buffer"
+        assert 0 < bound < nodes[node]["memory_gib"] * 1024 / 2, f"{node}: room left for what falls to it"
+    held = dict.fromkeys(bounds, 0)
+    labels = node_labels()
+    for name, app in PLACEMENT["applications"].items():
+        relief = app.get("relief")
+        if relief is None:
+            continue
+        assert set(relief) == {"node", "until", "reason"} and relief["until"] and relief["reason"], f"{name}: {relief}"
+        node = relief["node"]
+        assert node in bounds, f"{name}: relief node {node} has no relief budget (a buffer node in relief_budget_mib)"
+        assert app.get("return") is False, f"{name}: a relieved application is out of the return"
+        affinity = affinity_of(name)
+        scores = {n: node_weight(affinity, l) for n, l in labels.items()}
+        assert all(scores[node] > s for n, s in scores.items() if n != node), f"{name}: {node} must score the most: {scores}"
+        held[node] += app["requests_mib"]
+    for node, bound in bounds.items():
+        assert held[node] <= bound, f"{node}: {held[node]} MiB of relieved requests, relief budget {bound} MiB"
+    # The rule itself, on a synthetic relief: the hostname term first, the two terms kept, nothing required.
+    synthetic = expected_affinity("compute", "k3s-server-03")
+    assert [t["weight"] for t in synthetic["preferredDuringSchedulingIgnoredDuringExecution"]] == \
+        [weights["relief"], weights["preferred"], weights["not_buffer"]]
+    assert synthetic["preferredDuringSchedulingIgnoredDuringExecution"][1:] == \
+        expected_affinity("compute")["preferredDuringSchedulingIgnoredDuringExecution"]
+    assert node_weight(synthetic, labels["k3s-server-03"]) == weights["relief"]
 
 
 def test_workloads():
@@ -188,16 +244,16 @@ def test_workloads():
     for name, app in apps().items():
         if name not in PLACEMENT["applications"]:
             continue
-        slot = PLACEMENT["applications"][name]["slot"]
-        total = check_workloads(name, plain_manifests(app), slot)
+        affinity = affinity_of(name)
+        total = check_workloads(name, plain_manifests(app), affinity)
         for source in app["spec"].get("sources", []):
             for value_file in source.get("helm", {}).get("valueFiles", []):
                 path = value_file.replace("$values/", "")
                 assert path in VALUE_PATHS, f"{name}: {path} has no affinity path in this test"
                 values = yaml.safe_load((ROOT / path).read_text())
                 for key in VALUE_PATHS[path]:
-                    for affinity in dig(values, key):
-                        assert affinity == {"nodeAffinity": expected_affinity(slot)}, f"{path}: {'.'.join(key)}"
+                    for value in dig(values, key):
+                        assert value == {"nodeAffinity": affinity}, f"{path}: {'.'.join(key)}"
         if not any("chart" in s for s in app["spec"]["sources"]):
             charts = []
         else:
@@ -208,7 +264,7 @@ def test_workloads():
                 assert os.environ.get("CHART_RENDER_REQUIRED") != "1", f"{name}: chart not rendered ({reason})"
                 skipped.append(f"{name} ({reason})")
                 continue
-        total += check_workloads(name, charts, slot)
+        total += check_workloads(name, charts, affinity)
         declared = PLACEMENT["applications"][name]["requests_mib"]
         assert round(total) == declared, f"{name}: the long-running pods request {round(total)} MiB, placement.yaml says {declared}"
     if skipped:
@@ -431,14 +487,14 @@ def node_weight(affinity, labels):
                if all(term_matches(e, labels) for e in t["preference"]["matchExpressions"]))
 
 
-def would_evict(policy, pod, node, nodes):
+def would_evict(policy, pod, node, nodes, include=None):
     """The preferred branch of upstream's RemovePodsViolatingNodeAffinity (node_affinity.go 102-111) and the evictor
     checks this policy turns on, on a pod as the live cluster showed it. Fit is assumed (no taint, no cordon, 9 %
     requests: the observation of 2026-12-14)."""
     (profile,) = policy["profiles"]
     config = {c["name"]: c["args"] for c in profile["pluginConfig"]}
     evictor, plugin = config["DefaultEvictor"], config["RemovePodsViolatingNodeAffinity"]
-    if pod["namespace"] not in plugin["namespaces"]["include"]:
+    if pod["namespace"] not in (plugin["namespaces"]["include"] if include is None else include):
         return False
     if not pod["owner"] or pod["priority"] >= evictor["priorityThreshold"]["value"]:
         return False
@@ -456,27 +512,42 @@ def test_policy_decides_the_observed_pods():
     """The policy, as upstream evaluates it, evicts the pods the dry run of 2026-12-14 left on the buffer: the zero
     came from the dry run, not from the policy (reference, "Dry run")."""
     policy = yaml.safe_load((SCHED / "descheduler-policy.yaml").read_text())
-    nodes = {name: {PLACEMENT["label"]: n["slot"]} for name, n in PLACEMENT["nodes"].items()}
+    nodes = node_labels()
     buffer = next(name for name, n in PLACEMENT["nodes"].items() if n["slot"] == "buffer")
     home = {n["slot"]: name for name, n in PLACEMENT["nodes"].items()}
     headlamp = {"namespace": "headlamp", "owner": "ReplicaSet", "priority": 0, "age_minutes": 275, "claim_classes": [],
                 "affinity": expected_affinity("core")}
     assert would_evict(policy, headlamp, buffer, nodes), "headlamp on the buffer scores 0 against 110 at home"
     assert not would_evict(policy, headlamp, home["core"], nodes), "at home nothing scores more"
-    netbox = dict(headlamp, namespace="netbox", affinity=expected_affinity("compute"))
-    assert would_evict(policy, netbox, buffer, nodes)
+    penpot = dict(headlamp, namespace="penpot", affinity=expected_affinity("compute"))  # a compute application in the return
+    assert would_evict(policy, penpot, buffer, nodes)
     if "compute" in home:
         assert would_evict(policy, headlamp, home["compute"], nodes), "on the other main node: 10 against 110"
     else:
         # Vacant compute slot (WP #594): every buffer scores 0 for a compute application, the core node 10.
-        assert not would_evict(policy, netbox, home["core"], nodes), "with compute vacant the core node is the best"
+        assert not would_evict(policy, penpot, home["core"], nodes), "with compute vacant the core node is the best"
         for name, n in PLACEMENT["nodes"].items():
             if n["slot"] == "buffer":
-                assert would_evict(policy, netbox, name, nodes) and would_evict(policy, headlamp, name, nodes), name
+                assert would_evict(policy, penpot, name, nodes) and would_evict(policy, headlamp, name, nodes), name
     assert not would_evict(policy, dict(headlamp, age_minutes=10), buffer, nodes), "minPodAge"
     assert not would_evict(policy, dict(headlamp, claim_classes=["local-path"]), buffer, nodes), "node-local data"
     assert not would_evict(policy, dict(headlamp, priority=100000), buffer, nodes), "doku-high stays"
     assert not would_evict(policy, dict(headlamp, namespace="argocd"), buffer, nodes), "namespaces.include"
+    # A relieved application (#736) is never returned: its namespace is out of the policy, and on its relief node
+    # nothing scores more anyway; elsewhere (its relief node away) it stays where the scheduler put it.
+    included = policy["profiles"][0]["pluginConfig"][1]["args"]["namespaces"]["include"]
+    by_app = apps()
+    for name, app in PLACEMENT["applications"].items():
+        if "relief" not in app:
+            continue
+        namespace = namespace_of(by_app[name])
+        assert namespace not in included, f"{name}: relieved, yet in the descheduler's namespaces"
+        pod = dict(headlamp, namespace=namespace, affinity=affinity_of(name))
+        assert not would_evict(policy, pod, app["relief"]["node"], nodes)
+        for other in nodes:
+            assert not would_evict(policy, pod, other, nodes), f"{name} on {other}: never evicted"
+        assert would_evict(policy, pod, app["relief"]["node"], nodes,
+                           include=[namespace]) is False, f"{name}: on its relief node nothing scores more"
 
 
 def test_preview():

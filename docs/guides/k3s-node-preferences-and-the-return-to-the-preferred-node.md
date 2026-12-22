@@ -6,7 +6,7 @@ type: guide
 status: current
 importance: 3
 created: 2026-12-13
-updated: 2026-12-15
+updated: 2026-12-21
 tags: [guide, k3s, scheduling]
 topics: [node-affinity, descheduler, placement]
 source_paths: [services/scheduling/placement.yaml, services/scheduling/descheduler.yaml, services/scheduling/descheduler-policy.yaml, services/scheduling/descheduler-gate.py, services/scheduling/descheduler-dry-run.py, ansible/roles/k3s/tasks/main.yml, tests/node-placement.py]
@@ -35,16 +35,17 @@ application there carries its reason (`why`). The k3s role labels each node `dok
 | Node | Host | Memory | Slot | Applications homed there |
 |------|------|--------|------|--------------------------|
 | k3s-server-02 | pve-core | 12 GB | `core` | OpenProject, Homepage, Wiki.js, Headlamp |
-| k3s-server-01 | pve-management | 8 GB, 6 cores | `buffer` (normally `compute`) | none while `pve-management`'s port is faulty (below); normally Windmill, NetBox, monitoring (Alloy, kube-state-metrics, TrueNAS exporters), Renovate runs |
-| k3s-server-03 | pve-lab | 8 GB | `buffer` | none: pve-lab is the buffer host, last choice |
+| k3s-server-01 | pve-management | 8 GB, 6 cores | `buffer` (normally `compute`) | NetBox, relieved ([Relief](#relief)) while `pve-management`'s port is faulty (below); normally Windmill, NetBox, monitoring (Alloy, kube-state-metrics, TrueNAS exporters), Renovate runs |
+| k3s-server-03 | pve-lab | 8 GB | `buffer` | Windmill, relieved ([Relief](#relief)) while `compute` is vacant; otherwise none: pve-lab is the buffer host, last choice |
 
 **Temporary: the `compute` slot is vacant** (WP #594). `k3s-server-01` moved from `pve-compute` to `pve-management`
 on 2026-12-15, whose network port loses inbound frames ([known
 issue](../issues/bursts-of-full-size-frames-are-lost-on-the-way-into-the-inte.md)). Its slot in `placement.yaml` is
 `buffer`, so the applications homed on `compute` find no node scoring 110 and take the 10 of `k3s-server-02`; the
 descheduler returns what runs on `k3s-server-01` there. The workloads' affinity blocks are unchanged. `k3s-server-02`
-then carries both homes: 5008 + 2640 MiB of requests on 12 GB, within the two budgets (5120 + 3584 MiB), which is the
-case the budgets were sized for (the other main node away). Renovate's run cannot land beside OpenProject's web pod
+then carried both homes, the case the budgets were sized for (the other main node away), until it had no room left:
+since #736 NetBox and Windmill are relieved to the two buffer nodes ([Relief](#relief)), and `k3s-server-02` holds
+5008 + 1968 MiB of requests on 12 GB. Renovate's run cannot land beside OpenProject's web pod
 and goes to a buffer. To end it: set `slot: compute` back on that line, merge, then run `make k3s-cluster-configure` so the role
 relabels the node.
 
@@ -74,6 +75,36 @@ kube-system, and DaemonSets.
   The label is applied by `make k3s-cluster-configure` (task "Label this node with its placement slot"). k3s's own
   `node-label` option only applies when a node registers, so the role uses kubectl.
 
+## Relief
+
+A relief is a temporary, declared exception: one application runs on a buffer node instead of its slot, because its
+slot's node cannot take it (#736, the operator's decision on #724, while `compute` is vacant). It is declared on the
+application in `placement.yaml`:
+
+```yaml
+relief: {node: k3s-server-03, until: "...", reason: "..."}
+return: false
+```
+
+The rule, held by `tests/node-placement.py`:
+
+- **One more preferred term, first**: weight 100 on `kubernetes.io/hostname In [<node>]`, in every affinity block of
+  the application. Its two usual terms are kept. Nothing is required, so when the relief node is away the
+  application falls back to a main node as before. 100 is the most one preferred term may weigh (the API refuses
+  more). The relief node therefore scores 100, the core node 10 and the other buffer 0. The test requires the relief
+  node to score the most of all nodes as `placement.yaml` labels them; if `compute` came back while a relief to
+  another node still stood, the test would fail.
+- **Only on a buffer node with a relief budget** (`relief_budget_mib`, 2048 MiB of requests on each buffer node). The
+  relieved application's `requests_mib` count there, not on its slot's budget.
+- **Out of the return** (`return: false`): its namespace leaves the descheduler's policy and the gate's list. A pod
+  the scheduler placed on a main node while the relief node was away stays there; the next rollout or restart takes it
+  back to the relief node.
+- **Stated**: `until` (the condition that ends it) and `reason`.
+
+To remove a relief: delete its `relief` and `return: false` in `placement.yaml`, delete the hostname term from its
+values, and run the test. The test fails if the slot's budget no longer holds the application (it counts there again).
+After the merge, Argo CD rolls the pods to the slot's node, and the descheduler returns it again from then on.
+
 ## The return: what moves, when, and the bounds
 
 All bounds are values in Git, held by `tests/node-placement.py`:
@@ -87,7 +118,7 @@ All bounds are values in Git, held by `tests/node-placement.py`:
 | Evictions per run | at most 2 | `descheduler-policy.yaml` `maxNoOfPodsToEvictTotal` | Little movement at once |
 | Per namespace per run | at most 1 | `maxNoOfPodsToEvictPerNamespace` | Never two pieces of one service at once (one replica per service) |
 | Minimum pod age | 30 minutes | `minPodAge` | What was just placed is not moved again: a pod is evicted at most once per 30 minutes, so it cannot flap |
-| Namespaces | headlamp, homepage, monitoring, netbox, openproject, wiki, windmill | `namespaces.include` | kube-system, argocd, cert-manager, renovate and every other namespace are never touched |
+| Namespaces | headlamp, homepage, monitoring, openproject, penpot, wiki | `namespaces.include` | kube-system, argocd, cert-manager, renovate, vulnerability-lookup and every other namespace are never touched; netbox and windmill are out while they are relieved ([Relief](#relief)) |
 | Priority | below doku-high | `priorityThreshold` | Argo CD, cert-manager and the system classes are never evicted |
 | Node-local data | a pod with a `local-path` claim never moves | `podProtections` | emptyDir is allowed: in these namespaces it is scratch or a copy rebuilt at start. OpenProject's local-path tmp volumes are ephemeral volumes, recreated with the pod. A hostPath in an application workload fails the test |
 | Fits elsewhere | the pod must fit another Ready node | `nodeFit: true` | No eviction into a cluster with no room |

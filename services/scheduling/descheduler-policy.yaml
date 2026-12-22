@@ -44,7 +44,7 @@ profiles:
           # The application namespaces of placement.yaml whose `return` is not false: kube-system, argocd,
           # cert-manager, renovate and every other namespace are never touched.
           namespaces:
-            include: [headlamp, homepage, monitoring, netbox, openproject, penpot, wiki, windmill]
+            include: [headlamp, homepage, monitoring, openproject, penpot, wiki]
     plugins:
       deschedule:
         enabled: [RemovePodsViolatingNodeAffinity]

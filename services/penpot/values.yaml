@@ -83,6 +83,8 @@ gateway:
 # Requests: the compute slot's budget had 944 MiB left (services/scheduling/placement.yaml), so they are set low on
 # purpose, as for Vulnerability-Lookup, and the limits are what a component may burst to (deviation from the
 # assessment's starting points, which asked 1.9 GiB of requests). Measure after the first week and revisit.
+# The exporter is the exception since #736 (the operator's decision on #724): 1 GiB requested, 2 GiB limit, once
+# NetBox and Windmill were relieved from k3s-server-02. Its pools are documented in docs/guides/penpot.md (Resources).
 # Node preference (services/scheduling/placement.yaml): compute first, then any node but the buffer.
 backend:
   image:
@@ -134,8 +136,8 @@ exporter:
     tag: "2.20.0@sha256:0f9594701fbdf085a1c143baf3660ff0c17db864201b4c2a7657651a29a5fe75"
   replicaCount: 1
   resources:
-    requests: {cpu: 50m, memory: 256Mi}
-    limits: {cpu: "1", memory: 1Gi}
+    requests: {cpu: 50m, memory: 1Gi}
+    limits: {cpu: "1", memory: 2Gi}
   affinity:
     nodeAffinity:
       preferredDuringSchedulingIgnoredDuringExecution:
