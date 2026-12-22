@@ -434,7 +434,7 @@ class Api:
     """The restored frontend through the port-forward: JSON RPC with the session cookie, no proxy, no redirect."""
 
     def __init__(self, url):
-        self.url, self.cookie = url.rstrip("/"), None
+        self.url, self.cookie, self.last = url.rstrip("/"), None, {}
         http_json = module("http_json", "scripts/http_json.py")
         self.opener = http_json.opener("never", proxies=False)
 
@@ -445,19 +445,30 @@ class Api:
         except urllib.error.HTTPError as error:
             return error.code, error.headers, error.read()
 
-    def rpc(self, method, params):
-        headers = {"Content-Type": "application/json", "Accept": "application/json", "x-client": "penpot-restore-check"}
+    def rpc(self, method, params, body=None, content_type="application/json", client="penpot-restore-check"):
+        """One RPC call; the answer as JSON. `body` with its `content_type` replaces the JSON of `params` (the
+        persistence check sends update-file as transit, whose keywords and tagged values JSON cannot carry). `last`
+        keeps the call's method, HTTP status, request size, duration and, on an error, Penpot's error type and code
+        (never its message or any content)."""
+        data = body if body is not None else json.dumps(params).encode()
+        headers = {"Content-Type": content_type, "Accept": "application/json", "x-client": client}
         if self.cookie:
             headers["Cookie"] = self.cookie
-        request = urllib.request.Request(f"{self.url}/api/main/methods/{method}", data=json.dumps(params).encode(),
-                                         method="POST", headers=headers)
-        status, headers, body = self.open(request)
+        request = urllib.request.Request(f"{self.url}/api/main/methods/{method}", data=data, method="POST", headers=headers)
+        started = time.monotonic()
+        status, headers, answer = self.open(request)
+        self.last = {"method": method, "status": status, "bytes": len(data), "seconds": time.monotonic() - started, "error": ""}
         for header in headers.get_all("Set-Cookie") or []:
             if header.startswith("auth-token="):
                 self.cookie = header.split(";", 1)[0]
         if status != 200:
-            raise Refused(f"{method}: HTTP {status}")
-        return json.loads(body) if body else None
+            try:
+                error = json.loads(answer)
+                self.last["error"] = "/".join(str(error.get(k, "")) for k in ("type", "code"))
+            except (ValueError, AttributeError):
+                pass
+            raise Refused(f"{method}: HTTP {status}" + (f" ({self.last['error']})" if self.last["error"] else ""))
+        return json.loads(answer) if answer else None
 
     def asset(self, media_id):
         request = urllib.request.Request(f"{self.url}/assets/by-file-media-id/{media_id}", headers={"Cookie": self.cookie or ""})

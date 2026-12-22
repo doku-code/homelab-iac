@@ -375,6 +375,27 @@ def kubernetes():
     b.graph("Processor throttled", [(f"topk(10, sum by (namespace, pod) (rate(container_cpu_cfs_throttled_periods_total{{{ctr}}}[5m])))", "{{namespace}}/{{pod}}")], "ops",
             description="Periods per second in which a container wanted more processor than its limit allows.")
     b.graph("Pods per node", [("kubelet_running_pods", "{{instance}}")])
+    b.row("Penpot backend (#758): JVM heap, container memory, saves")
+    pp, heap = 'job="penpot"', 'job="penpot",area="heap"'
+    b.graph("Penpot heap", [(f"jvm_memory_bytes_used{{{heap}}}", "used"), (f"jvm_memory_bytes_committed{{{heap}}}", "committed"),
+                            (f"jvm_memory_bytes_max{{{heap}}}", "maximum (-Xmx)"),
+                            (f"sum(jvm_memory_pool_collection_used_bytes{{{pp}}})", "after each pool's last collection")], "bytes", w=8,
+            description="The JVM's heap inside the backend container. Used near the maximum after collections is the failure of #754: "
+                        "OutOfMemoryError, saves answering 500 (PenpotHeapAfterGCHigh, PenpotBackendOutOfMemory).")
+    b.graph("Penpot non-heap and container", [(f'jvm_memory_bytes_used{{{pp},area="nonheap"}}', "non-heap used"),
+                                              ('max(container_memory_working_set_bytes{namespace="penpot",container!="",container="penpot-backend"})', "container working set"),
+                                              ('max(kube_pod_container_resource_limits{namespace="penpot",container="penpot-backend",resource="memory"})', "container limit")],
+            "bytes", w=8, description="The container holds the heap plus metaspace, threads and buffers; at its limit the kernel kills it "
+                                      "(PenpotBackendNearMemoryLimit, PenpotBackendRestarted): a different failure from a full heap.")
+    b.graph("Penpot collection time", [(f"sum by (gc) (rate(jvm_gc_collection_seconds_sum{{{pp}}}[5m]))", "{{gc}}")], "percentunit", w=8,
+            description="Share of time the JVM spends collecting, per collector. Rising with a heap near its maximum: the heap is too small for the work.")
+    b.graph("Penpot save time (average)", [(f'rate(penpot_rpc_main_timing_sum{{{pp},name="update-file"}}[5m]) / rate(penpot_rpc_main_timing_count{{{pp},name="update-file"}}[5m])',
+                                            "update-file")], "ms", w=12,
+            description="update-file's average time over 5 minutes, from the backend's RPC timing (count and sum only are collected).")
+    b.graph("Penpot saves and errors", [(f'60 * rate(penpot_rpc_main_timing_count{{{pp},name="update-file"}}[5m])', "saves per minute"),
+                                        (f"60 * rate(penpot_rpc_update_file_changes_total{{{pp}}}[5m])", "changes per minute"),
+                                        (f"60 * rate(penpot_http_connector_errors_total{{{pp}}}[5m])", "handler errors per minute")], w=12,
+            description="Penpot records no HTTP status per method: a failed save is in the logs (PenpotSaveFailed).")
     b.row("Volumes")
     b.graph("Volumes in use", [(f"100 * kubelet_volume_stats_used_bytes{{{ns}}} / kubelet_volume_stats_capacity_bytes{{{ns}}}", "{{namespace}}/{{persistentvolumeclaim}}")],
             "percent", w=16, maximum=100)

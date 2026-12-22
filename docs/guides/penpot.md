@@ -9,7 +9,7 @@ created: 2026-12-20
 updated: 2026-12-22
 tags: [guide, penpot, k3s, argocd, postgresql, garage, valkey, authentik, oidc, mcp]
 topics: [penpot, design, k3s, argocd, postgresql, garage, s3, valkey, secrets, sign-in, oidc, invitations, mcp, upgrade, backup, restore-exercise]
-source_paths: [services/penpot/values.yaml, services/penpot/access.yaml, services/argocd/apps/penpot.yaml, services/authentik/blueprints/homelab-penpot.yaml, scripts/penpot-oneoff.py, scripts/penpot-restore.py, services/penpot/restore-copy.yaml, services/penpot/assets-backup.yaml, services/truenas/storage.yaml, ansible/playbooks/penpot-scratch-database.yml, ansible/playbooks/restore-drill-postgresql.yml, services/garage/buckets.yaml, ansible/vars/postgresql-apps.yml, tests/penpot.py]
+source_paths: [services/penpot/values.yaml, services/penpot/access.yaml, services/argocd/apps/penpot.yaml, services/authentik/blueprints/homelab-penpot.yaml, scripts/penpot-oneoff.py, scripts/penpot-restore.py, scripts/penpot-persistence-check.py, services/penpot/restore-copy.yaml, services/penpot/assets-backup.yaml, services/truenas/storage.yaml, ansible/playbooks/penpot-scratch-database.yml, ansible/playbooks/restore-drill-postgresql.yml, services/garage/buckets.yaml, ansible/vars/postgresql-apps.yml, tests/penpot.py, tests/penpot-persistence.py]
 related: [ADR-011, ADR-017, ADR-021, ADR-023, GUIDE-openproject, GUIDE-garage, GUIDE-postgresql-backups, GUIDE-penpot-project-onboarding]
 ---
 
@@ -263,6 +263,57 @@ the render worker pool's options).
 At worst, memory grows with the browser instances and render workers in use at once, plus each worker's image store.
 Lowering `PENPOT_BROWSER_POOL_MAX` or `PENPOT_EXPORTER_MAX_CONCURRENT_JOBS` bounds it without more memory, at the cost
 of exports waiting in the queue.
+
+### Memory: heap or container
+
+The backend is one JVM in one container, and its memory can run out in two places (#754, #758):
+
+| | The JVM's heap is full | The container reaches its memory limit |
+|---|---|---|
+| Bound | the heap's maximum (`-Xmx`, inside the container) | the container's limit (cgroup `memory.max`) |
+| What happens | `java.lang.OutOfMemoryError`; requests fail with HTTP 500, saves (`update-file`) first; the container keeps running | the kernel kills the JVM; the container restarts (last state `OOMKilled`) |
+| Seen by | `PenpotHeapAfterGCHigh` (the heap's floor over 15 minutes, what the collections cannot free, above 85 % of its maximum), `PenpotBackendOutOfMemory` (the log line), `PenpotSaveFailed` | `PenpotBackendNearMemoryLimit` (working set above 90 % of the limit), `PenpotBackendRestarted`, `ContainerOomKilled` |
+| Remedy | a larger heap within the limit, or the cause of the growth | a larger limit, or a smaller heap: the limit holds the heap plus metaspace, threads, buffers and code |
+
+Both show on Grafana's Kubernetes board, row "Penpot backend": the heap (used, committed, maximum, after each pool's
+last collection), non-heap use, the container's working set against its limit, the share of time spent collecting,
+update-file's average time and the saves, changes and handler errors per minute. The series come from the backend's
+own `/metrics` (`simpleclient_hotspot` 0.16.0, registered by Penpot 2.20.0); Penpot records no HTTP status per RPC
+method, so a failed save is found in the logs (`PenpotSaveFailed`: the backend's `app.http.errors` lines naming
+update-file, the MCP server's "Changes could not be saved"). `PenpotBackendCPUThrottled` reports the processor limit
+holding the backend back (over a quarter of the 100 ms periods for 15 minutes), which slows saves and collections.
+
+### Persistence check
+
+`make penpot-persistence-check PENPOT_PERSISTENCE_APPROVED=yes`, with the test identity's
+`PENPOT_RESTORE_TEST_EMAIL` and `PENPOT_RESTORE_TEST_PASSWORD` in the environment (`scripts/penpot-persistence-check.py`):
+a bounded, repeatable run of saves on the live instance, to tell whether the backend persists the editor's work and
+what that costs its heap. It port-forwards to the backend's Service, signs in as the test identity, creates a team
+`persistence-check <UTC time>` with one file, and touches nothing else (every id it uses is one it created and
+recorded in `.local/penpot-persistence/state.json`; a team of that name left from an earlier run stops it).
+
+| Step | Saves | Changes |
+|---|---|---|
+| small saves, one shape each | 20 | 20 |
+| one large batch: a board with 400 shapes | 1 | 401 |
+| 10 components (main board and a shape), then 30 instances | 2 | 90 |
+| 10 boards with 5 shapes, a flex layout on each, then its direction changed | 3 | 80 |
+| 5 boards of 40 shapes in one save | 1 | 205 |
+| the same, one board per save | 5 | 205 |
+| a board growing by 100 shapes per save | 5 | 501 |
+| reopen: get-file at the last revision, get-page with every shape | | |
+
+Bounds, fixed in the script and its test: 2000 changes, 16 MiB sent in all and 2 MiB per save, 2000 shapes in the
+file, 15 minutes, one second between saves, one save at a time. The first answer other than 200 stops it, with the
+HTTP status and Penpot's error type and code. Before the first step and after each one it reads, from the backend
+pod, the heap used and committed, the heap after a requested collection (`jcmd` `GC.heap_info`, `GC.run`, `VM.flags`
+only; never a heap dump), the collectors' count and time (the backend's `/metrics`), the container's working set and
+the node's available memory. The table holds counts, sizes and durations; no shape name, content or credential. The
+team and file are deleted at the end; if that fails, `make penpot-persistence-cleanup PENPOT_PERSISTENCE_APPROVED=yes`
+deletes what the state file names. Each requested collection pauses the backend briefly (eight in a run): run it at a
+quiet time. Not verified until the lead's first run: that 2.20.0 accepts the transit the check builds (its offline
+test decodes it against the schema's required attributes), the backend image's `jcmd` (the module `jdk.jcmd` is in
+its runtime) and the format of `GC.heap_info` for the collector in use.
 
 ## Integrations
 

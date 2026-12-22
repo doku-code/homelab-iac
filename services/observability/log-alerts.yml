@@ -44,6 +44,25 @@ groups:
         annotations:
           summary: "{{ $labels.job }} {{ $labels.instance }}{{ $labels.namespace }} sends log lines that did not go through the current redaction (docs/guides/tracing-a-failed-request.md, Rollout: the redaction alone)"
           description: "job=journal: instance is the host. job=pods: there is no instance label; namespace names where the lines come from (the k3s collector runs one redaction for all of them)."
+  # Penpot (#758, after #754): what the metrics cannot say. The backend's java.lang.OutOfMemoryError (the JVM's heap is
+  # full: the failure of #754, update-file answering 500 while the container keeps running), and a save that failed:
+  # the MCP server's "Changes could not be saved" and the backend's error log (logger app.http.errors) naming
+  # update-file. Penpot 2.20.0 records no HTTP status per method in /metrics, hence the logs. tests/observability.py
+  # checks the patterns on sample lines.
+  - name: penpot
+    rules:
+      - alert: PenpotBackendOutOfMemory
+        expr: 'sum(count_over_time({namespace="penpot", container="penpot-backend"} |= "OutOfMemoryError" [10m])) > 0'
+        labels: {severity: critical}
+        annotations:
+          summary: "Penpot's backend logged an OutOfMemoryError in the last 10 minutes: its JVM heap is full and saves fail with HTTP 500 (docs/guides/penpot.md, Memory: heap or container)"
+      - alert: PenpotSaveFailed
+        expr: >-
+          sum(count_over_time({namespace="penpot", container=~"penpot-backend|penpot-mcp"}
+          |~ "Changes could not be saved|app\\.http\\.errors.*update-file" [10m])) > 0
+        labels: {severity: warning}
+        annotations:
+          summary: "A Penpot save (update-file) failed in the last 10 minutes: the backend's error log or the MCP server's report (kubectl -n penpot logs deploy/penpot-backend; PenpotBackendOutOfMemory when it is the heap)"
   # The return to the preferred node (#544, services/scheduling/descheduler.yaml). The descheduler logs each eviction
   # as `"Evicted pod" pod="<namespace>/<pod>" ... strategy="RemovePodsViolatingNodeAffinity" node="<from>"` (klog, level
   # 1). The workload is the pod's name without the ReplicaSet and pod suffixes. The legitimate maximum is two moves per
