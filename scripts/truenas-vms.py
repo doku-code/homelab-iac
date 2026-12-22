@@ -622,7 +622,7 @@ def run(args, documents, session):
     except TimeoutError as error:
         die(f"{name}: vm.start gave no answer within {LONG_CALL_SECONDS} s ({error}): the VM may have started all the "
             "same; run the plan (it shows the VM's state) before starting it again")
-    print(f"{name}: started (console: the VM's display in the TrueNAS interface)")
+    print(f"{name}: started (console: the VM's Serial Shell, or its display when it has one, in the TrueNAS interface)")
     return 0
 
 

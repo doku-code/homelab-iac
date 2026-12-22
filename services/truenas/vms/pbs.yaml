@@ -18,7 +18,12 @@ bootloader: UEFI
 autostart: true
 time: UTC
 shutdown_timeout: 120
-# A console in the TrueNAS interface: the installer's progress, and the SSH host key the first boot prints.
+# No display device (#745, #753): TrueNAS 25.10 gives every DISPLAY device, SPICE and VNC alike, the QXL video model
+# (middleware plugins/vm/devices/display.py, model type='qxl'), whose guest driver stalled and blocked the guest's
+# shutdown. With none declared, this setting gives the VM libvirt's default video (Cirrus in the guest) and nothing to
+# open in the TrueNAS interface. The console is the serial one: TrueNAS -> Virtualization -> pbs -> Serial Shell, a
+# login that services/pbs/first-boot.sh enables at the first boot and the role pbs keeps (serial-getty@ttyS0).
+# Rollback: the guide's "Console" section (re-declare the display, apply with the VM stopped).
 ensure_display_device: true
 
 devices:
@@ -61,12 +66,3 @@ devices:
     serial: pt2uzfEL
     order: 1003
     attach: after-install
-  # The console in the TrueNAS interface (SPICE through its web client, bound to the NAS's loopback only): the
-  # installer's progress, and the SSH host key fingerprints the first boot prints, the second channel for pinning it.
-  # Its password (required by TrueNAS 25.10.7) is never here: TRUENAS_VM_DISPLAY_PASSWORD_PBS from the store's /truenas.
-  - dtype: DISPLAY
-    type: SPICE
-    bind: 127.0.0.1
-    web: true
-    resolution: 1024x768
-    order: 1004

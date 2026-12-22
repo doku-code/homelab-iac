@@ -134,6 +134,16 @@ def answer_file():
     assert '"-stdin"' in source and "PBS_ROOT_PASSWORD" in source and "print(os.environ" not in source
     first_boot = (ROOT / "services/pbs/first-boot.sh").read_text()
     assert first_boot.startswith("#!/bin/sh\n") and "ssh-keygen -lf" in first_boot
+    # No display (#753): the fingerprints are read on the serial console. The first boot writes them, then enables the
+    # login and starts it without waiting for the job (inside the boot transaction); the role keeps it enabled.
+    commands = [line for line in first_boot.splitlines() if line and not line.startswith("#")]
+    written = max(i for i, line in enumerate(commands) if "/etc/issue.d/ssh-host-keys.issue" in line)
+    assert commands[written + 1:] == ["systemctl enable serial-getty@ttyS0.service",
+                                      "systemctl restart --no-block serial-getty@ttyS0.service"], commands
+    assert "--now" not in first_boot, "no synchronous start from a unit of the boot transaction"
+    tasks = {task["name"]: task for task in yaml.safe_load((ROLE / "tasks/main.yml").read_text())}
+    assert tasks["Keep a login on the serial console"]["ansible.builtin.systemd_service"] == {
+        "name": "serial-getty@ttyS0.service", "enabled": True, "state": "started"}
 
 
 def identities_for(defaults, environment, **overrides):
