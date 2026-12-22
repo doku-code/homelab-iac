@@ -62,7 +62,7 @@ checked ([chart toggles and catalog apps](../reference/external/helm-charts-and-
 ### TrueNAS storage
 
 What each pool of the NAS is for: the operator's decisions of 2026-12-21 (#728, #741) and 2026-12-22 (the placement
-policy below, #749), the one authoritative table; the other documents link here. *Holds today* is the state of 2026-12-21: what is on another pool than its row's
+policy below, #749), the one authoritative table; the other documents link here. *Holds today* is the state of 2026-12-22: what is on another pool than its row's
 responsibilities stays there until its own decision moves it (#730, #731, #732; the PBS system disk moved on 2026-12-22, #731).
 
 | Pool | Device | Responsibilities | Holds today | Resilience |
@@ -99,9 +99,10 @@ new service's data goes ([adding a service](../guides/adding-a-service.md)) and 
   mounts it `soft`, so that its I/O fails instead of hanging when the disk drops.
 
 Checked by `tests/backup-coverage.py`: in the k3s manifests, only the backup and recovery Jobs and CronJobs it lists
-mount a PersistentVolume or an NFS volume on `backup-pool`, every such PersistentVolume is mounted `soft`, and every
-other file that names a path on `backup-pool` is a backup or recovery tool, the storage declaration, or a known
-violation below. A new consumer fails the test until it is one of those.
+mount a PersistentVolume or an NFS volume on `backup-pool`, every such PersistentVolume declares the `soft` mount
+option (the manifest; the options in effect on a node are not read), and every other file that names a path on
+`backup-pool` is a backup or recovery tool, the storage declaration, or a known violation below. A new consumer fails
+the test until it is one of those, and an entry whose file no longer names `backup-pool` fails it too.
 
 ### Known placement violations
 

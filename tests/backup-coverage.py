@@ -33,7 +33,9 @@ BACKUP_WORKLOADS = {
     ("Job", "penpot-restore", "penpot-restore-copy"): "the Penpot restore exercise, read-only",
 }
 BACKUP_MOUNT = "/mnt/backup-pool"
-# Every other file that names a path on backup-pool, and why it may. A new one fails until it is placed here.
+# Every other file that names a path on backup-pool, and why it may. A new one fails until it is placed here, and an
+# entry whose file (or, for a prefix ending in /, every file under it) no longer names backup-pool fails too, so a
+# reason cannot outlive what it explains (after the media move, #743).
 BACKUP_POOL_FILES = {
     "services/truenas/storage.yaml": "declares backup-pool's datasets and exports",
     "services/storage/backup-copies.yaml": "the PersistentVolume of Penpot's copy, mounted by backup jobs only (checked)",
@@ -46,6 +48,15 @@ BACKUP_POOL_FILES = {
     "scripts/pve-media-storage.py": "known violation: the Proxmox storage media on backup-pool/media, moved to tank (#743)",
     "terraform/stacks/pve-media-storage/": "known violation: the Proxmox storage media on backup-pool/media, moved to tank (#743)",
 }
+
+
+def unlisted_and_stale(naming, allowed):
+    """The files naming backup-pool without an entry, and the entries no file naming it matches any more."""
+    def matches(name, key):
+        return name == key or (key.endswith("/") and name.startswith(key))
+    unknown = sorted(n for n in naming if not any(matches(n, k) for k in allowed))
+    stale = sorted(k for k in allowed if not any(matches(n, k) for n in naming))
+    return unknown, stale
 
 
 def matrix(text):
@@ -183,8 +194,13 @@ def placement(text):
                 naming.add(name)
         except (UnicodeDecodeError, IsADirectoryError, FileNotFoundError):
             continue
-    unknown = sorted(n for n in naming if not any(n == k or (k.endswith("/") and n.startswith(k)) for k in BACKUP_POOL_FILES))
+    unknown, stale = unlisted_and_stale(naming, BACKUP_POOL_FILES)
     assert not unknown, f"files that name a path on backup-pool without a reason in BACKUP_POOL_FILES: {unknown}"
+    assert not stale, f"entries of BACKUP_POOL_FILES whose files no longer name backup-pool: {stale}"
+    # Self-test (review 1999 of #749): an entry left behind after its file stopped naming the path, a prefix with
+    # nothing under it, and a new file, each reported; a prefix still matched is not stale.
+    assert unlisted_and_stale({"a/x.py", "new.yml"}, {"a/": "r", "gone.py": "r", "empty/": "r"}) == (
+        ["new.yml"], ["empty/", "gone.py"])
     violations = services_doc.split("### Known placement violations", 1)[1].split("\n### ", 1)[0]
     for reason in BACKUP_POOL_FILES.values():
         for package in re.findall(r"#\d+", reason) if reason.startswith("known violation") else []:

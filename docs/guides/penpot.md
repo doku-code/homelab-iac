@@ -301,7 +301,9 @@ stays valid: only its first writing compares the size with the quota.
 **Nothing live depends on the copy** ([placement policy](../architecture/data-services.md#placement-policy)): checked
 on the cluster on 2026-12-22 by the lead, only the pods of `penpot-assets-copy` and `penpot-assets-verify` mount the
 claim `penpot-assets-copy` (and, once each, the marker Job and the restore exercise's own read-only volume); the
-backend, frontend, exporter, MCP and Valkey mount nothing from it, and the PersistentVolume is mounted `soft`.
+backend, frontend, exporter, MCP and Valkey mount nothing from it. The PersistentVolume declares the `soft` mount
+option ([`services/storage/backup-copies.yaml`](../../services/storage/backup-copies.yaml)); the options in effect on
+a node were not read.
 Penpot's production assets are in Garage on `fast-pool`. An outage of `backup-pool` fails the copy and its check
 (`PenpotAssetsCopyStale`, `PenpotAssetsVerifyStale`), never Penpot. `tests/backup-coverage.py` keeps it so: a
 workload that mounts `backup-pool` without being a listed backup or recovery job fails it.
