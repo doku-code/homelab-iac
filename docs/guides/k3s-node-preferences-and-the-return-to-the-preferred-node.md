@@ -45,7 +45,7 @@ issue](../issues/bursts-of-full-size-frames-are-lost-on-the-way-into-the-inte.md
 descheduler returns what runs on `k3s-server-01` there. The workloads' affinity blocks are unchanged. `k3s-server-02`
 then carried both homes, the case the budgets were sized for (the other main node away), until it had no room left:
 since #736 NetBox and Windmill are relieved to the two buffer nodes ([Relief](#relief)), and `k3s-server-02` holds
-5008 + 1968 MiB of requests on 12 GB. Renovate's run cannot land beside OpenProject's web pod
+5008 + 2480 MiB of requests on 12 GB. Renovate's run cannot land beside OpenProject's web pod
 and goes to a buffer. To end it: set `slot: compute` back on that line, merge, then run `make k3s-cluster-configure` so the role
 relabels the node.
 

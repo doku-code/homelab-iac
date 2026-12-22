@@ -8272,6 +8272,7 @@
         "The compatibility check",
         "Upgrade",
         "Resources",
+        "Backend heap",
         "Exporter settings",
         "Integrations",
         "Backup and recovery",

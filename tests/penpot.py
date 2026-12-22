@@ -125,8 +125,13 @@ def configuration(data):
     assert "extraEnvs" not in config, "config.extraEnvs reaches every component: each setting goes to its own component"
     assert data["persistence"] == {"assets": {"enabled": False}} and data["ingress"] == {"enabled": False} and data["gateway"] == {"enabled": False}
     backend_env = {e["name"]: e["value"] for e in data["backend"]["extraEnvs"]}
-    assert backend_env == {"PENPOT_DATABASE_MAX_POOL_SIZE": "10", "PENPOT_SSRF_ALLOWED_HOSTS": "auth.doku-lab.net"}, \
-        "a small pool on the shared cluster; Authentik's site-local address allowed for OIDC (#682)"
+    assert backend_env == {"JVM_OPTS": "-Xms512m -Xmx1792m", "PENPOT_DATABASE_MAX_POOL_SIZE": "10",
+                           "PENPOT_SSRF_ALLOWED_HOSTS": "auth.doku-lab.net"}, \
+        "an explicit heap (#754); a small pool on the shared cluster; Authentik's site-local address allowed for OIDC (#682)"
+    heap = int(re.search(r"-Xmx(\d+)m", backend_env["JVM_OPTS"]).group(1))
+    limit = data["backend"]["resources"]["limits"]["memory"]
+    assert limit.endswith("Gi") and heap + 768 <= int(limit[:-2]) * 1024, \
+        "the backend's limit leaves 768 MiB above the heap for the JVM's other memory (#754: 0.7 GiB observed)"
     assert {e["name"]: e["value"] for e in data["mcp"]["extraEnvs"]} == {"PENPOT_MCP_AUTH_URI": "https://penpot.doku-lab.net/api/mcp/oauth"}
     assert data["adminConsole"]["replicaCount"] == 0, "admin console off (#695): no pod, no database connection"
     for key in COMPONENTS:
