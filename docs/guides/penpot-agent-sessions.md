@@ -11,13 +11,13 @@ tags:
 - playwright
 - systemd
 editor: markdown
-date: '2026-12-21T00:00:00.000Z'
+date: '2026-12-22T00:00:00.000Z'
 dateCreated: '2026-12-21T00:00:00.000Z'
 ---
 
 # Penpot agent sessions
 
-> **ID:** GUIDE-penpot-agent-sessions · **Type:** guide · **Status:** current · **Updated:** 2026-12-21 · **Source:** Homelab/homelab-iac · commit [02c038639ec4](https://git.doku-lab.net/Homelab/homelab-iac/src/commit/02c038639ec44e21f4673672c34a726e077a06fb/docs/guides/penpot-agent-sessions.md) · `docs/guides/penpot-agent-sessions.md` · [on main](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/docs/guides/penpot-agent-sessions.md)
+> **ID:** GUIDE-penpot-agent-sessions · **Type:** guide · **Status:** current · **Updated:** 2026-12-22 · **Source:** Homelab/homelab-iac · commit [2e340d3937b8](https://git.doku-lab.net/Homelab/homelab-iac/src/commit/2e340d3937b83ee688ab9ff898016154b3ff9984/docs/guides/penpot-agent-sessions.md) · `docs/guides/penpot-agent-sessions.md` · [on main](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/docs/guides/penpot-agent-sessions.md)
 >
 > **Related:** [Penpot project onboarding](/docs/guides/penpot-project-onboarding) · [Penpot](/docs/guides/penpot)
 
@@ -218,6 +218,26 @@ An entry in the registry: the key, the project agent's Unix account as consumer,
 the project's own identity (created as in [onboarding](/docs/guides/penpot-project-onboarding#2-the-projects-automation-identity),
 its password and key in the project's own Phase application). Then step 1 with that store path. The project's agent
 never receives the password; it needs only its key, from its own store.
+
+### Registered projects
+
+| Key | Consumer | Identity | Notes |
+|---|---|---|---|
+| `infra-validation` | the lead | the infrastructure test identity | live validation only |
+| `trame` | the operator's account, as which the project's agent runs | a dedicated automation profile, created by the lead; its address, password and MCP key under the store path `/penpot` (`PENPOT_SESSION_TRAME_*`) | registered on the operator's authorization of 2026-12-22. The project's team, files, repository and agent are its own: the infrastructure provisions the session only |
+
+What a registered project should know:
+
+- **One session host-wide.** While one project's browser runs, another's `start` is refused (`host-wide limit reached`).
+- **Same Unix account, no separation by account.** Two sessions whose consumers are the same account are kept apart
+  only by Penpot identity and team membership.
+- **Nothing to keep awake.** The browser is headless and supervised: no window, no foreground tab, no person's
+  computer. It stops after `idle_minutes` without a lease or a task and starts again on the next `start`; after a reboot
+  the socket listens again and the next `start` brings the browser back.
+- **A person can work in the same file** from their own browser under their own profile: the session is another
+  participant of the file, not a replacement of theirs.
+- **Prototypes.** The session opens files in the workspace for the MCP plugin. It has no command that opens the
+  prototype viewer or drives clicks in it: not provided yet.
 
 ## Recovery
 
