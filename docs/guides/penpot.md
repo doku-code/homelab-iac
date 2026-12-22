@@ -292,8 +292,10 @@ periods for 15 minutes), which slows saves and collections.
 
 ### Persistence check
 
-`make penpot-persistence-check PENPOT_PERSISTENCE_APPROVED=yes`, with the test identity's
-`PENPOT_RESTORE_TEST_EMAIL` and `PENPOT_RESTORE_TEST_PASSWORD` in the environment (`scripts/penpot-persistence-check.py`):
+`scripts/secrets.py run /penpot -- make penpot-persistence-check PENPOT_PERSISTENCE_APPROVED=yes`
+(`scripts/penpot-persistence-check.py`). It signs in as the test identity with `PENPOT_MCP_TEST_EMAIL` and
+`PENPOT_MCP_TEST_PASSWORD`, the names under `/penpot`. The restore exercise's `PENPOT_RESTORE_TEST_EMAIL` and
+`PENPOT_RESTORE_TEST_PASSWORD` are taken when that pair is unset, one pair whole, and neither value is printed. The check is
 a bounded, repeatable run of saves on the live instance, to tell whether the backend persists the editor's work and
 what that costs its heap. `scripts/penpot-persistence-forward.sh` opens the port-forward to the backend's Service
 on a local port that kubectl chooses and holds on 127.0.0.1, and starts the check only once kubectl has reported that
@@ -316,8 +318,13 @@ recorded in `.local/penpot-persistence/state.json`; a team of that name left fro
 
 Bounds, fixed in the script and its test: 2000 changes, 16 MiB sent in all and 2 MiB per save, 2000 shapes in the
 file, 15 minutes for the whole run (samples and reopen included, the deletion excepted; one call may overrun by its
-own timeout), one second between saves, one save at a time. The first answer other than 200, or no answer, stops it,
-with the HTTP status and Penpot's error type and code; that failure is printed even when the sample after it fails.
+own timeout), one second between saves, one save at a time. The first answer other than 200 (or 204, a success without
+a body), or no answer, stops it, with the HTTP status and Penpot's error type and code; that failure is printed even
+when the sample after it fails.
+Revisions (Penpot 2.20.0, `files_update.clj`): `update-file` answers with the revision the save was based on and
+stores the file at the next one, so each save is sent at the file's current revision and a new file is at revision n
+after n saves. A save answered with another base revision (another writer, or a repair, which adds two), a change
+rejected, or a reopen at any other revision fails the run.
 Before the first step and after each one it reads, from the backend
 pod, the heap used and committed, the heap after a requested collection (`jcmd` `GC.heap_info`, `GC.run`, `VM.flags`
 only; never a heap dump), the collectors' count and time (the backend's `/metrics`), the container's working set and

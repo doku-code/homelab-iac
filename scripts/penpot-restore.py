@@ -449,7 +449,8 @@ class Api:
         """One RPC call; the answer as JSON. `body` with its `content_type` replaces the JSON of `params` (the
         persistence check sends update-file as transit, whose keywords and tagged values JSON cannot carry). `last`
         keeps the call's method, HTTP status, request size, duration and, on an error, Penpot's error type and code
-        (never its message or any content)."""
+        (never its message or any content). Success is 200, or 204: Penpot's answer, without a body, for a method that
+        returns nothing (delete-team among them)."""
         data = body if body is not None else json.dumps(params).encode()
         headers = {"Content-Type": content_type, "Accept": "application/json", "x-client": client}
         if self.cookie:
@@ -461,7 +462,7 @@ class Api:
         for header in headers.get_all("Set-Cookie") or []:
             if header.startswith("auth-token="):
                 self.cookie = header.split(";", 1)[0]
-        if status != 200:
+        if status not in (200, 204):
             try:
                 error = json.loads(answer)
                 self.last["error"] = "/".join(str(error.get(k, "")) for k in ("type", "code"))

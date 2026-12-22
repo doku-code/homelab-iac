@@ -104,11 +104,17 @@ def kw(name):
 
 
 class Penpot:
-    """What the check may call, with the answers 2.20.0 gives in JSON (camelCase keys)."""
+    """What the check may call, with the answers 2.20.0 gives in JSON (camelCase keys). update-file as files_update.clj
+    has it: a save based on a revision above the file's is a conflict, one below it is answered with the changes since
+    (lagged), the answer's revn is the revision the save was based on and the file is stored at the next one (two
+    after a repair; unchanged when the first change is rejected). A method returning nothing answers 204, no body
+    (delete-team: the first live run, #760)."""
 
-    def __init__(self, fail_update_at=None, teams=(), drop_update_at=None, delete_answers=(), projects=True, pages=True):
+    def __init__(self, fail_update_at=None, teams=(), drop_update_at=None, delete_answers=(), projects=True, pages=True,
+                 repair_at=None, reject_at=None, writer_at=None):
         self.calls, self.teams, self.files, self.fail_update_at, self.updates = [], {}, {}, fail_update_at, 0
         self.drop_update_at, self.delete_answers, self.projects, self.pages = drop_update_at, list(delete_answers), projects, pages
+        self.repair_at, self.reject_at, self.writer_at, self.stale = repair_at, reject_at, writer_at, 0
         self.ready = True
         self.page = str(uuid.uuid4())
         for name in teams:
@@ -154,7 +160,7 @@ class Penpot:
             del self.files[params["id"]]
             return 200, None, None
         if method == "delete-team":
-            answer = self.delete_answers.pop(0) if self.delete_answers else 200
+            answer = self.delete_answers.pop(0) if self.delete_answers else 204
             if answer == 500:
                 return 500, {"type": "internal", "code": "unhandled"}, None
             if params["id"] not in self.teams or answer == 404:
@@ -162,7 +168,7 @@ class Penpot:
             projects = self.teams.pop(params["id"])["projects"]
             for file_id in [f for f, data in self.files.items() if data["project"] in projects]:
                 del self.files[file_id]
-            return ("drop", None, None) if answer == "drop" else (200, None, None)
+            return ("drop", None, None) if answer == "drop" else (answer, None, None)
         raise AssertionError(f"unexpected method {method}")
 
     def update(self, params):
@@ -172,7 +178,15 @@ class Penpot:
         if self.updates == self.fail_update_at:
             return 500, {"type": "internal", "code": "unhandled", "hint": "Java heap space"}, None
         data = self.files[str(params[kw("id")])]
-        assert isinstance(params[kw("session-id")], uuid.UUID) and params[kw("revn")] == data["revn"] and params[kw("vern")] == 0
+        assert isinstance(params[kw("session-id")], uuid.UUID) and params[kw("vern")] == 0
+        if self.updates == self.writer_at:  # another session saved the file just before this save
+            data["revn"] += 1
+        based, sent = data["revn"], params[kw("revn")]
+        if sent > based:
+            return 400, {"type": "validation", "code": "revn-conflict"}, None
+        self.stale += sent < based
+        if self.updates == self.reject_at:
+            return 200, {"revn": based, "lagged": [], "rejected": {"index": 0}}, None
         assert params[kw("features")] == ("tag", "set", ["components/v2", "fdata/pointer-map", "layout/grid"]), params[kw("features")]
         for change in params[kw("changes")]:
             kind = change[kw("type")]
@@ -200,8 +214,9 @@ class Penpot:
                 data["components"].add(change[kw("id")])
             else:
                 raise AssertionError(kind)
-        data["revn"] += 1
-        return 200, {"revn": data["revn"], "lagged": []}, None
+        data["revn"] += 2 if self.updates == self.repair_at else 1
+        lagged = [{"revn": r, "changes": []} for r in range(sent + 1, data["revn"] + 1)]  # its own change included
+        return 200, {"revn": based, "lagged": lagged}, None
 
 
 def serve(penpot):
@@ -361,7 +376,7 @@ def test_heap_parsing():
 
 
 def test_run():
-    os.environ["PENPOT_RESTORE_TEST_EMAIL"], os.environ["PENPOT_RESTORE_TEST_PASSWORD"] = EMAIL, PASSWORD
+    os.environ["PENPOT_MCP_TEST_EMAIL"], os.environ["PENPOT_MCP_TEST_PASSWORD"] = EMAIL, PASSWORD
     with tempfile.TemporaryDirectory() as tmp:
         work = Path(tmp)
         penpot = Penpot()
@@ -372,7 +387,9 @@ def test_run():
             server.shutdown()
         assert code == 0, (code, out, err)
         rows = [line for line in out.splitlines() if line.split("  ")[0] in ("before", "small saves", "one large batch", "growing file")]
-        assert len(rows) == 4 and "reopen: revision 37 (last save 37); 1472 of 1472 shapes persisted" in out, out
+        assert len(rows) == 4 and "reopen: revision 37 (expected 37: 37 saves from revision 0); 1472 of 1472 shapes persisted" in out, out
+        assert penpot.stale == 0, "every save sent at the file's current revision, as the editor does"
+        assert "FAIL" not in out and "not removed" not in err, (out, err)
         assert "heap maximum 1792 MiB" in out and " 671 " in out and " 403 " in out and " 1565 " in out, out
         assert "the check's team is deleted, with its project and file" in out
         assert penpot.teams.keys() == {penpot.other} and not penpot.files, "what it created is gone, the other team untouched"
@@ -391,7 +408,7 @@ def test_run():
 
 
 def test_failures():
-    os.environ["PENPOT_RESTORE_TEST_EMAIL"], os.environ["PENPOT_RESTORE_TEST_PASSWORD"] = EMAIL, PASSWORD
+    os.environ["PENPOT_MCP_TEST_EMAIL"], os.environ["PENPOT_MCP_TEST_PASSWORD"] = EMAIL, PASSWORD
     with tempfile.TemporaryDirectory() as tmp:
         work = Path(tmp)
         # The third save answered 500: the workloads stop there, the step's row shows it, the file and team still go.
@@ -414,11 +431,19 @@ def test_failures():
             for bad in ("https://penpot.doku-lab.net", "http://192.168.0.40:6060"):
                 code, *_ = run_check(penpot, bad, work)
                 assert str(code).startswith("refused: the check runs against a port-forward"), code
-            del os.environ["PENPOT_RESTORE_TEST_PASSWORD"]
+            # The test identity: one pair whole (the store's names, or the restore exercise's), never one of each.
+            del os.environ["PENPOT_MCP_TEST_PASSWORD"]
+            os.environ["PENPOT_RESTORE_TEST_PASSWORD"] = PASSWORD
             calls_before = len(penpot.calls)
             code, *_ = run_check(penpot, url, work)
-            assert str(code).startswith("refused: set PENPOT_RESTORE_TEST_EMAIL") and len(penpot.calls) == calls_before, code
-            os.environ["PENPOT_RESTORE_TEST_PASSWORD"] = PASSWORD
+            assert str(code).startswith("refused: set PENPOT_MCP_TEST_EMAIL and PENPOT_MCP_TEST_PASSWORD") and len(penpot.calls) == calls_before, code
+            os.environ["PENPOT_RESTORE_TEST_EMAIL"] = EMAIL
+            assert check.identity() == (EMAIL, PASSWORD)
+            os.environ["PENPOT_MCP_TEST_EMAIL"], os.environ["PENPOT_MCP_TEST_PASSWORD"] = "mcp@example.invalid", "mcp-pass"
+            assert check.identity() == ("mcp@example.invalid", "mcp-pass"), "the store's names first"
+            for name in ("PENPOT_RESTORE_TEST_EMAIL", "PENPOT_RESTORE_TEST_PASSWORD"):
+                del os.environ[name]
+            os.environ["PENPOT_MCP_TEST_EMAIL"], os.environ["PENPOT_MCP_TEST_PASSWORD"] = EMAIL, PASSWORD
             # cleanup deletes the recorded team (its file with it), after checking it is one of the check's; it never
             # deletes a file id on its own, even one the state names.
             team, project = str(uuid.uuid4()), str(uuid.uuid4())
@@ -457,10 +482,54 @@ def test_failures():
         assert "not created by this check" in str(error)
 
 
+def test_revisions():
+    """#760: the revision Penpot 2.20.0 answers with, and its 204 for a deletion. A healthy run passes whatever success
+    status the deletion gets; a save based on another revision, a repair, a rejected change or a reopen at another
+    revision fails the run, and the team is still deleted."""
+    with tempfile.TemporaryDirectory() as tmp:
+        work = Path(tmp)
+        for answer in (204, 200):
+            penpot = Penpot(delete_answers=[answer])
+            server, url = serve(penpot)
+            try:
+                code, out, err, _ = run_check(penpot, url, work)
+            finally:
+                server.shutdown()
+            assert code == 0 and "not removed" not in err and "the check's team is deleted" in out, (answer, code, out, err)
+            assert json.loads((work / "state.json").read_text()) == {"teams": [], "files": []}
+        cases = ((Penpot(writer_at=4), "FAIL small saves: update-file based the save on revision 4, not 3"),
+                 (Penpot(repair_at=25), "FAIL flex layout: update-file based the save on revision 26, not 25"),
+                 (Penpot(reject_at=2), "FAIL small saves: update-file rejected changes of the save"))
+        for penpot, message in cases:
+            server, url = serve(penpot)
+            try:
+                code, out, err, _ = run_check(penpot, url, work)
+            finally:
+                server.shutdown()
+            assert code == 1 and message in out and "reopen" not in out, (message, out)
+            assert penpot.teams.keys() == {penpot.other} and not penpot.files, "the team still deleted"
+        # Another writer between the last save and the reopen: the reopen sees the extra revision.
+        penpot = Penpot()
+        server, url = serve(penpot)
+        answer = penpot.answer
+
+        def writer_before_reopen(method, raw, content_type, cookie):
+            if method == "get-file" and penpot.updates == 37:
+                for data in penpot.files.values():
+                    data["revn"] = 38
+            return answer(method, raw, content_type, cookie)
+        penpot.answer = writer_before_reopen
+        try:
+            code, out, err, _ = run_check(penpot, url, work)
+        finally:
+            server.shutdown()
+        assert code == 1 and "FAIL reopen: revision 38 (expected 37: 37 saves from revision 0), 1472 of 1472" in out, out
+
+
 def test_review_failures():
     """Review 1 of #758: the bounds reached during a run, no answer to a save, the sample after a failure, an empty
     project or page list, a deletion that failed or whose answer was lost, then cleanup."""
-    os.environ["PENPOT_RESTORE_TEST_EMAIL"], os.environ["PENPOT_RESTORE_TEST_PASSWORD"] = EMAIL, PASSWORD
+    os.environ["PENPOT_MCP_TEST_EMAIL"], os.environ["PENPOT_MCP_TEST_PASSWORD"] = EMAIL, PASSWORD
     with tempfile.TemporaryDirectory() as tmp:
         work = Path(tmp)
 
@@ -516,7 +585,7 @@ def test_review_failures():
             code, out, err, _ = run_check(penpot, url, work)
             state = json.loads((work / "state.json").read_text())
             assert code == 1 and "make penpot-persistence-cleanup" in err and len(state["teams"]) == 1 and len(state["files"]) == 1, (code, err)
-            assert "reopen: revision 37" in out, "the run itself passed"
+            assert "reopen: revision 37 (expected 37" in out and "FAIL" not in out, "the run itself passed"
             with redirect_stdout(io.StringIO()):
                 assert check.cleanup(url, str(work / "state.json")) == 0
             assert clean(penpot) and json.loads((work / "state.json").read_text()) == {"teams": [], "files": []}
@@ -620,6 +689,7 @@ if __name__ == "__main__":
     test_heap_parsing()
     test_run()
     test_failures()
+    test_revisions()
     test_review_failures()
     test_forward()
     test_make()
