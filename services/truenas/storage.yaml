@@ -5,18 +5,26 @@
 # alone, and a pool not named under `pools` is neither read nor touched. Nothing is ever deleted, a zvol is never
 # shrunk, a quota is never set below what is already used, and a pool named under `pools` must exist on TrueNAS.
 #
-# Pools (as of 2026-12-06):
+# Pools (as of 2026-12-21; what each pool is for, the operator's decision of 2026-12-21: the table in
+# docs/architecture/data-services.md, "TrueNAS storage"). Only these three are named here; boot-pool (TrueNAS itself),
+# tank (the HDD mirror, its datasets made by the apps) and fastpool (a USB SSD, downloads) are not, so this file never
+# reads or touches them.
+#   app-pool     one SATA SSD (Intel, 400 GB, enterprise, power-loss protection), a single-disk vdev, created on
+#                2026-12-21 by a guarded one-off outside this file (this file never creates or destroys a pool).
+#                NOT redundant. Defaults as on the other pools: LZ4, sync standard, no deduplication, autotrim off.
+#                For the TrueNAS apps' installations, configuration and state and the system disks of the VMs TrueNAS
+#                runs; nothing is declared on it yet: each move there is its own decision (#730, #731, #732).
 #   fast-pool    one NVMe disk (Kingston NV1 1 TB, pve-core's former boot disk), a single-disk stripe, 928 GiB. NOT
 #                redundant: a snapshot on it is on the same disk and is not a backup. Nothing on fast-pool is backed
 #                up today. Holds Garage, the PBS system disk, and outside this file the apps' own datasets
 #                (fast-pool/apps, created with the APPS share preset: an ACL type and preset this file cannot express),
 #                Docker's apps volumes (fast-pool/ix-apps) and the system dataset.
-#   backup-pool  one 1 TB USB disk, no redundancy: PBS's datastore and the shared installation media. It was
-#                SUSPENDED after an I/O fault on 2026-12-06 (cleared, scrub clean): it may fail again.
-# Left alone on the NAS until the operator's word: backup-pool/garage{,/data,/meta}, the old copy of Garage's
-# datasets (640 KiB), moved to fast-pool on 2026-12-06 by snapshot and local replication. apps-pool, the previous
-# home of the apps and of the PBS system disk, was destroyed on 2026-12-06 with the operator's go (its SSD is the
-# boot pool since 2026-12-07); a pool not named under `pools` is never read, so its absence changes nothing here.
+#   backup-pool  one 1 TB USB disk, no redundancy: PBS's datastore, the shared installation media and the backup
+#                copies. It was SUSPENDED after an I/O fault on 2026-12-06 (cleared, scrub clean): it may fail again.
+# Garage's old datasets on backup-pool (backup-pool/garage{,/data,/meta}, left behind by the move to fast-pool on
+# 2026-12-06) were deleted by the operator on 2026-12-07: there is no copy of Garage on backup-pool, and Garage and
+# Forgejo have no backup today (decisions #737, #738). apps-pool, the previous home of the apps and of the PBS system
+# disk, was destroyed on 2026-12-06 with the operator's go (its SSD is the boot pool since 2026-12-07).
 #
 # Sizes: a number of bytes or a string with a binary unit (KiB, MiB, GiB, TiB); block sizes as TrueNAS writes them
 # (16K, 64K, 1M). Datasets are created parents first; a parent that is neither here nor on TrueNAS is refused.
@@ -25,12 +33,12 @@
 # recursively. Set where an app writes as a non-root user (Garage runs as 568:568, TrueNAS's apps user). Refused on
 # a dataset that already holds files under another owner; a dataset without owner is never touched.
 
-pools: [backup-pool, fast-pool]
+pools: [app-pool, backup-pool, fast-pool]
 
 datasets:
-  # backup-pool (899 GiB usable): 500 + 100 + 50 = 650 GiB promised (72 %), about 250 GiB free once the kept copy
-  # of Garage's datasets (backup-pool/garage, outside this file) is removed. Durable backups land here (storage policy,
-  # docs/architecture/backup-and-recovery.md): one dataset per copied service under backup-pool/backups.
+  # backup-pool (899 GiB usable): 500 + 100 + 50 = 650 GiB promised (72 %), about 250 GiB not promised. Durable backups
+  # land here (storage policy, docs/architecture/backup-and-recovery.md): one dataset per copied service under
+  # backup-pool/backups.
   - name: backup-pool/pbs-datastore
     type: volume
     volsize: 500GiB

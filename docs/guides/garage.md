@@ -6,7 +6,7 @@ type: guide
 status: current
 importance: 3
 created: 2026-12-04
-updated: 2026-12-20
+updated: 2026-12-21
 tags: [guide, garage, s3, truenas, data-services]
 topics: [garage, s3, object-storage, truenas, buckets, backup]
 source_paths: [services/truenas/apps/garage.yaml, services/truenas/schemas/garage-1.3.0.json, scripts/truenas-apps.py, services/garage/buckets.yaml, scripts/garage-buckets.py, scripts/garage-selftest.py, tests/garage.py, tests/truenas.py, ansible/vars/edge.yml, services/observability/alerts.yml, services/observability/infrastructure.alloy]
@@ -26,7 +26,7 @@ API reference: [REF-garage-v2-admin-api](../reference/external/garage-v2-admin-a
 | Part | Where | Notes |
 |---|---|---|
 | Garage, one node, replication factor 1 | TrueNAS app `garage`, 2 CPUs, 2 GiB | one copy of every object: **not resilient** |
-| Disk (since 2026-12-06) | pool `fast-pool`: one NVMe disk (1 TB, pve-core's former boot disk), a single-disk stripe | **one disk, not redundant; nothing on it is backed up today**. Moved from `backup-pool` (USB) on 2026-12-06; the old datasets `backup-pool/garage*` are kept until the operator's go |
+| Disk (since 2026-12-06) | pool `fast-pool`: one NVMe disk (1 TB, pve-core's former boot disk), a single-disk stripe | **one disk, not redundant; nothing on it is backed up today**. Moved from `backup-pool` (USB) on 2026-12-06; the old datasets `backup-pool/garage*` were deleted by the operator on 2026-12-07: **no copy of Garage exists on `backup-pool`**, and its data has no backup (decision pending, #737, #738) |
 | Data | `/mnt/fast-pool/garage/data` (dataset quota 120 GiB, TASK-065) | on `fast-pool` |
 | Metadata (LMDB) | `/mnt/fast-pool/garage/meta` (quota 10 GiB) | fsync on; a snapshot every 6 hours |
 | Metadata snapshots | the app's volume `metadata_snapshots` in TrueNAS's apps dataset `fast-pool/ix-apps` | **the same disk as the metadata** since 2026-12-06 (they were on another disk before): they cover a corrupt database, not a lost disk; Garage keeps the last two |
@@ -265,7 +265,9 @@ Plane, TASK-126).
 ## Backup and recovery
 
 - **What holds state**: the metadata database (buckets, keys, object index) and the data blocks. The data is a
-  single copy on `fast-pool`'s one disk, backed up by nothing today; its backup is TASK-070's (copy the buckets that matter to another pool).
+  single copy on `fast-pool`'s one disk, **backed up by nothing today**: no copy on `backup-pool` (the old datasets
+  there were deleted on 2026-12-07); its backup lands on `backup-pool` ([pools](../architecture/data-services.md#truenas-storage))
+  once the operator decides it (#737, #738). Only a consumer's own copy exists twice (Penpot's assets, #685).
 - **Metadata snapshots**: every 6 hours into the `metadata_snapshots` volume (Garage keeps two), on the same disk
   as the metadata: a snapshot there is not a backup. An extra one on
   demand, before an upgrade or a repair:

@@ -6,7 +6,7 @@ type: guide
 status: current
 importance: 4
 created: 2026-12-04
-updated: 2026-12-08
+updated: 2026-12-21
 tags: [guide, pbs, backup, truenas, proxmox, recovery]
 topics: [pbs, backup, restore-test, truenas-vm, recovery-bundle, monitoring, encryption, key-recovery, capacity]
 related: [TASK-066, TASK-065, TASK-067, TASK-058, ADR-024, ADR-004, ADR-012, ADR-017, ADR-020, REF-proxmox-backup-server-4-2-unattended-installation-proxmox-ba, GUIDE-adding-a-service, GUIDE-disposable-vm]
@@ -506,9 +506,10 @@ operator to choose:
 2. **exclude named guests** (`excluded` in `services/pbs/backup-jobs.yaml`, with the reason): the largest used share is
    pve-management's (74.9 GiB, VM 100 and VM 390 among them);
 3. **grow the zvol**: `backup-pool` has 899 GiB, 730 already reserved or capped (TASK-065), so at most about 169 GiB
-   more, which leaves the pool without headroom. Since 2026-12-06 Garage's datasets are on `fast-pool`: 600 GiB are
-   reserved or capped, about 299 GiB could be added once the kept copy `backup-pool/garage` is removed; the pool was
-   SUSPENDED after an I/O fault that day (cleared, scrub clean) and may fail again.
+   more, which leaves the pool without headroom. Since 2026-12-06 Garage's datasets are on `fast-pool` (their old copy
+   on `backup-pool` was deleted on 2026-12-07: no copy of Garage is kept there); what the pool promises now, with the
+   backup copies of #685, is in the [TrueNAS guide](truenas-metrics-alerts-and-apps-as-files.md#storage-as-files). The
+   pool was SUSPENDED after an I/O fault on 2026-12-06 (cleared, scrub clean) and may fail again.
 
 The adjustments applied (2026-12-05):
 1. **keep-monthly 3 → 1** (`pbs_prune` in the role): about a third less stored (daily job 3.74 → 2.52 at 2 %/day);
