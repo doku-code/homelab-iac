@@ -1233,42 +1233,54 @@ def penpot_memory_rules():
     throttled = by["PenpotBackendCPUThrottled"]
     assert firing(throttled, [series(pod, "container_cpu_cfs_throttled_periods_total", lambda t: 3.0 * (t - t0))], t0 + 3600)
     assert not firing(throttled, [series(pod, "container_cpu_cfs_throttled_periods_total", lambda t: 1.0 * (t - t0))], t0 + 3600)
-    restarted = by["PenpotBackendRestarted"]
-    restarts = series(pod, "kube_pod_container_status_restarts_total", lambda t: 1 if t >= t0 + 3600 else 0)
-    assert firing(restarted, [restarts], t0 + 3600 + 300) and not firing(restarted, [restarts], t0 + 3000)
-    assert not firing(restarted, [restarts], t0 + 3600 + 20 * 60), "15 minutes on, quiet again"
-    for name in ("PenpotHeapAfterGCHigh", "PenpotBackendNearMemoryLimit", "PenpotBackendRestarted"):
-        assert "Memory: heap or container" in by[name]["annotations"]["summary"] or "OOMKilled" in by[name]["annotations"]["summary"], name
+    # The restart is the generic rules' (review 1 of #758: no Penpot duplicate): PodContainerRestarted names the reason.
+    assert "PenpotBackendRestarted" not in by and {"PodContainerRestarted", "ContainerOomKilled"} <= set(by)
+    restart = by["PodContainerRestarted"]["expr"]
+    assert "kube_pod_container_status_last_terminated_reason" in restart and "{{ $labels.reason }}" in by["PodContainerRestarted"]["annotations"]["summary"]
+    assert "namespace" not in restart.split("kube_pod_container_status_restarts_total", 1)[1].split("]", 1)[0], "every namespace, penpot's too"
+    for name in ("PenpotHeapAfterGCHigh", "PenpotBackendNearMemoryLimit"):
+        assert "Memory: heap or container" in by[name]["annotations"]["summary"], name
     guide = (ROOT / "docs/guides/penpot.md").read_text()
     assert "### Memory: heap or container" in guide and "make penpot-persistence-check" in guide
 
-    # Loki's rules: the line filters of each, on lines modelled on 2.20.0's backend log (logger app.http.errors) and the
-    # MCP server's report.
+    # Loki's rules (review 1 of #758): each one's stream selector and line filters, on lines of the shapes #754's
+    # diagnosis read in Loki. The backend's 500: app.http.errors with hint="unexpected error", the exception on a later
+    # line, no method named; the MCP server: "Changes could not be saved", update-file and :status 500 on one line.
     log = {r["alert"]: r for g in yaml.safe_load((OBS / "log-alerts.yml").read_text())["groups"] for r in g["rules"]}
 
-    def matches(expr, line):
+    def matches(expr, container, line):
+        selector = re.search(r'container(=~?)"([^"]*)"', expr)
+        if not (container == selector.group(2) if selector.group(1) == "=" else re.fullmatch(selector.group(2), container)):
+            return False
         for op, text in re.findall(r'(\|=|\|~|!=|!~)\s*"((?:[^"\\]|\\.)*)"', expr):
             pattern = text.encode().decode("unicode_escape")
             found = (pattern in line) if op in ("|=", "!=") else bool(re.search(pattern, line))
             if found != (op in ("|=", "|~")):
                 return False
         return True
-    oom, saves = log["PenpotBackendOutOfMemory"]["expr"], log["PenpotSaveFailed"]["expr"]
-    assert '{namespace="penpot", container="penpot-backend"}' in oom and oom.endswith("[10m])) > 0")
-    assert 'container=~"penpot-backend|penpot-mcp"' in saves and saves.endswith("[10m])) > 0")
+    rules = ("PenpotBackendOutOfMemory", "PenpotBackendUnexpectedError", "PenpotSaveFailed")
+    assert {r["alert"] for g in yaml.safe_load((OBS / "log-alerts.yml").read_text())["groups"] if g["name"] == "penpot" for r in g["rules"]} == set(rules)
+    assert all('{namespace="penpot", container=' in log[r]["expr"] and log[r]["expr"].endswith("[10m])) > 0") for r in rules)
     assert log["PenpotBackendOutOfMemory"]["labels"]["severity"] == "critical"
-    lines = {
-        "[2026-12-22 11:49:58.312] E app.http.errors - hint=\"unexpected error\", cause=java.lang.OutOfMemoryError: Java heap space": (True, False),
-        "[2026-12-22 11:49:58.313] E app.http.errors - request-path=\"/api/main/methods/update-file\", hint=\"unexpected error\"": (False, True),
-        "2026-12-22T11:50:01.002Z ERROR [penpot-mcp] Changes could not be saved: the server answered 500": (False, True),
-        "[2026-12-22 11:52:10.004] I app.rpc.commands.files-update - event=\"update-file\", revn=12, changes=4": (False, False),
-        "[2026-12-22 11:52:11.004] E app.http.errors - request-path=\"/api/main/methods/get-file\", hint=\"not found\"": (False, False),
-        "[2026-12-22 12:01:45.000] I app.main - welcome to penpot": (False, False),
-    }
-    for line, (want_oom, want_save) in lines.items():
-        assert (matches(oom, line), matches(saves, line)) == (want_oom, want_save), line
+    backend, mcp = "penpot-backend", "penpot-mcp"
+    lines = [  # (container, line): which of the three rules it counts for
+        (backend, "[2026-12-22 11:37:49.312] E app.http.errors hint=\"unexpected error\", request-id=7f3c", (False, True, False)),
+        (backend, "java.lang.OutOfMemoryError: Java heap space", (True, False, False)),
+        (backend, "\tat app.common.fressian$encode.invokeStatic(fressian.clj:353)", (False, False, False)),
+        (mcp, "2026-12-22T11:37:49.402Z ERROR Changes could not be saved {:method update-file, :status 500, :commit 1b2c}", (False, False, True)),
+        (backend, "[2026-12-22 11:52:10.004] I app.rpc.commands.files-update - event=\"update-file\", revn=12, changes=4", (False, False, False)),
+        (backend, "[2026-12-22 11:52:11.004] W app.http.errors hint=\"not found\"", (False, False, False)),
+        (backend, "[2026-12-22 12:01:45.000] I app.main - welcome to penpot", (False, False, False)),
+        ("penpot-frontend", "Changes could not be saved", (False, False, False)),
+        (mcp, "java.lang.OutOfMemoryError in a quoted report", (False, False, False)),
+    ]
+    for container, line, wanted in lines:
+        assert tuple(matches(log[r]["expr"], container, line) for r in rules) == wanted, (container, line)
+    guide_logs = guide.split("### Memory: heap or container", 1)[1].split("\n### ", 1)[0]
+    assert "#754" in guide_logs and "line shapes" in guide_logs, "the guide says what the log rules were checked against"
     print("PASS: Penpot's memory (#758): a heap full after its collections fires, a busy one does not; the container near its "
-          "limit, throttling and a restart each have their rule; the out-of-memory and failed-save log rules match their lines only")
+          "limit and throttling have their rule, the restart is PodContainerRestarted's; the out-of-memory, unexpected-error and "
+          "failed-save log rules match their lines and containers only")
 
 
 def penpot_removal_rule():
@@ -2217,7 +2229,7 @@ def charts_and_collectors():
     assert set(pp_rules) == {"PenpotMetricsMissing", "PenpotAssetsCopyStale", "PenpotAssetsVerifyStale", "PenpotAssetsVerifyFailed",
                              "PenpotAssetsCopySuspended", "PenpotAssetsCopyUnobserved", "PenpotAssetsRemovalsHigh",
                              "PenpotAssetsCopyFiguresMissing", "PenpotAssetsRemovedLarge", "PenpotHeapAfterGCHigh",
-                             "PenpotBackendNearMemoryLimit", "PenpotBackendCPUThrottled", "PenpotBackendRestarted"}, sorted(pp_rules)
+                             "PenpotBackendNearMemoryLimit", "PenpotBackendCPUThrottled"}, sorted(pp_rules)
     assert 'deployment="penpot-backend"' in pp_rules["PenpotMetricsMissing"]["expr"]
     # The assets copy (#685, services/penpot/assets-backup.yaml): hourly, stale after three schedules; the daily check
     # after a day and two hours; a failed check while its Job is kept; neither fires before Penpot is deployed.

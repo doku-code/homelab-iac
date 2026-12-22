@@ -386,7 +386,7 @@ def kubernetes():
                                               ('max(container_memory_working_set_bytes{namespace="penpot",container!="",container="penpot-backend"})', "container working set"),
                                               ('max(kube_pod_container_resource_limits{namespace="penpot",container="penpot-backend",resource="memory"})', "container limit")],
             "bytes", w=8, description="The container holds the heap plus metaspace, threads and buffers; at its limit the kernel kills it "
-                                      "(PenpotBackendNearMemoryLimit, PenpotBackendRestarted): a different failure from a full heap.")
+                                      "(PenpotBackendNearMemoryLimit; the restart: PodContainerRestarted, ContainerOomKilled): a different failure from a full heap.")
     b.graph("Penpot collection time", [(f"sum by (gc) (rate(jvm_gc_collection_seconds_sum{{{pp}}}[5m]))", "{{gc}}")], "percentunit", w=8,
             description="Share of time the JVM spends collecting, per collector. Rising with a heap near its maximum: the heap is too small for the work.")
     b.graph("Penpot save time (average)", [(f'rate(penpot_rpc_main_timing_sum{{{pp},name="update-file"}}[5m]) / rate(penpot_rpc_main_timing_count{{{pp},name="update-file"}}[5m])',
@@ -395,7 +395,7 @@ def kubernetes():
     b.graph("Penpot saves and errors", [(f'60 * rate(penpot_rpc_main_timing_count{{{pp},name="update-file"}}[5m])', "saves per minute"),
                                         (f"60 * rate(penpot_rpc_update_file_changes_total{{{pp}}}[5m])", "changes per minute"),
                                         (f"60 * rate(penpot_http_connector_errors_total{{{pp}}}[5m])", "handler errors per minute")], w=12,
-            description="Penpot records no HTTP status per method: a failed save is in the logs (PenpotSaveFailed).")
+            description="Penpot records no HTTP status per method: a failed save is in the logs (PenpotBackendUnexpectedError, PenpotSaveFailed).")
     b.row("Volumes")
     b.graph("Volumes in use", [(f"100 * kubelet_volume_stats_used_bytes{{{ns}}} / kubelet_volume_stats_capacity_bytes{{{ns}}}", "{{namespace}}/{{persistentvolumeclaim}}")],
             "percent", w=16, maximum=100)

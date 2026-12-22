@@ -5,27 +5,31 @@
   penpot-persistence-check.py cleanup <url> <state-file>   deletes the file and team a run recorded, nothing else
   penpot-persistence-check.py plan                         the workloads' counts and the bounds, offline
 
-<url> is http://localhost:<port>, a port-forward to the backend's Service (port 6060: its API and its /metrics). The
-check signs in as the test identity (PENPOT_RESTORE_TEST_EMAIL, PENPOT_RESTORE_TEST_PASSWORD: the restore exercise's)
+<url> is http://127.0.0.1:<port>, a port-forward to the backend's Service (port 6060: its API and its /metrics) that
+kubectl opened on a port it chose (scripts/penpot-persistence-forward.sh, which the Make targets run). The check signs in as the test identity (PENPOT_RESTORE_TEST_EMAIL, PENPOT_RESTORE_TEST_PASSWORD: the restore exercise's)
 with the restore exercise's RPC client (scripts/penpot-restore.py, Api), creates a team named "persistence-check
 <UTC time>" and one file in its default project, and touches nothing else: every call that changes or reads a file or
 team carries an id this run created (recorded in <state-file> before it is used), and a team of that name left from
 an earlier run stops it before anything is created (cleanup first). It reads no other team's projects or files; it
-lists the teams once, by name, for that leftover check.
+lists the teams once, by name, for that leftover check. It deletes only its team (Penpot deletes the team's project and
+file with it, and keeps them, marked deleted, until its own garbage collection); never a file on its own.
 
 Workloads, serial, through update-file as the editor sends it (transit, with the file's features, revn and vern): 20
 small saves of one shape; one save of a board with 400 shapes; 10 components (main board and one shape each) then 30
 instances; 10 boards given a flex layout, then its direction changed; 5 boards of 40 shapes in one save, then 5 more
 saved one by one; a board growing by 100 shapes in each of 5 saves; then the file reopened (get-file at the last
 revision, get-page with every shape created). The bounds below are fixed and checked before each save; the first
-answer other than 200 stops the workloads and is reported (HTTP status and Penpot's error type and code). It is not a
-load test.
+answer other than 200, or no answer, stops the workloads and is reported (HTTP status and Penpot's error type and
+code). MAX_SECONDS bounds the whole run, samples and reopen included, deletion excepted: it is checked before each save,
+sample and the reopen, and each kubectl call's own timeout is cut to what is left. It is not a load test.
 
 Around each step it reads, from the backend pod: heap used and committed, then heap used after a requested collection
 (jcmd GC.heap_info, GC.run, GC.heap_info; the maximum from VM.flags; never a heap dump, never another jcmd command),
 the collectors' count and time (the backend's own /metrics, jvm_gc_collection_seconds), the container's working set and
 the node's available memory (the kubelet's stats summary). The table it prints holds counts, sizes and durations only:
-no shape name, no content, no address, no credential. The file and team are deleted at the end; if that fails, cleanup.
+no shape name, no content, no address, no credential. The team is deleted at the end; if that fails, cleanup, which
+deletes only recorded teams that the test identity still has under the check's name, and counts one already gone as
+done.
 Environment: KUBECTL (default "kubectl --context doku-lab").
 """
 import datetime
@@ -55,7 +59,7 @@ MAX_CHANGES = 2000             # changes sent, all saves together
 MAX_REQUEST_BYTES = 16 << 20   # bytes sent in update-file requests, all together
 MAX_SAVE_BYTES = 2 << 20       # one update-file request
 MAX_FILE_SHAPES = 2000         # shapes the file holds at the end
-MAX_SECONDS = 900              # the run, sign-in to reopen
+MAX_SECONDS = 900              # the run, sign-in to reopen (deletion excepted)
 PAUSE_SECONDS = 1.0            # between two saves
 MIB = 1 << 20
 
@@ -69,6 +73,22 @@ def restore_module():
 
 R = restore_module()
 Refused = R.Refused
+
+
+class OutOfTime(Refused):
+    """MAX_SECONDS reached."""
+
+
+class Deadline:
+    def __init__(self, clock, seconds):
+        self.clock, self.end = clock, clock() + seconds
+
+    def left(self):
+        return self.end - self.clock()
+
+    def check(self, what):
+        if self.left() <= 0:
+            raise OutOfTime(f"{what}: the time bound ({MAX_SECONDS} s)")
 
 
 # Transit (JSON, uncached), as Penpot's backend reads a request with Content-Type application/transit+json: keywords
@@ -201,8 +221,9 @@ class Probe:
     """The backend pod's memory, read with kubectl (jcmd in the container, the kubelet's stats summary) and its own
     /metrics through the port-forward."""
 
-    def __init__(self, api, kubectl=None):
+    def __init__(self, api, kubectl=None, deadline=None):
         self.api, self.kubectl_cmd = api, shlex.split(kubectl or os.environ.get("KUBECTL") or "kubectl --context doku-lab")
+        self.deadline = deadline
         pods = json.loads(self.kubectl("-n", NAMESPACE, "get", "pods", "-l", SELECTOR, "-o", "json"))["items"]
         running = sorted((p for p in pods if p["status"].get("phase") == "Running"), key=lambda p: p["metadata"]["name"])
         if len(running) != 1:
@@ -217,7 +238,8 @@ class Probe:
         self.max_heap = int(flags.group(1)) if flags else 0
 
     def kubectl(self, *args):
-        result = subprocess.run([*self.kubectl_cmd, *args], capture_output=True, text=True, timeout=120)
+        timeout = 120 if self.deadline is None else max(1, min(120, self.deadline.left()))
+        result = subprocess.run([*self.kubectl_cmd, *args], capture_output=True, text=True, timeout=timeout)
         if result.returncode:
             raise Refused(f"kubectl {args[2] if len(args) > 2 else ''}: exit {result.returncode}")
         return result.stdout
@@ -293,7 +315,7 @@ def sign_in(url):
 
 
 class Owned:
-    """The ids this run created; any other refused before a call that names it."""
+    """The ids this run created; any other refused before a call that names it (the team's projects, the file's read)."""
 
     def __init__(self, state, path):
         self.state, self.path = state, path
@@ -314,60 +336,120 @@ HEAD = ("step", "saves", "changes", "KiB sent", "slowest", "status", "heap MiB",
 
 
 def row(step, saves, changes, sent, slowest, status, sample):
+    if sample is None:
+        return ROW.format(step, saves, changes, f"{sent / 1024:.0f}", f"{slowest:.2f}s", status, *["-"] * 7)
     mib = lambda v: f"{v / MIB:.0f}"
     return ROW.format(step, saves, changes, f"{sent / 1024:.0f}", f"{slowest:.2f}s", status, mib(sample["heap"]),
                       mib(sample["committed"]), mib(sample["after_gc"]), f"{sample['gc_count']:.0f}",
                       f"{sample['gc_seconds']:.1f}", mib(sample["working_set"]), mib(sample["node_available"]))
 
 
+ERRORS = (Refused, OSError, KeyError, ValueError, TypeError, subprocess.TimeoutExpired)
+
+
+def remove_teams(api, state, state_path, known=None):
+    """Deletes the recorded teams one at a time, the state saved after each; Penpot deletes a team's projects and files
+    with it, so no file id is ever deleted on its own. `known` (cleanup): the test identity's teams, id to name; a
+    recorded team not among them is gone already, one under another name is left alone and reported. A team Penpot
+    answers not-found for is gone too. Every error is collected, none raised: the next team is still tried."""
+    problems = []
+    for team_id in list(state["teams"]):
+        try:
+            if known is not None and team_id in known and not known[team_id].startswith(TEAM_PREFIX):
+                problems.append(f"team {team_id}: not a team named {TEAM_PREFIX.strip()!r} of the test identity, left alone")
+                continue
+            if known is None or team_id in known:
+                api.last = {}
+                api.rpc("delete-team", {"id": team_id}, client=CLIENT)
+        except Exception as error:  # every error, a timeout included: reported, and the state still says what is left
+            if not (api.last.get("method") == "delete-team" and str(api.last.get("error", "")).startswith("not-found")):
+                problems.append(f"team {team_id}: {error}")
+                continue
+        state["teams"].remove(team_id)
+        write_state(state_path, state)
+    if not state["teams"] and state["files"]:
+        state["files"] = []
+        write_state(state_path, state)
+    return problems
+
+
 def run(url, state_path, kubectl=None, pause=PAUSE_SECONDS, clock=time.monotonic):
-    started = clock()
+    started, deadline = clock(), Deadline(clock, MAX_SECONDS)
     api = sign_in(url)
-    leftovers = [t for t in api.rpc("get-teams", {}, client=CLIENT) if str(t.get("name", "")).startswith(TEAM_PREFIX)]
+    leftovers = [t for t in api.rpc("get-teams", {}, client=CLIENT) or [] if str(t.get("name", "")).startswith(TEAM_PREFIX)]
     if leftovers:
         raise Refused(f"{len(leftovers)} team(s) named {TEAM_PREFIX.strip()!r} left from an earlier run: make penpot-persistence-cleanup")
-    probe = Probe(api, kubectl)
+    probe = Probe(api, kubectl, deadline)
     owned = Owned({"teams": [], "files": []}, state_path)
     write_state(state_path, owned.state)
     stamp = datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H%M%SZ")
     team = api.rpc("create-team", {"name": TEAM_PREFIX + stamp}, client=CLIENT)
     owned.record("teams", team["id"])
-    ok, report = False, []
+    result, report, notes = {"ok": False, "failed": ""}, [], []
+
+    def fail(text):
+        result["failed"] = result["failed"] or text  # the first failure is the one reported
+
+    def sample(step):
+        """The pod's figures, or None: a failed sample never hides the failure before it."""
+        try:
+            deadline.check(f"{step}: the sample")
+            return probe.sample()
+        except ERRORS as error:
+            notes.append(f"{step}: no sample ({error})")
+            fail(f"{step}: no sample ({error})")
+            return None
+
+    problems = ["not reached"]
     try:
-        projects = api.rpc("get-projects", {"teamId": owned.check("teams", team["id"])}, client=CLIENT)
+        projects = api.rpc("get-projects", {"teamId": owned.check("teams", team["id"])}, client=CLIENT) or []
+        if not projects:
+            raise Refused("get-projects: the new team has no project")
         project = next((p for p in projects if p.get("isDefault")), projects[0])
         created = api.rpc("create-file", {"name": FILE_NAME, "projectId": project["id"]}, client=CLIENT)
         file_id = created["id"]
         owned.record("files", file_id)
         opened = api.rpc("get-file", {"id": owned.check("files", file_id)}, client=CLIENT)
-        page, revn, vern = opened["data"]["pages"][0], opened["revn"], opened.get("vern", 0)
+        pages = (opened.get("data") or {}).get("pages") or []
+        if not pages:
+            raise Refused("get-file: the new file has no page")
+        page, revn, vern = pages[0], opened["revn"], opened.get("vern", 0)
         features = set(opened.get("features") or [])
         plan = Plan(uuid.UUID(page), uuid.UUID(file_id))
         totals = plan.totals()
         if totals["changes"] > MAX_CHANGES or totals["shapes"] > MAX_FILE_SHAPES:
             raise Refused(f"the plan exceeds its bounds: {totals}")
-        session, sent_total, changes_total, failed = uuid.uuid4(), 0, 0, ""
+        session, sent_total, changes_total = uuid.uuid4(), 0, 0
         print(f"backend pod: heap maximum {probe.max_heap / MIB:.0f} MiB (VM.flags); {totals['saves']} saves, "
               f"{totals['changes']} changes, {totals['shapes']} shapes planned")
-        report += [ROW.format(*HEAD), row("before", 0, 0, 0, 0.0, "-", probe.sample())]
+        report += [ROW.format(*HEAD), row("before", 0, 0, 0, 0.0, "-", sample("before"))]
         for name, saves in plan.steps:
-            sent = changes = slowest = 0
-            done, status = 0, 200
+            if result["failed"]:
+                break
+            sent = changes = done = 0
+            slowest, status = 0.0, 200
             for save in saves:
                 body = encode({"id": uuid.UUID(file_id), "session-id": session, "revn": revn, "vern": vern,
                                "features": features, "changes": save})
                 if len(body) > MAX_SAVE_BYTES or sent_total + len(body) > MAX_REQUEST_BYTES:
-                    failed, status = f"{name}: the request bounds ({len(body)} bytes)", "bound"
+                    status = "bound"
+                    fail(f"{name}: the request bounds ({len(body)} bytes in this save, {sent_total + len(body)} in all; "
+                         f"at most {MAX_SAVE_BYTES} and {MAX_REQUEST_BYTES})")
                     break
-                if clock() - started > MAX_SECONDS:
-                    failed, status = f"{name}: the time bound ({MAX_SECONDS} s)", "time"
+                if deadline.left() <= 0:
+                    status = "time"
+                    fail(f"{name}: the time bound ({MAX_SECONDS} s)")
                     break
-                owned.check("files", file_id)
+                api.last = {}
                 try:
-                    answer = api.rpc("update-file", None, body=body, content_type="application/transit+json", client=CLIENT)
+                    answer = api.rpc("update-file", None, body=body, content_type="application/transit+json", client=CLIENT) or {}
                 except Refused:
                     status = api.last.get("status", 0)
-                    failed = f"{name}: update-file HTTP {status} {api.last.get('error', '')}".strip()
+                    fail(f"{name}: update-file HTTP {status} {api.last.get('error', '')}".strip())
+                    break
+                except OSError as error:
+                    status = "none"
+                    fail(f"{name}: update-file: no answer ({type(error).__name__})")
                     break
                 finally:
                     sent, sent_total = sent + len(body), sent_total + len(body)
@@ -375,54 +457,42 @@ def run(url, state_path, kubectl=None, pause=PAUSE_SECONDS, clock=time.monotonic
                 revn = answer.get("revn", revn + 1)
                 changes, changes_total, done = changes + len(save), changes_total + len(save), done + 1
                 time.sleep(pause)
-            report.append(row(name, done, changes, sent, slowest, status, probe.sample()))
-            if failed:
-                break
-        if not failed:
+            report.append(row(name, done, changes, sent, slowest, status, sample(name)))
+        if not result["failed"]:
+            deadline.check("the reopen")
             reopened = api.rpc("get-file", {"id": owned.check("files", file_id)}, client=CLIENT)
             objects = (api.rpc("get-page", {"fileId": file_id, "pageId": page}, client=CLIENT) or {}).get("objects") or {}
             present = sum(str(i) in objects for i in plan.alive)
-            ok = reopened.get("revn") == revn and present == len(plan.alive)
-            failed = "" if ok else (f"reopen: revision {reopened.get('revn')} (saved {revn}), "
-                                    f"{present} of {len(plan.alive)} shapes persisted")
+            result["ok"] = reopened.get("revn") == revn and present == len(plan.alive)
+            if not result["ok"]:
+                fail(f"reopen: revision {reopened.get('revn')} (saved {revn}), {present} of {len(plan.alive)} shapes persisted")
             report.append(f"reopen: revision {reopened.get('revn')} (last save {revn}); {present} of {len(plan.alive)} shapes "
                           f"persisted; {changes_total} changes, {sent_total / 1024:.0f} KiB sent; {clock() - started:.0f} s")
+    except ERRORS as error:
+        fail(str(error) if isinstance(error, Refused) else f"{type(error).__name__}: {error}")
     finally:
-        print("\n".join(report))
-        try:
-            for file_id in list(owned.state["files"]):
-                api.rpc("delete-file", {"id": owned.check("files", file_id)}, client=CLIENT)
-                owned.state["files"].remove(file_id)
-            for team_id in list(owned.state["teams"]):
-                api.rpc("delete-team", {"id": owned.check("teams", team_id)}, client=CLIENT)
-                owned.state["teams"].remove(team_id)
-            write_state(state_path, owned.state)
-            print("the check's file and team are deleted")
-        except Refused as error:
-            write_state(state_path, owned.state)
-            print(f"penpot-persistence-check: removing what it created failed ({error}): make penpot-persistence-cleanup", file=sys.stderr)
-            ok = False
-    if failed:
-        print(f"FAIL {failed}")
-    return 0 if ok else 1
+        print("\n".join(report + notes))
+        if result["failed"]:
+            print(f"FAIL {result['failed']}")
+        problems = remove_teams(api, owned.state, state_path)
+        for problem in problems:
+            print(f"penpot-persistence-check: not removed: {problem}", file=sys.stderr)
+        if problems:
+            print("penpot-persistence-check: what it created is still recorded in the state file: make penpot-persistence-cleanup", file=sys.stderr)
+        else:
+            print("the check's team is deleted, with its project and file")
+    return 0 if result["ok"] and not result["failed"] and not problems else 1
 
 
 def cleanup(url, state_path):
     state = json.loads(Path(state_path).read_text())
     api = sign_in(url)
-    owned = Owned(state, state_path)
-    named = {t["id"] for t in api.rpc("get-teams", {}, client=CLIENT) if str(t.get("name", "")).startswith(TEAM_PREFIX)}
-    for team_id in state["teams"]:
-        if team_id not in named:
-            raise Refused(f"team {team_id}: not a team named {TEAM_PREFIX.strip()!r} of the test identity")
-    for file_id in list(state["files"]):
-        api.rpc("delete-file", {"id": owned.check("files", file_id)}, client=CLIENT)
-        state["files"].remove(file_id)
-        write_state(state_path, state)
-    for team_id in list(state["teams"]):
-        api.rpc("delete-team", {"id": owned.check("teams", team_id)}, client=CLIENT)
-        state["teams"].remove(team_id)
-        write_state(state_path, state)
+    known = {t["id"]: str(t.get("name", "")) for t in api.rpc("get-teams", {}, client=CLIENT) or []}
+    problems = remove_teams(api, state, state_path, known)
+    for problem in problems:
+        print(f"penpot-persistence-cleanup: {problem}", file=sys.stderr)
+    if problems:
+        return 1
     print("removed what the recorded run created")
     return 0
 

@@ -3615,10 +3615,9 @@ PENPOT_RESTORE_INPUTS := PENPOT_SECRET_KEY PENPOT_ASSETS_READ_ACCESS_KEY_ID PENP
   PENPOT_RESTORE_TEST_EMAIL PENPOT_RESTORE_TEST_PASSWORD $(POSTGRESQL_DRILL_SECRETS)
 # The persistence check (#758, scripts/penpot-persistence-check.py): bounded saves on the live instance, in a team and a
 # file it creates and deletes, as the test identity (PENPOT_RESTORE_TEST_EMAIL, PENPOT_RESTORE_TEST_PASSWORD), through a
-# port-forward to the backend's Service (its API and /metrics); what it created is recorded in the state file.
-PENPOT_PERSISTENCE_PORT ?= 9002
+# port-forward to the backend's Service (its API and /metrics) on a local port kubectl chooses and holds
+# (scripts/penpot-persistence-forward.sh); what it created is recorded in the state file.
 PENPOT_PERSISTENCE_STATE := .local/penpot-persistence/state.json
-PENPOT_PERSISTENCE := $(VENV)/bin/python scripts/penpot-persistence-check.py
 
 .PHONY: penpot-check penpot-render penpot-secrets-init penpot-secrets penpot-compat penpot-compat-drop penpot-deploy penpot-admin penpot-status penpot-restore-exercise penpot-restore-cleanup penpot-assets-copy-init penpot-persistence-check penpot-persistence-cleanup
 
@@ -3884,20 +3883,14 @@ penpot-persistence-check:
 	@test "$(PENPOT_PERSISTENCE_APPROVED)" = yes || (echo "Approve the persistence check (a team and file of its own on the live Penpot, deleted at the end; a full collection in the backend around each step) with PENPOT_PERSISTENCE_APPROVED=yes" >&2; exit 1)
 	@test -n "$${PENPOT_RESTORE_TEST_EMAIL:-}" -a -n "$${PENPOT_RESTORE_TEST_PASSWORD:-}" || { echo "Set PENPOT_RESTORE_TEST_EMAIL and PENPOT_RESTORE_TEST_PASSWORD (the test identity)" >&2; exit 1; }
 	@if [ ! -x "$(VENV)/bin/python" ]; then $(MAKE) setup-controller; fi
-	@mkdir -p .local/penpot-persistence; \
-	  kubectl --context doku-lab -n penpot port-forward service/penpot-backend $(PENPOT_PERSISTENCE_PORT):6060 >/dev/null 2>&1 & pf=$$!; \
-	  trap 'kill $$pf 2>/dev/null' EXIT; \
-	  for i in $$(seq 1 30); do curl -sS --max-time 2 -o /dev/null "http://localhost:$(PENPOT_PERSISTENCE_PORT)/readyz" 2>/dev/null && break; sleep 1; done; \
-	  $(PENPOT_PERSISTENCE) run "http://localhost:$(PENPOT_PERSISTENCE_PORT)" $(PENPOT_PERSISTENCE_STATE)
+	@mkdir -p .local/penpot-persistence
+	@scripts/penpot-persistence-forward.sh $(VENV)/bin/python run $(PENPOT_PERSISTENCE_STATE)
 
 # Deletes the team and file a run recorded in the state file and could not delete itself; nothing else.
 penpot-persistence-cleanup:
 	@test "$(PENPOT_PERSISTENCE_APPROVED)" = yes || (echo "Approve deleting the persistence check's leftovers with PENPOT_PERSISTENCE_APPROVED=yes" >&2; exit 1)
 	@test -f $(PENPOT_PERSISTENCE_STATE) || { echo "No state file $(PENPOT_PERSISTENCE_STATE): a team named persistence-check without one is deleted by hand" >&2; exit 1; }
-	@kubectl --context doku-lab -n penpot port-forward service/penpot-backend $(PENPOT_PERSISTENCE_PORT):6060 >/dev/null 2>&1 & pf=$$!; \
-	  trap 'kill $$pf 2>/dev/null' EXIT; \
-	  for i in $$(seq 1 30); do curl -sS --max-time 2 -o /dev/null "http://localhost:$(PENPOT_PERSISTENCE_PORT)/readyz" 2>/dev/null && break; sleep 1; done; \
-	  $(PENPOT_PERSISTENCE) cleanup "http://localhost:$(PENPOT_PERSISTENCE_PORT)" $(PENPOT_PERSISTENCE_STATE)
+	@scripts/penpot-persistence-forward.sh $(VENV)/bin/python cleanup $(PENPOT_PERSISTENCE_STATE)
 
 # Writes the Secrets, then hands Penpot to Argo CD and waits until it is in sync and healthy. Refuses before writing
 # anything unless Argo CD's project allows the chart repository and the namespace (make argocd-access). Run only after

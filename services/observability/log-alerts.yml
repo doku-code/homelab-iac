@@ -44,11 +44,11 @@ groups:
         annotations:
           summary: "{{ $labels.job }} {{ $labels.instance }}{{ $labels.namespace }} sends log lines that did not go through the current redaction (docs/guides/tracing-a-failed-request.md, Rollout: the redaction alone)"
           description: "job=journal: instance is the host. job=pods: there is no instance label; namespace names where the lines come from (the k3s collector runs one redaction for all of them)."
-  # Penpot (#758, after #754): what the metrics cannot say. The backend's java.lang.OutOfMemoryError (the JVM's heap is
-  # full: the failure of #754, update-file answering 500 while the container keeps running), and a save that failed:
-  # the MCP server's "Changes could not be saved" and the backend's error log (logger app.http.errors) naming
-  # update-file. Penpot 2.20.0 records no HTTP status per method in /metrics, hence the logs. tests/observability.py
-  # checks the patterns on sample lines.
+  # Penpot (#758, after #754): what the metrics cannot say. Penpot 2.20.0 records no HTTP status per method in /metrics,
+  # hence the logs, written for the line shapes #754's diagnosis read in Loki: the backend logs its 500s as logger
+  # app.http.errors with hint="unexpected error" and the exception on later lines (java.lang.OutOfMemoryError: Java
+  # heap space), without the method's name; the MCP server logs "Changes could not be saved" with update-file and
+  # :status 500 on one line. tests/observability.py checks the patterns on lines of those shapes.
   - name: penpot
     rules:
       - alert: PenpotBackendOutOfMemory
@@ -56,13 +56,18 @@ groups:
         labels: {severity: critical}
         annotations:
           summary: "Penpot's backend logged an OutOfMemoryError in the last 10 minutes: its JVM heap is full and saves fail with HTTP 500 (docs/guides/penpot.md, Memory: heap or container)"
-      - alert: PenpotSaveFailed
-        expr: >-
-          sum(count_over_time({namespace="penpot", container=~"penpot-backend|penpot-mcp"}
-          |~ "Changes could not be saved|app\\.http\\.errors.*update-file" [10m])) > 0
+      # Any request the backend failed with an unexpected error (a 500): a save from the editor fails this way and is
+      # logged nowhere else; the line does not say which method.
+      - alert: PenpotBackendUnexpectedError
+        expr: 'sum(count_over_time({namespace="penpot", container="penpot-backend"} |= "app.http.errors" |= "unexpected error" [10m])) > 0'
         labels: {severity: warning}
         annotations:
-          summary: "A Penpot save (update-file) failed in the last 10 minutes: the backend's error log or the MCP server's report (kubectl -n penpot logs deploy/penpot-backend; PenpotBackendOutOfMemory when it is the heap)"
+          summary: "Penpot's backend answered a request with an unexpected error (HTTP 500) in the last 10 minutes; a save in the editor fails this way (kubectl -n penpot logs deploy/penpot-backend; PenpotBackendOutOfMemory as well when it is the heap)"
+      - alert: PenpotSaveFailed
+        expr: 'sum(count_over_time({namespace="penpot", container="penpot-mcp"} |= "Changes could not be saved" [10m])) > 0'
+        labels: {severity: warning}
+        annotations:
+          summary: "A save (update-file) of an agent's design session failed in the last 10 minutes, as the MCP server reports it (kubectl -n penpot logs deploy/penpot-mcp; PenpotBackendUnexpectedError or PenpotBackendOutOfMemory for the backend's side)"
   # The return to the preferred node (#544, services/scheduling/descheduler.yaml). The descheduler logs each eviction
   # as `"Evicted pod" pod="<namespace>/<pod>" ... strategy="RemovePodsViolatingNodeAffinity" node="<from>"` (klog, level
   # 1). The workload is the pod's name without the ReplicaSet and pod suffixes. The legitimate maximum is two moves per

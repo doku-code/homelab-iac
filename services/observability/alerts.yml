@@ -975,8 +975,8 @@ groups:
       # The backend's memory (#758, after #754): two different failures. The JVM's heap (-Xmx, inside the container)
       # runs out first: OutOfMemoryError, update-file answers 500, the container keeps running (PenpotHeapAfterGCHigh
       # here, PenpotBackendOutOfMemory in log-alerts.yml). The container's memory (the heap plus metaspace, threads,
-      # buffers) reaching its limit is the kernel's kill and a restart (PenpotBackendNearMemoryLimit,
-      # PenpotBackendRestarted; ContainerOomKilled counts it too). The floor of heap used over 15 minutes is what the
+      # buffers) reaching its limit is the kernel's kill and a restart (PenpotBackendNearMemoryLimit here; the restart
+      # itself is PodContainerRestarted with its reason, OOMKilled, and ContainerOomKilled). The floor of heap used over 15 minutes is what the
       # collections could not free: the live data, whatever the collector (the use after each pool's last collection,
       # jvm_memory_pool_collection_used_bytes, is on the dashboard). docs/guides/penpot.md, "Memory: heap or container".
       - alert: PenpotHeapAfterGCHigh
@@ -997,11 +997,6 @@ groups:
         for: 15m
         labels: {severity: warning}
         annotations: {summary: "Penpot's backend is held back by its processor limit in {{ $value | humanize }} periods a second (of ten): saves and collections slow down; long collection pauses show on the dashboard (Penpot backend)"}
-      - alert: PenpotBackendRestarted
-        expr: 'increase_prometheus(kube_pod_container_status_restarts_total{namespace="penpot",container="penpot-backend"}[15m]) > 0'
-        for: 0m
-        labels: {severity: warning}
-        annotations: {summary: "Penpot's backend container restarted in the last 15 minutes: OOMKilled as its last state is the container's limit (kubectl -n penpot describe pod), an exit after OutOfMemoryError in its log is the heap"}
       # The copy of the assets on backup-pool (#685, services/penpot/assets-backup.yaml; docs/guides/penpot.md "Backup and
       # recovery"), from kube-state-metrics' series of its two CronJobs. A run that fails (a refused source, an export
       # that does not mount, a full quota, Garage away) leaves the last success behind: three hourly schedules is stale.
