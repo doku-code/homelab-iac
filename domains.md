@@ -21,11 +21,11 @@ editor: markdown
 | [Kubernetes and GitOps](/domains/kubernetes) | The k3s cluster and what Argo CD keeps in it. | 26 |
 | [Platform services](/domains/services) | The services people use and how each is integrated. | 54 |
 | [Databases and data services](/domains/data-services) | The shared PostgreSQL, caches and brokers. | 20 |
-| [Garage object storage](/domains/garage) | The S3-compatible object store and its buckets. | 15 |
-| [Backup and recovery](/domains/recovery) | Backups, the recovery bundle and how the platform comes back after a loss. | 23 |
+| [Garage object storage](/domains/garage) | The S3-compatible object store and its buckets. | 16 |
+| [Backup and recovery](/domains/recovery) | Backups, the recovery bundle and how the platform comes back after a loss. | 24 |
 | [Forgejo and CI/CD](/domains/forgejo) | The source of truth, its workflows, runners and checks. | 29 |
 | [Work tracking and orchestration](/domains/plane) | OpenProject, the retired Plane, and how the agents of the program are coordinated. | 28 |
-| [SDK catalog and interfaces](/domains/sdk) | The DokuLab repositories and packages, and the external interfaces used. | 62 |
+| [SDK catalog and interfaces](/domains/sdk) | The DokuLab repositories and packages, and the external interfaces used. | 63 |
 | [Procedures](/domains/procedures) | How to do things: the guides and the day-to-day operations. | 44 |
 | [Troubleshooting](/domains/troubleshooting) | Known issues, investigations and what they found. | 20 |
 | [Security and access](/domains/security) | Sign-in, secrets, credentials and who may do what. | 39 |

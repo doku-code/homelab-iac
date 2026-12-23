@@ -10,13 +10,13 @@ tags:
 - truenas
 - data-services
 editor: markdown
-date: '2026-12-22T00:00:00.000Z'
+date: '2026-12-23T00:00:00.000Z'
 dateCreated: '2026-12-04T00:00:00.000Z'
 ---
 
 # Garage
 
-> **ID:** GUIDE-garage · **Type:** guide · **Status:** current · **Updated:** 2026-12-22 · **Source:** Homelab/homelab-iac · commit [04ff2041de27](https://git.doku-lab.net/Homelab/homelab-iac/src/commit/04ff2041de2762e56576537967441dbcf692838c/docs/guides/garage.md) · `docs/guides/garage.md` · [on main](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/docs/guides/garage.md)
+> **ID:** GUIDE-garage · **Type:** guide · **Status:** current · **Updated:** 2026-12-23 · **Source:** Homelab/homelab-iac · commit [fa5540f8fb27](https://git.doku-lab.net/Homelab/homelab-iac/src/commit/fa5540f8fb27f2a7f84f0bdff158834d6dd5a1da/docs/guides/garage.md) · `docs/guides/garage.md` · [on main](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/docs/guides/garage.md)
 >
 > **Related:** [Garage web admin 0.2.2 behind forward authentication](/docs/reference/external/garage-web-admin-0-2-2-behind-forward-authentication) · [ADR-017: Authentik is the single sign-on of the platform, declared in Git, never a bootstrap dependency](/docs/decisions/adr-017-authentik-is-the-single-sign-on-of-the-platform-declared-in) · [TASK-101 — Garage for people: the native administration interface at garage.doku-lab.net and an S3 object browser at storage.doku-lab.net behind Authentik](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/tasks/TASK-101-garage-for-people-the-native-administration-interface-at-gar.md) · [TASK-068 — Garage on TrueNAS: s3.doku-lab.net, scoped buckets and keys, compatibility and negative-access tests](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/tasks/TASK-068-garage-on-truenas-s3-doku-lab-net-scoped-buckets-and-keys-co.md) · [TASK-065 — Storage foundation on backup-pool: datasets, zvols and quotas as code, capacity monitoring](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/tasks/TASK-065-storage-foundation-on-backup-pool-datasets-zvols-and-quotas.md) · [TASK-070 — Backup and recovery integration: PostgreSQL, Plane, Forgejo, Phase, Authentik, Vaultwarden, NetBox, state](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/tasks/TASK-070-backup-and-recovery-integration-postgresql-plane-forgejo-pha.md) · [TASK-071 — Object-storage consolidation: Plane's bundled MinIO and other S3 consumers move to Garage](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/tasks/TASK-071-object-storage-consolidation-plane-s-bundled-minio-and-other.md) · [ADR-023: data services — PostgreSQL first, Garage for S3, central caches and brokers, explicit exceptions](/docs/decisions/adr-023-data-services-postgresql-first-on-the-shared-cluster-garage) · [ADR-020: recovery-critical services on their own guests outside k3s, behind an edge proxy pair](/docs/decisions/adr-020-recovery-critical-services-run-on-their-own-guests-outside-k) · [ADR-004: Secrets — Phase at runtime, SOPS + age for bootstrap](/docs/decisions/adr-004-secrets-phase-runtime-sops-bootstrap) · [Garage v2 admin API](/docs/reference/external/garage-v2-admin-api) · [TrueNAS 25.10 periodic snapshot and replication tasks](/docs/reference/external/truenas-25-10-periodic-snapshot-and-replication-tasks) · [Plane 1.5.1 on an external S3 store, and Garage v2.6.0's S3 API](/docs/reference/external/plane-1-5-1-external-s3-and-garage-s3-api) · [Plane Community Edition on k3s](/docs/guides/plane) · [Data services: inventory and consolidation](/docs/architecture/data-services) · [TrueNAS: metrics, alerts, apps and storage as files](/docs/guides/truenas-metrics-alerts-and-apps-as-files) · [Adding a service](/docs/guides/adding-a-service)
 
@@ -654,8 +654,13 @@ step's output on the work package.
   Rolling the whole of `fast-pool/garage` back brings **every** bucket back and is the operator's decision. Before it,
   follow "Before a rollback" above, or the replica loses its newer copies.
 - **Corrupted metadata** (after a power cut): stop the app; in `/mnt/fast-pool/garage/meta` move `db.lmdb` to
-  `db.lmdb.bak`; copy the newest complete directory of `/mnt/fast-pool/garage/metadata-snapshots` to `db.lmdb`
-  (`scripts/garage-restore.py pick-metadata <that directory> lmdb` names it, run as uid 568); start the app;
+  `db.lmdb.bak`. A snapshot of Garage 2.6 is a directory named by its UTC time holding **one file**, `db.lmdb` (a
+  compacted copy of the database), while the live `db.lmdb` is a directory with `data.mdb` inside. So, as uid 568:
+  `mkdir db.lmdb`, then copy `/mnt/fast-pool/garage/metadata-snapshots/<time>/db.lmdb` to `db.lmdb/data.mdb`
+  (`scripts/garage-restore.py pick-metadata /mnt/fast-pool/garage/metadata-snapshots lmdb` names the newest complete
+  `<time>`). Garage's recovery page shows `cp -r snapshots/<time> db.lmdb`, which does not fit what 2.6 writes: it
+  would give `db.lmdb/db.lmdb`, not the `data.mdb` Garage opens
+  ([reference](/docs/reference/external/garage-2-6-metadata-snapshots-layout-and-restore)). Start the app;
   in its shell `garage repair -a --yes tables`. Objects written after that snapshot are lost (one node: nothing to
   resync from). Then `make garage-selftest`. An extra snapshot on demand, before an upgrade or a repair (with
   `GARAGE_ADMIN_TOKEN` from `/garage` in the environment; it prints a JSON object whose `error` map is empty):
