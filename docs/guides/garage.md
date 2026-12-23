@@ -1,6 +1,6 @@
 ---
 title: Garage
-description: 'The central S3 service on TrueNAS: deployment checklist, adding a consumer, ZFS snapshots and the replica on backup-pool, restore exercise, recovery, path vs virtual-host style'
+description: 'The central S3 service on TrueNAS: administration interface behind Authentik, deployment, consumers, ZFS snapshots and replica, restore exercise, recovery, addressing style'
 published: true
 tags:
 - guide
@@ -16,9 +16,9 @@ dateCreated: '2026-12-04T00:00:00.000Z'
 
 # Garage
 
-> **ID:** GUIDE-garage · **Type:** guide · **Status:** current · **Updated:** 2026-12-22 · **Source:** Homelab/homelab-iac · commit [5721abac0ddc](https://git.doku-lab.net/Homelab/homelab-iac/src/commit/5721abac0ddc4280864e1b047f9dbee2021d9060/docs/guides/garage.md) · `docs/guides/garage.md` · [on main](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/docs/guides/garage.md)
+> **ID:** GUIDE-garage · **Type:** guide · **Status:** current · **Updated:** 2026-12-22 · **Source:** Homelab/homelab-iac · commit [c79f0c009d6d](https://git.doku-lab.net/Homelab/homelab-iac/src/commit/c79f0c009d6db21a5c0ed3c087193f8da5ed968e/docs/guides/garage.md) · `docs/guides/garage.md` · [on main](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/docs/guides/garage.md)
 >
-> **Related:** [TASK-068 — Garage on TrueNAS: s3.doku-lab.net, scoped buckets and keys, compatibility and negative-access tests](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/tasks/TASK-068-garage-on-truenas-s3-doku-lab-net-scoped-buckets-and-keys-co.md) · [TASK-065 — Storage foundation on backup-pool: datasets, zvols and quotas as code, capacity monitoring](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/tasks/TASK-065-storage-foundation-on-backup-pool-datasets-zvols-and-quotas.md) · [TASK-070 — Backup and recovery integration: PostgreSQL, Plane, Forgejo, Phase, Authentik, Vaultwarden, NetBox, state](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/tasks/TASK-070-backup-and-recovery-integration-postgresql-plane-forgejo-pha.md) · [TASK-071 — Object-storage consolidation: Plane's bundled MinIO and other S3 consumers move to Garage](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/tasks/TASK-071-object-storage-consolidation-plane-s-bundled-minio-and-other.md) · [ADR-023: data services — PostgreSQL first, Garage for S3, central caches and brokers, explicit exceptions](/docs/decisions/adr-023-data-services-postgresql-first-on-the-shared-cluster-garage) · [ADR-020: recovery-critical services on their own guests outside k3s, behind an edge proxy pair](/docs/decisions/adr-020-recovery-critical-services-run-on-their-own-guests-outside-k) · [ADR-004: Secrets — Phase at runtime, SOPS + age for bootstrap](/docs/decisions/adr-004-secrets-phase-runtime-sops-bootstrap) · [Garage v2 admin API](/docs/reference/external/garage-v2-admin-api) · [TrueNAS 25.10 periodic snapshot and replication tasks](/docs/reference/external/truenas-25-10-periodic-snapshot-and-replication-tasks) · [Plane 1.5.1 on an external S3 store, and Garage v2.6.0's S3 API](/docs/reference/external/plane-1-5-1-external-s3-and-garage-s3-api) · [Plane Community Edition on k3s](/docs/guides/plane) · [Data services: inventory and consolidation](/docs/architecture/data-services) · [TrueNAS: metrics, alerts, apps and storage as files](/docs/guides/truenas-metrics-alerts-and-apps-as-files) · [Adding a service](/docs/guides/adding-a-service)
+> **Related:** [Garage web admin 0.2.2 behind forward authentication](/docs/reference/external/garage-web-admin-0-2-2-behind-forward-authentication) · [ADR-017: Authentik is the single sign-on of the platform, declared in Git, never a bootstrap dependency](/docs/decisions/adr-017-authentik-is-the-single-sign-on-of-the-platform-declared-in) · [TASK-101 — Garage for people: the native administration interface at garage.doku-lab.net and an S3 object browser at storage.doku-lab.net behind Authentik](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/tasks/TASK-101-garage-for-people-the-native-administration-interface-at-gar.md) · [TASK-068 — Garage on TrueNAS: s3.doku-lab.net, scoped buckets and keys, compatibility and negative-access tests](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/tasks/TASK-068-garage-on-truenas-s3-doku-lab-net-scoped-buckets-and-keys-co.md) · [TASK-065 — Storage foundation on backup-pool: datasets, zvols and quotas as code, capacity monitoring](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/tasks/TASK-065-storage-foundation-on-backup-pool-datasets-zvols-and-quotas.md) · [TASK-070 — Backup and recovery integration: PostgreSQL, Plane, Forgejo, Phase, Authentik, Vaultwarden, NetBox, state](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/tasks/TASK-070-backup-and-recovery-integration-postgresql-plane-forgejo-pha.md) · [TASK-071 — Object-storage consolidation: Plane's bundled MinIO and other S3 consumers move to Garage](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/tasks/TASK-071-object-storage-consolidation-plane-s-bundled-minio-and-other.md) · [ADR-023: data services — PostgreSQL first, Garage for S3, central caches and brokers, explicit exceptions](/docs/decisions/adr-023-data-services-postgresql-first-on-the-shared-cluster-garage) · [ADR-020: recovery-critical services on their own guests outside k3s, behind an edge proxy pair](/docs/decisions/adr-020-recovery-critical-services-run-on-their-own-guests-outside-k) · [ADR-004: Secrets — Phase at runtime, SOPS + age for bootstrap](/docs/decisions/adr-004-secrets-phase-runtime-sops-bootstrap) · [Garage v2 admin API](/docs/reference/external/garage-v2-admin-api) · [TrueNAS 25.10 periodic snapshot and replication tasks](/docs/reference/external/truenas-25-10-periodic-snapshot-and-replication-tasks) · [Plane 1.5.1 on an external S3 store, and Garage v2.6.0's S3 API](/docs/reference/external/plane-1-5-1-external-s3-and-garage-s3-api) · [Plane Community Edition on k3s](/docs/guides/plane) · [Data services: inventory and consolidation](/docs/architecture/data-services) · [TrueNAS: metrics, alerts, apps and storage as files](/docs/guides/truenas-metrics-alerts-and-apps-as-files) · [Adding a service](/docs/guides/adding-a-service)
 
 Garage is DokuLab's one S3 service ([ADR-023](/docs/decisions/adr-023-data-services-postgresql-first-on-the-shared-cluster-garage)):
 the TrueNAS community catalog app (catalog 1.3.0, Garage v2.6.0) on the NAS, described in
@@ -37,7 +37,7 @@ API reference: [REF-garage-v2-admin-api](/docs/reference/external/garage-v2-admi
 | Metadata snapshots | `/mnt/fast-pool/garage/metadata-snapshots` (quota 1 GiB, #720; before: the app's volume in `fast-pool/ix-apps`) | Garage keeps the last two; inside the recursive ZFS snapshot of `fast-pool/garage`, so they travel to `backup-pool` with the rest |
 | Configuration file | the app's volume `config` | rewritten from the form at every start |
 | S3 API | port 30188 on 192.168.0.13 only, `https://s3.doku-lab.net` through the edge pair (LAN only) | path style, region `garage` |
-| Admin API | `http://192.168.0.13:30190`, bound to that address only, **not routed** | `/health`, `/metrics` (token), `scripts/garage-buckets.py` |
+| Admin API | `http://192.168.0.13:30190`, bound to that address only; through a name only for the interface: `https://garage.doku-lab.net` (LAN only, behind Authentik, its paths only) | `/health`, `/metrics` (token), `scripts/garage-buckets.py` at the address; the [administration interface](#administration-interface) at the name |
 | RPC, website endpoint | not published (`bind_mode: exposed`) | one node talks to no other; no anonymous website |
 
 Secrets (Phase): `/garage` holds `GARAGE_RPC_SECRET` (64 hex characters), `GARAGE_ADMIN_TOKEN`, the master
@@ -55,7 +55,10 @@ website endpoint are not published. What stays reachable from 192.168.0.0/24 wit
   NAS, and TrueNAS's app networking offers no source restriction; a client on the LAN gains nothing over
   `s3.doku-lab.net`, which is LAN-only as well.
 - **Admin API, port 30190**: every endpoint needs the admin token, `/metrics` its own token; only `/health`
-  answers without one (`200` or `503`, no data). Accepted: the Homepage card and the blackbox probe read it.
+  answers without one (`200` or `503`, no data). Accepted: the Homepage card and the blackbox probe read it. The
+  name `garage.doku-lab.net` adds a second way in, behind Authentik: through it, a person with the token reaches the
+  administrative endpoints listed under "Administration interface", destructive ones included. The port itself stays
+  reachable on the LAN with the token, so the edge's filter is defense in depth, not the boundary; the token is.
 
 ## Client settings
 
@@ -72,6 +75,130 @@ keys       the consumer's own, from its store path
 (`ansible/vars/edge.yml` matches exact names today; `tests/edge.py` would need a wildcard form); and a certificate
 for `*.s3.doku-lab.net` (the edge's certificate covers `*.doku-lab.net` only, and a wildcard covers one label).
 Enable it only for a consumer that cannot do path style.
+
+## Administration interface
+
+`https://garage.doku-lab.net` (#777) opens Garage's own web interface: web admin 0.2.2, built into Garage 2.6.0 and
+served by the admin port under `/ui/`. It is reachable from the LAN only, behind Authentik, and open to
+`homelab-admins`. The path: the LAN's DNS answers the edge pair (192.168.0.21); the edge pair's site `garage` in
+[`ansible/vars/edge.yml`](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/ansible/vars/edge.yml) asks Authentik's embedded outpost (forward authentication,
+[`homelab-garage.yaml`](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/services/authentik/blueprints/homelab-garage.yaml)), then forwards to
+`192.168.0.13:30190`. Machines never use the name: `scripts/garage-buckets.py`, the metrics scrape and the
+Homepage status line keep the admin port's own address and their tokens, so they never meet a sign-in.
+
+**What the name serves.** Only what the interface loads and calls:
+
+- the interface itself: `/` (Garage redirects it to `/ui/`), `/favicon.ico`, `/favicon.svg` and `/ui/…`;
+- the 38 admin API endpoints `/v2/<Endpoint>` that its code calls.
+
+Those 38 endpoints are **Garage's administrative surface, destructive and secret-returning operations included**:
+deleting buckets, keys and admin tokens; creating keys and admin tokens; reading a key's information with its secret
+(`GetKeyInfo` with `showSecretKey`); changing and applying the cluster layout; connecting nodes; launching repairs;
+setting worker variables. With the token, a person at `garage.doku-lab.net` can do all of that.
+
+Everything else answers 404 at the edge: `/metrics`, `/health`, `/check`, `/v1/…`, and the 10 v2 endpoints the
+interface never calls (`InspectObject`, `ImportKey`, `GetBlockInfo`, `ListBlockErrors`, `PurgeBlocks`,
+`RetryBlockResync`, `GetWorkerInfo`, `ListBucketsInfo`, `ListKeysInfo`, `RevertClusterLayout`). Leaving them out
+narrows little: the path list keeps the machine endpoints off the name and follows the interface. It does not limit
+what an administrator can do.
+
+The API endpoints have to be routed. The build embedded in Garage fixes the interface's API address to its own
+(`VITE_API_HOST=/`, `VITE_FORCE_API_HOST=TRUE` in the web admin's `.env.integrated`): it calls `/v2/…` on the same
+name. With `/ui/` alone, the page would load but its sign-in could not succeed.
+
+The list was read from the web admin's source (tag v0.2.2: every `client.GET`/`client.POST` in `src/`). It is
+recorded in `tests/edge.py` (`GARAGE_WEBADMIN_CALLS`), which fails when the Garage app's catalog version changes, so
+each upgrade reads the list again. The test also evaluates the rendered rule: the interface's paths match, the
+others do not.
+
+**How the interface authenticates to the admin API.** It has no accounts of its own. Its sign-in page asks for a
+Garage **admin token**. It keeps the token in the browser's local storage (key `authenticated`, until *Log out*) and
+sends it as `Authorization: Bearer …` with every API call. So yes: a person needs an admin token in the browser.
+Authentik does not replace it: Authentik decides who may reach the page at all, and Garage still checks the token on
+every call (`make sso-check SSO_APPLICATIONS=garage` proves both from the sign-in alone: without a token, Garage itself
+answers the API with 403).
+
+The token never reaches Authentik: the edge sends the outpost only the request's `Cookie` header
+(`authRequestHeaders: [Cookie]`; Traefik then adds its own `X-Forwarded-*`). Without that filter, a request without
+an Authentik session would carry the `Authorization` header to the outpost, which submits any Bearer token it receives
+to Authentik's token introspection (its `checkAuth`, release 2026.8.5). The provider's `intercept_header_auth` does not
+prevent that: it only answers 401 instead of a redirect.
+
+**Getting the token without leaving a copy.** Today the only token is `GARAGE_ADMIN_TOKEN` in the store path
+`/garage`, with every right.
+
+1. Open the Phase Console (`https://phase.doku-lab.net`): the app's environment, path `/garage`.
+2. Reveal `GARAGE_ADMIN_TOKEN` and copy it.
+3. Paste it into the interface's *Admin token* field. It never goes into a URL, a terminal command (shell history), a
+   file or a ticket.
+4. *Log out* when done, on every browser: that empties the local storage.
+
+**The custody risk.** The token pasted there is the master admin token: every right, no expiry. The interface keeps
+it in the browser's local storage until *Log out*, readable by any script running in the page. Whoever obtains it
+gets the whole admin API, from any host on the LAN, port 30190, without Authentik. That API includes reading the
+consumers' S3 secret keys (`GetKeyInfo`). Ways to lose it:
+
+- a forgotten *Log out*;
+- a browser profile that is synchronized or compromised;
+- a script injected into the interface (a flaw in web admin 0.2.2 or in what it loads).
+
+Authentik does not reduce that risk. It decides who reaches the page; it does not protect a token already in a
+browser.
+
+A token for the interface only, scoped and expiring, would reduce it. That is a change to Garage's tokens, so it is
+the operator's decision: the lead opens a decision work package for it. This change creates no token. Until then,
+sign in only from the operator's own browser and log out after each use.
+
+**Browsing objects: no.** For each bucket, the interface shows:
+
+- the object count and size;
+- quotas, aliases, keys and their permissions;
+- the website setting;
+- the cleanup of incomplete uploads.
+
+There is no object listing, preview, upload or download. Garage's admin API has no listing endpoint either:
+`InspectObject` reads the metadata of one named key, and the interface does not call it. Sources: the web admin's
+pages (`src/pages/buckets`, v0.2.2) and the admin API's description (`garage-admin-v2.json`), summarized in
+[REF-garage-web-admin-0-2-2-behind-forward-authentication](/docs/reference/external/garage-web-admin-0-2-2-behind-forward-authentication).
+An S3 object browser (StorageUI was evaluated for TASK-101) may be added later behind Authentik with read-only keys
+of its own; the operator left it out on 2026-12-16.
+
+### Deploying it (the lead)
+
+Nothing here was applied. In this order:
+
+1. **Authentik**: the blueprint `homelab-garage.yaml` and the outpost's provider list:
+   `scripts/secrets.py run /authentik /postgresql -- make authentik-deploy AUTHENTIK_DEPLOY_APPROVED=yes`.
+   Check: Authentik's admin interface lists the application *Garage*, and the embedded outpost serves the provider
+   `garage`.
+2. **Edge pair**: the site `garage` and the middleware `authentik` (the routes reload without a restart):
+   `scripts/secrets.py run /ingress -- make edge-configure EDGE_CONFIGURE_APPROVED=yes` (a dry run first:
+   `EDGE_ANSIBLE_ARGS=--check`). Check from a LAN address, before DNS:
+   - `curl -s -o /dev/null -w '%{http_code} %{redirect_url}\n' --resolve garage.doku-lab.net:443:192.168.0.21 https://garage.doku-lab.net/ui/`
+     → `302` to Authentik;
+   - the same for `/metrics` and `/health` → `404`.
+3. **DNS**: `scripts/secrets.py run /dns -- make dns-configure-plan`, then
+   `scripts/secrets.py run /dns -- make dns-configure DNS_CONFIGURE_APPROVED=yes`. Check:
+   `dig +short garage.doku-lab.net @192.168.0.20` → `192.168.0.21`.
+4. **Homepage**: the card follows `main` through Argo CD (application `homepage`). Check: the *Garage* card opens
+   `https://garage.doku-lab.net`; its status line is unchanged.
+5. **Probes**: the access probe and the DNS probe for the name arrive with
+   `make observability-configure OBSERVABILITY_CONFIGURE_APPROVED=yes` (store paths as its comment says). Check: the
+   accessibility dashboard shows `garage.doku-lab.net` as declared (`sign-in`).
+6. **Sign-in check**: `scripts/secrets.py run /authentik -- make sso-check SSO_APPLICATIONS=garage` →
+   - the page answers 200 once signed in;
+   - the API without a token answers 403 (Garage's own refusal);
+   - `/metrics` and `/health` answer 404.
+7. **The operator**: open `https://garage.doku-lab.net`, sign in at Authentik, paste the admin token (above); the
+   cluster overview appears.
+
+Rollback:
+
+1. Remove the site `garage` from `ansible/vars/edge.yml` and its answer from `ansible/vars/dns.yml`.
+2. Rerun `edge-configure` and `dns-configure`.
+3. Point the card back at the guide.
+
+The Authentik application can stay: it serves nothing without the route.
 
 ## Deployment checklist (the lead, at the workstation)
 
@@ -597,4 +724,4 @@ values: the consumers' S3 keys live in the metadata and keep working.
 - `make truenas-check`: the install path on a fake TrueNAS session (owner of the host paths against `run_as`, an
   installation run alone) and the values against the catalog's form; `make truenas-storage-check`: the owner.
 - `make garage-buckets-check`: `tests/garage.py`, fake admin API and fake S3 (signatures checked).
-- `.venv/bin/python tests/edge.py`, `tests/service-integration.py`, `tests/data-services.py`, `tests/observability.py`.
+- `.venv/bin/python tests/edge.py` (the interface's route: forward authentication, the exact path set), `tests/authentik.py`, `tests/access.py`, `tests/service-integration.py`, `tests/data-services.py`, `tests/observability.py`.
