@@ -402,7 +402,10 @@ def test_check():
                  "PASS database and repositories on disk agree: 2 rows, 2 repositories and 1 wikis on disk",
                  "RECOVERY database and files of the night (repositories both ways; LFS objects and attachments: the sampled ones): restored"):
         assert line in out, (line, out)
-    assert results == {"repositories": [{"id": 11, "head": "e" * 40, "count": 7}, {"id": 12, "head": None, "count": None}]}
+    assert results == {"repositories": [{"id": 11, "head": "e" * 40, "count": 7}, {"id": 12, "head": None, "count": None}],
+                       "recovery": {kind: "restored" for kind in results["recovery"]}} and len(results["recovery"]) == 8, results
+    assert quiet(restore.results_ok, write_json(results))[1].strip() == \
+        "forgejo-restore: step 2's results: 2 repositories, 8 RECOVERY lines restored"
     for secret in ("secret-owner", "private-repo", "empty-one"):
         assert secret not in out and secret not in json.dumps(results), f"{secret} disclosed"
     create = next(c for c in vm.commands if c[3:6] == ["forgejo", "admin", "user"])
@@ -418,7 +421,9 @@ def test_check():
             (vm.repos + "/var/lib/gitea/git/repositories/someone/other-secret.git\n", 0,
              "on disk without a row (created after the dump at 00:15?)"),
             (vm.repos + "/var/lib/gitea/git/repositories/someone/lost.wiki.git\n", 0, "1 repositories on disk without a row"),
-            (vm.repos.upper(), 0, "PASS database and repositories on disk agree: 2 rows, 2 repositories and 1 wikis on disk"),
+            # review M3: Forgejo opens only the lower-cased name: a directory under another case is not the row's
+            (vm.repos.replace("dev/empty-one.git", "Dev/Empty-One.git"), 0,
+             "rows without their repository: #12; 1 repositories on disk without a row"),
             ("", 1, "FAIL database and repositories on disk: the repositories' clone could not be listed (exit 1)")):
         broken = FakeVM()
         broken.repos, broken.repos_code = repos, code
@@ -559,6 +564,31 @@ def test_playbook_and_make():
     assert 'request("GET"' in live and not re.search(r'"(POST|PUT|PATCH|DELETE)"', source), "the live Forgejo is only read"
 
 
+def write_json(data):
+    handle = tempfile.NamedTemporaryFile("w", suffix=".json", delete=False)
+    with handle:
+        handle.write(data if isinstance(data, str) else json.dumps(data))
+    return handle.name
+
+
+def test_results():
+    """#819 review M2: step 2 counts only when the results fetched from the VM name the restored repositories and
+    carry every RECOVERY line restored; a missing, empty, stale or failed results file is refused."""
+    good = {"repositories": [{"id": 1, "head": "a" * 40, "count": 3}],
+            "recovery": {f"kind {n}": "restored" for n in range(8)}}
+    assert quiet(restore.results_ok, write_json(good))[0] is None
+    for data, expected in (
+            ("", "step 2 left no readable results (JSONDecodeError)"),
+            ("[]", "step 2's results name no restored repository"),
+            ({**good, "repositories": []}, "step 2's results name no restored repository"),
+            ({**good, "repositories": [{"id": 1}]}, "step 2's results name no restored repository"),
+            ({"repositories": good["repositories"]}, "step 2's results carry 0 RECOVERY lines, 8 expected"),
+            ({**good, "recovery": {"a": "restored"}}, "step 2's results carry 1 RECOVERY lines, 8 expected"),
+            ({**good, "recovery": {**good["recovery"], "kind 3": "NOT shown"}}, "step 2's results: not restored: kind 3")):
+        refused(restore.results_ok, write_json(data), expected=expected)
+    refused(restore.results_ok, "/nonexistent/results.json", expected="step 2 left no readable results (FileNotFoundError)")
+
+
 def test_without_comparison():
     """#819: FORGEJO_RESTORE_COMPARE=no runs steps 1 and 2 and the removal without FORGEJO_TOKEN; its last line is
     "PASS without comparison ... not a full pass", never PASS alone; both passes exit 0, a failure 2 (make). Without the
@@ -572,17 +602,24 @@ def test_without_comparison():
         (box / ".local/disposable/lab-disp-02").mkdir(parents=True)
         (box / ".local/disposable/lab-disp-02/inventory.json").write_text("{}")
         log = box / "calls.log"
+        good = json.dumps({"repositories": [{"id": 1, "head": "a" * 40, "count": 3}],
+                           "recovery": {f"kind {n}": "restored" for n in range(8)}})
         for name, word in (("restore", "restore"), ("ansible", "ansible")):
             stand_in = box / name
             stand_in.write_text(f'#!/bin/bash\necho "{word} $*" >> "{log}"\n'
                                 f'case "$*" in *"$FAKE_FAIL"*) exit 1;; esac\n'
-                                '[ "$1" = prepare ] && echo "{}" > "$3"\nexit 0\n')   # prepare writes its inventory
+                                '[ "$1" = prepare ] && echo "{}" > "$3"\n'   # prepare writes its inventory
+                                # the real check of step 2's results (#819 review M2)
+                                f'[ "$1" = results ] && exec "{sys.executable}" "{ROOT / "scripts/forgejo-restore.py"}" "$@"\n'
+                                # the play fetches its results file, as FAKE_RESULTS says ("-": none)
+                                'for a in "$@"; do case "$a" in forgejo_restore_results=*) '
+                                '[ "$FAKE_RESULTS" = - ] || printf %s "$FAKE_RESULTS" > "${a#*=}";; esac; done\nexit 0\n')
             stand_in.chmod(0o755)
 
-        def make(*variables, token=False, fail="", dry=False):
+        def make(*variables, token=False, fail="", dry=False, results=good):
             log.write_text("")
             env = {k: v for k, v in __import__("os").environ.items() if k not in ("FORGEJO_TOKEN", "FORGEJO_RESTORE_COMPARE", "MAKEFLAGS")}
-            env.update(TRUENAS_API_KEY="placeholder", FAKE_FAIL=fail or "never-matches", **({"FORGEJO_TOKEN": "placeholder"} if token else {}))
+            env.update(TRUENAS_API_KEY="placeholder", FAKE_FAIL=fail or "never-matches", FAKE_RESULTS=results, **({"FORGEJO_TOKEN": "placeholder"} if token else {}))
             result = reaper.run(["make", "-s", *(["-n"] if dry else []), "-C", str(box), "forgejo-restore-exercise",
                                  "FORGEJO_RESTORE_APPROVED=yes", "DISPOSABLE_NAME=lab-disp-02", f"FORGEJO_RESTORE={box / 'restore'}",
                                  f"ANSIBLE={box / 'ansible'}", *variables], capture_output=True, text=True, timeout=120, env=env)
@@ -597,7 +634,8 @@ def test_without_comparison():
         assert out[-1].startswith("forgejo-restore: PASS without comparison: ") and "not a full pass" in out[-1], out
         assert passes(out) == [out[-1]], "one outcome line, the last"
         assert "forgejo-restore: 3/3 NOT RUN: the restored heads were not compared with the live Forgejo (FORGEJO_RESTORE_COMPARE=no)" in out
-        assert [c.split()[1] for c in calls if c.startswith("restore")] == ["preflight", "prepare", "cleanup"], calls
+        assert [c.split()[1] for c in calls if c.startswith("restore")] == ["preflight", "prepare", "results", "cleanup"], calls
+        assert "forgejo-restore: step 2's results: 1 repositories, 8 RECOVERY lines restored" in out, out
         assert len([c for c in calls if c.startswith("ansible")]) == 2 and calls[-2].endswith("-e forgejo_restore_stop=true"), calls
         # The default still needs the token and refuses before anything runs.
         code, out, err, calls = make()
@@ -607,7 +645,15 @@ def test_without_comparison():
         # With it: the comparison runs and the last line is the full pass.
         code, out, err, calls = make(token=True)
         assert code == 0 and out[-1].startswith("forgejo-restore: PASS (record") and passes(out) == [out[-1]], (out, err)
-        assert [c.split()[1] for c in calls if c.startswith("restore")] == ["preflight", "prepare", "compare", "cleanup"], calls
+        assert [c.split()[1] for c in calls if c.startswith("restore")] == ["preflight", "prepare", "results", "compare", "cleanup"], calls
+        # review M2: a play that exits 0 without a results file (no host in the inventory), an empty one, or one with a
+        # RECOVERY line not restored: exit 2, no PASS line, the removal still runs
+        for results, why in (("-", "step 2 left no readable results"), ("", "step 2 left no readable results"),
+                             (good.replace('"kind 5": "restored"', '"kind 5": "FAILED"'), "not restored: kind 5")):
+            for variables, token in ((("FORGEJO_RESTORE_COMPARE=no",), False), ((), True)):
+                code, out, err, calls = make(*variables, token=token, results=results)
+                assert code == 2 and not passes(out) and why in err and "3/3" not in "\n".join(out), (results, out, err)
+                assert calls[-1] == "restore cleanup", calls
         assert "without comparison" not in "\n".join(out)
         # A failure, in step 2 or in the removal after a passing run: exit 2, no PASS line at all.
         code, out, err, calls = make("FORGEJO_RESTORE_COMPARE=no", fail="forgejo_restore_results=")
@@ -618,6 +664,12 @@ def test_without_comparison():
         code, out, err, calls = make(token=True, fail="compare")
         assert code == 2 and not passes(out), (out, err)
         # Anything but yes or no is refused by Make before any line runs, and never expanded.
+        # review M1: surrounding blanks are stripped once, so the token check and the branch read the same value
+        code, out, err, calls = make("FORGEJO_RESTORE_COMPARE=no ")
+        assert code == 0 and out[-1].startswith("forgejo-restore: PASS without comparison: ") and "Set FORGEJO_TOKEN" not in err, (out, err)
+        assert not [c for c in calls if " compare " in f" {c} "], calls
+        code, out, err, calls = make("FORGEJO_RESTORE_COMPARE= yes ")
+        assert code == 2 and "Set FORGEJO_TOKEN" in err and not calls, err
         for bad in ("maybe", "", "yes no", "no;echo injected", "$(info EXPANDED)", "NO"):
             code, out, err, calls = make(f"FORGEJO_RESTORE_COMPARE={bad}", dry=True)
             assert code == 2 and "FORGEJO_RESTORE_COMPARE is yes" in err and not calls, (bad, err)
@@ -631,6 +683,7 @@ def main():
     test_text()
     test_compare()
     test_check()
+    test_results()
     test_app_ini()
     test_playbook_and_make()
     test_without_comparison()

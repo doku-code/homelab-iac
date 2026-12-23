@@ -2549,7 +2549,8 @@ forgejo-backup-check:
 #   line is the outcome, printed only once the removal succeeded too.
 #   FORGEJO_TOKEN (compare, read:repository) comes from the store path /forgejo-backup, as for make forgejo-inventory.
 #   FORGEJO_RESTORE_COMPARE=no (#819; default yes): steps 1 and 2 and the removal without FORGEJO_TOKEN, step 3 not run;
-#   the last line is then "PASS without comparison: … not a full pass", never PASS alone. Both passes exit 0, a failure
+#   the last line is then "PASS without comparison: … not a full pass", never PASS alone. Either way step 2 counts only
+#   when its results file names the restored repositories and every RECOVERY line restored (forgejo-restore.py results). Both passes exit 0, a failure
 #   non-zero (make: 2); the last line tells the two passes apart. Checked in Make (yes or no) like the night.
 #   FORGEJO_RESTORE_DATE is read unexpanded ($(value)), checked in Make (YYYY-MM-DD, digits only) before any recipe
 #   line runs, and only then written into the shell line; it never reaches a child's environment (unexport, top).
@@ -2562,7 +2563,7 @@ FORGEJO_RESTORE_DATE ?=
 FORGEJO_DIGITS_TO_D = $(subst 0,d,$(subst 1,d,$(subst 2,d,$(subst 3,d,$(subst 4,d,$(subst 5,d,$(subst 6,d,$(subst 7,d,$(subst 8,d,$(subst 9,d,$(1)))))))))))
 FORGEJO_RESTORE_NIGHT = $(value FORGEJO_RESTORE_DATE)
 FORGEJO_RESTORE_NIGHT_BAD = $(and $(FORGEJO_RESTORE_NIGHT),$(or $(findstring d,$(FORGEJO_RESTORE_NIGHT)),$(word 2,$(FORGEJO_RESTORE_NIGHT)),$(filter-out dddd-dd-dd,$(call FORGEJO_DIGITS_TO_D,$(FORGEJO_RESTORE_NIGHT)))))
-FORGEJO_RESTORE_COMPARE_VALUE = $(value FORGEJO_RESTORE_COMPARE)
+FORGEJO_RESTORE_COMPARE_VALUE = $(strip $(value FORGEJO_RESTORE_COMPARE))
 FORGEJO_RESTORE_COMPARE_BAD = $(if $(filter yes no,$(FORGEJO_RESTORE_COMPARE_VALUE)),$(word 2,$(FORGEJO_RESTORE_COMPARE_VALUE)),bad)
 forgejo-restore-exercise:
 	$(if $(FORGEJO_RESTORE_NIGHT_BAD),$(error FORGEJO_RESTORE_DATE is a night, YYYY-MM-DD))
@@ -2587,6 +2588,7 @@ forgejo-restore-exercise:
 	  FORGEJO_RESTORE_DATE='$(FORGEJO_RESTORE_NIGHT)' $(FORGEJO_RESTORE) prepare "$$addr" "$$inv"; \
 	  echo "forgejo-restore: 2/3 the throwaway Forgejo on $(DISPOSABLE_NAME) and its check"; \
 	  vm -e forgejo_restore_inventory="$$inv" -e forgejo_restore_results="$$res"; \
+	  $(FORGEJO_RESTORE) results "$$res"; \
 	  if [ "$(FORGEJO_RESTORE_COMPARE_VALUE)" = no ]; then \
 	    echo "forgejo-restore: 3/3 NOT RUN: the restored heads were not compared with the live Forgejo (FORGEJO_RESTORE_COMPARE=no)"; \
 	    outcome="PASS without comparison: steps 1 and 2 passed, step 3 (the live comparison) not run; not a full pass (record the lines above, the night and the times on the work package)"; \
