@@ -182,8 +182,17 @@ def buckets():
     # keys left the file with Plane (TASK-126); Garage keeps them until the lead deletes them by hand (left alone).
     pg_keys = {"doku-pg-backup", "doku-pg-backup-read"}
     assert set(config["keys"]) == {"garage-selftest-a", "garage-selftest-b", "openproject-attachments", "penpot-assets",
-                                   "penpot-assets-read"} | pg_keys
-    assert set(config["buckets"]) == {"garage-selftest-a", "garage-selftest-b", "openproject-attachments", "penpot-assets", "doku-pg-backup"}
+                                   "penpot-assets-read", "k3s-etcd-snapshots"} | pg_keys
+    assert set(config["buckets"]) == {"garage-selftest-a", "garage-selftest-b", "openproject-attachments", "penpot-assets", "doku-pg-backup",
+                                      "k3s-etcd-snapshots"}
+    # k3s's etcd snapshots (#723): one key, read and write on its own bucket (the servers prune it), in /k3s beside the
+    # cluster token (a bootstrap path of the recovery bundle); the role's bucket and key prefix are these.
+    etcd = config["buckets"]["k3s-etcd-snapshots"]
+    assert etcd == {"grants": {"k3s-etcd-snapshots": ["read", "write"]}}, "no owner key, no CORS; no quota while the quotas sit at the bound"
+    k3s_defaults = yaml.safe_load((ROOT / "ansible/roles/k3s/defaults/main.yml").read_text())
+    assert k3s_defaults["k3s_etcd_s3_bucket"] == "k3s-etcd-snapshots" and k3s_defaults["k3s_etcd_s3_endpoint"] == "s3.doku-lab.net"
+    assert "K3S_ETCD_SNAPSHOTS_ACCESS_KEY_ID" in k3s_defaults["k3s_etcd_s3_access_key"]
+    assert "K3S_ETCD_SNAPSHOTS_SECRET_ACCESS_KEY" in k3s_defaults["k3s_etcd_s3_secret_key"]
     # Penpot's assets (#683): one key of its own, read and write; no CORS rule (the browser never talks to Garage).
     penpot = config["buckets"]["penpot-assets"]
     assert penpot["grants"] == {"penpot-assets": ["read", "write"], "penpot-assets-read": ["read"]} and "cors" not in penpot, \
@@ -226,7 +235,8 @@ def buckets():
     assert {n: k["store"] for n, k in config["keys"].items()} == {"garage-selftest-a": "/garage-selftest", "garage-selftest-b": "/garage-selftest",
                                                                  "openproject-attachments": "/openproject", "penpot-assets": "/penpot",
                                                                  "penpot-assets-read": "/penpot",
-                                                                 "doku-pg-backup": "/postgresql", "doku-pg-backup-read": "/postgresql"}, \
+                                                                 "doku-pg-backup": "/postgresql", "doku-pg-backup-read": "/postgresql",
+                                                                 "k3s-etcd-snapshots": "/k3s"}, \
         "each key to its consumer's store path"
 
     # From here on a fake admin API on loopback: the committed file is checked above in the gate too.
@@ -244,11 +254,12 @@ def buckets():
     code, out = call(buckets_tool.cmd_apply, env=env)
     assert code == 1 and "GARAGE_APPLY_APPROVED=yes" in out and not garage.calls
 
-    # First plan on an empty Garage: layout, seven keys, five buckets, their grants, two buckets' settings; nothing changes.
+    # First plan on an empty Garage: layout, eight keys, six buckets, their grants, the settings of the buckets that declare them; nothing changes.
     code, out = call(buckets_tool.cmd_plan, env=env)
     assert code == 2, out
     assert f"layout: would assign node {garage.node[:16]} to zone doku-lab with capacity 128.8 GB and apply layout version 1" in out
-    assert out.count("would create") == 12 and out.count("would allow read, write\n") == 5, out
+    assert out.count("would create") == 14 and out.count("would allow read, write\n") == 6, out
+    assert "key k3s-etcd-snapshots: would create; its secret goes to /k3s as K3S_ETCD_SNAPSHOTS_ACCESS_KEY_ID and K3S_ETCD_SNAPSHOTS_SECRET_ACCESS_KEY" in out, out
     assert 'bucket openproject-attachments: would set the quota to {"maxSize": 21474836480, "maxObjects": null}' in out, out
     assert 'bucket openproject-attachments: would set the CORS rules to [{"AllowedOrigin": ["https://openproject.doku-lab.net"], ' \
            '"AllowedMethod": ["GET", "HEAD"], "MaxAgeSeconds": 3600}]' in out, out
@@ -266,7 +277,8 @@ def buckets():
     assert garage.layout["version"] == 1 and garage.layout["roles"][0]["capacity"] == 128849018880 and garage.layout["roles"][0]["zone"] == "doku-lab"
     names = {k["name"]: i for i, k in garage.keys.items()}
     assert set(names) == {"garage-selftest-a", "garage-selftest-b", "openproject-attachments", "penpot-assets", "penpot-assets-read",
-                          "doku-pg-backup", "doku-pg-backup-read"}
+                          "doku-pg-backup", "doku-pg-backup-read", "k3s-etcd-snapshots"}
+    assert by_alias_grants(garage, "k3s-etcd-snapshots") == {names["k3s-etcd-snapshots"]: {"read": True, "write": True, "owner": False}}
     assert by_alias_grants(garage, "penpot-assets") == {names["penpot-assets"]: {"read": True, "write": True, "owner": False},
                                                        names["penpot-assets-read"]: {"read": True, "write": False, "owner": False}}
     by_alias = {b["aliases"][0]: b for b in garage.buckets.values()}

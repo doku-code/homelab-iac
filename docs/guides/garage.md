@@ -385,6 +385,7 @@ not a backup** (neither a second copy nor 3-2-1); a consumer that moves here nee
 | Vaultwarden, Home Assistant, media backups | local disks (`/var/lib/vaultwarden`, the VM, the workstation) | not assessed | stay: recovery-critical or not object stores; candidates for TASK-070's copies |
 | OpenTofu state | local on the workstation | the S3 backend exists | stays: remote state is deliberately postponed ([handoff](../handoff.md)) |
 | `garage-selftest` | two test buckets | — | consumer since TASK-068 |
+| k3s etcd snapshots (#723) | each server's own disk (`/var/lib/rancher/k3s/server/db/snapshots`) | **yes** (k3s v1.35.8: `etcd-s3-endpoint` as a host, `etcd-s3-bucket-lookup-type: path`, `etcd-s3-region`) | bucket `k3s-etcd-snapshots`, one read-write key in `/k3s`, no quota; prepared and off until the rollout ([design](../architecture/backup-and-recovery.md#k3s-etcd-snapshots-in-garage)) |
 
 `services/data-services-exceptions.yaml` needs no new entry: the scan finds no bundled object store (Plane's left with
 Plane, TASK-126).

@@ -17,6 +17,15 @@
     fail_msg: Set K3S_TOKEN (64 hex) from the store path /k3s.
   no_log: true
 
+- name: Require the etcd snapshot key from the environment when the copy to Garage is on
+  ansible.builtin.assert:
+    that:
+      - k3s_etcd_s3_access_key is match('^[A-Za-z0-9]{16,128}$')
+      - k3s_etcd_s3_secret_key is match('^[A-Za-z0-9]{16,128}$')
+    fail_msg: k3s_etcd_s3 is on; set K3S_ETCD_SNAPSHOTS_ACCESS_KEY_ID and K3S_ETCD_SNAPSHOTS_SECRET_ACCESS_KEY from /k3s.
+  when: k3s_etcd_s3 | bool and k3s_role == 'server'
+  no_log: true
+
 - name: Install k3s host prerequisites
   ansible.builtin.apt:
     name: [iptables, nftables, conntrack, socat, curl, nfs-common] # nfs-common: nvme-shared volumes (M006)

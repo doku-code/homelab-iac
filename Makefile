@@ -1479,6 +1479,20 @@ k3s-cluster-configure:
 	$(TOFU) -chdir=$(K3S_CLUSTER_DIR) output -json ansible_inventory > "$$inventory"; \
 	ANSIBLE_HOST_KEY_CHECKING=True $(ANSIBLE) -i "$$inventory" ansible/playbooks/configure-k3s.yml --diff $(if $(filter yes,$(K3S_CLUSTER_FILES_ONLY)),-e k3s_files_only=true)
 
+# Non-disruptive check of the etcd snapshots' copy to Garage (#723): one on-demand snapshot from ONE server to the
+# bucket k3s-etcd-snapshots, the S3 options on the command line only (no configuration change, no restart), then that
+# server's listing of the bucket must show it. The key from the environment only:
+#   scripts/secrets.py run /k3s -- make k3s-etcd-snapshot-s3-check K3S_ETCD_S3_CHECK_APPROVED=yes K3S_ETCD_S3_SERVER=k3s-server-01
+.PHONY: k3s-etcd-snapshot-s3-check
+k3s-etcd-snapshot-s3-check:
+	@test "$(K3S_ETCD_S3_CHECK_APPROVED)" = yes || (echo "Approve one on-demand etcd snapshot to Garage with K3S_ETCD_S3_CHECK_APPROVED=yes" >&2; exit 1)
+	@[[ "$(K3S_ETCD_S3_SERVER)" =~ ^k3s-server-[0-9]{2}$$ ]] || { echo "Set K3S_ETCD_S3_SERVER to one k3s server, e.g. k3s-server-01" >&2; exit 1; }
+	@test -n "$${K3S_ETCD_SNAPSHOTS_ACCESS_KEY_ID:-}" && test -n "$${K3S_ETCD_SNAPSHOTS_SECRET_ACCESS_KEY:-}" || { echo "Set K3S_ETCD_SNAPSHOTS_ACCESS_KEY_ID and K3S_ETCD_SNAPSHOTS_SECRET_ACCESS_KEY in the environment (store path /k3s; make garage-buckets-apply creates them)" >&2; exit 1; }
+	@if [ ! -x "$(ANSIBLE)" ]; then $(MAKE) setup-controller; fi
+	@set -euo pipefail; umask 077; inventory="$(CURDIR)/.local/k3s-inventory.json"; mkdir -p "$(CURDIR)/.local"; \
+	$(TOFU) -chdir=$(K3S_CLUSTER_DIR) output -json ansible_inventory > "$$inventory"; \
+	ANSIBLE_HOST_KEY_CHECKING=True $(ANSIBLE) -i "$$inventory" --limit "$(K3S_ETCD_S3_SERVER)" ansible/playbooks/k3s-etcd-snapshot-s3-check.yml
+
 # ─────────────────────────────────────────────
 # Headlamp, the Kubernetes UI (M005, ADR-011). Official chart, pinned; deployed from the workstation with
 # the doku-lab kubeconfig until Argo CD takes over (M009). The admin login token goes to the secret store.

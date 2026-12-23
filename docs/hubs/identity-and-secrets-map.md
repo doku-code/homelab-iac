@@ -73,7 +73,7 @@ The table lists paths, never values.
 | `/home-assistant` | `make home-assistant-config`, `make home-assistant-config-status` |
 | `/homepage` | `make homepage-deploy`, `make homepage-pbs-token-check`, `make media-connect` |
 | `/ingress` | `make edge-configure`, `make ingress-certs-deploy`, `make ingress-tls-deploy` |
-| `/k3s` | `make k3s-cluster-configure` |
+| `/k3s` | `make k3s-cluster-configure`, `make k3s-etcd-snapshot-s3-check` |
 | `/kiosk` | `make kiosk-configure`, `make observability-configure` |
 | `/media` | `make homepage-jellyfin-key`, `make media-configure`, `make media-connect` |
 | `/monitoring` | `make observability-configure` |
