@@ -15,7 +15,7 @@ dateCreated: '2026-12-22T00:00:00.000Z'
 
 # Forgejo backup
 
-> **ID:** GUIDE-forgejo-backup · **Type:** guide · **Status:** current · **Updated:** 2026-12-22 · **Source:** Homelab/homelab-iac · commit [ffdc09af9825](https://git.doku-lab.net/Homelab/homelab-iac/src/commit/ffdc09af9825623d2892634c317de18b5aea8b96/docs/guides/forgejo-backup.md) · `docs/guides/forgejo-backup.md` · [on main](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/docs/guides/forgejo-backup.md)
+> **ID:** GUIDE-forgejo-backup · **Type:** guide · **Status:** current · **Updated:** 2026-12-22 · **Source:** Homelab/homelab-iac · commit [76a14dab8665](https://git.doku-lab.net/Homelab/homelab-iac/src/commit/76a14dab866509d0216a67486c6e7bb7ed23f1eb/docs/guides/forgejo-backup.md) · `docs/guides/forgejo-backup.md` · [on main](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/docs/guides/forgejo-backup.md)
 >
 > **Related:** [Backup and recovery](/docs/architecture/backup-and-recovery) · [Garage](/docs/guides/garage) · [TrueNAS: metrics, alerts, apps and storage as files](/docs/guides/truenas-metrics-alerts-and-apps-as-files) · [TrueNAS 25.10 periodic snapshot and replication tasks](/docs/reference/external/truenas-25-10-periodic-snapshot-and-replication-tasks) · [TASK-073 — Forgejo's database moves from the TrueNAS app's bundled PostgreSQL to the shared cluster](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/tasks/TASK-073-forgejo-s-database-moves-from-the-truenas-app-s-bundled-post.md) · [TASK-070 — Backup and recovery integration: PostgreSQL, Plane, Forgejo, Phase, Authentik, Vaultwarden, NetBox, state](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/tasks/TASK-070-backup-and-recovery-integration-postgresql-plane-forgejo-pha.md)
 
@@ -169,7 +169,8 @@ only, before any line runs.
    - The dump in night D's clone must have been written between 00:15 and 00:45 that night (TrueNAS's time zone,
      `system.general.config`; the file's time, `filesystem.stat`). A dump that ran past 00:45, or failed, leaves an
      older night's file there, which would pair a database with Git data of another day. Then the run is refused and
-     the clones are removed: choose another night.
+     the clones are removed: choose another night. The same refusal for a copy that holds no dump at all (the first
+     night after the dump's apply, a dump that never succeeded) and for a time zone TrueNAS does not name (#791).
 2. **The throwaway Forgejo** (`ansible/playbooks/restore-exercise-forgejo.yml`).
    - Docker on the VM, on an **internal network**: no route out and no published port. The restored Forgejo cannot
      reach a webhook target, a mirror origin, a mail server, a sign-in provider or the live platform's cache.
@@ -185,7 +186,8 @@ only, before any line runs.
    - up to three repositories cloned over HTTP, `git fsck` clean, counts equal;
    - LFS objects (sha256 and size), release assets and issue attachments downloaded;
    - SSH host keys present in the restored data: searched under the data clone's own mount points in the container
-     (NFS mounts, so the search crosses into them), the repositories left out, nothing the image ships;
+     (NFS mounts, so the search crosses into them), the repositories left out, nothing the image ships; a mount of a
+     part another searched mount already holds (`config` under the data root) is left out, so each key counts once;
    - one `RECOVERY` line per kind of data.
 
    Branch-table entries behind Git are counted apart: a push between the dump at 00:15 and the snapshots at 00:30 is
