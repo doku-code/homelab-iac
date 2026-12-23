@@ -4588,7 +4588,7 @@ kiosk-configure:
 # syslog-ng beyond its loopback listener and its three pinned objects, other package versions, a YAML key with no known field
 # (services/suricata/pfsense-fields.yaml). apply takes the digest of the plan read (SURICATA_PFSENSE_PLAN) and leaves
 # the instance, syslog-ng and the scheduled rule download off; the start steps are separate:
-#   make suricata-pfsense-start STEP=rules|suricata|syslog-ng SURICATA_PFSENSE_APPROVED=yes
+#   make suricata-pfsense-start STEP=rules|suricata|syslog-ng SURICATA_PFSENSE_PLAN=<its start digest> SURICATA_PFSENSE_APPROVED=yes
 # Every write copies /conf/config.xml on pfSense first (/root/suricata-pfsense, kept until removed by hand). rollback
 # without approval shows (redacted) what it would restore from the oldest copy (SURICATA_PFSENSE_BACKUP=config-<UTC>.xml
 # for another) and its digest; with SURICATA_PFSENSE_PLAN=<that digest> SURICATA_PFSENSE_APPROVED=yes it stops the
@@ -4607,7 +4607,8 @@ suricata-pfsense-apply:
 suricata-pfsense-start:
 	@test "$(SURICATA_PFSENSE_APPROVED)" = yes || (echo "Approve the start step with SURICATA_PFSENSE_APPROVED=yes" >&2; exit 1)
 	@test -n "$(STEP)" || (echo "Name the step: STEP=rules, then STEP=suricata, then STEP=syslog-ng" >&2; exit 1)
-	SURICATA_PFSENSE_APPROVED=yes $(VENV)/bin/python scripts/suricata-pfsense.py start "$(STEP)"
+	@test -n "$(SURICATA_PFSENSE_PLAN)" || (echo "Name the step you read: SURICATA_PFSENSE_PLAN=<the start digest make suricata-pfsense-plan printed for it>" >&2; exit 1)
+	SURICATA_PFSENSE_APPROVED=yes SURICATA_PFSENSE_PLAN="$(SURICATA_PFSENSE_PLAN)" $(VENV)/bin/python scripts/suricata-pfsense.py start "$(STEP)"
 
 suricata-pfsense-rollback:
 	@test "$(SURICATA_PFSENSE_APPROVED)" != yes -o -n "$(SURICATA_PFSENSE_PLAN)" || (echo "Name the rollback you read: SURICATA_PFSENSE_PLAN=<the digest make suricata-pfsense-rollback printed>" >&2; exit 1)

@@ -67,9 +67,13 @@ function sp_finish($result) {
 }
 
 function sp_fail($message) {
-	global $WRITTEN;
+	global $WRITTEN, $STOPPED;
 	if ($WRITTEN !== null) {
 		$message = "the configuration WAS written (copy " . BACKUP_DIR . "/{$WRITTEN}), then: {$message}";
+	}
+	// A rollback stops the running instances before its write (#789, review 1, minor 2): a failure after that says so.
+	if (!empty($STOPPED)) {
+		$message .= '; Suricata instances stopped before this failure, not started again: ' . implode(', ', $STOPPED);
 	}
 	sp_finish(array('ok' => false, 'error' => $message));
 }
@@ -500,11 +504,15 @@ function op_rollback($input) {
 		sp_fail('refusing to roll back to a copy that blocks or drops: ' . implode('; ', $found));
 	}
 	reread_unchanged($input);
-	// Stop: what the stop icon does for each running instance.
+	// The copies' directory checked before anything is stopped: a refusal there stops nothing (#789, review 1, minor 2).
+	backup_dir_ready();
+	// Stop: what the stop icon does for each running instance; each one named in a later failure (sp_fail).
+	global $STOPPED;
 	foreach (rule_list(config_get_path('installedpackages/suricata/rule', array())) as $rule) {
 		$real = get_real_interface($rule['interface']);
 		if ($real != '' && suricata_is_running($rule['uuid'], $real)) {
 			suricata_stop($rule, $real);
+			$STOPPED[] = "{$rule['uuid']} ({$real})";
 		}
 	}
 	foreach (SECTIONS as $section) {

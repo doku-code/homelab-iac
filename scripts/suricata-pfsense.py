@@ -8,7 +8,8 @@
                              copies /conf/config.xml on pfSense, writes the package sections, runs the packages' own
                              resync; leaves the instance, syslog-ng and the scheduled rule download off
   start rules|suricata|syslog-ng
-                             the named step (SURICATA_PFSENSE_APPROVED=yes): the YAML's rule-update interval and the
+                             the named step, by the start digest the plan printed for it (SURICATA_PFSENSE_PLAN=<digest>,
+                             SURICATA_PFSENSE_APPROVED=yes; one step at a time, the plan read again after each): the YAML's rule-update interval and the
                              package's rule download (Updates > Update); enable and start the LAN instance; enable
                              syslog-ng, which its resync starts. Each copies /conf/config.xml before writing.
   rollback [--backup NAME]   shows (redacted) the three package sections a copy taken before a write would restore (the
@@ -490,6 +491,22 @@ def syslog_target_refusals(syslog, general):
     return refusals
 
 
+def start_digest(state, step, outcome):
+    """What a `start` step is approved for (#789, review 1, minor 1): the step, what it writes (the rule download's
+    interval, the LAN instance's uuid) and the state it was planned from. A start typed before reading the plan, from a
+    stale shell, or after the state moved (another step, a change in the web interface) is refused, as apply is."""
+    detail = {"rules": outcome.get("rule_update_interval"), "suricata": outcome.get("lan_uuid"), "syslog-ng": None}[step]
+    return digest(state, {"start": step, "detail": detail})
+
+
+def pending_lines(state, outcome):
+    """The start steps still to do, each with the digest that approves it."""
+    for step, why in outcome["pending"]:
+        code = start_digest(state, step, outcome)
+        print(f"start {step}: {why} (start digest: {code}; make suricata-pfsense-start STEP={step} {PLAN_DIGEST}={code} "
+              f"{APPROVAL}=yes)")
+
+
 def digest(state, change):
     """What a write is approved for: the change of the plan that was read and the state it was computed from (the hash
     of the three package sections), as JSON with sorted keys. The state counts because it decides what the packages'
@@ -598,8 +615,11 @@ def report(read, outcome):
     if outcome["writes"] and not outcome["refusals"]:
         print(f"plan digest: {outcome['digest']} (apply this plan: make suricata-pfsense-apply "
               f"{PLAN_DIGEST}={outcome['digest']} {APPROVAL}=yes)")
-    for step, why in outcome["pending"]:
-        print(f"start {step}: {why}")
+    if outcome["writes"] or outcome["refusals"]:
+        for step, why in outcome["pending"]:
+            print(f"start {step}: {why} (after apply)")
+    else:
+        pending_lines(read["hash"], outcome)
 
 
 PAGES = {"global": "Global Settings", "log_management": "Logs Mgmt", "home_net_list": "Pass Lists", "interface": "Interfaces"}
@@ -771,13 +791,19 @@ def main(argv=None):
                 print("Suricata on " + ", ".join(f"{i['interface']} ({i['real']})" for i in running) + " is running with the "
                       "settings it started with: restart the instance to apply the new ones (Services > Suricata > Interfaces, "
                       "the restart icon); the plan compares the configuration, not the running process")
-            for step, why in again["pending"]:
-                print(f"start {step}: {why}")
+            pending_lines(after["hash"], again)
             return 0
         if args.command == "start":
             if outcome["refusals"] or outcome["writes"]:
                 report(read, outcome)
                 raise Failure("apply first: the package configuration is not the desired one")
+            if args.step not in [step for step, _ in outcome["pending"]]:
+                raise Failure(f"start {args.step}: nothing to start, the plan has no such step pending")
+            code = start_digest(read["hash"], args.step, outcome)
+            given = os.environ.get(PLAN_DIGEST, "")
+            if given != code:
+                raise Failure(f"{PLAN_DIGEST}={given or '(unset)'} is not this start step ({code}): the approval is for the "
+                              f"step the plan showed; read the plan (make suricata-pfsense-plan) and approve its start digest")
             if args.step == "rules":
                 interval = outcome["rule_update_interval"]
                 after = remote(request("start_rules", fields, hash=read["hash"], interval=interval,

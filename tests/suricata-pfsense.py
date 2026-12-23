@@ -538,6 +538,11 @@ def plan_digest(text, kind="plan"):
     return found
 
 
+def start_code(text, step):
+    (found,) = re.findall(rf"start {re.escape(step)}: .*\(start digest: ([0-9a-f]{{16}});", text)
+    return found
+
+
 def check_driver():
     original_load, original_remote = M.load, M.remote
     M.load = lambda path: desired() if Path(path) == M.DESIRED else original_load(path)
@@ -561,11 +566,26 @@ def check_driver():
         assert "restart the instance" not in out, "nothing runs yet"
         code, out, _ = drive(fake, "apply", approved=True)
         assert code == 0 and "nothing to write" in out, out
-        code, out, err = drive(fake, "start", "suricata", approved=True)
+        # #789, review 1, minor 1: a start step needs the start digest the plan printed for it, from the current state.
+        code, plan_out, _ = drive(fake, "plan")
+        assert code == 2 and "start digest" in plan_out, plan_out
+        copies = len(fake.copies)
+        for wrong in (None, "0" * 16, start_code(plan_out, "rules")):
+            code, out, err = drive(fake, "start", "suricata", approved=True, digest=wrong)
+            assert code == 1 and M.PLAN_DIGEST in err and "is not this start step" in err, (wrong, err)
+        assert len(fake.copies) == copies and not any(c.startswith("start") for c in fake.calls), fake.calls
+        code, out, err = drive(fake, "start", "suricata", approved=True, digest=start_code(plan_out, "suricata"))
         assert code == 1 and "start rules` first" in err, err
+        stale = start_code(plan_out, "syslog-ng")
         for step in ("rules", "suricata", "syslog-ng"):
-            code, out, err = drive(fake, "start", step, approved=True)
+            code, plan_out, _ = drive(fake, "plan")
+            code, out, err = drive(fake, "start", step, approved=True, digest=start_code(plan_out, step))
             assert code == 0 and "copy before the write: /root/suricata-pfsense/config-" in out, (step, out, err)
+            if step == "suricata":
+                code, out, err = drive(fake, "start", "syslog-ng", approved=True, digest=stale)
+                assert code == 1 and "is not this start step" in err, "a digest from before the other steps is stale"
+        code, out, err = drive(fake, "start", "rules", approved=True, digest=start_code(plan_out, "syslog-ng"))
+        assert code == 1 and "nothing to start" in err, err
         assert len(fake.copies) == 4, "a copy before apply and before each start step"
         code, out, _ = drive(fake, "plan")
         assert code == 0 and "package configuration: as desired" in out and "start " not in out, out
@@ -715,7 +735,7 @@ def check_program_writes():
     assert before(target, "parse_xml_config(", "['enable'] = 'off';", "['enable'] = '';", "['autoruleupdate'] = 'never_up';")
     rollback = php_function("op_rollback")
     assert before(rollback, "rollback_target($input['backup']);", "ids_violations(", "reread_unchanged($input);",
-                  "suricata_stop($rule, $real);", "config_set_path(\"installedpackages/{$section}\"",
+                  "backup_dir_ready();", "suricata_stop($rule, $real);", "$STOPPED[] =", "config_set_path(\"installedpackages/{$section}\"",
                   "sp_write($input['description']);", "suricata_rules_up_install_cron(false);")
     assert "suricata_start(" not in rollback and "start_service" not in rollback, "a rollback never starts anything"
     preview = php_function("op_rollback_preview")
@@ -963,6 +983,18 @@ def check_php_guards():
         assert target["suricata"]["config"][0]["autoruleupdate"] == "never_up" and preview["violations"] == []
         stale = rb.run({"op": "rollback", "backup": copy_name, "hash": "0" * 64, "description": "t"})
         assert not stale["ok"] and "changed since it was read" in stale["error"] and rb.events() == ["config_read_file"], stale
+        # #789, review 1, minor 2: the copies' directory open to others is refused before any instance is stopped;
+        # a copy that cannot be made after the stop says which instances were stopped.
+        (rb.dir / "copies").chmod(0o755)
+        open_dir = rb.run({"op": "rollback", "backup": copy_name, "hash": preview["hash"], "description": "t"})
+        assert not open_dir["ok"] and "open to others" in open_dir["error"] and "stopped" not in open_dir["error"], open_dir
+        assert not any(e.startswith("suricata_stop") for e in rb.events()) and wrote(rb) == [], rb.events()
+        (rb.dir / "copies").chmod(0o500)
+        no_copy = rb.run({"op": "rollback", "backup": copy_name, "hash": preview["hash"], "description": "t"})
+        (rb.dir / "copies").chmod(0o700)
+        assert not no_copy["ok"] and "could not create a copy" in no_copy["error"] and wrote(rb) == [], no_copy
+        assert "Suricata instances stopped before this failure, not started again: 4711 (" in no_copy["error"], no_copy
+        assert "suricata_stop 4711" in rb.events(), rb.events()
         answer = rb.run({"op": "rollback", "backup": copy_name, "hash": preview["hash"], "description": "t"})
         events = rb.events()
         assert answer["ok"] and before(events, "config_read_file", "suricata_stop 4711", "write_config t",
@@ -1005,6 +1037,7 @@ def check_reference_and_make():
     for target in ("apply", "start"):
         body = makefile.split(f"suricata-pfsense-{target}:")[1].split("\n\n")[0]
         assert 'test "$(SURICATA_PFSENSE_APPROVED)" = yes' in body, target
+        assert 'test -n "$(SURICATA_PFSENSE_PLAN)"' in body and 'SURICATA_PFSENSE_PLAN="$(SURICATA_PFSENSE_PLAN)"' in body, target
     rollback = makefile.split("suricata-pfsense-rollback:")[1].split("\n\n")[0]
     assert 'test "$(SURICATA_PFSENSE_APPROVED)" != yes -o -n "$(SURICATA_PFSENSE_PLAN)"' in rollback, "approved means a digest"
     assert 'SURICATA_PFSENSE_PLAN="$(SURICATA_PFSENSE_PLAN)"' in rollback and "test $$rc -eq 0 -o $$rc -eq 2" in rollback
