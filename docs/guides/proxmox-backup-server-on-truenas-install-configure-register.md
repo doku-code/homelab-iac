@@ -159,11 +159,26 @@ read here says: **unverified**. The prepared ISO is **never widened to 0644**: i
 `pbs: not started: …` naming the ISO's path (permission denied), the lead reads which user the VM process runs as (from
 that error or from TrueNAS) and gives the file to that user alone, `chown <uid>:<gid>` and mode 0400 on the node
 (numeric ids as on the NAS: NFS passes them through), starts again, and records in TASK-066 which it was. The official
-ISO that replaces it (step 4) holds nothing private and stays attached as the CD-ROM, which QEMU opens at every start:
+ISO that replaces it (step 4) holds nothing private and is opened by QEMU at every start while the CD-ROM is attached:
 it is made 0644 in any case, so no later boot depends on the answer. The prepared ISO holds the root
 password's hash and root's public key, and every Proxmox host mounts that dataset: as soon as the installer has powered the VM off,
 the official ISO overwrites it under the same name (the CD-ROM keeps pointing at an existing file; the system disk boots
 first), before the VM starts again, and the local prepared ISO and answer file are deleted.
+
+**The CD-ROM.** Only the installation needs it. The installed VM has none: it was detached on 2026-12-23 (#745) and is
+not declared (#787), because `scripts/truenas-vms.py` attaches every device the file declares and never detaches one,
+so a declared CD-ROM would come back with the next apply. A reinstallation declares it again, between the system disk
+and the NIC in `services/truenas/vms/pbs.yaml`, before step 2 of the checklist; once the installer has powered the VM
+off (step 4), it is detached in the TrueNAS interface and its block removed again (step 5). The system disk boots
+first, so the installer starts only from an empty system disk. The ISO file stays on `backup-pool/media` (the official
+ISO under the installer's name since step 4). `tests/truenas-vms.py` plans and applies the installation with exactly
+this block:
+
+```yaml
+  - dtype: CDROM
+    path: /mnt/backup-pool/media/template/iso/pbs-installer.iso
+    order: 1001
+```
 
 ## Configuration (role pbs)
 
@@ -853,7 +868,7 @@ sha256sum .local/pbs/pbs-installer.iso
 #    prints: the same hex twice (the node's line and the workstation's) and "600 0". Anything but "600 0" is a stop:
 #    remove the file on the node (the rm -f above), repeat step 2, and never start the VM while it reads otherwise.
 
-# 3. The VM without its datastore disk: plan, apply, start. The installer runs unattended (~10 min; nothing shows its
+# 3. The VM without its datastore disk, with the CD-ROM declared ("The CD-ROM"): plan, apply, start. The installer runs unattended (~10 min; nothing shows its
 #    progress: the VM has no display, the installer writes nothing to the serial port) and powers the VM off when done.
 scripts/secrets.py run /truenas -- make truenas-vms-plan TRUENAS_VMS=pbs
 #    prints (the script's exit 2, changes to apply: the target succeeds), for a NAS without the VM: "pbs: to create (2 vCPU, 4096 MiB)", "device DISK /dev/zvol/app-pool/vms/pbs-os:
@@ -922,7 +937,8 @@ rm -f .local/pbs/pbs-installer.iso .local/pbs/answer.toml
 
 # 5. Attach the datastore disk to the stopped VM, start it again. The system is installed and the official ISO has
 #    replaced the prepared one (step 4): set `autostart: true` in services/truenas/vms/pbs.yaml (and its expectation in
-#    tests/truenas-vms.py) first, so the VM comes back with the NAS.
+#    tests/truenas-vms.py) first, so the VM comes back with the NAS. Detach the CD-ROM in the TrueNAS interface (the VM's
+#    devices; the tool never detaches) and remove its block from the file ("The CD-ROM"), or the plan below lists it.
 scripts/secrets.py run /truenas -- make truenas-vms-plan TRUENAS_VMS=pbs TRUENAS_VMS_INSTALLED=yes
 #    prints: "pbs: exists (id N, STOPPED)", "  autostart: False -> True" and
 #    "device DISK /dev/zvol/backup-pool/pbs-datastore: to attach (order 1003)"

@@ -14,7 +14,7 @@ bootloader: UEFI
 # true since the installation of 2026-12-08 (checklist step 5): the VM comes back with the NAS. It was false before:
 # with true and no system on the disk, the VM started at the NAS's boot of 2026-12-06 and sat in the installer. The
 # tool changes it with vm.update on the existing VM, nothing else (a running VM keeps running; the setting counts
-# at the NAS's next boot). The CD-ROM stays attached with the official ISO; the disk boots first.
+# at the NAS's next boot). The installed VM has no CD-ROM since 2026-12-23 (see devices).
 autostart: true
 time: UTC
 shutdown_timeout: 120
@@ -42,13 +42,12 @@ devices:
     type: VIRTIO
     serial: LvZQ5aZp
     order: 1000
-  # The installation media dataset backup-pool/media (TASK-065/067; a Proxmox NFS storage, hence template/iso/). The
-  # prepared, unattended ISO (scripts/pbs-iso.py) lies here only during the installation: once the installer has
-  # powered the VM off, the official ISO replaces it under the same name (the guide's checklist). After the system
-  # disk, so an installed system boots from its own disk.
-  - dtype: CDROM
-    path: /mnt/backup-pool/media/template/iso/pbs-installer.iso
-    order: 1001
+  # No CD-ROM (#787): the installer's CD-ROM (order 1001) was detached from the installed VM on 2026-12-23 (#745), and
+  # this tool attaches every device the file declares and detaches none, so a declared CD-ROM would come back with the
+  # next apply. For a reinstallation, declare it again here, between the system disk and the NIC, with the block of the
+  # guide's "Unattended installation" section ("The CD-ROM"), then follow its checklist from step 2; detach it again
+  # in TrueNAS and remove the block once the system is installed. The ISO stays on backup-pool/media
+  # (template/iso/pbs-installer.iso, the official one since the installation).
   # On the LAN through the NAS's bond (macvtap; the API offers no bridge on this NAS). Fixed address so the answer
   # file can select this card by name (enx + address) and NetBox records it.
   - dtype: NIC
