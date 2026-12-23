@@ -86,6 +86,7 @@ import json
 import os
 import re
 import subprocess
+import time
 from pathlib import Path
 
 import yaml
@@ -114,6 +115,10 @@ WORKER = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,62}/[A-Za-z0-9][A-Za-z0-9._-]
 MODEL = re.compile(r"^(claude-[a-z0-9]+(-[a-z0-9]+){0,6}|opus|sonnet|haiku|fable)$")
 EFFORT = re.compile(r"^(low|medium|high|xhigh|max)$")
 SESSION_ID = re.compile(r"^[A-Za-z0-9-]{1,80}$")
+SHORT_ID = re.compile(r"^[0-9a-f]{8}$")
+# How long a resumed lead may take to be listed live (seconds, one listing a second), as agent-worker.sh's LAUNCH_WAIT.
+WAKE_WAIT = 30
+SLEEP = time.sleep   # the pause between those listings (tests replace it)
 BUSY = ("busy", "waiting")
 DEFAULT_MODEL, DEFAULT_EFFORT = "claude-sonnet-5-5", "medium"
 SEEN = re.compile(r"[1-9][0-9]{0,8}:[0-9]{1,9}(,[1-9][0-9]{0,8}:[0-9]{1,9}){0,49}")
@@ -355,8 +360,60 @@ class Sessions:
         self._call([str(self.script), "reap", "--grace", str(int(grace))], CALL_TIMEOUT)
 
     def wake(self, session: str, resume: str | None, message: str, checkout: Path, model: str, effort: str):
-        argv = ["claude", "--bg", "--name", session, "--permission-mode", "auto", "--model", model, "--effort", effort]
-        self._call(argv + (["--resume", resume] if resume else []) + [message], CALL_TIMEOUT, cwd=str(checkout))
+        """A resume passes no option (#687, #822: on 2.1.347 any option given with --resume starts a copy under a new
+        id; without them the same session continues, its name, mode, model and effort its own); name, permission mode,
+        model and effort are for a fresh start only."""
+        if resume:
+            argv = ["claude", "--bg", "--resume", resume, message]
+        else:
+            argv = ["claude", "--bg", "--name", session, "--permission-mode", "auto", "--model", model, "--effort",
+                    effort, message]
+        self._call(argv, CALL_TIMEOUT, cwd=str(checkout))
+
+    def stop(self, short: str):
+        """Stop a session of the lead's account by its short id (only a copy the wake itself started, #822)."""
+        if not SHORT_ID.match(short):
+            raise RuntimeError(f"no short id to stop ({short!r})")
+        self._call(["claude", "stop", short], CALL_TIMEOUT)
+
+
+def short_id(row: dict) -> str | None:
+    """As agent-worker.sh reads a row's short id: `id`, else the first 8 characters of `sessionId`."""
+    for value in (row.get("id"), str(row.get("sessionId") or "")[:8]):
+        if isinstance(value, str) and SHORT_ID.match(value):
+            return value
+    return None
+
+
+def confirm_resume(sessions: Sessions, resume: str, checkout: Path, before: set[str],
+                   sleep=time.sleep) -> tuple[str, str] | None:
+    """After a resuming wake (#822, as agent-worker.sh launch for a worker): None when the resumed conversation is
+    listed live in the checkout. ("copy", why) when a background session that was not there before came up under
+    another id instead: claude started a copy, which is stopped here (no second lead with the same context).
+    ("unconfirmed", why) when neither is listed within WAKE_WAIT seconds, or the list cannot be read."""
+    for attempt in range(WAKE_WAIT + 1):
+        try:
+            rows = [r for r in sessions.lead() if live(r) and same_dir(r, checkout)]
+        except RuntimeError as error:
+            return "unconfirmed", f"the resume of {resume[:8]} could not be confirmed ({error})"
+        if any(str(r.get("sessionId") or "") == resume for r in rows):
+            return None
+        copies = [r for r in rows if r.get("kind") == "background" and str(r.get("sessionId") or "") not in before]
+        if copies:
+            notes = []
+            for row in copies:
+                short = short_id(row)
+                try:
+                    if short is None:
+                        raise RuntimeError("no short id")
+                    sessions.stop(short)
+                    notes.append(f"{short} stopped")
+                except RuntimeError as error:
+                    notes.append(f"{short or '?'} could not be stopped ({error}): stop it")
+            return "copy", (f"conversation {resume[:8]} was not continued: claude started a copy ({', '.join(notes)})")
+        if attempt < WAKE_WAIT:
+            sleep(1)
+    return "unconfirmed", f"conversation {resume[:8]} is not listed live {WAKE_WAIT} s after the wake"
 
 
 # -- the state file and the lock ---------------------------------------------------------------------------------------
@@ -860,14 +917,28 @@ def _dispatch(client, config, agents, out, apply, path, sessions, started) -> in
                 same = [r for r in mine if r.get("name") == orch["session"] and r.get("kind") == "background"
                         and SESSION_ID.match(str(r.get("sessionId") or ""))]
                 resume = str(same[-1]["sessionId"]) if same else None
+                before = {str(r.get("sessionId") or "") for r in mine}
+                woken, checked = False, None
                 try:
                     sessions.wake(orch["session"], resume, text, orch["checkout"], orch["model"], orch["effort"])
+                    woken = True
                 except RuntimeError as error:
                     deferred = None
                     problems.append(f"orchestrator not woken ({error})")
-                else:
-                    lines.append(f"  orchestrator: {'resumed' if resume else 'started'} {orch['session']} for "
-                                 f"{len(events)} event(s)")
+                if woken and resume:
+                    checked = confirm_resume(sessions, resume, orch["checkout"], before, SLEEP)
+                if checked is not None and checked[0] == "copy":
+                    # #822: refused, the events stay to be delivered; the attempt counts for the minimum interval, so a
+                    # CLI that keeps making copies is not asked again on every run
+                    woken, deferred = False, None
+                    problems.append(f"orchestrator not woken: {checked[1]}")
+                    state["last_wake"] = now().isoformat()
+                elif checked is not None:
+                    # the call succeeded and a session may be running: recorded as woken (never repeated), reported
+                    problems.append(f"orchestrator woken, not confirmed: {checked[1]}")
+                if woken:
+                    done = "started" if not resume else "resumed" if checked is None else "woke"
+                    lines.append(f"  orchestrator: {done} {orch['session']} for {len(events)} event(s)")
                     state["last_wake"] = now().isoformat()
                     state["woken"] = sorted(set(state["woken"]) | {int(r[1:]) for _, _, r in events if r[0] == "n"})
                     state["stalled"] = sorted(set(state["stalled"]) | {r[1:] for _, _, r in events if r[0] == "s"})
