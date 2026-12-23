@@ -463,6 +463,8 @@ def snap(full):
         sys.exit(f"cannot open '{full}': dataset does not exist")
     return found[0]
 if a[:6] == ["list", "-H", "-o", "name", "-t", "filesystem"] and a[6] == "-r" and len(a) == 8:
+    if os.environ.get("FAKE_ZFS_LIST_FAILS"):
+        sys.exit(os.environ["FAKE_ZFS_LIST_FAILS"])
     if a[7] not in state:
         sys.exit(f"cannot open '{a[7]}': dataset does not exist")
     print("\n".join(sorted(d for d in state if d == a[7] or d.startswith(a[7] + "/"))))
@@ -505,7 +507,7 @@ json.dump(state, open(path, "w"))
         import json
         self.path.write_text(json.dumps(state))
 
-    def guard(self, target, health="ONLINE", stdout=False, flock=None, lock=None):
+    def guard(self, target, health="ONLINE", stdout=False, flock=None, lock=None, env=None):
         """Runs the tool's command as TrueNAS does (`sh -c`, newlines removed, stdout to /dev/null), with this fake for
         /usr/sbin/zfs, a fake zpool answering `health` (None: the pool cannot be read), the lock in this directory and
         flock where the system has it (otherwise a stand-in that takes the lock as `flock -n` would)."""
@@ -522,7 +524,7 @@ json.dump(state, open(path, "w"))
         command = (command.replace(lock_path, str(lock or self.lock(target))).replace(storage.FLOCK, flock)
                    .replace(storage.ZPOOL, str(zpool)).replace(storage.ZFS, str(self.binary)))
         result = subprocess.run(["sh", "-c", command + ("" if stdout else " > /dev/null")],
-                                env={**os.environ, "FAKE_ZFS": str(self.path)}, capture_output=True, text=True)
+                                env={**os.environ, "FAKE_ZFS": str(self.path), **(env or {})}, capture_output=True, text=True)
         return (result.returncode, result.stderr) + ((result.stdout,) if stdout else ())
 
     def lock(self, target):
@@ -585,6 +587,10 @@ def test_guard_scenarios():
         zfs = FakeZFS(directory)
         # Nothing received yet: the guard does nothing and succeeds.
         assert zfs.guard(target) == (0, ""), zfs.guard(target)
+        # #793: the replica's listing failing otherwise (not "does not exist") is a failed run, said on stderr; it was
+        # hidden by the pipeline's loop, exit 0.
+        code, err = zfs.guard(target, env={"FAKE_ZFS_LIST_FAILS": "cannot iterate filesystems: I/O error"})
+        assert code == 1 and f"guard: zfs list of {target} failed: cannot iterate filesystems: I/O error" in err, (code, err)
 
         def source_at(hours, guid="a"):
             return {rel: [{"name": f"garage-hourly-{h:02d}", "guid": f"{guid}{rel}{h}", "hour": h, "holds": []} for h in hours]

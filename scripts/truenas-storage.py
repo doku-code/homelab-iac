@@ -114,15 +114,18 @@ DATASET_NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.:-]*(/[A-Za-z0-9][A-Za-z0-9_.
 # release would block): anything but ONLINE or DEGRADED ends the run at once, exit 0, a line on stdout (hidden), since
 # the pool's own state is alerted (TrueNASPoolUnhealthy) and a mail every 5 minutes would say nothing more. Then per
 # dataset of the replica, its snapshots oldest first (createtxg); the newest gets the tag unless it has it, then every
-# older one that has it is released. Hold before release: a moment with two held, never one with none. A replica not
-# received yet is skipped silently; any zfs or zpool failure ends the run non-zero (TrueNAS marks the job failed and
-# mails its stderr).
+# older one that has it is released. Hold before release: a moment with two held, never one with none. The replica's
+# datasets are listed first, apart (#793: inside the pipeline a failing listing was hidden by the loop's status, exit 0):
+# a replica not received yet ("dataset does not exist") is skipped silently; any other zfs or zpool failure ends the run
+# non-zero (TrueNAS marks the job failed and mails its stderr).
 GUARD_TEMPLATE = (
     "exec 9>@LOCK@ || exit 1; @FLOCK@ -n -E 75 9; r=$?; if [ \"$r\" -eq 75 ]; then exit 0; "
     "elif [ \"$r\" -ne 0 ]; then echo \"guard: flock exited $r\" >&2; exit 1; fi; "
     "h=$(@ZPOOL@ list -H -o health @POOL@) || exit 1; "
     "case \"$h\" in ONLINE|DEGRADED) ;; *) echo \"guard skipped: @POOL@ is $h\"; exit 0;; esac; "
-    "z=@ZFS@; t=@TAG@; $z list -H -o name -t filesystem -r @TARGET@ 2>/dev/null | while read -r f; do "
+    "z=@ZFS@; t=@TAG@; l=$($z list -H -o name -t filesystem -r @TARGET@ 2>&1) || { case \"$l\" in "
+    "*'dataset does not exist'*) exit 0;; esac; echo \"guard: zfs list of @TARGET@ failed: $l\" >&2; exit 1; }; "
+    "printf '%s\\n' \"$l\" | while read -r f; do "
     "s=$($z list -H -o name -t snapshot -s createtxg -d 1 \"$f\") || exit 1; [ -n \"$s\" ] || continue; "
     "n=$(printf '%s\\n' \"$s\" | tail -n 1); "
     "$z holds -H \"$n\" | awk -F '\\t' -v t=\"$t\" '$2 == t {f = 1} END {exit !f}' || $z hold \"$t\" \"$n\" || exit 1; "
