@@ -1084,6 +1084,67 @@ groups:
         for: 1h
         labels: {severity: warning}
         annotations: {summary: "A CronJob of Penpot's assets copy (penpot-assets-copy, penpot-assets-verify) has no series: it is not deployed (the Argo CD application penpot) or kube-state-metrics does not report it, and its alerts cannot fire"}
+  # The projects' Penpot design sessions on agent-compute-01 (#762, docs/guides/penpot-agent-sessions.md "Monitoring"):
+  # penpot-session-metrics writes them every minute for Alloy's textfile collector, one series per session key. A session
+  # stopped because it is idle, or never started, is healthy: its unit is inactive, its counters do not rise, and none
+  # of these fires. The counters carry over the supervisor's restarts (its state directory), so increase_prometheus
+  # sees only new failures.
+  - name: penpot-sessions
+    rules:
+      # Three readiness sequences failed in half an hour (a start, a restore, a repair): the step is in the series.
+      - alert: PenpotSessionReadinessFailing
+        expr: 'sum by (instance, session) (increase_prometheus(penpot_session_readiness_failures_total[30m])) >= 3'
+        for: 0m
+        labels: {severity: warning}
+        annotations: {summary: "The Penpot session {{ $labels.session }} failed to get a tab ready {{ $value }} times in 30 minutes (penpot-session status {{ $labels.session }}; journalctl -u penpot-session@{{ $labels.session }} on agent-compute-01)"}
+      - alert: PenpotSessionSignInRefused
+        expr: 'sum by (instance, session) (increase_prometheus(penpot_session_signin_refused_total[1h])) > 0'
+        for: 0m
+        labels: {severity: warning}
+        annotations: {summary: "Penpot refused the sign-in of the session {{ $labels.session }}'s identity within the hour: its password changed or the identity was disabled (store the current password, make penpot-sessions-configure)"}
+      # systemd gave up: five starts within 10 minutes (StartLimitBurst). The socket still listens; nothing starts.
+      - alert: PenpotSessionRestartLoop
+        expr: 'penpot_session_start_limit_hit == 1'
+        for: 0m
+        labels: {severity: warning}
+        annotations: {summary: "The Penpot session {{ $labels.session }} hit its start limit: systemd no longer starts it (journalctl -u penpot-session@{{ $labels.session }}, then systemctl reset-failed penpot-session@{{ $labels.session }}.service)"}
+      # Failed for another reason: exit 78 (a configuration or credential error), 243 (a credential systemd could not
+      # load), or a crash whose restarts were refused. The start limit has its own alert.
+      - alert: PenpotSessionUnitFailed
+        expr: 'penpot_session_unit_failed == 1 unless on (instance, session) penpot_session_start_limit_hit == 1'
+        for: 5m
+        labels: {severity: warning}
+        annotations: {summary: "The unit of the Penpot session {{ $labels.session }} has been failed for 5 minutes (journalctl -u penpot-session@{{ $labels.session }}; docs/guides/penpot-agent-sessions.md Recovery)"}
+      # 0 while the unit is stopped: only a running session can come near its limit (OOMPolicy=stop kills it there).
+      - alert: PenpotSessionMemoryNearLimit
+        expr: 'penpot_session_memory_bytes / penpot_session_memory_max_bytes > 0.9'
+        for: 10m
+        labels: {severity: warning}
+        annotations: {summary: "The Penpot session {{ $labels.session }} has used over 90 % of its MemoryMax for 10 minutes: the kernel kills it at the limit (fewer tabs, or a higher limit with the VM's memory)"}
+      - alert: PenpotSessionCredentialsMissing
+        expr: 'penpot_session_credentials_present < 3'
+        for: 15m
+        labels: {severity: warning}
+        annotations: {summary: "The Penpot session {{ $labels.session }} has {{ $value }} of its 3 credential files: its socket stays closed (scripts/secrets.py run <store> -- make penpot-sessions-configure)"}
+      - alert: PenpotSessionMetricsStale
+        expr: 'time() - penpot_session_metrics_timestamp_seconds > 600'
+        for: 5m
+        labels: {severity: warning}
+        annotations: {summary: "penpot-session-metrics on {{ $labels.instance }} has not written for {{ $value | humanizeDuration }}: the Penpot sessions' alerts cannot fire (systemctl status penpot-session-metrics.timer)"}
+      # The reader writes, but could not read every figure (systemd did not answer, a cgroup file is missing): the
+      # per-session series may be gone while the timestamp stays fresh, so the stale rule above stays quiet.
+      - alert: PenpotSessionMetricsFailing
+        expr: 'penpot_session_metrics_success == 0'
+        for: 15m
+        labels: {severity: warning}
+        annotations: {summary: "penpot-session-metrics on {{ $labels.instance }} has not read every figure for 15 minutes: some of the Penpot sessions' series may be missing and their alerts cannot fire (journalctl -u penpot-session-metrics.service)"}
+      # No file at all, or Alloy not reading it: the series are gone, the timestamp with them (the stale rule needs it).
+      # agent-compute-01 is the one host the sessions run on (ansible/inventories/agent-compute.yml).
+      - alert: PenpotSessionMetricsAbsent
+        expr: 'absent_over_time(penpot_session_metrics_timestamp_seconds{instance="agent-compute-01"}[15m])'
+        for: 0m
+        labels: {severity: warning}
+        annotations: {summary: "No penpot-session-metrics series from agent-compute-01 for 15 minutes: the reader's timer is not installed or not running, or Alloy does not read its directory, and the Penpot sessions' alerts cannot fire (systemctl status penpot-session-metrics.timer; make observability-agent-compute)"}
   # Scheduled automation outside Prometheus' reach (group `automation`): workstation timers and Windmill scripts push
   # their status to VictoriaMetrics after each run (homelab_job_*, scripts/job_metrics.py). last_over_time keeps a
   # job that stopped pushing visible for a week; a job that never succeeded is caught by the failure count.

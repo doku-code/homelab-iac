@@ -388,6 +388,23 @@ Also `journalctl -u alloy -p warning -n 50` on the workstation for write errors.
   whether the root's PSI includes the gate unit's throttling (TASK-118 measured 79 % for the unit, 2.5 % for the
   user slice).
 
+## The Penpot design sessions (#762)
+
+The group `penpot-sessions` reads what `penpot-session-metrics` writes on agent-compute-01 every minute, one series per
+session key ([Monitoring](penpot-agent-sessions.md#monitoring)). An idle or never started session fires nothing.
+
+| Alert | Fires | First look |
+|---|---|---|
+| `PenpotSessionReadinessFailing` | three readiness failures in 30 minutes (starts, restores, repairs) | `penpot-session status <key>`; `journalctl -u penpot-session@<key>` |
+| `PenpotSessionSignInRefused` | Penpot refused the identity's sign-in within the hour | the stored password, the identity's state |
+| `PenpotSessionRestartLoop` | systemd's start limit (five starts in 10 minutes) | the unit's log, then `systemctl reset-failed` |
+| `PenpotSessionUnitFailed` | the unit failed for 5 minutes, not at the start limit | exit 78 or 243: a configuration or credential error |
+| `PenpotSessionMemoryNearLimit` | above 90 % of `MemoryMax` for 10 minutes | fewer tabs; the limits with the VM's memory |
+| `PenpotSessionCredentialsMissing` | fewer than three credential files for 15 minutes | step 1 of the session guide under the store's wrapper |
+| `PenpotSessionMetricsStale` | the reader's file older than 10 minutes | `systemctl status penpot-session-metrics.timer` |
+| `PenpotSessionMetricsFailing` | the reader writes but could not read every figure for 15 minutes | `journalctl -u penpot-session-metrics.service` |
+| `PenpotSessionMetricsAbsent` | no reader series from agent-compute-01 for 15 minutes | the timer installed (step 1 of the session guide), Alloy reading the directory |
+
 ## Safe delivery test
 
 Proves that a new rule reaches Discord through the existing route, touching no workload: a synthetic

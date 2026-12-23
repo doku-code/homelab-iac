@@ -17,13 +17,21 @@ number of failed steps (0: everything passed).
  6 kill, recovery the browser killed (sudo pkill as the session's account): the session comes back by itself with both
                   tabs ready, new session ids, no lease; the scratch board is still there, changed
  7 cleanup        the scratch page removed; leases released; stop; the unit is inactive
- 8 no port        nothing listens on TCP or UDP as the session's account, before and while the browser runs
+ 8 viewer         the prototype viewer on A (#762), the session started again by it: no plugin tab opened; a layout of
+                  ids and boxes; a click on the board's first shape and a scroll; a screenshot the consumer can read and
+                  others cannot; the errors since; a file's tab beside the viewer up to max_tabs and not beyond; close,
+                  stop
+ 9 no port        nothing listens on TCP or UDP as the session's account, before and while the browser runs
+10 non-member     an account in neither consumers' group (nobody, through sudo) is refused before it reaches the
+                  session: exit 3, "not a consumer"
 """
 import argparse
+import grp
 import json
 import os
 import pwd
 import re
+import shutil
 import subprocess
 import sys
 import time
@@ -135,6 +143,14 @@ def sandboxed(account):
         assert seccomp == "2", f"renderer {pid}: Seccomp {seccomp}"
         assert userns(pid) != browser_ns, f"renderer {pid} shares the browser's user namespace"
     return len(renderers)
+
+
+def non_member(project):
+    """`status` as an account that is in no penpot-use-<key> group: refused by the socket's mode and group (exit 3)."""
+    cli_path = shutil.which(CLI) or CLI
+    result = subprocess.run(["sudo", "-n", "-u", "nobody", cli_path, "status", project], capture_output=True, text=True, timeout=60)
+    assert result.returncode == 3 and "not a consumer" in result.stderr, (result.returncode, result.stderr.strip())
+    return f"nobody refused before the session: exit 3 ({result.stderr.strip()})"
 
 
 def listening(uid):
@@ -345,13 +361,43 @@ def main(argv):
         assert active in ("inactive", "deactivating"), active
         return f"scratch page removed, leases released, unit {active}"
 
+    def viewer():
+        _, opened = cli("view", "open", args.project, args.file_a, "--viewport", "phone")
+        assert opened["file"] == args.file_a and opened["viewport"] == "phone", opened
+        _, status = cli("status", args.project)
+        assert status["tabs"] == [] and status["viewer"]["file"] == args.file_a, "the viewer opened no plugin tab"
+        _, layout = cli("view", "layout", args.project)
+        assert layout["board"] and all(set(c) == {"id", "x", "y", "width", "height"} for c in layout["children"]), layout
+        if layout["children"]:
+            cli("view", "click", args.project, "--shape", layout["children"][0]["id"])
+        cli("view", "scroll", args.project, "--by", "0,200")
+        _, shot = cli("view", "screenshot", args.project)
+        with open(shot["path"], "rb") as handle:
+            assert handle.read(8) == b"\x89PNG\r\n\x1a\n", "not a PNG"
+        # Written under the unit's restrictions (RestrictSUIDSGID=yes): the directory 0750 without a setgid bit, the file
+        # 0640 and given the consumers' group, so a consumer reads it and nobody else does.
+        consumers = grp.getgrnam(f"penpot-use-{args.project}").gr_gid
+        info, folder = os.stat(shot["path"]), os.stat(os.path.dirname(shot["path"]))
+        assert info.st_mode & 0o7777 == 0o640 and info.st_gid == consumers, (oct(info.st_mode), info.st_gid, consumers)
+        assert folder.st_mode & 0o7777 == 0o750 and folder.st_gid == consumers, (oct(folder.st_mode), folder.st_gid)
+        _, errors = cli("view", "errors", args.project)
+        cli("start", args.project, args.file_b)  # one file's tab beside the viewer: two of max_tabs 2
+        code, refused = cli("start", args.project, args.file_a, check=False)
+        assert code == 1 and "tab limit reached" in refused.get("error", ""), refused
+        cli("view", "close", args.project)
+        cli("stop", args.project)
+        return (f"board {layout['board']}, {len(layout['children'])} shape(s), screenshot {shot['bytes']} bytes (0640, the consumers' group; directory 0750), "
+                f"{len(errors['errors'])} error(s) reported, the tab limit counted the viewer")
+
     if step("1 readiness", readiness) and step("2 lease", lease):
         step("3 round trip", round_trip)
         if step("4 two sessions", two_sessions):
             step("5 lease rules", lease_rules)
             step("6 kill and recovery", recovery)
     step("7 cleanup", cleanup)
-    step("8 no port", lambda: "none" if not listening(uid) else (_ for _ in ()).throw(AssertionError(listening(uid))))
+    step("8 viewer", viewer)
+    step("9 no port", lambda: "none" if not listening(uid) else (_ for _ in ()).throw(AssertionError(listening(uid))))
+    step("10 non-member", lambda: non_member(args.project))
     print(f"penpot-session-validate: {'PASS' if not failures else f'{failures} step(s) failed'}")
     return failures
 

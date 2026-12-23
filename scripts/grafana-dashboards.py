@@ -454,6 +454,37 @@ def machines():
             "percent", w=6, maximum=100, description="SwapFilling above 75 % for 30 minutes, SwapNearlyFull above 95 % for 10.")
     b.graph("Load per CPU", [(f'node_load1{{{ws}}} / on (instance) count by (instance) (node_cpu_seconds_total{{{ws},mode="idle"}})', "load / CPU")], w=6,
             description="Above 1: more runnable (or disk-waiting) tasks than CPUs. 2026-12-07: load above 20 on 12 CPUs.")
+    # The projects' Penpot design sessions on agent-compute-01 (#762): penpot-session-metrics, one series per session
+    # key; a stopped session (idle, or never started) shows 0 and fires nothing.
+    ps = 'job="integrations/unix",instance="agent-compute-01"'
+    b.row("Penpot design sessions (agent-compute-01)")
+    b.stat("Sessions running", f"sum(penpot_session_unit_active{{{ps}}}) or vector(0)", w=4,
+           description="Units active out of those registered; one at a time host-wide (max_concurrent_sessions). Stopped when idle: healthy.")
+    b.stat("Failed or stuck", f"sum(penpot_session_unit_failed{{{ps}}}) + sum(penpot_session_start_limit_hit{{{ps}}}) or vector(0)", steps=BAD_GOOD, w=4,
+           description="Units failed or at their start limit (PenpotSessionUnitFailed, PenpotSessionRestartLoop).")
+    b.stat("Credentials missing", f"sum(3 - penpot_session_credentials_present{{{ps}}}) or vector(0)", steps=BAD_GOOD, w=4,
+           description="Credential files absent, all sessions together (PenpotSessionCredentialsMissing): the socket stays closed.")
+    b.stat("Last tab ready", f"time() - max(penpot_session_last_ready_timestamp_seconds{{{ps}}})", "s", w=4,
+           description="Since a tab last became ready, any session.")
+    b.stat("Reader", f"time() - penpot_session_metrics_timestamp_seconds{{{ps}}}", "s", [("green", None), ("yellow", 180), ("red", 600)], w=4,
+           description="Age of penpot-session-metrics' file (PenpotSessionMetricsStale above 10 minutes).")
+    b.stat("Leases held", f"sum(penpot_session_leases{{{ps}}}) or vector(0)", w=4)
+    b.graph("Tabs and leases", [(f"penpot_session_tabs{{{ps}}}", "{{session}} tabs"), (f"penpot_session_leases{{{ps}}}", "{{session}} leases"),
+                                (f"penpot_session_viewer_open{{{ps}}}", "{{session}} viewer")], w=8)
+    b.graph("Memory of each session", [(f"penpot_session_memory_bytes{{{ps}}}", "{{session}}"), (f"penpot_session_memory_max_bytes{{{ps}}}", "{{session}} MemoryMax")],
+            "bytes", w=8, description="The unit's cgroup. PenpotSessionMemoryNearLimit above 90 % of MemoryMax for 10 minutes.")
+    b.graph("Processor of each session", [(f"rate(penpot_session_cpu_seconds_total{{{ps}}}[5m])", "{{session}}")], "percentunit", w=8,
+            description="CPUs used (1 = one CPU); the unit's CPUQuota is 200 %.")
+    b.graph("Failures", [(f"sum by (session, step) (increase_prometheus(penpot_session_readiness_failures_total{{{ps}}}[30m]))", "{{session}} readiness {{step}}"),
+                         (f"increase_prometheus(penpot_session_signin_refused_total{{{ps}}}[30m])", "{{session}} sign-in refused"),
+                         (f"increase_prometheus(penpot_session_repair_failures_total{{{ps}}}[30m])", "{{session}} reconnect failed"),
+                         (f"increase_prometheus(penpot_session_browser_lost_total{{{ps}}}[30m])", "{{session}} browser lost"),
+                         (f"increase_prometheus(penpot_session_unit_restarts_total{{{ps}}}[30m])", "{{session}} unit restarted")], w=12,
+            description="Over 30 minutes. PenpotSessionReadinessFailing at 3 readiness failures, PenpotSessionSignInRefused at the first refusal.")
+    b.graph("Memory of the host's slices", [(f"penpot_session_host_slice_memory_bytes{{{ps}}}", "{{slice}}"),
+                                            (f"penpot_session_host_slice_swap_bytes{{{ps}}}", "{{slice}} swap")], "bytes", w=12,
+            description="Top-level slices: the sessions, the workers (dokulab.slice), the lead and other accounts (user.slice), the system. "
+                        "The figures behind the concurrency recommendation (docs/guides/penpot-agent-sessions.md).")
     return b
 
 

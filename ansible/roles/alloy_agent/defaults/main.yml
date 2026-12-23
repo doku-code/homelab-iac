@@ -196,7 +196,9 @@ alloy_agent_postgresql_role: alloy
 # node_exporter's textfile collector on the PostgreSQL members: the pgBackRest metrics written by the role pgbackrest
 # (TASK-070; pgbackrest_metrics_directory). Empty elsewhere: no textfile collector.
 # On the observability VM: the GeoIP databases' state (alloy_agent_geoip_metrics_directory, work package #406).
-alloy_agent_textfile_directory: "{{ '/var/lib/pgbackrest-metrics' if alloy_agent_postgresql | bool else (alloy_agent_geoip_metrics_directory if alloy_agent_infrastructure | bool else '') }}"
+# On agent-compute-01: the Penpot design sessions' state (penpot_session_metrics_directory of the role penpot_session,
+# #762), written by its timer; until that role runs, the directory is absent and the collector reports an error only.
+alloy_agent_textfile_directory: "{{ '/var/lib/pgbackrest-metrics' if alloy_agent_postgresql | bool else (alloy_agent_geoip_metrics_directory if alloy_agent_infrastructure | bool else ('/var/lib/penpot-session-metrics' if 'agent_compute' in group_names else '')) }}"
 # Metric names kept from the PostgreSQL exporter (regular expressions, joined with |).
 alloy_agent_postgresql_metrics:
   - pg_up

@@ -7,6 +7,17 @@
     penpot-session [--json] release <project> <file-id> --lease L    give the tab back
     penpot-session [--json] stop    <project>                        close the tabs and the browser (refused while leased)
 
+The prototype viewer (#762), in a tab of its own that counts in the session's tabs and never touches a plugin tab:
+
+    penpot-session [--json] view open <project> <file-id> [--page P] [--viewport desktop|tablet|phone] [--index N]
+    penpot-session [--json] view click|hover <project> (--at X,Y | --shape ID)   a point of the viewport, or a shape's centre
+    penpot-session [--json] view scroll <project> --by DX,DY                     the mouse wheel, at the viewport's centre
+    penpot-session [--json] view goto <project> (--index N | --next | --prev)    a board by its position
+    penpot-session [--json] view layout <project>                                the board, its shapes' ids and boxes
+    penpot-session [--json] view screenshot <project>                            a PNG; prints its path (group-readable)
+    penpot-session [--json] view errors <project>                                console, page and request errors since the last call
+    penpot-session [--json] view close <project>
+
 Installed as /usr/local/bin/penpot-session by the role penpot_session. It talks to the session's socket
 (/run/penpot-session/<project>.sock), which only the project's consumers (group penpot-use-<project>) may open; the
 first command starts the session (socket activation), no sudo. It holds no credential: the MCP key a consumer sends to
@@ -27,6 +38,8 @@ RUNTIME = os.environ.get("PENPOT_SESSION_RUNTIME", "/run/penpot-session")
 PROJECT = re.compile(r"[a-z][a-z0-9-]{1,16}")
 UUID = re.compile(r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}")
 LEASE = re.compile(r"[0-9a-f]{32}")
+VIEWPORTS = ("desktop", "tablet", "phone")
+PAIR = re.compile(r"(-?[0-9]+(?:[.][0-9]+)?),(-?[0-9]+(?:[.][0-9]+)?)")
 # start and connect wait for the readiness sequence (sign-in, load, Connect, check): up to about three minutes.
 TIMEOUT = float(os.environ.get("PENPOT_SESSION_TIMEOUT", "240"))
 
@@ -46,6 +59,26 @@ def parse(argv):
             p.add_argument("file")
         if op in ("connect", "release"):
             p.add_argument("--lease", required=op == "release")
+    view = sub.add_parser("view").add_subparsers(dest="action", required=True)
+    for action in ("open", "click", "hover", "scroll", "goto", "layout", "screenshot", "errors", "close"):
+        p = view.add_parser(action)
+        p.add_argument("project")
+        if action == "open":
+            p.add_argument("file")
+            p.add_argument("--page")
+            p.add_argument("--viewport", choices=VIEWPORTS, default="desktop")
+            p.add_argument("--index", type=int, default=0)
+        elif action in ("click", "hover"):
+            target = p.add_mutually_exclusive_group(required=True)
+            target.add_argument("--at", metavar="X,Y")
+            target.add_argument("--shape")
+        elif action == "scroll":
+            p.add_argument("--by", metavar="DX,DY", required=True)
+        elif action == "goto":
+            target = p.add_mutually_exclusive_group(required=True)
+            target.add_argument("--index", type=int)
+            target.add_argument("--next", action="store_const", const="next", dest="step")
+            target.add_argument("--prev", action="store_const", const="prev", dest="step")
     args = parser.parse_args(argv)
     if not PROJECT.fullmatch(args.project):
         raise Usage(f"not a project key: {args.project!r}")
@@ -53,7 +86,45 @@ def parse(argv):
         raise Usage(f"not a file id (a lowercase UUID): {args.file!r}")
     if getattr(args, "lease", None) is not None and not LEASE.fullmatch(args.lease):
         raise Usage("not a lease (32 hexadecimal characters)")
+    for name in ("page", "shape"):
+        if getattr(args, name, None) is not None and not UUID.fullmatch(getattr(args, name)):
+            raise Usage(f"not a {name} id (a lowercase UUID): {getattr(args, name)!r}")
+    for name in ("at", "by"):
+        if getattr(args, name, None) is not None and not PAIR.fullmatch(getattr(args, name)):
+            raise Usage(f"--{name}: two numbers separated by a comma, such as 120,80")
     return args
+
+
+def request_of(args):
+    """The JSON line sent to the session."""
+    request = {"op": args.op}
+    if args.op != "view":
+        for name in ("file", "lease"):
+            if getattr(args, name, None):
+                request[name] = getattr(args, name)
+        return request
+    request["action"] = args.action
+    if args.action == "open":
+        request.update(file=args.file, viewport=args.viewport, index=args.index)
+        if args.page:
+            request["page"] = args.page
+    elif args.action in ("click", "hover"):
+        if args.shape:
+            request["shape"] = args.shape
+        else:
+            x, y = (float(v) for v in args.at.split(","))
+            request.update(x=x, y=y)
+    elif args.action == "scroll":
+        dx, dy = (float(v) for v in args.by.split(","))
+        if not (dx.is_integer() and dy.is_integer()):
+            raise Usage("--by: whole pixels")
+        request.update(dx=int(dx), dy=int(dy))
+    elif args.action == "goto":
+        if args.step:
+            request["step"] = args.step
+        else:
+            request["index"] = args.index
+    return request
 
 
 def ask(project, request):
@@ -78,8 +149,42 @@ def ask(project, request):
     return json.loads(data)
 
 
-def show(op, answer):
-    if op == "connect":
+def safe(text):
+    """Printable characters only: a control, C1 or bidirectional character (Python's isprintable is False for C0, C1
+    and the format characters) becomes a space before it reaches a terminal. core.mjs filters first; this is the
+    second line."""
+    return "".join(c if c.isprintable() else " " for c in str(text))
+
+
+def show_view(action, answer):
+    if action == "close":
+        print("viewer closed")
+    elif action == "screenshot":
+        print(answer["path"])
+    elif action == "errors":
+        for e in answer["errors"]:
+            if e["kind"] == "request":
+                print(f"request {e['method']} {e['path']} {e['status'] if e['status'] is not None else e['failure']}")
+            else:
+                print(f"{safe(e['kind'])} {safe(e['text'])}")
+        if answer.get("dropped"):
+            print(f"({answer['dropped']} more not shown)")
+    elif action == "layout":
+        box = answer.get("boardBox") or {}
+        print(f"board {answer['board']} index {answer['index']}" + (f" at {box['x']},{box['y']} {box['width']}x{box['height']}" if box else ""))
+        for kind in ("overlays", "children"):
+            for s in answer[kind]:
+                print(f"  {kind[:-1] if kind == 'overlays' else 'shape'} {s['id']} at {s['x']},{s['y']} {s['width']}x{s['height']}")
+        if answer.get("truncated"):
+            print(f"  ({answer['truncated']} more shapes not listed)")
+    else:
+        print(f"viewer {answer['file']} ({answer['viewport']}): board {answer['board']} index {answer['index']}")
+
+
+def show(op, answer, action=None):
+    if op == "view":
+        show_view(action, answer)
+    elif op == "connect":
         print(answer["sessionId"])
         print(f"lease {answer['lease']} until {answer['leaseExpires']}")
     elif op == "status":
@@ -93,6 +198,8 @@ def show(op, answer):
             if tab["error"]:
                 line += f" ({tab['error']})"
             print(line)
+        if answer.get("viewer"):
+            print(f"  viewer {answer['viewer']['file']} ({answer['viewer']['viewport']})")
     elif op == "start":
         if answer.get("sessionId"):
             print(f"{answer['file']} ready, session {answer['sessionId']}{' (reused)' if answer.get('reused') else ''}")
@@ -107,14 +214,10 @@ def show(op, answer):
 def main(argv):
     try:
         args = parse(argv)
+        request = request_of(args)
     except Usage as error:
         print(f"penpot-session: {error}", file=sys.stderr)
         return 2
-    request = {"op": args.op}
-    if getattr(args, "file", None):
-        request["file"] = args.file
-    if getattr(args, "lease", None):
-        request["lease"] = args.lease
     try:
         answer = ask(args.project, request)
     except (ConnectionError, OSError, ValueError) as error:
@@ -126,7 +229,7 @@ def main(argv):
         print(f"penpot-session: refused: {answer.get('error', 'no reason given')}", file=sys.stderr)
         return 1
     if not args.json:
-        show(args.op, answer)
+        show(args.op, answer, getattr(args, "action", None))
     return 0
 
 

@@ -9,7 +9,8 @@ import { pathToFileURL } from "node:url";
 
 const core = await import(pathToFileURL(process.argv[2]).href);
 const { Session, otherSessions, mcpMessage, identityFrom, checkConfig, lineHandler, MAX_LINE, STALE_MS, EMPTY_IDLE_MS, Gone,
-  pluginReport, restorePlan } = core;
+  pluginReport, restorePlan, viewerUrl, isViewerUrl, viewerIndex, layoutReport, errorReport, screenshotPlan, VIEWPORTS,
+  SCREENSHOT_KEEP, SCREENSHOT_MAX_BYTES, restoreCounters, Reason } = core;
 // What a Playwright error can carry in its call log (review B1): never shown to a consumer, never logged.
 const COOKIE = "Cookie: auth-token=SECRET-SESSION-COOKIE";
 
@@ -17,6 +18,8 @@ const PROFILE = "11111111-1111-4111-8111-111111111111";
 const A = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
 const B = "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb";
 const C = "cccccccc-cccc-4ccc-8ccc-cccccccccccc";
+const PAGE = "dddddddd-dddd-4ddd-8ddd-dddddddddddd";
+const BOARD = "eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee";
 const CONFIG = { key: "infra-validation", base_url: "https://penpot.doku-lab.net", playwright_root: "/opt/playwright-mcp",
   max_tabs: 2, idle_minutes: 30, lease_minutes: 120, max_concurrent_sessions: 1 };
 
@@ -49,6 +52,36 @@ class FakeDriver {
   }
   async closeTab(handle) { this.calls.push(`close ${handle.file}`); }
   async close() { this.calls.push("close"); }
+  // The prototype viewer (#762): a handle of its own, { viewer: n }, never a plugin tab's.
+  async viewerTarget(file, page) { this.calls.push(`target ${file}`); return page ?? PAGE; }
+  async openViewer(url, viewport) {
+    this.calls.push(`view-open ${viewport.width}`);
+    this.viewerAt = url;
+    return { viewer: ++this.counter };
+  }
+  async viewerNavigate(handle, url, viewport) {
+    assert.ok(handle.viewer, "a viewer action got a plugin tab's handle");
+    this.calls.push(`view-goto ${viewerIndex(url)} ${viewport.width}`);
+    this.viewerAt = url;
+  }
+  async viewerUrl(handle) { assert.ok(handle.viewer); return this.viewerAt; }
+  viewerAlive(handle) { assert.ok(handle.viewer); return !this.goneOnOpen; }
+  async viewerPointer(handle, kind, target) {
+    assert.ok(handle.viewer);
+    if (this.failViewer) throw new Error(`mouse.click: Target closed\n  - ${COOKIE}`);
+    this.calls.push(`view-${kind} ${JSON.stringify(target)}`);
+  }
+  async viewerScroll(handle, dx, dy) { assert.ok(handle.viewer); this.calls.push(`view-scroll ${dx} ${dy}`); }
+  async viewerLayout(handle) {
+    assert.ok(handle.viewer);
+    return { board: BOARD, boardBox: { x: 0, y: 0, width: 390, height: 844 }, overlays: [], total: 2,
+      children: [{ id: A, x: 1, y: 2, width: 3, height: 4, text: "design words" }, { id: "not-a-uuid", x: 0, y: 0, width: 1, height: 1 }] };
+  }
+  async viewerErrors(handle) { assert.ok(handle.viewer); return { entries: [{ kind: "console", text: `boom ${COOKIE}` }], dropped: 0 }; }
+  async viewerScreenshot(handle) { assert.ok(handle.viewer); return this.shot ?? Buffer.from("PNGDATA"); }
+  async listScreenshots() { return this.shots ?? []; }
+  async saveScreenshot(name, bytes, remove) { this.calls.push(`save ${name} -${remove.length}`); return `/state/views/${name}`; }
+  async closeViewer(handle) { assert.ok(handle.viewer); this.calls.push("view-close"); }
 }
 
 function make(overrides = {}) {
@@ -527,6 +560,203 @@ await check("the plugin's report is filtered before it reaches a tab, a consumer
   assert.ok(!JSON.stringify(view).includes("SECRET-SESSION-COOKIE"), "not in status");
   assert.ok(!logs.join("\n").includes("SECRET-SESSION-COOKIE"), "not in the log");
   assert.ok(logs.some((l) => l.includes("the plugin reports invalid")), logs.join("\n"));
+});
+
+await check("viewer: the route built and recognised (Penpot 2.20.0's ?screen=viewer)", async () => {
+  const url = viewerUrl(CONFIG.base_url, { file: A, page: PAGE, index: 3 });
+  assert.equal(url, `https://penpot.doku-lab.net/?screen=viewer&file-id=${A}&page-id=${PAGE}&section=interactions&index=3`);
+  assert.ok(isViewerUrl(url, CONFIG.base_url));
+  assert.equal(viewerIndex(url), 3);
+  for (const bad of [`https://penpot.doku-lab.net/?screen=workspace&file-id=${A}`, `https://evil.example/?screen=viewer&file-id=${A}`,
+    `https://penpot.doku-lab.net/x?screen=viewer&file-id=${A}`, `https://penpot.doku-lab.net/?screen=viewer&file-id=nope`,
+    `https://penpot.doku-lab.net/?screen=viewer&screen=workspace&file-id=${A}`, `https://penpot.doku-lab.net/?screen=viewer&file-id=${A}&share-id=${B}`,
+    `https://penpot.doku-lab.net/?screen=viewer&file-id=${A}&section=inspect`, "javascript:alert(1)", "about:blank", ""]) {
+    assert.equal(isViewerUrl(bad, CONFIG.base_url), false, bad);
+  }
+});
+
+await check("viewer: open, act, layout, close; it never touches a plugin tab, its file or its lease", async () => {
+  const { session, driver } = make();
+  await session.handle({ op: "start", file: A });
+  const lease = (await session.handle({ op: "connect", file: A })).lease;
+  const before = JSON.stringify(session.view(session.tabs.get(A)));
+  driver.calls.length = 0;
+  const open = await session.handle({ op: "view", action: "open", file: B, viewport: "phone" });
+  assert.equal(open.ok, true, JSON.stringify(open));
+  assert.deepEqual([open.file, open.page, open.viewport, open.index, open.board], [B, PAGE, "phone", 0, BOARD]);
+  assert.equal((await session.handle({ op: "view", action: "click", shape: A })).ok, true);
+  assert.equal((await session.handle({ op: "view", action: "click", x: 10, y: 20 })).ok, true);
+  assert.equal((await session.handle({ op: "view", action: "hover", x: 389, y: 843 })).ok, true);
+  assert.equal((await session.handle({ op: "view", action: "scroll", dy: 400 })).ok, true);
+  assert.equal((await session.handle({ op: "view", action: "goto", index: 2 })).index, 2);
+  assert.equal((await session.handle({ op: "view", action: "goto", step: "next" })).index, 3);
+  assert.equal((await session.handle({ op: "view", action: "goto", step: "prev" })).index, 2);
+  const layout = await session.handle({ op: "view", action: "layout" });
+  assert.deepEqual(layout.children, [{ id: A, x: 1, y: 2, width: 3, height: 4 }], "ids and boxes only, bad ids dropped");
+  assert.equal(layout.truncated, 1);
+  assert.ok(!JSON.stringify(layout).includes("design words"));
+  const status = await session.handle({ op: "status" });
+  assert.deepEqual(status.viewer, { file: B, page: PAGE, viewport: "phone" });
+  assert.equal(status.tabs.length, 1, "the viewer is no tab of a file");
+  assert.equal((await session.handle({ op: "view", action: "close" })).closed, true);
+  assert.equal((await session.handle({ op: "view", action: "layout" })).error, "no viewer open: view open first");
+  assert.equal(JSON.stringify(session.view(session.tabs.get(A))), before, "the plugin tab as it was");
+  assert.equal(session.tabs.get(A).lease.token, lease);
+  assert.ok(!driver.calls.some((c) => /^(open|reload|connect|verify|close) /.test(c) || c === "close"), driver.calls.join("\n"));
+  assert.deepEqual(driver.calls.slice(0, 3), ["signIn", `target ${B}`, "view-open 390"]);
+});
+
+await check("viewer: counts in max_tabs, both ways", async () => {
+  const { session } = make();
+  await session.handle({ op: "start", file: A });
+  await session.handle({ op: "start", file: B });
+  assert.match((await session.handle({ op: "view", action: "open", file: A })).error, /tab limit reached \(2 per session, the viewer's tab counts as one\)/);
+  await session.handle({ op: "stop" });
+  const second = make();
+  await second.session.handle({ op: "start", file: A });
+  assert.equal((await second.session.handle({ op: "view", action: "open", file: A })).ok, true);
+  assert.match((await second.session.handle({ op: "start", file: B })).error, /tab limit reached \(2 per session, the viewer's tab included\)/);
+  assert.equal((await second.session.handle({ op: "view", action: "open", file: B, viewport: "tablet" })).ok, true, "opening again reuses the viewer's tab");
+  assert.equal(second.driver.calls.filter((c) => c.startsWith("view-open")).length, 1);
+  assert.ok(second.driver.calls.includes("view-goto 0 834"));
+  await second.session.handle({ op: "view", action: "close" });
+  assert.equal((await second.session.handle({ op: "start", file: B })).ok, true);
+});
+
+await check("viewer: wrong arguments refused before the browser is touched", async () => {
+  const { session, driver } = make();
+  for (const request of [{ action: "explode" }, { action: "open" }, { action: "open", file: A, viewport: "watch" },
+    { action: "open", file: A, index: -1 }, { action: "open", file: A, page: "x" }, { action: "click" },
+    { action: "click", x: "1", y: 2 }, { action: "click", shape: A, x: 1, y: 1 }, { action: "scroll" },
+    { action: "scroll", dx: 0.5 }, { action: "scroll", dy: 999999 }, { action: "goto" }, { action: "goto", step: "up" },
+    { action: "goto", index: 1, step: "next" }]) {
+    const answer = await session.handle({ op: "view", ...request });
+    assert.equal(answer.ok, false, JSON.stringify(request));
+  }
+  assert.equal((await session.handle({ op: "view", action: "click", x: 1, y: 1 })).error, "no viewer open: view open first");
+  assert.deepEqual(driver.calls, []);
+  await session.handle({ op: "view", action: "open", file: A, viewport: "phone" });
+  assert.match((await session.handle({ op: "view", action: "click", x: 390, y: 10 })).error, /inside the phone viewport \(390 × 844\)/);
+});
+
+await check("viewer: a driver failure is reported by its kind, never its text", async () => {
+  const { session, driver, logs } = make();
+  await session.handle({ op: "view", action: "open", file: A });
+  driver.failViewer = true;
+  const answer = await session.handle({ op: "view", action: "click", x: 1, y: 1 });
+  assert.equal(answer.error, "view click: failed");
+  const errors = await session.handle({ op: "view", action: "errors" });
+  assert.deepEqual(errors.errors, [{ kind: "console", text: "boom Cookie: auth-token=…" }]);
+  assert.ok(!JSON.stringify([answer, errors, logs]).includes("SECRET-SESSION-COOKIE"));
+});
+
+await check("viewer: screenshots bounded in size and count", async () => {
+  const { session, driver, clock } = make();
+  await session.handle({ op: "view", action: "open", file: A });
+  driver.shots = Array.from({ length: SCREENSHOT_KEEP + 3 }, (_, i) => `view-${String(1_000 + i).padStart(13, "0")}-0001.png`).concat(["other.txt"]);
+  const shot = await session.handle({ op: "view", action: "screenshot" });
+  assert.equal(shot.ok, true);
+  assert.equal(shot.removed, 4, "the newest KEEP - 1 stay beside the new one");
+  assert.match(shot.path, /^\/state\/views\/view-0000001000000-0001\.png$/);
+  assert.deepEqual(screenshotPlan(["a.png", "view-0000000000001-0001.png"]), []);
+  driver.shot = Buffer.alloc(SCREENSHOT_MAX_BYTES + 1);
+  clock.t += 1;
+  assert.match((await session.handle({ op: "view", action: "screenshot" })).error, /larger than/);
+  assert.equal(driver.calls.filter((c) => c.startsWith("save")).length, 1);
+});
+
+await check("viewer: gone on its own, closed by stop, cleared by a lost browser", async () => {
+  const { session, driver } = make();
+  await session.handle({ op: "view", action: "open", file: A });
+  session.viewerGone("the application left the viewer");
+  assert.equal((await session.handle({ op: "status" })).viewer, null);
+  await session.handle({ op: "view", action: "open", file: A });
+  await session.handle({ op: "stop" });
+  assert.ok(driver.calls.includes("view-close"));
+  const lost = make();
+  await lost.session.handle({ op: "view", action: "open", file: A });
+  lost.session.browserLost();
+  assert.equal(lost.session.viewer, null);
+});
+
+await check("viewer: a tab gone between its load and its registration is not kept (it would hold a tab of max_tabs)", async () => {
+  const { session, driver } = make();
+  driver.goneOnOpen = true;
+  const answer = await session.handle({ op: "view", action: "open", file: A });
+  assert.equal(answer.ok, false);
+  assert.match(answer.error, /went away as it opened/);
+  assert.equal((await session.handle({ op: "status" })).viewer, null);
+  driver.goneOnOpen = false;
+  assert.equal((await session.handle({ op: "view", action: "open", file: A })).ok, true, "the next open works");
+});
+
+await check("viewer: reports filtered (layout ids and boxes, errors one safe line, requests by path)", async () => {
+  const many = Array.from({ length: 600 }, (_, i) => ({ id: `${String(i).padStart(8, "0")}-0000-4000-8000-000000000000`, x: i, y: 0, width: 1, height: 1 }));
+  const report = layoutReport({ board: BOARD, children: many, total: 600, overlays: [{ id: "bad", x: 0, y: 0, width: 1, height: 1 }] }, "nope");
+  assert.equal(report.children.length, 500);
+  assert.equal(report.truncated, 100);
+  assert.deepEqual(report.overlays, []);
+  assert.equal(report.index, null);
+  assert.deepEqual(layoutReport(null, "").children, []);
+  const errors = errorReport({ dropped: 2, entries: [
+    { kind: "request", method: "GET", url: "https://penpot.doku-lab.net/api/x?token=abc", status: 500 },
+    { kind: "request", method: "POST", url: "https://other.example/a/b", failure: "net::ERR_BLOCKED_BY_CLIENT" },
+    { kind: "request", method: "get;", url: "::", failure: "something odd" },
+    { kind: "page", text: "line one Bearer abc.def\nline two" }, { kind: "nope", text: "x" },
+    ...Array.from({ length: 60 }, () => ({ kind: "console", text: "x".repeat(500) }))] }, CONFIG.base_url);
+  assert.deepEqual(errors.errors[0], { kind: "request", method: "GET", path: "/api/x", status: 500, failure: null });
+  assert.deepEqual(errors.errors[1], { kind: "request", method: "POST", path: "https://other.example/…", status: null, failure: "net::ERR_BLOCKED_BY_CLIENT" });
+  assert.deepEqual(errors.errors[2], { kind: "request", method: "?", path: "?", status: null, failure: "failed" });
+  assert.deepEqual(errors.errors[3], { kind: "page", text: "line one Bearer …" });
+  // C1 controls, bidirectional overrides and isolates, zero-width characters: spaces; a presigned address's signature
+  // and credential redacted.
+  const hostile = errorReport({ entries: [
+    { kind: "console", text: "a\u009b31mb\u202ec\u2066d\u200be\u0085f\ufeffg" },
+    { kind: "page", text: "GET /x?X-Amz-Credential=AKIDEXAMPLE%2F20261222&X-Amz-Signature=0123abcd&X-Amz-Security-Token=tok" }] }, CONFIG.base_url);
+  assert.equal(hostile.errors[0].text, "a 31mb c d e f g");
+  assert.ok(!/[\u0080-\u009f\u200b-\u200f\u202a-\u202e\u2066-\u2069\ufeff]/.test(hostile.errors[0].text));
+  assert.equal(hostile.errors[1].text, "GET /x?X-Amz-Credential=…&X-Amz-Signature=…&X-Amz-Security-Token=…");
+  assert.equal(errors.errors.length, 50);
+  assert.equal(errors.errors[4].text.length, 200);
+  assert.equal(errors.dropped, 2 + 65 - 50);
+  assert.deepEqual(Object.keys(VIEWPORTS), ["desktop", "tablet", "phone"]);
+});
+
+await check("monitoring counters: by step, sign-in refused, start and reconnect failures, browser lost, last ready (#762)", async () => {
+  const { session, driver, clock } = make({}, );
+  await session.handle({ op: "start", file: A });
+  assert.equal(session.counters.lastReady, clock.t);
+  driver.signIn = async () => { throw new Reason("sign-in refused: HTTP 400"); };
+  assert.equal((await session.handle({ op: "start", file: B })).ok, false);
+  assert.deepEqual([session.counters.readinessFailures["signing-in"], session.counters.signinRefused, session.counters.startFailures], [1, 1, 1]);
+  driver.signIn = async () => PROFILE;
+  driver.failConnect = true;
+  session.event(A, "reloaded");
+  await session.tick();
+  assert.deepEqual([session.counters.readinessFailures.connecting, session.counters.repairFailures, session.counters.startFailures], [1, 1, 1]);
+  session.browserLost();
+  const m = session.metrics();
+  assert.deepEqual(Object.keys(m).sort(), ["at", "browser", "browserLost", "lastReady", "leases", "readinessFailures", "ready",
+    "repairFailures", "signinRefused", "startFailures", "tabs", "viewer"]);
+  assert.equal(m.browserLost, 1);
+  assert.equal(m.browser, false);
+  assert.ok(!JSON.stringify(m).includes(A), "no file id");
+});
+
+await check("monitoring counters carry over a restart and refuse what is not a count", async () => {
+  const carried = make({}).session.metrics();
+  carried.readinessFailures.opening = 7;
+  carried.signinRefused = 2;
+  const { session } = (() => {
+    const clock = { t: 5 };
+    return { session: new Session({ config: CONFIG, driver: new FakeDriver(), now: () => clock.t, counters: JSON.parse(JSON.stringify(carried)) }) };
+  })();
+  assert.equal(session.counters.readinessFailures.opening, 7);
+  assert.equal(session.counters.signinRefused, 2);
+  assert.deepEqual(restoreCounters({ signinRefused: -1, startFailures: "3", repairFailures: 1.5, browserLost: 2 ** 60,
+    readinessFailures: { opening: 2, "file-id": 9 } }), { readinessFailures: { starting: 0, "signing-in": 0, opening: 2, connecting: 0, verifying: 0 },
+    signinRefused: 0, startFailures: 0, repairFailures: 0, browserLost: 0, lastReady: 0 });
+  assert.deepEqual(restoreCounters(null).readinessFailures.verifying, 0);
 });
 
 console.log(`core: ${count} checks passed`);

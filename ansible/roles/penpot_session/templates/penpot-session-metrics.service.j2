@@ -1,0 +1,32 @@
+# Managed by homelab-iac (ansible/roles/penpot_session, #762; docs/guides/penpot-agent-sessions.md "Monitoring").
+# The sessions' metrics for Alloy's textfile collector: systemd's figures, the credential files' presence, the
+# supervisors' snapshots, the top-level slices' memory. Root, because it reads every session's state directory (0711,
+# its snapshot 0600) and asks systemd about their units; it writes one file and nothing else.
+[Unit]
+Description=Penpot design sessions' metrics (textfile for Alloy)
+
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/python3 {{ penpot_session_lib }}/penpot-session-metrics.py
+# Bounded: a run reads small files and asks systemd once; one that hangs or grows is stopped, and the next minute's
+# run starts afresh (the metrics' timestamp then goes stale: PenpotSessionMetricsStale).
+MemoryMax=128M
+TimeoutStartSec=50s
+Environment=PENPOT_SESSION_METRICS={{ penpot_session_metrics_directory }}/penpot_sessions.prom
+Nice=10
+NoNewPrivileges=yes
+ProtectSystem=strict
+ReadWritePaths={{ penpot_session_metrics_directory }}
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+PrivateNetwork=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectKernelLogs=yes
+ProtectClock=yes
+ProtectHostname=yes
+RestrictAddressFamilies=AF_UNIX
+LockPersonality=yes
+RestrictRealtime=yes
+RestrictSUIDSGID=yes

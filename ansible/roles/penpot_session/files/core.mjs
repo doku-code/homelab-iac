@@ -8,11 +8,190 @@ export const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{1
 export const NIL_UUID = "00000000-0000-0000-0000-000000000000";
 export const KEY = /^[a-z][a-z0-9-]{1,16}$/;
 export const LEASE = /^[0-9a-f]{32}$/;
-export const OPS = ["start", "status", "connect", "release", "stop"];
+export const OPS = ["start", "status", "connect", "release", "stop", "view"];
 // A tab whose plugin has not reported "connected" for this long while ready is reloaded and connected again.
 export const STALE_MS = 60_000;
 // A supervisor with no browser (a status call, a refusal) leaves after this long without a request.
 export const EMPTY_IDLE_MS = 60_000;
+
+// The prototype viewer (#762): one tab per session, its own, beside the plugin tabs. It counts in max_tabs (the memory
+// budget's arithmetic, tests/penpot-session.py) and never is, replaces, navigates or closes a plugin tab.
+export const VIEW_ACTIONS = ["open", "click", "hover", "scroll", "goto", "layout", "screenshot", "errors", "close"];
+// The declared viewports (CSS pixels): a laptop, a tablet held upright, a phone.
+export const VIEWPORTS = { desktop: { width: 1440, height: 900 }, tablet: { width: 834, height: 1194 }, phone: { width: 390, height: 844 } };
+export const VIEW_MAX_INDEX = 9999;
+export const VIEW_MAX_SCROLL = 20_000;
+export const VIEW_MAX_CHILDREN = 500;
+export const VIEW_MAX_ERRORS = 50;
+export const SCREENSHOT_MAX_BYTES = 8 * 1024 * 1024;
+export const SCREENSHOT_KEEP = 20;
+export const SCREENSHOT_NAME = /^view-[0-9]{13}-[0-9]{4}[.]png$/;
+
+// Penpot 2.20.0's viewer route (frontend/src/app/main/ui/routes.cljs: ["/view" :viewer]; router.cljs, resolve: the
+// route travels in the query string, ?screen=<name>&<params>; ui.cljs reads file-id, page-id, index, section,
+// interactions-mode, frame-id and share-id for :viewer). Built here only, from checked ids.
+export function viewerUrl(base, { file, page, index = 0 }) {
+  const query = new URLSearchParams({ screen: "viewer", "file-id": file, "page-id": page, section: "interactions", index: String(index) });
+  return `${base}/?${query}`;
+}
+
+// Whether an address is a viewer route of the session's Penpot: same origin, the root path, screen=viewer, a file id,
+// the interactions section, no share link. The viewer tab loads nothing else: a navigation elsewhere is aborted before
+// it leaves (the driver's route), an address change of the application itself elsewhere closes the tab.
+export function isViewerUrl(url, base) {
+  let parsed;
+  try { parsed = new URL(url); } catch { return false; }
+  const params = parsed.searchParams;
+  return parsed.origin === new URL(base).origin && parsed.pathname === "/" && !parsed.hash.includes("screen=")
+    && params.getAll("screen").length === 1 && params.get("screen") === "viewer" && UUID.test(params.get("file-id") ?? "")
+    && ["interactions", null].includes(params.get("section")) && !params.has("share-id");
+}
+
+// The current board's index, as the viewer keeps it in its address (index=).
+export function viewerIndex(url) {
+  try {
+    const value = new URL(url).searchParams.get("index");
+    return /^[0-9]{1,4}$/.test(value ?? "") ? Number(value) : null;
+  } catch {
+    return null;
+  }
+}
+
+function finite(n) {
+  return typeof n === "number" && Number.isFinite(n) ? Math.round(n * 10) / 10 : null;
+}
+
+function boxOf(entry) {
+  const box = { x: finite(entry.x), y: finite(entry.y), width: finite(entry.width), height: finite(entry.height) };
+  return Object.values(box).every((v) => v !== null) ? box : null;
+}
+
+// What the page gave for the layout, reduced to ids, positions and sizes (no text, no name), bounded.
+export function layoutReport(raw, url) {
+  const ids = new Set();
+  const boxes = (list, max) => {
+    const out = [];
+    for (const entry of Array.isArray(list) ? list : []) {
+      if (out.length >= max) break;
+      const box = entry && UUID.test(entry.id ?? "") && !ids.has(entry.id) ? boxOf(entry) : null;
+      if (box) {
+        ids.add(entry.id);
+        out.push({ id: entry.id, ...box });
+      }
+    }
+    return out;
+  };
+  const r = raw && typeof raw === "object" ? raw : {};
+  const board = UUID.test(r.board ?? "") ? r.board : null;
+  const boardBox = board && r.boardBox ? boxOf(r.boardBox) : null;
+  if (board) ids.add(board);
+  const overlays = boxes(r.overlays, 20);
+  const children = boxes(r.children, VIEW_MAX_CHILDREN);
+  const total = Number.isInteger(r.total) && r.total >= 0 ? r.total : children.length;
+  return { index: viewerIndex(url), board, boardBox, overlays, children, truncated: Math.max(0, total - children.length) };
+}
+
+const REDACT = /(bearer\s+|(?:auth-token|token|key|password|secret|signature|credential)=)[^\s&;,"']+/gi;
+// What a terminal could act on: C0 and C1 controls, DEL, and the invisible and bidirectional formatting characters
+// (zero-width, line and paragraph separators, embeddings, overrides, isolates, the byte order mark).
+const UNSAFE = /[\u0000-\u001f\u007f-\u009f\u00ad\u061c\u180e\u200b-\u200f\u2028-\u202e\u2060-\u206f\ufeff\ufff9-\ufffb]/g;
+// The console errors, page errors and failed requests since the last call, as safe text: one line, at most 200
+// characters, credentials-looking values redacted (X-Amz-Signature= and X-Amz-Credential= of a presigned address
+// included), no control or bidirectional character; a request by its method, origin and path (no query) and its status
+// or the browser's error code; at most VIEW_MAX_ERRORS, the rest counted.
+export function errorReport(raw, base) {
+  const text = (value) => String(value ?? "").split(/\r?\n/, 1)[0].replace(UNSAFE, " ").replace(REDACT, "$1…").slice(0, 200);
+  const where = (value) => {
+    try {
+      const u = new URL(String(value));
+      return u.origin === new URL(base).origin ? u.pathname : `${u.protocol}//${u.hostname}/…`;
+    } catch {
+      return "?";
+    }
+  };
+  const entries = Array.isArray(raw && raw.entries) ? raw.entries : [];
+  const out = [];
+  for (const e of entries) {
+    if (out.length >= VIEW_MAX_ERRORS) break;
+    if (!e || !["console", "page", "request", "viewer"].includes(e.kind)) continue;
+    if (e.kind === "request") {
+      const failure = /^net::[A-Z_]{2,48}$/.test(e.failure ?? "") ? e.failure : e.failure ? "failed" : null;
+      out.push({ kind: "request", method: /^[A-Z]{3,7}$/.test(e.method ?? "") ? e.method : "?", path: where(e.url),
+        status: Number.isInteger(e.status) ? e.status : null, failure });
+    } else {
+      out.push({ kind: e.kind, text: text(e.text) });
+    }
+  }
+  const dropped = (Number.isInteger(raw && raw.dropped) ? raw.dropped : 0) + Math.max(0, entries.length - out.length);
+  return { errors: out, dropped };
+}
+
+// The screenshots to remove so that the newest SCREENSHOT_KEEP - 1 stay beside the next one (names sort by time).
+export function screenshotPlan(names) {
+  const own = (Array.isArray(names) ? names : []).filter((n) => SCREENSHOT_NAME.test(n)).sort();
+  return own.slice(0, Math.max(0, own.length - (SCREENSHOT_KEEP - 1)));
+}
+
+// The request's arguments for a viewer action, checked; anything else is a refusal before the browser is touched.
+export function viewArguments(r) {
+  const action = r.action;
+  if (!VIEW_ACTIONS.includes(action)) throw new Refusal(`unknown view action ${JSON.stringify(action)}: ${VIEW_ACTIONS.join(", ")}`);
+  const int = (value, low, high) => Number.isInteger(value) && value >= low && value <= high;
+  if (action === "open") {
+    if (!UUID.test(r.file ?? "")) throw new Refusal("a file id is a lowercase UUID");
+    if (r.page !== undefined && r.page !== null && !UUID.test(r.page)) throw new Refusal("a page id is a lowercase UUID");
+    const viewport = r.viewport ?? "desktop";
+    if (!Object.hasOwn(VIEWPORTS, viewport)) throw new Refusal(`viewport: one of ${Object.keys(VIEWPORTS).join(", ")}`);
+    const index = r.index ?? 0;
+    if (!int(index, 0, VIEW_MAX_INDEX)) throw new Refusal(`index: a board's position, 0 to ${VIEW_MAX_INDEX}`);
+    return { action, file: r.file, page: r.page ?? null, viewport, index };
+  }
+  if (action === "click" || action === "hover") {
+    if (r.shape !== undefined && r.shape !== null) {
+      if (!UUID.test(r.shape) || r.x !== undefined || r.y !== undefined) throw new Refusal("a shape id (a lowercase UUID), or x and y: not both");
+      return { action, shape: r.shape };
+    }
+    if (!(typeof r.x === "number" && typeof r.y === "number" && Number.isFinite(r.x) && Number.isFinite(r.y))) {
+      throw new Refusal("x and y in CSS pixels of the viewport, or a shape id");
+    }
+    return { action, x: r.x, y: r.y };
+  }
+  if (action === "scroll") {
+    const dx = r.dx ?? 0;
+    const dy = r.dy ?? 0;
+    if (!int(dx, -VIEW_MAX_SCROLL, VIEW_MAX_SCROLL) || !int(dy, -VIEW_MAX_SCROLL, VIEW_MAX_SCROLL) || (dx === 0 && dy === 0)) {
+      throw new Refusal(`dx and dy: whole pixels, at most ${VIEW_MAX_SCROLL} either way, not both 0`);
+    }
+    return { action, dx, dy };
+  }
+  if (action === "goto") {
+    if (r.step !== undefined && r.step !== null) {
+      if (!["next", "prev"].includes(r.step) || r.index !== undefined) throw new Refusal("step: next or prev, or an index: not both");
+      return { action, step: r.step };
+    }
+    if (!int(r.index, 0, VIEW_MAX_INDEX)) throw new Refusal(`index: a board's position, 0 to ${VIEW_MAX_INDEX}`);
+    return { action, index: r.index };
+  }
+  return { action };
+}
+
+// The session's counters for its monitoring (#762, penpot-session-metrics): cumulative, kept by the supervisor in its
+// state directory across restarts and idle stops, so that a counter only ever rises. Steps are the readiness
+// sequence's; nothing here names a file, a session id or an address.
+export const READINESS_STEPS = ["starting", "signing-in", "opening", "connecting", "verifying"];
+export function restoreCounters(raw) {
+  const count = (v) => (Number.isSafeInteger(v) && v >= 0 ? v : 0);
+  const r = raw && typeof raw === "object" ? raw : {};
+  const steps = r.readinessFailures && typeof r.readinessFailures === "object" ? r.readinessFailures : {};
+  return {
+    readinessFailures: Object.fromEntries(READINESS_STEPS.map((s) => [s, count(steps[s])])),
+    signinRefused: count(r.signinRefused),
+    startFailures: count(r.startFailures),
+    repairFailures: count(r.repairFailures),
+    browserLost: count(r.browserLost),
+    lastReady: count(r.lastReady), // milliseconds since the epoch, 0: never
+  };
+}
 
 export class Refusal extends Error {}
 // A reason written by this program, safe to show a consumer and to log. Nothing else is ever passed on: the text of a
@@ -125,14 +304,16 @@ export const IDENTITY_CODE =
   "file: penpot.currentFile ? penpot.currentFile.id : null}});";
 
 export class Session {
-  constructor({ config, driver, now = () => Date.now(), token = () => randomBytes(16).toString("hex"), log = () => {}, refuseAll = null }) {
+  constructor({ config, driver, now = () => Date.now(), token = () => randomBytes(16).toString("hex"), log = () => {}, refuseAll = null, counters = null }) {
     this.config = checkConfig(config);
+    this.counters = restoreCounters(counters);
     this.driver = driver;
     this.now = now;
     this.token = token;
     this.log = log;
     this.refuseAll = refuseAll; // the host-wide cap: every command is refused, nothing starts
     this.tabs = new Map(); // file id -> tab
+    this.viewer = null; // the prototype viewer's tab: { file, page, viewport, handle }, never in this.tabs
     this.browser = false;
     this.profile = null; // the signed-in profile's id, read again at every readiness
     this.lastActivity = now();
@@ -158,7 +339,8 @@ export class Session {
     }
   }
 
-  async dispatch({ op, file, lease }) {
+  async dispatch(request) {
+    const { op, file, lease } = request;
     if (!OPS.includes(op)) throw new Refusal(`unknown command ${JSON.stringify(op)}`);
     if (this.refuseAll) throw new Refusal(this.refuseAll);
     // Decided to stop (stop, idle) or lost the browser: nothing more is done here; the next command after the unit
@@ -166,6 +348,7 @@ export class Session {
     if (this.exitCode !== null) throw new Refusal("the session is stopping: send the command again in a few seconds");
     if (op === "status") return { ok: true, ...this.status() };
     if (op === "stop") return this.stop();
+    if (op === "view") return this.viewCommand(viewArguments(request));
     if (!UUID.test(file ?? "")) throw new Refusal("a file id is a lowercase UUID");
     if (lease !== undefined && lease !== null && !LEASE.test(lease)) throw new Refusal("malformed lease");
     this.lastActivity = this.now();
@@ -190,15 +373,18 @@ export class Session {
       }
     }
     if (!tab) {
-      if (this.tabs.size >= this.config.max_tabs) {
-        throw new Refusal(`tab limit reached (${this.config.max_tabs} per session): stop a file's work first`);
+      if (this.tabs.size + (this.viewer ? 1 : 0) >= this.config.max_tabs) {
+        throw new Refusal(`tab limit reached (${this.config.max_tabs} per session${this.viewer ? ", the viewer's tab included" : ""}): stop a file's work first`);
       }
       tab = { file, state: "new", handle: null, sessionId: null, lease: null, announced: null, error: null };
       this.tabs.set(file, tab);
       this.changed();
     }
     await this.ready(tab);
-    if (tab.state !== "ready") return { ok: false, ...this.view(tab), error: `not ready: ${tab.error}` };
+    if (tab.state !== "ready") {
+      this.counters.startFailures += 1;
+      return { ok: false, ...this.view(tab), error: `not ready: ${tab.error}` };
+    }
     return { ok: true, reused: false, ...this.view(tab) };
   }
 
@@ -211,13 +397,9 @@ export class Session {
     tab.error = null;
     try {
       tab.state = "starting";
-      if (!this.browser) {
-        await this.driver.launch();
-        this.browser = true;
-      }
+      await this.browserUp();
       tab.state = "signing-in";
-      this.profile = await this.driver.signIn();
-      if (!UUID.test(this.profile ?? "") || this.profile === NIL_UUID) throw new Reason("no signed-in profile");
+      await this.signIn();
       tab.state = "opening";
       if (tab.handle) await this.driver.reload(tab.handle);
       else tab.handle = await this.driver.openTab(tab.file);
@@ -229,12 +411,129 @@ export class Session {
       tab.sessionId = sessionId;
       tab.announced = { status: "connected", sessionId, at: this.now() };
       tab.state = "ready";
+      this.counters.lastReady = this.now();
       this.log(`ready: file ${tab.file}`);
     } catch (error) {
+      if (READINESS_STEPS.includes(tab.state)) this.counters.readinessFailures[tab.state] += 1;
+      if (tab.state === "signing-in" && error instanceof Reason && error.message.startsWith("sign-in refused")) this.counters.signinRefused += 1;
       tab.error = reason(tab.state, error);
       tab.state = "failed";
       this.log(`not ready: file ${tab.file}: ${tab.error}`);
     }
+  }
+
+  async browserUp() {
+    if (!this.browser) {
+      await this.driver.launch();
+      this.browser = true;
+    }
+  }
+
+  async signIn() {
+    this.profile = await this.driver.signIn();
+    if (!UUID.test(this.profile ?? "") || this.profile === NIL_UUID) throw new Reason("no signed-in profile");
+  }
+
+  // The prototype viewer's actions (#762). Only this.viewer.handle is ever passed to the driver here: no viewer action
+  // reaches a plugin tab, its file or its lease. A failure is reported by its kind, never by the driver's text.
+  async viewCommand(args) {
+    this.lastActivity = this.now();
+    const { action } = args;
+    if (action === "open") return this.viewOpen(args);
+    if (!this.viewer) throw new Refusal("no viewer open: view open first");
+    const viewer = this.viewer;
+    const step = `view ${action}`;
+    try {
+      if (action === "close") {
+        this.viewer = null;
+        await this.driver.closeViewer(viewer.handle);
+        this.log("viewer closed");
+        return { ok: true, closed: true };
+      }
+      if (action === "layout") return { ok: true, ...this.viewerView(), ...layoutReport(await this.driver.viewerLayout(viewer.handle), await this.driver.viewerUrl(viewer.handle)) };
+      if (action === "errors") return { ok: true, ...errorReport(await this.driver.viewerErrors(viewer.handle), this.config.base_url) };
+      if (action === "screenshot") return { ok: true, ...(await this.viewScreenshot(viewer)) };
+      if (action === "click" || action === "hover") {
+        const size = VIEWPORTS[viewer.viewport];
+        if (args.shape === undefined && !(args.x >= 0 && args.y >= 0 && args.x < size.width && args.y < size.height)) {
+          throw new Refusal(`x and y inside the ${viewer.viewport} viewport (${size.width} × ${size.height})`);
+        }
+        await this.driver.viewerPointer(viewer.handle, action, args.shape !== undefined ? { shape: args.shape } : { x: args.x, y: args.y });
+      } else if (action === "scroll") {
+        await this.driver.viewerScroll(viewer.handle, args.dx, args.dy);
+      } else if (action === "goto") {
+        let index = args.index;
+        if (args.step) {
+          const current = viewerIndex(await this.driver.viewerUrl(viewer.handle)) ?? 0;
+          index = Math.min(VIEW_MAX_INDEX, Math.max(0, current + (args.step === "next" ? 1 : -1)));
+        }
+        await this.viewerNavigate(viewer, index);
+      }
+      const layout = layoutReport(await this.driver.viewerLayout(viewer.handle), await this.driver.viewerUrl(viewer.handle));
+      return { ok: true, ...this.viewerView(), index: layout.index, board: layout.board, overlays: layout.overlays.map((o) => o.id) };
+    } catch (error) {
+      if (error instanceof Refusal) throw error;
+      throw new Refusal(`${reason(step, error)}`);
+    }
+  }
+
+  async viewOpen({ file, page, viewport, index }) {
+    if (!this.viewer && this.tabs.size >= this.config.max_tabs) {
+      throw new Refusal(`tab limit reached (${this.config.max_tabs} per session, the viewer's tab counts as one): stop a file's work first`);
+    }
+    try {
+      await this.browserUp();
+      await this.signIn();
+      const target = await this.driver.viewerTarget(file, page);
+      if (!UUID.test(target ?? "")) throw new Reason("the file has no page the identity can read");
+      const url = viewerUrl(this.config.base_url, { file, page: target, index });
+      if (!isViewerUrl(url, this.config.base_url)) throw new Reason("not a viewer address");
+      if (this.viewer) {
+        await this.driver.viewerNavigate(this.viewer.handle, url, VIEWPORTS[viewport]);
+        Object.assign(this.viewer, { file, page: target, viewport });
+      } else {
+        const handle = await this.driver.openViewer(url, VIEWPORTS[viewport]);
+        // The tab may have gone between its load and here (the application left the viewer: viewerGone found no
+        // viewer to clear): never keep a dead tab, which would count against max_tabs until view close.
+        if (!this.driver.viewerAlive(handle)) throw new Reason("the viewer's tab went away as it opened");
+        this.viewer = { file, page: target, viewport, handle };
+      }
+      this.log(`viewer open: file ${file}`);
+      const layout = layoutReport(await this.driver.viewerLayout(this.viewer.handle), await this.driver.viewerUrl(this.viewer.handle));
+      return { ok: true, ...this.viewerView(), index: layout.index, board: layout.board };
+    } catch (error) {
+      if (error instanceof Refusal) throw error;
+      throw new Refusal(reason("view open", error));
+    }
+  }
+
+  async viewerNavigate(viewer, index) {
+    const url = viewerUrl(this.config.base_url, { file: viewer.file, page: viewer.page, index });
+    if (!isViewerUrl(url, this.config.base_url)) throw new Reason("not a viewer address");
+    await this.driver.viewerNavigate(viewer.handle, url, VIEWPORTS[viewer.viewport]);
+  }
+
+  async viewScreenshot(viewer) {
+    const bytes = await this.driver.viewerScreenshot(viewer.handle);
+    if (!bytes || typeof bytes.length !== "number" || bytes.length === 0) throw new Reason("view screenshot: no image");
+    if (bytes.length > SCREENSHOT_MAX_BYTES) throw new Reason(`view screenshot: larger than ${SCREENSHOT_MAX_BYTES} bytes, not kept`);
+    this.shots = ((this.shots ?? 0) + 1) % 10_000;
+    const name = `view-${String(this.now()).padStart(13, "0")}-${String(this.shots).padStart(4, "0")}.png`;
+    const remove = screenshotPlan(await this.driver.listScreenshots());
+    const path = await this.driver.saveScreenshot(name, bytes, remove);
+    return { path, bytes: bytes.length, removed: remove.length };
+  }
+
+  viewerView() {
+    return this.viewer ? { file: this.viewer.file, page: this.viewer.page, viewport: this.viewer.viewport } : {};
+  }
+
+  // The viewer's tab went away on its own: closed, crashed, or the application left the viewer routes (the driver
+  // closes it then). Nothing else changes.
+  viewerGone(why) {
+    if (!this.viewer) return;
+    this.viewer = null;
+    this.log(`viewer closed: ${why}`);
   }
 
   async verify(tab, sessionId) {
@@ -295,6 +594,8 @@ export class Session {
   }
 
   async shutdown() {
+    if (this.viewer) await this.driver.closeViewer(this.viewer.handle).catch(() => {});
+    this.viewer = null;
     for (const tab of this.tabs.values()) {
       if (tab.handle) await this.driver.closeTab(tab.handle).catch(() => {});
     }
@@ -311,6 +612,7 @@ export class Session {
       browser: this.browser,
       idleSeconds: Math.floor((this.now() - this.lastActivity) / 1000),
       tabs: [...this.tabs.values()].map((t) => this.view(t)),
+      viewer: this.viewer ? this.viewerView() : null,
     };
   }
 
@@ -375,8 +677,25 @@ export class Session {
       tab.sessionId = null;
       tab.state = "lost";
     }
+    this.viewer = null;
     this.browser = false;
+    this.counters.browserLost += 1;
     this.exitCode = 1;
+  }
+
+  // What the supervisor writes for penpot-session-metrics: the live state and the counters, numbers only.
+  metrics() {
+    this.expireLeases();
+    const tabs = [...this.tabs.values()];
+    return {
+      at: this.now(),
+      browser: this.browser,
+      tabs: tabs.length,
+      ready: tabs.filter((t) => t.state === "ready").length,
+      leases: tabs.filter((t) => t.lease).length,
+      viewer: Boolean(this.viewer),
+      ...restoreCounters(this.counters),
+    };
   }
 
   // Called periodically: leases expire, a tab whose plugin stopped reporting "connected" is repaired, a stale tab is
@@ -392,7 +711,13 @@ export class Session {
       }
     }
     const repair = [...this.tabs.values()].filter((t) => t.state === "stale");
-    for (const tab of repair) await this.serialized(() => (tab.state === "stale" && this.exitCode === null ? this.ready(tab) : null));
+    for (const tab of repair) {
+      await this.serialized(async () => {
+        if (tab.state !== "stale" || this.exitCode !== null) return;
+        await this.ready(tab);
+        if (tab.state !== "ready") this.counters.repairFailures += 1; // a reconnect that failed
+      });
+    }
     // Decided inside the serialized section, with the clock and the leases as they are then (review S1): a connect
     // queued behind a repair has run by now, with its lease and its activity.
     const idle = await this.serialized(async () => {
