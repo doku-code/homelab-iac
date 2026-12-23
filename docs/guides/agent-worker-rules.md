@@ -9,13 +9,13 @@ tags:
 - orchestration
 - openproject
 editor: markdown
-date: '2026-12-13T00:00:00.000Z'
+date: '2026-12-21T00:00:00.000Z'
 dateCreated: '2026-12-04T00:00:00.000Z'
 ---
 
 # Project agent contract
 
-> **ID:** GUIDE-agent-worker-rules · **Type:** guide · **Status:** current · **Updated:** 2026-12-13 · **Source:** Homelab/homelab-iac · commit [5b48585a221c](https://git.doku-lab.net/Homelab/homelab-iac/src/commit/5b48585a221ce35c4a4443027f4efbe1ae0b7967/docs/guides/agent-worker-rules.md) · `docs/guides/agent-worker-rules.md` · [on main](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/docs/guides/agent-worker-rules.md)
+> **ID:** GUIDE-agent-worker-rules · **Type:** guide · **Status:** current · **Updated:** 2026-12-21 · **Source:** Homelab/homelab-iac · commit [5be31d165f5b](https://git.doku-lab.net/Homelab/homelab-iac/src/commit/5be31d165f5b849b2e6f20b2a99c335afd303e5a/docs/guides/agent-worker-rules.md) · `docs/guides/agent-worker-rules.md` · [on main](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/docs/guides/agent-worker-rules.md)
 >
 > **Related:** [Engineering orchestration](/docs/guides/engineering-orchestration) · [OpenProject structure as code](/docs/guides/openproject-structure) · [OpenProject cutover runbook](/docs/guides/openproject-cutover-runbook) · [ADR-021: autonomous engineering program, standing authorization and repository organizations](/docs/decisions/adr-021-autonomous-engineering-program-standing-authorization-approv) · [ADR-030 — OpenProject owns the operational backlog after the cutover; Git keeps desired state, decisions and evidence](/docs/decisions/adr-030-openproject-owns-the-operational-backlog-after-the-cutover-g) · [TASK-048 — Separate Unix identity for delegated worker sessions on mgmt-control-01](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/tasks/TASK-048-separate-unix-identity-for-delegated-worker-sessions-on-mgmt.md) · [TASK-096 — Native OpenProject MCP for the lead and the workers: identities, permissions, the restricted worker path and durable messages](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/tasks/TASK-096-native-openproject-mcp-for-the-lead-and-the-workers-identiti.md) · [TASK-097 — Cutover to OpenProject as the one operational backlog, lead scheduling through it, and the live acceptance scenario](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/tasks/TASK-097-cutover-to-openproject-as-the-one-operational-backlog-lead-s.md)
 
@@ -72,7 +72,14 @@ Work
   and observed results; never claim a result you did not see.
 - Report on your work package, one comment at each major step:
   `Progress (agent <name>): <done> | next: <what> | branch <branch> tip <short sha>`
-- When done, comment, then move it from Implementation to Review:
+- Before requesting review, run `scripts/worker-preflight.sh` in your clone, as yourself, on the commit you will
+  report. It applies the merge gate's conditions: umask 077, a setgid temporary parent, a clean checkout. A repository
+  without this script: run your tests under `umask 077` from a fresh clone of the commit. A FAIL is yours to fix
+  first. PASS-INHERITED means a test that exercises your change also fails at the base: report it as PASS-INHERITED,
+  never as a pass, with the inherited names. Exit 4 means a merge gate is running on the host: run it again later.
+  Exit 2 "could not list the merge-gate units" and exit 3 `preflight: ERROR`: report the line, do not work around it.
+- When done, comment, then move it from Implementation to Review. Put the preflight's last line, as printed, under
+  tests run:
   `Review requested (agent <name>): branch <branch>, tip <short sha>; tests run: <which, results>; not verified: <what>`
 - A discovery never pulls you off your assignment: one comment line, exactly
   `Discovered work: <type> | <one-line subject> | <why, one sentence>`
