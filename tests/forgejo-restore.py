@@ -421,6 +421,8 @@ def test_check():
     # #823: no credential on a command line. Forgejo generates the password and prints it; the script reads it back
     # (the account signs in with it) and prints it nowhere; the clone's Basic header goes through git's environment.
     assert "--random-password" in create and "--password" not in create, create
+    assert create[create.index("--random-password-length") + 1] == "32", "above Forgejo's default 12 (#823 review)"
+    assert "Gen3rated-Pw" not in json.dumps(results), "the generated password is not in the results file"
     basic = "Authorization: Basic " + base64.b64encode(f"{create[create.index('--username') + 1]}:Gen3rated-Pw".encode()).decode()
     assert not any("Gen3rated-Pw" in a or basic.split()[-1] in a for c in vm.commands for a in c), "a credential in an argv"
     assert "Gen3rated-Pw" not in out and basic.split()[-1] not in out
@@ -455,6 +457,10 @@ def test_check():
                     "-type", "d", "-name", "*.git", "-prune", "-print"], "<root>/<owner>/<name>.git, the root the mount or in it; read only"
     refused(restore.repository_search, "x", {"mounts": INVENTORY["mounts"][:2]}, expected="no mount of the repositories' clone")
     assert vm.envs[index] == {"GIT_CONFIG_COUNT": "1", "GIT_CONFIG_KEY_0": "http.extraHeader", "GIT_CONFIG_VALUE_0": basic}, vm.envs[index]
+    # the real run(): `env` is added to this process's environment, PATH kept (#823 review)
+    real = restore.run([sys.executable, "-c", "import os; print(bool(os.environ.get('PATH')), os.environ['RESTORE_TEST'])"],
+                       env={"RESTORE_TEST": "added"})
+    assert real.stdout.split() == ["True", "added"], real.stdout
     # Forgejo's output without the line: FAIL, exit 1, nothing signed in with a guessed password
     vm = FakeVM()
     vm.created = "New user 'x' has been successfully created!\n"

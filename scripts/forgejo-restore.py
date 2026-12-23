@@ -394,10 +394,13 @@ def check(inventory, results_path, names=("forgejo-restore", "forgejo-restore-db
     report(int(admins[0][0]) >= 1, f"the local administrator restored ({admins[0][0]} active local administrator accounts)")
     # os.urandom, not the secrets module: scripts/ holds a secrets.py of its own (the store's client).
     # The password is Forgejo's own (--random-password), read back from its output: never on a command line (#823),
-    # never printed.
+    # never printed. 32 characters, not the default 12, so a restored MIN_PASSWORD_LENGTH above 12 does not fail the
+    # exercise; flag and output line as in Forgejo's cmd/admin_user_create.go (branch v17.0/forgejo, the release
+    # deployed): `random-password-length` (default 12), "generated random password is '%s'".
     user = f"restore-check-{os.urandom(4).hex()}"
     created = run(["docker", "exec", app, "forgejo", "admin", "user", "create", "--username", user, "--email",
-                   f"{user}@restore.invalid", "--random-password", "--admin", "--must-change-password=false"])
+                   f"{user}@restore.invalid", "--random-password", "--random-password-length", "32", "--admin",
+                   "--must-change-password=false"])
     generated = re.findall(r"^generated random password is '(.+)'$", created.stdout, re.M)
     if len(generated) != 1:
         report(False, "the throwaway account created, but its generated password was not found in Forgejo's output")
