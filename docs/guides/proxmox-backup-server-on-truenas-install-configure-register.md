@@ -17,7 +17,7 @@ dateCreated: '2026-12-04T00:00:00.000Z'
 
 # Proxmox Backup Server on TrueNAS
 
-> **ID:** GUIDE-proxmox-backup-server-on-truenas-install-configure-register · **Type:** guide · **Status:** current · **Updated:** 2026-12-22 · **Source:** Homelab/homelab-iac · commit [19bdacfffd10](https://git.doku-lab.net/Homelab/homelab-iac/src/commit/19bdacfffd10478b0055718538b05fd269d99071/docs/guides/proxmox-backup-server-on-truenas-install-configure-register.md) · `docs/guides/proxmox-backup-server-on-truenas-install-configure-register.md` · [on main](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/docs/guides/proxmox-backup-server-on-truenas-install-configure-register.md)
+> **ID:** GUIDE-proxmox-backup-server-on-truenas-install-configure-register · **Type:** guide · **Status:** current · **Updated:** 2026-12-22 · **Source:** Homelab/homelab-iac · commit [0f86eaaaf605](https://git.doku-lab.net/Homelab/homelab-iac/src/commit/0f86eaaaf6058beecc5a4787156dbbaa2f569098/docs/guides/proxmox-backup-server-on-truenas-install-configure-register.md) · `docs/guides/proxmox-backup-server-on-truenas-install-configure-register.md` · [on main](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/docs/guides/proxmox-backup-server-on-truenas-install-configure-register.md)
 >
 > **Related:** [TASK-066 — Proxmox Backup Server on TrueNAS through IaC: datastore, retention, verification, Proxmox registration, restore test](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/tasks/TASK-066-proxmox-backup-server-on-truenas-through-iac-datastore-reten.md) · [TASK-065 — Storage foundation on backup-pool: datasets, zvols and quotas as code, capacity monitoring](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/tasks/TASK-065-storage-foundation-on-backup-pool-datasets-zvols-and-quotas.md) · [TASK-067 — Shared Proxmox installation media on TrueNAS NFS: storage on every node, audit and consolidation, consumers](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/tasks/TASK-067-shared-proxmox-installation-media-on-truenas-nfs-storage-on.md) · [TASK-058 — First operational workflow: provision a disposable Linux VM from one CLI](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/tasks/TASK-058-first-operational-workflow-provision-a-disposable-linux-vm-f.md) · [ADR-024: Proxmox Backup Server on TrueNAS, client-side encryption, the cluster side as a controlled operation](/docs/decisions/adr-024-backups-go-to-proxmox-backup-server-on-truenas-without-clien) · [ADR-004: Secrets — Phase at runtime, SOPS + age for bootstrap](/docs/decisions/adr-004-secrets-phase-runtime-sops-bootstrap) · [ADR-012: External NVMe-backed Kubernetes storage, TrueNAS for backups, Ceph later](/docs/decisions/adr-012-external-nvme-storage-truenas-backups) · [ADR-017: Authentik is the single sign-on of the platform, declared in Git, never a bootstrap dependency](/docs/decisions/adr-017-authentik-is-the-single-sign-on-of-the-platform-declared-in) · [ADR-020: recovery-critical services on their own guests outside k3s, behind an edge proxy pair](/docs/decisions/adr-020-recovery-critical-services-run-on-their-own-guests-outside-k) · [Proxmox Backup Server 4.2: unattended installation, proxmox-backup-manager and the cluster side](/docs/reference/external/proxmox-backup-server-4-2-unattended-installation-proxmox-ba) · [Adding a service](/docs/guides/adding-a-service) · [Disposable VM](/docs/guides/disposable-vm)
 
@@ -576,7 +576,11 @@ that already exists.
   26 h: a failed verification fires at 03:30 the next day, a backup by hand waits for the 06:00 verify job silently),
   `PBSSystemDiskAbove85` and `PBSMemoryHigh` (90 %, used = total minus available, 30 min), `PBSBackupMissing` (a
   daily-job guest without a backup for 36 h; every namespace but
-  `doku-lab/restore-test` and `doku-lab/k3s`), `PBSWeeklyBackupMissing` (k3s servers, 8 days, namespace `doku-lab/k3s`)
+  `doku-lab/restore-test` and `doku-lab/k3s`), `PBSBackupSeriesMissing` (#793: a guest of the daily jobs with no series
+  at all in namespace `doku-lab` for 36 h while PBS answers its exporter: its job missing, disabled or never successful,
+  which `PBSBackupMissing` cannot see; one term per declared guest, named in the alert; between the exporter's token at
+  step 9 and the jobs' first night it fires for every daily guest after 36 h, which is true),
+  `PBSWeeklyBackupMissing` (k3s servers, 8 days, namespace `doku-lab/k3s`)
   and `PBSWeeklyBackupSeriesMissing` (fewer than the 3 declared k3s servers have a series in `doku-lab/k3s` for 8 days:
   the weekly job deleted, disabled or never successful, or the exporter labels the namespace otherwise). The rules
   select by the exporter's `namespace` label, assumed to be the full path (`doku-lab/k3s`): after the first Sunday run,
@@ -610,7 +614,7 @@ Against the operator's list (TASK-127; *have* is a rule or a series, *evidence* 
 | CPU and memory | `PBSMemoryHigh`; `pbs_host_cpu_usage` and memory on the dashboard; card widget | a CPU alert (busy during jobs by design) | |
 | Job failures | `ProxmoxBackupFailed` (vzdump, Loki); card *failed tasks (24 h)* | GC, prune, verify, sync job results: no metric (above) | the task log |
 | Last successful backup | `pbs_snapshot_vm_last_timestamp`, dashboard table | | |
-| Freshness per guest | `PBSBackupMissing` (36 h), `PBSWeeklyBackupMissing` (8 d), `PBSWeeklyBackupSeriesMissing` | | |
+| Freshness per guest | `PBSBackupMissing` (36 h), `PBSBackupSeriesMissing` (36 h), `PBSWeeklyBackupMissing` (8 d), `PBSWeeklyBackupSeriesMissing` | | |
 | Verification results | `PBSBackupNotVerified` (`pbs_snapshot_vm_last_verify`), dashboard table | | the restore test's step 3 |
 | Prune and garbage collection | the datastore graph (the Sunday drop) | their results and durations: no metric | the task log |
 | Storage health | `PBSDatastoreAbove80/90`, `PBSSystemDiskAbove85`; the pool: `TrueNASPoolUnhealthy`, `TrueNASPoolFilling` | the USB disk's own state (SMART) | the pool's scrub |
@@ -1071,6 +1075,7 @@ scripts/secrets.py run /pbs -- make pbs-proxmox-apply PBS_PROXMOX_APPROVED=yes
 #    "job changes are held from <date>": record that date (jobs_created_at) in TASK-066. The k3s servers' first
 #    backup is the next Sunday 02:30: PBSWeeklyBackupSeriesMissing fires if that is more than 8 days after step 9
 #    (the rules are loaded there), which is correct (no k3s backup for 8 days), not a label problem (step 15).
+#    Likewise PBSBackupSeriesMissing, for each daily guest, if the first night's backups come more than 36 h after step 9.
 # 11b. Within the first week, the paper path (guide, "Key custody"): the PEM rebuilt from the printout on another
 #     machine, on a USB stick; the record gets master_key_checks.paper and the plan stops printing "NOT verified".
 #     Not done 7 days after the first job: "HOLD: …", job changes held, plan and apply exit 3 (PBS_PAPER_GATE=yes: from

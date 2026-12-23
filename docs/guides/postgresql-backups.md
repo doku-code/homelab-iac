@@ -18,7 +18,7 @@ dateCreated: '2026-12-05T00:00:00.000Z'
 
 # PostgreSQL backups
 
-> **ID:** GUIDE-postgresql-backups · **Type:** guide · **Status:** current · **Updated:** 2026-12-22 · **Source:** Homelab/homelab-iac · commit [e841beec4e82](https://git.doku-lab.net/Homelab/homelab-iac/src/commit/e841beec4e82c863215e46a3c54b22d2c3a1facb/docs/guides/postgresql-backups.md) · `docs/guides/postgresql-backups.md` · [on main](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/docs/guides/postgresql-backups.md)
+> **ID:** GUIDE-postgresql-backups · **Type:** guide · **Status:** current · **Updated:** 2026-12-22 · **Source:** Homelab/homelab-iac · commit [fba25c5f2570](https://git.doku-lab.net/Homelab/homelab-iac/src/commit/fba25c5f25704cc5ac16368ac5e5a05320852676/docs/guides/postgresql-backups.md) · `docs/guides/postgresql-backups.md` · [on main](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/docs/guides/postgresql-backups.md)
 >
 > **Related:** [TASK-070 — Backup and recovery integration: PostgreSQL, Plane, Forgejo, Phase, Authentik, Vaultwarden, NetBox, state](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/tasks/TASK-070-backup-and-recovery-integration-postgresql-plane-forgejo-pha.md) · [ADR-015: PostgreSQL runs on three Patroni VMs outside k3s](/docs/decisions/adr-015-postgresql-runs-on-three-patroni-vms-outside-k3s) · [ADR-023: data services — PostgreSQL first, Garage for S3, central caches and brokers, explicit exceptions](/docs/decisions/adr-023-data-services-postgresql-first-on-the-shared-cluster-garage) · [ADR-024: Proxmox Backup Server on TrueNAS, client-side encryption, the cluster side as a controlled operation](/docs/decisions/adr-024-backups-go-to-proxmox-backup-server-on-truenas-without-clien) · [ADR-004: Secrets — Phase at runtime, SOPS + age for bootstrap](/docs/decisions/adr-004-secrets-phase-runtime-sops-bootstrap) · [ADR-012: External NVMe-backed Kubernetes storage, TrueNAS for backups, Ceph later](/docs/decisions/adr-012-external-nvme-storage-truenas-backups) · [Backup and recovery](/docs/architecture/backup-and-recovery) · [Garage](/docs/guides/garage) · [pgBackRest 2.60: S3 repository on Garage, encryption and Patroni](/docs/reference/external/pgbackrest-2-60-s3-repository-on-garage-encryption-and-patro)
 
@@ -162,7 +162,9 @@ A failed run is a log alert (`services/observability/log-alerts.yml`, Loki's rul
 `pgbackrest-run: backup FAILED: <reason>` (printed for every failure, an unexpected error too) or systemd's
 `pgbackrest-backup@….service: Failed with result '<timeout, signal, …>'` or `Main process exited, code=exited,
 status=<n>/…` (a run killed or ended before it printed), except status 75: an explicit run that found another holding
-the lock (`backup NOT STARTED`) is not a failed backup. Detail: `journalctl -u
+the lock (`backup NOT STARTED`) is not a failed backup. Nor is a metrics run that breaks after a backup (#793): the
+run keeps the backup's exit code and prints `pgbackrest-run: metrics FAILED after the backup: <error>`; metrics no longer
+rewritten are `PostgreSQLBackupUnobserved`. Detail: `journalctl -u
 'pgbackrest-backup@*'` and `/var/log/pgbackrest/` on the primary.
 
 **Which member backs up.** The same timer runs on every member; each run asks its own Patroni (`/primary`) whether
