@@ -186,9 +186,14 @@ def when(value):
 
 
 def pick(session, wanted=None):
-    """(snapshot name, creation) present on the three replicated datasets: the one asked for or the newest hourly."""
-    found = session.call("pool.snapshot.query", [["dataset", "in", [f"{REPLICA}/{c}" for c in CHILDREN]]],
-                         {"select": ["dataset", "snapshot_name", "properties"], "extra": {"properties": ["creation"]}})
+    """(snapshot name, creation) present on the three replicated datasets: the one asked for or the newest hourly. One
+    query per dataset with an `=` filter (#793): with extra.properties, `in` makes the middleware list every snapshot
+    of the NAS and filter afterwards (docs/reference/external/truenas-25-10-periodic-snapshot-and-replication-tasks.md)."""
+    found = []
+    for dataset in (f"{REPLICA}/{c}" for c in CHILDREN):
+        found += [s for s in session.call("pool.snapshot.query", [["dataset", "=", dataset]],
+                                          {"select": ["dataset", "snapshot_name", "properties"], "extra": {"properties": ["creation"]}})
+                  if s["dataset"] == dataset]
     names = {}
     for snapshot in found:
         names.setdefault(snapshot["snapshot_name"], {})[snapshot["dataset"].rsplit("/", 1)[1]] = when(
