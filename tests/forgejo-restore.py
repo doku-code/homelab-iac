@@ -404,8 +404,9 @@ def test_check():
         assert line in out, (line, out)
     assert results == {"repositories": [{"id": 11, "head": "e" * 40, "count": 7}, {"id": 12, "head": None, "count": None}],
                        "recovery": {kind: "restored" for kind in results["recovery"]}} and len(results["recovery"]) == 8, results
-    assert quiet(restore.results_ok, write_json(results))[1].strip() == \
-        "forgejo-restore: step 2's results: 2 repositories, 8 RECOVERY lines restored"
+    with tempfile.TemporaryDirectory() as work:
+        assert quiet(restore.results_ok, write_json(results, work))[1].strip() == \
+            "forgejo-restore: step 2's results: 2 repositories, 8 RECOVERY lines restored"
     for secret in ("secret-owner", "private-repo", "empty-one"):
         assert secret not in out and secret not in json.dumps(results), f"{secret} disclosed"
     create = next(c for c in vm.commands if c[3:6] == ["forgejo", "admin", "user"])
@@ -564,11 +565,10 @@ def test_playbook_and_make():
     assert 'request("GET"' in live and not re.search(r'"(POST|PUT|PATCH|DELETE)"', source), "the live Forgejo is only read"
 
 
-def write_json(data):
-    handle = tempfile.NamedTemporaryFile("w", suffix=".json", delete=False)
-    with handle:
-        handle.write(data if isinstance(data, str) else json.dumps(data))
-    return handle.name
+def write_json(data, directory):
+    path = Path(directory) / f"results-{len(list(Path(directory).iterdir()))}.json"
+    path.write_text(data if isinstance(data, str) else json.dumps(data))
+    return str(path)
 
 
 def test_results():
@@ -576,7 +576,13 @@ def test_results():
     carry every RECOVERY line restored; a missing, empty, stale or failed results file is refused."""
     good = {"repositories": [{"id": 1, "head": "a" * 40, "count": 3}],
             "recovery": {f"kind {n}": "restored" for n in range(8)}}
-    assert quiet(restore.results_ok, write_json(good))[0] is None
+    work = tempfile.TemporaryDirectory()
+    with work:
+        results_cases(good, work.name)
+
+
+def results_cases(good, work):
+    assert quiet(restore.results_ok, write_json(good, work))[0] is None
     for data, expected in (
             ("", "step 2 left no readable results (JSONDecodeError)"),
             ("[]", "step 2's results name no restored repository"),
@@ -585,7 +591,7 @@ def test_results():
             ({"repositories": good["repositories"]}, "step 2's results carry 0 RECOVERY lines, 8 expected"),
             ({**good, "recovery": {"a": "restored"}}, "step 2's results carry 1 RECOVERY lines, 8 expected"),
             ({**good, "recovery": {**good["recovery"], "kind 3": "NOT shown"}}, "step 2's results: not restored: kind 3")):
-        refused(restore.results_ok, write_json(data), expected=expected)
+        refused(restore.results_ok, write_json(data, work), expected=expected)
     refused(restore.results_ok, "/nonexistent/results.json", expected="step 2 left no readable results (FileNotFoundError)")
 
 
