@@ -15,7 +15,7 @@ dateCreated: '2026-11-26T00:00:00.000Z'
 
 # Media services on pve-infra
 
-> **ID:** GUIDE-media-stack · **Type:** guide · **Status:** current · **Updated:** 2026-12-23 · **Source:** Homelab/homelab-iac · commit [4acf6a9f5b3e](https://git.doku-lab.net/Homelab/homelab-iac/src/commit/4acf6a9f5b3e5710e638d6610f297ed04e202492/docs/guides/media-stack.md) · `docs/guides/media-stack.md` · [on main](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/docs/guides/media-stack.md)
+> **ID:** GUIDE-media-stack · **Type:** guide · **Status:** current · **Updated:** 2026-12-23 · **Source:** Homelab/homelab-iac · commit [4c257bcc1260](https://git.doku-lab.net/Homelab/homelab-iac/src/commit/4c257bcc1260a230a133bc6906ce1fdce48de5c2/docs/guides/media-stack.md) · `docs/guides/media-stack.md` · [on main](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/docs/guides/media-stack.md)
 >
 > **Related:** [TASK-036 — Media services on pve-infra: Jellyfin, Seerr, Radarr, Sonarr and Prowlarr, one container each](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/tasks/TASK-036-media-stack-on-pve-infra-jellyfin-seerr-radarr-sonarr-prowla.md) · [TASK-037 — TrueNAS under management: metrics in Grafana, apps as code, housekeeping](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/tasks/TASK-037-truenas-under-management-metrics-in-grafana-apps-as-code-hou.md) · [ADR-015: PostgreSQL runs on three Patroni VMs outside k3s](/docs/decisions/adr-015-postgresql-runs-on-three-patroni-vms-outside-k3s) · [ADR-017: Authentik is the single sign-on of the platform, declared in Git, never a bootstrap dependency](/docs/decisions/adr-017-authentik-is-the-single-sign-on-of-the-platform-declared-in)
 
@@ -234,7 +234,7 @@ make media-check                                                      # offline 
 ## What the operator still does
 
 - **Indexers**: in Prowlarr, with your accounts (see "Automatic acquisition"); an indexer behind Cloudflare's check
-  gets the tag `flaresolverr` ([FlareSolverr](#in-prowlarr-the-operator)).
+  gets the tag `flaresolverr` ([FlareSolverr](#in-prowlarr)).
 - **Quality profiles**: in Radarr and Sonarr, before the first indexer; and which profile Seerr uses.
 - **Accounts**: Jellyfin users for the household (Jellyfin → Dashboard → Users); they sign in to Seerr with the
   same accounts.
@@ -343,12 +343,21 @@ tag to FlareSolverr, which opens them in a headless Chromium, passes the check a
    `flaresolverr` of the web probes.
 8. `make netbox-plan`: the new container appears as a guest to register (then `netbox-apply` as usual).
 
-### In Prowlarr (the operator)
+### In Prowlarr
 
-1. Settings → Indexers → Indexer Proxies → **+** → FlareSolverr. Name `FlareSolverr`, Tags `flaresolverr`, Host
-   `http://192.168.0.86:8191/`, Request Timeout `60`. **Test**, then **Save**.
-2. Indexers → the indexer refused by Cloudflare → Edit → Tags: add `flaresolverr`. **Test**, then **Save**. Only
-   indexers with that tag go through FlareSolverr; the others stay direct.
+1. **The proxy, by `make media-connect`** (#800, the operator's decision on #795). It ensures the tag
+   `flaresolverr` and one indexer proxy of implementation FlareSolverr, named `FlareSolverr`, host
+   `http://flaresolverr:8191/` (the container's name, as the applications reach each other), carrying that tag,
+   every other field at Prowlarr's default (request timeout 60 s). It is built from Prowlarr's own schema. A proxy
+   whose host or tag differs is corrected, its other fields and tags kept. Two FlareSolverr proxies are refused
+   before anything is written: keep one. It never edits an indexer, never removes a proxy or a tag, and adds no
+   Homepage card (FlareSolverr stays `NO_CARD`, above). Prowlarr tests the proxy before it saves, so FlareSolverr
+   not answering from Prowlarr fails the run there. `make media-connect MEDIA_CONNECT_PLAN=yes` (same credentials,
+   no approval) reads only and prints the `plan:` lines of this step: the tag and the proxy, nothing else. API
+   details: [Prowlarr indexer proxies and tags](/docs/reference/external/prowlarr-indexer-proxy-and-tag-api).
+2. **The indexer, by the operator.** Indexers → the indexer refused by Cloudflare → Edit → Tags: add
+   `flaresolverr`. **Test**, then **Save**. Only indexers with that tag go through FlareSolverr; the others stay
+   direct. Which indexers get the tag stays a person's choice.
 3. Check: the indexer's test passes, and a search from Prowlarr returns results. Prowlarr's log (System → Logs)
    names FlareSolverr for that indexer's requests.
 
