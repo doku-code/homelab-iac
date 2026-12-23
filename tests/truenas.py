@@ -178,7 +178,14 @@ def garage():
     assert limits["cpus"] <= 2 and limits["memory"] <= 2048, "an N100 with 16 GiB shared with Plex, Nextcloud, Forgejo"
     edge = {s["name"]: s for s in yaml.safe_load((ROOT / "ansible/vars/edge.yml").read_text())["edge_sites"]}
     assert edge["s3"]["backend"] == f"http://192.168.0.13:{network['s3_port']['port_number']}"
-    assert not any(str(network["admin_port"]["port_number"]) in s["backend"] for s in edge.values()), "the admin API is not routed"
+    # The admin port is routed only for Garage's administration interface (#777): one name, LAN only, behind Authentik,
+    # an explicit path list without the machine endpoints (tests/edge.py holds the exact list).
+    admin = f":{network['admin_port']['port_number']}"
+    routed = {name for name, s in edge.items() if s["backend"].endswith(admin) or any(p["backend"].endswith(admin) for p in s.get("paths", []))}
+    assert routed == {"garage"}, f"the admin API is routed only for the interface: {routed}"
+    ui = edge["garage"]
+    assert ui["lan_only"] is True and ui["authentik"] is True and ui["allow"], "LAN only, behind Authentik, an explicit path list"
+    assert not {"/metrics", "/health", "/check"} & set(ui["allow"]) and not any(p in ("/*", "/v2/*") for p in ui["allow"]), "no machine endpoint, no catch-all"
     return document
 
 

@@ -3,8 +3,9 @@
 # follow the form schema of catalog version 1.3.0 (Garage v2.6.0), checked by tests/truenas.py against its copy in
 # services/truenas/schemas/garage-1.3.0.json. Single node, replication factor 1: one copy of every object on
 # one disk (fast-pool, a single NVMe disk since 2026-12-06), not resilient. Runbook: docs/guides/garage.md.
-#   ports      S3 API 30188 (s3.doku-lab.net through the edge pair), admin API 30190 (LAN only, not routed:
-#              /health, /metrics, and scripts/garage-buckets.py), both bound to the NAS's LAN address 192.168.0.13
+#   ports      S3 API 30188 (s3.doku-lab.net through the edge pair), admin API 30190 (/health, /metrics and
+#              scripts/garage-buckets.py at the address; through a name only the web interface's paths, at
+#              garage.doku-lab.net behind Authentik, #777), both bound to the NAS's LAN address 192.168.0.13
 #              only. RPC and the website endpoint are not published: a single node talks to no other, and no
 #              bucket is served anonymously. /metrics needs GARAGE_METRICS_TOKEN (an environment variable Garage
 #              reads; the form has no field for it), scraped with it by the observability VM.
