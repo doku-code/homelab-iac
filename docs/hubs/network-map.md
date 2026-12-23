@@ -43,6 +43,7 @@ is the file that names the host for Traefik.
 | `auth.doku-lab.net` | 192.168.0.21 |  |  |
 | `cloud.doku-lab.net` | 192.168.0.21 |  |  |
 | `dropper.doku-lab.net` | 192.168.0.21 |  |  |
+| `garage.doku-lab.net` | 192.168.0.21 |  |  |
 | `git.doku-lab.net` | 192.168.0.21 |  |  |
 | `grafana.doku-lab.net` | 192.168.0.21 |  |  |
 | `headlamp.doku-lab.net` | 192.168.0.45 | Traefik on k3s (shared address) | [`services/headlamp/values.yaml`](../../services/headlamp/values.yaml) |

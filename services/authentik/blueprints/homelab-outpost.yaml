@@ -9,6 +9,10 @@ entries:
   # The providers must exist first.
   - model: authentik_blueprints.metaapplyblueprint
     attrs:
+      identifiers: {name: Homelab - Garage}
+      required: true
+  - model: authentik_blueprints.metaapplyblueprint
+    attrs:
       identifiers: {name: Homelab - Homepage}
       required: true
   - model: authentik_blueprints.metaapplyblueprint
@@ -28,6 +32,7 @@ entries:
     identifiers: {managed: goauthentik.io/outposts/embedded}
     attrs:
       providers:
+        - !Find [authentik_providers_proxy.proxyprovider, [name, garage]]
         - !Find [authentik_providers_proxy.proxyprovider, [name, homepage]]
         - !Find [authentik_providers_proxy.proxyprovider, [name, hubble]]
         - !Find [authentik_providers_proxy.proxyprovider, [name, media]]

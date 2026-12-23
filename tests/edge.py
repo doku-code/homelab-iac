@@ -19,6 +19,28 @@ ROLE = ROOT / "ansible/roles/edge_proxy"
 SHARED = "192.168.0.21"
 CLUSTER = "192.168.0.45"
 TOKEN = "synthetic-" + "a" * 30  # shape of a token, not one
+# Garage's administration interface (#777): the admin API endpoints the code of web admin 0.2.2 (built into Garage
+# 2.6.0, TrueNAS catalog app 1.3.0) calls, read from its source (client.GET/POST("/v2/...") in src/, tag v0.2.2 of
+# git.deuxfleurs.fr/Deuxfleurs/garage-webadmin, 2026-12-22). 38 of the API's 51 paths; not called: /check, /health,
+# /metrics, GetBlockInfo, GetWorkerInfo, ImportKey, InspectObject, ListBlockErrors, ListBucketsInfo, ListKeysInfo,
+# PurgeBlocks, RetryBlockResync, RevertClusterLayout.
+GARAGE_WEBADMIN_CALLS = """AddBucketAlias AllowBucketKey ApplyClusterLayout CleanupIncompleteUploads ClusterLayoutSkipDeadNodes
+    ConnectClusterNodes CreateAdminToken CreateBucket CreateKey CreateMetadataSnapshot DeleteAdminToken DeleteBucket DeleteKey
+    DenyBucketKey GetAdminTokenInfo GetBucketInfo GetClusterHealth GetClusterLayout GetClusterLayoutHistory GetClusterStatistics
+    GetClusterStatus GetCurrentAdminTokenInfo GetKeyInfo GetNodeInfo GetNodeStatistics GetWorkerVariable LaunchRepairOperation
+    ListAdminTokens ListBuckets ListKeys ListWorkers PreviewClusterLayoutChanges RemoveBucketAlias SetWorkerVariable
+    UpdateAdminToken UpdateBucket UpdateClusterLayout UpdateKey""".split()
+# What Garage's admin port serves as the interface itself (src/api/admin/webadmin.rs, is_webadmin_path, v2.6.0).
+GARAGE_WEBADMIN_STATIC = ["/", "/favicon.ico", "/favicon.svg", "/ui/*"]
+
+
+def rule_matches(rule, host, path):
+    """Whether a rendered router rule of the forms this role writes (Host, Path, PathPrefix, && and ||) matches."""
+    clauses = re.findall(r"(Host|Path|PathPrefix)\(`([^`]*)`\)", rule)
+    assert re.sub(r"(Host|Path|PathPrefix)\(`[^`]*`\)|&&|\|\||[() ]", "", rule) == "", f"a rule this matcher cannot read: {rule}"
+    hosts = [v for k, v in clauses if k == "Host"]
+    paths = [(k, v) for k, v in clauses if k != "Host"]
+    return hosts == [host] and (not paths or any(path == v if k == "Path" else path.startswith(v) for k, v in paths))
 
 
 def render(name, **extra):
@@ -54,8 +76,11 @@ def main():
         assert backend.scheme in ("http", "https") and backend.port, site
         assert backend.hostname.startswith("192.168.0.") and backend.hostname not in cluster_addresses, f"{site['name']}: the edge never forwards to the cluster"
         assert site.get("tls") in (None, "insecure", "pve") and (site.get("tls") is None or backend.scheme == "https"), site
-        assert set(site) <= {"name", "backend", "tls", "lan_only", "hsts", "paths", "path", "sources"}, site
+        assert set(site) <= {"name", "backend", "tls", "lan_only", "hsts", "paths", "path", "sources", "allow", "authentik"}, site
         assert not (site.get("lan_only") and "sources" in site), f"{site['name']}: the whole LAN or named callers, not both"
+        assert site.get("authentik") in (None, True) and (not site.get("authentik") or site.get("lan_only")), f"{site['name']}: Authentik's sign-in is for the LAN only"
+        assert "allow" not in site or not ({"path", "paths"} & set(site)), f"{site['name']}: allow, path and paths do not combine"
+        assert all(p.startswith("/") and "*" not in p.removesuffix("/*") for p in site.get("allow", [])) and len(set(site.get("allow", []))) == len(site.get("allow", [])), site["name"]
         for path in site.get("paths", []):
             part = urlsplit(path["backend"])
             assert path["prefix"].startswith("/") and not path["prefix"].endswith("/") and set(path) <= {"prefix", "backend", "strip"}, path
@@ -72,7 +97,8 @@ def main():
     # Routes: one router and one service per site, the middlewares it asks for, the backend's certificate checked as declared.
     routes = yaml.safe_load(render("sites.yml.j2"))["http"]
     parts = {f"{s['name']}-{p['prefix'].strip('/')}": (s, p) for s in sites for p in s.get("paths", [])}
-    assert set(routes["routers"]) == set(routes["services"]) == set(names) | set(parts)
+    sign_ins = {f"{s['name']}-outpost" for s in sites if s.get("authentik")}
+    assert set(routes["routers"]) == set(routes["services"]) == set(names) | set(parts) | sign_ins
     for slug, (site, path) in parts.items():
         router = routes["routers"][slug]
         assert router["rule"] == f"Host(`{site['name']}.doku-lab.net`) && (Path(`{path['prefix']}`) || PathPrefix(`{path['prefix']}/`))", slug
@@ -98,8 +124,10 @@ def main():
     for site in sites:
         router, service = routes["routers"][site["name"]], routes["services"][site["name"]]["loadBalancer"]
         rule = f"Host(`{site['name']}.doku-lab.net`)" + (f" && Path(`{site['path']}`)" if "path" in site else "")
+        if "allow" in site:
+            rule += " && (" + " || ".join(f"PathPrefix(`{p[:-1]}`)" if p.endswith("/*") else f"Path(`{p}`)" for p in site["allow"]) + ")"
         assert router["rule"] == rule and router["entryPoints"] == ["websecure"] and router["service"] == site["name"]
-        wanted = (["lan-only"] if site.get("lan_only") else []) + ([f"{site['name']}-sources"] if "sources" in site else []) + (["hsts"] if site.get("hsts") else [])
+        wanted = (["lan-only"] if site.get("lan_only") else []) + ([f"{site['name']}-sources"] if "sources" in site else []) + (["authentik"] if site.get("authentik") else []) + (["hsts"] if site.get("hsts") else [])
         if "sources" in site:
             assert routes["middlewares"][f"{site['name']}-sources"] == {"ipAllowList": {"sourceRange": site["sources"]}}
         assert router.get("middlewares", []) == wanted, site["name"]
@@ -113,6 +141,42 @@ def main():
         else:
             assert "serversTransport" not in service
     assert routes["serversTransports"]["insecure"] == {"insecureSkipVerify": True}
+    # Forward authentication (ADR-017) at the edge: one middleware asking Authentik's outpost, which receives the
+    # session cookie and nothing else of the request; each such name's sign-in paths go to that outpost (tests/authentik.py).
+    outpost = defaults["edge_authentik_outpost"]
+    assert routes["middlewares"]["authentik"]["forwardAuth"] == {
+        "address": f"{outpost}/outpost.goauthentik.io/auth/traefik", "trustForwardHeader": False, "authRequestHeaders": ["Cookie"]}
+    for slug in sign_ins:
+        name = slug.removesuffix("-outpost")
+        assert routes["routers"][slug]["rule"] == f"Host(`{name}.doku-lab.net`) && PathPrefix(`/outpost.goauthentik.io/`)"
+        assert routes["routers"][slug]["priority"] == 100000 and routes["routers"][slug]["middlewares"][0] == "lan-only"
+        assert routes["services"][slug]["loadBalancer"]["servers"] == [{"url": outpost}]
+    plain = yaml.safe_load(render("sites.yml.j2", edge_sites=[s for s in sites if not s.get("authentik")]))["http"]
+    assert "authentik" not in plain["middlewares"], "no forward-authentication middleware without a site that asks for it"
+
+    # Garage's administration interface (#777): its admin port, LAN only, behind Authentik, and only the paths the
+    # interface loads and calls; the rest of the admin API (/metrics, /health, the endpoints it never calls) is not routed.
+    garage = next(s for s in sites if s["name"] == "garage")
+    assert garage["backend"] == "http://192.168.0.13:30190" and garage["lan_only"] is True and garage["authentik"] is True
+    # The list compared with this test's own copy only keeps the two in step: what protects is the version pin below
+    # (the list is read again at each upgrade) and the negative cases (the machine endpoints never match).
+    assert garage["allow"] == GARAGE_WEBADMIN_STATIC + [f"/v2/{e}" for e in GARAGE_WEBADMIN_CALLS] and len(GARAGE_WEBADMIN_CALLS) == 38
+    garage_app = (ROOT / "services/truenas/apps/garage.yaml").read_text()
+    assert re.search(r"^version: 1\.3\.0$", garage_app, re.M), ("Garage's app changed version: read again the admin API calls of the web "
+                                                                  "admin it ships, then update GARAGE_WEBADMIN_CALLS and the allow list")
+    # rule_matches compares the request path as given. It relies on Traefik's own path sanitisation before routing
+    # (dot segments resolved, percent-encoding decoded): a trailing slash, letter case, `..` and encodings are not
+    # modelled here.
+    host, rule = "garage.doku-lab.net", routes["routers"]["garage"]["rule"]
+    for path in ("/", "/favicon.svg", "/ui/", "/ui/assets/index-abc.js", "/ui/buckets/1234", "/v2/GetClusterHealth", "/v2/ListBuckets", "/v2/UpdateKey"):
+        assert rule_matches(rule, host, path), path
+    for path in ("/metrics", "/health", "/check", "/v1/status", "/v2/", "/v2/InspectObject", "/v2/ImportKey", "/v2/PurgeBlocks",
+                 "/v2/GetClusterHealthX", "/ui", "/favicon.icox", "/outpost.goauthentik.io/start"):
+        assert not rule_matches(rule, host, path), f"{path} must not reach Garage's admin API through the name"
+    assert rule_matches(routes["routers"]["garage-outpost"]["rule"], host, "/outpost.goauthentik.io/callback")
+    assert not rule_matches(rule, "s3.doku-lab.net", "/ui/") and rule_matches(routes["routers"]["s3"]["rule"], "s3.doku-lab.net", "/bucket/key")
+    s3 = next(s for s in sites if s["name"] == "s3")
+    assert set(s3) == {"name", "backend", "lan_only"}, "the S3 endpoint carries no authentication middleware and no path filter"
     assert (ROOT / "keys/pve-management-root-ca.crt").read_text().startswith("-----BEGIN CERTIFICATE-----")
 
     # The proxy: HTTP redirected, the wildcard from Let's Encrypt by DNS-01, no dashboard, health and metrics apart.

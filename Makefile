@@ -4197,8 +4197,9 @@ AUTHENTIK_DIR := terraform/stacks/authentik
 AUTHENTIK_PLAN := authentik.tfplan
 # One OIDC client secret per application that signs in through Authentik: SSO_<NAME>_CLIENT_SECRET.
 AUTHENTIK_CLIENTS := ARGOCD GRAFANA HEADLAMP NETBOX PBS PENPOT PROXMOX WIKI WINDMILL
-# Applications without a login of their own, protected by forward authentication at Traefik (no secret to share).
-AUTHENTIK_FORWARD_AUTH := HOMEPAGE HUBBLE MEDIA VULNERABILITY-LOOKUP
+# Applications without a login of their own, protected by forward authentication at Traefik (in k3s, or the edge
+# pair for GARAGE: `authentik: true` in ansible/vars/edge.yml; no secret to share).
+AUTHENTIK_FORWARD_AUTH := GARAGE HOMEPAGE HUBBLE MEDIA VULNERABILITY-LOOKUP
 # OpenProject signs in over LDAP instead (an Enterprise licence would be needed for OpenID Connect): the LDAP bind
 # account's password and the LDAP outpost's token (services/authentik/blueprints/homelab-openproject.yaml).
 AUTHENTIK_LDAP_SECRETS := LDAP_OPENPROJECT_BIND_PASSWORD LDAP_OUTPOST_TOKEN
