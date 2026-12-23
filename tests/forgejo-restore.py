@@ -9,6 +9,7 @@ check and one RECOVERY line per kind of data, and writes ids, heads and counts o
 different count and notes heads gone live; the playbook runs on an internal network with throwaway secrets and always
 removes; the Make targets are approval-gated and always clean up.
 """
+import base64
 import datetime
 import hashlib
 import importlib.util
@@ -310,6 +311,9 @@ class FakeVM:
         self.lfs = b"lfs object bytes"
         self.lfs_oid = hashlib.sha256(self.lfs).hexdigest()
         self.commands = []
+        self.envs = []
+        # Forgejo's output for --random-password (cmd/admin_user_create.go: "generated random password is '%s'")
+        self.created = "generated random password is 'Gen3rated-Pw'\nNew user 'x' has been successfully created!\n"
         self.lfs_body = self.lfs
         self.doctor = 0
         self.keys = "/var/lib/gitea/ssh/gitea.rsa\n/var/lib/gitea/ssh/gitea.ed25519\n/var/lib/gitea/custom/notes.rsa\n"
@@ -320,13 +324,16 @@ class FakeVM:
                       "/var/lib/gitea/git/repositories/dev/empty-one.git\n")
         self.repos_code = 0
 
-    def run(self, argv, input_=None, check=True, timeout=600):
+    def run(self, argv, input_=None, check=True, timeout=600, env=None):
         self.commands.append(argv)
+        self.envs.append(env)
         out, code = "", 0
         if argv[:2] == ["docker", "inspect"]:
             out = "172.30.0.3\n"
         elif argv[:4] == ["docker", "exec", "forgejo-restore", "forgejo"] and argv[4] == "doctor":
             code = self.doctor
+        elif argv[3:7] == ["forgejo", "admin", "user", "create"]:
+            out = self.created
         elif argv[:2] == ["git", "-C"] and argv[3] == "rev-list":
             out = "7\n"
         elif argv[:4] == ["docker", "exec", "forgejo-restore", "find"] and "*.git" in argv:
@@ -411,8 +418,15 @@ def test_check():
         assert secret not in out and secret not in json.dumps(results), f"{secret} disclosed"
     create = next(c for c in vm.commands if c[3:6] == ["forgejo", "admin", "user"])
     assert "--admin" in create and create[create.index("--email") + 1].endswith("@restore.invalid"), "a throwaway account"
-    clone = next(c for c in vm.commands if "clone" in c)
-    assert clone[2].startswith("http.extraHeader=Authorization: Basic ") and "@" not in clone[-2].split("//", 1)[1].split("/")[0], \
+    # #823: no credential on a command line. Forgejo generates the password and prints it; the script reads it back
+    # (the account signs in with it) and prints it nowhere; the clone's Basic header goes through git's environment.
+    assert "--random-password" in create and "--password" not in create, create
+    basic = "Authorization: Basic " + base64.b64encode(f"{create[create.index('--username') + 1]}:Gen3rated-Pw".encode()).decode()
+    assert not any("Gen3rated-Pw" in a or basic.split()[-1] in a for c in vm.commands for a in c), "a credential in an argv"
+    assert "Gen3rated-Pw" not in out and basic.split()[-1] not in out
+    index = next(i for i, c in enumerate(vm.commands) if "clone" in c)
+    clone = vm.commands[index]
+    assert clone[:2] == ["git", "clone"] and "-c" not in clone and "@" not in clone[-2].split("//", 1)[1].split("/")[0], \
         "the password is a header, not in the URL"
     # #819, the dump against the repositories' copy: a row whose repository is missing (by id), a repository without a
     # row (counted, never named), an orphan wiki, a listing that fails; each FAIL, exit 1, the RECOVERY line FAILED.
@@ -440,6 +454,13 @@ def test_check():
     assert argv == ["docker", "exec", "forgejo-restore", "find", "/var/lib/gitea/git", "-mindepth", "2", "-maxdepth", "4",
                     "-type", "d", "-name", "*.git", "-prune", "-print"], "<root>/<owner>/<name>.git, the root the mount or in it; read only"
     refused(restore.repository_search, "x", {"mounts": INVENTORY["mounts"][:2]}, expected="no mount of the repositories' clone")
+    assert vm.envs[index] == {"GIT_CONFIG_COUNT": "1", "GIT_CONFIG_KEY_0": "http.extraHeader", "GIT_CONFIG_VALUE_0": basic}, vm.envs[index]
+    # Forgejo's output without the line: FAIL, exit 1, nothing signed in with a guessed password
+    vm = FakeVM()
+    vm.created = "New user 'x' has been successfully created!\n"
+    code, out, _ = checked(vm)
+    assert code == 1 and "FAIL the throwaway account created, but its generated password was not found" in out, out
+    assert not any("clone" in c for c in vm.commands), vm.commands
     # A corrupted LFS object and a failing doctor: FAIL lines, exit 1, the RECOVERY line says so.
     vm = FakeVM()
     vm.lfs_body = b"tampered"

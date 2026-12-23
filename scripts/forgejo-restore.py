@@ -326,8 +326,10 @@ def compare(results, get):
 
 # --- the VM: the check -----------------------------------------------------------------------------------------------
 
-def run(argv, input_=None, check=True, timeout=600):
-    result = subprocess.run(argv, input=input_, capture_output=True, text=True, timeout=timeout)
+def run(argv, input_=None, check=True, timeout=600, env=None):
+    """`env` is added to this process's environment (a value that must not appear on a command line, #823)."""
+    result = subprocess.run(argv, input=input_, capture_output=True, text=True, timeout=timeout,
+                            env=None if env is None else {**os.environ, **env})
     if check and result.returncode != 0:
         raise RuntimeError(f"{argv[0]} {argv[1] if len(argv) > 1 else ''}: exit {result.returncode}: {result.stderr.strip()[-400:]}")
     return result
@@ -391,10 +393,16 @@ def check(inventory, results_path, names=("forgejo-restore", "forgejo-restore-db
     admins = sql(db, 'SELECT count(*) FROM "user" WHERE is_admin AND is_active AND type = 0 AND login_type IN (0, 1)')
     report(int(admins[0][0]) >= 1, f"the local administrator restored ({admins[0][0]} active local administrator accounts)")
     # os.urandom, not the secrets module: scripts/ holds a secrets.py of its own (the store's client).
-    user, password = f"restore-check-{os.urandom(4).hex()}", base64.urlsafe_b64encode(os.urandom(18)).decode()
-    run(["docker", "exec", app, "forgejo", "admin", "user", "create", "--username", user, "--email", f"{user}@restore.invalid",
-         "--password", password, "--admin", "--must-change-password=false"])
-    api = Restored(anonymous.url, user, password)
+    # The password is Forgejo's own (--random-password), read back from its output: never on a command line (#823),
+    # never printed.
+    user = f"restore-check-{os.urandom(4).hex()}"
+    created = run(["docker", "exec", app, "forgejo", "admin", "user", "create", "--username", user, "--email",
+                   f"{user}@restore.invalid", "--random-password", "--admin", "--must-change-password=false"])
+    generated = re.findall(r"^generated random password is '(.+)'$", created.stdout, re.M)
+    if len(generated) != 1:
+        report(False, "the throwaway account created, but its generated password was not found in Forgejo's output")
+        return finish(lines, failed, results_path, [])
+    api = Restored(anonymous.url, user, generated[0])
     status, me, _ = api.request("/api/v1/user")
     report(status == 200 and (me or {}).get("login") == user, f"a local account signs in (basic authentication, HTTP {status})")
     if status != 200:
@@ -427,9 +435,11 @@ def check(inventory, results_path, names=("forgejo-restore", "forgejo-restore-db
     clone_failures = []
     for repo in sampled:
         with tempfile.TemporaryDirectory(prefix="forgejo-restore-") as work:
-            header = "Authorization: Basic " + base64.b64encode(f"{user}:{password}".encode()).decode()
+            header = "Authorization: Basic " + base64.b64encode(f"{api.user}:{api.password}".encode()).decode()
             url = f"{api.url}/{urllib.parse.quote(repo['owner'], safe='')}/{urllib.parse.quote(repo['name'], safe='')}.git"
-            done = run(["git", "-c", f"http.extraHeader={header}", "clone", "--quiet", "--mirror", url, f"{work}/r.git"], check=False, timeout=1800)
+            # the header through git's environment configuration, not `-c` on the command line (#823)
+            done = run(["git", "clone", "--quiet", "--mirror", url, f"{work}/r.git"], check=False, timeout=1800,
+                       env={"GIT_CONFIG_COUNT": "1", "GIT_CONFIG_KEY_0": "http.extraHeader", "GIT_CONFIG_VALUE_0": header})
             fsck = run(["git", "-C", f"{work}/r.git", "fsck", "--no-dangling", "--no-progress"], check=False, timeout=1800) if done.returncode == 0 else done
             count = run(["git", "-C", f"{work}/r.git", "rev-list", "--count", repo["head"]], check=False) if fsck.returncode == 0 else fsck
             if count.returncode != 0 or int(count.stdout.strip() or -1) != repo["count"]:
