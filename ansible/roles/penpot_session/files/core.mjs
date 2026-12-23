@@ -91,12 +91,16 @@ export function layoutReport(raw, url) {
   return { index: viewerIndex(url), board, boardBox, overlays, children, truncated: Math.max(0, total - children.length) };
 }
 
-const REDACT = /(bearer\s+|(?:auth-token|token|key|password|secret)=)[^\s&;,"']+/gi;
+const REDACT = /(bearer\s+|(?:auth-token|token|key|password|secret|signature|credential)=)[^\s&;,"']+/gi;
+// What a terminal could act on: C0 and C1 controls, DEL, and the invisible and bidirectional formatting characters
+// (zero-width, line and paragraph separators, embeddings, overrides, isolates, the byte order mark).
+const UNSAFE = /[\u0000-\u001f\u007f-\u009f\u00ad\u061c\u180e\u200b-\u200f\u2028-\u202e\u2060-\u206f\ufeff\ufff9-\ufffb]/g;
 // The console errors, page errors and failed requests since the last call, as safe text: one line, at most 200
-// characters, credentials-looking values redacted; a request by its method, origin and path (no query) and its status
+// characters, credentials-looking values redacted (X-Amz-Signature= and X-Amz-Credential= of a presigned address
+// included), no control or bidirectional character; a request by its method, origin and path (no query) and its status
 // or the browser's error code; at most VIEW_MAX_ERRORS, the rest counted.
 export function errorReport(raw, base) {
-  const text = (value) => String(value ?? "").split(/\r?\n/, 1)[0].replace(/[\u0000-\u001f\u007f]/g, " ").replace(REDACT, "$1…").slice(0, 200);
+  const text = (value) => String(value ?? "").split(/\r?\n/, 1)[0].replace(UNSAFE, " ").replace(REDACT, "$1…").slice(0, 200);
   const where = (value) => {
     try {
       const u = new URL(String(value));
@@ -489,6 +493,9 @@ export class Session {
         Object.assign(this.viewer, { file, page: target, viewport });
       } else {
         const handle = await this.driver.openViewer(url, VIEWPORTS[viewport]);
+        // The tab may have gone between its load and here (the application left the viewer: viewerGone found no
+        // viewer to clear): never keep a dead tab, which would count against max_tabs until view close.
+        if (!this.driver.viewerAlive(handle)) throw new Reason("the viewer's tab went away as it opened");
         this.viewer = { file, page: target, viewport, handle };
       }
       this.log(`viewer open: file ${file}`);

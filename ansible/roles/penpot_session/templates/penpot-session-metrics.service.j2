@@ -8,6 +8,10 @@ Description=Penpot design sessions' metrics (textfile for Alloy)
 [Service]
 Type=oneshot
 ExecStart=/usr/bin/python3 {{ penpot_session_lib }}/penpot-session-metrics.py
+# Bounded: a run reads small files and asks systemd once; one that hangs or grows is stopped, and the next minute's
+# run starts afresh (the metrics' timestamp then goes stale: PenpotSessionMetricsStale).
+MemoryMax=128M
+TimeoutStartSec=50s
 Environment=PENPOT_SESSION_METRICS={{ penpot_session_metrics_directory }}/penpot_sessions.prom
 Nice=10
 NoNewPrivileges=yes

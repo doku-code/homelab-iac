@@ -621,8 +621,8 @@ EMPTY_IS_SILENT = {
     "KubernetesMemoryNotN1": "a demand: no request series is KubernetesMetricsSourceMissing (kube-state-metrics)",
     "KubernetesMemoryNotN1ByUse": "a use: no working-set series is KubernetesMetricsSourceMissing (cadvisor)",
     "CiliumPolicyDrops": "a rate of drops: none is the healthy case",
-    "PenpotSessionReadinessFailing": "a rise of a session's failures; no series is PenpotSessionMetricsStale",
-    "PenpotSessionSignInRefused": "a rise of a session's refusals; no series is PenpotSessionMetricsStale",
+    "PenpotSessionReadinessFailing": "a rise of a session's failures; no series is PenpotSessionMetricsAbsent",
+    "PenpotSessionSignInRefused": "a rise of a session's refusals; no series is PenpotSessionMetricsAbsent",
     "PostgreSQLWALArchiveUnreported": "an expectation the members export, unless the archiver's series are counted: "
                                       "with no member reporting at all there is no expectation, which is "
                                       "PostgreSQLBackupUnobserved's case",
@@ -1716,9 +1716,9 @@ def penpot_session_rules():
     written = set(re.findall(r'"(penpot_session_[a-z_]+)": \("(?:gauge|counter)"', reader))
     rules = {r["alert"]: r for g in yaml.safe_load((OBS / "alerts.yml").read_text())["groups"] if g["name"] == "penpot-sessions"
              for r in g["rules"]}
-    assert sorted(rules) == ["PenpotSessionCredentialsMissing", "PenpotSessionMemoryNearLimit", "PenpotSessionMetricsStale",
-                             "PenpotSessionReadinessFailing", "PenpotSessionRestartLoop", "PenpotSessionSignInRefused",
-                             "PenpotSessionUnitFailed"], sorted(rules)
+    assert sorted(rules) == ["PenpotSessionCredentialsMissing", "PenpotSessionMemoryNearLimit", "PenpotSessionMetricsAbsent",
+                             "PenpotSessionMetricsFailing", "PenpotSessionMetricsStale", "PenpotSessionReadinessFailing",
+                             "PenpotSessionRestartLoop", "PenpotSessionSignInRefused", "PenpotSessionUnitFailed"], sorted(rules)
     for rule in rules.values():
         assert rule["labels"] == {"severity": "warning"} and rule["annotations"]["summary"]
         for name in re.findall(r"\b(penpot_session_[a-z_]+)", rule["expr"]):
@@ -1742,7 +1742,8 @@ def penpot_session_rules():
             gauge("penpot_session_readiness_failures_total", 0.0, step="opening"),
             gauge("penpot_session_credentials_present", 3.0, session="new-one"), gauge("penpot_session_unit_active", 0.0, session="new-one"),
             gauge("penpot_session_unit_failed", 0.0, session="new-one"), gauge("penpot_session_memory_bytes", 0.0, session="new-one"),
-            series_of(start, now, {"__name__": "penpot_session_metrics_timestamp_seconds", **host}, lambda t: float(t), step=60)]
+            series_of(start, now, {"__name__": "penpot_session_metrics_timestamp_seconds", **host}, lambda t: float(t), step=60),
+            series_of(start, now, {"__name__": "penpot_session_metrics_success", **host}, 1.0, step=60)]
     for name, rule in rules.items():
         for minute in range(hm("10:40"), now + 1, 600):
             assert not firing(rule, idle, minute), f"{name} fires for an idle or never started session at {minute}"
@@ -1770,6 +1771,18 @@ def penpot_session_rules():
     assert firing(rules["PenpotSessionCredentialsMissing"], missing, now) == {full}
     stale = [series_of(start, now, {"__name__": "penpot_session_metrics_timestamp_seconds", **host}, float(hm("13:40")), step=60)]
     assert firing(rules["PenpotSessionMetricsStale"], stale, now) == {(("instance", "agent-compute-01"), ("job", "integrations/unix"))}
+    # The reader writes but reads nothing (systemd silent): the per-session series vanish, the timestamp stays fresh, so
+    # the stale rule is quiet; the failure fires after 15 minutes, not before.
+    reading = [series_of(start, now, {"__name__": "penpot_session_metrics_timestamp_seconds", **host}, lambda t: float(t), step=60),
+               series_of(start, now, {"__name__": "penpot_session_metrics_success", **host}, lambda t: 0.0 if t >= hm("13:40") else 1.0, step=60)]
+    assert not firing(rules["PenpotSessionMetricsStale"], reading, now)
+    assert firing(rules["PenpotSessionMetricsFailing"], reading, now) == {(("instance", "agent-compute-01"), ("job", "integrations/unix"))}
+    assert not firing(rules["PenpotSessionMetricsFailing"], reading, hm("13:50")), "10 minutes: not yet"
+    # The file gone, or never read: no series at all from the host for 15 minutes fires; 10 minutes does not.
+    gone = [series_of(start, hm("13:40"), {"__name__": "penpot_session_metrics_timestamp_seconds", **host}, lambda t: float(t), step=60)]
+    assert firing(rules["PenpotSessionMetricsAbsent"], gone, now) == {(("instance", "agent-compute-01"),)}
+    assert not firing(rules["PenpotSessionMetricsAbsent"], gone, hm("13:50"))
+    assert not firing(rules["PenpotSessionMetricsAbsent"], idle, now), "an idle session's host still writes"
     print("PASS: the Penpot sessions' alerts (#762) read only penpot-session-metrics' series and fire for repeated readiness "
           "failures, a refused sign-in, the start limit, a failed unit, memory near the limit, missing credentials, a silent "
           "reader; never for an idle or never started session")

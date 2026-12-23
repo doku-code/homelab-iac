@@ -111,7 +111,10 @@ class Driver {
     this.viewer = new ViewerDriver({
       context: this.context, base, views: join(state, "views"), consumersGroup: `penpot-use-${config.key}`, timeouts,
       onGone: (why) => { if (!this.closing) this.session.viewerGone(why); },
+      isPluginPage: (page) => this.pages.has(page),
     });
+    // A window an interaction opens, or any other page that is neither a plugin tab nor the viewer: no navigation.
+    await this.viewer.guard();
   }
 
   // The page the viewer opens: the one asked for when the file has it, else the file's first page.
@@ -128,6 +131,7 @@ class Driver {
   openViewer(url, viewport) { return this.viewer.open(url, viewport); }
   viewerNavigate(handle, url, viewport) { return this.viewer.navigate(handle, url, viewport); }
   viewerUrl(handle) { return this.viewer.url(handle); }
+  viewerAlive(handle) { return this.viewer.alive(handle); }
   viewerPointer(handle, kind, target) { return this.viewer.pointer(handle, kind, target); }
   viewerScroll(handle, dx, dy) { return this.viewer.scroll(handle, dx, dy); }
   viewerLayout(handle) { return this.viewer.layout(handle); }

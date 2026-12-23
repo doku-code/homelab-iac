@@ -4,7 +4,7 @@
 // tests/penpot-session.py when Playwright and its Chromium are installed:
 //   node viewer-check.mjs <role files directory> <playwright root> <scratch directory>
 import assert from "node:assert/strict";
-import { readdirSync, statSync } from "node:fs";
+import { readFileSync, readdirSync, statSync } from "node:fs";
 import { createRequire } from "node:module";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
@@ -23,13 +23,18 @@ const LINK = "c1111111-1111-4111-8111-111111111111";
 const POPUP = "c2222222-2222-4222-8222-222222222222";
 const LEAVE = "c3333333-3333-4333-8333-333333333333";
 const OVERLAY = "e0000000-0000-4000-8000-000000000000";
+const UNDER = "c4444444-4444-4444-8444-444444444444"; // a shape whose centre lies under the viewer's header
 
 // The stand-in viewer: board <index> with four shapes. A click on LINK goes to the next board the way Penpot does (the
 // address changes inside the page); POPUP opens a window; LEAVE changes the address to the workspace; the page logs a
-// console error and asks for a missing resource.
+// console error and asks for a missing resource. Above the section, as in Penpot's viewer, a header with its own
+// controls (share, export, Edit): a click there would reach them, so the driver refuses any point outside the section.
 function standIn(index) {
   const board = BOARDS[index] ?? BOARDS[0];
   return `<!doctype html><html><body style="margin:0">
+<header id="viewer-header" style="position:absolute;left:0;top:0;width:100%;height:30px;z-index:10;background:#eee">
+  <button id="share" style="width:60px;height:30px">share</button>
+</header>
 <section data-viewer-section="true" style="position:absolute;inset:0">
   <svg width="800" height="600" style="position:absolute;left:20px;top:10px">
     <g id="shape-${board}">
@@ -37,6 +42,7 @@ function standIn(index) {
       <rect id="shape-${LINK}" x="200" y="10" width="80" height="40"/>
       <rect id="shape-${POPUP}" x="300" y="10" width="80" height="40"/>
       <rect id="shape-${LEAVE}" x="400" y="10" width="80" height="40"/>
+      <rect id="shape-${UNDER}" x="500" y="-10" width="40" height="20"/>
       <text id="shape-${"f".repeat(8)}-ffff-4fff-8fff-ffffffffffff" x="10" y="100">secret design words</text>
     </g>
   </svg>
@@ -54,6 +60,7 @@ function standIn(index) {
     history.pushState({}, "", "/?screen=workspace&file-id=${FILE}");
   });
   window.addEventListener("wheel", () => { document.title = "scrolled"; });
+  document.getElementById("share").addEventListener("click", () => { document.title = "shared"; });
 </script></body></html>`;
 }
 
@@ -78,8 +85,10 @@ await context.route("**/*", (route) => {
   return route.fulfill({ status: 404, body: "" });
 });
 const gone = [];
+const plugin = new Set(); // the pages that stand for plugin tabs
 const driver = new ViewerDriver({ context, base: BASE, views: join(scratch, "views"), consumersGroup: process.env.VIEW_GROUP,
-  onGone: (why) => gone.push(why), timeouts: { load: 20_000, request: 10_000 } });
+  onGone: (why) => gone.push(why), timeouts: { load: 20_000, request: 10_000 }, isPluginPage: (page) => plugin.has(page) });
+await driver.guard();
 const url = (index) => core.viewerUrl(BASE, { file: FILE, page: PAGE, index });
 
 try {
@@ -117,6 +126,15 @@ try {
     await assert.rejects(driver.pointer(handle, "click", { shape: "99999999-9999-4999-8999-999999999999" }), /no such shape/);
   });
 
+  await check("a click or hover outside the prototype (the viewer's header) is refused, nothing reached", async () => {
+    await driver.navigate(handle, url(0), core.VIEWPORTS.desktop);
+    for (const kind of ["click", "hover"]) {
+      await assert.rejects(driver.pointer(handle, kind, { x: 20, y: 10 }), /outside the prototype/);
+    }
+    await assert.rejects(driver.pointer(handle, "click", { shape: UNDER }), /outside the prototype/);
+    assert.notEqual(await handle.page.title(), "shared", "the share control was never clicked");
+  });
+
   await check("hover, scroll and goto by address", async () => {
     await driver.pointer(handle, "hover", { x: 50, y: 40 });
     await driver.scroll(handle, 0, 300);
@@ -126,12 +144,14 @@ try {
     assert.equal(core.viewerIndex(driver.url(handle)), 0);
   });
 
-  await check("a window an interaction opens is closed and reported", async () => {
+  await check("a window an interaction opens loads nothing, is closed and reported", async () => {
+    const before = requested.length;
     await driver.pointer(handle, "click", { shape: POPUP });
     await handle.page.waitForTimeout(500);
     assert.equal(context.pages().length, 1, "only the viewer's tab");
+    assert.equal(requested.slice(before).filter((u) => u.includes("/elsewhere")).length, 0, "the popup's navigation never left");
     const report = core.errorReport(driver.errors(handle), BASE);
-    assert.ok(report.errors.some((e) => e.kind === "viewer" && /new window: closed/.test(e.text)), JSON.stringify(report));
+    assert.ok(report.errors.some((e) => e.kind === "viewer" && /new window: (nothing loaded, )?closed/.test(e.text)), JSON.stringify(report));
     assert.ok(report.errors.some((e) => e.kind === "console" && e.text.includes("token=…") && !e.text.includes("SHOULD-NOT-SHOW")), JSON.stringify(report));
     assert.ok(report.errors.some((e) => e.kind === "request" && e.path === "/missing.js" && e.status === 404), JSON.stringify(report));
     assert.deepEqual(core.errorReport(driver.errors(handle), BASE).errors, [], "taken once");
@@ -144,6 +164,20 @@ try {
     assert.equal(requested.slice(before).filter((u) => u.includes("dashboard")).length, 0);
     assert.ok(core.isViewerUrl(driver.url(handle), BASE));
     assert.ok(driver.errors(handle).entries.some((e) => e.kind === "viewer" && /refused/.test(e.text)));
+  });
+
+  await check("the context's guard: a page that is neither a plugin tab nor the viewer navigates nowhere; a plugin tab does", async () => {
+    const stray = await context.newPage();
+    const before = requested.length;
+    await stray.goto(`${BASE}/?screen=dashboard`).catch(() => {});
+    assert.equal(requested.slice(before).filter((u) => u.includes("dashboard")).length, 0, "aborted before it left");
+    await stray.close();
+    const tab = await context.newPage();
+    plugin.add(tab);
+    await tab.goto(`${BASE}/?screen=workspace&file-id=${FILE}`);
+    assert.match(await tab.content(), /not the viewer/);
+    plugin.delete(tab);
+    await tab.close();
   });
 
   await check("screenshot: a PNG in the views directory, group-readable, rotated", async () => {
@@ -161,8 +195,16 @@ try {
     }
     const kept = readdirSync(join(scratch, "views")).sort();
     assert.deepEqual(kept, names.slice(-core.SCREENSHOT_KEEP));
-    assert.equal(statSync(join(scratch, "views", kept[0])).mode & 0o777, 0o640);
-    assert.equal(statSync(join(scratch, "views")).mode & 0o7777, 0o2750);
+    // The directory 0750 without the setgid bit (the unit's RestrictSUIDSGID refuses it); each file given the
+    // consumers' group through its own descriptor, 0640.
+    const gid = Number(readFileSync("/etc/group", "utf8").split("\n").map((l) => l.split(":")).find((f) => f[0] === process.env.VIEW_GROUP)[2]);
+    for (const name of kept) {
+      const file = statSync(join(scratch, "views", name));
+      assert.equal(file.mode & 0o7777, 0o640);
+      assert.equal(file.gid, gid);
+    }
+    assert.equal(statSync(join(scratch, "views")).mode & 0o7777, 0o750);
+    assert.equal(statSync(join(scratch, "views")).gid, gid);
     assert.throws(() => driver.save("../escape.png", bytes, []), /bad name/);
   });
 

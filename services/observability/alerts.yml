@@ -1105,6 +1105,20 @@ groups:
         for: 5m
         labels: {severity: warning}
         annotations: {summary: "penpot-session-metrics on {{ $labels.instance }} has not written for {{ $value | humanizeDuration }}: the Penpot sessions' alerts cannot fire (systemctl status penpot-session-metrics.timer)"}
+      # The reader writes, but could not read every figure (systemd did not answer, a cgroup file is missing): the
+      # per-session series may be gone while the timestamp stays fresh, so the stale rule above stays quiet.
+      - alert: PenpotSessionMetricsFailing
+        expr: 'penpot_session_metrics_success == 0'
+        for: 15m
+        labels: {severity: warning}
+        annotations: {summary: "penpot-session-metrics on {{ $labels.instance }} has not read every figure for 15 minutes: some of the Penpot sessions' series may be missing and their alerts cannot fire (journalctl -u penpot-session-metrics.service)"}
+      # No file at all, or Alloy not reading it: the series are gone, the timestamp with them (the stale rule needs it).
+      # agent-compute-01 is the one host the sessions run on (ansible/inventories/agent-compute.yml).
+      - alert: PenpotSessionMetricsAbsent
+        expr: 'absent_over_time(penpot_session_metrics_timestamp_seconds{instance="agent-compute-01"}[15m])'
+        for: 0m
+        labels: {severity: warning}
+        annotations: {summary: "No penpot-session-metrics series from agent-compute-01 for 15 minutes: the reader's timer is not installed or not running, or Alloy does not read its directory, and the Penpot sessions' alerts cannot fire (systemctl status penpot-session-metrics.timer; make observability-agent-compute)"}
   # Scheduled automation outside Prometheus' reach (group `automation`): workstation timers and Windmill scripts push
   # their status to VictoriaMetrics after each run (homelab_job_*, scripts/job_metrics.py). last_over_time keeps a
   # job that stopped pushing visible for a week; a job that never succeeded is caught by the failure count.

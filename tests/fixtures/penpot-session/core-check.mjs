@@ -65,6 +65,7 @@ class FakeDriver {
     this.viewerAt = url;
   }
   async viewerUrl(handle) { assert.ok(handle.viewer); return this.viewerAt; }
+  viewerAlive(handle) { assert.ok(handle.viewer); return !this.goneOnOpen; }
   async viewerPointer(handle, kind, target) {
     assert.ok(handle.viewer);
     if (this.failViewer) throw new Error(`mouse.click: Target closed\n  - ${COOKIE}`);
@@ -678,6 +679,17 @@ await check("viewer: gone on its own, closed by stop, cleared by a lost browser"
   assert.equal(lost.session.viewer, null);
 });
 
+await check("viewer: a tab gone between its load and its registration is not kept (it would hold a tab of max_tabs)", async () => {
+  const { session, driver } = make();
+  driver.goneOnOpen = true;
+  const answer = await session.handle({ op: "view", action: "open", file: A });
+  assert.equal(answer.ok, false);
+  assert.match(answer.error, /went away as it opened/);
+  assert.equal((await session.handle({ op: "status" })).viewer, null);
+  driver.goneOnOpen = false;
+  assert.equal((await session.handle({ op: "view", action: "open", file: A })).ok, true, "the next open works");
+});
+
 await check("viewer: reports filtered (layout ids and boxes, errors one safe line, requests by path)", async () => {
   const many = Array.from({ length: 600 }, (_, i) => ({ id: `${String(i).padStart(8, "0")}-0000-4000-8000-000000000000`, x: i, y: 0, width: 1, height: 1 }));
   const report = layoutReport({ board: BOARD, children: many, total: 600, overlays: [{ id: "bad", x: 0, y: 0, width: 1, height: 1 }] }, "nope");
@@ -696,6 +708,14 @@ await check("viewer: reports filtered (layout ids and boxes, errors one safe lin
   assert.deepEqual(errors.errors[1], { kind: "request", method: "POST", path: "https://other.example/…", status: null, failure: "net::ERR_BLOCKED_BY_CLIENT" });
   assert.deepEqual(errors.errors[2], { kind: "request", method: "?", path: "?", status: null, failure: "failed" });
   assert.deepEqual(errors.errors[3], { kind: "page", text: "line one Bearer …" });
+  // C1 controls, bidirectional overrides and isolates, zero-width characters: spaces; a presigned address's signature
+  // and credential redacted.
+  const hostile = errorReport({ entries: [
+    { kind: "console", text: "a\u009b31mb\u202ec\u2066d\u200be\u0085f\ufeffg" },
+    { kind: "page", text: "GET /x?X-Amz-Credential=AKIDEXAMPLE%2F20261222&X-Amz-Signature=0123abcd&X-Amz-Security-Token=tok" }] }, CONFIG.base_url);
+  assert.equal(hostile.errors[0].text, "a 31mb c d e f g");
+  assert.ok(!/[\u0080-\u009f\u200b-\u200f\u202a-\u202e\u2066-\u2069\ufeff]/.test(hostile.errors[0].text));
+  assert.equal(hostile.errors[1].text, "GET /x?X-Amz-Credential=…&X-Amz-Signature=…&X-Amz-Security-Token=…");
   assert.equal(errors.errors.length, 50);
   assert.equal(errors.errors[4].text.length, 200);
   assert.equal(errors.dropped, 2 + 65 - 50);

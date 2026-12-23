@@ -6,7 +6,7 @@ type: guide
 status: current
 importance: 3
 created: 2026-12-21
-updated: 2026-12-23
+updated: 2026-12-22
 tags: [guide, penpot, mcp, agent-compute, playwright, systemd]
 topics: [penpot, mcp, design-session, headless-browser, playwright, socket-activation, systemd-credentials, lease, isolation, sign-in-expiry, key-rotation, prototype-viewer]
 source_paths: [ansible/vars/penpot-sessions.yml, ansible/roles/penpot_session, services/observability/alerts.yml, ansible/playbooks/configure-penpot-sessions.yml, scripts/penpot-session, scripts/penpot-session-validate.py, tests/penpot-session.py, tests/fixtures/penpot-session/core-check.mjs, tests/fixtures/penpot-session/viewer-check.mjs]
@@ -103,7 +103,8 @@ penpot-session view close <project>
   `data-viewer-section`, `shape.cljs` and `viewer.cljs`): the board's id and box, the overlays', and up to 500 shapes',
   with the count of the others. No text, no name: nothing of the design's content.
 - **Screenshots** go to `/var/lib/penpot-session/<key>/views/`, owned by the session's account, group
-  `penpot-use-<key>`, mode 2750, each file 0640: only the consumers (and root) read them. The newest 20 are kept, each
+  `penpot-use-<key>`, mode 0750 without the setgid bit (the unit's `RestrictSUIDSGID=yes` refuses one); each file is
+  created 0600, then given that group and 0640 through its own descriptor: only the consumers (and root) read them. The newest 20 are kept, each
   at most 8 MiB. The state directory is 0711 for that (it cannot be listed; everything else in it is the account's alone).
 - **Errors** are kept by kind since the last call, at most 50 returned and the rest counted: a console or page error as
   one line of at most 200 characters, values that look like credentials redacted; a request by its method, path (no
@@ -115,9 +116,17 @@ penpot-session view close <project>
   own (its WebSocket, its report through a binding that ignores other pages), so a viewer beside it changes nothing for
   it.
 - **Only viewer routes.** A document navigation of the viewer's tab to anything but a viewer route of the session's
-  Penpot is aborted before the request leaves; an address change of the application itself to another screen (the
-  viewer can switch to the workspace, `data/viewer.cljs`) closes the viewer's tab; a window an "open URL" interaction opens is closed
-  at once. Each shows in `view errors`, or as `viewer closed: …` in the log.
+  Penpot is aborted before its first request is sent. A redirect is the exception: Playwright's routes see a
+  navigation's first request, not its redirect hops, so a viewer address the server redirects elsewhere loads there,
+  and the tab is closed once the page has loaded, not before. An address change of the application itself to another
+  screen (the viewer can switch to the workspace, `data/viewer.cljs`) closes the viewer's tab. A guard over the whole
+  browser context aborts the document navigations of any page that is neither a plugin tab nor the viewer's: a window
+  an "open URL" interaction opens loads nothing and is closed. Each shows in `view errors`, or as `viewer closed: …` in
+  the log.
+- **Clicks on the prototype only.** Before a click or a hover, the element at the point must lie inside the viewer's
+  section (`data-viewer-section`), not under the viewer's header with its share, export and *Edit* controls; otherwise
+  `the point is outside the prototype`. A shape is clicked at the centre of its box, so a shape whose centre lies under
+  the header is refused the same way. Every evaluation in the page gives up after 10 s.
 - **Limits.** The viewer's tab counts as one of `max_tabs`: with two files open, `view open` is refused, and with the
   viewer open, a second file is. `view open` again reuses the tab. Viewer commands are activity: the session does not
   idle out while they come; `stop` and the idle stop close the viewer with the rest.
@@ -202,7 +211,7 @@ for a minute: repaired by itself within about 15 s), `failed`, `lost` (the brows
 
 | | Value | Why |
 |---|---|---|
-| Tabs per session | 2 (`max_tabs`), the prototype viewer's tab included | the proof of concept measured about 0.8 GiB for the browser and about 0.67 GiB per open file; the viewer is counted as a file's tab |
+| Tabs per session | 2 (`max_tabs`), the prototype viewer's tab included | the proof of concept of #696 measured about 0.8 GiB for the browser and about 0.67 GiB per open file (its figures, not measured again by #762); the viewer is counted as a file's tab |
 | Sessions at once, host-wide | 1 | agent-compute-01 has 8 GiB with 4 GiB of swap: 7.9 GiB total and 6.6 GiB available on 2026-12-21, the workers' slice reclaimed above 4 GiB. With 12 GiB or more: 2, and the slice's memory with it. A supervisor that finds another session running refuses every command |
 | Per session | `MemoryHigh` 2304M, `MemoryMax` 2816M, `MemorySwapMax` 1G, `CPUQuota` 200 %, `TasksMax` 512, `OOMPolicy=stop` | 0.8 + 2 × 0.67 GiB, plus headroom; the kernel kills inside the session only |
 | Slice `penpotsessions.slice` | `CPUQuota` 200 %, `CPUWeight` 50, `IOWeight` 50, `MemoryHigh` 2560M, `MemoryMax` 3G | a top-level slice (in systemd a dash is a level: `penpot-sessions.slice` would sit alone below an implicit `penpot.slice`, its weights competing with nothing). At the top its weights compete with `user.slice` (the lead), `dokulab.slice` (holding the workers' `dokulab-workers.slice`) and `system.slice`, each at 100: the lead and the workers win when the host is contended; a browser cannot take the workers' memory |
@@ -233,7 +242,9 @@ Alerts (`services/observability/alerts.yml`, group `penpot-sessions`, all warnin
 (three readiness failures in 30 minutes), **PenpotSessionSignInRefused** (one within the hour),
 **PenpotSessionRestartLoop** (the start limit), **PenpotSessionUnitFailed** (failed for 5 minutes, not at the start
 limit), **PenpotSessionMemoryNearLimit** (above 90 % of `MemoryMax` for 10 minutes), **PenpotSessionCredentialsMissing**
-(fewer than three files for 15 minutes), **PenpotSessionMetricsStale** (the file older than 10 minutes). A session
+(fewer than three files for 15 minutes), **PenpotSessionMetricsStale** (the file older than 10 minutes),
+**PenpotSessionMetricsFailing** (the reader writes but could not read every figure for 15 minutes),
+**PenpotSessionMetricsAbsent** (no series from agent-compute-01 for 15 minutes: the timer or Alloy's directory). A session
 stopped because it is idle, or never started, fires none of them: its unit is inactive and its counters stay as they
 were (`tests/observability.py` replays both). The dashboard *Virtual machines* has the row **Penpot design sessions
 (agent-compute-01)**.
@@ -251,7 +262,7 @@ counts the other instances in the slice. What changes with two: the slice's `Mem
 hold every session together, so they rise with the cap (the registry's test requires every admitted session's
 `MemoryMax` to fit the slice's).
 
-**Measured on agent-compute-01, read-only, 2026-12-23** (cgroup v2 files and `/proc/meminfo`; the host up 6.5 days, so
+**Measured on agent-compute-01, read-only, 2026-12-22** (cgroup v2 files and `/proc/meminfo`; the host up 6.5 days, so
 each peak is the highest since 2026-12-16; `memory.current` and its peak include the page cache, so they are upper
 bounds of what a slice needs):
 
@@ -422,10 +433,10 @@ What a registered project should know:
 |---|---|
 | The supervisor's logic: readiness order, the lock, the tab limit, leases (one consumer, renewal, expiry, extension by traffic, the session id to the holder only), invalidation on reload, repair, stop and idle rules decided inside the queue, refusal once stopping, a failed check that changes nothing, a session the server lost made stale and repaired, the plugin's report filtered, crash and restore (all tabs, one, none by how the previous run ended), the host-wide limit, the MCP answer formats, no driver error text in an answer or the log, the control socket's line handling (size cap, malformed JSON, a second line ignored) | **verified offline**: `tests/fixtures/penpot-session/core-check.mjs`, 42 checks with a fake browser and clock (`make penpot-sessions-check`) |
 | The command: requests, outputs, exit statuses, refusals before sending | **verified offline** against a fake socket |
-| The concurrency figures: the host's memory and swap, each top-level slice's current and since-boot peak, the sessions' slice's `high` events | **measured** read-only on agent-compute-01, 2026-12-23 ([Concurrency](#concurrency)); the seven-day series start with the reader |
+| The concurrency figures: the host's memory and swap, each top-level slice's current and since-boot peak, the sessions' slice's `high` events | **measured** read-only on agent-compute-01, 2026-12-22 ([Concurrency](#concurrency)); the seven-day series start with the reader |
 | A non-member refused by the socket (exit 3) | **verified offline** (mode and group as rendered, the command's answer); on the host **untested** until the live validation's step 10 |
-| The prototype viewer's logic: arguments refused before the browser, the viewer route built and recognised, the tab limit counting it both ways, no viewer action reaching a plugin tab, layout and error reports reduced (no text, redaction, bounds), screenshots bounded in size and count, the viewer gone, stopped or lost | **verified offline**: the same `core-check.mjs`, 8 of its 42 checks |
-| The viewer's Playwright side: the viewport, refusal of any other address before a request, a navigation elsewhere aborted, the application leaving the viewer closing the tab, a popup closed, hover, click on a hotspot, wheel, the layout from element ids, errors by kind, screenshots in a 2750 directory as 0640 files with rotation | **verified** against a stand-in page served by Playwright's routing (no listener), this host's Chromium (`tests/fixtures/penpot-session/viewer-check.mjs`, 10 checks, run by `make penpot-sessions-check` where Playwright is installed), 2026-12-23 |
+| The prototype viewer's logic: arguments refused before the browser, the viewer route built and recognised, the tab limit counting it both ways, no viewer action reaching a plugin tab, layout and error reports reduced (no text, redaction, bounds), screenshots bounded in size and count, the viewer gone, stopped or lost | **verified offline**: the same `core-check.mjs`, 9 of its 45 checks (a tab gone as it opens not kept; C1, bidirectional and zero-width characters removed; presigned signatures redacted) |
+| The viewer's Playwright side: the viewport, refusal of any other address before a request, a navigation elsewhere aborted, the application leaving the viewer closing the tab, a popup that loads nothing and is closed, a page that is neither a plugin tab nor the viewer navigating nowhere, a click or hover outside the prototype (the viewer's header, a shape under it) refused, hover, click on a hotspot, wheel, the layout from element ids, errors by kind, screenshots in a 0750 directory as 0640 files of the consumers' group with rotation | **verified** against a stand-in page served by Playwright's routing (no listener), this host's Chromium (`tests/fixtures/penpot-session/viewer-check.mjs`, 12 checks, run by `make penpot-sessions-check` where Playwright is installed), 2026-12-22 |
 | The viewer's route and the element ids it reads (`?screen=viewer`, `data-viewer-section`, `shape-<id>`, `overlay-<id>`) | **documented**: Penpot 2.20.0's source (`routes.cljs`, `router.cljs`, `ui.cljs`, `viewer.cljs`, `shape.cljs`), not run against our Penpot |
 | The viewer against our Penpot (the board and shapes found, interactions followed, the screenshot, the 0711 state directory and the group's access) | **untested** until the live validation's step 8 |
 | The monitoring: the reader's output (idle, running, failed and incomplete sessions, a snapshot of the wrong shape, systemctl failing), its units, the counters in the supervisor (by step, sign-in refused, failed starts and reconnects, browser lost, carried over a restart), the alerts replayed (each fires; none for an idle or never started session), the dashboard generated | **verified offline**: `tests/penpot-session.py`, `core-check.mjs`, `tests/observability.py` |

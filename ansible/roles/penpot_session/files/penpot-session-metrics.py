@@ -17,6 +17,7 @@ or a credential. A session stopped because it is idle, or never started, reports
 import json
 import os
 import re
+import stat
 import subprocess
 import sys
 import time
@@ -89,10 +90,29 @@ def show(units):
     return found
 
 
-def snapshot(key):
-    """The supervisor's metrics.json, numbers only; {} when absent or unreadable."""
+SNAPSHOT_MAX = 64 * 1024   # a snapshot is a few hundred bytes; anything larger is not read further
+
+
+def read_snapshot(path):
+    """The file's bytes, read safely by root from a directory the session's account controls: never through a link
+    (O_NOFOLLOW), never blocking on a FIFO or a device (O_NONBLOCK, then a regular file required by fstat), at most
+    SNAPSHOT_MAX bytes. Raises OSError otherwise."""
+    fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK | os.O_CLOEXEC | getattr(os, "O_NOCTTY", 0))
     try:
-        raw = json.loads((STATE / key / "metrics.json").read_text())
+        if not stat.S_ISREG(os.fstat(fd).st_mode):
+            raise OSError(f"{path}: not a regular file")
+        data = os.read(fd, SNAPSHOT_MAX + 1)
+    finally:
+        os.close(fd)
+    if len(data) > SNAPSHOT_MAX:
+        raise OSError(f"{path}: larger than {SNAPSHOT_MAX} bytes")
+    return data
+
+
+def snapshot(key):
+    """The supervisor's metrics.json, numbers only; {} when absent, unreadable, not a regular file or too large."""
+    try:
+        raw = json.loads(read_snapshot(STATE / key / "metrics.json"))
     except (OSError, ValueError):
         return {}
     if not isinstance(raw, dict):

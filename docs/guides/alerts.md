@@ -6,7 +6,7 @@ type: guide
 status: current
 importance: 3
 created: 2026-12-07
-updated: 2026-12-23
+updated: 2026-12-22
 tags: [guide, observability, alerting, kubernetes, etcd]
 topics: [alerts, self-monitoring, vmalert, alertmanager, inhibition, kube-state-metrics, etcd, memory]
 related: [ADR-020, GUIDE-firewall-log-pipeline, GUIDE-name-resolution-on-guests, GUIDE-tracing-a-failed-request, TASK-104]
@@ -395,6 +395,8 @@ session key ([Monitoring](penpot-agent-sessions.md#monitoring)). An idle or neve
 | `PenpotSessionMemoryNearLimit` | above 90 % of `MemoryMax` for 10 minutes | fewer tabs; the limits with the VM's memory |
 | `PenpotSessionCredentialsMissing` | fewer than three credential files for 15 minutes | step 1 of the session guide under the store's wrapper |
 | `PenpotSessionMetricsStale` | the reader's file older than 10 minutes | `systemctl status penpot-session-metrics.timer` |
+| `PenpotSessionMetricsFailing` | the reader writes but could not read every figure for 15 minutes | `journalctl -u penpot-session-metrics.service` |
+| `PenpotSessionMetricsAbsent` | no reader series from agent-compute-01 for 15 minutes | the timer installed (step 1 of the session guide), Alloy reading the directory |
 
 ## Safe delivery test
 

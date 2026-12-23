@@ -26,10 +26,12 @@ number of failed steps (0: everything passed).
                   session: exit 3, "not a consumer"
 """
 import argparse
+import grp
 import json
 import os
 import pwd
 import re
+import shutil
 import subprocess
 import sys
 import time
@@ -145,7 +147,7 @@ def sandboxed(account):
 
 def non_member(project):
     """`status` as an account that is in no penpot-use-<key> group: refused by the socket's mode and group (exit 3)."""
-    cli_path = subprocess.run(["sh", "-c", f'command -v "{CLI}"'], capture_output=True, text=True).stdout.strip() or CLI
+    cli_path = shutil.which(CLI) or CLI
     result = subprocess.run(["sudo", "-n", "-u", "nobody", cli_path, "status", project], capture_output=True, text=True, timeout=60)
     assert result.returncode == 3 and "not a consumer" in result.stderr, (result.returncode, result.stderr.strip())
     return f"nobody refused before the session: exit 3 ({result.stderr.strip()})"
@@ -372,15 +374,19 @@ def main(argv):
         _, shot = cli("view", "screenshot", args.project)
         with open(shot["path"], "rb") as handle:
             assert handle.read(8) == b"\x89PNG\r\n\x1a\n", "not a PNG"
-        mode = os.stat(shot["path"]).st_mode & 0o777
-        assert mode == 0o640, oct(mode)
+        # Written under the unit's restrictions (RestrictSUIDSGID=yes): the directory 0750 without a setgid bit, the file
+        # 0640 and given the consumers' group, so a consumer reads it and nobody else does.
+        consumers = grp.getgrnam(f"penpot-use-{args.project}").gr_gid
+        info, folder = os.stat(shot["path"]), os.stat(os.path.dirname(shot["path"]))
+        assert info.st_mode & 0o7777 == 0o640 and info.st_gid == consumers, (oct(info.st_mode), info.st_gid, consumers)
+        assert folder.st_mode & 0o7777 == 0o750 and folder.st_gid == consumers, (oct(folder.st_mode), folder.st_gid)
         _, errors = cli("view", "errors", args.project)
         cli("start", args.project, args.file_b)  # one file's tab beside the viewer: two of max_tabs 2
         code, refused = cli("start", args.project, args.file_a, check=False)
         assert code == 1 and "tab limit reached" in refused.get("error", ""), refused
         cli("view", "close", args.project)
         cli("stop", args.project)
-        return (f"board {layout['board']}, {len(layout['children'])} shape(s), screenshot {shot['bytes']} bytes (0640), "
+        return (f"board {layout['board']}, {len(layout['children'])} shape(s), screenshot {shot['bytes']} bytes (0640, the consumers' group; directory 0750), "
                 f"{len(errors['errors'])} error(s) reported, the tab limit counted the viewer")
 
     if step("1 readiness", readiness) and step("2 lease", lease):

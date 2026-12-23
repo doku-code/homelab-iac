@@ -23,6 +23,7 @@ browser, no Penpot, no credential. `make penpot-sessions-check` runs it after th
 - the playbook, the Make targets' guards and the validation step in CI.
 """
 import contextlib
+import importlib.util
 import json
 import os
 import re
@@ -33,6 +34,7 @@ import subprocess
 import sys
 import tempfile
 import threading
+import time
 from pathlib import Path
 
 import jinja2
@@ -183,7 +185,7 @@ def test_units():
     assert all(v.split(":", 1)[1].startswith("/etc/credstore.encrypted/penpot-session-%i.") for v in service["LoadCredentialEncrypted"])
     # 78: the supervisor's configuration or credential error; 243: systemd could not load a credential (review S4).
     assert service["Restart"] == ["on-failure"] and service["RestartPreventExitStatus"] == ["78 243"]
-    # 0711 and the consumers' group as a supplementary group: the viewer's screenshots in views/ (2750, that group)
+    # 0711 and the consumers' group as a supplementary group: the viewer's screenshots in views/ (0750, that group, each file given it)
     # reach the consumers, nothing else of the state directory does (UMask=0077), and the directory cannot be listed.
     assert service["OOMPolicy"] == ["stop"] and service["StateDirectoryMode"] == ["0711"] and service["UMask"] == ["0077"]
     assert service["SupplementaryGroups"] == ["penpot-use-%i"], "the consumers' group only"
@@ -231,7 +233,19 @@ def test_viewer_text():
     assert 'page.on("popup", (popup) =>' in viewer and "popup.close()" in viewer
     assert "!isViewerUrl(frame.url(), this.base)" in viewer and 'this.gone(handle, "the application left the viewer")' in viewer
     assert viewer.count("if (!isViewerUrl(url, this.base)) throw new Reason(") == 2, "open and navigate check the address first"
-    assert "chmodSync(this.views, 0o2750)" in viewer and "chmodSync(path, 0o640)" in viewer and 'flag: "wx"' in viewer
+    # No setgid bit anywhere (the unit's RestrictSUIDSGID=yes would refuse it): the directory 0750, each file given the
+    # consumers' group and 0640 through the descriptor this call created.
+    assert "chmodSync(this.views, 0o750)" in viewer and "0o2750" not in viewer and "0o2" not in viewer.replace("0o200", "")
+    assert 'openSync(path, "wx", 0o600)' in viewer and "fchownSync(fd, process.getuid(), this.gid)" in viewer and "fchmodSync(fd, 0o640)" in viewer
+    unit = (ROLE / "templates/penpot-session@.service.j2").read_text()
+    assert "RestrictSUIDSGID=yes" in unit, "kept: the viewer needs no setgid bit"
+    # The guard over the whole context, and the point check before any click or hover.
+    assert "await this.viewer.guard();" in supervisor and "isPluginPage: (page) => this.pages.has(page)" in supervisor
+    guard = viewer.split("async guard() {", 1)[1].split("\n  }\n", 1)[0]
+    assert "this.viewerPages.has(page) || this.isPluginPage(page)" in guard and 'route.abort("aborted")' in guard
+    pointer = viewer.split("async pointer(handle, kind, target) {", 1)[1].split("\n  }\n", 1)[0]
+    assert pointer.index("insideViewer") < pointer.index("page.mouse.click"), "the point checked before the click"
+    assert "page.evaluate(" not in viewer.replace("Promise.race([page.evaluate(fn, arg), late])", ""), "every evaluation bounded"
     # Penpot 2.20.0's viewer route, cited where it is built.
     assert 'routes.cljs: ["/view" :viewer]' in core and 'screen: "viewer"' in core
     # The supervisor gives the viewer the same context and only viewer handles reach it.
@@ -239,7 +253,7 @@ def test_viewer_text():
     assert re.search(r"viewer\w*\(handle", supervisor) and "closeTab(handle) {\n    await handle.page.close();" in supervisor
     session = core.split("async viewCommand(args) {", 1)[1].split("\n  async verify(", 1)[0]
     for call in re.findall(r"this\.driver\.(\w+)\(([^,)]*)", session):
-        assert call[0] in {"viewerTarget", "openViewer", "viewerNavigate", "viewerUrl", "viewerPointer", "viewerScroll",
+        assert call[0] in {"viewerTarget", "openViewer", "viewerAlive", "viewerNavigate", "viewerUrl", "viewerPointer", "viewerScroll",
                            "viewerLayout", "viewerErrors", "viewerScreenshot", "listScreenshots", "saveScreenshot",
                            "closeViewer", "launch", "signIn"}, f"a viewer action reaches the driver's {call[0]}"
         assert "tab" not in call[1], call
@@ -354,6 +368,11 @@ def cli(directory, *args):
 
 
 def test_cli():
+    # The CLI's second filter before a terminal: C0, C1 and the format characters (bidirectional controls, zero-width)
+    # become spaces, printable text stays.
+    from importlib.machinery import SourceFileLoader
+    cli_module = SourceFileLoader("penpot_session_cli", str(ROOT / "scripts/penpot-session")).load_module()
+    assert cli_module.safe("a\x1b[31mb\x9bc\u202ed\u2066e\u200bf é") == "a [31mb c d e f é"
     file = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa"
     lease = "0123456789abcdef0123456789abcdef"
     answers = {
@@ -542,7 +561,27 @@ def test_metrics_reader():
         subprocess.run([sys.executable, str(METRICS)], env=env, check=True, timeout=30)
         m = prom(out.read_text())
         assert m[("penpot_session_metrics_success", frozenset())] == 0 and m[("penpot_session_registered", frozenset({("session", "idle")}))] == 1
+    # Root reads a file in a directory the session's account controls: a link (to /dev/zero), a FIFO (nobody writing)
+    # or an oversized file is not read, and nothing blocks; a regular snapshot is.
+    spec = importlib.util.spec_from_file_location("penpot_session_metrics", METRICS)
+    reader = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(reader)
+    with tempfile.TemporaryDirectory() as directory:
+        reader.STATE = Path(directory)
+        for key in ("link", "fifo", "big", "dir", "fine"):
+            (reader.STATE / key).mkdir()
+        (reader.STATE / "link" / "metrics.json").symlink_to("/dev/zero")
+        os.mkfifo(reader.STATE / "fifo" / "metrics.json")
+        (reader.STATE / "big" / "metrics.json").write_text('{"tabs": 1, "pad": "' + "x" * (64 * 1024) + '"}')
+        (reader.STATE / "dir" / "metrics.json").mkdir()
+        (reader.STATE / "fine" / "metrics.json").write_text('{"tabs": 2}')
+        started = time.monotonic()
+        for key in ("link", "fifo", "big", "dir", "missing"):
+            assert reader.snapshot(key) == {}, key
+        assert time.monotonic() - started < 5, "nothing blocked"
+        assert reader.snapshot("fine")["tabs"] == 2
     service = directives(render("penpot-session-metrics.service.j2"))
+    assert service["MemoryMax"] == ["128M"] and service["TimeoutStartSec"] == ["50s"], "a run that hangs or grows is stopped"
     assert service["ExecStart"] == ["/usr/bin/python3 /usr/local/lib/penpot-session/penpot-session-metrics.py"]
     assert service["ReadWritePaths"] == ["/var/lib/penpot-session-metrics"] and service["ProtectSystem"] == ["strict"]
     assert service["PrivateNetwork"] == ["yes"] and service["Type"] == ["oneshot"]

@@ -149,6 +149,13 @@ def ask(project, request):
     return json.loads(data)
 
 
+def safe(text):
+    """Printable characters only: a control, C1 or bidirectional character (Python's isprintable is False for C0, C1
+    and the format characters) becomes a space before it reaches a terminal. core.mjs filters first; this is the
+    second line."""
+    return "".join(c if c.isprintable() else " " for c in str(text))
+
+
 def show_view(action, answer):
     if action == "close":
         print("viewer closed")
@@ -159,7 +166,7 @@ def show_view(action, answer):
             if e["kind"] == "request":
                 print(f"request {e['method']} {e['path']} {e['status'] if e['status'] is not None else e['failure']}")
             else:
-                print(f"{e['kind']} {e['text']}")
+                print(f"{safe(e['kind'])} {safe(e['text'])}")
         if answer.get("dropped"):
             print(f"({answer['dropped']} more not shown)")
     elif action == "layout":
