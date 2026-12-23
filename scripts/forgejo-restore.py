@@ -207,11 +207,22 @@ def prepare(session, address, wanted=None, wait=None):
 def dump_of_the_night(session, night):
     """The dump in night D's clone was written that night, between the dump's start and the snapshot (DUMP_WINDOW, in
     TrueNAS's time zone). A dump that ran past the snapshot, or failed, leaves an older night's file there: restoring it
-    with D's repositories pairs a database with Git data of another day. Refused (the clones go with the cleanup)."""
+    with D's repositories pairs a database with Git data of another day. No dump in the copy (the first night after the
+    apply, a dump that never succeeded) and a time zone TrueNAS does not name are refused the same way (#791)."""
     import zoneinfo
-    zone = zoneinfo.ZoneInfo(str(session.call("system.general.config").get("timezone") or ""))
+    name = str(session.call("system.general.config").get("timezone") or "")
+    try:
+        zone = zoneinfo.ZoneInfo(name)
+    except (ValueError, zoneinfo.ZoneInfoNotFoundError):
+        raise Refused(f"TrueNAS names no usable time zone ({name!r}): the night of the dump cannot be checked; set it in "
+                      "TrueNAS (System, General settings, Localization), then run the exercise again") from None
     path = f"/mnt/{CLONES['dump']}/{DUMP}"
-    written = float(session.call("filesystem.stat", path).get("mtime") or 0)
+    try:
+        written = float(session.call("filesystem.stat", path).get("mtime") or 0)
+    except RuntimeError as error:
+        raise Refused(f"the night {night}'s copy holds no {DUMP} ({error}; the first night after the dump's apply, or a "
+                      "dump that never succeeded): pick another night with FORGEJO_RESTORE_DATE, and see "
+                      "TrueNASDatabaseDumpStale") from None
     day = datetime.date.fromisoformat(night)
     start, end = (datetime.datetime.combine(day, datetime.time(h, m), zone).timestamp() for h, m in DUMP_WINDOW)
     when = datetime.datetime.fromtimestamp(written, zone).strftime("%Y-%m-%d %H:%M %Z")
@@ -445,8 +456,16 @@ def check(inventory, results_path, names=("forgejo-restore", "forgejo-restore-db
 
 def host_key_search(app, inventory):
     """The find in the container over the restored data's own mounts (the data clone's destinations; the repositories'
-    pruned): NFS mounts of the clones, so no -xdev, and nothing the image itself ships is searched."""
-    data = sorted({m["destination"] for m in inventory["mounts"] if m["clone"] == "data"})
+    pruned): NFS mounts of the clones, so no -xdev, and nothing the image itself ships is searched. A destination whose
+    part of the clone another searched destination already holds (config, inside the data root) is left out, or each
+    key there would be counted twice (#791)."""
+    kept = []
+    for mount in sorted((m for m in inventory["mounts"] if m["clone"] == "data"),
+                        key=lambda m: (len(m["subpath"]), m["destination"])):
+        if not any(not k["subpath"] or mount["subpath"] == k["subpath"] or mount["subpath"].startswith(k["subpath"] + "/")
+                   for k in kept):
+            kept.append(mount)
+    data = sorted(m["destination"] for m in kept)
     repos = sorted({m["destination"] for m in inventory["mounts"] if m["clone"] == "repos"})
     if not data:
         raise Refused("no mount of the data clone: nowhere to look for the SSH host keys")
