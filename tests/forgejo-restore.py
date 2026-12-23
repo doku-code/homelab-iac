@@ -63,7 +63,9 @@ class FakeTrueNAS:
         if method == "pool.dataset.create":
             (data,) = params
             assert data == {"name": restore.PARENT, "type": "FILESYSTEM", "quota": 4 * 1024 ** 3, "comments": restore.MARKER}, data
-            self.datasets[data["name"]] = {"id": data["name"], "user_properties": {"comments": {"value": data["comments"]}}}
+            # As TrueNAS 25.10.7 answers (#765): `value` upper-cased, `rawvalue` and `parsed` as written.
+            self.datasets[data["name"]] = {"id": data["name"], "user_properties": {"comments": {
+                "value": data["comments"].upper(), "rawvalue": data["comments"], "parsed": data["comments"]}}}
             return {}
         if method == "pool.snapshot.clone":
             (data,) = params
@@ -71,7 +73,8 @@ class FakeTrueNAS:
             name = next(k for k, v in restore.SOURCES.items() if v == source)
             assert data["dataset_dst"] == restore.CLONES[name] and snapshot in self.snapshots[name], data
             assert data["dataset_properties"] == {"readonly": "off"}
-            self.datasets[data["dataset_dst"]] = {"id": data["dataset_dst"], "origin": {"value": data["snapshot"]}}
+            self.datasets[data["dataset_dst"]] = {"id": data["dataset_dst"], "origin": {
+                "value": data["snapshot"].upper(), "rawvalue": data["snapshot"], "parsed": data["snapshot"]}}
             return True
         if method == "filesystem.setperm":
             (data,) = params
@@ -199,7 +202,7 @@ def test_prepare_and_cleanup():
     # Something that is not the exercise's: left alone, and the parent kept.
     nas = FakeTrueNAS()
     quiet(restore.prepare, nas, "192.168.0.241")
-    nas.datasets[restore.CLONES["repos"]]["origin"] = {"value": "tank/forgejo_repos@x"}
+    nas.datasets[restore.CLONES["repos"]]["origin"] = {"value": "TANK/FORGEJO_REPOS@X", "rawvalue": "tank/forgejo_repos@x", "parsed": "tank/forgejo_repos@x"}
     nas.datasets[f"{restore.PARENT}/someone"] = {"id": f"{restore.PARENT}/someone"}
     nas.shares.append({"id": 99, "path": f"/mnt/{restore.PARENT}/someone", "comment": "not ours"})
     code, out = quiet(restore.cleanup, nas)
@@ -212,6 +215,15 @@ def test_prepare_and_cleanup():
     assert code == 1 and restore.PARENT in nas.datasets and "kept (not the exercise)" in out, out
     refused(restore.preflight, nas, expected="left from an earlier run")
     assert quiet(restore.preflight, FakeTrueNAS())[0] is None
+
+
+def test_text():
+    """#765: the case as written, whatever `value` says; a clone of anything else is still refused (above)."""
+    real = "backup-pool/backups/forgejo/tank-forgejo_repos@forgejo-daily-2026-12-21_00-30"
+    assert restore.text({"value": real.upper(), "rawvalue": real, "parsed": real}) == real
+    assert restore.text({"value": real.upper(), "parsed": real}) == real
+    assert restore.text({"value": real}) == real and restore.text(real) == real
+    assert restore.text({"value": "-", "rawvalue": "-"}) == "" and restore.text(None) == "" and restore.text({}) == ""
 
 
 def test_compare():
@@ -422,6 +434,7 @@ def main():
     test_storage_file()
     test_guard()
     test_prepare_and_cleanup()
+    test_text()
     test_compare()
     test_check()
     test_app_ini()
