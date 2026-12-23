@@ -228,6 +228,18 @@ class FakeMedia:
         self.network = {"KnownProxies": []}
         self.seerr = {"radarr": [{"id": 0, "name": "Radarr", "activeDirectory": "/data/media/test-movies"}],
                       "sonarr": [{"id": 0, "name": "Sonarr", "activeDirectory": "/data/media/test-series"}]}
+        # Prowlarr's tags, indexer proxies and indexers (#800): an operator's tag, a foreign proxy carrying it, two
+        # indexers. The proxy schema as Prowlarr's FlareSolverrSettings declares it (host, request timeout 60).
+        self.prowlarr = {
+            "tag": [{"id": 1, "label": "private"}],
+            "indexerProxy": [{"id": 4, "name": "Tunnel", "implementation": "Socks5", "configContract": "Socks5Settings",
+                              "fields": [{"name": "host", "value": "192.0.2.9"}, {"name": "port", "value": 1080}], "tags": [1]}],
+            "indexer": [{"id": 11, "name": "Public tracker", "tags": []}, {"id": 12, "name": "Private tracker", "tags": [1]}],
+        }
+        self.proxy_schema = [
+            {"name": "", "implementation": "Http", "configContract": "HttpSettings", "fields": [{"name": "host", "value": ""}], "tags": []},
+            {"name": "", "implementation": "FlareSolverr", "implementationName": "FlareSolverr", "configContract": "FlareSolverrSettings",
+             "fields": [{"name": "host", "value": "http://localhost:8191/"}, {"name": "requestTimeout", "value": 60}], "tags": []}]
 
     def __call__(self, method, url, body=None, headers=None, opener=None, expect=None, form=False):
         path = urllib.parse.urlsplit(url).path
@@ -247,6 +259,8 @@ class FakeMedia:
                 return [{"implementation": "QBittorrent"}]
             if rest == "applications":
                 return [{"implementation": "Radarr"}, {"implementation": "Sonarr"}]
+            if name == "prowlarr":
+                return self.prowlarr_api(method, rest, body)
             state = self.arr[name]
             if rest in state and method == "GET":
                 return json.loads(json.dumps(state[rest]))
@@ -298,6 +312,29 @@ class FakeMedia:
                 return body
             raise AssertionError(f"unexpected {method} {path}")
         raise AssertionError(f"unexpected {method} {url}")
+
+
+    def prowlarr_api(self, method, rest, body):
+        state = self.prowlarr
+        kind, _, ident = rest.partition("/")
+        if method == "GET" and rest in state:
+            return json.loads(json.dumps(state[rest]))
+        if method == "GET" and rest == "indexerProxy/schema":
+            return json.loads(json.dumps(self.proxy_schema))
+        if method == "POST" and rest == "tag":
+            assert set(body) == {"label"}, body
+            tag = {"id": max(t["id"] for t in state["tag"]) + 1, "label": body["label"]}
+            state["tag"].append(tag)
+            return dict(tag)
+        if method == "POST" and rest == "indexerProxy":
+            assert "id" not in body and all(t in [x["id"] for x in state["tag"]] for t in body["tags"]), body
+            state["indexerProxy"].append(dict(json.loads(json.dumps(body)), id=max(p["id"] for p in state["indexerProxy"]) + 1))
+            return body
+        if method == "PUT" and kind == "indexerProxy" and ident:
+            assert str(body["id"]) == ident, (ident, body)
+            state["indexerProxy"] = [json.loads(json.dumps(body)) if str(p["id"]) == ident else p for p in state["indexerProxy"]]
+            return body
+        raise AssertionError(f"unexpected {method} prowlarr {rest}")
 
 
 def load_connect():
@@ -369,6 +406,91 @@ def test_connections_keep_a_test_folder_with_files():
     assert [f["path"] for f in fake.arr["radarr"]["rootfolder"]] == ["/data/media/test-movies", "/media/library/Movies"]
     assert fake.arr["radarr"]["movie"] and "review: radarr: test root folder /data/media/test-movies kept" in output
     assert not any(method == "DELETE" and "/radarr/" in path for method, path, _, _ in fake.writes)
+
+
+def test_connections_flaresolverr_proxy():
+    """#800: the tag flaresolverr and one FlareSolverr indexer proxy carrying it, from Prowlarr's schema: created when
+    absent, nothing written on a second run, host and tag corrected when they differ (the other fields and tags kept),
+    two FlareSolverr proxies refused. The plan reads only and names the tag and the proxy. Indexers and the foreign
+    proxy are never written: no PUT, POST or DELETE on /indexer, none on another proxy, no tag removed."""
+    module = load_connect()
+
+    def untouched(fake, before):
+        assert fake.prowlarr["indexer"] == before["indexer"], "indexers are the operator's"
+        assert [p for p in fake.prowlarr["indexerProxy"] if p["id"] == 4] == [p for p in before["indexerProxy"] if p["id"] == 4]
+        assert {t["id"] for t in before["tag"]} <= {t["id"] for t in fake.prowlarr["tag"]}, "no tag removed"
+        for method, path, _, _ in fake.writes:
+            if "/prowlarr/" not in path:
+                continue
+            assert method != "DELETE", (method, path)
+            assert not re.search(r"/api/v1/indexer(/|$)", path), ("an indexer written", method, path)
+            assert not path.endswith("/indexerProxy/4"), ("the foreign proxy written", method, path)
+
+    def ours(fake):
+        (proxy,) = [p for p in fake.prowlarr["indexerProxy"] if p["implementation"] == "FlareSolverr"]
+        return proxy, {f["name"]: f["value"] for f in proxy["fields"]}
+
+    # The plan, before anything exists: reads only, names the tag and the proxy, and nothing else.
+    fake = FakeMedia(module)
+    before = json.loads(json.dumps(fake.prowlarr))
+    module.call = fake
+    output = io.StringIO()
+    with contextlib.redirect_stdout(output):
+        module.plan()
+    assert fake.writes == [] and all(method == "GET" for method, _, _ in fake.requests), fake.requests
+    assert all("/prowlarr/" in path for _, path, _ in fake.requests), "the plan asks Prowlarr only"
+    assert output.getvalue().splitlines() == [
+        "plan: prowlarr: tag flaresolverr",
+        "plan: prowlarr: indexer proxy FlareSolverr (http://flaresolverr:8191/, tag flaresolverr)",
+        "plan: 2 change(s) in Prowlarr's tag and indexer proxy; nothing written"], output.getvalue()
+
+    # Created when absent.
+    first = run_connect(module, fake)
+    tag = next(t for t in fake.prowlarr["tag"] if t["label"] == "flaresolverr")
+    proxy, fields = ours(fake)
+    assert proxy["name"] == "FlareSolverr" and proxy["tags"] == [tag["id"]] and proxy["configContract"] == "FlareSolverrSettings"
+    assert fields == {"host": "http://flaresolverr:8191/", "requestTimeout": 60}, "Prowlarr's default timeout"
+    assert "changed: prowlarr: tag flaresolverr" in first
+    assert "changed: prowlarr: indexer proxy FlareSolverr (http://flaresolverr:8191/, tag flaresolverr)" in first
+    untouched(fake, before)
+
+    # A second run writes nothing; the plan then has nothing to say.
+    fake.writes.clear()
+    second = run_connect(module, fake)
+    assert fake.writes == [] and "changed:" not in second, (fake.writes, second)
+    output = io.StringIO()
+    with contextlib.redirect_stdout(output):
+        module.plan()
+    assert output.getvalue().splitlines() == ["plan: 0 change(s) in Prowlarr's tag and indexer proxy; nothing written"]
+
+    # The host and the tag corrected when they differ; the timeout an operator changed and another tag kept.
+    for p in fake.prowlarr["indexerProxy"]:
+        if p["implementation"] == "FlareSolverr":
+            p["fields"] = [{"name": "host", "value": "http://192.168.0.86:8191/"}, {"name": "requestTimeout", "value": 90}]
+            p["tags"] = [1]
+    fake.writes.clear()
+    output = io.StringIO()
+    with contextlib.redirect_stdout(output):
+        module.plan()
+    assert fake.writes == [] and output.getvalue().splitlines()[0] == \
+        "plan: prowlarr: indexer proxy FlareSolverr: host http://192.168.0.86:8191/ -> http://flaresolverr:8191/, tag flaresolverr added"
+    third = run_connect(module, fake)
+    proxy, fields = ours(fake)
+    assert fields == {"host": "http://flaresolverr:8191/", "requestTimeout": 90} and proxy["tags"] == sorted([1, tag["id"]]), proxy
+    assert [(m, p.rsplit("/api/v1/", 1)[1]) for m, p, _, _ in fake.writes if "/prowlarr/" in p] == [("PUT", f"indexerProxy/{proxy['id']}")]
+    assert "changed: prowlarr: indexer proxy FlareSolverr: host http://192.168.0.86:8191/ -> http://flaresolverr:8191/, tag flaresolverr added" in third
+    untouched(fake, before)
+
+    # Two FlareSolverr proxies: refused, nothing written.
+    fake = FakeMedia(module)
+    fake.prowlarr["indexerProxy"] += [{"id": 5 + i, "name": f"FS{i}", "implementation": "FlareSolverr", "fields": [], "tags": []} for i in range(2)]
+    module.call = fake
+    try:
+        module.prowlarr_flaresolverr()
+        raise AssertionError("two FlareSolverr proxies accepted")
+    except module.Failed as failure:
+        assert "2 indexer proxies of implementation FlareSolverr (FS0, FS1): keep one" in str(failure), failure
+    assert fake.writes == [], ("refused before anything is written, the tag included", fake.writes)
 
 
 def test_connections():
@@ -499,7 +621,11 @@ def test_make_guards():
     for target in ("media-apply", "media-configure", "media-mounts", "media-connect"):
         result = subprocess.run(["make", "-C", str(ROOT), target], capture_output=True, text=True, env=env)
         assert result.returncode != 0 and "APPROVED=yes" in result.stderr, target
-    backup = (ROOT / "scripts/media-backup.sh").read_text()
+    # #800: the plan needs no approval (it reads only) but the same credentials, and passes --plan to the script.
+    result = subprocess.run(["make", "-C", str(ROOT), "media-connect", "MEDIA_CONNECT_PLAN=yes"], capture_output=True, text=True, env=env)
+    assert result.returncode != 0 and "APPROVED=yes" not in result.stderr and "in the environment" in result.stderr, result.stderr
+    assert "$(VENV)/bin/python scripts/media-connect.py $(if $(filter yes,$(MEDIA_CONNECT_PLAN)),--plan)\n" in makefile
+    backup =(ROOT / "scripts/media-backup.sh").read_text()
     assert "pg_dump" not in backup and "sqlite3" in backup and "settings.json" in backup, "the databases are in the cluster's backups"
     assert not (ROOT / "ansible/roles/media_stack").exists(), "the Compose role is gone with the VM's stack"
 
@@ -597,6 +723,7 @@ def test_the_containers_come_up_with_their_shares():
 def main():
     tests = [test_the_containers_come_up_with_their_shares, test_pinned_native_installs, test_settings_and_secrets, test_firewall, test_the_nas_boundary,
              test_connections, test_connections_protect_the_library, test_connections_keep_a_test_folder_with_files,
+             test_connections_flaresolverr_proxy,
              test_databases_routes_and_names, test_flaresolverr, test_make_guards]
     # The host-mounts variant (WP #354): the mounts and the device of `make media-mounts` are not planned away.
     assert_container_module(ROOT / "terraform/stacks/media", "service", "lxc-container-host-mounts",
@@ -607,7 +734,7 @@ def main():
           "the NAS boundary (Jellyfin read-only, downloads read-only, three library directories each in its tool), "
           "after a node restart each container comes up with its shares or the unit says so, "
           "connections (library root folders, recycling bin, nothing fetched, second run writes nothing), databases and routes, "
-          "FlareSolverr (pinned, libraries checked, internal only, probed, no backup), Make guards")
+          "FlareSolverr (pinned, libraries checked, internal only, probed, no backup; Prowlarr's proxy and tag, indexers untouched), Make guards")
 
 
 if __name__ == "__main__":
