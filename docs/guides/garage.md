@@ -6,7 +6,7 @@ type: guide
 status: current
 importance: 3
 created: 2026-12-04
-updated: 2026-12-23
+updated: 2026-12-22
 tags: [guide, garage, s3, truenas, data-services]
 topics: [garage, s3, object-storage, truenas, buckets, backup]
 source_paths: [services/truenas/apps/garage.yaml, services/truenas/storage.yaml, scripts/garage-restore.py, ansible/playbooks/restore-exercise-garage.yml, tests/garage-restore.py, services/truenas/schemas/garage-1.3.0.json, scripts/truenas-apps.py, services/garage/buckets.yaml, scripts/garage-buckets.py, scripts/garage-selftest.py, tests/garage.py, tests/truenas.py, ansible/vars/edge.yml, ansible/roles/edge_proxy/templates/sites.yml.j2, services/authentik/blueprints/homelab-garage.yaml, scripts/sso-check.py, tests/edge.py, services/observability/alerts.yml, services/observability/infrastructure.alloy]
@@ -51,8 +51,9 @@ website endpoint are not published. What stays reachable from 192.168.0.0/24 wit
   `s3.doku-lab.net`, which is LAN-only as well.
 - **Admin API, port 30190**: every endpoint needs the admin token, `/metrics` its own token; only `/health`
   answers without one (`200` or `503`, no data). Accepted: the Homepage card and the blackbox probe read it. The
-  name `garage.doku-lab.net` adds no exposure: it passes only the interface's paths, after Authentik, and every API
-  call still needs the token.
+  name `garage.doku-lab.net` adds a second way in, behind Authentik: through it, a person with the token reaches the
+  administrative endpoints listed under "Administration interface", destructive ones included. The port itself stays
+  reachable on the LAN with the token, so the edge's filter is defense in depth, not the boundary; the token is.
 
 ## Client settings
 
@@ -85,9 +86,16 @@ Homepage status line keep the admin port's own address and their tokens, so they
 - the interface itself: `/` (Garage redirects it to `/ui/`), `/favicon.ico`, `/favicon.svg` and `/ui/…`;
 - the 38 admin API endpoints `/v2/<Endpoint>` that its code calls.
 
+Those 38 endpoints are **Garage's administrative surface, destructive and secret-returning operations included**:
+deleting buckets, keys and admin tokens; creating keys and admin tokens; reading a key's information with its secret
+(`GetKeyInfo` with `showSecretKey`); changing and applying the cluster layout; connecting nodes; launching repairs;
+setting worker variables. With the token, a person at `garage.doku-lab.net` can do all of that.
+
 Everything else answers 404 at the edge: `/metrics`, `/health`, `/check`, `/v1/…`, and the 10 v2 endpoints the
 interface never calls (`InspectObject`, `ImportKey`, `GetBlockInfo`, `ListBlockErrors`, `PurgeBlocks`,
-`RetryBlockResync`, `GetWorkerInfo`, `ListBucketsInfo`, `ListKeysInfo`, `RevertClusterLayout`).
+`RetryBlockResync`, `GetWorkerInfo`, `ListBucketsInfo`, `ListKeysInfo`, `RevertClusterLayout`). Leaving them out
+narrows little: the path list keeps the machine endpoints off the name and follows the interface. It does not limit
+what an administrator can do.
 
 The API endpoints have to be routed. The build embedded in Garage fixes the interface's API address to its own
 (`VITE_API_HOST=/`, `VITE_FORCE_API_HOST=TRUE` in the web admin's `.env.integrated`): it calls `/v2/…` on the same
@@ -118,11 +126,23 @@ prevent that: it only answers 401 instead of a redirect.
 2. Reveal `GARAGE_ADMIN_TOKEN` and copy it.
 3. Paste it into the interface's *Admin token* field. It never goes into a URL, a terminal command (shell history), a
    file or a ticket.
-4. On a browser other people use, *Log out* when done: that empties the local storage.
+4. *Log out* when done, on every browser: that empties the local storage.
 
-A token of the interface's own, scoped and with an expiry, can be created later on its *Admin tokens* page and kept
-in the store beside the master one. That is a change to Garage's tokens, so the operator decides it; this change
-does not make it.
+**The custody risk.** The token pasted there is the master admin token: every right, no expiry. The interface keeps
+it in the browser's local storage until *Log out*, readable by any script running in the page. Whoever obtains it
+gets the whole admin API, from any host on the LAN, port 30190, without Authentik. That API includes reading the
+consumers' S3 secret keys (`GetKeyInfo`). Ways to lose it:
+
+- a forgotten *Log out*;
+- a browser profile that is synchronized or compromised;
+- a script injected into the interface (a flaw in web admin 0.2.2 or in what it loads).
+
+Authentik does not reduce that risk. It decides who reaches the page; it does not protect a token already in a
+browser.
+
+A token for the interface only, scoped and expiring, would reduce it. That is a change to Garage's tokens, so it is
+the operator's decision: the lead opens a decision work package for it. This change creates no token. Until then,
+sign in only from the operator's own browser and log out after each use.
 
 **Browsing objects: no.** For each bucket, the interface shows:
 

@@ -7,11 +7,11 @@ status: current
 importance: 3
 technology: Garage web admin (garage-webadmin), Garage admin API v2, Traefik forwardAuth middleware, Authentik proxy outpost
 version: garage-webadmin v0.2.2 as pinned by Garage v2.6.0 (nix/webadmin.nix); Garage v2.6.0 (TrueNAS catalog app 1.3.0); Traefik v3.7.20; Authentik version/2026.8.5
-source: source archives of git.deuxfleurs.fr/Deuxfleurs/garage (tag v2.6.0) and garage-webadmin (tag v0.2.2); github.com/traefik/traefik pkg/middlewares/auth/forward.go at v3.7.20; github.com/goauthentik/authentik internal/outpost/proxyv2/application and authentik/providers/proxy/models.py at version/2026.8.5; read on 2026-12-23
+source: source archives of git.deuxfleurs.fr/Deuxfleurs/garage (tag v2.6.0) and garage-webadmin (tag v0.2.2); github.com/traefik/traefik pkg/middlewares/auth/forward.go at v3.7.20; github.com/goauthentik/authentik internal/outpost/proxyv2/application and authentik/providers/proxy/models.py at version/2026.8.5; read on 2026-12-22
 source_authority: official
-verified: 2026-12-23
-created: 2026-12-23
-updated: 2026-12-23
+verified: 2026-12-22
+created: 2026-12-22
+updated: 2026-12-22
 tags: [reference, external, garage, authentik, traefik, edge]
 related: [GUIDE-garage, REF-garage-v2-admin-api, ADR-017, ADR-020]
 related_tasks: []
@@ -26,7 +26,7 @@ related_implementations: []
 `https://garage.doku-lab.net` puts Garage's own web interface behind Authentik on the edge pair (#777,
 [Garage guide](../../guides/garage.md#administration-interface)). This records what the interface needs from the
 admin port, how it authenticates, and what the two components in front of it do with the admin token it sends.
-Everything here was read in the source on 2026-12-23. Nothing was observed live.
+Everything here was read in the source on 2026-12-22. Nothing was observed live.
 
 ## Endpoint or function
 
@@ -142,4 +142,4 @@ authentik:
 
 | Date | Method | Result |
 |------|--------|--------|
-| 2026-12-23 | read the source archives named in `source` | the behaviour above; not yet verified against a live call (the guide's deployment step 6, `make sso-check SSO_APPLICATIONS=garage`, is the live check) |
+| 2026-12-22 | read the source archives named in `source` | the behaviour above; not yet verified against a live call (the guide's deployment step 6, `make sso-check SSO_APPLICATIONS=garage`, is the live check) |

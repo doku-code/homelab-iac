@@ -392,6 +392,11 @@ def edge_forward_auth(name, host):
     assert sign_in["rule"] == f"Host(`{host}`) && PathPrefix(`/outpost.goauthentik.io/`)" and sign_in["priority"] >= 100000
     assert "lan-only" in sign_in["middlewares"] and routes["services"][sign_in["service"]]["loadBalancer"]["servers"] == [{"url": outpost}]
     assert mine and all({"lan-only", "authentik"} <= set(r["middlewares"]) for r in mine.values()), f"{name}: every route of {host} asks Authentik"
+    # Open to homelab-admins only: the blueprint binds the application to that group and to nothing else.
+    entries = yaml.load((DIR / f"blueprints/homelab-{name.lower()}.yaml").read_text(), Loader=BlueprintLoader)["entries"]
+    ids = {e["id"]: e for e in entries if "id" in e}
+    bound = [ids[b["identifiers"]["group"].value]["identifiers"]["name"] for b in entries if b["model"] == "authentik_policies.policybinding"]
+    assert bound == ["homelab-admins"], f"{name}: bound to {bound}"
 
 
 def forward_auth():

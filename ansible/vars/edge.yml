@@ -73,7 +73,11 @@ edge_sites:
   # only, behind Authentik. Only what the interface loads and calls is routed: its page under /ui/, the redirect at /,
   # the two icons, and the 38 admin API endpoints its code calls (docs/guides/garage.md, "Administration interface").
   # /metrics, /health, /check, /v1 and the other v2 endpoints (InspectObject, ImportKey, the block repairs, ...) are
-  # not. Every API call still needs the administrator token, which the person types into the interface's sign-in.
+  # not. The routed endpoints are the destructive and secret-returning administrative surface (deleting buckets, keys
+  # and admin tokens; creating keys and tokens; key information with the secret; layout changes; connecting nodes;
+  # repair; worker variables): the list follows the interface and keeps the machine endpoints off the name, it does
+  # not restrict what an administrator can do. Every API call still needs the administrator token, which the person
+  # types into the interface's sign-in.
   - name: garage
     backend: "http://192.168.0.13:30190"
     lan_only: true

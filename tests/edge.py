@@ -21,7 +21,7 @@ CLUSTER = "192.168.0.45"
 TOKEN = "synthetic-" + "a" * 30  # shape of a token, not one
 # Garage's administration interface (#777): the admin API endpoints the code of web admin 0.2.2 (built into Garage
 # 2.6.0, TrueNAS catalog app 1.3.0) calls, read from its source (client.GET/POST("/v2/...") in src/, tag v0.2.2 of
-# git.deuxfleurs.fr/Deuxfleurs/garage-webadmin, 2026-12-23). 38 of the API's 51 paths; not called: /check, /health,
+# git.deuxfleurs.fr/Deuxfleurs/garage-webadmin, 2026-12-22). 38 of the API's 51 paths; not called: /check, /health,
 # /metrics, GetBlockInfo, GetWorkerInfo, ImportKey, InspectObject, ListBlockErrors, ListBucketsInfo, ListKeysInfo,
 # PurgeBlocks, RetryBlockResync, RevertClusterLayout.
 GARAGE_WEBADMIN_CALLS = """AddBucketAlias AllowBucketKey ApplyClusterLayout CleanupIncompleteUploads ClusterLayoutSkipDeadNodes
@@ -158,10 +158,15 @@ def main():
     # interface loads and calls; the rest of the admin API (/metrics, /health, the endpoints it never calls) is not routed.
     garage = next(s for s in sites if s["name"] == "garage")
     assert garage["backend"] == "http://192.168.0.13:30190" and garage["lan_only"] is True and garage["authentik"] is True
+    # The list compared with this test's own copy only keeps the two in step: what protects is the version pin below
+    # (the list is read again at each upgrade) and the negative cases (the machine endpoints never match).
     assert garage["allow"] == GARAGE_WEBADMIN_STATIC + [f"/v2/{e}" for e in GARAGE_WEBADMIN_CALLS] and len(GARAGE_WEBADMIN_CALLS) == 38
     garage_app = (ROOT / "services/truenas/apps/garage.yaml").read_text()
     assert re.search(r"^version: 1\.3\.0$", garage_app, re.M), ("Garage's app changed version: read again the admin API calls of the web "
                                                                   "admin it ships, then update GARAGE_WEBADMIN_CALLS and the allow list")
+    # rule_matches compares the request path as given. It relies on Traefik's own path sanitisation before routing
+    # (dot segments resolved, percent-encoding decoded): a trailing slash, letter case, `..` and encodings are not
+    # modelled here.
     host, rule = "garage.doku-lab.net", routes["routers"]["garage"]["rule"]
     for path in ("/", "/favicon.svg", "/ui/", "/ui/assets/index-abc.js", "/ui/buckets/1234", "/v2/GetClusterHealth", "/v2/ListBuckets", "/v2/UpdateKey"):
         assert rule_matches(rule, host, path), path
