@@ -6,8 +6,9 @@
 # "ERROR: Backup job failed - <reason>" for a job that could not run to syslog (pve-manager PVE/VZDump.pm, debugmsg
 # with its syslog flag; pve-guest-common VZDump/Plugin.pm: syslog($level, "$pre $msg")), so the line is in the node's
 # journal, which Alloy ships from every Proxmox host (make observability-hosts). A scheduled job and a one-off backup
-# of the restore test both count. The metric rule PBSBackupMissing (alerts.yml) stays the backstop: it also sees a job
-# that never ran.
+# of the restore test both count. The metric rules stay the backstop: PBSBackupMissing (alerts.yml) for a guest
+# whose backups stopped, PBSBackupSeriesMissing and PBSWeeklyBackupSeriesMissing for a guest whose job never ran or
+# never succeeded (it has no series, which PBSBackupMissing cannot see; #793).
 groups:
   - name: backups-journal
     rules:

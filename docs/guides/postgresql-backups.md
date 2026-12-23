@@ -155,7 +155,9 @@ A failed run is a log alert (`services/observability/log-alerts.yml`, Loki's rul
 `pgbackrest-run: backup FAILED: <reason>` (printed for every failure, an unexpected error too) or systemd's
 `pgbackrest-backup@….service: Failed with result '<timeout, signal, …>'` or `Main process exited, code=exited,
 status=<n>/…` (a run killed or ended before it printed), except status 75: an explicit run that found another holding
-the lock (`backup NOT STARTED`) is not a failed backup. Detail: `journalctl -u
+the lock (`backup NOT STARTED`) is not a failed backup. Nor is a metrics run that breaks after a backup (#793): the
+run keeps the backup's exit code and prints `pgbackrest-run: metrics FAILED after the backup: <error>`; metrics no longer
+rewritten are `PostgreSQLBackupUnobserved`. Detail: `journalctl -u
 'pgbackrest-backup@*'` and `/var/log/pgbackrest/` on the primary.
 
 **Which member backs up.** The same timer runs on every member; each run asks its own Patroni (`/primary`) whether

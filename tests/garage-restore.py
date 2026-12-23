@@ -43,13 +43,15 @@ class FakeTrueNAS:
         self.calls.append((method, params))
         if method == "pool.snapshot.query":
             (filters,), options = params[0], params[1]
-            if filters[:2] == ["dataset", "="]:   # hold and release: the replica's top dataset, with its holds
-                assert filters[2] == restore.REPLICA and options["extra"] == {"holds": True} and "holds" in options["select"]
+            # #793: one `=` filter per call, never `in` or `^`, which list every snapshot of the NAS.
+            assert len(filters) == 3 and filters[1] == "=", f"one dataset per call: {params}"
+            if options["extra"] == {"holds": True}:   # hold and release: the replica's top dataset, with its holds
+                assert filters[2] == restore.REPLICA and "holds" in options["select"]
                 names = sorted({s["snapshot_name"] for s in self.snapshots})
                 return [{"dataset": restore.REPLICA, "snapshot_name": n,
                          **({"holds": {tag: 1 for tag in sorted(self.holds[n])}} if self.holds.get(n) else {})} for n in names]
-            assert filters[:2] == ["dataset", "in"] and options["extra"] == {"properties": ["creation"]}
-            return [s for s in self.snapshots if s["dataset"] in filters[2]]
+            assert options["extra"] == {"properties": ["creation"]} and filters[2] != restore.REPLICA, params
+            return [s for s in self.snapshots if s["dataset"] == filters[2]]
         if method in ("pool.snapshot.hold", "pool.snapshot.release"):
             snapshot, options = params
             assert snapshot.startswith(restore.REPLICA + "@") and options == {"recursive": True}, params

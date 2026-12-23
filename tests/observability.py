@@ -622,8 +622,6 @@ EMPTY_IS_SILENT = {
     "PenpotBackendCPUThrottled": "a rate of throttled periods: none is the healthy case; no cadvisor series is "
                                  "KubernetesMetricsSourceMissing",
     "TrueNASNewCriticalAlert": "a rise of the count; no TrueNAS series is TrueNASSilent / TrueNASMetricsMissing",
-    "TrueNASSnapshotTasksMissing": "fewer tasks than declared while the exporter answers; no exporter series is "
-                                   "TrueNASSilent",
     "EtcdWalFsyncSlow": "a latency per member; no etcd series is KubernetesMetricsSourceMissing",
     "EtcdWalFsyncVerySlow": "a latency per member; no etcd series is KubernetesMetricsSourceMissing",
     "EtcdBackendCommitSlow": "a latency per member; no etcd series is KubernetesMetricsSourceMissing",
@@ -2109,13 +2107,49 @@ def dashboard_folders():
           "no refresh faster than its scrape; the role keeps exactly Git's files and folders on the VM (#318)")
 
 
+def snapshot_tasks_replay(rule, declared):
+    """#793: TrueNASSnapshotTasksMissing on replayed series. A declared task deleted or disabled while an undeclared one
+    is enabled fires with the missing task's dataset and schema; all declared ones enabled is quiet; a silent exporter
+    or an unread protection (their own alerts) is quiet."""
+    t0, until = 1_766_300_400, 1_766_300_400 + 3 * 3600
+
+    def series(labels, name, value=1.0):
+        return ({"__name__": name, "job": "truenas", **labels}, [(t, float(value)) for t in range(t0, until + 1, 60)])
+
+    def tasks(enabled):
+        return [series({"dataset": d, "naming_schema": s}, "truenas_snapshot_task_enabled", v) for (d, s), v in enabled.items()]
+    up = [series({}, "truenas_exporter_up"), series({}, "truenas_protection_collect_success")]
+    every = {(t["dataset"], t["naming_schema"]): 1.0 for t in declared}
+    extra = {("fast-pool/other", "manual-%Y-%m-%d"): 1.0}
+    first = (declared[0]["dataset"], declared[0]["naming_schema"])
+    assert not firing(rule, tasks(every) + up, until), "every declared task enabled"
+    assert not firing(rule, tasks({**every, **extra}) + up, until), "an undeclared task changes nothing"
+    deleted = {k: v for k, v in every.items() if k != first}
+    (labels,) = firing(rule, tasks({**deleted, **extra}) + up, until)
+    assert dict(labels)["dataset"] == first[0] and dict(labels)["naming_schema"] == first[1], labels
+    (labels,) = firing(rule, tasks({**every, first: 0.0, **extra}) + up, until)
+    assert dict(labels)["dataset"] == first[0] and dict(labels)["naming_schema"] == first[1], "disabled: named too"
+    assert not firing(rule, tasks(deleted), until), "a silent exporter is TrueNASSilent"
+    unread = [series({}, "truenas_exporter_up"), series({}, "truenas_protection_collect_success", 0.0)]
+    assert not firing(rule, unread, until), "an unread protection is TrueNASProtectionUnread"
+
+
 def protection_rules(own):
     """#720: snapshot and replication alerts, tied to what services/truenas/storage.yaml declares."""
     storage = yaml.safe_load((ROOT / "services/truenas/storage.yaml").read_text())
     by = {rule["alert"]: rule for rule in own}
     missing = by["TrueNASReplicationMissing"]["expr"]
     assert sorted(re.findall(r'name="([a-z0-9-]+)"', missing)) == sorted(r["name"] for r in storage["replications"]), missing
-    assert f"< {len(storage['snapshot_tasks'])} or" in by["TrueNASSnapshotTasksMissing"]["expr"], "the file's count of tasks"
+    # #793: one term per declared task (dataset and naming schema), disabled or absent; never a count, which an
+    # undeclared task made up for.
+    tasks_missing = by["TrueNASSnapshotTasksMissing"]
+    selectors = [f'truenas_snapshot_task_enabled{{job="truenas",dataset="{t["dataset"]}",naming_schema="{t["naming_schema"]}"}}'
+                 for t in storage["snapshot_tasks"]]
+    assert tasks_missing["expr"] == ("(" + " or ".join(f"{s} == 0 or absent({s})" for s in selectors) + ') and on() '
+                                     'truenas_exporter_up{job="truenas"} == 1 and on() truenas_protection_collect_success{job="truenas"} == 1'), \
+        "one term per task of services/truenas/storage.yaml"
+    assert "count(" not in tasks_missing["expr"]
+    snapshot_tasks_replay(tasks_missing, storage["snapshot_tasks"])
     assert all("truenas_exporter_up" in by[name]["expr"] for name in ("TrueNASReplicationMissing", "TrueNASSnapshotTasksMissing")), \
         "a silent exporter is TrueNASSilent, not a missing task"
     assert by["TrueNASProtectionUnread"]["expr"] == 'truenas_protection_collect_success{job="truenas"} == 0'

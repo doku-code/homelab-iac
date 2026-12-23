@@ -676,7 +676,9 @@ def new_log_lines(path, positions):
 
 def dropped_wal(log_directory, stanza, position_path):
     """Segments pgBackRest dropped since the last run, from its archive-push logs on this member (both carry the same
-    warning: counted once). The positions are kept in a small file next to the metrics."""
+    warning: counted once), and a function that saves how far the logs were read. The positions are kept in a small
+    file next to the metrics; the caller saves them only once the gap file records the drops (#793): saved first, a
+    failed gap write would lose the report, the next run starting past the drop lines."""
     try:
         with open(position_path) as handle:
             positions = json.load(handle)
@@ -687,8 +689,7 @@ def dropped_wal(log_directory, stanza, position_path):
         for line in new_log_lines(os.path.join(log_directory, log), positions):
             if match := DROP_LINE.search(line):
                 names.add(match.group(1))
-    write_json(position_path, positions)
-    return sorted(names)
+    return sorted(names), lambda: write_json(position_path, positions)
 
 
 def write_json(path, value):
@@ -723,10 +724,10 @@ def locked_metrics(config, runner=run, now=None):
         archiver["ready_bytes"], archiver["queue_max"] = ready_bytes(archiver), config["queue_max"]
     # The drop warnings are read on every member: a demoted primary's log still holds the drops of its last hours.
     try:
-        dropped = dropped_wal(config["log_directory"], config["stanza"], os.path.join(directory, "archive-push-log.json"))
+        dropped, save_positions = dropped_wal(config["log_directory"], config["stanza"], os.path.join(directory, "archive-push-log.json"))
     except OSError as error:
         print(f"pgbackrest-run: the archive-push logs could not be read: {error}")
-        dropped = []
+        dropped, save_positions = [], (lambda: None)
     state_path = os.path.join(directory, "archiver.json")
     try:
         with open(state_path) as handle:
@@ -734,6 +735,7 @@ def locked_metrics(config, runner=run, now=None):
     except (OSError, ValueError):
         previous = None
     gap = update_gap(os.path.join(directory, "wal-gap.json"), info, archiver, now, dropped, previous)
+    save_positions()  # after the gap file: a failed write above leaves the drop lines to the next run
     if archiver is not None:
         write_json(state_path, {"last_wal": archiver["last_wal"], "failed_count": archiver["failed_count"],
                                 "failed": archiver["failed"]})
@@ -781,7 +783,12 @@ def main(argv):
         except Exception as error:  # an unexpected error still produces the line the alert matches
             print(f"pgbackrest-run: backup FAILED: {type(error).__name__}: {error}", flush=True)
             code = 1
-        metrics(config, runner=run)
+        # The backup's own result is the exit code: a metrics run that breaks afterwards is not a failed backup
+        # (#793). It says so in its own line; a file no longer rewritten is PostgreSQLBackupUnobserved's case.
+        try:
+            metrics(config, runner=run)
+        except Exception as error:  # noqa: BLE001 - reported, the backup's code kept
+            print(f"pgbackrest-run: metrics FAILED after the backup: {type(error).__name__}: {error}", flush=True)
         return code
     if argv == ["metrics"]:
         return metrics(config, runner=run)

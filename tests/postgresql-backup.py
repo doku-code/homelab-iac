@@ -590,6 +590,19 @@ def test_script():
             with redirect_stdout(io.StringIO()) as out:
                 assert run_module.main(["expire", "1"]) == 1
             assert out.getvalue().startswith("pgbackrest-run: expire FAILED: "), out.getvalue()
+            # #793: a backup that succeeded and a metrics run that breaks afterwards: exit 0, the backup's code, and a
+            # line of its own that the backup alert does not match.
+            saved_metrics = run_module.metrics
+            run_module.backup = lambda *_args, **_kwargs: 0
+            run_module.metrics = lambda *_args, **_kwargs: (_ for _ in ()).throw(PermissionError("synthetic: metrics directory"))
+            try:
+                with redirect_stdout(io.StringIO()) as out:
+                    assert run_module.main(["backup", "auto"]) == 0, "a successful backup is not failed by its metrics"
+            finally:
+                run_module.metrics = saved_metrics
+            (line,) = out.getvalue().splitlines()
+            assert line == "pgbackrest-run: metrics FAILED after the backup: PermissionError: synthetic: metrics directory", line
+            assert not re.search(pattern, line), "not a failed backup for the log alert"
         finally:
             run_module.settings, run_module.backup, run_module.run, run_module.expire = saved
 
@@ -809,6 +822,39 @@ def test_dropped_wal(archiver):
             assert (Path(directory) / "pgbackrest.prom").stat().st_mtime_ns == before
         with redirect_stdout(io.StringIO()):
             assert run_module.metrics(config, runner=FakeCommands(info=INFO), now=1765130200) == 0, "free again"
+
+    # #793: the log positions are saved after the gap file. A failed gap write leaves the drop lines to the next run,
+    # which records them; saved first, the next run would start past them and the drop would go unreported.
+    with tempfile.TemporaryDirectory() as directory:
+        config = {**run_module.settings({"LOG_DIRECTORY": directory}), "metrics_directory": directory}
+        log = Path(directory) / "doku-pg-archive-push-async.log"
+        log.write_text("2026-12-05 09:50:00.000 P00   INFO: pushed WAL file '000000010000000A000000F0' to the archive\n")
+        with redirect_stdout(io.StringIO()):  # first sight: read from its end
+            assert run_module.metrics(config, runner=FakeCommands(info=INFO), now=1765129400) == 0
+        positions = (Path(directory) / "archive-push-log.json").read_text()
+        with open(log, "a") as handle:
+            handle.write("2026-12-05 10:00:00.000 P00   WARN: dropped WAL file '000000010000000A000000F1' because archive queue exceeded 4GB\n")
+        write = run_module.write_json
+
+        def refused(path, value):
+            if path.endswith("wal-gap.json"):
+                raise OSError("synthetic: disk full")
+            return write(path, value)
+        run_module.write_json = refused
+        try:
+            with redirect_stdout(io.StringIO()):
+                run_module.metrics(config, runner=FakeCommands(info=INFO), now=1765130000)
+            raise AssertionError("the failed gap write is not hidden")
+        except OSError:
+            pass
+        finally:
+            run_module.write_json = write
+        assert (Path(directory) / "archive-push-log.json").read_text() == positions, "positions not saved before the gap"
+        with redirect_stdout(io.StringIO()):
+            assert run_module.metrics(config, runner=FakeCommands(info=INFO), now=1765130600) == 0
+        gap = json.loads((Path(directory) / "wal-gap.json").read_text())
+        assert gap["dropped"] == 1 and gap["last_segment"] == "000000010000000A000000F1" and "dropped" in gap["reasons"], gap
+        assert (Path(directory) / "archive-push-log.json").read_text() != positions, "saved once the gap is written"
 
 
 def test_garage_outage():
