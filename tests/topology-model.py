@@ -251,16 +251,19 @@ def observations():
 
 
 def disposable():
-    """#816: per slot the lease's expiry (0 without an active lease), whether a guest with its VMID exists (only with a
+    """#816: per slot the lease's expiry (0 without a lease id, whatever the record's status), whether a guest with its VMID exists (only with a
     snapshot) and whether it is kept on purpose (the declared file, until its date). The real files: four slots,
     lab-disp-01 kept."""
     slots = [("lab-disp-01", 901), ("lab-disp-02", 902), ("lab-disp-03", 903), ("lab-disp-04", 904)]
-    vms = [{"name": "lab-disp-01", "status": {"value": "active"},
+    # lab-disp-01 as the lead read it live on 2026-12-23 (#816 round 2): VM 901 stopped, so its record is offline, and
+    # its lease, expired on 2026-12-08, still held: the expiry is published, so the slot is an expired lease, never an
+    # orphan
+    vms = [{"name": "lab-disp-01", "status": {"value": "offline"},
             "custom_fields": {"lease_id": "a", "lease_owner": "lead-1-test", "lease_expires": "2026-12-08T10:00:00Z"}},
            {"name": "lab-disp-02", "status": {"value": "offline"}, "custom_fields": {"lease_id": None, "lease_expires": None}},
            {"name": "lab-disp-03", "status": {"value": "active"}, "custom_fields": {"lease_id": "c", "lease_expires": "soon"}},
-           {"name": "lab-disp-04", "status": {"value": "offline"},     # released: offline, whatever the fields still say
-            "custom_fields": {"lease_id": "d", "lease_expires": "2026-12-01T00:00:00Z"}},
+           {"name": "lab-disp-04", "status": {"value": "active"},      # no lease id: 0, whatever the rest says
+            "custom_fields": {"lease_id": None, "lease_expires": "2026-12-01T00:00:00Z"}},
            {"name": "app-1", "status": {"value": "active"}, "custom_fields": {}}]
     observed = {"guests": {"time": GUESTS_TIME, "names": [], "vmids": [100, 901, 902]}}
     kept = {"lab-disp-01": {"name": "lab-disp-01", "reason": "r"}, "lab-disp-04": {"name": "lab-disp-04", "reason": "r", "until": "2027-01-14"}}
