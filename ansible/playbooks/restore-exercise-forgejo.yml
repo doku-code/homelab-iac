@@ -1,0 +1,252 @@
+---
+# Restore exercise of Forgejo (#761). Run only through `make forgejo-restore-exercise`, with one disposable VM's
+# inventory (.local/disposable/<name>/inventory.json, TASK-058) and the inventory scripts/forgejo-restore.py prepare
+# wrote (forgejo_restore_inventory, an absolute path: the clones' NFS paths, the night, the live app's images and its
+# Forgejo container's mount table). Guide: docs/guides/forgejo-backup.md, "Restore exercise".
+#
+# 1. On the VM: the clones of one night's copies mounted by NFS (data and repos read-write: Forgejo writes as it
+#    starts, the writes stay in the clones; the dump read-only). The shares map no user: root on the VM is nobody to
+#    the NAS, so every read of a clone is made as the files' owner (the data clone's), like Forgejo itself.
+# 2. Docker (Debian's docker.io) runs the live app's two images on an internal network: no route out of the VM, so the
+#    restored Forgejo reaches no webhook target, mirror origin, mail server, sign-in provider or cache of the live
+#    platform, whatever its app.ini says; nothing is published on a port, the check reaches the container's address on
+#    the VM. PostgreSQL gets a throwaway password and an empty database on the VM's disk; the dump is restored into it
+#    (pg_restore, the owner and grants left out). Forgejo runs with the restored data and repositories, as the files'
+#    owner; the variables below override what must not follow the live configuration (database, cache, sessions,
+#    queues, indexers, storage, mail, cron, mirrors, Actions, SSH), written into the clone's app.ini only.
+# 3. scripts/forgejo-restore.py check on the VM: started, doctor, the local administrator, a local sign-in, every
+#    repository read from Git, sampled clones with git fsck, LFS objects, release assets and issue attachments
+#    downloaded, SSH host keys, then one RECOVERY line per kind of data. Its results (repository ids, heads and commit
+#    counts: nothing secret) are fetched to forgejo_restore_results for the live comparison on the controller.
+# 4. Always, pass or fail: containers, their volumes, the network, the mounts and the files removed (the stop play
+#    below does the same for make's cleanup). The clones and their NFS shares on TrueNAS are removed by make.
+- name: Run a throwaway Forgejo from backup-pool's copies and check it
+  hosts: "{{ 'disposable:!all' if (forgejo_restore_stop | default(false) | bool) else 'disposable' }}"
+  become: true
+  gather_facts: true
+  any_errors_fatal: true
+  vars:
+    forgejo_restore_inventory: ""
+    forgejo_restore_results: ""
+    forgejo_restore_root: /var/lib/forgejo-restore
+    forgejo_restore_network: forgejo-restore
+    forgejo_restore_expected: "{{ lookup('ansible.builtin.file', forgejo_restore_inventory) | from_json }}"
+    # What must not follow the restored app.ini (written into the clone's copy by the image's environment-to-ini).
+    forgejo_restore_overrides:
+      FORGEJO__database__DB_TYPE: postgres
+      FORGEJO__database__HOST: forgejo-restore-db:5432
+      FORGEJO__database__NAME: forgejo
+      FORGEJO__database__USER: forgejo
+      FORGEJO__database__SSL_MODE: disable
+      FORGEJO__server__ROOT_URL: http://forgejo-restore:3000/
+      FORGEJO__server__HTTP_ADDR: 0.0.0.0
+      FORGEJO__server__HTTP_PORT: "3000"
+      FORGEJO__server__DISABLE_SSH: "true"
+      FORGEJO__server__START_SSH_SERVER: "false"
+      FORGEJO__server__OFFLINE_MODE: "true"
+      FORGEJO__cache__ADAPTER: memory
+      FORGEJO__session__PROVIDER: memory
+      FORGEJO__queue__TYPE: channel
+      FORGEJO__indexer__ISSUE_INDEXER_TYPE: db
+      FORGEJO__indexer__REPO_INDEXER_ENABLED: "false"
+      FORGEJO__storage__STORAGE_TYPE: local
+      FORGEJO__attachment__STORAGE_TYPE: local
+      FORGEJO__lfs__STORAGE_TYPE: local
+      FORGEJO__avatar__STORAGE_TYPE: local
+      FORGEJO__repo-avatar__STORAGE_TYPE: local
+      FORGEJO__repo-archive__STORAGE_TYPE: local
+      FORGEJO__packages__STORAGE_TYPE: local
+      FORGEJO__mailer__ENABLED: "false"
+      FORGEJO__cron__ENABLED: "false"
+      FORGEJO__mirror__ENABLED: "false"
+      FORGEJO__actions__ENABLED: "false"
+      FORGEJO__federation__ENABLED: "false"
+      FORGEJO__webhook__ALLOWED_HOST_LIST: loopback
+      FORGEJO__service__DISABLE_REGISTRATION: "true"
+      FORGEJO__log__MODE: console
+  pre_tasks:
+    - name: Refuse anything but one of the four disposable slots
+      ansible.builtin.assert:
+        that:
+          - inventory_hostname is match('^lab-disp-0[1-4]$')
+          - ansible_host == '192.168.0.24' ~ inventory_hostname[-1]
+          - groups['disposable'] | length == 1
+        fail_msg: The exercise runs in one disposable VM of TASK-058 (lab-disp-01..04) only.
+
+    - name: Require the clones of the exercise, the rootless image and plain mounts
+      ansible.builtin.assert:
+        that:
+          - forgejo_restore_inventory is match('^/.+/\.local/forgejo-restore/inventory-[0-9TZ]+\.json$')
+          - forgejo_restore_results is match('^/.+/\.local/forgejo-restore/results-[0-9TZ]+\.json$')
+          - forgejo_restore_expected.paths | dict2items | map(attribute='value')
+            | select('match', '^/mnt/backup-pool/forgejo-restore/(data|repos|dump)$') | list | length == 3
+          - forgejo_restore_expected.images.forgejo is search('-rootless')
+          - forgejo_restore_expected.mounts | map(attribute='clone') | reject('in', ['data', 'repos']) | list | length == 0
+          - forgejo_restore_expected.mounts | map(attribute='destination') | reject('match', '^/[A-Za-z0-9._/-]+$') | list | length == 0
+          - forgejo_restore_expected.mounts | map(attribute='subpath') | select('search', '\.\.') | list | length == 0
+        fail_msg: >-
+          The inventories are scripts/forgejo-restore.py prepare's (absolute paths under .local/forgejo-restore/); the
+          Forgejo image is the rootless one (it runs as the files' owner); the mounts map the data and repos clones only.
+  tasks:
+    - name: Run, check and remove
+      block:
+        - name: Install the NFS client, Docker and Git
+          ansible.builtin.apt: {name: [nfs-common, docker.io, git], state: present, update_cache: true}
+
+        # Root's; 0711 where the files' owner must pass (it reads the inventory and the data copy), listed by nobody.
+        - name: Create the exercise's directories
+          ansible.builtin.file: {path: "{{ item }}", state: directory, owner: root, group: root, mode: "0711"}
+          loop:
+            - "{{ forgejo_restore_root }}"
+            - "{{ forgejo_restore_root }}/nfs"
+            - "{{ forgejo_restore_root }}/nfs/data"
+            - "{{ forgejo_restore_root }}/nfs/repos"
+            - "{{ forgejo_restore_root }}/nfs/dump"
+            - "{{ forgejo_restore_root }}/check"
+
+        - name: Mount the clones (data and repos read-write, the dump read-only; soft, so a lost NAS ends the exercise)
+          ansible.builtin.command:
+            argv: [mount, -t, nfs, -o, "{{ 'ro' if item == 'dump' else 'rw' }},soft,timeo=600,retrans=2,nfsvers=4.1",
+                   "{{ forgejo_restore_expected.nas }}:{{ forgejo_restore_expected.paths[item] }}", "{{ forgejo_restore_root }}/nfs/{{ item }}"]
+          loop: [data, repos, dump]
+          changed_when: true
+
+        - name: Read the files' owner (the data clone's; the repositories' must be the same)
+          ansible.builtin.shell: |
+            set -eu
+            data="$(stat -c %u:%g {{ forgejo_restore_root }}/nfs/data)"; repos="$(stat -c %u:%g {{ forgejo_restore_root }}/nfs/repos)"
+            test "$data" = "$repos" || { echo "data is $data, repos $repos" >&2; exit 1; }
+            case "$data" in 0:*|*:0) echo "the copies belong to root ($data)" >&2; exit 1;; esac
+            echo "$data"
+          args: {executable: /bin/bash}
+          register: forgejo_restore_owner
+          changed_when: false
+
+        - name: Copy the check script and the exercise's inventory
+          ansible.builtin.copy: {src: "{{ item.src }}", dest: "{{ forgejo_restore_root }}/check/{{ item.dest }}", mode: "0644"}
+          loop:
+            - {src: "{{ playbook_dir }}/../../scripts/forgejo-restore.py", dest: forgejo-restore.py}
+            - {src: "{{ forgejo_restore_inventory }}", dest: inventory.json}
+
+        - name: Find app.ini in the data copy, as the files' owner
+          ansible.builtin.command:
+            argv: [setpriv, "--reuid={{ forgejo_restore_owner.stdout.split(':')[0] }}", "--regid={{ forgejo_restore_owner.stdout.split(':')[1] }}",
+                   --clear-groups, --, python3, "{{ forgejo_restore_root }}/check/forgejo-restore.py", app-ini,
+                   "{{ forgejo_restore_root }}/check/inventory.json", "{{ forgejo_restore_root }}/nfs"]
+          register: forgejo_restore_app_ini
+          changed_when: false
+
+        - name: Make the throwaway database password (never the live one)
+          ansible.builtin.set_fact:
+            forgejo_restore_db_password: "{{ lookup('ansible.builtin.password', '/dev/null', length=32, chars=['ascii_letters', 'digits']) }}"
+          no_log: true
+
+        - name: Create the internal network (no route out of the VM)
+          ansible.builtin.shell: |
+            set -eu
+            docker network inspect {{ forgejo_restore_network }} >/dev/null 2>&1 || docker network create --internal {{ forgejo_restore_network }}
+            test "$(docker network inspect -f '{{ '{{' }}.Internal{{ '}}' }}' {{ forgejo_restore_network }})" = true
+          args: {executable: /bin/bash}
+          changed_when: true
+
+        - name: Start PostgreSQL ({{ forgejo_restore_expected.images.postgres }}, the live app's image; an empty database)
+          ansible.builtin.command:
+            argv: [docker, run, --detach, --name, forgejo-restore-db, --network, "{{ forgejo_restore_network }}",
+                   --env, POSTGRES_USER=forgejo, --env, POSTGRES_DB=forgejo, --env, "POSTGRES_PASSWORD={{ forgejo_restore_db_password }}",
+                   "{{ forgejo_restore_expected.images.postgres }}"]
+          changed_when: true
+          no_log: true
+
+        - name: Wait for PostgreSQL
+          ansible.builtin.command: {argv: [docker, exec, forgejo-restore-db, pg_isready, -U, forgejo, -d, forgejo]}
+          register: forgejo_restore_ready
+          until: forgejo_restore_ready.rc == 0
+          retries: 30
+          delay: 2
+          changed_when: false
+
+        # As the files' owner: the dump's clone is theirs (scripts/forgejo-restore.py prepare); root would be nobody.
+        - name: Restore the dump into it (the list read first; the owner and grants left out; stops at the first error)
+          ansible.builtin.command:
+            argv: [docker, run, --rm, --network, "{{ forgejo_restore_network }}", --user, "{{ forgejo_restore_owner.stdout }}",
+                   --env, "PGPASSWORD={{ forgejo_restore_db_password }}", --volume, "{{ forgejo_restore_root }}/nfs/dump:/dump:ro",
+                   "{{ forgejo_restore_expected.images.postgres }}", sh, -c,
+                   "pg_restore --list /dump/forgejo.dump >/dev/null && pg_restore -h forgejo-restore-db -U forgejo -d forgejo --no-owner --no-acl --exit-on-error /dump/forgejo.dump"]
+          changed_when: true
+          no_log: true
+
+        # The overrides and the throwaway password in an env file (root's, 0600), never on a command line.
+        - name: Write Forgejo's environment
+          ansible.builtin.copy:
+            dest: "{{ forgejo_restore_root }}/forgejo.env"
+            owner: root
+            group: root
+            mode: "0600"
+            content: |
+              GITEA_APP_INI={{ forgejo_restore_app_ini.stdout }}
+              FORGEJO__database__PASSWD={{ forgejo_restore_db_password }}
+              {% for key, value in forgejo_restore_overrides.items() %}
+              {{ key }}={{ value }}
+              {% endfor %}
+          no_log: true
+
+        - name: Map the app's mounts onto the clones
+          ansible.builtin.set_fact:
+            forgejo_restore_volumes: >-
+              {{ (forgejo_restore_volumes | default([]))
+                 + ['--volume=' ~ forgejo_restore_root ~ '/nfs/' ~ item.clone ~ ('/' ~ item.subpath if item.subpath else '') ~ ':' ~ item.destination] }}
+          loop: "{{ forgejo_restore_expected.mounts }}"
+
+        - name: Start Forgejo ({{ forgejo_restore_expected.images.forgejo }}, the live app's image) as the files' owner
+          ansible.builtin.command:
+            argv: "{{ ['docker', 'run', '--detach', '--name', 'forgejo-restore', '--network', forgejo_restore_network,
+                       '--user', forgejo_restore_owner.stdout, '--env-file', forgejo_restore_root ~ '/forgejo.env']
+                      + forgejo_restore_volumes + [forgejo_restore_expected.images.forgejo] }}"
+          changed_when: true
+
+        - name: Check the restored Forgejo
+          ansible.builtin.command:
+            argv: [python3, "{{ forgejo_restore_root }}/check/forgejo-restore.py", check, "{{ forgejo_restore_root }}/check/inventory.json",
+                   "{{ forgejo_restore_root }}/check/results.json"]
+          register: forgejo_restore_check
+          changed_when: false
+          failed_when: false
+
+        - name: Show the check
+          ansible.builtin.debug: {var: forgejo_restore_check.stdout_lines}
+
+        - name: Fetch the results for the live comparison (repository ids, heads and counts)
+          ansible.builtin.fetch:
+            src: "{{ forgejo_restore_root }}/check/results.json"
+            dest: "{{ forgejo_restore_results }}"
+            flat: true
+
+        - name: Require every check to pass
+          ansible.builtin.assert:
+            that: forgejo_restore_check.rc == 0
+            fail_msg: "The restored Forgejo fails (FAIL lines above): {{ forgejo_restore_check.stderr | default('') | truncate(400) }}"
+      rescue:
+        - name: Remember the failure (the throwaway Forgejo is removed below)
+          ansible.builtin.set_fact:
+            forgejo_restore_failed: true
+      always:
+        - name: Remove the throwaway Forgejo
+          ansible.builtin.include_tasks: tasks/forgejo-restore-remove.yml
+
+    - name: End in failure after the removal
+      ansible.builtin.fail:
+        msg: The exercise failed; the throwaway Forgejo is removed (the clones are removed by make).
+      when: forgejo_restore_failed | default(false)
+
+- name: Remove the throwaway Forgejo (make's cleanup)
+  hosts: disposable
+  become: true
+  gather_facts: false
+  vars:
+    forgejo_restore_root: /var/lib/forgejo-restore
+    forgejo_restore_network: forgejo-restore
+    forgejo_restore_stop: false
+  tasks:
+    - name: Remove the throwaway Forgejo
+      ansible.builtin.include_tasks: tasks/forgejo-restore-remove.yml
+      when: forgejo_restore_stop | bool

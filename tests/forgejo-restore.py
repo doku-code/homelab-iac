@@ -1,0 +1,437 @@
+#!/usr/bin/env python3
+"""The restore exercise of Forgejo (#761): scripts/forgejo-restore.py, its playbook and its Make targets, offline.
+
+prepare clones one night's copies (both replicas' forgejo-daily and the dump's forgejo-dump-daily of the same night)
+into the exercise's own datasets, gives only the dump's clone to uid 568, exports them to one disposable address and
+refuses leftovers, an app it cannot map and anything but a disposable address; cleanup removes only the exercise's
+shares and clones (origin checked, never recursive); the check on the VM (fake docker, psql and HTTP) reports each
+check and one RECOVERY line per kind of data, and writes ids, heads and counts only; the live comparison fails on a
+different count and notes heads gone live; the playbook runs on an internal network with throwaway secrets and always
+removes; the Make targets are approval-gated and always clean up.
+"""
+import hashlib
+import importlib.util
+import io
+import json
+import re
+import sys
+import tempfile
+from contextlib import redirect_stdout
+from pathlib import Path
+
+import yaml
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT / "scripts"))
+spec = importlib.util.spec_from_file_location("forgejo_restore", ROOT / "scripts/forgejo-restore.py")
+restore = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(restore)
+NIGHTS = ("2026-12-20", "2026-12-21")
+APP = {"name": "forgejo", "state": "RUNNING", "active_workloads": {
+    "container_details": [{"service_name": "forgejo", "image": "codeberg.org/forgejo/forgejo:11.0.1-rootless"},
+                          {"service_name": "postgres", "image": "postgres:17.2"}],
+    "volumes": [{"source": "/mnt/fast-pool/apps/forgejo/data", "destination": "/var/lib/gitea"},
+                {"source": "/mnt/fast-pool/apps/forgejo/data/config", "destination": "/etc/gitea"},
+                {"source": "/mnt/tank/forgejo_repos", "destination": "/var/lib/gitea/git"},
+                {"source": "/mnt/fast-pool/apps/forgejo/postgres", "destination": "/var/lib/postgresql/data"},
+                {"source": "/etc/localtime", "destination": "/etc/localtime"}]}}
+
+
+class FakeTrueNAS:
+    """The calls the exercise makes, as TrueNAS 25.10 answers them; anything else fails the test."""
+
+    def __init__(self, nights=NIGHTS, apps=None):
+        self.snapshots = {name: {restore.SCHEMAS[name].format(n) for n in nights} | {"forgejo-hourly-2026-12-21_07-00"}
+                          for name in restore.SOURCES}
+        self.apps = [APP] if apps is None else apps
+        self.datasets, self.shares, self.calls = {}, [], []
+
+    def call(self, method, *params):
+        self.calls.append((method, params))
+        if method == "pool.snapshot.query":
+            (filters,), options = params[0], params[1]
+            assert filters[:2] == ["dataset", "="] and options == {"select": ["dataset", "snapshot_name"]}, params
+            name = next(k for k, v in restore.SOURCES.items() if v == filters[2])
+            return [{"dataset": filters[2], "snapshot_name": s} for s in sorted(self.snapshots[name])]
+        if method == "app.query":
+            assert params == ([["name", "=", "forgejo"]],)
+            return self.apps
+        if method == "pool.dataset.query":
+            (flt,), options = params[0], params[1]
+            assert flt[:2] == ["id", "^"] and flt[2] == restore.PARENT and options["extra"]["flat"]
+            return [dict(d) for name, d in self.datasets.items() if name.startswith(flt[2])]
+        if method == "pool.dataset.create":
+            (data,) = params
+            assert data == {"name": restore.PARENT, "type": "FILESYSTEM", "quota": 4 * 1024 ** 3, "comments": restore.MARKER}, data
+            self.datasets[data["name"]] = {"id": data["name"], "user_properties": {"comments": {"value": data["comments"]}}}
+            return {}
+        if method == "pool.snapshot.clone":
+            (data,) = params
+            source, snapshot = data["snapshot"].split("@")
+            name = next(k for k, v in restore.SOURCES.items() if v == source)
+            assert data["dataset_dst"] == restore.CLONES[name] and snapshot in self.snapshots[name], data
+            assert data["dataset_properties"] == {"readonly": "off"}
+            self.datasets[data["dataset_dst"]] = {"id": data["dataset_dst"], "origin": {"value": data["snapshot"]}}
+            return True
+        if method == "filesystem.setperm":
+            (data,) = params
+            assert data == {"path": f"/mnt/{restore.CLONES['dump']}", "uid": 568, "gid": 568, "mode": "700",
+                            "options": {"recursive": True, "traverse": False, "stripacl": False}}, data
+            assert restore.CLONES["dump"] in self.datasets, "the clone, after it exists"
+            return 42
+        if method == "sharing.nfs.query":
+            return [dict(s) for s in self.shares]
+        if method == "sharing.nfs.create":
+            (data,) = params
+            assert data["mapall_user"] is None and data["maproot_user"] is None and data["networks"] == [], data
+            self.shares.append({"id": len(self.shares) + 1, **data})
+            return self.shares[-1]
+        if method == "sharing.nfs.delete":
+            self.shares = [s for s in self.shares if s["id"] != params[0]]
+            return True
+        if method == "pool.dataset.delete":
+            name, options = params
+            assert options == {"recursive": False, "force": False}, "never recursive, never forced"
+            assert not any(n.startswith(name + "/") for n in self.datasets), "ZFS refuses a dataset with children"
+            del self.datasets[name]
+            return True
+        raise AssertionError(f"the exercise called {method}")
+
+
+def quiet(call, *args, **kwargs):
+    out = io.StringIO()
+    with redirect_stdout(out):
+        result = call(*args, **kwargs)
+    return result, out.getvalue()
+
+
+def refused(call, *args, expected):
+    try:
+        quiet(call, *args)
+    except restore.Refused as error:
+        assert expected in str(error), (expected, str(error))
+        return
+    raise AssertionError(f"accepted although {expected}")
+
+
+def test_storage_file():
+    """The sources, the snapshot names and the dump's time are the storage file's: the dump (00:15) precedes the
+    replicas' daily snapshots (00:30) of its night, and its own snapshot (00:45) follows it."""
+    storage = yaml.safe_load((ROOT / "services/truenas/storage.yaml").read_text())
+    targets = {r["name"]: r["target"] for r in storage["replications"]}
+    assert restore.SOURCES["data"] == targets["forgejo-data-to-backup-pool"]
+    assert restore.SOURCES["repos"] == targets["forgejo-repos-to-backup-pool"]
+    sources = {r["name"]: r["source"] for r in storage["replications"]}
+    assert "/mnt/" + sources["forgejo-data-to-backup-pool"] == restore.LIVE["data"]
+    assert "/mnt/" + sources["forgejo-repos-to-backup-pool"] == restore.LIVE["repos"]
+    (dump,) = storage["dumps"]
+    assert restore.SOURCES["dump"] == dump["target"] and dump["schedule"] == {"minute": "15", "hour": "0"}
+    tasks = {(t["dataset"], t["naming_schema"]): t["schedule"] for t in storage["snapshot_tasks"]}
+    for source in (sources["forgejo-data-to-backup-pool"], sources["forgejo-repos-to-backup-pool"]):
+        assert tasks[(source, "forgejo-daily-%Y-%m-%d_%H-%M")] == {"minute": "30", "hour": "0"}
+    assert tasks[(dump["target"], "forgejo-dump-daily-%Y-%m-%d_%H-%M")] == {"minute": "45", "hour": "0"}
+    assert restore.SCHEMAS == {"data": "forgejo-daily-{}_00-30", "repos": "forgejo-daily-{}_00-30", "dump": "forgejo-dump-daily-{}_00-45"}
+
+
+def test_guard():
+    for name in ("fast-pool/apps/forgejo/data", "tank/forgejo_repos", restore.SOURCES["data"], restore.SOURCES["dump"],
+                 "backup-pool/backups/forgejo", "backup-pool/media", "backup-pool/forgejo-restore/other", "backup-pool/garage-restore"):
+        refused(restore.guard, [name], expected="")
+    restore.guard([restore.PARENT, *restore.CLONES.values()])
+
+
+def test_prepare_and_cleanup():
+    nas = FakeTrueNAS()
+    waited = []
+    result, out = quiet(restore.prepare, nas, "192.168.0.243", None, lambda s, job, what, minutes: waited.append((job, minutes)))
+    assert result["night"] == "2026-12-21" and result["snapshots"] == {
+        "data": "forgejo-daily-2026-12-21_00-30", "repos": "forgejo-daily-2026-12-21_00-30", "dump": "forgejo-dump-daily-2026-12-21_00-45"}
+    assert waited == [(42, 5)], "the owner's job is waited for"
+    assert result["images"] == {"forgejo": "codeberg.org/forgejo/forgejo:11.0.1-rootless", "postgres": "postgres:17.2"}
+    assert result["mounts"] == [{"clone": "data", "subpath": "config", "destination": "/etc/gitea"},
+                                {"clone": "data", "subpath": "", "destination": "/var/lib/gitea"},
+                                {"clone": "repos", "subpath": "", "destination": "/var/lib/gitea/git"}], "PostgreSQL's files and the host's are not mapped"
+    assert [(s["path"], s["hosts"], s["ro"], s["comment"]) for s in nas.shares] == [
+        ("/mnt/backup-pool/forgejo-restore/data", ["192.168.0.243"], False, restore.MARKER),
+        ("/mnt/backup-pool/forgejo-restore/repos", ["192.168.0.243"], False, restore.MARKER),
+        ("/mnt/backup-pool/forgejo-restore/dump", ["192.168.0.243"], True, restore.MARKER)]
+    methods = [c[0] for c in nas.calls]
+    assert methods.index("filesystem.setperm") > max(i for i, m in enumerate(methods) if m == "pool.snapshot.clone")
+    assert methods.index("filesystem.setperm") < methods.index("sharing.nfs.create"), "the owner set before the dump is exported"
+    assert not [m for m in methods if m.endswith(".delete") or "update" in m], "prepare deletes and changes nothing"
+    # A second run before the cleanup: refused, nothing created.
+    mark = len(nas.calls)
+    refused(restore.prepare, nas, "192.168.0.243", expected="left from an earlier run")
+    assert not [c for c in nas.calls[mark:] if c[0].endswith((".create", ".clone"))]
+    # Only a disposable address; only a night all three hold; the night asked for.
+    for address in ("192.168.0.13", "192.168.0.240", "192.168.0.0/24", "192.168.0.2411"):
+        refused(restore.prepare, FakeTrueNAS(), address, expected="disposable VM")
+    partial = FakeTrueNAS()
+    partial.snapshots["dump"].discard("forgejo-dump-daily-2026-12-21_00-45")
+    assert quiet(restore.pick, partial)[0][1] == "2026-12-20", "the newest night with all three"
+    assert quiet(restore.pick, FakeTrueNAS(), "2026-12-20")[0][1] == "2026-12-20"
+    refused(restore.pick, FakeTrueNAS(), "2026-12-19", expected="not a night all three copies hold")
+    refused(restore.pick, FakeTrueNAS(), "2026-12-2", expected="not a night")
+    refused(restore.pick, FakeTrueNAS(nights=()), expected="no night with all three copies")
+    # The app as the exercise needs it, or refused before anything is created.
+    no_postgres = json.loads(json.dumps(APP))
+    no_postgres["active_workloads"]["container_details"].pop()
+    unmapped = json.loads(json.dumps(APP))
+    unmapped["active_workloads"]["volumes"] = [v for v in unmapped["active_workloads"]["volumes"] if "forgejo_repos" not in v["source"]]
+    odd = json.loads(json.dumps(APP))
+    odd["active_workloads"]["volumes"][0]["destination"] = "/var/lib/../etc"
+    over = json.loads(json.dumps(APP))
+    over["active_workloads"]["volumes"][1]["destination"] = "/etc"
+    untagged = json.loads(json.dumps(APP))
+    untagged["active_workloads"]["container_details"][1]["image"] = "postgres; true"
+    for apps, expected in (([], "no TrueNAS app forgejo"), ([no_postgres], "forgejo and postgres expected"),
+                           ([unmapped], "the exercise maps both"), ([odd], "not a plain absolute path"),
+                           ([over], "over a system directory"), ([untagged], "not a name with a tag")):
+        bare = FakeTrueNAS(apps=apps)
+        refused(restore.prepare, bare, "192.168.0.241", expected=expected)
+        assert not [c for c in bare.calls if c[0].endswith((".create", ".clone", ".setperm"))], expected
+
+    # cleanup: the shares, the clones, the parent; the origin snapshots stay untouched.
+    code, out = quiet(restore.cleanup, nas)
+    assert code == 0 and not nas.shares and not nas.datasets, out
+    assert [c[1][0] for c in nas.calls if c[0] == "pool.dataset.delete"] == [*restore.CLONES.values(), restore.PARENT]
+    assert "the snapshot itself stays" in out and quiet(restore.cleanup, nas)[0] == 0
+    # Something that is not the exercise's: left alone, and the parent kept.
+    nas = FakeTrueNAS()
+    quiet(restore.prepare, nas, "192.168.0.241")
+    nas.datasets[restore.CLONES["repos"]]["origin"] = {"value": "tank/forgejo_repos@x"}
+    nas.datasets[f"{restore.PARENT}/someone"] = {"id": f"{restore.PARENT}/someone"}
+    nas.shares.append({"id": 99, "path": f"/mnt/{restore.PARENT}/someone", "comment": "not ours"})
+    code, out = quiet(restore.cleanup, nas)
+    assert code == 1 and restore.CLONES["repos"] in nas.datasets and restore.PARENT in nas.datasets, out
+    assert f"{restore.PARENT}/someone" in nas.datasets and [s["id"] for s in nas.shares] == [99], out
+    assert restore.CLONES["data"] not in nas.datasets and restore.CLONES["dump"] not in nas.datasets, "the exercise's own still go"
+    nas = FakeTrueNAS()
+    nas.datasets[restore.PARENT] = {"id": restore.PARENT, "user_properties": {"comments": {"value": "someone else's"}}}
+    code, out = quiet(restore.cleanup, nas)
+    assert code == 1 and restore.PARENT in nas.datasets and "kept (not the exercise)" in out, out
+    refused(restore.preflight, nas, expected="left from an earlier run")
+    assert quiet(restore.preflight, FakeTrueNAS())[0] is None
+
+
+def test_compare():
+    results = {"repositories": [{"id": 1, "head": "a" * 40, "count": 10}, {"id": 2, "head": "b" * 40, "count": 5},
+                                {"id": 3, "head": None, "count": None}, {"id": 4, "head": "c" * 40, "count": 2}]}
+
+    def live(counts, gone=()):
+        def get(path, query=None):
+            if path.startswith("/repositories/"):
+                rid = int(path.rsplit("/", 1)[1])
+                return (404, None, {}) if rid in gone else (200, {"owner": {"login": f"o{rid}"}, "name": f"r {rid}"}, {})
+            match = re.fullmatch(r"/repos/o(\d+)/r%20\d+/(git/commits/[0-9a-f]{40}|commits)", path)
+            assert match, path
+            if match.group(2) == "commits":
+                assert query["sha"] and query["limit"] == 1
+                return 200, [{}], {"x-total-count": str(counts[int(match.group(1))])}
+            return 200, {}, {}
+        return get
+    code, out = quiet(restore.compare, results, live({1: 10, 2: 5, 4: 2}))
+    assert code == 0 and "PASS live comparison: 3 restored heads present live, 3 with the same commit count" in out, out
+    code, out = quiet(restore.compare, results, live({1: 10, 2: 6, 4: 2}))
+    assert code == 1 and "FAIL" in out and "#2 (restored 5, live 6)" in out, out
+    code, out = quiet(restore.compare, results, live({1: 10, 2: 5}, gone={4}))
+    assert code == 0 and "NOTE live comparison: 1 restored heads not live" in out and "#4 (repository HTTP 404)" in out, out
+    code, out = quiet(restore.compare, results, live({}, gone={1, 2, 4}))
+    assert code == 1, "nothing compared is no pass"
+    assert "o1" not in out and "r 1" not in out, "repositories by id only"
+
+
+class FakeVM:
+    """docker, psql and the restored Forgejo's HTTP answers as the check sees them on the VM."""
+
+    def __init__(self):
+        self.lfs = b"lfs object bytes"
+        self.lfs_oid = hashlib.sha256(self.lfs).hexdigest()
+        self.commands = []
+        self.lfs_body = self.lfs
+        self.doctor = 0
+
+    def run(self, argv, input_=None, check=True, timeout=600):
+        self.commands.append(argv)
+        out, code = "", 0
+        if argv[:2] == ["docker", "inspect"]:
+            out = "172.30.0.3\n"
+        elif argv[:4] == ["docker", "exec", "forgejo-restore", "forgejo"] and argv[4] == "doctor":
+            code = self.doctor
+        elif argv[:2] == ["git", "-C"] and argv[3] == "rev-list":
+            out = "7\n"
+        elif argv[:3] == ["docker", "exec", "forgejo-restore"] and argv[3] == "sh":
+            out = "2\n"
+        result = type("R", (), {"returncode": code, "stdout": out, "stderr": ""})()
+        if check and code:
+            raise RuntimeError(argv)
+        return result
+
+    def sql(self, container, query):
+        assert container == "forgejo-restore-db"
+        if "is_admin" in query:
+            return [["1"]]
+        if "FROM repository r" in query:
+            return [["11", "secret-owner", "private-repo", "main", "f", "f", "2048", "d" * 40],
+                    ["12", "dev", "empty-one", "main", "t", "f", "0", ""]]
+        if "lfs_meta_object" in query:
+            return [[self.lfs_oid, str(len(self.lfs)), "secret-owner", "private-repo"]]
+        if "release_id" in query:
+            return [["uuid-release-1", "5"]]
+        if "issue_id" in query:
+            return []
+        raise AssertionError(query)
+
+    def request(self, restored, path, query=None, accept="application/json", raw=False):
+        if path == "/api/healthz":
+            return 200, {}, {}
+        if path == "/api/v1/version":
+            return 200, {"version": "11.0.1"}, {}
+        assert restored.user and restored.user.startswith("restore-check-") and restored.password, "authenticated from here on"
+        if path == "/api/v1/user":
+            return 200, {"login": restored.user}, {}
+        if path == "/api/v1/repos/secret-owner/private-repo/commits":
+            assert query["sha"] == "main"
+            return 200, [{"sha": "e" * 40}], {"x-total-count": "7"}
+        if path == "/api/v1/repos/dev/empty-one":
+            return 200, {}, {}
+        if path == f"/secret-owner/private-repo.git/info/lfs/objects/{self.lfs_oid}":
+            return 200, self.lfs_body, {}
+        if path == "/attachments/uuid-release-1":
+            return 200, b"12345", {}
+        raise AssertionError(path)
+
+
+def checked(vm):
+    saved = (restore.run, restore.sql, restore.Restored.request)
+    restore.run, restore.sql = vm.run, vm.sql
+    restore.Restored.request = lambda self, *a, **k: vm.request(self, *a, **k)
+    inventory = {"night": "2026-12-21", "images": {"forgejo": "codeberg.org/forgejo/forgejo:11.0.1-rootless"}}
+    try:
+        with tempfile.TemporaryDirectory() as work:
+            code, out = quiet(restore.check, inventory, f"{work}/results.json")
+            return code, out, json.loads(Path(f"{work}/results.json").read_text())
+    finally:
+        restore.run, restore.sql, restore.Restored.request = saved
+
+
+def test_check():
+    vm = FakeVM()
+    code, out, results = checked(vm)
+    assert code == 0, out
+    for line in ("PASS started: healthz 200 (night 2026-12-21)", "PASS forgejo doctor check", "PASS the local administrator restored",
+                 "PASS a local account signs in", "PASS every repository of the database read from Git: 2 (1 with commits)",
+                 "PASS 1 repositories cloned over HTTP, git fsck clean, commit counts equal",
+                 "PASS LFS: 1 objects downloaded, sha256 and size equal", "PASS release assets: 1 downloaded, sizes equal",
+                 "PASS issue attachments: none in the database", "PASS SSH host keys in the restored data: 2",
+                 "NOTE 1 branch table entries behind Git", "RECOVERY repositories (Git): restored", "RECOVERY database (dump): restored",
+                 "RECOVERY LFS objects: restored", "RECOVERY SSH host keys: restored"):
+        assert line in out, (line, out)
+    assert results == {"repositories": [{"id": 11, "head": "e" * 40, "count": 7}, {"id": 12, "head": None, "count": None}]}
+    for secret in ("secret-owner", "private-repo", "empty-one"):
+        assert secret not in out and secret not in json.dumps(results), f"{secret} disclosed"
+    create = next(c for c in vm.commands if c[3:6] == ["forgejo", "admin", "user"])
+    assert "--admin" in create and create[create.index("--email") + 1].endswith("@restore.invalid"), "a throwaway account"
+    clone = next(c for c in vm.commands if "clone" in c)
+    assert clone[2].startswith("http.extraHeader=Authorization: Basic ") and "@" not in clone[-2].split("//", 1)[1].split("/")[0], \
+        "the password is a header, not in the URL"
+    # A corrupted LFS object and a failing doctor: FAIL lines, exit 1, the RECOVERY line says so.
+    vm = FakeVM()
+    vm.lfs_body = b"tampered"
+    vm.doctor = 1
+    code, out, _ = checked(vm)
+    assert code == 1 and "FAIL LFS" in out and "FAIL forgejo doctor" in out and "RECOVERY LFS objects: FAILED" in out, out
+    assert "RECOVERY database (dump): FAILED" in out
+
+
+def test_app_ini():
+    inventory = {"mounts": [{"clone": "data", "subpath": "config", "destination": "/etc/gitea"},
+                            {"clone": "data", "subpath": "", "destination": "/var/lib/gitea"}]}
+    with tempfile.TemporaryDirectory() as work:
+        (Path(work) / "data/config").mkdir(parents=True)
+        (Path(work) / "data/config/app.ini").write_text("[server]\n")
+        assert restore.app_ini(inventory, work) == "/etc/gitea/app.ini", "the longest mount wins"
+        (Path(work) / "data/custom/conf").mkdir(parents=True)
+        (Path(work) / "data/custom/conf/app.ini").write_text("[server]\n")
+        refused(restore.app_ini, inventory, work, expected="2 app.ini files")
+        (Path(work) / "data/config/app.ini").unlink()
+        assert restore.app_ini(inventory, work) == "/var/lib/gitea/custom/conf/app.ini"
+        refused(restore.app_ini, {"mounts": [{"clone": "data", "subpath": "config", "destination": "/etc/gitea"}]}, work,
+                expected="in no mount")
+
+
+def test_playbook_and_make():
+    text = (ROOT / "ansible/playbooks/restore-exercise-forgejo.yml").read_text()
+    plays = yaml.safe_load(text)
+    block = plays[0]["tasks"][0]["block"]
+    by_name = {task["name"]: task for task in block}
+    assert "rescue" in plays[0]["tasks"][0] and "always" in plays[0]["tasks"][0]
+    assert "inventory_hostname is match('^lab-disp-0[1-4]$')" in text and "is search('-rootless')" in text
+    network = next(t for n, t in by_name.items() if n.startswith("Create the internal network"))["ansible.builtin.shell"]
+    assert "docker network create --internal" in network and ".Internal" in network, "no route out of the VM"
+    assert not re.search(r"--publish|'-p'|\b-p\b", text), "nothing published on a port"
+    overrides = plays[0]["vars"]["forgejo_restore_overrides"]
+    for key, value in (("FORGEJO__database__HOST", "forgejo-restore-db:5432"), ("FORGEJO__mailer__ENABLED", "false"),
+                       ("FORGEJO__cron__ENABLED", "false"), ("FORGEJO__mirror__ENABLED", "false"), ("FORGEJO__actions__ENABLED", "false"),
+                       ("FORGEJO__cache__ADAPTER", "memory"), ("FORGEJO__session__PROVIDER", "memory"), ("FORGEJO__queue__TYPE", "channel"),
+                       ("FORGEJO__storage__STORAGE_TYPE", "local"), ("FORGEJO__lfs__STORAGE_TYPE", "local"),
+                       ("FORGEJO__attachment__STORAGE_TYPE", "local"), ("FORGEJO__server__DISABLE_SSH", "true")):
+        assert overrides[key] == value, key
+    env = next(t for n, t in by_name.items() if n == "Write Forgejo's environment")
+    assert env["ansible.builtin.copy"]["mode"] == "0600" and env.get("no_log") is True
+    assert "FORGEJO__database__PASSWD={{ forgejo_restore_db_password }}" in env["ansible.builtin.copy"]["content"]
+    for name, task in by_name.items():
+        if "forgejo_restore_db_password" in json.dumps(task):
+            assert task.get("no_log") is True, f"{name}: the throwaway password is never logged"
+    start = next(t for n, t in by_name.items() if n.startswith("Start Forgejo"))["ansible.builtin.command"]["argv"]
+    assert "'--env-file'" in start and "'--user', forgejo_restore_owner.stdout" in start and "PASSWD" not in start
+    restore_task = next(t for n, t in by_name.items() if n.startswith("Restore the dump"))["ansible.builtin.command"]["argv"]
+    assert "--no-owner --no-acl --exit-on-error" in restore_task[-1] and "pg_restore --list" in restore_task[-1]
+    assert "{{ forgejo_restore_root }}/nfs/dump:/dump:ro" in restore_task
+    mount = next(t for n, t in by_name.items() if n.startswith("Mount the clones"))["ansible.builtin.command"]["argv"]
+    assert "{{ 'ro' if item == 'dump' else 'rw' }},soft,timeo=600,retrans=2,nfsvers=4.1" in mount
+    owner = next(t for n, t in by_name.items() if n.startswith("Read the files' owner"))["ansible.builtin.shell"]
+    assert "0:*|*:0" in owner, "never as root"
+    removal = yaml.safe_load((ROOT / "ansible/playbooks/tasks/forgejo-restore-remove.yml").read_text())
+    names = [t["name"] for t in removal]
+    assert names.index("Remove the containers, their volumes and the network") < names.index("Unmount the clones") < names.index(
+        "Remove the check's files"), "never delete through a mounted clone"
+    assert "forgejo_restore_root == '/var/lib/forgejo-restore'" in removal[0]["ansible.builtin.assert"]["that"]
+    assert "docker rm --force --volumes forgejo-restore forgejo-restore-db" in removal[1]["ansible.builtin.shell"]
+
+    makefile = (ROOT / "Makefile").read_text()
+    recipe = makefile.split("\nforgejo-restore-exercise:", 1)[1].split("\n\n", 1)[0]
+    assert recipe.lstrip().startswith('@test "$(FORGEJO_RESTORE_APPROVED)" = yes'), "approval first"
+    assert "lab-disp-0[1-4]" in recipe and "TRUENAS_API_KEY FORGEJO_TOKEN" in recipe
+    assert recipe.index("$(FORGEJO_RESTORE) preflight") < recipe.index("trap cleanup EXIT") < recipe.index("prepare"), \
+        "leftovers refused before the cleanup is armed, the cleanup armed before anything is created"
+    assert "forgejo_restore_stop=true" in recipe and "$(FORGEJO_RESTORE) cleanup" in recipe and '$(FORGEJO_RESTORE) compare "$$res"' in recipe
+    cleanup = makefile.split("\nforgejo-restore-cleanup:", 1)[1].split("\n\n", 1)[0]
+    assert cleanup.lstrip().startswith('@test "$(FORGEJO_RESTORE_APPROVED)" = yes')
+    assert "run: make forgejo-backup-check" in (ROOT / ".forgejo/workflows/validate.yml").read_text()
+    source = (ROOT / "scripts/forgejo-restore.py").read_text()
+    assert set(re.findall(r'session\.call\("([a-z_.]+)"', source)) == {
+        "pool.snapshot.query", "app.query", "pool.dataset.query", "pool.dataset.create", "pool.snapshot.clone", "filesystem.setperm",
+        "sharing.nfs.query", "sharing.nfs.create", "sharing.nfs.delete", "pool.dataset.delete"}, "no other TrueNAS call"
+    assert '"recursive": False, "force": False' in source and "pool.snapshot.delete" not in source
+    live = source.split("def live_get(", 1)[1].split("\ndef ", 1)[0]
+    assert 'request("GET"' in live and not re.search(r'"(POST|PUT|PATCH|DELETE)"', source), "the live Forgejo is only read"
+
+
+def main():
+    test_storage_file()
+    test_guard()
+    test_prepare_and_cleanup()
+    test_compare()
+    test_check()
+    test_app_ini()
+    test_playbook_and_make()
+    print("PASS: Forgejo's restore exercise (#761): one night's copies cloned (the dump's clone alone given to uid 568), "
+          "exported to one disposable address, leftovers and an unmappable app refused; cleanup removes only the "
+          "exercise's shares and clones, never recursively; the check's lines and RECOVERY lines, ids, heads and counts "
+          "only; the live comparison read-only; an internal network, throwaway secrets, always removed; the Make targets "
+          "approval-gated and always cleaning up")
+
+
+if __name__ == "__main__":
+    main()

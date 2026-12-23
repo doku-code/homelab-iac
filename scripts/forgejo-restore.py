@@ -1,6 +1,474 @@
 #!/usr/bin/env python3
-"""The restore exercise of Forgejo (#761, make forgejo-restore-exercise): the replicas on backup-pool, never the live
-Forgejo. (Being written: the constants come first, tests/truenas-storage.py counts the exercise's parent.)"""
+"""The restore exercise of Forgejo (#761, make forgejo-restore-exercise): backup-pool's copies, never the live Forgejo.
+
+  forgejo-restore.py guard <dataset>...           refuses every dataset but the exercise's own
+  forgejo-restore.py preflight                    refuses when an earlier run left clones or shares
+  forgejo-restore.py prepare <vm-address> <out>   clones one night's copies on backup-pool, exports them to the
+                                                  disposable VM only, writes <out> (JSON) for the playbook
+  forgejo-restore.py check <inventory> <results>  on the disposable VM: the throwaway Forgejo, checked; <results>
+                                                  (JSON: repository ids, head commits and counts, nothing secret)
+  forgejo-restore.py compare <results>            on the controller: the restored heads against the live Forgejo
+                                                  (FORGEJO_TOKEN, read-only GET requests)
+  forgejo-restore.py cleanup                      removes the exercise's NFS shares and clones; nothing else
+  forgejo-restore.py app-ini <inventory> <root>   on the VM, as the files' owner: the path in the container of the
+                                                  one app.ini the data holds (<root>/data is the clone's mount)
+
+What it touches. On TrueNAS (TRUENAS_API_KEY): it creates backup-pool/forgejo-restore (quota 4 GiB, its comment the
+MARKER) and clones into it one night's copies, D (FORGEJO_RESTORE_DATE, YYYY-MM-DD, or the newest night all three
+hold): data and repos from the replicas' forgejo-daily-D_00-30 snapshots (services/truenas/storage.yaml, replications
+forgejo-data-to-backup-pool and forgejo-repos-to-backup-pool), dump from database-dump@forgejo-dump-daily-D_00-45,
+which holds the pg_dump written at 00:15 that night. The database is restored from that dump, the consistent copy;
+the replica of PostgreSQL's files (crash-consistent) is the fallback and is not rehearsed here. The dump's clone is
+given to uid 568 (filesystem.setperm on the clone only: the dump dataset and its snapshot stay root's 0700), so that
+root squashing can stay on. Each clone is exported by NFS to <vm-address> alone, no user mapped: data and repos read
+and write (Forgejo writes as it starts; the writes stay in the clone), dump read-only. No production export is
+widened. Live, it reads only the Forgejo app's container images and mount table (app.query): the same versions, the
+same layout. A clone pins its origin snapshot until the cleanup.
+
+cleanup deletes, one by one and never recursively, the NFS shares whose comment is the MARKER under
+/mnt/backup-pool/forgejo-restore/, each clone whose origin is a snapshot of its own source, then the parent when its
+comment is the MARKER. What is absent is skipped; anything else is reported and left alone.
+
+check (on the VM as root; standard library; docker): Forgejo and PostgreSQL as the playbook started them, on an
+internal Docker network (no route out: no webhook, mirror, mail or sign-in provider is reached), reached at the
+container's address. Checks, one line each: started (healthz) and its version; the database restored from the dump
+and Forgejo's own doctor; the local administrator restored (an active, local, administrator account); a throwaway
+local account signs in (basic authentication against the API: the restored password hashing and secrets work); every
+repository of the database answers with its default branch's head and commit count read from Git (the branch table
+is compared and a difference is reported apart: a push between the dump at 00:15 and the snapshots at 00:30 is in
+Git only); up to SAMPLES repositories cloned over HTTP and checked with git fsck, their counts equal; a sample of LFS
+objects (sha256 and size), of release assets and of issue attachments downloaded (size); SSH host keys present in the
+data. Then one RECOVERY line per kind of data. No name of a repository or account is printed: repositories by id.
+"""
+import base64
+import datetime
+import hashlib
+import json
+import os
+import re
+import shutil
+import subprocess
+import sys
+import tempfile
+import time
+import urllib.error
+import urllib.parse
+import urllib.request
+from pathlib import Path
+
+HERE = Path(__file__).resolve().parent
 POOL = "backup-pool"
+# services/truenas/storage.yaml (tests/forgejo-restore.py compares): the replicas and the dump's dataset.
+SOURCES = {"data": "backup-pool/backups/forgejo/fast-pool-apps-forgejo-data",
+           "repos": "backup-pool/backups/forgejo/tank-forgejo_repos",
+           "dump": "backup-pool/backups/forgejo/database-dump"}
+LIVE = {"data": "/mnt/fast-pool/apps/forgejo/data", "repos": "/mnt/tank/forgejo_repos"}   # what the app mounts
+SCHEMAS = {"data": "forgejo-daily-{}_00-30", "repos": "forgejo-daily-{}_00-30", "dump": "forgejo-dump-daily-{}_00-45"}
 PARENT = "backup-pool/forgejo-restore"
-PARENT_QUOTA = 4 * 1024 ** 3   # the clones' own writes only; backup-pool's promises stay under its 75 % (tests/truenas-storage.py)
+CLONES = {name: f"{PARENT}/{name}" for name in SOURCES}
+MARKER = "forgejo-restore-exercise (#761): throwaway, removed by make forgejo-restore-cleanup"
+PARENT_QUOTA = 4 * 1024 ** 3   # the clones' own writes only (Forgejo's start, sessions, migrations of the copy)
+APPS_UID = 568
+DATE = re.compile(r"\d{4}-\d{2}-\d{2}")
+DISPOSABLE = re.compile(r"192\.168\.0\.24[1-4]")
+SAMPLES = 3
+CLONE_LIMIT = 512 * 1024 ** 2   # a sampled clone's size at most (repository size, bytes)
+DUMP = "forgejo.dump"
+
+
+class Refused(Exception):
+    pass
+
+
+def die(message, code=1):
+    print(f"forgejo-restore: {message}", file=sys.stderr)
+    sys.exit(code)
+
+
+def guard(names):
+    """Only the exercise's own datasets: live data and the copies by name, then anything else."""
+    for name in names:
+        if name.startswith(("fast-pool", "tank", "backup-pool/backups")):
+            raise Refused(f"{name} is live data or a copy: the exercise only clones it")
+        if name not in (PARENT, *CLONES.values()):
+            raise Refused(f"{name} is not one of the exercise's datasets ({PARENT} and its three clones)")
+
+
+# --- controller: TrueNAS -------------------------------------------------------------------------------------------
+
+def pick(session, wanted=None):
+    """The night D whose three snapshots exist (the one asked for, or the newest): {name: snapshot name}, D."""
+    found = {}
+    for name, dataset in SOURCES.items():
+        found[name] = {s["snapshot_name"] for s in session.call("pool.snapshot.query", [["dataset", "=", dataset]],
+                                                                 {"select": ["dataset", "snapshot_name"]}) if s["dataset"] == dataset}
+    nights = set.intersection(*({m.group(1) for n in found[k] if (m := re.fullmatch(SCHEMAS[k].format(r"(\d{4}-\d{2}-\d{2})"), n))}
+                                for k in SOURCES))
+    if wanted:
+        if not DATE.fullmatch(wanted) or wanted not in nights:
+            raise Refused(f"FORGEJO_RESTORE_DATE {wanted}: not a night all three copies hold ({', '.join(sorted(nights)[-5:]) or 'none'})")
+        night = wanted
+    elif not nights:
+        raise Refused("no night with all three copies (forgejo-daily on both replicas, forgejo-dump-daily on the dump): have "
+                      "the replications and the dump run (make truenas-storage-plan, TrueNASReplicaStale, TrueNASDatabaseDumpStale)?")
+    else:
+        night = max(nights)
+    return {k: SCHEMAS[k].format(night) for k in SOURCES}, night
+
+
+def preflight(session):
+    present = {d["id"] for d in session.call("pool.dataset.query", [["id", "^", PARENT]], {"extra": {"flat": True, "properties": []}})}
+    if present & {PARENT, *CLONES.values()}:
+        raise Refused(f"{', '.join(sorted(present))} left from an earlier run: make forgejo-restore-cleanup FORGEJO_RESTORE_APPROVED=yes")
+    if [s for s in session.call("sharing.nfs.query") if s["path"].startswith(f"/mnt/{PARENT}")]:
+        raise Refused(f"NFS shares under /mnt/{PARENT} left from an earlier run: make forgejo-restore-cleanup FORGEJO_RESTORE_APPROVED=yes")
+
+
+def layout(session):
+    """The live app's images and the mounts of its Forgejo container mapped onto the clones: what the playbook runs."""
+    apps = session.call("app.query", [["name", "=", "forgejo"]])
+    if len(apps) != 1:
+        raise Refused("no TrueNAS app forgejo: the exercise takes its images and mounts from it")
+    workloads = apps[0].get("active_workloads") or {}
+    images = {c.get("service_name"): c.get("image") for c in workloads.get("container_details") or []}
+    if not images.get("forgejo") or not images.get("postgres"):
+        raise Refused(f"the app's containers are {sorted(k for k in images if k)}: forgejo and postgres expected, running")
+    for image in (images["forgejo"], images["postgres"]):
+        if not re.fullmatch(r"[a-z0-9.-]+(/[a-z0-9._-]+)+:[A-Za-z0-9._-]+(@sha256:[0-9a-f]{64})?|[a-z0-9._-]+:[A-Za-z0-9._-]+(@sha256:[0-9a-f]{64})?", image):
+            raise Refused(f"image {image!r}: not a name with a tag")
+    mounts = []
+    for volume in workloads.get("volumes") or []:
+        source, destination = str(volume.get("source") or ""), str(volume.get("destination") or "")
+        for name, live in LIVE.items():
+            if source == live or source.startswith(live + "/"):
+                if not re.fullmatch(r"/[A-Za-z0-9._/-]+", destination) or ".." in destination.split("/"):
+                    raise Refused(f"mount destination {destination!r}: not a plain absolute path")
+                mounts.append({"clone": name, "subpath": source[len(live):].lstrip("/"), "destination": destination})
+    if {m["clone"] for m in mounts} != {"data", "repos"}:
+        raise Refused(f"the app mounts {sorted({m['clone'] for m in mounts})} of {sorted(LIVE)}: the exercise maps both")
+    if any(m["destination"] in ("/", "/etc", "/usr", "/bin") for m in mounts):
+        raise Refused("a mount over a system directory")
+    return {"forgejo": images["forgejo"], "postgres": images["postgres"]}, sorted(mounts, key=lambda m: m["destination"])
+
+
+def prepare(session, address, wanted=None, wait=None):
+    if not DISPOSABLE.fullmatch(address):
+        raise Refused(f"{address}: the clones are exported to a disposable VM (lab-disp-01..04, 192.168.0.241-244) only")
+    preflight(session)
+    images, mounts = layout(session)
+    snapshots, night = pick(session, wanted)
+    guard([PARENT, *CLONES.values()])
+    session.call("pool.dataset.create", {"name": PARENT, "type": "FILESYSTEM", "quota": PARENT_QUOTA, "comments": MARKER})
+    print(f"{PARENT}: created (quota 4 GiB)")
+    for name, clone in CLONES.items():
+        session.call("pool.snapshot.clone", {"snapshot": f"{SOURCES[name]}@{snapshots[name]}", "dataset_dst": clone,
+                                             "dataset_properties": {"readonly": "off"}})
+        print(f"{clone}: cloned from {SOURCES[name]}@{snapshots[name]}")
+    guard([CLONES["dump"]])
+    job = session.call("filesystem.setperm", {"path": f"/mnt/{CLONES['dump']}", "uid": APPS_UID, "gid": APPS_UID, "mode": "700",
+                                              "options": {"recursive": True, "traverse": False, "stripacl": False}})
+    (wait or (lambda s, j, what, minutes: None))(session, job, f"the owner of /mnt/{CLONES['dump']}", 5)
+    print(f"/mnt/{CLONES['dump']}: given to uid {APPS_UID} (the clone only)")
+    for name, clone in CLONES.items():
+        session.call("sharing.nfs.create", {"path": f"/mnt/{clone}", "hosts": [address], "networks": [], "ro": name == "dump",
+                                            "maproot_user": None, "maproot_group": None, "mapall_user": None,
+                                            "mapall_group": None, "comment": MARKER, "enabled": True})
+        print(f"/mnt/{clone}: exported to {address} only ({'read-only' if name == 'dump' else 'read and write'})")
+    return {"night": night, "snapshots": snapshots, "paths": {k: f"/mnt/{v}" for k, v in CLONES.items()}, "nas": "192.168.0.13",
+            "images": images, "mounts": mounts}
+
+
+def cleanup(session):
+    leftover = 0
+    for share in session.call("sharing.nfs.query"):
+        if share["path"] == f"/mnt/{PARENT}" or share["path"].startswith(f"/mnt/{PARENT}/"):
+            if share.get("comment") != MARKER:
+                print(f"nfs {share['path']}: not the exercise's (comment differs): left alone")
+                leftover = 1
+                continue
+            session.call("sharing.nfs.delete", share["id"])
+            print(f"nfs {share['path']}: removed")
+    datasets = {d["id"]: d for d in session.call("pool.dataset.query", [["id", "^", PARENT]],
+                                                  {"extra": {"flat": True, "properties": ["origin", "comments"]}})}
+    for name, clone in CLONES.items():
+        if clone not in datasets:
+            continue
+        origin = (datasets[clone].get("origin") or {}).get("value") or ""
+        if not origin.startswith(f"{SOURCES[name]}@"):
+            print(f"{clone}: its origin is {origin or 'none'}, not a snapshot of {SOURCES[name]}: left alone")
+            leftover = 1
+            continue
+        guard([clone])
+        session.call("pool.dataset.delete", clone, {"recursive": False, "force": False})
+        print(f"{clone}: removed (a clone of {origin}; the snapshot itself stays)")
+    others = sorted(d for d in datasets if d.startswith(PARENT + "/") and d not in CLONES.values())
+    for name in others:
+        print(f"{name}: not one of the exercise's clones: left alone")
+        leftover = 1
+    if PARENT in datasets:
+        entry = datasets[PARENT]
+        comment = entry.get("comments") or (entry.get("user_properties") or {}).get("comments") or {}
+        comment = comment.get("value") if isinstance(comment, dict) else comment
+        if comment != MARKER or others or leftover:
+            print(f"{PARENT}: kept ({'not the exercise' if comment != MARKER else 'something is left under it'})")
+            return 1
+        guard([PARENT])
+        session.call("pool.dataset.delete", PARENT, {"recursive": False, "force": False})
+        print(f"{PARENT}: removed")
+    return leftover
+
+
+# --- controller: the live comparison --------------------------------------------------------------------------------
+
+def live_get(url, token, path, query=None):
+    """(status, JSON or None, headers) of one GET to the live Forgejo; the token unredirected, never printed."""
+    sys.path.insert(0, str(HERE))
+    import http_json
+    full = f"{url}/api/v1{path}" + (f"?{urllib.parse.urlencode(query)}" if query else "")
+    answer = http_json.request("GET", full, auth=f"token {token}", via=http_json.opener("same-origin"), timeout=60,
+                               headers={"User-Agent": "homelab-iac forgejo-restore"})
+    headers = {k.lower(): v for k, v in (answer.headers or {}).items()}
+    return answer.status, (answer.json(invalid="raise") if answer.status < 400 else None), headers
+
+
+def compare(results, get):
+    """Each restored default-branch head against the live repository of the same id: present, and the same count of
+    commits up to it. Absent live (deleted, or force-pushed since the night) is reported apart; a different count of a
+    present head fails. Returns 0 or 1."""
+    present = equal = 0
+    absent, differ = [], []
+    for repo in results["repositories"]:
+        if not repo.get("head"):
+            continue
+        status, live, _ = get(f"/repositories/{int(repo['id'])}")
+        if status != 200:
+            absent.append(f"#{repo['id']} (repository HTTP {status})")
+            continue
+        owner, name = urllib.parse.quote(live["owner"]["login"], safe=""), urllib.parse.quote(live["name"], safe="")
+        status, _, _ = get(f"/repos/{owner}/{name}/git/commits/{repo['head']}", {"stat": "false", "verification": "false", "files": "false"})
+        if status != 200:
+            absent.append(f"#{repo['id']} (head HTTP {status})")
+            continue
+        present += 1
+        status, _, headers = get(f"/repos/{owner}/{name}/commits", {"sha": repo["head"], "limit": 1, "stat": "false",
+                                                                    "verification": "false", "files": "false"})
+        count = headers.get("x-total-count")
+        if status == 200 and str(count) == str(repo["count"]):
+            equal += 1
+        else:
+            differ.append(f"#{repo['id']} (restored {repo['count']}, live {count if status == 200 else f'HTTP {status}'})")
+    print(f"{'PASS' if not differ else 'FAIL'} live comparison: {present} restored heads present live, {equal} with the "
+          f"same commit count{'; different: ' + ', '.join(differ) if differ else ''}")
+    if absent:
+        print(f"NOTE live comparison: {len(absent)} restored heads not live (deleted or force-pushed since the night): "
+              + ", ".join(absent[:20]))
+    return 1 if differ or not present else 0
+
+
+# --- the VM: the check -----------------------------------------------------------------------------------------------
+
+def run(argv, input_=None, check=True, timeout=600):
+    result = subprocess.run(argv, input=input_, capture_output=True, text=True, timeout=timeout)
+    if check and result.returncode != 0:
+        raise RuntimeError(f"{argv[0]} {argv[1] if len(argv) > 1 else ''}: exit {result.returncode}: {result.stderr.strip()[-400:]}")
+    return result
+
+
+class Restored:
+    """The throwaway Forgejo at its container address, with basic authentication as the throwaway account."""
+
+    def __init__(self, url, user=None, password=None):
+        self.url, self.user, self.password = url.rstrip("/"), user, password
+
+    def request(self, path, query=None, accept="application/json", raw=False):
+        req = urllib.request.Request(self.url + path + (f"?{urllib.parse.urlencode(query)}" if query else ""),
+                                     headers={"Accept": accept})
+        if self.user:
+            token = base64.b64encode(f"{self.user}:{self.password}".encode()).decode()
+            req.add_unredirected_header("Authorization", f"Basic {token}")
+        try:
+            with urllib.request.build_opener(urllib.request.ProxyHandler({})).open(req, timeout=120) as answer:
+                body = answer.read()
+                return answer.status, (body if raw else json.loads(body or b"null")), {k.lower(): v for k, v in answer.headers.items()}
+        except urllib.error.HTTPError as error:
+            return error.code, None, {}
+
+
+def sql(container, query):
+    """Rows of one query in the restored database (psql in its container, unaligned, tab-separated)."""
+    out = run(["docker", "exec", container, "psql", "-U", "forgejo", "-d", "forgejo", "-At", "-F", "\t", "-v", "ON_ERROR_STOP=1",
+               "-c", query]).stdout
+    return [line.split("\t") for line in out.splitlines() if line]
+
+
+def check(inventory, results_path, names=("forgejo-restore", "forgejo-restore-db")):
+    app, db = names
+    lines, failed = [], []
+
+    def report(ok, text):
+        lines.append(f"{'PASS' if ok else 'FAIL'} {text}")
+        print(lines[-1], flush=True)
+        if not ok:
+            failed.append(text)
+    address = run(["docker", "inspect", "-f", "{{range .NetworkSettings.Networks}}{{.IPAddress}}{{end}}", app]).stdout.strip()
+    anonymous = Restored(f"http://{address}:3000")
+    deadline = time.time() + 900
+    status = None
+    while time.time() < deadline:
+        try:
+            status, _, _ = anonymous.request("/api/healthz")
+        except OSError:
+            status = None
+        if status == 200:
+            break
+        time.sleep(10)
+    report(status == 200, f"started: healthz {status} (night {inventory['night']})")
+    if status != 200:
+        return finish(lines, failed, results_path, [])
+    _, version, _ = anonymous.request("/api/v1/version")
+    print(f"NOTE version {(version or {}).get('version')} (image {inventory['images']['forgejo']})")
+    doctor = run(["docker", "exec", app, "forgejo", "doctor", "check"], check=False, timeout=1800)
+    report(doctor.returncode == 0, "forgejo doctor check (the default checks) on the restored database and data")
+    admins = sql(db, 'SELECT count(*) FROM "user" WHERE is_admin AND is_active AND type = 0 AND login_type IN (0, 1)')
+    report(int(admins[0][0]) >= 1, f"the local administrator restored ({admins[0][0]} active local administrator accounts)")
+    # os.urandom, not the secrets module: scripts/ holds a secrets.py of its own (the store's client).
+    user, password = f"restore-check-{os.urandom(4).hex()}", base64.urlsafe_b64encode(os.urandom(18)).decode()
+    run(["docker", "exec", app, "forgejo", "admin", "user", "create", "--username", user, "--email", f"{user}@restore.invalid",
+         "--password", password, "--admin", "--must-change-password=false"])
+    api = Restored(anonymous.url, user, password)
+    status, me, _ = api.request("/api/v1/user")
+    report(status == 200 and (me or {}).get("login") == user, f"a local account signs in (basic authentication, HTTP {status})")
+    if status != 200:
+        return finish(lines, failed, results_path, [])
+    rows = sql(db, "SELECT r.id, u.name, r.name, r.default_branch, r.is_empty, r.is_mirror, r.size, coalesce(b.commit_id, '') "
+                   "FROM repository r JOIN \"user\" u ON u.id = r.owner_id LEFT JOIN branch b ON b.repo_id = r.id AND "
+                   "b.name = r.default_branch AND NOT b.is_deleted ORDER BY r.id")
+    repositories, broken, behind = [], [], 0
+    for rid, owner, name, branch, empty, mirror, size, recorded in rows:
+        entry = {"id": int(rid), "mirror": mirror == "t", "size": int(size or 0), "head": None, "count": None}
+        repositories.append(entry)
+        path = f"/api/v1/repos/{urllib.parse.quote(owner, safe='')}/{urllib.parse.quote(name, safe='')}"
+        if empty == "t":
+            status, _, _ = api.request(path)
+            if status != 200:
+                broken.append(f"#{rid} (HTTP {status})")
+            continue
+        status, commits, headers = api.request(f"{path}/commits", {"sha": branch, "limit": 1, "stat": "false",
+                                                                  "verification": "false", "files": "false"})
+        if status != 200 or not commits:
+            broken.append(f"#{rid} (HTTP {status})")
+            continue
+        entry.update(head=commits[0]["sha"], count=int(headers.get("x-total-count") or 0), path=path, owner=owner, name=name)
+        behind += bool(recorded) and recorded != entry["head"]
+    report(not broken and repositories, f"every repository of the database read from Git: {len(repositories)} "
+           f"({sum(1 for r in repositories if r['head'])} with commits){'; unreadable: ' + ', '.join(broken[:20]) if broken else ''}")
+    print(f"NOTE {behind} branch table entries behind Git (pushed between the dump at 00:15 and the snapshots at 00:30)")
+    sampled = sorted((r for r in repositories if r["head"] and not r["mirror"] and r["size"] <= CLONE_LIMIT),
+                     key=lambda r: -r["size"])[:SAMPLES]
+    clone_failures = []
+    for repo in sampled:
+        with tempfile.TemporaryDirectory(prefix="forgejo-restore-") as work:
+            header = "Authorization: Basic " + base64.b64encode(f"{user}:{password}".encode()).decode()
+            url = f"{api.url}/{urllib.parse.quote(repo['owner'], safe='')}/{urllib.parse.quote(repo['name'], safe='')}.git"
+            done = run(["git", "-c", f"http.extraHeader={header}", "clone", "--quiet", "--mirror", url, f"{work}/r.git"], check=False, timeout=1800)
+            fsck = run(["git", "-C", f"{work}/r.git", "fsck", "--no-dangling", "--no-progress"], check=False, timeout=1800) if done.returncode == 0 else done
+            count = run(["git", "-C", f"{work}/r.git", "rev-list", "--count", repo["head"]], check=False) if fsck.returncode == 0 else fsck
+            if count.returncode != 0 or int(count.stdout.strip() or -1) != repo["count"]:
+                clone_failures.append(f"#{repo['id']}")
+    report(sampled and not clone_failures, f"{len(sampled)} repositories cloned over HTTP, git fsck clean, commit counts equal"
+           f"{'; failed: ' + ', '.join(clone_failures) if clone_failures else ''}")
+    lfs = sql(db, "SELECT m.oid, m.size, u.name, r.name FROM lfs_meta_object m JOIN repository r ON r.id = m.repository_id "
+                  "JOIN \"user\" u ON u.id = r.owner_id ORDER BY m.size LIMIT 3")
+    bad = []
+    for oid, size, owner, name in lfs:
+        status, body, _ = api.request(f"/{urllib.parse.quote(owner, safe='')}/{urllib.parse.quote(name, safe='')}.git/info/lfs/objects/{oid}",
+                                      accept="application/octet-stream", raw=True)
+        if status != 200 or len(body) != int(size) or hashlib.sha256(body).hexdigest() != oid:
+            bad.append(oid[:12])
+    report(not bad, f"LFS: {len(lfs)} objects downloaded, sha256 and size equal" if lfs else "LFS: none in the database")
+    for label, where in (("release assets", "release_id <> 0"), ("issue attachments", "issue_id <> 0")):
+        found = sql(db, f"SELECT uuid, size FROM attachment WHERE {where} ORDER BY size LIMIT 2")
+        bad = []
+        for uuid, size in found:
+            status, body, _ = api.request(f"/attachments/{uuid}", accept="application/octet-stream", raw=True)
+            if status != 200 or len(body) != int(size):
+                bad.append(uuid[:8])
+        report(not bad, f"{label}: {len(found)} downloaded, sizes equal" if found else f"{label}: none in the database")
+    keys = run(["docker", "exec", app, "sh", "-c", "find / -xdev \\( -path /proc -o -path /sys \\) -prune -o -type f "
+                "\\( -name '*.rsa' -o -name '*.ed25519' -o -name '*.ecdsa' -o -name 'ssh_host_*_key' \\) -size +0 -print 2>/dev/null "
+                "| grep -c ssh"], check=False).stdout.strip()
+    report(keys.isdigit() and int(keys) > 0, f"SSH host keys in the restored data: {keys or 0}")
+    return finish(lines, failed, results_path, repositories)
+
+
+def finish(lines, failed, results_path, repositories):
+    kinds = (("repositories (Git)", "every repository of the database", "cloned over HTTP"),
+             ("database (dump)", "started", "doctor"),
+             ("accounts and sign-in", "local administrator", "signs in"),
+             ("LFS objects", "LFS:",), ("release assets", "release assets"), ("issue attachments", "issue attachments"),
+             ("SSH host keys", "SSH host keys"))
+    for kind, *needles in kinds:
+        relevant = [l for l in lines if any(n in l for n in needles)]
+        state = "restored" if relevant and all(l.startswith("PASS") for l in relevant) else "NOT shown" if not relevant else "FAILED"
+        print(f"RECOVERY {kind}: {state}")
+    Path(results_path).write_text(json.dumps({"repositories": [{k: r[k] for k in ("id", "head", "count")} for r in repositories]}) + "\n")
+    return 1 if failed else 0
+
+
+def app_ini(inventory, root):
+    """The container path of the one app.ini under the mounted data clone, through the app's mount table."""
+    data = Path(root) / "data"
+    found = [p for p in data.rglob("app.ini") if p.is_file() and len(p.relative_to(data).parts) <= 5]
+    if len(found) != 1:
+        raise Refused(f"{len(found)} app.ini files in the data copy: exactly one expected")
+    relative = found[0].relative_to(data).as_posix()
+    for mount in sorted(inventory["mounts"], key=lambda m: -len(m["subpath"])):
+        if mount["clone"] == "data" and (not mount["subpath"] or relative.startswith(mount["subpath"] + "/")):
+            return f"{mount['destination']}/{relative[len(mount['subpath']):].lstrip('/')}"
+    raise Refused(f"app.ini at {relative} of the data copy is in no mount of the app's container")
+
+
+def main(argv):
+    try:
+        if argv[:1] == ["app-ini"] and len(argv) == 3:
+            print(app_ini(json.loads(Path(argv[1]).read_text()), argv[2]))
+            return 0
+        if argv[:1] == ["guard"] and len(argv) > 1:
+            guard(argv[1:])
+            return 0
+        if argv[:1] == ["check"] and len(argv) == 3:
+            return check(json.loads(Path(argv[1]).read_text()), argv[2])
+        if argv[:1] == ["compare"] and len(argv) == 2:
+            import yaml
+            token = os.environ.get("FORGEJO_TOKEN") or die("set FORGEJO_TOKEN (read-only: read:repository, as for make forgejo-inventory)")
+            url = str(yaml.safe_load((HERE.parent / "services/forgejo/external-wiki.yaml").read_text())["forgejo"]).rstrip("/")
+            if not re.fullmatch(r"https://[a-z0-9.-]+", url):
+                die("services/forgejo/external-wiki.yaml: forgejo is not an https origin")
+            return compare(json.loads(Path(argv[1]).read_text()), lambda path, query=None: live_get(url, token, path, query))
+        if argv[:1] in (["prepare"], ["cleanup"], ["preflight"]) and len(argv) in (1, 3):
+            import truenas_session   # the controller only
+            session = truenas_session.connect(die)
+            try:
+                if argv == ["cleanup"]:
+                    return cleanup(session)
+                if argv == ["preflight"]:
+                    preflight(session)
+                    return 0
+                if argv[0] == "prepare" and len(argv) == 3:
+                    result = prepare(session, argv[1], os.environ.get("FORGEJO_RESTORE_DATE") or None,
+                                     lambda s, job, what, minutes: truenas_session.wait(s, job, what, minutes, die))
+                    out = Path(argv[2])
+                    out.parent.mkdir(parents=True, exist_ok=True)
+                    out.write_text(json.dumps(result, indent=1) + "\n")
+                    print(f"{out}: night {result['night']}, images {result['images']['forgejo']}, {result['images']['postgres']}")
+                    return 0
+            finally:
+                session.close()
+    except Refused as error:
+        die(str(error))
+    die("usage: forgejo-restore.py guard <dataset>... | preflight | prepare <vm-address> <out> | check <inventory> <results>"
+        " | compare <results> | cleanup | app-ini <inventory> <root>", 2)
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))
