@@ -587,6 +587,11 @@ components:
   file: ansible/vars/media.yml
   pin: 'prowlarr: "(?P<version>[^"]+)"'
   dep: Prowlarr/Prowlarr
+- component: FlareSolverr
+  runs: LXC media
+  file: ansible/vars/media.yml
+  pin: 'flaresolverr: "(?P<version>[^"]+)"'
+  dep: FlareSolverr/FlareSolverr
 # --- CI and merge-gate tools (workflow, gate, worker role) -----------------------------------------------------
 - component: gitleaks
   runs: CI, merge gate

@@ -4,11 +4,12 @@ proxmox_endpoint = "https://192.168.0.10:8006/"
 
 # One container per service. Memory is a ceiling, not a reservation: pve-infra has 7.6 GiB in all.
 containers = {
-  jellyfin = { vm_id = 381, ipv4 = "192.168.0.81/24", cores = 4, memory = 3072, swap = 1024, disk_gb = 32 } # metadata and transcoding cache
-  seerr    = { vm_id = 382, ipv4 = "192.168.0.82/24", cores = 2, memory = 2048, swap = 3072, disk_gb = 12 } # built from source: the swap is for the build
-  radarr   = { vm_id = 383, ipv4 = "192.168.0.83/24", cores = 2, memory = 1024, swap = 512, disk_gb = 8 }
-  sonarr   = { vm_id = 384, ipv4 = "192.168.0.84/24", cores = 2, memory = 1024, swap = 512, disk_gb = 8 }
-  prowlarr = { vm_id = 385, ipv4 = "192.168.0.85/24", cores = 1, memory = 768, swap = 512, disk_gb = 6 }
+  jellyfin     = { vm_id = 381, ipv4 = "192.168.0.81/24", cores = 4, memory = 3072, swap = 1024, disk_gb = 32 } # metadata and transcoding cache
+  seerr        = { vm_id = 382, ipv4 = "192.168.0.82/24", cores = 2, memory = 2048, swap = 3072, disk_gb = 12 } # built from source: the swap is for the build
+  radarr       = { vm_id = 383, ipv4 = "192.168.0.83/24", cores = 2, memory = 1024, swap = 512, disk_gb = 8 }
+  sonarr       = { vm_id = 384, ipv4 = "192.168.0.84/24", cores = 2, memory = 1024, swap = 512, disk_gb = 8 }
+  prowlarr     = { vm_id = 385, ipv4 = "192.168.0.85/24", cores = 1, memory = 768, swap = 512, disk_gb = 6 }
+  flaresolverr = { vm_id = 386, ipv4 = "192.168.0.86/24", cores = 2, memory = 1024, swap = 1024, disk_gb = 6 } # Prowlarr's helper (#601): one Chromium per request
 }
 
 template = {

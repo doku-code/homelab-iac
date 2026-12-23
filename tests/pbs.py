@@ -1112,7 +1112,7 @@ def coverage():
     """Every guest of the cluster once: in a job or excluded with a reason; the Windows VMs excluded."""
     listed = [g for job in JOBS["jobs"] for g in job["guests"]] + JOBS["excluded"]
     vmids = [g["vmid"] for g in listed]
-    assert len(vmids) == len(set(vmids)) == 32, len(vmids)
+    assert len(vmids) == len(set(vmids)) == 33, len(vmids)
     windows = {g["vmid"] for g in JOBS["excluded"] if g["name"].startswith(("w10-", "w11-"))}
     assert windows == {501, 502, 700, 701} and sum(g["gib"] for g in JOBS["excluded"] if g["vmid"] in windows) == 788
     assert all(g.get("reason") for g in JOBS["excluded"]) and all(g.get("why") for job in JOBS["jobs"] for g in job["guests"])
@@ -1120,6 +1120,7 @@ def coverage():
     # Recovery-critical (ADR-020, ADR-015) and management guests every night.
     assert {100, 308, 309, 354, 355, 361, 362, 363, 370, 371, 372, 373} <= daily and JOBS["jobs"][0]["schedule"] == "01:30"
     assert {g["vmid"] for g in JOBS["jobs"][1]["guests"]} == {381, 382, 383, 384, 385}, "the media containers"
+    assert 386 in {g["vmid"] for g in JOBS["excluded"]}, "FlareSolverr (#601) holds no data"
     assert round(sum(g["gib"] + g.get("data_gib", 0) for g in JOBS["jobs"][0]["guests"]), 1) == 937.2
 
 

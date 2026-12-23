@@ -4,7 +4,7 @@
     that:
       - media_service in media_ports
       - media_versions[media_service] is defined
-      - media_service == 'jellyfin' or (media_api_keys[media_service] | length >= 32 and media_database_passwords[media_service] | length >= 20)
+      - media_service in ['jellyfin', 'flaresolverr'] or (media_api_keys[media_service] | length >= 32 and media_database_passwords[media_service] | length >= 20)
     fail_msg: "Unknown service, no pinned version, or secrets missing (store paths /media and /postgresql)"
     quiet: true
   no_log: true

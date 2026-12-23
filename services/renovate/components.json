@@ -1285,6 +1285,22 @@
   },
   {
    "app": null,
+   "class": null,
+   "component": "FlareSolverr",
+   "constraint": false,
+   "deps": [
+    "FlareSolverr/FlareSolverr"
+   ],
+   "desired": "3.5.2",
+   "files": [
+    "ansible/vars/media.yml"
+   ],
+   "id": "flaresolverr",
+   "image": null,
+   "risk": "ordinary"
+  },
+  {
+   "app": null,
    "class": "missing coverage",
    "component": "gitleaks",
    "constraint": false,

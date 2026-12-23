@@ -23,7 +23,10 @@ ROLE = ROOT / "ansible/roles/media_service"
 SECRETS = {name: f"synthetic-{name.lower()}-" + "x" * 32 for name in (
     "MEDIA_ADMIN_PASSWORD", "RADARR_API_KEY", "SONARR_API_KEY", "PROWLARR_API_KEY", "SEERR_API_KEY",
     "PG_APP_SEERR_PASSWORD", "PG_APP_RADARR_PASSWORD", "PG_APP_SONARR_PASSWORD", "PG_APP_PROWLARR_PASSWORD")}
-SERVICES = {"jellyfin": "192.168.0.81", "seerr": "192.168.0.82", "radarr": "192.168.0.83", "sonarr": "192.168.0.84", "prowlarr": "192.168.0.85"}
+SERVICES = {"jellyfin": "192.168.0.81", "seerr": "192.168.0.82", "radarr": "192.168.0.83", "sonarr": "192.168.0.84", "prowlarr": "192.168.0.85",
+            "flaresolverr": "192.168.0.86"}
+# Prowlarr's helper (#601): internal only, no route, no database.
+ROUTED = {name: address for name, address in SERVICES.items() if name != "flaresolverr"}
 VARS = yaml.safe_load((ROOT / "ansible/vars/media.yml").read_text())
 DEFAULTS = (ROLE / "defaults/main.yml").read_text()
 
@@ -48,10 +51,10 @@ def render(template, service):
 
 def test_pinned_native_installs():
     assert set(VARS["media_versions"]) == set(SERVICES) | {"node"}
-    assert set(VARS["media_checksums"]) == {"seerr", "node", "radarr", "sonarr", "prowlarr"}, "every download has its checksum"
+    assert set(VARS["media_checksums"]) == {"seerr", "node", "radarr", "sonarr", "prowlarr", "flaresolverr"}, "every download has its checksum"
     assert all(re.fullmatch(r"[0-9a-f]{64}", value) for value in VARS["media_checksums"].values())
     assert not any("latest" in str(value) for value in VARS["media_versions"].values())
-    tasks = {name: (ROLE / f"tasks/{name}.yml").read_text() for name in ("arr", "jellyfin", "seerr")}
+    tasks = {name: (ROLE / f"tasks/{name}.yml").read_text() for name in ("arr", "jellyfin", "seerr", "flaresolverr")}
     # Seerr compares the tag built into the page with the one the server reports: both come from the pinned version.
     assert 'export COMMIT_TAG="{{ media_versions.seerr }}"' in tasks["seerr"], "the build bakes the version as its tag"
     assert 'dest: "/opt/seerr-{{ media_versions.seerr }}/committag.json"' in tasks["seerr"] and \
@@ -90,15 +93,21 @@ def test_settings_and_secrets():
 
 
 def test_firewall():
-    lan, tools = "192.168.0.0/24", {"radarr": 7878, "sonarr": 8989, "prowlarr": 9696}
+    lan, tools = "192.168.0.0/24", {"radarr": 7878, "sonarr": 8989, "prowlarr": 9696, "flaresolverr": 8191}
     for name, port in {"jellyfin": 8096, "seerr": 5055}.items():
         text = render("firewall.nft.j2", name)
         assert "policy drop" in text and f"ip saddr {lan} tcp dport {port} accept" in text, "their own sign-in, for the LAN"
+    nodes_and_workstations = {"192.168.0.40/29", "192.168.0.48/31", "192.168.0.39/32", "192.168.0.30/32"}
     for name, port in tools.items():
         text = render("firewall.nft.j2", name)
         (rule,) = [line for line in text.splitlines() if f"tcp dport {port} accept" in line]
         sources = set(re.search(r"\{ (.+) \}", rule).group(1).split(", "))
-        assert sources == {"192.168.0.40/29", "192.168.0.48/31", "192.168.0.39/32", "192.168.0.30/32"} | {f"{a}/32" for a in SERVICES.values()}, sources
+        if name == "flaresolverr":
+            # #601 review 1: an unauthenticated browser that fetches any address: Prowlarr, the workstation, the nodes.
+            assert sources == nodes_and_workstations | {f"{SERVICES['prowlarr']}/32"}, sources
+        else:
+            assert sources == nodes_and_workstations | {f"{a}/32" for a in ROUTED.values()}, sources
+            assert f"{SERVICES['flaresolverr']}/32" not in sources, "no other container admits FlareSolverr's"
         assert lan not in rule, "the tools answer Traefik (after Authentik), each other and the workstation only"
         assert all(s.endswith("/32") for s in sources - {"192.168.0.40/29", "192.168.0.48/31"}), "one host each"
         assert f"ip saddr {lan} tcp dport 22 accept" in text and "8080" not in text
@@ -383,7 +392,7 @@ def test_databases_routes_and_names():
     assert all(name in names for name in ("seerr", "radarr_log", "sonarr_log", "prowlarr_log")) and "jellyfin" not in names
     documents = list(yaml.safe_load_all((ROOT / "services/media/access.yaml").read_text()))
     slices = {d["metadata"]["name"]: d["endpoints"][0]["addresses"] for d in documents if d["kind"] == "EndpointSlice"}
-    assert slices == {name: [address] for name, address in SERVICES.items()}, slices
+    assert slices == {name: [address] for name, address in ROUTED.items()}, slices
     assert not any("qbittorrent" in json.dumps(d) for d in documents), "qBittorrent has no route here"
     routes = [route for d in documents if d["kind"] == "IngressRoute" for route in d["spec"]["routes"]]
     assert all({"name": "admin-lan"} in route["middlewares"] for route in routes), "LAN only"
@@ -395,6 +404,91 @@ def test_databases_routes_and_names():
     # Jellyfin and Seerr have their own sign-in and answer the edge proxy pair (ADR-020); the tools stay behind Authentik in k3s.
     assert all(f"domain: {name}.doku-lab.net, answer: 192.168.0.21" in dns for name in ("jellyfin", "seerr"))
     assert "domain: media.doku-lab.net, answer: 192.168.0.45" in dns
+
+
+def test_flaresolverr():
+    """#601: Prowlarr's helper against Cloudflare's check, one more container of the same pattern: the pinned release
+    archive with its checksum, the bundled browser's libraries checked before the start, no secret, internal only
+    (no name, no route, no card, no sign-in), probed from the cluster, outside the backups (no data)."""
+    tfvars = (ROOT / "terraform/stacks/media/terraform.tfvars.example").read_text()
+    assert 'flaresolverr = { vm_id = 386, ipv4 = "192.168.0.86/24"' in tfvars
+    assert '"flaresolverr"], name)' in (ROOT / "terraform/stacks/media/variables.tf").read_text()
+    assert "flaresolverr" in (ROOT / "terraform/stacks/media/tests/media.tftest.hcl").read_text()
+    media_vars = (ROOT / "ansible/vars/media.yml").read_text()
+    assert "# renovate: datasource=github-releases depName=FlareSolverr/FlareSolverr extractVersion=^v(?<version>.+)$\n  flaresolverr: " in media_vars
+    defaults = yaml.safe_load(DEFAULTS)
+    assert defaults["media_ports"]["flaresolverr"] == 8191 and defaults["media_flaresolverr_settings"]["PORT"] == "8191"
+    assert defaults["media_flaresolverr_url"].startswith("https://github.com/FlareSolverr/FlareSolverr/releases/download/v{{ media_versions.flaresolverr }}/")
+    assert "xvfb" in defaults["media_flaresolverr_packages"], "it draws into Xvfb on Linux even when headless"
+    assert "flaresolverr" not in defaults["media_api_keys"] and "flaresolverr" not in defaults["media_database_passwords"]
+    assert "flaresolverr" not in defaults["media_open_services"], "not for the LAN"
+    main = (ROLE / "tasks/main.yml").read_text()
+    assert "media_service in ['jellyfin', 'flaresolverr'] or (media_api_keys" in main, "no secret asked of it"
+    tasks = yaml.safe_load((ROLE / "tasks/flaresolverr.yml").read_text())
+    by_name = {t["name"]: t for t in tasks}
+    names = [t["name"] for t in tasks]
+    assert names.index("Check the bundled browser finds every library it links") < names.index("Start the service")
+    ldd = by_name["Check the bundled browser finds every library it links"]
+    assert ldd["ansible.builtin.command"]["argv"][0] == "ldd" and "'not found' in" in ldd["failed_when"]
+    # #601 review 1: exactly one browser asserted before ldd reads the first; the archive removed after unpacking,
+    # downloaded only for a version not yet unpacked; the other versions pruned after the service restarted.
+    one = by_name["Check there is exactly one bundled browser"]["ansible.builtin.assert"]
+    assert one["that"] == "media_flaresolverr_browser.matched == 1"
+    assert names.index("Check there is exactly one bundled browser") < names.index("Check the bundled browser finds every library it links")
+    fetch = by_name["Download, unpack and remove the pinned release"]
+    assert fetch["when"] == "not media_flaresolverr_unpacked.stat.exists"
+    assert [s["name"] for s in fetch["block"]] == ["Download the pinned release", "Unpack it", "Remove the archive"]
+    assert fetch["block"][2]["ansible.builtin.file"] == {"path": "/opt/flaresolverr-{{ media_versions.flaresolverr }}.tar.gz", "state": "absent"}
+    assert fetch["block"][0]["ansible.builtin.get_url"]["checksum"] == "sha256:{{ media_checksums.flaresolverr }}"
+    prune = by_name["Remove the other versions"]
+    assert "reject('equalto', '/opt/flaresolverr-' ~ media_versions.flaresolverr)" in prune["loop"]
+    assert names.index("Start the service") < names.index("Restart the service on the new version before the old ones go") < names.index("Remove the other versions")
+    unit = render("flaresolverr.service.j2", "flaresolverr")
+    assert "User=media" in unit and "ExecStart=/opt/flaresolverr/flaresolverr" in unit and "NoNewPrivileges=true" in unit
+    assert "Environment=HOME=/var/lib/flaresolverr" in unit and "ProtectHome=true" in unit
+    env = dict(line.split("=", 1) for line in render("flaresolverr.env.j2", "flaresolverr").splitlines() if "=" in line and not line.startswith("#"))
+    assert env == {"TZ": "America/Toronto", "HOST": "0.0.0.0", "PORT": "8191", "LOG_LEVEL": "info", "HEADLESS": "true"}, env
+    # Internal only: no DNS name, no route, no forward authentication, no card; probed from the cluster like the tools.
+    # By its address (#601 review 1): no DNS answer, no edge backend, no route, Service or EndpointSlice in k3s, no
+    # Homepage source names 192.168.0.86, whatever the name; the probe (cluster.alloy) is the only consumer outside
+    # the media containers.
+    address = SERVICES["flaresolverr"]
+
+    def strings(node):
+        if isinstance(node, dict):
+            for key, value in node.items():
+                yield from strings(key)
+                yield from strings(value)
+        elif isinstance(node, list):
+            for value in node:
+                yield from strings(value)
+        elif isinstance(node, str):
+            yield node
+
+    class Tagged(yaml.SafeLoader):
+        """Authentik's blueprint tags (!Find, !KeyOf, ...) read as plain values."""
+
+    def untagged(loader, suffix, node):
+        if isinstance(node, yaml.MappingNode):
+            return loader.construct_mapping(node, deep=True)
+        return loader.construct_sequence(node, deep=True) if isinstance(node, yaml.SequenceNode) else loader.construct_scalar(node)
+
+    Tagged.add_multi_constructor("!", untagged)
+    declared = [ROOT / "ansible/vars/dns.yml", ROOT / "ansible/vars/edge.yml"] + sorted((ROOT / "services").rglob("*.yaml")) \
+        + sorted((ROOT / "services").rglob("*.json"))
+    assert ROOT / "services/media/access.yaml" in declared
+    for path in declared:
+        documents = list(yaml.load_all(path.read_text(), Loader=Tagged)) if path.suffix == ".yaml" or path.suffix == ".yml" else [json.loads(path.read_text())]
+        named = [s for d in documents for s in strings(d) if re.search(rf"(?<![0-9.]){re.escape(address)}(?![0-9])", s)]
+        assert not named, f"{path.relative_to(ROOT)} names FlareSolverr's address: {named}"
+    assert "flaresolverr" not in (ROOT / "ansible/vars/dns.yml").read_text().lower()
+    assert not any("flaresolverr" in p.read_text().lower() for p in (ROOT / "services/authentik").rglob("*.yaml"))
+    assert "flaresolverr" not in (ROOT / "services/homepage/config/services.yaml").read_text().lower()
+    assert 'address = "http://192.168.0.86:8191/health"' in (ROOT / "services/observability/cluster.alloy").read_text()
+    status = (ROOT / "scripts/media-status.sh").read_text()
+    assert "flaresolverr) echo 8191;;" in status and "flaresolverr) echo /health;;" in status
+    jobs = yaml.safe_load((ROOT / "services/pbs/backup-jobs.yaml").read_text())
+    assert any(g["vmid"] == 386 and "holds no data" in g["reason"] for g in jobs["excluded"])
 
 
 def test_make_guards():
@@ -503,7 +597,7 @@ def test_the_containers_come_up_with_their_shares():
 def main():
     tests = [test_the_containers_come_up_with_their_shares, test_pinned_native_installs, test_settings_and_secrets, test_firewall, test_the_nas_boundary,
              test_connections, test_connections_protect_the_library, test_connections_keep_a_test_folder_with_files,
-             test_databases_routes_and_names, test_make_guards]
+             test_databases_routes_and_names, test_flaresolverr, test_make_guards]
     # The host-mounts variant (WP #354): the mounts and the device of `make media-mounts` are not planned away.
     assert_container_module(ROOT / "terraform/stacks/media", "service", "lxc-container-host-mounts",
                             "the mounts and the graphics device belong to make media-mounts")
@@ -512,7 +606,8 @@ def main():
     print(f"PASS: {len(tests)} tests: pinned native installs, settings without secrets in Git, firewall per container, "
           "the NAS boundary (Jellyfin read-only, downloads read-only, three library directories each in its tool), "
           "after a node restart each container comes up with its shares or the unit says so, "
-          "connections (library root folders, recycling bin, nothing fetched, second run writes nothing), databases and routes, Make guards")
+          "connections (library root folders, recycling bin, nothing fetched, second run writes nothing), databases and routes, "
+          "FlareSolverr (pinned, libraries checked, internal only, probed, no backup), Make guards")
 
 
 if __name__ == "__main__":

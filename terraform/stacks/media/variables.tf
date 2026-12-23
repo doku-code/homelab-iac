@@ -59,8 +59,8 @@ variable "containers" {
     disk_gb = number
   }))
   validation {
-    condition     = alltrue([for name, c in var.containers : contains(["jellyfin", "seerr", "radarr", "sonarr", "prowlarr"], name)])
-    error_message = "Known services: jellyfin, seerr, radarr, sonarr, prowlarr. qBittorrent stays on the NAS."
+    condition     = alltrue([for name, c in var.containers : contains(["jellyfin", "seerr", "radarr", "sonarr", "prowlarr", "flaresolverr"], name)])
+    error_message = "Known services: jellyfin, seerr, radarr, sonarr, prowlarr, flaresolverr. qBittorrent stays on the NAS."
   }
   validation {
     condition     = alltrue([for c in values(var.containers) : c.vm_id >= 381 && c.vm_id <= 389 && can(regex("^192\\.168\\.0\\.8[1-9]/24$", c.ipv4))])

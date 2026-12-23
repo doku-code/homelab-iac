@@ -2912,8 +2912,8 @@ media-secrets:
 	scripts/ensure-secrets.py /postgresql $(foreach d,$(MEDIA_DATABASES),PG_APP_$(d)_PASSWORD)
 	scripts/ensure-secrets.py /media $(MEDIA_SECRET_INPUTS)
 
-# Installs each service in its container (Jellyfin from its repository, Radarr, Sonarr and Prowlarr from their
-# release archives, Seerr built from its tagged source) with its firewall. Credentials come from the environment:
+# Installs each service in its container (Jellyfin from its repository, Radarr, Sonarr, Prowlarr and FlareSolverr
+# from their release archives, Seerr built from its tagged source) with its firewall. Credentials come from the environment:
 #   scripts/secrets.py run /media /postgresql -- make media-configure MEDIA_CONFIGURE_APPROVED=yes
 # MEDIA_ANSIBLE_ARGS passes extra arguments to ansible-playbook, e.g. --check or --limit radarr.
 media-configure:

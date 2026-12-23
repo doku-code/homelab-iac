@@ -147,7 +147,8 @@ prometheus.relabel "wiki" {
 }
 
 // Probes of what answers only to the cluster: its own Services, and Radarr, Sonarr and Prowlarr, whose containers
-// admit only the cluster's nodes (they are reached through media.doku-lab.net and its access check in k3s). The
+// admit only the cluster's nodes (they are reached through media.doku-lab.net and its access check in k3s), and
+// FlareSolverr, Prowlarr's helper (#601), which has no name or route at all and answers its /health. The
 // probes of everything else run on the observability VM (infrastructure.alloy) and keep reporting while k3s is down.
 prometheus.exporter.blackbox "web" {
 	config = "{ modules: { http: { prober: http, timeout: 10s, http: { valid_status_codes: [200, 301, 302, 303, 307, 401], tls_config: { insecure_skip_verify: true } } } } }"
@@ -191,6 +192,12 @@ prometheus.exporter.blackbox "web" {
 	target {
 		name    = "prowlarr"
 		address = "http://192.168.0.85:9696/prowlarr/ping"
+		module  = "http"
+	}
+
+	target {
+		name    = "flaresolverr"
+		address = "http://192.168.0.86:8191/health"
 		module  = "http"
 	}
 }

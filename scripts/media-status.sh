@@ -4,8 +4,8 @@
 set -uo pipefail
 
 node="$1"
-port() { case "$1" in jellyfin) echo 8096;; seerr) echo 5055;; radarr) echo 7878;; sonarr) echo 8989;; prowlarr) echo 9696;; esac; }
-health() { case "$1" in jellyfin) echo /health;; seerr) echo /api/v1/status;; *) echo "/$1/ping";; esac; }
+port() { case "$1" in jellyfin) echo 8096;; seerr) echo 5055;; radarr) echo 7878;; sonarr) echo 8989;; prowlarr) echo 9696;; flaresolverr) echo 8191;; esac; }
+health() { case "$1" in jellyfin) echo /health;; seerr) echo /api/v1/status;; flaresolverr) echo /health;; *) echo "/$1/ping";; esac; }
 remote() { ssh -o BatchMode=yes -o ConnectTimeout=5 "root@$1" "${@:2}" 2>/dev/null; }
 
 failed=0

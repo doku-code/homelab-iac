@@ -12,8 +12,12 @@ table inet filter {
     ip saddr {{ media_lan }} tcp dport 22 accept
 {% if media_service in media_open_services %}
     ip saddr {{ media_lan }} tcp dport {{ media_ports[media_service] }} accept
+{% elif media_service == 'flaresolverr' %}
+{# #601: an unauthenticated browser that fetches any address it is given: Prowlarr, the workstation and the nodes the
+   probe comes from, nothing else. #}
+    ip saddr { {{ (media_ingress_sources + media_workstations + (groups['media'] | map('extract', hostvars) | selectattr('media_service', 'equalto', 'prowlarr') | map(attribute='ansible_host') | map('regex_replace', '$', '/32') | list)) | join(', ') }} } tcp dport {{ media_ports[media_service] }} accept
 {% else %}
-    ip saddr { {{ (media_ingress_sources + media_workstations + (groups['media'] | map('extract', hostvars, 'ansible_host') | map('regex_replace', '$', '/32') | list)) | join(', ') }} } tcp dport {{ media_ports[media_service] }} accept
+    ip saddr { {{ (media_ingress_sources + media_workstations + (groups['media'] | map('extract', hostvars) | rejectattr('media_service', 'equalto', 'flaresolverr') | map(attribute='ansible_host') | map('regex_replace', '$', '/32') | list)) | join(', ') }} } tcp dport {{ media_ports[media_service] }} accept
 {% endif %}
   }
   chain forward {
