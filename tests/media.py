@@ -447,7 +447,7 @@ def test_flaresolverr():
     assert "User=media" in unit and "ExecStart=/opt/flaresolverr/flaresolverr" in unit and "NoNewPrivileges=true" in unit
     assert "Environment=HOME=/var/lib/flaresolverr" in unit and "ProtectHome=true" in unit
     env = dict(line.split("=", 1) for line in render("flaresolverr.env.j2", "flaresolverr").splitlines() if "=" in line and not line.startswith("#"))
-    assert env == {"TZ": "America/Toronto", "HOST": "0.0.0.0", "PORT": "8191", "LOG_LEVEL": "info", "HEADLESS": "true"}, env
+    assert env == {"TZ": "America/Toronto", "HOST": "0.0.0.0", "PORT": "8191", "LOG_LEVEL": "warning", "HEADLESS": "true"}, env
     # Internal only: no DNS name, no route, no forward authentication, no card; probed from the cluster like the tools.
     # By its address (#601 review 1): no DNS answer, no edge backend, no route, Service or EndpointSlice in k3s, no
     # Homepage source names 192.168.0.86, whatever the name; the probe (cluster.alloy) is the only consumer outside
