@@ -1194,6 +1194,30 @@ groups:
         for: 5m
         labels: {severity: warning}
         annotations: {summary: "The topology model is {{ $value | humanizeDuration }} old: the topology views show the last one, marked stale (journalctl --user -u netbox-autosync on the workstation; make topology-model-print)"}
+      # #816: the disposable-VM slots, from the same push (scripts/topology-model.py: per slot the lease's expiry, 0
+      # without a lease; whether the Proxmox snapshot lists a guest with its VMID; whether
+      # services/netbox/disposable-kept.yaml keeps it on purpose). last_over_time over an hour: pushed every 15 minutes;
+      # without a push for an hour these go quiet and TopologyModelStale speaks. Nothing removes anything: the lead runs
+      # make disposable-vm-down (docs/guides/disposable-vm.md, "Expiry and orphans").
+      - alert: DisposableLeaseExpired
+        expr: >-
+          last_over_time(homelab_disposable_lease_expires_timestamp_seconds[1h]) > 0
+          and last_over_time(homelab_disposable_lease_expires_timestamp_seconds[1h]) < time()
+          and on (name) last_over_time(homelab_disposable_guest_present[1h]) == 1
+          unless on (name) last_over_time(homelab_disposable_kept[1h]) == 1
+        for: 30m
+        labels: {severity: warning}
+        annotations: {summary: "Disposable VM {{ $labels.name }}: its lease expired {{ $value | humanizeTimestamp }} and the VM still exists: make disposable-vm-down DISPOSABLE_NAME={{ $labels.name }}, or keep it on purpose in services/netbox/disposable-kept.yaml"}
+      # A guest with a slot's VMID and no active lease on the slot (created outside the workflow, or its lease released
+      # by hand): the workflow's own guards would refuse to remove it; resolve by hand (the guide).
+      - alert: DisposableGuestWithoutLease
+        expr: >-
+          last_over_time(homelab_disposable_guest_present[1h]) == 1
+          and on (name) last_over_time(homelab_disposable_lease_expires_timestamp_seconds[1h]) == 0
+          unless on (name) last_over_time(homelab_disposable_kept[1h]) == 1
+        for: 30m
+        labels: {severity: warning}
+        annotations: {summary: "A guest holds the VMID of disposable slot {{ $labels.name }} without a lease in NetBox: an orphan (docs/guides/disposable-vm.md, Expiry and orphans)"}
       # The CI collector (scripts/ci-collector.py, a user timer every 5 minutes on the workstation) pushes the end of
       # each run; the CI dashboard shows old numbers when it stops. Absent for seven days counts as not running
       # (never installed, or stopped that long ago): make ci-collector-install.

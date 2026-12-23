@@ -1,0 +1,12 @@
+# Disposable-VM slots kept past their lease on purpose (#816; docs/guides/disposable-vm.md, "Expiry and orphans").
+# A slot listed here raises neither DisposableLeaseExpired nor DisposableGuestWithoutLease: the topology model's push
+# (scripts/topology-model.py, every 15 minutes with the inventory job) publishes homelab_disposable_kept 1 for it.
+# Nothing here removes or extends anything: removal stays `make disposable-vm-down` by the lead, and the lease in NetBox
+# is not changed. Remove the entry when the reason is gone; `until` (a date, optional) ends the mark after that day.
+#   name          the slot (lab-disp-01..04)
+#   reason        why it is kept (required)
+#   work_package  the work package that keeps it (optional)
+#   until         last day of the mark (optional)
+kept:
+  - name: lab-disp-01
+    reason: "the PBS backup test uses it (lead, 2026-12-23): kept until that test is done; its lease expired on 2026-12-08"

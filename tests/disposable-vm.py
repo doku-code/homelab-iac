@@ -520,6 +520,14 @@ def test_up_and_down():
 
         code, listing = run(w, "list")
         assert code == 0 and listing["leases"][0]["name"] == "lab-disp-02" and listing["local"][0]["lease_id"] == LEASE["lease_id"]
+        assert listing["orphans"] == {"directories_without_lease": [], "leases_without_directory": []}, listing["orphans"]
+        # #816: a directory whose lease NetBox no longer holds, and a lease with no directory here, are named.
+        held = w.leases.pop("lab-disp-02")
+        w.leases["lab-disp-04"] = dict(held, name="lab-disp-04", lease_id="5f0c1e2a-8d3b-4e7a-9c61-0000000000bb")
+        code, listing = run(w, "list")
+        assert code == 0 and listing["orphans"] == {"directories_without_lease": ["lab-disp-02"], "leases_without_directory": ["lab-disp-04"]}, listing
+        w.leases.pop("lab-disp-04")
+        w.leases["lab-disp-02"] = held
 
         w.calls.clear()
         code, result = run(w, "down", "--name", "lab-disp-02", "--owner", "fixture-owner")
@@ -943,7 +951,8 @@ def test_entry_point():
         # list needs no Proxmox token (it runs with /netbox only). The real doku-netbox in .venv/bin is not used.
         code, result = script("list", env={**base, **secrets})
         assert code == 0, result
-        assert result == {"action": "list", "node": "pve-lab", "leases": [], "local": [], "status": "ok", "exit_code": 0}
+        assert result == {"action": "list", "node": "pve-lab", "leases": [], "local": [], "status": "ok", "exit_code": 0,
+                          "orphans": {"directories_without_lease": [], "leases_without_directory": []}}
         # doku-netbox got the store's NETBOX_SYNC_TOKEN as DOKU_NETBOX_TOKEN, under no other name, and no other secret.
         got = seen(stub)
         # Less what the shell running the stub adds, and the locale Python itself coerces (LC_CTYPE, a session name).

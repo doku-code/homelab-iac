@@ -245,9 +245,53 @@ def observations():
         os.utime(base / "observed-lab.json", (GUESTS_TIME, GUESTS_TIME))
         seen = T.read_observations(seed, base)
         assert seen == {"facts": {"hv-1": {"time": FACTS_TIME, "heard": ["nic0"]}},
-                        "guests": {"time": GUESTS_TIME, "names": ["app-1", "app-2"]}}, seen
+                        "guests": {"time": GUESTS_TIME, "names": ["app-1", "app-2"], "vmids": [9]}}, seen
         (base / "observed-lab.json").unlink()
         assert T.read_observations(seed, base)["guests"] is None, "no snapshot: no observation, no error"
+
+
+def disposable():
+    """#816: per slot the lease's expiry (0 without an active lease), whether a guest with its VMID exists (only with a
+    snapshot) and whether it is kept on purpose (the declared file, until its date). The real files: four slots,
+    lab-disp-01 kept."""
+    slots = [("lab-disp-01", 901), ("lab-disp-02", 902), ("lab-disp-03", 903), ("lab-disp-04", 904)]
+    vms = [{"name": "lab-disp-01", "status": {"value": "active"},
+            "custom_fields": {"lease_id": "a", "lease_owner": "lead-1-test", "lease_expires": "2026-12-08T10:00:00Z"}},
+           {"name": "lab-disp-02", "status": {"value": "offline"}, "custom_fields": {"lease_id": None, "lease_expires": None}},
+           {"name": "lab-disp-03", "status": {"value": "active"}, "custom_fields": {"lease_id": "c", "lease_expires": "soon"}},
+           {"name": "app-1", "status": {"value": "active"}, "custom_fields": {}}]
+    observed = {"guests": {"time": GUESTS_TIME, "names": [], "vmids": [100, 901, 902]}}
+    kept = {"lab-disp-01": {"name": "lab-disp-01", "reason": "r"}, "lab-disp-04": {"name": "lab-disp-04", "reason": "r", "until": "2027-01-14"}}
+    samples, notes = T.disposable_series(vms, observed, slots, kept, NOW)   # NOW is 2027-01-15
+    got = {(name, labels["name"]): value for name, labels, value in samples}
+    assert got == {
+        ("homelab_disposable_lease_expires_timestamp_seconds", "lab-disp-01"): round(at("2026-12-08T10:00:00Z")),
+        ("homelab_disposable_lease_expires_timestamp_seconds", "lab-disp-02"): 0,
+        ("homelab_disposable_lease_expires_timestamp_seconds", "lab-disp-03"): 1,
+        ("homelab_disposable_lease_expires_timestamp_seconds", "lab-disp-04"): 0,
+        ("homelab_disposable_guest_present", "lab-disp-01"): 1, ("homelab_disposable_guest_present", "lab-disp-02"): 1,
+        ("homelab_disposable_guest_present", "lab-disp-03"): 0, ("homelab_disposable_guest_present", "lab-disp-04"): 0,
+        ("homelab_disposable_kept", "lab-disp-01"): 1, ("homelab_disposable_kept", "lab-disp-02"): 0,
+        ("homelab_disposable_kept", "lab-disp-03"): 0, ("homelab_disposable_kept", "lab-disp-04"): 0}, got
+    assert notes == ["disposable slot lab-disp-03: the lease's expiry cannot be read, counted as expired"], notes
+    assert all(set(labels) == {"name"} for _, labels, _ in samples), "one label, four values: bounded"
+    samples, notes = T.disposable_series(vms, {"guests": None}, slots, {}, NOW)
+    assert not [s for s in samples if s[0] == "homelab_disposable_guest_present"] and "no Proxmox snapshot" in notes[-1]
+    # The real files: the pool's four slots, lab-disp-01 kept with its reason; a mark that is not a slot is refused.
+    slots_real, kept_real = T.read_disposable()
+    assert slots_real == slots and list(kept_real) == ["lab-disp-01"] and "PBS backup test" in kept_real["lab-disp-01"]["reason"]
+    with tempfile.TemporaryDirectory() as directory:
+        bad = Path(directory) / "kept.yaml"
+        for text in ("kept: [{name: lab-disp-09, reason: x}]", "kept: [{name: lab-disp-02}]", "kept: [{name: lab-disp-02, reason: x, extend: 7d}]"):
+            bad.write_text(text)
+            try:
+                T.read_disposable(kept_path=bad)
+                raise AssertionError(text)
+            except ValueError:
+                pass
+    # build() publishes them with the model: one read, one push.
+    source = (ROOT / "scripts/topology-model.py").read_text()
+    assert "text = render(series(m, now) + disposable)" in source
 
 
 def command():
@@ -287,6 +331,7 @@ def main():
     real_declarations()
     reader()
     observations()
+    disposable()
     command()
     print(f"PASS: topology model (#430): {T.counts(m)[0]} from the invented site; ids stable, labels bounded, links only from cables, "
           "containment and declarations, public space refused, reads all or nothing, the push after the inventory sync")

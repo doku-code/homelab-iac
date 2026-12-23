@@ -6,11 +6,11 @@ type: guide
 status: current
 importance: 3
 created: 2026-12-04
-updated: 2026-12-04
+updated: 2026-12-23
 tags: [guide, disposable-vm, opentofu, ansible, netbox]
-topics: [disposable-vm, leases, plan-guard, pve-lab, monitoring, teardown]
-source_paths: [scripts/disposable-vm.py, services/netbox/doku-netbox.yaml, ansible/playbooks/configure-disposable-vm.yml, terraform/stacks/disposable-vm/README.md, tests/disposable-vm.py, tests/fixtures/disposable-vm, Makefile]
-related: [TASK-058, TASK-061, ADR-005, ADR-008, ADR-016, ADR-021]
+topics: [disposable-vm, leases, plan-guard, pve-lab, monitoring, teardown, expiry, orphans, fault-injection]
+source_paths: [scripts/disposable-vm.py, scripts/topology-model.py, services/netbox/disposable-kept.yaml, services/observability/alerts.yml, services/netbox/doku-netbox.yaml, ansible/playbooks/configure-disposable-vm.yml, terraform/stacks/disposable-vm/README.md, tests/disposable-vm.py, tests/fixtures/disposable-vm, Makefile]
+related: [TASK-058, TASK-061, ADR-005, ADR-008, ADR-016, ADR-021, GUIDE-proxmox-installation-media]
 ---
 
 # Disposable VM
@@ -24,7 +24,7 @@ another. Nothing about it is permanent: four fixed slots, a lease in NetBox, a s
 ```sh
 make disposable-vm-up   DISPOSABLE_VM_APPROVED=yes DISPOSABLE_OWNER=<who> [DISPOSABLE_SIZE=small|medium] [DISPOSABLE_TTL=24h, at most 7d] [DISPOSABLE_KEEP_ON_FAILURE=yes]
 make disposable-vm-down DISPOSABLE_VM_APPROVED=yes DISPOSABLE_NAME=lab-disp-0N [DISPOSABLE_OWNER=<who>]
-make disposable-vm-list                      # leases in NetBox and lease directories on this workstation
+make disposable-vm-list                      # leases in NetBox, lease directories here, and what does not match
 make disposable-vm-check                     # offline: tests/disposable-vm.py and the playbook syntax check
 ```
 
@@ -137,6 +137,105 @@ It never touches a VM the guards do not identify as its own.
   checking that no VM 90N exists.
 - Monitoring: the series carry `lifecycle="disposable"`, so `HostSilent` does not fire once the VM is gone.
 
+## Lifecycle conventions
+
+What holds for every disposable VM, and where each piece is recorded (#816). Read from the code and configuration
+named; the live state (which slots are leased, free memory on `pve-lab`) was not read for this guide.
+
+| Item | Convention | Where it is set or recorded |
+|---|---|---|
+| Naming | `lab-disp-01`..`04`, VMID 901–904, address .241–.244, one fixed triple per slot; no other name, no DNS name | the lease pool (`services/netbox/inventory.yaml` `leases`), the script's slot table and the root's validations; `tests/disposable-vm.py` holds them equal |
+| Sizes | `small` 1 core, 1 GiB, 8 GB; `medium` 2 cores, 2 GiB, 16 GB; nothing larger | `SIZES` in the script, `local.sizes` in the root |
+| Capacity | at most four at once (the slots), at most 8 GiB together; `up` refuses a start that would leave `pve-lab` less than 1 GiB free (`MEMORY_HEADROOM`). `pve-lab` (28 GiB usable) also carries declared permanent guests (the kiosk, `pg-03`): leave them their memory | preflight of `up`; the [cluster inventory](../investigations/new-proxmox-cluster-inventory.md) |
+| Timestamps | the expiry: NetBox custom field `lease_expires` (UTC) and `expires` in `lease.json`; claim and release: NetBox's change log of the VM record; removal: the archive directory's name (`archive/<name>-<timestamp>`) | doku-netbox `lease acquire` / `release`; `down` step 5 |
+| Owner string | `<who>-<work package>-<purpose>`, e.g. `lead-788-nfs-stall`: who runs it, the work package that needs it, a word for why. Letters, digits and `._@-`, at most 64 characters, no personal data (the string is stored in NetBox) | `DISPOSABLE_OWNER`, checked by `OWNER_RE`; NetBox `lease_owner` |
+| Lifetime | `DISPOSABLE_TTL`, default 24h, at most 7d; an expired lease is not removed by anything, it raises an alert (below) | `max_ttl` of the lease pool |
+| Cleanup | only `make disposable-vm-down` by the lead, with its ownership guards; never an automatic destroy | [What `down` does](#what-down-does) |
+| Orphans | a guest on a slot's VMID without a lease: alert `DisposableGuestWithoutLease`; a lease directory without its lease, or a lease without a directory: `make disposable-vm-list` (`orphans`) | [Expiry and orphans](#expiry-and-orphans) |
+| Inventory | each slot's NetBox VM record (role `disposable`, tag `disposable`, the three lease fields), active while leased, offline after | doku-netbox; the inventory job observes the guest |
+| Monitoring | Alloy with `lifecycle="disposable"` on every series; `HostSilent` leaves them out | `configure-disposable-vm.yml` |
+| Patching | class `disposable-vms`, mechanism `rebuild`: never patched in place, a newer image date in the root instead | `services/os-patching/inventory.yaml` |
+| Homepage card | none: no routed name and no service directory, so `tests/service-integration.py` asks for none; an internal engineering mechanism gets a card only with the operator's approval (2026-12-09) | AGENTS.md, service integration contract |
+
+### Isolation: what there is and what there is not
+
+- **Network: none beyond the production LAN.** The VM's only interface is on `vmbr0` of `pve-lab`, the same LAN as
+  every service (192.168.0.0/24); no VLAN, no Proxmox firewall rule in the root. A disposable VM reaches what any
+  host on the LAN reaches, and is reached the same way. **Gap**: a test that floods, scans or answers on the LAN
+  (DHCP, DNS, ARP) affects production; such a test needs a separate network, which does not exist (a new network is
+  a decision of its own).
+- **Storage: `pve-lab`'s `local-lvm`**, on the host's one NVMe, shared with the other guests of `pve-lab`; never a
+  shared or NAS storage (the root refuses `local`, `local-lvm` and `lab-vms` as the media storage, and places the disk
+  only on `local-lvm`). **Gap**: no I/O limit; a VM that saturates the disk slows its neighbours on `pve-lab`.
+- **Compute: one node.** CPU is not reserved or capped beyond the size's cores.
+
+### What protects production
+
+- The plan guard: exactly one `create` of one VM on `pve-lab` with the slot's VMID, name, address and tag, or
+  nothing is applied; doku-netbox's `allocation-check` against the inventory.
+- The ownership guards of `down`: it removes only a VM it identifies as its own (slot, VMID, tag, lease id).
+- No credential on the VM: the operator's public key only, key-only SSH, no Proxmox or NetBox token; the workflow runs
+  only at the workstation (ADR-008).
+- The memory headroom of `up`, the four-slot limit and the 7-day maximum.
+- What does **not** protect production: network or disk isolation (above), and a fault injected inside a guest that
+  reaches the hypervisor ([Fault injection](#fault-injection)).
+
+## Expiry and orphans
+
+Nobody has to run a command to see an expired lease: the inventory job's topology push
+(`scripts/topology-model.py`, every 15 minutes with `make netbox-autosync` on the workstation) publishes per slot,
+from what it already reads:
+
+| Series | Value |
+|---|---|
+| `homelab_disposable_lease_expires_timestamp_seconds{name}` | the lease's `lease_expires` while the slot's NetBox record is active with a lease id, else 0; an expiry that cannot be read is 1 (long expired) |
+| `homelab_disposable_guest_present{name}` | 1 when the inventory job's Proxmox snapshot lists a guest with the slot's VMID on any node; not published without a snapshot |
+| `homelab_disposable_kept{name}` | 1 while `services/netbox/disposable-kept.yaml` marks the slot kept on purpose |
+
+Two warnings in vmalert (`services/observability/alerts.yml`), each after 30 minutes:
+
+- **`DisposableLeaseExpired`**: the lease expired and the guest still exists. Resolve with `make disposable-vm-down
+  DISPOSABLE_NAME=<slot>`, or by marking the slot kept on purpose.
+- **`DisposableGuestWithoutLease`**: a guest holds a slot's VMID while NetBox has no lease on it (made outside the
+  workflow, or its lease released by hand). `down` refuses it (no lease directory that matches): resolve by hand
+  after checking what it is.
+
+Kept on purpose: an entry in `services/netbox/disposable-kept.yaml` (slot, reason, optionally the work package and
+an `until` date) silences both for that slot; it changes nothing in NetBox and removes nothing. Today `lab-disp-01`
+is kept for the PBS backup test, until that test is done; its entry goes when the test is done. Without a push for
+an hour both alerts go quiet and `TopologyModelStale` reports the push instead.
+
+`make disposable-vm-list` reports in `orphans` what only the workstation can see: `directories_without_lease` (a
+lease directory whose lease id NetBox no longer holds: `up` of that slot exits 3 until it is archived by hand,
+[State and recovery](#state-and-recovery)) and `leases_without_directory` (a lease taken elsewhere or whose directory
+was lost: `down` refuses it, resolve by hand). Not detected by either: a leftover `vm-90N-*` volume without a guest
+(the snapshot lists guests, not volumes); `up`'s preflight refuses the slot while one exists, and `down`'s verification
+checks for it.
+
+## Fault injection
+
+A disposable VM is where faults are injected (a stalled server, a full disk, a broken network service), on
+resources that exist only for the test:
+
+1. Only disposable resources: a slot VM, and a test object scoped to `pve-lab` (a storage with `--nodes pve-lab`, a
+   test name); never `media`, the NAS, another node or a permanent guest.
+2. Record the versions first (`pveversion -v` for anything on the Proxmox side): the result holds for them.
+3. Write down the expected result and the stop condition before injecting, and the way back (resume, remove).
+4. Observe the hypervisor as well as the guest: a fault inside a guest can reach the host's own daemons.
+5. Clean up and verify: the test object removed, the VMs removed with `disposable-vm-down`, the node back to normal.
+6. Record what was observed, including what contradicts the expectation, in the guide that owns the subject.
+
+Worked example, #788: an NFS server in a disposable VM exported a directory on a device-mapper device; a storage
+`media-test` (`--nodes pve-lab`, the options of `media`) pointed at it; `dmsetup suspend` stalled the server's I/O
+while its daemon kept answering. Expected from the source (#763): `create-subdirs 0` keeps pvestatd responsive.
+Observed: pvestatd on `pve-lab` hung in a stat of the mount point once the attribute cache expired, with or without
+the option (8.5 minutes with it), the node shown unknown, recovering by itself after the resume; an unreachable server
+caused no hang. The recommendation was withdrawn; the table and the candidates are in the
+[installation media guide](proxmox-installation-media.md#mitigations-763-investigation-788-test-nothing-changed).
+The lesson: a fault inside a guest stalled the hypervisor's status daemon, and the node's status for every guest on
+it, although nothing outside the test was touched; a test like it runs only on `pve-lab`, kept short, with the
+resume ready.
+
 ## Files
 
 - `scripts/disposable-vm.py`: the orchestrator. The Proxmox client sends GET requests only, with verified TLS
@@ -144,6 +243,10 @@ It never touches a VM the guards do not identify as its own.
   `DISPOSABLE_METRICS_URL` (default `http://192.168.0.55:8428`), `KNOWN_HOSTS`, `DISPOSABLE_IMAGE_ID`, `TOFU`, and the
   programs `DISPOSABLE_DOKU_NETBOX` and `DISPOSABLE_ANSIBLE_PLAYBOOK` (default: `.venv/bin/doku-netbox` and
   `.venv/bin/ansible-playbook`, then `PATH`).
+- `services/netbox/disposable-kept.yaml`: the slots kept past their lease on purpose (#816).
+- `scripts/topology-model.py` (`disposable_series`): the slot series, pushed with the topology model;
+  `tests/topology-model.py` (`disposable`) and `tests/observability.py` (`disposable_leases`) test them and the two
+  alerts.
 - `services/netbox/doku-netbox.yaml`: the doku-netbox configuration (generated, no secrets): lease pool, `max_ttl`,
   and what the reconciliation reads.
 - `terraform/stacks/disposable-vm/`: the root, over `headless-vm-disposable` of doku-tofu-modules v1.2.0 (the lease
