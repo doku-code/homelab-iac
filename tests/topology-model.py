@@ -259,6 +259,8 @@ def disposable():
             "custom_fields": {"lease_id": "a", "lease_owner": "lead-1-test", "lease_expires": "2026-12-08T10:00:00Z"}},
            {"name": "lab-disp-02", "status": {"value": "offline"}, "custom_fields": {"lease_id": None, "lease_expires": None}},
            {"name": "lab-disp-03", "status": {"value": "active"}, "custom_fields": {"lease_id": "c", "lease_expires": "soon"}},
+           {"name": "lab-disp-04", "status": {"value": "offline"},     # released: offline, whatever the fields still say
+            "custom_fields": {"lease_id": "d", "lease_expires": "2026-12-01T00:00:00Z"}},
            {"name": "app-1", "status": {"value": "active"}, "custom_fields": {}}]
     observed = {"guests": {"time": GUESTS_TIME, "names": [], "vmids": [100, 901, 902]}}
     kept = {"lab-disp-01": {"name": "lab-disp-01", "reason": "r"}, "lab-disp-04": {"name": "lab-disp-04", "reason": "r", "until": "2027-01-14"}}
