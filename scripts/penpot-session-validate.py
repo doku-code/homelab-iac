@@ -9,22 +9,25 @@ number of failed steps (0: everything passed).
  1 readiness      start A: ready, with a session id; status shows it
  2 lease          connect A: session id and lease; a second connect without the lease is refused
  3 round trip     on A through the MCP endpoint, with A's session id: a scratch page, a board with a rectangle and a
-                  text, read back, changed, exported (export_shape), read back again
+                  text, and a second board the rectangle's click leads to (navigate-to, #794); read back, changed,
+                  exported (export_shape), read back again
  4 two sessions   start and connect B: another session id; each answers with its own file; a call without a session
                   id is refused by the server because two sessions are connected
  5 lease rules    release with a wrong lease is refused; stop is refused while a lease is held; the sandbox is
                   engaged (every renderer in a user namespace other than the browser's, seccomp filtering on)
  6 kill, recovery the browser killed (sudo pkill as the session's account): the session comes back by itself with both
                   tabs ready, new session ids, no lease; the scratch board is still there, changed
- 7 cleanup        the scratch page removed; leases released; stop; the unit is inactive
- 8 viewer         the prototype viewer on A (#762), the session started again by it: no plugin tab opened; a layout of
-                  ids and boxes; a click and a hover on the viewer's header refused, the viewer where it was (#791); a
-                  click on the board's first shape and a scroll; a screenshot the consumer can read and
-                  others cannot; the errors since; a file's tab beside the viewer up to max_tabs and not beyond; close,
-                  stop
+ 7 release        leases released; stop; the unit is inactive (the scratch page kept for step 8)
+ 8 viewer         the prototype viewer on A's scratch page (#762), the session started again by it: no plugin tab
+                  opened; the layout of the scratch board, ids and boxes from the file's data, the rectangle among them
+                  (#794: the board is drawn on a canvas); a click and a hover on the viewer's header refused, the viewer
+                  where it was (#791); a click on the rectangle by its id leads to the second board; a scroll; a
+                  screenshot the consumer can read and others cannot; the errors since; a file's tab beside the viewer
+                  up to max_tabs and not beyond; close, stop
  9 no port        nothing listens on TCP or UDP as the session's account, before and while the browser runs
 10 non-member     an account in neither consumers' group (nobody, through sudo) is refused before it reaches the
                   session: exit 3, "not a consumer"
+11 cleanup        A started and connected again; the scratch page removed; lease released; stop; the unit is inactive
 """
 import argparse
 import grp
@@ -169,13 +172,21 @@ const page = penpot.createPage(); page.name = "{SCRATCH}"; penpot.openPage(page)
 return JSON.stringify({{check: {{page: page.id}}}});
 """
 
+# The rectangle and the text placed on the board (x and y are the page's); the rectangle's click leads to a second board
+# beside it, so step 8 has an interaction to follow on the viewer (#794).
 SCRATCH_CREATE = f"""
 const page = penpot.currentPage;
 const board = penpot.createBoard(); board.name = "check-board"; board.resize(400, 300);
 const rect = penpot.createRectangle(); rect.name = "check-rect"; board.appendChild(rect);
+rect.resize(120, 80); rect.x = board.x + 20; rect.y = board.y + 20;
 rect.fills = [{{ fillColor: "#3366ff", fillOpacity: 1 }}];
 const text = penpot.createText("session check"); text.name = "check-text"; board.appendChild(text);
-return JSON.stringify({{check: {{page: page.id, board: board.id, rect: rect.id, text: text.id}}}});
+text.x = board.x + 20; text.y = board.y + 150;
+const target = penpot.createBoard(); target.name = "check-target"; target.resize(400, 300);
+target.x = board.x + 500; target.y = board.y;
+rect.addInteraction("click", {{ type: "navigate-to", destination: target }});
+return JSON.stringify({{check: {{page: page.id, board: board.id, rect: rect.id, text: text.id, target: target.id,
+  interactions: rect.interactions.length}}}});
 """
 
 
@@ -273,6 +284,7 @@ def main(argv):
         mcp.on_page(page, sid)
         ids = mcp.run(SCRATCH_CREATE, sid)
         state["ids"] = ids
+        assert ids["interactions"] == 1, ids
         before = mcp.run(scratch_read(ids), state["a"]["sessionId"])
         assert before["fill"].lower() == "#3366ff" and before["text"] == "session check", before
         mcp.run(scratch_change(ids), state["a"]["sessionId"])
@@ -346,32 +358,53 @@ def main(argv):
         assert seen["fill"].lower() == "#ff6633" and seen["text"] == "session check changed", seen
         return f"the first tab ready again {took:.0f} s after the kill, the second started again, new session ids, no lease; the change persisted"
 
-    def cleanup():
-        if "ids" in state:
-            mcp = Mcp(key).open()
-            for _ in range(20):  # the first call leaves the scratch page, a later one removes every page of that name
-                removed = mcp.run(scratch_remove(state["ids"]), state["a"]["sessionId"])
-                if removed["removed"]:
-                    break
-                time.sleep(1)
-            assert removed["removed"], "the scratch page is still there"
-        for name in ("a", "b"):
-            if name in state:
-                cli("release", args.project, args.file_a if name == "a" else args.file_b, "--lease", state[name]["lease"])
-        cli("stop", args.project)
+    def stopped():
         time.sleep(3)
         active = subprocess.run(["systemctl", "is-active", f"penpot-session@{args.project}.service"],
                                 capture_output=True, text=True).stdout.strip()
         assert active in ("inactive", "deactivating"), active
-        return f"scratch page removed, leases released, unit {active}"
+        return active
+
+    def release():
+        for name in ("a", "b"):
+            if name in state:
+                cli("release", args.project, args.file_a if name == "a" else args.file_b, "--lease", state[name]["lease"])
+        cli("stop", args.project)
+        return f"leases released, unit {stopped()}, the scratch page kept for the viewer"
+
+    def cleanup():
+        if "ids" not in state:
+            return "no scratch page was made"
+        cli("start", args.project, args.file_a)
+        _, a = cli("connect", args.project, args.file_a)
+        mcp = Mcp(key).open()
+        for _ in range(20):  # the first call leaves the scratch page, a later one removes every page of that name
+            removed = mcp.run(scratch_remove(state["ids"]), a["sessionId"])
+            if removed["removed"]:
+                break
+            time.sleep(1)
+        cli("release", args.project, args.file_a, "--lease", a["lease"])
+        cli("stop", args.project)
+        assert removed["removed"], "the scratch page is still there"
+        return f"scratch page removed, lease released, unit {stopped()}"
 
     def viewer():
-        _, opened = cli("view", "open", args.project, args.file_a, "--viewport", "phone")
+        # On the scratch page (step 3): its board, the rectangle whose click leads to the second board (#794). Without
+        # it (step 3 failed), the file's first page and its first shape.
+        ids = state.get("ids", {})
+        scratch = {"page", "board", "rect", "target"} <= set(ids)
+        _, opened = cli("view", "open", args.project, args.file_a, "--viewport", "phone", *(["--page", ids["page"]] if scratch else []))
         assert opened["file"] == args.file_a and opened["viewport"] == "phone", opened
         _, status = cli("status", args.project)
         assert status["tabs"] == [] and status["viewer"]["file"] == args.file_a, "the viewer opened no plugin tab"
         _, layout = cli("view", "layout", args.project)
+        if scratch and layout["board"] != ids["board"]:  # the viewer orders the page's two boards itself
+            cli("view", "goto", args.project, "--index", "1" if layout["index"] == 0 else "0")
+            _, layout = cli("view", "layout", args.project)
         assert layout["board"] and all(set(c) == {"id", "x", "y", "width", "height"} for c in layout["children"]), layout
+        if scratch:
+            assert layout["board"] == ids["board"] and "unavailable" not in layout, layout
+            assert ids["rect"] in {c["id"] for c in layout["children"]}, ("the rectangle is not in the layout", layout)
         # The header's top row (share, export, Edit live there in Penpot's viewer): refused before anything is reached,
         # the viewer on the same board and page (#791; the stand-in's version: tests/fixtures/penpot-session).
         for kind in ("click", "hover"):
@@ -379,8 +412,12 @@ def main(argv):
             assert code == 1 and "outside the prototype" in refused.get("error", ""), (kind, code, refused)
         _, after = cli("view", "layout", args.project)
         assert (after["board"], after["index"]) == (layout["board"], layout["index"]), "the header refusal changed nothing"
-        if layout["children"]:
-            cli("view", "click", args.project, "--shape", layout["children"][0]["id"])
+        shape = ids["rect"] if scratch else (layout["children"][0]["id"] if layout["children"] else None)
+        if shape:
+            cli("view", "click", args.project, "--shape", shape)
+        if scratch:
+            _, followed = cli("view", "layout", args.project)
+            assert followed["board"] == ids["target"], ("the rectangle's click did not lead to the second board", followed)
         cli("view", "scroll", args.project, "--by", "0,200")
         _, shot = cli("view", "screenshot", args.project)
         with open(shot["path"], "rb") as handle:
@@ -397,7 +434,8 @@ def main(argv):
         assert code == 1 and "tab limit reached" in refused.get("error", ""), refused
         cli("view", "close", args.project)
         cli("stop", args.project)
-        return (f"board {layout['board']}, {len(layout['children'])} shape(s), header click and hover refused, screenshot {shot['bytes']} bytes (0640, the consumers' group; directory 0750), "
+        return (f"board {layout['board']}, {len(layout['children'])} shape(s), header click and hover refused, "
+                f"{'the rectangle led to the second board, ' if scratch else 'no scratch page, '}screenshot {shot['bytes']} bytes (0640, the consumers' group; directory 0750), "
                 f"{len(errors['errors'])} error(s) reported, the tab limit counted the viewer")
 
     if step("1 readiness", readiness) and step("2 lease", lease):
@@ -405,10 +443,11 @@ def main(argv):
         if step("4 two sessions", two_sessions):
             step("5 lease rules", lease_rules)
             step("6 kill and recovery", recovery)
-    step("7 cleanup", cleanup)
+    step("7 release", release)
     step("8 viewer", viewer)
     step("9 no port", lambda: "none" if not listening(uid) else (_ for _ in ()).throw(AssertionError(listening(uid))))
     step("10 non-member", lambda: non_member(args.project))
+    step("11 cleanup", cleanup)
     print(f"penpot-session-validate: {'PASS' if not failures else f'{failures} step(s) failed'}")
     return failures
 

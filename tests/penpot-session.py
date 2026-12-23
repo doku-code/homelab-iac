@@ -324,7 +324,7 @@ def test_validation_header_refusal():
     assert '"--at", f"{HEADER_POINT[0]},{HEADER_POINT[1]}", check=False' in viewer
     assert 'code == 1 and "outside the prototype" in refused.get("error", "")' in viewer
     assert '(after["board"], after["index"]) == (layout["board"], layout["index"])' in viewer
-    assert viewer.index('cli("view", "layout", args.project)') < refusal < viewer.index('"--shape", layout["children"][0]["id"]')
+    assert viewer.index('cli("view", "layout", args.project)') < refusal < viewer.index('cli("view", "click", args.project, "--shape", shape)')
     refused = (ROLE / "files/viewer.mjs").read_text()
     assert "the point is outside the prototype" in refused, "the text step 8 expects is the driver's"
 

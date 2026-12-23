@@ -110,6 +110,8 @@ class Driver {
     // that are not plugin tabs), so a viewer tab beside it changes nothing for it.
     this.viewer = new ViewerDriver({
       context: this.context, base, views: join(state, "views"), consumersGroup: `penpot-use-${config.key}`, timeouts,
+      // The layout's ids and boxes come from the file's data (#794): the board is drawn on a canvas.
+      readFile: (id) => this.rpc("get-file", { id }),
       onGone: (why) => { if (!this.closing) this.session.viewerGone(why); },
       isPluginPage: (page) => this.pages.has(page),
     });

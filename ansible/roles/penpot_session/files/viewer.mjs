@@ -14,23 +14,31 @@
 //   nothing before it is closed (installed lazily: a route turns the context's HTTP cache off, #791);
 // - a click or a hover lands on the prototype only: the element at the point must be inside the viewer's section,
 //   never its header (share link, export, Edit);
-// - the layout is ids, positions and sizes read from the rendered shapes' element ids (Penpot 2.20.0,
-//   frontend/src/app/main/ui/shapes/shape.cljs: each shape's element has the id shape-<uuid>; viewer.cljs: the
-//   viewport is the element with data-viewer-section, an overlay the element overlay-<uuid>): no text, no name;
+// - the layout is ids, positions and sizes (#794): Penpot 2.20.0 draws the board on a canvas (viewer/viewport_wasm.cljs),
+//   its shapes are not elements of the page. The page gives which board is shown (the thumbnails strip, outside the
+//   viewer's section: viewer/thumbnails.cljs, one svg per board whose outermost shape-<uuid> element is the board, in
+//   the order of the address's index) and where it is drawn (the svg over the canvas, with its view box); the shapes'
+//   ids and boxes come from the file's own data (readFile: the session's get-file), placed by core.mjs (boardLayout).
+//   An overlay is the element overlay-<uuid> (viewer.cljs). No text, no name;
 // - errors are kept by kind (console, page, request) with a bounded buffer; core.mjs (errorReport) decides what a
 //   consumer sees.
 // Nothing here listens, opens a debugging port or writes outside the session's views directory.
 import { chmodSync, chownSync, closeSync, fchmodSync, fchownSync, mkdirSync, openSync, readFileSync, readdirSync, statSync, unlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { Reason, SCREENSHOT_NAME, isViewerUrl } from "./core.mjs";
+import { LAYOUT_UNAVAILABLE, Reason, SCREENSHOT_NAME, UUID, boardLayout, isViewerUrl, pageObjects, viewerIndex } from "./core.mjs";
 
 const RAW_ERRORS = 200; // kept between two "errors" calls; the rest is counted
 const RAW_TEXT = 1000; // characters of an error's text kept when recorded (core.mjs cuts what a consumer sees to 200)
 const EVALUATE_MS = 10_000; // an evaluation in the page (layout, point checks) that takes longer is abandoned
 const SETTLE_MS = 400; // after a click, a hover, a scroll: Penpot's transitions start on pointer up
 
-// The layout, read in the page: element ids and boxes only.
-function readLayout() {
+// What the page shows, read in the page: element ids, boxes and a view box only (#794).
+// - boards: the boards in the viewer's order, from the thumbnails strip outside the section (one svg per board; its
+//   outermost shape-<uuid> element is the board);
+// - drawing: the svg over the board's canvas (outside any overlay, not inside another svg): its box in the viewport
+//   and its view box; the last one when two are there (viewer.cljs renders the board being left before the current one);
+// - overlays: the elements overlay-<uuid> and their boxes.
+function readView() {
   const section = document.querySelector("[data-viewer-section]");
   if (!section) return null;
   const box = (el) => {
@@ -39,16 +47,19 @@ function readLayout() {
   };
   const overlays = [...section.querySelectorAll('[id^="overlay-"]')];
   const inOverlay = (el) => overlays.some((o) => o.contains(el));
-  // The board: the first shape with no shape around it (closest() walks the ancestors: linear, not shape × shape).
-  const board = [...section.querySelectorAll('[id^="shape-"]')]
-    .find((el) => !inOverlay(el) && !(el.parentElement && el.parentElement.closest('[id^="shape-"]'))) ?? null;
-  const all = board ? [...board.querySelectorAll('[id^="shape-"]')] : [];
+  const outermost = (svg) => !(svg.parentElement && svg.parentElement.closest("svg"));
+  const boards = [...document.querySelectorAll("svg")]
+    .filter((svg) => !section.contains(svg) && outermost(svg))
+    .map((svg) => svg.querySelector('[id^="shape-"]'))
+    .filter(Boolean)
+    .map((el) => el.id.slice(6));
+  const drawings = [...section.querySelectorAll("svg[viewBox]")].filter((svg) => !inOverlay(svg) && outermost(svg));
+  const drawing = drawings[drawings.length - 1];
+  const view = drawing && drawing.viewBox && drawing.viewBox.baseVal;
   return {
-    board: board ? board.id.slice(6) : null,
-    boardBox: board ? box(board) : null,
-    overlays: overlays.map((o) => ({ id: o.id.slice(8), ...box(o) })),
-    children: all.slice(0, 600).map((el) => ({ id: el.id.slice(6), ...box(el) })),
-    total: all.length,
+    boards: boards.slice(0, 10_000),
+    drawing: drawing && view ? { ...box(drawing), viewBox: { x: view.x, y: view.y, width: view.width, height: view.height } } : null,
+    overlays: overlays.slice(0, 50).map((o) => ({ id: o.id.slice(8), ...box(o) })),
   };
 }
 
@@ -59,23 +70,14 @@ function insideViewer(point) {
   return Boolean(section && el && section.contains(el));
 }
 
-// The point at the centre of a shape's rendered box, inside the viewport, or null.
-function shapePoint(id) {
-  const el = document.getElementById(`shape-${id}`);
-  const section = document.querySelector("[data-viewer-section]");
-  if (!el || !section || !section.contains(el)) return null;
-  const r = el.getBoundingClientRect();
-  const x = r.x + r.width / 2;
-  const y = r.y + r.height / 2;
-  return x >= 0 && y >= 0 && x < window.innerWidth && y < window.innerHeight ? { x, y } : null;
-}
 
 export class ViewerDriver {
   // context: the session's BrowserContext; base: Penpot's address; views: the directory for screenshots (created on
   // first use, group consumersGroup, mode 0750, each file given the group); onGone(why): the tab went away on its own.
-  // isPluginPage(page): whether a page is one of the session's plugin tabs (guard).
-  constructor({ context, base, views, consumersGroup, onGone, timeouts, isPluginPage = () => false }) {
-    Object.assign(this, { context, base, views, consumersGroup, onGone, timeouts, isPluginPage });
+  // isPluginPage(page): whether a page is one of the session's plugin tabs (guard). readFile(id): the file as Penpot's
+  // get-file answers it, read as the session's identity (the layout's ids and boxes, #794).
+  constructor({ context, base, views, consumersGroup, onGone, timeouts, readFile, isPluginPage = () => false }) {
+    Object.assign(this, { context, base, views, consumersGroup, onGone, timeouts, readFile, isPluginPage });
     this.viewerPages = new Map(); // the viewer's page -> its handle
     this.guarding = null; // the guard's installation, once (#791)
   }
@@ -231,8 +233,20 @@ export class ViewerDriver {
     const { page } = handle;
     let point = target;
     if (target.shape) {
-      point = await this.evaluate(page, shapePoint, target.shape);
-      if (!point) throw new Reason(`view ${kind}: no such shape in the viewport`);
+      // The centre of the shape's box from the layout (#794), on the board as drawn and inside the viewport.
+      const layout = await this.layout(handle);
+      if (!layout) throw new Reason(`view ${kind}: the viewer's page shows no prototype`);
+      const box = target.shape === layout.board ? layout.boardBox : (layout.children ?? []).find((c) => c.id === target.shape);
+      if (!box) {
+        throw new Reason(layout.unavailable ? `view ${kind}: shapes have no position here (${layout.unavailable})` : `view ${kind}: no such shape in the viewport`);
+      }
+      point = { x: box.x + box.width / 2, y: box.y + box.height / 2 };
+      const board = layout.boardBox;
+      const size = page.viewportSize();
+      if (!(point.x >= Math.max(0, board.x) && point.y >= Math.max(0, board.y) && point.x < Math.min(size.width, board.x + board.width)
+        && point.y < Math.min(size.height, board.y + board.height))) {
+        throw new Reason(`view ${kind}: the shape's centre is not on the board in the viewport (scroll, or another viewport)`);
+      }
     }
     // Only the prototype: never the viewer's header (share link, export, Edit), whatever the coordinates.
     if (!(await this.evaluate(page, insideViewer, point))) {
@@ -251,8 +265,21 @@ export class ViewerDriver {
     await page.waitForTimeout(SETTLE_MS);
   }
 
+  // The layout: what the page shows (readView) and the file's data (boardLayout, core.mjs). The file is read at each
+  // call: the design may have changed since.
   async layout(handle) {
-    return this.evaluate(handle.page, readLayout);
+    const seen = await this.evaluate(handle.page, readView);
+    if (!seen) return null;
+    const address = new URL(handle.page.url());
+    const index = viewerIndex(address.href) ?? 0;
+    const layout = { board: null, boardBox: null, overlays: seen.overlays, children: [], total: 0 };
+    const board = seen.boards[index];
+    if (!UUID.test(board ?? "")) return { ...layout, unavailable: LAYOUT_UNAVAILABLE.boards };
+    if (!seen.drawing) return { ...layout, board, unavailable: LAYOUT_UNAVAILABLE.drawing };
+    const file = address.searchParams.get("file-id");
+    if (!UUID.test(file ?? "")) return { ...layout, unavailable: LAYOUT_UNAVAILABLE.page };
+    const objects = pageObjects(await this.readFile(file), address.searchParams.get("page-id"));
+    return { ...layout, ...boardLayout(objects, board, seen.drawing) };
   }
 
   errors(handle) {
