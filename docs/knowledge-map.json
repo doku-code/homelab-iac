@@ -7621,7 +7621,7 @@
     },
     {
       "id": "GUIDE-media-stack",
-      "title": "Media services: Jellyfin, Seerr, Radarr, Sonarr and Prowlarr, one container each on pve-infra",
+      "title": "Media services: Jellyfin, Seerr, Radarr, Sonarr, Prowlarr and FlareSolverr, one container each on pve-infra",
       "summary": "What runs where, how a request travels from Seerr to the real library, what of the NAS is writable and why, the recycling bin, and how to operate, test, back up and restore the media services.",
       "importance": 3,
       "lifecycle": "active",
@@ -7632,6 +7632,7 @@
         "radarr",
         "sonarr",
         "prowlarr",
+        "flaresolverr",
         "qbittorrent",
         "postgresql",
         "gpu",
@@ -7646,6 +7647,7 @@
         "ansible/playbooks/configure-media.yml",
         "scripts/pve-media-mounts.sh",
         "scripts/media-connect.py",
+        "scripts/media-status.sh",
         "services/media/access.yaml",
         "tests/media.py"
       ],
@@ -7682,6 +7684,9 @@
         "One request from start to finish",
         "Hardware transcoding",
         "Backup and restore",
+        "FlareSolverr: Prowlarr's helper",
+        "Deployment (the lead, after the merge)",
+        "In Prowlarr (the operator)",
         "Pulsarr",
         "Verification"
       ],
@@ -7700,6 +7705,7 @@
           "ansible/playbooks/configure-media.yml",
           "scripts/pve-media-mounts.sh",
           "scripts/media-connect.py",
+          "scripts/media-status.sh",
           "services/media/access.yaml",
           "tests/media.py"
         ]

@@ -1,0 +1,23 @@
+# Managed by Ansible (role media_service)
+[Unit]
+Description=FlareSolverr {{ media_versions.flaresolverr }}
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+User={{ media_user }}
+Group={{ media_user }}
+EnvironmentFile=/etc/media/flaresolverr.env
+# The browser's profile and the driver it fetches for its Chromium live here, not in a home under /home.
+Environment=HOME=/var/lib/flaresolverr
+WorkingDirectory=/var/lib/flaresolverr
+ExecStart=/opt/flaresolverr/flaresolverr
+Restart=on-failure
+RestartSec=10
+NoNewPrivileges=true
+ProtectSystem=full
+ProtectHome=true
+PrivateTmp=true
+
+[Install]
+WantedBy=multi-user.target

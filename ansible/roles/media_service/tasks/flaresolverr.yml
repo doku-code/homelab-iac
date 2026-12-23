@@ -1,0 +1,86 @@
+---
+# FlareSolverr (#601) from the project's own Linux release, as a systemd service: Prowlarr sends it the indexer requests
+# a Cloudflare check refuses. No secret, no database, no data worth a backup: rebuilt from Git.
+- name: Install what the bundled browser needs
+  ansible.builtin.apt:
+    name: "{{ media_flaresolverr_packages }}"
+    state: present
+
+- name: Create the directories
+  ansible.builtin.file:
+    path: "{{ item.path }}"
+    state: directory
+    owner: "{{ item.owner }}"
+    group: "{{ item.owner }}"
+    mode: "{{ item.mode }}"
+  loop:
+    - {path: "/opt/flaresolverr-{{ media_versions.flaresolverr }}", owner: root, mode: "0755"}
+    - {path: /var/lib/flaresolverr, owner: "{{ media_user }}", mode: "0750"}
+    - {path: /etc/media, owner: root, mode: "0755"}
+
+- name: Download the pinned release
+  ansible.builtin.get_url:
+    url: "{{ media_flaresolverr_url }}"
+    dest: "/opt/flaresolverr-{{ media_versions.flaresolverr }}.tar.gz"
+    checksum: "sha256:{{ media_checksums.flaresolverr }}"
+    mode: "0644"
+
+- name: Unpack it
+  ansible.builtin.unarchive:
+    src: "/opt/flaresolverr-{{ media_versions.flaresolverr }}.tar.gz"
+    dest: "/opt/flaresolverr-{{ media_versions.flaresolverr }}"
+    remote_src: true
+    owner: root
+    group: root
+    creates: "/opt/flaresolverr-{{ media_versions.flaresolverr }}/flaresolverr/flaresolverr"
+
+# The bundled Chromium (its place inside the archive depends on the packager's version): exactly one, and every
+# library it links is installed. A missing one fails here, by name, rather than at the first request.
+- name: Find the bundled browser
+  ansible.builtin.find:
+    paths: "/opt/flaresolverr-{{ media_versions.flaresolverr }}/flaresolverr"
+    patterns: chrome
+    file_type: file
+    recurse: true
+  register: media_flaresolverr_browser
+
+- name: Check the bundled browser finds every library it links
+  ansible.builtin.command:
+    argv: [ldd, "{{ (media_flaresolverr_browser.files | map(attribute='path') | list)[0] }}"]
+  register: media_flaresolverr_ldd
+  changed_when: false
+  failed_when: >-
+    media_flaresolverr_browser.matched != 1 or media_flaresolverr_ldd.rc != 0 or 'not found' in media_flaresolverr_ldd.stdout
+  when: not ansible_check_mode
+
+- name: Point the service at this version
+  ansible.builtin.file:
+    src: "/opt/flaresolverr-{{ media_versions.flaresolverr }}/flaresolverr"
+    dest: /opt/flaresolverr
+    state: link
+  notify: Restart the service
+
+- name: Write the settings
+  ansible.builtin.template:
+    src: flaresolverr.env.j2
+    dest: /etc/media/flaresolverr.env
+    owner: root
+    group: root
+    mode: "0644"
+  notify: Restart the service
+
+- name: Write the unit
+  ansible.builtin.template:
+    src: flaresolverr.service.j2
+    dest: /etc/systemd/system/flaresolverr.service
+    owner: root
+    group: root
+    mode: "0644"
+  notify: Restart the service
+
+- name: Start the service
+  ansible.builtin.systemd_service:
+    name: flaresolverr
+    enabled: true
+    state: started
+    daemon_reload: true

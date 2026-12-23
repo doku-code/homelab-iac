@@ -2430,8 +2430,10 @@ def charts_and_collectors():
     for moved in ('prometheus.exporter.snmp "switch"', 'prometheus.scrape "pfsense"', 'prometheus.scrape "edge"', 'prometheus.exporter.blackbox "net"'):
         assert moved in infra and moved not in cluster, moved
     in_cluster = set(re.findall(r'name\s*=\s*"([^"]+)"\s*\n\s*address\s*=\s*"([^"]+)"', cluster))
-    # The cluster probes its own Services, and the three media apps whose containers admit only its nodes.
-    assert {name for name, address in in_cluster if ".svc" not in address} == {"radarr", "sonarr", "prowlarr"}, in_cluster
+    # The cluster probes its own Services, and the three media apps whose containers admit only its nodes, and
+    # Prowlarr's helper FlareSolverr (#601, no name or route; ServiceNotAnswering covers it like the others).
+    assert {name for name, address in in_cluster if ".svc" not in address} == {"radarr", "sonarr", "prowlarr", "flaresolverr"}, in_cluster
+    assert ("flaresolverr", "http://192.168.0.86:8191/health") in in_cluster
     assert not any(".svc" in address for _, address in re.findall(r'name\s*=\s*"([^"]+)"\s*\n\s*address\s*=\s*"([^"]+)"', infra))
     assert 'prometheus.remote_write "' not in infra and 'loki.write "' not in infra, "the agent's own writers carry it"
     # Control plane (audit of 2026-12-01): etcd on the node port, API server, CoreDNS and Traefik, each with a keep-list and no histogram of the API server.

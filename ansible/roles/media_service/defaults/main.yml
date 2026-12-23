@@ -1,6 +1,6 @@
 ---
 # One media service per container (TASK-036): the host variable media_service (from the OpenTofu inventory) says
-# which of jellyfin, seerr, radarr, sonarr or prowlarr this container is. qBittorrent is the NAS's own.
+# which of jellyfin, seerr, radarr, sonarr, prowlarr or flaresolverr (#601) this container is. qBittorrent is the NAS's own.
 
 media_user: media
 media_uid: 2000
@@ -11,7 +11,7 @@ media_timezone: America/Toronto
 media_versions: {}
 media_checksums: {}
 
-media_ports: {jellyfin: 8096, seerr: 5055, radarr: 7878, sonarr: 8989, prowlarr: 9696}
+media_ports: {jellyfin: 8096, seerr: 5055, radarr: 7878, sonarr: 8989, prowlarr: 9696, flaresolverr: 8191}
 # Who may reach the service's port. Jellyfin and Seerr have their own sign-in and serve the LAN (TV and phone
 # apps); the three tools only answer Traefik (which puts Authentik in front), each other and the workstation: .39 and
 # its successor agent-compute-01 .30 (#595) while both run, one host each; .39 goes with the workstation's retirement.
@@ -53,3 +53,40 @@ media_arr:
     url: "https://github.com/Prowlarr/Prowlarr/releases/download/v{{ media_versions.prowlarr }}/Prowlarr.master.{{ media_versions.prowlarr }}.linux-core-x64.tar.gz"
     directory: Prowlarr
 media_published_host: media.doku-lab.net
+
+# FlareSolverr (#601): Prowlarr's helper against Cloudflare's check. Internal only: no name, no route, no card, no
+# sign-in; the firewall admits it as one of the tools (the cluster's nodes for its probe, the workstation, the media
+# containers, so Prowlarr). The Linux release bundles its Chromium (the archive's top directory is flaresolverr/).
+media_flaresolverr_url: "https://github.com/FlareSolverr/FlareSolverr/releases/download/v{{ media_versions.flaresolverr }}/flaresolverr_linux_x64.tar.gz"
+# On Linux it draws into Xvfb even when headless; the bundled Chromium links these (Debian 13 names). The role checks
+# with ldd that nothing is missing before it starts the service.
+media_flaresolverr_packages:
+  - xvfb
+  - fonts-liberation
+  - libasound2t64
+  - libatk-bridge2.0-0t64
+  - libatk1.0-0t64
+  - libatspi2.0-0t64
+  - libcairo2
+  - libcups2t64
+  - libdbus-1-3
+  - libdrm2
+  - libgbm1
+  - libglib2.0-0t64
+  - libgtk-3-0t64
+  - libnspr4
+  - libnss3
+  - libpango-1.0-0
+  - libx11-xcb1
+  - libxcomposite1
+  - libxdamage1
+  - libxfixes3
+  - libxkbcommon0
+  - libxrandr2
+  - libxshmfence1
+# Its settings (the program reads its environment): the defaults written down, the browser headless.
+media_flaresolverr_settings:
+  HOST: 0.0.0.0
+  PORT: "8191"
+  LOG_LEVEL: info
+  HEADLESS: "true"

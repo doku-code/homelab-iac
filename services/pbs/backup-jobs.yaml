@@ -90,6 +90,7 @@ jobs:
       - {vmid: 312, name: k3s-server-03, node: pve-lab, kind: qemu, gib: 64, why: "k3s server, etcd member"}
 
 excluded:
+  - {vmid: 386, name: flaresolverr, node: pve-infra, kind: lxc, gib: 6, reason: "Prowlarr's helper against Cloudflare's check (#601): holds no data, rebuilt from terraform/stacks/media and the media_service role"}
   - {vmid: 356, name: infra-kiosk-01, node: pve-lab, kind: qemu, gib: 16, reason: "the rack display's kiosk: holds no data, rebuilt from terraform/stacks/kiosk and its role (docs/guides/kiosk-vm.md)"}
   - {vmid: 303, name: ci-runner-01, node: pve-compute, kind: qemu, gib: 48, reason: "validation runner, rebuilt from terraform/stacks/ci-runner and its role; holds only caches"}
   - {vmid: 501, name: w11-game, node: pve-core, kind: qemu, gib: 500, reason: "stopped Windows VM; the four Windows VMs are 788 GiB provisioned on a 500 GiB datastore. The operator's own data; back it up deliberately if it is ever needed (a one-off vzdump), not nightly"}

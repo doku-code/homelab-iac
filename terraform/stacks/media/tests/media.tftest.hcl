@@ -16,6 +16,8 @@ variables {
     radarr   = { vm_id = 383, ipv4 = "192.168.0.83/24", cores = 2, memory = 1024, swap = 512, disk_gb = 8 }
     sonarr   = { vm_id = 384, ipv4 = "192.168.0.84/24", cores = 2, memory = 1024, swap = 512, disk_gb = 8 }
     prowlarr = { vm_id = 385, ipv4 = "192.168.0.85/24", cores = 1, memory = 768, swap = 512, disk_gb = 6 }
+    # #601: Prowlarr's helper against Cloudflare's check, no data of its own.
+    flaresolverr = { vm_id = 386, ipv4 = "192.168.0.86/24", cores = 2, memory = 1024, swap = 1024, disk_gb = 6 }
   }
   template = {
     url    = "http://download.proxmox.com/images/system/debian-13-standard_13.6-1_amd64.tar.zst"
@@ -27,16 +29,18 @@ run "one_container_per_service" {
   command = plan
   assert {
     condition = (
-      length(module.service) == 5 &&
+      length(module.service) == 6 &&
       alltrue([for m in module.service : m.container.node_name == "pve-infra" && m.container.unprivileged && m.container.start_on_boot && m.container.features[0].nesting]) &&
       module.service["jellyfin"].container.vm_id == 381 &&
       module.service["prowlarr"].container.initialization[0].ip_config[0].ipv4[0].address == "192.168.0.85/24" &&
       module.service["radarr"].container.initialization[0].hostname == "radarr" &&
       output.ansible_inventory.all.children.media.hosts["sonarr"].ansible_host == "192.168.0.84" &&
       output.ansible_inventory.all.children.media.hosts["sonarr"].media_service == "sonarr" &&
-      length(output.ansible_inventory.all.children.media.hosts) == 5
+      output.ansible_inventory.all.children.media.hosts["flaresolverr"].ansible_host == "192.168.0.86" &&
+      output.ansible_inventory.all.children.media.hosts["flaresolverr"].media_service == "flaresolverr" &&
+      length(output.ansible_inventory.all.children.media.hosts) == 6
     )
-    error_message = "Five unprivileged containers on pve-infra, one per service, named after it, at .81 to .85."
+    error_message = "Six unprivileged containers on pve-infra, one per service, named after it, at .81 to .86."
   }
   assert {
     condition     = length([for r in [for name in keys(var.containers) : name] : r if r == "media-01"]) == 0 && !contains(values(output.addresses), "192.168.0.80")
