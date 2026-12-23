@@ -65,7 +65,7 @@ targets is in exactly one class or listed as stale (`tests/os-patching.py`). The
 Not managed, per class:
 
 - **Proxmox VE nodes**: which repository a node uses (no-subscription or enterprise) is not recorded in Git; firmware (BIOS, NVMe, the ConnectX-4 card) and CPU microcode packages; major upgrades (pve8to9-style), a separate procedure.
-- **Proxmox Backup Server**: the report reads it as the unprivileged login role pbs declares (os-patching,.
+- **Proxmox Backup Server**: a major release upgrade (role pbs refuses another major version; the PBS guide's "Upgrade" section).
 - **k3s servers**: origins (security only, or updates too) are whatever the image sets; not in Git; no reboot is ever scheduled; kernels accumulate until someone reboots.
 - **PostgreSQL members (Patroni)**: whether unattended-upgrades' origins include the PostgreSQL repository (by default they do not); a PostgreSQL minor version waiting for a restart.
 - **Debian service VMs outside k3s**: origins and the reboot policy are the image's; packages a role pins (Alloy is held) stay at the role's version.
@@ -191,18 +191,36 @@ named on stderr: end its entry. The monitoring honours the same file ([alerts](a
 
 The report reached every host but PBS (`OsPatchHostNotCollected` for `pbs` since 2026-12-10): `ansible/inventories/pbs.yml`
 logs in as root, and root on PBS accepts only the key in the secret store (`/pbs`), which only `make pbs-configure`
-hands over; the report runs with the controller's own key and the NetBox token only, so the login was refused, which
-Ansible reports as unreachable. Root is more than the probe needs (it reads as any user), so the role `pbs` declares an
-unprivileged login for the report (#764): `os-patching`, no password, no sudo and no group, home
-`/var/lib/os-patching`, its `authorized_keys` owned by root (it cannot add a key) with the controller's key
-(`keys/mgmt-control-01.pub`, which agent-compute-01 carries) restricted to the controller's address (`from=`, the
-agent-compute address of `services/netbox/inventory.yaml`) and to no terminal or forwarding (`restrict`). The report's
-play sets `pbs_ansible_user: os-patching`; every other use of `pbs.yml` stays root (`default('root')`).
+hands over; the report runs with the workstation's own key and the NetBox token only, so the login was refused, which
+Ansible reports as unreachable. Root is more than the probe needs (it reads as any user), so the role `pbs` declares a
+login of its own for the report (#764); the report's play sets `pbs_ansible_user: os-patching`, and every other use of
+`pbs.yml` stays root (`default('root')`).
 
-The lead's step, once: `make pbs-configure PBS_CONFIGURE_APPROVED=yes` under the store's paths `/pbs` and
-`/authentik`, as in the PBS guide (it creates the login; nothing else changes on a second run), then
-`make os-patching-report OS_PATCHING_ARGS='--limit pbs:localhost'` under `/netbox`: `pbs` among the collected hosts.
-The next daily report clears the alert.
+What it is: an **unprivileged shell account**, `os-patching`. It has no password, no sudo and no group; its home is
+`/var/lib/os-patching`; its `authorized_keys` belongs to root, so it cannot add a key. One key may log in, from one
+address, without a terminal or forwarding (`from=`, `restrict`). It can run **any command as itself**, not only the
+probe: a forced command does not work with Ansible, which sends its own modules. Residual risk: whoever holds that key
+on the workstation can read on PBS what any unprivileged user can (packages, world-readable logs, the process list),
+and nothing more.
+
+- **The key**: `keys/mgmt-control-01.pub`, the lead's workstation key pair, named after the former workstation (now
+  parked). Its private part is the lead's `~/.ssh/id_ed25519`, copied to agent-compute-01 with `~/.ssh`
+  ([agent-compute](agent-compute.md), migration item 6), where the report runs. A copy stays on the stopped
+  mgmt-control-01 until its retirement.
+- **The address**: the workstation's, derived from its declared range (role `agent-compute` in
+  `services/netbox/inventory.yaml`), not written in the role.
+
+**It needs the operator's decision**: `make pbs-configure` creates the account and authorizes the key on the PBS
+guest, a new login. The lead applies it only after the operator decides, on the decision work package the lead opens.
+Then:
+
+1. `make pbs-configure PBS_CONFIGURE_APPROVED=yes` under the store's paths `/pbs` and `/authentik`, as in the PBS
+   guide. It creates the login; nothing else changes on a second run.
+2. `make os-patching-report OS_PATCHING_ARGS='--limit pbs:localhost'` under `/netbox`. Check: `pbs` is among the
+   collected hosts.
+
+The next daily report clears the alert. Without the decision, `pbs` stays not collected, and its alert is the known
+state.
 
 Not reached, by design (each class says why, `not_collected_because`): the LXC containers (their roots sign in as
 root, `netbox.yml` gives every guest the image's user, and the report adds no access path), the Tailscale routers (in

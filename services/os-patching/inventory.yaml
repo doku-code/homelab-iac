@@ -61,7 +61,8 @@ classes:
     last_patch: last `upgrade` line of /var/log/dpkg.log
     collected: true
     not_managed:
-      - the report reads it as the unprivileged login role pbs declares (os-patching, #764), not as root, whose key only make pbs-configure holds
+      - a major release upgrade (role pbs refuses another major version; the PBS guide's "Upgrade" section)
+    report_access: "the report logs in as the unprivileged account role pbs declares (os-patching, #764), not as root, whose key only make pbs-configure holds (docs/guides/operating-system-patching.md, \"PBS: the report's own login\")"
     evidence: docs/guides/proxmox-backup-server-on-truenas-install-configure-register.md, "Upgrade"
 
   - id: k3s-servers

@@ -131,9 +131,17 @@ pbs_admins: []
 pbs_new_secrets_file: "{{ playbook_dir }}/../../.local/pbs/new-secrets.env"
 
 # The patch report's login (#764): ansible/playbooks/report-os-patching.yml reads the patch state (apt-get -s, dpkg.log,
-# file times) as this unprivileged account, with the controller's own key (the lead's, keys/mgmt-control-01.pub, which
-# agent-compute-01 carries), from the controller's address only and without a terminal or forwarding. No password, no
-# sudo, no group: root's key stays in the secret store and only make pbs-configure uses it.
+# file times) as this account. What it is: an unprivileged shell account (no password, no sudo, no group; its
+# authorized_keys belongs to root, so it cannot add a key), reached with one key from one address, without a terminal
+# or forwarding (`restrict`). It can run any command as itself, not only the probe: a forced command does not work with
+# Ansible, which sends its own modules. Residual risk: whoever holds the key on the workstation can read on PBS what
+# any unprivileged user can (packages, logs readable by all, the process list), and nothing more.
+# The key: keys/mgmt-control-01.pub, the lead's workstation key pair, named after the former workstation (now parked).
+# Its private part is the lead's ~/.ssh/id_ed25519, copied to agent-compute-01 with ~/.ssh (docs/guides/agent-compute.md,
+# migration item 6), where the report runs; a copy stays on the stopped mgmt-control-01 until its retirement.
+# The address: the workstation's, as NetBox's declared ranges give it (role agent-compute in services/netbox/inventory.yaml).
+# make pbs-configure creates the account; the lead applies it only on the operator's decision (a new login with an SSH
+# key on the PBS guest).
 pbs_report_user: os-patching
 pbs_report_key: "{{ lookup('ansible.builtin.file', playbook_dir ~ '/../../keys/mgmt-control-01.pub') }}"
-pbs_report_from: [192.168.0.30]
+pbs_report_from: "{{ (lookup('ansible.builtin.file', playbook_dir ~ '/../../services/netbox/inventory.yaml') | from_yaml).ranges | selectattr('role', 'defined') | selectattr('role', 'equalto', 'agent-compute') | map(attribute='start') | list }}"

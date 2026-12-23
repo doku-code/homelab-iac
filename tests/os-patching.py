@@ -27,6 +27,7 @@ import sys
 import tempfile
 from pathlib import Path
 
+import jinja2
 import yaml
 
 sys.path.append(str(Path(__file__).resolve().parents[1] / "tests/fixtures"))  # last: nothing there shadows another module
@@ -117,6 +118,9 @@ def test_classes_complete():
                 assert isinstance(item[field], str), f"{item['id']}.{field} is not text (a stray ': ' in YAML?)"
         assert isinstance(item["verified"], bool) and isinstance(item["collected"], bool)
         assert all(isinstance(n, str) for n in item["not_managed"]), f"{item['id']}: not_managed entries are text"
+        # A ' #' in unquoted YAML starts a comment and cuts the text: every text keeps its parentheses balanced.
+        for text in [v for v in item.values() if isinstance(v, str)] + item["not_managed"]:
+            assert text.count("(") == text.count(")"), f"{item['id']}: {text!r} is cut (quote a text with ' #')"
         for member in item["members"]:
             assert len(member) == 1 and next(iter(member)) in ("group", "host", "guests"), f"{item['id']}: {member}"
         if item["collected"]:
@@ -366,9 +370,23 @@ def test_pbs_report_login():
     assert "pbs_ansible_user" not in (ROOT / "ansible/playbooks/configure-pbs.yml").read_text(), "pbs-configure stays root"
     assert defaults["pbs_report_key"] == "{{ lookup('ansible.builtin.file', playbook_dir ~ '/../../keys/mgmt-control-01.pub') }}"
     assert (ROOT / "keys/mgmt-control-01.pub").read_text().startswith("ssh-ed25519 ")
+    # The address is derived from the workstation's declared range (NetBox's), not written: rendered as Ansible would.
     netbox = yaml.safe_load((ROOT / "services/netbox/inventory.yaml").read_text())
     controller = next(r for r in netbox["ranges"] if r.get("role") == "agent-compute")
-    assert defaults["pbs_report_from"] == [controller["start"]] == [controller["end"]], defaults["pbs_report_from"]
+    assert controller["start"] == controller["end"], controller
+    assert "services/netbox/inventory.yaml" in defaults["pbs_report_from"] and "192.168." not in defaults["pbs_report_from"]
+    env = jinja2.Environment(undefined=jinja2.StrictUndefined)
+    env.filters["from_yaml"] = yaml.safe_load
+    rendered = env.from_string(defaults["pbs_report_from"]).render(
+        playbook_dir=str(ROOT / "ansible/playbooks"),
+        lookup=lambda kind, path: (Path(path).resolve().read_text() if kind == "ansible.builtin.file" else None))
+    assert rendered == str([controller["start"]]), rendered
+    text = (ROOT / "ansible/roles/pbs/defaults/main.yml").read_text()
+    for said in ("any command as itself", "forced command", "Residual risk", "id_ed25519", "agent-compute-01", "operator's decision",
+                 "make pbs-configure creates the account"):
+        assert said in text, f"the role states what the login is: {said!r}"
+    pbs_class = next(c for c in CLASSES if c["id"] == "proxmox-backup-server")
+    assert "os-patching" in pbs_class["report_access"] and "not as root" in pbs_class["report_access"], pbs_class
     tasks = {t["name"]: t for t in yaml.safe_load((ROOT / "ansible/roles/pbs/tasks/main.yml").read_text())}
     user = tasks["Create the patch report's login"]["ansible.builtin.user"]
     assert user == {"name": "{{ pbs_report_user }}", "system": True, "shell": "/bin/sh",

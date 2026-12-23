@@ -1049,7 +1049,7 @@ format) as `homelab_job_last_run_timestamp_seconds`, `homelab_job_last_success_t
 | Job (`job` label) | Who pushes | Failures in a row kept in |
 |---|---|---|
 | `plane-broker` (`instance="mgmt-control-01"`) | `plane-task.py broker`, every timer or `make plane-broker` run; not a dry run, not a run that waited for the lock (exit 5); `PLANE_BROKER_METRICS_URL=off` disables it | the status file |
-| `netbox-autosync` (`instance` the host its timer runs on: agent-compute-01 since 2026-12-22) | `scripts/job-success-metric.py`, the unit's `ExecStartPost=-` after a successful run only: the last success, nothing else (Stale only) | — |
+| `netbox-autosync` (`instance="mgmt-control-01"`) | `scripts/job-success-metric.py`, the unit's `ExecStartPost=-` after a successful run only: the last success, nothing else (Stale only) | — |
 | `plane-reconcile` (`instance="windmill"`) | `f/plane/reconcile`, scheduled runs only (`WM_SCHEDULE_PATH`); manual runs push nothing | the script's Windmill state (`wmill.get_state`) |
 
 vmalert's group `automation` (`services/observability/alerts.yml`) fires **AutomationJobFailing** when a job failed
