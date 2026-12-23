@@ -444,9 +444,8 @@ links it, because the author can edit the comment afterwards
   refused since TASK-126). `make openproject-release WP=<n> SESSION=<slug> STATUS=<status>` ends an
   assignment (Ready, Backlog or Blocked). Review, Waiting for CI and Done are status changes of the assigned work
   package with its `lockVersion` ([the cycle](#the-cycle-on-openproject)).
-- `send <worker> "<message>"` resumes a worker's conversation with a follow-up, only while it has no live session (a
-  resumed background session is a new session under the same name, and a new entry in the operator's app); a live
-  one gets the lead's message ([below](#project-agents-launcher)).
+- `send <worker> "<message>"` resumes a worker's conversation with a follow-up, only while it has no live session (the
+  same conversation under its id, or refused: [below](#project-agents-launcher)); a live one gets the lead's message.
 
 ### Message loop
 
@@ -534,7 +533,8 @@ A project agent is one worker session per repository project of OpenProject; the
   of the lead's checkout has it, written as a new file of the lead's in the work area (0640, sticky directory: the
   worker reads it and cannot change, rename or remove it), so a clone of another repository gets the same text without
   a copy in that repository. The brief-file form `start <slug> <brief>` stays.
-- **Remote Control**: `start` and the resume path pass `--remote-control "<name>"` to `claude --bg` (proved on Claude
+- **Remote Control**: `start` passes `--remote-control "<name>"` to `claude --bg` (the resume path passes nothing: the
+  session keeps it, [below](#project-agents-launcher)) (proved on Claude
   Code 2.1.347, 2026-12-20: the session appears on the operator's account as the worker's own conversation, runs as
   `claude-worker` in `dokulab-workers.slice`, and `probe` passes). Server-mode Remote Control (`claude remote-control`
   per worker) is not used: in the same test it gave the worker tools that reach the operator's other sessions, and it
@@ -560,18 +560,30 @@ A project agent is one worker session per repository project of OpenProject; the
   stops a live **idle** session first and resumes its conversation (a busy or waiting one is refused). `--notify`
   sends the fixed notice "Check your assigned work packages and execute the next actionable one.": no task detail.
   `status <worker>` prints the live session (short id, state, pid) or the conversation a `send` would resume.
-- **The same conversation** (#687, decision #680 A). `send` runs `claude --bg --name <name> --remote-control <name>
-  --resume <id>` with **no `--model` or `--effort`**. On 2.1.347 a resume with either flag starts a copy under a new id
-  and a new entry in the operator's app. Without them the same session continues: `claude --help` says "continues
-  that session in the background under the same ID, or starts a copy and says so when the session is already
-  running". `send --model`/`--effort` is refused, and `AGENT_WORKER_MODEL`/`_EFFORT` do not apply to a send. Two
-  refusals replace a fresh start under the worker's name:
+- **The same conversation** (#687, decision #680 A). `send` runs `claude --bg --resume <id> <message>` and **no other
+  option**. On 2.1.347 any option passed with a resume starts a copy under a new id: the lead's first live check
+  (#687, 2026-12-20) showed it for `--name` and `--remote-control` once `--model` and `--effort` were gone, with the
+  note "background session … keeps its own saved options, so the flags you passed started a copy". The session keeps
+  what it was started with: its name, its Remote Control setting, its model and effort, its permission mode.
+  `claude --help`: `--bg` "with --resume <session-id>, continues that session in the background under the same ID, or
+  starts a copy and says so when the session is already running". `send --model`/`--effort` is refused, and
+  `AGENT_WORKER_MODEL`/`_EFFORT` do not apply to a send. Two refusals replace a fresh start under the worker's name:
   - a conversation without its transcript (`~/.claude/projects/<directory>/<id>.jsonl` of the worker) is refused
     before anything runs;
-  - a session that comes up under another conversation id (a copy) is stopped and the send fails.
+  - a session that comes up under another conversation id (a copy) is stopped and the send fails. The copy's record
+    is then removed (`claude rm <short id>`, time-limited, no other option), so the worker's newest conversation is the
+    original's again and the next `send` resumes it. `claude rm --help` (2.1.347): it removes "a background session
+    from the list and delete[s] its worktree. Its conversation is kept": it acts on the copy's id only, and even the
+    copy's transcript stays. Only for a copy whose directory is the clone itself: a copy in a Claude worktree of the
+    clone could share the original's worktree, so it is kept, and so is a record `claude rm` refuses; the failure line
+    says so, and the next `send` then resumes the copy's conversation (stop it and `claude rm` it as the worker to
+    go back to the original).
 
-  The worker's newest conversation is then that copy's, which a later `send` resumes. The lead's live check (recorded
-  on #687) confirms the same id, no new Remote Control entry, the earlier context, and the model in the transcript.
+  What the lead's next live check should see: the same local session id (`send` prints none of the copy lines), the
+  session listed under the worker's name, the same Remote Control entry in the operator's app and no new one (the
+  session's saved Remote Control setting, not a flag, attaches it), the earlier context, and the model in the
+  transcript. If the entry is missing or new, Remote Control on a resume needs its own decision: passing the flag again
+  is what makes the copy.
 - **Idle grace**: `reap [--grace <minutes>]` stops every live worker session idle longer than the grace
   (`AGENT_WORKER_IDLE_GRACE_MINUTES`, 30; the dispatcher passes `agents.yaml` `idle_grace_minutes` on each applying
   run); idle since its job's last state change (`~/.claude/jobs/<short id>/state.json` `updatedAt`, a regular file read

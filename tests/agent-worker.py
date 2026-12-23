@@ -633,7 +633,7 @@ printf '%s\\0' "$@" >> {calls}; printf '\\n' >> {calls}
         transcript(home, "s-1")
         assert helper("send", "pa", "go on", AGENT_WORKER_MODEL="claude-opus-5-5", AGENT_WORKER_EFFORT="high").returncode == 0
         (argv,) = started()
-        assert argv == ["--bg", "--name", "pa", "--remote-control", "pa", "--resume", "s-1", "go on"], argv
+        assert argv == ["--bg", "--resume", "s-1", "go on"], argv   # no other option: any makes a copy (#687)
         # The brief-file form stays (until the bootstrap path is verified).
         brief = tmp / "brief.md"
         brief.write_text("a brief\n")
@@ -671,7 +671,8 @@ printf '%s\\0' "$@" >> {calls}; printf '\\n' >> {calls}
 # negative: never); with $FAKE_BUSY, that short id goes busy from the second listing on (a stop decided on the first
 # list must look again);
 # `stop <short id>` ends a live row (no pid) and fails for an id it does not know (2.1.347 answers a full session id
-# "No session matching"); every call but the listing is recorded in $FAKE_CALLS, one NUL-separated line each.
+# "No session matching"); `rm <short id>` removes a stopped row ($FAKE_RM_FAIL: fails); $FAKE_COPY_CWD is the directory
+# a copy comes up in; every call but the listing is recorded in $FAKE_CALLS, one NUL-separated line each.
 FAKE_CLAUDE = r'''#!/usr/bin/env python3
 import fcntl, json, os, sys, time, uuid
 path, calls = os.environ["FAKE_SESSIONS"], os.environ["FAKE_CALLS"]
@@ -704,16 +705,29 @@ if args[:1] == ["stop"]:
             r["state"] = "stopped"
         return hit
     sys.exit(0 if update(stop) else 1)
+if args[:1] == ["rm"]:   # the record of a session that is not running; its conversation (transcript) stays
+    if os.environ.get("FAKE_RM_FAIL"):
+        sys.exit(1)
+    def rm(rows):
+        hit = [r for r in rows if r.get("id") == args[1] and "pid" not in r]
+        rows[:] = [r for r in rows if r not in hit]
+        return hit
+    sys.exit(0 if update(rm) else 1)
 if "--bg" in args:
-    # --resume <id> continues that conversation under its id (2.1.347, without --model/--effort); with either flag, or
-    # with $FAKE_FORK, it starts a copy under a new id (#687). Each conversation has its transcript.
+    # --resume <id> continues that conversation under its id, keeping its saved name (2.1.347, with no option but --bg
+    # and --resume); with any other option (--model, --effort, --name, --remote-control...), or with $FAKE_FORK, it
+    # starts a copy under a new id (#687: the live check). Each conversation has its transcript.
     resumed = args[args.index("--resume") + 1] if "--resume" in args else None
-    same = resumed and not {"--model", "--effort"} & set(args) and not os.environ.get("FAKE_FORK")
+    same = resumed and not [a for a in args[:-1] if a.startswith("-") and a not in ("--bg", "--resume")] \
+        and not os.environ.get("FAKE_FORK")
     sid = resumed if same else str(uuid.uuid4())
+    saved = [r.get("name") for r in json.load(open(path))
+             if r.get("sessionId") == resumed] if resumed and os.path.exists(path) else []
     log = os.path.expanduser("~/.claude/projects/" + os.getcwd().replace("/", "-").replace(".", "-") + "/" + sid + ".jsonl")
     os.makedirs(os.path.dirname(log), exist_ok=True)
     open(log, "a").write("{}\n")
-    row = {"id": sid[:8], "sessionId": sid, "name": args[args.index("--name") + 1], "cwd": os.getcwd(),
+    row = {"id": sid[:8], "sessionId": sid, "name": args[args.index("--name") + 1] if "--name" in args else
+           (saved or [None])[-1], "cwd": os.environ.get("FAKE_COPY_CWD") or os.getcwd(),
            "kind": "background", "pid": 40000 + len(sid), "status": "busy", "startedAt": int(time.time() * 1000)}
     if same:
         row = None
@@ -874,7 +888,7 @@ def check_repository_workers():
         assert result.returncode == 0, result
         stop, argv = taken()
         assert stop == ["stop", first["id"]], stop
-        assert argv == ["--bg", "--name", name, "--remote-control", name, "--resume", first["sessionId"],
+        assert argv == ["--bg", "--resume", first["sessionId"],
                         "Check your assigned work packages and execute the next actionable one."], argv
         (second,) = live()
         assert (second["sessionId"], second["id"]) == (first["sessionId"], first["id"]), "the same conversation (#687)"
@@ -888,18 +902,38 @@ def check_repository_workers():
         result = helper("send", worker, "go on")
         assert result.returncode == 0, result
         (argv,) = taken()
-        assert argv[5:7] == ["--resume", second["sessionId"]] and argv[-1] == "go on", argv
-        # A resume that comes up as a copy (another id) is stopped and refused, never kept as a fresh conversation
-        # under the worker's name (#687).
-        assert helper("stop", worker).returncode == 0 and taken() == [["stop", second["id"]]]
-        result = helper("send", worker, "go on", FAKE_FORK="1")
-        assert result.returncode == 2 and f"conversation {second['id']} was not continued: claude started a copy" in result.stderr, result
-        (argv, stop) = taken()
-        copy = [r for r in rows() if r["sessionId"] != second["sessionId"]][-1]
-        assert argv[5:7] == ["--resume", second["sessionId"]] and stop == ["stop", copy["id"]], (argv, stop)
-        assert live() == [], "nothing live under the worker's name"
-        result = helper("send", worker, "go on")   # its newest conversation is now the copy's
-        assert result.returncode == 0 and taken()[0][5:7] == ["--resume", copy["sessionId"]], result
+        assert argv == ["--bg", "--resume", second["sessionId"], "go on"], argv
+        assert [r["name"] for r in rows()] == [name], "the session keeps its saved name"
+        # A resume that comes up as a copy (another id) is stopped, its record removed (claude rm: every conversation
+        # kept) and refused, never kept as a fresh conversation under the worker's name; the next send resumes the
+        # original again (#687).
+        def fork(**extra):
+            assert helper("stop", worker).returncode == 0 and taken() == [["stop", second["id"]]]
+            result = helper("send", worker, "go on", FAKE_FORK="1", **extra)
+            assert result.returncode == 2 and f"conversation {second['id']} was not continued: claude started a copy" in result.stderr, result
+            copy = [r for r in rows() if r["sessionId"] != second["sessionId"]]
+            assert live() == [], "nothing live under the worker's name"
+            return result, taken(), copy
+        result, (argv, stop, rm), copy = fork()
+        assert argv == ["--bg", "--resume", second["sessionId"], "go on"], argv
+        assert copy == [] and rm[0] == "rm" and stop == ["stop", rm[1]] and len(rm) == 2, (stop, rm)
+        assert f"the next send resumes {second['id']} again" in result.stderr, result
+        assert helper("send", worker, "go on").returncode == 0 and taken() == [["--bg", "--resume", second["sessionId"], "go on"]]
+        # claude rm fails: the record stays, said; the next send resumes the copy's conversation.
+        result, (argv, stop, rm), (copy,) = fork(FAKE_RM_FAIL="1")
+        assert stop == ["stop", copy["id"]] and rm == ["rm", copy["id"]], (stop, rm)
+        assert f"claude rm {copy['id']} failed): the next send resumes the copy's conversation" in result.stderr, result
+        assert helper("send", worker, "go on").returncode == 0 and taken()[0][:3] == ["--bg", "--resume", copy["sessionId"]]
+        assert helper("stop", worker).returncode == 0 and taken() == [["stop", copy["id"]]]
+        edit(lambda data: data.remove(next(r for r in data if r["sessionId"] == copy["sessionId"])))
+        assert helper("send", worker, "go on").returncode == 0 and taken()[0][:3] == ["--bg", "--resume", second["sessionId"]]
+        # A copy in a Claude worktree of the clone is never removed: rm would delete a worktree it may share.
+        worktree = clone / ".claude/worktrees/w"
+        worktree.mkdir(parents=True)
+        result, (argv, stop), (copy,) = fork(FAKE_COPY_CWD=str(worktree))
+        assert stop == ["stop", copy["id"]] and worktree.is_dir(), stop
+        assert "it is not in the clone itself): the next send resumes the copy's conversation" in result.stderr, result
+        assert helper("send", worker, "go on").returncode == 0 and taken()[0][:3] == ["--bg", "--resume", copy["sessionId"]]
 
         # The limit: AGENT_WORKER_MAX_LIVE live sessions in all (never more than four).
         result = helper("list", AGENT_WORKER_MAX_LIVE="5")
