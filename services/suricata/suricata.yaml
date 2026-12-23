@@ -3,10 +3,14 @@
 #
 # What this file is: the exact settings, by the package's own configuration keys (config.xml, read from the package
 # source) with the label the web form shows, so that a person can set them by hand and a later check can compare a
-# configuration backup with them. What it is not: an automation input. pfSense CE has no supported interface that writes
-# a package's settings (no REST API in CE; restoring a config.xml area replaces the whole area): every setting below is
-# a native administrative step in the web interface, done by the operator after the decision work package
-# (docs/guides/suricata-ids-activation.md). `apply` on each section says so. Nothing here was applied.
+# configuration backup with them. pfSense CE has no supported interface that writes a package's settings (no REST API in
+# CE; restoring a config.xml area replaces the whole area). Every setting below is therefore what the package's own
+# page stores on Save (`apply: native-gui`), entered after the decision work package
+# (docs/guides/suricata-ids-activation.md) in one of two ways:
+# - by the operator in the web interface;
+# - from the terminal with scripts/suricata-pfsense.py (#588), which stores the same values through pfSense's own
+#   configuration functions and refuses a key it has no field for (services/suricata/pfsense-fields.yaml).
+# Nothing here was applied.
 #
 # Values: on/off for checkboxes (the package stores "on" or nothing), the stored value for a select (the form's text in
 # `label`), plain values for inputs. `why` gives the reason when the value is not the package's default or matters.

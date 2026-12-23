@@ -48,7 +48,9 @@ jobs:
         run: |
           set -euo pipefail
           apt-get update
+          # php-cli: tests/suricata-pfsense.py runs the PHP program it sends to pfSense against stubs (#588).
           apt-get install -y --no-install-recommends \
+            php-cli \
             python3 \
             unzip
 
@@ -465,6 +467,14 @@ jobs:
       # the field contract, GeoIP per side, the VM firewall's rule) and the IDS-only desired state of services/suricata.
       - name: Test the Suricata EVE pipeline and IDS desired state offline
         run: .venv/bin/python tests/suricata-eve.py
+
+      # #588: the terminal path into pfSense's Suricata and syslog-ng packages (the plan against the live sections'
+      # fixture, idempotence, every refusal, the driver on a simulated pfSense, the field mapping's sources, and the
+      # PHP program's guards run under php-cli: SURICATA_PFSENSE_PHP makes a missing php a failure, not a skip).
+      - name: Test the Suricata and syslog-ng terminal path offline
+        env:
+          SURICATA_PFSENSE_PHP: /usr/bin/php
+        run: .venv/bin/python tests/suricata-pfsense.py
 
       - name: Test Stage A baseline and approval guards offline
         run: |

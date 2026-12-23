@@ -1,0 +1,1896 @@
+# Field mapping for scripts/suricata-pfsense.py (work package #588). For each key of services/suricata/suricata.yaml:
+# the configuration path and encoding the package's own page writes for it, the source line (file:line, files named
+# under `files`) and that line's text (`anchor`, whitespace collapsed). The mapping was read from pfSense-pkg-suricata
+# 7.0.8_13 because the public port tree has no 7.0.10: every anchor is looked up in the installed files on pfSense
+# before anything is planned, and one that is missing stops the script (the installed page no longer does what the
+# mapping says). Generated from the sources, then reviewed; what it means, with the reasoning:
+# docs/reference/external/pfsense-suricata-syslog-ng-package-config-fields.md
+schema: 1
+read_from:
+  ports: {repository: "https://github.com/pfsense/FreeBSD-ports", branch: devel, commit: a621624266b19a7f48b1f94a60821d2c2fc6ee4c}
+  suricata: {port: security/pfSense-pkg-suricata, version: 7.0.8_13, installed: 7.0.10}
+  syslog_ng: {port: sysutils/pfSense-pkg-syslog-ng, version: 1.16.5, installed: 1.16.5}
+  core: {repository: "https://github.com/pfsense/pfsense", branch: master, commit: 9363ac5b8651a1c7a333180425ce7719070f95f9, files: [src/usr/local/www/pkg_edit.php, src/etc/inc/filter.inc, src/etc/inc/config.lib.inc, src/etc/inc/util.inc]}
+files:
+  global: /usr/local/www/suricata/suricata_global.php
+  logs_mgmt: /usr/local/www/suricata/suricata_logs_mgmt.php
+  passlist_edit: /usr/local/www/suricata/suricata_passlist_edit.php
+  interfaces_edit: /usr/local/www/suricata/suricata_interfaces_edit.php
+  interfaces: /usr/local/www/suricata/suricata_interfaces.php
+  rulesets: /usr/local/www/suricata/suricata_rulesets.php
+  sid_mgmt: /usr/local/www/suricata/suricata_sid_mgmt.php
+  download_updates: /usr/local/www/suricata/suricata_download_updates.php
+  suricata_inc: /usr/local/pkg/suricata/suricata.inc
+  suricata_defs: /usr/local/pkg/suricata/suricata_defs.inc
+  syslogng_xml: /usr/local/pkg/syslogng.xml
+  syslogng_advanced_xml: /usr/local/pkg/syslog-ng_advanced.xml
+  syslogng_inc: /usr/local/pkg/syslog-ng.inc
+  pkg_edit: /usr/local/www/pkg_edit.php
+  filter_inc: /etc/inc/filter.inc
+  config_lib: /etc/inc/config.lib.inc
+  util_inc: /etc/inc/util.inc
+unmapped:
+  home_net_list.wanips:
+    why: the pass list form of 7.0.8_13 has no WAN IPs field and its save never writes wanips; suricata_build_list reads $list['wanips'] and adds the WAN address only when it is 'yes'
+    form:
+      src: passlist_edit:135
+      anchor: '$p_list[''localnets''] = $_POST[''localnets'']? ''yes'' : ''no'';'
+    reader:
+      src: suricata_inc:360
+      anchor: $wanip = $list['wanips'];
+fields:
+  global:
+    enable_etopen_rules:
+      src: global:141
+      anchor: 'config_set_path(''installedpackages/suricata/config/0/enable_etopen_rules'', $_POST[''enable_etopen_rules''] ? ''on'' : ''off'');'
+      target: config
+      key: enable_etopen_rules
+      encoding: onoff
+    enable_etpro_rules:
+      src: global:142
+      anchor: 'config_set_path(''installedpackages/suricata/config/0/enable_etpro_rules'', $_POST[''enable_etpro_rules''] ? ''on'' : ''off'');'
+      target: config
+      key: enable_etpro_rules
+      encoding: onoff
+    enable_vrt_rules:
+      src: global:139
+      anchor: 'config_set_path(''installedpackages/suricata/config/0/enable_vrt_rules'', $_POST[''enable_vrt_rules''] ? ''on'' : ''off'');'
+      target: config
+      key: enable_vrt_rules
+      encoding: onoff
+    snortcommunityrules:
+      src: global:140
+      anchor: 'config_set_path(''installedpackages/suricata/config/0/snortcommunityrules'', $_POST[''snortcommunityrules''] ? ''on'' : ''off'');'
+      target: config
+      key: snortcommunityrules
+      encoding: onoff
+    enable_feodo_botnet_c2_rules:
+      src: global:149
+      anchor: 'config_set_path(''installedpackages/suricata/config/0/enable_feodo_botnet_c2_rules'', $_POST[''enable_feodo_botnet_c2_rules''] ? ''on'' : ''off'');'
+      target: config
+      key: enable_feodo_botnet_c2_rules
+      encoding: onoff
+    enable_abuse_ssl_blacklist_rules:
+      src: global:150
+      anchor: 'config_set_path(''installedpackages/suricata/config/0/enable_abuse_ssl_blacklist_rules'', $_POST[''enable_abuse_ssl_blacklist_rules''] ? ''on'' : ''off'');'
+      target: config
+      key: enable_abuse_ssl_blacklist_rules
+      encoding: onoff
+    enable_extra_rules:
+      src: global:151
+      anchor: 'config_set_path(''installedpackages/suricata/config/0/enable_extra_rules'', $_POST[''enable_extra_rules''] ? ''on'' : ''off'');'
+      target: config
+      key: enable_extra_rules
+      encoding: onoff
+    hide_deprecated_rules:
+      src: global:144
+      anchor: 'config_set_path(''installedpackages/suricata/config/0/hide_deprecated_rules'', $_POST[''hide_deprecated_rules''] ? ''on'' : ''off'');'
+      target: config
+      key: hide_deprecated_rules
+      encoding: onoff
+    autoruleupdate:
+      src: global:218
+      anchor: config_set_path('installedpackages/suricata/config/0/autoruleupdate', $_POST['autoruleupdate']);
+      target: config
+      key: autoruleupdate
+      encoding: select
+      options:
+      - never_up
+      - 6h_up
+      - 12h_up
+      - 1d_up
+      - 4d_up
+      - 7d_up
+      - 28d_up
+      options_src: global:522
+    autoruleupdatetime:
+      src: global:233
+      anchor: config_set_path('installedpackages/suricata/config/0/autoruleupdatetime', str_pad(html_entity_decode($_POST['autoruleupdatetime']), 4, "0", STR_PAD_LEFT));
+      target: config
+      key: autoruleupdatetime
+      encoding: time
+    live_swap_updates:
+      src: global:240
+      anchor: 'config_set_path(''installedpackages/suricata/config/0/live_swap_updates'', $_POST[''live_swap_updates''] ? ''on'' : ''off'');'
+      target: config
+      key: live_swap_updates
+      encoding: onoff
+    autogeoipupdate:
+      src: global:143
+      anchor: 'config_set_path(''installedpackages/suricata/config/0/autogeoipupdate'', $_POST[''autogeoipupdate''] ? ''on'' : ''off'');'
+      target: config
+      key: autogeoipupdate
+      encoding: onoff
+    rm_blocked:
+      src: global:217
+      anchor: config_set_path('installedpackages/suricata/config/0/rm_blocked', $_POST['rm_blocked']);
+      target: config
+      key: rm_blocked
+      encoding: select
+      options:
+      - never_b
+      - 15m_b
+      - 30m_b
+      - 1h_b
+      - 3h_b
+      - 6h_b
+      - 12h_b
+      - 1d_b
+      - 4d_b
+      - 7d_b
+      - 28d_b
+      options_src: global:574
+    log_to_systemlog:
+      src: global:235
+      anchor: 'config_set_path(''installedpackages/suricata/config/0/log_to_systemlog'', $_POST[''log_to_systemlog''] ? ''on'' : ''off'');'
+      target: config
+      key: log_to_systemlog
+      encoding: onoff
+    forcekeepsettings:
+      src: global:241
+      anchor: 'config_set_path(''installedpackages/suricata/config/0/forcekeepsettings'', $_POST[''forcekeepsettings''] ? ''on'' : ''off'');'
+      target: config
+      key: forcekeepsettings
+      encoding: onoff
+    clearblocks:
+      src: global:242
+      anchor: 'config_set_path(''installedpackages/suricata/config/0/clearblocks'', $_POST[''clearblocks''] ? ''on'' : ''off'');'
+      target: config
+      key: clearblocks
+      encoding: onoff
+  log_management:
+    enable_log_mgmt:
+      src: logs_mgmt:109
+      anchor: config_set_path('installedpackages/suricata/config/0/enable_log_mgmt', $_POST['enable_log_mgmt'] ? 'on' :'off');
+      target: config
+      key: enable_log_mgmt
+      encoding: onoff
+    clearlogs:
+      src: logs_mgmt:130
+      anchor: 'config_set_path(''installedpackages/suricata/config/0/clearlogs'', $_POST[''clearlogs''] ? ''on'' : ''off'');'
+      target: config
+      key: clearlogs
+      encoding: onoff
+    suricataloglimit:
+      src: logs_mgmt:131
+      anchor: config_set_path('installedpackages/suricata/config/0/suricataloglimit', $_POST['suricataloglimit'] ? 'on' :'off');
+      target: config
+      key: suricataloglimit
+      encoding: onoff
+    suricataloglimitsize:
+      src: logs_mgmt:132
+      anchor: config_set_path('installedpackages/suricata/config/0/suricataloglimitsize', html_entity_decode($_POST['suricataloglimitsize']));
+      target: config
+      key: suricataloglimitsize
+      encoding: int
+      min: 1
+      validation_src: logs_mgmt:125
+    eve_log_limit_size:
+      src: logs_mgmt:146
+      anchor: config_set_path('installedpackages/suricata/config/0/eve_log_limit_size', $_POST['eve_log_limit_size']);
+      target: config
+      key: eve_log_limit_size
+      encoding: select
+      options: &id001
+      - '0'
+      - '50'
+      - '150'
+      - '250'
+      - '500'
+      - '750'
+      - '1000'
+      - '2000'
+      - '5000'
+      - '10000'
+      options_src: logs_mgmt:66
+    eve_log_retention:
+      src: logs_mgmt:147
+      anchor: config_set_path('installedpackages/suricata/config/0/eve_log_retention', $_POST['eve_log_retention']);
+      target: config
+      key: eve_log_retention
+      encoding: select
+      options: &id002
+      - '0'
+      - '24'
+      - '168'
+      - '336'
+      - '720'
+      - '1080'
+      - '2160'
+      - '4320'
+      - '8766'
+      - '26298'
+      options_src: logs_mgmt:63
+    alert_log_limit_size:
+      src: logs_mgmt:133
+      anchor: config_set_path('installedpackages/suricata/config/0/alert_log_limit_size', $_POST['alert_log_limit_size']);
+      target: config
+      key: alert_log_limit_size
+      encoding: select
+      options: *id001
+      options_src: logs_mgmt:66
+    alert_log_retention:
+      src: logs_mgmt:134
+      anchor: config_set_path('installedpackages/suricata/config/0/alert_log_retention', $_POST['alert_log_retention']);
+      target: config
+      key: alert_log_retention
+      encoding: select
+      options: *id002
+      options_src: logs_mgmt:63
+    stats_log_limit_size:
+      src: logs_mgmt:139
+      anchor: config_set_path('installedpackages/suricata/config/0/stats_log_limit_size', $_POST['stats_log_limit_size']);
+      target: config
+      key: stats_log_limit_size
+      encoding: select
+      options: *id001
+      options_src: logs_mgmt:66
+    stats_log_retention:
+      src: logs_mgmt:140
+      anchor: config_set_path('installedpackages/suricata/config/0/stats_log_retention', $_POST['stats_log_retention']);
+      target: config
+      key: stats_log_retention
+      encoding: select
+      options: *id002
+      options_src: logs_mgmt:63
+    sid_changes_log_limit_size:
+      src: logs_mgmt:148
+      anchor: config_set_path('installedpackages/suricata/config/0/sid_changes_log_limit_size', $_POST['sid_changes_log_limit_size']);
+      target: config
+      key: sid_changes_log_limit_size
+      encoding: select
+      options: *id001
+      options_src: logs_mgmt:66
+    sid_changes_log_retention:
+      src: logs_mgmt:149
+      anchor: config_set_path('installedpackages/suricata/config/0/sid_changes_log_retention', $_POST['sid_changes_log_retention']);
+      target: config
+      key: sid_changes_log_retention
+      encoding: select
+      options: *id002
+      options_src: logs_mgmt:63
+    http_log_limit_size:
+      src: logs_mgmt:137
+      anchor: config_set_path('installedpackages/suricata/config/0/http_log_limit_size', $_POST['http_log_limit_size']);
+      target: config
+      key: http_log_limit_size
+      encoding: select
+      options: *id001
+      options_src: logs_mgmt:66
+    tls_log_limit_size:
+      src: logs_mgmt:141
+      anchor: config_set_path('installedpackages/suricata/config/0/tls_log_limit_size', $_POST['tls_log_limit_size']);
+      target: config
+      key: tls_log_limit_size
+      encoding: select
+      options: *id001
+      options_src: logs_mgmt:66
+  home_net_list:
+    localnets:
+      src: passlist_edit:135
+      anchor: '$p_list[''localnets''] = $_POST[''localnets'']? ''yes'' : ''no'';'
+      target: passlist
+      key: localnets
+      encoding: yesno
+    wangateips:
+      src: passlist_edit:136
+      anchor: '$p_list[''wangateips''] = $_POST[''wangateips'']? ''yes'' : ''no'';'
+      target: passlist
+      key: wangateips
+      encoding: yesno
+    wandnsips:
+      src: passlist_edit:137
+      anchor: '$p_list[''wandnsips''] = $_POST[''wandnsips'']? ''yes'' : ''no'';'
+      target: passlist
+      key: wandnsips
+      encoding: yesno
+    vips:
+      src: passlist_edit:138
+      anchor: '$p_list[''vips''] = $_POST[''vips'']? ''yes'' : ''no'';'
+      target: passlist
+      key: vips
+      encoding: yesno
+    vpnips:
+      src: passlist_edit:139
+      anchor: '$p_list[''vpnips''] = $_POST[''vpnips'']? ''yes'' : ''no'';'
+      target: passlist
+      key: vpnips
+      encoding: yesno
+  interface:
+    enable:
+      src: interfaces_edit:458
+      anchor: '$natent[''enable''] = $_POST[''enable''] ? ''on'' : ''off'';'
+      target: rule
+      key: enable
+      encoding: onoff
+    interface:
+      src: interfaces_edit:457
+      anchor: $natent['interface'] = $_POST['interface'];
+      target: rule
+      key: interface
+      encoding: interface
+    descr:
+      src: interfaces_edit:461
+      anchor: if ($_POST['descr']) $natent['descr'] = htmlspecialchars($_POST['descr']); else $natent['descr'] = strtoupper($natent['interface']);
+      target: rule
+      key: descr
+      encoding: text
+    alertsystemlog:
+      src: interfaces_edit:515
+      anchor: if ($_POST['alertsystemlog'] == "on") { $natent['alertsystemlog'] = 'on'; }else{ $natent['alertsystemlog'] = 'off'; }
+      target: rule
+      key: alertsystemlog
+      encoding: onoff
+    enable_stats_collection:
+      src: interfaces_edit:466
+      anchor: if ($_POST['enable_stats_collection'] == "on") { $natent['enable_stats_collection'] = 'on'; }else{ $natent['enable_stats_collection'] = 'off'; }
+      target: rule
+      key: enable_stats_collection
+      encoding: onoff
+    stats_upd_interval:
+      src: interfaces_edit:469
+      anchor: if ($_POST['stats_upd_interval'] >= 1) $natent['stats_upd_interval'] = $_POST['stats_upd_interval']; else $natent['stats_upd_interval'] = "10";
+      target: rule
+      key: stats_upd_interval
+      encoding: int
+      min: 1
+      validation_src: interfaces_edit:420
+    enable_stats_log:
+      src: interfaces_edit:467
+      anchor: if ($_POST['enable_stats_log'] == "on") { $natent['enable_stats_log'] = 'on'; }else{ $natent['enable_stats_log'] = 'off'; }
+      target: rule
+      key: enable_stats_log
+      encoding: onoff
+    enable_telegraf_stats:
+      src: interfaces_edit:470
+      anchor: if ($_POST['enable_telegraf_stats'] == "on") $natent['enable_telegraf_stats'] = 'on'; else $natent['enable_telegraf_stats'] = 'off';
+      target: rule
+      key: enable_telegraf_stats
+      encoding: onoff
+    enable_http_log:
+      src: interfaces_edit:472
+      anchor: if ($_POST['enable_http_log'] == "on") { $natent['enable_http_log'] = 'on'; }else{ $natent['enable_http_log'] = 'off'; }
+      target: rule
+      key: enable_http_log
+      encoding: onoff
+    enable_tls_log:
+      src: interfaces_edit:474
+      anchor: if ($_POST['enable_tls_log'] == "on") { $natent['enable_tls_log'] = 'on'; }else{ $natent['enable_tls_log'] = 'off'; }
+      target: rule
+      key: enable_tls_log
+      encoding: onoff
+    enable_tls_store:
+      src: interfaces_edit:476
+      anchor: if ($_POST['enable_tls_store'] == "on") { $natent['enable_tls_store'] = 'on'; }else{ $natent['enable_tls_store'] = 'off'; }
+      target: rule
+      key: enable_tls_store
+      encoding: onoff
+    enable_file_store:
+      src: interfaces_edit:483
+      anchor: if ($_POST['enable_file_store'] == "on") { $natent['enable_file_store'] = 'on'; }else{ $natent['enable_file_store'] = 'off'; }
+      target: rule
+      key: enable_file_store
+      encoding: onoff
+    enable_pcap_log:
+      src: interfaces_edit:480
+      anchor: if ($_POST['enable_pcap_log'] == "on") { $natent['enable_pcap_log'] = 'on'; }else{ $natent['enable_pcap_log'] = 'off'; }
+      target: rule
+      key: enable_pcap_log
+      encoding: onoff
+    enable_verbose_logging:
+      src: interfaces_edit:462
+      anchor: if ($_POST['enable_verbose_logging'] == "on") { $natent['enable_verbose_logging'] = 'on'; }else{ $natent['enable_verbose_logging'] = 'off'; }
+      target: rule
+      key: enable_verbose_logging
+      encoding: onoff
+    enable_eve_log:
+      src: interfaces_edit:518
+      anchor: if ($_POST['enable_eve_log'] == "on") { $natent['enable_eve_log'] = 'on'; }else{ $natent['enable_eve_log'] = 'off'; }
+      target: rule
+      key: enable_eve_log
+      encoding: onoff
+    eve_output_type:
+      src: interfaces_edit:519
+      anchor: if ($_POST['eve_output_type']) $natent['eve_output_type'] = $_POST['eve_output_type'];
+      target: rule
+      key: eve_output_type
+      encoding: select
+      options:
+      - regular
+      - syslog
+      - redis
+      - unix_dgram
+      - unix_stream
+      options_src: interfaces_edit:1147
+    eve_log_ethernet:
+      src: interfaces_edit:525
+      anchor: if ($_POST['eve_log_ethernet'] == "yes") { $natent['eve_log_ethernet'] = 'yes'; }else{ $natent['eve_log_ethernet'] = 'no'; }
+      target: rule
+      key: eve_log_ethernet
+      encoding: yesno
+    eve_log_alerts_xff:
+      src: interfaces_edit:531
+      anchor: if ($_POST['eve_log_alerts_xff'] == "on") { $natent['eve_log_alerts_xff'] = 'on'; }else{ $natent['eve_log_alerts_xff'] = 'off'; }
+      target: rule
+      key: eve_log_alerts_xff
+      encoding: onoff
+    eve_log_alerts:
+      src: interfaces_edit:526
+      anchor: if ($_POST['eve_log_alerts'] == "on") { $natent['eve_log_alerts'] = 'on'; }else{ $natent['eve_log_alerts'] = 'off'; }
+      target: rule
+      key: eve_log_alerts
+      encoding: onoff
+    eve_log_alerts_payload:
+      src: interfaces_edit:527
+      anchor: if ($_POST['eve_log_alerts_payload']) { $natent['eve_log_alerts_payload'] = $_POST['eve_log_alerts_payload']; }else{ $natent['eve_log_alerts_payload'] = 'off'; }
+      target: rule
+      key: eve_log_alerts_payload
+      encoding: select
+      options:
+      - 'off'
+      - only-base64
+      - only-printable
+      - 'on'
+      options_src: interfaces_edit:1253
+    eve_log_alerts_packet:
+      src: interfaces_edit:528
+      anchor: if ($_POST['eve_log_alerts_packet'] == "on") { $natent['eve_log_alerts_packet'] = 'on'; }else{ $natent['eve_log_alerts_packet'] = 'off'; }
+      target: rule
+      key: eve_log_alerts_packet
+      encoding: onoff
+    eve_log_alerts_http:
+      src: interfaces_edit:530
+      anchor: if ($_POST['eve_log_alerts_http'] == "on") { $natent['eve_log_alerts_http'] = 'on'; }else{ $natent['eve_log_alerts_http'] = 'off'; }
+      target: rule
+      key: eve_log_alerts_http
+      encoding: onoff
+    eve_log_alerts_metadata:
+      src: interfaces_edit:529
+      anchor: if ($_POST['eve_log_alerts_metadata'] == "on") { $natent['eve_log_alerts_metadata'] = 'on'; }else{ $natent['eve_log_alerts_metadata'] = 'off'; }
+      target: rule
+      key: eve_log_alerts_metadata
+      encoding: onoff
+    eve_log_alerts_verdict:
+      src: interfaces_edit:535
+      anchor: if ($_POST['eve_log_alerts_verdict'] == "on") { $natent['eve_log_alerts_verdict'] = 'on'; }else{ $natent['eve_log_alerts_verdict'] = 'off'; }
+      target: rule
+      key: eve_log_alerts_verdict
+      encoding: onoff
+    eve_log_alerts_tagged:
+      src: interfaces_edit:536
+      anchor: if ($_POST['eve_log_alerts_tagged'] == "on") { $natent['eve_log_alerts_tagged'] = 'on'; }else{ $natent['eve_log_alerts_tagged'] = 'off'; }
+      target: rule
+      key: eve_log_alerts_tagged
+      encoding: onoff
+    eve_log_drops:
+      src: interfaces_edit:537
+      anchor: if ($_POST['eve_log_drops'] == "on") { $natent['eve_log_drops'] = 'on'; }else{ $natent['eve_log_drops'] = 'off'; }
+      target: rule
+      key: eve_log_drops
+      encoding: onoff
+    eve_log_anomaly:
+      src: interfaces_edit:541
+      anchor: if ($_POST['eve_log_anomaly'] == "on") { $natent['eve_log_anomaly'] = 'on'; }else{ $natent['eve_log_anomaly'] = 'off'; }
+      target: rule
+      key: eve_log_anomaly
+      encoding: onoff
+    eve_log_anomaly_type_decode:
+      src: interfaces_edit:542
+      anchor: if ($_POST['eve_log_anomaly_type_decode'] == "on") { $natent['eve_log_anomaly_type_decode'] = 'on'; }else{ $natent['eve_log_anomaly_type_decode'] = 'off'; }
+      target: rule
+      key: eve_log_anomaly_type_decode
+      encoding: onoff
+    eve_log_anomaly_type_stream:
+      src: interfaces_edit:543
+      anchor: if ($_POST['eve_log_anomaly_type_stream'] == "on") { $natent['eve_log_anomaly_type_stream'] = 'on'; }else{ $natent['eve_log_anomaly_type_stream'] = 'off'; }
+      target: rule
+      key: eve_log_anomaly_type_stream
+      encoding: onoff
+    eve_log_anomaly_type_applayer:
+      src: interfaces_edit:544
+      anchor: if ($_POST['eve_log_anomaly_type_applayer'] == "on") { $natent['eve_log_anomaly_type_applayer'] = 'on'; }else{ $natent['eve_log_anomaly_type_applayer'] = 'off'; }
+      target: rule
+      key: eve_log_anomaly_type_applayer
+      encoding: onoff
+    eve_log_anomaly_packethdr:
+      src: interfaces_edit:545
+      anchor: if ($_POST['eve_log_anomaly_packethdr'] == "on") { $natent['eve_log_anomaly_packethdr'] = 'on'; }else{ $natent['eve_log_anomaly_packethdr'] = 'off'; }
+      target: rule
+      key: eve_log_anomaly_packethdr
+      encoding: onoff
+    eve_log_stats:
+      src: interfaces_edit:563
+      anchor: if ($_POST['eve_log_stats'] == "on") { $natent['eve_log_stats'] = 'on'; }else{ $natent['eve_log_stats'] = 'off'; }
+      target: rule
+      key: eve_log_stats
+      encoding: onoff
+    eve_log_stats_totals:
+      src: interfaces_edit:571
+      anchor: if ($_POST['eve_log_stats_totals'] == "on") { $natent['eve_log_stats_totals'] = 'on'; }else{ $natent['eve_log_stats_totals'] = 'off'; }
+      target: rule
+      key: eve_log_stats_totals
+      encoding: onoff
+    eve_log_stats_deltas:
+      src: interfaces_edit:572
+      anchor: if ($_POST['eve_log_stats_deltas'] == "on") { $natent['eve_log_stats_deltas'] = 'on'; }else{ $natent['eve_log_stats_deltas'] = 'off'; }
+      target: rule
+      key: eve_log_stats_deltas
+      encoding: onoff
+    eve_log_stats_threads:
+      src: interfaces_edit:573
+      anchor: if ($_POST['eve_log_stats_threads'] == "on") { $natent['eve_log_stats_threads'] = 'on'; }else{ $natent['eve_log_stats_threads'] = 'off'; }
+      target: rule
+      key: eve_log_stats_threads
+      encoding: onoff
+    eve_log_dns:
+      src: interfaces_edit:547
+      anchor: if ($_POST['eve_log_dns'] == "on") { $natent['eve_log_dns'] = 'on'; }else{ $natent['eve_log_dns'] = 'off'; }
+      target: rule
+      key: eve_log_dns
+      encoding: onoff
+    eve_log_tls:
+      src: interfaces_edit:548
+      anchor: if ($_POST['eve_log_tls'] == "on") { $natent['eve_log_tls'] = 'on'; }else{ $natent['eve_log_tls'] = 'off'; }
+      target: rule
+      key: eve_log_tls
+      encoding: onoff
+    eve_log_http:
+      src: interfaces_edit:546
+      anchor: if ($_POST['eve_log_http'] == "on") { $natent['eve_log_http'] = 'on'; }else{ $natent['eve_log_http'] = 'off'; }
+      target: rule
+      key: eve_log_http
+      encoding: onoff
+    eve_log_http2:
+      src: interfaces_edit:569
+      anchor: if ($_POST['eve_log_http2'] == "on") { $natent['eve_log_http2'] = 'on'; }else{ $natent['eve_log_http2'] = 'off'; }
+      target: rule
+      key: eve_log_http2
+      encoding: onoff
+    eve_log_flow:
+      src: interfaces_edit:564
+      anchor: if ($_POST['eve_log_flow'] == "on") { $natent['eve_log_flow'] = 'on'; }else{ $natent['eve_log_flow'] = 'off'; }
+      target: rule
+      key: eve_log_flow
+      encoding: onoff
+    eve_log_netflow:
+      src: interfaces_edit:565
+      anchor: if ($_POST['eve_log_netflow'] == "on") { $natent['eve_log_netflow'] = 'on'; }else{ $natent['eve_log_netflow'] = 'off'; }
+      target: rule
+      key: eve_log_netflow
+      encoding: onoff
+    eve_log_files:
+      src: interfaces_edit:560
+      anchor: if ($_POST['eve_log_files'] == "on") { $natent['eve_log_files'] = 'on'; }else{ $natent['eve_log_files'] = 'off'; }
+      target: rule
+      key: eve_log_files
+      encoding: onoff
+    eve_log_dhcp:
+      src: interfaces_edit:549
+      anchor: if ($_POST['eve_log_dhcp'] == "on") { $natent['eve_log_dhcp'] = 'on'; }else{ $natent['eve_log_dhcp'] = 'off'; }
+      target: rule
+      key: eve_log_dhcp
+      encoding: onoff
+    eve_log_ssh:
+      src: interfaces_edit:561
+      anchor: if ($_POST['eve_log_ssh'] == "on") { $natent['eve_log_ssh'] = 'on'; }else{ $natent['eve_log_ssh'] = 'off'; }
+      target: rule
+      key: eve_log_ssh
+      encoding: onoff
+    eve_log_smtp:
+      src: interfaces_edit:562
+      anchor: if ($_POST['eve_log_smtp'] == "on") { $natent['eve_log_smtp'] = 'on'; }else{ $natent['eve_log_smtp'] = 'off'; }
+      target: rule
+      key: eve_log_smtp
+      encoding: onoff
+    eve_log_smb:
+      src: interfaces_edit:551
+      anchor: if ($_POST['eve_log_smb'] == "on") { $natent['eve_log_smb'] = 'on'; }else{ $natent['eve_log_smb'] = 'off'; }
+      target: rule
+      key: eve_log_smb
+      encoding: onoff
+    eve_log_ftp:
+      src: interfaces_edit:568
+      anchor: if ($_POST['eve_log_ftp'] == "on") { $natent['eve_log_ftp'] = 'on'; }else{ $natent['eve_log_ftp'] = 'off'; }
+      target: rule
+      key: eve_log_ftp
+      encoding: onoff
+    eve_log_quic:
+      src: interfaces_edit:557
+      anchor: if ($_POST['eve_log_quic'] == "on") { $natent['eve_log_quic'] = 'on'; }else{ $natent['eve_log_quic'] = 'off'; }
+      target: rule
+      key: eve_log_quic
+      encoding: onoff
+    eve_log_ikev2:
+      src: interfaces_edit:553
+      anchor: if ($_POST['eve_log_ikev2'] == "on") { $natent['eve_log_ikev2'] = 'on'; }else{ $natent['eve_log_ikev2'] = 'off'; }
+      target: rule
+      key: eve_log_ikev2
+      encoding: onoff
+    eve_log_krb5:
+      src: interfaces_edit:552
+      anchor: if ($_POST['eve_log_krb5'] == "on") { $natent['eve_log_krb5'] = 'on'; }else{ $natent['eve_log_krb5'] = 'off'; }
+      target: rule
+      key: eve_log_krb5
+      encoding: onoff
+    eve_log_nfs:
+      src: interfaces_edit:550
+      anchor: if ($_POST['eve_log_nfs'] == "on") { $natent['eve_log_nfs'] = 'on'; }else{ $natent['eve_log_nfs'] = 'off'; }
+      target: rule
+      key: eve_log_nfs
+      encoding: onoff
+    eve_log_pgsql:
+      src: interfaces_edit:556
+      anchor: if ($_POST['eve_log_pgsql'] == "on") { $natent['eve_log_pgsql'] = 'on'; }else{ $natent['eve_log_pgsql'] = 'off'; }
+      target: rule
+      key: eve_log_pgsql
+      encoding: onoff
+    eve_log_rdp:
+      src: interfaces_edit:558
+      anchor: if ($_POST['eve_log_rdp'] == "on") { $natent['eve_log_rdp'] = 'on'; }else{ $natent['eve_log_rdp'] = 'off'; }
+      target: rule
+      key: eve_log_rdp
+      encoding: onoff
+    eve_log_rfb:
+      src: interfaces_edit:570
+      anchor: if ($_POST['eve_log_rfb'] == "on") { $natent['eve_log_rfb'] = 'on'; }else{ $natent['eve_log_rfb'] = 'off'; }
+      target: rule
+      key: eve_log_rfb
+      encoding: onoff
+    eve_log_sip:
+      src: interfaces_edit:559
+      anchor: if ($_POST['eve_log_sip'] == "on") { $natent['eve_log_sip'] = 'on'; }else{ $natent['eve_log_sip'] = 'off'; }
+      target: rule
+      key: eve_log_sip
+      encoding: onoff
+    eve_log_snmp:
+      src: interfaces_edit:566
+      anchor: if ($_POST['eve_log_snmp'] == "on") { $natent['eve_log_snmp'] = 'on'; }else{ $natent['eve_log_snmp'] = 'off'; }
+      target: rule
+      key: eve_log_snmp
+      encoding: onoff
+    eve_log_tftp:
+      src: interfaces_edit:554
+      anchor: if ($_POST['eve_log_tftp'] == "on") { $natent['eve_log_tftp'] = 'on'; }else{ $natent['eve_log_tftp'] = 'off'; }
+      target: rule
+      key: eve_log_tftp
+      encoding: onoff
+    eve_log_mqtt:
+      src: interfaces_edit:567
+      anchor: if ($_POST['eve_log_mqtt'] == "on") { $natent['eve_log_mqtt'] = 'on'; }else{ $natent['eve_log_mqtt'] = 'off'; }
+      target: rule
+      key: eve_log_mqtt
+      encoding: onoff
+    eve_log_bittorrent:
+      src: interfaces_edit:555
+      anchor: if ($_POST['eve_log_bittorrent'] == "on") { $natent['eve_log_bittorrent'] = 'on'; }else{ $natent['eve_log_bittorrent'] = 'off'; }
+      target: rule
+      key: eve_log_bittorrent
+      encoding: onoff
+    eve_log_drop:
+      src: interfaces_edit:584
+      anchor: if ($_POST['eve_log_drop'] == "on") { $natent['eve_log_drop'] = 'on'; }else{ $natent['eve_log_drop'] = 'off'; }
+      target: rule
+      key: eve_log_drop
+      encoding: onoff
+    blockoffenders:
+      src: interfaces_edit:504
+      anchor: if ($_POST['blockoffenders'] == "on") $natent['blockoffenders'] = 'on'; else $natent['blockoffenders'] = 'off';
+      target: rule
+      key: blockoffenders
+      encoding: onoff
+    ips_mode:
+      src: interfaces_edit:505
+      anchor: if ($_POST['ips_mode']) $natent['ips_mode'] = $_POST['ips_mode']; else unset($natent['ips_mode']);
+      target: rule
+      key: ips_mode
+      encoding: select
+      options:
+      - ips_mode_legacy
+      - ips_mode_inline
+      options_src: interfaces_edit:1723
+    blockoffenderskill:
+      src: interfaces_edit:507
+      anchor: if ($_POST['blockoffenderskill'] == "on") $natent['blockoffenderskill'] = 'on'; else $natent['blockoffenderskill'] = 'off';
+      target: rule
+      key: blockoffenderskill
+      encoding: onoff
+    blockoffendersip:
+      src: interfaces_edit:510
+      anchor: if ($_POST['blockoffendersip']) $natent['blockoffendersip'] = $_POST['blockoffendersip']; else unset($natent['blockoffendersip']);
+      target: rule
+      key: blockoffendersip
+      encoding: select
+      options:
+      - src
+      - dst
+      - both
+      options_src: interfaces_edit:1753
+    block_drops_only:
+      src: interfaces_edit:508
+      anchor: if ($_POST['block_drops_only'] == "on") $natent['block_drops_only'] = 'on'; else $natent['block_drops_only'] = 'off';
+      target: rule
+      key: block_drops_only
+      encoding: onoff
+    passlistname:
+      src: interfaces_edit:511
+      anchor: if ($_POST['passlistname']) $natent['passlistname'] = $_POST['passlistname']; else unset($natent['passlistname']);
+      target: rule
+      key: passlistname
+      encoding: passlist_ref_or_none
+      options_src: interfaces_edit:1767
+    runmode:
+      src: interfaces_edit:495
+      anchor: if ($_POST['runmode']) $natent['runmode'] = $_POST['runmode']; else unset($natent['runmode']);
+      target: rule
+      key: runmode
+      encoding: select
+      options:
+      - autofp
+      - workers
+      - single
+      options_src: interfaces_edit:1822
+    autofp_scheduler:
+      src: interfaces_edit:496
+      anchor: if ($_POST['autofp_scheduler']) $natent['autofp_scheduler'] = $_POST['autofp_scheduler']; else unset($natent['autofp_scheduler']);
+      target: rule
+      key: autofp_scheduler
+      encoding: select
+      options:
+      - hash
+      - ippair
+      options_src: interfaces_edit:1831
+    max_pending_packets:
+      src: interfaces_edit:497
+      anchor: if ($_POST['max_pending_packets']) $natent['max_pending_packets'] = $_POST['max_pending_packets']; else unset($natent['max_pending_packets']);
+      target: rule
+      key: max_pending_packets
+      encoding: int
+      min: 1
+      max: 65000
+      validation_src: interfaces_edit:423
+    detect_eng_profile:
+      src: interfaces_edit:500
+      anchor: if ($_POST['detect_eng_profile']) $natent['detect_eng_profile'] = $_POST['detect_eng_profile']; else unset($natent['detect_eng_profile']);
+      target: rule
+      key: detect_eng_profile
+      encoding: select
+      options:
+      - low
+      - medium
+      - high
+      options_src: interfaces_edit:1847
+    mpm_algo:
+      src: interfaces_edit:501
+      anchor: if ($_POST['mpm_algo']) $natent['mpm_algo'] = $_POST['mpm_algo']; else unset($natent['mpm_algo']);
+      target: rule
+      key: mpm_algo
+      encoding: select
+      options:
+      - auto
+      - ac
+      - ac-bs
+      - ac-ks
+      - hs
+      options_src: interfaces_edit:1855
+    spm_algo:
+      src: interfaces_edit:502
+      anchor: if ($_POST['spm_algo']) $natent['spm_algo'] = $_POST['spm_algo']; else unset($natent['spm_algo']);
+      target: rule
+      key: spm_algo
+      encoding: select
+      options:
+      - auto
+      - bm
+      - hs
+      options_src: interfaces_edit:1862
+    sgh_mpm_context:
+      src: interfaces_edit:503
+      anchor: if ($_POST['sgh_mpm_context']) $natent['sgh_mpm_context'] = $_POST['sgh_mpm_context']; else unset($natent['sgh_mpm_context']);
+      target: rule
+      key: sgh_mpm_context
+      encoding: select
+      options:
+      - auto
+      - full
+      - single
+      options_src: interfaces_edit:1869
+    delayed_detect:
+      src: interfaces_edit:585
+      anchor: if ($_POST['delayed_detect'] == "on") { $natent['delayed_detect'] = 'on'; }else{ $natent['delayed_detect'] = 'off'; }
+      target: rule
+      key: delayed_detect
+      encoding: onoff
+    intf_promisc_mode:
+      src: interfaces_edit:586
+      anchor: if ($_POST['intf_promisc_mode'] == "on") { $natent['intf_promisc_mode'] = 'on'; }else{ $natent['intf_promisc_mode'] = 'off'; }
+      target: rule
+      key: intf_promisc_mode
+      encoding: onoff
+    intf_snaplen:
+      src: interfaces_edit:499
+      anchor: if ($_POST['intf_snaplen'] > '0') $natent['intf_snaplen'] = $_POST['intf_snaplen']; else $natent['inspect_recursion_limit'] = "1518";
+      target: rule
+      key: intf_snaplen
+      encoding: int
+      min: 1
+      validation_src: interfaces_edit:435
+    homelistname:
+      src: interfaces_edit:512
+      anchor: if ($_POST['homelistname']) $natent['homelistname'] = $_POST['homelistname']; else unset($natent['homelistname']);
+      target: rule
+      key: homelistname
+      encoding: passlist_ref
+      options_src: interfaces_edit:811
+    externallistname:
+      src: interfaces_edit:513
+      anchor: if ($_POST['externallistname']) $natent['externallistname'] = $_POST['externallistname']; else unset($natent['externallistname']);
+      target: rule
+      key: externallistname
+      encoding: passlist_ref
+      options_src: interfaces_edit:811
+    suppresslistname:
+      src: interfaces_edit:514
+      anchor: if ($_POST['suppresslistname']) $natent['suppresslistname'] = $_POST['suppresslistname']; else unset($natent['suppresslistname']);
+      target: rule
+      key: suppresslistname
+      encoding: suppress_ref
+      options_src: interfaces_edit:811
+rules:
+  rulesets:
+    src: rulesets:134
+    anchor: $a_nat['rulesets'] = $enabled_items;
+    target: rule
+    key: rulesets
+    encoding: rulesets
+    join_src: rulesets:130
+  autoflowbits:
+    src: rulesets:137
+    anchor: $a_nat['autoflowbitrules'] = 'on';
+    target: rule
+    key: autoflowbitrules
+    encoding: onoff
+  ips_policy_enable:
+    src: rulesets:124
+    anchor: $a_nat['ips_policy_enable'] = 'off';
+    target: rule
+    key: ips_policy_enable
+    encoding: onoff
+    off_also_unsets:
+    - ips_policy
+    - ips_policy_mode
+    unset_src: rulesets:126
+sid_management:
+  auto_manage_sids:
+    src: sid_mgmt:179
+    anchor: 'config_set_path(''installedpackages/suricata/config/0/auto_manage_sids'', $pconfig[''auto_manage_sids''] ? "on" : "off");'
+    target: config
+    key: auto_manage_sids
+    encoding: onoff
+  enable_sid_file:
+    src: sid_mgmt:190
+    anchor: $a_nat[$k]['enable_sid_file'] = $v;
+    target: rule
+    key: enable_sid_file
+    encoding: none_unsets
+    unset_src: sid_mgmt:187
+  disable_sid_file:
+    src: sid_mgmt:197
+    anchor: $a_nat[$k]['disable_sid_file'] = $v;
+    target: rule
+    key: disable_sid_file
+    encoding: none_unsets
+    unset_src: sid_mgmt:194
+  modify_sid_file:
+    src: sid_mgmt:204
+    anchor: $a_nat[$k]['modify_sid_file'] = $v;
+    target: rule
+    key: modify_sid_file
+    encoding: none_unsets
+    unset_src: sid_mgmt:201
+  drop_sid_file:
+    src: sid_mgmt:212
+    anchor: $a_nat[$k]['drop_sid_file'] = $v;
+    target: rule
+    key: drop_sid_file
+    encoding: none_unsets
+    unset_src: sid_mgmt:119
+  reject_sid_file:
+    src: sid_mgmt:220
+    anchor: $a_nat[$k]['reject_sid_file'] = $v;
+    target: rule
+    key: reject_sid_file
+    encoding: none_unsets
+    unset_src: sid_mgmt:122
+general:
+  enable:
+    src: syslogng_xml:63
+    anchor: <fieldname>enable</fieldname>
+    key: enable
+    encoding: pkg_checkbox
+  interfaces:
+    src: syslogng_xml:69
+    anchor: <fieldname>interfaces</fieldname>
+    key: interfaces
+    encoding: interfaces
+  default_protocol:
+    src: syslogng_xml:77
+    anchor: <fieldname>default_protocol</fieldname>
+    key: default_protocol
+    encoding: select
+    options:
+    - udp
+    - tcp
+    - tls
+  default_port:
+    src: syslogng_xml:118
+    anchor: <fieldname>default_port</fieldname>
+    key: default_port
+    encoding: text
+  default_logdir:
+    src: syslogng_xml:126
+    anchor: <fieldname>default_logdir</fieldname>
+    key: default_logdir
+    encoding: text
+  default_logfile:
+    src: syslogng_xml:134
+    anchor: <fieldname>default_logfile</fieldname>
+    key: default_logfile
+    encoding: text
+  archive_frequency:
+    src: syslogng_xml:142
+    anchor: <fieldname>archive_frequency</fieldname>
+    key: archive_frequency
+    encoding: select
+    options:
+    - daily
+    - weekly
+    - monthly
+  compress_archives:
+    src: syslogng_xml:155
+    anchor: <fieldname>compress_archives</fieldname>
+    key: compress_archives
+    encoding: pkg_checkbox
+  max_archives:
+    src: syslogng_xml:172
+    anchor: <fieldname>max_archives</fieldname>
+    key: max_archives
+    encoding: text
+objects:
+  path: installedpackages/syslogngadvanced/config
+  fields:
+    objectname:
+      src: syslogng_advanced_xml:61
+      anchor: <fieldname>objectname</fieldname>
+    objecttype:
+      src: syslogng_advanced_xml:57
+      anchor: <fieldname>objecttype</fieldname>
+    objectparameters:
+      src: syslogng_advanced_xml:96
+      anchor: <fieldname>objectparameters</fieldname>
+    description:
+      src: syslogng_advanced_xml:65
+      anchor: <fieldname>description</fieldname>
+  types:
+    options:
+    - options
+    - source
+    - destination
+    - log
+    - filter
+    - parser
+    - rewrite
+    - template
+    src: syslogng_advanced_xml:84
+    anchor: <option><name>Source</name><value>source</value></option>
+  base64:
+    src: syslogng_advanced_xml:99
+    anchor: <encoding>base64</encoding>
+  textarea_store:
+    src: pkg_edit:186
+    anchor: $fieldvalue = unixnewlines(trim($_POST[$fieldname]));
+  textarea_encode:
+    src: pkg_edit:188
+    anchor: $fieldvalue = base64_encode($fieldvalue);
+  default_reserved:
+    src: syslogng_inc:102
+    anchor: if ($post['objectname'] == '_DEFAULT') {
+  defaults_rebuilt:
+    src: syslogng_inc:333
+    anchor: $default_objects = syslogng_build_default_objects($settings);
+  sorted:
+    src: syslogng_inc:346
+    anchor: array_multisort($sort['objecttype'], SORT_ASC, $sort['objectname'], SORT_ASC, $objects);
+pkg_form:
+  multiple_join:
+    src: pkg_edit:198
+    anchor: $fieldvalue = implode(',', $_POST[$fieldname]);
+  loopback_option:
+    src: pkg_edit:1221
+    anchor: array_push($ips, array('ip' => 'lo0', 'description' => $iface_description));
+  checkbox_unchecked:
+    src: pkg_edit:200
+    anchor: $fieldvalue = trim($_POST[$fieldname]);
+  store:
+    src: pkg_edit:217
+    anchor: config_set_path("{$pkg_config_path}/{$id}", $pkgarr);
+passlist_new:
+  uuid:
+    rule: mt_rand(1, 65535)
+    src: passlist_edit:74
+    anchor: $passlist_uuid = mt_rand(1, 65535);
+  keys:
+  - name
+  - uuid
+  - localnets
+  - wangateips
+  - wandnsips
+  - vips
+  - vpnips
+  - address
+  - descr
+  address:
+    src: passlist_edit:140
+    anchor: $p_list['address']['item'] = $addrs;
+  descr:
+    src: passlist_edit:141
+    anchor: $p_list['descr'] = $_POST['descr'];
+  name:
+    pattern: ^[a-zA-Z0-9_]+$
+    src: passlist_edit:218
+    anchor: ))->setPattern('[a-zA-Z0-9_]+')->setHelp('The list name may only consist of the characters \'a-z, A-Z, 0-9 and _\'.');
+  store:
+    src: passlist_edit:150
+    anchor: config_set_path('installedpackages/suricata/passlist/item', $a_passlist);
+instance_new:
+  uuid:
+    rule: mt_rand(1, 65535), not used by another instance
+    src: suricata_inc:68
+    anchor: $suricata_uuid = mt_rand(1, 65535);
+  uuid_call:
+    src: interfaces_edit:64
+    anchor: $pconfig['uuid'] = suricata_generate_id();
+  order: creation defaults are assigned after the posted fields (a first Save of a new instance stores them whatever the form says, e.g. intf_promisc_mode=on); the YAML is applied over them, as a second
+    Save would
+  order_src:
+    src: interfaces_edit:684
+    anchor: $natent['intf_promisc_mode'] = 'on';
+  append:
+    src: interfaces_edit:758
+    anchor: $a_rule[] = $natent;
+  creation_defaults:
+    ip_max_frags:
+      value: '65535'
+      src: interfaces_edit:637
+      anchor: $natent['ip_max_frags'] = "65535";
+    ip_frag_timeout:
+      value: '60'
+      src: interfaces_edit:638
+      anchor: $natent['ip_frag_timeout'] = "60";
+    frag_memcap:
+      value: '33554432'
+      src: interfaces_edit:639
+      anchor: $natent['frag_memcap'] = '33554432';
+    defrag_memcap_policy:
+      value: ignore
+      src: interfaces_edit:640
+      anchor: $natent['defrag_memcap_policy'] = 'ignore';
+    ip_max_trackers:
+      value: '65535'
+      src: interfaces_edit:641
+      anchor: $natent['ip_max_trackers'] = '65535';
+    frag_hash_size:
+      value: '65536'
+      src: interfaces_edit:642
+      anchor: $natent['frag_hash_size'] = '65536';
+    flow_memcap:
+      value: '134217728'
+      src: interfaces_edit:644
+      anchor: $natent['flow_memcap'] = '134217728';
+    flow_memcap_policy:
+      value: ignore
+      src: interfaces_edit:645
+      anchor: $natent['flow_memcap_policy'] = 'ignore';
+    flow_prealloc:
+      value: '10000'
+      src: interfaces_edit:646
+      anchor: $natent['flow_prealloc'] = '10000';
+    flow_hash_size:
+      value: '65536'
+      src: interfaces_edit:647
+      anchor: $natent['flow_hash_size'] = '65536';
+    flow_emerg_recovery:
+      value: '30'
+      src: interfaces_edit:648
+      anchor: $natent['flow_emerg_recovery'] = '30';
+    flow_prune:
+      value: '5'
+      src: interfaces_edit:649
+      anchor: $natent['flow_prune'] = '5';
+    flow_tcp_new_timeout:
+      value: '60'
+      src: interfaces_edit:651
+      anchor: $natent['flow_tcp_new_timeout'] = '60';
+    flow_tcp_established_timeout:
+      value: '3600'
+      src: interfaces_edit:652
+      anchor: $natent['flow_tcp_established_timeout'] = '3600';
+    flow_tcp_closed_timeout:
+      value: '120'
+      src: interfaces_edit:653
+      anchor: $natent['flow_tcp_closed_timeout'] = '120';
+    flow_tcp_emerg_new_timeout:
+      value: '10'
+      src: interfaces_edit:654
+      anchor: $natent['flow_tcp_emerg_new_timeout'] = '10';
+    flow_tcp_emerg_established_timeout:
+      value: '300'
+      src: interfaces_edit:655
+      anchor: $natent['flow_tcp_emerg_established_timeout'] = '300';
+    flow_tcp_emerg_closed_timeout:
+      value: '20'
+      src: interfaces_edit:656
+      anchor: $natent['flow_tcp_emerg_closed_timeout'] = '20';
+    flow_udp_new_timeout:
+      value: '30'
+      src: interfaces_edit:658
+      anchor: $natent['flow_udp_new_timeout'] = '30';
+    flow_udp_established_timeout:
+      value: '300'
+      src: interfaces_edit:659
+      anchor: $natent['flow_udp_established_timeout'] = '300';
+    flow_udp_emerg_new_timeout:
+      value: '10'
+      src: interfaces_edit:660
+      anchor: $natent['flow_udp_emerg_new_timeout'] = '10';
+    flow_udp_emerg_established_timeout:
+      value: '100'
+      src: interfaces_edit:661
+      anchor: $natent['flow_udp_emerg_established_timeout'] = '100';
+    flow_icmp_new_timeout:
+      value: '30'
+      src: interfaces_edit:663
+      anchor: $natent['flow_icmp_new_timeout'] = '30';
+    flow_icmp_established_timeout:
+      value: '300'
+      src: interfaces_edit:664
+      anchor: $natent['flow_icmp_established_timeout'] = '300';
+    flow_icmp_emerg_new_timeout:
+      value: '10'
+      src: interfaces_edit:665
+      anchor: $natent['flow_icmp_emerg_new_timeout'] = '10';
+    flow_icmp_emerg_established_timeout:
+      value: '100'
+      src: interfaces_edit:666
+      anchor: $natent['flow_icmp_emerg_established_timeout'] = '100';
+    stream_memcap:
+      value: '268435456'
+      src: interfaces_edit:668
+      anchor: $natent['stream_memcap'] = '268435456';
+    stream_prealloc_sessions:
+      value: '32768'
+      src: interfaces_edit:669
+      anchor: $natent['stream_prealloc_sessions'] = '32768';
+    reassembly_memcap:
+      value: '131217728'
+      src: interfaces_edit:670
+      anchor: $natent['reassembly_memcap'] = '131217728';
+    reassembly_depth:
+      value: '1048576'
+      src: interfaces_edit:671
+      anchor: $natent['reassembly_depth'] = '1048576';
+    reassembly_to_server_chunk:
+      value: '2560'
+      src: interfaces_edit:672
+      anchor: $natent['reassembly_to_server_chunk'] = '2560';
+    reassembly_to_client_chunk:
+      value: '2560'
+      src: interfaces_edit:673
+      anchor: $natent['reassembly_to_client_chunk'] = '2560';
+    max_synack_queued:
+      value: '5'
+      src: interfaces_edit:674
+      anchor: $natent['max_synack_queued'] = '5';
+    enable_midstream_sessions:
+      value: 'off'
+      src: interfaces_edit:675
+      anchor: $natent['enable_midstream_sessions'] = 'off';
+    stream_memcap_policy:
+      value: ignore
+      src: interfaces_edit:676
+      anchor: $natent['stream_memcap_policy'] = 'ignore';
+    reassembly_memcap_policy:
+      value: ignore
+      src: interfaces_edit:677
+      anchor: $natent['reassembly_memcap_policy'] = 'ignore';
+    midstream_policy:
+      value: ignore
+      src: interfaces_edit:678
+      anchor: $natent['midstream_policy'] = 'ignore';
+    stream_checksum_validation:
+      value: 'off'
+      src: interfaces_edit:679
+      anchor: $natent['stream_checksum_validation'] = "off";
+    enable_async_sessions:
+      value: 'off'
+      src: interfaces_edit:680
+      anchor: $natent['enable_async_sessions'] = 'off';
+    stream_bypass:
+      value: 'off'
+      src: interfaces_edit:681
+      anchor: $natent['stream_bypass'] = "off";
+    stream_drop_invalid:
+      value: 'off'
+      src: interfaces_edit:682
+      anchor: $natent['stream_drop_invalid'] = "off";
+    delayed_detect:
+      value: 'off'
+      src: interfaces_edit:683
+      anchor: $natent['delayed_detect'] = 'off';
+    intf_promisc_mode:
+      value: 'on'
+      src: interfaces_edit:684
+      anchor: $natent['intf_promisc_mode'] = 'on';
+    intf_snaplen:
+      value: '1518'
+      src: interfaces_edit:685
+      anchor: $natent['intf_snaplen'] = '1518';
+    mpm_algo:
+      value: auto
+      src: interfaces_edit:686
+      anchor: $natent['mpm_algo'] = "auto";
+    spm_algo:
+      value: auto
+      src: interfaces_edit:687
+      anchor: $natent['spm_algo'] = "auto";
+    app_layer_error_policy:
+      value: ignore
+      src: interfaces_edit:689
+      anchor: $natent['app_layer_error_policy'] = "ignore";
+    asn1_max_frames:
+      value: '256'
+      src: interfaces_edit:690
+      anchor: $natent['asn1_max_frames'] = '256';
+    bittorrent_parser:
+      value: 'yes'
+      src: interfaces_edit:691
+      anchor: $natent['bittorrent_parser'] = "yes";
+    dcerpc_parser:
+      value: 'yes'
+      src: interfaces_edit:692
+      anchor: $natent['dcerpc_parser'] = "yes";
+    dhcp_parser:
+      value: 'yes'
+      src: interfaces_edit:693
+      anchor: $natent['dhcp_parser'] = "yes";
+    dns_global_memcap:
+      value: '16777216'
+      src: interfaces_edit:694
+      anchor: $natent['dns_global_memcap'] = "16777216";
+    dns_state_memcap:
+      value: '524288'
+      src: interfaces_edit:695
+      anchor: $natent['dns_state_memcap'] = "524288";
+    dns_request_flood_limit:
+      value: '500'
+      src: interfaces_edit:696
+      anchor: $natent['dns_request_flood_limit'] = "500";
+    dns_parser_udp:
+      value: 'yes'
+      src: interfaces_edit:697
+      anchor: $natent['dns_parser_udp'] = "yes";
+    dns_parser_tcp:
+      value: 'yes'
+      src: interfaces_edit:698
+      anchor: $natent['dns_parser_tcp'] = "yes";
+    dns_parser_udp_ports:
+      value: '53'
+      src: interfaces_edit:699
+      anchor: $natent['dns_parser_udp_ports'] = "53";
+    dns_parser_tcp_ports:
+      value: '53'
+      src: interfaces_edit:700
+      anchor: $natent['dns_parser_tcp_ports'] = "53";
+    enip_parser:
+      value: 'yes'
+      src: interfaces_edit:701
+      anchor: $natent['enip_parser'] = "yes";
+    ftp_parser:
+      value: 'yes'
+      src: interfaces_edit:702
+      anchor: $natent['ftp_parser'] = "yes";
+    ftp_data_parser:
+      value: 'on'
+      src: interfaces_edit:703
+      anchor: $natent['ftp_data_parser'] = "on";
+    http_parser:
+      value: 'yes'
+      src: interfaces_edit:704
+      anchor: $natent['http_parser'] = "yes";
+    http_parser_memcap:
+      value: '67108864'
+      src: interfaces_edit:705
+      anchor: $natent['http_parser_memcap'] = "67108864";
+    http2_parser:
+      value: 'yes'
+      src: interfaces_edit:706
+      anchor: $natent['http2_parser'] = "yes";
+    ikev2_parser:
+      value: 'yes'
+      src: interfaces_edit:707
+      anchor: $natent['ikev2_parser'] = "yes";
+    imap_parser:
+      value: detection-only
+      src: interfaces_edit:708
+      anchor: $natent['imap_parser'] = "detection-only";
+    krb5_parser:
+      value: 'yes'
+      src: interfaces_edit:709
+      anchor: $natent['krb5_parser'] = "yes";
+    mqtt_parser:
+      value: 'yes'
+      src: interfaces_edit:710
+      anchor: $natent['mqtt_parser'] = "yes";
+    msn_parser:
+      value: detection-only
+      src: interfaces_edit:711
+      anchor: $natent['msn_parser'] = "detection-only";
+    nfs_parser:
+      value: 'yes'
+      src: interfaces_edit:712
+      anchor: $natent['nfs_parser'] = "yes";
+    ntp_parser:
+      value: 'yes'
+      src: interfaces_edit:713
+      anchor: $natent['ntp_parser'] = "yes";
+    pgsql_parser:
+      value: 'no'
+      src: interfaces_edit:714
+      anchor: $natent['pgsql_parser'] = "no";
+    quic_parser:
+      value: 'yes'
+      src: interfaces_edit:715
+      anchor: $natent['quic_parser'] = "yes";
+    rdp_parser:
+      value: 'yes'
+      src: interfaces_edit:716
+      anchor: $natent['rdp_parser'] = "yes";
+    rfb_parser:
+      value: 'yes'
+      src: interfaces_edit:717
+      anchor: $natent['rfb_parser'] = "yes";
+    sip_parser:
+      value: 'yes'
+      src: interfaces_edit:718
+      anchor: $natent['sip_parser'] = "yes";
+    smb_parser:
+      value: 'yes'
+      src: interfaces_edit:719
+      anchor: $natent['smb_parser'] = "yes";
+    smtp_parser:
+      value: 'yes'
+      src: interfaces_edit:720
+      anchor: $natent['smtp_parser'] = "yes";
+    smtp_parser_decode_mime:
+      value: 'off'
+      src: interfaces_edit:721
+      anchor: $natent['smtp_parser_decode_mime'] = "off";
+    smtp_parser_decode_base64:
+      value: 'on'
+      src: interfaces_edit:722
+      anchor: $natent['smtp_parser_decode_base64'] = "on";
+    smtp_parser_decode_quoted_printable:
+      value: 'on'
+      src: interfaces_edit:723
+      anchor: $natent['smtp_parser_decode_quoted_printable'] = "on";
+    smtp_parser_extract_urls:
+      value: 'on'
+      src: interfaces_edit:724
+      anchor: $natent['smtp_parser_extract_urls'] = "on";
+    smtp_parser_compute_body_md5:
+      value: 'off'
+      src: interfaces_edit:725
+      anchor: $natent['smtp_parser_compute_body_md5'] = "off";
+    snmp_parser:
+      value: 'yes'
+      src: interfaces_edit:726
+      anchor: $natent['snmp_parser'] = "yes";
+    ssh_parser:
+      value: 'yes'
+      src: interfaces_edit:727
+      anchor: $natent['ssh_parser'] = "yes";
+    telnet_parser:
+      value: 'yes'
+      src: interfaces_edit:728
+      anchor: $natent['telnet_parser'] = "yes";
+    tftp_parser:
+      value: 'yes'
+      src: interfaces_edit:729
+      anchor: $natent['tftp_parser'] = "yes";
+    tls_parser:
+      value: 'yes'
+      src: interfaces_edit:730
+      anchor: $natent['tls_parser'] = "yes";
+    tls_detect_ports:
+      value: '443'
+      src: interfaces_edit:731
+      anchor: $natent['tls_detect_ports'] = "443";
+    tls_encrypt_handling:
+      value: default
+      src: interfaces_edit:732
+      anchor: $natent['tls_encrypt_handling'] = "default";
+    tls_ja3_fingerprint:
+      value: 'off'
+      src: interfaces_edit:733
+      anchor: $natent['tls_ja3_fingerprint'] = "off";
+    enable_iprep:
+      value: 'off'
+      src: interfaces_edit:735
+      anchor: $natent['enable_iprep'] = "off";
+    host_memcap:
+      value: '33554432'
+      src: interfaces_edit:736
+      anchor: $natent['host_memcap'] = "33554432";
+    host_hash_size:
+      value: '4096'
+      src: interfaces_edit:737
+      anchor: $natent['host_hash_size'] = "4096";
+    host_prealloc:
+      value: '1000'
+      src: interfaces_edit:738
+      anchor: $natent['host_prealloc'] = "1000";
+  policies:
+    host_os_policy:
+      value:
+      - name: default
+        bind_to: all
+        policy: bsd
+      src: interfaces_edit:740
+      anchor: $default = array( "name" => "default", "bind_to" => "all", "policy" => "bsd" );
+    libhtp_policy:
+      value:
+      - name: default
+        bind_to: all
+        personality: IDS
+        request-body-limit: '4096'
+        response-body-limit: '4096'
+        double-decode-path: 'no'
+        double-decode-query: 'no'
+        uri-include-all: 'no'
+        meta-field-limit: '18432'
+      src: interfaces_edit:744
+      anchor: $default = array( "name" => "default", "bind_to" => "all", "personality" => "IDS",
+  form_defaults:
+    max_pcap_log_size:
+      value: '32'
+      why: default shown, posted
+      src: interfaces_edit:463
+      anchor: if ($_POST['max_pcap_log_size']) $natent['max_pcap_log_size'] = $_POST['max_pcap_log_size']; else unset($natent['max_pcap_log_size']);
+      default:
+        src: interfaces_edit:194
+        anchor: $pconfig['max_pcap_log_size'] = "32";
+    max_pcap_log_files:
+      value: '100'
+      why: default shown, posted
+      src: interfaces_edit:464
+      anchor: if ($_POST['max_pcap_log_files']) $natent['max_pcap_log_files'] = $_POST['max_pcap_log_files']; else unset($natent['max_pcap_log_files']);
+      default:
+        src: interfaces_edit:196
+        anchor: $pconfig['max_pcap_log_files'] = "100";
+    pcap_log_conditional:
+      value: alerts
+      why: default shown, posted
+      src: interfaces_edit:465
+      anchor: if ($_POST['pcap_log_conditional']) $natent['pcap_log_conditional'] = $_POST['pcap_log_conditional'];
+      default:
+        src: interfaces_edit:198
+        anchor: $pconfig['pcap_log_conditional'] = "alerts";
+    append_stats_log:
+      value: 'off'
+      why: 'no default: unchecked'
+      src: interfaces_edit:468
+      anchor: if ($_POST['append_stats_log'] == "on") { $natent['append_stats_log'] = 'on'; }else{ $natent['append_stats_log'] = 'off'; }
+    append_http_log:
+      value: 'on'
+      why: default checked; hidden, not disabled
+      src: interfaces_edit:473
+      anchor: if ($_POST['append_http_log'] == "on") { $natent['append_http_log'] = 'on'; }else{ $natent['append_http_log'] = 'off'; }
+      default:
+        src: interfaces_edit:182
+        anchor: $pconfig['append_http_log'] = "on";
+    append_tls_log:
+      value: 'on'
+      why: default checked; hidden, not disabled
+      src: interfaces_edit:475
+      anchor: if ($_POST['append_tls_log'] == "on") { $natent['append_tls_log'] = 'on'; }else{ $natent['append_tls_log'] = 'off'; }
+      default:
+        src: interfaces_edit:188
+        anchor: $pconfig['append_tls_log'] = "on";
+    http_log_extended:
+      value: 'on'
+      why: default checked; hidden, not disabled
+      src: interfaces_edit:477
+      anchor: if ($_POST['http_log_extended'] == "on") { $natent['http_log_extended'] = 'on'; }else{ $natent['http_log_extended'] = 'off'; }
+      default:
+        src: interfaces_edit:184
+        anchor: $pconfig['http_log_extended'] = "on";
+    tls_log_extended:
+      value: 'on'
+      why: default checked; hidden, not disabled
+      src: interfaces_edit:478
+      anchor: if ($_POST['tls_log_extended'] == "on") { $natent['tls_log_extended'] = 'on'; }else{ $natent['tls_log_extended'] = 'off'; }
+      default:
+        src: interfaces_edit:186
+        anchor: $pconfig['tls_log_extended'] = "on";
+    tls_session_resumption:
+      value: 'off'
+      why: 'no default: unchecked'
+      src: interfaces_edit:479
+      anchor: if ($_POST['tls_session_resumption'] == "on") { $natent['tls_session_resumption'] = 'on'; }else{ $natent['tls_session_resumption'] = 'off'; }
+    pcap_use_stream_depth:
+      value: 'off'
+      why: 'no default: unchecked'
+      src: interfaces_edit:481
+      anchor: if ($_POST['pcap_use_stream_depth'] == "on") { $natent['pcap_use_stream_depth'] = 'on'; }else{ $natent['pcap_use_stream_depth'] = 'off'; }
+    pcap_honor_pass_rules:
+      value: 'off'
+      why: 'no default: unchecked'
+      src: interfaces_edit:482
+      anchor: if ($_POST['pcap_honor_pass_rules'] == "on") { $natent['pcap_honor_pass_rules'] = 'on'; }else{ $natent['pcap_honor_pass_rules'] = 'off'; }
+    tls_log_filetype:
+      value: regular
+      why: default shown, posted
+      src: interfaces_edit:487
+      anchor: if ($_POST['tls_log_filetype']) $natent['tls_log_filetype'] = $_POST['tls_log_filetype']; else unset($natent['tls_log_filetype']);
+      default:
+        src: interfaces_edit:190
+        anchor: $pconfig['tls_log_filetype'] = "regular";
+    http_log_filetype:
+      value: regular
+      why: default shown, posted
+      src: interfaces_edit:491
+      anchor: if ($_POST['http_log_filetype']) $natent['http_log_filetype'] = $_POST['http_log_filetype']; else unset($natent['http_log_filetype']);
+      default:
+        src: interfaces_edit:180
+        anchor: $pconfig['http_log_filetype'] = "regular";
+    inspect_recursion_limit:
+      value: '3000'
+      why: set when the page picks the next free interface for a new instance
+      src: interfaces_edit:498
+      anchor: if ($_POST['inspect_recursion_limit'] >= '0') $natent['inspect_recursion_limit'] = $_POST['inspect_recursion_limit']; else unset($natent['inspect_recursion_limit']);
+      default:
+        src: interfaces_edit:134
+        anchor: $pconfig['inspect_recursion_limit'] = '3000';
+    ips_netmap_threads:
+      value: auto
+      why: default shown, posted
+      src: interfaces_edit:506
+      anchor: if ($_POST['ips_netmap_threads']) $natent['ips_netmap_threads'] = $_POST['ips_netmap_threads']; else $natent['ips_netmap_threads'] = "auto";
+      default:
+        src: interfaces_edit:156
+        anchor: $pconfig['ips_netmap_threads'] = 'auto';
+    passlist_debug_log:
+      value: 'off'
+      why: default off
+      src: interfaces_edit:509
+      anchor: if ($_POST['passlist_debug_log'] == "on") $natent['passlist_debug_log'] = 'on'; else $natent['passlist_debug_log'] = 'off';
+      default:
+        src: interfaces_edit:160
+        anchor: $pconfig['passlist_debug_log'] = "off";
+    alertsystemlog_facility:
+      value: local1
+      why: default shown, posted
+      src: interfaces_edit:516
+      anchor: if ($_POST['alertsystemlog_facility']) $natent['alertsystemlog_facility'] = $_POST['alertsystemlog_facility'];
+      default:
+        src: interfaces_edit:200
+        anchor: $pconfig['alertsystemlog_facility'] = "local1";
+    alertsystemlog_priority:
+      value: notice
+      why: default shown, posted
+      src: interfaces_edit:517
+      anchor: if ($_POST['alertsystemlog_priority']) $natent['alertsystemlog_priority'] = $_POST['alertsystemlog_priority'];
+      default:
+        src: interfaces_edit:202
+        anchor: $pconfig['alertsystemlog_priority'] = "notice";
+    eve_systemlog_facility:
+      value: local1
+      why: default shown, posted
+      src: interfaces_edit:523
+      anchor: if ($_POST['eve_systemlog_facility']) $natent['eve_systemlog_facility'] = $_POST['eve_systemlog_facility'];
+      default:
+        src: interfaces_edit:206
+        anchor: $pconfig['eve_systemlog_facility'] = "local1";
+    eve_systemlog_priority:
+      value: notice
+      why: default shown, posted
+      src: interfaces_edit:524
+      anchor: if ($_POST['eve_systemlog_priority']) $natent['eve_systemlog_priority'] = $_POST['eve_systemlog_priority'];
+      default:
+        src: interfaces_edit:208
+        anchor: $pconfig['eve_systemlog_priority'] = "notice";
+    eve_log_alerts_xff_mode:
+      value: extra-data
+      why: default shown, posted
+      src: interfaces_edit:532
+      anchor: if ($_POST['eve_log_alerts_xff_mode']) { $natent['eve_log_alerts_xff_mode'] = $_POST['eve_log_alerts_xff_mode']; }else{ $natent['eve_log_alert_xff_mode'] = 'extra-data'; }
+      default:
+        src: interfaces_edit:228
+        anchor: $pconfig['eve_log_alerts_xff_mode'] = "extra-data";
+    eve_log_alerts_xff_deployment:
+      value: reverse
+      why: default shown, posted
+      src: interfaces_edit:533
+      anchor: if ($_POST['eve_log_alerts_xff_deployment']) { $natent['eve_log_alerts_xff_deployment'] = $_POST['eve_log_alerts_xff_deployment']; }else{ $natent['eve_log_alert_xff_deployment'] = 'reverse';
+        }
+      default:
+        src: interfaces_edit:230
+        anchor: $pconfig['eve_log_alerts_xff_deployment'] = "reverse";
+    eve_log_alerts_xff_header:
+      value: X-Forwarded-For
+      why: default shown, posted
+      src: interfaces_edit:534
+      anchor: if ($_POST['eve_log_alerts_xff_header']) { $natent['eve_log_alerts_xff_header'] = $_POST['eve_log_alerts_xff_header']; }else{ $natent['eve_log_alert_xff_mode'] = 'X-Forwarded-For'; }
+      default:
+        src: interfaces_edit:232
+        anchor: $pconfig['eve_log_alerts_xff_header'] = "X-Forwarded-For";
+    eve_log_alert_drops:
+      value: 'on'
+      why: default checked; hidden, not disabled
+      src: interfaces_edit:538
+      anchor: if ($_POST['eve_log_alert_drops'] == "on") { $natent['eve_log_alert_drops'] = 'on'; }else{ $natent['eve_log_alert_drops'] = 'off'; }
+      default:
+        src: interfaces_edit:214
+        anchor: $pconfig['eve_log_alert_drops'] = "on";
+    eve_log_drops_verdict:
+      value: 'off'
+      why: 'no default: unchecked'
+      src: interfaces_edit:539
+      anchor: if ($_POST['eve_log_drops_verdict'] == "on") { $natent['eve_log_drops_verdict'] = 'on'; }else{ $natent['eve_log_drops_verdict'] = 'off'; }
+    eve_log_drops_flows:
+      value: all
+      why: 'no default: a select posts its first option'
+      src: interfaces_edit:540
+      anchor: if ($_POST['eve_log_drops_flows']) $natent['eve_log_drops_flows'] = $_POST['eve_log_drops_flows'];
+      default:
+        src: interfaces_edit:1321
+        anchor: array("all"=>"All","start"=>"Start")
+    eve_log_http_extended:
+      value: 'off'
+      why: disabled by the page's script while HTTP is off
+      src: interfaces_edit:574
+      anchor: if ($_POST['eve_log_http_extended'] == "on") { $natent['eve_log_http_extended'] = 'on'; }else{ $natent['eve_log_http_extended'] = 'off'; }
+      default:
+        src: interfaces_edit:2246
+        anchor: disableInput('eve_log_http_extended',disable);
+    eve_log_tls_extended:
+      value: 'off'
+      why: disabled by the page's script while TLS is off
+      src: interfaces_edit:575
+      anchor: if ($_POST['eve_log_tls_extended'] == "on") { $natent['eve_log_tls_extended'] = 'on'; }else{ $natent['eve_log_tls_extended'] = 'off'; }
+      default:
+        src: interfaces_edit:2252
+        anchor: disableInput('eve_log_tls_extended',disable);
+    eve_log_dhcp_extended:
+      value: 'off'
+      why: disabled by the page's script while DHCP is off
+      src: interfaces_edit:576
+      anchor: if ($_POST['eve_log_dhcp_extended'] == "on") { $natent['eve_log_dhcp_extended'] = 'on'; }else{ $natent['eve_log_dhcp_extended'] = 'off'; }
+      default:
+        src: interfaces_edit:2258
+        anchor: disableInput('eve_log_dhcp_extended',disable);
+    eve_log_smtp_extended:
+      value: 'off'
+      why: disabled by the page's script while SMTP is off
+      src: interfaces_edit:577
+      anchor: if ($_POST['eve_log_smtp_extended'] == "on") { $natent['eve_log_smtp_extended'] = 'on'; }else{ $natent['eve_log_smtp_extended'] = 'off'; }
+      default:
+        src: interfaces_edit:2263
+        anchor: disableInput('eve_log_smtp_extended',disable);
+    eve_log_http_extended_headers:
+      value: accept, accept-charset, accept-datetime, accept-encoding, accept-language, accept-range, age, allow, authorization, cache-control, connection, content-encoding, content-language, content-length,
+        content-location, content-md5, content-range, content-type, cookie, date, dnt, etags, from, last-modified, link, location, max-forwards, origin, pragma, proxy-authenticate, proxy-authorization,
+        range, referrer, refresh, retry-after, server, set-cookie, te, trailer, transfer-encoding, upgrade, vary, via, warning, www-authenticate, x-authenticated-user, x-flash-version, x-forwarded-proto,
+        x-requested-with
+      why: every default selected, posted in option order, joined by ', '
+      src: interfaces_edit:578
+      anchor: if ($_POST['eve_log_http_extended_headers']) { $natent['eve_log_http_extended_headers'] = implode(", ",$_POST['eve_log_http_extended_headers']); }else{ $natent['eve_log_http_extended_headers']
+        = ""; }
+      default:
+        src: interfaces_edit:312
+        anchor: $pconfig['eve_log_http_extended_headers'] = "accept, accept-charset, accept-datetime, accept-encoding, accept-language, accept-range, age, allow, authorization, cache-control, connection,
+          content-encoding, content-language, content-length, content-location, content-md5, content-range, content-type, cookie, date, dnt, etags, from, last-modified, link, location, max-forwards, origin,
+          pragma, proxy-authenticate, proxy-authorization, range, referrer, refresh, retry-after, server, set-cookie, te, trailer, transfer-encoding, upgrade, vary, via, warning, www-authenticate, x-authenticated-user,
+          x-flash-version, x-forwarded-proto, x-requested-with";
+    eve_log_smtp_extended_fields:
+      value: bcc, received, reply-to, x-mailer, x-originating-ip
+      why: the defaults that are options (relays is not), posted in option order, joined by ', '
+      src: interfaces_edit:579
+      anchor: if ($_POST['eve_log_smtp_extended_fields']) { $natent['eve_log_smtp_extended_fields'] = implode(", ",$_POST['eve_log_smtp_extended_fields']); }else{ $natent['eve_log_smtp_extended_fields']
+        = ""; }
+      default:
+        src: interfaces_edit:314
+        anchor: $pconfig['eve_log_smtp_extended_fields'] = "received, x-mailer, x-originating-ip, relays, reply-to, bcc";
+    eve_log_tls_extended_fields:
+      value: ''
+      why: 'the default is stored under eve_log_tls_extended_headers, so nothing is selected: the handler stores '''''
+      src: interfaces_edit:580
+      anchor: if ($_POST['eve_log_tls_extended_fields']) { $natent['eve_log_tls_extended_fields'] = implode(", ",$_POST['eve_log_tls_extended_fields']); }else{ $natent['eve_log_tls_extended_fields'] = "";
+        }
+    eve_log_files_magic:
+      value: 'off'
+      why: default off
+      src: interfaces_edit:582
+      anchor: if ($_POST['eve_log_files_magic'] == "on") { $natent['eve_log_files_magic'] = 'on'; }else{ $natent['eve_log_files_magic'] = 'off'; }
+      default:
+        src: interfaces_edit:318
+        anchor: $pconfig['eve_log_files_magic'] = "off";
+    eve_log_files_hash:
+      value: none
+      why: default shown, posted
+      src: interfaces_edit:583
+      anchor: if ($_POST['eve_log_files_hash']) { $natent['eve_log_files_hash'] = $_POST['eve_log_files_hash']; }else{ $natent['eve_log_files_hash'] = 'none'; }
+      default:
+        src: interfaces_edit:320
+        anchor: $pconfig['eve_log_files_hash'] = "none";
+    eve_redis_server:
+      value: 127.0.0.1
+      why: default shown; hidden, not disabled
+      src: interfaces_edit:589
+      anchor: if ($_POST['eve_redis_server']) $natent['eve_redis_server'] = $_POST['eve_redis_server'];
+      default:
+        src: interfaces_edit:322
+        anchor: $pconfig['eve_redis_server'] = "127.0.0.1";
+    eve_redis_port:
+      value: '6379'
+      why: default shown; hidden, not disabled
+      src: interfaces_edit:590
+      anchor: if ($_POST['eve_redis_port']) $natent['eve_redis_port'] = $_POST['eve_redis_port'];
+      default:
+        src: interfaces_edit:324
+        anchor: $pconfig['eve_redis_port'] = "6379";
+    eve_redis_mode:
+      value: list
+      why: default shown; hidden, not disabled
+      src: interfaces_edit:591
+      anchor: if ($_POST['eve_redis_mode']) $natent['eve_redis_mode'] = $_POST['eve_redis_mode'];
+      default:
+        src: interfaces_edit:326
+        anchor: $pconfig['eve_redis_mode'] = "list";
+    eve_redis_key:
+      value: suricata
+      why: default shown; hidden, not disabled
+      src: interfaces_edit:592
+      anchor: if ($_POST['eve_redis_key']) $natent['eve_redis_key'] = $_POST['eve_redis_key'];
+      default:
+        src: interfaces_edit:328
+        anchor: $pconfig['eve_redis_key'] = "suricata";
+calls:
+  suricata_sync:
+    call: sync_suricata_package_config()
+    src: global:257
+    anchor: sync_suricata_package_config();
+  suricata_sync_iface:
+    src: interfaces_edit:770
+    anchor: sync_suricata_package_config();
+  suricata_sync_definition:
+    src: suricata_inc:916
+    anchor: function sync_suricata_package_config() {
+  suricata_start_sequence:
+  - src: interfaces:178
+    anchor: \$rebuild_rules = true;
+  - src: interfaces:180
+    anchor: sync_suricata_package_config();
+  - src: interfaces:182
+    anchor: suricata_start(\$suricatacfg, "{$if_real}");
+  suricata_stop:
+    src: interfaces:193
+    anchor: suricata_stop($suricatacfg, $if_real);
+  suricata_enable_only:
+    src: interfaces_edit:403
+    anchor: '$a_rule[$id][''enable''] = $_POST[''enable''] ? ''on'' : ''off'';'
+  rules_update:
+    command: /usr/local/bin/php -f /usr/local/pkg/suricata/suricata_check_for_rule_updates.php
+    src: download_updates:176
+    anchor: $upd_pid = mwexec_bg("/usr/local/bin/php -f /usr/local/pkg/suricata/suricata_check_for_rule_updates.php");
+  default_rules:
+    src: suricata_defs:89
+    anchor: define("SURICATA_DEFAULT_RULES", array( "app-layer-events.rules", "decoder-events.rules", "dhcp-events.rules", "dnp3-events.rules",
+  et_open_prefix:
+    src: suricata_defs:135
+    anchor: define("ET_OPEN_FILE_PREFIX", "emerging-");
+  rules_dir:
+    src: suricata_defs:79
+    anchor: define('SURICATA_RULES_DIR', "/usr/local/share/suricata/rules/");
+  syslogng_resync:
+    call: syslogng_resync()
+    src: syslogng_xml:189
+    anchor: syslogng_resync();
+  syslogng_resync_advanced:
+    src: syslogng_advanced_xml:112
+    anchor: syslogng_resync();
+  syslogng_validate_general:
+    src: syslogng_xml:186
+    anchor: syslogng_validate_general($_POST, $input_errors);
+  syslogng_syntax_test:
+    src: syslogng_inc:183
+    anchor: $errors = trim(shell_exec('/usr/local/sbin/syslog-ng --syntax-only 2>&1'));
+  syslogng_starts_when_enabled:
+    src: syslogng_inc:385
+    anchor: start_service("syslog-ng");
+  # What the packages' functions write beside the package sections (printed by the plan, review round 1 of #588).
+  suricata_sync_no_instance:
+    src: suricata_inc:928
+    anchor: if (count(config_get_path('installedpackages/suricata/rule', [])) < 1) {
+  suricata_rc_script:
+    src: suricata_inc:945
+    anchor: suricata_create_rc();
+  suricata_cron_log_size:
+    src: suricata_inc:948
+    anchor: suricata_loglimit_install_cron(true);
+  suricata_cron_rule_download:
+    src: suricata_inc:951
+    anchor: 'suricata_rules_up_install_cron(config_get_path(''installedpackages/suricata/config/0/autoruleupdate'', '''') != "never_up" ? true : false);'
+  suricata_cron_blocked_hosts:
+    src: suricata_inc:954
+    anchor: 'suricata_rm_blocked_install_cron(config_get_path(''installedpackages/suricata/config/0/rm_blocked'', '''') != "never_b" ? true : false);'
+  suricata_cron_rule_download_remove:
+    src: suricata_inc:695
+    anchor: function suricata_rules_up_install_cron($should_install=true) {
+  syslogng_defaults_saved:
+    src: syslogng_inc:407
+    anchor: 'write_config("syslog-ng: Settings saved");'
+  syslogng_pf_reload:
+    src: syslogng_inc:410
+    anchor: filter_configure(); }
+  syslogng_filter_hook:
+    src: syslogng_xml:197
+    anchor: <filter_rules_needed> syslogng_generate_rules </filter_rules_needed>
+  syslogng_filter_hook_type:
+    src: syslogng_inc:287
+    anchor: "switch ($type) { case 'rule':"
+  syslogng_logdir_valid:
+    src: syslogng_inc:76
+    anchor: if (!preg_match("/^\\/[^?*:;{}\\\\]+[^\\/]$/", $post['default_logdir'])) {
+  syslogng_logfile_valid:
+    src: syslogng_inc:82
+    anchor: if (!preg_match("/^[^\\/?*:;{}\\\\]+$/", $post['default_logfile'])) {
+  pf_package_hook_types:
+  - src: filter_inc:1083
+    anchor: array_from_filter_lines(discover_pkg_rules("filter"))
+  - src: filter_inc:3872
+    anchor: $natrules .= discover_pkg_rules("nat");
+  - src: filter_inc:4883
+    anchor: array_from_filter_lines(discover_pkg_rules("pfearly"))
+  # config_read_file(false, false) replaces the global configuration with the file's: the parsed file is set at the
+  # empty path, which array_set_path assigns to the root.
+  config_reread:
+  - src: config_lib:1286
+    anchor: 'function config_read_file(bool $use_backup = false, bool $use_cache = true) {'
+  - src: config_lib:1327
+    anchor: is_array(config_set_path('', $parsed_config))) {
+  - src: config_lib:1195
+    anchor: 'return is_array($config) ? array_set_path($config, $path, $value, $default) : $default;'
+  - src: util_inc:4726
+    anchor: function array_set_path(array &$arr, string $path, $value, $default = null) {
+  - src: util_inc:4746
+    anchor: '$arr = (is_array($value)) ? $value : [$value];'

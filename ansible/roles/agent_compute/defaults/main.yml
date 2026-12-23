@@ -49,6 +49,9 @@ agent_compute_apt:
   - lazygit
   - shellcheck
   - yamllint
+  # tests/suricata-pfsense.py runs the PHP program it sends to pfSense; the merge gate's local run requires php in place
+  # of CI's apt-get step (SKIPS of `Install validation tools`, #588, carried by #789)
+  - php-cli
   # Everyday CLI; tmux keeps a session (the lead's, a Remote Control server) alive across SSH disconnects
   - bat
   - btop

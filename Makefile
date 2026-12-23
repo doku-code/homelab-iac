@@ -4580,3 +4580,36 @@ kiosk-configure:
 	  $(TOFU) -chdir=$(KIOSK_DIR) output -json ansible_inventory > "$$inventory"; \
 	fi; \
 	ANSIBLE_HOST_KEY_CHECKING=True $(ANSIBLE) -i "$$inventory" ansible/playbooks/configure-kiosk.yml --diff $(KIOSK_ANSIBLE_ARGS)
+
+# Suricata and syslog-ng on pfSense from the terminal (#588, ADR-033): services/suricata/suricata.yaml entered through
+# the packages' own configuration functions, over the existing SSH access to pfSense (admin@192.168.0.1; no credential
+# here). The plan prints what would change, what the packages' functions change beside it (cron jobs, a pf reload with
+# no rule added) and its digest, and writes nothing; it refuses (exit 1) anything outside a passive IDS on LAN,
+# syslog-ng beyond its loopback listener and its three pinned objects, other package versions, a YAML key with no known field
+# (services/suricata/pfsense-fields.yaml). apply takes the digest of the plan read (SURICATA_PFSENSE_PLAN) and leaves
+# the instance, syslog-ng and the scheduled rule download off; the start steps are separate:
+#   make suricata-pfsense-start STEP=rules|suricata|syslog-ng SURICATA_PFSENSE_PLAN=<its start digest> SURICATA_PFSENSE_APPROVED=yes
+# Every write copies /conf/config.xml on pfSense first (/root/suricata-pfsense, kept until removed by hand). rollback
+# without approval shows (redacted) what it would restore from the oldest copy (SURICATA_PFSENSE_BACKUP=config-<UTC>.xml
+# for another) and its digest; with SURICATA_PFSENSE_PLAN=<that digest> SURICATA_PFSENSE_APPROVED=yes it stops the
+# instances, restores the three package sections and leaves everything off. It reads neither the YAML nor the mapping.
+# The manual path in the web interface: docs/guides/suricata-ids-activation.md.
+.PHONY: suricata-pfsense-plan suricata-pfsense-apply suricata-pfsense-start suricata-pfsense-rollback
+
+suricata-pfsense-plan:
+	@rc=0; $(VENV)/bin/python scripts/suricata-pfsense.py plan || rc=$$?; test $$rc -eq 0 -o $$rc -eq 2
+
+suricata-pfsense-apply:
+	@test "$(SURICATA_PFSENSE_APPROVED)" = yes || (echo "Read 'make suricata-pfsense-plan' first, then approve with SURICATA_PFSENSE_APPROVED=yes" >&2; exit 1)
+	@test -n "$(SURICATA_PFSENSE_PLAN)" || (echo "Name the plan you read: SURICATA_PFSENSE_PLAN=<the digest make suricata-pfsense-plan printed>" >&2; exit 1)
+	SURICATA_PFSENSE_APPROVED=yes SURICATA_PFSENSE_PLAN="$(SURICATA_PFSENSE_PLAN)" $(VENV)/bin/python scripts/suricata-pfsense.py apply
+
+suricata-pfsense-start:
+	@test "$(SURICATA_PFSENSE_APPROVED)" = yes || (echo "Approve the start step with SURICATA_PFSENSE_APPROVED=yes" >&2; exit 1)
+	@test -n "$(STEP)" || (echo "Name the step: STEP=rules, then STEP=suricata, then STEP=syslog-ng" >&2; exit 1)
+	@test -n "$(SURICATA_PFSENSE_PLAN)" || (echo "Name the step you read: SURICATA_PFSENSE_PLAN=<the start digest make suricata-pfsense-plan printed for it>" >&2; exit 1)
+	SURICATA_PFSENSE_APPROVED=yes SURICATA_PFSENSE_PLAN="$(SURICATA_PFSENSE_PLAN)" $(VENV)/bin/python scripts/suricata-pfsense.py start "$(STEP)"
+
+suricata-pfsense-rollback:
+	@test "$(SURICATA_PFSENSE_APPROVED)" != yes -o -n "$(SURICATA_PFSENSE_PLAN)" || (echo "Name the rollback you read: SURICATA_PFSENSE_PLAN=<the digest make suricata-pfsense-rollback printed>" >&2; exit 1)
+	@rc=0; SURICATA_PFSENSE_APPROVED="$(SURICATA_PFSENSE_APPROVED)" SURICATA_PFSENSE_PLAN="$(SURICATA_PFSENSE_PLAN)" $(VENV)/bin/python scripts/suricata-pfsense.py rollback $(if $(SURICATA_PFSENSE_BACKUP),--backup "$(SURICATA_PFSENSE_BACKUP)") || rc=$$?; test $$rc -eq 0 -o $$rc -eq 2
