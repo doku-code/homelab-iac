@@ -19,11 +19,11 @@ resource "proxmox_download_file" "debian" {
   overwrite          = false
 }
 
-# doku-tofu-modules v1.3.0 (WP #353). headless-vm: the VM holds the identity provider, so it gains the module's
+# doku-tofu-modules since v1.3.0 (WP #353). headless-vm: the VM holds the identity provider, so it gains the module's
 # prevent_destroy with this move (the lead's review of WP #353). Every input below renders what the former inline
 # resource set (the NIC firewall stays off), so the plan shows only the move.
 module "identity" {
-  source = "git::https://git.doku-lab.net/doku-automation/doku-tofu-modules.git//modules/headless-vm?ref=3c6e3e7f05fc9869c393398744fb554b0348ca38" # v1.4.0
+  source = "git::https://git.doku-lab.net/doku-automation/doku-tofu-modules.git//modules/headless-vm?ref=6951f412beafdf0c1349eb0ced53c280383284d4" # v1.6.0
 
   profile = {
     node           = var.vm.node

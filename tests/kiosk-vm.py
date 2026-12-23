@@ -50,8 +50,10 @@ def target(name):
 def test_root():
     main = (STACK / "main.tf").read_text()
     variables = (STACK / "variables.tf").read_text()
-    # The shared guest module, pinned by commit with its tag beside it; no VM resource of the root's own.
-    assert re.search(r'source = "git::https://git\.doku-lab\.net/doku-automation/doku-tofu-modules\.git//modules/headless-vm\?ref=[0-9a-f]{40}" # v1\.5\.0', main)
+    # The shared guest module, pinned by commit with its tag beside it (v1.5.0 or later: the passthrough inputs; the
+    # release itself is checked in tests/collection-adoption.py); no VM resource of the root's own.
+    pin = re.search(r'source = "git::https://git\.doku-lab\.net/doku-automation/doku-tofu-modules\.git//modules/headless-vm\?ref=[0-9a-f]{40}" # v(\d+)\.(\d+)\.(\d+)\n', main)
+    assert pin and tuple(map(int, pin.groups())) >= (1, 5, 0), pin
     code = "\n".join(line.split("#")[0] for line in main.splitlines())
     assert "proxmox_virtual_environment_vm" not in code and not re.search(r"\b(hostpci|usb|efi_disk|vga)\s*\{", code)
     # Directive AE's profile, start on boot off, the guest agent and serial console of the module.
@@ -109,7 +111,7 @@ def test_root():
                   'module.guest.vm.hook_script_file_id == "local:snippets/kiosk-display.sh"'):
         assert check in tests, check
     assert "hardware_stage" not in tests
-    print("PASS: the kiosk root: directive AE's profile on headless-vm v1.5.0, allocation left to the lead (proposal 356/.56), "
+    print("PASS: the kiosk root: directive AE's profile on headless-vm (its v1.5.0 inputs), allocation left to the lead (proposal 356/.56), "
           "start on boot off, no host identifier with the defaults, the second stage through the module's passthrough inputs")
 
 

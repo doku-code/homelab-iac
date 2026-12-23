@@ -28,11 +28,11 @@ resource "proxmox_download_file" "ubuntu" {
   overwrite          = false
 }
 
-# doku-tofu-modules v1.4.0, pinned by commit (a tag can move), as the other VM roots. headless-vm: prevent_destroy.
+# doku-tofu-modules since v1.4.0, pinned by commit (a tag can move), as the other VM roots. headless-vm: prevent_destroy.
 # The module's memory block sets only `dedicated` (no balloon device): the investigation of #583 measured every VM
 # holding its whole allocation anyway, and pve-compute's memory is checked by the plan target's preflight.
 module "agent_compute" {
-  source = "git::https://git.doku-lab.net/doku-automation/doku-tofu-modules.git//modules/headless-vm?ref=3c6e3e7f05fc9869c393398744fb554b0348ca38" # v1.4.0
+  source = "git::https://git.doku-lab.net/doku-automation/doku-tofu-modules.git//modules/headless-vm?ref=6951f412beafdf0c1349eb0ced53c280383284d4" # v1.6.0
 
   profile = {
     node           = var.node

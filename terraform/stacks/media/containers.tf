@@ -12,11 +12,11 @@ resource "proxmox_download_file" "template" {
   overwrite          = false
 }
 
-# doku-tofu-modules v1.3.0 (WP #354). lxc-container-host-mounts: like before, it ignores started, the template, and the
+# doku-tofu-modules since v1.3.0 (WP #354). lxc-container-host-mounts: like before, it ignores started, the template, and the
 # mount points and devices `make media-mounts` adds on the host; no prevent_destroy, as before. Every input below
 # renders what the former inline resource set, so the plan shows only the moves.
 module "service" {
-  source   = "git::https://git.doku-lab.net/doku-automation/doku-tofu-modules.git//modules/lxc-container-host-mounts?ref=17faee8c5aa8e12fcc6cc9e7255ee8b3b250a3f7" # v1.3.0
+  source   = "git::https://git.doku-lab.net/doku-automation/doku-tofu-modules.git//modules/lxc-container-host-mounts?ref=6951f412beafdf0c1349eb0ced53c280383284d4" # v1.6.0
   for_each = var.containers
 
   profile = {

@@ -15,12 +15,12 @@ locals {
   ssh_public_key = trimspace(coalesce(var.ssh_public_key, file("${path.module}/../../../keys/mgmt-control-01.pub")))
 }
 
-# doku-tofu-modules v1.3.0, pinned by commit because a tag can move (audit A1-06), as deploy-runner. The module sets
+# doku-tofu-modules since v1.3.0, pinned by commit because a tag can move (audit A1-06), as deploy-runner. The module sets
 # prevent_destroy: removing the guest is the procedure of docs/guides/validation-guest.md, never a side effect of a
 # plan. Its memory block sets only `dedicated`; the provider's `floating` stays 0, which disables the balloon device
 # (no ballooning: the gate's memory is the guest's memory). The plan must show memory.floating = 0.
 module "guest" {
-  source = "git::https://git.doku-lab.net/doku-automation/doku-tofu-modules.git//modules/headless-vm?ref=3c6e3e7f05fc9869c393398744fb554b0348ca38" # v1.4.0
+  source = "git::https://git.doku-lab.net/doku-automation/doku-tofu-modules.git//modules/headless-vm?ref=6951f412beafdf0c1349eb0ced53c280383284d4" # v1.6.0
 
   profile = {
     node           = var.node

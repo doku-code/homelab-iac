@@ -30,7 +30,7 @@ resource "proxmox_download_file" "debian" {
 # rebuilt with `make k3s-cluster-plan K3S_CLUSTER_REPLACE=<name>`). Every input below renders what the former inline
 # resource set, per node (CPU type, NIC queues and firewall, datastore), so the plan shows only the moves.
 module "node" {
-  source   = "git::https://git.doku-lab.net/doku-automation/doku-tofu-modules.git//modules/headless-vm-disposable?ref=3c6e3e7f05fc9869c393398744fb554b0348ca38" # v1.4.0
+  source   = "git::https://git.doku-lab.net/doku-automation/doku-tofu-modules.git//modules/headless-vm-disposable?ref=6951f412beafdf0c1349eb0ced53c280383284d4" # v1.6.0
   for_each = var.nodes
 
   profile = {

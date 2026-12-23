@@ -40,11 +40,11 @@ locals {
   }
 }
 
-# doku-tofu-modules v1.5.0 (passthrough inputs, #504), pinned by commit because a tag can move (audit A1-06). The
+# doku-tofu-modules since v1.5.0 (passthrough inputs, #504), pinned by commit because a tag can move (audit A1-06). The
 # module sets prevent_destroy and machine q35; the kiosk holds no state, but removing it is still the runbook's
 # procedure, not a side effect of a plan.
 module "guest" {
-  source = "git::https://git.doku-lab.net/doku-automation/doku-tofu-modules.git//modules/headless-vm?ref=80924c4ac37979997d451f454bfcae49cb139740" # v1.5.0
+  source = "git::https://git.doku-lab.net/doku-automation/doku-tofu-modules.git//modules/headless-vm?ref=6951f412beafdf0c1349eb0ced53c280383284d4" # v1.6.0
 
   profile = {
     node           = var.node
