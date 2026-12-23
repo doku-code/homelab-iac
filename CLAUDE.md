@@ -60,7 +60,7 @@ You are the primary agent: you read the documentation path, pick the task, imple
 - Continuous loop: when an agent finishes, verify its report and diff, review, reconcile CI, merge, publish,
   integrate, record evidence, assign the next ready task; checkpoints to the operator are not stopping points.
 - No review or report ceremony that does not change a decision; never create work only to fill agent slots.
-- Primary workstation: `mgmt-control-01` (Ubuntu, `~/repos/homelab-iac`; [workstation layout](docs/guides/engineering-orchestration.md#workstation-layout)). Read `docs/handoff.md` first; its
+- Primary workstation: `agent-compute-01` (headless Ubuntu VM on `pve-compute`, since 2026-12-20; `mgmt-control-01` is stopped and kept; `~/repos/homelab-iac`; [workstation layout](docs/guides/engineering-orchestration.md#workstation-layout)). Read `docs/handoff.md` first; its
   "First steps" section lists what the operator still has to do at the keyboard (logins, tokens).
 - OpenTofu state for `pve-management-control` exists only on the workstation; never create a fresh one.
 - Backup storage policy (operator, 2026-12-21, #685): durable backups land on TrueNAS, `backup-pool` mandatory
