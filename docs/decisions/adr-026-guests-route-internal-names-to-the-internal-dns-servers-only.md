@@ -9,15 +9,17 @@ tags:
 - reliability
 - observability
 editor: markdown
-date: '2026-12-05T00:00:00.000Z'
+date: '2026-12-22T00:00:00.000Z'
 dateCreated: '2026-12-05T00:00:00.000Z'
 ---
 
 # ADR-026: the VMs outside k3s list the internal DNS pair alone
 
-> **ID:** ADR-026 · **Type:** decision · **Status:** proposed · **Updated:** 2026-12-05 · **Source:** Homelab/homelab-iac · commit [932a2ba321d8](https://git.doku-lab.net/Homelab/homelab-iac/src/commit/932a2ba321d8af2caccdee60bdf9cef3d4a2a915/docs/decisions/ADR-026-guests-route-internal-names-to-the-internal-dns-servers-only.md) · `docs/decisions/ADR-026-guests-route-internal-names-to-the-internal-dns-servers-only.md` · [on main](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/docs/decisions/ADR-026-guests-route-internal-names-to-the-internal-dns-servers-only.md)
+> **ID:** ADR-026 · **Type:** decision · **Status:** proposed · **Updated:** 2026-12-22 · **Source:** Homelab/homelab-iac · commit [f71dc71a3c8b](https://git.doku-lab.net/Homelab/homelab-iac/src/commit/f71dc71a3c8b0ed1fe410ba5a76eb4443e97bf38/docs/decisions/ADR-026-guests-route-internal-names-to-the-internal-dns-servers-only.md) · `docs/decisions/ADR-026-guests-route-internal-names-to-the-internal-dns-servers-only.md` · [on main](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/docs/decisions/ADR-026-guests-route-internal-names-to-the-internal-dns-servers-only.md)
 >
 > **Related:** [ADR-020: recovery-critical services on their own guests outside k3s, behind an edge proxy pair](/docs/decisions/adr-020-recovery-critical-services-run-on-their-own-guests-outside-k) · [systemd-resolved 257 - server switching and routing domains](/docs/reference/external/systemd-resolved-257-server-switching-and-routing-domains) · [Name resolution on guests](/docs/guides/name-resolution-on-guests) · [TASK-091 — Guests keep resolving internal names: no public resolver beside the internal pair, and an alert when a guest cannot resolve one](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/tasks/TASK-091-guests-keep-resolving-internal-names-no-public-resolver-besi.md) · [M015 — Recovery-critical services outside k3s](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/milestones/M015-recovery-critical-services-outside-k3s.md)
+
+> Note of 2026-12-22 (#781): applied in part. The role `doku.infra.internal_resolvers` writes the internal pair on the VMs whose playbooks use it (six playbooks; a container without systemd-networkd is skipped and reported: [guide](/docs/guides/name-resolution-on-guests)). Formal acceptance by the operator not recorded.
 
 **Status: proposed** (TASK-091, 2026-12-05; revised the same day after the live facts and the review). The lead
 decided the redesign; the operator accepts or rejects this record.

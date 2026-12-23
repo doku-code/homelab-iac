@@ -10,13 +10,13 @@ tags:
 - runner
 - security
 editor: markdown
-date: '2026-11-14T00:00:00.000Z'
+date: '2026-12-22T00:00:00.000Z'
 dateCreated: '2026-11-12T00:00:00.000Z'
 ---
 
 # ADR-008: Workstation bootstrap, validation-only CI
 
-> **ID:** ADR-008 · **Type:** decision · **Status:** accepted · **Updated:** 2026-11-14 · **Source:** Homelab/homelab-iac · commit [002a65a6d044](https://git.doku-lab.net/Homelab/homelab-iac/src/commit/002a65a6d044d9e90cb99c93606b84e11dd82acc/docs/decisions/ADR-008-workstation-bootstrap-ct301-validation-only.md) · `docs/decisions/ADR-008-workstation-bootstrap-ct301-validation-only.md` · [on main](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/docs/decisions/ADR-008-workstation-bootstrap-ct301-validation-only.md)
+> **ID:** ADR-008 · **Type:** decision · **Status:** accepted · **Updated:** 2026-12-22 · **Source:** Homelab/homelab-iac · commit [f71dc71a3c8b](https://git.doku-lab.net/Homelab/homelab-iac/src/commit/f71dc71a3c8b0ed1fe410ba5a76eb4443e97bf38/docs/decisions/ADR-008-workstation-bootstrap-ct301-validation-only.md) · `docs/decisions/ADR-008-workstation-bootstrap-ct301-validation-only.md` · [on main](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/docs/decisions/ADR-008-workstation-bootstrap-ct301-validation-only.md)
 >
 > **Related:** [Target homelab platform architecture](/docs/architecture/platform) · [pve-management bootstrap — readiness and implementation plan](/docs/investigations/pve-management-bootstrap) · [TASK-006 — Target repository layout, OpenTofu toolchain and management Make targets](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/tasks/TASK-006-target-layout-and-service-contract.md) · [TASK-008 — Reusable OpenTofu guest module and management VM root](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/tasks/TASK-008-proxmox-guest-module-and-management-vm.md) · [M001 — Management workstation](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/milestones/M001-bootstrap-pve-management.md)
 
@@ -41,5 +41,5 @@ unresolved trust review. Infrastructure state is local to the operator workstati
 ## Consequences
 
 - "The old infrastructure builds the new" is satisfied by Forgejo (code), Infisical (bootstrap
-  token) and the existing controller environment and Make workflows, not by CI execution.
+  token; since replaced by Phase) and the existing controller environment and Make workflows, not by CI execution.
 - A shared state backend with locking is a prerequisite before any second executor applies (TASK-010).

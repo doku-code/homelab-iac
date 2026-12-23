@@ -10,15 +10,17 @@ tags:
 - orchestration
 - ownership
 editor: markdown
-date: '2026-12-08T00:00:00.000Z'
+date: '2026-12-22T00:00:00.000Z'
 dateCreated: '2026-12-07T00:00:00.000Z'
 ---
 
 # ADR-030 — OpenProject owns the operational backlog after the cutover; Git keeps desired state, decisions and evidence
 
-> **ID:** ADR-030 · **Type:** decision · **Status:** proposed · **Updated:** 2026-12-08 · **Source:** Homelab/homelab-iac · commit [a7649cdafd12](https://git.doku-lab.net/Homelab/homelab-iac/src/commit/a7649cdafd129ac5ee3c3c6e6179caa0e2601a9f/docs/decisions/ADR-030-openproject-owns-the-operational-backlog-after-the-cutover-g.md) · `docs/decisions/ADR-030-openproject-owns-the-operational-backlog-after-the-cutover-g.md` · [on main](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/docs/decisions/ADR-030-openproject-owns-the-operational-backlog-after-the-cutover-g.md)
+> **ID:** ADR-030 · **Type:** decision · **Status:** proposed · **Updated:** 2026-12-22 · **Source:** Homelab/homelab-iac · commit [f71dc71a3c8b](https://git.doku-lab.net/Homelab/homelab-iac/src/commit/f71dc71a3c8b0ed1fe410ba5a76eb4443e97bf38/docs/decisions/ADR-030-openproject-owns-the-operational-backlog-after-the-cutover-g.md) · `docs/decisions/ADR-030-openproject-owns-the-operational-backlog-after-the-cutover-g.md` · [on main](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/docs/decisions/ADR-030-openproject-owns-the-operational-backlog-after-the-cutover-g.md)
 >
 > **Related:** [ADR-027 — OpenProject Community Edition replaces Plane as the operational project-management system](/docs/decisions/adr-027-openproject-community-edition-replaces-plane-as-the-operatio) · [ADR-022 — Plane owns the work state of program tasks; Git keeps their definition (proposal)](/docs/decisions/adr-022-plane-owns-the-work-state-of-program-tasks-git-keeps-their-d) · [ADR-021: autonomous engineering program, standing authorization and repository organizations](/docs/decisions/adr-021-autonomous-engineering-program-standing-authorization-approv) · [ADR-029 — Git and Forgejo hold the documentation; Wiki.js is its one portal](/docs/decisions/adr-029-git-and-forgejo-hold-the-documentation-wiki-js-is-its-one-po) · [TASK-096 — Native OpenProject MCP for the lead and the workers: identities, permissions, the restricted worker path and durable messages](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/tasks/TASK-096-native-openproject-mcp-for-the-lead-and-the-workers-identiti.md) · [TASK-097 — Cutover to OpenProject as the one operational backlog, lead scheduling through it, and the live acceptance scenario](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/tasks/TASK-097-cutover-to-openproject-as-the-one-operational-backlog-lead-s.md) · [TASK-098 — Plane retirement: disable its sync and broker, supersede Plane-only tasks, keep it recoverable, and the decommissioning proposal](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/tasks/TASK-098-plane-retirement-disable-its-sync-and-broker-supersede-plane.md) · [M025 — OpenProject replaces Plane: native MCP, project hierarchy and work packages as the operational backlog](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/milestones/M025-openproject-replaces-plane-native-mcp-project-hierarchy-and.md)
+
+> Note of 2026-12-22 (#781): in force since 2026-12-08, the cutover's closing commit (TASK-097's evidence). The operator's acceptance, which the Status paragraph expects at the latest at the cutover's step 6, is not recorded; the status stays `proposed` until it is, on a decision work package.
 
 ## Context
 

@@ -9,15 +9,17 @@ tags:
 - service-catalog
 - gitops
 editor: markdown
-date: '2026-11-14T00:00:00.000Z'
+date: '2026-12-22T00:00:00.000Z'
 dateCreated: '2026-11-12T00:00:00.000Z'
 ---
 
 # ADR-005: Windmill over a versioned service catalog
 
-> **ID:** ADR-005 · **Type:** decision · **Status:** accepted · **Updated:** 2026-11-14 · **Source:** Homelab/homelab-iac · commit [002a65a6d044](https://git.doku-lab.net/Homelab/homelab-iac/src/commit/002a65a6d044d9e90cb99c93606b84e11dd82acc/docs/decisions/ADR-005-windmill-service-catalog.md) · `docs/decisions/ADR-005-windmill-service-catalog.md` · [on main](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/docs/decisions/ADR-005-windmill-service-catalog.md)
+> **ID:** ADR-005 · **Type:** decision · **Status:** accepted · **Updated:** 2026-12-22 · **Source:** Homelab/homelab-iac · commit [f71dc71a3c8b](https://git.doku-lab.net/Homelab/homelab-iac/src/commit/f71dc71a3c8b0ed1fe410ba5a76eb4443e97bf38/docs/decisions/ADR-005-windmill-service-catalog.md) · `docs/decisions/ADR-005-windmill-service-catalog.md` · [on main](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/docs/decisions/ADR-005-windmill-service-catalog.md)
 >
 > **Related:** [Target homelab platform architecture](/docs/architecture/platform) · [TASK-006 — Target repository layout, OpenTofu toolchain and management Make targets](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/tasks/TASK-006-target-layout-and-service-contract.md) · [M003 — Dedicated Forgejo deployment runner](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/milestones/M003-deployment-runner.md)
+
+> Note of 2026-12-22 (#781): no `services/<service>/service.yaml` exists. The catalog is realised as per-service files (`services/<service>/access.yaml`, thirteen of them, `services/data-services.yaml`, `services/os-patching/inventory.yaml`, …).
 
 > Responsibilities update 2026-11-14 ([ADR-011](/docs/decisions/adr-011-k3s-first-argocd-headlamp)): Kubernetes applications are reconciled by Argo CD; Windmill triggers workflows and schedules, Headlamp administers Kubernetes, the runner executes approved jobs.
 

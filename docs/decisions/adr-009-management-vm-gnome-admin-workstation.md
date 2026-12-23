@@ -10,15 +10,17 @@ tags:
 - desktop
 - pve-management
 editor: markdown
-date: '2026-11-14T00:00:00.000Z'
+date: '2026-12-22T00:00:00.000Z'
 dateCreated: '2026-11-14T00:00:00.000Z'
 ---
 
 # ADR-009: Management VM as a GNOME admin workstation
 
-> **ID:** ADR-009 · **Type:** decision · **Status:** accepted · **Updated:** 2026-11-14 · **Source:** Homelab/homelab-iac · commit [002a65a6d044](https://git.doku-lab.net/Homelab/homelab-iac/src/commit/002a65a6d044d9e90cb99c93606b84e11dd82acc/docs/decisions/ADR-009-management-vm-gnome-admin-workstation.md) · `docs/decisions/ADR-009-management-vm-gnome-admin-workstation.md` · [on main](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/docs/decisions/ADR-009-management-vm-gnome-admin-workstation.md)
+> **ID:** ADR-009 · **Type:** decision · **Status:** accepted · **Updated:** 2026-12-22 · **Source:** Homelab/homelab-iac · commit [f71dc71a3c8b](https://git.doku-lab.net/Homelab/homelab-iac/src/commit/f71dc71a3c8b0ed1fe410ba5a76eb4443e97bf38/docs/decisions/ADR-009-management-vm-gnome-admin-workstation.md) · `docs/decisions/ADR-009-management-vm-gnome-admin-workstation.md` · [on main](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/docs/decisions/ADR-009-management-vm-gnome-admin-workstation.md)
 >
 > **Related:** [ADR-002: pve-management as a standalone host](/docs/decisions/adr-002-pve-management-standalone-host) · [ADR-008: Workstation bootstrap, validation-only CI](/docs/decisions/adr-008-workstation-bootstrap-ct301-validation-only) · [pve-management bootstrap — readiness and implementation plan](/docs/investigations/pve-management-bootstrap) · [TASK-008 — Reusable OpenTofu guest module and management VM root](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/tasks/TASK-008-proxmox-guest-module-and-management-vm.md) · [TASK-009 — Ansible baseline for the management VM (toolchain and runner)](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/tasks/TASK-009-management-vm-ansible-baseline.md) · [M001 — Management workstation](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/milestones/M001-bootstrap-pve-management.md)
+
+> Note of 2026-12-22 (#781): since 2026-12-20 the lead and the workers run on `agent-compute-01` (VM 300, headless, on `pve-compute`; [guide](/docs/guides/agent-compute), WP #595); `mgmt-control-01` is stopped and kept until its retirement is approved (declared parked, #764). The tools named below include Codex and the Infisical CLI: history (Phase replaced Infisical on 2026-11-18). Whether the migration's way back is closed (the first apply from agent-compute-01) is not recorded here; this record's status stays until an amendment.
 
 ## Context
 

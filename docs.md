@@ -25,6 +25,6 @@ editor: markdown
 
 | Document | Status | Summary |
 |----------|--------|---------|
-| [Current handoff and next steps](/docs/handoff) | current | Read first in a new session: what exists, where the state lives, how to work from mgmt-control-01, the current and next task. |
+| [Current handoff and next steps](/docs/handoff) | current | Read first in a new session: what exists, where the state lives, how to work from agent-compute-01, what the operator still has to do. |
 | [homelab-iac](/docs/home) | current | Entry page of the documentation: what the platform is, the cluster at a glance and the maps that answer one question each. |
 | [homelab-iac — project vision and overview](/docs/project-overview) | current | Authoritative vision, rolling-rebuild strategy, target stack and roadmap M000-M012, current status, confirmed decisions vs pending technical choices; read first. |

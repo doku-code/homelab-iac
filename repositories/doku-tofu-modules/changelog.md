@@ -8,7 +8,7 @@ editor: markdown
 
 # Changelog
 
-> **Source:** doku-automation/doku-tofu-modules · commit [3c6e3e7f05fc](https://git.doku-lab.net/doku-automation/doku-tofu-modules/src/commit/3c6e3e7f05fc9869c393398744fb554b0348ca38/CHANGELOG.md) · `CHANGELOG.md` · [on v1.4.0](https://git.doku-lab.net/doku-automation/doku-tofu-modules/src/tag/v1.4.0/CHANGELOG.md)
+> **Source:** doku-automation/doku-tofu-modules · commit [80924c4ac379](https://git.doku-lab.net/doku-automation/doku-tofu-modules/src/commit/80924c4ac37979997d451f454bfcae49cb139740/CHANGELOG.md) · `CHANGELOG.md` · [on v1.5.0](https://git.doku-lab.net/doku-automation/doku-tofu-modules/src/tag/v1.5.0/CHANGELOG.md)
 
 All notable changes to this repository are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); versions follow [SemVer](https://semver.org/)
@@ -21,6 +21,21 @@ as described in the README.
 - 2.0.0 will replace the exact `bpg/proxmox` pin (`0.112.0`, kept in 1.0.0 for a byte-identical move) with a
   version range in both modules, so consumers can upgrade the provider without a module release. It is a major
   release because it changes the provider constraint consumers resolve against.
+
+## \[1.5.0\] - 2026-12-11
+
+### Added
+
+- Passthrough inputs in `modules/headless-vm` and `modules/headless-vm-disposable`: `bios` (`"seabios"` default or
+  `"ovmf"`, which requires `efi_disk`), `efi_disk` (`{ datastore_id, pre_enrolled_keys = false }`, rendered with
+  `file_format = "raw"` and `type = "4m"`, default `null`), `vga_type` (default `null`), `hostpci` (list of
+  `{ mapping, device = hostpci<index>, pcie = false, rombar = true, rom_file, xvga = false }`, by resource mapping
+  only, default `[]`), `usb` (list of `{ mapping, usb3 = false }`, by mapping only, at most 5, default `[]`) and
+  `hook_script_file_id` (default `null`). They let a guest own a GPU and input devices, as the kiosk root of
+  `homelab-iac` needs. The defaults render what v1.4.0 rendered (`bios = "seabios"` is the provider default), so a
+  v1.4.0 consumer that does not pass them plans no changes. What `bpg/proxmox` 0.112.0 does when these change on an
+  existing VM (in-place update, reboot needed, `efi_disk.type` would replace the VM) is recorded in the module
+  README, "Passthrough guests".
 
 ## \[1.4.0\] - 2026-12-10
 

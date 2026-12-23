@@ -12,15 +12,17 @@ tags:
 - recovery
 - encryption
 editor: markdown
-date: '2026-12-05T00:00:00.000Z'
+date: '2026-12-22T00:00:00.000Z'
 dateCreated: '2026-12-04T00:00:00.000Z'
 ---
 
 # ADR-024: Proxmox Backup Server on TrueNAS, client-side encryption, the cluster side as a controlled operation
 
-> **ID:** ADR-024 · **Type:** decision · **Status:** accepted · **Updated:** 2026-12-05 · **Source:** Homelab/homelab-iac · commit [d1bbc304b85b](https://git.doku-lab.net/Homelab/homelab-iac/src/commit/d1bbc304b85b479334557e31fd4136fc4ab45d14/docs/decisions/ADR-024-backups-go-to-proxmox-backup-server-on-truenas-without-clien.md) · `docs/decisions/ADR-024-backups-go-to-proxmox-backup-server-on-truenas-without-clien.md` · [on main](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/docs/decisions/ADR-024-backups-go-to-proxmox-backup-server-on-truenas-without-clien.md)
+> **ID:** ADR-024 · **Type:** decision · **Status:** accepted · **Updated:** 2026-12-22 · **Source:** Homelab/homelab-iac · commit [f71dc71a3c8b](https://git.doku-lab.net/Homelab/homelab-iac/src/commit/f71dc71a3c8b0ed1fe410ba5a76eb4443e97bf38/docs/decisions/ADR-024-backups-go-to-proxmox-backup-server-on-truenas-without-clien.md) · `docs/decisions/ADR-024-backups-go-to-proxmox-backup-server-on-truenas-without-clien.md` · [on main](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/docs/decisions/ADR-024-backups-go-to-proxmox-backup-server-on-truenas-without-clien.md)
 >
 > **Related:** [ADR-004: Secrets — Phase at runtime, SOPS + age for bootstrap](/docs/decisions/adr-004-secrets-phase-runtime-sops-bootstrap) · [ADR-012: External NVMe-backed Kubernetes storage, TrueNAS for backups, Ceph later](/docs/decisions/adr-012-external-nvme-storage-truenas-backups) · [ADR-020: recovery-critical services on their own guests outside k3s, behind an edge proxy pair](/docs/decisions/adr-020-recovery-critical-services-run-on-their-own-guests-outside-k) · [ADR-021: autonomous engineering program, standing authorization and repository organizations](/docs/decisions/adr-021-autonomous-engineering-program-standing-authorization-approv) · [ADR-017: Authentik is the single sign-on of the platform, declared in Git, never a bootstrap dependency](/docs/decisions/adr-017-authentik-is-the-single-sign-on-of-the-platform-declared-in) · [TASK-066 — Proxmox Backup Server on TrueNAS through IaC: datastore, retention, verification, Proxmox registration, restore test](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/tasks/TASK-066-proxmox-backup-server-on-truenas-through-iac-datastore-reten.md) · [TASK-065 — Storage foundation on backup-pool: datasets, zvols and quotas as code, capacity monitoring](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/tasks/TASK-065-storage-foundation-on-backup-pool-datasets-zvols-and-quotas.md) · [M023 — P0 storage: backup-pool, Proxmox Backup Server, shared installation media, Garage and centralized data services](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/milestones/M023-p0-storage-backup-pool-proxmox-backup-server-shared-installa.md)
+
+> Note of 2026-12-22 (#781): `mgmt-control-01`, named below as the workstation, is stopped since 2026-12-20 and kept (declared parked, #764); the workstation is `agent-compute-01` (VM 300), whose backup line is in `pbs-recovery-daily` (#634). Plane, named below, was destroyed on 2026-12-09 ([decommissioning](/docs/guides/plane-decommissioning), TASK-126).
 
 ## Context
 

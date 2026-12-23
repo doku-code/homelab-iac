@@ -8,7 +8,7 @@ editor: markdown
 
 # lxc-container
 
-> **Source:** doku-automation/doku-tofu-modules · commit [3c6e3e7f05fc](https://git.doku-lab.net/doku-automation/doku-tofu-modules/src/commit/3c6e3e7f05fc9869c393398744fb554b0348ca38/modules/lxc-container/README.md) · `modules/lxc-container/README.md` · [on v1.4.0](https://git.doku-lab.net/doku-automation/doku-tofu-modules/src/tag/v1.4.0/modules/lxc-container/README.md)
+> **Source:** doku-automation/doku-tofu-modules · commit [80924c4ac379](https://git.doku-lab.net/doku-automation/doku-tofu-modules/src/commit/80924c4ac37979997d451f454bfcae49cb139740/modules/lxc-container/README.md) · `modules/lxc-container/README.md` · [on v1.5.0](https://git.doku-lab.net/doku-automation/doku-tofu-modules/src/tag/v1.5.0/modules/lxc-container/README.md)
 
 One unprivileged Proxmox VE LXC container (`proxmox_virtual_environment_container.this`) for the `bpg/proxmox`
 provider: one rootfs disk, one `eth0` interface with a static IPv4 address and gateway, DNS servers, and one
@@ -63,7 +63,7 @@ output "dns_inventory" {
 }
 ```
 
-A complete root is in [`examples/lxc-container`](https://git.doku-lab.net/doku-automation/doku-tofu-modules/src/tag/v1.4.0/examples/lxc-container/).
+A complete root is in [`examples/lxc-container`](https://git.doku-lab.net/doku-automation/doku-tofu-modules/src/tag/v1.5.0/examples/lxc-container/).
 
 ## Requirements
 
