@@ -5791,7 +5791,8 @@
       "source_paths": [
         "services/openproject/structure.yaml",
         "scripts/openproject_cycle.py",
-        "scripts/agent-worker.sh"
+        "scripts/agent-worker.sh",
+        "scripts/worker-preflight.sh"
       ],
       "last_verified": null,
       "review_after": null,
@@ -5829,7 +5830,8 @@
         "source_paths": [
           "services/openproject/structure.yaml",
           "scripts/openproject_cycle.py",
-          "scripts/agent-worker.sh"
+          "scripts/agent-worker.sh",
+          "scripts/worker-preflight.sh"
         ]
       },
       "backrefs": [
@@ -6242,6 +6244,7 @@
         ".claude/settings.json",
         ".claude/worker-settings.json",
         "scripts/agent-worker.sh",
+        "scripts/worker-preflight.sh",
         "ansible/roles/agent_worker",
         "scripts/openproject_ready.py",
         "scripts/openproject_cycle.py",
@@ -6318,6 +6321,7 @@
           ".claude/settings.json",
           ".claude/worker-settings.json",
           "scripts/agent-worker.sh",
+          "scripts/worker-preflight.sh",
           "ansible/roles/agent_worker",
           "scripts/openproject_ready.py",
           "scripts/openproject_cycle.py",

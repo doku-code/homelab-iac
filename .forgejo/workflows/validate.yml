@@ -379,6 +379,10 @@ jobs:
       - name: Test the lead's cleanup command offline
         run: .venv/bin/python tests/lead-cleanup.py
 
+      # Offline: temporary repositories; systemctl, sudo and the harness are stubs; nothing is started.
+      - name: Test the worker preflight (umask 077, setgid temporary parent, clean checkout) offline
+        run: .venv/bin/python tests/worker-preflight.py
+
       # Offline: the orchestrator's session unit and starter (#642); no tmux, claude or systemd is started.
       - name: Test the orchestrator's session unit and starter offline
         run: .venv/bin/python tests/lead-session.py
