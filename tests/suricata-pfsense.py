@@ -9,6 +9,8 @@ the static contracts: every mapped field has its source line, every YAML key is 
 program writes only the package paths, and the reference's field table is the mapping's. The PHP program itself runs
 under php-cli with stubs for pfSense's functions when php-cli is present (SURICATA_PFSENSE_PHP or PATH): its guards,
 the order of re-read, copy and write, and the rollback's forced-off result; without php-cli that check says it skipped.
+Started as root (validate.yml's container), it runs as nobody (tests/fixtures/unprivileged.py, #798): the rollback's
+copy that cannot be made is a copies' directory of mode 0500, which binds every account but root.
 """
 import base64
 import contextlib
@@ -26,6 +28,9 @@ import tempfile
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
+sys.path.append(str(ROOT / "tests/fixtures"))  # last: nothing there shadows another module
+import unprivileged  # noqa: E402 - as root, the checks run as nobody (#798)
+
 FIXTURE = ROOT / "tests/fixtures/pfsense-package-config.json"
 REFERENCE = ROOT / "docs/reference/external/pfsense-suricata-syslog-ng-package-config-fields.md"
 spec = importlib.util.spec_from_file_location("suricata_pfsense", ROOT / "scripts/suricata-pfsense.py")
@@ -1048,6 +1053,7 @@ def check_reference_and_make():
 
 
 def main():
+    unprivileged.drop()
     checks = [check_unmapped_refused, check_plan, check_every_key_entered, check_idempotent, check_existing_entries_keep_their_uuid,
               check_refusals, check_syslog_pinned, check_rule_download_owned_by_start, check_digest, check_redaction, check_ssh,
               check_driver, check_mapping, check_program, check_program_writes, check_php_guards, check_reference_and_make]

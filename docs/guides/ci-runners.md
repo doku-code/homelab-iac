@@ -578,7 +578,9 @@ which removes Podman's network rules while jobs run; the exporter's table is loa
 gate's reports in `.local/merge-gate`, and pushes them to VictoriaMetrics. Grafana's dashboard **CI** shows run queue
 time, run and job durations, failure rate, the runners' queues and the gate's steps. vmalert (group `automation`,
 warnings): `CiCollectorNotRunning` when the collector has not pushed for 30 minutes, or never has in seven days;
-`CiRepositoryUnreadable` when no push of the last hour could read a listed repository; the regression warnings below.
+`CiRepositoryUnreadable` when no push of the last hour could read a listed repository; `CiMainValidateFailed` while the
+newest finished `validate.yml` run of homelab-iac (main only) failed, cancelled runs not counted, until a run succeeds
+(#798: it was red for days while the merge gate was green); the regression warnings below.
 
 - **What it reads.** GET only; anonymous for a public repository. A private one needs a read-only token
   (`read:repository`) as `CI_COLLECTOR_TOKEN` in `.local/ci-collector.env` (mode 0600, written by the operator;

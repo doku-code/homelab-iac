@@ -155,15 +155,24 @@ def test_project_file():
     with tempfile.TemporaryDirectory() as tmp:
         assert rc.parse(re.sub(r"^RC_DIRECTORY=.*$", f"RC_DIRECTORY={tmp}", example, flags=re.M)) == {
             "directory": Path(tmp).resolve(), "spawn": "same-dir", "capacity": 1, "mode": "auto", "name": "RC validation"}
-        # #697 review MAJOR 2: a directory of another account (here root's), directly or through a link, is refused
+        # #697 review MAJOR 2: a directory of another account, directly or through a link, is refused. Another account:
+        # root's /usr, or, when this test runs as root (the CI container, #798), a directory handed to nobody.
+        if os.getuid() == 0:
+            foreign = Path(tmp) / "nobodys"
+            foreign.mkdir(mode=0o700)
+            os.chown(foreign, 65534, 65534)
+        else:
+            foreign = Path("/usr")
+        owner = foreign.stat().st_uid
+        assert owner != os.getuid(), (foreign, owner)
         link = Path(tmp) / "elsewhere"
-        link.symlink_to("/usr")
-        for directory in ("/usr", str(link)):
+        link.symlink_to(foreign)
+        for directory in (str(foreign), str(link)):
             try:
                 rc.parse(text_of({**GOOD, "RC_DIRECTORY": directory}))
                 raise AssertionError(f"accepted another account's {directory}")
             except rc.ProjectFileError as error:
-                assert "belongs to uid 0" in str(error) and "own directories only" in str(error), error
+                assert f"belongs to uid {owner}," in str(error) and "own directories only" in str(error), error
     assert "RC_DIRECTORY=/home/ubuntu/repos/homelab-iac-rc-validation\n" in example, "the example is the validation instance"
     assert "every privilege of the account" in example and "one directory has one project" in example
     bad = [({**GOOD, "RC_EXTRA": "x"}, "not one of"), ({k: v for k, v in GOOD.items() if k != "RC_NAME"}, "missing RC_NAME"),

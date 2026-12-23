@@ -1209,6 +1209,22 @@ groups:
         for: 5m
         labels: {severity: warning}
         annotations: {summary: "The CI collector has not read {{ $labels.repository }} for an hour (deleted, renamed, private without a token, or Forgejo failing): .local/ci-collector/report.json on the workstation"}
+      # #798: validate.yml on homelab-iac's main failed for days while the merge gate was green, and nothing said so.
+      # Fires while the newest finished run's conclusion is failure: a failure in the window and no success newer than
+      # it (lag: the seconds since a series' newest sample; the smaller, the newer). Cancelled and skipped runs do not
+      # count either way (a push cancels the run before it). The series has no branch label: homelab-iac's validate.yml
+      # runs for main only (a push to main, or a dispatch the job's condition limits to main; tests/observability.py
+      # holds that). The next successful run resolves it; a failure older than 30 days with no run since falls out of
+      # the window and the rule goes quiet. A warning: the merge gate still guards main.
+      - alert: CiMainValidateFailed
+        expr: >-
+          min by (repository, workflow) (lag(homelab_ci_run_conclusion{repository="Homelab/homelab-iac",workflow="validate.yml",conclusion="failure"}[30d]))
+          unless on (repository, workflow)
+          (min by (repository, workflow) (lag(homelab_ci_run_conclusion{repository="Homelab/homelab-iac",workflow="validate.yml",conclusion="success"}[30d]))
+          < min by (repository, workflow) (lag(homelab_ci_run_conclusion{repository="Homelab/homelab-iac",workflow="validate.yml",conclusion="failure"}[30d])))
+        for: 5m
+        labels: {severity: warning}
+        annotations: {summary: "{{ $labels.workflow }} on main of {{ $labels.repository }}: the newest finished run failed {{ $value | humanizeDuration }} ago (cancelled runs do not count): the run's log in Forgejo Actions, the CI dashboard"}
       # Regression warnings (TASK-112), never a gate: per gate step, workflow and queue, the median of the last day
       # against the median of the 14 days before it (offset 1d keeps the two windows apart). One sample per run at its
       # end, at irregular times: only *_over_time over a window sees them (an instant selector finds a sample only
