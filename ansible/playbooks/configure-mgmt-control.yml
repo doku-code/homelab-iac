@@ -43,11 +43,13 @@
           - gpu_passthrough is boolean
         fail_msg: The inventory has no gpu_passthrough value; apply the pve-management-control root (make mgmt-plan, make mgmt-apply) to refresh its outputs.
   tasks:
+    # php-cli: tests/suricata-pfsense.py runs the PHP program it sends to pfSense (#588); installed by hand on
+    # 2026-12-15, listed here since.
     - name: Install OS prerequisites
       ansible.builtin.apt:
         update_cache: true
         cache_valid_time: 3600
-        name: [age, ca-certificates, curl, git, make, python3, python3-venv, qemu-guest-agent, unzip]
+        name: [age, ca-certificates, curl, git, make, php-cli, python3, python3-venv, qemu-guest-agent, unzip]
         state: present
 
     # The operator's desktop shows local time (Montreal). Logs, timers of ours and reports stay in UTC.

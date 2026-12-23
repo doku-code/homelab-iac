@@ -350,6 +350,9 @@ def check_real_workflows():
                 script = script.replace(old, new)
             assert entry["script"] == script, key
     assert used_skips == set(M.SKIPS), f"stale skips: {set(M.SKIPS) - used_skips}"
+    # #588: the gate stands in php for the apt-get step under either text (tests/suricata-pfsense.py runs php-cli).
+    (tools,) = [v[1] for k, v in M.SKIPS.items() if k[:2] == ("validate.yml", "Install validation tools")]
+    assert "php" in tools, tools
     # A new text on its way stands for a skip of the same workflow and step under another digest, never for another one.
     for new, old in M.SKIPS_NEXT.items():
         assert old in M.SKIPS and new[:2] == old[:2] and new[2] != old[2] and re.fullmatch(r"[0-9a-f]{64}", new[2]), (new, old)
@@ -743,21 +746,33 @@ def check_parser(tmp: Path):
     M.plan(ROOT)
     # A skipped step's reviewed new text on its way (SKIPS_NEXT): the workflows with it plan the same skip; any other
     # text of that step is still refused.
+    def checkout_pin(text, accepted):
+        line = next(l for l in text.splitlines() if "uses: https://code.forgejo.org/actions/checkout@" in l)
+        uses = ("https://code.forgejo.org/actions/checkout@1af3b93b6815bc44a9784bd300feb67ff0d1eeb3 # v6.0.0" if accepted
+                else "https://code.forgejo.org/actions/checkout@" + "0" * 40)
+        return text.replace(line, line[:line.index("uses: ")] + "uses: " + uses)
+
+    def php_cli(text, accepted):
+        # #588: php-cli added to the apt-get list, as wp/588-suricata-terminal writes it; another package is refused.
+        listed = "          apt-get install -y --no-install-recommends \\\n            python3 \\\n            unzip\n"
+        assert text.count(listed) == 1
+        return text.replace(listed, "          # php-cli: tests/suricata-pfsense.py runs the PHP program it sends to pfSense against stubs (#588).\n"
+                            "          apt-get install -y --no-install-recommends \\\n            php-cli \\\n"
+                            + ("" if accepted else "            netcat-openbsd \\\n") + "            python3 \\\n            unzip\n")
+    new_texts = {"Check out repository": checkout_pin, "Install validation tools": php_cli}
+    assert {new[1] for new in M.SKIPS_NEXT} <= set(new_texts), "every SKIPS_NEXT entry has its accepted text tested here"
     for new, old in M.SKIPS_NEXT.items():
         workflow, name, _ = new
-        for uses, accepted in (("https://code.forgejo.org/actions/checkout@1af3b93b6815bc44a9784bd300feb67ff0d1eeb3", True),
-                               ("https://code.forgejo.org/actions/checkout@" + "0" * 40, False)):
-            root = tmp / f"skips-next-{workflow}-{accepted}"
+        for accepted in (True, False):
+            root = tmp / f"skips-next-{workflow}-{name.replace(' ', '-')}-{accepted}"
             shutil.copytree(real_wf, root / M.WORKFLOW_DIR, dirs_exist_ok=True)
             path = root / M.WORKFLOW_DIR / workflow
-            text = path.read_text()
-            line = next(l for l in text.splitlines() if "uses: https://code.forgejo.org/actions/checkout@" in l)
-            path.write_text(text.replace(line, line[:line.index("uses: ")] + "uses: " + uses
-                                         + (" # v6.0.0" if accepted else "")))
+            path.write_text(new_texts[name](path.read_text(), accepted))
             if accepted:
                 assert M.step_digest(next(s for j in M.load(root, workflow)["jobs"].values() for s in j["steps"]
-                                          if s.get("name") == name)) == new[2], (new, "the entry is the checkout pin")
-                assert any(e["workflow"] == workflow and e["name"] == name and e["action"] == "skip" for e in M.plan(root))
+                                          if s.get("name") == name)) == new[2], (new, "the entry is the reviewed new text")
+                (entry,) = [e for e in M.plan(root) if e["workflow"] == workflow and e["name"] == name]
+                assert entry["action"] == "skip" and entry["requires"] == list(M.SKIPS[old][1]), entry
             else:
                 try:
                     M.plan(root)
