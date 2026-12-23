@@ -16,7 +16,7 @@ dateCreated: '2026-12-07T00:00:00.000Z'
 
 # Alerts: what fires, what to read first
 
-> **ID:** GUIDE-alerts · **Type:** guide · **Status:** current · **Updated:** 2026-12-23 · **Source:** Homelab/homelab-iac · commit [abfaeb7aa211](https://git.doku-lab.net/Homelab/homelab-iac/src/commit/abfaeb7aa211d763f7470e52f4ff7f5cd8bca94b/docs/guides/alerts.md) · `docs/guides/alerts.md` · [on main](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/docs/guides/alerts.md)
+> **ID:** GUIDE-alerts · **Type:** guide · **Status:** current · **Updated:** 2026-12-23 · **Source:** Homelab/homelab-iac · commit [f42aab130791](https://git.doku-lab.net/Homelab/homelab-iac/src/commit/f42aab13079154dc0d424d4d4883bde8606d728c/docs/guides/alerts.md) · `docs/guides/alerts.md` · [on main](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/docs/guides/alerts.md)
 >
 > **Related:** [ADR-020: recovery-critical services on their own guests outside k3s, behind an edge proxy pair](/docs/decisions/adr-020-recovery-critical-services-run-on-their-own-guests-outside-k) · [Firewall log pipeline](/docs/guides/firewall-log-pipeline) · [Name resolution on guests](/docs/guides/name-resolution-on-guests) · [Tracing a failed request](/docs/guides/tracing-a-failed-request) · [TASK-104 — Automated accessibility verification: synthetic checks of every user-facing URL (DNS, TLS, expected response or login redirect) with alerts and an overview](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/tasks/TASK-104-automated-accessibility-verification-synthetic-checks-of-eve.md)
 
@@ -285,6 +285,10 @@ fires for each source.
   runs of the 15-minute timer). A job that never ran has no series, and one silent for seven days leaves the window:
   `AutomationJobUnobserved` names the jobs expected to report (the NetBox sync and the wiki publication) and fires in
   both cases.
+- **RemoteControlServerFailed** (#697) covers a Remote Control server under systemd (`claude-rc@<project>`) that
+  systemd stopped restarting: user units are neither in the node exporter's systemd collector nor in the
+  workstation's shipped journal, so the unit's failure handler pushes `homelab_remote_control_failed` and the next
+  successful start pushes 0 ([Remote Control under systemd](/docs/guides/claude-rc#failure-report)).
 - **PostgreSQL backups and a failover.** The `PostgreSQLBackup*` and `PostgreSQLWAL*` rules take the newest value
   over the members, and only the primary reports archiving (a standby writes no archiver series), so a new archiving
   member or timeline makes none of them fire falsely; after a failover the new primary has no archiver series until
