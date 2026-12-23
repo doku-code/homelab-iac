@@ -158,7 +158,8 @@ def repositories(api):
 
 
 def owner_class(owner):
-    return owner["login"] if (owner.get("visibility") or "public") == "public" else "other owners"
+    """An owner by name only when Forgejo says it is public; a missing or unknown visibility counts as private."""
+    return owner["login"] if owner.get("visibility") == "public" else "other owners"
 
 
 def kind(repo):

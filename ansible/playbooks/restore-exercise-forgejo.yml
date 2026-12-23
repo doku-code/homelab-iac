@@ -117,6 +117,8 @@
             data="$(stat -c %u:%g {{ forgejo_restore_root }}/nfs/data)"; repos="$(stat -c %u:%g {{ forgejo_restore_root }}/nfs/repos)"
             test "$data" = "$repos" || { echo "data is $data, repos $repos" >&2; exit 1; }
             case "$data" in 0:*|*:0) echo "the copies belong to root ($data)" >&2; exit 1;; esac
+            # pg_restore runs as this owner and reads the dump, whose clone prepare gave to uid dump_owner (mode 0700).
+            test "${data%%:*}" = "{{ forgejo_restore_expected.dump_owner | int }}" || { echo "the copies belong to $data; the dump's clone to uid {{ forgejo_restore_expected.dump_owner | int }}: pg_restore could not read it" >&2; exit 1; }
             echo "$data"
           args: {executable: /bin/bash}
           register: forgejo_restore_owner

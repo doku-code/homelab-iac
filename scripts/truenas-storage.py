@@ -30,7 +30,9 @@ Database dumps (#761) are declared by name: a cron job on TrueNAS each (cronjob.
 corrected like a guard, never deleted; one not in the file reported and left alone) whose command is the tool's
 (DUMP_TEMPLATE): pg_dump inside the one running container of a TrueNAS app's compose service, custom format, into a
 filesystem this file declares, replacing <target>/<name>.dump only after a successful run. The file names the app,
-the service, the target and the schedule, nothing else.
+the service, the target and the schedule, nothing else. The command holds no `%`: cron reads an unescaped `%` as a
+newline, and what TrueNAS writes to the cron file was not read (tests/truenas-storage.py refuses one). A `.partial`
+left by a crash (no shell left to remove it) is removed by the next run; until then the snapshots hold it.
 
 A filesystem dataset with `owner: {user, group, mode}` gets that owner and mode on its mountpoint directory
 (filesystem.setperm, not recursive, ACL kept: TASK-068). Refused: a path that is not the dataset's mountpoint, an
@@ -142,10 +144,11 @@ DUMP_TEMPLATE = (
     "case \"$h\" in ONLINE|DEGRADED) ;; *) echo \"dump skipped: @POOL@ is $h\"; exit 0;; esac; "
     "d=/mnt/@TARGET@; m=$(@ZFS@ get -H -o value mounted,mountpoint @TARGET@ | tr '\\n' ' ') || exit 1; "
     "[ \"$m\" = \"yes $d \" ] || { echo \"dump: @TARGET@ is not mounted at $d\" >&2; exit 1; }; "
+    "f=\"$d/@NAME@.dump\"; rm -f \"$f.partial\"; "
     "c=$(@DOCKER@ ps -q -f label=com.docker.compose.project=ix-@APP@ -f label=com.docker.compose.service=@SERVICE@) || exit 1; "
-    "[ -n \"$c\" ] && [ \"$(printf '%s\\n' \"$c\" | wc -l)\" -eq 1 ] || "
+    "set -- $c; [ \"$#\" -eq 1 ] || "
     "{ echo \"dump: not exactly one running container of ix-@APP@ @SERVICE@\" >&2; exit 1; }; "
-    "f=\"$d/@NAME@.dump\"; umask 077; "
+    "umask 077; "
     "if @DOCKER@ exec \"$c\" sh -c 'exec pg_dump -U \"$POSTGRES_USER\" -d \"$POSTGRES_DB\" -Fc' > \"$f.partial\" "
     "&& [ -s \"$f.partial\" ]; then mv -f \"$f.partial\" \"$f\"; "
     "else rm -f \"$f.partial\"; echo \"dump: pg_dump in ix-@APP@ @SERVICE@ failed; the previous dump is kept\" >&2; exit 1; fi")

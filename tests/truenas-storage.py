@@ -762,6 +762,7 @@ def test_dump_declarations():
     assert "label=com.docker.compose.project=ix-forgejo -f label=com.docker.compose.service=postgres" in command
     assert command.count("/mnt/backup-pool/backups/forgejo/database-dump") == 1 and "pg_dump -U \"$POSTGRES_USER\" -d \"$POSTGRES_DB\" -Fc" in command
     assert "PGPASSWORD" not in command and "password" not in command.lower(), "no credential on the command line"
+    assert "%" not in command, "cron reads an unescaped % as a newline: the command holds none"
     cli = subprocess.run([sys.executable, str(ROOT / "scripts/truenas-storage.py"), "dump-command", "forgejo"], capture_output=True, text=True)
     assert cli.returncode == 0 and cli.stdout.strip() == command, cli
 
@@ -824,6 +825,13 @@ def test_dump_scenarios():
             code, err = go()
             assert code == 1 and message in err, (kwargs, code, err)
             assert final.read_text() == "PGDMP-new" and not partial.exists(), kwargs
+        # A partial left by a crash (no shell left to remove it) is removed by the next run, whatever its outcome.
+        partial.write_text("PGDMP-crashed")
+        setup(containers="")
+        assert go()[0] == 1 and not partial.exists() and final.read_text() == "PGDMP-new"
+        # The container list as docker prints it: one id per line, or several on one line: one container only.
+        setup(containers="c1 c2\n")
+        assert go()[0] == 1 and final.read_text() == "PGDMP-new"
         # The pool unavailable: skipped quietly (TrueNASPoolUnhealthy says it), nothing touched; unreadable: a failure.
         setup(health="SUSPENDED", dump_bytes="PGDMP-other")
         assert go() == (0, "") and final.read_text() == "PGDMP-new"

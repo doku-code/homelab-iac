@@ -23,7 +23,10 @@ given to uid 568 (filesystem.setperm on the clone only: the dump dataset and its
 root squashing can stay on. Each clone is exported by NFS to <vm-address> alone, no user mapped: data and repos read
 and write (Forgejo writes as it starts; the writes stay in the clone), dump read-only. No production export is
 widened. Live, it reads only the Forgejo app's container images and mount table (app.query): the same versions, the
-same layout. A clone pins its origin snapshot until the cleanup.
+same layout; a host path under /mnt that the copies do not hold (PostgreSQL's files excepted) is refused. It also reads
+TrueNAS's time zone (system.general.config) and the dump's modification time in its clone (filesystem.stat): a dump
+not written between 00:15 and 00:45 of night D is an older night's, and is refused. A clone pins its origin snapshot
+until the cleanup.
 
 cleanup deletes, one by one and never recursively, the NFS shares whose comment is the MARKER under
 /mnt/backup-pool/forgejo-restore/, each clone whose origin is a snapshot of its own source, then the parent when its
@@ -63,6 +66,12 @@ SOURCES = {"data": "backup-pool/backups/forgejo/fast-pool-apps-forgejo-data",
            "repos": "backup-pool/backups/forgejo/tank-forgejo_repos",
            "dump": "backup-pool/backups/forgejo/database-dump"}
 LIVE = {"data": "/mnt/fast-pool/apps/forgejo/data", "repos": "/mnt/tank/forgejo_repos"}   # what the app mounts
+# PostgreSQL's files: replicated, restored from the dump instead (not mapped). Any other host path under /mnt (an
+# ix-volume holding configuration or custom files) is refused: the copies would not hold it.
+POSTGRES_LIVE = "/mnt/fast-pool/apps/forgejo/postgres"
+# The dump runs at 00:15 (storage.yaml `dumps`) and the snapshot that holds it is taken at 00:45, both in TrueNAS's
+# time zone: the dump in night D's snapshot must have been written between the two, or it is an older night's.
+DUMP_WINDOW = ((0, 15), (0, 45))
 SCHEMAS = {"data": "forgejo-daily-{}_00-30", "repos": "forgejo-daily-{}_00-30", "dump": "forgejo-dump-daily-{}_00-45"}
 PARENT = "backup-pool/forgejo-restore"
 CLONES = {name: f"{PARENT}/{name}" for name in SOURCES}
@@ -150,11 +159,16 @@ def layout(session):
     mounts = []
     for volume in workloads.get("volumes") or []:
         source, destination = str(volume.get("source") or ""), str(volume.get("destination") or "")
+        mapped = False
         for name, live in LIVE.items():
             if source == live or source.startswith(live + "/"):
                 if not re.fullmatch(r"/[A-Za-z0-9._/-]+", destination) or ".." in destination.split("/"):
                     raise Refused(f"mount destination {destination!r}: not a plain absolute path")
                 mounts.append({"clone": name, "subpath": source[len(live):].lstrip("/"), "destination": destination})
+                mapped = True
+        if not mapped and source.startswith("/mnt/") and not (source == POSTGRES_LIVE or source.startswith(POSTGRES_LIVE + "/")):
+            raise Refused(f"the app mounts a host path the copies do not hold, at {destination!r}: neither the data, the "
+                          "repositories nor PostgreSQL's files (an ix-volume?): back it up first, then map it here")
     if {m["clone"] for m in mounts} != {"data", "repos"}:
         raise Refused(f"the app mounts {sorted({m['clone'] for m in mounts})} of {sorted(LIVE)}: the exercise maps both")
     if any(m["destination"] in ("/", "/etc", "/usr", "/bin") for m in mounts):
@@ -175,6 +189,7 @@ def prepare(session, address, wanted=None, wait=None):
         session.call("pool.snapshot.clone", {"snapshot": f"{SOURCES[name]}@{snapshots[name]}", "dataset_dst": clone,
                                              "dataset_properties": {"readonly": "off"}})
         print(f"{clone}: cloned from {SOURCES[name]}@{snapshots[name]}")
+    dump_of_the_night(session, night)
     guard([CLONES["dump"]])
     job = session.call("filesystem.setperm", {"path": f"/mnt/{CLONES['dump']}", "uid": APPS_UID, "gid": APPS_UID, "mode": "700",
                                               "options": {"recursive": True, "traverse": False, "stripacl": False}})
@@ -186,7 +201,25 @@ def prepare(session, address, wanted=None, wait=None):
                                             "mapall_group": None, "comment": MARKER, "enabled": True})
         print(f"/mnt/{clone}: exported to {address} only ({'read-only' if name == 'dump' else 'read and write'})")
     return {"night": night, "snapshots": snapshots, "paths": {k: f"/mnt/{v}" for k, v in CLONES.items()}, "nas": "192.168.0.13",
-            "images": images, "mounts": mounts}
+            "images": images, "mounts": mounts, "dump_owner": APPS_UID}
+
+
+def dump_of_the_night(session, night):
+    """The dump in night D's clone was written that night, between the dump's start and the snapshot (DUMP_WINDOW, in
+    TrueNAS's time zone). A dump that ran past the snapshot, or failed, leaves an older night's file there: restoring it
+    with D's repositories pairs a database with Git data of another day. Refused (the clones go with the cleanup)."""
+    import zoneinfo
+    zone = zoneinfo.ZoneInfo(str(session.call("system.general.config").get("timezone") or ""))
+    path = f"/mnt/{CLONES['dump']}/{DUMP}"
+    written = float(session.call("filesystem.stat", path).get("mtime") or 0)
+    day = datetime.date.fromisoformat(night)
+    start, end = (datetime.datetime.combine(day, datetime.time(h, m), zone).timestamp() for h, m in DUMP_WINDOW)
+    when = datetime.datetime.fromtimestamp(written, zone).strftime("%Y-%m-%d %H:%M %Z")
+    if not start <= written <= end:
+        raise Refused(f"the dump in the night {night}'s copy was written {when}, not between 00:15 and 00:45 that night (a "
+                      "dump longer than 30 minutes, or a failed one, leaves an older night's file): pick another night with "
+                      "FORGEJO_RESTORE_DATE, and see TrueNASDatabaseDumpStale")
+    print(f"{path}: written {when}, that night's dump")
 
 
 def cleanup(session):
@@ -404,11 +437,23 @@ def check(inventory, results_path, names=("forgejo-restore", "forgejo-restore-db
             if status != 200 or len(body) != int(size):
                 bad.append(uuid[:8])
         report(not bad, f"{label}: {len(found)} downloaded, sizes equal" if found else f"{label}: none in the database")
-    keys = run(["docker", "exec", app, "sh", "-c", "find / -xdev \\( -path /proc -o -path /sys \\) -prune -o -type f "
-                "\\( -name '*.rsa' -o -name '*.ed25519' -o -name '*.ecdsa' -o -name 'ssh_host_*_key' \\) -size +0 -print 2>/dev/null "
-                "| grep -c ssh"], check=False).stdout.strip()
-    report(keys.isdigit() and int(keys) > 0, f"SSH host keys in the restored data: {keys or 0}")
+    found = run(host_key_search(app, inventory), check=False).stdout.splitlines()
+    keys = [p for p in found if "/ssh/" in p or os.path.basename(p).startswith("ssh_host_")]
+    report(bool(keys), f"SSH host keys in the restored data: {len(keys)}")
     return finish(lines, failed, results_path, repositories)
+
+
+def host_key_search(app, inventory):
+    """The find in the container over the restored data's own mounts (the data clone's destinations; the repositories'
+    pruned): NFS mounts of the clones, so no -xdev, and nothing the image itself ships is searched."""
+    data = sorted({m["destination"] for m in inventory["mounts"] if m["clone"] == "data"})
+    repos = sorted({m["destination"] for m in inventory["mounts"] if m["clone"] == "repos"})
+    if not data:
+        raise Refused("no mount of the data clone: nowhere to look for the SSH host keys")
+    prune = [a for r in repos for a in ("-o", "-path", r)][1:]
+    return (["docker", "exec", app, "find", *data] + (["(", *prune, ")", "-prune", "-o"] if prune else [])
+            + ["-type", "f", "(", "-name", "ssh_host_*_key", "-o", "-name", "*.rsa", "-o", "-name", "*.ed25519", "-o",
+               "-name", "*.ecdsa", ")", "-size", "+0", "-print"])
 
 
 def finish(lines, failed, results_path, repositories):

@@ -196,11 +196,20 @@ def main():
     code, out, err = run(["forgejo"], NAS(), Leaky())
     assert code == 1 and TOKEN not in err and "***" in err, err
     assert run(["everything"], NAS(), API())[0] == 1
+    # An owner whose visibility is missing or unknown is not named (fail closed): only "public" is.
+    for owner in ({"login": "no-visibility"}, {"login": "odd-visibility", "visibility": "Public "}, {"login": "null", "visibility": None}):
+        assert inventory.owner_class(owner) == "other owners", owner
+    assert inventory.owner_class(PUBLIC_USER) == "dev"
     # Read-only by construction: the Forgejo client has a get and nothing else.
     source = (ROOT / "scripts/forgejo-inventory.py").read_text()
     assert '"GET"' in source and not any(f'"{m}"' in source for m in ("POST", "PUT", "PATCH", "DELETE"))
     makefile = (ROOT / "Makefile").read_text()
-    assert "forgejo-inventory:" in makefile and "scripts/forgejo-inventory.py" in makefile
+    recipe = makefile.split("\nforgejo-inventory:", 1)[1].split("\n\n", 1)[0]
+    assert "scripts/forgejo-inventory.py $(FORGEJO_INVENTORY_PARTS)" in recipe, recipe
+    # The token comes from the store (secrets.py run), never typed on a command line in the documented commands.
+    block = makefile.split("# What Forgejo's backup has to copy", 1)[1].split("\nforgejo-restore-cleanup:", 1)[0]
+    for text in (block, (ROOT / "docs/guides/forgejo-backup.md").read_text()):
+        assert "FORGEJO_TOKEN=..." not in text and "FORGEJO_TOKEN=…" not in text, "the token typed on a command line"
     print("PASS: Forgejo's inventory (#761): datasets, app, dump size; repositories by owner, kind and visibility, every "
           "page, quota per owner; refusals; no private name, e-mail address or token printed; GET and query calls only")
 

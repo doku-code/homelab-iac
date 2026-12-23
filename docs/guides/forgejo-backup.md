@@ -43,8 +43,11 @@ backup, `oss-archive` included, no live migration) and #743 (80 GiB on `backup-p
   the container's environment, so no credential appears on the command line or in Git. The dump goes to
   `forgejo.dump.partial` and replaces `forgejo.dump` only after a successful, non-empty run. A failure keeps the
   previous dump and mails its reason. A busy lock or an unavailable pool ends quietly. `scripts/truenas-storage.py
-  dump-command forgejo` prints the exact command. The dataset belongs to root, mode 0700, and has no NFS share: the dump
-  holds password hashes and tokens. Its snapshot at 00:45 keeps each night's file for 14 days.
+  dump-command forgejo` prints the exact command. It contains no `%`: cron reads an unescaped `%` as a newline, and
+  what TrueNAS writes to the cron file was not read, so the test refuses one. A `.partial` left by a crash (power
+  loss, a killed job) stays until the next run removes it, and the snapshots taken meanwhile hold it. The dataset
+  belongs to root, mode 0700, and has no NFS share: the dump holds password hashes and tokens. Its snapshot at 00:45
+  keeps each night's file for 14 days.
 - **Why a dump and not `forgejo dump` or Garage.** `forgejo dump` zips the repositories too. That is 48.7 GiB on each
   run (the size of `tank/forgejo_repos`, #738), so the 80 GiB quota would not hold two runs, whereas a replication
   sends only changed blocks. Garage's data is on `fast-pool`, the same NVMe disk as Forgejo's data: a copy there
@@ -59,9 +62,11 @@ backup, `oss-archive` included, no live migration) and #743 (80 GiB on `backup-p
 - **Quota**: 80 GiB on `backup-pool/backups/forgejo` (#743). With it, the storage file promises 655 GiB of the pool's
   899 GiB usable (73 %). Each restore exercise adds 2 GiB (Garage) and 4 GiB (Forgejo) while it runs, 661 GiB in all.
   The ceiling is 75 % (#726, #757); `tests/truenas-storage.py` holds the sums.
-- **Projection.** Only the repositories' size is known (48.7 GiB). `make forgejo-inventory` measures the data and the
-  PostgreSQL datasets, the snapshots' share and the dump. Then the 14 days of changes and 14 dumps must fit in the
-  quota with room under 80 %. If they do not, a sizing decision comes first: no quota is raised without one.
+- **Projection.** Only the repositories are measured (48.7 GiB). The same 80 GiB must also hold the data dataset
+  (packages, LFS objects, attachments), PostgreSQL's files, 14 whole nightly dumps and 14 days of changes on all
+  three. None of those is known yet. `make forgejo-inventory`'s TrueNAS part measures them, and the apply waits for
+  it (see "Applying"). If the sum does not fit under 80 % of the quota (64 GiB), a sizing decision comes first: no
+  quota is raised without one.
 - **Alerts** (`services/observability/alerts.yml`, group `truenas`):
   - capacity: `TrueNASQuotaFilling` at 80 % and `TrueNASQuotaNearlyFull` at 90 % of the 80 GiB;
   - replicas: `TrueNASReplicationMissing` names the three replications; `TrueNASSnapshotTasksMissing` counts the
@@ -76,27 +81,49 @@ backup, `oss-archive` included, no live migration) and #743 (80 GiB on `backup-p
 
 ## Inventory
 
-`make forgejo-inventory` is read-only and prints sizes and counts. It needs the TrueNAS key and `FORGEJO_TOKEN`, a site
-administrator's token with `read:admin`, `read:organization`, `read:repository` and `read:user`:
+`make forgejo-inventory` is read-only and prints sizes and counts. It has two parts.
+
+**The TrueNAS part** needs only the TrueNAS key, which the store already holds. It is the part the apply waits for:
 
 ```
-FORGEJO_TOKEN=... scripts/secrets.py run /truenas -- make forgejo-inventory
+scripts/secrets.py run /truenas -- make forgejo-inventory FORGEJO_INVENTORY_PARTS=truenas
 ```
 
 It reports:
 
 - the datasets named Forgejo: used, data, snapshots, snapshot count, compression;
 - the app's containers and host mounts;
-- the dump's size;
+- the dump's size.
+
+**The Forgejo part** needs `FORGEJO_TOKEN`: a site administrator's token with `read:admin`, `read:organization`,
+`read:repository` and `read:user`. It reports:
+
 - the repositories by owner (public owners by name, the others together), kind (source, fork, mirror) and
   visibility: count, archived, empty, template, Git size and releases;
 - each owner's LFS, release and issue attachment, package and artifact storage, from Forgejo's quota accounting.
 
-No private repository or non-public owner is ever named.
+That token is a **new credential**, so creating it is the operator's decision: the lead opens the decision work
+package. Once created, it is kept in the store under `/forgejo-backup` (key `FORGEJO_TOKEN`) and reaches the tool only
+through the store's client, never typed on a command line:
+
+```
+scripts/secrets.py run /truenas /forgejo-backup -- make forgejo-inventory
+```
+
+Without the token, the Forgejo part refuses (an anonymous read sees neither the private repositories nor the quota)
+and the TrueNAS part still prints. No private repository or non-public owner is ever named: an owner whose visibility
+Forgejo does not report as public is counted with the others.
 
 ## Applying
 
-The lead applies it, with approval. The worker applies nothing.
+The lead applies it, with approval. The worker applies nothing. In this order:
+
+1. **Measure first.** Run the TrueNAS part of the inventory (above) and record its figures on the work package: used
+   and snapshot space of `fast-pool/apps/forgejo/data`, `fast-pool/apps/forgejo/postgres` and `tank/forgejo_repos`.
+2. **Check the fit.** The sum must stay under 64 GiB (80 % of the quota): the three datasets, plus 14 nightly
+   dumps (estimated, before the first dump exists, from the database's size), plus 14 days of changes. If it does not
+   fit, stop: the sizing is the operator's decision (a decision work package), not a quota raised here.
+3. **Plan and apply** only then:
 
 ```
 scripts/secrets.py run /truenas -- make truenas-storage-plan
@@ -117,9 +144,13 @@ alert and the replication alerts should be quiet.
 
 ```
 make disposable-vm-up DISPOSABLE_NAME=lab-disp-0N DISPOSABLE_SIZE=medium
-FORGEJO_TOKEN=... scripts/secrets.py run /truenas -- make forgejo-restore-exercise FORGEJO_RESTORE_APPROVED=yes \
+scripts/secrets.py run /truenas /forgejo-backup -- make forgejo-restore-exercise FORGEJO_RESTORE_APPROVED=yes \
   DISPOSABLE_NAME=lab-disp-0N [FORGEJO_RESTORE_DATE=YYYY-MM-DD]
 ```
+
+The live comparison (step 4) reads with `FORGEJO_TOKEN` from `/forgejo-backup`, the same token as the inventory's
+Forgejo part. It exists only after the operator's decision. `FORGEJO_RESTORE_DATE` is checked by Make itself, digits
+only, before any line runs.
 
 1. **Clones on TrueNAS** (`scripts/forgejo-restore.py prepare`).
    - It takes one night D: the newest night all three copies hold, or the one asked for. It clones
@@ -128,7 +159,13 @@ FORGEJO_TOKEN=... scripts/secrets.py run /truenas -- make forgejo-restore-exerci
    - Only the dump's clone is given to uid 568, so root squashing stays on everywhere.
    - Each clone is exported by NFS to the disposable VM alone, with no user mapped.
    - The live app's two images and its container's mount table are read (`app.query`): the exercise runs the same
-     versions with the same layout. Nothing else live is read.
+     versions with the same layout. A host path under `/mnt` that the copies do not hold (an ix-volume with
+     configuration or custom files, for example) is refused, PostgreSQL's files excepted: the backup would not
+     restore it either. Nothing else live is read.
+   - The dump in night D's clone must have been written between 00:15 and 00:45 that night (TrueNAS's time zone,
+     `system.general.config`; the file's time, `filesystem.stat`). A dump that ran past 00:45, or failed, leaves an
+     older night's file there, which would pair a database with Git data of another day. Then the run is refused and
+     the clones are removed: choose another night.
 2. **The throwaway Forgejo** (`ansible/playbooks/restore-exercise-forgejo.yml`).
    - Docker on the VM, on an **internal network**: no route out and no published port. The restored Forgejo cannot
      reach a webhook target, a mirror origin, a mail server, a sign-in provider or the live platform's cache.
@@ -143,7 +180,8 @@ FORGEJO_TOKEN=... scripts/secrets.py run /truenas -- make forgejo-restore-exerci
    - every repository of the database answers with its default branch's head and commit count, read from Git;
    - up to three repositories cloned over HTTP, `git fsck` clean, counts equal;
    - LFS objects (sha256 and size), release assets and issue attachments downloaded;
-   - SSH host keys present;
+   - SSH host keys present in the restored data: searched under the data clone's own mount points in the container
+     (NFS mounts, so the search crosses into them), the repositories left out, nothing the image ships;
    - one `RECOVERY` line per kind of data.
 
    Branch-table entries behind Git are counted apart: a push between the dump at 00:15 and the snapshots at 00:30 is
@@ -172,6 +210,22 @@ After the loss of `fast-pool`, `tank` or both:
 2. Restore the database from the night's dump into the app's PostgreSQL (`pg_restore --no-owner`), or start it from the
    replica of its files when the dump is older than acceptable.
 3. Start the app.
+
+**Recovery point.** The repositories and the data come back to their newest replicated hourly snapshot: about an hour
+behind at most, while the replications run. The database comes back to the last dump, taken at 00:15: up to about 24
+hours behind Git. Issues, pull requests, comments, releases and accounts changed since then are lost; their Git
+commits stay.
+
+**The pairing rule.** Restore night D's dump (`forgejo-dump-daily-D_00-45`) with night D's replica snapshots
+(`forgejo-daily-D_00-30`), the pair the exercise rehearses. Another pairing goes wrong:
+
+- a dump newer than the repositories: rows for repositories, branches, releases and LFS objects that Git or the data
+  do not hold (missing repositories, broken downloads);
+- a dump older than the repositories: repositories on disk that the database does not know (unadopted), and
+  attachments without their rows.
+
+Pairing the dump with an hourly snapshot newer than D's daily one is safe in one direction only (Git ahead of the
+database, as in the exercise): repositories created after the dump appear unadopted and must be adopted by hand.
 
 Run the exercise first: it shows the copies are sufficient before they are needed.
 
