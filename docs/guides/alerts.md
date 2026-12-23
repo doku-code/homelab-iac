@@ -16,7 +16,7 @@ dateCreated: '2026-12-07T00:00:00.000Z'
 
 # Alerts: what fires, what to read first
 
-> **ID:** GUIDE-alerts · **Type:** guide · **Status:** current · **Updated:** 2026-12-22 · **Source:** Homelab/homelab-iac · commit [a732c1453d02](https://git.doku-lab.net/Homelab/homelab-iac/src/commit/a732c1453d0205aa97e081ace34ab592061c86ec/docs/guides/alerts.md) · `docs/guides/alerts.md` · [on main](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/docs/guides/alerts.md)
+> **ID:** GUIDE-alerts · **Type:** guide · **Status:** current · **Updated:** 2026-12-22 · **Source:** Homelab/homelab-iac · commit [014a82deee44](https://git.doku-lab.net/Homelab/homelab-iac/src/commit/014a82deee44d0969f4a2f9f49c788526ede443f/docs/guides/alerts.md) · `docs/guides/alerts.md` · [on main](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/docs/guides/alerts.md)
 >
 > **Related:** [ADR-020: recovery-critical services on their own guests outside k3s, behind an edge proxy pair](/docs/decisions/adr-020-recovery-critical-services-run-on-their-own-guests-outside-k) · [Firewall log pipeline](/docs/guides/firewall-log-pipeline) · [Name resolution on guests](/docs/guides/name-resolution-on-guests) · [Tracing a failed request](/docs/guides/tracing-a-failed-request) · [TASK-104 — Automated accessibility verification: synthetic checks of every user-facing URL (DNS, TLS, expected response or login redirect) with alerts and an overview](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/tasks/TASK-104-automated-accessibility-verification-synthetic-checks-of-eve.md)
 
@@ -392,6 +392,23 @@ Also `journalctl -u alloy -p warning -n 50` on the workstation for write errors.
   (Grafana *Alerting* or Alertmanager); during the next merge gate, the CPU pressure panel's peak, which says
   whether the root's PSI includes the gate unit's throttling (TASK-118 measured 79 % for the unit, 2.5 % for the
   user slice).
+
+## The Penpot design sessions (#762)
+
+The group `penpot-sessions` reads what `penpot-session-metrics` writes on agent-compute-01 every minute, one series per
+session key ([Monitoring](/docs/guides/penpot-agent-sessions#monitoring)). An idle or never started session fires nothing.
+
+| Alert | Fires | First look |
+|---|---|---|
+| `PenpotSessionReadinessFailing` | three readiness failures in 30 minutes (starts, restores, repairs) | `penpot-session status <key>`; `journalctl -u penpot-session@<key>` |
+| `PenpotSessionSignInRefused` | Penpot refused the identity's sign-in within the hour | the stored password, the identity's state |
+| `PenpotSessionRestartLoop` | systemd's start limit (five starts in 10 minutes) | the unit's log, then `systemctl reset-failed` |
+| `PenpotSessionUnitFailed` | the unit failed for 5 minutes, not at the start limit | exit 78 or 243: a configuration or credential error |
+| `PenpotSessionMemoryNearLimit` | above 90 % of `MemoryMax` for 10 minutes | fewer tabs; the limits with the VM's memory |
+| `PenpotSessionCredentialsMissing` | fewer than three credential files for 15 minutes | step 1 of the session guide under the store's wrapper |
+| `PenpotSessionMetricsStale` | the reader's file older than 10 minutes | `systemctl status penpot-session-metrics.timer` |
+| `PenpotSessionMetricsFailing` | the reader writes but could not read every figure for 15 minutes | `journalctl -u penpot-session-metrics.service` |
+| `PenpotSessionMetricsAbsent` | no reader series from agent-compute-01 for 15 minutes | the timer installed (step 1 of the session guide), Alloy reading the directory |
 
 ## Safe delivery test
 
