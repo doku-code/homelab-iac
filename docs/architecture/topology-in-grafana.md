@@ -113,6 +113,10 @@ homelab_topology_last_seen_timestamp_seconds{id} <when the evidence was last see
 homelab_topology_snapshot_timestamp_seconds{producer="netbox-autosync"} <time of the push>
 ```
 
+The same push also carries three series per disposable-VM slot (`homelab_disposable_*{name}`, four slots), which
+are not part of the model; the disposable-VM alerts read them
+([disposable VM guide](../guides/disposable-vm.md#expiry-and-orphans)).
+
 - `kind` of an edge: `cable` (L2), `member` (address in prefix, L3), `contains` (port in device, VM on host,
   workload on node), `route` (name to backend), `uses` (application to database or bucket), `flow` (observed
   traffic, from Hubble at query time, not pushed).

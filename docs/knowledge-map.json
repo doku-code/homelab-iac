@@ -6251,11 +6251,17 @@
         "plan-guard",
         "pve-lab",
         "monitoring",
-        "teardown"
+        "teardown",
+        "expiry",
+        "orphans",
+        "fault-injection"
       ],
       "applies_to": [],
       "source_paths": [
         "scripts/disposable-vm.py",
+        "scripts/topology-model.py",
+        "services/netbox/disposable-kept.yaml",
+        "services/observability/alerts.yml",
         "services/netbox/doku-netbox.yaml",
         "ansible/playbooks/configure-disposable-vm.yml",
         "terraform/stacks/disposable-vm/README.md",
@@ -6288,6 +6294,11 @@
         "What `up` does",
         "What `down` does",
         "State and recovery",
+        "Lifecycle conventions",
+        "Isolation: what there is and what there is not",
+        "What protects production",
+        "Expiry and orphans",
+        "Fault injection",
         "Files"
       ],
       "relations": {
@@ -6297,10 +6308,14 @@
           "ADR-005",
           "ADR-008",
           "ADR-016",
-          "ADR-021"
+          "ADR-021",
+          "GUIDE-proxmox-installation-media"
         ],
         "source_paths": [
           "scripts/disposable-vm.py",
+          "scripts/topology-model.py",
+          "services/netbox/disposable-kept.yaml",
+          "services/observability/alerts.yml",
           "services/netbox/doku-netbox.yaml",
           "ansible/playbooks/configure-disposable-vm.yml",
           "terraform/stacks/disposable-vm/README.md",
@@ -9723,7 +9738,7 @@
         "Consolidating node-local copies",
         "When the NAS is down",
         "Recovery (stalled NAS)",
-        "Mitigations (#763; investigation, nothing changed)",
+        "Mitigations (#763 investigation, #788 test; nothing changed)",
         "Failure domain",
         "Deployment checklist for the lead (two parts)",
         "Part 1: storage, roots, module, audit, policy, targets, docs (branch `task-067-part1`)",
@@ -9752,6 +9767,10 @@
         ]
       },
       "backrefs": [
+        {
+          "from": "GUIDE-disposable-vm",
+          "field": "related"
+        },
         {
           "from": "REF-proxmox-ve-9-nfs-storage-with-an-unresponsive-server",
           "field": "related"

@@ -6,7 +6,7 @@ type: guide
 status: current
 importance: 3
 created: 2026-12-04
-updated: 2026-12-22
+updated: 2026-12-23
 tags: [guide, proxmox, storage, truenas]
 related: [TASK-067, TASK-065, TASK-083, ADR-012, ADR-021, GUIDE-truenas-metrics-alerts-and-apps-as-files, REF-bpg-proxmox-0-112-shared-nfs-storage-and-download-file, REF-proxmox-ve-9-nfs-storage-with-an-unresponsive-server]
 source_paths: [terraform/stacks/pve-media-storage, terraform/stacks/pve-media, terraform/modules/media-datastore, scripts/pve-media-storage.py, scripts/tofu-plan-policy.py, scripts/media-audit.py, scripts/haos-image.sh, scripts/disposable-vm.py]
@@ -301,7 +301,7 @@ Both:
 Unreachable only: `pvestatd` first checks that the NFS port answers, finds it closed and marks `media` inactive (a
 question mark on that storage); everything else stays green.
 
-Stalled only: the port answers, so `pvestatd` goes on to activate the storage, and its creation of the content directories waits ([Mitigations](#mitigations-763-investigation-nothing-changed)). `pvestatd` collects all
+Stalled only: the port answers, so `pvestatd` goes on to activate the storage, and its stat of the mount point waits once the attribute cache has expired (#788; [Mitigations](#mitigations-763-investigation-788-test-nothing-changed)). `pvestatd` collects all
 status in one loop, so on **all five nodes** the node status turns grey in the web interface (every guest and
 storage with a question mark) although the guests run. A node **shutdown or reboot can hang** unmounting the hard
 mount. Collectors that read filesystem statistics can stall on `/mnt/pve/media`: the Alloy agent of the Proxmox hosts
@@ -328,7 +328,7 @@ mount. Collectors that read filesystem statistics can stall on `/mnt/pve/media`:
 5. After repair, as root: `pvesm set media --delete disable` (Proxmox mounts it again on each node); `make media-audit`
    prints `Definition (media-storage.json): matches` again. Record the incident in the task or an investigation.
 
-### Mitigations (#763; investigation, nothing changed)
+### Mitigations (#763 investigation, #788 test; nothing changed)
 
 Where a stall blocks, from Proxmox's source ([reference](../reference/external/proxmox-ve-9-nfs-storage-with-an-unresponsive-server.md)),
 **read at the upstream head of git.proxmox.com on 2026-12-22, not verified against the installed version**. The
@@ -358,7 +358,7 @@ counted as gone (#745); no other VM is known to hold a `media` ISO (step 2 of th
 
 | Mitigation | Integrity | Availability during a stall | A recovery with the NAS down |
 |---|---|---|---|
-| **`create-subdirs 0`** (Proxmox's option; `create_subdirs` in `bpg/proxmox`) | none: the directories exist; a new content type needs its directory created by hand | pvestatd and the API stay responsive (`media` inactive after 2 s); a VM with a `media` ISO still waits at start; browsing `media`'s content still waits | unchanged: installations from `media` wait or fail, nothing else needs it |
+| `create-subdirs 0` (Proxmox's option; `create_subdirs` in `bpg/proxmox`) | none: the directories exist; a new content type needs its directory created by hand | expected from the source: pvestatd and the API stay responsive; **refuted by #788**: the node hung 8.5 minutes with it (below) | unchanged: installations from `media` wait or fail, nothing else needs it |
 | `soft,timeo=100,retrans=2` | a failed read or write returns EIO after about a minute; `nfs(5)` warns of silent corruption in some cases. Writes here are Proxmox's checksummed downloads, which fail rather than store a short file | everything that waits fails after a minute instead: the directory creation, QEMU's open of an ISO (the VM's start fails), `ls`, an unmount | the same, sooner |
 | `softreval` (with `hard`) | none | cached paths and attributes answer; uncached operations still wait | none |
 | `ro` | protects the files | none | breaks the downloads of `pve-media` and imports: rejected |
@@ -368,27 +368,38 @@ counted as gone (#745); no other VM is known to hold a `media` ISO (step 2 of th
 | Disabled except during an installation (a Make target enables it) | none | nothing mounted, nothing waits | every installation path (the disposable-VM workflow, the roots, `pve-media`) needs a privileged toggle (`Datastore.Allocate` on `/storage/media`) and a root on a node; the definition differs from Git by design: rejected |
 | A node-local copy of the images a recovery needs | none | none | already the case for the recovery-critical roots (above); `media` serves only non-critical guests |
 
-**Recommendation**: `create-subdirs 0` on `media`, keep `hard` and the other options. It removes the only wait in
-Proxmox's own status path without any integrity cost. It does not cover a `statfs` of the mount by any other process
-on the nodes, which stays a separate cause: the hosts' Alloy (node_exporter's filesystem collector) excludes NFS file
-systems and everything under `/mnt/pve` (`ansible/roles/alloy_agent/templates/config.alloy.j2`), and must keep doing
-so; a `df` or a shell in `/mnt/pve/media` on a node still waits. A VM with a `media` ISO still waits, which ejecting ISOs after
-use already covers. `soft` is the operator's choice: worth it only if an installation that fails after a minute is
-preferred to one that waits; it no longer matters to the status path.
+**Recommendation of #763 withdrawn (#788).** #763 recommended `create-subdirs 0` from the source reading above. The
+test below (#788) refuted it: with the option the node hung just as long (8.5 minutes), because pvestatd does not
+block where #763 read it. The measurements:
 
-The change, after the test below and the operator's go:
+| Case (#788, test storage `media-test` on `pve-lab` only) | Observed |
+|---|---|
+| Server stalled (`dmsetup suspend`), attributes still cached | no effect for 4 minutes |
+| Server stalled, cache dropped | pvestatd hangs from about 35 s; the node shows unknown (grey); recovers by itself after the resume (`status update time (90 s)`) |
+| Server stalled, cache dropped, `create-subdirs 0` | the same hang, 8.5 minutes; node unknown; recovers by itself (`status update time (517 s)`) |
+| Where it blocks | pvestatd in `newfstatat` on the mount point, an NFS getattr; the plugin's own 2 s guards (the `-d` test and `df`) do not cover that call |
+| Guest start with an ISO on the stalled storage | `qm start` fails after 36 s with `got timeout` |
+| Server unreachable (VM stopped) | no hang: `pvesm` answers in 5–13 s with `not online`; the node stays online |
+| Recovery | no restart of any Proxmox service needed |
+| Versions | `pve-manager` 9.3.1, `libpve-storage-perl` 9.1.26, `qemu-server` 9.2.24 |
 
-1. As root on one node: `pvesm set media --create-subdirs 0` (cluster-wide, applies at the next activation, no remount).
-2. In a reviewed change: `"create_subdirs": false` in `terraform/stacks/pve-media-storage/media-storage.json`;
-   `create_subdirs = local.media.create_subdirs` on `proxmox_storage_nfs.media`; `scripts/pve-media-storage.py`
-   requires the key and adds `--create-subdirs 0` to the printed command; `scripts/media-audit.py` compares it (when
-   `GET /storage` returns it); the tests of the three.
-3. The controlled `make pve-media-storage-plan`: no change; `make media-audit`: `Definition (media-storage.json):
-   matches`.
+Candidates, none applied:
 
-Rollback: `pvesm set media --delete create-subdirs` and revert the change.
+- **(a) Keep `hard` and the options as they are** (recommended now). A stalled NAS greys the nodes for as long as
+  it stalls and they recover without intervention; an unreachable NAS is already handled by Proxmox's check.
+- **(b) `soft` with a bounded timeout, on `media` only**: what waits fails instead (a stat, an installation, an ISO
+  start). Only by a separate operator decision after its own test on `media-test`; the integrity row of the table
+  above still applies.
+- **(c) Report the unguarded stat upstream** (Proxmox's bug tracker): the activation path stats the mount point
+  outside the 2 s guard. Recommended alongside (a).
 
-**Test on `pve-lab` first** (disposable resources only; `media`, the NAS and the other nodes are not touched):
+`create-subdirs 0` is not to be set for this purpose; nothing about it was changed in the roots or on the cluster.
+The steady protections stay: the hosts' Alloy excludes NFS file systems and everything under `/mnt/pve`
+(`ansible/roles/alloy_agent/templates/config.alloy.j2`) and must keep doing so, and installation ISOs are ejected after
+use. The lesson for fault injection in general (a fault inside a guest reached the hypervisor's own daemon):
+[disposable VM guide, fault injection](disposable-vm.md#fault-injection).
+
+**The test as #788 ran it on `pve-lab`** (disposable resources only; `media`, the NAS and the other nodes were not touched; the expectations are #763's, the table above what was observed):
 
 0. The installed version against the reference: `pveversion -v` (record `pve-manager`, `libpve-storage-perl`,
    `libpve-common-perl`, `qemu-server`), then compare `/usr/share/perl5/PVE/Storage/NFSPlugin.pm`,
@@ -410,7 +421,7 @@ Rollback: `pvesm set media --delete create-subdirs` and revert the change.
 6. Clean up: `dmsetup resume`; `pvesm remove media-test`; `umount -f -l /mnt/pve/media-test` on `pve-lab`; the two
    disposable VMs destroyed.
 
-Record the observations (step 0's versions included) in this section; they replace the inferences above.
+The observations of #788 are the table above; where they contradict the source reading at the start of this section, they hold.
 
 ## Failure domain
 

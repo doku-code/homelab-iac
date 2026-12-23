@@ -706,11 +706,19 @@ class Workflow:
 
     # ── list ──
     def list(self):
+        """NetBox's leases and this workstation's lease directories, and what does not match (#816): a directory whose
+        lease id NetBox no longer holds (up of that slot exits 3 until it is archived by hand), a lease with no
+        directory here (taken elsewhere, or its directory lost). Proxmox is not read: a guest or a volume without a
+        lease is DisposableGuestWithoutLease's (the guide)."""
         local = []
         for lease_file in sorted(self.d.state_dir.glob("lab-disp-0*/lease.json")):
             lease = json.loads(lease_file.read_text())
             local.append({k: lease.get(k) for k in ("name", "vmid", "address", "lease_id", "owner", "expires", "size")})
-        return EXIT_OK, {"action": "list", "node": NODE, "leases": self.leases(), "local": local, "status": "ok"}
+        leases = self.leases()
+        held = {(entry.get("name"), entry.get("lease_id")) for entry in leases if entry.get("lease_id")}
+        orphans = {"directories_without_lease": [e["name"] for e in local if (e["name"], e["lease_id"]) not in held],
+                   "leases_without_directory": sorted(name for name, _ in held if name not in {e["name"] for e in local})}
+        return EXIT_OK, {"action": "list", "node": NODE, "leases": leases, "local": local, "orphans": orphans, "status": "ok"}
 
 
 # ── Entry point ─────────────────────────────────────────────────────────────────────────────────────────────────

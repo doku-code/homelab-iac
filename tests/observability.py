@@ -1555,6 +1555,54 @@ def topology_model():
     assert not firing(rule, resumed, hm("11:30")), "the next push clears it"
 
 
+def disposable_leases():
+    """#816 DisposableLeaseExpired and DisposableGuestWithoutLease, over the slot series of the topology push (every 15
+    minutes): an expired lease whose guest exists fires after 30 minutes, not while the lease runs, not once the guest
+    is gone, not for a slot kept on purpose; a guest without a lease fires, a lease without a guest does not; both go
+    quiet an hour after the last push. Each asks only for series scripts/topology-model.py writes."""
+    rules = {r["alert"]: r for g in yaml.safe_load((OBS / "alerts.yml").read_text())["groups"] for r in g["rules"]}
+    expired, orphan = rules["DisposableLeaseExpired"], rules["DisposableGuestWithoutLease"]
+    written = set(re.findall(r'"(homelab_disposable_[a-z_]+)"', (ROOT / "scripts/topology-model.py").read_text()))
+    for rule in (expired, orphan):
+        assert rule["labels"]["severity"] == "warning" and rule["for"] == "30m", rule
+        assert set(re.findall(r"\bhomelab_disposable_[a-z_]+", rule["expr"])) <= written, written
+        assert "[1h]" in rule["expr"] and "unless on (name) last_over_time(homelab_disposable_kept[1h]) == 1" in rule["expr"], rule["expr"]
+    assert "disposable-kept.yaml" in expired["annotations"]["summary"] and "make disposable-vm-down" in expired["annotations"]["summary"]
+    start, end = hm("08:00"), hm("12:00")
+    lease_end = hm("10:00")
+
+    def push(name, expires, present, kept, until=end):
+        series = []
+        for metric, value in (("homelab_disposable_lease_expires_timestamp_seconds", expires),
+                              ("homelab_disposable_guest_present", present), ("homelab_disposable_kept", kept)):
+            if value is not None:
+                series.append(series_of(start, until, {"__name__": metric, "name": name}, value, step=900))
+        return series
+
+    state = (push("lab-disp-01", lease_end - 30 * 86400, 1, 1)        # expired long ago, kept on purpose
+             + push("lab-disp-02", lease_end, 1, 0)                   # expires at 10:00, guest still there
+             + push("lab-disp-03", lease_end + 86400, 1, 0)           # lease runs until tomorrow
+             + push("lab-disp-04", lease_end, 0, 0))                  # expired, guest already gone
+    slot = lambda name: {(("name", name),)}  # noqa: E731
+    assert not firing(expired, state, hm("10:20")), "pending for 30 minutes after the expiry"
+    assert firing(expired, state, hm("10:45")) == slot("lab-disp-02"), firing(expired, state, hm("10:45"))
+    value = PromQL(expired["expr"]).evaluate(state, hm("10:45"))
+    assert [v for _, v in value] == [float(lease_end)], ("the value is the expiry, for humanizeTimestamp", value)
+    assert not firing(orphan, state, hm("10:45")), "every guest here has a lease or is kept"
+    # The lead removes it: guest gone and lease released (both pushed at the next run).
+    gone = lambda before: lambda t: before if t <= hm("11:00") else 0  # noqa: E731 - one series, its value changes
+    removed = [s for s in state if s[0]["name"] != "lab-disp-02"] + push("lab-disp-02", gone(lease_end), gone(1), 0)
+    assert not firing(expired, removed, hm("11:50")) and not firing(orphan, removed, hm("11:50")), "removed: quiet at the next push"
+    # A guest with a slot's VMID and no lease: an orphan; kept on purpose, or no guest, it is not.
+    stray = push("lab-disp-03", 0, 1, 0) + push("lab-disp-04", 0, 0, 0) + push("lab-disp-01", 0, 1, 1)
+    assert firing(orphan, stray, hm("10:00")) == slot("lab-disp-03"), firing(orphan, stray, hm("10:00"))
+    assert not firing(expired, stray, hm("10:00")), "no lease: not an expiry"
+    # No push for over an hour: both quiet (TopologyModelStale's case).
+    stale = push("lab-disp-02", lease_end, 1, 0, until=hm("10:30")) + push("lab-disp-03", 0, 1, 0, until=hm("10:30"))
+    assert not firing(expired, stale, hm("11:45")) and not firing(orphan, stale, hm("11:45")), "an hour without a push"
+    assert firing(expired, stale, hm("11:15")) == slot("lab-disp-02"), "within the hour the last push still counts"
+
+
 # The regression warnings (TASK-112): alert -> (series, the matcher every window carries, ratio, seconds).
 REGRESSIONS = {
     "CiGateStepSlower": ("homelab_ci_gate_step_seconds", 'conclusion="success"', 1.5, 60),
@@ -2367,6 +2415,7 @@ def main():
     ci_metrics()
     ci_regressions()
     topology_model()
+    disposable_leases()
     try:
         charts_and_collectors()
     except ChartsUnavailable as reason:

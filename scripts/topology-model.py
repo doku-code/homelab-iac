@@ -23,6 +23,12 @@ result is never changed by it.
 
 Only private and reserved address space enters the model: a prefix or an address outside it is left out and counted,
 never published or printed (by its NetBox id only).
+
+Beside the model, the same push carries three series per disposable-VM slot (#816; docs/guides/disposable-vm.md),
+from what this job already reads: the lease's expiry (the slot's NetBox record, 0 without a lease), whether a guest
+with the slot's VMID exists (the Proxmox snapshot; not written without one) and whether the slot is kept past its lease
+on purpose (services/netbox/disposable-kept.yaml). The alerts DisposableLeaseExpired and DisposableGuestWithoutLease
+read them; nothing is ever removed by them.
 """
 from __future__ import annotations
 
@@ -47,6 +53,8 @@ import job_metrics  # noqa: E402 - VictoriaMetrics' address and the push (script
 ROOT = Path(__file__).resolve().parents[1]
 SEED = ROOT / "services/netbox/inventory.yaml"
 SNAPSHOTS = ROOT / ".local/netbox"
+LEASE_POOLS = ROOT / "services/netbox/doku-netbox.yaml"
+KEPT = ROOT / "services/netbox/disposable-kept.yaml"
 NETBOX_URL = os.environ.get("NETBOX_URL", "https://netbox.doku-lab.net")
 PRODUCER = "netbox-autosync"
 PAGE = 250
@@ -154,11 +162,61 @@ def read_observations(seed_path=SEED, snapshots=SNAPSHOTS):
     path = snapshots / f"observed-{source}.json"
     guests = None
     if source and path.exists():
-        guests = {"time": path.stat().st_mtime, "names": sorted(g["name"] for g in json.loads(path.read_text()).get("guests", []) if g.get("name"))}
+        listed = json.loads(path.read_text()).get("guests", [])
+        guests = {"time": path.stat().st_mtime, "names": sorted(g["name"] for g in listed if g.get("name")),
+                  "vmids": sorted(g["vmid"] for g in listed if isinstance(g.get("vmid"), int))}
     return {"facts": facts, "guests": guests}
 
 
+def read_disposable(pools_path=LEASE_POOLS, kept_path=KEPT):
+    """The disposable slots (name, vmid) of the lease pool doku-netbox uses, and the slots kept past their lease on
+    purpose: name -> its entry (reason required; `until`, a date, ends the mark after that day)."""
+    pools = yaml.safe_load(pools_path.read_text())["leases"]["pools"]
+    slots = [(s["name"], s["vmid"]) for pool in pools if pool["role"] == "disposable" for s in pool["slots"]]
+    kept = {}
+    for entry in (yaml.safe_load(kept_path.read_text()) or {}).get("kept") or []:
+        if set(entry) - {"name", "reason", "until", "work_package"} or not entry.get("reason") or \
+                entry.get("name") not in {name for name, _ in slots}:
+            raise ValueError(f"{kept_path.name}: {entry!r} is not a slot with a reason")
+        kept[entry["name"]] = entry
+    return slots, kept
+
+
 # ───────────────────────── project (pure) ─────────────────────────
+
+def disposable_series(netbox_vms, observations, slots, kept, now):
+    """Per slot (#816): homelab_disposable_lease_expires_timestamp_seconds (the lease's `lease_expires` when the slot's
+    NetBox record is active with a lease id, else 0; an expiry that cannot be read counts as 1, long expired, and is
+    noted), homelab_disposable_guest_present (1 when the Proxmox snapshot lists a guest with the slot's VMID on any node;
+    no sample without a snapshot) and homelab_disposable_kept (1 while services/netbox/disposable-kept.yaml marks it).
+    Returns (samples, notes)."""
+    records = {v.get("name"): v for v in netbox_vms}
+    guests = observations.get("guests")
+    present = set(guests.get("vmids") or []) if guests else None
+    today = datetime.datetime.fromtimestamp(now, datetime.timezone.utc).date()
+    samples, notes = [], []
+    for name, vmid in slots:
+        record = records.get(name) or {}
+        fields = record.get("custom_fields") or {}
+        status = (record.get("status") or {}).get("value") if isinstance(record.get("status"), dict) else record.get("status")
+        expires = 0
+        if status == "active" and fields.get("lease_id"):
+            try:
+                expires = round(datetime.datetime.fromisoformat(str(fields.get("lease_expires")).replace("Z", "+00:00")).timestamp())
+            except ValueError:
+                expires = 1
+                notes.append(f"disposable slot {name}: the lease's expiry cannot be read, counted as expired")
+        samples.append(("homelab_disposable_lease_expires_timestamp_seconds", {"name": name}, expires))
+        if present is not None:
+            samples.append(("homelab_disposable_guest_present", {"name": name}, int(vmid in present)))
+        mark = kept.get(name)
+        until = mark and mark.get("until")
+        active = bool(mark) and (until is None or today <= (until if isinstance(until, datetime.date) else datetime.date.fromisoformat(str(until))))
+        samples.append(("homelab_disposable_kept", {"name": name}, int(active)))
+    if present is None:
+        notes.append("disposable slots: no Proxmox snapshot, whether their guests exist is not published")
+    return samples, notes
+
 
 def allowed(value):
     """True when the address or prefix lies inside private or reserved space (ALLOWED)."""
@@ -394,13 +452,18 @@ def counts(m):
 # ───────────────────────── command ─────────────────────────
 
 def build(now):
+    """The model and the disposable slots' series (#816), from one read."""
     netbox = read_netbox(NETBOX_URL, os.environ.get("NETBOX_READ_TOKEN"))
     try:
         declarations = read_declarations()
         observations = read_observations()
-    except (OSError, ValueError, yaml.YAMLError) as error:
+        slots, kept = read_disposable()
+    except (OSError, ValueError, KeyError, yaml.YAMLError) as error:
         raise ReadError(f"a local source: {error}") from None
-    return project(netbox, declarations, observations, now)
+    m = project(netbox, declarations, observations, now)
+    disposable, notes = disposable_series(netbox["vms"], observations, slots, kept, now)
+    m.notes.extend(notes)
+    return m, disposable
 
 
 def main(argv):
@@ -408,13 +471,13 @@ def main(argv):
         sys.exit("usage: topology-model.py print [--series] | push")
     now = time.time()
     try:
-        m = build(now)
+        m, disposable = build(now)
     except (ReadError, ProjectionError) as error:
         print(f"topology-model: nothing published: {error}", file=sys.stderr)
         return 1
     for line in counts(m) + [f"left out: {note}" for note in m.notes]:
         print(f"topology-model: {line}")
-    text = render(series(m, now))
+    text = render(series(m, now) + disposable)
     if argv[0] == "print":
         if argv[1:]:
             sys.stdout.write(text)
