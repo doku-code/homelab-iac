@@ -7778,7 +7778,7 @@
         "Backup and restore",
         "FlareSolverr: Prowlarr's helper",
         "Deployment (the lead, after the merge)",
-        "In Prowlarr (the operator)",
+        "In Prowlarr",
         "Pulsarr",
         "Verification"
       ],
@@ -16509,6 +16509,51 @@
           "field": "related"
         }
       ]
+    },
+    {
+      "id": "REF-prowlarr-indexer-proxy-and-tag-api",
+      "title": "Prowlarr indexer proxy and tag API",
+      "summary": "Prowlarr v1 API for indexer proxies (FlareSolverr) and tags as media-connect uses them: schema, create, update, test, fields and defaults",
+      "importance": 3,
+      "lifecycle": "active",
+      "topics": [],
+      "applies_to": [],
+      "source_paths": [],
+      "last_verified": null,
+      "review_after": null,
+      "type": "api-reference",
+      "status": "current",
+      "path": "docs/reference/external/prowlarr-indexer-proxy-and-tag-api.md",
+      "tags": [
+        "reference",
+        "external",
+        "media",
+        "prowlarr",
+        "flaresolverr"
+      ],
+      "component": null,
+      "technology": "Prowlarr",
+      "priority": null,
+      "milestone": null,
+      "source": "https://github.com/Prowlarr/Prowlarr",
+      "version": "3.1.0.5799 (ansible/vars/media.yml); read from the source's develop branch on 2026-12-23",
+      "headings": [
+        "Prowlarr indexer proxy and tag API",
+        "Purpose",
+        "Endpoint or function",
+        "Parameters",
+        "Request",
+        "Response",
+        "Usage example",
+        "Known limitations",
+        "Verification"
+      ],
+      "relations": {
+        "related_implementations": [
+          "scripts/media-connect.py"
+        ]
+      },
+      "backrefs": []
     },
     {
       "id": "REF-proxmox-backup-server-4-2-unattended-installation-proxmox-ba",
@@ -26792,6 +26837,7 @@
       "REF-pfsense-2-9-filterlog-format-and-remote-logging",
       "REF-pfsense-pkg-suricata-7-0-settings-eve-output-and-log-management",
       "REF-pfsense-suricata-syslog-ng-package-config-fields",
+      "REF-prowlarr-indexer-proxy-and-tag-api",
       "REF-proxmox-pci-usb-mapping-and-radeon-680m-passthrough",
       "REF-proxmox-ve-9-nfs-storage-with-an-unresponsive-server",
       "REF-renovate-45-14-1-the-run-report-reporttype-file-and-what-it",
@@ -27548,6 +27594,7 @@
       "REF-pfsense-suricata-syslog-ng-package-config-fields",
       "REF-pgbackrest-2-60-s3-repository-on-garage-encryption-and-patro",
       "REF-plane-external-s3-garage",
+      "REF-prowlarr-indexer-proxy-and-tag-api",
       "REF-proxmox-backup-server-4-2-unattended-installation-proxmox-ba",
       "REF-proxmox-pci-usb-mapping-and-radeon-680m-passthrough",
       "REF-proxmox-ve-9-nfs-storage-with-an-unresponsive-server",
@@ -27563,6 +27610,9 @@
       "REF-wiki-js-3-8-1-text-in-braces-markdown-it-mdc-and-markdown-it",
       "REF-windmill-1-864-schedule-failure-handling-and-the-victoriamet",
       "REF-zed-remote-development-and-claude-code-remote-control"
+    ],
+    "flaresolverr": [
+      "REF-prowlarr-indexer-proxy-and-tag-api"
     ],
     "flux": [
       "ADR-006"
@@ -27921,6 +27971,7 @@
     ],
     "media": [
       "GUIDE-media-stack",
+      "REF-prowlarr-indexer-proxy-and-tag-api",
       "TASK-036"
     ],
     "merge-gate": [
@@ -28287,6 +28338,9 @@
     "prometheus": [
       "TASK-020"
     ],
+    "prowlarr": [
+      "REF-prowlarr-indexer-proxy-and-tag-api"
+    ],
     "proxmox": [
       "ADR-002",
       "ADR-010",
@@ -28411,6 +28465,7 @@
       "REF-pfsense-suricata-syslog-ng-package-config-fields",
       "REF-pgbackrest-2-60-s3-repository-on-garage-encryption-and-patro",
       "REF-plane-external-s3-garage",
+      "REF-prowlarr-indexer-proxy-and-tag-api",
       "REF-proxmox-backup-server-4-2-unattended-installation-proxmox-ba",
       "REF-proxmox-pci-usb-mapping-and-radeon-680m-passthrough",
       "REF-proxmox-ve-9-nfs-storage-with-an-unresponsive-server",

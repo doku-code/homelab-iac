@@ -11,12 +11,15 @@ nothing ("changed: " lines say what was written). No credential is ever printed.
   Radarr     its administrator, the library's Movies as root folder, the NAS's qBittorrent as download client,
              the settings that protect the library's files; the test root folder retired when nothing is in it
   Sonarr     the same with the library's Series and Animes
-  Prowlarr   its administrator, Radarr and Sonarr as applications (indexers are then pushed to both)
+  Prowlarr   its administrator, Radarr and Sonarr as applications (indexers are then pushed to both), the tag
+             flaresolverr and FlareSolverr as an indexer proxy carrying it (#800; which indexers get the tag stays
+             the operator's choice); `--plan` prints what this step would write and writes nothing
   Seerr      first administrator (the Jellyfin one), Jellyfin's libraries, Radarr and Sonarr with the library's
              folders
 
-What it never does: add an indexer, add a movie or a series, import the existing library ("library import"),
-delete a file (every removal passes deleteFiles=false), or change anything in the NAS's qBittorrent.
+What it never does: add or edit an indexer, remove a proxy or a tag, add a movie or a series, import the existing
+library ("library import"), delete a file (every removal passes deleteFiles=false), or change anything in the NAS's
+qBittorrent.
 """
 import json
 import os
@@ -178,6 +181,59 @@ def arr_download_client(name):
     # The application tests the connection before it saves: a wrong password or an absent client fails here.
     arr(name, "POST", "downloadclient", schema)
     changed(f"{name}: download client qBittorrent on the NAS, category {name}")
+
+
+# FlareSolverr (#601) as Prowlarr's indexer proxy (#800, the operator's decision on #795): reached by the container's
+# name, as the applications reach each other. Prowlarr sends through it only the requests of indexers that carry the
+# tag; tagging an indexer is the operator's choice in the interface, never this script's.
+FLARESOLVERR = {"name": "FlareSolverr", "implementation": "FlareSolverr", "host": "http://flaresolverr:8191/",
+                "tag": "flaresolverr"}
+
+
+def prowlarr_flaresolverr(apply=True):
+    """The tag and the one proxy of implementation FlareSolverr: created when absent, its host and tag corrected when
+    they differ (its other fields, such as the request timeout, and its other tags left as they are), nothing written
+    otherwise. With apply=False only reads, and prints the "plan:" lines of what a run would write. The proxy comes
+    from Prowlarr's own schema (indexerProxy/schema): every field at Prowlarr's default but the host."""
+    lines = []
+    report = (lambda line: (changed(f"prowlarr: {line}"), lines.append(line))) if apply else \
+        (lambda line: (print(f"plan: prowlarr: {line}"), lines.append(line)))
+    tag = next((t for t in arr("prowlarr", "GET", "tag") if t["label"].lower() == FLARESOLVERR["tag"]), None)
+    proxies = [p for p in arr("prowlarr", "GET", "indexerProxy") if p["implementation"] == FLARESOLVERR["implementation"]]
+    if len(proxies) > 1:  # refused before anything is written
+        raise Failed(f"prowlarr: {len(proxies)} indexer proxies of implementation FlareSolverr "
+                     f"({', '.join(p['name'] for p in proxies)}): keep one in the interface, then run again")
+    if tag is None:
+        if apply:
+            tag = arr("prowlarr", "POST", "tag", {"label": FLARESOLVERR["tag"]})
+        report(f"tag {FLARESOLVERR['tag']}")
+    if not proxies:
+        if apply:
+            (proxy,) = [s for s in arr("prowlarr", "GET", "indexerProxy/schema") if s["implementation"] == FLARESOLVERR["implementation"]]
+            for field in proxy["fields"]:
+                if field["name"] == "host":
+                    field["value"] = FLARESOLVERR["host"]
+            proxy.update({"name": FLARESOLVERR["name"], "tags": [tag["id"]]})
+            # Prowlarr tests the proxy before it saves: FlareSolverr not answering from Prowlarr fails here.
+            arr("prowlarr", "POST", "indexerProxy", proxy)
+        report(f"indexer proxy {FLARESOLVERR['name']} ({FLARESOLVERR['host']}, tag {FLARESOLVERR['tag']})")
+        return lines
+    (proxy,) = proxies
+    host = next((f.get("value") for f in proxy["fields"] if f["name"] == "host"), None)
+    fixes = []
+    if host != FLARESOLVERR["host"]:
+        fixes.append(f"host {host} -> {FLARESOLVERR['host']}")
+    if tag is None or tag["id"] not in proxy.get("tags", []):
+        fixes.append(f"tag {FLARESOLVERR['tag']} added")
+    if fixes:
+        if apply:
+            for field in proxy["fields"]:
+                if field["name"] == "host":
+                    field["value"] = FLARESOLVERR["host"]
+            proxy["tags"] = sorted(set(proxy.get("tags", [])) | {tag["id"]})
+            arr("prowlarr", "PUT", f"indexerProxy/{proxy['id']}", proxy)
+        report(f"indexer proxy {proxy['name']}: {', '.join(fixes)}")
+    return lines
 
 
 def prowlarr_application(name):
@@ -367,6 +423,7 @@ def main():
         arr_media_management(name)
         arr_download_client(name)
         prowlarr_application(name)
+    prowlarr_flaresolverr()
     jellyfin_administrator()
     token = jellyfin("POST", "/Users/AuthenticateByName", {"Username": ADMIN, "Pw": PASSWORD})["AccessToken"]
     try:
@@ -384,9 +441,18 @@ def main():
     print("connected: qBittorrent (NAS) <- Radarr, Sonarr <- Prowlarr; Jellyfin <- Seerr -> Radarr, Sonarr")
 
 
+def plan():
+    """Read only: what prowlarr_flaresolverr() would write (#800). The other steps are not planned: each looks first
+    and writes only what is missing, and a run names what it wrote ("changed:" lines)."""
+    lines = prowlarr_flaresolverr(apply=False)
+    print(f"plan: {len(lines)} change(s) in Prowlarr's tag and indexer proxy; nothing written")
+
+
 if __name__ == "__main__":
+    if sys.argv[1:] not in ([], ["--plan"]):
+        sys.exit("usage: media-connect.py [--plan]")
     try:
-        main()
+        plan() if sys.argv[1:] == ["--plan"] else main()
     except Failed as failure:
         print(f"media-connect: {failure}", file=sys.stderr)
         sys.exit(1)

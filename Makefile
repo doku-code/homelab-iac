@@ -2929,11 +2929,12 @@ media-configure:
 # Connects the applications to each other through their own APIs (scripts/media-connect.py): administrators,
 # the library's folders and the settings that protect its files, the NAS's qBittorrent as download client,
 # Jellyfin's libraries, hardware transcoding and known proxies, Seerr with Jellyfin, Radarr and
-# Sonarr. Writes only what is missing; adds no indexer and no title. The NAS's qBittorrent sign-in is read
-# from the store path /homepage:
+# Sonarr, FlareSolverr as Prowlarr's indexer proxy with its tag (#800). Writes only what is missing; adds or edits
+# no indexer and adds no title. MEDIA_CONNECT_PLAN=yes instead of the approval: reads only and prints what the
+# proxy step would write (its tag and proxy). The NAS's qBittorrent sign-in is read from the store path /homepage:
 #   scripts/secrets.py run /media /homepage -- make media-connect MEDIA_CONNECT_APPROVED=yes
 media-connect:
-	@test "$(MEDIA_CONNECT_APPROVED)" = yes || (echo "Approve the connection of the media applications with MEDIA_CONNECT_APPROVED=yes" >&2; exit 1)
+	@test "$(MEDIA_CONNECT_APPROVED)" = yes || test "$(MEDIA_CONNECT_PLAN)" = yes || (echo "Approve the connection of the media applications with MEDIA_CONNECT_APPROVED=yes (or MEDIA_CONNECT_PLAN=yes to read only)" >&2; exit 1)
 	@for v in $(MEDIA_SECRET_INPUTS) HOMEPAGE_QBIT_USERNAME HOMEPAGE_QBIT_PASSWORD; do test -n "$${!v:-}" || { echo "Set $$v in the environment (store paths /media and /homepage)" >&2; exit 1; }; done
 	@set -euo pipefail; \
 	MEDIA_ADDRESSES="$$($(TOFU) -chdir=$(MEDIA_DIR) output -json addresses)" MEDIA_ADMIN_USER=admin \
@@ -2943,7 +2944,7 @@ media-connect:
 	MEDIA_NAS_LIBRARIES="$$($(VENV)/bin/python -c 'import json, yaml; print(json.dumps(yaml.safe_load(open("ansible/vars/media.yml"))["media_nas_libraries"]))')" \
 	MEDIA_QBIT_URL=$(MEDIA_QBIT_URL) MEDIA_QBIT_USERNAME="$$HOMEPAGE_QBIT_USERNAME" MEDIA_QBIT_PASSWORD="$$HOMEPAGE_QBIT_PASSWORD" \
 	MEDIA_URL=https://media.doku-lab.net MEDIA_JELLYFIN_URL=https://jellyfin.doku-lab.net \
-	$(VENV)/bin/python scripts/media-connect.py
+	$(VENV)/bin/python scripts/media-connect.py $(if $(filter yes,$(MEDIA_CONNECT_PLAN)),--plan)
 
 # Read-only: each container's service and health answer, its mounts, and the NAS shares on the node.
 media-status:
