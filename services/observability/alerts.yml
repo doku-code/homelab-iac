@@ -438,20 +438,38 @@ groups:
       # What the storage file declares and TrueNAS does not have (not applied yet, or removed by hand): both fire until
       # the lead applies the file. tests/observability.py keeps the names and the count equal to the file's.
       - alert: TrueNASReplicationMissing
-        expr: 'absent(truenas_replication_enabled{job="truenas",name="garage-to-backup-pool"}) and on() truenas_exporter_up{job="truenas"} == 1'
+        expr: '(absent(truenas_replication_enabled{job="truenas",name="garage-to-backup-pool"}) or absent(truenas_replication_enabled{job="truenas",name="forgejo-data-to-backup-pool"}) or absent(truenas_replication_enabled{job="truenas",name="forgejo-postgres-to-backup-pool"}) or absent(truenas_replication_enabled{job="truenas",name="forgejo-repos-to-backup-pool"})) and on() truenas_exporter_up{job="truenas"} == 1'
         for: 30m
         labels: {severity: warning}
-        annotations: {summary: "The replication garage-to-backup-pool of services/truenas/storage.yaml is not on TrueNAS: Garage has no copy"}
+        annotations: {summary: "The replication {{ $labels.name }} of services/truenas/storage.yaml is not on TrueNAS: what it copies has no copy on backup-pool"}
       - alert: TrueNASProtectionUnread
         expr: 'truenas_protection_collect_success{job="truenas"} == 0'
         for: 30m
         labels: {severity: warning}
         annotations: {summary: "The TrueNAS exporter cannot read the snapshot tasks and replications (its log says why): their alerts are blind"}
       - alert: TrueNASSnapshotTasksMissing
-        expr: '(count(truenas_snapshot_task_enabled{job="truenas"} == 1) < 8 or absent(truenas_snapshot_task_enabled{job="truenas"} == 1)) and on() truenas_exporter_up{job="truenas"} == 1'
+        expr: '(count(truenas_snapshot_task_enabled{job="truenas"} == 1) < 9 or absent(truenas_snapshot_task_enabled{job="truenas"} == 1)) and on() truenas_exporter_up{job="truenas"} == 1'
         for: 30m
         labels: {severity: warning}
-        annotations: {summary: "TrueNAS has fewer enabled snapshot tasks than the 8 of services/truenas/storage.yaml"}
+        annotations: {summary: "TrueNAS has fewer enabled snapshot tasks than the 9 of services/truenas/storage.yaml"}
+      # Database dumps (#761, services/truenas/storage.yaml `dumps`): one a day at a fixed time. Stale past 26 hours (a
+      # night missed, with two hours of margin); a dump never written is stale once the exporter has reported its job for
+      # that long (its series existed then). A disabled job is stale too: the file declares it enabled.
+      - alert: TrueNASDatabaseDumpStale
+        expr: '(time() - truenas_database_dump_last_write_timestamp_seconds{job="truenas"}) > 93600 and truenas_database_dump_last_write_timestamp_seconds{job="truenas"} > 0 or truenas_database_dump_last_write_timestamp_seconds{job="truenas"} == 0 and truenas_database_dump_enabled{job="truenas"} offset 26h >= 0'
+        for: 10m
+        labels: {severity: warning}
+        annotations: {summary: "No new database dump {{ $labels.name }} in {{ $labels.target }} {{ if eq $value 0.0 }}since its job appeared: none was ever written{{ else }}for {{ $value | humanizeDuration }}{{ end }}: the copy of the database on backup-pool ages (the TrueNAS cron job's mail says why; docs/guides/forgejo-backup.md)"}
+      - alert: TrueNASDatabaseDumpMissing
+        expr: 'absent(truenas_database_dump_enabled{job="truenas",name="forgejo"}) and on() truenas_exporter_up{job="truenas"} == 1 and on() truenas_database_dump_collect_success{job="truenas"} == 1'
+        for: 30m
+        labels: {severity: warning}
+        annotations: {summary: "The database dump {{ $labels.name }} of services/truenas/storage.yaml has no cron job on TrueNAS: no logical copy of that database is made"}
+      - alert: TrueNASDatabaseDumpUnread
+        expr: 'truenas_database_dump_collect_success{job="truenas"} == 0'
+        for: 30m
+        labels: {severity: warning}
+        annotations: {summary: "The TrueNAS exporter cannot read the database dumps' jobs and files (its log says why): their alerts are blind"}
   # Garage, the central S3 service (TASK-068): one node, one copy; its outage is every consumer's (docs/guides/garage.md).
   - name: garage
     rules:

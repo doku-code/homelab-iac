@@ -26,11 +26,18 @@ task, never deleted; one not in the file is reported and left alone. `observed` 
 manage (other pools, the apps' own datasets) so that a snapshot task may name them: they must exist, nothing of them is
 compared.
 
+Database dumps (#761) are declared by name: a cron job on TrueNAS each (cronjob.*, by its description, created and
+corrected like a guard, never deleted; one not in the file reported and left alone) whose command is the tool's
+(DUMP_TEMPLATE): pg_dump inside the one running container of a TrueNAS app's compose service, custom format, into a
+filesystem this file declares, replacing <target>/<name>.dump only after a successful run. The file names the app,
+the service, the target and the schedule, nothing else.
+
 A filesystem dataset with `owner: {user, group, mode}` gets that owner and mode on its mountpoint directory
 (filesystem.setperm, not recursive, ACL kept: TASK-068). Refused: a path that is not the dataset's mountpoint, an
 extended ACL, and a dataset that already holds files while its owner differs (changing it then would leave the files
 behind: do that by hand). A dataset without `owner` is never touched.
   guard-command <target>   prints the guard's command for a replica (offline: the lead's scratch test, the guide)
+  dump-command <name>      prints the command of the file's dump <name> (offline)
 
 Environment: TRUENAS_API_KEY, TRUENAS_URL and TRUENAS_VERIFY as for services/observability/truenas-exporter.py.
 """
@@ -87,6 +94,15 @@ ZPOOL = "/usr/sbin/zpool"
 FLOCK = "/usr/bin/flock"
 # One lock per replica (its target, / as _): a run still going when the next starts makes the next one end at once.
 GUARD_LOCK = "/run/homelab-iac-guard-@NAME@.lock"
+# Database dumps (#761, above). The description names the target, so the exporter finds the file without this one
+# (services/observability/truenas-exporter.py: DUMP_PREFIX, "<name> -> <target>").
+DUMP_FIELDS = {"name", "app", "service", "target", "schedule", "enabled"}
+DUMP_PREFIX = "homelab-iac database dump: "
+DUMP_NAME = re.compile(r"[a-z0-9][a-z0-9-]{0,62}")
+DUMP_SERVICE = re.compile(r"[a-z0-9][a-z0-9_.-]{0,62}")
+DUMP_FIELDS_COMPARED = ("user", "command", "schedule", "stdout", "stderr", "enabled")
+DOCKER = "/usr/bin/docker"
+DUMP_LOCK = "/run/homelab-iac-dump-@NAME@.lock"
 DATASET_NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.:-]*(/[A-Za-z0-9][A-Za-z0-9_.:-]*)+")
 # One line (TrueNAS removes newlines and runs `sudo -H -u root sh -c '<command> > /dev/null'`). First, without
 # waiting: the replica's lock (flock -n -E 75; held by a run still going, flock exits 75 and this run ends at once,
@@ -110,6 +126,29 @@ GUARD_TEMPLATE = (
     "$z holds -H \"$n\" | awk -F '\\t' -v t=\"$t\" '$2 == t {f = 1} END {exit !f}' || $z hold \"$t\" \"$n\" || exit 1; "
     "$z holds -H $s | awk -F '\\t' -v t=\"$t\" -v n=\"$n\" '$2 == t && $1 != n {print $1}' | "
     "while read -r h; do $z release \"$t\" \"$h\" || exit 1; done || exit 1; done")
+
+
+# One line, as the guard's (TrueNAS runs it with sh as root, stdout discarded). First the dump's lock (busy: this run
+# ends at once, exit 0; any other flock failure: stderr, exit 1), then the target pool's health (anything but ONLINE or
+# DEGRADED: skipped, exit 0, the pool's own alert says it), then the target: mounted, at /mnt/<target>, or refused.
+# Then exactly one running container of the compose service (TrueNAS names an app's project ix-<app>), or refused.
+# pg_dump runs in it as the container's POSTGRES_USER on its local socket (no password crosses the command line),
+# custom format, into <name>.dump.partial (mode 0600); only a successful run that wrote something replaces <name>.dump,
+# so a failure leaves the previous dump in place and says so on stderr (TrueNAS mails it).
+DUMP_TEMPLATE = (
+    "exec 9>@LOCK@ || exit 1; @FLOCK@ -n -E 75 9; r=$?; if [ \"$r\" -eq 75 ]; then exit 0; "
+    "elif [ \"$r\" -ne 0 ]; then echo \"dump: flock exited $r\" >&2; exit 1; fi; "
+    "h=$(@ZPOOL@ list -H -o health @POOL@) || exit 1; "
+    "case \"$h\" in ONLINE|DEGRADED) ;; *) echo \"dump skipped: @POOL@ is $h\"; exit 0;; esac; "
+    "d=/mnt/@TARGET@; m=$(@ZFS@ get -H -o value mounted,mountpoint @TARGET@ | tr '\\n' ' ') || exit 1; "
+    "[ \"$m\" = \"yes $d \" ] || { echo \"dump: @TARGET@ is not mounted at $d\" >&2; exit 1; }; "
+    "c=$(@DOCKER@ ps -q -f label=com.docker.compose.project=ix-@APP@ -f label=com.docker.compose.service=@SERVICE@) || exit 1; "
+    "[ -n \"$c\" ] && [ \"$(printf '%s\\n' \"$c\" | wc -l)\" -eq 1 ] || "
+    "{ echo \"dump: not exactly one running container of ix-@APP@ @SERVICE@\" >&2; exit 1; }; "
+    "f=\"$d/@NAME@.dump\"; umask 077; "
+    "if @DOCKER@ exec \"$c\" sh -c 'exec pg_dump -U \"$POSTGRES_USER\" -d \"$POSTGRES_DB\" -Fc' > \"$f.partial\" "
+    "&& [ -s \"$f.partial\" ]; then mv -f \"$f.partial\" \"$f\"; "
+    "else rm -f \"$f.partial\"; echo \"dump: pg_dump in ix-@APP@ @SERVICE@ failed; the previous dump is kept\" >&2; exit 1; fi")
 
 
 class Invalid(Exception):
@@ -240,11 +279,12 @@ def load(path=FILE):
         if "/" not in name or name in names:
             problems.append(f"observed {name}: a dataset path that this file does not declare")
     tasks, replications = load_tasks(document, names | set(observed), names, pools, problems)
+    dumps = load_dumps(document, datasets, replications, problems)
     if problems:
         raise Invalid("\n".join(problems))
     datasets.sort(key=lambda d: d["name"].count("/"))  # parents first, file order otherwise (the sort is stable)
     return {"pools": list(pools), "datasets": datasets, "nfs": shares, "observed": observed,
-            "snapshot_tasks": tasks, "replications": replications}
+            "snapshot_tasks": tasks, "replications": replications, "dumps": dumps}
 
 
 def lifetime(value):
@@ -285,6 +325,60 @@ def guard_job(rep):
     newest copy costs nothing while the replication is off. stdout hidden (it prints nothing), stderr mailed."""
     return {"description": GUARD_PREFIX + rep["name"], "user": "root", "command": guard_command(rep["target"]),
             "schedule": dict(GUARD_SCHEDULE), "stdout": True, "stderr": False, "enabled": True}
+
+
+def dump_command(dump):
+    """The command of a dump (DUMP_TEMPLATE); every name it holds checked again, as it is put in a shell command."""
+    if not (DUMP_NAME.fullmatch(dump["name"]) and DUMP_NAME.fullmatch(dump["app"]) and DUMP_SERVICE.fullmatch(dump["service"])
+            and DATASET_NAME.fullmatch(dump["target"])):
+        raise Invalid(f"dump {dump['name']!r}: a name, app, service or target the command cannot hold")
+    return (DUMP_TEMPLATE.replace("@LOCK@", DUMP_LOCK.replace("@NAME@", dump["name"])).replace("@FLOCK@", FLOCK)
+            .replace("@ZPOOL@", ZPOOL).replace("@POOL@", dump["target"].split("/")[0]).replace("@ZFS@", ZFS)
+            .replace("@DOCKER@", DOCKER).replace("@APP@", dump["app"]).replace("@SERVICE@", dump["service"])
+            .replace("@TARGET@", dump["target"]).replace("@NAME@", dump["name"]))
+
+
+def dump_job(dump):
+    """cronjob.create's argument for a dump: as root, stdout hidden (only a skip prints), stderr mailed."""
+    return {"description": f"{DUMP_PREFIX}{dump['name']} -> {dump['target']}", "user": "root", "command": dump_command(dump),
+            "schedule": dict(dump["schedule"]), "stdout": True, "stderr": False, "enabled": dump["enabled"]}
+
+
+def load_dumps(document, datasets, replications, problems):
+    """The file's database dumps, checked; problems are appended."""
+    dumps, names = [], set()
+    filesystems = {d["name"] for d in datasets if d["type"] == "filesystem"}
+    received = [r["target"] for r in replications]
+    for entry in document.get("dumps") or []:
+        entry = entry if isinstance(entry, dict) else {}
+        name = str(entry.get("name") or "")
+        where = f"dump {name or '(no name)'}"
+        for key in sorted(set(entry) - DUMP_FIELDS):
+            problems.append(f"{where}: not a field of a dump: {key}")
+        if not DUMP_NAME.fullmatch(name) or name in names:
+            problems.append(f"{where}: a name of lower-case letters, digits and -, once")
+        names.add(name)
+        app, service, target = str(entry.get("app") or ""), str(entry.get("service") or ""), str(entry.get("target") or "")
+        if not DUMP_NAME.fullmatch(app):
+            problems.append(f"{where}: app is the TrueNAS app's name (lower-case letters, digits and -)")
+        if not DUMP_SERVICE.fullmatch(service):
+            problems.append(f"{where}: service is the compose service of the app's PostgreSQL")
+        if target not in filesystems or not DATASET_NAME.fullmatch(target):
+            problems.append(f"{where}: target {target or '(none)'} is a filesystem this file declares")
+        elif any(target == r or target.startswith(r + "/") or r.startswith(target + "/") for r in received):
+            problems.append(f"{where}: target {target} is or holds a replica: a receive would roll its files back")
+        if not isinstance(entry.get("enabled", True), bool):
+            problems.append(f"{where}: enabled is true or false")
+        try:
+            schedule = cron(entry.get("schedule"), {}, CRON_KEYS)
+        except Invalid as error:
+            problems.append(f"{where}: {error}")
+            continue
+        if "schedule" not in entry or any(not re.fullmatch(r"[0-9]{1,2}", schedule[k]) for k in ("minute", "hour")):
+            problems.append(f"{where}: schedule gives a fixed minute and hour (one dump a day at most, its age alerted)")
+        dumps.append({"name": name, "app": app, "service": service, "target": target, "schedule": schedule,
+                      "enabled": entry.get("enabled", True) is not False})
+    return dumps
 
 
 def describe_schedule(schedule):
@@ -622,33 +716,46 @@ def plan_tasks(session, document, live):
     for name in sorted(set(by_name) - {r["name"] for r in document["replications"]}):
         for entry in by_name[name]:
             print(f"replication {name} (id {entry['id']}): on TrueNAS, not in the file (left alone)")
-    guards = {}
-    for entry in session.call("cronjob.query"):
-        if str(entry.get("description") or "").startswith(GUARD_PREFIX):
-            guards.setdefault(entry["description"], []).append(entry)
-    for rep in document["replications"]:
-        wanted, where = guard_job(rep), f"guard of replication {rep['name']}"
-        found = guards.get(wanted["description"], [])
+    crons = session.call("cronjob.query")
+    guards = [(guard_job(rep), f"guard of replication {rep['name']}",
+               f"a cron job as root every 5 minutes: a ZFS hold {GUARD_TAG} on the newest snapshot of each dataset of "
+               f"{rep['target']}, released from the older ones") for rep in document["replications"]]
+    plan_crons(crons, GUARD_PREFIX, guards, GUARD_FIELDS, actions, refusals)
+    dumps = [(dump_job(dump), f"dump {dump['name']}",
+              f"a cron job as root at {describe_schedule(dump['schedule'])}: pg_dump in the container of ix-{dump['app']} "
+              f"{dump['service']} into /mnt/{dump['target']}/{dump['name']}.dump" + ("" if dump["enabled"] else ", disabled"))
+             for dump in document["dumps"]]
+    plan_crons(crons, DUMP_PREFIX, dumps, DUMP_FIELDS_COMPARED, actions, refusals)
+    return actions, refusals
+
+
+def plan_crons(crons, prefix, wanted_jobs, compared, actions, refusals):
+    """The cron jobs whose description starts with `prefix`: each wanted one created or corrected, by its description;
+    one on TrueNAS that the file does not want is reported and left alone."""
+    present = {}
+    for entry in crons:
+        if str(entry.get("description") or "").startswith(prefix):
+            present.setdefault(entry["description"], []).append(entry)
+    for wanted, where, described in wanted_jobs:
+        found = present.get(wanted["description"], [])
         if len(found) > 1:
             refusals.append(f"{where}: {len(found)} cron jobs on TrueNAS have its description; keep one")
             continue
         if not found:
-            print(f"{where}: create, a cron job as root every 5 minutes: a ZFS hold {GUARD_TAG} on the newest snapshot "
-                  f"of each dataset of {rep['target']}, released from the older ones")
+            print(f"{where}: create, {described}")
             actions.append(("cronjob.create", wanted["description"], wanted))
             continue
         (entry,) = found
         current = {**entry, "schedule": {k: v for k, v in (entry.get("schedule") or {}).items() if k in CRON_KEYS}}
-        changes = {k: wanted[k] for k in GUARD_FIELDS if current.get(k) != wanted[k]}
+        changes = {k: wanted[k] for k in compared if current.get(k) != wanted[k]}
         print(f"{where}: " + (f"{len(changes)} to change" if changes else "no change"))
         for k, v in changes.items():
             print(f"  {k}: {current.get(k)!r} -> {v!r}")
         if changes:
             actions.append(("cronjob.update", entry["id"], changes))
-    for description in sorted(set(guards) - {guard_job(r)["description"] for r in document["replications"]}):
-        for entry in guards[description]:
+    for description in sorted(set(present) - {wanted["description"] for wanted, _, _ in wanted_jobs}):
+        for entry in present[description]:
             print(f"cron job {description!r} (id {entry['id']}): on TrueNAS, not in the file (left alone)")
-    return actions, refusals
 
 
 def plan(session, document):
@@ -791,8 +898,17 @@ def main(argv):
         except Invalid as error:
             die(str(error))
         return 0
+    if len(argv) == 2 and argv[0] == "dump-command":
+        try:
+            (dump,) = [d for d in load()["dumps"] if d["name"] == argv[1]] or [None]
+            if dump is None:
+                die(f"no dump {argv[1]!r} in {FILE.relative_to(ROOT)}")
+            print(dump_command(dump))
+        except Invalid as error:
+            die(str(error))
+        return 0
     if len(argv) != 1 or argv[0] not in commands:
-        die("usage: truenas-storage.py plan | apply | guard-command <target>")
+        die("usage: truenas-storage.py plan | apply | guard-command <target> | dump-command <name>")
     if argv[0] == "apply" and os.environ.get("TRUENAS_STORAGE_APPROVED") != "yes":
         die("read the plan first, then approve with TRUENAS_STORAGE_APPROVED=yes")
     try:

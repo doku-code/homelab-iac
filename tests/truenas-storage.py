@@ -284,11 +284,17 @@ def owners(document):
     # Every backup copy under backup-pool/backups/ written over NFS belongs to the uid its copying job runs as and that
     # the NFS export squashes every user to (nobody, 65534), mode 0700: required on each one, not merely allowed. The
     # parent has none, and neither has a replica's parent (#720): ZFS receives into it as root, nothing mounts it.
+    # A database dump's dataset (#761) is written by root on TrueNAS itself, never over NFS: root's, 0700.
     replica_parents = {r["target"].rsplit("/", 1)[0] for r in document["replications"]}
-    copies = [d for d in document["datasets"] if d["name"].startswith("backup-pool/backups/") and d["name"] not in replica_parents]
+    dumps = {d["target"] for d in document["dumps"]}
+    copies = [d for d in document["datasets"] if d["name"].startswith("backup-pool/backups/") and d["name"] not in replica_parents | dumps]
     assert copies and all(d.get("owner") == {"user": 65534, "group": 65534, "mode": 0o700} for d in copies), copies
-    assert replica_parents == {"backup-pool/backups/garage"} and "owner" not in entry(document, "backup-pool/backups/garage")
-    assert not [s for s in document["nfs"] if s["path"].startswith("/mnt/backup-pool/backups/garage")], "the replica is exported to nobody"
+    assert dumps == {"backup-pool/backups/forgejo/database-dump"}
+    assert all(entry(document, name)["owner"] == {"user": 0, "group": 0, "mode": 0o700} for name in dumps)
+    assert replica_parents == {"backup-pool/backups/garage", "backup-pool/backups/forgejo"}
+    assert not any("owner" in entry(document, name) for name in replica_parents)
+    assert not [s for s in document["nfs"] if s["path"].startswith(("/mnt/backup-pool/backups/garage", "/mnt/backup-pool/backups/forgejo"))], \
+        "the replicas and the dumps are exported to nobody"
     assert "owner" not in entry(document, "backup-pool/backups"), "the parent is never re-owned"
     assert not any("owner" in d for d in document["datasets"]
                    if not d["name"].startswith(("fast-pool/garage/", "backup-pool/backups/"))), "only where an app needs it"
@@ -300,13 +306,14 @@ def owners(document):
     # Live state: created without an owner (root:root 0755), empty.
     code, out = run(storage.cmd_plan, nas, document)
     assert code == 2 and out.count("  owner: 0:0 0755 -> 568:568 0750") == 3 and "fast-pool/garage/data: 1 to change" in out, out
-    assert "  owner: 0:0 0755 -> 65534:65534 0700" in out, out
+    assert "  owner: 0:0 0755 -> 65534:65534 0700" in out and "  owner: 0:0 0755 -> 0:0 0700" in out, out
     assert not [c for c in nas.calls if c[0] == "filesystem.stat" and "media" in c[1]], "datasets without owner are not read"
     mark = len(nas.writes())
     code, out = run(storage.cmd_apply, nas, document)
     assert code == 0 and "/mnt/fast-pool/garage/meta: owner set to 568:568 0750" in out, out
     assert [c[1]["path"] for c in nas.writes()[mark:]] == ["/mnt/backup-pool/backups/penpot-assets", "/mnt/fast-pool/garage/data",
-                                                          "/mnt/fast-pool/garage/meta", "/mnt/fast-pool/garage/metadata-snapshots"]
+                                                          "/mnt/fast-pool/garage/meta", "/mnt/fast-pool/garage/metadata-snapshots",
+                                                          "/mnt/backup-pool/backups/forgejo/database-dump"]
     assert run(storage.cmd_plan, nas, document)[0] == 0, "idempotent"
 
     # Files present and the owner already right: nothing to do, nothing refused.
@@ -331,8 +338,8 @@ def owners(document):
 
 
 def test_replication_created(nas, document):
-    """#720: what the apply sent for Garage's replication, and what keeps it safe afterwards."""
-    (rep,) = nas.replications
+    """#720: what the apply sent for Garage's replication, and what keeps it safe afterwards; #761: Forgejo's three."""
+    (rep,) = [r for r in nas.replications if r["name"] == "garage-to-backup-pool"]
     garage = {t["naming_schema"]: t["id"] for t in nas.tasks if t["dataset"] == "fast-pool/garage"}
     assert sorted(rep["periodic_snapshot_tasks"]) == sorted(garage.values()), "sent after both of Garage's tasks"
     assert rep["source_datasets"] == ["fast-pool/garage"] and rep["target_dataset"] == "backup-pool/backups/garage/fast-pool-garage"
@@ -348,13 +355,37 @@ def test_replication_created(nas, document):
     hourly = [t for t in nas.tasks if t["naming_schema"].startswith("garage-hourly")][0]
     assert hourly["recursive"] and hourly["exclude"] == [] and (hourly["lifetime_value"], hourly["lifetime_unit"]) == (48, "HOUR")
     assert (daily["lifetime_value"], daily["lifetime_unit"]) == (35, "DAY")
-    forgejo = [t for t in nas.tasks if t["naming_schema"].startswith("forgejo")]
+    forgejo = [t for t in nas.tasks if t["naming_schema"].startswith(("forgejo-hourly", "forgejo-daily"))]
     assert len(forgejo) == 6 and not any(t["recursive"] for t in forgejo)
     assert {(t["lifetime_value"], t["lifetime_unit"]) for t in forgejo} == {(48, "HOUR"), (14, "DAY")}
-    assert not [r for r in nas.replications if r["source_datasets"][0].startswith(("tank", "fast-pool/apps"))], "no Forgejo replication yet"
+    # #761: each of Forgejo's datasets alone, after its own two tasks, into a child of the 80 GiB parent; the same safe
+    # options as Garage's; 48 hours and 14 days on backup-pool.
+    sources = {"fast-pool/apps/forgejo/data": "fast-pool-apps-forgejo-data", "fast-pool/apps/forgejo/postgres":
+               "fast-pool-apps-forgejo-postgres", "tank/forgejo_repos": "tank-forgejo_repos"}
+    replicas = [r for r in nas.replications if r["name"].startswith("forgejo-")]
+    assert len(replicas) == 3 and len(nas.replications) == 4, nas.replications
+    for forgejo_rep in replicas:
+        (source,) = forgejo_rep["source_datasets"]
+        mine = {t["id"] for t in forgejo if t["dataset"] == source}
+        assert len(mine) == 2 and set(forgejo_rep["periodic_snapshot_tasks"]) == mine, "after its own dataset's two tasks only"
+        assert forgejo_rep["target_dataset"] == f"backup-pool/backups/forgejo/{sources[source]}"
+        assert {k: forgejo_rep[k] for k in ("direction", "transport", "replicate", "allow_from_scratch", "retention_policy", "readonly",
+                                            "hold_pending_snapshots", "recursive", "exclude")} == {
+            "direction": "PUSH", "transport": "LOCAL", "replicate": False, "allow_from_scratch": False, "retention_policy": "CUSTOM",
+            "readonly": "REQUIRE", "hold_pending_snapshots": True, "recursive": False, "exclude": []}, forgejo_rep
+        assert (forgejo_rep["lifetime_value"], forgejo_rep["lifetime_unit"]) == (48, "HOUR")
+        assert forgejo_rep["lifetimes"] == [{"schedule": {"minute": "30", "hour": "0", "dom": "*", "month": "*", "dow": "*"},
+                                             "lifetime_value": 14, "lifetime_unit": "DAY"}]
+    # The database dump's history: one daily snapshot task of its own dataset, after the dump (00:15), not replicated.
+    (dump_task,) = [t for t in nas.tasks if t["dataset"] == "backup-pool/backups/forgejo/database-dump"]
+    assert dump_task["schedule"]["minute"] == "45" and dump_task["schedule"]["hour"] == "0" and not dump_task["recursive"]
+    assert (dump_task["lifetime_value"], dump_task["lifetime_unit"]) == (14, "DAY")
+    assert dump_task["id"] not in {i for r in nas.replications for i in r["periodic_snapshot_tasks"]}
 
     # Its guard (comment 1968 of #720): one cron job as root every 5 minutes, its command the tool's, stderr mailed.
-    (job,) = nas.crons
+    guards = [c for c in nas.crons if c["description"].startswith(storage.GUARD_PREFIX)]
+    assert sorted(c["description"] for c in guards) == sorted(storage.GUARD_PREFIX + r["name"] for r in nas.replications)
+    (job,) = [c for c in guards if c["description"] == "homelab-iac replica guard: garage-to-backup-pool"]
     assert job["description"] == "homelab-iac replica guard: garage-to-backup-pool" and job["user"] == "root"
     assert job["command"] == storage.guard_command("backup-pool/backups/garage/fast-pool-garage") and job["enabled"]
     assert job["schedule"] == {"minute": "*/5", "hour": "*", "dom": "*", "month": "*", "dow": "*"}
@@ -364,19 +395,20 @@ def test_replication_created(nas, document):
     code, out = run(storage.cmd_plan, nas, document)
     assert code == 2 and "guard of replication garage-to-backup-pool: 3 to change" in out and "  enabled: False -> True" in out, out
     assert run(storage.cmd_apply, nas, document)[0] == 0
-    assert nas.crons[0]["enabled"] and nas.crons[0]["command"] == storage.guard_command(rep["target_dataset"])
+    assert job["enabled"] and job["command"] == storage.guard_command(rep["target_dataset"])
     assert nas.writes()[-1][0] == "cronjob.update" and set(nas.writes()[-1][2]) == {"enabled", "command", "schedule"}
     # Another guard (a scratch test's) is reported and left alone; two of one description are refused.
-    nas.crons.append({**copy.deepcopy(nas.crons[0]), "id": 399, "description": "homelab-iac replica guard: scratch"})
+    before = len(nas.crons)
+    nas.crons.append({**copy.deepcopy(job), "id": 399, "description": "homelab-iac replica guard: scratch"})
     nas.crons.append({"id": 398, "description": "a job of the operator's", "user": "root", "command": "true",
                       "schedule": dict(storage.GUARD_SCHEDULE), "stdout": True, "stderr": False, "enabled": True})
     code, out = run(storage.cmd_plan, nas, document)
     assert code == 0 and "cron job 'homelab-iac replica guard: scratch' (id 399): on TrueNAS, not in the file (left alone)" in out, out
     assert "operator" not in out, "cron jobs other than guards are not the file's business"
-    nas.crons.append({**copy.deepcopy(nas.crons[0]), "id": 397})
+    nas.crons.append({**copy.deepcopy(job), "id": 397})
     code, out = run(storage.cmd_plan, nas, document)
     assert code == 1 and "REFUSED guard of replication garage-to-backup-pool: 2 cron jobs on TrueNAS have its description" in out, out
-    del nas.crons[1:]
+    del nas.crons[before:]
 
     # Somebody loosens the replication on TrueNAS: the plan shows each unsafe value and the apply puts back the safe one.
     rep.update(allow_from_scratch=True, retention_policy="SOURCE", readonly="IGNORE", hold_pending_snapshots=False)
@@ -690,6 +722,128 @@ def test_guard_scenarios():
         raise AssertionError(f"{bad!r} accepted")
 
 
+def test_dump_declarations():
+    """#761: the file's dumps refused before any connection when they could not be put in a command safely, or would
+    write where a receive rolls back; the cron job created, corrected and never deleted, another reported."""
+    (dump,) = storage.load()["dumps"]
+    assert dump == {"name": "forgejo", "app": "forgejo", "service": "postgres", "target": "backup-pool/backups/forgejo/database-dump",
+                    "schedule": {"minute": "15", "hour": "0", "dom": "*", "month": "*", "dow": "*"}, "enabled": True}, dump
+
+    def change(**values):
+        return lambda d: d["dumps"][0].update(values)
+    invalid(change(service="postgres; rm -rf /"), "dump forgejo: service is the compose service of the app's PostgreSQL")
+    invalid(change(app="Forgejo"), "dump forgejo: app is the TrueNAS app's name")
+    invalid(change(name="forgejo dump"), "dump forgejo dump: a name of lower-case letters, digits and -, once")
+    invalid(change(target="backup-pool/backups/forgejo/elsewhere"), "target backup-pool/backups/forgejo/elsewhere is a filesystem this file declares")
+    invalid(change(target="backup-pool/pbs-datastore"), "target backup-pool/pbs-datastore is a filesystem this file declares")
+    invalid(change(target="backup-pool/backups/garage"), "target backup-pool/backups/garage is or holds a replica")
+    invalid(change(schedule={"minute": "*/5"}), "schedule gives a fixed minute and hour")
+    invalid(change(user="nobody"), "dump forgejo: not a field of a dump: user")
+    invalid(lambda d: d["dumps"].append(dict(d["dumps"][0])), "a name of lower-case letters, digits and -, once")
+    nas = live()
+    document = storage.load()
+    (job,) = [c for c in nas.crons if c["description"].startswith(storage.DUMP_PREFIX)]
+    assert job["description"] == "homelab-iac database dump: forgejo -> backup-pool/backups/forgejo/database-dump"
+    assert job["user"] == "root" and job["enabled"] and (job["stdout"], job["stderr"]) == (True, False), "stderr mailed"
+    assert job["command"] == storage.dump_command(dump) and job["schedule"] == {"minute": "15", "hour": "0", "dom": "*", "month": "*", "dow": "*"}
+    assert run(storage.cmd_plan, nas, document)[0] == 0
+    job.update(enabled=False, command="true")
+    code, out = run(storage.cmd_plan, nas, document)
+    assert code == 2 and "dump forgejo: 2 to change" in out and "  enabled: False -> True" in out, out
+    assert run(storage.cmd_apply, nas, document)[0] == 0 and job["enabled"] and job["command"] == storage.dump_command(dump)
+    nas.crons.append({**copy.deepcopy(job), "id": 499, "description": storage.DUMP_PREFIX + "old -> backup-pool/backups"})
+    code, out = run(storage.cmd_plan, nas, document)
+    assert code == 0 and f"cron job '{storage.DUMP_PREFIX}old -> backup-pool/backups' (id 499): on TrueNAS, not in the file (left alone)" in out, out
+    nas.crons.append({**copy.deepcopy(job), "id": 498})
+    code, out = run(storage.cmd_plan, nas, document)
+    assert code == 1 and "REFUSED dump forgejo: 2 cron jobs on TrueNAS have its description" in out, out
+    # The command names only what the file says, nothing a shell would expand from the file.
+    command = storage.dump_command(dump)
+    assert "label=com.docker.compose.project=ix-forgejo -f label=com.docker.compose.service=postgres" in command
+    assert command.count("/mnt/backup-pool/backups/forgejo/database-dump") == 1 and "pg_dump -U \"$POSTGRES_USER\" -d \"$POSTGRES_DB\" -Fc" in command
+    assert "PGPASSWORD" not in command and "password" not in command.lower(), "no credential on the command line"
+    cli = subprocess.run([sys.executable, str(ROOT / "scripts/truenas-storage.py"), "dump-command", "forgejo"], capture_output=True, text=True)
+    assert cli.returncode == 0 and cli.stdout.strip() == command, cli
+
+
+def test_dump_scenarios():
+    """#761: the dump's real command (sh -c, stdout discarded, as TrueNAS runs it) against fakes for flock, zpool, zfs and
+    docker: the dump replaces the file only after a successful pg_dump that wrote something; every failure keeps the
+    previous dump, removes the partial one and says why on stderr; a busy lock or an unavailable pool ends quietly."""
+    (dump,) = storage.load()["dumps"]
+    with tempfile.TemporaryDirectory() as directory:
+        work = Path(directory)
+        target = work / "mnt" / dump["target"]
+        target.mkdir(parents=True)
+        state = work / "state"
+
+        def fake(name, body):
+            path = work / name
+            path.write_text("#!/bin/sh\n" + body)
+            path.chmod(0o755)
+            return str(path)
+        zpool = fake("zpool", 'test "$*" = "list -H -o health backup-pool" || exit 9; cat "$FAKE/health"\n')
+        zfs = fake("zfs", 'test "$*" = "get -H -o value mounted,mountpoint backup-pool/backups/forgejo/database-dump" || exit 9; cat "$FAKE/mounted"\n')
+        docker = fake("docker", 'case "$1" in\n'
+                      ' ps) test "$*" = "ps -q -f label=com.docker.compose.project=ix-forgejo -f label=com.docker.compose.service=postgres" || exit 9; cat "$FAKE/containers";;\n'
+                      ' exec) test "$2" = c1 && test "$3" = sh && test "$4" = -c || exit 9; echo "$5" > "$FAKE/script"; cat "$FAKE/dump"; exit "$(cat "$FAKE/rc")";;\n'
+                      ' *) exit 9;;\nesac\n')
+        flock = shutil.which("flock") or FakeZFS(directory).stand_in_flock()
+        lock = work / "dump.lock"
+        command = storage.dump_command(dump)
+        for original, replacement in ((storage.DUMP_LOCK.replace("@NAME@", "forgejo"), str(lock)), (storage.FLOCK, str(flock)),
+                                      (storage.ZPOOL, zpool), (storage.ZFS, zfs), (storage.DOCKER, docker),
+                                      ("/mnt/" + dump["target"], str(target))):
+            assert original in command, original
+            command = command.replace(original, replacement)
+
+        def setup(health="ONLINE", mounted=None, containers="c1\n", dump_bytes="PGDMP-new", rc=0):
+            state.mkdir(exist_ok=True)
+            (state / "health").write_text(health + "\n")
+            (state / "mounted").write_text(mounted if mounted is not None else f"yes\n{target}\n")
+            (state / "containers").write_text(containers)
+            (state / "dump").write_text(dump_bytes)
+            (state / "rc").write_text(str(rc))
+
+        def go():
+            result = subprocess.run(["sh", "-c", command + " > /dev/null"], env={**os.environ, "FAKE": str(state)},
+                                    capture_output=True, text=True)
+            return result.returncode, result.stderr
+        final, partial = target / "forgejo.dump", target / "forgejo.dump.partial"
+        setup()
+        assert go() == (0, "") and final.read_text() == "PGDMP-new" and not partial.exists()
+        assert final.stat().st_mode & 0o777 == 0o600, oct(final.stat().st_mode)
+        assert (state / "script").read_text().strip() == 'exec pg_dump -U "$POSTGRES_USER" -d "$POSTGRES_DB" -Fc', "expanded in the container"
+        for kwargs, message in (({"rc": 1, "dump_bytes": "PGDMP-trunc"}, "dump: pg_dump in ix-forgejo postgres failed; the previous dump is kept"),
+                                ({"dump_bytes": ""}, "dump: pg_dump in ix-forgejo postgres failed; the previous dump is kept"),
+                                ({"containers": ""}, "dump: not exactly one running container of ix-forgejo postgres"),
+                                ({"containers": "c1\nc2\n"}, "dump: not exactly one running container of ix-forgejo postgres"),
+                                ({"mounted": f"no\n{target}\n"}, "is not mounted at"),
+                                ({"mounted": "yes\n/mnt/elsewhere\n"}, "is not mounted at")):
+            setup(**kwargs)
+            code, err = go()
+            assert code == 1 and message in err, (kwargs, code, err)
+            assert final.read_text() == "PGDMP-new" and not partial.exists(), kwargs
+        # The pool unavailable: skipped quietly (TrueNASPoolUnhealthy says it), nothing touched; unreadable: a failure.
+        setup(health="SUSPENDED", dump_bytes="PGDMP-other")
+        assert go() == (0, "") and final.read_text() == "PGDMP-new"
+        (state / "health").write_text("")
+        Path(zpool).write_text("#!/bin/sh\nexit 1\n")
+        assert go()[0] == 1 and final.read_text() == "PGDMP-new"
+        Path(zpool).write_text('#!/bin/sh\ncat "$FAKE/health"\n')
+        # A run still going holds the lock: the next one ends at once, exit 0, nothing touched.
+        setup(dump_bytes="PGDMP-other")
+        holder = subprocess.Popen(["sh", "-c", f"exec 9>{lock}; {flock} -n 9 && exec sleep 5"])
+        try:
+            import time
+            time.sleep(0.5)
+            assert go() == (0, "") and final.read_text() == "PGDMP-new", "a busy lock: quiet, the dump untouched"
+        finally:
+            holder.kill()
+            holder.wait()
+        assert go() == (0, "") and final.read_text() == "PGDMP-other", "the lock free again: the next run dumps"
+
+
 def test_task_declarations():
     """#720: the file's snapshot tasks and replications refused before any connection when unsafe or incoherent."""
     def rep(change):
@@ -818,25 +972,33 @@ def main():
     # operator's decision of 2026-12-21, #726; it was two thirds when the pool held only PBS's zvol and the media, and it
     # is not raised further without another decision). What the figures are: the disk is 1 TB (931 GiB), the pool's
     # usable ZFS capacity 899 GiB; promised = reservations (PBS's 500 GiB zvol, 502 GiB with its metadata) plus quotas
-    # (media 25 GiB, Penpot's copy 25 GiB, Garage's replica 25 GiB: the operator's modified option A on #743) = 575 GiB
-    # by this file's count, 577 GiB on the pool: 64 %; actually written: 3 GiB before the replica. A quota is a
-    # ceiling, not consumption. A quarter (225 GiB) stays unpromised; Forgejo's copy (80 GiB) and the configuration copy
-    # (8 GiB) come with their implementations and must still fit under the ceiling then (667 GiB, 74.2 %): the operator's
-    # target budget of 2026-12-22 (#757), checked below against the file's quotas.
-    # The restore exercise's parent (scripts/garage-restore.py, PARENT_QUOTA) exists only while it runs, outside this
-    # file; it counts all the same: 575 + 2 = 577 GiB, 64.2 % (579 GiB on the pool, 64.4 %).
-    restore_spec = importlib.util.spec_from_file_location("garage_restore", ROOT / "scripts/garage-restore.py")
-    restore = importlib.util.module_from_spec(restore_spec)
-    restore_spec.loader.exec_module(restore)
-    assert restore.PARENT_QUOTA == 2 * GiB and restore.PARENT.startswith("backup-pool/")
-    assert promised("backup-pool") == 575 * GiB and promised("backup-pool") + restore.PARENT_QUOTA <= 0.75 * 899 * GiB, "a quarter of backup-pool stays unpromised"
-    assert promised("backup-pool") + restore.PARENT_QUOTA + (80 + 8) * GiB <= 0.75 * 899 * GiB, "#743's Forgejo and configuration copies still fit"
+    # (media 25 GiB, Penpot's copy 25 GiB, Garage's replica 25 GiB, Forgejo's copy 80 GiB: the operator's modified option
+    # A on #743, Forgejo's with #761) = 655 GiB by this file's count, 657 GiB on the pool: 73 %. A quota is a ceiling,
+    # not consumption. The configuration copy (8 GiB) comes with its implementation and must still fit under the ceiling
+    # then: the operator's target budget of 2026-12-22 (#757), checked below against the file's quotas.
+    # The restore exercises' parents (scripts/garage-restore.py and scripts/forgejo-restore.py, PARENT_QUOTA) exist only
+    # while each runs, outside this file; they count all the same: 655 + 2 + 4 = 661 GiB, 73.5 % (663 GiB on the pool).
+    restores = []
+    for name in ("garage-restore", "forgejo-restore"):
+        restore_spec = importlib.util.spec_from_file_location(name.replace("-", "_"), ROOT / f"scripts/{name}.py")
+        restore = importlib.util.module_from_spec(restore_spec)
+        restore_spec.loader.exec_module(restore)
+        assert restore.PARENT.startswith("backup-pool/") and restore.PARENT not in {d["name"] for d in document["datasets"]}
+        restores.append(restore.PARENT_QUOTA)
+    assert restores == [2 * GiB, 4 * GiB], restores
+    exercises = sum(restores)
+    assert promised("backup-pool") == 655 * GiB and promised("backup-pool") + exercises <= 0.75 * 899 * GiB, "a quarter of backup-pool stays unpromised"
+    assert promised("backup-pool") + exercises + 8 * GiB <= 0.75 * 899 * GiB, "#743's configuration copy still fits"
     # #757: the target budget (docs/architecture/backup-and-recovery.md, "Storage policy"), reservations and quotas apart.
     budget = {"backup-pool/pbs-datastore": 501.96, "backup-pool/media": 25, "backup-pool/backups/penpot-assets": 25,
-              "backup-pool/backups/garage": 25, "forgejo copy (planned)": 80, "configuration copy (planned)": 8}
-    assert round(sum(budget.values()), 2) == 664.96 and sum(budget.values()) + restore.PARENT_QUOTA / GiB <= 0.75 * 899, budget
+              "backup-pool/backups/garage": 25, "backup-pool/backups/forgejo": 80, "configuration copy (planned)": 8}
+    assert round(sum(budget.values()), 2) == 664.96 and sum(budget.values()) + exercises / GiB <= 0.75 * 899, budget
     declared = {n: v for n, v in budget.items() if n.startswith("backup-pool/")}
-    assert set(declared) == {d["name"] for d in document["datasets"] if d["name"].startswith("backup-pool/") and d["name"] != "backup-pool/backups"}, \
+    # A dataset under a budgeted one (Forgejo's database dumps) is inside that one's quota and has no line of its own.
+    inside = {d["name"] for d in document["datasets"] if any(d["name"].startswith(n + "/") for n in declared)}
+    assert inside == {"backup-pool/backups/forgejo/database-dump"} and all("quota" not in entry(document, n) for n in inside), inside
+    assert set(declared) == {d["name"] for d in document["datasets"] if d["name"].startswith("backup-pool/")
+                             and d["name"] != "backup-pool/backups" and d["name"] not in inside}, \
         "every dataset the file declares on backup-pool has its line in the budget"
     for name, gib in declared.items():
         size = entry(document, name).get("volsize") or entry(document, name)["quota"]
@@ -844,7 +1006,8 @@ def main():
     policy = (ROOT / "docs/architecture/backup-and-recovery.md").read_text().split("### Storage policy", 1)[1].split("\n### ", 1)[0]
     assert "**664.96**" in policy and "| 501.96 | reservation, never reduced |" in policy, "the budget the document states"
     header_text = (ROOT / "services/truenas/storage.yaml").read_text()
-    assert "500 + 25 + 25 + 25 = 575 GiB" in header_text and "575 + 2 = 577 GiB" in header_text, "the file's own arithmetic counts the exercise's parent"
+    assert "500 + 25 + 25 + 25 + 80 = 655 GiB" in header_text and "655 + 6 = 661 GiB" in header_text, "the file's own arithmetic counts the exercises' parents"
+    assert entry(document, "backup-pool/backups/forgejo")["quota"] == 80 * GiB, "#743: Forgejo's copy 80 GiB"
     assert entry(document, "backup-pool/backups/garage")["quota"] == 25 * GiB, "#743: Garage's replica 25 GiB"
     copy = entry(document, "backup-pool/backups/penpot-assets")
     assert copy["quota"] == 25 * GiB and copy["owner"] == {"user": 65534, "group": 65534, "mode": 0o700}, copy
@@ -871,7 +1034,7 @@ def main():
     assert "apps-pool" not in out
     assert "fast-pool/apps: on TrueNAS, not in the file (left alone, with 3 below it)" in out and "fast-pool/apps/forgejo:" not in out
     assert "nfs /mnt/tank/plex_media: on TrueNAS, not in the file (left alone)" in out and "\ntank/plex_media:" not in out
-    assert "backup-pool: the file reserves or caps 575.0 GiB of 899.0 GiB (64 %)" in out, out
+    assert "backup-pool: the file reserves or caps 655.0 GiB of 899.0 GiB (73 %)" in out, out
     assert "fast-pool: the file reserves or caps 163.0 GiB of 928.0 GiB (18 %)" in out, out
     assert "app-pool: the file reserves or caps 32.0 GiB of 360.0 GiB (9 %)" in out, out
 
@@ -886,20 +1049,26 @@ def main():
             return f"task {data['dataset']} {data['naming_schema'].split('-%')[0]}"
         if method == "replication.create":
             return f"replication {data['name']}"
+        if method == "cronjob.create" and data["description"].startswith(storage.DUMP_PREFIX):
+            return f"dump {data['description'].split(': ', 1)[1]}"
         if method == "cronjob.create":
             return f"guard {data['description'].split(': ', 1)[1]}"
         return data["path"]
     created = [written(call) for call in nas.writes()]
     tasks = [f"task {d} {kind}" for d, kind in (("fast-pool/garage", "garage-hourly"), ("fast-pool/garage", "garage-daily"))] + [
         f"task {d} forgejo-{kind}" for d in ("fast-pool/apps/forgejo/data", "fast-pool/apps/forgejo/postgres", "tank/forgejo_repos")
-        for kind in ("hourly", "daily")]
+        for kind in ("hourly", "daily")] + ["task backup-pool/backups/forgejo/database-dump forgejo-dump-daily"]
+    forgejo = [f"forgejo-{d}-to-backup-pool" for d in ("data", "postgres", "repos")]
     assert created == ["backup-pool/pbs-datastore", "backup-pool/media", "backup-pool/backups", "fast-pool/garage", "fast-pool/vms",
-                       "app-pool/vms", "backup-pool/backups/penpot-assets", "backup-pool/backups/garage", "fast-pool/garage/data",
-                       "fast-pool/garage/meta", "fast-pool/garage/metadata-snapshots", "fast-pool/vms/pbs-os", "app-pool/vms/pbs-os",
+                       "app-pool/vms", "backup-pool/backups/penpot-assets", "backup-pool/backups/forgejo", "backup-pool/backups/garage",
+                       "fast-pool/garage/data", "fast-pool/garage/meta", "fast-pool/garage/metadata-snapshots", "fast-pool/vms/pbs-os",
+                       "app-pool/vms/pbs-os", "backup-pool/backups/forgejo/database-dump",
                        "/mnt/backup-pool/backups/penpot-assets", "/mnt/fast-pool/garage/data", "/mnt/fast-pool/garage/meta",
-                       "/mnt/fast-pool/garage/metadata-snapshots",
+                       "/mnt/fast-pool/garage/metadata-snapshots", "/mnt/backup-pool/backups/forgejo/database-dump",
                        "/mnt/backup-pool/media", "/mnt/backup-pool/backups/penpot-assets"] + tasks + [
-                       "replication garage-to-backup-pool", "guard garage-to-backup-pool"], created
+                       "replication garage-to-backup-pool"] + [f"replication {r}" for r in forgejo] + [
+                       "guard garage-to-backup-pool"] + [f"guard {r}" for r in forgejo] + [
+                       "dump forgejo -> backup-pool/backups/forgejo/database-dump"], created
     volume = nas.writes()[0][1]
     assert volume == {"name": "backup-pool/pbs-datastore", "type": "VOLUME", "volsize": 500 * GiB, "volblocksize": "64K",
                       "sparse": False, "compression": "LZ4", "comments": entry(document, "backup-pool/pbs-datastore")["comments"]}, volume
@@ -909,7 +1078,8 @@ def main():
     assert [c[1] for c in nas.writes() if c[0] == "filesystem.setperm"] == [
         {"path": "/mnt/backup-pool/backups/penpot-assets", "uid": 65534, "gid": 65534, "mode": "700", "options": SETPERM_OPTIONS}] + [
         {"path": f"/mnt/fast-pool/garage/{d}", "uid": 568, "gid": 568, "mode": "750", "options": SETPERM_OPTIONS}
-        for d in ("data", "meta", "metadata-snapshots")]
+        for d in ("data", "meta", "metadata-snapshots")] + [
+        {"path": "/mnt/backup-pool/backups/forgejo/database-dump", "uid": 0, "gid": 0, "mode": "700", "options": SETPERM_OPTIONS}]
     test_replication_created(nas, document)
     assert "  owner: set to 568:568 0750 after creation" in out
     assert out.count("-- read again from TrueNAS --") == 1 and out.split("-- read again from TrueNAS --")[1].count("to change") == 0
@@ -1121,11 +1291,20 @@ def main():
                 return nas.call(method, [], {"extra": {"flat": True}})
             if method == "pool.query":
                 return [{**pool, "status": "ONLINE", "size": 0} for pool in nas.call(method)]
+            if method == "cronjob.query":
+                return nas.call(method)
+            if method == "filesystem.listdir":
+                (directory, filters) = params
+                assert filters == [["name", "=", "forgejo.dump"]], params
+                return [{"name": n} for n in dump_files if n.startswith(directory + "/") and n.rsplit("/", 1)[1] == filters[0][2]]
+            if method == "filesystem.stat":
+                return dump_files[params[0]]
             return answers[method]
 
         def close(self):
             pass
 
+    dump_files = {}
     exporter.connect = Read
     queried = []
     # The replica and its child, as pool.dataset.query lists them (the fake NAS holds only the file's datasets); the
@@ -1150,7 +1329,7 @@ def main():
         "fast-pool/garage/data", "fast-pool/garage/meta", "fast-pool/garage/metadata-snapshots"}
     assert 'truenas_dataset_available_bytes{dataset="backup-pool"} ' + str(float(899 * GiB)) in lines
     assert {line.split('"')[1] for line in lines if line.startswith("truenas_dataset_quota_bytes")} == {
-        "backup-pool/backups/penpot-assets", "backup-pool/backups/garage", "backup-pool/media"}, (
+        "backup-pool/backups/penpot-assets", "backup-pool/backups/garage", "backup-pool/backups/forgejo", "backup-pool/media"}, (
         "only datasets with a quota: Garage's live datasets have a refquota, watched by GarageAlmostFull")
     assert not any('"apps-pool/apps/forgejo"' in line for line in lines), "deeper datasets without a quota stay out"
     # #720: per task the newest snapshot of its own schema (not a manual one, not the other task's), its period and
@@ -1245,6 +1424,32 @@ def main():
     lines = [line for line in exporter.collect() if not line.startswith("#")]
     assert 'truenas_replication_failed{name="garage-to-backup-pool"} 1.0' in lines
     assert f'truenas_replication_last_success_timestamp_seconds{{name="garage-to-backup-pool"}} {float(hour + 120)}' in lines
+    # #761: the database dump, found by its cron job's description; no file yet: 0; then its time and size.
+    assert exporter.DUMP_PREFIX == storage.DUMP_PREFIX, "the exporter finds the jobs the tool writes"
+    where = 'name="forgejo",target="backup-pool/backups/forgejo/database-dump"'
+    assert "truenas_database_dump_collect_success 1.0" in lines and f"truenas_database_dump_enabled{{{where}}} 1.0" in lines, lines
+    assert f"truenas_database_dump_last_write_timestamp_seconds{{{where}}} 0.0" in lines and f"truenas_database_dump_bytes{{{where}}} 0.0" in lines
+    dump_files["/mnt/backup-pool/backups/forgejo/database-dump/forgejo.dump"] = {"mtime": float(hour - 600), "size": 5 * 1024 ** 2}
+    dump_files["/mnt/backup-pool/backups/forgejo/database-dump/other.dump"] = {"mtime": 1.0, "size": 1}
+    lines = [line for line in exporter.collect() if not line.startswith("#")]
+    assert f"truenas_database_dump_last_write_timestamp_seconds{{{where}}} {float(hour - 600)}" in lines, lines
+    assert f"truenas_database_dump_bytes{{{where}}} {float(5 * 1024 ** 2)}" in lines
+    assert sum(l.startswith("truenas_database_dump_bytes") for l in lines) == 1, "one series per declared dump"
+    # A failed read costs the dump's series only.
+    def unreadable(self, method, *params):
+        if method == "filesystem.stat":
+            raise RuntimeError("filesystem.stat: synthetic")
+        return original(self, method, *params)
+    Read.call = unreadable
+    lines = [line for line in exporter.collect() if not line.startswith("#")]
+    assert "truenas_database_dump_collect_success 0.0" in lines and "truenas_protection_collect_success 1.0" in lines
+    assert not any(l.startswith("truenas_database_dump_bytes") for l in lines)
+    Read.call = original
+    test_dump_declarations()
+    test_dump_scenarios()
+    print("PASS: Forgejo's copy (#761): an 80 GiB parent, three replications after its own snapshot tasks, the daily "
+          "database dump (a cron job created and corrected, never deleted, its command run on fakes through its failure "
+          "paths), the dump's age and size exported")
     print("PASS: allocation as decided, plan, create, update, idempotent re-read; shrink, quota below usage, block size,"
           " type, unknown pool, orphan and duplicate share refused before any write; nothing deleted; apply gated;"
           " used and quota exported for every dataset with a quota; owner set on empty datasets only, never recursively;"

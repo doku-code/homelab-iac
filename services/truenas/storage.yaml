@@ -25,8 +25,9 @@
 #                copies. It was SUSPENDED after an I/O fault on 2026-12-06 (cleared, scrub clean): it may fail again.
 # Garage's old datasets on backup-pool (backup-pool/garage{,/data,/meta}, left behind by the move to fast-pool on
 # 2026-12-06) were deleted by the operator on 2026-12-07. Garage's copy on backup-pool is the replication declared
-# below (#720, decision #737): a backup once it is applied and its restore exercise has passed, not before. Forgejo
-# has snapshots on its own disks only (#738). apps-pool, the previous home of the apps and of the PBS system
+# below (#720, decision #737): a backup once it is applied and its restore exercise has passed, not before. Forgejo's
+# copy is the three replications and the daily database dump declared below (#761, decisions #738 and #743): a backup
+# once applied and its restore exercise (make forgejo-restore-exercise) has passed, not before. apps-pool, the previous home of the apps and of the PBS system
 # disk, was destroyed on 2026-12-06 with the operator's go (its SSD is the boot pool since 2026-12-07).
 #
 # Sizes: a number of bytes or a string with a binary unit (KiB, MiB, GiB, TiB); block sizes as TrueNAS writes them
@@ -39,14 +40,14 @@
 pools: [app-pool, backup-pool, fast-pool]
 
 datasets:
-  # backup-pool (899 GiB usable): 500 + 25 + 25 + 25 = 575 GiB promised by this file (the operator's modified option A
-  # on #743, 2026-12-22: PBS's zvol 500, fully reserved; quotas media 25, Penpot's copy 25, Garage's replica 25), plus
-  # the restore exercise's parent backup-pool/garage-restore (2 GiB quota, only while make garage-restore-exercise
-  # runs; not declared here): 575 + 2 = 577 GiB (64.2 %, under the 75 % ceiling of #726, 674 GiB; 579 GiB on the pool
-  # with PBS's zvol metadata, 64.4 %: a margin of 95 GiB to the ceiling). Not the final budget: the operator's target of
-  # 2026-12-22 (#757) adds Forgejo's copy (80 GiB) and the configuration copy (8 GiB) with their implementations, not
-  # before: 664.96 GiB with PBS's zvol metadata (667 GiB while the exercise runs, 74.2 %). Durable backups land here (storage policy, docs/architecture/backup-and-recovery.md):
-  # one dataset per copied service under backup-pool/backups.
+  # backup-pool (899 GiB usable): 500 + 25 + 25 + 25 + 80 = 655 GiB promised by this file (the operator's modified
+  # option A on #743, 2026-12-22: PBS's zvol 500, fully reserved; quotas media 25, Penpot's copy 25, Garage's replica 25,
+  # Forgejo's copy 80, #761), plus the restore exercises' parents, each only while its exercise runs and not declared
+  # here: backup-pool/garage-restore (2 GiB) and backup-pool/forgejo-restore (4 GiB): 655 + 6 = 661 GiB (73.5 %, under
+  # the 75 % ceiling of #726, 674 GiB; 663 GiB on the pool with PBS's zvol metadata, 73.7 %). The configuration copy
+  # (8 GiB) of the operator's target of 2026-12-22 (#757) comes with its implementation: 664.96 GiB with PBS's zvol
+  # metadata, 670.96 GiB while both exercises run (74.6 %). Durable backups land here (storage policy,
+  # docs/architecture/backup-and-recovery.md): one dataset per copied service under backup-pool/backups.
   - name: backup-pool/pbs-datastore
     type: volume
     volsize: 500GiB
@@ -87,6 +88,27 @@ datasets:
     compression: LZ4
     comments: Copy of Penpot's assets bucket (#685)
     owner: {user: 65534, group: 65534, mode: "0700"}   # nobody:nogroup, the share's mapall and the job's uid
+
+  # Forgejo's copy (#761; 80 GiB, the operator's decisions on #738 and #743: complete, oss-archive included). The
+  # replications forgejo-*-to-backup-pool below receive the app's two datasets and the repositories into children of
+  # this parent, which they create; it holds the quota over the three replicas, their snapshots and the database dumps
+  # (database-dump below), so a receive never rewrites it. TrueNASQuotaFilling warns at 80 % (64 GiB). What each class
+  # costs and the room it leaves: docs/guides/forgejo-backup.md, "Budget".
+  - name: backup-pool/backups/forgejo
+    type: filesystem
+    quota: 80GiB
+    compression: LZ4
+    comments: Forgejo's replicas and database dumps (#761)
+
+  # The daily logical dump of Forgejo's database (dumps: forgejo, below): one file, forgejo.dump, replaced whole each
+  # night; its history is this dataset's own snapshots (forgejo-dump-daily, 14 days). On backup-pool already: it is
+  # not replicated. Under the parent's quota, without one of its own.
+  - name: backup-pool/backups/forgejo/database-dump
+    type: filesystem
+    recordsize: 1M             # one large file, written once and read whole
+    compression: LZ4           # pg_dump's custom format is compressed already; LZ4 gives up early on it
+    comments: Daily pg_dump of Forgejo's database (#761)
+    owner: {user: 0, group: 0, mode: "0700"}   # written by root on TrueNAS; the dump holds password hashes and tokens
 
   # Garage's replica (#720; 25 GiB, the operator's decision on #743: the PostgreSQL repository grew 0.33 GiB a day). The
   # replication garage-to-backup-pool below receives fast-pool/garage into the child fast-pool-garage, which it
@@ -223,15 +245,17 @@ snapshot_tasks:
     naming_schema: garage-daily-%Y-%m-%d_%H-%M
     schedule: {minute: "30", hour: "0"}      # not on the hour: never at the same minute as the hourly one
     lifetime: 35d
-  # Forgejo (the immediate part of #738): snapshots on the same disks, no replication yet (its room is not decided).
-  # Each dataset alone: the repositories (tank) and the database (fast-pool) are on two pools, so they are not one
-  # instant (a push between the two snapshots is in one only).
+  # Forgejo (#738, #761): snapshots on the same disks, sent to backup-pool by the replications below. Each dataset
+  # alone: the repositories (tank) and the database (fast-pool) are on two pools, so they are not one instant (a push
+  # between the two snapshots is in one only; the restore exercise checks the database against the repositories).
   - {dataset: fast-pool/apps/forgejo/data, recursive: false, naming_schema: forgejo-hourly-%Y-%m-%d_%H-%M, schedule: {minute: "0", hour: "*"}, lifetime: 48h}
   - {dataset: fast-pool/apps/forgejo/data, recursive: false, naming_schema: forgejo-daily-%Y-%m-%d_%H-%M, schedule: {minute: "30", hour: "0"}, lifetime: 14d}
   - {dataset: fast-pool/apps/forgejo/postgres, recursive: false, naming_schema: forgejo-hourly-%Y-%m-%d_%H-%M, schedule: {minute: "0", hour: "*"}, lifetime: 48h}
   - {dataset: fast-pool/apps/forgejo/postgres, recursive: false, naming_schema: forgejo-daily-%Y-%m-%d_%H-%M, schedule: {minute: "30", hour: "0"}, lifetime: 14d}
   - {dataset: tank/forgejo_repos, recursive: false, naming_schema: forgejo-hourly-%Y-%m-%d_%H-%M, schedule: {minute: "0", hour: "*"}, lifetime: 48h}
   - {dataset: tank/forgejo_repos, recursive: false, naming_schema: forgejo-daily-%Y-%m-%d_%H-%M, schedule: {minute: "30", hour: "0"}, lifetime: 14d}
+  # The database dump's history (#761): the dump runs at 00:15 (dumps, below); the snapshot at 00:45 keeps that night's file.
+  - {dataset: backup-pool/backups/forgejo/database-dump, recursive: false, naming_schema: forgejo-dump-daily-%Y-%m-%d_%H-%M, schedule: {minute: "45", hour: "0"}, lifetime: 14d}
 
 # Local replication tasks (#720), by name. Each runs after the snapshot tasks it names and sends their snapshots
 # incrementally. Fixed by the tool, never written here: a local push (never a full -R stream), never from scratch,
@@ -257,3 +281,49 @@ replications:
     lifetime: 48h
     lifetimes:
       - {schedule: {minute: "30", hour: "0"}, lifetime: 35d}   # the daily snapshots: 35 days on backup-pool
+  # Forgejo (#761): each of its three datasets alone, after its own two snapshot tasks; on backup-pool the hourly
+  # snapshots are kept 48 hours and the daily ones 14 days, as on the source. Retention is per dataset, not per class:
+  # every repository class (original, private, forks, mirrors, oss-archive) is in tank/forgejo_repos, and every file
+  # class (LFS, attachments, release assets, packages, avatars, app.ini, the SSH host keys) in the app's data, so they
+  # share these figures until a layout splits them (docs/guides/forgejo-backup.md, "Retention").
+  - name: forgejo-data-to-backup-pool
+    source: fast-pool/apps/forgejo/data
+    target: backup-pool/backups/forgejo/fast-pool-apps-forgejo-data
+    recursive: false
+    snapshot_tasks: [forgejo-hourly-%Y-%m-%d_%H-%M, forgejo-daily-%Y-%m-%d_%H-%M]
+    lifetime: 48h
+    lifetimes:
+      - {schedule: {minute: "30", hour: "0"}, lifetime: 14d}
+  - name: forgejo-postgres-to-backup-pool
+    source: fast-pool/apps/forgejo/postgres
+    target: backup-pool/backups/forgejo/fast-pool-apps-forgejo-postgres
+    recursive: false
+    snapshot_tasks: [forgejo-hourly-%Y-%m-%d_%H-%M, forgejo-daily-%Y-%m-%d_%H-%M]
+    lifetime: 48h
+    lifetimes:
+      - {schedule: {minute: "30", hour: "0"}, lifetime: 14d}
+  - name: forgejo-repos-to-backup-pool
+    source: tank/forgejo_repos
+    target: backup-pool/backups/forgejo/tank-forgejo_repos
+    recursive: false
+    snapshot_tasks: [forgejo-hourly-%Y-%m-%d_%H-%M, forgejo-daily-%Y-%m-%d_%H-%M]
+    lifetime: 48h
+    lifetimes:
+      - {schedule: {minute: "30", hour: "0"}, lifetime: 14d}
+
+# Database dumps (#761), by name: a cron job on TrueNAS each, kept by the tool like a replication's guard (cronjob.*, by
+# its description; created and corrected, never deleted; one not in the file is reported and left alone). Its command
+# is the tool's, never written here (scripts/truenas-storage.py, DUMP_TEMPLATE): one run at a time; skipped while the
+# target's pool is not ONLINE or DEGRADED (TrueNASPoolUnhealthy says it); refused unless the target is mounted where
+# it should be and exactly one container of the app's compose service runs; then pg_dump in that container, as the
+# container's POSTGRES_USER over its local socket, custom format, into <target>/<name>.dump.partial, moved over
+# <name>.dump only when pg_dump succeeded and wrote something. A failure leaves the previous dump in place, mails
+# stderr and makes TrueNASDatabaseDumpStale fire after 26 hours. The ZFS snapshots of the app's PostgreSQL dataset (replicated
+# above) are the crash-consistent copy; the dump is the logical one, readable by any later PostgreSQL (the move to the
+# shared cluster, TASK-073, included).
+dumps:
+  - name: forgejo
+    app: forgejo               # TrueNAS app: compose project ix-forgejo
+    service: postgres          # its PostgreSQL's compose service (make forgejo-inventory shows the app's services)
+    target: backup-pool/backups/forgejo/database-dump
+    schedule: {minute: "15", hour: "0"}
