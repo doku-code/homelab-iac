@@ -6,7 +6,7 @@ type: guide
 status: current
 importance: 3
 created: 2026-12-04
-updated: 2026-12-23
+updated: 2026-12-22
 tags: [guide, garage, s3, truenas, data-services]
 topics: [garage, s3, object-storage, truenas, buckets, backup]
 source_paths: [services/truenas/apps/garage.yaml, services/truenas/storage.yaml, scripts/garage-restore.py, ansible/playbooks/restore-exercise-garage.yml, tests/garage-restore.py, services/truenas/schemas/garage-1.3.0.json, scripts/truenas-apps.py, services/garage/buckets.yaml, scripts/garage-buckets.py, scripts/garage-selftest.py, tests/garage.py, tests/truenas.py, ansible/vars/edge.yml, services/observability/alerts.yml, services/observability/infrastructure.alloy]

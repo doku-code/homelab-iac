@@ -77,7 +77,7 @@ class FakeTrueNAS:
             (data,) = params
             assert data["snapshot"].startswith(restore.REPLICA + "/") and data["dataset_dst"] in restore.CLONES.values(), data
             assert data["dataset_properties"] == {"readonly": "off"}
-            # The live answer of 2026-12-23 (#765): value BACKUP-POOL/BACKUPS/GARAGE/...@GARAGE-HOURLY-..., rawvalue as written.
+            # The live answer of 2026-12-22 (#765): value BACKUP-POOL/BACKUPS/GARAGE/...@GARAGE-HOURLY-..., rawvalue as written.
             self.datasets[data["dataset_dst"]] = {"id": data["dataset_dst"], "origin": {
                 "value": data["snapshot"].upper(), "rawvalue": data["snapshot"], "parsed": data["snapshot"]}}
             return True
