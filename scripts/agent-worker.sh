@@ -48,10 +48,12 @@
 # lock). Two organizations' repositories of the same name are refused (the name is the worker's key).
 #
 # Model and effort: --model/--effort, else AGENT_WORKER_MODEL/AGENT_WORKER_EFFORT, else claude-sonnet-5-5 and medium,
-# on start only. send resumes the worker's newest conversation with neither flag (#687: on 2.1.347 a resume with them
-# starts a copy under a new id and a new Remote Control entry; without them the same session continues): it is refused
-# when that conversation's transcript is missing, and a session that comes up under another id is stopped and refused,
-# never kept as a fresh conversation under the worker's name. The bootstrap text names the agent, the project
+# on start only. send resumes the worker's newest conversation with no option but --bg and --resume (#687: on 2.1.347
+# any option passed with --resume, --name and --remote-control included, starts a copy under a new id; the session keeps
+# its own saved name, Remote Control setting, model and effort): it is refused when that conversation's transcript is
+# missing, and a session that comes up under another id is stopped, its record removed (claude rm, which keeps every
+# conversation; only for a copy in the clone itself, never one in a worktree), and the send refused, never kept as a
+# fresh conversation under the worker's name. The bootstrap text names the agent, the project
 # identifier and the contract: main's docs/guides/agent-worker-rules.md of this repository, written as a new file of
 # the lead's in the work area that the worker can read and not change (sticky, 0640). Nothing else is interpolated.
 #   agent-worker.sh stop <worker> | remove <worker> [--force]  stop its live sessions by short id (clone, branches and
@@ -334,7 +336,8 @@ agents_json() { as_worker_t "$CALL_LIMIT" "claude agents --json --all" </dev/nul
 # <pid>" per live session of the worker), shorts (the short id of each of the worker's rows), count (live worker
 # sessions in all), idle ("<short id> <started, epoch s> <name>" per live idle session of another worker),
 # check <short id> (the state of that live session, of any worker, or "gone": read again right before a stop),
-# liveid ("<short id> <conversation id>" per live session of the worker).
+# liveid ("<short id> <conversation id> <clone|other>" per live session of the worker: clone when its directory is the
+# clone itself, other for a Claude worktree below it or anything else).
 SESSIONS_PY='
 import json, os, re, sys
 mode, name, clone, wanted = sys.argv[1], sys.argv[2], sys.argv[3], sys.argv[4]
@@ -395,7 +398,9 @@ elif mode == "liveid":
     for r in own:
         if live(r):
             sid = r.get("sessionId")
-            print(short(r), sid if isinstance(sid, str) and re.fullmatch(r"[A-Za-z0-9-]{1,80}", sid) else "-")
+            cwd = r.get("cwd")
+            at = "clone" if isinstance(cwd, str) and clone and os.path.realpath(cwd) == clone else "other"
+            print(short(r), sid if isinstance(sid, str) and re.fullmatch(r"[A-Za-z0-9-]{1,80}", sid) else "-", at)
 else:
     sys.exit("agent-worker: unknown sessions mode " + mode)
 '
@@ -409,6 +414,19 @@ session_status() { agents_json | sessions status; }
 stop_short() {
   [[ $1 =~ ^[0-9a-f]{8}$ ]] || { echo "agent-worker: no short id to stop ('$1')" >&2; return 1; }
   as_worker_t "$CALL_LIMIT" "claude stop '$1'" </dev/null >/dev/null
+}
+# forget_copy <short id> <clone|other>: after a refused resume, the copy's record is removed (claude rm, time-limited,
+# no other option) so that the worker's newest conversation is the original's again and the next send resumes it.
+# `claude rm --help` (2.1.347): "remove a background session from the list and delete its worktree. Its conversation
+# is kept": it acts on the copy's id alone, and keeps even the copy's transcript. Only for a copy whose directory is the
+# clone itself: a copy in a Claude worktree could share the original's worktree, which rm would delete. Prints what
+# the next send resumes.
+forget_copy() {
+  if [[ $2 == clone && $1 =~ ^[0-9a-f]{8}$ ]] && as_worker_t "$CALL_LIMIT" "claude rm '$1'" </dev/null >/dev/null 2>&1; then
+    echo "its record removed (claude rm $1; every conversation kept): the next send resumes ${resume:0:8} again"
+  else
+    echo "its record kept ($([[ $2 == clone ]] && echo "claude rm $1 failed" || echo "it is not in the clone itself")): the next send resumes the copy's conversation"
+  fi
 }
 # idle_seen <short id>: when the lead first saw that session idle without a readable state.json (review 2 of #643), kept
 # in a file of the lead's beside the lock (its own 0700 directory, checked by take_lock; called under the lock): the
@@ -510,10 +528,11 @@ gate() {
 # Remote Control name (resume: the worker's newest conversation, read under the lock after the gate); the lock is held
 # until the new session is listed live, so the next launch counts it, and a launch not listed in time fails (exit 3).
 # The prompt reaches the worker's shell on stdin (sudo passes it): the lead writes nothing into the clone, which the
-# worker can write (a name there could be a link the worker planted). A resumed session is not given the permission
-# mode again (as before #643), nor a model or an effort (#687): it is the same conversation, or it is refused.
+# worker can write (a name there could be a link the worker planted). A resumed session is given no option at all
+# (#687): not the permission mode (as before #643), a model, an effort, its name or its Remote Control name, which it
+# keeps from its start; any of them makes 2.1.347 start a copy. It is the same conversation, or it is refused.
 launch() {
-  local resume="" i rc rows copy conv
+  local resume="" i rc rows copy conv cwd
   take_lock
   need_unique_key
   record_trust "$dir" || die "the workspace trust could not be recorded: $slug not started"
@@ -530,7 +549,7 @@ launch() {
   # its whole life (sudo's closefrom would drop it too, but nothing here depends on sudo's configuration).
   rc=0
   if [[ -n $resume ]]; then
-    printf '%s\n' "$3" | as_worker_t 120 "cd '$dir' && msg=\$(cat) && exec claude --bg --name '$name' --remote-control '$name' --resume '$resume' \"\$msg\" </dev/null" 9>&- || rc=$?
+    printf '%s\n' "$3" | as_worker_t 120 "cd '$dir' && msg=\$(cat) && exec claude --bg --resume '$resume' \"\$msg\" </dev/null" 9>&- || rc=$?
   else
     printf '%s\n' "$3" | as_worker_t 120 "cd '$dir' && brief=\$(cat) && exec claude --bg --name '$name' --remote-control '$name' --permission-mode auto --model '$MODEL' --effort '$EFFORT' \"\$brief\" </dev/null" 9>&- || rc=$?
   fi
@@ -543,13 +562,13 @@ launch() {
     rows=$(agents_json 2>/dev/null | sessions liveid 2>/dev/null) || rows=""
     if [[ -n $rows ]]; then
       [[ -z $resume ]] && return 0
-      # The same conversation, or a copy (another id): a copy is stopped and refused (#687).
-      while read -r copy conv; do
+      # The same conversation, or a copy (another id): a copy is stopped, its record removed, and refused (#687).
+      while read -r copy conv cwd; do
         [[ $conv == "$resume" ]] && return 0
       done <<<"$rows"
-      read -r copy conv <<<"$rows"
+      read -r copy conv cwd <<<"$rows"
       stop_short "$copy" || echo "agent-worker: the copy $copy could not be stopped: stop it (agent-worker.sh stop $slug)" >&2
-      die "$slug's conversation ${resume:0:8} was not continued: claude started a copy ($copy, conversation ${conv:0:8}), now stopped; nothing is live under the worker's name (agent-worker.sh status $slug)"
+      die "$slug's conversation ${resume:0:8} was not continued: claude started a copy ($copy, conversation ${conv:0:8}), now stopped; nothing is live under the worker's name; $(forget_copy "$copy" "$cwd") (agent-worker.sh status $slug)"
     fi
     (( i < LAUNCH_WAIT )) && sleep 1
   done
