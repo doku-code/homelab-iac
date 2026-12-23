@@ -97,11 +97,17 @@ def test_firewall():
     for name, port in {"jellyfin": 8096, "seerr": 5055}.items():
         text = render("firewall.nft.j2", name)
         assert "policy drop" in text and f"ip saddr {lan} tcp dport {port} accept" in text, "their own sign-in, for the LAN"
+    nodes_and_workstations = {"192.168.0.40/29", "192.168.0.48/31", "192.168.0.39/32", "192.168.0.30/32"}
     for name, port in tools.items():
         text = render("firewall.nft.j2", name)
         (rule,) = [line for line in text.splitlines() if f"tcp dport {port} accept" in line]
         sources = set(re.search(r"\{ (.+) \}", rule).group(1).split(", "))
-        assert sources == {"192.168.0.40/29", "192.168.0.48/31", "192.168.0.39/32", "192.168.0.30/32"} | {f"{a}/32" for a in SERVICES.values()}, sources
+        if name == "flaresolverr":
+            # #601 review 1: an unauthenticated browser that fetches any address: Prowlarr, the workstation, the nodes.
+            assert sources == nodes_and_workstations | {f"{SERVICES['prowlarr']}/32"}, sources
+        else:
+            assert sources == nodes_and_workstations | {f"{a}/32" for a in ROUTED.values()}, sources
+            assert f"{SERVICES['flaresolverr']}/32" not in sources, "no other container admits FlareSolverr's"
         assert lan not in rule, "the tools answer Traefik (after Authentik), each other and the workstation only"
         assert all(s.endswith("/32") for s in sources - {"192.168.0.40/29", "192.168.0.48/31"}), "one host each"
         assert f"ip saddr {lan} tcp dport 22 accept" in text and "8080" not in text
@@ -420,19 +426,62 @@ def test_flaresolverr():
     assert "media_service in ['jellyfin', 'flaresolverr'] or (media_api_keys" in main, "no secret asked of it"
     tasks = yaml.safe_load((ROLE / "tasks/flaresolverr.yml").read_text())
     by_name = {t["name"]: t for t in tasks}
-    assert by_name["Download the pinned release"]["ansible.builtin.get_url"]["checksum"] == "sha256:{{ media_checksums.flaresolverr }}"
     names = [t["name"] for t in tasks]
     assert names.index("Check the bundled browser finds every library it links") < names.index("Start the service")
     ldd = by_name["Check the bundled browser finds every library it links"]
-    assert ldd["ansible.builtin.command"]["argv"][0] == "ldd" and "'not found' in" in ldd["failed_when"] and "matched != 1" in ldd["failed_when"]
+    assert ldd["ansible.builtin.command"]["argv"][0] == "ldd" and "'not found' in" in ldd["failed_when"]
+    # #601 review 1: exactly one browser asserted before ldd reads the first; the archive removed after unpacking,
+    # downloaded only for a version not yet unpacked; the other versions pruned after the service restarted.
+    one = by_name["Check there is exactly one bundled browser"]["ansible.builtin.assert"]
+    assert one["that"] == "media_flaresolverr_browser.matched == 1"
+    assert names.index("Check there is exactly one bundled browser") < names.index("Check the bundled browser finds every library it links")
+    fetch = by_name["Download, unpack and remove the pinned release"]
+    assert fetch["when"] == "not media_flaresolverr_unpacked.stat.exists"
+    assert [s["name"] for s in fetch["block"]] == ["Download the pinned release", "Unpack it", "Remove the archive"]
+    assert fetch["block"][2]["ansible.builtin.file"] == {"path": "/opt/flaresolverr-{{ media_versions.flaresolverr }}.tar.gz", "state": "absent"}
+    assert fetch["block"][0]["ansible.builtin.get_url"]["checksum"] == "sha256:{{ media_checksums.flaresolverr }}"
+    prune = by_name["Remove the other versions"]
+    assert "reject('equalto', '/opt/flaresolverr-' ~ media_versions.flaresolverr)" in prune["loop"]
+    assert names.index("Start the service") < names.index("Restart the service on the new version before the old ones go") < names.index("Remove the other versions")
     unit = render("flaresolverr.service.j2", "flaresolverr")
     assert "User=media" in unit and "ExecStart=/opt/flaresolverr/flaresolverr" in unit and "NoNewPrivileges=true" in unit
     assert "Environment=HOME=/var/lib/flaresolverr" in unit and "ProtectHome=true" in unit
     env = dict(line.split("=", 1) for line in render("flaresolverr.env.j2", "flaresolverr").splitlines() if "=" in line and not line.startswith("#"))
     assert env == {"TZ": "America/Toronto", "HOST": "0.0.0.0", "PORT": "8191", "LOG_LEVEL": "info", "HEADLESS": "true"}, env
     # Internal only: no DNS name, no route, no forward authentication, no card; probed from the cluster like the tools.
+    # By its address (#601 review 1): no DNS answer, no edge backend, no route, Service or EndpointSlice in k3s, no
+    # Homepage source names 192.168.0.86, whatever the name; the probe (cluster.alloy) is the only consumer outside
+    # the media containers.
+    address = SERVICES["flaresolverr"]
+
+    def strings(node):
+        if isinstance(node, dict):
+            for key, value in node.items():
+                yield from strings(key)
+                yield from strings(value)
+        elif isinstance(node, list):
+            for value in node:
+                yield from strings(value)
+        elif isinstance(node, str):
+            yield node
+
+    class Tagged(yaml.SafeLoader):
+        """Authentik's blueprint tags (!Find, !KeyOf, ...) read as plain values."""
+
+    def untagged(loader, suffix, node):
+        if isinstance(node, yaml.MappingNode):
+            return loader.construct_mapping(node, deep=True)
+        return loader.construct_sequence(node, deep=True) if isinstance(node, yaml.SequenceNode) else loader.construct_scalar(node)
+
+    Tagged.add_multi_constructor("!", untagged)
+    declared = [ROOT / "ansible/vars/dns.yml", ROOT / "ansible/vars/edge.yml"] + sorted((ROOT / "services").rglob("*.yaml")) \
+        + sorted((ROOT / "services").rglob("*.json"))
+    assert ROOT / "services/media/access.yaml" in declared
+    for path in declared:
+        documents = list(yaml.load_all(path.read_text(), Loader=Tagged)) if path.suffix == ".yaml" or path.suffix == ".yml" else [json.loads(path.read_text())]
+        named = [s for d in documents for s in strings(d) if re.search(rf"(?<![0-9.]){re.escape(address)}(?![0-9])", s)]
+        assert not named, f"{path.relative_to(ROOT)} names FlareSolverr's address: {named}"
     assert "flaresolverr" not in (ROOT / "ansible/vars/dns.yml").read_text().lower()
-    assert "flaresolverr" not in (ROOT / "services/media/access.yaml").read_text().lower()
     assert not any("flaresolverr" in p.read_text().lower() for p in (ROOT / "services/authentik").rglob("*.yaml"))
     assert "flaresolverr" not in (ROOT / "services/homepage/config/services.yaml").read_text().lower()
     assert 'address = "http://192.168.0.86:8191/health"' in (ROOT / "services/observability/cluster.alloy").read_text()

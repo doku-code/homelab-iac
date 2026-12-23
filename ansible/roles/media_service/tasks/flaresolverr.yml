@@ -18,24 +18,38 @@
     - {path: /var/lib/flaresolverr, owner: "{{ media_user }}", mode: "0750"}
     - {path: /etc/media, owner: root, mode: "0755"}
 
-- name: Download the pinned release
-  ansible.builtin.get_url:
-    url: "{{ media_flaresolverr_url }}"
-    dest: "/opt/flaresolverr-{{ media_versions.flaresolverr }}.tar.gz"
-    checksum: "sha256:{{ media_checksums.flaresolverr }}"
-    mode: "0644"
+# Downloaded and unpacked once per version; the archive is removed after unpacking (#601 review 1: a 6 GB disk).
+- name: Look for this version, unpacked
+  ansible.builtin.stat:
+    path: "/opt/flaresolverr-{{ media_versions.flaresolverr }}/flaresolverr/flaresolverr"
+  register: media_flaresolverr_unpacked
 
-- name: Unpack it
-  ansible.builtin.unarchive:
-    src: "/opt/flaresolverr-{{ media_versions.flaresolverr }}.tar.gz"
-    dest: "/opt/flaresolverr-{{ media_versions.flaresolverr }}"
-    remote_src: true
-    owner: root
-    group: root
-    creates: "/opt/flaresolverr-{{ media_versions.flaresolverr }}/flaresolverr/flaresolverr"
+- name: Download, unpack and remove the pinned release
+  when: not media_flaresolverr_unpacked.stat.exists
+  block:
+    - name: Download the pinned release
+      ansible.builtin.get_url:
+        url: "{{ media_flaresolverr_url }}"
+        dest: "/opt/flaresolverr-{{ media_versions.flaresolverr }}.tar.gz"
+        checksum: "sha256:{{ media_checksums.flaresolverr }}"
+        mode: "0644"
+
+    - name: Unpack it
+      ansible.builtin.unarchive:
+        src: "/opt/flaresolverr-{{ media_versions.flaresolverr }}.tar.gz"
+        dest: "/opt/flaresolverr-{{ media_versions.flaresolverr }}"
+        remote_src: true
+        owner: root
+        group: root
+
+    - name: Remove the archive
+      ansible.builtin.file:
+        path: "/opt/flaresolverr-{{ media_versions.flaresolverr }}.tar.gz"
+        state: absent
 
 # The bundled Chromium (its place inside the archive depends on the packager's version): exactly one, and every
-# library it links is installed. A missing one fails here, by name, rather than at the first request.
+# library it links is installed. A missing one fails here, by name, rather than at the first request. ldd sees the
+# linked libraries only: one the browser opens at run time (dlopen) shows at the first request.
 - name: Find the bundled browser
   ansible.builtin.find:
     paths: "/opt/flaresolverr-{{ media_versions.flaresolverr }}/flaresolverr"
@@ -44,13 +58,19 @@
     recurse: true
   register: media_flaresolverr_browser
 
+- name: Check there is exactly one bundled browser
+  ansible.builtin.assert:
+    that: media_flaresolverr_browser.matched == 1
+    fail_msg: "expected one file named chrome in the release, found {{ media_flaresolverr_browser.matched }}"
+    quiet: true
+  when: not ansible_check_mode
+
 - name: Check the bundled browser finds every library it links
   ansible.builtin.command:
-    argv: [ldd, "{{ (media_flaresolverr_browser.files | map(attribute='path') | list)[0] }}"]
+    argv: [ldd, "{{ media_flaresolverr_browser.files[0].path }}"]
   register: media_flaresolverr_ldd
   changed_when: false
-  failed_when: >-
-    media_flaresolverr_browser.matched != 1 or media_flaresolverr_ldd.rc != 0 or 'not found' in media_flaresolverr_ldd.stdout
+  failed_when: media_flaresolverr_ldd.rc != 0 or 'not found' in media_flaresolverr_ldd.stdout
   when: not ansible_check_mode
 
 - name: Point the service at this version
@@ -84,3 +104,20 @@
     enabled: true
     state: started
     daemon_reload: true
+
+# Only the current version is kept (#601 review 1): the others go once the service runs the new one.
+- name: Restart the service on the new version before the old ones go
+  ansible.builtin.meta: flush_handlers
+
+- name: Find the other versions
+  ansible.builtin.find:
+    paths: /opt
+    patterns: "flaresolverr-*"
+    file_type: any
+  register: media_flaresolverr_versions
+
+- name: Remove the other versions
+  ansible.builtin.file:
+    path: "{{ item }}"
+    state: absent
+  loop: "{{ media_flaresolverr_versions.files | map(attribute='path') | reject('equalto', '/opt/flaresolverr-' ~ media_versions.flaresolverr) | list }}"

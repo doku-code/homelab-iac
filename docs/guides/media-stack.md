@@ -6,7 +6,7 @@ type: guide
 status: current
 importance: 3
 created: 2026-11-26
-updated: 2026-12-22
+updated: 2026-12-23
 last_verified: 2026-11-27
 tags: [guide, media, jellyfin, lxc]
 topics: [media, jellyfin, seerr, radarr, sonarr, prowlarr, flaresolverr, qbittorrent, postgresql, gpu, truenas]
@@ -286,22 +286,38 @@ operator chose FlareSolverr (#327, 2026-12-16; #601): Prowlarr sends the request
 tag to FlareSolverr, which opens them in a headless Chromium, passes the check and returns the page.
 
 - **Internal only.** No DNS name, no route, no Homepage card (`NO_CARD` in `tests/service-integration.py`: an
-  internal mechanism), no Authentik: it has no interface, only an API on port 8191. Its firewall admits it as one of
-  the tools: the cluster's nodes (for its probe), the workstation and the other media containers, so Prowlarr.
+  internal mechanism), no Authentik: it has no interface, only an API on port 8191, unauthenticated, that opens any
+  address it is given. Its firewall has its own rule: Prowlarr, the workstation and the cluster's nodes (for its
+  probe), nothing else; the other media containers do not admit it (`tests/media.py` asserts both sets, and that no
+  DNS answer, edge backend or k3s route names its address).
 - **Same pattern as the others.** Its own unprivileged container (386, `.86`), the project's release archive pinned
-  by version and SHA-256 in `ansible/vars/media.yml` (Renovate reads the version; the checksum is updated with it,
-  as for the Arr tools), a systemd service as the `media` user. On Linux it draws into Xvfb even when headless;
-  the role installs Xvfb and the libraries its bundled Chromium links, and checks them with `ldd` before the start.
-  At its first start it fetches the driver matching its Chromium (outbound HTTPS, allowed from the containers).
+  by version and SHA-256 in `ansible/vars/media.yml`, a systemd service as the `media` user. Renovate proposes the
+  version only; the checksum is changed by hand in the same change (the release's published digest). A version
+  bumped alone fails loudly at `media-configure` with a checksum mismatch, and nothing is installed. On Linux it
+  draws into Xvfb even when headless; the role installs Xvfb and the libraries its bundled Chromium links, and
+  checks with `ldd` before the start that exactly one bundled browser finds them all. `ldd` sees the linked
+  libraries only: one the browser opens at run time shows at the first request. Each version is downloaded once,
+  its archive removed after unpacking, and the older versions removed once the service runs the new one (a 6 GB
+  disk). At its first start it fetches the driver matching its Chromium (outbound HTTPS, allowed from the containers).
+- **Residual risk** (stated, no output filter; #601 review 1). The unit has the Arr tools' sandbox
+  (`NoNewPrivileges`, `ProtectSystem=full`, `ProtectHome`, `PrivateTmp`), but it runs a browser on pages it does not
+  control, and the container's egress is not filtered: a page's scripts can reach any address the container can,
+  LAN included. Who may ask it to open a page is limited to Prowlarr, the workstation and the nodes; what a page
+  opened that way does next is not. An output rule in the container that drops private destinations (except its
+  resolver) would close that; it is not written because it needs the container's resolver and update paths checked
+  live, and it would be its own change. Its log at `info` may write the requested addresses, and an indexer's
+  address can carry its key: see deployment step 6.
 - **Monitoring.** The cluster probes `http://192.168.0.86:8191/health` (`services/observability/cluster.alloy`);
   `ServiceNotAnswering` fires after 5 minutes without an answer. `make media-status` prints its line.
 - **Backup.** None: it holds no data (`services/pbs/backup-jobs.yaml`, `excluded`). A lost container is rebuilt.
-- **Size.** 2 cores, 1 GiB and 1 GiB of swap: one Chromium per request. The containers' memory ceilings add up to
-  more than the node's 7.6 GiB; they are ceilings, not reservations (review the allocation at `media-plan`).
+- **Size.** 2 cores, 1 GiB and 1 GiB of swap: one Chromium per request. The six containers' memory ceilings add up
+  to 8960 MiB against the 7.6 GiB stated for pve-infra; they are ceilings, not reservations. Before `media-plan` the
+  lead reads the node's real headroom (memory in use and available on pve-infra, and the containers' actual use)
+  and lowers a ceiling if the sum of what runs would not fit.
 
 ### Deployment (the lead, after the merge)
 
-1. Copy the `flaresolverr` line of `terraform/stacks/media/terraform.tfvars.example` into the private
+1. Read pve-infra's memory headroom first (see "Size" above). Then copy the `flaresolverr` line of `terraform/stacks/media/terraform.tfvars.example` into the private
    `terraform.tfvars`.
 2. `make media-plan MEDIA_ALLOCATION_REVIEWED=yes MGMT_INPUT_SOURCE=…`: expected `1 to add, 0 to change, 0 to
    destroy` (`module.service["flaresolverr"]`); the NetBox allocation check finds `.86` free in the media range.
@@ -315,7 +331,9 @@ tag to FlareSolverr, which opens them in a headless Chromium, passes the check a
 5. `make media-status`: `flaresolverr CT 386 192.168.0.86  unit active  health HTTP 200`.
 6. One request from the workstation, which the firewall admits:
    `curl -s -X POST http://192.168.0.86:8191/v1 -H 'Content-Type: application/json' -d '{"cmd":"request.get","url":"https://example.org/","maxTimeout":60000}' | jq -r .status`
-   prints `ok`.
+   prints `ok`. Then read the service's log (`journalctl -u flaresolverr` on the container): if the request's
+   address appears at `info`, set `LOG_LEVEL` to `warning` in `media_flaresolverr_settings` and configure again, so
+   that an indexer's address with its key never lands in the log.
 7. After Argo CD syncs the observability application, Grafana shows `probe_success` 1 for the target
    `flaresolverr` of the web probes.
 8. `make netbox-plan`: the new container appears as a guest to register (then `netbox-apply` as usual).
