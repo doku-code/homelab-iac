@@ -203,7 +203,7 @@ def make_guards():
     assert not re.search(r"(?i)(token|password)\s*=", unit), "credentials come from the secret store at run time"
     assert "OnCalendar=*:0/15" in (DIR / "autosync/netbox-autosync.timer").read_text()
     # A run that succeeds pushes its time; AutomationJobStale (group automation) fires after 30 minutes without one.
-    assert "\nExecStartPost=-/usr/bin/python3 scripts/job-success-metric.py netbox-autosync mgmt-control-01\n" in unit
+    assert "\nExecStartPost=-/usr/bin/python3 scripts/job-success-metric.py netbox-autosync %H\n" in unit
     pusher = importlib.util.spec_from_file_location("job_success_metric", ROOT / "scripts/job-success-metric.py")
     metric = importlib.util.module_from_spec(pusher)
     pusher.loader.exec_module(metric)
