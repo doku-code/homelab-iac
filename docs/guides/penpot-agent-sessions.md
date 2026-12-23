@@ -1,15 +1,15 @@
 ---
 id: GUIDE-penpot-agent-sessions
 title: "Penpot agent sessions: a supervised headless browser per project on agent-compute-01"
-summary: "Unattended Penpot MCP for a project's agents: one headless Chromium per project as its own account, one tab per file, readiness verified, leases, idle stop, limits, recovery, key rotation"
+summary: "Unattended Penpot MCP for a project's agents: a headless Chromium per project as its own account, a tab per file, verified readiness, leases, idle stop, a prototype viewer, limits, recovery"
 type: guide
 status: current
 importance: 3
 created: 2026-12-21
-updated: 2026-12-22
+updated: 2026-12-23
 tags: [guide, penpot, mcp, agent-compute, playwright, systemd]
-topics: [penpot, mcp, design-session, headless-browser, playwright, socket-activation, systemd-credentials, lease, isolation, sign-in-expiry, key-rotation]
-source_paths: [ansible/vars/penpot-sessions.yml, ansible/roles/penpot_session, ansible/playbooks/configure-penpot-sessions.yml, scripts/penpot-session, scripts/penpot-session-validate.py, tests/penpot-session.py, tests/fixtures/penpot-session/core-check.mjs]
+topics: [penpot, mcp, design-session, headless-browser, playwright, socket-activation, systemd-credentials, lease, isolation, sign-in-expiry, key-rotation, prototype-viewer]
+source_paths: [ansible/vars/penpot-sessions.yml, ansible/roles/penpot_session, ansible/playbooks/configure-penpot-sessions.yml, scripts/penpot-session, scripts/penpot-session-validate.py, tests/penpot-session.py, tests/fixtures/penpot-session/core-check.mjs, tests/fixtures/penpot-session/viewer-check.mjs]
 related: [GUIDE-penpot-project-onboarding, GUIDE-penpot]
 ---
 
@@ -32,9 +32,9 @@ live validation.
 |---|---|---|
 | Registry | `ansible/vars/penpot-sessions.yml` | the projects allowed a session, their consumers, the names of their credentials, the limits. Registering starts nothing |
 | Role | `ansible/roles/penpot_session` (playbook `configure-penpot-sessions.yml`) | per project: the account `penpot-session-<key>`, the group `penpot-use-<key>`, the configuration `/etc/penpot-session/<key>.json`, the limits, the socket; the encrypted credentials |
-| Supervisor | `/usr/local/lib/penpot-session/supervisor.mjs` and `core.mjs` (Node, Playwright's own installation by path) | the browser, the tabs, readiness, leases, idleness. `core.mjs` holds the logic without I/O (tested offline); `supervisor.mjs` drives the browser |
+| Supervisor | `/usr/local/lib/penpot-session/supervisor.mjs`, `core.mjs` and `viewer.mjs` (Node, Playwright's own installation by path) | the browser, the tabs, readiness, leases, idleness, the prototype viewer. `core.mjs` holds the logic without I/O (tested offline); `supervisor.mjs` drives the browser; `viewer.mjs` drives the viewer's tab (tested against a stand-in page) |
 | Units | `penpot-session@<key>.socket`, `penpot-session@<key>.service`, `penpotsessions.slice` | the socket listens; the first command starts the service as the project's account, in the sessions' slice |
-| Command | `penpot-session` (`scripts/penpot-session`) | what a consumer runs: `start`, `status`, `connect`, `release`, `stop` |
+| Command | `penpot-session` (`scripts/penpot-session`) | what a consumer runs: `start`, `status`, `connect`, `release`, `stop`, `view …` |
 
 Nothing new is installed: the supervisor runs the shared Node (`/usr/local/share/mise/installs/node/26.15.0`) and the
 Playwright and Chromium that agent_compute installed and pins (`/opt/playwright-mcp`, `/opt/playwright-browsers`,
@@ -73,6 +73,54 @@ An agent's work on a file:
    project's own store ([client entry](penpot-project-onboarding.md#5-the-claude-code-client-entry)). The session never
    hands out the key.
 4. `penpot-session release <project> <file> --lease <L>` when done. Running `connect` again with `--lease <L>` renews it.
+
+### Prototype viewer
+
+A consumer can open the prototype of a file of its project and test it like a visitor, in a tab of its own (#762):
+
+```
+penpot-session view open <project> <file-id> [--page P] [--viewport desktop|tablet|phone] [--index N]
+penpot-session view click <project> (--at X,Y | --shape ID)   a point of the viewport, or the centre of a shape (a hotspot)
+penpot-session view hover <project> (--at X,Y | --shape ID)   the pointer moves there (on-hover interactions)
+penpot-session view scroll <project> --by DX,DY               the mouse wheel at the viewport's centre
+penpot-session view goto <project> (--index N | --next | --prev)
+penpot-session view layout <project>                          the board, its overlays and shapes: ids, positions, sizes
+penpot-session view screenshot <project>                      a PNG; prints its path
+penpot-session view errors <project>                          console errors, page errors, failed requests since the last call
+penpot-session view close <project>
+```
+
+- **The route.** Penpot 2.20.0's viewer is the screen `viewer` of its query-string router (`routes.cljs`:
+  `["/view" :viewer]`; `router.cljs`, `resolve`: `?screen=<name>&<params>`; `ui.cljs` reads `file-id`, `page-id`,
+  `index`, `section`, `interactions-mode`, `frame-id`, `share-id`). The supervisor builds
+  `?screen=viewer&file-id=…&page-id=…&section=interactions&index=N` from checked ids, the file's first page when none is
+  given (the identity must be able to read the file: `get-file`).
+- **Viewports.** `desktop` 1440 × 900, `tablet` 834 × 1194, `phone` 390 × 844 (CSS pixels). `--at` is inside the
+  viewport; `--shape` clicks the centre of the shape's rendered box, which is how Penpot's on-click, while-pressing and
+  navigation interactions are followed. After-delay interactions run by themselves; `goto` moves by the board's
+  position (`index`).
+- **The layout** is read from the rendered shapes' element ids (`shape-<id>`, `overlay-<id>`, the viewport
+  `data-viewer-section`, `shape.cljs` and `viewer.cljs`): the board's id and box, the overlays', and up to 500 shapes',
+  with the count of the others. No text, no name: nothing of the design's content.
+- **Screenshots** go to `/var/lib/penpot-session/<key>/views/`, owned by the session's account, group
+  `penpot-use-<key>`, mode 2750, each file 0640: only the consumers (and root) read them. The newest 20 are kept, each
+  at most 8 MiB. The state directory is 0711 for that (it cannot be listed; everything else in it is the account's alone).
+- **Errors** are kept by kind since the last call, at most 50 returned and the rest counted: a console or page error as
+  one line of at most 200 characters, values that look like credentials redacted; a request by its method, path (no
+  query) and status or the browser's error code; a navigation the viewer refused, a window it closed.
+- **Isolation from the design tabs.** The viewer's tab never is, replaces, navigates or closes a plugin tab, and no
+  viewer command reaches a plugin tab, its file or its lease (`tests/penpot-session.py` checks the calls). It runs in
+  the session's own browser context: the persistent profile holds the identity's sign-in, a persistent context cannot
+  host a second one, and a second browser would cost its own 0.8 GiB and sign-in. The plugin's connection is its tab's
+  own (its WebSocket, its report through a binding that ignores other pages), so a viewer beside it changes nothing for
+  it.
+- **Only viewer routes.** A document navigation of the viewer's tab to anything but a viewer route of the session's
+  Penpot is aborted before the request leaves; an address change of the application itself to another screen (the
+  viewer can switch to the workspace, `data/viewer.cljs`) closes the viewer's tab; a window an "open URL" interaction opens is closed
+  at once. Each shows in `view errors`, or as `viewer closed: …` in the log.
+- **Limits.** The viewer's tab counts as one of `max_tabs`: with two files open, `view open` is refused, and with the
+  viewer open, a second file is. `view open` again reuses the tab. Viewer commands are activity: the session does not
+  idle out while they come; `stop` and the idle stop close the viewer with the rest.
 
 ## Readiness is verified, never assumed
 
@@ -154,7 +202,7 @@ for a minute: repaired by itself within about 15 s), `failed`, `lost` (the brows
 
 | | Value | Why |
 |---|---|---|
-| Tabs per session | 2 (`max_tabs`) | the proof of concept measured about 0.8 GiB for the browser and about 0.67 GiB per open file |
+| Tabs per session | 2 (`max_tabs`), the prototype viewer's tab included | the proof of concept measured about 0.8 GiB for the browser and about 0.67 GiB per open file; the viewer is counted as a file's tab |
 | Sessions at once, host-wide | 1 | agent-compute-01 has 8 GiB with 4 GiB of swap: 7.9 GiB total and 6.6 GiB available on 2026-12-21, the workers' slice reclaimed above 4 GiB. With 12 GiB or more: 2, and the slice's memory with it. A supervisor that finds another session running refuses every command |
 | Per session | `MemoryHigh` 2304M, `MemoryMax` 2816M, `MemorySwapMax` 1G, `CPUQuota` 200 %, `TasksMax` 512, `OOMPolicy=stop` | 0.8 + 2 × 0.67 GiB, plus headroom; the kernel kills inside the session only |
 | Slice `penpotsessions.slice` | `CPUQuota` 200 %, `CPUWeight` 50, `IOWeight` 50, `MemoryHigh` 2560M, `MemoryMax` 3G | a top-level slice (in systemd a dash is a level: `penpot-sessions.slice` would sit alone below an implicit `penpot.slice`, its weights competing with nothing). At the top its weights compete with `user.slice` (the lead), `dokulab.slice` (holding the workers' `dokulab-workers.slice`) and `system.slice`, each at 100: the lead and the workers win when the host is contended; a browser cannot take the workers' memory |
@@ -165,8 +213,9 @@ the slice.
 
 ## Isolation, and what it does not give
 
-Per project: its own system account (no login shell, no password, no sudo, no Docker group, no other group), its own
-browser profile and home (0700), its own state directory, its own credentials (encrypted on the host with systemd's
+Per project: its own system account (no login shell, no password, no sudo, no Docker group; one supplementary group,
+its consumers', for the viewer's screenshots), its own browser profile (0700), its own state directory (0711: not
+listable, its contents the account's alone but `views/`), its own credentials (encrypted on the host with systemd's
 host key, decrypted by systemd for that unit only), its own socket (its consumers' group only). The control socket is a
 Unix socket; Playwright drives Chromium over a pipe. The role's check that nothing listens on TCP or UDP as a session's
 account sees only what runs at that moment, usually nothing: the proof is the live validation's, which checks it before
@@ -197,12 +246,14 @@ What it does **not** give:
    and keeps the socket stopped. A consumer added to `penpot-use-<key>` gets access at its next login.
 2. **Live validation**, on agent-compute-01 as a consumer (the lead for `infra-validation`):
    `scripts/secrets.py run /penpot -- make penpot-session-validate PENPOT_SESSION_VALIDATE_APPROVED=yes PENPOT_SESSION_FILE_A=<id of mcp-poc-a> PENPOT_SESSION_FILE_B=<id of mcp-poc-b>`.
-   `scripts/penpot-session-validate.py` runs eight steps and prints PASS or FAIL with times: readiness, lease, the
+   `scripts/penpot-session-validate.py` runs ten steps and prints PASS or FAIL with times: readiness, lease, the
    design round trip (a scratch page, a board, a rectangle and a text: created, read, changed, exported, read again),
    two sessions with their own files, the lease rules and the sandbox (every renderer in a user namespace other than
    the browser's and under a seccomp filter, read with `sudo -n readlink` and `/proc/<pid>/status`), the kill and
    recovery (`sudo pkill` of the session's browser), cleanup (scratch page removed, leases released, unit inactive),
-   and no port.
+   the prototype viewer on file A (no plugin tab opened, the layout, a click and a scroll, a screenshot readable by the
+   consumer, the errors, the tab limit counting the viewer), no port, and a non-member refused (`sudo -n -u nobody
+   penpot-session status`: exit 3).
 3. **What needs the operator** (decision work packages, not run by the script): a person editing the same file while
    an agent works, a restart of the MCP pod at an agreed time, the measurements over hours.
 
@@ -230,8 +281,8 @@ What a registered project should know:
   the socket listens again and the next `start` brings the browser back.
 - **A person can work in the same file** from their own browser under their own profile: the session is another
   participant of the file, not a replacement of theirs.
-- **Prototypes.** The session opens files in the workspace for the MCP plugin. It has no command that opens the
-  prototype viewer or drives clicks in it: not provided yet.
+- **Prototypes.** `penpot-session view …` opens a file's prototype in the viewer and drives it
+  ([Prototype viewer](#prototype-viewer)), in a tab of its own that counts in `max_tabs`.
 
 ## Recovery
 
@@ -248,6 +299,10 @@ What a registered project should know:
 | `tab limit reached` | `max_tabs` files open | finish another file's work: `release`, then let it idle out, or `stop` |
 | `the session answers as another profile` or `another file open` | the tab drifted (navigation, a profile switch) | the tab is *failed*; `start` again reloads it and checks again |
 | the unit does not start again after crashes | five starts within 10 minutes | read the log, then `sudo systemctl reset-failed penpot-session@<key>.service` |
+| `no viewer open: view open first` | the viewer was closed: by `view close`, `stop`, the idle stop, a restart, or because the application left the viewer (`viewer closed: …` in the log) | `view open` again |
+| `view open: the file has no such page` | `--page` is not a page of that file | leave `--page` out (the first page), or take the id from the file |
+| `view click: no such shape in the viewport` | the shape is not on the current board, or outside the viewport | `view layout` lists the shapes and their boxes; scroll, or `goto` the board |
+| `view screenshot: the consumers' group is unknown on this host` | the role did not create `penpot-use-<key>` or the unit lacks its supplementary group | run step 1 |
 
 ## Sign-in expiry, key rotation and revocation
 
@@ -267,8 +322,12 @@ What a registered project should know:
 
 | Item | State |
 |---|---|
-| The supervisor's logic: readiness order, the lock, the tab limit, leases (one consumer, renewal, expiry, extension by traffic, the session id to the holder only), invalidation on reload, repair, stop and idle rules decided inside the queue, refusal once stopping, a failed check that changes nothing, a session the server lost made stale and repaired, the plugin's report filtered, crash and restore (all tabs, one, none by how the previous run ended), the host-wide limit, the MCP answer formats, no driver error text in an answer or the log, the control socket's line handling (size cap, malformed JSON, a second line ignored) | **verified offline**: `tests/fixtures/penpot-session/core-check.mjs`, 34 checks with a fake browser and clock (`make penpot-sessions-check`) |
+| The supervisor's logic: readiness order, the lock, the tab limit, leases (one consumer, renewal, expiry, extension by traffic, the session id to the holder only), invalidation on reload, repair, stop and idle rules decided inside the queue, refusal once stopping, a failed check that changes nothing, a session the server lost made stale and repaired, the plugin's report filtered, crash and restore (all tabs, one, none by how the previous run ended), the host-wide limit, the MCP answer formats, no driver error text in an answer or the log, the control socket's line handling (size cap, malformed JSON, a second line ignored) | **verified offline**: `tests/fixtures/penpot-session/core-check.mjs`, 42 checks with a fake browser and clock (`make penpot-sessions-check`) |
 | The command: requests, outputs, exit statuses, refusals before sending | **verified offline** against a fake socket |
+| The prototype viewer's logic: arguments refused before the browser, the viewer route built and recognised, the tab limit counting it both ways, no viewer action reaching a plugin tab, layout and error reports reduced (no text, redaction, bounds), screenshots bounded in size and count, the viewer gone, stopped or lost | **verified offline**: the same `core-check.mjs`, 8 of its 42 checks |
+| The viewer's Playwright side: the viewport, refusal of any other address before a request, a navigation elsewhere aborted, the application leaving the viewer closing the tab, a popup closed, hover, click on a hotspot, wheel, the layout from element ids, errors by kind, screenshots in a 2750 directory as 0640 files with rotation | **verified** against a stand-in page served by Playwright's routing (no listener), this host's Chromium (`tests/fixtures/penpot-session/viewer-check.mjs`, 10 checks, run by `make penpot-sessions-check` where Playwright is installed), 2026-12-23 |
+| The viewer's route and the element ids it reads (`?screen=viewer`, `data-viewer-section`, `shape-<id>`, `overlay-<id>`) | **documented**: Penpot 2.20.0's source (`routes.cljs`, `router.cljs`, `ui.cljs`, `viewer.cljs`, `shape.cljs`), not run against our Penpot |
+| The viewer against our Penpot (the board and shapes found, interactions followed, the screenshot, the 0711 state directory and the group's access) | **untested** until the live validation's step 8 |
 | The units, limits, slice and configuration as rendered; the registry's arithmetic | **verified offline**; the rendered units pass `systemd-analyze verify`, exposure 4.3 by `systemd-analyze security --offline` (2026-12-21) |
 | The supervisor under socket activation: refuses without systemd's socket, answers `status`, refusals, `stop`, persists its tabs | **verified** on agent-compute-01 as the worker with `systemd-socket-activate` and synthetic credentials (no browser, no Penpot), 2026-12-21 |
 | The Playwright calls the driver uses (persistent profile with the sandbox on, init script, exposed function, the hello and report, the menu click), on this host's Chromium 160.0.8195.19 | **verified** against a local stand-in page, not Penpot, 2026-12-21 |

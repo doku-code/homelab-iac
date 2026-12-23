@@ -12,7 +12,8 @@ import { readFileSync, writeFileSync, renameSync, readdirSync } from "node:fs";
 import { createRequire } from "node:module";
 import { createServer } from "node:net";
 import { join } from "node:path";
-import { IDENTITY_CODE, Reason, Session, identityFrom, lineHandler, mcpMessage, otherSessions, pluginReport, reason, restorePlan } from "./core.mjs";
+import { IDENTITY_CODE, Reason, Session, UUID, identityFrom, lineHandler, mcpMessage, otherSessions, pluginReport, reason, restorePlan } from "./core.mjs";
+import { ViewerDriver } from "./viewer.mjs";
 
 const EX_CONFIG = 78; // the unit does not restart on it (RestartPreventExitStatus=78)
 const configPath = process.argv[2];
@@ -103,7 +104,38 @@ class Driver {
         this.session.browserLost();
       }
     });
+    // The prototype viewer's tab (#762): the same context, because the persistent profile holds the identity's sign-in
+    // and a persistent context cannot host a second one (a second browser would cost its own 0.8 GiB and sign-in). The
+    // plugin's connection is its tab's own (its WebSocket, its report through the binding above, which ignores pages
+    // that are not plugin tabs), so a viewer tab beside it changes nothing for it.
+    this.viewer = new ViewerDriver({
+      context: this.context, base, views: join(state, "views"), consumersGroup: `penpot-use-${config.key}`, timeouts,
+      onGone: (why) => { if (!this.closing) this.session.viewerGone(why); },
+    });
   }
+
+  // The page the viewer opens: the one asked for when the file has it, else the file's first page.
+  async viewerTarget(file, page) {
+    const found = await this.rpc("get-file", { id: file });
+    const pages = ((found.data ?? {}).pages ?? []).map(String).filter((p) => UUID.test(p));
+    if (page) {
+      if (!pages.includes(page)) throw new Reason("view open: the file has no such page");
+      return page;
+    }
+    return pages[0] ?? null;
+  }
+
+  openViewer(url, viewport) { return this.viewer.open(url, viewport); }
+  viewerNavigate(handle, url, viewport) { return this.viewer.navigate(handle, url, viewport); }
+  viewerUrl(handle) { return this.viewer.url(handle); }
+  viewerPointer(handle, kind, target) { return this.viewer.pointer(handle, kind, target); }
+  viewerScroll(handle, dx, dy) { return this.viewer.scroll(handle, dx, dy); }
+  viewerLayout(handle) { return this.viewer.layout(handle); }
+  viewerErrors(handle) { return this.viewer.errors(handle); }
+  viewerScreenshot(handle) { return this.viewer.screenshot(handle); }
+  listScreenshots() { return this.viewer.list(); }
+  saveScreenshot(name, bytes, remove) { return this.viewer.save(name, bytes, remove); }
+  closeViewer(handle) { return this.viewer.close(handle); }
 
   async rpc(command, body) {
     const response = await this.context.request.post(`${base}/api/rpc/command/${command}`, { data: body, headers: json });

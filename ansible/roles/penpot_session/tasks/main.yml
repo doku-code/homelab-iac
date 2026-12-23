@@ -104,7 +104,7 @@
     owner: root
     group: root
     mode: "0644"
-  loop: [core.mjs, supervisor.mjs]
+  loop: [core.mjs, supervisor.mjs, viewer.mjs]
 
 - name: Install the command consumers use
   ansible.builtin.copy:

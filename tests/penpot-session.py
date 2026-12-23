@@ -13,6 +13,9 @@ browser, no Penpot, no credential. `make penpot-sessions-check` runs it after th
 - the supervisor: sandbox on, Playwright's pipe (no debugging port), the socket from systemd only, credentials never
   in a log line; its state machine (tests/fixtures/penpot-session/core-check.mjs, with a fake browser and clock) under
   node when available;
+- the prototype viewer (#762): its commands in the state machine (core-check.mjs), and its Playwright side
+  (tests/fixtures/penpot-session/viewer-check.mjs) against a stand-in page served by Playwright's routing, no listener,
+  when Playwright and its Chromium are installed (agent-compute-01);
 - the CLI against a fake session socket: requests, answers, exit statuses, refusals before anything is sent;
 - the playbook, the Make targets' guards and the validation step in CI.
 """
@@ -70,7 +73,9 @@ def test_registry():
         creds = s["credentials"]
         assert set(creds) == {"store_path", "email_var", "password_var", "mcp_key_var"}
         assert all(re.fullmatch(r"[A-Z][A-Z0-9_]+", creds[k]) for k in ("email_var", "password_var", "mcp_key_var")), "names, not values"
-        # The proof of concept's measurements: about 0.8 GiB for the browser, about 0.67 GiB per open file.
+        # The proof of concept's measurements: about 0.8 GiB for the browser, about 0.67 GiB per open file. The
+        # prototype viewer's tab (#762) is one of max_tabs (core.mjs refuses a viewer beyond them, and a file's tab
+        # beside a viewer that would exceed them): the budget holds the browser and max_tabs tabs of any kind.
         assert mib(s["memory_high"]) >= 800 + 670 * s["max_tabs"], key
         assert mib(s["memory_high"]) < mib(s["memory_max"])
         assert 1 <= s["max_tabs"] <= 4 and s["idle_minutes"] >= 5 and s["lease_minutes"] >= s["idle_minutes"]
@@ -175,7 +180,10 @@ def test_units():
     assert all(v.split(":", 1)[1].startswith("/etc/credstore.encrypted/penpot-session-%i.") for v in service["LoadCredentialEncrypted"])
     # 78: the supervisor's configuration or credential error; 243: systemd could not load a credential (review S4).
     assert service["Restart"] == ["on-failure"] and service["RestartPreventExitStatus"] == ["78 243"]
-    assert service["OOMPolicy"] == ["stop"] and service["StateDirectoryMode"] == ["0700"] and service["UMask"] == ["0077"]
+    # 0711 and the consumers' group as a supplementary group: the viewer's screenshots in views/ (2750, that group)
+    # reach the consumers, nothing else of the state directory does (UMask=0077), and the directory cannot be listed.
+    assert service["OOMPolicy"] == ["stop"] and service["StateDirectoryMode"] == ["0711"] and service["UMask"] == ["0077"]
+    assert service["SupplementaryGroups"] == ["penpot-use-%i"], "the consumers' group only"
     assert service["Requires"] == ["penpot-session@%i.socket"]
     for key in ("NoNewPrivileges", "ProtectHome", "PrivateTmp", "PrivateDevices", "ProtectKernelTunables", "RestrictSUIDSGID"):
         assert service[key] == ["yes"], key
@@ -202,6 +210,36 @@ def test_units():
         assert config == {"key": key, "base_url": "https://penpot.doku-lab.net", "playwright_root": "/opt/playwright-mcp",
                           "max_tabs": s["max_tabs"], "idle_minutes": s["idle_minutes"], "lease_minutes": s["lease_minutes"],
                           "max_concurrent_sessions": host["max_concurrent_sessions"]}, "no secret in the configuration"
+
+
+def test_viewer_text():
+    """The viewer's Playwright side (#762): its own tab, viewer routes only, no text read, nothing listening."""
+    viewer = (ROLE / "files/viewer.mjs").read_text()
+    supervisor = (ROLE / "files/supervisor.mjs").read_text()
+    core = (ROLE / "files/core.mjs").read_text()
+    for word in ("remote-debugging", "cdpPort", "connectOverCDP", "listen(", "createServer", "launch(", "newContext(",
+                 "textContent", "innerText", "innerHTML", "outerHTML", ".characters", "exposeBinding", "addInitScript",
+                 "new Error("):
+        assert word not in viewer, f"the viewer opens no port, no context of its own, reads no text, adds no binding ({word})"
+    assert viewer.count("this.context.newPage()") == 1, "one tab, in the session's context"
+    route = viewer.split('await page.route("**/*"', 1)[1].split("\n    });", 1)[0]
+    assert "request.isNavigationRequest() && request.frame() === page.mainFrame() && !isViewerUrl(request.url(), this.base)" in route
+    assert 'route.abort("aborted")' in route and "route.fallback()" in route
+    assert 'page.on("popup", (popup) =>' in viewer and "popup.close()" in viewer
+    assert "!isViewerUrl(frame.url(), this.base)" in viewer and 'this.gone(handle, "the application left the viewer")' in viewer
+    assert viewer.count("if (!isViewerUrl(url, this.base)) throw new Reason(") == 2, "open and navigate check the address first"
+    assert "chmodSync(this.views, 0o2750)" in viewer and "chmodSync(path, 0o640)" in viewer and 'flag: "wx"' in viewer
+    # Penpot 2.20.0's viewer route, cited where it is built.
+    assert 'routes.cljs: ["/view" :viewer]' in core and 'screen: "viewer"' in core
+    # The supervisor gives the viewer the same context and only viewer handles reach it.
+    assert "new ViewerDriver({" in supervisor and "context: this.context" in supervisor
+    assert re.search(r"viewer\w*\(handle", supervisor) and "closeTab(handle) {\n    await handle.page.close();" in supervisor
+    session = core.split("async viewCommand(args) {", 1)[1].split("\n  async verify(", 1)[0]
+    for call in re.findall(r"this\.driver\.(\w+)\(([^,)]*)", session):
+        assert call[0] in {"viewerTarget", "openViewer", "viewerNavigate", "viewerUrl", "viewerPointer", "viewerScroll",
+                           "viewerLayout", "viewerErrors", "viewerScreenshot", "listScreenshots", "saveScreenshot",
+                           "closeViewer", "launch", "signIn"}, f"a viewer action reaches the driver's {call[0]}"
+        assert "tab" not in call[1], call
 
 
 def test_supervisor_text():
@@ -252,10 +290,25 @@ def test_core_under_node():
     if not node:
         print("note: node not found, the supervisor's state machine was checked textually only")
         return
-    for path in ("files/core.mjs", "files/supervisor.mjs"):
+    for path in ("files/core.mjs", "files/supervisor.mjs", "files/viewer.mjs"):
         subprocess.run([node, "--check", str(ROLE / path)], check=True)
     out = subprocess.run([node, str(ROOT / "tests/fixtures/penpot-session/core-check.mjs"), str(ROLE / "files/core.mjs")],
                          capture_output=True, text=True, timeout=120)
+    assert out.returncode == 0, out.stdout + out.stderr
+    assert out.stdout.strip().endswith("checks passed"), out.stdout
+    print(out.stdout.strip().splitlines()[-1])
+    # The viewer's Playwright side against a stand-in page, where Playwright and its Chromium are (agent-compute-01's,
+    # the paths the role uses): every request answered by Playwright's routing, nothing listens, nothing leaves.
+    defaults = load(ROLE / "defaults/main.yml")
+    root, browsers = Path(defaults["penpot_session_playwright_root"]), Path(defaults["penpot_session_browsers"])
+    if not (root / "node_modules/playwright").is_dir() or not any(browsers.glob("chromium*")):
+        print("note: Playwright or its Chromium not installed here, the viewer's browser side was checked textually only")
+        return
+    with tempfile.TemporaryDirectory() as scratch:
+        group = subprocess.run(["id", "-gn"], capture_output=True, text=True, check=True).stdout.strip()
+        out = reaper.run([node, str(ROOT / "tests/fixtures/penpot-session/viewer-check.mjs"), str(ROLE / "files"), str(root), scratch],
+                         capture_output=True, text=True, timeout=180,
+                         env={**os.environ, "PLAYWRIGHT_BROWSERS_PATH": str(browsers), "VIEW_GROUP": group})
     assert out.returncode == 0, out.stdout + out.stderr
     assert out.stdout.strip().endswith("checks passed"), out.stdout
     print(out.stdout.strip().splitlines()[-1])
@@ -308,6 +361,7 @@ def test_cli():
         "connect": {"ok": True, "file": file, "sessionId": "SID-A", "lease": lease, "leaseExpires": "2026-12-21T16:00:00.000Z"},
         "release": {"ok": False, "error": "this lease is not the tab's"},
         "stop": {"ok": False, "error": "a lease is held (" + file + "): release it first"},
+        "view": {"ok": True, "file": file, "page": file, "viewport": "phone", "index": 2, "board": file, "overlays": []},
     }
     with tempfile.TemporaryDirectory() as directory:
         server, requests = fake_session(directory, answers)
@@ -334,6 +388,31 @@ def test_cli():
                 out = cli(directory, *bad)
                 assert out.returncode == 2, (bad, out)
             assert len(requests) == before, "a wrong usage sends nothing"
+            # The prototype viewer (#762): one op, its action and checked arguments.
+            before = len(requests)
+            out = cli(directory, "view", "open", "infra-validation", file, "--viewport", "phone", "--index", "2")
+            assert out.returncode == 0 and out.stdout == f"viewer {file} (phone): board {file} index 2\n", out
+            for args, sent in (
+                (["view", "open", "infra-validation", file, "--page", file], {"action": "open", "file": file, "viewport": "desktop", "index": 0, "page": file}),
+                (["view", "click", "infra-validation", "--at", "12,34.5"], {"action": "click", "x": 12.0, "y": 34.5}),
+                (["view", "hover", "infra-validation", "--shape", file], {"action": "hover", "shape": file}),
+                (["view", "scroll", "infra-validation", "--by", "0,-300"], {"action": "scroll", "dx": 0, "dy": -300}),
+                (["view", "goto", "infra-validation", "--next"], {"action": "goto", "step": "next"}),
+                (["view", "goto", "infra-validation", "--index", "4"], {"action": "goto", "index": 4}),
+                (["view", "layout", "infra-validation"], {"action": "layout"}),
+                (["view", "close", "infra-validation"], {"action": "close"}),
+            ):
+                cli(directory, "--json", *args)
+                assert requests[-1] == {"op": "view", **sent}, (args, requests[-1])
+            for bad in (["view", "click", "infra-validation"], ["view", "click", "infra-validation", "--at", "1"],
+                        ["view", "click", "infra-validation", "--at", "1,2", "--shape", file],
+                        ["view", "open", "infra-validation", file, "--viewport", "watch"],
+                        ["view", "open", "infra-validation", file, "--page", "nope"],
+                        ["view", "scroll", "infra-validation", "--by", "0.5,1"], ["view", "goto", "infra-validation"],
+                        ["view", "explode", "infra-validation"]):
+                out = cli(directory, *bad)
+                assert out.returncode == 2, (bad, out)
+            assert len(requests) == before + 9, "a wrong usage sends nothing"
             out = cli(directory, "status", "other-project")
             assert out.returncode == 3 and "no session 'other-project'" in out.stderr
         finally:
@@ -380,8 +459,8 @@ def test_playbook_make_and_ci():
 
 
 def main():
-    tests = [test_registry, test_role_reuses_the_browser, test_units, test_supervisor_text, test_core_under_node, test_cli,
-             test_playbook_make_and_ci]
+    tests = [test_registry, test_role_reuses_the_browser, test_units, test_viewer_text, test_supervisor_text, test_core_under_node,
+             test_cli, test_playbook_make_and_ci]
     for test in tests:
         test()
     print(f"penpot-session: {len(tests)} tests passed")

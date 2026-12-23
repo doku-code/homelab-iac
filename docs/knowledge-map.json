@@ -8369,7 +8369,7 @@
     {
       "id": "GUIDE-penpot-agent-sessions",
       "title": "Penpot agent sessions: a supervised headless browser per project on agent-compute-01",
-      "summary": "Unattended Penpot MCP for a project's agents: one headless Chromium per project as its own account, one tab per file, readiness verified, leases, idle stop, limits, recovery, key rotation",
+      "summary": "Unattended Penpot MCP for a project's agents: a headless Chromium per project as its own account, a tab per file, verified readiness, leases, idle stop, a prototype viewer, limits, recovery",
       "importance": 3,
       "lifecycle": "active",
       "topics": [
@@ -8383,7 +8383,8 @@
         "lease",
         "isolation",
         "sign-in-expiry",
-        "key-rotation"
+        "key-rotation",
+        "prototype-viewer"
       ],
       "applies_to": [],
       "source_paths": [
@@ -8393,7 +8394,8 @@
         "scripts/penpot-session",
         "scripts/penpot-session-validate.py",
         "tests/penpot-session.py",
-        "tests/fixtures/penpot-session/core-check.mjs"
+        "tests/fixtures/penpot-session/core-check.mjs",
+        "tests/fixtures/penpot-session/viewer-check.mjs"
       ],
       "last_verified": null,
       "review_after": null,
@@ -8419,6 +8421,7 @@
         "How it is built",
         "Why a socket started by systemd",
         "Commands",
+        "Prototype viewer",
         "Readiness is verified, never assumed",
         "Safety rules",
         "Lifecycle",
@@ -8443,7 +8446,8 @@
           "scripts/penpot-session",
           "scripts/penpot-session-validate.py",
           "tests/penpot-session.py",
-          "tests/fixtures/penpot-session/core-check.mjs"
+          "tests/fixtures/penpot-session/core-check.mjs",
+          "tests/fixtures/penpot-session/viewer-check.mjs"
         ]
       },
       "backrefs": [

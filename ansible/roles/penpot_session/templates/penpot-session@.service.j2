@@ -18,7 +18,12 @@ ExecStart={{ penpot_session_node }} {{ penpot_session_lib }}/supervisor.mjs {{ p
 Environment=PLAYWRIGHT_BROWSERS_PATH={{ penpot_session_browsers }}
 Environment=HOME=/var/lib/penpot-session/%i
 StateDirectory=penpot-session/%i
-StateDirectoryMode=0700
+# 0711: the consumers reach the viewer's screenshots in views/ (2750, group penpot-use-%i, created by the supervisor,
+# #762) without listing the directory; everything else in it is the account's alone (UMask=0077: the profile, the tabs
+# list, the last result). SupplementaryGroups= lets the supervisor give views/ and its files to the consumers' group,
+# whose only other object is the control socket, which this account owns anyway.
+StateDirectoryMode=0711
+SupplementaryGroups=penpot-use-%i
 UMask=0077
 # Decrypted for this unit only, into a directory only its account reads; the supervisor never writes them anywhere.
 LoadCredentialEncrypted=email:{{ penpot_session_credstore }}/penpot-session-%i.email
