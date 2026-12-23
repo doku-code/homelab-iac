@@ -17,7 +17,7 @@ dateCreated: '2026-12-04T00:00:00.000Z'
 
 # Proxmox Backup Server on TrueNAS
 
-> **ID:** GUIDE-proxmox-backup-server-on-truenas-install-configure-register · **Type:** guide · **Status:** current · **Updated:** 2026-12-22 · **Source:** Homelab/homelab-iac · commit [8015e69da44a](https://git.doku-lab.net/Homelab/homelab-iac/src/commit/8015e69da44a300c4bcdb63b92df0ae11046c065/docs/guides/proxmox-backup-server-on-truenas-install-configure-register.md) · `docs/guides/proxmox-backup-server-on-truenas-install-configure-register.md` · [on main](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/docs/guides/proxmox-backup-server-on-truenas-install-configure-register.md)
+> **ID:** GUIDE-proxmox-backup-server-on-truenas-install-configure-register · **Type:** guide · **Status:** current · **Updated:** 2026-12-22 · **Source:** Homelab/homelab-iac · commit [19bdacfffd10](https://git.doku-lab.net/Homelab/homelab-iac/src/commit/19bdacfffd10478b0055718538b05fd269d99071/docs/guides/proxmox-backup-server-on-truenas-install-configure-register.md) · `docs/guides/proxmox-backup-server-on-truenas-install-configure-register.md` · [on main](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/docs/guides/proxmox-backup-server-on-truenas-install-configure-register.md)
 >
 > **Related:** [TASK-066 — Proxmox Backup Server on TrueNAS through IaC: datastore, retention, verification, Proxmox registration, restore test](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/tasks/TASK-066-proxmox-backup-server-on-truenas-through-iac-datastore-reten.md) · [TASK-065 — Storage foundation on backup-pool: datasets, zvols and quotas as code, capacity monitoring](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/tasks/TASK-065-storage-foundation-on-backup-pool-datasets-zvols-and-quotas.md) · [TASK-067 — Shared Proxmox installation media on TrueNAS NFS: storage on every node, audit and consolidation, consumers](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/tasks/TASK-067-shared-proxmox-installation-media-on-truenas-nfs-storage-on.md) · [TASK-058 — First operational workflow: provision a disposable Linux VM from one CLI](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/tasks/TASK-058-first-operational-workflow-provision-a-disposable-linux-vm-f.md) · [ADR-024: Proxmox Backup Server on TrueNAS, client-side encryption, the cluster side as a controlled operation](/docs/decisions/adr-024-backups-go-to-proxmox-backup-server-on-truenas-without-clien) · [ADR-004: Secrets — Phase at runtime, SOPS + age for bootstrap](/docs/decisions/adr-004-secrets-phase-runtime-sops-bootstrap) · [ADR-012: External NVMe-backed Kubernetes storage, TrueNAS for backups, Ceph later](/docs/decisions/adr-012-external-nvme-storage-truenas-backups) · [ADR-017: Authentik is the single sign-on of the platform, declared in Git, never a bootstrap dependency](/docs/decisions/adr-017-authentik-is-the-single-sign-on-of-the-platform-declared-in) · [ADR-020: recovery-critical services on their own guests outside k3s, behind an edge proxy pair](/docs/decisions/adr-020-recovery-critical-services-run-on-their-own-guests-outside-k) · [Proxmox Backup Server 4.2: unattended installation, proxmox-backup-manager and the cluster side](/docs/reference/external/proxmox-backup-server-4-2-unattended-installation-proxmox-ba) · [Adding a service](/docs/guides/adding-a-service) · [Disposable VM](/docs/guides/disposable-vm)
 
@@ -165,11 +165,26 @@ read here says: **unverified**. The prepared ISO is **never widened to 0644**: i
 `pbs: not started: …` naming the ISO's path (permission denied), the lead reads which user the VM process runs as (from
 that error or from TrueNAS) and gives the file to that user alone, `chown <uid>:<gid>` and mode 0400 on the node
 (numeric ids as on the NAS: NFS passes them through), starts again, and records in TASK-066 which it was. The official
-ISO that replaces it (step 4) holds nothing private and stays attached as the CD-ROM, which QEMU opens at every start:
+ISO that replaces it (step 4) holds nothing private and is opened by QEMU at every start while the CD-ROM is attached:
 it is made 0644 in any case, so no later boot depends on the answer. The prepared ISO holds the root
 password's hash and root's public key, and every Proxmox host mounts that dataset: as soon as the installer has powered the VM off,
 the official ISO overwrites it under the same name (the CD-ROM keeps pointing at an existing file; the system disk boots
 first), before the VM starts again, and the local prepared ISO and answer file are deleted.
+
+**The CD-ROM.** Only the installation needs it. The installed VM has none: it was detached on 2026-12-23 (#745) and is
+not declared (#787), because `scripts/truenas-vms.py` attaches every device the file declares and never detaches one,
+so a declared CD-ROM would come back with the next apply. A reinstallation declares it again, between the system disk
+and the NIC in `services/truenas/vms/pbs.yaml`, before step 2 of the checklist; once the installer has powered the VM
+off (step 4), it is detached in the TrueNAS interface and its block removed again (step 5). The system disk boots
+first, so the installer starts only from an empty system disk. The ISO file stays on `backup-pool/media` (the official
+ISO under the installer's name since step 4). `tests/truenas-vms.py` plans and applies the installation with exactly
+this block:
+
+```yaml
+  - dtype: CDROM
+    path: /mnt/backup-pool/media/template/iso/pbs-installer.iso
+    order: 1001
+```
 
 ## Configuration (role pbs)
 
@@ -859,7 +874,7 @@ sha256sum .local/pbs/pbs-installer.iso
 #    prints: the same hex twice (the node's line and the workstation's) and "600 0". Anything but "600 0" is a stop:
 #    remove the file on the node (the rm -f above), repeat step 2, and never start the VM while it reads otherwise.
 
-# 3. The VM without its datastore disk: plan, apply, start. The installer runs unattended (~10 min; nothing shows its
+# 3. The VM without its datastore disk, with the CD-ROM declared ("The CD-ROM"): plan, apply, start. The installer runs unattended (~10 min; nothing shows its
 #    progress: the VM has no display, the installer writes nothing to the serial port) and powers the VM off when done.
 scripts/secrets.py run /truenas -- make truenas-vms-plan TRUENAS_VMS=pbs
 #    prints (the script's exit 2, changes to apply: the target succeeds), for a NAS without the VM: "pbs: to create (2 vCPU, 4096 MiB)", "device DISK /dev/zvol/app-pool/vms/pbs-os:
@@ -928,7 +943,8 @@ rm -f .local/pbs/pbs-installer.iso .local/pbs/answer.toml
 
 # 5. Attach the datastore disk to the stopped VM, start it again. The system is installed and the official ISO has
 #    replaced the prepared one (step 4): set `autostart: true` in services/truenas/vms/pbs.yaml (and its expectation in
-#    tests/truenas-vms.py) first, so the VM comes back with the NAS.
+#    tests/truenas-vms.py) first, so the VM comes back with the NAS. Detach the CD-ROM in the TrueNAS interface (the VM's
+#    devices; the tool never detaches) and remove its block from the file ("The CD-ROM"), or the plan below lists it.
 scripts/secrets.py run /truenas -- make truenas-vms-plan TRUENAS_VMS=pbs TRUENAS_VMS_INSTALLED=yes
 #    prints: "pbs: exists (id N, STOPPED)", "  autostart: False -> True" and
 #    "device DISK /dev/zvol/backup-pool/pbs-datastore: to attach (order 1003)"
