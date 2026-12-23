@@ -3477,8 +3477,11 @@ openproject-notifications-apply:
 # says apply: true); openproject-dispatch-status reads only the state file and the sessions (no token).
 # `systemctl --user list-timers openproject-dispatch.timer`; log: `journalctl --user -u openproject-dispatch`; off:
 # `systemctl --user stop openproject-dispatch.timer`.
+# agent-worker-reap (#688): the lead's own reap; stops the worker sessions idle past the grace (GRACE=<minutes>, else
+# the launcher's default), never one of a worker whose repository has a work package in Implementation (the claims,
+# read with the lead's token; an unreadable claim stops nothing).
 .PHONY: openproject-dispatch openproject-dispatch-apply openproject-dispatch-timer openproject-dispatch-status \
-  openproject-dispatch-install openproject-dispatch-check
+  openproject-dispatch-install openproject-dispatch-check agent-worker-reap
 openproject-dispatch:
 	$(DOKU_SECRETS) run /openproject-lead -- $(OPENPROJECT_STRUCTURE) dispatch$(OPENPROJECT_CYCLE_PREFIX)
 openproject-dispatch-apply:
@@ -3490,6 +3493,10 @@ openproject-dispatch-status:
 	@$(VENV)/bin/python scripts/openproject-structure.py dispatch --status$(OPENPROJECT_CYCLE_PREFIX)
 openproject-dispatch-check:
 	$(VENV)/bin/python tests/openproject-dispatch.py
+agent-worker-reap:
+	@printf '%s' "$(GRACE)" | grep -Eqx '[0-9]{0,5}' || (echo "GRACE takes a number of minutes" >&2; exit 1)
+	@claims=$$($(DOKU_SECRETS) run /openproject-lead -- $(OPENPROJECT_STRUCTURE) dispatch --claims) && \
+	  scripts/agent-worker.sh reap --claimed "$$claims"$(if $(GRACE), --grace $(GRACE))
 # The interactive lead's wait (#363), run as its background task: one poll every OPENPROJECT_WAIT_SECONDS, each a new
 # process with a fresh token read, no model; ends (exit 0) when an operator wrote on a work package or the pool account
 # moved one to Review or Blocked, printing ids and kinds only. OpenProject not answering (3) is polled again; any other

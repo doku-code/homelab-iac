@@ -579,8 +579,8 @@ A project agent is one worker session per repository project of OpenProject; the
   failed and the next run finds the session through the list): at most one live session per worker (a row of `claude agents --json --all` with a `pid`, the worker's by its name
   or by its directory, a Claude worktree of the clone included; the supervisor's spare process is not listed), and at
   most `AGENT_WORKER_MAX_LIVE` live worker sessions in all (4, refused above 4). Two starts racing for the last slot
-  give exactly one session. `--make-room`: at the limit, the other worker's session idle the longest is stopped first
-  (none idle: refused). Every stop of an idle session (`reap`, `--make-room`, `send --resume`) reads the list again
+  give exactly one session. `--make-room --claimed <workers>|none|all`: at the limit, the other worker's session idle
+  the longest is stopped first, never one of a claimed worker ([worker states](#worker-states); none left: refused). Every stop of an idle session (`reap`, `--make-room`, `send --resume`) reads the list again
   right before it and skips a session that is no longer idle: the lead's message takes no lock and can make a session
   busy at any moment. The dispatcher keeps its own checks.
 - **A follow-up**: a live worker is never resumed: its follow-up is the lead's cross-session message
@@ -588,7 +588,8 @@ A project agent is one worker session per repository project of OpenProject; the
   `send <worker> <message>|--notify` is the fallback when none is live and refuses otherwise, unless `--resume`, which
   stops a live **idle** session first and resumes its conversation (a busy or waiting one is refused). `--notify`
   sends the fixed notice "Check your assigned work packages and execute the next actionable one.": no task detail.
-  `status <worker>` prints the live session (short id, state, pid) or the conversation a `send` would resume.
+  `status <worker> [--work <classes>] [--stall <minutes>]` prints the live session (short id, state, pid) or the
+  conversation a `send` would resume, then the worker's state ([worker states](#worker-states)).
 - **The same conversation** (#687, decision #680 A). `send` runs `claude --bg --resume <id> <message>` and **no other
   option**. On 2.1.347 any option passed with a resume starts a copy under a new id: the lead's first live check
   (#687, 2026-12-20) showed it for `--name` and `--remote-control` once `--model` and `--effort` were gone, with the
@@ -613,7 +614,8 @@ A project agent is one worker session per repository project of OpenProject; the
   session's saved Remote Control setting, not a flag, attaches it), the earlier context, and the model in the
   transcript. If the entry is missing or new, Remote Control on a resume needs its own decision: passing the flag again
   is what makes the copy.
-- **Idle grace**: `reap [--grace <minutes>]` stops every live worker session idle longer than the grace
+- **Idle grace**: `reap --claimed <workers>|none|all [--grace <minutes>]` stops every live worker session idle longer
+  than the grace, except a claimed worker's ([worker states](#worker-states); without `--claimed` it refuses)
   (`AGENT_WORKER_IDLE_GRACE_MINUTES`, 30; the dispatcher passes `agents.yaml` `idle_grace_minutes` on each applying
   run); idle since its job's last state change (`~/.claude/jobs/<short id>/state.json` `updatedAt`, a regular file read
   as data); when that cannot be read, since the lead first saw it idle without it (a record beside the lock, kept only
@@ -648,13 +650,59 @@ A project agent is one worker session per repository project of OpenProject; the
   nested match of `safe.directory = /srv/agents/workers/*` for `/srv/agents/workers/Homelab/homelab-iac`, a clone of
   the lead's.
 
+### Worker states
+
+A worker's state (#688) is classified in one place, the launcher: `agent-worker.sh status <worker> --work <classes>
+[--stall <minutes>]` prints it as its last line, `<name>: state <state>: <facts>`. The launcher reads the session list
+and the session's job record as data; it never reads OpenProject. What the worker's repository has in OpenProject comes
+from the lead's side as `--work`: `none`, or `<class>:<ids>` joined by `/`, with these classes:
+
+| Class | Statuses (assigned to the pool account) |
+|---|---|
+| `impl` | Implementation |
+| `ci` | Waiting for CI, Publication, Integration / Operational Verification |
+| `review` | Review |
+| `operator` | Waiting for Approval, Blocked |
+| `ready` | Ready |
+
+| State | When | Exit | What happens |
+|---|---|---|---|
+| executing | a live session busy or waiting, unchanged for less than the stall limit; or idle between turns while its repository has work in Implementation | 0 | nothing; never reaped |
+| stalled | the same, but the session's job record unchanged for the stall limit or longer (`--stall`, `AGENT_WORKER_STALL_MINUTES`, `agents.yaml` `stall_minutes`, 60; 5 to 1440) | 4 | reported; never stopped or reaped |
+| crashed | no live process while its repository has work in Implementation | 5 | reported (the dispatcher's line "crashed (…): not restarted", and once to the orchestrator as a stalled state); never restarted automatically: the lead reads `status`, then decides (`send`) |
+| waiting-ci | no Implementation; work in a `ci` status | 0 | the reap may stop an idle session |
+| waiting-review | no Implementation or `ci`; work in Review | 0 | the reap may stop an idle session |
+| waiting-operator | only Waiting for Approval or Blocked | 0 | the reap may stop an idle session |
+| idle | nothing in progress and nothing assigned (or only Ready work, for the next launch) | 0 | the reap may stop an idle session |
+| none | no live session, and `--work` not given | 0 | the state needs the work: run it with `--work` |
+| idle (work not read) | a live idle session, and `--work` not given | 0 | the reap needs `--claimed` |
+
+**Claims.** `reap` and `--make-room` stop a session only when it is idle past the grace **and** its worker is not
+claimed: `--claimed <worker>,…|none|all` names the workers whose repository has a work package in Implementation
+assigned to the pool account. Both refuse without it, and `all` stops nothing. The lead reads the claims with its own
+token (`openproject-structure.py dispatch --claims`): for each work package in Implementation of the hierarchy, its
+repository's worker (`structure.yaml`'s `forgejo`) and the worker session the lead's newest cycle line names. When the
+activities of one cannot be read, the value is `all`, so the reap fails closed. A claimed worker's idle session is
+listed as `kept` by the reap and skipped by `--make-room`. Its work is not finished; it is only between turns.
+
+**What reaps today.** The launcher never reaps by itself. Two callers exist:
+- the dispatcher, when its user timer is installed (`make openproject-dispatch-install`, every three minutes) and
+  `agents.yaml` says `apply: true`, as the committed file does: every applying run reaps with `idle_grace_minutes`
+  (30) and the claims it read in the same run. It also prints each local agent's state (in a quiet run, only a stalled
+  or crashed one);
+- the lead, by hand: `make agent-worker-reap [GRACE=<minutes>]` reads the claims, then calls the launcher. A failed
+  read reaps nothing.
+
+Whether the timer is installed and enabled on the workstation is the lead's to check (`systemctl --user list-timers
+openproject-dispatch.timer`); this change enables nothing.
+
 ### The dispatcher
 
 `scripts/openproject_dispatch.py` (`openproject-structure.py dispatch`) finds actionable work without a model, as the
 lead's account (an administrator's token, another login or another id than `agents.yaml` `lead_user_id` is refused).
 Reads per run, all filtered and bounded: users/me, the statuses, the pool account's memberships (it must hold exactly
 the role DokuLab Worker), the lead's unread notifications, one work-package query (assignee the pool account from
-`agents.yaml`, status Ready, Implementation or Blocked, compact columns with API v3 `select`; a server that refuses
+`agents.yaml`, status Ready, Implementation or Blocked and the statuses a worker's state reads, compact columns with API v3 `select`; a server that refuses
 `select` is asked once more without it; a short page while `total` says more, or more than 500, and the run acts on
 nothing), the activities of each candidate of a local project, the relations of each Blocked candidate with each
 blocker once, and the activity of an unread notification by the pool account, once per notification. No whole
@@ -673,7 +721,9 @@ backlog, no description. Every read precedes the first start.
   lead's message reaches it, the reap stops it after N min"), never above four busy worker sessions in all
   (`agent-worker.sh list`; a `waiting` session counts as busy). At four live sessions with fewer busy, the start
   passes `--make-room` (the launcher stops the session idle the longest). An applying run first calls
-  `agent-worker.sh reap --grace <idle_grace_minutes>` (30); a failed reap is a note.
+  `agent-worker.sh reap --claimed <claims> --grace <idle_grace_minutes>` (30); a failed reap is a note. The claims
+  and each local agent's state: [worker states](#worker-states); a crashed agent, or one whose state cannot be read,
+  is reported ("crashed (…): not restarted"), never started or resumed.
 - **Deduplication**: `.local/openproject/dispatch-state.json` keeps per work package and lockVersion how often it was
   launched, for every work package the query returns (a run in which the agent is busy does not reset it); an
   unchanged state is launched at most twice, then reported once as stalled. The state is saved after each launch. A
