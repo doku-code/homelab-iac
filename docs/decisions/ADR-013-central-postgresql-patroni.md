@@ -6,7 +6,7 @@ type: decision
 status: accepted
 importance: 5
 created: 2026-11-14
-updated: 2026-11-17
+updated: 2026-12-23
 tags: [decision, postgresql, patroni, database]
 component: database
 topics: [postgresql, patroni, zalando, database, replication]
@@ -36,6 +36,11 @@ application multiplies operations work.
 - **Patroni** manages replication and failover. The proposed operator is the **Zalando Postgres
   Operator**; its version and compatibility with the chosen storage and k3s are validated in M007
   before adoption.
+
+  > **Note (2026-12-23, #833):** this operator option was not adopted. The platform was built as
+  > [ADR-015](ADR-015-postgresql-runs-on-three-patroni-vms-outside-k3s.md) decided: three Patroni VMs outside
+  > k3s (`terraform/stacks/postgresql`, role `patroni_postgresql`); the present state is in
+  > [data services](../architecture/data-services.md). This record's status and decision text are unchanged.
 - Start with a primary on an external NVMe-backed PVC (ADR-012), never on TrueNAS. Add standbys as
   hosts are added, one PVC each, spread across Proxmox hosts with scheduling constraints; synchronous
   or asynchronous replication chosen from the real topology. One data directory is never mounted

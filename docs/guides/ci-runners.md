@@ -463,13 +463,16 @@ The lead's, in this order. **[operator]** marks a step that needs the operator's
    Expected (the audit's A2-06 data, read again on 2026-12-07): exactly `pypi doku-netbox 0.2.0`, `pypi doku-netbox 0.2.1`,
    `pypi doku-plane 0.1.0`, `pypi doku-plane 0.3.0`, `pypi doku-secrets 0.1.0`; tags secrets `v0.1.0`, netbox
    `v0.2.0 v0.2.1`, plane `v0.1.0 v0.3.0`, collection `v0.1.0`, tofu-modules `v1.0.0 v1.1.0 v1.2.0`; the sha256 of
-   doku-secrets 0.1.0, doku-netbox 0.2.1 and doku-plane 0.3.0 equal to the hashes in `requirements-doku.txt`. Any
-   other package, version or hash: stop and tell the operator (a version can be deleted and uploaded again).
-3. **Tag protection** on each of doku-secrets-sdk, doku-netbox-sdk, doku-plane-sdk (Settings → Branches → Protected
-   tags): pattern `v*`, allowed users: the operator's account only. Check:
+   doku-secrets 0.1.0 and doku-netbox 0.2.1 equal to the hashes in `requirements-doku.txt` (doku-plane 0.3.0's are no
+   longer there: its pin left with Plane, TASK-126; compare them with the 2026-12-07 reading instead). Newer tags and
+   versions since that day: the [program registry](../architecture/dokulab-program.md#registry). Any other package,
+   version or hash: stop and tell the operator (a version can be deleted and uploaded again).
+3. **Tag protection** on each of doku-secrets-sdk and doku-netbox-sdk (Settings → Branches → Protected tags): pattern
+   `v*`, allowed users: the operator's account only. doku-plane-sdk is archived since 2026-12-09 (read-only, TASK-126)
+   and needs none. Check:
 
    ```sh
-   for r in doku-secrets-sdk doku-netbox-sdk doku-plane-sdk; do
+   for r in doku-secrets-sdk doku-netbox-sdk; do
      curl -sf -H @<(printf 'Authorization: token %s\n' "$FORGEJO_TOKEN") "https://git.doku-lab.net/api/v1/repos/doku-automation/$r/tag_protections" |
        jq -c --arg r "$r" '[$r, (.[] | {name_pattern, whitelist_usernames, whitelist_teams})]'; done
    ```
