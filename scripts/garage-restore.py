@@ -106,6 +106,18 @@ def die(message, code=1):
     sys.exit(code)
 
 
+def text(prop):
+    """A dataset property's text as written. TrueNAS 25.10.7 answers `value` in upper case for some properties (a
+    clone's origin: BACKUP-POOL/...@GARAGE-HOURLY-..., #765); `rawvalue` and `parsed` keep the case. A plain string is
+    taken as it is."""
+    if isinstance(prop, dict):
+        for key in ("rawvalue", "parsed", "value"):
+            if isinstance(prop.get(key), str) and prop[key] not in ("", "-"):
+                return prop[key]
+        return ""
+    return prop if isinstance(prop, str) else ""
+
+
 def guard(names):
     """Only the exercise's own datasets; the live ones and the replica by name, then anything else."""
     for name in names:
@@ -250,7 +262,7 @@ def cleanup(session):
     for child, clone in CLONES.items():
         if clone not in datasets:
             continue
-        origin = ((datasets[clone].get("origin") or {}).get("value") or "")
+        origin = text(datasets[clone].get("origin"))
         if not origin.startswith(f"{REPLICA}/{child}@"):
             print(f"{clone}: its origin is {origin or 'none'}, not a snapshot of {REPLICA}/{child}: left alone")
             leftover = 1
@@ -264,8 +276,7 @@ def cleanup(session):
         leftover = 1
     if PARENT in datasets:
         entry = datasets[PARENT]
-        comment = entry.get("comments") or (entry.get("user_properties") or {}).get("comments") or {}   # 25.10.7: the latter
-        comment = comment.get("value") if isinstance(comment, dict) else comment
+        comment = text(entry.get("comments") or (entry.get("user_properties") or {}).get("comments"))   # 25.10.7: the latter
         if comment != MARKER or others or leftover:
             print(f"{PARENT}: kept ({'not the exercise' if comment != MARKER else 'something is left under it'})")
             return 1

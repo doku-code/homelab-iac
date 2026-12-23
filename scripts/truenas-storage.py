@@ -403,6 +403,12 @@ def live_value(dataset, key):
         return int(raw) if raw and str(raw).isdigit() else size(prop.get("value") or prop.get("parsed"))
     if key == "compression":
         return str(prop.get("value") or prop.get("rawvalue") or "").upper()
+    if key == "comments":
+        # The comment as written: `value` may come upper-cased (a clone's origin does, #765); rawvalue and parsed keep it.
+        for field in ("rawvalue", "parsed", "value"):
+            if isinstance(prop.get(field), str) and prop[field] not in ("", "-"):
+                return prop[field]
+        return ""
     return prop["value"] if prop.get("value") is not None else prop.get("parsed") or ""
 
 
