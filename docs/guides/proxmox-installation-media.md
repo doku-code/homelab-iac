@@ -6,9 +6,9 @@ type: guide
 status: current
 importance: 3
 created: 2026-12-04
-updated: 2026-12-22
+updated: 2026-12-23
 tags: [guide, proxmox, storage, truenas]
-related: [TASK-067, TASK-065, TASK-083, ADR-012, ADR-021, GUIDE-truenas-metrics-alerts-and-apps-as-files, REF-bpg-proxmox-0-112-shared-nfs-storage-and-download-file]
+related: [TASK-067, TASK-065, TASK-083, ADR-012, ADR-021, GUIDE-truenas-metrics-alerts-and-apps-as-files, REF-bpg-proxmox-0-112-shared-nfs-storage-and-download-file, REF-proxmox-ve-9-nfs-storage-with-an-unresponsive-server]
 source_paths: [terraform/stacks/pve-media-storage, terraform/stacks/pve-media, terraform/modules/media-datastore, scripts/pve-media-storage.py, scripts/tofu-plan-policy.py, scripts/media-audit.py, scripts/haos-image.sh, scripts/disposable-vm.py]
 ---
 
@@ -301,7 +301,7 @@ Both:
 Unreachable only: `pvestatd` first checks that the NFS port answers, finds it closed and marks `media` inactive (a
 question mark on that storage); everything else stays green.
 
-Stalled only: the port answers, so `pvestatd` reads the mount, and its `statfs` blocks. `pvestatd` collects all
+Stalled only: the port answers, so `pvestatd` goes on to activate the storage, and its creation of the content directories waits ([Mitigations](#mitigations-763-investigation-nothing-changed)). `pvestatd` collects all
 status in one loop, so on **all five nodes** the node status turns grey in the web interface (every guest and
 storage with a question mark) although the guests run. A node **shutdown or reboot can hang** unmounting the hard
 mount. Collectors that read filesystem statistics can stall on `/mnt/pve/media`: the Alloy agent of the Proxmox hosts
@@ -327,6 +327,73 @@ mount. Collectors that read filesystem statistics can stall on `/mnt/pve/media`:
    **never put `disable` into Git** to make the plan quiet.
 5. After repair, as root: `pvesm set media --delete disable` (Proxmox mounts it again on each node); `make media-audit`
    prints `Definition (media-storage.json): matches` again. Record the incident in the task or an investigation.
+
+### Mitigations (#763; investigation, nothing changed)
+
+Where a stall blocks, from Proxmox's source ([reference](../reference/external/proxmox-ve-9-nfs-storage-with-an-unresponsive-server.md)): activation of an NFS
+storage checks the server (an RPC null call, then port 2049), tests the mount point in a forked child with a 2 s
+timeout, then creates the content directories (`template/iso`, `template/cache`, `import`) **in its own process, with
+no timeout** unless the storage has `create-subdirs 0`. pvestatd activates every storage every 10 s, and so does each
+API call that lists a node's storages. A stalled NAS (port open) passes the check, the mount point test passes from
+the attribute cache, and the directory creation waits: pvestatd on all five nodes (grey nodes) and one pvedaemon or
+pveproxy worker per such call (three each). An unreachable NAS fails the check, and nothing in Proxmox's own code
+waits. Inferred from the source, not observed: the record of 2026-12-06 (`backup-pool` suspended at 16:07Z, TASK-105)
+notes the pool only, nothing on the nodes.
+
+Unaffected either way: backups (vzdump leaves CD-ROM drives out and activates only what it backs up; PBS is its target),
+guests without a `media` volume, other storages' operations (except a listing of all storages in the same call), and a
+rebuild of the recovery-critical guests (DNS, edge, Phase, Vaultwarden, Authentik, PostgreSQL, k3s, observability: each
+root downloads its own cloud image to the node's `local` storage). `media` serves ci-runner-pool, disposable-vm,
+home-assistant, kiosk, validation-guest and pve-media. No HA and no replication exist. The PBS VM's installer CD-ROM is
+counted as gone (#745); no other VM is known to hold a `media` ISO (step 2 of the recovery lists them).
+
+| Mitigation | Integrity | Availability during a stall | A recovery with the NAS down |
+|---|---|---|---|
+| **`create-subdirs 0`** (Proxmox's option; `create_subdirs` in `bpg/proxmox`) | none: the directories exist; a new content type needs its directory created by hand | pvestatd and the API stay responsive (`media` inactive after 2 s); a VM with a `media` ISO still waits at start; browsing `media`'s content still waits | unchanged: installations from `media` wait or fail, nothing else needs it |
+| `soft,timeo=100,retrans=2` | a failed read or write returns EIO after about a minute; `nfs(5)` warns of silent corruption in some cases. Writes here are Proxmox's checksummed downloads, which fail rather than store a short file | everything that waits fails after a minute instead: the directory creation, QEMU's open of an ISO (the VM's start fails), `ls`, an unmount | the same, sooner |
+| `softreval` (with `hard`) | none | cached paths and attributes answer; uncached operations still wait | none |
+| `ro` | protects the files | none | breaks the downloads of `pve-media` and imports: rejected |
+| Proxmox's own check | none | already active: covers an unreachable NAS, not a stalled one | none |
+| `nodes` without the nodes that never install | none | the stall only reaches the listed nodes | an installation on another node needs the list changed first: no node is excluded today, little to gain |
+| An automount (a `dir` storage on an autofs path) | none | pvestatd's 10 s status would keep it mounted, and a mount attempt during the outage waits; not how the NFS plugin works | rejected |
+| Disabled except during an installation (a Make target enables it) | none | nothing mounted, nothing waits | every installation path (the disposable-VM workflow, the roots, `pve-media`) needs a privileged toggle (`Datastore.Allocate` on `/storage/media`) and a root on a node; the definition differs from Git by design: rejected |
+| A node-local copy of the images a recovery needs | none | none | already the case for the recovery-critical roots (above); `media` serves only non-critical guests |
+
+**Recommendation**: `create-subdirs 0` on `media`, keep `hard` and the other options. It removes the only wait in
+Proxmox's own status path without any integrity cost. A VM with a `media` ISO still waits, which ejecting ISOs after
+use already covers. `soft` is the operator's choice: worth it only if an installation that fails after a minute is
+preferred to one that waits; it no longer matters to the status path.
+
+The change, after the test below and the operator's go:
+
+1. As root on one node: `pvesm set media --create-subdirs 0` (cluster-wide, applies at the next activation, no remount).
+2. In a reviewed change: `"create_subdirs": false` in `terraform/stacks/pve-media-storage/media-storage.json`;
+   `create_subdirs = local.media.create_subdirs` on `proxmox_storage_nfs.media`; `scripts/pve-media-storage.py`
+   requires the key and adds `--create-subdirs 0` to the printed command; `scripts/media-audit.py` compares it (when
+   `GET /storage` returns it); the tests of the three.
+3. The controlled `make pve-media-storage-plan`: no change; `make media-audit`: `Definition (media-storage.json):
+   matches`.
+
+Rollback: `pvesm set media --delete create-subdirs` and revert the change.
+
+**Test on `pve-lab` first** (disposable resources only; `media`, the NAS and the other nodes are not touched):
+
+1. A disposable VM on `pve-lab` as an NFS server (NFSv4.2) exporting a directory on a device-mapper device
+   (`dmsetup create … linear`); a storage `media-test` (`nfs`, `--nodes pve-lab`, content `iso`, the same options as
+   `media`) pointing at it, one small ISO on it.
+2. Stall: `dmsetup suspend` on the server (the daemon answers, its I/O waits: the case of 2026-12-06). On `pve-lab`,
+   for 3 minutes: `journalctl -u pvestatd` (`status update time`), the node's colour in the web interface, `time pvesm
+   status`, the state of pvestatd in `ps -o stat` (`D`). Expected: the node grey, `pvesm status` waiting.
+   `dmsetup resume`; everything resumes.
+3. `pvesm set media-test --create-subdirs 0`, then step 2 again. Expected: the node stays green, `media-test` inactive,
+   `pvesm status` answers in a few seconds.
+4. A disposable VM with the ISO from `media-test` in its CD-ROM drive, stall, `qm start`: expected to wait (with the
+   option or without); eject, start again: it starts.
+5. Unreachable: stop the server VM. Expected: `media-test` inactive, the node green, with or without the option.
+6. Clean up: `dmsetup resume`; `pvesm remove media-test`; `umount -f -l /mnt/pve/media-test` on `pve-lab`; the two
+   disposable VMs destroyed.
+
+Record the observations in this section; they replace the inferences above.
 
 ## Failure domain
 
