@@ -331,9 +331,9 @@ tag to FlareSolverr, which opens them in a headless Chromium, passes the check a
 5. `make media-status`: `flaresolverr CT 386 192.168.0.86  unit active  health HTTP 200`.
 6. One request from the workstation, which the firewall admits:
    `curl -s -X POST http://192.168.0.86:8191/v1 -H 'Content-Type: application/json' -d '{"cmd":"request.get","url":"https://example.org/","maxTimeout":60000}' | jq -r .status`
-   prints `ok`. Then read the service's log (`journalctl -u flaresolverr` on the container): if the request's
-   address appears at `info`, set `LOG_LEVEL` to `warning` in `media_flaresolverr_settings` and configure again, so
-   that an indexer's address with its key never lands in the log.
+   prints `ok`. Then read the service's log (`journalctl -u flaresolverr` on the container): the request's address
+   must not appear. At `info` it does (observed at the deployment of 2026-12-23), so `media_flaresolverr_settings`
+   sets `LOG_LEVEL` to `warning`: an indexer's address with its key never lands in the log.
 7. After Argo CD syncs the observability application, Grafana shows `probe_success` 1 for the target
    `flaresolverr` of the web probes.
 8. `make netbox-plan`: the new container appears as a guest to register (then `netbox-apply` as usual).

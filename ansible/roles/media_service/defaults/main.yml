@@ -85,9 +85,10 @@ media_flaresolverr_packages:
   - libxkbcommon0
   - libxrandr2
   - libxshmfence1
-# Its settings (the program reads its environment): the defaults written down, the browser headless.
+# Its settings (the program reads its environment): the defaults written down, the browser headless. The log at
+# warning, not the default info: at info it writes each requested address, and an indexer's address can carry its key.
 media_flaresolverr_settings:
   HOST: 0.0.0.0
   PORT: "8191"
-  LOG_LEVEL: info
+  LOG_LEVEL: warning
   HEADLESS: "true"
