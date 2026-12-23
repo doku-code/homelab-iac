@@ -17,7 +17,7 @@ dateCreated: '2026-12-11T00:00:00.000Z'
 
 # Topology in Grafana
 
-> **ID:** ARCH-topology-in-grafana · **Type:** architecture · **Status:** draft · **Updated:** 2026-12-23 · **Source:** Homelab/homelab-iac · commit [abfaeb7aa211](https://git.doku-lab.net/Homelab/homelab-iac/src/commit/abfaeb7aa211d763f7470e52f4ff7f5cd8bca94b/docs/architecture/topology-in-grafana.md) · `docs/architecture/topology-in-grafana.md` · [on main](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/docs/architecture/topology-in-grafana.md)
+> **ID:** ARCH-topology-in-grafana · **Type:** architecture · **Status:** draft · **Updated:** 2026-12-23 · **Source:** Homelab/homelab-iac · commit [4996f3d4be39](https://git.doku-lab.net/Homelab/homelab-iac/src/commit/4996f3d4be39da0261a33d65a0b691fe9a420eef/docs/architecture/topology-in-grafana.md) · `docs/architecture/topology-in-grafana.md` · [on main](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/docs/architecture/topology-in-grafana.md)
 >
 > **Related:** [Target homelab platform architecture](/docs/architecture/platform) · [ADR-016: NetBox is the inventory and IPAM source of truth, populated from Git and read-only discovery](/docs/decisions/adr-016-netbox-is-the-inventory-and-ipam-source-of-truth-populated-f) · [ADR-018 — NetBox holds the physical inventory: Git says what a device is, machines report their hardware, people place it](/docs/decisions/adr-018-netbox-holds-the-physical-inventory-git-says-what-a-device-i) · [ADR-019 — Cilium is the pod network of the k3s cluster: native routing, kube-proxy replaced, installed by the k3s role](/docs/decisions/adr-019-cilium-is-the-pod-network-of-the-k3s-cluster-native-routing) · [ADR-020: recovery-critical services on their own guests outside k3s, behind an edge proxy pair](/docs/decisions/adr-020-recovery-critical-services-run-on-their-own-guests-outside-k) · [ADR-032 — Topology in Grafana: NetBox is the model, live metrics the state, Business Charts the view](/docs/decisions/adr-032-topology-in-grafana-netbox-is-the-model-live-metrics-the-sta) · [Infrastructure inventory](/docs/reference/infrastructure-inventory) · [Grafana network-topology-exporter 1.0.0 — SNMP topology discovery](/docs/reference/external/grafana-network-topology-exporter-1-0-0-snmp-topology-discov) · [Scanopy — the four topology views as the reference experience](/docs/reference/external/scanopy-the-four-topology-views-as-the-reference-experience) · [Grafana 13 Node Graph and SQL expressions for topology](/docs/reference/external/grafana-13-node-graph-and-sql-expressions-for-topology) · [Grafana network map panels — ESnet Network Map 3.1.0 and MapGL 2.13.5](/docs/reference/external/grafana-network-map-panels-esnet-network-map-3-1-0-and-mapgl) · [Grafana Business Charts 7.3.0 on Grafana 13.3.1](/docs/reference/external/grafana-business-charts-7-3-0-on-grafana-13-3-1) · [Cilium 1.20.5 Hubble metrics with source and destination context](/docs/reference/external/cilium-1-20-5-hubble-metrics-with-source-and-destination-con)
 
@@ -117,6 +117,10 @@ homelab_topology_edge_info{id, source, target, layer, kind, source_port, target_
 homelab_topology_last_seen_timestamp_seconds{id} <when the evidence was last seen>
 homelab_topology_snapshot_timestamp_seconds{producer="netbox-autosync"} <time of the push>
 ```
+
+The same push also carries three series per disposable-VM slot (`homelab_disposable_*{name}`, four slots), which
+are not part of the model; the disposable-VM alerts read them
+([disposable VM guide](/docs/guides/disposable-vm#expiry-and-orphans)).
 
 - `kind` of an edge: `cable` (L2), `member` (address in prefix, L3), `contains` (port in device, VM on host,
   workload on node), `route` (name to backend), `uses` (application to database or bucket), `flow` (observed

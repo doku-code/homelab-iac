@@ -11,13 +11,13 @@ tags:
 - storage
 - nfs
 editor: markdown
-date: '2026-12-22T00:00:00.000Z'
+date: '2026-12-23T00:00:00.000Z'
 dateCreated: '2026-12-22T00:00:00.000Z'
 ---
 
 # Proxmox VE 9: an NFS storage whose server stops answering
 
-> **ID:** REF-proxmox-ve-9-nfs-storage-with-an-unresponsive-server · **Type:** api-reference · **Status:** current · **Updated:** 2026-12-22 · **Source:** Homelab/homelab-iac · commit [2b49c0fb50db](https://git.doku-lab.net/Homelab/homelab-iac/src/commit/2b49c0fb50db8a697ee02eacfe69e2a39c1089db/docs/reference/external/proxmox-ve-9-nfs-storage-with-an-unresponsive-server.md) · `docs/reference/external/proxmox-ve-9-nfs-storage-with-an-unresponsive-server.md` · [on main](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/docs/reference/external/proxmox-ve-9-nfs-storage-with-an-unresponsive-server.md)
+> **ID:** REF-proxmox-ve-9-nfs-storage-with-an-unresponsive-server · **Type:** api-reference · **Status:** current · **Updated:** 2026-12-23 · **Source:** Homelab/homelab-iac · commit [4996f3d4be39](https://git.doku-lab.net/Homelab/homelab-iac/src/commit/4996f3d4be39da0261a33d65a0b691fe9a420eef/docs/reference/external/proxmox-ve-9-nfs-storage-with-an-unresponsive-server.md) · `docs/reference/external/proxmox-ve-9-nfs-storage-with-an-unresponsive-server.md` · [on main](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/docs/reference/external/proxmox-ve-9-nfs-storage-with-an-unresponsive-server.md)
 >
 > **Related:** [bpg/proxmox 0.112.0: NFS storage, download_file and datastores](/docs/reference/external/bpg-proxmox-0-112-shared-nfs-storage-and-download-file) · [Proxmox installation media on the shared storage `media`](/docs/guides/proxmox-installation-media)
 
@@ -93,6 +93,10 @@ What follows for a stalled hard mount, inferred from the source and not observed
   worker: each call that lists the node's storages holds a worker, three such calls take all of a daemon's workers.
 - With `create-subdirs 0`, step 4 is the forked `-d` only: the storage becomes inactive after 2 s at each activation
   and pvestatd goes on; nothing else in activation or status touches the mount in the calling process.
+  **Refuted by the test of #788** (`pve-lab`, `pve-manager` 9.3.1, `libpve-storage-perl` 9.1.26): with the option,
+  pvestatd hung 8.5 minutes in `newfstatat` on the mount point (an NFS getattr outside the 2 s guards), the node
+  unknown, recovering by itself after the resume. The measurements and the candidates:
+  [installation media guide, Mitigations](/docs/guides/proxmox-installation-media#mitigations-763-investigation-788-test-nothing-changed).
 - Unreachable (no answer on 2049): a bounded wait, step 2 failing within about 12 s (10 s, then 2 s) at each activation, in pvestatd's cycle and in each API call that lists the node's storages; the storage is then inactive and nothing waits on the mount
   in Proxmox's own code. A process that opens a file under the mount still waits (hard).
 - A VM with an ISO from the storage: its start (and migration) activates the storage, then QEMU opens the file:
@@ -125,5 +129,5 @@ The storage option `create-subdirs` (default 1, above) and the mount options of 
 ## Verification
 
 Read in the source only; the test on `pve-lab` in the
-[installation media guide](/docs/guides/proxmox-installation-media#mitigations-763-investigation-nothing-changed)
-replaces the inferences with observations.
+[installation media guide](/docs/guides/proxmox-installation-media#mitigations-763-investigation-788-test-nothing-changed)
+replaced the inferences with observations (#788): the `create-subdirs 0` inference above did not hold.
