@@ -95,6 +95,7 @@ ZFS = "/usr/sbin/zfs"
 ZPOOL = "/usr/sbin/zpool"
 FLOCK = "/usr/bin/flock"
 # One lock per replica (its target, / as _): a run still going when the next starts makes the next one end at once.
+# The command derives the path from its target (@NAME@ below), so the target is written in it once.
 GUARD_LOCK = "/run/homelab-iac-guard-@NAME@.lock"
 # Database dumps (#761, above). The description names the target, so the exporter finds the file without this one
 # (services/observability/truenas-exporter.py: DUMP_PREFIX, "<name> -> <target>").
@@ -106,6 +107,14 @@ DUMP_FIELDS_COMPARED = ("user", "command", "schedule", "stdout", "stderr", "enab
 DOCKER = "/usr/bin/docker"
 DUMP_LOCK = "/run/homelab-iac-dump-@NAME@.lock"
 DATASET_NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.:-]*(/[A-Za-z0-9][A-Za-z0-9_.:-]*)+")
+# TrueNAS refuses a cron command longer than this (cronjob.create/update: "data.command: String should have at most
+# 1024 characters", #797). load() refuses a file whose guard or dump command would exceed it, before any connection,
+# so an apply never stops half way on it. The templates below are written tight for that reason: every name is set
+# once in a shell variable (T target, P pool, N dump name, a "ix-<app> <service>"), the names the tool checked
+# (DATASET_NAME, DUMP_NAME, DUMP_SERVICE: no whitespace, quote or glob character) are left unquoted, and there is no
+# `%` (cron reads an unescaped one as a newline). With today's text a guard leaves 183 characters for its target, a
+# dump 116 for its name, app, service and target together (tests/truenas-storage.py measures both).
+COMMAND_MAX = 1024
 # One line (TrueNAS removes newlines and runs `sudo -H -u root sh -c '<command> > /dev/null'`). First, without
 # waiting: the replica's lock (flock -n -E 75; held by a run still going, flock exits 75 and this run ends at once,
 # exit 0: runs never pile up or overlap; any other failure, a lock file that cannot be opened or a flock that is gone
@@ -119,42 +128,40 @@ DATASET_NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.:-]*(/[A-Za-z0-9][A-Za-z0-9_.
 # a replica not received yet ("dataset does not exist") is skipped silently; any other zfs or zpool failure ends the run
 # non-zero (TrueNAS marks the job failed and mails its stderr).
 GUARD_TEMPLATE = (
-    "exec 9>@LOCK@ || exit 1; @FLOCK@ -n -E 75 9; r=$?; if [ \"$r\" -eq 75 ]; then exit 0; "
-    "elif [ \"$r\" -ne 0 ]; then echo \"guard: flock exited $r\" >&2; exit 1; fi; "
-    "h=$(@ZPOOL@ list -H -o health @POOL@) || exit 1; "
-    "case \"$h\" in ONLINE|DEGRADED) ;; *) echo \"guard skipped: @POOL@ is $h\"; exit 0;; esac; "
-    "z=@ZFS@; t=@TAG@; l=$($z list -H -o name -t filesystem -r @TARGET@ 2>&1) || { case \"$l\" in "
-    "*'dataset does not exist'*) exit 0;; esac; echo \"guard: zfs list of @TARGET@ failed: $l\" >&2; exit 1; }; "
-    "printf '%s\\n' \"$l\" | while read -r f; do "
-    "s=$($z list -H -o name -t snapshot -s createtxg -d 1 \"$f\") || exit 1; [ -n \"$s\" ] || continue; "
-    "n=$(printf '%s\\n' \"$s\" | tail -n 1); "
-    "$z holds -H \"$n\" | awk -F '\\t' -v t=\"$t\" '$2 == t {f = 1} END {exit !f}' || $z hold \"$t\" \"$n\" || exit 1; "
-    "$z holds -H $s | awk -F '\\t' -v t=\"$t\" -v n=\"$n\" '$2 == t && $1 != n {print $1}' | "
-    "while read -r h; do $z release \"$t\" \"$h\" || exit 1; done || exit 1; done")
+    "T=@TARGET@;exec 9>@LOCK@||exit 1;@FLOCK@ -n -E 75 9;r=$?;"
+    "[ $r = 75 ]&&exit 0;[ $r = 0 ]||{ echo \"guard: flock exited $r\">&2;exit 1;};"
+    "P=@POOL@;h=$(@ZPOOL@ list -H -o health $P)||exit 1;"
+    "case $h in ONLINE|DEGRADED);;*)echo \"guard skipped: $P is $h\";exit 0;;esac;"
+    "z=@ZFS@;t=@TAG@;l=$($z list -H -o name -t filesystem -r $T 2>&1)||{ case $l in "
+    "*'dataset does not exist'*)exit 0;;esac;echo \"guard: zfs list of $T failed: $l\">&2;exit 1;};"
+    "echo \"$l\"|while read -r f;do "
+    "s=$($z list -H -o name -t snapshot -s createtxg -d 1 \"$f\")||exit 1;[ -n \"$s\" ]||continue;"
+    "n=$(echo \"$s\"|tail -n 1);"
+    "$z holds -H \"$n\"|cut -f 2|grep -qxF $t||$z hold $t \"$n\"||exit 1;"
+    "$z holds -H $s|awk -F '\\t' -v t=$t -v n=\"$n\" '$2==t&&$1!=n{print $1}'|"
+    "while read -r h;do $z release $t \"$h\"||exit 1;done||exit 1;done")
 
 
 # One line, as the guard's (TrueNAS runs it with sh as root, stdout discarded). First the dump's lock (busy: this run
 # ends at once, exit 0; any other flock failure: stderr, exit 1), then the target pool's health (anything but ONLINE or
-# DEGRADED: skipped, exit 0, the pool's own alert says it), then the target: mounted, at /mnt/<target>, or refused.
-# Then exactly one running container of the compose service (TrueNAS names an app's project ix-<app>), or refused.
-# pg_dump runs in it as the container's POSTGRES_USER on its local socket (no password crosses the command line),
-# custom format, into <name>.dump.partial (mode 0600); only a successful run that wrote something replaces <name>.dump,
-# so a failure leaves the previous dump in place and says so on stderr (TrueNAS mails it).
+# DEGRADED: skipped, exit 0, the pool's own alert says it), then the target: mounted, at /mnt/<target>, or refused (a
+# zfs that cannot answer is refused the same way). Then exactly one running container of the compose service (TrueNAS
+# names an app's project ix-<app>), or refused. pg_dump runs in it as the container's POSTGRES_USER on its local socket
+# (no password crosses the command line), custom format, into <name>.dump.partial (mode 0600); only a successful run
+# that wrote something replaces <name>.dump, so a failure leaves the previous dump in place and says so on stderr
+# (TrueNAS mails it).
 DUMP_TEMPLATE = (
-    "exec 9>@LOCK@ || exit 1; @FLOCK@ -n -E 75 9; r=$?; if [ \"$r\" -eq 75 ]; then exit 0; "
-    "elif [ \"$r\" -ne 0 ]; then echo \"dump: flock exited $r\" >&2; exit 1; fi; "
-    "h=$(@ZPOOL@ list -H -o health @POOL@) || exit 1; "
-    "case \"$h\" in ONLINE|DEGRADED) ;; *) echo \"dump skipped: @POOL@ is $h\"; exit 0;; esac; "
-    "d=/mnt/@TARGET@; m=$(@ZFS@ get -H -o value mounted,mountpoint @TARGET@ | tr '\\n' ' ') || exit 1; "
-    "[ \"$m\" = \"yes $d \" ] || { echo \"dump: @TARGET@ is not mounted at $d\" >&2; exit 1; }; "
-    "f=\"$d/@NAME@.dump\"; rm -f \"$f.partial\"; "
-    "c=$(@DOCKER@ ps -q -f label=com.docker.compose.project=ix-@APP@ -f label=com.docker.compose.service=@SERVICE@) || exit 1; "
-    "set -- $c; [ \"$#\" -eq 1 ] || "
-    "{ echo \"dump: not exactly one running container of ix-@APP@ @SERVICE@\" >&2; exit 1; }; "
-    "umask 077; "
-    "if @DOCKER@ exec \"$c\" sh -c 'exec pg_dump -U \"$POSTGRES_USER\" -d \"$POSTGRES_DB\" -Fc' > \"$f.partial\" "
-    "&& [ -s \"$f.partial\" ]; then mv -f \"$f.partial\" \"$f\"; "
-    "else rm -f \"$f.partial\"; echo \"dump: pg_dump in ix-@APP@ @SERVICE@ failed; the previous dump is kept\" >&2; exit 1; fi")
+    "N=@NAME@;exec 9>@LOCK@||exit 1;@FLOCK@ -n -E 75 9;r=$?;"
+    "[ $r = 75 ]&&exit 0;[ $r = 0 ]||{ echo \"dump: flock exited $r\">&2;exit 1;};"
+    "P=@POOL@;h=$(@ZPOOL@ list -H -o health $P)||exit 1;"
+    "case $h in ONLINE|DEGRADED);;*)echo \"dump skipped: $P is $h\";exit 0;;esac;"
+    "T=@TARGET@;d=/mnt/$T;[ \"$(@ZFS@ get -H -o value mounted,mountpoint $T|tr '\\n' ' ')\" = \"yes $d \" ]||"
+    "{ echo \"dump: $T is not mounted at $d\">&2;exit 1;};"
+    "f=$d/$N.dump;p=$f.partial;rm -f $p;D=@DOCKER@;a=\"ix-@APP@ @SERVICE@\";set -- $a;"
+    "c=$($D ps -q -f label=com.docker.compose.project=$1 -f label=com.docker.compose.service=$2)||exit 1;"
+    "set -- $c;[ $# = 1 ]||{ echo \"dump: not exactly one running container of $a\">&2;exit 1;};umask 077;"
+    "if $D exec $c sh -c 'exec pg_dump -U \"$POSTGRES_USER\" -d \"$POSTGRES_DB\" -Fc'>$p&&[ -s $p ];"
+    "then mv -f $p $f;else rm -f $p;echo \"dump: pg_dump in $a failed; the previous dump is kept\">&2;exit 1;fi")
 
 
 class Invalid(Exception):
@@ -286,11 +293,24 @@ def load(path=FILE):
             problems.append(f"observed {name}: a dataset path that this file does not declare")
     tasks, replications = load_tasks(document, names | set(observed), names, pools, problems)
     dumps = load_dumps(document, datasets, replications, problems)
+    if not problems:
+        problems += command_lengths(replications, dumps)
     if problems:
         raise Invalid("\n".join(problems))
     datasets.sort(key=lambda d: d["name"].count("/"))  # parents first, file order otherwise (the sort is stable)
     return {"pools": list(pools), "datasets": datasets, "nfs": shares, "observed": observed,
             "snapshot_tasks": tasks, "replications": replications, "dumps": dumps}
+
+
+def command_lengths(replications, dumps):
+    """The cron commands the file would make TrueNAS hold, each against COMMAND_MAX: one problem per command too long,
+    naming its job and its length (#797: refused here, before any write, instead of by cronjob.create half way)."""
+    problems = []
+    for job in [guard_job(r) for r in replications] + [dump_job(d) for d in dumps]:
+        if len(job["command"]) > COMMAND_MAX:
+            problems.append(f"cron job '{job['description']}': its command is {len(job['command'])} characters, TrueNAS "
+                            f"takes at most {COMMAND_MAX} (shorten the names it holds)")
+    return problems
 
 
 def lifetime(value):
@@ -320,7 +340,7 @@ def guard_command(target):
     """The guard's command for the replica `target` (GUARD_TEMPLATE)."""
     if not DATASET_NAME.fullmatch(str(target)):
         raise Invalid(f"{target!r}: not a dataset name the guard can name in a shell command")
-    lock = GUARD_LOCK.replace("@NAME@", target.replace("/", "_"))
+    lock = GUARD_LOCK.replace("@NAME@", "$(echo $T|tr / _)")   # the same path as target.replace("/", "_")
     return (GUARD_TEMPLATE.replace("@LOCK@", lock).replace("@FLOCK@", FLOCK).replace("@ZPOOL@", ZPOOL)
             .replace("@POOL@", target.split("/")[0]).replace("@ZFS@", ZFS).replace("@TAG@", GUARD_TAG)
             .replace("@TARGET@", target))
@@ -338,7 +358,7 @@ def dump_command(dump):
     if not (DUMP_NAME.fullmatch(dump["name"]) and DUMP_NAME.fullmatch(dump["app"]) and DUMP_SERVICE.fullmatch(dump["service"])
             and DATASET_NAME.fullmatch(dump["target"])):
         raise Invalid(f"dump {dump['name']!r}: a name, app, service or target the command cannot hold")
-    return (DUMP_TEMPLATE.replace("@LOCK@", DUMP_LOCK.replace("@NAME@", dump["name"])).replace("@FLOCK@", FLOCK)
+    return (DUMP_TEMPLATE.replace("@LOCK@", DUMP_LOCK.replace("@NAME@", "$N")).replace("@FLOCK@", FLOCK)
             .replace("@ZPOOL@", ZPOOL).replace("@POOL@", dump["target"].split("/")[0]).replace("@ZFS@", ZFS)
             .replace("@DOCKER@", DOCKER).replace("@APP@", dump["app"]).replace("@SERVICE@", dump["service"])
             .replace("@TARGET@", dump["target"]).replace("@NAME@", dump["name"]))
@@ -691,6 +711,10 @@ def plan_tasks(session, document, live):
     by_name = {}
     for entry in session.call("replication.query"):
         by_name.setdefault(entry.get("name"), []).append(entry)
+    # The replications' writes are queued apart and run after their guards' (#797): an apply that stops at a guard
+    # (TrueNAS refused its command) must not leave a replication running unguarded. A guard before its replica exists
+    # does nothing and succeeds (the replica not received yet: skipped).
+    replication_actions = []
     for rep in document["replications"]:
         where, found = f"replication {rep['name']}", by_name.get(rep["name"], [])
         wanted_ids = [ids.get(key) for key in rep["snapshot_tasks"]]
@@ -707,7 +731,7 @@ def plan_tasks(session, document, live):
                   f"{rep['lifetime_unit']}" + "".join(f", {describe_schedule(l['schedule'])}: {l['lifetime_value']} "
                                                       f"{l['lifetime_unit']}" for l in rep["lifetimes"])
                   + ", read-only, never from scratch, source snapshots held until sent")
-            actions.append(("replication.create", rep["name"], replication_payload(rep), rep["snapshot_tasks"]))
+            replication_actions.append(("replication.create", rep["name"], replication_payload(rep), rep["snapshot_tasks"]))
             continue
         (entry,) = found
         changes, payload, refused, differ = compare_replication(rep, entry, wanted_ids)
@@ -718,7 +742,7 @@ def plan_tasks(session, document, live):
         for k, old, new in changes:
             print(f"  {k}: {old} -> {new}")
         if changes:
-            actions.append(("replication.update", entry["id"], payload, rep["snapshot_tasks"] if differ else None))
+            replication_actions.append(("replication.update", entry["id"], payload, rep["snapshot_tasks"] if differ else None))
     for name in sorted(set(by_name) - {r["name"] for r in document["replications"]}):
         for entry in by_name[name]:
             print(f"replication {name} (id {entry['id']}): on TrueNAS, not in the file (left alone)")
@@ -727,6 +751,7 @@ def plan_tasks(session, document, live):
                f"a cron job as root every 5 minutes: a ZFS hold {GUARD_TAG} on the newest snapshot of each dataset of "
                f"{rep['target']}, released from the older ones") for rep in document["replications"]]
     plan_crons(crons, GUARD_PREFIX, guards, GUARD_FIELDS, actions, refusals)
+    actions += replication_actions
     dumps = [(dump_job(dump), f"dump {dump['name']}",
               f"a cron job as root at {describe_schedule(dump['schedule'])}: pg_dump in the container of ix-{dump['app']} "
               f"{dump['service']} into /mnt/{dump['target']}/{dump['name']}.dump" + ("" if dump["enabled"] else ", disabled"))

@@ -15,6 +15,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+from unittest import mock
 from pathlib import Path
 
 import yaml
@@ -509,8 +510,10 @@ json.dump(state, open(path, "w"))
 
     def guard(self, target, health="ONLINE", stdout=False, flock=None, lock=None, env=None):
         """Runs the tool's command as TrueNAS does (`sh -c`, newlines removed, stdout to /dev/null), with this fake for
-        /usr/sbin/zfs, a fake zpool answering `health` (None: the pool cannot be read), the lock in this directory and
-        flock where the system has it (otherwise a stand-in that takes the lock as `flock -n` would)."""
+        /usr/sbin/zfs, a fake zpool answering `health` (None: the pool cannot be read), the lock in this directory (or
+        in the directory `lock`) and flock where the system has it (otherwise a stand-in that takes the lock as
+        `flock -n` would). The command derives its lock's path from the target (#797): only the directory part, /run,
+        is replaced, so the name the command computes is what is locked (self.lock(target))."""
         command = storage.guard_command(target).replace("\n", "")
         assert command.count(storage.ZFS) == 1, "one place names zfs: the variable z"
         pool = target.split("/")[0]
@@ -518,10 +521,11 @@ json.dump(state, open(path, "w"))
         answer = f"print({health!r})" if health else "sys.exit(\"cannot open '%s': no such pool\" % sys.argv[-1])"
         zpool.write_text(f"#!{sys.executable}\nimport sys\nassert sys.argv[1:] == ['list', '-H', '-o', 'health', {pool!r}], sys.argv\n{answer}\n")
         zpool.chmod(0o755)
-        lock_path = storage.GUARD_LOCK.replace("@NAME@", target.replace("/", "_"))
-        assert command.count(lock_path) == 1 and command.count(storage.ZPOOL) == 1 and command.count(storage.FLOCK) == 1
+        lock_prefix = storage.GUARD_LOCK.split("@NAME@")[0]
+        assert command.count(lock_prefix) == 1 and command.count(storage.ZPOOL) == 1 and command.count(storage.FLOCK) == 1
+        assert command.count(target) == 1, "#797: the target written once (T)"
         flock = flock or shutil.which("flock") or str(self.stand_in_flock())
-        command = (command.replace(lock_path, str(lock or self.lock(target))).replace(storage.FLOCK, flock)
+        command = (command.replace(lock_prefix, f"{lock or self.directory}/guard-").replace(storage.FLOCK, flock)
                    .replace(storage.ZPOOL, str(zpool)).replace(storage.ZFS, str(self.binary)))
         result = subprocess.run(["sh", "-c", command + ("" if stdout else " > /dev/null")],
                                 env={**os.environ, "FAKE_ZFS": str(self.path), **(env or {})}, capture_output=True, text=True)
@@ -707,7 +711,7 @@ def test_guard_scenarios():
         # opened, fails the run (exit 1, a line on stderr, mailed by TrueNAS) before any zfs call.
         code, err = zfs.guard(target, flock=str(Path(directory) / "no-such-flock"))
         assert code == 1 and "guard: flock exited 127" in err and not calls.exists(), (code, err)
-        code, err = zfs.guard(target, lock=Path(directory) / "no-such-dir" / "guard.lock")
+        code, err = zfs.guard(target, lock=Path(directory) / "no-such-dir")
         assert code != 0 and err and not calls.exists(), (code, err)
         failing = Path(directory) / "failing-flock"
         failing.write_text("#!/bin/sh\nexit 1\n")
@@ -716,9 +720,19 @@ def test_guard_scenarios():
         assert code == 1 and "guard: flock exited 1" in err and not calls.exists(), (code, err)
         assert "-n -E 75 9" in storage.guard_command(target)
         zfs.binary.write_text(saved)
-        # Each replica has its own lock, under /run.
-        other = storage.guard_command("backup-pool/backups/other/x")
-        assert "/run/homelab-iac-guard-backup-pool_backups_other_x.lock" in other and "/run/homelab-iac-guard-backup-pool_backups_garage" not in other
+        # Each replica has its own lock, under /run: the path the command computes is the target with / as _ (#797: the
+        # command derives it from T instead of writing the target twice), and a run of another replica is not held up by
+        # this one's lock.
+        other = "backup-pool/backups/other/x"
+        lock_expression = storage.guard_command(other).split(";exec 9>")[1].split("||")[0]
+        computed = subprocess.run(["sh", "-c", f"T={other}; echo {lock_expression}"], capture_output=True, text=True).stdout
+        assert computed == "/run/homelab-iac-guard-backup-pool_backups_other_x.lock\n", computed
+        with open(zfs.lock(target), "w") as held_lock:
+            fcntl.flock(held_lock, fcntl.LOCK_EX)
+            state = zfs.load()
+            state[other] = [{"name": "x-1", "guid": "x1", "hour": 1, "holds": []}]
+            zfs.save(state)
+            assert zfs.guard(other) == (0, "") and storage.GUARD_TAG in zfs.load()[other][0]["holds"], "another replica's lock"
     # The command names its target only through the tool, after the name is checked.
     for bad in ("backup-pool/x; rm -rf /", "backup-pool/$(id)", "noslash", "backup-pool/a b"):
         try:
@@ -765,12 +779,126 @@ def test_dump_declarations():
     assert code == 1 and "REFUSED dump forgejo: 2 cron jobs on TrueNAS have its description" in out, out
     # The command names only what the file says, nothing a shell would expand from the file.
     command = storage.dump_command(dump)
-    assert "label=com.docker.compose.project=ix-forgejo -f label=com.docker.compose.service=postgres" in command
-    assert command.count("/mnt/backup-pool/backups/forgejo/database-dump") == 1 and "pg_dump -U \"$POSTGRES_USER\" -d \"$POSTGRES_DB\" -Fc" in command
+    # #797: the app and service are set once (a="ix-<app> <service>", then $1 and $2 in the labels) and the target once
+    # (T, then d=/mnt/$T): the scenarios below check the exact docker and zfs arguments they produce.
+    assert 'a="ix-forgejo postgres";set -- $a;' in command
+    assert "-f label=com.docker.compose.project=$1 -f label=com.docker.compose.service=$2" in command
+    assert command.count("backup-pool/backups/forgejo/database-dump") == 1 and "d=/mnt/$T;" in command
+    assert "pg_dump -U \"$POSTGRES_USER\" -d \"$POSTGRES_DB\" -Fc" in command
     assert "PGPASSWORD" not in command and "password" not in command.lower(), "no credential on the command line"
     assert "%" not in command, "cron reads an unescaped % as a newline: the command holds none"
     cli = subprocess.run([sys.executable, str(ROOT / "scripts/truenas-storage.py"), "dump-command", "forgejo"], capture_output=True, text=True)
     assert cli.returncode == 0 and cli.stdout.strip() == command, cli
+
+
+def test_command_lengths():
+    """#797: TrueNAS refuses a cron command over 1024 characters (cronjob.update: "data.command: String should have at
+    most 1024 characters"), and the apply of 2026-12-23 stopped half way on it (datasets and replications written,
+    no Forgejo guard, no dump). Every command the file makes fits; the budget left for the names is stated and measured;
+    a file whose command would not fit is refused by load(), so plan and apply stop before connecting."""
+    document = storage.load()
+    jobs = [storage.guard_job(r) for r in document["replications"]] + [storage.dump_job(d) for d in document["dumps"]]
+    assert len(jobs) == 5, [j["description"] for j in jobs]
+    lengths = {job["description"]: len(job["command"]) for job in jobs}
+    assert all(n <= storage.COMMAND_MAX == 1024 for n in lengths.values()), lengths
+    # The budget the module's comment states: a guard has 183 characters for its target (backup-pool's replicas), a
+    # dump 116 for name, app, service and target together. One more is refused, naming the job and the length.
+    pool = "backup-pool/"
+    longest = pool + "r" * (183 - len(pool))
+    assert storage.DATASET_NAME.fullmatch(longest) and len(storage.guard_command(longest)) == 1024
+    assert len(storage.guard_command(longest + "r")) == 1025
+    (dump,) = document["dumps"]
+    used = sum(len(dump[k]) for k in ("name", "app", "service", "target"))
+    widest = {**dump, "target": dump["target"] + "d" * (116 - used)}
+    assert len(storage.dump_command(widest)) == 1024 and len(storage.dump_command({**widest, "target": widest["target"] + "d"})) == 1025
+    # At the name patterns' own maxima (63 characters for a dump's name, app and service) the dump keeps 116 - 3 * 63 < 0:
+    # the patterns alone do not bound the command; COMMAND_MAX in load() does, for every field at once.
+    rep = document["replications"][0]
+    problems = storage.command_lengths([{**rep, "target": longest + "r"}], [])
+    assert problems == [f"cron job '{storage.GUARD_PREFIX}{rep['name']}': its command is 1025 characters, TrueNAS takes at most "
+                        "1024 (shorten the names it holds)"], problems
+    problems = storage.command_lengths([], [{**widest, "target": widest["target"] + "d"}])
+    assert problems == [f"cron job '{storage.DUMP_PREFIX}forgejo -> {widest['target']}d': its command is 1025 characters, "
+                        "TrueNAS takes at most 1024 (shorten the names it holds)"], problems
+
+    # Refused by load(), so `plan` and `apply` stop before any connection: a replica's target and a dump's target too long
+    # for their commands, declared like any other (their datasets exist in the file).
+    long_rep = "backup-pool/backups/garage/" + "g" * (184 - len("backup-pool/backups/garage/"))
+    long_dump = dump["target"] + "-" + "d" * (116 - used)
+
+    def lengthen(document):
+        for rep in document["replications"]:
+            if rep["name"] == "garage-to-backup-pool":
+                rep["target"] = long_rep
+        for entry in document["datasets"]:
+            if entry["name"] == dump["target"]:
+                entry["name"] = long_dump
+        for task in document["snapshot_tasks"]:
+            if task["dataset"] == dump["target"]:
+                task["dataset"] = long_dump
+        document["dumps"][0]["target"] = long_dump
+    try:
+        variant(lengthen)
+        raise AssertionError("commands over TrueNAS's limit accepted")
+    except storage.Invalid as error:
+        lines = str(error).splitlines()
+        assert lines == [f"cron job '{storage.GUARD_PREFIX}garage-to-backup-pool': its command is 1025 characters, TrueNAS "
+                         "takes at most 1024 (shorten the names it holds)",
+                         f"cron job '{storage.DUMP_PREFIX}forgejo -> {long_dump}': its command is 1025 characters, TrueNAS "
+                         "takes at most 1024 (shorten the names it holds)"], lines
+    document_text = yaml.safe_load((ROOT / "services/truenas/storage.yaml").read_text())
+    lengthen(document_text)
+    with tempfile.TemporaryDirectory() as directory:
+        path = Path(directory) / "storage.yaml"
+        path.write_text(yaml.safe_dump(document_text))
+        real_load = storage.load
+        with mock.patch.object(storage, "load", lambda: real_load(path)), mock.patch.object(storage, "ROOT", Path(directory)), \
+                mock.patch.object(storage, "FILE", path), \
+                mock.patch.object(storage, "connect", lambda: (_ for _ in ()).throw(AssertionError("connected"))):
+            for argv in (["plan"], ["apply"]):
+                err = io.StringIO()
+                with contextlib.redirect_stderr(err), mock.patch.dict(os.environ, {"TRUENAS_STORAGE_APPROVED": "yes"}):
+                    try:
+                        storage.main(argv)
+                        raise AssertionError(f"{argv} went on")
+                    except SystemExit as stop:
+                        assert stop.code == 1 and "its command is 1025 characters" in err.getvalue(), (argv, stop.code, err.getvalue())
+
+
+def test_guards_before_replications():
+    """#797: the apply of 2026-12-23 created Forgejo's three replications, then stopped at their guards (TrueNAS refused
+    the commands): the replications ran unguarded. Now every guard is written before any replication, and an apply
+    stopped there is resumed by the next one (it plans again from TrueNAS: only what is left)."""
+    nas = today()
+    document = storage.load()
+    assert run(storage.cmd_apply, nas, document)[0] == 0
+    writes = [(w[0], w[1]["description"] if w[0] == "cronjob.create" else w[1]["name"] if w[0] == "replication.create" else None)
+              for w in nas.writes()]
+    for rep in document["replications"]:
+        guard = writes.index(("cronjob.create", storage.GUARD_PREFIX + rep["name"]))
+        assert guard < min(i for i, w in enumerate(writes) if w[0] == "replication.create"), (rep["name"], writes)
+    # TrueNAS refusing a guard (as cronjob.create did with "data.command: String should have at most 1024 characters"):
+    # the apply stops with no replication written; the next apply, the refusal gone, creates the rest and ends clean.
+    nas = today()
+    real_call = nas.call
+
+    def refusing(method, *params):
+        if method == "cronjob.create" and params[0]["description"].startswith(storage.GUARD_PREFIX):
+            nas.calls.append((method, *copy.deepcopy(params)))
+            raise RuntimeError("cronjob.create: [EINVAL] data.command: String should have at most 1024 characters")
+        return real_call(method, *params)
+    nas.call = refusing
+    try:
+        run(storage.cmd_apply, nas, document)
+        raise AssertionError("the apply went on past a refused guard")
+    except RuntimeError as error:
+        assert "1024 characters" in str(error)
+    assert not [w for w in nas.writes() if w[0].startswith("replication.")], "no replication without its guard"
+    assert [w for w in nas.writes() if w[0] == "pool.dataset.create"], "the writes before it stay (no rollback)"
+    nas.call = real_call
+    code, out = run(storage.cmd_apply, nas, document)
+    assert code == 0 and "-- read again from TrueNAS --" in out, out
+    assert run(storage.cmd_plan, nas, document)[0] == 0, "nothing left after the resumed apply"
 
 
 def test_dump_scenarios():
@@ -798,9 +926,9 @@ def test_dump_scenarios():
         flock = shutil.which("flock") or FakeZFS(directory).stand_in_flock()
         lock = work / "dump.lock"
         command = storage.dump_command(dump)
-        for original, replacement in ((storage.DUMP_LOCK.replace("@NAME@", "forgejo"), str(lock)), (storage.FLOCK, str(flock)),
+        for original, replacement in ((storage.DUMP_LOCK.replace("@NAME@", "$N"), str(lock)), (storage.FLOCK, str(flock)),
                                       (storage.ZPOOL, zpool), (storage.ZFS, zfs), (storage.DOCKER, docker),
-                                      ("/mnt/" + dump["target"], str(target))):
+                                      ("d=/mnt/$T;", f"d={work}/mnt/$T;")):
             assert original in command, original
             command = command.replace(original, replacement)
 
@@ -1080,8 +1208,9 @@ def main():
                        "/mnt/backup-pool/backups/penpot-assets", "/mnt/fast-pool/garage/data", "/mnt/fast-pool/garage/meta",
                        "/mnt/fast-pool/garage/metadata-snapshots", "/mnt/backup-pool/backups/forgejo/database-dump",
                        "/mnt/backup-pool/media", "/mnt/backup-pool/backups/penpot-assets"] + tasks + [
-                       "replication garage-to-backup-pool"] + [f"replication {r}" for r in forgejo] + [
+                       # #797: the guards before the replications (an apply stopped at a guard leaves none unguarded)
                        "guard garage-to-backup-pool"] + [f"guard {r}" for r in forgejo] + [
+                       "replication garage-to-backup-pool"] + [f"replication {r}" for r in forgejo] + [
                        "dump forgejo -> backup-pool/backups/forgejo/database-dump"], created
     volume = nas.writes()[0][1]
     assert volume == {"name": "backup-pool/pbs-datastore", "type": "VOLUME", "volsize": 500 * GiB, "volblocksize": "64K",
@@ -1471,6 +1600,8 @@ def main():
     Read.call = original
     test_dump_declarations()
     test_dump_scenarios()
+    test_command_lengths()
+    test_guards_before_replications()
     print("PASS: Forgejo's copy (#761): an 80 GiB parent, three replications after its own snapshot tasks, the daily "
           "database dump (a cron job created and corrected, never deleted, its command run on fakes through its failure "
           "paths), the dump's age and size exported")

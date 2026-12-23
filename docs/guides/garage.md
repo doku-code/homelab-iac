@@ -424,7 +424,7 @@ state: the metadata database (buckets, keys, object index, the node's identity a
   storage file therefore gives the replication a **guard**: a cron job on TrueNAS (as root, every 5 minutes, created
   and corrected by `make truenas-storage-apply`) that keeps the hold `homelab-iac-guard` on the newest snapshot of
   each dataset of the replica and releases it from the older ones (`scripts/truenas-storage.py guard-command` prints
-  its command). After a rollback or such a deletion the replication **stops and reports** (`TrueNASReplicationFailed`,
+  its command: 884 to 900 characters for today's replicas, within TrueNAS's limit of 1024, #797). After a rollback or such a deletion the replication **stops and reports** (`TrueNASReplicationFailed`,
   then `TrueNASReplicaStale`), and the replica keeps every copy until the operator decides ("Before a rollback").
   `TrueNASReplicaUnguarded` (critical) fires when a newest copy has gone unheld for 30 minutes, and when the replica
   does not exist or has no snapshot two hours after the replication appeared (the guard then holds nothing and ends

@@ -6,7 +6,7 @@ type: guide
 status: current
 importance: 3
 created: 2026-12-22
-updated: 2026-12-22
+updated: 2026-12-23
 tags: [guide, forgejo, backup, truenas]
 topics: [forgejo, backup, replication, pg_dump, restore-exercise, truenas]
 source_paths: [services/truenas/storage.yaml, scripts/truenas-storage.py, scripts/forgejo-inventory.py, scripts/forgejo-restore.py, ansible/playbooks/restore-exercise-forgejo.yml, services/observability/truenas-exporter.py, services/observability/alerts.yml, tests/truenas-storage.py, tests/forgejo-inventory.py, tests/forgejo-restore.py]
@@ -44,7 +44,9 @@ backup, `oss-archive` included, no live migration) and #743 (80 GiB on `backup-p
   `forgejo.dump.partial` and replaces `forgejo.dump` only after a successful, non-empty run. A failure keeps the
   previous dump and mails its reason. A busy lock or an unavailable pool ends quietly. `scripts/truenas-storage.py
   dump-command forgejo` prints the exact command. It contains no `%`: cron reads an unescaped `%` as a newline, and
-  what TrueNAS writes to the cron file was not read, so the test refuses one. A `.partial` left by a crash (power
+  what TrueNAS writes to the cron file was not read, so the test refuses one. It is 971 characters: TrueNAS refuses a
+  cron command over 1024, so the tool writes each name once and refuses a file whose command would be longer (#797,
+  [storage as files](truenas-metrics-alerts-and-apps-as-files.md#storage-as-files)). A `.partial` left by a crash (power
   loss, a killed job) stays until the next run removes it, and the snapshots taken meanwhile hold it. The dataset
   belongs to root, mode 0700, and has no NFS share: the dump holds password hashes and tokens. Its snapshot at 00:45
   keeps each night's file for 14 days.
