@@ -18,7 +18,8 @@ number of failed steps (0: everything passed).
                   tabs ready, new session ids, no lease; the scratch board is still there, changed
  7 cleanup        the scratch page removed; leases released; stop; the unit is inactive
  8 viewer         the prototype viewer on A (#762), the session started again by it: no plugin tab opened; a layout of
-                  ids and boxes; a click on the board's first shape and a scroll; a screenshot the consumer can read and
+                  ids and boxes; a click and a hover on the viewer's header refused, the viewer where it was (#791); a
+                  click on the board's first shape and a scroll; a screenshot the consumer can read and
                   others cannot; the errors since; a file's tab beside the viewer up to max_tabs and not beyond; close,
                   stop
  9 no port        nothing listens on TCP or UDP as the session's account, before and while the browser runs
@@ -41,6 +42,9 @@ import urllib.request
 BASE = "https://penpot.doku-lab.net"
 CLI = os.environ.get("PENPOT_SESSION_CLI", "penpot-session")
 SCRATCH = "penpot-session-validation"
+# A point on the viewer's header, never on the prototype: the middle of the top row at the phone viewport (390 px wide),
+# where Penpot 2.20's viewer header spans the whole width above data-viewer-section.
+HEADER_POINT = (195, 4)
 
 
 class Mcp:
@@ -368,6 +372,13 @@ def main(argv):
         assert status["tabs"] == [] and status["viewer"]["file"] == args.file_a, "the viewer opened no plugin tab"
         _, layout = cli("view", "layout", args.project)
         assert layout["board"] and all(set(c) == {"id", "x", "y", "width", "height"} for c in layout["children"]), layout
+        # The header's top row (share, export, Edit live there in Penpot's viewer): refused before anything is reached,
+        # the viewer on the same board and page (#791; the stand-in's version: tests/fixtures/penpot-session).
+        for kind in ("click", "hover"):
+            code, refused = cli("view", kind, args.project, "--at", f"{HEADER_POINT[0]},{HEADER_POINT[1]}", check=False)
+            assert code == 1 and "outside the prototype" in refused.get("error", ""), (kind, code, refused)
+        _, after = cli("view", "layout", args.project)
+        assert (after["board"], after["index"]) == (layout["board"], layout["index"]), "the header refusal changed nothing"
         if layout["children"]:
             cli("view", "click", args.project, "--shape", layout["children"][0]["id"])
         cli("view", "scroll", args.project, "--by", "0,200")
@@ -386,7 +397,7 @@ def main(argv):
         assert code == 1 and "tab limit reached" in refused.get("error", ""), refused
         cli("view", "close", args.project)
         cli("stop", args.project)
-        return (f"board {layout['board']}, {len(layout['children'])} shape(s), screenshot {shot['bytes']} bytes (0640, the consumers' group; directory 0750), "
+        return (f"board {layout['board']}, {len(layout['children'])} shape(s), header click and hover refused, screenshot {shot['bytes']} bytes (0640, the consumers' group; directory 0750), "
                 f"{len(errors['errors'])} error(s) reported, the tab limit counted the viewer")
 
     if step("1 readiness", readiness) and step("2 lease", lease):

@@ -121,8 +121,10 @@ penpot-session view close <project>
   and the tab is closed once the page has loaded, not before. An address change of the application itself to another
   screen (the viewer can switch to the workspace, `data/viewer.cljs`) closes the viewer's tab. A guard over the whole
   browser context aborts the document navigations of any page that is neither a plugin tab nor the viewer's: a window
-  an "open URL" interaction opens loads nothing and is closed. Each shows in `view errors`, or as `viewer closed: …` in
-  the log.
+  an "open URL" interaction opens loads nothing and is closed. The guard is installed by the first `view open`, not
+  with the browser (#791): Playwright turns a context's HTTP cache off once it has a route, and the workspace tabs
+  would otherwise download Penpot's bundles at every open and repair; until then a window a workspace tab opened is
+  not stopped. Each shows in `view errors`, or as `viewer closed: …` in the log.
 - **Clicks on the prototype only.** Before a click or a hover, the element at the point must lie inside the viewer's
   section (`data-viewer-section`), not under the viewer's header with its share, export and *Edit* controls; otherwise
   `the point is outside the prototype`. A shape is clicked at the centre of its box, so a shape whose centre lies under
@@ -243,7 +245,8 @@ Alerts (`services/observability/alerts.yml`, group `penpot-sessions`, all warnin
 **PenpotSessionRestartLoop** (the start limit), **PenpotSessionUnitFailed** (failed for 5 minutes, not at the start
 limit), **PenpotSessionMemoryNearLimit** (above 90 % of `MemoryMax` for 10 minutes), **PenpotSessionCredentialsMissing**
 (fewer than three files for 15 minutes), **PenpotSessionMetricsStale** (the file older than 10 minutes),
-**PenpotSessionMetricsFailing** (the reader writes but could not read every figure for 15 minutes),
+**PenpotSessionMetricsFailing** (the reader writes, but systemd did not answer for every registered session, for 15
+minutes; a host slice without a cgroup is left out, not a failure),
 **PenpotSessionMetricsAbsent** (no series from agent-compute-01 for 15 minutes: the timer or Alloy's directory). A session
 stopped because it is idle, or never started, fires none of them: its unit is inactive and its counters stay as they
 were (`tests/observability.py` replays both). The dashboard *Virtual machines* has the row **Penpot design sessions
@@ -360,7 +363,8 @@ What would separate them, evaluated only (no account or session is migrated):
    two sessions with their own files, the lease rules and the sandbox (every renderer in a user namespace other than
    the browser's and under a seccomp filter, read with `sudo -n readlink` and `/proc/<pid>/status`), the kill and
    recovery (`sudo pkill` of the session's browser), cleanup (scratch page removed, leases released, unit inactive),
-   the prototype viewer on file A (no plugin tab opened, the layout, a click and a scroll, a screenshot readable by the
+   the prototype viewer on file A (no plugin tab opened, the layout, a click and a hover on the viewer's header refused
+   with the viewer unchanged, a click and a scroll, a screenshot readable by the
    consumer, the errors, the tab limit counting the viewer), no port, and a non-member refused (`sudo -n -u nobody
    penpot-session status`: exit 3).
 3. **What needs the operator** (decision work packages, not run by the script): a person editing the same file while
@@ -436,7 +440,7 @@ What a registered project should know:
 | The concurrency figures: the host's memory and swap, each top-level slice's current and since-boot peak, the sessions' slice's `high` events | **measured** read-only on agent-compute-01, 2026-12-22 ([Concurrency](#concurrency)); the seven-day series start with the reader |
 | A non-member refused by the socket (exit 3) | **verified offline** (mode and group as rendered, the command's answer); on the host **untested** until the live validation's step 10 |
 | The prototype viewer's logic: arguments refused before the browser, the viewer route built and recognised, the tab limit counting it both ways, no viewer action reaching a plugin tab, layout and error reports reduced (no text, redaction, bounds), screenshots bounded in size and count, the viewer gone, stopped or lost | **verified offline**: the same `core-check.mjs`, 9 of its 45 checks (a tab gone as it opens not kept; C1, bidirectional and zero-width characters removed; presigned signatures redacted) |
-| The viewer's Playwright side: the viewport, refusal of any other address before a request, a navigation elsewhere aborted, the application leaving the viewer closing the tab, a popup that loads nothing and is closed, a page that is neither a plugin tab nor the viewer navigating nowhere, a click or hover outside the prototype (the viewer's header, a shape under it) refused, hover, click on a hotspot, wheel, the layout from element ids, errors by kind, screenshots in a 0750 directory as 0640 files of the consumers' group with rotation | **verified** against a stand-in page served by Playwright's routing (no listener), this host's Chromium (`tests/fixtures/penpot-session/viewer-check.mjs`, 12 checks, run by `make penpot-sessions-check` where Playwright is installed), 2026-12-22 |
+| The viewer's Playwright side: the viewport, refusal of any other address before a request, a navigation elsewhere aborted, the application leaving the viewer closing the tab, a popup that loads nothing and is closed, a page that is neither a plugin tab nor the viewer navigating nowhere (and no route of the driver before the first `view open`, one after), a click or hover outside the prototype (the viewer's header, a shape under it, the live validation's header point) refused, hover, click on a hotspot, wheel, the layout from element ids, errors by kind, screenshots in a 0750 directory as 0640 files of the consumers' group with rotation | **verified** against a stand-in page served by Playwright's routing (no listener), this host's Chromium (`tests/fixtures/penpot-session/viewer-check.mjs`, 12 checks, run by `make penpot-sessions-check` where Playwright is installed), 2026-12-22 |
 | The viewer's route and the element ids it reads (`?screen=viewer`, `data-viewer-section`, `shape-<id>`, `overlay-<id>`) | **documented**: Penpot 2.20.0's source (`routes.cljs`, `router.cljs`, `ui.cljs`, `viewer.cljs`, `shape.cljs`), not run against our Penpot |
 | The viewer against our Penpot (the board and shapes found, interactions followed, the screenshot, the 0711 state directory and the group's access) | **untested** until the live validation's step 8 |
 | The monitoring: the reader's output (idle, running, failed and incomplete sessions, a snapshot of the wrong shape, systemctl failing), its units, the counters in the supervisor (by step, sign-in refused, failed starts and reconnects, browser lost, carried over a restart), the alerts replayed (each fires; none for an idle or never started session), the dashboard generated | **verified offline**: `tests/penpot-session.py`, `core-check.mjs`, `tests/observability.py` |

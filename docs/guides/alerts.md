@@ -402,7 +402,7 @@ session key ([Monitoring](penpot-agent-sessions.md#monitoring)). An idle or neve
 | `PenpotSessionMemoryNearLimit` | above 90 % of `MemoryMax` for 10 minutes | fewer tabs; the limits with the VM's memory |
 | `PenpotSessionCredentialsMissing` | fewer than three credential files for 15 minutes | step 1 of the session guide under the store's wrapper |
 | `PenpotSessionMetricsStale` | the reader's file older than 10 minutes | `systemctl status penpot-session-metrics.timer` |
-| `PenpotSessionMetricsFailing` | the reader writes but could not read every figure for 15 minutes | `journalctl -u penpot-session-metrics.service` |
+| `PenpotSessionMetricsFailing` | the reader writes, but systemd did not answer for every registered session, for 15 minutes (a host slice without a cgroup is not a failure) | `journalctl -u penpot-session-metrics.service` |
 | `PenpotSessionMetricsAbsent` | no reader series from agent-compute-01 for 15 minutes | the timer installed (step 1 of the session guide), Alloy reading the directory |
 
 ## Safe delivery test

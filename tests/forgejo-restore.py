@@ -43,13 +43,15 @@ APP = {"name": "forgejo", "state": "RUNNING", "active_workloads": {
 class FakeTrueNAS:
     """The calls the exercise makes, as TrueNAS 25.10 answers them; anything else fails the test."""
 
-    def __init__(self, nights=NIGHTS, apps=None, dump_written=(0, 20), dump_day=0):
+    def __init__(self, nights=NIGHTS, apps=None, dump_written=(0, 20), dump_day=0, dump=True, timezone="Europe/Paris"):
         self.snapshots = {name: {restore.SCHEMAS[name].format(n) for n in nights} | {"forgejo-hourly-2026-12-21_07-00"}
                           for name in restore.SOURCES}
         self.apps = [APP] if apps is None else apps
         self.datasets, self.shares, self.calls = {}, [], []
         # The dump file in the cloned night's snapshot: written at that hour and minute (Paris time), dump_day days off.
         self.dump_written, self.dump_day, self.night = dump_written, dump_day, None
+        # dump=False: the night's copy holds no forgejo.dump (the first night after the apply, a dump that never ran).
+        self.dump, self.timezone = dump, timezone
 
     def call(self, method, *params):
         self.calls.append((method, params))
@@ -91,9 +93,11 @@ class FakeTrueNAS:
             return 42
         if method == "system.general.config":
             assert params == ()
-            return {"timezone": "Europe/Paris", "language": "en"}
+            return {"timezone": self.timezone, "language": "en"}
         if method == "filesystem.stat":
             assert params == (f"/mnt/{restore.CLONES['dump']}/forgejo.dump",) and restore.CLONES["dump"] in self.datasets, params
+            if not self.dump:  # as the session reports a middleware error
+                raise RuntimeError(f"filesystem.stat: [ENOENT] Path {params[0]} not found")
             day = datetime.date.fromisoformat(self.night) + datetime.timedelta(days=self.dump_day)
             zone = datetime.timezone(datetime.timedelta(hours=1))   # Paris in December
             return {"mtime": datetime.datetime.combine(day, datetime.time(*self.dump_written), zone).timestamp(), "size": 1024}
@@ -220,6 +224,18 @@ def test_prepare_and_cleanup():
         assert not stale.shares and not [c for c in stale.calls if c[0] == "filesystem.setperm"], (written, day)
         assert quiet(restore.cleanup, stale)[0] == 0 and not stale.datasets
     assert quiet(restore.prepare, FakeTrueNAS(dump_written=(0, 44)), "192.168.0.242")[0]["night"] == "2026-12-21"
+    # No dump in the night's copy, or a time zone TrueNAS does not name (#791): refused, not a traceback; the cleanup
+    # still removes the clones.
+    for nas, expected in ((FakeTrueNAS(dump=False), "copy holds no forgejo.dump ("),
+                          (FakeTrueNAS(timezone=""), "TrueNAS names no usable time zone (''"),
+                          (FakeTrueNAS(timezone=None), "TrueNAS names no usable time zone (''"),
+                          (FakeTrueNAS(timezone="Nowhere/City"), "TrueNAS names no usable time zone ('Nowhere/City'")):
+        refused(restore.prepare, nas, "192.168.0.242", expected=expected)
+        assert not nas.shares and not [c for c in nas.calls if c[0] == "filesystem.setperm"], expected
+        assert quiet(restore.cleanup, nas)[0] == 0 and not nas.datasets, expected
+    nas = FakeTrueNAS(dump=False)
+    refused(restore.prepare, nas, "192.168.0.242", expected="[ENOENT]")
+    refused(restore.prepare, FakeTrueNAS(dump=False), "192.168.0.242", expected="pick another night with FORGEJO_RESTORE_DATE")
 
     # cleanup: the shares, the clones, the parent; the origin snapshots stay untouched.
     code, out = quiet(restore.cleanup, nas)
@@ -396,10 +412,26 @@ def test_check():
     code, out, _ = checked(vm)
     assert code == 1 and "FAIL SSH host keys in the restored data: 0" in out and "RECOVERY SSH host keys: FAILED" in out, out
     # The search: the data clone's mounts (NFS, so no -xdev), the repositories pruned, never / or the image's paths.
+    # /etc/gitea is the data clone's config, already under /var/lib/gitea: searched once, each key counted once (#791).
     argv = restore.host_key_search("forgejo-restore", INVENTORY)
-    assert "-xdev" not in argv and argv[:6] == ["docker", "exec", "forgejo-restore", "find", "/etc/gitea", "/var/lib/gitea"], argv
-    assert argv[6:11] == ["(", "-path", "/var/lib/gitea/git", ")", "-prune"] and "/" not in argv, argv
-    assert restore.host_key_search("x", {"mounts": INVENTORY["mounts"][:2]})[5:7] == ["/var/lib/gitea", "-type"], "no repositories: no prune"
+    assert "-xdev" not in argv and argv[:5] == ["docker", "exec", "forgejo-restore", "find", "/var/lib/gitea"], argv
+    assert "/etc/gitea" not in argv, argv
+    assert argv[5:10] == ["(", "-path", "/var/lib/gitea/git", ")", "-prune"] and "/" not in argv, argv
+    assert restore.host_key_search("x", {"mounts": INVENTORY["mounts"][:2]})[4:6] == ["/var/lib/gitea", "-type"], "no repositories: no prune"
+    # Without the root, the config mount is searched; two parts that do not overlap are both searched; the same part at
+    # two destinations, once.
+    config_only = {"mounts": [INVENTORY["mounts"][0], INVENTORY["mounts"][2]]}
+    assert restore.host_key_search("x", config_only)[4] == "/etc/gitea"
+    apart = {"mounts": [{"clone": "data", "subpath": "config", "destination": "/etc/gitea"},
+                        {"clone": "data", "subpath": "custom", "destination": "/srv/custom"},
+                        {"clone": "data", "subpath": "config/ssh", "destination": "/etc/gitea-ssh"}]}
+    assert restore.host_key_search("x", apart)[4:7] == ["/etc/gitea", "/srv/custom", "-type"]
+    twice = {"mounts": [{"clone": "data", "subpath": "", "destination": "/data"},
+                        {"clone": "data", "subpath": "", "destination": "/var/lib/gitea"}]}
+    assert restore.host_key_search("x", twice)[4:6] == ["/data", "-type"]
+    # A prefix of a name is not a parent: "conf" does not hold "config".
+    assert restore.host_key_search("x", {"mounts": [{"clone": "data", "subpath": "conf", "destination": "/a"},
+                                                     {"clone": "data", "subpath": "config", "destination": "/b"}]})[4:6] == ["/a", "/b"]
     refused(restore.host_key_search, "x", {"mounts": INVENTORY["mounts"][2:]}, expected="no mount of the data clone")
 
 

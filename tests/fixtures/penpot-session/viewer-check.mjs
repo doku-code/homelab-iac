@@ -86,17 +86,36 @@ await context.route("**/*", (route) => {
 });
 const gone = [];
 const plugin = new Set(); // the pages that stand for plugin tabs
+// The routes the driver adds to the context, counted (the stand-in server's above is not one of them).
+let routes = 0;
+const contextRoute = context.route.bind(context);
+context.route = (...args) => { routes += 1; return contextRoute(...args); };
 const driver = new ViewerDriver({ context, base: BASE, views: join(scratch, "views"), consumersGroup: process.env.VIEW_GROUP,
   onGone: (why) => gone.push(why), timeouts: { load: 20_000, request: 10_000 }, isPluginPage: (page) => plugin.has(page) });
-await driver.guard();
 const url = (index) => core.viewerUrl(BASE, { file: FILE, page: PAGE, index });
 
 try {
   let handle;
-  await check("opens the viewer route at the viewport asked for", async () => {
+  await check("a session that never opens a viewer has no route of the driver: a page loads freely (#791)", async () => {
+    assert.equal(routes, 0);
+    assert.equal(driver.guarded, false);
+    const page = await context.newPage();
+    const before = requested.length;
+    await page.goto(`${BASE}/?screen=dashboard`);
+    assert.match(await page.content(), /not the viewer/);
+    assert.equal(requested.slice(before).filter((u) => u.includes("dashboard")).length, 1);
+    await page.close();
+    assert.equal(routes, 0);
+  });
+
+  await check("opens the viewer route at the viewport asked for; the guard installed once, first", async () => {
     handle = await driver.open(url(0), core.VIEWPORTS.phone);
     assert.deepEqual(handle.page.viewportSize(), core.VIEWPORTS.phone);
     assert.equal(core.viewerIndex(driver.url(handle)), 0);
+    assert.equal(driver.guarded, true);
+    assert.equal(routes, 1);
+    await Promise.all([driver.guard(), driver.guard()]);
+    assert.equal(routes, 1, "concurrent and later calls share the one installation");
   });
 
   await check("refuses to open anything but a viewer route, before any request", async () => {
@@ -133,6 +152,18 @@ try {
     }
     await assert.rejects(driver.pointer(handle, "click", { shape: UNDER }), /outside the prototype/);
     assert.notEqual(await handle.page.title(), "shared", "the share control was never clicked");
+  });
+
+  await check("the live validation's header point (step 8) is refused at the phone viewport, the viewer unchanged (#791)", async () => {
+    const [x, y] = (process.env.VIEW_HEADER_POINT ?? "195,4").split(",").map(Number);
+    await driver.navigate(handle, url(0), core.VIEWPORTS.phone);
+    const before = core.layoutReport(await driver.layout(handle), driver.url(handle));
+    for (const kind of ["click", "hover"]) {
+      await assert.rejects(driver.pointer(handle, kind, { x, y }), /the point is outside the prototype/);
+    }
+    const after = core.layoutReport(await driver.layout(handle), driver.url(handle));
+    assert.deepEqual([after.board, after.index], [before.board, before.index]);
+    assert.notEqual(await handle.page.title(), "shared");
   });
 
   await check("hover, scroll and goto by address", async () => {
@@ -220,6 +251,7 @@ try {
     await driver.close(again);
     await new Promise((r) => setTimeout(r, 100));
     assert.equal(gone.length, 1);
+    assert.equal(routes, 1, "a second viewer adds no route");
   });
 } finally {
   await browser.close();
