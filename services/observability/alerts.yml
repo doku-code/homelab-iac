@@ -1131,15 +1131,19 @@ groups:
         for: 5m
         labels: {severity: warning}
         annotations: {summary: "penpot-session-metrics on {{ $labels.instance }} has not written for {{ $value | humanizeDuration }}: the Penpot sessions' alerts cannot fire (systemctl status penpot-session-metrics.timer)"}
-      # The reader writes, but could not read every figure (systemd did not answer, a cgroup file is missing): the
-      # per-session series may be gone while the timestamp stays fresh, so the stale rule above stays quiet.
+      # The reader writes, but systemd did not answer, or left a registered session's units out of its answer: the
+      # per-session series may be gone while the timestamp stays fresh, so the stale rule above stays quiet. A host
+      # slice's cgroup file that cannot be read is not a failure (a slice no unit has started has no cgroup): its
+      # penpot_session_host_slice_* series is left out and success stays 1 (#791).
       - alert: PenpotSessionMetricsFailing
         expr: 'penpot_session_metrics_success == 0'
         for: 15m
         labels: {severity: warning}
         annotations: {summary: "penpot-session-metrics on {{ $labels.instance }} has not read every figure for 15 minutes: some of the Penpot sessions' series may be missing and their alerts cannot fire (journalctl -u penpot-session-metrics.service)"}
       # No file at all, or Alloy not reading it: the series are gone, the timestamp with them (the stale rule needs it).
-      # agent-compute-01 is the one host the sessions run on (ansible/inventories/agent-compute.yml).
+      # agent-compute-01 is the one host the sessions run on. The label is Alloy's instance, the inventory host name
+      # (role alloy_agent, relabel "host"), which terraform/stacks/agent-compute's ansible_inventory output takes from
+      # var.name, fixed to agent-compute-01 (tests/penpot-session.py ties the three together, #791).
       - alert: PenpotSessionMetricsAbsent
         expr: 'absent_over_time(penpot_session_metrics_timestamp_seconds{instance="agent-compute-01"}[15m])'
         for: 0m

@@ -9,8 +9,9 @@
 //   closes the tab. A redirect is the exception: Playwright's routes see a navigation's first request only, not its
 //   redirect hops, so a viewer address that the server redirects elsewhere loads there, and the tab is then closed
 //   (framenavigated) after the page has loaded, not before;
-// - across the whole context (guard): a document navigation of any page that is neither a plugin tab nor the viewer's
-//   tab is aborted, so a window an interaction opens ("open URL", target=_blank) loads nothing before it is closed;
+// - across the whole context (guard), from the first view open on: a document navigation of any page that is neither a
+//   plugin tab nor the viewer's tab is aborted, so a window an interaction opens ("open URL", target=_blank) loads
+//   nothing before it is closed (installed lazily: a route turns the context's HTTP cache off, #791);
 // - a click or a hover lands on the prototype only: the element at the point must be inside the viewer's section,
 //   never its header (share link, export, Edit);
 // - the layout is ids, positions and sizes read from the rendered shapes' element ids (Penpot 2.20.0,
@@ -76,12 +77,28 @@ export class ViewerDriver {
   constructor({ context, base, views, consumersGroup, onGone, timeouts, isPluginPage = () => false }) {
     Object.assign(this, { context, base, views, consumersGroup, onGone, timeouts, isPluginPage });
     this.viewerPages = new Map(); // the viewer's page -> its handle
+    this.guarding = null; // the guard's installation, once (#791)
   }
 
-  // Once per context, before any viewer opens: a document navigation of a page that is neither a plugin tab nor the
-  // viewer's tab (a window an interaction opened) is aborted. Registered after any other context route, so it runs
-  // first; what it lets through falls back to them.
-  async guard() {
+  // Whether the guard is installed: only once a viewer has been asked for.
+  get guarded() { return this.guarding !== null; }
+
+  // Once per context, at the first view open (#791), not at the browser's launch: Playwright turns the HTTP cache off
+  // for a context with a route, so a guard installed with the browser would make every workspace tab download Penpot's
+  // bundles again. The guard is there for windows a prototype's interactions open, and those need a viewer; the
+  // trade-off: before the first view open, a window a workspace tab (Penpot itself) opened is not stopped. From then on
+  // a document navigation of a page that is neither a plugin tab nor the viewer's tab is aborted.
+  // Registered after any other context route, so it runs first; what it lets through falls back to them. Concurrent
+  // calls share one installation; a failed one is tried again by the next call.
+  guard() {
+    this.guarding ??= this.install().catch((error) => {
+      this.guarding = null;
+      throw error;
+    });
+    return this.guarding;
+  }
+
+  async install() {
     await this.context.route("**/*", (route) => {
       const request = route.request();
       if (!request.isNavigationRequest()) return route.fallback();
@@ -128,6 +145,7 @@ export class ViewerDriver {
 
   async open(url, viewport) {
     if (!isViewerUrl(url, this.base)) throw new Reason("view open: not a viewer address");
+    await this.guard(); // before the viewer's page exists, so nothing it opens escapes
     const page = await this.context.newPage();
     const handle = { page, errors: [], dropped: 0, closing: false };
     this.viewerPages.set(page, handle);

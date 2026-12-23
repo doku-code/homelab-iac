@@ -64,7 +64,7 @@ HELP = {
     "penpot_session_host_slice_memory_bytes": ("gauge", "memory of the host's top-level slices (cgroup memory.current)"),
     "penpot_session_host_slice_memory_peak_bytes": ("gauge", "highest memory of each top-level slice since it was created (memory.peak)"),
     "penpot_session_host_slice_swap_bytes": ("gauge", "swap of each top-level slice (memory.swap.current)"),
-    "penpot_session_metrics_success": ("gauge", "1 when every figure could be read"),
+    "penpot_session_metrics_success": ("gauge", "1 when systemd answered for every registered session (a host slice without a cgroup is left out, not a failure)"),
     "penpot_session_metrics_timestamp_seconds": ("gauge", "when this file was written"),
 }
 

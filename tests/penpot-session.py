@@ -240,8 +240,11 @@ def test_viewer_text():
     unit = (ROLE / "templates/penpot-session@.service.j2").read_text()
     assert "RestrictSUIDSGID=yes" in unit, "kept: the viewer needs no setgid bit"
     # The guard over the whole context, and the point check before any click or hover.
-    assert "await this.viewer.guard();" in supervisor and "isPluginPage: (page) => this.pages.has(page)" in supervisor
-    guard = viewer.split("async guard() {", 1)[1].split("\n  }\n", 1)[0]
+    # Installed by the first view open, not with the browser (#791): a route turns the context's HTTP cache off.
+    assert "this.viewer.guard()" not in supervisor and "isPluginPage: (page) => this.pages.has(page)" in supervisor
+    opening = viewer.split("  async open(url, viewport) {", 1)[1].split("\n  }\n", 1)[0]
+    assert opening.index("await this.guard();") < opening.index("this.context.newPage()"), "the guard before the viewer's page"
+    guard = viewer.split("async install() {", 1)[1].split("\n  }\n", 1)[0]
     assert "this.viewerPages.has(page) || this.isPluginPage(page)" in guard and 'route.abort("aborted")' in guard
     pointer = viewer.split("async pointer(handle, kind, target) {", 1)[1].split("\n  }\n", 1)[0]
     assert pointer.index("insideViewer") < pointer.index("page.mouse.click"), "the point checked before the click"
@@ -302,6 +305,30 @@ def test_supervisor_text():
     assert "session.restore(plan.files)" in text and "session.restore(files)" not in text
 
 
+def header_point():
+    """HEADER_POINT of scripts/penpot-session-validate.py: a point of the phone viewport (core.mjs VIEWPORTS)."""
+    script = (ROOT / "scripts/penpot-session-validate.py").read_text()
+    x, y = map(int, re.search(r"^HEADER_POINT = \((\d+), (\d+)\)$", script, re.M).groups())
+    phone = re.search(r"phone: \{ width: (\d+), height: (\d+) \}", (ROLE / "files/core.mjs").read_text())
+    assert 0 <= x < int(phone.group(1)) and 0 <= y < 30 < int(phone.group(2)), (x, y)
+    return x, y
+
+
+def test_validation_header_refusal():
+    """#791: step 8 of the live validation clicks and hovers on the viewer's header and expects the refusal, then the
+    viewer where it was; before the shape click, so a refusal that let the click through would show in the layout."""
+    script = (ROOT / "scripts/penpot-session-validate.py").read_text()
+    viewer = script.split("    def viewer():", 1)[1].split("\n    if step(", 1)[0]
+    header_point()
+    refusal = viewer.index('for kind in ("click", "hover"):')
+    assert '"--at", f"{HEADER_POINT[0]},{HEADER_POINT[1]}", check=False' in viewer
+    assert 'code == 1 and "outside the prototype" in refused.get("error", "")' in viewer
+    assert '(after["board"], after["index"]) == (layout["board"], layout["index"])' in viewer
+    assert viewer.index('cli("view", "layout", args.project)') < refusal < viewer.index('"--shape", layout["children"][0]["id"]')
+    refused = (ROLE / "files/viewer.mjs").read_text()
+    assert "the point is outside the prototype" in refused, "the text step 8 expects is the driver's"
+
+
 def test_core_under_node():
     node = shutil.which("node")
     if not node:
@@ -323,9 +350,12 @@ def test_core_under_node():
         return
     with tempfile.TemporaryDirectory() as scratch:
         group = subprocess.run(["id", "-gn"], capture_output=True, text=True, check=True).stdout.strip()
+        # The live validation's header point (step 8), tried on the stand-in at the phone viewport.
+        x, y = header_point()
         out = reaper.run([node, str(ROOT / "tests/fixtures/penpot-session/viewer-check.mjs"), str(ROLE / "files"), str(root), scratch],
                          capture_output=True, text=True, timeout=180,
-                         env={**os.environ, "PLAYWRIGHT_BROWSERS_PATH": str(browsers), "VIEW_GROUP": group})
+                         env={**os.environ, "PLAYWRIGHT_BROWSERS_PATH": str(browsers), "VIEW_GROUP": group,
+                              "VIEW_HEADER_POINT": f"{x},{y}"})
     assert out.returncode == 0, out.stdout + out.stderr
     assert out.stdout.strip().endswith("checks passed"), out.stdout
     print(out.stdout.strip().splitlines()[-1])
@@ -551,6 +581,7 @@ def test_metrics_reader():
         # the slices; the reader's own health
         assert v("penpot_session_host_slice_memory_bytes", slice="dokulab.slice") == 2_000_000_000
         assert v("penpot_session_host_slice_memory_peak_bytes", slice="user.slice") == 1_200_000_000
+        # system.slice has no cgroup here (a slice no unit has started): its series left out, not a failure (#791)
         assert v("penpot_session_host_slice_memory_bytes", slice="system.slice") is None
         assert v("penpot_session_metrics_success") == 1 and v("penpot_session_metrics_timestamp_seconds") > 1_700_000_000
         labels = {k for (_, ls) in m for k, _ in ls}
@@ -603,6 +634,27 @@ def make(*args):
     return reaper.run(["make", "--no-print-directory", *args], cwd=ROOT, capture_output=True, text=True, env=env, timeout=60)
 
 
+def test_metrics_host_label():
+    """#791: PenpotSessionMetricsAbsent matches instance="agent-compute-01". That label is Alloy's inventory host name,
+    the agent-compute root's ansible_inventory takes it from var.name, and var.name can only be agent-compute-01; the
+    textfile collector reads the reader's directory on that group. A rename anywhere breaks this test, not the alert."""
+    rules = {r["alert"]: r for g in load(ROOT / "services/observability/alerts.yml")["groups"] for r in g["rules"] if "alert" in r}
+    absent = re.search(r'instance="([^"]+)"', rules["PenpotSessionMetricsAbsent"]["expr"]).group(1)
+    root = ROOT / "terraform/stacks/agent-compute"
+    variables = (root / "variables.tf").read_text()
+    name = variables.split('variable "name" {', 1)[1].split("\n}\n", 1)[0]
+    assert f'default = "{absent}"' in name and f'condition     = var.name == "{absent}"' in name, name
+    outputs = (root / "outputs.tf").read_text().split('output "ansible_inventory" {', 1)[1]
+    assert re.search(r"agent_compute = \{\s*hosts = \{\s*\(var\.name\) = \{", outputs), "the inventory's host is var.name"
+    alloy = (ROOT / "ansible/roles/alloy_agent/templates/config.alloy.j2").read_text()
+    relabel = alloy.split('prometheus.relabel "host" {', 1)[1].split("\n}\n", 1)[0]
+    assert 'target_label = "instance"' in relabel and 'replacement  = "{{ inventory_hostname }}"' in relabel
+    defaults = (ROOT / "ansible/roles/alloy_agent/defaults/main.yml").read_text()
+    assert "'/var/lib/penpot-session-metrics' if 'agent_compute' in group_names" in defaults
+    alerts = (ROOT / "services/observability/alerts.yml").read_text()
+    assert "ansible/inventories/agent-compute.yml" not in alerts, "a file that does not exist"
+
+
 def test_playbook_make_and_ci():
     play = yaml.safe_load((ROOT / "ansible/playbooks/configure-penpot-sessions.yml").read_text())[0]
     assert play["hosts"] == "agent_compute" and play["vars_files"] == ["../vars/penpot-sessions.yml"]
@@ -630,7 +682,7 @@ def test_playbook_make_and_ci():
 
 def main():
     tests = [test_registry, test_role_reuses_the_browser, test_units, test_viewer_text, test_supervisor_text, test_core_under_node,
-             test_cli, test_metrics_reader, test_playbook_make_and_ci]
+             test_cli, test_metrics_reader, test_metrics_host_label, test_validation_header_refusal, test_playbook_make_and_ci]
     for test in tests:
         test()
     print(f"penpot-session: {len(tests)} tests passed")
