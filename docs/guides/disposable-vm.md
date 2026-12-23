@@ -215,15 +215,28 @@ checks for it.
 ## Fault injection
 
 A disposable VM is where faults are injected (a stalled server, a full disk, a broken network service), on
-resources that exist only for the test:
+resources that exist only for the test. Before the experiment, write down on its work package:
 
-1. Only disposable resources: a slot VM, and a test object scoped to `pve-lab` (a storage with `--nodes pve-lab`, a
-   test name); never `media`, the NAS, another node or a permanent guest.
-2. Record the versions first (`pveversion -v` for anything on the Proxmox side): the result holds for them.
-3. Write down the expected result and the stop condition before injecting, and the way back (resume, remove).
-4. Observe the hypervisor as well as the guest: a fault inside a guest can reach the host's own daemons.
-5. Clean up and verify: the test object removed, the VMs removed with `disposable-vm-down`, the node back to normal.
-6. Record what was observed, including what contradicts the expectation, in the guide that owns the subject.
+1. **Where it runs**: `pve-lab` only, on a slot VM, with the test resource scoped to that node (a storage with
+   `--nodes pve-lab`, a test name); never `media`, the NAS, another node or a permanent guest. Record the versions
+   (`pveversion -v`): the result holds for them.
+2. **The host services that consume the faulted resource**, and for each what it does with it:
+   - `pvestatd`: polls every storage and guest of the node every 10 s, in one loop;
+   - `pvedaemon` and `pveproxy`: each API call or web page that lists the node's storages or reads the resource holds
+     one worker (three workers each);
+   - HA (`pve-ha-lrm`, `pve-ha-crm`) and storage replication (`pvesr`): none is declared today; read `ha-manager
+     status` and `pvesr status` first, and stop if either is not empty;
+   - backup jobs (vzdump): they activate only what they back up; check that no job runs on `pve-lab` during the test.
+3. **The expected state of the node if they hang**: `pvestatd` stuck means the node and all its guests and storages
+   shown unknown (grey) in the web interface and the API while the guests keep running; stuck API workers mean slow or
+   failing pages and `pvesm`/`qm` calls on that node; a guest whose start touches the resource fails or waits.
+4. **The abort and recovery step**, ready before the fault: the command that undoes it (resume the device, start the
+   server again), what to check after it (`journalctl -u pvestatd` shows a `status update time`, the node green,
+   `pvesm status` answering), and the cleanup (the test storage removed, a forced lazy unmount on `pve-lab`, the VMs
+   removed with `disposable-vm-down`). No restart of a Proxmox service unless the recovery does not happen by itself.
+5. **The expected result and the stop condition** (a duration, the first sign of a hang outside the test resource).
+6. Afterwards: record what was observed, including what contradicts the expectation, in the guide that owns the
+   subject.
 
 Worked example, #788: an NFS server in a disposable VM exported a directory on a device-mapper device; a storage
 `media-test` (`--nodes pve-lab`, the options of `media`) pointed at it; `dmsetup suspend` stalled the server's I/O
