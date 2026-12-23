@@ -1,6 +1,7 @@
-# NetBox follows the live state of the cluster (make netbox-autosync). Installed for the operator's user on the
-# workstation by `make netbox-autosync-install`, which writes that user's PATH here: OpenTofu and the secret
-# store's client live in directories a service does not search by itself.
+# NetBox follows the live state of the cluster (make netbox-autosync). Installed for the lead's user on the
+# orchestration host (agent-compute-01; mgmt-control-01 until it is retired) by `make netbox-autosync-install`, which
+# writes that user's PATH here: OpenTofu and the secret store's client live in directories a service does not search by
+# itself. One host at a time: the sync writes NetBox.
 [Unit]
 Description=Write the live state of the Proxmox cluster to NetBox
 After=network-online.target
@@ -12,5 +13,7 @@ Environment=PATH=@PATH@
 ExecStart=/bin/bash -c 'scripts/secrets.py run /pve-management /netbox -- make --no-print-directory netbox-autosync NETBOX_AUTOSYNC_APPROVED=yes'
 # After a successful run only: its time to VictoriaMetrics, so AutomationJobStale fires when the sync has not
 # succeeded for 30 minutes (on 2026-12-05/07 it failed 120 runs in a row unnoticed). A failed push changes nothing.
-ExecStartPost=-/usr/bin/python3 scripts/job-success-metric.py netbox-autosync mgmt-control-01
+# The instance label is the host's own name (systemd's %H), never a name written here: no rule or dashboard
+# selects on it (AutomationJobStale takes the max by job), so the series continues when the timer changes host.
+ExecStartPost=-/usr/bin/python3 scripts/job-success-metric.py netbox-autosync %H
 TimeoutStartSec=10min

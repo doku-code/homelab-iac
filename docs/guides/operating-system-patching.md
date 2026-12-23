@@ -6,7 +6,7 @@ type: guide
 status: current
 importance: 3
 created: 2026-12-08
-updated: 2026-12-22
+updated: 2026-12-23
 tags: [guide, patching, operations, observability]
 topics: [unattended-upgrades, reboot-required, kernel, maintenance-window, patch-management, apt]
 source_paths: [services/os-patching/inventory.yaml, services/os-patching/os-patching-report.service, services/os-patching/os-patching-report.timer, ansible/playbooks/report-os-patching.yml, ansible/playbooks/files/os-patching-probe.py, scripts/os-patching.py, services/observability/alerts.yml, tests/os-patching.py]
@@ -125,9 +125,9 @@ no host answered, no report is written and nothing is pushed. A failed push exit
 
 ### The daily timer
 
-`os-patching-report.timer` (`services/os-patching/`, a user timer on the workstation on the pattern of
-`netbox-autosync`) runs the report every day at 09:00 (up to 15 minutes later; `Persistent=true` catches up a day
-the workstation was off), after the hosts' own `apt-daily-upgrade` (06:00 plus up to an hour). The unit reads the
+`os-patching-report.timer` (`services/os-patching/`, a user timer on the orchestration host, agent-compute-01, on the
+pattern of `netbox-autosync`; [what it writes](agent-compute.md#user-timers)) runs the report every day at 09:00 (up
+to 15 minutes later; `Persistent=true` catches up a day the host was off), after the hosts' own `apt-daily-upgrade` (06:00 plus up to an hour). The unit reads the
 read-only NetBox token from the secret store when it runs (`scripts/secrets.py run /netbox`); no credential is in the
 unit or in Git. It runs `make os-patching-report OS_PATCHING_ARGS= OS_PATCHING_PUSH=yes OS_PATCHING_PARTIAL_OK=yes`
 and clears what make could otherwise take from the user manager's environment (`UnsetEnvironment`: the inventory,
@@ -295,7 +295,7 @@ Done in TASK-132 (changes no host): the inventory, this page, the report, the te
    unattended-upgrades enabled on every collected Debian VM: the cloud image's default, not Git's. Proposed, not
    done: one small role (or a task in `doku.infra.headless_baseline`) that states the origins (security only),
    `Automatic-Reboot "false"` and the timers explicitly, so the behaviour is Git's and not the image's.
-2. **The daily report**: the lead applies the timer on the workstation, then the rules, in the order of "Deployment
+2. **The daily report**: the lead applies the timer on the orchestration host, then the rules, in the order of "Deployment
    order" above. Until then the report runs by hand. Alternative not taken: the probe as a timer on each host
    writing a textfile for Alloy (a change on every host).
 3. **The LXC containers** (edge pair, Vaultwarden, media, the Tailscale routers) have no update mechanism at all, as

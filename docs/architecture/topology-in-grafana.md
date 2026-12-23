@@ -6,7 +6,7 @@ type: architecture
 status: draft
 importance: 3
 created: 2026-12-11
-updated: 2026-12-12
+updated: 2026-12-23
 tags: [architecture, observability, topology, grafana, netbox, network]
 component: observability
 related: [ARCH-platform, ADR-016, ADR-018, ADR-019, ADR-020, ADR-032, DOC-infrastructure-inventory, REF-grafana-network-topology-exporter-1-0-0-snmp-topology-discov, REF-scanopy-the-four-topology-views-as-the-reference-experience, REF-grafana-13-node-graph-and-sql-expressions-for-topology, REF-grafana-network-map-panels-esnet-network-map-3-1-0-and-mapgl, REF-grafana-business-charts-7-3-0-on-grafana-13-3-1, REF-cilium-1-20-5-hubble-metrics-with-source-and-destination-con]
@@ -281,7 +281,7 @@ Guide, encodings and limits: [topology views](../guides/topology-views.md). Test
 ```
 Proxmox hosts ──LLDP heard (host-facts.py)──┐
 Proxmox API (GET) ──────────────────────────┤
-Git: inventory.yaml, OpenTofu roots ────────┼─▶ netbox-sync.py (workstation timer, 15 min) ─▶ NetBox (model)
+Git: inventory.yaml, OpenTofu roots ────────┼─▶ netbox-sync.py (orchestration host timer, 15 min) ─▶ NetBox (model)
                                             │                                                   │
 Git: edge.yml, dns.yml, postgresql-apps.yml, buckets.yaml ──────────────▶ topology projection ◀──┘
                                                                               │ job_metrics.push (import API)
@@ -297,8 +297,8 @@ switch SNMPv3, node_exporter, probes, kube-state-metrics, Hubble ──▶ Victo
 - No graph database, no new microservice, no new exporter process.
 - NetBox is never a dependency of a plan or apply (ADR-016): only the projection reads it, and the dashboard works
   from the last pushed model when NetBox is down.
-- The projection runs where the autosync runs: on the operator's workstation (the OpenTofu states and the secret
-  store session are there). While the workstation is off, the model ages and is marked stale; live state keeps
+- The projection runs where the autosync runs: on the orchestration host (agent-compute-01; the OpenTofu states and
+  the secret store session are there). While that host is off, the model ages and is marked stale; live state keeps
   updating.
 - No relationship is drawn without evidence; inferred ones never as links.
 
@@ -326,7 +326,7 @@ switch SNMPv3, node_exporter, probes, kube-state-metrics, Hubble ──▶ Victo
 
 1. Accept ADR-032: NetBox-projected model, Business Charts view, exporter not adopted now.
 2. The Hubble change above (cluster-wide restart of Cilium, plus the allow-list line), with its measured bound.
-3. The model refresh lives on the workstation timer (stale while it is off); acceptable, or move the projection
+3. The model refresh lives on the orchestration host's timer (stale while it is off); acceptable, or move the projection
    later with the autosync.
 4. Optional: whether to look in the switch's own interface for a way to let the read user see LLDP-MIB and
    Q-BRIDGE (the switch's question, not a new access). Nothing here depends on it.

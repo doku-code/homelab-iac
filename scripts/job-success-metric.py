@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Push one successful run of a workstation timer to VictoriaMetrics through scripts/job_metrics.py (the shared
+"""Push one successful run of an orchestration host's timer to VictoriaMetrics through scripts/job_metrics.py (the shared
 helper; its docstring says what is pushed and why): `homelab_job_last_success_timestamp_seconds{job, instance}`, which
 vmalert's AutomationJobStale (services/observability/alerts.yml, group `automation`) watches. A unit calls it as
 `ExecStartPost=-`, so it runs only after a successful run and a failed push never fails the unit.

@@ -5741,6 +5741,7 @@
         "Browser",
         "Watching and taking over a browser later (recommendation, nothing deployed)",
         "Integration items",
+        "User timers",
         "Migration runbook",
         "Decisions before anything is copied (decision work packages for the operator)",
         "What moves, and how each is checked",
