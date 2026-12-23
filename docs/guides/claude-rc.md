@@ -19,8 +19,9 @@ Work package #697, from the experiment and proposal on #691, which the operator 
 Remote Control server (`claude remote-control`) runs as an instance of one template user unit, `claude-rc@<project>`,
 supervised by systemd itself: no tmux, an automatic restart with backoff, and the journal as its log.
 
-**State (2026-12-21):** the unit, its checks and the install target are in the repository and pass their offline
-tests (`make claude-rc-check`). Nothing is installed, enabled or started. The lead still runs on the tmux path
+**State (2026-12-23):** the unit, its checks and the install target are in the repository and pass their offline
+tests (`make claude-rc-check`). The review of 2026-12-22 is addressed: a waiting start, one project per directory,
+only the account's own directories, at most 4 conversations, and install from the main checkout only. Nothing is installed, enabled or started. The lead still runs on the tmux path
 ([the orchestrator's session](agent-compute.md#the-orchestrators-session-after-a-reboot-642)). The
 [validation](#validation-runbook-for-the-lead) has not been run, and every behaviour below marked "to observe" is
 not verified.
@@ -32,7 +33,7 @@ not verified.
 | Template unit | `services/claude-rc/claude-rc@.service` → `~/.config/systemd/user/` |
 | Failure unit (started by `OnFailure=` only) | `services/claude-rc/claude-rc-failed@.service` → `~/.config/systemd/user/` |
 | The lead's project file | `services/claude-rc/homelab.env` → `~/.config/claude-rc/homelab.env` (the checkout written in) |
-| Another project's file | `services/claude-rc/example.env.example`, copied by hand to `~/.config/claude-rc/<project>.env` |
+| Another instance of the same account (the validation one) | `services/claude-rc/example.env.example`, copied by hand to `~/.config/claude-rc/<project>.env` |
 | Launcher and checks | `scripts/claude_rc.py` (`run`, `status`, `report`, `install-check`, `lead-session-check`) |
 | Tests | `tests/claude-rc.py`; the tmux side in `tests/lead-session.py`; the alert in `tests/observability.py` |
 
@@ -41,13 +42,27 @@ how the install writes it.
 
 | Key | Values |
 |---|---|
-| `RC_DIRECTORY` | the project's checkout: an absolute path to an existing directory |
+| `RC_DIRECTORY` | the project's checkout: an absolute path to an existing directory that the installing account owns (resolved, links followed) |
 | `RC_SPAWN` | `same-dir`, `worktree` (each new conversation gets its own git worktree), `session` (one conversation, then the server exits) |
-| `RC_CAPACITY` | 1 to 32 conversations at once; not passed in session mode |
+| `RC_CAPACITY` | 1 to 4 conversations at once (the program's limit of executing agents); not passed in session mode |
 | `RC_PERMISSION_MODE` | `acceptEdits`, `auto`, `default`, `dontAsk`, `plan`. `bypassPermissions` is refused on a server nobody watches |
 | `RC_NAME` | the conversation's name in the app: letters, digits, spaces and `._()-`, at most 64 characters |
 
-An unknown, repeated or missing key is refused, and so is a malformed value.
+An unknown, repeated or missing key is refused, and so is a malformed value. The install refuses a second file that
+names the same directory. At start, a second server for that directory waits on the first one's lock.
+
+### Which account a unit belongs to
+
+An instance is a user unit of the account that ran `make claude-rc-install`. Its server, and every conversation it
+spawns, run with **all of that account's privileges**: its keys, its secret store session, its sudo rights, and the
+OpenTofu state on the host. For the lead, that account is the workstation's operator account (`ubuntu`), which runs
+the infrastructure applies. Therefore:
+
+- A project file may name only a directory that the account owns. An `RC_DIRECTORY` with another owner is refused,
+  so a file cannot point the lead's privileges at a worker's clone or at another account's checkout.
+- This repository installs two instances: the lead (`homelab`) and the validation instance. Both are in the
+  operator account's own checkout and worktree. The operator account's units do not serve a project of another
+  account; that account would install its own unit, from its own checkout, with its own file.
 
 ## How it works
 
@@ -61,23 +76,56 @@ An unknown, repeated or missing key is refused, and so is a malformed value.
 - **Model.** `claude remote-control` has no model option. The sessions take the account's configured model (to
   observe in validation, step 6).
 - **One lead per directory.** These rules keep two leads from running in the same directory:
-  - **Start check.** `run` refuses (exit 3) when a session of the account is still running in the directory, or when
-    the tmux session `lead` runs in it. The session check uses the dispatcher's reading: any kind of session counts,
-    paths are compared resolved, and a row without a directory counts. A finished background session does not count,
-    and neither does the row of a server whose process is gone (the one this unit ran before a crash).
-  - **Other direction.** `scripts/lead-session.py` (the tmux path) starts nothing while an instance whose file names
-    its checkout is active, starting or waiting to restart.
-  - **Install.** `make claude-rc-install` is refused while `lead-session.service` is enabled for the same directory.
-    `make lead-session-install` is refused while an instance for its checkout is enabled.
+  - **The tmux path.** `run` refuses (exit 3, not retried) when the tmux session `lead` runs in the directory, or
+    when that session's directory cannot be read. The operator chose that path, and retrying changes nothing.
+  - **A running session.** A session of the account may have a live process in the directory: the dispatcher's
+    background lead, a conversation still ending, or a terminal session. Then `run` waits:
+    - It checks every 30 s, for up to 30 minutes, and starts as soon as the directory is free.
+    - After 30 minutes it exits 4, which systemd retries with its backoff.
+    - At that exit it also pushes the failure metric. Attempts 30 minutes apart never reach the start limit, so
+      without this push a lead kept out for good would raise no alert.
+  - **What counts as a session.** The check uses the dispatcher's reading:
+    - any kind of session counts, and paths are compared resolved;
+    - a row without a directory counts, and so does a pid that cannot be read;
+    - a row without a pid does not count, whatever its state: only a session with a process carries a pid. So the
+      rows left by a crash or a reboot, the previous server's included, do not count.
+  - **Two servers.** Before the exec, `run` takes the directory's lock (flock, under `~/.config/claude-rc/locks/`).
+    The server keeps it, so a second instance naming the same directory waits, as above.
+  - **Other direction.** `scripts/lead-session.py` (the tmux path) starts nothing while an instance whose file
+    names its checkout is active, starting or waiting to restart. When there is no project file at all (today's
+    state), it asks systemctl nothing and starts the lead as before #697.
+  - **The dispatcher's wake.** While an instance serves the checkout, the dispatcher neither starts nor resumes a
+    background lead. "Serves" means active, starting or waiting to restart; a systemctl that cannot be asked counts
+    too. The events wait for the Remote Control conversation's own `make openproject-wait`, as they do for an
+    interactive lead.
+  - **Install.**
+    - `make claude-rc-install` runs only from the main checkout, not from a worktree, because the units point at the
+      checkout they are installed from.
+    - It is refused while `lead-session.service` is enabled for the same directory, and while another project's
+      file names that directory.
+    - `make lead-session-install` is refused while an instance for its checkout is enabled.
   - **Boot.** The unit is ordered `After=lead-session.service` (ordering only), so when both are queued at boot the
     tmux starter finishes first and the instance's check sees it.
 - **Sessions that cannot be read.** The launcher exits 1, and systemd retries.
 - **Restart.** `Restart=on-failure` waits 10 s, 20 s, 40 s and 80 s, then 160 s (`RestartSteps=4`,
   `RestartMaxDelaySec=160`). After five starts within ten minutes the unit stays failed (start-limit-hit).
   `RestartMode=direct` keeps the unit out of the failed state between attempts, so the failure handler runs once,
-  when systemd gives up. Exit 2 (an invalid file, or `claude` not on the login PATH) and exit 3 (a lead already
-  there) are not retried. A clean stop (`systemctl --user stop`) is not a failure.
-- **Stop.** `KillMode=control-group` and `TimeoutStopSec=30`: the server and every session it spawned end together.
+  when systemd gives up.
+  - Not retried: exit 2 (an invalid file, or `claude` not on the login PATH) and exit 3 (the tmux path holds the
+    directory).
+  - Retried: exit 4 (still busy after the wait) and exit 1 (the sessions could not be read).
+  - A clean stop (`systemctl --user stop`) is not a failure.
+- **Stop.** `KillMode=control-group`: the server and every session it spawned end together, their tool commands
+  included.
+  - A stop sends SIGTERM to all of them, then SIGKILL after `TimeoutStopSec=10min`. A command that ends cleanly on
+    SIGTERM has that time: OpenTofu releasing its lock and writing its state, Ansible ending its task.
+  - **A crash gives no such time.** When the server is killed (OOM, `kill -9`), the unit's processes are killed
+    too, and a command in flight stops wherever it was. For the lead, this includes infrastructure applies whose
+    state exists only on this host: a crash mid-apply can leave a held state lock, and resources the state does not
+    record.
+  - After any unexpected restart, check for that by hand: read `journalctl --user -u claude-rc@homelab`, then
+    `tofu force-unlock` if needed, and run a plan.
+  - The tmux path is exposed in the same way to a crash of its session.
 - **Trust.** A directory never opened with `claude` is refused by Claude Code ("Workspace not trusted"), and the unit
   then fails after its restarts. Run `claude` there once by hand first. A worktree of a trusted repository was
   accepted in #691.
@@ -93,8 +141,13 @@ timers already use (`scripts/job_metrics.py`, VictoriaMetrics, vmalert's group `
   `instance` is the host's short name.
 - Each start that passes the checks pushes 0 before the exec. A failed push never stops a start.
   `JOB_METRICS_URL=off` disables both.
-- **RemoteControlServerFailed** fires one minute after a 1 and stays for up to seven days, until the next successful
-  start. A refused start (exit 2 or 3) is reported too: the project then has no server of its own.
+- **RemoteControlServerFailed** fires one minute after a 1. It stays until the next successful start, for at most
+  seven days: after seven days the 1 is no longer seen, and the alert resolves even though the server may still be
+  down. When it resolves without a start, look at `make claude-rc-status`.
+- A refused start (exit 2 or 3) is reported too, and so is a start that gave up after its wait: in both cases the
+  project has no server of its own.
+- A failed push (VictoriaMetrics unreachable) makes `claude-rc-failed@` exit 1. It is then retried every minute,
+  with no start limit, until the push lands.
 
 ### Interrupted execution
 
@@ -117,6 +170,7 @@ record.
   - stop and remove from boot: `systemctl --user disable --now claude-rc@<project>`;
   - log: `journalctl --user -u claude-rc@<project>`;
   - after it stayed failed: `systemctl --user reset-failed claude-rc@<project>`, then `start`.
+- **Where to install from:** the main checkout (`~/repos/homelab-iac`). The install refuses to run from a worktree.
 - **Remove**: `systemctl --user disable --now claude-rc@<project>`, then delete `~/.config/claude-rc/<project>.env`.
   Then run `.venv/bin/python scripts/claude_rc.py report <project> cleared`, so no failure stays on the board.
   Remove the two unit files only when no project is left.
@@ -144,11 +198,37 @@ and copy what the transition depends on into this guide.
    - one run of `claude-rc-failed@rc-validation`;
    - RemoteControlServerFailed for `rc-validation` within a few minutes.
 
+   Also record how systemd handles the limit, which the offline review could not see:
+   - `systemctl --user show -p Result,NRestarts,ActiveState claude-rc@rc-validation`: expected `start-limit-hit`,
+     4 and `failed`;
+   - `claude-rc-failed@rc-validation` ran once (`journalctl --user -u claude-rc-failed@rc-validation`);
+   - a `systemctl --user start` before `reset-failed` is refused.
+
    Restore the file, then run `reset-failed` and `start`. Expected: the alert resolves.
-3. **Stop and crash mid tool call.** In the conversation, ask for one command:
+
+   **Failure report retried.**
+   1. Write a drop-in for `claude-rc-failed@rc-validation.service` containing `[Service]` and
+      `Environment=JOB_METRICS_URL=http://127.0.0.1:9/api/v1/import/prometheus`.
+   2. Reload, then run `systemctl --user start claude-rc-failed@rc-validation`. Expected: runs one minute apart in
+      its journal.
+   3. Remove the drop-in and reload. Expected: the next run pushes.
+   4. Run `scripts/claude_rc.py report rc-validation cleared`.
+
+   **Waiting for a session.**
+   1. Start a background session in the worktree (`claude --bg` there, with a long prompt), then start the unit.
+      Expected: one "waiting" line in the journal, the unit `active`, and the server starting within 30 s of the
+      session's end. If the session runs past 30 minutes: exit 4, then a restart.
+   2. While the server runs, start an instance whose project file names the same worktree. Expected: it waits on the
+      lock.
+3. **Session list, stop and crash mid tool call.** First, while the server runs, record `claude agents --json --all`:
+   which row is the server's conversation, its `kind` (whether it is listed as `interactive`), its `state`, and
+   whether it has a `pid`. Then, in the conversation, ask for one command:
    `echo start $(date +%s) >> rc-marker.log; sleep 120; echo end >> rc-marker.log` in the worktree.
    - While it sleeps, run `systemctl --user kill -s KILL claude-rc@rc-validation` (a crash). Expected: a restart after
      10 s, and `rc-marker.log` keeps one `start` line and no `end`.
+   - Within those 10 s, record `claude agents --json --all` again: is the server's row still listed, and with which
+     `state` and `pid`? The start check counts only rows with a live process. If the row keeps a pid that another
+     process now has, the start waits; that has to be known before the transition.
    - Record what the reconnected conversation shows for the cut-off turn: whether it says the tool was interrupted,
      whether it continues on its own, and whether anything is re-sent.
    - Wait five minutes without typing. Expected: still one `start` line.
@@ -197,7 +277,9 @@ triggers the switch and watches it from the app, at a moment when no turn is run
 
 **Rollback** (until step 5):
 
-1. Run `systemctl --user disable --now claude-rc@homelab`. This also ends its sessions.
+1. Run `systemctl --user disable --now claude-rc@homelab`. This also ends its sessions. Then run
+   `.venv/bin/python scripts/claude_rc.py report homelab cleared`, so a failure reported before the rollback does not
+   stay on the board.
 2. Run `systemctl --user start lead-session.service`, and `enable` it again for boot. Its own check passes once the
    instance is inactive. It tries `--continue` first, which reattaches within about four hours.
 
@@ -209,6 +291,11 @@ If no conversation reconnects, the tmux path starts a new one, as it does today.
 - No model option on the server.
 - The interval between restarts may stay long after several crashes over days, since it comes from systemd's restart
   count (to observe).
+- A crash ends commands in flight, infrastructure applies included; a stop gives them ten minutes
+  ([How it works](#how-it-works), "Stop").
+- A failure report lasts seven days at most (the metric's staleness); then the alert resolves on its own.
+- A session row whose pid was reused by another process keeps the start waiting (to observe in step 3).
+- Units serve only the installing account's own directories.
 - The filter in step 7 may not apply in a user unit.
 - No cold boot tested yet.
 - Workers stay `--bg` sessions started by the launcher. Another project's server is that project's to install, with

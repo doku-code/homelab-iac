@@ -168,6 +168,12 @@ class FakeSessions(dp.Sessions):
         self.calls: list[list[str]] = []
         self.failing: set[str] = set()
         self.area = TMP / "area"
+        self.served: str | None = None   # what remote_control() answers: a Remote Control unit holds the checkout
+        self.asked: list[str] = []       # the checkouts remote_control() was asked about (a question, not an action)
+
+    def remote_control(self, checkout):
+        self.asked.append(str(checkout))
+        return self.served
 
     def workers(self):
         self.calls.append(["list"])
@@ -555,6 +561,22 @@ def check_one_lead():
         assert code == 0 and line in out, (rows, out)
         assert bool(wakes()) == (line != deferred), (rows, wakes())
         print(f"    one lead, case {i}: {line}")
+    # #697: a Remote Control unit serves the checkout (or systemctl cannot be asked): its conversation is the lead,
+    # whatever kind its row has, or with no row at all; no background lead is started or resumed beside it
+    served = "orchestrator: a Remote Control unit serves the checkout; wake deferred"
+    for i, rows in enumerate(([], [{"kind": "background", "name": "lead", "sessionId": "bg-1", "status": "idle", "cwd": str(ROOT)}])):
+        fake.notify(200 + i, 950, OPERATOR, 9600 + i)
+        sessions.lead_rows, sessions.calls, sessions.asked = rows, [], []
+        sessions.served = "the Remote Control unit claude-rc@homelab.service serves the checkout (active)"
+        code, out = run(fake, sessions, client, agents)
+        assert code == 0 and served in out and not wakes(), (rows, out)
+        assert sessions.asked == [str(agents["orchestrator"]["checkout"])], sessions.asked
+        print(f"    one lead, Remote Control case {i}: {served}")
+    sessions.served = None
+    fake.notify(210, 950, OPERATOR, 9610)
+    sessions.lead_rows, sessions.calls = [], []
+    code, out = run(fake, sessions, client, agents)
+    assert code == 0 and "orchestrator: started lead for" in out and wakes(), out
 
 
 def check_review_363():

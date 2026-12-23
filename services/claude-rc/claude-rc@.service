@@ -28,12 +28,15 @@ RestartSec=10
 RestartSteps=4
 RestartMaxDelaySec=160
 RestartMode=direct
-# 2: the project's file is invalid or claude is not on PATH; 3: a lead already runs in the directory. Retrying
-# changes neither.
+# 2: the project's file is invalid or claude is not on PATH; 3: the tmux path holds the directory. Retrying changes
+# neither. 4 (a session still running there, or another server's lock, after the launcher's own wait) is retried.
 RestartPreventExitStatus=2 3
 StandardInput=null
+# A stop or a crash ends every process of the conversation, its tool commands included: SIGTERM, then SIGKILL after
+# TimeoutStopSec. Ten minutes lets a command that stops gracefully on SIGTERM (OpenTofu writing its state, Ansible
+# ending a task) finish; docs/guides/claude-rc.md "Stop".
 KillMode=control-group
-TimeoutStopSec=30
+TimeoutStopSec=10min
 UnsetEnvironment=ANTHROPIC_API_KEY ANTHROPIC_AUTH_TOKEN ANTHROPIC_BASE_URL ANTHROPIC_MODEL
 
 [Install]

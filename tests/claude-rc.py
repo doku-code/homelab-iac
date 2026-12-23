@@ -75,7 +75,7 @@ class Fake:
     def __init__(self, rows=(), tmux=None, tmux_display=0, systemctl=None, error=None, no_tmux=False):
         self.rows, self.tmux, self.tmux_display, self.error, self.no_tmux = list(rows), tmux, tmux_display, error, no_tmux
         self.systemctl = systemctl or {}
-        self.calls, self.execs = [], []
+        self.calls, self.execs, self.sleeps, self.on_sleep = [], [], [], None
 
     def lead(self):
         if self.error:
@@ -103,10 +103,18 @@ class Fake:
 
 
 def run_project(fake, project="homelab", gone=lambda pid: False):
+    """cmd_run with a clock that the stand-in sleep advances: no real wait; fake.on_sleep runs after each sleep."""
     out = io.StringIO()
     here = os.getcwd()
+    now = [0.0]
+
+    def sleep(seconds):
+        fake.sleeps.append(seconds)
+        now[0] += seconds
+        if fake.on_sleep:
+            fake.on_sleep()
     try:
-        code = rc.cmd_run(project, fake, fake.run, out, fake.execvpe, gone)
+        code = rc.cmd_run(project, fake, fake.run, out, fake.execvpe, gone, sleep=sleep, clock=lambda: now[0])
     finally:
         os.chdir(here)
     return code, out.getvalue()
@@ -119,11 +127,24 @@ def test_project_file():
                         "name": "Homelab - Orchestrator"}, settings
     example = (SERVICE / "example.env.example").read_text()
     with tempfile.TemporaryDirectory() as tmp:
-        assert rc.parse(re.sub(r"^RC_DIRECTORY=.*$", f"RC_DIRECTORY={tmp}", example, flags=re.M))["spawn"] == "worktree"
+        assert rc.parse(re.sub(r"^RC_DIRECTORY=.*$", f"RC_DIRECTORY={tmp}", example, flags=re.M)) == {
+            "directory": Path(tmp).resolve(), "spawn": "same-dir", "capacity": 1, "mode": "auto", "name": "RC validation"}
+        # #697 review MAJOR 2: a directory of another account (here root's), directly or through a link, is refused
+        link = Path(tmp) / "elsewhere"
+        link.symlink_to("/usr")
+        for directory in ("/usr", str(link)):
+            try:
+                rc.parse(text_of({**GOOD, "RC_DIRECTORY": directory}))
+                raise AssertionError(f"accepted another account's {directory}")
+            except rc.ProjectFileError as error:
+                assert "belongs to uid 0" in str(error) and "own directories only" in str(error), error
+    assert "RC_DIRECTORY=/home/ubuntu/repos/homelab-iac-rc-validation\n" in example, "the example is the validation instance"
+    assert "every privilege of the account" in example and "one directory has one project" in example
     bad = [({**GOOD, "RC_EXTRA": "x"}, "not one of"), ({k: v for k, v in GOOD.items() if k != "RC_NAME"}, "missing RC_NAME"),
            ({**GOOD, "RC_DIRECTORY": "relative/dir"}, "RC_DIRECTORY"), ({**GOOD, "RC_DIRECTORY": "/nonexistent/x"}, "RC_DIRECTORY"),
            ({**GOOD, "RC_SPAWN": "fork"}, "RC_SPAWN"), ({**GOOD, "RC_CAPACITY": "0"}, "RC_CAPACITY"),
            ({**GOOD, "RC_CAPACITY": "33"}, "RC_CAPACITY"), ({**GOOD, "RC_CAPACITY": "two"}, "RC_CAPACITY"),
+           ({**GOOD, "RC_CAPACITY": "5"}, "from 1 to 4"), ({**GOOD, "RC_CAPACITY": "10"}, "from 1 to 4"),
            ({**GOOD, "RC_PERMISSION_MODE": "bypassPermissions"}, "RC_PERMISSION_MODE"),
            ({**GOOD, "RC_NAME": "a\"; rm -rf ~"}, "RC_NAME"), ({**GOOD, "RC_NAME": ""}, "RC_NAME")]
     for values, expected in bad:
@@ -145,6 +166,7 @@ def test_project_file():
         except rc.ProjectFileError as error:
             assert "project" in str(error), error
     assert rc.parse("# comment\n\n" + text_of(GOOD))["capacity"] == 1
+    assert rc.CAPACITY_MAX == 4 and rc.parse(text_of({**GOOD, "RC_CAPACITY": "4"}))["capacity"] == 4
 
 
 def test_command_and_environment():
@@ -183,28 +205,65 @@ def test_one_lead_per_directory():
     here = str(PROJECT_DIR)
     link = Path(tempfile.mkdtemp()) / "link"
     link.symlink_to(PROJECT_DIR)
-    refusing = [{"kind": "interactive", "cwd": here, "pid": 41, "status": "idle"},
-                {"kind": "background", "cwd": here + "/", "pid": 42, "state": "working"},
-                {"kind": "something-new", "cwd": str(link), "pid": 43},
-                {"kind": "interactive", "cwd": here, "state": "a-new-state"},
-                {"kind": "interactive"}]
-    for row in refusing:
+    # A session with a process in the directory: the start waits (no exec), then exits BUSY, which systemd retries,
+    # and reports the project as failed. A pid that cannot be read counts (fails closed).
+    busy = [{"kind": "interactive", "cwd": here, "pid": 41, "status": "idle"},
+            {"kind": "background", "cwd": here + "/", "pid": 42, "state": "working"},  # the dispatcher's lead
+            {"kind": "something-new", "cwd": str(link), "pid": 43},
+            {"kind": "interactive", "cwd": here, "pid": "unreadable"},
+            {"kind": "interactive", "pid": 46}]  # no directory: counts for every one
+    for row in busy:
         fake = Fake([row])
+        PUSHED.clear()
         code, out = run_project(fake)
-        assert code == rc.REFUSED and "one lead per directory" in out and not fake.execs, (row, out)
+        assert code == rc.BUSY and not fake.execs, (row, out)
+        assert sum(fake.sleeps) == rc.WAIT_LIMIT and set(fake.sleeps) == {rc.WAIT_STEP}, fake.sleeps
+        assert out.count(": waiting (checked every") == 1 and f"not started after {rc.WAIT_LIMIT} s (systemd retries)" in out, out
+        assert [t for t, _ in PUSHED] == [f'homelab_remote_control_failed{{project="homelab",instance="{rc.instance()}"}} 1\n'], PUSHED
+    assert rc.BUSY not in (rc.CONFIG_ERROR, rc.REFUSED, rc.UNREADABLE, 0)
+    # The session ends while the launcher waits: it starts at the next check.
+    fake = Fake([busy[1]])
+    fake.on_sleep = lambda: fake.rows.clear()
+    code, out = run_project(fake)
+    assert len(fake.execs) == 1 and fake.sleeps == [rc.WAIT_STEP] and "waiting" in out and "starting in" in out, out
+    # No pid: no process, whatever the state (REF-claude-code-2-1-335): the rows a crash or a reboot left behind, the
+    # previous server's included. A pid whose process is gone, another directory, a worktree: not this directory's.
     allowed = [{"kind": "background", "cwd": here, "state": "done"}, {"kind": "background", "cwd": here, "state": "stopped"},
+               {"kind": "interactive", "cwd": here, "state": "working"}, {"kind": "background", "cwd": here, "state": "blocked"},
+               {"kind": "interactive", "cwd": here, "state": "a-new-state"}, {"kind": "interactive"},
                {"kind": "interactive", "cwd": here, "pid": 99},  # the server this unit ran before a crash: its process is gone
                {"kind": "interactive", "cwd": "/home/ubuntu/repos/another", "pid": 44},
                {"kind": "interactive", "cwd": here + "/.claude/worktrees/x", "pid": 45}]
     for row in allowed:
         fake = Fake([row])
         code, out = run_project(fake, gone=lambda pid: pid == 99)
-        assert code != rc.REFUSED and len(fake.execs) == 1, (row, out)
+        assert code == rc.UNREADABLE and len(fake.execs) == 1 and not fake.sleeps, (row, out)  # UNREADABLE: the stand-in exec returned
     assert rc.process_gone(os.getpid()) is False and rc.running({"pid": os.getpid()}) is True
+    assert rc.running({"state": "working"}) is False and rc.running({"pid": "x"}) is True
+    # Another instance's server holds the directory's lock (taken before the exec, kept by the server): wait, then
+    # BUSY; released, the start runs. The lock is released when no exec happens, so the runs above did not keep it.
+    held = rc.take_lock(PROJECT_DIR.resolve())
+    assert held is not None, "no run above kept the lock"
+    try:
+        fake = Fake()
+        code, out = run_project(fake)
+        assert code == rc.BUSY and "holds" in out and "(its lock)" in out and not fake.execs, out
+        fake = Fake()
+        fake.on_sleep = lambda: os.close(held)
+        code, out = run_project(fake)
+        assert len(fake.execs) == 1 and fake.sleeps == [rc.WAIT_STEP], out
+    finally:
+        try:
+            os.close(held)
+        except OSError:
+            pass
+    lock = rc.lock_path(PROJECT_DIR.resolve())
+    assert lock.parent == HOME / ".config/claude-rc/locks" and stat.S_IMODE(lock.parent.stat().st_mode) == 0o700
     # The tmux path in this directory, or a tmux session `lead` whose directory cannot be read: refused.
     for fake in (Fake(tmux=here), Fake(tmux=str(link)), Fake(tmux=here, tmux_display=1)):
         code, out = run_project(fake)
-        assert code == rc.REFUSED and "tmux session lead" in out and not fake.execs, out
+        assert code == rc.REFUSED and "tmux session lead" in out and "not retried" in out and not fake.execs, out
+        assert not fake.sleeps, "the tmux path is not waited for"
     fake = Fake(tmux=here)
     run_project(fake)
     assert fake.calls[0] == ["tmux", "has-session", "-t", "=lead"], "an exact name, never a prefix"
@@ -212,7 +271,7 @@ def test_one_lead_per_directory():
         assert run_project(fake)[0] != rc.REFUSED and len(fake.execs) == 1
     fake = Fake(error="claude agents did not end within 120 s")
     code, out = run_project(fake)
-    assert code == rc.UNREADABLE and "could not be read" in out and not fake.execs and not fake.calls, out
+    assert code == rc.UNREADABLE and "could not be read" in out and not fake.execs, out
     write_project("broken", {**GOOD, "RC_SPAWN": "fork"})
     fake = Fake()
     code, out = run_project(fake, "broken")
@@ -249,6 +308,13 @@ def test_mutual_exclusion_checks():
         why = rc.active_for(PROJECT_DIR, fake.run)
         assert bool(why) is blocks and ["systemctl", "--user", "is-active", "claude-rc@elsewhere.service"] not in fake.calls, (state, why)
     assert rc.active_for(Path(tempfile.mkdtemp()), Fake().run) is None
+    # The dispatcher's wake asks the same question (#697 review MAJOR 1); systemctl that cannot be asked counts.
+    fake = Fake(systemctl={("is-active", "claude-rc@homelab.service"): "active"})
+    assert "claude-rc@homelab.service" in dp.Sessions(run=fake.run).remote_control(PROJECT_DIR)
+    fake = Fake()
+    assert dp.Sessions(run=fake.run).remote_control(Path(tempfile.mkdtemp())) is None and not fake.calls
+    silent = dp.Sessions(run=lambda *a, **k: subprocess.CompletedProcess(a, 1, "", ""))
+    assert "could not be asked" in silent.remote_control(PROJECT_DIR)
     try:
         rc.active_for(PROJECT_DIR, lambda *a, **k: subprocess.CompletedProcess(a, 1, "", ""))
         raise AssertionError("no answer must not count as inactive")
@@ -279,6 +345,15 @@ def test_mutual_exclusion_checks():
                    out=io.StringIO()) == rc.REFUSED, "a unit that does not name its directory counts for every one"
     (units / "lead-session.service").unlink()
     assert rc.main(["install-check", "homelab", str(path)], run=enabled.run, out=io.StringIO()) == 0, "not installed"
+    # #697 review MINOR 3: a second project naming the same directory (through a link too) is refused, both ways
+    link = Path(tempfile.mkdtemp()) / "same"
+    link.symlink_to(PROJECT_DIR)
+    twin = write_project("twin", directory=link)
+    for project, file, other_name in (("twin", twin, "homelab"), ("homelab", path, "twin")):
+        out = io.StringIO()
+        assert rc.main(["install-check", project, str(file)], run=Fake().run, out=out) == rc.REFUSED, project
+        assert f"{other_name} already names" in out.getvalue() and "one project per directory" in out.getvalue(), out.getvalue()
+    twin.unlink()
     bad = write_project("bad", {**GOOD, "RC_SPAWN": "x"})
     assert rc.main(["install-check", "bad", str(bad)], run=Fake().run, out=io.StringIO()) == rc.CONFIG_ERROR
     # status only reads
@@ -303,6 +378,7 @@ def test_units():
     assert directive("StartLimitIntervalSec") == ["600"] and directive("StartLimitBurst") == ["5"]
     assert directive("RestartPreventExitStatus") == [f"{rc.CONFIG_ERROR} {rc.REFUSED}"], "an invalid file or a refusal is not retried"
     assert directive("OnFailure") == ["claude-rc-failed@%i.service"] and directive("KillMode") == ["control-group"]
+    assert directive("TimeoutStopSec") == ["10min"], "#697 review MINOR 1: a command stopping on SIGTERM gets minutes"
     assert directive("Type") == ["exec"] and directive("StandardInput") == ["null"] and directive("WantedBy") == ["default.target"]
     assert "lead-session.service" in directive("After")[0].split() and not directive("Requires") and "lead-session" not in " ".join(directive("Wants"))
     assert set(directive("UnsetEnvironment")[0].split()) >= {"ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN", "ANTHROPIC_BASE_URL"}
@@ -313,6 +389,16 @@ def test_units():
     failed = unit_text("claude-rc-failed@.service").split("[Unit]", 1)[1]
     assert re.findall(r"^ExecStart=(.*)$", failed, re.M) == ["@REPOSITORY@/.venv/bin/python @REPOSITORY@/scripts/claude_rc.py report %i failed"]
     assert "[Install]" not in failed and "Type=oneshot" in failed, "started by OnFailure= only"
+    # #697 review MINOR 4: a push that fails is retried every minute, without a start limit, until it lands
+    assert re.findall(r"^Restart=(.*)$", failed, re.M) == ["on-failure"] and re.findall(r"^RestartSec=(.*)$", failed, re.M) == ["60"]
+    assert re.findall(r"^StartLimitIntervalSec=(.*)$", failed, re.M) == ["0"]
+    assert rc.main(["report", "homelab", "failed"], out=io.StringIO()) == 0
+    saved = rc.job_metrics.push
+    rc.job_metrics.push = lambda *a, **k: (_ for _ in ()).throw(OSError("unreachable"))
+    try:
+        assert rc.main(["report", "homelab", "failed"], out=io.StringIO()) == 1, "a failed push exits 1: retried"
+    finally:
+        rc.job_metrics.push = saved
     for path in SERVICE.iterdir():
         assert "trame" not in path.read_text().lower(), f"{path.name}: no other project's name in an installed file"
     assert "trame" not in (ROOT / "scripts/claude_rc.py").read_text().lower()
@@ -357,16 +443,26 @@ def test_make_install():
             'if [ "$2" = is-active ]; then echo inactive; exit 3; fi\nexit 0\n')
         for name in ("claude", "tmux"):
             (stubs / name).write_text("#!/bin/sh\nexit 0\n")
-        for name in ("systemctl", "claude", "tmux"):
+        # git rev-parse: the main checkout unless STUB_WORKTREE is set (a worktree's git dir differs from the common one)
+        (stubs / "git").write_text(
+            '#!/usr/bin/env bash\ncase "$*" in\n'
+            '*--git-common-dir*) echo /checkout/.git;;\n'
+            '*--git-dir*) if [ -n "$STUB_WORKTREE" ]; then echo /checkout/.git/worktrees/x; else echo /checkout/.git; fi;;\n'
+            '*) exit 1;;\nesac\n')
+        for name in ("systemctl", "claude", "tmux", "git"):
             (stubs / name).chmod(0o755)
         env = {k: v for k, v in os.environ.items() if not k.startswith(("MAKE", "GNUMAKE")) and not k.endswith("_APPROVED")}
-        env.update(HOME=str(home), PATH=f"{stubs}:{os.environ['PATH']}", STUB_LOG=str(log), STUB_ENABLED="")
+        env.update(HOME=str(home), PATH=f"{stubs}:{os.environ['PATH']}", STUB_LOG=str(log), STUB_ENABLED="", STUB_WORKTREE="")
         os.umask(0o002)
         refused = make(["claude-rc-install", "PROJECT=homelab"], env)
         assert refused.returncode != 0 and "CLAUDE_RC_APPROVED=yes" in refused.stderr and not home.exists(), refused
         for name in ("Homelab", "../x", ""):
             bad = make(["claude-rc-install", f"PROJECT={name}", "CLAUDE_RC_APPROVED=yes"], env)
             assert bad.returncode != 0 and "PROJECT=<project>" in bad.stderr and not home.exists(), (name, bad)
+        # #697 review MINOR 2: from a worktree, refused before anything is written
+        worktree = make(["claude-rc-install", "PROJECT=homelab", "CLAUDE_RC_APPROVED=yes"], {**env, "STUB_WORKTREE": "1"})
+        assert worktree.returncode != 0 and "main checkout" in worktree.stderr and not home.exists(), worktree
+        assert "--git-common-dir" in recipe and recipe.index("--git-common-dir") < recipe.index("install -d"), "checked first"
         ok = make(["claude-rc-install", "PROJECT=homelab", "CLAUDE_RC_APPROVED=yes"], env)
         assert ok.returncode == 0, ok.stderr
         config, units = home / ".config/claude-rc", home / ".config/systemd/user"
@@ -388,7 +484,13 @@ def test_make_install():
         (config / "example-project.env").write_text(own)
         assert make(["claude-rc-install", "PROJECT=example-project", "CLAUDE_RC_APPROVED=yes"], env).returncode == 0
         assert (config / "example-project.env").read_text() == own
-        (config / "example-project.env").write_text(own.replace("RC_SPAWN=worktree", "RC_SPAWN=fork"))
+        # the same directory as homelab: refused, the file left as it was
+        same = re.sub(r"^RC_DIRECTORY=.*$", f"RC_DIRECTORY={ROOT}", own, flags=re.M)
+        (config / "example-project.env").write_text(same)
+        twin = make(["claude-rc-install", "PROJECT=example-project", "CLAUDE_RC_APPROVED=yes"], env)
+        assert twin.returncode != 0 and "homelab already names" in twin.stderr and not list(config.glob("*.new")), twin
+        assert (config / "example-project.env").read_text() == same
+        (config / "example-project.env").write_text(own.replace("RC_SPAWN=same-dir", "RC_SPAWN=fork"))
         broken = make(["claude-rc-install", "PROJECT=example-project", "CLAUDE_RC_APPROVED=yes"], env)
         assert broken.returncode != 0 and "RC_SPAWN" in broken.stderr and not list(config.glob("*.new")), broken
         (config / "example-project.env").unlink()

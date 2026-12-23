@@ -3542,6 +3542,7 @@ lead-session-check:
 claude-rc-install:
 	@test "$(CLAUDE_RC_APPROVED)" = yes || (echo "Approve the Remote Control unit with CLAUDE_RC_APPROVED=yes (it is installed, not enabled)" >&2; exit 1)
 	@[[ "$(PROJECT)" =~ ^[a-z0-9][a-z0-9-]{0,31}$$ ]] || { echo "PROJECT=<project>: lowercase letters, digits and -, at most 32" >&2; exit 1; }
+	@test "$$(git rev-parse --path-format=absolute --git-dir)" = "$$(git rev-parse --path-format=absolute --git-common-dir)" || { echo "claude-rc-install runs from the main checkout, not a worktree: the template points every instance at the checkout it is installed from" >&2; exit 1; }
 	@install -d -m 0700 "$(HOME)/.config/claude-rc" && install -d "$(HOME)/.config/systemd/user"
 	@if [ -f services/claude-rc/$(PROJECT).env ]; then sed -e 's#@REPOSITORY@#$(CURDIR)#g' services/claude-rc/$(PROJECT).env > "$(HOME)/.config/claude-rc/$(PROJECT).env.new"; \
 	elif [ -f "$(HOME)/.config/claude-rc/$(PROJECT).env" ]; then cp "$(HOME)/.config/claude-rc/$(PROJECT).env" "$(HOME)/.config/claude-rc/$(PROJECT).env.new"; \

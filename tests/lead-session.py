@@ -206,6 +206,23 @@ def test_remote_control_unit_blocks():
         shutil.rmtree(config)
 
 
+def test_no_project_file():
+    """#697 review: the boot path without any Remote Control project file (today's state on the host): active_for()
+    finds no file, asks systemctl nothing, and the lead is started exactly as before #697."""
+    config = HOME / ".config/claude-rc"
+    checkout = Path(tempfile.mkdtemp())
+    for present in (False, True):  # no directory at all, then an empty one
+        shutil.rmtree(config, ignore_errors=True)
+        if present:
+            config.mkdir(parents=True)
+        fake = Fake([], rc_state=None)  # systemctl would fail if it were asked
+        out = io.StringIO()
+        code = ls.main(["start", "--checkout", str(checkout)], sessions=fake, run=fake.run, out=out)
+        assert code == 0 and new_sessions(fake), (present, out.getvalue())
+        assert not [a for a, _ in fake.calls if a[0] == "systemctl"], fake.calls
+    shutil.rmtree(config, ignore_errors=True)
+
+
 def test_one_definition_of_a_lead():
     source = (ROOT / "scripts/lead-session.py").read_text()
     assert "dp.same_dir" in source and "sessions.lead()" in source and "def same_dir" not in source
