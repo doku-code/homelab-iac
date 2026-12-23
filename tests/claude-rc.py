@@ -285,7 +285,7 @@ def test_one_lead_per_directory():
     source = (ROOT / "scripts/claude_rc.py").read_text()
     assert "local_state.Lock(" in source and not re.search(r"fcntl\.flock\(|os\.replace\(|tempfile\.mkstemp\(", source)
     lock = rc.lock_path(PROJECT_DIR.resolve())
-    assert lock.parent == HOME / ".config/claude-rc/locks" and stat.S_IMODE(lock.parent.stat().st_mode) == 0o700
+    assert lock.parent == HOME / ".config/claude-rc/locks" and lock.parent.stat().st_mode & 0o777 == 0o700
     # The tmux path in this directory, or a tmux session `lead` whose directory cannot be read: refused.
     for fake in (Fake(tmux=here), Fake(tmux=str(link)), Fake(tmux=here, tmux_display=1)):
         code, out = run_project(fake)
@@ -519,7 +519,7 @@ def test_make_install():
         config, units = home / ".config/claude-rc", home / ".config/systemd/user"
         env_file = config / "homelab.env"
         assert f"RC_DIRECTORY={TREE}\n" in env_file.read_text() and stat.S_IMODE(env_file.stat().st_mode) == 0o600
-        assert stat.S_IMODE(config.stat().st_mode) == 0o700
+        assert config.stat().st_mode & 0o777 == 0o700, "access bits only: a setgid bit inherited from the temporary directory is not access"
         for name in ("claude-rc@.service", "claude-rc-failed@.service"):
             written = (units / name).read_text()
             assert written == unit_text(name).replace("@REPOSITORY@", str(TREE)) and "@" + "REPOSITORY@" not in written
