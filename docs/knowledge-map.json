@@ -9509,6 +9509,7 @@
         "Consolidating node-local copies",
         "When the NAS is down",
         "Recovery (stalled NAS)",
+        "Mitigations (#763; investigation, nothing changed)",
         "Failure domain",
         "Deployment checklist for the lead (two parts)",
         "Part 1: storage, roots, module, audit, policy, targets, docs (branch `task-067-part1`)",
@@ -9522,7 +9523,8 @@
           "ADR-012",
           "ADR-021",
           "GUIDE-truenas-metrics-alerts-and-apps-as-files",
-          "REF-bpg-proxmox-0-112-shared-nfs-storage-and-download-file"
+          "REF-bpg-proxmox-0-112-shared-nfs-storage-and-download-file",
+          "REF-proxmox-ve-9-nfs-storage-with-an-unresponsive-server"
         ],
         "source_paths": [
           "terraform/stacks/pve-media-storage",
@@ -9535,7 +9537,12 @@
           "scripts/disposable-vm.py"
         ]
       },
-      "backrefs": []
+      "backrefs": [
+        {
+          "from": "REF-proxmox-ve-9-nfs-storage-with-an-unresponsive-server",
+          "field": "related"
+        }
+      ]
     },
     {
       "id": "GUIDE-rack-display",
@@ -14471,6 +14478,10 @@
         {
           "from": "GUIDE-proxmox-installation-media",
           "field": "related"
+        },
+        {
+          "from": "REF-proxmox-ve-9-nfs-storage-with-an-unresponsive-server",
+          "field": "related"
         }
       ]
     },
@@ -16267,6 +16278,57 @@
         },
         {
           "from": "GUIDE-kiosk-vm",
+          "field": "related"
+        }
+      ]
+    },
+    {
+      "id": "REF-proxmox-ve-9-nfs-storage-with-an-unresponsive-server",
+      "title": "Proxmox VE 9: an NFS storage whose server stops answering (activation, status, pvestatd, the API, mount options)",
+      "summary": "Where Proxmox's storage code waits on a hard NFS mount whose server stalls or is unreachable, what create-subdirs and the nfs(5) options change; read in the source",
+      "importance": 3,
+      "lifecycle": "active",
+      "topics": [],
+      "applies_to": [],
+      "source_paths": [],
+      "last_verified": null,
+      "review_after": null,
+      "type": "api-reference",
+      "status": "current",
+      "path": "docs/reference/external/proxmox-ve-9-nfs-storage-with-an-unresponsive-server.md",
+      "tags": [
+        "reference",
+        "external",
+        "proxmox",
+        "storage",
+        "nfs"
+      ],
+      "component": null,
+      "technology": "Proxmox VE storage layer (libpve-storage-perl), pvestatd, Linux NFS client",
+      "priority": null,
+      "milestone": null,
+      "source": "the source files listed below (git.proxmox.com blob_plain of HEAD) and nfs(5), read on 2026-12-22; nothing observed on the cluster",
+      "version": "libpve-storage-perl 9.1.26, libpve-common-perl 9.2.16, pve-manager 9.3.1, qemu-server 9.2.26 (heads of git.proxmox.com on 2026-12-22, not the installed packages); nfs(5) of man7.org; the cluster reports Proxmox VE 9.3.1 (pveversion read live on 2026-12-13, docs/investigations/data/capacity-2026-12-13/nodes.json); the installed libpve-storage-perl was not read",
+      "headings": [
+        "Proxmox VE 9: an NFS storage whose server stops answering",
+        "Purpose",
+        "Endpoint or function",
+        "Request",
+        "Response",
+        "Known limitations",
+        "Parameters",
+        "Usage example",
+        "Verification"
+      ],
+      "relations": {
+        "related": [
+          "REF-bpg-proxmox-0-112-shared-nfs-storage-and-download-file",
+          "GUIDE-proxmox-installation-media"
+        ]
+      },
+      "backrefs": [
+        {
+          "from": "GUIDE-proxmox-installation-media",
           "field": "related"
         }
       ]
@@ -26365,6 +26427,7 @@
       "REF-pfsense-2-9-filterlog-format-and-remote-logging",
       "REF-pfsense-pkg-suricata-7-0-settings-eve-output-and-log-management",
       "REF-proxmox-pci-usb-mapping-and-radeon-680m-passthrough",
+      "REF-proxmox-ve-9-nfs-storage-with-an-unresponsive-server",
       "REF-renovate-45-14-1-the-run-report-reporttype-file-and-what-it",
       "REF-truenas-25-10-7-api-boot-pool-apps-pool-and-firmware-entries",
       "REF-truenas-25-10-7-virtual-machine-api",
@@ -27113,6 +27176,7 @@
       "REF-plane-external-s3-garage",
       "REF-proxmox-backup-server-4-2-unattended-installation-proxmox-ba",
       "REF-proxmox-pci-usb-mapping-and-radeon-680m-passthrough",
+      "REF-proxmox-ve-9-nfs-storage-with-an-unresponsive-server",
       "REF-renovate-45-14-1-the-run-report-reporttype-file-and-what-it",
       "REF-scanopy-the-four-topology-views-as-the-reference-experience",
       "REF-systemd-resolved-257-server-switching-and-routing-domains",
@@ -27539,6 +27603,7 @@
       "TASK-041"
     ],
     "nfs": [
+      "REF-proxmox-ve-9-nfs-storage-with-an-unresponsive-server",
       "TASK-017"
     ],
     "nvme": [
@@ -27857,6 +27922,7 @@
       "M015",
       "REF-bpg-proxmox-0-112-shared-nfs-storage-and-download-file",
       "REF-proxmox-pci-usb-mapping-and-radeon-680m-passthrough",
+      "REF-proxmox-ve-9-nfs-storage-with-an-unresponsive-server",
       "TASK-002",
       "TASK-013",
       "TASK-021",
@@ -27961,6 +28027,7 @@
       "REF-plane-external-s3-garage",
       "REF-proxmox-backup-server-4-2-unattended-installation-proxmox-ba",
       "REF-proxmox-pci-usb-mapping-and-radeon-680m-passthrough",
+      "REF-proxmox-ve-9-nfs-storage-with-an-unresponsive-server",
       "REF-renovate-45-14-1-the-run-report-reporttype-file-and-what-it",
       "REF-scanopy-the-four-topology-views-as-the-reference-experience",
       "REF-systemd-resolved-257-server-switching-and-routing-domains",
@@ -28143,6 +28210,7 @@
       "INV-performance-audit-baseline-and-cilium-adoption-plan-2026-12",
       "M023",
       "REF-bpg-proxmox-0-112-shared-nfs-storage-and-download-file",
+      "REF-proxmox-ve-9-nfs-storage-with-an-unresponsive-server",
       "TASK-017",
       "TASK-105"
     ],
