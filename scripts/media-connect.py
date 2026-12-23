@@ -184,10 +184,25 @@ def arr_download_client(name):
 
 
 # FlareSolverr (#601) as Prowlarr's indexer proxy (#800, the operator's decision on #795): reached by the container's
-# name, as the applications reach each other. Prowlarr sends through it only the requests of indexers that carry the
+# name, as the applications reach each other: role media_service writes every container of the media group into each
+# one's /etc/hosts, so Prowlarr resolves `flaresolverr` once media-configure has run on Prowlarr's container since
+# FlareSolverr joined the group (a run limited to flaresolverr does not do it). Prowlarr sends through it only the requests of indexers that carry the
 # tag; tagging an indexer is the operator's choice in the interface, never this script's.
 FLARESOLVERR = {"name": "FlareSolverr", "implementation": "FlareSolverr", "host": "http://flaresolverr:8191/",
                 "tag": "flaresolverr"}
+UNRESOLVED = ("Name or service not known", "Temporary failure in name resolution", "No such host is known")
+
+
+def save_proxy(method, path, proxy):
+    """Prowlarr tests the proxy before it saves it; a name it cannot resolve gets the way to fix it (#800)."""
+    try:
+        return arr("prowlarr", method, path, proxy)
+    except Failed as failure:
+        if any(text in str(failure) for text in UNRESOLVED):
+            raise Failed(f"{failure}; Prowlarr's container does not resolve flaresolverr: role media_service names every "
+                         "media container in each one's /etc/hosts, so run make media-configure on Prowlarr's container "
+                         "(MEDIA_ANSIBLE_ARGS=\"--limit prowlarr\", a --check run first), then make media-connect again") from None
+        raise
 
 
 def prowlarr_flaresolverr(apply=True):
@@ -215,7 +230,7 @@ def prowlarr_flaresolverr(apply=True):
                     field["value"] = FLARESOLVERR["host"]
             proxy.update({"name": FLARESOLVERR["name"], "tags": [tag["id"]]})
             # Prowlarr tests the proxy before it saves: FlareSolverr not answering from Prowlarr fails here.
-            arr("prowlarr", "POST", "indexerProxy", proxy)
+            save_proxy("POST", "indexerProxy", proxy)
         report(f"indexer proxy {FLARESOLVERR['name']} ({FLARESOLVERR['host']}, tag {FLARESOLVERR['tag']})")
         return lines
     (proxy,) = proxies
@@ -231,7 +246,7 @@ def prowlarr_flaresolverr(apply=True):
                 if field["name"] == "host":
                     field["value"] = FLARESOLVERR["host"]
             proxy["tags"] = sorted(set(proxy.get("tags", [])) | {tag["id"]})
-            arr("prowlarr", "PUT", f"indexerProxy/{proxy['id']}", proxy)
+            save_proxy("PUT", f"indexerProxy/{proxy['id']}", proxy)
         report(f"indexer proxy {proxy['name']}: {', '.join(fixes)}")
     return lines
 

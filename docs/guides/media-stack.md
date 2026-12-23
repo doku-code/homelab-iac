@@ -323,9 +323,10 @@ tag to FlareSolverr, which opens them in a headless Chromium, passes the check a
    destroy` (`module.service["flaresolverr"]`); the NetBox allocation check finds `.86` free in the media range.
    Then `make media-apply MEDIA_APPLY_APPROVED=yes MEDIA_PLAN_SHA256=<printed> MGMT_INPUT_SOURCE=…`.
 3. `make media-hostkeys` (pins the new container's host key).
-4. `make media-configure MEDIA_CONFIGURE_APPROVED=yes`, with the store paths as in "Operation" above. A run on
-   every container also gives the others the name `flaresolverr` in `/etc/hosts`; `MEDIA_ANSIBLE_ARGS="--limit
-   flaresolverr"` configures only the new one. Expected: "Check the bundled browser finds every library it links"
+4. `make media-configure MEDIA_CONFIGURE_APPROVED=yes`, with the store paths as in "Operation" above, on **every**
+   container, never limited to the new one: the role names each container of the media group in the others'
+   `/etc/hosts`, and Prowlarr reaches FlareSolverr by that name (#800: a run limited to `flaresolverr` left Prowlarr
+   unable to resolve it, and `make media-connect` failed at Prowlarr's proxy test). Expected: "Check the bundled browser finds every library it links"
    passes (otherwise it names the missing library: add its package to `media_flaresolverr_packages`), the service
    answers on 8191.
 5. `make media-status`: `flaresolverr CT 386 192.168.0.86  unit active  health HTTP 200`.
@@ -342,7 +343,10 @@ tag to FlareSolverr, which opens them in a headless Chromium, passes the check a
 
 1. **The proxy, by `make media-connect`** (#800, the operator's decision on #795). It ensures the tag
    `flaresolverr` and one indexer proxy of implementation FlareSolverr, named `FlareSolverr`, host
-   `http://flaresolverr:8191/` (the container's name, as the applications reach each other), carrying that tag,
+   `http://flaresolverr:8191/` (the container's name, as the applications reach each other: role `media_service`
+   names every media container in each one's `/etc/hosts`, so `media-configure` must have run on Prowlarr's container
+   since FlareSolverr joined; otherwise Prowlarr's test of the proxy fails with "Name or service not known" and the run
+   names the fix, `MEDIA_ANSIBLE_ARGS="--limit prowlarr"`), carrying that tag,
    every other field at Prowlarr's default (request timeout 60 s). It is built from Prowlarr's own schema. A proxy
    whose host or tag differs is corrected, its other fields and tags kept. Two FlareSolverr proxies are refused
    before anything is written: keep one. It never edits an indexer, never removes a proxy or a tag, and adds no

@@ -326,6 +326,11 @@ class FakeMedia:
             tag = {"id": max(t["id"] for t in state["tag"]) + 1, "label": body["label"]}
             state["tag"].append(tag)
             return dict(tag)
+        if method in ("POST", "PUT") and kind == "indexerProxy" and getattr(self, "unresolved", False):
+            # Prowlarr's own test of the proxy, as seen live on 2026-12-23 (#800)
+            raise self.m.Failed(f"{method} http://192.168.0.83:9696/prowlarr/api/v1/{rest}: HTTP 400: "
+                                     '[{"errorMessage": "Unable to connect to proxy: Name or service not known '
+                                     '(flaresolverr:8191)"}]')
         if method == "POST" and rest == "indexerProxy":
             assert "id" not in body and all(t in [x["id"] for x in state["tag"]] for t in body["tags"]), body
             state["indexerProxy"].append(dict(json.loads(json.dumps(body)), id=max(p["id"] for p in state["indexerProxy"]) + 1))
@@ -480,6 +485,34 @@ def test_connections_flaresolverr_proxy():
     assert [(m, p.rsplit("/api/v1/", 1)[1]) for m, p, _, _ in fake.writes if "/prowlarr/" in p] == [("PUT", f"indexerProxy/{proxy['id']}")]
     assert "changed: prowlarr: indexer proxy FlareSolverr: host http://192.168.0.86:8191/ -> http://flaresolverr:8191/, tag flaresolverr added" in third
     untouched(fake, before)
+
+    # Prowlarr cannot resolve the name: the run fails at its proxy test with the way to fix it; nothing saved.
+    fake = FakeMedia(module)
+    fake.unresolved = True
+    module.call = fake
+    try:
+        with contextlib.redirect_stdout(io.StringIO()):
+            module.prowlarr_flaresolverr()
+        raise AssertionError("an unresolved proxy host accepted")
+    except module.Failed as failure:
+        assert "Name or service not known (flaresolverr:8191)" in str(failure) and \
+            'run make media-configure on Prowlarr\'s container (MEDIA_ANSIBLE_ARGS="--limit prowlarr"' in str(failure), failure
+    assert not [p for p in fake.prowlarr["indexerProxy"] if p["implementation"] == "FlareSolverr"]
+
+    # The host is the name the existing mechanism gives (#800 round 2): the media root names its inventory hosts by
+    # service, flaresolverr among them, and role media_service writes every host of the media group, under that name,
+    # into each container's /etc/hosts, the same mechanism the "inside" URLs of Radarr, Sonarr and Prowlarr use.
+    host = urllib.parse.urlsplit(module.FLARESOLVERR["host"])
+    assert (host.scheme, host.hostname, host.port) == ("http", "flaresolverr", 8191), host
+    assert all(urllib.parse.urlsplit(a["inside"]).hostname == name for name, a in module.ARR.items())
+    known = re.search(r'contains\(\[([^\]]+)\], name\)', (ROOT / "terraform/stacks/media/variables.tf").read_text()).group(1)
+    assert '"flaresolverr"' in known, known
+    assert 'media.hosts["flaresolverr"].media_service == "flaresolverr"' in (ROOT / "terraform/stacks/media/tests/media.tftest.hcl").read_text()
+    role = (ROOT / "ansible/roles/media_service/tasks/main.yml").read_text()
+    assert 'line: "{{ hostvars[item].ansible_host }} {{ item }}"' in role and \
+        "loop: \"{{ groups['media'] | difference([inventory_hostname]) }}\"" in role, "every media container named in the others' /etc/hosts"
+    guide = (ROOT / "docs/guides/media-stack.md").read_text()
+    assert '--limit\n   flaresolverr"` configures only the new one' not in guide and "--limit flaresolverr" not in guide
 
     # Two FlareSolverr proxies: refused, nothing written.
     fake = FakeMedia(module)
