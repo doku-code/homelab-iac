@@ -17,16 +17,16 @@ editor: markdown
 | [Infrastructure architecture](/domains/architecture) | Layers, owners and the shape of the platform. | 16 |
 | [Proxmox hosts and cluster](/domains/proxmox) | The hypervisor hosts, the doku-lab cluster and its guests. | 34 |
 | [Networking and DNS](/domains/network) | Addresses, names, routes, the edge proxies and the pod network. | 17 |
-| [TrueNAS and storage](/domains/storage) | TrueNAS, the NVMe and Ceph storage and how volumes reach the cluster. | 18 |
+| [TrueNAS and storage](/domains/storage) | TrueNAS, the NVMe and Ceph storage and how volumes reach the cluster. | 19 |
 | [Kubernetes and GitOps](/domains/kubernetes) | The k3s cluster and what Argo CD keeps in it. | 26 |
 | [Platform services](/domains/services) | The services people use and how each is integrated. | 54 |
-| [Databases and data services](/domains/data-services) | The shared PostgreSQL, caches and brokers. | 19 |
+| [Databases and data services](/domains/data-services) | The shared PostgreSQL, caches and brokers. | 20 |
 | [Garage object storage](/domains/garage) | The S3-compatible object store and its buckets. | 15 |
-| [Backup and recovery](/domains/recovery) | Backups, the recovery bundle and how the platform comes back after a loss. | 22 |
-| [Forgejo and CI/CD](/domains/forgejo) | The source of truth, its workflows, runners and checks. | 28 |
+| [Backup and recovery](/domains/recovery) | Backups, the recovery bundle and how the platform comes back after a loss. | 23 |
+| [Forgejo and CI/CD](/domains/forgejo) | The source of truth, its workflows, runners and checks. | 29 |
 | [Work tracking and orchestration](/domains/plane) | OpenProject, the retired Plane, and how the agents of the program are coordinated. | 28 |
 | [SDK catalog and interfaces](/domains/sdk) | The DokuLab repositories and packages, and the external interfaces used. | 61 |
-| [Procedures](/domains/procedures) | How to do things: the guides and the day-to-day operations. | 43 |
+| [Procedures](/domains/procedures) | How to do things: the guides and the day-to-day operations. | 44 |
 | [Troubleshooting](/domains/troubleshooting) | Known issues, investigations and what they found. | 20 |
 | [Security and access](/domains/security) | Sign-in, secrets, credentials and who may do what. | 38 |
 | [Decisions and contracts](/domains/decisions) | Decision records and the contracts the platform keeps. | 34 |

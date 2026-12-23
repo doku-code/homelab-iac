@@ -18,9 +18,9 @@ dateCreated: '2026-12-05T00:00:00.000Z'
 
 # Backup and recovery
 
-> **ID:** ARCH-backup-and-recovery · **Type:** architecture · **Status:** current · **Updated:** 2026-12-22 · **Source:** Homelab/homelab-iac · commit [19e336e10ab5](https://git.doku-lab.net/Homelab/homelab-iac/src/commit/19e336e10ab5feb566f09de4a6be6759d59af85c/docs/architecture/backup-and-recovery.md) · `docs/architecture/backup-and-recovery.md` · [on main](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/docs/architecture/backup-and-recovery.md)
+> **ID:** ARCH-backup-and-recovery · **Type:** architecture · **Status:** current · **Updated:** 2026-12-22 · **Source:** Homelab/homelab-iac · commit [2c138eecbdb2](https://git.doku-lab.net/Homelab/homelab-iac/src/commit/2c138eecbdb26ca2d31d895e24ba994e1a35f3f2/docs/architecture/backup-and-recovery.md) · `docs/architecture/backup-and-recovery.md` · [on main](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/docs/architecture/backup-and-recovery.md)
 >
-> **Related:** [TASK-070 — Backup and recovery integration: PostgreSQL, Plane, Forgejo, Phase, Authentik, Vaultwarden, NetBox, state](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/tasks/TASK-070-backup-and-recovery-integration-postgresql-plane-forgejo-pha.md) · [TASK-066 — Proxmox Backup Server on TrueNAS through IaC: datastore, retention, verification, Proxmox registration, restore test](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/tasks/TASK-066-proxmox-backup-server-on-truenas-through-iac-datastore-reten.md) · [TASK-068 — Garage on TrueNAS: s3.doku-lab.net, scoped buckets and keys, compatibility and negative-access tests](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/tasks/TASK-068-garage-on-truenas-s3-doku-lab-net-scoped-buckets-and-keys-co.md) · [TASK-071 — Object-storage consolidation: Plane's bundled MinIO and other S3 consumers move to Garage](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/tasks/TASK-071-object-storage-consolidation-plane-s-bundled-minio-and-other.md) · [TASK-073 — Forgejo's database moves from the TrueNAS app's bundled PostgreSQL to the shared cluster](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/tasks/TASK-073-forgejo-s-database-moves-from-the-truenas-app-s-bundled-post.md) · [ADR-024: Proxmox Backup Server on TrueNAS, client-side encryption, the cluster side as a controlled operation](/docs/decisions/adr-024-backups-go-to-proxmox-backup-server-on-truenas-without-clien) · [ADR-023: data services — PostgreSQL first, Garage for S3, central caches and brokers, explicit exceptions](/docs/decisions/adr-023-data-services-postgresql-first-on-the-shared-cluster-garage) · [ADR-020: recovery-critical services on their own guests outside k3s, behind an edge proxy pair](/docs/decisions/adr-020-recovery-critical-services-run-on-their-own-guests-outside-k) · [ADR-012: External NVMe-backed Kubernetes storage, TrueNAS for backups, Ceph later](/docs/decisions/adr-012-external-nvme-storage-truenas-backups) · [ADR-004: Secrets — Phase at runtime, SOPS + age for bootstrap](/docs/decisions/adr-004-secrets-phase-runtime-sops-bootstrap) · [Data services: inventory and consolidation](/docs/architecture/data-services) · [PostgreSQL backups](/docs/guides/postgresql-backups)
+> **Related:** [TASK-070 — Backup and recovery integration: PostgreSQL, Plane, Forgejo, Phase, Authentik, Vaultwarden, NetBox, state](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/tasks/TASK-070-backup-and-recovery-integration-postgresql-plane-forgejo-pha.md) · [TASK-066 — Proxmox Backup Server on TrueNAS through IaC: datastore, retention, verification, Proxmox registration, restore test](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/tasks/TASK-066-proxmox-backup-server-on-truenas-through-iac-datastore-reten.md) · [TASK-068 — Garage on TrueNAS: s3.doku-lab.net, scoped buckets and keys, compatibility and negative-access tests](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/tasks/TASK-068-garage-on-truenas-s3-doku-lab-net-scoped-buckets-and-keys-co.md) · [TASK-071 — Object-storage consolidation: Plane's bundled MinIO and other S3 consumers move to Garage](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/tasks/TASK-071-object-storage-consolidation-plane-s-bundled-minio-and-other.md) · [TASK-073 — Forgejo's database moves from the TrueNAS app's bundled PostgreSQL to the shared cluster](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/tasks/TASK-073-forgejo-s-database-moves-from-the-truenas-app-s-bundled-post.md) · [ADR-024: Proxmox Backup Server on TrueNAS, client-side encryption, the cluster side as a controlled operation](/docs/decisions/adr-024-backups-go-to-proxmox-backup-server-on-truenas-without-clien) · [ADR-023: data services — PostgreSQL first, Garage for S3, central caches and brokers, explicit exceptions](/docs/decisions/adr-023-data-services-postgresql-first-on-the-shared-cluster-garage) · [ADR-020: recovery-critical services on their own guests outside k3s, behind an edge proxy pair](/docs/decisions/adr-020-recovery-critical-services-run-on-their-own-guests-outside-k) · [ADR-012: External NVMe-backed Kubernetes storage, TrueNAS for backups, Ceph later](/docs/decisions/adr-012-external-nvme-storage-truenas-backups) · [ADR-004: Secrets — Phase at runtime, SOPS + age for bootstrap](/docs/decisions/adr-004-secrets-phase-runtime-sops-bootstrap) · [Data services: inventory and consolidation](/docs/architecture/data-services) · [PostgreSQL backups](/docs/guides/postgresql-backups) · [Forgejo backup](/docs/guides/forgejo-backup)
 
 ## Overview
 
@@ -72,12 +72,13 @@ column follows it, and every new service's backup item does too ([adding a servi
   | Installation media `backup-pool/media` | 25 | quota (the declared exception) |
   | Penpot's assets copy `backup-pool/backups/penpot-assets` | 25 | quota |
   | Garage's replica `backup-pool/backups/garage` | 25 | quota |
-  | Forgejo's copy (#738, planned) | 80 | quota, with its implementation |
+  | Forgejo's copy `backup-pool/backups/forgejo` (#761, declared) | 80 | quota |
   | Configuration and state copy (planned) | 8 | quota, with its implementation |
   | **Target** | **664.96** | about 74 % of 899 GiB (73.95 % as the decision states it) |
 
-  The 575 GiB the storage file promises since the apply of 2026-12-22 (PBS 500, media 25, Penpot 25, Garage 25) is a
-  step, not the final budget. Garage's restore exercise adds 2 GiB while it runs (666.96 GiB). A quota is a ceiling,
+  The storage file promised 575 GiB after the apply of 2026-12-22 (PBS 500, media 25, Penpot 25, Garage 25); with
+  Forgejo's copy declared (#761) it promises 655 GiB once applied. The restore exercises add 2 GiB (Garage) and 4 GiB
+  (Forgejo) while they run (661 GiB; 670.96 GiB against the target). A quota is a ceiling,
   not consumption; anything beyond this budget needs its own sizing decision. Figures as the pool reports them:
   [TrueNAS guide](/docs/guides/truenas-metrics-alerts-and-apps-as-files#storage-as-files).
 
@@ -102,8 +103,9 @@ never from scratch ([Garage guide](/docs/guides/garage#backup-and-recovery)). No
 rollback or a deletion of the source's newest snapshots (the next forced receive would destroy their copies): a guard
 (a cron job on TrueNAS holding the replica's newest snapshot of each dataset) makes that run fail instead, so the
 replication stops and reports until the operator decides. Recovery from the loss of `fast-pool` is designed, not
-shown until the restore exercise passes; Forgejo's three
-datasets get snapshots on their own disks only (hourly 48 hours, daily 14 days), no copy yet (#738). Only what a
+shown until the restore exercise passes. Forgejo's three datasets get snapshots (hourly 48 hours, daily 14 days),
+replicated to `backup-pool/backups/forgejo` (quota 80 GiB) with a daily `pg_dump` of its database beside them (#761,
+declared, [Forgejo backup](/docs/guides/forgejo-backup)). Only what a
 consumer copies out itself exists twice today (Penpot's assets, below). The pools named here are the NAS's of
 2026-12-21; `apps-pool` no longer exists (destroyed on 2026-12-06).
 
@@ -125,7 +127,7 @@ blocker), **out of scope**. Anything not checked against the repository is marke
 | Plane `plane` | decommissioned (TASK-126): its final state is one age-encrypted archive in the lead's `.local/recovery/` (`pg_dump -Fc` of the database, the uploads bucket with 0 objects, the last export, the sync state, the two secret keys in `keys/plane.env`) | the archive, its dump restored into a disposable PostgreSQL with equal counts before anything was destroyed ([record](/docs/guides/plane-decommissioning)) | app (taken with Plane stopped) | `age -d`, `tar x`, `pg_restore --no-owner` into a new database ([record](/docs/guides/plane-decommissioning#restoring-the-database)) | the operator's recovery identity (`keys/operator-recovery.age.pub` is its recipient) | out of scope: decommissioned, only the archive remains | kept beside the recovery bundle |
 | OpenProject `openproject` | database `openproject` (doku-pg); attachments in Garage `openproject-attachments` (quota 20 GiB); memcached and temporary volumes hold nothing; secret key base and administrator password in Phase `/openproject` ([guide](/docs/guides/openproject#backup)) | database: row 1; attachments: **none** (one copy in Garage, on its single disk); secrets: Phase, whose database is in row 1 | database app; attachments — | database from row 1 together with the secret key base of `/openproject` (it encrypts stored tokens), then `make openproject-deploy`; attachments cannot be restored | k3s, doku-pg, Garage, Phase `/openproject`; nothing needs OpenProject | designed (database); attachments have no mechanism yet (open item of TASK-092) | yes for the attachments once people or agents attach files: no second copy exists |
 | Penpot `penpot` | database `penpot` (doku-pg): profiles, teams and the file data (`fileDataBackend: db`); assets in Garage `penpot-assets` (images, fonts, thumbnails; quota 20 GiB); Valkey and the pods' emptyDirs hold nothing; secret key, Valkey and administrator passwords in Phase `/penpot` ([guide](/docs/guides/penpot#backup-and-recovery)) | database: row 1; assets: hourly copy to `backup-pool/backups/penpot-assets` over NFS (CronJob `penpot-assets-copy`, read-only key `penpot-assets-read`; removed objects kept 35 days; mounted soft; daily check `penpot-assets-verify`); both rehearsed by `make penpot-restore-exercise` (throwaway database, bucket and namespace, #685); secrets: Phase, whose database is in row 1 | database app; assets: a copy fits a database recovery point it is younger than, while it keeps what the bucket removed since ([rule](/docs/guides/penpot#database-and-assets-which-pairs-fit-together)) | database from row 1 (the drill dumps `penpot` from the restored copy) together with `PENPOT_SECRET_KEY` of `/penpot` (it signs sessions and tokens), loaded with Penpot stopped; assets with the copy's restore mode into the bucket ([procedure](/docs/guides/penpot#recovery-procedure)) | k3s, doku-pg, Garage, Phase `/penpot`; the copy needs k3s and the NAS's NFS export; nothing needs Penpot | designed (database and assets copy; the exercise's live run is recorded on #685) | no beyond the policy: the assets copy is on `backup-pool`, a disk other than Garage's; one chassis (Storage policy) |
-| Forgejo (TrueNAS app) `forgejo` | repositories `tank/forgejo_repos`; bundled PostgreSQL `fast-pool/apps/forgejo/postgres`; packages, LFS and attachments in the app's data (`fast-pool/apps/forgejo/data`) | ZFS snapshots of the three datasets on their own disks, hourly (48 h) and daily (14 d), declared in `services/truenas/storage.yaml` (#720, not applied yet): a corrupt or deleted repository, not a lost disk; repositories also in every clone (code only) | crash, per dataset (the database and the repositories are on two pools: not one instant) | roll back or clone a snapshot (design note *Forgejo* below) | TrueNAS, its API key (`/truenas`) | designed: snapshots only (#720); a copy off the disks waits for #738 (follow-up 3); database moves to doku-pg with TASK-073 | yes: the source of truth of the repository itself |
+| Forgejo (TrueNAS app) `forgejo` | repositories `tank/forgejo_repos`; bundled PostgreSQL `fast-pool/apps/forgejo/postgres`; packages, LFS and attachments in the app's data (`fast-pool/apps/forgejo/data`) | ZFS snapshots of the three datasets, hourly (48 h) and daily (14 d), replicated to `backup-pool/backups/forgejo` (quota 80 GiB; guarded like Garage's); a daily `pg_dump -Fc` of the database by a TrueNAS cron job into `backup-pool/backups/forgejo/database-dump` (root 0700, its own daily snapshot, 14 d); declared in `services/truenas/storage.yaml` (#720, #761), not applied yet; rehearsed by `make forgejo-restore-exercise` | database app (the dump); data and repositories crash, per dataset (two pools: not one instant; the exercise checks them against each other) | from the replicas and the night's dump ([Forgejo backup](/docs/guides/forgejo-backup#recovery-outline)) | TrueNAS, its API key (`/truenas`) | designed (#761): the lead applies the storage file, then runs the exercise; the copies are unencrypted on `backup-pool` (open decision); database moves to doku-pg with TASK-073 | yes: one chassis (follow-up 3), and the source of truth of the repository itself |
 | Phase `phase` | VM 308 `mgmt-secrets-01`, Compose in `/opt/phase` (Redis cache); database `phase` (doku-pg); server keys `/phase` | database: row 1; VM: PBS daily; configuration Git + bundle `/phase` | database app; VM crash | rebuild with `make phase-configure` from the bundle's `/phase`, database from row 1 (or the VM from PBS) | doku-pg, the bundle; Phase itself never | designed (database); VM image blocked on TASK-066 | the bundle is it (operator's copy, open) |
 | Authentik `authentik` | VM 354 `infra-identity-01`, `/opt/authentik` (media, certificates); database `authentik` (doku-pg); blueprints Git; secret key Phase `/authentik` | database: row 1; VM: PBS daily | database app; files crash | `make authentik-deploy` (Git, `/authentik`), database from row 1, media from the VM image | doku-pg, Phase; no tool needs Authentik (ADR-017) | designed (database); files blocked on TASK-066 | no (rebuildable, database covered) |
 | Vaultwarden `vaultwarden` | CT 309 `mgmt-vault-01`, `/var/lib/vaultwarden` (attachments, sends, RSA key); database `vaultwarden` (doku-pg) | database: row 1; container: PBS daily | database app; files crash | container from PBS (or `make vaultwarden-configure`), database from row 1 | doku-pg, PBS key (bundle or paper) | designed (database); files blocked on TASK-066 | yes: the vaults (design note) |
@@ -152,7 +154,7 @@ blocker), **out of scope**. Anything not checked against the repository is marke
 ### Data that needs a copy outside `backup-pool`
 
 1. PostgreSQL's repository (every application database): follow-up 1.
-2. Forgejo's repositories, database and packages: follow-up 3 (snapshots on the same disks only, #720).
+2. Forgejo's repositories, database and packages: copied to `backup-pool` by #761 (declared); outside the chassis: follow-up 3.
 3. The OpenTofu state of the workstation: follow-up 4.
 4. The recovery bundle and the PBS companion: the operator's copy outside the homelab.
 5. Vaultwarden's vaults: the operator's encrypted export outside the homelab is the simplest second copy.
@@ -205,20 +207,19 @@ The smallest mechanism per service, its blocker, the follow-up. PostgreSQL itsel
 - **Plane** (decommissioned, TASK-126). Nothing runs; the final recovery archive is the only copy of its data, made
   and restore-tested before any destruction ([record](/docs/guides/plane-decommissioning)). It holds the two secret
   keys a restored database needs (`keys/plane.env`), so its recovery needs nothing from Phase.
-- **Forgejo on TrueNAS.** No SSH to TrueNAS; the API key (`/truenas`) is the path. The smallest mechanism is what
-  TrueNAS itself offers through its API: periodic snapshot tasks (`pool.snapshottask`) on `tank/forgejo_repos` and the
-  app's datasets (`fast-pool/apps/forgejo/data` and `/postgres`), declared in `services/truenas/storage.yaml` and
-  reconciled by `scripts/truenas-storage.py` since #720 (the datasets themselves stay the app's, listed under
-  `observed`); a local replication to `backup-pool` uses the same mechanism as Garage's once #738 decides its room.
-  Consistency: each dataset's snapshot is atomic, so the bundled PostgreSQL restarts from it as from a power cut
-  (crash-consistent); the repositories and the database are on different pools, so they are not mutually consistent
-  (a push between the two snapshots is in one only). An application-consistent copy (`forgejo dump`, or `pg_dump` of
-  its database) needs a command inside the app's container: whether the TrueNAS 25.10 API can run one without a shell
-  is **unverified**; TASK-073 (the database on doku-pg) removes the need for the database. The replica on `backup-pool`
-  is unencrypted (ZFS replication of an unencrypted dataset): the operator's rule asks for client-side encryption of
-  backups; on the NAS itself that means an encrypted target dataset, which is the follow-up's decision. **Blocker**:
-  whether the stored API key may create snapshot and replication tasks (its role, unverified), and a restore check
-  without a shell (a clone of the replica mounted read-only by a disposable VM over NFS is the candidate). Follow-up 3.
+- **Forgejo on TrueNAS** ([Forgejo backup](/docs/guides/forgejo-backup), #761). No SSH to TrueNAS; the API key
+  (`/truenas`) is the path. Periodic snapshot tasks on `tank/forgejo_repos` and the app's datasets
+  (`fast-pool/apps/forgejo/data` and `/postgres`), three local replications to `backup-pool/backups/forgejo` and a
+  daily `pg_dump` run by a TrueNAS cron job in the app's PostgreSQL container, all declared in
+  `services/truenas/storage.yaml` and reconciled by `scripts/truenas-storage.py` (the source datasets stay the app's,
+  listed under `observed`). The dump is the application-consistent copy of the database; the replica of PostgreSQL's
+  files is a crash-consistent fallback; the repositories and the data are crash-consistent per dataset and not one
+  instant with the database (the restore exercise checks them against each other). One retention for every repository
+  class: they share one dataset. The copies are unencrypted (ZFS replication of an unencrypted dataset): the operator's
+  rule asks for client-side encryption of backups; on the NAS that means an encrypted target dataset, an open decision.
+  The restore check without a shell is `make forgejo-restore-exercise` (clones exported to a disposable VM, Forgejo on
+  an internal Docker network there). TASK-073 (the database on doku-pg) replaces the dump with pgBackRest. Outside the
+  chassis: follow-up 3.
 - **Phase.** Database by PostgreSQL's backups; its server keys are `/phase`, a bootstrap path of the bundle; the VM by PBS.
   Without its keys a restored database is unreadable, which is why the bundle holds them. Nothing new to build; a
   restore drill of Phase itself (database restored with the drill, Phase started against it on a disposable VM, one
@@ -245,8 +246,8 @@ For the lead to register (titles and one line each):
    store) with its own retention and the same passphrase custody; the drill against it.
 2. **PostgreSQL: restore runbooks for the whole cluster and for one database** — Patroni's custom bootstrap from
    pgBackRest (cluster in place) and drill-restore → `pg_dump` → `pg_restore` (one application), each exercised once.
-3. **Forgejo on TrueNAS: declared ZFS snapshots and local replication to `backup-pool` through the TrueNAS API** —
-   reconciled from a file, encrypted target dataset, a read-only restore check without a shell.
+3. **Forgejo: a copy outside the NAS chassis and encryption at rest** — the snapshots, the replication to
+   `backup-pool`, the daily dump and the restore exercise are #761; an encrypted target and an off-site copy remain.
 4. **OpenTofu state: age-encrypted export of every root's state beside the recovery bundle** — after each apply,
    copied off with the bundle.
 5. **Phase restore drill** — the database from PostgreSQL's backup and `/phase` from the bundle on a disposable VM; one
