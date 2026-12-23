@@ -46,8 +46,8 @@ devices:
   # this tool attaches every device the file declares and detaches none, so a declared CD-ROM would come back with the
   # next apply. For a reinstallation, declare it again here, between the system disk and the NIC, with the block of the
   # guide's "Unattended installation" section ("The CD-ROM"), then follow its checklist from step 2; detach it again
-  # in TrueNAS and remove the block once the system is installed. The ISO stays on backup-pool/media
-  # (template/iso/pbs-installer.iso, the official one since the installation).
+  # in TrueNAS and remove the block once the system is installed. The ISO stays on backup-pool/media, at
+  # /mnt/backup-pool/media/template/iso/pbs-installer.iso (the official one since the installation).
   # On the LAN through the NAS's bond (macvtap; the API offers no bridge on this NAS). Fixed address so the answer
   # file can select this card by name (enx + address) and NetBox records it.
   - dtype: NIC
