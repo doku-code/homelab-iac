@@ -10,9 +10,14 @@ It checks what the root's own tests cannot:
 - the sudo rule names exactly the commands scripts/lead-integrate.sh runs with `sudo -n`, each in the narrow form of
   the runner review (regular expressions that admit the gate's command lines and nothing beside them);
 - sshd is reloaded whenever its configuration changes, and gate-driver's keys come from the root-owned file only;
+- the driving account's task leaves its supplementary groups alone (#799: `groups: []` with `append: false` took the
+  gate's group away on every run until merge_gate.yml added it back); the exact membership is asserted after the
+  include;
 - the packet filter, rendered from the role's template: its denied destinations are main's GATE_NETWORK (the fallback)
   or what the proof derived, and on the LAN it admits only the resolver and the edge on 443, SSH from the workstation
-  and the node exporter for the observability VM; it is loaded right after its template and asserted live;
+  and the node exporter for the observability VM; it is loaded right after its template and asserted live; in check
+  mode without the proof it is not compared (a message says so) instead of a "changed" from the fallback list, run
+  with ansible-playbook on this host: a dry run with and without the proof's output, and a real run (#799);
 - the integrations: scrape target, Homepage card and status line, OS patching class, Renovate, CI and harness entries;
 - the Make targets' guards refuse without their approvals, and the plan passes available_mib and memory_mib and
   always runs the preflight (no report mode) before printing a checksum.
@@ -25,6 +30,7 @@ import os
 import re
 import subprocess
 import sys
+import tempfile
 from pathlib import Path
 
 import jinja2
@@ -392,9 +398,80 @@ def test_make_guards():
         assert "tofu" not in result.stdout and "ansible-playbook" not in result.stdout, args
 
 
+def test_driving_account_groups():
+    """#799: the account task manages no supplementary group; merge_gate.yml appends the gate's group; the exact set
+    (its own group and the gate's) is asserted after the include, where an extra group fails the play."""
+    tasks = yaml.safe_load((ROLE / "tasks/main.yml").read_text())
+    names = [t["name"] for t in tasks]
+    account = tasks[names.index("Create the driving account (password locked, no privileged group)")]["ansible.builtin.user"]
+    assert "groups" not in account and "append" not in account, account
+    assert account["password"] == "!" and account["password_lock"] is True and account["name"] == "{{ validation_guest_driver }}"
+    gate = yaml.safe_load((ROOT / "ansible/roles/agent_worker/tasks/merge_gate.yml").read_text())
+    added = next(t for t in gate if t.get("name") == "Add the lead to the gate's group")["ansible.builtin.user"]
+    assert added == {"name": "{{ agent_worker_lead }}", "groups": ["{{ agent_gate_user }}"], "append": True}, added
+    include = next(i for i, t in enumerate(tasks) if "ansible.builtin.include_role" in t)
+    assert tasks[include]["vars"]["agent_worker_lead"] == "{{ validation_guest_driver }}"
+    at = names.index("Require the driving account in its own group and the gate's only, with the gate's commands only")
+    assert include < names.index("Read the driving account's groups") < at
+    assert ("validation_guest_driver_groups.stdout.split() | sort == [validation_guest_driver, agent_gate_user | default('claude-gate')] | sort"
+            in tasks[at]["ansible.builtin.assert"]["that"]), "the exact membership stays the control"
+
+
+def test_packet_filter_check_mode():
+    """#799: the filter's three tasks (the set_fact, the message, the write with its template swapped for a copy of the
+    denied list) run with ansible-playbook on this host. Check mode without the proof: the write is skipped and the
+    message says why, the file untouched. Check mode with the proof's output: compared (changed, nothing written). A
+    real run without the proof: written from the fallback."""
+    tasks = yaml.safe_load((ROLE / "tasks/main.yml").read_text())
+    names = [t["name"] for t in tasks]
+    source = tasks[names.index("Take the denied destinations from the gate's own network definition")]
+    message = tasks[names.index("Say the packet filter is not compared in check mode without the proof")]
+    write = tasks[names.index("Write the packet filter")]
+    assert names.index(message["name"]) + 1 == names.index(write["name"])
+    assert message["ansible.builtin.debug"]["msg"] == "/etc/nftables.conf not compared in check mode: the denied set comes from the proof"
+    assert write.get("diff") is False, "diff stays off for this file"
+    defaults = load(ROLE / "defaults/main.yml")
+    with tempfile.TemporaryDirectory() as directory:
+        tmp = Path(directory)
+        dest = tmp / "nftables.conf"
+        copy = {k: v for k, v in write.items() if k not in ("ansible.builtin.template", "notify")}
+        copy["ansible.builtin.copy"] = {"content": "{{ validation_guest_denied | join(' ') }}\n", "dest": str(dest)}
+        play = tmp / "filter.yml"
+        play.write_text(yaml.safe_dump([{"hosts": "localhost", "gather_facts": False, "tasks": [source, message, copy]}]))
+        proof = {"agent_gate_unit_net": {"stdout_lines": ["IPAddressDeny=192.0.2.0/24 2001:db8::/32",
+                                                           f"IPAddressAllow={defaults['validation_guest_edge_address']}/32"]}}
+
+        def run(*options, extra=None):
+            variables = {"validation_guest_denied_fallback": defaults["validation_guest_denied_fallback"],
+                         "validation_guest_edge_address": defaults["validation_guest_edge_address"], **(extra or {})}
+            result = subprocess.run([str(ROOT / ".venv/bin/ansible-playbook"), "-i", "localhost,", "-c", "local", *options,
+                                     "-e", json.dumps(variables), str(play)], capture_output=True, text=True,
+                                    env={**os.environ, "ANSIBLE_STDOUT_CALLBACK": "json", "ANSIBLE_NOCOLOR": "1",
+                                         "ANSIBLE_HOME": str(tmp / "ansible"), "ANSIBLE_LOCAL_TEMP": str(tmp / "ansible/tmp"),
+                                         "ANSIBLE_CONFIG": str(tmp / "none.cfg"), "ANSIBLE_LOCALHOST_WARNING": "0"})
+            assert result.returncode == 0, result.stdout[-2000:] + result.stderr[-2000:]
+            ran = json.loads(result.stdout)["plays"][0]["tasks"]
+            return {task["task"]["name"]: task["hosts"]["localhost"] for task in ran}
+
+        dest.write_text("the last real run's list\n")
+        dry = run("--check", "--diff")
+        assert dry[message["name"]].get("msg") == message["ansible.builtin.debug"]["msg"], dry[message["name"]]
+        assert dry[write["name"]].get("skipped") is True and not dry[write["name"]].get("changed"), dry[write["name"]]
+        assert dest.read_text() == "the last real run's list\n"
+        proven = run("--check", "--diff", extra=proof)
+        assert proven[message["name"]].get("skipped") is True, "no message when the proof gave the list"
+        assert proven[write["name"]].get("changed") is True and dest.read_text() == "the last real run's list\n", proven[write["name"]]
+        assert "the last real run" not in json.dumps(proven[write["name"]]), "diff off: the file's content is never shown"
+        real = run()
+        assert real[message["name"]].get("skipped") is True and real[write["name"]].get("changed") is True, real
+        assert dest.read_text() == " ".join(defaults["validation_guest_denied_fallback"]) + "\n"
+        again = run()
+        assert again[write["name"]].get("changed") is False, ("a second real run changes nothing", again[write["name"]])
+
+
 def main():
-    tests = [test_one_allocation, test_role_reuses_the_gate_tasks, test_sudo_rule_is_lead_integrates_commands,
-             test_packet_filter, test_integrations, test_make_guards]
+    tests = [test_one_allocation, test_role_reuses_the_gate_tasks, test_driving_account_groups, test_sudo_rule_is_lead_integrates_commands,
+             test_packet_filter, test_packet_filter_check_mode, test_integrations, test_make_guards]
     for test in tests:
         test()
     print(f"validation-guest: {len(tests)} tests passed")

@@ -6,7 +6,7 @@ type: guide
 status: draft
 importance: 3
 created: 2026-12-08
-updated: 2026-12-09
+updated: 2026-12-23
 tags: [guide, merge-gate, ci, pve-compute]
 topics: [validation-guest, merge-gate, remote-execution, packet-filter]
 related: [INV-remote-validation-capacity-for-merge-candidates-and-its-trus, GUIDE-engineering-orchestration, GUIDE-ci-runners-the-pool-the-publication-process-rebuild-and-capa, GUIDE-operating-system-patching, ADR-008, ADR-021, ADR-025]
@@ -140,8 +140,11 @@ ssh-keygen -t ed25519 -N '' -C gate-driver@validation-01 -f .local/validation-gu
      VALIDATION_GUEST_DRIVER_KEY=.local/validation-guest/gate-driver.pub
    ```
    On a fresh guest check mode reports what it would create: the accounts are not there yet, so the merge_gate tasks
-   print "would install" for each tool, skip what needs the gate's group, and skip the proof; the packet filter is
-   rendered from the fallback list (main's `GATE_NETWORK`), not loaded. The real run creates `gate-driver`, its key
+   print "would install" for each tool, skip what needs the gate's group, and skip the proof. Without the proof the
+   packet filter is not compared (its list comes from the proof; the task says "not compared in check mode"), on a
+   fresh guest and on a configured one alike: a dry run's "changed" on it would mean nothing, and its diff stays off
+   (#799). The role leaves `gate-driver`'s supplementary groups to merge_gate.yml (which appends `claude-gate`) and
+   asserts the exact set afterwards: an extra group fails the play. The real run creates `gate-driver`, its key
    (root-owned, `restrict,from="192.168.0.39,192.168.0.30"`), the SSH hardening, the sudo rule, then the agent_worker role's
    merge_gate tasks with `gate-driver` in the lead's part: `claude-gate`, `/srv/merge-gate`, the tools and the
    provider mirror (main's lock files, from `refs/heads/main` of the workstation's checkout), and **the proof**: a
