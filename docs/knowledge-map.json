@@ -5697,6 +5697,7 @@
       "source_paths": [
         "terraform/stacks/agent-compute",
         "services/lead-session",
+        "services/claude-rc",
         "scripts/lead-session.py",
         "tests/lead-session.py",
         "ansible/roles/agent_compute",
@@ -5755,6 +5756,7 @@
         "related": [
           "INV-infrastructure-capacity-workload-placement-and-agent-compute",
           "GUIDE-engineering-orchestration",
+          "GUIDE-claude-rc",
           "GUIDE-shared-building-blocks",
           "GUIDE-adding-a-service",
           "GUIDE-agent-worker-rules",
@@ -5767,6 +5769,7 @@
         "source_paths": [
           "terraform/stacks/agent-compute",
           "services/lead-session",
+          "services/claude-rc",
           "scripts/lead-session.py",
           "tests/lead-session.py",
           "ansible/roles/agent_compute",
@@ -5777,6 +5780,10 @@
         ]
       },
       "backrefs": [
+        {
+          "from": "GUIDE-claude-rc",
+          "field": "related"
+        },
         {
           "from": "GUIDE-handoff",
           "field": "related"
@@ -5973,7 +5980,12 @@
           "scripts/grafana-dashboards.py"
         ]
       },
-      "backrefs": []
+      "backrefs": [
+        {
+          "from": "GUIDE-claude-rc",
+          "field": "related"
+        }
+      ]
     },
     {
       "id": "GUIDE-charcoal-titanium-the-shared-design-system-and-each-service",
@@ -6152,6 +6164,77 @@
         },
         {
           "from": "REF-forgejo-17-actions-workflows-of-fork-pull-requests-need-appr",
+          "field": "related"
+        }
+      ]
+    },
+    {
+      "id": "GUIDE-claude-rc",
+      "title": "Remote Control servers under systemd: one template user unit per project",
+      "summary": "claude-rc@<project>: a Remote Control server under systemd; project file, one lead per directory, restart, failure alert, validation runbook, transition from tmux",
+      "importance": 3,
+      "lifecycle": "active",
+      "topics": [
+        "remote-control",
+        "lead-session",
+        "agent-compute"
+      ],
+      "applies_to": [],
+      "source_paths": [
+        "services/claude-rc",
+        "scripts/claude_rc.py",
+        "tests/claude-rc.py",
+        "scripts/lead-session.py",
+        "tests/lead-session.py"
+      ],
+      "last_verified": null,
+      "review_after": null,
+      "type": "guide",
+      "status": "draft",
+      "path": "docs/guides/claude-rc.md",
+      "tags": [
+        "guide",
+        "agents",
+        "orchestration",
+        "remote-control",
+        "systemd"
+      ],
+      "component": null,
+      "technology": null,
+      "priority": null,
+      "milestone": null,
+      "source": null,
+      "version": null,
+      "headings": [
+        "Remote Control servers under systemd",
+        "What is where",
+        "Which account a unit belongs to",
+        "How it works",
+        "Failure report",
+        "Interrupted execution",
+        "Install and operate",
+        "Validation runbook for the lead",
+        "Transition of the lead and rollback (for the operator's review)",
+        "Limits"
+      ],
+      "relations": {
+        "related": [
+          "GUIDE-agent-compute",
+          "GUIDE-engineering-orchestration",
+          "GUIDE-alerts",
+          "REF-zed-remote-development-and-claude-code-remote-control"
+        ],
+        "source_paths": [
+          "services/claude-rc",
+          "scripts/claude_rc.py",
+          "tests/claude-rc.py",
+          "scripts/lead-session.py",
+          "tests/lead-session.py"
+        ]
+      },
+      "backrefs": [
+        {
+          "from": "GUIDE-agent-compute",
           "field": "related"
         }
       ]
@@ -6381,6 +6464,10 @@
         },
         {
           "from": "GUIDE-agent-worker-rules",
+          "field": "related"
+        },
+        {
+          "from": "GUIDE-claude-rc",
           "field": "related"
         },
         {
@@ -17243,6 +17330,10 @@
         {
           "from": "GUIDE-agent-compute",
           "field": "related"
+        },
+        {
+          "from": "GUIDE-claude-rc",
+          "field": "related"
         }
       ]
     },
@@ -26772,6 +26863,7 @@
       "GUIDE-alerts",
       "GUIDE-charcoal-titanium-the-shared-design-system-and-each-service",
       "GUIDE-ci-runners-the-pool-the-publication-process-rebuild-and-capa",
+      "GUIDE-claude-rc",
       "GUIDE-disposable-vm",
       "GUIDE-engineering-orchestration",
       "GUIDE-firewall-log-pipeline",
@@ -27074,6 +27166,7 @@
       "ADR-031",
       "GUIDE-agent-compute",
       "GUIDE-agent-worker-rules",
+      "GUIDE-claude-rc",
       "GUIDE-engineering-orchestration",
       "M016",
       "TASK-047",
@@ -27552,6 +27645,7 @@
       "GUIDE-alerts",
       "GUIDE-charcoal-titanium-the-shared-design-system-and-each-service",
       "GUIDE-ci-runners-the-pool-the-publication-process-rebuild-and-capa",
+      "GUIDE-claude-rc",
       "GUIDE-disposable-vm",
       "GUIDE-engineering-orchestration",
       "GUIDE-firewall-log-pipeline",
@@ -27991,6 +28085,7 @@
       "ADR-031",
       "GUIDE-agent-compute",
       "GUIDE-agent-worker-rules",
+      "GUIDE-claude-rc",
       "GUIDE-engineering-orchestration",
       "GUIDE-openproject-cutover-runbook",
       "INV-agent-orchestration-references-openai-symphony-openhands-v1",
@@ -28350,6 +28445,9 @@
     "remote": [
       "REF-zed-remote-development-and-claude-code-remote-control"
     ],
+    "remote-control": [
+      "GUIDE-claude-rc"
+    ],
     "renovate": [
       "ARCH-dokulab-program",
       "REF-renovate-45-14-1-the-run-report-reporttype-file-and-what-it"
@@ -28537,6 +28635,7 @@
       "REF-pfsense-suricata-syslog-ng-package-config-fields"
     ],
     "systemd": [
+      "GUIDE-claude-rc",
       "GUIDE-penpot-agent-sessions"
     ],
     "terraform": [

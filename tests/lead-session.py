@@ -9,7 +9,8 @@ enabled by the role), the substitutions of `make lead-session-install` (rendered
 checkout, or the tmux session, starts nothing and says why; sessions that cannot be read start nothing and exit 1;
 another directory's session is not a lead here), the tmux command (detached, session `lead`, in the checkout, a login
 shell, `--continue` first, then a new session with same-dir, capacity 1 and the fixed name; never `--continue` with
-`--spawn`), and that "a lead exists" is the dispatcher's own definition (scripts/openproject_dispatch.py), not a copy.
+`--spawn`), that "a lead exists" is the dispatcher's own definition (scripts/openproject_dispatch.py), not a copy,
+and that an active Remote Control unit claude-rc@ for the checkout starts nothing (#697; tests/claude-rc.py has the rest).
 Not covered: tmux and Remote Control themselves, systemd's handling of KillMode=process for a oneshot, `bash -lc` finding
 the shared tools on the VM; the orchestrator checks those after the merge.
 """
@@ -32,6 +33,8 @@ sys.path.append(str(ROOT / "tests/fixtures"))
 import scratch  # noqa: E402 - one temporary directory for the run, removed when it ends
 
 scratch.install(Path(__file__).stem)
+HOME = Path(tempfile.mkdtemp(prefix="home."))
+os.environ["HOME"] = str(HOME)  # the Remote Control check reads ~/.config/claude-rc: never the account's own
 
 spec = importlib.util.spec_from_file_location("lead_session", ROOT / "scripts/lead-session.py")
 ls = importlib.util.module_from_spec(spec)
@@ -45,8 +48,9 @@ CHECKOUT = Path("/home/ubuntu/repos/homelab-iac")
 class Fake:
     """Sessions.lead() rows, and a `run` that answers tmux has-session and records every command."""
 
-    def __init__(self, rows, tmux_exists=False, tmux_new=0, error=None):
+    def __init__(self, rows, tmux_exists=False, tmux_new=0, error=None, rc_state="inactive"):
         self.rows, self.tmux_exists, self.tmux_new, self.error, self.calls = rows, tmux_exists, tmux_new, error, []
+        self.rc_state = rc_state
 
     def lead(self):
         if self.error:
@@ -55,6 +59,10 @@ class Fake:
 
     def run(self, argv, **kwargs):
         self.calls.append((argv, kwargs))
+        if argv[0] == "systemctl":
+            if self.rc_state is None:
+                return subprocess.CompletedProcess(argv, 1, "", "")
+            return subprocess.CompletedProcess(argv, 0 if self.rc_state == "active" else 3, self.rc_state + "\n", "")
         code = (0 if self.tmux_exists else 1) if argv[1] == "has-session" else self.tmux_new
         return subprocess.CompletedProcess(argv, code, "", "")
 
@@ -168,6 +176,51 @@ def test_tmux_command():
     failing = Fake([], tmux_new=1)
     code, out = start(failing)
     assert code == 1 and "tmux exited 1" in out, out
+
+
+def test_remote_control_unit_blocks():
+    """#697: an instance of claude-rc@ whose file names the checkout and is not inactive or failed starts nothing; its
+    state cannot be read: nothing started, exit 1; an instance for another directory is not asked."""
+    config = HOME / ".config/claude-rc"
+    config.mkdir(parents=True, exist_ok=True)
+    checkout = Path(tempfile.mkdtemp())
+    other = Path(tempfile.mkdtemp())
+    settings = "RC_SPAWN=same-dir\nRC_CAPACITY=1\nRC_PERMISSION_MODE=auto\nRC_NAME=Homelab - Orchestrator\n"
+    (config / "homelab.env").write_text(f"RC_DIRECTORY={checkout}\n" + settings)
+    (config / "elsewhere.env").write_text(f"RC_DIRECTORY={other}\n" + settings)
+    try:
+        for state, blocked in (("active", True), ("activating", True), ("deactivating", True), ("inactive", False), ("failed", False)):
+            fake = Fake([], rc_state=state)
+            out = io.StringIO()
+            code = ls.main(["start", "--checkout", str(checkout)], sessions=fake, run=fake.run, out=out)
+            assert code == 0 and bool(not new_sessions(fake)) is blocked, (state, out.getvalue())
+            if blocked:
+                assert "claude-rc@homelab.service serves" in out.getvalue() and "nothing started" in out.getvalue()
+            asked = [a for a, _ in fake.calls if a[0] == "systemctl"]
+            assert asked == [["systemctl", "--user", "is-active", "claude-rc@homelab.service"]], asked
+        fake = Fake([], rc_state=None)
+        out = io.StringIO()
+        code = ls.main(["start", "--checkout", str(checkout)], sessions=fake, run=fake.run, out=out)
+        assert code == 1 and not new_sessions(fake) and "could not be read" in out.getvalue(), out.getvalue()
+    finally:
+        shutil.rmtree(config)
+
+
+def test_no_project_file():
+    """#697 review: the boot path without any Remote Control project file (today's state on the host): active_for()
+    finds no file, asks systemctl nothing, and the lead is started exactly as before #697."""
+    config = HOME / ".config/claude-rc"
+    checkout = Path(tempfile.mkdtemp())
+    for present in (False, True):  # no directory at all, then an empty one
+        shutil.rmtree(config, ignore_errors=True)
+        if present:
+            config.mkdir(parents=True)
+        fake = Fake([], rc_state=None)  # systemctl would fail if it were asked
+        out = io.StringIO()
+        code = ls.main(["start", "--checkout", str(checkout)], sessions=fake, run=fake.run, out=out)
+        assert code == 0 and new_sessions(fake), (present, out.getvalue())
+        assert not [a for a, _ in fake.calls if a[0] == "systemctl"], fake.calls
+    shutil.rmtree(config, ignore_errors=True)
 
 
 def test_one_definition_of_a_lead():

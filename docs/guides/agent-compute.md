@@ -9,8 +9,8 @@ created: 2026-12-15
 updated: 2026-12-23
 tags: [guide, agents, orchestration, pve-compute, migration, workstation]
 topics: [agent-compute, workstation-layout, toolchain, migration-runbook, remote-development]
-related: [INV-infrastructure-capacity-workload-placement-and-agent-compute, GUIDE-engineering-orchestration, GUIDE-shared-building-blocks, GUIDE-adding-a-service, GUIDE-agent-worker-rules, REF-zed-remote-development-and-claude-code-remote-control, REF-claude-code-2-1-335-cleanupperioddays-and-what-bounds-a-work, ADR-008, ADR-020, ADR-021]
-source_paths: [terraform/stacks/agent-compute, services/lead-session, scripts/lead-session.py, tests/lead-session.py, ansible/roles/agent_compute, ansible/playbooks/configure-agent-compute.yml, ansible/vars/agent-layout.yml, ansible/roles/agent_worker, tests/agent-compute.py]
+related: [INV-infrastructure-capacity-workload-placement-and-agent-compute, GUIDE-engineering-orchestration, GUIDE-claude-rc, GUIDE-shared-building-blocks, GUIDE-adding-a-service, GUIDE-agent-worker-rules, REF-zed-remote-development-and-claude-code-remote-control, REF-claude-code-2-1-335-cleanupperioddays-and-what-bounds-a-work, ADR-008, ADR-020, ADR-021]
+source_paths: [terraform/stacks/agent-compute, services/lead-session, services/claude-rc, scripts/lead-session.py, tests/lead-session.py, ansible/roles/agent_compute, ansible/playbooks/configure-agent-compute.yml, ansible/vars/agent-layout.yml, ansible/roles/agent_worker, tests/agent-compute.py]
 ---
 
 # agent-compute-01: the headless orchestration VM
@@ -216,6 +216,10 @@ existed lacks that PATH until it is restarted.
   conversation. The unit's `KillMode=process` is what lets the tmux server outlive the starter; that, and `bash -lc`
   finding the shared tools, are checked on the VM after the merge, not offline (`tests/lead-session.py`). A reboot test
   is the operator's decision.
+- **Successor (#697, not switched).** A template user unit supervised by systemd itself (`claude-rc@<project>`: restart
+  with backoff, failure alert, no tmux) is in the repository, with its validation runbook and the transition and
+  rollback steps for the operator's review: [Remote Control under systemd](claude-rc.md). The two never run at once
+  for one directory: this unit's start does nothing while an instance for the checkout is active.
 
 ## Toolchain inventory
 

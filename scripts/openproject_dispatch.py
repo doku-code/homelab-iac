@@ -312,6 +312,15 @@ class Sessions:
         """Every session of the lead's account, background and interactive (`claude agents --json --all`)."""
         return self._json(["claude", "agents", "--json", "--all"])
 
+    def remote_control(self, checkout: Path) -> str | None:
+        """Why a Remote Control unit (claude-rc@<project>, #697) holds the checkout, or None: active, starting or
+        waiting to restart; systemctl that cannot be asked counts (fails closed). None without a project file."""
+        import claude_rc  # here: claude_rc imports this module
+        try:
+            return claude_rc.active_for(checkout, self.run)
+        except RuntimeError as error:
+            return f"the Remote Control units could not be asked ({error})"
+
     def of(self, rows: list[dict], spec: dict) -> list[dict]:
         """The agent's rows, as agent-worker.sh matches them: named its session, or in its clone or below it (a Claude
         worktree), paths compared resolved."""
@@ -828,7 +837,14 @@ def _dispatch(client, config, agents, out, apply, path, sessions, started) -> in
             lines.append(f"  orchestrator: would wake {orch['session']} for {len(events)} event(s)")
         else:
             mine = [r for r in sessions.lead() if same_dir(r, orch["checkout"])]
-            if any(r.get("kind") != "background" for r in mine):
+            served = sessions.remote_control(orch["checkout"])
+            if served:
+                # #697: a Remote Control unit serves the checkout (or cannot be asked): that server is the lead, and
+                # whether its conversation is listed as interactive is not known; a background lead beside it would be
+                # a second lead
+                deferred = [(w, k, locks.get(w, 0)) if k == "stalled" else (w, k) for w, k, _ in events]
+                lines.append(f"  orchestrator: {served}; wake deferred ({len(events)} event(s))")
+            elif any(r.get("kind") != "background" for r in mine):
                 # one lead at a time: the interactive lead's `make openproject-wait` delivers the events (#363); the
                 # state file records them, so the wait sees a stalled one too and `--status` shows since when
                 deferred = [(w, k, locks.get(w, 0)) if k == "stalled" else (w, k) for w, k, _ in events]

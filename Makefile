@@ -3523,6 +3523,7 @@ lead-session-install:
 	@test "$(LEAD_SESSION_APPROVED)" = yes || (echo "Approve the unit that starts the orchestrator's session with LEAD_SESSION_APPROVED=yes (it is installed, not enabled)" >&2; exit 1)
 	@install -d "$(HOME)/.config/systemd/user"
 	@command -v claude >/dev/null && command -v tmux >/dev/null || (echo "claude and tmux must be on PATH when installing" >&2; exit 1)
+	@$(VENV)/bin/python scripts/claude_rc.py lead-session-check "$(CURDIR)"
 	@sed -e 's#@REPOSITORY@#$(CURDIR)#g' -e "s#@PATH@#$$(dirname "$$(command -v claude)"):/usr/local/bin:/usr/bin:/bin#" services/lead-session/lead-session.service > "$(HOME)/.config/systemd/user/lead-session.service"
 	@systemctl --user daemon-reload
 	@systemctl --user is-enabled lead-session.service || true
@@ -3530,6 +3531,32 @@ lead-session-status:
 	@$(VENV)/bin/python scripts/lead-session.py status
 lead-session-check:
 	$(VENV)/bin/python tests/lead-session.py
+
+# Claude Code Remote Control servers under systemd, one instance per project (#697; docs/guides/claude-rc.md): installs
+# the template claude-rc@.service, its failure unit claude-rc-failed@.service and ~/.config/claude-rc/<PROJECT>.env
+# (rendered from services/claude-rc/<PROJECT>.env when the repository has one, else the file already there, checked)
+# for this user, and does NOT enable or start anything: `systemctl --user enable --now claude-rc@<PROJECT>` is the
+# operator's. Refused while lead-session.service (the tmux path) is enabled for the same directory; lead-session-install
+# is refused while an instance is enabled for its checkout. `make claude-rc-status [PROJECT=…]` only reads.
+.PHONY: claude-rc-install claude-rc-status claude-rc-check
+claude-rc-install:
+	@test "$(CLAUDE_RC_APPROVED)" = yes || (echo "Approve the Remote Control unit with CLAUDE_RC_APPROVED=yes (it is installed, not enabled)" >&2; exit 1)
+	@[[ "$(PROJECT)" =~ ^[a-z0-9][a-z0-9-]{0,31}$$ ]] || { echo "PROJECT=<project>: lowercase letters, digits and -, at most 32" >&2; exit 1; }
+	@g="$$(git rev-parse --path-format=absolute --git-dir 2>/dev/null)" && c="$$(git rev-parse --path-format=absolute --git-common-dir 2>/dev/null)" && test -n "$$g" && test "$$g" = "$$c" || { echo "claude-rc-install runs from the main checkout, not a worktree or a copy outside git: the template points every instance at the checkout it is installed from" >&2; exit 1; }
+	@install -d -m 0700 "$(HOME)/.config/claude-rc" && install -d "$(HOME)/.config/systemd/user"
+	@if [ -f services/claude-rc/$(PROJECT).env ]; then sed -e 's#@REPOSITORY@#$(CURDIR)#g' services/claude-rc/$(PROJECT).env > "$(HOME)/.config/claude-rc/$(PROJECT).env.new"; \
+	elif [ -f "$(HOME)/.config/claude-rc/$(PROJECT).env" ]; then cp "$(HOME)/.config/claude-rc/$(PROJECT).env" "$(HOME)/.config/claude-rc/$(PROJECT).env.new"; \
+	else echo "No services/claude-rc/$(PROJECT).env: copy services/claude-rc/example.env.example to $(HOME)/.config/claude-rc/$(PROJECT).env and adjust it" >&2; exit 1; fi
+	@$(VENV)/bin/python scripts/claude_rc.py install-check $(PROJECT) "$(HOME)/.config/claude-rc/$(PROJECT).env.new" || { rm -f "$(HOME)/.config/claude-rc/$(PROJECT).env.new"; exit 1; }
+	@install -m 0600 "$(HOME)/.config/claude-rc/$(PROJECT).env.new" "$(HOME)/.config/claude-rc/$(PROJECT).env" && rm -f "$(HOME)/.config/claude-rc/$(PROJECT).env.new"
+	@for u in claude-rc@.service claude-rc-failed@.service; do sed -e 's#@REPOSITORY@#$(CURDIR)#g' services/claude-rc/$$u > "$(HOME)/.config/systemd/user/$$u.new" && install -m 0644 "$(HOME)/.config/systemd/user/$$u.new" "$(HOME)/.config/systemd/user/$$u" && rm -f "$(HOME)/.config/systemd/user/$$u.new" || exit 1; done
+	@systemctl --user daemon-reload
+	@systemctl --user is-enabled claude-rc@$(PROJECT).service || true
+	@echo "Installed, not enabled. A directory never opened with claude must be trusted once: run claude there by hand."
+claude-rc-status:
+	@$(VENV)/bin/python scripts/claude_rc.py status $(PROJECT)
+claude-rc-check:
+	$(VENV)/bin/python tests/claude-rc.py
 
 # The durable export of the work packages (TASK-097; it replaced Plane's export at the cutover), read-only:
 # the hierarchy's projects, versions, every work package with its fields, relations, comments and attachments'
