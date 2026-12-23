@@ -759,7 +759,21 @@ def test_option_a(document):
     assert code == 2 and "REFUSED" not in out, out
 
 
+def live_value_shapes():
+    """The reader keeps a comment as written (rawvalue first, #765) and every other property as before: a value that is
+    not a string (a bool, an integer) comes back unchanged, so a plan shows no false difference."""
+    upper = {"value": "LABEL OF THE DATASET", "rawvalue": "Label of the dataset", "parsed": "Label of the dataset"}
+    assert storage.live_value({"user_properties": {"comments": upper}}, "comments") == "Label of the dataset"
+    assert storage.live_value({"comments": {"value": "-", "rawvalue": "-", "parsed": None}}, "comments") == ""
+    for value in (True, False, 5, 0):
+        assert storage.live_value({"readonly": {"value": value, "rawvalue": str(value), "parsed": value}}, "readonly") == value, value
+    assert storage.live_value({"atime": {"value": None, "parsed": False}}, "atime") == ""  # as before: parsed or ""
+    assert storage.live_value({"atime": {"value": "OFF", "rawvalue": "off", "parsed": False}}, "atime") == "OFF"
+    assert storage.live_value({"readonly": True}, "readonly") is True
+
+
 def main():
+    live_value_shapes()
     document = storage.load()
 
     # The committed allocation (TASK-065, operator 2026-12-04).
