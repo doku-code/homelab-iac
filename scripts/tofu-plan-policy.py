@@ -3,7 +3,9 @@
 
 Reads `tofu show -json <plan>` (a file, or - for standard input) and checks it against the given rules:
   --forbid-delete TYPE   no instance of TYPE is deleted or replaced (pve-media: a file on media is retired only by
-                         `tofu state rm` and a record, never as a side effect of dropping a key)
+                         `tofu state rm` and a record, never as a side effect of dropping a key; the container roots
+                         edge, vaultwarden and media, #820: a container and its rootfs are never replaced or removed
+                         as a side effect of an input change)
   --no-change            nothing is created, updated, replaced or deleted (pve-media-storage: the definition is written
                          by root with pvesm; the root only reconciles, its plan shows no change)
 Exit 0 when the plan complies, 3 with one line per offending address otherwise, 2 on unusable input. Prints no
@@ -16,6 +18,12 @@ import sys
 
 EXIT_OK, EXIT_GUARD, EXIT_VIOLATION = 0, 2, 3
 HARMLESS = {"no-op", "read"}
+# What to do instead, by type (the refusal names it); another type gets the generic line.
+INSTEAD = {
+    "proxmox_download_file": "retire with `tofu state rm` and a record",
+    "proxmox_virtual_environment_container": "its rootfs and data would be lost: find the input that forces it; a "
+                                             "deliberate replacement is its own reviewed change",
+}
 
 
 def violations(plan, forbid_delete=(), no_change=False):
@@ -24,7 +32,8 @@ def violations(plan, forbid_delete=(), no_change=False):
         actions = list((change.get("change") or {}).get("actions") or [])
         address, kind = change.get("address", "?"), change.get("type", "?")
         if kind in forbid_delete and "delete" in actions:
-            found.append(f"{address}: {'replace' if 'create' in actions else 'delete'} refused (retire with `tofu state rm` and a record)")
+            found.append(f"{address}: {'replace' if 'create' in actions else 'delete'} refused "
+                         f"({INSTEAD.get(kind, 'forbidden by this root plan policy')})")
         elif no_change and not set(actions) <= HARMLESS:
             found.append(f"{address}: {'/'.join(actions)} refused (this root only reconciles; change it with pvesm as root)")
     return found

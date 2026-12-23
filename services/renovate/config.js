@@ -22,7 +22,7 @@ module.exports = {
   requireConfig: 'required',
   onboardingConfig: {
     $schema: 'https://docs.renovatebot.com/renovate-schema.json',
-    extends: ['local>doku-platform/renovate-config#v1.2.0'],
+    extends: ['local>doku-platform/renovate-config#v1.3.0'],
   },
 
   // The run's report (dependencies, proposed updates, branches and their results) for the container versions of the

@@ -395,6 +395,14 @@ MODULES_REPOSITORY = "git.doku-lab.net/doku-automation/doku-tofu-modules"
 PINNED_MODULE = re.compile(r'^  source\s*=\s*"git::https://' + re.escape(MODULES_REPOSITORY)
                            + r'\.git//modules/[a-z0-9-]+\?ref=[0-9a-f]{40}" # v\d+\.\d+\.\d+$')
 MODULE_SOURCE = re.compile(r'^\s*source\s*=\s*"([^"]+)"', re.M)
+# The commit of each doku-tofu-modules release a root may pin (F12 of the Phase 2 review, #820): a pin names a commit
+# and, in its comment, a tag; the two must agree. A new release enters here with the commit its tag points to (the
+# release page, or `git ls-remote --tags` on the repository: the peeled ^{} line of an annotated tag).
+MODULE_RELEASES = {
+    "v1.3.0": "17faee8c5aa8e12fcc6cc9e7255ee8b3b250a3f7",
+    "v1.4.0": "3c6e3e7f05fc9869c393398744fb554b0348ca38",
+    "v1.5.0": "80924c4ac37979997d451f454bfcae49cb139740",
+}
 
 
 def scanned(*patterns):
@@ -456,6 +464,11 @@ def check_module_pins(files):
                 continue
             assert PINNED_MODULE.match(sources[0]), (
                 f'{directory}: {sources[0].strip()}: a shared module is doku-tofu-modules at "?ref=<40 hex>" # vX.Y.Z')
+            commit, tag = re.search(r"\?ref=([0-9a-f]{40})\" # (v[0-9.]+)$", sources[0]).groups()
+            assert MODULE_RELEASES.get(tag) == commit, (
+                f"{directory}: pins {commit[:12]} as {tag}, but {tag} is "
+                f"{MODULE_RELEASES[tag][:12] if tag in MODULE_RELEASES else 'not a release in MODULE_RELEASES'}: the commit "
+                "and the tag in its comment must name the same release")
             users.add(directory)
     return users
 
@@ -569,10 +582,15 @@ def test_guard_cases():
             refused(check_guests, [*files, (directory, f'resource "{kind}" "x" {{}}\n')], needle=directory)
 
     shared = "git::https://git.doku-lab.net/doku-automation/doku-tofu-modules.git//modules/headless-vm"
-    commit = "0" * 40
+    commit = MODULE_RELEASES["v1.4.0"]
     block = 'module "x" {{\n  source = "{}"{}\n}}\n'.format
     root = "terraform/stacks/new"
-    assert check_module_pins([(root, block(f"{shared}?ref={commit}", " # v1.0.0"))]) == {root}
+    assert check_module_pins([(root, block(f"{shared}?ref={commit}", " # v1.4.0"))]) == {root}
+    # F12 (#820): a commit that is not its tag's, a tag that is not a known release.
+    for source, comment, needle in ((f"{shared}?ref={commit}", " # v1.3.0", "but v1.3.0 is 17faee8c5aa8"),
+                                    (f"{shared}?ref={'0' * 40}", " # v1.4.0", "pins 000000000000 as v1.4.0"),
+                                    (f"{shared}?ref={commit}", " # v9.9.9", "not a release in MODULE_RELEASES")):
+        refused(check_module_pins, [(root, block(source, comment))], needle=needle)
     assert check_module_pins([(root, block("../../modules/media-datastore", ""))]) == set()
     for source, comment in ((f"{shared}?ref=v1.3.0", " # v1.3.0"), (shared, ""), (f"{shared}?ref={commit}", ""),
                             ("terraform-aws-modules/vpc/aws", ""),

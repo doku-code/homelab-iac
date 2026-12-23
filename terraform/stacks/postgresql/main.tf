@@ -23,7 +23,7 @@ resource "proxmox_download_file" "debian" {
   overwrite          = false
 }
 
-# doku-tofu-modules v1.3.0 (WP #353). headless-vm: the module keeps prevent_destroy (the members hold data; a broken
+# doku-tofu-modules (WP #353; the release is the comment on the source line). headless-vm: the module keeps prevent_destroy (the members hold data; a broken
 # replica is re-initialised by Patroni, not recreated). Every input below renders what the former inline resource set,
 # per member (CPU type, NIC queues and firewall, datastore of both disks), so the plan shows only the moves.
 module "node" {

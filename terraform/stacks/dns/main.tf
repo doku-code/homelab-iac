@@ -35,7 +35,7 @@ resource "proxmox_download_file" "debian" {
   overwrite          = false
 }
 
-# doku-tofu-modules v1.3.0 (WP #353). headless-vm-disposable: like before, no prevent_destroy (the VMs are rebuildable).
+# doku-tofu-modules (WP #353; the release is the comment on the source line). headless-vm-disposable: like before, no prevent_destroy (the VMs are rebuildable).
 # Every input below renders what the former inline resource set, so the plan shows only the moves.
 module "dns" {
   source   = "git::https://git.doku-lab.net/doku-automation/doku-tofu-modules.git//modules/headless-vm-disposable?ref=3c6e3e7f05fc9869c393398744fb554b0348ca38" # v1.4.0

@@ -26,7 +26,7 @@ resource "proxmox_download_file" "debian" {
   overwrite          = false
 }
 
-# doku-tofu-modules v1.3.0 (WP #353). headless-vm-disposable: like before, no prevent_destroy (the nodes are cattle,
+# doku-tofu-modules (WP #353; the release is the comment on the source line). headless-vm-disposable: like before, no prevent_destroy (the nodes are cattle,
 # rebuilt with `make k3s-cluster-plan K3S_CLUSTER_REPLACE=<name>`). Every input below renders what the former inline
 # resource set, per node (CPU type, NIC queues and firewall, datastore), so the plan shows only the moves.
 module "node" {
