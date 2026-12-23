@@ -9,13 +9,13 @@ tags:
 - operations
 - observability
 editor: markdown
-date: '2026-12-09T00:00:00.000Z'
+date: '2026-12-22T00:00:00.000Z'
 dateCreated: '2026-12-08T00:00:00.000Z'
 ---
 
 # Operating-system patching: how each class of host is patched, read and restarted
 
-> **ID:** GUIDE-operating-system-patching · **Type:** guide · **Status:** current · **Updated:** 2026-12-09 · **Source:** Homelab/homelab-iac · commit [5b0a4dc129d8](https://git.doku-lab.net/Homelab/homelab-iac/src/commit/5b0a4dc129d858cc77f002f9fa1cbddaba9d4c78/docs/guides/operating-system-patching.md) · `docs/guides/operating-system-patching.md` · [on main](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/docs/guides/operating-system-patching.md)
+> **ID:** GUIDE-operating-system-patching · **Type:** guide · **Status:** current · **Updated:** 2026-12-22 · **Source:** Homelab/homelab-iac · commit [a732c1453d02](https://git.doku-lab.net/Homelab/homelab-iac/src/commit/a732c1453d0205aa97e081ace34ab592061c86ec/docs/guides/operating-system-patching.md) · `docs/guides/operating-system-patching.md` · [on main](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/docs/guides/operating-system-patching.md)
 >
 > **Related:** [TASK-132 — Operating-system patch management: inventory of how guests, Proxmox, PBS and TrueNAS are updated, with maintenance windows](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/tasks/TASK-132-operating-system-patch-management-inventory-of-how-guests-pr.md) · [ansible-core 2.21: inventory sources that fail to parse](/docs/reference/external/ansible-core-2-21-inventory-sources-that-fail-to-parse) · [TASK-131 — Software lifecycle visibility: live, desired and upstream versions on one Grafana dashboard, with proportionate alerts](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/tasks/TASK-131-software-lifecycle-visibility-live-desired-and-upstream-vers.md) · [TASK-130 — Renovate in operation: audit of runs and limits, dependency coverage inventory, custom managers and the risk-based policy](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/tasks/TASK-130-renovate-in-operation-audit-of-runs-and-limits-dependency-co.md) · [Proxmox hosts](/docs/guides/proxmox-hosts) · [ADR-016: NetBox is the inventory and IPAM source of truth, populated from Git and read-only discovery](/docs/decisions/adr-016-netbox-is-the-inventory-and-ipam-source-of-truth-populated-f) · [ADR-020: recovery-critical services on their own guests outside k3s, behind an edge proxy pair](/docs/decisions/adr-020-recovery-critical-services-run-on-their-own-guests-outside-k)
 
@@ -69,13 +69,13 @@ targets is in exactly one class or listed as stale (`tests/os-patching.py`). The
 Not managed, per class:
 
 - **Proxmox VE nodes**: which repository a node uses (no-subscription or enterprise) is not recorded in Git; firmware (BIOS, NVMe, the ConnectX-4 card) and CPU microcode packages; major upgrades (pve8to9-style), a separate procedure.
-- **Proxmox Backup Server**: the VM is stopped since its backup disk failed (November 2026); it receives nothing while off.
+- **Proxmox Backup Server**: a major release upgrade (role pbs refuses another major version; the PBS guide's "Upgrade" section).
 - **k3s servers**: origins (security only, or updates too) are whatever the image sets; not in Git; no reboot is ever scheduled; kernels accumulate until someone reboots.
 - **PostgreSQL members (Patroni)**: whether unattended-upgrades' origins include the PostgreSQL repository (by default they do not); a PostgreSQL minor version waiting for a restart.
 - **Debian service VMs outside k3s**: origins and the reboot policy are the image's; packages a role pins (Alloy is held) stay at the role's version.
 - **The merge gate's validation guest**: when the daily upgrade runs relative to a gate run (apt's timers, not the integration lock).
 - **Debian service containers (LXC)**: security updates, entirely, until a mechanism is chosen; the Tailscale routers are defined by no applied root (the legacy root describes where they used to be).
-- **Operator workstation**: snaps refresh on their own schedule (snapd), outside apt and this report.
+- **Operator workstation**: snaps refresh on their own schedule (snapd), outside apt and this report; mgmt-control-01 is parked since 2026-12-20 (services/parked-hosts.yaml): the report does not contact it.
 - **Headless orchestration VM**: snaps refresh on their own schedule (snapd), outside apt and this report.
 - **Disposable and recovery VMs**: a lease of up to 7 days runs with the image's packages plus whatever unattended-upgrades applies.
 - **Home Assistant OS**: nothing in the repository reads the version or pending updates (the API token is an operator step).
@@ -122,7 +122,7 @@ every inventory host that gave no result, with its groups in `not_collected_grou
 result was expected; `limit`: the run's `--limit`) and `.local/os-patching/metrics.prom`. `--check` is safe: the probe runs
 in check mode too, since it only reads.
 
-A host that fails or does not answer (today the stopped PBS VM) makes `ansible-playbook` exit 2 or 4: the target
+A host that fails or does not answer makes `ansible-playbook` exit 2 or 4: the target
 still writes, and with `OS_PATCHING_PUSH=yes` pushes, the metrics of the hosts that answered. By hand it then fails
 with Ansible's exit code. The previous report is removed before each run, so an old report never becomes metrics; when
 no host answered, no report is written and nothing is pushed. A failed push exits 1 with the reason.
@@ -182,6 +182,50 @@ Deployment order (the lead), so that no rule fires on a report that does not exi
 
 Later: `systemctl --user list-timers os-patching-report.timer`.
 
+### Parked hosts
+
+A host stopped on purpose and kept (`services/parked-hosts.yaml`, #764; today `mgmt-control-01`, since 2026-12-20) is
+not contacted: the play ends it before its first task (`meta: end_host`), so it no longer shows as unreachable. It is
+among the hosts that gave no result, and `scripts/os-patching.py` writes `homelab_os_patch_host_parked` 1 for it, and
+no `host_collected` 0: `OsPatchHostNotCollected` stays quiet for it, from the first report that marks it parked
+on. A parked host that answers anyway (in a run that reached it) is reported like any host, also marked parked, and
+named on stderr: end its entry. The monitoring honours the same file ([alerts](/docs/guides/alerts)).
+
+### PBS: the report's own login
+
+The report reached every host but PBS (`OsPatchHostNotCollected` for `pbs` since 2026-12-10): `ansible/inventories/pbs.yml`
+logs in as root, and root on PBS accepts only the key in the secret store (`/pbs`), which only `make pbs-configure`
+hands over; the report runs with the workstation's own key and the NetBox token only, so the login was refused, which
+Ansible reports as unreachable. Root is more than the probe needs (it reads as any user), so the role `pbs` declares a
+login of its own for the report (#764); the report's play sets `pbs_ansible_user: os-patching`, and every other use of
+`pbs.yml` stays root (`default('root')`).
+
+What it is: an **unprivileged shell account**, `os-patching`. It has no password, no sudo and no group; its home is
+`/var/lib/os-patching`; its `authorized_keys` belongs to root, so it cannot add a key. One key may log in, from one
+address, without a terminal or forwarding (`from=`, `restrict`). It can run **any command as itself**, not only the
+probe: a forced command does not work with Ansible, which sends its own modules. Residual risk: whoever holds that key
+on the workstation can read on PBS what any unprivileged user can (packages, world-readable logs, the process list),
+and nothing more.
+
+- **The key**: `keys/mgmt-control-01.pub`, the lead's workstation key pair, named after the former workstation (now
+  parked). Its private part is the lead's `~/.ssh/id_ed25519`, copied to agent-compute-01 with `~/.ssh`
+  ([agent-compute](/docs/guides/agent-compute), migration item 6), where the report runs. A copy stays on the stopped
+  mgmt-control-01 until its retirement.
+- **The address**: the workstation's, derived from its declared range (role `agent-compute` in
+  `services/netbox/inventory.yaml`), not written in the role.
+
+**It needs the operator's decision**: `make pbs-configure` creates the account and authorizes the key on the PBS
+guest, a new login. The lead applies it only after the operator decides, on the decision work package the lead opens.
+Then:
+
+1. `make pbs-configure PBS_CONFIGURE_APPROVED=yes` under the store's paths `/pbs` and `/authentik`, as in the PBS
+   guide. It creates the login; nothing else changes on a second run.
+2. `make os-patching-report OS_PATCHING_ARGS='--limit pbs:localhost'` under `/netbox`. Check: `pbs` is among the
+   collected hosts.
+
+The next daily report clears the alert. Without the decision, `pbs` stays not collected, and its alert is the known
+state.
+
 Not reached, by design (each class says why, `not_collected_because`): the LXC containers (their roots sign in as
 root, `netbox.yml` gives every guest the image's user, and the report adds no access path), the Tailscale routers (in
 none of the report's inventories), Home Assistant OS, the Windows and Linux desktop guests, the disposable VMs and the
@@ -203,7 +247,8 @@ Per host also `homelab_os_patch_os_info` (label `os`) and `homelab_os_patch_kern
 `newest`), value 1, and `homelab_os_patch_host_collected`: 1 for a host that answered, 0 for a host whose class
 expects a result (`collected: true`, or unclassified) and that gave none; nothing for a host left out by design. The
 run's own series: `homelab_os_patch_report_timestamp_seconds{job="os-patching"}` and
-`homelab_os_patch_report_hosts{job="os-patching",state="collected|not_collected_expected|not_collected_by_design"}`.
+`homelab_os_patch_report_hosts{job="os-patching",state="collected|not_collected_expected|not_collected_by_design|not_collected_parked"}`,
+and `homelab_os_patch_host_parked` (1) for a host of `services/parked-hosts.yaml`.
 A run with `--limit` reached part of the inventory on purpose: it pushes its hosts' series only, no 0 and no run series.
 
 Why the import API and not each host's textfile collector: a textfile on every host is a change on every host (a

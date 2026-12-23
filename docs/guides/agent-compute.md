@@ -11,13 +11,13 @@ tags:
 - migration
 - workstation
 editor: markdown
-date: '2026-12-21T00:00:00.000Z'
+date: '2026-12-22T00:00:00.000Z'
 dateCreated: '2026-12-15T00:00:00.000Z'
 ---
 
 # agent-compute-01: the headless orchestration VM
 
-> **ID:** GUIDE-agent-compute · **Type:** guide · **Status:** draft · **Updated:** 2026-12-21 · **Source:** Homelab/homelab-iac · commit [a249099b5099](https://git.doku-lab.net/Homelab/homelab-iac/src/commit/a249099b50999c16cb991613435cc8f3ce5662b7/docs/guides/agent-compute.md) · `docs/guides/agent-compute.md` · [on main](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/docs/guides/agent-compute.md)
+> **ID:** GUIDE-agent-compute · **Type:** guide · **Status:** draft · **Updated:** 2026-12-22 · **Source:** Homelab/homelab-iac · commit [a732c1453d02](https://git.doku-lab.net/Homelab/homelab-iac/src/commit/a732c1453d0205aa97e081ace34ab592061c86ec/docs/guides/agent-compute.md) · `docs/guides/agent-compute.md` · [on main](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/docs/guides/agent-compute.md)
 >
 > **Related:** [Infrastructure capacity, workload placement and agent-compute-01: assessment of 2026-12-13](/docs/investigations/infrastructure-capacity-workload-placement-and-agent-compute) · [Engineering orchestration](/docs/guides/engineering-orchestration) · [Shared building blocks: modules, the collection and the packages](/docs/guides/shared-building-blocks) · [Adding a service](/docs/guides/adding-a-service) · [Project agent contract](/docs/guides/agent-worker-rules) · [Zed remote development and Claude Code Remote Control: what a headless server needs](/docs/reference/external/zed-remote-development-and-claude-code-remote-control) · [Claude Code 2.1.335: cleanupPeriodDays and what bounds a worker's ~/.claude](/docs/reference/external/claude-code-2-1-335-cleanupperioddays-and-what-bounds-a-work) · [ADR-008: Workstation bootstrap, validation-only CI](/docs/decisions/adr-008-workstation-bootstrap-ct301-validation-only) · [ADR-020: recovery-critical services on their own guests outside k3s, behind an edge proxy pair](/docs/decisions/adr-020-recovery-critical-services-run-on-their-own-guests-outside-k) · [ADR-021: autonomous engineering program, standing authorization and repository organizations](/docs/decisions/adr-021-autonomous-engineering-program-standing-authorization-approv)
 
@@ -427,7 +427,7 @@ The lead's account (`ubuntu`) unless said otherwise. "Excluded" files are the ro
 | 8 | the worker's Claude Code configuration and history: `/home/claude-worker/.claude/`, `.claude.json` (it holds the worker's OpenProject token: copied, never displayed) | same paths, then re-keyed ("Session history") | `sudo rsync` (both ends), owner kept; excluded: the worker's `.profile`, `.gitconfig`, `.config/mise/`, `.config/environment.d/` (the roles') | a worker session resumed from its clone's new path; the OpenProject MCP server of a worker session answers `current_user` |
 | 9 | unmerged worker clones `/srv/agent-work/<slug>` and the `.source.<slug>.*` records | `/srv/agents/workers/<slug>` | `sudo rsync -aHAX`, after `make lead-cleanup … clones` removed the finished ones | each clone's branches and tips identical (`git for-each-ref`), `git worktree repair` inside clones that have worktrees |
 | 10 | system configuration: `/etc/sudoers.d/`, `/etc/hosts`, system units and timers (`/etc/systemd/system/`), crontabs (both accounts), Docker volumes, `/srv`, `/opt`, `/usr/local/bin` | not copied | listed on both hosts and compared (`sudo ls -l /etc/sudoers.d`, `diff` of `/etc/hosts`, `systemctl list-unit-files --state=enabled`, `systemctl list-timers --all`, `crontab -l`, `docker volume ls`) | each difference is the role's (expected) or gets a decision; nothing copied by hand into `/etc` |
-| 11 | the user timers (ci-collector, netbox-autosync, os-patching-report, the OpenProject dispatch) | reinstalled | their `make …-install` targets from the moved checkout | `systemctl --user list-timers`; one run each |
+| 11 | the user timers (ci-collector, netbox-autosync, os-patching-report, the OpenProject dispatch) | reinstalled | their `make …-install` targets from the moved checkout | `systemctl --user list-timers`; one run each. **Done 2026-12-22** (lead): ci-collector, netbox-autosync and os-patching-report installed and run on agent-compute-01; netbox-autosync's success metric names the host it runs on (`%H`, #764) |
 
 Not on mgmt-control-01, so not moved: the recovery bundle's **age identity** is the operator's, kept off-site
 (ADR-004); a command that needs it reads it from where the operator provides it (`DOKU_SECRETS_AGE_IDENTITY`, else

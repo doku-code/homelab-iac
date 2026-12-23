@@ -10,13 +10,13 @@ tags:
 - kubernetes
 - etcd
 editor: markdown
-date: '2026-12-21T00:00:00.000Z'
+date: '2026-12-22T00:00:00.000Z'
 dateCreated: '2026-12-07T00:00:00.000Z'
 ---
 
 # Alerts: what fires, what to read first
 
-> **ID:** GUIDE-alerts · **Type:** guide · **Status:** current · **Updated:** 2026-12-21 · **Source:** Homelab/homelab-iac · commit [10825cef77c6](https://git.doku-lab.net/Homelab/homelab-iac/src/commit/10825cef77c627e8c5ba4f0c0050ea3fb13824c4/docs/guides/alerts.md) · `docs/guides/alerts.md` · [on main](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/docs/guides/alerts.md)
+> **ID:** GUIDE-alerts · **Type:** guide · **Status:** current · **Updated:** 2026-12-22 · **Source:** Homelab/homelab-iac · commit [a732c1453d02](https://git.doku-lab.net/Homelab/homelab-iac/src/commit/a732c1453d0205aa97e081ace34ab592061c86ec/docs/guides/alerts.md) · `docs/guides/alerts.md` · [on main](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/docs/guides/alerts.md)
 >
 > **Related:** [ADR-020: recovery-critical services on their own guests outside k3s, behind an edge proxy pair](/docs/decisions/adr-020-recovery-critical-services-run-on-their-own-guests-outside-k) · [Firewall log pipeline](/docs/guides/firewall-log-pipeline) · [Name resolution on guests](/docs/guides/name-resolution-on-guests) · [Tracing a failed request](/docs/guides/tracing-a-failed-request) · [TASK-104 — Automated accessibility verification: synthetic checks of every user-facing URL (DNS, TLS, expected response or login redirect) with alerts and an overview](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/tasks/TASK-104-automated-accessibility-verification-synthetic-checks-of-eve.md)
 
@@ -104,6 +104,13 @@ and `ProxmoxHostSilent` look back seven days instead of one hour, so they fire f
 to a week. `PodRestarting` is unchanged: more than 3 restarts in 30 minutes, a crash loop; a single restart is
 `PodContainerRestarted`. Pending pods stay with `PodNotReady` (15 minutes). `PostgresNoPrimary`,
 `PostgresMemberMissing` and the counting rules also fire when nothing reports (below).
+
+**A host stopped on purpose and kept** (#764) is declared in `services/parked-hosts.yaml` (its name, since when,
+why): `HostSilent` leaves it out by name, and **`ParkedHostReporting`** (warning, 15 minutes) fires when it sends
+metrics again, which means it was started by mistake or its parked state is over: remove its entry, or stop it. The
+patch report leaves it out too ([operating-system patching](/docs/guides/operating-system-patching#parked-hosts)). Today:
+`mgmt-control-01`, stopped since 2026-12-20 until its retirement is approved. A host is parked in a reviewed change
+and the rules applied (`make observability-configure`); a silence is for an outage, not for a host that stays off.
 
 **A silent host that comes back, or never does.** A disposable VM (label `lifecycle="disposable"`) is never counted.
 A guest rebuilt under the same name: `HostSilent` resolves at the first evaluation after its first new sample (the
