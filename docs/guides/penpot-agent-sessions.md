@@ -11,13 +11,13 @@ tags:
 - playwright
 - systemd
 editor: markdown
-date: '2026-12-22T00:00:00.000Z'
+date: '2026-12-23T00:00:00.000Z'
 dateCreated: '2026-12-21T00:00:00.000Z'
 ---
 
 # Penpot agent sessions
 
-> **ID:** GUIDE-penpot-agent-sessions · **Type:** guide · **Status:** current · **Updated:** 2026-12-22 · **Source:** Homelab/homelab-iac · commit [76a14dab8665](https://git.doku-lab.net/Homelab/homelab-iac/src/commit/76a14dab866509d0216a67486c6e7bb7ed23f1eb/docs/guides/penpot-agent-sessions.md) · `docs/guides/penpot-agent-sessions.md` · [on main](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/docs/guides/penpot-agent-sessions.md)
+> **ID:** GUIDE-penpot-agent-sessions · **Type:** guide · **Status:** current · **Updated:** 2026-12-23 · **Source:** Homelab/homelab-iac · commit [df44c78335c3](https://git.doku-lab.net/Homelab/homelab-iac/src/commit/df44c78335c3bf72eea7cfabedb44408a69d5aba/docs/guides/penpot-agent-sessions.md) · `docs/guides/penpot-agent-sessions.md` · [on main](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/docs/guides/penpot-agent-sessions.md)
 >
 > **Related:** [Penpot project onboarding](/docs/guides/penpot-project-onboarding) · [Penpot](/docs/guides/penpot)
 
@@ -105,9 +105,22 @@ penpot-session view close <project>
   viewport; `--shape` clicks the centre of the shape's rendered box, which is how Penpot's on-click, while-pressing and
   navigation interactions are followed. After-delay interactions run by themselves; `goto` moves by the board's
   position (`index`).
-- **The layout** is read from the rendered shapes' element ids (`shape-<id>`, `overlay-<id>`, the viewport
-  `data-viewer-section`, `shape.cljs` and `viewer.cljs`): the board's id and box, the overlays', and up to 500 shapes',
-  with the count of the others. No text, no name: nothing of the design's content.
+- **The layout** (#794): the deployed Penpot (2.20.0) draws the board on a canvas (`viewer/viewport_wasm.cljs`), so
+  its shapes are not elements of the page. What the viewer reports comes from two sources. The page gives which board
+  is shown: the thumbnails strip outside the viewer's section, one svg per board in the order of `index`, whose
+  outermost `shape-<id>` element is the board (`viewer/thumbnails.cljs`). It also gives where the board is drawn: the
+  svg over the canvas, with the view box of the board's bounds (`viewer.cljs`, `calculate-size`), and the overlays
+  (`overlay-<id>`). The file's own data, read as the identity with `get-file` at each call, gives the shapes' ids and
+  boxes, placed on the board as drawn: the board's id and box, the overlays', and up to 500 shapes', depth first in the
+  board's order, with the count of the others. A rotated shape is given as the box of its corners. Hidden shapes and
+  their content are left out. No text, no name: nothing of the design's content.
+- **What the layout cannot report.** A board drawn past its own box (a shadow, a blur, an outer stroke, content shown
+  outside it) has bounds whose offset the page does not give. The layout names that board and gives no positions
+  (`unavailable`), and `--shape` is refused there; `--at` still works, from a screenshot. The same field says when the
+  viewer shows no thumbnails (no board known) or no drawing. Overlays have their id and box only, not their shapes. A
+  shape clipped by the board, or out of the viewport, is listed with its box, but `--shape` refuses it while its centre
+  is off the board as drawn (scroll, or another viewport). What lies under a shape's centre (another shape on top)
+  is not checked: the click lands on whatever is drawn there.
 - **Screenshots** go to `/var/lib/penpot-session/<key>/views/`, owned by the session's account, group
   `penpot-use-<key>`, mode 0750 without the setgid bit (the unit's `RestrictSUIDSGID=yes` refuses one); each file is
   created 0600, then given that group and 0640 through its own descriptor: only the consumers (and root) read them. The newest 20 are kept, each
@@ -133,8 +146,9 @@ penpot-session view close <project>
   not stopped. Each shows in `view errors`, or as `viewer closed: …` in the log.
 - **Clicks on the prototype only.** Before a click or a hover, the element at the point must lie inside the viewer's
   section (`data-viewer-section`), not under the viewer's header with its share, export and *Edit* controls; otherwise
-  `the point is outside the prototype`. A shape is clicked at the centre of its box, so a shape whose centre lies under
-  the header is refused the same way. Every evaluation in the page gives up after 10 s.
+  `the point is outside the prototype`. A shape is clicked at the centre of its box from the layout, which must lie on
+  the board as drawn and inside the viewport; a shape whose centre lies under the header is refused the same way.
+  Every evaluation in the page gives up after 10 s.
 - **Limits.** The viewer's tab counts as one of `max_tabs`: with two files open, `view open` is refused, and with the
   viewer open, a second file is. `view open` again reuses the tab. Viewer commands are activity: the session does not
   idle out while they come; `stop` and the idle stop close the viewer with the rest.
@@ -364,15 +378,17 @@ What would separate them, evaluated only (no account or session is migrated):
    and keeps the socket stopped. A consumer added to `penpot-use-<key>` gets access at its next login.
 2. **Live validation**, on agent-compute-01 as a consumer (the lead for `infra-validation`):
    `scripts/secrets.py run /penpot -- make penpot-session-validate PENPOT_SESSION_VALIDATE_APPROVED=yes PENPOT_SESSION_FILE_A=<id of mcp-poc-a> PENPOT_SESSION_FILE_B=<id of mcp-poc-b>`.
-   `scripts/penpot-session-validate.py` runs ten steps and prints PASS or FAIL with times: readiness, lease, the
-   design round trip (a scratch page, a board, a rectangle and a text: created, read, changed, exported, read again),
+   `scripts/penpot-session-validate.py` runs eleven steps and prints PASS or FAIL with times: readiness, lease, the
+   design round trip (a scratch page, a board, a rectangle and a text, and a second board the rectangle's click leads
+   to: created, read, changed, exported, read again),
    two sessions with their own files, the lease rules and the sandbox (every renderer in a user namespace other than
    the browser's and under a seccomp filter, read with `sudo -n readlink` and `/proc/<pid>/status`), the kill and
-   recovery (`sudo pkill` of the session's browser), cleanup (scratch page removed, leases released, unit inactive),
-   the prototype viewer on file A (no plugin tab opened, the layout, a click and a hover on the viewer's header refused
-   with the viewer unchanged, a click and a scroll, a screenshot readable by the
-   consumer, the errors, the tab limit counting the viewer), no port, and a non-member refused (`sudo -n -u nobody
-   penpot-session status`: exit 3).
+   recovery (`sudo pkill` of the session's browser), release (leases released, unit inactive, the scratch page kept),
+   the prototype viewer on file A's scratch page (no plugin tab opened, the scratch board's layout with the rectangle
+   in it, a click and a hover on the viewer's header refused with the viewer unchanged, a click on the rectangle by its
+   id leading to the second board, a scroll, a screenshot readable by the consumer, the errors, the tab limit counting
+   the viewer), no port, a non-member refused (`sudo -n -u nobody penpot-session status`: exit 3), and cleanup (A
+   started again, the scratch page removed, lease released, unit inactive).
 3. **What needs the operator** (decision work packages, not run by the script): a person editing the same file while
    an agent works, a restart of the MCP pod at an agreed time, the measurements over hours.
 
@@ -420,7 +436,9 @@ What a registered project should know:
 | the unit does not start again after crashes | five starts within 10 minutes | read the log, then `sudo systemctl reset-failed penpot-session@<key>.service` |
 | `no viewer open: view open first` | the viewer was closed: by `view close`, `stop`, the idle stop, a restart, or because the application left the viewer (`viewer closed: …` in the log) | `view open` again |
 | `view open: the file has no such page` | `--page` is not a page of that file | leave `--page` out (the first page), or take the id from the file |
-| `view click: no such shape in the viewport` | the shape is not on the current board, or outside the viewport | `view layout` lists the shapes and their boxes; scroll, or `goto` the board |
+| `view click: no such shape in the viewport` | the shape is not on the current board, or is hidden | `view layout` lists the shapes and their boxes; `goto` the board |
+| `view click: the shape's centre is not on the board in the viewport` | the shape is clipped by the board, or the board is scrolled or larger than the viewport | scroll, or another viewport; `--at` a point from a screenshot |
+| `view click: shapes have no position here (…)`; `unavailable` in `view layout` | the board is drawn past its box (shadow, blur, outer stroke, content outside), or the viewer shows no thumbnails | `--at` a point from a screenshot |
 | `view screenshot: the consumers' group is unknown on this host` | the role did not create `penpot-use-<key>` or the unit lacks its supplementary group | run step 1 |
 
 ## Sign-in expiry, key rotation and revocation
@@ -445,10 +463,10 @@ What a registered project should know:
 | The command: requests, outputs, exit statuses, refusals before sending | **verified offline** against a fake socket |
 | The concurrency figures: the host's memory and swap, each top-level slice's current and since-boot peak, the sessions' slice's `high` events | **measured** read-only on agent-compute-01, 2026-12-22 ([Concurrency](#concurrency)); the seven-day series start with the reader |
 | A non-member refused by the socket (exit 3) | **verified offline** (mode and group as rendered, the command's answer); on the host **untested** until the live validation's step 10 |
-| The prototype viewer's logic: arguments refused before the browser, the viewer route built and recognised, the tab limit counting it both ways, no viewer action reaching a plugin tab, layout and error reports reduced (no text, redaction, bounds), screenshots bounded in size and count, the viewer gone, stopped or lost | **verified offline**: the same `core-check.mjs`, 9 of its 45 checks (a tab gone as it opens not kept; C1, bidirectional and zero-width characters removed; presigned signatures redacted) |
-| The viewer's Playwright side: the viewport, refusal of any other address before a request, a navigation elsewhere aborted, the application leaving the viewer closing the tab, a popup that loads nothing and is closed, a page that is neither a plugin tab nor the viewer navigating nowhere (and no route of the driver before the first `view open`, one after), a click or hover outside the prototype (the viewer's header, a shape under it, the live validation's header point) refused, hover, click on a hotspot, wheel, the layout from element ids, errors by kind, screenshots in a 0750 directory as 0640 files of the consumers' group with rotation | **verified** against a stand-in page served by Playwright's routing (no listener), this host's Chromium (`tests/fixtures/penpot-session/viewer-check.mjs`, 12 checks, run by `make penpot-sessions-check` where Playwright is installed), 2026-12-22 |
-| The viewer's route and the element ids it reads (`?screen=viewer`, `data-viewer-section`, `shape-<id>`, `overlay-<id>`) | **documented**: Penpot 2.20.0's source (`routes.cljs`, `router.cljs`, `ui.cljs`, `viewer.cljs`, `shape.cljs`), not run against our Penpot |
-| The viewer against our Penpot (the board and shapes found, interactions followed, the screenshot, the 0711 state directory and the group's access) | **untested** until the live validation's step 8 |
+| The prototype viewer's logic: arguments refused before the browser, the viewer route built and recognised, the tab limit counting it both ways, no viewer action reaching a plugin tab, layout and error reports reduced (no text, redaction, bounds), the layout placed from the file's data (zoom and offset, depth-first order, rotation, hidden shapes, a board drawn past its box, only a board of the page; #794), screenshots bounded in size and count, the viewer gone, stopped or lost | **verified offline**: the same `core-check.mjs`, 10 of its 46 checks (a tab gone as it opens not kept; C1, bidirectional and zero-width characters removed; presigned signatures redacted) |
+| The viewer's Playwright side: the viewport, refusal of any other address before a request, a navigation elsewhere aborted, the application leaving the viewer closing the tab, a popup that loads nothing and is closed, a page that is neither a plugin tab nor the viewer navigating nowhere (and no route of the driver before the first `view open`, one after), a click or hover outside the prototype (the viewer's header, a shape under it, the live validation's header point) refused, hover, click on a hotspot by the shape's id, wheel, the layout of a board drawn on a canvas (the board from the thumbnails, the shapes from the file's data; a shape clipped by the board refused; a board drawn past its box without positions; #794), errors by kind, screenshots in a 0750 directory as 0640 files of the consumers' group with rotation | **verified** against a stand-in page rendered as the deployed Penpot renders the viewer (canvas, hotspots without ids, thumbnails outside the section), served by Playwright's routing (no listener), this host's Chromium (`tests/fixtures/penpot-session/viewer-check.mjs`, 15 checks, run by `make penpot-sessions-check` where Playwright is installed), 2026-12-23 |
+| The viewer's route and what it reads in the page (`?screen=viewer`, `data-viewer-section`, the thumbnails' `shape-<id>`, the svg over the canvas and its view box, `overlay-<id>`) and in `get-file` (pages-index, a shape's type, parent, shapes, hidden, selrect, points) | **documented**: Penpot 2.20.0's source (`routes.cljs`, `router.cljs`, `ui.cljs`, `viewer.cljs`, `viewer/viewport_wasm.cljs`, `viewer/thumbnails.cljs`, `viewer/shapes.cljs`, backend `rpc/commands/files.clj`); the canvas and the thumbnails seen live by the lead (#794, 2026-12-23) |
+| The viewer against our Penpot (the board and shapes found, interactions followed, the screenshot, the 0711 state directory and the group's access) | **untested** until the live validation's step 8; before #794, step 8 failed on 2026-12-23 (`board: null`: the board drawn on a canvas) |
 | The monitoring: the reader's output (idle, running, failed and incomplete sessions, a snapshot of the wrong shape, systemctl failing), its units, the counters in the supervisor (by step, sign-in refused, failed starts and reconnects, browser lost, carried over a restart), the alerts replayed (each fires; none for an idle or never started session), the dashboard generated | **verified offline**: `tests/penpot-session.py`, `core-check.mjs`, `tests/observability.py` |
 | The reader on agent-compute-01 (systemd's property names and values on Ubuntu 26.04, `memory.peak`, Alloy reading the file) | **untested** until the lead applies it |
 | The units, limits, slice and configuration as rendered; the registry's arithmetic | **verified offline**; the rendered units pass `systemd-analyze verify`, exposure 4.3 by `systemd-analyze security --offline` (2026-12-21) |
