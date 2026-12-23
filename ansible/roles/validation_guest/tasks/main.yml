@@ -54,15 +54,17 @@
     quiet: true
 
 # ── The driving account ──────────────────────────────────────────────────────────────────────────────────────────
-# groups/append false: membership is its own group (merge_gate.yml adds the gate's group); never sudo, adm or docker.
+# Supplementary groups are not managed here (#799): created with its own group only, it gets the gate's group from
+# merge_gate.yml below. `groups: []` with `append: false` removed that group on every run and merge_gate.yml added it
+# back, so a play failing in between left the gate undrivable. The exact membership (its own group and the gate's,
+# never sudo, adm or docker) is the assertion after merge_gate.yml: an extra group fails the play instead of being
+# removed silently.
 - name: Create the driving account (password locked, no privileged group)
   ansible.builtin.user:
     name: "{{ validation_guest_driver }}"
     comment: The lead's account on the validation guest (TASK-118)
     shell: /bin/bash
     create_home: true
-    groups: []
-    append: false
     password: "!"
     password_lock: true
 
@@ -220,6 +222,8 @@
 # the site's public IPv4) when it ran; otherwise (check mode) from the fallback.
 - name: Take the denied destinations from the gate's own network definition
   ansible.builtin.set_fact:
+    validation_guest_denied_from_proof: >-
+      {{ (agent_gate_unit_net.stdout_lines | default([]) | select('match', '^IPAddressDeny=') | list | length) > 0 }}
     validation_guest_denied: >-
       {{ (agent_gate_unit_net.stdout_lines | select('match', '^IPAddressDeny=') | first | regex_replace('^IPAddressDeny=', '')).split()
          if (agent_gate_unit_net.stdout_lines | default([]) | select('match', '^IPAddressDeny=') | list | length) > 0
@@ -238,6 +242,14 @@
     fail_msg: "git.doku-lab.net resolves to {{ validation_guest_edge_resolved }}, not {{ validation_guest_edge_address }}: change validation_guest_edge_address with the edge, then apply again."
     quiet: true
 
+# #799: in check mode the proof does not run, so the fallback list would differ from the guest's file (the last real
+# run's proof) on every dry run, and diff is off: a "changed" that shows nothing and means nothing. Not compared then;
+# said so. A real run always writes it.
+- name: Say the packet filter is not compared in check mode without the proof
+  ansible.builtin.debug:
+    msg: "/etc/nftables.conf not compared in check mode: the denied set comes from the proof"
+  when: ansible_check_mode and not (validation_guest_denied_from_proof | bool)
+
 # diff: false: the deny set holds the site's public IPv4 (from the proof), and configure runs with --diff.
 - name: Write the packet filter
   ansible.builtin.template:
@@ -249,6 +261,7 @@
     validate: /usr/sbin/nft -c -f %s
   diff: false
   notify: Load the packet filter
+  when: not ansible_check_mode or (validation_guest_denied_from_proof | bool)
 
 # Loaded now, not at the end of the play: a later failure must not leave the file written and the rules unloaded.
 - name: Load the packet filter now (and reload SSH if its configuration changed)
