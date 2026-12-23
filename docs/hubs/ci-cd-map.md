@@ -49,7 +49,7 @@ The verification commands of [`harness.yaml`](../../harness.yaml): all offline, 
 | `harness-check` | Frontmatter, links, indexes and sensitive-data rules for docs/, milestones/, tasks/ |
 | `quality` | Parses every tracked YAML/Python/shell file and guards the CI activation gate |
 | `terraform-fmt` |  |
-| `terraform-validate` | Every root with the backend disabled and a throwaway TF_DATA_DIR (never touches local state) |
+| `terraform-validate` | The legacy Terraform roots and the example, the list of validate.yml (tests/mgmt-control.py compares them; the OpenTofu roots have their own make *-check), backend disabled and a throwaway TF_DATA_DIR (never touches local state) |
 | `mgmt-check` | OpenTofu root for mgmt-control-01 (fmt, validate, mocked tofu test) plus auth/Make guard tests; offline |
 | `deploy-runner-check` | OpenTofu roots deploy-runner and ci-disposable (fmt, validate, mocked tofu test), playbook syntax, wrapper/role/workflow/Make guard tests; offline |
 | `k3s-cluster-check` | OpenTofu root k3s (fmt, validate, mocked tofu test), configure-k3s syntax, host-key script, role/template/kubeconfig/Make guard tests; offline |

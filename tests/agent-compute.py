@@ -409,7 +409,7 @@ def test_make_guards():
                                 "$(MGMT_REQUIRE_SOURCE)", 'test -f "$(AGENT_COMPUTE_DIR)/terraform.tfvars"',
                                 'test "$(AGENT_COMPUTE_NEW_STATE)" = yes'], "$(TOFU)")
     apply = makefile.split("\nagent-compute-apply:")[1].split("\n\n")[0]
-    before_first_command(apply, ['"$(AGENT_COMPUTE_APPLY_APPROVED)" = yes', 'test -n "$(AGENT_COMPUTE_PLAN_SHA256)"',
+    before_first_command(apply, ['"$(AGENT_COMPUTE_APPLY_APPROVED)" = yes', '$(call PLAN_SHA256_REQUIRED,AGENT_COMPUTE_PLAN_SHA256)',
                                  "$(MGMT_REQUIRE_SOURCE)", "shasum -a 256 -c"], "$(TOFU)")
     before_first_command(configure, ['"$(AGENT_COMPUTE_CONFIGURE_APPROVED)" = yes'], "$(TOFU)")
     for args, message in ((["agent-compute-plan"], "AGENT_COMPUTE_ALLOCATION_REVIEWED=yes"),

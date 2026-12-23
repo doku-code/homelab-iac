@@ -43,14 +43,12 @@ verification:
     detected: false
     verified: true
   - name: terraform-validate
-    run: (d="$(mktemp -d)"; trap 'rm -rf "$d"' EXIT; for r in terraform/stacks/*/ terraform/examples/cloud-image-vm/; do case "$r" in terraform/stacks/pve-management-control/|terraform/stacks/deploy-runner/|terraform/stacks/ci-runner/|terraform/stacks/ci-disposable/|terraform/stacks/k3s/|terraform/stacks/storage/|terraform/stacks/postgresql/|terraform/stacks/dns/|terraform/stacks/edge/|terraform/stacks/phase/|terraform/stacks/vaultwarden/|terraform/stacks/authentik/|terraform/stacks/observability/|terraform/stacks/media/|terraform/stacks/home-assistant/|terraform/stacks/disposable-vm/|terraform/stacks/pve-media/|terraform/stacks/pve-media-storage/)
-      continue;; esac; n="$d/$(basename "$r")"; TF_DATA_DIR="$n" terraform -chdir="$r" init -backend=false -input=false -lockfile=readonly
-      >/dev/null && TF_DATA_DIR="$n" terraform -chdir="$r" validate >/dev/null || { echo "FAIL $r"; exit
-      1; }; done)
+    run: '(d="$(mktemp -d)"; trap ''rm -rf "$d"'' EXIT; for r in terraform/stacks/pve-lab-workstations terraform/stacks/deb13-monitoring terraform/stacks/pve-compute-forgejo-runner-migration terraform/stacks/pve-compute-forgejo-runner terraform/stacks/pve-core-garage terraform/stacks/pve-core-tfstate terraform/stacks/pve-core-windmill terraform/stacks/pve-tailscale-routers terraform/stacks/pve-lab-controller terraform/stacks/pve-lab-k3s terraform/examples/cloud-image-vm; do n="$d/$(basename "$r")"; TF_DATA_DIR="$n" terraform -chdir="$r" init -backend=false -input=false -lockfile=readonly >/dev/null && TF_DATA_DIR="$n" terraform -chdir="$r" validate >/dev/null || { echo "FAIL $r"; exit 1; }; done)'
     detected: false
     verified: true
-    description: Every root with the backend disabled and a throwaway TF_DATA_DIR (never touches local
-      state)
+    description: The legacy Terraform roots and the example, the list of validate.yml (tests/mgmt-control.py compares
+      them; the OpenTofu roots have their own make *-check), backend disabled and a throwaway TF_DATA_DIR (never
+      touches local state)
   - name: mgmt-check
     run: make mgmt-check
     detected: false
