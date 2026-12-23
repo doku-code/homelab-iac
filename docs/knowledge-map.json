@@ -15090,6 +15090,51 @@
       ]
     },
     {
+      "id": "REF-garage-2-6-metadata-snapshots-layout-and-restore",
+      "title": "Garage 2.6 metadata snapshots: layout and restore",
+      "summary": "What Garage v2.6.0 writes as a metadata snapshot (one file per engine in a UTC-time directory) and how it goes back in place; the upstream recovery page differs.",
+      "importance": 3,
+      "lifecycle": "active",
+      "topics": [],
+      "applies_to": [],
+      "source_paths": [],
+      "last_verified": null,
+      "review_after": null,
+      "type": "library-reference",
+      "status": "current",
+      "path": "docs/reference/external/garage-2-6-metadata-snapshots-layout-and-restore.md",
+      "tags": [
+        "reference",
+        "external",
+        "garage",
+        "lmdb",
+        "sqlite",
+        "backup",
+        "restore"
+      ],
+      "component": null,
+      "technology": "Garage (S3-compatible object store), its metadata database (LMDB through heed, or SQLite)",
+      "priority": null,
+      "milestone": null,
+      "source": "https://github.com/deuxfleurs-org/garage/tree/main-v2/src/db",
+      "version": "Garage v2.6.0 (source read on the main-v2 branch; tag v2.6.0 not read)",
+      "headings": [
+        "Garage 2.6 metadata snapshots: layout and restore",
+        "Purpose",
+        "Usage in this project",
+        "Key APIs",
+        "Gotchas",
+        "Verification"
+      ],
+      "relations": {
+        "related_implementations": [
+          "scripts/garage-restore.py",
+          "ansible/playbooks/restore-exercise-garage.yml"
+        ]
+      },
+      "backrefs": []
+    },
+    {
       "id": "REF-garage-v2-admin-api",
       "title": "Garage v2 admin API",
       "summary": "Garage v2.6.0 admin API v2 endpoints, auth, layout, buckets, keys, metrics and health as TASK-068 uses them; the TrueNAS catalog app's configuration",
@@ -26803,6 +26848,7 @@
     ],
     "library-reference": [
       "REF-cilium-1-20-5-hubble-metrics-with-source-and-destination-con",
+      "REF-garage-2-6-metadata-snapshots-layout-and-restore",
       "REF-grafana-13-node-graph-and-sql-expressions-for-topology",
       "REF-grafana-business-charts-7-3-0-on-grafana-13-3-1",
       "REF-grafana-kiosk-1-0-14-cage-0-2-0-and-chromium-156-for-an-unat",
@@ -27138,6 +27184,7 @@
       "GUIDE-postgresql-backups",
       "GUIDE-proxmox-backup-server-on-truenas-install-configure-register",
       "M023",
+      "REF-garage-2-6-metadata-snapshots-layout-and-restore",
       "REF-pgbackrest-2-60-s3-repository-on-garage-encryption-and-patro",
       "REF-proxmox-backup-server-4-2-unattended-installation-proxmox-ba",
       "REF-truenas-25-10-periodic-snapshot-and-replication-tasks",
@@ -27385,6 +27432,7 @@
       "REF-forgejo-actions-17-runs-jobs-and-runner-queues-for-ci-metric",
       "REF-forgejo-runner-13-0-0-configuration-capacity-timeouts-contai",
       "REF-freebsd-syslogd-forward-length-and-pfsense-syslog-ng-package",
+      "REF-garage-2-6-metadata-snapshots-layout-and-restore",
       "REF-garage-v2-admin-api",
       "REF-garage-web-admin-0-2-2-behind-forward-authentication",
       "REF-grafana-13-3-1-playlist-resource-api-and-service-accounts",
@@ -27460,6 +27508,7 @@
       "GUIDE-openproject",
       "GUIDE-penpot",
       "GUIDE-postgresql-backups",
+      "REF-garage-2-6-metadata-snapshots-layout-and-restore",
       "REF-garage-v2-admin-api",
       "REF-garage-web-admin-0-2-2-behind-forward-authentication",
       "REF-openproject-18-0-1-helm-chart-15-0-0-external-postgresql-gar",
@@ -27713,6 +27762,9 @@
     "legacy": [
       "ADR-007",
       "INV-legacy-inventory"
+    ],
+    "lmdb": [
+      "REF-garage-2-6-metadata-snapshots-layout-and-restore"
     ],
     "logging": [
       "GUIDE-tracing-a-failed-request",
@@ -28241,6 +28293,7 @@
       "REF-forgejo-actions-17-runs-jobs-and-runner-queues-for-ci-metric",
       "REF-forgejo-runner-13-0-0-configuration-capacity-timeouts-contai",
       "REF-freebsd-syslogd-forward-length-and-pfsense-syslog-ng-package",
+      "REF-garage-2-6-metadata-snapshots-layout-and-restore",
       "REF-garage-v2-admin-api",
       "REF-garage-web-admin-0-2-2-behind-forward-authentication",
       "REF-grafana-13-3-1-playlist-resource-api-and-service-accounts",
@@ -28309,6 +28362,9 @@
     ],
     "resilience": [
       "INV-pve-core-outage-of-2026-12-07-resilience-assessment"
+    ],
+    "restore": [
+      "REF-garage-2-6-metadata-snapshots-layout-and-restore"
     ],
     "retention": [
       "REF-claude-code-2-1-335-cleanupperioddays-and-what-bounds-a-work"
@@ -28427,6 +28483,9 @@
     "sops": [
       "ADR-004",
       "TASK-011"
+    ],
+    "sqlite": [
+      "REF-garage-2-6-metadata-snapshots-layout-and-restore"
     ],
     "sso": [
       "ADR-017",

@@ -6,7 +6,7 @@ type: guide
 status: current
 importance: 3
 created: 2026-12-04
-updated: 2026-12-22
+updated: 2026-12-23
 tags: [guide, garage, s3, truenas, data-services]
 topics: [garage, s3, object-storage, truenas, buckets, backup]
 source_paths: [services/truenas/apps/garage.yaml, services/truenas/storage.yaml, scripts/garage-restore.py, ansible/playbooks/restore-exercise-garage.yml, tests/garage-restore.py, services/truenas/schemas/garage-1.3.0.json, scripts/truenas-apps.py, services/garage/buckets.yaml, scripts/garage-buckets.py, scripts/garage-selftest.py, tests/garage.py, tests/truenas.py, ansible/vars/edge.yml, ansible/roles/edge_proxy/templates/sites.yml.j2, services/authentik/blueprints/homelab-garage.yaml, scripts/sso-check.py, tests/edge.py, services/observability/alerts.yml, services/observability/infrastructure.alloy]
@@ -649,8 +649,13 @@ step's output on the work package.
   Rolling the whole of `fast-pool/garage` back brings **every** bucket back and is the operator's decision. Before it,
   follow "Before a rollback" above, or the replica loses its newer copies.
 - **Corrupted metadata** (after a power cut): stop the app; in `/mnt/fast-pool/garage/meta` move `db.lmdb` to
-  `db.lmdb.bak`; copy the newest complete directory of `/mnt/fast-pool/garage/metadata-snapshots` to `db.lmdb`
-  (`scripts/garage-restore.py pick-metadata <that directory> lmdb` names it, run as uid 568); start the app;
+  `db.lmdb.bak`. A snapshot of Garage 2.6 is a directory named by its UTC time holding **one file**, `db.lmdb` (a
+  compacted copy of the database), while the live `db.lmdb` is a directory with `data.mdb` inside. So, as uid 568:
+  `mkdir db.lmdb`, then copy `/mnt/fast-pool/garage/metadata-snapshots/<time>/db.lmdb` to `db.lmdb/data.mdb`
+  (`scripts/garage-restore.py pick-metadata /mnt/fast-pool/garage/metadata-snapshots lmdb` names the newest complete
+  `<time>`). Garage's recovery page shows `cp -r snapshots/<time> db.lmdb`, which does not fit what 2.6 writes: it
+  would give `db.lmdb/db.lmdb`, not the `data.mdb` Garage opens
+  ([reference](../reference/external/garage-2-6-metadata-snapshots-layout-and-restore.md)). Start the app;
   in its shell `garage repair -a --yes tables`. Objects written after that snapshot are lost (one node: nothing to
   resync from). Then `make garage-selftest`. An extra snapshot on demand, before an upgrade or a repair (with
   `GARAGE_ADMIN_TOKEN` from `/garage` in the environment; it prints a JSON object whose `error` map is empty):
