@@ -16303,8 +16303,8 @@
       "technology": "Proxmox VE storage layer (libpve-storage-perl), pvestatd, Linux NFS client",
       "priority": null,
       "milestone": null,
-      "source": "the source files listed below (git.proxmox.com blob_plain of HEAD) and nfs(5), read on 2026-12-23; nothing observed on the cluster",
-      "version": "libpve-storage-perl 9.1.26, libpve-common-perl 9.2.16, pve-manager 9.3.1, qemu-server 9.2.26 (heads of git.proxmox.com on 2026-12-23, not the installed packages); nfs(5) of man7.org; the cluster reports Proxmox VE 9.3.1 (pveversion read live on 2026-12-13, docs/investigations/data/capacity-2026-12-13/nodes.json); the installed libpve-storage-perl was not read",
+      "source": "the source files listed below (git.proxmox.com blob_plain of HEAD) and nfs(5), read on 2026-12-22; nothing observed on the cluster",
+      "version": "libpve-storage-perl 9.1.26, libpve-common-perl 9.2.16, pve-manager 9.3.1, qemu-server 9.2.26 (heads of git.proxmox.com on 2026-12-22, not the installed packages); nfs(5) of man7.org; the cluster reports Proxmox VE 9.3.1 (pveversion read live on 2026-12-13, docs/investigations/data/capacity-2026-12-13/nodes.json); the installed libpve-storage-perl was not read",
       "headings": [
         "Proxmox VE 9: an NFS storage whose server stops answering",
         "Purpose",

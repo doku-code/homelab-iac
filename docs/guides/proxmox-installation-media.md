@@ -6,7 +6,7 @@ type: guide
 status: current
 importance: 3
 created: 2026-12-04
-updated: 2026-12-23
+updated: 2026-12-22
 tags: [guide, proxmox, storage, truenas]
 related: [TASK-067, TASK-065, TASK-083, ADR-012, ADR-021, GUIDE-truenas-metrics-alerts-and-apps-as-files, REF-bpg-proxmox-0-112-shared-nfs-storage-and-download-file, REF-proxmox-ve-9-nfs-storage-with-an-unresponsive-server]
 source_paths: [terraform/stacks/pve-media-storage, terraform/stacks/pve-media, terraform/modules/media-datastore, scripts/pve-media-storage.py, scripts/tofu-plan-policy.py, scripts/media-audit.py, scripts/haos-image.sh, scripts/disposable-vm.py]
@@ -331,7 +331,7 @@ mount. Collectors that read filesystem statistics can stall on `/mnt/pve/media`:
 ### Mitigations (#763; investigation, nothing changed)
 
 Where a stall blocks, from Proxmox's source ([reference](../reference/external/proxmox-ve-9-nfs-storage-with-an-unresponsive-server.md)),
-**read at the upstream head of git.proxmox.com on 2026-12-23, not verified against the installed version**. The
+**read at the upstream head of git.proxmox.com on 2026-12-22, not verified against the installed version**. The
 cluster reports Proxmox VE 9.3.1 on all five nodes (`pveversion`, read live on 2026-12-13:
 `docs/investigations/data/capacity-2026-12-13/nodes.json` and the
 [performance audit](../investigations/performance-audit-baseline-and-cilium-adoption-plan-2026-12.md); the

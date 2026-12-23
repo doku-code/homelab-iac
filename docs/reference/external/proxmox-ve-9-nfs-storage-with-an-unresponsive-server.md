@@ -6,12 +6,12 @@ type: api-reference
 status: current
 importance: 3
 technology: Proxmox VE storage layer (libpve-storage-perl), pvestatd, Linux NFS client
-version: libpve-storage-perl 9.1.26, libpve-common-perl 9.2.16, pve-manager 9.3.1, qemu-server 9.2.26 (heads of git.proxmox.com on 2026-12-23, not the installed packages); nfs(5) of man7.org; the cluster reports Proxmox VE 9.3.1 (pveversion read live on 2026-12-13, docs/investigations/data/capacity-2026-12-13/nodes.json); the installed libpve-storage-perl was not read
-source: the source files listed below (git.proxmox.com blob_plain of HEAD) and nfs(5), read on 2026-12-23; nothing observed on the cluster
+version: libpve-storage-perl 9.1.26, libpve-common-perl 9.2.16, pve-manager 9.3.1, qemu-server 9.2.26 (heads of git.proxmox.com on 2026-12-22, not the installed packages); nfs(5) of man7.org; the cluster reports Proxmox VE 9.3.1 (pveversion read live on 2026-12-13, docs/investigations/data/capacity-2026-12-13/nodes.json); the installed libpve-storage-perl was not read
+source: the source files listed below (git.proxmox.com blob_plain of HEAD) and nfs(5), read on 2026-12-22; nothing observed on the cluster
 source_authority: official
-verified: 2026-12-23
-created: 2026-12-23
-updated: 2026-12-23
+verified: 2026-12-22
+created: 2026-12-22
+updated: 2026-12-22
 tags: [reference, external, proxmox, storage, nfs]
 related: [REF-bpg-proxmox-0-112-shared-nfs-storage-and-download-file, GUIDE-proxmox-installation-media]
 related_tasks: []
@@ -23,7 +23,7 @@ related_implementations: []
 ## Purpose
 
 What the Proxmox storage layer does with a `hard` NFS storage when the server is unreachable or stalls, read in the
-source (#763). Read on 2026-12-23 at the head of each repository (git.proxmox.com, `blob_plain` of `HEAD`):
+source (#763). Read on 2026-12-22 at the head of each repository (git.proxmox.com, `blob_plain` of `HEAD`):
 
 | Package (Debian changelog's head) | Files |
 |---|---|
