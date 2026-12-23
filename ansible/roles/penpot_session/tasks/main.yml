@@ -96,6 +96,7 @@
     - { path: "{{ penpot_session_lib }}", mode: "0755" }
     - { path: "{{ penpot_session_etc }}", mode: "0755" }
     - { path: "{{ penpot_session_credstore }}", mode: "0700" }
+    - { path: "{{ penpot_session_metrics_directory }}", mode: "0755" }
 
 - name: Install the supervisor
   ansible.builtin.copy:
@@ -104,7 +105,7 @@
     owner: root
     group: root
     mode: "0644"
-  loop: [core.mjs, supervisor.mjs, viewer.mjs]
+  loop: [core.mjs, supervisor.mjs, viewer.mjs, penpot-session-metrics.py]
 
 - name: Install the command consumers use
   ansible.builtin.copy:
@@ -132,7 +133,7 @@
     owner: root
     group: root
     mode: "0644"
-  loop: [penpotsessions.slice, penpot-session@.service, penpot-session@.socket]
+  loop: [penpotsessions.slice, penpot-session@.service, penpot-session@.socket, penpot-session-metrics.service, penpot-session-metrics.timer]
   register: penpot_session_units
 
 - name: Create each session's drop-in directory
@@ -193,6 +194,14 @@
   ansible.builtin.systemd_service:
     daemon_reload: true
   when: not ansible_check_mode and (penpot_session_units.changed or penpot_session_limits.changed)
+
+# The monitoring (#762): every minute, whatever runs; a stopped or never started session is healthy.
+- name: Collect the sessions' metrics every minute
+  ansible.builtin.systemd_service:
+    name: penpot-session-metrics.timer
+    state: started
+    enabled: true
+  when: not ansible_check_mode
 
 - name: Store the identities' credentials
   ansible.builtin.import_tasks: credentials.yml

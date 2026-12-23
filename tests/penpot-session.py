@@ -17,6 +17,9 @@ browser, no Penpot, no credential. `make penpot-sessions-check` runs it after th
   (tests/fixtures/penpot-session/viewer-check.mjs) against a stand-in page served by Playwright's routing, no listener,
   when Playwright and its Chromium are installed (agent-compute-01);
 - the CLI against a fake session socket: requests, answers, exit statuses, refusals before anything is sent;
+- the monitoring (#762): penpot-session-metrics against a fake systemctl, state and cgroup tree (an idle session, a
+  running one, a failed one, missing credentials, a snapshot that is not what it should be), its units, the textfile
+  directory Alloy reads; the alerts themselves in tests/observability.py;
 - the playbook, the Make targets' guards and the validation step in CI.
 """
 import contextlib
@@ -428,6 +431,134 @@ def test_cli():
                 assert out.returncode == 3 and "not a consumer of 'locked' (group penpot-use-locked)" in out.stderr, out
 
 
+METRICS = ROLE / "files/penpot-session-metrics.py"
+
+
+def prom(text):
+    """{(name, frozenset(labels)): value} of a textfile."""
+    found = {}
+    for line in text.splitlines():
+        if not line or line.startswith("#"):
+            continue
+        match = re.fullmatch(r'([a-z_]+)(?:\{([^}]*)\})? (\S+)', line)
+        assert match, line
+        labels = frozenset(re.findall(r'(\w+)="([^"]*)"', match.group(2) or ""))
+        found[(match.group(1), labels)] = float(match.group(3))
+    return found
+
+
+def test_metrics_reader():
+    with tempfile.TemporaryDirectory() as directory:
+        base = Path(directory)
+        etc, state, creds, cgroup = base / "etc", base / "state", base / "creds", base / "cgroup"
+        for d in (etc, state, creds, cgroup):
+            d.mkdir()
+        # Four sessions: idle (stopped, its counters from earlier runs), running (two tabs, one leased, the viewer),
+        # failed (its start limit), and one whose credentials are missing and that never ran.
+        for key in ("idle", "running", "broken", "new-one"):
+            (etc / f"{key}.json").write_text("{}")
+        (etc / "Bad Key.json").write_text("{}")
+        for key in ("idle", "running", "broken"):
+            for name in ("email", "password", "mcp-key"):
+                (creds / f"penpot-session-{key}.{name}").write_text("ciphertext")
+        (creds / "penpot-session-new-one.email").write_text("ciphertext")
+        snapshot = {"browser": True, "tabs": 2, "ready": 2, "leases": 1, "viewer": True, "signinRefused": 1, "startFailures": 2,
+                    "repairFailures": 3, "browserLost": 4, "lastReady": 1_766_000_000_000,
+                    "readinessFailures": {"starting": 0, "signing-in": 1, "opening": 0, "connecting": 5, "verifying": 0}}
+        for key in ("idle", "running"):
+            (state / key).mkdir()
+            (state / key / "metrics.json").write_text(json.dumps(snapshot))
+        (state / "broken").mkdir()
+        (state / "broken" / "metrics.json").write_text(json.dumps({"tabs": "9", "leases": -1, "browser": "yes", "signinRefused": 1.5,
+                                                                    "readinessFailures": {"opening": 2, "file-id": 7}, "secret": "x"}))
+        for name, current in (("penpotsessions.slice", 1_500_000_000), ("dokulab.slice", 2_000_000_000), ("user.slice", 900_000_000)):
+            (cgroup / name).mkdir()
+            (cgroup / name / "memory.current").write_text(f"{current}\n")
+            (cgroup / name / "memory.swap.current").write_text("4096\n")
+        (cgroup / "user.slice" / "memory.peak").write_text("1200000000\n")
+        answers = {
+            "idle": ("inactive", "dead", "success", "0", "[not set]", "2415919104", "2952790016", "[not set]", "active"),
+            "running": ("active", "running", "success", "1", "1610612736", "2415919104", "2952790016", "41000000000", "active"),
+            "broken": ("failed", "failed", "start-limit-hit", "5", "[not set]", "2415919104", "2952790016", "[not set]", "active"),
+            "new-one": ("inactive", "dead", "success", "0", "[not set]", "2415919104", "infinity", "[not set]", "inactive"),
+        }
+        blocks = []
+        for key, (active, sub, result, restarts, memory, high, mx, cpu, sock) in answers.items():
+            blocks.append(f"Id=penpot-session@{key}.service\nActiveState={active}\nSubState={sub}\nResult={result}\nNRestarts={restarts}\n"
+                          f"MemoryCurrent={memory}\nMemoryHigh={high}\nMemoryMax={mx}\nCPUUsageNSec={cpu}")
+            blocks.append(f"Id=penpot-session@{key}.socket\nActiveState={sock}\nSubState=listening\nResult=success\nNRestarts=[not set]\n"
+                          "MemoryCurrent=[not set]\nMemoryHigh=infinity\nMemoryMax=infinity\nCPUUsageNSec=[not set]")
+        (base / "show.txt").write_text("\n\n".join(blocks) + "\n")
+        fake = base / "systemctl"
+        fake.write_text(f'#!/bin/sh\nprintf "%s\\n" "$*" >> "{base}/calls"\ncat "{base}/show.txt"\n')
+        fake.chmod(0o755)
+        out = base / "out" / "penpot_sessions.prom"
+        env = {**os.environ, "PENPOT_SESSION_ETC": str(etc), "PENPOT_SESSION_STATE": str(state), "PENPOT_SESSION_CREDSTORE": str(creds),
+               "PENPOT_SESSION_CGROUP": str(cgroup), "PENPOT_SESSION_METRICS": str(out), "PENPOT_SESSION_SYSTEMCTL": str(fake)}
+        result = subprocess.run([sys.executable, str(METRICS)], env=env, capture_output=True, text=True, timeout=30)
+        assert result.returncode == 0 and not result.stdout and not result.stderr, result
+        text = out.read_text()
+        assert out.stat().st_mode & 0o777 == 0o644 and not list(out.parent.glob(".*"))
+        m = prom(text)
+        calls = (base / "calls").read_text().split()
+        assert calls[:2] == ["show", "--property=Id,ActiveState,SubState,Result,NRestarts,MemoryCurrent,MemoryHigh,MemoryMax,CPUUsageNSec"]
+        assert "penpot-session@Bad Key.service" not in " ".join(calls) and "Bad" not in text
+
+        def v(name, **labels):
+            return m.get((name, frozenset(labels.items())))
+        # idle: stopped, its counters kept, no live figure
+        assert (v("penpot_session_unit_active", session="idle"), v("penpot_session_browser_running", session="idle"),
+                v("penpot_session_tabs", session="idle"), v("penpot_session_leases", session="idle"),
+                v("penpot_session_memory_bytes", session="idle"), v("penpot_session_unit_failed", session="idle")) == (0, 0, 0, 0, 0, 0)
+        assert v("penpot_session_readiness_failures_total", session="idle", step="connecting") == 5
+        # running: the snapshot's live figures, systemd's memory, limits and CPU
+        assert (v("penpot_session_unit_active", session="running"), v("penpot_session_browser_running", session="running"),
+                v("penpot_session_tabs", session="running"), v("penpot_session_tabs_ready", session="running"),
+                v("penpot_session_leases", session="running"), v("penpot_session_viewer_open", session="running")) == (1, 1, 2, 2, 1, 1)
+        assert v("penpot_session_memory_bytes", session="running") == 1610612736 and v("penpot_session_memory_max_bytes", session="running") == 2952790016
+        assert v("penpot_session_cpu_seconds_total", session="running") == 41.0 and v("penpot_session_unit_restarts_total", session="running") == 1
+        assert v("penpot_session_last_ready_timestamp_seconds", session="running") == 1_766_000_000
+        for name, value in (("signin_refused", 1), ("start_failures", 2), ("repair_failures", 3), ("browser_lost", 4)):
+            assert v(f"penpot_session_{name}_total", session="running") == value, name
+        # broken: failed at its start limit; its snapshot's wrong types count as nothing, its unknown keys are dropped
+        assert v("penpot_session_unit_failed", session="broken") == 1 and v("penpot_session_start_limit_hit", session="broken") == 1
+        assert v("penpot_session_readiness_failures_total", session="broken", step="opening") == 2
+        assert v("penpot_session_signin_refused_total", session="broken") == 0 and v("penpot_session_last_ready_timestamp_seconds", session="broken") is None
+        assert "file-id" not in text and "secret" not in text
+        # new-one: one credential of three, its socket closed, never ran (no counter, no limit of infinity)
+        assert v("penpot_session_credentials_present", session="new-one") == 1 and v("penpot_session_socket_listening", session="new-one") == 0
+        assert v("penpot_session_readiness_failures_total", session="new-one", step="opening") is None
+        assert v("penpot_session_memory_max_bytes", session="new-one") is None and v("penpot_session_credentials_present", session="idle") == 3
+        # the slices; the reader's own health
+        assert v("penpot_session_host_slice_memory_bytes", slice="dokulab.slice") == 2_000_000_000
+        assert v("penpot_session_host_slice_memory_peak_bytes", slice="user.slice") == 1_200_000_000
+        assert v("penpot_session_host_slice_memory_bytes", slice="system.slice") is None
+        assert v("penpot_session_metrics_success") == 1 and v("penpot_session_metrics_timestamp_seconds") > 1_700_000_000
+        labels = {k for (_, ls) in m for k, _ in ls}
+        assert labels == {"session", "step", "slice"}, labels
+        assert all(f"# TYPE {name} " in text for name, _ in m), "every series announced"
+        # systemctl failing: the registered sessions and the failure are still reported
+        fake.write_text("#!/bin/sh\nexit 1\n")
+        subprocess.run([sys.executable, str(METRICS)], env=env, check=True, timeout=30)
+        m = prom(out.read_text())
+        assert m[("penpot_session_metrics_success", frozenset())] == 0 and m[("penpot_session_registered", frozenset({("session", "idle")}))] == 1
+    service = directives(render("penpot-session-metrics.service.j2"))
+    assert service["ExecStart"] == ["/usr/bin/python3 /usr/local/lib/penpot-session/penpot-session-metrics.py"]
+    assert service["ReadWritePaths"] == ["/var/lib/penpot-session-metrics"] and service["ProtectSystem"] == ["strict"]
+    assert service["PrivateNetwork"] == ["yes"] and service["Type"] == ["oneshot"]
+    timer = directives(render("penpot-session-metrics.timer.j2"))
+    assert timer["OnUnitActiveSec"] == ["1min"]
+    # Alloy reads the directory the reader writes, on agent-compute-01 only.
+    alloy = (ROOT / "ansible/roles/alloy_agent/defaults/main.yml").read_text()
+    directory = load(ROLE / "defaults/main.yml")["penpot_session_metrics_directory"]
+    assert f"('{directory}' if 'agent_compute' in group_names else '')" in alloy
+    main = yaml.safe_load((ROLE / "tasks/main.yml").read_text())
+    assert next(t for t in main if t["name"] == "Collect the sessions' metrics every minute")["ansible.builtin.systemd_service"]["name"] == "penpot-session-metrics.timer"
+    supervisor = (ROLE / "files/supervisor.mjs").read_text()
+    assert 'join(state, "metrics.json")' in supervisor and "counters: previousCounters()" in supervisor
+    assert supervisor.count("writeMetrics();") >= 4, "after a command, at each tick, at start and when leaving"
+
+
 def make(*args):
     env = {k: v for k, v in os.environ.items() if not k.startswith(("PENPOT_", "MGMT_", "INFISICAL_", "PROXMOX_"))}
     return reaper.run(["make", "--no-print-directory", *args], cwd=ROOT, capture_output=True, text=True, env=env, timeout=60)
@@ -460,7 +591,7 @@ def test_playbook_make_and_ci():
 
 def main():
     tests = [test_registry, test_role_reuses_the_browser, test_units, test_viewer_text, test_supervisor_text, test_core_under_node,
-             test_cli, test_playbook_make_and_ci]
+             test_cli, test_metrics_reader, test_playbook_make_and_ci]
     for test in tests:
         test()
     print(f"penpot-session: {len(tests)} tests passed")

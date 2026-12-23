@@ -5920,6 +5920,7 @@
         "Other gaps read during the review",
         "Collection and deployment",
         "The workstation's agent (TASK-120)",
+        "The Penpot design sessions (#762)",
         "Safe delivery test",
         "1. The rule is loaded.                                                       expected: 1",
         "2. A counter at 0, then at 1 a minute later.                                 expected: 204, then 204",
@@ -8390,6 +8391,7 @@
       "source_paths": [
         "ansible/vars/penpot-sessions.yml",
         "ansible/roles/penpot_session",
+        "services/observability/alerts.yml",
         "ansible/playbooks/configure-penpot-sessions.yml",
         "scripts/penpot-session",
         "scripts/penpot-session-validate.py",
@@ -8426,6 +8428,7 @@
         "Safety rules",
         "Lifecycle",
         "Limits and resources",
+        "Monitoring",
         "Isolation, and what it does not give",
         "The lead's steps",
         "Adding a project",
@@ -8442,6 +8445,7 @@
         "source_paths": [
           "ansible/vars/penpot-sessions.yml",
           "ansible/roles/penpot_session",
+          "services/observability/alerts.yml",
           "ansible/playbooks/configure-penpot-sessions.yml",
           "scripts/penpot-session",
           "scripts/penpot-session-validate.py",

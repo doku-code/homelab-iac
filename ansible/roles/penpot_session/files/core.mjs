@@ -171,6 +171,24 @@ export function viewArguments(r) {
   return { action };
 }
 
+// The session's counters for its monitoring (#762, penpot-session-metrics): cumulative, kept by the supervisor in its
+// state directory across restarts and idle stops, so that a counter only ever rises. Steps are the readiness
+// sequence's; nothing here names a file, a session id or an address.
+export const READINESS_STEPS = ["starting", "signing-in", "opening", "connecting", "verifying"];
+export function restoreCounters(raw) {
+  const count = (v) => (Number.isSafeInteger(v) && v >= 0 ? v : 0);
+  const r = raw && typeof raw === "object" ? raw : {};
+  const steps = r.readinessFailures && typeof r.readinessFailures === "object" ? r.readinessFailures : {};
+  return {
+    readinessFailures: Object.fromEntries(READINESS_STEPS.map((s) => [s, count(steps[s])])),
+    signinRefused: count(r.signinRefused),
+    startFailures: count(r.startFailures),
+    repairFailures: count(r.repairFailures),
+    browserLost: count(r.browserLost),
+    lastReady: count(r.lastReady), // milliseconds since the epoch, 0: never
+  };
+}
+
 export class Refusal extends Error {}
 // A reason written by this program, safe to show a consumer and to log. Nothing else is ever passed on: the text of a
 // driver's error (Playwright's call log can list request headers, the session cookie among them) or of a server's
@@ -282,8 +300,9 @@ export const IDENTITY_CODE =
   "file: penpot.currentFile ? penpot.currentFile.id : null}});";
 
 export class Session {
-  constructor({ config, driver, now = () => Date.now(), token = () => randomBytes(16).toString("hex"), log = () => {}, refuseAll = null }) {
+  constructor({ config, driver, now = () => Date.now(), token = () => randomBytes(16).toString("hex"), log = () => {}, refuseAll = null, counters = null }) {
     this.config = checkConfig(config);
+    this.counters = restoreCounters(counters);
     this.driver = driver;
     this.now = now;
     this.token = token;
@@ -358,7 +377,10 @@ export class Session {
       this.changed();
     }
     await this.ready(tab);
-    if (tab.state !== "ready") return { ok: false, ...this.view(tab), error: `not ready: ${tab.error}` };
+    if (tab.state !== "ready") {
+      this.counters.startFailures += 1;
+      return { ok: false, ...this.view(tab), error: `not ready: ${tab.error}` };
+    }
     return { ok: true, reused: false, ...this.view(tab) };
   }
 
@@ -385,8 +407,11 @@ export class Session {
       tab.sessionId = sessionId;
       tab.announced = { status: "connected", sessionId, at: this.now() };
       tab.state = "ready";
+      this.counters.lastReady = this.now();
       this.log(`ready: file ${tab.file}`);
     } catch (error) {
+      if (READINESS_STEPS.includes(tab.state)) this.counters.readinessFailures[tab.state] += 1;
+      if (tab.state === "signing-in" && error instanceof Reason && error.message.startsWith("sign-in refused")) this.counters.signinRefused += 1;
       tab.error = reason(tab.state, error);
       tab.state = "failed";
       this.log(`not ready: file ${tab.file}: ${tab.error}`);
@@ -647,7 +672,23 @@ export class Session {
     }
     this.viewer = null;
     this.browser = false;
+    this.counters.browserLost += 1;
     this.exitCode = 1;
+  }
+
+  // What the supervisor writes for penpot-session-metrics: the live state and the counters, numbers only.
+  metrics() {
+    this.expireLeases();
+    const tabs = [...this.tabs.values()];
+    return {
+      at: this.now(),
+      browser: this.browser,
+      tabs: tabs.length,
+      ready: tabs.filter((t) => t.state === "ready").length,
+      leases: tabs.filter((t) => t.lease).length,
+      viewer: Boolean(this.viewer),
+      ...restoreCounters(this.counters),
+    };
   }
 
   // Called periodically: leases expire, a tab whose plugin stopped reporting "connected" is repaired, a stale tab is
@@ -663,7 +704,13 @@ export class Session {
       }
     }
     const repair = [...this.tabs.values()].filter((t) => t.state === "stale");
-    for (const tab of repair) await this.serialized(() => (tab.state === "stale" && this.exitCode === null ? this.ready(tab) : null));
+    for (const tab of repair) {
+      await this.serialized(async () => {
+        if (tab.state !== "stale" || this.exitCode !== null) return;
+        await this.ready(tab);
+        if (tab.state !== "ready") this.counters.repairFailures += 1; // a reconnect that failed
+      });
+    }
     // Decided inside the serialized section, with the clock and the leases as they are then (review S1): a connect
     // queued behind a repair has run by now, with its lease and its activity.
     const idle = await this.serialized(async () => {

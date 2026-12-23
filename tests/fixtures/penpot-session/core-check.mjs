@@ -10,7 +10,7 @@ import { pathToFileURL } from "node:url";
 const core = await import(pathToFileURL(process.argv[2]).href);
 const { Session, otherSessions, mcpMessage, identityFrom, checkConfig, lineHandler, MAX_LINE, STALE_MS, EMPTY_IDLE_MS, Gone,
   pluginReport, restorePlan, viewerUrl, isViewerUrl, viewerIndex, layoutReport, errorReport, screenshotPlan, VIEWPORTS,
-  SCREENSHOT_KEEP, SCREENSHOT_MAX_BYTES } = core;
+  SCREENSHOT_KEEP, SCREENSHOT_MAX_BYTES, restoreCounters, Reason } = core;
 // What a Playwright error can carry in its call log (review B1): never shown to a consumer, never logged.
 const COOKIE = "Cookie: auth-token=SECRET-SESSION-COOKIE";
 
@@ -700,6 +700,43 @@ await check("viewer: reports filtered (layout ids and boxes, errors one safe lin
   assert.equal(errors.errors[4].text.length, 200);
   assert.equal(errors.dropped, 2 + 65 - 50);
   assert.deepEqual(Object.keys(VIEWPORTS), ["desktop", "tablet", "phone"]);
+});
+
+await check("monitoring counters: by step, sign-in refused, start and reconnect failures, browser lost, last ready (#762)", async () => {
+  const { session, driver, clock } = make({}, );
+  await session.handle({ op: "start", file: A });
+  assert.equal(session.counters.lastReady, clock.t);
+  driver.signIn = async () => { throw new Reason("sign-in refused: HTTP 400"); };
+  assert.equal((await session.handle({ op: "start", file: B })).ok, false);
+  assert.deepEqual([session.counters.readinessFailures["signing-in"], session.counters.signinRefused, session.counters.startFailures], [1, 1, 1]);
+  driver.signIn = async () => PROFILE;
+  driver.failConnect = true;
+  session.event(A, "reloaded");
+  await session.tick();
+  assert.deepEqual([session.counters.readinessFailures.connecting, session.counters.repairFailures, session.counters.startFailures], [1, 1, 1]);
+  session.browserLost();
+  const m = session.metrics();
+  assert.deepEqual(Object.keys(m).sort(), ["at", "browser", "browserLost", "lastReady", "leases", "readinessFailures", "ready",
+    "repairFailures", "signinRefused", "startFailures", "tabs", "viewer"]);
+  assert.equal(m.browserLost, 1);
+  assert.equal(m.browser, false);
+  assert.ok(!JSON.stringify(m).includes(A), "no file id");
+});
+
+await check("monitoring counters carry over a restart and refuse what is not a count", async () => {
+  const carried = make({}).session.metrics();
+  carried.readinessFailures.opening = 7;
+  carried.signinRefused = 2;
+  const { session } = (() => {
+    const clock = { t: 5 };
+    return { session: new Session({ config: CONFIG, driver: new FakeDriver(), now: () => clock.t, counters: JSON.parse(JSON.stringify(carried)) }) };
+  })();
+  assert.equal(session.counters.readinessFailures.opening, 7);
+  assert.equal(session.counters.signinRefused, 2);
+  assert.deepEqual(restoreCounters({ signinRefused: -1, startFailures: "3", repairFailures: 1.5, browserLost: 2 ** 60,
+    readinessFailures: { opening: 2, "file-id": 9 } }), { readinessFailures: { starting: 0, "signing-in": 0, opening: 2, connecting: 0, verifying: 0 },
+    signinRefused: 0, startFailures: 0, repairFailures: 0, browserLost: 0, lastReady: 0 });
+  assert.deepEqual(restoreCounters(null).readinessFailures.verifying, 0);
 });
 
 console.log(`core: ${count} checks passed`);

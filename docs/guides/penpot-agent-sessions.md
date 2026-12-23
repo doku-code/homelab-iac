@@ -9,7 +9,7 @@ created: 2026-12-21
 updated: 2026-12-23
 tags: [guide, penpot, mcp, agent-compute, playwright, systemd]
 topics: [penpot, mcp, design-session, headless-browser, playwright, socket-activation, systemd-credentials, lease, isolation, sign-in-expiry, key-rotation, prototype-viewer]
-source_paths: [ansible/vars/penpot-sessions.yml, ansible/roles/penpot_session, ansible/playbooks/configure-penpot-sessions.yml, scripts/penpot-session, scripts/penpot-session-validate.py, tests/penpot-session.py, tests/fixtures/penpot-session/core-check.mjs, tests/fixtures/penpot-session/viewer-check.mjs]
+source_paths: [ansible/vars/penpot-sessions.yml, ansible/roles/penpot_session, services/observability/alerts.yml, ansible/playbooks/configure-penpot-sessions.yml, scripts/penpot-session, scripts/penpot-session-validate.py, tests/penpot-session.py, tests/fixtures/penpot-session/core-check.mjs, tests/fixtures/penpot-session/viewer-check.mjs]
 related: [GUIDE-penpot-project-onboarding, GUIDE-penpot]
 ---
 
@@ -211,6 +211,37 @@ for a minute: repaired by itself within about 15 s), `failed`, `lost` (the brows
 The numbers are in the registry; `tests/penpot-session.py` checks that the tabs fit the session and the sessions fit
 the slice.
 
+## Monitoring
+
+`penpot-session-metrics` (`ansible/roles/penpot_session/files/penpot-session-metrics.py`) runs as root every minute
+(`penpot-session-metrics.timer`) and writes `/var/lib/penpot-session-metrics/penpot_sessions.prom`, which Alloy's
+textfile collector on agent-compute-01 reads (`alloy_agent_textfile_directory`). A reader, not the supervisor: the
+supervisor runs only while a session is used, so it cannot report a failed unit, a start limit, or missing credentials
+(the unit then never runs). No new service and nothing listening: the existing agent pushes the file's series.
+
+| Series (label `session`, the key; nothing else names a session) | From |
+|---|---|
+| `penpot_session_unit_active`, `_unit_failed`, `_start_limit_hit`, `_socket_listening`, `_unit_restarts_total` | systemd (`systemctl show`) |
+| `penpot_session_memory_bytes`, `_memory_high_bytes`, `_memory_max_bytes`, `_cpu_seconds_total` | the unit's cgroup, through systemd |
+| `penpot_session_credentials_present` (0 to 3) | whether the credential files exist; never their content |
+| `penpot_session_browser_running`, `_tabs`, `_tabs_ready`, `_viewer_open`, `_leases` | the supervisor's snapshot (`/var/lib/penpot-session/<key>/metrics.json`, 0600), counted only while the unit is active |
+| `penpot_session_readiness_failures_total` (label `step`), `_signin_refused_total`, `_start_failures_total`, `_repair_failures_total` (failed reconnects), `_browser_lost_total`, `_last_ready_timestamp_seconds` | the same snapshot; the supervisor carries the counters over its restarts, so they only rise |
+| `penpot_session_host_slice_memory_bytes`, `_peak_bytes`, `_swap_bytes` (label `slice`) | the top-level slices' cgroups: the sessions, the workers (`dokulab.slice`), the lead and other accounts (`user.slice`), the system (for the concurrency recommendation) |
+| `penpot_session_metrics_success`, `_timestamp_seconds` | the reader itself |
+
+Alerts (`services/observability/alerts.yml`, group `penpot-sessions`, all warnings): **PenpotSessionReadinessFailing**
+(three readiness failures in 30 minutes), **PenpotSessionSignInRefused** (one within the hour),
+**PenpotSessionRestartLoop** (the start limit), **PenpotSessionUnitFailed** (failed for 5 minutes, not at the start
+limit), **PenpotSessionMemoryNearLimit** (above 90 % of `MemoryMax` for 10 minutes), **PenpotSessionCredentialsMissing**
+(fewer than three files for 15 minutes), **PenpotSessionMetricsStale** (the file older than 10 minutes). A session
+stopped because it is idle, or never started, fires none of them: its unit is inactive and its counters stay as they
+were (`tests/observability.py` replays both). The dashboard *Virtual machines* has the row **Penpot design sessions
+(agent-compute-01)**.
+
+The lead applies it in this order, so that the rules exist when the series arrive and the directory exists when Alloy
+reads it: `make observability-configure` (the rules, under its usual wrapper), step 1 below (the reader, its timer and
+the directory), `make observability-agent-compute OBSERVABILITY_AGENT_COMPUTE_APPROVED=yes` (the textfile collector).
+
 ## Isolation, and what it does not give
 
 Per project: its own system account (no login shell, no password, no sudo, no Docker group; one supplementary group,
@@ -328,6 +359,8 @@ What a registered project should know:
 | The viewer's Playwright side: the viewport, refusal of any other address before a request, a navigation elsewhere aborted, the application leaving the viewer closing the tab, a popup closed, hover, click on a hotspot, wheel, the layout from element ids, errors by kind, screenshots in a 2750 directory as 0640 files with rotation | **verified** against a stand-in page served by Playwright's routing (no listener), this host's Chromium (`tests/fixtures/penpot-session/viewer-check.mjs`, 10 checks, run by `make penpot-sessions-check` where Playwright is installed), 2026-12-23 |
 | The viewer's route and the element ids it reads (`?screen=viewer`, `data-viewer-section`, `shape-<id>`, `overlay-<id>`) | **documented**: Penpot 2.20.0's source (`routes.cljs`, `router.cljs`, `ui.cljs`, `viewer.cljs`, `shape.cljs`), not run against our Penpot |
 | The viewer against our Penpot (the board and shapes found, interactions followed, the screenshot, the 0711 state directory and the group's access) | **untested** until the live validation's step 8 |
+| The monitoring: the reader's output (idle, running, failed and incomplete sessions, a snapshot of the wrong shape, systemctl failing), its units, the counters in the supervisor (by step, sign-in refused, failed starts and reconnects, browser lost, carried over a restart), the alerts replayed (each fires; none for an idle or never started session), the dashboard generated | **verified offline**: `tests/penpot-session.py`, `core-check.mjs`, `tests/observability.py` |
+| The reader on agent-compute-01 (systemd's property names and values on Ubuntu 26.04, `memory.peak`, Alloy reading the file) | **untested** until the lead applies it |
 | The units, limits, slice and configuration as rendered; the registry's arithmetic | **verified offline**; the rendered units pass `systemd-analyze verify`, exposure 4.3 by `systemd-analyze security --offline` (2026-12-21) |
 | The supervisor under socket activation: refuses without systemd's socket, answers `status`, refusals, `stop`, persists its tabs | **verified** on agent-compute-01 as the worker with `systemd-socket-activate` and synthetic credentials (no browser, no Penpot), 2026-12-21 |
 | The Playwright calls the driver uses (persistent profile with the sandbox on, init script, exposed function, the hello and report, the menu click), on this host's Chromium 160.0.8195.19 | **verified** against a local stand-in page, not Penpot, 2026-12-21 |

@@ -314,8 +314,27 @@ function lastResult() {
   }
 }
 
+// The monitoring's snapshot (#762): penpot-session-metrics (root, a timer) reads it beside systemd's own figures. The
+// counters carry over from the previous run, so that they only ever rise; written whole, 0600 (UMask), numbers only.
+const metricsFile = join(state, "metrics.json");
+function previousCounters() {
+  try {
+    return JSON.parse(readFileSync(metricsFile, "utf8"));
+  } catch {
+    return null;
+  }
+}
+function writeMetrics() {
+  try {
+    writeFileSync(`${metricsFile}.new`, JSON.stringify(session.metrics()), { mode: 0o600 });
+    renameSync(`${metricsFile}.new`, metricsFile);
+  } catch {
+    log("metrics: cannot write the snapshot");
+  }
+}
+
 const driver = new Driver();
-const session = new Session({ config, driver, log, refuseAll: capReached() });
+const session = new Session({ config, driver, log, refuseAll: capReached(), counters: previousCounters() });
 driver.session = session;
 let leaving = false;
 
@@ -327,11 +346,14 @@ async function leave(code) {
   leaving = true;
   server.close(); // first: no command is accepted once the session leaves (review S1)
   await driver.close().catch(() => {});
+  session.browser = false;
+  writeMetrics();
   log(`leaving (${code === 0 ? "stopped" : "browser lost: systemd restarts the session"})`);
   process.exit(code);
 }
 
 const server = createServer(lineHandler(session, () => {
+  writeMetrics();
   if (session.exitCode !== null) setTimeout(() => leave(session.exitCode), 100);
 }));
 server.listen({ fd: 3 });
@@ -344,6 +366,7 @@ setInterval(async () => {
   ticking = true;
   try {
     const outcome = await session.tick();
+    writeMetrics();
     if (outcome !== "ok") log(`tick: ${outcome}`);
     if (session.exitCode !== null) await leave(session.exitCode);
   } catch (error) {
@@ -366,4 +389,5 @@ if (!session.refuseAll) {
 } else {
   log(session.refuseAll);
 }
+writeMetrics();
 log(`listening for commands (session ${config.key})`);
