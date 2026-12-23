@@ -15,9 +15,9 @@ dateCreated: '2026-12-04T00:00:00.000Z'
 
 # Proxmox installation media on the shared storage `media`
 
-> **ID:** GUIDE-proxmox-installation-media · **Type:** guide · **Status:** current · **Updated:** 2026-12-22 · **Source:** Homelab/homelab-iac · commit [19e336e10ab5](https://git.doku-lab.net/Homelab/homelab-iac/src/commit/19e336e10ab5feb566f09de4a6be6759d59af85c/docs/guides/proxmox-installation-media.md) · `docs/guides/proxmox-installation-media.md` · [on main](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/docs/guides/proxmox-installation-media.md)
+> **ID:** GUIDE-proxmox-installation-media · **Type:** guide · **Status:** current · **Updated:** 2026-12-22 · **Source:** Homelab/homelab-iac · commit [2b49c0fb50db](https://git.doku-lab.net/Homelab/homelab-iac/src/commit/2b49c0fb50db8a697ee02eacfe69e2a39c1089db/docs/guides/proxmox-installation-media.md) · `docs/guides/proxmox-installation-media.md` · [on main](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/docs/guides/proxmox-installation-media.md)
 >
-> **Related:** [TASK-067 — Shared Proxmox installation media on TrueNAS NFS: storage on every node, audit and consolidation, consumers](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/tasks/TASK-067-shared-proxmox-installation-media-on-truenas-nfs-storage-on.md) · [TASK-065 — Storage foundation on backup-pool: datasets, zvols and quotas as code, capacity monitoring](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/tasks/TASK-065-storage-foundation-on-backup-pool-datasets-zvols-and-quotas.md) · [TASK-083 — Disposable VM: provisioning waits 15 minutes for a guest agent that Ansible installs later](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/tasks/TASK-083-disposable-vm-provisioning-waits-15-minutes-for-a-guest-agen.md) · [ADR-012: External NVMe-backed Kubernetes storage, TrueNAS for backups, Ceph later](/docs/decisions/adr-012-external-nvme-storage-truenas-backups) · [ADR-021: autonomous engineering program, standing authorization and repository organizations](/docs/decisions/adr-021-autonomous-engineering-program-standing-authorization-approv) · [TrueNAS: metrics, alerts, apps and storage as files](/docs/guides/truenas-metrics-alerts-and-apps-as-files) · [bpg/proxmox 0.112.0: NFS storage, download_file and datastores](/docs/reference/external/bpg-proxmox-0-112-shared-nfs-storage-and-download-file)
+> **Related:** [TASK-067 — Shared Proxmox installation media on TrueNAS NFS: storage on every node, audit and consolidation, consumers](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/tasks/TASK-067-shared-proxmox-installation-media-on-truenas-nfs-storage-on.md) · [TASK-065 — Storage foundation on backup-pool: datasets, zvols and quotas as code, capacity monitoring](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/tasks/TASK-065-storage-foundation-on-backup-pool-datasets-zvols-and-quotas.md) · [TASK-083 — Disposable VM: provisioning waits 15 minutes for a guest agent that Ansible installs later](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/tasks/TASK-083-disposable-vm-provisioning-waits-15-minutes-for-a-guest-agen.md) · [ADR-012: External NVMe-backed Kubernetes storage, TrueNAS for backups, Ceph later](/docs/decisions/adr-012-external-nvme-storage-truenas-backups) · [ADR-021: autonomous engineering program, standing authorization and repository organizations](/docs/decisions/adr-021-autonomous-engineering-program-standing-authorization-approv) · [TrueNAS: metrics, alerts, apps and storage as files](/docs/guides/truenas-metrics-alerts-and-apps-as-files) · [bpg/proxmox 0.112.0: NFS storage, download_file and datastores](/docs/reference/external/bpg-proxmox-0-112-shared-nfs-storage-and-download-file) · [Proxmox VE 9: an NFS storage whose server stops answering](/docs/reference/external/proxmox-ve-9-nfs-storage-with-an-unresponsive-server)
 
 Installation media live once, on the NAS, and every node installs from the same file
 ([TASK-067](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/tasks/TASK-067-shared-proxmox-installation-media-on-truenas-nfs-storage-on.md)). The dataset
@@ -306,7 +306,7 @@ Both:
 Unreachable only: `pvestatd` first checks that the NFS port answers, finds it closed and marks `media` inactive (a
 question mark on that storage); everything else stays green.
 
-Stalled only: the port answers, so `pvestatd` reads the mount, and its `statfs` blocks. `pvestatd` collects all
+Stalled only: the port answers, so `pvestatd` goes on to activate the storage, and its creation of the content directories waits ([Mitigations](#mitigations-763-investigation-nothing-changed)). `pvestatd` collects all
 status in one loop, so on **all five nodes** the node status turns grey in the web interface (every guest and
 storage with a question mark) although the guests run. A node **shutdown or reboot can hang** unmounting the hard
 mount. Collectors that read filesystem statistics can stall on `/mnt/pve/media`: the Alloy agent of the Proxmox hosts
@@ -332,6 +332,90 @@ mount. Collectors that read filesystem statistics can stall on `/mnt/pve/media`:
    **never put `disable` into Git** to make the plan quiet.
 5. After repair, as root: `pvesm set media --delete disable` (Proxmox mounts it again on each node); `make media-audit`
    prints `Definition (media-storage.json): matches` again. Record the incident in the task or an investigation.
+
+### Mitigations (#763; investigation, nothing changed)
+
+Where a stall blocks, from Proxmox's source ([reference](/docs/reference/external/proxmox-ve-9-nfs-storage-with-an-unresponsive-server)),
+**read at the upstream head of git.proxmox.com on 2026-12-22, not verified against the installed version**. The
+cluster reports Proxmox VE 9.3.1 on all five nodes (`pveversion`, read live on 2026-12-13:
+`docs/investigations/data/capacity-2026-12-13/nodes.json` and the
+[performance audit](/docs/investigations/performance-audit-baseline-and-cilium-adoption-plan-2026-12); the
+inventory of 2026-11-16 still says 9.2.28). The installed `libpve-storage-perl` was not read: step 0 of the test
+below compares it. Activation of an NFS
+storage checks the server (an RPC null call, then port 2049), tests the mount point in a forked child with a 2 s
+timeout, then creates the content directories (`template/iso`, `template/cache`, `import`) **in its own process, with
+no timeout** unless the storage has `create-subdirs 0`. pvestatd activates every storage every 10 s, and so does each
+API call that lists a node's storages. A stalled NAS (port open) passes the check, the mount point test passes from
+the attribute cache, and the directory creation waits: pvestatd on all five nodes (grey nodes) and one pvedaemon or
+pveproxy worker per such call (three each). An unreachable NAS fails the check after a bounded wait: up to about 12 s
+per activation (the RPC call's 10 s timeout, then the port's 2 s), in each pvestatd cycle and in each API call that
+lists the node's storages; the storage is then inactive, and nothing waits on the mount. Inferred from the source, not observed: the record of 2026-12-06 (`backup-pool` suspended at 16:07Z, TASK-105)
+notes the pool only, nothing on the nodes.
+
+Unaffected either way (inferred from the source, not observed): backups (vzdump leaves CD-ROM drives out and activates only what it backs up; PBS is its target),
+guests without a `media` volume, other storages' operations (except a listing of all storages in the same call), and a
+rebuild of the recovery-critical guests (DNS, edge, Phase, Vaultwarden, Authentik, PostgreSQL, k3s, observability: each
+root downloads its own cloud image to the node's `local` storage). `media` serves ci-runner-pool, disposable-vm,
+home-assistant, kiosk, validation-guest and pve-media. No HA resource and no storage replication exist: none is
+declared in any root, and the [performance audit](/docs/investigations/performance-audit-baseline-and-cilium-adoption-plan-2026-12)
+read "No HA resources, no replication" live (December 2026); step 0 of the test reads it again. The PBS VM's installer CD-ROM is
+counted as gone (#745); no other VM is known to hold a `media` ISO (step 2 of the recovery lists them).
+
+| Mitigation | Integrity | Availability during a stall | A recovery with the NAS down |
+|---|---|---|---|
+| **`create-subdirs 0`** (Proxmox's option; `create_subdirs` in `bpg/proxmox`) | none: the directories exist; a new content type needs its directory created by hand | pvestatd and the API stay responsive (`media` inactive after 2 s); a VM with a `media` ISO still waits at start; browsing `media`'s content still waits | unchanged: installations from `media` wait or fail, nothing else needs it |
+| `soft,timeo=100,retrans=2` | a failed read or write returns EIO after about a minute; `nfs(5)` warns of silent corruption in some cases. Writes here are Proxmox's checksummed downloads, which fail rather than store a short file | everything that waits fails after a minute instead: the directory creation, QEMU's open of an ISO (the VM's start fails), `ls`, an unmount | the same, sooner |
+| `softreval` (with `hard`) | none | cached paths and attributes answer; uncached operations still wait | none |
+| `ro` | protects the files | none | breaks the downloads of `pve-media` and imports: rejected |
+| Proxmox's own check | none | already active: covers an unreachable NAS, not a stalled one | none |
+| `nodes` without the nodes that never install | none | the stall only reaches the listed nodes | an installation on another node needs the list changed first: no node is excluded today, little to gain |
+| An automount (a `dir` storage on an autofs path) | none | assumed, not read in the source or tested: pvestatd's 10 s status would keep it mounted, and a mount attempt during the outage would wait; not how the NFS plugin works | rejected |
+| Disabled except during an installation (a Make target enables it) | none | nothing mounted, nothing waits | every installation path (the disposable-VM workflow, the roots, `pve-media`) needs a privileged toggle (`Datastore.Allocate` on `/storage/media`) and a root on a node; the definition differs from Git by design: rejected |
+| A node-local copy of the images a recovery needs | none | none | already the case for the recovery-critical roots (above); `media` serves only non-critical guests |
+
+**Recommendation**: `create-subdirs 0` on `media`, keep `hard` and the other options. It removes the only wait in
+Proxmox's own status path without any integrity cost. It does not cover a `statfs` of the mount by any other process
+on the nodes, which stays a separate cause: the hosts' Alloy (node_exporter's filesystem collector) excludes NFS file
+systems and everything under `/mnt/pve` (`ansible/roles/alloy_agent/templates/config.alloy.j2`), and must keep doing
+so; a `df` or a shell in `/mnt/pve/media` on a node still waits. A VM with a `media` ISO still waits, which ejecting ISOs after
+use already covers. `soft` is the operator's choice: worth it only if an installation that fails after a minute is
+preferred to one that waits; it no longer matters to the status path.
+
+The change, after the test below and the operator's go:
+
+1. As root on one node: `pvesm set media --create-subdirs 0` (cluster-wide, applies at the next activation, no remount).
+2. In a reviewed change: `"create_subdirs": false` in `terraform/stacks/pve-media-storage/media-storage.json`;
+   `create_subdirs = local.media.create_subdirs` on `proxmox_storage_nfs.media`; `scripts/pve-media-storage.py`
+   requires the key and adds `--create-subdirs 0` to the printed command; `scripts/media-audit.py` compares it (when
+   `GET /storage` returns it); the tests of the three.
+3. The controlled `make pve-media-storage-plan`: no change; `make media-audit`: `Definition (media-storage.json):
+   matches`.
+
+Rollback: `pvesm set media --delete create-subdirs` and revert the change.
+
+**Test on `pve-lab` first** (disposable resources only; `media`, the NAS and the other nodes are not touched):
+
+0. The installed version against the reference: `pveversion -v` (record `pve-manager`, `libpve-storage-perl`,
+   `libpve-common-perl`, `qemu-server`), then compare `/usr/share/perl5/PVE/Storage/NFSPlugin.pm`,
+   `/usr/share/perl5/PVE/Storage/Plugin.pm` (`activate_storage`, `status`) and `/usr/share/perl5/PVE/Storage.pm`
+   (`activate_storage`) with what the reference quotes. If they differ, read the installed code before going on.
+   Also `ha-manager status` and `pvesr status`: expected empty.
+1. A disposable VM on `pve-lab` as an NFS server (NFSv4.2) exporting a directory on a device-mapper device
+   (`dmsetup create … linear`); a storage `media-test` (`nfs`, `--nodes pve-lab`, content `iso`, the same options as
+   `media`) pointing at it, one small ISO on it.
+2. Stall: `dmsetup suspend` on the server (the daemon answers, its I/O waits: the case of 2026-12-06). On `pve-lab`,
+   for 3 minutes: `journalctl -u pvestatd` (`status update time`), the node's colour in the web interface, `time pvesm
+   status`, the state of pvestatd in `ps -o stat` (`D`). Expected: the node grey, `pvesm status` waiting.
+   `dmsetup resume`; everything resumes.
+3. `pvesm set media-test --create-subdirs 0`, then step 2 again. Expected: the node stays green, `media-test` inactive,
+   `pvesm status` answers in a few seconds.
+4. A disposable VM with the ISO from `media-test` in its CD-ROM drive, stall, `qm start`: expected to wait (with the
+   option or without); eject, start again: it starts.
+5. Unreachable: stop the server VM. Expected: `media-test` inactive, the node green, with or without the option.
+6. Clean up: `dmsetup resume`; `pvesm remove media-test`; `umount -f -l /mnt/pve/media-test` on `pve-lab`; the two
+   disposable VMs destroyed.
+
+Record the observations (step 0's versions included) in this section; they replace the inferences above.
 
 ## Failure domain
 

@@ -15,9 +15,9 @@ editor: markdown
 | Domain | Covers | Documents |
 |--------|--------|-----------|
 | [Infrastructure architecture](/domains/architecture) | Layers, owners and the shape of the platform. | 16 |
-| [Proxmox hosts and cluster](/domains/proxmox) | The hypervisor hosts, the doku-lab cluster and its guests. | 33 |
+| [Proxmox hosts and cluster](/domains/proxmox) | The hypervisor hosts, the doku-lab cluster and its guests. | 34 |
 | [Networking and DNS](/domains/network) | Addresses, names, routes, the edge proxies and the pod network. | 17 |
-| [TrueNAS and storage](/domains/storage) | TrueNAS, the NVMe and Ceph storage and how volumes reach the cluster. | 17 |
+| [TrueNAS and storage](/domains/storage) | TrueNAS, the NVMe and Ceph storage and how volumes reach the cluster. | 18 |
 | [Kubernetes and GitOps](/domains/kubernetes) | The k3s cluster and what Argo CD keeps in it. | 26 |
 | [Platform services](/domains/services) | The services people use and how each is integrated. | 54 |
 | [Databases and data services](/domains/data-services) | The shared PostgreSQL, caches and brokers. | 19 |
@@ -25,7 +25,7 @@ editor: markdown
 | [Backup and recovery](/domains/recovery) | Backups, the recovery bundle and how the platform comes back after a loss. | 22 |
 | [Forgejo and CI/CD](/domains/forgejo) | The source of truth, its workflows, runners and checks. | 28 |
 | [Work tracking and orchestration](/domains/plane) | OpenProject, the retired Plane, and how the agents of the program are coordinated. | 28 |
-| [SDK catalog and interfaces](/domains/sdk) | The DokuLab repositories and packages, and the external interfaces used. | 60 |
+| [SDK catalog and interfaces](/domains/sdk) | The DokuLab repositories and packages, and the external interfaces used. | 61 |
 | [Procedures](/domains/procedures) | How to do things: the guides and the day-to-day operations. | 43 |
 | [Troubleshooting](/domains/troubleshooting) | Known issues, investigations and what they found. | 20 |
 | [Security and access](/domains/security) | Sign-in, secrets, credentials and who may do what. | 38 |
