@@ -8,11 +8,19 @@ groups:
       # lag() looks back seven days: a host stays in alert for as long as it is down, up to a week (a one-hour window
       # stopped the alert an hour into an outage). A guest rebuilt under the same name resolves at the first evaluation
       # after its first new sample; one renamed or retired alerts until silenced or a week passes (guide: silencing).
+      # A host stopped on purpose and kept (services/parked-hosts.yaml, #764) is left out by name: the `instance!~` here
+      # and in ParkedHostReporting are that list (tests/observability.py).
       - alert: HostSilent
-        expr: 'max by (instance) (lag(node_load1{lifecycle!="disposable"}[7d])) > 300'
+        expr: 'max by (instance) (lag(node_load1{lifecycle!="disposable",instance!~"mgmt-control-01"}[7d])) > 300'
         for: 5m
         labels: {severity: critical}
         annotations: {summary: "{{ $labels.instance }} has sent no metrics for {{ $value | humanizeDuration }}"}
+      # A parked host that sends metrics again: started by mistake, or its parked state is over and its entry stale.
+      - alert: ParkedHostReporting
+        expr: 'max by (instance) (last_over_time(node_load1{instance=~"mgmt-control-01"}[10m])) >= 0'
+        for: 15m
+        labels: {severity: warning}
+        annotations: {summary: "{{ $labels.instance }} is declared parked (services/parked-hosts.yaml) but sends metrics again: remove its entry, or stop it"}
       # Disks (TASK-125). The workstation's root went from about 53 % to 76 % (28 GB of 118 GB free) in the days before
       # 2026-12-07 and nothing warned: DiskAlmostFull wants 85 %. 30 days of every host (the lead's read of
       # VictoriaMetrics, 39 real filesystems): 36 never above 50 %, the k3s servers' roots flat at 56 and 52 %,
@@ -1238,9 +1246,10 @@ groups:
         annotations: {summary: "No full operating-system patch report in 36 hours: journalctl --user -u os-patching-report on the workstation"}
       # A host whose class expects a result (the report pushes 0 for it; nothing for a host left out by design): missing
       # at its last report, missing at a report at least two days earlier, and no result for three days. Reports a
-      # few hours apart (manual runs with push) cannot fire it: the earlier report must be two days old.
+      # few hours apart (manual runs with push) cannot fire it: the earlier report must be two days old. A parked host
+      # (services/parked-hosts.yaml) is not missing: from its first report as parked, its earlier 0s no longer count.
       - alert: OsPatchHostNotCollected
-        expr: 'last_over_time(homelab_os_patch_host_collected{job="os-patching"}[60h]) == 0 and last_over_time(homelab_os_patch_host_collected{job="os-patching"}[60h] offset 2d) == 0 and max_over_time(homelab_os_patch_host_collected{job="os-patching"}[3d]) == 0'
+        expr: 'last_over_time(homelab_os_patch_host_collected{job="os-patching"}[60h]) == 0 and last_over_time(homelab_os_patch_host_collected{job="os-patching"}[60h] offset 2d) == 0 and max_over_time(homelab_os_patch_host_collected{job="os-patching"}[3d]) == 0 unless on (instance) last_over_time(homelab_os_patch_host_parked{job="os-patching"}[60h])'
         for: 1h
         labels: {severity: warning}
         annotations: {summary: "{{ $labels.instance }} ({{ $labels.class }}) gave no patch report for three days: down, unreachable over SSH, or its probe failed"}

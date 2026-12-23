@@ -255,7 +255,8 @@ def balanced(expr):
 class PromQL:
     """The subset of PromQL the fixture rules use, evaluated offline over fixture series (no PromQL engine is installed
     where the tests run): selectors with matchers, offset and ranges; count/sum/max/min [by]; comparisons as filters;
-    + - * /; and/or/unless [on]; group_left; absent, vector, count_over_time, max_over_time, min_over_time, last_over_time (the
+    + - * /; and/or/unless [on]; group_left; absent, vector, lag (MetricsQL: the seconds from the window's newest sample to
+    the evaluation time), count_over_time, max_over_time, min_over_time, last_over_time (the
     newest sample of the window), avg_over_time, sum_over_time, absent_over_time, quantile_over_time (linear interpolation
     between ranks, as Prometheus), label_replace, time, predict_linear (least squares over the window, the value `horizon` seconds after the
     evaluation time, as Prometheus), rate (the increase between the first and last sample of the
@@ -340,7 +341,7 @@ class PromQL:
             self.take(")")
             return ("aggregate", value, by, inner)
         if value in ("absent", "vector", "count_over_time", "max_over_time", "min_over_time", "avg_over_time", "sum_over_time", "last_over_time", "absent_over_time",
-                     "quantile_over_time", "label_replace", "time", "rate", "increase_prometheus", "predict_linear"):
+                     "quantile_over_time", "label_replace", "time", "rate", "increase_prometheus", "predict_linear", "lag"):
             self.take()
             self.take("(")
             args = []
@@ -428,6 +429,14 @@ class PromQL:
                         slope = sum((t - mean_t) * (v - mean_v) for t, v in inside) / sum((t - mean_t) ** 2 for t, _ in inside)
                         intercept = mean_v - slope * mean_t
                         result.append(({k: v for k, v in labels.items() if k != "__name__"}, intercept + slope * horizon))
+                return result
+            if name == "lag":  # MetricsQL: seconds since the newest sample inside the window (none: no result)
+                _, matchers, window, offset = args[0]
+                result, end = [], at - offset
+                for labels, samples in series:
+                    inside = [t for t, _ in samples if end - window < t <= end]
+                    if self.matches(labels, matchers) and inside:
+                        result.append(({k: v for k, v in labels.items() if k != "__name__"}, float(end - inside[-1])))
                 return result
             if name in ("rate", "increase_prometheus"):  # increase_prometheus: the rise over the window, resets counted
                 _, matchers, window, offset = args[0]
@@ -730,7 +739,7 @@ def fixture_rules():
 
 # The outage of 2026-12-07 (docs/guides/alerts.md): rule -> severity, for, and the fragments that make its shape.
 OUTAGE_RULES = {
-    "HostSilent": ("critical", "5m", ['max by (instance) (lag(node_load1{lifecycle!="disposable"}[7d])) > 300']),
+    "HostSilent": ("critical", "5m", ['max by (instance) (lag(node_load1{lifecycle!="disposable",instance!~"', '"}[7d])) > 300']),
     "ProxmoxHostSilent": ("critical", "2m", ['count_over_time(node_load1{instance=~"pve-.+"}[7d] offset 5m) unless count_over_time(node_load1{instance=~"pve-.+"}[5m])']),
     "MemoryAvailableLow": ("warning", "10m", ["avg_over_time(node_memory_MemAvailable_bytes[10m]) / node_memory_MemTotal_bytes < 0.15"]),
     "MemoryAvailableCritical": ("critical", "5m", ["avg_over_time(node_memory_MemAvailable_bytes[5m]) / node_memory_MemTotal_bytes < 0.10"]),
@@ -1627,7 +1636,7 @@ def os_patching():
         "upgrades_pending": 1, "security_upgrades_pending": 1, "reboot_required": True, "reboot_required_since_timestamp": 1,
         "unattended_upgrades_enabled": True, "unattended_upgrades_last_success_timestamp": 1, "last_upgrade_timestamp": 1,
         "package_lists_timestamp": 1, "kernel": {"running": "6.12.1", "newest_installed": "6.12.2", "running_is_newest": False}}}},
-              "not_collected": ["pg-01"], "not_collected_groups": {"pg-01": ["postgresql"]}}
+              "not_collected": ["mgmt-control-01", "pg-01"], "not_collected_groups": {"mgmt-control-01": ["mgmt_control"], "pg-01": ["postgresql"]}}
     allowed = {}
     for line in module.metrics(report, module.load()).splitlines():
         name, labels = re.match(r"(\w+)\{([^}]*)\}", line).groups()
@@ -1655,6 +1664,64 @@ def os_patching():
     mapped = json.dumps(table["fieldConfig"]["overrides"])
     assert '"0": {"text": "not collected"' in mapped and table["fieldConfig"]["defaults"]["noValue"] == ""
     print("PASS: the operating-system patching rules and dashboard ask only for the report's series; a daily repeat on the default receiver")
+
+
+def parked_rules_check(rules, names):
+    """The two rules that name the parked hosts against a list of names: HostSilent leaves out exactly them and still
+    fires for any other silent host; ParkedHostReporting fires when one of them reports again, and for no other host."""
+    regex = "|".join(names)
+    silent = rules["HostSilent"]
+    assert re.findall(r'instance!~"([^"]*)"', silent["expr"]) == [regex], silent["expr"]
+    assert silent["expr"] == f'max by (instance) (lag(node_load1{{lifecycle!="disposable",instance!~"{regex}"}}[7d])) > 300', silent["expr"]
+    assert silent["for"] == "5m" and silent["labels"] == {"severity": "critical"}
+    reporting = rules["ParkedHostReporting"]
+    assert re.findall(r'instance=~"([^"]*)"', reporting["expr"]) == [regex], reporting["expr"]
+    assert reporting["labels"] == {"severity": "warning"} and reporting["for"] == "15m"
+    # Only the parked names: the regex is anchored, so no host whose name merely contains one is left out.
+    matchers = [("instance", "!~", regex)]
+    for host in names:
+        assert not PromQL.matches({"instance": host}, matchers)
+        assert PromQL.matches({"instance": host + "-2"}, matchers) and PromQL.matches({"instance": "x" + host}, matchers)
+    assert PromQL.matches({"instance": "agent-compute-01"}, matchers) and PromQL.matches({"instance": "pg-01"}, matchers)
+    t0, six, noon = hm("00:00"), hm("06:00"), hm("12:00")
+    # HostSilent replayed: every host reports until 06:00, then an ordinary host and each parked one fall silent, a
+    # third keeps reporting. Only the ordinary silent host fires (from 06:05 + 5m), not the parked ones, not the live one.
+    ordinary = series_of(t0, six, {"__name__": "node_load1", "instance": "pg-01"})
+    live = series_of(t0, noon, {"__name__": "node_load1", "instance": "agent-compute-01"})
+    stopped = [series_of(t0, six, {"__name__": "node_load1", "instance": host}) for host in names]
+    states = alert_states(silent, [ordinary, live] + stopped, t0, noon, step=60)
+    assert set(states) == {(("instance", "pg-01"),)} and states[(("instance", "pg-01"),)][0] == "firing", states
+    # ParkedHostReporting replayed: the parked hosts silent, another host reporting: nothing. Each one back: a warning.
+    assert not alert_states(reporting, [live], t0, noon, step=300)
+    for host in names:
+        back = series_of(hm("11:00"), noon, {"__name__": "node_load1", "instance": host})
+        states = alert_states(reporting, [live, back], t0, noon, step=300)
+        assert states == {(("instance", host),): ("firing", hm("11:00"))}, states
+
+
+def parked_hosts():
+    """A host stopped on purpose and kept (services/parked-hosts.yaml, #764): the two rules that name the parked hosts
+    are that list (checked on it, and on a synthetic list of two names written into the same rules)."""
+    parked = yaml.safe_load((ROOT / "services/parked-hosts.yaml").read_text())["parked"]
+    names = [p["host"] for p in parked]
+    assert all(re.fullmatch(r"[a-z0-9-]+", n) for n in names) and len(names) == len(set(names)), names
+    assert all(set(p) == {"host", "since", "reason"} and str(p["since"]) and p["reason"] for p in parked), parked
+    rules = {r["alert"]: r for g in yaml.safe_load((OBS / "alerts.yml").read_text())["groups"] for r in g["rules"]}
+    parked_rules_check(rules, names)
+    # Two names: the same rules with the list written as the file's would be; and a list out of step is refused.
+    two = ["mgmt-control-01", "old-host-02"]
+    widened = {k: dict(r, expr=r["expr"].replace(f'"{"|".join(names)}"', f'"{"|".join(two)}"')) if k in ("HostSilent", "ParkedHostReporting") else r
+               for k, r in rules.items()}
+    parked_rules_check(widened, two)
+    try:
+        parked_rules_check(rules, two)
+    except AssertionError:
+        pass
+    else:
+        raise AssertionError("rules that leave out one parked name must fail the check")
+    assert "ParkedHostReporting" in (ROOT / "docs/guides/alerts.md").read_text()
+    print(f"PASS: parked hosts ({', '.join(names)}): HostSilent leaves out exactly them and still fires for an ordinary silent "
+          "host; ParkedHostReporting fires when one reports again; checked on a list of two names too")
 
 
 def geoip_rules():
@@ -2074,6 +2141,7 @@ def main():
     assert_protected_vm(ROOT / "terraform/stacks/observability", "observability", "the VM holds the measurement history")
     dashboard_folders()
     geoip_rules()
+    parked_hosts()
     os_patching()
     resolver_probe()
     outage_rules()
@@ -2129,7 +2197,7 @@ def charts_and_collectors():
     assert not any("timestamp(" in r["expr"] for r in rules), "a silent host is found with lag(): timestamp() never exceeds the staleness interval"
     # A disposable VM (TASK-058, label lifecycle="disposable") goes away on purpose: the per-host absence alerts skip it.
     by_name = {r["alert"]: r for r in rules}
-    assert 'node_load1{lifecycle!="disposable"}[7d]' in by_name["HostSilent"]["expr"]
+    assert re.search(r'node_load1\{lifecycle!="disposable",instance!~"[^"]*"\}\[7d\]', by_name["HostSilent"]["expr"])
     for rule in rules:
         if re.search(r"\b(lag|absent|absent_over_time|count_over_time)\(node_", rule["expr"]) and "pve-" not in rule["expr"]:
             assert 'lifecycle!="disposable"' in rule["expr"], f"{rule['alert']} fires when a disposable VM is destroyed"

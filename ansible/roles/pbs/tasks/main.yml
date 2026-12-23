@@ -416,6 +416,36 @@
     state: started
     daemon_reload: true
 
+# ── The patch report's login (#764): an unprivileged shell account the report reaches with the workstation's key, from
+# the workstation's address, without a terminal or forwarding; it can run any command as itself (no forced command:
+# Ansible sends its own modules), nothing as root. Root's key is only in the secret store. Its key file belongs to
+# root: the account cannot add a key of its own. Created by make pbs-configure, applied on the operator's decision
+# (what it is and the residual risk: defaults/main.yml, pbs_report_*).
+- name: Create the patch report's login
+  ansible.builtin.user:
+    name: "{{ pbs_report_user }}"
+    system: true
+    shell: /bin/sh
+    home: "/var/lib/{{ pbs_report_user }}"
+    create_home: true
+    password: "!"
+
+- name: Create the patch report login's SSH directory (root's)
+  ansible.builtin.file:
+    path: "/var/lib/{{ pbs_report_user }}/.ssh"
+    state: directory
+    owner: root
+    group: root
+    mode: "0755"
+
+- name: Authorize the controller's key for the patch report, from the controller's address only
+  ansible.builtin.copy:
+    dest: "/var/lib/{{ pbs_report_user }}/.ssh/authorized_keys"
+    content: "from=\"{{ pbs_report_from | join(',') }}\",restrict {{ pbs_report_key | trim }}\n"
+    owner: root
+    group: root
+    mode: "0644"
+
 # ── Firewall: only the observability VM reads the exporter. Own table; nothing else is filtered.
 - name: Write the firewall
   ansible.builtin.template:

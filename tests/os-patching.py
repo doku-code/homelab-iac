@@ -27,6 +27,7 @@ import sys
 import tempfile
 from pathlib import Path
 
+import jinja2
 import yaml
 
 sys.path.append(str(Path(__file__).resolve().parents[1] / "tests/fixtures"))  # last: nothing there shadows another module
@@ -117,6 +118,9 @@ def test_classes_complete():
                 assert isinstance(item[field], str), f"{item['id']}.{field} is not text (a stray ': ' in YAML?)"
         assert isinstance(item["verified"], bool) and isinstance(item["collected"], bool)
         assert all(isinstance(n, str) for n in item["not_managed"]), f"{item['id']}: not_managed entries are text"
+        # A ' #' in unquoted YAML starts a comment and cuts the text: every text keeps its parentheses balanced.
+        for text in [v for v in item.values() if isinstance(v, str)] + item["not_managed"]:
+            assert text.count("(") == text.count(")"), f"{item['id']}: {text!r} is cut (quote a text with ' #')"
         for member in item["members"]:
             assert len(member) == 1 and next(iter(member)) in ("group", "host", "guests"), f"{item['id']}: {member}"
         if item["collected"]:
@@ -248,7 +252,7 @@ def test_metrics_bounded():
     info = re.compile(r'^homelab_os_patch_(os_info\{job="os-patching",instance="[a-z0-9-]+",class="[a-z-]+",os="[^"]+"\}'
                       r'|kernel_info\{job="os-patching",instance="[a-z0-9-]+",class="[a-z-]+",running="[^"]+",newest="[^"]+"\}) 1$')
     run = re.compile(r'^homelab_os_patch_(report_timestamp_seconds\{job="os-patching"\} \d+'
-                     r'|report_hosts\{job="os-patching",state="(collected|not_collected_expected|not_collected_by_design)"\} \d+)$')
+                     r'|report_hosts\{job="os-patching",state="(collected|not_collected_expected|not_collected_by_design|not_collected_parked)"\} \d+)$')
     for line in series:
         assert per_host.match(line) or info.match(line) or run.match(line), line
     assert 'homelab_os_patch_reboot_required{job="os-patching",instance="pg-01",class="postgresql-members"} 1' in series
@@ -271,7 +275,8 @@ def test_metrics_bounded():
         'homelab_os_patch_report_timestamp_seconds{job="os-patching"} 1800000000',
         'homelab_os_patch_report_hosts{job="os-patching",state="collected"} 4',
         'homelab_os_patch_report_hosts{job="os-patching",state="not_collected_expected"} 2',
-        'homelab_os_patch_report_hosts{job="os-patching",state="not_collected_by_design"} 1']
+        'homelab_os_patch_report_hosts{job="os-patching",state="not_collected_by_design"} 1',
+        'homelab_os_patch_report_hosts{job="os-patching",state="not_collected_parked"} 0']
     # Bounded: per host the measures, its time, collected, and two info series; labels never carry a package.
     for host in report["hosts"]:
         assert sum(f'instance="{host}"' in s for s in series) <= len(os_patching.MEASURES) + 4
@@ -293,6 +298,108 @@ def test_metrics_bounded():
     assert 'instance="pve-core"' in text, "the hosts that answered are still written"
     assert os_patching.floor_problem(dict(static, sources=["proxmox-hosts.yml", "pbs.yml"]), INVENTORY) is None, "NetBox not asked"
     assert os_patching.floor_problem(dict(report, sources=sources), INVENTORY) is None
+
+
+PARKED = yaml.safe_load((ROOT / "services/parked-hosts.yaml").read_text())["parked"]
+
+
+def test_parked_hosts():
+    """A parked host (services/parked-hosts.yaml, #764) is not contacted, and the report says parked, not missing: no
+    host_collected 0, no OsPatchHostNotCollected; one that answers anyway is still reported, and named."""
+    assert PARKED
+    assert os_patching.parked() == {p["host"]: p for p in PARKED}
+    play = load_ansible(PLAYBOOK)[0]
+    assert play["vars_files"] == ["../../services/parked-hosts.yaml"], play.get("vars_files")
+    assert play["tasks"][0]["ansible.builtin.meta"] == "end_host"
+    assert play["tasks"][0]["when"] == "inventory_hostname in (parked | map(attribute='host') | list)"
+    host = PARKED[0]["host"]
+    report = {"collected_at": 1800000000, "limit": "", "sources": ["hosts.yml"],
+              "hosts": {"pg-01": {"groups": ["pg_standby"], "probe": {"upgrades_pending": 0}}},
+              "not_collected": [host, "pbs"], "not_collected_groups": {host: ["mgmt_control"], "pbs": ["pbs_servers"]}}
+    series = os_patching.metrics(report, INVENTORY).splitlines()
+    assert f'homelab_os_patch_host_parked{{job="os-patching",instance="{host}",class="admin-workstation"}} 1' in series
+    assert not any(f'instance="{host}"' in s and "host_collected" in s for s in series), series
+    assert 'homelab_os_patch_host_collected{job="os-patching",instance="pbs",class="proxmox-backup-server"} 0' in series
+    assert 'homelab_os_patch_report_hosts{job="os-patching",state="not_collected_parked"} 1' in series
+    assert 'homelab_os_patch_report_hosts{job="os-patching",state="not_collected_expected"} 1' in series
+    # Not parked any more (the entry removed): missing again, as before.
+    unparked = os_patching.metrics(report, INVENTORY, parked_hosts={}).splitlines()
+    assert f'homelab_os_patch_host_collected{{job="os-patching",instance="{host}",class="admin-workstation"}} 0' in unparked
+    # A parked host that answered: its series as any host's, marked parked, and named on stderr.
+    answered = dict(report, hosts={**report["hosts"], host: {"groups": ["mgmt_control"], "probe": {"upgrades_pending": 1}}},
+                    not_collected=["pbs"], not_collected_groups={"pbs": ["pbs_servers"]})
+    series = os_patching.metrics(answered, INVENTORY).splitlines()
+    assert f'homelab_os_patch_host_collected{{job="os-patching",instance="{host}",class="admin-workstation"}} 1' in series
+    assert f'homelab_os_patch_host_parked{{job="os-patching",instance="{host}",class="admin-workstation"}} 1' in series
+    with tempfile.TemporaryDirectory() as directory:
+        path = Path(directory) / "report.json"
+        path.write_text(json.dumps(answered))
+        run = subprocess.run([sys.executable, str(ROOT / "scripts/os-patching.py"), "metrics", str(path), "--out",
+                              str(Path(directory) / "m.prom")], capture_output=True, text=True, check=False,
+                             env=dict(os.environ, OS_PATCHING_METRICS_URL="off"))
+        assert run.returncode == 0 and f"parked but answered (end its entry in services/parked-hosts.yaml, or stop it): {host}" in run.stderr, run.stderr
+    # The alert: a host missing for days stops being missing at its first report as parked; another host stays missing.
+    rules = _rules()
+    observability = _observability()
+    times = report_times(6)
+    def daily(name, instance, value, until=None):
+        return ({"__name__": f"homelab_os_patch_{name}", "job": "os-patching", "instance": instance, "class": "x"},
+                [(t, float(value)) for t in times if until is None or t < until])
+    parked_from = 4 * DAY
+    series = [daily("host_collected", host, 0, until=parked_from), daily("host_collected", "pg-09", 0),
+              ({"__name__": "homelab_os_patch_host_parked", "job": "os-patching", "instance": host, "class": "x"},
+               [(t, 1.0) for t in times if t >= parked_from])]
+    before = observability.firing(rules["OsPatchHostNotCollected"], series, parked_from - 3600)
+    # Two hours after the first report that marks it parked: its 0s of days 2 and 3 are still within the rule's
+    # windows, so only the parked series keeps it quiet (without it, it would fire until they age out, 60 hours).
+    after = observability.firing(rules["OsPatchHostNotCollected"], series, parked_from + 11 * 3600)
+    assert before == {(("class", "x"), ("instance", host), ("job", "os-patching")),
+                      (("class", "x"), ("instance", "pg-09"), ("job", "os-patching"))}, before
+    assert after == {(("class", "x"), ("instance", "pg-09"), ("job", "os-patching"))}, after
+
+
+def test_pbs_report_login():
+    """The report reaches the PBS guest as the unprivileged login the pbs role declares (#764), never as root: root's
+    key is in the secret store only (make pbs-configure). The login: no password, no sudo, a key file it cannot change,
+    the controller's key from the controller's address only, no terminal or forwarding."""
+    pbs = load_ansible(INVENTORIES / "pbs.yml")["all"]["children"]["pbs_servers"]["hosts"]["pbs"]
+    assert pbs["ansible_user"] == "{{ pbs_ansible_user | default('root') }}", pbs
+    defaults = yaml.safe_load((ROOT / "ansible/roles/pbs/defaults/main.yml").read_text())
+    play = load_ansible(PLAYBOOK)[0]
+    assert play["vars"]["pbs_ansible_user"] == defaults["pbs_report_user"] == "os-patching"
+    assert "pbs_ansible_user" not in (ROOT / "ansible/playbooks/configure-pbs.yml").read_text(), "pbs-configure stays root"
+    assert defaults["pbs_report_key"] == "{{ lookup('ansible.builtin.file', playbook_dir ~ '/../../keys/mgmt-control-01.pub') }}"
+    assert (ROOT / "keys/mgmt-control-01.pub").read_text().startswith("ssh-ed25519 ")
+    # The address is derived from the workstation's declared range (NetBox's), not written: rendered as Ansible would.
+    netbox = yaml.safe_load((ROOT / "services/netbox/inventory.yaml").read_text())
+    controller = next(r for r in netbox["ranges"] if r.get("role") == "agent-compute")
+    assert controller["start"] == controller["end"], controller
+    assert "services/netbox/inventory.yaml" in defaults["pbs_report_from"] and "192.168." not in defaults["pbs_report_from"]
+    env = jinja2.Environment(undefined=jinja2.StrictUndefined)
+    env.filters["from_yaml"] = yaml.safe_load
+    rendered = env.from_string(defaults["pbs_report_from"]).render(
+        playbook_dir=str(ROOT / "ansible/playbooks"),
+        lookup=lambda kind, path: (Path(path).resolve().read_text() if kind == "ansible.builtin.file" else None))
+    assert rendered == str([controller["start"]]), rendered
+    text = (ROOT / "ansible/roles/pbs/defaults/main.yml").read_text()
+    for said in ("any command as itself", "forced command", "Residual risk", "id_ed25519", "agent-compute-01", "operator's decision",
+                 "make pbs-configure creates the account"):
+        assert said in text, f"the role states what the login is: {said!r}"
+    pbs_class = next(c for c in CLASSES if c["id"] == "proxmox-backup-server")
+    assert "os-patching" in pbs_class["report_access"] and "not as root" in pbs_class["report_access"], pbs_class
+    tasks = {t["name"]: t for t in yaml.safe_load((ROOT / "ansible/roles/pbs/tasks/main.yml").read_text())}
+    user = tasks["Create the patch report's login"]["ansible.builtin.user"]
+    assert user == {"name": "{{ pbs_report_user }}", "system": True, "shell": "/bin/sh",
+                    "home": "/var/lib/{{ pbs_report_user }}", "create_home": True, "password": "!"}, user
+    directory = tasks["Create the patch report login's SSH directory (root's)"]["ansible.builtin.file"]
+    assert (directory["owner"], directory["group"], directory["mode"]) == ("root", "root", "0755")
+    keys = tasks["Authorize the controller's key for the patch report, from the controller's address only"]["ansible.builtin.copy"]
+    assert (keys["owner"], keys["group"], keys["mode"]) == ("root", "root", "0644")
+    assert keys["content"] == "from=\"{{ pbs_report_from | join(',') }}\",restrict {{ pbs_report_key | trim }}\n", keys["content"]
+    role = (ROOT / "ansible/roles/pbs/tasks/main.yml").read_text()
+    assert "sudoers" not in role and "groups:" not in role, "the login gets no privilege"
+    # The probe reads as any user (no become): the play has none, nor any task.
+    assert all("become" not in p and all("become" not in t for t in p["tasks"]) for p in load_ansible(PLAYBOOK))
 
 
 def test_static_classes():
@@ -378,7 +485,7 @@ def test_timer_units():
 
 def test_playbook_read_only():
     plays = load_ansible(PLAYBOOK)
-    allowed_remote = {"ansible.builtin.setup", "ansible.builtin.command"}
+    allowed_remote = {"ansible.builtin.setup", "ansible.builtin.command", "ansible.builtin.meta"}
     allowed_local = {"ansible.builtin.set_fact", "ansible.builtin.file", "ansible.builtin.copy"}
     for play in plays:
         local = play["hosts"] == "localhost"
@@ -387,6 +494,8 @@ def test_playbook_read_only():
             assert "become" not in task, f"{task['name']}: no become"
             module = next(k for k in task if k.startswith("ansible."))
             assert module in (allowed_local if local else allowed_remote), f"{play['name']}: {module} not allowed"
+            if module == "ansible.builtin.meta":  # only the parked hosts' end, before anything reaches a host
+                assert task[module] == "end_host" and "parked" in task["when"] and task is play["tasks"][0], task
             if module == "ansible.builtin.command":
                 assert task.get("changed_when") is False and task.get("check_mode") is False
                 assert task[module]["argv"][1:3] == ["-I", "-c"] and "ansible_python_interpreter" in task[module]["argv"][0]

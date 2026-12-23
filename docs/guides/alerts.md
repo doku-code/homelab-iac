@@ -6,7 +6,7 @@ type: guide
 status: current
 importance: 3
 created: 2026-12-07
-updated: 2026-12-21
+updated: 2026-12-22
 tags: [guide, observability, alerting, kubernetes, etcd]
 topics: [alerts, self-monitoring, vmalert, alertmanager, inhibition, kube-state-metrics, etcd, memory]
 related: [ADR-020, GUIDE-firewall-log-pipeline, GUIDE-name-resolution-on-guests, GUIDE-tracing-a-failed-request, TASK-104]
@@ -99,6 +99,13 @@ and `ProxmoxHostSilent` look back seven days instead of one hour, so they fire f
 to a week. `PodRestarting` is unchanged: more than 3 restarts in 30 minutes, a crash loop; a single restart is
 `PodContainerRestarted`. Pending pods stay with `PodNotReady` (15 minutes). `PostgresNoPrimary`,
 `PostgresMemberMissing` and the counting rules also fire when nothing reports (below).
+
+**A host stopped on purpose and kept** (#764) is declared in `services/parked-hosts.yaml` (its name, since when,
+why): `HostSilent` leaves it out by name, and **`ParkedHostReporting`** (warning, 15 minutes) fires when it sends
+metrics again, which means it was started by mistake or its parked state is over: remove its entry, or stop it. The
+patch report leaves it out too ([operating-system patching](operating-system-patching.md#parked-hosts)). Today:
+`mgmt-control-01`, stopped since 2026-12-20 until its retirement is approved. A host is parked in a reviewed change
+and the rules applied (`make observability-configure`); a silence is for an outage, not for a host that stays off.
 
 **A silent host that comes back, or never does.** A disposable VM (label `lifecycle="disposable"`) is never counted.
 A guest rebuilt under the same name: `HostSilent` resolves at the first evaluation after its first new sample (the

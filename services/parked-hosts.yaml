@@ -1,0 +1,17 @@
+# Hosts deliberately stopped and kept (#764): not retired, not removed from Git, NetBox or their OpenTofu root, and
+# not expected to answer until the entry is removed. Each entry names the host as the monitoring and the inventories
+# know it, the day it was stopped and why.
+#
+# Honoured by (tests/observability.py and tests/os-patching.py keep each one equal to this list):
+#   - services/observability/alerts.yml: HostSilent leaves the host out (`instance!~` of the parked names);
+#     ParkedHostReporting warns when a parked host sends metrics again (the entry is then stale, or the host was
+#     started by mistake).
+#   - ansible/playbooks/report-os-patching.yml: the host is not contacted; scripts/os-patching.py counts it as
+#     `not_collected_parked` with homelab_os_patch_host_parked 1 instead of a missing host, and names a parked host
+#     that answered.
+#
+# Ending the parked state: start the host and remove its entry in the same change, or retire it (its own decision).
+parked:
+  - host: mgmt-control-01
+    since: 2026-12-20
+    reason: "The former operator workstation (VM 100), replaced by agent-compute-01; stopped and kept until its retirement is approved"
