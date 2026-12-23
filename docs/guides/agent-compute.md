@@ -17,7 +17,7 @@ dateCreated: '2026-12-15T00:00:00.000Z'
 
 # agent-compute-01: the headless orchestration VM
 
-> **ID:** GUIDE-agent-compute · **Type:** guide · **Status:** draft · **Updated:** 2026-12-22 · **Source:** Homelab/homelab-iac · commit [a732c1453d02](https://git.doku-lab.net/Homelab/homelab-iac/src/commit/a732c1453d0205aa97e081ace34ab592061c86ec/docs/guides/agent-compute.md) · `docs/guides/agent-compute.md` · [on main](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/docs/guides/agent-compute.md)
+> **ID:** GUIDE-agent-compute · **Type:** guide · **Status:** draft · **Updated:** 2026-12-22 · **Source:** Homelab/homelab-iac · commit [c4dda5dbaf29](https://git.doku-lab.net/Homelab/homelab-iac/src/commit/c4dda5dbaf294f037516a49331769abba9f60f09/docs/guides/agent-compute.md) · `docs/guides/agent-compute.md` · [on main](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/docs/guides/agent-compute.md)
 >
 > **Related:** [Infrastructure capacity, workload placement and agent-compute-01: assessment of 2026-12-13](/docs/investigations/infrastructure-capacity-workload-placement-and-agent-compute) · [Engineering orchestration](/docs/guides/engineering-orchestration) · [Shared building blocks: modules, the collection and the packages](/docs/guides/shared-building-blocks) · [Adding a service](/docs/guides/adding-a-service) · [Project agent contract](/docs/guides/agent-worker-rules) · [Zed remote development and Claude Code Remote Control: what a headless server needs](/docs/reference/external/zed-remote-development-and-claude-code-remote-control) · [Claude Code 2.1.335: cleanupPeriodDays and what bounds a worker's ~/.claude](/docs/reference/external/claude-code-2-1-335-cleanupperioddays-and-what-bounds-a-work) · [ADR-008: Workstation bootstrap, validation-only CI](/docs/decisions/adr-008-workstation-bootstrap-ct301-validation-only) · [ADR-020: recovery-critical services on their own guests outside k3s, behind an edge proxy pair](/docs/decisions/adr-020-recovery-critical-services-run-on-their-own-guests-outside-k) · [ADR-021: autonomous engineering program, standing authorization and repository organizations](/docs/decisions/adr-021-autonomous-engineering-program-standing-authorization-approv)
 
@@ -250,6 +250,7 @@ mgmt-control-01 (`make agent-compute-configure` prints the new VM's versions at 
 | Go | not measured; declared `latest` | shared mise, 1.27.5 |
 | Docker, Compose v2, docker-compose (gate) | not measured | apt `docker.io`, `docker-compose-v2`; the gate's pinned 2.39.4 (worker role) |
 | gh, lazygit, shellcheck, yamllint, ripgrep, fd, fzf, bat, btop, htop, tmux, direnv, tree | not measured | apt |
+| php-cli (tests/suricata-pfsense.py; the merge gate's local run requires it, #789) | not measured | apt |
 | The gate's tools (gitleaks 8.30.1, Terraform, OpenTofu, kubectl, Python 3.14.0) | pinned by checksum in `agent_worker` | same role |
 | mise | not measured | apt repository, key pinned by SHA256 |
 

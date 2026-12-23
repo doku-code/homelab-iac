@@ -12,15 +12,15 @@ tags:
 - observability
 - acceptance
 editor: markdown
-date: '2026-12-12T00:00:00.000Z'
+date: '2026-12-23T00:00:00.000Z'
 dateCreated: '2026-12-12T00:00:00.000Z'
 ---
 
 # Suricata IDS on pfSense: baseline, staged activation, acceptance and rollback
 
-> **ID:** GUIDE-suricata-ids-activation · **Type:** guide · **Status:** draft · **Updated:** 2026-12-12 · **Source:** Homelab/homelab-iac · commit [10de6881ed8c](https://git.doku-lab.net/Homelab/homelab-iac/src/commit/10de6881ed8ccaae6ef0d03f23eb2336fe7b17a7/docs/guides/suricata-ids-activation.md) · `docs/guides/suricata-ids-activation.md` · [on main](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/docs/guides/suricata-ids-activation.md)
+> **ID:** GUIDE-suricata-ids-activation · **Type:** guide · **Status:** draft · **Updated:** 2026-12-23 · **Source:** Homelab/homelab-iac · commit [aaad9f28146e](https://git.doku-lab.net/Homelab/homelab-iac/src/commit/aaad9f28146e8f93bdc9eb8cea002a925f31fac3/docs/guides/suricata-ids-activation.md) · `docs/guides/suricata-ids-activation.md` · [on main](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/docs/guides/suricata-ids-activation.md)
 >
-> **Related:** [ADR-033 — Suricata on pfSense is a passive IDS on the LAN; its EVE events go through syslog-ng over TCP to Alloy](/docs/decisions/adr-033-suricata-on-pfsense-is-a-passive-ids-on-the-lan-its-eve-event) · [Security operations platform: Suricata on pfSense as a passive IDS, everything else outside](/docs/architecture/security-operations-platform) · [Firewall log pipeline](/docs/guides/firewall-log-pipeline) · [pfSense-pkg-suricata 7.0: settings, blocking options, EVE output and log management](/docs/reference/external/pfsense-pkg-suricata-7-0-settings-eve-output-and-log-management) · [FreeBSD syslogd's forwarding length on pfSense, and the pfSense syslog-ng package 1.16](/docs/reference/external/freebsd-syslogd-forward-length-and-pfsense-syslog-ng-package) · [OpenProject structure as code](/docs/guides/openproject-structure)
+> **Related:** [ADR-033 — Suricata on pfSense is a passive IDS on the LAN; its EVE events go through syslog-ng over TCP to Alloy](/docs/decisions/adr-033-suricata-on-pfsense-is-a-passive-ids-on-the-lan-its-eve-event) · [Security operations platform: Suricata on pfSense as a passive IDS, everything else outside](/docs/architecture/security-operations-platform) · [Firewall log pipeline](/docs/guides/firewall-log-pipeline) · [pfSense-pkg-suricata 7.0: settings, blocking options, EVE output and log management](/docs/reference/external/pfsense-pkg-suricata-7-0-settings-eve-output-and-log-management) · [FreeBSD syslogd's forwarding length on pfSense, and the pfSense syslog-ng package 1.16](/docs/reference/external/freebsd-syslogd-forward-length-and-pfsense-syslog-ng-package) · [pfSense-pkg-suricata 7.0 and pfSense-pkg-syslog-ng 1.16.5: where each setting is stored](/docs/reference/external/pfsense-suricata-syslog-ng-package-config-fields) · [OpenProject structure as code](/docs/guides/openproject-structure)
 
 The passive IDS of [ADR-033](/docs/decisions/adr-033-suricata-on-pfsense-is-a-passive-ids-on-the-lan-its-eve-event)
 ([architecture](/docs/architecture/security-operations-platform)) is switched on in stages, each with a measurement
@@ -170,6 +170,72 @@ agreement.
    1 % over the day, the shortfall at a rotation or restart named; a larger loss is a finding for the next attempt
    (for example a disk buffer on the syslog-ng destination), not accepted silently.
 
+### Terminal path for stages 1 and 2 (instead of entering the forms)
+
+Entering the YAML into the web pages (stage 1 steps 3 to 5, stage 2 step 2) can also be done from the workstation
+(#588). `scripts/suricata-pfsense.py` sends one PHP program over the existing SSH access to pfSense
+(`admin@192.168.0.1`). The program uses only pfSense's configuration functions (`config_set_path`,
+`write_config("<description>")`) and the functions the packages' own pages call on *Save* and *Start*. The packages
+are still installed in the *Package Manager* (stage 1 step 2, stage 2 step 1), and the backup, the watch and the
+checks of each stage stay as written.
+
+1. `make suricata-pfsense-plan` shows what would change, key by key, and writes nothing. It also prints what the
+   packages' own functions change beside the package sections (the `cron` jobs, the rc script, a pf reload that adds
+   no rule; [reference](/docs/reference/external/pfsense-suricata-syslog-ng-package-config-fields#beside-the-package-sections))
+   and the plan's digest, which covers both the writes and the state they were computed from. It also counts the
+   copies of `config.xml` the script has taken on pfSense. Exit 0 means as desired, 2 means changes or start steps
+   are pending. It refuses (exit 1, the reason printed) in any of these cases:
+   - Block Offenders, Inline mode, Kill States, Block On DROP Only, an IPS policy, or a drop, reject or modify SID
+     list would be on;
+   - syslog-ng would do more than its one job:
+     - listen on anything but the loopback (`lo0`), or on port 5515;
+     - have objects other than the three named in the YAML, or any of them with a text other than the one pinned
+       in `SYSLOG_OBJECTS` (`scripts/suricata-pfsense.py`): the source reads only `eve.json` under
+       `/var/log/suricata`, the destination is the exact Alloy listener, and the log path joins the two. Changing
+       an object therefore means changing that table in a reviewed commit, not only the YAML;
+   - the instance is not on LAN;
+   - the installed versions are not 7.0.10 and 1.16.5;
+   - a YAML key has no known field;
+   - a source line of the field mapping is missing from the installed package files;
+   - pfSense holds a syslog-ng object or an instance that the YAML does not name.
+
+   The field mapping is in `services/suricata/pfsense-fields.yaml`, with the sources listed in the
+   [reference](/docs/reference/external/pfsense-suricata-syslog-ng-package-config-fields).
+
+   As long as `home_net_list.wanips` stays in the YAML, the plan refuses. 7.0.10's pass list has no field for it:
+   decide it on the work package.
+2. `make suricata-pfsense-apply SURICATA_PFSENSE_PLAN=<digest> SURICATA_PFSENSE_APPROVED=yes` writes the plan whose
+   digest you read. It refuses when the plan computed at that moment has another digest (another change, or the same
+   change from another state, such as syslog-ng enabled in the web interface since), and pfSense refuses when the
+   package sections changed since they were read. Once the passive-IDS and loopback checks pass, it then:
+   - copies `/conf/config.xml` to `/root/suricata-pfsense/config-<UTC>.xml` on pfSense (mode 0600, never
+     overwritten, in a directory that must be mode 0700; the copy never leaves pfSense). The copies are kept
+     until removed by hand, since the rollback's default is the oldest; the plan counts them;
+   - writes only the three package sections, then runs `sync_suricata_package_config()` and `syslogng_resync()`;
+   - prints what changed. A second apply writes nothing. A running instance keeps the settings it started with:
+     apply says so, and the instance must be restarted (*Services > Suricata > Interfaces*, restart icon) to use
+     the new ones.
+
+   The LAN instance and syslog-ng are left disabled, and the scheduled rule download is set to never, so nothing is
+   started or downloaded yet. syslog-ng's resync also reloads the filter (`filter_configure()`, as the package's
+   *Save* does); the package's filter hook adds no rule, so the ruleset is rebuilt unchanged.
+3. Run the start steps one at a time, doing that stage's watch between them. The plan prints each pending step with
+   its own start digest, which covers the step, what it writes (the interval, the instance) and the state it was
+   computed from. A step runs only with that digest and `SURICATA_PFSENSE_APPROVED=yes`, so a step typed before reading
+   the plan, from a shell with the variable still exported, or after the state moved (the previous step, a change in
+   the web interface) is refused: read the plan again before each step (#789). Each step copies `/conf/config.xml`
+   before it writes. A step that fails after its write says that the configuration was written and names the copy:
+   - `make suricata-pfsense-start STEP=rules SURICATA_PFSENSE_PLAN=<its start digest> SURICATA_PFSENSE_APPROVED=yes`:
+     the YAML's *Update Interval* saved (the package schedules its daily download), then the package's
+     *Updates > Update*;
+   - `STEP=suricata`: the instance's *Enable* saved, then the start icon's sequence (rules rebuilt,
+     `suricata_start()`);
+   - `STEP=syslog-ng`: syslog-ng's *Enable* saved; its resync starts the service.
+4. Afterwards `make suricata-pfsense-plan` reports "as desired" with no start step left.
+
+Either path gives the same stored settings. Rule categories the YAML does not list are unchecked on both paths, as
+step 3 of stage 1 says.
+
 ### Stage 3: observation and tuning (seven days)
 
 - Daily: the acceptance measures. Each recurring alert reviewed: a false positive is suppressed (*Suppress* list) or
@@ -191,6 +257,28 @@ untouched (the sensor was never in the packet path); step 3 is a last resort wit
 1. **Stop**: *Services > Suricata > Interfaces*, stop the LAN instance (or edit it and clear *Enable*). Inspection
    stops at once. *Services > Syslog-ng*: clear *Enable* to stop the forwarding. The scheduled rule update stops with
    the instance's package; to stop it first, set *Update Interval* to never in *Global Settings*.
+   From the terminal, in two runs. `make suricata-pfsense-rollback` writes nothing: it lists the copies and shows,
+   with secrets redacted, what the rollback would write, and the rollback's digest. It restores from the oldest
+   copy, taken before the script's first write; any later change in the three sections, including one made in the
+   web interface, appears in that diff and would be undone. For another copy, add
+   `SURICATA_PFSENSE_BACKUP=config-<UTC>.xml`. Then
+   `make suricata-pfsense-rollback SURICATA_PFSENSE_PLAN=<digest> SURICATA_PFSENSE_APPROVED=yes` does the following,
+   and pfSense refuses if the sections changed since they were shown:
+   - checks the copies' directory (mode 0700, the user's own): a refusal there stops nothing;
+   - stops every running instance. A failure after this point (the copy cannot be made) says which instances it
+     stopped and that none was started again: the configuration still has them enabled, so read the plan and stop
+     or roll back again;
+   - copies `/conf/config.xml`;
+   - restores only the package sections (`suricata`, `syslogng`, `syslogngadvanced`) from the copy;
+   - leaves every instance disabled, syslog-ng disabled and the scheduled rule download off, whatever the copy
+     held: a rollback never starts anything (and it refuses a copy that blocks or drops);
+   - resyncs both packages. syslog-ng's resync reloads pf without adding a rule.
+
+   The rollback reads neither the YAML nor the field mapping, so a broken YAML never blocks it.
+
+   The rest of the configuration is not touched. As with deleting an instance in the web interface, the instance's
+   directories under `/usr/local/etc/suricata` remain until step 2. So does the package's 5-minute log-size cron
+   job; the rollback prints the Suricata cron jobs left.
 2. **Uninstall**: *System > Package Manager > Installed Packages*, remove pfSense-pkg-suricata and pfSense-pkg-syslog-ng.
    With *Keep Suricata Settings After Deinstall* on (the YAML's choice) the settings stay in the configuration for a
    reinstall; clear it before removing to drop them. *Remove Suricata Logs On Package Uninstall* clears the logs.
@@ -212,7 +300,7 @@ operator", `blocks` the activation work; template:
 ```text
 Subject: Decision: install and configure Suricata (IDS only) and syslog-ng on pfSense, stages 1 and 2 (directive AG)
 
-> **Needs you:** approve (or refuse) on this work package, then do stages 1 and 2 at pfSense's web interface (docs/guides/suricata-ids-activation.md); the lead does stage 0 first.
+> **Needs you:** approve (or refuse) on this work package and choose who enters stages 1 and 2: you at pfSense's web interface, or the lead from the terminal (docs/guides/suricata-ids-activation.md, "Terminal path"); the lead does stage 0 first.
 
 ## Question / Decision
 May the two packages be installed and configured on pfSense as services/suricata/suricata.yaml states, in the stages of
@@ -242,7 +330,9 @@ events (it cuts forwarded messages at 1024 bytes); syslog-ng over TCP carries th
 Architecture and ADR-033; the desired state (services/suricata/suricata.yaml); the Alloy listener and parser
 (services/observability/suricata-eve.alloy) and the VM's firewall rule, tested offline and through Alloy 1.22.0 with
 synthetic events (tests/suricata-eve.py); the activation, acceptance and rollback (docs/guides/suricata-ids-activation.md).
-Branch wp/542-secops-architecture, merged by the lead.
+Branch wp/542-secops-architecture, merged by the lead. The terminal path (#588, #789): scripts/suricata-pfsense.py enters
+the same settings over the lead's SSH access to pfSense, plan before any write, each write bound to a digest of what it
+writes and of the state it read, a copy of config.xml before each write, a rollback that starts nothing.
 
 ## What is going to happen
 Stage 0 (lead): deploy the VM side, check it with a synthetic message, record the 7-day baseline here.
@@ -274,8 +364,17 @@ alone without forwarding (alerts only on pfSense's page; no Loki, no dashboards)
 inspection of the WAN first (counted noise without attribution), any blocking mode.
 
 ## How to answer
-A comment from your account on this work package: "approved" (both stages), "approved stage 1 only", or "refused"
-with a reason. The steps on pfSense are done by you at the web interface; nobody else holds pfSense's credentials.
+A comment from your account on this work package: "approved" (both stages) or "approved stage 1 only", each with the
+path, or "refused" with a reason. The two paths give the same stored settings; they differ in who acts on pfSense:
+- "web interface": you enter the settings and press Start in pfSense's web interface; nobody else acts on pfSense.
+- "terminal": the lead runs `make suricata-pfsense-plan`, then `make suricata-pfsense-apply` and each
+  `make suricata-pfsense-start STEP=…` from the orchestration host (agent-compute-01), over the lead's own SSH access to
+  pfSense (admin@192.168.0.1, the lead's key; no other account or credential is added). The lead types
+  SURICATA_PFSENSE_APPROVED=yes with the digest of the plan or step it has just read, once per write, and records each
+  plan's output here. The package installations (stage 1 step 2, stage 2 step 1) and the configuration backup stay
+  yours at the web interface.
+An approval that names no path, or that was given on an earlier text of this work package (web interface only), does
+not cover the terminal path: the lead asks again here.
 ```
 
 ## Tests
@@ -283,3 +382,14 @@ with a reason. The steps on pfSense are done by you at the web interface; nobody
 `tests/suricata-eve.py` (CI: *Test the Suricata EVE pipeline and IDS desired state offline*) checks the Alloy
 pipeline and the desired state; `--alloy` runs the fixtures through the installed binary, with `--city-db`,
 `--asn-db` and `--geo-pair` for GeoIP with test databases.
+
+`tests/suricata-pfsense.py` (CI step *Test the Suricata and syslog-ng terminal path offline*) checks the terminal
+path:
+- the plan against a copy of the live package sections (`tests/fixtures/pfsense-package-config.json`);
+- idempotence;
+- every refusal;
+- the driver's commands against a simulated pfSense;
+- the field mapping's sources;
+- the PHP program itself, run under php-cli with stubs for pfSense's functions (CI installs `php-cli`; elsewhere
+  the check runs when `php` is on the path or `SURICATA_PFSENSE_PHP` names it, and says when it was skipped): the
+  refusals before any copy or write, the order of re-read, copy and write, and a rollback leaving everything off.
