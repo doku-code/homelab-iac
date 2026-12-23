@@ -46,7 +46,11 @@ def settings():
     vm = yaml.safe_load((ROOT / "services/truenas/vms/pbs.yaml").read_text())
     (nic,) = [d for d in vm["devices"] if d["dtype"] == "NIC"]
     assert nic["mac"] == SETTINGS["mac"]
-    (cdrom,) = [d for d in vm["devices"] if d["dtype"] == "CDROM"]
+    # The installed VM declares no CD-ROM (#787); the guide's block for a reinstallation names the ISO of pbs.yaml.
+    assert not [d for d in vm["devices"] if d["dtype"] == "CDROM"]
+    guide = (ROOT / "docs/guides/proxmox-backup-server-on-truenas-install-configure-register.md").read_text()
+    (block,) = re.findall(r"```yaml\n(  - dtype: CDROM\n.*?)```", guide, re.S)
+    (cdrom,) = yaml.safe_load(block)
     assert cdrom["path"] == SETTINGS["nas_iso_path"]
     address = SETTINGS["address"]
     assert ipaddress.ip_address(address) in ipaddress.ip_network("192.168.0.0/24") and SETTINGS["fqdn"] == "pbs.doku-lab.net"

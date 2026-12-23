@@ -46,7 +46,7 @@ BACKUP_POOL_FILES = {
     "scripts/forgejo-restore.py": "Forgejo's restore exercise: clones of the copies on a disposable VM (#761)",
     "ansible/playbooks/restore-exercise-forgejo.yml": "Forgejo's restore exercise (#761)",
     "services/pbs/pbs.yaml": "declared exception: PBS's installer ISO in backup-pool/media (#757)",
-    "services/truenas/vms/pbs.yaml": "declared exception: PBS's installer ISO on the VM's CD-ROM, in backup-pool/media (#757)",
+    "services/truenas/vms/pbs.yaml": "declared exception: PBS's installer ISO in backup-pool/media, the CD-ROM a reinstallation declares (#787) (#757)",
     "scripts/pve-media-storage.py": "declared exception: the Proxmox storage media on backup-pool/media (#757)",
     "terraform/stacks/pve-media-storage/": "declared exception: the Proxmox storage media on backup-pool/media (#757)",
 }

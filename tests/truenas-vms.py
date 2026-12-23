@@ -200,17 +200,40 @@ def with_display(documents):
     return variant
 
 
+def installer_cdrom():
+    """The CD-ROM a reinstallation declares again (#787), from the guide's one YAML block for it."""
+    (block,) = re.findall(r"```yaml\n(  - dtype: CDROM\n.*?)```", GUIDE.read_text(), re.S)
+    (device,) = yaml.safe_load(block)
+    return device
+
+
+def for_installation(documents):
+    """The VM files as an installation declares them: the guide's CD-ROM between the system disk and the card."""
+    variant = copy.deepcopy(documents)
+    variant["pbs"]["devices"].insert(1, installer_cdrom())
+    return variant
+
+
 @contextlib.contextmanager
-def rollback_files(documents):
-    """vms.main reads the files: pointed at a directory holding pbs.yaml with the rollback's display."""
+def vm_files(documents):
+    """vms.main reads the files: pointed at a temporary tree holding these documents where the repository holds its own
+    (services/truenas/vms, the tool's messages name that path)."""
     with tempfile.TemporaryDirectory(prefix="truenas-vms-") as tmp:
-        (Path(tmp) / "pbs.yaml").write_text(yaml.safe_dump(with_display(documents)["pbs"], sort_keys=False))
-        original = vms.VMS
-        vms.VMS = Path(tmp)
+        directory = Path(tmp) / "services/truenas/vms"
+        directory.mkdir(parents=True)
+        for name, document in documents.items():
+            (directory / f"{name}.yaml").write_text(yaml.safe_dump(document, sort_keys=False))
+        original = vms.ROOT, vms.VMS
+        vms.ROOT, vms.VMS = Path(tmp), directory
         try:
             yield
         finally:
-            vms.VMS = original
+            vms.ROOT, vms.VMS = original
+
+
+def rollback_files(documents):
+    """vms.main reads the files: pointed at a directory holding pbs.yaml with the rollback's display."""
+    return vm_files(with_display(documents))
 
 
 def committed():
@@ -227,13 +250,17 @@ def committed():
         ("/dev/zvol/backup-pool/pbs-datastore", "VIRTIO", "after-install")], "the installer never sees the datastore disk"
     assert [d["serial"] for d in disks] == ["LvZQ5aZp", "pt2uzfEL"]
     assert all(re.fullmatch(vms.SERIAL_PATTERN, d["serial"]) for d in disks), "what udev keeps of a virtio serial"
-    (cdrom,) = [d for d in pbs["devices"] if d["dtype"] == "CDROM"]
     (nic,) = [d for d in pbs["devices"] if d["dtype"] == "NIC"]
-    assert disks[0]["order"] < cdrom["order"], "an installed system boots from its disk, not again from the installer"
+    # No CD-ROM for the installed VM (#787): detached live on 2026-12-23, and the tool never detaches what a file
+    # declares. A reinstallation declares the guide's block again, between the system disk and the card.
+    cdrom = installer_cdrom()
+    assert cdrom == {"dtype": "CDROM", "path": ISO, "order": 1001} and vms.validate("pbs", for_installation(documents)["pbs"])
+    assert disks[0]["order"] < cdrom["order"] < nic["order"], "an installed system boots from its disk, not again from the installer"
+    assert [d["dtype"] for d in for_installation(documents)["pbs"]["devices"]] == ["DISK", "CDROM", "NIC", "DISK"]
     assert nic["type"] == "VIRTIO" and nic["nic_attach"] == "bond0" and re.fullmatch(r"([0-9a-f]{2}:){5}[0-9a-f]{2}", nic["mac"])
     # No display (#745, #753): TrueNAS 25.10 gives every display the QXL model, whose guest driver blocked the
     # shutdown; the console is the serial one. The guide's rollback re-declares the display as it was.
-    assert [d["dtype"] for d in pbs["devices"]] == ["DISK", "CDROM", "NIC", "DISK"] and pbs["ensure_display_device"] is True
+    assert [d["dtype"] for d in pbs["devices"]] == ["DISK", "NIC", "DISK"] and pbs["ensure_display_device"] is True
     display = rollback_display()
     assert (display["type"], display["bind"], display["web"], display["order"]) == ("SPICE", "127.0.0.1", True, 1004) \
         and "password" not in display, "on the NAS's loopback only, the password from the store"
@@ -255,13 +282,45 @@ def committed():
     schemas = {}
     for variant in methods["vm.device.create"]["accepts"][0]["properties"]["attributes"]["oneOf"]:
         schemas[variant["properties"]["dtype"]["const"]] = variant
-    for device in pbs["devices"] + [display]:
+    for device in pbs["devices"] + [display, cdrom]:
         schema = schemas[device["dtype"]]
         assert set(device) - vms.OWN_KEYS <= set(schema["properties"]) | {"dtype"}, device
         for key, value in device.items():
             allowed = schema["properties"].get(key, {}).get("enum")
             assert key in vms.OWN_KEYS or allowed is None or value in allowed, (key, value)
     return documents
+
+
+def installed(documents):
+    """The installed VM as it runs since 2026-12-23 (#787): system disk, card, datastore disk, no CD-ROM. The committed
+    file plans nothing against it; the file as an installation declares it would attach the CD-ROM again."""
+    fake = FakeTrueNAS()
+    installing = for_installation(documents)
+    quiet(vms.apply, fake, installing)
+    code, _ = quiet(vms.apply, fake, installing, installed=True)
+    (vm,) = fake.vms
+    assert code == 0 and [d["attributes"]["dtype"] for d in vm["devices"]] == ["DISK", "CDROM", "NIC", "DISK"]
+    cdrom = vm["devices"].pop(1)  # detached in TrueNAS (#745)
+    vm["status"] = {"state": "RUNNING"}
+    plan = vms.compare(fake, documents)
+    assert not plan.changes() and not plan.manual and not plan.waiting and not plan.extra_disks, plan.lines
+    assert plan.lines == [f"pbs: exists (id {vm['id']}, RUNNING)"], plan.lines
+    original = vms.connect
+    vms.connect = lambda: fake
+    try:
+        code, text = quiet(vms.main, ["plan", "pbs"])
+        assert code == 0 and "to attach" not in text and "not in the file" not in text and "manual" not in text, text
+        # With the CD-ROM declared (an installation's file), the plan would attach it again: why the file has none.
+        again = vms.compare(fake, installing)
+        assert [d["dtype"] for d in again.create_devices["pbs"]] == ["CDROM"]
+        assert f"  device CDROM {ISO}: to attach (order 1001)" in again.lines
+        # A CD-ROM still attached while the file has none is left alone: neither a change nor a disk that stops a start.
+        vm["devices"].insert(1, cdrom)
+        plan = vms.compare(fake, documents)
+        assert not plan.changes() and not plan.manual and not plan.extra_disks
+        assert f"  device CDROM {ISO} (id {cdrom['id']}): not in the file (left alone)" in plan.lines
+    finally:
+        vms.connect = original
 
 
 def lifecycle(documents):
@@ -1136,21 +1195,26 @@ def gates():
 def main():
     os.environ["TRUENAS_VM_DISPLAY_PASSWORD_PBS"] = DISPLAY_SECRET
     documents = committed()
-    lifecycle(documents)
-    serials(documents)
-    display_password(with_display(documents))
-    libvirt_first_use(documents)
-    start_refusals(documents)
-    reconnects(documents)
-    plan_target_exit()
-    not_ready_names()
-    more_paths(documents)
+    installed(documents)
+    # The installation (a fresh NAS, a reinstallation): the files with the guide's CD-ROM declared again.
+    installing = for_installation(documents)
+    with vm_files(installing):
+        lifecycle(installing)
+        serials(installing)
+        display_password(with_display(installing))
+        libvirt_first_use(installing)
+        start_refusals(installing)
+        reconnects(installing)
+        plan_target_exit()
+        not_ready_names()
+        more_paths(installing)
+        foreign(installing)
+        refusals(installing)
     guide_iso_steps()
-    foreign(documents)
-    refusals(documents)
     gates()
-    print("PASS: the PBS file, create and update without deletion, the datastore disk only after the installation, a "
-          "VM not created here left alone unless adopted, no apply with manual differences, refusals, gates, API methods")
+    print("PASS: the PBS file, the installed VM without its CD-ROM, create and update without deletion, the datastore "
+          "disk only after the installation, a VM not created here left alone unless adopted, no apply with manual "
+          "differences, refusals, gates, API methods")
 
 
 if __name__ == "__main__":
