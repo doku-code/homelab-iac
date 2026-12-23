@@ -25,6 +25,9 @@ Covered:
   non-ASCII characters selects the test naming it;
 - a read-only directory a test leaves behind is removed;
 - refusal for any account but the worker's (exit 2, nothing run);
+- refusal as root (exit 2, nothing run): run for real when this test runs as root (the CI container, #798), which then
+  runs every other case as nobody (drop_root); as any other account the check's line is read, since only root can run
+  it;
 - refusal while a merge-gate unit is active, activating or deactivating (exit 4, nothing run); inactive or failed
   units do not count;
 - refusal when the listing fails (exit 2);
@@ -34,6 +37,7 @@ Covered:
 import getpass
 import os
 import re
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -42,6 +46,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.append(str(ROOT / "tests/fixtures"))  # last: nothing there shadows another module
 import scratch  # noqa: E402 - one temporary directory for the run, removed when it ends (TASK-112)
+import unprivileged  # noqa: E402 - as root, the cases run as nobody (#798)
 
 scratch.install(Path(__file__).stem)
 SCRIPT = ROOT / "scripts/worker-preflight.sh"
@@ -86,7 +91,33 @@ SUDO = '#!/usr/bin/env bash\necho "$*" >> "$SUDO_LOG"\nexit 1\n'
 PASS = "#!/usr/bin/env bash\nexit 0\n"
 
 
+ROOT_REFUSAL = "preflight: not as root: the worker runs it as itself\n"
+
+
+def drop_root():
+    """CI runs the validation as root in its container (#798); the gate runs it as claude-gate. The script refuses root
+    (the candidate's tests would run with root's reach), so as root this test first asserts that refusal on a copy of
+    the script, in a directory of its own, then runs every other case as nobody (tests/fixtures/unprivileged.py), as
+    it runs them as any other account: the copy names the running account as the worker (getpass reads USER and
+    LOGNAME, which the drop sets). As any other account the refusal's line is checked instead, since only root can run
+    it. Returns whether it ran as root."""
+    if os.geteuid() != 0:
+        text = SCRIPT.read_text()
+        check = '(( EUID != 0 )) || die "not as root: the worker runs it as itself"'
+        assert text.count(check) == 1 and text.index(check) < text.index("caller=$(id -un)"), \
+            "the root refusal comes before anything the script does (run for real only as root)"
+        return False
+    with tempfile.TemporaryDirectory() as tmp:
+        copy = Path(tmp) / "worker-preflight.sh"
+        shutil.copy(SCRIPT, copy)
+        result = subprocess.run([str(copy)], cwd=tmp, capture_output=True, text=True)
+        assert (result.returncode, result.stdout, result.stderr) == (2, "", ROOT_REFUSAL), result
+        assert sorted(p.name for p in Path(tmp).iterdir()) == ["worker-preflight.sh"], "nothing run"
+    return unprivileged.drop(handed=[scratch.install()])
+
+
 def main():
+    as_root = drop_root()
     with tempfile.TemporaryDirectory() as tmp:
         tmp = Path(tmp)
         repo, stubs = tmp / "repo", tmp / "stubs"
@@ -273,7 +304,7 @@ def main():
         # Nothing asked sudo; nothing is left in TMPDIR but the test's own directories.
         assert not (tmp / "sudo.log").exists(), (tmp / "sudo.log").read_text()
         assert not list(tmp.glob("preflight.*")), "the work directories are removed"
-    print("worker-preflight: ok")
+    print("worker-preflight: ok" + (" (as root: the root refusal run, every other case as nobody)" if as_root else ""))
 
 
 if __name__ == "__main__":
