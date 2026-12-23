@@ -13,7 +13,11 @@
 #             before the request reaches that backend)
 #   path      the name answers this one path only (a write endpoint, nothing to read or administer)
 #   sources   the name answers these addresses only, instead of the whole LAN
-# Not here yet: media.doku-lab.net, whose access check is Authentik's; it moves with Authentik.
+#   allow     the name answers these paths only (an entry ending in /* is a prefix, any other one is exact, / too);
+#             every other path is not routed
+#   authentik Authentik's forward authentication before every request (ADR-017; LAN only): a person not signed in
+#             is sent to its sign-in, and the name's /outpost.goauthentik.io/ paths go to its embedded outpost
+# Not here yet: media.doku-lab.net, whose access check is Authentik's; it is still served by the cluster.
 # The public tunnel's connector runs on the edge containers too: what the Cloudflare dashboard publishes
 # (git and cloud) arrives here like a request from the LAN.
 # The hosts that push their metrics and logs: the Proxmox hosts (.10, .11, .12, .14, .16) and the VMs with an
@@ -61,9 +65,30 @@ edge_sites:
   # Its certificate is its own self-signed one; the cluster pins its fingerprint (scripts/pbs-proxmox.py).
   - {name: pbs, backend: "https://192.168.0.15:8007", tls: insecure, lan_only: true}
   # Garage's S3 API (services/truenas/apps/garage.yaml, TASK-068), path style (https://s3.doku-lab.net/<bucket>/<key>),
-  # from the LAN only (k3s workloads arrive with their node's address). Its admin API (port 30190) is not routed.
-  # Virtual-host style would need a wildcard name under s3 here, in DNS and in the certificate (docs/guides/garage.md).
+  # from the LAN only (k3s workloads arrive with their node's address). Its admin API (port 30190) is routed only for
+  # the interface below. Virtual-host style would need a wildcard name under s3 here, in DNS and in the certificate
+  # (docs/guides/garage.md).
   - {name: s3, backend: "http://192.168.0.13:30188", lan_only: true}
+  # Garage's own administration interface (#777; web admin 0.2.2 built into Garage 2.6.0) on its admin port, LAN
+  # only, behind Authentik. Only what the interface loads and calls is routed: its page under /ui/, the redirect at /,
+  # the two icons, and the 38 admin API endpoints its code calls (docs/guides/garage.md, "Administration interface").
+  # /metrics, /health, /check, /v1 and the other v2 endpoints (InspectObject, ImportKey, the block repairs, ...) are
+  # not. Every API call still needs the administrator token, which the person types into the interface's sign-in.
+  - name: garage
+    backend: "http://192.168.0.13:30190"
+    lan_only: true
+    hsts: true
+    authentik: true
+    allow: [/, /favicon.ico, /favicon.svg, "/ui/*",
+            /v2/AddBucketAlias, /v2/AllowBucketKey, /v2/ApplyClusterLayout, /v2/CleanupIncompleteUploads,
+            /v2/ClusterLayoutSkipDeadNodes, /v2/ConnectClusterNodes, /v2/CreateAdminToken, /v2/CreateBucket,
+            /v2/CreateKey, /v2/CreateMetadataSnapshot, /v2/DeleteAdminToken, /v2/DeleteBucket, /v2/DeleteKey,
+            /v2/DenyBucketKey, /v2/GetAdminTokenInfo, /v2/GetBucketInfo, /v2/GetClusterHealth, /v2/GetClusterLayout,
+            /v2/GetClusterLayoutHistory, /v2/GetClusterStatistics, /v2/GetClusterStatus, /v2/GetCurrentAdminTokenInfo,
+            /v2/GetKeyInfo, /v2/GetNodeInfo, /v2/GetNodeStatistics, /v2/GetWorkerVariable, /v2/LaunchRepairOperation,
+            /v2/ListAdminTokens, /v2/ListBuckets, /v2/ListKeys, /v2/ListWorkers, /v2/PreviewClusterLayoutChanges,
+            /v2/RemoveBucketAlias, /v2/SetWorkerVariable, /v2/UpdateAdminToken, /v2/UpdateBucket,
+            /v2/UpdateClusterLayout, /v2/UpdateKey]
   # Not running at the moment: the operator's own service on a Windows VM.
   - {name: dropper, backend: "http://192.168.0.90:666"}
   # Network devices and Home Assistant: their administration pages, from the LAN only. Home Assistant refuses

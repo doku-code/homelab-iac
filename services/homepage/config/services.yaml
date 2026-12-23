@@ -161,13 +161,14 @@
         icon: postgres.png
         href: https://grafana.doku-lab.net/d/postgresql
         description: Shared database · Patroni · three members
-    # Garage's S3 API (s3.doku-lab.net) has no page: until its administration interface and the object browser are
-    # routed (TASK-101) the card opens its guide in the wiki. Its status line is Garage's own health endpoint.
+    # Garage's own administration interface (#777), behind Authentik at the edge pair; it then asks for Garage's
+    # administrator token (docs/guides/garage.md, "Administration interface"). The S3 API (s3.doku-lab.net) has no
+    # page. Its status line is Garage's own health endpoint, read at the admin port's address.
     - Garage:
         id: garage-service
         icon: garage.png
-        href: https://wiki.doku-lab.net/docs/guides/garage
-        description: Shared S3 · TrueNAS app · guide and buckets
+        href: https://garage.doku-lab.net
+        description: Shared S3 · TrueNAS app · buckets, keys, cluster
     # The Proxmox nodes: each description is the node's hardware as NetBox records it (services/netbox/inventory.yaml),
     # which a live migration does not make wrong; the node widget under it shows the guests that run there now.
     - PVE Management:

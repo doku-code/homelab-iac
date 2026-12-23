@@ -219,6 +219,25 @@ def vulnerability_lookup(browser, password):
     return page == 200 and "vulnerability-lookup" in text.lower(), f"HTTP {anonymous} without a session; signed in: page HTTP {page}"
 
 
+def garage(browser, password):
+    """Forward authentication at the edge pair in front of Garage's administration interface (#777). Signed in, the
+    page loads, an API call without Garage's administrator token is refused by Garage itself (the route reaches it, the
+    token is still needed), and the admin API's unrouted paths answer 404 at the edge. Needs no Garage token."""
+    base = "https://garage.doku-lab.net"
+    outpost = f"{base}/outpost.goauthentik.io/"
+    anonymous, _, _ = browser.request("GET", f"{base}/ui/")
+    if anonymous == 200:
+        return False, "the interface answers without a session"
+    callback = browser.sign_in(f"{base}/ui/", password, f"{outpost}callback")
+    browser.follow(callback, lambda u: not u.startswith(outpost))
+    page, _, text = browser.request("GET", f"{base}/ui/")
+    api, _, _ = browser.request("GET", f"{base}/v2/GetClusterHealth")
+    hidden = {path: browser.request("GET", f"{base}{path}")[0] for path in ("/metrics", "/health")}
+    ok = page == 200 and "<div id=\"app\"" in text and api == 403 and all(s == 404 for s in hidden.values())
+    return ok, (f"HTTP {anonymous} without a session; signed in: page HTTP {page}, API without token HTTP {api}, "
+                + ", ".join(f"{path} HTTP {status}" for path, status in hidden.items()))
+
+
 def headlamp(browser, password):
     """Headlamp keeps the identity token in a cookie and hands it to the Kubernetes API, which is asked who it sees."""
     base = "https://headlamp.doku-lab.net"
@@ -322,7 +341,7 @@ def penpot(browser, password):
 
 CHECKS = {"argocd": argocd, "grafana": grafana, "netbox": netbox, "windmill": windmill, "homepage": homepage, "proxmox": proxmox, "pbs": pbs, "wiki": wiki,
           "headlamp": headlamp, "media": media, "hubble": hubble,
-          "vulnerability-lookup": vulnerability_lookup, "penpot": penpot}
+          "vulnerability-lookup": vulnerability_lookup, "penpot": penpot, "garage": garage}
 
 
 def main(argv):

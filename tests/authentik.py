@@ -372,9 +372,34 @@ def clients():
     assert set(make_var("AUTHENTIK_CLIENTS").split()) == checked, "add the new client's own side to this test"
 
 
+def edge_forward_auth(name, host):
+    """A forward-authentication name served by the edge proxy pair (`authentik: true` in ansible/vars/edge.yml): every
+    router of the name asks Authentik's outpost on the VM, sending it the session cookie only (a request's own
+    Authorization header, Garage's administrator token, never leaves for Authentik), and the name's sign-in paths go to
+    that outpost, from the LAN only. The cookie-only rule is the one guard: Authentik's outpost submits any Bearer header
+    it receives to Authentik's token introspection (checkAuth, 2026.8.5), whatever intercept_header_auth says."""
+    import edge  # tests/edge.py: the role's own rendering
+    sites = yaml.safe_load((ROOT / "ansible/vars/edge.yml").read_text())["edge_sites"]
+    (site,) = [s for s in sites if f"{s['name']}.doku-lab.net" == host]
+    assert site.get("authentik") is True and site.get("lan_only") is True, f"{name}: forward authentication at the edge, LAN only"
+    outpost = yaml.safe_load((ROOT / "ansible/roles/edge_proxy/defaults/main.yml").read_text())["edge_authentik_outpost"]
+    assert outpost == "http://192.168.0.54:9000", "Authentik's VM (terraform/stacks/authentik), port 9000"
+    routes = yaml.safe_load(edge.render("sites.yml.j2"))["http"]
+    assert routes["middlewares"]["authentik"] == {"forwardAuth": {"address": f"{outpost}/outpost.goauthentik.io/auth/traefik",
+                                                                  "trustForwardHeader": False, "authRequestHeaders": ["Cookie"]}}
+    mine = {k: r for k, r in routes["routers"].items() if r["rule"].startswith(f"Host(`{host}`)")}
+    sign_in = mine.pop(f"{site['name']}-outpost")
+    assert sign_in["rule"] == f"Host(`{host}`) && PathPrefix(`/outpost.goauthentik.io/`)" and sign_in["priority"] >= 100000
+    assert "lan-only" in sign_in["middlewares"] and routes["services"][sign_in["service"]]["loadBalancer"]["servers"] == [{"url": outpost}]
+    assert mine and all({"lan-only", "authentik"} <= set(r["middlewares"]) for r in mine.values()), f"{name}: every route of {host} asks Authentik"
+
+
 def forward_auth():
     """An application of AUTHENTIK_FORWARD_AUTH puts Authentik's check on every route of its name, and the sign-in
-    paths of every name of the domain reach the embedded outpost, from the LAN only."""
+    paths of every name of the domain reach the embedded outpost, from the LAN only; served by the cluster's Traefik,
+    or by the edge pair's (edge_forward_auth)."""
+    edge_names = {s["name"] for s in yaml.safe_load((ROOT / "ansible/vars/edge.yml").read_text())["edge_sites"] if s.get("authentik")}
+    assert edge_names == {"garage"}, "a new edge name behind Authentik: add it to the list in this test"
     documents = [d for d in yaml.safe_load_all((DIR / "access.yaml").read_text()) if d]
     (route,) = [d for d in documents if d["kind"] == "IngressRoute"]
     (outpost,) = route["spec"]["routes"]
@@ -382,6 +407,9 @@ def forward_auth():
     assert outpost["middlewares"] == [{"name": "admin-lan"}] and outpost["services"] == [{"name": "authentik-server", "port": 80}]
     assert outpost["priority"] >= 1000, "wins over the application's own routes"
     for name in make_var("AUTHENTIK_FORWARD_AUTH").split():
+        if name.lower() in edge_names:
+            edge_forward_auth(name, f"{name.lower()}.doku-lab.net")
+            continue
         service = ROOT / "services" / name.lower()
         objects = [d for d in yaml.safe_load_all((service / "access.yaml").read_text()) if d]
         (check,) = [d for d in objects if d["kind"] == "Middleware" and "forwardAuth" in d["spec"]]

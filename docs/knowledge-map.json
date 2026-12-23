@@ -2106,6 +2106,10 @@
           "field": "related"
         },
         {
+          "from": "GUIDE-garage",
+          "field": "related"
+        },
+        {
           "from": "GUIDE-home-assistant-the-vm-first-sign-in-devices-backups-and-rest",
           "field": "related"
         },
@@ -2168,6 +2172,10 @@
         {
           "from": "M026",
           "field": "related_decisions"
+        },
+        {
+          "from": "REF-garage-web-admin-0-2-2-behind-forward-authentication",
+          "field": "related"
         },
         {
           "from": "REF-openproject-18-0-1-helm-chart-15-0-0-external-postgresql-gar",
@@ -2551,6 +2559,10 @@
         {
           "from": "M026",
           "field": "related_decisions"
+        },
+        {
+          "from": "REF-garage-web-admin-0-2-2-behind-forward-authentication",
+          "field": "related"
         },
         {
           "from": "TASK-042",
@@ -6487,7 +6499,7 @@
     {
       "id": "GUIDE-garage",
       "title": "Garage",
-      "summary": "The central S3 service on TrueNAS: deployment checklist, adding a consumer, ZFS snapshots and the replica on backup-pool, restore exercise, recovery, path vs virtual-host style",
+      "summary": "The central S3 service on TrueNAS: administration interface behind Authentik, deployment, consumers, ZFS snapshots and replica, restore exercise, recovery, addressing style",
       "importance": 3,
       "lifecycle": "active",
       "topics": [
@@ -6513,6 +6525,10 @@
         "tests/garage.py",
         "tests/truenas.py",
         "ansible/vars/edge.yml",
+        "ansible/roles/edge_proxy/templates/sites.yml.j2",
+        "services/authentik/blueprints/homelab-garage.yaml",
+        "scripts/sso-check.py",
+        "tests/edge.py",
         "services/observability/alerts.yml",
         "services/observability/infrastructure.alloy"
       ],
@@ -6539,6 +6555,8 @@
         "What runs where",
         "Accepted exposure on the LAN",
         "Client settings",
+        "Administration interface",
+        "Deploying it (the lead)",
         "Deployment checklist (the lead, at the workstation)",
         "Adding a consumer",
         "Quotas",
@@ -6557,6 +6575,9 @@
       ],
       "relations": {
         "related": [
+          "REF-garage-web-admin-0-2-2-behind-forward-authentication",
+          "ADR-017",
+          "TASK-101",
           "TASK-068",
           "TASK-065",
           "TASK-070",
@@ -6586,6 +6607,10 @@
           "tests/garage.py",
           "tests/truenas.py",
           "ansible/vars/edge.yml",
+          "ansible/roles/edge_proxy/templates/sites.yml.j2",
+          "services/authentik/blueprints/homelab-garage.yaml",
+          "scripts/sso-check.py",
+          "tests/edge.py",
           "services/observability/alerts.yml",
           "services/observability/infrastructure.alloy"
         ]
@@ -6605,6 +6630,10 @@
         },
         {
           "from": "GUIDE-postgresql-backups",
+          "field": "related"
+        },
+        {
+          "from": "REF-garage-web-admin-0-2-2-behind-forward-authentication",
           "field": "related"
         }
       ]
@@ -14947,6 +14976,64 @@
           "scripts/garage-buckets.py",
           "scripts/garage-selftest.py",
           "services/truenas/apps/garage.yaml"
+        ]
+      },
+      "backrefs": [
+        {
+          "from": "GUIDE-garage",
+          "field": "related"
+        },
+        {
+          "from": "REF-garage-web-admin-0-2-2-behind-forward-authentication",
+          "field": "related"
+        }
+      ]
+    },
+    {
+      "id": "REF-garage-web-admin-0-2-2-behind-forward-authentication",
+      "title": "Garage web admin 0.2.2 behind forward authentication",
+      "summary": "What Garage 2.6.0's built-in web interface loads and calls, how it authenticates, and what Traefik 3.7 forwardAuth and Authentik 2026.8.5's outpost do with its Authorization header",
+      "importance": 3,
+      "lifecycle": "active",
+      "topics": [],
+      "applies_to": [],
+      "source_paths": [],
+      "last_verified": null,
+      "review_after": null,
+      "type": "api-reference",
+      "status": "current",
+      "path": "docs/reference/external/garage-web-admin-0-2-2-behind-forward-authentication.md",
+      "tags": [
+        "reference",
+        "external",
+        "garage",
+        "authentik",
+        "traefik",
+        "edge"
+      ],
+      "component": null,
+      "technology": "Garage web admin (garage-webadmin), Garage admin API v2, Traefik forwardAuth middleware, Authentik proxy outpost",
+      "priority": null,
+      "milestone": null,
+      "source": "source archives of git.deuxfleurs.fr/Deuxfleurs/garage (tag v2.6.0) and garage-webadmin (tag v0.2.2); github.com/traefik/traefik pkg/middlewares/auth/forward.go at v3.7.20; github.com/goauthentik/authentik internal/outpost/proxyv2/application and authentik/providers/proxy/models.py at version/2026.8.5; read on 2026-12-23",
+      "version": "garage-webadmin v0.2.2 as pinned by Garage v2.6.0 (nix/webadmin.nix); Garage v2.6.0 (TrueNAS catalog app 1.3.0); Traefik v3.7.20; Authentik version/2026.8.5",
+      "headings": [
+        "Garage web admin 0.2.2 behind forward authentication",
+        "Purpose",
+        "Endpoint or function",
+        "Parameters",
+        "Request",
+        "Response",
+        "Usage example",
+        "Known limitations",
+        "Verification"
+      ],
+      "relations": {
+        "related": [
+          "GUIDE-garage",
+          "REF-garage-v2-admin-api",
+          "ADR-017",
+          "ADR-020"
         ]
       },
       "backrefs": [
@@ -24160,6 +24247,10 @@
       },
       "backrefs": [
         {
+          "from": "GUIDE-garage",
+          "field": "related"
+        },
+        {
           "from": "M026",
           "field": "related_tasks"
         },
@@ -26258,6 +26349,7 @@
       "REF-forgejo-actions-17-runs-jobs-and-runner-queues-for-ci-metric",
       "REF-freebsd-syslogd-forward-length-and-pfsense-syslog-ng-package",
       "REF-garage-v2-admin-api",
+      "REF-garage-web-admin-0-2-2-behind-forward-authentication",
       "REF-grafana-13-3-1-playlist-resource-api-and-service-accounts",
       "REF-homepage-v2-8-0-service-widgets-credentials-each-needs",
       "REF-loki-3-6-ruler-recording-rules-and-remote-write-to-victoriam",
@@ -26722,6 +26814,7 @@
       "GUIDE-tracing-a-failed-request",
       "M014",
       "M026",
+      "REF-garage-web-admin-0-2-2-behind-forward-authentication",
       "REF-openproject-18-0-1-ldap-and-authentik-2026-8-5-ldap-outpost",
       "TASK-026",
       "TASK-027",
@@ -26965,6 +27058,7 @@
     "edge": [
       "ADR-020",
       "M015",
+      "REF-garage-web-admin-0-2-2-behind-forward-authentication",
       "TASK-042",
       "TASK-043",
       "TASK-044",
@@ -26993,6 +27087,7 @@
       "REF-forgejo-runner-13-0-0-configuration-capacity-timeouts-contai",
       "REF-freebsd-syslogd-forward-length-and-pfsense-syslog-ng-package",
       "REF-garage-v2-admin-api",
+      "REF-garage-web-admin-0-2-2-behind-forward-authentication",
       "REF-grafana-13-3-1-playlist-resource-api-and-service-accounts",
       "REF-grafana-13-node-graph-and-sql-expressions-for-topology",
       "REF-grafana-business-charts-7-3-0-on-grafana-13-3-1",
@@ -27064,6 +27159,7 @@
       "GUIDE-penpot",
       "GUIDE-postgresql-backups",
       "REF-garage-v2-admin-api",
+      "REF-garage-web-admin-0-2-2-behind-forward-authentication",
       "REF-openproject-18-0-1-helm-chart-15-0-0-external-postgresql-gar",
       "REF-pgbackrest-2-60-s3-repository-on-garage-encryption-and-patro",
       "REF-plane-external-s3-garage",
@@ -27839,6 +27935,7 @@
       "REF-forgejo-runner-13-0-0-configuration-capacity-timeouts-contai",
       "REF-freebsd-syslogd-forward-length-and-pfsense-syslog-ng-package",
       "REF-garage-v2-admin-api",
+      "REF-garage-web-admin-0-2-2-behind-forward-authentication",
       "REF-grafana-13-3-1-playlist-resource-api-and-service-accounts",
       "REF-grafana-13-node-graph-and-sql-expressions-for-topology",
       "REF-grafana-business-charts-7-3-0-on-grafana-13-3-1",
@@ -28100,6 +28197,7 @@
     ],
     "traefik": [
       "GUIDE-tracing-a-failed-request",
+      "REF-garage-web-admin-0-2-2-behind-forward-authentication",
       "TASK-021",
       "TASK-022",
       "TASK-042",

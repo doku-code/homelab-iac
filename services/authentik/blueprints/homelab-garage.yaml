@@ -1,0 +1,60 @@
+# yaml-language-server: $schema=https://goauthentik.io/blueprints/schema.json
+# Garage's own administration interface at garage.doku-lab.net (#777; docs/guides/garage.md, "Administration
+# interface"). It has no sign-in of its own (it asks for Garage's administrator token), so the edge proxy pair asks
+# Authentik before every request to the name (ADR-017, forward authentication; `authentik: true` in
+# ansible/vars/edge.yml). No secret is shared. The interface sends that token in its own Authorization header; the
+# edge sends the outpost the session cookie only, so the token never reaches Authentik (the outpost would otherwise
+# submit a Bearer header to Authentik's token introspection; intercept_header_auth does not prevent that in 2026.8.5).
+version: 1
+metadata:
+  name: Homelab - Garage
+  labels:
+    homelab/application: garage
+entries:
+  # Authentik's own defaults this file refers to must exist first.
+  - model: authentik_blueprints.metaapplyblueprint
+    attrs:
+      identifiers: {name: Default - Provider authorization flow (implicit consent)}
+      required: true
+  - model: authentik_blueprints.metaapplyblueprint
+    attrs:
+      identifiers: {name: Default - Provider invalidation flow}
+      required: true
+  - model: authentik_blueprints.metaapplyblueprint
+    attrs:
+      identifiers: {name: System - OAuth2 Provider - Scopes}
+      required: true
+
+  - model: authentik_core.group
+    id: admins
+    identifiers: {name: homelab-admins}
+
+  - model: authentik_providers_proxy.proxyprovider
+    id: provider
+    identifiers: {name: garage}
+    attrs:
+      # One name, checked by the edge proxy on every request; Authentik never proxies the traffic itself.
+      mode: forward_single
+      external_host: https://garage.doku-lab.net
+      authorization_flow: !Find [authentik_flows.flow, [slug, default-provider-authorization-implicit-consent]]
+      invalidation_flow: !Find [authentik_flows.flow, [slug, default-provider-invalidation-flow]]
+      access_token_validity: hours=24
+
+  - model: authentik_core.application
+    id: application
+    identifiers: {slug: garage}
+    attrs:
+      name: Garage
+      group: Infrastructure
+      provider: !KeyOf provider
+      meta_launch_url: https://garage.doku-lab.net/
+      meta_icon: https://cdn.jsdelivr.net/gh/homarr-labs/dashboard-icons/svg/garage.svg
+      policy_engine_mode: any
+
+  # Open to homelab-admins only.
+  - model: authentik_policies.policybinding
+    identifiers:
+      target: !KeyOf application
+      group: !KeyOf admins
+    attrs:
+      order: 0

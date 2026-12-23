@@ -9,6 +9,16 @@ http:
       headers:
         customResponseHeaders:
           Strict-Transport-Security: max-age=15552000
+{% if edge_sites | selectattr('authentik', 'defined') | selectattr('authentik') | list %}
+    # Forward authentication (ADR-017): Authentik's embedded outpost decides before every request. Only the session
+    # cookie is sent to it: a request's own Authorization header (Garage's administrator token) never leaves for
+    # Authentik. trustForwardHeader false: the edge is the first hop, Traefik sets X-Forwarded-* itself.
+    authentik:
+      forwardAuth:
+        address: {{ edge_authentik_outpost }}/outpost.goauthentik.io/auth/traefik
+        trustForwardHeader: false
+        authRequestHeaders: [Cookie]
+{% endif %}
 {% for site in edge_sites if site.sources is defined %}
     {{ site.name }}-sources:
       ipAllowList:
@@ -34,11 +44,26 @@ http:
   routers:
 {% for site in edge_sites %}
     {{ site.name }}:
+{% if site.allow is defined %}
+      # Only these paths of the backend (an entry ending in /* is a prefix, any other one exact); every other path of
+      # the name is not routed.
+      rule: Host(`{{ site.name }}.{{ edge_domain }}`) && ({% for p in site.allow %}{{ ('PathPrefix(`' ~ p[:-1] if p.endswith('/*') else 'Path(`' ~ p) ~ '`)' }}{{ ' || ' if not loop.last else '' }}{% endfor %})
+{% else %}
       rule: Host(`{{ site.name }}.{{ edge_domain }}`){{ ' && Path(`' ~ site.path ~ '`)' if site.path is defined else '' }}
+{% endif %}
       entryPoints: [websecure]
       service: {{ site.name }}
-{% if site.lan_only | default(false) or site.hsts | default(false) or site.sources is defined %}
-      middlewares: {{ ((['lan-only'] if site.lan_only | default(false) else []) + ([site.name ~ '-sources'] if site.sources is defined else []) + (['hsts'] if site.hsts | default(false) else [])) | to_json }}
+{% if site.lan_only | default(false) or site.hsts | default(false) or site.sources is defined or site.authentik | default(false) %}
+      middlewares: {{ ((['lan-only'] if site.lan_only | default(false) else []) + ([site.name ~ '-sources'] if site.sources is defined else []) + (['authentik'] if site.authentik | default(false) else []) + (['hsts'] if site.hsts | default(false) else [])) | to_json }}
+{% endif %}
+{% if site.authentik | default(false) %}
+    # The name's sign-in paths belong to Authentik's embedded outpost (start, callback, sign-out); above every other rule.
+    {{ site.name }}-outpost:
+      rule: Host(`{{ site.name }}.{{ edge_domain }}`) && PathPrefix(`/outpost.goauthentik.io/`)
+      priority: 100000
+      entryPoints: [websecure]
+      service: {{ site.name }}-outpost
+      middlewares: {{ (['lan-only'] + (['hsts'] if site.hsts | default(false) else [])) | to_json }}
 {% endif %}
 {% for path in site.paths | default([]) %}
 {% set slug = site.name ~ '-' ~ (path.prefix | replace('/', '')) %}
@@ -60,6 +85,12 @@ http:
           - url: "{{ site.backend }}"
 {% if site.tls is defined %}
         serversTransport: {{ 'insecure' if site.tls == 'insecure' else site.name }}
+{% endif %}
+{% if site.authentik | default(false) %}
+    {{ site.name }}-outpost:
+      loadBalancer:
+        servers:
+          - url: "{{ edge_authentik_outpost }}"
 {% endif %}
 {% for path in site.paths | default([]) %}
     {{ site.name }}-{{ path.prefix | replace('/', '') }}:

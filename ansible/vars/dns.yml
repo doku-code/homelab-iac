@@ -41,6 +41,9 @@ adguard_rewrites:
   - {domain: adguard.doku-lab.net, answer: 192.168.0.20, access: page, scheme: http}
   - {domain: qbit.doku-lab.net, answer: 192.168.0.21, access: page}
   - {domain: s3.doku-lab.net, answer: 192.168.0.21, access: refusal, status: 403}
+  # Garage's administration interface (#777): the edge pair asks Authentik first; machines use the admin port's own
+  # address (scripts/garage-buckets.py, the metrics scrape), never this name.
+  - {domain: garage.doku-lab.net, answer: 192.168.0.21, access: sign-in}
   - {domain: wiki.doku-lab.net, answer: 192.168.0.45, access: page}
   - {domain: home.doku-lab.net, answer: 192.168.0.45, access: sign-in}
   - {domain: truenas.doku-lab.net, answer: 192.168.0.21, access: page}
