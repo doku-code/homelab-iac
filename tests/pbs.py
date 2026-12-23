@@ -2576,6 +2576,28 @@ def alert_replays(rules):
             assert not obs.firing(rules[name], series, noon - 60), name
 
 
+def backstop_replay(rule, daily_guests, late):
+    """#793: PBSBackupSeriesMissing on replayed series. Every daily guest with a series: quiet. One guest with none
+    (its job never ran) while the others have theirs: fires for that guest alone, after 36 hours, not before. Its only
+    series in another namespace (the restore test's) does not count. PBS not answering (PBSDown's case): quiet."""
+    obs = load("observability_rules", "tests/observability.py")
+    start, until = 20 * 86400, 20 * 86400 + 40 * 3600
+
+    def guest(namespace, vmid):
+        return ({"__name__": "pbs_snapshot_vm_last_timestamp", "job": "pbs", "instance": "pbs", "datastore": "main",
+                 "namespace": namespace, "backup_type": "vm", "vm_id": str(vmid)}, [(t, float(t - 3600)) for t in range(start, until + 1, 60)])  # fresh: an hour old
+    up = ({"__name__": "pbs_up", "job": "pbs", "instance": "pbs"}, [(t, 1.0) for t in range(start, until + 1, 60)])
+    every = [guest(n, v) for n, v in daily_guests]
+    assert not obs.firing(rule, every + [up], until), "every daily guest has its series"
+    missing_ns, missing = daily_guests[0]
+    others = [guest(n, v) for n, v in daily_guests[1:]] + [guest("doku-lab/restore-test", missing)]
+    assert not obs.firing(rule, others + [up], start + 35 * 3600), "36 hours first"
+    (labels,) = obs.firing(rule, others + [up], until)
+    assert dict(labels) == {"job": "pbs", "namespace": missing_ns, "vm_id": str(missing)}, labels
+    assert not obs.firing(rule, others, until), "PBS silent: PBSDown, not one alert per guest"
+    assert not obs.firing(late, others + [up], until), "the defect: PBSBackupMissing never sees a guest without a series"
+
+
 def alerts():
     """The exporter scraped from the observability VM, and every backup alert asks only for what is kept and selects the
     declared namespaces. Moved from tests/observability.py, which needs helm: this part needs nothing but the files, so
@@ -2586,7 +2608,7 @@ def alerts():
     keep = re.search(r'prometheus.relabel "pbs".*?regex\s*=\s*"([^"]+)"', infra, re.S).group(1)
     backup_rules = {r["alert"]: r for r in rules if r["alert"].startswith("PBS")}
     assert set(backup_rules) == {"PBSDown", "PBSDatastoreAbove80", "PBSDatastoreAbove90", "PBSBackupMissing",
-                                 "PBSWeeklyBackupMissing", "PBSWeeklyBackupSeriesMissing", "PBSBackupNotVerified",
+                                 "PBSBackupSeriesMissing", "PBSWeeklyBackupMissing", "PBSWeeklyBackupSeriesMissing", "PBSBackupNotVerified",
                                  "PBSSystemDiskAbove85", "PBSMemoryHigh"}, sorted(backup_rules)
     # Only what the pinned exporter has: a rule on a metric it never exposes is silent forever, a cosmetic green.
     assert str(yaml.safe_load((ROLE / "defaults/main.yml").read_text())["pbs_exporter_version"]) == EXPORTER_VERSION, \
@@ -2648,6 +2670,17 @@ def alerts():
     assert "absent(" not in guard["expr"]
     assert guard["for"] == "8d" and series in backup_rules["PBSWeeklyBackupMissing"]["expr"]
     assert guard["labels"] == {"severity": "warning"}, guard["labels"]
+    # #793: the daily backstop, one absent() per guest of the daily jobs in its job's namespace (never a count, never
+    # the restore test's or the k3s namespace), only while PBS answers its exporter.
+    daily_guests = [(namespaces[job.get("storage", declaration["storage"]["id"])], g["vmid"])
+                    for job in declaration["jobs"] if job["schedule"][0].isdigit() for g in job["guests"]]
+    backstop = backup_rules["PBSBackupSeriesMissing"]
+    assert backstop["expr"] == "(" + " or ".join(
+        f'absent(pbs_snapshot_vm_last_timestamp{{job="pbs",namespace="{n}",vm_id="{v}"}})' for n, v in daily_guests) + \
+        ') and on() pbs_up{job="pbs"} == 1', "one term per daily guest of services/pbs/backup-jobs.yaml"
+    assert len(daily_guests) == 23 and {n for n, _ in daily_guests} == {"doku-lab"}, daily_guests
+    assert backstop["for"] == "36h" and backstop["labels"] == {"severity": "warning"}
+    backstop_replay(backstop, daily_guests, backup_rules["PBSBackupMissing"])
     restore_ns = declaration["restore_test_storage"]["namespace"]
     assert re.fullmatch(daily_ns, restore_ns) and not re.fullmatch(weekly_ns, restore_ns), restore_ns
     # Failed vzdump runs: Loki's ruler on the journal the Proxmox hosts already ship; no host posts to Alertmanager.

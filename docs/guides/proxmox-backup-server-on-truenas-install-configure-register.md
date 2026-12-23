@@ -570,7 +570,11 @@ that already exists.
   26 h: a failed verification fires at 03:30 the next day, a backup by hand waits for the 06:00 verify job silently),
   `PBSSystemDiskAbove85` and `PBSMemoryHigh` (90 %, used = total minus available, 30 min), `PBSBackupMissing` (a
   daily-job guest without a backup for 36 h; every namespace but
-  `doku-lab/restore-test` and `doku-lab/k3s`), `PBSWeeklyBackupMissing` (k3s servers, 8 days, namespace `doku-lab/k3s`)
+  `doku-lab/restore-test` and `doku-lab/k3s`), `PBSBackupSeriesMissing` (#793: a guest of the daily jobs with no series
+  at all in namespace `doku-lab` for 36 h while PBS answers its exporter: its job missing, disabled or never successful,
+  which `PBSBackupMissing` cannot see; one term per declared guest, named in the alert; between the exporter's token at
+  step 9 and the jobs' first night it fires for every daily guest after 36 h, which is true),
+  `PBSWeeklyBackupMissing` (k3s servers, 8 days, namespace `doku-lab/k3s`)
   and `PBSWeeklyBackupSeriesMissing` (fewer than the 3 declared k3s servers have a series in `doku-lab/k3s` for 8 days:
   the weekly job deleted, disabled or never successful, or the exporter labels the namespace otherwise). The rules
   select by the exporter's `namespace` label, assumed to be the full path (`doku-lab/k3s`): after the first Sunday run,
@@ -604,7 +608,7 @@ Against the operator's list (TASK-127; *have* is a rule or a series, *evidence* 
 | CPU and memory | `PBSMemoryHigh`; `pbs_host_cpu_usage` and memory on the dashboard; card widget | a CPU alert (busy during jobs by design) | |
 | Job failures | `ProxmoxBackupFailed` (vzdump, Loki); card *failed tasks (24 h)* | GC, prune, verify, sync job results: no metric (above) | the task log |
 | Last successful backup | `pbs_snapshot_vm_last_timestamp`, dashboard table | | |
-| Freshness per guest | `PBSBackupMissing` (36 h), `PBSWeeklyBackupMissing` (8 d), `PBSWeeklyBackupSeriesMissing` | | |
+| Freshness per guest | `PBSBackupMissing` (36 h), `PBSBackupSeriesMissing` (36 h), `PBSWeeklyBackupMissing` (8 d), `PBSWeeklyBackupSeriesMissing` | | |
 | Verification results | `PBSBackupNotVerified` (`pbs_snapshot_vm_last_verify`), dashboard table | | the restore test's step 3 |
 | Prune and garbage collection | the datastore graph (the Sunday drop) | their results and durations: no metric | the task log |
 | Storage health | `PBSDatastoreAbove80/90`, `PBSSystemDiskAbove85`; the pool: `TrueNASPoolUnhealthy`, `TrueNASPoolFilling` | the USB disk's own state (SMART) | the pool's scrub |
@@ -1065,6 +1069,7 @@ scripts/secrets.py run /pbs -- make pbs-proxmox-apply PBS_PROXMOX_APPROVED=yes
 #    "job changes are held from <date>": record that date (jobs_created_at) in TASK-066. The k3s servers' first
 #    backup is the next Sunday 02:30: PBSWeeklyBackupSeriesMissing fires if that is more than 8 days after step 9
 #    (the rules are loaded there), which is correct (no k3s backup for 8 days), not a label problem (step 15).
+#    Likewise PBSBackupSeriesMissing, for each daily guest, if the first night's backups come more than 36 h after step 9.
 # 11b. Within the first week, the paper path (guide, "Key custody"): the PEM rebuilt from the printout on another
 #     machine, on a USB stick; the record gets master_key_checks.paper and the plan stops printing "NOT verified".
 #     Not done 7 days after the first job: "HOLD: …", job changes held, plan and apply exit 3 (PBS_PAPER_GATE=yes: from

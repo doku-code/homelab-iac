@@ -757,6 +757,16 @@ groups:
         for: 1h
         labels: {severity: warning}
         annotations: {summary: "No backup of {{ $labels.vm_name }} ({{ $labels.vm_id }}) for over 36 hours"}
+      # The rule above needs a series: a declared guest whose job was never created, is disabled, or never succeeded
+      # has none and is never late. One term per guest of the daily jobs of services/pbs/backup-jobs.yaml (tests/pbs.py
+      # keeps them equal to the file), each its own label set and `for` timer; only while PBS answers its exporter
+      # (otherwise PBSDown fires, and no guest has a series). Between the exporter's token (checklist step 9) and the
+      # jobs' first night it fires for every daily guest after 36 hours: no backup exists, which is true (#793).
+      - alert: PBSBackupSeriesMissing
+        expr: '(absent(pbs_snapshot_vm_last_timestamp{job="pbs",namespace="doku-lab",vm_id="100"}) or absent(pbs_snapshot_vm_last_timestamp{job="pbs",namespace="doku-lab",vm_id="300"}) or absent(pbs_snapshot_vm_last_timestamp{job="pbs",namespace="doku-lab",vm_id="302"}) or absent(pbs_snapshot_vm_last_timestamp{job="pbs",namespace="doku-lab",vm_id="306"}) or absent(pbs_snapshot_vm_last_timestamp{job="pbs",namespace="doku-lab",vm_id="307"}) or absent(pbs_snapshot_vm_last_timestamp{job="pbs",namespace="doku-lab",vm_id="308"}) or absent(pbs_snapshot_vm_last_timestamp{job="pbs",namespace="doku-lab",vm_id="309"}) or absent(pbs_snapshot_vm_last_timestamp{job="pbs",namespace="doku-lab",vm_id="350"}) or absent(pbs_snapshot_vm_last_timestamp{job="pbs",namespace="doku-lab",vm_id="354"}) or absent(pbs_snapshot_vm_last_timestamp{job="pbs",namespace="doku-lab",vm_id="355"}) or absent(pbs_snapshot_vm_last_timestamp{job="pbs",namespace="doku-lab",vm_id="361"}) or absent(pbs_snapshot_vm_last_timestamp{job="pbs",namespace="doku-lab",vm_id="362"}) or absent(pbs_snapshot_vm_last_timestamp{job="pbs",namespace="doku-lab",vm_id="363"}) or absent(pbs_snapshot_vm_last_timestamp{job="pbs",namespace="doku-lab",vm_id="370"}) or absent(pbs_snapshot_vm_last_timestamp{job="pbs",namespace="doku-lab",vm_id="371"}) or absent(pbs_snapshot_vm_last_timestamp{job="pbs",namespace="doku-lab",vm_id="372"}) or absent(pbs_snapshot_vm_last_timestamp{job="pbs",namespace="doku-lab",vm_id="373"}) or absent(pbs_snapshot_vm_last_timestamp{job="pbs",namespace="doku-lab",vm_id="390"}) or absent(pbs_snapshot_vm_last_timestamp{job="pbs",namespace="doku-lab",vm_id="381"}) or absent(pbs_snapshot_vm_last_timestamp{job="pbs",namespace="doku-lab",vm_id="382"}) or absent(pbs_snapshot_vm_last_timestamp{job="pbs",namespace="doku-lab",vm_id="383"}) or absent(pbs_snapshot_vm_last_timestamp{job="pbs",namespace="doku-lab",vm_id="384"}) or absent(pbs_snapshot_vm_last_timestamp{job="pbs",namespace="doku-lab",vm_id="385"})) and on() pbs_up{job="pbs"} == 1'
+        for: 36h
+        labels: {severity: warning}
+        annotations: {summary: "Guest {{ $labels.vm_id }} of services/pbs/backup-jobs.yaml has no backup in namespace {{ $labels.namespace }} of Proxmox Backup Server after 36 hours: its job is missing, disabled or never succeeded"}
       - alert: PBSWeeklyBackupMissing
         expr: 'time() - pbs_snapshot_vm_last_timestamp{job="pbs",namespace="doku-lab/k3s"} > 691200'
         for: 1h
