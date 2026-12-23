@@ -357,11 +357,14 @@ def buckets():
     assert garage.keys[names["garage-selftest-b"]]["secret"] not in out
 
     # A failed store write after a key was created says how to recover, without the secret.
-    buckets_tool.SECRETS = [sys.executable, "-c", "import sys; sys.stdin.read(); sys.exit(3)"]
+    # The store's own message is passed on (#823), so the operator sees why, not only an exit code.
+    buckets_tool.SECRETS = [sys.executable, "-c",
+                            "import sys; sys.stdin.read(); print('error: the store refused the write: no access to garage', file=sys.stderr); sys.exit(3)"]
     fresh = FakeGarage()
     fresh_server, fresh_url = serve(admin_handler(fresh))
     code, out = call(buckets_tool.cmd_apply, env={**env, "GARAGE_ADMIN_URL": fresh_url, "GARAGE_APPLY_APPROVED": "yes"})
     assert code == 1 and "store-key garage-selftest-a" in out and not any(k["secret"] in out for k in fresh.keys.values()), out
+    assert out.index("error: the store refused the write: no access to garage\n") < out.index("garage-buckets: key garage-selftest-a"), out
     fresh_server.shutdown()
 
     # The file is checked before anything is sent.
