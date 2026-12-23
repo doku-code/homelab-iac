@@ -1068,8 +1068,47 @@ def live_value_shapes():
     assert storage.live_value({"readonly": True}, "readonly") is True
 
 
+def apply_refused():
+    """#824: TrueNAS refuses the second action: the first is reported applied, the refused one named with TrueNAS's
+    reason and the count, nothing after it tried, the plan read again (printed), exit 1, no traceback."""
+    class Refusing(FakeTrueNAS):
+        def call(self, method, *params):
+            if method in WRITES and len(self.writes()) == 1:
+                self.calls.append((method, *copy.deepcopy(params)))
+                raise RuntimeError(f"{method}: [EINVAL] refused by the fake")
+            return super().call(method, *params)
+    nas = today()
+    nas.__class__ = Refusing
+    document = storage.load()
+    actions, _ = storage.plan(nas, document)
+    nas.calls.clear()
+    assert len(actions) > 2, actions
+    code, out = run(storage.cmd_apply, nas, document)
+    assert code == 1 and "Traceback" not in out, out
+    method, target = actions[1][:2]
+    shown = " ".join(target) if isinstance(target, tuple) else target
+    assert f"truenas-storage: {method} {shown} failed: {method}: [EINVAL] refused by the fake; 1 of {len(actions)} " \
+        "action(s) applied before it (listed above), the rest not tried" in out, out
+    first = out.split("truenas-storage:")[0]
+    assert first.strip() and "-- read again from TrueNAS --" not in first, "the applied action is listed before the failure"
+    after = out.split("the rest not tried", 1)[1]
+    assert "-- read again from TrueNAS --" in after and "TrueNAS still differs from the file after apply" in after, out
+    assert len(nas.writes()) == 2, nas.writes()
+    # TrueNAS that cannot be read again: said so, exit 1
+    class Gone(Refusing):
+        def call(self, method, *params):
+            if len(self.writes()) >= 2 and method.endswith(".query"):
+                raise RuntimeError("connection lost")
+            return super().call(method, *params)
+    nas = today()
+    nas.__class__ = Gone
+    code, out = run(storage.cmd_apply, nas, document)
+    assert code == 1 and "TrueNAS could not be read again (connection lost): run the plan" in out, out
+
+
 def main():
     live_value_shapes()
+    apply_refused()
     document = storage.load()
 
     # The committed allocation (TASK-065, operator 2026-12-04).
