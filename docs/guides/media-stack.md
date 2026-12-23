@@ -9,13 +9,13 @@ tags:
 - jellyfin
 - lxc
 editor: markdown
-date: '2026-12-11T00:00:00.000Z'
+date: '2026-12-23T00:00:00.000Z'
 dateCreated: '2026-11-26T00:00:00.000Z'
 ---
 
 # Media services on pve-infra
 
-> **ID:** GUIDE-media-stack · **Type:** guide · **Status:** current · **Updated:** 2026-12-11 · **Source:** Homelab/homelab-iac · commit [762ab52c3533](https://git.doku-lab.net/Homelab/homelab-iac/src/commit/762ab52c35338641f03f9471660cb86e424606bf/docs/guides/media-stack.md) · `docs/guides/media-stack.md` · [on main](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/docs/guides/media-stack.md)
+> **ID:** GUIDE-media-stack · **Type:** guide · **Status:** current · **Updated:** 2026-12-23 · **Source:** Homelab/homelab-iac · commit [acc03ecdf693](https://git.doku-lab.net/Homelab/homelab-iac/src/commit/acc03ecdf6936289d972e966effaf7dd63994c5a/docs/guides/media-stack.md) · `docs/guides/media-stack.md` · [on main](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/docs/guides/media-stack.md)
 >
 > **Related:** [TASK-036 — Media services on pve-infra: Jellyfin, Seerr, Radarr, Sonarr and Prowlarr, one container each](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/tasks/TASK-036-media-stack-on-pve-infra-jellyfin-seerr-radarr-sonarr-prowla.md) · [TASK-037 — TrueNAS under management: metrics in Grafana, apps as code, housekeeping](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/tasks/TASK-037-truenas-under-management-metrics-in-grafana-apps-as-code-hou.md) · [ADR-015: PostgreSQL runs on three Patroni VMs outside k3s](/docs/decisions/adr-015-postgresql-runs-on-three-patroni-vms-outside-k3s) · [ADR-017: Authentik is the single sign-on of the platform, declared in Git, never a bootstrap dependency](/docs/decisions/adr-017-authentik-is-the-single-sign-on-of-the-platform-declared-in)
 
@@ -35,6 +35,7 @@ stays off until the operator has confirmed sources, profiles and settings (below
 | Radarr | `radarr` (383) | 192.168.0.83:7878 | the project's release archive | PostgreSQL `radarr`, `radarr_log` |
 | Sonarr | `sonarr` (384) | 192.168.0.84:8989 | the project's release archive | PostgreSQL `sonarr`, `sonarr_log` |
 | Prowlarr | `prowlarr` (385) | 192.168.0.85:9696 | the project's release archive | PostgreSQL `prowlarr`, `prowlarr_log` |
+| FlareSolverr | `flaresolverr` (386) | 192.168.0.86:8191 | the project's Linux release archive (bundles its Chromium) | none: Prowlarr's helper, rebuilt from Git ([below](#flaresolverr-prowlarrs-helper)) |
 | qBittorrent | NAS app `qbit-vpn` | 192.168.0.13:8080 | the operator's own, behind a VPN | on the NAS ([TrueNAS guide](/docs/guides/truenas-metrics-alerts-and-apps-as-files)) |
 
 Versions and checksums are in `ansible/vars/media.yml`. PostgreSQL is the shared cluster (`192.168.0.60`, TLS).
@@ -232,7 +233,8 @@ make media-check                                                      # offline 
 
 ## What the operator still does
 
-- **Indexers**: in Prowlarr, with your accounts (see "Automatic acquisition").
+- **Indexers**: in Prowlarr, with your accounts (see "Automatic acquisition"); an indexer behind Cloudflare's check
+  gets the tag `flaresolverr` ([FlareSolverr](#in-prowlarr-the-operator)).
 - **Quality profiles**: in Radarr and Sonarr, before the first indexer; and which profile Seerr uses.
 - **Accounts**: Jellyfin users for the household (Jellyfin → Dashboard → Users); they sign in to Seerr with the
   same accounts.
@@ -282,6 +284,74 @@ shared cluster's backups ([PostgreSQL backups](/docs/guides/postgresql-backups))
 - A database: from the cluster's backups ([PostgreSQL backups](/docs/guides/postgresql-backups)); the archives made before
   2026-12-09 also hold a dump of each (`pg_restore … <file>.dump`, with a PostgreSQL 17 client).
 
+## FlareSolverr: Prowlarr's helper
+
+An indexer behind Cloudflare's browser check is refused by Prowlarr ("blocked by CloudFlare Protection"). The
+operator chose FlareSolverr (#327, 2026-12-16; #601): Prowlarr sends the requests of the indexers that carry its
+tag to FlareSolverr, which opens them in a headless Chromium, passes the check and returns the page.
+
+- **Internal only.** No DNS name, no route, no Homepage card (`NO_CARD` in `tests/service-integration.py`: an
+  internal mechanism), no Authentik: it has no interface, only an API on port 8191, unauthenticated, that opens any
+  address it is given. Its firewall has its own rule: Prowlarr, the workstation and the cluster's nodes (for its
+  probe), nothing else; the other media containers do not admit it (`tests/media.py` asserts both sets, and that no
+  DNS answer, edge backend or k3s route names its address).
+- **Same pattern as the others.** Its own unprivileged container (386, `.86`), the project's release archive pinned
+  by version and SHA-256 in `ansible/vars/media.yml`, a systemd service as the `media` user. Renovate proposes the
+  version only; the checksum is changed by hand in the same change (the release's published digest). A version
+  bumped alone fails loudly at `media-configure` with a checksum mismatch, and nothing is installed. On Linux it
+  draws into Xvfb even when headless; the role installs Xvfb and the libraries its bundled Chromium links, and
+  checks with `ldd` before the start that exactly one bundled browser finds them all. `ldd` sees the linked
+  libraries only: one the browser opens at run time shows at the first request. Each version is downloaded once,
+  its archive removed after unpacking, and the older versions removed once the service runs the new one (a 6 GB
+  disk). At its first start it fetches the driver matching its Chromium (outbound HTTPS, allowed from the containers).
+- **Residual risk** (stated, no output filter; #601 review 1). The unit has the Arr tools' sandbox
+  (`NoNewPrivileges`, `ProtectSystem=full`, `ProtectHome`, `PrivateTmp`), but it runs a browser on pages it does not
+  control, and the container's egress is not filtered: a page's scripts can reach any address the container can,
+  LAN included. Who may ask it to open a page is limited to Prowlarr, the workstation and the nodes; what a page
+  opened that way does next is not. An output rule in the container that drops private destinations (except its
+  resolver) would close that; it is not written because it needs the container's resolver and update paths checked
+  live, and it would be its own change. Its log at `info` may write the requested addresses, and an indexer's
+  address can carry its key: see deployment step 6.
+- **Monitoring.** The cluster probes `http://192.168.0.86:8191/health` (`services/observability/cluster.alloy`);
+  `ServiceNotAnswering` fires after 5 minutes without an answer. `make media-status` prints its line.
+- **Backup.** None: it holds no data (`services/pbs/backup-jobs.yaml`, `excluded`). A lost container is rebuilt.
+- **Size.** 2 cores, 1 GiB and 1 GiB of swap: one Chromium per request. The six containers' memory ceilings add up
+  to 8960 MiB against the 7.6 GiB stated for pve-infra; they are ceilings, not reservations. Before `media-plan` the
+  lead reads the node's real headroom (memory in use and available on pve-infra, and the containers' actual use)
+  and lowers a ceiling if the sum of what runs would not fit.
+
+### Deployment (the lead, after the merge)
+
+1. Read pve-infra's memory headroom first (see "Size" above). Then copy the `flaresolverr` line of `terraform/stacks/media/terraform.tfvars.example` into the private
+   `terraform.tfvars`.
+2. `make media-plan MEDIA_ALLOCATION_REVIEWED=yes MGMT_INPUT_SOURCE=…`: expected `1 to add, 0 to change, 0 to
+   destroy` (`module.service["flaresolverr"]`); the NetBox allocation check finds `.86` free in the media range.
+   Then `make media-apply MEDIA_APPLY_APPROVED=yes MEDIA_PLAN_SHA256=<printed> MGMT_INPUT_SOURCE=…`.
+3. `make media-hostkeys` (pins the new container's host key).
+4. `make media-configure MEDIA_CONFIGURE_APPROVED=yes`, with the store paths as in "Operation" above. A run on
+   every container also gives the others the name `flaresolverr` in `/etc/hosts`; `MEDIA_ANSIBLE_ARGS="--limit
+   flaresolverr"` configures only the new one. Expected: "Check the bundled browser finds every library it links"
+   passes (otherwise it names the missing library: add its package to `media_flaresolverr_packages`), the service
+   answers on 8191.
+5. `make media-status`: `flaresolverr CT 386 192.168.0.86  unit active  health HTTP 200`.
+6. One request from the workstation, which the firewall admits:
+   `curl -s -X POST http://192.168.0.86:8191/v1 -H 'Content-Type: application/json' -d '{"cmd":"request.get","url":"https://example.org/","maxTimeout":60000}' | jq -r .status`
+   prints `ok`. Then read the service's log (`journalctl -u flaresolverr` on the container): if the request's
+   address appears at `info`, set `LOG_LEVEL` to `warning` in `media_flaresolverr_settings` and configure again, so
+   that an indexer's address with its key never lands in the log.
+7. After Argo CD syncs the observability application, Grafana shows `probe_success` 1 for the target
+   `flaresolverr` of the web probes.
+8. `make netbox-plan`: the new container appears as a guest to register (then `netbox-apply` as usual).
+
+### In Prowlarr (the operator)
+
+1. Settings → Indexers → Indexer Proxies → **+** → FlareSolverr. Name `FlareSolverr`, Tags `flaresolverr`, Host
+   `http://192.168.0.86:8191/`, Request Timeout `60`. **Test**, then **Save**.
+2. Indexers → the indexer refused by Cloudflare → Edit → Tags: add `flaresolverr`. **Test**, then **Save**. Only
+   indexers with that tag go through FlareSolverr; the others stay direct.
+3. Check: the indexer's test passes, and a search from Prowlarr returns results. Prowlarr's log (System → Logs)
+   names FlareSolverr for that indexer's requests.
+
 ## Pulsarr
 
 Pulsarr would be one more container beside Seerr: it reads Plex watchlists (with a Plex token) and turns them
@@ -297,3 +367,4 @@ deployed.
 | Connections, written only once | second `make media-connect` prints no `changed:` line |
 | Mounts in their mode | `make media-mounts` stops on any mount not as its table says; `make media-status` |
 | Routes | `https://media.doku-lab.net/radarr/` asks Authentik; ports 7878, 8989, 9696 refuse the LAN |
+| FlareSolverr | `make media-status` (health 200); the request of its deployment step 6; port 8191 refuses the LAN |
