@@ -15,7 +15,7 @@ dateCreated: '2026-11-26T00:00:00.000Z'
 
 # Media services on pve-infra
 
-> **ID:** GUIDE-media-stack · **Type:** guide · **Status:** current · **Updated:** 2026-12-23 · **Source:** Homelab/homelab-iac · commit [acc03ecdf693](https://git.doku-lab.net/Homelab/homelab-iac/src/commit/acc03ecdf6936289d972e966effaf7dd63994c5a/docs/guides/media-stack.md) · `docs/guides/media-stack.md` · [on main](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/docs/guides/media-stack.md)
+> **ID:** GUIDE-media-stack · **Type:** guide · **Status:** current · **Updated:** 2026-12-23 · **Source:** Homelab/homelab-iac · commit [4acf6a9f5b3e](https://git.doku-lab.net/Homelab/homelab-iac/src/commit/4acf6a9f5b3e5710e638d6610f297ed04e202492/docs/guides/media-stack.md) · `docs/guides/media-stack.md` · [on main](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/docs/guides/media-stack.md)
 >
 > **Related:** [TASK-036 — Media services on pve-infra: Jellyfin, Seerr, Radarr, Sonarr and Prowlarr, one container each](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/tasks/TASK-036-media-stack-on-pve-infra-jellyfin-seerr-radarr-sonarr-prowla.md) · [TASK-037 — TrueNAS under management: metrics in Grafana, apps as code, housekeeping](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/tasks/TASK-037-truenas-under-management-metrics-in-grafana-apps-as-code-hou.md) · [ADR-015: PostgreSQL runs on three Patroni VMs outside k3s](/docs/decisions/adr-015-postgresql-runs-on-three-patroni-vms-outside-k3s) · [ADR-017: Authentik is the single sign-on of the platform, declared in Git, never a bootstrap dependency](/docs/decisions/adr-017-authentik-is-the-single-sign-on-of-the-platform-declared-in)
 
@@ -336,9 +336,9 @@ tag to FlareSolverr, which opens them in a headless Chromium, passes the check a
 5. `make media-status`: `flaresolverr CT 386 192.168.0.86  unit active  health HTTP 200`.
 6. One request from the workstation, which the firewall admits:
    `curl -s -X POST http://192.168.0.86:8191/v1 -H 'Content-Type: application/json' -d '{"cmd":"request.get","url":"https://example.org/","maxTimeout":60000}' | jq -r .status`
-   prints `ok`. Then read the service's log (`journalctl -u flaresolverr` on the container): if the request's
-   address appears at `info`, set `LOG_LEVEL` to `warning` in `media_flaresolverr_settings` and configure again, so
-   that an indexer's address with its key never lands in the log.
+   prints `ok`. Then read the service's log (`journalctl -u flaresolverr` on the container): the request's address
+   must not appear. At `info` it does (observed at the deployment of 2026-12-23), so `media_flaresolverr_settings`
+   sets `LOG_LEVEL` to `warning`: an indexer's address with its key never lands in the log.
 7. After Argo CD syncs the observability application, Grafana shows `probe_success` 1 for the target
    `flaresolverr` of the web probes.
 8. `make netbox-plan`: the new container appears as a guest to register (then `netbox-apply` as usual).
