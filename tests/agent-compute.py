@@ -260,7 +260,7 @@ def test_playbook_and_role():
     assert defaults["agent_compute_authorized_keys"] == ["doku-lab-admin.pub", "mgmt-control-01.pub"]
     for key in defaults["agent_compute_authorized_keys"]:
         assert (ROOT / "keys" / key).read_text().startswith("ssh-ed25519 "), key
-    for tool in ("tmux", "git-lfs", "docker.io", "docker-compose-v2", "rsync"):
+    for tool in ("tmux", "git-lfs", "docker.io", "docker-compose-v2", "rsync", "php-cli"):  # php-cli: the gate's local run (#789)
         assert tool in defaults["agent_compute_apt"], tool
     for desktop in ("ubuntu-desktop-minimal", "gnome-remote-desktop", "flatpak", "xrdp"):
         assert desktop not in defaults["agent_compute_apt"], desktop

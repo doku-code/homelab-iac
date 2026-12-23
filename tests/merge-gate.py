@@ -755,6 +755,11 @@ def check_parser(tmp: Path):
     def php_cli(text, accepted):
         # #588: php-cli added to the apt-get list, as wp/588-suricata-terminal writes it; another package is refused.
         listed = "          apt-get install -y --no-install-recommends \\\n            python3 \\\n            unzip\n"
+        # Once the workflow itself carries the reviewed text (#588 carried to main by #789), start from the old one.
+        carried = ("          # php-cli: tests/suricata-pfsense.py runs the PHP program it sends to pfSense against stubs (#588).\n"
+                   "          apt-get install -y --no-install-recommends \\\n            php-cli \\\n            python3 \\\n            unzip\n")
+        if text.count(listed) == 0 and text.count(carried) == 1:
+            text = text.replace(carried, listed)
         assert text.count(listed) == 1
         return text.replace(listed, "          # php-cli: tests/suricata-pfsense.py runs the PHP program it sends to pfSense against stubs (#588).\n"
                             "          apt-get install -y --no-install-recommends \\\n            php-cli \\\n"

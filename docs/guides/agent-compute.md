@@ -244,6 +244,7 @@ mgmt-control-01 (`make agent-compute-configure` prints the new VM's versions at 
 | Go | not measured; declared `latest` | shared mise, 1.27.5 |
 | Docker, Compose v2, docker-compose (gate) | not measured | apt `docker.io`, `docker-compose-v2`; the gate's pinned 2.39.4 (worker role) |
 | gh, lazygit, shellcheck, yamllint, ripgrep, fd, fzf, bat, btop, htop, tmux, direnv, tree | not measured | apt |
+| php-cli (tests/suricata-pfsense.py; the merge gate's local run requires it, #789) | not measured | apt |
 | The gate's tools (gitleaks 8.30.1, Terraform, OpenTofu, kubectl, Python 3.14.0) | pinned by checksum in `agent_worker` | same role |
 | mise | not measured | apt repository, key pinned by SHA256 |
 
