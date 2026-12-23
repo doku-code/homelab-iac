@@ -1,5 +1,6 @@
 WINDMILL_DIR := terraform/stacks/pve-core-windmill
-# Refused outright (#821): the root described the Windmill CT on pve-core (.11), which is gone; Windmill runs in k3s
+# Every target in this file is refused outright (#821; the live k3s targets windmill-deploy, -bootstrap, -sso,
+# -push and -k3s-check are elsewhere and not refused): the root described the Windmill CT on pve-core (.11), which is gone; Windmill runs in k3s
 # (TASK-025). Its endpoint defaults to pve-core, and windmill-configure.sh reaches pve-core as root over SSH and acts
 # on whatever CT carries the root's ctid and the name windmill. The bodies stay below the refusal until the legacy
 # decision deletes them (docs/investigations/tooling-inventory-of-scripts-repetition-and-extraction-candi.md).

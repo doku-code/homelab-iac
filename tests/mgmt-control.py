@@ -114,12 +114,13 @@ def make_sandbox(base):
     shutil.copyfile(ROOT / "services/windmill/targets.mk", base / "services/windmill/targets.mk")
     (base / "scripts").mkdir()
     shutil.copyfile(ROOT / "scripts/pve-auth-guard.py", base / "scripts/pve-auth-guard.py")
+    shutil.copyfile(ROOT / "scripts/legacy-endpoint-guard.py", base / "scripts/legacy-endpoint-guard.py")
     (base / ".venv/bin").mkdir(parents=True)
     (base / ".venv/bin/python").symlink_to(sys.executable)
     (base / ".infisical.json").write_text('{"workspaceId": "offline"}')
     fake = base / "fake-bin"
     fake.mkdir()
-    for tool in ("terraform", "tofu", "ssh", "ansible-playbook"):
+    for tool in ("terraform", "tofu"):
         script = fake / tool
         script.write_text(f'#!/bin/sh\necho "{tool} $*" >> "{base}/calls.log"\n')
         script.chmod(0o755)
@@ -140,87 +141,148 @@ def calls(base):
     return log.read_text() if log.exists() else ""
 
 
+HARMLESS = 'proxmox_endpoint = "https://192.0.2.10:8006/"\n'
+PROVIDER = 'provider "proxmox" {\n  endpoint = var.proxmox_endpoint\n}\nvariable "proxmox_endpoint" {\n  type = string\n}\n'
+
+
+def test_legacy_endpoint_guard(base, fake):
+    """#821 review: the legacy endpoint guard fails closed. A target passes only when the root's own tfvars names a
+    literal IPv4 address outside the cluster and nothing else can decide the endpoint; Terraform is never reached
+    otherwise."""
+    controller = base / "terraform/stacks/pve-lab-controller"
+    (controller / "main.tf").write_text(PROVIDER)
+
+    def plan(extra_env=None):
+        log = base / "calls.log"
+        if log.exists():
+            log.unlink()
+        result = run_make(base, fake, "controller-plan", "CONTROLLER_ALLOCATION_REVIEWED=yes", extra_env=extra_env)
+        return result, calls(base)
+
+    def refused(why, extra_env=None):
+        result, called = plan(extra_env)
+        assert result.returncode != 0 and "refused by the legacy endpoint guard" in result.stderr and why in result.stderr, \
+            (why, result.stderr)
+        assert called == "", (why, called)
+
+    def write(name, text):
+        (controller / name).write_text(text)
+
+    write("terraform.tfvars", HARMLESS)
+    result, called = plan()
+    assert "refused" not in result.stderr and "terraform" in called, (result.stderr, called)   # the one way through
+    for host in ("10", "11", "12", "14", "16"):
+        write("terraform.tfvars", f'proxmox_endpoint = "https://192.168.0.{host}:8006/"\n')
+        refused(f"new-cluster address 192.168.0.{host}")
+    (controller / "terraform.tfvars").unlink()
+    write("terraform.tfvars.json", '{"proxmox_endpoint": "https://192.168.0.11:8006/"}')
+    refused("new-cluster address 192.168.0.11")
+    write("terraform.tfvars.json", '{"proxmox_endpoint": "https://192.0.2.10:8006/"}')
+    result, called = plan()   # past the guard; controller-plan itself then wants its terraform.tfvars
+    assert "refused" not in result.stderr and "Missing private reviewed profile" in result.stdout + result.stderr, result
+    write("terraform.tfvars", HARMLESS)
+    refused("both terraform.tfvars and terraform.tfvars.json exist")
+    (controller / "terraform.tfvars.json").unlink()
+    # not positively read: an empty tfvars, a host name, another form, two lines, an interpolation, a heredoc
+    for text, why in (("", "does not hold exactly one plain line"),
+                      ('proxmox_endpoint = "https://pve-lab.doku-lab.net:8006/"\n', "a host name or another form"),
+                      ('proxmox_endpoint = "https://pve-core:8006/"\n', "a host name or another form"),
+                      ('proxmox_endpoint = "http://192.0.2.10:8006/"\n', "a host name or another form"),
+                      # userinfo: the host is pve-core, not the address in front of the @
+                      ('proxmox_endpoint = "https://192.0.2.10@pve-core:8006/"\n', "a host name or another form"),
+                      ('proxmox_endpoint = "https://192.0.2.10:8006@192.168.0.11/"\n', "a host name or another form"),
+                      (HARMLESS + 'proxmox_endpoint = "https://192.168.0.16:8006/"\n', "exactly one plain line"),
+                      ('proxmox_endpoint = "${var.x}"\n', "exactly one plain line"),
+                      ('proxmox_endpoint = <<EOT\nhttps://192.168.0.16:8006/\nEOT\n', "exactly one plain line")):
+        write("terraform.tfvars", text)
+        refused(why)
+    (controller / "terraform.tfvars").unlink()
+    refused("no terraform.tfvars names proxmox_endpoint")
+    write("terraform.tfvars", HARMLESS)
+    # anything else that could decide it: the environment, auto tfvars, JSON configuration
+    refused("TF_VAR_proxmox_endpoint is set", {"TF_VAR_proxmox_endpoint": "https://192.0.2.10:8006/"})
+    refused("TF_CLI_ARGS_plan set", {"TF_CLI_ARGS_plan": "-var-file=/elsewhere.tfvars"})
+    for name in ("x.auto.tfvars", "x.auto.tfvars.json", "variables.tf.json"):
+        write(name, "{}")
+        refused(f"{name} can set the endpoint")
+        (controller / name).unlink()
+    # the provider: a literal endpoint, another variable, no provider block, braces it cannot follow
+    for text, why in (('provider "proxmox" {\n  endpoint = "https://192.0.2.99:8006/"\n}\n', "not var.proxmox_endpoint alone"),
+                      ('provider proxmox {\n  endpoint = var.pve\n}\n', "(var.pve)"),
+                      ('variable "proxmox_endpoint" {}\n', "(no provider block found)"),
+                      ('provider "proxmox" { endpoint = var.proxmox_endpoint }\n', "<unreadable>"),
+                      ('provider "proxmox" {\n  endpoint = var.proxmox_endpoint\n', "<unreadable>")):
+        write("main.tf", text)
+        refused(why)
+    # a cluster address anywhere in the root's *.tf files (a default, a literal), whatever the tfvars hold
+    for text in (PROVIDER + 'variable "x" {\n  default = "https://192.168.0.11:8006/"\n}\n',
+                 PROVIDER.replace("type = string", 'default = "https://192.168.0.16:8006/"')):
+        write("main.tf", text)
+        refused("main.tf writes a new-cluster address")
+    write("main.tf", PROVIDER + 'variable "x" {\n  default = "https://192.168.0.110:8006/"\n}\n')
+    assert "terraform" in plan()[1], "192.168.0.110 is not .11"
+    # a root that cannot be read is a refusal too
+    write("main.tf", PROVIDER)
+    (controller / "terraform.tfvars").write_bytes(b"\xff\xfe proxmox_endpoint")
+    refused("could not read the root (UnicodeDecodeError)")
+    for name in ("main.tf", "terraform.tfvars"):
+        (controller / name).unlink()
+
+    # The real files of the four roots refused whatever their tfvars hold (each writes pve-core's address), through
+    # their own targets with a harmless tfvars beside them; and the real roots that pass with one.
+    targets = {"pve-core-windmill": ("windmill-plan", "windmill-apply"), "pve-core-garage": ("garage-plan", "garage-apply"),
+               "pve-core-tfstate": ("tfstate-plan", "tfstate-apply"), "pve-tailscale-routers": ("tailscale-plan", "tailscale-apply")}
+    for name, names in targets.items():
+        copy = base / "terraform/stacks" / name
+        copy.mkdir(parents=True, exist_ok=True)
+        for source in (ROOT / "terraform/stacks" / name).glob("*.tf"):
+            shutil.copyfile(source, copy / source.name)
+        (copy / "terraform.tfvars").write_text(HARMLESS)
+        for target in names:
+            log = base / "calls.log"
+            if log.exists():
+                log.unlink()
+            result = run_make(base, fake, target, "TFSTATE_APPLY_APPROVED=yes", "GARAGE_APPLY_APPROVED=yes",
+                              "TAILSCALE_APPLY_APPROVED=yes")
+            assert result.returncode != 0 and "writes a new-cluster address" in result.stderr and calls(base) == "", \
+                (name, target, result.stderr)
+        shutil.rmtree(copy)
+    guard = load("legacy_endpoint_guard", "scripts/legacy-endpoint-guard.py")
+    for name in ("pve-lab-controller", "pve-lab-workstations", "pve-lab-k3s"):
+        with tempfile.TemporaryDirectory() as other:
+            for source in (ROOT / "terraform/stacks" / name).glob("*.tf"):
+                shutil.copyfile(source, Path(other) / source.name)
+            (Path(other) / "terraform.tfvars").write_text(HARMLESS)
+            assert guard.check(Path(other), {}) == "https://192.0.2.10:8006/", name
+
+    # #821: every target in services/windmill/targets.mk refuses before anything below it, with the approvals set and
+    # no private input; the recipe order is read from the file (the lines below the refusal are never reached), and
+    # scripts/windmill-configure.sh refuses on its own first lines.
+    (base / "terraform/stacks/pve-core-windmill").mkdir(parents=True, exist_ok=True)
+    for target in ("windmill-plan", "windmill-apply", "windmill-configure", "windmill-address", "windmill-access"):
+        result = run_make(base, fake, target, "WINDMILL_CONFIGURE_APPROVED=yes", extra_env={"WINDMILL_APPLY_APPROVED": "yes"})
+        assert result.returncode != 0 and "refused" in result.stderr and calls(base) == "", (target, result.stderr)
+    recipes = (ROOT / "services/windmill/targets.mk").read_text()
+    for target in ("windmill-configure", "windmill-address", "windmill-access"):
+        assert recipes.split(f"\n{target}:\n", 1)[1].splitlines()[0] == "\t$(WINDMILL_REFUSED)", target
+    for target in ("windmill-plan", "windmill-apply"):
+        assert recipes.split(f"\n{target}:\n", 1)[1].splitlines()[:2] == [
+            "\t$(call LEGACY_ENDPOINT_GUARD,$(WINDMILL_DIR))", "\t$(WINDMILL_REFUSED)"], target
+    script = ROOT / "scripts/windmill-configure.sh"
+    ran = subprocess.run(["bash", str(script), "address"], cwd=base, env={"PATH": f"{fake}:/usr/bin:/bin"},
+                         capture_output=True, text=True)
+    assert ran.returncode == 1 and "Refused (work package 821)" in ran.stderr and calls(base) == "", ran
+    first = script.read_text().splitlines()[:5]
+    code = [line for line in first if not line.startswith("#")]
+    assert first[4] == "exit 1" and code[0].startswith("echo ") and len(code) == 2, first   # nothing runs before the exit
+
+
 def test_make_guards():
     with tempfile.TemporaryDirectory(prefix="mgmt-control-") as directory:
         base = Path(directory)
         fake = make_sandbox(base)
 
-        # A legacy root still pointed at 192.168.0.10 (now pve-management) is refused before Terraform runs.
-        (base / "terraform/stacks/pve-lab-controller/terraform.tfvars").write_text(
-            'proxmox_endpoint = "https://192.168.0.10:8006/"\n')
-        result = run_make(base, fake, "controller-plan", "CONTROLLER_ALLOCATION_REVIEWED=yes")
-        assert result.returncode != 0 and "retired host address" in result.stderr, result.stderr
-        assert calls(base) == ""
-
-        # The JSON tfvars form is covered too (pve-core-windmill uses terraform.tfvars.json).
-        (base / "terraform/stacks/pve-core-windmill").mkdir(parents=True)
-        (base / "terraform/stacks/pve-core-windmill/terraform.tfvars.json").write_text(
-            '{"proxmox_endpoint": "https://192.168.0.10:8006/"}')
-        result = run_make(base, fake, "windmill-plan")
-        assert result.returncode != 0 and "retired host address" in result.stderr, result.stderr
-        assert calls(base) == ""
-        # Every new-cluster address is refused (pve-core .11, pve-infra .12, new pve-lab .16), and the old
-        # environment too since it joined the cluster as pve-compute (.14).
-        for host in ("11", "12", "14", "16"):
-            (base / "terraform/stacks/pve-core-windmill/terraform.tfvars.json").write_text(
-                '{"proxmox_endpoint": "https://192.168.0.%s:8006/"}' % host)
-            result = run_make(base, fake, "windmill-plan")
-            assert result.returncode != 0 and "new-cluster address" in result.stderr, (host, result.stderr)
-            assert calls(base) == ""
-
-        # #821: the endpoint a root plans against without the variable in its tfvars is the default in its *.tf
-        # files; a cluster address there is refused too, before Terraform runs, whatever the tfvars hold.
-        controller = base / "terraform/stacks/pve-lab-controller"
-        (controller / "terraform.tfvars").unlink()
-        cluster_default = ('variable "proxmox_endpoint" {\n  type        = string\n  description = "API"\n'
-                           '  default     = "https://192.168.0.%s:8006/"\n}\n')
-        for host in ("10", "11", "12", "14", "16"):
-            (controller / "variables.tf").write_text(cluster_default % host)
-            result = run_make(base, fake, "controller-plan", "CONTROLLER_ALLOCATION_REVIEWED=yes")
-            assert result.returncode != 0 and "default of proxmox_endpoint" in result.stderr, (host, result.stderr)
-            assert calls(base) == ""
-        (controller / "terraform.tfvars").write_text('proxmox_endpoint = "https://192.0.2.10:8006/"\n')
-        result = run_make(base, fake, "controller-plan", "CONTROLLER_ALLOCATION_REVIEWED=yes")
-        assert result.returncode != 0 and "default of proxmox_endpoint" in result.stderr and calls(base) == ""
-        (controller / "terraform.tfvars").unlink()
-        # Any *.tf file of the root, the variable declared on one line or after other blocks.
-        (controller / "variables.tf").unlink()
-        (controller / "main.tf").write_text('variable "ctid" {\n  default = 300\n}\n\nvariable "proxmox_endpoint" '
-                                            '{ default = "https://192.168.0.11:8006/" }\n')
-        result = run_make(base, fake, "controller-plan", "CONTROLLER_ALLOCATION_REVIEWED=yes")
-        assert result.returncode != 0 and "default of proxmox_endpoint" in result.stderr, result.stderr
-        assert calls(base) == ""
-        # Only that variable's default counts: another variable's cluster address, or a default outside the cluster,
-        # passes the guard (the target then goes on to its own checks; Terraform is reached).
-        (controller / "terraform.tfvars").write_text('proxmox_endpoint = "https://192.0.2.10:8006/"\n')
-        for text in ('variable "other_endpoint" {\n  default = "https://192.168.0.11:8006/"\n}\n'
-                     'variable "proxmox_endpoint" {\n  type = string\n}\n',
-                     'variable "proxmox_endpoint" {\n  default = "https://192.0.2.10:8006/"\n}\n'
-                     'variable "node" {\n  default = "https://192.168.0.11:8006/"\n}\n',
-                     'variable "proxmox_endpoint" { default = "https://192.0.2.10:8006/" }\n'
-                     'variable "node" {\n  default = "https://192.168.0.11:8006/"\n}\n'):
-            (controller / "main.tf").write_text(text)
-            result = run_make(base, fake, "controller-plan", "CONTROLLER_ALLOCATION_REVIEWED=yes")
-            assert "default of proxmox_endpoint" not in result.stderr and "terraform" in calls(base), (text, result.stderr)
-            (base / "calls.log").unlink()
-        (controller / "main.tf").unlink()
-        (controller / "terraform.tfvars").unlink()
-
-        # #821: every windmill-* target is refused before it runs Terraform, SSH, a playbook or a script, with the
-        # approvals set and without any private input.
-        (base / "terraform/stacks/pve-core-windmill/terraform.tfvars.json").unlink()
-        for target in ("windmill-plan", "windmill-apply", "windmill-configure", "windmill-address", "windmill-access"):
-            result = run_make(base, fake, target, "WINDMILL_CONFIGURE_APPROVED=yes",
-                              extra_env={"WINDMILL_APPLY_APPROVED": "yes"})
-            assert result.returncode != 0 and "refused (work package 821)" in result.stderr, (target, result.stderr)
-            assert calls(base) == "", (target, calls(base))
-        # The real root: its default is pve-core, so the endpoint guard alone refuses it too.
-        windmill = ROOT / "terraform/stacks/pve-core-windmill"
-        shutil.copyfile(windmill / "main.tf", base / "terraform/stacks/pve-core-windmill/main.tf")
-        for target in ("windmill-plan", "windmill-apply"):
-            result = run_make(base, fake, target)
-            assert result.returncode != 0 and "default of proxmox_endpoint" in result.stderr and calls(base) == "", target
-        (base / "terraform/stacks/pve-core-windmill/main.tf").unlink()
+        test_legacy_endpoint_guard(base, fake)
 
         # Roots recorded on retired pve-compute refuse live operations outright.
         result = run_make(base, fake, "runner-live-plan")

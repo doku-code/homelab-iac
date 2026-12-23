@@ -99,12 +99,16 @@ the legacy `proxmox` Ansible group. Legacy roots stay on Terraform with their lo
 (not migrated; an inactive archive is on `mgmt-control-01` in `.local/legacy-state-archive-2026-11-16.tar`);
 repoint a root at `.14` only when that root is worked on (M010).
 
-Since #821 (2026-12-23) the guard also reads the default of `variable "proxmox_endpoint"` in the root's `*.tf` files:
-a root planned without the variable in its tfvars uses that default, which is `pve-core` for `pve-core-windmill`,
-`pve-core-tfstate`, `pve-core-garage` and `pve-tailscale-routers`, so those roots are refused whatever their tfvars hold.
-Every `windmill-*` target (`services/windmill/targets.mk`) is refused outright too, `windmill-address` and
-`windmill-access` included, which had neither guard nor approval and reached `pve-core` over SSH as root
-(`tests/mgmt-control.py`). The root and its scripts stay until the legacy decision deletes them.
+Since #821 (2026-12-23) the guard fails closed (`scripts/legacy-endpoint-guard.py`): a target passes only when the
+root's own `terraform.tfvars(.json)` names `proxmox_endpoint` as a literal IPv4 address outside the cluster and nothing
+else can decide it (no `TF_VAR_proxmox_endpoint` or `TF_CLI_ARGS*`, no `*.auto.tfvars` or `*.tf.json`, the provider's
+endpoint `var.proxmox_endpoint`); a host name, a missing or unreadable value, or a cluster address anywhere in the
+root's `*.tf` files is a refusal. That last rule refuses `pve-core-windmill`, `pve-core-tfstate`, `pve-core-garage` and
+`pve-tailscale-routers` whatever their tfvars hold (each defaults to `pve-core`). It cannot see what a secrets wrapper
+adds inside a recipe line. Every target in `services/windmill/targets.mk` is refused outright too, `windmill-address`
+and `windmill-access` included, which had neither guard nor approval and reached `pve-core` over SSH as root, and
+`scripts/windmill-configure.sh` refuses on its own first lines (`tests/mgmt-control.py`). The root and its scripts stay
+until the legacy decision deletes them.
 
 ### Retired hosts (resolved 2026-11-12)
 
