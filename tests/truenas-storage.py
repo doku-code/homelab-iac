@@ -888,13 +888,18 @@ def test_guards_before_replications():
             raise RuntimeError("cronjob.create: [EINVAL] data.command: String should have at most 1024 characters")
         return real_call(method, *params)
     nas.call = refusing
-    try:
-        run(storage.cmd_apply, nas, document)
-        raise AssertionError("the apply went on past a refused guard")
-    except RuntimeError as error:
-        assert "1024 characters" in str(error)
+    # #824 G1: the refusal ends the apply with exit 1 and a summary (no exception), still before anything after it
+    code, out = run(storage.cmd_apply, nas, document)
+    assert code == 1 and "Traceback" not in out, out
+    guard = f"cronjob.create {storage.GUARD_PREFIX}"
+    assert re.search(rf"truenas-storage: {re.escape(guard)}\S.* failed: cronjob\.create: \[EINVAL\] data\.command: String "
+                     r"should have at most 1024 characters; \d+ of \d+ action\(s\) applied before it \(listed above\), the "
+                     r"rest not tried", out), out
     assert not [w for w in nas.writes() if w[0].startswith("replication.")], "no replication without its guard"
     assert [w for w in nas.writes() if w[0] == "pool.dataset.create"], "the writes before it stay (no rollback)"
+    refused = [w for w in nas.writes() if w[0] == "cronjob.create" and w[1]["description"].startswith(storage.GUARD_PREFIX)]
+    assert len(refused) == 1 and nas.writes()[-1] == refused[0], "the refused guard is the last write tried: " \
+        f"nothing after it ({nas.writes()[-3:]})"
     nas.call = real_call
     code, out = run(storage.cmd_apply, nas, document)
     assert code == 0 and "-- read again from TrueNAS --" in out, out
