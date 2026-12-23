@@ -56,7 +56,9 @@ def set_prop(entry, key, value):
     elif key == "compression":
         entry[key] = prop(value.lower(), value.lower(), value)
     elif key in ("comments",):
-        entry["user_properties"]["comments"] = prop(value, value, value)  # where TrueNAS 25.10.7 returns it
+        # Where TrueNAS 25.10.7 returns it; `value` upper-cased as it answers a clone's origin (#765): the tool reads
+        # rawvalue, so a comment compares as written.
+        entry["user_properties"]["comments"] = prop(value, value, value.upper())
     elif key in storage.SIZES:
         entry[key] = prop(value or None)
     else:
@@ -914,7 +916,7 @@ def main():
     assert "fast-pool/vms/pbs-os: no change" in out and "app-pool/vms/pbs-os: no change" in out, out
     assert "backup-pool/garage" not in out, out
     assert run(storage.cmd_apply, nas_live, document)[0] == 0 and len(nas_live.writes()) == mark, "the labels stay as they are"
-    assert all(nas_live.datasets[n]["user_properties"]["comments"]["value"] == label for n, label in labels.items())
+    assert all(nas_live.datasets[n]["user_properties"]["comments"]["rawvalue"] == label for n, label in labels.items())
     assert "apps-pool" not in out and "REFUSED" not in out, out
     nas_live.datasets["app-pool/apps"] = dataset("app-pool/apps", size=360 * GiB)
     code, out = run(storage.cmd_plan, nas_live, document)

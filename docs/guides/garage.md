@@ -6,7 +6,7 @@ type: guide
 status: current
 importance: 3
 created: 2026-12-04
-updated: 2026-12-22
+updated: 2026-12-23
 tags: [guide, garage, s3, truenas, data-services]
 topics: [garage, s3, object-storage, truenas, buckets, backup]
 source_paths: [services/truenas/apps/garage.yaml, services/truenas/storage.yaml, scripts/garage-restore.py, ansible/playbooks/restore-exercise-garage.yml, tests/garage-restore.py, services/truenas/schemas/garage-1.3.0.json, scripts/truenas-apps.py, services/garage/buckets.yaml, scripts/garage-buckets.py, scripts/garage-selftest.py, tests/garage.py, tests/truenas.py, ansible/vars/edge.yml, services/observability/alerts.yml, services/observability/infrastructure.alloy]
@@ -487,16 +487,33 @@ step's output on the work package.
    scratch` as root, its command printed by
    `scripts/truenas-storage.py guard-command backup-pool/scratch-guard/fast-pool-scratch-guard`. The storage plan
    lists it and leaves it alone.
+
+   **The file contents** (#765: the first run could not compare them, having no way to write files). Add two more
+   root cron jobs. Keep them **enabled**, with a schedule that does not come round during the check (minute 0, hour
+   0, 1 January), and run each with *Run Now* (`cronjob.run`). Leave stdout visible: the job's output is the record.
+   - `homelab-iac scratch write` writes one new synthetic file each run:
+     `head -c 1048576 /dev/urandom > /mnt/fast-pool/scratch-guard/data/file-$(date +%s)`
+   - `homelab-iac scratch sums` prints both sides:
+     `cd /mnt/fast-pool/scratch-guard/data && echo source && sha256sum file-*; cd /mnt/backup-pool/scratch-guard/fast-pool-scratch-guard/data && echo replica && sha256sum file-*`
+
+   Run *write* before each snapshot below and *sums* after each replication run, refused ones included, and record
+   both outputs on the work package. The replica is read-only and holds only what the replications sent: synthetic
+   files, nothing else.
 2. Two recursive snapshots by hand (`scratch-…` names), run the replication, run the cron job: on the replica, the
    newest snapshot of each dataset carries `homelab-iac-guard` (Datasets → Snapshots, or `zfs holds` in the shell).
-3. A third snapshot, replicate, run the cron job: the hold moves to the third; the second's is released.
+   *sums*: the replica's files and checksums are the source's at the second snapshot.
+3. A third snapshot, replicate, run the cron job: the hold moves to the third; the second's is released. *sums*: the
+   replica equals the source at the third snapshot. Keep this output: the next steps compare against it.
 4. Roll the source back recursively to the second snapshot, then run the replication: **it fails** (the held
-   snapshot is busy), and the replica still holds the third. Run it again: the same.
+   snapshot is busy), and the replica still holds the third. Run it again: the same. *sums* after each refusal: the
+   replica is unchanged from step 3 (same files, same checksums), while the source has lost the third file. A
+   replica that matches the rolled-back source has been overwritten: stop and record it.
 5. Delete every snapshot of the source, take a new one, run: it fails (no incremental base); nothing changes on the
-   replica.
+   replica. *sums*: again unchanged from step 3.
 6. Disable the cron job, release the replica's holds, run the replication after a new snapshot that follows the
-   second: it succeeds and the third is gone from the replica. This is the operator's step 6 above.
-7. Remove the scratch replication, cron job and datasets by hand.
+   second: it succeeds and the third is gone from the replica. This is the operator's step 6 above. *sums*: the
+   replica now equals the source.
+7. Remove the scratch replication, the three cron jobs and the datasets by hand.
 
 ### Recovery
 

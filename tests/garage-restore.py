@@ -69,13 +69,17 @@ class FakeTrueNAS:
         if method == "pool.dataset.create":
             (data,) = params
             assert data["name"] == restore.PARENT and data["comments"] == restore.MARKER and data["quota"] == 2 * 1024 ** 3
-            self.datasets[data["name"]] = {"id": data["name"], "user_properties": {"comments": {"value": data["comments"]}}}
+            # As TrueNAS 25.10.7 answers (#765): `value` upper-cased, `rawvalue` and `parsed` as written.
+            self.datasets[data["name"]] = {"id": data["name"], "user_properties": {"comments": {
+                "value": data["comments"].upper(), "rawvalue": data["comments"], "parsed": data["comments"]}}}
             return {}
         if method == "pool.snapshot.clone":
             (data,) = params
             assert data["snapshot"].startswith(restore.REPLICA + "/") and data["dataset_dst"] in restore.CLONES.values(), data
             assert data["dataset_properties"] == {"readonly": "off"}
-            self.datasets[data["dataset_dst"]] = {"id": data["dataset_dst"], "origin": {"value": data["snapshot"]}}
+            # The live answer of 2026-12-23 (#765): value BACKUP-POOL/BACKUPS/GARAGE/...@GARAGE-HOURLY-..., rawvalue as written.
+            self.datasets[data["dataset_dst"]] = {"id": data["dataset_dst"], "origin": {
+                "value": data["snapshot"].upper(), "rawvalue": data["snapshot"], "parsed": data["snapshot"]}}
             return True
         if method == "sharing.nfs.query":
             return [dict(s) for s in self.shares]
@@ -171,7 +175,8 @@ def test_prepare_and_cleanup():
     # Something that is not the exercise's: left alone, and the parent kept.
     nas = FakeTrueNAS()
     quiet(restore.prepare, nas, "192.168.0.241", DECLARED)
-    nas.datasets[restore.CLONES["data"]]["origin"] = {"value": "fast-pool/garage/data@x"}
+    nas.datasets[restore.CLONES["data"]]["origin"] = {"value": "FAST-POOL/GARAGE/DATA@X", "rawvalue": "fast-pool/garage/data@x",
+                                                      "parsed": "fast-pool/garage/data@x"}
     nas.datasets[f"{restore.PARENT}/someone"] = {"id": f"{restore.PARENT}/someone"}
     nas.shares.append({"id": 99, "path": f"/mnt/{restore.PARENT}/someone", "comment": "not ours"})
     code, out = quiet(restore.cleanup, nas)
@@ -190,6 +195,15 @@ def test_prepare_and_cleanup():
     refused(restore.preflight, nas, expected="left from an earlier run")
     assert quiet(restore.preflight, FakeTrueNAS())[0] is None
     assert not [c for c in nas.calls if c[0].endswith((".create", ".clone", ".delete"))]
+
+
+def test_text():
+    """#765: the case as written, whatever `value` says (the refusal of a clone of anything else is tested above)."""
+    real = f"{restore.REPLICA}/data@garage-hourly-2026-12-22_19-00"
+    assert restore.text({"value": real.upper(), "rawvalue": real, "parsed": real, "source": "-"}) == real
+    assert restore.text({"value": real.upper(), "parsed": real}) == real
+    assert restore.text({"value": real}) == real and restore.text(real) == real
+    assert restore.text({"value": "-", "rawvalue": "-"}) == "" and restore.text(None) == "" and restore.text({}) == ""
 
 
 def test_hold_and_release():
@@ -458,6 +472,7 @@ def test_playbook_and_make():
 def main():
     test_guard()
     test_prepare_and_cleanup()
+    test_text()
     test_against_declared()
     test_compare()
     test_sample()
