@@ -217,7 +217,7 @@ its name. Where the dashboard's main is behind this tree, it shows older values 
 graphite exporter without a version).
 
 <!-- map:renovate-coverage:start -->
-110 components: automatically tracked 5, tracked with a constraint 3, pending update 22, intentionally pinned 12, not supported by Renovate 4, missing coverage 33, unknown 1, snapshot older than pin 30. Extraction: local dry run of Renovate 45.14.1 (platform local, lookup only, doku-platform/renovate-config#v1.1.0 inlined, no token), 2026-12-08T03:22Z, tree 6f058292136e. Dashboard: 2026-12-08T01:07Z (issue 2). Live: 2026-12-08T03:36Z.
+109 components: automatically tracked 5, tracked with a constraint 3, pending update 22, intentionally pinned 11, not supported by Renovate 4, missing coverage 33, unknown 1, snapshot older than pin 30. Extraction: local dry run of Renovate 45.14.1 (platform local, lookup only, doku-platform/renovate-config#v1.1.0 inlined, no token), 2026-12-08T03:22Z, tree 6f058292136e. Dashboard: 2026-12-08T01:07Z (issue 2). Live: 2026-12-08T03:36Z.
 
 | Component | Runs on | Pinned at | Pinned | Live | Extracted by (manager / datasource) | On the dashboard | Class | Reason |
 |---|---|---|---|---|---|---|---|---|
@@ -330,5 +330,4 @@ graphite exporter without a version).
 | CI base image (helm) | CI | [services/ci-images/base/Dockerfile](../ci-images/base/Dockerfile) | `4.3.2` |  | none | — | missing coverage | a build argument with its sha256 beside it (TASK-134): no manager reads the Dockerfile's ARG pins, and an update moves the version and the checksum together, then needs a new ci-base version published and its digest put into the runners' configuration; the same holds for the gitleaks ARG pins of this file |
 | actions/checkout | CI | [.forgejo/workflows/validate.yml](../../.forgejo/workflows/validate.yml) | `v6.0.0` |  | github-actions / forgejo-tags | listed | pending update | proposed: v6.1.0 (minor), v7.0.1 (major) |
 | Flux (Stage A demonstration) | pve-lab Stage A (legacy) | [gitops/stage-a/bootstrap/gotk-components.yaml](../../gitops/stage-a/bootstrap/gotk-components.yaml) | `v2.9.5` |  | flux / github-releases (github-token-required) | not listed | missing coverage | no github.com token in the live run: Renovate skips every GitHub releases lookup (`GITHUB_COM_TOKEN` at `/renovate`, [Token](#token)) |
-| Legacy Compose file (monitoring VM 208) | a guest that is gone | [services/monitoring/compose.yml](../monitoring/compose.yml) | `v3.14.0` |  | docker-compose / docker (disabled) | listed | intentionally pinned | nothing deploys them (docs/architecture/data-services.md); no update proposed until they are retired |
 <!-- map:renovate-coverage:end -->

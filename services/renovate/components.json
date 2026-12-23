@@ -1792,27 +1792,6 @@
    "id": "flux-stage-a-demonstration",
    "image": null,
    "risk": "ordinary"
-  },
-  {
-   "app": null,
-   "class": "intentionally pinned",
-   "component": "Legacy Compose file (monitoring VM 208)",
-   "constraint": false,
-   "deps": [
-    "prom/prometheus",
-    "grafana/grafana",
-    "quay.io/prometheus/node-exporter",
-    "prompve/prometheus-pve-exporter",
-    "prom/alertmanager",
-    "prom/graphite-exporter"
-   ],
-   "desired": "v3.14.0",
-   "files": [
-    "services/monitoring/compose.yml"
-   ],
-   "id": "legacy-compose-file-monitoring-vm-208",
-   "image": null,
-   "risk": "ordinary"
   }
  ],
  "repository": "Homelab/homelab-iac",

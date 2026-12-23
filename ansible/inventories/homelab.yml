@@ -1,11 +1,7 @@
 all:
   children:
-    monitoring:
-      hosts:
-        deb13-monitoring:
-          ansible_host: 192.168.0.28
-          ansible_user: debian
-          ansible_python_interpreter: /usr/bin/python3
+    # No `monitoring` group (#826): it listed deb13-monitoring (VM 208, 192.168.0.28), deleted 2026-11-21, and with it
+    # went the playbooks that deployed, bootstrapped and destroyed its Compose stack (services/monitoring).
 
     # OLD environment only (audit-linux.yml and deploy-node-exporter.yml target `proxmox`): intentionally has no
     # hosts (TASK-132). It listed `pve-lab` at 192.168.0.14, the old host, which joined doku-lab as pve-compute on

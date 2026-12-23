@@ -840,15 +840,6 @@ components:
   file: gitops/stage-a/bootstrap/gotk-components.yaml
   pin: 'Flux Version: (?P<version>\S+)'
   dep: fluxcd/flux2
-# --- deleted guests ----------------------------------------------------------------------------------------------
-- component: Legacy Compose file (monitoring VM 208)
-  runs: a guest that is gone
-  file: services/monitoring/compose.yml
-  pin: 'image: prom/prometheus:(?P<version>[^@\s]+)'
-  dep: [prom/prometheus, grafana/grafana, quay.io/prometheus/node-exporter, prompve/prometheus-pve-exporter, prom/alertmanager,
-        prom/graphite-exporter]
-  class: intentionally pinned
-  reason: nothing deploys them (docs/architecture/data-services.md); no update proposed until they are retired
 
 # Argo CD applications that deploy no version of their own: their manifests route to or configure something above.
 applications_without_versions:

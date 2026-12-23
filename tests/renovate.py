@@ -204,7 +204,7 @@ def repository_config():
     (pattern,) = config["kubernetes"]["managerFilePatterns"]
     manifests = re.compile(pattern.strip("/"))
     assert manifests.search("services/renovate/cronjob.yaml") and manifests.search("services/homepage/deployment.yaml")
-    assert not manifests.search("services/monitoring/compose.yml"), "Compose files belong to docker-compose"
+    assert not manifests.search("services/example/compose.yml"), "Compose files belong to docker-compose"
     (owned,) = [r for r in config["packageRules"] if r.get("matchManagers") == ["kubernetes"]]
     assert owned["enabled"] is False and set(owned["matchFileNames"]) == {"services/argocd/apps/**", "**/values.yaml"}, \
         "Argo CD applications and Helm values belong to the argocd and helm-values managers"
@@ -247,7 +247,7 @@ def repository_config():
     # are written: any playbook or role that names the service's directory (a directory copy, a `{{ item }}` loop, the
     # file itself), and any Makefile or *.mk recipe line that names the Compose file. A Compose file is in the rule
     # exactly when every playbook that deploys it targets a host group of a deleted guest and no recipe uses it.
-    (gone,) = [r for r in disabled if r.get("description", "").startswith("Compose files of deleted guests")]
+    gones = [r for r in disabled if r.get("description", "").startswith("Compose files of deleted guests")]
     # The host groups of the guests deleted from the old host on 2026-11-21 (monitoring VM 208, Windmill CT210; the
     # handoff records it). A fact of this test, not read from the handoff's prose.
     deleted_groups = {"monitoring", "windmill"}
@@ -266,8 +266,13 @@ def repository_config():
             groups |= {group for play in plays for group in hosts_of(play)}
         if not any(relative in line for line in recipes) and groups <= deleted_groups:
             undeployed.append(relative)
-    assert gone["matchFileNames"] == undeployed and set(gone) == {"description", "matchFileNames", "enabled"}, undeployed
-    assert undeployed, "the deployers of services/monitoring and services/windmill were found"
+    # services/monitoring (VM 208) was the last such file, retired with its playbooks by #826: the rule exists exactly
+    # while a Compose file is left that nothing deploys.
+    if undeployed:
+        (gone,) = gones
+        assert gone["matchFileNames"] == undeployed and set(gone) == {"description", "matchFileNames", "enabled"}, undeployed
+    else:
+        assert not gones, "a rule for Compose files of deleted guests, but none is left: remove the rule"
 
     # Ansible pins: every annotation is read by the regex manager, with the variable right below it.
     (manager,) = [m for m in config["customManagers"] if any("ansible" in p for p in m["managerFilePatterns"])]

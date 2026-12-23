@@ -221,6 +221,28 @@ def test_runner_migration_reaches_no_host():
     assert data == {"all": {"hosts": {}}}, "runner-migration.yml: 192.168.0.31 is mgmt-vault-01 now; keep it empty"
 
 
+def test_default_inventory_reaches_no_host():
+    """#826: ansible.cfg's default inventory lists no host. Its last one, deb13-monitoring at 192.168.0.28 (VM 208,
+    deleted 2026-11-21), kept destroy-monitoring.yml (Compose volumes removed) aimed at whatever machine NetBox hands
+    that address next; a bare `ansible-playbook` must reach nothing."""
+    config = (ROOT / "ansible.cfg").read_text()
+    assert re.search(r"^inventory = \./ansible/inventories/homelab\.yml$", config, re.M), "the default inventory moved"
+
+    def hosts(node):
+        if isinstance(node, dict):
+            for key, value in node.items():
+                if key == "hosts" and value:
+                    yield from (value if isinstance(value, dict) else {value: None})
+                else:
+                    yield from hosts(value)
+
+    found = sorted(hosts(yaml.safe_load((INVENTORIES / "homelab.yml").read_text())))
+    assert not found, f"homelab.yml (the default inventory) lists hosts {found}: a guest's own inventory, not this file"
+    playbooks = ROOT / "ansible/playbooks"
+    assert not [p.name for p in playbooks.glob("*monitoring*.yml")], "the playbooks of the deleted VM 208 came back"
+    assert not (ROOT / "services/monitoring").exists()
+
+
 def test_guide_table_current():
     text = os_patching.GUIDE.read_text()
     assert text.count(os_patching.START) == 1 and text.count(os_patching.END) == 1
