@@ -2508,6 +2508,19 @@ garage-replica-release:
 	@test "$(GARAGE_REPLICA_APPROVED)" = yes || (echo "Approve releasing every hold on Garage's replica, the guard's included (retention then deletes the expired snapshots at the next run) with GARAGE_REPLICA_APPROVED=yes" >&2; exit 1)
 	@$(GARAGE_RESTORE) release
 
+# What Forgejo's backup has to copy (#761): the datasets that hold Forgejo (sizes, snapshot counts), the app's
+# containers and host mounts, the database dump's size; the repositories by owner, kind and visibility (count, Git
+# size, releases) and each owner's LFS, attachment, package and artifact storage. Sizes and counts only, no private
+# name; query calls and GET requests only. FORGEJO_TOKEN: a site administrator's token with read:admin,
+# read:organization, read:repository and read:user (environment only, never printed).
+#   FORGEJO_TOKEN=... scripts/secrets.py run /truenas -- make forgejo-inventory
+.PHONY: forgejo-inventory forgejo-backup-check
+forgejo-inventory:
+	@$(VENV)/bin/python scripts/forgejo-inventory.py
+
+forgejo-backup-check:
+	$(VENV)/bin/python tests/forgejo-inventory.py
+
 # The NAS's storage objects (TASK-065): datasets, zvols, quotas and NFS shares in services/truenas/storage.yaml,
 # compared with and applied to TrueNAS by scripts/truenas-storage.py. Apply creates and updates only: it never
 # deletes, never shrinks a zvol, never sets a quota below what is used, and leaves alone what the file does not name.
