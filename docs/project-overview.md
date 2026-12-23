@@ -6,7 +6,7 @@ type: overview
 status: current
 importance: 5
 created: 2026-11-12
-updated: 2026-12-07
+updated: 2026-12-22
 tags: [overview, vision, rebuild, status]
 aliases: [PROJECT_VISION]
 related: [ARCH-platform, GUIDE-handoff, ADR-001, ADR-010, ADR-011, ADR-012, ADR-013, ADR-014, INV-legacy-inventory, INV-new-proxmox-cluster-inventory, M001, M002, M003]
@@ -108,8 +108,10 @@ Progress: [dashboard](dashboard.md).
   (.12, fresh install) and the new `pve-lab` (.16); only VM 100 exists
   ([inventory](investigations/new-proxmox-cluster-inventory.md)). Five nodes since 2026-11-24, when the old host
   joined as `pve-compute` (.14).
-- `mgmt-control-01` (VM 100, 192.168.0.39) is a genuine Ubuntu Desktop, configured by Ansible, and holds the
-  OpenTofu state: the operator works from it ([handoff](handoff.md)).
+- `agent-compute-01` (VM 300, 192.168.0.30, headless, on `pve-compute`) is the operator workstation since
+  2026-12-20: it holds the OpenTofu state and runs the lead and worker sessions, reached from the Mac over SSH
+  ([guide](guides/agent-compute.md), [handoff](handoff.md)). `mgmt-control-01` (VM 100, 192.168.0.39, Ubuntu
+  Desktop), the workstation before it, is stopped and kept until its retirement is approved.
 - The **old environment** is the old `pve-lab` at **192.168.0.14** (Ryzen 9 9950X3D), outside the new cluster,
   running the legacy services (TrueNAS keeps Forgejo). Emptied at the end of M010, it becomes `pve-compute`.
 - Legacy Terraform roots keep their local state (on the Mac) and are refused on every new-cluster address

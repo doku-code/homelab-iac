@@ -6,7 +6,7 @@ type: decision
 status: accepted
 importance: 5
 created: 2026-11-12
-updated: 2026-11-14
+updated: 2026-12-22
 tags: [decision, bootstrap, ci, runner, security]
 component: execution
 related: [ARCH-platform, INV-pve-management-bootstrap]
@@ -39,5 +39,5 @@ unresolved trust review. Infrastructure state is local to the operator workstati
 ## Consequences
 
 - "The old infrastructure builds the new" is satisfied by Forgejo (code), Infisical (bootstrap
-  token) and the existing controller environment and Make workflows, not by CI execution.
+  token; since replaced by Phase) and the existing controller environment and Make workflows, not by CI execution.
 - A shared state backend with locking is a prerequisite before any second executor applies (TASK-010).

@@ -6,7 +6,7 @@ type: decision
 status: accepted
 importance: 5
 created: 2026-12-04
-updated: 2026-12-04
+updated: 2026-12-22
 tags: [decision, agents, orchestration, authorization, forgejo, packages]
 component: program
 related: [GUIDE-engineering-orchestration, ADR-005, ADR-008, ADR-004]
@@ -17,6 +17,8 @@ superseded_by: []
 ---
 
 # ADR-021: autonomous engineering program, standing authorization and repository organizations
+
+> Note of 2026-12-22 (#781): item 6 "Backlog" and the Plane clauses below are superseded by [ADR-027](ADR-027-openproject-community-edition-replaces-plane-as-the-operatio.md) and [ADR-030](ADR-030-openproject-owns-the-operational-backlog-after-the-cutover-g.md): OpenProject is the backlog since the cutover of 2026-12-08, and Plane was destroyed on 2026-12-09 ([decommissioning](../guides/plane-decommissioning.md), TASK-126).
 
 ## Context
 

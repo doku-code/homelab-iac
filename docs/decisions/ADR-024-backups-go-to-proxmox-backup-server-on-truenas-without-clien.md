@@ -6,7 +6,7 @@ type: decision
 status: accepted
 importance: 4
 created: 2026-12-04
-updated: 2026-12-05
+updated: 2026-12-22
 tags: [decision, backup, pbs, truenas, proxmox, recovery, encryption]
 component: backup
 topics: [pbs, backup, encryption, key-recovery, proxmox-privileges, recovery-bundle, alerting, capacity]
@@ -18,6 +18,8 @@ superseded_by: []
 ---
 
 # ADR-024: Proxmox Backup Server on TrueNAS, client-side encryption, the cluster side as a controlled operation
+
+> Note of 2026-12-22 (#781): `mgmt-control-01`, named below as the workstation, is stopped since 2026-12-20 and kept (declared parked, #764); the workstation is `agent-compute-01` (VM 300), whose backup line is in `pbs-recovery-daily` (#634). Plane, named below, was destroyed on 2026-12-09 ([decommissioning](../guides/plane-decommissioning.md), TASK-126).
 
 ## Context
 

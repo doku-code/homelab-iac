@@ -6,7 +6,7 @@ type: decision
 status: proposed
 importance: 3
 created: 2026-12-07
-updated: 2026-12-07
+updated: 2026-12-22
 tags: [ci, security, packages, supply-chain]
 component: ci
 related: [ADR-008, ADR-021, ADR-025, GUIDE-ci-runners-the-pool-the-publication-process-rebuild-and-capa]
@@ -17,6 +17,8 @@ superseded_by: []
 ---
 
 # Package and image publication credentials live in Phase and are used from the workstation
+
+> Note of 2026-12-22 (#781): applied in part, as the [CI runner guide](../guides/ci-runners.md) stands (2026-12-10): SDK packages are uploaded from the workstation and no runner configuration holds a publication credential; `publish-ci-base.yml` still pushes the CI image with `REGISTRY_PUBLISH_*` (the image path is a design only). Formal acceptance by the operator not recorded.
 
 The number is the harness's next free one; the lead renumbers it if needed.
 

@@ -6,7 +6,7 @@ type: decision
 status: proposed
 importance: 4
 created: 2026-12-07
-updated: 2026-12-08
+updated: 2026-12-22
 tags:
 - openproject
 - plane
@@ -37,6 +37,8 @@ Keep it short: a reader should understand the tradeoff in under two minutes.
 -->
 
 # OpenProject owns the operational backlog after the cutover; Git keeps desired state, decisions and evidence
+
+> Note of 2026-12-22 (#781): in force since 2026-12-08, the cutover's closing commit (TASK-097's evidence). The operator's acceptance, which the Status paragraph expects at the latest at the cutover's step 6, is not recorded; the status stays `proposed` until it is, on a decision work package.
 
 ## Context
 

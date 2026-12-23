@@ -1,14 +1,14 @@
 ---
 id: GUIDE-handoff
 title: Current handoff and next steps
-summary: "Read first in a new session: what exists, where the state lives, how to work from mgmt-control-01, the current and next task."
+summary: "Read first in a new session: what exists, where the state lives, how to work from agent-compute-01, what the operator still has to do."
 type: guide
 status: current
 importance: 5
 created: 2026-11-14
-updated: 2026-12-15
+updated: 2026-12-22
 tags: [guide, handoff, workstation, pve-management]
-related: [DOC-project-overview, ARCH-platform, ADR-030, GUIDE-openproject-cutover-runbook, ADR-009, ADR-010, ADR-012, ADR-014, INV-new-proxmox-cluster-inventory, INV-legacy-inventory, INV-pve-management-bootstrap, M001, M003]
+related: [DOC-project-overview, ARCH-platform, GUIDE-agent-compute, GUIDE-ci-runners-the-pool-the-publication-process-rebuild-and-capa, ADR-030, GUIDE-openproject-cutover-runbook, ADR-009, ADR-010, ADR-012, ADR-014, INV-new-proxmox-cluster-inventory, INV-legacy-inventory, INV-pve-management-bootstrap, M001, M003]
 topics: [handoff, current-work, workstation, state, next-task]
 ---
 
@@ -40,12 +40,14 @@ secrets or state in Git, never destroy a workload before its replacement works.
 | Item | State |
 |------|-------|
 | New cluster `doku-lab` | Proxmox VE 9.2, quorate, 5 nodes: `pve-management` .10, `pve-core` .11, `pve-infra` .12, `pve-lab` .16, `pve-compute` .14 ([inventory](investigations/new-proxmox-cluster-inventory.md)). Read from the cluster on 2026-12-04 (`pvesh get /cluster/resources`): memory used/total `pve-compute` 24/30 GiB, `pve-core` 14/31, `pve-infra` 3/8, `pve-lab` 17/28, `pve-management` 23/31; guests per node: `pve-compute` deploy-runner-01 (302), ci-runner-01 (303), mgmt-secrets-01 (308), mgmt-vault-01 (309), k3s-server-01 (310), storage-01 (350), pg-03 (363), the operator's stopped Windows VMs 501, 502, 503, 700, 701 (on `pve-compute` as of 2026-12-06); `pve-core` ts-router-01 (306), k3s-server-02 (311), pg-01 (361), dns-01 (370), infra-edge-02 (373); `pve-lab` k3s-server-03 (312), infra-identity-01 (354), pg-02 (362), dns-02 (371); `pve-infra` infra-edge-01 (372), media containers 381–385; `pve-management` mgmt-control-01 (100), ts-router-02 (307), infra-observability-01 (355), home-assistant-01 (390). **Moved since (Proxmox migrations, WP #594):** on 2026-12-14 ts-router-02 (307), infra-observability-01 (355) and home-assistant-01 (390) from `pve-management` to `pve-infra` (`local-lvm`), mgmt-vault-01 (309) from `pve-compute` to `pve-management` (`mgmt-vms`, the thin pool on `vg_mgmt_vms`, on that node only); on 2026-12-15 mgmt-secrets-01 (308) and k3s-server-01 (310) from `pve-compute` to `pve-management` (`mgmt-vms`, through `pve-infra`). k3s: three servers v1.35.8+k3s1, 12.6 of 22 GiB memory in use, storage classes `local-path` and `nvme-shared` (NFS CSI) |
-| `mgmt-control-01` VM 100, 192.168.0.39 on `pve-management` | Ubuntu Desktop 26.04.1, 8 vCPU, 10 GiB, 120 GiB; OpenTofu + autoinstall + Ansible; **the operator workstation and the only OpenTofu executor** |
+| `agent-compute-01` VM 300, 192.168.0.30 on `pve-compute` | **The operator workstation and the only OpenTofu executor** since 2026-12-20: the lead session, the worker sessions (`/srv/agents/workers/`) and the timers (ci-collector, netbox-autosync, os-patching-report; runbook row 11, 2026-12-22) run here. Headless: reached from the Mac over SSH, Zed and Claude Code's Remote Control ([guide](guides/agent-compute.md)) |
+| `mgmt-control-01` VM 100, 192.168.0.39 on `pve-management` | The former workstation (Ubuntu Desktop, RDP). **Stopped since 2026-12-20 and kept** until its retirement is approved (declared parked in #764, under review); its disk, checkout and `.local/` stay untouched ([what stays](guides/agent-compute.md#what-stays-until-mgmt-control-01-is-retired)) |
+| Forgejo | Forgejo 17.0.1 as a TrueNAS application (data on `fast-pool/apps/forgejo`, repositories on `tank/forgejo_repos`); `git.doku-lab.net` through the edge pair. Its migration off TrueNAS is a separate, later plan; its backup to backup-pool: #761, under review |
 | `pve-compute` **192.168.0.14** | Ryzen 9 9950X3D. The old environment until 2026-11-24: emptied, separated from its one-node cluster `homelab`, renamed from `pve-lab`, upgraded and joined to `doku-lab` as its fifth node (in place, no reinstall; `.local/legacy-reset-2026-11-24.log`). Disks since 2026-12-06: boot disk Samsung PM981a 256 GB (VG `pve`: root 64 GiB, swap 8 GiB, thin pool `data` 144 GiB = `local-lvm`, empty); guests on the Samsung 990 PRO 2 TB (VG `vg_lab_vms`, storage `lab-vms`), every volume including the cloud-init drives. Its former boot disk, the 970 EVO 1 TB, is now `pve-core`'s service disk. Since 2026-11-24 it hosts both runners (VM 302 with 4 GiB, VM 303), `k3s-server-01` (until 2026-12-15, now on `pve-management`) and `pg-03`, moved there live (`qm migrate --online --with-local-disks`, `.local/rebalance-2026-11-24.log`); `dns-01` moved from `pve-infra` to `pve-core`, so `pve-infra` hosts nothing. `storage-01` followed the same day, its disks on `lab-vms`. The token of OpenTofu has its role on `/storage/lab-vms` too (operator's word, 2026-11-25) and the root `terraform/stacks/storage` is applied: no drift. Its limit is memory: 26 of 30 GiB assigned. The token of OpenTofu has its role on `/nodes/pve-compute` (operator's word); it may not delete files, so the image copies the moved VMs came from stay on their old nodes |
 | `pve-core` **192.168.0.11** disks (since 2026-12-06) | Lenovo ThinkStation P350 Tiny. Boot disk Samsung PM981a 256 GB (VG `pve`: root 40 GiB, swap 8 GiB, thin pool `data` 168 GiB = `local-lvm`, no guest volume). Service disk Samsung 970 EVO 1 TB (whole-disk PV, VG `vg_core_vms`, thin pool `data` 907 GiB) = storage `core-vms` (lvmthin, images and rootdir, `nodes pve-core`): every volume of VM 311, 361, 370 and CT 306, 373, cloud-init drives included. The Kingston NV1 (SNVS1000G) 1 TB that was its only disk is out of the machine, not reused yet. GRUB waits for a key without a keyboard on this firmware: `/etc/default/grub.d/headless.cfg` (countdown style, 5 s), placed by hand ([Proxmox host guide](guides/proxmox-hosts.md#headless-boot-on-pve-core)). Which storage a new guest uses: [same guide](guides/proxmox-hosts.md#which-storage-a-new-guest-uses-on-each-node) |
 | NetBox follows the cluster | A user timer on the workstation (`netbox-autosync.timer`, every 15 minutes, `make netbox-autosync-install`) reads the cluster and the hosts' own hardware and switch port and writes what changed (also whether a guest starts with its host), with the rules of `netbox-apply` (never deletes). A guest that is gone is flagged `Not on Proxmox`; removing a record stays `make netbox-prune`. Log: `journalctl --user -u netbox-autosync`. A successful run pushes its time to VictoriaMetrics (`AutomationJobStale`, job `netbox-autosync`, after 30 minutes without one). A root that was never applied is marked `unapplied: true` under `iac_roots` ([checklist](guides/adding-a-service.md)) |
-| Legacy services | On the old host and TrueNAS: Forgejo, Nextcloud, Plex, qBittorrent, Vaultwarden, Caddy (CT204, only `git`, `cloud` and the public tunnel). The validation runner moved on 2026-11-24 to `ci-runner-01` (VM 303, 192.168.0.33, on `pve-compute` since 2026-11-24, root `terraform/stacks/ci-runner`, TASK-033; CT301 still exists with its runner service stopped and disabled); Vaultwarden moved to k3s on 2026-11-24 (TASK-032; the operator signed in, the old container CT206 was deleted the same day); **since 2026-11-24 the old host holds only CT301 and the stopped originals of VM 501 and 502**: the operator removed the other stopped guests (Caddy CT204, print server CT203, Garage CT209, tfstate CT300, desktop VMs, templates) before reinstalling the host to join `doku-lab`; NetBox still lists them for review. **Deleted from the old host on 2026-11-21 on the operator's word, after their replacements ran: AdGuard (CT200), Homepage (CT201), Wiki.js (CT202), Windmill (CT210), Infisical (VM 207), monitoring (VM 208), the Stage A k3s VMs (303 to 305).** Their Terraform roots (`deb13-monitoring`, `pve-lab-k3s`, `pve-core-windmill`) describe guests that no longer exist: never apply them |
-| Runners | By trust ([ADR-025](decisions/ADR-025-ci-execution-architecture-one-validation-label-on-a-general.md), proposed; [guide](guides/ci-runners.md)): today `ci-runner-01` (pve-compute) serves every repository: TASK-078 is merged (2026-12-05) but blocked on the operator's decisions (egress filter, node), so `ci-runner-02` does not exist yet. Once TASK-078 is deployed: the pool runner `ci-runner-02` (VM 304, node chosen by `make ci-runner-pool-preflight`, `terraform/stacks/ci-runner-pool`) takes every public registration (homelab-iac, doku-automation, doku-platform: fork pull requests) with the general label `validation` beside the older labels, no host path, no credential; `ci-runner-01` becomes the trusted runner (the private repositories cem, forgejo-custom-theme, oss-archive) and holds the publication process `publish` (`homelab-publish`, the socket), **off by default**, started by the lead for a dispatch (`make ci-runner-configure CI_RUNNER_PUBLISH=enabled`); the runners are scraped by the observability VM, they push nothing. `deploy-runner-01` runs the gated deployments. Adding a repository: one entry in `ci_runner_connections` (`ansible/playbooks/configure-ci-runner.yml`: `public`, the runners it lands on) and one UUID/token pair per runner in the store (`/forgejo-runner/connections`, `/forgejo-runner/<runner>`) |
+| Legacy services | On the old host and TrueNAS (as of 2026-11-24): Nextcloud, Plex, qBittorrent, Vaultwarden, Caddy (CT204, only `git`, `cloud` and the public tunnel). The validation runner moved on 2026-11-24 to `ci-runner-01` (VM 303, 192.168.0.33, on `pve-compute` since 2026-11-24, root `terraform/stacks/ci-runner`, TASK-033; CT301 still exists with its runner service stopped and disabled); Vaultwarden moved to k3s on 2026-11-24 (TASK-032; the operator signed in, the old container CT206 was deleted the same day); **since 2026-11-24 the old host holds only CT301 and the stopped originals of VM 501 and 502**: the operator removed the other stopped guests (Caddy CT204, print server CT203, Garage CT209, tfstate CT300, desktop VMs, templates) before reinstalling the host to join `doku-lab`; NetBox still lists them for review. **Deleted from the old host on 2026-11-21 on the operator's word, after their replacements ran: AdGuard (CT200), Homepage (CT201), Wiki.js (CT202), Windmill (CT210), Infisical (VM 207), monitoring (VM 208), the Stage A k3s VMs (303 to 305).** Their Terraform roots (`deb13-monitoring`, `pve-lab-k3s`, `pve-core-windmill`) describe guests that no longer exist: never apply them |
+| Runners | By trust ([ADR-025](decisions/ADR-025-ci-execution-architecture-one-validation-label-on-a-general.md), proposed; [guide](guides/ci-runners.md), as it stood on 2026-12-10): `ci-runner-01` (VM 303, pve-compute, 4 GiB, one job slot) serves **every** registration, the public ones included, through `ansible/vars/ci-runner-01-interim.yml` (`make ci-runner-configure` passes it by default; without it homelab-iac, doku-ci and doku-platform-ci lose their runner). The pool runner `ci-runner-02` (TASK-078, merged 2026-12-05) does not exist: no node passed its capacity check (read 2026-12-09) and the operator's decisions (egress filter, node) are open. Once it exists, `ci-runner-01` becomes the trusted runner with the publication process `publish`, **off by default**. `deploy-runner-01` (VM 302) runs the gated deployments; the merge gate runs on the validation guest. Adding a repository: one entry in `ci_runner_connections` (`ansible/playbooks/configure-ci-runner.yml`) and one UUID/token pair per runner in the store |
 | `home-assistant-01` VM 390, 192.168.0.91 on `pve-infra` since 2026-12-14 (`pve-management` before; TASK-040, 2026-11-30) | Home Assistant OS, 2 vCPU, 4 GiB, 64 GiB, outside k3s; <https://homeassistant.doku-lab.net>, and <http://homeassistant.home.arpa> straight to the VM. Owner account done. Matter first (2026-12-02): the official Matter Server app is installed and running; the six Govee bulbs go in by native Matter from the Home Assistant iPhone app, Home Assistant is the only controller (no Apple Home, 2026-12-03), nothing Govee-specific deployed. Lighting from Git since 2026-12-03 (`services/home-assistant/packages`, `make home-assistant-config`): looks per room, welcome home, nobody home, evening, movie. A Core restart hung the VM's kernel once (io_uring, reset needed: guide). The API token at `/home-assistant`, the last bulbs and backups are the operator's steps; WLED once its controller is built: [guide](guides/home-assistant-the-vm-first-sign-in-devices-backups-and-rest.md). No backup exists yet |
 | Moved from the old host, 2026-11-21 | The two Tailscale routers are the same containers on doku-lab: CT306 `ts-router-01` on `pve-core`, CT307 `ts-router-02` on `pve-management` (on `pve-infra` since 2026-12-14, WP #594), same addresses and Tailscale identities; their copies on the old host were deleted. No root defines them yet, and the legacy root `pve-tailscale-routers` describes where they used to be: never apply it. Two stopped Windows VMs (old 400 and 401) were copied to `pve-core` as VM 700 and 701 and stay off; the originals were deleted from the old host on 2026-11-24 on the operator's word. Two more stopped desktop VMs, 501 and 502, were copied to `pve-core` on 2026-11-24 with the same VMIDs (`vzdump` to `qmrestore`, both `exit 0`) and stay off; their originals remain on the old host until the operator says otherwise. NetBox: tunnel `tailscale-lan` with both routers, `make netbox-discover-tailscale` |
 | Switch | QNAP QSW-M3216R-8S8T at 192.168.0.3. Alloy on `infra-observability-01` reads its port counters over SNMPv3 every 60 s (#319; its 32-bit byte counters then read low above about 570 Mbit/s on a port; `services/observability/infrastructure.alloy` and `snmp.yml`; sign-in in the secret store, path `/switch`, written to `/etc/alloy-snmp/auth.yml` by `make observability-agents`); Grafana dashboard "Switch", alert group `network` (TASK-031). The switch only has the classic interface table: no port names, no address table |
@@ -55,56 +57,53 @@ IPs**: what `pve-lab.doku-lab.net` and the other node names answer on the LAN re
 (before, the name went to the old side's proxy, .24, and the new nodes had no records); the lead reads it
 (`dig +short pve-lab.doku-lab.net @192.168.0.20`) before relying on a node's name.
 
-## Working from mgmt-control-01
+## Working from agent-compute-01
 
-- Access: Thincast → RDP `192.168.0.39:3389`, colour depth **32 bit** and connection type LAN/auto
-  (GNOME refuses clients without the RDP graphics pipeline). Stage 1: `ubuntu` + RDP password; stage 2: GDM,
-  `ubuntu` + Linux password. Log out of the Proxmox console session first (one GNOME session per user).
-  SSH `ubuntu@192.168.0.39` with the admin key works independently. Passwords: `.local/mgmt-control/`.
-- SSH from the workstation: its own key `~/.ssh/id_ed25519` (public part `keys/mgmt-control-01.pub`) logs in
-  as `ubuntu` on itself and as `root` on the four new nodes (cluster-wide `authorized_keys`). Not on `.14`.
-- Repository: `~/repos/homelab-iac`, branch `main`, `origin` = Forgejo `https://git.doku-lab.net/Homelab/homelab-iac.git`,
-  `github` = push mirror (used by `mgmt-configure` as an independent source). The documentation is published
-  by `harness-wiki-publish.yml` on each push to `main` to one portal, Wiki.js (`scripts/wiki-export.py`,
-  [guide](guides/wiki.md), ADR-029); the Forgejo built-in wiki is no longer published (TASK-111), homelab-iac's
-  Wiki tab links to the portal and the SDK repositories have none for now (`make forgejo-external-wiki-plan`). The maps' tables and diagrams are written by `make docs-maps` from the repository's own files; run it after
-  changing what a map shows (an application, a Make target, a DNS answer, a task's status) or `make wiki-check`
-  fails. Never edit wiki pages by hand.
-- Tools for `ubuntu` (interactive shells, via mise): Node, Python, Go, uv, Terraform, kubectl, Helm,
-  Infisical CLI, Phase CLI (`phase`), Claude Code, Codex; plus OpenTofu, SOPS, age, Docker, Git, `.venv` with Ansible and the
-  harness. Zed, Obsidian, Sublime Merge in the GNOME app grid. The PVE root CA is trusted system-wide.
-- OpenTofu state for `terraform/stacks/pve-management-control` lives **only here**, beside the code
-  (`terraform.tfstate`, `terraform.tfvars`, 0600, git-ignored); handed over 2026-11-16, plan from here: no
-  changes. The Mac copy is retired (Mac `.local/handoff/`). `make mgmt-plan` refuses to run without a state
-  file, so an empty state can never recreate VM 100.
-- Legacy roots: their local states (10 roots, 22 files with private tfvars) stay in place on the Mac and
-  are archived, inactive, in `.local/legacy-state-archive-2026-11-16.tar` here (0600). To work on one root
-  (M010), extract only that root's files into the checkout and stop using the Mac copy; Make refuses any
-  legacy root whose endpoint is a new-cluster address.
-- Proxmox credentials: from the secret store, Phase since 2026-11-18 (`.local/secret-store`, the Phase CLI
-  against `https://phase.doku-lab.net`; Infisical before), so prefix Make targets with `scripts/secrets.py run /pve-management --` and pass `MGMT_INPUT_SOURCE=env`.
-  The token's role is granted on `/vms` (every VM in the cluster, not only VM 100), `/storage/local`,
-  `/storage/local-lvm`, `/nodes/pve-management`, `/nodes/pve-core` (added 2026-11-17 for VM 302) and vmbr0, plus
-  `/storage/lab-vms` (2026-11-25); a role on `/storage/core-vms` (pve-core's guest storage since 2026-12-06) is not recorded.
-  M003 adds the runner's own `deploy-runner@pve!ci`.
-- Read-only cluster audit outputs: `.local/audit/2026-11-16/`.
+- Access: from the Mac over SSH (`ubuntu@192.168.0.30`), Zed's remote development and Claude Code's Remote Control;
+  no desktop, no RDP ([access](guides/agent-compute.md#access-from-the-mac)). The lead's session after a reboot:
+  [#642](guides/agent-compute.md#the-orchestrators-session-after-a-reboot-642).
+- Layout: the lead's checkout `~/repos/homelab-iac` (branch `main`, `origin` = Forgejo
+  `https://git.doku-lab.net/Homelab/homelab-iac.git`, `github` = push mirror), with its `.local/`; one clone per worker
+  under `/srv/agents/workers/` (`scripts/agent-worker.sh`); every path and its variable:
+  [layout](guides/agent-compute.md#layout), [workstation layout](guides/engineering-orchestration.md#workstation-layout).
+  Tools: [toolchain inventory](guides/agent-compute.md#toolchain-inventory).
+- Documentation: published by `harness-wiki-publish.yml` on each push to `main` to one portal, Wiki.js
+  (`scripts/wiki-export.py`, [guide](guides/wiki.md), ADR-029); the Forgejo built-in wiki is no longer published
+  (TASK-111), homelab-iac's Wiki tab links to the portal (`make forgejo-external-wiki-plan`). The maps' tables and
+  diagrams are written by `make docs-maps`; run it after changing what a map shows or `make wiki-check` fails. Never
+  edit wiki pages by hand.
+- OpenTofu state for `terraform/stacks/pve-management-control` (VM 100) moved with the checkout (migration runbook,
+  step 3) and lives **only** in the lead's checkout, beside the code (`terraform.tfstate`, `terraform.tfvars`, 0600,
+  git-ignored). `make mgmt-plan` refuses to run without a state file, so an empty state can never recreate VM 100;
+  never create a fresh one. The other roots' states are local too (ADR-008).
+- Legacy roots: their local states are archived, inactive, in `.local/legacy-state-archive-2026-11-16.tar` (0600).
+  To work on one root (M010), extract only that root's files into the checkout; Make refuses any legacy root whose
+  endpoint is a new-cluster address.
+- Credentials: from the secret store, Phase since 2026-11-18 (`.local/secret-store`, the Phase CLI against
+  `https://phase.doku-lab.net`): prefix Make targets with `scripts/secrets.py run /<path> --` (VM 100's root:
+  `/pve-management` and `MGMT_INPUT_SOURCE=env`). That token's role is granted on `/vms` (every VM in the cluster),
+  `/storage/local`, `/storage/local-lvm`, `/nodes/pve-management`, `/nodes/pve-core` and vmbr0, plus `/storage/lab-vms`
+  (2026-11-25); a role on `/storage/core-vms` is not recorded. Read-only cluster audit outputs: `.local/audit/2026-11-16/`.
+  SSH: the lead's key `~/.ssh/id_ed25519` (public part `keys/mgmt-control-01.pub`, named after the former
+  workstation) logs in as `root` on the four new nodes; not on `.14`. Forgejo push access: the lead's personal access
+  token in Git's credential store (0600, moved with the home), reused by Make and the lead for pushes and Forgejo API
+  calls (runner registration, dispatches); workers hold no Forgejo credential.
 - The lead session runs in Claude Code's Auto Mode with an operator-approved configuration in the account's user
-  settings (2026-12-07; private, outside Git): mechanism, scope, maintenance and recovery in the
-  [orchestration guide](guides/engineering-orchestration.md#the-leads-auto-mode-configuration).
+  settings (2026-12-07; private, outside Git): [orchestration guide](guides/engineering-orchestration.md#the-leads-auto-mode-configuration).
 
-## First steps in the first Ubuntu session
+## What the operator still has to do
 
-These need the operator at the keyboard (logins, tokens); do them once, in this order:
+Open items that need the operator, as the guides record them; each becomes a decision work package in OpenProject
+when it is acted on:
 
-1. `claude`: log in when prompted (Codex is installed but not used).
-2. Secret-store login: `infisical login` done 2026-11-17; since 2026-11-18 the store is Phase
-   (`scripts/secrets.py`, `.local/secret-store`), reached through the Phase CLI at `https://phase.doku-lab.net`.
-3. Prove state continuity with your own session (done 2026-11-17: No changes):
-   `scripts/secrets.py run /pve-management -- make mgmt-plan MGMT_INPUT_SOURCE=env MGMT_ALLOCATION_REVIEWED=yes`
-   must report **No changes**.
-4. Forgejo push access (done 2026-11-17): a Forgejo personal access token in the credential store
-   (`git config --global credential.helper store`, `~/.git-credentials` 0600); Make and agents reuse it for
-   pushes and Forgejo API calls (runner registration, dispatches).
+- Open the secret store's recovery bundle once and keep a copy outside the homelab (Phase, PostgreSQL backups).
+- NetBox: where each device sits in the rack and the switch ports of the NAS, pfSense, the access point and the old
+  host (NetBox below).
+- Authentik: link the Phase account; the personal account with a second factor (Authentik below).
+- CI: the decisions that block `ci-runner-02` (egress filter, node); the revocation of the old package token
+  ([SDK releases](guides/ci-runners.md#sdk-releases-first-setup-task-113)), if not done.
+- Media: indexers in Prowlarr (the operator's accounts).
+- The retirement of `mgmt-control-01` (a separate approval: a final backup restored once, then removal).
 
 ## Current and next work
 
@@ -287,9 +286,8 @@ These need the operator at the keyboard (logins, tokens); do them once, in this 
   trust, Git storage, Authentik sign-in, through the wiki's API). Local administrator: `admin@doku-lab.net`,
   password at `/wiki` in the store.
 - **Workstation graphics** 2026-11-20 ([TASK-028](../tasks/TASK-028-workstation-vm-renders-on-the-host-s-graphics-adapter.md),
-  completed): VM 100 gets the host's Intel adapter (`profile.gpu_mapping`, `make mgmt-gpu-mapping`), 12 cores
-  and Proxmox protection. Running since 2026-11-20 after a failed first start (see Known issues): GNOME
-  Shell went from about one core to 5 %, the host load from 4–5 to under 1.
+  completed): VM 100 (`mgmt-control-01`, parked since 2026-12-20) has the host's Intel adapter
+  (`profile.gpu_mapping`), 12 cores and Proxmox protection; its desktop's pitfalls are in TASK-028.
 - **Media services (test)** 2026-11-27 ([TASK-036](../tasks/TASK-036-media-stack-on-pve-infra-jellyfin-seerr-radarr-sonarr-prowla.md),
   [guide](guides/media-stack.md)): one unprivileged container per service on `pve-infra` (operator's choice of
   2026-11-26, instead of the first Compose VM): `jellyfin` 381 `.81`, `seerr` 382 `.82`, `radarr` 383 `.83`, `sonarr` 384
@@ -311,9 +309,9 @@ These need the operator at the keyboard (logins, tokens); do them once, in this 
 | A readable copy of the backlog (`.local/openproject-export/`) | `make openproject-export` |
 | Task records as they stood at the cutover (history) | `.venv/bin/harness status` |
 | Offline checks | `make mgmt-check` (all checks: `harness.yaml` verification commands) |
-| Re-apply workstation config (idempotent, runs from the workstation itself) | `make mgmt-configure MGMT_CONFIGURE_APPROVED=yes MGMT_SOURCE_COMMIT=<full sha on the GitHub mirror>` |
-| Add a workstation tool | one line in `ansible/roles/admin_workstation/defaults/main.yml`, then re-apply |
-| Reinstall VM 100 in place | `terraform/stacks/pve-management-control/README.md` |
+| Re-apply the workstation's configuration (agent-compute-01, idempotent) | `make agent-compute-configure AGENT_COMPUTE_CONFIGURE_APPROVED=yes` ([guide](guides/agent-compute.md#plan-apply-configure-the-leads-steps)) |
+| Add a workstation tool | the role `ansible/roles/agent_compute` ([toolchain inventory](guides/agent-compute.md#toolchain-inventory)), then re-apply |
+| VM 100 (`mgmt-control-01`, parked): reinstall in place | `terraform/stacks/pve-management-control/README.md` |
 | Read a node | `ssh root@192.168.0.1x` (IPs only) |
 | Inventory: snapshot Proxmox (read-only) | `scripts/secrets.py run /pve-management -- make netbox-discover NETBOX_SOURCE=doku-lab`; `scripts/secrets.py run / -- make netbox-discover NETBOX_SOURCE=legacy` |
 | Inventory: show, then write the difference | `scripts/secrets.py run /netbox -- make netbox-plan`, then `… make netbox-apply NETBOX_APPLY_APPROVED=yes` |
@@ -348,25 +346,14 @@ latency while qBittorrent really fills the upload (no torrent was uploading at t
   network adapter. Measurements, workaround and what is left to try:
   [known issue](issues/bursts-of-full-size-frames-are-lost-on-the-way-into-the-inte.md).
 - The internet link drops for one to two minutes at a time on most days (seen in the tunnel and Tailscale
-  logs since October 2026); cause not identified, pfSense is out of scope. The `netprobe` user service on
-  the workstation logs each dropout per hop to `.local/netprobe.log`.
-- Remote desktop from a Wi-Fi client stutters: the Wi-Fi link shows 3 to 190 ms to the client (access point: EAP720, Wi-Fi 7)
-  while the wired path stays under 1 ms (measured 2026-11-22).
-- Remote login after a cold boot: the service now waits for GDM (drop-in in the `admin_workstation` role); not yet
-  seen through a real cold boot since.
+  logs since October 2026); cause not identified, pfSense is out of scope. The `netprobe` user service logged each
+  dropout per hop to `.local/netprobe.log` on mgmt-control-01; it was not moved to agent-compute-01.
 - `pve-management` runs kernel 7.0.14-28, the other nodes -29: reboot it during approved maintenance.
 - One corosync link on the shared 1 GbE LAN, one SSD per node: no physical HA yet.
-- GDM allows one graphical session per user: log out of a Proxmox console desktop before RDP.
-- The remote display's resolution and scaling come from the Thincast client ("Auto-fit window and
-  session", 32-bit colour), not from GNOME Settings; change them in the client's connection profile.
 - Docker-published ports bypass `ufw`; bind development containers to `127.0.0.1`.
-- With the host GPU passed through, GNOME takes it as primary display unless
-  `/etc/udev/rules.d/61-mutter-primary-gpu.rules` keeps the console adapter (bochs-drm) primary; without the
-  rule the console freezes on the splash screen and remote login never opens 3389 (TASK-028). The
-  `admin_workstation` role writes it when `profile.gpu_mapping` is set. A change to it restarts GDM, which
-  ends all desktop and RDP sessions: run `make mgmt-configure` from SSH.
-- A rollback by `make mgmt-gpu-switch` removes the GPU from the VM only: set `gpu_mapping` to null in the
-  workstation's `terraform.tfvars` before the next `make mgmt-plan`, or the apply puts it back.
+- mgmt-control-01's desktop (RDP from Wi-Fi clients, GDM after a cold boot, one session per user, the GPU as primary
+  display and its udev rule, `make mgmt-gpu-switch` and `gpu_mapping`): the VM is parked; these are in TASK-028 and
+  this page's history.
 - Debian generic cloud images ship without `qemu-guest-agent`, while `headless-vm` enables the agent: the
   first apply of such a VM waits the full 15-minute agent timeout and only warns. `doku.infra.headless_baseline` installs
   the agent; until then, refreshes of that VM wait as well.

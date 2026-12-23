@@ -6,7 +6,7 @@ type: decision
 status: accepted
 importance: 5
 created: 2026-11-12
-updated: 2026-11-14
+updated: 2026-12-22
 tags: [decision, secrets, phase, sops, age, infisical]
 component: secrets
 related: [ARCH-platform]
@@ -17,6 +17,8 @@ superseded_by: []
 ---
 
 # ADR-004: Secrets — Phase at runtime, SOPS + age for bootstrap
+
+> Note of 2026-12-22 (#781): Phase is the active store since 2026-11-18; Infisical (VM 207 on the old host) was shut down that day and deleted on 2026-11-21 ([handoff](../handoff.md)). References to Infisical remain in code (an example configuration file at the repository root, the Makefile, four playbooks, the defaults of five roles): a clean-up, not a decision.
 
 > Placement update 2026-11-14: Phase runs on k3s ([ADR-011](ADR-011-k3s-first-argocd-headlamp.md)), on the central PostgreSQL when officially supported ([ADR-013](ADR-013-central-postgresql-patroni.md)) and external NVMe-backed PVCs ([ADR-012](ADR-012-external-nvme-storage-truenas-backups.md)). Infisical stays in use until secrets migrate incrementally; the rebuild is not blocked on Phase.
 
