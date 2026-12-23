@@ -9,8 +9,9 @@
     claude_rc.py lead-session-check <directory>   `make lead-session-install`: no enabled instance serves the directory
 
 A project is a file `~/.config/claude-rc/<project>.env` (lines KEY=value, `#` comments, no quoting, no secret):
-RC_DIRECTORY (absolute, an existing directory owned by the account: a unit runs with every privilege of the account
-that installs it, so it serves only that account's own directories), RC_SPAWN (same-dir, worktree, session),
+RC_DIRECTORY (absolute, an existing directory owned by the account and writable by no other account, neither
+world-writable nor group-writable by a group with another member: a unit runs with every privilege of the account that
+installs it, so it serves only that account's own directories), RC_SPAWN (same-dir, worktree, session),
 RC_CAPACITY (1 to 4, the program's limit of executing agents; not passed in session mode), RC_PERMISSION_MODE
 (acceptEdits, auto, default, dontAsk, plan: never bypassPermissions on a server nobody watches), RC_NAME (the
 conversation's name in the app). Unknown or missing keys are refused.
@@ -26,7 +27,7 @@ conversation's name in the app). Unknown or missing keys are refused.
   without a pid has no process (REF-claude-code-2-1-335: only a session with a process carries one): the rows the
   previous server left after a crash or a reboot do not count.
 Sessions that cannot be read: exit 1 (retried). An invalid file, or `claude` not on the login PATH: exit 2 (not
-retried). Otherwise it takes the directory's lock (flock, kept open across the exec, so the server holds it), removes
+retried). Otherwise it takes the directory's lock (scripts/local_state.py, inherited across the exec, so the server holds it), removes
 every ANTHROPIC_* variable and the cloud-provider switches (the account's claude.ai login only), enters the directory
 and replaces itself with `claude remote-control --spawn S [--capacity N] --permission-mode M --name NAME`: no prompt,
 no --continue, no --session-id. A conversation reconnects by Claude Code's own doing; this script never re-sends or
@@ -40,9 +41,10 @@ group automation) fires on 1.
 from __future__ import annotations
 
 import argparse
-import fcntl
+import grp
 import hashlib
 import os
+import pwd
 import re
 import socket
 import subprocess
@@ -52,6 +54,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import job_metrics  # noqa: E402 - VictoriaMetrics' address and the push
+import local_state  # noqa: E402 - the directory's lock (one state module, #362)
 import openproject_dispatch as dp  # noqa: E402 - the one reading of the account's sessions and of "same directory"
 
 PROJECT = re.compile(r"[a-z0-9][a-z0-9-]{0,31}")
@@ -84,6 +87,18 @@ def unit(project: str) -> str:
     return f"claude-rc@{project}.service"
 
 
+def shared_group(gid: int, uid: int) -> bool:
+    """Whether group `gid` has a member other than the account `uid`: listed in it, or with it as primary group. An
+    unknown group counts as shared (fails closed). The owner's private group (Ubuntu's umask 002 makes a checkout
+    group-writable by it) is not shared."""
+    try:
+        members = set(grp.getgrgid(gid).gr_mem) | {p.pw_name for p in pwd.getpwall() if p.pw_gid == gid}
+        owner = pwd.getpwuid(uid).pw_name
+    except KeyError:
+        return True
+    return bool(members - {owner})
+
+
 def parse(text: str) -> dict:
     """The project's settings from the file's text; ProjectFileError says what is wrong."""
     found = {}
@@ -102,10 +117,14 @@ def parse(text: str) -> dict:
     directory = Path(found["RC_DIRECTORY"])
     if not directory.is_absolute() or not directory.is_dir():
         raise ProjectFileError(f"RC_DIRECTORY {found['RC_DIRECTORY']!r} is not an absolute path of a directory")
-    owner = Path(os.path.realpath(directory)).stat().st_uid
-    if owner != os.getuid():
-        raise ProjectFileError(f"RC_DIRECTORY {found['RC_DIRECTORY']!r} belongs to uid {owner}, not to this account "
+    info = Path(os.path.realpath(directory)).stat()
+    if info.st_uid != os.getuid():
+        raise ProjectFileError(f"RC_DIRECTORY {found['RC_DIRECTORY']!r} belongs to uid {info.st_uid}, not to this account "
                                f"(uid {os.getuid()}): a unit runs with this account's privileges, for its own directories only")
+    if info.st_mode & 0o002 or (info.st_mode & 0o020 and shared_group(info.st_gid, info.st_uid)):
+        raise ProjectFileError(f"RC_DIRECTORY {found['RC_DIRECTORY']!r} is writable by other accounts (mode "
+                               f"{info.st_mode & 0o7777:o}): what they put there (hooks, CLAUDE.md) would run with this "
+                               "account's privileges")
     if found["RC_SPAWN"] not in SPAWN:
         raise ProjectFileError(f"RC_SPAWN is one of {', '.join(SPAWN)}")
     if not re.fullmatch(r"[1-9]", found["RC_CAPACITY"]) or int(found["RC_CAPACITY"]) > CAPACITY_MAX:
@@ -198,19 +217,14 @@ def lock_path(directory: Path) -> Path:
     return config_dir() / "locks" / (hashlib.sha256(str(directory).encode()).hexdigest()[:16] + ".lock")
 
 
-def take_lock(directory: Path) -> int | None:
-    """The directory's lock (flock, exclusive, not waiting), as a file descriptor kept across the exec, or None when
-    another instance's server holds it."""
-    path = lock_path(directory)
-    path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
-    fd = os.open(path, os.O_RDWR | os.O_CREAT, 0o600)
-    try:
-        fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
-    except BlockingIOError:
-        os.close(fd)
+def take_lock(directory: Path) -> "local_state.Lock | None":
+    """The directory's lock (scripts/local_state.py, not waiting), inheritable so that the server keeps it across the
+    exec, or None when another instance's server holds it."""
+    lock = local_state.Lock(lock_path(directory), dir_mode=0o700)
+    if not lock.acquire():
         return None
-    os.set_inheritable(fd, True)
-    return fd
+    lock.inherit()
+    return lock
 
 
 def instance() -> str:
@@ -314,12 +328,12 @@ def cmd_run(project, sessions, run, out, execvpe, gone=process_gone, sleep=time.
     while True:
         try:
             verdict = decide(settings, sessions, run, gone)
-            fd = take_lock(settings["directory"]) if verdict is None else None
+            lock = take_lock(settings["directory"]) if verdict is None else None
         except (RuntimeError, OSError, subprocess.SubprocessError) as error:
             print(f"claude-rc: the sessions or the directory's lock could not be read ({error}): not started", file=out)
             return UNREADABLE
         if verdict is None:
-            if fd is not None:
+            if lock is not None:
                 break
             verdict = BUSY, f"another Remote Control server holds {settings['directory']} (its lock)"
         code, why = verdict
@@ -355,7 +369,7 @@ def cmd_run(project, sessions, run, out, execvpe, gone=process_gone, sleep=time.
             return CONFIG_ERROR
         return UNREADABLE  # only reached with a stand-in execvpe
     finally:
-        os.close(fd)
+        lock.release()
 
 
 def cmd_status(projects, sessions, run, out) -> int:

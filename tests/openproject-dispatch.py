@@ -563,11 +563,14 @@ def check_one_lead():
         print(f"    one lead, case {i}: {line}")
     # #697: a Remote Control unit serves the checkout (or systemctl cannot be asked): its conversation is the lead,
     # whatever kind its row has, or with no row at all; no background lead is started or resumed beside it
-    served = "orchestrator: a Remote Control unit serves the checkout; wake deferred"
+    # review 2 N2: the line says why: a unit serves the checkout, or systemctl could not be asked
+    reasons = ("the Remote Control unit claude-rc@homelab.service serves /checkout (active)",
+               "the Remote Control units could not be asked (systemctl --user is-active: no answer)")
     for i, rows in enumerate(([], [{"kind": "background", "name": "lead", "sessionId": "bg-1", "status": "idle", "cwd": str(ROOT)}])):
         fake.notify(200 + i, 950, OPERATOR, 9600 + i)
         sessions.lead_rows, sessions.calls, sessions.asked = rows, [], []
-        sessions.served = "the Remote Control unit claude-rc@homelab.service serves the checkout (active)"
+        sessions.served = reasons[i]
+        served = f"orchestrator: {reasons[i]}; wake deferred"
         code, out = run(fake, sessions, client, agents)
         assert code == 0 and served in out and not wakes(), (rows, out)
         assert sessions.asked == [str(agents["orchestrator"]["checkout"])], sessions.asked

@@ -843,8 +843,7 @@ def _dispatch(client, config, agents, out, apply, path, sessions, started) -> in
                 # whether its conversation is listed as interactive is not known; a background lead beside it would be
                 # a second lead
                 deferred = [(w, k, locks.get(w, 0)) if k == "stalled" else (w, k) for w, k, _ in events]
-                lines.append(f"  orchestrator: a Remote Control unit serves the checkout; wake deferred ({len(events)} "
-                             "event(s))")
+                lines.append(f"  orchestrator: {served}; wake deferred ({len(events)} event(s))")
             elif any(r.get("kind") != "background" for r in mine):
                 # one lead at a time: the interactive lead's `make openproject-wait` delivers the events (#363); the
                 # state file records them, so the wait sees a stalled one too and `--status` shows since when

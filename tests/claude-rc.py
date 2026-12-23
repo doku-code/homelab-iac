@@ -121,10 +121,36 @@ def run_project(fake, project="homelab", gone=lambda pid: False):
 
 
 def test_project_file():
-    homelab = (SERVICE / "homelab.env").read_text().replace("@REPOSITORY@", str(ROOT))
+    homelab = (SERVICE / "homelab.env").read_text().replace("@REPOSITORY@", str(PROJECT_DIR))
     settings = rc.parse(homelab)
-    assert settings == {"directory": ROOT.resolve(), "spawn": "same-dir", "capacity": 1, "mode": "auto",
+    assert settings == {"directory": PROJECT_DIR.resolve(), "spawn": "same-dir", "capacity": 1, "mode": "auto",
                         "name": "Homelab - Orchestrator"}, settings
+    # #697 review 2 N3: a directory other accounts may write into is refused: world-writable, or group-writable by a
+    # group with another member; group-writable by the owner's own private group (umask 002) is accepted.
+    with tempfile.TemporaryDirectory() as tmp:
+        values = {**GOOD, "RC_DIRECTORY": tmp}
+        os.chmod(tmp, 0o777)
+        try:
+            rc.parse(text_of(values))
+            raise AssertionError("a world-writable directory accepted")
+        except rc.ProjectFileError as error:
+            assert "writable by other accounts (mode 777)" in str(error), error
+        os.chmod(tmp, 0o770)
+        saved = rc.shared_group
+        try:
+            rc.shared_group = lambda gid, uid: False
+            assert rc.parse(text_of(values))["directory"] == Path(tmp).resolve(), "the owner's private group"
+            rc.shared_group = lambda gid, uid: True
+            try:
+                rc.parse(text_of(values))
+                raise AssertionError("a directory writable by a shared group accepted")
+            except rc.ProjectFileError as error:
+                assert "writable by other accounts (mode 770)" in str(error), error
+        finally:
+            rc.shared_group = saved
+        os.chmod(tmp, 0o700)
+    assert rc.shared_group(0, os.getuid()) if os.getuid() else True, "root's group has another member than this account"
+    assert rc.shared_group(2 ** 31 - 7, os.getuid()) is True, "an unknown group counts as shared"
     example = (SERVICE / "example.env.example").read_text()
     with tempfile.TemporaryDirectory() as tmp:
         assert rc.parse(re.sub(r"^RC_DIRECTORY=.*$", f"RC_DIRECTORY={tmp}", example, flags=re.M)) == {
@@ -244,19 +270,20 @@ def test_one_lead_per_directory():
     # BUSY; released, the start runs. The lock is released when no exec happens, so the runs above did not keep it.
     held = rc.take_lock(PROJECT_DIR.resolve())
     assert held is not None, "no run above kept the lock"
+    assert os.get_inheritable(held.handle.fileno()), "kept across the exec: the server holds it"
     try:
         fake = Fake()
         code, out = run_project(fake)
         assert code == rc.BUSY and "holds" in out and "(its lock)" in out and not fake.execs, out
         fake = Fake()
-        fake.on_sleep = lambda: os.close(held)
+        fake.on_sleep = held.release
         code, out = run_project(fake)
         assert len(fake.execs) == 1 and fake.sleeps == [rc.WAIT_STEP], out
     finally:
-        try:
-            os.close(held)
-        except OSError:
-            pass
+        held.release()
+    # #697 review 2: the one state module (tests/shared-clients.py one_state_module): the lock is local_state's.
+    source = (ROOT / "scripts/claude_rc.py").read_text()
+    assert "local_state.Lock(" in source and not re.search(r"fcntl\.flock\(|os\.replace\(|tempfile\.mkstemp\(", source)
     lock = rc.lock_path(PROJECT_DIR.resolve())
     assert lock.parent == HOME / ".config/claude-rc/locks" and stat.S_IMODE(lock.parent.stat().st_mode) == 0o700
     # The tmux path in this directory, or a tmux session `lead` whose directory cannot be read: refused.
@@ -389,6 +416,8 @@ def test_units():
     failed = unit_text("claude-rc-failed@.service").split("[Unit]", 1)[1]
     assert re.findall(r"^ExecStart=(.*)$", failed, re.M) == ["@REPOSITORY@/.venv/bin/python @REPOSITORY@/scripts/claude_rc.py report %i failed"]
     assert "[Install]" not in failed and "Type=oneshot" in failed, "started by OnFailure= only"
+    # review 2 N1: each attempt pushes only while the server is still failed: a late retry never follows its recovery
+    assert re.findall(r"^ExecCondition=(.*)$", failed, re.M) == ["/usr/bin/systemctl --user is-failed --quiet claude-rc@%i.service"]
     # #697 review MINOR 4: a push that fails is retried every minute, without a start limit, until it lands
     assert re.findall(r"^Restart=(.*)$", failed, re.M) == ["on-failure"] and re.findall(r"^RestartSec=(.*)$", failed, re.M) == ["60"]
     assert re.findall(r"^StartLimitIntervalSec=(.*)$", failed, re.M) == ["0"]
@@ -419,8 +448,25 @@ def test_units():
         print(f"claude-rc: systemd-analyze verify ({mode} mode) found nothing in the rendered units")
 
 
+TREE = Path(tempfile.mkdtemp(prefix="tree.")) / "homelab-iac"
+
+
+def private_tree():
+    """What the install targets read, copied into a directory of this account at mode 0700: the checkout's own mode
+    (a group-writable clone) must not decide the test (N3 refuses such a directory)."""
+    shutil.rmtree(TREE, ignore_errors=True)
+    for part in ("scripts", "services/claude-rc", "services/lead-session"):
+        shutil.copytree(ROOT / part, TREE / part, ignore=shutil.ignore_patterns("__pycache__"))
+    (TREE / "services/windmill").mkdir(parents=True)
+    shutil.copy2(ROOT / "services/windmill/targets.mk", TREE / "services/windmill/targets.mk")
+    shutil.copy2(ROOT / "Makefile", TREE / "Makefile")
+    (TREE / ".venv").symlink_to(ROOT / ".venv")
+    for directory in (TREE.parent, TREE):
+        os.chmod(directory, 0o700)
+
+
 def make(args, env):
-    return subprocess.run(["make", "-s", "-C", str(ROOT), *args], env=env, capture_output=True, text=True)
+    return subprocess.run(["make", "-s", "-C", str(TREE), *args], env=env, capture_output=True, text=True)
 
 
 def test_make_install():
@@ -436,6 +482,7 @@ def test_make_install():
         tmp = Path(tmp)
         home, stubs, log = tmp / "home", tmp / "stubs", tmp / "calls"
         stubs.mkdir()
+        private_tree()
         # systemctl: records; is-enabled answers "enabled" for the units listed in STUB_ENABLED.
         (stubs / "systemctl").write_text(
             '#!/usr/bin/env bash\necho "systemctl $*" >> "$STUB_LOG"\n'
@@ -443,16 +490,17 @@ def test_make_install():
             'if [ "$2" = is-active ]; then echo inactive; exit 3; fi\nexit 0\n')
         for name in ("claude", "tmux"):
             (stubs / name).write_text("#!/bin/sh\nexit 0\n")
-        # git rev-parse: the main checkout unless STUB_WORKTREE is set (a worktree's git dir differs from the common one)
+        # git rev-parse: the main checkout unless STUB_WORKTREE is set (a worktree's git dir differs from the common one);
+        # STUB_NOGIT: not a git checkout (rev-parse fails and prints nothing)
         (stubs / "git").write_text(
-            '#!/usr/bin/env bash\ncase "$*" in\n'
+            '#!/usr/bin/env bash\n[ -n "$STUB_NOGIT" ] && exit 128\ncase "$*" in\n'
             '*--git-common-dir*) echo /checkout/.git;;\n'
             '*--git-dir*) if [ -n "$STUB_WORKTREE" ]; then echo /checkout/.git/worktrees/x; else echo /checkout/.git; fi;;\n'
             '*) exit 1;;\nesac\n')
         for name in ("systemctl", "claude", "tmux", "git"):
             (stubs / name).chmod(0o755)
         env = {k: v for k, v in os.environ.items() if not k.startswith(("MAKE", "GNUMAKE")) and not k.endswith("_APPROVED")}
-        env.update(HOME=str(home), PATH=f"{stubs}:{os.environ['PATH']}", STUB_LOG=str(log), STUB_ENABLED="", STUB_WORKTREE="")
+        env.update(HOME=str(home), PATH=f"{stubs}:{os.environ['PATH']}", STUB_LOG=str(log), STUB_ENABLED="", STUB_WORKTREE="", STUB_NOGIT="")
         os.umask(0o002)
         refused = make(["claude-rc-install", "PROJECT=homelab"], env)
         assert refused.returncode != 0 and "CLAUDE_RC_APPROVED=yes" in refused.stderr and not home.exists(), refused
@@ -462,16 +510,19 @@ def test_make_install():
         # #697 review MINOR 2: from a worktree, refused before anything is written
         worktree = make(["claude-rc-install", "PROJECT=homelab", "CLAUDE_RC_APPROVED=yes"], {**env, "STUB_WORKTREE": "1"})
         assert worktree.returncode != 0 and "main checkout" in worktree.stderr and not home.exists(), worktree
+        # review 2 N4: outside git (an exported copy), refused as well
+        copy = make(["claude-rc-install", "PROJECT=homelab", "CLAUDE_RC_APPROVED=yes"], {**env, "STUB_NOGIT": "1"})
+        assert copy.returncode != 0 and "outside git" in copy.stderr and not home.exists(), copy
         assert "--git-common-dir" in recipe and recipe.index("--git-common-dir") < recipe.index("install -d"), "checked first"
         ok = make(["claude-rc-install", "PROJECT=homelab", "CLAUDE_RC_APPROVED=yes"], env)
         assert ok.returncode == 0, ok.stderr
         config, units = home / ".config/claude-rc", home / ".config/systemd/user"
         env_file = config / "homelab.env"
-        assert f"RC_DIRECTORY={ROOT}\n" in env_file.read_text() and stat.S_IMODE(env_file.stat().st_mode) == 0o600
+        assert f"RC_DIRECTORY={TREE}\n" in env_file.read_text() and stat.S_IMODE(env_file.stat().st_mode) == 0o600
         assert stat.S_IMODE(config.stat().st_mode) == 0o700
         for name in ("claude-rc@.service", "claude-rc-failed@.service"):
             written = (units / name).read_text()
-            assert written == unit_text(name).replace("@REPOSITORY@", str(ROOT)) and "@" + "REPOSITORY@" not in written
+            assert written == unit_text(name).replace("@REPOSITORY@", str(TREE)) and "@" + "REPOSITORY@" not in written
             assert stat.S_IMODE((units / name).stat().st_mode) == 0o644, name
         assert not list(config.glob("*.new")) and not list(units.glob("*.new"))
         assert log.read_text().splitlines() == ["systemctl --user daemon-reload", "systemctl --user is-enabled claude-rc@homelab.service"]
@@ -485,7 +536,7 @@ def test_make_install():
         assert make(["claude-rc-install", "PROJECT=example-project", "CLAUDE_RC_APPROVED=yes"], env).returncode == 0
         assert (config / "example-project.env").read_text() == own
         # the same directory as homelab: refused, the file left as it was
-        same = re.sub(r"^RC_DIRECTORY=.*$", f"RC_DIRECTORY={ROOT}", own, flags=re.M)
+        same = re.sub(r"^RC_DIRECTORY=.*$", f"RC_DIRECTORY={TREE}", own, flags=re.M)
         (config / "example-project.env").write_text(same)
         twin = make(["claude-rc-install", "PROJECT=example-project", "CLAUDE_RC_APPROVED=yes"], env)
         assert twin.returncode != 0 and "homelab already names" in twin.stderr and not list(config.glob("*.new")), twin
@@ -495,7 +546,7 @@ def test_make_install():
         assert broken.returncode != 0 and "RC_SPAWN" in broken.stderr and not list(config.glob("*.new")), broken
         (config / "example-project.env").unlink()
         # The tmux path enabled for the checkout: refused, nothing rewritten; and the other way round.
-        (units / "lead-session.service").write_text(f"[Service]\nWorkingDirectory={ROOT}\n")
+        (units / "lead-session.service").write_text(f"[Service]\nWorkingDirectory={TREE}\n")
         before = env_file.read_text()
         blocked = make(["claude-rc-install", "PROJECT=homelab", "CLAUDE_RC_APPROVED=yes"], {**env, "STUB_ENABLED": "lead-session.service"})
         assert blocked.returncode != 0 and "lead-session.service" in blocked.stderr and env_file.read_text() == before, blocked
@@ -513,6 +564,7 @@ def main():
             fn()
     finally:
         shutil.rmtree(HOME, ignore_errors=True)
+        shutil.rmtree(TREE.parent, ignore_errors=True)
         shutil.rmtree(PROJECT_DIR, ignore_errors=True)
     print(f"claude-rc: {len(tests)} tests passed")
 

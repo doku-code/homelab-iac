@@ -60,6 +60,10 @@ the infrastructure applies. Therefore:
 
 - A project file may name only a directory that the account owns. An `RC_DIRECTORY` with another owner is refused,
   so a file cannot point the lead's privileges at a worker's clone or at another account's checkout.
+- That directory must not be writable by another account either: world-writable is refused, and so is
+  group-writable unless the group is the owner's private one with no other member (Ubuntu's umask 002 makes a
+  checkout group-writable that way). Otherwise another account could place hooks or a `CLAUDE.md` there, and the
+  server would act on them with these privileges. The worker area's clones (group `agent-work`) are refused this way.
 - This repository installs two instances: the lead (`homelab`) and the validation instance. Both are in the
   operator account's own checkout and worktree. The operator account's units do not serve a project of another
   account; that account would install its own unit, from its own checkout, with its own file.
@@ -89,18 +93,20 @@ the infrastructure applies. Therefore:
     - a row without a directory counts, and so does a pid that cannot be read;
     - a row without a pid does not count, whatever its state: only a session with a process carries a pid. So the
       rows left by a crash or a reboot, the previous server's included, do not count.
-  - **Two servers.** Before the exec, `run` takes the directory's lock (flock, under `~/.config/claude-rc/locks/`).
-    The server keeps it, so a second instance naming the same directory waits, as above.
+  - **Two servers.** Before the exec, `run` takes the directory's lock (`scripts/local_state.py`'s lock, under
+    `~/.config/claude-rc/locks/`), made inheritable. The server keeps it, so a second instance naming the same
+    directory waits, as above. The lock ends with the server and its children.
   - **Other direction.** `scripts/lead-session.py` (the tmux path) starts nothing while an instance whose file
     names its checkout is active, starting or waiting to restart. When there is no project file at all (today's
     state), it asks systemctl nothing and starts the lead as before #697.
   - **The dispatcher's wake.** While an instance serves the checkout, the dispatcher neither starts nor resumes a
     background lead. "Serves" means active, starting or waiting to restart; a systemctl that cannot be asked counts
     too. The events wait for the Remote Control conversation's own `make openproject-wait`, as they do for an
-    interactive lead.
+    interactive lead. The dispatcher's line gives the reason: the unit that serves, or why systemctl could not be
+    asked.
   - **Install.**
-    - `make claude-rc-install` runs only from the main checkout, not from a worktree, because the units point at the
-      checkout they are installed from.
+    - `make claude-rc-install` runs only from the main checkout: not from a worktree, and not from a copy outside
+      git, because the units point at the checkout they are installed from.
     - It is refused while `lead-session.service` is enabled for the same directory, and while another project's
       file names that directory.
     - `make lead-session-install` is refused while an instance for its checkout is enabled.
@@ -147,7 +153,9 @@ timers already use (`scripts/job_metrics.py`, VictoriaMetrics, vmalert's group `
 - A refused start (exit 2 or 3) is reported too, and so is a start that gave up after its wait: in both cases the
   project has no server of its own.
 - A failed push (VictoriaMetrics unreachable) makes `claude-rc-failed@` exit 1. It is then retried every minute,
-  with no start limit, until the push lands.
+  with no start limit, until the push lands. Each attempt first checks that the server is still failed
+  (`ExecCondition=` with `systemctl --user is-failed`). Once the server runs again, the retries end without pushing,
+  so a late 1 never follows the server's recovery.
 
 ### Interrupted execution
 
@@ -206,13 +214,17 @@ and copy what the transition depends on into this guide.
 
    Restore the file, then run `reset-failed` and `start`. Expected: the alert resolves.
 
-   **Failure report retried.**
+   **Failure report retried** (do this before restoring the file above, while the server is still failed: the
+   failure unit runs only then).
    1. Write a drop-in for `claude-rc-failed@rc-validation.service` containing `[Service]` and
       `Environment=JOB_METRICS_URL=http://127.0.0.1:9/api/v1/import/prometheus`.
    2. Reload, then run `systemctl --user start claude-rc-failed@rc-validation`. Expected: runs one minute apart in
       its journal.
-   3. Remove the drop-in and reload. Expected: the next run pushes.
-   4. Run `scripts/claude_rc.py report rc-validation cleared`.
+   3. While it still retries, restore the project file and run `reset-failed` and `start` for the server. Expected:
+      the failure unit's next run ends at its condition (`ExecCondition`, "condition failed" in its journal) without
+      pushing, and it stops retrying.
+   4. Remove the drop-in and reload.
+   5. Run `scripts/claude_rc.py report rc-validation cleared`.
 
    **Waiting for a session.**
    1. Start a background session in the worktree (`claude --bg` there, with a long prompt), then start the unit.

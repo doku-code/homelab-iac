@@ -6,7 +6,8 @@
 - `Lock(path)`: an exclusive flock on a lock file. `acquire(wait)` tries at once and then every `poll` seconds until
   `wait` seconds have passed; it returns whether this run holds the lock. `exclusive(path, wait)` is the same as a
   context manager that yields that answer. The lock is the kernel's: it ends with the process, and another process
-  holding it blocks it, whatever its language.
+  holding it blocks it, whatever its language. `inherit()` makes a held lock's descriptor inheritable, so a process
+  that then execs another program hands the lock to it (#697: the Remote Control server keeps its directory's lock).
 
 The callers keep their own refusals, messages and exit codes: this module returns or raises OSError only.
 Standard library only.
@@ -67,6 +68,14 @@ class Lock:
             except BaseException:
                 handle.close()
                 raise
+
+    def inherit(self) -> int:
+        """The held lock's descriptor, made inheritable: an exec keeps it, and with it the lock, until the new program
+        and every child that inherited it have ended. RuntimeError when this run does not hold the lock."""
+        if self.handle is None:
+            raise RuntimeError(f"{self.path}: the lock is not held")
+        os.set_inheritable(self.handle.fileno(), True)
+        return self.handle.fileno()
 
     def release(self) -> None:
         if self.handle is not None:

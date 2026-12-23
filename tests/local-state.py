@@ -105,6 +105,46 @@ def test_lock(base: Path):
         assert held
 
 
+EXEC_HOLDER = r'''
+import os, sys
+sys.path.insert(0, sys.argv[2])
+import local_state
+lock = local_state.Lock(sys.argv[1])
+assert lock.acquire()
+if sys.argv[3] == "inherit":
+    lock.inherit()
+os.execv(sys.executable, [sys.executable, "-c", "import time; print('ready', flush=True); time.sleep(60)"])
+'''
+
+
+def test_inherit(base: Path):
+    """#697: a lock made inheritable passes through an exec and ends with the program that replaced the process;
+    without inherit() the exec releases it (Python's descriptors are not inheritable by default)."""
+    path = base / "inherit" / "server.lock"
+    try:
+        local_state.Lock(path).inherit()
+        raise AssertionError("inherit() of a lock not held")
+    except RuntimeError:
+        pass
+    for mode, held_after_exec in (("inherit", True), ("plain", False)):
+        child = subprocess.Popen([sys.executable, "-c", EXEC_HOLDER, str(path), str(ROOT / "scripts"), mode],
+                                 stdout=subprocess.PIPE, text=True)
+        try:
+            assert child.stdout.readline() == "ready\n"
+            other = local_state.Lock(path)
+            got = other.acquire()
+            assert got is not held_after_exec, (mode, got)
+            if got:
+                other.release()
+        finally:
+            child.kill()
+            child.wait(timeout=30)
+            child.stdout.close()
+        after = local_state.Lock(path)
+        assert after.acquire(), "the lock ends with the program that held it"
+        after.release()
+
+
 def _umask() -> int:
     mask = os.umask(0)
     os.umask(mask)
@@ -115,8 +155,10 @@ def main():
     base = Path(scratch.install())
     test_write(base)
     test_lock(base)
+    test_inherit(base)
     print("PASS: local-state (atomic JSON write: sorted, private, fsynced, whole or not at all, no shared temporary "
-          "name; the run lock: flock across file descriptions and processes, bounded wait, release)")
+          "name; the run lock: flock across file descriptions and processes, bounded wait, release, kept across an exec "
+          "when inherited)")
 
 
 if __name__ == "__main__":

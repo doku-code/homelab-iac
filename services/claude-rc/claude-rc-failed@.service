@@ -2,13 +2,16 @@
 # homelab_remote_control_failed{project, instance}=1, which vmalert's RemoteControlServerFailed watches
 # (services/observability/alerts.yml, group automation). Started only by claude-rc@%i.service's OnFailure=; installed
 # with it by `make claude-rc-install`. The next successful start of the server pushes 0. A push that fails (VictoriaMetrics
-# unreachable) is retried every minute until it lands: otherwise the alert would never fire.
+# unreachable) is retried every minute until it lands: otherwise the alert would never fire. Each attempt first checks
+# that the server is still failed (ExecCondition: a condition that does not hold ends the run without a failure), so a
+# retry never lands a 1 after the server runs again.
 [Unit]
 Description=Report the failure of the Remote Control server %i
 StartLimitIntervalSec=0
 
 [Service]
 Type=oneshot
+ExecCondition=/usr/bin/systemctl --user is-failed --quiet claude-rc@%i.service
 Restart=on-failure
 RestartSec=60
 ExecStart=@REPOSITORY@/.venv/bin/python @REPOSITORY@/scripts/claude_rc.py report %i failed
