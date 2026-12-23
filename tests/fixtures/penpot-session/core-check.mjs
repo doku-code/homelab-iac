@@ -10,7 +10,7 @@ import { pathToFileURL } from "node:url";
 const core = await import(pathToFileURL(process.argv[2]).href);
 const { Session, otherSessions, mcpMessage, identityFrom, checkConfig, lineHandler, MAX_LINE, STALE_MS, EMPTY_IDLE_MS, Gone,
   pluginReport, restorePlan, viewerUrl, isViewerUrl, viewerIndex, layoutReport, errorReport, screenshotPlan, VIEWPORTS,
-  SCREENSHOT_KEEP, SCREENSHOT_MAX_BYTES, restoreCounters, Reason } = core;
+  SCREENSHOT_KEEP, SCREENSHOT_MAX_BYTES, restoreCounters, Reason, boardLayout, pageObjects, LAYOUT_UNAVAILABLE, NIL_UUID } = core;
 // What a Playwright error can carry in its call log (review B1): never shown to a consumer, never logged.
 const COOKIE = "Cookie: auth-token=SECRET-SESSION-COOKIE";
 
@@ -688,6 +688,40 @@ await check("viewer: a tab gone between its load and its registration is not kep
   assert.equal((await session.handle({ op: "status" })).viewer, null);
   driver.goneOnOpen = false;
   assert.equal((await session.handle({ op: "view", action: "open", file: A })).ok, true, "the next open works");
+});
+
+await check("viewer: the layout of a board drawn on a canvas, from the file's data (#794)", async () => {
+  const id = (n) => `${String(n).padStart(8, "0")}-0000-4000-8000-000000000000`;
+  const [board, a, b, c, inner] = [1, 2, 3, 4, 5].map(id);
+  // kebab-case keys (the other spelling of Penpot's JSON; the viewer's stand-in uses camelCase)
+  const objects = {
+    [NIL_UUID]: { id: NIL_UUID, type: "frame", "parent-id": NIL_UUID, shapes: [board] },
+    [board]: { id: board, type: "frame", "parent-id": NIL_UUID, selrect: { x: -100, y: 50, width: 200, height: 100 }, shapes: [a, b, c, a] },
+    [a]: { id: a, type: "rect", "parent-id": board, selrect: { x: -90, y: 60, width: 10, height: 20 } },
+    [b]: { id: b, type: "frame", "parent-id": board, selrect: { x: 0, y: 50, width: 50, height: 50 }, shapes: [inner] },
+    [inner]: { id: inner, type: "path", "parent-id": b, selrect: { x: 10, y: 60, width: "1", height: 2 } },
+    [c]: { id: c, type: "text", "parent-id": board, hidden: true, selrect: { x: 0, y: 0, width: 1, height: 1 } },
+  };
+  const file = { data: { "pages-index": { [id(9)]: { objects } } } };
+  assert.equal(pageObjects(file, id(9)), objects);
+  assert.deepEqual([pageObjects(file, id(8)), pageObjects(file, "x"), pageObjects(null, id(9)), pageObjects({ data: {} }, id(9))], [null, null, null, null]);
+  // drawn at (10, 20), zoom 1.5
+  const drawing = { x: 10, y: 20, width: 300, height: 150, viewBox: { x: 0, y: 0, width: 200, height: 100 } };
+  const layout = boardLayout(objects, board, drawing);
+  assert.deepEqual(layout.boardBox, { x: 10, y: 20, width: 300, height: 150 });
+  assert.deepEqual(layout.children, [{ id: a, x: 25, y: 35, width: 15, height: 30 }, { id: b, x: 160, y: 20, width: 75, height: 75 }],
+    "a repeated id once; a hidden shape and a shape without a numeric box left out; a nested board's content walked");
+  assert.equal(layout.total, 2);
+  assert.equal(boardLayout(objects, board, { ...drawing, viewBox: { x: 0, y: 0, width: 220, height: 110 } }).unavailable, LAYOUT_UNAVAILABLE.bounds);
+  assert.equal(boardLayout(objects, board, { ...drawing, viewBox: { x: -10, y: -10, width: 200, height: 100 } }).unavailable, LAYOUT_UNAVAILABLE.bounds);
+  assert.equal(boardLayout(objects, board, { ...drawing, viewBox: null }).unavailable, LAYOUT_UNAVAILABLE.drawing);
+  for (const other of [b, a, id(7), "nope"]) {
+    assert.deepEqual(boardLayout(objects, other, drawing), { board: null, unavailable: LAYOUT_UNAVAILABLE.page }, "only a board of the page");
+  }
+  assert.deepEqual(boardLayout(null, board, drawing), { board: null, unavailable: LAYOUT_UNAVAILABLE.page });
+  // The reason travels to the consumer only as one of the fixed texts.
+  assert.equal(layoutReport({ board, unavailable: LAYOUT_UNAVAILABLE.bounds }, "").unavailable, LAYOUT_UNAVAILABLE.bounds);
+  assert.equal("unavailable" in layoutReport({ board, unavailable: "secret design words" }, ""), false);
 });
 
 await check("viewer: reports filtered (layout ids and boxes, errors one safe line, requests by path)", async () => {

@@ -66,6 +66,84 @@ function boxOf(entry) {
   return Object.values(box).every((v) => v !== null) ? box : null;
 }
 
+// Why a layout has no positions (#794): fixed texts, the only ones a layout carries.
+export const LAYOUT_UNAVAILABLE = {
+  boards: "the viewer shows no list of boards (its thumbnails): the board is not known",
+  drawing: "the board's drawing is not in the viewer's page",
+  page: "the board is not a board of the file's page",
+  bounds: "the board is drawn past its own box (a shadow, a blur, an outer stroke or content outside it): positions are not offered",
+};
+
+// A shape's field in Penpot's JSON answer, whichever case it comes in (pages-index or pagesIndex).
+function field(object, kebab) {
+  if (!object || typeof object !== "object") return undefined;
+  return object[kebab] ?? object[kebab.replace(/-([a-z])/g, (_, c) => c.toUpperCase())];
+}
+
+// The objects of a page of a file as get-file answers it (no features asked for: the server resolves the pointer
+// maps itself, backend rpc/commands/files.clj), or null.
+export function pageObjects(file, page) {
+  const pages = field(field(file, "data"), "pages-index");
+  const objects = pages && typeof pages === "object" && UUID.test(page ?? "") ? field(pages[page], "objects") : null;
+  return objects && typeof objects === "object" ? objects : null;
+}
+
+// A shape's box in the file's coordinates: its corners (points: rotation included), else its selrect.
+function extent(shape, own = false) {
+  const points = field(shape, "points");
+  if (!own && Array.isArray(points) && points.length >= 3 && points.every((p) => finite(p && p.x) !== null && finite(p && p.y) !== null)) {
+    const xs = points.map((p) => p.x);
+    const ys = points.map((p) => p.y);
+    return { x: Math.min(...xs), y: Math.min(...ys), width: Math.max(...xs) - Math.min(...xs), height: Math.max(...ys) - Math.min(...ys) };
+  }
+  const r = field(shape, "selrect") ?? shape;
+  const box = { x: r.x, y: r.y, width: r.width, height: r.height };
+  return Object.values(box).every((v) => typeof v === "number" && Number.isFinite(v)) ? box : null;
+}
+
+// The layout of the board the viewer shows, from the file's own data (#794): Penpot 2.20.0 draws the board on a canvas
+// (viewer/viewport_wasm.cljs), so its shapes are not elements of the page. The page gives only where the board is drawn:
+// the svg over the canvas, of the board's bounds (viewer.cljs, calculate-size: its view box "0 0 <bounds' width>
+// <bounds' height>", laid at the bounds' origin, scaled by the zoom). The bounds are the board's own box unless it is
+// drawn past it (shadow, blur, outer stroke, content shown outside): a view box of the board's size says they are the
+// same, and only then are positions offered. Ids and boxes only; hidden shapes and their content are left out.
+// objects: the page's (pageObjects); board: its id; drawing: the svg's box in the viewport and its view box.
+export function boardLayout(objects, board, drawing) {
+  const frame = objects && UUID.test(board ?? "") ? objects[board] : null;
+  if (!frame || field(frame, "type") !== "frame" || field(frame, "parent-id") !== NIL_UUID) {
+    return { board: null, unavailable: LAYOUT_UNAVAILABLE.page };
+  }
+  const own = extent(frame, true);
+  const view = drawing && drawing.viewBox;
+  const near = (a, b) => typeof a === "number" && typeof b === "number" && Math.abs(a - b) <= 0.5;
+  if (!own || !view || !boxOf(drawing) || !(view.width > 0 && view.height > 0)) return { board, unavailable: LAYOUT_UNAVAILABLE.drawing };
+  if (!near(view.x, 0) || !near(view.y, 0) || !near(view.width, own.width) || !near(view.height, own.height)) {
+    return { board, unavailable: LAYOUT_UNAVAILABLE.bounds };
+  }
+  const sx = drawing.width / view.width;
+  const sy = drawing.height / view.height;
+  const at = (e) => ({ x: drawing.x + (e.x - own.x) * sx, y: drawing.y + (e.y - own.y) * sy, width: e.width * sx, height: e.height * sy });
+  const children = [];
+  const seen = new Set([board]);
+  let total = 0;
+  // Depth first, in the board's order (a parent's shapes, bottom first: the order Penpot draws them in).
+  const stack = [...(field(frame, "shapes") ?? [])].reverse();
+  while (stack.length) {
+    const id = stack.pop();
+    if (typeof id !== "string" || seen.has(id)) continue;
+    seen.add(id);
+    const shape = objects[id];
+    if (!shape || field(shape, "hidden") === true) continue;
+    const e = extent(shape);
+    if (e && UUID.test(id)) {
+      total += 1;
+      if (children.length < VIEW_MAX_CHILDREN) children.push({ id, ...at(e) });
+    }
+    stack.push(...[...(field(shape, "shapes") ?? [])].reverse());
+  }
+  return { board, boardBox: at(own), children, total };
+}
+
 // What the page gave for the layout, reduced to ids, positions and sizes (no text, no name), bounded.
 export function layoutReport(raw, url) {
   const ids = new Set();
@@ -88,7 +166,8 @@ export function layoutReport(raw, url) {
   const overlays = boxes(r.overlays, 20);
   const children = boxes(r.children, VIEW_MAX_CHILDREN);
   const total = Number.isInteger(r.total) && r.total >= 0 ? r.total : children.length;
-  return { index: viewerIndex(url), board, boardBox, overlays, children, truncated: Math.max(0, total - children.length) };
+  const unavailable = Object.values(LAYOUT_UNAVAILABLE).includes(r.unavailable) ? { unavailable: r.unavailable } : {};
+  return { index: viewerIndex(url), board, boardBox, overlays, children, truncated: Math.max(0, total - children.length), ...unavailable };
 }
 
 const REDACT = /(bearer\s+|(?:auth-token|token|key|password|secret|signature|credential)=)[^\s&;,"']+/gi;

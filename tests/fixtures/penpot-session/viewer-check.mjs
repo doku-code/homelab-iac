@@ -1,6 +1,8 @@
 // The prototype viewer's Playwright side (#762) against a stand-in page, not Penpot: a headless Chromium whose every
 // request is answered by context.route (nothing listens, nothing leaves the process), with a synthetic viewer page in
-// Penpot 2.20.0's shape (data-viewer-section, shape-<uuid>, overlay-<uuid>, the ?screen=viewer route). Run by
+// Penpot 2.20.0's shape as deployed (#794): the board drawn on a canvas, an svg of hotspots over it (no ids), the
+// boards' thumbnails outside the viewer's section, overlay-<uuid>, the ?screen=viewer route; the shapes' ids and boxes
+// in a stand-in of the file's get-file answer. Run by
 // tests/penpot-session.py when Playwright and its Chromium are installed:
 //   node viewer-check.mjs <role files directory> <playwright root> <scratch directory>
 import assert from "node:assert/strict";
@@ -17,46 +19,91 @@ const { chromium } = createRequire(join(playwrightRoot, "package.json"))("playwr
 const BASE = "https://penpot.invalid";
 const FILE = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
 const PAGE = "dddddddd-dddd-4ddd-8ddd-dddddddddddd";
-const BOARDS = ["b0000000-0000-4000-8000-000000000000", "b1111111-1111-4111-8111-111111111111"];
+const ROOT = "00000000-0000-0000-0000-000000000000";
+const BOARDS = ["b0000000-0000-4000-8000-000000000000", "b1111111-1111-4111-8111-111111111111", "b2222222-2222-4222-8222-222222222222"];
 const CHILD = "c0000000-0000-4000-8000-000000000000";
 const LINK = "c1111111-1111-4111-8111-111111111111";
 const POPUP = "c2222222-2222-4222-8222-222222222222";
 const LEAVE = "c3333333-3333-4333-8333-333333333333";
 const OVERLAY = "e0000000-0000-4000-8000-000000000000";
 const UNDER = "c4444444-4444-4444-8444-444444444444"; // a shape whose centre lies under the viewer's header
+const TEXT = "c5555555-5555-4555-8555-555555555555";
+const GROUP = "c6666666-6666-4666-8666-666666666666";
+const NESTED = "c7777777-7777-4777-8777-777777777777"; // inside GROUP
+const HIDDEN = "c8888888-8888-4888-8888-888888888888";
+const ROTATED = "c9999999-9999-4999-8999-999999999999";
+const OUTSIDE = "caaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa"; // clipped by the board: its centre is past the board's edge
+const CHILD1 = "cbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb"; // on board 1
+const CHILD2 = "cccccccc-cccc-4ccc-8ccc-cccccccccccc"; // on board 2
 
-// The stand-in viewer: board <index> with four shapes. A click on LINK goes to the next board the way Penpot does (the
-// address changes inside the page); POPUP opens a window; LEAVE changes the address to the workspace; the page logs a
-// console error and asks for a missing resource. Above the section, as in Penpot's viewer, a header with its own
-// controls (share, export, Edit): a click there would reach them, so the driver refuses any point outside the section.
+// The file's page as get-file answers it (camelCase keys, as Penpot's JSON): board 0 at (1000, 200) in the file,
+// 400 × 300; board 1 at the origin; board 2 drawn past its box (a shadow): its drawing's view box is larger.
+function shape(id, type, parentId, x, y, width, height, extra = {}) {
+  return { id, type, name: "secret name", parentId, frameId: parentId, x, y, width, height,
+    selrect: { x, y, width, height, x1: x, y1: y, x2: x + width, y2: y + height },
+    points: [{ x, y }, { x: x + width, y }, { x: x + width, y: y + height }, { x, y: y + height }], ...extra };
+}
+const OBJECTS = Object.fromEntries([
+  shape(ROOT, "frame", ROOT, 0, 0, 0, 0, { shapes: BOARDS }),
+  shape(BOARDS[0], "frame", ROOT, 1000, 200, 400, 300, { shapes: [CHILD, LINK, POPUP, LEAVE, UNDER, TEXT, GROUP, HIDDEN, ROTATED, OUTSIDE] }),
+  shape(CHILD, "rect", BOARDS[0], 1005, 205, 50, 25),
+  shape(LINK, "rect", BOARDS[0], 1100, 205, 40, 20, { interactions: [{ eventType: "click" }] }),
+  shape(POPUP, "rect", BOARDS[0], 1150, 205, 40, 20, { interactions: [{ eventType: "click" }] }),
+  shape(LEAVE, "rect", BOARDS[0], 1200, 205, 40, 20, { interactions: [{ eventType: "click" }] }),
+  shape(UNDER, "rect", BOARDS[0], 1250, 202, 20, 5),
+  shape(TEXT, "text", BOARDS[0], 1005, 250, 100, 20, { content: { type: "root", children: [{ text: "secret design words" }] } }),
+  shape(GROUP, "group", BOARDS[0], 1010, 300, 20, 20, { shapes: [NESTED] }),
+  shape(NESTED, "rect", GROUP, 1010, 300, 20, 20),
+  shape(HIDDEN, "rect", BOARDS[0], 1300, 300, 10, 10, { hidden: true }),
+  { ...shape(ROTATED, "rect", BOARDS[0], 1295, 255, 20, 20), points: [{ x: 1300, y: 250 }, { x: 1320, y: 260 }, { x: 1310, y: 280 }, { x: 1290, y: 270 }] },
+  shape(OUTSIDE, "rect", BOARDS[0], 1390, 450, 40, 40),
+  shape(BOARDS[1], "frame", ROOT, 0, 0, 400, 300, { shapes: [CHILD1] }),
+  shape(CHILD1, "rect", BOARDS[1], 10, 10, 100, 50),
+  shape(BOARDS[2], "frame", ROOT, 2000, 0, 400, 300, { shapes: [CHILD2], shadow: [{ style: "drop-shadow", blur: 10 }] }),
+  shape(CHILD2, "rect", BOARDS[2], 2010, 10, 100, 50),
+].map((s) => [s.id, s]));
+const FILE_ANSWER = { id: FILE, data: { pages: [PAGE], pagesIndex: { [PAGE]: { id: PAGE, name: "secret page", objects: OBJECTS } } } };
+
+// The stand-in viewer, board <index>, drawn the way the deployed Penpot draws it: in the viewer's section a canvas
+// (pointer-events none) and over it an svg of the board's bounds (view box "0 0 400 300", drawn at 800 × 600 from
+// (20, 10): zoom 2), holding one hotspot (a g and a rect, no id) per shape with an interaction; board 2's view box is
+// larger than its box (a shadow). Outside the section, the thumbnails strip: one svg per board, its outermost element
+// shape-<board> (one holds a nested svg, as an svg shape would). A click on LINK's hotspot goes to the next board the way
+// Penpot does (the address changes inside the page); POPUP opens a window; LEAVE changes the address to the workspace;
+// the page logs a console error and asks for a missing resource. Above the section, as in Penpot's viewer, a header with
+// its own controls (share, export, Edit): a click there would reach them, so the driver refuses any point outside the
+// section.
 function standIn(index) {
   const board = BOARDS[index] ?? BOARDS[0];
+  const [vw, vh] = index === 2 ? [420, 320] : [400, 300];
+  const hotspot = (name, x) => `<g data-hotspot="${name}" style="cursor:pointer"><rect x="${x}" y="5" width="40" height="20" pointer-events="all" fill-opacity="0"/></g>`;
+  const thumbs = BOARDS.map((b, i) => `<button><div class="thumbnail-preview${i === index ? " selected" : ""}"><svg viewBox="0 0 400 300">
+    <g id="shape-${b}"><rect id="shape-${i === 0 ? CHILD : i === 1 ? CHILD1 : CHILD2}"/>${i === 0 ? `<svg><g id="shape-${NESTED}"></g></svg>` : ""}</g></svg></div></button>`).join("");
   return `<!doctype html><html><body style="margin:0">
 <header id="viewer-header" style="position:absolute;left:0;top:0;width:100%;height:30px;z-index:10;background:#eee">
   <button id="share" style="width:60px;height:30px">share</button>
 </header>
 <section data-viewer-section="true" style="position:absolute;inset:0">
-  <svg width="800" height="600" style="position:absolute;left:20px;top:10px">
-    <g id="shape-${board}">
-      <rect id="shape-${CHILD}" x="10" y="10" width="100" height="50"/>
-      <rect id="shape-${LINK}" x="200" y="10" width="80" height="40"/>
-      <rect id="shape-${POPUP}" x="300" y="10" width="80" height="40"/>
-      <rect id="shape-${LEAVE}" x="400" y="10" width="80" height="40"/>
-      <rect id="shape-${UNDER}" x="500" y="-10" width="40" height="20"/>
-      <text id="shape-${"f".repeat(8)}-ffff-4fff-8fff-ffffffffffff" x="10" y="100">secret design words</text>
-    </g>
-  </svg>
+  <div style="position:absolute;left:20px;top:10px;width:${vw * 2}px;height:${vh * 2}px">
+    <div style="position:absolute;inset:0">
+      <canvas id="screenshot-${board}" width="${vw * 2}" height="${vh * 2}" style="width:100%;height:100%;pointer-events:none"></canvas>
+      <svg viewBox="0 0 ${vw} ${vh}" width="${vw * 2}" height="${vh * 2}" fill="none" style="position:absolute;top:0;left:0">
+        <g>${index === 0 ? hotspot("link", 100) + hotspot("popup", 150) + hotspot("leave", 200) : ""}</g>
+      </svg>
+    </div>
+  </div>
   <div id="overlay-${OVERLAY}" style="position:absolute;left:500px;top:300px;width:50px;height:40px"></div>
 </section>
+<section class="viewer-thumbnails" style="position:absolute;left:0;bottom:0;width:100%;height:0;overflow:hidden">${thumbs}</section>
 <script>
   console.error("stand-in error token=SHOULD-NOT-SHOW");
   fetch("/missing.js").catch(() => {});
-  document.getElementById("shape-${LINK}").addEventListener("pointerup", () => {
+  const on = (name, work) => { const el = document.querySelector('[data-hotspot="' + name + '"]'); if (el) el.addEventListener("pointerup", work); };
+  on("link", () => {
     const u = new URL(location.href); u.searchParams.set("index", "${index + 1}"); history.pushState({}, "", u);
-    document.querySelector("g").id = "shape-${BOARDS[index + 1] ?? BOARDS[0]}";
   });
-  document.getElementById("shape-${POPUP}").addEventListener("pointerup", () => window.open("${BASE}/elsewhere"));
-  document.getElementById("shape-${LEAVE}").addEventListener("pointerup", () => {
+  on("popup", () => window.open("${BASE}/elsewhere"));
+  on("leave", () => {
     history.pushState({}, "", "/?screen=workspace&file-id=${FILE}");
   });
   window.addEventListener("wheel", () => { document.title = "scrolled"; });
@@ -90,8 +137,10 @@ const plugin = new Set(); // the pages that stand for plugin tabs
 let routes = 0;
 const contextRoute = context.route.bind(context);
 context.route = (...args) => { routes += 1; return contextRoute(...args); };
+const reads = []; // the files the driver read (get-file)
 const driver = new ViewerDriver({ context, base: BASE, views: join(scratch, "views"), consumersGroup: process.env.VIEW_GROUP,
-  onGone: (why) => gone.push(why), timeouts: { load: 20_000, request: 10_000 }, isPluginPage: (page) => plugin.has(page) });
+  onGone: (why) => gone.push(why), timeouts: { load: 20_000, request: 10_000 }, isPluginPage: (page) => plugin.has(page),
+  readFile: async (id) => { reads.push(id); return structuredClone(FILE_ANSWER); } });
 const url = (index) => core.viewerUrl(BASE, { file: FILE, page: PAGE, index });
 
 try {
@@ -127,13 +176,20 @@ try {
     assert.equal(requested.length, before);
   });
 
-  await check("layout: board, overlays, children by id and box, no text", async () => {
+  await check("layout of a board drawn on a canvas (#794): the board from the thumbnails, ids and boxes from the file, no text", async () => {
     const layout = core.layoutReport(await driver.layout(handle), driver.url(handle));
     assert.equal(layout.board, BOARDS[0]);
     assert.equal(layout.index, 0);
+    assert.equal(layout.unavailable, undefined);
+    assert.deepEqual(layout.boardBox, { x: 20, y: 10, width: 800, height: 600 }, "the svg over the canvas: the board at zoom 2");
     assert.deepEqual(layout.overlays.map((o) => o.id), [OVERLAY]);
-    assert.ok(layout.children.some((c) => c.id === CHILD && c.width === 100 && c.height === 50 && c.x === 30 && c.y === 20), JSON.stringify(layout.children));
-    assert.ok(!JSON.stringify(layout).includes("secret design words"));
+    assert.deepEqual(layout.children.map((c) => c.id), [CHILD, LINK, POPUP, LEAVE, UNDER, TEXT, GROUP, NESTED, ROTATED, OUTSIDE],
+      "depth first in the board's order; the hidden shape left out");
+    const at = Object.fromEntries(layout.children.map((c) => [c.id, c]));
+    assert.deepEqual(at[CHILD], { id: CHILD, x: 30, y: 20, width: 100, height: 50 }, "file (1005, 205) 50 × 25: offset by the board's origin, zoom 2");
+    assert.deepEqual(at[ROTATED], { id: ROTATED, x: 600, y: 110, width: 60, height: 60 }, "a rotated shape: the box of its corners");
+    assert.ok(!/secret/.test(JSON.stringify(layout)), "no text, no name");
+    assert.ok(reads.length > 0 && reads.every((id) => id === FILE), "only the viewer's file was read");
   });
 
   await check("click on a hotspot follows the interaction: next board, same tab", async () => {
@@ -141,6 +197,7 @@ try {
     const layout = core.layoutReport(await driver.layout(handle), driver.url(handle));
     assert.equal(layout.index, 1);
     assert.equal(layout.board, BOARDS[1]);
+    assert.deepEqual(layout.children, [{ id: CHILD1, x: 40, y: 30, width: 200, height: 100 }]);
     assert.deepEqual(gone, []);
     await assert.rejects(driver.pointer(handle, "click", { shape: "99999999-9999-4999-8999-999999999999" }), /no such shape/);
   });
@@ -151,6 +208,8 @@ try {
       await assert.rejects(driver.pointer(handle, kind, { x: 20, y: 10 }), /outside the prototype/);
     }
     await assert.rejects(driver.pointer(handle, "click", { shape: UNDER }), /outside the prototype/);
+    await assert.rejects(driver.pointer(handle, "click", { shape: OUTSIDE }), /not on the board in the viewport/);
+    await assert.rejects(driver.pointer(handle, "click", { shape: HIDDEN }), /no such shape/);
     assert.notEqual(await handle.page.title(), "shared", "the share control was never clicked");
   });
 
@@ -164,6 +223,15 @@ try {
     const after = core.layoutReport(await driver.layout(handle), driver.url(handle));
     assert.deepEqual([after.board, after.index], [before.board, before.index]);
     assert.notEqual(await handle.page.title(), "shared");
+  });
+
+  await check("a board drawn past its box (a shadow): its id, no positions, and a click on a shape refused (#794)", async () => {
+    await driver.navigate(handle, url(2), core.VIEWPORTS.desktop);
+    const layout = core.layoutReport(await driver.layout(handle), driver.url(handle));
+    assert.equal(layout.board, BOARDS[2]);
+    assert.deepEqual([layout.boardBox, layout.children], [null, []]);
+    assert.equal(layout.unavailable, core.LAYOUT_UNAVAILABLE.bounds);
+    await assert.rejects(driver.pointer(handle, "click", { shape: CHILD2 }), /shapes have no position here/);
   });
 
   await check("hover, scroll and goto by address", async () => {
