@@ -1153,7 +1153,7 @@
     {
       "id": 23,
       "type": "row",
-      "title": "Workstation (mgmt-control-01)",
+      "title": "Workstation (agent-compute-01)",
       "collapsed": false,
       "panels": [],
       "gridPos": {
@@ -1181,7 +1181,7 @@
       "targets": [
         {
           "refId": "A",
-          "expr": "rate(node_pressure_cpu_waiting_seconds_total{job=\"integrations/unix\",instance=\"mgmt-control-01\"}[5m])",
+          "expr": "rate(node_pressure_cpu_waiting_seconds_total{job=\"integrations/unix\",instance=\"agent-compute-01\"}[5m])",
           "datasource": {
             "type": "prometheus",
             "uid": "prometheus"
@@ -1238,7 +1238,7 @@
       "targets": [
         {
           "refId": "A",
-          "expr": "rate(node_pressure_memory_waiting_seconds_total{job=\"integrations/unix\",instance=\"mgmt-control-01\"}[5m])",
+          "expr": "rate(node_pressure_memory_waiting_seconds_total{job=\"integrations/unix\",instance=\"agent-compute-01\"}[5m])",
           "datasource": {
             "type": "prometheus",
             "uid": "prometheus"
@@ -1295,7 +1295,7 @@
       "targets": [
         {
           "refId": "A",
-          "expr": "100 * (node_memory_SwapTotal_bytes{job=\"integrations/unix\",instance=\"mgmt-control-01\"} - node_memory_SwapFree_bytes{job=\"integrations/unix\",instance=\"mgmt-control-01\"}) / node_memory_SwapTotal_bytes{job=\"integrations/unix\",instance=\"mgmt-control-01\"}",
+          "expr": "100 * (node_memory_SwapTotal_bytes{job=\"integrations/unix\",instance=\"agent-compute-01\"} - node_memory_SwapFree_bytes{job=\"integrations/unix\",instance=\"agent-compute-01\"}) / node_memory_SwapTotal_bytes{job=\"integrations/unix\",instance=\"agent-compute-01\"}",
           "datasource": {
             "type": "prometheus",
             "uid": "prometheus"
@@ -1348,11 +1348,11 @@
         "x": 18,
         "y": 57
       },
-      "description": "Above 1: more runnable (or disk-waiting) tasks than CPUs. 2026-12-07: load above 20 on 12 CPUs.",
+      "description": "Above 1: more runnable (or disk-waiting) tasks than CPUs. 2026-12-07 (then mgmt-control-01): load above 20 on 12 CPUs.",
       "targets": [
         {
           "refId": "A",
-          "expr": "node_load1{job=\"integrations/unix\",instance=\"mgmt-control-01\"} / on (instance) count by (instance) (node_cpu_seconds_total{job=\"integrations/unix\",instance=\"mgmt-control-01\",mode=\"idle\"})",
+          "expr": "node_load1{job=\"integrations/unix\",instance=\"agent-compute-01\"} / on (instance) count by (instance) (node_cpu_seconds_total{job=\"integrations/unix\",instance=\"agent-compute-01\",mode=\"idle\"})",
           "datasource": {
             "type": "prometheus",
             "uid": "prometheus"
