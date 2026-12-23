@@ -16,7 +16,7 @@ dateCreated: '2026-12-04T00:00:00.000Z'
 
 # Garage
 
-> **ID:** GUIDE-garage · **Type:** guide · **Status:** current · **Updated:** 2026-12-22 · **Source:** Homelab/homelab-iac · commit [c79f0c009d6d](https://git.doku-lab.net/Homelab/homelab-iac/src/commit/c79f0c009d6db21a5c0ed3c087193f8da5ed968e/docs/guides/garage.md) · `docs/guides/garage.md` · [on main](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/docs/guides/garage.md)
+> **ID:** GUIDE-garage · **Type:** guide · **Status:** current · **Updated:** 2026-12-22 · **Source:** Homelab/homelab-iac · commit [04ff2041de27](https://git.doku-lab.net/Homelab/homelab-iac/src/commit/04ff2041de2762e56576537967441dbcf692838c/docs/guides/garage.md) · `docs/guides/garage.md` · [on main](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/docs/guides/garage.md)
 >
 > **Related:** [Garage web admin 0.2.2 behind forward authentication](/docs/reference/external/garage-web-admin-0-2-2-behind-forward-authentication) · [ADR-017: Authentik is the single sign-on of the platform, declared in Git, never a bootstrap dependency](/docs/decisions/adr-017-authentik-is-the-single-sign-on-of-the-platform-declared-in) · [TASK-101 — Garage for people: the native administration interface at garage.doku-lab.net and an S3 object browser at storage.doku-lab.net behind Authentik](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/tasks/TASK-101-garage-for-people-the-native-administration-interface-at-gar.md) · [TASK-068 — Garage on TrueNAS: s3.doku-lab.net, scoped buckets and keys, compatibility and negative-access tests](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/tasks/TASK-068-garage-on-truenas-s3-doku-lab-net-scoped-buckets-and-keys-co.md) · [TASK-065 — Storage foundation on backup-pool: datasets, zvols and quotas as code, capacity monitoring](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/tasks/TASK-065-storage-foundation-on-backup-pool-datasets-zvols-and-quotas.md) · [TASK-070 — Backup and recovery integration: PostgreSQL, Plane, Forgejo, Phase, Authentik, Vaultwarden, NetBox, state](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/tasks/TASK-070-backup-and-recovery-integration-postgresql-plane-forgejo-pha.md) · [TASK-071 — Object-storage consolidation: Plane's bundled MinIO and other S3 consumers move to Garage](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/tasks/TASK-071-object-storage-consolidation-plane-s-bundled-minio-and-other.md) · [ADR-023: data services — PostgreSQL first, Garage for S3, central caches and brokers, explicit exceptions](/docs/decisions/adr-023-data-services-postgresql-first-on-the-shared-cluster-garage) · [ADR-020: recovery-critical services on their own guests outside k3s, behind an edge proxy pair](/docs/decisions/adr-020-recovery-critical-services-run-on-their-own-guests-outside-k) · [ADR-004: Secrets — Phase at runtime, SOPS + age for bootstrap](/docs/decisions/adr-004-secrets-phase-runtime-sops-bootstrap) · [Garage v2 admin API](/docs/reference/external/garage-v2-admin-api) · [TrueNAS 25.10 periodic snapshot and replication tasks](/docs/reference/external/truenas-25-10-periodic-snapshot-and-replication-tasks) · [Plane 1.5.1 on an external S3 store, and Garage v2.6.0's S3 API](/docs/reference/external/plane-1-5-1-external-s3-and-garage-s3-api) · [Plane Community Edition on k3s](/docs/guides/plane) · [Data services: inventory and consolidation](/docs/architecture/data-services) · [TrueNAS: metrics, alerts, apps and storage as files](/docs/guides/truenas-metrics-alerts-and-apps-as-files) · [Adding a service](/docs/guides/adding-a-service)
 
@@ -619,16 +619,33 @@ step's output on the work package.
    scratch` as root, its command printed by
    `scripts/truenas-storage.py guard-command backup-pool/scratch-guard/fast-pool-scratch-guard`. The storage plan
    lists it and leaves it alone.
+
+   **The file contents** (#765: the first run could not compare them, having no way to write files). Add two more
+   root cron jobs. Keep them **enabled**, with a schedule that does not come round during the check (minute 0, hour
+   0, 1 January), and run each with *Run Now* (`cronjob.run`). Leave stdout visible: the job's output is the record.
+   - `homelab-iac scratch write` writes one new synthetic file each run:
+     `head -c 1048576 /dev/urandom > /mnt/fast-pool/scratch-guard/data/file-$(date +%s)`
+   - `homelab-iac scratch sums` prints both sides:
+     `cd /mnt/fast-pool/scratch-guard/data && echo source && sha256sum file-*; cd /mnt/backup-pool/scratch-guard/fast-pool-scratch-guard/data && echo replica && sha256sum file-*`
+
+   Run *write* before each snapshot below and *sums* after each replication run, refused ones included, and record
+   both outputs on the work package. The replica is read-only and holds only what the replications sent: synthetic
+   files, nothing else.
 2. Two recursive snapshots by hand (`scratch-…` names), run the replication, run the cron job: on the replica, the
    newest snapshot of each dataset carries `homelab-iac-guard` (Datasets → Snapshots, or `zfs holds` in the shell).
-3. A third snapshot, replicate, run the cron job: the hold moves to the third; the second's is released.
+   *sums*: the replica's files and checksums are the source's at the second snapshot.
+3. A third snapshot, replicate, run the cron job: the hold moves to the third; the second's is released. *sums*: the
+   replica equals the source at the third snapshot. Keep this output: the next steps compare against it.
 4. Roll the source back recursively to the second snapshot, then run the replication: **it fails** (the held
-   snapshot is busy), and the replica still holds the third. Run it again: the same.
+   snapshot is busy), and the replica still holds the third. Run it again: the same. *sums* after each refusal: the
+   replica is unchanged from step 3 (same files, same checksums), while the source has lost the third file. A
+   replica that matches the rolled-back source has been overwritten: stop and record it.
 5. Delete every snapshot of the source, take a new one, run: it fails (no incremental base); nothing changes on the
-   replica.
+   replica. *sums*: again unchanged from step 3.
 6. Disable the cron job, release the replica's holds, run the replication after a new snapshot that follows the
-   second: it succeeds and the third is gone from the replica. This is the operator's step 6 above.
-7. Remove the scratch replication, cron job and datasets by hand.
+   second: it succeeds and the third is gone from the replica. This is the operator's step 6 above. *sums*: the
+   replica now equals the source.
+7. Remove the scratch replication, the three cron jobs and the datasets by hand.
 
 ### Recovery
 
