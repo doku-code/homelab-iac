@@ -6,7 +6,7 @@ type: guide
 status: draft
 importance: 4
 created: 2026-12-15
-updated: 2026-12-23
+updated: 2026-12-22
 tags: [guide, agents, orchestration, pve-compute, migration, workstation]
 topics: [agent-compute, workstation-layout, toolchain, migration-runbook, remote-development]
 related: [INV-infrastructure-capacity-workload-placement-and-agent-compute, GUIDE-engineering-orchestration, GUIDE-shared-building-blocks, GUIDE-adding-a-service, GUIDE-agent-worker-rules, REF-zed-remote-development-and-claude-code-remote-control, REF-claude-code-2-1-335-cleanupperioddays-and-what-bounds-a-work, ADR-008, ADR-020, ADR-021]

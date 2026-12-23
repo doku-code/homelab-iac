@@ -6,7 +6,7 @@ type: guide
 status: current
 importance: 3
 created: 2026-12-08
-updated: 2026-12-23
+updated: 2026-12-22
 tags: [guide, patching, operations, observability]
 topics: [unattended-upgrades, reboot-required, kernel, maintenance-window, patch-management, apt]
 source_paths: [services/os-patching/inventory.yaml, services/os-patching/os-patching-report.service, services/os-patching/os-patching-report.timer, ansible/playbooks/report-os-patching.yml, ansible/playbooks/files/os-patching-probe.py, scripts/os-patching.py, services/observability/alerts.yml, tests/os-patching.py]
