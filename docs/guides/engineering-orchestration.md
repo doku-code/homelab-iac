@@ -643,10 +643,14 @@ backlog, no description. Every read precedes the first start.
   starts) the lead's background session `lead` in this checkout, with a fixed message of work package ids and event
   kinds that says it is automated and not the operator. A fresh start names the session and gives `--permission-mode
   auto`, `claude-fable-5-2` and medium; a resume is `claude --bg --resume <id> <message>` with no option (#822, as "the same
-  conversation" below for workers, #687). Then the list is read once a second for up to 30 s:
-  the resumed id live is "resumed"; a background session that was not there before, under another id, is a copy:
-  stopped by its short id, reported as "orchestrator not woken" (the events stay to be delivered, the attempt counts for
-  the minimum interval); neither listed is "woke" with a problem line, recorded as delivered. **One lead at a time** (#363):
+  conversation" below for workers, #687). Then the list is read once a second for up to 30 s (monotonic clock; the
+  check ends within that plus one listing): a background session of the lead's account in the checkout that was not
+  there before, under another id, is a copy, whatever its name (only the lead runs there): stopped by its short id,
+  reported as "orchestrator not woken"; the events stay to be delivered and no wake follows, operator events included,
+  until the minimum interval has passed. The resumed id live is "resumed"; when it was already live before the wake (an
+  idle background session keeps its pid), a copy is still looked for 10 s first. Neither listed is "woke" with a problem
+  line, recorded as delivered; a list that cannot be read after the wake is "woke …, not confirmed": the interval paces
+  the next wake, the events stay undelivered. **One lead at a time** (#363):
   never while an interactive session of the lead's account exists in the checkout, busy or idle (its line: "an
   interactive session of the lead's account is in the checkout; wake deferred to its wait (N event(s))"; that
   session's `make openproject-wait` delivers the events; a row whose `kind` is not `background` counts as

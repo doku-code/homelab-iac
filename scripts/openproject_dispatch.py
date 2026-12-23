@@ -115,10 +115,15 @@ WORKER = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,62}/[A-Za-z0-9][A-Za-z0-9._-]
 MODEL = re.compile(r"^(claude-[a-z0-9]+(-[a-z0-9]+){0,6}|opus|sonnet|haiku|fable)$")
 EFFORT = re.compile(r"^(low|medium|high|xhigh|max)$")
 SESSION_ID = re.compile(r"^[A-Za-z0-9-]{1,80}$")
-SHORT_ID = re.compile(r"^[0-9a-f]{8}$")
-# How long a resumed lead may take to be listed live (seconds, one listing a second), as agent-worker.sh's LAUNCH_WAIT.
+SHORT_ID = re.compile(r"[0-9a-f]{8}")   # always fullmatch
+# How long a resumed lead may take to be listed live (seconds on the monotonic clock, one listing a second), as
+# agent-worker.sh's LAUNCH_WAIT; the check ends within WAKE_WAIT plus one listing (LIST_TIMEOUT) and the stops.
 WAKE_WAIT = 30
+# When the resumed conversation was already listed live before the wake (an idle background session keeps its pid), its
+# row proves nothing: a copy is still looked for this long before the wake counts as resumed (#822 review).
+COPY_GRACE = 10
 SLEEP = time.sleep   # the pause between those listings (tests replace it)
+CLOCK = time.monotonic   # tests replace it
 BUSY = ("busy", "waiting")
 DEFAULT_MODEL, DEFAULT_EFFORT = "claude-sonnet-5-5", "medium"
 SEEN = re.compile(r"[1-9][0-9]{0,8}:[0-9]{1,9}(,[1-9][0-9]{0,8}:[0-9]{1,9}){0,49}")
@@ -372,7 +377,7 @@ class Sessions:
 
     def stop(self, short: str):
         """Stop a session of the lead's account by its short id (only a copy the wake itself started, #822)."""
-        if not SHORT_ID.match(short):
+        if not isinstance(short, str) or not SHORT_ID.fullmatch(short):
             raise RuntimeError(f"no short id to stop ({short!r})")
         self._call(["claude", "stop", short], CALL_TIMEOUT)
 
@@ -380,24 +385,27 @@ class Sessions:
 def short_id(row: dict) -> str | None:
     """As agent-worker.sh reads a row's short id: `id`, else the first 8 characters of `sessionId`."""
     for value in (row.get("id"), str(row.get("sessionId") or "")[:8]):
-        if isinstance(value, str) and SHORT_ID.match(value):
+        if isinstance(value, str) and SHORT_ID.fullmatch(value):
             return value
     return None
 
 
-def confirm_resume(sessions: Sessions, resume: str, checkout: Path, before: set[str],
-                   sleep=time.sleep) -> tuple[str, str] | None:
+def confirm_resume(sessions: Sessions, resume: str, checkout: Path, before: set[str], already: bool = False,
+                   sleep=time.sleep, clock=time.monotonic) -> tuple[str, str] | None:
     """After a resuming wake (#822, as agent-worker.sh launch for a worker): None when the resumed conversation is
     listed live in the checkout. ("copy", why) when a background session that was not there before came up under
-    another id instead: claude started a copy, which is stopped here (no second lead with the same context).
-    ("unconfirmed", why) when neither is listed within WAKE_WAIT seconds, or the list cannot be read."""
-    for attempt in range(WAKE_WAIT + 1):
+    another id: claude started a copy, which is stopped here (no second lead with the same context). Any new
+    background row of the lead's account in the checkout counts, whatever its name: only the lead runs there.
+    ("unconfirmed", why) when neither is listed within WAKE_WAIT seconds; ("unreadable", why) when the list cannot be
+    read. already: the resumed conversation was listed live before the wake, so a copy is looked for COPY_GRACE seconds
+    before the wake counts as resumed."""
+    start = clock()
+    while True:
         try:
             rows = [r for r in sessions.lead() if live(r) and same_dir(r, checkout)]
         except RuntimeError as error:
-            return "unconfirmed", f"the resume of {resume[:8]} could not be confirmed ({error})"
-        if any(str(r.get("sessionId") or "") == resume for r in rows):
-            return None
+            return "unreadable", f"the resume of {resume[:8]} could not be confirmed ({error})"
+        # before holds the resumed id (it is taken from those rows)
         copies = [r for r in rows if r.get("kind") == "background" and str(r.get("sessionId") or "") not in before]
         if copies:
             notes = []
@@ -411,8 +419,12 @@ def confirm_resume(sessions: Sessions, resume: str, checkout: Path, before: set[
                 except RuntimeError as error:
                     notes.append(f"{short or '?'} could not be stopped ({error}): stop it")
             return "copy", (f"conversation {resume[:8]} was not continued: claude started a copy ({', '.join(notes)})")
-        if attempt < WAKE_WAIT:
-            sleep(1)
+        waited = clock() - start
+        if any(str(r.get("sessionId") or "") == resume for r in rows) and (not already or waited >= COPY_GRACE):
+            return None
+        if waited >= WAKE_WAIT:
+            break
+        sleep(1)
     return "unconfirmed", f"conversation {resume[:8]} is not listed live {WAKE_WAIT} s after the wake"
 
 
@@ -425,7 +437,7 @@ def state_path(prefix: str | None) -> Path:
 
 def empty_state() -> dict:
     return {"launches": {}, "stalled": [], "notifications": {}, "woken": [], "pool_wakes": {}, "last_wake": None,
-            "deferred": {"since": None, "events": []}}
+            "copy_at": None, "deferred": {"since": None, "events": []}}
 
 
 def _count(value, low: int) -> bool:
@@ -469,7 +481,8 @@ def parse_seen(text: str | None) -> set[tuple[int, int]]:
 
 def load_state(path: Path, notes: list) -> dict:
     """{launches: {wp id: {lock, count, total}}, stalled: ["id:lock" or "id:total" reported], notifications: {id: kind or ""},
-    woken: [notification ids], pool_wakes: {wp id: {kind: activity id}}, last_wake: ISO time or None, deferred: {since:
+    woken: [notification ids], pool_wakes: {wp id: {kind: activity id}}, last_wake: ISO time or None, copy_at: ISO time
+    of the last wake that started a copy, or None, deferred: {since:
     ISO time or None, events: [[wp id, kind]]}}; a missing,
     unreadable or older file is lost state (an unchanged state may then be launched twice more)."""
     try:
@@ -477,9 +490,11 @@ def load_state(path: Path, notes: list) -> dict:
         if data.get("format") != STATE_FORMAT:
             notes.append(f"state {path.name}: not this format; treated as lost")
             return empty_state()
-        last = data.get("last_wake")
+        last, copy_at = data.get("last_wake"), data.get("copy_at")   # copy_at: absent from files before #822
         if last and datetime.datetime.fromisoformat(last).tzinfo is None:
             last = datetime.datetime.fromisoformat(last).replace(tzinfo=datetime.timezone.utc).isoformat()
+        if copy_at and datetime.datetime.fromisoformat(copy_at).tzinfo is None:
+            copy_at = datetime.datetime.fromisoformat(copy_at).replace(tzinfo=datetime.timezone.utc).isoformat()
         return {"launches": {str(int(k)): {"lock": int(v["lock"]), "count": int(v["count"]),
                                            "total": int(v.get("total", v["count"]))}
                              for k, v in data["launches"].items()},
@@ -489,6 +504,7 @@ def load_state(path: Path, notes: list) -> dict:
                 "pool_wakes": {str(int(w)): {k: int(a) for k, a in kinds.items() if k in WAKE_KINDS}
                                for w, kinds in data["pool_wakes"].items()},
                 "last_wake": datetime.datetime.fromisoformat(last).isoformat() if last else None,
+                "copy_at": datetime.datetime.fromisoformat(copy_at).isoformat() if copy_at else None,
                 "deferred": _deferred(data.get("deferred"), notes)}
     except FileNotFoundError:
         return empty_state()
@@ -884,8 +900,16 @@ def _dispatch(client, config, agents, out, apply, path, sessions, started) -> in
         orch = agents["orchestrator"]
         last = datetime.datetime.fromisoformat(state["last_wake"]) if state["last_wake"] else None
         held = last is not None and now() - last < orch["interval"] and not any(k == "operator" for _, k, _ in events)
+        # #822 review: after a wake that started a copy, operator events are held too (a CLI that keeps making copies
+        # would otherwise start and stop one on every run)
+        copy_at = datetime.datetime.fromisoformat(state["copy_at"]) if state["copy_at"] else None
+        copy_held = copy_at is not None and now() - copy_at < orch["interval"]
         if not orch["wake"]:
             lines.append(f"  orchestrator: {len(events)} event(s); wake disabled in agents.yaml")
+        elif copy_held:
+            deferred = None
+            lines.append(f"  orchestrator: {len(events)} event(s) held back until {copy_at + orch['interval']:%H:%MZ} "
+                         "(the last wake started a copy; operator events included)")
         elif held:
             deferred = None
             lines.append(f"  orchestrator: {len(events)} event(s) held back until {last + orch['interval']:%H:%MZ} "
@@ -918,6 +942,7 @@ def _dispatch(client, config, agents, out, apply, path, sessions, started) -> in
                         and SESSION_ID.match(str(r.get("sessionId") or ""))]
                 resume = str(same[-1]["sessionId"]) if same else None
                 before = {str(r.get("sessionId") or "") for r in mine}
+                already = any(live(r) and str(r.get("sessionId") or "") == resume for r in mine)
                 woken, checked = False, None
                 try:
                     sessions.wake(orch["session"], resume, text, orch["checkout"], orch["model"], orch["effort"])
@@ -926,12 +951,20 @@ def _dispatch(client, config, agents, out, apply, path, sessions, started) -> in
                     deferred = None
                     problems.append(f"orchestrator not woken ({error})")
                 if woken and resume:
-                    checked = confirm_resume(sessions, resume, orch["checkout"], before, SLEEP)
+                    checked = confirm_resume(sessions, resume, orch["checkout"], before, already, SLEEP, CLOCK)
                 if checked is not None and checked[0] == "copy":
-                    # #822: refused, the events stay to be delivered; the attempt counts for the minimum interval, so a
-                    # CLI that keeps making copies is not asked again on every run
+                    # #822: refused, the events stay to be delivered; no wake at all, operator events included, until
+                    # the minimum interval has passed (copy_at), so a CLI that keeps making copies is not asked again
+                    # on every run
                     woken, deferred = False, None
                     problems.append(f"orchestrator not woken: {checked[1]}")
+                    state["last_wake"] = state["copy_at"] = now().isoformat()
+                elif checked is not None and checked[0] == "unreadable":
+                    # the call succeeded, but nothing shows what came up: the interval paces the next wake, the events
+                    # stay to be delivered (a session that never came up must not lose them)
+                    woken, deferred = False, None
+                    problems.append(f"orchestrator woken, not confirmed: {checked[1]}; the events stay undelivered")
+                    lines.append(f"  orchestrator: woke {orch['session']} for {len(events)} event(s), not confirmed")
                     state["last_wake"] = now().isoformat()
                 elif checked is not None:
                     # the call succeeded and a session may be running: recorded as woken (never repeated), reported
@@ -939,7 +972,7 @@ def _dispatch(client, config, agents, out, apply, path, sessions, started) -> in
                 if woken:
                     done = "started" if not resume else "resumed" if checked is None else "woke"
                     lines.append(f"  orchestrator: {done} {orch['session']} for {len(events)} event(s)")
-                    state["last_wake"] = now().isoformat()
+                    state["last_wake"], state["copy_at"] = now().isoformat(), None
                     state["woken"] = sorted(set(state["woken"]) | {int(r[1:]) for _, _, r in events if r[0] == "n"})
                     state["stalled"] = sorted(set(state["stalled"]) | {r[1:] for _, _, r in events if r[0] == "s"})
                     for item in unread:
