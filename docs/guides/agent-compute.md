@@ -11,13 +11,13 @@ tags:
 - migration
 - workstation
 editor: markdown
-date: '2026-12-22T00:00:00.000Z'
+date: '2026-12-23T00:00:00.000Z'
 dateCreated: '2026-12-15T00:00:00.000Z'
 ---
 
 # agent-compute-01: the headless orchestration VM
 
-> **ID:** GUIDE-agent-compute · **Type:** guide · **Status:** draft · **Updated:** 2026-12-22 · **Source:** Homelab/homelab-iac · commit [c4dda5dbaf29](https://git.doku-lab.net/Homelab/homelab-iac/src/commit/c4dda5dbaf294f037516a49331769abba9f60f09/docs/guides/agent-compute.md) · `docs/guides/agent-compute.md` · [on main](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/docs/guides/agent-compute.md)
+> **ID:** GUIDE-agent-compute · **Type:** guide · **Status:** draft · **Updated:** 2026-12-23 · **Source:** Homelab/homelab-iac · commit [6cc0aca5d70b](https://git.doku-lab.net/Homelab/homelab-iac/src/commit/6cc0aca5d70b10e59a43f8c425b89e9dad2c7695/docs/guides/agent-compute.md) · `docs/guides/agent-compute.md` · [on main](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/docs/guides/agent-compute.md)
 >
 > **Related:** [Infrastructure capacity, workload placement and agent-compute-01: assessment of 2026-12-13](/docs/investigations/infrastructure-capacity-workload-placement-and-agent-compute) · [Engineering orchestration](/docs/guides/engineering-orchestration) · [Shared building blocks: modules, the collection and the packages](/docs/guides/shared-building-blocks) · [Adding a service](/docs/guides/adding-a-service) · [Project agent contract](/docs/guides/agent-worker-rules) · [Zed remote development and Claude Code Remote Control: what a headless server needs](/docs/reference/external/zed-remote-development-and-claude-code-remote-control) · [Claude Code 2.1.335: cleanupPeriodDays and what bounds a worker's ~/.claude](/docs/reference/external/claude-code-2-1-335-cleanupperioddays-and-what-bounds-a-work) · [ADR-008: Workstation bootstrap, validation-only CI](/docs/decisions/adr-008-workstation-bootstrap-ct301-validation-only) · [ADR-020: recovery-critical services on their own guests outside k3s, behind an edge proxy pair](/docs/decisions/adr-020-recovery-critical-services-run-on-their-own-guests-outside-k) · [ADR-021: autonomous engineering program, standing authorization and repository organizations](/docs/decisions/adr-021-autonomous-engineering-program-standing-authorization-approv)
 
@@ -389,6 +389,49 @@ options sits beside it; the packages are apt's (`xvfb`, `x11vnc`), left out of t
 | DNS | **open, a decision**: no host of the program has an SSH-only name today (mgmt-control-01 neither); `ansible/vars/dns.yml` holds web names with access probes only. Recommended: the Mac's `~/.ssh/config` alias now; a host-name convention (for example `<host>.home.arpa` without an access probe) is a separate change if the operator wants names. |
 | CI | `make agent-compute-check` in `validate.yml`. |
 
+## User timers
+
+Four user timers of the lead's account run on the orchestration host. Their units are rendered by the
+`make …-install` targets from the checkout (`~/repos/homelab-iac`): `WorkingDirectory` is the checkout, and `PATH` is
+the directory of each tool the unit calls, as the lead's login shell finds it, followed by
+`/usr/local/bin:/usr/bin:/bin`. On agent-compute-01 that gives:
+- `phase`: `/usr/local/share/mise/shims` (system scope);
+- `tofu`: `/usr/local/bin`;
+- `claude`: `~/.local/share/mise/shims` (the lead's user scope).
+
+`tests/user-timers.py` renders all four that way. The four timers:
+
+| Timer | When | Reads | Writes on this host | Writes elsewhere | Needs on this host |
+|---|---|---|---|---|---|
+| `ci-collector` | every 5 min | the Forgejo Actions API (GET; anonymous for a public repository); the merge gate's reports in `.local/merge-gate` | `.local/ci-collector/` (state, report, lock) | VictoriaMetrics: the `homelab_ci_*` series (dashboard CI; `CiCollectorNotRunning`, `CiRepositoryUnreadable`) | `.venv`; `.local/ci-collector.env` is **optional** (below) |
+| `netbox-autosync` | every 15 min | the Proxmox API (GET), the hosts' hardware and switch port (root SSH, read-only), the OpenTofu states in the checkout, the secret store (`/pve-management`, `/netbox`) | `.local/netbox/` (snapshots, hardware facts) | **NetBox** (creates and updates, never deletes, never overwrites what a person entered); VictoriaMetrics: the topology model and `homelab_job_last_success_timestamp_seconds{job="netbox-autosync",instance="<host>"}` | `phase` and `tofu` on `PATH` at install; the Phase session; the root SSH key |
+| `os-patching-report` | daily 09:00 (+15 min) | every host of the inventories (Ansible, read-only), the secret store (`/netbox`, the read-only token) | `.local/os-patching/` (the report) | VictoriaMetrics: `homelab_os_patch_*` (`OsPatchReportStale`) | `phase` on `PATH` at install; the Phase session; SSH to the hosts |
+| `openproject-dispatch` | every 3 min | OpenProject (the lead's token, `/openproject-lead`), `claude agents` | `.local/openproject/dispatch-state.json` | with `apply: true` in `services/openproject/agents.yaml` (the value today): **starts or resumes worker sessions** as `claude-worker` and **wakes the lead's session**; otherwise it only plans and prints | `phase` and `claude` on `PATH` at install |
+
+- **The host name in the NetBox metric** is the host's own name, systemd's `%H` in the unit (as installed live on
+  2026-12-22, runbook item 11). No alert rule or
+  dashboard selects on it: `AutomationJobStale` takes the maximum by job, and `AutomationJobUnobserved` selects on the
+  job only. The series therefore continues across a move. While the old host's last success is younger than the new
+  host's, the maximum hides a failing new timer for at most the old value's age.
+- **One host at a time.** Every timer writes something shared: NetBox, the metrics, worker and lead sessions (the dispatcher only reads OpenProject).
+  Stop and disable the four on mgmt-control-01 before they are enabled here (runbook step 1).
+- **`ci-collector` without `.local/ci-collector.env`.** The file does not exist on agent-compute-01 (seen
+  2026-12-20); `EnvironmentFile=-` makes it optional. It holds only `CI_COLLECTOR_TOKEN`, which the collector needs
+  for a **private** repository. Every repository in `services/forgejo/ci-collector/repositories.yaml` is public today,
+  so nothing is missing without it. A private one added later would read as unreadable
+  (`homelab_ci_collector_repository_ok` 0, `CiRepositoryUnreadable`) until the operator writes the file (mode 0600;
+  `make ci-collector-install` refuses another mode).
+- **`ci-collector`'s state** (`.local/ci-collector/state.json`) moves with the checkout (runbook item 1). Without it,
+  the first passes re-read every repository's runs from the start, 35 per repository per pass, and push samples that
+  were already pushed from mgmt-control-01. Whether VictoriaMetrics keeps such duplicates is not verified.
+- **`openproject-dispatch` stays off** until the launcher's checks are tested (the operator, 2026-12-20). With
+  `apply: true` it starts sessions as soon as it is enabled. Its install target enables and starts the timer, so it is
+  not run until then.
+- **State.** On 2026-12-22 the lead installed and ran ci-collector, netbox-autosync and os-patching-report on
+  agent-compute-01 (runbook item 11); the dispatch stays off. The install targets install **and** start the timer
+  (`systemctl --user enable --now`), each behind its own approval variable: after a change to a unit, the target is
+  run again to render it.
+
 ## Migration runbook
 
 Directives AH and AK apply: no session history, state or recovery material may be lost; nothing is deleted on
@@ -428,7 +471,7 @@ The lead's account (`ubuntu`) unless said otherwise. "Excluded" files are the ro
 | 8 | the worker's Claude Code configuration and history: `/home/claude-worker/.claude/`, `.claude.json` (it holds the worker's OpenProject token: copied, never displayed) | same paths, then re-keyed ("Session history") | `sudo rsync` (both ends), owner kept; excluded: the worker's `.profile`, `.gitconfig`, `.config/mise/`, `.config/environment.d/` (the roles') | a worker session resumed from its clone's new path; the OpenProject MCP server of a worker session answers `current_user` |
 | 9 | unmerged worker clones `/srv/agent-work/<slug>` and the `.source.<slug>.*` records | `/srv/agents/workers/<slug>` | `sudo rsync -aHAX`, after `make lead-cleanup … clones` removed the finished ones | each clone's branches and tips identical (`git for-each-ref`), `git worktree repair` inside clones that have worktrees |
 | 10 | system configuration: `/etc/sudoers.d/`, `/etc/hosts`, system units and timers (`/etc/systemd/system/`), crontabs (both accounts), Docker volumes, `/srv`, `/opt`, `/usr/local/bin` | not copied | listed on both hosts and compared (`sudo ls -l /etc/sudoers.d`, `diff` of `/etc/hosts`, `systemctl list-unit-files --state=enabled`, `systemctl list-timers --all`, `crontab -l`, `docker volume ls`) | each difference is the role's (expected) or gets a decision; nothing copied by hand into `/etc` |
-| 11 | the user timers (ci-collector, netbox-autosync, os-patching-report, the OpenProject dispatch) | reinstalled | their `make …-install` targets from the moved checkout | `systemctl --user list-timers`; one run each. **Done 2026-12-22** (lead): ci-collector, netbox-autosync and os-patching-report installed and run on agent-compute-01; netbox-autosync's success metric names the host it runs on (`%H`, #764) |
+| 11 | the user timers (ci-collector, netbox-autosync, os-patching-report, the OpenProject dispatch) | reinstalled ([User timers](#user-timers): what each writes; the dispatch stays off) | their `make …-install` targets from the moved checkout | `systemctl --user list-timers`; one run each. **Done 2026-12-22** (lead): ci-collector, netbox-autosync and os-patching-report installed and run on agent-compute-01; netbox-autosync's success metric names the host it runs on (`%H`, #764) |
 
 Not on mgmt-control-01, so not moved: the recovery bundle's **age identity** is the operator's, kept off-site
 (ADR-004); a command that needs it reads it from where the operator provides it (`DOKU_SECRETS_AGE_IDENTITY`, else

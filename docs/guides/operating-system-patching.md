@@ -9,13 +9,13 @@ tags:
 - operations
 - observability
 editor: markdown
-date: '2026-12-22T00:00:00.000Z'
+date: '2026-12-23T00:00:00.000Z'
 dateCreated: '2026-12-08T00:00:00.000Z'
 ---
 
 # Operating-system patching: how each class of host is patched, read and restarted
 
-> **ID:** GUIDE-operating-system-patching · **Type:** guide · **Status:** current · **Updated:** 2026-12-22 · **Source:** Homelab/homelab-iac · commit [a732c1453d02](https://git.doku-lab.net/Homelab/homelab-iac/src/commit/a732c1453d0205aa97e081ace34ab592061c86ec/docs/guides/operating-system-patching.md) · `docs/guides/operating-system-patching.md` · [on main](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/docs/guides/operating-system-patching.md)
+> **ID:** GUIDE-operating-system-patching · **Type:** guide · **Status:** current · **Updated:** 2026-12-23 · **Source:** Homelab/homelab-iac · commit [abfaeb7aa211](https://git.doku-lab.net/Homelab/homelab-iac/src/commit/abfaeb7aa211d763f7470e52f4ff7f5cd8bca94b/docs/guides/operating-system-patching.md) · `docs/guides/operating-system-patching.md` · [on main](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/docs/guides/operating-system-patching.md)
 >
 > **Related:** [TASK-132 — Operating-system patch management: inventory of how guests, Proxmox, PBS and TrueNAS are updated, with maintenance windows](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/tasks/TASK-132-operating-system-patch-management-inventory-of-how-guests-pr.md) · [ansible-core 2.21: inventory sources that fail to parse](/docs/reference/external/ansible-core-2-21-inventory-sources-that-fail-to-parse) · [TASK-131 — Software lifecycle visibility: live, desired and upstream versions on one Grafana dashboard, with proportionate alerts](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/tasks/TASK-131-software-lifecycle-visibility-live-desired-and-upstream-vers.md) · [TASK-130 — Renovate in operation: audit of runs and limits, dependency coverage inventory, custom managers and the risk-based policy](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/tasks/TASK-130-renovate-in-operation-audit-of-runs-and-limits-dependency-co.md) · [Proxmox hosts](/docs/guides/proxmox-hosts) · [ADR-016: NetBox is the inventory and IPAM source of truth, populated from Git and read-only discovery](/docs/decisions/adr-016-netbox-is-the-inventory-and-ipam-source-of-truth-populated-f) · [ADR-020: recovery-critical services on their own guests outside k3s, behind an edge proxy pair](/docs/decisions/adr-020-recovery-critical-services-run-on-their-own-guests-outside-k)
 
@@ -129,9 +129,9 @@ no host answered, no report is written and nothing is pushed. A failed push exit
 
 ### The daily timer
 
-`os-patching-report.timer` (`services/os-patching/`, a user timer on the workstation on the pattern of
-`netbox-autosync`) runs the report every day at 09:00 (up to 15 minutes later; `Persistent=true` catches up a day
-the workstation was off), after the hosts' own `apt-daily-upgrade` (06:00 plus up to an hour). The unit reads the
+`os-patching-report.timer` (`services/os-patching/`, a user timer on the orchestration host, agent-compute-01, on the
+pattern of `netbox-autosync`; [what it writes](/docs/guides/agent-compute#user-timers)) runs the report every day at 09:00 (up
+to 15 minutes later; `Persistent=true` catches up a day the host was off), after the hosts' own `apt-daily-upgrade` (06:00 plus up to an hour). The unit reads the
 read-only NetBox token from the secret store when it runs (`scripts/secrets.py run /netbox`); no credential is in the
 unit or in Git. It runs `make os-patching-report OS_PATCHING_ARGS= OS_PATCHING_PUSH=yes OS_PATCHING_PARTIAL_OK=yes`
 and clears what make could otherwise take from the user manager's environment (`UnsetEnvironment`: the inventory,
@@ -299,7 +299,7 @@ Done in TASK-132 (changes no host): the inventory, this page, the report, the te
    unattended-upgrades enabled on every collected Debian VM: the cloud image's default, not Git's. Proposed, not
    done: one small role (or a task in `doku.infra.headless_baseline`) that states the origins (security only),
    `Automatic-Reboot "false"` and the timers explicitly, so the behaviour is Git's and not the image's.
-2. **The daily report**: the lead applies the timer on the workstation, then the rules, in the order of "Deployment
+2. **The daily report**: the lead applies the timer on the orchestration host, then the rules, in the order of "Deployment
    order" above. Until then the report runs by hand. Alternative not taken: the probe as a timer on each host
    writing a textfile for Alloy (a change on every host).
 3. **The LXC containers** (edge pair, Vaultwarden, media, the Tailscale routers) have no update mechanism at all, as
