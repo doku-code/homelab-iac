@@ -1242,6 +1242,52 @@ def check_budget():
     assert "split('-')" in proof["vars"]["agent_budget_slice_cgroup"]
 
 
+def check_reexec_environment():
+    """#824: a lead session without the work group re-runs the script through sudo -g <group>, which resets the
+    environment: every AGENT_WORKER_* setting the script reads is passed on, with its value (a model chosen by
+    AGENT_WORKER_MODEL was dropped), and the group is AGENT_WORKER_GROUP's. A session in the group is not re-run."""
+    script = ROOT / "scripts/agent-worker.sh"
+    read = set(re.findall(r"AGENT_WORKER_[A-Z_]+", script.read_text())) - {"AGENT_WORKER_REEXEC"}
+    assert {"AGENT_WORKER_MODEL", "AGENT_WORKER_EFFORT", "AGENT_WORKER_GROUP", "AGENT_WORKER_SLICE",
+            "AGENT_WORKER_CONTRACT_REF", "AGENT_WORKER_BUNDLE_MAX_MIB"} <= read, read
+    with tempfile.TemporaryDirectory(prefix="agent-worker-reexec-") as directory:
+        tmp = Path(directory)
+        stubs = tmp / "bin"
+        stubs.mkdir()
+        log = tmp / "sudo.args"
+        (stubs / "sudo").write_text(f'#!/usr/bin/env bash\nprintf "%s\\0" "$@" > "{log}"\n')
+        (stubs / "sudo").chmod(0o755)
+        values = {name: f"value-{name.lower()}" for name in read}
+        values.update({"AGENT_WORKER_GROUP": "no-such-group-824", "AGENT_WORKER_SLICE": "reexec-824.slice",
+                       "AGENT_WORKER_ROOT": str(tmp / "area"), "AGENT_WORKER_USER": "worker-824",
+                       "AGENT_WORKER_MODEL": "claude-opus-5-5", "AGENT_WORKER_EFFORT": "high"})
+        env = {k: v for k, v in os.environ.items() if not k.startswith("AGENT_WORKER_")}
+        env.update(values, PATH=f"{stubs}:{os.environ['PATH']}", HOME=str(tmp))
+        result = subprocess.run([str(script), "list"], env=env, capture_output=True, text=True, timeout=60)
+        assert result.returncode == 0, result.stderr
+        args = log.read_text().split("\0")[:-1]
+        me = subprocess.run(["id", "-un"], capture_output=True, text=True, check=True).stdout.strip()
+        assert args[:5] == ["-n", "-u", me, "-g", "no-such-group-824"], args
+        split = args.index("--")
+        assert args[split + 1:] == [str(script), "list"], args
+        passed = dict(a.split("=", 1) for a in args[5:split])
+        assert passed.pop("AGENT_WORKER_REEXEC") == "1" and passed == values, (sorted(set(values) ^ set(passed)), passed)
+        # unset settings pass on empty, which every read treats as unset (${VAR:-default})
+        env = {k: v for k, v in env.items() if k not in values or k in ("AGENT_WORKER_GROUP", "AGENT_WORKER_ROOT")}
+        subprocess.run([str(script), "list"], env=env, capture_output=True, text=True, timeout=60, check=True)
+        passed = dict(a.split("=", 1) for a in log.read_text().split("\0")[5:-1] if "=" in a)
+        assert passed["AGENT_WORKER_MODEL"] == passed["AGENT_WORKER_EFFORT"] == "" and \
+            passed["AGENT_WORKER_SLICE"] == "dokulab-workers.slice" and passed["AGENT_WORKER_USER"] == "claude-worker", passed
+        assert all(re.search(rf"\${{{name}:-", script.read_text()) for name in read - {"AGENT_WORKER_USER"}), \
+            "an empty value reads as unset"
+        # a session already in the group is not re-run
+        log.unlink()
+        group = subprocess.run(["id", "-gn"], capture_output=True, text=True, check=True).stdout.strip()
+        subprocess.run([str(script), "no-such-command"], env={**env, "AGENT_WORKER_GROUP": group}, capture_output=True,
+                       text=True, timeout=60)
+        assert not log.exists(), "re-run although the session has the group"
+
+
 def main():
     defaults = yaml.safe_load((ROLE / "defaults/main.yml").read_text())
     tasks = yaml.safe_load((ROLE / "tasks/main.yml").read_text())
@@ -1403,6 +1449,7 @@ def main():
         subprocess.run(["rm", "-rf", f"{tmp}/gitfile"], check=True)
         assert configs().returncode == 0
 
+    check_reexec_environment()
     check_fetch()
     check_project_agent()
     check_repository_workers()
