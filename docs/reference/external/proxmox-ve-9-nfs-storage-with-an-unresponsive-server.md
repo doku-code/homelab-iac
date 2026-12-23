@@ -6,7 +6,7 @@ type: api-reference
 status: current
 importance: 3
 technology: Proxmox VE storage layer (libpve-storage-perl), pvestatd, Linux NFS client
-version: libpve-storage-perl 9.1.26, libpve-common-perl 9.2.16, pve-manager 9.3.1, qemu-server 9.2.26 (heads of git.proxmox.com on 2026-12-23); nfs(5) of man7.org; the cluster runs Proxmox VE 9.3.1
+version: libpve-storage-perl 9.1.26, libpve-common-perl 9.2.16, pve-manager 9.3.1, qemu-server 9.2.26 (heads of git.proxmox.com on 2026-12-23, not the installed packages); nfs(5) of man7.org; the cluster reports Proxmox VE 9.3.1 (pveversion read live on 2026-12-13, docs/investigations/data/capacity-2026-12-13/nodes.json); the installed libpve-storage-perl was not read
 source: the source files listed below (git.proxmox.com blob_plain of HEAD) and nfs(5), read on 2026-12-23; nothing observed on the cluster
 source_authority: official
 verified: 2026-12-23
@@ -33,8 +33,10 @@ source (#763). Read on 2026-12-23 at the head of each repository (git.proxmox.co
 | `qemu-server` 9.2.26 | `src/PVE/QemuConfig.pm` (`get_backup_volumes`), `src/PVE/VZDump/QemuServer.pm` |
 | `nfs(5)` | man7.org, `soft`/`softerr`/`hard`, `softreval`, `timeo`, `retrans`, `intr` |
 
-The cluster runs Proxmox VE 9.3.1 (performance audit of 2026-12); the installed `libpve-storage-perl` was not read:
-`pveversion -v` on a node before relying on a line below.
+Read at the upstream head, **not verified against the installed version**. The cluster reports Proxmox VE 9.3.1 on
+all five nodes (`pveversion`, read live on 2026-12-13: `docs/investigations/data/capacity-2026-12-13/nodes.json`;
+the inventory of 2026-11-16 still says 9.2.28). The installed `libpve-storage-perl` was not read: step 0 of the
+guide's test on `pve-lab` compares the installed files with the lines below before anyone relies on them.
 
 ## Endpoint or function
 
@@ -90,7 +92,7 @@ What follows for a stalled hard mount, inferred from the source and not observed
   worker: each call that lists the node's storages holds a worker, three such calls take all of a daemon's workers.
 - With `create-subdirs 0`, step 4 is the forked `-d` only: the storage becomes inactive after 2 s at each activation
   and pvestatd goes on; nothing else in activation or status touches the mount in the calling process.
-- Unreachable (no answer on 2049): step 2 fails within 12 s and the storage is inactive; nothing waits on the mount
+- Unreachable (no answer on 2049): a bounded wait, step 2 failing within about 12 s (10 s, then 2 s) at each activation, in pvestatd's cycle and in each API call that lists the node's storages; the storage is then inactive and nothing waits on the mount
   in Proxmox's own code. A process that opens a file under the mount still waits (hard).
 - A VM with an ISO from the storage: its start (and migration) activates the storage, then QEMU opens the file:
   with a hard mount it waits until the server answers, with the VM's configuration lock held.

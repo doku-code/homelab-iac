@@ -375,7 +375,7 @@ How to use: find the row that matches your task (by type, tag, component or ID),
 
 | ID | Type | Status | Version | Title |
 |----|------|--------|---------|-------|
-| REF-proxmox-ve-9-nfs-storage-with-an-unresponsive-server | api-reference | current | libpve-storage-perl 9.1.26, libpve-common-perl 9.2.16, pve-manager 9.3.1, qemu-server 9.2.26 (heads of git.proxmox.com on 2026-12-23); nfs(5) of man7.org; the cluster runs Proxmox VE 9.3.1 | [Proxmox VE 9: an NFS storage whose server stops answering (activation, status, pvestatd, the API, mount options)](reference/external/proxmox-ve-9-nfs-storage-with-an-unresponsive-server.md) |
+| REF-proxmox-ve-9-nfs-storage-with-an-unresponsive-server | api-reference | current | libpve-storage-perl 9.1.26, libpve-common-perl 9.2.16, pve-manager 9.3.1, qemu-server 9.2.26 (heads of git.proxmox.com on 2026-12-23, not the installed packages); nfs(5) of man7.org; the cluster reports Proxmox VE 9.3.1 (pveversion read live on 2026-12-13, docs/investigations/data/capacity-2026-12-13/nodes.json); the installed libpve-storage-perl was not read | [Proxmox VE 9: an NFS storage whose server stops answering (activation, status, pvestatd, the API, mount options)](reference/external/proxmox-ve-9-nfs-storage-with-an-unresponsive-server.md) |
 
 ### Proxmox VE, QEMU, OVMF, Linux amdgpu
 

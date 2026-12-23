@@ -330,21 +330,30 @@ mount. Collectors that read filesystem statistics can stall on `/mnt/pve/media`:
 
 ### Mitigations (#763; investigation, nothing changed)
 
-Where a stall blocks, from Proxmox's source ([reference](../reference/external/proxmox-ve-9-nfs-storage-with-an-unresponsive-server.md)): activation of an NFS
+Where a stall blocks, from Proxmox's source ([reference](../reference/external/proxmox-ve-9-nfs-storage-with-an-unresponsive-server.md)),
+**read at the upstream head of git.proxmox.com on 2026-12-23, not verified against the installed version**. The
+cluster reports Proxmox VE 9.3.1 on all five nodes (`pveversion`, read live on 2026-12-13:
+`docs/investigations/data/capacity-2026-12-13/nodes.json` and the
+[performance audit](../investigations/performance-audit-baseline-and-cilium-adoption-plan-2026-12.md); the
+inventory of 2026-11-16 still says 9.2.28). The installed `libpve-storage-perl` was not read: step 0 of the test
+below compares it. Activation of an NFS
 storage checks the server (an RPC null call, then port 2049), tests the mount point in a forked child with a 2 s
 timeout, then creates the content directories (`template/iso`, `template/cache`, `import`) **in its own process, with
 no timeout** unless the storage has `create-subdirs 0`. pvestatd activates every storage every 10 s, and so does each
 API call that lists a node's storages. A stalled NAS (port open) passes the check, the mount point test passes from
 the attribute cache, and the directory creation waits: pvestatd on all five nodes (grey nodes) and one pvedaemon or
-pveproxy worker per such call (three each). An unreachable NAS fails the check, and nothing in Proxmox's own code
-waits. Inferred from the source, not observed: the record of 2026-12-06 (`backup-pool` suspended at 16:07Z, TASK-105)
+pveproxy worker per such call (three each). An unreachable NAS fails the check after a bounded wait: up to about 12 s
+per activation (the RPC call's 10 s timeout, then the port's 2 s), in each pvestatd cycle and in each API call that
+lists the node's storages; the storage is then inactive, and nothing waits on the mount. Inferred from the source, not observed: the record of 2026-12-06 (`backup-pool` suspended at 16:07Z, TASK-105)
 notes the pool only, nothing on the nodes.
 
-Unaffected either way: backups (vzdump leaves CD-ROM drives out and activates only what it backs up; PBS is its target),
+Unaffected either way (inferred from the source, not observed): backups (vzdump leaves CD-ROM drives out and activates only what it backs up; PBS is its target),
 guests without a `media` volume, other storages' operations (except a listing of all storages in the same call), and a
 rebuild of the recovery-critical guests (DNS, edge, Phase, Vaultwarden, Authentik, PostgreSQL, k3s, observability: each
 root downloads its own cloud image to the node's `local` storage). `media` serves ci-runner-pool, disposable-vm,
-home-assistant, kiosk, validation-guest and pve-media. No HA and no replication exist. The PBS VM's installer CD-ROM is
+home-assistant, kiosk, validation-guest and pve-media. No HA resource and no storage replication exist: none is
+declared in any root, and the [performance audit](../investigations/performance-audit-baseline-and-cilium-adoption-plan-2026-12.md)
+read "No HA resources, no replication" live (December 2026); step 0 of the test reads it again. The PBS VM's installer CD-ROM is
 counted as gone (#745); no other VM is known to hold a `media` ISO (step 2 of the recovery lists them).
 
 | Mitigation | Integrity | Availability during a stall | A recovery with the NAS down |
@@ -355,12 +364,15 @@ counted as gone (#745); no other VM is known to hold a `media` ISO (step 2 of th
 | `ro` | protects the files | none | breaks the downloads of `pve-media` and imports: rejected |
 | Proxmox's own check | none | already active: covers an unreachable NAS, not a stalled one | none |
 | `nodes` without the nodes that never install | none | the stall only reaches the listed nodes | an installation on another node needs the list changed first: no node is excluded today, little to gain |
-| An automount (a `dir` storage on an autofs path) | none | pvestatd's 10 s status would keep it mounted, and a mount attempt during the outage waits; not how the NFS plugin works | rejected |
+| An automount (a `dir` storage on an autofs path) | none | assumed, not read in the source or tested: pvestatd's 10 s status would keep it mounted, and a mount attempt during the outage would wait; not how the NFS plugin works | rejected |
 | Disabled except during an installation (a Make target enables it) | none | nothing mounted, nothing waits | every installation path (the disposable-VM workflow, the roots, `pve-media`) needs a privileged toggle (`Datastore.Allocate` on `/storage/media`) and a root on a node; the definition differs from Git by design: rejected |
 | A node-local copy of the images a recovery needs | none | none | already the case for the recovery-critical roots (above); `media` serves only non-critical guests |
 
 **Recommendation**: `create-subdirs 0` on `media`, keep `hard` and the other options. It removes the only wait in
-Proxmox's own status path without any integrity cost. A VM with a `media` ISO still waits, which ejecting ISOs after
+Proxmox's own status path without any integrity cost. It does not cover a `statfs` of the mount by any other process
+on the nodes, which stays a separate cause: the hosts' Alloy (node_exporter's filesystem collector) excludes NFS file
+systems and everything under `/mnt/pve` (`ansible/roles/alloy_agent/templates/config.alloy.j2`), and must keep doing
+so; a `df` or a shell in `/mnt/pve/media` on a node still waits. A VM with a `media` ISO still waits, which ejecting ISOs after
 use already covers. `soft` is the operator's choice: worth it only if an installation that fails after a minute is
 preferred to one that waits; it no longer matters to the status path.
 
@@ -378,6 +390,11 @@ Rollback: `pvesm set media --delete create-subdirs` and revert the change.
 
 **Test on `pve-lab` first** (disposable resources only; `media`, the NAS and the other nodes are not touched):
 
+0. The installed version against the reference: `pveversion -v` (record `pve-manager`, `libpve-storage-perl`,
+   `libpve-common-perl`, `qemu-server`), then compare `/usr/share/perl5/PVE/Storage/NFSPlugin.pm`,
+   `/usr/share/perl5/PVE/Storage/Plugin.pm` (`activate_storage`, `status`) and `/usr/share/perl5/PVE/Storage.pm`
+   (`activate_storage`) with what the reference quotes. If they differ, read the installed code before going on.
+   Also `ha-manager status` and `pvesr status`: expected empty.
 1. A disposable VM on `pve-lab` as an NFS server (NFSv4.2) exporting a directory on a device-mapper device
    (`dmsetup create … linear`); a storage `media-test` (`nfs`, `--nodes pve-lab`, content `iso`, the same options as
    `media`) pointing at it, one small ISO on it.
@@ -393,7 +410,7 @@ Rollback: `pvesm set media --delete create-subdirs` and revert the change.
 6. Clean up: `dmsetup resume`; `pvesm remove media-test`; `umount -f -l /mnt/pve/media-test` on `pve-lab`; the two
    disposable VMs destroyed.
 
-Record the observations in this section; they replace the inferences above.
+Record the observations (step 0's versions included) in this section; they replace the inferences above.
 
 ## Failure domain
 
