@@ -226,7 +226,7 @@ supervisor runs only while a session is used, so it cannot report a failed unit,
 | `penpot_session_credentials_present` (0 to 3) | whether the credential files exist; never their content |
 | `penpot_session_browser_running`, `_tabs`, `_tabs_ready`, `_viewer_open`, `_leases` | the supervisor's snapshot (`/var/lib/penpot-session/<key>/metrics.json`, 0600), counted only while the unit is active |
 | `penpot_session_readiness_failures_total` (label `step`), `_signin_refused_total`, `_start_failures_total`, `_repair_failures_total` (failed reconnects), `_browser_lost_total`, `_last_ready_timestamp_seconds` | the same snapshot; the supervisor carries the counters over its restarts, so they only rise |
-| `penpot_session_host_slice_memory_bytes`, `_peak_bytes`, `_swap_bytes` (label `slice`) | the top-level slices' cgroups: the sessions, the workers (`dokulab.slice`), the lead and other accounts (`user.slice`), the system (for the concurrency recommendation) |
+| `penpot_session_host_slice_memory_bytes`, `_peak_bytes`, `_swap_bytes` (label `slice`) | the top-level slices' cgroups: the sessions, the workers (`dokulab.slice`), the lead and other accounts (`user.slice`), the system ([Concurrency](#concurrency)) |
 | `penpot_session_metrics_success`, `_timestamp_seconds` | the reader itself |
 
 Alerts (`services/observability/alerts.yml`, group `penpot-sessions`, all warnings): **PenpotSessionReadinessFailing**
@@ -241,6 +241,47 @@ were (`tests/observability.py` replays both). The dashboard *Virtual machines* h
 The lead applies it in this order, so that the rules exist when the series arrive and the directory exists when Alloy
 reads it: `make observability-configure` (the rules, under its usual wrapper), step 1 below (the reader, its timer and
 the directory), `make observability-agent-compute OBSERVABILITY_AGENT_COMPUTE_APPROVED=yes` (the textfile collector).
+
+## Concurrency
+
+`max_concurrent_sessions: 1` is a **memory** limit, nothing else (#762's investigation; the registry's comment and
+#696's measurements). Nothing in the design needs one session at a time: each session has its own account, browser,
+profile, socket, unit and credentials, the MCP server pairs a client with tabs by key, and the supervisor's cap only
+counts the other instances in the slice. What changes with two: the slice's `MemoryHigh`, `MemoryMax` and `CPUQuota`
+hold every session together, so they rise with the cap (the registry's test requires every admitted session's
+`MemoryMax` to fit the slice's).
+
+**Measured on agent-compute-01, read-only, 2026-12-23** (cgroup v2 files and `/proc/meminfo`; the host up 6.5 days, so
+each peak is the highest since 2026-12-16; `memory.current` and its peak include the page cache, so they are upper
+bounds of what a slice needs):
+
+| | Now | Peak since boot | Of which now: anonymous / page cache / kernel |
+|---|---|---|---|
+| Host | 7.75 GiB total, 6.2 GiB available; swap 4 GiB, 0.18 GiB used | | |
+| Workers (`dokulab-workers.slice`, `MemoryHigh` 4 GiB) | 1.56 GiB | 2.60 GiB | 0.33 / 0.86 / 0.35 GiB; no `high` event |
+| The lead and the other accounts (`user.slice`) | 4.31 GiB | 7.01 GiB | 0.23 / 3.05 / 1.02 GiB |
+| System (`system.slice`) | 0.95 GiB | 1.47 GiB | 0.08 / 0.82 / 0.06 GiB |
+| Sessions (`penpotsessions.slice`, `MemoryHigh` 2.5 GiB, `MemoryMax` 3 GiB) | 0.01 GiB (none running) | **2.29 GiB**, swap peak 0.07 GiB | **133 `high` events**: a session ran against the slice's `MemoryHigh` and was reclaimed |
+
+What this does not give: a time series. The figures during a merge-gate run and the lead's own use under load are not
+separable from these since-boot peaks, and before #762 no metric held a slice's memory (the agent reads the host, not
+cgroups: [alerts](alerts.md#the-workstations-agent-task-120)). The reader now writes the four slices every minute; after
+seven days the lead reads `max_over_time(penpot_session_host_slice_memory_bytes{slice="…"}[7d])` per slice, and the
+same for `penpot_session_memory_bytes` while a session works (the cost per tab, to compare with 0.8 + 0.67 GiB per file).
+The 133 events say the measured cost is right at the slice's `MemoryHigh` for two tabs: no headroom to add a second
+session on today's limits.
+
+**Recommendation** (the registry and the VM are unchanged; each line is the operator's decision with the VM's memory):
+
+| VM memory | Sessions at once | `slice_memory_high` / `slice_memory_max` | `slice_cpu_quota` | What is left beside the workers' 4 GiB and the sessions' `MemoryMax` |
+|---|---|---|---|---|
+| 8 GiB (today) | **1** | 2560M / 3G (today's) | 200 | 7.75 − 4 − 3 = 0.75 GiB for the lead and the system: already relies on the workers staying below their `MemoryHigh` (peak 2.6 GiB) |
+| 12 GiB | **2** | 5120M / 5888M (2 × 2816M + 256M) | 400 | 11.75 − 4 − 5.75 = 2 GiB |
+| 16 GiB | **3** (or 2, and the workers' slice raised) | 7680M / 8704M (3 × 2816M + 256M) | 600 | 15.75 − 4 − 8.5 = 3.25 GiB |
+
+Per session the values stay as today (`max_tabs` 2, `memory_high` 2304M, `memory_max` 2816M), unless the seven days of
+per-session figures say otherwise. 16 vCPUs hold any of these: the sessions' slice weighs 50 against 100 for the lead
+and the workers.
 
 ## Isolation, and what it does not give
 
@@ -263,6 +304,32 @@ What it does **not** give:
 - **The identity's full power.** The plugin can do everything the profile may do: projects are kept apart by Penpot
   profile and team membership.
 - **Root and the lead** can read everything on the host, credentials included.
+- **The Unix account of the consumers.** See below.
+
+### Two projects whose agents run as the same Unix account
+
+Access to a session is by Unix account: the socket is `0660`, owner the session's account, group `penpot-use-<key>`.
+Today `infra-validation` and `trame` both have `ubuntu` as consumer, so `ubuntu` is in both groups, and either project's
+agent, running as `ubuntu`, can drive the other's session over its socket: `start` and `stop` its tabs, take or wait out
+its leases, and open the other identity's files in the **prototype viewer** (`view layout`, `view screenshot`: what that
+identity can see becomes visible to the other project). What it cannot do through the socket is send MCP tool calls to
+the other's tabs: those need the other project's MCP key. Between such projects, the separation is the Penpot identity,
+its team membership and its key, nothing on the host. Within one Unix account nothing else can be: the two agents can
+read each other's files and environment and trace each other's processes.
+
+An account in **neither** group can do nothing: the socket refuses it before the session sees a byte (`penpot-session`
+exits 3, `not a consumer of '<key>'`). Checked offline (`tests/penpot-session.py`: the socket's mode and group as
+rendered, the command's answer to a refused socket) and on the host by the live validation's step 10 (`sudo -n -u nobody
+penpot-session status <key>`: exit 3).
+
+What would separate them, evaluated only (no account or session is migrated):
+
+| Option | Cost | What it isolates | Assessment |
+|---|---|---|---|
+| Each project's agent as its own Unix account (as the workers run as `claude-worker`), consumer of its own session only | an account, a home, the agent's sign-in and clone under it; the operator's decision (a new identity) | the socket, the session, the screenshots, and everything else of the agent: files, environment, processes | **recommended** when two projects must not see each other: the only option that does not stop at the account |
+| A per-project consumer account, reached by the agent with `sudo -u` restricted to `penpot-session` | an account and a sudoers rule per project (a new privileged rule) | nothing between agents of one account: the rule lets that account into every project it names | not worth it: the boundary moves to the sudoers rule, which the shared account holds for both |
+| A per-project token on the socket (the supervisor checks a secret from a file of the project's) | a token per project, its rotation, a change to the command and the supervisor | nothing between agents of one account: each can read the other's token file | not worth it alone; meaningful only with separate accounts, which already separate by group |
+
 - **The AppArmor trade-off** of the shared browser ([Browser](agent-compute.md#browser)) applies to the session's
   account as to any other.
 
@@ -306,7 +373,7 @@ What a registered project should know:
 
 - **One session host-wide.** While one project's browser runs, another's `start` is refused (`host-wide limit reached`).
 - **Same Unix account, no separation by account.** Two sessions whose consumers are the same account are kept apart
-  only by Penpot identity and team membership.
+  only by Penpot identity, team membership and key ([what each can do to the other](#two-projects-whose-agents-run-as-the-same-unix-account)).
 - **Nothing to keep awake.** The browser is headless and supervised: no window, no foreground tab, no person's
   computer. It stops after `idle_minutes` without a lease or a task and starts again on the next `start`; after a reboot
   the socket listens again and the next `start` brings the browser back.
@@ -355,6 +422,8 @@ What a registered project should know:
 |---|---|
 | The supervisor's logic: readiness order, the lock, the tab limit, leases (one consumer, renewal, expiry, extension by traffic, the session id to the holder only), invalidation on reload, repair, stop and idle rules decided inside the queue, refusal once stopping, a failed check that changes nothing, a session the server lost made stale and repaired, the plugin's report filtered, crash and restore (all tabs, one, none by how the previous run ended), the host-wide limit, the MCP answer formats, no driver error text in an answer or the log, the control socket's line handling (size cap, malformed JSON, a second line ignored) | **verified offline**: `tests/fixtures/penpot-session/core-check.mjs`, 42 checks with a fake browser and clock (`make penpot-sessions-check`) |
 | The command: requests, outputs, exit statuses, refusals before sending | **verified offline** against a fake socket |
+| The concurrency figures: the host's memory and swap, each top-level slice's current and since-boot peak, the sessions' slice's `high` events | **measured** read-only on agent-compute-01, 2026-12-23 ([Concurrency](#concurrency)); the seven-day series start with the reader |
+| A non-member refused by the socket (exit 3) | **verified offline** (mode and group as rendered, the command's answer); on the host **untested** until the live validation's step 10 |
 | The prototype viewer's logic: arguments refused before the browser, the viewer route built and recognised, the tab limit counting it both ways, no viewer action reaching a plugin tab, layout and error reports reduced (no text, redaction, bounds), screenshots bounded in size and count, the viewer gone, stopped or lost | **verified offline**: the same `core-check.mjs`, 8 of its 42 checks |
 | The viewer's Playwright side: the viewport, refusal of any other address before a request, a navigation elsewhere aborted, the application leaving the viewer closing the tab, a popup closed, hover, click on a hotspot, wheel, the layout from element ids, errors by kind, screenshots in a 2750 directory as 0640 files with rotation | **verified** against a stand-in page served by Playwright's routing (no listener), this host's Chromium (`tests/fixtures/penpot-session/viewer-check.mjs`, 10 checks, run by `make penpot-sessions-check` where Playwright is installed), 2026-12-23 |
 | The viewer's route and the element ids it reads (`?screen=viewer`, `data-viewer-section`, `shape-<id>`, `overlay-<id>`) | **documented**: Penpot 2.20.0's source (`routes.cljs`, `router.cljs`, `ui.cljs`, `viewer.cljs`, `shape.cljs`), not run against our Penpot |
