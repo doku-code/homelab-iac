@@ -36,10 +36,12 @@ TOKEN = "automation@pve!read=00000000-0000-0000-0000-000000000000"  # noqa: S105
 
 
 class Server:
-    """Loopback HTTP: records every request, answers `{"data": ...}` for GET and 204 for POST; /missing is a 404."""
+    """Loopback HTTP: records every request, answers `{"data": ...}` for GET and 204 for POST; /missing is a 404;
+    /moved a 302 to `moved_to` (another server: another origin) or to its own /nodes."""
 
     def __init__(self, post_status=204):
         self.seen = []
+        self.moved_to = None
         server = self
 
         class Handler(BaseHTTPRequestHandler):
@@ -57,6 +59,12 @@ class Server:
                 server.seen.append(("GET", self.path, dict(self.headers), b""))
                 if self.path.startswith("/api2/json/missing"):
                     return self._answer(404, {"errors": "no such path"})
+                if self.path.startswith("/api2/json/moved"):
+                    self.send_response(302)
+                    self.send_header("Location", (server.moved_to or "") + "/api2/json/nodes")
+                    self.send_header("Content-Length", "0")
+                    self.end_headers()
+                    return None
                 parts = urllib.parse.urlsplit(self.path)
                 self._answer(200, {"data": {"path": parts.path, "query": dict(urllib.parse.parse_qsl(parts.query))}})
 
@@ -109,6 +117,20 @@ def reader():
         methods = {method for method, _, _, _ in server.seen}
         assert methods == {"GET"}
         assert all(headers["Authorization"] == f"PVEAPIToken={TOKEN}" for _, _, headers, _ in server.seen)
+    # #823: a redirect never carries the token, to another origin (another port) or to the same one; the redirected
+    # request goes out without it (the answer is whatever that server says)
+    with Server() as endpoint, Server() as elsewhere:
+        endpoint.moved_to = elsewhere.url
+        client = proxmox_read.ProxmoxReader(endpoint.url, TOKEN)
+        assert client.get("/moved") == {"path": "/api2/json/nodes", "query": {}}
+        assert [(p, h.get("Authorization")) for _, p, h, _ in endpoint.seen] == [("/api2/json/moved", f"PVEAPIToken={TOKEN}")]
+        assert [p for _, p, _, _ in elsewhere.seen] == ["/api2/json/nodes"], elsewhere.seen
+        assert not any(TOKEN in json.dumps(h) for _, _, h, _ in elsewhere.seen), elsewhere.seen
+        endpoint.seen.clear()
+        endpoint.moved_to = None
+        client.get("/moved")
+        assert [(p, h.get("Authorization")) for _, p, h, _ in endpoint.seen] == [
+            ("/api2/json/moved", f"PVEAPIToken={TOKEN}"), ("/api2/json/nodes", None)], endpoint.seen
 
 
 def load_sync():

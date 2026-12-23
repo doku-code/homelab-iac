@@ -74,7 +74,7 @@ def test_discovery_main(discover, required):
 
     def fake_urlopen(request, context=None, timeout=None):
         assert context is not None and context.verify_mode != 0, "TLS verification must stay enabled"
-        assert request.headers["Authorization"] == f"PVEAPIToken={TOKEN}"
+        assert request.unredirected_hdrs.get("Authorization") == f"PVEAPIToken={TOKEN}", "the token never follows a redirect (#823)"
         url = urllib.parse.urlparse(request.full_url)
         query = dict(urllib.parse.parse_qsl(url.query))
         api = url.path.split("/api2/json", 1)[1]
