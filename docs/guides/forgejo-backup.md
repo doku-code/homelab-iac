@@ -1,0 +1,183 @@
+---
+id: GUIDE-forgejo-backup
+title: "Forgejo backup: copies on backup-pool, the database dump and the restore exercise"
+summary: "What of Forgejo is copied to backup-pool and how (three replications, a daily pg_dump), its budget and alerts, the inventory, and make forgejo-restore-exercise"
+type: guide
+status: current
+importance: 3
+created: 2026-12-22
+updated: 2026-12-22
+tags: [guide, forgejo, backup, truenas]
+topics: [forgejo, backup, replication, pg_dump, restore-exercise, truenas]
+source_paths: [services/truenas/storage.yaml, scripts/truenas-storage.py, scripts/forgejo-inventory.py, scripts/forgejo-restore.py, ansible/playbooks/restore-exercise-forgejo.yml, services/observability/truenas-exporter.py, services/observability/alerts.yml, tests/truenas-storage.py, tests/forgejo-inventory.py, tests/forgejo-restore.py]
+related: [ARCH-backup-and-recovery, GUIDE-garage, GUIDE-truenas-metrics-alerts-and-apps-as-files, REF-truenas-25-10-periodic-snapshot-and-replication-tasks, TASK-073, TASK-070]
+---
+
+# Forgejo backup
+
+Forgejo is a TrueNAS app. It is the repository's own source of truth, so its copy cannot depend on anything that
+Forgejo itself serves. This guide covers what #761 declares, following the operator's decisions on #738 (a complete
+backup, `oss-archive` included, no live migration) and #743 (80 GiB on `backup-pool`).
+[Backup and recovery](../architecture/backup-and-recovery.md) places it among the other services.
+
+**State (2026-12-22): declared, not applied.** Nothing below exists on TrueNAS until the lead has read
+`make truenas-storage-plan` and applied the file. The restore exercise has not run.
+
+## What is copied
+
+| Source | Holds | Copy on `backup-pool/backups/forgejo` (quota 80 GiB) | Consistency |
+|---|---|---|---|
+| `fast-pool/apps/forgejo/data` | the app's data: `app.ini` (its secrets), SSH host keys, LFS objects, attachments and release assets, packages, avatars | replication `forgejo-data-to-backup-pool`, after the hourly and daily snapshot tasks | crash, per dataset |
+| `fast-pool/apps/forgejo/postgres` | the bundled PostgreSQL's files | replication `forgejo-postgres-to-backup-pool` | crash (a fallback) |
+| `tank/forgejo_repos` | every Git repository, `oss-archive`'s mirrors included | replication `forgejo-repos-to-backup-pool` | crash, per dataset |
+| the database, logically | accounts, issues, pull requests, releases and the repository metadata | the daily dump `database-dump/forgejo.dump` (`pg_dump -Fc`), with its own daily snapshot | application-consistent |
+
+- **Replicas.** Each replication follows the source's own snapshot tasks: hourly snapshots are kept 48 hours and
+  daily ones (00:30) 14 days. They use the tool's fixed safe options (a local incremental push, a read-only
+  destination, never from scratch) and get Garage's guard, a hold on the newest copy
+  ([Garage guide](garage.md#backup-and-recovery)). The data and repositories are on two pools, so their snapshots
+  are not taken at one instant. The restore exercise checks the database against the repositories.
+- **Database dump.** `dumps` in `services/truenas/storage.yaml` declares a root cron job on TrueNAS, created and
+  corrected by `scripts/truenas-storage.py`. At 00:15 it runs `pg_dump -Fc` inside the app's one running PostgreSQL
+  container (`docker exec`, the way `install-theme.py` reaches Forgejo's container). The user and database come from
+  the container's environment, so no credential appears on the command line or in Git. The dump goes to
+  `forgejo.dump.partial` and replaces `forgejo.dump` only after a successful, non-empty run. A failure keeps the
+  previous dump and mails its reason. A busy lock or an unavailable pool ends quietly. `scripts/truenas-storage.py
+  dump-command forgejo` prints the exact command. The dataset belongs to root, mode 0700, and has no NFS share: the dump
+  holds password hashes and tokens. Its snapshot at 00:45 keeps each night's file for 14 days.
+- **Why a dump and not `forgejo dump` or Garage.** `forgejo dump` zips the repositories too. That is 48.7 GiB on each
+  run (the size of `tank/forgejo_repos`, #738), so the 80 GiB quota would not hold two runs, whereas a replication
+  sends only changed blocks. Garage's data is on `fast-pool`, the same NVMe disk as Forgejo's data: a copy there
+  survives no disk loss. A copy on `backup-pool`, the other disk, does.
+- **Retention by class.** ZFS keeps snapshots per dataset, and every repository class (source, fork, mirror,
+  `oss-archive`) is in the one dataset `tank/forgejo_repos`. One retention therefore applies to all classes: 48 hours
+  hourly and 14 days daily. Differentiated retention would need the classes in separate datasets, which is a change to
+  the live app (#738 excludes live migration).
+
+## Budget and alerts
+
+- **Quota**: 80 GiB on `backup-pool/backups/forgejo` (#743). With it, the storage file promises 655 GiB of the pool's
+  899 GiB usable (73 %). Each restore exercise adds 2 GiB (Garage) and 4 GiB (Forgejo) while it runs, 661 GiB in all.
+  The ceiling is 75 % (#726, #757); `tests/truenas-storage.py` holds the sums.
+- **Projection.** Only the repositories' size is known (48.7 GiB). `make forgejo-inventory` measures the data and the
+  PostgreSQL datasets, the snapshots' share and the dump. Then the 14 days of changes and 14 dumps must fit in the
+  quota with room under 80 %. If they do not, a sizing decision comes first: no quota is raised without one.
+- **Alerts** (`services/observability/alerts.yml`, group `truenas`):
+  - capacity: `TrueNASQuotaFilling` at 80 % and `TrueNASQuotaNearlyFull` at 90 % of the 80 GiB;
+  - replicas: `TrueNASReplicationMissing` names the three replications; `TrueNASSnapshotTasksMissing` counts the
+    file's 9 tasks; stale, failed, unguarded and endlessly running replications as for Garage;
+  - dump: `TrueNASDatabaseDumpStale` (no new dump for 26 hours, or none at all 26 hours after its job appeared),
+    `TrueNASDatabaseDumpMissing` (the declared job is not on TrueNAS) and `TrueNASDatabaseDumpUnread`;
+  - the exporter reads each dump's time and size through `cronjob.query`, `filesystem.listdir` and `filesystem.stat`.
+- **Sensitive material.** The replicas and the dump contain `app.ini`'s secrets, SSH host keys, any signing key and
+  the accounts' password hashes and tokens. On `backup-pool` they are **not encrypted**: ZFS replication of an
+  unencrypted dataset. Encryption on the NAS means an encrypted target dataset. That is an open decision (below), not
+  part of #761.
+
+## Inventory
+
+`make forgejo-inventory` is read-only and prints sizes and counts. It needs the TrueNAS key and `FORGEJO_TOKEN`, a site
+administrator's token with `read:admin`, `read:organization`, `read:repository` and `read:user`:
+
+```
+FORGEJO_TOKEN=... scripts/secrets.py run /truenas -- make forgejo-inventory
+```
+
+It reports:
+
+- the datasets named Forgejo: used, data, snapshots, snapshot count, compression;
+- the app's containers and host mounts;
+- the dump's size;
+- the repositories by owner (public owners by name, the others together), kind (source, fork, mirror) and
+  visibility: count, archived, empty, template, Git size and releases;
+- each owner's LFS, release and issue attachment, package and artifact storage, from Forgejo's quota accounting.
+
+No private repository or non-public owner is ever named.
+
+## Applying
+
+The lead applies it, with approval. The worker applies nothing.
+
+```
+scripts/secrets.py run /truenas -- make truenas-storage-plan
+scripts/secrets.py run /truenas -- make truenas-storage-apply TRUENAS_STORAGE_APPROVED=yes
+```
+
+The plan should show:
+
+- two datasets (`backup-pool/backups/forgejo` with its 80 GiB quota, `…/database-dump` with root's owner);
+- the dump's snapshot task;
+- three replications and their three guards;
+- the dump job `homelab-iac database dump: forgejo -> backup-pool/backups/forgejo/database-dump`.
+
+The first replication runs send the full datasets (about 49 GiB for the repositories). After the next night, the dump
+alert and the replication alerts should be quiet.
+
+## Restore exercise
+
+```
+make disposable-vm-up DISPOSABLE_NAME=lab-disp-0N DISPOSABLE_SIZE=medium
+FORGEJO_TOKEN=... scripts/secrets.py run /truenas -- make forgejo-restore-exercise FORGEJO_RESTORE_APPROVED=yes \
+  DISPOSABLE_NAME=lab-disp-0N [FORGEJO_RESTORE_DATE=YYYY-MM-DD]
+```
+
+1. **Clones on TrueNAS** (`scripts/forgejo-restore.py prepare`).
+   - It takes one night D: the newest night all three copies hold, or the one asked for. It clones
+     `forgejo-daily-D_00-30` of the data and repository replicas and `forgejo-dump-daily-D_00-45` of the dump under
+     `backup-pool/forgejo-restore` (quota 4 GiB).
+   - Only the dump's clone is given to uid 568, so root squashing stays on everywhere.
+   - Each clone is exported by NFS to the disposable VM alone, with no user mapped.
+   - The live app's two images and its container's mount table are read (`app.query`): the exercise runs the same
+     versions with the same layout. Nothing else live is read.
+2. **The throwaway Forgejo** (`ansible/playbooks/restore-exercise-forgejo.yml`).
+   - Docker on the VM, on an **internal network**: no route out and no published port. The restored Forgejo cannot
+     reach a webhook target, a mirror origin, a mail server, a sign-in provider or the live platform's cache.
+   - PostgreSQL gets a throwaway password and the dump (`pg_restore --no-owner --no-acl --exit-on-error`).
+   - Forgejo starts from the clones as the files' owner. Environment overrides point the database, cache, sessions,
+     queues, indexers and storage at the throwaway stack, and turn off mail, cron, mirrors, Actions and SSH.
+   - The overrides are written into the clone's `app.ini` only.
+3. **The check, on the VM**:
+   - started (healthz) and `forgejo doctor check`;
+   - an active local administrator restored;
+   - a throwaway local account signs in (the restored password hashing and secrets work);
+   - every repository of the database answers with its default branch's head and commit count, read from Git;
+   - up to three repositories cloned over HTTP, `git fsck` clean, counts equal;
+   - LFS objects (sha256 and size), release assets and issue attachments downloaded;
+   - SSH host keys present;
+   - one `RECOVERY` line per kind of data.
+
+   Branch-table entries behind Git are counted apart: a push between the dump at 00:15 and the snapshots at 00:30 is
+   expected to be in Git only.
+4. **The live comparison** (`compare`, controller, read-only). Each restored head must exist in the live repository of
+   the same id with the same commit count up to it. A head gone live (the repository deleted, or force-pushed since)
+   is noted; a different count fails.
+5. **Always**: the containers, volumes and network removed from the VM, then the clones and shares removed on TrueNAS.
+   That removal only touches the exercise's own shares and clones, never recursively. If it fails:
+   `make forgejo-restore-cleanup FORGEJO_RESTORE_APPROVED=yes`.
+
+Output names repositories by id, never by name. Record the night, the lines and the times on the work package.
+
+**Not rehearsed**:
+
+- starting from the replica of PostgreSQL's files: the crash-consistent fallback;
+- an image as old as the night: the exercise uses the live app's current images, so Forgejo migrates an older
+  database forward;
+- packages and avatars beyond their presence in the copied data.
+
+## Recovery outline
+
+After the loss of `fast-pool`, `tank` or both:
+
+1. Recreate the lost datasets from the replicas with a local replication back, or a clone and promotion.
+2. Restore the database from the night's dump into the app's PostgreSQL (`pg_restore --no-owner`), or start it from the
+   replica of its files when the dump is older than acceptable.
+3. Start the app.
+
+Run the exercise first: it shows the copies are sufficient before they are needed.
+
+## Open items
+
+- **Encryption at rest** of the copies on `backup-pool`: an encrypted target dataset. The operator's rule asks for
+  client-side encryption of backups. Decision pending.
+- **TASK-073** moves the database to doku-pg: the dump and the PostgreSQL replica then give way to pgBackRest.
+- **A copy outside the NAS chassis** (follow-up 3 of [backup and recovery](../architecture/backup-and-recovery.md)).
