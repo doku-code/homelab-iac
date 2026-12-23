@@ -9,13 +9,13 @@ tags:
 - backup
 - truenas
 editor: markdown
-date: '2026-12-22T00:00:00.000Z'
+date: '2026-12-23T00:00:00.000Z'
 dateCreated: '2026-12-22T00:00:00.000Z'
 ---
 
 # Forgejo backup
 
-> **ID:** GUIDE-forgejo-backup · **Type:** guide · **Status:** current · **Updated:** 2026-12-22 · **Source:** Homelab/homelab-iac · commit [76a14dab8665](https://git.doku-lab.net/Homelab/homelab-iac/src/commit/76a14dab866509d0216a67486c6e7bb7ed23f1eb/docs/guides/forgejo-backup.md) · `docs/guides/forgejo-backup.md` · [on main](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/docs/guides/forgejo-backup.md)
+> **ID:** GUIDE-forgejo-backup · **Type:** guide · **Status:** current · **Updated:** 2026-12-23 · **Source:** Homelab/homelab-iac · commit [a62339d4ed68](https://git.doku-lab.net/Homelab/homelab-iac/src/commit/a62339d4ed683530a77988485f286a3e7873cb4f/docs/guides/forgejo-backup.md) · `docs/guides/forgejo-backup.md` · [on main](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/docs/guides/forgejo-backup.md)
 >
 > **Related:** [Backup and recovery](/docs/architecture/backup-and-recovery) · [Garage](/docs/guides/garage) · [TrueNAS: metrics, alerts, apps and storage as files](/docs/guides/truenas-metrics-alerts-and-apps-as-files) · [TrueNAS 25.10 periodic snapshot and replication tasks](/docs/reference/external/truenas-25-10-periodic-snapshot-and-replication-tasks) · [TASK-073 — Forgejo's database moves from the TrueNAS app's bundled PostgreSQL to the shared cluster](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/tasks/TASK-073-forgejo-s-database-moves-from-the-truenas-app-s-bundled-post.md) · [TASK-070 — Backup and recovery integration: PostgreSQL, Plane, Forgejo, Phase, Authentik, Vaultwarden, NetBox, state](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/tasks/TASK-070-backup-and-recovery-integration-postgresql-plane-forgejo-pha.md)
 
@@ -48,7 +48,9 @@ backup, `oss-archive` included, no live migration) and #743 (80 GiB on `backup-p
   `forgejo.dump.partial` and replaces `forgejo.dump` only after a successful, non-empty run. A failure keeps the
   previous dump and mails its reason. A busy lock or an unavailable pool ends quietly. `scripts/truenas-storage.py
   dump-command forgejo` prints the exact command. It contains no `%`: cron reads an unescaped `%` as a newline, and
-  what TrueNAS writes to the cron file was not read, so the test refuses one. A `.partial` left by a crash (power
+  what TrueNAS writes to the cron file was not read, so the test refuses one. It is 971 characters: TrueNAS refuses a
+  cron command over 1024, so the tool writes each name once and refuses a file whose command would be longer (#797,
+  [storage as files](/docs/guides/truenas-metrics-alerts-and-apps-as-files#storage-as-files)). A `.partial` left by a crash (power
   loss, a killed job) stays until the next run removes it, and the snapshots taken meanwhile hold it. The dataset
   belongs to root, mode 0700, and has no NFS share: the dump holds password hashes and tokens. Its snapshot at 00:45
   keeps each night's file for 14 days.
