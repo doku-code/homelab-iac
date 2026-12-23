@@ -117,15 +117,20 @@ def reader():
         methods = {method for method, _, _, _ in server.seen}
         assert methods == {"GET"}
         assert all(headers["Authorization"] == f"PVEAPIToken={TOKEN}" for _, _, headers, _ in server.seen)
-    # #823: a redirect never carries the token, to another origin (another port) or to the same one; the redirected
-    # request goes out without it (the answer is whatever that server says)
+    # #823: a redirect to another origin (another port) is refused: nothing reaches that server and its answer is never
+    # taken for Proxmox data (review round 1); to the same origin it is followed without the token
     with Server() as endpoint, Server() as elsewhere:
         endpoint.moved_to = elsewhere.url
         client = proxmox_read.ProxmoxReader(endpoint.url, TOKEN)
-        assert client.get("/moved") == {"path": "/api2/json/nodes", "query": {}}
+        try:
+            client.get("/moved")
+            raise AssertionError("a redirect to another origin followed")
+        except urllib.error.URLError as error:
+            assert type(error).__name__ == "RedirectRefused" and "another origin" in str(error), error
         assert [(p, h.get("Authorization")) for _, p, h, _ in endpoint.seen] == [("/api2/json/moved", f"PVEAPIToken={TOKEN}")]
-        assert [p for _, p, _, _ in elsewhere.seen] == ["/api2/json/nodes"], elsewhere.seen
-        assert not any(TOKEN in json.dumps(h) for _, _, h, _ in elsewhere.seen), elsewhere.seen
+        assert elsewhere.seen == [], elsewhere.seen
+        # the rule is http_json's (https to http, another host or port: refused; tests/http-json.py covers them)
+        assert any(type(h).__name__ == "Redirects" and h.policy == "same-origin" for h in client._opener.handlers)
         endpoint.seen.clear()
         endpoint.moved_to = None
         client.get("/moved")

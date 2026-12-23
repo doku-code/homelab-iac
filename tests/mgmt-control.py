@@ -75,6 +75,7 @@ def test_discovery_main(discover, required):
     def fake_urlopen(request, context=None, timeout=None):
         assert context is not None and context.verify_mode != 0, "TLS verification must stay enabled"
         assert request.unredirected_hdrs.get("Authorization") == f"PVEAPIToken={TOKEN}", "the token never follows a redirect (#823)"
+        assert "Authorization" not in request.headers, "never an ordinary header (#823 review)"
         url = urllib.parse.urlparse(request.full_url)
         query = dict(urllib.parse.parse_qsl(url.query))
         api = url.path.split("/api2/json", 1)[1]
@@ -98,7 +99,8 @@ def test_discovery_main(discover, required):
             "--disk-datastore", "local-lvm", "--bridge", "vmbr0"]
     out = io.StringIO()
     with mock.patch.object(sys, "argv", argv), mock.patch.dict(os.environ, {"PROXMOX_VE_API_TOKEN": TOKEN}), \
-            mock.patch("urllib.request.urlopen", fake_urlopen), mock.patch("sys.stdout", out):
+            mock.patch("proxmox_read.ProxmoxReader._open", lambda self, request: fake_urlopen(request, self.context, self.timeout)), \
+            mock.patch("sys.stdout", out):
         assert discover.main() == 0, out.getvalue()
     report = json.loads(out.getvalue())
     assert report["standalone"] and report["missing_privileges"] == {} and report["refused_requests"] == {}
