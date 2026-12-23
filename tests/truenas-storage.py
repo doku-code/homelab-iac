@@ -1427,6 +1427,16 @@ def main():
     assert "truenas_protection_collect_success 0.0" in lines and any(l.startswith("truenas_dataset_quota_bytes") for l in lines)
     assert not any(l.startswith("truenas_replication_") for l in lines)
     Read.call = original
+    # #793: a failure after the snapshot tasks' series were built (here in the replications' loop) serves none of the
+    # protection series: never the tasks without the replications the replica alerts evaluate on.
+    period = exporter.replication_period
+    exporter.replication_period = lambda *arguments: (_ for _ in ()).throw(KeyError("synthetic: replication period"))
+    lines = [line for line in exporter.collect() if not line.startswith("#")]
+    exporter.replication_period = period
+    assert "truenas_protection_collect_success 0.0" in lines and any(l.startswith("truenas_dataset_quota_bytes") for l in lines)
+    assert not any(l.startswith(("truenas_snapshot_task_", "truenas_replication_")) for l in lines), \
+        [l for l in lines if l.startswith(("truenas_snapshot_task_", "truenas_replication_"))][:3]
+    assert "truenas_database_dump_collect_success 1.0" in lines, "the dumps are read apart"
     # A failed run keeps the last success seen; TrueNAS shows only the last run.
     replication_state = {"state": "ERROR", "error": "synthetic", "datetime": {"$date": (hour + 3720) * 1000}}
     lines = [line for line in exporter.collect() if not line.startswith("#")]

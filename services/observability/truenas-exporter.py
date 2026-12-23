@@ -316,6 +316,15 @@ def collect():
             inside = ",".join(f'{key}="{label(item)}"' for key, item in labels.items())
             lines.append(f"{name}{{{inside}}} {float(value)}" if inside else f"{name} {float(value)}")
 
+    def staged(part, *arguments):
+        """Runs part(session, metric, ...) with its series held back: they are served only when it finishes (#793). A
+        failure partway would otherwise serve the snapshot tasks' series without the replications', and the replica
+        alerts would evaluate on half a picture."""
+        held = []
+        part(session, lambda *series: held.append(series), *arguments)
+        for series in held:
+            metric(*series)
+
     session = connect()
     try:
         info = session.call("system.info")
@@ -359,14 +368,14 @@ def collect():
                [({"app": a["name"]}, bool(a.get("upgrade_available"))) for a in apps])
         # Isolated (#720): a call TrueNAS answers differently than documented costs these series only, never the rest.
         try:
-            protection(session, metric, [d["id"] for d in everything])
+            staged(protection, [d["id"] for d in everything])
             protected = 1
         except Exception as error:  # noqa: BLE001 - reported in a metric and the log, the other series still served
             print(f"snapshot and replication state failed: {type(error).__name__}: {error}", flush=True)
             protected = 0
         metric("truenas_protection_collect_success", "1 when the snapshot tasks and replications were read.", [({}, protected)])
         try:  # isolated the same way (#761): the dumps' files are read apart from the replications
-            dumps(session, metric)
+            staged(dumps)
             dumped = 1
         except Exception as error:  # noqa: BLE001 - reported in a metric and the log, the other series still served
             print(f"database dumps failed: {type(error).__name__}: {error}", flush=True)

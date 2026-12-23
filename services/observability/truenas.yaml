@@ -92,7 +92,7 @@ spec:
       # application does not prune, so hashed names would pile up), and a changed ConfigMap alone does not restart the
       # pod: this annotation does. tests/observability.py fails until it is the script's
       # (sha256sum services/observability/truenas-exporter.py).
-      annotations: {doku-lab.net/truenas-exporter-sha256: "714844df67893ab6809bb75d43997b481263e82b33d6858aabadfb7805fa501e"}
+      annotations: {doku-lab.net/truenas-exporter-sha256: "920a26b5b4da8ee560039407b56221df4640030b71efdc32e39f2ee26a516979"}
     spec:
       securityContext: {runAsNonRoot: true, runAsUser: 65534, seccompProfile: {type: RuntimeDefault}}
       # Node preference (services/scheduling/placement.yaml): compute first, then any node but the buffer.
