@@ -313,6 +313,12 @@ class FakeVM:
         self.lfs_body = self.lfs
         self.doctor = 0
         self.keys = "/var/lib/gitea/ssh/gitea.rsa\n/var/lib/gitea/ssh/gitea.ed25519\n/var/lib/gitea/custom/notes.rsa\n"
+        # The repositories' clone as find lists it: both rows' repositories (lower-cased, under a repository root in the
+        # mount) and the first one's wiki.
+        self.repos = ("/var/lib/gitea/git/repositories/secret-owner/private-repo.git\n"
+                      "/var/lib/gitea/git/repositories/secret-owner/private-repo.wiki.git\n"
+                      "/var/lib/gitea/git/repositories/dev/empty-one.git\n")
+        self.repos_code = 0
 
     def run(self, argv, input_=None, check=True, timeout=600):
         self.commands.append(argv)
@@ -323,6 +329,9 @@ class FakeVM:
             code = self.doctor
         elif argv[:2] == ["git", "-C"] and argv[3] == "rev-list":
             out = "7\n"
+        elif argv[:4] == ["docker", "exec", "forgejo-restore", "find"] and "*.git" in argv:
+            assert argv == restore.repository_search("forgejo-restore", INVENTORY), argv
+            out, code = self.repos, self.repos_code
         elif argv[:4] == ["docker", "exec", "forgejo-restore", "find"]:
             assert argv == restore.host_key_search("forgejo-restore", INVENTORY), argv
             out = self.keys
@@ -389,7 +398,9 @@ def test_check():
                  "PASS LFS: 1 objects downloaded, sha256 and size equal", "PASS release assets: 1 downloaded, sizes equal",
                  "PASS issue attachments: none in the database", "PASS SSH host keys in the restored data: 2",
                  "NOTE 1 branch table entries behind Git", "RECOVERY repositories (Git): restored", "RECOVERY database (dump): restored",
-                 "RECOVERY LFS objects: restored", "RECOVERY SSH host keys: restored"):
+                 "RECOVERY LFS objects: restored", "RECOVERY SSH host keys: restored",
+                 "PASS database and repositories on disk agree: 2 rows, 2 repositories and 1 wikis on disk",
+                 "RECOVERY database and files of the night (repositories both ways; LFS objects and attachments: the sampled ones): restored"):
         assert line in out, (line, out)
     assert results == {"repositories": [{"id": 11, "head": "e" * 40, "count": 7}, {"id": 12, "head": None, "count": None}]}
     for secret in ("secret-owner", "private-repo", "empty-one"):
@@ -399,6 +410,30 @@ def test_check():
     clone = next(c for c in vm.commands if "clone" in c)
     assert clone[2].startswith("http.extraHeader=Authorization: Basic ") and "@" not in clone[-2].split("//", 1)[1].split("/")[0], \
         "the password is a header, not in the URL"
+    # #819, the dump against the repositories' copy: a row whose repository is missing (by id), a repository without a
+    # row (counted, never named), an orphan wiki, a listing that fails; each FAIL, exit 1, the RECOVERY line FAILED.
+    for repos, code, expected in (
+            ("/var/lib/gitea/git/repositories/secret-owner/private-repo.git\n", 0,
+             "FAIL database and repositories on disk agree: 2 rows, 1 repositories and 0 wikis on disk; rows without their repository: #12"),
+            (vm.repos + "/var/lib/gitea/git/repositories/someone/other-secret.git\n", 0,
+             "on disk without a row (created after the dump at 00:15?)"),
+            (vm.repos + "/var/lib/gitea/git/repositories/someone/lost.wiki.git\n", 0, "1 repositories on disk without a row"),
+            (vm.repos.upper(), 0, "PASS database and repositories on disk agree: 2 rows, 2 repositories and 1 wikis on disk"),
+            ("", 1, "FAIL database and repositories on disk: the repositories' clone could not be listed (exit 1)")):
+        broken = FakeVM()
+        broken.repos, broken.repos_code = repos, code
+        got, out, _ = checked(broken)
+        assert expected in out, (expected, out)
+        if expected.startswith("PASS"):
+            assert got == 0, out
+            continue
+        assert got == 1 and "RECOVERY database and files of the night (repositories both ways; LFS objects and attachments: the sampled ones): FAILED" in out, out
+        assert "other-secret" not in out and "someone" not in out and "lost" not in out, "a directory without a row is counted, not named"
+        assert "RECOVERY repositories (Git): restored" in out, "the consistency has its own line"
+    argv = restore.repository_search("forgejo-restore", INVENTORY)
+    assert argv == ["docker", "exec", "forgejo-restore", "find", "/var/lib/gitea/git", "-mindepth", "2", "-maxdepth", "4",
+                    "-type", "d", "-name", "*.git", "-prune", "-print"], "<root>/<owner>/<name>.git, the root the mount or in it; read only"
+    refused(restore.repository_search, "x", {"mounts": INVENTORY["mounts"][:2]}, expected="no mount of the repositories' clone")
     # A corrupted LFS object and a failing doctor: FAIL lines, exit 1, the RECOVERY line says so.
     vm = FakeVM()
     vm.lfs_body = b"tampered"
@@ -494,9 +529,11 @@ def test_playbook_and_make():
 
     makefile = (ROOT / "Makefile").read_text()
     recipe = makefile.split("\nforgejo-restore-exercise:", 1)[1].split("\n\n", 1)[0]
-    first, second = recipe.strip().splitlines()[:2]
+    first, compare, second = recipe.strip().splitlines()[:3]
     assert first.strip() == "$(if $(FORGEJO_RESTORE_NIGHT_BAD),$(error FORGEJO_RESTORE_DATE is a night, YYYY-MM-DD))", first
-    assert second.strip().startswith('@test "$(FORGEJO_RESTORE_APPROVED)" = yes'), "approval first, after Make's own check"
+    assert compare.strip().startswith("$(if $(FORGEJO_RESTORE_COMPARE_BAD),$(error FORGEJO_RESTORE_COMPARE is yes"), compare
+    assert second.strip().startswith('@test "$(FORGEJO_RESTORE_APPROVED)" = yes'), "approval first, after Make's own checks"
+    assert "unexport FORGEJO_RESTORE_DATE FORGEJO_RESTORE_COMPARE" in makefile and "$(FORGEJO_RESTORE_COMPARE)" not in recipe
     assert "unexport FORGEJO_RESTORE_DATE" in makefile and "FORGEJO_RESTORE_DATE='$(FORGEJO_RESTORE_NIGHT)'" in recipe
     assert "$(FORGEJO_RESTORE_DATE)" not in recipe, "never expanded: read with $(value) only"
     # Make refuses a value that is not a night before any line runs (dry run: nothing executed either way).
@@ -505,7 +542,7 @@ def test_playbook_and_make():
                             capture_output=True, text=True, timeout=120)
         assert result.returncode == 2 and "FORGEJO_RESTORE_DATE is a night" in result.stderr, (bad, result.stderr)
         assert "EXPANDED" not in result.stdout + result.stderr and "injected" not in result.stdout, bad
-    assert "lab-disp-0[1-4]" in recipe and "TRUENAS_API_KEY FORGEJO_TOKEN" in recipe
+    assert "lab-disp-0[1-4]" in recipe and "TRUENAS_API_KEY $(if $(filter no,$(FORGEJO_RESTORE_COMPARE_VALUE)),,FORGEJO_TOKEN)" in recipe
     assert recipe.index("$(FORGEJO_RESTORE) preflight") < recipe.index("trap cleanup EXIT") < recipe.index("prepare"), \
         "leftovers refused before the cleanup is armed, the cleanup armed before anything is created"
     assert "forgejo_restore_stop=true" in recipe and "$(FORGEJO_RESTORE) cleanup" in recipe and '$(FORGEJO_RESTORE) compare "$$res"' in recipe
@@ -522,6 +559,71 @@ def test_playbook_and_make():
     assert 'request("GET"' in live and not re.search(r'"(POST|PUT|PATCH|DELETE)"', source), "the live Forgejo is only read"
 
 
+def test_without_comparison():
+    """#819: FORGEJO_RESTORE_COMPARE=no runs steps 1 and 2 and the removal without FORGEJO_TOKEN; its last line is
+    "PASS without comparison ... not a full pass", never PASS alone; both passes exit 0, a failure 2 (make). Without the
+    variable the token is still required. The recipe runs for real in a copy of the Makefile, the script and
+    ansible-playbook replaced by stand-ins that log their calls."""
+    with tempfile.TemporaryDirectory() as directory:
+        box = Path(directory)
+        for name in ("Makefile", "services/windmill/targets.mk", "services/openproject/values.yaml"):
+            (box / name).parent.mkdir(parents=True, exist_ok=True)
+            (box / name).write_text((ROOT / name).read_text())
+        (box / ".local/disposable/lab-disp-02").mkdir(parents=True)
+        (box / ".local/disposable/lab-disp-02/inventory.json").write_text("{}")
+        log = box / "calls.log"
+        for name, word in (("restore", "restore"), ("ansible", "ansible")):
+            stand_in = box / name
+            stand_in.write_text(f'#!/bin/bash\necho "{word} $*" >> "{log}"\n'
+                                f'case "$*" in *"$FAKE_FAIL"*) exit 1;; esac\n'
+                                '[ "$1" = prepare ] && echo "{}" > "$3"\nexit 0\n')   # prepare writes its inventory
+            stand_in.chmod(0o755)
+
+        def make(*variables, token=False, fail="", dry=False):
+            log.write_text("")
+            env = {k: v for k, v in __import__("os").environ.items() if k not in ("FORGEJO_TOKEN", "FORGEJO_RESTORE_COMPARE", "MAKEFLAGS")}
+            env.update(TRUENAS_API_KEY="placeholder", FAKE_FAIL=fail or "never-matches", **({"FORGEJO_TOKEN": "placeholder"} if token else {}))
+            result = reaper.run(["make", "-s", *(["-n"] if dry else []), "-C", str(box), "forgejo-restore-exercise",
+                                 "FORGEJO_RESTORE_APPROVED=yes", "DISPOSABLE_NAME=lab-disp-02", f"FORGEJO_RESTORE={box / 'restore'}",
+                                 f"ANSIBLE={box / 'ansible'}", *variables], capture_output=True, text=True, timeout=120, env=env)
+            return result.returncode, result.stdout.splitlines(), result.stderr, log.read_text().splitlines()
+
+        def passes(lines):
+            return [line for line in lines if re.match(r"forgejo-restore: PASS\b", line)]
+
+        # Without the token: the three steps' first two, the removal, the honest last line, exit 0.
+        code, out, err, calls = make("FORGEJO_RESTORE_COMPARE=no")
+        assert code == 0, (out, err)
+        assert out[-1].startswith("forgejo-restore: PASS without comparison: ") and "not a full pass" in out[-1], out
+        assert passes(out) == [out[-1]], "one outcome line, the last"
+        assert "forgejo-restore: 3/3 NOT RUN: the restored heads were not compared with the live Forgejo (FORGEJO_RESTORE_COMPARE=no)" in out
+        assert [c.split()[1] for c in calls if c.startswith("restore")] == ["preflight", "prepare", "cleanup"], calls
+        assert len([c for c in calls if c.startswith("ansible")]) == 2 and calls[-2].endswith("-e forgejo_restore_stop=true"), calls
+        # The default still needs the token and refuses before anything runs.
+        code, out, err, calls = make()
+        assert code == 2 and "Set FORGEJO_TOKEN" in err and "FORGEJO_RESTORE_COMPARE=no runs without FORGEJO_TOKEN" in err and not calls, err
+        code, out, err, calls = make("FORGEJO_RESTORE_COMPARE=yes")
+        assert code == 2 and "Set FORGEJO_TOKEN" in err and not calls, err
+        # With it: the comparison runs and the last line is the full pass.
+        code, out, err, calls = make(token=True)
+        assert code == 0 and out[-1].startswith("forgejo-restore: PASS (record") and passes(out) == [out[-1]], (out, err)
+        assert [c.split()[1] for c in calls if c.startswith("restore")] == ["preflight", "prepare", "compare", "cleanup"], calls
+        assert "without comparison" not in "\n".join(out)
+        # A failure, in step 2 or in the removal after a passing run: exit 2, no PASS line at all.
+        code, out, err, calls = make("FORGEJO_RESTORE_COMPARE=no", fail="forgejo_restore_results=")
+        assert code == 2 and not passes(out) and "3/3" not in "\n".join(out), (out, err)
+        assert any(c == "restore cleanup" for c in calls), "the removal runs after a failure"
+        code, out, err, calls = make("FORGEJO_RESTORE_COMPARE=no", fail="cleanup")
+        assert code == 2 and not passes(out) and "make forgejo-restore-cleanup" in err, (out, err)
+        code, out, err, calls = make(token=True, fail="compare")
+        assert code == 2 and not passes(out), (out, err)
+        # Anything but yes or no is refused by Make before any line runs, and never expanded.
+        for bad in ("maybe", "", "yes no", "no;echo injected", "$(info EXPANDED)", "NO"):
+            code, out, err, calls = make(f"FORGEJO_RESTORE_COMPARE={bad}", dry=True)
+            assert code == 2 and "FORGEJO_RESTORE_COMPARE is yes" in err and not calls, (bad, err)
+            assert "EXPANDED" not in "\n".join(out) + err and "injected" not in "\n".join(out), bad
+
+
 def main():
     test_storage_file()
     test_guard()
@@ -531,11 +633,13 @@ def main():
     test_check()
     test_app_ini()
     test_playbook_and_make()
+    test_without_comparison()
     print("PASS: Forgejo's restore exercise (#761): one night's copies cloned (the dump's clone alone given to uid 568), "
           "exported to one disposable address, leftovers and an unmappable app refused; cleanup removes only the "
           "exercise's shares and clones, never recursively; the check's lines and RECOVERY lines, ids, heads and counts "
           "only; the live comparison read-only; an internal network, throwaway secrets, always removed; the Make targets "
-          "approval-gated and always cleaning up")
+          "approval-gated and always cleaning up; the dump and the repositories' copy compared both ways, and without the "
+          "comparison token only with FORGEJO_RESTORE_COMPARE=no, never a full pass (#819)")
 
 
 if __name__ == "__main__":

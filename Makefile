@@ -2,8 +2,11 @@ SHELL := /bin/bash
 # openproject-wait's AFTER and STALLED_SEEN never reach a child's environment: Make expands an exported command-line
 # variable when it builds one (any $(shell) or recipe), so a `$(...)` in them would run before the recipe refuses it.
 unexport AFTER STALLED_SEEN
-# FORGEJO_RESTORE_DATE likewise (forgejo-restore-exercise reads it with $(value) and checks it here, in Make).
-unexport FORGEJO_RESTORE_DATE
+# FORGEJO_RESTORE_DATE and FORGEJO_RESTORE_COMPARE likewise (forgejo-restore-exercise reads them with $(value) and
+# checks them here, in Make). The default comes first: unexport defines a variable it does not know, empty, and a later
+# ?= would then keep that.
+FORGEJO_RESTORE_COMPARE ?= yes
+unexport FORGEJO_RESTORE_DATE FORGEJO_RESTORE_COMPARE
 # `make` without a target only lists the entrypoints: setup-controller recreates .venv (--clear) and must be asked for.
 .DEFAULT_GOAL := help
 
@@ -2542,23 +2545,32 @@ forgejo-backup-check:
 #      assets, issue attachments, SSH host keys; RECOVERY lines);
 #   3. scripts/forgejo-restore.py compare: the restored heads against the live Forgejo (FORGEJO_TOKEN, GET only);
 #   always, pass or fail: the throwaway Forgejo removed from the VM, the NFS shares and clones removed (only the
-#   exercise's: scripts/forgejo-restore.py cleanup), the inventories deleted; a failure exits 1 after that.
+#   exercise's: scripts/forgejo-restore.py cleanup), the inventories deleted; a failure exits 1 after that. The last
+#   line is the outcome, printed only once the removal succeeded too.
 #   FORGEJO_TOKEN (compare, read:repository) comes from the store path /forgejo-backup, as for make forgejo-inventory.
+#   FORGEJO_RESTORE_COMPARE=no (#819; default yes): steps 1 and 2 and the removal without FORGEJO_TOKEN, step 3 not run;
+#   the last line is then "PASS without comparison: … not a full pass", never PASS alone. Both passes exit 0, a failure
+#   non-zero (make: 2); the last line tells the two passes apart. Checked in Make (yes or no) like the night.
 #   FORGEJO_RESTORE_DATE is read unexpanded ($(value)), checked in Make (YYYY-MM-DD, digits only) before any recipe
 #   line runs, and only then written into the shell line; it never reaches a child's environment (unexport, top).
 #   scripts/secrets.py run /truenas /forgejo-backup -- make forgejo-restore-exercise FORGEJO_RESTORE_APPROVED=yes \
 #     DISPOSABLE_NAME=lab-disp-0N [FORGEJO_RESTORE_DATE=YYYY-MM-DD]
+#   scripts/secrets.py run /truenas -- make forgejo-restore-exercise FORGEJO_RESTORE_APPROVED=yes \
+#     DISPOSABLE_NAME=lab-disp-0N FORGEJO_RESTORE_COMPARE=no [FORGEJO_RESTORE_DATE=YYYY-MM-DD]
 FORGEJO_RESTORE := $(VENV)/bin/python scripts/forgejo-restore.py
 FORGEJO_RESTORE_DATE ?=
 FORGEJO_DIGITS_TO_D = $(subst 0,d,$(subst 1,d,$(subst 2,d,$(subst 3,d,$(subst 4,d,$(subst 5,d,$(subst 6,d,$(subst 7,d,$(subst 8,d,$(subst 9,d,$(1)))))))))))
 FORGEJO_RESTORE_NIGHT = $(value FORGEJO_RESTORE_DATE)
 FORGEJO_RESTORE_NIGHT_BAD = $(and $(FORGEJO_RESTORE_NIGHT),$(or $(findstring d,$(FORGEJO_RESTORE_NIGHT)),$(word 2,$(FORGEJO_RESTORE_NIGHT)),$(filter-out dddd-dd-dd,$(call FORGEJO_DIGITS_TO_D,$(FORGEJO_RESTORE_NIGHT)))))
+FORGEJO_RESTORE_COMPARE_VALUE = $(value FORGEJO_RESTORE_COMPARE)
+FORGEJO_RESTORE_COMPARE_BAD = $(if $(filter yes no,$(FORGEJO_RESTORE_COMPARE_VALUE)),$(word 2,$(FORGEJO_RESTORE_COMPARE_VALUE)),bad)
 forgejo-restore-exercise:
 	$(if $(FORGEJO_RESTORE_NIGHT_BAD),$(error FORGEJO_RESTORE_DATE is a night, YYYY-MM-DD))
+	$(if $(FORGEJO_RESTORE_COMPARE_BAD),$(error FORGEJO_RESTORE_COMPARE is yes (the default: the live comparison, FORGEJO_TOKEN required) or no (steps 1 and 2 only, never a full pass)))
 	@test "$(FORGEJO_RESTORE_APPROVED)" = yes || (echo "Approve the restore exercise (clones of one night's copies under backup-pool/forgejo-restore, exported to $(DISPOSABLE_NAME) only, a throwaway Forgejo there) with FORGEJO_RESTORE_APPROVED=yes" >&2; exit 1)
 	@case "$(DISPOSABLE_NAME)" in lab-disp-0[1-4]) ;; *) echo "DISPOSABLE_NAME is the disposable VM the throwaway Forgejo runs in: lab-disp-01..04 (make disposable-vm-up)" >&2; exit 1;; esac
 	@test -f ".local/disposable/$(DISPOSABLE_NAME)/inventory.json" || { echo "No .local/disposable/$(DISPOSABLE_NAME)/inventory.json: make disposable-vm-up first" >&2; exit 1; }
-	@for v in TRUENAS_API_KEY FORGEJO_TOKEN; do test -n "$${!v:-}" || { echo "Set $$v in the environment (store paths /truenas and /forgejo-backup, through scripts/secrets.py run)" >&2; exit 1; }; done
+	@for v in TRUENAS_API_KEY $(if $(filter no,$(FORGEJO_RESTORE_COMPARE_VALUE)),,FORGEJO_TOKEN); do test -n "$${!v:-}" || { echo "Set $$v in the environment (store paths /truenas, and /forgejo-backup for the comparison, through scripts/secrets.py run; FORGEJO_RESTORE_COMPARE=no runs without FORGEJO_TOKEN, never a full pass)" >&2; exit 1; }; done
 	@if [ ! -x "$(ANSIBLE)" ]; then $(MAKE) setup-controller; fi
 	@$(FORGEJO_RESTORE) preflight
 	@set -euo pipefail; umask 077; dir="$(CURDIR)/.local/forgejo-restore"; mkdir -p "$$dir"; stamp="$$(date -u +%Y%m%dT%H%M%SZ)"; \
@@ -2568,15 +2580,21 @@ forgejo-restore-exercise:
 	    if [ -f "$$inv" ]; then vm -e forgejo_restore_stop=true >/dev/null && echo "forgejo-restore: the throwaway Forgejo is gone from $(DISPOSABLE_NAME)" \
 	      || { echo "forgejo-restore: removing the throwaway Forgejo from $(DISPOSABLE_NAME) failed: make disposable-vm-down DISPOSABLE_NAME=$(DISPOSABLE_NAME)" >&2; rc=1; }; fi; \
 	    if ! $(FORGEJO_RESTORE) cleanup; then echo "forgejo-restore: not everything was removed (above): make forgejo-restore-cleanup FORGEJO_RESTORE_APPROVED=yes" >&2; rc=1; fi; \
-	    rm -f "$$inv" "$$res"; echo "forgejo-restore: total $$(( $$(date +%s) - start )) s"; exit $$rc; }; \
-	  trap cleanup EXIT; \
+	    rm -f "$$inv" "$$res"; echo "forgejo-restore: total $$(( $$(date +%s) - start )) s"; \
+	    if [ "$$rc" = 0 ] && [ -n "$$outcome" ]; then echo "forgejo-restore: $$outcome"; fi; exit $$rc; }; \
+	  outcome=""; trap cleanup EXIT; \
 	  echo "forgejo-restore: 1/3 clones of one night's copies, exported to $(DISPOSABLE_NAME) ($$addr) only"; \
 	  FORGEJO_RESTORE_DATE='$(FORGEJO_RESTORE_NIGHT)' $(FORGEJO_RESTORE) prepare "$$addr" "$$inv"; \
 	  echo "forgejo-restore: 2/3 the throwaway Forgejo on $(DISPOSABLE_NAME) and its check"; \
 	  vm -e forgejo_restore_inventory="$$inv" -e forgejo_restore_results="$$res"; \
-	  echo "forgejo-restore: 3/3 the restored heads against the live Forgejo (read-only)"; \
-	  $(FORGEJO_RESTORE) compare "$$res"; \
-	  echo "forgejo-restore: PASS (record the lines above, the night and the times on the work package)"
+	  if [ "$(FORGEJO_RESTORE_COMPARE_VALUE)" = no ]; then \
+	    echo "forgejo-restore: 3/3 NOT RUN: the restored heads were not compared with the live Forgejo (FORGEJO_RESTORE_COMPARE=no)"; \
+	    outcome="PASS without comparison: steps 1 and 2 passed, step 3 (the live comparison) not run; not a full pass (record the lines above, the night and the times on the work package)"; \
+	  else \
+	    echo "forgejo-restore: 3/3 the restored heads against the live Forgejo (read-only)"; \
+	    $(FORGEJO_RESTORE) compare "$$res"; \
+	    outcome="PASS (record the lines above, the night and the times on the work package)"; \
+	  fi
 
 # The way out when the exercise could not remove its clones or shares: the same removal, nothing else.
 #   scripts/secrets.py run /truenas -- make forgejo-restore-cleanup FORGEJO_RESTORE_APPROVED=yes

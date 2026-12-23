@@ -41,7 +41,10 @@ repository of the database answers with its default branch's head and commit cou
 is compared and a difference is reported apart: a push between the dump at 00:15 and the snapshots at 00:30 is in
 Git only); up to SAMPLES repositories cloned over HTTP and checked with git fsck, their counts equal; a sample of LFS
 objects (sha256 and size), of release assets and of issue attachments downloaded (size); SSH host keys present in the
-data. Then one RECOVERY line per kind of data. No name of a repository or account is printed: repositories by id.
+data; the database and the repositories' copy of the same night agree both ways (#819: every repository row, and its
+wiki, has its bare repository in the repositories' clone, and every bare repository there has its row). Then one
+RECOVERY line per kind of data, and one for the consistency of the dump with the file copies. No name of a repository
+or account is printed: repositories by id, directories without a row only counted.
 """
 import base64
 import datetime
@@ -448,10 +451,43 @@ def check(inventory, results_path, names=("forgejo-restore", "forgejo-restore-db
             if status != 200 or len(body) != int(size):
                 bad.append(uuid[:8])
         report(not bad, f"{label}: {len(found)} downloaded, sizes equal" if found else f"{label}: none in the database")
+    consistency(app, inventory, rows, report)
     found = run(host_key_search(app, inventory), check=False).stdout.splitlines()
     keys = [p for p in found if "/ssh/" in p or os.path.basename(p).startswith("ssh_host_")]
     report(bool(keys), f"SSH host keys in the restored data: {len(keys)}")
     return finish(lines, failed, results_path, repositories)
+
+
+def repository_search(app, inventory):
+    """The find in the container over the repositories' clone (its destinations): every bare repository directory
+    (`*.git`, not descended into), at the depth of <root>/<owner>/<name>.git whether the repository root is the mount
+    or a directory in it."""
+    repos = sorted({m["destination"] for m in inventory["mounts"] if m["clone"] == "repos"})
+    if not repos:
+        raise Refused("no mount of the repositories' clone: nowhere to compare the database with")
+    return ["docker", "exec", app, "find", *repos, "-mindepth", "2", "-maxdepth", "4", "-type", "d", "-name", "*.git",
+            "-prune", "-print"]
+
+
+def consistency(app, inventory, rows, report):
+    """The dump against the repositories' copy of the same night, both ways (#819). Forgejo keeps a repository at
+    <root>/<owner>/<name>.git and its wiki at <name>.wiki.git, both lower-cased. A row without its directory is a
+    repository the restored database points at and the copy lacks; a directory without a row is one the copy holds and
+    the database does not know (also a repository created between the dump at 00:15 and the snapshots at 00:30, which
+    the line names as a possible cause)."""
+    listed = run(repository_search(app, inventory), check=False)
+    if listed.returncode != 0:
+        report(False, f"database and repositories on disk: the repositories' clone could not be listed (exit {listed.returncode})")
+        return
+    on_disk = {"/".join(path.rstrip("/").split("/")[-2:]).lower() for path in listed.stdout.splitlines() if path.strip()}
+    expected = {f"{owner.lower()}/{name.lower()}.git": int(rid) for rid, owner, name, *_ in rows}
+    missing = sorted(rid for key, rid in expected.items() if key not in on_disk)
+    wikis = {key for key in on_disk - set(expected) if key.endswith(".wiki.git") and key[:-len(".wiki.git")] + ".git" in expected}
+    unknown = on_disk - set(expected) - wikis
+    report(not missing and not unknown,
+           f"database and repositories on disk agree: {len(expected)} rows, {len(on_disk) - len(wikis)} repositories and "
+           f"{len(wikis)} wikis on disk" + (f"; rows without their repository: {', '.join(f'#{r}' for r in missing[:20])}" if missing else "")
+           + (f"; {len(unknown)} repositories on disk without a row (created after the dump at 00:15?)" if unknown else ""))
 
 
 def host_key_search(app, inventory):
@@ -480,7 +516,9 @@ def finish(lines, failed, results_path, repositories):
              ("database (dump)", "started", "doctor"),
              ("accounts and sign-in", "local administrator", "signs in"),
              ("LFS objects", "LFS:",), ("release assets", "release assets"), ("issue attachments", "issue attachments"),
-             ("SSH host keys", "SSH host keys"))
+             ("SSH host keys", "SSH host keys"),
+             ("database and files of the night (repositories both ways; LFS objects and attachments: the sampled ones)",
+              "repositories on disk", "LFS:", "release assets", "issue attachments"))
     for kind, *needles in kinds:
         relevant = [l for l in lines if any(n in l for n in needles)]
         state = "restored" if relevant and all(l.startswith("PASS") for l in relevant) else "NOT shown" if not relevant else "FAILED"
