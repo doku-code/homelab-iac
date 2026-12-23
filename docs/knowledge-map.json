@@ -4107,7 +4107,8 @@
           "ADR-012",
           "ADR-004",
           "ARCH-data-services",
-          "GUIDE-postgresql-backups"
+          "GUIDE-postgresql-backups",
+          "GUIDE-forgejo-backup"
         ],
         "related_decisions": [
           "ADR-024",
@@ -4133,6 +4134,10 @@
       "backrefs": [
         {
           "from": "ARCH-kiosk-display",
+          "field": "related"
+        },
+        {
+          "from": "GUIDE-forgejo-backup",
           "field": "related"
         },
         {
@@ -6501,6 +6506,89 @@
       ]
     },
     {
+      "id": "GUIDE-forgejo-backup",
+      "title": "Forgejo backup: copies on backup-pool, the database dump and the restore exercise",
+      "summary": "What of Forgejo is copied to backup-pool and how (three replications, a daily pg_dump), its budget and alerts, the inventory, and make forgejo-restore-exercise",
+      "importance": 3,
+      "lifecycle": "active",
+      "topics": [
+        "forgejo",
+        "backup",
+        "replication",
+        "pg_dump",
+        "restore-exercise",
+        "truenas"
+      ],
+      "applies_to": [],
+      "source_paths": [
+        "services/truenas/storage.yaml",
+        "scripts/truenas-storage.py",
+        "scripts/forgejo-inventory.py",
+        "scripts/forgejo-restore.py",
+        "ansible/playbooks/restore-exercise-forgejo.yml",
+        "services/observability/truenas-exporter.py",
+        "services/observability/alerts.yml",
+        "tests/truenas-storage.py",
+        "tests/forgejo-inventory.py",
+        "tests/forgejo-restore.py"
+      ],
+      "last_verified": null,
+      "review_after": null,
+      "type": "guide",
+      "status": "current",
+      "path": "docs/guides/forgejo-backup.md",
+      "tags": [
+        "guide",
+        "forgejo",
+        "backup",
+        "truenas"
+      ],
+      "component": null,
+      "technology": null,
+      "priority": null,
+      "milestone": null,
+      "source": null,
+      "version": null,
+      "headings": [
+        "Forgejo backup",
+        "What is copied",
+        "Budget and alerts",
+        "Inventory",
+        "Applying",
+        "Restore exercise",
+        "Recovery outline",
+        "Open items"
+      ],
+      "relations": {
+        "related": [
+          "ARCH-backup-and-recovery",
+          "GUIDE-garage",
+          "GUIDE-truenas-metrics-alerts-and-apps-as-files",
+          "REF-truenas-25-10-periodic-snapshot-and-replication-tasks",
+          "TASK-073",
+          "TASK-070"
+        ],
+        "source_paths": [
+          "services/truenas/storage.yaml",
+          "scripts/truenas-storage.py",
+          "scripts/forgejo-inventory.py",
+          "scripts/forgejo-restore.py",
+          "ansible/playbooks/restore-exercise-forgejo.yml",
+          "services/observability/truenas-exporter.py",
+          "services/observability/alerts.yml",
+          "tests/truenas-storage.py",
+          "tests/forgejo-inventory.py",
+          "tests/forgejo-restore.py"
+        ]
+      },
+      "backrefs": [
+        {
+          "from": "ARCH-backup-and-recovery",
+          "field": "related"
+        }
+      ]
+    },
+    {
       "id": "GUIDE-garage",
       "title": "Garage",
       "summary": "The central S3 service on TrueNAS: administration interface behind Authentik, deployment, consumers, ZFS snapshots and replica, restore exercise, recovery, addressing style",
@@ -6620,6 +6708,10 @@
         ]
       },
       "backrefs": [
+        {
+          "from": "GUIDE-forgejo-backup",
+          "field": "related"
+        },
         {
           "from": "GUIDE-openproject",
           "field": "related"
@@ -10019,6 +10111,10 @@
         ]
       },
       "backrefs": [
+        {
+          "from": "GUIDE-forgejo-backup",
+          "field": "related"
+        },
         {
           "from": "GUIDE-garage",
           "field": "related"
@@ -16649,6 +16745,10 @@
       },
       "backrefs": [
         {
+          "from": "GUIDE-forgejo-backup",
+          "field": "related"
+        },
+        {
           "from": "GUIDE-garage",
           "field": "related"
         }
@@ -22198,6 +22298,10 @@
           "field": "related"
         },
         {
+          "from": "GUIDE-forgejo-backup",
+          "field": "related"
+        },
+        {
           "from": "GUIDE-garage",
           "field": "related"
         },
@@ -22456,6 +22560,10 @@
         },
         {
           "from": "ARCH-backup-and-recovery",
+          "field": "related"
+        },
+        {
+          "from": "GUIDE-forgejo-backup",
           "field": "related"
         },
         {
@@ -26502,6 +26610,7 @@
       "GUIDE-disposable-vm",
       "GUIDE-engineering-orchestration",
       "GUIDE-firewall-log-pipeline",
+      "GUIDE-forgejo-backup",
       "GUIDE-garage",
       "GUIDE-handoff",
       "GUIDE-home",
@@ -26905,6 +27014,7 @@
       "ADR-012",
       "ADR-024",
       "ARCH-backup-and-recovery",
+      "GUIDE-forgejo-backup",
       "GUIDE-postgresql-backups",
       "GUIDE-proxmox-backup-server-on-truenas-install-configure-register",
       "M023",
@@ -27201,6 +27311,7 @@
       "ADR-029",
       "ARCH-dokulab-program",
       "GUIDE-ci-runners-the-pool-the-publication-process-rebuild-and-capa",
+      "GUIDE-forgejo-backup",
       "GUIDE-map-ci-cd",
       "GUIDE-wiki",
       "REF-forgejo-17-0-1-which-workflow-files-actions-reads",
@@ -27274,6 +27385,7 @@
       "GUIDE-disposable-vm",
       "GUIDE-engineering-orchestration",
       "GUIDE-firewall-log-pipeline",
+      "GUIDE-forgejo-backup",
       "GUIDE-garage",
       "GUIDE-handoff",
       "GUIDE-home-assistant-the-vm-first-sign-in-devices-backups-and-rest",
@@ -28280,6 +28392,7 @@
     "truenas": [
       "ADR-012",
       "ADR-024",
+      "GUIDE-forgejo-backup",
       "GUIDE-garage",
       "GUIDE-proxmox-backup-server-on-truenas-install-configure-register",
       "GUIDE-proxmox-installation-media",

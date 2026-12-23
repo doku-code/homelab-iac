@@ -180,6 +180,31 @@ def replication_period(replication, tasks):
 GUARD_TAG = "homelab-iac-guard"   # scripts/truenas-storage.py: the replica guard's ZFS hold (tests compare the two)
 
 
+DUMP_PREFIX = "homelab-iac database dump: "   # scripts/truenas-storage.py: a dump's cron job, "<name> -> <target>"
+
+
+def dumps(session, metric):
+    """The database dumps (#761), found by their cron jobs (scripts/truenas-storage.py writes the description "<name> ->
+    <target>"): the job's state and the time and size of <target>/<name>.dump, 0 when it is not there. Query calls only:
+    cronjob.query, filesystem.listdir of the target's directory (filtered on the file's name) and filesystem.stat."""
+    samples = {"enabled": [], "written": [], "bytes": []}
+    for job in session.call("cronjob.query"):
+        description = str(job.get("description") or "")
+        name, _, target = description[len(DUMP_PREFIX):].partition(" -> ")
+        if not description.startswith(DUMP_PREFIX) or not name or not target:
+            continue
+        where, path = {"name": name, "target": target}, f"/mnt/{target}/{name}.dump"
+        found = session.call("filesystem.listdir", f"/mnt/{target}", [["name", "=", f"{name}.dump"]])
+        stat = session.call("filesystem.stat", path) if found else {}
+        samples["enabled"].append((where, bool(job.get("enabled"))))
+        samples["written"].append((where, float(stat.get("mtime") or 0)))
+        samples["bytes"].append((where, float(stat.get("size") or 0)))
+    metric("truenas_database_dump_enabled", "1 when the database dump's cron job is enabled.", samples["enabled"])
+    metric("truenas_database_dump_last_write_timestamp_seconds", "When the dump file was last replaced (0: no file).",
+           samples["written"])
+    metric("truenas_database_dump_bytes", "Size of the dump file (0: no file).", samples["bytes"])
+
+
 def protection(session, metric, datasets):
     """Snapshot tasks and replications (#720), from query calls only. `datasets`: every dataset's name (the scrape's
     pool.dataset.query), where the replicas' children (data, meta, ...) are found: the guard holds each one's newest.
@@ -340,6 +365,13 @@ def collect():
             print(f"snapshot and replication state failed: {type(error).__name__}: {error}", flush=True)
             protected = 0
         metric("truenas_protection_collect_success", "1 when the snapshot tasks and replications were read.", [({}, protected)])
+        try:  # isolated the same way (#761): the dumps' files are read apart from the replications
+            dumps(session, metric)
+            dumped = 1
+        except Exception as error:  # noqa: BLE001 - reported in a metric and the log, the other series still served
+            print(f"database dumps failed: {type(error).__name__}: {error}", flush=True)
+            dumped = 0
+        metric("truenas_database_dump_collect_success", "1 when the database dumps' jobs and files were read.", [({}, dumped)])
         alerts = [a for a in session.call("alert.list") if not a.get("dismissed")]
         metric("truenas_alerts", "Alerts TrueNAS shows that nobody dismissed, by level.",
                [({"level": level}, sum(a["level"] == level for a in alerts)) for level in ("INFO", "NOTICE", "WARNING", "ERROR", "CRITICAL", "ALERT", "EMERGENCY")])

@@ -36,13 +36,14 @@ Two sources, both read by Alloy under `job="truenas"`:
 | Source | What | Where |
 |---|---|---|
 | Graphite stream | processor, load, memory, ZFS cache, disk and network activity, every 15 s | TrueNAS pushes to `192.168.0.45:9109` (Reporting → Exporters); `services/observability/truenas.yaml`, names in `truenas-mapping.yml` |
-| API exporter | pools, datasets (used, available, quota), disk temperatures, apps, alerts; per snapshot task its newest snapshot, per replication its state, last success, how long it has been RUNNING, its period and the newest snapshot on its destination (#720, #756) | `services/observability/truenas-exporter.py`, read-only calls, key in the Secret `truenas-api` |
+| API exporter | pools, datasets (used, available, quota), disk temperatures, apps, alerts; per snapshot task its newest snapshot, per replication its state, last success, how long it has been RUNNING, its period and the newest snapshot on its destination (#720, #756); per database dump its job's state, the file's time and size (#761) | `services/observability/truenas-exporter.py`, read-only calls, key in the Secret `truenas-api` |
 
 - Dashboard: Grafana → Infrastructure → **TrueNAS** (`services/observability/dashboards/Infrastructure/truenas.json`).
 - Alerts (`services/observability/alerts.yml`, group `truenas`, through Alertmanager to Discord): NAS silent, no
   metrics pushed, pool not healthy, disk over 50 °C, app not running, new critical alert in TrueNAS, snapshots and
   replications (#720: a stale snapshot, a failed task, a failed, stale or endlessly running replication, a declared one missing;
-  [Garage guide](garage.md#monitoring)), and capacity:
+  [Garage guide](garage.md#monitoring)), database dumps (#761: stale, missing, unread; [Forgejo backup](forgejo-backup.md#budget-and-alerts)),
+  and capacity:
   - per pool at 80 % (warning) and 90 % (critical), measured on the pool's root dataset as used / (used + available),
     so reservations count: the PBS zvol takes its 500 GiB of backup-pool the day it is created, written or not
     (the raw "space written" of the pool would not show it);
@@ -156,6 +157,7 @@ back with the configuration:
 | `backup-pool/media` | dataset | quota 25 GiB (#743; 100 GiB before) | recordsize 1M; NFS to the five Proxmox hosts .10, .11, .12, .14, .16, root kept as root; the Proxmox storage `media` ([installation media guide](proxmox-installation-media.md)) |
 | `backup-pool/backups` | dataset | none | parent of the durable backup copies ([storage policy](../architecture/backup-and-recovery.md)); each child carries its own quota |
 | `backup-pool/backups/garage` | dataset | quota 25 GiB | parent of Garage's replica `fast-pool-garage` (written by the replication `garage-to-backup-pool`, read-only, its newest copies held by the replication's guard; [Garage guide](garage.md#backup-and-recovery)); #743 |
+| `backup-pool/backups/forgejo` | dataset | quota 80 GiB (#743) | parent of Forgejo's three replicas and of `database-dump` (root 0700, the daily `pg_dump`, no share); declared by #761, not applied yet ([Forgejo backup](forgejo-backup.md)) |
 | `backup-pool/backups/penpot-assets` | dataset | quota 25 GiB (#743; 50 GiB before) | owner 65534:65534 0700; NFS to the three k3s nodes .40, .41, .42, every user squashed to `nobody`; Penpot's assets copy ([Penpot guide](penpot.md)) |
 | `fast-pool/garage/data` | dataset | refquota 120 GiB | recordsize 1M (Garage's 1 MiB blocks); on `backup-pool` until 2026-12-06 |
 | `fast-pool/garage/meta` | dataset | refquota 10 GiB | recordsize 16K (metadata database); on `backup-pool` until 2026-12-06 |
@@ -167,7 +169,8 @@ backup-pool (899 GiB usable) has 575 GiB reserved or capped by the file (64.0 %,
 2026-12-21, #726; two thirds before the backup copies; not raised further without another decision). The figures, kept
 apart: the disk is 1 TB (931 GiB); usable ZFS capacity 899 GiB; reservations 502 GiB (PBS's zvol, untouched); quotas
 75 GiB (media 25, Penpot's copy 25, Garage's replica 25: #743); promised 579 GiB on the pool with PBS's zvol metadata and the exercise's parent (64.4 %), a margin of 95 GiB to the ceiling (674 GiB); actually
-written 3 GiB before the replica; unpromised 320 GiB. The 575 GiB are a step, not the final budget: the operator's
+written 3 GiB before the replica; unpromised 320 GiB. With Forgejo's copy declared (#761: 80 GiB, and its exercise's parent 4 GiB while it runs) the file promises 655 GiB
+once applied (661 GiB during both exercises, 73.5 %). The 575 GiB were a step, not the final budget: the operator's
 target of 2026-12-22 (#757, [storage policy](../architecture/backup-and-recovery.md#storage-policy)) adds Forgejo's copy
 (80 GiB) and the configuration copy (8 GiB) with their implementations, 88 GiB of that margin (664.96 GiB, 667 GiB while
 the exercise runs, 74.2 %); any further copy needs its own sizing decision. The media's 25 GiB stay (a declared

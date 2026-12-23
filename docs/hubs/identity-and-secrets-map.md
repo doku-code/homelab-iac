@@ -61,6 +61,7 @@ The table lists paths, never values.
 | `/authentik` | `make argocd-deploy`, `make authentik-deploy`, `make authentik-status`, `make headlamp-deploy`, `make homepage-pbs-token-check`, `make netbox-deploy`, `make observability-configure`, `make openproject-deploy`, `make openproject-secrets`, `make pbs-configure`, `make penpot-deploy`, `make penpot-secrets`, `make proxmox-sso`, `make sso-check`, `make wiki-configure`, `make windmill-sso` |
 | `/deploy-runner` | `make deploy-runner-configure` |
 | `/dns` | `make dns-configure` |
+| `/forgejo-backup` | `make forgejo-inventory`, `make forgejo-restore-exercise` |
 | `/forgejo-packages` | `make sdk-release-upload` |
 | `/forgejo-runner/ci-runner-02` | `make ci-runner-pool-configure` |
 | `/forgejo-runner/connections` | `make ci-runner-configure` |
@@ -84,7 +85,7 @@ The table lists paths, never values.
 | `/pve-management` | `make home-assistant-apply`, `make home-assistant-plan`, `make media-audit`, `make netbox-autosync`, `make netbox-discover`, `make pbs-capacity`, `make pbs-proxmox-plan-api`, `make pve-media-apply`, `make pve-media-plan`, `make pve-media-storage-import`, `make pve-media-storage-plan` |
 | `/renovate` | `make renovate-deploy`, `make renovate-secret` |
 | `/switch` | `make observability-agents` |
-| `/truenas` | `make garage-replica-hold`, `make garage-replica-release`, `make garage-restore-cleanup`, `make garage-restore-exercise`, `make observability-deploy`, `make truenas-apply`, `make truenas-plan`, `make truenas-storage-apply`, `make truenas-storage-plan`, `make truenas-vms-plan` |
+| `/truenas` | `make forgejo-inventory`, `make forgejo-restore-cleanup`, `make forgejo-restore-exercise`, `make garage-replica-hold`, `make garage-replica-release`, `make garage-restore-cleanup`, `make garage-restore-exercise`, `make observability-deploy`, `make truenas-apply`, `make truenas-plan`, `make truenas-storage-apply`, `make truenas-storage-plan`, `make truenas-vms-plan` |
 | `/vulnerability-lookup` | `make vulnerability-lookup-deploy` |
 | `/wiki` | `make wiki-browser-check`, `make wiki-configure`, `make wiki-deploy`, `make wiki-markdown`, `make wiki-markdown-apply`, `make wiki-markdown-restore`, `make wiki-rerender-apply`, `make wiki-sync`, `make wiki-theme`, `make wiki-theme-apply`, `make wiki-verify` |
 | `/windmill` | `make windmill-bootstrap`, `make windmill-push`, `make windmill-sso` |

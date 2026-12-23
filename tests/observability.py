@@ -134,7 +134,8 @@ def truenas(cluster, rules):
     source = (OBS / "truenas-exporter.py").read_text()
     called = set(re.findall(r'session\.call\("([a-z_.]+)"', source))
     assert called == {"auth.login_with_api_key", "system.info", "pool.query", "pool.dataset.query", "disk.query", "disk.temperatures", "app.query", "alert.list",
-                      "pool.snapshottask.query", "replication.query", "pool.snapshot.query"}, "read-only calls"
+                      "pool.snapshottask.query", "replication.query", "pool.snapshot.query",
+                      "cronjob.query", "filesystem.listdir", "filesystem.stat"}, "read-only calls"
     mapping = yaml.safe_load((OBS / "truenas-mapping.yml").read_text())["mappings"]
     assert mapping[-1] == {"match": ".", "match_type": "regex", "action": "drop", "name": "dropped"}, "what is not named is dropped"
     assert all(set(m.get("labels", {})) <= {"disk_id", "direction"} for m in mapping if "serial" in m["match"]), "of a serial line only the WWN is kept"
@@ -151,7 +152,7 @@ def truenas(cluster, rules):
     dashboard = json.loads((OBS / "dashboards/Infrastructure/truenas.json").read_text())
     queries = [t["expr"] for panel in dashboard["panels"] for t in panel.get("targets", [])]
     own = [rule for rule in rules if rule["alert"].startswith("TrueNAS")]
-    assert len(own) == 22 and len(queries) >= 15
+    assert len(own) == 25 and len(queries) >= 15
     protection_rules(own)
     capacity = {rule["alert"]: rule for rule in own if re.fullmatch(r"TrueNAS(Pool|Quota)(Filling|NearlyFull)", rule["alert"])}
     assert {name: (rule["expr"].rsplit("> ", 1)[1], rule["labels"]["severity"]) for name, rule in capacity.items()} == {
@@ -2134,6 +2135,30 @@ def protection_behaviour(by):
     assert not firing(unguarded, switched_off, t0 + 10 * 3600), "a disabled replication's missing replica does not page"
     turned_off = [series(replication, "truenas_replication_enabled", lambda t: 1 if t < t0 + 5 * 3600 else 0), lapsed[1]]
     assert not firing(unguarded, turned_off, t0 + 5 * 3600 + 31 * 60), "nor once it is switched off"
+
+    # #761: the database dump. Written every night: quiet; a night missed: stale after 26 h; a job that never wrote one
+    # waits 26 h from its first report; the job missing from TrueNAS is its own alert; the file's name is the one watched.
+    dump = {"job": "truenas", "name": "forgejo", "target": "backup-pool/backups/forgejo/database-dump"}
+    dump_stale, dump_missing = by["TrueNASDatabaseDumpStale"], by["TrueNASDatabaseDumpMissing"]
+    key = {tuple(sorted(dump.items()))}
+    nightly = [series(dump, "truenas_database_dump_enabled", 1),
+               series(dump, "truenas_database_dump_last_write_timestamp_seconds", lambda t: t - (t - t0) % 86400)]
+    assert not firing(dump_stale, nightly, t0 + 39 * 3600), "a dump every night"
+    stopped = [nightly[0], series(dump, "truenas_database_dump_last_write_timestamp_seconds", t0)]
+    assert not firing(dump_stale, stopped, t0 + 26 * 3600 + 5 * 60) and firing(dump_stale, stopped, t0 + 26 * 3600 + 11 * 60) == key
+    never = [nightly[0], series(dump, "truenas_database_dump_last_write_timestamp_seconds", 0)]
+    assert not firing(dump_stale, never, t0 + 25 * 3600), "a new job waits for its first night"
+    assert firing(dump_stale, never, t0 + 26 * 3600 + 11 * 60) == key, "none written 26 hours on"
+    up = [series({"job": "truenas"}, "truenas_exporter_up", 1), series({"job": "truenas"}, "truenas_database_dump_collect_success", 1)]
+    assert firing(dump_missing, up, t0 + 31 * 60) and not firing(dump_missing, up + nightly, t0 + 31 * 60)
+    other = [series({**dump, "name": "other"}, "truenas_database_dump_enabled", 1)]
+    assert firing(dump_missing, up + other, t0 + 31 * 60), "another dump does not stand for the declared one"
+    unread = [up[0], series({"job": "truenas"}, "truenas_database_dump_collect_success", 0)]
+    assert not firing(dump_missing, unread, t0 + 31 * 60), "unread is TrueNASDatabaseDumpUnread, not missing"
+    assert firing(by["TrueNASDatabaseDumpUnread"], unread, t0 + 31 * 60)
+    storage = yaml.safe_load((ROOT / "services/truenas/storage.yaml").read_text())
+    assert [d["name"] for d in storage["dumps"]] == re.findall(r'truenas_database_dump_enabled\{job="truenas",name="([^"]+)"\}', dump_missing["expr"]), \
+        "TrueNASDatabaseDumpMissing watches the file's dumps"
 
 
 def main():

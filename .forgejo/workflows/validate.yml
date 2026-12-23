@@ -301,6 +301,10 @@ jobs:
       - name: Validate the NAS's storage objects as code and their gated apply offline
         run: make truenas-storage-check
 
+      # Offline only: a fake TrueNAS API and a fake Forgejo API, no call to the NAS or to Forgejo, no listener.
+      - name: Validate Forgejo's backup inventory offline
+        run: make forgejo-backup-check
+
       # Offline only: a fake TrueNAS API behaving as 25.10.7 was seen to, no call to the NAS, no listener.
       - name: Validate the NAS's virtual machines as files, their refusals and gated apply offline
         run: make truenas-vms-check
