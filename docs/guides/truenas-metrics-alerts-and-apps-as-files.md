@@ -6,7 +6,7 @@ type: guide
 status: current
 importance: 3
 created: 2026-11-27
-updated: 2026-12-22
+updated: 2026-12-23
 tags: [guide]
 related: [TASK-065]
 ---
@@ -98,8 +98,13 @@ scripts/secrets.py run /truenas -- make truenas-storage-apply TRUENAS_STORAGE_AP
 - `plan` prints each object as `create`, `no change` or the properties that differ, then what TrueNAS holds that the
   file does not name (left alone), then what the file reserves or caps per pool. It exits 0 when nothing would change,
   2 when something would, 1 when something is refused.
-- `apply` creates parents before children and datasets before shares, then reads TrueNAS again and compares; it
-  exits 1 if a difference is left. A second run changes nothing.
+- `apply` creates parents before children, datasets before shares, snapshot tasks, then each replication's guard
+  before any replication, then the dumps. It reads TrueNAS again at the end and compares, and exits 1 if a difference
+  is left. A second run changes nothing.
+- An error TrueNAS returns stops the apply where it is: the writes before it stay, nothing is rolled back. The next
+  apply plans again from what TrueNAS holds, so it does only what is left. Because the guards come first, an apply
+  that stops there leaves no replication running unguarded (#797). Checks that only TrueNAS makes (its own
+  validation of a field) can still stop an apply this way.
 - Never done, whatever the file says: delete a dataset, zvol or share (one taken out of the file is only reported);
   shrink a zvol; set a quota or refquota below what is already used; change a dataset's type or a zvol's block size
   (both fixed at creation); touch a pool not listed under `pools`, a pool TrueNAS does not have, or a dataset whose
@@ -111,6 +116,11 @@ scripts/secrets.py run /truenas -- make truenas-storage-apply TRUENAS_STORAGE_AP
   5 minutes): it holds the newest snapshot of each dataset of the destination (ZFS tag `homelab-iac-guard`) so that
   a forced receive after a rollback on the source fails instead of removing copies. Created and corrected like a
   task, never deleted; another cron job is never read ([Garage guide](garage.md#backup-and-recovery)).
+- **TrueNAS takes a cron command of at most 1024 characters** (#797: the apply of 2026-12-23 stopped at the first
+  guard on it). The file is refused before any connection when a guard's or a dump's command would be longer: the
+  message names the cron job and the length. With today's commands, a guard has room for a replica target of 183
+  characters (the longest today has 58) and a dump for 116 characters of name, app, service and target together
+  (Forgejo's take 63). `scripts/truenas-storage.py guard-command <target>` and `dump-command <name>` print them.
 
 ### Pools
 
