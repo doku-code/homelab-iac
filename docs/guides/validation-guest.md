@@ -9,13 +9,13 @@ tags:
 - ci
 - pve-compute
 editor: markdown
-date: '2026-12-09T00:00:00.000Z'
+date: '2026-12-23T00:00:00.000Z'
 dateCreated: '2026-12-08T00:00:00.000Z'
 ---
 
 # Validation guest: the merge gate's steps units on pve-compute
 
-> **ID:** GUIDE-validation-guest-the-merge-gate-s-steps-units-on-pve-compute · **Type:** guide · **Status:** draft · **Updated:** 2026-12-09 · **Source:** Homelab/homelab-iac · commit [b665b7b9a36b](https://git.doku-lab.net/Homelab/homelab-iac/src/commit/b665b7b9a36bf5a0ede75071436e6d4023631b6c/docs/guides/validation-guest.md) · `docs/guides/validation-guest.md` · [on main](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/docs/guides/validation-guest.md)
+> **ID:** GUIDE-validation-guest-the-merge-gate-s-steps-units-on-pve-compute · **Type:** guide · **Status:** draft · **Updated:** 2026-12-23 · **Source:** Homelab/homelab-iac · commit [f317937b6bbb](https://git.doku-lab.net/Homelab/homelab-iac/src/commit/f317937b6bbb534269b9845f1b74997e258c5ca3/docs/guides/validation-guest.md) · `docs/guides/validation-guest.md` · [on main](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/docs/guides/validation-guest.md)
 >
 > **Related:** [Remote validation capacity for merge candidates and its trust model](/docs/investigations/remote-validation-capacity-for-merge-candidates-and-its-trus) · [Engineering orchestration](/docs/guides/engineering-orchestration) · [CI runners: the pool, the publication process, rebuild and capacity expansion](/docs/guides/ci-runners) · [Operating-system patching: how each class of host is patched, read and restarted](/docs/guides/operating-system-patching) · [ADR-008: Workstation bootstrap, validation-only CI](/docs/decisions/adr-008-workstation-bootstrap-ct301-validation-only) · [ADR-021: autonomous engineering program, standing authorization and repository organizations](/docs/decisions/adr-021-autonomous-engineering-program-standing-authorization-approv) · [ADR-025: CI execution architecture](/docs/decisions/adr-025-ci-execution-architecture-one-validation-label-on-a-general)
 
@@ -144,8 +144,11 @@ ssh-keygen -t ed25519 -N '' -C gate-driver@validation-01 -f .local/validation-gu
      VALIDATION_GUEST_DRIVER_KEY=.local/validation-guest/gate-driver.pub
    ```
    On a fresh guest check mode reports what it would create: the accounts are not there yet, so the merge_gate tasks
-   print "would install" for each tool, skip what needs the gate's group, and skip the proof; the packet filter is
-   rendered from the fallback list (main's `GATE_NETWORK`), not loaded. The real run creates `gate-driver`, its key
+   print "would install" for each tool, skip what needs the gate's group, and skip the proof. Without the proof the
+   packet filter is not compared (its list comes from the proof; the task says "not compared in check mode"), on a
+   fresh guest and on a configured one alike: a dry run's "changed" on it would mean nothing, and its diff stays off
+   (#799). The role leaves `gate-driver`'s supplementary groups to merge_gate.yml (which appends `claude-gate`) and
+   asserts the exact set afterwards: an extra group fails the play. The real run creates `gate-driver`, its key
    (root-owned, `restrict,from="192.168.0.39,192.168.0.30"`), the SSH hardening, the sudo rule, then the agent_worker role's
    merge_gate tasks with `gate-driver` in the lead's part: `claude-gate`, `/srv/merge-gate`, the tools and the
    provider mirror (main's lock files, from `refs/heads/main` of the workstation's checkout), and **the proof**: a
