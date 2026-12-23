@@ -42,9 +42,12 @@ cannot be destroyed: a forced receive that would destroy it (the replication's n
 deletion of the source's newest snapshots) fails instead, and the replication's retention skips it. Nothing else is
 written; only the replica's snapshots are named (REPLICA, a constant).
 
-pick-metadata: Garage writes each metadata snapshot into a directory named by its time; a ZFS snapshot taken while
-one was being written holds it incomplete. Newest first, the first whose database is whole: LMDB data.mdb at least as
-long as its newest meta page says ((last page + 1) x page size), SQLite db.sqlite at least page count x page size.
+pick-metadata: Garage (v2.6.0) writes each metadata snapshot into a directory named by its UTC time, holding one file
+named after the engine (SNAPSHOT_FILE): <time>/db.lmdb, a compacted copy of the LMDB environment (heed copy_to_path,
+one file, not the live db.lmdb/ directory with data.mdb inside), or <time>/db.sqlite (VACUUM INTO) (#796; the
+reference: docs/reference/external/garage-2-6-metadata-snapshots-layout-and-restore.md). A ZFS snapshot taken while
+one was being written holds it incomplete. Newest first, the first whose file is whole: LMDB at least as long as its
+newest meta page says ((last page + 1) x page size), SQLite at least page count x page size.
 
 What the exercise rehearses: the path after the loss of fast-pool, from the replicated snapshot alone. A clone of
 backup-pool; a Garage started from it with nothing of the live node but its copied files and throwaway secrets; its
@@ -342,10 +345,15 @@ def lmdb_meta(head, offset):
     return (txnid, last_pg, psize) if psize >= 512 and not psize & (psize - 1) else None
 
 
+# The file of a metadata snapshot in its time-named directory, per engine (Garage's Engine::db_path; #796).
+SNAPSHOT_FILE = {"lmdb": "db.lmdb", "sqlite": "db.sqlite"}
+
+
 def lmdb_complete(path):
-    """True when data.mdb is at least as long as its newest meta page says ((last page + 1) x page size). Both copy
-    modes of LMDB write the two meta pages first, so a copy cut short is shorter than its metas promise."""
-    data = Path(path, "data.mdb")
+    """True when the LMDB file at `path` (a snapshot's db.lmdb) is at least as long as its newest meta page says
+    ((last page + 1) x page size). Both copy modes of LMDB write the two meta pages first, so a copy cut short is
+    shorter than its metas promise."""
+    data = Path(path)
     if not data.is_file():
         return False
     with data.open("rb") as handle:
@@ -361,6 +369,8 @@ def lmdb_complete(path):
 def sqlite_complete(path):
     """True when the file is at least page count x page size long (the header's fields at 16 and 28)."""
     import struct
+    if not Path(path).is_file():
+        return False
     try:
         head = Path(path).read_bytes()[:100]
     except OSError:
@@ -374,11 +384,12 @@ def sqlite_complete(path):
 
 
 def pick_metadata(directory, engine):
-    """(name, skipped): the newest complete metadata snapshot of Garage in `directory`, and the incomplete newer ones."""
+    """(name, skipped): the newest complete metadata snapshot of Garage in `directory` (its <time>/<SNAPSHOT_FILE>),
+    and the incomplete newer ones."""
     names = sorted((n for n in os.listdir(directory) if re.match(r"\d{4}-\d{2}-\d{2}T", n)), reverse=True)
     skipped = []
     for name in names:
-        path = Path(directory, name)
+        path = Path(directory, name, SNAPSHOT_FILE[engine])
         if lmdb_complete(path) if engine == "lmdb" else sqlite_complete(path):
             return name, skipped
         skipped.append(name)

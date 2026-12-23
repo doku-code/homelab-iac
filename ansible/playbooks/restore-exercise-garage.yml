@@ -130,17 +130,23 @@
             that: garage_restore_engine.stdout_lines[-1] in ['lmdb', 'sqlite']
             fail_msg: The snapshot's meta holds neither db.lmdb nor db.sqlite.
 
-        # docs/guides/garage.md: the snapshot replaces db.lmdb (a directory) or db.sqlite (a file). The newest whole
-        # one: a ZFS snapshot taken while Garage wrote one holds it cut short (scripts/garage-restore.py pick-metadata
-        # checks the database's length against its own header and names the ones it skipped).
+        # docs/guides/garage.md: a snapshot is <time>/db.lmdb, one file (a compacted LMDB copy), or <time>/db.sqlite.
+        # The live LMDB database is the directory db.lmdb/ with data.mdb inside: the file becomes db.lmdb/data.mdb in a
+        # new directory (LMDB makes its lock.mdb at start). SQLite: the file replaces db.sqlite, and the copied node's
+        # -wal and -shm go with the database they belong to. The newest whole one: a ZFS snapshot taken while Garage
+        # wrote one holds it cut short (scripts/garage-restore.py pick-metadata checks the file's length against its own
+        # header and names the ones it skipped) (#796).
         - name: Take Garage's newest complete metadata snapshot instead (garage_restore_metadata=snapshot)
           ansible.builtin.shell: |
             set -eu
             as568() { setpriv --reuid=568 --regid=568 --clear-groups -- "$@"; }
             chosen="$(as568 python3 {{ garage_restore_root }}/check/garage-restore.py pick-metadata {{ garage_restore_root }}/nfs/metadata-snapshots {{ garage_restore_engine.stdout_lines[-1] }})"
             cd {{ garage_restore_root }}/meta
-            if [ "{{ garage_restore_engine.stdout_lines[-1] }}" = lmdb ]; then as568 rm -rf db.lmdb; as568 cp -r "../nfs/metadata-snapshots/$chosen" db.lmdb
-            else as568 rm -f db.sqlite; as568 cp "../nfs/metadata-snapshots/$chosen" db.sqlite; fi
+            if [ "{{ garage_restore_engine.stdout_lines[-1] }}" = lmdb ]; then
+              as568 rm -rf db.lmdb; as568 mkdir db.lmdb; as568 cp "../nfs/metadata-snapshots/$chosen/db.lmdb" db.lmdb/data.mdb
+            else
+              as568 rm -f db.sqlite db.sqlite-wal db.sqlite-shm; as568 cp "../nfs/metadata-snapshots/$chosen/db.sqlite" db.sqlite
+            fi
             echo "$chosen"
           args: {executable: /bin/bash}
           when: garage_restore_metadata == 'snapshot'

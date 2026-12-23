@@ -246,21 +246,79 @@ def test_pick_metadata():
         struct.pack_into(">I", head, 28, pages)
         return bytes(head) + bytes(length - 100)
 
+    # Garage 2.6's layout (#796): <time>/db.lmdb, one file (a compacted LMDB copy), or <time>/db.sqlite.
     with tempfile.TemporaryDirectory() as directory:
         base = Path(directory)
         for name, body in (("2026-12-21T09:00:00Z", lmdb(4096, (9, 7), (6, 5), 10 * 4096)),
                            ("2026-12-21T10:00:00Z", lmdb(4096, (9, 12), (7, 8), 10 * 4096)),   # the newer meta wants 13 pages
                            ("2026-12-21T11:00:00Z", b"")):                                     # written as the snapshot was taken
             (base / name).mkdir()
-            (base / name / "data.mdb").write_bytes(body)
+            (base / name / "db.lmdb").write_bytes(body)
         (base / "notes").mkdir()
         assert restore.pick_metadata(directory, "lmdb") == ("2026-12-21T09:00:00Z", ["2026-12-21T11:00:00Z", "2026-12-21T10:00:00Z"])
-        (base / "2026-12-21T09:00:00Z" / "data.mdb").write_bytes(lmdb(4096, (9, 7), (6, 5), 5 * 4096))
+        # The live layout (a db.lmdb directory with data.mdb) is not a snapshot of 2.6, and neither is a bare data.mdb.
+        (base / "2026-12-21T12:00:00Z" / "db.lmdb").mkdir(parents=True)
+        (base / "2026-12-21T12:00:00Z" / "db.lmdb" / "data.mdb").write_bytes(lmdb(4096, (9, 7), (6, 5), 10 * 4096))
+        (base / "2026-12-21T13:00:00Z").mkdir()
+        (base / "2026-12-21T13:00:00Z" / "data.mdb").write_bytes(lmdb(4096, (9, 7), (6, 5), 10 * 4096))
+        assert restore.pick_metadata(directory, "lmdb")[0] == "2026-12-21T09:00:00Z"
+        (base / "2026-12-21T09:00:00Z" / "db.lmdb").write_bytes(lmdb(4096, (9, 7), (6, 5), 5 * 4096))
         refused(restore.pick_metadata, directory, "lmdb", expected="all incomplete")
     with tempfile.TemporaryDirectory() as directory:
-        Path(directory, "2026-12-21T10:00:00Z").write_bytes(sqlite(4096, 3, 2 * 4096))
-        Path(directory, "2026-12-21T09:00:00Z").write_bytes(sqlite(4096, 3, 3 * 4096))
-        assert restore.pick_metadata(directory, "sqlite") == ("2026-12-21T09:00:00Z", ["2026-12-21T10:00:00Z"])
+        for name, length in (("2026-12-21T10:00:00Z", 2 * 4096), ("2026-12-21T09:00:00Z", 3 * 4096)):
+            Path(directory, name).mkdir()
+            Path(directory, name, "db.sqlite").write_bytes(sqlite(4096, 3, length))
+        Path(directory, "2026-12-21T11:00:00Z").write_bytes(sqlite(4096, 3, 3 * 4096))  # a bare file: not 2.6's layout
+        assert restore.pick_metadata(directory, "sqlite") == ("2026-12-21T09:00:00Z", ["2026-12-21T11:00:00Z", "2026-12-21T10:00:00Z"])
+    return lmdb, sqlite
+
+
+def test_snapshot_put_in_place(lmdb, sqlite):
+    """#796: the playbook's step, run as written (uid 568's setpriv and the template variables substituted), puts the
+    chosen snapshot where Garage opens it: <metadata>/db.lmdb/data.mdb in a new directory, or db.sqlite without the
+    copied node's -wal and -shm."""
+    import shutil
+    import subprocess
+    import tempfile
+    plays = yaml.safe_load((ROOT / "ansible/playbooks/restore-exercise-garage.yml").read_text())
+    (step,) = [task for task in plays[0]["tasks"][0]["block"] if task["name"].startswith("Take Garage's newest complete")]
+    script = step["ansible.builtin.shell"].replace("setpriv --reuid=568 --regid=568 --clear-groups -- ", "")
+    assert "setpriv" not in script, "every command of the step runs through as568"
+    for engine in ("lmdb", "sqlite"):
+        with tempfile.TemporaryDirectory() as root:
+            base = Path(root)
+            for sub in ("check", "meta", "nfs/metadata-snapshots"):
+                (base / sub).mkdir(parents=True)
+            shutil.copy(ROOT / "scripts/garage-restore.py", base / "check/garage-restore.py")
+            shutil.copy(ROOT / "scripts/http_json.py", base / "check/http_json.py")
+            snapshots = base / "nfs/metadata-snapshots"
+            newest = lmdb(4096, (9, 7), (6, 5), 10 * 4096) if engine == "lmdb" else sqlite(4096, 3, 3 * 4096)
+            older = newest + b"older"
+            for name, body in (("2026-12-23T05:19:28Z", newest), ("2026-12-23T04:19:28Z", older)):
+                (snapshots / name).mkdir()
+                (snapshots / name / restore.SNAPSHOT_FILE[engine]).write_bytes(body)
+            meta = base / "meta"
+            if engine == "lmdb":  # the copied node's live database
+                (meta / "db.lmdb").mkdir()
+                (meta / "db.lmdb/data.mdb").write_bytes(b"live")
+                (meta / "db.lmdb/lock.mdb").write_bytes(b"lock")
+            else:
+                for name in ("db.sqlite", "db.sqlite-wal", "db.sqlite-shm"):
+                    (meta / name).write_bytes(b"live")
+            rendered = (script.replace("{{ garage_restore_root }}", root)
+                        .replace("{{ garage_restore_engine.stdout_lines[-1] }}", engine)
+                        .replace("as568 python3 ", f"as568 {sys.executable} "))
+            assert "{{" not in rendered, rendered
+            result = subprocess.run(["bash", "-c", rendered], capture_output=True, text=True, timeout=60)
+            assert result.returncode == 0, result.stderr
+            assert result.stdout.splitlines()[-1] == "2026-12-23T05:19:28Z", result.stdout
+            if engine == "lmdb":
+                assert sorted(p.name for p in (meta / "db.lmdb").iterdir()) == ["data.mdb"], list((meta / "db.lmdb").iterdir())
+                assert (meta / "db.lmdb/data.mdb").read_bytes() == newest
+            else:
+                assert sorted(p.name for p in meta.iterdir()) == ["db.sqlite"], list(meta.iterdir())
+                assert (meta / "db.sqlite").read_bytes() == newest
+            assert (snapshots / "2026-12-23T05:19:28Z" / restore.SNAPSHOT_FILE[engine]).read_bytes() == newest, "read only"
 
 
 def test_read_buckets():
@@ -479,7 +537,7 @@ def main():
     test_compare()
     test_sample()
     test_hold_and_release()
-    test_pick_metadata()
+    test_snapshot_put_in_place(*test_pick_metadata())
     test_read_buckets()
     test_playbook_and_make()
     print("PASS: clones of one replicated snapshot only, exported to one disposable address, leftovers refused; cleanup removes"
