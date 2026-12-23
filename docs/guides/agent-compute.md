@@ -6,7 +6,7 @@ type: guide
 status: draft
 importance: 4
 created: 2026-12-15
-updated: 2026-12-21
+updated: 2026-12-23
 tags: [guide, agents, orchestration, pve-compute, migration, workstation]
 topics: [agent-compute, workstation-layout, toolchain, migration-runbook, remote-development]
 related: [INV-infrastructure-capacity-workload-placement-and-agent-compute, GUIDE-engineering-orchestration, GUIDE-shared-building-blocks, GUIDE-adding-a-service, GUIDE-agent-worker-rules, REF-zed-remote-development-and-claude-code-remote-control, REF-claude-code-2-1-335-cleanupperioddays-and-what-bounds-a-work, ADR-008, ADR-020, ADR-021]
@@ -421,7 +421,7 @@ The lead's account (`ubuntu`) unless said otherwise. "Excluded" files are the ro
 | 8 | the worker's Claude Code configuration and history: `/home/claude-worker/.claude/`, `.claude.json` (it holds the worker's OpenProject token: copied, never displayed) | same paths, then re-keyed ("Session history") | `sudo rsync` (both ends), owner kept; excluded: the worker's `.profile`, `.gitconfig`, `.config/mise/`, `.config/environment.d/` (the roles') | a worker session resumed from its clone's new path; the OpenProject MCP server of a worker session answers `current_user` |
 | 9 | unmerged worker clones `/srv/agent-work/<slug>` and the `.source.<slug>.*` records | `/srv/agents/workers/<slug>` | `sudo rsync -aHAX`, after `make lead-cleanup … clones` removed the finished ones | each clone's branches and tips identical (`git for-each-ref`), `git worktree repair` inside clones that have worktrees |
 | 10 | system configuration: `/etc/sudoers.d/`, `/etc/hosts`, system units and timers (`/etc/systemd/system/`), crontabs (both accounts), Docker volumes, `/srv`, `/opt`, `/usr/local/bin` | not copied | listed on both hosts and compared (`sudo ls -l /etc/sudoers.d`, `diff` of `/etc/hosts`, `systemctl list-unit-files --state=enabled`, `systemctl list-timers --all`, `crontab -l`, `docker volume ls`) | each difference is the role's (expected) or gets a decision; nothing copied by hand into `/etc` |
-| 11 | the user timers (ci-collector, netbox-autosync, os-patching-report, the OpenProject dispatch) | reinstalled | their `make …-install` targets from the moved checkout | `systemctl --user list-timers`; one run each |
+| 11 | the user timers (ci-collector, netbox-autosync, os-patching-report, the OpenProject dispatch) | reinstalled | their `make …-install` targets from the moved checkout | `systemctl --user list-timers`; one run each. **Done 2026-12-22** (lead): ci-collector, netbox-autosync and os-patching-report installed and run on agent-compute-01; netbox-autosync's success metric names the host it runs on (`%H`, #764) |
 
 Not on mgmt-control-01, so not moved: the recovery bundle's **age identity** is the operator's, kept off-site
 (ADR-004); a command that needs it reads it from where the operator provides it (`DOKU_SECRETS_AGE_IDENTITY`, else

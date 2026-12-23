@@ -8182,6 +8182,8 @@
         "One host first: the limit names localhost too, because the play that writes the report runs on the controller.",
         "Same as the first, and send the metrics to VictoriaMetrics (import API, as the workstation's other jobs do):",
         "The daily timer",
+        "Parked hosts",
+        "PBS: the report's own login",
         "Metrics",
         "Alerts and dashboard",
         "Open list: unmanaged or inconsistent, with the smallest correction",

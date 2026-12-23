@@ -129,3 +129,11 @@ pbs_admins: []
 
 # The token secrets created by this run, for `make pbs-configure` to put in the secret store, then delete.
 pbs_new_secrets_file: "{{ playbook_dir }}/../../.local/pbs/new-secrets.env"
+
+# The patch report's login (#764): ansible/playbooks/report-os-patching.yml reads the patch state (apt-get -s, dpkg.log,
+# file times) as this unprivileged account, with the controller's own key (the lead's, keys/mgmt-control-01.pub, which
+# agent-compute-01 carries), from the controller's address only and without a terminal or forwarding. No password, no
+# sudo, no group: root's key stays in the secret store and only make pbs-configure uses it.
+pbs_report_user: os-patching
+pbs_report_key: "{{ lookup('ansible.builtin.file', playbook_dir ~ '/../../keys/mgmt-control-01.pub') }}"
+pbs_report_from: [192.168.0.30]

@@ -13,10 +13,22 @@
 # access path is added here). Every host of the inventory that gave no result is listed under `not_collected`, with its
 # groups (its class says whether a result was expected); `limit` is the run's --limit (metrics then push no absence);
 # `sources` the inventory files' names (netbox.yml among them sets the floor of scripts/os-patching.py).
+# A host of services/parked-hosts.yaml (stopped on purpose and kept, #764) is not contacted: it is among the hosts that
+# gave no result, and scripts/os-patching.py reports it as parked, not as missing.
 - name: Read the patch state of the apt-based hosts
   hosts: "all:!home_assistant:!windows:!linux:!disposable:!recovery_controller:!edge:!vaultwarden:!media:!tailscale_routers"
   gather_facts: false
+  vars_files:
+    - ../../services/parked-hosts.yaml
+  vars:
+    # ansible/inventories/pbs.yml logs in as root for make pbs-configure; the report logs in as the unprivileged login
+    # the pbs role declares for it (pbs_report_user), with the controller's own key: the probe needs no root (#764).
+    pbs_ansible_user: os-patching
   tasks:
+    - name: Leave out the parked hosts
+      ansible.builtin.meta: end_host
+      when: inventory_hostname in (parked | map(attribute='host') | list)
+
     - name: Read the minimal facts (distribution, package manager)
       ansible.builtin.setup:
         gather_subset: ["!all", "!min", distribution, pkg_mgr]

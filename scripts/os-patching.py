@@ -9,6 +9,8 @@ report of ansible/playbooks/report-os-patching.yml as bounded metrics.
                                           series per host carry its OS and its running and newest kernel as labels;
                                           `host_collected` is 1 for a host that answered and 0 for one whose class
                                           expects a result and that gave none (nothing for a host left out by design);
+                                          a host of services/parked-hosts.yaml (stopped on purpose and kept) gets
+                                          `host_parked` 1 instead of a 0, and is named on stderr if it answered;
                                           and the run's own series: its time and its count of hosts per state (a run
                                           with --limit gives neither those nor the 0s).
                                           --push sends it to VictoriaMetrics' import API (scripts/job_metrics.py;
@@ -33,6 +35,7 @@ import yaml
 
 ROOT = Path(__file__).resolve().parents[1]
 INVENTORY = ROOT / "services/os-patching/inventory.yaml"
+PARKED = ROOT / "services/parked-hosts.yaml"
 GUIDE = ROOT / "docs/guides/operating-system-patching.md"
 START, END = "<!-- os-patching:table:start -->", "<!-- os-patching:table:end -->"
 MECHANISMS = ("unattended-upgrades", "appliance-updater", "windows-update", "rebuild", "none, manual")
@@ -54,6 +57,11 @@ MEASURES = {
 
 def load(path: Path = INVENTORY) -> dict:
     return yaml.safe_load(path.read_text())
+
+
+def parked(path: Path = PARKED) -> dict:
+    """The hosts stopped on purpose and kept (#764), by name."""
+    return {entry["host"]: entry for entry in (yaml.safe_load(path.read_text()) or {}).get("parked") or []}
 
 
 def class_of(host: str, groups: list[str], inventory: dict) -> str:
@@ -105,7 +113,8 @@ def _field(probe: dict, path: str):
     return value
 
 
-def metrics(report: dict, inventory: dict) -> str:
+def metrics(report: dict, inventory: dict, parked_hosts: dict | None = None) -> str:
+    parked_hosts = parked() if parked_hosts is None else parked_hosts
     lines = []
     for host in sorted(report.get("hosts", {})):
         entry = report["hosts"][host]
@@ -118,6 +127,8 @@ def metrics(report: dict, inventory: dict) -> str:
             lines.append(f"{PREFIX}{measure}{{{labels}}} {int(bool(value)) if kind == 'bool' else int(value)}")
         lines.append(f"{PREFIX}collected_timestamp_seconds{{{labels}}} {int(report['collected_at'])}")
         lines.append(f"{PREFIX}host_collected{{{labels}}} 1")
+        if host in parked_hosts:
+            lines.append(f"{PREFIX}host_parked{{{labels}}} 1")
         if entry.get("os", "").strip():
             lines.append(f'{PREFIX}os_info{{{labels},os="{_quote(entry["os"].strip())}"}} 1')
         kernel = probe.get("kernel") or {}
@@ -128,11 +139,16 @@ def metrics(report: dict, inventory: dict) -> str:
         # A run with --limit reached only part of the inventory on purpose, and a run below the floor says more about
         # the workstation than about the hosts: the series of the hosts that answered, no absence, no freshness.
         return "\n".join(lines) + ("\n" if lines else "")
-    states = {"collected": len(report.get("hosts", {})), "not_collected_expected": 0, "not_collected_by_design": 0}
+    states = {"collected": len(report.get("hosts", {})), "not_collected_expected": 0, "not_collected_by_design": 0,
+              "not_collected_parked": 0}
     groups = report.get("not_collected_groups", {})
     for host in sorted(report.get("not_collected", [])):
         name, wanted = expected(host, groups.get(host, []), inventory)
-        if wanted:
+        if host in parked_hosts:
+            # Stopped on purpose (services/parked-hosts.yaml): neither missing nor collected.
+            states["not_collected_parked"] += 1
+            lines.append(f'{PREFIX}host_parked{{job="{JOB}",instance="{host}",class="{name}"}} 1')
+        elif wanted:
             states["not_collected_expected"] += 1
             lines.append(f'{PREFIX}host_collected{{job="{JOB}",instance="{host}",class="{name}"}} 0')
         else:
@@ -214,6 +230,10 @@ def main(argv: list[str] | None = None) -> int:
                           if class_of(h, e.get("groups", []), inventory) == "unclassified")
     if unclassified:
         print("unclassified (add them to services/os-patching/inventory.yaml): " + ", ".join(unclassified),
+              file=sys.stderr)
+    answered = sorted(set(report.get("hosts", {})) & set(parked()))
+    if answered:
+        print("parked but answered (end its entry in services/parked-hosts.yaml, or stop it): " + ", ".join(answered),
               file=sys.stderr)
     if args.push:
         job_metrics = _job_metrics()

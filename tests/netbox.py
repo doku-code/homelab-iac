@@ -203,12 +203,13 @@ def make_guards():
     assert not re.search(r"(?i)(token|password)\s*=", unit), "credentials come from the secret store at run time"
     assert "OnCalendar=*:0/15" in (DIR / "autosync/netbox-autosync.timer").read_text()
     # A run that succeeds pushes its time; AutomationJobStale (group automation) fires after 30 minutes without one.
-    assert "\nExecStartPost=-/usr/bin/python3 scripts/job-success-metric.py netbox-autosync mgmt-control-01\n" in unit
+    # The instance is the host the timer runs on (%H), not a name written in the unit (#764: it moved hosts).
+    assert "\nExecStartPost=-/usr/bin/python3 scripts/job-success-metric.py netbox-autosync %H\n" in unit
     pusher = importlib.util.spec_from_file_location("job_success_metric", ROOT / "scripts/job-success-metric.py")
     metric = importlib.util.module_from_spec(pusher)
     pusher.loader.exec_module(metric)
-    assert metric.metrics_text("netbox-autosync", "mgmt-control-01", 1800000000.4) == \
-        'homelab_job_last_success_timestamp_seconds{job="netbox-autosync",instance="mgmt-control-01"} 1800000000\n'
+    assert metric.metrics_text("netbox-autosync", "agent-compute-01", 1800000000.4) == \
+        'homelab_job_last_success_timestamp_seconds{job="netbox-autosync",instance="agent-compute-01"} 1800000000\n'
     alerts = (ROOT / "services/observability/alerts.yml").read_text()
     assert "alert: AutomationJobStale" in alerts and "homelab_job_last_success_timestamp_seconds[7d])) > 1800" in alerts
     deploy = re.search(r"^netbox-deploy:.*?(?=^\S)", make, re.M | re.S).group(0)

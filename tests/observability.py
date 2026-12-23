@@ -730,7 +730,7 @@ def fixture_rules():
 
 # The outage of 2026-12-07 (docs/guides/alerts.md): rule -> severity, for, and the fragments that make its shape.
 OUTAGE_RULES = {
-    "HostSilent": ("critical", "5m", ['max by (instance) (lag(node_load1{lifecycle!="disposable"}[7d])) > 300']),
+    "HostSilent": ("critical", "5m", ['max by (instance) (lag(node_load1{lifecycle!="disposable",instance!~"', '"}[7d])) > 300']),
     "ProxmoxHostSilent": ("critical", "2m", ['count_over_time(node_load1{instance=~"pve-.+"}[7d] offset 5m) unless count_over_time(node_load1{instance=~"pve-.+"}[5m])']),
     "MemoryAvailableLow": ("warning", "10m", ["avg_over_time(node_memory_MemAvailable_bytes[10m]) / node_memory_MemTotal_bytes < 0.15"]),
     "MemoryAvailableCritical": ("critical", "5m", ["avg_over_time(node_memory_MemAvailable_bytes[5m]) / node_memory_MemTotal_bytes < 0.10"]),
@@ -1627,7 +1627,7 @@ def os_patching():
         "upgrades_pending": 1, "security_upgrades_pending": 1, "reboot_required": True, "reboot_required_since_timestamp": 1,
         "unattended_upgrades_enabled": True, "unattended_upgrades_last_success_timestamp": 1, "last_upgrade_timestamp": 1,
         "package_lists_timestamp": 1, "kernel": {"running": "6.12.1", "newest_installed": "6.12.2", "running_is_newest": False}}}},
-              "not_collected": ["pg-01"], "not_collected_groups": {"pg-01": ["postgresql"]}}
+              "not_collected": ["mgmt-control-01", "pg-01"], "not_collected_groups": {"mgmt-control-01": ["mgmt_control"], "pg-01": ["postgresql"]}}
     allowed = {}
     for line in module.metrics(report, module.load()).splitlines():
         name, labels = re.match(r"(\w+)\{([^}]*)\}", line).groups()
@@ -1655,6 +1655,38 @@ def os_patching():
     mapped = json.dumps(table["fieldConfig"]["overrides"])
     assert '"0": {"text": "not collected"' in mapped and table["fieldConfig"]["defaults"]["noValue"] == ""
     print("PASS: the operating-system patching rules and dashboard ask only for the report's series; a daily repeat on the default receiver")
+
+
+def parked_hosts():
+    """A host stopped on purpose and kept (services/parked-hosts.yaml, #764): HostSilent leaves out exactly the parked
+    names and nothing else; ParkedHostReporting fires when one of them reports again, and for no other host."""
+    parked = yaml.safe_load((ROOT / "services/parked-hosts.yaml").read_text())["parked"]
+    names = [p["host"] for p in parked]
+    assert all(re.fullmatch(r"[a-z0-9-]+", n) for n in names) and len(names) == len(set(names)), names
+    assert all(set(p) == {"host", "since", "reason"} and str(p["since"]) and p["reason"] for p in parked), parked
+    rules = {r["alert"]: r for g in yaml.safe_load((OBS / "alerts.yml").read_text())["groups"] for r in g["rules"]}
+    regex = "|".join(names)
+    silent = rules["HostSilent"]["expr"]
+    assert re.findall(r'instance!~"([^"]*)"', silent) == [regex], silent
+    assert silent == f'max by (instance) (lag(node_load1{{lifecycle!="disposable",instance!~"{regex}"}}[7d])) > 300', silent
+    reporting = rules["ParkedHostReporting"]
+    assert re.findall(r'instance=~"([^"]*)"', reporting["expr"]) == [regex], reporting["expr"]
+    assert reporting["labels"] == {"severity": "warning"} and reporting["for"] == "15m"
+    # Only the parked names: the regex is anchored, so no host whose name merely contains one is left out.
+    matchers = [("instance", "!~", regex)]
+    for host in names:
+        assert not PromQL.matches({"instance": host}, matchers)
+        assert PromQL.matches({"instance": host + "-2"}, matchers) and PromQL.matches({"instance": "x" + host}, matchers)
+    assert PromQL.matches({"instance": "agent-compute-01"}, matchers) and PromQL.matches({"instance": "pg-01"}, matchers)
+    # Replayed: the parked host silent for days, another host reporting: nothing. The parked host back: a warning.
+    t0, noon = hm("00:00"), hm("12:00")
+    other = series_of(t0, noon, {"__name__": "node_load1", "instance": "agent-compute-01"})
+    assert not alert_states(reporting, [other], t0, noon, step=300)
+    back = series_of(hm("11:00"), noon, {"__name__": "node_load1", "instance": names[0]})
+    states = alert_states(reporting, [other, back], t0, noon, step=300)
+    assert states == {(("instance", names[0]),): ("firing", hm("11:00"))}, states
+    assert "ParkedHostReporting" in (ROOT / "docs/guides/alerts.md").read_text()
+    print(f"PASS: parked hosts ({', '.join(names)}): HostSilent leaves out exactly them; ParkedHostReporting fires when one reports again")
 
 
 def geoip_rules():
@@ -2074,6 +2106,7 @@ def main():
     assert_protected_vm(ROOT / "terraform/stacks/observability", "observability", "the VM holds the measurement history")
     dashboard_folders()
     geoip_rules()
+    parked_hosts()
     os_patching()
     resolver_probe()
     outage_rules()
@@ -2129,7 +2162,7 @@ def charts_and_collectors():
     assert not any("timestamp(" in r["expr"] for r in rules), "a silent host is found with lag(): timestamp() never exceeds the staleness interval"
     # A disposable VM (TASK-058, label lifecycle="disposable") goes away on purpose: the per-host absence alerts skip it.
     by_name = {r["alert"]: r for r in rules}
-    assert 'node_load1{lifecycle!="disposable"}[7d]' in by_name["HostSilent"]["expr"]
+    assert re.search(r'node_load1\{lifecycle!="disposable",instance!~"[^"]*"\}\[7d\]', by_name["HostSilent"]["expr"])
     for rule in rules:
         if re.search(r"\b(lag|absent|absent_over_time|count_over_time)\(node_", rule["expr"]) and "pve-" not in rule["expr"]:
             assert 'lifecycle!="disposable"' in rule["expr"], f"{rule['alert']} fires when a disposable VM is destroyed"

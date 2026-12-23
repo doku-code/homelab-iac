@@ -61,7 +61,7 @@ classes:
     last_patch: last `upgrade` line of /var/log/dpkg.log
     collected: true
     not_managed:
-      - the VM is stopped since its backup disk failed (November 2026); it receives nothing while off
+      - the report reads it as the unprivileged login role pbs declares (os-patching, #764), not as root, whose key only make pbs-configure holds
     evidence: docs/guides/proxmox-backup-server-on-truenas-install-configure-register.md, "Upgrade"
 
   - id: k3s-servers
@@ -210,6 +210,7 @@ classes:
     collected: true
     not_managed:
       - snaps refresh on their own schedule (snapd), outside apt and this report
+      - "mgmt-control-01 is parked since 2026-12-20 (services/parked-hosts.yaml): the report does not contact it"
 
   - id: orchestration-vm
     title: Headless orchestration VM
