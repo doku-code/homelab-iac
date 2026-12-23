@@ -6,7 +6,7 @@ type: decision
 status: proposed
 importance: 4
 created: 2026-12-07
-updated: 2026-12-07
+updated: 2026-12-22
 tags:
 - documentation
 - wiki
@@ -40,6 +40,8 @@ Keep it short: a reader should understand the tradeoff in under two minutes.
 -->
 
 # Git and Forgejo hold the documentation; Wiki.js is its one portal
+
+> Note of 2026-12-22 (#781): in force since 2026-12-08: the portal is published from the repository by `scripts/wiki-export.py` and the Forgejo built-in wiki no longer is (TASK-111). Formal acceptance by the operator not recorded; the status stays `proposed` until the operator accepts it on a decision work package.
 
 **Status: proposed** (TASK-111). It writes down the operator's rules of the 2026-12 directive for documentation
 ("reuse the existing Wiki.js publication", "do not introduce a second competing publication system"); the operator

@@ -5773,6 +5773,10 @@
       },
       "backrefs": [
         {
+          "from": "GUIDE-handoff",
+          "field": "related"
+        },
+        {
           "from": "INV-penpot-2-20-deployment-readiness",
           "field": "related"
         }
@@ -6127,6 +6131,10 @@
         },
         {
           "from": "ADR-028",
+          "field": "related"
+        },
+        {
+          "from": "GUIDE-handoff",
           "field": "related"
         },
         {
@@ -6738,7 +6746,7 @@
     {
       "id": "GUIDE-handoff",
       "title": "Current handoff and next steps",
-      "summary": "Read first in a new session: what exists, where the state lives, how to work from mgmt-control-01, the current and next task.",
+      "summary": "Read first in a new session: what exists, where the state lives, how to work from agent-compute-01, what the operator still has to do.",
       "importance": 5,
       "lifecycle": "active",
       "topics": [
@@ -6771,8 +6779,8 @@
         "Current handoff and next steps",
         "How we work (operator preference)",
         "Infrastructure now",
-        "Working from mgmt-control-01",
-        "First steps in the first Ubuntu session",
+        "Working from agent-compute-01",
+        "What the operator still has to do",
         "Current and next work",
         "Commands",
         "Appearance (Charcoal Titanium, prepared 2026-11-27)",
@@ -6783,6 +6791,8 @@
         "related": [
           "DOC-project-overview",
           "ARCH-platform",
+          "GUIDE-agent-compute",
+          "GUIDE-ci-runners-the-pool-the-publication-process-rebuild-and-capa",
           "ADR-030",
           "GUIDE-openproject-cutover-runbook",
           "ADR-009",

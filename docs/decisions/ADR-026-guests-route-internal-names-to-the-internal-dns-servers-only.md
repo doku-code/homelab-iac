@@ -6,7 +6,7 @@ type: decision
 status: proposed
 importance: 4
 created: 2026-12-05
-updated: 2026-12-05
+updated: 2026-12-22
 tags: [decision, dns, reliability, observability]
 component: platform
 topics: [dns, systemd-resolved, resolver, guests]
@@ -25,6 +25,8 @@ Keep it short: a reader should understand the tradeoff in under two minutes.
 -->
 
 # ADR-026: the VMs outside k3s list the internal DNS pair alone
+
+> Note of 2026-12-22 (#781): applied in part. The role `doku.infra.internal_resolvers` writes the internal pair on the VMs whose playbooks use it (six playbooks; a container without systemd-networkd is skipped and reported: [guide](../guides/name-resolution-on-guests.md)). Formal acceptance by the operator not recorded.
 
 **Status: proposed** (TASK-091, 2026-12-05; revised the same day after the live facts and the review). The lead
 decided the redesign; the operator accepts or rejects this record.

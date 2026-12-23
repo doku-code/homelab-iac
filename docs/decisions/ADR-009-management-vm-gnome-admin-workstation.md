@@ -6,7 +6,7 @@ type: decision
 status: accepted
 importance: 4
 created: 2026-11-14
-updated: 2026-11-14
+updated: 2026-12-22
 tags: [decision, management, workstation, desktop, pve-management]
 component: pve-management
 related: [ADR-002, ADR-008, INV-pve-management-bootstrap]
@@ -17,6 +17,8 @@ superseded_by: []
 ---
 
 # ADR-009: Management VM as a GNOME admin workstation
+
+> Note of 2026-12-22 (#781): since 2026-12-20 the lead and the workers run on `agent-compute-01` (VM 300, headless, on `pve-compute`; [guide](../guides/agent-compute.md), WP #595); `mgmt-control-01` is stopped and kept until its retirement is approved (declared parked, #764). The tools named below include Codex and the Infisical CLI: history (Phase replaced Infisical on 2026-11-18). Whether the migration's way back is closed (the first apply from agent-compute-01) is not recorded here; this record's status stays until an amendment.
 
 ## Context
 

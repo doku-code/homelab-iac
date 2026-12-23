@@ -6,7 +6,7 @@ type: decision
 status: accepted
 importance: 4
 created: 2026-12-04
-updated: 2026-12-04
+updated: 2026-12-22
 tags: [decision, postgresql, garage, s3, valkey, redis, rabbitmq, data-services]
 component: data-services
 topics: [postgresql, garage, s3, cache, broker, bundled-database, exceptions]
@@ -18,6 +18,8 @@ superseded_by: []
 ---
 
 # ADR-023: data services — PostgreSQL first, Garage for S3, central caches and brokers, explicit exceptions
+
+> Note of 2026-12-22 (#781): Plane, named below as a consumer and in the consolidation tasks (its Silo, RabbitMQ and Valkey; TASK-071, TASK-072), was destroyed on 2026-12-09 ([decommissioning](../guides/plane-decommissioning.md), TASK-126).
 
 ## Context
 
