@@ -6,7 +6,7 @@ type: investigation
 status: needs-review
 importance: 4
 created: 2026-11-12
-updated: 2026-11-21
+updated: 2026-12-23
 tags: [investigation, inventory, legacy]
 component: inventory
 topics: [proxmox, guests, services, state, migration]
@@ -98,6 +98,13 @@ every legacy root whose endpoint is a new-cluster address (`LEGACY_ENDPOINT_GUAR
 the legacy `proxmox` Ansible group. Legacy roots stay on Terraform with their local state on the Mac
 (not migrated; an inactive archive is on `mgmt-control-01` in `.local/legacy-state-archive-2026-11-16.tar`);
 repoint a root at `.14` only when that root is worked on (M010).
+
+Since #821 (2026-12-23) the guard also reads the default of `variable "proxmox_endpoint"` in the root's `*.tf` files:
+a root planned without the variable in its tfvars uses that default, which is `pve-core` for `pve-core-windmill`,
+`pve-core-tfstate`, `pve-core-garage` and `pve-tailscale-routers`, so those roots are refused whatever their tfvars hold.
+Every `windmill-*` target (`services/windmill/targets.mk`) is refused outright too, `windmill-address` and
+`windmill-access` included, which had neither guard nor approval and reached `pve-core` over SSH as root
+(`tests/mgmt-control.py`). The root and its scripts stay until the legacy decision deletes them.
 
 ### Retired hosts (resolved 2026-11-12)
 
