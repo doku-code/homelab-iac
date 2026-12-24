@@ -250,7 +250,10 @@ without the comparison is never recorded as a full pass.
      password, secret, token, JWT, credential or key, and every opaque run of 32 letters and digits or more are
      replaced; then it is cut to its last 200 lines, 300 characters each, 32 KiB in all. Without a readable environment
      file nothing is kept. The `RECOVERY` lines then say what was observed: `database (dump)` is `restored in
-     PostgreSQL; NOT shown that Forgejo reads it`, every other kind `NOT shown (Forgejo did not start)`;
+     PostgreSQL; NOT shown that Forgejo reads it`, every other kind `NOT shown (Forgejo did not start)`. What does not
+     need Forgejo to answer is still checked and printed (#989): the local administrator, from the database, always; the
+     data root probe, the database against the repositories' copy and the SSH host keys while the container still
+     runs (`docker exec` answers). Their lines help the diagnosis; the `RECOVERY` lines stay `NOT shown`;
    - `forgejo doctor check` is judged by its own report, not by its exit code alone (#819, eighth run): only a check that
      aborts the rest (`FAIL`, among the default ones the paths check) changes the exit code, and a check that reports
      `ERROR` still exits 0. The line names Forgejo's titles of the checks that did not pass, with `ERROR` or `FAIL`,
@@ -331,6 +334,56 @@ without the comparison is never recorded as a full pass.
    `make forgejo-restore-cleanup FORGEJO_RESTORE_APPROVED=yes`.
 
 Output names repositories by id, never by name. Record the night, the lines and the times on the work package.
+
+**One run reports every independent check** (#989). A check that fails does not hide the checks that do not depend
+on it:
+
+- a throwaway account that cannot be created or cannot sign in fails `accounts and sign-in` ("no local account signs
+  in"). Only what needs the API is skipped, and shows `NOT shown`: each repository's answer, the clones, LFS, release
+  assets, attachments. The database against the repositories' copy and the SSH host keys still run;
+- an error inside one check (PostgreSQL failing a query, a download reset) is that check's own `FAIL … not completed
+  (<error>)` line, and the run goes on to the next;
+- acceptance is as strict as before: any such run fails, and a check that did not run is never `restored`.
+
+### Survey
+
+`make forgejo-restore-survey` (`forgejo-restore.py survey`, #989) reads, and never writes, the facts `prepare` and
+the playbook depend on. It prints them as JSON:
+
+- for the live data and repositories, the three replicas and `backup-pool` (what the restore parent inherits):
+  `acltype`, `aclmode` and `aclinherit`, each with its source;
+- for each of those mountpoints but `backup-pool`: its owner, group and mode, its ACL type, whether the ACL is
+  trivial and how many entries it has. Its first level is counted by type, owner, group, mode and ACL, never named:
+  the repositories' first level is the owners' names;
+- the app's containers, images and mounts, and only the `run_as` values of its configuration (the rest holds the
+  database's password);
+- TrueNAS's account of uid 568, the newest night all three copies hold, the time zone, leftovers of an earlier run;
+- every refusal `prepare` would raise on those reads, in its own words.
+
+Every key passes an allow-list (`SURVEY_KEYS` in the script). An unknown key, or a value of another kind, is dropped,
+and a string holding an IPv4 address is replaced. No serial number, credential or file content is read into it.
+
+**When.** The lead runs it when recovery work is assigned, before the first review round, reads it, and keeps it as
+`.local/forgejo-restore/survey.json`:
+
+```
+scripts/secrets.py run /truenas -- make forgejo-restore-survey > .local/forgejo-restore/survey.json
+```
+
+The exercise's tests replay a survey document through their fake TrueNAS. Until the operator decides whether the real
+one may be published, the tests' document is written by hand, and the real one stays in `.local/`.
+
+**Drift.** `prepare` compares the live facts with the kept survey (`FORGEJO_RESTORE_SURVEY` names another file) before
+it creates anything. It prints one line per difference, then a summary:
+
+```
+NOTE survey drift: datasets.live-repos.root.mode: recorded "0770", live "0750"
+NOTE survey: the live facts against the survey of 2026-12-24: 1 differences (above): the exercise was written for the recorded ones
+```
+
+The date of the survey and the newest night are not compared. With no survey kept it says `NOTE survey: none
+recorded`. A drift is a note, never a refusal: `prepare`'s own checks refuse what they refuse. A drift on a fact the
+change relied on means the change was written for other facts: survey again and read the difference before the run.
 
 **Not rehearsed**:
 

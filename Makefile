@@ -2540,7 +2540,7 @@ garage-replica-release:
 # "Applying"). Without it, the TrueNAS part alone (FORGEJO_INVENTORY_PARTS=truenas) gives the sizes the quota needs.
 #   scripts/secrets.py run /truenas -- make forgejo-inventory FORGEJO_INVENTORY_PARTS=truenas
 #   scripts/secrets.py run /truenas /forgejo-backup -- make forgejo-inventory
-.PHONY: forgejo-inventory forgejo-backup-check forgejo-restore-exercise forgejo-restore-cleanup
+.PHONY: forgejo-inventory forgejo-backup-check forgejo-restore-exercise forgejo-restore-cleanup forgejo-restore-survey
 FORGEJO_INVENTORY_PARTS ?=
 forgejo-inventory:
 	@case "$(FORGEJO_INVENTORY_PARTS)" in ""|truenas|forgejo) ;; *) echo "FORGEJO_INVENTORY_PARTS is truenas, forgejo or empty (both)" >&2; exit 1;; esac
@@ -2615,6 +2615,13 @@ forgejo-restore-exercise:
 	    $(FORGEJO_RESTORE) compare "$$res"; \
 	    outcome="PASS (record the lines above, the night and the times on the work package)"; \
 	  fi
+
+# The facts the exercise depends on, read only (#989; docs/guides/forgejo-backup.md, "Survey"): JSON with allow-listed
+# keys on stdout, and the refusals prepare would raise. No approval: it writes nothing. The lead reads it and keeps it
+# as .local/forgejo-restore/survey.json; prepare then notes every difference from it before it creates anything.
+#   scripts/secrets.py run /truenas -- make forgejo-restore-survey
+forgejo-restore-survey:
+	@$(FORGEJO_RESTORE) survey
 
 # The way out when the exercise could not remove its clones or shares: the same removal, nothing else.
 #   scripts/secrets.py run /truenas -- make forgejo-restore-cleanup FORGEJO_RESTORE_APPROVED=yes
