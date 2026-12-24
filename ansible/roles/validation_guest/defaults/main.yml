@@ -46,12 +46,14 @@ validation_guest_denied_fallback:
 # lacks make, git, jq, zip and shasum (perl); procps, util-linux and tar are listed for the remote runner (pgrep,
 # flock, findmnt, tar) although the image has them; nodejs lets tests/renovate.py check the Renovate configuration instead of
 # skipping it; php-cli lets tests/suricata-pfsense.py run the PHP program it sends to pfSense (#588), which the gate
-# requires (SKIPS of `Install validation tools`). bash 5.2, python3 and openssl are in the image. Not here on purpose: helm
-# and age (their cases skip themselves, as on the workstation), docker (the compose check uses the pinned
-# docker-compose binary). qemu-guest-agent: the VM has the agent enabled, and without it every OpenTofu read of the
+# requires (SKIPS of `Install validation tools`); age (age and age-keygen) lets tests/secrets.py run its end-to-end part,
+# a recovery bundle encrypted with a throw-away key against fake store CLIs, instead of skipping it (#979). bash 5.2,
+# python3 and openssl are in the image. Not here on purpose: helm (its cases skip themselves), docker (the compose check
+# uses the pinned docker-compose binary). qemu-guest-agent: the VM has the agent enabled, and without it every OpenTofu read of the
 # guest waits the provider's 15 minutes for an answer.
 validation_guest_packages:
   - acl
+  - age
   - ca-certificates
   - curl
   - file
