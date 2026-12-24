@@ -6,7 +6,7 @@ type: guide
 status: current
 importance: 4
 created: 2026-12-04
-updated: 2026-12-23
+updated: 2026-12-24
 last_verified: 2026-12-04
 tags: [guide, agents, orchestration, claude-code]
 topics: [orchestration, delegation, subagents, background-sessions, worktrees, backlog, session-recovery, intake, worker-broker, messages, merge-gate, renovate]
@@ -46,6 +46,9 @@ a repository. Implementation goes to a worker.
   and worker sessions is the lead's to keep.
 - Start work only when a task is ready (dependencies met, acceptance criteria written); never create work to fill
   slots.
+- **Per repository agent, one work package in implementation and at most one candidate waiting** (the operator's rule
+  of 2026-12-24, [below](#work-in-progress-per-repository-agent)). Parallelism comes from several repositories, not from
+  many open branches in one.
 
 ## Models
 
@@ -447,6 +450,32 @@ links it, because the author can edit the comment afterwards
 - `send <worker> "<message>"` resumes a worker's conversation with a follow-up, only while it has no live session (the
   same conversation under its id, or refused: [below](#project-agents-launcher)); a live one gets the lead's message.
 
+### Work in progress per repository agent
+
+The operator's rule of 2026-12-24 (#856). On 2026-12-23 the homelab-iac agent finished twelve candidates on one base
+while the lead was idle; they waited about seven hours and each needed a rebase. The agent's side is in the
+[contract](agent-worker-rules.md#contract) ("Work in progress"); the lead's side:
+
+- **One in implementation, at most one candidate waiting.** A candidate is a work package in Review, or in Integration
+  / Operational Verification while a return is pending. The rest of that agent's queue stays Ready, assigned, not
+  started. A stacked change (a branch on another) is the exception, justified in the agent's claim comment.
+- **Integrate or return before assigning more.** The lead integrates a waiting candidate, or returns it with its
+  findings, before it assigns that repository's agent anything new. A returned round goes back to the same agent and
+  comes before its Ready work; it needs no free slot.
+- **The queue is ordered in OpenProject**: priority on the work packages, plus, when the order matters beyond that, one
+  ordering comment that the agent is pointed to (as on #780 on 2026-12-24).
+- **Main travels to the clone.** After each integration, `agent-worker.sh sync <worker> <repository>` carries the new
+  `main` to the agent's `base/main`. The agent rebases or merges onto it before it starts and before it requests
+  review, and its review request names the main commit. An agent whose `base/main` is older than the main it was told
+  about blocks rather than building on the old one.
+- **Branch names the launcher can fetch**: `wp/<id>-<words>`, lower-case letters, digits and single hyphens only
+  ([`fetch`](#project-agents-launcher)).
+  `wp/820-tofu-modules-v1.6.0` could not be fetched; the agent added `wp/820-tofu-modules-v1-6-0` at the same tip.
+- Nothing is discarded to comply: existing branches and unmerged work stay until they are integrated or recorded as
+  superseded.
+- This is in addition to the [limit of four executing agents](#limits): a repository agent within its own limit still
+  counts toward the four while it is busy.
+
 ### Message loop
 
 Durable communication goes through the worker's work package, not through the conversation:
@@ -607,7 +636,8 @@ A project agent is one worker session per repository project of OpenProject; the
 - `sync <worker> <repository> [<ref>]` (default `main`): the lead bundles the ref in its own temporary directory, copies
   it into a new file of its own in the work area, and the worker's git fetches it as `base/main`. The lead's git still
   never reads a clone.
-- `fetch <worker> [<repo>] --branch wp/<id>-<words>` takes one work package branch (strict pattern) into
+- `fetch <worker> [<repo>] --branch wp/<id>-<words>` takes one work package branch (strict pattern: words of
+  lower-case letters and digits joined by single hyphens, at most twelve, 100 characters in all; no dot) into
   `worker-wp/<key>/<id>-<words>`; without `--branch`, `task/<key>` or `worktree-<key>` as before.
 - `configs` (and `probe`) read the clones below the organization directories too, and fail on a `.git` in an
   organization's directory (it would hide the clones below it).
