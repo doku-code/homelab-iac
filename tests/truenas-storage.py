@@ -51,6 +51,21 @@ def dataset(name, kind="FILESYSTEM", used=0, size=899 * GiB, **props):
     return entry
 
 
+ACL_KEYS = ("acltype", "aclmode", "aclinherit")
+
+
+def acl_prop(value, source="LOCAL", info=None):
+    """An ACL property as pool.dataset.query answers it (25.10): value upper case, parsed and rawvalue lower case."""
+    return {"parsed": value.lower(), "rawvalue": value.lower(), "value": value.upper(), "source": source, "source_info": info}
+
+
+def inherited_acl(entry, parent, acltype="NFSV4", aclmode="PASSTHROUGH", aclinherit="PASSTHROUGH"):
+    """The state #980 found on Forgejo's two app datasets: all three inherited from the app's parent dataset."""
+    for key, value in zip(ACL_KEYS, (acltype, aclmode, aclinherit)):
+        entry[key] = acl_prop(value, "INHERITED", parent)
+    return entry
+
+
 def set_prop(entry, key, value):
     if key in ("recordsize", "volblocksize"):
         entry[key] = prop(value, str(storage.size(value)), value)
@@ -106,6 +121,22 @@ class FakeTrueNAS:
                 set_prop(entry, "refreservation", data["volsize"] + 64 * 1024 ** 2)  # ZFS adds room for metadata
             self.datasets[data["name"]] = entry
             return entry
+        if method == "pool.dataset.update" and set(params[1]) & set(ACL_KEYS):
+            name, data = params
+            assert set(data) <= {"acltype", "aclmode"}, ("an ACL update carries nothing else", data)
+            entry, parent = self.datasets[name], self.datasets[name.rsplit("/", 1)[0]]
+            props = {key: ("INHERIT" if value == "INHERIT" else value) for key, value in data.items()}
+            # plugins/pool_/dataset.py (25.10.7, do_update): what the middleware adds to the same ZFS update
+            if props.get("acltype") == "NFSV4":
+                props["aclinherit"] = "PASSTHROUGH"
+            elif props.get("acltype") in ("POSIX", "OFF"):
+                props.update(aclmode="DISCARD", aclinherit="DISCARD")
+            elif props.get("acltype") == "INHERIT":
+                props.update(aclmode="INHERIT", aclinherit="INHERIT")
+            for key, value in props.items():
+                entry[key] = (acl_prop(parent[key]["value"], "INHERITED", parent["id"]) if value == "INHERIT"
+                              else acl_prop(value))
+            return copy.deepcopy(entry)
         if method == "pool.dataset.update":
             name, data = params
             entry = self.datasets[name]
@@ -203,8 +234,10 @@ def today():
     return FakeTrueNAS(
         ["fastpool", "tank", "backup-pool", "fast-pool", "app-pool"],
         [dataset("app-pool", size=360 * GiB), dataset("backup-pool"), dataset("fast-pool", size=928 * GiB),
-         dataset("fast-pool/apps", size=928 * GiB), dataset("fast-pool/apps/forgejo", size=928 * GiB),
-         dataset("fast-pool/apps/forgejo/data", size=928 * GiB), dataset("fast-pool/apps/forgejo/postgres", size=928 * GiB),
+         dataset("fast-pool/apps", size=928 * GiB),
+         inherited_acl(dataset("fast-pool/apps/forgejo", size=928 * GiB), "fast-pool/apps"),
+         inherited_acl(dataset("fast-pool/apps/forgejo/data", size=928 * GiB), "fast-pool/apps/forgejo"),
+         inherited_acl(dataset("fast-pool/apps/forgejo/postgres", size=928 * GiB), "fast-pool/apps/forgejo"),
          dataset("tank/forgejo_repos"),
          dataset("fast-pool/ix-apps", size=928 * GiB), dataset("tank"), dataset("tank/plex_media")],
         [{"id": 1, "path": "/mnt/tank/plex_media", "hosts": [], "networks": ["192.168.0.0/24"]},
@@ -991,6 +1024,142 @@ def test_dump_scenarios():
         assert go() == (0, "") and final.read_text() == "PGDMP-other", "the lock free again: the next run dumps"
 
 
+def test_acl_declared_locally():
+    """#982: an observed dataset's acltype and aclmode made local, never changed; one update of exactly those two."""
+    data, postgres = "fast-pool/apps/forgejo/data", "fast-pool/apps/forgejo/postgres"
+    document = storage.load()
+    assert document["acl"] == {data: {"acltype": "NFSV4", "aclmode": "PASSTHROUGH"},
+                               postgres: {"acltype": "NFSV4", "aclmode": "PASSTHROUGH"}}, document["acl"]
+    assert "tank/forgejo_repos" in document["observed"] and "tank/forgejo_repos" not in document["acl"]
+
+    def observed_entry(entry):
+        return lambda d: d["observed"].__setitem__(0, entry)
+    # The file: both properties and nothing else, values TrueNAS takes, combinations its middleware takes.
+    for entry, expected in (
+            ({"name": data, "acltype": "NFSV4"}, "both properties and nothing else"),
+            ({"name": data, "acltype": "NFSV4", "aclmode": "PASSTHROUGH", "aclinherit": "PASSTHROUGH"}, "both properties and nothing else"),
+            ({"name": data, "acltype": "NFSV4", "aclmode": "PASSTHROUGH", "recursive": True}, "both properties and nothing else"),
+            ({"name": data, "acltype": "INHERIT", "aclmode": "PASSTHROUGH"}, "acltype is one of NFSV4, POSIX, OFF"),
+            ({"name": data, "acltype": "NFSV4", "aclmode": "GROUPMASK"}, "aclmode one of PASSTHROUGH, RESTRICTED, DISCARD"),
+            ({"name": data, "acltype": "NFSV4", "aclmode": "DISCARD"}, "acltype NFSV4 with aclmode DISCARD"),
+            ({"name": data, "acltype": "POSIX", "aclmode": "PASSTHROUGH"}, "acltype POSIX with aclmode PASSTHROUGH"),
+            ({"acltype": "NFSV4", "aclmode": "PASSTHROUGH"}, "observed (no name)")):
+        invalid(observed_entry(entry), expected)
+    invalid(observed_entry({"name": "fast-pool/garage", "acltype": "NFSV4", "aclmode": "PASSTHROUGH"}),
+            "observed fast-pool/garage: a dataset path that this file does not declare")
+    assert variant(observed_entry({"name": data, "acltype": "nfsv4", "aclmode": "passthrough"}))["acl"][data] == {
+        "acltype": "NFSV4", "aclmode": "PASSTHROUGH"}, "written in either case, compared upper case"
+    assert variant(observed_entry({"name": data, "acltype": "POSIX", "aclmode": "DISCARD"}))["acl"][data]["acltype"] == "POSIX"
+
+    # Today (#980): inherited from the app's parent. The plan: values and sources, "set locally", nothing else for them.
+    nas = live()   # a rebuild applied: every object in place, the declarations already applied
+    assert all(nas.datasets[n][k]["source"] == "LOCAL" for n in (data, postgres) for k in ACL_KEYS)
+    nas = today()
+    code, out = run(storage.cmd_plan, nas, document)
+    assert code == 2 and not nas.writes(), out
+    for name in (data, postgres):
+        assert (f"{name}: set locally, values unchanged: acltype NFSV4 (INHERITED from fast-pool/apps/forgejo), aclmode "
+                "PASSTHROUGH (INHERITED from fast-pool/apps/forgejo)") in out, out
+        assert "  aclinherit PASSTHROUGH (INHERITED): set locally too, same value (TrueNAS adds it to the update)" in out
+    # The replicas, read only: not there before the first run.
+    assert ("backup-pool/backups/forgejo/fast-pool-apps-forgejo-data: replica of fast-pool/apps/forgejo/data, not there yet: "
+            "whether it carries acltype and aclmode is not known") in out, out
+    assert "tank-forgejo_repos: replica of" not in out, "a dataset without a declaration gets no replica line"
+
+    # The apply, alone (every other object in place): one pool.dataset.update per dataset, exactly the two properties,
+    # then the read-back; the next plan says no change; a second apply writes nothing.
+    nas = live()
+    for name in (data, postgres):
+        inherited_acl(nas.datasets[name], "fast-pool/apps/forgejo")
+    mark = len(nas.writes())
+    code, out = run(storage.cmd_apply, nas, document)
+    assert code == 0, out
+    assert nas.writes()[mark:] == [("pool.dataset.update", data, {"acltype": "NFSV4", "aclmode": "PASSTHROUGH"}),
+                                   ("pool.dataset.update", postgres, {"acltype": "NFSV4", "aclmode": "PASSTHROUGH"})], nas.writes()[mark:]
+    assert not any(c[0] in ("filesystem.setacl", "filesystem.setperm", "filesystem.chown") for c in nas.calls[mark:])
+    assert (f"{data}: acltype NFSV4, aclmode PASSTHROUGH set locally (read back: values unchanged, source LOCAL; aclinherit "
+            "PASSTHROUGH)") in out, out
+    assert f"{data}: acltype NFSV4, aclmode PASSTHROUGH, set locally: no change" in out.split("-- read again from TrueNAS --")[1]
+    assert {k: (nas.datasets[data][k]["value"], nas.datasets[data][k]["source"]) for k in ACL_KEYS} == {
+        "acltype": ("NFSV4", "LOCAL"), "aclmode": ("PASSTHROUGH", "LOCAL"), "aclinherit": ("PASSTHROUGH", "LOCAL")}
+    mark = len(nas.writes())
+    assert run(storage.cmd_apply, nas, document)[0] == 0 and len(nas.writes()) == mark, "a second apply changes nothing"
+
+    # Refused, nothing written: a declared value that differs from the effective one (a declaration never changes a
+    # value), an aclinherit the middleware's addition would change, an unreadable value or source.
+    for state, expected in (
+            ({"acltype": acl_prop("POSIX", "INHERITED", "fast-pool/apps/forgejo"), "aclmode": acl_prop("DISCARD", "INHERITED")},
+             f"{data}: acltype is POSIX on TrueNAS, the file declares NFSV4: a declaration only makes an inherited value local, it never changes one"),
+            ({"aclmode": acl_prop("RESTRICTED", "INHERITED")}, f"{data}: aclmode is RESTRICTED on TrueNAS, the file declares PASSTHROUGH"),
+            ({"aclmode": acl_prop("RESTRICTED")}, f"{data}: aclmode is RESTRICTED on TrueNAS"),
+            ({"aclinherit": acl_prop("RESTRICTED", "INHERITED")},
+             f"{data}: aclinherit is RESTRICTED: TrueNAS's middleware adds aclinherit PASSTHROUGH to an update of acltype NFSV4, which would change it"),
+            ({"aclinherit": None}, f"{data}: aclinherit is unreadable"),
+            ({"acltype": None}, f"{data}: acltype or its source unreadable on TrueNAS: nothing is set"),
+            ({"aclmode": dict(acl_prop("PASSTHROUGH"), source=None)}, f"{data}: aclmode or its source unreadable on TrueNAS")):
+        nas = live()
+        inherited_acl(nas.datasets[data], "fast-pool/apps/forgejo")
+        for key, value in state.items():
+            if value is None:
+                del nas.datasets[data][key]
+            else:
+                nas.datasets[data][key] = value
+        refused(nas, document, expected)
+    # One local and one inherited: still one call of both.
+    nas = live()
+    nas.datasets[data]["aclmode"] = acl_prop("PASSTHROUGH", "INHERITED", "fast-pool/apps/forgejo")
+    mark = len(nas.writes())
+    assert run(storage.cmd_apply, nas, document)[0] == 0
+    assert nas.writes()[mark:] == [("pool.dataset.update", data, {"acltype": "NFSV4", "aclmode": "PASSTHROUGH"})]
+
+    # The read-back fails the apply when TrueNAS did not do what was asked: a value changed, a source not local, an
+    # aclinherit changed (a middleware that would act otherwise than 25.10.7's).
+    for broken, expected in (
+            ({"acltype": acl_prop("NFSV4", "INHERITED", "fast-pool/apps/forgejo")}, "acltype NFSV4 (INHERITED from fast-pool/apps/forgejo)"),
+            ({"aclmode": acl_prop("RESTRICTED")}, "aclmode RESTRICTED (LOCAL)"),
+            ({"aclinherit": acl_prop("DISCARD")}, "aclinherit DISCARD (LOCAL)")):
+        nas = live()
+        inherited_acl(nas.datasets[data], "fast-pool/apps/forgejo")
+        real = nas.call
+
+        def call(method, *params, real=real, broken=broken, nas=nas):
+            answer = real(method, *params)
+            if method == "pool.dataset.update" and params[0] == data:
+                nas.datasets[data].update(copy.deepcopy(broken))
+            return answer
+        nas.call = call
+        mark = len(nas.writes())
+        code, out = run(storage.cmd_apply, nas, document)
+        assert code == 1 and f"pool.dataset.update {data} failed: {data}: read back after the update: {expected}" in out, out
+        assert "expected acltype NFSV4 (LOCAL), aclmode PASSTHROUGH (LOCAL), aclinherit PASSTHROUGH" in out and "ACL type declared locally" in out
+        assert [c[1] for c in nas.writes()[mark:]] == [data], "the apply stops there"
+
+    # The replicas, read only: received values carry them; inherited POSIX does not; nothing is planned for either.
+    nas = live()
+    replica = "backup-pool/backups/forgejo/fast-pool-apps-forgejo-data"
+    nas.datasets[replica] = dataset(replica)
+    for key, value in (("acltype", "POSIX"), ("aclmode", "DISCARD")):
+        nas.datasets[replica][key] = acl_prop(value, "INHERITED", "backup-pool")
+    code, out = run(storage.cmd_plan, nas, document)
+    assert code == 0 and (f"{replica}: replica of {data}: acltype POSIX (INHERITED from backup-pool), aclmode DISCARD (INHERITED "
+                          "from backup-pool): does not carry them (a receive after the source holds them locally brings them)") in out, out
+    for key, value in (("acltype", "NFSV4"), ("aclmode", "PASSTHROUGH")):
+        nas.datasets[replica][key] = acl_prop(value, "RECEIVED")
+    code, out = run(storage.cmd_plan, nas, document)
+    assert code == 0 and f"{replica}: replica of {data}: acltype NFSV4 (RECEIVED), aclmode PASSTHROUGH (RECEIVED): carries them" in out, out
+    nas.datasets[replica]["aclmode"] = acl_prop("PASSTHROUGH", "INHERITED", "backup-pool/backups/forgejo")
+    assert "does not carry them" in run(storage.cmd_plan, nas, document)[1], "inherited on the replica is not carried"
+
+    # The guide's rollback, on the fake middleware: INHERIT for both, aclinherit follows, the effective values unchanged.
+    nas = live()
+    nas.call("pool.dataset.update", data, {"acltype": "INHERIT", "aclmode": "INHERIT"})
+    assert {k: (nas.datasets[data][k]["value"], nas.datasets[data][k]["source"]) for k in ACL_KEYS} == {
+        k: (v, "INHERITED") for k, v in (("acltype", "NFSV4"), ("aclmode", "PASSTHROUGH"), ("aclinherit", "PASSTHROUGH"))}
+    guide = (ROOT / "docs/guides/truenas-metrics-alerts-and-apps-as-files.md").read_text()
+    assert "### ACL type declared locally" in guide and \
+        """midclt call pool.dataset.update fast-pool/apps/forgejo/data '{"acltype": "INHERIT", "aclmode": "INHERIT"}'""" in guide
+
+
 def test_task_declarations():
     """#720: the file's snapshot tasks and replications refused before any connection when unsafe or incoherent."""
     def rep(change):
@@ -1239,6 +1408,8 @@ def main():
             return f"dump {data['description'].split(': ', 1)[1]}"
         if method == "cronjob.create":
             return f"guard {data['description'].split(': ', 1)[1]}"
+        if method == "pool.dataset.update":   # #982: an observed dataset's ACL type declared locally
+            return f"acl {data} {call[2]}"
         return data["path"]
     created = [written(call) for call in nas.writes()]
     tasks = [f"task {d} {kind}" for d, kind in (("fast-pool/garage", "garage-hourly"), ("fast-pool/garage", "garage-daily"))] + [
@@ -1251,6 +1422,9 @@ def main():
                        "app-pool/vms/pbs-os", "backup-pool/backups/forgejo/database-dump",
                        "/mnt/backup-pool/backups/penpot-assets", "/mnt/fast-pool/garage/data", "/mnt/fast-pool/garage/meta",
                        "/mnt/fast-pool/garage/metadata-snapshots", "/mnt/backup-pool/backups/forgejo/database-dump",
+                       # #982: today's state, exactly two datasets, two properties each, set locally
+                       "acl fast-pool/apps/forgejo/data {'acltype': 'NFSV4', 'aclmode': 'PASSTHROUGH'}",
+                       "acl fast-pool/apps/forgejo/postgres {'acltype': 'NFSV4', 'aclmode': 'PASSTHROUGH'}",
                        "/mnt/backup-pool/media", "/mnt/backup-pool/backups/penpot-assets"] + tasks + [
                        # #797: the guards before the replications (an apply stopped at a guard leaves none unguarded)
                        "guard garage-to-backup-pool"] + [f"guard {r}" for r in forgejo] + [
@@ -1261,7 +1435,8 @@ def main():
                       "sparse": False, "compression": "LZ4", "comments": entry(document, "backup-pool/pbs-datastore")["comments"]}, volume
     meta = next(c[1] for c in nas.writes() if c[0] == "pool.dataset.create" and c[1]["name"] == "fast-pool/garage/meta")
     assert {"recordsize": "16K", "refquota": 10 * GiB, "quota": 0}.items() <= meta.items()
-    assert all(call[0].endswith(".create") or call[0] == "filesystem.setperm" for call in nas.writes()), "a new layout only creates"
+    assert all(call[0].endswith(".create") or call[0] == "filesystem.setperm" or call[0] == "pool.dataset.update"
+               and call[1] in storage.load()["acl"] for call in nas.writes()), "a new layout only creates (and declares ACL types)"
     assert [c[1] for c in nas.writes() if c[0] == "filesystem.setperm"] == [
         {"path": "/mnt/backup-pool/backups/penpot-assets", "uid": 65534, "gid": 65534, "mode": "700", "options": SETPERM_OPTIONS}] + [
         {"path": f"/mnt/fast-pool/garage/{d}", "uid": 568, "gid": 568, "mode": "750", "options": SETPERM_OPTIONS}
@@ -1396,6 +1571,7 @@ def main():
 
     owners(document)
     test_task_declarations()
+    test_acl_declared_locally()
     test_guard_scenarios()
     test_option_a(document)
 
