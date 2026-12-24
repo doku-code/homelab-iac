@@ -15,7 +15,7 @@ dateCreated: '2026-12-22T00:00:00.000Z'
 
 # Forgejo backup
 
-> **ID:** GUIDE-forgejo-backup · **Type:** guide · **Status:** current · **Updated:** 2026-12-24 · **Source:** Homelab/homelab-iac · commit [7ad1c7d01b0f](https://git.doku-lab.net/Homelab/homelab-iac/src/commit/7ad1c7d01b0f1311d4d6025d70b734cd66be6b55/docs/guides/forgejo-backup.md) · `docs/guides/forgejo-backup.md` · [on main](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/docs/guides/forgejo-backup.md)
+> **ID:** GUIDE-forgejo-backup · **Type:** guide · **Status:** current · **Updated:** 2026-12-24 · **Source:** Homelab/homelab-iac · commit [7e77c8b11da2](https://git.doku-lab.net/Homelab/homelab-iac/src/commit/7e77c8b11da248b4a3e9ab4ddca98629b001a4ce/docs/guides/forgejo-backup.md) · `docs/guides/forgejo-backup.md` · [on main](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/docs/guides/forgejo-backup.md)
 >
 > **Related:** [Backup and recovery](/docs/architecture/backup-and-recovery) · [Garage](/docs/guides/garage) · [TrueNAS: metrics, alerts, apps and storage as files](/docs/guides/truenas-metrics-alerts-and-apps-as-files) · [TrueNAS 25.10 periodic snapshot and replication tasks](/docs/reference/external/truenas-25-10-periodic-snapshot-and-replication-tasks) · [TASK-073 — Forgejo's database moves from the TrueNAS app's bundled PostgreSQL to the shared cluster](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/tasks/TASK-073-forgejo-s-database-moves-from-the-truenas-app-s-bundled-post.md) · [TASK-070 — Backup and recovery integration: PostgreSQL, Plane, Forgejo, Phase, Authentik, Vaultwarden, NetBox, state](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/tasks/TASK-070-backup-and-recovery-integration-postgresql-plane-forgejo-pha.md)
 
@@ -229,7 +229,18 @@ without the comparison is never recorded as a full pass.
      queues, indexers and storage at the throwaway stack, and turn off mail, cron, mirrors, Actions and SSH.
    - The overrides are written into the clone's `app.ini` only.
 3. **The check, on the VM**:
-   - started (healthz) and `forgejo doctor check`;
+   - the database restored from the dump, read in PostgreSQL before Forgejo is asked anything (tables, accounts,
+     repositories): a fact of its own (#819, sixth run);
+   - started (healthz) and `forgejo doctor check`. The health check is waited for (at most 15 minutes) only while the
+     container runs: an exited container ends the wait at once. When Forgejo does not answer, the line names the
+     container's state, its exit code and its restarts, and the check keeps the tail of its log beside the results
+     (`forgejo-start.log`, mode 0600), fetched to the workstation as `.local/forgejo-restore/forgejo-start-<stamp>.log`
+     and printed nowhere. Before it is written, the values of Forgejo's environment file (3 characters or more, `true`
+     and `false` excepted), credentials in URLs, Basic, Bearer and token values, the value of any key naming a
+     password, secret, token, JWT, credential or key, and every opaque run of 32 letters and digits or more are
+     replaced; then it is cut to its last 200 lines, 300 characters each, 32 KiB in all. Without a readable environment
+     file nothing is kept. The `RECOVERY` lines then say what was observed: `database (dump)` is `restored in
+     PostgreSQL; NOT shown that Forgejo reads it`, every other kind `NOT shown (Forgejo did not start)`;
    - an active local administrator restored;
    - a throwaway local account signs in (the restored password hashing and secrets work);
    - every repository of the database answers with its default branch's head and commit count, read from Git;
