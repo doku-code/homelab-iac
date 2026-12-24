@@ -11,13 +11,13 @@ tags:
 - migration
 - workstation
 editor: markdown
-date: '2026-12-23T00:00:00.000Z'
+date: '2026-12-24T00:00:00.000Z'
 dateCreated: '2026-12-15T00:00:00.000Z'
 ---
 
 # agent-compute-01: the headless orchestration VM
 
-> **ID:** GUIDE-agent-compute · **Type:** guide · **Status:** draft · **Updated:** 2026-12-23 · **Source:** Homelab/homelab-iac · commit [f64238761d15](https://git.doku-lab.net/Homelab/homelab-iac/src/commit/f64238761d156ad7895504f1e202e75b382f38f6/docs/guides/agent-compute.md) · `docs/guides/agent-compute.md` · [on main](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/docs/guides/agent-compute.md)
+> **ID:** GUIDE-agent-compute · **Type:** guide · **Status:** draft · **Updated:** 2026-12-24 · **Source:** Homelab/homelab-iac · commit [7b56095a5bb4](https://git.doku-lab.net/Homelab/homelab-iac/src/commit/7b56095a5bb47aada67ede23672975a2b3c36a22/docs/guides/agent-compute.md) · `docs/guides/agent-compute.md` · [on main](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/docs/guides/agent-compute.md)
 >
 > **Related:** [Infrastructure capacity, workload placement and agent-compute-01: assessment of 2026-12-13](/docs/investigations/infrastructure-capacity-workload-placement-and-agent-compute) · [Engineering orchestration](/docs/guides/engineering-orchestration) · [Remote Control servers under systemd](/docs/guides/claude-rc) · [Shared building blocks: modules, the collection and the packages](/docs/guides/shared-building-blocks) · [Adding a service](/docs/guides/adding-a-service) · [Project agent contract](/docs/guides/agent-worker-rules) · [Zed remote development and Claude Code Remote Control: what a headless server needs](/docs/reference/external/zed-remote-development-and-claude-code-remote-control) · [Claude Code 2.1.335: cleanupPeriodDays and what bounds a worker's ~/.claude](/docs/reference/external/claude-code-2-1-335-cleanupperioddays-and-what-bounds-a-work) · [ADR-008: Workstation bootstrap, validation-only CI](/docs/decisions/adr-008-workstation-bootstrap-ct301-validation-only) · [ADR-020: recovery-critical services on their own guests outside k3s, behind an edge proxy pair](/docs/decisions/adr-020-recovery-critical-services-run-on-their-own-guests-outside-k) · [ADR-021: autonomous engineering program, standing authorization and repository organizations](/docs/decisions/adr-021-autonomous-engineering-program-standing-authorization-approv)
 
@@ -168,7 +168,7 @@ Code files the lead's sessions by path, and the existing ones sit under an older
 | Where | What it assumed | Now |
 |---|---|---|
 | `scripts/agent-worker.sh` (ROOT), `scripts/lead-cleanup.sh` (workers, clones), `scripts/openproject_dispatch.py` (area) | `/srv/agent-work` | already `${AGENT_WORKER_ROOT:-/srv/agent-work}`; the layout sets the variable |
-| `scripts/lead-integrate.sh`, `scripts/lead-cleanup.sh` | `$repo/.local/integrate` | `integrate_root`, derived the same way in each from `LEAD_WORKTREES_ROOT` (`<root>/<path under ~/repos>`, so two repositories of the same name differ; a checkout outside `~/repos` is refused while the variable is set), else `.local/integrate` (#595); `lead-integrate.sh` records the variable's name in the gate stamp's overrides |
+| `scripts/lead-integrate.sh`, `scripts/lead-cleanup.sh` | `$repo/.local/integrate` | `integrate_root`, from one derivation (`lw_integrate_root` in `scripts/lead-worktrees.sh`, #831; both scripts call it, `prepare` included) of `LEAD_WORKTREES_ROOT` (`<root>/<path under ~/repos>`, so two repositories of the same name differ; a checkout outside `~/repos` is refused while the variable is set), else `.local/integrate` (#595); `lead-integrate.sh` records the variable's name in the gate stamp's overrides |
 | `scripts/lead-integrate.sh`, `scripts/lead-cleanup.sh` | `/srv/merge-gate` | already `${MERGE_GATE_ROOT:-/srv/merge-gate}`; unchanged path |
 | `scripts/merge-gate-steps.py` (`inaccessible`) | `/srv/agent-work`, `/srv/agent-review` | `/srv/agents` added: the gate's steps unit cannot reach the agents tree |
 | `ansible/roles/alloy_agent` (`alloy_agent_workstation_mount_points_exclude`) | `/srv/agent-work` | `/srv/agents` added; the workstation filtering applies to the group `agent_compute` too |
