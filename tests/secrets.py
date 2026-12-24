@@ -102,19 +102,6 @@ def main():
         # No store selected: refused (the repository's .local/secret-store may exist, so force an invalid one).
         refused = run("run", "/k3s", "--", *show, store="vault")
         assert refused.returncode == 2 and "no default, no fallback" in refused.stderr
-        # The removed store (#825): an unknown store for every command, refused before anything is started.
-        for args, stdin in ((("run", "/k3s", "--", *show), None), (("set", "/headlamp"), "A=b\n"),
-                            (("recovery-export",), None)):
-            gone = subprocess.run([sys.executable, str(SCRIPT), *args], input=stdin, capture_output=True, text=True,
-                                  env={**env, "SECRET_STORE": "infisical", "AGE_RECIPIENTS_FILE": str(base / "recipients.txt")})
-            assert gone.returncode == 2 and "one of: phase, recovery (no default, no fallback)" in gone.stderr, (args, gone)
-            assert started() == "", (args, "nothing is started")
-        # Its three commands are gone: the usage error, whatever the store, nothing started.
-        for command in ("inventory", "migrate", "verify"):
-            for store in ("phase", "infisical"):
-                gone = run(command, *(["--dry-run"] if command == "migrate" else []), store=store)
-                assert gone.returncode == 2 and "usage: secrets.py run | set | recovery-export" in gone.stderr, (command, gone)
-                assert started() == "", (command, store, "nothing is started")
         assert run("run", "../etc", "--", *show, store="phase").returncode == 2
         assert run("run", "/k3s", store="phase").returncode == 2, "a command is required"
         assert started() == ""
@@ -134,6 +121,21 @@ def main():
             assert written.returncode == 0 and "stored ROTATED_TOKEN" in written.stdout, written.stderr
             assert value not in written.stdout + written.stderr
         assert json.loads((base / "target.json").read_text())["/headlamp"] == {"ROTATED_TOKEN": "synthetic-phase-second"}
+        # New keys go through `phase secrets import` and its dotenv quoting: single and double quotes, dollars and
+        # backslashes survive the write, in both quoting forms (#825 review 1: the cover the migrate case gave).
+        tricky = {"QUOTED_VALUE": "synthetic with 'quote', \"double\", $dollar and \\back",
+                  "PLAIN_DOLLAR": "synthetic $dollar and \"double\" only"}
+        quoted = subprocess.run([sys.executable, str(SCRIPT), "set", "/quoting"], capture_output=True, text=True,
+                                input="".join(f"{k}={v}\n" for k, v in tricky.items()), env={**env, "SECRET_STORE": "phase"})
+        assert quoted.returncode == 0 and "stored PLAIN_DOLLAR, QUOTED_VALUE" in quoted.stdout, quoted.stderr
+        assert not any(v in quoted.stdout + quoted.stderr for v in tricky.values())
+        assert json.loads((base / "target.json").read_text())["/quoting"] == tricky, "quotes, dollars and backslashes survive"
+        # A value the store keeps differently is refused when read back: exit 2, the key named, the value never shown.
+        mangled = subprocess.run([sys.executable, str(SCRIPT), "set", "/quoting"], capture_output=True, text=True,
+                                 input="MANGLED_VALUE=synthetic-mangled-value\n",
+                                 env={**env, "SECRET_STORE": "phase", "FAKE_MANGLE": "MANGLED_VALUE"})
+        assert mangled.returncode == 2 and "stored value differs for MANGLED_VALUE" in mangled.stderr, mangled
+        assert "synthetic-mangled-value" not in mangled.stdout + mangled.stderr and "stored MANGLED" not in mangled.stdout
         assert "infisical" not in started()
         (base / "target.json").write_text(json.dumps(SOURCE))
 
@@ -154,8 +156,40 @@ def main():
         before = (base / "bundle.age").read_bytes()
         partial = run("recovery-export", store="phase", extra={"AGE_RECIPIENTS_FILE": str(base / "recipients.txt")})
         assert partial.returncode == 2 and (base / "bundle.age").read_bytes() == before
-    print("PASS: explicit store, run from phase/recovery, set read back, age recovery bundle, no value printed; "
-          "the removed Infisical store and its inventory, migrate and verify commands refused, nothing started (#825)")
+    print("PASS: explicit store, run from phase/recovery, set read back (quotes and dollars survive, a differing value "
+          "refused), age recovery bundle, no value printed")
+
+
+def removed():
+    """The removed Infisical store and its three commands (#825), refused with exit 2 before anything is started.
+    Needs no age, so it runs whether or not the end-to-end part can (review 1)."""
+    with tempfile.TemporaryDirectory(prefix="secrets-removed-") as directory:
+        base = Path(directory)
+        (base / "bin").mkdir()
+        for name, body in (("infisical", FAKE_INFISICAL), ("phase", FAKE_PHASE)):
+            (base / "bin" / name).write_text(body)
+            (base / "bin" / name).chmod(0o755)
+        (base / "recipients.txt").write_text("synthetic recipients file\n")  # recovery-export checks it exists first
+        calls = base / "calls.log"
+        env = {"PATH": f"{base / 'bin'}:{os.path.dirname(sys.executable)}:/usr/bin:/bin", "HOME": str(base),
+               "FAKE_CALLS": str(calls), "FAKE_TARGET": str(base / "target.json"),
+               "SECRETS_RECOVERY_BUNDLE": str(base / "bundle.age"), "AGE_RECIPIENTS_FILE": str(base / "recipients.txt")}
+
+        def run(args, store, stdin=None):
+            done = subprocess.run([sys.executable, str(SCRIPT), *args], input=stdin, capture_output=True, text=True,
+                                  env={**env, "SECRET_STORE": store})
+            assert not calls.exists(), (args, store, "nothing is started", calls.read_text())
+            return done
+
+        # The removed store: an unknown store for every command.
+        for args, stdin in ((("run", "/k3s", "--", "true"), None), (("set", "/headlamp"), "A=b\n"), (("recovery-export",), None)):
+            gone = run(args, "infisical", stdin)
+            assert gone.returncode == 2 and "one of: phase, recovery (no default, no fallback)" in gone.stderr, (args, gone)
+        # Its three commands: the usage error, whatever the store.
+        for command in ("inventory", "migrate", "verify"):
+            for store in ("phase", "infisical"):
+                gone = run((command, *(["--dry-run"] if command == "migrate" else [])), store)
+                assert gone.returncode == 2 and "usage: secrets.py run | set | recovery-export" in gone.stderr, (command, gone)
 
 
 def delegation():
@@ -358,11 +392,13 @@ if __name__ == "__main__":
         main()
     else:  # the end-to-end part encrypts a real bundle; the delegation and name checks below need no age
         print("SKIPPED: the end-to-end store tests (age or age-keygen is not installed); run make phase-check where they are")
+    removed()
     with __import__("contextlib").redirect_stdout(__import__("io").StringIO()):  # the commands' own lines
         delegation()
     cli_settings()
     private_names()
     reexec()
     print("PASS: Phase, run, set and recovery-export delegate to doku-secrets with the homelab configuration, through "
-          "its exported names only; the removed Infisical store refused before the package is called (#825); one "
+          "its exported names only; the removed Infisical store and its inventory, migrate and verify commands refused, "
+          "nothing started (#825); one "
           "bounded re-exec into the venv (tests/doku-packages.py checks the pinned install)")
