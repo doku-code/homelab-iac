@@ -2580,7 +2580,9 @@ forgejo-restore-exercise:
 	    if [ -f "$$inv" ]; then vm -e forgejo_restore_stop=true >/dev/null && echo "forgejo-restore: the throwaway Forgejo is gone from $(DISPOSABLE_NAME)" \
 	      || { echo "forgejo-restore: removing the throwaway Forgejo from $(DISPOSABLE_NAME) failed: make disposable-vm-down DISPOSABLE_NAME=$(DISPOSABLE_NAME)" >&2; rc=1; }; fi; \
 	    if ! $(FORGEJO_RESTORE) cleanup; then echo "forgejo-restore: not everything was removed (above): make forgejo-restore-cleanup FORGEJO_RESTORE_APPROVED=yes" >&2; rc=1; fi; \
-	    rm -f "$$inv" "$$res"; echo "forgejo-restore: total $$(( $$(date +%s) - start )) s"; \
+	    rm -f "$$inv"; if [ "$$rc" = 0 ]; then rm -f "$$res"; elif [ -f "$$res" ]; then chmod 0600 "$$res"; \
+	      echo "forgejo-restore: the failed run's results are kept in $$res (0600; ids, heads, counts and RECOVERY lines)"; fi; \
+	    echo "forgejo-restore: total $$(( $$(date +%s) - start )) s"; \
 	    if [ "$$rc" = 0 ] && [ -n "$$outcome" ]; then echo "forgejo-restore: $$outcome"; fi; exit $$rc; }; \
 	  outcome=""; trap cleanup EXIT; \
 	  echo "forgejo-restore: 1/3 clones of one night's copies, exported to $(DISPOSABLE_NAME) ($$addr) only"; \
