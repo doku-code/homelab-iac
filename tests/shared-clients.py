@@ -265,7 +265,6 @@ def one_address():
 # stated reason. A new script that writes a record by rename or takes an flock uses the module.
 STATE_OUTSIDE = {
     "merge-gate-report.py": "a merge-gate file: the gate copies its files into a trusted directory (#362 limitations)",
-    "secrets.py": "the secret-store entry point, outside #362",
 }
 STATE_CODE = re.compile(r"fcntl\.flock\(|os\.replace\(|tempfile\.mkstemp\(|NamedTemporaryFile\(")
 
