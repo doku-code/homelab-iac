@@ -25,13 +25,14 @@
 # <branch or tag>) and so every commit its reflog and own refs hold, a superseded candidate only once a later one of
 # its work package is in main (by the record), and the retention delay (--days, default 3) for what the gate kept
 # after a failure, prepared review worktrees and what only a ref keeps. Ownership: only a worktree below
-# .local/integrate with a live record of lead-integrate.sh (the gate's or `prepare`'s) is removed on its own; any
+# the integration directory (lw_integrate_root: $LEAD_WORKTREES_ROOT/<repository> where the layout sets it, else
+# .local/integrate) with a live record of lead-integrate.sh (the gate's or `prepare`'s) is removed on its own; any
 # other one (made by hand, Claude Code's .claude/worktrees, outside the checkout) is `unclassified` unless the lead
-# names it: --name <path> (or, below .local/integrate, its directory's name) opts it in and waives the retention
+# names it: --name <path> (or, in the integration directory, its directory's name) opts it in and waives the retention
 # delay, never a check; a named worktree that stays is REFUSED. A worktree is removed with `git worktree remove`, never
 # --force, after the process check, the status, HEAD and its reflog are read again; each removal or failure is recorded
 # in .local/merge-gate/worktrees.tsv, and a failure is reported at every run until a removal succeeds. A registration
-# whose directory is gone is reconciled only below .local/integrate, only when recorded or named and its HEAD and
+# whose directory is gone is reconciled only in the integration directory, only when recorded or named and its HEAD and
 # reflog are preserved (`git worktree remove` of that path, never `git worktree prune`); elsewhere it is reported.
 # Records of worktrees that no longer exist are closed (state gone). Branches are never deleted by this run: they are
 # reported (merged and free: "deletable"); `--delete-branches --name <branch>... --apply` is its own run, which removes
@@ -279,7 +280,7 @@ worktrees_part() {
   for ((i = 0; i < ${#lw_w_path[@]}; i++)); do
     path=${lw_w_path[i]} base=${path##*/}
     lw_assess "$i" || true
-    # named: its full path, or below .local/integrate its directory's name (as lw_assess reads it)
+    # named: its full path, or in the integration directory its directory's name (as lw_assess reads it)
     named=""
     if [[ -n ${lw_named[$path]:-} ]]; then named=$path
     elif [[ $lw_group == integrate && -n ${lw_named[$base]:-} ]]; then named=$base; fi
@@ -307,7 +308,7 @@ worktrees_part() {
             action="would remove the registration"
           fi
         else
-          action="reported (only below .local/integrate is a registration reconciled)"
+          action="reported (only in the integration directory is a registration reconciled)"
         fi ;;
     esac
     if [[ -n $named ]] && ((delete_branches)); then
@@ -336,7 +337,7 @@ worktrees_part() {
       ((apply_wt)) && { lw_record "$path" gone || true; }
     fi
   done
-  # entries of .local/integrate that git does not know as worktrees
+  # entries of the integration directory that git does not know as worktrees
   if [[ -d $integrate && ! -L $integrate ]]; then
     while IFS= read -r -d '' path; do
       [[ -n ${registered[$path]:-} || -n ${lw_r_state[$path]+x} ]] && continue
@@ -465,7 +466,7 @@ print()' "$apply" >&3
     echo "  branches: none deleted by this run; deletable $branches_deletable (merged, checked out nowhere: --delete-branches --name <branch>), kept $branches_kept"
   fi
   echo "  records: ${#lw_r_paths[@]} worktree(s) in $(show "$lw_records") (malformed lines $lw_r_malformed, stale $stale$( ((apply)) && ((stale)) && echo ', closed'))"
-  ((unregistered)) && echo "  not a registered worktree in .local/integrate: $unregistered (kept)"
+  ((unregistered)) && echo "  not a registered worktree in the integration directory: $unregistered (kept)"
   echo "  not examined by design: ${lw_protected[*]}, any *.tfstate* or plan; only paths git worktree list reports"
 }
 

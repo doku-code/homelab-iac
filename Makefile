@@ -160,7 +160,7 @@ lead-cleanup-apply:
 	@set -f; args=$(LEAD_CLEANUP_QUOTED); scripts/lead-cleanup.sh $$args --apply$(LEAD_CLEANUP_VERBOSE_FLAG)
 
 # A review or preparation worktree of the lead's (work package 590), made and recorded by lead-integrate.sh prepare under
-# .local/integrate/ (never by hand): its path is printed; lead-cleanup releases it after the retention delay. REF, WP and
+# the integration directory ($LEAD_WORKTREES_ROOT/<repository>, else .local/integrate/; never by hand): its path is printed; lead-cleanup releases it after the retention delay. REF, WP and
 # PURPOSE reach the script single-quoted, as one word each.
 .PHONY: lead-worktree
 lead-worktree:

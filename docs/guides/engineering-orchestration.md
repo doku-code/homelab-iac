@@ -1128,10 +1128,13 @@ while a gate run is live). What it does:
   meanwhile stops at its own lock. It also refuses while the gate root's lock, if it exists, is held or cannot be
   opened, or while a `merge-gate-*` unit is active (a failed unit is only a note).
 - **Worktrees** (work package 590): every secondary worktree `git worktree list --porcelain` reports for this
-  repository is examined, in groups (`integrate` for `.local/integrate/`, `checkout`, `outside <dir>`); nothing else
-  is a worktree to it. Only one below `.local/integrate/` that `lead-integrate.sh` recorded is removed on its own; any
-  other is `unclassified` until the lead names it. Removed with `git worktree remove`, never `--force`, only when every
-  check below holds; the lead's name (`--name <path>`, or below `.local/integrate/` its directory's name; a name that
+  repository is examined, in groups (`integrate` for the integration directory, `checkout`, `outside <dir>`); nothing
+  else is a worktree to it. The integration directory is `$LEAD_WORKTREES_ROOT/<the checkout's path under ~/repos>`
+  where the layout sets the variable (agent-compute-01), the checkout's `.local/integrate/` otherwise: one derivation,
+  `lw_integrate_root` in `scripts/lead-worktrees.sh`, used by both scripts (#831). Only one there that
+  `lead-integrate.sh` recorded is removed on its own; any other is `unclassified` until the lead names it. Removed
+  with `git worktree remove`, never `--force`, only when every check below holds; the lead's name (`--name <path>`,
+  or in the integration directory its directory's name; a name that
   came from a worker goes to `scripts/lead-cleanup.sh --name '<name>'` directly, quoted, not through
   `LEAD_CLEANUP_ARGS`, which Make splits into words) opts a worktree in and waives the retention delay, never a check.
   See [The worktree lifecycle](#the-worktree-lifecycle).
@@ -1714,7 +1717,7 @@ Work package 590. One judgement decides whether a worktree may go: `scripts/lead
 worktree after a pass when the operator turned that on). No second collector, no timer; the record is a file beside
 the stamps. Enforcement is in reporting mode: nothing is removed without a person's explicit step.
 
-**Allocation.** `lead-integrate.sh` makes its candidate worktree under `.local/integrate/` and records it in
+**Allocation.** `lead-integrate.sh` makes its candidate worktree in the integration directory (above) and records it in
 `.local/merge-gate/worktrees.tsv` (append-only, one tab-separated line per event: time, path, state, purpose, ref,
 base, candidate commit, work package taken from `wp-N` or `#N` in the ref or message, pid). States: `running` →
 `integrated` (pass), `failed: <step>`, `interrupted` (a signal, or a `running` line whose process is gone, reconciled
@@ -1765,7 +1768,7 @@ the recorded worktrees of earlier runs (`releasable N, kept N`); it removes none
    - and the same for what only the worktree itself holds, which its removal deletes: every commit of its HEAD reflog
      and of its own refs (`refs/worktree/*`, `refs/bisect/*`, `refs/rewritten/*`) is in `main`, on a branch or tag,
      reachable from HEAD, an accepted merge or patch-equivalent; otherwise "reflog-only commits";
-7. ownership: below `.local/integrate/` with a live record of `lead-integrate.sh`, or named by the lead; otherwise
+7. ownership: in the integration directory with a live record of `lead-integrate.sh`, or named by the lead; otherwise
    `unclassified` ("--name opts it in");
 8. retention: a failed, interrupted, running or prepared record, a review worktree, or `kept-by-ref` waits
    `--days` (3) after its last Git activity (record time, index, HEAD, reflog). Age never makes anything removable;
@@ -1775,7 +1778,7 @@ Before each removal the process scan, the status, HEAD (it must still be the com
 again; a change since the assessment keeps the worktree, recorded.
 
 **Classes** in the plan: `releasable` (with its rule), `kept` (with its reason), `unclassified`, `active` (a process
-uses it), `registration` (the directory is gone: below `.local/integrate/`, recorded or named, its HEAD and reflog
+uses it), `registration` (the directory is gone: in the integration directory, recorded or named, its HEAD and reflog
 preserved, the registration is removed by its own path, never with `git worktree prune`; otherwise it is only
 reported), `protected`. The summary counts and sizes each
 class, lists every failed removal from the record at every run until one succeeds, and names the protected areas.

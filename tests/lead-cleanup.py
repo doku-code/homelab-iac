@@ -93,10 +93,10 @@ cat -- "$FAKE_SESSIONS"
 class World:
     """A lead's repository, a workers' area, a worker's home and the stubs, all under one directory."""
 
-    def __init__(self, name: str):
+    def __init__(self, name: str, repo: str = "repo"):
         self.base = TMP / name
         self.base.mkdir()
-        self.repo = self.base / "repo"
+        self.repo = self.base / repo   # under <base>/repos/ for the layout's integration directory (HOME is <base>)
         self.bin = self.base / "bin"
         self.bin.mkdir()
         for tool, text in (("sudo", SUDO), ("systemctl", SYSTEMCTL), ("agent-worker.sh", AGENT_WORKER)):
@@ -275,7 +275,7 @@ def test_worktrees_and_branches():
     assert "untracked entries (1)" in row_of(out, dirty)
     assert "locked" in row_of(out, locked)
     assert "would remove the registration" in row_of(out, gone)
-    assert "reported (only below .local/integrate" in row_of(out, gone_elsewhere)
+    assert "reported (only in the integration directory" in row_of(out, gone_elsewhere)
     assert "would remove" in row_of(out, venv)
     assert "unclassified" in line_of(out, "/integrate/-dash?newline ") and "no record" in line_of(out, "/integrate/-dash?newline ")
     assert "ignored entries outside the caches (1: build/)" in row_of(out, ignored)
@@ -584,6 +584,31 @@ def test_scope_and_paths():
     assert not outside.exists() and not claude.exists() and not by_hand.exists(), done.stdout
     assert released.exists() and protected.exists()
     assert w.run("--apply", "--name", str(moved / "wt"), check_rc=1).returncode == 1, "a path git does not report"
+
+
+def test_layout_integration_directory():
+    """#831 (with #595): where the layout sets LEAD_WORKTREES_ROOT, the integration directory is
+    $LEAD_WORKTREES_ROOT/<the checkout's path under ~/repos> (lw_integrate_root, the derivation lead-integrate.sh uses):
+    a recorded worktree there goes on its own; one under the checkout's .local/integrate is then like any other, kept
+    until named. A checkout outside ~/repos is refused while the variable is set."""
+    w = World("layout", repo="repos/homelab-iac")
+    root = w.base / "worktrees"
+    w.env["LEAD_WORKTREES_ROOT"] = str(root)
+    integrate = root / "homelab-iac"
+    integrate.mkdir(parents=True)
+    there = integrate / "cand-1"
+    w.git("worktree", "add", "-q", "--detach", str(there), "main")
+    w.own(there)
+    old = w.worktree("cand-old")   # recorded too, but under .local/integrate: not the integration directory now
+    out = w.run("--verbose", check_rc=0).stdout
+    assert "integrate" in row_of(out, there) and "unclassified" in row_of(out, old), out
+    w.run("--apply", check_rc=0)
+    assert not there.exists() and old.exists(), "only the recorded worktree in the integration directory goes on its own"
+    assert w.run("--apply", "--name", str(old), check_rc=0) and not old.exists(), "named, the old one goes too"
+    elsewhere = World("layout-outside")
+    elsewhere.env["LEAD_WORKTREES_ROOT"] = str(root)
+    done = elsewhere.run()
+    assert done.returncode != 0 and "LEAD_WORKTREES_ROOT is set but" in done.stdout + done.stderr, done
 
 
 class GitRemoveFails:
