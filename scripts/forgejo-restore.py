@@ -24,7 +24,9 @@ given to uid 568 (filesystem.setperm on the clone only: the dump dataset and its
 root squashing can stay on. Each clone is exported by NFS to <vm-address> alone, no user mapped: data and repos read
 and write (Forgejo writes as it starts; the writes stay in the clone), dump read-only. No production export is
 widened. Live, it reads only the Forgejo app's container images and mount table (app.query): the same versions, the
-same layout; a host path under /mnt that the copies do not hold (PostgreSQL's files excepted) is refused. It also reads
+same layout; a host path under /mnt that the copies do not hold (PostgreSQL's files excepted) is refused, except
+the Forgejo container's temporary space (temporary_space: a Docker volume of the app mounted only under /tmp/), which
+is not part of the copies and is given to the throwaway Forgejo empty, at the same destinations (#819). It also reads
 TrueNAS's time zone (system.general.config) and the dump's modification time in its clone (filesystem.stat): a dump
 not written between 00:15 and 00:45 of night D is an older night's, and is refused. A clone pins its origin snapshot
 until the cleanup.
@@ -161,9 +163,12 @@ def layout(session):
     for image in (images["forgejo"], images["postgres"]):
         if not re.fullmatch(r"[a-z0-9.-]+(/[a-z0-9._-]+)+:[A-Za-z0-9._-]+(@sha256:[0-9a-f]{64})?|[a-z0-9._-]+:[A-Za-z0-9._-]+(@sha256:[0-9a-f]{64})?", image):
             raise Refused(f"image {image!r}: not a name with a tag")
+    temporary = temporary_space(workloads)
     mounts = []
     for volume in workloads.get("volumes") or []:
         source, destination = str(volume.get("source") or ""), str(volume.get("destination") or "")
+        if source in temporary and volume.get("type") == "volume":
+            continue  # the Forgejo container's temporary space (temporary_space): not restored, an empty one instead
         mapped = False
         for name, live in LIVE.items():
             if source == live or source.startswith(live + "/"):
@@ -178,14 +183,45 @@ def layout(session):
         raise Refused(f"the app mounts {sorted({m['clone'] for m in mounts})} of {sorted(LIVE)}: the exercise maps both")
     if any(m["destination"] in ("/", "/etc", "/usr", "/bin") for m in mounts):
         raise Refused("a mount over a system directory")
-    return {"forgejo": images["forgejo"], "postgres": images["postgres"]}, sorted(mounts, key=lambda m: m["destination"])
+    return ({"forgejo": images["forgejo"], "postgres": images["postgres"]}, sorted(mounts, key=lambda m: m["destination"]),
+            sorted({d for destinations in temporary.values() for d in destinations}))
+
+
+def temporary_space(workloads):
+    """The sources of the Forgejo container's temporary space: {source: its destinations there}. A source counts when the
+    Forgejo container (container_details[].volume_mounts of the service forgejo, as TrueNAS reports it) mounts it only
+    as type volume (a Docker volume of the app, not a host path) and only at plain paths under /tmp/, and the postgres
+    container does not mount it. Another container of the app may mount it too: the catalog app's exited permissions
+    container gives the volume to Forgejo's user under /mnt/permission/. Every entry of the app's volumes with that
+    source must be one of those containers' own mounts. Nothing else is excepted: a volume elsewhere in the Forgejo
+    container, a bind, a container without its mount list stay refused by layout (#819, the first run)."""
+    details = workloads.get("container_details") or []
+    own = {}   # (source, destination) -> the services that mount it
+    for container in details:
+        for mount in container.get("volume_mounts") or []:
+            own.setdefault((str(mount.get("source") or ""), str(mount.get("destination") or "")), set()).add(
+                (container.get("service_name"), mount.get("type")))
+    forgejo = [m for c in details if c.get("service_name") == "forgejo" for m in c.get("volume_mounts") or []]
+    temporary = {}
+    for source in {str(m.get("source") or "") for m in forgejo if m.get("type") == "volume"}:
+        if not source.startswith("/"):
+            continue
+        at = [(m.get("type"), str(m.get("destination") or "")) for m in forgejo if str(m.get("source") or "") == source]
+        if any(kind != "volume" or not re.fullmatch(r"/tmp/[A-Za-z0-9._/-]+", d) or ".." in d.split("/") for kind, d in at):
+            continue
+        users = {service for (s, _), services in own.items() if s == source for service, _ in services}
+        listed = [v for v in workloads.get("volumes") or [] if str(v.get("source") or "") == source]
+        if "postgres" in users or any((source, str(v.get("destination") or "")) not in own for v in listed):
+            continue
+        temporary[source] = sorted(d for _, d in at)
+    return temporary
 
 
 def prepare(session, address, wanted=None, wait=None):
     if not DISPOSABLE.fullmatch(address):
         raise Refused(f"{address}: the clones are exported to a disposable VM (lab-disp-01..04, 192.168.0.241-244) only")
     preflight(session)
-    images, mounts = layout(session)
+    images, mounts, temporary = layout(session)
     snapshots, night = pick(session, wanted)
     guard([PARENT, *CLONES.values()])
     session.call("pool.dataset.create", {"name": PARENT, "type": "FILESYSTEM", "quota": PARENT_QUOTA, "comments": MARKER})
@@ -206,7 +242,7 @@ def prepare(session, address, wanted=None, wait=None):
                                             "mapall_group": None, "comment": MARKER, "enabled": True})
         print(f"/mnt/{clone}: exported to {address} only ({'read-only' if name == 'dump' else 'read and write'})")
     return {"night": night, "snapshots": snapshots, "paths": {k: f"/mnt/{v}" for k, v in CLONES.items()}, "nas": "192.168.0.13",
-            "images": images, "mounts": mounts, "dump_owner": APPS_UID}
+            "images": images, "mounts": mounts, "temporary": temporary, "dump_owner": APPS_UID}
 
 
 def dump_of_the_night(session, night):

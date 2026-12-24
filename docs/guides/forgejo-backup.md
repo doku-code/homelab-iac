@@ -6,7 +6,7 @@ type: guide
 status: current
 importance: 3
 created: 2026-12-22
-updated: 2026-12-23
+updated: 2026-12-24
 tags: [guide, forgejo, backup, truenas]
 topics: [forgejo, backup, replication, pg_dump, restore-exercise, truenas]
 source_paths: [services/truenas/storage.yaml, scripts/truenas-storage.py, scripts/forgejo-inventory.py, scripts/forgejo-restore.py, ansible/playbooks/restore-exercise-forgejo.yml, services/observability/truenas-exporter.py, services/observability/alerts.yml, tests/truenas-storage.py, tests/forgejo-inventory.py, tests/forgejo-restore.py]
@@ -184,6 +184,14 @@ without the comparison is never recorded as a full pass.
      versions with the same layout. A host path under `/mnt` that the copies do not hold (an ix-volume with
      configuration or custom files, for example) is refused, PostgreSQL's files excepted: the backup would not
      restore it either. Nothing else live is read.
+   - One exception (#819): the catalog app's **temporary volume**, a Docker volume of the app
+     (`/mnt/.ix-apps/docker/volumes/ix-forgejo_tmp-forgejo/_data`) that the Forgejo container mounts at `/tmp/gitea`
+     and `/tmp/forgejo`. It holds temporary files only and is not part of the copies. The throwaway Forgejo gets an
+     empty temporary space (a tmpfs) at the same paths instead. The exception is read from the mount list of the
+     Forgejo container (`container_details[].volume_mounts`, type `volume`, every path under `/tmp/`). The exited
+     `permissions` container may mount the same volume to set its owner; the `postgres` container may not. A volume
+     anywhere else, a bind under `/tmp/` from an unmapped path, or an app that lists no mounts per container stays
+     refused.
    - The dump in night D's clone must have been written between 00:15 and 00:45 that night (TrueNAS's time zone,
      `system.general.config`; the file's time, `filesystem.stat`). A dump that ran past 00:45, or failed, leaves an
      older night's file there, which would pair a database with Git data of another day. Then the run is refused and

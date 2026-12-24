@@ -41,6 +41,33 @@ APP = {"name": "forgejo", "state": "RUNNING", "active_workloads": {
                 {"source": "/etc/localtime", "destination": "/etc/localtime"}]}}
 
 
+# The live app as app.query answered on the first run (#819, 2026-12-24): its Forgejo container mounts the app's
+# temporary Docker volume under /tmp/, the exited permissions container mounts it and PostgreSQL's files to set owners.
+TMP_VOLUME = "/mnt/.ix-apps/docker/volumes/ix-forgejo_tmp-forgejo/_data"
+
+
+def mount(source, destination, kind="bind"):
+    return {"source": source, "destination": destination, "mode": "rw", "type": kind}
+
+
+def live_app(forgejo=(), postgres=(), permissions=(), volumes=None):
+    """The first run's app, with extra mounts of the Forgejo, postgres and permissions containers; volumes, the app's
+    list of every container's mounts, follows from them unless given."""
+    forgejo = [mount("/mnt/tank/forgejo_repos", "/var/lib/gitea/git/repositories"),
+               mount("/mnt/fast-pool/apps/forgejo/data", "/var/lib/gitea"),
+               mount(TMP_VOLUME, "/tmp/gitea", "volume"), mount(TMP_VOLUME, "/tmp/forgejo", "volume"), *forgejo]
+    postgres = [mount("/mnt/fast-pool/apps/forgejo/postgres", "/var/lib/postgresql"), *postgres]
+    permissions = [mount("/mnt/fast-pool/apps/forgejo/postgres", "/mnt/permission/postgres_postgres_data"),
+                   mount(TMP_VOLUME, "/mnt/permission/temp", "volume"), *permissions]
+    details = [{"service_name": "forgejo", "image": "codeberg.org/forgejo/forgejo:11.0.1-rootless", "volume_mounts": forgejo},
+               {"service_name": "postgres", "image": "postgres:17.2", "volume_mounts": postgres},
+               {"service_name": "permissions", "image": "ixsystems/container-utils:1.0.2", "state": "exited",
+                "volume_mounts": permissions}]
+    return {"name": "forgejo", "state": "RUNNING", "active_workloads": {
+        "container_details": details,
+        "volumes": volumes if volumes is not None else [dict(m) for m in (*forgejo, *postgres, *permissions)]}}
+
+
 class FakeTrueNAS:
     """The calls the exercise makes, as TrueNAS 25.10 answers them; anything else fails the test."""
 
@@ -259,6 +286,41 @@ def test_prepare_and_cleanup():
     assert code == 1 and restore.PARENT in nas.datasets and "kept (not the exercise)" in out, out
     refused(restore.preflight, nas, expected="left from an earlier run")
     assert quiet(restore.preflight, FakeTrueNAS())[0] is None
+
+
+def test_temporary_space():
+    """#819, the first run: the app's temporary Docker volume, mounted by the Forgejo container only under /tmp/, is not
+    restored and is given to the throwaway Forgejo empty; every other unmapped mount under /mnt stays refused."""
+    result = quiet(restore.prepare, FakeTrueNAS(apps=[live_app()]), "192.168.0.242")[0]
+    assert result["mounts"] == [{"clone": "data", "subpath": "", "destination": "/var/lib/gitea"},
+                                {"clone": "repos", "subpath": "", "destination": "/var/lib/gitea/git/repositories"}], result["mounts"]
+    assert result["temporary"] == ["/tmp/forgejo", "/tmp/gitea"], result["temporary"]
+    assert quiet(restore.prepare, FakeTrueNAS(), "192.168.0.242")[0]["temporary"] == [], "no mount list: no exception"
+    without_list = live_app()
+    for container in without_list["active_workloads"]["container_details"]:
+        del container["volume_mounts"]
+    as_bind = live_app()
+    for entry in as_bind["active_workloads"]["volumes"]:
+        if entry["source"] == TMP_VOLUME:
+            entry["type"] = "bind"
+    bind_in_forgejo = live_app(forgejo=[mount(TMP_VOLUME, "/tmp/other")])
+    next(v for v in bind_in_forgejo["active_workloads"]["volumes"] if v["destination"] == "/tmp/other")["type"] = "volume"
+    for app, why in ((live_app(forgejo=[mount("/mnt/.ix-apps/docker/volumes/ix-forgejo_custom/_data", "/var/lib/gitea/custom", "volume")]),
+                      "a volume holding configuration"),
+                     (live_app(forgejo=[mount(TMP_VOLUME, "/var/lib/gitea/custom", "volume")]), "the temporary volume also outside /tmp/"),
+                     (live_app(forgejo=[mount("/mnt/fast-pool/apps/forgejo/tmp", "/tmp/x")]), "a bind under /tmp from an unmapped path"),
+                     (live_app(forgejo=[mount("/mnt/.ix-apps/docker/volumes/ix-forgejo_x/_data", "/tmp/../etc/x", "volume")]),
+                      "a volume at a path that leaves /tmp/"),
+                     (live_app(forgejo=[mount("/mnt/.ix-apps/docker/volumes/ix-forgejo_x/_data", "/tmp", "volume")]), "/tmp itself"),
+                     (live_app(postgres=[mount(TMP_VOLUME, "/tmp/pg", "volume")]), "PostgreSQL mounts it too"),
+                     (live_app(volumes=[*live_app()["active_workloads"]["volumes"], mount(TMP_VOLUME, "/srv/elsewhere", "volume")]),
+                      "an entry of the app's list no container owns"),
+                     (as_bind, "the app's list calls it a bind"),
+                     (bind_in_forgejo, "the Forgejo container also binds it, at /tmp/ too"),
+                     (without_list, "no container lists its mounts")):
+        nas = FakeTrueNAS(apps=[app])
+        refused(restore.prepare, nas, "192.168.0.242", expected="a host path the copies do not hold")
+        assert not [c for c in nas.calls if c[0].endswith((".create", ".clone", ".setperm"))], why
 
 
 def test_text():
@@ -553,6 +615,14 @@ def test_playbook_and_make():
     assert "0:*|*:0" in owner, "never as root"
     assert 'test "${data%%:*}" = "{{ forgejo_restore_expected.dump_owner | int }}"' in owner, "pg_restore runs as the dump clone's owner"
     assert quiet(restore.prepare, FakeTrueNAS(), "192.168.0.241")[0]["dump_owner"] == restore.APPS_UID == 568
+    # the live temporary space: an empty tmpfs at each destination, only under /tmp/ (#819)
+    temporary = next(t for n, t in by_name.items() if n.startswith("Give Forgejo an empty temporary space"))
+    assert temporary["loop"] == "{{ forgejo_restore_expected.temporary | default([]) }}"
+    assert "'--mount=type=tmpfs,destination=' ~ item ~ ',tmpfs-mode=1777'" in temporary["ansible.builtin.set_fact"]["forgejo_restore_volumes"]
+    names = list(by_name)
+    assert names.index("Map the app's mounts onto the clones") < names.index(temporary["name"]) < names.index(
+        next(n for n in names if n.startswith("Start Forgejo")))
+    assert "forgejo_restore_expected.temporary | default([]) | reject('match', '^/tmp/[A-Za-z0-9._/-]+$') | list | length == 0" in text
     removal = yaml.safe_load((ROOT / "ansible/playbooks/tasks/forgejo-restore-remove.yml").read_text())
     names = [t["name"] for t in removal]
     assert names.index("Remove the containers, their volumes and the network") < names.index("Unmount the clones") < names.index(
@@ -713,6 +783,7 @@ def main():
     test_storage_file()
     test_guard()
     test_prepare_and_cleanup()
+    test_temporary_space()
     test_text()
     test_compare()
     test_check()
@@ -725,7 +796,8 @@ def main():
           "exercise's shares and clones, never recursively; the check's lines and RECOVERY lines, ids, heads and counts "
           "only; the live comparison read-only; an internal network, throwaway secrets, always removed; the Make targets "
           "approval-gated and always cleaning up; the dump and the repositories' copy compared both ways, and without the "
-          "comparison token only with FORGEJO_RESTORE_COMPARE=no, never a full pass (#819)")
+          "comparison token only with FORGEJO_RESTORE_COMPARE=no, never a full pass; the app's temporary volume under /tmp/ "
+          "given empty, nothing else unmapped accepted (#819)")
 
 
 if __name__ == "__main__":

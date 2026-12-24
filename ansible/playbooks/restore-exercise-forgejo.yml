@@ -84,9 +84,12 @@
           - forgejo_restore_expected.mounts | map(attribute='clone') | reject('in', ['data', 'repos']) | list | length == 0
           - forgejo_restore_expected.mounts | map(attribute='destination') | reject('match', '^/[A-Za-z0-9._/-]+$') | list | length == 0
           - forgejo_restore_expected.mounts | map(attribute='subpath') | select('search', '\.\.') | list | length == 0
+          - forgejo_restore_expected.temporary | default([]) | reject('match', '^/tmp/[A-Za-z0-9._/-]+$') | list | length == 0
+          - forgejo_restore_expected.temporary | default([]) | select('search', '\.\.') | list | length == 0
         fail_msg: >-
           The inventories are scripts/forgejo-restore.py prepare's (absolute paths under .local/forgejo-restore/); the
-          Forgejo image is the rootless one (it runs as the files' owner); the mounts map the data and repos clones only.
+          Forgejo image is the rootless one (it runs as the files' owner); the mounts map the data and repos clones only;
+          the temporary space lies under /tmp/ only.
   tasks:
     - name: Run, check and remove
       block:
@@ -198,6 +201,13 @@
               {{ (forgejo_restore_volumes | default([]))
                  + ['--volume=' ~ forgejo_restore_root ~ '/nfs/' ~ item.clone ~ ('/' ~ item.subpath if item.subpath else '') ~ ':' ~ item.destination] }}
           loop: "{{ forgejo_restore_expected.mounts }}"
+
+        # The live container's temporary space (a Docker volume of the app under /tmp/, not part of the copies): empty
+        # here, a tmpfs any user may write, gone with the container (#819).
+        - name: Give Forgejo an empty temporary space where the live one has its temporary volume
+          ansible.builtin.set_fact:
+            forgejo_restore_volumes: "{{ forgejo_restore_volumes + ['--mount=type=tmpfs,destination=' ~ item ~ ',tmpfs-mode=1777'] }}"
+          loop: "{{ forgejo_restore_expected.temporary | default([]) }}"
 
         - name: Start Forgejo ({{ forgejo_restore_expected.images.forgejo }}, the live app's image) as the files' owner
           ansible.builtin.command:
