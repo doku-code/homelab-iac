@@ -15,7 +15,7 @@ dateCreated: '2026-12-22T00:00:00.000Z'
 
 # Forgejo backup
 
-> **ID:** GUIDE-forgejo-backup · **Type:** guide · **Status:** current · **Updated:** 2026-12-24 · **Source:** Homelab/homelab-iac · commit [7e77c8b11da2](https://git.doku-lab.net/Homelab/homelab-iac/src/commit/7e77c8b11da248b4a3e9ab4ddca98629b001a4ce/docs/guides/forgejo-backup.md) · `docs/guides/forgejo-backup.md` · [on main](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/docs/guides/forgejo-backup.md)
+> **ID:** GUIDE-forgejo-backup · **Type:** guide · **Status:** current · **Updated:** 2026-12-24 · **Source:** Homelab/homelab-iac · commit [e4125e60afab](https://git.doku-lab.net/Homelab/homelab-iac/src/commit/e4125e60afabdfcaa1388a08717012df7b8603f2/docs/guides/forgejo-backup.md) · `docs/guides/forgejo-backup.md` · [on main](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/docs/guides/forgejo-backup.md)
 >
 > **Related:** [Backup and recovery](/docs/architecture/backup-and-recovery) · [Garage](/docs/guides/garage) · [TrueNAS: metrics, alerts, apps and storage as files](/docs/guides/truenas-metrics-alerts-and-apps-as-files) · [TrueNAS 25.10 periodic snapshot and replication tasks](/docs/reference/external/truenas-25-10-periodic-snapshot-and-replication-tasks) · [TASK-073 — Forgejo's database moves from the TrueNAS app's bundled PostgreSQL to the shared cluster](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/tasks/TASK-073-forgejo-s-database-moves-from-the-truenas-app-s-bundled-post.md) · [TASK-070 — Backup and recovery integration: PostgreSQL, Plane, Forgejo, Phase, Authentik, Vaultwarden, NetBox, state](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/tasks/TASK-070-backup-and-recovery-integration-postgresql-plane-forgejo-pha.md)
 
@@ -219,14 +219,22 @@ without the comparison is never recorded as a full pass.
      second run). The roots are root's on the live datasets too (data 0755, repositories 0770); the files below are
      the app's (uid 568, group 0). Every entry of both clones must have the same owner, never uid 0, and that uid
      must be the dump clone's; otherwise the exercise stops there. Group 0 is accepted: it is the app's own group.
-   - The repositories' clone is listed as that owner (568:0), as Forgejo reads it. The NAS squashes gid 0 to 568, so
-     group 0 opens nothing. Only an ACL entry of the copy for uid
+   - The repositories' clone is listed as Forgejo's user (568:568), as Forgejo reads it. The NAS squashes gid 0 to 568,
+     so group 0 opens nothing. Only an ACL entry of the copy for uid
      568 opens the root-owned 0770 root. Without one, the exercise stops with "the files' owner … cannot enter the
      repositories' clone", before Forgejo starts. Nothing on the replicas is changed for it. Every command run as
      that owner starts in `/`: the task's default working directory, the connecting account's home, is closed to it,
      and `find` failing to return there read as a refusal in the fourth run.
-   - Forgejo starts from the clones as the files' owner. Environment overrides point the database, cache, sessions,
-     queues, indexers and storage at the throwaway stack, and turn off mail, cron, mirrors, Actions and SSH.
+   - Forgejo starts from the clones as the live app runs: the files' owner and its account's group, 568:568
+     (`run_as` in the exercise's inventory; #819, seventh run). pg_restore and the reads as the owner run the same
+     way. Group 0, the files' own group, would add nothing: the shares squash gid 0 to 568, so over NFS the NAS sees
+     568:568 either way.
+   - The container's `USER` is the restored app.ini's `RUN_USER` (none when it sets none). With SSH turned off,
+     Forgejo checks that `RUN_USER` is its user's name. Uid 568 has no passwd entry in the image, so the name comes
+     only from `USER`. The live app skips that check because its built-in SSH server runs. The app.ini's `RUN_USER`
+     itself is not changed (#819, seventh run: "Expect user 'git' but current user is:" with an empty name).
+   - Environment overrides point the database, cache, sessions, queues, indexers and storage at the throwaway stack,
+     and turn off mail, cron, mirrors, Actions and SSH.
    - The overrides are written into the clone's `app.ini` only.
 3. **The check, on the VM**:
    - the database restored from the dump, read in PostgreSQL before Forgejo is asked anything (tables, accounts,
@@ -236,7 +244,7 @@ without the comparison is never recorded as a full pass.
      container's state, its exit code and its restarts, and the check keeps the tail of its log beside the results
      (`forgejo-start.log`, mode 0600), fetched to the workstation as `.local/forgejo-restore/forgejo-start-<stamp>.log`
      and printed nowhere. Before it is written, the values of Forgejo's environment file (3 characters or more, `true`
-     and `false` excepted), credentials in URLs, Basic, Bearer and token values, the value of any key naming a
+     and `false` excepted, and `USER`, an account name found in every path), credentials in URLs, Basic, Bearer and token values, the value of any key naming a
      password, secret, token, JWT, credential or key, and every opaque run of 32 letters and digits or more are
      replaced; then it is cut to its last 200 lines, 300 characters each, 32 KiB in all. Without a readable environment
      file nothing is kept. The `RECOVERY` lines then say what was observed: `database (dump)` is `restored in
