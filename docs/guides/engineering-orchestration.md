@@ -9,13 +9,13 @@ tags:
 - orchestration
 - claude-code
 editor: markdown
-date: '2026-12-21T00:00:00.000Z'
+date: '2026-12-23T00:00:00.000Z'
 dateCreated: '2026-12-04T00:00:00.000Z'
 ---
 
 # Engineering orchestration
 
-> **ID:** GUIDE-engineering-orchestration · **Type:** guide · **Status:** current · **Updated:** 2026-12-21 · **Source:** Homelab/homelab-iac · commit [49f6cb5c839e](https://git.doku-lab.net/Homelab/homelab-iac/src/commit/49f6cb5c839ecd123b585142df8e17e5a1b966bb/docs/guides/engineering-orchestration.md) · `docs/guides/engineering-orchestration.md` · [on main](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/docs/guides/engineering-orchestration.md)
+> **ID:** GUIDE-engineering-orchestration · **Type:** guide · **Status:** current · **Updated:** 2026-12-23 · **Source:** Homelab/homelab-iac · commit [be44224d8bfa](https://git.doku-lab.net/Homelab/homelab-iac/src/commit/be44224d8bfad122464fcf53bee7f78fe8323faa/docs/guides/engineering-orchestration.md) · `docs/guides/engineering-orchestration.md` · [on main](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/docs/guides/engineering-orchestration.md)
 >
 > **Related:** [M016 — Engineering orchestration and the modular platform program](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/milestones/M016-engineering-orchestration-and-the-modular-platform-program.md) · [TASK-047 — Orchestration foundations: lead role, worker boundaries, program backlog fields and session recovery](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/tasks/TASK-047-orchestration-foundations-lead-role-worker-boundaries-progra.md) · [TASK-048 — Separate Unix identity for delegated worker sessions on mgmt-control-01](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/tasks/TASK-048-separate-unix-identity-for-delegated-worker-sessions-on-mgmt.md) · [TASK-056 — Plane as the program's task interface: API integration for tasks, dependencies, boards and agent assignments](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/tasks/TASK-056-plane-as-the-program-s-task-interface-api-integration-for-ta.md) · [TASK-064 — Enforced pre-merge validation of homelab-iac merge candidates](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/tasks/TASK-064-enforced-pre-merge-validation-of-homelab-iac-merge-candidate.md) · [TASK-097 — Cutover to OpenProject as the one operational backlog, lead scheduling through it, and the live acceptance scenario](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/tasks/TASK-097-cutover-to-openproject-as-the-one-operational-backlog-lead-s.md) · [Current handoff and next steps](/docs/handoff) · [Plane Community Edition on k3s](/docs/guides/plane) · [Project agent contract](/docs/guides/agent-worker-rules) · [OpenProject cutover runbook](/docs/guides/openproject-cutover-runbook) · [ADR-021: autonomous engineering program, standing authorization and repository organizations](/docs/decisions/adr-021-autonomous-engineering-program-standing-authorization-approv) · [ADR-030 — OpenProject owns the operational backlog after the cutover; Git keeps desired state, decisions and evidence](/docs/decisions/adr-030-openproject-owns-the-operational-backlog-after-the-cutover-g) · [DokuLab engineering program](/docs/architecture/dokulab-program) · [Claude Code 2.1.335: cleanupPeriodDays and what bounds a worker's ~/.claude](/docs/reference/external/claude-code-2-1-335-cleanupperioddays-and-what-bounds-a-work)
 
@@ -655,8 +655,17 @@ backlog, no description. Every read precedes the first start.
   of `structure.yaml`; a status change to Review or Blocked by the pool account, once per work package and kind until
   the lead or an operator changed that work package's status; a stalled agent; never a comment alone. At most one
   wake per `orchestrator.min_interval_minutes` (15), unless an operator event is among the events. It resumes (or
-  starts) the lead's background session `lead` in this checkout with `claude-fable-5-2`, medium, and a fixed message
-  of work package ids and event kinds that says it is automated and not the operator. **One lead at a time** (#363):
+  starts) the lead's background session `lead` in this checkout, with a fixed message of work package ids and event
+  kinds that says it is automated and not the operator. A fresh start names the session and gives `--permission-mode
+  auto`, `claude-fable-5-2` and medium; a resume is `claude --bg --resume <id> <message>` with no option (#822, as "the same
+  conversation" below for workers, #687). Then the list is read once a second for up to 30 s (monotonic clock; the
+  check ends within that plus one listing): a background session of the lead's account in the checkout that was not
+  there before, under another id, is a copy, whatever its name (only the lead runs there): stopped by its short id,
+  reported as "orchestrator not woken"; the events stay to be delivered and no wake follows, operator events included,
+  until the minimum interval has passed. The resumed id live is "resumed"; when it was already live before the wake (an
+  idle background session keeps its pid), a copy is still looked for 10 s first. Neither listed is "woke" with a problem
+  line, recorded as delivered; a list that cannot be read after the wake is "woke …, not confirmed": the interval paces
+  the next wake, the events stay undelivered. **One lead at a time** (#363):
   never while an interactive session of the lead's account exists in the checkout, busy or idle (its line: "an
   interactive session of the lead's account is in the checkout; wake deferred to its wait (N event(s))"; that
   session's `make openproject-wait` delivers the events; a row whose `kind` is not `background` counts as
