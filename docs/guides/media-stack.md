@@ -15,7 +15,7 @@ dateCreated: '2026-11-26T00:00:00.000Z'
 
 # Media services on pve-infra
 
-> **ID:** GUIDE-media-stack · **Type:** guide · **Status:** current · **Updated:** 2026-12-23 · **Source:** Homelab/homelab-iac · commit [4c257bcc1260](https://git.doku-lab.net/Homelab/homelab-iac/src/commit/4c257bcc1260a230a133bc6906ce1fdce48de5c2/docs/guides/media-stack.md) · `docs/guides/media-stack.md` · [on main](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/docs/guides/media-stack.md)
+> **ID:** GUIDE-media-stack · **Type:** guide · **Status:** current · **Updated:** 2026-12-23 · **Source:** Homelab/homelab-iac · commit [d29327aebe7a](https://git.doku-lab.net/Homelab/homelab-iac/src/commit/d29327aebe7ac87bdc280f4cffdce49e1551d784/docs/guides/media-stack.md) · `docs/guides/media-stack.md` · [on main](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/docs/guides/media-stack.md)
 >
 > **Related:** [TASK-036 — Media services on pve-infra: Jellyfin, Seerr, Radarr, Sonarr and Prowlarr, one container each](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/tasks/TASK-036-media-stack-on-pve-infra-jellyfin-seerr-radarr-sonarr-prowla.md) · [TASK-037 — TrueNAS under management: metrics in Grafana, apps as code, housekeeping](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/tasks/TASK-037-truenas-under-management-metrics-in-grafana-apps-as-code-hou.md) · [ADR-015: PostgreSQL runs on three Patroni VMs outside k3s](/docs/decisions/adr-015-postgresql-runs-on-three-patroni-vms-outside-k3s) · [ADR-017: Authentik is the single sign-on of the platform, declared in Git, never a bootstrap dependency](/docs/decisions/adr-017-authentik-is-the-single-sign-on-of-the-platform-declared-in)
 
@@ -328,9 +328,10 @@ tag to FlareSolverr, which opens them in a headless Chromium, passes the check a
    destroy` (`module.service["flaresolverr"]`); the NetBox allocation check finds `.86` free in the media range.
    Then `make media-apply MEDIA_APPLY_APPROVED=yes MEDIA_PLAN_SHA256=<printed> MGMT_INPUT_SOURCE=…`.
 3. `make media-hostkeys` (pins the new container's host key).
-4. `make media-configure MEDIA_CONFIGURE_APPROVED=yes`, with the store paths as in "Operation" above. A run on
-   every container also gives the others the name `flaresolverr` in `/etc/hosts`; `MEDIA_ANSIBLE_ARGS="--limit
-   flaresolverr"` configures only the new one. Expected: "Check the bundled browser finds every library it links"
+4. `make media-configure MEDIA_CONFIGURE_APPROVED=yes`, with the store paths as in "Operation" above, on **every**
+   container, never limited to the new one: the role names each container of the media group in the others'
+   `/etc/hosts`, and Prowlarr reaches FlareSolverr by that name (#800: a run limited to `flaresolverr` left Prowlarr
+   unable to resolve it, and `make media-connect` failed at Prowlarr's proxy test). Expected: "Check the bundled browser finds every library it links"
    passes (otherwise it names the missing library: add its package to `media_flaresolverr_packages`), the service
    answers on 8191.
 5. `make media-status`: `flaresolverr CT 386 192.168.0.86  unit active  health HTTP 200`.
@@ -347,7 +348,10 @@ tag to FlareSolverr, which opens them in a headless Chromium, passes the check a
 
 1. **The proxy, by `make media-connect`** (#800, the operator's decision on #795). It ensures the tag
    `flaresolverr` and one indexer proxy of implementation FlareSolverr, named `FlareSolverr`, host
-   `http://flaresolverr:8191/` (the container's name, as the applications reach each other), carrying that tag,
+   `http://flaresolverr:8191/` (the container's name, as the applications reach each other: role `media_service`
+   names every media container in each one's `/etc/hosts`, so `media-configure` must have run on Prowlarr's container
+   since FlareSolverr joined; otherwise Prowlarr's test of the proxy fails with "Name or service not known" and the run
+   names the fix, `MEDIA_ANSIBLE_ARGS="--limit prowlarr"`), carrying that tag,
    every other field at Prowlarr's default (request timeout 60 s). It is built from Prowlarr's own schema. A proxy
    whose host or tag differs is corrected, its other fields and tags kept. Two FlareSolverr proxies are refused
    before anything is written: keep one. It never edits an indexer, never removes a proxy or a tag, and adds no
