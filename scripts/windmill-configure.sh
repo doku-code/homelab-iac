@@ -1,4 +1,8 @@
 #!/usr/bin/env bash
+# Refused (#821): the Windmill CT on pve-core this script converged is gone (Windmill runs in k3s), and pve-core
+# (192.168.0.11) is now a node of the cluster doku-lab. Refused here too, before anything, for a direct run or make -i.
+echo "scripts/windmill-configure.sh: the Windmill CT on pve-core it described is gone; Windmill runs in k3s. Refused (work package 821)." >&2
+exit 1
 set -euo pipefail
 stack=terraform/stacks/pve-core-windmill
 id=$(terraform -chdir="$stack" output -raw ctid)

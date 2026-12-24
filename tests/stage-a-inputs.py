@@ -22,18 +22,23 @@ def main():
         shutil.copyfile(ROOT / "services/windmill/targets.mk", base / "services/windmill/targets.mk")
         (base / "scripts").mkdir()
         shutil.copyfile(ROOT / "scripts/stage-a-inputs.py", base / "scripts/stage-a-inputs.py")
+        shutil.copyfile(ROOT / "scripts/legacy-endpoint-guard.py", base / "scripts/legacy-endpoint-guard.py")
         (base / ".venv/bin").mkdir(parents=True)
         (base / ".venv/bin/python").symlink_to(sys.executable)
         stack = base / "terraform/stacks/pve-lab-k3s"
         stack.mkdir(parents=True)
+        # The root's real files and an endpoint outside the cluster: the legacy endpoint guard passes only on an endpoint
+        # it reads positively (#821 review); before, it let a profile naming none through.
+        for source in (ROOT / "terraform/stacks/pve-lab-k3s").glob("*.tf"):
+            shutil.copyfile(source, stack / source.name)
         profile = stack / "terraform.tfvars"
-        profile.write_text('# Synthetic native configuration, never real inputs\n')
+        profile.write_text('# Synthetic native configuration, never real inputs\nproxmox_endpoint = "https://192.0.2.10:8006/"\n')
         saved = stack / "stage-a.tfplan"
         trace = base / "trace"
         bin_dir = base / "bin"
         bin_dir.mkdir()
         # No real Terraform/Infisical can be found if a stub is missing.
-        for executable in ("rm", "shasum", "perl"):
+        for executable in ("rm", "shasum", "perl", "python3"):
             (bin_dir / executable).symlink_to(shutil.which(executable))
         (base / "infisical_sdk.py").write_text('''import os
 from types import SimpleNamespace
@@ -150,6 +155,10 @@ os.execvpe(command[0], command, env)
         (base / "infisical_sdk.py").write_text('raise ImportError("must not be loaded for private mode")\n')
         assert run("private") == private
         assert not run("infisical", success=False)
+        # #821 review: a profile that names no endpoint is refused before Terraform, whatever the source.
+        profile.write_text('# Synthetic native configuration, never real inputs\n')
+        for source in ("private", "infisical"):
+            assert not run(source, success=False)
         profile.unlink()
         assert not run(success=False)
     print("PASS: explicit sources, equivalent inputs, no fallback/leaks, missing auth, plan cleanup and approval/hash guards")

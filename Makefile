@@ -51,11 +51,14 @@ endef
 
 # Legacy roots must never reach the cluster doku-lab: pve-management .10, pve-core .11, pve-infra .12 and
 # pve-lab .16 are fresh installs that reuse old names and addresses, and the old environment (.14) joined
-# it as pve-compute on 2026-11-24. No legacy root has anything left to manage: every one is refused.
-RETIRED_ENDPOINT_RE := //192\.168\.0\.(10|11|12|14|16)[:/]
+# it as pve-compute on 2026-11-24. The guard fails closed (#821 review, scripts/legacy-endpoint-guard.py): a target
+# passes only when the root's own terraform.tfvars(.json) names proxmox_endpoint as a literal IPv4 address outside
+# the cluster and nothing else can decide it (no TF_VAR_proxmox_endpoint or TF_CLI_ARGS*, no *.auto.tfvars or
+# *.tf.json, the provider's endpoint var.proxmox_endpoint, no cluster address in the root's *.tf files); a host name,
+# a value it cannot read or any failure is a refusal. It cannot see what a secrets wrapper adds inside the recipe.
+# The tfstate-*, runner-* and windmill targets (services/windmill/targets.mk) refuse outright after it.
 define LEGACY_ENDPOINT_GUARD
-	@if cat "$(1)/terraform.tfvars" "$(1)/terraform.tfvars.json" 2>/dev/null | grep -Eq '"?proxmox_endpoint"?[[:space:]]*[=:].*$(RETIRED_ENDPOINT_RE)'; then \
-		echo "$(1): proxmox_endpoint targets a new-cluster address (192.168.0.10/.11/.12/.14/.16), not a retired host address it once was. The old environment no longer exists: legacy roots have nothing left to manage." >&2; exit 1; fi
+	@python3 -I scripts/legacy-endpoint-guard.py "$(1)"
 endef
 define RETIRED_ROOT
 	@echo "$(1) records resources on the retired pve-compute host; its local state is stale and under review (docs/investigations/legacy-inventory.md). Live Terraform operations are refused." >&2; exit 1
