@@ -15,7 +15,7 @@ dateCreated: '2026-12-04T00:00:00.000Z'
 
 # Engineering orchestration
 
-> **ID:** GUIDE-engineering-orchestration · **Type:** guide · **Status:** current · **Updated:** 2026-12-24 · **Source:** Homelab/homelab-iac · commit [97ba65093d9d](https://git.doku-lab.net/Homelab/homelab-iac/src/commit/97ba65093d9d267a877091f33d3a721c4587db36/docs/guides/engineering-orchestration.md) · `docs/guides/engineering-orchestration.md` · [on main](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/docs/guides/engineering-orchestration.md)
+> **ID:** GUIDE-engineering-orchestration · **Type:** guide · **Status:** current · **Updated:** 2026-12-24 · **Source:** Homelab/homelab-iac · commit [505e2485dc55](https://git.doku-lab.net/Homelab/homelab-iac/src/commit/505e2485dc558168f6a1bac737f434bf770e8fbf/docs/guides/engineering-orchestration.md) · `docs/guides/engineering-orchestration.md` · [on main](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/docs/guides/engineering-orchestration.md)
 >
 > **Related:** [M016 — Engineering orchestration and the modular platform program](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/milestones/M016-engineering-orchestration-and-the-modular-platform-program.md) · [TASK-047 — Orchestration foundations: lead role, worker boundaries, program backlog fields and session recovery](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/tasks/TASK-047-orchestration-foundations-lead-role-worker-boundaries-progra.md) · [TASK-048 — Separate Unix identity for delegated worker sessions on mgmt-control-01](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/tasks/TASK-048-separate-unix-identity-for-delegated-worker-sessions-on-mgmt.md) · [TASK-056 — Plane as the program's task interface: API integration for tasks, dependencies, boards and agent assignments](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/tasks/TASK-056-plane-as-the-program-s-task-interface-api-integration-for-ta.md) · [TASK-064 — Enforced pre-merge validation of homelab-iac merge candidates](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/tasks/TASK-064-enforced-pre-merge-validation-of-homelab-iac-merge-candidate.md) · [TASK-097 — Cutover to OpenProject as the one operational backlog, lead scheduling through it, and the live acceptance scenario](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/tasks/TASK-097-cutover-to-openproject-as-the-one-operational-backlog-lead-s.md) · [Current handoff and next steps](/docs/handoff) · [Plane Community Edition on k3s](/docs/guides/plane) · [Project agent contract](/docs/guides/agent-worker-rules) · [OpenProject cutover runbook](/docs/guides/openproject-cutover-runbook) · [ADR-021: autonomous engineering program, standing authorization and repository organizations](/docs/decisions/adr-021-autonomous-engineering-program-standing-authorization-approv) · [ADR-030 — OpenProject owns the operational backlog after the cutover; Git keeps desired state, decisions and evidence](/docs/decisions/adr-030-openproject-owns-the-operational-backlog-after-the-cutover-g) · [DokuLab engineering program](/docs/architecture/dokulab-program) · [Claude Code 2.1.335: cleanupPeriodDays and what bounds a worker's ~/.claude](/docs/reference/external/claude-code-2-1-335-cleanupperioddays-and-what-bounds-a-work)
 
@@ -558,7 +558,7 @@ A project agent is one worker session per repository project of OpenProject; the
   rules as such; retire those sessions (`stop`, then `remove` once their branches are integrated) before the dispatcher
   is enabled. A flat clone `<repository>` and `<organization>/<repository>` also share `refs/remotes/worker/<repository>`
   (and `worker-wp/<repository>/…`) in the lead's repository: fetch from one of them only.
-- `agent-worker.sh start <worker> --project <identifier> [--model M] [--effort E] [--make-room]` sends a fixed text:
+- `agent-worker.sh start <worker> --project <identifier> [--model M] [--effort E] [--make-room --claimed <c>]` sends a fixed text:
   the agent's name, the project identifier, "read AGENTS.md and the project agent contract, connect to OpenProject,
   retrieve your actionable assignments, proceed, stop when none remains". The identifier and the name are checked
   against strict patterns; nothing else is interpolated. The contract is `docs/guides/agent-worker-rules.md` as `main`
@@ -582,8 +582,8 @@ A project agent is one worker session per repository project of OpenProject; the
   failed and the next run finds the session through the list): at most one live session per worker (a row of `claude agents --json --all` with a `pid`, the worker's by its name
   or by its directory, a Claude worktree of the clone included; the supervisor's spare process is not listed), and at
   most `AGENT_WORKER_MAX_LIVE` live worker sessions in all (4, refused above 4). Two starts racing for the last slot
-  give exactly one session. `--make-room`: at the limit, the other worker's session idle the longest is stopped first
-  (none idle: refused). Every stop of an idle session (`reap`, `--make-room`, `send --resume`) reads the list again
+  give exactly one session. `--make-room --claimed <workers>|none|all`: at the limit, the other worker's session idle
+  the longest is stopped first, never one of a claimed worker ([worker states](#worker-states); none left: refused). Every stop of an idle session (`reap`, `--make-room`, `send --resume`) reads the list again
   right before it and skips a session that is no longer idle: the lead's message takes no lock and can make a session
   busy at any moment. The dispatcher keeps its own checks.
 - **A follow-up**: a live worker is never resumed: its follow-up is the lead's cross-session message
@@ -591,7 +591,8 @@ A project agent is one worker session per repository project of OpenProject; the
   `send <worker> <message>|--notify` is the fallback when none is live and refuses otherwise, unless `--resume`, which
   stops a live **idle** session first and resumes its conversation (a busy or waiting one is refused). `--notify`
   sends the fixed notice "Check your assigned work packages and execute the next actionable one.": no task detail.
-  `status <worker>` prints the live session (short id, state, pid) or the conversation a `send` would resume.
+  `status <worker> [--work <classes>] [--stall <minutes>]` prints the live session (short id, state, pid) or the
+  conversation a `send` would resume, then the worker's state ([worker states](#worker-states)).
 - **The same conversation** (#687, decision #680 A). `send` runs `claude --bg --resume <id> <message>` and **no other
   option**. On 2.1.347 any option passed with a resume starts a copy under a new id: the lead's first live check
   (#687, 2026-12-20) showed it for `--name` and `--remote-control` once `--model` and `--effort` were gone, with the
@@ -616,7 +617,8 @@ A project agent is one worker session per repository project of OpenProject; the
   session's saved Remote Control setting, not a flag, attaches it), the earlier context, and the model in the
   transcript. If the entry is missing or new, Remote Control on a resume needs its own decision: passing the flag again
   is what makes the copy.
-- **Idle grace**: `reap [--grace <minutes>]` stops every live worker session idle longer than the grace
+- **Idle grace**: `reap --claimed <workers>|none|all [--grace <minutes>]` stops every live worker session idle longer
+  than the grace, except a claimed worker's ([worker states](#worker-states); without `--claimed` it refuses)
   (`AGENT_WORKER_IDLE_GRACE_MINUTES`, 30; the dispatcher passes `agents.yaml` `idle_grace_minutes` on each applying
   run); idle since its job's last state change (`~/.claude/jobs/<short id>/state.json` `updatedAt`, a regular file read
   as data); when that cannot be read, since the lead first saw it idle without it (a record beside the lock, kept only
@@ -651,13 +653,89 @@ A project agent is one worker session per repository project of OpenProject; the
   nested match of `safe.directory = /srv/agents/workers/*` for `/srv/agents/workers/Homelab/homelab-iac`, a clone of
   the lead's.
 
+### Worker states
+
+A worker's state (#688) is classified in one place, the launcher: `agent-worker.sh status <worker> --work <classes>
+[--stall <minutes>]` prints it as its last line, `<name>: state <state>: <facts>`. The launcher reads the session list
+and the session's job record as data; it never reads OpenProject. What the worker's repository has in OpenProject comes
+from the lead's side as `--work`: `none`, or `<class>:<ids>` joined by `/`, with these classes:
+
+| Class | Statuses (assigned to the pool account) |
+|---|---|
+| `impl` | Implementation |
+| `ci` | Waiting for CI, Publication, Integration / Operational Verification |
+| `review` | Review |
+| `operator` | Waiting for Approval, Blocked |
+| `ready` | Ready |
+
+[//]: # (end of table)
+
+| State | When | Exit | What happens |
+|---|---|---|---|
+| executing | a live session busy or waiting, unchanged for less than the stall limit; or idle between turns while its repository has work in Implementation | 0 | nothing; never reaped |
+| stalled | the same, but the session's job record unchanged for the stall limit or longer (`--stall`, `AGENT_WORKER_STALL_MINUTES`, `agents.yaml` `stall_minutes`, 60; 5 to 1440) | 4 | reported; never stopped or reaped |
+| crashed | no live process while its repository has work in Implementation | 5 | reported (the dispatcher's line "crashed (…): not restarted", and once to the orchestrator as a stalled state); never restarted automatically: the lead reads `status`, then decides (`send`). Until then the dispatcher starts nothing for that repository: its Ready work waits too |
+| unknown | a live session whose row says neither `status`, `state` nor `waitingFor` | 0 | kept: never idle, so never reaped |
+| waiting-ci | no Implementation; work in a `ci` status | 0 | the reap may stop an idle session |
+| waiting-review | no Implementation or `ci`; work in Review | 0 | the reap may stop an idle session |
+| waiting-operator | only Waiting for Approval or Blocked | 0 | the reap may stop an idle session |
+| idle | nothing in progress and nothing assigned (or only Ready work, for the next launch) | 0 | the reap may stop an idle session |
+| none | no live session, and `--work` not given | 0 | the state needs the work: run it with `--work` |
+| idle (work not read) | a live idle session, and `--work` not given | 0 | the reap needs `--claimed` |
+
+**Claims.** `reap` and `--make-room` stop a session only when it is idle past the grace **and** its worker is not
+claimed: `--claimed <worker>,…|none|all` names the workers whose repository has a work package in Implementation
+assigned to the pool account. Both refuse without it, and `all` stops nothing. The lead reads the claims with its own
+token (`openproject-structure.py dispatch --claims`): for each work package in Implementation of the hierarchy, its
+repository's worker (`structure.yaml`'s `forgejo`) and the worker session the lead's newest cycle line names. When the
+activities of one cannot be read, the value is `all`, so the reap fails closed. A claimed worker's idle session is
+listed as `kept` by the reap and skipped by `--make-room`. Its work is not finished; it is only between turns.
+Work in Implementation that maps to no worker (a project without a structure key, the parent or a repository without
+a valid `forgejo` and no session named in the cycle line) gives `all` as well, and so does a cycle line naming a
+session `none` or `all`.
+
+**What else keeps a session** (#688 review). Even unclaimed and idle past the grace, `reap` and `--make-room` keep:
+- a session whose directory is not a worker's clone under the work area (`AGENT_WORKER_ROOT`, or no `.git` directory
+  there): an interactive session of the worker account, or one elsewhere;
+- a session in an independent project's workspace (a slug starting with one of `structure.yaml`'s
+  `independent_projects` `workspaces` prefixes; that file unreadable: nothing is stopped);
+- a session whose clone, or any worktree of it (`git worktree list`, Claude worktrees included), has anything in `git
+  status --porcelain`, untracked files included, read as the worker; a clone or worktree that cannot be read is kept
+  too. Commit or remove the files, or stop it by hand once the work is safe.
+Each is listed by the reap as `kept … (<reason>)` and by `--make-room` as "not stopped".
+
+**When nothing can be stopped.** Stalled sessions, sessions idle between turns while their repository has work in
+Implementation, and the sessions kept above all count toward the limit of four live sessions and are never stopped
+by the reap or by `--make-room`. Four of them refuse every launch (`start` and `send` exit 2: "none of another worker
+is idle without work"). There is no automatic escape: the lead reads `status <worker> --work …` for each, then stops
+one by hand (`agent-worker.sh stop <worker>`, after checking its clone for uncommitted work) or sends it its next
+step.
+
+**Command lines that changed** (#688). `reap` and `--make-room` now refuse without `--claimed` (exit 2):
+- `agent-worker.sh reap [--grace <minutes>]` becomes `agent-worker.sh reap --claimed <workers>|none|all [--grace
+  <minutes>]`; by hand, `make agent-worker-reap [GRACE=<minutes>]` reads the claims and passes them;
+- `agent-worker.sh start <worker> … --make-room` and `send <worker> <message>|--notify --make-room` take
+  `--claimed <workers>|none|all` as well;
+- `stop`, `send` without `--make-room`, `status` without `--work` and every other command are unchanged.
+
+**What reaps today.** The launcher never reaps by itself. Two callers exist:
+- the dispatcher, when its user timer is installed (`make openproject-dispatch-install`, every three minutes) and
+  `agents.yaml` says `apply: true`, as the committed file does: every applying run reaps with `idle_grace_minutes`
+  (30) and the claims it read in the same run. It also prints each local agent's state (in a quiet run, only a stalled
+  or crashed one);
+- the lead, by hand: `make agent-worker-reap [GRACE=<minutes>]` reads the claims, then calls the launcher. A failed
+  read reaps nothing.
+
+Whether the timer is installed and enabled on the workstation is the lead's to check (`systemctl --user list-timers
+openproject-dispatch.timer`); this change enables nothing.
+
 ### The dispatcher
 
 `scripts/openproject_dispatch.py` (`openproject-structure.py dispatch`) finds actionable work without a model, as the
 lead's account (an administrator's token, another login or another id than `agents.yaml` `lead_user_id` is refused).
 Reads per run, all filtered and bounded: users/me, the statuses, the pool account's memberships (it must hold exactly
 the role DokuLab Worker), the lead's unread notifications, one work-package query (assignee the pool account from
-`agents.yaml`, status Ready, Implementation or Blocked, compact columns with API v3 `select`; a server that refuses
+`agents.yaml`, status Ready, Implementation or Blocked and the statuses a worker's state reads, compact columns with API v3 `select`; a server that refuses
 `select` is asked once more without it; a short page while `total` says more, or more than 500, and the run acts on
 nothing), the activities of each candidate of a local project, the relations of each Blocked candidate with each
 blocker once, and the activity of an unread notification by the pool account, once per notification. No whole
@@ -675,8 +753,11 @@ backlog, no description. Every read precedes the first start.
   most one agent per project, never while it has a live session (busy: "is busy"; idle: "has a live idle session: the
   lead's message reaches it, the reap stops it after N min"), never above four busy worker sessions in all
   (`agent-worker.sh list`; a `waiting` session counts as busy). At four live sessions with fewer busy, the start
-  passes `--make-room` (the launcher stops the session idle the longest). An applying run first calls
-  `agent-worker.sh reap --grace <idle_grace_minutes>` (30); a failed reap is a note.
+  passes `--make-room --claimed <claims>` (the launcher stops the unclaimed session idle the longest, never one
+  with uncommitted work in its clone). An applying run first calls
+  `agent-worker.sh reap --claimed <claims> --grace <idle_grace_minutes>` (30); a failed reap is a note. The claims
+  and each local agent's state: [worker states](#worker-states); a crashed agent, or one whose state cannot be read,
+  is reported ("crashed (…): not restarted"), never started or resumed.
 - **Deduplication**: `.local/openproject/dispatch-state.json` keeps per work package and lockVersion how often it was
   launched, for every work package the query returns (a run in which the agent is busy does not reset it); an
   unchanged state is launched at most twice, then reported once as stalled. The state is saved after each launch. A
