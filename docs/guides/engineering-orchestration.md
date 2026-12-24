@@ -555,7 +555,7 @@ A project agent is one worker session per repository project of OpenProject; the
   rules as such; retire those sessions (`stop`, then `remove` once their branches are integrated) before the dispatcher
   is enabled. A flat clone `<repository>` and `<organization>/<repository>` also share `refs/remotes/worker/<repository>`
   (and `worker-wp/<repository>/…`) in the lead's repository: fetch from one of them only.
-- `agent-worker.sh start <worker> --project <identifier> [--model M] [--effort E] [--make-room]` sends a fixed text:
+- `agent-worker.sh start <worker> --project <identifier> [--model M] [--effort E] [--make-room --claimed <c>]` sends a fixed text:
   the agent's name, the project identifier, "read AGENTS.md and the project agent contract, connect to OpenProject,
   retrieve your actionable assignments, proceed, stop when none remains". The identifier and the name are checked
   against strict patterns; nothing else is interpolated. The contract is `docs/guides/agent-worker-rules.md` as `main`
@@ -669,7 +669,8 @@ from the lead's side as `--work`: `none`, or `<class>:<ids>` joined by `/`, with
 |---|---|---|---|
 | executing | a live session busy or waiting, unchanged for less than the stall limit; or idle between turns while its repository has work in Implementation | 0 | nothing; never reaped |
 | stalled | the same, but the session's job record unchanged for the stall limit or longer (`--stall`, `AGENT_WORKER_STALL_MINUTES`, `agents.yaml` `stall_minutes`, 60; 5 to 1440) | 4 | reported; never stopped or reaped |
-| crashed | no live process while its repository has work in Implementation | 5 | reported (the dispatcher's line "crashed (…): not restarted", and once to the orchestrator as a stalled state); never restarted automatically: the lead reads `status`, then decides (`send`) |
+| crashed | no live process while its repository has work in Implementation | 5 | reported (the dispatcher's line "crashed (…): not restarted", and once to the orchestrator as a stalled state); never restarted automatically: the lead reads `status`, then decides (`send`). Until then the dispatcher starts nothing for that repository: its Ready work waits too |
+| unknown | a live session whose row says neither `status`, `state` nor `waitingFor` | 0 | kept: never idle, so never reaped |
 | waiting-ci | no Implementation; work in a `ci` status | 0 | the reap may stop an idle session |
 | waiting-review | no Implementation or `ci`; work in Review | 0 | the reap may stop an idle session |
 | waiting-operator | only Waiting for Approval or Blocked | 0 | the reap may stop an idle session |
@@ -684,6 +685,33 @@ token (`openproject-structure.py dispatch --claims`): for each work package in I
 repository's worker (`structure.yaml`'s `forgejo`) and the worker session the lead's newest cycle line names. When the
 activities of one cannot be read, the value is `all`, so the reap fails closed. A claimed worker's idle session is
 listed as `kept` by the reap and skipped by `--make-room`. Its work is not finished; it is only between turns.
+Work in Implementation that maps to no worker (a project without a structure key, the parent or a repository without
+a valid `forgejo` and no session named in the cycle line) gives `all` as well, and so does a cycle line naming a
+session `none` or `all`.
+
+**What else keeps a session** (#688 review). Even unclaimed and idle past the grace, `reap` and `--make-room` keep:
+- a session whose directory is not a worker's clone under the work area (`AGENT_WORKER_ROOT`, or no `.git` directory
+  there): an interactive session of the worker account, or one elsewhere;
+- a session in an independent project's workspace (a slug starting with one of `structure.yaml`'s
+  `independent_projects` `workspaces` prefixes; that file unreadable: nothing is stopped);
+- a session whose clone, or any worktree of it (`git worktree list`, Claude worktrees included), has anything in `git
+  status --porcelain`, untracked files included, read as the worker; a clone or worktree that cannot be read is kept
+  too. Commit or remove the files, or stop it by hand once the work is safe.
+Each is listed by the reap as `kept … (<reason>)` and by `--make-room` as "not stopped".
+
+**When nothing can be stopped.** Stalled sessions, sessions idle between turns while their repository has work in
+Implementation, and the sessions kept above all count toward the limit of four live sessions and are never stopped
+by the reap or by `--make-room`. Four of them refuse every launch (`start` and `send` exit 2: "none of another worker
+is idle without work"). There is no automatic escape: the lead reads `status <worker> --work …` for each, then stops
+one by hand (`agent-worker.sh stop <worker>`, after checking its clone for uncommitted work) or sends it its next
+step.
+
+**Command lines that changed** (#688). `reap` and `--make-room` now refuse without `--claimed` (exit 2):
+- `agent-worker.sh reap [--grace <minutes>]` becomes `agent-worker.sh reap --claimed <workers>|none|all [--grace
+  <minutes>]`; by hand, `make agent-worker-reap [GRACE=<minutes>]` reads the claims and passes them;
+- `agent-worker.sh start <worker> … --make-room` and `send <worker> <message>|--notify --make-room` take
+  `--claimed <workers>|none|all` as well;
+- `stop`, `send` without `--make-room`, `status` without `--work` and every other command are unchanged.
 
 **What reaps today.** The launcher never reaps by itself. Two callers exist:
 - the dispatcher, when its user timer is installed (`make openproject-dispatch-install`, every three minutes) and
@@ -720,7 +748,8 @@ backlog, no description. Every read precedes the first start.
   most one agent per project, never while it has a live session (busy: "is busy"; idle: "has a live idle session: the
   lead's message reaches it, the reap stops it after N min"), never above four busy worker sessions in all
   (`agent-worker.sh list`; a `waiting` session counts as busy). At four live sessions with fewer busy, the start
-  passes `--make-room` (the launcher stops the session idle the longest). An applying run first calls
+  passes `--make-room --claimed <claims>` (the launcher stops the unclaimed session idle the longest, never one
+  with uncommitted work in its clone). An applying run first calls
   `agent-worker.sh reap --claimed <claims> --grace <idle_grace_minutes>` (30); a failed reap is a note. The claims
   and each local agent's state: [worker states](#worker-states); a crashed agent, or one whose state cannot be read,
   is reported ("crashed (…): not restarted"), never started or resumed.

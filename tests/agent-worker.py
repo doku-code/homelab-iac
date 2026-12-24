@@ -789,6 +789,7 @@ def check_repository_workers():
             "    homelab-iac: {identifier: homelab-iac, name: homelab-iac, forgejo: Homelab/homelab-iac}\n"
             "    doku-tofu-modules: {identifier: doku-tofu-modules, name: doku-tofu-modules, "
             "forgejo: doku-automation/doku-tofu-modules}\n"
+            "independent_projects:\n  trame: {workspaces: [trame, side-]}\n"
             "dashboard:\n  forgejo: https://git.example.invalid/Homelab/homelab-iac\n")
         git("add", "-A")
         git("commit", "-q", "-m", "base")
@@ -993,8 +994,50 @@ def check_repository_workers():
         # one and a busy one are kept.
         edit(lambda data: [r.update(status="idle") for r in data if r["name"] == "pa"])
         job(tofu["id"], 45)
-        result = helper("reap", "--claimed", "none")
         pa_id = next(r["id"] for r in live() if r["name"] == "pa")
+        # #688 review: work not committed in the clone, or in any worktree of it, keeps the session, and so does a clone
+        # or worktree that cannot be read; the message names where
+        tofu_kept = f"kept    {tofu['id']} (Worker - doku-tofu-modules): idle 45 min, "
+        result = helper("reap", "--claimed", "none")
+        assert result.returncode == 0 and tofu_kept + "uncommitted work in doku-automation/doku-tofu-modules\n" \
+            in result.stdout and taken() == [], result
+        (tofu_clone / "uncommitted.txt").unlink()
+        tree = tmp / "tofu-worktree"
+        git("worktree", "add", "-q", "-b", "wp/688-tree", str(tree), cwd=tofu_clone)
+        (tree / "new.txt").write_text("untracked, not committed\n")
+        result = helper("reap", "--claimed", "none")
+        assert tofu_kept + f"uncommitted work in {tree}\n" in result.stdout and taken() == [], result
+        (tree / "new.txt").unlink()
+        subprocess.run(["chmod", "000", str(tree)], check=True)
+        try:
+            result = helper("reap", "--claimed", "none")
+            assert tofu_kept + f"{tree} could not be read\n" in result.stdout and taken() == [], result
+        finally:
+            subprocess.run(["chmod", "755", str(tree)], check=True)
+        git("worktree", "remove", str(tree), cwd=tofu_clone)
+        # a session outside the work area, or in an independent project's workspace (structure.yaml's prefixes), is
+        # never stopped however long idle; neither is a live row without any status (unknown, not idle)
+        (area / "trame-site/.git").mkdir(parents=True)
+        (area / "side-tool/.git").mkdir(parents=True)
+        (area / "broken/.git").mkdir(parents=True)   # a .git directory git cannot read: kept
+        (tmp / "area2/pa").mkdir(parents=True)       # a sibling whose name begins with the work area's: outside
+        extra = {"e1e1e1e1": ("interactive", str(tmp)), "e2e2e2e2": ("trame", str(area / "trame-site")),
+                 "e3e3e3e3": ("side", str(area / "side-tool/sub")), "e4e4e4e4": ("plain", str(area / "plain")),
+                 "e6e6e6e6": ("sibling", str(tmp / "area2/pa")), "e7e7e7e7": ("broken", str(area / "broken"))}
+        edit(lambda data: data.extend({"id": s, "sessionId": f"{s}-x", "name": n, "cwd": c, "pid": 7, "status": "idle",
+                                       "startedAt": 1} for s, (n, c) in extra.items()))
+        edit(lambda data: data.append({"id": "e5e5e5e5", "sessionId": "e5e5e5e5-x", "name": "mute", "cwd": str(area / "pa"),
+                                       "pid": 7, "startedAt": 1}))
+        for short in [*extra, "e5e5e5e5"]:
+            job(short, 600)
+        result = helper("reap", "--claimed", "none")
+        for short, why in (("e1e1e1e1", "outside"), ("e2e2e2e2", "independent"), ("e3e3e3e3", "independent"),
+                           ("e4e4e4e4", "outside"), ("e6e6e6e6", "outside")):
+            assert f"kept    {short} ({extra[short][0]}): idle 600 min, not a worker's clone of the work area ({why})" \
+                in result.stdout, (short, result)
+        assert "kept    e7e7e7e7 (broken): idle 600 min, its clone could not be read" in result.stdout, result
+        assert "e5e5e5e5" not in result.stdout, result
+        edit(lambda data: data.__setitem__(slice(None), [r for r in data if not r["id"].startswith("e")]))
         assert result.returncode == 0 and f"stopped {tofu['id']} (Worker - doku-tofu-modules): idle 45 min" in result.stdout, result
         assert f"kept    {pa_id} (pa): idle 0 min, the grace is 30 min" in result.stdout, result
         assert taken() == [["stop", tofu["id"]]] and [r["name"] for r in live()] == ["pa"]
@@ -1144,6 +1187,12 @@ def check_repository_workers():
             assert (code, text) == (0, expected), (work, text)
         code, text = state()
         assert code == 0 and text.startswith("idle: ") and "work not read (--work): reap needs --claimed" in text, text
+        # a live row with no status, state or waitingFor: unknown and kept, never idle (so never reaped) (#688 review)
+        mute = session("aaaa0001", "idle")
+        del mute["status"]
+        sessions.write_text(json.dumps([mute]))
+        code, text = state("--work", "none")
+        assert code == 0 and text.startswith("unknown: live session aaaa0001 in state 'unknown'") and "kept, never reaped" in text, text
         # crashed: no live process (a row without a pid, or no row at all) while work is in Implementation
         sessions.write_text(json.dumps([session("aaaa0001", "idle", pid=False)]))
         code, text = state("--work", "impl:688")
@@ -1163,6 +1212,9 @@ def check_repository_workers():
         # reap and --make-room only with the claims read on the lead's side; a claimed worker's session is never stopped
         # (by its name or by its directory), whatever its idle time; `all` stops nothing.
         result = helper("reap")
+        assert result.returncode == 2 and "reap needs --claimed" in result.stderr and taken() == [], result
+        # the claims come from --claimed only, never from the environment (#688 review)
+        result = helper("reap", WORKER_CLAIMS="*", CLAIMS_GIVEN="1")
         assert result.returncode == 2 and "reap needs --claimed" in result.stderr and taken() == [], result
         for bad in ("", "a,,b", "a,", "../x", "Homelab/../x", "a b"):
             result = helper("reap", "--claimed", bad)
@@ -1194,8 +1246,26 @@ def check_repository_workers():
         taken()
         result = helper("start", "doku-automation/doku-tofu-modules", "--project", "doku-tofu-modules", "--make-room",
                         "--claimed", worker, AGENT_WORKER_MAX_LIVE="1")
-        assert result.returncode == 2 and "none of another worker is idle without work in Implementation" in result.stderr, result
+        assert result.returncode == 2 and "none of another worker is idle without work (in Implementation, or uncommitted " \
+            "in its clone)" in result.stderr, result
         assert taken() == [] and [r["id"] for r in live()] == ["bbbb0001"]
+        # --make-room passes over a session with work not committed in its clone, and one in an independent project's
+        # workspace, and says so; once the clone is clean that session is the one stopped (#688 review)
+        (area / "pa/draft.txt").write_text("not committed\n")
+        rows = [session("bbbb0004", "idle", who="pa", cwd=area / "pa"),
+                session("bbbb0005", "idle", who="trame", cwd=area / "trame-site")]
+        for row in rows:
+            job(row["id"], 120)
+        sessions.write_text(json.dumps(rows))
+        result = helper("start", worker, "--project", "homelab-iac", "--make-room", "--claimed", "none", AGENT_WORKER_MAX_LIVE="2")
+        assert result.returncode == 2 and taken() == [], result
+        assert "pa's session bbbb0004 is idle but uncommitted work in pa: not stopped" in result.stderr, result
+        assert "trame's session bbbb0005 is idle but not a worker's clone of the work area (independent): not stopped" \
+            in result.stderr, result
+        (area / "pa/draft.txt").unlink()
+        result = helper("start", worker, "--project", "homelab-iac", "--make-room", "--claimed", "none", AGENT_WORKER_MAX_LIVE="2")
+        assert result.returncode == 0 and "stopped pa's idle session bbbb0004" in result.stderr, result
+        assert taken()[0] == ["stop", "bbbb0004"], result
         sessions.write_text("[]")
 
         # configs reads the clones below an organization directory too.

@@ -328,6 +328,12 @@ def check_actionable_rules():
     assert "homelab-iac: agent homelab-iac crashed (no session row while #102 in Implementation; reported, not " \
            "restarted): not restarted (#102 wait)" in out, out
     assert "1 wake event(s)" in out, out
+    # repeated runs (the timer): never launched, no start, send or sync on any run (#688 review)
+    for _ in range(3):
+        sessions.calls.clear()
+        code, out = run(fake, sessions, client, agents)
+        assert code == 0 and sessions.launched() == [] and "agent homelab-iac crashed" in out, (sessions.calls, out)
+        assert [c[0] for c in sessions.calls] == ["reap", "list"], sessions.calls
     # Ready work of an agent whose session ended: resumed (send), after a sync of its base
     fake.wps.clear()
     fake.add(104, "Ready")
@@ -1405,6 +1411,29 @@ def check_worker_states():
     ops.main(["dispatch", "--claims", "--agents", str(agents_file())], out=text, role_clients={"lead": client},
              sessions=sessions)
     assert text.getvalue() == "none\n", text.getvalue()
+    # #688 review: Implementation work that maps to no worker gives `all` (a project without a structure key; the
+    # parent, which has no forgejo, unless a session is named), and so does a session named `none` or `all`
+    parent = oc.load(None)["projects"]["parent"]["name"]
+
+    def claims_of(*added):
+        fake.wps.clear()
+        fake.journal.clear()
+        for wid, project, line in added:
+            explicit = line.startswith("dokulab-cycle: ")
+            fake.add(wid, "Implementation", project=project, line=None if explicit else line)
+            if explicit:
+                fake.act(wid, LEAD, line)
+        text = io.StringIO()
+        assert ops.main(["dispatch", "--claims", "--agents", str(agents_file())], out=text, role_clients={"lead": client},
+                        sessions=sessions) == 0, text.getvalue()
+        return text.getvalue().strip()
+    assert claims_of((1201, "no-such-project", "agent")) == "all"
+    assert claims_of((1202, parent, "agent")) == "all"
+    assert claims_of((1203, parent, "dokulab-cycle: assign session=op-p1 repo=homelab-iac branch=wp/1203-x")) == "op-p1"
+    assert claims_of((1204, "homelab-iac", "agent"), (1205, "doku-tofu-modules", "none")) == "all"
+    assert claims_of((1206, "doku-tofu-modules", "all")) == "all"
+    assert claims_of((1207, "homelab-iac", "agent")) == "Homelab/homelab-iac"
+    fake.wps.clear()
     # a plan reads no claims and reaps nothing, but still reads the states (the launcher reads, never acts)
     sessions.calls.clear()
     sessions.asked_states.clear()

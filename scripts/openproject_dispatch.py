@@ -37,7 +37,8 @@ agent's by that name or by its directory. At most one agent per project is start
 live session (busy: it works; idle: the lead's message reaches it, and the launcher's reap stops it after
 `idle_grace_minutes`), never above `max_busy` (four) busy worker sessions in all, counted from `agent-worker.sh list`.
 At the launcher's limit of live sessions with fewer busy ones, the start asks the launcher to stop the session idle the
-longest (`--make-room`); the launcher checks its own limits again under its lock. An applying run first has the
+longest (`--make-room --claimed …`; never one with uncommitted work in its clone or outside the work area); the
+launcher checks its own limits again under its lock. An applying run first has the
 launcher stop the sessions idle past the grace (`agent-worker.sh reap --claimed …`), never one of a worker whose
 repository has a work package in Implementation (#688: the claims are read here, on the lead's side; the launcher never
 reads OpenProject). Each local agent's state comes from the launcher (`agent-worker.sh status --work`, one
@@ -797,17 +798,20 @@ def work_classes(everything: list[dict], statuses: dict, names: dict, others: se
 def worker_claims(reader: "Reader", me: int, everything: list[dict], statuses: dict, names: dict, config: dict) -> str:
     """The launcher's `--claimed` value (#688): the workers whose repository has a work package in Implementation
     assigned to the pool account, read here on the lead's side. Per such work package of the hierarchy: its repository's
-    worker (structure.yaml's forgejo), and the session-assigned worker the lead's newest cycle line names (a slug). A
-    work package whose activities cannot be read, or whose line names something that is not a slug, makes it `all`:
-    then the launcher stops no session (fails closed)."""
+    worker (structure.yaml's forgejo), and the session-assigned worker the lead's newest cycle line names (a slug). It
+    is `all`, and the launcher stops no session (fails closed), when such a work package's activities cannot be read,
+    when its line names something that is not a slug or names `none` or `all` (the launcher's words), or when it maps
+    to no worker at all: a project without a structure key, or without a valid `forgejo`, and no session named (#688
+    review: an unmapped claim would let that worker's idle session be stopped)."""
     repositories = config["projects"]["repositories"]
     claimed, unknown = set(), False
     for wp in everything:
-        key = _project_key(wp, names)
-        if _status_name(wp, statuses) != "Implementation" or key is None:
+        if _status_name(wp, statuses) != "Implementation":
             continue
-        forgejo = (repositories.get(key) or {}).get("forgejo")
-        if isinstance(forgejo, str) and WORKER.fullmatch(forgejo) and ".." not in forgejo:
+        key = _project_key(wp, names)
+        forgejo = (repositories.get(key) or {}).get("forgejo") if key is not None else None
+        mapped = isinstance(forgejo, str) and bool(WORKER.fullmatch(forgejo)) and ".." not in forgejo
+        if mapped:
             claimed.add(forgejo)
         acts = reader.activities(int(wp.get("id") or 0))
         if acts is None:
@@ -815,10 +819,14 @@ def worker_claims(reader: "Reader", me: int, everything: list[dict], statuses: d
             continue
         line = cy.holder(acts, me)
         if line and line["kind"] == "assign" and line["session"] is not None:
-            if SLUG.fullmatch(str(line["session"])):
-                claimed.add(str(line["session"]))
+            session = str(line["session"])
+            if SLUG.fullmatch(session) and session not in ("none", "all"):
+                claimed.add(session)
+                mapped = True
             else:
                 unknown = True
+        if not mapped:
+            unknown = True
     return "all" if unknown else ",".join(sorted(claimed)) or "none"
 
 
