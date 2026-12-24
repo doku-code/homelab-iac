@@ -16,6 +16,7 @@ import importlib.util
 import io
 import json
 import re
+import subprocess
 import sys
 import tempfile
 from contextlib import redirect_stdout
@@ -612,7 +613,7 @@ def test_playbook_and_make():
     mount = next(t for n, t in by_name.items() if n.startswith("Mount the clones"))["ansible.builtin.command"]["argv"]
     assert "{{ 'ro' if item == 'dump' else 'rw' }},soft,timeo=600,retrans=2,nfsvers=4.1" in mount
     owner = next(t for n, t in by_name.items() if n.startswith("Read the files' owner"))["ansible.builtin.shell"]
-    assert "0:*|*:0" in owner, "never as root"
+    assert "0:*)" in owner and "-mindepth 1 -maxdepth 1" in owner, "never as root; the files below the roots (test_files_owner)"
     assert 'test "${data%%:*}" = "{{ forgejo_restore_expected.dump_owner | int }}"' in owner, "pg_restore runs as the dump clone's owner"
     assert quiet(restore.prepare, FakeTrueNAS(), "192.168.0.241")[0]["dump_owner"] == restore.APPS_UID == 568
     # the live temporary space: an empty tmpfs at each destination, only under /tmp/ (#819)
@@ -666,6 +667,66 @@ def write_json(data, directory):
     path = Path(directory) / f"results-{len(list(Path(directory).iterdir()))}.json"
     path.write_text(data if isinstance(data, str) else json.dumps(data))
     return str(path)
+
+
+# The stand-ins of the owner step: find prints the owners of a clone's entries (FAKE_DATA, FAKE_REPOS, one uid:gid a
+# line); the repositories' clone lists only for its files' owner (setpriv sets FAKE_AS, as the NAS lets in uid 568
+# through the copy's ACL and squashes root), never for root, and for nobody with FAKE_DENIED; stat shows the root.
+OWNER_STUBS = {
+    "find": """#!/usr/bin/env bash
+case "$1" in
+  */nfs/data) [ -n "${FAKE_DATA_DENIED:-}" ] && { echo "find: '$1': Permission denied" >&2; exit 1; }; printf '%s' "$FAKE_DATA" ;;
+  */nfs/repos) if [ -z "${FAKE_AS:-}" ] || [ -n "${FAKE_DENIED:-}" ]; then echo "find: '$1': Permission denied" >&2; exit 1; fi
+               printf '%s' "$FAKE_REPOS" ;;
+  *) exit 2 ;;
+esac
+[ "$*" = "$1 -mindepth 1 -maxdepth 1 -printf %U:%G\\n" ] || { echo "find: unexpected $*" >&2; exit 2; }
+""",
+    "setpriv": """#!/usr/bin/env bash
+uid= gid=
+while [ "$1" != -- ]; do case "$1" in --reuid=*) uid=${1#*=};; --regid=*) gid=${1#*=};; esac; shift; done
+shift
+FAKE_AS="$uid:$gid" exec "$@"
+""",
+    "stat": "#!/usr/bin/env bash\necho '0:0, mode 770'\n",
+}
+
+
+def test_files_owner():
+    """#819 run 2: the owner step reads the entries below both clones' roots (root's on the live datasets too), all
+    alike, not root's, the dump clone's; the repositories' clone as the files' owner, with a clear refusal when it
+    cannot enter. Run as the playbook's shell, with the second run's layout (uid 568, group 0) as the fixture."""
+    plays = yaml.safe_load((ROOT / "ansible/playbooks/restore-exercise-forgejo.yml").read_text())
+    task = next(t for t in plays[0]["tasks"][0]["block"] if t["name"].startswith("Read the files' owner"))
+    with tempfile.TemporaryDirectory() as directory:
+        tmp = Path(directory)
+        script = task["ansible.builtin.shell"].replace("{{ forgejo_restore_root }}", str(tmp / "root")).replace(
+            "{{ forgejo_restore_expected.dump_owner | int }}", "568")
+        assert "{{" not in script, script
+        (tmp / "bin").mkdir()
+        for name, text in OWNER_STUBS.items():
+            (tmp / "bin" / name).write_text(text)
+            (tmp / "bin" / name).chmod(0o755)
+        live = "568:0\n"
+
+        def run(**env):
+            return subprocess.run(["/bin/bash", "-c", script], capture_output=True, text=True, timeout=30,
+                                  env={"PATH": f"{tmp / 'bin'}:/usr/bin:/bin", "FAKE_DATA": live, "FAKE_REPOS": live, **env})
+
+        done = run()
+        assert done.returncode == 0 and done.stdout == "568:0\n", done
+        for env, message in (({"FAKE_DATA": "0:0\n"}, "the copies belong to root (0:0)"),
+                             ({"FAKE_DATA": "0:568\n", "FAKE_REPOS": "0:568\n"}, "the copies belong to root (0:568)"),
+                             ({"FAKE_DATA": "568:0\n0:0\n"}, "belong to several owners: 0:0 568:0"),
+                             ({"FAKE_DATA": ""}, "the data clone holds nothing"),
+                             ({"FAKE_DATA_DENIED": "1"}, "the data clone's entries could not be listed"),
+                             ({"FAKE_DATA": "1000:0\n", "FAKE_REPOS": "1000:0\n"}, "the dump's clone to uid 568"),
+                             ({"FAKE_REPOS": "568:568\n"}, "the repositories' files belong to 568:568, the data clone's to 568:0"),
+                             ({"FAKE_REPOS": "568:0\n0:0\n"}, "the repositories' files belong to 0:0 568:0"),
+                             ({"FAKE_REPOS": ""}, "the repositories' clone holds nothing"),
+                             ({"FAKE_DENIED": "1"}, "the files' owner (568:0) cannot enter the repositories' clone (its root: 0:0, mode 770)")):
+            done = run(**env)
+            assert done.returncode == 1 and message in done.stderr and not done.stdout, (env, done)
 
 
 def test_results():
@@ -788,6 +849,7 @@ def main():
     test_compare()
     test_check()
     test_results()
+    test_files_owner()
     test_app_ini()
     test_playbook_and_make()
     test_without_comparison()

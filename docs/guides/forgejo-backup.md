@@ -201,6 +201,14 @@ without the comparison is never recorded as a full pass.
    - Docker on the VM, on an **internal network**: no route out and no published port. The restored Forgejo cannot
      reach a webhook target, a mirror origin, a mail server, a sign-in provider or the live platform's cache.
    - PostgreSQL gets a throwaway password and the dump (`pg_restore --no-owner --no-acl --exit-on-error`).
+   - The files' owner is read where the application's files are: the entries directly below each clone's root (#819,
+     second run). The roots are root's on the live datasets too (data 0755, repositories 0770); the files below are
+     the app's (uid 568, group 0). Every entry of both clones must have the same owner, never uid 0, and that uid
+     must be the dump clone's; otherwise the exercise stops there. Group 0 is accepted: it is the app's own group.
+   - The repositories' clone is listed as that owner, as Forgejo reads it. The shares map no user, so the NAS squashes
+     uid and gid 0: root on the VM is nobody to it, and group 0 opens nothing. Only an ACL entry of the copy for uid
+     568 opens the root-owned 0770 root. Without one, the exercise stops with "the files' owner … cannot enter the
+     repositories' clone", before Forgejo starts. Nothing on the replicas is changed for it.
    - Forgejo starts from the clones as the files' owner. Environment overrides point the database, cache, sessions,
      queues, indexers and storage at the throwaway stack, and turn off mail, cron, mirrors, Actions and SSH.
    - The overrides are written into the clone's `app.ini` only.
@@ -254,7 +262,10 @@ Output names repositories by id, never by name. Record the night, the lines and 
 
 After the loss of `fast-pool`, `tank` or both:
 
-1. Recreate the lost datasets from the replicas with a local replication back, or a clone and promotion.
+1. Recreate the lost datasets from the replicas with a local replication back, or a clone and promotion. The
+   replications send the datasets' own properties, not those they inherit: the apps' ACL type comes from
+   `fast-pool/apps` (the APPS share preset), so a dataset restored outside it gets that preset again by hand. The
+   owners of the files (uid 568, group 0) come back with the data.
 2. Restore the database from the night's dump into the app's PostgreSQL (`pg_restore --no-owner`), or start it from the
    replica of its files when the dump is older than acceptable.
 3. Start the app.
