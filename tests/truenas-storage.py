@@ -52,6 +52,7 @@ def dataset(name, kind="FILESYSTEM", used=0, size=899 * GiB, **props):
 
 
 ACL_KEYS = ("acltype", "aclmode", "aclinherit")
+ACL_QUERY_OPTIONS = {"extra": {"flat": True, "retrieve_children": False, "properties": list(ACL_KEYS)}}
 
 
 def acl_prop(value, source="LOCAL", info=None):
@@ -104,9 +105,16 @@ class FakeTrueNAS:
         self.calls.append((method, *copy.deepcopy(params)))
         if method == "pool.query":
             return [{"name": name, "healthy": True} for name in self.pools]
+        if method == "pool.dataset.query" and params and params[0]:
+            # The ACL properties of one dataset, asked for by name (#982): TrueNAS answers only the properties named
+            ((field, op, name),), options = params
+            assert (field, op) == ("id", "=") and options == ACL_QUERY_OPTIONS, params
+            keep = {"id", "name", "pool", "type", *ACL_KEYS}
+            return [{k: copy.deepcopy(v) for k, v in self.datasets[name].items() if k in keep}] if name in self.datasets else []
         if method == "pool.dataset.query":
             assert params == ([], {"extra": {"flat": True}}), params
-            return copy.deepcopy(list(self.datasets.values()))
+            # TrueNAS 25.10's default property set: aclinherit null (read live by the lead on 2026-12-24, #982)
+            return [{**copy.deepcopy(d), "aclinherit": None} for d in self.datasets.values()]
         if method == "sharing.nfs.query":
             return copy.deepcopy(self.shares)
         if method == "pool.dataset.create":
@@ -1047,6 +1055,14 @@ def test_acl_declared_locally():
         invalid(observed_entry(entry), expected)
     invalid(observed_entry({"name": "fast-pool/garage", "acltype": "NFSV4", "aclmode": "PASSTHROUGH"}),
             "observed fast-pool/garage: a dataset path that this file does not declare")
+    # Review of #982: an entry listed twice (with or without a declaration); a declaration outside the file's pools.
+    invalid(lambda d: d["observed"].append({"name": data, "acltype": "NFSV4", "aclmode": "PASSTHROUGH"}),
+            f"observed {data}: listed twice")
+    invalid(lambda d: d["observed"].append(data), f"observed {data}: listed twice")
+    invalid(lambda d: d["observed"].append("tank/forgejo_repos"), "observed tank/forgejo_repos: listed twice")
+    invalid(observed_entry({"name": "tank/other", "acltype": "NFSV4", "aclmode": "PASSTHROUGH"}),
+            "observed tank/other: acltype and aclmode are declared only on a dataset of the file's pools (app-pool, backup-pool, fast-pool)")
+    assert "tank/other" in variant(lambda d: d["observed"].append("tank/other"))["observed"], "a bare name outside the pools stays allowed"
     assert variant(observed_entry({"name": data, "acltype": "nfsv4", "aclmode": "passthrough"}))["acl"][data] == {
         "acltype": "NFSV4", "aclmode": "PASSTHROUGH"}, "written in either case, compared upper case"
     assert variant(observed_entry({"name": data, "acltype": "POSIX", "aclmode": "DISCARD"}))["acl"][data]["acltype"] == "POSIX"
@@ -1060,7 +1076,15 @@ def test_acl_declared_locally():
     for name in (data, postgres):
         assert (f"{name}: set locally, values unchanged: acltype NFSV4 (INHERITED from fast-pool/apps/forgejo), aclmode "
                 "PASSTHROUGH (INHERITED from fast-pool/apps/forgejo)") in out, out
-        assert "  aclinherit PASSTHROUGH (INHERITED): set locally too, same value (TrueNAS adds it to the update)" in out
+        assert ("  aclinherit PASSTHROUGH (INHERITED from fast-pool/apps/forgejo): set locally too, same value (TrueNAS adds it "
+                "to the update)") in out, out
+    # The first live plan (2026-12-24) was refused: the default query answers aclinherit null. The three are read by a
+    # query that names them, one dataset at a time, and the plan's own query is unchanged.
+    assert all(d["aclinherit"] is None for d in nas.call("pool.dataset.query", [], {"extra": {"flat": True}}))
+    narrow = [c for c in nas.calls if c[0] == "pool.dataset.query" and c[1]]
+    assert [c[1][0][2] for c in narrow] == [data, postgres], narrow
+    assert all(c[2] == {"extra": {"flat": True, "retrieve_children": False, "properties": ["acltype", "aclmode", "aclinherit"]}}
+               for c in narrow), narrow
     # The replicas, read only: not there before the first run.
     assert ("backup-pool/backups/forgejo/fast-pool-apps-forgejo-data: replica of fast-pool/apps/forgejo/data, not there yet: "
             "whether it carries acltype and aclmode is not known") in out, out
@@ -1105,12 +1129,60 @@ def test_acl_declared_locally():
             else:
                 nas.datasets[data][key] = value
         refused(nas, document, expected)
+    # An answer for another dataset, or two answers, is no reading of this one: refused as unreadable.
+    for answer in (lambda real: real("pool.dataset.query", [["id", "=", postgres]], ACL_QUERY_OPTIONS),
+                   lambda real: real("pool.dataset.query", [["id", "=", data]], ACL_QUERY_OPTIONS) * 2):
+        nas = live()
+        inherited_acl(nas.datasets[data], "fast-pool/apps/forgejo")
+        real = nas.call
+
+        def call(method, *params, real=real, answer=answer):
+            if method == "pool.dataset.query" and params and params[0] and params[0][0][2] == data:
+                return answer(real)
+            return real(method, *params)
+        nas.call = call
+        refused(nas, document, f"{data}: acltype or its source unreadable on TrueNAS: nothing is set")
     # One local and one inherited: still one call of both.
     nas = live()
     nas.datasets[data]["aclmode"] = acl_prop("PASSTHROUGH", "INHERITED", "fast-pool/apps/forgejo")
     mark = len(nas.writes())
     assert run(storage.cmd_apply, nas, document)[0] == 0
     assert nas.writes()[mark:] == [("pool.dataset.update", data, {"acltype": "NFSV4", "aclmode": "PASSTHROUGH"})]
+
+    # Re-read right before the update (review of #982): a value or a source that changed since the plan refuses the
+    # update, nothing is set and the rest is not tried. The change happens after the plan's read, before the apply's.
+    for change, shown in (
+            ({"aclmode": acl_prop("RESTRICTED", "INHERITED", "fast-pool/apps/forgejo")}, "aclmode RESTRICTED (INHERITED from fast-pool/apps/forgejo)"),
+            ({"aclinherit": acl_prop("PASSTHROUGH")}, "aclinherit PASSTHROUGH (LOCAL)"),
+            ({"acltype": acl_prop("NFSV4", "INHERITED", "fast-pool/apps")}, "acltype NFSV4 (INHERITED from fast-pool/apps)")):
+        nas = live()
+        for name in (data, postgres):
+            inherited_acl(nas.datasets[name], "fast-pool/apps/forgejo")
+        real, reads = nas.call, []
+
+        def call(method, *params, real=real, change=change, nas=nas, reads=reads):
+            if method == "pool.dataset.query" and params and params[0] and params[0][0][2] == data:
+                reads.append(1)
+                if len(reads) == 2:   # the first is the plan's, the second the one right before the update
+                    nas.datasets[data].update(copy.deepcopy(change))
+            return real(method, *params)
+        nas.call = call
+        mark = len(nas.writes())
+        code, out = run(storage.cmd_apply, nas, document)
+        assert code == 1 and f"pool.dataset.update {data} failed: {data}: the ACL properties changed since the plan read them (now" in out, out
+        assert shown in out.split("changed since the plan read them")[1] and "nothing set, plan again" in out, out
+        assert nas.writes()[mark:] == [], "nothing set, the rest not tried"
+    nas = live()
+    inherited_acl(nas.datasets[data], "fast-pool/apps/forgejo")
+    (action,) = [a for a in storage.plan(nas, document)[0] if len(a) > 3 and isinstance(a[3], dict)]
+    assert set(action[3]) == {"acl_before", "acl_seen"}, action
+    nas.datasets[data]["aclmode"]["source"] = "LOCAL"
+    mark = len(nas.writes())
+    try:
+        storage.apply_action(nas, action)
+        raise AssertionError("a source changed since the plan was not refused")
+    except RuntimeError as error:
+        assert "changed since the plan" in str(error) and nas.writes()[mark:] == [], (str(error), nas.writes()[mark:])
 
     # The read-back fails the apply when TrueNAS did not do what was asked: a value changed, a source not local, an
     # aclinherit changed (a middleware that would act otherwise than 25.10.7's).
@@ -1158,6 +1230,8 @@ def test_acl_declared_locally():
     guide = (ROOT / "docs/guides/truenas-metrics-alerts-and-apps-as-files.md").read_text()
     assert "### ACL type declared locally" in guide and \
         """midclt call pool.dataset.update fast-pool/apps/forgejo/data '{"acltype": "INHERIT", "aclmode": "INHERIT"}'""" in guide
+    assert "A property the plan showed LOCAL before the apply goes back to its value, not to INHERIT" in guide
+    assert "Replicas keep what they received" in guide
 
 
 def test_task_declarations():
