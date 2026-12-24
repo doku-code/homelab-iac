@@ -326,35 +326,33 @@ def test_playbook_and_role():
 
 
 def test_scripts_read_the_layout():
+    # One derivation (#595, #831): lead-worktrees.sh's lw_integrate_root, which both scripts source and call; neither
+    # builds a path from .local/integrate itself.
+    library = (ROOT / "scripts/lead-worktrees.sh").read_text()
+    assert library.count("$repo/.local/integrate") == 1, "lead-worktrees.sh: the fallback is derived in one place"
     for name in ("lead-integrate.sh", "lead-cleanup.sh"):
         text = (ROOT / "scripts" / name).read_text()
-        assert new_derivation(text) == new_derivation((ROOT / "scripts/lead-integrate.sh").read_text()), name
-        # .local/integrate stays the fallback only: no other line builds a path from it.
-        assert text.count("$repo/.local/integrate") == 1, f"{name}: the integration worktrees' path is derived in one place"
+        assert "lead-worktrees.sh" in text and 'integrate_root=$(lw_integrate_root "$repo" 2>&1) || die "$integrate_root"' in text, name
+        assert ".local/integrate/" not in "\n".join(l for l in text.splitlines() if not l.lstrip().startswith("#")), \
+            f"{name}: the integration worktrees' path is derived by the library only"
     integrate = (ROOT / "scripts/lead-integrate.sh").read_text()
     assert "|LEAD_WORKTREES_ROOT)$'" in integrate, "the stamp records the override's name"
-    derive = new_derivation(integrate)
     home = "/home/ubuntu"
     for value, repo, expected in (
             ("/srv/agents/worktrees", f"{home}/repos/homelab-iac", "/srv/agents/worktrees/homelab-iac"),
             ("/srv/agents/worktrees", f"{home}/repos/doku-code/homelab-iac", "/srv/agents/worktrees/doku-code/homelab-iac"),
             ("", f"{home}/repos/homelab-iac", f"{home}/repos/homelab-iac/.local/integrate"),
             ("", "/elsewhere/homelab-iac", "/elsewhere/homelab-iac/.local/integrate"),
-            ("/srv/agents/worktrees", "/elsewhere/homelab-iac", None)):
-        out = subprocess.run(["bash", "-c", f'die() {{ echo "$*" >&2; exit 1; }}\nrepo={repo}\n{derive}\nprintf %s "$integrate_root"'],
+            ("/srv/agents/worktrees", "/elsewhere/homelab-iac", None),
+            ("relative", f"{home}/repos/homelab-iac", None),
+            ("/srv/../etc", f"{home}/repos/homelab-iac", None)):
+        out = subprocess.run(["bash", "-c", '. "$1"; lw_integrate_root "$2"', "bash", str(ROOT / "scripts/lead-worktrees.sh"), repo],
                              env={"PATH": "/usr/bin:/bin", "HOME": home, "LEAD_WORKTREES_ROOT": value},
                              capture_output=True, text=True)
         if expected is None:
-            assert out.returncode == 1 and "not under" in out.stderr, out
+            assert out.returncode == 1 and ("not under" in out.stdout or "absolute path" in out.stdout), (value, repo, out)
         else:
-            assert out.returncode == 0 and out.stdout == expected, (value, repo, out)
-
-
-def new_derivation(text):
-    """The lines of a script from the first integrate_root= to its check."""
-    start = text.index("integrate_root=$repo/.local/integrate\n")
-    end = text.index("\n", text.index("|| die \"LEAD_WORKTREES_ROOT must be", start))
-    return text[start:end]
+            assert out.returncode == 0 and out.stdout == expected + "\n", (value, repo, out)
 
 
 def test_integrations():

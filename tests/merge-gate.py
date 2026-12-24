@@ -2982,6 +2982,98 @@ def check_integration_leftovers(tmp: Path):
     assert "lead-integrate: running" not in out
 
 
+def check_integration_worktree_lifecycle(tmp: Path):
+    """Work package 590: each worktree lead-integrate.sh makes is recorded (.local/merge-gate/worktrees.tsv). Reporting
+    mode: a run never removes the worktrees of earlier runs (it records an interrupted one and counts the others), and
+    keeps its own after a pass unless the operator turned the release on (LEAD_INTEGRATE_RELEASE_WORKTREE=yes): then a
+    checked removal without --force, which may fail without failing the integration. A failed run's worktree is kept
+    and recorded. `prepare` makes a recorded review worktree."""
+    env, origin, lead = setup_integration(tmp, fake_gate_files("main"))
+    stamps = lead / ".local/merge-gate"
+    table = stamps / "worktrees.tsv"
+    mode = tmp / "fake-gate.mode"
+    release = dict(env, LEAD_INTEGRATE_RELEASE_WORKTREE="yes")
+
+    def rows():
+        return [line.split("\t") for line in table.read_text().splitlines()] if table.exists() else []
+
+    def states(path):
+        return [r[2] for r in rows() if r[1] == str(path)]
+
+    def registered():
+        return [line.split(" ", 1)[1] for line in git(lead, env, "worktree", "list", "--porcelain").splitlines()
+                if line.startswith("worktree ")][1:]
+
+    assert "worktree remove --force" not in INTEGRATE.read_text(), "no forced removal as a routine"
+    # A git first on PATH whose `worktree remove` fails while a flag file exists (every other call: the real git)
+    real_git = shutil.which("git", path=env["PATH"])
+    remove_fails = tmp / "remove-fails"
+    (tmp / "stubs/git").write_text(f"""#!/bin/bash
+if [[ -e {remove_fails} && " $* " == *" worktree remove "* ]]; then echo "fatal: simulated" >&2; exit 128; fi
+exec {real_git} "$@"
+""")
+    (tmp / "stubs/git").chmod(0o755)
+
+    # 1. A failed gate run: its worktree kept and recorded failed, with the work package its ref names
+    worker_branch(lead, env, "worker/wp-41", {"feature-41.txt": "one\n"})
+    mode.write_text("fail")
+    rc, out = integrate(lead, env, "worker/wp-41")
+    assert rc != 0 and "worktree kept" in out, out
+    (failed,) = registered()
+    assert states(failed)[0] == "running" and states(failed)[-1].startswith("failed: the main merge gate failed"), rows()
+    first = next(r for r in rows() if r[1] == failed)
+    assert first[3] == "candidate" and first[4] == "worker/wp-41" and first[7] == "41", first
+
+    # 2. A pass, default (reporting mode): an interrupted run (recorded running, its process gone) is recorded so; the
+    # earlier worktrees are counted, none removed; its own is kept, recorded integrated.
+    ghost = lead / ".local/integrate/ghost"
+    with open(table, "a") as handle:
+        handle.write(f"{int(time.time())}\t{ghost}\trunning\tcandidate\tworker/x\t-\t-\t-\t999999999\n")
+    mode.write_text("pass")
+    worker_branch(lead, env, "worker/wp-42", {"feature-42.txt": "two\n"})
+    rc, out = integrate(lead, env, "worker/wp-42")
+    assert rc == 0 and "pushed main" in out, out
+    assert f"the run of {ghost} was interrupted: recorded" in out and states(ghost)[-1] == "interrupted", out
+    assert "worktrees of earlier runs: releasable 0, kept 1 (nothing removed here" in out, out
+    (own42,) = [p for p in registered() if p != failed]
+    assert "worktree kept: " + own42 in out and states(own42)[-1] == "integrated", (out, rows())
+    assert "LEAD_INTEGRATE_RELEASE_WORKTREE" not in out.split("environment overrides", 1)[-1].split("\n", 1)[0]
+
+    # 3. Opted in, and its own removal fails: the integration still succeeds, the worktree kept and recorded; the earlier
+    # integrated one is releasable now, and still not removed by an integration.
+    remove_fails.touch()
+    worker_branch(lead, env, "worker/wp-43", {"feature-43.txt": "three\n"})
+    rc, out = integrate(lead, release, "worker/wp-43")
+    assert rc == 0 and "pushed main" in out, out
+    assert "environment overrides" in out and "LEAD_INTEGRATE_RELEASE_WORKTREE" in out, "named as an override"
+    assert "worktrees of earlier runs: releasable 1, kept 1 (nothing removed here" in out, out
+    assert "worktree kept:" in out and "git worktree remove: fatal: simulated" in out, out
+    (own43,) = [p for p in registered() if p not in (failed, own42)]
+    assert states(own43)[-2] == "integrated" and states(own43)[-1].startswith("release-failed: git worktree remove"), rows()
+    assert git(lead, env, "rev-parse", "main") == git(lead, env, "--git-dir", str(origin), "rev-parse", "main")
+
+    # 4. Opted in, the removal works: its own worktree goes (checked, no --force); the earlier ones stay, whatever their
+    # state (make lead-cleanup-apply is what removes them)
+    remove_fails.unlink()
+    worker_branch(lead, env, "worker/wp-44", {"feature-44.txt": "four\n"})
+    rc, out = integrate(lead, release, "worker/wp-44")
+    assert rc == 0 and "worktree " in out and " removed" in out, out
+    assert sorted(registered()) == sorted([failed, own42, own43]), registered()
+    (own44,) = {r[1] for r in rows()} - {failed, own42, own43, str(ghost)}
+    assert states(own44) == ["running", "integrated", "released"], rows()
+
+    # 5. prepare: a recorded review worktree under .local/integrate, unlocked once recorded, its work package named
+    done = run(["bash", str(INTEGRATE), "prepare", "worker/wp-43", "--purpose", "review"], lead, env)
+    path = done.stdout.strip().splitlines()[-1]  # the path is the last line (the tests' overrides print a NOTE first)
+    assert path.startswith(f"{lead}/.local/integrate/review-wp43-worker-wp-43-") and Path(path, "feature-43.txt").is_file(), done.stdout
+    assert "locked" not in git(lead, env, "worktree", "list", "--porcelain")
+    (prepared,) = [r for r in rows() if r[1] == path]
+    assert prepared[2:4] == ["prepared", "review"] and prepared[7] == "43", prepared
+    bad = run(["bash", str(INTEGRATE), "prepare", "no-such-ref"], lead, env, check=False)
+    assert bad.returncode != 0 and "unknown ref" in bad.stderr, bad.stderr
+    assert sorted(registered()) == sorted([failed, own42, own43, path]), "a refused prepare leaves no worktree"
+
+
 def check_gate(tmp: Path):
     env = toy_env(tmp)
     marks = tmp / "marks"
@@ -3928,7 +4020,10 @@ def check_integration(tmp: Path):
     assert any(line.startswith(f"checks=merge-gate: CHECKS-PASS sha={sha} tree={tree} secret-scan=clean") for line in stamp), stamp
     assert "changed_step=validate.yml: third" in stamp and "tools=unverified (MERGE_GATE_TOOLS=none)" in stamp, stamp
     assert not list(runs.iterdir()), "the run directories are removed"
-    assert git(lead, env, "worktree", "list", "--porcelain").count("worktree ") == 1, "the worktree is removed"
+    # its worktree is kept after a pass (reporting mode, work package 590), recorded integrated
+    assert git(lead, env, "worktree", "list", "--porcelain").count("worktree ") == 2, "the worktree is kept"
+    assert (stamps / "worktrees.tsv").read_text().splitlines()[-1].split("\t")[2] == "integrated"
+    drop_worktrees(lead, env)
     assert f"refs/heads/gate/{sha}" not in git(lead, env, "--git-dir", str(cand), "for-each-ref"), "its gate ref is removed"
     git(lead, env, "push", "-q", "origin", "main")  # the stamp lets the lead push later through the hook
     before = origin_main()
@@ -4323,6 +4418,7 @@ def check_integration_self_rewrite(tmp: Path):
     driver = tmp / "driver/lead-integrate.sh"
     driver.parent.mkdir()
     shutil.copy(INTEGRATE, driver)
+    shutil.copy(ROOT / "scripts/lead-worktrees.sh", driver.parent)  # sourced from beside the script (work package 590)
     junk = Path(f"{driver}.junk")
     junk.write_text("echo REWRITTEN-DRIVER-RAN >&2; exit 7\n" * 4000)
     assert junk.stat().st_size > driver.stat().st_size
@@ -5574,7 +5670,8 @@ CHECKS = ("check_integration", "check_gate_collect", "check_gate_review_points",
           "check_clean_nested_c1", "check_gate_concurrency", "check_gate_budget", "check_report", "check_integration_report", "check_integration_leftovers",
           "check_integration_main_parser", "check_integration_killed", "check_budget_fixture",
           "check_integration_candidate_skip", "check_integration_scans", "check_integration_remote",
-          "check_integration_remote_failures", "check_integration_remote_tools")
+          "check_integration_remote_failures", "check_integration_remote_tools",
+          "check_integration_worktree_lifecycle")
 # The parts the validation runs as separate steps (TASK-112): MERGE_GATE_TEST_PART=<part> runs that part's checks, and
 # BASICS_PART also the checks before and after them (the real workflows, the role, the default goal, the worst
 # TMPDIR); unset, everything runs, as before. Balanced from measured seconds with one worker each (2026-12-08:
@@ -5590,7 +5687,7 @@ PARTS = {
                  "check_integration_regular_reads", "check_integration_leftovers", "check_gate_collect",
                  "check_integration_binary_tripwires", "check_integration_git_env", "check_integration_bootstrap",
                  "check_parser", "check_report", "check_clean_nested_c1", "check_budget_fixture",
-                 "check_integration_remote_failures"),
+                 "check_integration_remote_failures", "check_integration_worktree_lifecycle"),
     "others-3": ("check_integration_gate_account", "check_integration_scans", "check_gate_concurrency", "check_gate_budget",
                  "check_integration_main_parser", "check_integration_tripwires_diff_config",
                  "check_integration_public_ipv4_errors", "check_integration_worktree_config",
