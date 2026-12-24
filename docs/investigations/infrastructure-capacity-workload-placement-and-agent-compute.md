@@ -5,7 +5,7 @@ summary: Read-only inventory, 120 hours of utilization, three placement scenario
 type: investigation
 status: current
 created: 2026-12-13
-updated: 2026-12-15
+updated: 2026-12-24
 tags: [investigation, capacity, proxmox, placement]
 related_tasks: []
 related: []
@@ -1210,6 +1210,17 @@ How to read the two negative rows:
    `pve-management`'s deficit.
 5. Windows VMs: with the agent VM at 8 GiB, `pve-compute` has 4.6 GiB left and none of them fits (the smallest needs
    6.0). Starting one means checking the table above first.
+
+**Since then (pointers added 2026-12-24, #831; the record above is not rewritten).** This section was carried onto
+main nine days after it was written. Where facts have moved, the current documents say so:
+- `k3s-server-01` is still on `pve-management`, and the `compute` slot is still vacant while the port is faulty:
+  [k3s node preferences](../guides/k3s-node-preferences-and-the-return-to-the-preferred-node.md). The port's fault
+  is tracked as an [issue](../issues/bursts-of-full-size-frames-are-lost-on-the-way-into-the-inte.md).
+- `agent-compute-01` has been the operator workstation since 2026-12-20 ([handoff](../handoff.md),
+  [guide](../guides/agent-compute.md)). The desktop VM `mgmt-control-01` was stopped and kept, not retired
+  ([platform](../architecture/platform.md)).
+- `storage-01` and `pg-02`: their current hosts are in the [handoff](../handoff.md).
+- The kiosk: [kiosk VM](../guides/kiosk-vm.md).
 
 ## Evidence
 
