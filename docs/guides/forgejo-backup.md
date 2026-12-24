@@ -154,6 +154,26 @@ The live comparison (step 4) reads with `FORGEJO_TOKEN` from `/forgejo-backup`, 
 Forgejo part. It exists only after the operator's decision. `FORGEJO_RESTORE_DATE` is checked by Make itself, digits
 only, before any line runs.
 
+**Without the token** (#819), recovery from `backup-pool` alone is still proven, without the live comparison:
+
+```
+scripts/secrets.py run /truenas -- make forgejo-restore-exercise FORGEJO_RESTORE_APPROVED=yes \
+  DISPOSABLE_NAME=lab-disp-0N FORGEJO_RESTORE_COMPARE=no [FORGEJO_RESTORE_DATE=YYYY-MM-DD]
+```
+
+Steps 1 to 3 below and the removal run; step 4 does not, and make prints `3/3 NOT RUN` (make counts the steps 1/3 to 3/3: clones, throwaway Forgejo with its check, comparison). Only an explicit `FORGEJO_RESTORE_COMPARE=no` (surrounding blanks ignored) does
+this: without it (default `yes`) the token is required as before, and any other value is refused by Make before
+any line runs. The last line is the outcome, printed only once the removal has succeeded too:
+
+| Run | Last line | Exit |
+|---|---|---|
+| full | `forgejo-restore: PASS (record …)` | 0 |
+| `FORGEJO_RESTORE_COMPARE=no` | `forgejo-restore: PASS without comparison: steps 1 and 2 passed, step 3 (the live comparison) not run; not a full pass (…)` | 0 |
+| any failure, the removal's included | no `PASS` line | non-zero (make: 2) |
+
+Make exits 0 or 2 whatever the recipe's code, so the two passes share exit 0 and the last line tells them apart: a run
+without the comparison is never recorded as a full pass.
+
 1. **Clones on TrueNAS** (`scripts/forgejo-restore.py prepare`).
    - It takes one night D: the newest night all three copies hold, or the one asked for. It clones
      `forgejo-daily-D_00-30` of the data and repository replicas and `forgejo-dump-daily-D_00-45` of the dump under
@@ -186,7 +206,23 @@ only, before any line runs.
    - SSH host keys present in the restored data: searched under the data clone's own mount points in the container
      (NFS mounts, so the search crosses into them), the repositories left out, nothing the image ships; a mount of a
      part another searched mount already holds (`config` under the data root) is left out, so each key counts once;
-   - one `RECOVERY` line per kind of data.
+   - the dump against the file copies of the same night (#819): every repository row of the restored database
+     has its bare repository in the repositories' clone under the lower-cased name Forgejo opens (`<owner>/<name>.git`;
+     a directory under another case, `Alice/Repo.git`, is not the row's: Forgejo cannot open it), found under the
+     clone's mount whether the repository root is the mount or a directory in it, and every bare repository there has
+     its row; a wiki (`<name>.wiki.git`) counts with its repository's row. Rows without their repository are named by id,
+     repositories without a row only counted (a repository created between the dump at 00:15 and the snapshots at
+     00:30 would be one: look before calling it a loss). For LFS objects, release assets and issue attachments the
+     comparison goes as far as the downloads above: the sampled rows have their files, sha256 and size equal; files
+     without a row are not looked for;
+   - one `RECOVERY` line per kind of data, and `RECOVERY database and files of the night (repositories both ways; LFS
+     objects and attachments: the sampled ones)` for the consistency: `restored` only when the repository comparison
+     and the three download checks pass.
+
+   The play fetches the check's results (repository ids, heads and counts, and the state of each `RECOVERY` line) to
+   the controller, and step 2 counts only when that file names at least one restored repository and all eight
+   `RECOVERY` lines `restored` (`forgejo-restore.py results`, before step 3 or its `NOT RUN` line): a play that exits
+   0 without reaching the VM (an inventory with no host) never ends in a pass.
 
    Branch-table entries behind Git are counted apart: a push between the dump at 00:15 and the snapshots at 00:30 is
    expected to be in Git only.
