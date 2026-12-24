@@ -179,6 +179,23 @@
           register: forgejo_restore_run_user
           changed_when: false
 
+        # #819 run 10: the doctor's authorized_keys check depends on the restored SSH settings, which the start below
+        # overwrites in the clone's app.ini with the exercise's (environment-to-ini): read before it, booleans only.
+        - name: Read the SSH settings of the restored app.ini before the start, as the files' owner
+          ansible.builtin.command:
+            argv: [setpriv, "--reuid={{ forgejo_restore_expected.run_as.uid | int }}", "--regid={{ forgejo_restore_expected.run_as.gid | int }}",
+                   --clear-groups, --, python3, "{{ forgejo_restore_root }}/check/forgejo-restore.py", ssh-settings,
+                   "{{ forgejo_restore_root }}/nfs"]
+            chdir: /
+          register: forgejo_restore_ssh_settings
+          changed_when: false
+
+        - name: Keep them beside the check's inventory
+          ansible.builtin.copy:
+            content: "{{ forgejo_restore_ssh_settings.stdout | from_json | to_json }}\n"
+            dest: "{{ forgejo_restore_root }}/check/restored-ssh.json"
+            mode: "0644"
+
         - name: Make the throwaway database password (never the live one)
           ansible.builtin.set_fact:
             forgejo_restore_db_password: "{{ lookup('ansible.builtin.password', '/dev/null', length=32, chars=['ascii_letters', 'digits']) }}"

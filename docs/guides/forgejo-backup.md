@@ -257,7 +257,18 @@ without the comparison is never recorded as a full pass.
      and whether the doctor ran to its end. Their own lines and its standard error are kept beside the results
      (`forgejo-doctor.log`, 0600, fetched as `.local/forgejo-restore/forgejo-doctor-<stamp>.log`, printed nowhere),
      redacted and bounded as the start log. With them a finding of the copy, one the live instance shares, and an effect
-     of the exercise itself (SSH disabled, the queue override, paths under the temporary space) can be told apart;
+     of the exercise itself (SSH disabled, the queue override, paths under the temporary space) can be told apart.
+     One check under one condition is not counted (#819, tenth run): `Check if OpenSSH authorized_keys file is
+     up-to-date` at `ERROR` with "authorized_keys file is missing", when the restored app.ini's `[server]` starts
+     Forgejo's built-in SSH server (`START_SSH_SERVER` true, `DISABLE_SSH` false or absent). Forgejo then never writes
+     that file (`models/asymkey`), so the live instance has none by design. The exercise disables SSH, which turns the
+     built-in server off, so its doctor asks for the file. A `NOTE` gives the reason, and the check's lines are kept with
+     the others. The settings are read before Forgejo starts, as the files' owner (`forgejo-restore.py ssh-settings`,
+     names and booleans only, kept as `check/restored-ssh.json`): the start writes the exercise's overrides into the
+     clone's app.ini. The same check still fails under any other configuration or finding, and so does every other check
+     that does not pass. The exercise neither regenerates the file nor enables SSH. Of the default checks of Forgejo
+     17.0.1 (paths, database version, authorized_keys, repository HEADs, user types), only this one depends on the SSH
+     settings; the other four read the paths, the database and Git;
    - the data root writable by the application's user: an entry created and removed directly under the data clone's
      root, inside the container (#819, ninth run: the doctor's paths check had refused it);
    - an active local administrator restored;

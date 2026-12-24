@@ -867,6 +867,90 @@ def test_data_root_and_migration():
             restore.unfinished_migration("1", "t", start - 1, start - 1, "absent", {})] == [True, False, False]
 
 
+# The doctor's report with the authorized_keys check at ERROR, as run 10 saw it (services/doctor/authorizedkeys.go).
+KEYS_MISSING = DOCTOR_OK.replace(
+    "[3] Check if OpenSSH authorized_keys file is up-to-date\nOK",
+    "[3] Check if OpenSSH authorized_keys file is up-to-date\n - [C] authorized_keys file is missing\n - [C] authorized_keys file "
+    "\"/var/lib/gitea/git/.ssh/authorized_keys\" contains validity errors.\nERROR")
+BUILT_IN = {"DISABLE_SSH": None, "START_SSH_SERVER": True, "SSH_CREATE_AUTHORIZED_KEYS_FILE": None}
+
+
+def test_authorized_keys_not_applicable():
+    """#819 run 10: the live instance runs Forgejo's built-in SSH server, which keeps no authorized_keys file; the
+    throwaway disables SSH, so its doctor asks for that file. Not counted when, and only when, the restored app.ini
+    (read before the start) runs the built-in server and the finding is the missing file; a NOTE says why."""
+    def run_check(doctor_out, ssh, doctor=0):
+        vm = FakeVM()
+        vm.doctor_out, vm.doctor = doctor_out, doctor
+        logs = {}
+        saved = restore.restored_ssh
+        restore.restored_ssh = lambda results_path: saved(results_path) if ssh == "file" else ssh
+        try:
+            return (*checked(vm, env=ENV_FILE, logs=logs), logs)
+        finally:
+            restore.restored_ssh = saved
+
+    code, out, results, logs = run_check(KEYS_MISSING, BUILT_IN)
+    assert code == 0 and ("PASS forgejo doctor check (the default checks) on the restored database and data: 2 checks OK, 1 not "
+                          "applicable to the copy (Check if OpenSSH authorized_keys file is up-to-date)") in out, out
+    assert ("NOTE forgejo doctor: Check if OpenSSH authorized_keys file is up-to-date: ERROR (authorized_keys file is missing), not "
+            "counted against the copy: the restored app.ini starts Forgejo's built-in SSH server (START_SSH_SERVER true, "
+            "DISABLE_SSH not set), which never writes that file") in out, out
+    assert results["recovery"]["database (dump)"] == "restored" and "authorized_keys file is missing" in logs["doctor"]["text"]
+    _, out, _, _ = run_check(KEYS_MISSING, {**BUILT_IN, "DISABLE_SSH": False})
+    assert "(START_SSH_SERVER true, DISABLE_SSH false)" in out, out
+    # The same check fails under any other configuration: SSH disabled live, OpenSSH (no built-in server), the key
+    # absent or not a boolean, no settings read; and under another finding than the missing file.
+    for ssh in ({**BUILT_IN, "DISABLE_SSH": True}, {**BUILT_IN, "START_SSH_SERVER": False}, {**BUILT_IN, "START_SSH_SERVER": None},
+                {**BUILT_IN, "START_SSH_SERVER": "unreadable"}, {**BUILT_IN, "DISABLE_SSH": "unreadable"}, None):
+        code, out, results, _ = run_check(KEYS_MISSING, ssh)
+        assert code == 1 and "FAIL forgejo doctor check (the default checks) on the restored database and data: Check if OpenSSH " \
+            "authorized_keys file is up-to-date: ERROR" in out and "not counted" not in out, (ssh, out)
+        assert results["recovery"]["database (dump)"] == "FAILED", ssh
+    unexpected = KEYS_MISSING.replace("authorized_keys file is missing", "unexpected key in authorized_keys")
+    code, out, _, _ = run_check(unexpected, BUILT_IN)
+    assert code == 1 and "not counted" not in out, out
+    # Only that check: another one failing still fails, the exempted one named in the NOTE, not in the FAIL line.
+    both = KEYS_MISSING.replace("[2] Check Database Version\nOK", "[2] Check Database Version\n - [E] too old\nERROR")
+    code, out, _, _ = run_check(both, BUILT_IN)
+    assert code == 1 and "FAIL forgejo doctor check (the default checks) on the restored database and data: Check Database Version: ERROR\n" in out, out
+    assert "NOTE forgejo doctor: Check if OpenSSH authorized_keys file is up-to-date" in out
+    # At FAIL (an aborting check) it is not this case either.
+    code, out, _, _ = run_check(KEYS_MISSING.replace("validity errors.\nERROR", "validity errors.\nFAIL"), BUILT_IN, doctor=1)
+    assert code == 1 and "not counted" not in out, out
+
+    # restored_ssh: the file beside the results, as ssh_settings writes it; anything else is no settings.
+    with tempfile.TemporaryDirectory() as work:
+        results_path = Path(work) / "results.json"
+        assert restore.restored_ssh(results_path) is None
+        for content, expected in ((json.dumps(BUILT_IN), BUILT_IN), ("not json", None), (json.dumps({"START_SSH_SERVER": True}), None),
+                                  (json.dumps({**BUILT_IN, "START_SSH_SERVER": "yes"}), None), ("[]", None)):
+            (Path(work) / "restored-ssh.json").write_text(content)
+            assert restore.restored_ssh(results_path) == expected, content
+
+    # ssh_settings: [server] only, the last line wins, quotes stripped, Go's booleans, null when absent.
+    with tempfile.TemporaryDirectory() as root:
+        ini = Path(root) / "data/config/app.ini"
+        ini.parent.mkdir(parents=True)
+        ini.write_text("START_SSH_SERVER = false\n[server]\nSTART_SSH_SERVER = false\nSTART_SSH_SERVER = \"true\"\nDISABLE_SSH=0\n"
+                       "; SSH_CREATE_AUTHORIZED_KEYS_FILE = false\n[ssh]\nDISABLE_SSH = true\n")
+        assert restore.ssh_settings(root) == {"DISABLE_SSH": False, "START_SSH_SERVER": True, "SSH_CREATE_AUTHORIZED_KEYS_FILE": None}
+        ini.write_text("[server]\nSTART_SSH_SERVER = yes\nSSH_CREATE_AUTHORIZED_KEYS_FILE = F\n")
+        assert restore.ssh_settings(root) == {"DISABLE_SSH": None, "START_SSH_SERVER": "unreadable", "SSH_CREATE_AUTHORIZED_KEYS_FILE": False}
+        code, out = quiet(restore.main, ["ssh-settings", root])
+        assert code == 0 and json.loads(out) == {"DISABLE_SSH": None, "SSH_CREATE_AUTHORIZED_KEYS_FILE": False, "START_SSH_SERVER": "unreadable"}
+    # The playbook reads them before Forgejo starts (its start rewrites the clone's app.ini) and keeps them beside the
+    # check's inventory, where restored_ssh looks.
+    block = yaml.safe_load((ROOT / "ansible/playbooks/restore-exercise-forgejo.yml").read_text())[0]["tasks"][0]["block"]
+    names = [t["name"] for t in block]
+    read = names.index("Read the SSH settings of the restored app.ini before the start, as the files' owner")
+    keep = names.index("Keep them beside the check's inventory")
+    start = names.index(next(n for n in names if n.startswith("Start Forgejo")))
+    assert read < keep < start and block[read]["ansible.builtin.command"]["argv"][-2:] == ["ssh-settings", "{{ forgejo_restore_root }}/nfs"]
+    assert block[keep]["ansible.builtin.copy"]["dest"] == "{{ forgejo_restore_root }}/check/restored-ssh.json"
+    assert block[keep]["ansible.builtin.copy"]["content"] == "{{ forgejo_restore_ssh_settings.stdout | from_json | to_json }}\n"
+
+
 def test_app_ini():
     inventory = {"mounts": [{"clone": "data", "subpath": "config", "destination": "/etc/gitea"},
                             {"clone": "data", "subpath": "", "destination": "/var/lib/gitea"}]}
@@ -1112,7 +1196,8 @@ def test_files_owner():
     as_owner = [t for t in plays[0]["tasks"][0]["block"] if "setpriv" in json.dumps(
         {k: v for k, v in t.items() if k in ("ansible.builtin.shell", "ansible.builtin.command")})]
     assert [t["name"].split(" (")[0] for t in as_owner] == ["Read the files' owner", "Find app.ini in the data copy, as the files' owner",
-                                                           "Read RUN_USER of the restored app.ini, as the files' owner"], as_owner
+                                                           "Read RUN_USER of the restored app.ini, as the files' owner",
+                                                           "Read the SSH settings of the restored app.ini before the start, as the files' owner"], as_owner
     for t in as_owner:
         chdir = t.get("args", {}).get("chdir") if "ansible.builtin.shell" in t else t["ansible.builtin.command"].get("chdir")
         assert chdir == "/", t["name"]
@@ -1378,6 +1463,7 @@ def main():
     test_files_owner()
     test_doctor_and_rows()
     test_data_root_and_migration()
+    test_authorized_keys_not_applicable()
     test_app_ini()
     test_run_user()
     test_playbook_and_make()
