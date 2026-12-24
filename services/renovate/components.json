@@ -1656,9 +1656,9 @@
    "component": "doku-infra collection (ours)",
    "constraint": false,
    "deps": [
-    "https://git.doku-lab.net/doku-automation/doku-ansible-collection/releases/download/v0.2.0/doku-infra-0.2.0.tar.gz"
+    "https://git.doku-lab.net/doku-automation/doku-ansible-collection/releases/download/v0.3.0/doku-infra-0.3.0.tar.gz"
    ],
-   "desired": "0.2.0",
+   "desired": "0.3.0",
    "files": [
     "ansible/requirements.yml"
    ],
