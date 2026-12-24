@@ -8,13 +8,13 @@ tags:
 - inventory
 - legacy
 editor: markdown
-date: '2026-11-21T00:00:00.000Z'
+date: '2026-12-23T00:00:00.000Z'
 dateCreated: '2026-11-12T00:00:00.000Z'
 ---
 
 # Legacy homelab inventory
 
-> **ID:** INV-legacy-inventory · **Type:** investigation · **Status:** needs-review · **Updated:** 2026-11-21 · **Source:** Homelab/homelab-iac · commit [7d78f3e1032f](https://git.doku-lab.net/Homelab/homelab-iac/src/commit/7d78f3e1032f506853f96811d1d5af4a805c361b/docs/investigations/legacy-inventory.md) · `docs/investigations/legacy-inventory.md` · [on main](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/docs/investigations/legacy-inventory.md)
+> **ID:** INV-legacy-inventory · **Type:** investigation · **Status:** needs-review · **Updated:** 2026-12-23 · **Source:** Homelab/homelab-iac · commit [ca59717a9f14](https://git.doku-lab.net/Homelab/homelab-iac/src/commit/ca59717a9f14243f4a935f515f9b554d8d262ebd/docs/investigations/legacy-inventory.md) · `docs/investigations/legacy-inventory.md` · [on main](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/docs/investigations/legacy-inventory.md)
 >
 > **Related:** [Target homelab platform architecture](/docs/architecture/platform) · [ADR-007: Archive the legacy workflow, keep live roots](/docs/decisions/adr-007-archive-legacy-workflow-keep-live-roots) · [ADR-008: Workstation bootstrap, validation-only CI](/docs/decisions/adr-008-workstation-bootstrap-ct301-validation-only) · [pve-management bootstrap — readiness and implementation plan](/docs/investigations/pve-management-bootstrap) · [New Proxmox cluster inventory](/docs/investigations/new-proxmox-cluster-inventory) · [TASK-002 — Live read-only inventory of Proxmox hosts, guests and storage](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/tasks/TASK-002-live-proxmox-inventory.md) · [TASK-003 — Service dependency, network/DNS and data/backup map](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/tasks/TASK-003-service-dependency-and-data-map.md)
 
@@ -100,6 +100,17 @@ every legacy root whose endpoint is a new-cluster address (`LEGACY_ENDPOINT_GUAR
 the legacy `proxmox` Ansible group. Legacy roots stay on Terraform with their local state on the Mac
 (not migrated; an inactive archive is on `mgmt-control-01` in `.local/legacy-state-archive-2026-11-16.tar`);
 repoint a root at `.14` only when that root is worked on (M010).
+
+Since #821 (2026-12-23) the guard fails closed (`scripts/legacy-endpoint-guard.py`): a target passes only when the
+root's own `terraform.tfvars(.json)` names `proxmox_endpoint` as a literal IPv4 address outside the cluster and nothing
+else can decide it (no `TF_VAR_proxmox_endpoint` or `TF_CLI_ARGS*`, no `*.auto.tfvars` or `*.tf.json`, the provider's
+endpoint `var.proxmox_endpoint`); a host name, a missing or unreadable value, or a cluster address anywhere in the
+root's `*.tf` files is a refusal. That last rule refuses `pve-core-windmill`, `pve-core-tfstate`, `pve-core-garage` and
+`pve-tailscale-routers` whatever their tfvars hold (each defaults to `pve-core`). It cannot see what a secrets wrapper
+adds inside a recipe line. Every target in `services/windmill/targets.mk` is refused outright too, `windmill-address`
+and `windmill-access` included, which had neither guard nor approval and reached `pve-core` over SSH as root, and
+`scripts/windmill-configure.sh` refuses on its own first lines (`tests/mgmt-control.py`). The root and its scripts stay
+until the legacy decision deletes them.
 
 ### Retired hosts (resolved 2026-11-12)
 
