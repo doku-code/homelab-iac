@@ -298,8 +298,7 @@ def check_plan_digests(base, fake, mgmt):
         result = run_make(base, fake, "mgmt-apply", "MGMT_APPLY_APPROVED=yes", f"MGMT_PLAN_SHA256={bad}",
                           "MGMT_INPUT_SOURCE=env", extra_env=env)
         assert result.returncode != 0 and calls(base) == "" and not pwned.exists(), (bad, result.stderr, calls(base))
-        assert "Set MGMT_PLAN_SHA256 to the 64 lower-case hexadecimal digits" in result.stderr or "references itself" in \
-            result.stderr, (bad, result.stderr)
+        assert "Set MGMT_PLAN_SHA256 to the 64 lower-case hexadecimal digits" in result.stderr, (bad, result.stderr)
     # No approval: that is what is said first, whatever the digest.
     result = run_make(base, fake, "mgmt-apply", "MGMT_PLAN_SHA256=abc", "MGMT_INPUT_SOURCE=env", extra_env=env)
     assert result.returncode != 0 and "MGMT_PLAN_SHA256" not in result.stderr and calls(base) == "", result.stderr
@@ -365,14 +364,19 @@ def check_hostkey_targets(base, fake):
             result = hostkeys(bad)
             assert result.returncode != 0 and why in result.stderr and calls(base) == "", (result.stderr, calls(base))
         assert hostkeys({}).returncode == 0 and calls(base) == ""
+        # a group the output lacks is a wrong path, not a root without guests (review round 1: `// {}` made it a success)
+        result = hostkeys({"s1": guest("pve-core", 301)}, group="storage_typo")
+        assert result.returncode != 0 and ".all.children.storage.hosts: no such group in the output" in result.stderr \
+            and calls(base) == "", (result.stderr, calls(base))
     finally:
         tofu.write_text(original)
         (base / "calls.log").unlink(missing_ok=True)
 
 
 def test_terraform_validate_matches_ci():
-    """#827 (review F): the documented terraform-validate command (harness.yaml, rendered into AGENTS.md) validates
-    exactly the roots validate.yml does, in the same order."""
+    """#827 (review F): the documented terraform-validate command validates exactly the roots validate.yml does, in the
+    same order: harness.yaml's, and AGENTS.md's copy of it. AGENTS.md's list is kept by hand inside the harness block
+    (`harness update` would render another, auto-detected list), so the test compares the two."""
     import re
     import yaml
     validate = yaml.safe_load((ROOT / ".forgejo/workflows/validate.yml").read_text())
@@ -385,6 +389,8 @@ def test_terraform_validate_matches_ci():
     roots = re.search(r"for r in (.*?); do", documented).group(1).split()
     assert roots == ci and len(ci) == 11, (roots, ci)
     assert "case " not in documented and "*" not in documented, "an allowlist, not a pattern with exceptions"
+    agents = [line for line in (ROOT / "AGENTS.md").read_text().splitlines() if line.endswith(" — terraform-validate")]
+    assert agents == [f"- `{documented}` — terraform-validate"], "AGENTS.md's terraform-validate is not harness.yaml's"
 
 
 def test_make_guards():

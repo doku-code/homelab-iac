@@ -78,10 +78,11 @@ PLAN_SHA256_REQUIRED = @$(if $(call IS_SHA256,$(value $(1))),true,{ echo "Set $(
 # refused, and every row is read before the first host key is pinned, so nothing is called with an unknown address.
 PVE_NODE_ADDRESSES := {"pve-management":"192.168.0.10","pve-core":"192.168.0.11","pve-infra":"192.168.0.12","pve-compute":"192.168.0.14","pve-lab":"192.168.0.16"}
 # $(call PIN_GUEST_HOSTKEYS,<root directory>,<jq path of the hosts>)
+# Every root emits its group, its hosts an object, empty without guests: a missing group is a wrong path, refused.
 define PIN_GUEST_HOSTKEYS
 	@set -euo pipefail; \
 	rows="$$($(TOFU) -chdir=$(1) output -json ansible_inventory | \
-	  jq -r --argjson pve '$(PVE_NODE_ADDRESSES)' '$(2) // {} | to_entries[] | "\($$pve[.value.proxmox_node | tostring] // error("\(.key): unknown Proxmox node \(.value.proxmox_node | tostring)")) \(.value.vm_id) \(.value.ansible_host)"')"; \
+	  jq -r --argjson pve '$(PVE_NODE_ADDRESSES)' '($(2) // error("$(2): no such group in the output")) | to_entries[] | "\($$pve[.value.proxmox_node | tostring] // error("\(.key): unknown Proxmox node \(.value.proxmox_node | tostring)")) \(.value.vm_id) \(.value.ansible_host)"')"; \
 	if [ -n "$$rows" ]; then printf '%s\n' "$$rows" | while read -r node vmid ip; do scripts/pin-guest-hostkey.sh "$$node" "$$vmid" "$$ip"; done; fi
 endef
 
@@ -1233,6 +1234,7 @@ penpot-session-validate:
 # ─────────────────────────────────────────────
 KIOSK_DIR := terraform/stacks/kiosk
 KIOSK_PLAN := kiosk.tfplan
+# pve-lab's address for the kiosk mapping targets below; kiosk-hostkeys takes the node from PVE_NODE_ADDRESSES (#827).
 KIOSK_HOST ?= 192.168.0.16
 # The adapter's function 0 and its HDMI audio function, each by its full address, as two mappings (kiosk-display,
 # kiosk-display-audio): a path without a function would pass every function of slot 64:00, the PSP and the USB4
