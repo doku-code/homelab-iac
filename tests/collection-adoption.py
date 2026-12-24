@@ -259,12 +259,25 @@ def test_nfs_server_files_byte_identical():
         "/etc/nfs.conf.d/10-homelab.conf": ["Restart NFS server"], "/etc/exports.d/k3s.exports": ["Reload exports"],
         "/etc/nftables.conf": ["Reload firewall"]}, "each written file triggers its own handler"
 
-    # Disk check, filesystem, mount, packages, services: same arguments, same handlers.
-    for module in ("ansible.builtin.stat", "community.general.filesystem", "ansible.posix.mount",
-                   "ansible.builtin.apt", "ansible.builtin.systemd_service"):
+    # Filesystem, mount, packages, services: same arguments.
+    for module in ("community.general.filesystem", "ansible.posix.mount", "ansible.builtin.apt",
+                   "ansible.builtin.systemd_service"):
         old_args = module_args(tasks(old_role), module, old_vars)
         assert old_args and old_args == module_args(tasks(new_role), module, new_vars), module
-    assert load(old_role / "handlers/main.yml") == load(new_role / "handlers/main.yml"), "same handlers"
+    # The disk check: the same path, and since 0.3.0 a symbolic link (/dev/disk/by-id/...) followed to its device
+    # (changelog 0.3.0, "For consumers"): the former arguments plus `follow: true`, nothing else.
+    old_stat = module_args(tasks(old_role), "ansible.builtin.stat", old_vars)
+    assert old_stat and module_args(tasks(new_role), "ansible.builtin.stat", new_vars) == [
+        {**args, "follow": True} for args in old_stat], "the disk check: same path, link followed"
+    # The same handlers, but "Reload firewall" reloads nftables instead of restarting it (0.3.0: a restart flushed
+    # every table, NFS briefly open to everyone): `state: reloaded`, the one difference.
+    old_handlers, new_handlers = load(old_role / "handlers/main.yml"), load(new_role / "handlers/main.yml")
+    expected = [{**h, "ansible.builtin.systemd_service": {**h["ansible.builtin.systemd_service"], "state": "reloaded"}}
+                if h["name"] == "Reload firewall" else h for h in old_handlers]
+    assert [h["name"] for h in old_handlers].count("Reload firewall") == 1
+    assert old_handlers[[h["name"] for h in old_handlers].index("Reload firewall")]["ansible.builtin.systemd_service"] == {
+        "name": "nftables", "state": "restarted"}, "the former handler restarted nftables"
+    assert new_handlers == expected, f"same handlers but the firewall reload:\n{new_handlers}"
 
     # The adoption values pass the collection's client check (non-empty, no blank, wildcard or catch-all).
     clients = new_vars["nfs_server_clients"]
@@ -292,15 +305,70 @@ def test_headless_baseline_equivalent():
 
 
 def test_guest_base_equivalent():
+    """Since 0.3.0 the role reads ansible_facts['system'], not the injected ansible_system (deprecated by
+    ansible-core 2.21): the former role gets the host variable, the collection's only the fact, and StrictUndefined
+    refuses a role that still reads the variable."""
     old_role, new_role = OLD / "guest_base", NEW / "roles/guest_base"
-    host = {"inventory_hostname": "guest-1", "ansible_system": "Linux"}
-    old_vars, new_vars = scope(host), scope({**load(new_role / "defaults/main.yml"), **host})
-    for name, modules in (("linux.yml", ("ansible.builtin.package", "ansible.builtin.service", "ansible.builtin.hostname")),
-                          ("windows.yml", ("ansible.windows.win_hostname",))):
-        for module in modules:
-            old_args = module_args(tasks(old_role, name), module, old_vars)
-            assert old_args and old_args == module_args(tasks(new_role, name), module, new_vars), (name, module)
-    assert tasks(old_role) == tasks(new_role), "same OS check and dispatch"
+    for system in ("Linux", "Win32NT", "Darwin"):
+        old_vars = scope({"inventory_hostname": "guest-1", "ansible_system": system})
+        new_vars = scope({**load(new_role / "defaults/main.yml"), "inventory_hostname": "guest-1", "ansible_facts": {"system": system}})
+        if system != "Darwin":
+            for name, modules in (("linux.yml", ("ansible.builtin.package", "ansible.builtin.service", "ansible.builtin.hostname")),
+                                  ("windows.yml", ("ansible.windows.win_hostname",))):
+                for module in modules:
+                    old_args = module_args(tasks(old_role, name), module, old_vars)
+                    assert old_args and old_args == module_args(tasks(new_role, name), module, new_vars), (name, module)
+        # The OS check and the dispatch decide the same for each system, with the same message.
+        assert dispatch(tasks(old_role), old_vars) == dispatch(tasks(new_role), new_vars), system
+    old_main, new_main = tasks(old_role), tasks(new_role)
+    assert [{k: v for k, v in t.items() if k != "when"} for t in old_main if "ansible.builtin.assert" not in t] == [
+        {k: v for k, v in t.items() if k != "when"} for t in new_main if "ansible.builtin.assert" not in t], "same dispatch"
+    assert not re.search(r"\bansible_system\b", (new_role / "tasks/main.yml").read_text()), "the fact, not the variable"
+
+
+def runner_instances():
+    """(where, instance) for every forgejo_runner_instances entry this repository passes to doku.infra.forgejo_runner:
+    the CI runner play's two instances, the CT301 bootstrap play's list and CT301's vars file."""
+    found = []
+    ci = load(PLAYBOOKS / "configure-ci-runner.yml")[0]["vars"]
+    found += [(f"configure-ci-runner.yml {key}", ci[key]) for key in ("ci_runner_main_instance", "ci_runner_publish_instance")]
+    assert set(re.findall(r"ci_runner_\w+_instance", ci["forgejo_runner_instances"])) == {
+        "ci_runner_main_instance", "ci_runner_publish_instance"}, "the play's instances are the two above"
+    for play in load(PLAYBOOKS / "bootstrap-forgejo-runner-migration.yml"):
+        found += [("bootstrap-forgejo-runner-migration.yml", i) for i in (play.get("vars") or {}).get("forgejo_runner_instances") or []]
+    found += [("vars/forgejo-runner-ct301.yml", i) for i in load(ROOT / "ansible/vars/forgejo-runner-ct301.yml")["forgejo_runner_instances"]]
+    return found
+
+
+def test_forgejo_runner_inputs_pass_the_argument_spec():
+    """doku.infra 0.3.0 refuses, before its first task, an instance with a missing required key, an unknown key, a
+    checksum not `<algorithm>:<digest>` and a shutdown timeout not seconds, minutes or hours (changelog 0.3.0, "For
+    consumers": every instance uses only the README's keys, the checksum keeps the `sha256:<digest>` form)."""
+    spec = load(NEW / "roles/forgejo_runner/meta/argument_specs.yml")["argument_specs"]["main"]["options"]
+    keys = spec["forgejo_runner_instances"]["options"]
+    required = {k for k, v in keys.items() if v.get("required")}
+    instances = runner_instances()
+    assert len(instances) >= 4, instances
+    for where, instance in instances:
+        assert set(instance) <= set(keys), f"{where}: keys the role refuses: {sorted(set(instance) - set(keys))}"
+        assert required <= set(instance), f"{where}: required keys missing: {sorted(required - set(instance))}"
+    checksum = load(ROOT / "ansible/vars/forgejo-runner.yml")["forgejo_runner_checksum"]
+    assert re.fullmatch(r"sha256:[0-9a-f]{64}", checksum), "the `sha256:<digest>` form, lower-case"
+    timeout = load(PLAYBOOKS / "configure-ci-runner.yml")[0]["vars"]["ci_runner_shutdown_timeout"]
+    assert re.fullmatch(r"[1-9][0-9]*[smh]", timeout), "seconds, minutes or hours, nothing else (no trailing newline)"
+
+
+def dispatch(task_list, variables):
+    """What guest_base's main tasks decide for a host: the OS check's outcome and message, then the task files included."""
+    decided = []
+    for task in task_list:
+        if "ansible.builtin.assert" in task:
+            check = task["ansible.builtin.assert"]
+            passed = all(condition(c, variables) for c in check["that"])
+            decided.append(("assert", passed, None if passed else ENV.from_string(check["fail_msg"]).render(**variables)))
+        elif "when" not in task or condition(task["when"], variables):
+            decided.append(("include", task.get("ansible.builtin.include_tasks")))
+    return decided
 
 
 def test_playbooks_use_the_collection():
@@ -705,12 +773,14 @@ def run_tests():
     test_nfs_server_files_byte_identical()
     test_headless_baseline_equivalent()
     test_guest_base_equivalent()
+    test_forgejo_runner_inputs_pass_the_argument_spec()
     test_playbooks_use_the_collection()
     test_no_new_copies()
     test_exceptions_are_explained()
     test_guard_cases()
     print("PASS: doku.infra pinned and installed as released, reinstalled by every live target; the Galaxy install retried; nfs_server files byte-identical, "
-          f"headless_baseline and guest_base equivalent to the former roles of {FORMER_ROLES_COMMIT[:7]}; "
+          f"headless_baseline and guest_base equivalent to the former roles of {FORMER_ROLES_COMMIT[:7]} (0.3.0's documented "
+          "changes only); the runner instances, checksum and shutdown timeout within forgejo_runner's argument spec; "
           "playbooks use the collection; no new local VM module, inline VM or container root, Proxmox or NetBox HTTP client, "
           "or role the collection owns; every module at a commit, every shared pin in Renovate's inventory, every exception with "
           "its reason and work package")
