@@ -1,6 +1,12 @@
 """Offline: the agent worker identity cannot reach the lead's credentials by construction (TASK-048).
 
 Checks the agent_worker role, its playbooks and the lead-side helper without touching any host.
+
+validate.yml runs it as root in its CI container, where file modes do not bind: a worktree or a cgroup file made mode
+000 stays readable, and the cases that need them unreadable would pass or fail for the wrong reason (#977, as #798).
+As root, main() first becomes nobody (tests/fixtures/unprivileged.py), so every case runs as it does at the merge gate
+(claude-gate) and on the workstation; nothing is skipped. The launcher itself reads a clone only as the worker
+(`sudo -u`), which the sudo stub here replaces by the running account.
 """
 import datetime
 import json
@@ -16,6 +22,9 @@ import time
 import yaml
 
 ROOT = Path(__file__).resolve().parents[1]
+sys.path.append(str(ROOT / "tests/fixtures"))  # last: nothing there shadows another module
+import unprivileged  # noqa: E402 - as root, the cases run as nobody (#977, #798)
+
 ROLE = ROOT / "ansible/roles/agent_worker"
 
 
@@ -190,11 +199,12 @@ def check_probe_cgroups():
         result = check("dokulab-workers.slice", [4100, 4101], proc)
         assert result.returncode == 1 and result.stdout == (
             "FAIL running processes of claude-worker outside dokulab-workers.slice: 4101 (/user.slice/x[2J.scope)\n"), result
-        if os.geteuid() != 0:  # root reads a mode-000 file
-            (proc / "4100/cgroup").chmod(0)
-            result = check("dokulab-workers.slice", [4100], proc)
-            assert result.returncode == 1 and result.stdout == "FAIL the cgroup of running processes of claude-worker is not readable: 4100\n", result
-            (proc / "4100/cgroup").chmod(0o644)
+        # never root here (main() drops it, #977): a mode-000 file is unreadable
+        assert os.geteuid() != 0
+        (proc / "4100/cgroup").chmod(0)
+        result = check("dokulab-workers.slice", [4100], proc)
+        assert result.returncode == 1 and result.stdout == "FAIL the cgroup of running processes of claude-worker is not readable: 4100\n", result
+        (proc / "4100/cgroup").chmod(0o644)
         (proc / "1/cgroup").unlink()  # hidepid: PID 1 (root's) not shown
         result = check("dokulab-workers.slice", [4100], proc)
         assert result.returncode == 1 and "FAIL /proc does not show other accounts' processes" in result.stdout, result
@@ -1008,6 +1018,7 @@ def check_repository_workers():
         result = helper("reap", "--claimed", "none")
         assert tofu_kept + f"uncommitted work in {tree}\n" in result.stdout and taken() == [], result
         (tree / "new.txt").unlink()
+        assert os.geteuid() != 0, "root reads a mode-000 worktree: main() drops root first (#977)"
         subprocess.run(["chmod", "000", str(tree)], check=True)
         try:
             result = helper("reap", "--claimed", "none")
@@ -1037,10 +1048,12 @@ def check_repository_workers():
                 in result.stdout, (short, result)
         assert "kept    e7e7e7e7 (broken): idle 600 min, its clone could not be read" in result.stdout, result
         assert "e5e5e5e5" not in result.stdout, result
-        edit(lambda data: data.__setitem__(slice(None), [r for r in data if not r["id"].startswith("e")]))
+        # by their ids: a random session id (pa's) may begin with "e" too (#977, 1 run in 16)
+        edit(lambda data: data.__setitem__(slice(None), [r for r in data if r["id"] not in {*extra, "e5e5e5e5"}]))
         assert result.returncode == 0 and f"stopped {tofu['id']} (Worker - doku-tofu-modules): idle 45 min" in result.stdout, result
         assert f"kept    {pa_id} (pa): idle 0 min, the grace is 30 min" in result.stdout, result
-        assert taken() == [["stop", tofu["id"]]] and [r["name"] for r in live()] == ["pa"]
+        stops, names = taken(), [r["name"] for r in live()]
+        assert stops == [["stop", tofu["id"]]] and names == ["pa"], (stops, names, result.stdout)
         edit(lambda data: [r.update(status="busy", startedAt=1) for r in data if r["name"] == "pa"])
         result = helper("reap", "--claimed", "none", "--grace", "0")
         assert result.returncode == 0 and "reap: 0 session(s) stopped" in result.stdout and taken() == [], result
@@ -1498,6 +1511,7 @@ def check_reexec_environment():
 
 
 def main():
+    unprivileged.drop()  # as root (CI), every case runs as nobody; as any other account nothing changes (#977)
     defaults = yaml.safe_load((ROLE / "defaults/main.yml").read_text())
     tasks = yaml.safe_load((ROLE / "tasks/main.yml").read_text())
     user = defaults["agent_worker_user"]
