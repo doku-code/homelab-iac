@@ -23,10 +23,24 @@
 #                                                              unless --resume, which stops a live idle session first;
 #                                                              the same conversation continues (no model or effort
 #                                                              flag: it keeps the ones it was started with), or nothing
-#   agent-worker.sh status <worker>                            its live session (short id, state, pid), or none
-#   agent-worker.sh reap [--grace <minutes>]                   stop every live worker session idle longer than that
-#                                                              (AGENT_WORKER_IDLE_GRACE_MINUTES, 30); its clone, its
-#                                                              branches and its conversation stay
+#   agent-worker.sh status <worker> [--work <classes>] [--stall <minutes>]
+#                                                              its live session (short id, state, pid), or none; then
+#                                                              its worker state and the facts (#688): exit 4 stalled,
+#                                                              5 crashed, never restarted. --work: what the lead read in
+#                                                              OpenProject for the repository's work packages assigned
+#                                                              to the worker account, `none` or
+#                                                              <class>:<id>[,<id>...][/<class>:...], classes impl
+#                                                              (Implementation), ci (Waiting for CI, Publication,
+#                                                              Integration), review, operator (Waiting for Approval,
+#                                                              Blocked), ready; without it the state says "work not read"
+#   agent-worker.sh reap --claimed <workers>|none|all [--grace <minutes>]
+#                                                              stop every live worker session idle longer than the grace
+#                                                              (AGENT_WORKER_IDLE_GRACE_MINUTES, 30), except a session of
+#                                                              a worker named in --claimed (comma-separated: the workers
+#                                                              whose repository has a work package in Implementation
+#                                                              claimed by the worker account, read on the lead's side:
+#                                                              make agent-worker-reap, or the dispatcher; all: none is
+#                                                              stopped). Its clone, branches and conversation stay
 #   agent-worker.sh sync <worker> <repository> [<ref>]         the lead bundles <ref> (default main); the worker
 #                                                              fetches it as base/main
 #   agent-worker.sh list | logs <worker> | wait <worker> [sec] worker sessions / recent output / until idle
@@ -40,7 +54,8 @@
 # (AGENT_WORKER_LAUNCH_WAIT, 5 to 600 s, 30; not listed in time: exit 3): one live session per worker (a row of
 # `claude agents --json` with a pid, matched by its name or its directory), at most AGENT_WORKER_MAX_LIVE live worker
 # sessions in all (4, never more).
-# --make-room: at the limit, the other worker's session idle the longest is stopped first (none idle: refused). Every
+# --make-room (with --claimed, as reap): at the limit, the other worker's session idle the longest whose worker is not
+# claimed is stopped first (none: refused). Every
 # stop of an idle session (reap, --make-room, send --resume) reads the list again first and skips a session no longer
 # idle. Every call made as the worker under the lock has a time limit. Every session starts with
 # `--remote-control "<name>"`: the worker's own conversation on the operator's account. Idle since: its job's last state
@@ -72,6 +87,8 @@
 # with one line naming the role (no silent run outside the budget); probe also checks that a worker command's cgroup is
 # inside the slice, and so is every running process of the worker's (its sessions).
 set -euo pipefail
+# The claims come from --claimed only (parse_claimed), never from the environment (#688 review).
+unset WORKER_CLAIMS CLAIMS_GIVEN
 
 WORKER=${AGENT_WORKER_USER:-claude-worker}
 ROOT=${AGENT_WORKER_ROOT:-/srv/agent-work}
@@ -92,7 +109,7 @@ if ! id -nG | tr ' ' '\n' | grep -qxF -- "$GROUP" && [[ -z ${AGENT_WORKER_REEXEC
   exec sudo -n -u "$(id -un)" -g "$GROUP" AGENT_WORKER_REEXEC=1 AGENT_WORKER_USER="$WORKER" AGENT_WORKER_ROOT="$ROOT" \
     AGENT_WORKER_GROUP="$GROUP" AGENT_WORKER_SLICE="$SLICE" \
     AGENT_WORKER_LOCK="${AGENT_WORKER_LOCK:-}" AGENT_WORKER_MAX_LIVE="${AGENT_WORKER_MAX_LIVE:-}" \
-    AGENT_WORKER_IDLE_GRACE_MINUTES="${AGENT_WORKER_IDLE_GRACE_MINUTES:-}" \
+    AGENT_WORKER_IDLE_GRACE_MINUTES="${AGENT_WORKER_IDLE_GRACE_MINUTES:-}" AGENT_WORKER_STALL_MINUTES="${AGENT_WORKER_STALL_MINUTES:-}" \
     AGENT_WORKER_LAUNCH_WAIT="${AGENT_WORKER_LAUNCH_WAIT:-}" AGENT_WORKER_LOCK_WAIT="${AGENT_WORKER_LOCK_WAIT:-}" \
     AGENT_WORKER_MODEL="${AGENT_WORKER_MODEL:-}" AGENT_WORKER_EFFORT="${AGENT_WORKER_EFFORT:-}" \
     AGENT_WORKER_CONTRACT_REF="${AGENT_WORKER_CONTRACT_REF:-}" \
@@ -173,11 +190,15 @@ GRACE=${AGENT_WORKER_IDLE_GRACE_MINUTES:-30}
 LOCK=${AGENT_WORKER_LOCK:-$LEAD_HOME/.cache/agent-worker/launch.lock}
 LOCK_WAIT=${AGENT_WORKER_LOCK_WAIT:-60}
 LAUNCH_WAIT=${AGENT_WORKER_LAUNCH_WAIT:-30}
-for _n in "$GRACE" "$LOCK_WAIT" "$LAUNCH_WAIT"; do [[ $_n =~ ^[0-9]{1,5}$ ]] || die "a minute or second count is not a number: '$_n'"; done
+# Stalled (#688): a busy or waiting session whose job changed nothing for this many minutes (5 to 1440), or an idle one
+# while its repository has a work package in Implementation. Reported by status, never restarted.
+STALL=${AGENT_WORKER_STALL_MINUTES:-60}
+for _n in "$GRACE" "$LOCK_WAIT" "$LAUNCH_WAIT" "$STALL"; do [[ $_n =~ ^[0-9]{1,5}$ ]] || die "a minute or second count is not a number: '$_n'"; done
 unset _n
 # A launch holds the lock until its session is listed: a wait too short to see it would let the next start count
 # without it (review 1 of #643), so there is a floor.
 (( LAUNCH_WAIT >= 5 && LAUNCH_WAIT <= 600 )) || die "AGENT_WORKER_LAUNCH_WAIT must be 5 to 600 seconds"
+(( STALL >= 5 && STALL <= 1440 )) || die "AGENT_WORKER_STALL_MINUTES must be 5 to 1440"
 # Every call made as the worker while the lock is held has a limit (seconds): a call that hangs (a FIFO the worker put
 # where a file was expected, a claude that does not answer) must not keep the lock for ever.
 CALL_LIMIT=60
@@ -262,7 +283,9 @@ git_said() {
   [[ -z $1 ]] || LC_ALL=C tr -d '\000-\011\013-\037\177' <<<"$1" | LC_ALL=C sed ':a; s/\xc2[\x80-\x9f]//g; ta' | tail -n 5 \
     | LC_ALL=C cut -b1-300 | sed 's/^/agent-worker:   git: /' >&2
 }
-worker_git() { "${in_slice[@]}" sudo -n -u "$WORKER" -H -- git -c core.fsmonitor=false "$@"; }
+# WORKER_GIT_LIMIT: empty, or a time limit worker_git_t sets for its call (bash's dynamic scope).
+WORKER_GIT_LIMIT=()
+worker_git() { "${WORKER_GIT_LIMIT[@]}" "${in_slice[@]}" sudo -n -u "$WORKER" -H -- git -c core.fsmonitor=false "$@"; }
 EXEC_CONFIG='^(core\.(fsmonitor|hookspath|sshcommand|pager|editor|askpass|gitproxy|alternaterefscommand)|sequence\.editor|diff\.external|diff\..*\.(command|textconv)|merge\..*\.driver|filter\..*|uploadpack\..*|include\..*|includeif\..*|credential\..*|gpg\..*program|protocol\..*|url\..*|remote\..*\.(uploadpack|receivepack|vcs)|alias\..*)$'
 read_regular() {  # read_regular <path>: its content, if it is a regular file (no link followed) of at most 1 MiB
   python3 -I -c '
@@ -343,7 +366,11 @@ agents_json() { as_worker_t "$CALL_LIMIT" "claude agents --json --all" </dev/nul
 # sessions in all), idle ("<short id> <started, epoch s> <name>" per live idle session of another worker),
 # check <short id> (the state of that live session, of any worker, or "gone": read again right before a stop),
 # liveid ("<short id> <conversation id> <clone|other>" per live session of the worker: clone when its directory is the
-# clone itself, other for a Claude worktree below it or anything else).
+# clone itself, other for a Claude worktree below it or anything else), pick ("<short id> <status> <started, epoch s>"
+# of the worker's busy or waiting live session, else its newest live one; empty without), rows (the worker's rows).
+# idle prints "<short id> <started> <claimed 0|1> <clone|outside|independent> <name>" (idle_rows): claimed when the row
+# belongs to a worker of
+# $WORKER_CLAIMS (lines "<session name>\t<clone>" made by parse_claimed; the single line "*": every row).
 SESSIONS_PY='
 import json, os, re, sys
 mode, name, clone, wanted = sys.argv[1], sys.argv[2], sys.argv[3], sys.argv[4]
@@ -367,7 +394,11 @@ def live(r):
     pid = r.get("pid")
     return isinstance(pid, int) and not isinstance(pid, bool) and pid > 0
 def status(r):
-    return r.get("status") or ("busy" if r.get("state") == "working" else "waiting" if r.get("waitingFor") else "idle")
+    if r.get("status"):
+        return r["status"]
+    if "state" not in r and "waitingFor" not in r:
+        return "unknown"   # nothing says idle: kept, never reaped (#688 review)
+    return "busy" if r.get("state") == "working" else "waiting" if r.get("waitingFor") else "idle"
 def short(r):
     for value in (r.get("id"), str(r.get("sessionId") or "")[:8]):
         if isinstance(value, str) and re.fullmatch(r"[0-9a-f]{8}", value):
@@ -377,6 +408,20 @@ def started(r):
     value = r.get("startedAt")
     return value if isinstance(value, (int, float)) and not isinstance(value, bool) and value > 0 else 0
 word = lambda text, extra="": re.sub(r"[^A-Za-z0-9_." + extra + "-]", "?", str(text))[:40]
+claims = [line.split("\t", 1) for line in os.environ.get("WORKER_CLAIMS", "").splitlines() if line]
+def claimed(r):
+    for claim in claims:
+        if claim == ["*"]:
+            return True
+        cname, cdir = (claim + [""])[:2]
+        cwd = r.get("cwd")
+        if r.get("name") == cname:
+            return True
+        if cdir and isinstance(cwd, str):
+            cdir, cwd = os.path.realpath(cdir), os.path.realpath(cwd)
+            if cwd == cdir or cwd.startswith(cdir + "/"):
+                return True
+    return False
 own = sorted((r for r in rows if mine(r)), key=started)
 if mode == "status":
     active = [r for r in own if status(r) in ("busy", "waiting")]
@@ -394,12 +439,42 @@ elif mode == "shorts":
 elif mode == "count":
     print(sum(live(r) for r in rows))
 elif mode == "idle":
+    area = os.path.realpath(os.environ["WORKER_AREA"])
+    prefixes = [p for p in os.environ.get("WORKSPACE_PREFIXES", "").split() if p]
+    def clone_of(r):
+        """The clone under the work area the row runs in (its directory or a Claude worktree below it), or why the row
+        belongs to no worker of the program: outside (not below the work area, or no clone there) or independent (a
+        workspace prefix of an independent project, structure.yaml)."""
+        cwd = r.get("cwd")
+        if not isinstance(cwd, str) or not cwd.startswith("/"):
+            return "outside"
+        cwd = os.path.realpath(cwd)
+        if not cwd.startswith(area + "/"):
+            return "outside"
+        parts = cwd[len(area) + 1:].split("/")
+        if any(parts[0].startswith(p) for p in prefixes):
+            return "independent"
+        for depth in (1, 2):
+            candidate = os.path.join(area, *parts[:depth])
+            if len(parts) >= depth and os.path.isdir(os.path.join(candidate, ".git")) \
+                    and not os.path.islink(os.path.join(candidate, ".git")) and not os.path.islink(candidate) \
+                    and re.fullmatch(r"[A-Za-z0-9/._-]{1,300}", candidate):
+                return candidate
+        return "outside"
     for r in rows:
         if live(r) and status(r) == "idle" and short(r) != "?" and not mine(r):
-            print(short(r), int(started(r) // 1000), word(r.get("name") or "-", " "))
+            print(short(r), int(started(r) // 1000), int(claimed(r)), clone_of(r), word(r.get("name") or "-", " "))
 elif mode == "check":
     found = [r for r in rows if live(r) and short(r) == wanted]
     print(word(status(found[-1])) if found else "gone")
+elif mode == "pick":
+    alive = [r for r in own if live(r)]
+    active = [r for r in alive if status(r) in ("busy", "waiting")]
+    if alive:
+        r = (active or alive)[-1]
+        print(short(r), word(status(r)), int(started(r) // 1000))
+elif mode == "rows":
+    print(len(own))
 elif mode == "liveid":
     for r in own:
         if live(r):
@@ -415,6 +490,37 @@ sessions() { python3 -I -c "$SESSIONS_PY" "$1" "${name:-}" "${dir:-}" "${2:-}"; 
 # time without the lock: review 1 of #643), so a stop decided on an older list is checked again first.
 still_idle() { [[ $(agents_json | sessions check "$1") == idle ]]; }
 session_status() { agents_json | sessions status; }
+# The workspace prefixes of the independent projects (structure.yaml `independent_projects`, the one-line flow form
+# `<name>: {workspaces: [<prefix>, ...]}` that file uses): their sessions are not ours to stop (#585, #688 review).
+# The file unreadable, or a prefix not a slug: refused (nothing is stopped).
+workspace_prefixes() {
+  local f=$REPO/services/openproject/structure.yaml list one
+  [[ -f $f && -r $f ]] || return 1
+  list=$(sed -nE 's/.*[{ ,]workspaces: *\[([^]]*)\].*/\1/p' -- "$f" | tr ',' '\n' | tr -d ' ') || return 1
+  for one in $list; do [[ $one =~ ^[A-Za-z0-9][A-Za-z0-9._-]{0,62}$ ]] || return 1; done
+  printf '%s\n' $list
+}
+# idle_rows: the idle mode of sessions (stdin: the session list) with the work area and the prefixes it needs.
+idle_rows() {
+  local prefixes
+  prefixes=$(workspace_prefixes) || { echo "agent-worker: the independent projects' workspaces (structure.yaml) could not be read" >&2; return 1; }
+  WORKER_AREA=$ROOT WORKSPACE_PREFIXES=$prefixes sessions idle
+}
+# has_work <clone>: why the clone must be kept, or nothing. Read as the worker (its clone, time-limited): every worktree
+# of it (`git worktree list`, the clone itself and the Claude worktrees), `git status --porcelain` with untracked files;
+# any output, or any failure to read one, is work that a stop could strand (#688 review: an idle session whose work
+# package left Implementation can hold uncommitted edits).
+worker_git_t() { local WORKER_GIT_LIMIT=(timeout -k 5 "$CALL_LIMIT"); worker_git "$@" 9>&-; }
+has_work() {
+  local list wt out
+  list=$(worker_git_t -C "$1" worktree list --porcelain </dev/null 2>/dev/null) && [[ -n $list ]] \
+    || { echo "its clone could not be read"; return 0; }
+  while IFS= read -r wt; do
+    out=$(worker_git_t -C "$wt" status --porcelain </dev/null 2>/dev/null) || { echo "${wt#"$ROOT"/} could not be read"; return 0; }
+    [[ -z $out ]] || { echo "uncommitted work in ${wt#"$ROOT"/}"; return 0; }
+  done < <(sed -n 's/^worktree //p' <<<"$list")
+  return 0
+}
 # claude stop takes the short id (2.1.347: the full session id is answered "No session matching"); the conversation
 # stays resumable.
 stop_short() {
@@ -453,11 +559,11 @@ idle_seen() {
 # idle, and not "now" on every look, which a worker that deletes the file would turn into never). A time in the future
 # (the worker writes that file) is not believed: the session's start counts then (never later than now), so it cannot
 # make itself unreapable.
-idle_since() {
-  local out="" now start=${2:-0}
-  now=$(date +%s)
-  if [[ $1 =~ ^[0-9a-f]{8}$ ]]; then
-    out=$(as_worker_t 10 "f=~/.claude/jobs/$1/state.json; [ -f \"\$f\" ] && [ ! -L \"\$f\" ] && head -c 65536 -- \"\$f\"" </dev/null 2>/dev/null | python3 -I -c '
+# last_change <short id>: its job's state.json updatedAt in epoch seconds (read as the worker: a regular file only, at
+# most 64 KiB, within 10 s, as data), or nothing when it cannot be read. Records nothing (status uses it without the lock).
+last_change() {
+  [[ $1 =~ ^[0-9a-f]{8}$ ]] || return 0
+  as_worker_t 10 "f=~/.claude/jobs/$1/state.json; [ -f \"\$f\" ] && [ ! -L \"\$f\" ] && head -c 65536 -- \"\$f\"" </dev/null 2>/dev/null | python3 -I -c '
 import datetime, json, re, sys
 try:
     doc = json.loads(sys.stdin.buffer.read().decode("utf-8"))
@@ -466,13 +572,91 @@ except ValueError:
     value = None
 if isinstance(value, str) and re.fullmatch(r"\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(\.\d{1,9})?Z", value):
     when = datetime.datetime.strptime(value[:19], "%Y-%m-%dT%H:%M:%S").replace(tzinfo=datetime.timezone.utc)
-    print(int(when.timestamp()))' 2>/dev/null) || out=""
-  fi
+    print(int(when.timestamp()))' 2>/dev/null || true
+}
+idle_since() {
+  local out="" now start=${2:-0}
+  now=$(date +%s)
+  out=$(last_change "$1")
   [[ $start =~ ^[0-9]{1,12}$ ]] && (( start <= now )) || start=$now
   if [[ ! $out =~ ^[0-9]{1,12}$ ]]; then idle_seen "$1"
   elif (( out > now )); then echo "$start"
   else echo "$out"; fi
 }
+# parse_claimed <value>: the workers whose repository has a work package in Implementation claimed by the worker
+# account (#688), as the lead read them in OpenProject (the launcher never reads OpenProject and never uses the worker's
+# token): `none`, `all` (fails closed: no session is stopped), or <worker>[,<worker>...], each an address as for every
+# command. Exports WORKER_CLAIMS for the session modes: "<session name>\t<clone>" per worker, or "*".
+parse_claimed() {
+  local value=$1 one lines=""
+  case $value in
+    none) ;;
+    all) lines="*" ;;
+    *) [[ $value =~ ^[A-Za-z0-9][A-Za-z0-9._/,-]{0,2000}$ && $value != *,,* && $value != *, ]] \
+         || die "--claimed takes none, all, or <worker>[,<worker>...]"
+       # in a subshell: address sets the command's own worker variables
+       lines=$(IFS=,; for one in $value; do address "$one"; printf '%s\t%s\n' "$name" "$dir"; done) || exit 2 ;;
+  esac
+  export WORKER_CLAIMS=$lines
+  CLAIMS_GIVEN=1
+}
+need_claims() {
+  [[ -n ${CLAIMS_GIVEN:-} ]] || die "$1 needs --claimed <workers>|none|all: the workers whose repository has a work package in Implementation claimed by the worker account, read on the lead's side (make agent-worker-reap; the dispatcher passes it). A session of such a worker is never stopped (#688)"
+}
+# The worker states (#688): one classification for status and, through it, the dispatcher. Arguments: the picked live
+# session ("<short> <status> <started>" or empty), its job's last change (epoch s or empty), the number of the worker's
+# rows, now, the stall minutes, the work classes (--work, or empty: not read). Prints "state <state>: <facts>" and exits
+# 0, or 4 (stalled), or 5 (crashed).
+STATE_PY='
+import re, sys
+session, change, rows, now, stall, work = sys.argv[1:7]
+now, stall, rows = int(now), int(stall) * 60, int(rows)
+classes = {}
+if work and work != "none":
+    for part in work.split("/"):
+        kind, ids = part.split(":")
+        classes.setdefault(kind, []).extend(ids.split(","))
+ids = lambda *kinds: ", ".join("#" + i for k in kinds for i in classes.get(k, []))
+def say(state, facts, code=0):
+    print(f"state {state}: {facts}")
+    sys.exit(code)
+known = bool(work)
+impl_ids, ci_ids, review_ids, operator_ids, ready_ids = (ids(k) for k in ("impl", "ci", "review", "operator", "ready"))
+if session:
+    short, status, started = session.split()
+    change = int(change) if change.isdigit() and int(change) <= now else None
+    quiet = None if change is None else (now - change) // 60
+    since = "its job unchanged for unknown time (no readable state.json)" if quiet is None else f"its job unchanged for {quiet} min"
+    if status not in ("busy", "waiting", "idle"):
+        say("unknown", f"live session {short} in state {status!r}, {since}; kept, never reaped")
+    if status in ("busy", "waiting"):
+        what = "busy" if status == "busy" else "waiting for a permission"
+        if quiet is not None and now - change >= stall:
+            say("stalled", f"live session {short} {what}, {since} (stall after {stall // 60} min); reported, not restarted", 4)
+        say("executing", f"live session {short} {what}, {since}" + (f"; {impl_ids} in Implementation" if classes.get("impl") else ""))
+    if not known:
+        say("idle", f"live session {short} idle, {since}; work not read (--work): reap needs --claimed")
+    if classes.get("impl"):
+        if quiet is not None and now - change >= stall:
+            say("stalled", f"live session {short} idle while {impl_ids} in Implementation, {since}; never reaped, reported", 4)
+        say("executing", f"live session {short} idle between turns while {impl_ids} in Implementation, {since}; never reaped")
+    prefix = f"live session {short} idle, {since}"
+else:
+    if not known:
+        say("none", f"no live session ({rows} row(s) without a process); work not read (--work)")
+    if classes.get("impl"):
+        why = f"{rows} session row(s), none with a live process" if rows else "no session row"
+        say("crashed", f"{why} while {impl_ids} in Implementation; reported, not restarted", 5)
+    prefix = "no live session"
+if classes.get("ci"):
+    say("waiting-ci", f"{prefix}; {ci_ids} waiting for the gate, CI or publication")
+if classes.get("review"):
+    say("waiting-review", f"{prefix}; {review_ids} in Review")
+if classes.get("operator"):
+    say("waiting-operator", f"{prefix}; {operator_ids} waiting for the operator (Waiting for Approval or Blocked)")
+say("idle", f"{prefix}; nothing in progress" + (f" ({ready_ids} Ready, for the next launch)" if classes.get("ready") else ", nothing assigned"))
+'
+WORK_RE='^(none|(impl|ci|review|operator|ready):[0-9]{1,9}(,[0-9]{1,9}){0,99}(/(impl|ci|review|operator|ready):[0-9]{1,9}(,[0-9]{1,9}){0,99}){0,4})$'
 # The launch lock: a file in the lead's home (no other account can reach or plant it), one per lead account, so the
 # dispatcher's starts and the lead's own serialize. Held on fd 9 until the script ends.
 take_lock() {
@@ -512,19 +696,26 @@ gate() {
   fi
   total=$(sessions count <<<"$json")
   if (( total >= MAX_LIVE )) && [[ -n ${make_room:-} ]]; then
+    need_claims --make-room
     # the other workers' idle sessions, the one idle the longest first; each is checked again right before its stop
-    # (it may have gone busy since the list was read), and the first still idle is stopped
-    while read -r -u 3 since short label; do
+    # (it may have gone busy since the list was read), and the first still idle is stopped; a session of a claimed
+    # worker (its repository has a work package in Implementation, #688) never is
+    rows=$(idle_rows <<<"$json") || die "the session list could not be read: $slug not started"
+    while read -r -u 3 since short claimed clone label; do
       [[ -n $short ]] || continue
+      [[ $claimed == 0 ]] || { echo "agent-worker: $label's session $short is idle but its repository has a work package in Implementation: not stopped" >&2; continue; }
+      [[ $clone == /* ]] || { echo "agent-worker: $label's session $short is idle but not a worker's clone of the work area ($clone): not stopped" >&2; continue; }
+      work=$(has_work "$clone")
+      [[ -z $work ]] || { echo "agent-worker: $label's session $short is idle but $work: not stopped" >&2; continue; }
       still_idle "$short" || { echo "agent-worker: $label's session $short is no longer idle: not stopped" >&2; continue; }
       stop_short "$short" || die "the idle session $short could not be stopped: $slug not started"
       echo "agent-worker: stopped $label's idle session $short (idle since $(date -u -d "@$since" +%H:%MZ)) to make room for $slug" >&2
       stopped=1
       break
-    done 3< <(while read -r short started label; do
-                [[ -n $short ]] && printf '%s %s %s\n' "$(idle_since "$short" "$started")" "$short" "$label"
-              done < <(sessions idle <<<"$json") | sort -n -k1,1)
-    [[ -n $stopped ]] || die "$total live worker session(s), the limit is $MAX_LIVE, and none of another worker is idle: $slug not started"
+    done 3< <(while read -r short started claimed clone label; do
+                [[ -n $short ]] && printf '%s %s %s %s %s\n' "$(idle_since "$short" "$started")" "$short" "$claimed" "$clone" "$label"
+              done <<<"$rows" | sort -n -k1,1)
+    [[ -n $stopped ]] || die "$total live worker session(s), the limit is $MAX_LIVE, and none of another worker is idle without work (in Implementation, or uncommitted in its clone): $slug not started"
     json=$(agents_json) || die "the session list could not be read: $slug not started"
     total=$(sessions count <<<"$json")
   fi
@@ -638,6 +829,7 @@ case "$cmd" in
         --project|--model|--effort) [[ $# -ge 2 ]] || die "$1 needs a value"
           case $1 in --project) project=$2 ;; --model) MODEL=$2 ;; --effort) EFFORT=$2 ;; esac; shift 2 ;;
         --make-room) make_room=1; shift ;;
+        --claimed) [[ $# -ge 2 ]] || die "--claimed needs a value"; parse_claimed "$2"; shift 2 ;;
         -*) die "unknown option '$1'" ;;
         *) [[ -z $brief ]] || die "one brief file at most"; brief=$1; shift ;;
       esac
@@ -665,6 +857,7 @@ case "$cmd" in
         --model|--effort) die "send resumes the same conversation, which keeps the model and effort it was started with (#687): $1 is refused; a new conversation is agent-worker.sh start" ;;
         --resume) resume_live=1; shift ;;
         --make-room) make_room=1; shift ;;
+        --claimed) [[ $# -ge 2 ]] || die "--claimed needs a value"; parse_claimed "$2"; shift 2 ;;
         *) die "unknown argument '$1'" ;;
       esac
     done
@@ -676,8 +869,15 @@ case "$cmd" in
     # session of the worker is live (the gate): a live one gets the lead's message.
     launch resume "$resume_live" "$msg"
     ;;
-  status)  # status <worker>: its live sessions, or the conversation a send would resume
-    address "${1:?worker}"
+  status)  # status <worker> [--work <classes>] [--stall <minutes>]: its live sessions, then its state (#688)
+    address "${1:?worker}"; shift; work="" stall=$STALL
+    while (( $# )); do
+      case $1 in
+        --work) [[ $# -ge 2 && $2 =~ $WORK_RE ]] || die "--work takes none or <class>:<id>[,<id>...][/<class>:...] (classes impl, ci, review, operator, ready)"; work=$2; shift 2 ;;
+        --stall) [[ $# -ge 2 && $2 =~ ^[0-9]{1,4}$ ]] && (( $2 >= 5 && $2 <= 1440 )) || die "--stall takes 5 to 1440 minutes"; stall=$2; shift 2 ;;
+        *) die "unknown argument '$1'" ;;
+      esac
+    done
     json=$(agents_json) || die "the session list could not be read"
     live=$(sessions live <<<"$json")
     if [[ -n $live ]]; then
@@ -686,24 +886,37 @@ case "$cmd" in
       id=$(sessions resume <<<"$json")
       echo "$name: no live session${id:+ (send resumes conversation ${id:0:8})}"
     fi
+    picked=$(sessions pick <<<"$json") count=$(sessions rows <<<"$json") change=""
+    [[ -z $picked ]] || change=$(last_change "${picked%% *}")
+    rc=0
+    state=$(python3 -I -c "$STATE_PY" "$picked" "$change" "$count" "$(date +%s)" "$stall" "$work") || rc=$?
+    [[ -n $state ]] || die "the state could not be classified"
+    echo "$name: $state"
+    exit "$rc"
     ;;
-  reap)  # reap [--grace <minutes>]: stop every live idle worker session idle longer than the grace
+  reap)  # reap --claimed <workers>|none|all [--grace <minutes>]: stop every live idle worker session idle longer than
+    # the grace, never one of a claimed worker (its repository has a work package in Implementation, #688)
     grace=$GRACE name="" dir=""
     while (( $# )); do
       case $1 in
         --grace) [[ $# -ge 2 && $2 =~ ^[0-9]{1,5}$ ]] || die "--grace needs a number of minutes"; grace=$2; shift 2 ;;
+        --claimed) [[ $# -ge 2 ]] || die "--claimed needs a value"; parse_claimed "$2"; name="" dir=""; shift 2 ;;
         *) die "unknown argument '$1'" ;;
       esac
     done
+    need_claims reap
     take_lock   # no launch counts a session while it is being stopped
     json=$(agents_json) || die "the session list could not be read: nothing stopped"
-    idle=$(sessions idle <<<"$json") || die "the session list could not be read: nothing stopped"
+    idle=$(idle_rows <<<"$json") || die "the session list could not be read: nothing stopped"
     now=$(date +%s) stopped=0 rc=0
-    while read -r -u 3 short started label; do
+    while read -r -u 3 short started claimed clone label; do
       [[ -n $short ]] || continue
       since=$(idle_since "$short" "$started")
       minutes=$(( (now - since) / 60 ))
-      if (( minutes < grace )); then echo "kept    $short ($label): idle $minutes min, the grace is $grace min"
+      if [[ $claimed != 0 ]]; then echo "kept    $short ($label): idle $minutes min, its repository has a work package in Implementation"
+      elif [[ $clone != /* ]]; then echo "kept    $short ($label): idle $minutes min, not a worker's clone of the work area ($clone)"
+      elif (( minutes < grace )); then echo "kept    $short ($label): idle $minutes min, the grace is $grace min"
+      elif work=$(has_work "$clone") && [[ -n $work ]]; then echo "kept    $short ($label): idle $minutes min, $work"
       elif ! still_idle "$short"; then echo "kept    $short ($label): no longer idle"
       elif stop_short "$short"; then
         echo "stopped $short ($label): idle $minutes min; clone, branches and conversation stay"; stopped=$((stopped + 1))

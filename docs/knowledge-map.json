@@ -6408,6 +6408,7 @@
         "Work in progress per repository agent",
         "Message loop",
         "Project agents (launcher)",
+        "Worker states",
         "The dispatcher",
         "Integrating a change",
         "Renovate pull requests",

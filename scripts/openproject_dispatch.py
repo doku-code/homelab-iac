@@ -6,15 +6,18 @@ guide: docs/guides/engineering-orchestration.md "The dispatcher").
     openproject-structure.py dispatch --timer                       # the timer: acts only when agents.yaml says apply: true
     openproject-structure.py dispatch --status [--prefix scratch-]  # the state file and the sessions (the lead's in the
                                                                     # checkout: kind and state); no OpenProject read
+    openproject-structure.py dispatch --claims                      # the launcher's --claimed value (#688): make
+                                                                    # agent-worker-reap
     openproject-structure.py wait [--after N] [--prefix scratch-]   # one poll of make openproject-wait (#363)
 
 As the lead's service account (OPENPROJECT_LEAD_TOKEN), like the cycle: an administrator, or an account that is not
 structure.yaml's lead or not agents.yaml's `lead_user_id`, is refused first. Reads per run, each bounded and filtered:
 users/me; the statuses; the pool account's memberships (filter principal: it must hold the worker role and nothing
 else); the lead's unread notifications; ONE work-package query (assignee the pool account, status Ready,
-Implementation or Blocked, at most MAX_PAGES pages: a short page while `total` says
+Implementation or Blocked, and the statuses that only say what a worker waits for, STATE_CLASSES; at most MAX_PAGES pages: a short page while `total` says
 more, or more than the bound, and the run acts on nothing); per candidate of a local project its activities (the
-lead's newest assignment line, openproject_cycle.holder); the relations of each Blocked candidate and each blocker
+lead's newest assignment line, openproject_cycle.holder), and in an applying run of each work package in
+Implementation (the session it names is a claimed worker); the relations of each Blocked candidate and each blocker
 once; the activity of an unread notification by the pool account, once per notification, and the activities of its
 work package when the same kind of wake already went out for it. Never the whole backlog, never a description.
 
@@ -34,8 +37,13 @@ agent's by that name or by its directory. At most one agent per project is start
 live session (busy: it works; idle: the lead's message reaches it, and the launcher's reap stops it after
 `idle_grace_minutes`), never above `max_busy` (four) busy worker sessions in all, counted from `agent-worker.sh list`.
 At the launcher's limit of live sessions with fewer busy ones, the start asks the launcher to stop the session idle the
-longest (`--make-room`); the launcher checks its own limits again under its lock. An applying run first has the
-launcher stop the sessions idle past the grace (`agent-worker.sh reap`). A resumed agent gets the launcher's fixed
+longest (`--make-room --claimed …`; never one with uncommitted work in its clone or outside the work area); the
+launcher checks its own limits again under its lock. An applying run first has the
+launcher stop the sessions idle past the grace (`agent-worker.sh reap --claimed …`), never one of a worker whose
+repository has a work package in Implementation (#688: the claims are read here, on the lead's side; the launcher never
+reads OpenProject). Each local agent's state comes from the launcher (`agent-worker.sh status --work`, one
+classification); a crashed agent (no live process while its repository has work in Implementation), or one whose state
+cannot be read, is reported, never restarted, and its work package's state goes to the orchestrator once as stalled. A resumed agent gets the launcher's fixed
 notice (`send --notify`): no task detail, and no model or effort: its conversation continues with the ones it was
 started with (#687; agents.yaml's model and effort apply to a start).
 
@@ -109,6 +117,14 @@ MAX_TOTAL = 12       # launches of one work package over all its states, until i
 PAGE_SIZE = 100
 MAX_PAGES = 5               # 500 work packages assigned to the pool: far beyond one agent per project
 ACTIONABLE = ("Ready", "Implementation", "Blocked")
+# The worker states (#688): the class of each status the query also reads, passed to the launcher's `status --work`
+# (one classification, the launcher's). Only ACTIONABLE ones are candidates; the others only describe what a worker
+# waits for. Implementation is what protects a worker's session from the reap (`--claimed`).
+STATE_CLASSES = {"Implementation": "impl", "Waiting for CI": "ci", "Publication": "ci",
+                 "Integration / Operational Verification": "ci", "Review": "review", "Waiting for Approval": "operator",
+                 "Blocked": "operator", "Ready": "ready"}
+STALL = 60                  # minutes without progress before the launcher calls a worker stalled
+SLUG = re.compile(r"^[a-z0-9][a-z0-9._-]{0,62}$")   # agent-worker.sh's slug form (a session-assigned worker)
 WAKE_STATUSES = ("Review", "Blocked")
 NAME = re.compile(r"^[a-z0-9][a-z0-9-]{0,62}$")
 WORKER = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,62}/[A-Za-z0-9][A-Za-z0-9._-]{0,62}$")   # agent-worker.sh address
@@ -136,7 +152,8 @@ STATUS_CHANGE = re.compile(r"Status (?:changed from .+ to|set to) (.+)")
 ENV_ALLOW = ("PATH", "HOME", "USER", "LOGNAME", "LANG", "LC_ALL", "TMPDIR", "XDG_RUNTIME_DIR", "DBUS_SESSION_BUS_ADDRESS",
              "AGENT_WORKER_USER", "AGENT_WORKER_ROOT", "AGENT_WORKER_GROUP", "AGENT_WORKER_SLICE", "AGENT_WORKER_MODEL",
              "AGENT_WORKER_EFFORT", "AGENT_WORKER_CONTRACT_REF", "AGENT_WORKER_BUNDLE_MAX_MIB", "AGENT_WORKER_LOCK",
-             "AGENT_WORKER_MAX_LIVE", "AGENT_WORKER_IDLE_GRACE_MINUTES", "AGENT_WORKER_LAUNCH_WAIT")
+             "AGENT_WORKER_MAX_LIVE", "AGENT_WORKER_IDLE_GRACE_MINUTES", "AGENT_WORKER_LAUNCH_WAIT",
+             "AGENT_WORKER_STALL_MINUTES")
 # Each command's limit, below the unit's TimeoutStartSec (services/openproject/dispatch/openproject-dispatch.service).
 LIST_TIMEOUT = 60
 CALL_TIMEOUT = 120
@@ -196,7 +213,7 @@ def load_agents(path: Path | None, structure: dict) -> dict:
     if not isinstance(data, dict) or data.get("format") != AGENTS_FORMAT:
         raise ConfigError(f"agents.yaml: format must be {AGENTS_FORMAT}")
     unknown = set(data) - {"format", "apply", "pool_user_id", "lead_user_id", "max_busy", "idle_grace_minutes",
-                           "defaults", "orchestrator", "projects"}
+                           "stall_minutes", "defaults", "orchestrator", "projects"}
     if unknown:
         raise ConfigError(f"agents.yaml: unknown keys {sorted(unknown)}")
     pool = _user_id(data.get("pool_user_id"), "pool_user_id")
@@ -211,6 +228,9 @@ def load_agents(path: Path | None, structure: dict) -> dict:
     grace = data.get("idle_grace_minutes", IDLE_GRACE)
     if not isinstance(grace, int) or isinstance(grace, bool) or not 1 <= grace <= 1440:
         raise ConfigError("agents.yaml: idle_grace_minutes must be 1 to 1440")
+    stall = data.get("stall_minutes", STALL)
+    if not isinstance(stall, int) or isinstance(stall, bool) or not 5 <= stall <= 1440:
+        raise ConfigError("agents.yaml: stall_minutes must be 5 to 1440")
     defaults = data.get("defaults") or {}
     model = _pattern(defaults.get("model", DEFAULT_MODEL), MODEL, "defaults.model")
     effort = _pattern(defaults.get("effort", DEFAULT_EFFORT), EFFORT, "defaults.effort")
@@ -250,7 +270,7 @@ def load_agents(path: Path | None, structure: dict) -> dict:
             entry["effort"] = _pattern(spec.get("effort", effort), EFFORT, f"projects.{key}.effort")
         projects[key] = entry
     return {"apply": _flag(data.get("apply"), "apply"), "pool": pool, "lead": lead, "max_busy": max_busy,
-            "idle_grace": grace, "orchestrator": orchestrator, "projects": projects}
+            "idle_grace": grace, "stall": stall, "orchestrator": orchestrator, "projects": projects}
 
 
 # -- sessions (the launcher and the lead's own) ------------------------------------------------------------------------
@@ -350,19 +370,37 @@ class Sessions:
     def sync(self, worker: str, repository: Path):
         self._call([str(self.script), "sync", worker, str(repository)], CALL_TIMEOUT)
 
-    def start(self, worker: str, project: str, model: str, effort: str, make_room: bool = False):
+    def start(self, worker: str, project: str, model: str, effort: str, make_room: bool = False, claimed: str = "all"):
         self._call([str(self.script), "start", worker, "--project", project, "--model", model, "--effort", effort]
-                   + (["--make-room"] if make_room else []), CALL_TIMEOUT)
+                   + (["--make-room", "--claimed", claimed] if make_room else []), CALL_TIMEOUT)
 
-    def send(self, worker: str, make_room: bool = False):
+    def send(self, worker: str, make_room: bool = False, claimed: str = "all"):
         """Resume the agent's conversation with the launcher's fixed notice (send --notify; no task detail). No model or
         effort: the same conversation continues with its own (#687; the launcher refuses either flag on send)."""
-        self._call([str(self.script), "send", worker, "--notify"] + (["--make-room"] if make_room else []), CALL_TIMEOUT)
+        self._call([str(self.script), "send", worker, "--notify"] + (["--make-room", "--claimed", claimed] if make_room else []),
+                   CALL_TIMEOUT)
 
-    def reap(self, grace: int):
+    def reap(self, grace: int, claimed: str = "all"):
         """The launcher stops the worker sessions idle longer than `grace` minutes (their clones and conversations
-        stay)."""
-        self._call([str(self.script), "reap", "--grace", str(int(grace))], CALL_TIMEOUT)
+        stay), never one of a worker in `claimed` (#688: its repository has a work package in Implementation; `all`:
+        none is stopped)."""
+        self._call([str(self.script), "reap", "--claimed", claimed, "--grace", str(int(grace))], CALL_TIMEOUT)
+
+    def state(self, worker: str, work: str, stall: int) -> tuple[int, str]:
+        """The worker's state as the launcher classifies it (#688: `status --work`): (0, 4 stalled or 5 crashed,
+        "<state>: <facts>"). Any other exit, or no state line, is a RuntimeError."""
+        argv = [str(self.script), "status", worker, "--work", work, "--stall", str(int(stall))]
+        try:
+            result = self.run(argv, capture_output=True, text=True, timeout=LIST_TIMEOUT, env=clean_env())
+        except subprocess.TimeoutExpired:
+            raise RuntimeError(f"agent-worker.sh status did not end within {LIST_TIMEOUT} s") from None
+        except OSError as error:
+            raise RuntimeError(f"agent-worker.sh status did not start ({type(error).__name__})") from None
+        lines = (result.stdout or "").splitlines()
+        found = re.fullmatch(r".{1,80}?: state ([a-z-]{1,20}: .{1,400})", lines[-1]) if lines else None
+        if result.returncode not in (0, 4, 5) or not found:
+            raise RuntimeError(f"agent-worker.sh status exited {result.returncode}")
+        return result.returncode, found.group(1)
 
     def wake(self, session: str, resume: str | None, message: str, checkout: Path, model: str, effort: str):
         """A resume passes no option (#687, #822: on 2.1.347 any option given with --resume starts a copy under a new
@@ -545,12 +583,12 @@ def check_pool(client: op.Client, config: dict, pool: int):
 
 
 def pool_work(client: op.Client, pool: int, status_ids: list[int]) -> list[dict]:
-    """The one work-package query: assignee the pool account, the actionable statuses, bounded (API v3 on 18.0.1 refuses
+    """The one work-package query: assignee the pool account, the actionable statuses and those of STATE_CLASSES, bounded (API v3 on 18.0.1 refuses
     `select` here, so the full representation, read for ids and links only). A short page while `total` says more
     remain, an answer without its total, or more than the bound: refused (the run acts on nothing;
     openproject_api.whole)."""
     filters = [{"assignee": {"operator": "=", "values": [str(pool)]}},
-               {"status": {"operator": "=", "values": [str(s) for s in status_ids]}}]
+               {"status": {"operator": "=", "values": [str(s) for s in sorted(status_ids)]}}]
     try:
         return op.whole(lambda page: client.get("work_packages", {"sortBy": [["id", "asc"]], "filters": filters, **page}),
                         "work packages", page_size=PAGE_SIZE, max_pages=MAX_PAGES)
@@ -727,6 +765,88 @@ def _blocked_ready(client, wid: int, statuses: dict, cache: dict, notes: list) -
     return bool(ids) and all(states)
 
 
+def _status_name(wp: dict, statuses: dict) -> str:
+    return str(statuses.get(_num((wp.get("_links") or {}).get("status")) or -1, {}).get("name") or "?")
+
+
+def _project_key(wp: dict, names: dict) -> str | None:
+    return names.get(str(((wp.get("_links") or {}).get("project") or {}).get("title") or "").lower())
+
+
+def project_names(config: dict) -> dict:
+    """The hierarchy's projects by name (lower case) → the structure key (a prefixed configuration carries the prefixed
+    names)."""
+    projects = config["projects"]
+    names = {projects["parent"]["name"].lower(): "parent"}
+    names.update({spec["name"].lower(): key for key, spec in projects["repositories"].items()})
+    return names
+
+
+def work_classes(everything: list[dict], statuses: dict, names: dict, others: set[int] = frozenset()) -> dict[str, str]:
+    """Per project key, the launcher's `status --work` value (#688): the pool's work packages by class, ids only;
+    `others`: the work packages the lead assigned to a worker session (a slug), which are not the project agent's."""
+    found: dict[str, dict[str, list[int]]] = {}
+    for wp in everything:
+        key, cls = _project_key(wp, names), STATE_CLASSES.get(_status_name(wp, statuses))
+        if key is not None and cls is not None and int(wp.get("id") or 0) not in others:
+            found.setdefault(key, {}).setdefault(cls, []).append(int(wp.get("id") or 0))
+    order = ("impl", "ci", "review", "operator", "ready")
+    return {key: "/".join(f"{c}:{','.join(str(i) for i in sorted(found[key][c])[:100])}" for c in order if c in found[key])
+            for key in found}
+
+
+def worker_claims(reader: "Reader", me: int, everything: list[dict], statuses: dict, names: dict, config: dict) -> str:
+    """The launcher's `--claimed` value (#688): the workers whose repository has a work package in Implementation
+    assigned to the pool account, read here on the lead's side. Per such work package of the hierarchy: its repository's
+    worker (structure.yaml's forgejo), and the session-assigned worker the lead's newest cycle line names (a slug). It
+    is `all`, and the launcher stops no session (fails closed), when such a work package's activities cannot be read,
+    when its line names something that is not a slug or names `none` or `all` (the launcher's words), or when it maps
+    to no worker at all: a project without a structure key, or without a valid `forgejo`, and no session named (#688
+    review: an unmapped claim would let that worker's idle session be stopped)."""
+    repositories = config["projects"]["repositories"]
+    claimed, unknown = set(), False
+    for wp in everything:
+        if _status_name(wp, statuses) != "Implementation":
+            continue
+        key = _project_key(wp, names)
+        forgejo = (repositories.get(key) or {}).get("forgejo") if key is not None else None
+        mapped = isinstance(forgejo, str) and bool(WORKER.fullmatch(forgejo)) and ".." not in forgejo
+        if mapped:
+            claimed.add(forgejo)
+        acts = reader.activities(int(wp.get("id") or 0))
+        if acts is None:
+            unknown = True
+            continue
+        line = cy.holder(acts, me)
+        if line and line["kind"] == "assign" and line["session"] is not None:
+            session = str(line["session"])
+            if SLUG.fullmatch(session) and session not in ("none", "all"):
+                claimed.add(session)
+                mapped = True
+            else:
+                unknown = True
+        if not mapped:
+            unknown = True
+    return "all" if unknown else ",".join(sorted(claimed)) or "none"
+
+
+def claims(client: op.Client, config: dict, agents: dict, out) -> int:
+    """`dispatch --claims` (#688): print the launcher's `--claimed` value for the lead's own reap (make
+    agent-worker-reap). The same reads as a run, nothing else: users/me, the statuses, the pool's memberships, the one
+    work-package query, and the activities of each work package in Implementation."""
+    me = int(rd.lead_identity(client, config)["id"])
+    if me != agents["lead"]:
+        raise rd.Refused(f"users/me is #{me}, not agents.yaml's lead_user_id {agents['lead']}")
+    statuses = {int(s["id"]): s for s in client.collection("statuses")}
+    by_name = {str(s.get("name")): sid for sid, s in statuses.items()}
+    if "Implementation" not in by_name:
+        raise rd.Refused("the status Implementation does not exist")
+    check_pool(client, config, agents["pool"])
+    everything = pool_work(client, agents["pool"], [by_name[n] for n in STATE_CLASSES if n in by_name])
+    print(worker_claims(Reader(client), me, everything, statuses, project_names(config), config), file=out)
+    return 0
+
+
 def _dispatch(client, config, agents, out, apply, path, sessions, started) -> int:  # noqa: C901 (one pass, one report)
     lines: list[str] = []
     notes: list[str] = []
@@ -743,7 +863,10 @@ def _dispatch(client, config, agents, out, apply, path, sessions, started) -> in
     check_pool(client, config, pool)
     operators = {int(u) for u in config.get("operator_user_ids") or []}
     unread, outside = unread_notifications(client, config)
-    wps = pool_work(client, pool, [by_name[n] for n in ACTIONABLE])
+    # the actionable statuses and the ones that only describe what a worker waits for (#688), in one query
+    queried = [n for n in STATE_CLASSES if n in by_name]
+    everything = pool_work(client, pool, [by_name[n] for n in queried])
+    wps = [wp for wp in everything if _status_name(wp, statuses) in ACTIONABLE]
     state = load_state(path, notes)
     reader = Reader(client)
 
@@ -759,19 +882,21 @@ def _dispatch(client, config, agents, out, apply, path, sessions, started) -> in
 
     # ... then the candidates: the hierarchy's projects by name → the structure key (a prefixed configuration carries
     # the prefixed names), the lead's assignment line, the blockers
-    projects = config["projects"]
-    names = {projects["parent"]["name"].lower(): "parent"}
-    names.update({spec["name"].lower(): key for key, spec in projects["repositories"].items()})
+    names = project_names(config)
     cache: dict[int, bool | None] = {}
     work: dict[str, list[dict]] = {}
+    sessions_work: set[int] = set()   # assigned to a worker session (a slug): not the project agent's state (#688)
+    for wp in everything:
+        if _num((wp.get("_links") or {}).get("assignee")) != pool or _status_name(wp, statuses) not in queried:
+            problems.append(f"#{int(wp.get('id') or 0)}: the query answered a work package that is not the pool's in "
+                            f"{', '.join(queried)}")
     for wp in wps:
         wid = int(wp.get("id") or 0)
         links = wp.get("_links") or {}
         status = str(statuses.get(_num(links.get("status")) or -1, {}).get("name") or "?")
         key = names.get(str((links.get("project") or {}).get("title") or "").lower())
         if _num(links.get("assignee")) != pool or status not in ACTIONABLE:
-            problems.append(f"#{wid}: the query answered a work package that is not the pool's in {', '.join(ACTIONABLE)}")
-            continue
+            continue   # reported above
         if key is None:
             notes.append(f"#{wid}: not in this run's hierarchy; ignored")
             continue
@@ -784,6 +909,8 @@ def _dispatch(client, config, agents, out, apply, path, sessions, started) -> in
             line = cy.holder(acts, me)
             # the project-agent form of the cycle's line (`dokulab-cycle: assign project-agent`: its session is None)
             if not line or line["kind"] != "assign" or line["session"] is not None:
+                if line and line["kind"] == "assign" and line["session"] is not None:
+                    sessions_work.add(wid)
                 lines.append(f"  #{wid}: the lead's newest assignment line is not the project agents' "
                              f"({'session ' + line['session'] if line and line['kind'] == 'assign' else 'none'}): "
                              "not the dispatcher's")
@@ -792,11 +919,16 @@ def _dispatch(client, config, agents, out, apply, path, sessions, started) -> in
             continue
         work.setdefault(key, []).append({"id": wid, "lock": int(wp.get("lockVersion") or 0), "status": status})
 
+    classes = work_classes(everything, statuses, names, sessions_work)
     if apply and any(s["managed"] == "local" for s in agents["projects"].values()):
+        # the workers whose repository has work in Implementation are never reaped (#688); read before the reap
+        claimed = worker_claims(reader, me, everything, statuses, names, config)
         try:   # the idle grace first, so the counts below see what it freed (it starts nothing)
-            sessions.reap(agents["idle_grace"])
+            sessions.reap(agents["idle_grace"], claimed)
         except RuntimeError as error:
             notes.append(f"idle sessions not reaped ({error})")
+    else:
+        claimed = "all"
     rows = sessions.workers()
     busy_total = sum(session_state(r) in BUSY for r in rows)
     live_total = sum(live(r) for r in rows)
@@ -805,6 +937,14 @@ def _dispatch(client, config, agents, out, apply, path, sessions, started) -> in
     busy_agents = {s["agent"] for k, s in local.items() if any(session_state(r) in BUSY for r in mine[k])}
     live_agents = {s["agent"] for k, s in local.items() if any(live(r) for r in mine[k])}
     named = {s["agent"] for k, s in local.items() if mine[k]}
+    # each local agent's state, as the launcher classifies it (#688); crashed (no live process while its repository
+    # has work in Implementation) is reported and never restarted here
+    states: dict[str, tuple[int, str]] = {}
+    for key, spec in sorted(local.items()):
+        try:
+            states[key] = sessions.state(spec["worker"], classes.get(key, "none"), agents["stall"])
+        except RuntimeError as error:
+            notes.append(f"{key}: the state of agent {spec['agent']} not read ({error}); not launched")
     # every work package the query returned keeps its launch count (busy or not): only one that left the query is
     # forgotten, so an unchanged state never restarts at one
     returned = {str(int(wp.get("id") or 0)) for wp in wps}
@@ -827,6 +967,14 @@ def _dispatch(client, config, agents, out, apply, path, sessions, started) -> in
             continue
         if agent in busy_agents:
             lines.append(f"  {key}: agent {agent} is busy ({ids} wait)")
+            continue
+        if key not in states or states[key][0] == 5:
+            # crashed, or not known: never restarted automatically (#688); the lead decides (agent-worker.sh status,
+            # then send); reported to the orchestrator once per state, as a stalled one
+            held = [w for w in work[key] if w["status"] == "Implementation"] or work[key]
+            stalled_now |= {f"{w['id']}:{w['lock']}" for w in held}
+            why = f"crashed ({states[key][1].split(': ', 1)[1]})" if key in states else "in an unknown state"
+            lines.append(f"  {key}: agent {agent} {why}: not restarted ({ids} wait)")
             continue
         if agent in live_agents:   # a live idle session: no second one; the lead's message reaches it (#643)
             lines.append(f"  {key}: agent {agent} has a live idle session: the lead's message reaches it, the reap stops "
@@ -868,9 +1016,9 @@ def _dispatch(client, config, agents, out, apply, path, sessions, started) -> in
                 except RuntimeError as error:
                     notes.append(f"{key}: base/main not refreshed ({error})")
             if how == "resume":
-                sessions.send(spec["worker"], make_room)
+                sessions.send(spec["worker"], make_room, claimed)
             else:
-                sessions.start(spec["worker"], key, spec["model"], spec["effort"], make_room)
+                sessions.start(spec["worker"], key, spec["model"], spec["effort"], make_room, claimed)
         except RuntimeError as error:
             problems.append(f"{key}: agent {agent} not launched ({error})")
             continue
@@ -996,13 +1144,17 @@ def _dispatch(client, config, agents, out, apply, path, sessions, started) -> in
         kept["notifications"] = classified
         save_state(path, kept, notes)
 
+    state_lines = ["  " + rd.shown(f"state {key}: {text}") for key, (_, text) in sorted(states.items())]
     if not lines and not problems and not notes:
         print(f"dispatch: nothing actionable ({len(wps)} work package(s) of the pool, {busy_total} busy worker "
               f"session(s), {unread_text(unread, outside)})", file=out)
+        for line, (rc, _) in zip(state_lines, (states[k] for k in sorted(states))):
+            if rc:   # a quiet run stays one line, unless an agent is stalled (4) or crashed (5)
+                print(line, file=out)
         return 0
     print(f"dispatch ({'apply' if apply else 'plan'}): {len(wps)} work package(s) of the pool, "
           f"{unread_text(unread, outside)}", file=out)
-    for line in lines:
+    for line in lines + state_lines:
         print(line, file=out)
     for note in notes:
         print(f"note: {rd.shown(note)}", file=out)

@@ -170,6 +170,8 @@ class FakeSessions(dp.Sessions):
         self.failing: set[str] = set()
         self.area = TMP / "area"
         self.served: str | None = None   # what remote_control() answers: a Remote Control unit holds the checkout
+        self.asked_states: list[tuple[str, str, int]] = []   # the launcher's status --work calls (a read, #688)
+        self.state_fails: set[str] = set()
         self.asked: list[str] = []       # the checkouts remote_control() was asked about (a question, not an action)
         # what a resuming wake does to the lead's rows (#822): "same" (the conversation continues, live), "copy" (a
         # background session under another id comes up), "none" (nothing is listed)
@@ -204,20 +206,32 @@ class FakeSessions(dp.Sessions):
     def sync(self, worker, repository):
         self._record(["sync", worker, str(repository)])
 
-    def start(self, worker, project, model, effort, make_room=False):
+    def state(self, worker, work, stall):
+        """The launcher's classification, as far as the dispatcher acts on it: crashed (5) when the agent has no live
+        row while its repository has work in Implementation (tests/agent-worker.py covers every state)."""
+        self.asked_states.append((worker, work, stall))
+        if worker in self.state_fails:
+            raise RuntimeError("agent-worker.sh status exited 2")
+        name = f"Worker - {worker.split('/')[1]}"
+        alive = [r for r in self.rows if r.get("name") == name and "pid" in r]
+        if work.startswith("impl:") and not alive:
+            return 5, f"crashed: no session row while #{work[5:].split('/')[0]} in Implementation; reported, not restarted"
+        return 0, f"{'executing' if alive else 'idle'}: fake ({work})"
+
+    def start(self, worker, project, model, effort, make_room=False, claimed="all"):
         self._record(["start", worker, "--project", project, "--model", model, "--effort", effort]
-                     + (["--make-room"] if make_room else []))
+                     + (["--make-room", "--claimed", claimed] if make_room else []))
         self.rows.append({"name": f"Worker - {worker.split('/')[1]}", "sessionId": f"s-{worker}", "status": "busy",
                           "pid": 100 + len(self.rows)})
 
-    def send(self, worker, make_room=False):
-        self._record(["send", worker, "--notify"] + (["--make-room"] if make_room else []))
+    def send(self, worker, make_room=False, claimed="all"):
+        self._record(["send", worker, "--notify"] + (["--make-room", "--claimed", claimed] if make_room else []))
         for row in self.rows:
             if row["name"] == f"Worker - {worker.split('/')[1]}":
                 row["status"], row["pid"] = "busy", 100 + len(self.rows)
 
-    def reap(self, grace):
-        self._record(["reap", "--grace", str(grace)])
+    def reap(self, grace, claimed="all"):
+        self._record(["reap", "--claimed", claimed, "--grace", str(grace)])
 
     def wake(self, session, resume, message, checkout, model, effort):
         self._record(["wake", session, str(resume), message, str(checkout), model, effort])
@@ -297,20 +311,40 @@ def check_actionable_rules():
     assert sessions.launched() == [["prepare", "Homelab/homelab-iac", str(ROOT)],
                                    ["start", "Homelab/homelab-iac", "--project", "homelab-iac", "--model", "claude-sonnet-5-5",
                                     "--effort", "medium"]], sessions.calls
-    # Implementation: not while its agent is busy; resumed (send) once the agent is idle, after a sync of its base
+    # Implementation: not while its agent is busy; its repository's worker is claimed (never reaped, #688)
     fake.wps.clear()
     fake.add(102, "Implementation")
     sessions.calls.clear()
     code, out = run(fake, sessions, client, agents)
     assert code == 0 and sessions.launched() == [] and out.startswith("dispatch: nothing actionable"), out
+    assert sessions.calls[0] == ["reap", "--claimed", "Homelab/homelab-iac", "--grace", "30"], sessions.calls
+    assert "state homelab-iac" not in out and ("Homelab/homelab-iac", "impl:102", 60) in sessions.asked_states, out
+    # the agent's process gone while #102 is in Implementation: crashed, reported, never restarted (#688); its state
+    # reaches the orchestrator once, as a stalled one
     sessions.idle()
+    sessions.calls.clear()
+    code, out = run(fake, sessions, client, agents)
+    assert code == 0 and sessions.launched() == [], (sessions.calls, out)
+    assert "homelab-iac: agent homelab-iac crashed (no session row while #102 in Implementation; reported, not " \
+           "restarted): not restarted (#102 wait)" in out, out
+    assert "1 wake event(s)" in out, out
+    # repeated runs (the timer): never launched, no start, send or sync on any run (#688 review)
+    for _ in range(3):
+        sessions.calls.clear()
+        code, out = run(fake, sessions, client, agents)
+        assert code == 0 and sessions.launched() == [] and "agent homelab-iac crashed" in out, (sessions.calls, out)
+        assert [c[0] for c in sessions.calls] == ["reap", "list"], sessions.calls
+    # Ready work of an agent whose session ended: resumed (send), after a sync of its base
+    fake.wps.clear()
+    fake.add(104, "Ready")
+    sessions.calls.clear()
     code, out = run(fake, sessions, client, agents)
     assert [c[0] for c in sessions.launched()] == ["send"] and ["sync", "Homelab/homelab-iac", str(ROOT)] in sessions.calls, sessions.calls
     send = sessions.launched()[0]
     # the launcher's fixed notice, no task detail (#643), and no model or effort: the same conversation continues (#687)
     assert send[1:] == ["Homelab/homelab-iac", "--notify"], send
     assert "homelab-iac: resume agent homelab-iac (its own model and effort) for #" in out, out
-    assert ["reap", "--grace", "30"] in sessions.calls and sessions.calls.index(["reap", "--grace", "30"]) < sessions.calls.index(send)
+    assert ["reap", "--claimed", "none", "--grace", "30"] in sessions.calls and sessions.calls.index(["reap", "--claimed", "none", "--grace", "30"]) < sessions.calls.index(send)
     # Ready while the agent is busy: waits
     fake.wps.clear()
     fake.add(103, "Ready")
@@ -820,9 +854,10 @@ def check_wait():
 
 def check_cap_across_busy():
     """Blocker 1: a launch count survives a run in which the agent is busy (its Implementation item leaves the
-    candidates, not the state): launched, busy, idle, busy, idle: stalled after two launches."""
+    candidates, not the state): launched, busy, idle, busy, idle: stalled after two launches. Ready work: an ended
+    session with Implementation work is a crash, never relaunched (#688)."""
     fake, sessions, client, agents = world(orchestrator={"wake": True})
-    fake.add(950, "Implementation", lock=3)
+    fake.add(950, "Ready", lock=3)
     sessions.clones.add("Homelab/homelab-iac")
     sessions.rows = [{"name": "Worker - homelab-iac", "sessionId": "s", "status": "idle"}]
     sends = []
@@ -848,7 +883,7 @@ def check_total_bound():
     """Review round 2: a status toggled back and forth gives a new lockVersion each run; the launches of one work
     package are bounded over all its states, and the bound is reported once."""
     fake, sessions, client, agents = world(orchestrator={"wake": True})
-    fake.add(970, "Implementation", lock=100)
+    fake.add(970, "Ready", lock=100)   # Ready: Implementation with an ended session is held as crashed (#688)
     sessions.clones.add("Homelab/homelab-iac")
     sessions.rows = [{"name": "Worker - homelab-iac", "sessionId": "s", "status": "idle"}]
     sends = []
@@ -880,7 +915,7 @@ def check_live_sessions():
         code, out = run(fake, sessions, client, agents)
         assert sessions.launched() == [] and ("homelab-iac: agent homelab-iac has a live idle session: the lead's message "
                                               "reaches it, the reap stops it after 30 min (#980 wait)") in out, (row, out)
-        assert sessions.calls[0] == ["reap", "--grace", "30"], sessions.calls
+        assert sessions.calls[0] == ["reap", "--claimed", "none", "--grace", "30"], sessions.calls
     # busy by its directory only: busy
     sessions.rows = [{"name": "x", "cwd": str(clone), "status": "busy", "pid": 7}]
     code, out = run(fake, sessions, client, agents)
@@ -899,14 +934,25 @@ def check_live_sessions():
     assert sessions.calls == [["list"]], "a plan neither reaps nor starts"
     sessions.calls = []
     code, out = run(fake, sessions, client, agents)
-    assert sessions.launched()[-1][-1] == "--make-room" and sessions.calls[0] == ["reap", "--grace", "30"], sessions.calls
+    assert sessions.launched()[-1][-3:] == ["--make-room", "--claimed", "none"], sessions.calls
+    assert sessions.calls[0] == ["reap", "--claimed", "none", "--grace", "30"], sessions.calls
+    # the resume of an ended agent's conversation makes room too, and carries the claims (#688): another repository's
+    # work in Implementation keeps its worker's idle session
+    fake.add(983, "Implementation", project="homelab-iac", line="op-y2")
+    sessions.clones.add("doku-automation/doku-tofu-modules")
+    sessions.rows = [{"name": f"w{i}", "status": "idle" if i == 0 else "busy", "pid": 10 + i} for i in range(4)]
+    sessions.rows.append({"name": "Worker - doku-tofu-modules", "sessionId": "s", "status": "idle"})
+    sessions.calls = []
+    code, out = run(fake, sessions, client, agents)
+    assert sessions.launched()[-1] == ["send", "doku-automation/doku-tofu-modules", "--notify", "--make-room", "--claimed",
+                                       "Homelab/homelab-iac,op-y2"], (sessions.calls, out)
     # a failed reap is a note; the run goes on
     fake, sessions, client, agents = world(idle_grace_minutes=45)
     fake.add(982, "Ready")
     sessions.failing.add("reap")
     code, out = run(fake, sessions, client, agents)
     assert "note: idle sessions not reaped (reap exited 1)" in out and [c[0] for c in sessions.launched()] == ["prepare", "start"], out
-    assert ["reap", "--grace", "45"] in sessions.calls
+    assert ["reap", "--claimed", "none", "--grace", "45"] in sessions.calls
 
 
 def check_assignment_line():
@@ -956,8 +1002,9 @@ def check_sessions_environment():
         real.start("Homelab/x", "homelab-iac", "claude-sonnet-5-5", "medium")
         real.start("Homelab/x", "homelab-iac", "claude-sonnet-5-5", "medium", make_room=True)
         real.send("Homelab/x")
-        real.send("Homelab/x", make_room=True)
+        real.send("Homelab/x", make_room=True, claimed="Homelab/x")
         real.reap(30)
+        real.reap(30, "none")
         real.wake("lead", "abc-1", dp.wake_message([(1, "operator")]), ROOT, "claude-fable-5-2", "medium")
         real.wake("lead", None, dp.wake_message([(1, "operator")]), ROOT, "claude-fable-5-2", "medium")
         real.stop("0123abcd")
@@ -976,10 +1023,11 @@ def check_sessions_environment():
         [script, "sync", "Homelab/x", "/repo"],
         [script, "start", "Homelab/x", "--project", "homelab-iac", "--model", "claude-sonnet-5-5", "--effort", "medium"],
         [script, "start", "Homelab/x", "--project", "homelab-iac", "--model", "claude-sonnet-5-5", "--effort", "medium",
-         "--make-room"],
+         "--make-room", "--claimed", "all"],
         [script, "send", "Homelab/x", "--notify"],
-        [script, "send", "Homelab/x", "--notify", "--make-room"],
-        [script, "reap", "--grace", "30"],
+        [script, "send", "Homelab/x", "--notify", "--make-room", "--claimed", "Homelab/x"],
+        [script, "reap", "--claimed", "all", "--grace", "30"],   # no claims given: none is stopped (fails closed)
+        [script, "reap", "--claimed", "none", "--grace", "30"],
         # #822: a resume passes no option (#687: any option starts a copy); a fresh start names its session, mode,
         # model and effort
         ["claude", "--bg", "--resume", "abc-1", dp.wake_message([(1, "operator")])],
@@ -993,6 +1041,24 @@ def check_sessions_environment():
         assert not any(v in json.dumps(kwargs) for v in secret.values() if "secret" in v)
         assert 0 < kwargs["timeout"] <= dp.CALL_TIMEOUT < limit and "shell" not in kwargs, kwargs
     assert seen[-3][1]["cwd"] == seen[-2][1]["cwd"] == str(ROOT)
+    # state(): the launcher's last line and its exit code (0, 4 stalled, 5 crashed); anything else is an error
+    for code, stdout, expected in ((0, "homelab-iac: session idle\nhomelab-iac: state idle: nothing in progress\n", (0, "idle: nothing in progress")),
+                                   (4, "x: state stalled: busy, no change for 70 min\n", (4, "stalled: busy, no change for 70 min")),
+                                   (5, "x: state crashed: no session row while #7 in Implementation\n", (5, "crashed: no session row while #7 in Implementation")),
+                                   (2, "x: state idle: y\n", None), (0, "no state line\n", None), (0, "", None)):
+        asked = []
+
+        def answer(argv, code=code, stdout=stdout, **kwargs):
+            asked.append((argv, kwargs))
+            return subprocess.CompletedProcess(argv, code, stdout=stdout, stderr="")
+        try:
+            found = dp.Sessions(script=Path("/repo/scripts/agent-worker.sh"), area=TMP, run=answer).state("Homelab/x", "impl:7/review:8", 60)
+        except RuntimeError as error:
+            assert expected is None and "agent-worker.sh status exited" in str(error), (stdout, error)
+        else:
+            assert found == expected, (stdout, found)
+        assert asked[0][0] == ["/repo/scripts/agent-worker.sh", "status", "Homelab/x", "--work", "impl:7/review:8", "--stall", "60"]
+        assert 0 < asked[0][1]["timeout"] <= dp.CALL_TIMEOUT and "shell" not in asked[0][1], asked
     for error in (subprocess.TimeoutExpired(["x"], 1), FileNotFoundError("claude")):
         def failing(argv, error=error, **kwargs):
             raise error
@@ -1191,14 +1257,17 @@ def check_ids_only():
     """Every subject, description, comment, actor and resource title is INJECTION: none of it may reach an argument."""
     fake, sessions, client, agents = world(orchestrator={"wake": True})
     fake.add(701, "Ready")
-    fake.add(702, "Implementation", project="doku-tofu-modules")
+    fake.add(702, "Ready", project="doku-tofu-modules")   # Ready: Implementation with no live session is a crash (#688)
+    fake.add(703, "Review", project="doku-tofu-modules")
     sessions.clones.add("doku-automation/doku-tofu-modules")
     sessions.rows = [{"name": "Worker - doku-tofu-modules", "sessionId": "s", "status": "idle"}]
     fake.notify(20, 701, OPERATOR, 9020)
     fake.notify(21, 702, POOL, 9021, details=["Status changed from Implementation to Blocked"])
     code, out = run(fake, sessions, client, agents)
+    assert ("doku-automation/doku-tofu-modules", "review:703/ready:702", 60) in sessions.asked_states, sessions.asked_states
     acting = [c for c in sessions.calls if c[0] not in ("list", "lead-list")]
-    assert {c[0] for c in acting} == {"reap", "prepare", "start", "sync", "send", "wake"}, acting
+    acting += [["status", *(str(a) for a in asked)] for asked in sessions.asked_states]
+    assert {c[0] for c in acting} == {"reap", "prepare", "start", "sync", "send", "wake", "status"}, acting
     allowed = re.compile(r"^[A-Za-z0-9 #,;:().'/_-]+$")
     for argv in acting:
         for arg in argv:
@@ -1208,7 +1277,7 @@ def check_ids_only():
     # one query, without `select`; nothing read a pool work package by itself (descriptions)
     wp_reads = [r for r in fake.requests if r[1] == "work_packages"]
     assert len(wp_reads) == 1 and "select" not in wp_reads[0][2], wp_reads
-    assert not [r for r in fake.requests if r[1] in ("work_packages/701", "work_packages/702")]
+    assert not [r for r in fake.requests if r[1] in ("work_packages/701", "work_packages/702", "work_packages/703")]
 
 
 def check_other_projects():
@@ -1251,7 +1320,8 @@ def check_reads_and_refusals():
     query = dict(fake.requests[-1][2])
     filters = json.loads(query["filters"])
     assert filters == [{"assignee": {"operator": "=", "values": [str(POOL)]}},
-                       {"status": {"operator": "=", "values": ["2", "3", "6"]}}], filters
+                       {"status": {"operator": "=", "values": ["2", "3", "4", "6", "7"]}}], filters   # #688: and Review,
+    # Waiting for Approval (the statuses a worker's state reads; those this instance lacks are left out)
     fake.add(801, "Ready", project="renovate-config")
     code, out = run(fake, sessions, client, agents)
     assert "renovate-config: no agent configured (#801)" in out, out
@@ -1298,6 +1368,95 @@ def check_reads_and_refusals():
     assert "#802 lockVersion 1: launched 1 time(s)" in out.getvalue(), out.getvalue()
 
 
+def check_worker_states():
+    """#688: the claims (the workers whose repository has a work package in Implementation, read on the lead's side)
+    reach the reap and --make-room; each local agent's state comes from the launcher with its work by class; a stalled
+    agent is reported even in a quiet run; an unreadable state launches nothing."""
+    fake, sessions, client, agents = world(stall_minutes=90)
+    fake.add(1101, "Implementation", project="doku-tofu-modules", line="op-x1")   # a worker session's: its slug
+    fake.add(1102, "Review")
+    fake.add(1103, "Implementation", project="renovate-config")    # no local agent; its repository's worker is claimed
+    sessions.rows = [{"name": "Worker - doku-tofu-modules", "sessionId": "s", "status": "busy", "pid": 7},
+                     {"name": "Worker - homelab-iac", "sessionId": "t", "status": "idle", "pid": 8}]
+    code, out = run(fake, sessions, client, agents)
+    renovate = oc.load(None)["projects"]["repositories"]["renovate-config"]["forgejo"]
+    claimed = ",".join(sorted({"doku-automation/doku-tofu-modules", "op-x1", renovate}))
+    assert sessions.calls[0] == ["reap", "--claimed", claimed, "--grace", "30"], (sessions.calls, out)
+    # the session-assigned work package is not the project agent's work: doku-tofu-modules' agent has none
+    assert sorted(sessions.asked_states) == [("Homelab/homelab-iac", "review:1102", 90),
+                                             ("doku-automation/doku-tofu-modules", "none", 90)], sessions.asked_states
+    assert "  state homelab-iac: executing: fake (review:1102)" in out, out
+    # dispatch --claims prints the same value, from the same reads, and launches nothing
+    sessions.calls.clear()
+    fake.requests.clear()
+    text = io.StringIO()
+    assert ops.main(["dispatch", "--claims", "--agents", str(agents_file())], out=text, role_clients={"lead": client},
+                    sessions=sessions) == 0, text.getvalue()
+    assert text.getvalue() == claimed + "\n" and sessions.calls == [], (text.getvalue(), sessions.calls)
+    assert sorted(r[1] for r in fake.requests if r[1].endswith("/activities")) == [
+        "work_packages/1101/activities", "work_packages/1103/activities"], fake.requests
+    # an Implementation work package whose activities cannot be read: `all` (the launcher stops nothing)
+    fake.fail.add("work_packages/1103/activities")
+    text = io.StringIO()
+    ops.main(["dispatch", "--claims", "--agents", str(agents_file())], out=text, role_clients={"lead": client},
+             sessions=sessions)
+    assert text.getvalue() == "all\n", text.getvalue()
+    sessions.calls.clear()
+    run(fake, sessions, client, agents)
+    assert sessions.calls[0] == ["reap", "--claimed", "all", "--grace", "30"], sessions.calls
+    # nothing in Implementation: none
+    fake.wps.clear()
+    fake.fail.clear()
+    text = io.StringIO()
+    ops.main(["dispatch", "--claims", "--agents", str(agents_file())], out=text, role_clients={"lead": client},
+             sessions=sessions)
+    assert text.getvalue() == "none\n", text.getvalue()
+    # #688 review: Implementation work that maps to no worker gives `all` (a project without a structure key; the
+    # parent, which has no forgejo, unless a session is named), and so does a session named `none` or `all`
+    parent = oc.load(None)["projects"]["parent"]["name"]
+
+    def claims_of(*added):
+        fake.wps.clear()
+        fake.journal.clear()
+        for wid, project, line in added:
+            explicit = line.startswith("dokulab-cycle: ")
+            fake.add(wid, "Implementation", project=project, line=None if explicit else line)
+            if explicit:
+                fake.act(wid, LEAD, line)
+        text = io.StringIO()
+        assert ops.main(["dispatch", "--claims", "--agents", str(agents_file())], out=text, role_clients={"lead": client},
+                        sessions=sessions) == 0, text.getvalue()
+        return text.getvalue().strip()
+    assert claims_of((1201, "no-such-project", "agent")) == "all"
+    assert claims_of((1202, parent, "agent")) == "all"
+    assert claims_of((1203, parent, "dokulab-cycle: assign session=op-p1 repo=homelab-iac branch=wp/1203-x")) == "op-p1"
+    assert claims_of((1204, "homelab-iac", "agent"), (1205, "doku-tofu-modules", "none")) == "all"
+    assert claims_of((1206, "doku-tofu-modules", "all")) == "all"
+    assert claims_of((1207, "homelab-iac", "agent")) == "Homelab/homelab-iac"
+    fake.wps.clear()
+    # a plan reads no claims and reaps nothing, but still reads the states (the launcher reads, never acts)
+    sessions.calls.clear()
+    sessions.asked_states.clear()
+    code, out = run(fake, sessions, client, agents, apply=False)
+    assert not [c for c in sessions.calls if c[0] == "reap"] and len(sessions.asked_states) == 2, sessions.calls
+    # a stalled agent (the launcher's exit 4) is reported in a quiet run; an unreadable state launches nothing
+    fake, sessions, client, agents = world()
+    stalled = (4, "stalled: busy, unchanged for 75 min (#1201 in Implementation)")
+    sessions.state = lambda worker, work, stall: stalled if worker.startswith("Homelab/") else (0, "idle: x")
+    sessions.rows = [{"name": "Worker - homelab-iac", "sessionId": "s", "status": "busy", "pid": 9}]
+    fake.add(1201, "Implementation")
+    code, out = run(fake, sessions, client, agents)
+    assert code == 0 and out.startswith("dispatch: nothing actionable") and out.count("\n") == 2, out
+    assert out.endswith("  state homelab-iac: stalled: busy, unchanged for 75 min (#1201 in Implementation)\n"), out
+    fake, sessions, client, agents = world()
+    fake.add(1202, "Ready")
+    sessions.state_fails.add("Homelab/homelab-iac")
+    code, out = run(fake, sessions, client, agents)
+    assert sessions.launched() == [], sessions.calls
+    assert "note: homelab-iac: the state of agent homelab-iac not read (agent-worker.sh status exited 2); not launched" in out, out
+    assert "homelab-iac: agent homelab-iac in an unknown state: not restarted (#1202 wait)" in out, out
+
+
 def check_agents_yaml():
     cfg = config()
     real = dp.load_agents(None, cfg)
@@ -1309,7 +1468,7 @@ def check_agents_yaml():
     assert {k: (s["worker"], s["agent"], s["session"]) for k, s in real["projects"].items() if s["managed"] == "local"} == {
         "homelab-iac": ("Homelab/homelab-iac", "homelab-iac", "Worker - homelab-iac"),
         "doku-tofu-modules": ("doku-automation/doku-tofu-modules", "doku-tofu-modules", "Worker - doku-tofu-modules")}
-    assert real["idle_grace"] == 30
+    assert real["idle_grace"] == 30 and real["stall"] == dp.STALL == 60
     for change, why in (({"format": "x"}, "format"), ({"apply": "yes"}, "apply"), ({"max_busy": 5}, "max_busy"),
                         ({"pool_user_id": "8"}, "pool_user_id"), ({"extra": 1}, "unknown keys"),
                         ({"lead_user_id": None}, "lead_user_id"),
@@ -1327,6 +1486,8 @@ def check_agents_yaml():
                         ({"orchestrator": {"session": "homelab-iac"}}, "named twice"),
                         ({"idle_grace_minutes": 0}, "idle_grace_minutes"),
                         ({"idle_grace_minutes": True}, "idle_grace_minutes"),
+                        ({"stall_minutes": 4}, "stall_minutes"), ({"stall_minutes": 1441}, "stall_minutes"),
+                        ({"stall_minutes": "60"}, "stall_minutes"), ({"stall_minutes": True}, "stall_minutes"),
                         ({"defaults": {"effort": "huge"}}, "defaults.effort"),
                         ({"orchestrator": {"wake": "on"}}, "orchestrator.wake")):
         data = yaml.safe_load((ROOT / "services/openproject/agents.yaml").read_text())
@@ -1360,6 +1521,17 @@ def check_make_and_units():
     assert "/openproject-lead -- $(OPENPROJECT_STRUCTURE) wait" in wait and "while :; do" in wait, wait
     assert "0) exit 0;; 3|5) sleep $(OPENPROJECT_WAIT_SECONDS);; *) exit $$rc;;" in wait, wait
     assert re.search(r"^OPENPROJECT_WAIT_SECONDS \?= 180$", make, re.M)
+    # #688: the lead's reap reads the claims first; a failed read reaps nothing (&&), the value is quoted
+    reap = re.search(r"^agent-worker-reap:.*?(?=^\S)", make, re.M | re.S).group(0)
+    assert ("@claims=$$($(DOKU_SECRETS) run /openproject-lead -- $(OPENPROJECT_STRUCTURE) dispatch --claims) && \\\n"
+            '\t  scripts/agent-worker.sh reap --claimed "$$claims"$(if $(GRACE), --grace $(GRACE))\n') in reap, reap
+    for grace in ("x", "1;id", "123456"):
+        result = reaper.run(["make", "-s", "--no-print-directory", "-C", str(ROOT), "agent-worker-reap", f"GRACE={grace}",
+                             "DOKU_SECRETS=false"], capture_output=True, text=True, timeout=60)
+        assert result.returncode != 0 and "GRACE takes a number of minutes" in result.stderr, (grace, result)
+    result = reaper.run(["make", "-s", "--no-print-directory", "-C", str(ROOT), "agent-worker-reap", "DOKU_SECRETS=false"],
+                        capture_output=True, text=True, timeout=60)
+    assert result.returncode != 0 and "agent-worker.sh" not in result.stdout + result.stderr, result   # claims unread
 
 
 def main():
@@ -1386,6 +1558,7 @@ def main():
     check_reads_and_refusals()
     check_other_projects()
     check_agents_yaml()
+    check_worker_states()
     check_make_and_units()
     print("openproject-dispatch: ok")
 

@@ -9,7 +9,7 @@ docs/guides/openproject-structure.md).
     openproject-structure.py text-check --prefix scratch- [--dump .local/FILE] [--openproject-version V]   # as the lead
     openproject-structure.py ready [--prefix scratch-] [--json .local/FILE]   # the lead's ready work (read-only)
     openproject-structure.py cycle|ack|assign|release|notifications ...       # the lead's cycle (openproject_cycle.py)
-    openproject-structure.py dispatch [--apply|--timer|--status] [--prefix scratch-]   # openproject_dispatch.py
+    openproject-structure.py dispatch [--apply|--timer|--status|--claims] [--prefix scratch-]   # openproject_dispatch.py
     openproject-structure.py wait [--after N] [--prefix scratch-]   # one poll of make openproject-wait (exit 0 event, 5 none)
 
 Reads services/openproject/structure.yaml and milestones/. Through API v3 it creates what API v3 can create:
@@ -602,6 +602,9 @@ def main(argv=None, *, client: op.Client | None = None, root: Path = oc.ROOT, ou
     parser.add_argument("--apply", action="store_true", help="notifications: write the lead's settings (else plan); "
                                                              "dispatch: start agents and wake the orchestrator (else plan)")
     parser.add_argument("--timer", action="store_true", help="dispatch: act only when agents.yaml says apply: true")
+    parser.add_argument("--claims", action="store_true", help="dispatch: print the launcher's --claimed value (the "
+                                                              "workers whose repository has work in Implementation, #688); "
+                                                              "starts nothing")
     parser.add_argument("--agents", type=Path, help="dispatch, wait: another agents.yaml (tests)")
     parser.add_argument("--after", type=int, default=0, help="wait: ignore notifications up to this id")
     parser.add_argument("--stalled-seen", help="wait: deferred stalled states already handled, <id>:<lockVersion>,...")
@@ -650,6 +653,8 @@ def main(argv=None, *, client: op.Client | None = None, root: Path = oc.ROOT, ou
             if args.status is not None:
                 return dp.status(agents, out, prefix=args.prefix, sessions=sessions)
             lead = (role_clients or {}).get("lead") or oc.client(openproject_ready.TOKEN_ENV)
+            if args.claims:
+                return dp.claims(lead, config, agents, out)
             return dp.dispatch(lead, config, agents, out, apply=args.apply or (args.timer and agents["apply"]),
                                prefix=args.prefix, sessions=sessions)
         except op.Unreachable as error:
