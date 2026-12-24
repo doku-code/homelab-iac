@@ -179,6 +179,10 @@ without the comparison is never recorded as a full pass.
      `forgejo-daily-D_00-30` of the data and repository replicas and `forgejo-dump-daily-D_00-45` of the dump under
      `backup-pool/forgejo-restore` (quota 4 GiB).
    - Only the dump's clone is given to uid 568, so root squashing stays on everywhere.
+   - Each clone takes its origin replica's `acltype` and `aclmode`, read when the exercise starts (#819, third run). A
+     clone otherwise inherits from `backup-pool/forgejo-restore` (POSIX), not its origin's received properties, and the
+     repositories' NFSv4 ACL, which is what lets uid 568 into their root-owned 0770 root, would not be evaluated. So the
+     clone behaves as the copy would after a restore. A value ZFS does not know is refused before anything is created.
    - Each clone is exported by NFS to the disposable VM alone, with no user mapped.
    - The live app's two images and its container's mount table are read (`app.query`): the exercise runs the same
      versions with the same layout. A host path under `/mnt` that the copies do not hold (an ix-volume with
@@ -263,9 +267,17 @@ Output names repositories by id, never by name. Record the night, the lines and 
 After the loss of `fast-pool`, `tank` or both:
 
 1. Recreate the lost datasets from the replicas with a local replication back, or a clone and promotion. The
-   replications send the datasets' own properties, not those they inherit: the apps' ACL type comes from
-   `fast-pool/apps` (the APPS share preset), so a dataset restored outside it gets that preset again by hand. The
-   owners of the files (uid 568, group 0) come back with the data.
+   owners of the files (uid 568, group 0) come back with the data. The ACL properties do not always:
+   - The replications send a dataset's own properties, not those it inherits. `tank/forgejo_repos` sets
+     `acltype=nfsv4` and `aclmode=passthrough` itself, so its replica has them (received) and its NFSv4 ACL, which
+     gives uid 568 its root, comes back with it.
+   - `fast-pool/apps/forgejo/data` inherits both from `fast-pool/apps` (the APPS share preset), so its replica is
+     POSIX with `aclmode=discard`: its NFSv4 ACL is stored but not evaluated there. Forgejo reads its data by
+     ownership, so the copy still works.
+   - A restored data dataset must therefore be NFSv4 again. Restored below `fast-pool/apps`, it inherits the preset;
+     anywhere else, set `acltype=nfsv4` and `aclmode=passthrough` on it before the app starts, and check the ACL of
+     its root (`filesystem.getacl`) against the live one. A clone or replica made for the restore takes the same two
+     properties, as the exercise does.
 2. Restore the database from the night's dump into the app's PostgreSQL (`pg_restore --no-owner`), or start it from the
    replica of its files when the dump is older than acceptable.
 3. Start the app.

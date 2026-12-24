@@ -21,7 +21,9 @@ forgejo-data-to-backup-pool and forgejo-repos-to-backup-pool), dump from databas
 which holds the pg_dump written at 00:15 that night. The database is restored from that dump, the consistent copy;
 the replica of PostgreSQL's files (crash-consistent) is the fallback and is not rehearsed here. The dump's clone is
 given to uid 568 (filesystem.setperm on the clone only: the dump dataset and its snapshot stay root's 0700), so that
-root squashing can stay on. Each clone is exported by NFS to <vm-address> alone, no user mapped: data and repos read
+root squashing can stay on. Each clone takes its origin replica's acltype and aclmode, read at prepare time (a clone
+inherits from the parent, POSIX, not its origin's received properties: the copy's NFSv4 ACL would not be evaluated,
+#819); a value ZFS does not know is refused before anything is created. Each clone is exported by NFS to <vm-address> alone, no user mapped: data and repos read
 and write (Forgejo writes as it starts; the writes stay in the clone), dump read-only. No production export is
 widened. Live, it reads only the Forgejo app's container images and mount table (app.query): the same versions, the
 same layout; a host path under /mnt that the copies do not hold (PostgreSQL's files excepted) is refused, except
@@ -85,6 +87,10 @@ CLONES = {name: f"{PARENT}/{name}" for name in SOURCES}
 MARKER = "forgejo-restore-exercise (#761): throwaway, removed by make forgejo-restore-cleanup"
 PARENT_QUOTA = 4 * 1024 ** 3   # the clones' own writes only (Forgejo's start, sessions, migrations of the copy)
 APPS_UID = 568
+# The ACL properties a clone takes from its origin (#819, run 3): a clone inherits from PARENT (POSIX), not its origin's
+# received properties, so the copy's NFSv4 ACL would not be evaluated in it. The values ZFS knows; anything else is
+# refused.
+ACL_PROPERTIES = {"acltype": ("nfsv4", "posix", "off"), "aclmode": ("discard", "groupmask", "passthrough", "restricted")}
 DATE = re.compile(r"\d{4}-\d{2}-\d{2}")
 DISPOSABLE = re.compile(r"192\.168\.0\.24[1-4]")
 SAMPLES = 3
@@ -217,6 +223,23 @@ def temporary_space(workloads):
     return temporary
 
 
+def origin_acl(session, dataset):
+    """The origin replica's acltype and aclmode, as ZFS writes them (lower case), read at prepare time: the clone
+    behaves as the copy would after a restore. A value outside ACL_PROPERTIES is refused."""
+    found = session.call("pool.dataset.query", [["id", "=", dataset]],
+                         {"extra": {"flat": True, "retrieve_children": False, "properties": sorted(ACL_PROPERTIES)}})
+    if len(found) != 1:
+        raise Refused(f"{dataset}: not found, its ACL type cannot be read")
+    acl = {}
+    for name, known in ACL_PROPERTIES.items():
+        value = text(found[0].get(name)).lower()
+        if value not in known:
+            raise Refused(f"{dataset}: {name} {value or 'unreadable'!r} is none of {', '.join(known)}: the clone would not "
+                          "evaluate its ACL as the copy does")
+        acl[name] = value
+    return acl
+
+
 def prepare(session, address, wanted=None, wait=None):
     if not DISPOSABLE.fullmatch(address):
         raise Refused(f"{address}: the clones are exported to a disposable VM (lab-disp-01..04, 192.168.0.241-244) only")
@@ -224,12 +247,14 @@ def prepare(session, address, wanted=None, wait=None):
     images, mounts, temporary = layout(session)
     snapshots, night = pick(session, wanted)
     guard([PARENT, *CLONES.values()])
+    acls = {name: origin_acl(session, SOURCES[name]) for name in CLONES}
     session.call("pool.dataset.create", {"name": PARENT, "type": "FILESYSTEM", "quota": PARENT_QUOTA, "comments": MARKER})
     print(f"{PARENT}: created (quota 4 GiB)")
     for name, clone in CLONES.items():
         session.call("pool.snapshot.clone", {"snapshot": f"{SOURCES[name]}@{snapshots[name]}", "dataset_dst": clone,
-                                             "dataset_properties": {"readonly": "off"}})
-        print(f"{clone}: cloned from {SOURCES[name]}@{snapshots[name]}")
+                                             "dataset_properties": {"readonly": "off", **acls[name]}})
+        print(f"{clone}: cloned from {SOURCES[name]}@{snapshots[name]} (acltype {acls[name]['acltype']}, aclmode "
+              f"{acls[name]['aclmode']}, as its origin)")
     dump_of_the_night(session, night)
     guard([CLONES["dump"]])
     job = session.call("filesystem.setperm", {"path": f"/mnt/{CLONES['dump']}", "uid": APPS_UID, "gid": APPS_UID, "mode": "700",

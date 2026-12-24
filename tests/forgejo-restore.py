@@ -69,10 +69,22 @@ def live_app(forgejo=(), postgres=(), permissions=(), volumes=None):
         "volumes": volumes if volumes is not None else [dict(m) for m in (*forgejo, *postgres, *permissions)]}}
 
 
+# The replicas' ACL properties as the third run read them (#819): the data replica inherits POSIX from backup-pool, the
+# repositories' replica received NFSv4 with its source's local value. (acltype, aclmode, source) per replica.
+ACLS = {"data": ("POSIX", "DISCARD", "INHERITED"), "repos": ("NFSV4", "PASSTHROUGH", "RECEIVED"),
+        "dump": ("POSIX", "DISCARD", "INHERITED")}
+
+
+def acl_property(value, source):
+    """A property as pool.dataset.query answers it: `value` upper case, `rawvalue` as ZFS writes it."""
+    return {"value": value, "rawvalue": value.lower(), "parsed": value.lower(), "source": source}
+
+
 class FakeTrueNAS:
     """The calls the exercise makes, as TrueNAS 25.10 answers them; anything else fails the test."""
 
-    def __init__(self, nights=NIGHTS, apps=None, dump_written=(0, 20), dump_day=0, dump=True, timezone="Europe/Paris"):
+    def __init__(self, nights=NIGHTS, apps=None, dump_written=(0, 20), dump_day=0, dump=True, timezone="Europe/Paris",
+                 acls=None):
         self.snapshots = {name: {restore.SCHEMAS[name].format(n) for n in nights} | {"forgejo-hourly-2026-12-21_07-00"}
                           for name in restore.SOURCES}
         self.apps = [APP] if apps is None else apps
@@ -81,6 +93,7 @@ class FakeTrueNAS:
         self.dump_written, self.dump_day, self.night = dump_written, dump_day, None
         # dump=False: the night's copy holds no forgejo.dump (the first night after the apply, a dump that never ran).
         self.dump, self.timezone = dump, timezone
+        self.acls = {**ACLS, **(acls or {})}
 
     def call(self, method, *params):
         self.calls.append((method, params))
@@ -92,6 +105,15 @@ class FakeTrueNAS:
         if method == "app.query":
             assert params == ([["name", "=", "forgejo"]],)
             return self.apps
+        if method == "pool.dataset.query" and params[0][0][:2] == ["id", "="]:
+            (flt,), options = params[0], params[1]
+            assert options == {"extra": {"flat": True, "retrieve_children": False, "properties": ["aclmode", "acltype"]}}, options
+            name = next((k for k, v in restore.SOURCES.items() if v == flt[2]), None)
+            assert name, f"only the replicas' ACL properties are read: {flt}"
+            if self.acls[name] is None:
+                return []
+            acltype, aclmode, source = self.acls[name]
+            return [{"id": flt[2], "acltype": acl_property(acltype, source), "aclmode": acl_property(aclmode, source)}]
         if method == "pool.dataset.query":
             (flt,), options = params[0], params[1]
             assert flt[:2] == ["id", "^"] and flt[2] == restore.PARENT and options["extra"]["flat"]
@@ -108,7 +130,8 @@ class FakeTrueNAS:
             source, snapshot = data["snapshot"].split("@")
             name = next(k for k, v in restore.SOURCES.items() if v == source)
             assert data["dataset_dst"] == restore.CLONES[name] and snapshot in self.snapshots[name], data
-            assert data["dataset_properties"] == {"readonly": "off"}
+            acltype, aclmode, _ = self.acls[name]
+            assert data["dataset_properties"] == {"readonly": "off", "acltype": acltype.lower(), "aclmode": aclmode.lower()}, data
             if name == "dump":
                 self.night = re.search(r"\d{4}-\d{2}-\d{2}", snapshot).group(0)
             self.datasets[data["dataset_dst"]] = {"id": data["dataset_dst"], "origin": {
@@ -322,6 +345,32 @@ def test_temporary_space():
         nas = FakeTrueNAS(apps=[app])
         refused(restore.prepare, nas, "192.168.0.242", expected="a host path the copies do not hold")
         assert not [c for c in nas.calls if c[0].endswith((".create", ".clone", ".setperm"))], why
+
+
+def test_clone_acl():
+    """#819, run 3: a clone inherits from the exercise's parent (POSIX), not its origin's received properties, so the
+    copy's NFSv4 ACL was not evaluated and uid 568 could not enter the repositories' clone. Each clone now takes its
+    origin's acltype and aclmode, read at prepare time; an unknown or unreadable value is refused before anything is
+    created."""
+    nas = FakeTrueNAS(apps=[live_app()])
+    out = quiet(restore.prepare, nas, "192.168.0.242")[1]
+    clones = {c[1][0]["dataset_dst"]: c[1][0]["dataset_properties"] for c in nas.calls if c[0] == "pool.snapshot.clone"}
+    assert clones == {restore.CLONES["data"]: {"readonly": "off", "acltype": "posix", "aclmode": "discard"},
+                      restore.CLONES["repos"]: {"readonly": "off", "acltype": "nfsv4", "aclmode": "passthrough"},
+                      restore.CLONES["dump"]: {"readonly": "off", "acltype": "posix", "aclmode": "discard"}}, clones
+    assert f"{restore.CLONES['repos']}: cloned from" in out and "(acltype nfsv4, aclmode passthrough, as its origin)" in out
+    # read from the origin, not constants: another origin's values are carried as they are
+    other = FakeTrueNAS(acls={"data": ("NFSV4", "RESTRICTED", "LOCAL")})
+    quiet(restore.prepare, other, "192.168.0.242")
+    assert next(c[1][0]["dataset_properties"] for c in other.calls if c[0] == "pool.snapshot.clone"
+                and c[1][0]["dataset_dst"] == restore.CLONES["data"]) == {"readonly": "off", "acltype": "nfsv4", "aclmode": "restricted"}
+    for acls, expected in (({"repos": ("SMB", "PASSTHROUGH", "LOCAL")}, "acltype 'smb' is none of nfsv4, posix, off"),
+                           ({"repos": ("NFSV4", "INHERIT", "LOCAL")}, "aclmode 'inherit' is none of discard, groupmask"),
+                           ({"data": ("-", "DISCARD", "NONE")}, "acltype 'unreadable'"),
+                           ({"dump": None}, "not found, its ACL type cannot be read")):
+        bad = FakeTrueNAS(acls=acls)
+        refused(restore.prepare, bad, "192.168.0.242", expected=expected)
+        assert not [c for c in bad.calls if c[0].endswith((".create", ".clone", ".setperm"))], acls
 
 
 def test_text():
@@ -845,6 +894,7 @@ def main():
     test_guard()
     test_prepare_and_cleanup()
     test_temporary_space()
+    test_clone_acl()
     test_text()
     test_compare()
     test_check()
