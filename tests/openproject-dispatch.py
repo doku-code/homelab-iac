@@ -41,6 +41,7 @@ import yaml  # noqa: E402
 import openproject_api as op  # noqa: E402
 import openproject_config as oc  # noqa: E402
 import openproject_dispatch as dp  # noqa: E402
+dp.SLEEP = lambda seconds: None   # never a real pause (#822: the resume check lists once a second)
 
 ops = __import__("importlib").import_module("openproject-structure")
 
@@ -170,6 +171,10 @@ class FakeSessions(dp.Sessions):
         self.area = TMP / "area"
         self.served: str | None = None   # what remote_control() answers: a Remote Control unit holds the checkout
         self.asked: list[str] = []       # the checkouts remote_control() was asked about (a question, not an action)
+        # what a resuming wake does to the lead's rows (#822): "same" (the conversation continues, live), "copy" (a
+        # background session under another id comes up), "none" (nothing is listed)
+        self.wake_mode = "same"
+        self.stop_fails = False
 
     def remote_control(self, checkout):
         self.asked.append(str(checkout))
@@ -216,6 +221,21 @@ class FakeSessions(dp.Sessions):
 
     def wake(self, session, resume, message, checkout, model, effort):
         self._record(["wake", session, str(resume), message, str(checkout), model, effort])
+        if resume and self.wake_mode == "same":
+            for row in self.lead_rows:
+                if row.get("sessionId") == resume:
+                    row["status"], row["pid"] = "busy", 900
+        elif resume and self.wake_mode == "copy":
+            self.lead_rows.append({"kind": "background", "name": session, "sessionId": "c0ffee01-9999", "status": "busy",
+                                   "pid": 901, "cwd": str(checkout)})
+
+    def stop(self, short):
+        self._record(["stop", short])
+        if self.stop_fails:
+            raise RuntimeError("claude stop exited 1")
+        for row in self.lead_rows:
+            if dp.short_id(row) == short:
+                row.pop("pid", None)
 
     def launched(self):
         return [c for c in self.calls if c[0] in ("prepare", "start", "send")]
@@ -939,6 +959,14 @@ def check_sessions_environment():
         real.send("Homelab/x", make_room=True)
         real.reap(30)
         real.wake("lead", "abc-1", dp.wake_message([(1, "operator")]), ROOT, "claude-fable-5-2", "medium")
+        real.wake("lead", None, dp.wake_message([(1, "operator")]), ROOT, "claude-fable-5-2", "medium")
+        real.stop("0123abcd")
+        for bad in ("0123ABCD", "0123abc", "0123abcd; x", "--all", "0123abcd\n", None):
+            try:
+                real.stop(bad)
+            except RuntimeError:
+                continue
+            raise AssertionError(f"stop accepted {bad!r}")
     finally:
         os.environ.clear()
         os.environ.update(saved)
@@ -952,15 +980,19 @@ def check_sessions_environment():
         [script, "send", "Homelab/x", "--notify"],
         [script, "send", "Homelab/x", "--notify", "--make-room"],
         [script, "reap", "--grace", "30"],
+        # #822: a resume passes no option (#687: any option starts a copy); a fresh start names its session, mode,
+        # model and effort
+        ["claude", "--bg", "--resume", "abc-1", dp.wake_message([(1, "operator")])],
         ["claude", "--bg", "--name", "lead", "--permission-mode", "auto", "--model", "claude-fable-5-2", "--effort",
-         "medium", "--resume", "abc-1", dp.wake_message([(1, "operator")])]], seen
+         "medium", dp.wake_message([(1, "operator")])],
+        ["claude", "stop", "0123abcd"]], seen
     unit = (ROOT / "services/openproject/dispatch/openproject-dispatch.service").read_text()
     limit = int(re.search(r"^TimeoutStartSec=(\d+)min$", unit, re.M).group(1)) * 60
     for argv, kwargs in seen:
         assert kwargs["env"] == keep, (argv, kwargs["env"])
         assert not any(v in json.dumps(kwargs) for v in secret.values() if "secret" in v)
         assert 0 < kwargs["timeout"] <= dp.CALL_TIMEOUT < limit and "shell" not in kwargs, kwargs
-    assert seen[-1][1]["cwd"] == str(ROOT)
+    assert seen[-3][1]["cwd"] == seen[-2][1]["cwd"] == str(ROOT)
     for error in (subprocess.TimeoutExpired(["x"], 1), FileNotFoundError("claude")):
         def failing(argv, error=error, **kwargs):
             raise error
@@ -970,6 +1002,134 @@ def check_sessions_environment():
             assert "claude agents" in str(found), found
             continue
         raise AssertionError(f"{error!r} not mapped")
+
+
+def check_wake_resume_822():
+    """#822: a resuming wake is confirmed: the resumed conversation is listed live (resumed), a background session
+    under another id that was not there before is a copy (stopped, reported as a problem, the events kept), and nothing
+    listed within WAKE_WAIT seconds is reported (recorded as woken: the call succeeded)."""
+    def scene(mode, rows=()):
+        fake, sessions, client, agents = world(orchestrator={"wake": True})
+        fake.add(601, "Implementation")
+        sessions.rows = [{"name": "Worker - homelab-iac", "status": "busy"}]
+        fake.notify(1, 601, OPERATOR, 9001)
+        sessions.lead_rows = [dict(r) for r in rows] + [{"kind": "background", "name": "lead", "sessionId": "abc-123",
+                                                         "status": "idle", "cwd": str(ROOT)}]
+        sessions.wake_mode = mode
+        return fake, sessions, client, agents
+    slept, clock = [], [0.0]
+
+    def pause(seconds):
+        slept.append(seconds)
+        clock[0] += seconds
+    dp.SLEEP, dp.CLOCK = pause, lambda: clock[0]
+    # the same conversation: resumed, no pause, nothing stopped
+    fake, sessions, client, agents = scene("same")
+    code, out = run(fake, sessions, client, agents)
+    assert code == 0 and "orchestrator: resumed lead for 1 event(s)" in out and slept == [], out
+    assert [c[0] for c in sessions.calls if c[0] in ("wake", "stop")] == ["wake"]
+    # a copy: stopped by its short id, a problem, never "resumed"; the event is not recorded as delivered, the attempt
+    # holds every wake for the minimum interval
+    fake, sessions, client, agents = scene("copy")
+    code, out = run(fake, sessions, client, agents)
+    assert code != 0 and "resumed" not in out and "woke lead" not in out, out
+    assert "orchestrator not woken: conversation abc-123 was not continued: claude started a copy (c0ffee01 stopped)" in out, out
+    assert [c for c in sessions.calls if c[0] == "stop"] == [["stop", "c0ffee01"]]
+    path = dp.STATE_DIR / "dispatch-state.json"
+    state = json.loads(path.read_text())
+    assert state["woken"] == [] and state["last_wake"] and state["copy_at"] == state["last_wake"], state
+    # review item 2: an operator event is held too after a copy (no start-and-stop on every run), and wakes again
+    # once the interval has passed (this time the conversation continues), which clears the hold
+    sessions.lead_rows = [r for r in sessions.lead_rows if r["sessionId"] == "abc-123"]
+    sessions.wake_mode, sessions.calls[:] = "same", []
+    code, out = run(fake, sessions, client, agents)
+    assert "event(s) held back until" in out and "(the last wake started a copy; operator events included)" in out, out
+    assert not [c for c in sessions.calls if c[0] == "wake"] and json.loads(path.read_text())["woken"] == []
+    state = json.loads(path.read_text())
+    state["copy_at"] = state["last_wake"] = "2000-01-01T00:00:00+00:00"
+    path.write_text(json.dumps(state))
+    code, out = run(fake, sessions, client, agents)
+    assert "orchestrator: resumed lead for 1 event(s)" in out, out
+    state = json.loads(path.read_text())
+    assert state["woken"] == [1] and state["copy_at"] is None, state
+    # review item 1: the resumed conversation was already live before the wake (idle, with a pid): its row proves
+    # nothing; a copy that comes up 3 s later is still found and stopped
+    fake, sessions, client, agents = scene("none")
+    sessions.lead_rows[-1]["pid"] = 800
+    slept.clear()
+
+    def copy_later(seconds, real=pause):
+        real(seconds)
+        if len(slept) == 3:
+            sessions.lead_rows.append({"kind": "background", "name": "lead", "sessionId": "c0ffee01-9999",
+                                       "status": "busy", "pid": 901, "cwd": str(ROOT)})
+    dp.SLEEP = copy_later
+    code, out = run(fake, sessions, client, agents)
+    dp.SLEEP = pause
+    assert "claude started a copy (c0ffee01 stopped)" in out and "resumed" not in out and slept == [1] * 3, (out, slept)
+    # ... and with no copy, resumed after COPY_GRACE seconds
+    fake, sessions, client, agents = scene("none")
+    sessions.lead_rows[-1]["pid"] = 800
+    slept.clear()
+    code, out = run(fake, sessions, client, agents)
+    assert "orchestrator: resumed lead for 1 event(s)" in out and slept == [1] * dp.COPY_GRACE, (out, slept)
+    # a copy that cannot be stopped: said so
+    fake, sessions, client, agents = scene("copy")
+    sessions.stop_fails = True
+    code, out = run(fake, sessions, client, agents)
+    assert "claude started a copy (c0ffee01 could not be stopped (claude stop exited 1): stop it)" in out, out
+    # sessions that were there before the wake, an interactive one that comes up, or one in another directory are
+    # never taken for the copy: nothing is stopped; with the conversation not listed, the wake is unconfirmed after
+    # WAKE_WAIT one-second pauses, recorded as woken (never repeated) and reported
+    # (the earlier row is listed first: the newest named row is the one resumed)
+    before = [{"kind": "background", "name": "lead", "sessionId": "old-copy", "pid": 5, "cwd": str(ROOT), "id": "0ad0c0de"}]
+    fake, sessions, client, agents = scene("none", before)
+    slept.clear()
+    def interactive_appears(session, resume, message, checkout, model, effort, real=sessions.wake):
+        real(session, resume, message, checkout, model, effort)
+        sessions.lead_rows += [{"kind": "interactive", "name": "lead", "sessionId": "op-1", "pid": 6, "cwd": str(ROOT),
+                                "id": "0e0e0e0e"},
+                               {"kind": "background", "name": "lead", "sessionId": "far-1", "pid": 7, "cwd": "/elsewhere",
+                                "id": "0f0f0f0f"}]
+    sessions.wake = interactive_appears
+    code, out = run(fake, sessions, client, agents)
+    assert code != 0 and not [c for c in sessions.calls if c[0] == "stop"], sessions.calls
+    assert "orchestrator woken, not confirmed: conversation abc-123 is not listed live 30 s after the wake" in out, out
+    assert "orchestrator: woke lead for 1 event(s)" in out and slept == [1] * dp.WAKE_WAIT, (out, slept)
+    assert json.loads((dp.STATE_DIR / "dispatch-state.json").read_text())["woken"] == [1]
+    # the list cannot be read after the wake: unconfirmed, said why
+    fake, sessions, client, agents = scene("none")
+    reads = []
+    def lead_then_fail(real=sessions.lead):
+        reads.append(1)
+        if len(reads) > 1:
+            raise RuntimeError("claude agents exited 1")
+        return real()
+    sessions.lead = lead_then_fail
+    code, out = run(fake, sessions, client, agents)
+    assert "not confirmed: the resume of abc-123 could not be confirmed (claude agents exited 1); the events stay " \
+        "undelivered" in out and "orchestrator: woke lead for 1 event(s), not confirmed" in out, out
+    # review item 4: the wake is paced (last_wake) but the events are not recorded as delivered
+    state = json.loads((dp.STATE_DIR / "dispatch-state.json").read_text())
+    assert state["woken"] == [] and state["last_wake"] and state["copy_at"] is None, state
+    # a fresh start is not checked against a conversation (nothing to resume)
+    fake, sessions, client, agents = scene("none")
+    sessions.lead_rows = []
+    slept.clear()
+    code, out = run(fake, sessions, client, agents)
+    assert "orchestrator: started lead for 1 event(s)" in out and slept == [] and "not confirmed" not in out, out
+    assert dp.short_id({"sessionId": "abcdef12-3"}) == "abcdef12" and dp.short_id({"id": "XYZ"}) is None
+    assert dp.short_id({"id": "abcdef12\n"}) is None
+    # review item 3: the check is bounded by the clock, however slow each listing is
+    fake, sessions, client, agents = scene("none")
+    slept.clear()
+
+    def slow_lead(real=sessions.lead):
+        clock[0] += 7
+        return real()
+    sessions.lead = slow_lead
+    code, out = run(fake, sessions, client, agents)
+    assert "is not listed live 30 s after the wake" in out and len(slept) <= 4, (out, slept)
 
 
 def check_order_and_after_start():
@@ -1210,6 +1370,7 @@ def main():
     check_lock()
     check_wake_rules()
     check_wake_limits()
+    check_wake_resume_822()
     check_one_lead()
     check_wait()
     check_review_363()
