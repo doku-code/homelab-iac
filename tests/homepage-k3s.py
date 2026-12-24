@@ -7,6 +7,7 @@ Needs `kubectl` (for kustomize); no cluster, Proxmox or network access.
 """
 import hashlib
 import importlib.util
+import io
 import json
 import os
 import re
@@ -352,6 +353,40 @@ def credentials_not_redirected():
     import threading
     from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
     server = load_server()
+    token = "PVEAPIToken=automation@pve!audit=synthetic-secret"
+
+    # In process, no socket (the merge gate runs these too): the split of fetch()'s headers, and SameOrigin's decision.
+    source = (DIR / "metrics/server.py").read_text()
+    assert "urlopen(" not in source.split("def fetch", 1)[1].split("def fetch_json", 1)[0], "fetch goes through SameOrigin"
+    sent = []
+
+    class Capture:
+        def open(self, request, timeout=None):
+            sent.append(request)
+            raise urllib.error.HTTPError(request.full_url, 204, "No Content", {}, io.BytesIO(b""))
+
+    credentials = {"Authorization": token, "X-Plex-Token": "synthetic-plex", "X-Emby-Token": "synthetic-emby"}
+    assert server.fetch("https://pve.invalid/api2/json/x", headers={**credentials, "Accept": "application/json"},
+                        opener=Capture())[0] == 204
+    (request,) = sent
+    assert {k.lower() for k in request.unredirected_hdrs} == {k.lower() for k in credentials}, request.unredirected_hdrs
+    assert {k.lower() for k in request.headers} == {"user-agent", "accept"}, request.headers   # nothing that follows
+    same = server.SameOrigin().redirect_request(request, None, 302, "Found", {}, "/data")
+    assert same.full_url == "https://pve.invalid/data" and not same.unredirected_hdrs and \
+        not any(k.lower() in server.CREDENTIAL_HEADERS for k in same.headers), "a redirect never carries the credential"
+    for elsewhere in ("https://other.invalid/data", "http://pve.invalid/data", "https://pve.invalid:8443/data",
+                      "https://user@pve.invalid/data"):
+        try:
+            server.SameOrigin().redirect_request(request, None, 302, "Found", {}, elsewhere)
+            raise AssertionError(f"a credentialed redirect to {elsewhere} allowed")
+        except urllib.error.URLError as error:
+            assert "refused (another origin, with a credential)" in str(error) and "synthetic" not in str(error), error
+    plain = urllib.request.Request("https://pve.invalid/x")
+    assert server.SameOrigin().redirect_request(plain, None, 302, "Found", {}, "https://other.invalid/y") is not None
+
+    if os.environ.get("MERGE_GATE_NO_LOOPBACK") == "1":  # the merge gate's steps unit denies localhost (TASK-064)
+        print("SKIPPED credentials_not_redirected servers: no loopback in the merge gate's steps unit (CI runs it)")
+        return
 
     def serve(moved_to=None):
         seen = []
@@ -381,7 +416,6 @@ def credentials_not_redirected():
     endpoint, url, seen = serve(target)
     elsewhere, other_url, other_seen = serve()
     try:
-        token = "PVEAPIToken=automation@pve!audit=synthetic-secret"
         assert server.fetch(url + "/plain", headers={"Authorization": token})[0] == 200 and seen[-1][1] == token
         target.append(other_url)
         try:
@@ -397,8 +431,6 @@ def credentials_not_redirected():
         # without a credential, a redirect elsewhere is followed as before
         target[0] = other_url
         assert server.fetch(url + "/moved")[0] == 200 and [p for p, _, _ in other_seen] == ["/data"]
-        source = (DIR / "metrics/server.py").read_text()
-        assert "urlopen(" not in source.split("def fetch", 1)[1].split("def fetch_json", 1)[0], "fetch goes through SameOrigin"
     finally:
         endpoint.shutdown(), elsewhere.shutdown()
 
