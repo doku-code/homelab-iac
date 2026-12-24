@@ -4305,8 +4305,10 @@ windmill-push:
 	$(WINDMILL_ADMIN) push
 
 # ─────────────────────────────────────────────
-# Authentik (M014, ADR-017): single sign-on for the web interfaces. Official chart, kept in sync by Argo CD
-# (services/argocd/apps/authentik.yaml), database "authentik" on the shared PostgreSQL. Applications, groups
+# Authentik (M014, ADR-017): single sign-on for the web interfaces. Runs outside k3s on its own VM infra-identity-01
+# (ADR-020; this root, Docker Compose through `make authentik-deploy`), database "authentik" on the shared PostgreSQL;
+# Argo CD keeps only what the cluster needs from it (services/argocd/apps/authentik.yaml: the Service naming the VM and
+# the sign-in paths). Applications, groups
 # and access rules are the blueprints of services/authentik/blueprints. Every application keeps its local
 # administrator: nothing needs Authentik to be rebuilt or repaired.
 # ─────────────────────────────────────────────

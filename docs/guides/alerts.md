@@ -315,10 +315,12 @@ fires for each source.
 
 ## The workstation's agent (TASK-120)
 
-The operator's workstation `mgmt-control-01` runs the same role (`ansible/roles/alloy_agent`, group `mgmt_control`),
+The operator's workstation `agent-compute-01` (since 2026-12-20; group `agent_compute`, #595) runs the same role
+(`ansible/roles/alloy_agent`, with the workstation filtering the parked `mgmt-control-01`, group `mgmt_control`, had),
 writing straight to the observability VM (`192.168.0.55:8428` and `:3100`, like the edge pair: the edge's sources do
-not include the workstation). Its row is **Workstation (mgmt-control-01)** at the bottom of the dashboard
-*Virtual machines* (Homepage card *Management Workstation*): CPU and memory pressure, swap in use, load per CPU.
+not include the workstation). Its row is **Workstation (agent-compute-01)** at the bottom of the dashboard
+*Virtual machines*: CPU and memory pressure, swap in use, load per CPU. The Homepage card *Management Workstation* still
+opens and reads `mgmt-control-01`: `agent-compute-01` gets a card only with the operator's approval (`NO_CARD`, #829).
 
 - Collected: the node exporter's host metrics, as on every host (`alloy_agent_collectors`), but no filesystem
   of type FUSE and nothing mounted below `/home`, `/media` or `/srv/agent-work` (an account chooses those paths, and

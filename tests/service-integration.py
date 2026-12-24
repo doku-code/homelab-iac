@@ -466,6 +466,12 @@ def main():
         "seerr-service", "radarr-service", "sonarr-service", "prowlarr-service", "jellyfin-service", "qbit-service"]
     workstation = entries["workstation-service"]
     assert (workstation["name"], workstation["group"], health["workstation-service"]) == ("Management Workstation", "Remote desktop", "workstation")
+    # #829: the dashboard's workstation row (what CpuPressureHigh, SwapFilling and the others read) names one host
+    # the workstation's agent reports from, never a parked one.
+    parked = {entry["host"] for entry in yaml.safe_load((ROOT / "services/parked-hosts.yaml").read_text())["parked"]}
+    dashboard = json.loads((ROOT / "services/observability/dashboards/Infrastructure/virtual-machines.json").read_text())
+    (row,) = [panel["title"] for panel in dashboard["panels"] if panel.get("type") == "row" and panel["title"].startswith("Workstation (")]
+    assert row[len("Workstation ("):-1] not in parked, f"the dashboard's {row} row reads a parked host"
     assert not set(NO_CARD) & set(health), "a status line without its card"
     renovate = sources["services"]["renovate"]
     cronjob = yaml.safe_load((ROOT / "services/renovate/cronjob.yaml").read_text())
