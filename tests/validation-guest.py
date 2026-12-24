@@ -312,6 +312,8 @@ def test_packet_filter():
     assert {"Load the packet filter", "Reload SSH", "Apply the kernel settings"} <= handlers
     # Minor 8: the remote runner's own needs (pgrep, flock, findmnt, tar) installed explicitly.
     assert {"procps", "util-linux", "tar"} <= set(defaults["validation_guest_packages"])
+    # #979: age and age-keygen from Debian, so the gate runs tests/secrets.py's end-to-end part instead of skipping it.
+    assert "age" in defaults["validation_guest_packages"]
     source = next(t for t in tasks if t["name"].startswith("Take the denied destinations"))["ansible.builtin.set_fact"]
     assert "^IPAddressDeny=" in source["validation_guest_denied"] and "validation_guest_denied_fallback" in source["validation_guest_denied"]
 
