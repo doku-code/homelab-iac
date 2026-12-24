@@ -9,13 +9,13 @@ tags:
 - orchestration
 - openproject
 editor: markdown
-date: '2026-12-21T00:00:00.000Z'
+date: '2026-12-24T00:00:00.000Z'
 dateCreated: '2026-12-04T00:00:00.000Z'
 ---
 
 # Project agent contract
 
-> **ID:** GUIDE-agent-worker-rules · **Type:** guide · **Status:** current · **Updated:** 2026-12-21 · **Source:** Homelab/homelab-iac · commit [5be31d165f5b](https://git.doku-lab.net/Homelab/homelab-iac/src/commit/5be31d165f5b849b2e6f20b2a99c335afd303e5a/docs/guides/agent-worker-rules.md) · `docs/guides/agent-worker-rules.md` · [on main](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/docs/guides/agent-worker-rules.md)
+> **ID:** GUIDE-agent-worker-rules · **Type:** guide · **Status:** current · **Updated:** 2026-12-24 · **Source:** Homelab/homelab-iac · commit [97ba65093d9d](https://git.doku-lab.net/Homelab/homelab-iac/src/commit/97ba65093d9d267a877091f33d3a721c4587db36/docs/guides/agent-worker-rules.md) · `docs/guides/agent-worker-rules.md` · [on main](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/docs/guides/agent-worker-rules.md)
 >
 > **Related:** [Engineering orchestration](/docs/guides/engineering-orchestration) · [OpenProject structure as code](/docs/guides/openproject-structure) · [OpenProject cutover runbook](/docs/guides/openproject-cutover-runbook) · [ADR-021: autonomous engineering program, standing authorization and repository organizations](/docs/decisions/adr-021-autonomous-engineering-program-standing-authorization-approv) · [ADR-030 — OpenProject owns the operational backlog after the cutover; Git keeps desired state, decisions and evidence](/docs/decisions/adr-030-openproject-owns-the-operational-backlog-after-the-cutover-g) · [TASK-048 — Separate Unix identity for delegated worker sessions on mgmt-control-01](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/tasks/TASK-048-separate-unix-identity-for-delegated-worker-sessions-on-mgmt.md) · [TASK-096 — Native OpenProject MCP for the lead and the workers: identities, permissions, the restricted worker path and durable messages](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/tasks/TASK-096-native-openproject-mcp-for-the-lead-and-the-workers-identiti.md) · [TASK-097 — Cutover to OpenProject as the one operational backlog, lead scheduling through it, and the live acceptance scenario](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/tasks/TASK-097-cutover-to-openproject-as-the-one-operational-backlog-lead-s.md)
 
@@ -59,7 +59,19 @@ Which work
 - Leave a work package that carries a line `dokulab-cycle: assign session=…` without a later release line: a session
   started by the lead holds it.
 - Order: first what you were interrupted on (Recovery), then a Blocked one you can resume (Resume), then Ready, highest
-  priority first.
+  priority first, within the work-in-progress limit below.
+
+Work in progress (the operator's rule of 2026-12-24)
+- One work package in implementation at a time. Several in Implementation (rounds the lead returned): one at a time,
+  in the order the lead gave; the others wait as they are.
+- At most one more of yours waiting as a candidate: in Review, or in Integration / Operational Verification while a
+  return from the lead is pending.
+- Everything else stays queued (Ready, assigned to you), not started. Claim a Ready work package only when you have
+  none in implementation and at most one candidate waits.
+- Two candidates already waiting: start nothing new, say so in your final answer, and stop. Rounds the lead returns
+  come first; they do not need a free slot.
+- Exception: a change that technically depends on another (a branch stacked on it). Say why in the claim comment.
+- Existing branches and unmerged work are kept; nothing is discarded to fit the limit.
 
 Claim
 - Change the status from Ready to Implementation with the lockVersion you read. A refused update means another session
@@ -67,9 +79,14 @@ Claim
 - Then one comment: `Claimed (agent <name>)`.
 
 Work
-- Branch `wp/<id>-<words>` from `base/main` (a session started with a brief: the branch its brief names). Small coherent
-  commits (Conventional Commits, no co-author trailer). Run the tests your change touches and report the exact commands
-  and observed results; never claim a result you did not see.
+- Branch `wp/<id>-<words>` from `base/main` (a session started with a brief: the branch its brief names); `<words>`
+  are lower-case letters and digits joined by single hyphens, at most twelve (no dot: the lead cannot fetch
+  `wp/820-modules-v1.6.0`). Small coherent commits (Conventional Commits, no co-author trailer). Run the tests your
+  change touches and report the exact commands and observed results; never claim a result you did not see.
+- Synchronize with the current main (`base/main`, which the lead carries to your clone after each integration) before
+  you start and again before you request review: rebase or merge, then run the tests after it. A returned round is
+  synchronized the same way. If `base/main` is older than the main the lead names, say so (Blocked: dependency) rather
+  than build on the old one.
 - Report on your work package, one comment at each major step:
   `Progress (agent <name>): <done> | next: <what> | branch <branch> tip <short sha>`
 - Before requesting review, run `scripts/worker-preflight.sh` in your clone, as yourself, on the commit you will
@@ -80,7 +97,7 @@ Work
   Exit 2 "could not list the merge-gate units" and exit 3 `preflight: ERROR`: report the line, do not work around it.
 - When done, comment, then move it from Implementation to Review. Put the preflight's last line, as printed, under
   tests run:
-  `Review requested (agent <name>): branch <branch>, tip <short sha>; tests run: <which, results>; not verified: <what>`
+  `Review requested (agent <name>): branch <branch>, tip <short sha>, on main <short sha>; tests run: <which, results>; not verified: <what>`
 - A discovery never pulls you off your assignment: one comment line, exactly
   `Discovered work: <type> | <one-line subject> | <why, one sentence>`
   and continue. It is a request, never a trigger; the orchestrator decides.

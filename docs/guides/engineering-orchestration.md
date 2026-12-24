@@ -9,13 +9,13 @@ tags:
 - orchestration
 - claude-code
 editor: markdown
-date: '2026-12-23T00:00:00.000Z'
+date: '2026-12-24T00:00:00.000Z'
 dateCreated: '2026-12-04T00:00:00.000Z'
 ---
 
 # Engineering orchestration
 
-> **ID:** GUIDE-engineering-orchestration · **Type:** guide · **Status:** current · **Updated:** 2026-12-23 · **Source:** Homelab/homelab-iac · commit [be44224d8bfa](https://git.doku-lab.net/Homelab/homelab-iac/src/commit/be44224d8bfad122464fcf53bee7f78fe8323faa/docs/guides/engineering-orchestration.md) · `docs/guides/engineering-orchestration.md` · [on main](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/docs/guides/engineering-orchestration.md)
+> **ID:** GUIDE-engineering-orchestration · **Type:** guide · **Status:** current · **Updated:** 2026-12-24 · **Source:** Homelab/homelab-iac · commit [97ba65093d9d](https://git.doku-lab.net/Homelab/homelab-iac/src/commit/97ba65093d9d267a877091f33d3a721c4587db36/docs/guides/engineering-orchestration.md) · `docs/guides/engineering-orchestration.md` · [on main](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/docs/guides/engineering-orchestration.md)
 >
 > **Related:** [M016 — Engineering orchestration and the modular platform program](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/milestones/M016-engineering-orchestration-and-the-modular-platform-program.md) · [TASK-047 — Orchestration foundations: lead role, worker boundaries, program backlog fields and session recovery](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/tasks/TASK-047-orchestration-foundations-lead-role-worker-boundaries-progra.md) · [TASK-048 — Separate Unix identity for delegated worker sessions on mgmt-control-01](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/tasks/TASK-048-separate-unix-identity-for-delegated-worker-sessions-on-mgmt.md) · [TASK-056 — Plane as the program's task interface: API integration for tasks, dependencies, boards and agent assignments](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/tasks/TASK-056-plane-as-the-program-s-task-interface-api-integration-for-ta.md) · [TASK-064 — Enforced pre-merge validation of homelab-iac merge candidates](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/tasks/TASK-064-enforced-pre-merge-validation-of-homelab-iac-merge-candidate.md) · [TASK-097 — Cutover to OpenProject as the one operational backlog, lead scheduling through it, and the live acceptance scenario](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/tasks/TASK-097-cutover-to-openproject-as-the-one-operational-backlog-lead-s.md) · [Current handoff and next steps](/docs/handoff) · [Plane Community Edition on k3s](/docs/guides/plane) · [Project agent contract](/docs/guides/agent-worker-rules) · [OpenProject cutover runbook](/docs/guides/openproject-cutover-runbook) · [ADR-021: autonomous engineering program, standing authorization and repository organizations](/docs/decisions/adr-021-autonomous-engineering-program-standing-authorization-approv) · [ADR-030 — OpenProject owns the operational backlog after the cutover; Git keeps desired state, decisions and evidence](/docs/decisions/adr-030-openproject-owns-the-operational-backlog-after-the-cutover-g) · [DokuLab engineering program](/docs/architecture/dokulab-program) · [Claude Code 2.1.335: cleanupPeriodDays and what bounds a worker's ~/.claude](/docs/reference/external/claude-code-2-1-335-cleanupperioddays-and-what-bounds-a-work)
 
@@ -49,6 +49,9 @@ a repository. Implementation goes to a worker.
   and worker sessions is the lead's to keep.
 - Start work only when a task is ready (dependencies met, acceptance criteria written); never create work to fill
   slots.
+- **Per repository agent, one work package in implementation and at most one candidate waiting** (the operator's rule
+  of 2026-12-24, [below](#work-in-progress-per-repository-agent)). Parallelism comes from several repositories, not from
+  many open branches in one.
 
 ## Models
 
@@ -450,6 +453,32 @@ links it, because the author can edit the comment afterwards
 - `send <worker> "<message>"` resumes a worker's conversation with a follow-up, only while it has no live session (the
   same conversation under its id, or refused: [below](#project-agents-launcher)); a live one gets the lead's message.
 
+### Work in progress per repository agent
+
+The operator's rule of 2026-12-24 (#856). On 2026-12-23 the homelab-iac agent finished twelve candidates on one base
+while the lead was idle; they waited about seven hours and each needed a rebase. The agent's side is in the
+[contract](/docs/guides/agent-worker-rules#contract) ("Work in progress"); the lead's side:
+
+- **One in implementation, at most one candidate waiting.** A candidate is a work package in Review, or in Integration
+  / Operational Verification while a return is pending. The rest of that agent's queue stays Ready, assigned, not
+  started. A stacked change (a branch on another) is the exception, justified in the agent's claim comment.
+- **Integrate or return before assigning more.** The lead integrates a waiting candidate, or returns it with its
+  findings, before it assigns that repository's agent anything new. A returned round goes back to the same agent and
+  comes before its Ready work; it needs no free slot.
+- **The queue is ordered in OpenProject**: priority on the work packages, plus, when the order matters beyond that, one
+  ordering comment that the agent is pointed to (as on #780 on 2026-12-24).
+- **Main travels to the clone.** After each integration, `agent-worker.sh sync <worker> <repository>` carries the new
+  `main` to the agent's `base/main`. The agent rebases or merges onto it before it starts and before it requests
+  review, and its review request names the main commit. An agent whose `base/main` is older than the main it was told
+  about blocks rather than building on the old one.
+- **Branch names the launcher can fetch**: `wp/<id>-<words>`, lower-case letters, digits and single hyphens only
+  ([`fetch`](#project-agents-launcher)).
+  `wp/820-tofu-modules-v1.6.0` could not be fetched; the agent added `wp/820-tofu-modules-v1-6-0` at the same tip.
+- Nothing is discarded to comply: existing branches and unmerged work stay until they are integrated or recorded as
+  superseded.
+- This is in addition to the [limit of four executing agents](#limits): a repository agent within its own limit still
+  counts toward the four while it is busy.
+
 ### Message loop
 
 Durable communication goes through the worker's work package, not through the conversation:
@@ -610,7 +639,8 @@ A project agent is one worker session per repository project of OpenProject; the
 - `sync <worker> <repository> [<ref>]` (default `main`): the lead bundles the ref in its own temporary directory, copies
   it into a new file of its own in the work area, and the worker's git fetches it as `base/main`. The lead's git still
   never reads a clone.
-- `fetch <worker> [<repo>] --branch wp/<id>-<words>` takes one work package branch (strict pattern) into
+- `fetch <worker> [<repo>] --branch wp/<id>-<words>` takes one work package branch (strict pattern: words of
+  lower-case letters and digits joined by single hyphens, at most twelve, 100 characters in all; no dot) into
   `worker-wp/<key>/<id>-<words>`; without `--branch`, `task/<key>` or `worktree-<key>` as before.
 - `configs` (and `probe`) read the clones below the organization directories too, and fail on a `.git` in an
   organization's directory (it would hide the clones below it).
