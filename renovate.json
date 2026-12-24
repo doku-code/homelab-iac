@@ -43,7 +43,7 @@
     },
     {
       "customType": "regex",
-      "description": "doku-tofu-modules in the OpenTofu roots, pinned '?ref=<commit>\" # vX.Y.Z' (#820): Renovate's terraform manager refuses a commit ref (invalid-value), so this reads the tag in the comment as the version and the commit as its digest and moves both together, in one branch for every root. The legacy roots are disabled below. tests/collection-adoption.py (MODULE_RELEASES) fails until the new tag's commit is entered there, so such a pull request is completed by hand before it merges",
+      "description": "doku-tofu-modules in the OpenTofu roots, pinned '?ref=<commit>\" # vX.Y.Z' (#820): Renovate's terraform manager refuses a commit ref (invalid-value), so this reads the tag in the comment as the version and the commit as its digest and moves both together, in one branch for every root. The modules' tags are annotated: Renovate's git-tags datasource (45.14.1, git-refs/base.js) takes the peeled commit of git ls-remote's '^{}' line, not the tag object, so the digest is the commit ?ref= pins. The legacy roots are disabled below. tests/collection-adoption.py (MODULE_RELEASES) fails until the new tag's commit is entered there, so such a pull request is completed by hand before it merges",
       "managerFilePatterns": [
         "/^terraform/stacks/[^/]+/[^/]+\\.tf$/"
       ],
@@ -313,7 +313,7 @@
       "dependencyDashboardApproval": true
     },
     {
-      "description": "With preset v1.2.0: the gated packages that no high-risk class of the preset takes (cert-manager, the CSI driver, Traefik) stay out of its patch group: each update its own pull request, behind its approval, both halves of a chart pair on one branch (same depName, same version)",
+      "description": "With preset v1.3.0 (its default preset unchanged since v1.2.0): the gated packages that no high-risk class of the preset takes (cert-manager, the CSI driver, Traefik) stay out of its patch group: each update its own pull request, behind its approval, both halves of a chart pair on one branch (same depName, same version)",
       "matchPackageNames": [
         "cert-manager",
         "csi-driver-nfs",

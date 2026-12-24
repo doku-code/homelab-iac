@@ -10,6 +10,8 @@ Reads `tofu show -json <plan>` (a file, or - for standard input) and checks it a
                          by root with pvesm; the root only reconciles, its plan shows no change)
 Exit 0 when the plan complies, 3 with one line per offending address otherwise, 2 on unusable input. Prints no
 attribute values (a plan can hold sensitive ones).
+Not refused: a `removed` block with `destroy = false` plans the instance as `forget` (it leaves the state, the
+resource stays), which is no delete; it needs an explicit block in the reviewed change, so it is accepted (#820 review).
 """
 
 import argparse
