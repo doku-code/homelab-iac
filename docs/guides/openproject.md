@@ -13,13 +13,13 @@ tags:
 - authentik
 - ldap
 editor: markdown
-date: '2026-12-09T00:00:00.000Z'
+date: '2026-12-24T00:00:00.000Z'
 dateCreated: '2026-12-05T00:00:00.000Z'
 ---
 
 # OpenProject Community Edition
 
-> **ID:** GUIDE-openproject · **Type:** guide · **Status:** current · **Updated:** 2026-12-09 · **Source:** Homelab/homelab-iac · commit [f17bacd0ae7e](https://git.doku-lab.net/Homelab/homelab-iac/src/commit/f17bacd0ae7ec3df6a3443e84461663ec7a7c288/docs/guides/openproject.md) · `docs/guides/openproject.md` · [on main](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/docs/guides/openproject.md)
+> **ID:** GUIDE-openproject · **Type:** guide · **Status:** current · **Updated:** 2026-12-24 · **Source:** Homelab/homelab-iac · commit [6d2db5676386](https://git.doku-lab.net/Homelab/homelab-iac/src/commit/6d2db567638629727752df1b9ba49ea97ded1141/docs/guides/openproject.md) · `docs/guides/openproject.md` · [on main](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/docs/guides/openproject.md)
 >
 > **Related:** [TASK-072 — Central Valkey for k3s applications: NetBox and Plane leave their own instances](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/tasks/TASK-072-central-valkey-for-k3s-applications-netbox-and-plane-leave-t.md) · [TASK-070 — Backup and recovery integration: PostgreSQL, Plane, Forgejo, Phase, Authentik, Vaultwarden, NetBox, state](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/tasks/TASK-070-backup-and-recovery-integration-postgresql-plane-forgejo-pha.md) · [ADR-011: k3s first, Argo CD for GitOps, Headlamp for administration](/docs/decisions/adr-011-k3s-first-argocd-headlamp) · [ADR-015: PostgreSQL runs on three Patroni VMs outside k3s](/docs/decisions/adr-015-postgresql-runs-on-three-patroni-vms-outside-k3s) · [ADR-017: Authentik is the single sign-on of the platform, declared in Git, never a bootstrap dependency](/docs/decisions/adr-017-authentik-is-the-single-sign-on-of-the-platform-declared-in) · [ADR-021: autonomous engineering program, standing authorization and repository organizations](/docs/decisions/adr-021-autonomous-engineering-program-standing-authorization-approv) · [ADR-023: data services — PostgreSQL first, Garage for S3, central caches and brokers, explicit exceptions](/docs/decisions/adr-023-data-services-postgresql-first-on-the-shared-cluster-garage) · [OpenProject 18.0.1 Helm chart 15.0.0 external PostgreSQL Garage MCP](/docs/reference/external/openproject-18-0-1-helm-chart-15-0-0-external-postgresql-gar) · [OpenProject 18.0.1 LDAP and Authentik 2026.8.5 LDAP outpost](/docs/reference/external/openproject-18-0-1-ldap-and-authentik-2026-8-5-ldap-outpost) · [Garage](/docs/guides/garage) · [Plane Community Edition on k3s](/docs/guides/plane)
 
@@ -383,8 +383,9 @@ login attribute (`app/models/ldap_auth_source.rb`, line 57). So:
 2. **Authentik's secrets, first of the Authentik steps.** `make authentik-deploy` now refuses every Authentik deploy
    until both LDAP secrets exist, so this comes before any other Authentik change:
    `scripts/secrets.py run /postgresql /authentik -- make authentik-secrets AUTHENTIK_SECRETS_APPROVED=yes` generates
-   `LDAP_OPENPROJECT_BIND_PASSWORD` and `LDAP_OUTPOST_TOKEN` at `/authentik` (nothing existing is replaced). Check:
-   `scripts/secrets.py inventory` lists both names.
+   `LDAP_OPENPROJECT_BIND_PASSWORD` and `LDAP_OUTPOST_TOKEN` at `/authentik` (nothing existing is replaced). Check,
+   printing no value:
+   `scripts/secrets.py run /authentik -- sh -c 'test -n "$LDAP_OPENPROJECT_BIND_PASSWORD" && test -n "$LDAP_OUTPOST_TOKEN"' && echo both set`.
 3. **Authentik.** `scripts/secrets.py run /authentik /postgresql -- make authentik-deploy AUTHENTIK_DEPLOY_APPROVED=yes`
    (`AUTHENTIK_ANSIBLE_ARGS=--check` first shows the firewall, Compose and template diffs; the two environment files
    are not shown; on a VM without the key pair the check reports its generation and skips the two tasks that need it).
