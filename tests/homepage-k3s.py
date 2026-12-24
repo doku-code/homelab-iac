@@ -7,6 +7,7 @@ Needs `kubectl` (for kustomize); no cluster, Proxmox or network access.
 """
 import hashlib
 import importlib.util
+import io
 import json
 import os
 import re
@@ -346,6 +347,94 @@ def make_targets():
     assert ignored == 0, "personal additions stay outside Git"
 
 
+def credentials_not_redirected():
+    """#823 review: the Proxmox token (and every credential header) goes out as an unredirected header; a redirect to
+    another origin is refused before anything reaches it; to the same origin it is followed without the credential."""
+    import threading
+    from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+    server = load_server()
+    token = "PVEAPIToken=automation@pve!audit=synthetic-secret"
+
+    # In process, no socket (the merge gate runs these too): the split of fetch()'s headers, and SameOrigin's decision.
+    source = (DIR / "metrics/server.py").read_text()
+    assert "urlopen(" not in source.split("def fetch", 1)[1].split("def fetch_json", 1)[0], "fetch goes through SameOrigin"
+    sent = []
+
+    class Capture:
+        def open(self, request, timeout=None):
+            sent.append(request)
+            raise urllib.error.HTTPError(request.full_url, 204, "No Content", {}, io.BytesIO(b""))
+
+    credentials = {"Authorization": token, "X-Plex-Token": "synthetic-plex", "X-Emby-Token": "synthetic-emby"}
+    assert server.fetch("https://pve.invalid/api2/json/x", headers={**credentials, "Accept": "application/json"},
+                        opener=Capture())[0] == 204
+    (request,) = sent
+    assert {k.lower() for k in request.unredirected_hdrs} == {k.lower() for k in credentials}, request.unredirected_hdrs
+    assert {k.lower() for k in request.headers} == {"user-agent", "accept"}, request.headers   # nothing that follows
+    same = server.SameOrigin().redirect_request(request, None, 302, "Found", {}, "/data")
+    assert same.full_url == "https://pve.invalid/data" and not same.unredirected_hdrs and \
+        not any(k.lower() in server.CREDENTIAL_HEADERS for k in same.headers), "a redirect never carries the credential"
+    for elsewhere in ("https://other.invalid/data", "http://pve.invalid/data", "https://pve.invalid:8443/data",
+                      "https://user@pve.invalid/data"):
+        try:
+            server.SameOrigin().redirect_request(request, None, 302, "Found", {}, elsewhere)
+            raise AssertionError(f"a credentialed redirect to {elsewhere} allowed")
+        except urllib.error.URLError as error:
+            assert "refused (another origin, with a credential)" in str(error) and "synthetic" not in str(error), error
+    plain = urllib.request.Request("https://pve.invalid/x")
+    assert server.SameOrigin().redirect_request(plain, None, 302, "Found", {}, "https://other.invalid/y") is not None
+
+    if os.environ.get("MERGE_GATE_NO_LOOPBACK") == "1":  # the merge gate's steps unit denies localhost (TASK-064)
+        print("SKIPPED credentials_not_redirected servers: no loopback in the merge gate's steps unit (CI runs it)")
+        return
+
+    def serve(moved_to=None):
+        seen = []
+
+        class Handler(BaseHTTPRequestHandler):
+            def log_message(self, *args):
+                pass
+
+            def do_GET(self):  # noqa: N802
+                seen.append((self.path, self.headers.get("Authorization"), self.headers.get("X-Plex-Token")))
+                if self.path.startswith("/moved"):
+                    self.send_response(302)
+                    self.send_header("Location", (moved_to[0] if moved_to else "") + "/data")
+                    self.send_header("Content-Length", "0")
+                    self.end_headers()
+                    return
+                body = json.dumps({"data": self.path}).encode()
+                self.send_response(200)
+                self.send_header("Content-Length", str(len(body)))
+                self.end_headers()
+                self.wfile.write(body)
+        http = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+        threading.Thread(target=http.serve_forever, daemon=True).start()
+        return http, f"http://127.0.0.1:{http.server_address[1]}", seen
+
+    target = []
+    endpoint, url, seen = serve(target)
+    elsewhere, other_url, other_seen = serve()
+    try:
+        assert server.fetch(url + "/plain", headers={"Authorization": token})[0] == 200 and seen[-1][1] == token
+        target.append(other_url)
+        try:
+            server.fetch(url + "/moved", headers={"Authorization": token})
+            raise AssertionError("a credentialed redirect to another origin followed")
+        except urllib.error.URLError as error:
+            assert "refused (another origin, with a credential)" in str(error) and "synthetic" not in str(error), error
+        assert other_seen == [], other_seen
+        target[0] = url   # the same origin: followed, the credential not sent again
+        seen.clear()
+        assert server.fetch(url + "/moved", headers={"Authorization": token, "X-Plex-Token": "synthetic-plex"})[0] == 200
+        assert seen == [("/moved", token, "synthetic-plex"), ("/data", None, None)], seen
+        # without a credential, a redirect elsewhere is followed as before
+        target[0] = other_url
+        assert server.fetch(url + "/moved")[0] == 200 and [p for p, _, _ in other_seen] == ["/data"]
+    finally:
+        endpoint.shutdown(), elsewhere.shutdown()
+
+
 def main():
     objects = manifests()
     route(objects)
@@ -353,6 +442,7 @@ def main():
     pbs_widget(objects)
     widget_api()
     make_targets()
+    credentials_not_redirected()
     print("PASS: dashboard with one replica, no Kubernetes credentials, pinned images and optional secrets; LAN-only route with "
           "Authentik on every path; cards, widgets and data sources agree; the PBS card's own widget server-side with the "
           "audit-only identity, its text following NetBox; nothing personal in Git; widget API read-only and "

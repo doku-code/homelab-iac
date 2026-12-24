@@ -71,15 +71,49 @@ def tls_context(ca_file=None, verify=True):
     return ssl.create_default_context(cafile=ca_file) if ca_file else ssl.create_default_context()
 
 
+# Headers that carry a credential (#823): sent as unredirected headers, so urllib never sends them after a redirect,
+# and a request carrying one follows a redirect only to its own scheme, host and port (the rule of the repository's
+# scripts/http_json.py, which this stand-alone file cannot import).
+CREDENTIAL_HEADERS = ("authorization", "x-plex-token", "x-emby-token", "x-emby-authorization", "x-mediabrowser-token")
+
+
+def origin(url):
+    parts = urllib.parse.urlsplit(url)
+    try:
+        port = parts.port
+    except ValueError:
+        port = -1
+    return parts.scheme.lower(), (parts.hostname or "").lower(), port or {"https": 443, "http": 80}.get(parts.scheme.lower())
+
+
+class SameOrigin(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        target = urllib.parse.urljoin(req.full_url, newurl)
+        credential = any(k.lower() in CREDENTIAL_HEADERS for k in req.unredirected_hdrs)
+        if credential and (origin(target) != origin(req.full_url) or "@" in urllib.parse.urlsplit(target).netloc):
+            if fp is not None:
+                fp.close()
+            raise urllib.error.URLError(f"redirect {code} to {urllib.parse.urlsplit(target).hostname or '?'} refused "
+                                        "(another origin, with a credential)")
+        return super().redirect_request(req, fp, code, msg, headers, target)
+
+
 def fetch(url, headers=None, data=None, context=None, opener=None, timeout=TIMEOUT):
     """(status, body, milliseconds). A response with an error status is a result, not an exception."""
-    request = urllib.request.Request(url, data=data, headers={"User-Agent": "homelab-metrics", **(headers or {})})
+    plain = {"User-Agent": "homelab-metrics"}
+    secret = {}
+    for key, value in (headers or {}).items():
+        (secret if key.lower() in CREDENTIAL_HEADERS else plain)[key] = value
+    request = urllib.request.Request(url, data=data, headers=plain)
+    for key, value in secret.items():
+        request.add_unredirected_header(key, value)
     started = time.monotonic()
     try:
         if opener is not None:
             response = opener.open(request, timeout=timeout)
         else:
-            response = urllib.request.urlopen(request, timeout=timeout, context=context)  # noqa: S310 - URLs come from sources.json
+            response = urllib.request.build_opener(SameOrigin(), urllib.request.HTTPSHandler(context=context)).open(
+                request, timeout=timeout)   # URLs come from sources.json
         with response:
             status, body = response.status, response.read()
     except urllib.error.HTTPError as error:

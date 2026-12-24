@@ -29,6 +29,16 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 UPLOADER = ROOT / "scripts" / "sdk-release-upload.py"
+# An upload goes to FORGEJO only, never to a URL from the environment (#823): the tests' uploads load the script and set
+# FORGEJO to their loopback server in-process, then run its main as the command line does.
+INJECTED = ("import importlib.util, sys; spec = importlib.util.spec_from_file_location('sdk_release_upload', sys.argv[1]); "
+            "module = sys.modules[spec.name] = importlib.util.module_from_spec(spec); spec.loader.exec_module(module); "
+            "module.FORGEJO = sys.argv[2]; "
+            "sys.exit(module.main(sys.argv[3:]))")
+
+
+def uploader_argv(forgejo, inject):
+    return [sys.executable, "-I"] + (["-c", INJECTED, str(UPLOADER), forgejo] if inject else [str(UPLOADER)])
 spec = importlib.util.spec_from_file_location("sdk_release_check", ROOT / "scripts" / "sdk_release_check.py")
 check = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(check)
@@ -369,10 +379,11 @@ def uploader_cases():
         clean = {k: v for k, v in os.environ.items() if k not in ("PACKAGE_UPLOAD_USER", "PACKAGE_UPLOAD_TOKEN", "SDK_RELEASE_UPLOAD_APPROVED")}
 
         def upload(tag="v0.2.1", approved=False, credential=True, repository=REPOSITORY, forgejo=url, twine_mode="ok",
-                   approval="yes"):
+                   approval="yes", inject=None):
             mode.write_text(twine_mode)
             environment = {**clean, "SDK_RELEASE_FORGEJO_URL": forgejo}
-            argv = [sys.executable, "-I", str(UPLOADER), "--repository", repository, "--tag", tag]
+            inject = approved if inject is None else inject
+            argv = uploader_argv(url, inject) + ["--repository", repository, "--tag", tag]
             if approved:
                 if approval:
                     environment["SDK_RELEASE_UPLOAD_APPROVED"] = approval
@@ -404,7 +415,10 @@ def uploader_cases():
                 (dict(tag="0.2.1"), "is not vMAJOR.MINOR.PATCH"),
                 (dict(repository="doku-ansible-collection"), "'doku-ansible-collection' is not released this way"),
                 (dict(forgejo="http://git.example.invalid"), "https only"),
-                (dict(forgejo="https://git.example.invalid", approved=True), "an upload goes to https://git.doku-lab.net only"),
+                (dict(forgejo="https://git.example.invalid", approved=True, inject=False),
+                 "an upload goes to https://git.doku-lab.net only"),
+                # #823: a loopback URL from the environment is a plan's only; an upload there is refused
+                (dict(approved=True, inject=False), f"SDK_RELEASE_FORGEJO_URL={url}: an upload goes to https://git.doku-lab.net only"),
                 (dict(approved=True, credential=False), "set PACKAGE_UPLOAD_USER and PACKAGE_UPLOAD_TOKEN"),
                 (dict(approved=True, approval=""), "--upload needs SDK_RELEASE_UPLOAD_APPROVED=yes"),
                 (dict(approved=True, approval="true"), "--upload needs SDK_RELEASE_UPLOAD_APPROVED=yes"),
@@ -554,7 +568,7 @@ def toolkit_cases():
 
         def upload(approved=False):
             environment = {**clean, "SDK_RELEASE_FORGEJO_URL": url}
-            argv = [sys.executable, "-I", str(UPLOADER), "--repository", name, "--tag", "v0.1.0"]
+            argv = uploader_argv(url, approved) + ["--repository", name, "--tag", "v0.1.0"]
             if approved:
                 environment.update({"SDK_RELEASE_UPLOAD_APPROVED": "yes", "PACKAGE_UPLOAD_USER": USER, "PACKAGE_UPLOAD_TOKEN": TOKEN})
                 argv += ["--upload", "--twine", str(twine)]

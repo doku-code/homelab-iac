@@ -125,9 +125,12 @@ def secret_lines(key, access_key_id, secret):
 
 
 def store_secret(store, key, access_key_id, secret):
-    """The key's identifier and secret to its store path through stdin; nothing is printed."""
+    """The key's identifier and secret to its store path through stdin; nothing of ours is printed. The store's own
+    messages are passed on (#823: they never carry a value, doku_secrets.SecretsError), so a failure says why."""
     result = subprocess.run([*SECRETS, store], input=secret_lines(key, access_key_id, secret), text=True,
                             stdout=subprocess.DEVNULL, stderr=subprocess.PIPE)
+    if result.stderr:
+        sys.stderr.write(result.stderr if result.stderr.endswith("\n") else result.stderr + "\n")
     if result.returncode != 0:
         die(f"key {key}: created in Garage, but its secret was not written to {store} (scripts/secrets.py exit "
             f"{result.returncode}); fix the store, then run: scripts/garage-buckets.py store-key {key}")

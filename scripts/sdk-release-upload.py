@@ -90,13 +90,14 @@ LOOPBACK = ("127.0.0.1", "localhost")
 
 
 def base_url(upload: bool) -> str:
-    """Forgejo's URL. SDK_RELEASE_FORGEJO_URL may point a plan elsewhere; an upload, which hands the token to twine
-    for this host, goes to Forgejo itself or to a loopback test server, never to a host a stale variable names."""
+    """Forgejo's URL. SDK_RELEASE_FORGEJO_URL may point a plan elsewhere (a loopback test server among them); an
+    upload, which hands the token to twine for this host, goes to FORGEJO only, never to a host a stale variable names,
+    loopback included (#823: loopback is shared with other accounts). The tests' uploads set FORGEJO in-process."""
     url = os.environ.get("SDK_RELEASE_FORGEJO_URL", FORGEJO).rstrip("/")
     parsed = urllib.parse.urlsplit(url)
     if parsed.scheme != "https" and parsed.hostname not in LOOPBACK:
         raise Stop(f"{url}: https only (plain http only for a loopback test server)")
-    if upload and url != FORGEJO and parsed.hostname not in LOOPBACK:
+    if upload and url != FORGEJO:
         raise Stop(f"SDK_RELEASE_FORGEJO_URL={url}: an upload goes to {FORGEJO} only (unset the variable)")
     return url
 
