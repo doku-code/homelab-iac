@@ -75,6 +75,8 @@ def live_app(forgejo=(), postgres=(), permissions=(), volumes=None):
 # repositories' replica received NFSv4 with its source's local value. (acltype, aclmode, source) per replica.
 ACLS = {"data": ("POSIX", "DISCARD", "INHERITED"), "repos": ("NFSV4", "PASSTHROUGH", "RECEIVED"),
         "dump": ("POSIX", "DISCARD", "INHERITED")}
+# The live data dataset's (#819 run 9): NFSv4, its own value; read for the data clone, nothing else of it.
+LIVE_DATA_ACL = ("NFSV4", "PASSTHROUGH", "LOCAL")
 
 
 def acl_property(value, source):
@@ -90,7 +92,7 @@ class FakeTrueNAS:
     """The calls the exercise makes, as TrueNAS 25.10 answers them; anything else fails the test."""
 
     def __init__(self, nights=NIGHTS, apps=None, dump_written=(0, 20), dump_day=0, dump=True, timezone="Europe/Paris",
-                 acls=None, accounts=None):
+                 acls=None, accounts=None, live_acl=LIVE_DATA_ACL):
         self.snapshots = {name: {restore.SCHEMAS[name].format(n) for n in nights} | {"forgejo-hourly-2026-12-21_07-00"}
                           for name in restore.SOURCES}
         self.apps = [APP] if apps is None else apps
@@ -100,6 +102,7 @@ class FakeTrueNAS:
         # dump=False: the night's copy holds no forgejo.dump (the first night after the apply, a dump that never ran).
         self.dump, self.timezone = dump, timezone
         self.acls = {**ACLS, **(acls or {})}
+        self.live_acl = live_acl
         # TrueNAS's accounts as user.query answers them (25.10): the apps account, uid and gid 568 (#819 run 5).
         self.accounts = [APPS_ACCOUNT] if accounts is None else accounts
 
@@ -116,8 +119,13 @@ class FakeTrueNAS:
         if method == "pool.dataset.query" and params[0][0][:2] == ["id", "="]:
             (flt,), options = params[0], params[1]
             assert options == {"extra": {"flat": True, "retrieve_children": False, "properties": ["aclmode", "acltype"]}}, options
+            if flt[2] == restore.LIVE_DATA_DATASET:   # the live data dataset: its ACL properties only, read only
+                if self.live_acl is None:
+                    return []
+                acltype, aclmode, source = self.live_acl
+                return [{"id": flt[2], "acltype": acl_property(acltype, source), "aclmode": acl_property(aclmode, source)}]
             name = next((k for k, v in restore.SOURCES.items() if v == flt[2]), None)
-            assert name, f"only the replicas' ACL properties are read: {flt}"
+            assert name, f"only the replicas' and the live data dataset's ACL properties are read: {flt}"
             if self.acls[name] is None:
                 return []
             acltype, aclmode, source = self.acls[name]
@@ -139,6 +147,8 @@ class FakeTrueNAS:
             name = next(k for k, v in restore.SOURCES.items() if v == source)
             assert data["dataset_dst"] == restore.CLONES[name] and snapshot in self.snapshots[name], data
             acltype, aclmode, _ = self.acls[name]
+            if name == "data" and self.live_acl and self.acls["data"][:2] != self.live_acl[:2]:
+                acltype, aclmode, _ = self.live_acl   # given the live dataset's (#819 run 9)
             assert data["dataset_properties"] == {"readonly": "off", "acltype": acltype.lower(), "aclmode": aclmode.lower()}, data
             if name == "dump":
                 self.night = re.search(r"\d{4}-\d{2}-\d{2}", snapshot).group(0)
@@ -367,22 +377,41 @@ def test_clone_acl():
     origin's acltype and aclmode, read at prepare time; an unknown or unreadable value is refused before anything is
     created."""
     nas = FakeTrueNAS(apps=[live_app()])
-    out = quiet(restore.prepare, nas, "192.168.0.242")[1]
+    inventory, out = quiet(restore.prepare, nas, "192.168.0.242")
     clones = {c[1][0]["dataset_dst"]: c[1][0]["dataset_properties"] for c in nas.calls if c[0] == "pool.snapshot.clone"}
-    assert clones == {restore.CLONES["data"]: {"readonly": "off", "acltype": "posix", "aclmode": "discard"},
+    # #819 run 9: the data replica inherits POSIX, the live dataset is NFSv4: the data clone is given the live
+    # dataset's, as a restore must do by hand; the repositories' and the dump's clones keep their origin's.
+    assert clones == {restore.CLONES["data"]: {"readonly": "off", "acltype": "nfsv4", "aclmode": "passthrough"},
                       restore.CLONES["repos"]: {"readonly": "off", "acltype": "nfsv4", "aclmode": "passthrough"},
                       restore.CLONES["dump"]: {"readonly": "off", "acltype": "posix", "aclmode": "discard"}}, clones
     assert f"{restore.CLONES['repos']}: cloned from" in out and "(acltype nfsv4, aclmode passthrough, as its origin)" in out
-    # read from the origin, not constants: another origin's values are carried as they are
-    other = FakeTrueNAS(acls={"data": ("NFSV4", "RESTRICTED", "LOCAL")})
-    quiet(restore.prepare, other, "192.168.0.242")
+    assert f"{restore.CLONES['data']}: cloned from" in out and "(acltype nfsv4, aclmode passthrough, as the live dataset, set by hand)" in out
+    assert ("NOTE data: the replica carries acltype posix, aclmode discard; the live dataset nfsv4, passthrough: the clone is "
+            "given the live dataset's, as a real restore must set them by hand (the replica does not carry the ACL type)") in out, out
+    assert inventory["data_acl"] == {"replica": {"acltype": "posix", "aclmode": "discard"}, "live": {"acltype": "nfsv4", "aclmode": "passthrough"},
+                                     "clone": {"acltype": "nfsv4", "aclmode": "passthrough"}, "set_by_hand": True}
+    # The live dataset is only read: its ACL properties, no other call names it.
+    live = [c for c in nas.calls if restore.LIVE_DATA_DATASET in repr(c)]
+    assert len(live) == 1 and live[0][0] == "pool.dataset.query", live
+    # A replica that carries the live dataset's values: taken as they are, nothing set by hand, the NOTE says so.
+    other = FakeTrueNAS(acls={"data": ("NFSV4", "RESTRICTED", "RECEIVED")}, live_acl=("NFSV4", "RESTRICTED", "LOCAL"))
+    inventory, out = quiet(restore.prepare, other, "192.168.0.242")
     assert next(c[1][0]["dataset_properties"] for c in other.calls if c[0] == "pool.snapshot.clone"
                 and c[1][0]["dataset_dst"] == restore.CLONES["data"]) == {"readonly": "off", "acltype": "nfsv4", "aclmode": "restricted"}
-    for acls, expected in (({"repos": ("SMB", "PASSTHROUGH", "LOCAL")}, "acltype 'smb' is none of nfsv4, posix, off"),
-                           ({"repos": ("NFSV4", "INHERIT", "LOCAL")}, "aclmode 'inherit' is none of discard, groupmask"),
-                           ({"data": ("-", "DISCARD", "NONE")}, "acltype 'unreadable'"),
-                           ({"dump": None}, "not found, its ACL type cannot be read")):
-        bad = FakeTrueNAS(acls=acls)
+    assert "NOTE data: the replica carries acltype nfsv4, aclmode restricted; the live dataset nfsv4, restricted: the same, the " \
+        "clone takes them" in out and inventory["data_acl"]["set_by_hand"] is False and "as its origin)" in out
+    # Only the mode differs: still the live dataset's, by hand.
+    mode = FakeTrueNAS(acls={"data": ("NFSV4", "DISCARD", "INHERITED")})
+    inventory, out = quiet(restore.prepare, mode, "192.168.0.242")
+    assert inventory["data_acl"]["clone"] == {"acltype": "nfsv4", "aclmode": "passthrough"} and inventory["data_acl"]["set_by_hand"] is True
+    assert "the clone is given the live dataset's, as a real restore must set them by hand" in out, out
+    for acls, live, expected in (({"repos": ("SMB", "PASSTHROUGH", "LOCAL")}, LIVE_DATA_ACL, "acltype 'smb' is none of nfsv4, posix, off"),
+                                 ({"repos": ("NFSV4", "INHERIT", "LOCAL")}, LIVE_DATA_ACL, "aclmode 'inherit' is none of discard, groupmask"),
+                                 ({"data": ("-", "DISCARD", "NONE")}, LIVE_DATA_ACL, "acltype 'unreadable'"),
+                                 ({"dump": None}, LIVE_DATA_ACL, "not found, its ACL type cannot be read"),
+                                 ({}, None, f"{restore.LIVE_DATA_DATASET}: not found, its ACL type cannot be read"),
+                                 ({}, ("SMB", "PASSTHROUGH", "LOCAL"), f"{restore.LIVE_DATA_DATASET}: acltype 'smb'")):
+        bad = FakeTrueNAS(acls=acls, live_acl=live)
         refused(restore.prepare, bad, "192.168.0.242", expected=expected)
         assert not [c for c in bad.calls if c[0].endswith((".create", ".clone", ".setperm"))], acls
 
@@ -448,6 +477,10 @@ class FakeVM:
         self.lfs_body = self.lfs
         self.doctor, self.doctor_out, self.doctor_err = 0, DOCTOR_OK, ""
         self.redirects = {"repo": [], "user": []}
+        self.probe = 0   # the data root probe's exit code (#819 run 9)
+        # The row without its directory as missing_rows reads it: status, empty, created and updated (run 9).
+        self.missing_row = {"status": "0", "empty": "t", "created": NIGHT_TIMES["dump_start"] - 86400,
+                            "updated": NIGHT_TIMES["dump_start"] - 3600}
         self.keys = "/var/lib/gitea/ssh/gitea.rsa\n/var/lib/gitea/ssh/gitea.ed25519\n/var/lib/gitea/custom/notes.rsa\n"
         # The repositories' clone as find lists it: both rows' repositories (lower-cased, under a repository root in the
         # mount) and the first one's wiki.
@@ -474,6 +507,9 @@ class FakeVM:
         elif argv[:4] == ["docker", "exec", "forgejo-restore", "forgejo"] and argv[4] == "doctor":
             assert argv == ["docker", "exec", "forgejo-restore", "forgejo", "doctor", "check"], argv
             code, out, err = self.doctor, self.doctor_out, self.doctor_err
+        elif argv[:5] == ["docker", "exec", "forgejo-restore", "sh", "-c"]:
+            assert argv[5] == 'p=$(mktemp -p "$1" .forgejo-restore-probe.XXXXXX) && rm -f -- "$p"' and argv[6:] == ["sh", "/var/lib/gitea"], argv
+            code = self.probe
         elif argv[3:7] == ["forgejo", "admin", "user", "create"]:
             out = self.created
         elif argv[:2] == ["git", "-C"] and argv[3] == "rev-list":
@@ -499,8 +535,9 @@ class FakeVM:
             return [["1"]]
         if "WHERE r.id IN (12)" in query:   # missing_rows: the row without its directory (owner and name lower-cased)
             assert "r.is_fork" in query and "r.status" in query and "r.created_unix" in query
-            return [["12", "5", "dev", "empty-one", "t", "f", "f", "f", "0", str(NIGHT_TIMES["dump_start"] - 86400),
-                     str(NIGHT_TIMES["dump_start"] - 3600), "0"]]
+            row = self.missing_row
+            return [["12", "5", "dev", "empty-one", row["empty"], "f", "f", "f", row["status"], str(row["created"]),
+                     str(row["updated"]), "0"]]
         if "FROM repo_redirect WHERE redirect_repo_id = 12" in query:
             return [[n] for n in self.redirects["repo"]]
         if "FROM user_redirect WHERE redirect_user_id = 5" in query:
@@ -537,14 +574,14 @@ class FakeVM:
         raise AssertionError(path)
 
 
-def checked(vm, env=None, logs=None):
+def checked(vm, env=None, logs=None, inventory=None):
     """The check against the fake VM. `env`: the environment file's text (None: no file given); `logs`: a dict that
     receives the kept start log's text and mode, if one was written, and under "doctor" and "rows" the kept doctor's
-    output and rows (#819 run 8)."""
+    output and rows (#819 run 8). `inventory`: another inventory than INVENTORY (run 9: the data clone's ACL)."""
     saved = (restore.run, restore.sql, restore.Restored.request)
     restore.run, restore.sql = vm.run, vm.sql
     restore.Restored.request = lambda self, *a, **k: vm.request(self, *a, **k)
-    inventory = INVENTORY
+    inventory = inventory or INVENTORY
     try:
         with tempfile.TemporaryDirectory() as work:
             env_file = None
@@ -581,10 +618,10 @@ def test_check():
                  "RECOVERY database and files of the night (repositories both ways; LFS objects and attachments: the sampled ones): restored"):
         assert line in out, (line, out)
     assert results == {"repositories": [{"id": 11, "head": "e" * 40, "count": 7}, {"id": 12, "head": None, "count": None}],
-                       "recovery": {kind: "restored" for kind in results["recovery"]}} and len(results["recovery"]) == 8, results
+                       "recovery": {kind: "restored" for kind in results["recovery"]}} and len(results["recovery"]) == 9, results
     with tempfile.TemporaryDirectory() as work:
         assert quiet(restore.results_ok, write_json(results, work))[1].strip() == \
-            "forgejo-restore: step 2's results: 2 repositories, 8 RECOVERY lines restored"
+            "forgejo-restore: step 2's results: 2 repositories, 9 RECOVERY lines restored"
     for secret in ("secret-owner", "private-repo", "empty-one"):
         assert secret not in out and secret not in json.dumps(results), f"{secret} disclosed"
     create = next(c for c in vm.commands if c[3:6] == ["forgejo", "admin", "user"])
@@ -751,6 +788,83 @@ def test_doctor_and_rows():
     # prepare records the night's times for it: the dump's start, its file's time, the snapshots (00:30, TrueNAS's zone).
     times = quiet(restore.prepare, FakeTrueNAS(), "192.168.0.241")[0]["times"]
     assert times["snapshots"] - times["dump_start"] == 900 and times["dump_start"] <= times["dump_written"] <= times["dump_start"] + 1800
+
+
+BY_HAND = {**INVENTORY, "data_acl": {"replica": {"acltype": "posix", "aclmode": "discard"},
+                                      "live": {"acltype": "nfsv4", "aclmode": "passthrough"},
+                                      "clone": {"acltype": "nfsv4", "aclmode": "passthrough"}, "set_by_hand": True}}
+
+
+def test_data_root_and_migration():
+    """#819 run 9: the data root writable by the application's user, its RECOVERY line "restored" only when the
+    replica carries the live ACL type itself; a migration the live instance never completed is a NOTE about the live
+    instance, not a row the copy lost."""
+    root = "the data root /var/lib/gitea writable by the application's user (an entry created and removed directly under it)"
+    # The replica carries the type, the data root is writable: restored.
+    code, out, results = checked(FakeVM())
+    assert code == 0 and f"PASS {root}" in out and results["recovery"]["permissions of the data root"] == "restored", out
+    # Given by hand, writable: the line says so and step 2 does not pass, whatever else passed.
+    code, out, results = checked(FakeVM(), inventory=BY_HAND)
+    state = "as live only after setting the ACL type by hand (the replica does not carry it)"
+    assert code == 0 and f"RECOVERY permissions of the data root: {state}" in out, out
+    with tempfile.TemporaryDirectory() as work:
+        refused(restore.results_ok, write_json(results, work), expected="not restored: permissions of the data root")
+    # Not writable even by hand: lost; not writable without anything set by hand: FAILED; both fail the check.
+    for inventory, expected in ((BY_HAND, "lost: not writable even with the live dataset's ACL type (the copy's ACL entries "
+                                          "are missing or not honoured)"), (INVENTORY, "FAILED")):
+        vm = FakeVM()
+        vm.probe = 1
+        code, out, results = checked(vm, inventory=inventory)
+        assert code == 1 and f"FAIL {root[:-1]}; exit 1)" in out and results["recovery"]["permissions of the data root"] == expected, out
+    # No mount of the data clone's root: FAIL, nothing probed.
+    vm, reported = FakeVM(), []
+    saved, restore.run = restore.run, vm.run
+    try:
+        restore.data_root_probe("forgejo-restore", {"mounts": [m for m in INVENTORY["mounts"] if (m["clone"], m["subpath"]) != ("data", "")]},
+                                lambda ok, text: reported.append((ok, text)))
+    finally:
+        restore.run = saved
+    assert reported == [(False, "the data root writable by the application's user: no mount of the data clone's root")], reported
+    assert not vm.commands, vm.commands
+    # A Forgejo that did not start: NOT shown, by hand or not.
+    vm = FakeVM()
+    vm.state = "exited 1 0"
+    _, out, results = checked(vm, env=ENV_FILE, inventory=BY_HAND)
+    assert results["recovery"]["permissions of the data root"] == "NOT shown (Forgejo did not start)", out
+
+    # Row #12 without its directory: "being migrated", empty, created and updated before the dump, absent: a NOTE about
+    # the live instance; the consistency line passes and names it apart.
+    vm = FakeVM()
+    vm.repos = "/var/lib/gitea/git/repositories/secret-owner/private-repo.git\n"
+    vm.missing_row["status"] = "1"
+    logs = {}
+    code, out, _ = checked(vm, logs=logs)
+    assert code == 0 and ("PASS database and repositories on disk agree: 2 rows, 1 repositories and 0 wikis on disk; 1 unfinished "
+                          "migrations of the live instance without a directory, not counted against the copy (#12)") in out, out
+    assert "NOTE row #12: empty; status being migrated;" in out and "a migration that never completed on the live instance" in out
+    assert json.loads(logs["rows"]["text"])["rows"][0]["unfinished_migration"] is True
+    # Each condition alone keeps the row a FAIL: another status, not empty, created or updated at or after the dump's
+    # start, a directory elsewhere, no night's times.
+    start = NIGHT_TIMES["dump_start"]
+    for change, inventory in (({"status": "0"}, None), ({"status": "2"}, None), ({"status": "3"}, None),
+                              ({"status": "1", "empty": "f"}, None), ({"status": "1", "created": start}, None),
+                              ({"status": "1", "updated": start}, None),
+                              ({"status": "1"}, {k: v for k, v in INVENTORY.items() if k != "times"})):
+        vm = FakeVM()
+        vm.repos = "/var/lib/gitea/git/repositories/secret-owner/private-repo.git\n"
+        vm.missing_row.update(change)
+        code, out, _ = checked(vm, inventory=inventory)
+        assert code == 1 and "FAIL database and repositories on disk agree" in out and "rows without their repository: #12" in out, (change, out)
+        assert "unfinished migrations" not in out and "never completed" not in out, change
+    vm = FakeVM()
+    vm.repos = ("/var/lib/gitea/git/repositories/secret-owner/private-repo.git\n"
+                "/var/lib/gitea/git/repositories/Dev/Empty-One.git\n")
+    vm.missing_row["status"] = "1"
+    code, out, _ = checked(vm)
+    assert code == 1 and "rows without their repository: #12" in out and "never completed" not in out, out
+    assert [restore.unfinished_migration("1", "t", start - 1, start - 1, "absent", NIGHT_TIMES),
+            restore.unfinished_migration("1", "t", start - 1, start - 1, "elsewhere: x", NIGHT_TIMES),
+            restore.unfinished_migration("1", "t", start - 1, start - 1, "absent", {})] == [True, False, False]
 
 
 def test_app_ini():
@@ -1142,7 +1256,7 @@ def test_results():
     """#819 review M2: step 2 counts only when the results fetched from the VM name the restored repositories and
     carry every RECOVERY line restored; a missing, empty, stale or failed results file is refused."""
     good = {"repositories": [{"id": 1, "head": "a" * 40, "count": 3}],
-            "recovery": {f"kind {n}": "restored" for n in range(8)}}
+            "recovery": {f"kind {n}": "restored" for n in range(9)}}
     work = tempfile.TemporaryDirectory()
     with work:
         results_cases(good, work.name)
@@ -1155,8 +1269,8 @@ def results_cases(good, work):
             ("[]", "step 2's results name no restored repository"),
             ({**good, "repositories": []}, "step 2's results name no restored repository"),
             ({**good, "repositories": [{"id": 1}]}, "step 2's results name no restored repository"),
-            ({"repositories": good["repositories"]}, "step 2's results carry 0 RECOVERY lines, 8 expected"),
-            ({**good, "recovery": {"a": "restored"}}, "step 2's results carry 1 RECOVERY lines, 8 expected"),
+            ({"repositories": good["repositories"]}, "step 2's results carry 0 RECOVERY lines, 9 expected"),
+            ({**good, "recovery": {"a": "restored"}}, "step 2's results carry 1 RECOVERY lines, 9 expected"),
             ({**good, "recovery": {**good["recovery"], "kind 3": "NOT shown"}}, "step 2's results: not restored: kind 3")):
         refused(restore.results_ok, write_json(data, work), expected=expected)
     refused(restore.results_ok, "/nonexistent/results.json", expected="step 2 left no readable results (FileNotFoundError)")
@@ -1176,7 +1290,7 @@ def test_without_comparison():
         (box / ".local/disposable/lab-disp-02/inventory.json").write_text("{}")
         log = box / "calls.log"
         good = json.dumps({"repositories": [{"id": 1, "head": "a" * 40, "count": 3}],
-                           "recovery": {f"kind {n}": "restored" for n in range(8)}})
+                           "recovery": {f"kind {n}": "restored" for n in range(9)}})
         for name, word in (("restore", "restore"), ("ansible", "ansible")):
             stand_in = box / name
             stand_in.write_text(f'#!/bin/bash\necho "{word} $*" >> "{log}"\n'
@@ -1208,7 +1322,7 @@ def test_without_comparison():
         assert passes(out) == [out[-1]], "one outcome line, the last"
         assert "forgejo-restore: 3/3 NOT RUN: the restored heads were not compared with the live Forgejo (FORGEJO_RESTORE_COMPARE=no)" in out
         assert [c.split()[1] for c in calls if c.startswith("restore")] == ["preflight", "prepare", "results", "cleanup"], calls
-        assert "forgejo-restore: step 2's results: 1 repositories, 8 RECOVERY lines restored" in out, out
+        assert "forgejo-restore: step 2's results: 1 repositories, 9 RECOVERY lines restored" in out, out
         assert len([c for c in calls if c.startswith("ansible")]) == 2 and calls[-2].endswith("-e forgejo_restore_stop=true"), calls
         # The default still needs the token and refuses before anything runs.
         code, out, err, calls = make()
@@ -1263,6 +1377,7 @@ def main():
     test_results()
     test_files_owner()
     test_doctor_and_rows()
+    test_data_root_and_migration()
     test_app_ini()
     test_run_user()
     test_playbook_and_make()
