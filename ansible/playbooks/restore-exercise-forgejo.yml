@@ -114,14 +114,29 @@
           loop: [data, repos, dump]
           changed_when: true
 
-        - name: Read the files' owner (the data clone's; the repositories' must be the same)
+        # The owner of the application's files, read where they are: the entries directly below each clone's root. The
+        # roots themselves are root's on the live datasets too (data 0755, repositories 0770, #819 run 2); the files below
+        # are the app's (uid 568, group 0). The NAS squashes uid and gid 0 (no user mapped), so root here is nobody to it,
+        # and group 0 opens nothing: the data clone (0755) is listed as root, the repositories' clone as the files' owner,
+        # as Forgejo will read it; only the owner itself or an ACL entry of the copy lets it in.
+        - name: Read the files' owner (the entries below both clones' roots, all alike, not root's, the dump clone's)
           ansible.builtin.shell: |
-            set -eu
-            data="$(stat -c %u:%g {{ forgejo_restore_root }}/nfs/data)"; repos="$(stat -c %u:%g {{ forgejo_restore_root }}/nfs/repos)"
-            test "$data" = "$repos" || { echo "data is $data, repos $repos" >&2; exit 1; }
-            case "$data" in 0:*|*:0) echo "the copies belong to root ($data)" >&2; exit 1;; esac
+            set -euo pipefail
+            nfs={{ forgejo_restore_root }}/nfs
+            owners() { find "$1" -mindepth 1 -maxdepth 1 -printf '%U:%G\n' | sort -u; }
+            listed() { tr '\n' ' ' <<<"$1" | sed 's/ $//'; }
+            data="$(owners "$nfs/data")" || { echo "the data clone's entries could not be listed" >&2; exit 1; }
+            test -n "$data" || { echo "the data clone holds nothing" >&2; exit 1; }
+            test "$(wc -l <<<"$data")" -eq 1 || { echo "the data clone's files belong to several owners: $(listed "$data")" >&2; exit 1; }
+            case "$data" in 0:*) echo "the copies belong to root ($data): the data clone's files" >&2; exit 1;; esac
             # pg_restore runs as this owner and reads the dump, whose clone prepare gave to uid dump_owner (mode 0700).
             test "${data%%:*}" = "{{ forgejo_restore_expected.dump_owner | int }}" || { echo "the copies belong to $data; the dump's clone to uid {{ forgejo_restore_expected.dump_owner | int }}: pg_restore could not read it" >&2; exit 1; }
+            if ! repos="$(setpriv --reuid="${data%%:*}" --regid="${data##*:}" --clear-groups -- find "$nfs/repos" -mindepth 1 -maxdepth 1 -printf '%U:%G\n' | sort -u)"; then
+              echo "the files' owner ($data) cannot enter the repositories' clone (its root: $(stat -c '%u:%g, mode %a' "$nfs/repos")): Forgejo could not read a repository. The NAS squashes group 0; only an ACL entry of the copy for uid ${data%%:*} opens a root that is not theirs" >&2
+              exit 1
+            fi
+            test -n "$repos" || { echo "the repositories' clone holds nothing" >&2; exit 1; }
+            test "$repos" = "$data" || { echo "the repositories' files belong to $(listed "$repos"), the data clone's to $data" >&2; exit 1; }
             echo "$data"
           args: {executable: /bin/bash}
           register: forgejo_restore_owner
