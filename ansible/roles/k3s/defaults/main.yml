@@ -62,19 +62,22 @@ k3s_etcd_expose_metrics: true
 
 # etcd snapshots copied off the servers (#723, docs/architecture/backup-and-recovery.md#k3s-etcd-snapshots-in-garage):
 # each server uploads its scheduled snapshot (every 12 hours, k3s's default) to Garage's bucket k3s-etcd-snapshots
-# (services/garage/buckets.yaml), whose data the replication garage-to-backup-pool copies to backup-pool. OFF until the
+# (declared in services/garage/buckets.yaml at the rollout), whose data the replication garage-to-backup-pool copies to backup-pool. OFF until the
 # maintenance window: turning it on changes /etc/rancher/k3s/config.yaml, so every server restarts, one at a time
 # (configure-k3s.yml, serial 1, each waits for /readyz and Ready). The key comes from the environment (store path /k3s,
 # K3S_ETCD_SNAPSHOTS_ACCESS_KEY_ID and K3S_ETCD_SNAPSHOTS_SECRET_ACCESS_KEY), never from Git; it lands in the config file
 # beside the cluster token (root 0600). make k3s-etcd-snapshot-s3-check tests the same destination without any of this.
 k3s_etcd_s3: false
+# A run that switches it on or off (the restart above) also needs this, set by K3S_ETCD_S3_SWITCH_APPROVED=yes.
+k3s_etcd_s3_switch_approved: false
 k3s_etcd_s3_endpoint: s3.doku-lab.net   # a host, no scheme: HTTPS through the edge pair (k3s's default is HTTPS)
 k3s_etcd_s3_bucket: k3s-etcd-snapshots
 k3s_etcd_s3_folder: doku-lab            # the cluster's name, so a second cluster could share the bucket
 k3s_etcd_s3_region: garage
 k3s_etcd_s3_bucket_lookup: path         # Garage serves path style only (docs/guides/garage.md)
-# Snapshots kept in the bucket, for the whole cluster (each server prunes the same folder): 3 servers x 2 a day x
-# 7 days. Locally each server keeps its 5 (k3s's default, two and a half days).
+# Snapshots kept in the bucket, for the whole cluster: each server prunes every object under <folder>/etcd-snapshot,
+# its own and the others' (k3s v1.35.8 pkg/etcd/snapshot.go: SnapshotRetention with the snapshot name as prefix), so
+# 3 servers x 2 a day x 7 days. Locally each server keeps its 5 (k3s's default, two and a half days).
 k3s_etcd_s3_retention: 42
 k3s_etcd_s3_access_key: "{{ lookup('ansible.builtin.env', 'K3S_ETCD_SNAPSHOTS_ACCESS_KEY_ID') }}"
 k3s_etcd_s3_secret_key: "{{ lookup('ansible.builtin.env', 'K3S_ETCD_SNAPSHOTS_SECRET_ACCESS_KEY') }}"

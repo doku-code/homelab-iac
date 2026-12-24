@@ -939,7 +939,11 @@ groups:
   # k3s's etcd snapshots in Garage (#723, docs/architecture/backup-and-recovery.md#k3s-etcd-snapshots-in-garage). k3s
   # records every snapshot, local or in the bucket, as an ETCDSnapshotFile; kube-state-metrics turns them into
   # k3s_etcd_snapshot_* series (services/observability/kube-state-metrics-etcd-snapshots.yaml, loaded at the rollout).
-  # Only the scheduled snapshots count (snapshot "etcd-snapshot-<node>-<time>"; an on-demand check is named s3-check-*).
+  # Only the scheduled snapshots count (snapshot "etcd-snapshot-<server>-<unix time>", k3s v1.35.8 pkg/etcd/snapshot.go;
+  # an on-demand check is named s3-check-*). The server is read from the snapshot's name, never from the node label: a
+  # record of the bucket carries the uploading server there in v1.35.8 (spec.nodeName from the object's k3s-node-name
+  # metadata), but "s3" for a record without that metadata or for a failed client (pkg/etcd/s3/s3.go, snapshot/types.go),
+  # as the documentation's examples show.
   # INACTIVE until the rollout: without series in the bucket nothing here fires, and the per-server rule also waits
   # for the first scheduled snapshot in the bucket. Every 12 hours on each server: late after 14.
   - name: k3s-etcd-snapshots
@@ -950,15 +954,15 @@ groups:
         labels: {severity: warning}
         annotations: {summary: "The newest etcd snapshot in Garage is {{ $value | humanizeDuration }} old: no k3s server uploaded one (journalctl -u k3s | grep -i s3 on the servers; kubectl get etcdsnapshotfiles)"}
       - alert: K3sEtcdSnapshotS3ServerMissing
-        expr: '(max by (node) (k3s_etcd_snapshot_created_timestamp_seconds{bucket="",snapshot=~"etcd-snapshot-.*"}) > time() - 50400) unless on (node) (max by (node) (k3s_etcd_snapshot_created_timestamp_seconds{bucket="k3s-etcd-snapshots",snapshot=~"etcd-snapshot-.*"}) > time() - 50400) and on () count(k3s_etcd_snapshot_created_timestamp_seconds{bucket="k3s-etcd-snapshots",snapshot=~"etcd-snapshot-.*"}) > 0'
+        expr: '(max by (server) (label_replace(k3s_etcd_snapshot_created_timestamp_seconds{bucket="",snapshot=~"etcd-snapshot-.*"}, "server", "$1", "snapshot", "etcd-snapshot-(.+)-[0-9]+([.]zip)?")) > time() - 50400) unless on (server) (max by (server) (label_replace(k3s_etcd_snapshot_created_timestamp_seconds{bucket="k3s-etcd-snapshots",snapshot=~"etcd-snapshot-.*"}, "server", "$1", "snapshot", "etcd-snapshot-(.+)-[0-9]+([.]zip)?")) > time() - 50400) and on () count(k3s_etcd_snapshot_created_timestamp_seconds{bucket="k3s-etcd-snapshots",snapshot=~"etcd-snapshot-.*"}) > 0'
         for: 1h
         labels: {severity: warning}
-        annotations: {summary: "{{ $labels.node }} took an etcd snapshot in the last 14 hours but uploaded none to Garage (journalctl -u k3s on {{ $labels.node }}: the key, the endpoint, or etcd-s3 missing from its configuration)"}
+        annotations: {summary: "{{ $labels.server }} took an etcd snapshot in the last 14 hours but uploaded none to Garage (journalctl -u k3s on {{ $labels.server }}: the key, the endpoint, or etcd-s3 missing from its configuration)"}
       - alert: K3sEtcdSnapshotFailed
-        expr: 'time() - max by (node) (k3s_etcd_snapshot_error_timestamp_seconds) < 86400'
+        expr: 'time() - max by (server) (label_replace(k3s_etcd_snapshot_error_timestamp_seconds, "server", "$1", "snapshot", "(?:etcd-snapshot|s3-check)-(.+)-[0-9]+([.]zip)?")) < 86400'
         for: 5m
         labels: {severity: warning}
-        annotations: {summary: "k3s on {{ $labels.node }} recorded a failed etcd snapshot or upload in the last day (kubectl get etcdsnapshotfiles -o yaml: status.error)"}
+        annotations: {summary: "k3s on {{ $labels.server }} recorded a failed etcd snapshot or upload in the last day (kubectl get etcdsnapshotfiles -o yaml: status.error)"}
       # The rules above are silent without series: uploads seen in the last seven days and none now means the
       # metrics went away (kube-state-metrics, its custom resource configuration or RBAC), or every record of the
       # bucket did (etcd-s3 switched off: the rollback removes this group with the values file).

@@ -98,12 +98,15 @@ def test_etcd_snapshots_to_garage():
     base = {"ansible_host": "192.168.0.40", "k3s_init_node": "localhost", "k3s_role": "server"}
     keys = {"K3S_ETCD_SNAPSHOTS_ACCESS_KEY_ID": ETCD_KEY_ID, "K3S_ETCD_SNAPSHOTS_SECRET_ACCESS_KEY": ETCD_SECRET}
     template = (ROLE / "templates/config.yaml.j2").read_text()
-    block = re.search(r"\{% if k3s_etcd_s3 %\}.*?\{% endif %\}\n", template, re.S)
+    block = re.search(r"\{% if k3s_etcd_s3 \| bool %\}.*?\{% endif %\}\n", template, re.S)
     assert block and "etcd-s3" not in template.replace(block.group(0), ""), "every etcd-s3 line inside the one switch"
     off = render("config.yaml.j2", base, env=keys)
     assert off == render("config.yaml.j2", base, env=keys, source=template.replace(block.group(0), "")), \
         "off, the rendered file is byte for byte the one without the switch: merging restarts nothing"
     assert "etcd-s3" not in off and ETCD_SECRET not in off
+    # -e k3s_etcd_s3=false arrives as a string: the template and the key check read it as the boolean it names.
+    assert render("config.yaml.j2", {**base, "k3s_etcd_s3": "false"}, env=keys) == off, "the string false is off"
+    assert "etcd-s3: true" in render("config.yaml.j2", {**base, "k3s_etcd_s3": "true"}, env=keys)
 
     on = yaml.safe_load(render("config.yaml.j2", {**base, "k3s_etcd_s3": True}, env=keys))
     assert {k: v for k, v in on.items() if k.startswith("etcd-s3")} == {
@@ -118,9 +121,14 @@ def test_etcd_snapshots_to_garage():
 
     tasks = {t["name"]: t for t in yaml.safe_load((ROLE / "tasks/main.yml").read_text())}
     guard = tasks["Require the etcd snapshot key from the environment when the copy to Garage is on"]
-    assert guard.get("no_log") is True and "k3s_etcd_s3" in guard["when"] and "server" in guard["when"]
+    assert guard.get("no_log") is True and "k3s_etcd_s3 | bool" in guard["when"] and "server" in guard["when"]
     names = list(tasks)
     assert names.index(guard["name"]) < names.index("Write the k3s configuration (cluster token)")
+    read, approve = ("Read whether this server's configuration uploads etcd snapshots today",
+                     "Require the approval of the restart that switches the copy to Garage on or off")
+    assert names.index(read) < names.index(approve) < names.index("Install k3s host prerequisites"), "refused before anything is written"
+    assert defaults["k3s_etcd_s3_switch_approved"] is False
+    check_switch_approval([tasks[read], tasks[approve]])
     assert tasks["Write the k3s configuration (cluster token)"]["notify"] == "Restart k3s", "turning it on restarts k3s"
 
     # The check: one server, the key in k3s's environment only (never on its command line), output shown, no file.
@@ -129,15 +137,87 @@ def test_etcd_snapshots_to_garage():
     assert play["hosts"] == "k3s_cluster" and play["vars_files"] == ["../roles/k3s/defaults/main.yml"]
     check = {t["name"]: t for t in play["tasks"]}
     assert "ansible_play_hosts_all | length == 1" in check["Check one server only"]["ansible.builtin.assert"]["that"]
-    for name in ("Save an on-demand snapshot to the bucket (S3 options on the command line only)", "List the bucket's snapshots from this server"):
+    save = "Save an on-demand snapshot to the bucket (S3 options on the command line only)"
+    for name in (save, "List the bucket's snapshots from this server"):
         task = check[name]
-        assert task["no_log"] is True and task["environment"] == "{{ k3s_etcd_s3_check_env }}", name
+        assert task["no_log"] is True and task["ansible.builtin.command"]["stdin"] == "{{ k3s_etcd_s3_check_stdin }}", name
         assert "secret" not in task["ansible.builtin.command"]["argv"] and "access" not in task["ansible.builtin.command"]["argv"], name
-    assert set(play["vars"]["k3s_etcd_s3_check_env"]) == {"AWS_ACCESS_KEY_ID", "AWS_SECRET_ACCESS_KEY"}
     assert not any(flag for flag in play["vars"]["k3s_etcd_s3_check_flags"] if "key" in flag)
     text = (ROOT / "ansible/playbooks/k3s-etcd-snapshot-s3-check.yml").read_text()
+    # Ansible's environment: keyword puts the value in front of the module's command (sudo's command line, the
+    # journal): no task of the check may use it (#723 review).
+    assert not re.search(r"^\s*environment:", text, re.M), "the key goes in on standard input, never through environment:"
+    check_key_path(play, check[save])
     for module in ("ansible.builtin.template", "ansible.builtin.copy", "ansible.builtin.systemd", "ansible.builtin.lineinfile"):
         assert module not in text, f"the check writes no file and restarts nothing ({module})"
+
+
+def check_switch_approval(tasks):
+    """The role's two switch tasks as committed, the configuration path pointed at a temporary file: a run that turns
+    the copy on or off is refused without k3s_etcd_s3_switch_approved, any other run passes."""
+    with tempfile.TemporaryDirectory() as directory:
+        base = Path(directory)
+        config = base / "config.yaml"
+        text = yaml.safe_dump(tasks)
+        assert text.count("/etc/rancher/k3s/config.yaml") == 1
+        play = base / "switch.yml"
+        play.write_text(yaml.safe_dump([{"hosts": "localhost", "gather_facts": False, "vars_files": [str(ROLE / "defaults/main.yml")],
+                                         "tasks": yaml.safe_load(text.replace("/etc/rancher/k3s/config.yaml", str(config)))}]))
+
+        def run(today, wanted, approved=None):
+            if today is None:
+                config.unlink(missing_ok=True)
+            else:
+                config.write_text("token: x\n" + ("etcd-s3: true\netcd-s3-bucket: b\n" if today else "etcd-expose-metrics: true\n"))
+            extra = {"k3s_role": "server", "k3s_etcd_s3": wanted}
+            if approved is not None:
+                extra["k3s_etcd_s3_switch_approved"] = approved
+            result = subprocess.run([str(ROOT / ".venv/bin/ansible-playbook"), "-i", "localhost,", "-c", "local",
+                                     "-e", json.dumps(extra), str(play)], capture_output=True, text=True,
+                                    env={**os.environ, "ANSIBLE_NOCOLOR": "1", "K3S_TOKEN": TOKEN})
+            return result.returncode == 0, result.stdout + result.stderr
+
+        for today, wanted in ((False, True), (True, False), (True, "false"), (False, "true")):
+            ok, out = run(today, wanted)
+            assert not ok and "K3S_ETCD_S3_SWITCH_APPROVED=yes" in out, (today, wanted, out)
+            assert run(today, wanted, approved="yes")[0], (today, wanted)
+        for today, wanted in ((False, False), (True, True), (False, "false"), (None, True), (None, False)):
+            assert run(today, wanted)[0], (today, wanted)
+
+
+def check_key_path(play, task):
+    """Run the check's save task as committed on localhost, with only k3s replaced by a recorder: the key reaches
+    k3s's environment, and neither its argv nor any ancestor's command line holds it."""
+    with tempfile.TemporaryDirectory() as directory:
+        base = Path(directory)
+        fake = base / "k3s"
+        fake.write_text("#!/bin/sh\n"
+                        'printf "%s\\n" "$AWS_ACCESS_KEY_ID" "$AWS_SECRET_ACCESS_KEY" > "$REC/env"\n'
+                        'printf "%s\\n" "$0" "$@" > "$REC/argv"\n'
+                        'pid=$$; : > "$REC/cmdlines"\n'
+                        'while [ "$pid" -gt 1 ]; do tr "\\000" " " < /proc/$pid/cmdline >> "$REC/cmdlines"; echo >> "$REC/cmdlines"; '
+                        "pid=$(awk '/^PPid:/ {print $2}' /proc/$pid/status); done\n")
+        fake.chmod(0o755)
+        variables = dict(play["vars"])
+        assert variables["k3s_etcd_s3_check_exec"].count("/usr/local/bin/k3s") == 1
+        variables["k3s_etcd_s3_check_exec"] = [str(fake) if a == "/usr/local/bin/k3s" else a for a in variables["k3s_etcd_s3_check_exec"]]
+        run = {k: v for k, v in task.items() if k not in ("no_log", "failed_when")}
+        local = base / "check.yml"
+        local.write_text(yaml.safe_dump([{"hosts": "localhost", "gather_facts": False,
+                                          "vars_files": [str(ROLE / "defaults/main.yml")], "vars": variables, "tasks": [run]}]))
+        result = subprocess.run([str(ROOT / ".venv/bin/ansible-playbook"), "-i", "localhost,", "-c", "local", str(local)],
+                                capture_output=True, text=True,
+                                env={**os.environ, "ANSIBLE_NOCOLOR": "1", "REC": str(base), "K3S_TOKEN": TOKEN,
+                                     "K3S_ETCD_SNAPSHOTS_ACCESS_KEY_ID": ETCD_KEY_ID,
+                                     "K3S_ETCD_SNAPSHOTS_SECRET_ACCESS_KEY": ETCD_SECRET})
+        assert result.returncode == 0, result.stdout + result.stderr
+        assert (base / "env").read_text().splitlines() == [ETCD_KEY_ID, ETCD_SECRET], "the key reaches k3s's environment"
+        argv = (base / "argv").read_text().splitlines()
+        assert argv[1:5] == ["etcd-snapshot", "save", "--name", "s3-check"] and "--etcd-s3" in argv, argv
+        cmdlines = (base / "cmdlines").read_text()
+        assert cmdlines.count("\n") >= 3, cmdlines
+        for value in (ETCD_KEY_ID, ETCD_SECRET):
+            assert value not in "\n".join(argv) and value not in cmdlines, "no command line holds the key"
 
 
 def test_pod_network():
@@ -374,6 +454,9 @@ def test_make_guards():
         assert "k3s_files_only" not in calls(), "a normal run starts and checks k3s"
         make("k3s-cluster-configure", "K3S_CLUSTER_CONFIGURE_APPROVED=yes", "K3S_CLUSTER_FILES_ONLY=yes", env={"K3S_TOKEN": TOKEN})
         assert calls().rstrip().endswith("-e k3s_files_only=true")
+        assert "k3s_etcd_s3_switch_approved" not in calls(), "the etcd-s3 switch is approved on its own only"
+        make("k3s-cluster-configure", "K3S_CLUSTER_CONFIGURE_APPROVED=yes", "K3S_ETCD_S3_SWITCH_APPROVED=yes", env={"K3S_TOKEN": TOKEN})
+        assert re.search(r"configure-k3s.yml --diff +-e k3s_etcd_s3_switch_approved=true$", calls().rstrip()), calls()
 
         # The etcd snapshot check (#723): approval, exactly one server, the key in the environment; then one limited run.
         (base / "calls.log").unlink()

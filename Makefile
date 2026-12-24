@@ -1470,6 +1470,8 @@ k3s-cluster-hostkeys:
 #   scripts/secrets.py run /k3s -- make k3s-cluster-configure K3S_CLUSTER_CONFIGURE_APPROVED=yes
 # K3S_CLUSTER_FILES_ONLY=yes writes the files without starting, restarting or waiting for k3s: for a change every
 # server must take at the same moment (the pod network), on servers the operator stopped and then reboots.
+# K3S_ETCD_S3_SWITCH_APPROVED=yes approves the run that switches the etcd snapshot copy to Garage on or off (k3s_etcd_s3,
+# #723): that run restarts every server in turn, and the role refuses it without this approval.
 k3s-cluster-configure:
 	@test "$(K3S_CLUSTER_CONFIGURE_APPROVED)" = yes || (echo "Approve configuration of the k3s nodes with K3S_CLUSTER_CONFIGURE_APPROVED=yes" >&2; exit 1)
 	@test -n "$${K3S_TOKEN:-}" || { echo "Set K3S_TOKEN in the environment (store path /k3s)" >&2; exit 1; }
@@ -1477,7 +1479,7 @@ k3s-cluster-configure:
 	@$(COLLECTIONS_STEP) # the verified doku.infra release, reinstalled from its checked file
 	@set -euo pipefail; umask 077; inventory="$(CURDIR)/.local/k3s-inventory.json"; mkdir -p "$(CURDIR)/.local"; \
 	$(TOFU) -chdir=$(K3S_CLUSTER_DIR) output -json ansible_inventory > "$$inventory"; \
-	ANSIBLE_HOST_KEY_CHECKING=True $(ANSIBLE) -i "$$inventory" ansible/playbooks/configure-k3s.yml --diff $(if $(filter yes,$(K3S_CLUSTER_FILES_ONLY)),-e k3s_files_only=true)
+	ANSIBLE_HOST_KEY_CHECKING=True $(ANSIBLE) -i "$$inventory" ansible/playbooks/configure-k3s.yml --diff $(if $(filter yes,$(K3S_CLUSTER_FILES_ONLY)),-e k3s_files_only=true) $(if $(filter yes,$(K3S_ETCD_S3_SWITCH_APPROVED)),-e k3s_etcd_s3_switch_approved=true)
 
 # Non-disruptive check of the etcd snapshots' copy to Garage (#723): one on-demand snapshot from ONE server to the
 # bucket k3s-etcd-snapshots, the S3 options on the command line only (no configuration change, no restart), then that
@@ -1487,7 +1489,7 @@ k3s-cluster-configure:
 k3s-etcd-snapshot-s3-check:
 	@test "$(K3S_ETCD_S3_CHECK_APPROVED)" = yes || (echo "Approve one on-demand etcd snapshot to Garage with K3S_ETCD_S3_CHECK_APPROVED=yes" >&2; exit 1)
 	@[[ "$(K3S_ETCD_S3_SERVER)" =~ ^k3s-server-[0-9]{2}$$ ]] || { echo "Set K3S_ETCD_S3_SERVER to one k3s server, e.g. k3s-server-01" >&2; exit 1; }
-	@test -n "$${K3S_ETCD_SNAPSHOTS_ACCESS_KEY_ID:-}" && test -n "$${K3S_ETCD_SNAPSHOTS_SECRET_ACCESS_KEY:-}" || { echo "Set K3S_ETCD_SNAPSHOTS_ACCESS_KEY_ID and K3S_ETCD_SNAPSHOTS_SECRET_ACCESS_KEY in the environment (store path /k3s; make garage-buckets-apply creates them)" >&2; exit 1; }
+	@test -n "$${K3S_ETCD_SNAPSHOTS_ACCESS_KEY_ID:-}" && test -n "$${K3S_ETCD_SNAPSHOTS_SECRET_ACCESS_KEY:-}" || { echo "Set K3S_ETCD_SNAPSHOTS_ACCESS_KEY_ID and K3S_ETCD_SNAPSHOTS_SECRET_ACCESS_KEY in the environment (store path /k3s, written by make garage-buckets-apply once the bucket and key are declared at the rollout)" >&2; exit 1; }
 	@if [ ! -x "$(ANSIBLE)" ]; then $(MAKE) setup-controller; fi
 	@set -euo pipefail; umask 077; inventory="$(CURDIR)/.local/k3s-inventory.json"; mkdir -p "$(CURDIR)/.local"; \
 	$(TOFU) -chdir=$(K3S_CLUSTER_DIR) output -json ansible_inventory > "$$inventory"; \

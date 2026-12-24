@@ -292,10 +292,14 @@ def etcd_snapshots(text):
     copies; the switch is off, the metrics are held, and the rules fire only as meant."""
     section = text.split("## k3s etcd snapshots in Garage\n", 1)[1].split("\n## ", 1)[0]
     for needed in ("`k3s-etcd-snapshots`", "### Restore from the `backup-pool` copy alone", "--etcd-s3=false",
-                   "`make k3s-etcd-snapshot-s3-check`", "### Rollout", "**Rollback.**", "every server, one at a time"):
+                   "`make k3s-etcd-snapshot-s3-check`", "### Rollout", "**Rollback.**", "every server, one at a time",
+                   "decision work package", "K3S_ETCD_S3_SWITCH_APPROVED=yes", "snapshot-storage-node=s3"):
         assert needed in section, f"the etcd snapshot design names {needed}"
+    # Declared only at the rollout, after the operator's decision on the new bucket and key (#723 review): until then a
+    # declared bucket would break make garage-restore-exercise and ride along with any other garage-buckets-apply.
     buckets = yaml.safe_load((ROOT / "services/garage/buckets.yaml").read_text())
-    assert buckets["buckets"]["k3s-etcd-snapshots"]["grants"] == {"k3s-etcd-snapshots": ["read", "write"]}
+    assert "k3s-etcd-snapshots" not in buckets["buckets"] and "k3s-etcd-snapshots" not in buckets["keys"], \
+        "the bucket and key wait for the operator's decision"
     # The bucket's data is inside what garage-to-backup-pool copies: Garage's data path on fast-pool/garage, replicated
     # recursively to a dataset on backup-pool.
     app = yaml.safe_load((ROOT / "services/truenas/apps/garage.yaml").read_text())
@@ -345,20 +349,24 @@ def etcd_snapshots(text):
     day = 86400
     now = 10 * day
 
-    def snapshot(node, taken, bucket="", name="etcd-snapshot"):
-        labels = {"__name__": names[0], "node": node, "snapshot": f"{name}-{node}-{taken}"}
+    # The series as k3s v1.35.8 records them: snapshot "<name>-<server>-<unix time>" (pkg/etcd/snapshot.go); node the
+    # server for a local copy; for one in the bucket the uploading server, or "s3" when the object lacks k3s's
+    # node-name metadata or the client failed (pkg/etcd/s3/s3.go, snapshot/types.go). The rules must hold for both.
+    def snapshot(server, taken, bucket="", name="etcd-snapshot", node=None):
+        labels = {"__name__": names[0], "node": node or server, "snapshot": f"{name}-{server}-{taken}"}
         if bucket:
             labels["bucket"] = bucket
         return obs.series_of(now - 2 * day, now, labels, value=float(taken), step=300)
 
     nodes = ("k3s-server-01", "k3s-server-02", "k3s-server-03")
     local = [snapshot(n, now - 3 * 3600) for n in nodes]
-    uploaded = [snapshot(n, now - 3 * 3600, "k3s-etcd-snapshots") for n in nodes]
+    uploaded = [snapshot(n, now - 3 * 3600, "k3s-etcd-snapshots", node="s3") for n in nodes]
+    uploaded_named = [snapshot(n, now - 3 * 3600, "k3s-etcd-snapshots") for n in nodes]
 
     def fires(alert, series):
-        return {dict(k).get("node") for k in obs.firing(rules[alert], series, now)}
+        return {dict(k).get("server") for k in obs.firing(rules[alert], series, now)}
 
-    for case, series in (("before the rollout", local), ("after it", local + uploaded),
+    for case, series in (("before the rollout", local), ("after it", local + uploaded), ("after it, node named", local + uploaded_named),
                          ("an on-demand check only", local + [snapshot("k3s-server-01", now - 3600, "k3s-etcd-snapshots", "s3-check")])):
         assert all(not fires(a, series) for a in rules), case
     stale = [snapshot(n, now - 20 * 3600, "k3s-etcd-snapshots") for n in nodes]
@@ -367,10 +375,13 @@ def etcd_snapshots(text):
     check = snapshot("k3s-server-01", now - 3600, "k3s-etcd-snapshots", "s3-check")
     assert fires("K3sEtcdSnapshotS3Stale", local + stale + [check]) == {None}, "an on-demand check hides no missed schedule"
     assert fires("K3sEtcdSnapshotS3ServerMissing", local + uploaded[:1] + uploaded[2:]) == {"k3s-server-02"}
+    assert fires("K3sEtcdSnapshotS3ServerMissing", local + uploaded_named[1:]) == {"k3s-server-01"}
+    assert fires("K3sEtcdSnapshotS3ServerMissing", local + uploaded[:2] + uploaded_named[2:]) == set(), "both shapes at once"
     assert not fires("K3sEtcdSnapshotS3Stale", local + uploaded[:1] + uploaded[2:])
-    error = obs.series_of(now - 2 * day, now, {"__name__": names[1], "node": "k3s-server-03", "snapshot": "x"},
+    error = obs.series_of(now - 2 * day, now, {"__name__": names[1], "node": "s3", "bucket": "k3s-etcd-snapshots",
+                                               "snapshot": f"etcd-snapshot-k3s-server-03-{now - 3600}"},
                           value=float(now - 3600), step=300)
-    assert fires("K3sEtcdSnapshotFailed", local + uploaded + [error]) == {"k3s-server-03"}
+    assert fires("K3sEtcdSnapshotFailed", local + uploaded + [error]) == {"k3s-server-03"}, "the server, not s3"
     old_error = (error[0], [(t, float(now - 3 * day)) for t, _ in error[1]])
     assert not fires("K3sEtcdSnapshotFailed", local + uploaded + [old_error])
     # Uploads seen, then gone: the metrics' absence is reported; never seen (before the rollout) is not.

@@ -46,10 +46,6 @@ keys:
   #   doku-pg-backup-read   the restore drill and a restore onto new members' copy: read
   doku-pg-backup: {store: /postgresql}
   doku-pg-backup-read: {store: /postgresql}
-  # k3s's etcd snapshots (#723, docs/architecture/backup-and-recovery.md#k3s-etcd-snapshots-in-garage): one key, read
-  # and write on its bucket (write includes delete: each server prunes the bucket to its retention). Store path /k3s,
-  # a bootstrap path of the recovery bundle beside the cluster token, so restoring the cluster never needs Phase.
-  k3s-etcd-snapshots: {store: /k3s}
 
 buckets:
   garage-selftest-a:
@@ -91,10 +87,3 @@ buckets:
       doku-pg-backup-read: [read]
     quota:
       max_size: 42949672960
-  # k3s (#723): each server's scheduled etcd snapshot, every 12 hours, under the folder doku-lab; the servers keep 42
-  # (k3s_etcd_s3_retention: 3 servers x 2 a day x 7 days, about 30 MiB each: some 1.3 GiB). No quota: the quotas
-  # already add up to the bound tests/garage.py allows (80 of 120 GiB, docs/guides/garage.md "Quotas"), so a cap here
-  # means lowering another first or raising the bound, a decision of its own; the retention is what bounds it.
-  k3s-etcd-snapshots:
-    grants:
-      k3s-etcd-snapshots: [read, write]
