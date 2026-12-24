@@ -13,6 +13,7 @@ import os
 import re
 import shutil
 import subprocess
+import tempfile
 from pathlib import Path
 
 import yaml
@@ -252,20 +253,39 @@ def repository_config():
     # handoff records it). A fact of this test, not read from the handoff's prose.
     deleted_groups = {"monitoring", "windmill"}
     assert hosts_of({"hosts": ["monitoring", "windmill"]}) == deleted_groups == hosts_of({"hosts": "monitoring:windmill"})
-    recipes = [line for path in [ROOT / "Makefile", *sorted(ROOT.glob("services/*/*.mk"))]
-               for line in path.read_text().splitlines() if not line.lstrip().startswith("#")]
-    undeployed = []
-    for compose in sorted(ROOT.glob("services/*/compose.yml")):
-        relative, directory = compose.relative_to(ROOT).as_posix(), f"services/{compose.parent.name}/"
-        playbooks = [p for p in sorted(ROOT.glob("ansible/**/*.yml")) if directory in p.read_text()]
-        groups = set()
-        for playbook in playbooks:
-            plays = yaml.safe_load(playbook.read_text())
-            assert isinstance(plays, list) and all("hosts" in play for play in plays), \
-                f"{playbook.relative_to(ROOT)} names {directory} and is not a playbook: follow it to its playbook"
-            groups |= {group for play in plays for group in hosts_of(play)}
-        if not any(relative in line for line in recipes) and groups <= deleted_groups:
-            undeployed.append(relative)
+
+    def undeployed_compose(root):
+        recipes = [line for path in [root / "Makefile", *sorted(root.glob("services/*/*.mk"))] if path.exists()
+                   for line in path.read_text().splitlines() if not line.lstrip().startswith("#")]
+        found = []
+        for compose in sorted(root.glob("services/*/compose.yml")):
+            relative, directory = compose.relative_to(root).as_posix(), f"services/{compose.parent.name}/"
+            playbooks = [p for p in sorted(root.glob("ansible/**/*.yml")) if directory in p.read_text()]
+            groups = set()
+            for playbook in playbooks:
+                plays = yaml.safe_load(playbook.read_text())
+                assert isinstance(plays, list) and all("hosts" in play for play in plays), \
+                    f"{playbook.relative_to(root)} names {directory} and is not a playbook: follow it to its playbook"
+                groups |= {group for play in plays for group in hosts_of(play)}
+            if not any(relative in line for line in recipes) and groups <= deleted_groups:
+                found.append(relative)
+        return found
+
+    # canary (#826 review): with no such file left in the repository, the detection must still find one in a fixture,
+    # so a detection that finds nothing cannot pass silently; a Compose file with a live deployer is not found
+    with tempfile.TemporaryDirectory(prefix="renovate-test-") as directory:
+        fixture = Path(directory)
+        for name, group in (("gone", "monitoring"), ("live", "k3s_cluster")):
+            (fixture / "services" / name).mkdir(parents=True)
+            (fixture / "services" / name / "compose.yml").write_text("services: {}\n")
+            (fixture / "ansible/playbooks").mkdir(parents=True, exist_ok=True)
+            (fixture / "ansible/playbooks" / f"deploy-{name}.yml").write_text(
+                f"- hosts: {group}\n  tasks:\n    - copy: {{src: services/{name}/, dest: /opt/{name}/}}\n")
+        (fixture / "services/recipe").mkdir()
+        (fixture / "services/recipe/compose.yml").write_text("services: {}\n")
+        (fixture / "Makefile").write_text("recipe:\n\tdocker compose -f services/recipe/compose.yml up -d\n")
+        assert undeployed_compose(fixture) == ["services/gone/compose.yml"], undeployed_compose(fixture)
+    undeployed = undeployed_compose(ROOT)
     # services/monitoring (VM 208) was the last such file, retired with its playbooks by #826: the rule exists exactly
     # while a Compose file is left that nothing deploys.
     if undeployed:

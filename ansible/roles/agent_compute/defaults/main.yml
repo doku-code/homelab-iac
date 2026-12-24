@@ -63,7 +63,7 @@ agent_compute_apt:
   - ripgrep
   - tmux
   - tree
-  # Local containers: compose-config checks and local tests (docker-compose -f … config)
+  # Local containers: local tests and `docker compose config` checks of Compose files
   - docker.io
   - docker-compose-v2
 

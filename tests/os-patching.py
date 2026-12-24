@@ -238,9 +238,13 @@ def test_default_inventory_reaches_no_host():
 
     found = sorted(hosts(yaml.safe_load((INVENTORIES / "homelab.yml").read_text())))
     assert not found, f"homelab.yml (the default inventory) lists hosts {found}: a guest's own inventory, not this file"
-    playbooks = ROOT / "ansible/playbooks"
-    assert not [p.name for p in playbooks.glob("*monitoring*.yml")], "the playbooks of the deleted VM 208 came back"
-    assert not (ROOT / "services/monitoring").exists()
+    # the tracked files only (an ignored leftover in a working tree is not the repository); the three retired names
+    # only (a future playbook for another monitoring service is not forbidden)
+    tracked = set(subprocess.run(["git", "-C", str(ROOT), "ls-files", "ansible/playbooks", "services/monitoring"],
+                                 capture_output=True, text=True, check=True).stdout.split())
+    retired = {f"ansible/playbooks/{name}-monitoring.yml" for name in ("bootstrap", "deploy", "destroy")}
+    assert not tracked & retired, f"the playbooks of the deleted VM 208 came back: {sorted(tracked & retired)}"
+    assert not [f for f in tracked if f.startswith("services/monitoring/")], "the Compose stack of VM 208 came back"
 
 
 def test_guide_table_current():
