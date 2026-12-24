@@ -15,7 +15,7 @@ dateCreated: '2026-12-22T00:00:00.000Z'
 
 # Forgejo backup
 
-> **ID:** GUIDE-forgejo-backup · **Type:** guide · **Status:** current · **Updated:** 2026-12-24 · **Source:** Homelab/homelab-iac · commit [2090ec758b8c](https://git.doku-lab.net/Homelab/homelab-iac/src/commit/2090ec758b8cb8d7a7a8d08e4f496409a6fb730e/docs/guides/forgejo-backup.md) · `docs/guides/forgejo-backup.md` · [on main](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/docs/guides/forgejo-backup.md)
+> **ID:** GUIDE-forgejo-backup · **Type:** guide · **Status:** current · **Updated:** 2026-12-24 · **Source:** Homelab/homelab-iac · commit [1a447807bbdd](https://git.doku-lab.net/Homelab/homelab-iac/src/commit/1a447807bbdd580848d1756acac609e026156aaf/docs/guides/forgejo-backup.md) · `docs/guides/forgejo-backup.md` · [on main](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/docs/guides/forgejo-backup.md)
 >
 > **Related:** [Backup and recovery](/docs/architecture/backup-and-recovery) · [Garage](/docs/guides/garage) · [TrueNAS: metrics, alerts, apps and storage as files](/docs/guides/truenas-metrics-alerts-and-apps-as-files) · [TrueNAS 25.10 periodic snapshot and replication tasks](/docs/reference/external/truenas-25-10-periodic-snapshot-and-replication-tasks) · [TASK-073 — Forgejo's database moves from the TrueNAS app's bundled PostgreSQL to the shared cluster](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/tasks/TASK-073-forgejo-s-database-moves-from-the-truenas-app-s-bundled-post.md) · [TASK-070 — Backup and recovery integration: PostgreSQL, Plane, Forgejo, Phase, Authentik, Vaultwarden, NetBox, state](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/tasks/TASK-070-backup-and-recovery-integration-postgresql-plane-forgejo-pha.md)
 
@@ -216,7 +216,9 @@ without the comparison is never recorded as a full pass.
    - The repositories' clone is listed as that owner, as Forgejo reads it. The shares map no user, so the NAS squashes
      uid and gid 0: root on the VM is nobody to it, and group 0 opens nothing. Only an ACL entry of the copy for uid
      568 opens the root-owned 0770 root. Without one, the exercise stops with "the files' owner … cannot enter the
-     repositories' clone", before Forgejo starts. Nothing on the replicas is changed for it.
+     repositories' clone", before Forgejo starts. Nothing on the replicas is changed for it. Every command run as
+     that owner starts in `/`: the task's default working directory, the connecting account's home, is closed to it,
+     and `find` failing to return there read as a refusal in the fourth run.
    - Forgejo starts from the clones as the files' owner. Environment overrides point the database, cache, sessions,
      queues, indexers and storage at the throwaway stack, and turn off mail, cron, mirrors, Actions and SSH.
    - The overrides are written into the clone's `app.ini` only.
