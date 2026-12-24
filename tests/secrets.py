@@ -1,8 +1,9 @@
 #!/usr/bin/env python3
-"""Offline tests for scripts/secrets.py: explicit store, run, migration with digest verification, recovery bundle.
+"""Offline tests for scripts/secrets.py: explicit store, run, set, recovery bundle; the removed Infisical store refused.
 
-Fake `infisical` and `phase` commands serve synthetic values from files; `age` is the real tool with a
-throw-away key. Nothing reaches a real store.
+A fake `phase` command serves synthetic values from a file; a fake `infisical` only records that it was started (it
+must never be: the store was removed in #825); `age` is the real tool with a throw-away key. Nothing reaches a real
+store.
 """
 import importlib.util
 import json
@@ -25,29 +26,16 @@ SOURCE = {
     "/pve-management": {"PROXMOX_VE_API_TOKEN": "tofu@pve!mgmt=00000000-0000-0000-0000-000000000000"},
 }
 
+# Started by nothing: the Infisical store and its commands are gone (#825). It records any call and fails.
 FAKE_INFISICAL = r'''#!/usr/bin/env python3
-import json, os, sys
-data = json.load(open(os.environ["FAKE_SOURCE"]))
-args = sys.argv[1:]
-path = args[args.index("--path") + 1]
-if args[:3] == ["secrets", "folders", "create"]:
-    sys.exit(0)
-elif args[:2] == ["secrets", "set"]:
-    for line in open(args[args.index("--file") + 1]).read().splitlines():
-        key, raw = line.split("=", 1)
-        data.setdefault(path, {})[key] = raw[1:-1]
-    json.dump(data, open(os.environ["FAKE_SOURCE"], "w"))
-elif args[:3] == ["secrets", "folders", "get"]:
-    names = sorted({p.split("/")[1] for p in data if p != "/"}) if path == "/" else []
-    print(json.dumps([{"folderName": n, "folderPath": "/", "folderId": n} for n in names]))
-elif args[0] == "secrets":
-    print(json.dumps([{"secretKey": k, "secretValue": v} for k, v in data.get(path, {}).items()]))
-else:
-    sys.exit(3)
+import os, sys
+open(os.environ["FAKE_CALLS"], "a").write("infisical " + " ".join(sys.argv[1:]) + "\n")
+sys.exit(3)
 '''
 
 FAKE_PHASE = r'''#!/usr/bin/env python3
 import json, os, sys
+open(os.environ["FAKE_CALLS"], "a").write("phase " + " ".join(sys.argv[1:2]) + "\n")
 store_file = os.environ["FAKE_TARGET"]
 store = json.load(open(store_file)) if os.path.exists(store_file) else {}
 args = sys.argv[1:]
@@ -87,12 +75,12 @@ def main():
         for name, body in (("infisical", FAKE_INFISICAL), ("phase", FAKE_PHASE)):
             (fake / name).write_text(body)
             (fake / name).chmod(0o755)
-        (base / "source.json").write_text(json.dumps(SOURCE))
+        (base / "target.json").write_text(json.dumps(SOURCE))
         subprocess.run(["age-keygen", "-o", str(base / "identity.txt")], check=True, capture_output=True)
         public = subprocess.run(["age-keygen", "-y", str(base / "identity.txt")], check=True, capture_output=True, text=True).stdout
         (base / "recipients.txt").write_text(public)
         env = {"PATH": f"{fake}:{os.path.dirname(sys.executable)}:/usr/bin:/bin", "HOME": str(base),
-               "FAKE_SOURCE": str(base / "source.json"), "FAKE_TARGET": str(base / "target.json"),
+               "FAKE_CALLS": str(base / "calls.log"), "FAKE_TARGET": str(base / "target.json"),
                "SECRETS_RECOVERY_BUNDLE": str(base / "bundle.age")}
 
         def run(*args, store=None, extra=None):
@@ -105,48 +93,51 @@ def main():
             return any(v in result.stdout + result.stderr for v in secrets)
 
         show = [sys.executable, "-c", "import os; print(len(os.environ['K3S_TOKEN']), 'PROXMOX_VE_API_TOKEN' in os.environ)"]
+        def started():
+            calls = base / "calls.log"
+            text = calls.read_text() if calls.exists() else ""
+            calls.unlink(missing_ok=True)
+            return text
+
         # No store selected: refused (the repository's .local/secret-store may exist, so force an invalid one).
         refused = run("run", "/k3s", "--", *show, store="vault")
         assert refused.returncode == 2 and "no default, no fallback" in refused.stderr
-        assert run("run", "../etc", "--", *show, store="infisical").returncode == 2
-        assert run("run", "/k3s", store="infisical").returncode == 2, "a command is required"
-        ok = run("run", "/k3s", "/pve-management", "--", *show, store="infisical")
+        assert run("run", "../etc", "--", *show, store="phase").returncode == 2
+        assert run("run", "/k3s", store="phase").returncode == 2, "a command is required"
+        assert started() == ""
+        ok = run("run", "/k3s", "/pve-management", "--", *show, store="phase")
         assert ok.returncode == 0 and ok.stdout.strip() == "30 True", ok.stderr
-        assert run("run", "/nothing", "--", *show, store="infisical").returncode == 2, "an empty path is an error"
+        assert run("run", "/nothing", "--", *show, store="phase").returncode == 2, "an empty path is an error"
 
         # set: values come from standard input, are read back and compared, and are never echoed.
         def put(store, text):
             return subprocess.run([sys.executable, str(SCRIPT), "set", "/headlamp"], input=text, capture_output=True,
                                   text=True, env={**env, "SECRET_STORE": store})
 
-        stored = put("infisical", "HEADLAMP_ADMIN_TOKEN=synthetic-headlamp-value\n")
-        assert stored.returncode == 0 and "stored HEADLAMP_ADMIN_TOKEN" in stored.stdout, stored.stderr
-        assert "synthetic-headlamp-value" not in stored.stdout + stored.stderr
-        assert put("infisical", "lower=x\n").returncode == 2 and put("recovery", "A=b\n").returncode == 2
-        SOURCE["/headlamp"] = {"HEADLAMP_ADMIN_TOKEN": "synthetic-headlamp-value"}
-
+        assert put("phase", "lower=x\n").returncode == 2 and put("recovery", "A=b\n").returncode == 2
         # Phase refuses to import a key that exists: the first write creates it, the second updates it.
         for value in ("synthetic-phase-first", "synthetic-phase-second"):
             written = put("phase", f"ROTATED_TOKEN={value}\n")
             assert written.returncode == 0 and "stored ROTATED_TOKEN" in written.stdout, written.stderr
             assert value not in written.stdout + written.stderr
         assert json.loads((base / "target.json").read_text())["/headlamp"] == {"ROTATED_TOKEN": "synthetic-phase-second"}
-        (base / "target.json").unlink()
-
-        inventory = run("inventory", store="infisical")
-        assert "/postgresql  2  MULTI, PG_SUPERUSER_PASSWORD" in inventory.stdout and not leaks(inventory)
-
-        dry = run("migrate", "--dry-run", store="infisical")
-        assert dry.returncode == 0 and not (base / "target.json").exists() and "/phase  2 keys  (dry run)" in dry.stdout
-        # A value changed in transit is detected by digest, named by key, and fails the migration.
-        bad = run("migrate", store="infisical", extra={"FAKE_MANGLE": "K3S_TOKEN"})
-        assert bad.returncode == 2 and "different: K3S_TOKEN" in bad.stdout and not leaks(bad)
-        good = run("migrate", store="infisical")
-        assert good.returncode == 0 and "MISMATCH" not in good.stdout and not leaks(good), good.stdout + good.stderr
-        assert json.loads((base / "target.json").read_text()) == SOURCE, "quotes, dollars and newlines survive"
-        assert run("verify", store="infisical").returncode == 0
-        from_phase = run("run", "/k3s", "/pve-management", "--", *show, store="phase")
-        assert from_phase.returncode == 0 and from_phase.stdout.strip() == "30 True", from_phase.stderr
+        # New keys go through `phase secrets import` and its dotenv quoting: single and double quotes, dollars and
+        # backslashes survive the write, in both quoting forms (#825 review 1: the cover the migrate case gave).
+        tricky = {"QUOTED_VALUE": "synthetic with 'quote', \"double\", $dollar and \\back",
+                  "PLAIN_DOLLAR": "synthetic $dollar and \"double\" only"}
+        quoted = subprocess.run([sys.executable, str(SCRIPT), "set", "/quoting"], capture_output=True, text=True,
+                                input="".join(f"{k}={v}\n" for k, v in tricky.items()), env={**env, "SECRET_STORE": "phase"})
+        assert quoted.returncode == 0 and "stored PLAIN_DOLLAR, QUOTED_VALUE" in quoted.stdout, quoted.stderr
+        assert not any(v in quoted.stdout + quoted.stderr for v in tricky.values())
+        assert json.loads((base / "target.json").read_text())["/quoting"] == tricky, "quotes, dollars and backslashes survive"
+        # A value the store keeps differently is refused when read back: exit 2, the key named, the value never shown.
+        mangled = subprocess.run([sys.executable, str(SCRIPT), "set", "/quoting"], capture_output=True, text=True,
+                                 input="MANGLED_VALUE=synthetic-mangled-value\n",
+                                 env={**env, "SECRET_STORE": "phase", "FAKE_MANGLE": "MANGLED_VALUE"})
+        assert mangled.returncode == 2 and "stored value differs for MANGLED_VALUE" in mangled.stderr, mangled
+        assert "synthetic-mangled-value" not in mangled.stdout + mangled.stderr and "stored MANGLED" not in mangled.stdout
+        assert "infisical" not in started()
+        (base / "target.json").write_text(json.dumps(SOURCE))
 
         # Recovery bundle: bootstrap paths only, encrypted to the operator's recipients, opened only with the identity.
         assert run("recovery-export", store="phase").returncode == 2, "recipients are required"
@@ -165,13 +156,46 @@ def main():
         before = (base / "bundle.age").read_bytes()
         partial = run("recovery-export", store="phase", extra={"AGE_RECIPIENTS_FILE": str(base / "recipients.txt")})
         assert partial.returncode == 2 and (base / "bundle.age").read_bytes() == before
-    print("PASS: explicit store, run from infisical/phase/recovery, migration verified by digest, "
-          "age recovery bundle, no value printed")
+    print("PASS: explicit store, run from phase/recovery, set read back (quotes and dollars survive, a differing value "
+          "refused), age recovery bundle, no value printed")
+
+
+def removed():
+    """The removed Infisical store and its three commands (#825), refused with exit 2 before anything is started.
+    Needs no age, so it runs whether or not the end-to-end part can (review 1)."""
+    with tempfile.TemporaryDirectory(prefix="secrets-removed-") as directory:
+        base = Path(directory)
+        (base / "bin").mkdir()
+        for name, body in (("infisical", FAKE_INFISICAL), ("phase", FAKE_PHASE)):
+            (base / "bin" / name).write_text(body)
+            (base / "bin" / name).chmod(0o755)
+        (base / "recipients.txt").write_text("synthetic recipients file\n")  # recovery-export checks it exists first
+        calls = base / "calls.log"
+        env = {"PATH": f"{base / 'bin'}:{os.path.dirname(sys.executable)}:/usr/bin:/bin", "HOME": str(base),
+               "FAKE_CALLS": str(calls), "FAKE_TARGET": str(base / "target.json"),
+               "SECRETS_RECOVERY_BUNDLE": str(base / "bundle.age"), "AGE_RECIPIENTS_FILE": str(base / "recipients.txt")}
+
+        def run(args, store, stdin=None):
+            done = subprocess.run([sys.executable, str(SCRIPT), *args], input=stdin, capture_output=True, text=True,
+                                  env={**env, "SECRET_STORE": store})
+            assert not calls.exists(), (args, store, "nothing is started", calls.read_text())
+            return done
+
+        # The removed store: an unknown store for every command.
+        for args, stdin in ((("run", "/k3s", "--", "true"), None), (("set", "/headlamp"), "A=b\n"), (("recovery-export",), None)):
+            gone = run(args, "infisical", stdin)
+            assert gone.returncode == 2 and "one of: phase, recovery (no default, no fallback)" in gone.stderr, (args, gone)
+        # Its three commands: the usage error, whatever the store.
+        for command in ("inventory", "migrate", "verify"):
+            for store in ("phase", "infisical"):
+                gone = run((command, *(["--dry-run"] if command == "migrate" else [])), store)
+                assert gone.returncode == 2 and "usage: secrets.py run | set | recovery-export" in gone.stderr, (command, gone)
 
 
 def delegation():
-    """Phase and the recovery bundle go through the pinned package with the homelab configuration; Infisical does
-    not (the package has no Infisical store). The package functions are replaced by recorders: nothing runs."""
+    """Phase and the recovery bundle go through the pinned package with the homelab configuration; the removed
+    Infisical store is refused before the package is called (#825). The package functions are replaced by recorders:
+    nothing runs."""
     # The operator's shell may export these; the assertions below are about the script's own defaults.
     shell = {name: os.environ.pop(name) for name in ("PHASE_APP", "PHASE_ENV", "PHASE_HOST", "SECRETS_RECOVERY_BUNDLE")
              if name in os.environ}
@@ -252,18 +276,19 @@ def delegation():
         assert [c[0] for c in calls] == ["recovery_export"] and calls[0][2]["store"] == "phase"
         assert calls[0][2]["config"].age_recipients == Path(recipients.name)
 
-        # Infisical stays local: none of the package's store functions is called.
-        script.infisical_read = lambda path: {"K3S_TOKEN": "synthetic"}
-        assert run("infisical", script.cmd_run, "/k3s", "--", "true") == ("exec", ["true"], "synthetic")
-        assert calls == []
-        # Loader and interpreter variables are refused from Infisical too, before anything runs.
-        script.infisical_read = lambda path: {"LD_PRELOAD": "synthetic"}
-        assert run("infisical", script.cmd_run, "/k3s", "--", "true") == 2
-        # An Infisical folder that is not a valid Phase path stops migrate before any write, and verify too.
-        script.infisical_folders = lambda path="/": ["/apps", "/My_App"]
-        script.infisical_read = lambda path: {"KEY": "synthetic"}
-        assert run("infisical", script.cmd_migrate) == 2 and calls == []
-        assert run("infisical", script.cmd_verify) == 2 and calls == []
+        # The Infisical store is gone (#825): refused as unknown by every command, before the package is called, and
+        # nothing of it is left in the script.
+        with tempfile.NamedTemporaryFile() as recipients:
+            for function, args in ((script.cmd_run, ("/k3s", "--", "true")), (script.cmd_set, ("/headlamp",)),
+                                   (script.cmd_recovery_export, ())):
+                sys.stdin = __import__("io").StringIO("A=b\n")
+                os.environ["AGE_RECIPIENTS_FILE"] = recipients.name
+                try:
+                    assert run("infisical", function, *args) == 2 and calls == [], function.__name__
+                finally:
+                    del os.environ["AGE_RECIPIENTS_FILE"]
+        assert script.STORES == ("phase", "recovery") and list(script.COMMANDS) == ["run", "set", "recovery-export"]
+        assert not [name for name in vars(script) if "infisical" in name.lower()], "no Infisical code left"
     finally:
         for name, function in saved.items():
             setattr(doku_secrets, name, function)
@@ -287,15 +312,27 @@ def cli_settings():
 
 
 def private_names():
-    """The script uses doku-secrets' exported names only, apart from dotenv_line and write_bundle, which 0.1.0 keeps in
-    its stores module and 0.1.1 exports (TASK-109, audit A1-07): it loads with either."""
+    """The script uses doku-secrets' exported names only (TASK-109, audit A1-07; #825 removed the last private import,
+    which only the Infisical store needed): no import of a doku_secrets submodule in any form, every name imported from
+    the package and every attribute read from it in __all__."""
     import ast
     import doku_secrets
-    import doku_secrets.stores
+
+    def submodules(tree):
+        return sorted({node.module for node in ast.walk(tree) if isinstance(node, ast.ImportFrom)
+                       and node.module and node.module.startswith("doku_secrets.")}
+                      | {alias.name for node in ast.walk(tree) if isinstance(node, ast.Import)
+                         for alias in node.names if alias.name.startswith("doku_secrets.")})
+
     tree = ast.parse(SCRIPT.read_text())
-    private = sorted({(node.module, alias.name) for node in ast.walk(tree) if isinstance(node, ast.ImportFrom)
-                      and node.module and node.module.startswith("doku_secrets.") for alias in node.names})
-    assert private == [("doku_secrets.stores", "dotenv_line"), ("doku_secrets.stores", "write_bundle")], private
+    assert submodules(tree) == [], submodules(tree)
+    # The guard itself: a submodule import, in either form, anywhere in the file, is found.
+    for text in ("from doku_secrets.stores import dotenv_line\n", "import doku_secrets.stores\n",
+                 "try:\n    pass\nexcept ImportError:\n    from doku_secrets.stores import write_bundle\n"):
+        assert submodules(ast.parse(text)) == ["doku_secrets.stores"], text
+    imported = {alias.name for node in ast.walk(tree) if isinstance(node, ast.ImportFrom)
+                and node.module == "doku_secrets" for alias in node.names}
+    assert imported == {"check_path"} and imported <= set(doku_secrets.__all__), sorted(imported)
     used = {node.attr for node in ast.walk(tree) if isinstance(node, ast.Attribute)
             and isinstance(node.value, ast.Name) and node.value.id == "doku_secrets"}
     assert used - {"__version__"} <= set(doku_secrets.__all__), sorted(used - set(doku_secrets.__all__))
@@ -306,30 +343,6 @@ def private_names():
         spec.loader.exec_module(module)
         return module
 
-    exported = {name: getattr(doku_secrets, name, None) for name in ("dotenv_line", "write_bundle")}
-    try:
-        for name in exported:  # 0.1.0: not exported
-            if hasattr(doku_secrets, name):
-                delattr(doku_secrets, name)
-        old = load("homelab_secrets_010")
-        assert old.dotenv_line is doku_secrets.stores.dotenv_line and old.write_bundle is doku_secrets.stores.write_bundle
-
-        def line(key, value):
-            return "0.1.1"
-
-        def bundle(*args):
-            return None
-
-        doku_secrets.dotenv_line, doku_secrets.write_bundle = line, bundle  # 0.1.1: exported
-        new = load("homelab_secrets_011")
-        assert new.dotenv_line is line and new.write_bundle is bundle
-    finally:
-        for name, value in exported.items():
-            if value is None:
-                if hasattr(doku_secrets, name):
-                    delattr(doku_secrets, name)
-            else:
-                setattr(doku_secrets, name, value)
     # The path check is resolved at import, under the same guard as the other names: a package without it stops the
     # script at once with the "not the pinned version" exit, not at the first path.
     saved = doku_secrets.check_path
@@ -342,11 +355,11 @@ def private_names():
         raise AssertionError("a doku-secrets without check_path is refused at import")
     finally:
         doku_secrets.check_path = saved
-    assert old.check_path is doku_secrets.check_path and old.InvalidPathError is doku_secrets.InvalidPathError
-    assert old.valid_path("/apps/grafana") and not old.valid_path("/My_App") and not old.valid_path("../etc")
-    assert old.check_paths(["/k3s", "/apps/x"]) == ["/k3s", "/apps/x"]
+    script = load("homelab_secrets_names")
+    assert script.check_path is doku_secrets.check_path
+    assert script.check_paths(["/k3s", "/apps/x"]) == ["/k3s", "/apps/x"]
     try:
-        old.check_paths(["/k3s", "/My_App"])
+        script.check_paths(["/k3s", "/My_App"])
     except doku_secrets.InvalidPathError as error:
         assert error.exit_code == 2 and "My_App" in str(error)
     else:
@@ -379,11 +392,13 @@ if __name__ == "__main__":
         main()
     else:  # the end-to-end part encrypts a real bundle; the delegation and name checks below need no age
         print("SKIPPED: the end-to-end store tests (age or age-keygen is not installed); run make phase-check where they are")
+    removed()
     with __import__("contextlib").redirect_stdout(__import__("io").StringIO()):  # the commands' own lines
         delegation()
     cli_settings()
     private_names()
     reexec()
-    print("PASS: Phase, run, set and recovery-export delegate to doku-secrets with the homelab configuration; "
-          "Infisical stays local and refuses loader keys and invalid folders; one bounded re-exec into the venv "
-          "(tests/doku-packages.py checks the pinned install)")
+    print("PASS: Phase, run, set and recovery-export delegate to doku-secrets with the homelab configuration, through "
+          "its exported names only; the removed Infisical store and its inventory, migrate and verify commands refused, "
+          "nothing started (#825); one "
+          "bounded re-exec into the venv (tests/doku-packages.py checks the pinned install)")

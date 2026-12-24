@@ -6,7 +6,7 @@ type: guide
 status: current
 importance: 3
 created: 2026-12-05
-updated: 2026-12-09
+updated: 2026-12-24
 tags: [guide, openproject, k3s, argocd, postgresql, garage, authentik, ldap]
 topics: [openproject, project-management, k3s, argocd, postgresql, garage, s3, secrets, backup, mcp, ldap, sign-in]
 source_paths: [services/openproject/values.yaml, services/authentik/blueprints/homelab-openproject.yaml, ansible/roles/authentik/templates/compose.yml.j2, services/openproject/access.yaml, services/argocd/apps/openproject.yaml, services/garage/buckets.yaml, ansible/vars/postgresql-apps.yml, ansible/roles/patroni_postgresql/tasks/apps.yml, scripts/garage-buckets.py, scripts/ensure-secrets.py, tests/openproject.py]
@@ -375,8 +375,9 @@ login attribute (`app/models/ldap_auth_source.rb`, line 57). So:
 2. **Authentik's secrets, first of the Authentik steps.** `make authentik-deploy` now refuses every Authentik deploy
    until both LDAP secrets exist, so this comes before any other Authentik change:
    `scripts/secrets.py run /postgresql /authentik -- make authentik-secrets AUTHENTIK_SECRETS_APPROVED=yes` generates
-   `LDAP_OPENPROJECT_BIND_PASSWORD` and `LDAP_OUTPOST_TOKEN` at `/authentik` (nothing existing is replaced). Check:
-   `scripts/secrets.py inventory` lists both names.
+   `LDAP_OPENPROJECT_BIND_PASSWORD` and `LDAP_OUTPOST_TOKEN` at `/authentik` (nothing existing is replaced). Check,
+   printing no value:
+   `scripts/secrets.py run /authentik -- sh -c 'test -n "$LDAP_OPENPROJECT_BIND_PASSWORD" && test -n "$LDAP_OUTPOST_TOKEN"' && echo both set`.
 3. **Authentik.** `scripts/secrets.py run /authentik /postgresql -- make authentik-deploy AUTHENTIK_DEPLOY_APPROVED=yes`
    (`AUTHENTIK_ANSIBLE_ARGS=--check` first shows the firewall, Compose and template diffs; the two environment files
    are not shown; on a VM without the key pair the check reports its generation and skips the two tasks that need it).
