@@ -183,6 +183,12 @@ without the comparison is never recorded as a full pass.
      clone otherwise inherits from `backup-pool/forgejo-restore` (POSIX), not its origin's received properties, and the
      repositories' NFSv4 ACL, which is what lets uid 568 into their root-owned 0770 root, would not be evaluated. So the
      clone behaves as the copy would after a restore. A value ZFS does not know is refused before anything is created.
+   - The data clone is the exception (#819, ninth run). Its replica does not carry the live dataset's ACL type: it
+     inherits POSIX from `backup-pool`, so the copy's NFSv4 entries are not evaluated, and the data root (root's, 0755)
+     is not writable by uid 568. The exercise reads the live dataset's `acltype` and `aclmode` (`fast-pool/apps/forgejo/data`,
+     read only) and, when the replica's differ, creates the data clone with the live dataset's, as a real restore must
+     set them by hand. A `NOTE` says which every run. Nothing is chowned or given a mode: the run then shows whether the
+     copy's ACL entries survived and are honoured (see "permissions of the data root" below).
    - Each clone is exported by NFS to the disposable VM alone. The share maps the VM's root to the files' owner
      (`maproot`: TrueNAS's account and group of uid 568, read when the exercise starts; the export becomes
      `anonuid=568,anongid=568` and keeps root squashing), never to root and never everyone (#819, fifth run). The
@@ -252,6 +258,8 @@ without the comparison is never recorded as a full pass.
      (`forgejo-doctor.log`, 0600, fetched as `.local/forgejo-restore/forgejo-doctor-<stamp>.log`, printed nowhere),
      redacted and bounded as the start log. With them a finding of the copy, one the live instance shares, and an effect
      of the exercise itself (SSH disabled, the queue override, paths under the temporary space) can be told apart;
+   - the data root writable by the application's user: an entry created and removed directly under the data clone's
+     root, inside the container (#819, ninth run: the doctor's paths check had refused it);
    - an active local administrator restored;
    - a throwaway local account signs in (the restored password hashing and secrets work);
    - every repository of the database answers: a repository with commits with its default branch's head and commit
@@ -276,15 +284,27 @@ without the comparison is never recorded as a full pass.
      from `repo_redirect` and `user_redirect`) or is absent, and nothing of its names. Owner and name with those facts
      are kept beside the results (`forgejo-rows.json`, 0600, fetched as `.local/forgejo-restore/forgejo-rows-<stamp>.json`):
      names may be private, so they go into no work package. A row whose directory is absent was never created or was
-     removed on the live instance: a finding about it, not about the backup. For LFS objects, release assets and issue attachments the
+     removed on the live instance: a finding about it, not about the backup. One such row does not fail the
+     comparison (#819, ninth run): a migration the live instance never completed, that is a row in status `being
+     migrated`, empty, created and last updated before the night's dump started, with no directory of its name
+     anywhere in the copy. Forgejo writes that row before it clones, and keeps it when the migration fails so that the
+     error can be read: it never had a directory, live or in the copy. Its `NOTE` says so, and the comparison line
+     counts it apart. Only that status: `broken` can be set by the running Forgejo itself, so in the restored copy it
+     may be the exercise's own doing; a repository `pending transfer` keeps its directory under its current owner; a
+     `ready` row without its directory is a loss. Any condition missing (or an inventory without the night's times)
+     and the row fails the comparison as before. For LFS objects, release assets and issue attachments the
      comparison goes as far as the downloads above: the sampled rows have their files, sha256 and size equal; files
      without a row are not looked for;
    - one `RECOVERY` line per kind of data, and `RECOVERY database and files of the night (repositories both ways; LFS
      objects and attachments: the sampled ones)` for the consistency: `restored` only when the repository comparison
-     and the three download checks pass.
+     and the three download checks pass. `RECOVERY permissions of the data root` is `restored` only when the data root
+     is writable and the replica itself carries the live ACL type. When the type was set by hand it reads `as live only
+     after setting the ACL type by hand (the replica does not carry it)` if writable, or `lost: not writable even with
+     the live dataset's ACL type (the copy's ACL entries are missing or not honoured)` if not. Either way step 2 does
+     not count, so the gap stays visible after the rest passes, until the replica carries the type.
 
    The play fetches the check's results (repository ids, heads and counts, and the state of each `RECOVERY` line) to
-   the controller, and step 2 counts only when that file names at least one restored repository and all eight
+   the controller, and step 2 counts only when that file names at least one restored repository and all nine
    `RECOVERY` lines `restored` (`forgejo-restore.py results`, before step 3 or its `NOT RUN` line): a play that exits
    0 without reaching the VM (an inventory with no host) never ends in a pass. After a pass the results file is
    removed with the inventory; after a failure it stays (`.local/forgejo-restore/results-<stamp>.json`, 0600), so the
@@ -318,8 +338,9 @@ After the loss of `fast-pool`, `tank` or both:
      `acltype=nfsv4` and `aclmode=passthrough` itself, so its replica has them (received) and its NFSv4 ACL, which
      gives uid 568 its root, comes back with it.
    - `fast-pool/apps/forgejo/data` inherits both from `fast-pool/apps` (the APPS share preset), so its replica is
-     POSIX with `aclmode=discard`: its NFSv4 ACL is stored but not evaluated there. Forgejo reads its data by
-     ownership, so the copy still works.
+     POSIX with `aclmode=discard`: its NFSv4 ACL is stored but not evaluated there. Its root is root's (0:0, 0755):
+     only that ACL lets uid 568 write directly under it, which Forgejo needs (#819, ninth run: the doctor refused the
+     data root of a copy left POSIX).
    - A restored data dataset must therefore be NFSv4 again. Restored below `fast-pool/apps`, it inherits the preset;
      anywhere else, set `acltype=nfsv4` and `aclmode=passthrough` on it before the app starts, and check the ACL of
      its root (`filesystem.getacl`) against the live one. A clone or replica made for the restore takes the same two

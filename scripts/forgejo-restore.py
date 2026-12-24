@@ -25,7 +25,9 @@ the replica of PostgreSQL's files (crash-consistent) is the fallback and is not 
 given to uid 568 (filesystem.setperm on the clone only: the dump dataset and its snapshot stay root's 0700), so that
 root squashing can stay on. Each clone takes its origin replica's acltype and aclmode, read at prepare time (a clone
 inherits from the parent, POSIX, not its origin's received properties: the copy's NFSv4 ACL would not be evaluated,
-#819); a value ZFS does not know is refused before anything is created. Each clone is exported by NFS to <vm-address> alone,
+#819); a value ZFS does not know is refused before anything is created. The data clone is the exception: its replica
+does not carry the live dataset's ACL type (it inherits POSIX), so when the two differ the clone is given the live
+dataset's (read from it, nothing else), as a restore must do by hand, and a NOTE says so (data_clone_acl, #819 run 9). Each clone is exported by NFS to <vm-address> alone,
 the VM's root mapped to the files' owner (maproot: TrueNAS's account and group of uid 568, read at prepare time;
 the export keeps root squashing, with anonuid and anongid 568): the container runtime resolves a nested mount's
 destination (the repositories' clone inside the data clone) as root, which a squashed root, nobody, cannot traverse
@@ -51,10 +53,11 @@ asked anything (tables, accounts, repositories); started (healthz, waited for wh
 container ends the wait, and a Forgejo that does not answer is reported with the container's state, exit code and
 restarts, and the tail of its log kept, redacted and bounded, beside the results: keep_start_log, #819 run 6) and its
 version; Forgejo's own doctor, judged by its report (an ERROR exits 0), the titles of its checks that did not pass
-named and their lines kept, redacted and bounded, beside the results (doctor_line, #819 run 8); the local administrator
-restored (an active, local, administrator account); a throwaway local account signs in (basic authentication against the API: the restored password hashing and secrets work); every
-repository of the database answers: one with commits with its default branch's head and commit count read from Git, an
-empty one from the database alone (Forgejo does not open Git for it; counted apart, #819 run 8) (the branch table
+named and their lines kept, redacted and bounded, beside the results (doctor_line, #819 run 8); the data root writable by
+the application's user (data_root_probe, run 9); the local administrator restored (an active, local, administrator
+account); a throwaway local account signs in (basic authentication against the API: the restored password hashing and
+secrets work); every repository of the database answers: one with commits with its default branch's head and commit
+count read from Git, an empty one from the database alone (Forgejo does not open Git for it; counted apart, #819 run 8) (the branch table
 is compared and a difference is reported apart: a push between the dump at 00:15 and the snapshots at 00:30 is in
 Git only); up to SAMPLES repositories cloned over HTTP and checked with git fsck, their counts equal; a sample of LFS
 objects (sha256 and size), of release assets and of issue attachments downloaded (size); SSH host keys present in the
@@ -88,6 +91,8 @@ SOURCES = {"data": "backup-pool/backups/forgejo/fast-pool-apps-forgejo-data",
            "repos": "backup-pool/backups/forgejo/tank-forgejo_repos",
            "dump": "backup-pool/backups/forgejo/database-dump"}
 LIVE = {"data": "/mnt/fast-pool/apps/forgejo/data", "repos": "/mnt/tank/forgejo_repos"}   # what the app mounts
+# The live dataset behind the data mount, read (pool.dataset.query) for its ACL type and mode only (#819 run 9).
+LIVE_DATA_DATASET = "fast-pool/apps/forgejo/data"
 # PostgreSQL's files: replicated, restored from the dump instead (not mapped). Any other host path under /mnt (an
 # ix-volume holding configuration or custom files) is refused: the copies would not hold it.
 POSTGRES_LIVE = "/mnt/fast-pool/apps/forgejo/postgres"
@@ -254,8 +259,9 @@ def owner_account(session, uid=APPS_UID):
 
 
 def origin_acl(session, dataset):
-    """The origin replica's acltype and aclmode, as ZFS writes them (lower case), read at prepare time: the clone
-    behaves as the copy would after a restore. A value outside ACL_PROPERTIES is refused."""
+    """A dataset's acltype and aclmode, as ZFS writes them (lower case), read at prepare time: the origin replica's,
+    so that the clone behaves as the copy would after a restore, and the live data dataset's (data_clone_acl). A value
+    outside ACL_PROPERTIES is refused."""
     found = session.call("pool.dataset.query", [["id", "=", dataset]],
                          {"extra": {"flat": True, "retrieve_children": False, "properties": sorted(ACL_PROPERTIES)}})
     if len(found) != 1:
@@ -278,14 +284,17 @@ def prepare(session, address, wanted=None, wait=None):
     snapshots, night = pick(session, wanted)
     guard([PARENT, *CLONES.values()])
     acls = {name: origin_acl(session, SOURCES[name]) for name in CLONES}
+    data_acl = data_clone_acl(acls["data"], origin_acl(session, LIVE_DATA_DATASET))
+    acls["data"] = data_acl["clone"]
     account, group, gid = owner_account(session)
     session.call("pool.dataset.create", {"name": PARENT, "type": "FILESYSTEM", "quota": PARENT_QUOTA, "comments": MARKER})
     print(f"{PARENT}: created (quota 4 GiB)")
     for name, clone in CLONES.items():
         session.call("pool.snapshot.clone", {"snapshot": f"{SOURCES[name]}@{snapshots[name]}", "dataset_dst": clone,
                                              "dataset_properties": {"readonly": "off", **acls[name]}})
+        by_hand = name == "data" and data_acl["set_by_hand"]
         print(f"{clone}: cloned from {SOURCES[name]}@{snapshots[name]} (acltype {acls[name]['acltype']}, aclmode "
-              f"{acls[name]['aclmode']}, as its origin)")
+              f"{acls[name]['aclmode']}, {'as the live dataset, set by hand' if by_hand else 'as its origin'})")
     times = dump_of_the_night(session, night)
     guard([CLONES["dump"]])
     job = session.call("filesystem.setperm", {"path": f"/mnt/{CLONES['dump']}", "uid": APPS_UID, "gid": APPS_UID, "mode": "700",
@@ -302,7 +311,21 @@ def prepare(session, address, wanted=None, wait=None):
     # its account's group, as the live app runs (568:568, #819 run 7), not the files' group 0, which the shares squash.
     return {"night": night, "snapshots": snapshots, "paths": {k: f"/mnt/{v}" for k, v in CLONES.items()}, "nas": "192.168.0.13",
             "images": images, "mounts": mounts, "temporary": temporary, "dump_owner": APPS_UID,
-            "run_as": {"uid": APPS_UID, "gid": gid}, "times": times}
+            "run_as": {"uid": APPS_UID, "gid": gid}, "times": times, "data_acl": data_acl}
+
+
+def data_clone_acl(replica, live):
+    """The data clone's ACL type and mode (#819 run 9). A replica does not carry its source's acltype and aclmode: it
+    inherits backup-pool's (POSIX), so the copy's NFSv4 entries are not evaluated in it and the application cannot write
+    its data root. When the replica's differ from the live dataset's, the clone is given the live dataset's, as a real
+    restore must set them by hand; the run then shows whether the copy's ACL entries survived (the data root writable)
+    or not. The repositories' and the dump's clones keep their origin's. One NOTE line every run."""
+    by_hand = replica != live
+    print(f"NOTE data: the replica carries acltype {replica['acltype']}, aclmode {replica['aclmode']}; the live dataset "
+          f"{live['acltype']}, {live['aclmode']}: " + (
+              "the clone is given the live dataset's, as a real restore must set them by hand (the replica does not carry "
+              "the ACL type)" if by_hand else "the same, the clone takes them"))
+    return {"replica": replica, "live": live, "clone": dict(live), "set_by_hand": by_hand}
 
 
 def dump_of_the_night(session, night):
@@ -614,7 +637,7 @@ def check(inventory, results_path, names=("forgejo-restore", "forgejo-restore-db
                + (f", exit code {code}" if state in ("exited", "dead") else "")
                + (f", {restarts} restarts" if restarts is not None else ""))
         keep_start_log(app, Path(results_path).with_name("forgejo-start.log"), env_file)
-        return finish(lines, failed, results_path, [], started=False)
+        return finish(lines, failed, results_path, [], started=False, data_acl=inventory.get("data_acl"))
     report(True, f"started: healthz {status} (night {inventory['night']})")
     anonymous = Restored(f"http://{address}:3000")
     _, version, _ = anonymous.request("/api/v1/version")
@@ -633,6 +656,7 @@ def check(inventory, results_path, names=("forgejo-restore", "forgejo-restore-db
             keep_private(Path(results_path).with_name("forgejo-doctor.log"), redacted(
                 "--- the checks that did not pass ---\n" + "\n".join(doctor_kept)
                 + f"\n--- its standard error ---\n{doctor.stderr}", secrets), "the doctor's output", True)
+    data_root_probe(app, inventory, report)
     admins = sql(db, 'SELECT count(*) FROM "user" WHERE is_admin AND is_active AND type = 0 AND login_type IN (0, 1)')
     report(int(admins[0][0]) >= 1, f"the local administrator restored ({admins[0][0]} active local administrator accounts)")
     # os.urandom, not the secrets module: scripts/ holds a secrets.py of its own (the store's client).
@@ -647,12 +671,12 @@ def check(inventory, results_path, names=("forgejo-restore", "forgejo-restore-db
     generated = re.findall(r"^generated random password is '(.+)'$", created.stdout, re.M)
     if len(generated) != 1:
         report(False, "the throwaway account created, but its generated password was not found in Forgejo's output")
-        return finish(lines, failed, results_path, [])
+        return finish(lines, failed, results_path, [], data_acl=inventory.get("data_acl"))
     api = Restored(anonymous.url, user, generated[0])
     status, me, _ = api.request("/api/v1/user")
     report(status == 200 and (me or {}).get("login") == user, f"a local account signs in (basic authentication, HTTP {status})")
     if status != 200:
-        return finish(lines, failed, results_path, [])
+        return finish(lines, failed, results_path, [], data_acl=inventory.get("data_acl"))
     rows = sql(db, "SELECT r.id, u.name, r.name, r.default_branch, r.is_empty, r.is_mirror, r.size, coalesce(b.commit_id, '') "
                    "FROM repository r JOIN \"user\" u ON u.id = r.owner_id LEFT JOIN branch b ON b.repo_id = r.id AND "
                    "b.name = r.default_branch AND NOT b.is_deleted ORDER BY r.id")
@@ -717,7 +741,7 @@ def check(inventory, results_path, names=("forgejo-restore", "forgejo-restore-db
     found = run(host_key_search(app, inventory), check=False).stdout.splitlines()
     keys = [p for p in found if "/ssh/" in p or os.path.basename(p).startswith("ssh_host_")]
     report(bool(keys), f"SSH host keys in the restored data: {len(keys)}")
-    return finish(lines, failed, results_path, repositories)
+    return finish(lines, failed, results_path, repositories, data_acl=inventory.get("data_acl"))
 
 
 def repository_search(app, inventory):
@@ -737,7 +761,9 @@ def consistency(app, inventory, rows, report, db=None, rows_out=None):
     they are, so `Alice/Repo.git` is not the row alice/repo (Forgejo cannot open it). A row without its directory is a
     repository the restored database points at and the copy lacks; a directory without a row is one the copy holds and
     the database does not know (also a repository created between the dump at 00:15 and the snapshots at 00:30, which
-    the line names as a possible cause). Each row without its directory is described by missing_rows (#819 run 8)."""
+    the line names as a possible cause). Each row without its directory is described by missing_rows (#819 run 8); one
+    that is an unfinished migration of the live instance (unfinished_migration, run 9) is a NOTE about the live
+    instance and does not fail the line: every other row without its directory does."""
     listed = run(repository_search(app, inventory), check=False)
     if listed.returncode != 0:
         report(False, f"database and repositories on disk: the repositories' clone could not be listed (exit {listed.returncode})")
@@ -748,12 +774,15 @@ def consistency(app, inventory, rows, report, db=None, rows_out=None):
     missing = sorted(rid for key, rid in expected.items() if key not in on_disk)
     wikis = {key for key in on_disk - set(expected) if key.endswith(".wiki.git") and key[:-len(".wiki.git")] + ".git" in expected}
     unknown = on_disk - set(expected) - wikis
-    report(not missing and not unknown,
+    described = missing_rows(db, inventory, missing[:20], on_disk, rows_out) if missing and db and rows_out else {}
+    live = sorted(rid for rid in missing if described.get(rid, {}).get("unfinished_migration"))
+    counted = [rid for rid in missing if rid not in live]
+    report(not counted and not unknown,
            f"database and repositories on disk agree: {len(expected)} rows, {len(on_disk) - len(wikis)} repositories and "
-           f"{len(wikis)} wikis on disk" + (f"; rows without their repository: {', '.join(f'#{r}' for r in missing[:20])}" if missing else "")
+           f"{len(wikis)} wikis on disk" + (f"; rows without their repository: {', '.join(f'#{r}' for r in counted[:20])}" if counted else "")
+           + (f"; {len(live)} unfinished migrations of the live instance without a directory, not counted against the copy "
+              f"({', '.join(f'#{r}' for r in live)})" if live else "")
            + (f"; {len(unknown)} repositories on disk without a row (created after the dump at 00:15?)" if unknown else ""))
-    if missing and db and rows_out:
-        missing_rows(db, inventory, missing[:20], on_disk, rows_out)
 
 
 REPO_STATUS = {"0": "ready", "1": "being migrated", "2": "pending transfer", "3": "broken"}   # models/repo RepositoryStatus
@@ -768,7 +797,8 @@ def missing_rows(db, inventory, ids, on_disk, out):
     workstation only: repository and owner names may be private, so they are never printed): the owner and name, empty,
     mirror, fork, archived, its status, created and updated against the night's dump and snapshots, the names it and
     its owner had before (repo_redirect, user_redirect), and where on disk a directory of that name lies, in any case
-    or under an old name. Printed: the row id with its flags and times and the kind of finding, no name."""
+    or under an old name. Printed: the row id with its flags and times and the kind of finding, no name. Returns
+    {id: what was kept}."""
     times = inventory.get("times") or {}
     found = sql(db, "SELECT r.id, r.owner_id, u.lower_name, r.lower_name, r.is_empty, r.is_mirror, r.is_fork, r.is_archived, "
                     "r.status, r.created_unix, r.updated_unix, r.size FROM repository r JOIN \"user\" u ON u.id = r.owner_id "
@@ -788,15 +818,33 @@ def missing_rows(db, inventory, ids, on_disk, out):
         if times.get("dump_start"):
             relation = ("created after the dump started" if int(created) >= int(times["dump_start"]) else
                         "created before the dump") + (", updated after the dump started" if int(updated) >= int(times["dump_start"]) else "")
+        live = unfinished_migration(status, empty, created, updated, where, times)
         kept["rows"].append({"id": int(rid), "owner": owner, "name": name, "flags": flags, "status": REPO_STATUS.get(status, status),
                              "size": int(size or 0), "created": utc(created), "updated": utc(updated), "relation": relation,
-                             "old_names": old_names, "old_owner_names": old_owners, "directory": where})
+                             "old_names": old_names, "old_owner_names": old_owners, "directory": where,
+                             "unfinished_migration": live})
         print(f"NOTE row #{int(rid)}: {', '.join(flags) or 'not empty, not a mirror, not a fork'}; status "
               f"{REPO_STATUS.get(status, status)}; created {utc(created)}, updated {utc(updated)}"
               + (f" ({relation}; dump started {utc(times['dump_start'])}, snapshots {utc(times['snapshots'])})" if relation else "")
               + f"; directory {where.split(':')[0]}"
-              + (f", {len(old_names)} former names" if old_names else "") + (f", {len(old_owners)} former owner names" if old_owners else ""))
+              + (f", {len(old_names)} former names" if old_names else "") + (f", {len(old_owners)} former owner names" if old_owners else "")
+              + ("; a migration that never completed on the live instance: a finding about the live instance, not about "
+                 "the copy" if live else ""))
     keep_private(out, json.dumps(kept, indent=1) + "\n", "the rows without their repository (owner, name, times)")
+    return {row["id"]: row for row in kept["rows"]}
+
+
+def unfinished_migration(status, empty, created, updated, where, times):
+    """A row the live instance left behind, not one the copy lost (#819 run 9): status "being migrated", empty, created
+    and last updated before the night's dump started, and no directory of its name anywhere in the copy. Forgejo writes
+    the row before it clones the repository, and keeps it when the migration fails so that its error can be read
+    (services/task/migrate.go): such a row has never had a directory, live or in the copy. Only this status: "broken"
+    can be set by a running Forgejo itself (MarkAsBrokenEmpty), so in the restored copy it may be the exercise's own
+    doing, and a repository "pending transfer" keeps its directory under its current owner; "ready" is a repository.
+    Without the night's times (an inventory of an older prepare) nothing is accepted."""
+    start = times.get("dump_start")
+    return bool(status == "1" and empty == "t" and start and int(created) < int(start) and int(updated) < int(start)
+                and where.startswith("absent"))
 
 
 def host_key_search(app, inventory):
@@ -820,14 +868,32 @@ def host_key_search(app, inventory):
                "-name", "*.ecdsa", ")", "-size", "+0", "-print"])
 
 
-def finish(lines, failed, results_path, repositories, started=True):
+def data_root_probe(app, inventory, report):
+    """The data root writable by the application's user (#819 run 9): an entry created directly under the data clone's
+    root, inside the container (its user, the restored RUN_USER's), then removed. On the live dataset the NFSv4 ACL
+    grants this; restored without its ACL type, or without the entries, the data root is root's 0755 and Forgejo's
+    doctor refuses it."""
+    root = next((m["destination"] for m in inventory["mounts"] if m["clone"] == "data" and not m["subpath"].strip("/")), None)
+    if root is None:
+        report(False, "the data root writable by the application's user: no mount of the data clone's root")
+        return
+    probe = run(["docker", "exec", app, "sh", "-c", 'p=$(mktemp -p "$1" .forgejo-restore-probe.XXXXXX) && rm -f -- "$p"',
+                 "sh", root], check=False, timeout=60)
+    report(probe.returncode == 0, f"the data root {root} writable by the application's user (an entry created and removed "
+           f"directly under it{'' if probe.returncode == 0 else f'; exit {probe.returncode}'})")
+
+
+def finish(lines, failed, results_path, repositories, started=True, data_acl=None):
     """One RECOVERY line per kind, as observed. A Forgejo that did not start shows nothing that depends on it ("NOT
-    shown"); the dump's restore into PostgreSQL stays its own fact (#819 run 6)."""
+    shown"); the dump's restore into PostgreSQL stays its own fact (#819 run 6). The data root's permissions are
+    "restored" only when the replica itself carries the live ACL type: given by hand, the line says so and the full
+    pass fails, so the gap stays visible (#819 run 9)."""
     kinds = (("repositories (Git)", "every repository of the database", "cloned over HTTP"),
              ("database (dump)", "database restored from the dump", "doctor"),
              ("accounts and sign-in", "local administrator", "signs in"),
              ("LFS objects", "LFS:",), ("release assets", "release assets"), ("issue attachments", "issue attachments"),
              ("SSH host keys", "SSH host keys"),
+             ("permissions of the data root", "the data root "),
              ("database and files of the night (repositories both ways; LFS objects and attachments: the sampled ones)",
               "repositories on disk", "LFS:", "release assets", "issue attachments"))
     recovery = {}
@@ -838,6 +904,10 @@ def finish(lines, failed, results_path, repositories, started=True):
             state = ("restored in PostgreSQL; NOT shown that Forgejo reads it (Forgejo did not start)"
                      if kind == "database (dump)" and state == "restored" else
                      state if kind == "database (dump)" else "NOT shown (Forgejo did not start)")
+        elif kind == "permissions of the data root" and (data_acl or {}).get("set_by_hand") and state != "NOT shown":
+            state = ("as live only after setting the ACL type by hand (the replica does not carry it)" if state == "restored"
+                     else "lost: not writable even with the live dataset's ACL type (the copy's ACL entries are missing or "
+                          "not honoured)")
         print(f"RECOVERY {kind}: {state}")
         recovery[kind] = state
     Path(results_path).write_text(json.dumps({"repositories": [{k: r[k] for k in ("id", "head", "count")} for r in repositories],
@@ -845,7 +915,7 @@ def finish(lines, failed, results_path, repositories, started=True):
     return 1 if failed else 0
 
 
-RECOVERY_KINDS = 8   # the RECOVERY lines finish() writes
+RECOVERY_KINDS = 9   # the RECOVERY lines finish() writes
 
 
 def results_ok(path):
