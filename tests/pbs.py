@@ -2136,6 +2136,7 @@ class FakeLab:
             self.storages.append({"storage": "pbs-key-drill", "type": "pbs"})
         self.files, self.backups, self.calls, self.marker_survives, self.restored_from = {}, [], [], marker_survives, None
         self.pvesm_argv = []
+        self.restore_fails = self.no_net0 = False   # #824: qmrestore refused; a config without net0
 
     def __call__(self, host, command, stdin=None):
         self.calls.append((host, command, stdin))
@@ -2180,13 +2181,17 @@ class FakeLab:
             return json.dumps(self.backups)
         if c[0] == "qmrestore":
             assert c[2] == "999" and "--unique" in c
+            if self.restore_fails:
+                # another run's VM appears at the target, named as the source: qmrestore refuses (#824)
+                self.vms[999] = {"vmid": 999, "name": "lab-disp-01", "status": "running"}
+                raise RESTORE.Stop(1, "qmrestore: unable to restore VM 999 - VM 999 already exists")
             self.restored_from = c[1]
             drill = [s for s in self.storages if s["storage"] == c[1].split(":")[0]]
             assert drill and drill[0]["encryption-key"] == KEY_FP, "restored through a storage holding the recovered key"
             self.vms[999] = {"vmid": 999, "name": "lab-disp-01", "status": "stopped"}
             return ""
         if c[:3] == ["pvesh", "get", "/nodes/pve-lab/qemu/999/config"]:
-            return json.dumps({"net0": "virtio=BC:24:11:00:00:01,bridge=vmbr0"})
+            return json.dumps({} if self.no_net0 else {"net0": "virtio=BC:24:11:00:00:01,bridge=vmbr0"})
         if c[:3] == ["qm", "set", "999"]:
             assert c[c.index("--net0") + 1].endswith(",link_down=1"), "the copy is cut from the network"
             self.vms[999]["name"] = c[c.index("--name") + 1]
@@ -2258,6 +2263,21 @@ def restore_test():
     assert not [c for _, c, _ in lab.calls if not isinstance(c, str) and c[0] in ("vzdump", "pvesm")]
     result = RESTORE.RestoreTest(runner=FakeLab(), sleep=lambda s: None, keys=FakeKeys(), master_key="/m", environ={}, master_source="companion").test(901)
     assert result["exit_code"] == 2 and "PBS_DOKU_LAB_TOKEN_SECRET" in result["result"]
+    # #824: qmrestore fails because a VM appeared at 999 after the preflight, named as the source: never destroyed, the
+    # result says it was left; the temporary storage is still removed
+    lab = FakeLab()
+    lab.restore_fails = True
+    result = test(lab).test(901)
+    assert result["exit_code"] == 1 and "already exists" in result["result"] and 999 in lab.vms, result
+    assert result["checks"]["cleanup"] == "left: VM 999 exists after a failed qmrestore; not destroyed (not known to be this run's)"
+    assert not [c for _, c, _ in lab.calls if not isinstance(c, str) and c[:2] in (["qm", "destroy"], ["qm", "stop"])]
+    assert result["checks"]["drill_storage"] == "removed" and "restore" not in result["checks"], result
+    # #824: an exception other than Stop (here a config without net0) is a result with exit 1, the copy still removed
+    lab = FakeLab()
+    lab.no_net0 = True
+    result = test(lab).test(901)
+    assert result["exit_code"] == 1 and result["result"] == "unexpected KeyError in the restore test", result
+    assert result["checks"]["cleanup"] == "removed" and result["checks"]["drill_storage"] == "removed" and 999 not in lab.vms
     result = RESTORE.RestoreTest(runner=FakeLab(), sleep=lambda s: None, keys=FakeKeys(), master_key="/m", environ=environ).test(901)
     assert result["exit_code"] == 2 and "PBS_MASTER_SOURCE must be companion or paper" in result["result"], "no default source"
 

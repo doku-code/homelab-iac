@@ -188,8 +188,20 @@ class RestoreTest:
         return f"{DRILL}:{volid.split(':', 1)[1]}"
 
     def restore(self, volid):
+        try:
+            self.pve("qmrestore", volid, str(TARGET), "--unique", "1", "--storage", self.disk_storage)
+        except Stop:
+            # #824: the VM is this run's only once qmrestore succeeded; a VM at the target after a failed qmrestore
+            # (another run's, say) is reported and never destroyed
+            try:
+                present = TARGET in self.guests()
+            except Stop:
+                present = None
+            if present is not False:
+                self.checks["cleanup"] = (f"left: VM {TARGET} {'exists' if present else 'may exist'} after a failed "
+                                          "qmrestore; not destroyed (not known to be this run's)")
+            raise
         self.created = True
-        self.pve("qmrestore", volid, str(TARGET), "--unique", "1", "--storage", self.disk_storage)
         config = self.pve_json("pvesh", "get", f"/nodes/{NODE}/qemu/{TARGET}/config")
         self.pve("qm", "set", str(TARGET), "--name", TARGET_NAME, "--tags", "restore-test",
                  "--net0", config["net0"] + ",link_down=1", "--onboot", "0")
@@ -241,15 +253,21 @@ class RestoreTest:
                                        master_key_checks={self.master_source: {"snapshot": snapshot, "by": "restore drill"}})
         except Stop as stop:
             code, message = stop.code, str(stop)
+        except Exception as error:  # noqa: BLE001 - #824: a result object, never a traceback (its type, not its text)
+            code, message = 1, f"unexpected {type(error).__name__} in the restore test"
         finally:
             try:
                 self.cleanup()
             except Stop as stop:
                 self.checks["cleanup"] = f"failed: {stop}"
+            except Exception as error:  # noqa: BLE001
+                self.checks["cleanup"] = f"failed: unexpected {type(error).__name__}"
             try:
                 self.remove_drill()
             except Stop as stop:
                 self.checks["drill_storage"] = f"left: {stop}"
+            except Exception as error:  # noqa: BLE001
+                self.checks["drill_storage"] = f"left: unexpected {type(error).__name__}"
         return {"source": source, "target": TARGET, "storage": self.storage, "checks": self.checks,
                 "result": message, "exit_code": code}
 

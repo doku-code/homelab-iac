@@ -895,30 +895,55 @@ def cmd_apply(session, document):
     if refusals:
         print("truenas-storage: nothing applied: resolve what is refused first", file=sys.stderr)
         return 1
+    done = 0
     for action in actions:
-        method, target, payload = action[:3]
-        if method.startswith("replication.") and (action[3] is not None):
-            # The snapshot tasks exist by now (created above when new): their ids, read again.
-            by_key = {task_key(t): t["id"] for t in session.call("pool.snapshottask.query")}
-            payload = {**payload, "periodic_snapshot_tasks": [by_key[key] for key in action[3]]}
-        if method == "filesystem.setperm":
-            wait(session, session.call(method, payload), f"{target}: owner")
-            print(f"{target}: owner set to {owner_text(payload['uid'], payload['gid'], int(payload['mode'], 8))}")
-            continue
-        if method.endswith(".create"):
-            session.call(method, payload)
-        else:
-            session.call(method, target, payload)
-        what = ("snapshot task" if "snapshottask" in method else "replication" if method.startswith("replication")
-                else "guard cron job" if method.startswith("cronjob") else "")
-        shown_target = " ".join(target) if isinstance(target, tuple) else target
-        print(f"{what + ' ' if what else ''}{shown_target}: {method.rsplit('.', 1)[1]}d")
+        try:
+            apply_action(session, action)
+        except RuntimeError as error:
+            # #824: TrueNAS refused an action (or its job failed): what was applied, what failed, then what TrueNAS
+            # holds now, instead of a traceback over a partly applied pool
+            method, target = action[:2]
+            shown_target = " ".join(target) if isinstance(target, tuple) else target
+            print(f"truenas-storage: {method} {shown_target} failed: {error}; {done} of {len(actions)} action(s) "
+                  "applied before it (listed above), the rest not tried", file=sys.stderr)
+            read_again(session, document)
+            return 1
+        done += 1
+    return 1 if read_again(session, document) else 0
+
+
+def apply_action(session, action):
+    method, target, payload = action[:3]
+    if method.startswith("replication.") and (action[3] is not None):
+        # The snapshot tasks exist by now (created above when new): their ids, read again.
+        by_key = {task_key(t): t["id"] for t in session.call("pool.snapshottask.query")}
+        payload = {**payload, "periodic_snapshot_tasks": [by_key[key] for key in action[3]]}
+    if method == "filesystem.setperm":
+        wait(session, session.call(method, payload), f"{target}: owner")
+        print(f"{target}: owner set to {owner_text(payload['uid'], payload['gid'], int(payload['mode'], 8))}")
+        return
+    if method.endswith(".create"):
+        session.call(method, payload)
+    else:
+        session.call(method, target, payload)
+    what = ("snapshot task" if "snapshottask" in method else "replication" if method.startswith("replication")
+            else "guard cron job" if method.startswith("cronjob") else "")
+    shown_target = " ".join(target) if isinstance(target, tuple) else target
+    print(f"{what + ' ' if what else ''}{shown_target}: {method.rsplit('.', 1)[1]}d")
+
+
+def read_again(session, document) -> bool:
+    """The plan once more, from TrueNAS (printed): True when TrueNAS still differs from the file or cannot be read."""
     print("-- read again from TrueNAS --")
-    left, refusals = plan(session, document)
+    try:
+        left, refusals = plan(session, document)
+    except RuntimeError as error:
+        print(f"truenas-storage: TrueNAS could not be read again ({error}): run the plan", file=sys.stderr)
+        return True
     if left or refusals:
         print("truenas-storage: TrueNAS still differs from the file after apply", file=sys.stderr)
-        return 1
-    return 0
+        return True
+    return False
 
 
 def main(argv):

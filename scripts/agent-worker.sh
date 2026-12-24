@@ -85,12 +85,18 @@ SLICE_CGROUP="" _part=""
 for _word in $(tr '-' ' ' <<<"${SLICE%.slice}"); do _part+=${_part:+-}$_word; SLICE_CGROUP+="/$_part.slice"; done
 unset _part _word
 umask 007
-# A lead session started before it joined the work group does not have it yet: re-run with it.
-if ! id -nG | tr ' ' '\n' | grep -qx agent-work && [[ -z ${AGENT_WORKER_REEXEC:-} ]]; then
-  exec sudo -n -u "$(id -un)" -g agent-work AGENT_WORKER_REEXEC=1 AGENT_WORKER_USER="$WORKER" AGENT_WORKER_ROOT="$ROOT" \
+# A lead session started before it joined the work group does not have it yet: re-run with it. sudo resets the
+# environment, so every AGENT_WORKER_* setting this script reads is passed on (#824: a model or effort chosen by
+# AGENT_WORKER_MODEL/_EFFORT was silently dropped; tests/agent-worker.py checks the list against the script).
+if ! id -nG | tr ' ' '\n' | grep -qxF -- "$GROUP" && [[ -z ${AGENT_WORKER_REEXEC:-} ]]; then
+  exec sudo -n -u "$(id -un)" -g "$GROUP" AGENT_WORKER_REEXEC=1 AGENT_WORKER_USER="$WORKER" AGENT_WORKER_ROOT="$ROOT" \
+    AGENT_WORKER_GROUP="$GROUP" AGENT_WORKER_SLICE="$SLICE" \
     AGENT_WORKER_LOCK="${AGENT_WORKER_LOCK:-}" AGENT_WORKER_MAX_LIVE="${AGENT_WORKER_MAX_LIVE:-}" \
     AGENT_WORKER_IDLE_GRACE_MINUTES="${AGENT_WORKER_IDLE_GRACE_MINUTES:-}" \
-    AGENT_WORKER_LAUNCH_WAIT="${AGENT_WORKER_LAUNCH_WAIT:-}" AGENT_WORKER_LOCK_WAIT="${AGENT_WORKER_LOCK_WAIT:-}" -- "$0" "$@"
+    AGENT_WORKER_LAUNCH_WAIT="${AGENT_WORKER_LAUNCH_WAIT:-}" AGENT_WORKER_LOCK_WAIT="${AGENT_WORKER_LOCK_WAIT:-}" \
+    AGENT_WORKER_MODEL="${AGENT_WORKER_MODEL:-}" AGENT_WORKER_EFFORT="${AGENT_WORKER_EFFORT:-}" \
+    AGENT_WORKER_CONTRACT_REF="${AGENT_WORKER_CONTRACT_REF:-}" \
+    AGENT_WORKER_BUNDLE_MAX_MIB="${AGENT_WORKER_BUNDLE_MAX_MIB:-}" -- "$0" "$@"
 fi
 
 die() { echo "agent-worker: $*" >&2; exit 2; }
