@@ -16,7 +16,7 @@ dateCreated: '2026-12-07T00:00:00.000Z'
 
 # Alerts: what fires, what to read first
 
-> **ID:** GUIDE-alerts · **Type:** guide · **Status:** current · **Updated:** 2026-12-23 · **Source:** Homelab/homelab-iac · commit [f42aab130791](https://git.doku-lab.net/Homelab/homelab-iac/src/commit/f42aab13079154dc0d424d4d4883bde8606d728c/docs/guides/alerts.md) · `docs/guides/alerts.md` · [on main](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/docs/guides/alerts.md)
+> **ID:** GUIDE-alerts · **Type:** guide · **Status:** current · **Updated:** 2026-12-23 · **Source:** Homelab/homelab-iac · commit [d6bd68262937](https://git.doku-lab.net/Homelab/homelab-iac/src/commit/d6bd68262937ef9fc9286409ebf3b0bc5a8d5edd/docs/guides/alerts.md) · `docs/guides/alerts.md` · [on main](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/docs/guides/alerts.md)
 >
 > **Related:** [ADR-020: recovery-critical services on their own guests outside k3s, behind an edge proxy pair](/docs/decisions/adr-020-recovery-critical-services-run-on-their-own-guests-outside-k) · [Firewall log pipeline](/docs/guides/firewall-log-pipeline) · [Name resolution on guests](/docs/guides/name-resolution-on-guests) · [Tracing a failed request](/docs/guides/tracing-a-failed-request) · [TASK-104 — Automated accessibility verification: synthetic checks of every user-facing URL (DNS, TLS, expected response or login redirect) with alerts and an overview](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/tasks/TASK-104-automated-accessibility-verification-synthetic-checks-of-eve.md)
 
@@ -320,10 +320,12 @@ fires for each source.
 
 ## The workstation's agent (TASK-120)
 
-The operator's workstation `mgmt-control-01` runs the same role (`ansible/roles/alloy_agent`, group `mgmt_control`),
+The operator's workstation `agent-compute-01` (since 2026-12-20; group `agent_compute`, #595) runs the same role
+(`ansible/roles/alloy_agent`, with the workstation filtering the parked `mgmt-control-01`, group `mgmt_control`, had),
 writing straight to the observability VM (`192.168.0.55:8428` and `:3100`, like the edge pair: the edge's sources do
-not include the workstation). Its row is **Workstation (mgmt-control-01)** at the bottom of the dashboard
-*Virtual machines* (Homepage card *Management Workstation*): CPU and memory pressure, swap in use, load per CPU.
+not include the workstation). Its row is **Workstation (agent-compute-01)** at the bottom of the dashboard
+*Virtual machines*: CPU and memory pressure, swap in use, load per CPU. The Homepage card *Management Workstation* still
+opens and reads `mgmt-control-01`: `agent-compute-01` gets a card only with the operator's approval (`NO_CARD`, #829).
 
 - Collected: the node exporter's host metrics, as on every host (`alloy_agent_collectors`), but no filesystem
   of type FUSE and nothing mounted below `/home`, `/media` or `/srv/agent-work` (an account chooses those paths, and
