@@ -15,7 +15,7 @@ dateCreated: '2026-11-25T00:00:00.000Z'
 
 # CI/CD map
 
-> **ID:** GUIDE-map-ci-cd · **Type:** guide · **Status:** current · **Updated:** 2026-12-07 · **Source:** Homelab/homelab-iac · commit [ed901fd4bb26](https://git.doku-lab.net/Homelab/homelab-iac/src/commit/ed901fd4bb267a3051d87930f5824bde06b80cb7/docs/hubs/ci-cd-map.md) · `docs/hubs/ci-cd-map.md` · [on main](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/docs/hubs/ci-cd-map.md)
+> **ID:** GUIDE-map-ci-cd · **Type:** guide · **Status:** current · **Updated:** 2026-12-07 · **Source:** Homelab/homelab-iac · commit [aca9e1c4dfe6](https://git.doku-lab.net/Homelab/homelab-iac/src/commit/aca9e1c4dfe69a9020010eb7a0dd2ee66b8fbdfb/docs/hubs/ci-cd-map.md) · `docs/hubs/ci-cd-map.md` · [on main](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/docs/hubs/ci-cd-map.md)
 >
 > **Related:** [Target homelab platform architecture](/docs/architecture/platform) · [ADR-008: Workstation bootstrap, validation-only CI](/docs/decisions/adr-008-workstation-bootstrap-ct301-validation-only) · [ADR-014: Dedicated Forgejo deployment runner](/docs/decisions/adr-014-dedicated-forgejo-deployment-runner)
 
@@ -52,7 +52,7 @@ The verification commands of [`harness.yaml`](https://git.doku-lab.net/Homelab/h
 | `harness-check` | Frontmatter, links, indexes and sensitive-data rules for docs/, milestones/, tasks/ |
 | `quality` | Parses every tracked YAML/Python/shell file and guards the CI activation gate |
 | `terraform-fmt` |  |
-| `terraform-validate` | Every root with the backend disabled and a throwaway TF_DATA_DIR (never touches local state) |
+| `terraform-validate` | The legacy Terraform roots and the example, the list of validate.yml (tests/mgmt-control.py compares them; the OpenTofu roots have their own make *-check), backend disabled and a throwaway TF_DATA_DIR (never touches local state) |
 | `mgmt-check` | OpenTofu root for mgmt-control-01 (fmt, validate, mocked tofu test) plus auth/Make guard tests; offline |
 | `deploy-runner-check` | OpenTofu roots deploy-runner and ci-disposable (fmt, validate, mocked tofu test), playbook syntax, wrapper/role/workflow/Make guard tests; offline |
 | `k3s-cluster-check` | OpenTofu root k3s (fmt, validate, mocked tofu test), configure-k3s syntax, host-key script, role/template/kubeconfig/Make guard tests; offline |
