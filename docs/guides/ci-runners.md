@@ -15,7 +15,7 @@ dateCreated: '2026-12-05T00:00:00.000Z'
 
 # CI runners: the pool, the publication process, rebuild and capacity expansion
 
-> **ID:** GUIDE-ci-runners-the-pool-the-publication-process-rebuild-and-capa · **Type:** guide · **Status:** current · **Updated:** 2026-12-23 · **Source:** Homelab/homelab-iac · commit [8adc0fa5280f](https://git.doku-lab.net/Homelab/homelab-iac/src/commit/8adc0fa5280f712456ef5ebf1b9c1d6d0f57db43/docs/guides/ci-runners.md) · `docs/guides/ci-runners.md` · [on main](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/docs/guides/ci-runners.md)
+> **ID:** GUIDE-ci-runners-the-pool-the-publication-process-rebuild-and-capa · **Type:** guide · **Status:** current · **Updated:** 2026-12-23 · **Source:** Homelab/homelab-iac · commit [ffdcda4fc3b7](https://git.doku-lab.net/Homelab/homelab-iac/src/commit/ffdcda4fc3b75e7c94655b0a04b24c4a329edf3f/docs/guides/ci-runners.md) · `docs/guides/ci-runners.md` · [on main](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/docs/guides/ci-runners.md)
 >
 > **Related:** [ADR-025: CI execution architecture](/docs/decisions/adr-025-ci-execution-architecture-one-validation-label-on-a-general) · [ADR-028 — Package and image publication credentials live in Phase and are used from the workstation](/docs/decisions/adr-028-package-and-image-publication-credentials-live-in-phase-and) · [ADR-008: Workstation bootstrap, validation-only CI](/docs/decisions/adr-008-workstation-bootstrap-ct301-validation-only) · [ADR-014: Dedicated Forgejo deployment runner](/docs/decisions/adr-014-dedicated-forgejo-deployment-runner) · [forgejo-runner 13.0.0 configuration: capacity, timeouts, container options and limits, valid volumes, cache](/docs/reference/external/forgejo-runner-13-0-0-configuration-capacity-timeouts-contai) · [Forgejo 17 Actions: workflows of fork pull requests need approval](/docs/reference/external/forgejo-17-actions-workflows-of-fork-pull-requests-need-appr) · [Forgejo Actions 17: runs, jobs and tasks for CI metrics](/docs/reference/external/forgejo-actions-17-runs-jobs-and-runner-queues-for-ci-metric)
 
@@ -468,13 +468,16 @@ The lead's, in this order. **\[operator\]** marks a step that needs the operator
    Expected (the audit's A2-06 data, read again on 2026-12-07): exactly `pypi doku-netbox 0.2.0`, `pypi doku-netbox 0.2.1`,
    `pypi doku-plane 0.1.0`, `pypi doku-plane 0.3.0`, `pypi doku-secrets 0.1.0`; tags secrets `v0.1.0`, netbox
    `v0.2.0 v0.2.1`, plane `v0.1.0 v0.3.0`, collection `v0.1.0`, tofu-modules `v1.0.0 v1.1.0 v1.2.0`; the sha256 of
-   doku-secrets 0.1.0, doku-netbox 0.2.1 and doku-plane 0.3.0 equal to the hashes in `requirements-doku.txt`. Any
-   other package, version or hash: stop and tell the operator (a version can be deleted and uploaded again).
-3. **Tag protection** on each of doku-secrets-sdk, doku-netbox-sdk, doku-plane-sdk (Settings → Branches → Protected
-   tags): pattern `v*`, allowed users: the operator's account only. Check:
+   doku-secrets 0.1.0 and doku-netbox 0.2.1 equal to the hashes in `requirements-doku.txt` (doku-plane 0.3.0's are no
+   longer there: its pin left with Plane, TASK-126; compare them with the 2026-12-07 reading instead). Newer tags and
+   versions since that day: the [program registry](/docs/architecture/dokulab-program#registry). Any other package,
+   version or hash: stop and tell the operator (a version can be deleted and uploaded again).
+3. **Tag protection** on each of doku-secrets-sdk and doku-netbox-sdk (Settings → Branches → Protected tags): pattern
+   `v*`, allowed users: the operator's account only. doku-plane-sdk is archived since 2026-12-09 (read-only, TASK-126)
+   and needs none. Check:
 
    ```sh
-   for r in doku-secrets-sdk doku-netbox-sdk doku-plane-sdk; do
+   for r in doku-secrets-sdk doku-netbox-sdk; do
      curl -sf -H @<(printf 'Authorization: token %s\n' "$FORGEJO_TOKEN") "https://git.doku-lab.net/api/v1/repos/doku-automation/$r/tag_protections" |
        jq -c --arg r "$r" '[$r, (.[] | {name_pattern, whitelist_usernames, whitelist_teams})]'; done
    ```
