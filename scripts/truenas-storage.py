@@ -24,7 +24,22 @@ and releases that tag from the older ones (guard_command). A forced receive that
 (EBUSY) and removes nothing: the replication stops and reports instead. The guard is created and corrected like a
 task, never deleted; one not in the file is reported and left alone. `observed` names datasets the file does not
 manage (other pools, the apps' own datasets) so that a snapshot task may name them: they must exist, nothing of them is
-compared.
+compared, with one exception.
+
+An observed dataset may declare `acltype` and `aclmode`, both (#982): only to make the values it inherits local, so that
+its replication sends them (a replication sends a dataset's own properties, not inherited ones). The plan shows each
+value with its source and plans "set locally" only when both effective values already equal the declared ones and one
+of them is not local; a declared value that differs from the effective one is refused, never applied. The apply is one
+pool.dataset.update of exactly those two properties on that dataset, nothing else in the call (no recursion, no ACL
+entry, no setperm), then a read-back that fails unless both values are unchanged and local. TrueNAS's middleware adds
+`aclinherit` to that update by itself (passthrough with nfsv4, discard with posix or off: plugins/pool_/dataset.py,
+25.10.7), so the plan also shows `aclinherit`, refuses when its effective value is not the one the middleware would
+write, and the read-back checks it is unchanged. The three are read by a query of their own that names them, one
+dataset at a time (TrueNAS 25.10's default property set answers aclinherit null; observed live, 2026-12-24), again
+right before the update (a difference since the plan refuses it). For each replication of such a dataset the plan
+states, read only, whether the replica carries the declared values (received or local) or not yet. Rollback (docs/guides/truenas-metrics-alerts-and-apps-as-files.md,
+"ACL type declared locally"): pool.dataset.update with acltype and aclmode INHERIT, which the middleware extends to
+aclinherit.
 
 Database dumps (#761) are declared by name: a cron job on TrueNAS each (cronjob.*, by its description, created and
 corrected like a guard, never deleted; one not in the file reported and left alone) whose command is the tool's
@@ -106,6 +121,11 @@ DUMP_SERVICE = re.compile(r"[a-z0-9][a-z0-9_.-]{0,62}")
 DUMP_FIELDS_COMPARED = ("user", "command", "schedule", "stdout", "stderr", "enabled")
 DOCKER = "/usr/bin/docker"
 DUMP_LOCK = "/run/homelab-iac-dump-@NAME@.lock"
+# An observed dataset's declarable ACL properties (#982) and their values as pool.dataset.update takes them; the
+# combinations TrueNAS's middleware refuses are refused here too; ACLINHERIT_SET is what it adds with each acltype.
+OBSERVED_ACL = {"acltype": ("NFSV4", "POSIX", "OFF"), "aclmode": ("PASSTHROUGH", "RESTRICTED", "DISCARD")}
+ACLINHERIT_SET = {"NFSV4": "PASSTHROUGH", "POSIX": "DISCARD", "OFF": "DISCARD"}
+ACL_PROPERTIES = (*OBSERVED_ACL, "aclinherit")
 DATASET_NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.:-]*(/[A-Za-z0-9][A-Za-z0-9_.:-]*)+")
 # TrueNAS refuses a cron command longer than this (cronjob.create/update: "data.command: String should have at most
 # 1024 characters", #797). load() refuses a file whose guard or dump command would exceed it, before any connection,
@@ -287,7 +307,28 @@ def load(path=FILE):
         if not entry.get("hosts") and not entry.get("networks"):
             problems.append(f"{where}: name the hosts or networks allowed; empty lists let everyone in")
         shares.append({key: sorted(str(v) for v in value) if key in NFS_LISTS else value for key, value in entry.items()})
-    observed = [str(name) for name in document.get("observed") or []]
+    observed, acl = [], {}
+    for item in document.get("observed") or []:
+        name = str(item.get("name") or "") if isinstance(item, dict) else str(item)
+        if name in observed:
+            problems.append(f"observed {name}: listed twice")
+        observed.append(name)
+        if isinstance(item, dict) and name.split("/")[0] not in pools:
+            problems.append(f"observed {name or '(no name)'}: acltype and aclmode are declared only on a dataset of the "
+                            f"file's pools ({', '.join(map(str, pools))})")
+        elif isinstance(item, dict):
+            declared = {key: str(item.get(key) or "").upper() for key in OBSERVED_ACL}
+            if set(item) != {"name", *OBSERVED_ACL}:
+                problems.append(f"observed {name or '(no name)'}: an entry with more than its name is "
+                                "{name, acltype, aclmode}, both properties and nothing else")
+            elif any(declared[key] not in values for key, values in OBSERVED_ACL.items()):
+                problems.append(f"observed {name}: acltype is one of {', '.join(OBSERVED_ACL['acltype'])}, aclmode one of "
+                                f"{', '.join(OBSERVED_ACL['aclmode'])}")
+            elif (declared["acltype"] == "NFSV4") == (declared["aclmode"] == "DISCARD"):
+                problems.append(f"observed {name}: acltype {declared['acltype']} with aclmode {declared['aclmode']}: TrueNAS "
+                                "takes DISCARD with POSIX or OFF only, and never with NFSV4")
+            else:
+                acl[name] = declared
     for name in observed:
         if "/" not in name or name in names:
             problems.append(f"observed {name}: a dataset path that this file does not declare")
@@ -298,7 +339,7 @@ def load(path=FILE):
     if problems:
         raise Invalid("\n".join(problems))
     datasets.sort(key=lambda d: d["name"].count("/"))  # parents first, file order otherwise (the sort is stable)
-    return {"pools": list(pools), "datasets": datasets, "nfs": shares, "observed": observed,
+    return {"pools": list(pools), "datasets": datasets, "nfs": shares, "observed": observed, "acl": acl,
             "snapshot_tasks": tasks, "replications": replications, "dumps": dumps}
 
 
@@ -832,6 +873,15 @@ def plan(session, document):
         if owner_action:
             owners.append(owner_action)
     actions += owners  # after every dataset exists
+    for name, declared in document.get("acl", {}).items():
+        if name in present:
+            action, refused = plan_acl(name, declared, acl_read(session, name))
+            refusals += refused
+            actions += [action] if action else []
+    for rep in document.get("replications", []):
+        if rep["source"] in document.get("acl", {}):
+            target = acl_read(session, rep["target"]) if rep["target"] in present else None
+            print(replica_acl(rep, document["acl"][rep["source"]], target, rep["target"] in present))
     reported = []
     for rep in document.get("replications", []):
         if rep["target"] in live:
@@ -880,6 +930,100 @@ def plan(session, document):
     return actions, refusals
 
 
+def acl_read(session, name):
+    """One dataset's acltype, aclmode and aclinherit, asked for by name (#982, as forgejo-restore.py's origin_acl):
+    TrueNAS 25.10's default property set, which the plan's own query reads, answers aclinherit null, and `properties`
+    limits an answer to the properties it names, so this query is separate and the plan's stays as it was. None unless
+    exactly that dataset answers."""
+    found = session.call("pool.dataset.query", [["id", "=", name]],
+                         {"extra": {"flat": True, "retrieve_children": False, "properties": list(ACL_PROPERTIES)}})
+    return found[0] if len(found) == 1 and isinstance(found[0], dict) and found[0].get("id") == name else None
+
+
+def acl_states(entry):
+    """The three properties' acl_state; all unread when the dataset did not answer."""
+    return {key: acl_state(entry or {}, key) for key in ACL_PROPERTIES}
+
+
+def acl_state(entry, key):
+    """(effective value upper case, source upper case, source_info) of one property of pool.dataset.query; "" unread."""
+    prop = entry.get(key)
+    if not isinstance(prop, dict):
+        return "", "", None
+    value = next((prop[f] for f in ("value", "parsed", "rawvalue") if isinstance(prop.get(f), str) and prop[f]), "")
+    return value.upper(), str(prop.get("source") or "").upper(), prop.get("source_info")
+
+
+def acl_text(key, state):
+    value, source, info = state
+    origin = f" from {info}" if source == "INHERITED" and isinstance(info, str) and info else ""
+    return f"{key} {value or 'unreadable'} ({source or 'source unreadable'}{origin})"
+
+
+def plan_acl(name, declared, entry):
+    """An observed dataset's declared acltype and aclmode (#982): (the action or None, refusals), printed."""
+    state = acl_states(entry)
+    shown_state = ", ".join(acl_text(key, state[key]) for key in state)
+    refusals = []
+    for key in OBSERVED_ACL:
+        value, source, _ = state[key]
+        if not value or not source:
+            refusals.append(f"{name}: {key} or its source unreadable on TrueNAS: nothing is set")
+        elif value != declared[key]:
+            refusals.append(f"{name}: {key} is {value} on TrueNAS, the file declares {declared[key]}: a declaration only makes "
+                            "an inherited value local, it never changes one")
+    needed = ACLINHERIT_SET[declared["acltype"]]
+    if not refusals and state["aclinherit"][0] != needed:
+        refusals.append(f"{name}: aclinherit is {state['aclinherit'][0] or 'unreadable'}: TrueNAS's middleware adds aclinherit "
+                        f"{needed} to an update of acltype {declared['acltype']}, which would change it")
+    if refusals:
+        print(f"{name}: ACL declaration refused ({shown_state})")
+        return None, refusals
+    if all(state[key][1] == "LOCAL" for key in OBSERVED_ACL):
+        print(f"{name}: acltype {declared['acltype']}, aclmode {declared['aclmode']}, set locally: no change")
+        return None, []
+    print(f"{name}: set locally, values unchanged: {acl_text('acltype', state['acltype'])}, {acl_text('aclmode', state['aclmode'])}")
+    print(f"  {acl_text('aclinherit', state['aclinherit'])}: set locally too, same value (TrueNAS adds it to the update)")
+    before = {key: state[key][0] for key in state}
+    marker = {"acl_before": before, "acl_seen": state}
+    return ("pool.dataset.update", name, {key: declared[key] for key in OBSERVED_ACL}, marker), []
+
+
+def recheck_acl(session, name, marker):
+    """Right before an ACL declaration's update (review of #982): the three properties read again, values and sources;
+    any difference from what the plan read refuses the update (RuntimeError, nothing set)."""
+    now = acl_states(acl_read(session, name))
+    if now != marker["acl_seen"]:
+        raise RuntimeError(f"{name}: the ACL properties changed since the plan read them (now "
+                           + ", ".join(acl_text(key, now[key]) for key in now) + "; planned on "
+                           + ", ".join(acl_text(key, marker["acl_seen"][key]) for key in now)
+                           + "): nothing set, plan again")
+
+
+def check_acl(session, name, marker):
+    """The read-back after an ACL declaration's update: acltype and aclmode unchanged and local, aclinherit unchanged."""
+    state = acl_states(acl_read(session, name))
+    wrong = [acl_text(key, state[key]) for key, before in marker["acl_before"].items()
+             if state[key][0] != before or (key in OBSERVED_ACL and state[key][1] != "LOCAL")]
+    if wrong:
+        raise RuntimeError(f"{name}: read back after the update: {', '.join(wrong)}; expected "
+                           + ", ".join(f"{k} {v}" + (" (LOCAL)" if k in OBSERVED_ACL else "") for k, v in marker["acl_before"].items())
+                           + " (rollback: docs/guides/truenas-metrics-alerts-and-apps-as-files.md, \"ACL type declared locally\")")
+    print(f"{name}: acltype {state['acltype'][0]}, aclmode {state['aclmode'][0]} set locally (read back: values unchanged, "
+          f"source LOCAL; aclinherit {state['aclinherit'][0]})")
+
+
+def replica_acl(rep, declared, entry, present=True):
+    """Read only (#982): whether a replica of a dataset that declares acltype and aclmode carries them."""
+    target = rep["target"]
+    if not present:
+        return f"{target}: replica of {rep['source']}, not there yet: whether it carries acltype and aclmode is not known"
+    state = acl_states(entry)
+    carries = all(state[k][0] == declared[k] and state[k][1] in ("RECEIVED", "LOCAL") for k in OBSERVED_ACL)
+    return (f"{target}: replica of {rep['source']}: {acl_text('acltype', state['acltype'])}, {acl_text('aclmode', state['aclmode'])}: "
+            + ("carries them" if carries else "does not carry them (a receive after the source holds them locally brings them)"))
+
+
 def wait(session, job, what):
     """filesystem.setperm is a job: wait for its end (at most 10 minutes; one directory takes a moment); RuntimeError."""
     truenas_session.wait(session, job, what, 10)
@@ -914,6 +1058,9 @@ def cmd_apply(session, document):
 
 def apply_action(session, action):
     method, target, payload = action[:3]
+    acl_marker = action[3] if len(action) > 3 and isinstance(action[3], dict) and "acl_before" in action[3] else None
+    if acl_marker:
+        recheck_acl(session, target, acl_marker)
     if method.startswith("replication.") and (action[3] is not None):
         # The snapshot tasks exist by now (created above when new): their ids, read again.
         by_key = {task_key(t): t["id"] for t in session.call("pool.snapshottask.query")}
@@ -926,6 +1073,9 @@ def apply_action(session, action):
         session.call(method, payload)
     else:
         session.call(method, target, payload)
+    if acl_marker:
+        check_acl(session, target, acl_marker)
+        return
     what = ("snapshot task" if "snapshottask" in method else "replication" if method.startswith("replication")
             else "guard cron job" if method.startswith("cronjob") else "")
     shown_target = " ".join(target) if isinstance(target, tuple) else target

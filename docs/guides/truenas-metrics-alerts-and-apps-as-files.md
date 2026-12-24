@@ -6,7 +6,7 @@ type: guide
 status: current
 importance: 3
 created: 2026-11-27
-updated: 2026-12-23
+updated: 2026-12-24
 tags: [guide]
 related: [TASK-065]
 ---
@@ -121,6 +121,52 @@ scripts/secrets.py run /truenas -- make truenas-storage-apply TRUENAS_STORAGE_AP
   message names the cron job and the length. With today's commands, a guard has room for a replica target of 183
   characters (the longest today has 58) and a dump for 116 characters of name, app, service and target together
   (Forgejo's take 63). `scripts/truenas-storage.py guard-command <target>` and `dump-command <name>` print them.
+
+### ACL type declared locally
+
+An entry of `observed` may declare `acltype` and `aclmode`, both (#982, the operator's decision on #980). It exists for
+one purpose: a replication sends a dataset's own properties, not the ones it inherits. Forgejo's two app datasets
+(`fast-pool/apps/forgejo/data` and `/postgres`) inherit NFSV4/PASSTHROUGH from `fast-pool/apps/forgejo`, so their
+replicas on `backup-pool` were POSIX/DISCARD, and a restore from the copy needed the ACL type set by hand
+([Forgejo backup](forgejo-backup.md)). Declaring the values makes them local, and the next replication carries them.
+
+- **Plan.** Each declared dataset is shown with the effective value and source of `acltype`, `aclmode` and
+  `aclinherit`, read by a query that names the three, one dataset at a time (TrueNAS 25.10's default property set
+  answers `aclinherit` null; the first live plan was refused for that, 2026-12-24). "Set locally, values unchanged" is planned only when both declared values equal the effective ones and
+  one of them is not local; "no change" once both are local. Refused, and nothing is applied:
+  - a declared value that differs from the effective one (the declaration never changes a value);
+  - a value or source that cannot be read;
+  - an `aclinherit` that differs from what TrueNAS adds to the update (next point).
+- **Apply.** The three properties read again right before the update; any difference in a value or a source since the
+  plan refuses it (nothing set; plan again). Then one `pool.dataset.update` of that dataset with exactly
+  `{"acltype": ..., "aclmode": ...}`: no recursion, no child, no ACL entry, no `filesystem.setacl`, `setperm` or
+  `chown`. TrueNAS's middleware adds `aclinherit` to the same ZFS update by itself: passthrough with NFSV4, discard with POSIX or OFF (`plugins/pool_/dataset.py`, 25.10.7). Its
+  value is unchanged when the plan passed, but its source becomes local too, and replicas will receive it.
+  The apply then reads the dataset back. It fails, listing what it found, unless `acltype` and `aclmode` have the
+  same values as before with source LOCAL and `aclinherit` has the same value.
+- **Replicas.** For each replication of a declared dataset the plan prints, read only, the replica's `acltype` and
+  `aclmode` with their source, and whether it "carries them" (the declared values, received or local) or not yet
+  (before the first receive after the apply). It changes nothing and refuses nothing.
+- **Rollback**, not run by any tool. On TrueNAS, as root (shell or `midclt`), per dataset:
+
+  ```
+  midclt call pool.dataset.update fast-pool/apps/forgejo/data '{"acltype": "INHERIT", "aclmode": "INHERIT"}'
+  midclt call pool.dataset.query '[ ["id", "=", "fast-pool/apps/forgejo/data"] ]' \
+    '{"extra": {"flat": true, "retrieve_children": false, "properties": ["acltype", "aclmode", "aclinherit"]}}'
+  ```
+
+  The middleware turns an inherited `acltype` into an inherit of `aclmode` and `aclinherit` as well. The read-back
+  must show NFSV4, PASSTHROUGH and PASSTHROUGH, each with source INHERITED (from `fast-pool/apps/forgejo`): the same
+  effective values. This is the rollback of today's state, where the plan showed all three inherited.
+  A property the plan showed LOCAL before the apply goes back to its value, not to INHERIT: after the call above, a
+  second `pool.dataset.update` with only that property and its earlier value (`{"aclmode": "PASSTHROUGH"}`, or
+  `{"aclinherit": "PASSTHROUGH"}`). When `acltype` itself was local before, it is left out of the first call: send
+  `{"aclmode": "INHERIT"}` alone, if `aclmode` was the inherited one. The read-back must then show each property with the
+  source the plan showed. Replicas keep what they received: the rollback changes the live dataset only, and a replica
+  keeps the values it received (source RECEIVED). Then take the declaration out of `storage.yaml`, or the next plan
+  proposes it again.
+- What it does not do: `aclinherit` as a declaration of its own (a follow-up recorded on #980), any other dataset, any
+  ACL entry, the replication tasks.
 
 ### Pools
 
