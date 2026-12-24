@@ -44,8 +44,11 @@ comment is the MARKER. What is absent is skipped; anything else is reported and 
 
 check (on the VM as root; standard library; docker): Forgejo and PostgreSQL as the playbook started them, on an
 internal Docker network (no route out: no webhook, mirror, mail or sign-in provider is reached), reached at the
-container's address. Checks, one line each: started (healthz) and its version; the database restored from the dump
-and Forgejo's own doctor; the local administrator restored (an active, local, administrator account); a throwaway
+container's address. Checks, one line each: the database restored from the dump, read in PostgreSQL before Forgejo is
+asked anything (tables, accounts, repositories); started (healthz, waited for while the container runs: an exited
+container ends the wait, and a Forgejo that does not answer is reported with the container's state, exit code and
+restarts, and the tail of its log kept, redacted and bounded, beside the results: keep_start_log, #819 run 6) and its
+version; Forgejo's own doctor; the local administrator restored (an active, local, administrator account); a throwaway
 local account signs in (basic authentication against the API: the restored password hashing and secrets work); every
 repository of the database answers with its default branch's head and commit count read from Git (the branch table
 is compared and a difference is reported apart: a push between the dump at 00:15 and the snapshots at 00:30 is in
@@ -100,6 +103,9 @@ DATE = re.compile(r"\d{4}-\d{2}-\d{2}")
 DISPOSABLE = re.compile(r"192\.168\.0\.24[1-4]")
 SAMPLES = 3
 CLONE_LIMIT = 512 * 1024 ** 2   # a sampled clone's size at most (repository size, bytes)
+START_SECONDS = 900             # how long the check waits for the restored Forgejo's health check
+# The kept log of a Forgejo that did not start (#819 run 6): its last lines, each line cut, the whole bounded.
+START_LOG_LINES, START_LOG_WIDTH, START_LOG_BYTES = 200, 300, 32 * 1024
 DUMP = "forgejo.dump"
 
 
@@ -444,7 +450,72 @@ def sql(container, query):
     return [line.split("\t") for line in out.splitlines() if line]
 
 
-def check(inventory, results_path, names=("forgejo-restore", "forgejo-restore-db")):
+def container_state(app):
+    """(status, exit code, restarts) of a container as Docker reports them; ("missing", None, None) once it is gone."""
+    done = run(["docker", "inspect", "-f", "{{.State.Status}} {{.State.ExitCode}} {{.RestartCount}}", app], check=False)
+    parts = done.stdout.split()
+    if done.returncode != 0 or len(parts) != 3 or not all(p.lstrip("-").isdigit() for p in parts[1:]):
+        return "missing", None, None
+    return parts[0], int(parts[1]), int(parts[2])
+
+
+def env_values(env_file):
+    """The values of the throwaway Forgejo's environment file (its overrides and the throwaway database password), to
+    be removed from a kept log: every value of 3 characters or more but true and false."""
+    values = set()
+    for line in Path(env_file).read_text().splitlines():
+        if "=" in line:
+            value = line.split("=", 1)[1].strip()
+            if len(value) >= 3 and value.lower() not in ("true", "false"):
+                values.add(value)
+    return values
+
+
+def redacted(text, secrets):
+    """A container log made fit to keep on the workstation (#819 run 6): colour codes and control characters out;
+    the environment file's values, credentials in URLs, Basic/Bearer/token values, the value of any key that names a
+    password, secret, token, JWT, credential or key, and every opaque run of 32 or more letters and digits replaced;
+    then the last START_LOG_LINES lines, each cut at START_LOG_WIDTH characters, at most START_LOG_BYTES in all.
+    Redaction comes before the cut, so a cut never leaves part of a value."""
+    text = re.sub(r"\x1b\[[0-9;?]*[A-Za-z]", "", text)
+    text = "".join(c if c in "\n\t" or c.isprintable() else "?" for c in text)
+    for value in sorted(secrets, key=len, reverse=True):
+        text = text.replace(value, "[env value]")
+    text = re.sub(r"://[^\s/@]+@", "://[redacted]@", text)
+    text = re.sub(r"(?i)\b((?:basic|bearer|token)\s+)[A-Za-z0-9+/=._~-]{8,}", r"\1[redacted]", text)
+    text = re.sub(r"(?i)\b([A-Za-z0-9_.-]*(?:passw(?:or)?d|secret|token|jwt|credential|key)[A-Za-z0-9_.-]*\s*[=:]\s*)[^\s,;]+",
+                  r"\1[redacted]", text)
+    text = re.sub(r"[A-Za-z0-9+_=-]{32,}", "[redacted]", text)
+    lines = [line if len(line) <= START_LOG_WIDTH else line[:START_LOG_WIDTH] + " [cut]"
+             for line in text.splitlines()][-START_LOG_LINES:]
+    while lines and len("\n".join(lines).encode()) > START_LOG_BYTES:
+        lines.pop(0)
+    return "\n".join(lines) + "\n"
+
+
+def keep_start_log(app, out, env_file):
+    """The tail of a Forgejo that did not start, redacted, written to `out` (mode 0600, beside the results; the
+    playbook fetches it to the workstation's .local/forgejo-restore/ only). Nothing of the log is printed. Without a
+    readable environment file nothing is kept: its values could not be removed."""
+    try:
+        secrets = env_values(env_file) if env_file else None
+    except OSError:
+        secrets = None
+    if secrets is None:
+        print("NOTE the container's log is not kept: the environment file to redact it was not readable")
+        return
+    logs = run(["docker", "logs", "--tail", str(START_LOG_LINES), app], check=False, timeout=60)
+    text = (f"--- the container's standard output (its last {START_LOG_LINES} lines) ---\n{logs.stdout}"
+            f"--- its standard error ---\n{logs.stderr}")
+    kept = redacted(text, secrets)
+    fd = os.open(out, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    with os.fdopen(fd, "w") as handle:
+        handle.write(kept)
+    print(f"NOTE the container's log: {kept.count(chr(10))} lines, redacted, kept in {Path(out).name} (fetched to the "
+          "workstation's .local/forgejo-restore/; never printed)")
+
+
+def check(inventory, results_path, names=("forgejo-restore", "forgejo-restore-db"), env_file=None):
     app, db = names
     lines, failed = [], []
 
@@ -453,21 +524,39 @@ def check(inventory, results_path, names=("forgejo-restore", "forgejo-restore-db
         print(lines[-1], flush=True)
         if not ok:
             failed.append(text)
-    address = run(["docker", "inspect", "-f", "{{range .NetworkSettings.Networks}}{{.IPAddress}}{{end}}", app]).stdout.strip()
-    anonymous = Restored(f"http://{address}:3000")
-    deadline = time.time() + 900
-    status = None
+    # The dump's restore is a fact of its own, read in PostgreSQL before Forgejo is asked anything (#819 run 6).
+    try:
+        tables, accounts, repos = (int(v) for v in sql(db, "SELECT (SELECT count(*) FROM information_schema.tables WHERE "
+                                                           "table_schema = 'public'), (SELECT count(*) FROM \"user\" WHERE "
+                                                           "type = 0), (SELECT count(*) FROM repository)")[0])
+        report(tables > 0 and accounts > 0, f"database restored from the dump into PostgreSQL: {tables} tables, {accounts} "
+               f"accounts, {repos} repositories (read with psql, before Forgejo)")
+    except (RuntimeError, ValueError, IndexError) as error:
+        report(False, f"database restored from the dump into PostgreSQL: not readable ({type(error).__name__})")
+    # The health check, as long as the container runs: an exited container ends the wait at once.
+    deadline, status, address = time.time() + START_SECONDS, None, ""
     while time.time() < deadline:
-        try:
-            status, _, _ = anonymous.request("/api/healthz")
-        except OSError:
-            status = None
-        if status == 200:
+        if container_state(app)[0] in ("exited", "dead", "missing"):
             break
+        address = address or run(["docker", "inspect", "-f", "{{range .NetworkSettings.Networks}}{{.IPAddress}}{{end}}",
+                                  app], check=False).stdout.strip()
+        if address:
+            try:
+                status, _, _ = Restored(f"http://{address}:3000").request("/api/healthz")
+            except OSError:
+                status = None
+            if status == 200:
+                break
         time.sleep(10)
-    report(status == 200, f"started: healthz {status} (night {inventory['night']})")
     if status != 200:
-        return finish(lines, failed, results_path, [])
+        state, code, restarts = container_state(app)
+        report(False, f"started: healthz {status} (night {inventory['night']}); the container {state}"
+               + (f", exit code {code}" if state in ("exited", "dead") else "")
+               + (f", {restarts} restarts" if restarts is not None else ""))
+        keep_start_log(app, Path(results_path).with_name("forgejo-start.log"), env_file)
+        return finish(lines, failed, results_path, [], started=False)
+    report(True, f"started: healthz {status} (night {inventory['night']})")
+    anonymous = Restored(f"http://{address}:3000")
     _, version, _ = anonymous.request("/api/v1/version")
     print(f"NOTE version {(version or {}).get('version')} (image {inventory['images']['forgejo']})")
     doctor = run(["docker", "exec", app, "forgejo", "doctor", "check"], check=False, timeout=1800)
@@ -609,9 +698,11 @@ def host_key_search(app, inventory):
                "-name", "*.ecdsa", ")", "-size", "+0", "-print"])
 
 
-def finish(lines, failed, results_path, repositories):
+def finish(lines, failed, results_path, repositories, started=True):
+    """One RECOVERY line per kind, as observed. A Forgejo that did not start shows nothing that depends on it ("NOT
+    shown"); the dump's restore into PostgreSQL stays its own fact (#819 run 6)."""
     kinds = (("repositories (Git)", "every repository of the database", "cloned over HTTP"),
-             ("database (dump)", "started", "doctor"),
+             ("database (dump)", "database restored from the dump", "doctor"),
              ("accounts and sign-in", "local administrator", "signs in"),
              ("LFS objects", "LFS:",), ("release assets", "release assets"), ("issue attachments", "issue attachments"),
              ("SSH host keys", "SSH host keys"),
@@ -621,6 +712,10 @@ def finish(lines, failed, results_path, repositories):
     for kind, *needles in kinds:
         relevant = [l for l in lines if any(n in l for n in needles)]
         state = "restored" if relevant and all(l.startswith("PASS") for l in relevant) else "NOT shown" if not relevant else "FAILED"
+        if not started:
+            state = ("restored in PostgreSQL; NOT shown that Forgejo reads it (Forgejo did not start)"
+                     if kind == "database (dump)" and state == "restored" else
+                     state if kind == "database (dump)" else "NOT shown (Forgejo did not start)")
         print(f"RECOVERY {kind}: {state}")
         recovery[kind] = state
     Path(results_path).write_text(json.dumps({"repositories": [{k: r[k] for k in ("id", "head", "count")} for r in repositories],
@@ -677,8 +772,8 @@ def main(argv):
         if argv[:1] == ["results"] and len(argv) == 2:
             results_ok(argv[1])
             return 0
-        if argv[:1] == ["check"] and len(argv) == 3:
-            return check(json.loads(Path(argv[1]).read_text()), argv[2])
+        if argv[:1] == ["check"] and len(argv) in (3, 4):
+            return check(json.loads(Path(argv[1]).read_text()), argv[2], env_file=argv[3] if len(argv) == 4 else None)
         if argv[:1] == ["compare"] and len(argv) == 2:
             import yaml
             token = os.environ.get("FORGEJO_TOKEN") or die("set FORGEJO_TOKEN (read-only: read:repository, as for make forgejo-inventory)")
@@ -707,7 +802,7 @@ def main(argv):
                 session.close()
     except Refused as error:
         die(str(error))
-    die("usage: forgejo-restore.py guard <dataset>... | preflight | prepare <vm-address> <out> | check <inventory> <results>"
+    die("usage: forgejo-restore.py guard <dataset>... | preflight | prepare <vm-address> <out> | check <inventory> <results> [<env-file>]"
         " | results <results> | compare <results> | cleanup | app-ini <inventory> <root>", 2)
 
 

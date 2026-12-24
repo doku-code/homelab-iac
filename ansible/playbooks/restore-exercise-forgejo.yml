@@ -240,7 +240,7 @@
         - name: Check the restored Forgejo
           ansible.builtin.command:
             argv: [python3, "{{ forgejo_restore_root }}/check/forgejo-restore.py", check, "{{ forgejo_restore_root }}/check/inventory.json",
-                   "{{ forgejo_restore_root }}/check/results.json"]
+                   "{{ forgejo_restore_root }}/check/results.json", "{{ forgejo_restore_root }}/forgejo.env"]
           register: forgejo_restore_check
           changed_when: false
           failed_when: false
@@ -253,6 +253,16 @@
             src: "{{ forgejo_restore_root }}/check/results.json"
             dest: "{{ forgejo_restore_results }}"
             flat: true
+
+        # Only when Forgejo did not start (#819 run 6): the tail of its log, redacted by the check (the environment
+        # file's values and anything that looks like a credential removed, bounded), beside the results on the
+        # workstation, under .local/forgejo-restore/ only.
+        - name: Fetch the log of a Forgejo that did not start (redacted; absent when it started)
+          ansible.builtin.fetch:
+            src: "{{ forgejo_restore_root }}/check/forgejo-start.log"
+            dest: "{{ forgejo_restore_results | regex_replace('/results-([0-9TZ]+)\\.json$', '/forgejo-start-\\1.log') }}"
+            flat: true
+            fail_on_missing: false
 
         - name: Require every check to pass
           ansible.builtin.assert:
