@@ -34,8 +34,10 @@ pool.dataset.update of exactly those two properties on that dataset, nothing els
 entry, no setperm), then a read-back that fails unless both values are unchanged and local. TrueNAS's middleware adds
 `aclinherit` to that update by itself (passthrough with nfsv4, discard with posix or off: plugins/pool_/dataset.py,
 25.10.7), so the plan also shows `aclinherit`, refuses when its effective value is not the one the middleware would
-write, and the read-back checks it is unchanged. For each replication of such a dataset the plan states, read only,
-whether the replica carries the declared values (received or local) or not yet. Rollback (docs/guides/truenas-metrics-alerts-and-apps-as-files.md,
+write, and the read-back checks it is unchanged. The three are read by a query of their own that names them, one
+dataset at a time (TrueNAS 25.10's default property set answers aclinherit null; observed live, 2026-12-24), again
+right before the update (a difference since the plan refuses it). For each replication of such a dataset the plan
+states, read only, whether the replica carries the declared values (received or local) or not yet. Rollback (docs/guides/truenas-metrics-alerts-and-apps-as-files.md,
 "ACL type declared locally"): pool.dataset.update with acltype and aclmode INHERIT, which the middleware extends to
 aclinherit.
 
@@ -123,6 +125,7 @@ DUMP_LOCK = "/run/homelab-iac-dump-@NAME@.lock"
 # combinations TrueNAS's middleware refuses are refused here too; ACLINHERIT_SET is what it adds with each acltype.
 OBSERVED_ACL = {"acltype": ("NFSV4", "POSIX", "OFF"), "aclmode": ("PASSTHROUGH", "RESTRICTED", "DISCARD")}
 ACLINHERIT_SET = {"NFSV4": "PASSTHROUGH", "POSIX": "DISCARD", "OFF": "DISCARD"}
+ACL_PROPERTIES = (*OBSERVED_ACL, "aclinherit")
 DATASET_NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.:-]*(/[A-Za-z0-9][A-Za-z0-9_.:-]*)+")
 # TrueNAS refuses a cron command longer than this (cronjob.create/update: "data.command: String should have at most
 # 1024 characters", #797). load() refuses a file whose guard or dump command would exceed it, before any connection,
@@ -307,8 +310,13 @@ def load(path=FILE):
     observed, acl = [], {}
     for item in document.get("observed") or []:
         name = str(item.get("name") or "") if isinstance(item, dict) else str(item)
+        if name in observed:
+            problems.append(f"observed {name}: listed twice")
         observed.append(name)
-        if isinstance(item, dict):
+        if isinstance(item, dict) and name.split("/")[0] not in pools:
+            problems.append(f"observed {name or '(no name)'}: acltype and aclmode are declared only on a dataset of the "
+                            f"file's pools ({', '.join(map(str, pools))})")
+        elif isinstance(item, dict):
             declared = {key: str(item.get(key) or "").upper() for key in OBSERVED_ACL}
             if set(item) != {"name", *OBSERVED_ACL}:
                 problems.append(f"observed {name or '(no name)'}: an entry with more than its name is "
@@ -865,15 +873,15 @@ def plan(session, document):
         if owner_action:
             owners.append(owner_action)
     actions += owners  # after every dataset exists
-    by_id = {d["id"]: d for d in everything}
     for name, declared in document.get("acl", {}).items():
-        if name in by_id:
-            action, refused = plan_acl(name, declared, by_id[name])
+        if name in present:
+            action, refused = plan_acl(name, declared, acl_read(session, name))
             refusals += refused
             actions += [action] if action else []
     for rep in document.get("replications", []):
         if rep["source"] in document.get("acl", {}):
-            print(replica_acl(rep, document["acl"][rep["source"]], by_id.get(rep["target"])))
+            target = acl_read(session, rep["target"]) if rep["target"] in present else None
+            print(replica_acl(rep, document["acl"][rep["source"]], target, rep["target"] in present))
     reported = []
     for rep in document.get("replications", []):
         if rep["target"] in live:
@@ -922,6 +930,21 @@ def plan(session, document):
     return actions, refusals
 
 
+def acl_read(session, name):
+    """One dataset's acltype, aclmode and aclinherit, asked for by name (#982, as forgejo-restore.py's origin_acl):
+    TrueNAS 25.10's default property set, which the plan's own query reads, answers aclinherit null, and `properties`
+    limits an answer to the properties it names, so this query is separate and the plan's stays as it was. None unless
+    exactly that dataset answers."""
+    found = session.call("pool.dataset.query", [["id", "=", name]],
+                         {"extra": {"flat": True, "retrieve_children": False, "properties": list(ACL_PROPERTIES)}})
+    return found[0] if len(found) == 1 and isinstance(found[0], dict) and found[0].get("id") == name else None
+
+
+def acl_states(entry):
+    """The three properties' acl_state; all unread when the dataset did not answer."""
+    return {key: acl_state(entry or {}, key) for key in ACL_PROPERTIES}
+
+
 def acl_state(entry, key):
     """(effective value upper case, source upper case, source_info) of one property of pool.dataset.query; "" unread."""
     prop = entry.get(key)
@@ -939,7 +962,7 @@ def acl_text(key, state):
 
 def plan_acl(name, declared, entry):
     """An observed dataset's declared acltype and aclmode (#982): (the action or None, refusals), printed."""
-    state = {key: acl_state(entry, key) for key in (*OBSERVED_ACL, "aclinherit")}
+    state = acl_states(entry)
     shown_state = ", ".join(acl_text(key, state[key]) for key in state)
     refusals = []
     for key in OBSERVED_ACL:
@@ -960,15 +983,26 @@ def plan_acl(name, declared, entry):
         print(f"{name}: acltype {declared['acltype']}, aclmode {declared['aclmode']}, set locally: no change")
         return None, []
     print(f"{name}: set locally, values unchanged: {acl_text('acltype', state['acltype'])}, {acl_text('aclmode', state['aclmode'])}")
-    print(f"  aclinherit {needed} ({state['aclinherit'][1]}): set locally too, same value (TrueNAS adds it to the update)")
+    print(f"  {acl_text('aclinherit', state['aclinherit'])}: set locally too, same value (TrueNAS adds it to the update)")
     before = {key: state[key][0] for key in state}
-    return ("pool.dataset.update", name, {key: declared[key] for key in OBSERVED_ACL}, {"acl_before": before}), []
+    marker = {"acl_before": before, "acl_seen": state}
+    return ("pool.dataset.update", name, {key: declared[key] for key in OBSERVED_ACL}, marker), []
+
+
+def recheck_acl(session, name, marker):
+    """Right before an ACL declaration's update (review of #982): the three properties read again, values and sources;
+    any difference from what the plan read refuses the update (RuntimeError, nothing set)."""
+    now = acl_states(acl_read(session, name))
+    if now != marker["acl_seen"]:
+        raise RuntimeError(f"{name}: the ACL properties changed since the plan read them (now "
+                           + ", ".join(acl_text(key, now[key]) for key in now) + "; planned on "
+                           + ", ".join(acl_text(key, marker["acl_seen"][key]) for key in now)
+                           + "): nothing set, plan again")
 
 
 def check_acl(session, name, marker):
     """The read-back after an ACL declaration's update: acltype and aclmode unchanged and local, aclinherit unchanged."""
-    found = [d for d in session.call("pool.dataset.query", [], {"extra": {"flat": True}}) if d["id"] == name]
-    state = {key: acl_state(found[0], key) if found else ("", "", None) for key in marker["acl_before"]}
+    state = acl_states(acl_read(session, name))
     wrong = [acl_text(key, state[key]) for key, before in marker["acl_before"].items()
              if state[key][0] != before or (key in OBSERVED_ACL and state[key][1] != "LOCAL")]
     if wrong:
@@ -979,12 +1013,12 @@ def check_acl(session, name, marker):
           f"source LOCAL; aclinherit {state['aclinherit'][0]})")
 
 
-def replica_acl(rep, declared, entry):
+def replica_acl(rep, declared, entry, present=True):
     """Read only (#982): whether a replica of a dataset that declares acltype and aclmode carries them."""
     target = rep["target"]
-    if entry is None:
+    if not present:
         return f"{target}: replica of {rep['source']}, not there yet: whether it carries acltype and aclmode is not known"
-    state = {key: acl_state(entry, key) for key in OBSERVED_ACL}
+    state = acl_states(entry)
     carries = all(state[k][0] == declared[k] and state[k][1] in ("RECEIVED", "LOCAL") for k in OBSERVED_ACL)
     return (f"{target}: replica of {rep['source']}: {acl_text('acltype', state['acltype'])}, {acl_text('aclmode', state['aclmode'])}: "
             + ("carries them" if carries else "does not carry them (a receive after the source holds them locally brings them)"))
@@ -1024,6 +1058,9 @@ def cmd_apply(session, document):
 
 def apply_action(session, action):
     method, target, payload = action[:3]
+    acl_marker = action[3] if len(action) > 3 and isinstance(action[3], dict) and "acl_before" in action[3] else None
+    if acl_marker:
+        recheck_acl(session, target, acl_marker)
     if method.startswith("replication.") and (action[3] is not None):
         # The snapshot tasks exist by now (created above when new): their ids, read again.
         by_key = {task_key(t): t["id"] for t in session.call("pool.snapshottask.query")}
@@ -1036,8 +1073,8 @@ def apply_action(session, action):
         session.call(method, payload)
     else:
         session.call(method, target, payload)
-    if method == "pool.dataset.update" and len(action) > 3:
-        check_acl(session, target, action[3])
+    if acl_marker:
+        check_acl(session, target, acl_marker)
         return
     what = ("snapshot task" if "snapshottask" in method else "replication" if method.startswith("replication")
             else "guard cron job" if method.startswith("cronjob") else "")
