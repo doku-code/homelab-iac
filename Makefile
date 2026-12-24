@@ -3474,7 +3474,8 @@ openproject-ready:
 # strict patterns.
 OPENPROJECT_CYCLE_PREFIX = $(if $(OPENPROJECT_PREFIX), --prefix '$(OPENPROJECT_PREFIX)')
 .PHONY: openproject-cycle openproject-ack openproject-assign openproject-release
-# Its last line (work package 590): the worktrees' count, read-only and lock-free (scripts/lead-cleanup.sh --count:
+# Its last line (work package 590): the worktrees' count, read-only, lock-free and bounded (LEAD_CLEANUP_COUNT_SECONDS,
+# default 60; scripts/lead-cleanup.sh --count:
 # releasable, kept with reason, unclassified, failed removals; "integration running, not counted" while a gate runs);
 # nothing is applied. The cycle's own exit status is kept.
 openproject-cycle:

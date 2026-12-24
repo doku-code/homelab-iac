@@ -2983,16 +2983,18 @@ def check_integration_leftovers(tmp: Path):
 
 
 def check_integration_worktree_lifecycle(tmp: Path):
-    """Work package 590: each worktree lead-integrate.sh makes is recorded (.local/merge-gate/worktrees.tsv). Reporting
-    mode: a run never removes the worktrees of earlier runs (it records an interrupted one and counts the others), and
-    keeps its own after a pass unless the operator turned the release on (LEAD_INTEGRATE_RELEASE_WORKTREE=yes): then a
-    checked removal without --force, which may fail without failing the integration. A failed run's worktree is kept
-    and recorded. `prepare` makes a recorded review worktree."""
+    """Work package 590: each worktree lead-integrate.sh makes is recorded (.local/merge-gate/worktrees.tsv). A run
+    never removes the worktrees of earlier runs (it records an interrupted one and counts the others). After a pass it
+    releases its own by a checked removal without --force, which may fail without failing the integration (#831: the
+    default, as main removed it); LEAD_INTEGRATE_RELEASE_WORKTREE=no keeps it, any other value but yes too, with a
+    note. A failed run's worktree is kept and recorded. `prepare` makes a recorded review worktree; a failed prepare
+    records no commit (#831)."""
     env, origin, lead = setup_integration(tmp, fake_gate_files("main"))
     stamps = lead / ".local/merge-gate"
     table = stamps / "worktrees.tsv"
     mode = tmp / "fake-gate.mode"
-    release = dict(env, LEAD_INTEGRATE_RELEASE_WORKTREE="yes")
+    keep = dict(env, LEAD_INTEGRATE_RELEASE_WORKTREE="no")
+    odd = dict(env, LEAD_INTEGRATE_RELEASE_WORKTREE="maybe")
 
     def rows():
         return [line.split("\t") for line in table.read_text().splitlines()] if table.exists() else []
@@ -3008,8 +3010,10 @@ def check_integration_worktree_lifecycle(tmp: Path):
     # A git first on PATH whose `worktree remove` fails while a flag file exists (every other call: the real git)
     real_git = shutil.which("git", path=env["PATH"])
     remove_fails = tmp / "remove-fails"
+    reset_fails = tmp / "reset-fails"
     (tmp / "stubs/git").write_text(f"""#!/bin/bash
 if [[ -e {remove_fails} && " $* " == *" worktree remove "* ]]; then echo "fatal: simulated" >&2; exit 128; fi
+if [[ -e {reset_fails} && " $* " == *" reset -q --hard "* ]]; then echo "fatal: simulated reset" >&2; exit 128; fi
 exec {real_git} "$@"
 """)
     (tmp / "stubs/git").chmod(0o755)
@@ -3024,8 +3028,8 @@ exec {real_git} "$@"
     first = next(r for r in rows() if r[1] == failed)
     assert first[3] == "candidate" and first[4] == "worker/wp-41" and first[7] == "41", first
 
-    # 2. A pass, default (reporting mode): an interrupted run (recorded running, its process gone) is recorded so; the
-    # earlier worktrees are counted, none removed; its own is kept, recorded integrated.
+    # 2. A pass, default: an interrupted run (recorded running, its process gone) is recorded so; the earlier worktrees
+    # are counted, none removed; its own is released (checked, no --force), recorded running, integrated, released.
     ghost = lead / ".local/integrate/ghost"
     with open(table, "a") as handle:
         handle.write(f"{int(time.time())}\t{ghost}\trunning\tcandidate\tworker/x\t-\t-\t-\t999999999\n")
@@ -3035,32 +3039,39 @@ exec {real_git} "$@"
     assert rc == 0 and "pushed main" in out, out
     assert f"the run of {ghost} was interrupted: recorded" in out and states(ghost)[-1] == "interrupted", out
     assert "worktrees of earlier runs: releasable 0, kept 1 (nothing removed here" in out, out
-    (own42,) = [p for p in registered() if p != failed]
-    assert "worktree kept: " + own42 in out and states(own42)[-1] == "integrated", (out, rows())
+    assert registered() == [failed], "its own worktree released, the failed one kept"
+    (own42,) = {r[1] for r in rows()} - {failed, str(ghost)}
+    assert states(own42) == ["running", "integrated", "released"] and f"worktree {own42} removed" in out, (out, rows())
     assert "LEAD_INTEGRATE_RELEASE_WORKTREE" not in out.split("environment overrides", 1)[-1].split("\n", 1)[0]
 
-    # 3. Opted in, and its own removal fails: the integration still succeeds, the worktree kept and recorded; the earlier
-    # integrated one is releasable now, and still not removed by an integration.
+    # 3. Default, and its own removal fails: the integration still succeeds, the worktree kept and recorded; the earlier
+    # ones are still not removed by an integration.
     remove_fails.touch()
     worker_branch(lead, env, "worker/wp-43", {"feature-43.txt": "three\n"})
-    rc, out = integrate(lead, release, "worker/wp-43")
+    rc, out = integrate(lead, env, "worker/wp-43")
+    assert rc == 0 and "pushed main" in out, out
+    assert "worktrees of earlier runs: releasable 0, kept 1 (nothing removed here" in out, out
+    assert "worktree kept:" in out and "git worktree remove: fatal: simulated" in out, out
+    (own43,) = [p for p in registered() if p != failed]
+    assert states(own43)[-2] == "integrated" and states(own43)[-1].startswith("release-failed: git worktree remove"), rows()
+    assert git(lead, env, "rev-parse", "main") == git(lead, env, "--git-dir", str(origin), "rev-parse", "main")
+    remove_fails.unlink()
+
+    # 4. LEAD_INTEGRATE_RELEASE_WORKTREE=no: its own kept, recorded integrated, the override named; the earlier
+    # release-failed one (its HEAD in main) is releasable now, and still not removed by an integration.
+    worker_branch(lead, env, "worker/wp-44", {"feature-44.txt": "four\n"})
+    rc, out = integrate(lead, keep, "worker/wp-44")
     assert rc == 0 and "pushed main" in out, out
     assert "environment overrides" in out and "LEAD_INTEGRATE_RELEASE_WORKTREE" in out, "named as an override"
     assert "worktrees of earlier runs: releasable 1, kept 1 (nothing removed here" in out, out
-    assert "worktree kept:" in out and "git worktree remove: fatal: simulated" in out, out
-    (own43,) = [p for p in registered() if p not in (failed, own42)]
-    assert states(own43)[-2] == "integrated" and states(own43)[-1].startswith("release-failed: git worktree remove"), rows()
-    assert git(lead, env, "rev-parse", "main") == git(lead, env, "--git-dir", str(origin), "rev-parse", "main")
-
-    # 4. Opted in, the removal works: its own worktree goes (checked, no --force); the earlier ones stay, whatever their
-    # state (make lead-cleanup-apply is what removes them)
-    remove_fails.unlink()
-    worker_branch(lead, env, "worker/wp-44", {"feature-44.txt": "four\n"})
-    rc, out = integrate(lead, release, "worker/wp-44")
-    assert rc == 0 and "worktree " in out and " removed" in out, out
-    assert sorted(registered()) == sorted([failed, own42, own43]), registered()
-    (own44,) = {r[1] for r in rows()} - {failed, own42, own43, str(ghost)}
-    assert states(own44) == ["running", "integrated", "released"], rows()
+    (own44,) = [p for p in registered() if p not in (failed, own43)]
+    assert f"worktree kept: {own44} (LEAD_INTEGRATE_RELEASE_WORKTREE=no" in out and states(own44)[-1] == "integrated", out
+    # any other value: kept too, with a note
+    worker_branch(lead, env, "worker/wp-45", {"feature-45.txt": "five\n"})
+    rc, out = integrate(lead, odd, "worker/wp-45")
+    assert rc == 0 and "NOTE worktree kept:" in out and "neither yes nor no" in out, out
+    (own45,) = [p for p in registered() if p not in (failed, own43, own44)]
+    assert states(own45)[-1] == "integrated", rows()
 
     # 5. prepare: a recorded review worktree under .local/integrate, unlocked once recorded, its work package named
     done = run(["bash", str(INTEGRATE), "prepare", "worker/wp-43", "--purpose", "review"], lead, env)
@@ -3071,7 +3082,16 @@ exec {real_git} "$@"
     assert prepared[2:4] == ["prepared", "review"] and prepared[7] == "43", prepared
     bad = run(["bash", str(INTEGRATE), "prepare", "no-such-ref"], lead, env, check=False)
     assert bad.returncode != 0 and "unknown ref" in bad.stderr, bad.stderr
-    assert sorted(registered()) == sorted([failed, own42, own43, path]), "a refused prepare leaves no worktree"
+    assert sorted(registered()) == sorted([failed, own43, own44, own45, path]), "a refused prepare leaves no worktree"
+    # A prepare that fails once its worktree exists: recorded failed with no commit (#831: a failed prepare made no
+    # commit of the gate's, so nothing it names may later count as a gate merge), whatever its purpose
+    reset_fails.touch()
+    done = run(["bash", str(INTEGRATE), "prepare", "worker/wp-43", "--purpose", "candidate"], lead, env, check=False)
+    reset_fails.unlink()
+    assert done.returncode != 0, done.stdout + done.stderr
+    (broken,) = [p for p in registered() if p not in (failed, own43, own44, own45, path)]
+    (last,) = [r for r in rows() if r[1] == broken][-1:]
+    assert last[2].startswith("failed: prepare") and last[3] == "candidate" and last[6] == "-", last
 
 
 def check_gate(tmp: Path):
@@ -4020,9 +4040,9 @@ def check_integration(tmp: Path):
     assert any(line.startswith(f"checks=merge-gate: CHECKS-PASS sha={sha} tree={tree} secret-scan=clean") for line in stamp), stamp
     assert "changed_step=validate.yml: third" in stamp and "tools=unverified (MERGE_GATE_TOOLS=none)" in stamp, stamp
     assert not list(runs.iterdir()), "the run directories are removed"
-    # its worktree is kept after a pass (reporting mode, work package 590), recorded integrated
-    assert git(lead, env, "worktree", "list", "--porcelain").count("worktree ") == 2, "the worktree is kept"
-    assert (stamps / "worktrees.tsv").read_text().splitlines()[-1].split("\t")[2] == "integrated"
+    # its worktree is released after a pass (#831, as main did; work package 590's checked removal), recorded so
+    assert git(lead, env, "worktree", "list", "--porcelain").count("worktree ") == 1, "the worktree is released"
+    assert [line.split("\t")[2] for line in (stamps / "worktrees.tsv").read_text().splitlines()][-2:] == ["integrated", "released"]
     drop_worktrees(lead, env)
     assert f"refs/heads/gate/{sha}" not in git(lead, env, "--git-dir", str(cand), "for-each-ref"), "its gate ref is removed"
     git(lead, env, "push", "-q", "origin", "main")  # the stamp lets the lead push later through the hook

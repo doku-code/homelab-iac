@@ -277,8 +277,16 @@ worktrees_part() {
   lw_scan_processes "${present[@]}"
 
   o_path=() o_group=() o_class=() o_rule=() o_why=() o_size=() o_action=() o_purpose=() o_wp=() o_checks=() o_failed=()
+  # The cycle's count is bounded (#831): once LEAD_CLEANUP_COUNT_SECONDS (default 60; digits only) have passed it
+  # stops before the next worktree and says so, exit 0; 45 worktrees took 7 s (measured on a clone, 2026-12-24)
+  local count_bound=${LEAD_CLEANUP_COUNT_SECONDS:-60} count_start=$SECONDS
+  [[ $count_bound =~ ^[0-9]{1,5}$ ]] || count_bound=60
   for ((i = 0; i < ${#lw_w_path[@]}; i++)); do
     path=${lw_w_path[i]} base=${path##*/}
+    if ((count_only && SECONDS - count_start >= count_bound)); then
+      echo "lead-cleanup: worktrees: not counted: over ${count_bound} s after $i of ${#lw_w_path[@]} worktrees (make lead-cleanup judges them all; nothing applied)"
+      exit 0
+    fi
     lw_assess "$i" || true
     # named: its full path, or in the integration directory its directory's name (as lw_assess reads it)
     named=""

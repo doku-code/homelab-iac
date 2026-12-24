@@ -442,14 +442,24 @@ def test_integrated_otherwise():
     assert "not integrated: 1 commit(s)" in row_of(out, remote), row_of(out, remote)
     assert "not integrated: 2 commit(s)" in row_of(out, spaces), row_of(out, spaces)
     assert "not integrated: 1 commit(s)" in row_of(out, single), row_of(out, single)
-    assert "patch-equivalent" in row_of(out, squash) and "would remove" in row_of(out, squash), row_of(out, squash)
-    assert "patch-equivalent" in row_of(out, picked) and "would remove" in row_of(out, picked), out
+    # #831: commits that are only patch-equivalent to main's are not main's own: kept until the lead names the worktree
+    assert "patch-equivalent: 2 commit(s) not in main would become unreachable (their patches are in main): --name opts it in" \
+        in row_of(out, squash) and "would remove" not in row_of(out, squash), row_of(out, squash)
+    assert "patch-equivalent: 1 commit(s) not in main would become unreachable" in row_of(out, picked) \
+        and "would remove" not in row_of(out, picked), out
     assert "gate-merge" in row_of(out, gate) and "would remove" in row_of(out, gate)
     assert "not integrated: 1 commit(s)" in row_of(out, evil)
     assert "retention" in row_of(out, kept) and "kept-by-ref refs/heads/review/kept" in row_of(out, kept), row_of(out, kept)
     assert "not integrated: 1 commit(s)" in row_of(out, orphan)
-    # --days 0: no delay; --name orphan: refused, a name never waives a check
-    done = w.run("--apply", "--verbose", "--days", "0", "--name", "orphan", check_rc=1)
+    # a plain --apply (--days 0: no delay) keeps them; the others it may remove go
+    plain = w.run("--apply", "--verbose", "--days", "0", check_rc=0)
+    assert squash.exists() and picked.exists() and not gate.exists() and not kept.exists(), plain.stdout
+    # named, the plan says how many commits become unreachable; --name orphan: refused, a name never waives a check
+    planned = w.run("--verbose", "--name", "squash", "--name", "picked", check_rc=0).stdout
+    assert "patch-equivalent (named: 2 commit(s) become unreachable)" in row_of(planned, squash) \
+        and "would remove" in row_of(planned, squash), row_of(planned, squash)
+    assert "patch-equivalent (named: 1 commit(s) become unreachable)" in row_of(planned, picked), row_of(planned, picked)
+    done = w.run("--apply", "--verbose", "--days", "0", "--name", "orphan", "--name", "squash", "--name", "picked", check_rc=1)
     assert "REFUSED (named): not integrated" in row_of(done.stdout, orphan)
     for p in (squash, picked, gate, kept):
         assert not p.exists(), f"{p} kept\n{done.stdout}"
@@ -609,6 +619,110 @@ def test_layout_integration_directory():
     elsewhere.env["LEAD_WORKTREES_ROOT"] = str(root)
     done = elsewhere.run()
     assert done.returncode != 0 and "LEAD_WORKTREES_ROOT is set but" in done.stdout + done.stderr, done
+
+
+def test_record_trust():
+    """#831: only a gate run's generation (opened by `running candidate`) has its commits trusted as the gate's own: a
+    merge commit no merge of its parents reproduces counts as a gate merge only through such a record. A prepare's
+    generation (an old failed prepare named its commit), a line that opens no generation (forged or stray), and
+    malformed lines (counted) are not trusted. A forged pair of `running candidate` and `integrated` lines is not
+    detectable: the record is the lead's file (0700 .local)."""
+    w = World("trust")
+    w.git("checkout", "-q", "-b", "side")
+    (w.repo / "side.txt").write_text("side\n")
+    w.git("add", "side.txt")
+    w.git("commit", "-q", "-m", "side")
+    w.git("checkout", "-q", "main")
+    w.git("merge", "-q", "--no-ff", "-m", "merge side", "side")   # both parents of the merges below are in main
+    w.git("branch", "-D", "side")
+
+    def evil(name):
+        """A worktree whose HEAD is a merge of main~1 and side with one more file: no merge of its parents makes it."""
+        path = w.worktree(name, at="main~1", own=None)
+        w.git("merge", "-q", "--no-ff", "--no-commit", "main^2", cwd=path)
+        (path / f"{name}.txt").write_text("only here\n")
+        w.git("add", f"{name}.txt", cwd=path)
+        w.git("commit", "-q", "--no-edit", cwd=path)
+        return path, w.git("rev-parse", "HEAD", cwd=path)
+
+    gate, gate_sha = evil("gate")
+    record(w, gate, "running", pid=999999999)
+    record(w, gate, "integrated", purpose="-", commit=gate_sha)
+    prepared, prepared_sha = evil("prepared")
+    record(w, prepared, "prepared", purpose="candidate", commit=prepared_sha)
+    record(w, prepared, "failed: prepare: interrupted", purpose="candidate", commit=prepared_sha)
+    forged, forged_sha = evil("forged")
+    record(w, forged, "integrated", purpose="-", commit=forged_sha)
+    with open(w.repo / ".local/merge-gate/worktrees.tsv", "a") as handle:
+        now = int(time.time())
+        handle.write(f"{now}\t{forged}\tintegrated\t-\t-\t-\t{forged_sha}\t-\t-\textra\n")   # a tenth field
+        handle.write(f"{now}\t{forged}\tmerged\tcandidate\t-\t-\t{forged_sha}\t-\t-\n")      # no such state
+        handle.write(f"{now}\t{forged}\tintegrated\t-\t-\t-\tnot-a-commit\t-\t-\n")          # no commit
+    out = w.run("--verbose", "--days", "0", check_rc=0).stdout
+    assert "gate-merge" in row_of(out, gate) and "would remove" in row_of(out, gate), row_of(out, gate)
+    assert "not integrated: 1 commit(s)" in row_of(out, prepared), row_of(out, prepared)
+    assert "not integrated: 1 commit(s)" in row_of(out, forged), row_of(out, forged)
+    assert "malformed lines 3" in out, out
+
+
+def test_reflog_patch_equivalent():
+    """#831: a worktree whose HEAD is in main but whose reflog alone keeps a commit patch-equivalent to one of main's
+    is kept by a plain --apply and removed only when named."""
+    w = World("reflog-equivalent")
+    path = w.worktree("picked")
+    (path / "r.txt").write_text("r\n")
+    w.git("add", "r.txt", cwd=path)
+    w.git("commit", "-q", "-m", "r", cwd=path)
+    (w.repo / "u.txt").write_text("u\n")   # main moves first: the pick lands on another parent, a commit of its own
+    w.git("add", "u.txt")
+    w.git("commit", "-q", "-m", "u")
+    w.git("cherry-pick", w.git("rev-parse", "HEAD", cwd=path))
+    w.git("reset", "-q", "--hard", "main~2", cwd=path)   # main before both: HEAD in main, the commit in its reflog only
+    out = w.run("--verbose", "--days", "0", check_rc=0).stdout
+    assert "patch-equivalent: 1 commit(s) not in main would become unreachable" in row_of(out, path), row_of(out, path)
+    w.run("--apply", "--days", "0", check_rc=0)
+    assert path.exists(), "a plain --apply keeps it"
+    done = w.run("--apply", "--verbose", "--days", "0", "--name", "picked", check_rc=0).stdout
+    assert "merged (named: 1 commit(s) become unreachable)" in row_of(done, path) and not path.exists(), done
+    # the same reflog in a registration whose directory is gone: kept unless named
+    gone = w.worktree("gone", at="main~2")
+    w.git("cherry-pick", w.git("rev-parse", "main"), cwd=gone)
+    w.git("reset", "-q", "--hard", "main~2", cwd=gone)
+    shutil.rmtree(gone)
+    out = w.run("--verbose", "--days", "0", check_rc=0).stdout
+    assert "registration without directory; patch-equivalent: 1 commit(s)" in row_of(out, gone), row_of(out, gone)
+    w.run("--apply", "--days", "0", check_rc=0)
+    assert str(gone) in w.git("worktree", "list"), "a plain --apply keeps its registration"
+    done = w.run("--apply", "--verbose", "--days", "0", "--name", "gone", check_rc=0).stdout
+    assert str(gone) not in w.git("worktree", "list"), done
+    # such a commit made between the assessment and the removal (by a du that makes it): kept, recorded
+    late = w.worktree("late", at="main~2")
+    (w.bin / "du").write_text(f"""#!/bin/bash
+for a in "$@"; do
+  if [[ $a == {late} ]]; then git -C "$a" cherry-pick {w.git("rev-parse", "main")} >/dev/null; git -C "$a" reset -q --hard HEAD~1; fi
+done
+exec /usr/bin/du "$@"
+""")
+    (w.bin / "du").chmod(0o755)
+    done = w.run("--apply", "--verbose", "--days", "0", check_rc=1).stdout
+    (w.bin / "du").unlink()
+    assert "reflog: 1 patch-equivalent commit(s), not named" in row_of(done, late) and late.exists(), done
+
+
+def test_count_bound():
+    """#831: the cycle's count stops once LEAD_CLEANUP_COUNT_SECONDS have passed, says so and exits 0 (no summary
+    line); an unusable value is the default."""
+    w = World("bound")
+    w.worktree("one")
+    w.worktree("two")
+    w.env["LEAD_CLEANUP_COUNT_SECONDS"] = "0"
+    out = w.run("--count", check_rc=0).stdout
+    assert out.strip() == ("lead-cleanup: worktrees: not counted: over 0 s after 0 of 2 worktrees (make lead-cleanup "
+                           "judges them all; nothing applied)"), out
+    for value in ("x", "-1", "999999"):
+        w.env["LEAD_CLEANUP_COUNT_SECONDS"] = value
+        out = w.run("--count", check_rc=0).stdout
+        assert out.startswith("lead-cleanup: worktrees: releasable 2,"), (value, out)
 
 
 class GitRemoveFails:

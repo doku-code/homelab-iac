@@ -35,11 +35,12 @@
 # Any failure stops the chain before main moves or anything is pushed.
 #
 # Its worktrees (work package 590, scripts/lead-worktrees.sh): each is recorded in .local/merge-gate/worktrees.tsv
-# (running, then integrated, failed: <step> or interrupted). After a pass the worktree is kept, recorded integrated,
-# unless LEAD_INTEGRATE_RELEASE_WORKTREE=yes (the operator's choice; off by default): then it is removed by the same
-# checked `git worktree remove` as lead-cleanup.sh's, without --force, a failure recorded and never failing the run. A
-# failed run keeps its worktree. At its start a run records an interrupted one and counts the recorded worktrees of
-# earlier runs; it removes none (make lead-cleanup shows them, make lead-cleanup-apply removes).
+# (running, then integrated, failed: <step> or interrupted). After a pass the worktree is recorded integrated and
+# removed by the same checked `git worktree remove` as lead-cleanup.sh's, without --force (#831: main removed it at the
+# end of every pass, and a kept full checkout per integration fills the workstation's disk); a check that refuses keeps
+# it, recorded, never failing the run. LEAD_INTEGRATE_RELEASE_WORKTREE=no keeps it (any other value but yes too, with a
+# note). A failed run keeps its worktree. At its start a run records an interrupted one and counts the recorded
+# worktrees of earlier runs; it removes none (make lead-cleanup shows them, make lead-cleanup-apply removes).
 #
 # --gate-host <name> (TASK-118, work package 312): the steps units (main's, and the candidate's when its executor
 # differs) run on a validation guest named in the lead-owned .local/merge-gate/gate-hosts.conf (never in the candidate,
@@ -181,7 +182,8 @@ prepare_worktree() {
     --reason "lead-integrate.sh prepare: being recorded" "$path" "$commit"
   # whatever happens from here: recorded, and unlocked (a failed one stays for the lead, judged like any other)
   prepare_path=$path prepare_purpose=$purpose prepare_ref=$pref prepare_commit=$commit prepare_wp=${pwp:--}
-  trap 'if ((prepared == 0)); then lw_record "$prepare_path" "failed: prepare: ${die_reason:-interrupted}" "$prepare_purpose" "$prepare_ref" "$lw_main" "$prepare_commit" "$prepare_wp" "$$" >&2 || true
+  # the commit is recorded as '-': a failed prepare made no commit of the gate's, whatever its purpose (#831)
+  trap 'if ((prepared == 0)); then lw_record "$prepare_path" "failed: prepare: ${die_reason:-interrupted}" "$prepare_purpose" "$prepare_ref" "$lw_main" - "$prepare_wp" "$$" >&2 || true
           git worktree unlock "$prepare_path" 2>/dev/null || true; fi' EXIT
   refuse_hooks_path -C "$path"
   neutralize -C "$path"
@@ -1614,18 +1616,21 @@ fi
 # Only now: a fast-forward or a push that fails ends the run with its exit status, and the report says fail.
 outcome=pass
 
-# The run's own worktree (work package 590): recorded integrated. Released here only when the operator turned it on
-# (LEAD_INTEGRATE_RELEASE_WORKTREE=yes; off by default: automatic enforcement starts in reporting mode), by the same
-# checked removal as lead-cleanup.sh's (clean but for the caches, no process in it, its HEAD and reflog in main; `git
-# worktree remove` without --force). Otherwise, or when the removal fails, it is kept and recorded, and nothing of the
-# result changes: the change is integrated; make lead-cleanup-apply releases it.
+# The run's own worktree (work package 590): recorded integrated, then released (#831: the default, as main removed
+# it; LEAD_INTEGRATE_RELEASE_WORKTREE=no keeps it), by the same checked removal as lead-cleanup.sh's (clean but for the
+# caches, no process in it, its HEAD and reflog in main; `git worktree remove` without --force). Otherwise, or when
+# the removal fails, it is kept and recorded, and nothing of the result changes: the change is integrated; make
+# lead-cleanup-apply releases it.
 release_own() {
   local i
   lw_record "$wt" integrated - - - "$sha" || true
-  if [[ ${LEAD_INTEGRATE_RELEASE_WORKTREE:-} != yes ]]; then
-    echo "lead-integrate: worktree kept: $wt (recorded integrated; make lead-cleanup-apply releases it, LEAD_INTEGRATE_RELEASE_WORKTREE=yes here)"
-    return 0
-  fi
+  case ${LEAD_INTEGRATE_RELEASE_WORKTREE:-yes} in
+    yes) ;;
+    no) echo "lead-integrate: worktree kept: $wt (LEAD_INTEGRATE_RELEASE_WORKTREE=no; recorded integrated, make lead-cleanup-apply releases it)"
+        return 0 ;;
+    *) echo "lead-integrate: NOTE worktree kept: $wt (LEAD_INTEGRATE_RELEASE_WORKTREE is neither yes nor no; recorded integrated)"
+       return 0 ;;
+  esac
   lw_init "$repo" "$integrate_root" && lw_load_records && lw_list_worktrees || { echo "lead-integrate: NOTE worktree kept: $wt (the worktrees could not be listed)"; return 0; }
   for ((i = 0; i < ${#lw_w_path[@]}; i++)); do
     [[ ${lw_w_path[i]} == "$wt" ]] || continue

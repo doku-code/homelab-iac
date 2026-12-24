@@ -7,10 +7,12 @@
 #
 # The record: .local/merge-gate/worktrees.tsv, one line per event, appended in a single write (O_APPEND, one line far
 # below PIPE_BUF), tab-separated: time (epoch), path, state, purpose, ref, base, commit, work package, pid; `-` for
-# none. States: running and prepared (a creation: a new generation of that path), integrated, failed: <step>,
-# interrupted, released, release-failed: <error>, gone (a record whose worktree no longer exists, closed). The newest
-# line of a path is its state. Malformed lines are counted and ignored. A path with a control character is never
-# recorded (the release still happens; the run says so).
+# none. Only a generation opened by `running candidate` (a gate run of lead-integrate.sh) has its commits trusted as the
+# gate's own (lw_merge_ok's "recorded", the integrated runs of a work package); a `prepare` generation's are not, nor
+# lines that open no generation (#831). States: running and prepared (a creation: a new generation of that path),
+# integrated, failed: <step>, interrupted, released, release-failed: <error>, gone (a record whose worktree no longer
+# exists, closed). The newest line of a path is its state. Malformed lines are counted and ignored. A path with a
+# control character is never recorded (the release still happens; the run says so).
 #
 # A worktree is releasable only when every check holds; the first that fails is its reason:
 #   registered by `git worktree list --porcelain` for this repository; not in a protected area; its directory present
@@ -24,10 +26,13 @@
 #   its HEAD integrated or preserved (lw_content): `merged` (an ancestor of main); `gate-merge` (a merge commit the
 #   gate made, by its record, or that git's own merge of its parents reproduces exactly, whose other commits qualify);
 #   `patch-equivalent` (each commit that removal would leave unreachable has its patch in main byte for byte, patch-id
-#   --verbatim, or the whole range does: a squash); `kept-by-ref <ref>` (each such commit is reachable from a branch or
-#   tag, which this tooling never deletes unless it is merged and named; a remote-tracking ref does not count). A gate
-#   candidate whose own commits are kept only by a ref (superseded) is releasable only when a later candidate of the
-#   same work package, by the record, is in main; without a record it is `unclassified`;
+#   --verbatim, or the whole range does: a squash; those commits are not main's own, so such a worktree, or one whose
+#   reflog keeps such commits, is kept by a plain --apply and removed only when the lead names it, the plan saying how
+#   many commits become unreachable: #831, the operator's rule against discarding unique commits); `kept-by-ref <ref>`
+#   (each such commit is reachable from a branch or tag, which this tooling never deletes unless it is merged and named;
+#   a remote-tracking ref does not count). A gate candidate whose own commits are kept only by a ref (superseded) is
+#   releasable only when a later candidate of the same work package, by the record, is in main; without a record it is
+#   `unclassified`;
 #   the same for what only the worktree holds, which removal deletes (lw_reflog): each commit of its HEAD reflog and of
 #   its refs/worktree, refs/bisect and refs/rewritten is in main, on a branch or tag, reachable from HEAD, an accepted
 #   merge or patch-equivalent;
@@ -90,8 +95,8 @@ lw_init() {  # lw_init <repo> <integration directory>: the repository, its commo
   lw_main=$(lw_git -C "$lw_repo" rev-parse --verify -q 'refs/heads/main^{commit}') || return 1
   lw_records=$lw_repo/.local/merge-gate/worktrees.tsv
   lw_now=$(date +%s)
-  declare -gA lw_named=() lw_busy=() lw_incomplete_of=()
-  lw_proc_incomplete=""
+  declare -gA lw_named=() lw_busy=() lw_incomplete_of=() lw_mid=()
+  lw_proc_incomplete="" lw_mid_loaded=""
 }
 
 lw_text() {  # a record field: no control character, at most 200 bytes, '-' when empty
@@ -124,7 +129,7 @@ lw_wp_of() {
 # integrated gate run; lw_r_malformed the count of ignored lines.
 lw_load_records() {
   declare -gA lw_r_state=() lw_r_time=() lw_r_created=() lw_r_purpose=() lw_r_ref=() lw_r_base=() lw_r_commits=() \
-              lw_r_wp=() lw_r_pid=() lw_r_error=()
+              lw_r_wp=() lw_r_pid=() lw_r_error=() lw_r_gate=()
   declare -ga lw_r_ints=() lw_r_paths=()
   lw_r_malformed=0
   [[ -f $lw_records && ! -L $lw_records ]] || return 0
@@ -140,16 +145,22 @@ lw_load_records() {
       [[ -n ${lw_r_state[$path]+x} ]] || lw_r_paths+=("$path")
       lw_r_created[$path]=$when lw_r_purpose[$path]=$purpose lw_r_ref[$path]=$ref lw_r_base[$path]=$base
       lw_r_wp[$path]=$wp lw_r_pid[$path]=$pid lw_r_commits[$path]="" lw_r_error[$path]=""
+      # a gate run's generation: opened by its `running candidate` line; nothing else (a prepare, a line opening no
+      # generation) has its commits taken as the gate's
+      lw_r_gate[$path]=$([[ $state == running && $purpose == candidate ]] && echo 1 || echo 0)
     fi
     lw_r_state[$path]=$state lw_r_time[$path]=$when
     # the gate's own commits (lw_merge_ok's "recorded"): only from the lines lead-integrate.sh writes about its run;
     # a cleanup's released/release-failed/gone line names whatever HEAD was then, a commit of anyone's
-    case $state in integrated|interrupted|failed:*) [[ $commit == - ]] || lw_r_commits[$path]+=" $commit" ;; esac
+    if ((lw_r_gate[$path])); then
+      case $state in integrated|interrupted|failed:*) [[ $commit == - ]] || lw_r_commits[$path]+=" $commit" ;; esac
+    fi
     [[ $wp == - || ${lw_r_wp[$path]} != - ]] || lw_r_wp[$path]=$wp
     case $state in
       release-failed:*) lw_r_error[$path]=${state#release-failed: } ;;
       released) lw_r_error[$path]="" ;;
-      integrated) if [[ ${lw_r_wp[$path]} != - && $commit != - ]]; then lw_r_ints+=("${lw_r_wp[$path]} $when $commit $path"); fi ;;
+      integrated) if ((lw_r_gate[$path])) && [[ ${lw_r_wp[$path]} != - && $commit != - ]]; then
+                    lw_r_ints+=("${lw_r_wp[$path]} $when $commit $path"); fi ;;
     esac
   done < "$lw_records"
   return 0
@@ -416,14 +427,37 @@ lw_merge_ok() {  # lw_merge_ok <commit> <recorded commits>: sets lw_merge_how
   [[ -n $want && $want == "$tree" ]] && lw_merge_how=reproducible
 }
 
+# Main's non-merge commits and their patch-ids (patch-id --verbatim), read once per lw_init (#831: computed again for
+# every worktree it took about 1.1 s each, twice, so 77 s for 45 worktrees). A read that fails or stops early leaves
+# fewer ids: fewer commits count as equivalent, so more worktrees are kept, never fewer.
+lw_main_ids() {
+  [[ -z $lw_mid_loaded ]] || return 0
+  lw_mid_loaded=1
+  local id c
+  while read -r id c; do
+    [[ -n $c ]] && lw_mid[$c]=$id
+  done < <(lw_git -C "$lw_repo" log -p --no-color --no-ext-diff --no-textconv --no-renames --full-index --no-merges \
+             --format='commit %H' "$lw_main" 2>/dev/null | git patch-id --verbatim 2>/dev/null)
+  return 0
+}
+# The patch-ids of main's commits in a rev-list range (its arguments), from lw_main_ids (load it first in the calling
+# shell: this runs in command substitutions)
+lw_ids_of() {
+  local c
+  lw_main_ids
+  while read -r c; do
+    [[ -n ${lw_mid[$c]:-} ]] && printf '%s\n' "${lw_mid[$c]}"
+  done < <(lw_git -C "$lw_repo" rev-list --no-merges "$@" 2>/dev/null)
+  return 0
+}
+
 # The commits among <commits> whose patch is in main, byte for byte (patch-id --verbatim), counting only main's commits
 # that <tips> do not have: git cherry's question without its tolerance of whitespace. Prints those commits.
 lw_equivalent() {  # lw_equivalent "<tips>" "<commits>"
   local main_ids id c
   local -a log=(log -p --no-color --no-ext-diff --no-textconv --no-renames --full-index --no-merges --format='commit %H')
   # shellcheck disable=SC2086
-  main_ids=$(lw_git -C "$lw_repo" "${log[@]}" "$lw_main" --not $1 2>/dev/null | git patch-id --verbatim | cut -d' ' -f1) \
-    || return 0
+  main_ids=$(lw_ids_of "$lw_main" --not $1)
   [[ -n $main_ids ]] || return 0
   # shellcheck disable=SC2086
   while read -r id c; do
@@ -435,8 +469,8 @@ lw_equivalent() {  # lw_equivalent "<tips>" "<commits>"
 # Integrated or preserved (see the header): lw_class releasable|kept|unclassified, lw_rule, lw_why
 lw_content() {  # lw_content <path> <head>
   local path=$1 head=$2 rc orphans unique c minus bad=0 n nparents kc ref recorded="" purpose=- wp=- merge_head=0 i
-  local mb squash main_ids
-  lw_class=kept lw_rule="" lw_why=""
+  local mb squash main_ids single=0
+  lw_class=kept lw_rule="" lw_why="" lw_equiv=0
   [[ -n ${lw_r_state[$path]+x} ]] && { recorded=${lw_r_commits[$path]} purpose=${lw_r_purpose[$path]} wp=${lw_r_wp[$path]}; }
   if [[ ! $head =~ ^[0-9a-f]{40}([0-9a-f]{24})?$ ]] || ! lw_git -C "$lw_repo" cat-file -e "$head^{commit}" 2>/dev/null; then
     lw_why="HEAD unreadable"; return
@@ -450,6 +484,7 @@ lw_content() {  # lw_content <path> <head>
     || { lw_why="reachability unknown"; return; }
   unique=$(lw_git -C "$lw_repo" rev-list --count "$head" --not "$lw_main" 2>/dev/null) || { lw_why="reachability unknown"; return; }
   if [[ -n $orphans ]]; then
+    lw_main_ids  # here, not in the command substitutions below: a subshell's cache would be lost
     minus=$(lw_equivalent "$head" "$orphans")
     for c in $orphans; do
       n=$(lw_git -C "$lw_repo" rev-list --parents -n 1 "$c" 2>/dev/null | wc -w) || n=0
@@ -458,7 +493,9 @@ lw_content() {  # lw_content <path> <head>
         lw_merge_ok "$c" "$recorded" || bad=$((bad + 1))
         [[ $c == "$head" ]] && merge_head=1
       elif ! grep -qxF -- "$c" <<<"$minus"; then
-        bad=$((bad + 1))
+        bad=$((bad + 1)) single=$((single + 1))
+      else
+        lw_equiv=$((lw_equiv + 1)) single=$((single + 1))
       fi
     done
     if ((bad)); then  # a squash: the whole range's patch is one commit of main
@@ -466,9 +503,8 @@ lw_content() {  # lw_content <path> <head>
       if [[ -n $mb ]]; then
         squash=$(lw_git -C "$lw_repo" diff --no-color --no-ext-diff --no-textconv --no-renames --full-index "$mb" "$head" \
                    2>/dev/null | git patch-id --verbatim | cut -d' ' -f1)
-        main_ids=$(lw_git -C "$lw_repo" log -p --no-color --no-ext-diff --no-textconv --no-renames --full-index --no-merges \
-                     "$mb..$lw_main" 2>/dev/null | git patch-id --verbatim | cut -d' ' -f1)
-        [[ -n $squash ]] && grep -qxF -- "$squash" <<<"$main_ids" && bad=0
+        main_ids=$(lw_ids_of "$mb..$lw_main")
+        [[ -n $squash ]] && grep -qxF -- "$squash" <<<"$main_ids" && bad=0 lw_equiv=$single
       fi
     fi
     if ((bad)); then
@@ -505,7 +541,7 @@ lw_content() {  # lw_content <path> <head>
 # reachable from HEAD (lw_content judged those), a merge lw_merge_ok accepts, or have its patch in main; else lw_why.
 lw_reflog() {  # lw_reflog <admin dir> <head> <recorded commits>
   local admin=$1 head=$2 tips refs orphans c t minus bad=0
-  lw_why=""
+  lw_why="" lw_reflog_equiv=0
   [[ -d $admin && ! -L $admin ]] || { lw_why="admin directory missing"; return 0; }
   refs=$(lw_git --git-dir="$admin" for-each-ref --format='%(objectname)' refs/worktree refs/bisect refs/rewritten) \
     || { lw_why="per-worktree refs unreadable"; return 0; }
@@ -519,12 +555,15 @@ lw_reflog() {  # lw_reflog <admin dir> <head> <recorded commits>
   orphans=$(lw_git -C "$lw_repo" rev-list --ignore-missing $tips --not "$head" "$lw_main" --branches --tags 2>/dev/null) \
     || { lw_why="reflog reachability unknown"; return 0; }
   [[ -n $orphans ]] || return 0
+  lw_main_ids
   minus=$(lw_equivalent "$(for t in $tips; do lw_git -C "$lw_repo" cat-file -e "$t^{commit}" 2>/dev/null && echo "$t"; done)" "$orphans")
   for c in $orphans; do
     if (( $(lw_git -C "$lw_repo" rev-list --parents -n 1 "$c" 2>/dev/null | wc -w) > 2 )); then
       lw_merge_ok "$c" "$3" || bad=$((bad + 1))
     elif ! grep -qxF -- "$c" <<<"$minus"; then
       bad=$((bad + 1))
+    else
+      lw_reflog_equiv=$((lw_reflog_equiv + 1))
     fi
   done
   ((bad == 0)) || lw_why="reflog-only commits ($bad): kept by the worktree's reflog or its own refs alone"
@@ -540,6 +579,17 @@ lw_admin_of() {  # lw_admin_of <path>
     if [[ $(head -n 1 -- "$d/gitdir") == "$1/.git" ]]; then printf '%s' "$d"; return 0; fi
   done
   return 1
+}
+
+# The reason a worktree whose removal would leave patch-equivalent commits unreachable is kept (#831)
+lw_unreachable_why() {
+  printf 'patch-equivalent: %s commit(s) not in main would become unreachable (their patches are in main): --name opts it in' \
+    "$((lw_equiv + lw_reflog_equiv))"
+}
+# Named by the lead: its full path, or its directory's name in the integration directory
+lw_is_named() {  # lw_is_named <path>
+  [[ -n ${lw_named[$1]:-} ]] && return 0
+  [[ $1 == "$lw_integrate/"* && -n ${lw_named[${1##*/}]:-} ]]
 }
 
 # Everything about worktree i (lw_list_worktrees, lw_load_records and lw_scan_processes first): lw_class one of active,
@@ -569,7 +619,11 @@ lw_assess() {  # lw_assess <i>
       if ! admin=$(lw_admin_of "$path"); then lw_why="admin directory not found"
       else lw_reflog "$admin" "${lw_w_head[i]}" "${lw_r_commits[$path]:-}"; fi
       if [[ -n $lw_why ]]; then lw_why="registration without directory; $lw_why" lw_rule=""
-      elif ((owned || named)); then lw_why="registration without directory"
+      elif ((lw_equiv + lw_reflog_equiv)) && ((!named)); then
+        lw_why="registration without directory; $(lw_unreachable_why)" lw_rule=""
+      elif ((owned || named)); then
+        lw_why="registration without directory"
+        ((lw_equiv + lw_reflog_equiv == 0)) || lw_rule+=" (named: $((lw_equiv + lw_reflog_equiv)) commit(s) become unreachable)"
       else lw_why="registration without directory; no record of lead-integrate.sh: --name opts it in" lw_rule=""; fi
     else lw_why="registration without directory; HEAD not preserved: $lw_why" lw_rule=""; fi
     lw_class=registration
@@ -594,6 +648,11 @@ lw_assess() {  # lw_assess <i>
   lw_reflog "$lw_gitdir" "${lw_w_head[i]}" "${lw_r_commits[$path]:-}"
   if [[ -n $lw_why ]]; then lw_class=kept lw_rule=""; return 0; fi
   lw_checks+=",reflog"
+  # Commits that are not main's own, only patch-equivalent to it: kept unless the lead names the worktree (#831)
+  if ((lw_equiv + lw_reflog_equiv)); then
+    if ((!named)); then lw_class=kept lw_rule="" lw_why=$(lw_unreachable_why); return 0; fi
+    lw_rule+=" (named: $((lw_equiv + lw_reflog_equiv)) commit(s) become unreachable)"
+  fi
   # Ownership: what lead-integrate.sh did not make and record is never removed unless the lead names it
   if ((!owned && !named)); then
     lw_class=unclassified
@@ -639,6 +698,7 @@ lw_release() {  # lw_release <path> <head>
     elif ! now=$(lw_git -C "$path" rev-parse --verify -q HEAD 2>/dev/null) || [[ $now != "$2" ]]; then
       lw_error="HEAD moved since the assessment"
     elif lw_reflog "$lw_gitdir" "$2" "${lw_r_commits[$path]:-}"; [[ -n $lw_why ]]; then lw_error=$lw_why
+    elif ((lw_reflog_equiv)) && ! lw_is_named "$path"; then lw_error="reflog: $lw_reflog_equiv patch-equivalent commit(s), not named"
     elif [[ -L $path/.venv ]] && ! rm -f -- "$path/.venv"; then lw_error="the .venv link could not be removed"
     elif ! err=$(lw_git -C "$lw_repo" worktree remove -- "$path" 2>&1); then
       err=${err//[[:cntrl:]]/ }; lw_error="git worktree remove: ${err:0:160}"

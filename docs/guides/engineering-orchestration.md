@@ -1121,7 +1121,10 @@ main checkout) prints the plan: a summary per class, the branches, the totals an
 stdout, no file contents). `make lead-cleanup-apply LEAD_CLEANUP_APPROVED=yes` then removes what the plan said. The
 lead runs it **after a candidate has landed** and **when the disk alert fires**; `make openproject-cycle` ends with one
 read-only count line (`scripts/lead-cleanup.sh --count`: no lock, nothing written; "integration running, not counted"
-while a gate run is live). What it does:
+while a gate run is live; bounded by `LEAD_CLEANUP_COUNT_SECONDS`, default 60: past it the line is "not counted: over
+60 s after N of M worktrees", exit 0, and the cycle's own exit status is kept. Measured on a clone with 45 worktrees
+at commits spread over the history, each with a commit of its own: 7 s, after main's patch-ids were read once per run
+instead of once per worktree, which had taken 77 s; #831). What it does:
 
 - **Holds the integration lock** (`lead-integrate.sh`'s `.local/merge-gate/.integrate.lock`, flock) for the whole
   run. It refuses to start while an integration holds it, or when it cannot open it, and an integration started
@@ -1713,13 +1716,18 @@ that is a file or a link.
 ### The worktree lifecycle
 
 Work package 590. One judgement decides whether a worktree may go: `scripts/lead-worktrees.sh`, sourced by
-`lead-cleanup.sh` (the plan and `--apply`) and by `lead-integrate.sh` (its report at the start of a run, and its own
-worktree after a pass when the operator turned that on). No second collector, no timer; the record is a file beside
-the stamps. Enforcement is in reporting mode: nothing is removed without a person's explicit step.
+`lead-cleanup.sh` (the plan and `--apply`) and by `lead-integrate.sh` (its report at the start of a run, and the
+release of its own worktree after a pass). No second collector, no timer; the record is a file beside the stamps.
+Apart from that release, which main already made, nothing is removed without a person's explicit step.
 
 **Allocation.** `lead-integrate.sh` makes its candidate worktree in the integration directory (above) and records it in
 `.local/merge-gate/worktrees.tsv` (append-only, one tab-separated line per event: time, path, state, purpose, ref,
-base, candidate commit, work package taken from `wp-N` or `#N` in the ref or message, pid). States: `running` →
+base, candidate commit, work package taken from `wp-N` or `#N` in the ref or message, pid). Only a generation opened
+by `running candidate` (a gate run) has its commits trusted as the gate's own (the `gate-merge` rule's record, the
+integrated runs of a work package); a `prepare` generation's are not, a failed `prepare` records no commit, and a line
+that opens no generation (stray or forged) or does not parse is not trusted (malformed lines are counted in the
+plan). A forged pair of `running candidate` and `integrated` lines cannot be told from a real one: the record is the
+lead's own file (#831). States: `running` →
 `integrated` (pass), `failed: <step>`, `interrupted` (a signal, or a `running` line whose process is gone, reconciled
 by the next run or cleanup), then `released`, `release-failed: <error>` or `gone` (its directory had vanished).
 `make lead-worktree REF=<ref> [WP=<n>] [PURPOSE=review]` (`lead-integrate.sh prepare`) makes a review worktree on
@@ -1728,10 +1736,11 @@ and prints its path. A worktree made by hand is seen (every registered worktree 
 names it.
 
 **Release.** `make lead-cleanup-apply LEAD_CLEANUP_APPROVED=yes` removes what the plan shows as releasable. After a
-pass `lead-integrate.sh` keeps its own worktree, recorded `integrated`, unless the operator turned the release on
-(`LEAD_INTEGRATE_RELEASE_WORKTREE=yes`, named as an override in the run's NOTE and stamp): then `git worktree remove`,
-never `--force`, after the same checks; a removal that fails is recorded and reported, never fails the integration. A
-failed run keeps its worktree for the lead and records why. At its start a run records an interrupted one and counts
+pass `lead-integrate.sh` records its own worktree `integrated` and releases it: `git worktree remove`, never `--force`,
+after the same checks (#831: main removed it at the end of every pass, and a full checkout kept per integration fills
+the workstation's disk). A check that refuses keeps it, recorded and reported; it never fails the integration.
+`LEAD_INTEGRATE_RELEASE_WORKTREE=no` keeps it (named as an override in the run's NOTE and stamp); any other value but
+`yes` keeps it too, with a note. A failed run keeps its worktree for the lead and records why. At its start a run records an interrupted one and counts
 the recorded worktrees of earlier runs (`releasable N, kept N`); it removes none of them.
 
 **Checks**, all of them, in this order; any doubt keeps the worktree:
@@ -1760,14 +1769,19 @@ the recorded worktrees of earlier runs (`releasable N, kept N`); it removes none
    - `gate-merge`: every commit missing from `main` is a merge whose parents are in `main` and whose tree git's own
      merge of those parents reproduces, or that the record names as the gate commit (an evil merge is not);
    - `patch-equivalent`: every other commit has its patch in `main`, byte for byte (`git patch-id --verbatim`, one
-     commit at a time or the whole range as one squash; `git cherry` is not used: it ignores whitespace);
+     commit at a time or the whole range as one squash; `git cherry` is not used: it ignores whitespace). Those commits
+     are not `main`'s own, and the operator forbade discarding unique commits: such a worktree is **kept** by a plain
+     `--apply` ("patch-equivalent: N commit(s) not in main would become unreachable (their patches are in main): --name
+     opts it in") and removed only when the lead names it, the plan's rule then saying "(named: N commit(s) become
+     unreachable)" (#831);
    - `kept-by-ref <ref>`: a branch or tag keeps every such commit (a remote-tracking ref does not count: the next
      `fetch --prune` ends it; age and retention below);
    - a gate candidate whose source only a ref keeps is "superseded, preserved by <ref>" and goes once a later
      candidate of the same work package is recorded integrated; without a record it is `unclassified` and stays;
    - and the same for what only the worktree itself holds, which its removal deletes: every commit of its HEAD reflog
      and of its own refs (`refs/worktree/*`, `refs/bisect/*`, `refs/rewritten/*`) is in `main`, on a branch or tag,
-     reachable from HEAD, an accepted merge or patch-equivalent; otherwise "reflog-only commits";
+     reachable from HEAD, an accepted merge or patch-equivalent (counted with the above: kept unless named);
+     otherwise "reflog-only commits";
 7. ownership: in the integration directory with a live record of `lead-integrate.sh`, or named by the lead; otherwise
    `unclassified` ("--name opts it in");
 8. retention: a failed, interrupted, running or prepared record, a review worktree, or `kept-by-ref` waits
