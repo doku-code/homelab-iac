@@ -668,6 +668,40 @@ def test_app_ini():
                 expected="in no mount")
 
 
+def test_run_user():
+    """#819 run 7: RUN_USER of the restored app.ini, read from its default section (before the first header or under
+    [DEFAULT], the last one winning, quotes removed), "" when it sets none; a value that is no account name refused. The
+    container's USER carries it; the log keeps it readable."""
+    with tempfile.TemporaryDirectory() as work:
+        ini = Path(work) / "data/custom/conf/app.ini"
+        ini.parent.mkdir(parents=True)
+        for text, expected in (("APP_NAME = Forgejo\nRUN_USER = git\nRUN_MODE = prod\n[server]\nRUN_USER = other\n", "git"),
+                               ('RUN_USER = "git"\n', "git"), ("RUN_USER=`forgejo`\n", "forgejo"),
+                               ("RUN_USER = git\nRUN_USER = forgejo\n", "forgejo"),
+                               ("[DEFAULT]\nRUN_USER = git\n[database]\nUSER = forgejo\n", "git"),
+                               ("; RUN_USER = old\n# RUN_USER = older\n[server]\nRUN_USER = git\n", ""),
+                               ("[server]\nHTTP_PORT = 3000\n", "")):
+            ini.write_text(text)
+            assert restore.run_user(work) == expected, (text, restore.run_user(work))
+        for bad in ("RUN_USER = git\\nX=1\n", "RUN_USER = root user\n", "RUN_USER = $(id)\n", "RUN_USER = Git\n"):
+            ini.write_text(bad)
+            refused(restore.run_user, work, expected="RUN_USER of the restored app.ini is not an account name")
+        ini.write_text("RUN_USER = git\n")
+        out = io.StringIO()
+        with redirect_stdout(out):
+            assert restore.main(["run-user", work]) == 0
+        assert out.getvalue() == "git\n"
+        (Path(work) / "data/app.ini").write_text("RUN_USER = git\n")
+        refused(restore.run_user, work, expected="2 app.ini files")
+    # The kept log keeps USER's value readable (git is in every path of /var/lib/gitea); the other values still go.
+    with tempfile.TemporaryDirectory() as work:
+        env = Path(work) / "forgejo.env"
+        env.write_text(ENV_FILE + "USER=git\n")
+        values = restore.env_values(env)
+        assert "git" not in values and ENV_PASSWORD in values and "forgejo-restore-db:5432" in values
+        assert "/var/lib/gitea/custom/conf/app.ini" in values and "console" in values
+
+
 def test_playbook_and_make():
     text = (ROOT / "ansible/playbooks/restore-exercise-forgejo.yml").read_text()
     plays = yaml.safe_load(text)
@@ -692,8 +726,25 @@ def test_playbook_and_make():
         if "forgejo_restore_db_password" in json.dumps(task):
             assert task.get("no_log") is True, f"{name}: the throwaway password is never logged"
     start = next(t for n, t in by_name.items() if n.startswith("Start Forgejo"))["ansible.builtin.command"]["argv"]
-    assert "'--env-file'" in start and "'--user', forgejo_restore_owner.stdout" in start and "PASSWD" not in start
+    assert "'--env-file'" in start and "'--user', forgejo_restore_run_as" in start and "PASSWD" not in start
     restore_task = next(t for n, t in by_name.items() if n.startswith("Restore the dump"))["ansible.builtin.command"]["argv"]
+    # #819 run 7: Forgejo and pg_restore run as the live app runs (run_as, 568:568), never in the files' group 0.
+    assert restore_task[restore_task.index("--user") + 1] == "{{ forgejo_restore_run_as }}"
+    assert plays[0]["vars"]["forgejo_restore_run_as"] == \
+        "{{ forgejo_restore_expected.run_as.uid | int }}:{{ forgejo_restore_expected.run_as.gid | int }}"
+    assert "forgejo_restore_expected.run_as.uid == forgejo_restore_expected.dump_owner and forgejo_restore_expected.run_as.gid > 0" in text
+    assert quiet(restore.prepare, FakeTrueNAS(), "192.168.0.241")[0]["run_as"] == {"uid": 568, "gid": 568}
+    # USER from the restored app.ini's RUN_USER, only when it sets one, read as the files' owner before the file is written.
+    content = env["ansible.builtin.copy"]["content"]
+    assert "{% if forgejo_restore_run_user.stdout %}\nUSER={{ forgejo_restore_run_user.stdout }}\n{% endif %}\n" in content
+    run_user = by_name["Read RUN_USER of the restored app.ini, as the files' owner (empty when it sets none)"]["ansible.builtin.command"]
+    assert run_user["argv"][:3] == ["setpriv", "--reuid={{ forgejo_restore_expected.run_as.uid | int }}",
+                                    "--regid={{ forgejo_restore_expected.run_as.gid | int }}"] and run_user["argv"][-2:] == [
+        "run-user", "{{ forgejo_restore_root }}/nfs"]
+    names = list(by_name)
+    assert names.index("Read RUN_USER of the restored app.ini, as the files' owner (empty when it sets none)") < names.index(
+        "Write Forgejo's environment"), "read before the environment file is written"
+    assert "RUN_USER" not in json.dumps(plays[0]["vars"]["forgejo_restore_overrides"]), "the restored app.ini's RUN_USER is not overridden"
     assert "--no-owner --no-acl --exit-on-error" in restore_task[-1] and "pg_restore --list" in restore_task[-1]
     assert "{{ forgejo_restore_root }}/nfs/dump:/dump:ro" in restore_task
     mount = next(t for n, t in by_name.items() if n.startswith("Mount the clones"))["ansible.builtin.command"]["argv"]
@@ -812,7 +863,7 @@ def test_files_owner():
     with tempfile.TemporaryDirectory() as directory:
         tmp = Path(directory)
         script = task["ansible.builtin.shell"].replace("{{ forgejo_restore_root }}", str(tmp / "root")).replace(
-            "{{ forgejo_restore_expected.dump_owner | int }}", "568")
+            "{{ forgejo_restore_expected.dump_owner | int }}", "568").replace("{{ forgejo_restore_expected.run_as.gid | int }}", "568")
         assert "{{" not in script, script
         (tmp / "bin").mkdir()
         for name, text in OWNER_STUBS.items():
@@ -826,6 +877,7 @@ def test_files_owner():
 
         done = run()
         assert done.returncode == 0 and done.stdout == "568:0\n", done
+        assert "--regid=\"568\"" in script and '--regid="${data##*:}"' not in script, "listed as run_as (568:568), not group 0"
         # #819 run 4: from a working directory the owner cannot enter, find's own failure reads as a refusal.
         done = run(cwd=tmp)
         assert done.returncode == 1 and "Failed to restore initial working directory" in done.stderr, done
@@ -838,13 +890,14 @@ def test_files_owner():
                              ({"FAKE_REPOS": "568:568\n"}, "the repositories' files belong to 568:568, the data clone's to 568:0"),
                              ({"FAKE_REPOS": "568:0\n0:0\n"}, "the repositories' files belong to 0:0 568:0"),
                              ({"FAKE_REPOS": ""}, "the repositories' clone holds nothing"),
-                             ({"FAKE_DENIED": "1"}, "the files' owner (568:0) cannot enter the repositories' clone (its root: 0:0, mode 770)")):
+                             ({"FAKE_DENIED": "1"}, "the files' owner (568:568) cannot enter the repositories' clone (its root: 0:0, mode 770)")):
             done = run(**env)
             assert done.returncode == 1 and message in done.stderr and not done.stdout, (env, done)
     # Every task that runs a command as the files' owner starts in / (the step above and app.ini's search, #819 run 4).
     as_owner = [t for t in plays[0]["tasks"][0]["block"] if "setpriv" in json.dumps(
         {k: v for k, v in t.items() if k in ("ansible.builtin.shell", "ansible.builtin.command")})]
-    assert [t["name"].split(" (")[0] for t in as_owner] == ["Read the files' owner", "Find app.ini in the data copy, as the files' owner"], as_owner
+    assert [t["name"].split(" (")[0] for t in as_owner] == ["Read the files' owner", "Find app.ini in the data copy, as the files' owner",
+                                                           "Read RUN_USER of the restored app.ini, as the files' owner"], as_owner
     for t in as_owner:
         chdir = t.get("args", {}).get("chdir") if "ansible.builtin.shell" in t else t["ansible.builtin.command"].get("chdir")
         assert chdir == "/", t["name"]
@@ -1100,6 +1153,7 @@ def main():
     test_results()
     test_files_owner()
     test_app_ini()
+    test_run_user()
     test_playbook_and_make()
     test_without_comparison()
     print("PASS: Forgejo's restore exercise (#761): one night's copies cloned (the dump's clone alone given to uid 568), "

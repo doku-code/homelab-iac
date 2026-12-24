@@ -13,6 +13,8 @@
   forgejo-restore.py cleanup                      removes the exercise's NFS shares and clones; nothing else
   forgejo-restore.py app-ini <inventory> <root>   on the VM, as the files' owner: the path in the container of the
                                                   one app.ini the data holds (<root>/data is the clone's mount)
+  forgejo-restore.py run-user <root>              on the VM, as the files' owner: that app.ini's RUN_USER, or
+                                                  nothing when it sets none (the container's USER, #819 run 7)
 
 What it touches. On TrueNAS (TRUENAS_API_KEY): it creates backup-pool/forgejo-restore (quota 4 GiB, its comment the
 MARKER) and clones into it one night's copies, D (FORGEJO_RESTORE_DATE, YYYY-MM-DD, or the newest night all three
@@ -293,8 +295,11 @@ def prepare(session, address, wanted=None, wait=None):
                                             "mapall_group": None, "comment": MARKER, "enabled": True})
         print(f"/mnt/{clone}: exported to {address} only ({'read-only' if name == 'dump' else 'read and write'}; its root "
               f"mapped to uid {APPS_UID}, gid {gid}, the files' owner, as the nested mount needs)")
+    # run_as: the user the throwaway Forgejo, pg_restore and the owner's reads run as on the VM: the files' owner and
+    # its account's group, as the live app runs (568:568, #819 run 7), not the files' group 0, which the shares squash.
     return {"night": night, "snapshots": snapshots, "paths": {k: f"/mnt/{v}" for k, v in CLONES.items()}, "nas": "192.168.0.13",
-            "images": images, "mounts": mounts, "temporary": temporary, "dump_owner": APPS_UID}
+            "images": images, "mounts": mounts, "temporary": temporary, "dump_owner": APPS_UID,
+            "run_as": {"uid": APPS_UID, "gid": gid}}
 
 
 def dump_of_the_night(session, night):
@@ -459,12 +464,17 @@ def container_state(app):
     return parts[0], int(parts[1]), int(parts[2])
 
 
+# Keys of the environment file whose value is no secret and appears all over Forgejo's log: USER is the restored
+# app.ini's RUN_USER (an account name such as git, inside every path of /var/lib/gitea), kept readable.
+PUBLIC_ENV = ("USER",)
+
+
 def env_values(env_file):
     """The values of the throwaway Forgejo's environment file (its overrides and the throwaway database password), to
-    be removed from a kept log: every value of 3 characters or more but true and false."""
+    be removed from a kept log: every value of 3 characters or more but true and false, PUBLIC_ENV's excepted."""
     values = set()
     for line in Path(env_file).read_text().splitlines():
-        if "=" in line:
+        if "=" in line and line.split("=", 1)[0].strip() not in PUBLIC_ENV:
             value = line.split("=", 1)[1].strip()
             if len(value) >= 3 and value.lower() not in ("true", "false"):
                 values.add(value)
@@ -748,23 +758,64 @@ def results_ok(path):
     print(f"forgejo-restore: step 2's results: {len(repos)} repositories, {len(recovery)} RECOVERY lines restored")
 
 
-def app_ini(inventory, root):
-    """The container path of the one app.ini under the mounted data clone, through the app's mount table."""
+def app_ini_file(root):
+    """The one app.ini under the mounted data clone (<root>/data), at most five levels down."""
     data = Path(root) / "data"
     found = [p for p in data.rglob("app.ini") if p.is_file() and len(p.relative_to(data).parts) <= 5]
     if len(found) != 1:
         raise Refused(f"{len(found)} app.ini files in the data copy: exactly one expected")
-    relative = found[0].relative_to(data).as_posix()
+    return found[0]
+
+
+def app_ini(inventory, root):
+    """The container path of the one app.ini under the mounted data clone, through the app's mount table."""
+    data = Path(root) / "data"
+    relative = app_ini_file(root).relative_to(data).as_posix()
     for mount in sorted(inventory["mounts"], key=lambda m: -len(m["subpath"])):
         if mount["clone"] == "data" and (not mount["subpath"] or relative.startswith(mount["subpath"] + "/")):
             return f"{mount['destination']}/{relative[len(mount['subpath']):].lstrip('/')}"
     raise Refused(f"app.ini at {relative} of the data copy is in no mount of the app's container")
 
 
+RUN_USER_NAME = re.compile(r"[a-z_][a-z0-9_.-]{0,31}")
+
+
+def run_user(root):
+    """RUN_USER of the restored app.ini (its default section: the lines before the first section header, or under
+    [DEFAULT]; the last one wins, as go-ini reads it), or "" when it sets none (#819 run 7).
+
+    Forgejo refuses to start when RUN_USER differs from the current user's name (mustCurrentRunUserMatch), which it
+    takes from the passwd entry of its uid, else from $USER, else $USERNAME (modules/user). The live app passes because
+    the built-in SSH server skips that check (the rootless image's app.ini has START_SSH_SERVER = true); the throwaway
+    one runs with SSH disabled, so the check runs, and uid 568 has no passwd entry in the image. The container gets
+    USER set to this name, the image's own convention (docker-setup.sh: RUN_USER=${USER:-git}); the app.ini is not
+    changed. Without RUN_USER the check compares the current name with itself and passes: nothing is set."""
+    name, section = "", ""
+    for line in app_ini_file(root).read_text(errors="replace").splitlines():
+        stripped = line.strip()
+        if stripped.startswith("[") and stripped.endswith("]"):
+            section = stripped[1:-1].strip()
+            continue
+        if section not in ("", "DEFAULT") or "=" not in stripped:  # a comment's key keeps its "#" or ";": never RUN_USER
+            continue
+        key, value = (part.strip() for part in stripped.split("=", 1))
+        if key == "RUN_USER":
+            if len(value) >= 2 and value[0] == value[-1] and value[0] in "\"`'":
+                value = value[1:-1].strip()
+            name = value
+    if name and not RUN_USER_NAME.fullmatch(name):
+        raise Refused(f"RUN_USER of the restored app.ini is not an account name ({len(name)} characters): the container's "
+                      "USER is not set from it")
+    return name
+
+
 def main(argv):
     try:
         if argv[:1] == ["app-ini"] and len(argv) == 3:
             print(app_ini(json.loads(Path(argv[1]).read_text()), argv[2]))
+            return 0
+        if argv[:1] == ["run-user"] and len(argv) == 2:
+            print(run_user(argv[1]))
             return 0
         if argv[:1] == ["guard"] and len(argv) > 1:
             guard(argv[1:])
@@ -803,7 +854,7 @@ def main(argv):
     except Refused as error:
         die(str(error))
     die("usage: forgejo-restore.py guard <dataset>... | preflight | prepare <vm-address> <out> | check <inventory> <results> [<env-file>]"
-        " | results <results> | compare <results> | cleanup | app-ini <inventory> <root>", 2)
+        " | results <results> | compare <results> | cleanup | app-ini <inventory> <root> | run-user <root>", 2)
 
 
 if __name__ == "__main__":
