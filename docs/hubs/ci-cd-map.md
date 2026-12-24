@@ -15,7 +15,7 @@ dateCreated: '2026-11-25T00:00:00.000Z'
 
 # CI/CD map
 
-> **ID:** GUIDE-map-ci-cd · **Type:** guide · **Status:** current · **Updated:** 2026-12-07 · **Source:** Homelab/homelab-iac · commit [aca9e1c4dfe6](https://git.doku-lab.net/Homelab/homelab-iac/src/commit/aca9e1c4dfe69a9020010eb7a0dd2ee66b8fbdfb/docs/hubs/ci-cd-map.md) · `docs/hubs/ci-cd-map.md` · [on main](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/docs/hubs/ci-cd-map.md)
+> **ID:** GUIDE-map-ci-cd · **Type:** guide · **Status:** current · **Updated:** 2026-12-07 · **Source:** Homelab/homelab-iac · commit [ad5d45692393](https://git.doku-lab.net/Homelab/homelab-iac/src/commit/ad5d456923939f359303a47c43f7b7b17144bbd2/docs/hubs/ci-cd-map.md) · `docs/hubs/ci-cd-map.md` · [on main](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/docs/hubs/ci-cd-map.md)
 >
 > **Related:** [Target homelab platform architecture](/docs/architecture/platform) · [ADR-008: Workstation bootstrap, validation-only CI](/docs/decisions/adr-008-workstation-bootstrap-ct301-validation-only) · [ADR-014: Dedicated Forgejo deployment runner](/docs/decisions/adr-014-dedicated-forgejo-deployment-runner)
 
@@ -58,8 +58,8 @@ The verification commands of [`harness.yaml`](https://git.doku-lab.net/Homelab/h
 | `k3s-cluster-check` | OpenTofu root k3s (fmt, validate, mocked tofu test), configure-k3s syntax, host-key script, role/template/kubeconfig/Make guard tests; offline |
 | `storage-check` | OpenTofu root storage (fmt, validate, mocked tofu test), playbook syntax, NFS role/StorageClass/Make guard tests; offline |
 | `postgresql-check` | OpenTofu root postgresql (fmt, validate, mocked tofu test), playbook syntax, Patroni role/access/Make guard tests; offline |
-| `ci-runner-check` | OpenTofu roots ci-runner and ci-runner-pool (fmt, validate, mocked tofu test; the pool root fetches doku-tofu-modules v1.1.0), playbook syntax, rendered runner pool configuration, clean-up script, Homepage card and Make guard tests; offline |
-| `validation-guest-check` | OpenTofu root validation-guest (fmt, validate, mocked tofu test; fetches doku-tofu-modules v1.2.0), playbook syntax, rendered packet filter against the gate's network, sudo rule against lead-integrate.sh, integrations and Make guard tests; offline |
+| `ci-runner-check` | OpenTofu roots ci-runner and ci-runner-pool (fmt, validate, mocked tofu test; the pool root fetches its pinned doku-tofu-modules release), playbook syntax, rendered runner pool configuration, clean-up script, Homepage card and Make guard tests; offline |
+| `validation-guest-check` | OpenTofu root validation-guest (fmt, validate, mocked tofu test; fetches its pinned doku-tofu-modules release), playbook syntax, rendered packet filter against the gate's network, sudo rule against lead-integrate.sh, integrations and Make guard tests; offline |
 | `dns-check` | OpenTofu root dns (fmt, validate, mocked tofu test), playbook syntax, AdGuard Home role/configuration/Make guard tests; offline |
 | `truenas-check` |  |
 | `theme-check` | The NAS's apps as files, placeholders for secrets, gated apply; offline |

@@ -8,7 +8,7 @@ editor: markdown
 
 # AGENTS.md
 
-> **Source:** doku-automation/doku-tofu-modules · commit [80924c4ac379](https://git.doku-lab.net/doku-automation/doku-tofu-modules/src/commit/80924c4ac37979997d451f454bfcae49cb139740/AGENTS.md) · `AGENTS.md` · [on v1.5.0](https://git.doku-lab.net/doku-automation/doku-tofu-modules/src/tag/v1.5.0/AGENTS.md)
+> **Source:** doku-automation/doku-tofu-modules · commit [6951f412beaf](https://git.doku-lab.net/doku-automation/doku-tofu-modules/src/commit/6951f412beafdf0c1349eb0ced53c280383284d4/AGENTS.md) · `AGENTS.md` · [on v1.6.0](https://git.doku-lab.net/doku-automation/doku-tofu-modules/src/tag/v1.6.0/AGENTS.md)
 
 Instructions for coding agents (and humans) working in this repository.
 

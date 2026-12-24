@@ -15,7 +15,7 @@ dateCreated: '2026-12-08T00:00:00.000Z'
 
 # Validation guest: the merge gate's steps units on pve-compute
 
-> **ID:** GUIDE-validation-guest-the-merge-gate-s-steps-units-on-pve-compute · **Type:** guide · **Status:** draft · **Updated:** 2026-12-23 · **Source:** Homelab/homelab-iac · commit [f317937b6bbb](https://git.doku-lab.net/Homelab/homelab-iac/src/commit/f317937b6bbb534269b9845f1b74997e258c5ca3/docs/guides/validation-guest.md) · `docs/guides/validation-guest.md` · [on main](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/docs/guides/validation-guest.md)
+> **ID:** GUIDE-validation-guest-the-merge-gate-s-steps-units-on-pve-compute · **Type:** guide · **Status:** draft · **Updated:** 2026-12-23 · **Source:** Homelab/homelab-iac · commit [ad5d45692393](https://git.doku-lab.net/Homelab/homelab-iac/src/commit/ad5d456923939f359303a47c43f7b7b17144bbd2/docs/guides/validation-guest.md) · `docs/guides/validation-guest.md` · [on main](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/docs/guides/validation-guest.md)
 >
 > **Related:** [Remote validation capacity for merge candidates and its trust model](/docs/investigations/remote-validation-capacity-for-merge-candidates-and-its-trus) · [Engineering orchestration](/docs/guides/engineering-orchestration) · [CI runners: the pool, the publication process, rebuild and capacity expansion](/docs/guides/ci-runners) · [Operating-system patching: how each class of host is patched, read and restarted](/docs/guides/operating-system-patching) · [ADR-008: Workstation bootstrap, validation-only CI](/docs/decisions/adr-008-workstation-bootstrap-ct301-validation-only) · [ADR-021: autonomous engineering program, standing authorization and repository organizations](/docs/decisions/adr-021-autonomous-engineering-program-standing-authorization-approv) · [ADR-025: CI execution architecture](/docs/decisions/adr-025-ci-execution-architecture-one-validation-label-on-a-general)
 
@@ -36,7 +36,7 @@ removed with it.
 
 | | |
 |---|---|
-| Root | `terraform/stacks/validation-guest` (doku-tofu-modules `headless-vm` v1.2.0 pinned by commit), local state on the workstation |
+| Root | `terraform/stacks/validation-guest` (doku-tofu-modules `headless-vm` pinned by commit, the release in the source line's comment), local state on the workstation |
 | Allocation | VM **305**, **192.168.0.35/24**, pve-compute, `lab-vms` |
 | Size | 12 vCPUs, 3500 MiB by default (at least 2560, the lead's choice) **without ballooning**, 32 GB (variables `cores`, `memory_mib`, `disk_gb`) |
 | Role | `ansible/roles/validation_guest` (includes `agent_worker`'s `merge_gate.yml`), playbook `configure-validation-guest.yml` |

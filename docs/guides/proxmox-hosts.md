@@ -9,13 +9,13 @@ tags:
 - storage
 - opentofu
 editor: markdown
-date: '2026-12-15T00:00:00.000Z'
+date: '2026-12-24T00:00:00.000Z'
 dateCreated: '2026-12-06T00:00:00.000Z'
 ---
 
 # Proxmox hosts
 
-> **ID:** GUIDE-proxmox-hosts · **Type:** guide · **Status:** current · **Updated:** 2026-12-15 · **Source:** Homelab/homelab-iac · commit [2873a9d441a1](https://git.doku-lab.net/Homelab/homelab-iac/src/commit/2873a9d441a1754e40e5c9a0b85eeaa159cd261b/docs/guides/proxmox-hosts.md) · `docs/guides/proxmox-hosts.md` · [on main](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/docs/guides/proxmox-hosts.md)
+> **ID:** GUIDE-proxmox-hosts · **Type:** guide · **Status:** current · **Updated:** 2026-12-24 · **Source:** Homelab/homelab-iac · commit [faebb2e03055](https://git.doku-lab.net/Homelab/homelab-iac/src/commit/faebb2e030556d7ed0ca9a8f3962efd452adc914/docs/guides/proxmox-hosts.md) · `docs/guides/proxmox-hosts.md` · [on main](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/docs/guides/proxmox-hosts.md)
 >
 > **Related:** [New Proxmox cluster inventory](/docs/investigations/new-proxmox-cluster-inventory) · [Current handoff and next steps](/docs/handoff) · [bpg/proxmox 0.112.0: NFS storage, download_file and datastores](/docs/reference/external/bpg-proxmox-0-112-shared-nfs-storage-and-download-file) · [ADR-012: External NVMe-backed Kubernetes storage, TrueNAS for backups, Ceph later](/docs/decisions/adr-012-external-nvme-storage-truenas-backups) · [Adding a service](/docs/guides/adding-a-service)
 
@@ -52,6 +52,12 @@ default stays `local-lvm`, right for the three other nodes. Every root refuses `
   powering the VM off. Either way it is a change nobody wants: the plan must show none.
 - **A container** whose root filesystem `datastore_id` differs is planned as a **replacement** (`ForceNew`):
   destroy and recreate, data lost. `mgmt-vault-01` (CT 309) and `infra-edge-02` (CT 373) are such containers.
+  Since #820, `make edge-plan`, `vaultwarden-plan` and `media-plan` (and their `-apply`) refuse a plan that deletes
+  or replaces a container (`scripts/tofu-plan-policy.py --forbid-delete proxmox_virtual_environment_container`); the
+  refused plan file is removed and no SHA256 is printed. **`vaultwarden-plan` is refused today, as intended**: CT 309
+  is outside its prepared state, the known condition of #597, whose step is the operator's. The lead's baseline plan
+  before #820 replaced it for its SSH keys (`user_account`) and its node; v1.6.0 ignores `user_account`, so after the
+  bump the node is expected to remain the cause, to be read from the lead's plan. Do not read that refusal as a fault of the guard, and never bypass it.
 
 Details and sources: [bpg/proxmox 0.112.0 reference](/docs/reference/external/bpg-proxmox-0-112-shared-nfs-storage-and-download-file#changing-the-datastore-of-an-existing-guest).
 

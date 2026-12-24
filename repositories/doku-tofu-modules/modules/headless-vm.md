@@ -8,7 +8,7 @@ editor: markdown
 
 # headless-vm
 
-> **Source:** doku-automation/doku-tofu-modules · commit [80924c4ac379](https://git.doku-lab.net/doku-automation/doku-tofu-modules/src/commit/80924c4ac37979997d451f454bfcae49cb139740/modules/headless-vm/README.md) · `modules/headless-vm/README.md` · [on v1.5.0](https://git.doku-lab.net/doku-automation/doku-tofu-modules/src/tag/v1.5.0/modules/headless-vm/README.md)
+> **Source:** doku-automation/doku-tofu-modules · commit [6951f412beaf](https://git.doku-lab.net/doku-automation/doku-tofu-modules/src/commit/6951f412beafdf0c1349eb0ced53c280383284d4/modules/headless-vm/README.md) · `modules/headless-vm/README.md` · [on v1.6.0](https://git.doku-lab.net/doku-automation/doku-tofu-modules/src/tag/v1.6.0/modules/headless-vm/README.md)
 
 One headless Proxmox VE VM (`proxmox_virtual_environment_vm.this`) for the `bpg/proxmox` provider:
 q35, VirtIO SCSI single, one VirtIO NIC (Proxmox firewall on by default), QEMU guest agent, a disk
@@ -50,13 +50,13 @@ module "runner" {
 }
 ```
 
-A complete root is in [`examples/headless-vm`](https://git.doku-lab.net/doku-automation/doku-tofu-modules/src/tag/v1.5.0/examples/headless-vm/).
+A complete root is in [`examples/headless-vm`](https://git.doku-lab.net/doku-automation/doku-tofu-modules/src/tag/v1.6.0/examples/headless-vm/).
 
 ## Requirements
 
 | Name | Version |
 |------|---------|
-| OpenTofu | no constraint in the module; each root pins its engine (consumers use `>= 1.13.0`) |
+| OpenTofu | `>= 1.9.0` since v1.5.0: the `bios` validation references `var.efi_disk`, which OpenTofu 1.8.0 rejects ("Invalid reference in variable validation") and 1.9.0 accepts. The module sets no `required_version` (each root pins its engine; consumers use `>= 1.13.0`); CI tests with 1.13.9 only. |
 | `bpg/proxmox` | `0.112.0` (exact) |
 
 ## Inputs

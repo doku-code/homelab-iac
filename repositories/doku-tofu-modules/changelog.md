@@ -8,7 +8,7 @@ editor: markdown
 
 # Changelog
 
-> **Source:** doku-automation/doku-tofu-modules · commit [80924c4ac379](https://git.doku-lab.net/doku-automation/doku-tofu-modules/src/commit/80924c4ac37979997d451f454bfcae49cb139740/CHANGELOG.md) · `CHANGELOG.md` · [on v1.5.0](https://git.doku-lab.net/doku-automation/doku-tofu-modules/src/tag/v1.5.0/CHANGELOG.md)
+> **Source:** doku-automation/doku-tofu-modules · commit [6951f412beaf](https://git.doku-lab.net/doku-automation/doku-tofu-modules/src/commit/6951f412beafdf0c1349eb0ced53c280383284d4/CHANGELOG.md) · `CHANGELOG.md` · [on v1.6.0](https://git.doku-lab.net/doku-automation/doku-tofu-modules/src/tag/v1.6.0/CHANGELOG.md)
 
 All notable changes to this repository are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); versions follow [SemVer](https://semver.org/)
@@ -21,6 +21,27 @@ as described in the README.
 - 2.0.0 will replace the exact `bpg/proxmox` pin (`0.112.0`, kept in 1.0.0 for a byte-identical move) with a
   version range in both modules, so consumers can upgrade the provider without a module release. It is a major
   release because it changes the provider constraint consumers resolve against.
+
+## \[1.6.0\] - 2026-12-23
+
+### Fixed
+
+- `modules/lxc-container` and `modules/lxc-container-host-mounts` ignore `initialization[0].user_account` after
+  creation (`lifecycle.ignore_changes`). `bpg/proxmox` 0.112.0 marks it ForceNew for containers, so a changed
+  `ssh_public_key` (a rotated key file) planned the replacement of the container, rootfs included. It now plans no
+  change; an unchanged key plans what v1.3.0 planned, so an upgrade plans no change. Rotating the key of an existing
+  container becomes an out-of-band step (module README, "Rotating the SSH key"). The stale comment "no live
+  container uses it" is corrected; the modules still set no `prevent_destroy`.
+
+### Changed
+
+- Module READMEs state the engine minimum: `modules/headless-vm` needs OpenTofu `>= 1.9.0` since v1.5.0 (its `bios`
+  validation references `var.efi_disk`; 1.8.0 rejects that, 1.9.0 validates). The container modules have no such
+  validation. Documentation only: the modules still set no `required_version`.
+- `renovate.json` extends the shared preset at `local>doku-platform/renovate-config#v1.2.0` instead of its default
+  branch. Tooling only: no module, example or rendered behaviour changes.
+- `.forgejo/workflows/ci.yml` and `release.yml` set `permissions: {}` at the top and `contents: read` on the `checks`
+  jobs (the `release` job keeps `contents: write`), so no job runs with the default token scope. Tooling only.
 
 ## \[1.5.0\] - 2026-12-11
 

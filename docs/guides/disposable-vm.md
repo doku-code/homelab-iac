@@ -16,7 +16,7 @@ dateCreated: '2026-12-04T00:00:00.000Z'
 
 # Disposable VM
 
-> **ID:** GUIDE-disposable-vm · **Type:** guide · **Status:** current · **Updated:** 2026-12-23 · **Source:** Homelab/homelab-iac · commit [937a235a6150](https://git.doku-lab.net/Homelab/homelab-iac/src/commit/937a235a6150064a0a76a937051b85c1b124fb55/docs/guides/disposable-vm.md) · `docs/guides/disposable-vm.md` · [on main](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/docs/guides/disposable-vm.md)
+> **ID:** GUIDE-disposable-vm · **Type:** guide · **Status:** current · **Updated:** 2026-12-23 · **Source:** Homelab/homelab-iac · commit [ad5d45692393](https://git.doku-lab.net/Homelab/homelab-iac/src/commit/ad5d456923939f359303a47c43f7b7b17144bbd2/docs/guides/disposable-vm.md) · `docs/guides/disposable-vm.md` · [on main](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/docs/guides/disposable-vm.md)
 >
 > **Related:** [TASK-058 — First operational workflow: provision a disposable Linux VM from one CLI](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/tasks/TASK-058-first-operational-workflow-provision-a-disposable-linux-vm-f.md) · [TASK-061 — doku-netbox v0.2.0: disposable leases and plan-file allocation checks](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/tasks/TASK-061-doku-netbox-v0-2-0-disposable-leases-and-plan-file-allocatio.md) · [ADR-005: Windmill over a versioned service catalog](/docs/decisions/adr-005-windmill-service-catalog) · [ADR-008: Workstation bootstrap, validation-only CI](/docs/decisions/adr-008-workstation-bootstrap-ct301-validation-only) · [ADR-016: NetBox is the inventory and IPAM source of truth, populated from Git and read-only discovery](/docs/decisions/adr-016-netbox-is-the-inventory-and-ipam-source-of-truth-populated-f) · [ADR-021: autonomous engineering program, standing authorization and repository organizations](/docs/decisions/adr-021-autonomous-engineering-program-standing-authorization-approv) · [Proxmox installation media on the shared storage `media`](/docs/guides/proxmox-installation-media)
 
@@ -267,7 +267,7 @@ resume ready.
   alerts.
 - `services/netbox/doku-netbox.yaml`: the doku-netbox configuration (generated, no secrets): lease pool, `max_ttl`,
   and what the reconciliation reads.
-- `terraform/stacks/disposable-vm/`: the root, over `headless-vm-disposable` of doku-tofu-modules v1.2.0 (the lease
+- `terraform/stacks/disposable-vm/`: the root, over `headless-vm-disposable` of doku-tofu-modules (the release pinned in its `main.tf`; the lease
   id goes into the VM description through the module's `description` input), with its mocked `tofu test` suite;
   inputs, plan shape and outputs in its README.
 - `ansible/playbooks/configure-disposable-vm.yml`: the configuration.

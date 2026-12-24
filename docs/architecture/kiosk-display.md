@@ -10,13 +10,13 @@ tags:
 - passthrough
 - pve-lab
 editor: markdown
-date: '2026-12-12T00:00:00.000Z'
+date: '2026-12-23T00:00:00.000Z'
 dateCreated: '2026-12-11T00:00:00.000Z'
 ---
 
 # Kiosk display: handing pve-lab's graphics adapter to the kiosk VM
 
-> **ID:** ARCH-kiosk-display · **Type:** architecture · **Status:** current · **Updated:** 2026-12-12 · **Source:** Homelab/homelab-iac · commit [ba9a325d7b8c](https://git.doku-lab.net/Homelab/homelab-iac/src/commit/ba9a325d7b8c0ce2c566f2c3e738984d67bbd9eb/docs/architecture/kiosk-display.md) · `docs/architecture/kiosk-display.md` · [on main](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/docs/architecture/kiosk-display.md)
+> **ID:** ARCH-kiosk-display · **Type:** architecture · **Status:** current · **Updated:** 2026-12-23 · **Source:** Homelab/homelab-iac · commit [ad5d45692393](https://git.doku-lab.net/Homelab/homelab-iac/src/commit/ad5d456923939f359303a47c43f7b7b17144bbd2/docs/architecture/kiosk-display.md) · `docs/architecture/kiosk-display.md` · [on main](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/docs/architecture/kiosk-display.md)
 >
 > **Related:** [ADR-020: recovery-critical services on their own guests outside k3s, behind an edge proxy pair](/docs/decisions/adr-020-recovery-critical-services-run-on-their-own-guests-outside-k) · [ADR-008: Workstation bootstrap, validation-only CI](/docs/decisions/adr-008-workstation-bootstrap-ct301-validation-only) · [Kiosk VM: migration and recovery runbook](/docs/guides/kiosk-vm) · [Proxmox VE PCI and USB passthrough by resource mapping, and the Radeon 680M in a guest](/docs/reference/external/proxmox-pci-usb-mapping-and-radeon-680m-passthrough) · [Backup and recovery](/docs/architecture/backup-and-recovery)
 
@@ -155,7 +155,7 @@ Only a trial on pve-lab will show, in this order (the runbook's validation):
 
 ## The shared module's passthrough inputs
 
-The root uses `doku-tofu-modules` `headless-vm` **v1.5.0** (#504; `tests/collection-adoption.py` refuses a new inline
+The root uses `doku-tofu-modules` `headless-vm` (v1.5.0 or later: its passthrough inputs, #504; the pinned release is in `main.tf`; `tests/collection-adoption.py` refuses a new inline
 VM root), which added the passthrough inputs the kiosk needs; v1.4.0 had none of them. The root maps its variables to
 them (`local.hardware` in `main.tf`):
 
