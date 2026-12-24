@@ -6,7 +6,7 @@ type: architecture
 status: current
 importance: 3
 created: 2026-12-11
-updated: 2026-12-12
+updated: 2026-12-23
 tags: [architecture, kiosk, proxmox, passthrough, pve-lab]
 component: kiosk
 topics: [gpu-passthrough, resource-mapping, vfio, hookscript, vfct, rack-display]
@@ -153,7 +153,7 @@ Only a trial on pve-lab will show, in this order (the runbook's validation):
 
 ## The shared module's passthrough inputs
 
-The root uses `doku-tofu-modules` `headless-vm` **v1.5.0** (#504; `tests/collection-adoption.py` refuses a new inline
+The root uses `doku-tofu-modules` `headless-vm` (v1.5.0 or later: its passthrough inputs, #504; the pinned release is in `main.tf`; `tests/collection-adoption.py` refuses a new inline
 VM root), which added the passthrough inputs the kiosk needs; v1.4.0 had none of them. The root maps its variables to
 them (`local.hardware` in `main.tf`):
 

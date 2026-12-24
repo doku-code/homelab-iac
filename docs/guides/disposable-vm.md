@@ -262,7 +262,7 @@ resume ready.
   alerts.
 - `services/netbox/doku-netbox.yaml`: the doku-netbox configuration (generated, no secrets): lease pool, `max_ttl`,
   and what the reconciliation reads.
-- `terraform/stacks/disposable-vm/`: the root, over `headless-vm-disposable` of doku-tofu-modules v1.2.0 (the lease
+- `terraform/stacks/disposable-vm/`: the root, over `headless-vm-disposable` of doku-tofu-modules (the release pinned in its `main.tf`; the lease
   id goes into the VM description through the module's `description` input), with its mocked `tofu test` suite;
   inputs, plan shape and outputs in its README.
 - `ansible/playbooks/configure-disposable-vm.yml`: the configuration.

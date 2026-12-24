@@ -18,12 +18,12 @@ resource "proxmox_download_file" "debian" {
   overwrite          = false
 }
 
-# doku-tofu-modules v1.3.0 (WP #350, the pilot of the module adoption). headless-vm-disposable: like before, no
+# doku-tofu-modules since v1.3.0 (WP #350, the pilot of the module adoption). headless-vm-disposable: like before, no
 # prevent_destroy (the runner is rebuildable). Every input below renders what the former inline resource set, so the
 # plan shows only the move: disk_iothread, agent_timeout, the CPU type (module default x86-64-v2-AES) and the NIC
 # firewall (module default true) included.
 module "runner" {
-  source = "git::https://git.doku-lab.net/doku-automation/doku-tofu-modules.git//modules/headless-vm-disposable?ref=3c6e3e7f05fc9869c393398744fb554b0348ca38" # v1.4.0
+  source = "git::https://git.doku-lab.net/doku-automation/doku-tofu-modules.git//modules/headless-vm-disposable?ref=6951f412beafdf0c1349eb0ced53c280383284d4" # v1.6.0
 
   profile = {
     node           = var.profile.node

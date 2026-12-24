@@ -32,7 +32,7 @@ removed with it.
 
 | | |
 |---|---|
-| Root | `terraform/stacks/validation-guest` (doku-tofu-modules `headless-vm` v1.2.0 pinned by commit), local state on the workstation |
+| Root | `terraform/stacks/validation-guest` (doku-tofu-modules `headless-vm` pinned by commit, the release in the source line's comment), local state on the workstation |
 | Allocation | VM **305**, **192.168.0.35/24**, pve-compute, `lab-vms` |
 | Size | 12 vCPUs, 3500 MiB by default (at least 2560, the lead's choice) **without ballooning**, 32 GB (variables `cores`, `memory_mib`, `disk_gb`) |
 | Role | `ansible/roles/validation_guest` (includes `agent_worker`'s `merge_gate.yml`), playbook `configure-validation-guest.yml` |

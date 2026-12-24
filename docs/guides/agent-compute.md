@@ -29,7 +29,7 @@ applied, nothing is moved. The VMID and address are a proposal; the layout is th
 
 | Piece | Path |
 |---|---|
-| OpenTofu root (headless-vm v1.4.0) | `terraform/stacks/agent-compute` |
+| OpenTofu root (headless-vm, the release on its source line) | `terraform/stacks/agent-compute` |
 | Role (packages, SSH, firewall, swap, pinned tools, layout) | `ansible/roles/agent_compute` |
 | Worker and gate accounts, execution budget (reused, not copied) | `ansible/roles/agent_worker` |
 | Playbook | `ansible/playbooks/configure-agent-compute.yml` |

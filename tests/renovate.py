@@ -22,7 +22,7 @@ DIR = ROOT / "services/renovate"
 REPOSITORIES = ["Homelab/homelab-iac", "doku-automation/doku-secrets-sdk", "doku-automation/doku-netbox-sdk",
                 "doku-platform/renovate-config"]
 # Pinned to a tag: a commit to the presets repository cannot change every repository at once (review-054).
-PRESET = "local>doku-platform/renovate-config#v1.2.0"
+PRESET = "local>doku-platform/renovate-config#v1.3.0"
 FORGEJO = "git.doku-lab.net"
 
 
@@ -507,6 +507,44 @@ def hosts_of(play):
     return {part.strip() for name in names for part in re.split(r"[:,]", name) if part.strip()}
 
 
+def module_pins():
+    """#820: doku-tofu-modules, pinned by commit with its tag in a comment, is read by a regex manager (Renovate's
+    terraform manager refuses a commit ref, invalid-value): every shared pin of every OpenTofu root is extracted with
+    the commit as its digest and the tag as its version, from the git-tags datasource of the repository; the default
+    replacement (the version and the digest replaced in the matched text) gives a pin the module check still accepts.
+    The legacy roots stay disabled (their rule covers every manager)."""
+    config = json.loads((ROOT / "renovate.json").read_text())
+    (manager,) = [m for m in config["customManagers"] if m.get("depNameTemplate") == "doku-automation/doku-tofu-modules"]
+    assert manager["datasourceTemplate"] == "git-tags" and manager["versioningTemplate"] == "semver"
+    assert "autoReplaceStringTemplate" not in manager, "the default replacement: version and digest in place"
+    (files,) = manager["managerFilePatterns"]
+    files = re.compile(files.strip("/"))
+    (pattern,) = manager["matchStrings"]
+    pattern = re.compile(js_to_python_regex(pattern))
+    pin = re.compile(r'source\s*=\s*"git::https://git\.doku-lab\.net/doku-automation/doku-tofu-modules\.git//modules/[a-z0-9-]+'
+                     r'\?ref=([0-9a-f]{40})" # (v\d+\.\d+\.\d+)')
+    tofu, legacy = lock_registries()
+    found = 0
+    for tf in sorted((ROOT / "terraform/stacks").glob("*/*.tf")):
+        relative = tf.relative_to(ROOT).as_posix()
+        text = tf.read_text()
+        pins = pin.findall(text)
+        if not pins:
+            assert not pattern.search(text), relative
+            continue
+        assert files.search(relative), f"{relative}: a shared pin outside the manager's files"
+        assert any(relative.startswith(root[:-3]) for root in tofu), f"{relative}: a shared pin in a legacy root"
+        deps = [m.groupdict() for m in pattern.finditer(text)]
+        assert deps == [{"packageName": "https://git.doku-lab.net/doku-automation/doku-tofu-modules.git",
+                         "currentDigest": commit, "currentValue": tag} for commit, tag in pins], relative
+        found += len(pins)
+        # Renovate's replacement, then the same extraction and the shape tests/collection-adoption.py requires.
+        match = pattern.search(text)
+        written = match.group(0).replace(match["currentDigest"], "f" * 40).replace(match["currentValue"], "v9.0.0")
+        assert pattern.search(written).groupdict()["currentValue"] == "v9.0.0" and pin.search(f'source = "{written}"').groups() == ("f" * 40, "v9.0.0")
+    assert found >= 17, f"{found} shared pins read"
+
+
 def main():
     work = cronjob()
     global_config(work)
@@ -514,6 +552,7 @@ def main():
     make_guards()
     repository_config()
     wiki_image()
+    module_pins()
     galaxy_requirements()
     makefile_charts()
     postgresql_client()
@@ -521,7 +560,8 @@ def main():
     print("PASS: Renovate CronJob (Forbid, no retry, no automount, digest-pinned image, token from the Secret only), "
           "explicit repositories onboarded through the shared preset, Forgejo the only internal host, guarded Make "
           "targets, OpenTofu roots on the OpenTofu registry, legacy roots disabled, annotated Ansible pins, the Wiki.js image extractable by tag and digest and grouped with its chart at "
-          "the same version, galaxy requirements read by Renovate as YAML reads them, no automerge")
+          "the same version, galaxy requirements read by Renovate as YAML reads them, the doku-tofu-modules pins read by "
+          "commit and tag (#820), no automerge")
 
 
 if __name__ == "__main__":

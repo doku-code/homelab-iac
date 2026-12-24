@@ -17,12 +17,12 @@ resource "proxmox_download_file" "debian" {
   overwrite          = false
 }
 
-# doku-tofu-modules v1.3.0, pinned by commit because a tag can move (audit A1-06). The module is the former local
+# doku-tofu-modules since v1.3.0, pinned by commit because a tag can move (audit A1-06). The module is the former local
 # terraform/modules/headless-vm plus `description` (v1.1.0) and `agent_timeout` (v1.2.0), both default null; an
 # argument set to null is an omitted argument, so this root plans exactly as on the local copy (same address
 # module.runner.proxmox_virtual_environment_vm.this, no moved block). TASK-109.
 module "runner" {
-  source         = "git::https://git.doku-lab.net/doku-automation/doku-tofu-modules.git//modules/headless-vm?ref=3c6e3e7f05fc9869c393398744fb554b0348ca38" # v1.4.0
+  source         = "git::https://git.doku-lab.net/doku-automation/doku-tofu-modules.git//modules/headless-vm?ref=6951f412beafdf0c1349eb0ced53c280383284d4" # v1.6.0
   profile        = var.profile
   image_id       = proxmox_download_file.debian.id
   tags           = ["management", "deploy-runner"]

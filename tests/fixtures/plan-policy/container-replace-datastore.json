@@ -1,0 +1,37 @@
+{
+ "format_version": "1.2",
+ "terraform_version": "1.10.6",
+ "resource_changes": [
+  {
+   "address": "module.container[\"fixture-ct-02\"].proxmox_virtual_environment_container.this",
+   "module_address": "module.container[\"fixture-ct-02\"]",
+   "mode": "managed",
+   "type": "proxmox_virtual_environment_container",
+   "name": "this",
+   "provider_name": "registry.opentofu.org/bpg/proxmox",
+   "change": {
+    "actions": [
+     "create",
+     "delete"
+    ],
+    "before": {
+     "vm_id": 9001
+    },
+    "after": {
+     "vm_id": 9001
+    },
+    "after_unknown": {},
+    "before_sensitive": {},
+    "after_sensitive": {}
+   },
+   "action_reason": "replace_because_cannot_update",
+   "replace_paths": [
+    [
+     "disk",
+     0,
+     "datastore_id"
+    ]
+   ]
+  }
+ ]
+}

@@ -1,0 +1,50 @@
+{
+ "format_version": "1.2",
+ "terraform_version": "1.10.6",
+ "resource_changes": [
+  {
+   "address": "module.container[\"fixture-ct-01\"].proxmox_virtual_environment_container.this",
+   "module_address": "module.container[\"fixture-ct-01\"]",
+   "mode": "managed",
+   "type": "proxmox_virtual_environment_container",
+   "name": "this",
+   "provider_name": "registry.opentofu.org/bpg/proxmox",
+   "change": {
+    "actions": [
+     "update"
+    ],
+    "before": {
+     "vm_id": 9001
+    },
+    "after": {
+     "vm_id": 9001
+    },
+    "after_unknown": {},
+    "before_sensitive": {},
+    "after_sensitive": {}
+   }
+  },
+  {
+   "address": "module.container[\"fixture-ct-02\"].proxmox_virtual_environment_container.this",
+   "module_address": "module.container[\"fixture-ct-02\"]",
+   "mode": "managed",
+   "type": "proxmox_virtual_environment_container",
+   "name": "this",
+   "provider_name": "registry.opentofu.org/bpg/proxmox",
+   "change": {
+    "actions": [
+     "no-op"
+    ],
+    "before": {
+     "vm_id": 9001
+    },
+    "after": {
+     "vm_id": 9001
+    },
+    "after_unknown": {},
+    "before_sensitive": {},
+    "after_sensitive": {}
+   }
+  }
+ ]
+}

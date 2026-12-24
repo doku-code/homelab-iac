@@ -245,6 +245,39 @@ def test_haos_image_refusals_on_the_node():
             assert not (Path(tmp) / "curl-ran").exists(), label
 
 
+def test_plan_policy_containers():
+    """#820: the container roots (edge, vaultwarden, media) refuse a plan that deletes or replaces a container, in
+    either order of a replacement, with the reason to look for the forcing input; an update in place passes. Fixtures
+    in tests/fixtures/plan-policy/ (the replacement #805 fixed, a moved rootfs, a dropped key, an update)."""
+    rule = ("--forbid-delete", "proxmox_virtual_environment_container")
+    fixtures = ROOT / "tests/fixtures/plan-policy"
+    for name, expected in (("container-replace-ssh-key.json", 'module.container["fixture-ct-01"].proxmox_virtual_environment_container.this: replace refused'),
+                           ("container-replace-datastore.json", 'module.container["fixture-ct-02"].proxmox_virtual_environment_container.this: replace refused'),
+                           ("container-delete.json", 'module.container["fixture-ct-03"].proxmox_virtual_environment_container.this: delete refused')):
+        code, text = run_policy(json.loads((fixtures / name).read_text()), *rule)
+        assert code == 3 and expected in text and "rootfs and data would be lost" in text, (name, text)
+        assert "9001" not in text, "no attribute value printed"
+    assert run_policy(json.loads((fixtures / "container-update-in-place.json").read_text()), *rule) == (0, "plan policy: ok\n")
+    # The download rule keeps its own advice; an unknown type gets the generic line.
+    assert "retire with `tofu state rm`" in run_policy(plan(change("proxmox_download_file.x", "proxmox_download_file", "delete")),
+                                                         "--forbid-delete", "proxmox_download_file")[1]
+    assert "forbidden by this root plan policy" in run_policy(plan(change("x.y", "x", "delete")), "--forbid-delete", "x")[1]
+
+
+def test_container_roots_make_targets():
+    """#820: each container root's plan runs the policy right after the plan, deleting the plan file it refuses (so no
+    SHA256 is printed and nothing can be applied), before the allocation check; its apply runs it again on the saved
+    plan before applying."""
+    makefile = (ROOT / "Makefile").read_text()
+    rule = "scripts/tofu-plan-policy.py - --forbid-delete proxmox_virtual_environment_container"
+    for root, var in (("edge", "EDGE"), ("vaultwarden", "VAULTWARDEN"), ("media", "MEDIA")):
+        plan_body, apply_body = target(makefile, f"{root}-plan"), target(makefile, f"{root}-apply")
+        line = f'@$(TOFU) -chdir=$({var}_DIR) show -json $({var}_PLAN) | $(VENV)/bin/python {rule} || {{ rm -f "$({var}_DIR)/$({var}_PLAN)"; exit 1; }}'
+        assert line in plan_body, root
+        assert plan_body.index(" plan -input=false") < plan_body.index(rule) < plan_body.index("NETBOX_ALLOCATION") < plan_body.index("shasum"), root
+        assert apply_body.index("shasum -a 256 -c") < apply_body.index(rule) < apply_body.index(" apply -input=false"), root
+
+
 def main():
     for name, test in sorted(globals().items()):
         if name.startswith("test_") and callable(test):

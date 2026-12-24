@@ -18,10 +18,10 @@ resource "proxmox_download_file" "debian" {
   overwrite          = false
 }
 
-# doku-tofu-modules v1.3.0 (WP #353). headless-vm: the module keeps prevent_destroy (the data disk holds user data).
+# doku-tofu-modules (WP #353; the release is the comment on the source line). headless-vm: the module keeps prevent_destroy (the data disk holds user data).
 # Every input below renders what the former inline resource set, so the plan shows only the move.
 module "storage" {
-  source = "git::https://git.doku-lab.net/doku-automation/doku-tofu-modules.git//modules/headless-vm?ref=3c6e3e7f05fc9869c393398744fb554b0348ca38" # v1.4.0
+  source = "git::https://git.doku-lab.net/doku-automation/doku-tofu-modules.git//modules/headless-vm?ref=6951f412beafdf0c1349eb0ced53c280383284d4" # v1.6.0
 
   profile = {
     node           = var.profile.node

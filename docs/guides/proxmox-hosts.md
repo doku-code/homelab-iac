@@ -6,7 +6,7 @@ type: guide
 status: current
 importance: 3
 created: 2026-12-06
-updated: 2026-12-15
+updated: 2026-12-24
 tags: [guide, proxmox, storage, opentofu]
 topics: [proxmox, storage, local-lvm, lab-vms, core-vms, lvmthin, grub, pve-core, pve-compute]
 source_paths: [terraform/stacks/k3s/variables.tf, terraform/stacks/postgresql/variables.tf, terraform/stacks/dns/variables.tf, terraform/stacks/edge/variables.tf, terraform/stacks/deploy-runner/variables.tf, terraform/stacks/ci-runner/variables.tf, terraform/stacks/phase/variables.tf, terraform/stacks/vaultwarden/variables.tf, terraform/stacks/storage/variables.tf, services/observability/alerts.yml]
@@ -48,6 +48,12 @@ default stays `local-lvm`, right for the three other nodes. Every root refuses `
   powering the VM off. Either way it is a change nobody wants: the plan must show none.
 - **A container** whose root filesystem `datastore_id` differs is planned as a **replacement** (`ForceNew`):
   destroy and recreate, data lost. `mgmt-vault-01` (CT 309) and `infra-edge-02` (CT 373) are such containers.
+  Since #820, `make edge-plan`, `vaultwarden-plan` and `media-plan` (and their `-apply`) refuse a plan that deletes
+  or replaces a container (`scripts/tofu-plan-policy.py --forbid-delete proxmox_virtual_environment_container`); the
+  refused plan file is removed and no SHA256 is printed. **`vaultwarden-plan` is refused today, as intended**: CT 309
+  is outside its prepared state, the known condition of #597, whose step is the operator's. The lead's baseline plan
+  before #820 replaced it for its SSH keys (`user_account`) and its node; v1.6.0 ignores `user_account`, so after the
+  bump the node is expected to remain the cause, to be read from the lead's plan. Do not read that refusal as a fault of the guard, and never bypass it.
 
 Details and sources: [bpg/proxmox 0.112.0 reference](../reference/external/bpg-proxmox-0-112-shared-nfs-storage-and-download-file.md#changing-the-datastore-of-an-existing-guest).
 

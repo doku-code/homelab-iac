@@ -395,6 +395,18 @@ MODULES_REPOSITORY = "git.doku-lab.net/doku-automation/doku-tofu-modules"
 PINNED_MODULE = re.compile(r'^  source\s*=\s*"git::https://' + re.escape(MODULES_REPOSITORY)
                            + r'\.git//modules/[a-z0-9-]+\?ref=[0-9a-f]{40}" # v\d+\.\d+\.\d+$')
 MODULE_SOURCE = re.compile(r'^\s*source\s*=\s*"([^"]+)"', re.M)
+# The commit of each doku-tofu-modules release a root may pin (F12 of the Phase 2 review, #820): a pin names a commit
+# and, in its comment, a tag; the two must agree. A new release enters here with the commit its tag points to (the
+# release page, or `git ls-remote --tags` on the repository: the peeled ^{} line of an annotated tag).
+MODULE_RELEASES = {
+    "v1.3.0": "17faee8c5aa8e12fcc6cc9e7255ee8b3b250a3f7",
+    "v1.4.0": "3c6e3e7f05fc9869c393398744fb554b0348ca38",
+    "v1.5.0": "80924c4ac37979997d451f454bfcae49cb139740",
+    "v1.6.0": "6951f412beafdf0c1349eb0ced53c280383284d4",
+}
+# The one release every root pins (#820, group D of the review): one pin to reason about; a bump moves every root at
+# once, with a plan per root.
+MODULE_RELEASE = "v1.6.0"
 
 
 def scanned(*patterns):
@@ -443,10 +455,10 @@ def check_guests(files):
         f"{sorted(set(INLINE_CONTAINER_ROOTS) - container_roots)}")
 
 
-def check_module_pins(files):
-    """Every module block is a local path or doku-tofu-modules at a full commit with its tag in a comment.
-    Returns the directories that use the shared modules."""
-    users = set()
+def check_module_pins(files, release=None):
+    """Every module block is a local path or doku-tofu-modules at a full commit with its tag in a comment, and with
+    `release`, that one release in every root. Returns the directories that use the shared modules."""
+    users, tags = set(), {}
     for directory, text in files:
         for block in MODULE_BLOCK.finditer(text):
             body = _block_body(text, block.end() - 1)
@@ -456,7 +468,16 @@ def check_module_pins(files):
                 continue
             assert PINNED_MODULE.match(sources[0]), (
                 f'{directory}: {sources[0].strip()}: a shared module is doku-tofu-modules at "?ref=<40 hex>" # vX.Y.Z')
+            commit, tag = re.search(r"\?ref=([0-9a-f]{40})\" # (v[0-9.]+)$", sources[0]).groups()
+            assert MODULE_RELEASES.get(tag) == commit, (
+                f"{directory}: pins {commit[:12]} as {tag}, but {tag} is "
+                f"{MODULE_RELEASES[tag][:12] if tag in MODULE_RELEASES else 'not a release in MODULE_RELEASES'}: the commit "
+                "and the tag in its comment must name the same release")
             users.add(directory)
+            tags.setdefault(tag, set()).add(directory)
+    if release is not None:
+        others = {tag: sorted(roots) for tag, roots in tags.items() if tag != release}
+        assert not others, f"every root pins doku-tofu-modules {release} (MODULE_RELEASE); others: {others}"
     return users
 
 
@@ -569,11 +590,22 @@ def test_guard_cases():
             refused(check_guests, [*files, (directory, f'resource "{kind}" "x" {{}}\n')], needle=directory)
 
     shared = "git::https://git.doku-lab.net/doku-automation/doku-tofu-modules.git//modules/headless-vm"
-    commit = "0" * 40
+    commit = MODULE_RELEASES["v1.4.0"]
     block = 'module "x" {{\n  source = "{}"{}\n}}\n'.format
     root = "terraform/stacks/new"
-    assert check_module_pins([(root, block(f"{shared}?ref={commit}", " # v1.0.0"))]) == {root}
+    assert check_module_pins([(root, block(f"{shared}?ref={commit}", " # v1.4.0"))]) == {root}
+    # F12 (#820): a commit that is not its tag's, a tag that is not a known release.
+    for source, comment, needle in ((f"{shared}?ref={commit}", " # v1.3.0", "but v1.3.0 is 17faee8c5aa8"),
+                                    (f"{shared}?ref={'0' * 40}", " # v1.4.0", "pins 000000000000 as v1.4.0"),
+                                    (f"{shared}?ref={commit}", " # v9.9.9", "not a release in MODULE_RELEASES")):
+        refused(check_module_pins, [(root, block(source, comment))], needle=needle)
     assert check_module_pins([(root, block("../../modules/media-datastore", ""))]) == set()
+    # #820: one release in every root.
+    latest = block(f"{shared}?ref={MODULE_RELEASES[MODULE_RELEASE]}", f" # {MODULE_RELEASE}")
+    assert check_module_pins([(root, latest), ("terraform/stacks/other", latest)], MODULE_RELEASE) == {
+        root, "terraform/stacks/other"}
+    refused(check_module_pins, [(root, latest), ("terraform/stacks/old", block(f"{shared}?ref={commit}", " # v1.4.0"))],
+            MODULE_RELEASE, needle="others: {'v1.4.0': ['terraform/stacks/old']}")
     for source, comment in ((f"{shared}?ref=v1.3.0", " # v1.3.0"), (shared, ""), (f"{shared}?ref={commit}", ""),
                             ("terraform-aws-modules/vpc/aws", ""),
                             (f"git::https://example.org/other.git//modules/x?ref={commit}", " # v1.0.0")):
@@ -610,7 +642,7 @@ def test_guard_cases():
 def test_no_new_copies():
     files = list(terraform_files())
     check_guests(files)
-    check_inventory(check_module_pins(files), load(ROOT / "services/renovate/coverage.yaml")["components"])
+    check_inventory(check_module_pins(files, MODULE_RELEASE), load(ROOT / "services/renovate/coverage.yaml")["components"])
     check_package_copies()
 
     proxmox, netbox = set(), set()

@@ -26,12 +26,12 @@ resource "proxmox_download_file" "template" {
   overwrite          = false
 }
 
-# doku-tofu-modules v1.3.0 (WP #354). lxc-container, the strict variant: like before, it ignores only started and the
+# doku-tofu-modules since v1.3.0 (WP #354). lxc-container, the strict variant: like before, it ignores only started and the
 # template, so a plan still shows a mount point or device added on the host; no prevent_destroy, as before (the
 # containers hold no data). Every input below renders what the former inline resource set, so the plan shows only the
 # moves.
 module "edge" {
-  source   = "git::https://git.doku-lab.net/doku-automation/doku-tofu-modules.git//modules/lxc-container?ref=17faee8c5aa8e12fcc6cc9e7255ee8b3b250a3f7" # v1.3.0
+  source   = "git::https://git.doku-lab.net/doku-automation/doku-tofu-modules.git//modules/lxc-container?ref=6951f412beafdf0c1349eb0ced53c280383284d4" # v1.6.0
   for_each = var.containers
 
   profile = {

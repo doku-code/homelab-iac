@@ -830,7 +830,7 @@ CI_RUNNER_PUBLISH_SECRETS := PUBLISH_HOMELAB_IAC_CONNECTION_UUID PUBLISH_HOMELAB
 .PHONY: ci-runner-check ci-runner-plan ci-runner-apply ci-runner-hostkeys ci-runner-configure ci-base-digest
 
 # Offline only: no credentials, no backend, mocked provider. Both runner roots (ci-runner and ci-runner-pool; the
-# pool root fetches doku-tofu-modules v1.1.0 anonymously at init), the playbook and the runner tests.
+# pool root fetches its pinned doku-tofu-modules release anonymously at init), the playbook and the runner tests.
 ci-runner-check:
 	@set -euo pipefail; $(call TOFU_CHECK_CACHE,ci-runner); for r in $(CI_RUNNER_DIR) $(CI_RUNNER_POOL_DIR); do d="$(DEPLOY_RUNNER_CHECK_DATA)/$$(basename "$$r")"; mkdir -p "$$d"; \
 	$(TOFU) -chdir=$$r fmt -check -recursive; \
@@ -952,7 +952,7 @@ ci-collector-install:
 	@systemctl --user list-timers ci-collector.timer --no-pager | sed -n 1,2p
 
 # ─────────────────────────────────────────────
-# General-purpose CI runner pool (TASK-078, ADR-025, OpenTofu on doku-tofu-modules v1.1.0): ci-runner-02, more
+# General-purpose CI runner pool (TASK-078, ADR-025, OpenTofu on doku-tofu-modules): ci-runner-02, more
 # runners as entries of `runners` in the private terraform.tfvars. Same playbook as ci-runner-01: the public
 # registrations, no publication label, no infrastructure credential. Order of a first deployment (docs/guides/ci-runners.md):
 #   make ci-runner-pool-preflight CI_RUNNER_POOL_RUNNER=<node>:304:5120 MGMT_INPUT_SOURCE=…   (read-only; the operator picks the node)
@@ -1023,7 +1023,7 @@ ci-runner-pool-configure:
 	ANSIBLE_HOST_KEY_CHECKING=True $(ANSIBLE) -i "$$inventory" ansible/playbooks/configure-ci-runner.yml --diff $(CI_RUNNER_POOL_ANSIBLE_ARGS)
 
 # ─────────────────────────────────────────────
-# The merge gate's validation guest (TASK-118, docs/guides/validation-guest.md, OpenTofu on doku-tofu-modules v1.2.0):
+# The merge gate's validation guest (TASK-118, docs/guides/validation-guest.md, OpenTofu on doku-tofu-modules):
 # validation-01, VM 305 at .35 on pve-compute, where the lead runs the gate's steps units over SSH. No credential on
 # it, no Forgejo runner. Order of a first deployment:
 #   make validation-guest-plan VALIDATION_GUEST_ALLOCATION_REVIEWED=yes VALIDATION_GUEST_NEW_STATE=yes VALIDATION_GUEST_AVAILABLE_MIB=<fresh read> [VALIDATION_GUEST_MEMORY_MIB=3500] [VALIDATION_GUEST_EXCLUDE_STOPPED=<vmid>,…] MGMT_INPUT_SOURCE=…
@@ -1102,7 +1102,7 @@ validation-guest-configure:
 	  -e validation_guest_driver_key_file="$(abspath $(VALIDATION_GUEST_DRIVER_KEY))" $(VALIDATION_GUEST_ANSIBLE_ARGS)
 
 # ─────────────────────────────────────────────
-# The headless orchestration VM (#595, docs/guides/agent-compute.md, OpenTofu on doku-tofu-modules v1.4.0):
+# The headless orchestration VM (#595, docs/guides/agent-compute.md, OpenTofu on doku-tofu-modules):
 # agent-compute-01 on pve-compute, which replaces mgmt-control-01 as the place where the lead and the workers run.
 # VM 300 at .30 is the proposal of terraform/stacks/agent-compute/variables.tf until the lead confirms it in NetBox.
 # Order of a first deployment (each step is the lead's, after review; the operator approved creating it at 8 GiB):
@@ -1219,7 +1219,7 @@ penpot-session-validate:
 
 # ─────────────────────────────────────────────
 # The rack display's kiosk VM (#465; docs/architecture/kiosk-display.md, runbook docs/guides/kiosk-vm.md, OpenTofu on
-# doku-tofu-modules v1.5.0): infra-kiosk-01 on pve-lab, on its virtual display until the operator decides the host
+# doku-tofu-modules): infra-kiosk-01 on pve-lab, on its virtual display until the operator decides the host
 # steps. Order of a first deployment:
 #   make kiosk-plan KIOSK_ALLOCATION_REVIEWED=yes KIOSK_NEW_STATE=yes MGMT_INPUT_SOURCE=…
 #   make kiosk-apply KIOSK_APPLY_APPROVED=yes KIOSK_PLAN_SHA256=<printed by the plan> MGMT_INPUT_SOURCE=…
@@ -2155,6 +2155,7 @@ edge-plan:
 	@test ! -e "$(EDGE_DIR)/$(EDGE_PLAN)" || mv -f "$(EDGE_DIR)/$(EDGE_PLAN)" "$(EDGE_DIR)/edge.previous.tfplan"
 	$(TOFU) -chdir=$(EDGE_DIR) init -input=false -lockfile=readonly
 	$(call MGMT_RUN,$(TOFU) -chdir=$(EDGE_DIR) plan -input=false -out=$(EDGE_PLAN))
+	@$(TOFU) -chdir=$(EDGE_DIR) show -json $(EDGE_PLAN) | $(VENV)/bin/python scripts/tofu-plan-policy.py - --forbid-delete proxmox_virtual_environment_container || { rm -f "$(EDGE_DIR)/$(EDGE_PLAN)"; exit 1; }
 	$(call NETBOX_ALLOCATION,edge,$(EDGE_PLAN))
 	@shasum -a 256 "$(EDGE_DIR)/$(EDGE_PLAN)"
 
@@ -2164,6 +2165,7 @@ edge-apply:
 	$(call PLAN_SHA256_REQUIRED,EDGE_PLAN_SHA256)
 	$(MGMT_REQUIRE_SOURCE)
 	@printf '%s  %s\n' '$(call PLAN_SHA256_OF,EDGE_PLAN_SHA256)' '$(EDGE_DIR)/$(EDGE_PLAN)' | shasum -a 256 -c
+	@$(TOFU) -chdir=$(EDGE_DIR) show -json $(EDGE_PLAN) | $(VENV)/bin/python scripts/tofu-plan-policy.py - --forbid-delete proxmox_virtual_environment_container
 	$(call MGMT_RUN,$(TOFU) -chdir=$(EDGE_DIR) apply -input=false $(EDGE_PLAN))
 	@mv -f "$(EDGE_DIR)/$(EDGE_PLAN)" "$(EDGE_DIR)/edge.applied.tfplan"
 	@chmod 0600 "$(EDGE_DIR)/terraform.tfstate"
@@ -2895,6 +2897,7 @@ media-plan:
 	@test ! -e "$(MEDIA_DIR)/$(MEDIA_PLAN)" || mv -f "$(MEDIA_DIR)/$(MEDIA_PLAN)" "$(MEDIA_DIR)/media.previous.tfplan"
 	$(TOFU) -chdir=$(MEDIA_DIR) init -input=false -lockfile=readonly
 	$(call MGMT_RUN,$(TOFU) -chdir=$(MEDIA_DIR) plan -input=false -out=$(MEDIA_PLAN))
+	@$(TOFU) -chdir=$(MEDIA_DIR) show -json $(MEDIA_PLAN) | $(VENV)/bin/python scripts/tofu-plan-policy.py - --forbid-delete proxmox_virtual_environment_container || { rm -f "$(MEDIA_DIR)/$(MEDIA_PLAN)"; exit 1; }
 	$(call NETBOX_ALLOCATION,media,$(MEDIA_PLAN))
 	@shasum -a 256 "$(MEDIA_DIR)/$(MEDIA_PLAN)"
 
@@ -2904,6 +2907,7 @@ media-apply:
 	$(call PLAN_SHA256_REQUIRED,MEDIA_PLAN_SHA256)
 	$(MGMT_REQUIRE_SOURCE)
 	@printf '%s  %s\n' '$(call PLAN_SHA256_OF,MEDIA_PLAN_SHA256)' '$(MEDIA_DIR)/$(MEDIA_PLAN)' | shasum -a 256 -c
+	@$(TOFU) -chdir=$(MEDIA_DIR) show -json $(MEDIA_PLAN) | $(VENV)/bin/python scripts/tofu-plan-policy.py - --forbid-delete proxmox_virtual_environment_container
 	$(call MGMT_RUN,$(TOFU) -chdir=$(MEDIA_DIR) apply -input=false $(MEDIA_PLAN))
 	@mv -f "$(MEDIA_DIR)/$(MEDIA_PLAN)" "$(MEDIA_DIR)/media.applied.tfplan"
 	@chmod 0600 "$(MEDIA_DIR)/terraform.tfstate"
@@ -3218,6 +3222,7 @@ vaultwarden-plan:
 	@test ! -e "$(VAULTWARDEN_DIR)/$(VAULTWARDEN_PLAN)" || mv -f "$(VAULTWARDEN_DIR)/$(VAULTWARDEN_PLAN)" "$(VAULTWARDEN_DIR)/vaultwarden.previous.tfplan"
 	$(TOFU) -chdir=$(VAULTWARDEN_DIR) init -input=false -lockfile=readonly
 	$(call MGMT_RUN,$(TOFU) -chdir=$(VAULTWARDEN_DIR) plan -input=false -out=$(VAULTWARDEN_PLAN))
+	@$(TOFU) -chdir=$(VAULTWARDEN_DIR) show -json $(VAULTWARDEN_PLAN) | $(VENV)/bin/python scripts/tofu-plan-policy.py - --forbid-delete proxmox_virtual_environment_container || { rm -f "$(VAULTWARDEN_DIR)/$(VAULTWARDEN_PLAN)"; exit 1; }
 	$(call NETBOX_ALLOCATION,vaultwarden,$(VAULTWARDEN_PLAN))
 	@shasum -a 256 "$(VAULTWARDEN_DIR)/$(VAULTWARDEN_PLAN)"
 
@@ -3227,6 +3232,7 @@ vaultwarden-apply:
 	$(call PLAN_SHA256_REQUIRED,VAULTWARDEN_PLAN_SHA256)
 	$(MGMT_REQUIRE_SOURCE)
 	@printf '%s  %s\n' '$(call PLAN_SHA256_OF,VAULTWARDEN_PLAN_SHA256)' '$(VAULTWARDEN_DIR)/$(VAULTWARDEN_PLAN)' | shasum -a 256 -c
+	@$(TOFU) -chdir=$(VAULTWARDEN_DIR) show -json $(VAULTWARDEN_PLAN) | $(VENV)/bin/python scripts/tofu-plan-policy.py - --forbid-delete proxmox_virtual_environment_container
 	$(call MGMT_RUN,$(TOFU) -chdir=$(VAULTWARDEN_DIR) apply -input=false $(VAULTWARDEN_PLAN))
 	@mv -f "$(VAULTWARDEN_DIR)/$(VAULTWARDEN_PLAN)" "$(VAULTWARDEN_DIR)/vaultwarden.applied.tfplan"
 	@chmod 0600 "$(VAULTWARDEN_DIR)/terraform.tfstate"
