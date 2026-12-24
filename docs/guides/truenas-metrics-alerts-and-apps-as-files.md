@@ -6,13 +6,13 @@ tags:
 - guide
 - current
 editor: markdown
-date: '2026-12-23T00:00:00.000Z'
+date: '2026-12-24T00:00:00.000Z'
 dateCreated: '2026-11-27T00:00:00.000Z'
 ---
 
 # TrueNAS: metrics, alerts, apps and storage as files
 
-> **ID:** GUIDE-truenas-metrics-alerts-and-apps-as-files · **Type:** guide · **Status:** current · **Updated:** 2026-12-23 · **Source:** Homelab/homelab-iac · commit [a62339d4ed68](https://git.doku-lab.net/Homelab/homelab-iac/src/commit/a62339d4ed683530a77988485f286a3e7873cb4f/docs/guides/truenas-metrics-alerts-and-apps-as-files.md) · `docs/guides/truenas-metrics-alerts-and-apps-as-files.md` · [on main](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/docs/guides/truenas-metrics-alerts-and-apps-as-files.md)
+> **ID:** GUIDE-truenas-metrics-alerts-and-apps-as-files · **Type:** guide · **Status:** current · **Updated:** 2026-12-24 · **Source:** Homelab/homelab-iac · commit [6ca43f573aca](https://git.doku-lab.net/Homelab/homelab-iac/src/commit/6ca43f573acafbb5a772f7dee4735c301d805fd1/docs/guides/truenas-metrics-alerts-and-apps-as-files.md) · `docs/guides/truenas-metrics-alerts-and-apps-as-files.md` · [on main](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/docs/guides/truenas-metrics-alerts-and-apps-as-files.md)
 >
 > **Related:** [TASK-065 — Storage foundation on backup-pool: datasets, zvols and quotas as code, capacity monitoring](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/tasks/TASK-065-storage-foundation-on-backup-pool-datasets-zvols-and-quotas.md)
 
@@ -124,6 +124,44 @@ scripts/secrets.py run /truenas -- make truenas-storage-apply TRUENAS_STORAGE_AP
   message names the cron job and the length. With today's commands, a guard has room for a replica target of 183
   characters (the longest today has 58) and a dump for 116 characters of name, app, service and target together
   (Forgejo's take 63). `scripts/truenas-storage.py guard-command <target>` and `dump-command <name>` print them.
+
+### ACL type declared locally
+
+An entry of `observed` may declare `acltype` and `aclmode`, both (#982, the operator's decision on #980). It exists for
+one purpose: a replication sends a dataset's own properties, not the ones it inherits. Forgejo's two app datasets
+(`fast-pool/apps/forgejo/data` and `/postgres`) inherit NFSV4/PASSTHROUGH from `fast-pool/apps/forgejo`, so their
+replicas on `backup-pool` were POSIX/DISCARD, and a restore from the copy needed the ACL type set by hand
+([Forgejo backup](/docs/guides/forgejo-backup)). Declaring the values makes them local, and the next replication carries them.
+
+- **Plan.** Each declared dataset is shown with the effective value and source of `acltype`, `aclmode` and
+  `aclinherit`. "Set locally, values unchanged" is planned only when both declared values equal the effective ones and
+  one of them is not local; "no change" once both are local. Refused, and nothing is applied:
+  - a declared value that differs from the effective one (the declaration never changes a value);
+  - a value or source that cannot be read;
+  - an `aclinherit` that differs from what TrueNAS adds to the update (next point).
+- **Apply.** One `pool.dataset.update` of that dataset with exactly `{"acltype": ..., "aclmode": ...}`: no recursion, no
+  child, no ACL entry, no `filesystem.setacl`, `setperm` or `chown`. TrueNAS's middleware adds `aclinherit` to the same
+  ZFS update by itself: passthrough with NFSV4, discard with POSIX or OFF (`plugins/pool_/dataset.py`, 25.10.7). Its
+  value is unchanged when the plan passed, but its source becomes local too, and replicas will receive it.
+  The apply then reads the dataset back. It fails, listing what it found, unless `acltype` and `aclmode` have the
+  same values as before with source LOCAL and `aclinherit` has the same value.
+- **Replicas.** For each replication of a declared dataset the plan prints, read only, the replica's `acltype` and
+  `aclmode` with their source, and whether it "carries them" (the declared values, received or local) or not yet
+  (before the first receive after the apply). It changes nothing and refuses nothing.
+- **Rollback**, not run by any tool. On TrueNAS, as root (shell or `midclt`), per dataset:
+
+  ```
+  midclt call pool.dataset.update fast-pool/apps/forgejo/data '{"acltype": "INHERIT", "aclmode": "INHERIT"}'
+  midclt call pool.dataset.query '[ ["id", "=", "fast-pool/apps/forgejo/data"] ]' \
+    '{"extra": {"flat": true, "retrieve_children": false, "properties": ["acltype", "aclmode", "aclinherit"]}}'
+  ```
+
+  The middleware turns an inherited `acltype` into an inherit of `aclmode` and `aclinherit` as well. The read-back
+  must show NFSV4, PASSTHROUGH and PASSTHROUGH, each with source INHERITED (from `fast-pool/apps/forgejo`): the same
+  effective values. An `aclinherit` that was local before the apply (the plan showed its source) becomes inherited
+  too. Then take the declaration out of `storage.yaml`, or the next plan proposes it again.
+- What it does not do: `aclinherit` as a declaration of its own (a follow-up recorded on #980), any other dataset, any
+  ACL entry, the replication tasks.
 
 ### Pools
 
