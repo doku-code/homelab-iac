@@ -6,7 +6,7 @@ type: guide
 status: draft
 importance: 4
 created: 2026-12-15
-updated: 2026-12-23
+updated: 2026-12-24
 tags: [guide, agents, orchestration, pve-compute, migration, workstation]
 topics: [agent-compute, workstation-layout, toolchain, migration-runbook, remote-development]
 related: [INV-infrastructure-capacity-workload-placement-and-agent-compute, GUIDE-engineering-orchestration, GUIDE-claude-rc, GUIDE-shared-building-blocks, GUIDE-adding-a-service, GUIDE-agent-worker-rules, REF-zed-remote-development-and-claude-code-remote-control, REF-claude-code-2-1-335-cleanupperioddays-and-what-bounds-a-work, ADR-008, ADR-020, ADR-021]
@@ -162,7 +162,7 @@ Code files the lead's sessions by path, and the existing ones sit under an older
 | Where | What it assumed | Now |
 |---|---|---|
 | `scripts/agent-worker.sh` (ROOT), `scripts/lead-cleanup.sh` (workers, clones), `scripts/openproject_dispatch.py` (area) | `/srv/agent-work` | already `${AGENT_WORKER_ROOT:-/srv/agent-work}`; the layout sets the variable |
-| `scripts/lead-integrate.sh`, `scripts/lead-cleanup.sh` | `$repo/.local/integrate` | `integrate_root`, derived the same way in each from `LEAD_WORKTREES_ROOT` (`<root>/<path under ~/repos>`, so two repositories of the same name differ; a checkout outside `~/repos` is refused while the variable is set), else `.local/integrate` (#595); `lead-integrate.sh` records the variable's name in the gate stamp's overrides |
+| `scripts/lead-integrate.sh`, `scripts/lead-cleanup.sh` | `$repo/.local/integrate` | `integrate_root`, from one derivation (`lw_integrate_root` in `scripts/lead-worktrees.sh`, #831; both scripts call it, `prepare` included) of `LEAD_WORKTREES_ROOT` (`<root>/<path under ~/repos>`, so two repositories of the same name differ; a checkout outside `~/repos` is refused while the variable is set), else `.local/integrate` (#595); `lead-integrate.sh` records the variable's name in the gate stamp's overrides |
 | `scripts/lead-integrate.sh`, `scripts/lead-cleanup.sh` | `/srv/merge-gate` | already `${MERGE_GATE_ROOT:-/srv/merge-gate}`; unchanged path |
 | `scripts/merge-gate-steps.py` (`inaccessible`) | `/srv/agent-work`, `/srv/agent-review` | `/srv/agents` added: the gate's steps unit cannot reach the agents tree |
 | `ansible/roles/alloy_agent` (`alloy_agent_workstation_mount_points_exclude`) | `/srv/agent-work` | `/srv/agents` added; the workstation filtering applies to the group `agent_compute` too |

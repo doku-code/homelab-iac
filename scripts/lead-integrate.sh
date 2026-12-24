@@ -34,6 +34,14 @@
 #     `git push origin main` (which the installed pre-push hook checks against the stamp).
 # Any failure stops the chain before main moves or anything is pushed.
 #
+# Its worktrees (work package 590, scripts/lead-worktrees.sh): each is recorded in .local/merge-gate/worktrees.tsv
+# (running, then integrated, failed: <step> or interrupted). After a pass the worktree is recorded integrated and
+# removed by the same checked `git worktree remove` as lead-cleanup.sh's, without --force (#831: main removed it at the
+# end of every pass, and a kept full checkout per integration fills the workstation's disk); a check that refuses keeps
+# it, recorded, never failing the run. LEAD_INTEGRATE_RELEASE_WORKTREE=no keeps it (any other value but yes too, with a
+# note). A failed run keeps its worktree. At its start a run records an interrupted one and counts the recorded
+# worktrees of earlier runs; it removes none (make lead-cleanup shows them, make lead-cleanup-apply removes).
+#
 # --gate-host <name> (TASK-118, work package 312): the steps units (main's, and the candidate's when its executor
 # differs) run on a validation guest named in the lead-owned .local/merge-gate/gate-hosts.conf (never in the candidate,
 # never from the environment); its `default <name>` line sets the host when the flag is absent; without the file, or
@@ -53,7 +61,7 @@ set -euo pipefail
 # line together with the exit, so no later change to this file reaches the running integration.
 main() {
 
-die() { echo "lead-integrate: $*" >&2; exit 1; }
+die() { die_reason=$*; echo "lead-integrate: $*" >&2; exit 1; }
 # Everything derived from the candidate (names, paths, unit output) passes through this before a terminal or a stamp.
 # C0 controls and DEL (tr), and C1 controls in UTF-8 (U+0080 to U+009F: the bytes C2 80 to C2 9F; GNU sed under LC_ALL=C
 # matches bytes, so no locale decides it; -u: unit output passes through line by line).
@@ -64,9 +72,10 @@ clean() { LC_ALL=C tr -d '\000-\010\013-\037\177' | LC_ALL=C sed -u ':a; s/\xc2[
 # Every MERGE_GATE_* and LEAD_INTEGRATE_* variable set for this run changes what it checks or where (the gate's PATH
 # and interpreter, the roots searched for strays, the addresses the steps unit may not reach, ...): named in a NOTE
 # and in the stamp (env_override=<name>), never with its value (MERGE_GATE_PUBLIC_IPV4 is the site's address).
-# LEAD_WORKTREES_ROOT (#595: where the integration worktrees go) is recorded the same way.
+# LEAD_WORKTREES_ROOT (#595: where the integration worktrees go) and LEAD_WORKTREES_MOUNTINFO / LEAD_WORKTREES_PIDNS
+# (#831: what the release's process scan believes about /proc) are recorded the same way.
 env_overrides=()
-mapfile -t env_overrides < <(compgen -e | LC_ALL=C grep -E '^((MERGE_GATE|LEAD_INTEGRATE)_[A-Za-z0-9_]*|LEAD_WORKTREES_ROOT)$' | LC_ALL=C sort || true)
+mapfile -t env_overrides < <(compgen -e | LC_ALL=C grep -E '^((MERGE_GATE|LEAD_INTEGRATE)_[A-Za-z0-9_]*|LEAD_WORKTREES_(ROOT|MOUNTINFO|PIDNS))$' | LC_ALL=C sort || true)
 [[ ${#env_overrides[@]} == 0 ]] \
   || echo "lead-integrate: NOTE environment overrides for this run (names only, recorded in the stamp): ${env_overrides[*]}"
 # Git's own environment changes what every git call below sees (GIT_DIR, GIT_WORK_TREE, GIT_INDEX_FILE, GIT_NAMESPACE,
@@ -89,6 +98,103 @@ done < <(compgen -e | LC_ALL=C grep -E '^GIT_' | LC_ALL=C sort || true)
 [[ ${#git_env_refused[@]} == 0 ]] \
   || die "refusing to run with git's environment set: ${git_env_refused[*]} (unset it; allowed:${git_env_allowed% })"
 export GIT_EDITOR=true GIT_MERGE_AUTOEDIT=no GIT_PAGER=cat
+# The drivers' overrides and the hooks check (why: where the integration calls them, after the configuration).
+refuse_hooks_path() {  # refuse_hooks_path <git dir option...>
+  local hooks_path
+  hooks_path=$(git "$@" config --get-all core.hooksPath 2>/dev/null | clean | tr '\n' ' ' || true)
+  [[ -z $hooks_path ]] || die "core.hooksPath is set for the lead${1:+ in the integration worktree} (${hooks_path% }): unset it in every scope (git config --show-origin --get-all core.hooksPath) before integrating; the pre-push hook lives in .git/hooks (make install-hooks)"
+}
+declare -A neutralized=()
+neutralize() {  # neutralize <git dir option...>: override every driver that git sees there and is not overridden yet
+  local record key value neutral=() config_count i
+  while IFS= read -r -d '' record; do
+    key=${record%%$'\n'*}
+    [[ -z ${neutralized[$key]:-} ]] || continue
+    case $key in
+      filter.*.clean|filter.*.smudge|filter.*.process|diff.*.textconv|diff.*.command) value="" ;;
+      filter.*.required) value=false ;;
+      merge.*.driver) value="git merge-file %A %O %B" ;;
+      *) continue ;;
+    esac
+    neutralized[$key]=1
+    neutral+=("$key" "$value")
+  done < <(git "$@" config -z --get-regexp '^(filter\..*\.(clean|smudge|process|required)|diff\..*\.(textconv|command)|merge\..*\.driver)$' || true)
+  if [[ -z ${neutralized[core.attributesfile]:-} ]]; then
+    neutralized[core.attributesfile]=1
+    # And how a diff prints, for every diff whose output this script parses (each also pins these on its command
+    # line): no colour (an escape before "diff --git" or "+" hides the line from the parser), no rename or copy
+    # detection (a line copied into a new file would not show as added), the a/ and b/ prefixes.
+    neutral+=(core.attributesFile /dev/null color.ui never color.diff never diff.renames false diff.noprefix false
+              diff.mnemonicPrefix false diff.relative false)
+  fi
+  config_count=${GIT_CONFIG_COUNT:-0}
+  [[ $config_count =~ ^[0-9]{1,4}$ ]] || die "GIT_CONFIG_COUNT='$(clean <<<"$config_count")' is not a count"
+  for ((i = 0; i < ${#neutral[@]}; i += 2)); do
+    export "GIT_CONFIG_KEY_$config_count=${neutral[i]}" "GIT_CONFIG_VALUE_$config_count=${neutral[i + 1]}"
+    config_count=$((config_count + 1))
+  done
+  export GIT_CONFIG_COUNT=$config_count GIT_LFS_SKIP_SMUDGE=1 GIT_ATTR_NOSYSTEM=1
+}
+
+# The worktrees' record and judgement (work package 590): scripts/lead-worktrees.sh, the one implementation shared with
+# lead-cleanup.sh, read now with the rest of this script (a later change to it does not reach this run). Changed only as
+# the gate is (gate_paths).
+lw_lib=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)/lead-worktrees.sh
+[[ -f $lw_lib ]] || die "$lw_lib is missing"
+# shellcheck source=scripts/lead-worktrees.sh
+. "$lw_lib"
+
+# lead-integrate.sh prepare <ref> [--wp <n>] [--purpose review|candidate]: a review or preparation worktree of the
+# lead's, made the way the gate makes its own (added detached without a checkout, the hooks check and the drivers'
+# overrides for it, then checked out with hooks off) in the integration directory (lw_integrate_root), recorded in .local/merge-gate/worktrees.tsv
+# with its purpose and work package (--wp, else what the ref names: wp-N, wp/N or #N), its path printed. No lock: it is
+# added locked (`git worktree add --lock`) and unlocked only once its record is written, so a cleanup never judges it
+# without its record; its record line is one atomic append. lead-cleanup.sh releases it like any other worktree, after
+# the retention delay.
+prepare_worktree() {
+  local pref="" pwp="" purpose=review commit label path repo
+  prepared=0
+  while [[ $# -gt 0 ]]; do
+    case $1 in
+      --wp) [[ $# -ge 2 && $2 =~ ^[0-9]{1,6}$ ]] || die "prepare: --wp needs a work package number"; pwp=$((10#$2)); shift 2 ;;
+      --purpose) [[ $# -ge 2 && ( $2 == review || $2 == candidate ) ]] || die "prepare: --purpose is review or candidate"; purpose=$2; shift 2 ;;
+      -h|--help) sed -n '/^# lead-integrate.sh prepare/,/^prepare_worktree/p' "$0" | sed '$d; s/^# \{0,1\}//'; return 0 ;;
+      -*) die "prepare: unknown option $(clean <<<"$1")" ;;
+      *) [[ -z $pref ]] || die "prepare: one ref only"; pref=$1; shift ;;
+    esac
+  done
+  [[ -n $pref ]] || die "usage: lead-integrate.sh prepare <ref> [--wp <n>] [--purpose review|candidate]"
+  repo=$(git rev-parse --show-toplevel) || die "run it in the lead's main checkout"
+  cd "$repo"
+  refuse_hooks_path
+  neutralize
+  [[ $(git rev-parse --path-format=absolute --git-dir) == "$(git rev-parse --path-format=absolute --git-common-dir)" ]] \
+    || die "run it from the main checkout, not from a worktree"
+  integrate_root=$(lw_integrate_root "$repo" 2>&1) || die "$integrate_root"
+  lw_init "$repo" "$integrate_root" || die "no branch main in $repo"
+  commit=$(git rev-parse --verify --quiet "$pref^{commit}") || die "prepare: unknown ref '$(clean <<<"$pref")'"
+  [[ -n $pwp ]] || pwp=$(lw_wp_of "$pref")
+  [[ $pwp != - ]] || pwp=""
+  label=$(printf '%s' "$pref" | tr -c 'A-Za-z0-9._-' '-')
+  path=$integrate_root/$purpose-${pwp:+wp$pwp-}${label:0:60}-$(date +%Y%m%d%H%M%S)
+  mkdir -p -- "$integrate_root"
+  [[ ! -e $path && ! -L $path ]] || die "prepare: $path exists"
+  git -c core.hooksPath=/dev/null -c core.fsmonitor=false worktree add -q --no-checkout --detach --lock \
+    --reason "lead-integrate.sh prepare: being recorded" "$path" "$commit"
+  # whatever happens from here: recorded, and unlocked (a failed one stays for the lead, judged like any other)
+  prepare_path=$path prepare_purpose=$purpose prepare_ref=$pref prepare_commit=$commit prepare_wp=${pwp:--}
+  # the commit is recorded as '-': a failed prepare made no commit of the gate's, whatever its purpose (#831)
+  trap 'if ((prepared == 0)); then lw_record "$prepare_path" "failed: prepare: ${die_reason:-interrupted}" "$prepare_purpose" "$prepare_ref" "$lw_main" - "$prepare_wp" "$$" >&2 || true
+          git worktree unlock "$prepare_path" 2>/dev/null || true; fi' EXIT
+  refuse_hooks_path -C "$path"
+  neutralize -C "$path"
+  git -C "$path" -c core.hooksPath=/dev/null -c core.fsmonitor=false reset -q --hard "$commit"
+  lw_record "$path" prepared "$purpose" "$pref" "$lw_main" "$commit" "${pwp:--}" "$$" >&2 || die "prepare: the record could not be written"
+  git worktree unlock "$path"
+  prepared=1
+  printf '%s\n' "$path"
+}
+if [[ ${1:-} == prepare ]]; then shift; prepare_worktree "$@"; return; fi
 ref="" message="" push=1 accept_gate=0 accept_removed=0 scan_exceptions=() gate_host=""
 while [[ $# -gt 0 ]]; do
   case $1 in
@@ -172,7 +278,7 @@ gate_files=(scripts/merge-gate.sh scripts/merge-gate-steps.py)
 # The report and its push helper run as the lead at the end of every integration (main's copies), and the guest's
 # helper runs as the lead's account on a validation guest (main's copy): changed only as the gate is, with
 # --accept-gate-change.
-gate_paths=(scripts/merge-gate.sh scripts/merge-gate-steps.py scripts/lead-integrate.sh scripts/install-hooks.sh .githooks
+gate_paths=(scripts/merge-gate.sh scripts/merge-gate-steps.py scripts/lead-integrate.sh scripts/lead-worktrees.sh scripts/install-hooks.sh .githooks
             scripts/merge-gate-report.py scripts/job_metrics.py scripts/merge-gate-remote.sh
             harness.yaml .forgejo/workflows/deploy.yml .forgejo/workflows/harness-wiki-publish.yml
             .forgejo/workflows/publish-ci-base.yml .forgejo/workflows/publish-vulnerability-lookup.yml .gitleaksignore .gitleaks.toml)
@@ -204,16 +310,8 @@ fi
 
 repo=$(git rev-parse --show-toplevel)
 cd "$repo"
-# Where the integration worktrees go (#595): $LEAD_WORKTREES_ROOT/<path under ~/repos> where the layout sets it
-# (agent-compute-01, ansible/vars/agent-layout.yml), the checkout's .local/integrate otherwise. lead-cleanup.sh derives
-# the same path the same way.
-integrate_root=$repo/.local/integrate
-if [[ -n ${LEAD_WORKTREES_ROOT:-} ]]; then
-  # Keyed by the checkout's path under ~/repos (<repository> or <org>/<repo>): two repositories of the same name differ.
-  [[ $repo == "$HOME"/repos/?* ]] || die "LEAD_WORKTREES_ROOT is set but $repo is not under $HOME/repos, where the layout keeps every checkout"
-  integrate_root=$LEAD_WORKTREES_ROOT/${repo#"$HOME"/repos/}
-fi
-[[ $integrate_root == /* && $integrate_root != *..* ]] || die "LEAD_WORKTREES_ROOT must be an absolute path without '..'"
+# Where the integration worktrees go (#595): lead-worktrees.sh's lw_integrate_root, the derivation lead-cleanup.sh uses.
+integrate_root=$(lw_integrate_root "$repo" 2>&1) || die "$integrate_root"
 # Drivers off for every git call of this script (exported once: helper functions and the worktree's git inherit it).
 # The worktree merge, the fast-forward and any diff of this script handle the candidate's content as the lead, and a
 # .gitattributes can name any driver that some scope configures (on the workstation /etc/gitconfig configures git-lfs
@@ -231,42 +329,7 @@ fi
 # include on the worktree's gitdir loads only for git calls there): a driver first seen there is overridden too, like
 # any other (refusing it would stop runs on a workstation whose includes are legitimate, and the override is the same
 # protection), a core.hooksPath first seen there refuses the run.
-refuse_hooks_path() {  # refuse_hooks_path <git dir option...>
-  local hooks_path
-  hooks_path=$(git "$@" config --get-all core.hooksPath 2>/dev/null | clean | tr '\n' ' ' || true)
-  [[ -z $hooks_path ]] || die "core.hooksPath is set for the lead${1:+ in the integration worktree} (${hooks_path% }): unset it in every scope (git config --show-origin --get-all core.hooksPath) before integrating; the pre-push hook lives in .git/hooks (make install-hooks)"
-}
-declare -A neutralized=()
-neutralize() {  # neutralize <git dir option...>: override every driver that git sees there and is not overridden yet
-  local record key value neutral=() config_count i
-  while IFS= read -r -d '' record; do
-    key=${record%%$'\n'*}
-    [[ -z ${neutralized[$key]:-} ]] || continue
-    case $key in
-      filter.*.clean|filter.*.smudge|filter.*.process|diff.*.textconv|diff.*.command) value="" ;;
-      filter.*.required) value=false ;;
-      merge.*.driver) value="git merge-file %A %O %B" ;;
-      *) continue ;;
-    esac
-    neutralized[$key]=1
-    neutral+=("$key" "$value")
-  done < <(git "$@" config -z --get-regexp '^(filter\..*\.(clean|smudge|process|required)|diff\..*\.(textconv|command)|merge\..*\.driver)$' || true)
-  if [[ -z ${neutralized[core.attributesfile]:-} ]]; then
-    neutralized[core.attributesfile]=1
-    # And how a diff prints, for every diff whose output this script parses (each also pins these on its command
-    # line): no colour (an escape before "diff --git" or "+" hides the line from the parser), no rename or copy
-    # detection (a line copied into a new file would not show as added), the a/ and b/ prefixes.
-    neutral+=(core.attributesFile /dev/null color.ui never color.diff never diff.renames false diff.noprefix false
-              diff.mnemonicPrefix false diff.relative false)
-  fi
-  config_count=${GIT_CONFIG_COUNT:-0}
-  [[ $config_count =~ ^[0-9]{1,4}$ ]] || die "GIT_CONFIG_COUNT='$(clean <<<"$config_count")' is not a count"
-  for ((i = 0; i < ${#neutral[@]}; i += 2)); do
-    export "GIT_CONFIG_KEY_$config_count=${neutral[i]}" "GIT_CONFIG_VALUE_$config_count=${neutral[i + 1]}"
-    config_count=$((config_count + 1))
-  done
-  export GIT_CONFIG_COUNT=$config_count GIT_LFS_SKIP_SMUDGE=1 GIT_ATTR_NOSYSTEM=1
-}
+# (refuse_hooks_path and neutralize are defined at the top of main: `prepare` uses them too.)
 refuse_hooks_path
 neutralize
 [[ $(git rev-parse --path-format=absolute --git-dir) == "$(git rev-parse --path-format=absolute --git-common-dir)" ]] \
@@ -425,6 +488,39 @@ while IFS=$'\t' read -r when name; do
 done < "$refs_record"
 mv -- "$refs_record.new" "$refs_record"
 
+# The worktrees of earlier runs (work package 590), under this lock, through lead-worktrees.sh (lead-cleanup.sh's own
+# judgement), in reporting mode: a run recorded as running can only be an interrupted one now (recorded so, a line of
+# the record, nothing removed); then the recorded worktrees of the gate (integrated, interrupted, failed, or whose
+# release failed) are assessed and counted, never removed here: `make lead-cleanup` shows them and
+# `make lead-cleanup-apply` removes them. Whatever happens here never stops the integration.
+release_earlier() {
+  local p i n=0 kept=0
+  lw_init "$repo" "$integrate_root" || { echo "lead-integrate: NOTE no branch main: earlier worktrees not examined"; return 0; }
+  lw_load_records
+  for p in "${lw_r_paths[@]}"; do
+    [[ ${lw_r_state[$p]} == running ]] || continue
+    lw_record "$p" interrupted || true
+    echo "lead-integrate: NOTE the run of $(clean <<<"$p") was interrupted: recorded"
+  done
+  lw_load_records
+  lw_list_worktrees
+  local -a mine=() idx=()
+  for ((i = 0; i < ${#lw_w_path[@]}; i++)); do
+    p=${lw_w_path[i]}
+    [[ ${lw_r_purpose[$p]:-} == candidate ]] || continue
+    case ${lw_r_state[$p]} in integrated|interrupted|failed:*|release-failed:*) mine+=("$p"); idx+=("$i") ;; esac
+  done
+  ((${#mine[@]})) || return 0
+  lw_scan_processes "${mine[@]}"
+  for i in "${idx[@]}"; do
+    lw_assess "$i" || true
+    if [[ $lw_class == releasable ]]; then n=$((n + 1)); else kept=$((kept + 1)); fi
+  done
+  echo "lead-integrate: worktrees of earlier runs: releasable $n, kept $kept (nothing removed here: make lead-cleanup shows them, make lead-cleanup-apply removes)"
+  return 0
+}
+release_earlier || echo "lead-integrate: NOTE the earlier worktrees could not be examined"
+
 git "${nohooks[@]}" fetch -q "$remote" main
 base=$(git rev-parse "refs/remotes/$remote/main")
 git merge-base --is-ancestor main "$base" || die "local main has commits that $remote/main does not; reconcile first"
@@ -486,6 +582,13 @@ cleanup() {
   if [[ ${#remote_pending[@]} -gt 0 ]]; then
     remote_session 60 /dev/null "$private/abort.err" abort "root=$r_root" "${remote_pending[@]}" </dev/null 2>/dev/null \
       || echo "lead-integrate: NOTE could not clean up on $gate_host now ($(head -n 1 "$private/abort.err" 2>/dev/null | clean)): its next run does (and RuntimeMaxSec= bounds the unit)" >&2
+  fi
+  # The run's worktree, kept on any end but success: its outcome recorded (work package 590), with the commit it holds
+  if [[ -n ${wt_recorded:-} && $outcome != pass ]]; then
+    local wt_head wt_state
+    wt_head=$(git -C "$wt" rev-parse -q --verify 'HEAD^{commit}' 2>/dev/null) || wt_head=-
+    if ((rc == 130)); then wt_state=interrupted; else wt_state="failed: ${die_reason:-exit $rc}"; fi
+    lw_record "$wt" "$wt_state" - - - "$wt_head" >&2 || true
   fi
   report "$rc" || true
   if [[ -n $current_run ]]; then sudo -n rm -rf --one-file-system -- "$current_run" 2>/dev/null || true; fi
@@ -573,6 +676,10 @@ wt=$integrate_root/$(printf '%s' "$ref" | tr -c 'A-Za-z0-9._-' '-')-$(date +%Y%m
 # Added without a checkout: git sees the worktree's own configuration only once it exists, and its first checkout
 # (main's files) already runs with it; checked out after the hooks check and the drivers' override for it.
 git "${nohooks[@]}" worktree add -q --no-checkout --detach "$wt" "$base"
+# Recorded at once (under the lock): running until the run ends, then integrated, failed: <step> or interrupted (the
+# exit trap), or found running by the next run's start, which records it interrupted.
+lw_record "$wt" running candidate "$ref" "$base" - "$(lw_wp_of "$ref" "$message")" "$$" && wt_recorded=1 \
+  || echo "lead-integrate: NOTE the worktree $wt is not recorded"
 refuse_hooks_path -C "$wt"
 neutralize -C "$wt"
 git -C "$wt" "${nohooks[@]}" reset -q --hard "$base"
@@ -1500,7 +1607,6 @@ echo "lead-integrate: stamp $stamp"
 
 git "${nohooks[@]}" merge -q --ff-only "$sha"
 echo "lead-integrate: main fast-forwarded to $(git rev-parse --short HEAD)"
-git worktree remove --force "$wt"
 cgit update-ref -d "refs/heads/gate/$sha" || true
 if [[ $push == 1 ]]; then
   git push "$remote" main
@@ -1510,6 +1616,40 @@ else
 fi
 # Only now: a fast-forward or a push that fails ends the run with its exit status, and the report says fail.
 outcome=pass
+
+# The run's own worktree (work package 590): recorded integrated, then released (#831: the default, as main removed
+# it; LEAD_INTEGRATE_RELEASE_WORKTREE=no keeps it), by the same checked removal as lead-cleanup.sh's (clean but for the
+# caches, no process in it, its HEAD and reflog in main; `git worktree remove` without --force). Otherwise, or when
+# the removal fails, it is kept and recorded, and nothing of the result changes: the change is integrated; make
+# lead-cleanup-apply releases it.
+release_own() {
+  local i
+  lw_record "$wt" integrated - - - "$sha" || true
+  case ${LEAD_INTEGRATE_RELEASE_WORKTREE:-yes} in
+    yes) ;;
+    no) echo "lead-integrate: worktree kept: $wt (LEAD_INTEGRATE_RELEASE_WORKTREE=no; recorded integrated, make lead-cleanup-apply releases it)"
+        return 0 ;;
+    *) echo "lead-integrate: NOTE worktree kept: $wt (LEAD_INTEGRATE_RELEASE_WORKTREE is neither yes nor no; recorded integrated)"
+       return 0 ;;
+  esac
+  lw_init "$repo" "$integrate_root" && lw_load_records && lw_list_worktrees || { echo "lead-integrate: NOTE worktree kept: $wt (the worktrees could not be listed)"; return 0; }
+  for ((i = 0; i < ${#lw_w_path[@]}; i++)); do
+    [[ ${lw_w_path[i]} == "$wt" ]] || continue
+    lw_scan_processes "$wt"
+    lw_assess "$i" || true
+    if [[ $lw_class == releasable ]]; then
+      if lw_release "$wt" "${lw_w_head[i]}"; then echo "lead-integrate: worktree $wt removed"; return 0; fi
+    else
+      lw_error="kept: $lw_why"
+      lw_record "$wt" "release-failed: $lw_error" - - - "${lw_w_head[i]}" || true
+    fi
+    echo "lead-integrate: NOTE worktree kept: $wt: $(clean <<<"$lw_error") (recorded; make lead-cleanup-apply releases it)"
+    return 0
+  done
+  echo "lead-integrate: NOTE the worktree $wt is no longer registered"
+  return 0
+}
+release_own || true
 
 }
 main "$@"; exit $?
