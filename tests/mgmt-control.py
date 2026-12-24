@@ -6,6 +6,7 @@ binaries that only record how they were called.
 
 import importlib.util
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -393,6 +394,85 @@ def test_terraform_validate_matches_ci():
     assert "case " not in documented and "*" not in documented, "an allowlist, not a pattern with exceptions"
     agents = [line for line in (ROOT / "AGENTS.md").read_text().splitlines() if line.endswith(" — terraform-validate")]
     assert agents == [f"- `{documented}` — terraform-validate"], "AGENTS.md's terraform-validate is not harness.yaml's"
+    # #971: the documented command stays offline and leaves nothing behind: no backend, a throwaway data directory
+    # per root under one mktemp directory removed on exit, for init and validate alike.
+    for needed in ('d="$(mktemp -d)"', "trap 'rm -rf \"$d\"' EXIT", 'n="$d/$(basename "$r")"',
+                   'TF_DATA_DIR="$n" terraform -chdir="$r" init -backend=false -input=false -lockfile=readonly',
+                   'TF_DATA_DIR="$n" terraform -chdir="$r" validate'):
+        assert needed in documented, f"the documented terraform-validate lost {needed!r}"
+
+
+STACK = re.compile(r"terraform/stacks/[A-Za-z0-9._-]+")
+
+
+def validated_by(text):
+    """The directories a shell text runs `validate` on: `-chdir=<dir> validate` directly, or through a loop variable
+    (`for r in <dirs>; do … -chdir=$r validate`), the way validate.yml's steps and the check targets' recipes do."""
+    text = text.replace("\\\n", " ")
+    found = set(re.findall(r"-chdir=\"?([A-Za-z0-9._/-]+)\"?\s+validate\b", text))
+    for variable, words in re.findall(r"\bfor (\w+) in ([^;]*?);\s*do\b", text):
+        if re.search(r"-chdir=\"?\$\$?\{?%s\}?\"?\s+validate\b" % variable, text):
+            found.update(words.split())
+    return found
+
+
+def unvalidated(roots, steps, dry_run):
+    """The roots no validate.yml step validates. A root counts when the legacy Terraform step's list validates it,
+    or when a step whose name names the root validates it, in its own run text or in the recipe of a `make` target it
+    runs (dry_run(target) gives the recipe as `make -n` prints it, variables expanded)."""
+    covered = set()
+    for step in steps:
+        run = step.get("run", "")
+        texts = [run] + [dry_run(target) for target in re.findall(r"^\s*make\s+([A-Za-z0-9_.-]+)\s*$", run, re.M)]
+        done = set().union(*map(validated_by, texts))
+        if step.get("name") == "Validate Terraform formatting and configuration":
+            covered |= done
+            continue
+        named = set(STACK.findall(step.get("name", "")))
+        covered |= done & named
+    return sorted(set(roots) - covered)
+
+
+def test_every_root_is_validated():
+    """#971: every root under terraform/stacks (a tracked directory holding *.tf) is validated by a validate.yml step,
+    the legacy Terraform list or a step named after it. A root validated nowhere fails with its name; no workflow step
+    is added here (a gate change is the lead's)."""
+    import yaml
+    files = subprocess.run(["git", "-C", str(ROOT), "ls-files", "terraform/stacks"], capture_output=True, text=True,
+                           check=True).stdout.split()
+    roots = sorted({"/".join(Path(f).parts[:3]) for f in files if f.endswith(".tf")})
+    assert len(roots) >= 30, roots
+    validate = yaml.safe_load((ROOT / ".forgejo/workflows/validate.yml").read_text())
+    steps = [s for job in validate["jobs"].values() for s in job["steps"]]
+    recipes = {}
+
+    def dry_run(target):
+        if target not in recipes:
+            result = subprocess.run(["make", "-n", "-s", "--no-print-directory", target], cwd=ROOT, capture_output=True,
+                                    text=True, env={**os.environ, "MAKEFLAGS": ""})
+            assert result.returncode == 0, (target, result.stderr)
+            recipes[target] = result.stdout
+        return recipes[target]
+
+    assert unvalidated(roots, steps, dry_run) == [], "roots that no validate.yml step validates"
+
+    # The check finds what it is for: a new root without a step; a root dropped from the legacy list while its
+    # directory stays; a step that names a root but no longer validates it; a root validated under another step's name.
+    assert unvalidated(roots + ["terraform/stacks/new-root"], steps, dry_run) == ["terraform/stacks/new-root"]
+    legacy = [dict(s) for s in steps]
+    (index,) = [i for i, s in enumerate(legacy) if s.get("name") == "Validate Terraform formatting and configuration"]
+    assert "terraform/stacks/pve-core-garage \\\n" in legacy[index]["run"]
+    legacy[index]["run"] = legacy[index]["run"].replace("terraform/stacks/pve-core-garage \\\n", "")
+    assert unvalidated(roots, legacy, dry_run) == ["terraform/stacks/pve-core-garage"]
+    (k3s,) = [s for s in steps if s.get("name", "").startswith("Validate OpenTofu root terraform/stacks/k3s,")]
+    assert unvalidated(roots, steps, lambda t: "" if t == "k3s-cluster-check" else dry_run(t)) == ["terraform/stacks/k3s"]
+    renamed = [dict(s, name=s["name"].replace("terraform/stacks/k3s", "the cluster")) if s is k3s else s for s in steps]
+    assert unvalidated(roots, renamed, dry_run) == ["terraform/stacks/k3s"]
+    # A name that only begins like another root's (ci-runner, ci-runner-pool) is not that root.
+    assert STACK.findall("roots terraform/stacks/ci-runner and terraform/stacks/ci-runner-pool,") == \
+        ["terraform/stacks/ci-runner", "terraform/stacks/ci-runner-pool"]
+    assert validated_by('for r in a b; do \\\n  TF_DATA_DIR="$d" tofu -chdir=$r validate; done') == {"a", "b"}
+    assert validated_by("for r in a b; do tofu -chdir=$r init; done; tofu -chdir=c validate") == {"c"}
 
 
 def test_make_guards():
@@ -631,6 +711,7 @@ def main():
     test_discovery_logic()
     test_make_guards()
     test_terraform_validate_matches_ci()
+    test_every_root_is_validated()
     test_admin_workstation_role()
     test_gpu_primary_display()
     print("PASS: pve-management auth guard, discovery logic, Make guards, admin workstation role and GPU primary display")
