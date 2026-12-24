@@ -23,7 +23,12 @@ the replica of PostgreSQL's files (crash-consistent) is the fallback and is not 
 given to uid 568 (filesystem.setperm on the clone only: the dump dataset and its snapshot stay root's 0700), so that
 root squashing can stay on. Each clone takes its origin replica's acltype and aclmode, read at prepare time (a clone
 inherits from the parent, POSIX, not its origin's received properties: the copy's NFSv4 ACL would not be evaluated,
-#819); a value ZFS does not know is refused before anything is created. Each clone is exported by NFS to <vm-address> alone, no user mapped: data and repos read
+#819); a value ZFS does not know is refused before anything is created. Each clone is exported by NFS to <vm-address> alone,
+the VM's root mapped to the files' owner (maproot: TrueNAS's account and group of uid 568, read at prepare time;
+the export keeps root squashing, with anonuid and anongid 568): the container runtime resolves a nested mount's
+destination (the repositories' clone inside the data clone) as root, which a squashed root, nobody, cannot traverse
+(#819 run 5). Root on that VM gets on the three clones what the throwaway Forgejo gets, nothing more; group 0 stays
+squashed, and no production share or dataset is touched. Data and repos read
 and write (Forgejo writes as it starts; the writes stay in the clone), dump read-only. No production export is
 widened. Live, it reads only the Forgejo app's container images and mount table (app.query): the same versions, the
 same layout; a host path under /mnt that the copies do not hold (PostgreSQL's files excepted) is refused, except
@@ -223,6 +228,20 @@ def temporary_space(workloads):
     return temporary
 
 
+def owner_account(session, uid=APPS_UID):
+    """TrueNAS's account and group of the files' owner (uid 568, the apps account), the clones' shares' maproot (#819
+    run 5). Exactly one account with that uid, its group neither gid 0 (squashed group 0 would then stay 0 and open
+    the root-owned roots) nor missing; read before anything is created."""
+    found = [u for u in session.call("user.query", [["uid", "=", uid]]) if u.get("uid") == uid]
+    if len(found) != 1:
+        raise Refused(f"{len(found)} TrueNAS accounts with uid {uid}: the clones' shares cannot map the VM's root to the files' owner")
+    group = found[0].get("group") or {}
+    if not found[0].get("username") or not group.get("bsdgrp_group") or group.get("bsdgrp_gid") in (None, 0):
+        raise Refused(f"the TrueNAS account of uid {uid} has no name or a group that is missing or gid 0: the clones' shares "
+                      "cannot map the VM's root to the files' owner")
+    return found[0]["username"], group["bsdgrp_group"], group["bsdgrp_gid"]
+
+
 def origin_acl(session, dataset):
     """The origin replica's acltype and aclmode, as ZFS writes them (lower case), read at prepare time: the clone
     behaves as the copy would after a restore. A value outside ACL_PROPERTIES is refused."""
@@ -248,6 +267,7 @@ def prepare(session, address, wanted=None, wait=None):
     snapshots, night = pick(session, wanted)
     guard([PARENT, *CLONES.values()])
     acls = {name: origin_acl(session, SOURCES[name]) for name in CLONES}
+    account, group, gid = owner_account(session)
     session.call("pool.dataset.create", {"name": PARENT, "type": "FILESYSTEM", "quota": PARENT_QUOTA, "comments": MARKER})
     print(f"{PARENT}: created (quota 4 GiB)")
     for name, clone in CLONES.items():
@@ -263,9 +283,10 @@ def prepare(session, address, wanted=None, wait=None):
     print(f"/mnt/{CLONES['dump']}: given to uid {APPS_UID} (the clone only)")
     for name, clone in CLONES.items():
         session.call("sharing.nfs.create", {"path": f"/mnt/{clone}", "hosts": [address], "networks": [], "ro": name == "dump",
-                                            "maproot_user": None, "maproot_group": None, "mapall_user": None,
+                                            "maproot_user": account, "maproot_group": group, "mapall_user": None,
                                             "mapall_group": None, "comment": MARKER, "enabled": True})
-        print(f"/mnt/{clone}: exported to {address} only ({'read-only' if name == 'dump' else 'read and write'})")
+        print(f"/mnt/{clone}: exported to {address} only ({'read-only' if name == 'dump' else 'read and write'}; its root "
+              f"mapped to uid {APPS_UID}, gid {gid}, the files' owner, as the nested mount needs)")
     return {"night": night, "snapshots": snapshots, "paths": {k: f"/mnt/{v}" for k, v in CLONES.items()}, "nas": "192.168.0.13",
             "images": images, "mounts": mounts, "temporary": temporary, "dump_owner": APPS_UID}
 

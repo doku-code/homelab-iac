@@ -5,8 +5,10 @@
 # Forgejo container's mount table). Guide: docs/guides/forgejo-backup.md, "Restore exercise".
 #
 # 1. On the VM: the clones of one night's copies mounted by NFS (data and repos read-write: Forgejo writes as it
-#    starts, the writes stay in the clones; the dump read-only). The shares map no user: root on the VM is nobody to
-#    the NAS, so every read of a clone is made as the files' owner (the data clone's), like Forgejo itself.
+#    starts, the writes stay in the clones; the dump read-only). The shares map the VM's root to the files' owner
+#    (uid and gid 568, root squashing kept, #819 run 5): the container runtime resolves the repositories' mount inside
+#    the data clone as root, which squashed to nobody could not traverse. Root on the VM thus gets on the clones what
+#    Forgejo gets; group 0 stays squashed.
 # 2. Docker (Debian's docker.io) runs the live app's two images on an internal network: no route out of the VM, so the
 #    restored Forgejo reaches no webhook target, mirror origin, mail server, sign-in provider or cache of the live
 #    platform, whatever its app.ini says; nothing is published on a port, the check reaches the container's address on
@@ -116,9 +118,9 @@
 
         # The owner of the application's files, read where they are: the entries directly below each clone's root. The
         # roots themselves are root's on the live datasets too (data 0755, repositories 0770, #819 run 2); the files below
-        # are the app's (uid 568, group 0). The NAS squashes uid and gid 0 (no user mapped), so root here is nobody to it,
-        # and group 0 opens nothing: the data clone (0755) is listed as root, the repositories' clone as the files' owner,
-        # as Forgejo will read it; only the owner itself or an ACL entry of the copy lets it in.
+        # are the app's (uid 568, group 0). The shares map the VM's root to uid and gid 568 and squash group 0 to gid
+        # 568 (#819 run 5), so group 0 opens nothing: the data clone (0755) is listed as root, the repositories' clone as
+        # the files' owner (568:0), as Forgejo will read it; only the owner itself or an ACL entry of the copy lets it in.
         # Every command run as the files' owner starts in `/` (chdir): the task's default working directory is the
         # connecting account's home, closed to that owner, and find fails returning to it (#819 run 4), which would
         # read as the clone refusing entry.
@@ -189,7 +191,7 @@
           delay: 2
           changed_when: false
 
-        # As the files' owner: the dump's clone is theirs (scripts/forgejo-restore.py prepare); root would be nobody.
+        # As the files' owner: the dump's clone is theirs (scripts/forgejo-restore.py prepare), mode 0700.
         - name: Restore the dump into it (the list read first; the owner and grants left out; stops at the first error)
           ansible.builtin.command:
             argv: [docker, run, --rm, --network, "{{ forgejo_restore_network }}", --user, "{{ forgejo_restore_owner.stdout }}",

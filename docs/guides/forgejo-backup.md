@@ -183,7 +183,13 @@ without the comparison is never recorded as a full pass.
      clone otherwise inherits from `backup-pool/forgejo-restore` (POSIX), not its origin's received properties, and the
      repositories' NFSv4 ACL, which is what lets uid 568 into their root-owned 0770 root, would not be evaluated. So the
      clone behaves as the copy would after a restore. A value ZFS does not know is refused before anything is created.
-   - Each clone is exported by NFS to the disposable VM alone, with no user mapped.
+   - Each clone is exported by NFS to the disposable VM alone. The share maps the VM's root to the files' owner
+     (`maproot`: TrueNAS's account and group of uid 568, read when the exercise starts; the export becomes
+     `anonuid=568,anongid=568` and keeps root squashing), never to root and never everyone (#819, fifth run). The
+     container runtime resolves the repositories' mount, nested inside the data clone, as root: squashed to nobody,
+     it could not enter the data clone's `git` directory (uid 568, not world-searchable). Root on that VM therefore
+     gets on the three throwaway clones what Forgejo gets, nothing more; group 0 stays squashed, and no production
+     share or dataset is touched. An account missing, ambiguous or in group 0 is refused before anything is created.
    - The live app's two images and its container's mount table are read (`app.query`): the exercise runs the same
      versions with the same layout. A host path under `/mnt` that the copies do not hold (an ix-volume with
      configuration or custom files, for example) is refused, PostgreSQL's files excepted: the backup would not
@@ -209,8 +215,8 @@ without the comparison is never recorded as a full pass.
      second run). The roots are root's on the live datasets too (data 0755, repositories 0770); the files below are
      the app's (uid 568, group 0). Every entry of both clones must have the same owner, never uid 0, and that uid
      must be the dump clone's; otherwise the exercise stops there. Group 0 is accepted: it is the app's own group.
-   - The repositories' clone is listed as that owner, as Forgejo reads it. The shares map no user, so the NAS squashes
-     uid and gid 0: root on the VM is nobody to it, and group 0 opens nothing. Only an ACL entry of the copy for uid
+   - The repositories' clone is listed as that owner (568:0), as Forgejo reads it. The NAS squashes gid 0 to 568, so
+     group 0 opens nothing. Only an ACL entry of the copy for uid
      568 opens the root-owned 0770 root. Without one, the exercise stops with "the files' owner … cannot enter the
      repositories' clone", before Forgejo starts. Nothing on the replicas is changed for it. Every command run as
      that owner starts in `/`: the task's default working directory, the connecting account's home, is closed to it,

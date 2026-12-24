@@ -80,11 +80,15 @@ def acl_property(value, source):
     return {"value": value, "rawvalue": value.lower(), "parsed": value.lower(), "source": source}
 
 
+APPS_ACCOUNT = {"id": 35, "uid": 568, "username": "apps", "builtin": True,
+                "group": {"id": 41, "bsdgrp_gid": 568, "bsdgrp_group": "apps"}}
+
+
 class FakeTrueNAS:
     """The calls the exercise makes, as TrueNAS 25.10 answers them; anything else fails the test."""
 
     def __init__(self, nights=NIGHTS, apps=None, dump_written=(0, 20), dump_day=0, dump=True, timezone="Europe/Paris",
-                 acls=None):
+                 acls=None, accounts=None):
         self.snapshots = {name: {restore.SCHEMAS[name].format(n) for n in nights} | {"forgejo-hourly-2026-12-21_07-00"}
                           for name in restore.SOURCES}
         self.apps = [APP] if apps is None else apps
@@ -94,6 +98,8 @@ class FakeTrueNAS:
         # dump=False: the night's copy holds no forgejo.dump (the first night after the apply, a dump that never ran).
         self.dump, self.timezone = dump, timezone
         self.acls = {**ACLS, **(acls or {})}
+        # TrueNAS's accounts as user.query answers them (25.10): the apps account, uid and gid 568 (#819 run 5).
+        self.accounts = [APPS_ACCOUNT] if accounts is None else accounts
 
     def call(self, method, *params):
         self.calls.append((method, params))
@@ -153,11 +159,17 @@ class FakeTrueNAS:
             day = datetime.date.fromisoformat(self.night) + datetime.timedelta(days=self.dump_day)
             zone = datetime.timezone(datetime.timedelta(hours=1))   # Paris in December
             return {"mtime": datetime.datetime.combine(day, datetime.time(*self.dump_written), zone).timestamp(), "size": 1024}
+        if method == "user.query":
+            assert params == ([["uid", "=", 568]],), params
+            assert restore.PARENT not in self.datasets, "the account read before anything is created"
+            return [dict(a) for a in self.accounts]
         if method == "sharing.nfs.query":
             return [dict(s) for s in self.shares]
         if method == "sharing.nfs.create":
             (data,) = params
-            assert data["mapall_user"] is None and data["maproot_user"] is None and data["networks"] == [], data
+            # root mapped to the files' owner, never to root (no_root_squash) and never everyone (mapall)
+            assert data["mapall_user"] is None and data["mapall_group"] is None and data["networks"] == [], data
+            assert (data["maproot_user"], data["maproot_group"]) == ("apps", "apps"), data
             self.shares.append({"id": len(self.shares) + 1, **data})
             return self.shares[-1]
         if method == "sharing.nfs.delete":
@@ -706,7 +718,7 @@ def test_playbook_and_make():
     assert set(re.findall(r'session\.call\("([a-z_.]+)"', source)) == {
         "pool.snapshot.query", "app.query", "pool.dataset.query", "pool.dataset.create", "pool.snapshot.clone", "filesystem.setperm",
         "sharing.nfs.query", "sharing.nfs.create", "sharing.nfs.delete", "pool.dataset.delete", "system.general.config",
-        "filesystem.stat"}, "no other TrueNAS call"
+        "filesystem.stat", "user.query"}, "no other TrueNAS call"
     assert '"recursive": False, "force": False' in source and "pool.snapshot.delete" not in source
     live = source.split("def live_get(", 1)[1].split("\ndef ", 1)[0]
     assert 'request("GET"' in live and not re.search(r'"(POST|PUT|PATCH|DELETE)"', source), "the live Forgejo is only read"
@@ -742,6 +754,28 @@ FAKE_AS="$uid:$gid" exec "$@"
 """,
     "stat": "#!/usr/bin/env bash\necho '0:0, mode 770'\n",
 }
+
+
+def test_share_maproot():
+    """#819 run 5: the container runtime resolves the repositories' mount inside the data clone as root; the clones'
+    shares map the VM's root to TrueNAS's account of the files' owner (uid and gid 568), read before anything is
+    created; never root, gid 0 or several accounts."""
+    nas = FakeTrueNAS()
+    _, out = quiet(restore.prepare, nas, "192.168.0.243", None, lambda *a: None)
+    assert [(s["maproot_user"], s["maproot_group"]) for s in nas.shares] == [("apps", "apps")] * 3
+    assert out.count("mapped to uid 568, gid 568, the files' owner") == 3, out
+    methods = [c[0] for c in nas.calls]
+    assert methods.index("user.query") < methods.index("pool.dataset.create")
+    other = {**APPS_ACCOUNT, "group": {"id": 1, "bsdgrp_gid": 0, "bsdgrp_group": "wheel"}}
+    for accounts, expected in (([], "0 TrueNAS accounts with uid 568"),
+                               ([APPS_ACCOUNT, {**APPS_ACCOUNT, "id": 36, "username": "apps2"}], "2 TrueNAS accounts with uid 568"),
+                               ([{**APPS_ACCOUNT, "uid": 1000}], "0 TrueNAS accounts with uid 568"),
+                               ([other], "a group that is missing or gid 0"),
+                               ([{**APPS_ACCOUNT, "group": None}], "a group that is missing or gid 0"),
+                               ([{**APPS_ACCOUNT, "username": ""}], "has no name")):
+        nas = FakeTrueNAS(accounts=accounts)
+        refused(restore.prepare, nas, "192.168.0.243", expected=expected)
+        assert not [c for c in nas.calls if c[0].endswith((".create", ".clone"))], accounts
 
 
 def test_files_owner():
@@ -908,6 +942,7 @@ def main():
     test_prepare_and_cleanup()
     test_temporary_space()
     test_clone_acl()
+    test_share_maproot()
     test_text()
     test_compare()
     test_check()
