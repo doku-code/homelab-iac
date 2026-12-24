@@ -2982,6 +2982,11 @@ def check_integration_leftovers(tmp: Path):
     assert "lead-integrate: running" not in out
 
 
+MOUNTINFO_VISIBLE = "22 1 0:21 / /proc rw,nosuid,nodev,noexec,relatime shared:12 - proc proc rw\n"
+MOUNTINFO_HIDDEN = "22 1 0:21 / /proc rw,nosuid,nodev,noexec,relatime shared:12 - proc proc rw,hidepid=invisible,subset=pid\n"
+INITIAL_PIDNS = "pid:[4026531836]"
+
+
 def check_integration_worktree_lifecycle(tmp: Path):
     """Work package 590: each worktree lead-integrate.sh makes is recorded (.local/merge-gate/worktrees.tsv). A run
     never removes the worktrees of earlier runs (it records an interrupted one and counts the others). After a pass it
@@ -3072,6 +3077,14 @@ exec {real_git} "$@"
     assert rc == 0 and "NOTE worktree kept:" in out and "neither yes nor no" in out, out
     (own45,) = [p for p in registered() if p not in (failed, own43, own44)]
     assert states(own45)[-1] == "integrated", rows()
+    # a /proc that may hide processes (the gate's own unit, #831): the release refuses, the integration still passes
+    (tmp / "mountinfo.hidden").write_text(MOUNTINFO_HIDDEN)
+    worker_branch(lead, env, "worker/wp-46", {"feature-46.txt": "six\n"})
+    rc, out = integrate(lead, dict(env, LEAD_WORKTREES_MOUNTINFO=str(tmp / "mountinfo.hidden")), "worker/wp-46")
+    assert rc == 0 and "pushed main" in out and "worktree kept:" in out, out
+    (own46,) = [p for p in registered() if p not in (failed, own43, own44, own45)]
+    assert states(own46)[-1].startswith("release-failed: kept: process check incomplete: processes may be hidden: "
+                                        "/proc is mounted with hidepid=invisible"), rows()
 
     # 5. prepare: a recorded review worktree under .local/integrate, unlocked once recorded, its work package named
     done = run(["bash", str(INTEGRATE), "prepare", "worker/wp-43", "--purpose", "review"], lead, env)
@@ -3082,14 +3095,14 @@ exec {real_git} "$@"
     assert prepared[2:4] == ["prepared", "review"] and prepared[7] == "43", prepared
     bad = run(["bash", str(INTEGRATE), "prepare", "no-such-ref"], lead, env, check=False)
     assert bad.returncode != 0 and "unknown ref" in bad.stderr, bad.stderr
-    assert sorted(registered()) == sorted([failed, own43, own44, own45, path]), "a refused prepare leaves no worktree"
+    assert sorted(registered()) == sorted([failed, own43, own44, own45, own46, path]), "a refused prepare leaves no worktree"
     # A prepare that fails once its worktree exists: recorded failed with no commit (#831: a failed prepare made no
     # commit of the gate's, so nothing it names may later count as a gate merge), whatever its purpose
     reset_fails.touch()
     done = run(["bash", str(INTEGRATE), "prepare", "worker/wp-43", "--purpose", "candidate"], lead, env, check=False)
     reset_fails.unlink()
     assert done.returncode != 0, done.stdout + done.stderr
-    (broken,) = [p for p in registered() if p not in (failed, own43, own44, own45, path)]
+    (broken,) = [p for p in registered() if p not in (failed, own43, own44, own45, own46, path)]
     (last,) = [r for r in rows() if r[1] == broken][-1:]
     assert last[2].startswith("failed: prepare") and last[3] == "candidate" and last[6] == "-", last
 
@@ -3657,6 +3670,10 @@ def setup_integration(tmp: Path, files: dict):
     gate_bin.mkdir()
     (gate_bin / "gitleaks").write_text(GITLEAKS_STUB)
     (gate_bin / "gitleaks").chmod(0o755)
+    # What the worktree release's process scan reads about /proc (#831): a /proc that shows every process, wherever the
+    # tests run (the gate's unit mounts /proc with hidepid=invisible); check_integration_worktree_lifecycle hides them.
+    (tmp / "mountinfo.visible").write_text(MOUNTINFO_VISIBLE)
+    env.update(LEAD_WORKTREES_MOUNTINFO=str(tmp / "mountinfo.visible"), LEAD_WORKTREES_PIDNS=INITIAL_PIDNS)
     env.update(PATH=f"{stubs}:{env['PATH']}", MERGE_GATE_PATH=f"{gate_bin}:/usr/bin:/bin", SUDO_LOG=str(tmp / "sudo.log"), PGREP_BUSY=str(tmp / "pgrep.busy"), FINDMNT_SUID=str(tmp / "findmnt.suid"), GETENT_GROUP=str(tmp / "getent.group"), GETENT_PASSWD=str(tmp / "getent.passwd"), GETENT_FAIL=str(tmp / "getent.fail"), GETENT_NOUSER=str(tmp / "getent.nouser"), ID_ROOT=str(tmp / "id.root"), MERGE_GATE_SYSTEMCTL=str(stubs / "systemctl"), GETENT_HOME=str(tmp / "getent.home"),
                SYSTEMD_RUN_ARGV=str(tmp / "systemd-run.argv"), MERGE_GATE_USER=getpass.getuser(),
                MERGE_GATE_GROUP=group, MERGE_GATE_ROOT=str(gate_root), MERGE_GATE_TOOLS="none",
@@ -4694,8 +4711,10 @@ def check_integration_env_overrides(tmp: Path):
     worker_branch(lead, env, "task/env", {"feature-1.txt": "one\n"})
     rc, out = integrate(lead, env, "task/env")
     assert rc == 0 and "pushed main" in out, out
-    names = sorted(n for n in env if n.startswith(("MERGE_GATE_", "LEAD_INTEGRATE_")))
-    assert {"MERGE_GATE_PATH", "MERGE_GATE_PUBLIC_IPV4", "MERGE_GATE_IF_INET6", "MERGE_GATE_STRAY_ROOTS"} <= set(names), names
+    names = sorted(n for n in env if n.startswith(("MERGE_GATE_", "LEAD_INTEGRATE_"))
+                   or n in ("LEAD_WORKTREES_ROOT", "LEAD_WORKTREES_MOUNTINFO", "LEAD_WORKTREES_PIDNS"))
+    assert {"MERGE_GATE_PATH", "MERGE_GATE_PUBLIC_IPV4", "MERGE_GATE_IF_INET6", "MERGE_GATE_STRAY_ROOTS",
+            "LEAD_WORKTREES_MOUNTINFO", "LEAD_WORKTREES_PIDNS"} <= set(names), names
     assert f"lead-integrate: NOTE environment overrides for this run (names only, recorded in the stamp): {' '.join(names)}\n" in out, out
     stamp = (lead / f".local/merge-gate/{git(lead, env, 'rev-parse', 'main')}.ok").read_text()
     assert [line[len("env_override="):] for line in stamp.splitlines() if line.startswith("env_override=")] == names, stamp

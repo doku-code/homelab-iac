@@ -336,7 +336,7 @@ def test_scripts_read_the_layout():
         assert ".local/integrate/" not in "\n".join(l for l in text.splitlines() if not l.lstrip().startswith("#")), \
             f"{name}: the integration worktrees' path is derived by the library only"
     integrate = (ROOT / "scripts/lead-integrate.sh").read_text()
-    assert "|LEAD_WORKTREES_ROOT)$'" in integrate, "the stamp records the override's name"
+    assert "|LEAD_WORKTREES_(ROOT|MOUNTINFO|PIDNS))$'" in integrate, "the stamp records the override's name"
     home = "/home/ubuntu"
     for value, repo, expected in (
             ("/srv/agents/worktrees", f"{home}/repos/homelab-iac", "/srv/agents/worktrees/homelab-iac"),

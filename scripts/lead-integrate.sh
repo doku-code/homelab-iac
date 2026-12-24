@@ -72,9 +72,10 @@ clean() { LC_ALL=C tr -d '\000-\010\013-\037\177' | LC_ALL=C sed -u ':a; s/\xc2[
 # Every MERGE_GATE_* and LEAD_INTEGRATE_* variable set for this run changes what it checks or where (the gate's PATH
 # and interpreter, the roots searched for strays, the addresses the steps unit may not reach, ...): named in a NOTE
 # and in the stamp (env_override=<name>), never with its value (MERGE_GATE_PUBLIC_IPV4 is the site's address).
-# LEAD_WORKTREES_ROOT (#595: where the integration worktrees go) is recorded the same way.
+# LEAD_WORKTREES_ROOT (#595: where the integration worktrees go) and LEAD_WORKTREES_MOUNTINFO / LEAD_WORKTREES_PIDNS
+# (#831: what the release's process scan believes about /proc) are recorded the same way.
 env_overrides=()
-mapfile -t env_overrides < <(compgen -e | LC_ALL=C grep -E '^((MERGE_GATE|LEAD_INTEGRATE)_[A-Za-z0-9_]*|LEAD_WORKTREES_ROOT)$' | LC_ALL=C sort || true)
+mapfile -t env_overrides < <(compgen -e | LC_ALL=C grep -E '^((MERGE_GATE|LEAD_INTEGRATE)_[A-Za-z0-9_]*|LEAD_WORKTREES_(ROOT|MOUNTINFO|PIDNS))$' | LC_ALL=C sort || true)
 [[ ${#env_overrides[@]} == 0 ]] \
   || echo "lead-integrate: NOTE environment overrides for this run (names only, recorded in the stamp): ${env_overrides[*]}"
 # Git's own environment changes what every git call below sees (GIT_DIR, GIT_WORK_TREE, GIT_INDEX_FILE, GIT_NAMESPACE,

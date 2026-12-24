@@ -17,8 +17,8 @@
 # A worktree is releasable only when every check holds; the first that fails is its reason:
 #   registered by `git worktree list --porcelain` for this repository; not in a protected area; its directory present
 #   and its registered path its real path (no symbolic link on the way); not locked; no process with its cwd, root or an
-#   open file in it (/proc; a process that cannot be read and could be there makes the check incomplete: see
-#   lw_scan_processes); its own toplevel, its admin directory this repository's; no mount point at or below it; no
+#   open file in it (/proc; a process that cannot be read and could be there makes the check incomplete, and so does a
+#   /proc that may hide processes, hidepid or another PID namespace: see lw_proc_hidden and lw_scan_processes); its own toplevel, its admin directory this repository's; no mount point at or below it; no
 #   merge, rebase, cherry-pick, revert, bisect, sequencer or index lock in progress; no assume-unchanged or skip-worktree
 #   entry; no tracked modification; no untracked entry (except a .venv link, which goes first, as a link); no ignored
 #   entry outside the regenerable caches (lw_regenerable, the allowlist the clones part uses; .terraform excluded here:
@@ -198,10 +198,47 @@ lw_list_worktrees() {
 # auto-unmount helper runs from /). Matched by the process's name (comm): a process of the lead's own account could
 # take that name, which this check does not defend against (it guards against accidents, not against the lead).
 lw_unreadable_ok=(ssh-agent fusermount3)
+
+# Can this scan see every process? (#831, found by the gate: its unit mounts /proc with hidepid=invisible.) Under
+# hidepid other than off, a process the reader may not ptrace (a non-dumpable one, even of the same account) has no
+# /proc entry at all, so "could not be read" never arises; in a PID namespace other than the initial one, processes
+# outside it have none either. Either makes the check incomplete, never "no process". The initial namespace is the
+# kernel's fixed PROC_PID_INIT_INO (0xEFFFFFFC). The two facts are read from /proc/self/mountinfo (the last mount on
+# /proc of type proc) and /proc/self/ns/pid; LEAD_WORKTREES_MOUNTINFO (a file) and LEAD_WORKTREES_PIDNS (the link's
+# text) replace them for the offline tests, and their use is named on stderr. Prints the reason, nothing when visible.
+lw_proc_hidden() {
+  local info=${LEAD_WORKTREES_MOUNTINFO:-/proc/self/mountinfo} ns opts="" line pre post found=0 o
+  [[ -n ${LEAD_WORKTREES_MOUNTINFO:-}${LEAD_WORKTREES_PIDNS:-} ]] \
+    && echo "lead-worktrees: NOTE process visibility from LEAD_WORKTREES_MOUNTINFO / LEAD_WORKTREES_PIDNS (offline tests)" >&2
+  if [[ -n ${LEAD_WORKTREES_PIDNS:-} ]]; then ns=$LEAD_WORKTREES_PIDNS
+  else ns=$(readlink /proc/self/ns/pid 2>/dev/null) || ns=""; fi
+  [[ $ns == "pid:[4026531836]" ]] \
+    || { echo "processes may be hidden: not in the initial PID namespace ($(lw_show "${ns:-unreadable}"))"; return; }
+  [[ -r $info ]] || { echo "processes may be hidden: the mount table is unreadable"; return; }
+  while IFS= read -r line; do
+    pre=${line%% - *} post=${line#* - }
+    [[ $pre != "$line" ]] || continue
+    read -r _ _ _ _ o _ <<<"$pre"
+    [[ $o == /proc ]] || continue
+    read -r o _ <<<"$post"
+    [[ $o == proc ]] || continue
+    read -r _ _ opts <<<"$post"
+    found=1
+  done < "$info"
+  ((found)) || { echo "processes may be hidden: no proc file system on /proc"; return; }
+  for o in ${opts//,/ }; do
+    case $o in
+      hidepid=0|hidepid=off) ;;
+      hidepid=*) echo "processes may be hidden: /proc is mounted with $(lw_show "$o")"; return ;;
+    esac
+  done
+}
+
 lw_scan_processes() {  # lw_scan_processes <path>...: fills the caller's lw_busy, lw_incomplete_of, lw_proc_incomplete
   lw_busy=() lw_incomplete_of=()
   lw_proc_incomplete=""
   (($#)) || return 0
+  lw_proc_incomplete=$(lw_proc_hidden)  # first: it names why nothing the scan finds can be complete
   local -a paths=("$@")
   local line kind idx pid what complete=0
   while IFS= read -r line; do
@@ -504,7 +541,8 @@ lw_content() {  # lw_content <path> <head>
         squash=$(lw_git -C "$lw_repo" diff --no-color --no-ext-diff --no-textconv --no-renames --full-index "$mb" "$head" \
                    2>/dev/null | git patch-id --verbatim | cut -d' ' -f1)
         main_ids=$(lw_ids_of "$mb..$lw_main")
-        [[ -n $squash ]] && grep -qxF -- "$squash" <<<"$main_ids" && bad=0 lw_equiv=$single
+        # rescued by the squash: every orphan becomes unreachable, a merge git does not reproduce included (#831)
+        [[ -n $squash ]] && grep -qxF -- "$squash" <<<"$main_ids" && bad=0 lw_equiv=$(wc -w <<<"$orphans")
       fi
     fi
     if ((bad)); then

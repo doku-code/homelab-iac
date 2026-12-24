@@ -1758,7 +1758,11 @@ the recorded worktrees of earlier runs (`releasable N, kept N`); it removes none
    runs two `ssh-agent`, and the only root process descended from it is a `fusermount3` under `gvfsd-fuse`; whether the
    desktop's other agents, `gcr-ssh-agent` or `gnome-keyring-daemon`, are readable to the lead could not be measured from
    the worker's account: the plan names any that is not). A root process the system started is not considered. A scan
-   that fails or ends early keeps everything;
+   that fails or ends early keeps everything, and so does a `/proc` that may hide processes ("processes may be hidden:
+   …"): mounted with `hidepid` other than off (a process the reader may not ptrace then has no entry at all, so "could
+   not be read" never arises; the gate's unit mounts it so, `ProtectProc=invisible`), or a PID namespace other than the
+   initial one (`PrivatePIDs`). Read from `/proc/self/mountinfo` and `/proc/self/ns/pid`; the offline tests replace both
+   (`LEAD_WORKTREES_MOUNTINFO`, `LEAD_WORKTREES_PIDNS`, named as overrides; #831);
 4. no merge, rebase, cherry-pick, revert, bisect or sequencer in progress, no index lock, no assume-unchanged or
    skip-worktree entry, no mount point at or below it;
 5. clean: no tracked modification, no untracked entry, no ignored entry outside the regenerable caches (the clones
@@ -1773,7 +1777,8 @@ the recorded worktrees of earlier runs (`releasable N, kept N`); it removes none
      are not `main`'s own, and the operator forbade discarding unique commits: such a worktree is **kept** by a plain
      `--apply` ("patch-equivalent: N commit(s) not in main would become unreachable (their patches are in main): --name
      opts it in") and removed only when the lead names it, the plan's rule then saying "(named: N commit(s) become
-     unreachable)" (#831);
+     unreachable)" (#831). When the squash rescues a worktree, every orphan counts, a merge git does not reproduce
+     included;
    - `kept-by-ref <ref>`: a branch or tag keeps every such commit (a remote-tracking ref does not count: the next
      `fetch --prune` ends it; age and retention below);
    - a gate candidate whose source only a ref keeps is "superseded, preserved by <ref>" and goes once a later

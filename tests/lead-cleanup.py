@@ -111,6 +111,7 @@ class World:
         self.units.write_text("")
         self.sessions = self.base / "sessions.json"
         self.sessions.write_text("[]")
+        (self.base / "mountinfo.visible").write_text(MOUNTINFO_VISIBLE)
         self.sudo_log = self.base / "sudo.log"
         self.env = {
             "PATH": f"{self.bin}:{os.environ['PATH']}",
@@ -124,6 +125,10 @@ class World:
             "FAKE_UNITS": str(self.units),
             "FAKE_SESSIONS": str(self.sessions),
             "LEAD_CLEANUP_SYSTEMCTL": str(self.bin / "systemctl"),
+            # a /proc that shows every process, wherever the tests run (#831: the gate's unit hides them);
+            # test_process_scan_fails_closed reads the real one too
+            "LEAD_WORKTREES_MOUNTINFO": str(self.base / "mountinfo.visible"),
+            "LEAD_WORKTREES_PIDNS": INITIAL_PIDNS,
             "LEAD_CLEANUP_AGENT_WORKER": str(self.bin / "agent-worker.sh"),
             "LEAD_CLEANUP_WORKER_HOME": str(self.home),
             "AGENT_WORKER_ROOT": str(self.area),
@@ -159,8 +164,9 @@ class World:
         else:
             record(self, path, "prepared", purpose="review")
 
-    def run(self, *args, check_rc=None) -> subprocess.CompletedProcess:
-        done = subprocess.run(["bash", str(SCRIPT), *args], cwd=self.repo, env=self.env, text=True, capture_output=True)
+    def run(self, *args, check_rc=None, env=None) -> subprocess.CompletedProcess:
+        done = subprocess.run(["bash", str(SCRIPT), *args], cwd=self.repo, env=dict(self.env, **(env or {})), text=True,
+                              capture_output=True)
         if check_rc is not None:
             assert done.returncode == check_rc, f"rc {done.returncode} != {check_rc}\n{done.stdout}\n{done.stderr}"
         return done
@@ -658,8 +664,18 @@ def test_record_trust():
         handle.write(f"{now}\t{forged}\tintegrated\t-\t-\t-\t{forged_sha}\t-\t-\textra\n")   # a tenth field
         handle.write(f"{now}\t{forged}\tmerged\tcandidate\t-\t-\t{forged_sha}\t-\t-\n")      # no such state
         handle.write(f"{now}\t{forged}\tintegrated\t-\t-\t-\tnot-a-commit\t-\t-\n")          # no commit
+    # #831 round 3: a HEAD whose only orphan is such a merge, its content in main as one commit (a squash): rescued
+    # by the squash rule, so its merge becomes unreachable: kept unless named, counted
+    squashed, _ = evil("squashed")
+    (w.repo / "squashed.txt").write_text("only here\n")
+    w.git("add", "squashed.txt")
+    w.git("commit", "-q", "-m", "squashed")
     out = w.run("--verbose", "--days", "0", check_rc=0).stdout
     assert "gate-merge" in row_of(out, gate) and "would remove" in row_of(out, gate), row_of(out, gate)
+    assert "patch-equivalent: 1 commit(s) not in main would become unreachable" in row_of(out, squashed) \
+        and "would remove" not in row_of(out, squashed), row_of(out, squashed)
+    named = w.run("--verbose", "--days", "0", "--name", "squashed", check_rc=0).stdout
+    assert "(named: 1 commit(s) become unreachable)" in row_of(named, squashed) and "would remove" in row_of(named, squashed), named
     assert "not integrated: 1 commit(s)" in row_of(out, prepared), row_of(out, prepared)
     assert "not integrated: 1 commit(s)" in row_of(out, forged), row_of(out, forged)
     assert "malformed lines 3" in out, out
@@ -838,10 +854,33 @@ exec {real} "$@"
 
 
 def test_process_scan_fails_closed():
-    """A scanner that dies, is killed or prints no final line: nothing is free. A process of the account that cannot be
-    read (made non-dumpable, prctl): every worktree kept, named; one of the daemons that work from / (ssh-agent): not."""
+    """A scanner that dies, is killed or prints no final line: nothing is free. A /proc that may hide processes (mounted
+    with hidepid, as in the gate's unit, or another PID namespace): nothing is free, the reason named (#831). A process of
+    the account that cannot be read (made non-dumpable, prctl): every worktree kept, named; one of the daemons that work
+    from / (ssh-agent): not. That last case where the real /proc shows every process; where it hides them, the worktree
+    is kept for that reason instead."""
     w = World("scan")
     wt = w.worktree("merged")
+    hidden_info = w.base / "mountinfo.hidden"
+    for options, shown in (("rw,hidepid=invisible,subset=pid", "hidepid=invisible"), ("rw,hidepid=2", "hidepid=2"),
+                           ("rw,hidepid=ptraceable", "hidepid=ptraceable"), ("rw,hidepid=noaccess", "hidepid=noaccess")):
+        hidden_info.write_text(MOUNTINFO_VISIBLE + MOUNTINFO_VISIBLE.replace(" - proc proc rw", f" - proc proc {options}"))
+        done = w.run("--apply", "--verbose", check_rc=0, env={"LEAD_WORKTREES_MOUNTINFO": str(hidden_info)})
+        assert f"process check incomplete: processes may be hidden: /proc is mounted with {shown}" in row_of(done.stdout, wt), done.stdout
+        assert wt.exists() and "NOTE process visibility from LEAD_WORKTREES_MOUNTINFO" in done.stderr, done.stderr
+    for text, reason in ((MOUNTINFO_VISIBLE.replace(" /proc ", " /mnt/proc "), "no proc file system on /proc"),
+                         (MOUNTINFO_VISIBLE.replace(" - proc proc ", " - tmpfs tmpfs "), "no proc file system on /proc")):
+        hidden_info.write_text(text)
+        out = w.run("--apply", "--verbose", check_rc=0, env={"LEAD_WORKTREES_MOUNTINFO": str(hidden_info)}).stdout
+        assert f"processes may be hidden: {reason}" in row_of(out, wt) and wt.exists(), out
+    out = w.run("--apply", "--verbose", check_rc=0, env={"LEAD_WORKTREES_MOUNTINFO": str(w.base / "absent")}).stdout
+    assert "processes may be hidden: the mount table is unreadable" in row_of(out, wt) and wt.exists(), out
+    out = w.run("--apply", "--verbose", check_rc=0, env={"LEAD_WORKTREES_PIDNS": "pid:[4026532999]"}).stdout
+    assert "processes may be hidden: not in the initial PID namespace (pid:[4026532999])" in row_of(out, wt), out
+    assert wt.exists()
+    hidden_info.write_text(MOUNTINFO_VISIBLE.replace(" - proc proc rw", " - proc proc rw,hidepid=off"))
+    out = w.run("--verbose", check_rc=0, env={"LEAD_WORKTREES_MOUNTINFO": str(hidden_info)}).stdout
+    assert "would remove" in row_of(out, wt), "hidepid=off shows every process"
     for action in ("exit 1", "kill -9 $$", "echo busy 9 1 cwd; exit 0"):
         python_stub(w, action)
         out = w.run("--apply", "--verbose", check_rc=0).stdout
@@ -854,8 +893,16 @@ def test_process_scan_fails_closed():
                              stdout=subprocess.PIPE)
     try:
         assert hidden.stdout.readline() and agent.stdout.readline(), "the helpers did not start"
-        out = w.run("--apply", "--verbose", check_rc=0).stdout
-        assert f"process {hidden.pid} (worktree-editor) could not be read" in row_of(out, wt), out
+        # the real /proc, as the check reads it (no override): what it finds decides which outcome is right
+        real = {k: v for k, v in w.env.items() if k not in ("LEAD_WORKTREES_MOUNTINFO", "LEAD_WORKTREES_PIDNS")}
+        done = subprocess.run(["bash", str(SCRIPT), "--apply", "--verbose"], cwd=w.repo, env=real, text=True,
+                              capture_output=True)
+        assert done.returncode == 0, done.stdout + done.stderr
+        out = done.stdout
+        if "processes may be hidden: " in row_of(out, wt):  # the gate's unit: the editor has no /proc entry at all
+            assert "process check incomplete: processes may be hidden: " in row_of(out, wt), out
+        else:
+            assert f"process {hidden.pid} (worktree-editor) could not be read" in row_of(out, wt), out
         assert f"process {agent.pid}" not in out, out
         assert wt.exists()
     finally:
@@ -864,6 +911,10 @@ def test_process_scan_fails_closed():
             proc.wait()
     w.run("--apply", check_rc=0)
     assert not wt.exists(), "released once the unreadable process is gone"
+
+
+MOUNTINFO_VISIBLE = "22 1 0:21 / /proc rw,nosuid,nodev,noexec,relatime shared:12 - proc proc rw\n"
+INITIAL_PIDNS = "pid:[4026531836]"
 
 
 # A process that names itself (PR_SET_NAME) and makes itself non-dumpable (PR_SET_DUMPABLE 0): its /proc links are then
