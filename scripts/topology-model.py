@@ -25,7 +25,8 @@ Only private and reserved address space enters the model: a prefix or an address
 never published or printed (by its NetBox id only).
 
 Beside the model, the same push carries three series per disposable-VM slot (#816; docs/guides/disposable-vm.md),
-from what this job already reads: the lease's expiry (the slot's NetBox record, 0 without a lease), whether a guest
+from what this job already reads: the lease's expiry (the slot's NetBox record whenever it carries a lease id, its
+status aside: a stopped VM's record is offline; 0 without a lease), whether a guest
 with the slot's VMID exists (the Proxmox snapshot; not written without one) and whether the slot is kept past its lease
 on purpose (services/netbox/disposable-kept.yaml). The alerts DisposableLeaseExpired and DisposableGuestWithoutLease
 read them; nothing is ever removed by them.
@@ -185,8 +186,9 @@ def read_disposable(pools_path=LEASE_POOLS, kept_path=KEPT):
 # ───────────────────────── project (pure) ─────────────────────────
 
 def disposable_series(netbox_vms, observations, slots, kept, now):
-    """Per slot (#816): homelab_disposable_lease_expires_timestamp_seconds (the lease's `lease_expires` when the slot's
-    NetBox record is active with a lease id, else 0; an expiry that cannot be read counts as 1, long expired, and is
+    """Per slot (#816): homelab_disposable_lease_expires_timestamp_seconds (the lease's `lease_expires` whenever the slot's
+    NetBox record carries a lease id, whatever its status: a stopped VM's record is offline and its lease still held;
+    a released slot has no lease id; else 0; an expiry that cannot be read counts as 1, long expired, and is
     noted), homelab_disposable_guest_present (1 when the Proxmox snapshot lists a guest with the slot's VMID on any node;
     no sample without a snapshot) and homelab_disposable_kept (1 while services/netbox/disposable-kept.yaml marks it).
     Returns (samples, notes)."""
@@ -198,9 +200,8 @@ def disposable_series(netbox_vms, observations, slots, kept, now):
     for name, vmid in slots:
         record = records.get(name) or {}
         fields = record.get("custom_fields") or {}
-        status = (record.get("status") or {}).get("value") if isinstance(record.get("status"), dict) else record.get("status")
         expires = 0
-        if status == "active" and fields.get("lease_id"):
+        if fields.get("lease_id"):
             try:
                 expires = round(datetime.datetime.fromisoformat(str(fields.get("lease_expires")).replace("Z", "+00:00")).timestamp())
             except ValueError:
