@@ -6405,6 +6405,7 @@
         "Program backlog",
         "The cycle on OpenProject",
         "Assigning work",
+        "Work in progress per repository agent",
         "Message loop",
         "Project agents (launcher)",
         "The dispatcher",
