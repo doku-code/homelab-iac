@@ -15,6 +15,8 @@
                                                   one app.ini the data holds (<root>/data is the clone's mount)
   forgejo-restore.py run-user <root>              on the VM, as the files' owner: that app.ini's RUN_USER, or
                                                   nothing when it sets none (the container's USER, #819 run 7)
+  forgejo-restore.py ssh-settings <root>          on the VM, as the files' owner, before the start: that app.ini's
+                                                  SSH booleans, as JSON (the doctor's authorized_keys check, run 10)
 
 What it touches. On TrueNAS (TRUENAS_API_KEY): it creates backup-pool/forgejo-restore (quota 4 GiB, its comment the
 MARKER) and clones into it one night's copies, D (FORGEJO_RESTORE_DATE, YYYY-MM-DD, or the newest night all three
@@ -583,19 +585,57 @@ def doctor_outcome(output):
     return [tuple(r) for r in results], finished, sections
 
 
-def doctor_line(done):
+AUTHORIZED_KEYS_CHECK = "Check if OpenSSH authorized_keys file is up-to-date"   # services/doctor/authorizedkeys.go
+
+
+def live_keeps_no_authorized_keys(ssh):
+    """Whether the restored configuration has the live instance keep no authorized_keys file, by design (#819 run 10):
+    its [server] starts Forgejo's built-in SSH server (START_SSH_SERVER true) and does not disable SSH (DISABLE_SSH
+    false or absent; DISABLE_SSH turns the built-in server off, modules/setting/ssh.go). With the built-in server
+    Forgejo never writes or rewrites the file (models/asymkey: appendAuthorizedKeysToFile and RewriteAllPublicKeys
+    return at once), and the doctor skips the check. The throwaway runs with SSH disabled, so its doctor asks for a
+    file the live instance never has. A value that is absent where it decides (START_SSH_SERVER) or not a boolean, or
+    no settings at all, is not this case."""
+    return isinstance(ssh, dict) and ssh.get("START_SSH_SERVER") is True and ssh.get("DISABLE_SSH") in (False, None)
+
+
+def doctor_line(done, ssh=None):
     """The doctor's line: the titles of the checks that did not pass (Forgejo's own titles, nothing of the data), and
-    whether it ran to the end. Returns (ok, text, the failed checks' lines)."""
+    whether it ran to the end. One check under one condition is not counted (#819 run 10): AUTHORIZED_KEYS_CHECK, at
+    ERROR with "authorized_keys file is missing", when the restored configuration runs the built-in SSH server
+    (live_keeps_no_authorized_keys): a NOTE says so. Any other check that does not pass, and this one under any other
+    configuration or finding, fails. Returns (ok, text, the lines of the checks that did not pass, NOTE lines)."""
     outcome, finished, sections = doctor_outcome(done.stdout)
-    bad = [(title, state) for title, state in outcome if state != "OK"]
+    exempt = [(title, state) for title, state in outcome if title == AUTHORIZED_KEYS_CHECK and state == "ERROR"
+              and live_keeps_no_authorized_keys(ssh) and any("authorized_keys file is missing" in line for line in sections[title])]
+    bad = [(title, state) for title, state in outcome if state != "OK" and (title, state) not in exempt]
     ok = bool(done.returncode == 0 and finished and outcome and not bad)
     text = "forgejo doctor check (the default checks) on the restored database and data"
+    kept = [line for title, _ in bad + exempt for line in sections[title]]
+    notes = [f"NOTE forgejo doctor: {AUTHORIZED_KEYS_CHECK}: ERROR (authorized_keys file is missing), not counted against "
+             "the copy: the restored app.ini starts Forgejo's built-in SSH server (START_SSH_SERVER true, DISABLE_SSH "
+             f"{'false' if ssh.get('DISABLE_SSH') is False else 'not set'}), which never writes that file, so the live instance "
+             "has none by design; the exercise disables SSH, which turns the built-in server off and makes the doctor ask "
+             "for it"] if exempt else []
     if ok:
-        return True, f"{text}: {len(outcome)} checks OK", []
+        return True, f"{text}: {len(outcome) - len(exempt)} checks OK" + (
+            f", 1 not applicable to the copy ({AUTHORIZED_KEYS_CHECK})" if exempt else ""), kept, notes
     named = "; ".join(f"{''.join(c for c in title if c.isprintable())[:80]}: {state}" for title, state in bad[:10])
     parts = [named or ("" if outcome else "no check reported"), "" if finished else "stopped before the end"]
     text += (": " + "; ".join(p for p in parts if p) if any(parts) else "") + (f" (exit {done.returncode})" if done.returncode else "")
-    return False, text, [line for title, _ in bad for line in sections[title]]
+    return False, text, kept, notes
+
+
+def restored_ssh(results_path):
+    """The SSH settings the playbook read from the restored app.ini before the start (ssh-settings), kept beside the
+    check's inventory; None when absent or not as ssh_settings writes them (then nothing is exempted)."""
+    try:
+        data = json.loads(Path(results_path).with_name("restored-ssh.json").read_text())
+    except (OSError, ValueError):
+        return None
+    if not isinstance(data, dict) or set(data) != set(SSH_KEYS) or any(v not in (True, False, None, "unreadable") for v in data.values()):
+        return None
+    return data
 
 
 def check(inventory, results_path, names=("forgejo-restore", "forgejo-restore-db"), env_file=None):
@@ -643,9 +683,11 @@ def check(inventory, results_path, names=("forgejo-restore", "forgejo-restore-db
     _, version, _ = anonymous.request("/api/v1/version")
     print(f"NOTE version {(version or {}).get('version')} (image {inventory['images']['forgejo']})")
     doctor = run(["docker", "exec", app, "forgejo", "doctor", "check"], check=False, timeout=1800)
-    doctor_ok, doctor_text, doctor_kept = doctor_line(doctor)
+    doctor_ok, doctor_text, doctor_kept, doctor_notes = doctor_line(doctor, restored_ssh(results_path))
     report(doctor_ok, doctor_text)
-    if not doctor_ok:   # the failed checks' own lines and its standard error, redacted and bounded (#819 run 8)
+    for note in doctor_notes:
+        print(note)
+    if doctor_kept or not doctor_ok:   # what did not pass, redacted and bounded (#819 run 8), the exempted check's too
         try:
             secrets = env_values(env_file) if env_file else None
         except OSError:
@@ -991,6 +1033,33 @@ def run_user(root):
     return name
 
 
+SSH_KEYS = ("DISABLE_SSH", "START_SSH_SERVER", "SSH_CREATE_AUTHORIZED_KEYS_FILE")   # [server], modules/setting/ssh.go
+GO_BOOLEANS = {**dict.fromkeys(("1", "t", "T", "TRUE", "true", "True"), True),
+               **dict.fromkeys(("0", "f", "F", "FALSE", "false", "False"), False)}   # strconv.ParseBool
+
+
+def ssh_settings(root):
+    """The SSH booleans of the restored app.ini's [server] section (SSH_KEYS; the last line wins, quotes stripped, as
+    go-ini reads it): true or false, null when absent, "unreadable" for any other value (#819 run 10). Read on the VM
+    before the throwaway starts: its start writes the exercise's overrides (DISABLE_SSH true, START_SSH_SERVER false)
+    into the clone's app.ini (the image's environment-to-ini), and the live values would be gone. Names and booleans
+    only."""
+    found, section = {}, ""
+    for line in app_ini_file(root).read_text(errors="replace").splitlines():
+        stripped = line.strip()
+        if stripped.startswith("[") and stripped.endswith("]"):
+            section = stripped[1:-1].strip()
+            continue
+        if section != "server" or "=" not in stripped:
+            continue
+        key, value = (part.strip() for part in stripped.split("=", 1))
+        if key in SSH_KEYS:
+            if len(value) >= 2 and value[0] == value[-1] and value[0] in "\"`'":
+                value = value[1:-1].strip()
+            found[key] = value
+    return {key: (GO_BOOLEANS.get(found[key], "unreadable") if key in found else None) for key in SSH_KEYS}
+
+
 def main(argv):
     try:
         if argv[:1] == ["app-ini"] and len(argv) == 3:
@@ -998,6 +1067,9 @@ def main(argv):
             return 0
         if argv[:1] == ["run-user"] and len(argv) == 2:
             print(run_user(argv[1]))
+            return 0
+        if argv[:1] == ["ssh-settings"] and len(argv) == 2:
+            print(json.dumps(ssh_settings(argv[1]), sort_keys=True))
             return 0
         if argv[:1] == ["guard"] and len(argv) > 1:
             guard(argv[1:])
@@ -1036,7 +1108,7 @@ def main(argv):
     except Refused as error:
         die(str(error))
     die("usage: forgejo-restore.py guard <dataset>... | preflight | prepare <vm-address> <out> | check <inventory> <results> [<env-file>]"
-        " | results <results> | compare <results> | cleanup | app-ini <inventory> <root> | run-user <root>", 2)
+        " | results <results> | compare <results> | cleanup | app-ini <inventory> <root> | run-user <root> | ssh-settings <root>", 2)
 
 
 if __name__ == "__main__":
