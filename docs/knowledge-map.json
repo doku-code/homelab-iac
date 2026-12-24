@@ -762,6 +762,10 @@
           "field": "related"
         },
         {
+          "from": "INV-pre-merge-validation-of-integration-and-recovery-scripts-aga",
+          "field": "related"
+        },
+        {
           "from": "INV-pve-management-bootstrap",
           "field": "related"
         },
@@ -2779,6 +2783,10 @@
         },
         {
           "from": "INV-engineering-audit-2026-12-part-4-operational-workflows-proje",
+          "field": "related"
+        },
+        {
+          "from": "INV-pre-merge-validation-of-integration-and-recovery-scripts-aga",
           "field": "related"
         },
         {
@@ -5883,6 +5891,10 @@
         {
           "from": "INV-agent-orchestration-references-openai-symphony-openhands-v1",
           "field": "related"
+        },
+        {
+          "from": "INV-pre-merge-validation-of-integration-and-recovery-scripts-aga",
+          "field": "related"
         }
       ]
     },
@@ -6332,6 +6344,10 @@
         {
           "from": "GUIDE-proxmox-backup-server-on-truenas-install-configure-register",
           "field": "related"
+        },
+        {
+          "from": "INV-pre-merge-validation-of-integration-and-recovery-scripts-aga",
+          "field": "related"
         }
       ]
     },
@@ -6505,6 +6521,10 @@
         },
         {
           "from": "INV-agent-orchestration-references-openai-symphony-openhands-v1",
+          "field": "related"
+        },
+        {
+          "from": "INV-pre-merge-validation-of-integration-and-recovery-scripts-aga",
           "field": "related"
         },
         {
@@ -6702,6 +6722,10 @@
       "backrefs": [
         {
           "from": "ARCH-backup-and-recovery",
+          "field": "related"
+        },
+        {
+          "from": "INV-pre-merge-validation-of-integration-and-recovery-scripts-aga",
           "field": "related"
         }
       ]
@@ -11668,6 +11692,88 @@
       "backrefs": []
     },
     {
+      "id": "INV-pre-merge-validation-of-integration-and-recovery-scripts-aga",
+      "title": "Pre-merge validation of integration and recovery scripts against realistic environments (lesson of #819)",
+      "summary": "Why #819 took eleven live runs, what each pre-merge validation option would have caught and what it costs the four boundaries; recommends a read-only survey and fixture first",
+      "importance": 3,
+      "lifecycle": "active",
+      "topics": [
+        "pre-merge-validation",
+        "restore-exercise",
+        "fixtures",
+        "trust",
+        "credentials"
+      ],
+      "applies_to": [],
+      "source_paths": [
+        "scripts/forgejo-restore.py",
+        "ansible/playbooks/restore-exercise-forgejo.yml",
+        "scripts/lead-integrate.sh",
+        "scripts/disposable-vm.py",
+        "tests/forgejo-restore.py"
+      ],
+      "last_verified": null,
+      "review_after": null,
+      "type": "investigation",
+      "status": "current",
+      "path": "docs/investigations/pre-merge-validation-of-integration-and-recovery-scripts-aga.md",
+      "tags": [
+        "investigation",
+        "merge-gate",
+        "recovery",
+        "forgejo",
+        "truenas",
+        "disposable-vm",
+        "security"
+      ],
+      "component": null,
+      "technology": null,
+      "priority": null,
+      "milestone": null,
+      "source": null,
+      "version": null,
+      "headings": [
+        "Pre-merge validation of integration and recovery scripts against realistic environments (lesson of #819)",
+        "Question",
+        "Method",
+        "Findings",
+        "1. The eleven runs, and where each failing fact lives",
+        "2. TrueNAS API roles are per method family, not per object",
+        "3. What already exists",
+        "Options",
+        "Option 1: a recorded-layout fixture",
+        "Option 2: a rehearsal environment on a disposable VM",
+        "Option 3: a lead-run trial before the merge, with the real credential",
+        "Option 4: a trial runner with a scoped credential",
+        "Option 5: a read-only survey before the first round",
+        "Option 6: one run reports every independent check",
+        "Comparison",
+        "Inferences",
+        "Recommendation",
+        "Decisions for the operator",
+        "Open questions"
+      ],
+      "relations": {
+        "related": [
+          "GUIDE-forgejo-backup",
+          "GUIDE-disposable-vm",
+          "GUIDE-engineering-orchestration",
+          "GUIDE-agent-worker-rules",
+          "ADR-021",
+          "ADR-008",
+          "INV-remote-validation-capacity-for-merge-candidates-and-its-trus"
+        ],
+        "source_paths": [
+          "scripts/forgejo-restore.py",
+          "ansible/playbooks/restore-exercise-forgejo.yml",
+          "scripts/lead-integrate.sh",
+          "scripts/disposable-vm.py",
+          "tests/forgejo-restore.py"
+        ]
+      },
+      "backrefs": []
+    },
+    {
       "id": "INV-pve-core-outage-of-2026-12-07-resilience-assessment",
       "title": "pve-core outage of 2026-12-07: resilience assessment",
       "summary": "What the platform did while one Proxmox node was down for 2 h 25 min: PostgreSQL failover, k3s memory exhaustion and control-plane restarts, missing alerts, NetBox sync, restore drill; verified observations apart from suspected causes.",
@@ -11925,6 +12031,10 @@
       "backrefs": [
         {
           "from": "GUIDE-validation-guest-the-merge-gate-s-steps-units-on-pve-compute",
+          "field": "related"
+        },
+        {
+          "from": "INV-pre-merge-validation-of-integration-and-recovery-scripts-aga",
           "field": "related"
         }
       ]
@@ -26998,6 +27108,7 @@
       "INV-penpot-2-20-deployment-readiness",
       "INV-performance-audit-baseline-and-cilium-adoption-plan-2026-12",
       "INV-plane-to-openproject-migration-source-inventory-field-author",
+      "INV-pre-merge-validation-of-integration-and-recovery-scripts-aga",
       "INV-pve-core-outage-of-2026-12-07-resilience-assessment",
       "INV-pve-management-bootstrap",
       "INV-remote-validation-capacity-for-merge-candidates-and-its-trus",
@@ -27530,7 +27641,8 @@
       "ADR-009"
     ],
     "disposable-vm": [
-      "GUIDE-disposable-vm"
+      "GUIDE-disposable-vm",
+      "INV-pre-merge-validation-of-integration-and-recovery-scripts-aga"
     ],
     "dns": [
       "ADR-026",
@@ -27648,6 +27760,7 @@
       "GUIDE-forgejo-backup",
       "GUIDE-map-ci-cd",
       "GUIDE-wiki",
+      "INV-pre-merge-validation-of-integration-and-recovery-scripts-aga",
       "REF-forgejo-17-0-1-which-workflow-files-actions-reads",
       "REF-forgejo-17-actions-workflows-of-fork-pull-requests-need-appr",
       "REF-forgejo-actions-17-0-artifact-actions-and-job-logs",
@@ -27862,6 +27975,7 @@
       "INV-penpot-2-20-deployment-readiness",
       "INV-performance-audit-baseline-and-cilium-adoption-plan-2026-12",
       "INV-plane-to-openproject-migration-source-inventory-field-author",
+      "INV-pre-merge-validation-of-integration-and-recovery-scripts-aga",
       "INV-pve-core-outage-of-2026-12-07-resilience-assessment",
       "INV-pve-management-bootstrap",
       "INV-remote-validation-capacity-for-merge-candidates-and-its-trus",
@@ -27998,6 +28112,7 @@
     ],
     "merge-gate": [
       "GUIDE-validation-guest-the-merge-gate-s-steps-units-on-pve-compute",
+      "INV-pre-merge-validation-of-integration-and-recovery-scripts-aga",
       "INV-remote-validation-capacity-for-merge-candidates-and-its-trus",
       "TASK-090",
       "TASK-118",
@@ -28433,6 +28548,7 @@
       "GUIDE-plane-decommissioning",
       "GUIDE-postgresql-backups",
       "GUIDE-proxmox-backup-server-on-truenas-install-configure-register",
+      "INV-pre-merge-validation-of-integration-and-recovery-scripts-aga",
       "M015",
       "M023",
       "TASK-004",
@@ -28625,6 +28741,7 @@
       "GUIDE-firewall-log-pipeline",
       "GUIDE-suricata-ids-activation",
       "GUIDE-vulnerability-lookup",
+      "INV-pre-merge-validation-of-integration-and-recovery-scripts-aga",
       "INV-remote-validation-capacity-for-merge-candidates-and-its-trus",
       "REF-alloy-1-22-loki-source-syslog-stage-geoip-and-structured-met",
       "REF-forgejo-17-actions-workflows-of-fork-pull-requests-need-appr",
@@ -28758,6 +28875,7 @@
       "GUIDE-garage",
       "GUIDE-proxmox-backup-server-on-truenas-install-configure-register",
       "GUIDE-proxmox-installation-media",
+      "INV-pre-merge-validation-of-integration-and-recovery-scripts-aga",
       "M023",
       "REF-garage-v2-admin-api",
       "REF-helm-charts-bundled-data-services",
