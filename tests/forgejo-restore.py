@@ -424,7 +424,12 @@ def test_compare():
 
 
 # What prepare writes for the playbook and the check (the mounts as prepare maps APP's).
-INVENTORY = {"night": "2026-12-21", "images": {"forgejo": "codeberg.org/forgejo/forgejo:11.0.1-rootless"},
+# Forgejo's doctor as it reports (services/doctor RunChecks, v17.0.1): a title line, its steps, OK/ERROR/FAIL, the end.
+DOCTOR_OK = ("\n[1] Check paths and basic configuration\n - [I] Configuration File Path:    \"/var/lib/gitea/custom/conf/app.ini\"\nOK\n"
+             "\n[2] Check Database Version\nOK\n\n[3] Check if OpenSSH authorized_keys file is up-to-date\nOK\n\nAll done (checks: 3).\n")
+# Night 2026-12-21 in UTC for the fixture: the dump started at 00:15, the snapshots at 00:30.
+NIGHT_TIMES = {"dump_start": 1797812100, "dump_written": 1797812700, "snapshots": 1797813000}
+INVENTORY = {"night": "2026-12-21", "times": NIGHT_TIMES, "images": {"forgejo": "codeberg.org/forgejo/forgejo:11.0.1-rootless"},
              "mounts": [{"clone": "data", "subpath": "config", "destination": "/etc/gitea"},
                         {"clone": "data", "subpath": "", "destination": "/var/lib/gitea"},
                         {"clone": "repos", "subpath": "", "destination": "/var/lib/gitea/git"}]}
@@ -441,7 +446,8 @@ class FakeVM:
         # Forgejo's output for --random-password (cmd/admin_user_create.go: "generated random password is '%s'")
         self.created = "generated random password is 'Gen3rated-Pw'\nNew user 'x' has been successfully created!\n"
         self.lfs_body = self.lfs
-        self.doctor = 0
+        self.doctor, self.doctor_out, self.doctor_err = 0, DOCTOR_OK, ""
+        self.redirects = {"repo": [], "user": []}
         self.keys = "/var/lib/gitea/ssh/gitea.rsa\n/var/lib/gitea/ssh/gitea.ed25519\n/var/lib/gitea/custom/notes.rsa\n"
         # The repositories' clone as find lists it: both rows' repositories (lower-cased, under a repository root in the
         # mount) and the first one's wiki.
@@ -466,7 +472,8 @@ class FakeVM:
             assert argv == ["docker", "logs", "--tail", "200", "forgejo-restore"], argv
             out, err = self.stdout_log, self.stderr_log
         elif argv[:4] == ["docker", "exec", "forgejo-restore", "forgejo"] and argv[4] == "doctor":
-            code = self.doctor
+            assert argv == ["docker", "exec", "forgejo-restore", "forgejo", "doctor", "check"], argv
+            code, out, err = self.doctor, self.doctor_out, self.doctor_err
         elif argv[3:7] == ["forgejo", "admin", "user", "create"]:
             out = self.created
         elif argv[:2] == ["git", "-C"] and argv[3] == "rev-list":
@@ -490,6 +497,14 @@ class FakeVM:
             return self.counts
         if "is_admin" in query:
             return [["1"]]
+        if "WHERE r.id IN (12)" in query:   # missing_rows: the row without its directory (owner and name lower-cased)
+            assert "r.is_fork" in query and "r.status" in query and "r.created_unix" in query
+            return [["12", "5", "dev", "empty-one", "t", "f", "f", "f", "0", str(NIGHT_TIMES["dump_start"] - 86400),
+                     str(NIGHT_TIMES["dump_start"] - 3600), "0"]]
+        if "FROM repo_redirect WHERE redirect_repo_id = 12" in query:
+            return [[n] for n in self.redirects["repo"]]
+        if "FROM user_redirect WHERE redirect_user_id = 5" in query:
+            return [[n] for n in self.redirects["user"]]
         if "FROM repository r" in query:
             return [["11", "secret-owner", "private-repo", "main", "f", "f", "2048", "d" * 40],
                     ["12", "dev", "empty-one", "main", "t", "f", "0", ""]]
@@ -524,7 +539,8 @@ class FakeVM:
 
 def checked(vm, env=None, logs=None):
     """The check against the fake VM. `env`: the environment file's text (None: no file given); `logs`: a dict that
-    receives the kept start log's text and mode, if one was written."""
+    receives the kept start log's text and mode, if one was written, and under "doctor" and "rows" the kept doctor's
+    output and rows (#819 run 8)."""
     saved = (restore.run, restore.sql, restore.Restored.request)
     restore.run, restore.sql = vm.run, vm.sql
     restore.Restored.request = lambda self, *a, **k: vm.request(self, *a, **k)
@@ -539,6 +555,9 @@ def checked(vm, env=None, logs=None):
             kept = Path(work) / "forgejo-start.log"
             if logs is not None and kept.exists():
                 logs.update(text=kept.read_text(), mode=kept.stat().st_mode & 0o777)
+            for key, name in (("doctor", "forgejo-doctor.log"), ("rows", "forgejo-rows.json")):
+                if logs is not None and (Path(work) / name).exists():
+                    logs[key] = {"text": (Path(work) / name).read_text(), "mode": (Path(work) / name).stat().st_mode & 0o777}
             return code, out, json.loads(Path(f"{work}/results.json").read_text())
     finally:
         restore.run, restore.sql, restore.Restored.request = saved
@@ -548,8 +567,11 @@ def test_check():
     vm = FakeVM()
     code, out, results = checked(vm)
     assert code == 0, out
-    for line in ("PASS started: healthz 200 (night 2026-12-21)", "PASS forgejo doctor check", "PASS the local administrator restored",
-                 "PASS a local account signs in", "PASS every repository of the database read from Git: 2 (1 with commits)",
+    for line in ("PASS started: healthz 200 (night 2026-12-21)",
+                 "PASS forgejo doctor check (the default checks) on the restored database and data: 3 checks OK",
+                 "PASS the local administrator restored", "PASS a local account signs in",
+                 "PASS every repository of the database answered: 2 rows, 1 with commits read from Git (head and count), 1 empty "
+                 "answered from the database alone",
                  "PASS 1 repositories cloned over HTTP, git fsck clean, commit counts equal",
                  "PASS LFS: 1 objects downloaded, sha256 and size equal", "PASS release assets: 1 downloaded, sizes equal",
                  "PASS issue attachments: none in the database", "PASS SSH host keys in the restored data: 2",
@@ -619,7 +641,7 @@ def test_check():
     # A corrupted LFS object and a failing doctor: FAIL lines, exit 1, the RECOVERY line says so.
     vm = FakeVM()
     vm.lfs_body = b"tampered"
-    vm.doctor = 1
+    vm.doctor, vm.doctor_out = 1, "\n[1] Check paths and basic configuration\n - [E] Log Root Path missing\nFAIL\n"
     code, out, _ = checked(vm)
     assert code == 1 and "FAIL LFS" in out and "FAIL forgejo doctor" in out and "RECOVERY LFS objects: FAILED" in out, out
     assert "RECOVERY database (dump): FAILED" in out
@@ -650,6 +672,85 @@ def test_check():
     assert restore.host_key_search("x", {"mounts": [{"clone": "data", "subpath": "conf", "destination": "/a"},
                                                      {"clone": "data", "subpath": "config", "destination": "/b"}]})[4:6] == ["/a", "/b"]
     refused(restore.host_key_search, "x", {"mounts": INVENTORY["mounts"][2:]}, expected="no mount of the data clone")
+
+
+def test_doctor_and_rows():
+    """#819 run 8: the doctor's outcome read from its report (an ERROR exits 0), the titles of the checks that did not
+    pass named, their own lines kept redacted and bounded beside the results, never printed; the repositories line no
+    longer claims Git for an empty row; a row without its directory described locally (owner and name never printed)."""
+    errored = DOCTOR_OK.replace("[3] Check if OpenSSH authorized_keys file is up-to-date\nOK",
+                                "[3] Check if OpenSSH authorized_keys file is up-to-date\n - [E] key file at /var/lib/gitea/git/.ssh "
+                                f"differs; database password {ENV_PASSWORD}\nERROR")
+    vm = FakeVM()
+    vm.doctor_out = errored.replace("[3] Check if OpenSSH", "\x1b[1m[3] Check if OpenSSH").replace("up-to-date\n", "up-to-date\x1b[0m\n")
+    vm.doctor_err = "a warning on standard error\n"
+    logs = {}
+    code, out, _ = checked(vm, env=ENV_FILE, logs=logs)
+    assert code == 1 and "FAIL forgejo doctor check (the default checks) on the restored database and data: Check if OpenSSH " \
+        "authorized_keys file is up-to-date: ERROR\n" in out, out
+    assert "RECOVERY database (dump): FAILED" in out and "differs" not in out and ENV_PASSWORD not in out, out
+    kept = logs["doctor"]
+    assert kept["mode"] == 0o600 and "NOTE the doctor's output: " in out and "redacted, kept in forgejo-doctor.log" in out, out
+    assert "key file at /var/lib/gitea/git/.ssh differs" in kept["text"] and ENV_PASSWORD not in kept["text"], kept
+    assert "Check Database Version" not in kept["text"] and "a warning on standard error" in kept["text"], "only what did not pass"
+    # An aborting check: FAIL, the rest skipped, the exit code.
+    vm = FakeVM()
+    vm.doctor, vm.doctor_out = 1, "\n[1] Check paths and basic configuration\n - [E] Log Root Path \"/var/lib/gitea/log\" missing\nFAIL\n"
+    code, out, _ = checked(vm, env=ENV_FILE)
+    assert "FAIL forgejo doctor check (the default checks) on the restored database and data: Check paths and basic " \
+        "configuration: FAIL; stopped before the end (exit 1)" in out, out
+    # A report that ends early with exit 0, one without any check, and no environment file to redact with.
+    for report_text, expected in ((DOCTOR_OK.split("\nAll done")[0], ": stopped before the end"),
+                                  ("", ": no check reported; stopped before the end"),
+                                  ("\nAll done (checks: 0).\n", ": no check reported\n")):
+        vm = FakeVM()
+        vm.doctor_out = report_text
+        logs = {}
+        code, out, _ = checked(vm, logs=logs)
+        assert code == 1 and f"on the restored database and data{expected}" in out, out
+        assert "the doctor's output is not kept" in out and "doctor" not in logs
+    assert restore.doctor_outcome(errored)[:2] == ([("Check paths and basic configuration", "OK"), ("Check Database Version", "OK"),
+                                                     ("Check if OpenSSH authorized_keys file is up-to-date", "ERROR")], True)
+    # A row without its directory: the consistency line names its id; a NOTE gives flags, status and times against the
+    # night, and whether the directory is absent or elsewhere, never the owner or name; the details are kept locally.
+    vm = FakeVM()
+    vm.repos = "/var/lib/gitea/git/repositories/secret-owner/private-repo.git\n"
+    logs = {}
+    code, out, _ = checked(vm, logs=logs)
+    assert code == 1 and "rows without their repository: #12" in out, out
+    assert ("NOTE row #12: empty; status ready; created 2026-12-20 00:15:00 UTC, updated 2026-12-20 23:15:00 UTC (created before "
+            "the dump; dump started 2026-12-21 00:15:00 UTC, snapshots 2026-12-21 00:30:00 UTC); directory absent") in out, out
+    assert "empty-one" not in out and "dev/" not in out, "no repository or owner name printed"
+    rows = json.loads(logs["rows"]["text"])
+    assert logs["rows"]["mode"] == 0o600 and rows["rows"][0]["owner"] == "dev" and rows["rows"][0]["name"] == "empty-one"
+    assert rows["rows"][0]["directory"].startswith("absent") and rows["times"]["dump_start"] == "2026-12-21 00:15:00 UTC"
+    assert rows["rows"][0]["flags"] == ["empty"] and rows["rows"][0]["status"] == "ready"
+    assert rows["rows"][0]["created"] == "2026-12-20 00:15:00 UTC" and rows["rows"][0]["updated"] == "2026-12-20 23:15:00 UTC"
+    # Elsewhere: in another case (Forgejo cannot open it), or under a former owner name (user_redirect).
+    vm = FakeVM()
+    vm.repos = ("/var/lib/gitea/git/repositories/secret-owner/private-repo.git\n"
+                "/var/lib/gitea/git/repositories/Dev/Empty-One.git\n")
+    logs = {}
+    code, out, _ = checked(vm, logs=logs)
+    assert "directory elsewhere" in out and "1 repositories on disk without a row" in out, out
+    assert json.loads(logs["rows"]["text"])["rows"][0]["directory"] == "elsewhere: Dev/Empty-One.git"
+    vm.repos = ("/var/lib/gitea/git/repositories/secret-owner/private-repo.git\n"
+                "/var/lib/gitea/git/repositories/Someone/Empty-One.git\n")   # the same name under another owner, another case
+    logs = {}
+    checked(vm, logs=logs)
+    assert json.loads(logs["rows"]["text"])["rows"][0]["directory"] == "elsewhere: Someone/Empty-One.git"
+    vm = FakeVM()
+    vm.redirects = {"repo": ["old-name"], "user": ["olddev"]}
+    vm.repos = ("/var/lib/gitea/git/repositories/secret-owner/private-repo.git\n"
+                "/var/lib/gitea/git/repositories/olddev/old-name.git\n")
+    logs = {}
+    code, out, _ = checked(vm, logs=logs)
+    assert "directory elsewhere, 1 former names, 1 former owner names" in out and "olddev" not in out, out
+    kept = json.loads(logs["rows"]["text"])["rows"][0]
+    assert kept["directory"] == "elsewhere: olddev/old-name.git" and kept["old_names"] == ["old-name"] and kept["old_owner_names"] == ["olddev"]
+    # prepare records the night's times for it: the dump's start, its file's time, the snapshots (00:30, TrueNAS's zone).
+    times = quiet(restore.prepare, FakeTrueNAS(), "192.168.0.241")[0]["times"]
+    assert times["snapshots"] - times["dump_start"] == 900 and times["dump_start"] <= times["dump_written"] <= times["dump_start"] + 1800
 
 
 def test_app_ini():
@@ -1020,12 +1121,21 @@ def test_start_failure():
     block = yaml.safe_load((ROOT / "ansible/playbooks/restore-exercise-forgejo.yml").read_text())[0]["tasks"][0]["block"]
     run_check = next(t for t in block if t["name"] == "Check the restored Forgejo")["ansible.builtin.command"]["argv"]
     assert run_check[-1] == "{{ forgejo_restore_root }}/forgejo.env" and len(run_check) == 6, run_check
-    fetch = next(t for t in block if t["name"].startswith("Fetch the log of a Forgejo"))["ansible.builtin.fetch"]
-    assert fetch["src"] == "{{ forgejo_restore_root }}/check/forgejo-start.log" and fetch["fail_on_missing"] is False
-    assert fetch["flat"] is True and "forgejo_restore_results | regex_replace('/results-([0-9TZ]+)\\.json$', '/forgejo-start-\\1.log')" in fetch["dest"]
+    task = next(t for t in block if t["name"].startswith("Fetch what the check kept of a failure"))
+    fetch = task["ansible.builtin.fetch"]
+    assert fetch["src"] == "{{ forgejo_restore_root }}/check/{{ item.name }}.{{ item.ext }}" and fetch["fail_on_missing"] is False
+    assert fetch["flat"] is True and ("forgejo_restore_results | regex_replace('/results-([0-9TZ]+)\\.json$', '/' ~ item.name ~ "
+                                      "'-\\1.' ~ item.ext)") in fetch["dest"]
+    # #819 run 8: the doctor's kept output and the rows without their repository too, each beside the results.
+    assert task["loop"] == [{"name": "forgejo-start", "ext": "log"}, {"name": "forgejo-doctor", "ext": "log"},
+                            {"name": "forgejo-rows", "ext": "json"}]
     names = [t["name"] for t in block]
-    assert names.index("Check the restored Forgejo") < names.index(next(n for n in names if n.startswith("Fetch the log"))) \
-        < names.index("Require every check to pass"), "fetched before the failure stops the block"
+    assert names.index("Check the restored Forgejo") < names.index(task["name"]) < names.index("Require every check to pass"), \
+        "fetched before the failure stops the block"
+    # The workstation keeps a failed run's results (0600) and removes them after a pass; the inventory always goes.
+    recipe = (ROOT / "Makefile").read_text().split("\nforgejo-restore-exercise:", 1)[1].split("\n\n", 1)[0]
+    assert 'rm -f "$$inv"; if [ "$$rc" = 0 ]; then rm -f "$$res"; elif [ -f "$$res" ]; then chmod 0600 "$$res";' in recipe
+    assert 'rm -f "$$inv" "$$res"' not in recipe
 
 
 def test_results():
@@ -1152,6 +1262,7 @@ def main():
     test_start_failure()
     test_results()
     test_files_owner()
+    test_doctor_and_rows()
     test_app_ini()
     test_run_user()
     test_playbook_and_make()

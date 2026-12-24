@@ -50,15 +50,18 @@ container's address. Checks, one line each: the database restored from the dump,
 asked anything (tables, accounts, repositories); started (healthz, waited for while the container runs: an exited
 container ends the wait, and a Forgejo that does not answer is reported with the container's state, exit code and
 restarts, and the tail of its log kept, redacted and bounded, beside the results: keep_start_log, #819 run 6) and its
-version; Forgejo's own doctor; the local administrator restored (an active, local, administrator account); a throwaway
-local account signs in (basic authentication against the API: the restored password hashing and secrets work); every
-repository of the database answers with its default branch's head and commit count read from Git (the branch table
+version; Forgejo's own doctor, judged by its report (an ERROR exits 0), the titles of its checks that did not pass
+named and their lines kept, redacted and bounded, beside the results (doctor_line, #819 run 8); the local administrator
+restored (an active, local, administrator account); a throwaway local account signs in (basic authentication against the API: the restored password hashing and secrets work); every
+repository of the database answers: one with commits with its default branch's head and commit count read from Git, an
+empty one from the database alone (Forgejo does not open Git for it; counted apart, #819 run 8) (the branch table
 is compared and a difference is reported apart: a push between the dump at 00:15 and the snapshots at 00:30 is in
 Git only); up to SAMPLES repositories cloned over HTTP and checked with git fsck, their counts equal; a sample of LFS
 objects (sha256 and size), of release assets and of issue attachments downloaded (size); SSH host keys present in the
 data; the database and the repositories' copy of the same night agree both ways (#819: every repository row has its
 bare repository in the repositories' clone, under the lower-cased name Forgejo opens, and every bare repository there
-has its row, a wiki directory counting with its repository's row). Then one
+has its row, a wiki directory counting with its repository's row; each row without its directory described by
+missing_rows, its names kept beside the results only). Then one
 RECOVERY line per kind of data, and one for the consistency of the dump with the file copies. No name of a repository
 or account is printed: repositories by id, directories without a row only counted.
 """
@@ -283,7 +286,7 @@ def prepare(session, address, wanted=None, wait=None):
                                              "dataset_properties": {"readonly": "off", **acls[name]}})
         print(f"{clone}: cloned from {SOURCES[name]}@{snapshots[name]} (acltype {acls[name]['acltype']}, aclmode "
               f"{acls[name]['aclmode']}, as its origin)")
-    dump_of_the_night(session, night)
+    times = dump_of_the_night(session, night)
     guard([CLONES["dump"]])
     job = session.call("filesystem.setperm", {"path": f"/mnt/{CLONES['dump']}", "uid": APPS_UID, "gid": APPS_UID, "mode": "700",
                                               "options": {"recursive": True, "traverse": False, "stripacl": False}})
@@ -299,7 +302,7 @@ def prepare(session, address, wanted=None, wait=None):
     # its account's group, as the live app runs (568:568, #819 run 7), not the files' group 0, which the shares squash.
     return {"night": night, "snapshots": snapshots, "paths": {k: f"/mnt/{v}" for k, v in CLONES.items()}, "nas": "192.168.0.13",
             "images": images, "mounts": mounts, "temporary": temporary, "dump_owner": APPS_UID,
-            "run_as": {"uid": APPS_UID, "gid": gid}}
+            "run_as": {"uid": APPS_UID, "gid": gid}, "times": times}
 
 
 def dump_of_the_night(session, night):
@@ -329,6 +332,8 @@ def dump_of_the_night(session, night):
                       "dump longer than 30 minutes, or a failed one, leaves an older night's file): pick another night with "
                       "FORGEJO_RESTORE_DATE, and see TrueNASDatabaseDumpStale")
     print(f"{path}: written {when}, that night's dump")
+    snapshots = datetime.datetime.combine(day, datetime.time(0, 30), zone).timestamp()
+    return {"dump_start": int(start), "dump_written": int(written), "snapshots": int(snapshots)}
 
 
 def cleanup(session):
@@ -517,12 +522,57 @@ def keep_start_log(app, out, env_file):
     logs = run(["docker", "logs", "--tail", str(START_LOG_LINES), app], check=False, timeout=60)
     text = (f"--- the container's standard output (its last {START_LOG_LINES} lines) ---\n{logs.stdout}"
             f"--- its standard error ---\n{logs.stderr}")
-    kept = redacted(text, secrets)
+    keep_private(out, redacted(text, secrets), "the container's log", True)
+
+
+def keep_private(out, text, what, was_redacted=False):
+    """`text` written to `out` (mode 0600, beside the results; the playbook fetches it to the workstation's
+    .local/forgejo-restore/ only). Only its name and size are printed."""
     fd = os.open(out, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
     with os.fdopen(fd, "w") as handle:
-        handle.write(kept)
-    print(f"NOTE the container's log: {kept.count(chr(10))} lines, redacted, kept in {Path(out).name} (fetched to the "
-          "workstation's .local/forgejo-restore/; never printed)")
+        handle.write(text)
+    print(f"NOTE {what}: {text.count(chr(10))} lines{', redacted' if was_redacted else ''}, kept in {Path(out).name} "
+          "(fetched to the workstation's .local/forgejo-restore/; never printed)")
+
+
+DOCTOR_TITLE = re.compile(r"\[(\d+)\] (.+)")
+
+
+def doctor_outcome(output):
+    """`forgejo doctor check`'s own report (services/doctor RunChecks, v17.0.1): "[n] <title>", its steps (" - [E] ..."),
+    then OK, ERROR (the check failed, the next ones run) or FAIL (an aborting check failed: the rest is skipped), and
+    "All done (checks: N)." at the end. Returns ([(title, OK|ERROR|FAIL|none)], whether it ran to the end, {title: its
+    lines}). Only a FAIL changes the exit code, so the outcome is read from the report, not from the exit code alone."""
+    output = re.sub(r"\x1b\[[0-9;?]*[A-Za-z]", "", output)
+    results, sections, title = [], {}, None
+    for line in output.splitlines():
+        found = DOCTOR_TITLE.fullmatch(line.strip())
+        if found:
+            title = found.group(2).strip()
+            results.append([title, "none"])
+            sections[title] = [line]
+            continue
+        if title is not None:
+            sections[title].append(line)
+            if line.strip() in ("OK", "ERROR", "FAIL"):
+                results[-1][1] = line.strip()
+    finished = bool(re.search(r"^All done \(checks: \d+\)\.$", output, re.M))
+    return [tuple(r) for r in results], finished, sections
+
+
+def doctor_line(done):
+    """The doctor's line: the titles of the checks that did not pass (Forgejo's own titles, nothing of the data), and
+    whether it ran to the end. Returns (ok, text, the failed checks' lines)."""
+    outcome, finished, sections = doctor_outcome(done.stdout)
+    bad = [(title, state) for title, state in outcome if state != "OK"]
+    ok = bool(done.returncode == 0 and finished and outcome and not bad)
+    text = "forgejo doctor check (the default checks) on the restored database and data"
+    if ok:
+        return True, f"{text}: {len(outcome)} checks OK", []
+    named = "; ".join(f"{''.join(c for c in title if c.isprintable())[:80]}: {state}" for title, state in bad[:10])
+    parts = [named or ("" if outcome else "no check reported"), "" if finished else "stopped before the end"]
+    text += (": " + "; ".join(p for p in parts if p) if any(parts) else "") + (f" (exit {done.returncode})" if done.returncode else "")
+    return False, text, [line for title, _ in bad for line in sections[title]]
 
 
 def check(inventory, results_path, names=("forgejo-restore", "forgejo-restore-db"), env_file=None):
@@ -570,7 +620,19 @@ def check(inventory, results_path, names=("forgejo-restore", "forgejo-restore-db
     _, version, _ = anonymous.request("/api/v1/version")
     print(f"NOTE version {(version or {}).get('version')} (image {inventory['images']['forgejo']})")
     doctor = run(["docker", "exec", app, "forgejo", "doctor", "check"], check=False, timeout=1800)
-    report(doctor.returncode == 0, "forgejo doctor check (the default checks) on the restored database and data")
+    doctor_ok, doctor_text, doctor_kept = doctor_line(doctor)
+    report(doctor_ok, doctor_text)
+    if not doctor_ok:   # the failed checks' own lines and its standard error, redacted and bounded (#819 run 8)
+        try:
+            secrets = env_values(env_file) if env_file else None
+        except OSError:
+            secrets = None
+        if secrets is None:
+            print("NOTE the doctor's output is not kept: the environment file to redact it was not readable")
+        else:
+            keep_private(Path(results_path).with_name("forgejo-doctor.log"), redacted(
+                "--- the checks that did not pass ---\n" + "\n".join(doctor_kept)
+                + f"\n--- its standard error ---\n{doctor.stderr}", secrets), "the doctor's output", True)
     admins = sql(db, 'SELECT count(*) FROM "user" WHERE is_admin AND is_active AND type = 0 AND login_type IN (0, 1)')
     report(int(admins[0][0]) >= 1, f"the local administrator restored ({admins[0][0]} active local administrator accounts)")
     # os.urandom, not the secrets module: scripts/ holds a secrets.py of its own (the store's client).
@@ -611,8 +673,12 @@ def check(inventory, results_path, names=("forgejo-restore", "forgejo-restore-db
             continue
         entry.update(head=commits[0]["sha"], count=int(headers.get("x-total-count") or 0), path=path, owner=owner, name=name)
         behind += bool(recorded) and recorded != entry["head"]
-    report(not broken and repositories, f"every repository of the database read from Git: {len(repositories)} "
-           f"({sum(1 for r in repositories if r['head'])} with commits){'; unreadable: ' + ', '.join(broken[:20]) if broken else ''}")
+    # An empty repository (is_empty) has no commit to read: Forgejo answers its row from the database alone, without
+    # opening Git, so it is counted apart; whether its directory exists is the consistency line's (#819 run 8).
+    empty = sum(1 for row in rows if row[4] == "t")
+    report(not broken and repositories, f"every repository of the database answered: {len(repositories)} rows, "
+           f"{sum(1 for r in repositories if r['head'])} with commits read from Git (head and count), {empty} empty answered "
+           f"from the database alone{'; unreadable: ' + ', '.join(broken[:20]) if broken else ''}")
     print(f"NOTE {behind} branch table entries behind Git (pushed between the dump at 00:15 and the snapshots at 00:30)")
     sampled = sorted((r for r in repositories if r["head"] and not r["mirror"] and r["size"] <= CLONE_LIMIT),
                      key=lambda r: -r["size"])[:SAMPLES]
@@ -647,7 +713,7 @@ def check(inventory, results_path, names=("forgejo-restore", "forgejo-restore-db
             if status != 200 or len(body) != int(size):
                 bad.append(uuid[:8])
         report(not bad, f"{label}: {len(found)} downloaded, sizes equal" if found else f"{label}: none in the database")
-    consistency(app, inventory, rows, report)
+    consistency(app, inventory, rows, report, db, Path(results_path).with_name("forgejo-rows.json"))
     found = run(host_key_search(app, inventory), check=False).stdout.splitlines()
     keys = [p for p in found if "/ssh/" in p or os.path.basename(p).startswith("ssh_host_")]
     report(bool(keys), f"SSH host keys in the restored data: {len(keys)}")
@@ -665,18 +731,19 @@ def repository_search(app, inventory):
             "-prune", "-print"]
 
 
-def consistency(app, inventory, rows, report):
+def consistency(app, inventory, rows, report, db=None, rows_out=None):
     """The dump against the repositories' copy of the same night, both ways (#819). Forgejo keeps a repository at
     <root>/<owner>/<name>.git and its wiki at <name>.wiki.git, both lower-cased: the directory names are compared as
     they are, so `Alice/Repo.git` is not the row alice/repo (Forgejo cannot open it). A row without its directory is a
     repository the restored database points at and the copy lacks; a directory without a row is one the copy holds and
     the database does not know (also a repository created between the dump at 00:15 and the snapshots at 00:30, which
-    the line names as a possible cause)."""
+    the line names as a possible cause). Each row without its directory is described by missing_rows (#819 run 8)."""
     listed = run(repository_search(app, inventory), check=False)
     if listed.returncode != 0:
         report(False, f"database and repositories on disk: the repositories' clone could not be listed (exit {listed.returncode})")
         return
-    on_disk = {"/".join(path.rstrip("/").split("/")[-2:]) for path in listed.stdout.splitlines() if path.strip()}
+    paths = [path.rstrip("/") for path in listed.stdout.splitlines() if path.strip()]
+    on_disk = {"/".join(path.split("/")[-2:]) for path in paths}
     expected = {f"{owner.lower()}/{name.lower()}.git": int(rid) for rid, owner, name, *_ in rows}
     missing = sorted(rid for key, rid in expected.items() if key not in on_disk)
     wikis = {key for key in on_disk - set(expected) if key.endswith(".wiki.git") and key[:-len(".wiki.git")] + ".git" in expected}
@@ -685,6 +752,51 @@ def consistency(app, inventory, rows, report):
            f"database and repositories on disk agree: {len(expected)} rows, {len(on_disk) - len(wikis)} repositories and "
            f"{len(wikis)} wikis on disk" + (f"; rows without their repository: {', '.join(f'#{r}' for r in missing[:20])}" if missing else "")
            + (f"; {len(unknown)} repositories on disk without a row (created after the dump at 00:15?)" if unknown else ""))
+    if missing and db and rows_out:
+        missing_rows(db, inventory, missing[:20], on_disk, rows_out)
+
+
+REPO_STATUS = {"0": "ready", "1": "being migrated", "2": "pending transfer", "3": "broken"}   # models/repo RepositoryStatus
+
+
+def utc(epoch):
+    return datetime.datetime.fromtimestamp(int(epoch or 0), datetime.timezone.utc).strftime("%Y-%m-%d %H:%M:%S UTC")
+
+
+def missing_rows(db, inventory, ids, on_disk, out):
+    """What judges a row without its directory (#819 run 8), kept beside the results (mode 0600, fetched to the
+    workstation only: repository and owner names may be private, so they are never printed): the owner and name, empty,
+    mirror, fork, archived, its status, created and updated against the night's dump and snapshots, the names it and
+    its owner had before (repo_redirect, user_redirect), and where on disk a directory of that name lies, in any case
+    or under an old name. Printed: the row id with its flags and times and the kind of finding, no name."""
+    times = inventory.get("times") or {}
+    found = sql(db, "SELECT r.id, r.owner_id, u.lower_name, r.lower_name, r.is_empty, r.is_mirror, r.is_fork, r.is_archived, "
+                    "r.status, r.created_unix, r.updated_unix, r.size FROM repository r JOIN \"user\" u ON u.id = r.owner_id "
+                    f"WHERE r.id IN ({', '.join(str(int(i)) for i in ids)}) ORDER BY r.id")
+    kept = {"night": inventory.get("night"), "times": {k: utc(v) for k, v in times.items()}, "rows": []}
+    for rid, owner_id, owner, name, empty, mirror, fork, archived, status, created, updated, size in found:
+        old_names = [r[0] for r in sql(db, f"SELECT lower_name FROM repo_redirect WHERE redirect_repo_id = {int(rid)} ORDER BY lower_name")]
+        old_owners = [r[0] for r in sql(db, f"SELECT lower_name FROM user_redirect WHERE redirect_user_id = {int(owner_id)} ORDER BY lower_name")]
+        same_name = sorted(k for k in on_disk if k.split("/")[1].lower() == f"{name}.git")
+        under_old = sorted(k for k in on_disk if k.split("/")[0].lower() in [owner, *old_owners]
+                           and k.split("/")[1].lower() in [f"{n}.git" for n in [name, *old_names]])
+        where = ("absent: no directory of that name, in any case, under any owner" if not same_name and not under_old else
+                 "elsewhere: " + ", ".join(sorted(set(same_name) | set(under_old))))
+        flags = [label for label, value in (("empty", empty), ("mirror", mirror), ("fork", fork), ("archived", archived))
+                 if value == "t"]
+        relation = ""
+        if times.get("dump_start"):
+            relation = ("created after the dump started" if int(created) >= int(times["dump_start"]) else
+                        "created before the dump") + (", updated after the dump started" if int(updated) >= int(times["dump_start"]) else "")
+        kept["rows"].append({"id": int(rid), "owner": owner, "name": name, "flags": flags, "status": REPO_STATUS.get(status, status),
+                             "size": int(size or 0), "created": utc(created), "updated": utc(updated), "relation": relation,
+                             "old_names": old_names, "old_owner_names": old_owners, "directory": where})
+        print(f"NOTE row #{int(rid)}: {', '.join(flags) or 'not empty, not a mirror, not a fork'}; status "
+              f"{REPO_STATUS.get(status, status)}; created {utc(created)}, updated {utc(updated)}"
+              + (f" ({relation}; dump started {utc(times['dump_start'])}, snapshots {utc(times['snapshots'])})" if relation else "")
+              + f"; directory {where.split(':')[0]}"
+              + (f", {len(old_names)} former names" if old_names else "") + (f", {len(old_owners)} former owner names" if old_owners else ""))
+    keep_private(out, json.dumps(kept, indent=1) + "\n", "the rows without their repository (owner, name, times)")
 
 
 def host_key_search(app, inventory):

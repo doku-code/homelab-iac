@@ -274,15 +274,20 @@
             dest: "{{ forgejo_restore_results }}"
             flat: true
 
-        # Only when Forgejo did not start (#819 run 6): the tail of its log, redacted by the check (the environment
-        # file's values and anything that looks like a credential removed, bounded), beside the results on the
-        # workstation, under .local/forgejo-restore/ only.
-        - name: Fetch the log of a Forgejo that did not start (redacted; absent when it started)
+        # Only what failed, beside the results on the workstation, under .local/forgejo-restore/ only: the tail of a
+        # Forgejo that did not start (#819 run 6) and the doctor's checks that did not pass (run 8), both redacted by
+        # the check (the environment file's values and anything that looks like a credential removed, bounded); the
+        # rows without their repository (run 8: owner, name, times; names may be private, so never printed).
+        - name: Fetch what the check kept of a failure (absent when nothing failed)
           ansible.builtin.fetch:
-            src: "{{ forgejo_restore_root }}/check/forgejo-start.log"
-            dest: "{{ forgejo_restore_results | regex_replace('/results-([0-9TZ]+)\\.json$', '/forgejo-start-\\1.log') }}"
+            src: "{{ forgejo_restore_root }}/check/{{ item.name }}.{{ item.ext }}"
+            dest: "{{ forgejo_restore_results | regex_replace('/results-([0-9TZ]+)\\.json$', '/' ~ item.name ~ '-\\1.' ~ item.ext) }}"
             flat: true
             fail_on_missing: false
+          loop:
+            - {name: forgejo-start, ext: log}
+            - {name: forgejo-doctor, ext: log}
+            - {name: forgejo-rows, ext: json}
 
         - name: Require every check to pass
           ansible.builtin.assert:
