@@ -19,7 +19,8 @@
 #                redundant: a snapshot on it is on the same disk and is not a backup. Garage's copy is its replica on
 #                backup-pool (below), once the replication is applied and its restore exercise has passed; nothing
 #                else on fast-pool is backed up. Holds Garage, the PBS system disk's rollback copy (#731), and outside this file the apps' own datasets
-#                (fast-pool/apps, created with the APPS share preset: an ACL type and preset this file cannot express),
+#                (fast-pool/apps, created with the APPS share preset, a preset this file cannot express; an observed
+#                dataset may declare its acltype and aclmode, below),
 #                Docker's apps volumes (fast-pool/ix-apps) and the system dataset.
 #   backup-pool  one 1 TB USB disk, no redundancy: PBS's datastore, the shared installation media and the backup
 #                copies. It was SUSPENDED after an I/O fault on 2026-12-06 (cleared, scrub clean): it may fail again.
@@ -221,10 +222,15 @@ nfs:
 
 # Datasets this file does not manage, read only so that a snapshot task below may name them: Forgejo's, made by its
 # TrueNAS app (fast-pool/apps, outside this file) and on tank (a pool this file does not name). They must exist;
-# nothing of them is compared, created or changed.
+# nothing of them is compared, created or changed, except an entry that declares acltype and aclmode (#982, the
+# operator's decision on #980): the plan only ever makes the values it inherits local, refuses a value that differs from
+# the effective one, and the apply sets exactly those two properties (docs/guides/truenas-metrics-alerts-and-apps-as-
+# files.md, "ACL type declared locally"). Why for Forgejo's two app datasets: they inherit NFSV4/PASSTHROUGH from
+# fast-pool/apps/forgejo, a replication sends only a dataset's own properties, so their replicas were POSIX/DISCARD and a
+# restore from the copy needed the ACL type set by hand (#819 run 9). tank/forgejo_repos sets both locally already.
 observed:
-  - fast-pool/apps/forgejo/data
-  - fast-pool/apps/forgejo/postgres
+  - {name: fast-pool/apps/forgejo/data, acltype: NFSV4, aclmode: PASSTHROUGH}
+  - {name: fast-pool/apps/forgejo/postgres, acltype: NFSV4, aclmode: PASSTHROUGH}
   - tank/forgejo_repos
 
 # Periodic snapshot tasks (#720), by dataset and naming schema: created and updated, never deleted; one not listed is

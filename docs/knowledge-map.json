@@ -10254,6 +10254,7 @@
         "Metrics, dashboard and alerts",
         "Apps as files",
         "Storage as files",
+        "ACL type declared locally",
         "Pools",
         "Boot disk recovery",
         "Layout (operator, 2026-12-04; moved 2026-12-06)",
