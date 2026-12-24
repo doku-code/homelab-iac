@@ -15,7 +15,7 @@ dateCreated: '2026-12-22T00:00:00.000Z'
 
 # Forgejo backup
 
-> **ID:** GUIDE-forgejo-backup · **Type:** guide · **Status:** current · **Updated:** 2026-12-24 · **Source:** Homelab/homelab-iac · commit [e4125e60afab](https://git.doku-lab.net/Homelab/homelab-iac/src/commit/e4125e60afabdfcaa1388a08717012df7b8603f2/docs/guides/forgejo-backup.md) · `docs/guides/forgejo-backup.md` · [on main](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/docs/guides/forgejo-backup.md)
+> **ID:** GUIDE-forgejo-backup · **Type:** guide · **Status:** current · **Updated:** 2026-12-24 · **Source:** Homelab/homelab-iac · commit [2b1b3c0ce33f](https://git.doku-lab.net/Homelab/homelab-iac/src/commit/2b1b3c0ce33fdbdad6cff9e98f7cb3800789165f/docs/guides/forgejo-backup.md) · `docs/guides/forgejo-backup.md` · [on main](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/docs/guides/forgejo-backup.md)
 >
 > **Related:** [Backup and recovery](/docs/architecture/backup-and-recovery) · [Garage](/docs/guides/garage) · [TrueNAS: metrics, alerts, apps and storage as files](/docs/guides/truenas-metrics-alerts-and-apps-as-files) · [TrueNAS 25.10 periodic snapshot and replication tasks](/docs/reference/external/truenas-25-10-periodic-snapshot-and-replication-tasks) · [TASK-073 — Forgejo's database moves from the TrueNAS app's bundled PostgreSQL to the shared cluster](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/tasks/TASK-073-forgejo-s-database-moves-from-the-truenas-app-s-bundled-post.md) · [TASK-070 — Backup and recovery integration: PostgreSQL, Plane, Forgejo, Phase, Authentik, Vaultwarden, NetBox, state](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/tasks/TASK-070-backup-and-recovery-integration-postgresql-plane-forgejo-pha.md)
 
@@ -249,9 +249,20 @@ without the comparison is never recorded as a full pass.
      replaced; then it is cut to its last 200 lines, 300 characters each, 32 KiB in all. Without a readable environment
      file nothing is kept. The `RECOVERY` lines then say what was observed: `database (dump)` is `restored in
      PostgreSQL; NOT shown that Forgejo reads it`, every other kind `NOT shown (Forgejo did not start)`;
+   - `forgejo doctor check` is judged by its own report, not by its exit code alone (#819, eighth run): only a check that
+     aborts the rest (`FAIL`, among the default ones the paths check) changes the exit code, and a check that reports
+     `ERROR` still exits 0. The line names Forgejo's titles of the checks that did not pass, with `ERROR` or `FAIL`,
+     and whether the doctor ran to its end. Their own lines and its standard error are kept beside the results
+     (`forgejo-doctor.log`, 0600, fetched as `.local/forgejo-restore/forgejo-doctor-<stamp>.log`, printed nowhere),
+     redacted and bounded as the start log. With them a finding of the copy, one the live instance shares, and an effect
+     of the exercise itself (SSH disabled, the queue override, paths under the temporary space) can be told apart;
    - an active local administrator restored;
    - a throwaway local account signs in (the restored password hashing and secrets work);
-   - every repository of the database answers with its default branch's head and commit count, read from Git;
+   - every repository of the database answers: a repository with commits with its default branch's head and commit
+     count, read from Git; an empty one (`is_empty`) has nothing to read, and Forgejo answers its row from the database
+     alone, without opening Git. The line counts the two apart (#819, eighth run: a row without its directory passed
+     here as an empty repository while the comparison below named it); whether an empty repository's directory exists
+     is the comparison's;
    - up to three repositories cloned over HTTP, `git fsck` clean, counts equal;
    - LFS objects (sha256 and size), release assets and issue attachments downloaded;
    - SSH host keys present in the restored data: searched under the data clone's own mount points in the container
@@ -263,7 +274,13 @@ without the comparison is never recorded as a full pass.
      clone's mount whether the repository root is the mount or a directory in it, and every bare repository there has
      its row; a wiki (`<name>.wiki.git`) counts with its repository's row. Rows without their repository are named by id,
      repositories without a row only counted (a repository created between the dump at 00:15 and the snapshots at
-     00:30 would be one: look before calling it a loss). For LFS objects, release assets and issue attachments the
+     00:30 would be one: look before calling it a loss). For each row without its repository, a `NOTE` gives its flags
+     (empty, mirror, fork, archived), its status, its creation and last update against the dump's start and the
+     snapshots (UTC), whether a directory of that name lies elsewhere (another case, a former repository or owner name
+     from `repo_redirect` and `user_redirect`) or is absent, and nothing of its names. Owner and name with those facts
+     are kept beside the results (`forgejo-rows.json`, 0600, fetched as `.local/forgejo-restore/forgejo-rows-<stamp>.json`):
+     names may be private, so they go into no work package. A row whose directory is absent was never created or was
+     removed on the live instance: a finding about it, not about the backup. For LFS objects, release assets and issue attachments the
      comparison goes as far as the downloads above: the sampled rows have their files, sha256 and size equal; files
      without a row are not looked for;
    - one `RECOVERY` line per kind of data, and `RECOVERY database and files of the night (repositories both ways; LFS
@@ -273,7 +290,9 @@ without the comparison is never recorded as a full pass.
    The play fetches the check's results (repository ids, heads and counts, and the state of each `RECOVERY` line) to
    the controller, and step 2 counts only when that file names at least one restored repository and all eight
    `RECOVERY` lines `restored` (`forgejo-restore.py results`, before step 3 or its `NOT RUN` line): a play that exits
-   0 without reaching the VM (an inventory with no host) never ends in a pass.
+   0 without reaching the VM (an inventory with no host) never ends in a pass. After a pass the results file is
+   removed with the inventory; after a failure it stays (`.local/forgejo-restore/results-<stamp>.json`, 0600), so the
+   failed run can be read afterwards.
 
    Branch-table entries behind Git are counted apart: a push between the dump at 00:15 and the snapshots at 00:30 is
    expected to be in Git only.
