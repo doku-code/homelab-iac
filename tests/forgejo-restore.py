@@ -15,7 +15,9 @@ import hashlib
 import importlib.util
 import io
 import json
+import random
 import re
+import string
 import subprocess
 import sys
 import tempfile
@@ -447,13 +449,22 @@ class FakeVM:
                       "/var/lib/gitea/git/repositories/secret-owner/private-repo.wiki.git\n"
                       "/var/lib/gitea/git/repositories/dev/empty-one.git\n")
         self.repos_code = 0
+        # The container as docker inspect reports it, and its log (#819 run 6).
+        self.state, self.stdout_log, self.stderr_log = "running 0 0", "", ""
+        self.counts = [["42", "3", "2"]]
 
     def run(self, argv, input_=None, check=True, timeout=600, env=None):
         self.commands.append(argv)
         self.envs.append(env)
-        out, code = "", 0
-        if argv[:2] == ["docker", "inspect"]:
-            out = "172.30.0.3\n"
+        out, code, err = "", 0, ""
+        if argv[:2] == ["docker", "inspect"] and argv[3].startswith("{{.State"):
+            out = self.state + "\n" if self.state else ""
+            code = 0 if self.state else 1
+        elif argv[:2] == ["docker", "inspect"]:
+            out = "172.30.0.3\n" if not self.state.startswith(("exited", "dead")) else "\n"
+        elif argv[:2] == ["docker", "logs"]:
+            assert argv == ["docker", "logs", "--tail", "200", "forgejo-restore"], argv
+            out, err = self.stdout_log, self.stderr_log
         elif argv[:4] == ["docker", "exec", "forgejo-restore", "forgejo"] and argv[4] == "doctor":
             code = self.doctor
         elif argv[3:7] == ["forgejo", "admin", "user", "create"]:
@@ -466,13 +477,17 @@ class FakeVM:
         elif argv[:4] == ["docker", "exec", "forgejo-restore", "find"]:
             assert argv == restore.host_key_search("forgejo-restore", INVENTORY), argv
             out = self.keys
-        result = type("R", (), {"returncode": code, "stdout": out, "stderr": ""})()
+        result = type("R", (), {"returncode": code, "stdout": out, "stderr": err})()
         if check and code:
             raise RuntimeError(argv)
         return result
 
     def sql(self, container, query):
         assert container == "forgejo-restore-db"
+        if "information_schema.tables" in query:
+            if self.counts is None:
+                raise RuntimeError("psql: exit 2")
+            return self.counts
         if "is_admin" in query:
             return [["1"]]
         if "FROM repository r" in query:
@@ -488,7 +503,8 @@ class FakeVM:
 
     def request(self, restored, path, query=None, accept="application/json", raw=False):
         if path == "/api/healthz":
-            return 200, {}, {}
+            assert self.state.startswith("running"), "asked only while the container runs"
+            return (200, {}, {}) if self.state == "running 0 0" else (None, None, {})
         if path == "/api/v1/version":
             return 200, {"version": "11.0.1"}, {}
         assert restored.user and restored.user.startswith("restore-check-") and restored.password, "authenticated from here on"
@@ -506,14 +522,23 @@ class FakeVM:
         raise AssertionError(path)
 
 
-def checked(vm):
+def checked(vm, env=None, logs=None):
+    """The check against the fake VM. `env`: the environment file's text (None: no file given); `logs`: a dict that
+    receives the kept start log's text and mode, if one was written."""
     saved = (restore.run, restore.sql, restore.Restored.request)
     restore.run, restore.sql = vm.run, vm.sql
     restore.Restored.request = lambda self, *a, **k: vm.request(self, *a, **k)
     inventory = INVENTORY
     try:
         with tempfile.TemporaryDirectory() as work:
-            code, out = quiet(restore.check, inventory, f"{work}/results.json")
+            env_file = None
+            if env is not None:
+                env_file = f"{work}/forgejo.env"
+                Path(env_file).write_text(env)
+            code, out = quiet(restore.check, inventory, f"{work}/results.json", env_file=env_file)
+            kept = Path(work) / "forgejo-start.log"
+            if logs is not None and kept.exists():
+                logs.update(text=kept.read_text(), mode=kept.stat().st_mode & 0o777)
             return code, out, json.loads(Path(f"{work}/results.json").read_text())
     finally:
         restore.run, restore.sql, restore.Restored.request = saved
@@ -825,6 +850,131 @@ def test_files_owner():
         assert chdir == "/", t["name"]
 
 
+def planted(name, length=20):
+    """A synthetic value for the redaction tests, made at run time from a fixed seed: the file holds no literal that
+    the secret scan of the history could take for a key (#819 round 8; a test never needs a scan exception)."""
+    rng = random.Random(f"forgejo-restore {name}")
+    return "".join(rng.choice(string.ascii_letters + string.digits) for _ in range(length))
+
+
+ENV_PASSWORD = planted("environment")
+ENV_FILE = "\n".join([
+    "GITEA_APP_INI=/var/lib/gitea/custom/conf/app.ini",
+    "FORGEJO__database__" + "PASSWD=" + ENV_PASSWORD,
+    "FORGEJO__database__HOST=forgejo-restore-db:5432",
+    "FORGEJO__server__DISABLE_SSH=true",
+    "FORGEJO__log__MODE=console",
+]) + "\n"
+
+
+def test_start_failure():
+    """#819 run 6: a Forgejo that never answers its health check explains itself: the container's state (exit code,
+    restarts), the wait ended as soon as it has exited, the tail of its log kept beside the results, redacted and
+    bounded, never printed; the RECOVERY lines say what was observed: the dump restored in PostgreSQL, the rest NOT
+    shown."""
+    # Every planted value is made here (planted): each shorter than the opaque-run rule, so only its own rule removes it.
+    in_url, keyed, bearer, colon_keyed = (planted(name) for name in ("url", "keyed", "bearer", "colon"))
+    jwt_head = base64.urlsafe_b64encode(json.dumps({"alg": "HS256"}).encode()).decode().rstrip("=")
+    jwt = jwt_head + "." + planted("jwt body", 40)
+    opaque = planted("opaque", 40)
+    secret_lines = [
+        "\x1b[32m2026/12/24 cmd/web.go:242 Starting Forgejo on PID: 7\x1b[0m",
+        "connecting to forgejo-restore-db:5432 as forgejo with " + ENV_PASSWORD,
+        "dial postgres://forgejo:" + in_url + "@pg.example:5432/forgejo failed",
+        "SECRET_KEY = " + keyed,
+        "Authorization: Bearer " + bearer,
+        "INTERNAL_TOKEN=" + jwt,
+        "an opaque run " + opaque + " in a line",
+        "PASS" + "WD: " + colon_keyed,
+        "a long line " + "y " * 400,
+    ]
+    filler = [f"routine line {n}" for n in range(300)]
+    leaks = (ENV_PASSWORD, in_url, keyed, bearer, jwt_head, jwt.split(".")[1], opaque, colon_keyed, "forgejo-restore-db:5432", "\x1b")
+    assert len(set(leaks)) == len(leaks) and all(len(v) < 32 for v in (ENV_PASSWORD, in_url, keyed, bearer, jwt_head, colon_keyed))
+    saved_time, saved_seconds = restore.time, restore.START_SECONDS
+
+    class NoSleep:
+        time = staticmethod(saved_time.time)
+
+        @staticmethod
+        def sleep(seconds):
+            raise AssertionError("an exited container ends the wait at once")
+    restore.time = NoSleep
+    try:
+        vm = FakeVM()
+        vm.state = "exited 1 0"
+        vm.stdout_log = "\n".join(filler + secret_lines) + "\n"
+        vm.stderr_log = "panic: could not ping database\n"
+        logs = {}
+        code, out, results = checked(vm, env=ENV_FILE, logs=logs)
+    finally:
+        restore.time = saved_time
+    assert code == 1, out
+    assert "FAIL started: healthz None (night 2026-12-21); the container exited, exit code 1, 0 restarts" in out, out
+    assert "PASS database restored from the dump into PostgreSQL: 42 tables, 3 accounts, 2 repositories" in out, out
+    assert "RECOVERY database (dump): restored in PostgreSQL; NOT shown that Forgejo reads it (Forgejo did not start)" in out, out
+    assert "RECOVERY repositories (Git): NOT shown (Forgejo did not start)" in out and "FAILED" not in out, out
+    assert results["recovery"]["LFS objects"] == "NOT shown (Forgejo did not start)" and results["repositories"] == []
+    assert not any(c[:2] == ["docker", "exec"] for c in vm.commands), "nothing asked of a Forgejo that is not there"
+    # the kept log: beside the results, 0600, the tail only, redacted, bounded; nothing of it printed
+    text = logs["text"]
+    assert logs["mode"] == 0o600 and "NOTE the container's log:" in out and "routine line 299" not in out, out
+    assert "routine line 299" in text and "routine line 0\n" not in text and "panic: could not ping database" in text
+    assert "Starting Forgejo on PID: 7" in text and "--- its standard error ---" in text and "[32m" not in text and "[0m" not in text
+    for leak in leaks:
+        assert leak not in text, (leak, text)
+    assert "postgres://[redacted]@pg.example" in text and "SECRET_KEY = [redacted]" in text and "PASSWD: [redacted]" in text
+    assert "[env value]" in text and "Bearer [redacted]" in text
+    assert len(text.splitlines()) <= restore.START_LOG_LINES and len(text.encode()) <= restore.START_LOG_BYTES
+    assert all(len(line) <= restore.START_LOG_WIDTH + len(" [cut]") for line in text.splitlines())
+    assert any(line.endswith(" [cut]") for line in text.splitlines())
+    # bounded in bytes too: wide lines keep only what fits
+    assert len(restore.redacted("\n".join("w " * 149 for _ in range(200)), set()).encode()) <= restore.START_LOG_BYTES
+    # A container that runs and never answers: the whole bound waited (here none), its state named, the log kept.
+    restore.START_SECONDS = 0
+    try:
+        vm = FakeVM()
+        vm.state = "running 0 3"
+        vm.stdout_log = "still starting\n"
+        logs = {}
+        code, out, _ = checked(vm, env=ENV_FILE, logs=logs)
+        assert code == 1 and "FAIL started: healthz None (night 2026-12-21); the container running, 3 restarts" in out, out
+        assert logs["text"].count("still starting") == 1
+        # Without a readable environment file nothing is kept: its values could not be removed.
+        vm = FakeVM()
+        vm.state = "exited 2 0"
+        logs = {}
+        code, out, _ = checked(vm, env=None, logs=logs)
+        assert code == 1 and "the container's log is not kept" in out and not logs, out
+        assert not any(c[:2] == ["docker", "logs"] for c in vm.commands)
+        # A container already removed; a database PostgreSQL cannot answer for: FAIL, the dump's line FAILED.
+        vm = FakeVM()
+        vm.state = ""
+        vm.counts = None
+        code, out, _ = checked(vm, env=ENV_FILE, logs={})
+        assert "the container missing" in out and "FAIL database restored from the dump into PostgreSQL: not readable" in out, out
+        assert "RECOVERY database (dump): FAILED" in out, out
+    finally:
+        restore.START_SECONDS = saved_seconds
+    # Forgejo started on a database without accounts: the dump's line FAILS on its own, Forgejo's lines still run.
+    vm = FakeVM()
+    vm.counts = [["42", "0", "0"]]
+    code, out, _ = checked(vm)
+    assert code == 1 and "FAIL database restored from the dump into PostgreSQL: 42 tables, 0 accounts" in out, out
+    assert "RECOVERY database (dump): FAILED" in out and "PASS started" in out, out
+    # The playbook gives the check the environment file and fetches the kept log beside the results, never failing
+    # when there is none.
+    block = yaml.safe_load((ROOT / "ansible/playbooks/restore-exercise-forgejo.yml").read_text())[0]["tasks"][0]["block"]
+    run_check = next(t for t in block if t["name"] == "Check the restored Forgejo")["ansible.builtin.command"]["argv"]
+    assert run_check[-1] == "{{ forgejo_restore_root }}/forgejo.env" and len(run_check) == 6, run_check
+    fetch = next(t for t in block if t["name"].startswith("Fetch the log of a Forgejo"))["ansible.builtin.fetch"]
+    assert fetch["src"] == "{{ forgejo_restore_root }}/check/forgejo-start.log" and fetch["fail_on_missing"] is False
+    assert fetch["flat"] is True and "forgejo_restore_results | regex_replace('/results-([0-9TZ]+)\\.json$', '/forgejo-start-\\1.log')" in fetch["dest"]
+    names = [t["name"] for t in block]
+    assert names.index("Check the restored Forgejo") < names.index(next(n for n in names if n.startswith("Fetch the log"))) \
+        < names.index("Require every check to pass"), "fetched before the failure stops the block"
+
+
 def test_results():
     """#819 review M2: step 2 counts only when the results fetched from the VM name the restored repositories and
     carry every RECOVERY line restored; a missing, empty, stale or failed results file is refused."""
@@ -946,6 +1096,7 @@ def main():
     test_text()
     test_compare()
     test_check()
+    test_start_failure()
     test_results()
     test_files_owner()
     test_app_ini()

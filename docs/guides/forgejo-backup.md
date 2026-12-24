@@ -225,7 +225,18 @@ without the comparison is never recorded as a full pass.
      queues, indexers and storage at the throwaway stack, and turn off mail, cron, mirrors, Actions and SSH.
    - The overrides are written into the clone's `app.ini` only.
 3. **The check, on the VM**:
-   - started (healthz) and `forgejo doctor check`;
+   - the database restored from the dump, read in PostgreSQL before Forgejo is asked anything (tables, accounts,
+     repositories): a fact of its own (#819, sixth run);
+   - started (healthz) and `forgejo doctor check`. The health check is waited for (at most 15 minutes) only while the
+     container runs: an exited container ends the wait at once. When Forgejo does not answer, the line names the
+     container's state, its exit code and its restarts, and the check keeps the tail of its log beside the results
+     (`forgejo-start.log`, mode 0600), fetched to the workstation as `.local/forgejo-restore/forgejo-start-<stamp>.log`
+     and printed nowhere. Before it is written, the values of Forgejo's environment file (3 characters or more, `true`
+     and `false` excepted), credentials in URLs, Basic, Bearer and token values, the value of any key naming a
+     password, secret, token, JWT, credential or key, and every opaque run of 32 letters and digits or more are
+     replaced; then it is cut to its last 200 lines, 300 characters each, 32 KiB in all. Without a readable environment
+     file nothing is kept. The `RECOVERY` lines then say what was observed: `database (dump)` is `restored in
+     PostgreSQL; NOT shown that Forgejo reads it`, every other kind `NOT shown (Forgejo did not start)`;
    - an active local administrator restored;
    - a throwaway local account signs in (the restored password hashing and secrets work);
    - every repository of the database answers with its default branch's head and commit count, read from Git;
