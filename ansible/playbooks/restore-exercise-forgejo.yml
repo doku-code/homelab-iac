@@ -119,6 +119,9 @@
         # are the app's (uid 568, group 0). The NAS squashes uid and gid 0 (no user mapped), so root here is nobody to it,
         # and group 0 opens nothing: the data clone (0755) is listed as root, the repositories' clone as the files' owner,
         # as Forgejo will read it; only the owner itself or an ACL entry of the copy lets it in.
+        # Every command run as the files' owner starts in `/` (chdir): the task's default working directory is the
+        # connecting account's home, closed to that owner, and find fails returning to it (#819 run 4), which would
+        # read as the clone refusing entry.
         - name: Read the files' owner (the entries below both clones' roots, all alike, not root's, the dump clone's)
           ansible.builtin.shell: |
             set -euo pipefail
@@ -138,7 +141,7 @@
             test -n "$repos" || { echo "the repositories' clone holds nothing" >&2; exit 1; }
             test "$repos" = "$data" || { echo "the repositories' files belong to $(listed "$repos"), the data clone's to $data" >&2; exit 1; }
             echo "$data"
-          args: {executable: /bin/bash}
+          args: {executable: /bin/bash, chdir: /}
           register: forgejo_restore_owner
           changed_when: false
 
@@ -153,6 +156,7 @@
             argv: [setpriv, "--reuid={{ forgejo_restore_owner.stdout.split(':')[0] }}", "--regid={{ forgejo_restore_owner.stdout.split(':')[1] }}",
                    --clear-groups, --, python3, "{{ forgejo_restore_root }}/check/forgejo-restore.py", app-ini,
                    "{{ forgejo_restore_root }}/check/inventory.json", "{{ forgejo_restore_root }}/nfs"]
+            chdir: /
           register: forgejo_restore_app_ini
           changed_when: false
 

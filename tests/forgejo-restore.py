@@ -726,7 +726,10 @@ OWNER_STUBS = {
 case "$1" in
   */nfs/data) [ -n "${FAKE_DATA_DENIED:-}" ] && { echo "find: '$1': Permission denied" >&2; exit 1; }; printf '%s' "$FAKE_DATA" ;;
   */nfs/repos) if [ -z "${FAKE_AS:-}" ] || [ -n "${FAKE_DENIED:-}" ]; then echo "find: '$1': Permission denied" >&2; exit 1; fi
-               printf '%s' "$FAKE_REPOS" ;;
+               printf '%s' "$FAKE_REPOS"
+               # GNU find returns to its initial working directory at the end: as the files' owner only / is open
+               # (#819 run 4: the connecting account's home was not), so it lists, then fails.
+               case "$(pwd -P)" in /) ;; *) echo "find: Failed to restore initial working directory: $(pwd -P): Permission denied" >&2; exit 1;; esac ;;
   *) exit 2 ;;
 esac
 [ "$*" = "$1 -mindepth 1 -maxdepth 1 -printf %U:%G\\n" ] || { echo "find: unexpected $*" >&2; exit 2; }
@@ -758,12 +761,15 @@ def test_files_owner():
             (tmp / "bin" / name).chmod(0o755)
         live = "568:0\n"
 
-        def run(**env):
-            return subprocess.run(["/bin/bash", "-c", script], capture_output=True, text=True, timeout=30,
+        def run(cwd=task["args"]["chdir"], **env):
+            return subprocess.run(["/bin/bash", "-c", script], capture_output=True, text=True, timeout=30, cwd=cwd,
                                   env={"PATH": f"{tmp / 'bin'}:/usr/bin:/bin", "FAKE_DATA": live, "FAKE_REPOS": live, **env})
 
         done = run()
         assert done.returncode == 0 and done.stdout == "568:0\n", done
+        # #819 run 4: from a working directory the owner cannot enter, find's own failure reads as a refusal.
+        done = run(cwd=tmp)
+        assert done.returncode == 1 and "Failed to restore initial working directory" in done.stderr, done
         for env, message in (({"FAKE_DATA": "0:0\n"}, "the copies belong to root (0:0)"),
                              ({"FAKE_DATA": "0:568\n", "FAKE_REPOS": "0:568\n"}, "the copies belong to root (0:568)"),
                              ({"FAKE_DATA": "568:0\n0:0\n"}, "belong to several owners: 0:0 568:0"),
@@ -776,6 +782,13 @@ def test_files_owner():
                              ({"FAKE_DENIED": "1"}, "the files' owner (568:0) cannot enter the repositories' clone (its root: 0:0, mode 770)")):
             done = run(**env)
             assert done.returncode == 1 and message in done.stderr and not done.stdout, (env, done)
+    # Every task that runs a command as the files' owner starts in / (the step above and app.ini's search, #819 run 4).
+    as_owner = [t for t in plays[0]["tasks"][0]["block"] if "setpriv" in json.dumps(
+        {k: v for k, v in t.items() if k in ("ansible.builtin.shell", "ansible.builtin.command")})]
+    assert [t["name"].split(" (")[0] for t in as_owner] == ["Read the files' owner", "Find app.ini in the data copy, as the files' owner"], as_owner
+    for t in as_owner:
+        chdir = t.get("args", {}).get("chdir") if "ansible.builtin.shell" in t else t["ansible.builtin.command"].get("chdir")
+        assert chdir == "/", t["name"]
 
 
 def test_results():

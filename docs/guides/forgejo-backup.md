@@ -212,7 +212,9 @@ without the comparison is never recorded as a full pass.
    - The repositories' clone is listed as that owner, as Forgejo reads it. The shares map no user, so the NAS squashes
      uid and gid 0: root on the VM is nobody to it, and group 0 opens nothing. Only an ACL entry of the copy for uid
      568 opens the root-owned 0770 root. Without one, the exercise stops with "the files' owner … cannot enter the
-     repositories' clone", before Forgejo starts. Nothing on the replicas is changed for it.
+     repositories' clone", before Forgejo starts. Nothing on the replicas is changed for it. Every command run as
+     that owner starts in `/`: the task's default working directory, the connecting account's home, is closed to it,
+     and `find` failing to return there read as a refusal in the fourth run.
    - Forgejo starts from the clones as the files' owner. Environment overrides point the database, cache, sessions,
      queues, indexers and storage at the throwaway stack, and turn off mail, cron, mirrors, Actions and SSH.
    - The overrides are written into the clone's `app.ini` only.
