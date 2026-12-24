@@ -7,6 +7,8 @@ unexport AFTER STALLED_SEEN
 # ?= would then keep that.
 FORGEJO_RESTORE_COMPARE ?= yes
 unexport FORGEJO_RESTORE_DATE FORGEJO_RESTORE_COMPARE
+# Every plan digest likewise (#827): it reaches a recipe only through PLAN_SHA256_OF, checked first.
+unexport $(filter %PLAN_SHA256,$(.VARIABLES))
 # `make` without a target only lists the entrypoints: setup-controller recreates .venv (--clear) and must be asked for.
 .DEFAULT_GOAL := help
 
@@ -57,6 +59,33 @@ endef
 # *.tf.json, the provider's endpoint var.proxmox_endpoint, no cluster address in the root's *.tf files); a host name,
 # a value it cannot read or any failure is a refusal. It cannot see what a secrets wrapper adds inside the recipe.
 # The tfstate-*, runner-* and windmill targets (services/windmill/targets.mk) refuse outright after it.
+# Plan digests the operator pastes (#827, review G1). Checked in Make, on the raw text ($(value), so a command-line
+# value is never expanded either): only 64 lower-case hexadecimal digits pass. GNU Make expands a whole recipe before
+# its first line runs, so the check is a shell line that names the variable, never its value, and stays in the
+# recipe's order (approvals first); the value reaches the shell only through PLAN_SHA256_OF, empty unless valid,
+# and never through the environment (unexported at the top).
+#   $(call PLAN_SHA256_REQUIRED,VAR)    refuses unless VAR is a digest
+#   $(call PLAN_SHA256_OF,VAR)          VAR's digest, or nothing
+HEX_DIGITS := 0 1 2 3 4 5 6 7 8 9 a b c d e f
+_hex_strip = $(if $(2),$(call _hex_strip,$(subst $(firstword $(2)),,$(1)),$(wordlist 2,16,$(2))),$(1))
+_hex_split = $(if $(2),$(call _hex_split,$(subst $(firstword $(2)),$(firstword $(2)) ,$(1)),$(wordlist 2,16,$(2))),$(1))
+IS_SHA256 = $(and $(filter 1,$(words $(1))),$(if $(call _hex_strip,$(1),$(HEX_DIGITS)),,yes),$(filter 64,$(words $(call _hex_split,$(1),$(HEX_DIGITS)))))
+PLAN_SHA256_OF = $(if $(call IS_SHA256,$(value $(1))),$(value $(1)))
+PLAN_SHA256_REQUIRED = @$(if $(call IS_SHA256,$(value $(1))),true,{ echo "Set $(1) to the 64 lower-case hexadecimal digits printed by the plan" >&2; exit 1; })
+
+# The address of each node of the cluster doku-lab, for the hostkey targets (#827, review G2): one map, the same as
+# ansible/inventories/proxmox-hosts.yml (tests/mgmt-control.py compares them). A guest on a node the map lacks is
+# refused, and every row is read before the first host key is pinned, so nothing is called with an unknown address.
+PVE_NODE_ADDRESSES := {"pve-management":"192.168.0.10","pve-core":"192.168.0.11","pve-infra":"192.168.0.12","pve-compute":"192.168.0.14","pve-lab":"192.168.0.16"}
+# $(call PIN_GUEST_HOSTKEYS,<root directory>,<jq path of the hosts>)
+# Every root emits its group, its hosts an object, empty without guests: a missing group is a wrong path, refused.
+define PIN_GUEST_HOSTKEYS
+	@set -euo pipefail; \
+	rows="$$($(TOFU) -chdir=$(1) output -json ansible_inventory | \
+	  jq -r --argjson pve '$(PVE_NODE_ADDRESSES)' '($(2) // error("$(2): no such group in the output")) | to_entries[] | "\($$pve[.value.proxmox_node | tostring] // error("\(.key): unknown Proxmox node \(.value.proxmox_node | tostring)")) \(.value.vm_id) \(.value.ansible_host)"')"; \
+	if [ -n "$$rows" ]; then printf '%s\n' "$$rows" | while read -r node vmid ip; do scripts/pin-guest-hostkey.sh "$$node" "$$vmid" "$$ip"; done; fi
+endef
+
 define LEGACY_ENDPOINT_GUARD
 	@python3 -I scripts/legacy-endpoint-guard.py "$(1)"
 endef
@@ -261,8 +290,8 @@ stage-a-plan:
 stage-a-apply:
 	$(call LEGACY_ENDPOINT_GUARD,$(STAGE_A_DIR))
 	@test "$(STAGE_A_APPLY_APPROVED)" = yes || (echo "Explicit exact-plan approval required"; exit 1)
-	@test -n "$(STAGE_A_PLAN_SHA256)" || (echo "Supply the reviewed plan SHA256"; exit 1)
-	@printf '%s  %s\n' '$(STAGE_A_PLAN_SHA256)' '$(STAGE_A_DIR)/stage-a.tfplan' | shasum -a 256 -c
+	$(call PLAN_SHA256_REQUIRED,STAGE_A_PLAN_SHA256)
+	@printf '%s  %s\n' '$(call PLAN_SHA256_OF,STAGE_A_PLAN_SHA256)' '$(STAGE_A_DIR)/stage-a.tfplan' | shasum -a 256 -c
 	@$(STAGE_A_INPUTS) apply
 	rm -f "$(STAGE_A_DIR)/stage-a.tfplan"
 
@@ -616,9 +645,9 @@ mgmt-plan:
 # Mutates pve-management: only with explicit approval of the exact saved plan.
 mgmt-apply:
 	@test "$(MGMT_APPLY_APPROVED)" = yes || (echo "Explicit approval of the exact saved plan required: MGMT_APPLY_APPROVED=yes" >&2; exit 1)
-	@test -n "$(MGMT_PLAN_SHA256)" || (echo "Supply MGMT_PLAN_SHA256 as printed by make mgmt-plan" >&2; exit 1)
+	$(call PLAN_SHA256_REQUIRED,MGMT_PLAN_SHA256)
 	$(MGMT_REQUIRE_SOURCE)
-	@printf '%s  %s\n' '$(MGMT_PLAN_SHA256)' '$(MGMT_DIR)/$(MGMT_PLAN)' | shasum -a 256 -c
+	@printf '%s  %s\n' '$(call PLAN_SHA256_OF,MGMT_PLAN_SHA256)' '$(MGMT_DIR)/$(MGMT_PLAN)' | shasum -a 256 -c
 	$(call MGMT_RUN,$(TOFU) -chdir=$(MGMT_DIR) apply -input=false $(MGMT_PLAN))
 	@mv -f "$(MGMT_DIR)/$(MGMT_PLAN)" "$(MGMT_DIR)/mgmt.applied.tfplan"
 	@echo "State updated locally: $(MGMT_DIR)/terraform.tfstate (this workstation only, never in Git)"
@@ -766,9 +795,9 @@ deploy-runner-plan:
 # Mutates the doku-lab cluster (deploy-runner-01 on pve-core): only with explicit approval of the exact saved plan.
 deploy-runner-apply:
 	@test "$(DEPLOY_RUNNER_APPLY_APPROVED)" = yes || (echo "Explicit approval of the exact saved plan required: DEPLOY_RUNNER_APPLY_APPROVED=yes" >&2; exit 1)
-	@test -n "$(DEPLOY_RUNNER_PLAN_SHA256)" || (echo "Supply DEPLOY_RUNNER_PLAN_SHA256 as printed by make deploy-runner-plan" >&2; exit 1)
+	$(call PLAN_SHA256_REQUIRED,DEPLOY_RUNNER_PLAN_SHA256)
 	$(MGMT_REQUIRE_SOURCE)
-	@printf '%s  %s\n' '$(DEPLOY_RUNNER_PLAN_SHA256)' '$(DEPLOY_RUNNER_DIR)/$(DEPLOY_RUNNER_PLAN)' | shasum -a 256 -c
+	@printf '%s  %s\n' '$(call PLAN_SHA256_OF,DEPLOY_RUNNER_PLAN_SHA256)' '$(DEPLOY_RUNNER_DIR)/$(DEPLOY_RUNNER_PLAN)' | shasum -a 256 -c
 	$(call MGMT_RUN,$(TOFU) -chdir=$(DEPLOY_RUNNER_DIR) apply -input=false $(DEPLOY_RUNNER_PLAN))
 	@mv -f "$(DEPLOY_RUNNER_DIR)/$(DEPLOY_RUNNER_PLAN)" "$(DEPLOY_RUNNER_DIR)/deploy-runner.applied.tfplan"
 	@echo "State updated locally: $(DEPLOY_RUNNER_DIR)/terraform.tfstate (this workstation only, never in Git)"
@@ -825,19 +854,16 @@ ci-runner-plan:
 # Mutates the doku-lab cluster (ci-runner-01): only with explicit approval of the exact saved plan.
 ci-runner-apply:
 	@test "$(CI_RUNNER_APPLY_APPROVED)" = yes || (echo "Explicit approval of the exact saved plan required: CI_RUNNER_APPLY_APPROVED=yes" >&2; exit 1)
-	@test -n "$(CI_RUNNER_PLAN_SHA256)" || (echo "Supply CI_RUNNER_PLAN_SHA256 as printed by make ci-runner-plan" >&2; exit 1)
+	$(call PLAN_SHA256_REQUIRED,CI_RUNNER_PLAN_SHA256)
 	$(MGMT_REQUIRE_SOURCE)
-	@printf '%s  %s\n' '$(CI_RUNNER_PLAN_SHA256)' '$(CI_RUNNER_DIR)/$(CI_RUNNER_PLAN)' | shasum -a 256 -c
+	@printf '%s  %s\n' '$(call PLAN_SHA256_OF,CI_RUNNER_PLAN_SHA256)' '$(CI_RUNNER_DIR)/$(CI_RUNNER_PLAN)' | shasum -a 256 -c
 	$(call MGMT_RUN,$(TOFU) -chdir=$(CI_RUNNER_DIR) apply -input=false $(CI_RUNNER_PLAN))
 	@mv -f "$(CI_RUNNER_DIR)/$(CI_RUNNER_PLAN)" "$(CI_RUNNER_DIR)/ci-runner.applied.tfplan"
 	@chmod 0600 "$(CI_RUNNER_DIR)/terraform.tfstate"
 	@echo "State updated locally: $(CI_RUNNER_DIR)/terraform.tfstate (this workstation only, never in Git)"
 
 ci-runner-hostkeys:
-	@set -euo pipefail; \
-	$(TOFU) -chdir=$(CI_RUNNER_DIR) output -json ansible_inventory | \
-	jq -r '{"pve-management":"192.168.0.10","pve-core":"192.168.0.11","pve-compute":"192.168.0.14","pve-infra":"192.168.0.12","pve-lab":"192.168.0.16"} as $$pve | .all.children.ci_runner.hosts | to_entries[] | "\($$pve[.value.proxmox_node]) \(.value.vm_id) \(.value.ansible_host)"' | \
-	while read -r node vmid ip; do scripts/pin-guest-hostkey.sh "$$node" "$$vmid" "$$ip"; done
+	$(call PIN_GUEST_HOSTKEYS,$(CI_RUNNER_DIR),.all.children.ci_runner.hosts)
 
 # Registrations and registry login come from the environment only. Run it only while Forgejo shows the runner idle:
 # a restart gives running jobs 10 minutes (the first configure after TASK-078: none, the old unit cancels them).
@@ -973,19 +999,16 @@ ci-runner-pool-plan:
 # Mutates the doku-lab cluster (the pool runners): only with explicit approval of the exact saved plan.
 ci-runner-pool-apply:
 	@test "$(CI_RUNNER_POOL_APPLY_APPROVED)" = yes || (echo "Explicit approval of the exact saved plan required: CI_RUNNER_POOL_APPLY_APPROVED=yes" >&2; exit 1)
-	@test -n "$(CI_RUNNER_POOL_PLAN_SHA256)" || (echo "Supply CI_RUNNER_POOL_PLAN_SHA256 as printed by make ci-runner-pool-plan" >&2; exit 1)
+	$(call PLAN_SHA256_REQUIRED,CI_RUNNER_POOL_PLAN_SHA256)
 	$(MGMT_REQUIRE_SOURCE)
-	@printf '%s  %s\n' '$(CI_RUNNER_POOL_PLAN_SHA256)' '$(CI_RUNNER_POOL_DIR)/$(CI_RUNNER_POOL_PLAN)' | shasum -a 256 -c
+	@printf '%s  %s\n' '$(call PLAN_SHA256_OF,CI_RUNNER_POOL_PLAN_SHA256)' '$(CI_RUNNER_POOL_DIR)/$(CI_RUNNER_POOL_PLAN)' | shasum -a 256 -c
 	$(call MGMT_RUN,$(TOFU) -chdir=$(CI_RUNNER_POOL_DIR) apply -input=false $(CI_RUNNER_POOL_PLAN))
 	@mv -f "$(CI_RUNNER_POOL_DIR)/$(CI_RUNNER_POOL_PLAN)" "$(CI_RUNNER_POOL_DIR)/ci-runner-pool.applied.tfplan"
 	@chmod 0600 "$(CI_RUNNER_POOL_DIR)/terraform.tfstate"
 	@echo "State updated locally: $(CI_RUNNER_POOL_DIR)/terraform.tfstate (this workstation only, never in Git)"
 
 ci-runner-pool-hostkeys:
-	@set -euo pipefail; \
-	$(TOFU) -chdir=$(CI_RUNNER_POOL_DIR) output -json ansible_inventory | \
-	jq -r '{"pve-management":"192.168.0.10","pve-core":"192.168.0.11","pve-compute":"192.168.0.14","pve-infra":"192.168.0.12","pve-lab":"192.168.0.16"} as $$pve | .all.children.ci_runner.hosts | to_entries[] | "\($$pve[.value.proxmox_node]) \(.value.vm_id) \(.value.ansible_host)"' | \
-	while read -r node vmid ip; do scripts/pin-guest-hostkey.sh "$$node" "$$vmid" "$$ip"; done
+	$(call PIN_GUEST_HOSTKEYS,$(CI_RUNNER_POOL_DIR),.all.children.ci_runner.hosts)
 
 # Registrations and registry login come from the environment only; run it while Forgejo shows the pool runners idle.
 #   scripts/secrets.py run /forgejo-runner/registry /forgejo-runner/ci-runner-02 -- make ci-runner-pool-configure CI_RUNNER_POOL_CONFIGURE_APPROVED=yes
@@ -1054,19 +1077,16 @@ validation-guest-plan:
 # Mutates the doku-lab cluster (validation-01 on pve-compute): only with explicit approval of the exact saved plan.
 validation-guest-apply:
 	@test "$(VALIDATION_GUEST_APPLY_APPROVED)" = yes || (echo "Explicit approval of the exact saved plan required: VALIDATION_GUEST_APPLY_APPROVED=yes" >&2; exit 1)
-	@test -n "$(VALIDATION_GUEST_PLAN_SHA256)" || (echo "Supply VALIDATION_GUEST_PLAN_SHA256 as printed by make validation-guest-plan" >&2; exit 1)
+	$(call PLAN_SHA256_REQUIRED,VALIDATION_GUEST_PLAN_SHA256)
 	$(MGMT_REQUIRE_SOURCE)
-	@printf '%s  %s\n' '$(VALIDATION_GUEST_PLAN_SHA256)' '$(VALIDATION_GUEST_DIR)/$(VALIDATION_GUEST_PLAN)' | shasum -a 256 -c
+	@printf '%s  %s\n' '$(call PLAN_SHA256_OF,VALIDATION_GUEST_PLAN_SHA256)' '$(VALIDATION_GUEST_DIR)/$(VALIDATION_GUEST_PLAN)' | shasum -a 256 -c
 	$(call MGMT_RUN,$(TOFU) -chdir=$(VALIDATION_GUEST_DIR) apply -input=false $(VALIDATION_GUEST_PLAN))
 	@mv -f "$(VALIDATION_GUEST_DIR)/$(VALIDATION_GUEST_PLAN)" "$(VALIDATION_GUEST_DIR)/validation-guest.applied.tfplan"
 	@chmod 0600 "$(VALIDATION_GUEST_DIR)/terraform.tfstate"
 	@echo "State updated locally: $(VALIDATION_GUEST_DIR)/terraform.tfstate (this workstation only, never in Git)"
 
 validation-guest-hostkeys:
-	@set -euo pipefail; \
-	$(TOFU) -chdir=$(VALIDATION_GUEST_DIR) output -json ansible_inventory | \
-	jq -r '.all.children.validation_guest.hosts | to_entries[] | select(.value.proxmox_node == "pve-compute") | "192.168.0.14 \(.value.vm_id) \(.value.ansible_host)"' | \
-	while read -r node vmid ip; do scripts/pin-guest-hostkey.sh "$$node" "$$vmid" "$$ip"; done
+	$(call PIN_GUEST_HOSTKEYS,$(VALIDATION_GUEST_DIR),.all.children.validation_guest.hosts)
 
 # No secret: the driving account's public key file (the lead keeps the private half in .local/). VALIDATION_GUEST_ANSIBLE_ARGS
 # adds arguments to ansible-playbook, e.g. --check (a dry run). Do not run it while a gate runs on the guest (the provider
@@ -1137,19 +1157,16 @@ agent-compute-plan:
 # Mutates the doku-lab cluster (agent-compute-01 on pve-compute): only with explicit approval of the exact saved plan.
 agent-compute-apply:
 	@test "$(AGENT_COMPUTE_APPLY_APPROVED)" = yes || (echo "Explicit approval of the exact saved plan required: AGENT_COMPUTE_APPLY_APPROVED=yes" >&2; exit 1)
-	@test -n "$(AGENT_COMPUTE_PLAN_SHA256)" || (echo "Supply AGENT_COMPUTE_PLAN_SHA256 as printed by make agent-compute-plan" >&2; exit 1)
+	$(call PLAN_SHA256_REQUIRED,AGENT_COMPUTE_PLAN_SHA256)
 	$(MGMT_REQUIRE_SOURCE)
-	@printf '%s  %s\n' '$(AGENT_COMPUTE_PLAN_SHA256)' '$(AGENT_COMPUTE_DIR)/$(AGENT_COMPUTE_PLAN)' | shasum -a 256 -c
+	@printf '%s  %s\n' '$(call PLAN_SHA256_OF,AGENT_COMPUTE_PLAN_SHA256)' '$(AGENT_COMPUTE_DIR)/$(AGENT_COMPUTE_PLAN)' | shasum -a 256 -c
 	$(call MGMT_RUN,$(TOFU) -chdir=$(AGENT_COMPUTE_DIR) apply -input=false $(AGENT_COMPUTE_PLAN))
 	@mv -f "$(AGENT_COMPUTE_DIR)/$(AGENT_COMPUTE_PLAN)" "$(AGENT_COMPUTE_DIR)/agent-compute.applied.tfplan"
 	@chmod 0600 "$(AGENT_COMPUTE_DIR)/terraform.tfstate"
 	@echo "State updated locally: $(AGENT_COMPUTE_DIR)/terraform.tfstate (this workstation only, never in Git; it moves with the migration, docs/guides/agent-compute.md)"
 
 agent-compute-hostkeys:
-	@set -euo pipefail; \
-	$(TOFU) -chdir=$(AGENT_COMPUTE_DIR) output -json ansible_inventory | \
-	jq -r '.all.children.agent_compute.hosts | to_entries[] | select(.value.proxmox_node == "pve-compute") | "192.168.0.14 \(.value.vm_id) \(.value.ansible_host)"' | \
-	while read -r node vmid ip; do scripts/pin-guest-hostkey.sh "$$node" "$$vmid" "$$ip"; done
+	$(call PIN_GUEST_HOSTKEYS,$(AGENT_COMPUTE_DIR),.all.children.agent_compute.hosts)
 
 # No secret: the play installs packages and pinned tools, creates the accounts and the layout. AGENT_COMPUTE_ANSIBLE_ARGS
 # adds arguments to ansible-playbook, e.g. --check (a dry run) or --tags layout.
@@ -1217,6 +1234,7 @@ penpot-session-validate:
 # ─────────────────────────────────────────────
 KIOSK_DIR := terraform/stacks/kiosk
 KIOSK_PLAN := kiosk.tfplan
+# pve-lab's address for the kiosk mapping targets below; kiosk-hostkeys takes the node from PVE_NODE_ADDRESSES (#827).
 KIOSK_HOST ?= 192.168.0.16
 # The adapter's function 0 and its HDMI audio function, each by its full address, as two mappings (kiosk-display,
 # kiosk-display-audio): a path without a function would pass every function of slot 64:00, the PSP and the USB4
@@ -1254,19 +1272,16 @@ kiosk-plan:
 # Mutates the doku-lab cluster (infra-kiosk-01 on pve-lab): only with explicit approval of the exact saved plan.
 kiosk-apply:
 	@test "$(KIOSK_APPLY_APPROVED)" = yes || (echo "Explicit approval of the exact saved plan required: KIOSK_APPLY_APPROVED=yes" >&2; exit 1)
-	@test -n "$(KIOSK_PLAN_SHA256)" || (echo "Supply KIOSK_PLAN_SHA256 as printed by make kiosk-plan" >&2; exit 1)
+	$(call PLAN_SHA256_REQUIRED,KIOSK_PLAN_SHA256)
 	$(MGMT_REQUIRE_SOURCE)
-	@printf '%s  %s\n' '$(KIOSK_PLAN_SHA256)' '$(KIOSK_DIR)/$(KIOSK_PLAN)' | shasum -a 256 -c
+	@printf '%s  %s\n' '$(call PLAN_SHA256_OF,KIOSK_PLAN_SHA256)' '$(KIOSK_DIR)/$(KIOSK_PLAN)' | shasum -a 256 -c
 	$(call MGMT_RUN,$(TOFU) -chdir=$(KIOSK_DIR) apply -input=false $(KIOSK_PLAN))
 	@mv -f "$(KIOSK_DIR)/$(KIOSK_PLAN)" "$(KIOSK_DIR)/kiosk.applied.tfplan"
 	@chmod 0600 "$(KIOSK_DIR)/terraform.tfstate"
 	@echo "State updated locally: $(KIOSK_DIR)/terraform.tfstate (this workstation only, never in Git)"
 
 kiosk-hostkeys:
-	@set -euo pipefail; \
-	$(TOFU) -chdir=$(KIOSK_DIR) output -json ansible_inventory | \
-	jq -r '.all.children.kiosk.hosts | to_entries[] | select(.value.proxmox_node == "pve-lab") | "$(KIOSK_HOST) \(.value.vm_id) \(.value.ansible_host)"' | \
-	while read -r node vmid ip; do scripts/pin-guest-hostkey.sh "$$node" "$$vmid" "$$ip"; done
+	$(call PIN_GUEST_HOSTKEYS,$(KIOSK_DIR),.all.children.kiosk.hosts)
 
 # Cluster configuration only (as mgmt-gpu-mapping does for igpu): declares the mappings and lets the token use them.
 # Changes nothing on a running guest and nothing on pve-lab's drivers. Refuses an address that is not one function, a
@@ -1343,9 +1358,9 @@ deploy-runner-review:
 deploy-runner-approve:
 	@test "$(DEPLOY_RUNNER_APPROVE)" = yes || (echo "Approve the reviewed plan explicitly: DEPLOY_RUNNER_APPROVE=yes" >&2; exit 1)
 	$(DEPLOY_ROOT_REQUIRED)
-	@printf '%s' "$(DEPLOY_PLAN_SHA256)" | grep -Eq '^[0-9a-f]{64}$$' || (echo "Set DEPLOY_PLAN_SHA256 to the PLAN_SHA256 shown by make deploy-runner-review" >&2; exit 1)
-	printf '%s\n' "$(DEPLOY_PLAN_SHA256)" | $(DEPLOY_RUNNER_SSH) "sudo -n sh -c 'umask 022; cat > /etc/homelab-deploy/approvals/$(DEPLOY_ROOT).sha256'"
-	@echo "Approved $(DEPLOY_PLAN_SHA256) for $(DEPLOY_ROOT); dispatch Deploy → apply with this SHA256."
+	$(call PLAN_SHA256_REQUIRED,DEPLOY_PLAN_SHA256)
+	printf '%s\n' '$(call PLAN_SHA256_OF,DEPLOY_PLAN_SHA256)' | $(DEPLOY_RUNNER_SSH) "sudo -n sh -c 'umask 022; cat > /etc/homelab-deploy/approvals/$(DEPLOY_ROOT).sha256'"
+	@echo "Approved $(call PLAN_SHA256_OF,DEPLOY_PLAN_SHA256) for $(DEPLOY_ROOT); dispatch Deploy → apply with this SHA256."
 
 # ─────────────────────────────────────────────
 # Disposable Linux VM on pve-lab (TASK-058): one of the slots lab-disp-01..04 (VMID 901-904, 192.168.0.241-.244),
@@ -1432,9 +1447,9 @@ k3s-cluster-plan:
 # Mutates the doku-lab cluster (k3s VMs): only with explicit approval of the exact saved plan.
 k3s-cluster-apply:
 	@test "$(K3S_CLUSTER_APPLY_APPROVED)" = yes || (echo "Explicit approval of the exact saved plan required: K3S_CLUSTER_APPLY_APPROVED=yes" >&2; exit 1)
-	@test -n "$(K3S_CLUSTER_PLAN_SHA256)" || (echo "Supply K3S_CLUSTER_PLAN_SHA256 as printed by make k3s-cluster-plan" >&2; exit 1)
+	$(call PLAN_SHA256_REQUIRED,K3S_CLUSTER_PLAN_SHA256)
 	$(MGMT_REQUIRE_SOURCE)
-	@printf '%s  %s\n' '$(K3S_CLUSTER_PLAN_SHA256)' '$(K3S_CLUSTER_DIR)/$(K3S_CLUSTER_PLAN)' | shasum -a 256 -c
+	@printf '%s  %s\n' '$(call PLAN_SHA256_OF,K3S_CLUSTER_PLAN_SHA256)' '$(K3S_CLUSTER_DIR)/$(K3S_CLUSTER_PLAN)' | shasum -a 256 -c
 	$(call MGMT_RUN,$(TOFU) -chdir=$(K3S_CLUSTER_DIR) apply -input=false $(K3S_CLUSTER_PLAN))
 	@mv -f "$(K3S_CLUSTER_DIR)/$(K3S_CLUSTER_PLAN)" "$(K3S_CLUSTER_DIR)/k3s.applied.tfplan"
 	@chmod 0600 "$(K3S_CLUSTER_DIR)/terraform.tfstate"
@@ -1442,10 +1457,7 @@ k3s-cluster-apply:
 
 # Pins each k3s VM's SSH host key once the network and the VM's own disk agree (new or rebuilt VMs).
 k3s-cluster-hostkeys:
-	@set -euo pipefail; \
-	$(TOFU) -chdir=$(K3S_CLUSTER_DIR) output -json ansible_inventory | \
-	jq -r '{"pve-management":"192.168.0.10","pve-core":"192.168.0.11","pve-compute":"192.168.0.14","pve-infra":"192.168.0.12","pve-lab":"192.168.0.16"} as $$pve | .all.children.k3s_cluster.hosts | to_entries[] | "\($$pve[.value.proxmox_node]) \(.value.vm_id) \(.value.ansible_host)"' | \
-	while read -r node vmid ip; do scripts/pin-guest-hostkey.sh "$$node" "$$vmid" "$$ip"; done
+	$(call PIN_GUEST_HOSTKEYS,$(K3S_CLUSTER_DIR),.all.children.k3s_cluster.hosts)
 
 # Configures k3s. The token comes from the environment only, e.g.
 #   scripts/secrets.py run /k3s -- make k3s-cluster-configure K3S_CLUSTER_CONFIGURE_APPROVED=yes
@@ -1547,19 +1559,16 @@ phase-plan:
 # Mutates the doku-lab cluster (mgmt-secrets-01): only with explicit approval of the exact saved plan.
 phase-apply:
 	@test "$(PHASE_APPLY_APPROVED)" = yes || (echo "Explicit approval of the exact saved plan required: PHASE_APPLY_APPROVED=yes" >&2; exit 1)
-	@test -n "$(PHASE_PLAN_SHA256)" || (echo "Supply PHASE_PLAN_SHA256 as printed by make phase-plan" >&2; exit 1)
+	$(call PLAN_SHA256_REQUIRED,PHASE_PLAN_SHA256)
 	$(MGMT_REQUIRE_SOURCE)
-	@printf '%s  %s\n' '$(PHASE_PLAN_SHA256)' '$(PHASE_DIR)/$(PHASE_PLAN)' | shasum -a 256 -c
+	@printf '%s  %s\n' '$(call PLAN_SHA256_OF,PHASE_PLAN_SHA256)' '$(PHASE_DIR)/$(PHASE_PLAN)' | shasum -a 256 -c
 	$(call MGMT_RUN,$(TOFU) -chdir=$(PHASE_DIR) apply -input=false $(PHASE_PLAN))
 	@mv -f "$(PHASE_DIR)/$(PHASE_PLAN)" "$(PHASE_DIR)/phase.applied.tfplan"
 	@chmod 0600 "$(PHASE_DIR)/terraform.tfstate"
 	@echo "State updated locally: $(PHASE_DIR)/terraform.tfstate (this workstation only, never in Git)"
 
 phase-hostkeys:
-	@set -euo pipefail; \
-	$(TOFU) -chdir=$(PHASE_DIR) output -json ansible_inventory | \
-	jq -r '{"pve-management":"192.168.0.10","pve-core":"192.168.0.11","pve-infra":"192.168.0.12","pve-compute":"192.168.0.14","pve-lab":"192.168.0.16"} as $$pve | .all.children.phase.hosts | to_entries[] | "\($$pve[.value.proxmox_node]) \(.value.vm_id) \(.value.ansible_host)"' | \
-	while read -r node vmid ip; do scripts/pin-guest-hostkey.sh "$$node" "$$vmid" "$$ip"; done
+	$(call PIN_GUEST_HOSTKEYS,$(PHASE_DIR),.all.children.phase.hosts)
 
 # Installs Docker and the Compose project of Phase Console on the VM, with its firewall. The four bootstrap
 # secrets come from the environment only (never printed, written root-only on the VM):
@@ -1650,19 +1659,16 @@ storage-plan:
 # Mutates the doku-lab cluster (storage-01): only with explicit approval of the exact saved plan.
 storage-apply:
 	@test "$(STORAGE_APPLY_APPROVED)" = yes || (echo "Explicit approval of the exact saved plan required: STORAGE_APPLY_APPROVED=yes" >&2; exit 1)
-	@test -n "$(STORAGE_PLAN_SHA256)" || (echo "Supply STORAGE_PLAN_SHA256 as printed by make storage-plan" >&2; exit 1)
+	$(call PLAN_SHA256_REQUIRED,STORAGE_PLAN_SHA256)
 	$(MGMT_REQUIRE_SOURCE)
-	@printf '%s  %s\n' '$(STORAGE_PLAN_SHA256)' '$(STORAGE_DIR)/$(STORAGE_PLAN)' | shasum -a 256 -c
+	@printf '%s  %s\n' '$(call PLAN_SHA256_OF,STORAGE_PLAN_SHA256)' '$(STORAGE_DIR)/$(STORAGE_PLAN)' | shasum -a 256 -c
 	$(call MGMT_RUN,$(TOFU) -chdir=$(STORAGE_DIR) apply -input=false $(STORAGE_PLAN))
 	@mv -f "$(STORAGE_DIR)/$(STORAGE_PLAN)" "$(STORAGE_DIR)/storage.applied.tfplan"
 	@chmod 0600 "$(STORAGE_DIR)/terraform.tfstate"
 	@echo "State updated locally: $(STORAGE_DIR)/terraform.tfstate (this workstation only, never in Git)"
 
 storage-hostkeys:
-	@set -euo pipefail; \
-	$(TOFU) -chdir=$(STORAGE_DIR) output -json ansible_inventory | \
-	jq -r '{"pve-core":"192.168.0.11","pve-compute":"192.168.0.14"} as $$pve | .all.children.storage.hosts | to_entries[] | "\($$pve[.value.proxmox_node]) \(.value.vm_id) \(.value.ansible_host)"' | \
-	while read -r node vmid ip; do scripts/pin-guest-hostkey.sh "$$node" "$$vmid" "$$ip"; done
+	$(call PIN_GUEST_HOSTKEYS,$(STORAGE_DIR),.all.children.storage.hosts)
 
 storage-configure:
 	@test "$(STORAGE_CONFIGURE_APPROVED)" = yes || (echo "Approve configuration of storage-01 with STORAGE_CONFIGURE_APPROVED=yes" >&2; exit 1)
@@ -1723,19 +1729,16 @@ postgresql-plan:
 # Mutates the doku-lab cluster (pg-01..03): only with explicit approval of the exact saved plan.
 postgresql-apply:
 	@test "$(POSTGRESQL_APPLY_APPROVED)" = yes || (echo "Explicit approval of the exact saved plan required: POSTGRESQL_APPLY_APPROVED=yes" >&2; exit 1)
-	@test -n "$(POSTGRESQL_PLAN_SHA256)" || (echo "Supply POSTGRESQL_PLAN_SHA256 as printed by make postgresql-plan" >&2; exit 1)
+	$(call PLAN_SHA256_REQUIRED,POSTGRESQL_PLAN_SHA256)
 	$(MGMT_REQUIRE_SOURCE)
-	@printf '%s  %s\n' '$(POSTGRESQL_PLAN_SHA256)' '$(POSTGRESQL_DIR)/$(POSTGRESQL_PLAN)' | shasum -a 256 -c
+	@printf '%s  %s\n' '$(call PLAN_SHA256_OF,POSTGRESQL_PLAN_SHA256)' '$(POSTGRESQL_DIR)/$(POSTGRESQL_PLAN)' | shasum -a 256 -c
 	$(call MGMT_RUN,$(TOFU) -chdir=$(POSTGRESQL_DIR) apply -input=false $(POSTGRESQL_PLAN))
 	@mv -f "$(POSTGRESQL_DIR)/$(POSTGRESQL_PLAN)" "$(POSTGRESQL_DIR)/postgresql.applied.tfplan"
 	@chmod 0600 "$(POSTGRESQL_DIR)/terraform.tfstate"
 	@echo "State updated locally: $(POSTGRESQL_DIR)/terraform.tfstate (this workstation only, never in Git)"
 
 postgresql-hostkeys:
-	@set -euo pipefail; \
-	$(TOFU) -chdir=$(POSTGRESQL_DIR) output -json ansible_inventory | \
-	jq -r '{"pve-core":"192.168.0.11","pve-compute":"192.168.0.14","pve-infra":"192.168.0.12","pve-lab":"192.168.0.16"} as $$pve | .all.children.postgresql.hosts | to_entries[] | "\($$pve[.value.proxmox_node]) \(.value.vm_id) \(.value.ansible_host)"' | \
-	while read -r node vmid ip; do scripts/pin-guest-hostkey.sh "$$node" "$$vmid" "$$ip"; done
+	$(call PIN_GUEST_HOSTKEYS,$(POSTGRESQL_DIR),.all.children.postgresql.hosts)
 
 # Configures etcd, Patroni, the virtual IP and the application databases. Credentials come from the
 # environment only, e.g.
@@ -1946,19 +1949,16 @@ observability-plan:
 # Mutates the doku-lab cluster (infra-observability-01): only with explicit approval of the exact saved plan.
 observability-apply:
 	@test "$(OBSERVABILITY_APPLY_APPROVED)" = yes || (echo "Explicit approval of the exact saved plan required: OBSERVABILITY_APPLY_APPROVED=yes" >&2; exit 1)
-	@test -n "$(OBSERVABILITY_PLAN_SHA256)" || (echo "Supply OBSERVABILITY_PLAN_SHA256 as printed by make observability-plan" >&2; exit 1)
+	$(call PLAN_SHA256_REQUIRED,OBSERVABILITY_PLAN_SHA256)
 	$(MGMT_REQUIRE_SOURCE)
-	@printf '%s  %s\n' '$(OBSERVABILITY_PLAN_SHA256)' '$(OBSERVABILITY_DIR)/$(OBSERVABILITY_PLAN)' | shasum -a 256 -c
+	@printf '%s  %s\n' '$(call PLAN_SHA256_OF,OBSERVABILITY_PLAN_SHA256)' '$(OBSERVABILITY_DIR)/$(OBSERVABILITY_PLAN)' | shasum -a 256 -c
 	$(call MGMT_RUN,$(TOFU) -chdir=$(OBSERVABILITY_DIR) apply -input=false $(OBSERVABILITY_PLAN))
 	@mv -f "$(OBSERVABILITY_DIR)/$(OBSERVABILITY_PLAN)" "$(OBSERVABILITY_DIR)/observability.applied.tfplan"
 	@chmod 0600 "$(OBSERVABILITY_DIR)/terraform.tfstate"
 	@echo "State updated locally: $(OBSERVABILITY_DIR)/terraform.tfstate (this workstation only, never in Git)"
 
 observability-hostkeys:
-	@set -euo pipefail; \
-	$(TOFU) -chdir=$(OBSERVABILITY_DIR) output -json ansible_inventory | \
-	jq -r '{"pve-management":"192.168.0.10","pve-core":"192.168.0.11","pve-infra":"192.168.0.12","pve-compute":"192.168.0.14","pve-lab":"192.168.0.16"} as $$pve | .all.children.observability.hosts | to_entries[] | "\($$pve[.value.proxmox_node]) \(.value.vm_id) \(.value.ansible_host)"' | \
-	while read -r node vmid ip; do scripts/pin-guest-hostkey.sh "$$node" "$$vmid" "$$ip"; done
+	$(call PIN_GUEST_HOSTKEYS,$(OBSERVABILITY_DIR),.all.children.observability.hosts)
 
 # Installs Docker and the Compose project on the VM with the alert rules and the dashboards of this checkout
 # (Grafana's passwords and the alerts' Discord webhook from the environment only, never printed, written
@@ -2094,19 +2094,16 @@ dns-plan:
 # Mutates the doku-lab cluster (dns-01, dns-02): only with explicit approval of the exact saved plan.
 dns-apply:
 	@test "$(DNS_APPLY_APPROVED)" = yes || (echo "Explicit approval of the exact saved plan required: DNS_APPLY_APPROVED=yes" >&2; exit 1)
-	@test -n "$(DNS_PLAN_SHA256)" || (echo "Supply DNS_PLAN_SHA256 as printed by make dns-plan" >&2; exit 1)
+	$(call PLAN_SHA256_REQUIRED,DNS_PLAN_SHA256)
 	$(MGMT_REQUIRE_SOURCE)
-	@printf '%s  %s\n' '$(DNS_PLAN_SHA256)' '$(DNS_DIR)/$(DNS_PLAN)' | shasum -a 256 -c
+	@printf '%s  %s\n' '$(call PLAN_SHA256_OF,DNS_PLAN_SHA256)' '$(DNS_DIR)/$(DNS_PLAN)' | shasum -a 256 -c
 	$(call MGMT_RUN,$(TOFU) -chdir=$(DNS_DIR) apply -input=false $(DNS_PLAN))
 	@mv -f "$(DNS_DIR)/$(DNS_PLAN)" "$(DNS_DIR)/dns.applied.tfplan"
 	@chmod 0600 "$(DNS_DIR)/terraform.tfstate"
 	@echo "State updated locally: $(DNS_DIR)/terraform.tfstate (this workstation only, never in Git)"
 
 dns-hostkeys:
-	@set -euo pipefail; \
-	$(TOFU) -chdir=$(DNS_DIR) output -json ansible_inventory | \
-	jq -r '{"pve-core":"192.168.0.11","pve-compute":"192.168.0.14","pve-infra":"192.168.0.12","pve-lab":"192.168.0.16"} as $$pve | .all.children.dns.hosts | to_entries[] | "\($$pve[.value.proxmox_node]) \(.value.vm_id) \(.value.ansible_host)"' | \
-	while read -r node vmid ip; do scripts/pin-guest-hostkey.sh "$$node" "$$vmid" "$$ip"; done
+	$(call PIN_GUEST_HOSTKEYS,$(DNS_DIR),.all.children.dns.hosts)
 
 dns-configure:
 	@test "$(DNS_CONFIGURE_APPROVED)" = yes || (echo "Approve configuration of the DNS VMs with DNS_CONFIGURE_APPROVED=yes" >&2; exit 1)
@@ -2164,19 +2161,16 @@ edge-plan:
 # Mutates the doku-lab cluster (the two edge containers): only with explicit approval of the exact saved plan.
 edge-apply:
 	@test "$(EDGE_APPLY_APPROVED)" = yes || (echo "Explicit approval of the exact saved plan required: EDGE_APPLY_APPROVED=yes" >&2; exit 1)
-	@test -n "$(EDGE_PLAN_SHA256)" || (echo "Supply EDGE_PLAN_SHA256 as printed by make edge-plan" >&2; exit 1)
+	$(call PLAN_SHA256_REQUIRED,EDGE_PLAN_SHA256)
 	$(MGMT_REQUIRE_SOURCE)
-	@printf '%s  %s\n' '$(EDGE_PLAN_SHA256)' '$(EDGE_DIR)/$(EDGE_PLAN)' | shasum -a 256 -c
+	@printf '%s  %s\n' '$(call PLAN_SHA256_OF,EDGE_PLAN_SHA256)' '$(EDGE_DIR)/$(EDGE_PLAN)' | shasum -a 256 -c
 	$(call MGMT_RUN,$(TOFU) -chdir=$(EDGE_DIR) apply -input=false $(EDGE_PLAN))
 	@mv -f "$(EDGE_DIR)/$(EDGE_PLAN)" "$(EDGE_DIR)/edge.applied.tfplan"
 	@chmod 0600 "$(EDGE_DIR)/terraform.tfstate"
 	@echo "State updated locally: $(EDGE_DIR)/terraform.tfstate (this workstation only, never in Git)"
 
 edge-hostkeys:
-	@set -euo pipefail; \
-	$(TOFU) -chdir=$(EDGE_DIR) output -json ansible_inventory | \
-	jq -r '{"pve-management":"192.168.0.10","pve-core":"192.168.0.11","pve-infra":"192.168.0.12","pve-compute":"192.168.0.14","pve-lab":"192.168.0.16"} as $$pve | .all.children.edge.hosts | to_entries[] | "\($$pve[.value.proxmox_node]) \(.value.vm_id) \(.value.ansible_host)"' | \
-	while read -r node vmid ip; do scripts/pin-guest-hostkey.sh "$$node" "$$vmid" "$$ip"; done
+	$(call PIN_GUEST_HOSTKEYS,$(EDGE_DIR),.all.children.edge.hosts)
 
 # Installs the proxy, its routes (ansible/vars/edge.yml), the firewall, keepalived and the public tunnel's
 # connector, one container at a time. The two Cloudflare tokens (certificate, tunnel) come from the environment:
@@ -2251,9 +2245,9 @@ home-assistant-plan:
 # Mutates the doku-lab cluster (home-assistant-01 on pve-infra): only with explicit approval of the exact saved plan.
 home-assistant-apply:
 	@test "$(HOME_ASSISTANT_APPLY_APPROVED)" = yes || (echo "Explicit approval of the exact saved plan required: HOME_ASSISTANT_APPLY_APPROVED=yes" >&2; exit 1)
-	@test -n "$(HOME_ASSISTANT_PLAN_SHA256)" || (echo "Supply HOME_ASSISTANT_PLAN_SHA256 as printed by make home-assistant-plan" >&2; exit 1)
+	$(call PLAN_SHA256_REQUIRED,HOME_ASSISTANT_PLAN_SHA256)
 	$(MGMT_REQUIRE_SOURCE)
-	@printf '%s  %s\n' '$(HOME_ASSISTANT_PLAN_SHA256)' '$(HOME_ASSISTANT_DIR)/$(HOME_ASSISTANT_PLAN)' | shasum -a 256 -c
+	@printf '%s  %s\n' '$(call PLAN_SHA256_OF,HOME_ASSISTANT_PLAN_SHA256)' '$(HOME_ASSISTANT_DIR)/$(HOME_ASSISTANT_PLAN)' | shasum -a 256 -c
 	$(call MGMT_RUN,$(TOFU) -chdir=$(HOME_ASSISTANT_DIR) apply -input=false $(HOME_ASSISTANT_PLAN))
 	@mv -f "$(HOME_ASSISTANT_DIR)/$(HOME_ASSISTANT_PLAN)" "$(HOME_ASSISTANT_DIR)/home-assistant.applied.tfplan"
 	@chmod 0600 "$(HOME_ASSISTANT_DIR)/terraform.tfstate"
@@ -2328,9 +2322,9 @@ pve-media-plan:
 # Mutates the doku-lab cluster (files on media): only with explicit approval of the exact saved plan, after the policy.
 pve-media-apply:
 	@test "$(PVE_MEDIA_APPLY_APPROVED)" = yes || (echo "Explicit approval of the exact saved plan required: PVE_MEDIA_APPLY_APPROVED=yes" >&2; exit 1)
-	@test -n "$(PVE_MEDIA_PLAN_SHA256)" || (echo "Supply PVE_MEDIA_PLAN_SHA256 as printed by make pve-media-plan" >&2; exit 1)
+	$(call PLAN_SHA256_REQUIRED,PVE_MEDIA_PLAN_SHA256)
 	$(MGMT_REQUIRE_SOURCE)
-	@printf '%s  %s\n' '$(PVE_MEDIA_PLAN_SHA256)' '$(PVE_MEDIA_DIR)/$(PVE_MEDIA_PLAN)' | shasum -a 256 -c
+	@printf '%s  %s\n' '$(call PLAN_SHA256_OF,PVE_MEDIA_PLAN_SHA256)' '$(PVE_MEDIA_DIR)/$(PVE_MEDIA_PLAN)' | shasum -a 256 -c
 	@$(TOFU) -chdir=$(PVE_MEDIA_DIR) show -json $(PVE_MEDIA_PLAN) | $(VENV)/bin/python scripts/tofu-plan-policy.py - --forbid-delete proxmox_download_file
 	$(call MGMT_RUN,$(TOFU) -chdir=$(PVE_MEDIA_DIR) apply -input=false $(PVE_MEDIA_PLAN))
 	@mv -f "$(PVE_MEDIA_DIR)/$(PVE_MEDIA_PLAN)" "$(PVE_MEDIA_DIR)/pve-media.applied.tfplan"
@@ -2907,19 +2901,16 @@ media-plan:
 # Mutates the doku-lab cluster (the media containers on pve-infra): only with explicit approval of the exact saved plan.
 media-apply:
 	@test "$(MEDIA_APPLY_APPROVED)" = yes || (echo "Explicit approval of the exact saved plan required: MEDIA_APPLY_APPROVED=yes" >&2; exit 1)
-	@test -n "$(MEDIA_PLAN_SHA256)" || (echo "Supply MEDIA_PLAN_SHA256 as printed by make media-plan" >&2; exit 1)
+	$(call PLAN_SHA256_REQUIRED,MEDIA_PLAN_SHA256)
 	$(MGMT_REQUIRE_SOURCE)
-	@printf '%s  %s\n' '$(MEDIA_PLAN_SHA256)' '$(MEDIA_DIR)/$(MEDIA_PLAN)' | shasum -a 256 -c
+	@printf '%s  %s\n' '$(call PLAN_SHA256_OF,MEDIA_PLAN_SHA256)' '$(MEDIA_DIR)/$(MEDIA_PLAN)' | shasum -a 256 -c
 	$(call MGMT_RUN,$(TOFU) -chdir=$(MEDIA_DIR) apply -input=false $(MEDIA_PLAN))
 	@mv -f "$(MEDIA_DIR)/$(MEDIA_PLAN)" "$(MEDIA_DIR)/media.applied.tfplan"
 	@chmod 0600 "$(MEDIA_DIR)/terraform.tfstate"
 	@echo "State updated locally: $(MEDIA_DIR)/terraform.tfstate (this workstation only, never in Git)"
 
 media-hostkeys:
-	@set -euo pipefail; \
-	$(TOFU) -chdir=$(MEDIA_DIR) output -json ansible_inventory | \
-	jq -r '{"pve-infra":"192.168.0.12","pve-lab":"192.168.0.16"} as $$pve | .all.children.media.hosts | to_entries[] | "\($$pve[.value.proxmox_node]) \(.value.vm_id) \(.value.ansible_host)"' | \
-	while read -r node vmid ip; do scripts/pin-guest-hostkey.sh "$$node" "$$vmid" "$$ip"; done
+	$(call PIN_GUEST_HOSTKEYS,$(MEDIA_DIR),.all.children.media.hosts)
 
 # What only root on the node may give the containers: the NAS's Plex library (read-only for Jellyfin; Movies
 # read-write in Radarr, Series and Animes read-write in Sonarr), the finished downloads (read-only in Radarr and
@@ -3233,19 +3224,16 @@ vaultwarden-plan:
 # Mutates the doku-lab cluster (mgmt-vault-01): only with explicit approval of the exact saved plan.
 vaultwarden-apply:
 	@test "$(VAULTWARDEN_APPLY_APPROVED)" = yes || (echo "Explicit approval of the exact saved plan required: VAULTWARDEN_APPLY_APPROVED=yes" >&2; exit 1)
-	@test -n "$(VAULTWARDEN_PLAN_SHA256)" || (echo "Supply VAULTWARDEN_PLAN_SHA256 as printed by make vaultwarden-plan" >&2; exit 1)
+	$(call PLAN_SHA256_REQUIRED,VAULTWARDEN_PLAN_SHA256)
 	$(MGMT_REQUIRE_SOURCE)
-	@printf '%s  %s\n' '$(VAULTWARDEN_PLAN_SHA256)' '$(VAULTWARDEN_DIR)/$(VAULTWARDEN_PLAN)' | shasum -a 256 -c
+	@printf '%s  %s\n' '$(call PLAN_SHA256_OF,VAULTWARDEN_PLAN_SHA256)' '$(VAULTWARDEN_DIR)/$(VAULTWARDEN_PLAN)' | shasum -a 256 -c
 	$(call MGMT_RUN,$(TOFU) -chdir=$(VAULTWARDEN_DIR) apply -input=false $(VAULTWARDEN_PLAN))
 	@mv -f "$(VAULTWARDEN_DIR)/$(VAULTWARDEN_PLAN)" "$(VAULTWARDEN_DIR)/vaultwarden.applied.tfplan"
 	@chmod 0600 "$(VAULTWARDEN_DIR)/terraform.tfstate"
 	@echo "State updated locally: $(VAULTWARDEN_DIR)/terraform.tfstate (this workstation only, never in Git)"
 
 vaultwarden-hostkeys:
-	@set -euo pipefail; \
-	$(TOFU) -chdir=$(VAULTWARDEN_DIR) output -json ansible_inventory | \
-	jq -r '{"pve-management":"192.168.0.10","pve-core":"192.168.0.11","pve-infra":"192.168.0.12","pve-compute":"192.168.0.14","pve-lab":"192.168.0.16"} as $$pve | .all.children.vaultwarden.hosts | to_entries[] | "\($$pve[.value.proxmox_node]) \(.value.vm_id) \(.value.ansible_host)"' | \
-	while read -r node vmid ip; do scripts/pin-guest-hostkey.sh "$$node" "$$vmid" "$$ip"; done
+	$(call PIN_GUEST_HOSTKEYS,$(VAULTWARDEN_DIR),.all.children.vaultwarden.hosts)
 
 # Installs Podman and the service with its firewall. The database password comes from the environment only
 # (never printed, written root-only in the container):
@@ -4369,19 +4357,16 @@ authentik-plan:
 # Mutates the doku-lab cluster (infra-identity-01): only with explicit approval of the exact saved plan.
 authentik-apply:
 	@test "$(AUTHENTIK_APPLY_APPROVED)" = yes || (echo "Explicit approval of the exact saved plan required: AUTHENTIK_APPLY_APPROVED=yes" >&2; exit 1)
-	@test -n "$(AUTHENTIK_PLAN_SHA256)" || (echo "Supply AUTHENTIK_PLAN_SHA256 as printed by make authentik-plan" >&2; exit 1)
+	$(call PLAN_SHA256_REQUIRED,AUTHENTIK_PLAN_SHA256)
 	$(MGMT_REQUIRE_SOURCE)
-	@printf '%s  %s\n' '$(AUTHENTIK_PLAN_SHA256)' '$(AUTHENTIK_DIR)/$(AUTHENTIK_PLAN)' | shasum -a 256 -c
+	@printf '%s  %s\n' '$(call PLAN_SHA256_OF,AUTHENTIK_PLAN_SHA256)' '$(AUTHENTIK_DIR)/$(AUTHENTIK_PLAN)' | shasum -a 256 -c
 	$(call MGMT_RUN,$(TOFU) -chdir=$(AUTHENTIK_DIR) apply -input=false $(AUTHENTIK_PLAN))
 	@mv -f "$(AUTHENTIK_DIR)/$(AUTHENTIK_PLAN)" "$(AUTHENTIK_DIR)/authentik.applied.tfplan"
 	@chmod 0600 "$(AUTHENTIK_DIR)/terraform.tfstate"
 	@echo "State updated locally: $(AUTHENTIK_DIR)/terraform.tfstate (this workstation only, never in Git)"
 
 authentik-hostkeys:
-	@set -euo pipefail; \
-	$(TOFU) -chdir=$(AUTHENTIK_DIR) output -json ansible_inventory | \
-	jq -r '{"pve-management":"192.168.0.10","pve-core":"192.168.0.11","pve-infra":"192.168.0.12","pve-compute":"192.168.0.14","pve-lab":"192.168.0.16"} as $$pve | .all.children.authentik.hosts | to_entries[] | "\($$pve[.value.proxmox_node]) \(.value.vm_id) \(.value.ansible_host)"' | \
-	while read -r node vmid ip; do scripts/pin-guest-hostkey.sh "$$node" "$$vmid" "$$ip"; done
+	$(call PIN_GUEST_HOSTKEYS,$(AUTHENTIK_DIR),.all.children.authentik.hosts)
 
 # Installs Docker and the Compose project of Authentik on its VM with the blueprints of this checkout (settings
 # and client secrets from the environment only, never printed, written root-only on the VM), then waits until

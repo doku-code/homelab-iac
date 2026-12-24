@@ -385,7 +385,7 @@ def test_make_guards():
     assert re.fullmatch(exclude, "") and re.fullmatch(exclude, "501,700") and not re.fullmatch(exclude, "501;rm") \
         and not re.fullmatch(exclude, "501,")
     apply = makefile.split("\nvalidation-guest-apply:")[1].split("\n\n")[0]
-    before_first_command(apply, ['"$(VALIDATION_GUEST_APPLY_APPROVED)" = yes', 'test -n "$(VALIDATION_GUEST_PLAN_SHA256)"',
+    before_first_command(apply, ['"$(VALIDATION_GUEST_APPLY_APPROVED)" = yes', '$(call PLAN_SHA256_REQUIRED,VALIDATION_GUEST_PLAN_SHA256)',
                                  "$(MGMT_REQUIRE_SOURCE)", "shasum -a 256 -c"], "$(TOFU)")
     before_first_command(configure, ['"$(VALIDATION_GUEST_CONFIGURE_APPROVED)" = yes', 'test -f "$(VALIDATION_GUEST_DRIVER_KEY)"',
                                      'case "$(VALIDATION_GUEST_DRIVER_KEY)" in *.pub)'], "$(TOFU)")

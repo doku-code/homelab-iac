@@ -279,6 +279,122 @@ def test_legacy_endpoint_guard(base, fake):
     assert first[4] == "exit 1" and code[0].startswith("echo ") and len(code) == 2, first   # nothing runs before the exit
 
 
+def recipe(makefile, target):
+    return makefile.split(f"\n{target}:\n", 1)[1].split("\n\n", 1)[0]
+
+
+def check_plan_digests(base, fake, mgmt):
+    """#827 (review G1): a pasted plan digest reaches no shell, and no Make expansion, unless it is 64 lower-case hex
+    digits; the approval is still asked for first."""
+    import hashlib
+    import re
+    (mgmt / "mgmt.tfplan").write_text("synthetic plan")
+    good = hashlib.sha256(b"synthetic plan").hexdigest()
+    pwned = base / "PWNED"
+    env = {"PROXMOX_VE_API_TOKEN": TOKEN}
+    # 64 "words" with a character that is no hex digit beside one: the length alone does not refuse them.
+    for bad in ("", "abc", good[:-1], good + "0", good.upper(), f"g{good}", f"{good[:32]}-{good[32:]}", f"{good[:-2]}'x", f"x'; touch {pwned}; echo '",
+                f"$(shell touch {pwned})", f"{good[:-4]}$(X)", f"{good} {good}", f"`touch {pwned}`"):
+        for log in (base / "calls.log",):
+            log.unlink(missing_ok=True)
+        result = run_make(base, fake, "mgmt-apply", "MGMT_APPLY_APPROVED=yes", f"MGMT_PLAN_SHA256={bad}",
+                          "MGMT_INPUT_SOURCE=env", extra_env=env)
+        assert result.returncode != 0 and calls(base) == "" and not pwned.exists(), (bad, result.stderr, calls(base))
+        assert "Set MGMT_PLAN_SHA256 to the 64 lower-case hexadecimal digits" in result.stderr, (bad, result.stderr)
+    # No approval: that is what is said first, whatever the digest.
+    result = run_make(base, fake, "mgmt-apply", "MGMT_PLAN_SHA256=abc", "MGMT_INPUT_SOURCE=env", extra_env=env)
+    assert result.returncode != 0 and "MGMT_PLAN_SHA256" not in result.stderr and calls(base) == "", result.stderr
+    # The real digest passes and reaches the apply.
+    result = run_make(base, fake, "mgmt-apply", "MGMT_APPLY_APPROVED=yes", f"MGMT_PLAN_SHA256={good}",
+                      "MGMT_INPUT_SOURCE=env", extra_env=env)
+    assert " apply " in calls(base), (result.stdout, result.stderr)
+    (base / "calls.log").unlink(missing_ok=True)
+
+    # Every digest in the Makefile goes through the two macros, the check before the first use in its recipe, and none
+    # is exported to a recipe's environment.
+    makefile = (ROOT / "Makefile").read_text()
+    code = "\n".join(line for line in makefile.splitlines() if not line.lstrip().startswith("#"))
+    assert not re.search(r"\$\([A-Z0-9_]*PLAN_SHA256\)", code), "a digest expanded outside PLAN_SHA256_OF"
+    assert "unexport $(filter %PLAN_SHA256,$(.VARIABLES))" in makefile
+    targets = re.findall(r"^([a-z0-9-]+):\n(?:(?!\n\n).)*?PLAN_SHA256_OF,", makefile, re.M | re.S)
+    assert len(targets) >= 20, targets
+    for target in targets:
+        body = recipe(makefile, target)
+        variables = set(re.findall(r"PLAN_SHA256_OF,([A-Z0-9_]+)\)", body))
+        for variable in variables:
+            required = body.find(f"$(call PLAN_SHA256_REQUIRED,{variable})")
+            assert 0 <= required < body.find(f"PLAN_SHA256_OF,{variable}"), (target, variable)
+
+
+def check_hostkey_targets(base, fake):
+    """#827 (review G2): one node map, the same as proxmox-hosts.yml; a guest on a node it lacks is refused before the
+    first host key is pinned."""
+    import json
+    import re
+    import yaml
+    makefile = (ROOT / "Makefile").read_text()
+    nodes = json.loads(re.search(r"^PVE_NODE_ADDRESSES := (.*)$", makefile, re.M).group(1))
+    inventory = yaml.safe_load((ROOT / "ansible/inventories/proxmox-hosts.yml").read_text())
+    hosts = inventory["all"]["children"]["proxmox_hosts"]["hosts"]
+    assert nodes == {name: host["ansible_host"] for name, host in hosts.items()}, nodes
+    code = [line for line in makefile.splitlines() if "pin-guest-hostkey.sh" in line and not line.lstrip().startswith("#")]
+    assert len(code) == 2 and "bash -n" in code[0] + code[1], code   # the macro and the syntax check, nothing else
+    targets = re.findall(r"^([a-z0-9-]+-hostkeys):\n\t\$\(call PIN_GUEST_HOSTKEYS,", makefile, re.M)
+    assert len(targets) == 15, targets
+
+    (base / "scripts/pin-guest-hostkey.sh").write_text(f'#!/bin/sh\necho "pin $*" >> "{base}/calls.log"\n')
+    (base / "scripts/pin-guest-hostkey.sh").chmod(0o755)
+    outputs = base / "tofu-output.json"
+    tofu = fake / "tofu"
+    original = tofu.read_text()
+    tofu.write_text(f'#!/bin/sh\ncat "{outputs}"\n')
+    try:
+        def hostkeys(hosts, target="storage-hostkeys", group="storage"):
+            (base / "calls.log").unlink(missing_ok=True)
+            outputs.write_text(json.dumps({"all": {"children": {group: {"hosts": hosts}}}}))
+            return run_make(base, fake, target)
+
+        guest = lambda node, vmid: {"proxmox_node": node, "vm_id": vmid, "ansible_host": f"192.0.2.{vmid - 300}"}
+        result = hostkeys({"s1": guest("pve-management", 301), "s2": guest("pve-lab", 302)})
+        assert result.returncode == 0 and calls(base) == "pin 192.168.0.10 301 192.0.2.1\npin 192.168.0.16 302 192.0.2.2\n", \
+            (result.stderr, calls(base))
+        # storage knew only pve-core and pve-compute, media only pve-infra and pve-lab: every node now, in every target.
+        result = hostkeys({"m1": guest("pve-management", 371)}, "media-hostkeys", "media")
+        assert calls(base) == "pin 192.168.0.10 371 192.0.2.71\n", (result.stderr, calls(base))
+        for bad, why in (({"s1": guest("pve-core", 301), "s2": guest("pve-gone", 302)}, "s2: unknown Proxmox node pve-gone"),
+                         ({"s1": {"vm_id": 301, "ansible_host": "192.0.2.1"}}, "s1: unknown Proxmox node null")):
+            result = hostkeys(bad)
+            assert result.returncode != 0 and why in result.stderr and calls(base) == "", (result.stderr, calls(base))
+        assert hostkeys({}).returncode == 0 and calls(base) == ""
+        # a group the output lacks is a wrong path, not a root without guests (review round 1: `// {}` made it a success)
+        result = hostkeys({"s1": guest("pve-core", 301)}, group="storage_typo")
+        assert result.returncode != 0 and ".all.children.storage.hosts: no such group in the output" in result.stderr \
+            and calls(base) == "", (result.stderr, calls(base))
+    finally:
+        tofu.write_text(original)
+        (base / "calls.log").unlink(missing_ok=True)
+
+
+def test_terraform_validate_matches_ci():
+    """#827 (review F): the documented terraform-validate command validates exactly the roots validate.yml does, in the
+    same order: harness.yaml's, and AGENTS.md's copy of it. AGENTS.md's list is kept by hand inside the harness block
+    (`harness update` would render another, auto-detected list), so the test compares the two."""
+    import re
+    import yaml
+    validate = yaml.safe_load((ROOT / ".forgejo/workflows/validate.yml").read_text())
+    (step,) = [s for job in validate["jobs"].values() for s in job["steps"]
+               if s.get("name") == "Validate Terraform formatting and configuration"]
+    ci = [line.strip().rstrip("\\").strip() for line in
+          re.search(r"for root in \\\n(.*?); do", step["run"], re.S).group(1).splitlines()]
+    commands = yaml.safe_load((ROOT / "harness.yaml").read_text())["verification"]["commands"]
+    (documented,) = [c["run"] for c in commands if c["name"] == "terraform-validate"]
+    roots = re.search(r"for r in (.*?); do", documented).group(1).split()
+    assert roots == ci and len(ci) == 11, (roots, ci)
+    assert "case " not in documented and "*" not in documented, "an allowlist, not a pattern with exceptions"
+    agents = [line for line in (ROOT / "AGENTS.md").read_text().splitlines() if line.endswith(" — terraform-validate")]
+    assert agents == [f"- `{documented}` — terraform-validate"], "AGENTS.md's terraform-validate is not harness.yaml's"
+
+
 def test_make_guards():
     with tempfile.TemporaryDirectory(prefix="mgmt-control-") as directory:
         base = Path(directory)
@@ -324,6 +440,8 @@ def test_make_guards():
         result = run_make(base, fake, "mgmt-apply", "MGMT_APPLY_APPROVED=yes", "MGMT_PLAN_SHA256=" + "0" * 64,
                           "MGMT_INPUT_SOURCE=env", extra_env={"PROXMOX_VE_API_TOKEN": TOKEN})
         assert result.returncode != 0 and " apply " not in calls(base)
+        check_plan_digests(base, fake, mgmt)
+        check_hostkey_targets(base, fake)
 
         # The state backup refuses without an off-machine destination and recipients.
         assert run_make(base, fake, "mgmt-state-backup").returncode != 0
@@ -512,6 +630,7 @@ def main():
     test_auth_guard()
     test_discovery_logic()
     test_make_guards()
+    test_terraform_validate_matches_ci()
     test_admin_workstation_role()
     test_gpu_primary_display()
     print("PASS: pve-management auth guard, discovery logic, Make guards, admin workstation role and GPU primary display")
