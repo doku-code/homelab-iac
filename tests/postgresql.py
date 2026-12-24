@@ -147,6 +147,13 @@ def test_role():
         assert play["roles"] == [{"role": "patroni_postgresql", "vars": {"patroni_allow_new_data_dir": True}}]
     handlers = {h["name"]: h for h in yaml.safe_load((ROLE / "handlers/main.yml").read_text())}
     assert handlers["Restart etcd"]["throttle"] == 1, "never restart the whole consensus store at once"
+    # #828: the virtual IP is never dropped on every member at once, and the firewall is replaced atomically.
+    assert handlers["Restart vip-manager"]["throttle"] == 1, "never restart vip-manager on every member at once"
+    assert handlers["Reload firewall"]["ansible.builtin.command"] == "/usr/sbin/nft -f /etc/nftables.conf"
+    assert "ansible.builtin.systemd_service" not in handlers["Reload firewall"], "a unit restart flushes, then loads"
+    firewall = [line for line in (ROLE / "templates/firewall.nft.j2").read_text().splitlines()
+                if line.strip() and not line.startswith("#")]
+    assert firewall[:2] == ["table inet postgresql", "delete table inet postgresql"], "its own table, replaced in one file"
     assert handlers["Reload Patroni"]["ansible.builtin.systemd_service"]["state"] == "reloaded", "no restart, no failover"
 
     apps_text = (ROLE / "tasks/apps.yml").read_text()

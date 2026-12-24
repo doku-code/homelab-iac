@@ -1,8 +1,10 @@
 ---
+# Atomic, as in the other roles (#828): `nft -f` applies the file in one transaction (it declares, deletes and
+# recreates its own table only), where restarting the unit flushed every ruleset and then loaded, on every member at
+# the same moment.
 - name: Reload firewall
-  ansible.builtin.systemd_service:
-    name: nftables
-    state: restarted
+  ansible.builtin.command: /usr/sbin/nft -f /etc/nftables.conf
+  changed_when: true
 
 # One member at a time, and never on the run that forms the cluster (the first start does that).
 - name: Restart etcd
@@ -12,10 +14,12 @@
   throttle: 1
   when: patroni_etcd_member.stat.exists
 
+# One member at a time (#828): restarting it everywhere at once dropped the virtual IP for every application.
 - name: Restart vip-manager
   ansible.builtin.systemd_service:
     name: vip-manager
     state: restarted
+  throttle: 1
 
 # SIGHUP: Patroni re-reads its file and reloads PostgreSQL; no restart, no failover.
 - name: Reload Patroni
