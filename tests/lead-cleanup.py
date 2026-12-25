@@ -954,9 +954,14 @@ exec /usr/bin/du "$@"
     w.git("commit", "-q", "--allow-empty", "-m", "kept by a per-worktree ref", cwd=marked)
     w.git("update-ref", "refs/worktree/keep", "HEAD", cwd=marked)
     w.git("checkout", "-q", "--detach", "main", cwd=marked)
-    # the ref alone holds it now (--single-worktree: --all alone would expire every worktree's HEAD reflog)
-    w.git("reflog", "expire", "--expire=now", "--single-worktree", "--all", cwd=marked)
+    # the ref alone holds it now: only this worktree's HEAD reflog expired. Not `--single-worktree --all`: git 2.39 (the
+    # CI container's) expires every worktree's HEAD reflog with it, switched's too, which left "a fix" held by
+    # nothing and the worktree rightly releasable (#831, remote run 1396).
+    w.git("reflog", "expire", "--expire=now", "HEAD", cwd=marked)
     assert "kept by a per-worktree ref" not in w.git("log", "-g", "--format=%s", "HEAD", cwd=marked)
+    # the set-up's premise, whatever git runs it: the fix is still in switched's reflog, and nowhere else
+    assert "a fix" in w.git("log", "-g", "--format=%s", "HEAD", cwd=switched), "set-up: switched's reflog lost the fix"
+    assert w.git("branch", "--contains", "HEAD@{1}", cwd=switched) == "", "set-up: a branch holds the fix"
     out = w.run("--apply", "--verbose", check_rc=0).stdout
     assert "reflog-only commits (1)" in row_of(out, switched), row_of(out, switched)
     assert "reflog-only commits (1)" in row_of(out, marked), row_of(out, marked)
