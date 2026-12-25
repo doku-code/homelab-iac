@@ -84,15 +84,61 @@ def acl_property(value, source):
     return {"value": value, "rawvalue": value.lower(), "parsed": value.lower(), "source": source}
 
 
-APPS_ACCOUNT = {"id": 35, "uid": 568, "username": "apps", "builtin": True,
-                "group": {"id": 41, "bsdgrp_gid": 568, "bsdgrp_group": "apps"}}
+APPS_ACCOUNT = {"id": 35, "uid": 568, "username": "apps", "builtin": True, "email": "planted@example.invalid",
+                "sshpubkey": "ssh-ed25519 planted-acl-who-a1", "group": {"id": 41, "bsdgrp_gid": 568, "bsdgrp_group": "apps"}}
+
+
+# Values planted in the fake middleware's answers that no allow-listed key carries: none may reach the survey (#989).
+PLANTED = {"comment": "planted-comment-7f3a", "password": "planted-pg-password-91c2", "owner": "planted-owner-name-5d",
+           "user": "planted-user-name-0e", "env": "planted-env-secret-44b", "who": "planted-acl-who-a1",
+           "email": "planted@example.invalid", "address": "192.168.0.77"}
+# app.config as the catalog app answers it: run_as, and secrets that must never be printed.
+DEFAULT_APP_CONFIG = {"run_as": {"user": 568, "group": 568},
+                      "forgejo": {"postgres_password": PLANTED["password"], "additional_envs": [{"name": "X", "value": PLANTED["env"]}],
+                                  "run_as": {"user": "not-a-number"}},
+                      "network": {"web_port": {"host_ips": [PLANTED["address"]]}}}
+WRITES = ("pool.dataset.create", "pool.snapshot.clone", "filesystem.setperm", "sharing.nfs.create", "sharing.nfs.delete",
+          "pool.dataset.delete")
+
+
+def default_props(acls, live_acl):
+    """The survey's view of the datasets: the replicas' and the live data's from the exercise's own fixtures, aclinherit
+    added; the live repositories' NFSv4, backup-pool's POSIX."""
+    props = {restore.SOURCES[name]: {"acltype": a[0:3:2], "aclmode": a[1:3]} for name, a in acls.items() if a}
+    if live_acl:
+        props[restore.LIVE_DATA_DATASET] = {"acltype": live_acl[0:3:2], "aclmode": live_acl[1:3]}
+    props[restore.LIVE_REPOS_DATASET] = {"acltype": ("NFSV4", "LOCAL"), "aclmode": ("PASSTHROUGH", "LOCAL")}
+    props[restore.POOL] = {"acltype": ("POSIX", "LOCAL"), "aclmode": ("DISCARD", "LOCAL")}
+    for dataset, found in props.items():
+        found["aclinherit"] = ("PASSTHROUGH", "LOCAL") if dataset.startswith(("fast-pool", "tank")) else ("RESTRICTED", "DEFAULT")
+    return props
+
+
+def root(mode=0o755, uid=0, gid=0, acl=False, acltype="POSIX1E", entries=((0o770, 568, 0, True, "DIRECTORY", 2),)):
+    """A mountpoint as filesystem.stat, getacl and listdir answer it, with names and accounts planted in the keys the
+    survey drops; entries: (mode, uid, gid, acl, type, how many)."""
+    listed = []
+    for n, (m, u, g, a, kind, count) in enumerate(entries):
+        for i in range(count):
+            listed.append({"name": f"{PLANTED['owner']}-{n}-{i}", "path": f"/x/{PLANTED['owner']}-{n}-{i}", "realpath": "/x",
+                           "type": kind, "size": 3, "mode": (0o40000 if kind == "DIRECTORY" else 0o100000) | m, "acl": a,
+                           "uid": u, "gid": g, "is_mountpoint": False, "is_ctldir": False, "xattrs": [PLANTED["env"]]})
+    return {"stat": {"realpath": "/x", "type": "DIRECTORY", "mode": 0o40000 | mode, "uid": uid, "gid": gid, "acl": acl,
+                     "is_mountpoint": True, "user": PLANTED["user"], "group": PLANTED["user"], "inode": 7},
+            "acl": {"path": "/x", "acltype": acltype, "trivial": not acl, "uid": uid, "gid": gid,
+                    "acl": [{"tag": "USER", "who": PLANTED["who"], "id": 568}] if acl else []},
+            "entries": listed}
+
+
+def default_roots():
+    return {f"/mnt/{d}": root() for role, d in restore.SURVEY_DATASETS.items() if role != "pool"}
 
 
 class FakeTrueNAS:
     """The calls the exercise makes, as TrueNAS 25.10 answers them; anything else fails the test."""
 
     def __init__(self, nights=NIGHTS, apps=None, dump_written=(0, 20), dump_day=0, dump=True, timezone="Europe/Paris",
-                 acls=None, accounts=None, live_acl=LIVE_DATA_ACL):
+                 acls=None, accounts=None, live_acl=LIVE_DATA_ACL, props=None, roots=None, app_config=None):
         self.snapshots = {name: {restore.SCHEMAS[name].format(n) for n in nights} | {"forgejo-hourly-2026-12-21_07-00"}
                           for name in restore.SOURCES}
         self.apps = [APP] if apps is None else apps
@@ -105,6 +151,11 @@ class FakeTrueNAS:
         self.live_acl = live_acl
         # TrueNAS's accounts as user.query answers them (25.10): the apps account, uid and gid 568 (#819 run 5).
         self.accounts = [APPS_ACCOUNT] if accounts is None else accounts
+        # The survey's reads (#989): every dataset's ACL properties with aclinherit ({dataset: {property: (value,
+        # source)}}), each mountpoint's stat, ACL and first level ({path: {"stat", "acl", "entries"}}), app.config.
+        self.props = default_props(self.acls, self.live_acl) if props is None else props
+        self.roots = default_roots() if roots is None else roots
+        self.app_config = DEFAULT_APP_CONFIG if app_config is None else app_config
 
     def call(self, method, *params):
         self.calls.append((method, params))
@@ -116,6 +167,14 @@ class FakeTrueNAS:
         if method == "app.query":
             assert params == ([["name", "=", "forgejo"]],)
             return self.apps
+        if method == "pool.dataset.query" and params[0][0][:2] == ["id", "="] and \
+                params[1]["extra"]["properties"] == ["aclinherit", "aclmode", "acltype"]:   # the survey's (#989)
+            (flt,), options = params[0], params[1]
+            assert options == {"extra": {"flat": True, "retrieve_children": False, "properties": ["aclinherit", "aclmode", "acltype"]}}
+            if flt[2] not in self.props:
+                return []
+            return [{"id": flt[2], "comments": {"value": PLANTED["comment"], "source": "LOCAL"},
+                     **{k: acl_property(v, src) for k, (v, src) in self.props[flt[2]].items()}}]
         if method == "pool.dataset.query" and params[0][0][:2] == ["id", "="]:
             (flt,), options = params[0], params[1]
             assert options == {"extra": {"flat": True, "retrieve_children": False, "properties": ["aclmode", "acltype"]}}, options
@@ -164,6 +223,19 @@ class FakeTrueNAS:
         if method == "system.general.config":
             assert params == ()
             return {"timezone": self.timezone, "language": "en"}
+        if method == "filesystem.stat" and params[0] in self.roots:   # the survey's (#989)
+            if isinstance(self.roots[params[0]], Exception):
+                raise self.roots[params[0]]
+            return dict(self.roots[params[0]]["stat"])
+        if method == "filesystem.getacl":
+            assert params[1:] == (True, False) and params[0] in self.roots, params
+            return dict(self.roots[params[0]]["acl"])
+        if method == "filesystem.listdir":
+            assert params[1:] == ([], {}) and params[0] in self.roots, params
+            return [dict(e) for e in self.roots[params[0]]["entries"]]
+        if method == "app.config":
+            assert params == ("forgejo",), params
+            return json.loads(json.dumps(self.app_config))
         if method == "filesystem.stat":
             assert params == (f"/mnt/{restore.CLONES['dump']}/forgejo.dump",) and restore.CLONES["dump"] in self.datasets, params
             if not self.dump:  # as the session reports a middleware error
@@ -210,6 +282,336 @@ def refused(call, *args, expected):
         assert expected in str(error), (expected, str(error))
         return
     raise AssertionError(f"accepted although {expected}")
+
+
+# A survey document as `forgejo-restore.py survey` prints it (#989), written by hand: the first run's app (live_app), the
+# replicas' ACL properties of the third run (ACLS), the live data's of the ninth (LIVE_DATA_ACL). Synthetic until the
+# operator decides whether the real one may be published; the lead keeps the real one in .local/forgejo-restore/.
+def _group(type_, uid, gid, mode, acl, count):
+    return {"acl": acl, "count": count, "gid": gid, "is_mountpoint": False, "mode": mode, "type": type_, "uid": uid}
+
+
+def _props(acltype, aclmode, aclinherit, source, inherit_source=None):
+    return {"aclinherit": {"source": inherit_source or source, "value": aclinherit},
+            "aclmode": {"source": source, "value": aclmode}, "acltype": {"source": source, "value": acltype}}
+
+
+SURVEY_DOC = {
+    "survey": 1, "surveyed": "2026-12-24",
+    "datasets": {
+        "live-data": {"dataset": "fast-pool/apps/forgejo/data", "properties": _props("nfsv4", "passthrough", "passthrough", "LOCAL"),
+                      "root": {"type": "DIRECTORY", "uid": 0, "gid": 0, "mode": "0755", "acl": True, "is_mountpoint": True},
+                      "acl": {"acltype": "NFS4", "trivial": False, "entries": 3},
+                      "first_level": {"total": 4, "groups": [_group("FILE", 568, 568, "0640", True, 1),
+                                                             _group("DIRECTORY", 568, 568, "0750", True, 3)]}},
+        "live-repos": {"dataset": "tank/forgejo_repos", "properties": _props("nfsv4", "passthrough", "passthrough", "LOCAL"),
+                       "root": {"type": "DIRECTORY", "uid": 0, "gid": 0, "mode": "0770", "acl": True, "is_mountpoint": True},
+                       "acl": {"acltype": "NFS4", "trivial": False, "entries": 2},
+                       "first_level": {"total": 2, "groups": [_group("DIRECTORY", 568, 0, "0770", True, 2)]}},
+        "replica-data": {"dataset": "backup-pool/backups/forgejo/fast-pool-apps-forgejo-data",
+                         "properties": _props("posix", "discard", "restricted", "INHERITED"),
+                         "root": {"type": "DIRECTORY", "uid": 0, "gid": 0, "mode": "0755", "acl": False, "is_mountpoint": True},
+                         "acl": {"acltype": "POSIX1E", "trivial": True, "entries": 0},
+                         "first_level": {"total": 4, "groups": [_group("FILE", 568, 568, "0640", False, 1),
+                                                                _group("DIRECTORY", 568, 568, "0750", False, 3)]}},
+        "replica-repos": {"dataset": "backup-pool/backups/forgejo/tank-forgejo_repos",
+                          "properties": _props("nfsv4", "passthrough", "passthrough", "RECEIVED"),
+                          "root": {"type": "DIRECTORY", "uid": 0, "gid": 0, "mode": "0770", "acl": True, "is_mountpoint": True},
+                          "acl": {"acltype": "NFS4", "trivial": False, "entries": 2},
+                          "first_level": {"total": 2, "groups": [_group("DIRECTORY", 568, 0, "0770", True, 2)]}},
+        "replica-dump": {"dataset": "backup-pool/backups/forgejo/database-dump",
+                         "properties": _props("posix", "discard", "restricted", "INHERITED"),
+                         "root": {"type": "DIRECTORY", "uid": 0, "gid": 0, "mode": "0700", "acl": False, "is_mountpoint": True},
+                         "acl": {"acltype": "POSIX1E", "trivial": True, "entries": 0},
+                         "first_level": {"total": 1, "groups": [_group("FILE", 0, 0, "0600", False, 1)]}},
+        "pool": {"dataset": "backup-pool", "properties": _props("posix", "discard", "restricted", "LOCAL", "DEFAULT")}},
+    "app": {"containers": [{"service": "forgejo", "image": "codeberg.org/forgejo/forgejo:11.0.1-rootless", "state": "running"},
+                           {"service": "postgres", "image": "postgres:17.2", "state": "running"},
+                           {"service": "permissions", "image": "ixsystems/container-utils:1.0.2", "state": "exited"}],
+            "mounts": [{"container": "forgejo", "destination": "/tmp/forgejo", "source": TMP_VOLUME, "type": "volume"},
+                       {"container": "forgejo", "destination": "/tmp/gitea", "source": TMP_VOLUME, "type": "volume"},
+                       {"container": "forgejo", "destination": "/var/lib/gitea", "source": "/mnt/fast-pool/apps/forgejo/data", "type": "bind"},
+                       {"container": "forgejo", "destination": "/var/lib/gitea/git/repositories", "source": "/mnt/tank/forgejo_repos", "type": "bind"},
+                       {"container": "permissions", "destination": "/mnt/permission/postgres_postgres_data",
+                        "source": "/mnt/fast-pool/apps/forgejo/postgres", "type": "bind"},
+                       {"container": "permissions", "destination": "/mnt/permission/temp", "source": TMP_VOLUME, "type": "volume"},
+                       {"container": "postgres", "destination": "/var/lib/postgresql", "source": "/mnt/fast-pool/apps/forgejo/postgres", "type": "bind"}],
+            "layout": "as prepare maps it",
+            "run_as": [{"key": "run_as.group", "value": 568}, {"key": "run_as.user", "value": 568}]},
+    "account": {"uid": 568, "username": "apps", "group": "apps", "gid": 568},
+    "nights": {"newest": "2026-12-21"}, "timezone": "Europe/Paris", "leftovers": "none", "data_clone_set_by_hand": True,
+    "refusals": []}
+
+
+def survey_fake(doc):
+    """The fake middleware a survey document describes (#989): the tests replay the recorded facts. Every answer
+    carries values the allow-list must drop (PLANTED): names, accounts, secrets, an address."""
+    def acl_of(role):
+        found = doc["datasets"][role]["properties"]
+        return (found["acltype"]["value"].upper(), found["aclmode"]["value"].upper(), found["acltype"]["source"])
+    props = {d["dataset"]: {k: (v["value"].upper(), v["source"]) for k, v in d["properties"].items()} for d in doc["datasets"].values()}
+    roots = {}
+    for role, d in doc["datasets"].items():
+        if role == "pool":
+            continue
+        r, a = d["root"], d["acl"]
+        entries = [(int(g["mode"], 8), g["uid"], g["gid"], g["acl"], g["type"], g["count"]) for g in d["first_level"]["groups"]]
+        made = root(int(r["mode"], 8), r["uid"], r["gid"], r["acl"], a["acltype"], entries)
+        made["acl"].update(trivial=a["trivial"], acl=[{"tag": "USER", "who": PLANTED["who"], "id": 568}] * a["entries"])
+        roots[f"/mnt/{d['dataset']}"] = made
+    details = [{"service_name": c["service"], "image": c["image"], "state": c["state"], "environment": {"PG": PLANTED["env"]},
+                "volume_mounts": [mount(m["source"], m["destination"], m["type"]) for m in doc["app"]["mounts"]
+                                  if m["container"] == c["service"]]} for c in doc["app"]["containers"]]
+    app = {"name": "forgejo", "state": "RUNNING", "notes": PLANTED["comment"], "active_workloads": {
+        "container_details": details, "volumes": [mount(m["source"], m["destination"], m["type"]) for m in doc["app"]["mounts"]]}}
+    config = json.loads(json.dumps(DEFAULT_APP_CONFIG))
+    config["run_as"] = {e["key"].split(".")[-1]: e["value"] for e in doc["app"]["run_as"]}
+    account = dict(APPS_ACCOUNT, username=doc["account"]["username"],
+                   group={"id": 41, "bsdgrp_gid": doc["account"]["gid"], "bsdgrp_group": doc["account"]["group"]})
+    newest = doc["nights"]["newest"]
+    earlier = (datetime.date.fromisoformat(newest) - datetime.timedelta(days=1)).isoformat()
+    return FakeTrueNAS(nights=(earlier, newest), apps=[app], timezone=doc["timezone"], accounts=[account],
+                       acls={k: acl_of(f"replica-{k}") for k in ("data", "repos", "dump")}, live_acl=acl_of("live-data"),
+                       props=props, roots=roots, app_config=config)
+
+
+def without_date(doc):
+    return {k: v for k, v in doc.items() if k != "surveyed"}
+
+
+SURVEY_READS = {"pool.dataset.query", "filesystem.stat", "filesystem.getacl", "filesystem.listdir", "app.query", "app.config",
+                "user.query", "pool.snapshot.query", "system.general.config", "sharing.nfs.query"}
+
+
+def test_survey():
+    """#989: the survey reads, never writes, and prints only allow-listed keys. Replayed from a recorded document, it
+    gives that document back."""
+    fake = survey_fake(SURVEY_DOC)
+    doc, out = quiet(restore.survey, fake)
+    assert out == "", "the document is the output; nothing else printed by the function"
+    assert without_date(doc) == without_date(SURVEY_DOC), json.dumps(doc, indent=1, sort_keys=True)
+    assert re.fullmatch(r"\d{4}-\d{2}-\d{2}", doc["surveyed"])
+    assert [m for m, _ in fake.calls if m in WRITES] == [], "zero writes"
+    assert {m for m, _ in fake.calls} <= SURVEY_READS, {m for m, _ in fake.calls} - SURVEY_READS
+    text = json.dumps(doc)
+    for value in PLANTED.values():
+        assert value not in text, (value, "outside the allow-list")
+    assert "secret" not in text and "inode" not in text and "user_properties" not in text
+    # the exercise's own fixtures: the survey completes with every part, zero writes
+    fake = FakeTrueNAS(apps=[live_app()])
+    doc, _ = quiet(restore.survey, fake)
+    assert doc["refusals"] == [] and doc["app"]["layout"] == "as prepare maps it" and doc["leftovers"] == "none", doc
+    assert set(doc["datasets"]) == set(restore.SURVEY_DATASETS) and "root" not in doc["datasets"]["pool"], doc["datasets"]
+    assert [m for m, _ in fake.calls if m in WRITES] == []
+    # `forgejo-restore.py survey`: the session's command, JSON on stdout, the session closed
+    closed = []
+    fake = survey_fake(SURVEY_DOC)
+    fake.close = lambda: closed.append(True)
+    module = type(sys)("truenas_session")
+    module.connect = lambda fail: fake
+    saved = sys.modules.get("truenas_session")
+    sys.modules["truenas_session"] = module
+    try:
+        code, out = quiet(restore.main, ["survey"])
+    finally:
+        if saved is None:
+            del sys.modules["truenas_session"]
+        else:
+            sys.modules["truenas_session"] = saved
+    assert code == 0 and closed == [True] and without_date(json.loads(out)) == without_date(SURVEY_DOC), out
+    assert [m for m, _ in fake.calls if m in WRITES] == []
+    for value in PLANTED.values():
+        assert value not in out
+
+
+def test_survey_allow_list():
+    """#989: allowed() keeps what SURVEY_KEYS names, of the kind it names; everything else is dropped."""
+    keys = restore.SURVEY_KEYS
+    assert restore.allowed({"survey": 1, "unknown": "x", "timezone": "UTC"}, keys) == {"survey": 1, "timezone": "UTC"}
+    assert restore.allowed({"survey": True, "leftovers": 5, "refusals": ["a", 3, None]}, keys) == {"refusals": ["a"]}, "bool is not an int"
+    assert restore.allowed({"account": {"uid": 568, "password": "p", "username": ["x"]}}, keys) == {"account": {"uid": 568}}
+    assert restore.allowed({"datasets": {"other": {"dataset": "x"}, "pool": {"dataset": "backup-pool", "secret": 1}}}, keys) == \
+        {"datasets": {"pool": {"dataset": "backup-pool"}}}
+    assert restore.allowed({"timezone": "at 192.168.0.13 and 10.0.0.1"}, keys) == {"timezone": "at (an address) and (an address)"}
+    assert restore.allowed({"timezone": "v1.2.3.4.5 a1.2.3.4"}, keys)["timezone"] == "v1.2.3.4.5 a(an address)", "digits only"
+    assert len(restore.allowed({"leftovers": "x" * 5000}, keys)["leftovers"]) == restore.SURVEY_TEXT
+    assert restore.allowed({"app": {"mounts": "not a list", "run_as": [{"key": "a", "value": "568"}]}}, keys) == {"app": {"run_as": [{"key": "a"}]}}
+    assert restore.allowed("not a dict", keys) is None
+    # run_as only, a number only, plain keys only, four levels at most
+    config = {"run_as": {"user": 568, "group": True}, "a": {"b": {"c": {"run_as": {"user": 1}}}}, "Bad Key": {"run_as": {"user": 2}},
+              "x": {"y": {"z": {"w": {"run_as": {"user": 3}}}}}, "postgres": {"user": 999, "group": 999}}
+    assert restore.run_as_values(config) == [{"key": "a.b.c.run_as.user", "value": 1}, {"key": "run_as.user", "value": 568}]
+
+
+def test_survey_refusals():
+    """#989: every refusal prepare would raise on the survey's reads is listed, in prepare's words; a read that fails is
+    kept as the kind of error; the survey goes on through all of it and still writes nothing."""
+    apps = [live_app(forgejo=[mount("/mnt/.ix-apps/app_mounts/forgejo/config", "/etc/gitea-extra")])]
+    fake = FakeTrueNAS(apps=apps, acls={"repos": ("WEIRD", "PASSTHROUGH", "RECEIVED")}, accounts=[])
+    fake.roots[f"/mnt/{restore.LIVE_REPOS_DATASET}"] = RuntimeError("filesystem.stat: [EACCES] denied")
+    doc, _ = quiet(restore.survey, fake)
+    refusals = "\n".join(doc["refusals"])
+    assert "layout: the app mounts a host path the copies do not hold" in refusals and doc["app"]["layout"].startswith("the app mounts"), doc
+    assert "replica-repos ACL: backup-pool/backups/forgejo/tank-forgejo_repos: acltype 'weird' is none of" in refusals, refusals
+    assert "account: 0 TrueNAS accounts with uid 568" in refusals and doc["account"]["error"].startswith("0 TrueNAS accounts"), doc
+    assert doc["datasets"]["live-repos"]["root"] == {"error": "RuntimeError"}, doc["datasets"]["live-repos"]
+    assert "acl" in doc["datasets"]["live-repos"] and "data_clone_set_by_hand" in doc
+    assert [m for m, _ in fake.calls if m in WRITES] == []
+    # an earlier run's clone left behind: prepare's preflight refusal, listed
+    fake = FakeTrueNAS(apps=[live_app()])
+    fake.datasets[restore.PARENT] = {"id": restore.PARENT}
+    fake.accounts = [APPS_ACCOUNT]
+    fake.call = (lambda call: lambda method, *params: [dict(a) for a in fake.accounts] if method == "user.query" else call(method, *params))(fake.call)
+    doc, _ = quiet(restore.survey, fake)
+    assert "leftovers: backup-pool/forgejo-restore left from an earlier run" in doc["refusals"][0] and doc["leftovers"].startswith(restore.PARENT), doc
+    # no night, no app, a dataset that does not answer: listed, the rest still read
+    fake = FakeTrueNAS(nights=(), apps=[], props={})
+    doc, _ = quiet(restore.survey, fake)
+    assert doc["nights"]["error"].startswith("no night with all three copies") and doc["app"]["error"] == "0 apps named forgejo", doc
+    assert doc["datasets"]["pool"] == {"dataset": "backup-pool", "error": "0 datasets answered"}, doc["datasets"]["pool"]
+    assert all(d["error"] == "0 datasets answered" and "properties" not in d for d in doc["datasets"].values()), doc["datasets"]
+
+
+def test_survey_drift():
+    """#989: prepare compares the live facts with the recorded survey before it creates anything and prints one NOTE per
+    difference; never a refusal; the date and the newest night are not compared."""
+    fake = survey_fake(SURVEY_DOC)
+    result, out = quiet(restore.prepare, fake, "192.168.0.241", recorded=SURVEY_DOC)
+    assert "NOTE survey: the live facts against the survey of 2026-12-24: as recorded" in out and "drift" not in out, out
+    methods = [m for m, _ in fake.calls]
+    assert max(i for i, m in enumerate(methods) if m in ("filesystem.listdir", "app.config")) < methods.index("pool.dataset.create")
+    assert result["night"] == "2026-12-21"
+    # drifted: a mode, the time zone, a replica's aclinherit source; a note each, prepare goes on
+    changed = json.loads(json.dumps(SURVEY_DOC))
+    changed["datasets"]["live-repos"]["root"]["mode"] = "0750"
+    changed["datasets"]["live-data"]["first_level"] = {"total": 6, "groups": [_group("FILE", 568, 568, "0640", True, 1),
+                                                                              _group("DIRECTORY", 568, 568, "0750", True, 5)]}
+    changed["datasets"]["replica-repos"]["properties"]["aclinherit"]["source"] = "INHERITED"
+    fake = survey_fake(changed)
+    result, out = quiet(restore.prepare, fake, "192.168.0.241", recorded=SURVEY_DOC)
+    for line in ('NOTE survey drift: datasets.live-repos.root.mode: recorded "0770", live "0750"',
+                 "NOTE survey drift: datasets.live-data.first_level.total: recorded 4, live 6",
+                 "NOTE survey drift: datasets.live-data.first_level.groups[1].count: recorded 3, live 5",
+                 'NOTE survey drift: datasets.replica-repos.properties.aclinherit.source: recorded "RECEIVED", live "INHERITED"',
+                 "NOTE survey: the live facts against the survey of 2026-12-24: 4 differences (above): the exercise was written "
+                 "for the recorded ones"):
+        assert line in out, (line, out)
+    assert result["night"] == "2026-12-21" and restore.PARENT in fake.datasets, "a note, never a refusal"
+    # a part that disappeared, and one that appeared, are differences too
+    gone = json.loads(json.dumps(SURVEY_DOC))
+    del gone["datasets"]["live-data"]["first_level"]["groups"][0]
+    # the DIRECTORY group moved to position 0 (its count, mode and type differ there: 3), position 1 only live (7 keys)
+    assert quiet(restore.survey_drift, gone, SURVEY_DOC)[0] == 10
+    # the volatile keys are not compared; another date is named
+    later = dict(SURVEY_DOC, surveyed="2027-01-02", nights={"newest": "2027-01-01"})
+    count, out = quiet(restore.survey_drift, later, SURVEY_DOC)
+    assert count == 0 and "the survey of 2027-01-02: as recorded" in out, out
+    # not a survey: not compared, said so
+    count, out = quiet(restore.survey_drift, {"x": 1}, SURVEY_DOC)
+    assert count == 0 and "NOTE survey: the recorded document is not a survey (format 1): not compared" in out
+    # many differences: the first twenty, then how many more
+    many = json.loads(json.dumps(SURVEY_DOC))
+    many["app"]["mounts"] = []
+    count, out = quiet(restore.survey_drift, many, SURVEY_DOC)
+    assert count == 28 and out.count("NOTE survey drift: app.mounts") == 20 and "NOTE survey drift: 8 more differences" in out, out
+    # where prepare finds it: FORGEJO_RESTORE_SURVEY, else .local/forgejo-restore/survey.json when it exists
+    import os
+    saved_env, saved_file = os.environ.get("FORGEJO_RESTORE_SURVEY"), restore.SURVEY_FILE
+    try:
+        with tempfile.TemporaryDirectory() as work:
+            os.environ.pop("FORGEJO_RESTORE_SURVEY", None)
+            restore.SURVEY_FILE = Path(work) / "absent.json"
+            got, out = quiet(restore.recorded_survey)
+            assert got is None and "NOTE survey: none recorded" in out, out
+            restore.SURVEY_FILE = Path(work) / "survey.json"
+            restore.SURVEY_FILE.write_text(json.dumps(SURVEY_DOC))
+            assert quiet(restore.recorded_survey)[0] == SURVEY_DOC
+            os.environ["FORGEJO_RESTORE_SURVEY"] = str(Path(work) / "broken.json")
+            Path(work, "broken.json").write_text("{not json")
+            got, out = quiet(restore.recorded_survey)
+            assert got is None and "NOTE survey: the recorded survey is not readable (JSONDecodeError)" in out, out
+    finally:
+        restore.SURVEY_FILE = saved_file
+        if saved_env is None:
+            os.environ.pop("FORGEJO_RESTORE_SURVEY", None)
+        else:
+            os.environ["FORGEJO_RESTORE_SURVEY"] = saved_env
+
+
+def test_independent_checks():
+    """#989: one run reports every independent check. A failed sign-in (or an account that cannot be created) skips only
+    what needs the API; the database's and the files' checks still run. An error inside a check is its own FAIL line.
+    A Forgejo that does not answer while its container runs still shows the files' checks. Acceptance is unchanged:
+    each such run fails, and a check skipped is "NOT shown", never "restored", nor is a kind that names it."""
+    # two independent failures (three here) in one run: no sign-in, a row without its directory, no host key
+    vm = FakeVM()
+    vm.created = "New user 'x' has been successfully created!\n"
+    vm.repos = "/var/lib/gitea/git/repositories/secret-owner/private-repo.git\n"
+    vm.keys = ""
+    code, out, results = checked(vm)
+    assert code == 1, out
+    for line in ("FAIL the throwaway account created, but its generated password was not found in Forgejo's output: no local "
+                 "account signs in",
+                 "FAIL database and repositories on disk agree: 2 rows, 1 repositories and 0 wikis on disk; rows without their repository: #12",
+                 "FAIL SSH host keys in the restored data: 0", "PASS the local administrator restored",
+                 "PASS the data root /var/lib/gitea writable", "RECOVERY accounts and sign-in: FAILED",
+                 "RECOVERY repositories (Git): NOT shown", "RECOVERY SSH host keys: FAILED", "RECOVERY LFS objects: NOT shown"):
+        assert line in out, (line, out)
+    assert not any("clone" in c for c in vm.commands) and results["repositories"] == [], "nothing that needs the API"
+    # the account cannot be created at all (it used to end the run with an exception, no results): FAIL, the rest runs
+    vm = FakeVM()
+    vm.create_code = 1
+    code, out, results = checked(vm)
+    assert code == 1 and "FAIL the throwaway account not created (exit 1): no local account signs in" in out, out
+    assert "PASS database and repositories on disk agree" in out and "PASS SSH host keys in the restored data: 2" in out, out
+    assert results["recovery"]["accounts and sign-in"] == "FAILED", results
+    # the database and the files agree, but the LFS and attachment samples never ran: that kind is not "restored"
+    assert results["recovery"]["database and files of the night (repositories both ways; LFS objects and attachments: the sampled ones)"] == "NOT shown (not every check of this kind ran)", results
+    assert results["recovery"]["LFS objects"] == "NOT shown" and results["recovery"]["SSH host keys"] == "restored", results
+    # an error inside a check (PostgreSQL fails the administrator query; an LFS download reset): its own FAIL, the next
+    # checks still run, the results written
+    vm = FakeVM()
+    vm.admin_error, vm.lfs_error = True, True
+    code, out, results = checked(vm)
+    assert code == 1 and "FAIL the local administrator restored: not completed (RuntimeError)" in out, out
+    assert "FAIL LFS: not completed (ConnectionResetError)" in out and "PASS release assets: 1 downloaded" in out, out
+    assert "PASS a local account signs in" in out and "PASS SSH host keys in the restored data: 2" in out, out
+    assert results["recovery"]["LFS objects"] == "FAILED" and results["recovery"]["accounts and sign-in"] == "FAILED", results
+    assert len(results["repositories"]) == 2, "the repositories still read"
+    # the repository rows unreadable: both lines that need them say so, the rest runs
+    vm = FakeVM()
+    saved_sql = vm.sql
+    vm.sql = lambda container, query: (_ for _ in ()).throw(RuntimeError("psql")) if "FROM repository r" in query else saved_sql(container, query)
+    code, out, results = checked(vm)
+    assert code == 1 and "FAIL every repository of the database answered: the repository rows are not readable (RuntimeError)" in out, out
+    assert "FAIL database and repositories on disk: not compared (the repository rows are not readable)" in out, out
+    assert "PASS SSH host keys in the restored data: 2" in out and "RECOVERY repositories (Git): FAILED" in out, out
+    # the samples need the API, not the rows: they still run; the night's kind fails on the comparison not made
+    assert "PASS release assets: 1 downloaded" in out and results["recovery"]["LFS objects"] == "restored", out
+    assert results["recovery"]["database and files of the night (repositories both ways; LFS objects and attachments: the sampled ones)"] == "FAILED", results
+    # a check that exceeds its timeout: its own FAIL line, the run goes on to the results
+    vm = FakeVM()
+    vm.keys_timeout = True
+    code, out, results = checked(vm)
+    assert code == 1 and "FAIL SSH host keys in the restored data: not completed (TimeoutExpired)" in out, out
+    assert results["recovery"]["SSH host keys"] == "FAILED" and results["recovery"]["LFS objects"] == "restored", results
+    # Forgejo never answers while its container runs: what the files show is still reported; RECOVERY stays NOT shown
+    saved_seconds = restore.START_SECONDS
+    restore.START_SECONDS = 0
+    try:
+        vm = FakeVM()
+        vm.state = "running 0 3"
+        vm.keys = ""
+        code, out, results = checked(vm, env=ENV_FILE, logs={})
+    finally:
+        restore.START_SECONDS = saved_seconds
+    assert code == 1 and "FAIL started: healthz None" in out, out
+    for line in ("PASS the local administrator restored", "PASS the data root /var/lib/gitea writable",
+                 "PASS database and repositories on disk agree", "FAIL SSH host keys in the restored data: 0",
+                 "RECOVERY SSH host keys: NOT shown (Forgejo did not start)"):
+        assert line in out, (line, out)
+    assert all(state.startswith(("NOT shown", "restored in PostgreSQL")) for state in results["recovery"].values()), results
+    assert not any(c[3:7] == ["forgejo", "admin", "user", "create"] for c in vm.commands), "no account in a Forgejo that does not answer"
 
 
 def test_storage_file():
@@ -491,6 +893,10 @@ class FakeVM:
         # The container as docker inspect reports it, and its log (#819 run 6).
         self.state, self.stdout_log, self.stderr_log = "running 0 0", "", ""
         self.counts = [["42", "3", "2"]]
+        # #989: the throwaway account's creation exit code; a PostgreSQL error on the administrator query; an LFS
+        # download that fails at the socket. Each used to end the run.
+        self.create_code, self.admin_error, self.lfs_error = 0, False, False
+        self.keys_timeout = False   # the host key search exceeds its timeout (#989)
 
     def run(self, argv, input_=None, check=True, timeout=600, env=None):
         self.commands.append(argv)
@@ -511,7 +917,7 @@ class FakeVM:
             assert argv[5] == 'p=$(mktemp -p "$1" .forgejo-restore-probe.XXXXXX) && rm -f -- "$p"' and argv[6:] == ["sh", "/var/lib/gitea"], argv
             code = self.probe
         elif argv[3:7] == ["forgejo", "admin", "user", "create"]:
-            out = self.created
+            out, code = self.created, self.create_code
         elif argv[:2] == ["git", "-C"] and argv[3] == "rev-list":
             out = "7\n"
         elif argv[:4] == ["docker", "exec", "forgejo-restore", "find"] and "*.git" in argv:
@@ -519,6 +925,8 @@ class FakeVM:
             out, code = self.repos, self.repos_code
         elif argv[:4] == ["docker", "exec", "forgejo-restore", "find"]:
             assert argv == restore.host_key_search("forgejo-restore", INVENTORY), argv
+            if self.keys_timeout:
+                raise subprocess.TimeoutExpired(argv, timeout)
             out = self.keys
         result = type("R", (), {"returncode": code, "stdout": out, "stderr": err})()
         if check and code:
@@ -532,6 +940,8 @@ class FakeVM:
                 raise RuntimeError("psql: exit 2")
             return self.counts
         if "is_admin" in query:
+            if self.admin_error:
+                raise RuntimeError("psql: exit 2")
             return [["1"]]
         if "WHERE r.id IN (12)" in query:   # missing_rows: the row without its directory (owner and name lower-cased)
             assert "r.is_fork" in query and "r.status" in query and "r.created_unix" in query
@@ -568,6 +978,8 @@ class FakeVM:
         if path == "/api/v1/repos/dev/empty-one":
             return 200, {}, {}
         if path == f"/secret-owner/private-repo.git/info/lfs/objects/{self.lfs_oid}":
+            if self.lfs_error:
+                raise ConnectionResetError("reset by peer")
             return 200, self.lfs_body, {}
         if path == "/attachments/uuid-release-1":
             return 200, b"12345", {}
@@ -1093,7 +1505,17 @@ def test_playbook_and_make():
     assert set(re.findall(r'session\.call\("([a-z_.]+)"', source)) == {
         "pool.snapshot.query", "app.query", "pool.dataset.query", "pool.dataset.create", "pool.snapshot.clone", "filesystem.setperm",
         "sharing.nfs.query", "sharing.nfs.create", "sharing.nfs.delete", "pool.dataset.delete", "system.general.config",
-        "filesystem.stat", "user.query"}, "no other TrueNAS call"
+        "filesystem.stat", "user.query", "filesystem.getacl", "filesystem.listdir", "app.config"}, "no other TrueNAS call"
+    # the survey's own code (#989) names no write method; what it calls of prepare's (layout, pick, preflight,
+    # owner_account, origin_acl) only reads (test_survey: zero writes on the fake)
+    for name in ("survey", "survey_dataset", "run_as_values", "allowed"):
+        body = source.split(f"\ndef {name}(", 1)[1].split("\ndef ", 1)[0]
+        assert not re.search(r"\.(create|clone|setperm|delete|update)\b", body), name
+    # the three reads the survey added are the survey's alone: prepare, cleanup and the rest call what they called
+    others = re.sub(r"\ndef (survey|survey_dataset)\(.*?(?=\ndef )", "", source, flags=re.S)
+    assert not re.search(r'session\.call\("(filesystem\.getacl|filesystem\.listdir|app\.config)"', others), "the survey's reads only"
+    survey_target = makefile.split("\nforgejo-restore-survey:", 1)[1].split("\n\n", 1)[0]
+    assert survey_target.strip() == "@$(FORGEJO_RESTORE) survey" and "forgejo-restore-survey" in makefile.split(".PHONY: forgejo-inventory", 1)[1].split("\n", 1)[0]
     assert '"recursive": False, "force": False' in source and "pool.snapshot.delete" not in source
     live = source.split("def live_get(", 1)[1].split("\ndef ", 1)[0]
     assert 'request("GET"' in live and not re.search(r'"(POST|PUT|PATCH|DELETE)"', source), "the live Forgejo is only read"
@@ -1468,13 +1890,19 @@ def main():
     test_run_user()
     test_playbook_and_make()
     test_without_comparison()
+    test_survey()
+    test_survey_allow_list()
+    test_survey_refusals()
+    test_survey_drift()
+    test_independent_checks()
     print("PASS: Forgejo's restore exercise (#761): one night's copies cloned (the dump's clone alone given to uid 568), "
           "exported to one disposable address, leftovers and an unmappable app refused; cleanup removes only the "
           "exercise's shares and clones, never recursively; the check's lines and RECOVERY lines, ids, heads and counts "
           "only; the live comparison read-only; an internal network, throwaway secrets, always removed; the Make targets "
           "approval-gated and always cleaning up; the dump and the repositories' copy compared both ways, and without the "
           "comparison token only with FORGEJO_RESTORE_COMPARE=no, never a full pass; the app's temporary volume under /tmp/ "
-          "given empty, nothing else unmapped accepted (#819)")
+          "given empty, nothing else unmapped accepted (#819); the survey read only, allow-listed, replayed, its drift a "
+          "note in prepare; every independent check reported in one run (#989)")
 
 
 if __name__ == "__main__":

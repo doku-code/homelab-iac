@@ -3,6 +3,8 @@
 
   forgejo-restore.py guard <dataset>...           refuses every dataset but the exercise's own
   forgejo-restore.py preflight                    refuses when an earlier run left clones or shares
+  forgejo-restore.py survey                       read only: the facts prepare and the playbook depend on, as JSON with
+                                                  allow-listed keys, and the refusals prepare would raise (#989)
   forgejo-restore.py prepare <vm-address> <out>   clones one night's copies on backup-pool, exports them to the
                                                   disposable VM only, writes <out> (JSON) for the playbook
   forgejo-restore.py check <inventory> <results>  on the disposable VM: the throwaway Forgejo, checked; <results>
@@ -44,6 +46,19 @@ TrueNAS's time zone (system.general.config) and the dump's modification time in 
 not written between 00:15 and 00:45 of night D is an older night's, and is refused. A clone pins its origin snapshot
 until the cleanup.
 
+survey (#989, the investigation of #984) makes no write call. It reads, for the live datasets, the three replicas and
+backup-pool (what the restore parent inherits), acltype, aclmode and aclinherit with their sources; for each dataset's
+mountpoint but backup-pool, its owner, group and mode (filesystem.stat), its ACL type, whether that ACL is trivial and
+how many entries it has (filesystem.getacl), and its first level counted by type, owner, group, mode and ACL, never
+named (an owner directory's name is an account's); the app's containers, images and mounts (app.query) and only the
+run_as values of its configuration (app.config: the rest holds passwords); TrueNAS's account of uid 568, the newest
+night all three copies hold, the time zone, leftovers of an earlier run; and every refusal prepare would raise on
+those reads. Everything passes through SURVEY_KEYS: an unknown key is dropped, a value of another type too, and a
+string holding an IPv4 address is replaced. The lead runs it at the assignment of recovery work (make
+forgejo-restore-survey) and keeps the document under .local/forgejo-restore/survey.json; prepare then compares the
+live facts with it before it creates anything and prints one NOTE per difference ("NOTE survey drift: ..."): a note,
+never a refusal, prepare's own checks refuse what they refuse.
+
 cleanup deletes, one by one and never recursively, the NFS shares whose comment is the MARKER under
 /mnt/backup-pool/forgejo-restore/, each clone whose origin is a snapshot of its own source, then the parent when its
 comment is the MARKER. What is absent is skipped; anything else is reported and left alone.
@@ -67,7 +82,11 @@ data; the database and the repositories' copy of the same night agree both ways 
 bare repository in the repositories' clone, under the lower-cased name Forgejo opens, and every bare repository there
 has its row, a wiki directory counting with its repository's row; each row without its directory described by
 missing_rows, its names kept beside the results only). Then one
-RECOVERY line per kind of data, and one for the consistency of the dump with the file copies. No name of a repository
+RECOVERY line per kind of data, and one for the consistency of the dump with the file copies. Every independent check
+is reported in one run (#989): a throwaway account that cannot be created or sign in skips only what needs the API (the
+repositories' answers, clones, LFS, attachments), an error inside a check is that check's FAIL line, and a Forgejo that
+does not start still has its database checked and, while its container runs, its files; a check that did not run is
+never "restored". No name of a repository
 or account is printed: repositories by id, directories without a row only counted.
 """
 import base64
@@ -95,6 +114,7 @@ SOURCES = {"data": "backup-pool/backups/forgejo/fast-pool-apps-forgejo-data",
 LIVE = {"data": "/mnt/fast-pool/apps/forgejo/data", "repos": "/mnt/tank/forgejo_repos"}   # what the app mounts
 # The live dataset behind the data mount, read (pool.dataset.query) for its ACL type and mode only (#819 run 9).
 LIVE_DATA_DATASET = "fast-pool/apps/forgejo/data"
+LIVE_REPOS_DATASET = "tank/forgejo_repos"   # behind LIVE["repos"]: read by the survey only
 # PostgreSQL's files: replicated, restored from the dump instead (not mapped). Any other host path under /mnt (an
 # ix-volume holding configuration or custom files) is refused: the copies would not hold it.
 POSTGRES_LIVE = "/mnt/fast-pool/apps/forgejo/postgres"
@@ -119,6 +139,37 @@ START_SECONDS = 900             # how long the check waits for the restored Forg
 # The kept log of a Forgejo that did not start (#819 run 6): its last lines, each line cut, the whole bounded.
 START_LOG_LINES, START_LOG_WIDTH, START_LOG_BYTES = 200, 300, 32 * 1024
 DUMP = "forgejo.dump"
+
+# --- the survey (#989) -------------------------------------------------------------------------------------------
+# The datasets it reads, by role: the live ones the app mounts, the replicas the clones come from, and backup-pool,
+# whose properties a dataset created under it (the restore parent) inherits. backup-pool: properties only.
+SURVEY_DATASETS = {"live-data": LIVE_DATA_DATASET, "live-repos": LIVE_REPOS_DATASET, "replica-data": SOURCES["data"],
+                   "replica-repos": SOURCES["repos"], "replica-dump": SOURCES["dump"], "pool": POOL}
+SURVEY_PROPERTIES = ["aclinherit", "aclmode", "acltype"]
+# The allow-list: a dict names the keys kept (anything else is dropped), a one-item list the shape of each item, a type
+# the only kind of value kept (bool is not an int here). A string is cut to SURVEY_TEXT characters.
+_PROPERTY = {"value": str, "source": str}
+_ENTRY = {"type": str, "uid": int, "gid": int, "mode": str, "acl": bool, "is_mountpoint": bool}
+_DATASET = {"dataset": str, "error": str,
+            "properties": {name: _PROPERTY for name in SURVEY_PROPERTIES},
+            "root": {**_ENTRY, "error": str},
+            "acl": {"acltype": str, "trivial": bool, "entries": int, "error": str},
+            "first_level": {"total": int, "groups": [{**_ENTRY, "count": int}], "error": str}}
+SURVEY_KEYS = {
+    "survey": int, "surveyed": str,
+    "datasets": {role: _DATASET for role in SURVEY_DATASETS},
+    "app": {"error": str, "layout": str,
+            "containers": [{"service": str, "image": str, "state": str}],
+            "mounts": [{"container": str, "type": str, "source": str, "destination": str}],
+            "run_as": [{"key": str, "value": int}]},
+    "account": {"uid": int, "username": str, "group": str, "gid": int, "error": str},
+    "nights": {"newest": str, "error": str},
+    "timezone": str, "leftovers": str, "data_clone_set_by_hand": bool,
+    "refusals": [str]}
+SURVEY_TEXT = 400
+SURVEY_ADDRESS = re.compile(r"(?<![0-9.])[0-9]{1,3}(?:\.[0-9]{1,3}){3}(?![0-9]|\.[0-9])")   # four parts, not five
+SURVEY_VOLATILE = ("surveyed", "nights")   # not compared by prepare: they change every day
+SURVEY_FILE = HERE.parent / ".local/forgejo-restore/survey.json"   # where the lead keeps it (FORGEJO_RESTORE_SURVEY)
 
 
 class Refused(Exception):
@@ -278,7 +329,168 @@ def origin_acl(session, dataset):
     return acl
 
 
-def prepare(session, address, wanted=None, wait=None):
+def allowed(value, keys):
+    """value reduced to SURVEY_KEYS' shape `keys`: unknown keys and values of another kind dropped (None), strings cut
+    and an IPv4 address in one replaced: nothing the allow-list does not name reaches the output."""
+    if isinstance(keys, dict):
+        if not isinstance(value, dict):
+            return None
+        kept = {k: allowed(value[k], keys[k]) for k in keys if k in value}
+        return {k: v for k, v in kept.items() if v is not None}
+    if isinstance(keys, list):
+        return [v for v in (allowed(item, keys[0]) for item in value) if v is not None] if isinstance(value, list) else None
+    if keys is int:
+        return value if isinstance(value, int) and not isinstance(value, bool) else None
+    if keys is str:
+        return SURVEY_ADDRESS.sub("(an address)", value)[:SURVEY_TEXT] if isinstance(value, str) else None
+    return value if isinstance(value, keys) else None
+
+
+def _failure(error):
+    """What the survey keeps of a failed read: the kind of error and, for a refusal, its text (prepare's own words)."""
+    return str(error) if isinstance(error, Refused) else type(error).__name__
+
+
+def _entry(item):
+    return {"type": item.get("type"), "uid": item.get("uid"), "gid": item.get("gid"),
+            "mode": f"{item['mode'] & 0o7777:04o}" if isinstance(item.get("mode"), int) else None,
+            "acl": item.get("acl"), "is_mountpoint": item.get("is_mountpoint")}
+
+
+def survey_dataset(session, role, name):
+    """One dataset's part of the survey: its ACL properties with their sources and, but for backup-pool, its
+    mountpoint's owner, mode and ACL and its first level counted (never named)."""
+    facts = {"dataset": name}
+    try:
+        found = [d for d in session.call("pool.dataset.query", [["id", "=", name]],
+                                         {"extra": {"flat": True, "retrieve_children": False, "properties": SURVEY_PROPERTIES}})
+                 if d.get("id") == name]
+        if len(found) != 1:
+            facts["error"] = f"{len(found)} datasets answered"
+        else:
+            facts["properties"] = {p: {"value": text(found[0].get(p)).lower(), "source": str((found[0].get(p) or {}).get("source") or "")}
+                                   for p in SURVEY_PROPERTIES if isinstance(found[0].get(p), dict)}
+    except Exception as error:   # a read that fails is a fact of the survey, never its end
+        facts["error"] = _failure(error)
+    if role == "pool":
+        return facts
+    path = f"/mnt/{name}"
+    try:
+        facts["root"] = _entry(session.call("filesystem.stat", path))
+    except Exception as error:
+        facts["root"] = {"error": _failure(error)}
+    try:
+        acl = session.call("filesystem.getacl", path, True, False)
+        facts["acl"] = {"acltype": acl.get("acltype"), "trivial": acl.get("trivial"), "entries": len(acl.get("acl") or [])}
+    except Exception as error:
+        facts["acl"] = {"error": _failure(error)}
+    try:
+        groups = {}
+        entries = session.call("filesystem.listdir", path, [], {})
+        for item in entries:
+            key = json.dumps(_entry(item), sort_keys=True)
+            groups[key] = groups.get(key, 0) + 1
+        facts["first_level"] = {"total": len(entries),
+                                "groups": [{**json.loads(k), "count": n} for k, n in sorted(groups.items())]}
+    except Exception as error:
+        facts["first_level"] = {"error": _failure(error)}
+    return facts
+
+
+def run_as_values(config, path=()):
+    """The run_as user and group of the app's configuration (app.config), [{key, value}], nothing else of it: the
+    configuration holds the database's password. A key that is not a plain name is not followed."""
+    found = []
+    if isinstance(config, dict):
+        for key, value in sorted(config.items(), key=lambda kv: str(kv[0])):
+            if not isinstance(key, str) or not re.fullmatch(r"[a-z][a-z0-9_]{0,40}", key):
+                continue
+            if path[-1:] == ("run_as",) and key in ("user", "group") and isinstance(value, int) and not isinstance(value, bool):
+                found.append({"key": ".".join((*path, key)), "value": value})
+            elif len(path) < 4:
+                found += run_as_values(value, (*path, key))
+    return found
+
+
+def survey(session):
+    """The survey document (#989): read only, then reduced to SURVEY_KEYS."""
+    doc = {"survey": 1, "surveyed": datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%d"), "refusals": []}
+
+    def attempt(what, read):
+        try:
+            return read()
+        except Refused as error:
+            doc["refusals"].append(f"{what}: {error}")
+            return error
+        except Exception as error:
+            doc["refusals"].append(f"{what}: {type(error).__name__}")
+            return error
+    doc["datasets"] = {role: survey_dataset(session, role, name) for role, name in SURVEY_DATASETS.items()}
+    app = {}
+    apps = attempt("app.query", lambda: session.call("app.query", [["name", "=", "forgejo"]]))
+    if isinstance(apps, list) and len(apps) == 1:
+        details = (apps[0].get("active_workloads") or {}).get("container_details") or []
+        app["containers"] = [{"service": c.get("service_name"), "image": c.get("image"), "state": c.get("state")} for c in details]
+        app["mounts"] = sorted(({"container": c.get("service_name"), "type": m.get("type"), "source": m.get("source"),
+                                 "destination": m.get("destination")} for c in details for m in c.get("volume_mounts") or []),
+                               key=lambda m: json.dumps(m, sort_keys=True, default=str))
+    elif isinstance(apps, list):
+        app["error"] = f"{len(apps)} apps named forgejo"
+    laid = attempt("layout", lambda: layout(session))
+    app["layout"] = "as prepare maps it" if isinstance(laid, tuple) else _failure(laid)
+    config = attempt("app.config", lambda: session.call("app.config", "forgejo"))
+    if not isinstance(config, Exception):
+        app["run_as"] = run_as_values(config)
+    doc["app"] = app
+    account = attempt("account", lambda: owner_account(session))
+    doc["account"] = ({"uid": APPS_UID, "username": account[0], "group": account[1], "gid": account[2]}
+                      if isinstance(account, tuple) else {"error": _failure(account)})
+    nights = attempt("nights", lambda: pick(session))
+    doc["nights"] = {"newest": nights[1]} if isinstance(nights, tuple) else {"error": _failure(nights)}
+    general = attempt("time zone", lambda: session.call("system.general.config"))
+    if isinstance(general, dict):
+        doc["timezone"] = general.get("timezone")
+    left = attempt("leftovers", lambda: preflight(session))
+    doc["leftovers"] = "none" if left is None else _failure(left)
+    acls = {}
+    for role in ("replica-data", "replica-repos", "replica-dump", "live-data"):
+        read = attempt(f"{role} ACL", lambda name=SURVEY_DATASETS[role]: origin_acl(session, name))
+        if isinstance(read, dict):
+            acls[role] = read
+    if "replica-data" in acls and "live-data" in acls:
+        doc["data_clone_set_by_hand"] = acls["replica-data"] != acls["live-data"]
+    return allowed(doc, SURVEY_KEYS)
+
+
+def flattened(value, path=""):
+    """{dotted path: leaf} of a survey document, lists by position."""
+    if isinstance(value, dict):
+        return {k: v for key, item in value.items() for k, v in flattened(item, f"{path}.{key}" if path else key).items()}
+    if isinstance(value, list):
+        return {k: v for i, item in enumerate(value) for k, v in flattened(item, f"{path}[{i}]").items()}
+    return {path: value}
+
+
+def survey_drift(recorded, live, limit=20):
+    """prepare's comparison of the live facts with the recorded survey (#989): one NOTE per difference, at most
+    `limit`, then how many more; the volatile keys (the date, the newest night) left out. A note, never a refusal.
+    Returns the number of differences."""
+    if not isinstance(recorded, dict) or recorded.get("survey") != 1:
+        print("NOTE survey: the recorded document is not a survey (format 1): not compared")
+        return 0
+    old, new = (flattened({k: v for k, v in allowed(d, SURVEY_KEYS).items() if k not in SURVEY_VOLATILE})
+                for d in (recorded, live))
+    changed = sorted(k for k in old.keys() | new.keys() if old.get(k) != new.get(k))
+    for key in changed[:limit]:
+        print(f"NOTE survey drift: {key}: recorded {json.dumps(old.get(key))}, live {json.dumps(new.get(key))}")
+    if len(changed) > limit:
+        print(f"NOTE survey drift: {len(changed) - limit} more differences (make forgejo-restore-survey shows them all)")
+    print(f"NOTE survey: the live facts against the survey of {recorded.get('surveyed') or 'an unknown day'}: "
+          + (f"{len(changed)} differences (above): the exercise was written for the recorded ones" if changed else "as recorded"))
+    return len(changed)
+
+
+def prepare(session, address, wanted=None, wait=None, recorded=None):
     if not DISPOSABLE.fullmatch(address):
         raise Refused(f"{address}: the clones are exported to a disposable VM (lab-disp-01..04, 192.168.0.241-244) only")
     preflight(session)
@@ -289,6 +501,8 @@ def prepare(session, address, wanted=None, wait=None):
     data_acl = data_clone_acl(acls["data"], origin_acl(session, LIVE_DATA_DATASET))
     acls["data"] = data_acl["clone"]
     account, group, gid = owner_account(session)
+    if recorded is not None:   # the lead's survey (#989): compared before anything is created, a note only
+        survey_drift(recorded, survey(session))
     session.call("pool.dataset.create", {"name": PARENT, "type": "FILESYSTEM", "quota": PARENT_QUOTA, "comments": MARKER})
     print(f"{PARENT}: created (quota 4 GiB)")
     for name, clone in CLONES.items():
@@ -671,16 +885,60 @@ def check(inventory, results_path, names=("forgejo-restore", "forgejo-restore-db
             if status == 200:
                 break
         time.sleep(10)
+    def step(label, action):
+        """An independent check (#989): an error in it is its own FAIL line under its label, never the end of the run, so
+        a failed check no longer hides those that do not depend on it."""
+        try:
+            action()
+        except (RuntimeError, ValueError, IndexError, KeyError, TypeError, OSError, subprocess.SubprocessError, Refused) as error:
+            report(False, f"{label}: not completed ({type(error).__name__})")
+
+    def administrator():   # the database alone
+        admins = sql(db, 'SELECT count(*) FROM "user" WHERE is_admin AND is_active AND type = 0 AND login_type IN (0, 1)')
+        report(int(admins[0][0]) >= 1, f"the local administrator restored ({admins[0][0]} active local administrator accounts)")
+
+    def repository_rows():   # the database alone; None (and a FAIL) when PostgreSQL does not answer
+        try:
+            rows = sql(db, "SELECT r.id, u.name, r.name, r.default_branch, r.is_empty, r.is_mirror, r.size, coalesce(b.commit_id, '') "
+                           "FROM repository r JOIN \"user\" u ON u.id = r.owner_id LEFT JOIN branch b ON b.repo_id = r.id AND "
+                           "b.name = r.default_branch AND NOT b.is_deleted ORDER BY r.id")
+            return rows
+        except (RuntimeError, ValueError, IndexError) as error:
+            report(False, f"every repository of the database answered: the repository rows are not readable ({type(error).__name__})")
+            return None
+
+    def on_disk(rows):   # the database and the repositories' clone (docker exec find): Forgejo need not answer
+        if rows is None:
+            report(False, "database and repositories on disk: not compared (the repository rows are not readable)")
+        else:
+            step("database and repositories on disk", lambda: consistency(
+                app, inventory, rows, report, db, Path(results_path).with_name("forgejo-rows.json")))
+
+    def host_keys():   # the data clone (docker exec find): Forgejo need not answer
+        found = run(host_key_search(app, inventory), check=False).stdout.splitlines()
+        keys = [p for p in found if "/ssh/" in p or os.path.basename(p).startswith("ssh_host_")]
+        report(bool(keys), f"SSH host keys in the restored data: {len(keys)}")
+
     if status != 200:
         state, code, restarts = container_state(app)
         report(False, f"started: healthz {status} (night {inventory['night']}); the container {state}"
                + (f", exit code {code}" if state in ("exited", "dead") else "")
                + (f", {restarts} restarts" if restarts is not None else ""))
         keep_start_log(app, Path(results_path).with_name("forgejo-start.log"), env_file)
+        # What does not need Forgejo to answer still runs (#989): the database alone always, and while the container
+        # still runs (docker exec answers), what the restored files show. RECOVERY stays "NOT shown" for all of it.
+        step("the local administrator restored", administrator)
+        if container_state(app)[0] == "running":
+            step("the data root writable by the application's user", lambda: data_root_probe(app, inventory, report))
+            on_disk(repository_rows())
+            step("SSH host keys in the restored data", host_keys)
         return finish(lines, failed, results_path, [], started=False, data_acl=inventory.get("data_acl"))
     report(True, f"started: healthz {status} (night {inventory['night']})")
     anonymous = Restored(f"http://{address}:3000")
-    _, version, _ = anonymous.request("/api/v1/version")
+    try:
+        _, version, _ = anonymous.request("/api/v1/version")
+    except OSError as error:
+        version = {"version": f"not read ({type(error).__name__})"}
     print(f"NOTE version {(version or {}).get('version')} (image {inventory['images']['forgejo']})")
     doctor = run(["docker", "exec", app, "forgejo", "doctor", "check"], check=False, timeout=1800)
     doctor_ok, doctor_text, doctor_kept, doctor_notes = doctor_line(doctor, restored_ssh(results_path))
@@ -698,30 +956,55 @@ def check(inventory, results_path, names=("forgejo-restore", "forgejo-restore-db
             keep_private(Path(results_path).with_name("forgejo-doctor.log"), redacted(
                 "--- the checks that did not pass ---\n" + "\n".join(doctor_kept)
                 + f"\n--- its standard error ---\n{doctor.stderr}", secrets), "the doctor's output", True)
-    data_root_probe(app, inventory, report)
-    admins = sql(db, 'SELECT count(*) FROM "user" WHERE is_admin AND is_active AND type = 0 AND login_type IN (0, 1)')
-    report(int(admins[0][0]) >= 1, f"the local administrator restored ({admins[0][0]} active local administrator accounts)")
+    step("the data root writable by the application's user", lambda: data_root_probe(app, inventory, report))
+    step("the local administrator restored", administrator)
+    rows = repository_rows()
+    repositories = []
+    api = signed_in(app, anonymous, report)
+    if api is not None and rows is not None:   # what needs the API and the repository rows: each repository, clones
+        step("every repository of the database answered", lambda: repositories.extend(answered(api, rows, report)))
+        step("repositories cloned over HTTP", lambda: cloned(api, repositories, report))
+    if api is not None:   # what needs the API only: the LFS and attachment samples (their own queries)
+        step("LFS", lambda: lfs_sample(api, db, report))
+        for label, where in (("release assets", "release_id <> 0"), ("issue attachments", "issue_id <> 0")):
+            step(label, lambda label=label, where=where: attachments(api, db, label, where, report))
+    on_disk(rows)
+    step("SSH host keys in the restored data", host_keys)
+    return finish(lines, failed, results_path, repositories, data_acl=inventory.get("data_acl"))
+
+
+def signed_in(app, anonymous, report):
+    """A throwaway local account (Forgejo's own --random-password, read back from its output: never on a command line,
+    #823, never printed), signed in with basic authentication: the API as that account, or None (and a FAIL that names
+    the sign-in: no local account signs in) when it cannot be created or cannot sign in."""
     # os.urandom, not the secrets module: scripts/ holds a secrets.py of its own (the store's client).
-    # The password is Forgejo's own (--random-password), read back from its output: never on a command line (#823),
-    # never printed. 32 characters, not the default 12, so a restored MIN_PASSWORD_LENGTH above 12 does not fail the
-    # exercise; flag and output line as in Forgejo's cmd/admin_user_create.go (branch v17.0/forgejo, the release
-    # deployed): `random-password-length` (default 12), "generated random password is '%s'".
+    # 32 characters, not the default 12, so a restored MIN_PASSWORD_LENGTH above 12 does not fail the exercise; flag and
+    # output line as in Forgejo's cmd/admin_user_create.go (branch v17.0/forgejo, the release deployed):
+    # `random-password-length` (default 12), "generated random password is '%s'".
     user = f"restore-check-{os.urandom(4).hex()}"
     created = run(["docker", "exec", app, "forgejo", "admin", "user", "create", "--username", user, "--email",
                    f"{user}@restore.invalid", "--random-password", "--random-password-length", "32", "--admin",
-                   "--must-change-password=false"])
+                   "--must-change-password=false"], check=False)
+    if created.returncode != 0:
+        report(False, f"the throwaway account not created (exit {created.returncode}): no local account signs in")
+        return None
     generated = re.findall(r"^generated random password is '(.+)'$", created.stdout, re.M)
     if len(generated) != 1:
-        report(False, "the throwaway account created, but its generated password was not found in Forgejo's output")
-        return finish(lines, failed, results_path, [], data_acl=inventory.get("data_acl"))
+        report(False, "the throwaway account created, but its generated password was not found in Forgejo's output: no "
+                      "local account signs in")
+        return None
     api = Restored(anonymous.url, user, generated[0])
-    status, me, _ = api.request("/api/v1/user")
+    try:
+        status, me, _ = api.request("/api/v1/user")
+    except OSError as error:
+        status, me = f"not answered ({type(error).__name__})", None
     report(status == 200 and (me or {}).get("login") == user, f"a local account signs in (basic authentication, HTTP {status})")
-    if status != 200:
-        return finish(lines, failed, results_path, [], data_acl=inventory.get("data_acl"))
-    rows = sql(db, "SELECT r.id, u.name, r.name, r.default_branch, r.is_empty, r.is_mirror, r.size, coalesce(b.commit_id, '') "
-                   "FROM repository r JOIN \"user\" u ON u.id = r.owner_id LEFT JOIN branch b ON b.repo_id = r.id AND "
-                   "b.name = r.default_branch AND NOT b.is_deleted ORDER BY r.id")
+    return api if status == 200 else None
+
+
+def answered(api, rows, report):
+    """Every repository row answered through the API: one with commits by its default branch's head and count, read
+    from Git; an empty one from the database alone. The entries for the results."""
     repositories, broken, behind = [], [], 0
     for rid, owner, name, branch, empty, mirror, size, recorded in rows:
         entry = {"id": int(rid), "mirror": mirror == "t", "size": int(size or 0), "head": None, "count": None}
@@ -746,6 +1029,12 @@ def check(inventory, results_path, names=("forgejo-restore", "forgejo-restore-db
            f"{sum(1 for r in repositories if r['head'])} with commits read from Git (head and count), {empty} empty answered "
            f"from the database alone{'; unreadable: ' + ', '.join(broken[:20]) if broken else ''}")
     print(f"NOTE {behind} branch table entries behind Git (pushed between the dump at 00:15 and the snapshots at 00:30)")
+    return repositories
+
+
+def cloned(api, repositories, report):
+    """Up to SAMPLES repositories cloned over HTTP (the header through git's environment, #823), git fsck clean, their
+    commit counts equal."""
     sampled = sorted((r for r in repositories if r["head"] and not r["mirror"] and r["size"] <= CLONE_LIMIT),
                      key=lambda r: -r["size"])[:SAMPLES]
     clone_failures = []
@@ -762,6 +1051,10 @@ def check(inventory, results_path, names=("forgejo-restore", "forgejo-restore-db
                 clone_failures.append(f"#{repo['id']}")
     report(sampled and not clone_failures, f"{len(sampled)} repositories cloned over HTTP, git fsck clean, commit counts equal"
            f"{'; failed: ' + ', '.join(clone_failures) if clone_failures else ''}")
+
+
+def lfs_sample(api, db, report):
+    """A sample of LFS objects downloaded: sha256 and size equal."""
     lfs = sql(db, "SELECT m.oid, m.size, u.name, r.name FROM lfs_meta_object m JOIN repository r ON r.id = m.repository_id "
                   "JOIN \"user\" u ON u.id = r.owner_id ORDER BY m.size LIMIT 3")
     bad = []
@@ -771,19 +1064,17 @@ def check(inventory, results_path, names=("forgejo-restore", "forgejo-restore-db
         if status != 200 or len(body) != int(size) or hashlib.sha256(body).hexdigest() != oid:
             bad.append(oid[:12])
     report(not bad, f"LFS: {len(lfs)} objects downloaded, sha256 and size equal" if lfs else "LFS: none in the database")
-    for label, where in (("release assets", "release_id <> 0"), ("issue attachments", "issue_id <> 0")):
-        found = sql(db, f"SELECT uuid, size FROM attachment WHERE {where} ORDER BY size LIMIT 2")
-        bad = []
-        for uuid, size in found:
-            status, body, _ = api.request(f"/attachments/{uuid}", accept="application/octet-stream", raw=True)
-            if status != 200 or len(body) != int(size):
-                bad.append(uuid[:8])
-        report(not bad, f"{label}: {len(found)} downloaded, sizes equal" if found else f"{label}: none in the database")
-    consistency(app, inventory, rows, report, db, Path(results_path).with_name("forgejo-rows.json"))
-    found = run(host_key_search(app, inventory), check=False).stdout.splitlines()
-    keys = [p for p in found if "/ssh/" in p or os.path.basename(p).startswith("ssh_host_")]
-    report(bool(keys), f"SSH host keys in the restored data: {len(keys)}")
-    return finish(lines, failed, results_path, repositories, data_acl=inventory.get("data_acl"))
+
+
+def attachments(api, db, label, where, report):
+    """A sample of release assets or issue attachments downloaded: sizes equal."""
+    found = sql(db, f"SELECT uuid, size FROM attachment WHERE {where} ORDER BY size LIMIT 2")
+    bad = []
+    for uuid, size in found:
+        status, body, _ = api.request(f"/attachments/{uuid}", accept="application/octet-stream", raw=True)
+        if status != 200 or len(body) != int(size):
+            bad.append(uuid[:8])
+    report(not bad, f"{label}: {len(found)} downloaded, sizes equal" if found else f"{label}: none in the database")
 
 
 def repository_search(app, inventory):
@@ -929,7 +1220,9 @@ def finish(lines, failed, results_path, repositories, started=True, data_acl=Non
     """One RECOVERY line per kind, as observed. A Forgejo that did not start shows nothing that depends on it ("NOT
     shown"); the dump's restore into PostgreSQL stays its own fact (#819 run 6). The data root's permissions are
     "restored" only when the replica itself carries the live ACL type: given by hand, the line says so and the full
-    pass fails, so the gap stays visible (#819 run 9)."""
+    pass fails, so the gap stays visible (#819 run 9). In a started run a kind is "restored" only when every check it
+    names has its line: a check that did not run (the samples, when no account signs in) leaves it "NOT shown", never
+    "restored" on the others' lines (#989)."""
     kinds = (("repositories (Git)", "every repository of the database", "cloned over HTTP"),
              ("database (dump)", "database restored from the dump", "doctor"),
              ("accounts and sign-in", "local administrator", "signs in"),
@@ -942,6 +1235,8 @@ def finish(lines, failed, results_path, repositories, started=True, data_acl=Non
     for kind, *needles in kinds:
         relevant = [l for l in lines if any(n in l for n in needles)]
         state = "restored" if relevant and all(l.startswith("PASS") for l in relevant) else "NOT shown" if not relevant else "FAILED"
+        if started and state == "restored" and not all(any(n in l for l in relevant) for n in needles):
+            state = "NOT shown (not every check of this kind ran)"
         if not started:
             state = ("restored in PostgreSQL; NOT shown that Forgejo reads it (Forgejo did not start)"
                      if kind == "database (dump)" and state == "restored" else
@@ -1060,6 +1355,21 @@ def ssh_settings(root):
     return {key: (GO_BOOLEANS.get(found[key], "unreadable") if key in found else None) for key in SSH_KEYS}
 
 
+def recorded_survey():
+    """The lead's survey for prepare's comparison (#989): FORGEJO_RESTORE_SURVEY, or SURVEY_FILE when it exists; None
+    (and a NOTE) when there is none; an unreadable one is a NOTE too, never a refusal."""
+    path = os.environ.get("FORGEJO_RESTORE_SURVEY") or (str(SURVEY_FILE) if SURVEY_FILE.exists() else "")
+    if not path:
+        print("NOTE survey: none recorded (make forgejo-restore-survey, kept as .local/forgejo-restore/survey.json): the "
+              "live facts are not compared")
+        return None
+    try:
+        return json.loads(Path(path).read_text())
+    except (OSError, ValueError) as error:
+        print(f"NOTE survey: the recorded survey is not readable ({type(error).__name__}): the live facts are not compared")
+        return None
+
+
 def main(argv):
     try:
         if argv[:1] == ["app-ini"] and len(argv) == 3:
@@ -1086,7 +1396,7 @@ def main(argv):
             if not re.fullmatch(r"https://[a-z0-9.-]+", url):
                 die("services/forgejo/external-wiki.yaml: forgejo is not an https origin")
             return compare(json.loads(Path(argv[1]).read_text()), lambda path, query=None: live_get(url, token, path, query))
-        if argv[:1] in (["prepare"], ["cleanup"], ["preflight"]) and len(argv) in (1, 3):
+        if argv[:1] in (["prepare"], ["cleanup"], ["preflight"], ["survey"]) and len(argv) in (1, 3):
             import truenas_session   # the controller only
             session = truenas_session.connect(die)
             try:
@@ -1095,9 +1405,13 @@ def main(argv):
                 if argv == ["preflight"]:
                     preflight(session)
                     return 0
+                if argv == ["survey"]:
+                    print(json.dumps(survey(session), indent=1, sort_keys=True))
+                    return 0
                 if argv[0] == "prepare" and len(argv) == 3:
                     result = prepare(session, argv[1], os.environ.get("FORGEJO_RESTORE_DATE") or None,
-                                     lambda s, job, what, minutes: truenas_session.wait(s, job, what, minutes, die))
+                                     lambda s, job, what, minutes: truenas_session.wait(s, job, what, minutes, die),
+                                     recorded_survey())
                     out = Path(argv[2])
                     out.parent.mkdir(parents=True, exist_ok=True)
                     out.write_text(json.dumps(result, indent=1) + "\n")
@@ -1107,7 +1421,7 @@ def main(argv):
                 session.close()
     except Refused as error:
         die(str(error))
-    die("usage: forgejo-restore.py guard <dataset>... | preflight | prepare <vm-address> <out> | check <inventory> <results> [<env-file>]"
+    die("usage: forgejo-restore.py guard <dataset>... | preflight | survey | prepare <vm-address> <out> | check <inventory> <results> [<env-file>]"
         " | results <results> | compare <results> | cleanup | app-ini <inventory> <root> | run-user <root> | ssh-settings <root>", 2)
 
 
