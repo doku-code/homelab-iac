@@ -890,7 +890,7 @@ def check(inventory, results_path, names=("forgejo-restore", "forgejo-restore-db
         a failed check no longer hides those that do not depend on it."""
         try:
             action()
-        except (RuntimeError, ValueError, IndexError, KeyError, TypeError, OSError, Refused) as error:
+        except (RuntimeError, ValueError, IndexError, KeyError, TypeError, OSError, subprocess.SubprocessError, Refused) as error:
             report(False, f"{label}: not completed ({type(error).__name__})")
 
     def administrator():   # the database alone
@@ -961,9 +961,10 @@ def check(inventory, results_path, names=("forgejo-restore", "forgejo-restore-db
     rows = repository_rows()
     repositories = []
     api = signed_in(app, anonymous, report)
-    if api is not None and rows is not None:   # what needs the API: each repository, clones, LFS, attachments
+    if api is not None and rows is not None:   # what needs the API and the repository rows: each repository, clones
         step("every repository of the database answered", lambda: repositories.extend(answered(api, rows, report)))
         step("repositories cloned over HTTP", lambda: cloned(api, repositories, report))
+    if api is not None:   # what needs the API only: the LFS and attachment samples (their own queries)
         step("LFS", lambda: lfs_sample(api, db, report))
         for label, where in (("release assets", "release_id <> 0"), ("issue attachments", "issue_id <> 0")):
             step(label, lambda label=label, where=where: attachments(api, db, label, where, report))
@@ -1219,7 +1220,9 @@ def finish(lines, failed, results_path, repositories, started=True, data_acl=Non
     """One RECOVERY line per kind, as observed. A Forgejo that did not start shows nothing that depends on it ("NOT
     shown"); the dump's restore into PostgreSQL stays its own fact (#819 run 6). The data root's permissions are
     "restored" only when the replica itself carries the live ACL type: given by hand, the line says so and the full
-    pass fails, so the gap stays visible (#819 run 9)."""
+    pass fails, so the gap stays visible (#819 run 9). In a started run a kind is "restored" only when every check it
+    names has its line: a check that did not run (the samples, when no account signs in) leaves it "NOT shown", never
+    "restored" on the others' lines (#989)."""
     kinds = (("repositories (Git)", "every repository of the database", "cloned over HTTP"),
              ("database (dump)", "database restored from the dump", "doctor"),
              ("accounts and sign-in", "local administrator", "signs in"),
@@ -1232,6 +1235,8 @@ def finish(lines, failed, results_path, repositories, started=True, data_acl=Non
     for kind, *needles in kinds:
         relevant = [l for l in lines if any(n in l for n in needles)]
         state = "restored" if relevant and all(l.startswith("PASS") for l in relevant) else "NOT shown" if not relevant else "FAILED"
+        if started and state == "restored" and not all(any(n in l for l in relevant) for n in needles):
+            state = "NOT shown (not every check of this kind ran)"
         if not started:
             state = ("restored in PostgreSQL; NOT shown that Forgejo reads it (Forgejo did not start)"
                      if kind == "database (dump)" and state == "restored" else

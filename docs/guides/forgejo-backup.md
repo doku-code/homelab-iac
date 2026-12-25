@@ -340,10 +340,14 @@ on it:
 
 - a throwaway account that cannot be created or cannot sign in fails `accounts and sign-in` ("no local account signs
   in"). Only what needs the API is skipped, and shows `NOT shown`: each repository's answer, the clones, LFS, release
-  assets, attachments. The database against the repositories' copy and the SSH host keys still run;
-- an error inside one check (PostgreSQL failing a query, a download reset) is that check's own `FAIL … not completed
-  (<error>)` line, and the run goes on to the next;
-- acceptance is as strict as before: any such run fails, and a check that did not run is never `restored`.
+  assets, attachments. The database against the repositories' copy and the SSH host keys still run. Repository rows
+  that cannot be read skip only the repositories' answers and the clones: the LFS and attachment samples run on their
+  own queries;
+- an error inside one check (PostgreSQL failing a query, a download reset, a command over its timeout) is that check's
+  own `FAIL … not completed (<error>)` line, and the run goes on to the next;
+- acceptance is as strict as before: any such run fails, and a check that did not run is never `restored`. Nor is a
+  kind that names it: "database and files of the night" needs the comparison and every sample, otherwise it reads
+  `NOT shown (not every check of this kind ran)`.
 
 ### Survey
 

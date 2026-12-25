@@ -542,7 +542,7 @@ def test_independent_checks():
     """#989: one run reports every independent check. A failed sign-in (or an account that cannot be created) skips only
     what needs the API; the database's and the files' checks still run. An error inside a check is its own FAIL line.
     A Forgejo that does not answer while its container runs still shows the files' checks. Acceptance is unchanged:
-    each such run fails, and a check skipped is "NOT shown", never "restored"."""
+    each such run fails, and a check skipped is "NOT shown", never "restored", nor is a kind that names it."""
     # two independent failures (three here) in one run: no sign-in, a row without its directory, no host key
     vm = FakeVM()
     vm.created = "New user 'x' has been successfully created!\n"
@@ -565,6 +565,9 @@ def test_independent_checks():
     assert code == 1 and "FAIL the throwaway account not created (exit 1): no local account signs in" in out, out
     assert "PASS database and repositories on disk agree" in out and "PASS SSH host keys in the restored data: 2" in out, out
     assert results["recovery"]["accounts and sign-in"] == "FAILED", results
+    # the database and the files agree, but the LFS and attachment samples never ran: that kind is not "restored"
+    assert results["recovery"]["database and files of the night (repositories both ways; LFS objects and attachments: the sampled ones)"] == "NOT shown (not every check of this kind ran)", results
+    assert results["recovery"]["LFS objects"] == "NOT shown" and results["recovery"]["SSH host keys"] == "restored", results
     # an error inside a check (PostgreSQL fails the administrator query; an LFS download reset): its own FAIL, the next
     # checks still run, the results written
     vm = FakeVM()
@@ -583,6 +586,15 @@ def test_independent_checks():
     assert code == 1 and "FAIL every repository of the database answered: the repository rows are not readable (RuntimeError)" in out, out
     assert "FAIL database and repositories on disk: not compared (the repository rows are not readable)" in out, out
     assert "PASS SSH host keys in the restored data: 2" in out and "RECOVERY repositories (Git): FAILED" in out, out
+    # the samples need the API, not the rows: they still run; the night's kind fails on the comparison not made
+    assert "PASS release assets: 1 downloaded" in out and results["recovery"]["LFS objects"] == "restored", out
+    assert results["recovery"]["database and files of the night (repositories both ways; LFS objects and attachments: the sampled ones)"] == "FAILED", results
+    # a check that exceeds its timeout: its own FAIL line, the run goes on to the results
+    vm = FakeVM()
+    vm.keys_timeout = True
+    code, out, results = checked(vm)
+    assert code == 1 and "FAIL SSH host keys in the restored data: not completed (TimeoutExpired)" in out, out
+    assert results["recovery"]["SSH host keys"] == "FAILED" and results["recovery"]["LFS objects"] == "restored", results
     # Forgejo never answers while its container runs: what the files show is still reported; RECOVERY stays NOT shown
     saved_seconds = restore.START_SECONDS
     restore.START_SECONDS = 0
@@ -884,6 +896,7 @@ class FakeVM:
         # #989: the throwaway account's creation exit code; a PostgreSQL error on the administrator query; an LFS
         # download that fails at the socket. Each used to end the run.
         self.create_code, self.admin_error, self.lfs_error = 0, False, False
+        self.keys_timeout = False   # the host key search exceeds its timeout (#989)
 
     def run(self, argv, input_=None, check=True, timeout=600, env=None):
         self.commands.append(argv)
@@ -912,6 +925,8 @@ class FakeVM:
             out, code = self.repos, self.repos_code
         elif argv[:4] == ["docker", "exec", "forgejo-restore", "find"]:
             assert argv == restore.host_key_search("forgejo-restore", INVENTORY), argv
+            if self.keys_timeout:
+                raise subprocess.TimeoutExpired(argv, timeout)
             out = self.keys
         result = type("R", (), {"returncode": code, "stdout": out, "stderr": err})()
         if check and code:
