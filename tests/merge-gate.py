@@ -3044,7 +3044,7 @@ exec {real_git} "$@"
     assert rc == 0 and "pushed main" in out, out
     assert f"the run of {ghost} was interrupted: recorded" in out and states(ghost)[-1] == "interrupted", out
     assert "worktrees of earlier runs: releasable 0, kept 1 (nothing removed here" in out, out
-    assert registered() == [failed], "its own worktree released, the failed one kept"
+    assert registered() == [failed], ("its own worktree released, the failed one kept", out)
     (own42,) = {r[1] for r in rows()} - {failed, str(ghost)}
     assert states(own42) == ["running", "integrated", "released"] and f"worktree {own42} removed" in out, (out, rows())
     assert "LEAD_INTEGRATE_RELEASE_WORKTREE" not in out.split("environment overrides", 1)[-1].split("\n", 1)[0]
@@ -4058,8 +4058,8 @@ def check_integration(tmp: Path):
     assert "changed_step=validate.yml: third" in stamp and "tools=unverified (MERGE_GATE_TOOLS=none)" in stamp, stamp
     assert not list(runs.iterdir()), "the run directories are removed"
     # its worktree is released after a pass (#831, as main did; work package 590's checked removal), recorded so
-    assert git(lead, env, "worktree", "list", "--porcelain").count("worktree ") == 1, "the worktree is released"
-    assert [line.split("\t")[2] for line in (stamps / "worktrees.tsv").read_text().splitlines()][-2:] == ["integrated", "released"]
+    assert git(lead, env, "worktree", "list", "--porcelain").count("worktree ") == 1, ("the worktree is released", out)
+    assert [line.split("\t")[2] for line in (stamps / "worktrees.tsv").read_text().splitlines()][-2:] == ["integrated", "released"], out
     drop_worktrees(lead, env)
     assert f"refs/heads/gate/{sha}" not in git(lead, env, "--git-dir", str(cand), "for-each-ref"), "its gate ref is removed"
     git(lead, env, "push", "-q", "origin", "main")  # the stamp lets the lead push later through the hook
@@ -5682,6 +5682,22 @@ def drop_root():
                       GIT_CONFIG_KEY_0="safe.directory", GIT_CONFIG_VALUE_0="*", PYTHONDONTWRITEBYTECODE="1")
 
 
+PR_GET_DUMPABLE, PR_SET_DUMPABLE = 3, 4
+
+
+def make_dumpable():
+    """Leave this process as a lead's process is (#831, remote validate run 1391): dumpable. The kernel clears the flag
+    when a process changes its uid, so after drop_root() (CI, as root) this process and the check workers forked from
+    it were not dumpable. Then their /proc/<pid>/cwd cannot be read even by their own account, and the integration's
+    release (the work package 590 process scan, rightly failing closed on a process of the lead's it cannot read)
+    kept every worktree. Set again here, whatever started this file; prctl(PR_SET_DUMPABLE, 1) needs no privilege."""
+    import ctypes
+    libc = ctypes.CDLL(None, use_errno=True)
+    if libc.prctl(PR_SET_DUMPABLE, 1, 0, 0, 0) != 0 or libc.prctl(PR_GET_DUMPABLE, 0, 0, 0, 0) != 1:
+        sys.exit(f"merge gate: this process could not be made dumpable (errno {ctypes.get_errno()}): the integration "
+                 "checks' worktree release would fail closed on it")
+
+
 def run_isolated(check) -> tuple[str, float, str]:
     """One check in its own temporary directory: (name, seconds, traceback or ""). Every process it started ends with
     it, passed or failed (tests/fixtures/reaper.py: by the mark in its environment or by its working directory or an
@@ -5763,6 +5779,7 @@ def selected_part() -> tuple[str, list[str]]:
 
 def main():
     drop_root()
+    make_dumpable()  # after drop_root, before the check workers are forked: they inherit it
     reaper.install()  # after drop_root: it ends processes of the account the checks run as
     part, names = selected_part()
     check_parts([step for job in M.load(ROOT, "validate.yml")["jobs"].values() for step in job["steps"]])

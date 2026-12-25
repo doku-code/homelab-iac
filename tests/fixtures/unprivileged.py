@@ -10,7 +10,8 @@ What it does as root, in this order:
 - chowns to nobody the paths it is handed (the run's scratch directory, tests/fixtures/scratch.py, created as root
   when the test imported it), so the test can write there and remove it when it ends;
 - creates a home directory for nobody (below the scratch directory when there is one; removed when the run ends);
-- drops the groups, the gid and the uid, in that order, for good;
+- drops the groups, the gid and the uid, in that order, for good, then makes the process dumpable again (the uid change
+  cleared the flag);
 - sets HOME, USER and LOGNAME (getpass.getuser() reads them) and turns off bytecode writing: the checkout stays root's,
   read only.
 
@@ -40,6 +41,11 @@ def drop(handed=()) -> bool:
     # getgroups may list the effective gid itself (POSIX leaves it open); any other group was not dropped.
     assert (os.getuid(), os.geteuid(), os.getgid(), os.getegid()) == (NOBODY,) * 4 and set(os.getgroups()) <= {NOBODY}, \
         "root was not dropped"
+    # The uid change cleared the process's dumpable flag: its /proc/<pid> links would be unreadable even to nobody, as
+    # no process started as nobody is (a process scan such as lead-worktrees.sh's then fails closed on it, #831).
+    import ctypes
+    libc = ctypes.CDLL(None, use_errno=True)
+    assert libc.prctl(4, 1, 0, 0, 0) == 0 and libc.prctl(3, 0, 0, 0, 0) == 1, "dumpable again (PR_SET_DUMPABLE)"
     atexit.register(shutil.rmtree, home, True)  # nobody's now, so nobody can remove it
     os.environ.update(HOME=home, USER="nobody", LOGNAME="nobody", PYTHONDONTWRITEBYTECODE="1")
     sys.dont_write_bytecode = True
