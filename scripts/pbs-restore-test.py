@@ -15,6 +15,8 @@ then the snapshot's verification state "ok" as the cluster lists it); restore ok
 the marker read inside the copy equals the one written before the backup. Exit 0 all passed, 2 refused by a guard,
 4 a check failed, 1 a tool failed. Runs as root over SSH on pve-lab and on the server, like the other live targets.
 
+Unencrypted storage (declared, #1040): the copy is restored from the storage itself; no master key is needed.
+
 Key-recovery drill (the storage is encrypted, ADR-024): the restore does not use the cluster's key. The backup's
 rsa-encrypted.key is fetched and decrypted with the master private key given (PBS_MASTER_KEY_FILE: a recovery copy,
 decrypted from the recovery bundle's companion file or rebuilt from the paper copy, PBS_MASTER_SOURCE companion|paper;
@@ -75,16 +77,16 @@ def ssh(host, command, stdin=None):
 
 class RestoreTest:
     def __init__(self, runner=ssh, sleep=time.sleep, nonce=None, disk_storage="local-lvm", keys=None, master_key=None,
-                 environ=os.environ, master_source=None):
+                 environ=os.environ, master_source=None, jobs=None):
         proxmox = module("pbs_proxmox", "scripts/pbs-proxmox.py")
         self.pvesm_command = proxmox.pvesm_command
-        settings = proxmox.load()
+        settings = proxmox.load(jobs) if jobs else proxmox.load()  # its mode declared there (#1040)
         self.key_fingerprint, self.client = proxmox.key_fingerprint, settings["_client"]
         self.storage = settings["restore_test_storage"]["id"]
         self.namespace = settings["restore_test_storage"]["namespace"]
         self.datastore = settings["storage"]["datastore"]
         self.server = settings["storage"]["server"]
-        self.encrypted = bool(settings["storage"].get("encrypted"))
+        self.encrypted = settings["storage"]["encrypted"]  # a bool: pbs-proxmox.py load() refuses anything else
         self.run, self.sleep, self.environ = runner, sleep, environ
         self.keys = keys if keys is not None or not self.encrypted else module("pbs_keys", "scripts/pbs-keys.py").Keys()
         self.master_key, self.master_source = master_key, master_source
@@ -141,6 +143,16 @@ class RestoreTest:
                 raise Stop(2, f"{self.client['store_as']} is not set (store path /pbs): the drill's storage needs it")
             if DRILL in {s["storage"] for s in self.pve_json("pvesh", "get", "/storage")}:
                 raise Stop(2, f"a storage {DRILL} exists: remove the previous drill's storage first")
+        # The storage's mode on the cluster is the declared one (#1040): a key where none is declared, or none where one
+        # is, means the cluster differs from backup-jobs.yaml (make pbs-proxmox-plan says how)
+        live = {s["storage"]: s for s in self.pve_json("pvesh", "get", "/storage")}.get(self.storage)
+        if live is None:
+            raise Stop(2, f"storage {self.storage} is not registered on the cluster (make pbs-proxmox-apply)")
+        keyed = bool(live.get("encryption-key")) or bool(live.get("master-pubkey"))
+        if keyed != self.encrypted or (self.encrypted and not live.get("encryption-key")):
+            raise Stop(2, f"storage {self.storage} is {'encrypted' if keyed else 'not encrypted'} on the cluster and "
+                          f"backup-jobs.yaml declares it {'encrypted' if self.encrypted else 'unencrypted'}: refused "
+                          "(make pbs-proxmox-plan)")
 
     def backup(self, source):
         self.guest_exec(source, f"echo {self.nonce} > {MARKER} && sync")
@@ -268,8 +280,8 @@ class RestoreTest:
                 self.checks["drill_storage"] = f"left: {stop}"
             except Exception as error:  # noqa: BLE001
                 self.checks["drill_storage"] = f"left: unexpected {type(error).__name__}"
-        return {"source": source, "target": TARGET, "storage": self.storage, "checks": self.checks,
-                "result": message, "exit_code": code}
+        return {"source": source, "target": TARGET, "storage": self.storage, "encrypted": self.encrypted,
+                "checks": self.checks, "result": message, "exit_code": code}
 
 
 def main(argv=None):

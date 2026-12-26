@@ -2683,8 +2683,9 @@ truenas-vms-start:
 # Proxmox Backup Server on TrueNAS (TASK-066, ADR-024): the VM is services/truenas/vms/pbs.yaml, installed unattended
 # from a prepared ISO, configured by Ansible as root with the key from the secret store (path /pbs). The cluster's
 # storages and jobs (services/pbs/backup-jobs.yaml) are a controlled operation of the lead over the existing SSH access
-# to pve-management (pvesm and pvesh only), planned read-only with the automation token. Backups are encrypted on the
-# client; the jobs wait until the key's recovery is verified. Guide and deployment checklist:
+# to pve-management (pvesm and pvesh only), planned read-only with the automation token. Backups are unencrypted for
+# now, declared in backup-jobs.yaml (ADR-024 amendment, #1040); encrypted, the jobs wait until the key's recovery is
+# verified. Guide and deployment checklist:
 # docs/guides/proxmox-backup-server-on-truenas-install-configure-register.md.
 # ─────────────────────────────────────────────
 PBS_HOST := 192.168.0.15
@@ -2827,7 +2828,7 @@ pbs-capacity:
 
 #   scripts/secrets.py run /pbs -- make pbs-proxmox-plan
 pbs-proxmox-plan:
-	$(call PBS_WITH_KEY,rc=0; $(VENV)/bin/python scripts/pbs-proxmox.py plan || rc=$$?; test $$rc -eq 0 -o $$rc -eq 2)
+	$(call PBS_WITH_KEY,rc=0; PBS_PROXMOX_JOBS="$(PBS_PROXMOX_JOBS)" $(VENV)/bin/python scripts/pbs-proxmox.py plan || rc=$$?; test $$rc -eq 0 -o $$rc -eq 2)
 
 # The same comparison with the automation token, nothing as root: needs Sys.Audit on / and Datastore.Audit on
 # /storage/pbs and /storage/pbs-restore-test (it says which are missing).
@@ -2836,24 +2837,28 @@ pbs-proxmox-plan-api:
 	@rc=0; $(PBS_API_ENV) $(VENV)/bin/python scripts/pbs-proxmox.py plan --api || rc=$$?; test $$rc -eq 0 -o $$rc -eq 2
 
 # The lead's controlled operation (ADR-024): as root on pve-management over the existing SSH access, pvesm add/set
-# (storages) and pvesh create/set /cluster/backup (jobs), nothing else. Jobs wait for the key's recovery record.
-#   scripts/secrets.py run /pbs -- make pbs-proxmox-apply PBS_PROXMOX_APPROVED=yes [PBS_PROXMOX_SET_PASSWORD=yes]
+# (storages) and pvesh create/set /cluster/backup (jobs), nothing else. Encrypted, jobs wait for the key's recovery
+# record. A job is created only with PBS_PROXMOX_JOBS=create; PBS_PROXMOX_JOBS=hold holds every job change of the run
+# (the storages alone, for a first backup and restore); with neither, a job to create makes apply refuse.
+#   scripts/secrets.py run /pbs -- make pbs-proxmox-apply PBS_PROXMOX_APPROVED=yes [PBS_PROXMOX_SET_PASSWORD=yes] [PBS_PROXMOX_JOBS=hold|create]
 # PBS_PROXMOX_SET_PASSWORD=yes rewrites the token secret on both storages (after pbs-configure replaced the token).
 # Values pbs-configure or pbs-keys could not store yet ($(PBS_NEW_SECRETS)) are newer than the store's: the script
 # uses them, read as data.
 pbs-proxmox-apply:
 	@test "$(PBS_PROXMOX_APPROVED)" = yes || (echo "Read 'make pbs-proxmox-plan' first, then approve with PBS_PROXMOX_APPROVED=yes" >&2; exit 1)
-	$(call PBS_WITH_KEY,PBS_PROXMOX_APPROVED=yes PBS_PROXMOX_SET_PASSWORD="$(PBS_PROXMOX_SET_PASSWORD)" $(VENV)/bin/python scripts/pbs-proxmox.py apply)
+	$(call PBS_WITH_KEY,env PBS_PROXMOX_APPROVED=yes PBS_PROXMOX_SET_PASSWORD="$(PBS_PROXMOX_SET_PASSWORD)" PBS_PROXMOX_JOBS="$(PBS_PROXMOX_JOBS)" $(VENV)/bin/python scripts/pbs-proxmox.py apply)
 
 # Backs up a running disposable VM (make disposable-vm-up), verifies, recovers the key from that backup with the master
 # key's recovery copy and restores through a temporary storage holding only that key (encrypted storage), as VMID 999
 # on pve-lab, boots it, checks a marker, removes the copy and the temporary storage. Prints the JSON result.
 #   scripts/secrets.py run /pbs -- make pbs-restore-test PBS_RESTORE_TEST_APPROVED=yes PBS_RESTORE_SOURCE=901 \
 #     PBS_RECOVERY_FILE=.local/recovery/pbs-recovery-….tar.age   (or PBS_MASTER_KEY_FILE=<rebuilt from the paper copy>)
+# Unencrypted storage (#1040): neither is needed, the copy is restored from the storage itself; given neither, the
+# script refuses an encrypted storage (it asks for the master key's recovery copy).
 pbs-restore-test:
 	@test "$(PBS_RESTORE_TEST_APPROVED)" = yes || (echo "Approve the restore test (a copy of a disposable VM on pve-lab, removed afterwards) with PBS_RESTORE_TEST_APPROVED=yes" >&2; exit 1)
 	@[[ "$(PBS_RESTORE_SOURCE)" =~ ^90[1-4]$$ ]] || { echo "PBS_RESTORE_SOURCE is the VMID of a running disposable VM, 901-904 (make disposable-vm-list)" >&2; exit 1; }
-	$(call PBS_WITH_KEY,$(PBS_MASTER_SHELL) $(VENV)/bin/python scripts/pbs-restore-test.py --source $(PBS_RESTORE_SOURCE))
+	$(call PBS_WITH_KEY,$(if $(PBS_RECOVERY_FILE)$(PBS_MASTER_KEY_FILE),$(PBS_MASTER_SHELL)) $(VENV)/bin/python scripts/pbs-restore-test.py --source $(PBS_RESTORE_SOURCE))
 
 # Induced failures for the alert path (guide step 12, scripts/pbs-alert-check.py): a backup of a disposable VM locked
 # on purpose fails (ProxmoxBackupFailed from pve-lab's journal through Loki's ruler), then the lock is removed and

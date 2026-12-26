@@ -6,7 +6,7 @@ type: decision
 status: accepted
 importance: 4
 created: 2026-12-04
-updated: 2026-12-22
+updated: 2026-12-26
 tags: [decision, backup, pbs, truenas, proxmox, recovery, encryption]
 component: backup
 topics: [pbs, backup, encryption, key-recovery, proxmox-privileges, recovery-bundle, alerting, capacity]
@@ -18,6 +18,27 @@ superseded_by: []
 ---
 
 # ADR-024: Proxmox Backup Server on TrueNAS, client-side encryption, the cluster side as a controlled operation
+
+> **Amendment of 2026-12-26 (#1040): unencrypted for now.** The operator decided, in the lead's session, to run the
+> VM backups unencrypted on the NAS until the keys exist (#329): Proxmox Backup Server held 0 snapshots, because the
+> jobs wait for keys that were never created. This replaces item 1 (client-side encryption from the first backup) until
+> then; everything else stands. `services/pbs/backup-jobs.yaml` declares `encrypted: false` and `scripts/pbs-proxmox.py`
+> requires the mode to be declared, true or false (a file without it is refused, so no omission turns encryption off
+> or on): unencrypted, no key or master public key is written and the jobs do not wait for a key record; the pinned
+> certificate, the identity, the namespaces, the capacity and the refusal to repoint a storage stay. The encrypted mode
+> and its checks stay in the code for later. A registered storage that shows a key is refused, never stripped of it.
+> Back to encryption is a declared change (`encrypted: true`): the storages get the key and the plan says that the
+> backups made before stay unencrypted. Jobs that exist then are only updated, never held back, so they would write
+> with a key never recovered: the flip is refused while a job of the file is enabled on the cluster and the key's
+> recovery is not verified. The jobs are disabled first, the key's recovery verified, then they are enabled by the
+> next apply (item 1 as written). A job is created only when the run says so (`PBS_PROXMOX_JOBS=create`, after the
+> restore test), never as a side effect of applying the storages. The members of one etcd cluster (the k3s servers;
+> the PostgreSQL VMs, which carry etcd) are each in a job of their own, staggered, so no two are stalled by a backup
+> at once.
+> **Risk accepted:** whoever can read the NAS, the `backup-pool` datastore or its disk can read the guests' disks,
+> those holding secrets included (the secret store `mgmt-secrets-01`, Vaultwarden, the workstation with its `.local/`
+> and OpenTofu states, the shared PostgreSQL). The datastore is the NAS's, on the LAN; the token of the cluster's
+> client still cannot remove a backup (`make pbs-forget-check`).
 
 > Note of 2026-12-22 (#781): `mgmt-control-01`, named below as the workstation, is stopped since 2026-12-20 and kept (declared parked, #764); the workstation is `agent-compute-01` (VM 300), whose backup line is in `pbs-recovery-daily` (#634). Plane, named below, was destroyed on 2026-12-09 ([decommissioning](../guides/plane-decommissioning.md), TASK-126).
 

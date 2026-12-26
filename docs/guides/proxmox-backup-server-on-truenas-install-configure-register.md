@@ -238,8 +238,9 @@ never removed; `PBS_ANSIBLE_ARGS=--check` lists the actions without changing any
 
 `services/pbs/backup-jobs.yaml` declares what the cluster has: storage `pbs` (namespace `doku-lab`, all nodes),
 `pbs-restore-test` (namespace `doku-lab/restore-test`, pve-lab only) and `pbs-k3s` (namespace `doku-lab/k3s`, all
-nodes; under `storages`), all `keep-all=1` (retention is the server's prune job per namespace), encrypted with the same
-key, with the same identity, and the three jobs (`pbs-k3s-weekly` writes to `pbs-k3s`, the others to `pbs`). A storage
+nodes; under `storages`), all `keep-all=1` (retention is the server's prune job per namespace), in one declared mode
+(`storage.encrypted`, below), with the same identity, and the jobs (`pbs-k3s-weekly-01..03` write to `pbs-k3s`, the others to `pbs`;
+*Coverage*). A storage
 of `storages` must be below the client's namespace, and the role's `pbs_namespace_prune` must name the same namespace
 (`tests/pbs.py`). `scripts/pbs-proxmox.py` compares the cluster with it and reconciles (ADR-024 item 2):
 
@@ -269,7 +270,28 @@ name that points at another server, datastore, user or namespace is refused, nev
 another key is refused (its backups would lose their key on the cluster). Every create or update of a storage writes
 the token secret too (it cannot be read back); `PBS_PROXMOX_SET_PASSWORD=yes` writes it when nothing else differs.
 
-**The jobs wait for the key.** Every job is listed as *held*, and nothing creates it, until all three hold:
+**The mode is declared.** `storage.encrypted` is `true` or `false`; a file without it, or with another value, or a
+storage of `storages` or `restore_test_storage` with a mode of its own, is refused (#1040). Today it is **`false`**,
+the operator's decision of 2026-12-26 until the keys exist (#329; [ADR-024](../decisions/ADR-024-backups-go-to-proxmox-backup-server-on-truenas-without-clien.md)
+amendment): whoever can read the NAS or its disk can read the guests' disks, the secret store's included. Unencrypted:
+the storages are created without a key or master public key ("unencrypted (declared)"), the plan prints "encryption:
+none (declared …)", no job waits for a key record, and every other check below stays. A registered storage that
+shows a key or a master public key is refused, never stripped of it.
+
+**Back to `true`** is a declared change: each storage gets the key ("backups made before stay unencrypted"). Only job
+*changes* are held until the key's recovery is verified; a job that exists keeps running, and would write with a key
+never recovered. So the plan refuses the flip while a job of the file is enabled on the cluster and the key's recovery
+is not verified ("would be encrypted while job … is enabled"): disable the jobs first (`pvesh set /cluster/backup/<id>
+--enabled 0` on pve-management, a controlled operation), apply the key, run steps 11 and 11b, then apply again; the
+jobs' update to `enabled 1` is held until the record is complete, as described next.
+
+**A job is created only when said** (#1040): `PBS_PROXMOX_JOBS=create` lets the run create jobs (after the restore
+test, step 10u or 11); `PBS_PROXMOX_JOBS=hold` holds every job change of the run, updates included, whatever the mode
+(the storages alone, for a first backup and restore: "job …: held for this run (PBS_PROXMOX_JOBS=hold)"). With
+neither, a job to create is listed as held ("held: a job is created only with PBS_PROXMOX_JOBS=create …"), the plan
+names it on standard error and apply refuses, nothing applied. Updates of jobs that exist need no word.
+
+**Encrypted, the jobs wait for the key.** Every job is listed as *held*, and nothing creates it, until all three hold:
 1. every storage of the file (`pbs`, `pbs-restore-test`, `pbs-k3s`) shows the same key;
 2. `.local/pbs/key-copies-verified.json` has, under that key's fingerprint:
    - a restore with the key recovered from a backup by a recovery copy of the master key (`make pbs-restore-test`);
@@ -332,8 +354,10 @@ would need a file-level client (proxmox-backup-client on the VM), which this cha
 
 ### Encryption and key custody
 
-Every backup is encrypted on the client (AES-256-GCM) with the client's key, and carries that key encrypted to the
-master RSA key (`rsa-encrypted.key` in each snapshot). PBS only stores ciphertext; the server never holds a key.
+Today the backups are **not** encrypted (`storage.encrypted: false`, the ADR-024 amendment of 2026-12-26, #1040):
+this section describes the encrypted mode, for when the keys exist (#329). Encrypted, every backup is encrypted on the
+client (AES-256-GCM) with the client's key, and carries that key encrypted to the master RSA key (`rsa-encrypted.key`
+in each snapshot). PBS only stores ciphertext; the server never holds a key.
 
 | Copy | Where | Depends on |
 |---|---|---|
@@ -435,12 +459,23 @@ Without the token secret (Phase and the bundle both lost), root@pam on PBS can r
 
 | Job | Schedule | Guests | Provisioned |
 |---|---|---|---|
-| `pbs-recovery-daily` | daily 01:30 | 100 mgmt-control-01 (holds the only state of pve-management-control), 300 agent-compute-01 (its successor, #595), 302 deploy-runner-01, 306/307 ts-router-01/02, 308 mgmt-secrets-01, 309 mgmt-vault-01, 350 storage-01, 354 infra-identity-01, 355 infra-observability-01, 361/362/363 pg-01..03, 370/371 dns-01/02, 372/373 infra-edge-01/02, 390 home-assistant-01 | 937 GiB (18 guests; 517 GiB of boot disks, plus the data disks of pg-01..03 and storage-01) |
+| `pbs-postgresql-01`, `-02`, `-03` | daily 00:00, 00:40, 01:20 | 361 pg-01, 362 pg-02, 363 pg-03, one per job (etcd members, below) | 168 GiB (56 each, 16 boot + 40 data) |
+| `pbs-recovery-daily` | daily 01:30 | 100 mgmt-control-01 (holds the only state of pve-management-control), 300 agent-compute-01 (its successor, #595), 302 deploy-runner-01, 306/307 ts-router-01/02, 308 mgmt-secrets-01, 309 mgmt-vault-01, 350 storage-01, 354 infra-identity-01, 355 infra-observability-01, 370/371 dns-01/02, 372/373 infra-edge-01/02, 390 home-assistant-01 | 769 GiB (15 guests; 469 GiB of boot disks, plus the data disks of storage-01) |
 | `pbs-media-daily` | daily 03:00 | 381 jellyfin, 382 seerr, 383 radarr, 384 sonarr, 385 prowlarr | 64 GiB, 10.7 GiB used |
-| `pbs-k3s-weekly` | Sunday 02:30 | 310/311/312 k3s-server-01..03 (rebuilt from Git and PostgreSQL; a weekly image shortens a full-cluster recovery) | 192 GiB |
+| `pbs-k3s-weekly-01`, `-02`, `-03` | Sunday 02:30, 03:30, 04:30 | 310 k3s-server-01, 311 k3s-server-02, 312 k3s-server-03, one per job (rebuilt from Git and PostgreSQL; a weekly image shortens a full-cluster recovery) | 192 GiB |
 | excluded | | 303 ci-runner-01 (rebuilt from code, caches only); 501 w11-game, 502 w11-dev, 700 w10-d2services, 701 w10-d2farmers: stopped Windows VMs, 788 GiB provisioned on a 500 GiB datastore, the operator's own; a one-off `vzdump` when one is needed | 836 GiB |
 
 `tests/pbs.py` fails when a guest of the 30 is missing, listed twice, or excluded without a reason.
+
+**etcd members one at a time** (#1040). A snapshot backup holds the guest's writes while each block is copied out to
+the target, one USB disk, so a member's etcd can miss its heartbeats; two members stalled at once lose the quorum
+(the k3s cluster's API, or Patroni's leader and the shared PostgreSQL's virtual IP). Proxmox VE runs one job's guests
+of a node in turn but its nodes at once, so a job holding the three members of a cluster (they sit on three nodes)
+backs them up together. Each member therefore has a job of its own, the k3s servers an hour apart, the PostgreSQL VMs
+40 minutes apart (a member's first full backup reads 56 to 64 GiB at about 100 MiB/s, later ones only the changed
+blocks); `tests/pbs.py` fails for a member sharing its job or two members' jobs less than 40 minutes apart. Two jobs on
+one node queue behind each other (vzdump's node lock), which delays, never overlaps, them. The 40 minutes are
+not measured: after the first nights, the jobs' durations in the journal say whether they suffice.
 
 ### Datastore estimate
 
@@ -533,7 +568,8 @@ in PBS's summary; with it, rerun the what-if (below) and lengthen or shorten the
 PBS_CAPACITY_ARGS=--json > .local/pbs/capacity.json`, after `mkdir -p .local/pbs`: per node and per job with each job's
 VMIDs, and per guest only the VMIDs whose use is unknown, the disks left out and any undeclared guest with its size; it
 stays in `.local/`, never in Git), then `make pbs-capacity PBS_CAPACITY_JSON=.local/pbs/capacity.json PBS_CAPACITY_ARGS="--prune
-keep-last=3,keep-daily=7,keep-weekly=3,keep-monthly=1 --prune pbs-k3s-weekly:keep-last=2"`: `--prune` sets every job's
+keep-last=3,keep-daily=7,keep-weekly=3,keep-monthly=1 --prune pbs-k3s-weekly-01:keep-last=2 --prune pbs-k3s-weekly-02:keep-last=2
+--prune pbs-k3s-weekly-03:keep-last=2"`: `--prune` sets every job's
 retention, `<job>:` one job's, `--datastore-gib` the size. The saved file records each job's VMIDs as
 declared when measured: once `backup-jobs.yaml` adds, removes or moves a guest or a job, `--from-json` refuses it
 ("measure again").
@@ -629,7 +665,7 @@ interval the guide asks for. A successful backup does not establish a successful
 The cluster's client only (*Clients*):
 
 1. writes a random marker into the disposable VM through its guest agent;
-2. backs it up to `pbs-restore-test` (namespace `doku-lab/restore-test`, encrypted);
+2. backs it up to `pbs-restore-test` (namespace `doku-lab/restore-test`, encrypted when the storage is);
 3. integrity: `proxmox-backup-manager verify main --ns doku-lab/restore-test` on the server, then the snapshot's
    verification state must be `ok` as the cluster lists it;
 4. key drill: fetches the backup's `rsa-encrypted.key`, decrypts it with the master key's recovery copy (asks for the
@@ -640,6 +676,11 @@ The cluster's client only (*Clients*):
    copy has the source's address), boots it, waits for its agent, reads the marker back and compares;
 6. removes the copy (only VMID 999, only if this run created it and it carries the copy's or the source's name) and the
    temporary storage (only `pbs-key-drill`, only if this run added it; its key file goes with it).
+
+Unencrypted (declared, #1040), step 4 does not exist: no master key is given (`PBS_RECOVERY_FILE` and
+`PBS_MASTER_KEY_FILE` unset; the target then runs without the master key's shell), the copy is restored from
+`pbs-restore-test` itself, and the result reads "restore test passed" with no `key_recovered` or `drill_storage`. An
+encrypted storage without a recovery copy given is refused (exit 2).
 
 It prints one JSON result (checks `backup`, `verify`, `key_recovered`, `restore`, `boot`, `marker`, `cleanup`,
 `drill_storage`) to record as the task's evidence, and records the passed drill, with the master key's source
@@ -837,7 +878,7 @@ backup jobs (step 11) do.
 scripts/secrets.py run /pve-management -- make pbs-capacity
 mkdir -p .local/pbs
 scripts/secrets.py run /pve-management -- make pbs-capacity PBS_CAPACITY_ARGS=--json > .local/pbs/capacity.json
-#    prints: a table per node, one line per job ("pbs-recovery-daily (daily, keep-last 3, keep-daily 7, …): 18 guests,
+#    prints: a table per node, one line per job ("pbs-recovery-daily (daily, keep-last 3, keep-daily 7, …): 15 guests,
 #    N GiB used; up to 14 snapshots, the oldest 61 days; stored … at 1%/day, …"), then (guests, allocated GiB from each guest's disks, used GiB known, use unknown counted at its
 #    allocation), "first backup: L to H GiB … of a 500 GiB datastore (N% at most)", one "with retention, R%/day changed"
 #    line per rate, then "assumptions:" (retention, factors per job, garbage collection, disks left out) and any guest
@@ -1022,13 +1063,37 @@ scripts/secrets.py run /pbs -- make pbs-proxmox-plan
 #    "job …: to create (…): held until the key's recovery is verified (no record of the key's recovery)"
 scripts/secrets.py run /pbs -- make pbs-proxmox-apply PBS_PROXMOX_APPROVED=yes
 #    prints: the plan, "storage-create pbs: done", "storage-create pbs-restore-test: done", "storage-create pbs-k3s:
-#    done", then "3 job change(s) held
+#    done", then "8 job change(s) held
 #    until the key's recovery is verified: …"; exit 0
 #    Not verified live: pvesm reads a bare `--password` from standard input when that is not a terminal (PVE::PTY
 #    read_password); the command pipes it there. If pvesm prompted instead, the add fails and writes nothing: check
 #    `ssh root@192.168.0.10 pvesm status` lists pbs and pbs-restore-test as active, and record what it printed.
 
-# 11. The key-recovery drill and the copies, from the companion file (never .local/pbs/keys), then the jobs.
+# 10u. Unencrypted (declared, #1040), in place of 10, 11 and 11b while backup-jobs.yaml says encrypted: false.
+#     Step 0's capacity first (the first full backups against the 500 GiB datastore). Then the storages alone:
+scripts/secrets.py run /pbs -- make pbs-proxmox-plan PBS_PROXMOX_JOBS=hold
+#    prints: "storage pbs: to create on 192.168.0.15 (main, namespace doku-lab), unencrypted (declared)", the same for
+#    pbs-restore-test and pbs-k3s, "encryption: none (declared, ADR-024 amendment of 2026-12-26): …", and eight
+#    "job …: to create (…): held for this run (PBS_PROXMOX_JOBS=hold)"
+scripts/secrets.py run /pbs -- make pbs-proxmox-apply PBS_PROXMOX_APPROVED=yes PBS_PROXMOX_JOBS=hold
+#    prints: three "storage-create …: done", then "8 job change(s) held for this run (PBS_PROXMOX_JOBS=hold): apply
+#    again without it"; check `ssh root@192.168.0.10 pvesm status` lists the three storages active
+#    One first backup of a small guest, restored: the restore test on a disposable VM (a few GiB, in doku-lab/restore-test,
+#    whose prune job keeps the last one), with no master key:
+make disposable-vm-up DISPOSABLE_VM_APPROVED=yes DISPOSABLE_OWNER=lead DISPOSABLE_TTL=24h
+scripts/secrets.py run /pbs -- make pbs-restore-test PBS_RESTORE_TEST_APPROVED=yes PBS_RESTORE_SOURCE=901
+#    prints one JSON result: checks backup, verify, restore, boot, marker "ok", cleanup "removed", "restore test
+#    passed", "encrypted": false, exit 0. Record it in #1040; anything else: stop, the jobs are not created. A storage
+#    whose key on the cluster differs from the declared mode is refused before the backup (exit 2).
+scripts/secrets.py run /pbs -- make pbs-forget-check     # as in step 11: the client cannot remove a backup
+#    Then the jobs (the first night writes every daily guest in full: watch the datastore's use the next morning):
+scripts/secrets.py run /pbs -- make pbs-proxmox-plan PBS_PROXMOX_JOBS=create
+#    prints: "storage …: no change" and eight "job …: to create (…)", none held (without PBS_PROXMOX_JOBS=create they
+#    are listed held and apply refuses)
+scripts/secrets.py run /pbs -- make pbs-proxmox-apply PBS_PROXMOX_APPROVED=yes PBS_PROXMOX_JOBS=create
+#    prints: eight "job-create …: done"; then pbs-proxmox-plan prints "no change" for every line
+
+# 11. Encrypted: the key-recovery drill and the copies, from the companion file (never .local/pbs/keys), then the jobs.
 #     PBS_RECOVERY_FILE: the companion of step 8; the target decrypts its master key into memory (XDG_RUNTIME_DIR) with
 #     DOKU_SECRETS_AGE_IDENTITY (else AGE_IDENTITY_FILE) and removes it when it ends, also on failure. Every check asks
 #     for the master passphrase. SECRET_STORE must be unset in the shell (`unset SECRET_STORE`): it overrides
@@ -1061,10 +1126,10 @@ ssh root@192.168.0.15 proxmox-backup-manager acl list --output-format json-prett
 rm -r .local/pbs/keys                           # the master key's copies are the companion file and the paper
 scripts/secrets.py run /pbs -- make pbs-proxmox-plan
 #    prints: "storage …: no change", "paper copy of the master key: NOT verified yet; job changes are held 7 days after
-#    the first job (…)" and three "job …: to create (…)"
-#    (no longer held). Still held? The line says why: no record for the storages' key, the storages hold different
-#    keys, copies not verified, or master-private.pem still in .local/pbs/keys.
-scripts/secrets.py run /pbs -- make pbs-proxmox-apply PBS_PROXMOX_APPROVED=yes
+#    the first job (…)" and eight "job …: to create (…)": held only because the run does not say
+#    PBS_PROXMOX_JOBS=create. Held for another reason? The line says why: no record for the storages' key, the storages
+#    hold different keys, copies not verified, or master-private.pem still in .local/pbs/keys.
+scripts/secrets.py run /pbs -- make pbs-proxmox-apply PBS_PROXMOX_APPROVED=yes PBS_PROXMOX_JOBS=create
 #    prints: "job-create pbs-recovery-daily: done" … ; then pbs-proxmox-plan prints "no change" for every line and
 #    "job changes are held from <date>": record that date (jobs_created_at) in TASK-066. The k3s servers' first
 #    backup is the next Sunday 02:30: PBSWeeklyBackupSeriesMissing fires if that is more than 8 days after step 9

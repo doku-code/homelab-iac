@@ -20,9 +20,12 @@ storage:
   datastore: main
   content: backup
   prune-backups: keep-all=1
-  # Client-side encryption with the client's key and the master public key (ADR-024). The jobs are created only once
-  # the key's recovery has been verified (.local/pbs/key-copies-verified.json: make pbs-restore-test, pbs-key-check).
-  encrypted: true
+  # Unencrypted for now: the operator's decision of 2026-12-26 (#1040, ADR-024 amendment) until the keys exist (#329).
+  # Whoever can read the NAS or its disk can read the guests' disks, the secret store's included. Declared, never a
+  # default (a file without it is refused). Back to true: client-side encryption with the client's key and the master
+  # public key, the jobs held until the key's recovery is verified (make pbs-restore-test, pbs-key-check); backups
+  # made unencrypted stay so, and a storage that shows a key is never changed back to false by pbs-proxmox.py.
+  encrypted: false
 # The restore test's storage (scripts/pbs-restore-test.py): same datastore, key and identity, the namespace below the
 # client's, pve-lab only.
 restore_test_storage:
@@ -41,7 +44,30 @@ storages:
 # opened on the observability VM for it.
 
 jobs:
-  # Recovery-critical and management guests (ADR-020, ADR-015), every night. 18 guests, 937 GiB provisioned (517 GiB boot disks).
+  # The members of an etcd cluster are backed up one at a time, never together (#1040): a snapshot backup stalls the
+  # guest's writes while the target (one USB disk) is slow, and two members stalled at once lose the quorum. Proxmox VE
+  # runs a job's guests of one node in turn but the nodes at once, so each member has a job of its own, 40 minutes
+  # apart (a first full backup of a member reads its 56 GiB; later ones send the changed blocks only), and the jobs on
+  # one node queue behind each other (vzdump's node lock). The shared PostgreSQL's three VMs carry etcd (ADR-015).
+  - id: pbs-postgresql-01
+    schedule: "00:00"
+    mode: snapshot
+    comment: Shared PostgreSQL, member 1 of 3, alone (#1040)
+    guests:
+      - {vmid: 361, name: pg-01, node: pve-core, kind: qemu, gib: 16, data_gib: 40, why: "shared PostgreSQL (ADR-015)"}
+  - id: pbs-postgresql-02
+    schedule: "00:40"
+    mode: snapshot
+    comment: Shared PostgreSQL, member 2 of 3, alone (#1040)
+    guests:
+      - {vmid: 362, name: pg-02, node: pve-lab, kind: qemu, gib: 16, data_gib: 40, why: "shared PostgreSQL (ADR-015)"}
+  - id: pbs-postgresql-03
+    schedule: "01:20"
+    mode: snapshot
+    comment: Shared PostgreSQL, member 3 of 3, alone (#1040)
+    guests:
+      - {vmid: 363, name: pg-03, node: pve-compute, kind: qemu, gib: 16, data_gib: 40, why: "shared PostgreSQL (ADR-015)"}
+  # Recovery-critical and management guests (ADR-020, ADR-015), every night. 15 guests, 769 GiB provisioned (469 GiB boot disks).
   - id: pbs-recovery-daily
     schedule: "01:30"
     mode: snapshot
@@ -57,9 +83,6 @@ jobs:
       - {vmid: 350, name: storage-01, node: pve-compute, kind: qemu, gib: 16, data_gib: 300, why: "storage services (ADR-012)"}
       - {vmid: 354, name: infra-identity-01, node: pve-lab, kind: qemu, gib: 20, why: "Authentik"}
       - {vmid: 355, name: infra-observability-01, node: pve-infra, kind: qemu, gib: 48, why: "metrics, logs, alerts"}
-      - {vmid: 361, name: pg-01, node: pve-core, kind: qemu, gib: 16, data_gib: 40, why: "shared PostgreSQL (ADR-015)"}
-      - {vmid: 362, name: pg-02, node: pve-lab, kind: qemu, gib: 16, data_gib: 40, why: "shared PostgreSQL (ADR-015)"}
-      - {vmid: 363, name: pg-03, node: pve-compute, kind: qemu, gib: 16, data_gib: 40, why: "shared PostgreSQL (ADR-015)"}
       - {vmid: 370, name: dns-01, node: pve-core, kind: qemu, gib: 16, why: "LAN DNS"}
       - {vmid: 371, name: dns-02, node: pve-lab, kind: qemu, gib: 16, why: "LAN DNS"}
       - {vmid: 372, name: infra-edge-01, node: pve-infra, kind: lxc, gib: 3.9, used: 1.1, why: "edge proxy"}
@@ -78,15 +101,28 @@ jobs:
       - {vmid: 385, name: prowlarr, node: pve-infra, kind: lxc, gib: 5.8, used: 1.1, why: "indexers"}
   # The k3s servers: their data is rebuilt from Git and the shared PostgreSQL, but a weekly image shortens a
   # full-cluster recovery (etcd included). Sunday, before the server's garbage collection. Their own namespace
-  # (doku-lab/k3s), whose prune job keeps the last two (guide, "Datastore estimate").
-  - id: pbs-k3s-weekly
+  # (doku-lab/k3s), whose prune job keeps the last two (guide, "Datastore estimate"). One etcd member per job, an hour
+  # apart (64 GiB each; see the PostgreSQL jobs above), never two at once (#1040).
+  - id: pbs-k3s-weekly-01
     schedule: "sun 02:30"
     mode: snapshot
     storage: pbs-k3s
-    comment: k3s servers, weekly (TASK-066)
+    comment: k3s server 1 of 3, etcd member, alone, weekly (TASK-066, #1040)
     guests:
       - {vmid: 310, name: k3s-server-01, node: pve-management, kind: qemu, gib: 64, why: "k3s server, etcd member"}
+  - id: pbs-k3s-weekly-02
+    schedule: "sun 03:30"
+    mode: snapshot
+    storage: pbs-k3s
+    comment: k3s server 2 of 3, etcd member, alone, weekly (TASK-066, #1040)
+    guests:
       - {vmid: 311, name: k3s-server-02, node: pve-core, kind: qemu, gib: 64, why: "k3s server, etcd member"}
+  - id: pbs-k3s-weekly-03
+    schedule: "sun 04:30"
+    mode: snapshot
+    storage: pbs-k3s
+    comment: k3s server 3 of 3, etcd member, alone, weekly (TASK-066, #1040)
+    guests:
       - {vmid: 312, name: k3s-server-03, node: pve-lab, kind: qemu, gib: 64, why: "k3s server, etcd member"}
 
 excluded:
