@@ -362,7 +362,7 @@ copies land on TrueNAS, `backup-pool` mandatory, never on a Proxmox compute node
 | Data | Mechanism | Schedule | Retention | Where the bytes are | Recovery point |
 |---|---|---|---|---|---|
 | Database `penpot` (profiles, teams, projects, the file data: `fileDataBackend: db`) | the shared cluster's pgBackRest ([PostgreSQL backups](postgresql-backups.md)) | full on Sunday, differential the other days at 04:15; WAL continuously, at least every 15 minutes while anything is written | two full backups and everything between (`pgbackrest_retention_full: 2`): any point of the last 7 to 14 days | Garage bucket `doku-pg-backup`, encrypted, on the NAS's single NVMe disk (`fast-pool`) | 15 minutes |
-| Assets, Garage `penpot-assets` (uploaded images, fonts, thumbnails) | CronJob `penpot-assets-copy` ([`services/penpot/assets-backup.yaml`](../../services/penpot/assets-backup.yaml)): `rclone sync` with the read-only key `penpot-assets-read` into `current/`, every object it removes or replaces moved to `removed/<UTC time>/` | hourly at :20 (UTC); the check `penpot-assets-verify` daily at 04:40 | `current/` mirrors the bucket; `removed/` 35 days (below) | dataset `backup-pool/backups/penpot-assets` (quota 25 GiB, #743) on the NAS's single USB disk, over NFS (the three k3s nodes only, every user squashed to `nobody`), mounted soft through the PersistentVolume `penpot-assets-copy` | 1 hour |
+| Assets, Garage `penpot-assets` (uploaded images, fonts, thumbnails) | CronJob `penpot-assets-copy` ([`services/penpot/assets-backup.yaml`](../../services/penpot/assets-backup.yaml)): `rclone sync` with the read-only key `penpot-assets-read` into `current/`, every object it removes or replaces moved to `removed/<UTC time>/` | hourly at :20 (UTC); the check `penpot-assets-verify` daily at 04:40 | `current/` mirrors the bucket; `removed/` 35 days (below) | dataset `backup-pool/backups/penpot-assets` (quota 10 GiB, #792) on the NAS's single USB disk, over NFS (the three k3s nodes only, every user squashed to `nobody`), mounted soft through the PersistentVolume `penpot-assets-copy` | 1 hour |
 | Secrets (`PENPOT_SECRET_KEY` above all, the Valkey and administrator passwords, the Garage keys) | Phase `/penpot`; Phase's own database is in the pgBackRest backup | with every change | Phase's | Phase, and its database in `doku-pg-backup` | — |
 | Valkey, the pods' `emptyDir` volumes | nothing to copy: coordination and caches only | — | — | — | — |
 
@@ -372,13 +372,12 @@ succeeds, about 21 days after one failed full, 28 after two; 35 days covers thre
 alerts fire long before). Past that, a database recovery point can be older than the oldest `removed/<time>/`, and the
 pair no longer fits (the rule below).
 
-**Capacity** (the operator's modified option A on #743: 25 GiB, 50 before): the quota holds the bucket once at its own
-quota of 20 GiB (`current/`) plus 5 GiB of objects removed or replaced within 35 days (`removed/`). It does **not**
-hold the full 35 days of removals of a full bucket: a bucket of 20 GiB rewritten once would need 40 GiB. Penpot
-rewrites nothing and the source held 29 objects, under 1 MiB, on 2026-12-21, so the margin is wide today. Past the
+**Capacity** (10 GiB since 2026-12-26, #792; 25 by #743, 50 before): the quota holds `current/` and the objects removed
+or replaced within 35 days (`removed/`) together. It is **below** the bucket's own quota of 20 GiB, so it does not hold
+a full bucket: raise it before the bucket nears 8 GiB. The bucket held 35 MB on 2026-12-26, so the margin is wide today. Past the
 quota the copy's writes fail and the run fails (`PenpotAssetsCopyStale` after three hours); the bucket and Penpot are
 not affected, and the next run prunes `removed/` past its 35 days before it syncs, so the copy resumes once room is
-back. What warns first: `TrueNASQuotaFilling` at 80 % (20 GiB, the bucket full once), and `PenpotAssetsRemovedLarge`
+back. What warns first: `TrueNASQuotaFilling` at 80 % (8 GiB), and `PenpotAssetsRemovedLarge`
 when `removed/` holds more bytes than the bucket and more than 1 GiB (each run sends both sizes; the floor keeps
 a small bucket quiet, where deleting one project would otherwise make `removed/` the larger for 35 days). Then: find why so much was removed
 (`PenpotAssetsRemovalsHigh`, the Job's log), and if the removed objects must be kept, raise the quota in
@@ -405,7 +404,7 @@ The coverage row and the list of data without a copy outside `backup-pool` are i
 The lead, after the merge, in this order (each target refuses without its approval):
 
 1. `scripts/secrets.py run /truenas -- make truenas-storage-plan` lists `backup-pool/backups` and
-   `backup-pool/backups/penpot-assets` (quota 25 GiB, owner 65534:65534 0700) and the NFS share for the three k3s nodes
+   `backup-pool/backups/penpot-assets` (quota 10 GiB, owner 65534:65534 0700) and the NFS share for the three k3s nodes
    (192.168.0.40, .41, .42) to create; then `… make truenas-storage-apply TRUENAS_STORAGE_APPROVED=yes` and the plan
    again (clean).
 2. `scripts/secrets.py run /garage -- make garage-buckets-plan` lists `key penpot-assets-read: would create` and its
@@ -420,7 +419,7 @@ The lead, after the merge, in this order (each target refuses without its approv
 5. **The marker**, at once (until it exists every copy run is refused and fails):
    `make penpot-assets-copy-init PENPOT_ASSETS_COPY_INIT_APPROVED=yes`. A one-off Job
    ([`assets-copy-init.yaml`](../../services/penpot/assets-copy-init.yaml)) mounts the claim and writes the empty file
-   `.penpot-assets-copy` only when the mounted filesystem's size is the dataset's quota (25 GiB within 1 %: the child
+   `.penpot-assets-copy` only when the mounted filesystem's size is the dataset's quota (10 GiB within 1 %: the child
    dataset is what is mounted, not the parent's directory, which reports the pool's terabytes) and the directory is
    empty; the last line says `the marker is in place`. The script refuses every mode (copy, verify, restore) in a
    directory without it: an empty mount point or another dataset is never written to, nor read as the copy. After a
@@ -492,7 +491,7 @@ pruned before the recovery point (older than 35 days), a copy that deletes what 
   `removed/` in a day, and more than a tenth of the copy; a send that fails is a warning in the Job's log, never a
   failed copy), `PenpotAssetsCopyFiguresMissing` (no figure for 3 hours plus 1 once Penpot runs: the push fails, or no
   run passes its guards; meanwhile `PenpotAssetsRemovalsHigh` cannot fire), `PenpotAssetsRemovedLarge` (`removed/`
-  holds more bytes than the bucket, and more than 1 GiB, for an hour: the 25 GiB quota is the bucket once plus 5 GiB, #743). The dataset's
+  holds more bytes than the bucket, and more than 1 GiB, for an hour: the 10 GiB quota holds the copy and `removed/` together, #792). The dataset's
   fill: `TrueNASQuotaFilling` (80 %) and `TrueNASQuotaNearlyFull` (90 %); the pool's health:
   `TrueNASPoolUnhealthy`.
 

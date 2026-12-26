@@ -17,7 +17,7 @@ related: [ARCH-backup-and-recovery, GUIDE-garage, GUIDE-truenas-metrics-alerts-a
 
 Forgejo is a TrueNAS app. It is the repository's own source of truth, so its copy cannot depend on anything that
 Forgejo itself serves. This guide covers what #761 declares, following the operator's decisions on #738 (a complete
-backup, `oss-archive` included, no live migration) and #743 (80 GiB on `backup-pool`).
+backup, `oss-archive` included, no live migration) and #743 (80 GiB on `backup-pool`; 95 since #792).
 [Backup and recovery](../architecture/backup-and-recovery.md) places it among the other services.
 
 **State (2026-12-22): declared, not applied.** Nothing below exists on TrueNAS until the lead has read
@@ -25,7 +25,7 @@ backup, `oss-archive` included, no live migration) and #743 (80 GiB on `backup-p
 
 ## What is copied
 
-| Source | Holds | Copy on `backup-pool/backups/forgejo` (quota 80 GiB) | Consistency |
+| Source | Holds | Copy on `backup-pool/backups/forgejo` (quota 95 GiB) | Consistency |
 |---|---|---|---|
 | `fast-pool/apps/forgejo/data` | the app's data: `app.ini` (its secrets), SSH host keys, LFS objects, attachments and release assets, packages, avatars | replication `forgejo-data-to-backup-pool`, after the hourly and daily snapshot tasks | crash, per dataset |
 | `fast-pool/apps/forgejo/postgres` | the bundled PostgreSQL's files | replication `forgejo-postgres-to-backup-pool` | crash (a fallback) |
@@ -51,7 +51,7 @@ backup, `oss-archive` included, no live migration) and #743 (80 GiB on `backup-p
   belongs to root, mode 0700, and has no NFS share: the dump holds password hashes and tokens. Its snapshot at 00:45
   keeps each night's file for 14 days.
 - **Why a dump and not `forgejo dump` or Garage.** `forgejo dump` zips the repositories too. That is 48.7 GiB on each
-  run (the size of `tank/forgejo_repos`, #738), so the 80 GiB quota would not hold two runs, whereas a replication
+  run (the size of `tank/forgejo_repos`, #738), so the 95 GiB quota would not hold two runs, whereas a replication
   sends only changed blocks. Garage's data is on `fast-pool`, the same NVMe disk as Forgejo's data: a copy there
   survives no disk loss. A copy on `backup-pool`, the other disk, does.
 - **Retention by class.** ZFS keeps snapshots per dataset, and every repository class (source, fork, mirror,
@@ -61,16 +61,18 @@ backup, `oss-archive` included, no live migration) and #743 (80 GiB on `backup-p
 
 ## Budget and alerts
 
-- **Quota**: 80 GiB on `backup-pool/backups/forgejo` (#743). With it, the storage file promises 655 GiB of the pool's
+- **Quota**: 95 GiB on `backup-pool/backups/forgejo` (#792; 80 by #743). The 15 GiB came from Penpot's assets copy. With it, the storage file promises 655 GiB of the pool's
   899 GiB usable (73 %). Each restore exercise adds 2 GiB (Garage) and 4 GiB (Forgejo) while it runs, 661 GiB in all.
   The ceiling is 75 % (#726, #757); `tests/truenas-storage.py` holds the sums.
-- **Projection.** Only the repositories are measured (48.7 GiB). The same 80 GiB must also hold the data dataset
+- **Measured on 2026-12-26 (#792)**: 69.0 GiB used, growing about 2.2 GiB a day since 2026-12-23, plus one step of
+  4.2 GiB in the repositories. If that rate held, 95 GiB would be full about 12 days later.
+- **Projection before the first copy.** Only the repositories were measured (48.7 GiB). The same quota must also hold the data dataset
   (packages, LFS objects, attachments), PostgreSQL's files, 14 whole nightly dumps and 14 days of changes on all
-  three. None of those is known yet. `make forgejo-inventory`'s TrueNAS part measures them, and the apply waits for
-  it (see "Applying"). If the sum does not fit under 80 % of the quota (64 GiB), a sizing decision comes first: no
+  three. None of those was known then. `make forgejo-inventory`'s TrueNAS part measures them, and the apply waits for
+  it (see "Applying"). If the sum does not fit under 80 % of the quota (76 GiB), a sizing decision comes first: no
   quota is raised without one.
 - **Alerts** (`services/observability/alerts.yml`, group `truenas`):
-  - capacity: `TrueNASQuotaFilling` at 80 % and `TrueNASQuotaNearlyFull` at 90 % of the 80 GiB;
+  - capacity: `TrueNASQuotaFilling` at 80 % and `TrueNASQuotaNearlyFull` at 90 % of the 95 GiB;
   - replicas: `TrueNASReplicationMissing` names the three replications; `TrueNASSnapshotTasksMissing` counts the
     file's 9 tasks; stale, failed, unguarded and endlessly running replications as for Garage;
   - dump: `TrueNASDatabaseDumpStale` (no new dump for 26 hours, or none at all 26 hours after its job appeared),
@@ -122,7 +124,7 @@ The lead applies it, with approval. The worker applies nothing. In this order:
 
 1. **Measure first.** Run the TrueNAS part of the inventory (above) and record its figures on the work package: used
    and snapshot space of `fast-pool/apps/forgejo/data`, `fast-pool/apps/forgejo/postgres` and `tank/forgejo_repos`.
-2. **Check the fit.** The sum must stay under 64 GiB (80 % of the quota): the three datasets, plus 14 nightly
+2. **Check the fit.** The sum must stay under 76 GiB (80 % of the quota): the three datasets, plus 14 nightly
    dumps (estimated, before the first dump exists, from the database's size), plus 14 days of changes. If it does not
    fit, stop: the sizing is the operator's decision (a decision work package), not a quota raised here.
 3. **Plan and apply** only then:
@@ -134,7 +136,7 @@ scripts/secrets.py run /truenas -- make truenas-storage-apply TRUENAS_STORAGE_AP
 
 The plan should show:
 
-- two datasets (`backup-pool/backups/forgejo` with its 80 GiB quota, `…/database-dump` with root's owner);
+- two datasets (`backup-pool/backups/forgejo` with its 95 GiB quota, `…/database-dump` with root's owner);
 - the dump's snapshot task;
 - three replications and their three guards;
 - the dump job `homelab-iac database dump: forgejo -> backup-pool/backups/forgejo/database-dump`.

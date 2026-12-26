@@ -4,8 +4,8 @@
 # assets-backup.yaml only).
 #
 # It runs the copy's own script (the ConfigMap penpot-assets-copy of assets-backup.yaml) in its init mode: the marker
-# .penpot-assets-copy is written only when the mounted filesystem's size is the dataset's quota (COPY_QUOTA_KIB, 25 GiB
-# as services/truenas/storage.yaml declares it since #743; tests/penpot.py checks they agree), proof that the child
+# .penpot-assets-copy is written only when the mounted filesystem's size is the dataset's quota (COPY_QUOTA_KIB, 10 GiB
+# as services/truenas/storage.yaml declares it since #792; tests/penpot.py checks they agree), proof that the child
 # dataset is what is mounted and not the parent's directory, and the directory is empty. No key: it reads no bucket.
 # A quota changed later on a dataset that has its marker needs no new run: only the init mode reads the size.
 apiVersion: batch/v1
@@ -38,7 +38,7 @@ spec:
           env:
             - {name: HOME, value: /tmp}
             - {name: COPY_ROOT, value: /copy}
-            - {name: COPY_QUOTA_KIB, value: "26214400"}  # 25 GiB
+            - {name: COPY_QUOTA_KIB, value: "10485760"}  # 10 GiB
           securityContext:
             allowPrivilegeEscalation: false
             readOnlyRootFilesystem: true
