@@ -12,7 +12,7 @@ dateCreated: '2026-11-27T00:00:00.000Z'
 
 # TrueNAS: metrics, alerts, apps and storage as files
 
-> **ID:** GUIDE-truenas-metrics-alerts-and-apps-as-files · **Type:** guide · **Status:** current · **Updated:** 2026-12-24 · **Source:** Homelab/homelab-iac · commit [5f42e39b6168](https://git.doku-lab.net/Homelab/homelab-iac/src/commit/5f42e39b61684adb9c4e65371094ba0217f9d3aa/docs/guides/truenas-metrics-alerts-and-apps-as-files.md) · `docs/guides/truenas-metrics-alerts-and-apps-as-files.md` · [on main](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/docs/guides/truenas-metrics-alerts-and-apps-as-files.md)
+> **ID:** GUIDE-truenas-metrics-alerts-and-apps-as-files · **Type:** guide · **Status:** current · **Updated:** 2026-12-24 · **Source:** Homelab/homelab-iac · commit [3e3c2ece5366](https://git.doku-lab.net/Homelab/homelab-iac/src/commit/3e3c2ece536677202c61836a398b30a414b881b9/docs/guides/truenas-metrics-alerts-and-apps-as-files.md) · `docs/guides/truenas-metrics-alerts-and-apps-as-files.md` · [on main](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/docs/guides/truenas-metrics-alerts-and-apps-as-files.md)
 >
 > **Related:** [TASK-065 — Storage foundation on backup-pool: datasets, zvols and quotas as code, capacity monitoring](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/tasks/TASK-065-storage-foundation-on-backup-pool-datasets-zvols-and-quotas.md)
 
@@ -216,8 +216,8 @@ back with the configuration:
 | `backup-pool/media` | dataset | quota 25 GiB (#743; 100 GiB before) | recordsize 1M; NFS to the five Proxmox hosts .10, .11, .12, .14, .16, root kept as root; the Proxmox storage `media` ([installation media guide](/docs/guides/proxmox-installation-media)) |
 | `backup-pool/backups` | dataset | none | parent of the durable backup copies ([storage policy](/docs/architecture/backup-and-recovery)); each child carries its own quota |
 | `backup-pool/backups/garage` | dataset | quota 25 GiB | parent of Garage's replica `fast-pool-garage` (written by the replication `garage-to-backup-pool`, read-only, its newest copies held by the replication's guard; [Garage guide](/docs/guides/garage#backup-and-recovery)); #743 |
-| `backup-pool/backups/forgejo` | dataset | quota 80 GiB (#743) | parent of Forgejo's three replicas and of `database-dump` (root 0700, the daily `pg_dump`, no share); declared by #761, not applied yet ([Forgejo backup](/docs/guides/forgejo-backup)) |
-| `backup-pool/backups/penpot-assets` | dataset | quota 25 GiB (#743; 50 GiB before) | owner 65534:65534 0700; NFS to the three k3s nodes .40, .41, .42, every user squashed to `nobody`; Penpot's assets copy ([Penpot guide](/docs/guides/penpot)) |
+| `backup-pool/backups/forgejo` | dataset | quota 95 GiB (#792; 80 before, #743) | parent of Forgejo's three replicas and of `database-dump` (root 0700, the daily `pg_dump`, no share); declared by #761, not applied yet ([Forgejo backup](/docs/guides/forgejo-backup)) |
+| `backup-pool/backups/penpot-assets` | dataset | quota 10 GiB (#792; 25 by #743, 50 before) | owner 65534:65534 0700; NFS to the three k3s nodes .40, .41, .42, every user squashed to `nobody`; Penpot's assets copy ([Penpot guide](/docs/guides/penpot)) |
 | `fast-pool/garage/data` | dataset | refquota 120 GiB | recordsize 1M (Garage's 1 MiB blocks); on `backup-pool` until 2026-12-06 |
 | `fast-pool/garage/meta` | dataset | refquota 10 GiB | recordsize 16K (metadata database); on `backup-pool` until 2026-12-06 |
 | `fast-pool/garage/metadata-snapshots` | dataset | refquota 1 GiB | Garage's own hourly metadata snapshots (two kept), inside the recursive ZFS snapshot of `fast-pool/garage` (#720) |
@@ -232,7 +232,7 @@ written 3 GiB before the replica; unpromised 320 GiB. With Forgejo's copy declar
 once applied (661 GiB during both exercises, 73.5 %). The 575 GiB were a step, not the final budget: the operator's
 target of 2026-12-22 (#757, [storage policy](/docs/architecture/backup-and-recovery#storage-policy)) adds Forgejo's copy
 (80 GiB) and the configuration copy (8 GiB) with their implementations, 88 GiB of that margin (664.96 GiB, 667 GiB while
-the exercise runs, 74.2 %); any further copy needs its own sizing decision. The media's 25 GiB stay (a declared
+the exercise runs, 74.2 %); any further copy needs its own sizing decision. On 2026-12-26 (#792) 15 GiB moved from Penpot's copy (now 10) to Forgejo's (now 95); the sums are unchanged. The media's 25 GiB stay (a declared
 exception, #757). Promised is not
 used: a quota is a ceiling. fast-pool (928 GiB) has 163 GiB capped or reserved by the file; the apps' datasets have
 no quota; 32 GiB of them is the PBS system disk's rollback copy, given back when it is released. The moves of 2026-12-06 were a snapshot and a one-time local replication with the properties kept, then
