@@ -98,7 +98,7 @@ data:
     # One sample per run to VictoriaMetrics' import API (METRICS_URL; unset: nothing is sent). A failed push is logged
     # and does not fail the copy: the copy matters more than its figure. With the counts go the bytes of the bucket and
     # of the whole of removed/ (#743: PenpotAssetsRemovedLarge when removed/ outgrows the bucket, which the dataset's
-    # 25 GiB cannot hold for long); a size that cannot be read is left out, never sent as 0.
+    # 10 GiB may not hold for long); a size that cannot be read is left out, never sent as 0.
     bytes_of() { rclone size --json "$1" 2>/dev/null | sed -n 's/.*"bytes": *\([0-9][0-9]*\).*/\1/p'; }
     report() {
       [ -n "${METRICS_URL:-}" ] || return 0

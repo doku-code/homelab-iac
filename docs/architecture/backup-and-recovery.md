@@ -66,14 +66,14 @@ column follows it, and every new service's backup item does too ([adding a servi
   |---|---|---|
   | PBS's datastore (zvol 500 GiB, with its metadata) | 501.96 | reservation, never reduced |
   | Installation media `backup-pool/media` | 25 | quota (the declared exception) |
-  | Penpot's assets copy `backup-pool/backups/penpot-assets` | 25 | quota |
+  | Penpot's assets copy `backup-pool/backups/penpot-assets` | 10 | quota (25 until 2026-12-26, #792) |
   | Garage's replica `backup-pool/backups/garage` | 25 | quota |
-  | Forgejo's copy `backup-pool/backups/forgejo` (#761, declared) | 80 | quota |
+  | Forgejo's copy `backup-pool/backups/forgejo` (#761) | 95 | quota (80 until 2026-12-26, #792) |
   | Configuration and state copy (planned) | 8 | quota, with its implementation |
   | **Target** | **664.96** | about 74 % of 899 GiB (73.95 % as the decision states it) |
 
   The storage file promised 575 GiB after the apply of 2026-12-22 (PBS 500, media 25, Penpot 25, Garage 25); with
-  Forgejo's copy declared (#761) it promises 655 GiB once applied. The restore exercises add 2 GiB (Garage) and 4 GiB
+  Forgejo's copy (#761) it promises 655 GiB, unchanged by #792, which moved 15 GiB from Penpot's copy to Forgejo's. The restore exercises add 2 GiB (Garage) and 4 GiB
   (Forgejo) while they run (661 GiB; 670.96 GiB against the target). A quota is a ceiling,
   not consumption; anything beyond this budget needs its own sizing decision. Figures as the pool reports them:
   [TrueNAS guide](../guides/truenas-metrics-alerts-and-apps-as-files.md#storage-as-files).
@@ -100,7 +100,7 @@ rollback or a deletion of the source's newest snapshots (the next forced receive
 (a cron job on TrueNAS holding the replica's newest snapshot of each dataset) makes that run fail instead, so the
 replication stops and reports until the operator decides. Recovery from the loss of `fast-pool` is designed, not
 shown until the restore exercise passes. Forgejo's three datasets get snapshots (hourly 48 hours, daily 14 days),
-replicated to `backup-pool/backups/forgejo` (quota 80 GiB) with a daily `pg_dump` of its database beside them (#761,
+replicated to `backup-pool/backups/forgejo` (quota 95 GiB) with a daily `pg_dump` of its database beside them (#761,
 declared, [Forgejo backup](../guides/forgejo-backup.md)). Only what a
 consumer copies out itself exists twice today (Penpot's assets, below). The pools named here are the NAS's of
 2026-12-21; `apps-pool` no longer exists (destroyed on 2026-12-06).

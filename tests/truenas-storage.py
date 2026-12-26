@@ -400,7 +400,7 @@ def test_replication_created(nas, document):
     forgejo = [t for t in nas.tasks if t["naming_schema"].startswith(("forgejo-hourly", "forgejo-daily"))]
     assert len(forgejo) == 6 and not any(t["recursive"] for t in forgejo)
     assert {(t["lifetime_value"], t["lifetime_unit"]) for t in forgejo} == {(48, "HOUR"), (14, "DAY")}
-    # #761: each of Forgejo's datasets alone, after its own two tasks, into a child of the 80 GiB parent; the same safe
+    # #761: each of Forgejo's datasets alone, after its own two tasks, into a child of the 95 GiB parent; the same safe
     # options as Garage's; 48 hours and 14 days on backup-pool.
     sources = {"fast-pool/apps/forgejo/data": "fast-pool-apps-forgejo-data", "fast-pool/apps/forgejo/postgres":
                "fast-pool-apps-forgejo-postgres", "tank/forgejo_repos": "tank-forgejo_repos"}
@@ -1286,19 +1286,19 @@ def test_option_a(document):
     nas.datasets["backup-pool/backups/penpot-assets"]["used"] = prop(1 * GiB)
     code, out = run(storage.cmd_plan, nas, document)
     changes = [line for line in out.splitlines() if " -> " in line]
-    assert code == 2 and changes == ["  quota: 100.0 GiB -> 25.0 GiB", "  quota: 50.0 GiB -> 25.0 GiB"], out
+    assert code == 2 and changes == ["  quota: 100.0 GiB -> 25.0 GiB", "  quota: 50.0 GiB -> 10.0 GiB"], out
     assert "backup-pool/media: 1 to change" in out and "backup-pool/backups/penpot-assets: 1 to change" in out, out
     mark = len(nas.writes())
     assert run(storage.cmd_apply, nas, document)[0] == 0
     assert nas.writes()[mark:] == [("pool.dataset.update", "backup-pool/media", {"quota": 25 * GiB}),
-                                   ("pool.dataset.update", "backup-pool/backups/penpot-assets", {"quota": 25 * GiB})], nas.writes()[mark:]
-    # The copy grown past 25 GiB before the apply (removed/ after a mass removal): refused, the media's allowed
+                                   ("pool.dataset.update", "backup-pool/backups/penpot-assets", {"quota": 10 * GiB})], nas.writes()[mark:]
+    # The copy grown past its 10 GiB before the apply (removed/ after a mass removal): refused, the media's allowed
     # lowering held back with it.
     set_prop(nas.datasets["backup-pool/media"], "quota", 100 * GiB)
     set_prop(nas.datasets["backup-pool/backups/penpot-assets"], "quota", 50 * GiB)
     nas.datasets["backup-pool/backups/penpot-assets"]["used"] = prop(30 * GiB)
-    refused(nas, document, "backup-pool/backups/penpot-assets: quota 25.0 GiB would be below the 30.0 GiB already used")
-    nas.datasets["backup-pool/backups/penpot-assets"]["used"] = prop(25 * GiB)   # exactly at the ceiling: allowed
+    refused(nas, document, "backup-pool/backups/penpot-assets: quota 10.0 GiB would be below the 30.0 GiB already used")
+    nas.datasets["backup-pool/backups/penpot-assets"]["used"] = prop(10 * GiB)   # exactly at the ceiling: allowed
     code, out = run(storage.cmd_plan, nas, document)
     assert code == 2 and "REFUSED" not in out, out
 
@@ -1401,8 +1401,8 @@ def main():
     # operator's decision of 2026-12-21, #726; it was two thirds when the pool held only PBS's zvol and the media, and it
     # is not raised further without another decision). What the figures are: the disk is 1 TB (931 GiB), the pool's
     # usable ZFS capacity 899 GiB; promised = reservations (PBS's 500 GiB zvol, 502 GiB with its metadata) plus quotas
-    # (media 25 GiB, Penpot's copy 25 GiB, Garage's replica 25 GiB, Forgejo's copy 80 GiB: the operator's modified option
-    # A on #743, Forgejo's with #761) = 655 GiB by this file's count, 657 GiB on the pool: 73 %. A quota is a ceiling,
+    # (media 25 GiB, Penpot's copy 10 GiB, Garage's replica 25 GiB, Forgejo's copy 95 GiB: the operator's modified option
+    # A on #743, Forgejo's with #761, 15 GiB moved from Penpot's copy to Forgejo's by #792) = 655 GiB by this file's count, 657 GiB on the pool: 73 %. A quota is a ceiling,
     # not consumption. The configuration copy (8 GiB) comes with its implementation and must still fit under the ceiling
     # then: the operator's target budget of 2026-12-22 (#757), checked below against the file's quotas.
     # The restore exercises' parents (scripts/garage-restore.py and scripts/forgejo-restore.py, PARENT_QUOTA) exist only
@@ -1419,8 +1419,8 @@ def main():
     assert promised("backup-pool") == 655 * GiB and promised("backup-pool") + exercises <= 0.75 * 899 * GiB, "a quarter of backup-pool stays unpromised"
     assert promised("backup-pool") + exercises + 8 * GiB <= 0.75 * 899 * GiB, "#743's configuration copy still fits"
     # #757: the target budget (docs/architecture/backup-and-recovery.md, "Storage policy"), reservations and quotas apart.
-    budget = {"backup-pool/pbs-datastore": 501.96, "backup-pool/media": 25, "backup-pool/backups/penpot-assets": 25,
-              "backup-pool/backups/garage": 25, "backup-pool/backups/forgejo": 80, "configuration copy (planned)": 8}
+    budget = {"backup-pool/pbs-datastore": 501.96, "backup-pool/media": 25, "backup-pool/backups/penpot-assets": 10,
+              "backup-pool/backups/garage": 25, "backup-pool/backups/forgejo": 95, "configuration copy (planned)": 8}
     assert round(sum(budget.values()), 2) == 664.96 and sum(budget.values()) + exercises / GiB <= 0.75 * 899, budget
     declared = {n: v for n, v in budget.items() if n.startswith("backup-pool/")}
     # A dataset under a budgeted one (Forgejo's database dumps) is inside that one's quota and has no line of its own.
@@ -1435,11 +1435,11 @@ def main():
     policy = (ROOT / "docs/architecture/backup-and-recovery.md").read_text().split("### Storage policy", 1)[1].split("\n### ", 1)[0]
     assert "**664.96**" in policy and "| 501.96 | reservation, never reduced |" in policy, "the budget the document states"
     header_text = (ROOT / "services/truenas/storage.yaml").read_text()
-    assert "500 + 25 + 25 + 25 + 80 = 655 GiB" in header_text and "655 + 6 = 661 GiB" in header_text, "the file's own arithmetic counts the exercises' parents"
-    assert entry(document, "backup-pool/backups/forgejo")["quota"] == 80 * GiB, "#743: Forgejo's copy 80 GiB"
+    assert "500 + 25 + 10 + 25 + 95 = 655 GiB" in header_text and "655 + 6 = 661 GiB" in header_text, "the file's own arithmetic counts the exercises' parents"
+    assert entry(document, "backup-pool/backups/forgejo")["quota"] == 95 * GiB, "#792: Forgejo's copy 95 GiB"
     assert entry(document, "backup-pool/backups/garage")["quota"] == 25 * GiB, "#743: Garage's replica 25 GiB"
     copy = entry(document, "backup-pool/backups/penpot-assets")
-    assert copy["quota"] == 25 * GiB and copy["owner"] == {"user": 65534, "group": 65534, "mode": 0o700}, copy
+    assert copy["quota"] == 10 * GiB and copy["owner"] == {"user": 65534, "group": 65534, "mode": 0o700}, copy
     assert "quota" not in entry(document, "backup-pool/backups"), "each copy carries its own quota"
     assert promised("fast-pool") == 163 * GiB, "Garage's refquotas and the PBS system disk's rollback copy; the apps' datasets are not capped"
     assert promised("app-pool") == 32 * GiB, "the PBS system disk"
@@ -1896,7 +1896,7 @@ def main():
     test_dump_scenarios()
     test_command_lengths()
     test_guards_before_replications()
-    print("PASS: Forgejo's copy (#761): an 80 GiB parent, three replications after its own snapshot tasks, the daily "
+    print("PASS: Forgejo's copy (#761): a 95 GiB parent, three replications after its own snapshot tasks, the daily "
           "database dump (a cron job created and corrected, never deleted, its command run on fakes through its failure "
           "paths), the dump's age and size exported")
     print("PASS: allocation as decided, plan, create, update, idempotent re-read; shrink, quota below usage, block size,"
