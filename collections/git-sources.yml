@@ -1,0 +1,15 @@
+---
+# Where `make third-party-collections` takes a collection from when galaxy.ansible.com does not answer (its outage of
+# 2026-12-27 stopped every merge gate for hours): the collection's own repository at the commit of the release tag.
+# requirements.yml stays the pin: an entry here serves only while its version is the one pinned there
+# (scripts/galaxy-fallback.py). The other collections of requirements.yml come with the ansible package.
+# infisical.vault: upstream's galaxy.yml says 1.0.0 at the tag 1.2.3; the files are those of the 1.2.3 on Galaxy.
+sources:
+  infisical.vault:
+    version: "1.2.3"
+    repository: https://github.com/Infisical/ansible-collection.git
+    commit: 4345fc4346fdb522d39b92337044f6274b6450f6
+  netbox.netbox:
+    version: "3.24.0"
+    repository: https://github.com/netbox-community/ansible_modules.git
+    commit: 8b58fa01f5871c64708c6ceb11a0b22f8f08b85f

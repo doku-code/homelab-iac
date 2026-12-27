@@ -22,6 +22,7 @@ those directories (tests/ and docs/ are not scanned).
 import ast
 import fnmatch
 import hashlib
+import importlib.util
 import io
 import json
 import posixpath
@@ -206,9 +207,31 @@ def test_live_targets_reinstall_the_verified_release():
     assert "--proto-redir '=https'" in makefile
 
 
+def test_git_sources():
+    """The fallback's sources: one of another version than the pin is not used, a commit that is not whole or a
+    repository that is not https is refused."""
+    spec = importlib.util.spec_from_file_location("galaxy_fallback", ROOT / "scripts/galaxy-fallback.py")
+    fallback = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(fallback)
+    source = {"version": "1.0.0", "repository": "https://github.com/o/a.git", "commit": "a" * 40}
+    pin, moved = [{"name": "x.y", "version": "1.0.0"}], [{"name": "x.y", "version": "1.0.1"}]
+    from_git = [{"name": source["repository"], "type": "git", "version": source["commit"]}]
+    assert fallback.requirements(pin, {"x.y": source}) == {"collections": from_git}
+    assert fallback.requirements(moved, {"x.y": source}) == {"collections": moved}, "still from Galaxy"
+    for wrong in ({"commit": "v1.0.0"}, {"commit": "a" * 7}, {"repository": "http://github.com/o/a.git"},
+                  {"repository": "https://github.com/o/a.git,main"}, {"repository": "https://github.com/o/a.git#sub"},
+                  {"repository": "https://u:t@github.com/o/a.git"}, {"repository": "https://example.org/o/a.git"}):
+        try:
+            fallback.requirements(pin, {"x.y": source | wrong})
+        except SystemExit:
+            continue
+        raise AssertionError(f"accepted {wrong}")
+
+
 def test_third_party_install_retries():
-    """The Galaxy download is retried (TASK-119: a reset connection failed a merge gate): a stub ansible-galaxy that
-    fails a given number of times, run through the real target."""
+    """The Galaxy download is retried (TASK-119: a reset connection failed a merge gate), then the pinned Git sources
+    serve once (Galaxy's outage of 2026-12-27): a stub ansible-galaxy that fails a given number of times, run through
+    the real target."""
     with tempfile.TemporaryDirectory() as tmp:
         tmp = Path(tmp)
         stub = tmp / "venv/bin/ansible-galaxy"
@@ -216,7 +239,15 @@ def test_third_party_install_retries():
         stub.write_text('#!/bin/sh\necho "$*" >> "$STUB_CALLS"\n'
                         'n=$(wc -l < "$STUB_CALLS"); [ "$n" -gt "$STUB_FAILS" ] || { echo "Connection reset by peer" >&2; exit 1; }\n')
         stub.chmod(0o755)
-        for fails, expected_rc, expected_calls in ((0, 0, 1), (2, 0, 3), (3, 2, 3), (9, 2, 3)):
+        python = tmp / "venv/bin/python"
+        python.write_text(f'#!/bin/sh\nexec "{sys.executable}" "$@"\n')
+        python.chmod(0o755)
+        pins = yaml.safe_load((ROOT / "collections/requirements.yml").read_text())["collections"]
+        sources = yaml.safe_load((ROOT / "collections/git-sources.yml").read_text())["sources"]
+        generated = tmp / "venv/galaxy-fallback.yml"
+        assert {n: s["version"] for n, s in sources.items()} == {p["name"]: p["version"] for p in pins if p["name"] in sources}, \
+            "collections/git-sources.yml follows the pins of requirements.yml (version and commit together)"
+        for fails, expected_rc, expected_calls in ((0, 0, 1), (2, 0, 3), (3, 0, 4), (9, 2, 4)):
             calls = tmp / f"calls-{fails}"
             calls.write_text("")
             result = reaper.run(
@@ -225,9 +256,24 @@ def test_third_party_install_retries():
                 capture_output=True, text=True, env={"PATH": "/usr/bin:/bin", "STUB_CALLS": str(calls), "STUB_FAILS": str(fails)})
             lines = calls.read_text().splitlines()
             assert (result.returncode, len(lines)) == (expected_rc, expected_calls), (fails, result.returncode, lines, result.stderr)
-            assert set(lines) == {f"collection install -r collections/requirements.yml -p {tmp / 'collections'}"}, lines
+            assert set(lines[:3]) == {f"collection install -r collections/requirements.yml -p {tmp / 'collections'}"}, lines
             assert ("again in 0 s" in result.stderr) == (fails > 0), result.stderr
-            assert ("ansible-galaxy failed 3 times" in result.stderr) == (expected_rc != 0), result.stderr
+            assert ("ansible-galaxy failed 3 times" in result.stderr) == (expected_calls == 4), result.stderr
+            assert generated.exists() == (expected_calls == 4), "the Git sources only once Galaxy failed every attempt"
+            if expected_calls == 4:  # the same collections, those with a source of the pinned version from its commit
+                assert lines[3] == f"collection install -r {generated} -p {tmp / 'collections'}", lines
+                asked = json.loads(generated.read_text())["collections"]
+                assert asked == [{"name": sources[p["name"]]["repository"], "type": "git", "version": sources[p["name"]]["commit"]}
+                                 if p["name"] in sources else p for p in pins], asked
+        # The generator failing is a failure: nothing is installed from what it did not write.
+        python.write_text("#!/bin/sh\nexit 1\n")
+        calls = tmp / "calls-generator"
+        calls.write_text("")
+        result = reaper.run(
+            ["make", "-s", "--no-print-directory", "-C", str(ROOT), "third-party-collections", f"VENV={tmp / 'venv'}",
+             "GALAXY_RETRY_PAUSE=0", f"THIRD_PARTY_COLLECTIONS_DIR={tmp / 'collections'}"],
+            capture_output=True, text=True, env={"PATH": "/usr/bin:/bin", "STUB_CALLS": str(calls), "STUB_FAILS": "3"})
+        assert (result.returncode, len(calls.read_text().splitlines())) == (2, 3), result.stderr
         # A count that is not a whole number from 1 (empty, a word, 0) fails at once instead of retrying forever.
         for attempts in ("", "three", "0", "-1", "2x"):
             calls = tmp / "calls-odd"
@@ -769,6 +815,7 @@ def main():
 def run_tests():
     test_install_matches_pin()
     test_live_targets_reinstall_the_verified_release()
+    test_git_sources()
     test_third_party_install_retries()
     test_nfs_server_files_byte_identical()
     test_headless_baseline_equivalent()
