@@ -98,6 +98,38 @@ def keep_regexes(text):
     return [m.group(1) for m in re.finditer(r'regex\s*=\s*"([^"]+)"\s*\n\s*action\s*=\s*"keep"', text)]
 
 
+def keep_blocks(text):
+    """The component that holds each keep rule, in file order: `<component>.<label>`."""
+    heads = list(re.finditer(r'^([a-z][a-z.]*) "([^"]+)" \{', text, re.M))
+    return [next(f"{h.group(1)}.{h.group(2)}" for h in reversed(heads) if h.start() < m.start())
+            for m in re.finditer(r'regex\s*=\s*"([^"]+)"\s*\n\s*action\s*=\s*"keep"', text)]
+
+
+def collector_counts():
+    """The collectors' keep rules, without helm (#1042: this ran after the first chart rendering, so CI, which has no
+    helm, skipped it and missed Penpot's rule of #683): every keep rule named by its component, so that a rule added or
+    removed changes this list on purpose."""
+    cluster = (OBS / "cluster.alloy").read_text()
+    infra = (OBS / "infrastructure.alloy").read_text()
+    assert "/proxy/" not in cluster
+    assert keep_blocks(cluster) == [
+        "prometheus.relabel.kubelet", "prometheus.relabel.cadvisor", "prometheus.relabel.truenas", "prometheus.relabel.wiki",
+        "prometheus.relabel.probes", "prometheus.relabel.etcd", "prometheus.relabel.apiserver", "prometheus.relabel.coredns",
+        "discovery.relabel.traefik", "discovery.relabel.traefik", "prometheus.relabel.traefik",
+        "discovery.relabel.cilium", "discovery.relabel.cilium", "prometheus.relabel.cilium",
+        "prometheus.relabel.vulnerability_lookup", "prometheus.relabel.penpot"], keep_blocks(cluster)
+    assert keep_blocks(infra) == [
+        "prometheus.relabel.switch", "prometheus.relabel.pfsense", "prometheus.relabel.ci_runners", "prometheus.relabel.probes",
+        "prometheus.relabel.edge", "prometheus.relabel.garage", "prometheus.relabel.pbs",
+        "prometheus.relabel.obs_victoria_metrics", "prometheus.relabel.obs_vmalert", "prometheus.relabel.obs_alertmanager",
+        "prometheus.relabel.obs_loki", "prometheus.relabel.obs_grafana", "prometheus.relabel.obs_alloy"], keep_blocks(infra)
+    assert len(keep_regexes(cluster)) == 16 and len(keep_regexes(infra)) == 13
+    # The pod network (Cilium, ADR-019): state and drops only, no histogram, and the observed workload pairs (#428).
+    # Its keep-list by name: it is no longer the file's last since Vulnerability-Lookup (#543) and Penpot (#683).
+    cilium_keep = keep_regexes(cluster.split('prometheus.relabel "cilium"')[1].split("\n}\n")[0])[0]
+    assert "_bucket" not in cilium_keep and "|flows_processed_total)" in cilium_keep, cilium_keep
+
+
 def ci_runners(infra):
     """The CI runners push nothing (ADR-025): this VM scrapes their node exporters, node series only, no histogram."""
     for address, instance in (("192.168.0.33:9100", "ci-runner-01"), ("192.168.0.34:9100", "ci-runner-02")):
@@ -2416,6 +2448,7 @@ def main():
     ci_regressions()
     topology_model()
     disposable_leases()
+    collector_counts()
     try:
         charts_and_collectors()
     except ChartsUnavailable as reason:
@@ -2517,7 +2550,7 @@ def charts_and_collectors():
     # What needs no Kubernetes runs on the observability VM (outage proof of 2026-12-02): the switch, pfSense, the
     # edge pair and every probe of an address outside the cluster.
     infra = (OBS / "infrastructure.alloy").read_text()
-    assert "/proxy/" not in cluster and len(keep_regexes(cluster)) == 15 and len(keep_regexes(infra)) == 13
+    # the keep rules' count and Cilium's keep-list: collector_counts(), which needs no helm (#1042)
     # The wiki (TASK-088): its own endpoint, scraped inside the cluster; the alerts ask only for what is kept and for
     # what the freshness check pushes (windmill/f/wiki/freshness.py).
     wiki_keep = re.search(r'prometheus.relabel "wiki".*?regex\s*=\s*"([^"]+)"', cluster, re.S).group(1)
@@ -2590,8 +2623,7 @@ def charts_and_collectors():
     assert all(f'job_name        = "{job}"' in cluster or f'job_name          = "{job}"' in cluster for job in ("etcd", "apiserver", "coredns", "traefik"))
     assert 'replacement   = "$1:2381"' in cluster and "apiserver_request_duration_seconds_bucket" not in cluster
     # The pod network (Cilium, ADR-019): agents, flow metrics and operator on the node address, state and drops only (no histogram).
-    assert 'job_name        = "cilium"' in cluster and 'regex         = "9962|9963|9965"' in cluster and "_bucket" not in keep_regexes(cluster)[-1]
-    assert "|flows_processed_total)" in keep_regexes(cluster)[-1], "the observed workload pairs (#428)"
+    assert 'job_name        = "cilium"' in cluster and 'regex         = "9962|9963|9965"' in cluster
     assert {"CiliumAgentDown", "CiliumNodeUnreachable", "CiliumMapAlmostFull", "CiliumPolicyDrops"} <= {r["alert"] for r in rules}
     # The edge proxy pair (ADR-020), outside k3s: both containers scraped by name, the shared address and each container probed, three alerts.
     edge_keep = infra.split('prometheus.relabel "edge"')[1].split("}\n}")[0]
