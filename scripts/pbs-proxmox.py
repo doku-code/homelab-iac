@@ -4,6 +4,10 @@
   plan [--api]   compare the client with the file; exit 2 when something would change or is held, 3 on the paper hold
   apply          register the storages, create or update the jobs (PBS_PROXMOX_APPROVED=yes)
 
+A job is created only when said (#1040): PBS_PROXMOX_JOBS=create lets this run create jobs, PBS_PROXMOX_JOBS=hold holds
+every job change of this run (the storages alone, for a first backup and restore before any job exists, guide step
+10u). With neither, a job to create is held and apply refuses, nothing applied; updates of existing jobs need no word.
+
 The declaration names its client (services/pbs/pbs.yaml `clients`): the PBS identity (<name>@pbs!<token>), the
 namespace, the hosts it may be applied from, and the names under which the store's path /pbs holds the token secret
 and the client's encryption key. The master public key is PBS_MASTER_PUBKEY.
@@ -27,8 +31,17 @@ read_password); the directory is removed when the shell exits. A token secret or
 (.local/pbs/new-secrets.env, read as data) is newer than the environment's and is used instead.
 
 Refusals: a storage of that name of another type, or naming another server, datastore, user or namespace (never
-repointed); a storage encrypted with another key (its backups would lose their key here). Encryption: the jobs of an
-encrypted storage are held, never created, until (1) every storage of the file shows the same key, (2)
+repointed); a storage encrypted with another key (its backups would lose their key here).
+
+The mode is declared, never inferred: `storage.encrypted` is true or false, and a file without it, or with another
+value, is refused (#1040). Unencrypted (false, the operator's decision of 2026-12-26 until the keys exist, ADR-024
+amendment): no key or master public key is written, the jobs do not wait for a key record, every other check stays;
+a registered storage that shows a key or a master public key is refused, never stripped of it. Back to encrypted
+(true): an existing storage without a key gets one, and the plan says that its earlier backups stay unencrypted; refused
+while a job of the file is enabled on the cluster and the key's recovery is not verified (jobs that exist are only
+updated, never held back: they would write with a key never recovered). Disable them first, then encrypt and verify.
+
+Encryption: the jobs of an encrypted storage are held, never created, until (1) every storage of the file shows the same key, (2)
 .local/pbs/key-copies-verified.json holds, under that key's fingerprint, a restore made with the key recovered from a
 backup by the master key's recovery copy (make pbs-restore-test), a check with the companion file's master key, and
 the store's (phase) and the bundle's copies whose key data equal the recovered key's (make pbs-key-check), and (3) the
@@ -190,6 +203,14 @@ def load(path=JOBS, settings_path=SETTINGS):
     if document.get("client") not in clients:
         raise Failure(f"{Path(path).name}: client {document.get('client')!r} is not in services/pbs/pbs.yaml clients")
     document["_client"], document["_encryption"] = clients[document["client"]], settings["encryption"]
+    # The mode is declared (#1040): never a default, so leaving the key out never turns encryption off (or on).
+    if not isinstance(document["storage"].get("encrypted"), bool):
+        raise Failure(f"{Path(path).name}: storage.encrypted must be declared true or false "
+                      f"(it is {document['storage'].get('encrypted', 'missing')!r}); refused")
+    for entry in [document["restore_test_storage"], *document.get("storages", [])]:
+        if "encrypted" in entry:
+            raise Failure(f"{Path(path).name}: storage {entry.get('id')} declares its own mode; every storage of a client "
+                          "has the mode of `storage` (one key or none); refused")
     vmids = [g["vmid"] for job in document["jobs"] for g in job["guests"]] + [g["vmid"] for g in document.get("excluded", [])]
     if len(vmids) != len(set(vmids)):
         raise Failure(f"a guest is listed twice in {Path(path).name}")
@@ -285,7 +306,7 @@ def required_privileges(document):
 class Cluster:
     def __init__(self, host, document, runner=ssh, fingerprint=tls_fingerprint, set_password=False, api=None,
                  secrets=None, verified=VERIFIED, master_original=MASTER_ORIGINAL, paper_gate=False, now=utcnow,
-                 paper_override=None):
+                 paper_override=None, jobs=""):
         self.host, self.document, self.run, self.fingerprint, self.api = host, document, runner, fingerprint, api
         self.pbs_host = document["storage"]["server"]
         self.changes, self.held, self.lines, self.set_password = [], [], [], set_password
@@ -297,6 +318,11 @@ class Cluster:
         # PBS_PAPER_HOLD_OVERRIDE: during the paper hold, job updates (a safety fix: a destroyed guest dropped, a
         # schedule moved) go through with this reason, recorded in the key's entry; creates stay held.
         self.paper_override, self.overridden = paper_override, []
+        # PBS_PROXMOX_JOBS: "hold" (the storages only, this run), "create" (jobs may be created), or "" (a job to create
+        # is held, and apply refuses: create_unsaid)
+        if jobs not in ("", "hold", "create"):
+            raise Failure(f"PBS_PROXMOX_JOBS is create, hold or unset, not {jobs!r}")
+        self.jobs, self.create_unsaid = jobs, []
 
     def get(self, path):
         if self.api:
@@ -340,17 +366,21 @@ class Cluster:
         return over_ssh
 
     def wanted_key(self):
-        if not self.document["storage"].get("encrypted"):
+        if not self.document["storage"]["encrypted"]:
             return None
         text = self.secrets.get("encryption-key")
         return key_fingerprint(text, self.document["_client"]["encryption_key_as"]) if text else None
 
     def encryption(self, sid, live, wanted_fp):
         """The sensitive options a storage needs for its encryption, and the plan's words for them."""
-        if not self.document["storage"].get("encrypted"):
-            return [], []
+        current = str(live.get("encryption-key", "") or "").lower() if live else ""
+        if not self.document["storage"]["encrypted"]:
+            if current or (live and live.get("master-pubkey")):
+                raise Failure(f"storage {sid} is encrypted ({'key ' + current if current else 'a master public key'}) and "
+                              "the file declares it unencrypted; refused: a storage's key is never removed by this script "
+                              "(its backups need it), and a mode change is a declared change (ADR-024 amendment)")
+            return [], (["unencrypted (declared)"] if live is None else [])
         name = self.document["_client"]["encryption_key_as"]
-        current = str(live.get("encryption-key", "")).lower() if live else ""
         needs, words = [], []
         if current:
             if not FINGERPRINT.fullmatch(current):
@@ -365,6 +395,8 @@ class Cluster:
             needs.append("encryption-key")
             self.key_fps[sid] = wanted_fp
             words.append(f"to encrypt with {wanted_fp}" if wanted_fp else f"to encrypt ({name} is not in the environment: make pbs-keys)")
+            if live:  # a storage registered unencrypted (#1040): only what it writes from now on is encrypted
+                words.append("backups made before stay unencrypted")
         if not live or not live.get("master-pubkey"):
             needs.append("master-pubkey")
             words.append("master public key to write")
@@ -373,7 +405,7 @@ class Cluster:
     def key_recovery_verified(self):
         """Whether the jobs may be released: every storage holds one key, whose recovery the record shows verified
         (pbs-restore-test and pbs-key-check), and the original master private key is off this workstation."""
-        if not self.document["storage"].get("encrypted"):
+        if not self.document["storage"]["encrypted"]:
             return True, ""
         fingerprints = set(self.key_fps.values())
         if None in fingerprints or len(self.key_fps) < len(all_storages(self.document)):
@@ -473,20 +505,40 @@ class Cluster:
                 self.lines.append(f"storage {sid}: " + ", ".join(what + words + ["token secret to write"]))
             else:
                 self.lines.append(f"storage {sid}: no change" + "".join(f", {w}" for w in words))
+        if not storage["encrypted"]:
+            self.lines.append("encryption: none (declared, ADR-024 amendment of 2026-12-26): whoever can read the "
+                              "datastore can read the guests' disks")
         verified, why = self.key_recovery_verified()
         live_jobs = {j["id"]: j for j in self.get("/cluster/backup")}
         self.live_jobs = set(live_jobs) & {j["id"] for j in document["jobs"]}
+        # Back to encryption (#1040): jobs that exist are only updated, never held back, so while one is enabled the
+        # storages are not encrypted with a key whose recovery is not verified.
+        encrypting = sorted(name for kind, name, _, sensitive in self.changes
+                            if kind == "storage-update" and "encryption-key" in sensitive)
+        enabled = sorted(j for j in self.live_jobs if str(live_jobs[j].get("enabled", 1)) != "0")
+        if storage["encrypted"] and encrypting and enabled and not verified:
+            raise Failure(f"storage {', '.join(encrypting)} would be encrypted while job {', '.join(enabled)} is enabled "
+                          f"and the key's recovery is not verified ({why}); refused: disable those jobs first (pvesh set "
+                          "/cluster/backup/<id> --enabled 0), apply, verify the key (guide, step 11), then apply again")
         for job in document["jobs"]:
             wanted = job_options(job, job_storage(document, job))
             if job["id"] not in live_jobs:
-                change, line = ("job-create", job["id"], wanted, ()), f"job {job['id']}: to create ({job['schedule']}, {len(job['guests'])} guests)"
+                change, line = ("job-create", job["id"], wanted, ()), f"job {job['id']}: to create ({job['schedule']}, {len(job['guests'])} guest{'' if len(job['guests']) == 1 else 's'})"
             else:
                 changed = same(wanted, live_jobs[job["id"]])
                 if not changed:
                     self.lines.append(f"job {job['id']}: no change")
                     continue
                 change, line = ("job-update", job["id"], changed, ()), f"job {job['id']}: to update {', '.join(sorted(changed))}"
-            if verified:
+            if self.jobs == "hold":
+                self.held.append(change)
+                self.lines.append(f"{line}: held for this run (PBS_PROXMOX_JOBS=hold)")
+            elif verified and change[0] == "job-create" and self.jobs != "create":
+                self.held.append(change)
+                self.create_unsaid.append(change[1])
+                self.lines.append(f"{line}: held: a job is created only with PBS_PROXMOX_JOBS=create (after the restore "
+                                  "test) or held with PBS_PROXMOX_JOBS=hold")
+            elif verified:
                 self.changes.append(change)
                 self.lines.append(line)
             elif self.paper_hold and self.paper_override and change[0] == "job-update":
@@ -506,6 +558,8 @@ class Cluster:
         client = self.document["_client"]
         names = {"password": client["store_as"], "encryption-key": client["encryption_key_as"],
                  "master-pubkey": self.document["_encryption"]["master_pubkey_as"]}
+        if self.jobs != "create" and any(kind == "job-create" for kind, *_ in self.changes):
+            raise Failure("a job to create without PBS_PROXMOX_JOBS=create; nothing applied")
         for kind, name, options, sensitive in self.changes:
             for option in sensitive:
                 if not self.secrets.get(option):
@@ -555,17 +609,25 @@ def main(argv=None):
             api = Api(endpoint, token, os.environ.get("PVE_CA_FILE") or None)
         paper_gate = os.environ.get("PBS_PAPER_GATE") == "yes"
         paper_override = override_reason(os.environ.get("PBS_PAPER_HOLD_OVERRIDE"))
+        jobs = os.environ.get("PBS_PROXMOX_JOBS", "")
         cluster = Cluster(host, document, set_password=os.environ.get("PBS_PROXMOX_SET_PASSWORD") == "yes", api=api, secrets=secrets,
-                          paper_gate=paper_gate, paper_override=paper_override)
+                          paper_gate=paper_gate, paper_override=paper_override, jobs=jobs)
         changes = cluster.plan()
         print("\n".join(cluster.lines))
+        if cluster.create_unsaid:
+            print(f"pbs-proxmox: job {', '.join(cluster.create_unsaid)} to create: say PBS_PROXMOX_JOBS=create (after the "
+                  "restore test, guide step 10u) or PBS_PROXMOX_JOBS=hold", file=sys.stderr)
+            if args.command == "apply":
+                print("pbs-proxmox: nothing applied", file=sys.stderr)
+                return 1
         if args.command == "plan":
             if cluster.paper_hold and cluster.held:
                 print("pbs-proxmox: HOLD: the paper copy of the master key is not verified (guide step 11b)", file=sys.stderr)
                 return 3
             return 2 if changes or cluster.held else 0
         cluster.apply()
-        again = Cluster(host, document, secrets=secrets, paper_gate=paper_gate, paper_override=paper_override)
+        again = Cluster(host, document, secrets=secrets, paper_gate=paper_gate, paper_override=paper_override,
+                        jobs=jobs)
         if again.plan():
             print("pbs-proxmox: the cluster still differs after apply:\n" + "\n".join(again.lines), file=sys.stderr)
             return 1
@@ -573,7 +635,9 @@ def main(argv=None):
             print("pbs-proxmox: HOLD: the paper copy of the master key is not verified (guide step 11b); job changes "
                   "were not applied", file=sys.stderr)
             return 3
-        if again.held:
+        if again.held and jobs == "hold":
+            print(f"{len(again.held)} job change(s) held for this run (PBS_PROXMOX_JOBS=hold): apply again without it")
+        elif again.held:
             print(f"{len(again.held)} job change(s) held until the key's recovery is verified: make pbs-restore-test, "
                   "make pbs-key-check (phase and bundle), remove .local/pbs/keys, then apply again")
         return 0
