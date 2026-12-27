@@ -14,7 +14,7 @@ dateCreated: '2026-12-13T00:00:00.000Z'
 
 # k3s node preferences and the return to the preferred node
 
-> **ID:** GUIDE-k3s-node-preferences-and-the-return-to-the-preferred-node · **Type:** guide · **Status:** current · **Updated:** 2026-12-21 · **Source:** Homelab/homelab-iac · commit [ddd1dd78ac96](https://git.doku-lab.net/Homelab/homelab-iac/src/commit/ddd1dd78ac96ef0387a0111c637000f769c1b2c8/docs/guides/k3s-node-preferences-and-the-return-to-the-preferred-node.md) · `docs/guides/k3s-node-preferences-and-the-return-to-the-preferred-node.md` · [on main](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/docs/guides/k3s-node-preferences-and-the-return-to-the-preferred-node.md)
+> **ID:** GUIDE-k3s-node-preferences-and-the-return-to-the-preferred-node · **Type:** guide · **Status:** current · **Updated:** 2026-12-21 · **Source:** Homelab/homelab-iac · commit [32377dabf147](https://git.doku-lab.net/Homelab/homelab-iac/src/commit/32377dabf147d2173076705998476c505da62525/docs/guides/k3s-node-preferences-and-the-return-to-the-preferred-node.md) · `docs/guides/k3s-node-preferences-and-the-return-to-the-preferred-node.md` · [on main](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/docs/guides/k3s-node-preferences-and-the-return-to-the-preferred-node.md)
 >
 > **Related:** [Kubernetes descheduler 0.37.0: node affinity plugin, evictor and limits](/docs/reference/external/kubernetes-descheduler-0-37-0-node-affinity-plugin-evictor-a) · [ADR-011: k3s first, Argo CD for GitOps, Headlamp for administration](/docs/decisions/adr-011-k3s-first-argocd-headlamp) · [ADR-021: autonomous engineering program, standing authorization and repository organizations](/docs/decisions/adr-021-autonomous-engineering-program-standing-authorization-approv)
 
@@ -37,9 +37,9 @@ application there carries its reason (`why`). The k3s role labels each node `dok
 
 | Node | Host | Memory | Slot | Applications homed there |
 |------|------|--------|------|--------------------------|
-| k3s-server-02 | pve-core | 12 GB | `core` | OpenProject, Homepage, Wiki.js, Headlamp |
+| k3s-server-02 | pve-core | 12 GB | `core` | OpenProject, Homepage, Wiki.js, Headlamp, vulnerability-lookup |
 | k3s-server-01 | pve-management | 8 GB, 6 cores | `buffer` (normally `compute`) | NetBox, relieved ([Relief](#relief)) while `pve-management`'s port is faulty (below); normally Windmill, NetBox, monitoring (Alloy, kube-state-metrics, TrueNAS exporters), Renovate runs |
-| k3s-server-03 | pve-lab | 8 GB | `buffer` | Windmill, relieved ([Relief](#relief)) while `compute` is vacant; otherwise none: pve-lab is the buffer host, last choice |
+| k3s-server-03 | pve-lab | 8 GB | `buffer` | Windmill and monitoring, relieved ([Relief](#relief)) while `compute` is vacant (1296 of 2048 MiB of relief budget); otherwise none: pve-lab is the buffer host, last choice |
 
 **Temporary: the `compute` slot is vacant** (WP #594). `k3s-server-01` moved from `pve-compute` to `pve-management`
 on 2026-12-15, whose network port loses inbound frames ([known
@@ -47,8 +47,11 @@ issue](../issues/bursts-of-full-size-frames-are-lost-on-the-way-into-the-inte.md
 `buffer`, so the applications homed on `compute` find no node scoring 110 and take the 10 of `k3s-server-02`; the
 descheduler returns what runs on `k3s-server-01` there. The workloads' affinity blocks are unchanged. `k3s-server-02`
 then carried both homes, the case the budgets were sized for (the other main node away), until it had no room left:
-since #736 NetBox and Windmill are relieved to the two buffer nodes ([Relief](#relief)), and `k3s-server-02` holds
-5008 + 2480 MiB of requests on 12 GB. Renovate's run cannot land beside OpenProject's web pod
+since #736 NetBox and Windmill are relieved to the two buffer nodes ([Relief](#relief)), and since #1041 (12 %
+memory available) monitoring to `k3s-server-03` too: `k3s-server-02` holds 5008 + 2208 MiB of requests on 12 GB
+(5008 + 2480 before). OpenProject stays there: its 2400 MiB exceed every relief budget. An application of the `core`
+slot cannot be relieved while `k3s-server-02` is labelled `core`: that node scores 110 for it, a relief node 100 (the
+most one term may weigh). Renovate's run cannot land beside OpenProject's web pod
 and goes to a buffer. To end it: set `slot: compute` back on that line, merge, then run `make k3s-cluster-configure` so the role
 relabels the node.
 
@@ -121,7 +124,7 @@ All bounds are values in Git, held by `tests/node-placement.py`:
 | Evictions per run | at most 2 | `descheduler-policy.yaml` `maxNoOfPodsToEvictTotal` | Little movement at once |
 | Per namespace per run | at most 1 | `maxNoOfPodsToEvictPerNamespace` | Never two pieces of one service at once (one replica per service) |
 | Minimum pod age | 30 minutes | `minPodAge` | What was just placed is not moved again: a pod is evicted at most once per 30 minutes, so it cannot flap |
-| Namespaces | headlamp, homepage, monitoring, openproject, penpot, wiki | `namespaces.include` | kube-system, argocd, cert-manager, renovate, vulnerability-lookup and every other namespace are never touched; netbox and windmill are out while they are relieved ([Relief](#relief)) |
+| Namespaces | headlamp, homepage, openproject, penpot, wiki | `namespaces.include` | kube-system, argocd, cert-manager, renovate, vulnerability-lookup and every other namespace are never touched; netbox, windmill and monitoring are out while they are relieved ([Relief](#relief)) |
 | Priority | below doku-high | `priorityThreshold` | Argo CD, cert-manager and the system classes are never evicted |
 | Node-local data | a pod with a `local-path` claim never moves | `podProtections` | emptyDir is allowed: in these namespaces it is scratch or a copy rebuilt at start. OpenProject's local-path tmp volumes are ephemeral volumes, recreated with the pod. A hostPath in an application workload fails the test |
 | Fits elsewhere | the pod must fit another Ready node | `nodeFit: true` | No eviction into a cluster with no room |
