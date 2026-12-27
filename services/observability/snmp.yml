@@ -1,4 +1,5 @@
-# What Alloy asks the switch (QNAP QSW-M3216R-8S8T) over SNMP: snmp_exporter configuration, version 0.29 format.
+# What Alloy asks the switch (QNAP QSW-M3216R-8S8T, module qsw_if) and the access point (TP-Link EAP720, module
+# eap_if, below) over SNMP: snmp_exporter configuration, version 0.29 format.
 # The switch answers only the system group and the classic interface table: no 64-bit counters, no address
 # table, no neighbour table, and it returns an error for anything else. So this module walks the columns it
 # needs one by one instead of using the exporter's own if_mib module, and leaves the port descriptions out
@@ -97,3 +98,156 @@ modules:
         indexes:
           - labelname: ifIndex
             type: gauge
+  # The access point (TP-Link EAP720, 192.168.0.2, #1044) over SNMP v2c: read by the observability VM only, the
+  # community written by the alloy_agent role from the secret store (path /access-point). It has the classic interface
+  # table (32-bit counters only) and the number of connected clients; no processor, memory or signal strength. The
+  # interface names are asked so that the radios are told apart by name (wifi0, wifi1), not by an index a firmware may
+  # renumber. Of TP-Link's tree only the clients' count itself is asked (a get, never a walk): the table below it holds
+  # the clients' addresses, which are never read or stored.
+  eap_if:
+    retries: 2
+    timeout: 4s
+    walk:
+      - 1.3.6.1.2.1.2.2.1.2
+      - 1.3.6.1.2.1.2.2.1.5
+      - 1.3.6.1.2.1.2.2.1.8
+      - 1.3.6.1.2.1.2.2.1.10
+      - 1.3.6.1.2.1.2.2.1.11
+      - 1.3.6.1.2.1.2.2.1.13
+      - 1.3.6.1.2.1.2.2.1.14
+      - 1.3.6.1.2.1.2.2.1.16
+      - 1.3.6.1.2.1.2.2.1.17
+      - 1.3.6.1.2.1.2.2.1.19
+      - 1.3.6.1.2.1.2.2.1.20
+    get:
+      - 1.3.6.1.2.1.1.3.0
+      - 1.3.6.1.4.1.11863.10.1.1.1.0
+    metrics:
+      - name: sysUpTime
+        oid: 1.3.6.1.2.1.1.3
+        type: gauge
+        help: "Time since the access point's SNMP agent started (not the device), in hundredths of a second"
+      - name: eapClientCount
+        oid: 1.3.6.1.4.1.11863.10.1.1.1
+        type: gauge
+        help: "Wi-Fi clients connected to the access point"
+      - name: ifSpeed
+        oid: 1.3.6.1.2.1.2.2.1.5
+        type: gauge
+        help: "Nominal speed of the interface in bits per second"
+        indexes:
+          - labelname: ifIndex
+            type: gauge
+        lookups:
+          - labels: [ifIndex]
+            labelname: ifDescr
+            oid: 1.3.6.1.2.1.2.2.1.2
+            type: DisplayString
+      - name: ifOperStatus
+        oid: 1.3.6.1.2.1.2.2.1.8
+        type: gauge
+        help: "State of the interface: 1 up, 2 down"
+        indexes:
+          - labelname: ifIndex
+            type: gauge
+        lookups:
+          - labels: [ifIndex]
+            labelname: ifDescr
+            oid: 1.3.6.1.2.1.2.2.1.2
+            type: DisplayString
+      - name: ifInOctets
+        oid: 1.3.6.1.2.1.2.2.1.10
+        type: counter
+        help: "Bytes received on the interface (32-bit counter: wraps after 4 GiB)"
+        indexes:
+          - labelname: ifIndex
+            type: gauge
+        lookups:
+          - labels: [ifIndex]
+            labelname: ifDescr
+            oid: 1.3.6.1.2.1.2.2.1.2
+            type: DisplayString
+      - name: ifInUcastPkts
+        oid: 1.3.6.1.2.1.2.2.1.11
+        type: counter
+        help: "Unicast frames received on the interface"
+        indexes:
+          - labelname: ifIndex
+            type: gauge
+        lookups:
+          - labels: [ifIndex]
+            labelname: ifDescr
+            oid: 1.3.6.1.2.1.2.2.1.2
+            type: DisplayString
+      - name: ifInDiscards
+        oid: 1.3.6.1.2.1.2.2.1.13
+        type: counter
+        help: "Received frames discarded although they had no error"
+        indexes:
+          - labelname: ifIndex
+            type: gauge
+        lookups:
+          - labels: [ifIndex]
+            labelname: ifDescr
+            oid: 1.3.6.1.2.1.2.2.1.2
+            type: DisplayString
+      - name: ifInErrors
+        oid: 1.3.6.1.2.1.2.2.1.14
+        type: counter
+        help: "Received frames with an error"
+        indexes:
+          - labelname: ifIndex
+            type: gauge
+        lookups:
+          - labels: [ifIndex]
+            labelname: ifDescr
+            oid: 1.3.6.1.2.1.2.2.1.2
+            type: DisplayString
+      - name: ifOutOctets
+        oid: 1.3.6.1.2.1.2.2.1.16
+        type: counter
+        help: "Bytes sent on the interface (32-bit counter: wraps after 4 GiB)"
+        indexes:
+          - labelname: ifIndex
+            type: gauge
+        lookups:
+          - labels: [ifIndex]
+            labelname: ifDescr
+            oid: 1.3.6.1.2.1.2.2.1.2
+            type: DisplayString
+      - name: ifOutUcastPkts
+        oid: 1.3.6.1.2.1.2.2.1.17
+        type: counter
+        help: "Unicast frames sent on the interface"
+        indexes:
+          - labelname: ifIndex
+            type: gauge
+        lookups:
+          - labels: [ifIndex]
+            labelname: ifDescr
+            oid: 1.3.6.1.2.1.2.2.1.2
+            type: DisplayString
+      - name: ifOutDiscards
+        oid: 1.3.6.1.2.1.2.2.1.19
+        type: counter
+        help: "Frames discarded instead of being sent"
+        indexes:
+          - labelname: ifIndex
+            type: gauge
+        lookups:
+          - labels: [ifIndex]
+            labelname: ifDescr
+            oid: 1.3.6.1.2.1.2.2.1.2
+            type: DisplayString
+      - name: ifOutErrors
+        oid: 1.3.6.1.2.1.2.2.1.20
+        type: counter
+        help: "Frames that could not be sent because of an error (on a radio: given up after its retries)"
+        indexes:
+          - labelname: ifIndex
+            type: gauge
+        lookups:
+          - labels: [ifIndex]
+            labelname: ifDescr
+            oid: 1.3.6.1.2.1.2.2.1.2
+            type: DisplayString

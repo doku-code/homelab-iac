@@ -179,6 +179,23 @@ groups:
         for: 1m
         labels: {severity: warning}
         annotations: {summary: "The switch restarted less than 10 minutes ago"}
+      # The access point (#1044), SNMP v2c from the observability VM: not answering for 5 minutes, like the switch.
+      - alert: AccessPointSilent
+        expr: 'absent(sysUpTime{job="access-point"})'
+        for: 5m
+        labels: {severity: warning}
+        annotations: {summary: "The access point has not answered SNMP for 5 minutes"}
+      # A radio's transmit errors are frames it gave up on after its retries. Over the access point's life until
+      # 2026-12-26, wifi0 counted 1.1 % of its unicast frames sent, wifi1 0.08 %, and almost none in quiet minutes: Wi-Fi
+      # retries are normal, and short bursts (a microwave oven, a neighbour's network) come and go. 5 % is more than four
+      # times the worse radio's long-run share, and 30 minutes held over a 30-minute window is not a burst: a radio that
+      # loses one frame in twenty for an hour is interfered with or failing. Below 5 frames a second (9,000 in 30
+      # minutes: idle clients) the share says nothing and is not judged.
+      - alert: AccessPointTransmitErrors
+        expr: '(rate(ifOutErrors{job="access-point",ifDescr=~"wifi0|wifi1"}[30m]) / rate(ifOutUcastPkts{job="access-point",ifDescr=~"wifi0|wifi1"}[30m]) > 0.05) and rate(ifOutUcastPkts{job="access-point",ifDescr=~"wifi0|wifi1"}[30m]) > 5'
+        for: 30m
+        labels: {severity: warning}
+        annotations: {summary: "Access point radio {{ $labels.ifDescr }} gave up on {{ $value | humanizePercentage }} of the frames it sent over 30 minutes"}
   # The Proxmox hosts' own sensors (the agent of ansible/inventories/proxmox-hosts.yml). The SFP28 adapters report a
   # critical limit of 105 °C; a host that froze on 2026-11-27 had shown nothing in its log before it stopped.
   - name: proxmox-hosts

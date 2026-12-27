@@ -282,7 +282,7 @@ devices:
   - name: access-point
     type: tp-link-eap720
     role: access-point
-    description: "Wi-Fi access point, managed on its own web interface"
+    description: "Wi-Fi access point, managed on its own web interface; monitored over SNMP v2c from infra-observability-01 (Grafana dashboard Access point, #1044)"
     ports:
       - {name: eth0, address: 192.168.0.2/24, primary: true}
   - name: truenas
@@ -338,6 +338,7 @@ device_services:
     - {name: Web interface, protocol: tcp, ports: [443], description: "pfsense.doku-lab.net, through the edge proxy pair, from the LAN only"}
   access-point:
     - {name: Web interface, protocol: tcp, ports: [443]}
+    - {name: SNMP, protocol: udp, ports: [161], description: "v2c reads from infra-observability-01 only (#1044); community in the store path /access-point"}
 
 # Addresses that belong to no port listed above. "iac: true": owned by Git; the others are written once.
 addresses:

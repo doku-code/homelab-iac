@@ -256,10 +256,49 @@ ISSUE_406_INFRA = ("#406: the GeoIP databases' state through node_exporter's tex
                        '  }',
                        '',
                    ))))
+ISSUE_1044_INFRA = ("#1044: the access point read over SNMP v2c, its own exporter, scrape and relabelling beside the switch's",
+                    re.compile("|".join(re.escape(line) for line in (
+                        '// (infra-observability-01) only. What is watched here must not depend on k3s: the switch, pfSense, the edge',
+                        '// (infra-observability-01) only. What is watched here must not depend on k3s: the switch, the access point, pfSense, the edge',
+                        '// The access point (TP-Link EAP720, 192.168.0.2, #1044) over SNMP v2c, which it answers from this VM only: state,',
+                        '// bytes, frames, errors and discards of its uplink, bridge and two radios, and the number of connected clients',
+                        '// (module eap_if of snmp.yml). Its own component and sign-in file (/etc/alloy-snmp/access-point.yml, the community from',
+                        '// the secret store, path /access-point), so that a failure on one device never silences the other. Once a minute, like',
+                        '// the switch: its 32-bit byte counters wrap after 4 GiB, so a rate stays correct up to about 570 Mbit/s averaged over',
+                        '// the minute; above that (the 2.5 Gbit/s uplink can wrap in 14 s) it reads low, which the dashboard says.',
+                        'prometheus.exporter.snmp "access_point" {',
+                        '\tconfig_files = ["/etc/alloy/snmp.yml", "/etc/alloy-snmp/access-point.yml"]',
+                        '',
+                        '\ttarget "access_point" {',
+                        '\t\taddress = "192.168.0.2"',
+                        '\t\tmodule  = "eap_if"',
+                        '\t\tauth    = "access_point_v2c"',
+                        '\t}',
+                        '}',
+                        'prometheus.scrape "access_point" {',
+                        '\ttargets         = prometheus.exporter.snmp.access_point.targets',
+                        '\tscrape_interval = "60s"',
+                        '\tscrape_timeout  = "12s"',
+                        '\tforward_to      = [prometheus.relabel.access_point.receiver]',
+                        'prometheus.relabel "access_point" {',
+                        '\tforward_to = [prometheus.remote_write.default.receiver]',
+                        '\trule {',
+                        '\t\tsource_labels = ["__name__"]',
+                        '\t\tregex         = "up|sysUpTime|eapClientCount|ifOperStatus|ifSpeed|if(In|Out)(Octets|UcastPkts|Discards|Errors)"',
+                        '\t\taction        = "keep"',
+                        '\t// The uplink, the bridge and the two radios, by name; ath0 and ath10 repeat the radios and the other interfaces',
+                        '\t// carry nothing of their own. A series without an interface (up, sysUpTime, the clients) has an empty ifDescr.',
+                        '\t\tsource_labels = ["ifDescr"]',
+                        '\t\tregex         = "|eth0|br0|wifi0|wifi1"',
+                        '\t\ttarget_label = "job"',
+                        '\t\treplacement  = "access-point"',
+                        '\t\ttarget_label = "instance"',
+                    ))))
 for _host in sorted({host for hosts in GROUPS.values() for host in hosts} - {WORKSTATION}):
     LATER.setdefault(_host, []).append(ISSUE_319_AGENT)
 LATER["infra-observability-01"].append(ISSUE_319_INFRA)
 LATER["infra-observability-01"].append(ISSUE_406_INFRA)
+LATER["infra-observability-01"].append(ISSUE_1044_INFRA)
 
 
 def test_other_hosts_unchanged(head, base):

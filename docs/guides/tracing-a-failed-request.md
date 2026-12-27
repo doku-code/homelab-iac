@@ -192,7 +192,7 @@ Checklist, in this order:
    expression, merge again) rather than revert; nothing worse than today is being sent meanwhile.
 2. **Agents, a canary first**: `storage-01`, a VM nothing else depends on for its monitoring. Not the observability VM:
    a crash loop there would also silence the switch, pfSense and the probes it collects.
-   `scripts/secrets.py run /switch /garage -- make observability-agents OBSERVABILITY_AGENTS_APPROVED=yes
+   `scripts/secrets.py run /switch /garage /access-point -- make observability-agents OBSERVABILITY_AGENTS_APPROVED=yes
    OBS_ANSIBLE_ARGS='--limit storage-01'`. The role's `validate: alloy fmt` refuses a configuration that does not parse
    before it is written; the handler restarts the `alloy` service (a few seconds; the journal position is kept, nothing
    is lost or sent twice). Expected on it: `systemctl is-active alloy` → `active`,
