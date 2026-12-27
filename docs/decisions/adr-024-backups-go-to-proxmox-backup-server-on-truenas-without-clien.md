@@ -12,15 +12,36 @@ tags:
 - recovery
 - encryption
 editor: markdown
-date: '2026-12-22T00:00:00.000Z'
+date: '2026-12-26T00:00:00.000Z'
 dateCreated: '2026-12-04T00:00:00.000Z'
 ---
 
 # ADR-024: Proxmox Backup Server on TrueNAS, client-side encryption, the cluster side as a controlled operation
 
-> **ID:** ADR-024 · **Type:** decision · **Status:** accepted · **Updated:** 2026-12-22 · **Source:** Homelab/homelab-iac · commit [f71dc71a3c8b](https://git.doku-lab.net/Homelab/homelab-iac/src/commit/f71dc71a3c8b0ed1fe410ba5a76eb4443e97bf38/docs/decisions/ADR-024-backups-go-to-proxmox-backup-server-on-truenas-without-clien.md) · `docs/decisions/ADR-024-backups-go-to-proxmox-backup-server-on-truenas-without-clien.md` · [on main](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/docs/decisions/ADR-024-backups-go-to-proxmox-backup-server-on-truenas-without-clien.md)
+> **ID:** ADR-024 · **Type:** decision · **Status:** accepted · **Updated:** 2026-12-26 · **Source:** Homelab/homelab-iac · commit [673442cffd68](https://git.doku-lab.net/Homelab/homelab-iac/src/commit/673442cffd682a6ae8cc5d75e6ea8742815b17e5/docs/decisions/ADR-024-backups-go-to-proxmox-backup-server-on-truenas-without-clien.md) · `docs/decisions/ADR-024-backups-go-to-proxmox-backup-server-on-truenas-without-clien.md` · [on main](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/docs/decisions/ADR-024-backups-go-to-proxmox-backup-server-on-truenas-without-clien.md)
 >
 > **Related:** [ADR-004: Secrets — Phase at runtime, SOPS + age for bootstrap](/docs/decisions/adr-004-secrets-phase-runtime-sops-bootstrap) · [ADR-012: External NVMe-backed Kubernetes storage, TrueNAS for backups, Ceph later](/docs/decisions/adr-012-external-nvme-storage-truenas-backups) · [ADR-020: recovery-critical services on their own guests outside k3s, behind an edge proxy pair](/docs/decisions/adr-020-recovery-critical-services-run-on-their-own-guests-outside-k) · [ADR-021: autonomous engineering program, standing authorization and repository organizations](/docs/decisions/adr-021-autonomous-engineering-program-standing-authorization-approv) · [ADR-017: Authentik is the single sign-on of the platform, declared in Git, never a bootstrap dependency](/docs/decisions/adr-017-authentik-is-the-single-sign-on-of-the-platform-declared-in) · [TASK-066 — Proxmox Backup Server on TrueNAS through IaC: datastore, retention, verification, Proxmox registration, restore test](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/tasks/TASK-066-proxmox-backup-server-on-truenas-through-iac-datastore-reten.md) · [TASK-065 — Storage foundation on backup-pool: datasets, zvols and quotas as code, capacity monitoring](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/tasks/TASK-065-storage-foundation-on-backup-pool-datasets-zvols-and-quotas.md) · [M023 — P0 storage: backup-pool, Proxmox Backup Server, shared installation media, Garage and centralized data services](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/milestones/M023-p0-storage-backup-pool-proxmox-backup-server-shared-installa.md)
+
+> **Amendment of 2026-12-26 (#1040): unencrypted for now.** The operator decided, in the lead's session, to run the
+> VM backups unencrypted on the NAS until the keys exist (#329): Proxmox Backup Server held 0 snapshots, because the
+> jobs wait for keys that were never created. This replaces item 1 (client-side encryption from the first backup) until
+> then; everything else stands. `services/pbs/backup-jobs.yaml` declares `encrypted: false` and `scripts/pbs-proxmox.py`
+> requires the mode to be declared, true or false (a file without it is refused, so no omission turns encryption off
+> or on): unencrypted, no key or master public key is written and the jobs do not wait for a key record; the pinned
+> certificate, the identity, the namespaces, the capacity and the refusal to repoint a storage stay. The encrypted mode
+> and its checks stay in the code for later. A registered storage that shows a key is refused, never stripped of it.
+> Back to encryption is a declared change (`encrypted: true`): the storages get the key and the plan says that the
+> backups made before stay unencrypted. Jobs that exist then are only updated, never held back, so they would write
+> with a key never recovered: the flip is refused while a job of the file is enabled on the cluster and the key's
+> recovery is not verified. The jobs are disabled first, the key's recovery verified, then they are enabled by the
+> next apply (item 1 as written). A job is created only when the run says so (`PBS_PROXMOX_JOBS=create`, after the
+> restore test), never as a side effect of applying the storages. The members of one etcd cluster (the k3s servers;
+> the PostgreSQL VMs, which carry etcd) are each in a job of their own, staggered, so no two are stalled by a backup
+> at once.
+> **Risk accepted:** whoever can read the NAS, the `backup-pool` datastore or its disk can read the guests' disks,
+> those holding secrets included (the secret store `mgmt-secrets-01`, Vaultwarden, the workstation with its `.local/`
+> and OpenTofu states, the shared PostgreSQL). The datastore is the NAS's, on the LAN; the token of the cluster's
+> client still cannot remove a backup (`make pbs-forget-check`).
 
 > Note of 2026-12-22 (#781): `mgmt-control-01`, named below as the workstation, is stopped since 2026-12-20 and kept (declared parked, #764); the workstation is `agent-compute-01` (VM 300), whose backup line is in `pbs-recovery-daily` (#634). Plane, named below, was destroyed on 2026-12-09 ([decommissioning](/docs/guides/plane-decommissioning), TASK-126).
 
