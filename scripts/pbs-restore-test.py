@@ -10,7 +10,7 @@ into it through its guest agent. The copy gets VMID 999 and the name pbs-restore
 (link_down=1): the copy has the source's address. Backups go to the storage pbs-restore-test, namespace
 restore-test (only the last one is kept by the server's prune job).
 
-Checks, in order: backup task ok; the snapshot verified by the server (proxmox-backup-manager verify of the namespace,
+Checks, in order: backup task ok; the snapshot verified by the server (its verify API on the namespace,
 then the snapshot's verification state "ok" as the cluster lists it); restore ok; the copy boots and its agent answers;
 the marker read inside the copy equals the one written before the backup. Exit 0 all passed, 2 refused by a guard,
 4 a check failed, 1 a tool failed. Runs as root over SSH on pve-lab and on the server, like the other live targets.
@@ -166,8 +166,10 @@ class RestoreTest:
         return max(snapshots, key=lambda s: s.get("ctime", 0))["volid"]
 
     def verify(self, source, volid):
-        self.run(self.server, ["proxmox-backup-manager", "verify", self.datastore, "--ns", self.namespace,
-                               "--ignore-verified", "true"])
+        # the API call itself: `proxmox-backup-manager verify` takes no namespace (4.2.16); it waits for the task and
+        # prints its log, and the state is read back from the snapshot below
+        self.run(self.server, ["proxmox-backup-debug", "api", "create", f"/admin/datastore/{self.datastore}/verify",
+                               "--ns", self.namespace, "--ignore-verified", "true"])
         listed = [s for s in self.pve_json("pvesh", "get", f"/nodes/{NODE}/storage/{self.storage}/content",
                                            "--vmid", str(source)) if s.get("volid") == volid]
         state = (listed[0].get("verification") or {}).get("state") if listed else None

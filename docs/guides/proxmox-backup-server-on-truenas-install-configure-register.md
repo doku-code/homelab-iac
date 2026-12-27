@@ -666,7 +666,7 @@ The cluster's client only (*Clients*):
 
 1. writes a random marker into the disposable VM through its guest agent;
 2. backs it up to `pbs-restore-test` (namespace `doku-lab/restore-test`, encrypted when the storage is);
-3. integrity: `proxmox-backup-manager verify main --ns doku-lab/restore-test` on the server, then the snapshot's
+3. integrity: `proxmox-backup-debug api create /admin/datastore/main/verify --ns doku-lab/restore-test` on the server, then the snapshot's
    verification state must be `ok` as the cluster lists it;
 4. key drill: fetches the backup's `rsa-encrypted.key`, decrypts it with the master key's recovery copy (asks for the
    passphrase), requires its fingerprint to equal the storage's, and adds a temporary storage `pbs-key-drill` (pve-lab
