@@ -2352,7 +2352,9 @@ class FakeLab:
     def __call__(self, host, command, stdin=None):
         self.calls.append((host, command, stdin))
         if host == "192.168.0.15":
-            assert command[:3] == ["proxmox-backup-manager", "verify", "main"] and command[command.index("--ns") + 1] == "doku-lab/restore-test"
+            # as the server took it on 2026-12-27 (4.2.16); `proxmox-backup-manager verify` refuses --ns there
+            assert command == ["proxmox-backup-debug", "api", "create", "/admin/datastore/main/verify", "--ns", "doku-lab/restore-test",
+                               "--ignore-verified", "true"], command
             for backup in self.backups:
                 backup["verification"] = {"state": "ok"}
             return ""
