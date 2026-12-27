@@ -311,7 +311,7 @@ In order; each step says what it prints. Steps 1 to 3 assume TASK-065 created th
 
 8. **Monitoring and NetBox**: `scripts/secrets.py run / /monitoring /postgresql /authentik -- make
    observability-configure OBSERVABILITY_CONFIGURE_APPROVED=yes` (alert group `garage`) and
-   `scripts/secrets.py run /switch /garage -- make observability-agents OBSERVABILITY_AGENTS_APPROVED=yes` (probe and
+   `scripts/secrets.py run /switch /garage /access-point -- make observability-agents OBSERVABILITY_AGENTS_APPROVED=yes` (probe and
    scrape on the observability VM); `scripts/secrets.py run /netbox -- make netbox-plan` shows the two services on
    `truenas`, then `… make netbox-apply NETBOX_APPLY_APPROVED=yes`. The Homepage card follows `main` through Argo CD.
 

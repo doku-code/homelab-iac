@@ -146,12 +146,32 @@
   no_log: true
   notify: Restart Alloy
 
+# The observability VM only: the access point's SNMP community (#1044) from the controller's environment (store path
+# /access-point), in a file of its own beside the switch's sign-in, readable by Alloy alone.
+- name: Require the access point's community for the infrastructure probes
+  ansible.builtin.assert:
+    that: lookup('ansible.builtin.env', 'SNMP_COMMUNITY') | length > 0
+    fail_msg: "Run with the access point's community too: scripts/secrets.py run /switch /garage /access-point -- make observability-agents ..."
+    quiet: true
+  when: alloy_agent_infrastructure | bool
+
+- name: Write the access point's community
+  ansible.builtin.copy:
+    dest: /etc/alloy-snmp/access-point.yml
+    content: "{{ lookup('ansible.builtin.pipe', ansible_playbook_python ~ ' ' ~ (alloy_agent_infrastructure_dir ~ '/../../scripts/access-point-snmp-auth.py') | quote) }}\n"
+    owner: root
+    group: alloy
+    mode: "0640"
+  when: alloy_agent_infrastructure | bool
+  no_log: true
+  notify: Restart Alloy
+
 # The observability VM only: the token Garage asks for its metrics (TASK-068), from the controller's environment
 # (store path /garage), readable by Alloy alone; infrastructure.alloy sends it as a bearer token.
 - name: Require Garage's metrics token for the infrastructure scrape
   ansible.builtin.assert:
     that: lookup('ansible.builtin.env', 'GARAGE_METRICS_TOKEN') | length > 0
-    fail_msg: "Run with Garage's metrics token too: scripts/secrets.py run /switch /garage -- make observability-agents ..."
+    fail_msg: "Run with Garage's metrics token too: scripts/secrets.py run /switch /garage /access-point -- make observability-agents ..."
     quiet: true
   when: alloy_agent_infrastructure | bool
 
@@ -183,7 +203,7 @@
     that:
       - lookup('ansible.builtin.env', 'MAXMIND_ACCOUNT_ID') | length > 0
       - lookup('ansible.builtin.env', 'MAXMIND_LICENSE_KEY') | length > 0
-    fail_msg: "alloy_agent_geoip_source is maxmind: run with the MaxMind credential too: scripts/secrets.py run /switch /garage /monitoring -- make observability-agents ..."
+    fail_msg: "alloy_agent_geoip_source is maxmind: run with the MaxMind credential too: scripts/secrets.py run /switch /garage /access-point /monitoring -- make observability-agents ..."
     quiet: true
   when:
     - alloy_agent_infrastructure | bool

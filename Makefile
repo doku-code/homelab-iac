@@ -2000,9 +2000,9 @@ observability-configure:
 	ANSIBLE_HOST_KEY_CHECKING=True $(ANSIBLE) -i "$$inventory" ansible/playbooks/configure-observability.yml --diff $(RACK_DISPLAY_IDENTITY_ARGS) $(OBSERVABILITY_ANSIBLE_ARGS)
 
 # Installs and configures Alloy on every VM of the listed roots (inventories from their OpenTofu outputs). On the
-# observability VM it also runs services/observability/infrastructure.alloy, which asks the switch over SNMPv3,
-# so it runs with the switch's sign-in in the environment:
-#   scripts/secrets.py run /switch /garage -- make observability-agents OBSERVABILITY_AGENTS_APPROVED=yes
+# observability VM it also runs services/observability/infrastructure.alloy, which asks the switch over SNMPv3 and
+# the access point over SNMP v2c, so it runs with their sign-ins (and Garage's metrics token) in the environment:
+#   scripts/secrets.py run /switch /garage /access-point -- make observability-agents OBSERVABILITY_AGENTS_APPROVED=yes
 # OBS_INVENTORY=netbox reads the same hosts from NetBox instead (ansible/inventories/netbox.yml, read-only
 # token, no OpenTofu state needed): scripts/secrets.py run /netbox -- make observability-agents OBS_INVENTORY=netbox …
 # OBS_ANSIBLE_ARGS passes extra arguments to ansible-playbook, e.g. --check.

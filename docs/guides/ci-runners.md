@@ -258,7 +258,7 @@ minutes.
    runners push nothing and are not among the edge's managed hosts.
 
    ```sh
-   scripts/secrets.py run /switch /garage -- make observability-agents OBSERVABILITY_AGENTS_APPROVED=yes OBS_ANSIBLE_ARGS='--limit infra-observability-01'
+   scripts/secrets.py run /switch /garage /access-point -- make observability-agents OBSERVABILITY_AGENTS_APPROVED=yes OBS_ANSIBLE_ARGS='--limit infra-observability-01'
    ssh debian@192.168.0.55 'curl -s -o /dev/null -w "%{http_code}\n" http://192.168.0.34:9100/metrics'   # 200
    ssh debian@192.168.0.34 'curl -s -m 3 http://192.168.0.34:9100/metrics >/dev/null; echo $?'           # 28: refused from anywhere else
    ```

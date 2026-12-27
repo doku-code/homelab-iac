@@ -98,6 +98,39 @@ def keep_regexes(text):
     return [m.group(1) for m in re.finditer(r'regex\s*=\s*"([^"]+)"\s*\n\s*action\s*=\s*"keep"', text)]
 
 
+def keep_blocks(text):
+    """The component that holds each keep rule, in file order: `<component>.<label>`."""
+    heads = list(re.finditer(r'^([a-z][a-z.]*) "([^"]+)" \{', text, re.M))
+    return [next(f"{h.group(1)}.{h.group(2)}" for h in reversed(heads) if h.start() < m.start())
+            for m in re.finditer(r'regex\s*=\s*"([^"]+)"\s*\n\s*action\s*=\s*"keep"', text)]
+
+
+def collector_counts():
+    """The collectors' keep rules, without helm (#1042: this ran after the first chart rendering, so CI, which has no
+    helm, skipped it and missed Penpot's rule of #683): every keep rule named by its component, so that a rule added or
+    removed changes this list on purpose."""
+    cluster = (OBS / "cluster.alloy").read_text()
+    infra = (OBS / "infrastructure.alloy").read_text()
+    assert "/proxy/" not in cluster
+    assert keep_blocks(cluster) == [
+        "prometheus.relabel.kubelet", "prometheus.relabel.cadvisor", "prometheus.relabel.truenas", "prometheus.relabel.wiki",
+        "prometheus.relabel.probes", "prometheus.relabel.etcd", "prometheus.relabel.apiserver", "prometheus.relabel.coredns",
+        "discovery.relabel.traefik", "discovery.relabel.traefik", "prometheus.relabel.traefik",
+        "discovery.relabel.cilium", "discovery.relabel.cilium", "prometheus.relabel.cilium",
+        "prometheus.relabel.vulnerability_lookup", "prometheus.relabel.penpot"], keep_blocks(cluster)
+    assert keep_blocks(infra) == [
+        "prometheus.relabel.switch", "prometheus.relabel.access_point", "prometheus.relabel.access_point",
+        "prometheus.relabel.pfsense", "prometheus.relabel.ci_runners", "prometheus.relabel.probes",
+        "prometheus.relabel.edge", "prometheus.relabel.garage", "prometheus.relabel.pbs",
+        "prometheus.relabel.obs_victoria_metrics", "prometheus.relabel.obs_vmalert", "prometheus.relabel.obs_alertmanager",
+        "prometheus.relabel.obs_loki", "prometheus.relabel.obs_grafana", "prometheus.relabel.obs_alloy"], keep_blocks(infra)
+    assert len(keep_regexes(cluster)) == 16 and len(keep_regexes(infra)) == 15
+    # The pod network (Cilium, ADR-019): state and drops only, no histogram, and the observed workload pairs (#428).
+    # Its keep-list by name: it is no longer the file's last since Vulnerability-Lookup (#543) and Penpot (#683).
+    cilium_keep = keep_regexes(cluster.split('prometheus.relabel "cilium"')[1].split("\n}\n")[0])[0]
+    assert "_bucket" not in cilium_keep and "|flows_processed_total)" in cilium_keep, cilium_keep
+
+
 def ci_runners(infra):
     """The CI runners push nothing (ADR-025): this VM scrapes their node exporters, node series only, no histogram."""
     for address, instance in (("192.168.0.33:9100", "ci-runner-01"), ("192.168.0.34:9100", "ci-runner-02")):
@@ -1187,7 +1220,7 @@ def relabel(block, labels):
     labels = dict(labels)
     for rule in re.findall(r"rule \{(.*?)\n\t\}", block, re.S):
         fields = dict(re.findall(r'(\w+)\s*=\s*("(?:[^"\\]|\\.)*"|\[[^\]]*\])', rule))
-        regex = json.loads(fields["regex"])
+        regex = json.loads(fields.get("regex", '"(.*)"'))  # Alloy's default
         action = json.loads(fields.get("action", '"replace"'))
         sources = json.loads(fields.get("source_labels", "[]"))
         joined = ";".join(labels.get(s, "") for s in sources)
@@ -1200,6 +1233,101 @@ def relabel(block, labels):
         if action == "labeldrop":
             labels = {k: v for k, v in labels.items() if not re.fullmatch(regex, k)}
     return labels
+
+
+def access_point():
+    """The access point (TP-Link EAP720, #1044), checked without helm: what is asked over SNMP v2c (the interface table,
+    the clients' count and nothing else of TP-Link's tree), what is kept, the community written by the role and never in
+    Git, the two alerts replayed, the dashboard asking only for what is kept, NetBox and the deployment command."""
+    snmp = yaml.safe_load((OBS / "snmp.yml").read_text())
+    module = snmp["modules"]["eap_if"]
+    clients = "1.3.6.1.4.1.11863.10.1.1.1.0"
+    assert all(oid.startswith("1.3.6.1.2.1.2.2.1.") for oid in module["walk"]) and module["get"] == ["1.3.6.1.2.1.1.3.0", clients]
+    # Of TP-Link's tree only the count itself: the table below it holds the clients' addresses, never read or stored.
+    vendor = re.findall(r"1\.3\.6\.1\.4\.1\.11863[0-9.]*", yaml.safe_dump(module))
+    assert set(vendor) == {clients, clients[:-2]} and not any(o.startswith("1.3.6.1.4.1") for o in module["walk"]), vendor
+    ifdescr = "1.3.6.1.2.1.2.2.1.2"
+    assert ifdescr in module["walk"], "the interfaces by name"
+    interface = [m for m in module["metrics"] if m["oid"].startswith("1.3.6.1.2.1.2.2.1.")]
+    assert {m["oid"] for m in interface} | {ifdescr} == set(module["walk"])
+    assert all(m["lookups"] == [{"labels": ["ifIndex"], "labelname": "ifDescr", "oid": ifdescr, "type": "DisplayString"}] for m in interface)
+    names = {m["name"] for m in module["metrics"]}
+    assert names == {"sysUpTime", "eapClientCount", "ifSpeed", "ifOperStatus", "ifInOctets", "ifOutOctets", "ifInUcastPkts",
+                     "ifOutUcastPkts", "ifInDiscards", "ifOutDiscards", "ifInErrors", "ifOutErrors"}, names
+    assert "auths" not in (OBS / "snmp.yml").read_text().replace("# ", "") and "community" not in yaml.safe_dump(snmp), "no sign-in in Git"
+    # The collector: its own component and sign-in file, once a minute, every metric of the module kept, the four
+    # interfaces by name, the series without an interface kept, the radios' duplicates and the rest dropped.
+    infra = (OBS / "infrastructure.alloy").read_text()
+    exporter = infra.split('prometheus.exporter.snmp "access_point" {')[1].split("\n}\n")[0]
+    assert 'config_files = ["/etc/alloy/snmp.yml", "/etc/alloy-snmp/access-point.yml"]' in exporter
+    assert 'address = "192.168.0.2"' in exporter and 'module  = "eap_if"' in exporter and 'auth    = "access_point_v2c"' in exporter
+    scrape = infra.split('prometheus.scrape "access_point" {')[1].split("\n}\n")[0]
+    assert 'scrape_interval = "60s"' in scrape and "prometheus.relabel.access_point.receiver" in scrape
+    block = infra.split('prometheus.relabel "access_point" {')[1].split("\n}\n")[0]
+    base = {"instance": "access_point", "job": "prometheus.scrape.access_point"}
+    for name in sorted(names | {"up"}):
+        kept = relabel(block, {"__name__": name, **base, **({"ifIndex": "11", "ifDescr": "wifi0"} if name.startswith("if") else {})})
+        assert kept is not None and kept["job"] == kept["instance"] == "access-point", name
+    for descr, kept in (("eth0", True), ("br0", True), ("wifi0", True), ("wifi1", True), ("ath0", False), ("ath10", False), ("lo", False)):
+        assert (relabel(block, {"__name__": "ifOutOctets", **base, "ifIndex": "1", "ifDescr": descr}) is not None) == kept, descr
+    assert relabel(block, {"__name__": "snmp_scrape_duration_seconds", **base}) is None
+    # The community: from the store's environment, through a script, into a file Alloy alone reads; never logged.
+    tasks = {t["name"]: t for t in yaml.safe_load((ROLE / "tasks/main.yml").read_text())}
+    write = tasks["Write the access point's community"]
+    copy = write["ansible.builtin.copy"]
+    assert write["no_log"] is True and (copy["dest"], copy["owner"], copy["group"], copy["mode"]) == ("/etc/alloy-snmp/access-point.yml", "root", "alloy", "0640")
+    assert "scripts/access-point-snmp-auth.py" in copy["content"] and write["notify"] == "Restart Alloy"
+    require = tasks["Require the access point's community for the infrastructure probes"]
+    assert "'SNMP_COMMUNITY'" in require["ansible.builtin.assert"]["that"] and "/access-point" in require["ansible.builtin.assert"]["fail_msg"]
+    assert all(tasks[n]["when"] == "alloy_agent_infrastructure | bool" for n in (write["name"], require["name"]))
+    script = ROOT / "scripts/access-point-snmp-auth.py"
+    made = subprocess.run([sys.executable, str(script)], capture_output=True, text=True, env={"SNMP_COMMUNITY": 'synthetic: "x"'})
+    assert made.returncode == 0 and yaml.safe_load(made.stdout) == {"auths": {"access_point_v2c": {"version": 2, "community": 'synthetic: "x"'}}}
+    for env in ({}, {"SNMP_COMMUNITY": ""}, {"SNMP_COMMUNITY": "two\nlines"}):
+        refused = subprocess.run([sys.executable, str(script)], capture_output=True, text=True, env=env)
+        assert refused.returncode != 0 and refused.stdout == "" and "SNMP_COMMUNITY" in refused.stderr, env
+    assert "scripts/secrets.py run /switch /garage /access-point -- make observability-agents" in MAKEFILE
+    # The alerts: only what is kept, the access point's job only; replayed on series as the scrape serves them.
+    rules = {r["alert"]: r for g in yaml.safe_load((OBS / "alerts.yml").read_text())["groups"] for r in g["rules"]}
+    silent, errors = rules["AccessPointSilent"], rules["AccessPointTransmitErrors"]
+    for rule in (silent, errors):
+        assert set(re.findall(r"\b(?:if[A-Z][A-Za-z]+|sysUpTime|eapClientCount)\b", rule["expr"])) - {"ifDescr", "ifIndex"} <= names and 'job="access-point"' in rule["expr"]
+        assert rule["labels"] == {"severity": "warning"}
+    assert silent["for"] == "5m" and errors["for"] == "30m"
+    t0 = 1_766_800_000
+    assert firing(silent, [], t0) == {(("job", "access-point"),)}, "no answer: silent"
+    up = ({"__name__": "sysUpTime", "job": "access-point", "instance": "access-point"}, [(t, 1e6 + t - t0) for t in range(t0 - 3600, t0 + 1, 60)])
+    assert not firing(silent, [up], t0)
+
+    def radio(name, frames_per_s, share, start=t0 - 7200, errors_from=None):
+        labels = {"job": "access-point", "instance": "access-point", "ifIndex": {"wifi0": "11", "wifi1": "13"}[name], "ifDescr": name}
+        times = range(start, t0 + 1, 60)
+        sent = [(t, frames_per_s * (t - start)) for t in times]
+        lost = [(t, share * frames_per_s * max(0, t - (errors_from or start))) for t in times]
+        return [({"__name__": "ifOutUcastPkts", **labels}, sent), ({"__name__": "ifOutErrors", **labels}, lost)]
+    wifi1 = (("ifDescr", "wifi1"), ("ifIndex", "13"), ("instance", "access-point"), ("job", "access-point"))
+    assert firing(errors, radio("wifi0", 400, 0.011) + radio("wifi1", 300, 0.06), t0) == {wifi1}, "6 % for an hour fires"
+    assert not firing(errors, radio("wifi0", 400, 0.011), t0), "the measured 1.1 % does not"
+    assert not firing(errors, radio("wifi1", 3, 0.5), t0), "half of 3 frames a second: too few to judge"
+    assert not firing(errors, radio("wifi1", 300, 0.06, errors_from=t0 - 20 * 60), t0), "20 minutes of errors: not yet"
+    assert not firing(errors, [({"__name__": "ifOutUcastPkts", "job": "access-point", "ifDescr": "eth0"}, [(t, 1e5 * (t - t0 + 7200)) for t in range(t0 - 7200, t0 + 1, 60)]),
+                               ({"__name__": "ifOutErrors", "job": "access-point", "ifDescr": "eth0"}, [(t, 1e4 * (t - t0 + 7200)) for t in range(t0 - 7200, t0 + 1, 60)])], t0), "the uplink is not a radio"
+    # The dashboard: Network folder, the access point's job only, only what is kept, and where a rate cannot be trusted.
+    board = json.loads((OBS / "dashboards/Network/access-point.json").read_text())
+    asked = [t["expr"] for panel in board["panels"] for t in panel.get("targets", [])]
+    named = {n for q in asked for n in re.findall(r"\b(?:if[A-Z][A-Za-z]+|sysUpTime|eapClientCount|up)\b", q)} - {"ifIndex", "ifDescr"}
+    assert board["uid"] == "access-point" and len(named) >= 9 and named <= names | {"up"}, sorted(named)
+    assert all('job="access-point"' in q for q in asked) and all(p["datasource"]["uid"] == "prometheus" for p in board["panels"] if p["type"] not in ("row", "text"))
+    read_me = next(p["options"]["content"] for p in board["panels"] if p["type"] == "text")
+    assert "570 Mbit/s" in read_me and "14 s" in read_me and "not confirmed" in read_me and "SNMP agent" in read_me
+    assert all("570 Mbit/s" in p["description"] for p in board["panels"] if any("Octets" in t["expr"] for t in p.get("targets", [])))
+    # NetBox: monitored, the SNMP read declared.
+    inventory = yaml.safe_load((ROOT / "services/netbox/inventory.yaml").read_text())
+    device = next(d for d in inventory["devices"] if d["name"] == "access-point")
+    assert "SNMP" in device["description"] and len(device["description"]) <= 200
+    assert {"name": "SNMP", "protocol": "udp", "ports": [161]}.items() <= next(s for s in inventory["device_services"]["access-point"] if s["name"] == "SNMP").items()
+    print("PASS: the access point over SNMP v2c (#1044): the interface table by name and the clients' count only, its own "
+          "sign-in file from the store, both alerts replayed, its dashboard, NetBox")
 
 
 def penpot_memory_rules():
@@ -2169,7 +2297,7 @@ def dashboard_folders():
     assert placed == {f"{folder}/{name}" for folder, names in generator.FOLDERS.items() for name in names}, placed
     boards = {path.stem: json.loads(path.read_text()) for path in root.glob("*/*.json")}
     assert {name: board["uid"] for name, board in boards.items()} == {name: name for name in [
-        "homelab-overview", "pfsense", "switch", "proxmox-hosts", "virtual-machines", "kubernetes", "postgresql", "truenas",
+        "homelab-overview", "pfsense", "switch", "access-point", "proxmox-hosts", "virtual-machines", "kubernetes", "postgresql", "truenas",
         "service-health", "accessibility", "ci", "versions", "backups", "os-patching", "security-operations",
         "firewall-analytics", "observability-platform", "topology-overview", "topology-l2", "topology-l3",
         "topology-workloads", "topology-applications", "rack-infrastructure", "rack-kubernetes", "rack-network", "rack-storage",
@@ -2416,6 +2544,8 @@ def main():
     ci_regressions()
     topology_model()
     disposable_leases()
+    collector_counts()
+    access_point()
     try:
         charts_and_collectors()
     except ChartsUnavailable as reason:
@@ -2517,7 +2647,7 @@ def charts_and_collectors():
     # What needs no Kubernetes runs on the observability VM (outage proof of 2026-12-02): the switch, pfSense, the
     # edge pair and every probe of an address outside the cluster.
     infra = (OBS / "infrastructure.alloy").read_text()
-    assert "/proxy/" not in cluster and len(keep_regexes(cluster)) == 15 and len(keep_regexes(infra)) == 13
+    # the keep rules' count and Cilium's keep-list: collector_counts(), which needs no helm (#1042)
     # The wiki (TASK-088): its own endpoint, scraped inside the cluster; the alerts ask only for what is kept and for
     # what the freshness check pushes (windmill/f/wiki/freshness.py).
     wiki_keep = re.search(r'prometheus.relabel "wiki".*?regex\s*=\s*"([^"]+)"', cluster, re.S).group(1)
@@ -2590,8 +2720,7 @@ def charts_and_collectors():
     assert all(f'job_name        = "{job}"' in cluster or f'job_name          = "{job}"' in cluster for job in ("etcd", "apiserver", "coredns", "traefik"))
     assert 'replacement   = "$1:2381"' in cluster and "apiserver_request_duration_seconds_bucket" not in cluster
     # The pod network (Cilium, ADR-019): agents, flow metrics and operator on the node address, state and drops only (no histogram).
-    assert 'job_name        = "cilium"' in cluster and 'regex         = "9962|9963|9965"' in cluster and "_bucket" not in keep_regexes(cluster)[-1]
-    assert "|flows_processed_total)" in keep_regexes(cluster)[-1], "the observed workload pairs (#428)"
+    assert 'job_name        = "cilium"' in cluster and 'regex         = "9962|9963|9965"' in cluster
     assert {"CiliumAgentDown", "CiliumNodeUnreachable", "CiliumMapAlmostFull", "CiliumPolicyDrops"} <= {r["alert"] for r in rules}
     # The edge proxy pair (ADR-020), outside k3s: both containers scraped by name, the shared address and each container probed, three alerts.
     edge_keep = infra.split('prometheus.relabel "edge"')[1].split("}\n}")[0]

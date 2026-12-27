@@ -187,7 +187,7 @@ used: it serves MaxMind only, so the two sources would no longer differ by varia
 | `alloy_agent_geoip_source` | Databases | Needs |
 |---|---|---|
 | `""` (the role's default) | placeholders only | nothing; no GeoIP fields |
-| `maxmind` | GeoLite2 City and ASN (`tar.gz`, SHA-256 checked against MaxMind's `.sha256`) | `MAXMIND_ACCOUNT_ID` and `MAXMIND_LICENSE_KEY` in store path `/monitoring`; run the agents with `scripts/secrets.py run /switch /garage /monitoring -- make observability-agents OBSERVABILITY_AGENTS_APPROVED=yes` |
+| `maxmind` | GeoLite2 City and ASN (`tar.gz`, SHA-256 checked against MaxMind's `.sha256`) | `MAXMIND_ACCOUNT_ID` and `MAXMIND_LICENSE_KEY` in store path `/monitoring`; run the agents with `scripts/secrets.py run /switch /garage /access-point /monitoring -- make observability-agents OBSERVABILITY_AGENTS_APPROVED=yes` |
 | `dbip` (**the observability VM**) | DB-IP Lite City and ASN (`mmdb.gz` of the current month, else the previous one) | nothing: no account, no key, nothing in the secret store; licence CC BY 4.0: the dashboards show "IP Geolocation by DB-IP" with a link to db-ip.com |
 
 The observability VM's source is set in the agents' playbook

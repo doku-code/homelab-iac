@@ -258,6 +258,47 @@ def pfsense():
     return b
 
 
+def access_point():
+    """The access point (TP-Link EAP720, #1044): SNMP v2c, its uplink, bridge and two radios by name, and its clients.
+    The radios are named as the device names them: which band is which is not confirmed."""
+    b = Board("access-point", "Access point", ["network", "access-point"])
+    job = 'job="access-point"'
+    radios = f'{job},ifDescr=~"wifi0|wifi1"'
+    wrap = ("32-bit counters read once a minute: above about 570 Mbit/s averaged over a minute a counter wraps unseen and the "
+            "rate reads low. The 2.5 Gbit/s uplink (eth0) can wrap in 14 s: its peaks are not to be trusted.")
+    b.text("How to read this", "Interfaces by the access point's own names: **eth0** the 2.5 Gbit/s uplink to switch port 3, "
+           "**br0** the bridge, **wifi0** and **wifi1** the two radios (by their traffic wifi0 looks like 2.4 GHz and wifi1 like "
+           "the faster band; not confirmed). **Rates:** " + wrap + " The share of transmit errors is not affected (frame "
+           "counters wrap far later). **Running since** counts from the start of the SNMP agent, not of the device.", h=4)
+    b.row("Now")
+    b.stat("Answering SNMP", f"max(up{{{job}}}) or vector(0)", steps=GOOD_BAD, text="value",
+           description="Alert AccessPointSilent after 5 minutes without an answer.")
+    b.stat("Clients connected", f"eapClientCount{{{job}}}", w=4, description="Wi-Fi clients, as the access point counts them.")
+    b.stat("Uplink", f'ifOperStatus{{{job},ifDescr="eth0"}}', steps=[("red", None), ("green", 1), ("red", 2)], text="value",
+           description="1: link up; 2: down.")
+    b.stat("Uplink speed", f'ifSpeed{{{job},ifDescr="eth0"}}', "bps")
+    b.stat("Transmit errors, 24 h", f"sum(increase(ifOutErrors{{{radios}}}[24h])) / sum(increase(ifOutUcastPkts{{{radios}}}[24h]))",
+           "percentunit", [("green", None), ("yellow", 0.02), ("red", 0.05)],
+           description="Frames the radios gave up on after their retries, of the unicast frames they sent. Until 2026-12-26: wifi0 1.1 %, wifi1 0.08 % over the device's life.")
+    b.stat("Running since", f"sysUpTime{{{job}}} / 100", "s", description="Since the SNMP agent started, not the device.")
+    b.row("Traffic")
+    b.graph("Radios, sent and received", [(f"8 * rate(ifOutOctets{{{radios}}}[5m])", "{{ifDescr}} sent"),
+                                          (f"8 * rate(ifInOctets{{{radios}}}[5m])", "{{ifDescr}} received")], "bps", w=12, description=wrap)
+    b.graph("Uplink (eth0) and bridge (br0)", [(f'8 * rate(ifOutOctets{{{job},ifDescr=~"eth0|br0"}}[5m])', "{{ifDescr}} sent"),
+                                               (f'8 * rate(ifInOctets{{{job},ifDescr=~"eth0|br0"}}[5m])', "{{ifDescr}} received")],
+            "bps", w=12, description=wrap)
+    b.graph("Clients connected", [(f"eapClientCount{{{job}}}", "clients")], w=8)
+    b.graph("Radios, frames per second", [(f"rate(ifOutUcastPkts{{{radios}}}[5m])", "{{ifDescr}} sent"),
+                                          (f"rate(ifInUcastPkts{{{radios}}}[5m])", "{{ifDescr}} received")], "pps", w=16)
+    b.row("Errors")
+    b.graph("Transmit errors, share of frames sent", [(f"increase(ifOutErrors{{{radios}}}[30m]) / increase(ifOutUcastPkts{{{radios}}}[30m])", "{{ifDescr}}")],
+            "percentunit", w=12, description="Over 30 minutes, per radio. Alert AccessPointTransmitErrors above 5 % for 30 minutes, while the radio sends more than 5 frames a second.")
+    b.graph("Receive errors and discards, 5 minutes", [(f"increase(ifInErrors{{{job}}}[5m])", "{{ifDescr}} receive errors"),
+                                                       (f"increase(ifInDiscards{{{job}}}[5m]) + increase(ifOutDiscards{{{job}}}[5m])", "{{ifDescr}} discarded")],
+            w=12)
+    return b
+
+
 def postgresql():
     b = Board("postgresql", "PostgreSQL", ["postgresql", "patroni"])
     b.row("Cluster")
@@ -1093,7 +1134,7 @@ def rack_security():
     return b
 
 
-BOARDS = {"pfsense.json": pfsense, "postgresql.json": postgresql, "kubernetes.json": kubernetes, "virtual-machines.json": machines, "service-health.json": services, "ci.json": ci,
+BOARDS = {"pfsense.json": pfsense, "access-point.json": access_point, "postgresql.json": postgresql, "kubernetes.json": kubernetes, "virtual-machines.json": machines, "service-health.json": services, "ci.json": ci,
           "backups.json": backups, "versions.json": versions, "os-patching.json": os_patching, "accessibility.json": accessibility,
           "observability-platform.json": observability_platform,
           "rack-infrastructure.json": rack_infrastructure, "rack-kubernetes.json": rack_kubernetes, "rack-network.json": rack_network,
@@ -1101,7 +1142,7 @@ BOARDS = {"pfsense.json": pfsense, "postgresql.json": postgresql, "kubernetes.js
 # The Grafana folder of every dashboard, hand-made ones included: its subdirectory of services/observability/dashboards
 # (the file provider's foldersFromFilesStructure). A dashboard's uid never changes with its folder.
 FOLDERS = {"Overview": ["homelab-overview.json"],
-           "Network": ["pfsense.json", "switch.json"],
+           "Network": ["pfsense.json", "switch.json", "access-point.json"],
            "Infrastructure": ["proxmox-hosts.json", "virtual-machines.json", "kubernetes.json", "postgresql.json", "truenas.json", "observability-platform.json"],
            "Applications": ["service-health.json", "accessibility.json"],
            "Engineering": ["ci.json", "versions.json"],

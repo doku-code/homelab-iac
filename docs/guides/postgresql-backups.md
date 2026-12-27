@@ -492,13 +492,13 @@ make postgresql-backup-info
 
 # 6. Metrics and alerts: the textfile collector on one member first, then the other two, then the rules. A wrong block
 #    makes Alloy refuse its whole configuration (alloy fmt checks syntax only): one member at a time.
-scripts/secrets.py run /switch /garage -- make observability-agents OBSERVABILITY_AGENTS_APPROVED=yes OBS_ANSIBLE_ARGS="--limit postgresql --check"
-scripts/secrets.py run /switch /garage -- make observability-agents OBSERVABILITY_AGENTS_APPROVED=yes OBS_ANSIBLE_ARGS="--limit $first"
+scripts/secrets.py run /switch /garage /access-point -- make observability-agents OBSERVABILITY_AGENTS_APPROVED=yes OBS_ANSIBLE_ARGS="--limit postgresql --check"
+scripts/secrets.py run /switch /garage /access-point -- make observability-agents OBSERVABILITY_AGENTS_APPROVED=yes OBS_ANSIBLE_ARGS="--limit $first"
 .venv/bin/ansible "$first" -i .local/postgresql-inventory.json -b -m ansible.builtin.command -a "systemctl is-active alloy"
 #    STOP POINT: "active"; then, within two scrape intervals, in Grafana (Explore, VictoriaMetrics):
 #    pgbackrest_metrics_timestamp_seconds{instance="<that member>"} exists. Only then the other two (the ! in single
 #    quotes: an interactive shell would expand it):
-scripts/secrets.py run /switch /garage -- make observability-agents OBSERVABILITY_AGENTS_APPROVED=yes OBS_ANSIBLE_ARGS="--limit 'postgresql:!'$first"
+scripts/secrets.py run /switch /garage /access-point -- make observability-agents OBSERVABILITY_AGENTS_APPROVED=yes OBS_ANSIBLE_ARGS="--limit 'postgresql:!'$first"
 #    if Alloy is not active on that member: journalctl -u alloy -n 50 there, fix alloy_agent's template, nothing else changes
 scripts/secrets.py run / /monitoring /postgresql /authentik -- make observability-configure OBSERVABILITY_CONFIGURE_APPROVED=yes
 #    in Grafana (Explore, VictoriaMetrics): pgbackrest_info_success{instance=~"pg-0."} is 1 on three members
