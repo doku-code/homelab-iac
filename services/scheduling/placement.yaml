@@ -115,13 +115,22 @@ applications:
     why: >-
       Its requests are set low on purpose to fit compute's budget (values.yaml), its limits are what the JVM and the
       exporter's Chromium may burst to; the exporter's 1 GiB request and 2 GiB limit are the operator's decision on
-      #724 (#736). With NetBox and Windmill relieved, compute homes 2480 MiB of its 3584. Without those reliefs it would
-      home 4336 MiB, 752 over its budget: removing a relief fails tests/node-placement.py until the budget or the
-      requests are revisited (when #594 ends and compute has its node again). No data on the node: assets on Garage,
+      #724 (#736). With NetBox, Windmill and monitoring relieved, compute homes 2208 MiB of its 3584. Without those
+      reliefs it would home 4848 MiB, 1264 over its budget: removing a relief fails tests/node-placement.py until the
+      budget or the requests are revisited (when #594 ends and compute has its node again). No data on the node: assets on Garage,
       file data in PostgreSQL, the Valkey keeps nothing.
   monitoring:
     slot: compute
     requests_mib: 272  # alloy 128 + reloader 16, kube-state-metrics 48, graphite exporter 48, TrueNAS exporter 32
+    return: false  # out of the return while it is relieved (#1041)
+    relief:
+      node: k3s-server-03
+      until: "#594: pve-management's network port repaired and k3s-server-01 back to slot compute"
+      reason: >-
+        k3s-server-02 holds both homes while compute is vacant and was down to 12 % memory available (#1041). The
+        collectors (no volume claim) go to the buffer host beside Windmill: 1296 of its 2048 MiB relief budget. The NAS's
+        Graphite door is a Service with an external IP and no externalTrafficPolicy: Local, so it reaches the exporter
+        on any node. While pve-lab is away the collectors fall back to the core node, as any relieved application.
     why: >-
       Alloy is a notable consumer; with the exporters it balances the 8 GB node against OpenProject on the larger one.
   renovate:
