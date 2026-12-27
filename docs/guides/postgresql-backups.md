@@ -18,7 +18,7 @@ dateCreated: '2026-12-05T00:00:00.000Z'
 
 # PostgreSQL backups
 
-> **ID:** GUIDE-postgresql-backups · **Type:** guide · **Status:** current · **Updated:** 2026-12-22 · **Source:** Homelab/homelab-iac · commit [fba25c5f2570](https://git.doku-lab.net/Homelab/homelab-iac/src/commit/fba25c5f25704cc5ac16368ac5e5a05320852676/docs/guides/postgresql-backups.md) · `docs/guides/postgresql-backups.md` · [on main](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/docs/guides/postgresql-backups.md)
+> **ID:** GUIDE-postgresql-backups · **Type:** guide · **Status:** current · **Updated:** 2026-12-22 · **Source:** Homelab/homelab-iac · commit [85f5fe7e85ff](https://git.doku-lab.net/Homelab/homelab-iac/src/commit/85f5fe7e85ffeb6e44b6d6d665c08895dd896cff/docs/guides/postgresql-backups.md) · `docs/guides/postgresql-backups.md` · [on main](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/docs/guides/postgresql-backups.md)
 >
 > **Related:** [TASK-070 — Backup and recovery integration: PostgreSQL, Plane, Forgejo, Phase, Authentik, Vaultwarden, NetBox, state](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/tasks/TASK-070-backup-and-recovery-integration-postgresql-plane-forgejo-pha.md) · [ADR-015: PostgreSQL runs on three Patroni VMs outside k3s](/docs/decisions/adr-015-postgresql-runs-on-three-patroni-vms-outside-k3s) · [ADR-023: data services — PostgreSQL first, Garage for S3, central caches and brokers, explicit exceptions](/docs/decisions/adr-023-data-services-postgresql-first-on-the-shared-cluster-garage) · [ADR-024: Proxmox Backup Server on TrueNAS, client-side encryption, the cluster side as a controlled operation](/docs/decisions/adr-024-backups-go-to-proxmox-backup-server-on-truenas-without-clien) · [ADR-004: Secrets — Phase at runtime, SOPS + age for bootstrap](/docs/decisions/adr-004-secrets-phase-runtime-sops-bootstrap) · [ADR-012: External NVMe-backed Kubernetes storage, TrueNAS for backups, Ceph later](/docs/decisions/adr-012-external-nvme-storage-truenas-backups) · [Backup and recovery](/docs/architecture/backup-and-recovery) · [Garage](/docs/guides/garage) · [pgBackRest 2.60: S3 repository on Garage, encryption and Patroni](/docs/reference/external/pgbackrest-2-60-s3-repository-on-garage-encryption-and-patro)
 
@@ -499,13 +499,13 @@ make postgresql-backup-info
 
 # 6. Metrics and alerts: the textfile collector on one member first, then the other two, then the rules. A wrong block
 #    makes Alloy refuse its whole configuration (alloy fmt checks syntax only): one member at a time.
-scripts/secrets.py run /switch /garage -- make observability-agents OBSERVABILITY_AGENTS_APPROVED=yes OBS_ANSIBLE_ARGS="--limit postgresql --check"
-scripts/secrets.py run /switch /garage -- make observability-agents OBSERVABILITY_AGENTS_APPROVED=yes OBS_ANSIBLE_ARGS="--limit $first"
+scripts/secrets.py run /switch /garage /access-point -- make observability-agents OBSERVABILITY_AGENTS_APPROVED=yes OBS_ANSIBLE_ARGS="--limit postgresql --check"
+scripts/secrets.py run /switch /garage /access-point -- make observability-agents OBSERVABILITY_AGENTS_APPROVED=yes OBS_ANSIBLE_ARGS="--limit $first"
 .venv/bin/ansible "$first" -i .local/postgresql-inventory.json -b -m ansible.builtin.command -a "systemctl is-active alloy"
 #    STOP POINT: "active"; then, within two scrape intervals, in Grafana (Explore, VictoriaMetrics):
 #    pgbackrest_metrics_timestamp_seconds{instance="<that member>"} exists. Only then the other two (the ! in single
 #    quotes: an interactive shell would expand it):
-scripts/secrets.py run /switch /garage -- make observability-agents OBSERVABILITY_AGENTS_APPROVED=yes OBS_ANSIBLE_ARGS="--limit 'postgresql:!'$first"
+scripts/secrets.py run /switch /garage /access-point -- make observability-agents OBSERVABILITY_AGENTS_APPROVED=yes OBS_ANSIBLE_ARGS="--limit 'postgresql:!'$first"
 #    if Alloy is not active on that member: journalctl -u alloy -n 50 there, fix alloy_agent's template, nothing else changes
 scripts/secrets.py run / /monitoring /postgresql /authentik -- make observability-configure OBSERVABILITY_CONFIGURE_APPROVED=yes
 #    in Grafana (Explore, VictoriaMetrics): pgbackrest_info_success{instance=~"pg-0."} is 1 on three members

@@ -15,7 +15,7 @@ dateCreated: '2026-12-05T00:00:00.000Z'
 
 # Name resolution on guests
 
-> **ID:** GUIDE-name-resolution-on-guests · **Type:** guide · **Status:** current · **Updated:** 2026-12-09 · **Source:** Homelab/homelab-iac · commit [0494eae8510c](https://git.doku-lab.net/Homelab/homelab-iac/src/commit/0494eae8510ceff60f554e9e5a5174a283037cce/docs/guides/name-resolution-on-guests.md) · `docs/guides/name-resolution-on-guests.md` · [on main](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/docs/guides/name-resolution-on-guests.md)
+> **ID:** GUIDE-name-resolution-on-guests · **Type:** guide · **Status:** current · **Updated:** 2026-12-09 · **Source:** Homelab/homelab-iac · commit [85f5fe7e85ff](https://git.doku-lab.net/Homelab/homelab-iac/src/commit/85f5fe7e85ffeb6e44b6d6d665c08895dd896cff/docs/guides/name-resolution-on-guests.md) · `docs/guides/name-resolution-on-guests.md` · [on main](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/docs/guides/name-resolution-on-guests.md)
 >
 > **Related:** [ADR-026: the VMs outside k3s list the internal DNS pair alone](/docs/decisions/adr-026-guests-route-internal-names-to-the-internal-dns-servers-only) · [ADR-020: recovery-critical services on their own guests outside k3s, behind an edge proxy pair](/docs/decisions/adr-020-recovery-critical-services-run-on-their-own-guests-outside-k) · [systemd-resolved 257 - server switching and routing domains](/docs/reference/external/systemd-resolved-257-server-switching-and-routing-domains) · [TASK-091 — Guests keep resolving internal names: no public resolver beside the internal pair, and an alert when a guest cannot resolve one](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/tasks/TASK-091-guests-keep-resolving-internal-names-no-public-resolver-besi.md)
 
@@ -304,7 +304,7 @@ Nothing here touches the DNS guests, pfSense, DNS records or the shared address.
 6. **`mgmt-secrets-01` last**, ping running (`ping -i 0.2 192.168.0.38`):
    `make resolver-configure RESOLVER_CONFIGURE_APPROVED=yes RESOLVER_LIMIT=mgmt-secrets-01`. Expected as in step 4; then
    one read from the store (`scripts/secrets.py` for any path the next step needs) works.
-7. **The probe, one host first** (review finding 6): `scripts/secrets.py run /switch /garage -- make observability-agents
+7. **The probe, one host first** (review finding 6): `scripts/secrets.py run /switch /garage /access-point -- make observability-agents
    OBSERVABILITY_AGENTS_APPROVED=yes OBS_ANSIBLE_ARGS=--limit=infra-identity-01`. On the host: `systemctl status alloy`
    (active, no restart loop); `journalctl -u alloy --since -5min | grep -i resolver` (no error); the component's health
    in Alloy's interface (`curl -s http://127.0.0.1:12345/api/v0/web/components`, entry `prometheus.exporter.blackbox.resolver`,

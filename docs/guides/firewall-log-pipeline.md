@@ -18,7 +18,7 @@ dateCreated: '2026-12-11T00:00:00.000Z'
 
 # Firewall log pipeline
 
-> **ID:** GUIDE-firewall-log-pipeline · **Type:** guide · **Status:** current · **Updated:** 2026-12-11 · **Source:** Homelab/homelab-iac · commit [5498dbff8f4e](https://git.doku-lab.net/Homelab/homelab-iac/src/commit/5498dbff8f4ebe348f8849e0af2e42e4e5f891a1/docs/guides/firewall-log-pipeline.md) · `docs/guides/firewall-log-pipeline.md` · [on main](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/docs/guides/firewall-log-pipeline.md)
+> **ID:** GUIDE-firewall-log-pipeline · **Type:** guide · **Status:** current · **Updated:** 2026-12-11 · **Source:** Homelab/homelab-iac · commit [85f5fe7e85ff](https://git.doku-lab.net/Homelab/homelab-iac/src/commit/85f5fe7e85ffeb6e44b6d6d665c08895dd896cff/docs/guides/firewall-log-pipeline.md) · `docs/guides/firewall-log-pipeline.md` · [on main](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/docs/guides/firewall-log-pipeline.md)
 >
 > **Related:** [ADR-020: recovery-critical services on their own guests outside k3s, behind an edge proxy pair](/docs/decisions/adr-020-recovery-critical-services-run-on-their-own-guests-outside-k) · [Loki 3.6 ruler: recording rules and remote write to VictoriaMetrics](/docs/reference/external/loki-3-6-ruler-recording-rules-and-remote-write-to-victoriam) · [Alloy 1.22 loki.source.syslog, stage.geoip and structured metadata into Loki 3.6](/docs/reference/external/alloy-1-22-loki-source-syslog-stage-geoip-and-structured-met) · [pfSense 2.9 filterlog format and remote logging](/docs/reference/external/pfsense-2-9-filterlog-format-and-remote-logging) · [Tracing a failed request](/docs/guides/tracing-a-failed-request)
 
@@ -194,7 +194,7 @@ used: it serves MaxMind only, so the two sources would no longer differ by varia
 | `alloy_agent_geoip_source` | Databases | Needs |
 |---|---|---|
 | `""` (the role's default) | placeholders only | nothing; no GeoIP fields |
-| `maxmind` | GeoLite2 City and ASN (`tar.gz`, SHA-256 checked against MaxMind's `.sha256`) | `MAXMIND_ACCOUNT_ID` and `MAXMIND_LICENSE_KEY` in store path `/monitoring`; run the agents with `scripts/secrets.py run /switch /garage /monitoring -- make observability-agents OBSERVABILITY_AGENTS_APPROVED=yes` |
+| `maxmind` | GeoLite2 City and ASN (`tar.gz`, SHA-256 checked against MaxMind's `.sha256`) | `MAXMIND_ACCOUNT_ID` and `MAXMIND_LICENSE_KEY` in store path `/monitoring`; run the agents with `scripts/secrets.py run /switch /garage /access-point /monitoring -- make observability-agents OBSERVABILITY_AGENTS_APPROVED=yes` |
 | `dbip` (**the observability VM**) | DB-IP Lite City and ASN (`mmdb.gz` of the current month, else the previous one) | nothing: no account, no key, nothing in the secret store; licence CC BY 4.0: the dashboards show "IP Geolocation by DB-IP" with a link to db-ip.com |
 
 The observability VM's source is set in the agents' playbook

@@ -17,7 +17,7 @@ dateCreated: '2026-11-25T00:00:00.000Z'
 
 # Identity and secrets map
 
-> **ID:** GUIDE-map-identity · **Type:** guide · **Status:** current · **Updated:** 2026-11-25 · **Source:** Homelab/homelab-iac · commit [72c48606ad17](https://git.doku-lab.net/Homelab/homelab-iac/src/commit/72c48606ad1725d6d35f882e82cd05de20deeff1/docs/hubs/identity-and-secrets-map.md) · `docs/hubs/identity-and-secrets-map.md` · [on main](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/docs/hubs/identity-and-secrets-map.md)
+> **ID:** GUIDE-map-identity · **Type:** guide · **Status:** current · **Updated:** 2026-11-25 · **Source:** Homelab/homelab-iac · commit [85f5fe7e85ff](https://git.doku-lab.net/Homelab/homelab-iac/src/commit/85f5fe7e85ffeb6e44b6d6d665c08895dd896cff/docs/hubs/identity-and-secrets-map.md) · `docs/hubs/identity-and-secrets-map.md` · [on main](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/docs/hubs/identity-and-secrets-map.md)
 >
 > **Related:** [Target homelab platform architecture](/docs/architecture/platform) · [ADR-004: Secrets — Phase at runtime, SOPS + age for bootstrap](/docs/decisions/adr-004-secrets-phase-runtime-sops-bootstrap) · [ADR-017: Authentik is the single sign-on of the platform, declared in Git, never a bootstrap dependency](/docs/decisions/adr-017-authentik-is-the-single-sign-on-of-the-platform-declared-in)
 
@@ -63,6 +63,7 @@ The table lists paths, never values.
 | Path in the secret store | Read by |
 |---|---|
 | `/` | `make homepage-deploy`, `make netbox-discover`, `make observability-configure` |
+| `/access-point` | `make observability-agents` |
 | `/authentik` | `make argocd-deploy`, `make authentik-deploy`, `make authentik-status`, `make headlamp-deploy`, `make homepage-pbs-token-check`, `make netbox-deploy`, `make observability-configure`, `make openproject-deploy`, `make openproject-secrets`, `make pbs-configure`, `make penpot-deploy`, `make penpot-secrets`, `make proxmox-sso`, `make sso-check`, `make wiki-configure`, `make windmill-sso` |
 | `/deploy-runner` | `make deploy-runner-configure` |
 | `/dns` | `make dns-configure` |

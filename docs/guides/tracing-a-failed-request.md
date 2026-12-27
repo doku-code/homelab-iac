@@ -18,7 +18,7 @@ dateCreated: '2026-12-05T00:00:00.000Z'
 
 # Tracing a failed request
 
-> **ID:** GUIDE-tracing-a-failed-request · **Type:** guide · **Status:** current · **Updated:** 2026-12-09 · **Source:** Homelab/homelab-iac · commit [570756c55657](https://git.doku-lab.net/Homelab/homelab-iac/src/commit/570756c55657072967e5dac9658efd2d67c4b316/docs/guides/tracing-a-failed-request.md) · `docs/guides/tracing-a-failed-request.md` · [on main](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/docs/guides/tracing-a-failed-request.md)
+> **ID:** GUIDE-tracing-a-failed-request · **Type:** guide · **Status:** current · **Updated:** 2026-12-09 · **Source:** Homelab/homelab-iac · commit [85f5fe7e85ff](https://git.doku-lab.net/Homelab/homelab-iac/src/commit/85f5fe7e85ffeb6e44b6d6d665c08895dd896cff/docs/guides/tracing-a-failed-request.md) · `docs/guides/tracing-a-failed-request.md` · [on main](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/docs/guides/tracing-a-failed-request.md)
 >
 > **Related:** [TASK-103 — Request and authentication logs: access logs of Traefik and the edge pair with redaction, Authentik and outpost logs in Loki, an accessibility dashboard](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/tasks/TASK-103-request-and-authentication-logs-access-logs-of-traefik-and-t.md) · [TASK-104 — Automated accessibility verification: synthetic checks of every user-facing URL (DNS, TLS, expected response or login redirect) with alerts and an overview](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/tasks/TASK-104-automated-accessibility-verification-synthetic-checks-of-eve.md) · [ADR-017: Authentik is the single sign-on of the platform, declared in Git, never a bootstrap dependency](/docs/decisions/adr-017-authentik-is-the-single-sign-on-of-the-platform-declared-in) · [ADR-020: recovery-critical services on their own guests outside k3s, behind an edge proxy pair](/docs/decisions/adr-020-recovery-critical-services-run-on-their-own-guests-outside-k)
 
@@ -199,7 +199,7 @@ Checklist, in this order:
    expression, merge again) rather than revert; nothing worse than today is being sent meanwhile.
 2. **Agents, a canary first**: `storage-01`, a VM nothing else depends on for its monitoring. Not the observability VM:
    a crash loop there would also silence the switch, pfSense and the probes it collects.
-   `scripts/secrets.py run /switch /garage -- make observability-agents OBSERVABILITY_AGENTS_APPROVED=yes
+   `scripts/secrets.py run /switch /garage /access-point -- make observability-agents OBSERVABILITY_AGENTS_APPROVED=yes
    OBS_ANSIBLE_ARGS='--limit storage-01'`. The role's `validate: alloy fmt` refuses a configuration that does not parse
    before it is written; the handler restarts the `alloy` service (a few seconds; the journal position is kept, nothing
    is lost or sent twice). Expected on it: `systemctl is-active alloy` → `active`,
