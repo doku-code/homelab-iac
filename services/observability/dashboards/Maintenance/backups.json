@@ -234,11 +234,11 @@
         "x": 12,
         "y": 1
       },
-      "description": "Daily guests only: the guest whose last backup is oldest (PBSBackupMissing after 36 h).",
+      "description": "Daily guests only: the guest whose last backup is oldest (PBSBackupMissing after 36 h). The copies kept of excluded guests (VM 100) are left out, as in the rule.",
       "targets": [
         {
           "refId": "A",
-          "expr": "max(time() - pbs_snapshot_vm_last_timestamp{job=\"pbs\",namespace!~\"doku-lab/(restore-test|k3s)\"})",
+          "expr": "max(time() - pbs_snapshot_vm_last_timestamp{job=\"pbs\",namespace!~\"doku-lab/(restore-test|k3s)\",vm_id!~\"100\"})",
           "datasource": {
             "type": "prometheus",
             "uid": "prometheus"
@@ -426,7 +426,7 @@
         "x": 0,
         "y": 5
       },
-      "description": "Age of each guest's newest backup, oldest first.",
+      "description": "Age of each guest's newest backup, oldest first. The weekly k3s servers and VM 100's kept copy (excluded since #1040) age here on purpose.",
       "targets": [
         {
           "refId": "A",

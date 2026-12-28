@@ -18,6 +18,11 @@ from pathlib import Path
 OUT = Path(__file__).resolve().parents[1] / "services/observability/dashboards"
 
 
+# The daily backups the oldest-backup panels watch, as PBSBackupMissing selects them (services/observability/alerts.yml):
+# not the restore test's or the k3s namespace, and not the excluded guests whose last copy is kept on purpose
+# (`kept_copy` in services/pbs/backup-jobs.yaml; tests/pbs.py keeps the three equal).
+DAILY_BACKUPS = 'namespace!~"doku-lab/(restore-test|k3s)",vm_id!~"100"'
+
 def access_probes():
     """scripts/access-probes.py: the declared names (ansible/vars/dns.yml) the accessibility board describes."""
     spec = importlib.util.spec_from_file_location("access_probes", Path(__file__).with_name("access-probes.py"))
@@ -566,14 +571,14 @@ def backups():
     # A missing series is "No data", never a green 0: 0 only when the series exist and none is 0.
     b.stat("Guests not verified ok", f"count(pbs_snapshot_vm_last_verify{{{pbs}}} == 0) or 0 * count(pbs_snapshot_vm_last_verify{{{pbs}}})", steps=BAD_GOOD,
            description="Newest backups not (yet) verified ok. Between a backup and the 06:00 verify job this is normal; PBSBackupNotVerified after 26 h. No data: no series (exporter down, no backup yet).")
-    b.stat("Oldest last backup", f"max(time() - pbs_snapshot_vm_last_timestamp{{{pbs},namespace!~\"doku-lab/(restore-test|k3s)\"}})", "s",
-           [("green", None), ("yellow", 93600), ("red", 129600)], description="Daily guests only: the guest whose last backup is oldest (PBSBackupMissing after 36 h).")
+    b.stat("Oldest last backup", f"max(time() - pbs_snapshot_vm_last_timestamp{{{pbs},{DAILY_BACKUPS}}})", "s",
+           [("green", None), ("yellow", 93600), ("red", 129600)], description="Daily guests only: the guest whose last backup is oldest (PBSBackupMissing after 36 h). The copies kept of excluded guests (VM 100) are left out, as in the rule.")
     b.stat("CPU", f"100 * pbs_host_cpu_usage{{{pbs}}}", "percent", [("green", None), ("yellow", 80), ("red", 95)])
     b.stat("Memory", f"100 * pbs_host_memory_used{{{pbs}}} / pbs_host_memory_total{{{pbs}}}", "percent", [("green", None), ("yellow", 80), ("red", 90)],
            description="Used is total minus available, as PBS reads it.")
     b.table("Last backup per guest",
             f"time() - pbs_snapshot_vm_last_timestamp{{{pbs}}}", "s", h=10, w=16, descending=True,
-            steps=[("green", None), ("yellow", 93600), ("red", 129600)], description="Age of each guest's newest backup, oldest first.")
+            steps=[("green", None), ("yellow", 93600), ("red", 129600)], description="Age of each guest's newest backup, oldest first. The weekly k3s servers and VM 100's kept copy (excluded since #1040) age here on purpose.")
     b.table("Verified", f"pbs_snapshot_vm_last_verify{{{pbs}}}", h=10, w=8, steps=[("red", None), ("green", 1)],
             description="Newest backup verified ok (1) or not, or not yet (0).")
     b.graph("Datastore", [(f"pbs_used{{{pbs}}}", "used {{datastore}}"), (f"pbs_size{{{pbs}}}", "size {{datastore}}")], "bytes", w=12,
@@ -1119,7 +1124,7 @@ def rack_storage():
 def rack_security():
     b = Rack("rack-security", "Security and Operations")
     b.tile("Critical alerts", CRITICAL, steps=BAD_IF_ANY)
-    b.tile("Oldest backup", 'max(time() - pbs_snapshot_vm_last_timestamp{job="pbs",namespace!~"doku-lab/(restore-test|k3s)"})', "s",
+    b.tile("Oldest backup", f'max(time() - pbs_snapshot_vm_last_timestamp{{job="pbs",{DAILY_BACKUPS}}})', "s",
            [("green", None), (AMBER, 93600), ("red", 172800)], description="The guest backed up longest ago; none yet while the backup server has no backup.")
     b.tile("Database backup", "time() - max(pgbackrest_backup_last_completed_timestamp_seconds)", "s", [("green", None), (AMBER, 93600), ("red", 172800)])
     b.tile("CI jobs waiting", "sum(last_over_time(homelab_ci_runner_jobs_waiting[10m]))", steps=[("green", None), (AMBER, 1), ("red", 5)],

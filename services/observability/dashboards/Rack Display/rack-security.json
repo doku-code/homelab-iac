@@ -108,7 +108,7 @@
       "targets": [
         {
           "refId": "A",
-          "expr": "max(max(time() - pbs_snapshot_vm_last_timestamp{job=\"pbs\",namespace!~\"doku-lab/(restore-test|k3s)\"})) or vector(-1)",
+          "expr": "max(max(time() - pbs_snapshot_vm_last_timestamp{job=\"pbs\",namespace!~\"doku-lab/(restore-test|k3s)\",vm_id!~\"100\"})) or vector(-1)",
           "datasource": {
             "type": "prometheus",
             "uid": "prometheus"
