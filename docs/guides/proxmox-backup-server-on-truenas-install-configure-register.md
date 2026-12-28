@@ -11,13 +11,13 @@ tags:
 - proxmox
 - recovery
 editor: markdown
-date: '2026-12-22T00:00:00.000Z'
+date: '2026-12-28T00:00:00.000Z'
 dateCreated: '2026-12-04T00:00:00.000Z'
 ---
 
 # Proxmox Backup Server on TrueNAS
 
-> **ID:** GUIDE-proxmox-backup-server-on-truenas-install-configure-register · **Type:** guide · **Status:** current · **Updated:** 2026-12-22 · **Source:** Homelab/homelab-iac · commit [b85ff9fc4359](https://git.doku-lab.net/Homelab/homelab-iac/src/commit/b85ff9fc43598e0ef343dcc943705382542ad22c/docs/guides/proxmox-backup-server-on-truenas-install-configure-register.md) · `docs/guides/proxmox-backup-server-on-truenas-install-configure-register.md` · [on main](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/docs/guides/proxmox-backup-server-on-truenas-install-configure-register.md)
+> **ID:** GUIDE-proxmox-backup-server-on-truenas-install-configure-register · **Type:** guide · **Status:** current · **Updated:** 2026-12-28 · **Source:** Homelab/homelab-iac · commit [c60983618d1b](https://git.doku-lab.net/Homelab/homelab-iac/src/commit/c60983618d1bb04fc061637921adbe3d3a7cf23e/docs/guides/proxmox-backup-server-on-truenas-install-configure-register.md) · `docs/guides/proxmox-backup-server-on-truenas-install-configure-register.md` · [on main](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/docs/guides/proxmox-backup-server-on-truenas-install-configure-register.md)
 >
 > **Related:** [TASK-066 — Proxmox Backup Server on TrueNAS through IaC: datastore, retention, verification, Proxmox registration, restore test](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/tasks/TASK-066-proxmox-backup-server-on-truenas-through-iac-datastore-reten.md) · [TASK-065 — Storage foundation on backup-pool: datasets, zvols and quotas as code, capacity monitoring](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/tasks/TASK-065-storage-foundation-on-backup-pool-datasets-zvols-and-quotas.md) · [TASK-067 — Shared Proxmox installation media on TrueNAS NFS: storage on every node, audit and consolidation, consumers](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/tasks/TASK-067-shared-proxmox-installation-media-on-truenas-nfs-storage-on.md) · [TASK-058 — First operational workflow: provision a disposable Linux VM from one CLI](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/tasks/TASK-058-first-operational-workflow-provision-a-disposable-linux-vm-f.md) · [ADR-024: Proxmox Backup Server on TrueNAS, client-side encryption, the cluster side as a controlled operation](/docs/decisions/adr-024-backups-go-to-proxmox-backup-server-on-truenas-without-clien) · [ADR-004: Secrets — Phase at runtime, SOPS + age for bootstrap](/docs/decisions/adr-004-secrets-phase-runtime-sops-bootstrap) · [ADR-012: External NVMe-backed Kubernetes storage, TrueNAS for backups, Ceph later](/docs/decisions/adr-012-external-nvme-storage-truenas-backups) · [ADR-017: Authentik is the single sign-on of the platform, declared in Git, never a bootstrap dependency](/docs/decisions/adr-017-authentik-is-the-single-sign-on-of-the-platform-declared-in) · [ADR-020: recovery-critical services on their own guests outside k3s, behind an edge proxy pair](/docs/decisions/adr-020-recovery-critical-services-run-on-their-own-guests-outside-k) · [Proxmox Backup Server 4.2: unattended installation, proxmox-backup-manager and the cluster side](/docs/reference/external/proxmox-backup-server-4-2-unattended-installation-proxmox-ba) · [Adding a service](/docs/guides/adding-a-service) · [Disposable VM](/docs/guides/disposable-vm)
 
@@ -303,8 +303,8 @@ names it on standard error and apply refuses, nothing applied. Updates of jobs t
    - a restore with the key recovered from a backup by a recovery copy of the master key (`make pbs-restore-test`);
    - the store's and the bundle's copies, whose key bytes equal the recovered key's (`make pbs-key-check`, `phase`
      with the store phase selected, `bundle` with the store recovery selected);
-3. `.local/pbs/keys/master-private.pem` is gone: the workstation (VM 100) is backed up nightly by these jobs, so the
-   master private key would go into PBS.
+3. `.local/pbs/keys/master-private.pem` is gone: the workstation (agent-compute-01, VM 300) is backed up nightly by
+   these jobs, so the master private key would go into PBS.
 
 The plan also says whether the paper copy has been checked. The jobs are first created without it; from 7 days after
 the first job existed (recorded once as `jobs_created_at` in the key's entry), every job change is held and plan and
@@ -354,9 +354,10 @@ storage stay held, with no drill recorded for its key, until the test is made cl
 deliberate: an encrypted client whose key recovery was never exercised gets no jobs.
 
 **Which host the operator's "standalone management host" means** is read as pve-management (192.168.0.10), a cluster
-member that the cluster's identity covers (ADR-024 item 4). If mgmt-control-01 (VM 100, the workstation) was meant: it
-is a guest of the cluster, backed up by `pbs-recovery-daily` under the cluster's identity. A separate identity for it
-would need a file-level client (proxmox-backup-client on the VM), which this change does not build.
+member that the cluster's identity covers (ADR-024 item 4). If mgmt-control-01 (VM 100, the workstation then) was
+meant: it is a guest of the cluster, under the cluster's identity, and since #1040 excluded (stopped and kept; its copy
+of 2026-12-28 stays). A separate identity for it would need a file-level client (proxmox-backup-client on the VM),
+which this change does not build.
 
 ### Encryption and key custody
 
@@ -378,8 +379,8 @@ in each snapshot). PBS only stores ciphertext; the server never holds a key.
 The paper copy and its passphrase recover the key from any backup, with nothing of Phase, PBS, Garage, the bundle or
 the cluster: that is the independent path. Paper and passphrase together *are* the master key, in the same house as
 the NAS: keep them apart. The master private key never exists on PBS or on a Proxmox host. It is in `.local/pbs/keys/`
-only between `make pbs-keys` and step 11, and the jobs are not created while it is there: the workstation (VM 100) is
-in `pbs-recovery-daily`, and its backup would carry the master key into PBS.
+only between `make pbs-keys` and step 11, and the jobs are not created while it is there: the workstation
+(agent-compute-01, VM 300) is in `pbs-recovery-daily`, and its backup would carry the master key into PBS.
 
 `make pbs-keys` makes what `/pbs` lacks (never a second master key, never a replaced key) with proxmox-backup-client in
 the assistant's pinned container (`key create --kdf none`, `key create-master-key`, `key paperkey --output-format text`)
@@ -466,12 +467,21 @@ Without the token secret (Phase and the bundle both lost), root@pam on PBS can r
 | Job | Schedule | Guests | Provisioned |
 |---|---|---|---|
 | `pbs-postgresql-01`, `-02`, `-03` | daily 00:00, 00:40, 01:20 | 361 pg-01, 362 pg-02, 363 pg-03, one per job (etcd members, below) | 168 GiB (56 each, 16 boot + 40 data) |
-| `pbs-recovery-daily` | daily 01:30 | 100 mgmt-control-01 (holds the only state of pve-management-control), 300 agent-compute-01 (its successor, #595), 302 deploy-runner-01, 306/307 ts-router-01/02, 308 mgmt-secrets-01, 309 mgmt-vault-01, 350 storage-01, 354 infra-identity-01, 355 infra-observability-01, 370/371 dns-01/02, 372/373 infra-edge-01/02, 390 home-assistant-01 | 769 GiB (15 guests; 469 GiB of boot disks, plus the data disks of storage-01) |
+| `pbs-recovery-daily` | daily 01:30 | 300 agent-compute-01 (the workstation, #595: the OpenTofu states and `.local/`), 302 deploy-runner-01, 306/307 ts-router-01/02, 308 mgmt-secrets-01, 309 mgmt-vault-01, 350 storage-01, 354 infra-identity-01, 355 infra-observability-01, 370/371 dns-01/02, 372/373 infra-edge-01/02, 390 home-assistant-01 | 649 GiB (14 guests; 349 GiB of boot disks, plus the data disks of storage-01) |
 | `pbs-media-daily` | daily 03:00 | 381 jellyfin, 382 seerr, 383 radarr, 384 sonarr, 385 prowlarr | 64 GiB, 10.7 GiB used |
 | `pbs-k3s-weekly-01`, `-02`, `-03` | Sunday 02:30, 03:30, 04:30 | 310 k3s-server-01, 311 k3s-server-02, 312 k3s-server-03, one per job (rebuilt from Git and PostgreSQL; a weekly image shortens a full-cluster recovery) | 192 GiB |
-| excluded | | 303 ci-runner-01 (rebuilt from code, caches only); 501 w11-game, 502 w11-dev, 700 w10-d2services, 701 w10-d2farmers: stopped Windows VMs, 788 GiB provisioned on a 500 GiB datastore, the operator's own; a one-off `vzdump` when one is needed | 836 GiB |
+| excluded | | 100 mgmt-control-01 (the former workstation, stopped since 2026-12-20 and kept: each backup started it, below); 303 ci-runner-01 (rebuilt from code, caches only); 356 infra-kiosk-01 and 386 flaresolverr (no data, rebuilt from Git); 501 w11-game, 502 w11-dev, 700 w10-d2services, 701 w10-d2farmers: stopped Windows VMs, 788 GiB provisioned on a 500 GiB datastore, the operator's own; a one-off `vzdump` when one is needed | 978 GiB |
 
-`tests/pbs.py` fails when a guest of the 30 is missing, listed twice, or excluded without a reason.
+`tests/pbs.py` fails when a guest of the 33 is missing, listed twice, or excluded without a reason.
+
+**VM 100 excluded** (#1040). Its first nightly backup (2026-12-28) started the stopped VM (mode stop, 22 minutes, its
+16 GiB reserved) and left pve-management, which also runs k3s-server-01 and Phase, with 1.2 GiB available
+(`MemoryAvailableCritical`). Nothing on it changes while it is parked, so that copy stays as its last one (keep-last
+keeps a group's newest snapshots, and nothing newer comes) and is the final backup its retirement restores once. It is
+listed under `excluded` with `kept_copy`: PBSBackupMissing and the oldest-backup panels (Backups, Rack Display) leave
+out exactly those guests (`vm_id!~"100"`, kept equal to the file by `tests/pbs.py`), so its ageing copy alerts
+nobody while every other daily guest still does after 36 hours; the per-guest table still shows its age. Started again,
+it goes back into a job and loses `kept_copy` in the same change.
 
 **etcd members one at a time** (#1040). A snapshot backup holds the guest's writes while each block is copied out to
 the target, one USB disk, so a member's etcd can miss its heartbeats; two members stalled at once lose the quorum
@@ -884,7 +894,7 @@ backup jobs (step 11) do.
 scripts/secrets.py run /pve-management -- make pbs-capacity
 mkdir -p .local/pbs
 scripts/secrets.py run /pve-management -- make pbs-capacity PBS_CAPACITY_ARGS=--json > .local/pbs/capacity.json
-#    prints: a table per node, one line per job ("pbs-recovery-daily (daily, keep-last 3, keep-daily 7, …): 15 guests,
+#    prints: a table per node, one line per job ("pbs-recovery-daily (daily, keep-last 3, keep-daily 7, …): 14 guests,
 #    N GiB used; up to 14 snapshots, the oldest 61 days; stored … at 1%/day, …"), then (guests, allocated GiB from each guest's disks, used GiB known, use unknown counted at its
 #    allocation), "first backup: L to H GiB … of a 500 GiB datastore (N% at most)", one "with retention, R%/day changed"
 #    line per rate, then "assumptions:" (retention, factors per job, garbage collection, disks left out) and any guest
