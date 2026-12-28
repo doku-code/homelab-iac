@@ -1156,11 +1156,14 @@ def coverage():
     recovery = by_id["pbs-recovery-daily"]
     daily = {g["vmid"] for j in JOBS["jobs"] if j["schedule"][0].isdigit() for g in j["guests"]}
     # Recovery-critical (ADR-020, ADR-015) and management guests every night; the PostgreSQL members alone (#1040).
-    assert {100, 308, 309, 354, 355, 361, 362, 363, 370, 371, 372, 373} <= daily and recovery["schedule"] == "01:30"
+    assert {300, 308, 309, 354, 355, 361, 362, 363, 370, 371, 372, 373} <= daily and recovery["schedule"] == "01:30"
+    # The former workstation, stopped and kept (#1040): excluded, its last copy kept on purpose; nothing else is.
+    kept = {g["vmid"]: g["kept_copy"] for g in JOBS["excluded"] if "kept_copy" in g}
+    assert kept == {100: "2026-12-28"} and 100 not in daily, kept
     assert [by_id[f"pbs-postgresql-0{i}"]["schedule"] for i in (1, 2, 3)] == ["00:00", "00:40", "01:20"]
     assert {g["vmid"] for g in by_id["pbs-media-daily"]["guests"]} == {381, 382, 383, 384, 385}, "the media containers"
     assert 386 in {g["vmid"] for g in JOBS["excluded"]}, "FlareSolverr (#601) holds no data"
-    assert round(sum(g["gib"] + g.get("data_gib", 0) for g in recovery["guests"]), 1) == 769.2
+    assert round(sum(g["gib"] + g.get("data_gib", 0) for g in recovery["guests"]), 1) == 649.2
 
 
 # Synthetic key material in the shape proxmox-backup-client writes (`key create --kdf none`): not a real key.
@@ -1432,7 +1435,7 @@ def proxmox(tmp):
         ("storage-create", "pbs-k3s", ("password", "encryption-key", "master-pubkey"))]
     assert [name for _, name, _, _ in cluster.held] == job_ids
     assert f"storage pbs-k3s: to create on 192.168.0.15 (main, namespace doku-lab/k3s), to encrypt with {KEY_FP}, master public key to write" in cluster.lines
-    assert "job pbs-recovery-daily: to create (01:30, 15 guests): held until the key's recovery is verified (no record of the key's recovery)" in cluster.lines
+    assert "job pbs-recovery-daily: to create (01:30, 14 guests): held until the key's recovery is verified (no record of the key's recovery)" in cluster.lines
     assert f"storage pbs: to create on 192.168.0.15 (main, namespace doku-lab), to encrypt with {KEY_FP}, master public key to write" in cluster.lines
     # Nothing is written without every sensitive value; each refusal names the store's name for it.
     for missing, name in (("password", "PBS_DOKU_LAB_TOKEN_SECRET"), ("encryption-key", "PBS_DOKU_LAB_ENCRYPTION_KEY"),
@@ -1536,7 +1539,7 @@ def proxmox(tmp):
     released.record_first_jobs()
     assert json.loads(record.read_text())["keys"][KEY_FP]["jobs_created_at"] == first
     jobs = {j["id"]: j for j in fake.jobs}
-    assert jobs["pbs-recovery-daily"]["vmid"].split(",")[0] == "100" and jobs["pbs-k3s-weekly-01"]["schedule"] == "sun 02:30"
+    assert jobs["pbs-recovery-daily"]["vmid"].split(",")[0] == "300" and jobs["pbs-k3s-weekly-01"]["schedule"] == "sun 02:30"
     assert {i: j["storage"] for i, j in jobs.items()} == {i: "pbs-k3s" if i.startswith("pbs-k3s") else "pbs" for i in job_ids}
     assert [jobs[f"pbs-postgresql-0{n}"]["vmid"] for n in (1, 2, 3)] == ["361", "362", "363"]
     assert all(j["notification-mode"] == "notification-system" for j in jobs.values())
@@ -1929,7 +1932,7 @@ def proxmox_unencrypted(tmp):
     assert not cluster.held and not record.exists(), "no job waits for a key record"
     assert "storage pbs: to create on 192.168.0.15 (main, namespace doku-lab), unencrypted (declared)" in cluster.lines
     assert any(line.startswith("encryption: none (declared") for line in cluster.lines), cluster.lines
-    assert "job pbs-recovery-daily: to create (01:30, 15 guests)" in cluster.lines
+    assert "job pbs-recovery-daily: to create (01:30, 14 guests)" in cluster.lines
     assert "job pbs-postgresql-02: to create (00:40, 1 guest)" in cluster.lines
     # the other checks stay: another server's certificate, a repointed storage
     expect_failure(module, cluster_for(FakeCluster(fingerprint="bb:" * 31 + "bb")).plan, "is not the server's own")
@@ -2142,14 +2145,14 @@ def capacity():
     vms = sum(g["gib"] + g.get("data_gib", 0) for g in guests if g["kind"] == "qemu")
     assert sum(g.get("data_gib", 0) for g in guests) == 420, "pg-01..03 40 GiB each, storage-01 300 GiB"
     result = module.estimate(resources, JOBS, 500, config=config)
-    assert result["total"]["guests"] == 26 and [g["vmid"] for g in result["unlisted_guests"]] == [950]
+    assert result["total"]["guests"] == 25 and [g["vmid"] for g in result["unlisted_guests"]] == [950]
     assert abs(result["first_backup_gib"]["low"] - containers) < 0.2 and abs(result["first_backup_gib"]["high"] - containers - vms) < 0.5
     assert abs(result["total"]["allocated"] - sum(g["gib"] + g.get("data_gib", 0) for g in guests)) < 0.5, "second disks counted"
-    assert sum(n["guests"] for n in result["nodes"].values()) == 26 and set(result["nodes"]) == {"pve-management", "pve-core", "pve-infra", "pve-compute", "pve-lab"}
+    assert sum(n["guests"] for n in result["nodes"].values()) == 25 and set(result["nodes"]) == {"pve-management", "pve-core", "pve-infra", "pve-compute", "pve-lab"}
     assert result["allocation_from_maxdisk_only"] == [] and len(result["use_unknown"]) == sum(g["kind"] == "qemu" for g in guests)
     # Without the configuration: maxdisk (the boot disk), and the guests named.
     boot_only = module.estimate(resources, JOBS, 500)
-    assert boot_only["total"]["allocated"] < result["total"]["allocated"] - 419 and len(boot_only["allocation_from_maxdisk_only"]) == 26
+    assert boot_only["total"]["allocated"] < result["total"]["allocated"] - 419 and len(boot_only["allocation_from_maxdisk_only"]) == 25
     # A running VM's use comes from its agent (get-fsinfo): each device once, read-only images left out; no answer, unknown.
     fsinfo = {"result": [{"name": "sda1", "mountpoint": "/", "type": "ext4", "used-bytes": 6 * gib, "total-bytes": 20 * gib},
                          {"name": "sda1", "mountpoint": "/var/lib/x", "type": "ext4", "used-bytes": 6 * gib, "total-bytes": 20 * gib},
@@ -2168,7 +2171,7 @@ def capacity():
     asked = []
 
     class Source:
-        answers = {100: answer(8.0, 100)}
+        answers = {390: answer(8.0, 390)}
 
         def resources(self):
             return resources
@@ -2182,15 +2185,15 @@ def capacity():
 
     # The agent's figure is what vzdump reads only with every data disk reported and discard=on: otherwise unknown.
     without_discard = module.estimate(resources, JOBS, 500, fsinfo=Source().fsinfo, config=config)
-    assert "no discard=on on scsi0" in without_discard["why_unknown"][100] and 100 in without_discard["use_unknown"]
+    assert "no discard=on on scsi0" in without_discard["why_unknown"][390] and 390 in without_discard["use_unknown"]
     assert without_discard["why_unknown"][308] == "not running" and without_discard["why_unknown"][355] == "no agent answer"
     discard["on"] = True
     asked.clear()
     with_agent = module.estimate(resources, JOBS, 500, fsinfo=Source().fsinfo, config=config)
-    assert 308 not in asked and 100 in asked and not [v for v in asked if v in (306, 307, 381)], "only running VMs ask their agent"
-    assert 100 not in with_agent["use_unknown"] and 100 not in with_agent["why_unknown"]
-    assert abs(with_agent["first_backup_gib"]["low"] - containers - 8.0) < 0.2 and abs(with_agent["first_backup_gib"]["high"] - (containers + vms - 120 + 8)) < 0.5
-    Source.answers = {100: answer(8.0, 100), 361: answer(5.0, 361, keys=["scsi0"])}
+    assert 308 not in asked and 390 in asked and not [v for v in asked if v in (306, 307, 381)], "only running VMs ask their agent"
+    assert 390 not in with_agent["use_unknown"] and 390 not in with_agent["why_unknown"]
+    assert abs(with_agent["first_backup_gib"]["low"] - containers - 8.0) < 0.2 and abs(with_agent["first_backup_gib"]["high"] - (containers + vms - 64 + 8)) < 0.5
+    Source.answers = {390: answer(8.0, 390), 361: answer(5.0, 361, keys=["scsi0"])}
     partial = module.estimate(resources, JOBS, 500, fsinfo=Source().fsinfo, config=config)
     assert partial["why_unknown"][361].startswith("the agent reports no file system on scsi1 (serial drive-scsi1)"), partial["why_unknown"]
     # review-066 round 4: storage-01 (350), a cloud-image boot disk with / and /boot/efi (two partitions, one disk) and
@@ -2225,7 +2228,7 @@ def capacity():
     assert "VM 361: use unknown, the agent reports no file system on scsi1" in text and "VM 308: use unknown, not running" in text
     assert "assumptions:" in text and "pbs-k3s-weekly-03: stored over first backup on the worst day" in text
     assert "no credit for deduplication across guests" in text
-    assert "  pbs-recovery-daily (daily, keep-last 3, keep-daily 7, keep-weekly 3, keep-monthly 1): 15 guests" in text
+    assert "  pbs-recovery-daily (daily, keep-last 3, keep-daily 7, keep-weekly 3, keep-monthly 1): 14 guests" in text
     assert "  pbs-postgresql-01 (daily, keep-last 3, keep-daily 7, keep-weekly 3, keep-monthly 1): 1 guests" in text
     assert "  pbs-k3s-weekly-02 (weekly, keep-last 2): 1 guests" in text and "up to 2 snapshots, the oldest 7 days" in text
     # Every guest's use known (308 running, every agent reporting every disk, discard=on): a verdict.
@@ -2877,6 +2880,33 @@ def backstop_replay(rule, daily_guests, late):
     assert not obs.firing(late, others + [up], until), "the defect: PBSBackupMissing never sees a guest without a series"
 
 
+def kept_copies(late, declaration):
+    """#1040: PBSBackupMissing leaves out exactly the excluded guests whose last copy is kept on purpose (`kept_copy`),
+    by one vm_id!~ that the dashboards' oldest-backup panels share; any other daily guest that ages still fires."""
+    obs = load("observability_rules", "tests/observability.py")
+    kept = sorted(str(g["vmid"]) for g in declaration["excluded"] if "kept_copy" in g)
+    daily = sorted(str(g["vmid"]) for job in declaration["jobs"] if job["schedule"][0].isdigit() for g in job["guests"])
+    assert kept == ["100"] and not set(kept) & set(daily), (kept, daily)
+    selector = f'namespace!~"doku-lab/(restore-test|k3s)",vm_id!~"{"|".join(kept)}"'
+    assert late["expr"] == f"time() - pbs_snapshot_vm_last_timestamp{{job=\"pbs\",{selector}}} > 129600", late["expr"]
+    dashboards = load("grafana_dashboards", "scripts/grafana-dashboards.py")
+    assert dashboards.DAILY_BACKUPS == selector, dashboards.DAILY_BACKUPS
+    oldest = [t["expr"] for path in ("Maintenance/backups.json", "Rack Display/rack-security.json")
+              for panel in json.loads((ROOT / "services/observability/dashboards" / path).read_text())["panels"]
+              if panel.get("title") in ("Oldest last backup", "Oldest backup") for t in panel["targets"]]
+    assert len(oldest) == 2 and all(selector in e for e in oldest), oldest
+    start, at = 20 * 86400, 26 * 86400
+
+    def guest(vmid, age, namespace="doku-lab"):
+        return ({"__name__": "pbs_snapshot_vm_last_timestamp", "job": "pbs", "namespace": namespace, "vm_id": vmid},
+                [(t, float(t - age)) for t in range(start, at + 1, 60)])
+    week = 7 * 86400
+    assert not obs.firing(late, [guest("100", week)] + [guest(v, 3600) for v in daily], at), "the kept copy ages quietly"
+    for vmid in daily + ["1000", "10"]:
+        (labels,) = obs.firing(late, [guest(vmid, week), guest("100", week)], at)
+        assert dict(labels)["vm_id"] == vmid, (vmid, labels)
+
+
 def alerts():
     """The exporter scraped from the observability VM, and every backup alert asks only for what is kept and selects the
     declared namespaces. Moved from tests/observability.py, which needs helm: this part needs nothing but the files, so
@@ -2938,7 +2968,8 @@ def alerts():
         weekly = not job["schedule"][0].isdigit()
         assert bool(re.fullmatch(weekly_ns, namespace)) == weekly and bool(re.fullmatch(daily_ns, namespace)) == weekly, (job["id"], namespace)
     weekly_guests = {g["vmid"] for job in declaration["jobs"] if not job["schedule"][0].isdigit() for g in job["guests"]}
-    assert weekly_guests == {310, 311, 312} and "vm_id" not in backup_rules["PBSBackupMissing"]["expr"]
+    assert weekly_guests == {310, 311, 312}
+    kept_copies(backup_rules["PBSBackupMissing"], declaration)
     # The guard: fewer weekly series than declared k3s guests (or none at all), held past one weekly interval.
     guard = backup_rules["PBSWeeklyBackupSeriesMissing"]
     weekly_namespaces = {namespaces[job.get("storage", declaration["storage"]["id"])] for job in declaration["jobs"] if not job["schedule"][0].isdigit()}
@@ -2957,7 +2988,7 @@ def alerts():
     assert backstop["expr"] == "(" + " or ".join(
         f'absent(pbs_snapshot_vm_last_timestamp{{job="pbs",namespace="{n}",vm_id="{v}"}})' for n, v in daily_guests) + \
         ') and on() pbs_up{job="pbs"} == 1', "one term per daily guest of services/pbs/backup-jobs.yaml"
-    assert len(daily_guests) == 23 and {n for n, _ in daily_guests} == {"doku-lab"}, daily_guests
+    assert len(daily_guests) == 22 and {n for n, _ in daily_guests} == {"doku-lab"}, daily_guests
     assert backstop["for"] == "36h" and backstop["labels"] == {"severity": "warning"}
     backstop_replay(backstop, daily_guests, backup_rules["PBSBackupMissing"])
     restore_ns = declaration["restore_test_storage"]["namespace"]
