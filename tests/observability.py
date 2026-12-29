@@ -2583,7 +2583,31 @@ def charts_and_collectors():
     assert "promscrape" not in text and "docker.sock" not in text, "Alloy collects; VictoriaMetrics scrapes nothing"
     for flag in ("-retentionPeriod=90d", "-search.maxStalenessInterval=5m", "-httpListenAddr=:8428"):
         assert flag in services["victoria-metrics"]["command"], flag
-    assert services["victoria-metrics"]["volumes"] == ["/var/lib/observability/victoria-metrics:/storage"]
+    # The administrative calls need a key made on the host (#503): only its file is named, on the project and in Git.
+    key_file = "/etc/victoria-metrics/admin.key"
+    assert services["victoria-metrics"]["volumes"] == ["./victoria-metrics-admin.key:" + key_file + ":ro",
+                                                       "/var/lib/observability/victoria-metrics:/storage"]
+    guarded = {c.split("=")[0].lstrip("-"): c.split("=", 1)[1] for c in services["victoria-metrics"]["command"] if "AuthKey" in c}
+    assert set(guarded) == {"deleteAuthKey", "snapshotAuthKey", "forceMergeAuthKey", "forceFlushAuthKey", "logNewSeriesAuthKey",
+                            "metricNamesStatsResetAuthKey", "configAuthKey", "reloadAuthKey", "flagsAuthKey", "pprofAuthKey"}, guarded
+    assert set(guarded.values()) == {"file://" + key_file}, "a key's value never on a command line"
+    assert "metricsAuthKey" not in guarded, "Alloy scrapes /metrics without a key"
+    role_tasks = {task["name"]: task for task in yaml.safe_load((VM_ROLE / "tasks/main.yml").read_text())}
+    assert role_tasks["Make the key of the metrics database's administrative calls"]["ansible.builtin.shell"]["creates"].endswith("victoria-metrics-admin.key")
+    assert role_tasks["Keep that key readable by root alone"]["ansible.builtin.file"]["mode"] == "0400"
+    order = list(role_tasks)
+    make_key, whole = "Make the key of the metrics database's administrative calls", "Refuse a key that is not whole"
+    up, refused = "Bring the project to the state of its files", "Check that the metrics database refuses an administrative call without its key"
+    assert order.index(make_key) < order.index(whole) < order.index(up) < order.index(refused), "a whole key before the start, its effect after"
+    assert role_tasks[make_key]["notify"] == "Restart VictoriaMetrics" and role_tasks[refused]["ansible.builtin.uri"]["status_code"] == 401
+    # The task's own script, twice: it makes a whole key; cut short, it leaves no file, because an empty key protects nothing.
+    with tempfile.TemporaryDirectory() as directory:
+        script = role_tasks[make_key]["ansible.builtin.shell"]["cmd"].replace("{{ observability_directory }}", directory)
+        broken = subprocess.run(["/bin/bash", "-c", script.replace("/dev/urandom", "/dev/null")], capture_output=True)
+        assert broken.returncode != 0 and not list(Path(directory).iterdir()), "nothing left by a failed run"
+        subprocess.run(["/bin/bash", "-c", script], check=True, capture_output=True)
+        (made,) = Path(directory).iterdir()
+        assert made.name == "victoria-metrics-admin.key" and re.fullmatch("[0-9a-f]{64}", made.read_text()) and made.stat().st_mode & 0o777 == 0o400
     # vmalert: the rules, evaluated once a minute, their state written back; firing alerts go to Alertmanager,
     # which posts to Discord with a webhook read from a file only its user can read, never from Git.
     for flag in ("datasource", "remoteWrite", "remoteRead"):

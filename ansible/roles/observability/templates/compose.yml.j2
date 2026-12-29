@@ -12,7 +12,14 @@ services:
       - -retentionPeriod={{ observability_metrics_retention }}
       - -search.maxStalenessInterval=5m
       - -httpListenAddr=:8428
+      # What deletes, stops or slows the data, or shows the process, needs the key of this file (#503): made on this
+      # host, read by root alone, never in Git, in Phase or on a command line. Left open: writing and reading samples,
+      # /metrics (scraped), and the reset of the query cache (scripts/ci-collector.py), which loses nothing.
+{% for flag in observability_metrics_admin_flags %}
+      - -{{ flag }}=file:///etc/victoria-metrics/admin.key
+{% endfor %}
     volumes:
+      - ./victoria-metrics-admin.key:/etc/victoria-metrics/admin.key:ro
       - {{ observability_data }}/victoria-metrics:/storage
     ports:
       - "8428:8428"

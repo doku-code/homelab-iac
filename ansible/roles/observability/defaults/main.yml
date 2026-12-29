@@ -78,3 +78,17 @@ observability_playlist_object:
     title: "{{ observability_rack_playlist.title }}"
     interval: "{{ observability_rack_playlist.interval }}"
     items: "{{ observability_rack_playlist['items'] }}"
+
+# VictoriaMetrics' calls that need the host's key (#503), by the flag that protects each: deletion of series, snapshots
+# (create, delete), forced merge and flush, reset of the usage statistics, and what shows the process.
+observability_metrics_admin_flags:
+  - deleteAuthKey
+  - snapshotAuthKey
+  - forceMergeAuthKey
+  - forceFlushAuthKey
+  - logNewSeriesAuthKey
+  - metricNamesStatsResetAuthKey
+  - configAuthKey
+  - reloadAuthKey
+  - flagsAuthKey
+  - pprofAuthKey
