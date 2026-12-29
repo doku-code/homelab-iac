@@ -676,6 +676,9 @@ EMPTY_IS_SILENT = {
     "ObservabilityLogVolumeJump": "a ratio of the platform's own counter: no series is ObservabilityComponentNotScraped",
     "OsPatchRebootPendingLong": "a count of hosts per class waiting for a reboot: none is the healthy case; no report "
                                 "at all is OsPatchReportStale",
+    "K3sEtcdSnapshotS3ServerMissing": "a server without an upload, counted only once scheduled uploads exist: none "
+                                      "before the rollout of #723 is the healthy case; uploads that vanish are "
+                                      "K3sEtcdSnapshotUnobserved",
     "KioskRestartingOften": "a count of the kiosk's restarts: none is the healthy case; no series at all is the "
                             "guest's silence (HostSilent) or KioskSupervisionStale",
 }

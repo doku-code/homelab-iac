@@ -1,0 +1,95 @@
+---
+# Non-disruptive check of the etcd snapshots' copy to Garage (#723,
+# docs/architecture/backup-and-recovery.md#k3s-etcd-snapshots-in-garage). Run through
+# `make k3s-etcd-snapshot-s3-check` on exactly one server: one on-demand snapshot with the S3 options on the command
+# line, then that server's listing of the bucket. No configuration file is written and k3s is not restarted; the
+# servers' own schedule and local copies stay as they are. The key comes from the controller's environment (store path
+# /k3s) and reaches k3s through its environment (AWS_ACCESS_KEY_ID, AWS_SECRET_ACCESS_KEY: the variables k3s reads for
+# --etcd-s3-access-key and --etcd-s3-secret-key), never on a command line or in a file: Ansible's `environment:` would
+# put it in front of the module's command in the `sudo … sh -c '…'` line (/proc/<pid>/cmdline, sudo's COMMAND= in the
+# journal), so the key goes in on standard input, read by a fixed shell line that exports it and execs k3s (#723
+# review). The snapshot stays in the bucket and on the server (named s3-check-<node>-<time>); the same command prunes
+# the s3-check-* snapshots to k3s's default retention of five, in the bucket and on the server (k3s v1.35.8,
+# pkg/etcd/snapshot_handler.go and snapshot.go: the retention prefix is the snapshot's name), so the scheduled
+# etcd-snapshot-* are never touched. Each check adds about 30 MiB to both.
+- name: Save one etcd snapshot to Garage and list it there
+  hosts: k3s_cluster
+  become: true
+  gather_facts: false
+  vars_files:
+    - ../roles/k3s/defaults/main.yml
+  vars:
+    k3s_etcd_s3_check_name: s3-check
+    k3s_etcd_s3_check_flags:
+      - --etcd-s3
+      - "--etcd-s3-endpoint={{ k3s_etcd_s3_endpoint }}"
+      - "--etcd-s3-bucket={{ k3s_etcd_s3_bucket }}"
+      - "--etcd-s3-folder={{ k3s_etcd_s3_folder }}"
+      - "--etcd-s3-region={{ k3s_etcd_s3_region }}"
+      - "--etcd-s3-bucket-lookup-type={{ k3s_etcd_s3_bucket_lookup }}"
+    # Reads the two lines of standard input into k3s's environment, then runs the rest of argv. No secret in argv.
+    k3s_etcd_s3_check_exec:
+      - /bin/sh
+      - -c
+      - 'IFS= read -r AWS_ACCESS_KEY_ID && IFS= read -r AWS_SECRET_ACCESS_KEY && export AWS_ACCESS_KEY_ID AWS_SECRET_ACCESS_KEY && exec "$@"'
+      - k3s-etcd-s3-check
+      - /usr/local/bin/k3s
+      - etcd-snapshot
+    k3s_etcd_s3_check_stdin: "{{ k3s_etcd_s3_access_key }}\n{{ k3s_etcd_s3_secret_key }}"
+  tasks:
+    - name: Check one server only
+      ansible.builtin.assert:
+        that:
+          - ansible_play_hosts_all | length == 1
+          - inventory_hostname is match('^k3s-server-[0-9]{2}$')
+        fail_msg: Limit the run to one k3s server (K3S_ETCD_S3_SERVER).
+      run_once: true
+
+    - name: Require the etcd snapshot key from the environment
+      ansible.builtin.assert:
+        that:
+          - k3s_etcd_s3_access_key is match('^[A-Za-z0-9]{16,128}$')
+          - k3s_etcd_s3_secret_key is match('^[A-Za-z0-9]{16,128}$')
+        fail_msg: Set K3S_ETCD_SNAPSHOTS_ACCESS_KEY_ID and K3S_ETCD_SNAPSHOTS_SECRET_ACCESS_KEY from the store path /k3s.
+      no_log: true
+
+    - name: Save an on-demand snapshot to the bucket (S3 options on the command line only)
+      ansible.builtin.command:
+        argv: "{{ k3s_etcd_s3_check_exec + ['save', '--name', k3s_etcd_s3_check_name] + k3s_etcd_s3_check_flags }}"
+        stdin: "{{ k3s_etcd_s3_check_stdin }}"
+      register: k3s_etcd_s3_save
+      changed_when: k3s_etcd_s3_save.rc == 0
+      failed_when: false
+      no_log: true
+
+    - name: Show what the snapshot command printed
+      ansible.builtin.debug:
+        msg: "{{ (k3s_etcd_s3_save.stdout_lines | default([])) + (k3s_etcd_s3_save.stderr_lines | default([])) }}"
+
+    - name: Stop when the snapshot command failed
+      ansible.builtin.assert:
+        that: k3s_etcd_s3_save.rc == 0
+        fail_msg: "k3s etcd-snapshot save exited {{ k3s_etcd_s3_save.rc }} (output above)"
+
+    - name: List the bucket's snapshots from this server
+      ansible.builtin.command:
+        argv: "{{ k3s_etcd_s3_check_exec + ['ls'] + k3s_etcd_s3_check_flags }}"
+        stdin: "{{ k3s_etcd_s3_check_stdin }}"
+      register: k3s_etcd_s3_list
+      changed_when: false
+      failed_when: false
+      no_log: true
+
+    - name: Show the snapshots stored in the bucket
+      ansible.builtin.debug:
+        msg: "{{ k3s_etcd_s3_list.stdout_lines | default([]) | select('search', 's3://') | list }}"
+
+    - name: Require this check's snapshot in the bucket
+      ansible.builtin.assert:
+        that:
+          - k3s_etcd_s3_list.rc == 0
+          - k3s_etcd_s3_list.stdout_lines | select('search', k3s_etcd_s3_check_location) | list | length > 0
+        fail_msg: "No {{ k3s_etcd_s3_check_location }}* in the listing (rc {{ k3s_etcd_s3_list.rc }}): {{ k3s_etcd_s3_list.stderr | default('') }}"
+        success_msg: "The on-demand snapshot is in the bucket: {{ k3s_etcd_s3_check_location }}*"
+      vars:
+        k3s_etcd_s3_check_location: "s3://{{ k3s_etcd_s3_bucket }}/{{ k3s_etcd_s3_folder }}/{{ k3s_etcd_s3_check_name }}-{{ inventory_hostname }}-"

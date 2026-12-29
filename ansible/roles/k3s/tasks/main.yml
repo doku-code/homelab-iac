@@ -17,6 +17,39 @@
     fail_msg: Set K3S_TOKEN (64 hex) from the store path /k3s.
   no_log: true
 
+- name: Require the etcd snapshot key from the environment when the copy to Garage is on
+  ansible.builtin.assert:
+    that:
+      - k3s_etcd_s3_access_key is match('^[A-Za-z0-9]{16,128}$')
+      - k3s_etcd_s3_secret_key is match('^[A-Za-z0-9]{16,128}$')
+    fail_msg: k3s_etcd_s3 is on; set K3S_ETCD_SNAPSHOTS_ACCESS_KEY_ID and K3S_ETCD_SNAPSHOTS_SECRET_ACCESS_KEY from /k3s.
+  when: k3s_etcd_s3 | bool and k3s_role == 'server'
+  no_log: true
+
+# Switching the copy on or off rewrites the configuration, and the handler restarts k3s on every server in turn: such a
+# run needs its own approval (K3S_ETCD_S3_SWITCH_APPROVED=yes), beside the one of k3s-cluster-configure (#723 review).
+# A server without a configuration file yet (a first installation) has nothing to switch.
+- name: Read whether this server's configuration uploads etcd snapshots today
+  ansible.builtin.command:
+    argv: [grep, -c, -x, "etcd-s3: true", /etc/rancher/k3s/config.yaml]
+  register: k3s_etcd_s3_now
+  changed_when: false
+  failed_when: k3s_etcd_s3_now.rc not in [0, 1, 2]
+  check_mode: false
+  when: k3s_role == 'server'
+
+- name: Require the approval of the restart that switches the copy to Garage on or off
+  ansible.builtin.assert:
+    that: k3s_etcd_s3_switch_approved | bool
+    fail_msg: >-
+      This run switches the etcd snapshot copy to Garage {{ 'on' if k3s_etcd_s3 | bool else 'off' }} on {{ inventory_hostname }},
+      which restarts k3s on every server in turn: approve that restart with K3S_ETCD_S3_SWITCH_APPROVED=yes
+      (docs/architecture/backup-and-recovery.md#rollout-maintenance-window-the-lead).
+  when:
+    - k3s_role == 'server'
+    - k3s_etcd_s3_now.rc in [0, 1]
+    - (k3s_etcd_s3_now.stdout | int > 0) != (k3s_etcd_s3 | bool)
+
 - name: Install k3s host prerequisites
   ansible.builtin.apt:
     name: [iptables, nftables, conntrack, socat, curl, nfs-common] # nfs-common: nvme-shared volumes (M006)
