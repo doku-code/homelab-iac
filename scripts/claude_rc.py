@@ -3,6 +3,8 @@
 
     claude_rc.py run <project>                    the unit's ExecStart: check, then exec `claude remote-control`
     claude_rc.py status [<project>]               read-only: each project's file, unit state, what a start would do
+    claude_rc.py check [<project>]                record each project's conversation, push its readiness (the timer)
+    claude_rc.py limits <project>                 the unit's resource limits as a drop-in (`make claude-rc-install`)
     claude_rc.py report <project> failed|cleared  the failure unit's push (homelab_remote_control_failed)
     claude_rc.py install-check <project> <file>   `make claude-rc-install`: the file is valid, the tmux path is not
                                                   enabled for its directory
@@ -14,11 +16,12 @@ world-writable nor group-writable by a group with another member: a unit runs wi
 installs it, so it serves only that account's own directories), RC_SPAWN (same-dir, worktree, session),
 RC_CAPACITY (1 to 4, the program's limit of executing agents; not passed in session mode), RC_PERMISSION_MODE
 (acceptEdits, auto, default, dontAsk, plan: never bypassPermissions on a server nobody watches), RC_NAME (the
-conversation's name in the app). Unknown or missing keys are refused.
+conversation's name in the app). Optional: RC_MEMORY_MAX (such as 5200M) and RC_CPUS (such as 0-4: test runners start
+one worker per CPU they see). Unknown or missing keys are refused.
 
 `run` never starts a second lead in a directory:
-- the tmux session `lead` exists in that directory (the tmux path, services/lead-session/), or its directory cannot be
-  read: exit 3, not retried (the operator chose the tmux path; retrying changes nothing);
+- the tmux session `lead` exists in that directory (started by hand), or its directory cannot be read: waited for, like
+  a running session;
 - a session of the account is running in the directory (a row of `claude agents --json --all`, read by
   openproject_dispatch.Sessions.lead() and compared by same_dir(), as scripts/lead-session.py does, whose process is
   alive; a row with a pid that cannot be read counts), or another instance's server holds the directory's lock: it
@@ -29,9 +32,20 @@ conversation's name in the app). Unknown or missing keys are refused.
 Sessions that cannot be read: exit 1 (retried). An invalid file, or `claude` not on the login PATH: exit 2 (not
 retried). Otherwise it takes the directory's lock (scripts/local_state.py, inherited across the exec, so the server holds it), removes
 every ANTHROPIC_* variable and the cloud-provider switches (the account's claude.ai login only), enters the directory
-and replaces itself with `claude remote-control --spawn S [--capacity N] --permission-mode M --name NAME`: no prompt,
-no --continue, no --session-id. A conversation reconnects by Claude Code's own doing; this script never re-sends or
-replays a turn.
+and brings back the directory's conversation (#1065), in this order:
+1. `server`: a conversation that a Remote Control server held: `claude remote-control --session-id <its session>`,
+   which this script becomes (exec);
+2. `background`: a conversation started by hand (`claude`, then /remote-control), which a server cannot take ("has no
+   environment"): `claude --bg --resume <conversation> --remote-control NAME`, watched here until it ends;
+3. no record, or RECOVERY_TRIES starts of the same one within RECOVERY_WINDOW seconds: a new conversation (`--spawn S
+   [--capacity N]`). The old record is kept in the state file and homelab_remote_control_conversation_lost is 1.
+What to bring back is recorded by `check`, every minute, from Claude Code's own files (~/.claude/sessions/<pid>.json);
+before the first check, from the server's pointer (bridge-pointer.json). No prompt is ever sent, no turn replayed.
+
+`check` (claude-rc-check.timer) also answers "is it usable?", which a running process does not: for each project
+homelab_remote_control_ready{check="process"|"signed_in"|"connected"} (a live conversation in the directory, however it
+was started; the account signed in with claude.ai; an open TLS connection of that process). It starts, stops and
+restarts nothing.
 
 Failure report: the unit's OnFailure= (claude-rc-failed@.service) runs `report <project> failed`, which pushes
 homelab_remote_control_failed{project, instance}=1 through scripts/job_metrics.py; `run` pushes 0 before each exec
@@ -43,9 +57,11 @@ from __future__ import annotations
 import argparse
 import grp
 import hashlib
+import json
 import os
 import pwd
 import re
+import shutil
 import socket
 import subprocess
 import sys
@@ -62,6 +78,12 @@ NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9 ._()-]{0,63}")
 SPAWN = ("same-dir", "worktree", "session")
 MODES = ("acceptEdits", "auto", "default", "dontAsk", "plan")
 KEYS = ("RC_DIRECTORY", "RC_SPAWN", "RC_CAPACITY", "RC_PERMISSION_MODE", "RC_NAME")
+OPTIONAL = {"RC_MEMORY_MAX": re.compile(r"[1-9][0-9]{0,5}[MG]"), "RC_CPUS": re.compile(r"[0-9]{1,3}(-[0-9]{1,3})?")}
+SWAP_MAX = "2G"       # beside RC_MEMORY_MAX
+SESSION = re.compile(r"session_[A-Za-z0-9]{10,64}")
+CONVERSATION = re.compile(r"[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}")
+RECOVERY_TRIES, RECOVERY_WINDOW = 3, 600   # starts of one conversation before a new one; below the unit's burst of 5
+WATCH_STEP, WATCH_MISSES = 15, 4           # a background conversation gone for a minute: Claude Code did not revive it
 TMUX_SESSION = "lead"
 TIMEOUT = 30
 CAPACITY_MAX = 4      # the program's limit of executing agents (CLAUDE.md, engineering orchestration)
@@ -106,8 +128,8 @@ def parse(text: str) -> dict:
         if not line.strip() or line.lstrip().startswith("#"):
             continue
         key, sep, value = line.partition("=")
-        if not sep or key not in KEYS:
-            raise ProjectFileError(f"line {number}: not one of {', '.join(KEYS)}")
+        if not sep or key not in KEYS and key not in OPTIONAL:
+            raise ProjectFileError(f"line {number}: not one of {', '.join((*KEYS, *OPTIONAL))}")
         if key in found:
             raise ProjectFileError(f"line {number}: {key} given twice")
         found[key] = value
@@ -133,8 +155,12 @@ def parse(text: str) -> dict:
         raise ProjectFileError(f"RC_PERMISSION_MODE is one of {', '.join(MODES)}")
     if not NAME.fullmatch(found["RC_NAME"]):
         raise ProjectFileError("RC_NAME: letters, digits, spaces and ._()- , at most 64")
+    for key, shape in OPTIONAL.items():
+        if key in found and not shape.fullmatch(found[key]):
+            raise ProjectFileError(f"{key} {found[key]!r}: not understood")
     return {"directory": Path(os.path.realpath(directory)), "spawn": found["RC_SPAWN"],
-            "capacity": int(found["RC_CAPACITY"]), "mode": found["RC_PERMISSION_MODE"], "name": found["RC_NAME"]}
+            "capacity": int(found["RC_CAPACITY"]), "mode": found["RC_PERMISSION_MODE"], "name": found["RC_NAME"],
+            "memory": found.get("RC_MEMORY_MAX"), "cpus": found.get("RC_CPUS")}
 
 
 def load(project: str, path: Path | None = None) -> dict:
@@ -149,16 +175,62 @@ def load(project: str, path: Path | None = None) -> dict:
         raise ProjectFileError(f"{path}: {error}") from None
 
 
-def argv(settings: dict) -> list[str]:
-    command = ["claude", "remote-control", "--spawn", settings["spawn"]]
+def claude_binary() -> str:
+    """The installed program itself, not mise's shim: a shim resolves "latest" again at each call."""
+    direct = Path.home() / ".local/share/mise/installs/claude/latest/claude"
+    return str(direct) if os.access(direct, os.X_OK) else shutil.which("claude") or "claude"
+
+
+def argv(settings: dict, record: dict | None = None) -> list[str]:
+    """The command that brings `record` back, or that starts a new conversation (None)."""
+    same = ["--permission-mode", settings["mode"]]
+    if record and record["via"] == "background":
+        return [claude_binary(), "--bg", "--resume", record["conversation"], "--remote-control", settings["name"], *same]
+    if record:
+        return [claude_binary(), "remote-control", "--session-id", record["session"], *same, "--name", settings["name"]]
+    command = [claude_binary(), "remote-control", "--spawn", settings["spawn"]]
     if settings["spawn"] != "session":
         command += ["--capacity", str(settings["capacity"])]
-    return command + ["--permission-mode", settings["mode"], "--name", settings["name"]]
+    return command + [*same, "--name", settings["name"]]
 
 
-def server_env(environ=None) -> dict:
-    environ = os.environ if environ is None else environ
-    return {k: v for k, v in environ.items() if not k.startswith("ANTHROPIC_") and k not in PROVIDER_SWITCHES}
+def limits(settings: dict) -> str:
+    """The instance's drop-in. The unit's OOMPolicy=continue keeps the conversation when a command of it is killed."""
+    lines = ["# Written by `make claude-rc-install` from the project's file", "[Service]"]
+    if settings["memory"]:
+        lines += [f"MemoryMax={settings['memory']}", f"MemorySwapMax={SWAP_MAX}"]
+    if settings["cpus"]:
+        lines.append(f"CPUAffinity={settings['cpus']}")
+    return "\n".join(lines) + "\n"
+
+
+def state_path(project: str) -> Path:
+    return config_dir() / "state" / f"{project}.json"
+
+
+def read_state(project: str) -> dict:
+    try:
+        state = json.loads(state_path(project).read_text())
+    except (OSError, ValueError):
+        return {}
+    return state if isinstance(state, dict) else {}
+
+
+def write_state(project: str, state: dict) -> None:
+    state_path(project).parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+    local_state.write_json_atomic(state_path(project), state)
+
+
+def valid(record) -> dict | None:
+    """A record with exactly what its way back needs, or None: its values become arguments of a command."""
+    if not isinstance(record, dict):
+        return None
+    session, conversation = str(record.get("session") or ""), str(record.get("conversation") or "")
+    if record.get("via") == "server" and SESSION.fullmatch(session):
+        return {"via": "server", "session": session, "conversation": conversation if CONVERSATION.fullmatch(conversation) else None}
+    if record.get("via") == "background" and CONVERSATION.fullmatch(conversation):
+        return {"via": "background", "session": session if SESSION.fullmatch(session) else None, "conversation": conversation}
+    return None
 
 
 def process_gone(pid: int) -> bool:
@@ -169,6 +241,72 @@ def process_gone(pid: int) -> bool:
     except PermissionError:
         return False
     return False
+
+
+def command_line(pid: int) -> list[str]:
+    try:
+        return Path(f"/proc/{pid}/cmdline").read_bytes().decode(errors="replace").split("\0")
+    except OSError:
+        return []
+
+
+def live_conversation(directory: Path, home: Path | None = None, gone=process_gone, cmdline=command_line,
+                      prefer: str | None = None) -> dict | None:
+    """The running conversation of the directory, from Claude Code's session files: {pid, status, via, session,
+    conversation}. Several: the one with id `prefer`, else the one started first (a short second `claude` in the same
+    checkout does not take the project's place)."""
+    found = []
+    for path in (home or Path.home()).glob(".claude/sessions/*.json"):
+        try:
+            row = json.loads(path.read_text())
+            pid, started = int(row["pid"]), int(row.get("startedAt") or 0)
+        except (OSError, ValueError, KeyError, TypeError):
+            continue
+        if row.get("kind") not in ("interactive", "bg") or path.stem != str(pid) or os.path.realpath(row.get("cwd") or "/") != str(directory) or gone(pid):
+            continue
+        words = cmdline(pid)
+        if not any("claude" in w for w in words[:2]):
+            continue  # the pid belongs to another program now
+        served = re.search(r"/sessions/cse_([A-Za-z0-9]+)", " ".join(words))
+        session = f"session_{served.group(1)}" if served else row.get("bridgeSessionId")
+        found.append((started, {"pid": pid, "status": row.get("status"), "via": "server" if served else "background",
+                                "session": session, "conversation": row.get("sessionId")}))
+    return min(found, key=lambda f: (f[1]["conversation"] != prefer, f[0]))[1] if found else None
+
+
+def pointer(directory: Path, home: Path | None = None) -> dict | None:
+    """What a Remote Control server last recorded for the directory."""
+    path = (home or Path.home()) / ".claude/projects" / re.sub(r"[^A-Za-z0-9]", "-", str(directory)) / "bridge-pointer.json"
+    try:
+        return valid({"via": "server", "session": json.loads(path.read_text()).get("sessionId")})
+    except (OSError, ValueError, AttributeError):
+        return None
+
+
+def choose(project: str, settings: dict, now=time.time) -> tuple[dict | None, str]:
+    """(the record to bring back or None for a new conversation, why). Counts the start; after RECOVERY_TRIES starts of
+    the same record within RECOVERY_WINDOW the record is set aside, never deleted."""
+    state = read_state(project)
+    record = valid(state.get("record")) or pointer(settings["directory"])
+    if record is None:
+        return None, "no conversation is recorded"
+    key = record["conversation"] if record["via"] == "background" else record["session"]
+    if key in state.get("lost", []):
+        return None, f"{key} could not be brought back before"
+    starts = [t for t in state.get("starts", {}).get(key, []) if now() - t < RECOVERY_WINDOW]
+    if len(starts) >= RECOVERY_TRIES:
+        state["lost"], state["lost_at"] = [*state.get("lost", []), key][-20:], now()
+        state.pop("record", None)
+        write_state(project, state)
+        return None, f"{key} did not come back in {RECOVERY_TRIES} starts"
+    state["starts"] = {key: [*starts, now()]}
+    write_state(project, state)
+    return record, f"the recorded conversation ({record['via']})"
+
+
+def server_env(environ=None) -> dict:
+    environ = os.environ if environ is None else environ
+    return {k: v for k, v in environ.items() if not k.startswith("ANTHROPIC_") and k not in PROVIDER_SWITCHES}
 
 
 def running(row: dict, gone=process_gone) -> bool:
@@ -200,12 +338,12 @@ def tmux_in(directory: Path, run=subprocess.run) -> str | None:
 
 
 def decide(settings: dict, sessions, run=subprocess.run, gone=process_gone) -> tuple[int, str] | None:
-    """(exit code, why) when a start must not run now, or None: REFUSED for the tmux path, BUSY for a running session.
+    """(exit code, why) when a start must not run now, or None: BUSY for a running session or the tmux session `lead`.
     RuntimeError when the sessions cannot be read."""
     directory = settings["directory"]
     held = tmux_in(directory, run)
     if held:
-        return REFUSED, held
+        return BUSY, held
     mine = [r for r in sessions.lead() if dp.same_dir(r, directory) and running(r, gone)]
     if mine:
         kinds = ", ".join(sorted({f"{r.get('kind', 'unknown')} {dp.session_state(r)}" for r in mine}))
@@ -232,10 +370,13 @@ def instance() -> str:
 
 
 def push_state(project: str, failed: int, out=sys.stderr) -> bool:
+    return push(f'homelab_remote_control_failed{{project="{project}",instance="{instance()}"}} {failed}\n', out)
+
+
+def push(text: str, out=sys.stderr) -> bool:
     url = job_metrics.url_from("JOB_METRICS_URL")
     if url is None:
         return True
-    text = f'homelab_remote_control_failed{{project="{project}",instance="{instance()}"}} {failed}\n'
     try:
         job_metrics.push(text, url, timeout=5.0)
         return True
@@ -318,7 +459,75 @@ def lead_session_check(directory: Path, run=subprocess.run) -> str | None:
     return None
 
 
-def cmd_run(project, sessions, run, out, execvpe, gone=process_gone, sleep=time.sleep, clock=time.monotonic) -> int:
+def watch(project, settings, record, command, run, out, sleep, live) -> int:
+    """Start a background conversation and stay with it. Claude Code revives one that dies: only one gone for
+    WATCH_MISSES checks counts as ended, and exit 1 lets systemd start it again. Never a second start here: resuming
+    a conversation that runs makes a copy of it."""
+    started = run(command, capture_output=True, text=True, timeout=120, env=server_env(), stdin=subprocess.DEVNULL,
+                  cwd=settings["directory"])
+    if started.returncode != 0:
+        print(f"claude-rc: {project}: claude --bg exited {started.returncode}: "
+              f"{(started.stderr or started.stdout or '').strip()[:300]}", file=out)
+        return UNREADABLE
+    misses, seen = 0, False
+    while misses < WATCH_MISSES:
+        sleep(WATCH_STEP)
+        found = live(settings["directory"], prefer=record["conversation"])
+        if found and not seen:
+            seen = True
+            print(f"claude-rc: {project}: conversation {str(found['conversation'])[:8]} runs (pid {found['pid']})", file=out)
+            out.flush()
+        misses = 0 if found else misses + 1
+    print(f"claude-rc: {project}: the conversation {'ended' if seen else 'never appeared'}", file=out)
+    return UNREADABLE
+
+
+def signed_in(run=subprocess.run) -> bool:
+    try:
+        shown = run([claude_binary(), "auth", "status"], capture_output=True, text=True, timeout=TIMEOUT, env=server_env())
+        answer = json.loads(shown.stdout or "{}")
+    except (OSError, subprocess.SubprocessError, ValueError):
+        return False
+    return answer.get("loggedIn") is True and answer.get("authMethod") == "claude.ai"
+
+
+def connected(pid: int, run=subprocess.run) -> bool:
+    """An established TLS connection of the conversation's process (ss shows an account its own processes)."""
+    try:
+        shown = run(["ss", "-Htnp", "state", "established", "dport = :443"], capture_output=True, text=True, timeout=TIMEOUT)
+    except (OSError, subprocess.SubprocessError):
+        return False
+    return re.search(rf"\bpid={pid}\b", shown.stdout or "") is not None
+
+
+def cmd_check(projects, run, out, live=live_conversation) -> int:
+    account, worst = signed_in(run), 0
+    for project in projects:
+        try:
+            settings = load(project)
+        except ProjectFileError as error:
+            print(f"{project}: invalid ({error})", file=out)
+            worst = 1
+            continue
+        state = read_state(project)
+        found = live(settings["directory"], prefer=(state.get("record") or {}).get("conversation"))
+        record = valid(found)
+        if record and (record["session"] or record["via"] == "background") and record != state.get("record"):
+            state["record"] = record
+            write_state(project, state)
+        ready = {"process": bool(found), "signed_in": account, "connected": bool(found) and connected(found["pid"], run)}
+        labels = f'project="{project}",instance="{instance()}"'
+        lost = int(time.time() - state.get("lost_at", 0) < 86400)  # said for a day; the record stays in the file
+        push("".join(f'homelab_remote_control_ready{{{labels},check="{k}"}} {int(v)}\n' for k, v in ready.items())
+             + f"homelab_remote_control_conversation_lost{{{labels}}} {lost}\n", out)
+        print(f"{project}: " + ", ".join(f"{k} {'yes' if v else 'NO'}" for k, v in ready.items())
+              + (f"; {found['via']} conversation {str(found['conversation'])[:8]}, {found['status'] or 'status unknown'}" if found else ""), file=out)
+        worst = worst or int(not all(ready.values()))
+    return worst
+
+
+def cmd_run(project, sessions, run, out, execvpe, gone=process_gone, sleep=time.sleep, clock=time.monotonic,
+            live=live_conversation) -> int:
     try:
         settings = load(project)
     except ProjectFileError as error:
@@ -337,23 +546,23 @@ def cmd_run(project, sessions, run, out, execvpe, gone=process_gone, sleep=time.
                 break
             verdict = BUSY, f"another Remote Control server holds {settings['directory']} (its lock)"
         code, why = verdict
-        if code == REFUSED:
-            print(f"claude-rc: {why}: not started (one lead per directory; not retried)", file=out)
-            return REFUSED
         if clock() >= deadline:
             # retried every WAIT_LIMIT or so, never reaching the start limit: reported here, so a lead kept out for
-            # good raises RemoteControlServerFailed; the next start that runs pushes 0
+            # good raises RemoteControlServerFailed; the next start that runs pushes 0. Not while a conversation that
+            # Remote Control reaches holds the directory (started by hand): nothing is missing then.
             print(f"claude-rc: {why}: not started after {WAIT_LIMIT} s (systemd retries)", file=out)
-            push_state(project, 1, out)
+            if not (live(settings["directory"]) or {}).get("session"):
+                push_state(project, 1, out)
             return BUSY
         if why != said:
             print(f"claude-rc: {why}: waiting (checked every {WAIT_STEP} s, up to {WAIT_LIMIT} s)", file=out)
             out.flush()
             said = why
         sleep(WAIT_STEP)
-    command = argv(settings)
-    print(f"claude-rc: {project}: starting in {settings['directory']}: {' '.join(command[1:-1])} {settings['name']!r}",
-          file=out)
+    record, why = choose(project, settings)
+    command = argv(settings, record)
+    print(f"claude-rc: {project}: starting in {settings['directory']}: {why if record else f'a new conversation: {why}'}: "
+          f"{' '.join(command[1:])}", file=out)
     push_state(project, 0, out)
     out.flush()
     try:  # the lock passes to the server through the exec; released here only when there is no exec
@@ -362,6 +571,8 @@ def cmd_run(project, sessions, run, out, execvpe, gone=process_gone, sleep=time.
         except OSError as error:
             print(f"claude-rc: {settings['directory']}: {error.strerror}: not started", file=out)
             return CONFIG_ERROR
+        if record and record["via"] == "background":
+            return watch(project, settings, record, command, run, out, sleep, live)
         try:
             execvpe(command[0], command, server_env())
         except FileNotFoundError:
@@ -406,6 +617,8 @@ def main(argv_=None, sessions=None, run=subprocess.run, out=sys.stderr, execvpe=
     sub = ap.add_subparsers(dest="command", required=True)
     sub.add_parser("run").add_argument("project")
     sub.add_parser("status").add_argument("project", nargs="?")
+    sub.add_parser("check").add_argument("project", nargs="?")
+    sub.add_parser("limits").add_argument("project")
     report = sub.add_parser("report")
     report.add_argument("project")
     report.add_argument("state", choices=("failed", "cleared"))
@@ -416,9 +629,17 @@ def main(argv_=None, sessions=None, run=subprocess.run, out=sys.stderr, execvpe=
     args = ap.parse_args(argv_)
     if args.command == "run":
         return cmd_run(args.project, sessions or dp.Sessions(), run, out, execvpe)
-    if args.command == "status":
+    if args.command in ("status", "check"):
         projects = [args.project] if args.project else sorted(p.name[:-4] for p in config_dir().glob("*.env"))
-        return cmd_status(projects, sessions or dp.Sessions(), run, sys.stdout if out is sys.stderr else out)
+        shown = sys.stdout if out is sys.stderr else out
+        return cmd_check(projects, run, shown) if args.command == "check" else cmd_status(projects, sessions or dp.Sessions(), run, shown)
+    if args.command == "limits":
+        try:
+            print(limits(load(args.project)), end="")
+        except ProjectFileError as error:
+            print(f"claude-rc: {error}", file=out)
+            return CONFIG_ERROR
+        return 0
     if args.command == "report":
         if not PROJECT.fullmatch(args.project):
             print(f"claude-rc: project {args.project!r} refused", file=out)

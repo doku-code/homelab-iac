@@ -6182,8 +6182,8 @@
     },
     {
       "id": "GUIDE-claude-rc",
-      "title": "Remote Control servers under systemd: one template user unit per project",
-      "summary": "claude-rc@<project>: a Remote Control server under systemd; project file, one lead per directory, restart, failure alert, validation runbook, transition from tmux",
+      "title": "Agent conversations that come back by themselves (claude-rc)",
+      "summary": "claude-rc@<project>: an agent conversation that comes back by itself after a crash or a reboot; project file, recovery, readiness, limits, alerts, hand-over from a session started by hand",
       "importance": 3,
       "lifecycle": "active",
       "topics": [
@@ -6202,7 +6202,7 @@
       "last_verified": null,
       "review_after": null,
       "type": "guide",
-      "status": "draft",
+      "status": "current",
       "path": "docs/guides/claude-rc.md",
       "tags": [
         "guide",
@@ -6218,16 +6218,15 @@
       "source": null,
       "version": null,
       "headings": [
-        "Remote Control servers under systemd",
-        "What is where",
-        "Which account a unit belongs to",
-        "How it works",
-        "Failure report",
-        "Interrupted execution",
-        "Install and operate",
-        "Validation runbook for the lead",
-        "Transition of the lead and rollback (for the operator's review)",
-        "Limits"
+        "Agent conversations that come back by themselves",
+        "Daily use",
+        "Add a project",
+        "What a start does",
+        "A lost conversation",
+        "Memory",
+        "When something is wrong",
+        "Boundaries",
+        "Rollback"
       ],
       "relations": {
         "related": [

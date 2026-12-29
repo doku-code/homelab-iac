@@ -1,0 +1,48 @@
+---
+# The accounts' systemd managers survive a memory shortage (#1065). On 2026-12-29 the kernel ran out of memory and ended
+# `systemd --user` of the lead, and with it every agent session: systemd gives an account's manager oom_score_adj 100
+# and its services 200, while the test runners that used the memory had 0. Nothing starts that manager again before the
+# next login. Here it is the last to go, and it comes back by itself; what it starts gets no such protection
+# (DefaultOOMScoreAdjust), so a command that takes too much memory is ended first. Effective when a manager next starts
+# (a reboot): restarting it now would end the running sessions.
+- name: Create the drop-in directories
+  ansible.builtin.file:
+    path: "{{ item }}"
+    state: directory
+    owner: root
+    group: root
+    mode: "0755"
+  loop: [/etc/systemd/system/user@.service.d, /etc/systemd/user.conf.d]
+
+- name: Protect the accounts' managers and start them again when they are killed
+  ansible.builtin.copy:
+    dest: /etc/systemd/system/user@.service.d/50-dokulab-sessions.conf
+    content: |
+      # Managed by homelab-iac (ansible/roles/agent_compute/tasks/sessions.yml, #1065)
+      [Unit]
+      StartLimitIntervalSec=600
+      StartLimitBurst=5
+      [Service]
+      OOMScoreAdjust={{ agent_compute_manager_oom_score }}
+      Restart=on-failure
+      RestartSec=5
+    owner: root
+    group: root
+    mode: "0644"
+  notify: Reload systemd for the sessions
+
+- name: Give what the managers start the ordinary memory score
+  ansible.builtin.copy:
+    dest: /etc/systemd/user.conf.d/50-dokulab-sessions.conf
+    content: |
+      # Managed by homelab-iac (ansible/roles/agent_compute/tasks/sessions.yml, #1065)
+      [Manager]
+      DefaultOOMScoreAdjust=100
+    owner: root
+    group: root
+    mode: "0644"
+
+- name: Keep the lead's manager running without a login (linger)
+  ansible.builtin.command:
+    argv: [loginctl, enable-linger, "{{ agent_compute_lead }}"]
+    creates: "/var/lib/systemd/linger/{{ agent_compute_lead }}"

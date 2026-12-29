@@ -160,3 +160,6 @@ agent_compute_sops:
 # Docker group membership is root-equivalent; the lead has sudo already. The worker is never in it (agent_worker
 # refuses that).
 agent_compute_docker_group: true
+
+# oom_score_adj of the accounts' systemd managers (tasks/sessions.yml, #1065): -1000 would forbid ending them at all.
+agent_compute_manager_oom_score: -900

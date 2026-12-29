@@ -3613,7 +3613,8 @@ claude-rc-install:
 	else echo "No services/claude-rc/$(PROJECT).env: copy services/claude-rc/example.env.example to $(HOME)/.config/claude-rc/$(PROJECT).env and adjust it" >&2; exit 1; fi
 	@$(VENV)/bin/python scripts/claude_rc.py install-check $(PROJECT) "$(HOME)/.config/claude-rc/$(PROJECT).env.new" || { rm -f "$(HOME)/.config/claude-rc/$(PROJECT).env.new"; exit 1; }
 	@install -m 0600 "$(HOME)/.config/claude-rc/$(PROJECT).env.new" "$(HOME)/.config/claude-rc/$(PROJECT).env" && rm -f "$(HOME)/.config/claude-rc/$(PROJECT).env.new"
-	@for u in claude-rc@.service claude-rc-failed@.service; do sed -e 's#@REPOSITORY@#$(CURDIR)#g' services/claude-rc/$$u > "$(HOME)/.config/systemd/user/$$u.new" && install -m 0644 "$(HOME)/.config/systemd/user/$$u.new" "$(HOME)/.config/systemd/user/$$u" && rm -f "$(HOME)/.config/systemd/user/$$u.new" || exit 1; done
+	@for u in claude-rc@.service claude-rc-failed@.service claude-rc-check.service claude-rc-check.timer claude-rc.slice; do sed -e 's#@REPOSITORY@#$(CURDIR)#g' services/claude-rc/$$u > "$(HOME)/.config/systemd/user/$$u.new" && install -m 0644 "$(HOME)/.config/systemd/user/$$u.new" "$(HOME)/.config/systemd/user/$$u" && rm -f "$(HOME)/.config/systemd/user/$$u.new" || exit 1; done
+	@install -d "$(HOME)/.config/systemd/user/claude-rc@$(PROJECT).service.d" && $(VENV)/bin/python scripts/claude_rc.py limits $(PROJECT) > "$(HOME)/.config/systemd/user/claude-rc@$(PROJECT).service.d/limits.conf"
 	@systemctl --user daemon-reload
 	@systemctl --user is-enabled claude-rc@$(PROJECT).service || true
 	@echo "Installed, not enabled. A directory never opened with claude must be trusted once: run claude there by hand."
