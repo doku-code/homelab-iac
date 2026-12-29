@@ -50,7 +50,7 @@ A project hosted here that is not part of this program keeps its file on the mac
 2. It brings back the recorded conversation: one that a Remote Control server held with `claude remote-control
    --session-id …`; one started by hand, which a server cannot take, with `claude --resume … --remote-control …` in a
    terminal of its own. The link stays the same.
-3. After three starts within ten minutes that never got connected it tries the other way, then starts a new conversation,
+3. After two starts within ten minutes that never got connected it tries the other way, twice, then starts a new conversation,
    so that somebody answers. The old one is kept (below) and `RemoteControlConversationLost` fires.
 
 No prompt is sent and no command is repeated: a command that ran during a crash is not run again. Tell the agent to

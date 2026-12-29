@@ -1582,6 +1582,8 @@ def remote_control_rule():
     assert {dict(f)["check"] for f in firing(rule, checks, at + 35 * 60)} == {"connected"}
     silent = rules["RemoteControlCheckSilent"]
     assert not firing(silent, checks, at + 38 * 60) and firing(silent, checks, at + 70 * 60), "the check itself stopped"
+    stopped = ({"__name__": "homelab_remote_control_enabled", **labels}, [(at, 1.0), (at + 41 * 60, 0.0)])
+    assert not firing(silent, [*checks, stopped], at + 70 * 60), "disabled on purpose"
     lost = ({"__name__": "homelab_remote_control_conversation_lost", **labels}, [(at, 0.0), (at + 60, 1.0)])
     assert firing(rules["RemoteControlConversationLost"], [lost], at + 120)
 

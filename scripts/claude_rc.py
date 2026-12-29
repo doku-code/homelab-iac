@@ -89,7 +89,7 @@ OPTIONAL = {"RC_MEMORY_MAX": re.compile(r"[1-9][0-9]{0,5}[MG]"), "RC_CPUS": re.c
 SWAP_MAX = "2G"       # beside RC_MEMORY_MAX
 SESSION = re.compile(r"session_[A-Za-z0-9]{10,64}")
 CONVERSATION = re.compile(r"[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}")
-RECOVERY_TRIES, RECOVERY_WINDOW = 3, 600   # starts of one conversation before a new one; below the unit's burst of 5
+RECOVERY_TRIES, RECOVERY_WINDOW = 2, 600   # per way: two by server, two in a terminal, and the new one is the unit's fifth start
 SERVICE = ("api.anthropic.com", 443)
 # Claude Code asks "resume from a summary or in full?" for an old, large conversation (2.1.358: older and larger than
 # these); nobody is at this terminal to answer. Out of reach: always in full.
@@ -525,13 +525,19 @@ def enabled(project: str, run=subprocess.run) -> bool:
         return True  # not known: said rather than hidden
 
 
+def same_conversation(record: dict, seen: dict) -> bool:
+    """By the conversation's id, or by its Remote Control session: /clear gives a new id within the same session."""
+    return (seen["session"] is not None and seen["session"] == record["session"]) or (
+        seen["conversation"] is not None and seen["conversation"] == record["conversation"])
+
+
 def note(state: dict, found: dict | None, ready: bool) -> str | None:
     """What a check changes in the state for the conversation that runs now; the text says when another one runs."""
     seen, record = valid(found), valid(state.get("record"))
     if seen is None:
         return None
-    if record and seen["conversation"] != (record["conversation"] or seen["conversation"]):
-        return f"not the recorded conversation ({record['conversation'][:8]}): `adopt` makes it so"
+    if record and not same_conversation(record, seen):
+        return f"not the recorded conversation ({(record['conversation'] or record['session'])[:16]}): `adopt` makes it so"
     if record is None or seen["session"] or not record["session"]:
         state["record"] = seen
         state.pop("fresh", None)
@@ -549,20 +555,26 @@ def cmd_check(projects, run, out, live=live_conversation) -> int:
             print(f"{project}: invalid ({error})", file=out)
             worst = 1
             continue
+        labels = f'project="{project}",instance="{instance()}"'
         if settings["spawn"] == "worktree" or not enabled(project, run):
+            push(f"homelab_remote_control_enabled{{{labels}}} 0\n", out)
             print(f"{project}: {'worktree mode' if settings['spawn'] == 'worktree' else 'its unit is not enabled'}: not checked", file=out)
             continue
         found = live(settings["directory"], prefer=(read_state(project).get("record") or {}).get("conversation"))
-        ready = {"process": bool(found), "signed_in": account, "connected": bool(found) and connected(found["pid"], run)}
+        # connected: the recorded conversation, with a Remote Control session, and an open connection. Another `claude` in
+        # the checkout, or one that waits at a question, is not the project's conversation answering.
+        seen, record = valid(found), valid(read_state(project).get("record"))
+        ours = bool(seen and seen["session"]) and (record is None or same_conversation(record, seen))
+        ready = {"process": bool(found), "signed_in": account, "connected": ours and connected(found["pid"], run)}
         said = []
         try:
             state = change_state(project, lambda state: said.append(note(state, found, all(ready.values()))))
         except (RuntimeError, OSError) as error:
             print(f"{project}: {error}", file=out)
             state, worst = read_state(project), 1
-        labels = f'project="{project}",instance="{instance()}"'
         lost = int(time.time() - state.get("lost_at", 0) < 86400)  # said for a day; the record stays in the file
         push("".join(f'homelab_remote_control_ready{{{labels},check="{k}"}} {int(v)}\n' for k, v in ready.items())
+             + f"homelab_remote_control_enabled{{{labels}}} 1\n"
              + f"homelab_remote_control_conversation_lost{{{labels}}} {lost}\n"
              + (f"homelab_remote_control_failed{{{labels}}} 0\n" if all(ready.values()) else ""), out)
         print(f"{project}: " + ", ".join(f"{k} {'yes' if v else 'NO'}" for k, v in ready.items())
@@ -715,6 +727,9 @@ def main(argv_=None, sessions=None, run=subprocess.run, out=sys.stderr, execvpe=
         except ProjectFileError as error:
             print(f"claude-rc: {error}", file=out)
             return CONFIG_ERROR
+        except RuntimeError as error:
+            print(f"claude-rc: {error}", file=out)
+            return UNREADABLE
         return 0
     if args.command == "report":
         if not PROJECT.fullmatch(args.project):

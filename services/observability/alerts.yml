@@ -1213,7 +1213,7 @@ groups:
         labels: {severity: warning}
         annotations: {summary: "The agent session {{ $labels.project }} on {{ $labels.instance }} is not usable: {{ $labels.check }} (make claude-rc-status; journalctl --user -u claude-rc@{{ $labels.project }})"}
       - alert: RemoteControlCheckSilent
-        expr: 'max by (project, instance) (last_over_time(homelab_remote_control_ready[7d])) unless max by (project, instance) (last_over_time(homelab_remote_control_ready[15m]))'
+        expr: 'max by (project, instance) (last_over_time(homelab_remote_control_ready[7d])) unless max by (project, instance) (last_over_time(homelab_remote_control_ready[15m])) unless max by (project, instance) (last_over_time(homelab_remote_control_enabled[7d])) == 0'
         for: 5m
         labels: {severity: warning}
         annotations: {summary: "Nothing checks the agent session {{ $labels.project }} on {{ $labels.instance }} for 20 minutes: its account's services are down, or the machine is (systemctl status 'user@*')"}

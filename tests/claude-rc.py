@@ -452,10 +452,16 @@ def test_check():
     assert rc.read_state("homelab")["record"] == HAND
     # not enabled (stopped on purpose, or only installed): nothing is said about it
     PUSHED.clear()
-    assert rc.cmd_check(["homelab"], answer(OK, LINE, "disabled"), io.StringIO(), live=lambda d, prefer=None: None) == 0 and not PUSHED
+    assert rc.cmd_check(["homelab"], answer(OK, LINE, "disabled"), io.StringIO(), live=lambda d, prefer=None: None) == 0
+    assert [x for x, _ in PUSHED] == [f'homelab_remote_control_enabled{{project="homelab",instance="{rc.instance()}"}} 0\n']
+    # another conversation, or one without Remote Control (it may wait at a question): not ready
+    for live in ({"pid": 21, "status": "idle", **SERVER}, {**found, "session": None}):
+        PUSHED.clear()
+        assert rc.cmd_check(["homelab"], answer(OK, LINE), io.StringIO(), live=lambda d, prefer=None: live) == 1
+        assert 'check="connected"} 0' in PUSHED[0][0] and "control_failed" not in PUSHED[0][0]
     rc.write_state("homelab", {"lost": ["x"], "lost_at": __import__("time").time() - 60})
     rc.cmd_check(["homelab"], answer(OK, LINE), io.StringIO(), live=lambda d, prefer=None: found)
-    assert re.search(r"conversation_lost\{[^}]*\} 1\n", PUSHED[0][0])
+    assert re.search(r"conversation_lost\{[^}]*\} 1\n", PUSHED[-1][0])
 
 
 def test_record_is_not_taken_over():
@@ -470,6 +476,11 @@ def test_record_is_not_taken_over():
     same = {"pid": 21, "status": "idle", **SERVER, "via": "terminal"}
     rc.cmd_check(["homelab"], answer(OK, LINE), io.StringIO(), live=lambda d, prefer=None: same)
     assert rc.read_state("homelab")["record"] == {**SERVER, "via": "terminal"}
+    # /clear: a new id in the same Remote Control session is the same conversation, and the new id is what comes back
+    cleared = {"pid": 21, "status": "idle", **SERVER, "conversation": ONE}
+    rc.cmd_check(["homelab"], answer(OK, LINE), io.StringIO(), live=lambda d, prefer=None: cleared)
+    assert rc.read_state("homelab")["record"] == {**SERVER, "conversation": ONE}
+    rc.write_state("homelab", {"record": SERVER})
     # the operator says so: the other one is the record, the former is kept; and back again, out of `lost`
     assert rc.cmd_adopt("homelab", io.StringIO(), live=lambda d: other) == 0
     state = rc.read_state("homelab")
@@ -584,13 +595,13 @@ def test_units():
     text = unit_text()
     body = text.split("[Unit]", 1)[1]
     directive = lambda key: re.findall(rf"^{key}=(.*)$", body, re.M)  # noqa: E731
-    assert directive("Restart") == ["on-failure"] and directive("RestartSec") == ["10"]
+    assert directive("Restart") == ["always"] and directive("RestartSec") == ["10"]
     assert directive("RestartSteps") == ["4"] and directive("RestartMaxDelaySec") == ["160"], "stepped backoff"
     assert directive("RestartMode") == ["direct"], "OnFailure= once, when systemd gives up"
     assert directive("StartLimitIntervalSec") == ["600"] and directive("StartLimitBurst") == ["5"]
     assert directive("RestartPreventExitStatus") == [str(rc.CONFIG_ERROR)], "an invalid file is not retried"
     assert directive("OOMPolicy") == ["continue"], "#1065: a command killed for its memory does not end the conversation"
-    assert rc.RECOVERY_TRIES < int(directive("StartLimitBurst")[0]), "a new conversation comes before systemd gives up"
+    assert 2 * rc.RECOVERY_TRIES < int(directive("StartLimitBurst")[0]), "a new conversation comes before systemd gives up"
     assert directive("OnFailure") == ["claude-rc-failed@%i.service"] and directive("KillMode") == ["control-group"]
     assert directive("TimeoutStopSec") == ["10min"], "#697 review MINOR 1: a command stopping on SIGTERM gets minutes"
     assert directive("Type") == ["exec"] and directive("StandardInput") == ["null"] and directive("WantedBy") == ["default.target"]
