@@ -419,6 +419,19 @@ Proves that a new rule reaches Discord through the existing route, touching no w
 `HostOomKill`; deleting the series resolves it. Run on mgmt-control-01 (the VM's firewall admits it), after
 `make observability-configure`; needs `curl` and `jq`.
 
+Deleting needs the key of the metrics database's administrative calls (#503). It is made on infra-observability-01 and
+stays there, readable by root alone (`/opt/observability/victoria-metrics-admin.key`): deletion, snapshots, forced merge
+and flush, `/flags`, `/config` and the profiler answer 401 without it; writing, queries and `/metrics` need none. The
+function below deletes from that host, without showing the key; define it before either test. A lost key: remove the
+file, rerun `make observability-configure`; if that run fails before its end, restart the container by hand, or the old key
+stays in force.
+
+```bash
+vm_delete() {  # vm_delete 'match[]={...}': prints 204
+  ssh debian@192.168.0.55 "sudo sh -c 'printf \"data-urlencode = \\\"authKey=%s\\\"\n\" \"\$(cat /opt/observability/victoria-metrics-admin.key)\" | curl -sS -o /dev/null -w \"%{http_code}\n\" -K - --data-urlencode \"\$1\" http://127.0.0.1:8428/api/v1/admin/tsdb/delete_series' _ '$1'"
+}
+```
+
 ```bash
 VM=http://192.168.0.55
 # 1. The rule is loaded.                                                       expected: 1
@@ -435,7 +448,7 @@ curl -sS "$VM:8880/api/v1/alerts" | jq -r '.data.alerts[] | select(.labels.insta
 curl -sS -G "$VM:9093/api/v2/alerts" --data-urlencode 'filter=instance="alert-delivery-test"' | jq -r '.[] | .labels.alertname + " " + .status.state'
 # 5. Discord, within 30 s (group_wait): "[FIRING:1] HostOomKill warning" with "The kernel of alert-delivery-test killed 1 process(es) ..."
 # 6. Removal: the synthetic series and the ALERTS series vmalert wrote for it.  expected: 204
-curl -sS -o /dev/null -w '%{http_code}\n' "$VM:8428/api/v1/admin/tsdb/delete_series" --data-urlencode 'match[]={instance="alert-delivery-test"}'
+vm_delete 'match[]={instance="alert-delivery-test"}'
 # 7. Within about 6 minutes (next evaluation, then group_interval): "[RESOLVED] HostOomKill" in Discord, and  expected: 0
 curl -sS -G "$VM:9093/api/v2/alerts" --data-urlencode 'filter=instance="alert-delivery-test"' --data-urlencode 'active=true' | jq length
 ```
@@ -459,7 +472,7 @@ curl -sS "$VM:8880/api/v1/alerts" | jq -r '.data.alerts[] | select(.labels.node 
 curl -sS -G "$VM:9093/api/v2/alerts" --data-urlencode 'filter=node="alert-delivery-test"' | jq -r '.[] | .labels.alertname + " " + .labels.severity + " " + .status.state'
 # 4. Discord: "[FIRING:1] EtcdNoLeader critical", "The etcd member on alert-delivery-test has no leader ..."
 # 5. Removal.                                                                   expected: 204, then within about 6 minutes [RESOLVED] and 0
-curl -sS -o /dev/null -w '%{http_code}\n' "$VM:8428/api/v1/admin/tsdb/delete_series" --data-urlencode 'match[]={node="alert-delivery-test"}'
+vm_delete 'match[]={node="alert-delivery-test"}'
 curl -sS -G "$VM:9093/api/v2/alerts" --data-urlencode 'filter=node="alert-delivery-test"' --data-urlencode 'active=true' | jq length
 ```
 

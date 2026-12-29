@@ -647,7 +647,7 @@ newest finished `validate.yml` run of homelab-iac (main only) failed, cancelled 
   for long windows applies to `count_over_time` (`-search.minWindowForInstantRollupOptimization`, 3 h by default,
   per its documentation, not read live), the warnings' run counts: a missed late sample makes a count lower, so a
   warning starts later, never earlier. The medians and the thresholds do not depend on it. Live read: the flag's
-  value in `http://<victoria-metrics>:8428/flags`, and the same `count_over_time(...[14d] offset 1d)` with and
+  value in `http://<victoria-metrics>:8428/flags` (it needs the host's key, [alerts](alerts.md)), and the same `count_over_time(...[14d] offset 1d)` with and
   without `&nocache=1` on `/api/v1/query`: equal means nothing to reset.
 - **Running it.** `make ci-collector` (once; `CI_COLLECTOR_METRICS_URL=off` writes the report and leaves the state),
   `make ci-collector-install CI_COLLECTOR_INSTALL_APPROVED=yes` on the orchestration host (user timer, every 5 minutes;

@@ -310,8 +310,8 @@ failing remote write.
 
 **Rollback**: delete `rules/fake/firewall-metrics.yml` on the VM (`{{ observability_data }}/loki/rules/fake/`), remove the
 `remote_write` block of `loki.yml`, restart Loki; or revert the change and run the role. The recorded series stay in
-VictoriaMetrics until their retention ends (90 days); to delete them: `curl localhost:8428/api/v1/admin/tsdb/delete_series
--d 'match[]={__name__=~"pfsense:.*"}'`. Nothing else depends on them but the Security Operations page of #417 (its port and network panels read the `count1h` ones since #429).
+VictoriaMetrics until their retention ends (90 days); to delete them: `vm_delete
+'match[]={__name__=~"pfsense:.*"}'` (the function of the [alerts guide](alerts.md), which uses the host's key). Nothing else depends on them but the Security Operations page of #417 (its port and network panels read the `count1h` ones since #429).
 
 ## pfSense settings
 
