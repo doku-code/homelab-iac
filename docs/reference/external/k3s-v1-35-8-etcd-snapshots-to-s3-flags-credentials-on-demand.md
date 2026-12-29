@@ -46,7 +46,7 @@ What the copy of `doku-lab`'s etcd snapshots to Garage relies on
 | `etcd-snapshot-restrictions` | which options an on-demand snapshot may override | only from v1.35.10+k3s1, unrestricted by default; v1.35.8 does not have it [verified: docs.k3s.io] |
 | `k3s etcd-snapshot save --name N` + S3 options | on-demand snapshot, uploaded | no configuration change, no restart; named `N-<node>-<unix time>`; not pruned by the schedule [verified: docs.k3s.io] |
 | `k3s etcd-snapshot ls` + S3 options | list local and S3 snapshots | S3 entries show `s3://<bucket>/<folder>/<name>` [verified: docs.k3s.io] |
-| `k3s etcd-snapshot delete NAME` + S3 options | delete a snapshot | for the on-demand ones, which nothing prunes [verified: docs.k3s.io] |
+| `k3s etcd-snapshot delete NAME` + S3 options | delete a snapshot | for the on-demand ones: a later `save` with the same `--name` prunes them to the retention (five; read in the v1.35.8 source), no schedule does |
 | `k3s server --cluster-reset --cluster-reset-restore-path=P` | restore | stop k3s on every server first. With S3 options P is the snapshot's name in the bucket; with `--etcd-s3=false` P is a local file's full path. Then remove `/var/lib/rancher/k3s/server/db` on the other servers and start them. The cluster token must be the one the snapshot was taken with [verified: docs.k3s.io] |
 
 `ETCDSnapshotFile` (`k3s.cattle.io/v1`, cluster-scoped): k3s's record of every snapshot, local or in S3

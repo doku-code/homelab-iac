@@ -312,6 +312,7 @@ does not count, so verify the rules on the first scheduled upload.
    switch is on and a key is missing, and refuses to turn the switch on or off without that second approval: the restart
    needs the operator's maintenance window.
 5. Monitoring: add `kube-state-metrics-etcd-snapshots.yaml` after `kube-state-metrics.yaml` in the `valueFiles`.
+   The alert rules reach vmalert only through `make observability-configure`: run it too.
 6. After the next scheduled run (00:00 or 12:00 UTC), use the observation commands above:
    `kubectl get etcdsnapshotfiles` shows three `s3://` entries from that time, and the rules see the series.
 7. After eight days, count: `kubectl get etcdsnapshotfiles -l etcd.k3s.cattle.io/snapshot-storage-node=s3 --no-headers |
@@ -322,7 +323,7 @@ does not count, so verify the rules on the first scheduled upload.
 restart). The local snapshots never
 stopped. The bucket keeps its objects until someone deletes them, by hand or through Garage. The `ETCDSnapshotFile`
 records of the uploaded snapshots disappear too, because with S3 off k3s reconciles only the local ones. Remove the
-values file from the `valueFiles` and the group `k3s-etcd-snapshots` from the rules in the same change; otherwise
+values file from the `valueFiles` and the group `k3s-etcd-snapshots` from the rules in the same change and run `make observability-configure`; otherwise
 `K3sEtcdSnapshotUnobserved` fires for seven days.
 
 ### Restore from the `backup-pool` copy alone
