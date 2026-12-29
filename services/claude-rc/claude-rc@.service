@@ -8,8 +8,9 @@
 # here re-sends or replays a turn. A process that runs is not a session that works: claude-rc-check.timer says which.
 [Unit]
 Description=Claude Code Remote Control server: %i
-After=network-online.target
-Wants=network-online.target
+# An account's manager has no network-online.target: the launcher itself waits for Claude's service. The check records
+# what to bring back, so it runs whenever a project does.
+Wants=claude-rc-check.timer
 # Five failed starts within ten minutes and the unit stays failed (start-limit-hit); OnFailure= reports it.
 StartLimitIntervalSec=600
 StartLimitBurst=5

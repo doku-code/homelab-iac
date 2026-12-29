@@ -26,7 +26,8 @@ Control (#697, #1065). It replaces the tmux starter `lead-session` (#642). No te
 | Read what happened | `journalctl --user -u claude-rc@<project>` |
 | Restart one (its running command is ended) | `systemctl --user restart claude-rc@<project>` |
 | Stop one until told otherwise | `systemctl --user disable --now claude-rc@<project>` |
-| Open one started in the background in a terminal | `claude attach <first 8 characters of its id>` |
+| Take one over in a terminal | stop the unit, then `claude --resume` in the checkout; when that ends, start the unit |
+| Say that the conversation now running is the project's | `.venv/bin/python scripts/claude_rc.py adopt <project>` |
 
 Running, signed in and connected are three different things. `check` says each, every minute; a service that is
 "active" proves only the first.
@@ -37,19 +38,20 @@ Running, signed in and connected are three different things. `check` says each, 
 2. Copy `services/claude-rc/example.env.example` to `~/.config/claude-rc/<project>.env` (mode 0600) and adjust it. The
    file explains its keys. The checkout must belong to the account and be writable by no other.
 3. `make claude-rc-install PROJECT=<project> CLAUDE_RC_APPROVED=yes`, from the main checkout. It installs, starts nothing.
-4. `systemctl --user enable --now claude-rc@<project> && systemctl --user enable --now claude-rc-check.timer`.
+4. `systemctl --user enable --now claude-rc@<project>` (it starts the minute check too).
 
 A project hosted here that is not part of this program keeps its file on the machine, never in this repository.
 
 ## What a start does
 
-1. It waits while a conversation already runs in the checkout, however it was started (a terminal, tmux, a server). Two
-   never run at once. When that one ends, the unit takes over with the same conversation.
-2. It brings back the recorded conversation:
-   - one that a Remote Control server held: `claude remote-control --session-id …`;
-   - one started by hand, which a server cannot take: `claude --bg --resume … --remote-control …`. The link stays the same.
-3. After three starts of the same conversation within ten minutes it starts a new one, so that somebody answers. The old
-   one is kept (below) and `RemoteControlConversationLost` fires.
+1. It waits while a conversation already runs in the checkout, however it was started (a terminal, tmux, a server), while
+   Claude's service does not answer, and while the account is signed out. Two never run at once. When a conversation
+   started by hand ends, the unit brings it back within half a minute.
+2. It brings back the recorded conversation: one that a Remote Control server held with `claude remote-control
+   --session-id …`; one started by hand, which a server cannot take, with `claude --resume … --remote-control …` in a
+   terminal of its own. The link stays the same.
+3. After three starts within ten minutes that never got connected it tries the other way, then starts a new conversation,
+   so that somebody answers. The old one is kept (below) and `RemoteControlConversationLost` fires.
 
 No prompt is sent and no command is repeated: a command that ran during a crash is not run again. Tell the agent to
 check its last step. The record is made by `check`, from Claude Code's own files, in `~/.config/claude-rc/state/`.
@@ -57,7 +59,8 @@ check its last step. The record is made by `check`, from Claude Code's own files
 ### A lost conversation
 
 Its id is under `lost` in `~/.config/claude-rc/state/<project>.json`; its text is in `~/.claude/projects/`. Stop the unit,
-run `claude --resume` in the checkout, choose it, type `/remote-control`, and leave it running: the check records it.
+run `claude --resume` in the checkout, choose it, type `/remote-control`, then `claude_rc.py adopt <project>` in another
+terminal. Leave that terminal and the unit takes over.
 
 ## Memory
 
@@ -66,7 +69,7 @@ kernel ended the account's systemd manager, and every session with it; nothing s
 systemd marks that manager as a better victim (`oom_score_adj` 100) than the programs that use the memory (0). Now:
 
 - `RC_MEMORY_MAX` ends the greedy command, not the conversation (`OOMPolicy=continue`); `RC_CPUS` lowers the number of test
-  workers; all conversations together keep below 80 % of the memory (`claude-rc.slice`).
+  workers. When Claude itself is the largest process it is the one ended, and the unit brings the conversation back; all conversations together keep below 80 % of the memory (`claude-rc.slice`).
 - The account's manager is the last to be ended, and is started again (`agent_compute`, `tasks/sessions.yml`). This is in
   force from the first reboot after it was installed.
 

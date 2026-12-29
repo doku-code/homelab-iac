@@ -9,9 +9,10 @@ Checks:
 - the command: `claude remote-control` with the file's spawn mode, capacity (not in session mode), permission mode and
   name, and nothing that sends or replays a turn (no prompt, --continue, -p); entered in the directory, without any
   ANTHROPIC_* variable or cloud-provider switch;
-- the recovery (#1065): the recorded conversation comes back by its own way (a server's session, a background resume),
-  three times at most, then a new one with the old record kept; the record follows the running conversation; the
-  readiness says process, sign-in and connection apart; the background watch never starts a second time;
+- the recovery (#1065): the recorded conversation comes back by its own way (a server's session, a terminal), three
+  times at most, then a new one with the old record kept; an outage, a sign-out and quick restarts of a conversation that
+  works do not count; another session in the checkout never becomes the record, `adopt` does; the readiness says
+  process, sign-in and connection apart, for enabled units only;
 - one lead per directory: a running session of the account in the directory (any kind, a trailing slash or a link
   hides nothing) or the tmux session `lead` in it is waited for; a finished session, a dead server's
   row, another directory or another directory's tmux session does not; unreadable sessions exit 1; an invalid file or
@@ -79,7 +80,7 @@ class Fake:
     def __init__(self, rows=(), tmux=None, tmux_display=0, systemctl=None, error=None, no_tmux=False):
         self.rows, self.tmux, self.tmux_display, self.error, self.no_tmux = list(rows), tmux, tmux_display, error, no_tmux
         self.systemctl = systemctl or {}
-        self.calls, self.execs, self.sleeps, self.on_sleep = [], [], [], None
+        self.calls, self.execs, self.sleeps, self.on_sleep, self.live = [], [], [], None, None
 
     def lead(self):
         if self.error:
@@ -106,7 +107,7 @@ class Fake:
         self.execs.append((file, argv, env, os.getcwd()))
 
 
-def run_project(fake, project="homelab", gone=lambda pid: False):
+def run_project(fake, project="homelab", gone=lambda pid: False, online=lambda: True, account=lambda run: True):
     """cmd_run with a clock that the stand-in sleep advances: no real wait; fake.on_sleep runs after each sleep."""
     out = io.StringIO()
     here = os.getcwd()
@@ -118,7 +119,8 @@ def run_project(fake, project="homelab", gone=lambda pid: False):
         if fake.on_sleep:
             fake.on_sleep()
     try:
-        code = rc.cmd_run(project, fake, fake.run, out, fake.execvpe, gone, sleep=sleep, clock=lambda: now[0])
+        code = rc.cmd_run(project, fake, fake.run, out, fake.execvpe, gone, sleep=sleep, clock=lambda: now[0],
+                          live=lambda *a, **k: fake.live, online=online, account=account)
     finally:
         os.chdir(here)
     return code, out.getvalue()
@@ -346,98 +348,137 @@ def test_live_conversation():
     session_file(home, 15, sessionId=ONE, kind="sdk")
     assert look() is None
     session_file(home, 11, sessionId=ONE, bridgeSessionId="session_01BYHAND00000001", startedAt=5)
-    assert look() == {"pid": 11, "status": "idle", "via": "background", "session": "session_01BYHAND00000001", "conversation": ONE}
+    assert look() == {"pid": 11, "status": "idle", "via": "terminal", "session": "session_01BYHAND00000001", "conversation": ONE}
     session_file(home, 12, sessionId=TWO, startedAt=9)
     assert look()["conversation"] == ONE, "a second, later session does not take the place"
     assert look(prefer=TWO) == {"pid": 12, "status": "idle", "via": "server", "session": "session_01SERVED0000001", "conversation": TWO}
-    for bad in (None, {}, {"via": "server", "session": "session_x; rm"}, {"via": "background", "conversation": "--help"}, {"via": "x"}):
+    for bad in (None, {}, {"via": "server", "session": "session_x; rm"}, {"via": "terminal", "conversation": "--help"}, {"via": "x"}):
         assert rc.valid(bad) is None, bad
+
+
+SERVER = {"via": "server", "session": "session_01SERVED0000001", "conversation": TWO}
+HAND = {"via": "terminal", "session": "session_01BYHAND00000001", "conversation": ONE}
+
+
+def started(**kw):
+    """The command of the next start, and what it said."""
+    fake = Fake()
+    out = run_project(fake, **kw)[1]
+    return (fake.execs[0][1] if fake.execs else None), out, fake
 
 
 def test_recovery():
     clear_projects()
     write_project("homelab")
-    server = {"via": "server", "session": "session_01SERVED0000001", "conversation": TWO}
-    rc.write_state("homelab", {"record": server})
-    assert rc.state_path("homelab").parent.stat().st_mode & 0o777 == 0o700
+    rc.write_state("homelab", {"record": SERVER})
     for n in range(rc.RECOVERY_TRIES):
-        fake = Fake()
-        out = run_project(fake)[1]
-        ((file, argv, _, cwd),) = fake.execs
-        assert argv == [file, "remote-control", "--session-id", server["session"], "--permission-mode", "auto", "--name",
-                        "Homelab - Orchestrator"] and cwd == str(PROJECT_DIR.resolve()), argv
-        assert "the recorded conversation (server)" in out, out
-    fake = Fake()
-    out = run_project(fake)[1]
-    assert "--spawn" in fake.execs[0][1] and "a new conversation" in out and "did not come back in 3 starts" in out, out
+        argv, out, _ = started()
+        assert argv[1:] == ["remote-control", "--session-id", SERVER["session"], "--permission-mode", "auto", "--name",
+                            "Homelab - Orchestrator"] and "the recorded conversation (server)" in out, (argv, out)
+    # the server's session does not come back: the same conversation in a terminal; that neither: a new one, the old kept
+    for n in range(rc.RECOVERY_TRIES):
+        argv, out, fake = started()
+        assert argv[:2] == ["script", "-qefc"] and argv[3] == "/dev/null", argv
+        assert argv[2].endswith(f"--resume {TWO} --remote-control 'Homelab - Orchestrator' --permission-mode auto"), argv
+    env = fake.execs[0][2]
+    assert all(env[k] == v for k, v in rc.NO_QUESTION.items()) and env["TERM"], "nobody is there to answer a question"
+    folder = HOME / ".claude/projects" / re.sub(r"[^A-Za-z0-9]", "-", str(PROJECT_DIR.resolve()))
+    folder.mkdir(parents=True, exist_ok=True)
+    (folder / "bridge-pointer.json").write_text(json.dumps({"sessionId": SERVER["session"]}))
+    for n in range(2):  # and the pointer, which still names the old one, does not bring it back
+        argv, out, _ = started()
+        assert "--spawn" in argv and "a new conversation" in out, (argv, out)
     state = rc.read_state("homelab")
-    assert state["lost"] == [server["session"]] and "record" not in state and state["lost_at"] > 0, "kept, never deleted"
-    # starts further apart than the window are not a failure to come back
-    rc.write_state("homelab", {"record": server, "starts": {server["session"]: [1.0, 2.0, 3.0]}})
-    fake = Fake()
-    run_project(fake)
-    assert "--session-id" in fake.execs[0][1]
+    assert [r["conversation"] for r in state["lost"]] == [TWO] and "record" not in state and state["lost_at"] > 0
     # no state yet: the server's own pointer; a pointer or a state file that is not understood: a new conversation
     clear_projects()
     write_project("homelab")
-    folder = HOME / ".claude/projects" / re.sub(r"[^A-Za-z0-9]", "-", str(PROJECT_DIR.resolve()))
-    folder.mkdir(parents=True, exist_ok=True)
     (folder / "bridge-pointer.json").write_text(json.dumps({"sessionId": "session_01POINTER000001"}))
-    fake = Fake()
-    run_project(fake)
-    assert fake.execs[0][1][2:4] == ["--session-id", "session_01POINTER000001"]
+    assert started()[0][2:4] == ["--session-id", "session_01POINTER000001"]
     (folder / "bridge-pointer.json").write_text(json.dumps({"sessionId": "--dangerous"}))
     rc.state_path("homelab").write_text("[")
-    fake = Fake()
-    run_project(fake)
-    assert "--spawn" in fake.execs[0][1]
+    assert "--spawn" in started()[0]
     (folder / "bridge-pointer.json").unlink()
 
 
-def test_background_watch():
+def test_outages_do_not_count():
     clear_projects()
     write_project("homelab")
-    settings, record = rc.load("homelab"), {"via": "background", "session": None, "conversation": ONE}
-    command = rc.argv(settings, record)
-    assert command[1:] == ["--bg", "--resume", ONE, "--remote-control", "Homelab - Orchestrator", "--permission-mode", "auto"]
-    ran, out, slept = [], io.StringIO(), []
-    run = lambda argv, **kw: ran.append((argv, kw)) or subprocess.CompletedProcess(argv, 0, "", "")  # noqa: E731
-    alive = {"pid": 7, "conversation": ONE}
-    rows = iter([alive, None, None, alive] + [None] * rc.WATCH_MISSES)  # Claude Code revived it once by itself
-    code = rc.watch("homelab", settings, record, command, run, out, slept.append, lambda d, prefer=None: next(rows))
-    assert code == rc.UNREADABLE and "the conversation ended" in out.getvalue() and len(ran) == 1, "started once only"
-    assert ran[0][1]["cwd"] == PROJECT_DIR.resolve() and not any(k.startswith("ANTHROPIC_") for k in ran[0][1]["env"])
-    failed = lambda argv, **kw: subprocess.CompletedProcess(argv, 1, "", "no such conversation")  # noqa: E731
-    out = io.StringIO()
-    assert rc.watch("homelab", settings, record, command, failed, out, slept.append, None) == rc.UNREADABLE
-    assert "no such conversation" in out.getvalue()
+    rc.write_state("homelab", {"record": HAND})
+    for kw, why in (({"online": lambda: False}, "does not answer"), ({"account": lambda run: False}, "signed out")):
+        for n in range(rc.RECOVERY_TRIES + 2):
+            argv, out, fake = started(**kw)
+            assert argv is None and why in out and sum(fake.sleeps) == rc.WAIT_LIMIT, out
+    assert rc.read_state("homelab") == {"record": HAND}, "nothing counted, nothing set aside"
+    answers = iter([False, False, True])  # the network comes back while the start waits
+    argv, _, fake = started(online=lambda: next(answers))
+    assert ONE in argv[2] and len(fake.sleeps) == 2
+    # a conversation that works again is not one that failed to come back, however often it is restarted
+    for n in range(rc.RECOVERY_TRIES * 2):
+        assert ONE in started()[0][2]
+        rc.cmd_check(["homelab"], answer(OK, LINE), io.StringIO(), live=lambda d, prefer=None: {"pid": 21, "status": "idle", **HAND})
+    assert "lost" not in rc.read_state("homelab")
+    # held by a conversation that Remote Control reaches: waited for, not reported as failed
+    fake = Fake([{"kind": "interactive", "cwd": str(PROJECT_DIR), "pid": 41}])
+    fake.live = {"pid": 41, **HAND}
+    PUSHED.clear()
+    assert run_project(fake)[0] == rc.BUSY and not PUSHED
+
+
+OK, LINE = '{"loggedIn": true, "authMethod": "claude.ai"}', 'x users:(("claude",pid=21,fd=1))'
+
+
+def answer(auth, sockets, enabled="enabled"):
+    def run(argv, **kw):
+        text = auth if "auth" in argv else enabled + "\n" if argv[0] == "systemctl" else sockets
+        return subprocess.CompletedProcess(argv, 0, text, "")
+    return run
 
 
 def test_check():
     clear_projects()
     write_project("homelab")
-    found = {"pid": 21, "status": "idle", "via": "background", "session": "session_01BYHAND00000001", "conversation": ONE}
-
-    def answer(auth, sockets):
-        def run(argv, **kw):
-            return subprocess.CompletedProcess(argv, 0, auth if "auth" in argv else sockets, "")
-        return run
-    ok, line = '{"loggedIn": true, "authMethod": "claude.ai"}', 'x users:(("claude",pid=21,fd=1))'
-    cases = [(found, ok, line, "111", 0), (None, ok, line, "010", 1), (found, '{"loggedIn": false}', line, "101", 1),
-             (found, '{"loggedIn": true, "authMethod": "api_key"}', line, "101", 1), (found, "not json", line, "101", 1),
-             (found, ok, 'users:(("claude",pid=210,fd=1))', "110", 1)]
+    found = {"pid": 21, "status": "idle", **HAND}
+    cases = [(found, OK, LINE, "111", 0), (None, OK, LINE, "010", 1), (found, '{"loggedIn": false}', LINE, "101", 1),
+             (found, '{"loggedIn": true, "authMethod": "api_key"}', LINE, "101", 1), (found, "not json", LINE, "101", 1),
+             (found, OK, 'users:(("claude",pid=210,fd=1))', "110", 1)]
     for live, auth, sockets, bits, code in cases:
         PUSHED.clear()
-        out = io.StringIO()
-        assert rc.cmd_check(["homelab"], answer(auth, sockets), out, live=lambda d, prefer=None: live) == code, bits
+        assert rc.cmd_check(["homelab"], answer(auth, sockets), io.StringIO(), live=lambda d, prefer=None: live) == code, bits
         ((text, _),) = PUSHED
         assert "".join(re.findall(r'homelab_remote_control_ready\{[^}]*\} ([01])', text)) == bits, (bits, text)
-        assert "conversation_lost" in text and text.rstrip().endswith(" 0")
-    assert rc.read_state("homelab")["record"] == {"via": "background", "session": found["session"], "conversation": ONE}
-    rc.write_state("homelab", {"lost": ["x"], "lost_at": __import__("time").time() - 60})
+        assert re.search(r"conversation_lost\{[^}]*\} 0\n", text)
+        assert ("homelab_remote_control_failed" in text) == (code == 0), "a usable conversation ends an old failure"
+    assert rc.read_state("homelab")["record"] == HAND
+    # not enabled (stopped on purpose, or only installed): nothing is said about it
     PUSHED.clear()
-    rc.cmd_check(["homelab"], answer(ok, line), io.StringIO(), live=lambda d, prefer=None: found)
-    assert PUSHED[0][0].rstrip().endswith("conversation_lost{project=\"homelab\",instance=\"%s\"} 1" % rc.instance())
+    assert rc.cmd_check(["homelab"], answer(OK, LINE, "disabled"), io.StringIO(), live=lambda d, prefer=None: None) == 0 and not PUSHED
+    rc.write_state("homelab", {"lost": ["x"], "lost_at": __import__("time").time() - 60})
+    rc.cmd_check(["homelab"], answer(OK, LINE), io.StringIO(), live=lambda d, prefer=None: found)
+    assert re.search(r"conversation_lost\{[^}]*\} 1\n", PUSHED[0][0])
+
+
+def test_record_is_not_taken_over():
+    clear_projects()
+    write_project("homelab")
+    rc.write_state("homelab", {"record": SERVER})
+    other = {"pid": 21, "status": "idle", **HAND}
+    out = io.StringIO()
+    rc.cmd_check(["homelab"], answer(OK, LINE), out, live=lambda d, prefer=None: other)
+    assert rc.read_state("homelab")["record"] == SERVER and "not the recorded conversation" in out.getvalue()
+    # the same conversation, now by hand: its way back changes
+    same = {"pid": 21, "status": "idle", **SERVER, "via": "terminal"}
+    rc.cmd_check(["homelab"], answer(OK, LINE), io.StringIO(), live=lambda d, prefer=None: same)
+    assert rc.read_state("homelab")["record"] == {**SERVER, "via": "terminal"}
+    # the operator says so: the other one is the record, the former is kept; and back again, out of `lost`
+    assert rc.cmd_adopt("homelab", io.StringIO(), live=lambda d: other) == 0
+    state = rc.read_state("homelab")
+    assert state["record"] == HAND and [x["conversation"] for x in state["lost"]] == [TWO]
+    rc.cmd_adopt("homelab", io.StringIO(), live=lambda d: {"pid": 21, **SERVER})
+    state = rc.read_state("homelab")
+    assert state["record"] == SERVER and [x["conversation"] for x in state["lost"]] == [ONE] and state["lost_at"] == 0
+    assert SERVER["session"] in started()[0]
+    assert rc.cmd_adopt("homelab", io.StringIO(), live=lambda d: None) == rc.UNREADABLE
 
 
 def test_limits():
@@ -553,7 +594,7 @@ def test_units():
     assert directive("OnFailure") == ["claude-rc-failed@%i.service"] and directive("KillMode") == ["control-group"]
     assert directive("TimeoutStopSec") == ["10min"], "#697 review MINOR 1: a command stopping on SIGTERM gets minutes"
     assert directive("Type") == ["exec"] and directive("StandardInput") == ["null"] and directive("WantedBy") == ["default.target"]
-    assert directive("After") == ["network-online.target"] and not directive("Requires")
+    assert not directive("After") and not directive("Requires") and directive("Wants") == ["claude-rc-check.timer"]
     assert directive("Slice") == ["claude-rc.slice"] and "MemoryMax=80%" in unit_text("claude-rc.slice")
     check, timer = unit_text("claude-rc-check.service"), unit_text("claude-rc-check.timer")
     assert "claude_rc.py check\n" in check and "SuccessExitStatus=1" in check and "[Install]" not in check

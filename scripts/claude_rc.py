@@ -4,6 +4,7 @@
     claude_rc.py run <project>                    the unit's ExecStart: check, then exec `claude remote-control`
     claude_rc.py status [<project>]               read-only: each project's file, unit state, what a start would do
     claude_rc.py check [<project>]                record each project's conversation, push its readiness (the timer)
+    claude_rc.py adopt <project>                  the conversation running in the checkout is the one to bring back
     claude_rc.py limits <project>                 the unit's resource limits as a drop-in (`make claude-rc-install`)
     claude_rc.py report <project> failed|cleared  the failure unit's push (homelab_remote_control_failed)
     claude_rc.py install-check <project> <file>   `make claude-rc-install`: the file is valid, the tmux path is not
@@ -32,20 +33,25 @@ one worker per CPU they see). Unknown or missing keys are refused.
 Sessions that cannot be read: exit 1 (retried). An invalid file, or `claude` not on the login PATH: exit 2 (not
 retried). Otherwise it takes the directory's lock (scripts/local_state.py, inherited across the exec, so the server holds it), removes
 every ANTHROPIC_* variable and the cloud-provider switches (the account's claude.ai login only), enters the directory
-and brings back the directory's conversation (#1065), in this order:
-1. `server`: a conversation that a Remote Control server held: `claude remote-control --session-id <its session>`,
-   which this script becomes (exec);
-2. `background`: a conversation started by hand (`claude`, then /remote-control), which a server cannot take ("has no
-   environment"): `claude --bg --resume <conversation> --remote-control NAME`, watched here until it ends;
-3. no record, or RECOVERY_TRIES starts of the same one within RECOVERY_WINDOW seconds: a new conversation (`--spawn S
-   [--capacity N]`). The old record is kept in the state file and homelab_remote_control_conversation_lost is 1.
-What to bring back is recorded by `check`, every minute, from Claude Code's own files (~/.claude/sessions/<pid>.json);
-before the first check, from the server's pointer (bridge-pointer.json). No prompt is ever sent, no turn replayed.
+and brings back the directory's conversation (#1065), once the account is signed in and Claude's service answers (until
+then it waits: an outage is not a conversation that failed to come back):
+1. `server`: a conversation that a Remote Control server held: `claude remote-control --session-id <its session>`;
+2. `terminal`: a conversation started by hand (`claude`, then /remote-control), which a server cannot take ("has no
+   environment"), or a server's that did not come back: `claude --resume <conversation> --remote-control NAME` in a
+   terminal of its own (`script`), in this unit. The link stays the same. Not `claude --bg`: its helper process revives
+   sessions by itself, outside the unit's limits, and a second resume makes a copy;
+3. no record, or RECOVERY_TRIES starts of the same one within RECOVERY_WINDOW seconds that never got connected: a new
+   conversation (`--spawn S [--capacity N]`). The old record is kept in the state file and
+   homelab_remote_control_conversation_lost is 1.
+This script becomes that command (exec). No prompt is ever sent, no turn replayed. What to bring back is recorded by
+`check`, every minute, from Claude Code's own files (~/.claude/sessions/<pid>.json); before the first check, from the
+server's pointer (bridge-pointer.json). A record is replaced only by the same conversation (its way back may change) or
+by `adopt`, never by another session that happens to run in the checkout.
 
 `check` (claude-rc-check.timer) also answers "is it usable?", which a running process does not: for each project
 homelab_remote_control_ready{check="process"|"signed_in"|"connected"} (a live conversation in the directory, however it
-was started; the account signed in with claude.ai; an open TLS connection of that process). It starts, stops and
-restarts nothing.
+was started; the account signed in with claude.ai; an open TLS connection of that process), for the projects whose unit
+is enabled. It starts, stops and restarts nothing.
 
 Failure report: the unit's OnFailure= (claude-rc-failed@.service) runs `report <project> failed`, which pushes
 homelab_remote_control_failed{project, instance}=1 through scripts/job_metrics.py; `run` pushes 0 before each exec
@@ -61,6 +67,7 @@ import json
 import os
 import pwd
 import re
+import shlex
 import shutil
 import socket
 import subprocess
@@ -83,7 +90,10 @@ SWAP_MAX = "2G"       # beside RC_MEMORY_MAX
 SESSION = re.compile(r"session_[A-Za-z0-9]{10,64}")
 CONVERSATION = re.compile(r"[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}")
 RECOVERY_TRIES, RECOVERY_WINDOW = 3, 600   # starts of one conversation before a new one; below the unit's burst of 5
-WATCH_STEP, WATCH_MISSES = 15, 4           # a background conversation gone for a minute: Claude Code did not revive it
+SERVICE = ("api.anthropic.com", 443)
+# Claude Code asks "resume from a summary or in full?" for an old, large conversation (2.1.358: older and larger than
+# these); nobody is at this terminal to answer. Out of reach: always in full.
+NO_QUESTION = {"CLAUDE_CODE_RESUME_THRESHOLD_MINUTES": "5256000", "CLAUDE_CODE_RESUME_TOKEN_THRESHOLD": "2000000000"}
 TMUX_SESSION = "lead"
 TIMEOUT = 30
 CAPACITY_MAX = 4      # the program's limit of executing agents (CLAUDE.md, engineering orchestration)
@@ -184,8 +194,10 @@ def claude_binary() -> str:
 def argv(settings: dict, record: dict | None = None) -> list[str]:
     """The command that brings `record` back, or that starts a new conversation (None)."""
     same = ["--permission-mode", settings["mode"]]
-    if record and record["via"] == "background":
-        return [claude_binary(), "--bg", "--resume", record["conversation"], "--remote-control", settings["name"], *same]
+    if record and record["via"] == "terminal":
+        inner = [claude_binary(), "--resume", record["conversation"], "--remote-control", settings["name"], *same]
+        # script gives the terminal and ends with the command's own code (-e); what it shows goes nowhere
+        return ["script", "-qefc", "stty rows 50 cols 160; exec " + shlex.join(inner), "/dev/null"]
     if record:
         return [claude_binary(), "remote-control", "--session-id", record["session"], *same, "--name", settings["name"]]
     command = [claude_binary(), "remote-control", "--spawn", settings["spawn"]]
@@ -228,8 +240,8 @@ def valid(record) -> dict | None:
     session, conversation = str(record.get("session") or ""), str(record.get("conversation") or "")
     if record.get("via") == "server" and SESSION.fullmatch(session):
         return {"via": "server", "session": session, "conversation": conversation if CONVERSATION.fullmatch(conversation) else None}
-    if record.get("via") == "background" and CONVERSATION.fullmatch(conversation):
-        return {"via": "background", "session": session if SESSION.fullmatch(session) else None, "conversation": conversation}
+    if record.get("via") == "terminal" and CONVERSATION.fullmatch(conversation):
+        return {"via": "terminal", "session": session if SESSION.fullmatch(session) else None, "conversation": conversation}
     return None
 
 
@@ -269,7 +281,7 @@ def live_conversation(directory: Path, home: Path | None = None, gone=process_go
             continue  # the pid belongs to another program now
         served = re.search(r"/sessions/cse_([A-Za-z0-9]+)", " ".join(words))
         session = f"session_{served.group(1)}" if served else row.get("bridgeSessionId")
-        found.append((started, {"pid": pid, "status": row.get("status"), "via": "server" if served else "background",
+        found.append((started, {"pid": pid, "status": row.get("status"), "via": "server" if served else "terminal",
                                 "session": session, "conversation": row.get("sessionId")}))
     return min(found, key=lambda f: (f[1]["conversation"] != prefer, f[0]))[1] if found else None
 
@@ -283,25 +295,54 @@ def pointer(directory: Path, home: Path | None = None) -> dict | None:
         return None
 
 
+def reachable(address=SERVICE, connect=socket.create_connection) -> bool:
+    try:
+        connect(address, timeout=10).close()
+        return True
+    except OSError:
+        return False
+
+
+def change_state(project: str, change) -> dict:
+    """Read, change and write the state as one step: `check` and a start may meet."""
+    path = state_path(project)
+    path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+    with local_state.exclusive(path.with_suffix(".lock"), wait=10.0) as held:
+        if not held:
+            raise RuntimeError(f"{path}: held by another run")
+        state = read_state(project)
+        before = json.dumps(state, sort_keys=True)
+        change(state)
+        if json.dumps(state, sort_keys=True) != before:
+            write_state(project, state)
+        return state
+
+
 def choose(project: str, settings: dict, now=time.time) -> tuple[dict | None, str]:
-    """(the record to bring back or None for a new conversation, why). Counts the start; after RECOVERY_TRIES starts of
-    the same record within RECOVERY_WINDOW the record is set aside, never deleted."""
-    state = read_state(project)
-    record = valid(state.get("record")) or pointer(settings["directory"])
-    if record is None:
-        return None, "no conversation is recorded"
-    key = record["conversation"] if record["via"] == "background" else record["session"]
-    if key in state.get("lost", []):
-        return None, f"{key} could not be brought back before"
-    starts = [t for t in state.get("starts", {}).get(key, []) if now() - t < RECOVERY_WINDOW]
-    if len(starts) >= RECOVERY_TRIES:
-        state["lost"], state["lost_at"] = [*state.get("lost", []), key][-20:], now()
-        state.pop("record", None)
-        write_state(project, state)
-        return None, f"{key} did not come back in {RECOVERY_TRIES} starts"
-    state["starts"] = {key: [*starts, now()]}
-    write_state(project, state)
-    return record, f"the recorded conversation ({record['via']})"
+    """(the record to bring back or None for a new conversation, why). Counts the start; `check` forgets the count once
+    the conversation is connected. A server's session that does not come back is tried in a terminal, then set aside."""
+    chosen = []
+
+    def change(state):
+        record = valid(state.get("record")) or pointer(settings["directory"])
+        if record is None:
+            return chosen.extend([None, "no conversation is recorded"])
+        starts = [t for t in state.get("starts", []) if now() - t < RECOVERY_WINDOW]
+        why = f"the recorded conversation ({record['via']})"
+        if len(starts) >= RECOVERY_TRIES and record["via"] == "server" and record["conversation"]:
+            record, starts, why = {**record, "via": "terminal"}, [], "the server's session did not come back: in a terminal"
+        elif len(starts) >= RECOVERY_TRIES:
+            state["lost"] = [*state.get("lost", []), record][-20:]
+            state.update(lost_at=now(), starts=[])
+            state.pop("record", None)
+            state["fresh"] = True  # the pointer still names the old one
+            return chosen.extend([None, f"{record['conversation'] or record['session']} did not come back"])
+        if state.get("fresh") and "record" not in state:
+            return chosen.extend([None, "the new conversation did not start yet"])
+        state["record"], state["starts"] = record, [*starts, now()]
+        return chosen.extend([record, why])
+    change_state(project, change)
+    return chosen[0], chosen[1]
 
 
 def server_env(environ=None) -> dict:
@@ -459,29 +500,6 @@ def lead_session_check(directory: Path, run=subprocess.run) -> str | None:
     return None
 
 
-def watch(project, settings, record, command, run, out, sleep, live) -> int:
-    """Start a background conversation and stay with it. Claude Code revives one that dies: only one gone for
-    WATCH_MISSES checks counts as ended, and exit 1 lets systemd start it again. Never a second start here: resuming
-    a conversation that runs makes a copy of it."""
-    started = run(command, capture_output=True, text=True, timeout=120, env=server_env(), stdin=subprocess.DEVNULL,
-                  cwd=settings["directory"])
-    if started.returncode != 0:
-        print(f"claude-rc: {project}: claude --bg exited {started.returncode}: "
-              f"{(started.stderr or started.stdout or '').strip()[:300]}", file=out)
-        return UNREADABLE
-    misses, seen = 0, False
-    while misses < WATCH_MISSES:
-        sleep(WATCH_STEP)
-        found = live(settings["directory"], prefer=record["conversation"])
-        if found and not seen:
-            seen = True
-            print(f"claude-rc: {project}: conversation {str(found['conversation'])[:8]} runs (pid {found['pid']})", file=out)
-            out.flush()
-        misses = 0 if found else misses + 1
-    print(f"claude-rc: {project}: the conversation {'ended' if seen else 'never appeared'}", file=out)
-    return UNREADABLE
-
-
 def signed_in(run=subprocess.run) -> bool:
     try:
         shown = run([claude_binary(), "auth", "status"], capture_output=True, text=True, timeout=TIMEOUT, env=server_env())
@@ -500,6 +518,28 @@ def connected(pid: int, run=subprocess.run) -> bool:
     return re.search(rf"\bpid={pid}\b", shown.stdout or "") is not None
 
 
+def enabled(project: str, run=subprocess.run) -> bool:
+    try:
+        return systemctl(["is-enabled", unit(project)], run) not in NOT_ENABLED
+    except RuntimeError:
+        return True  # not known: said rather than hidden
+
+
+def note(state: dict, found: dict | None, ready: bool) -> str | None:
+    """What a check changes in the state for the conversation that runs now; the text says when another one runs."""
+    seen, record = valid(found), valid(state.get("record"))
+    if seen is None:
+        return None
+    if record and seen["conversation"] != (record["conversation"] or seen["conversation"]):
+        return f"not the recorded conversation ({record['conversation'][:8]}): `adopt` makes it so"
+    if record is None or seen["session"] or not record["session"]:
+        state["record"] = seen
+        state.pop("fresh", None)
+    if ready:
+        state["starts"] = []
+    return None
+
+
 def cmd_check(projects, run, out, live=live_conversation) -> int:
     account, worst = signed_in(run), 0
     for project in projects:
@@ -509,25 +549,51 @@ def cmd_check(projects, run, out, live=live_conversation) -> int:
             print(f"{project}: invalid ({error})", file=out)
             worst = 1
             continue
-        state = read_state(project)
-        found = live(settings["directory"], prefer=(state.get("record") or {}).get("conversation"))
-        record = valid(found)
-        if record and (record["session"] or record["via"] == "background") and record != state.get("record"):
-            state["record"] = record
-            write_state(project, state)
+        if settings["spawn"] == "worktree" or not enabled(project, run):
+            print(f"{project}: {'worktree mode' if settings['spawn'] == 'worktree' else 'its unit is not enabled'}: not checked", file=out)
+            continue
+        found = live(settings["directory"], prefer=(read_state(project).get("record") or {}).get("conversation"))
         ready = {"process": bool(found), "signed_in": account, "connected": bool(found) and connected(found["pid"], run)}
+        said = []
+        try:
+            state = change_state(project, lambda state: said.append(note(state, found, all(ready.values()))))
+        except (RuntimeError, OSError) as error:
+            print(f"{project}: {error}", file=out)
+            state, worst = read_state(project), 1
         labels = f'project="{project}",instance="{instance()}"'
         lost = int(time.time() - state.get("lost_at", 0) < 86400)  # said for a day; the record stays in the file
         push("".join(f'homelab_remote_control_ready{{{labels},check="{k}"}} {int(v)}\n' for k, v in ready.items())
-             + f"homelab_remote_control_conversation_lost{{{labels}}} {lost}\n", out)
+             + f"homelab_remote_control_conversation_lost{{{labels}}} {lost}\n"
+             + (f"homelab_remote_control_failed{{{labels}}} 0\n" if all(ready.values()) else ""), out)
         print(f"{project}: " + ", ".join(f"{k} {'yes' if v else 'NO'}" for k, v in ready.items())
-              + (f"; {found['via']} conversation {str(found['conversation'])[:8]}, {found['status'] or 'status unknown'}" if found else ""), file=out)
+              + (f"; {found['via']} conversation {str(found['conversation'])[:8]}, {found['status'] or 'status unknown'}" if found else "")
+              + (f"; {said[0]}" if said and said[0] else ""), file=out)
         worst = worst or int(not all(ready.values()))
     return worst
 
 
+def cmd_adopt(project, out, live=live_conversation) -> int:
+    """The operator's word that the conversation running in the checkout is the project's."""
+    settings = load(project)
+    found = valid(live(settings["directory"]))
+    if found is None:
+        print(f"{project}: no conversation runs in {settings['directory']}", file=out)
+        return UNREADABLE
+
+    def change(state):
+        old = valid(state.get("record"))
+        if old and old["conversation"] != found["conversation"]:
+            state["lost"] = [*state.get("lost", []), old][-20:]
+        state["lost"] = [r for r in state.get("lost", []) if not isinstance(r, dict) or r.get("conversation") != found["conversation"]]
+        state.update(record=found, starts=[], lost_at=0)
+        state.pop("fresh", None)
+    change_state(project, change)
+    print(f"{project}: conversation {found['conversation'][:8]} is recorded ({found['via']})", file=out)
+    return 0
+
+
 def cmd_run(project, sessions, run, out, execvpe, gone=process_gone, sleep=time.sleep, clock=time.monotonic,
-            live=live_conversation) -> int:
+            live=live_conversation, online=lambda: reachable(), account=signed_in) -> int:
     try:
         settings = load(project)
     except ProjectFileError as error:
@@ -537,6 +603,10 @@ def cmd_run(project, sessions, run, out, execvpe, gone=process_gone, sleep=time.
     while True:
         try:
             verdict = decide(settings, sessions, run, gone)
+            if verdict is None and not online():
+                verdict = BUSY, "Claude's service does not answer (network?)"
+            elif verdict is None and not account(run):
+                verdict = BUSY, "the account is signed out (claude auth login)"
             lock = take_lock(settings["directory"]) if verdict is None else None
         except (RuntimeError, OSError, subprocess.SubprocessError) as error:
             print(f"claude-rc: the sessions or the directory's lock could not be read ({error}): not started", file=out)
@@ -559,7 +629,12 @@ def cmd_run(project, sessions, run, out, execvpe, gone=process_gone, sleep=time.
             out.flush()
             said = why
         sleep(WAIT_STEP)
-    record, why = choose(project, settings)
+    try:
+        record, why = choose(project, settings)
+    except (RuntimeError, OSError) as error:
+        print(f"claude-rc: {error}: not started", file=out)
+        lock.release()
+        return UNREADABLE
     command = argv(settings, record)
     print(f"claude-rc: {project}: starting in {settings['directory']}: {why if record else f'a new conversation: {why}'}: "
           f"{' '.join(command[1:])}", file=out)
@@ -571,10 +646,8 @@ def cmd_run(project, sessions, run, out, execvpe, gone=process_gone, sleep=time.
         except OSError as error:
             print(f"claude-rc: {settings['directory']}: {error.strerror}: not started", file=out)
             return CONFIG_ERROR
-        if record and record["via"] == "background":
-            return watch(project, settings, record, command, run, out, sleep, live)
         try:
-            execvpe(command[0], command, server_env())
+            execvpe(command[0], command, {**server_env(), **NO_QUESTION, "TERM": "xterm-256color", "SHELL": "/bin/bash"})
         except FileNotFoundError:
             print("claude-rc: claude is not on the login shell's PATH: not started", file=out)
             return CONFIG_ERROR
@@ -619,6 +692,7 @@ def main(argv_=None, sessions=None, run=subprocess.run, out=sys.stderr, execvpe=
     sub.add_parser("status").add_argument("project", nargs="?")
     sub.add_parser("check").add_argument("project", nargs="?")
     sub.add_parser("limits").add_argument("project")
+    sub.add_parser("adopt").add_argument("project")
     report = sub.add_parser("report")
     report.add_argument("project")
     report.add_argument("state", choices=("failed", "cleared"))
@@ -633,8 +707,10 @@ def main(argv_=None, sessions=None, run=subprocess.run, out=sys.stderr, execvpe=
         projects = [args.project] if args.project else sorted(p.name[:-4] for p in config_dir().glob("*.env"))
         shown = sys.stdout if out is sys.stderr else out
         return cmd_check(projects, run, shown) if args.command == "check" else cmd_status(projects, sessions or dp.Sessions(), run, shown)
-    if args.command == "limits":
+    if args.command in ("limits", "adopt"):
         try:
+            if args.command == "adopt":
+                return cmd_adopt(args.project, sys.stdout if out is sys.stderr else out)
             print(limits(load(args.project)), end="")
         except ProjectFileError as error:
             print(f"claude-rc: {error}", file=out)
