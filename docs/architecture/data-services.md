@@ -13,13 +13,13 @@ tags:
 - rabbitmq
 - minio
 editor: markdown
-date: '2026-12-22T00:00:00.000Z'
+date: '2026-12-23T00:00:00.000Z'
 dateCreated: '2026-12-04T00:00:00.000Z'
 ---
 
 # Data services: inventory and consolidation
 
-> **ID:** ARCH-data-services · **Type:** architecture · **Status:** current · **Updated:** 2026-12-22 · **Source:** Homelab/homelab-iac · commit [2c138eecbdb2](https://git.doku-lab.net/Homelab/homelab-iac/src/commit/2c138eecbdb26ca2d31d895e24ba994e1a35f3f2/docs/architecture/data-services.md) · `docs/architecture/data-services.md` · [on main](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/docs/architecture/data-services.md)
+> **ID:** ARCH-data-services · **Type:** architecture · **Status:** current · **Updated:** 2026-12-23 · **Source:** Homelab/homelab-iac · commit [27acbb269979](https://git.doku-lab.net/Homelab/homelab-iac/src/commit/27acbb269979132d094e52b3a59443dac0bf2712/docs/architecture/data-services.md) · `docs/architecture/data-services.md` · [on main](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/docs/architecture/data-services.md)
 >
 > **Related:** [ADR-023: data services — PostgreSQL first, Garage for S3, central caches and brokers, explicit exceptions](/docs/decisions/adr-023-data-services-postgresql-first-on-the-shared-cluster-garage) · [ADR-015: PostgreSQL runs on three Patroni VMs outside k3s](/docs/decisions/adr-015-postgresql-runs-on-three-patroni-vms-outside-k3s) · [ADR-012: External NVMe-backed Kubernetes storage, TrueNAS for backups, Ceph later](/docs/decisions/adr-012-external-nvme-storage-truenas-backups) · [ADR-020: recovery-critical services on their own guests outside k3s, behind an edge proxy pair](/docs/decisions/adr-020-recovery-critical-services-run-on-their-own-guests-outside-k) · [Target homelab platform architecture](/docs/architecture/platform) · [M023 — P0 storage: backup-pool, Proxmox Backup Server, shared installation media, Garage and centralized data services](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/milestones/M023-p0-storage-backup-pool-proxmox-backup-server-shared-installa.md) · [TASK-069 — Data-service audit and the PostgreSQL-first contract: inventory, ADR, validation of new deployments](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/tasks/TASK-069-data-service-audit-and-the-postgresql-first-contract-invento.md)
 
@@ -186,7 +186,7 @@ qBittorrent (configuration files on `fast-pool/apps/qbit-vpn`), cert-manager, Al
 
 ### Repository leftovers
 
-- `services/monitoring/compose.yml` (deleted VM 208) holds no data service in the ADR-023 sense; it stays out of scope.
+- None since #826 (2026-12-23), which removed `services/monitoring/compose.yml` with the deleted VM 208's playbooks.
 
 ## Key flows
 

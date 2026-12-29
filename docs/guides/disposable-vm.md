@@ -16,7 +16,7 @@ dateCreated: '2026-12-04T00:00:00.000Z'
 
 # Disposable VM
 
-> **ID:** GUIDE-disposable-vm · **Type:** guide · **Status:** current · **Updated:** 2026-12-23 · **Source:** Homelab/homelab-iac · commit [ad5d45692393](https://git.doku-lab.net/Homelab/homelab-iac/src/commit/ad5d456923939f359303a47c43f7b7b17144bbd2/docs/guides/disposable-vm.md) · `docs/guides/disposable-vm.md` · [on main](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/docs/guides/disposable-vm.md)
+> **ID:** GUIDE-disposable-vm · **Type:** guide · **Status:** current · **Updated:** 2026-12-23 · **Source:** Homelab/homelab-iac · commit [949374b8c089](https://git.doku-lab.net/Homelab/homelab-iac/src/commit/949374b8c0899bf231b6197a860ac4fe8dfa99bf/docs/guides/disposable-vm.md) · `docs/guides/disposable-vm.md` · [on main](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/docs/guides/disposable-vm.md)
 >
 > **Related:** [TASK-058 — First operational workflow: provision a disposable Linux VM from one CLI](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/tasks/TASK-058-first-operational-workflow-provision-a-disposable-linux-vm-f.md) · [TASK-061 — doku-netbox v0.2.0: disposable leases and plan-file allocation checks](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/tasks/TASK-061-doku-netbox-v0-2-0-disposable-leases-and-plan-file-allocatio.md) · [ADR-005: Windmill over a versioned service catalog](/docs/decisions/adr-005-windmill-service-catalog) · [ADR-008: Workstation bootstrap, validation-only CI](/docs/decisions/adr-008-workstation-bootstrap-ct301-validation-only) · [ADR-016: NetBox is the inventory and IPAM source of truth, populated from Git and read-only discovery](/docs/decisions/adr-016-netbox-is-the-inventory-and-ipam-source-of-truth-populated-f) · [ADR-021: autonomous engineering program, standing authorization and repository organizations](/docs/decisions/adr-021-autonomous-engineering-program-standing-authorization-approv) · [Proxmox installation media on the shared storage `media`](/docs/guides/proxmox-installation-media)
 
@@ -206,8 +206,8 @@ Two warnings in vmalert (`services/observability/alerts.yml`), each after 30 min
   after checking what it is.
 
 Kept on purpose: an entry in `services/netbox/disposable-kept.yaml` (slot, reason, optionally the work package and
-an `until` date) silences both for that slot; it changes nothing in NetBox and removes nothing. Today `lab-disp-01`
-is kept for the PBS backup test, until that test is done; its entry goes when the test is done. Without a push for
+an `until` date) silences both for that slot; it changes nothing in NetBox and removes nothing. None is kept today (`lab-disp-01`, kept
+for the PBS backup test, was retired on 2026-12-29, #744). Without a push for
 an hour both alerts go quiet and `TopologyModelStale` reports the push instead.
 
 `make disposable-vm-list` reports in `orphans` what only the workstation can see: `directories_without_lease` (a

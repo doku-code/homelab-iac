@@ -15,7 +15,7 @@ dateCreated: '2026-12-04T00:00:00.000Z'
 
 # Proxmox installation media on the shared storage `media`
 
-> **ID:** GUIDE-proxmox-installation-media · **Type:** guide · **Status:** current · **Updated:** 2026-12-23 · **Source:** Homelab/homelab-iac · commit [4996f3d4be39](https://git.doku-lab.net/Homelab/homelab-iac/src/commit/4996f3d4be39da0261a33d65a0b691fe9a420eef/docs/guides/proxmox-installation-media.md) · `docs/guides/proxmox-installation-media.md` · [on main](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/docs/guides/proxmox-installation-media.md)
+> **ID:** GUIDE-proxmox-installation-media · **Type:** guide · **Status:** current · **Updated:** 2026-12-23 · **Source:** Homelab/homelab-iac · commit [949374b8c089](https://git.doku-lab.net/Homelab/homelab-iac/src/commit/949374b8c0899bf231b6197a860ac4fe8dfa99bf/docs/guides/proxmox-installation-media.md) · `docs/guides/proxmox-installation-media.md` · [on main](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/docs/guides/proxmox-installation-media.md)
 >
 > **Related:** [TASK-067 — Shared Proxmox installation media on TrueNAS NFS: storage on every node, audit and consolidation, consumers](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/tasks/TASK-067-shared-proxmox-installation-media-on-truenas-nfs-storage-on.md) · [TASK-065 — Storage foundation on backup-pool: datasets, zvols and quotas as code, capacity monitoring](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/tasks/TASK-065-storage-foundation-on-backup-pool-datasets-zvols-and-quotas.md) · [TASK-083 — Disposable VM: provisioning waits 15 minutes for a guest agent that Ansible installs later](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/tasks/TASK-083-disposable-vm-provisioning-waits-15-minutes-for-a-guest-agen.md) · [ADR-012: External NVMe-backed Kubernetes storage, TrueNAS for backups, Ceph later](/docs/decisions/adr-012-external-nvme-storage-truenas-backups) · [ADR-021: autonomous engineering program, standing authorization and repository organizations](/docs/decisions/adr-021-autonomous-engineering-program-standing-authorization-approv) · [TrueNAS: metrics, alerts, apps and storage as files](/docs/guides/truenas-metrics-alerts-and-apps-as-files) · [bpg/proxmox 0.112.0: NFS storage, download_file and datastores](/docs/reference/external/bpg-proxmox-0-112-shared-nfs-storage-and-download-file) · [Proxmox VE 9: an NFS storage whose server stops answering](/docs/reference/external/proxmox-ve-9-nfs-storage-with-an-unresponsive-server)
 
@@ -388,9 +388,11 @@ block where #763 read it. The measurements:
 | Recovery | no restart of any Proxmox service needed |
 | Versions | `pve-manager` 9.3.1, `libpve-storage-perl` 9.1.26, `qemu-server` 9.2.24 |
 
-Candidates, none applied:
+**Decided by the operator on 2026-12-29 (#788): (a).** The production configuration stays as it is. The known limit: while
+the NAS stalls, the nodes that mount `media` show unknown and recover by themselves. The report of (c) may be prepared;
+sending it needs a separate approval. The candidates that were weighed, none applied:
 
-- **(a) Keep `hard` and the options as they are** (recommended now). A stalled NAS greys the nodes for as long as
+- **(a) Keep `hard` and the options as they are** (chosen). A stalled NAS greys the nodes for as long as
   it stalls and they recover without intervention; an unreachable NAS is already handled by Proxmox's check.
 - **(b) `soft` with a bounded timeout, on `media` only**: what waits fails instead (a stat, an installation, an ISO
   start). Only by a separate operator decision after its own test on `media-test`; the integrity row of the table
