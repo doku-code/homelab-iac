@@ -6,7 +6,7 @@ type: architecture
 status: current
 importance: 4
 created: 2026-12-04
-updated: 2026-12-22
+updated: 2026-12-23
 tags: [architecture, data-services, postgresql, garage, valkey, redis, rabbitmq, minio]
 component: data-services
 topics: [postgresql, s3, cache, broker, bundled-database, backup]
@@ -181,7 +181,7 @@ qBittorrent (configuration files on `fast-pool/apps/qbit-vpn`), cert-manager, Al
 
 ### Repository leftovers
 
-- `services/monitoring/compose.yml` (deleted VM 208) holds no data service in the ADR-023 sense; it stays out of scope.
+- None since #826 (2026-12-23), which removed `services/monitoring/compose.yml` with the deleted VM 208's playbooks.
 
 ## Key flows
 

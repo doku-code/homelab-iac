@@ -13,6 +13,7 @@ import os
 import re
 import shutil
 import subprocess
+import tempfile
 from pathlib import Path
 
 import yaml
@@ -204,7 +205,7 @@ def repository_config():
     (pattern,) = config["kubernetes"]["managerFilePatterns"]
     manifests = re.compile(pattern.strip("/"))
     assert manifests.search("services/renovate/cronjob.yaml") and manifests.search("services/homepage/deployment.yaml")
-    assert not manifests.search("services/monitoring/compose.yml"), "Compose files belong to docker-compose"
+    assert not manifests.search("services/example/compose.yml"), "Compose files belong to docker-compose"
     (owned,) = [r for r in config["packageRules"] if r.get("matchManagers") == ["kubernetes"]]
     assert owned["enabled"] is False and set(owned["matchFileNames"]) == {"services/argocd/apps/**", "**/values.yaml"}, \
         "Argo CD applications and Helm values belong to the argocd and helm-values managers"
@@ -247,27 +248,51 @@ def repository_config():
     # are written: any playbook or role that names the service's directory (a directory copy, a `{{ item }}` loop, the
     # file itself), and any Makefile or *.mk recipe line that names the Compose file. A Compose file is in the rule
     # exactly when every playbook that deploys it targets a host group of a deleted guest and no recipe uses it.
-    (gone,) = [r for r in disabled if r.get("description", "").startswith("Compose files of deleted guests")]
+    gones = [r for r in disabled if r.get("description", "").startswith("Compose files of deleted guests")]
     # The host groups of the guests deleted from the old host on 2026-11-21 (monitoring VM 208, Windmill CT210; the
     # handoff records it). A fact of this test, not read from the handoff's prose.
     deleted_groups = {"monitoring", "windmill"}
     assert hosts_of({"hosts": ["monitoring", "windmill"]}) == deleted_groups == hosts_of({"hosts": "monitoring:windmill"})
-    recipes = [line for path in [ROOT / "Makefile", *sorted(ROOT.glob("services/*/*.mk"))]
-               for line in path.read_text().splitlines() if not line.lstrip().startswith("#")]
-    undeployed = []
-    for compose in sorted(ROOT.glob("services/*/compose.yml")):
-        relative, directory = compose.relative_to(ROOT).as_posix(), f"services/{compose.parent.name}/"
-        playbooks = [p for p in sorted(ROOT.glob("ansible/**/*.yml")) if directory in p.read_text()]
-        groups = set()
-        for playbook in playbooks:
-            plays = yaml.safe_load(playbook.read_text())
-            assert isinstance(plays, list) and all("hosts" in play for play in plays), \
-                f"{playbook.relative_to(ROOT)} names {directory} and is not a playbook: follow it to its playbook"
-            groups |= {group for play in plays for group in hosts_of(play)}
-        if not any(relative in line for line in recipes) and groups <= deleted_groups:
-            undeployed.append(relative)
-    assert gone["matchFileNames"] == undeployed and set(gone) == {"description", "matchFileNames", "enabled"}, undeployed
-    assert undeployed, "the deployers of services/monitoring and services/windmill were found"
+
+    def undeployed_compose(root):
+        recipes = [line for path in [root / "Makefile", *sorted(root.glob("services/*/*.mk"))] if path.exists()
+                   for line in path.read_text().splitlines() if not line.lstrip().startswith("#")]
+        found = []
+        for compose in sorted(root.glob("services/*/compose.yml")):
+            relative, directory = compose.relative_to(root).as_posix(), f"services/{compose.parent.name}/"
+            playbooks = [p for p in sorted(root.glob("ansible/**/*.yml")) if directory in p.read_text()]
+            groups = set()
+            for playbook in playbooks:
+                plays = yaml.safe_load(playbook.read_text())
+                assert isinstance(plays, list) and all("hosts" in play for play in plays), \
+                    f"{playbook.relative_to(root)} names {directory} and is not a playbook: follow it to its playbook"
+                groups |= {group for play in plays for group in hosts_of(play)}
+            if not any(relative in line for line in recipes) and groups <= deleted_groups:
+                found.append(relative)
+        return found
+
+    # canary (#826 review): with no such file left in the repository, the detection must still find one in a fixture,
+    # so a detection that finds nothing cannot pass silently; a Compose file with a live deployer is not found
+    with tempfile.TemporaryDirectory(prefix="renovate-test-") as directory:
+        fixture = Path(directory)
+        for name, group in (("gone", "monitoring"), ("live", "k3s_cluster")):
+            (fixture / "services" / name).mkdir(parents=True)
+            (fixture / "services" / name / "compose.yml").write_text("services: {}\n")
+            (fixture / "ansible/playbooks").mkdir(parents=True, exist_ok=True)
+            (fixture / "ansible/playbooks" / f"deploy-{name}.yml").write_text(
+                f"- hosts: {group}\n  tasks:\n    - copy: {{src: services/{name}/, dest: /opt/{name}/}}\n")
+        (fixture / "services/recipe").mkdir()
+        (fixture / "services/recipe/compose.yml").write_text("services: {}\n")
+        (fixture / "Makefile").write_text("recipe:\n\tdocker compose -f services/recipe/compose.yml up -d\n")
+        assert undeployed_compose(fixture) == ["services/gone/compose.yml"], undeployed_compose(fixture)
+    undeployed = undeployed_compose(ROOT)
+    # services/monitoring (VM 208) was the last such file, retired with its playbooks by #826: the rule exists exactly
+    # while a Compose file is left that nothing deploys.
+    if undeployed:
+        (gone,) = gones
+        assert gone["matchFileNames"] == undeployed and set(gone) == {"description", "matchFileNames", "enabled"}, undeployed
+    else:
+        assert not gones, "a rule for Compose files of deleted guests, but none is left: remove the rule"
 
     # Ansible pins: every annotation is read by the regex manager, with the variable right below it.
     (manager,) = [m for m in config["customManagers"] if any("ansible" in p for p in m["managerFilePatterns"])]

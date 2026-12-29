@@ -79,6 +79,26 @@ cluster-wide changes, broad restarts, irreversible migrations of stateful servic
 Planning, validation, syntax checks and read-only inspection are allowed. Delegated workers have no authorization
 beyond their clone.
 
+**Autonomy policy (operator, 2026-12-29; within this program, for the lead session).** It widens no technical control: every
+repository's review, security, validation and merge requirements hold, and so do the approval variables and permission checks.
+
+- Without asking: correct factual documentation errors and maintain documentation with approved changes; ordinary bug
+  fixes with regression tests; behaviour-preserving refactoring; non-disruptive read-only checks and deployment
+  verification; close completed, duplicate or superseded work packages, each with its own recorded evidence; remove a
+  validation check whose only subject the same independently reviewed change removes; apply configuration corrections
+  shown to expand no privilege and remove no active safeguard; manage the established disposable environments within
+  their limits and ownership rules; run reviewed candidates there before merge (#988: independent review first, the
+  candidate pinned to the reviewed commit, no worker-controlled code with the lead's privileges, disposable
+  destinations, production sources read-only, bounded run and cleanup, evidence on the work package, the merge gate
+  unchanged); coordinate the repository workers through OpenProject.
+- Always asked first, besides everything the first paragraph reserves: production interruptions outside an approved scope; reboots; resizing or migrating a host or
+  guest; new permanent infrastructure; new credentials or privileges; rotating a secret; firewall or authentication
+  boundaries; publishing or disclosing private material; destructive data operations; deleting personal files or
+  persistent recovery copies; accepting an architecture decision; spending; disruptive firmware or hardware tests.
+- The operator's silence approves nothing. No recurring maintenance window exists.
+- Public fixtures never carry the NAS's real directories, dataset names, permissions or hardware identifiers: synthetic
+  ones with the same behaviour (#988).
+
 In OpenProject, a decision by the operator counts only when its author id, read from the activity, is one of
 `operator_user_ids` (`services/openproject/structure.yaml`), it is on the decision work package that asked for that
 specific operation, and the operation's own approval boundary (Claude Code's permission decision, a Make target's
@@ -205,7 +225,6 @@ This project uses the agent harness (v0.1.0). Keep context small: read what the 
 - `terraform fmt -check -recursive terraform` — terraform-fmt
 - `(d="$(mktemp -d)"; trap 'rm -rf "$d"' EXIT; for r in terraform/stacks/pve-lab-workstations terraform/stacks/deb13-monitoring terraform/stacks/pve-compute-forgejo-runner-migration terraform/stacks/pve-compute-forgejo-runner terraform/stacks/pve-core-garage terraform/stacks/pve-core-tfstate terraform/stacks/pve-core-windmill terraform/stacks/pve-tailscale-routers terraform/stacks/pve-lab-controller terraform/stacks/pve-lab-k3s terraform/examples/cloud-image-vm; do n="$d/$(basename "$r")"; TF_DATA_DIR="$n" terraform -chdir="$r" init -backend=false -input=false -lockfile=readonly >/dev/null && TF_DATA_DIR="$n" terraform -chdir="$r" validate >/dev/null || { echo "FAIL $r"; exit 1; }; done)` — terraform-validate
 - `for p in ansible/playbooks/*.yml; do .venv/bin/ansible-playbook --syntax-check -i ansible/inventories/homelab.yml "$p" >/dev/null || exit 1; done` — ansible-syntax
-- `docker-compose -f services/monitoring/compose.yml config --quiet` — compose-config
 - `for t in windmill runner-connections tailscale-routers vm-profiles stage-a stage-a-inputs k3s-bootstrap flux-demo homepage service-integration doku-packages data-services truenas-storage truenas-vms resolver openproject openproject-structure openproject-admin openproject-text openproject-export openproject-lead log-redaction pfsense-filterlog windmill-netbox netbox-equivalence shared-clients local-state http-json truenas-session ci-collector tempdirs lead-cleanup worker-preflight workstation-agent os-patching versions access run-preflight vulnerability-lookup; do .venv/bin/python "tests/$t.py" || exit 1; done` — offline-tests
 
 ### Project profile: Infrastructure project

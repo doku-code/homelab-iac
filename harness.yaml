@@ -178,11 +178,6 @@ verification:
       "$p" >/dev/null || exit 1; done
     detected: false
     verified: true
-  - name: compose-config
-    run: docker-compose -f services/monitoring/compose.yml config --quiet
-    detected: false
-    verified: true
-    description: Static Compose validation with synthetic inputs; starts nothing
   - name: offline-tests
     run: for t in windmill runner-connections tailscale-routers vm-profiles stage-a stage-a-inputs
       k3s-bootstrap flux-demo homepage service-integration doku-packages data-services truenas-storage truenas-vms

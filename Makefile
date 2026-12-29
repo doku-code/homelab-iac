@@ -114,8 +114,7 @@ endef
 	runner-migration-plan \
 	runner-migration-apply \
 	runner-migration-bootstrap \
-	runner-migration-configure \
-	deploy-monitoring
+	runner-migration-configure
 
 .PHONY: help install-hooks
 help:
@@ -567,18 +566,6 @@ workstations-verify:
 	$(ANSIBLE) $(WS_PLAYBOOK) --check --diff
 
 
-# ─────────────────────────────────────────────
-# Monitoring
-# ─────────────────────────────────────────────
-
-deploy-monitoring:
-	@if [ ! -x "$(ANSIBLE)" ]; then $(MAKE) setup-controller; fi
-	@read -r -p "Infisical Client ID: " cid; \
-	read -r -s -p "Infisical Client Secret: " secret; echo; \
-	INFISICAL_UNIVERSAL_AUTH_CLIENT_ID="$$cid" \
-	INFISICAL_UNIVERSAL_AUTH_CLIENT_SECRET="$$secret" \
-	$(ANSIBLE) ansible/playbooks/deploy-monitoring.yml
-
 include services/windmill/targets.mk
 
 # ─────────────────────────────────────────────
@@ -826,7 +813,7 @@ deploy-runner-apply:
 #   scripts/secrets.py run /deploy-runner -- make deploy-runner-configure DEPLOY_RUNNER_CONFIGURE_APPROVED=yes
 deploy-runner-configure:
 	@test "$(DEPLOY_RUNNER_CONFIGURE_APPROVED)" = yes || (echo "Approve configuration of deploy-runner-01 with DEPLOY_RUNNER_CONFIGURE_APPROVED=yes" >&2; exit 1)
-	@for v in FORGEJO_RUNNER_UUID FORGEJO_RUNNER_TOKEN DEPLOY_PROXMOX_VE_API_TOKEN; do test -n "$${!v:-}" || { echo "Set $$v in the environment (Infisical /deploy-runner)" >&2; exit 1; }; done
+	@for v in FORGEJO_RUNNER_UUID FORGEJO_RUNNER_TOKEN DEPLOY_PROXMOX_VE_API_TOKEN; do test -n "$${!v:-}" || { echo "Set $$v in the environment (store path /deploy-runner)" >&2; exit 1; }; done
 	@if [ ! -x "$(ANSIBLE)" ]; then $(MAKE) setup-controller; fi
 	@$(COLLECTIONS_STEP) # the verified doku.infra release, reinstalled from its checked file
 	@set -euo pipefail; umask 077; inventory="$(CURDIR)/.local/deploy-runner-inventory.json"; mkdir -p "$(CURDIR)/.local"; \
@@ -1485,7 +1472,7 @@ k3s-cluster-hostkeys:
 # server must take at the same moment (the pod network), on servers the operator stopped and then reboots.
 k3s-cluster-configure:
 	@test "$(K3S_CLUSTER_CONFIGURE_APPROVED)" = yes || (echo "Approve configuration of the k3s nodes with K3S_CLUSTER_CONFIGURE_APPROVED=yes" >&2; exit 1)
-	@test -n "$${K3S_TOKEN:-}" || { echo "Set K3S_TOKEN in the environment (Infisical dev:/k3s)" >&2; exit 1; }
+	@test -n "$${K3S_TOKEN:-}" || { echo "Set K3S_TOKEN in the environment (store path /k3s)" >&2; exit 1; }
 	@if [ ! -x "$(ANSIBLE)" ]; then $(MAKE) setup-controller; fi
 	@$(COLLECTIONS_STEP) # the verified doku.infra release, reinstalled from its checked file
 	@set -euo pipefail; umask 077; inventory="$(CURDIR)/.local/k3s-inventory.json"; mkdir -p "$(CURDIR)/.local"; \

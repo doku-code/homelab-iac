@@ -325,9 +325,9 @@ Done in TASK-132 (changes no host): the inventory, this page, the report, the te
      `start-k3s-lab.yml` (`stage-a-start`, approval variable) now refuses, since its node is in no `proxmox` group.
    - `runner-bootstrap.yml`: VMID 300 through `pve-infra` (192.168.0.12) as root with `pct_remote`, which
      `make runner-bootstrap-access` (no approval variable) used. No current root defines VMID 300.
-   Still listing a host: `homelab.yml`'s `monitoring` group, `deb13-monitoring` at 192.168.0.28 (deleted
-   2026-11-21), used by `make deploy-monitoring`. That target asks for Infisical credentials interactively and no
-   current root assigns .28. Smallest correction: the same, once TASK-075 retires the monitoring Compose files.
+   Resolved by #826 (2026-12-23): `homelab.yml`'s `monitoring` group (`deb13-monitoring` at 192.168.0.28, deleted
+   2026-11-21), `make deploy-monitoring`, the deploy, bootstrap and destroy playbooks and the Compose files of
+   `services/monitoring` are removed.
 8. **Appliances report nothing**: TrueNAS's available system update is not exported (its exporter reports the
    version and apps' upgrades only), pfSense, the switch, the access point and Home Assistant OS report no version or
    pending update to the repository. Smallest correction: a `truenas_update_available` gauge in

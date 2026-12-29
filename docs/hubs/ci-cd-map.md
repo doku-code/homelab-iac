@@ -76,7 +76,6 @@ The verification commands of [`harness.yaml`](../../harness.yaml): all offline, 
 | `netbox-check` | Renders the pinned NetBox chart and runs the inventory reconciliation against an in-memory NetBox (workstation only; needs helm and the chart download) |
 | `headlamp-check` | Renders the pinned Headlamp chart and checks access rules (workstation only; needs helm and the chart download) |
 | `ansible-syntax` |  |
-| `compose-config` | Static Compose validation with synthetic inputs; starts nothing |
 | `offline-tests` | Offline test scripts run by CI (mocked providers, synthetic fixtures; flux/homepage need kubectl) |
 <!-- map:checks:end -->
 
