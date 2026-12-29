@@ -213,12 +213,12 @@ kubectl get etcdsnapshotfiles                           # what k3s records: node
 
 | Item | Value |
 |---|---|
-| Bucket | `k3s-etcd-snapshots` (`services/garage/buckets.yaml`), folder `doku-lab` (the cluster), no CORS, no quota (below) |
+| Bucket | `k3s-etcd-snapshots`, folder `doku-lab` (the cluster), no CORS, no quota (below). **Not declared yet** in `services/garage/buckets.yaml`: a new bucket and key are the operator's decision work package (rollout, step 1) |
 | Key | `k3s-etcd-snapshots`, **read and write on this bucket only**, never owner. Write includes delete, which k3s needs to prune the bucket. Garage's grants are per bucket: the key reaches no other bucket |
-| Credentials | `/k3s`, as `K3S_ETCD_SNAPSHOTS_ACCESS_KEY_ID` and `K3S_ETCD_SNAPSHOTS_SECRET_ACCESS_KEY`, written by `make garage-buckets-apply`. `/k3s` is a bootstrap path of the recovery bundle (ADR-004), beside the cluster token, so a restore never needs Phase. On the servers the key sits in `/etc/rancher/k3s/config.yaml` (root, 0600), which already holds the cluster token |
+| Credentials | `/k3s`, as `K3S_ETCD_SNAPSHOTS_ACCESS_KEY_ID` and `K3S_ETCD_SNAPSHOTS_SECRET_ACCESS_KEY`, written by `make garage-buckets-apply` once declared. `/k3s` is a bootstrap path of the recovery bundle (ADR-004), beside the cluster token, so a restore never needs Phase. On the servers the key sits in `/etc/rancher/k3s/config.yaml` (root, 0600), which already holds the cluster token |
 | Client settings | endpoint `s3.doku-lab.net` (HTTPS through the edge pair, LAN only), path style, region `garage` ([client settings](../guides/garage.md#client-settings)) |
 | Schedule | k3s's own, unchanged: every 12 hours on each server. Each snapshot is kept locally (five per server) **and** uploaded |
-| Retention in the bucket | `k3s_etcd_s3_retention: 42`, for the whole cluster (every server prunes the same folder): 3 servers × 2 a day × 7 days. About 1.3 GiB at 30 MiB a snapshot |
+| Retention in the bucket | `k3s_etcd_s3_retention: 42`, for the whole cluster: k3s v1.35.8 prunes `doku-lab/etcd-snapshot*`, the objects of every server together (read in its source), so 3 servers × 2 a day × 7 days. About 1.3 GiB at 30 MiB a snapshot. Were it per server, 126 objects and 3.8 GiB: step 7 of the rollout counts them |
 | Switch | `k3s_etcd_s3` in `ansible/roles/k3s/defaults/main.yml`, **false**. Off, the configuration file renders byte for byte as before (`tests/k3s-cluster.py`) |
 
 **No quota.** The quotas already add up to the bound `tests/garage.py` allows (80 of 120 GiB,
@@ -237,8 +237,9 @@ The snapshots add about 180 MiB a day (six of 30 MiB) and keep each for 7 days. 
 (35 + 7) × 180 MiB ≈ 7.5 GiB in the 25 GiB of `backup-pool/backups/garage`, before any compression by Garage, and
 PostgreSQL's repository already takes most of that quota. Before the rollout the lead reads the replica's use (TrueNAS,
 the dataset's used space; `TrueNASQuotaFilling` warns at 80 %). If 7.5 GiB more does not fit, choose one: raise the
-quota (a decision), or upload from one server only (the switch set per host in the inventory). One server uploads
-about a third as much; the other two servers' snapshots stay local.
+quota (a decision), or keep fewer (`k3s_etcd_s3_retention`). Retention per server instead of per cluster would mean
+about 10 GiB. `fast-pool/garage` keeps the same churn in its own snapshots. The quota is shared: filling it stops the
+replication of every bucket, PostgreSQL's repository included.
 
 ### What changes, and what restarts
 
@@ -247,7 +248,7 @@ about a third as much; the other two servers' snapshots stay local.
 | Merging this change | nothing (the switch is off) | none |
 | `make garage-buckets-apply` (bucket, key, grant, the key to `/k3s`) | nothing | none |
 | `make k3s-etcd-snapshot-s3-check` | one on-demand snapshot on one server, uploaded; no file written | none |
-| `k3s_etcd_s3: true` and `make k3s-cluster-configure` | `/etc/rancher/k3s/config.yaml` gains nine `etcd-s3` lines | **every server, one at a time** (the role's handler; `configure-k3s.yml` runs `serial: 1` and waits for `/readyz` and the node Ready before the next) |
+| `k3s_etcd_s3: true` and `make k3s-cluster-configure` with `K3S_ETCD_S3_SWITCH_APPROVED=yes` | `/etc/rancher/k3s/config.yaml` gains nine `etcd-s3` lines | **every server, one at a time** (the role's handler; `configure-k3s.yml` runs `serial: 1` and waits for `/readyz` and the node Ready before the next) |
 | kube-state-metrics with `kube-state-metrics-etcd-snapshots.yaml` | nothing (the monitoring namespace) | kube-state-metrics once (Argo CD) |
 
 ### Check without a restart
@@ -257,20 +258,21 @@ scripts/secrets.py run /k3s -- make k3s-etcd-snapshot-s3-check K3S_ETCD_S3_CHECK
 ```
 
 The playbook (`ansible/playbooks/k3s-etcd-snapshot-s3-check.yml`) runs on the one server named and refuses more. It
-runs `k3s etcd-snapshot save --name s3-check` with the S3 options on the command line. The key reaches k3s only
-through its environment, with `no_log`: `AWS_ACCESS_KEY_ID` and `AWS_SECRET_ACCESS_KEY`, which k3s reads for its key
-options. Then the same server's `k3s etcd-snapshot ls` with the S3 options must list
+runs `k3s etcd-snapshot save --name s3-check` with the S3 options on the command line. The key goes to a
+fixed shell line on standard input, with `no_log`; that line exports `AWS_ACCESS_KEY_ID` and `AWS_SECRET_ACCESS_KEY`,
+which k3s reads for its key options, and starts k3s. No command line or sudo log line holds it. Then the same server's `k3s etcd-snapshot ls` with the S3 options must list
 `s3://k3s-etcd-snapshots/doku-lab/s3-check-<server>-<time>`. That listing is the proof of arrival. k3s v1.35.8 does not
 restrict on-demand snapshot options (`etcd-snapshot-restrictions` exists only from v1.35.10), so the check works
-before any configuration change. Its snapshot stays on the server and in the bucket, because k3s prunes only scheduled
-snapshots: delete both by hand when no longer needed (`k3s etcd-snapshot delete` with the same options). Each run
-costs about 30 MiB on each side.
+before any configuration change. Its snapshot stays on the server and in the bucket, apart from the
+scheduled ones: the same command keeps the newest five `s3-check` snapshots, and the last ones are deleted by hand when
+no longer needed (`k3s etcd-snapshot delete` with the same options). Each run costs about 30 MiB on each side.
 
 ### Alerting (declared, inactive)
 
 k3s records every snapshot, local or uploaded, as an `ETCDSnapshotFile` (cluster-scoped, `k3s.cattle.io/v1`, with no
 credential in it). `services/observability/kube-state-metrics-etcd-snapshots.yaml` makes kube-state-metrics export
-each one's creation time and error time, labelled by node, snapshot and bucket. That file is **held**: it is not yet
+each one's creation time and error time, labelled by node, snapshot and bucket. The rules take the server from the
+snapshot's name, because k3s records an upload under the node `s3` when the object lacks its node metadata. That file is **held**: it is not yet
 in the `valueFiles` of `services/argocd/apps/monitoring.yaml`. The rules (`services/observability/alerts.yml`, group
 `k3s-etcd-snapshots`) count only the scheduled snapshots and stay silent without series:
 
@@ -286,22 +288,38 @@ does not count, so verify the rules on the first scheduled upload.
 
 ### Rollout (maintenance window, the lead)
 
-1. Check the room on `backup-pool` (above). Then `make garage-buckets-plan` shows one key, one bucket and one grant to
-   create, and `make garage-buckets-apply GARAGE_APPLY_APPROVED=yes` writes the key to `/k3s`. Apply soon after the
-   merge: `make garage-restore-exercise` fails on a declared bucket that the restored node lacks.
+1. Check the room on `backup-pool` (above). Then the operator approves the new bucket and key on a decision work package.
+   Only then declare them in `services/garage/buckets.yaml`, in a reviewed commit:
+
+   ```yaml
+   # keys:
+   k3s-etcd-snapshots: {store: /k3s}
+   # buckets:
+   k3s-etcd-snapshots:
+     grants:
+       k3s-etcd-snapshots: [read, write]
+   ```
+
+   `make garage-buckets-plan` shows one key, one bucket and one grant to create, and `make garage-buckets-apply
+   GARAGE_APPLY_APPROVED=yes` writes the key to `/k3s`. Apply soon after the merge: `make garage-restore-exercise` fails
+   on a declared bucket that the restored node lacks.
 2. `/k3s` changed: refresh the recovery bundle and its copy outside the homelab (ADR-004).
 3. Run `make k3s-etcd-snapshot-s3-check` (above) on one server. When the arrival is listed, the bucket, the key and
    the endpoint work. Nothing has restarted so far.
 4. Switch on: `k3s_etcd_s3: true` in a reviewed commit. Then run `make k3s-cluster-configure
-   K3S_CLUSTER_CONFIGURE_APPROVED=yes` with `K3S_TOKEN` and the two keys from `/k3s` in the environment. Each server
+   K3S_CLUSTER_CONFIGURE_APPROVED=yes K3S_ETCD_S3_SWITCH_APPROVED=yes` with `K3S_TOKEN` and the two keys from `/k3s` in the environment. Each server
    restarts in turn, and the play waits for its `/readyz` and Ready before the next. The role refuses to run when the
-   switch is on and a key is missing.
+   switch is on and a key is missing, and refuses to turn the switch on or off without that second approval: the restart
+   needs the operator's maintenance window.
 5. Monitoring: add `kube-state-metrics-etcd-snapshots.yaml` after `kube-state-metrics.yaml` in the `valueFiles`.
 6. After the next scheduled run (00:00 or 12:00 UTC), use the observation commands above:
    `kubectl get etcdsnapshotfiles` shows three `s3://` entries from that time, and the rules see the series.
+7. After eight days, count: `kubectl get etcdsnapshotfiles -l etcd.k3s.cattle.io/snapshot-storage-node=s3 --no-headers |
+   grep -c etcd-snapshot-` gives 42. A growing number means the retention does not work as read: lower it.
 
 **Rollback.** Before step 4 nothing on the servers has changed: leave the bucket, or empty it. After step 4, commit
-`k3s_etcd_s3: false` and run `make k3s-cluster-configure` again (the same rolling restart). The local snapshots never
+`k3s_etcd_s3: false` and run `make k3s-cluster-configure` again with `K3S_ETCD_S3_SWITCH_APPROVED=yes` (the same rolling
+restart). The local snapshots never
 stopped. The bucket keeps its objects until someone deletes them, by hand or through Garage. The `ETCDSnapshotFile`
 records of the uploaded snapshots disappear too, because with S3 off k3s reconciles only the local ones. Remove the
 values file from the `valueFiles` and the group `k3s-etcd-snapshots` from the rules in the same change; otherwise
