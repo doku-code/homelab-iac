@@ -106,8 +106,8 @@ def check_slice():
         result = helper("list")
         assert result.returncode == 0 and result.stdout.strip() == "[]", result
         assert log.read_text().splitlines() == [
-            "-n systemd-run --quiet --scope --expand-environment=no --slice=dokulab-workers.slice -- sudo -n -u claude-worker -H bash -lc claude agents --json --all",
-            "systemd-run --quiet --scope --expand-environment=no --slice=dokulab-workers.slice -- sudo -n -u claude-worker -H bash -lc claude agents --json --all",
+            "-n systemd-run --quiet --scope --expand-environment=no --slice=dokulab-workers.slice -p OOMPolicy=continue -p MemoryMax=5G -- sudo -n -u claude-worker -H bash -lc claude agents --json --all",
+            "systemd-run --quiet --scope --expand-environment=no --slice=dokulab-workers.slice -p OOMPolicy=continue -p MemoryMax=5G -- sudo -n -u claude-worker -H bash -lc claude agents --json --all",
             "-n -u claude-worker -H bash -lc claude agents --json --all"], log.read_text()
         (tmp / "missing").touch()
         log.write_text("")
@@ -132,6 +132,13 @@ def check_slice():
     assert 'if in_workers_slice "$cgroup"; then' in probe and "a worker command runs outside $SLICE" in probe
     assert "check_sessions || fails=$((fails + 1))" in probe
     assert helper.count('"${in_slice[@]}" sudo -n -u "$WORKER" -H') == 3, "as_worker, as_worker_t and worker_git, nothing else"
+    # #1066: a kill in a worker's scope (a browser first: dokulab-browser raises its processes' scores) leaves the
+    # scope and its session running; the scope's hard limit lies above the slice's MemoryHigh on agent-compute-01.
+    playbook = (ROOT / "ansible/playbooks/configure-agent-compute.yml").read_text()
+    high = re.search(r"^    agent_worker_slice_memory_high: (\d+)G$", playbook, re.M)
+    scope_max = re.search(r"^SCOPE_MEMORY_MAX=(\d+)G$", helper, re.M)
+    assert high and scope_max and int(scope_max.group(1)) > int(high.group(1)), (high, scope_max)
+    assert '-p OOMPolicy=continue -p MemoryMax="$SCOPE_MEMORY_MAX" --)' in helper
     assert len(re.findall(r"(?<![\w-])sudo -n -u \"\$WORKER\"", helper)) == 3, "no other way to act as the worker"
 
 

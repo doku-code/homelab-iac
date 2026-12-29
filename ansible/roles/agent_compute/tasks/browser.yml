@@ -85,3 +85,31 @@
     owner: root
     group: root
     mode: "0755"
+
+# ── The agents' browsers (#1066) ────────────────────────────────────────────────────────────────────────────────────
+# dokulab-browser (each account runs it as itself; no right is added), its configuration, and the user slice an
+# account with a user manager runs its browsers in. Nothing here starts a browser.
+- name: Install dokulab-browser
+  ansible.builtin.copy:
+    src: dokulab-browser.py
+    dest: "{{ agent_compute_browser_wrapper }}"
+    owner: root
+    group: root
+    mode: "0755"
+
+- name: Write the browsers' configuration (paths, limits; read by dokulab-browser)
+  ansible.builtin.template:
+    src: dokulab-browser.json.j2
+    dest: /etc/dokulab/browser.json
+    owner: root
+    group: root
+    mode: "0644"
+
+# For every user manager (only the lead's account has one): read when a user manager first starts a unit in it.
+- name: Install the browsers' user slice
+  ansible.builtin.template:
+    src: dokulabbrowsers.slice.j2
+    dest: "/etc/systemd/user/{{ agent_compute_browser_slice }}"
+    owner: root
+    group: root
+    mode: "0644"

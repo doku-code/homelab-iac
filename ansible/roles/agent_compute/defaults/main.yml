@@ -110,8 +110,39 @@ agent_compute_browser_cache: /opt/playwright-browsers
 agent_compute_browser_command: /usr/local/bin/dokulab-playwright-mcp
 # Minutes without a browser call after which the server closes its browser (the upstream default is an hour).
 agent_compute_browser_idle_minutes: 10
-# What Chromium links against on Ubuntu Server (the release's own list for Chromium, without the X server and Xvfb that
-# only a headed browser needs).
+
+# The agents' browsers (#1066, docs/guides/agent-compute.md "Browser"): dokulab-browser, run by each account as itself
+# (no right added). Its runs raise every browser process's oom_score_adj to 800, so the kernel ends a browser before an
+# agent; the worker's scopes continue after such a kill (OOMPolicy=continue, scripts/agent-worker.sh). Rollback: false
+# renders agent_compute_browser_command as before #1066 (the server straight, no profile, no headed mode, no scores);
+# dokulab-browser stays installed and unused.
+agent_compute_browser_scoped: true
+agent_compute_browser_wrapper: /usr/local/bin/dokulab-browser
+# Browsers of one account at once (one per profile besides): each is about 0.3 to 0.8 GiB with a page or two.
+agent_compute_browser_per_account: 3
+# An account with a user manager (the lead's) runs each browser in a user scope of this slice (systemd-run --user):
+# every browser of the account together within the slice's limits, each within its scope's, OOMPolicy=stop on the
+# scope (a kill ends that browser only). The VM has 7.9 GiB; one Chromium with a heavy page measured about 0.8 GiB.
+agent_compute_browser_slice: dokulabbrowsers.slice
+agent_compute_browser_slice_limits:
+  CPUWeight: 20
+  MemoryHigh: 2G
+  MemoryMax: 2560M
+  TasksMax: 2048
+agent_compute_browser_scope_limits:
+  MemoryHigh: 1G
+  MemoryMax: 1280M
+  MemorySwapMax: 512M
+  TasksMax: 512
+# Headed mode: Xvfb's screen; a person's sign-in: x11vnc on a loopback port of this range, open at most this long.
+agent_compute_browser_screen: 1280x900x24
+agent_compute_browser_vnc_ports: [5990, 5999]
+agent_compute_browser_signin_minutes: {default: 15, max: 60}
+# The account the person's `ssh -L` signs in as (the operator's SSH key is the lead's, keys/).
+agent_compute_browser_ssh_target: "{{ agent_layout.accounts.lead }}@{{ inventory_hostname }}"
+
+# What Chromium links against on Ubuntu Server (the release's own list for Chromium), and for a headed browser and a
+# person's sign-in the virtual X server, its cookie tool and the VNC server (Ubuntu's archive).
 agent_compute_browser_apt:
   - fonts-freefont-ttf
   - fonts-liberation
@@ -137,6 +168,9 @@ agent_compute_browser_apt:
   - libxfixes3
   - libxkbcommon0
   - libxrandr2
+  - x11vnc
+  - xauth
+  - xvfb
 
 # mise apt repository, the same pinned key as the admin_workstation role (a key rotation fails explicitly).
 agent_compute_mise_signing_url: https://mise.jdx.dev/gpg-key.pub

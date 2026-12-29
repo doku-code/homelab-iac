@@ -303,7 +303,9 @@ def test_playbook_and_role():
             assert word not in text, f"the browser keeps its sandbox, opens no port and shares no profile ({word})"
     apparmor = (ROLE / "templates/apparmor-playwright-chromium.j2").read_text()
     assert "userns," in apparmor and "{{ agent_compute_browser_cache }}/chromium" in apparmor
-    for package_name in ("xvfb", "ubuntu-desktop-minimal", "chromium-browser", "x11vnc", "novnc"):
+    # Headed mode and a person's sign-in (#1066) bring Xvfb and x11vnc (tests/agent-browser.py); never a desktop, a
+    # second Chromium or a web VNC client.
+    for package_name in ("ubuntu-desktop-minimal", "chromium-browser", "novnc"):
         assert package_name not in defaults["agent_compute_browser_apt"] + defaults["agent_compute_apt"], package_name
     assert [t["ansible.builtin.include_role"]["tasks_from"] for t in play["post_tasks"]] == \
         ["worker_layout.yml", "shared_tool_copies.yml", "browser_clients.yml"]

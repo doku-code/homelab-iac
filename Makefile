@@ -1152,6 +1152,7 @@ agent-compute-check:
 	TF_DATA_DIR="$$d" $(TOFU) -chdir=$(AGENT_COMPUTE_DIR) test -no-color | tail -n 1
 	$(ANSIBLE) ansible/playbooks/configure-agent-compute.yml --syntax-check -i ansible/inventories/homelab.yml
 	$(VENV)/bin/python tests/agent-compute.py
+	$(VENV)/bin/python tests/agent-browser.py
 
 agent-compute-plan:
 	@test "$(AGENT_COMPUTE_ALLOCATION_REVIEWED)" = yes || (echo "Confirm the allocation (VM 300, 192.168.0.30, reserved in NetBox), then set AGENT_COMPUTE_ALLOCATION_REVIEWED=yes" >&2; exit 1)

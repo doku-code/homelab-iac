@@ -3,6 +3,12 @@
 # starts for itself (MCP over stdin and stdout: it opens no port). Root-owned code and browser; the session's own
 # account runs them. Files it writes (screenshots, traces) go to that account's scratch folder, never into a checkout.
 set -eu
+{% if agent_compute_browser_scoped %}
+# #1066: ephemeral (the profile in memory, as before), through dokulab-browser: the browser's processes are what the
+# kernel ends first, they end with the session (docs/guides/agent-compute.md "Browser"). A project's persistent
+# profile: dokulab-browser mcp --profile NAME.
+exec /usr/bin/python3 -I {{ agent_compute_browser_wrapper }} mcp
+{% else %}
 out="{{ agent_layout.scratch }}/$(id -un)/claude-$(id -u)/playwright-mcp"
 # Without the account's scratch folder: a fresh private folder, never a name another account could have prepared.
 mkdir -p "$out" 2>/dev/null || out=$(mktemp -d "${TMPDIR:-/tmp}/playwright-mcp.XXXXXXXX")
@@ -10,3 +16,4 @@ export PLAYWRIGHT_BROWSERS_PATH={{ agent_compute_browser_cache }}
 exec {{ agent_compute_system_mise_dir }}/installs/node/{{ agent_compute_system_tools.node }}/bin/node \
   {{ agent_compute_browser_root }}/node_modules/@playwright/mcp/cli.js \
   --config /etc/dokulab/playwright-mcp.json --output-dir "$out" "$@"
+{% endif %}
