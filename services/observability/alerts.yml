@@ -1204,6 +1204,24 @@ groups:
         for: 1m
         labels: {severity: warning}
         annotations: {summary: "The Remote Control server of {{ $labels.project }} on {{ $labels.instance }} failed and is not restarted (systemctl --user status claude-rc@{{ $labels.project }}; make claude-rc-status)"}
+      # A conversation that should answer does not (#1065, scripts/claude_rc.py check, every minute): no process, the
+      # account signed out, or no connection. 10 minutes: a restart with its backoff and a short network cut are over by
+      # then. Absent: the check itself no longer runs (the account's manager is down: 2026-12-29).
+      - alert: RemoteControlNotReady
+        expr: 'max by (project, instance, check) (last_over_time(homelab_remote_control_ready[5m])) == 0'
+        for: 10m
+        labels: {severity: warning}
+        annotations: {summary: "The agent session {{ $labels.project }} on {{ $labels.instance }} is not usable: {{ $labels.check }} (make claude-rc-status; journalctl --user -u claude-rc@{{ $labels.project }})"}
+      - alert: RemoteControlCheckSilent
+        expr: 'max by (project, instance) (last_over_time(homelab_remote_control_ready[7d])) unless max by (project, instance) (last_over_time(homelab_remote_control_ready[15m])) unless max by (project, instance) (last_over_time(homelab_remote_control_enabled[7d])) == 0'
+        for: 5m
+        labels: {severity: warning}
+        annotations: {summary: "Nothing checks the agent session {{ $labels.project }} on {{ $labels.instance }} for 20 minutes: its account's services are down, or the machine is (systemctl status 'user@*')"}
+      - alert: RemoteControlConversationLost
+        expr: 'max by (project, instance) (last_over_time(homelab_remote_control_conversation_lost[5m])) == 1'
+        for: 1m
+        labels: {severity: warning}
+        annotations: {summary: "The conversation of {{ $labels.project }} on {{ $labels.instance }} did not come back, a new one was started; the old one is kept (docs/guides/claude-rc.md, A lost conversation)"}
       # The topology model (scripts/topology-model.py, #430), pushed whole at the end of each NetBox sync, every 15
       # minutes: older than an hour, the views show the last model, marked stale (a failed read publishes nothing).
       # A model never pushed is AutomationJobUnobserved's case for the sync itself, not this rule's.

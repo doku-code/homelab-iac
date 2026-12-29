@@ -191,35 +191,10 @@ Code files the lead's sessions by path, and the existing ones sit under an older
 
 ### The orchestrator's session after a reboot (#642)
 
-The lead runs as `claude remote-control` in the tmux session `lead`, in `~/repos/homelab-iac`. A user unit of the lead's
-account (`services/lead-session/lead-session.service`, started by `scripts/lead-session.py`; linger is on) brings it
-back by itself after a reboot, from a login shell (`bash -lc`): `/etc/profile.d` puts the shared tools (`phase`,
-`terraform`, `kubectl`) on its PATH and `~/.profile` sets `CLAUDE_CODE_TMPDIR` (#641), which a user unit has only from
-`~/.config/environment.d` unless it starts a login shell. A session started by hand before the shared tool directory
-existed lacks that PATH until it is restarted.
-
-- **Install** (reads and writes only the lead's own unit directory; installed, not enabled, not started):
-  `make lead-session-install LEAD_SESSION_APPROVED=yes`. Read-only status: `make lead-session-status`.
-- **Start now** (the operator's step): `systemctl --user start lead-session.service`; the log is
-  `journalctl --user -u lead-session`. **At boot**: `systemctl --user enable lead-session.service`; **off**:
-  `systemctl --user disable lead-session.service`. Removing the unit is deleting the file under
-  `~/.config/systemd/user/` and a `systemctl --user daemon-reload`.
-- **Never a second lead.** The start does nothing, and prints why, when a session of the lead's account is in the checkout
-  (background or interactive, busy or idle: the dispatcher's own definition, `openproject_dispatch.Sessions.lead()` and
-  `same_dir()`, [one lead at a time](engineering-orchestration.md#session-recovery)), when the sessions cannot be read,
-  or when the tmux session `lead` exists without a listed session (look at it before starting another).
-- **What it starts.** `claude remote-control --continue` (reattach to the session recorded for the directory: refused
-  after about four hours); when that ends with an error, a new server with `--spawn same-dir --capacity 1 --name
-  "Homelab - Orchestrator"`. `--continue` cannot be combined with `--spawn` or `--capacity`, and the saved spawn mode of
-  the checkout is `worktree` today, so the fresh start states same-dir itself.
-- **Limits.** Sign-in is the account's own claude.ai login; a server stopped for more than about four hours starts a new
-  conversation. The unit's `KillMode=process` is what lets the tmux server outlive the starter; that, and `bash -lc`
-  finding the shared tools, are checked on the VM after the merge, not offline (`tests/lead-session.py`). A reboot test
-  is the operator's decision.
-- **Successor (#697, not switched).** A template user unit supervised by systemd itself (`claude-rc@<project>`: restart
-  with backoff, failure alert, no tmux) is in the repository, with its validation runbook and the transition and
-  rollback steps for the operator's review: [Remote Control under systemd](claude-rc.md). The two never run at once
-  for one directory: this unit's start does nothing while an instance for the checkout is active.
+Since 2026-12-29 (#1065) each agent conversation of the lead's account is a systemd user unit, `claude-rc@<project>`, that
+brings the same conversation back after a crash or a reboot: [guide](claude-rc.md). The former starter
+(`lead-session.service`, tmux) could not: its `--continue` refuses a conversation older than four hours, and it reported
+success as soon as tmux had started. It stays installable for a rollback (`make lead-session-install`), disabled.
 
 ## Toolchain inventory
 

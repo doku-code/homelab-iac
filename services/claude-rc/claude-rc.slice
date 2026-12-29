@@ -1,0 +1,7 @@
+# All the agent conversations of this account together (#1065): however many tests they run at once, a fifth of the
+# machine's memory stays for the system, the account's manager and the checks. A project's own limit is below this one.
+[Unit]
+Description=Agent conversations of this account
+
+[Slice]
+MemoryMax=80%

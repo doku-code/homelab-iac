@@ -1,0 +1,12 @@
+# Is each project's conversation usable, and which one is it? (#1065; docs/guides/claude-rc.md): scripts/claude_rc.py check
+# records the running conversation, so that a restart brings that one back, and pushes homelab_remote_control_ready. It
+# starts, stops and restarts nothing. Its exit code 1 only means "not ready": the alert is the metric's.
+[Unit]
+Description=Check the Remote Control conversations of this account
+
+[Service]
+Type=oneshot
+ExecStart=/bin/bash -lc 'exec "$$@"' claude-rc @REPOSITORY@/.venv/bin/python @REPOSITORY@/scripts/claude_rc.py check
+SuccessExitStatus=1
+TimeoutStartSec=50
+UnsetEnvironment=ANTHROPIC_API_KEY ANTHROPIC_AUTH_TOKEN ANTHROPIC_BASE_URL ANTHROPIC_MODEL

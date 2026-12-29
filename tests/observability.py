@@ -1569,6 +1569,23 @@ def remote_control_rule():
     restarted = [pushes("homelab", (at - 3600, 0.0), (at, 1.0), (at + 600, 0.0)), failed[1]]
     assert not firing(rule, restarted, at + 900), "a successful start ends it"
     assert not firing(rule, failed, at + 8 * 86400), "older than the window"
+    # #1065: a conversation that does not answer, a check that stopped, a conversation that did not come back
+    for needle in ("homelab_remote_control_ready{{{labels},check=", "homelab_remote_control_conversation_lost{{{labels}}}"):
+        assert needle in source, needle
+    labels = {"project": "homelab", "instance": "agent-compute-01"}
+
+    def ready(check, values):
+        return ({"__name__": "homelab_remote_control_ready", "check": check, **labels}, [(at + 60 * i, float(v)) for i, v in enumerate(values)])
+    rule = rules["RemoteControlNotReady"]
+    checks = [ready("process", [1] * 40), ready("connected", [1] * 10 + [0] * 30)]
+    assert not firing(rule, checks, at + 15 * 60), "a restart or a short cut is not an alert"
+    assert {dict(f)["check"] for f in firing(rule, checks, at + 35 * 60)} == {"connected"}
+    silent = rules["RemoteControlCheckSilent"]
+    assert not firing(silent, checks, at + 38 * 60) and firing(silent, checks, at + 70 * 60), "the check itself stopped"
+    stopped = ({"__name__": "homelab_remote_control_enabled", **labels}, [(at, 1.0), (at + 41 * 60, 0.0)])
+    assert not firing(silent, [*checks, stopped], at + 70 * 60), "disabled on purpose"
+    lost = ({"__name__": "homelab_remote_control_conversation_lost", **labels}, [(at, 0.0), (at + 60, 1.0)])
+    assert firing(rules["RemoteControlConversationLost"], [lost], at + 120)
 
 
 def ci_metrics():
