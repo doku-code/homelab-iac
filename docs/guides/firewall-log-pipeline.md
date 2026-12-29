@@ -18,7 +18,7 @@ dateCreated: '2026-12-11T00:00:00.000Z'
 
 # Firewall log pipeline
 
-> **ID:** GUIDE-firewall-log-pipeline · **Type:** guide · **Status:** current · **Updated:** 2026-12-11 · **Source:** Homelab/homelab-iac · commit [85f5fe7e85ff](https://git.doku-lab.net/Homelab/homelab-iac/src/commit/85f5fe7e85ffeb6e44b6d6d665c08895dd896cff/docs/guides/firewall-log-pipeline.md) · `docs/guides/firewall-log-pipeline.md` · [on main](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/docs/guides/firewall-log-pipeline.md)
+> **ID:** GUIDE-firewall-log-pipeline · **Type:** guide · **Status:** current · **Updated:** 2026-12-11 · **Source:** Homelab/homelab-iac · commit [47252693dc06](https://git.doku-lab.net/Homelab/homelab-iac/src/commit/47252693dc06fc9833037c2e0f0007a522e00d35/docs/guides/firewall-log-pipeline.md) · `docs/guides/firewall-log-pipeline.md` · [on main](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/docs/guides/firewall-log-pipeline.md)
 >
 > **Related:** [ADR-020: recovery-critical services on their own guests outside k3s, behind an edge proxy pair](/docs/decisions/adr-020-recovery-critical-services-run-on-their-own-guests-outside-k) · [Loki 3.6 ruler: recording rules and remote write to VictoriaMetrics](/docs/reference/external/loki-3-6-ruler-recording-rules-and-remote-write-to-victoriam) · [Alloy 1.22 loki.source.syslog, stage.geoip and structured metadata into Loki 3.6](/docs/reference/external/alloy-1-22-loki-source-syslog-stage-geoip-and-structured-met) · [pfSense 2.9 filterlog format and remote logging](/docs/reference/external/pfsense-2-9-filterlog-format-and-remote-logging) · [Tracing a failed request](/docs/guides/tracing-a-failed-request)
 
@@ -317,8 +317,8 @@ failing remote write.
 
 **Rollback**: delete `rules/fake/firewall-metrics.yml` on the VM (`{{ observability_data }}/loki/rules/fake/`), remove the
 `remote_write` block of `loki.yml`, restart Loki; or revert the change and run the role. The recorded series stay in
-VictoriaMetrics until their retention ends (90 days); to delete them: `curl localhost:8428/api/v1/admin/tsdb/delete_series
--d 'match[]={__name__=~"pfsense:.*"}'`. Nothing else depends on them but the Security Operations page of #417 (its port and network panels read the `count1h` ones since #429).
+VictoriaMetrics until their retention ends (90 days); to delete them: `vm_delete
+'match[]={__name__=~"pfsense:.*"}'` (the function of the [alerts guide](/docs/guides/alerts), which uses the host's key). Nothing else depends on them but the Security Operations page of #417 (its port and network panels read the `count1h` ones since #429).
 
 ## pfSense settings
 

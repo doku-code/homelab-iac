@@ -15,7 +15,7 @@ dateCreated: '2026-12-05T00:00:00.000Z'
 
 # CI runners: the pool, the publication process, rebuild and capacity expansion
 
-> **ID:** GUIDE-ci-runners-the-pool-the-publication-process-rebuild-and-capa · **Type:** guide · **Status:** current · **Updated:** 2026-12-23 · **Source:** Homelab/homelab-iac · commit [85f5fe7e85ff](https://git.doku-lab.net/Homelab/homelab-iac/src/commit/85f5fe7e85ffeb6e44b6d6d665c08895dd896cff/docs/guides/ci-runners.md) · `docs/guides/ci-runners.md` · [on main](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/docs/guides/ci-runners.md)
+> **ID:** GUIDE-ci-runners-the-pool-the-publication-process-rebuild-and-capa · **Type:** guide · **Status:** current · **Updated:** 2026-12-23 · **Source:** Homelab/homelab-iac · commit [47252693dc06](https://git.doku-lab.net/Homelab/homelab-iac/src/commit/47252693dc06fc9833037c2e0f0007a522e00d35/docs/guides/ci-runners.md) · `docs/guides/ci-runners.md` · [on main](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/docs/guides/ci-runners.md)
 >
 > **Related:** [ADR-025: CI execution architecture](/docs/decisions/adr-025-ci-execution-architecture-one-validation-label-on-a-general) · [ADR-028 — Package and image publication credentials live in Phase and are used from the workstation](/docs/decisions/adr-028-package-and-image-publication-credentials-live-in-phase-and) · [ADR-008: Workstation bootstrap, validation-only CI](/docs/decisions/adr-008-workstation-bootstrap-ct301-validation-only) · [ADR-014: Dedicated Forgejo deployment runner](/docs/decisions/adr-014-dedicated-forgejo-deployment-runner) · [forgejo-runner 13.0.0 configuration: capacity, timeouts, container options and limits, valid volumes, cache](/docs/reference/external/forgejo-runner-13-0-0-configuration-capacity-timeouts-contai) · [Forgejo 17 Actions: workflows of fork pull requests need approval](/docs/reference/external/forgejo-17-actions-workflows-of-fork-pull-requests-need-appr) · [Forgejo Actions 17: runs, jobs and tasks for CI metrics](/docs/reference/external/forgejo-actions-17-runs-jobs-and-runner-queues-for-ci-metric)
 
@@ -652,7 +652,7 @@ newest finished `validate.yml` run of homelab-iac (main only) failed, cancelled 
   for long windows applies to `count_over_time` (`-search.minWindowForInstantRollupOptimization`, 3 h by default,
   per its documentation, not read live), the warnings' run counts: a missed late sample makes a count lower, so a
   warning starts later, never earlier. The medians and the thresholds do not depend on it. Live read: the flag's
-  value in `http://<victoria-metrics>:8428/flags`, and the same `count_over_time(...[14d] offset 1d)` with and
+  value in `http://<victoria-metrics>:8428/flags` (it needs the host's key, [alerts](/docs/guides/alerts)), and the same `count_over_time(...[14d] offset 1d)` with and
   without `&nocache=1` on `/api/v1/query`: equal means nothing to reset.
 - **Running it.** `make ci-collector` (once; `CI_COLLECTOR_METRICS_URL=off` writes the report and leaves the state),
   `make ci-collector-install CI_COLLECTOR_INSTALL_APPROVED=yes` on the orchestration host (user timer, every 5 minutes;
