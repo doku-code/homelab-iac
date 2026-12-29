@@ -14,7 +14,7 @@ Checks:
   works do not count; another session in the checkout never becomes the record, `adopt` does; the readiness says
   process, sign-in and connection apart, for enabled units only;
 - one lead per directory: a running session of the account in the directory (any kind, a trailing slash or a link
-  hides nothing) or the tmux session `lead` in it is waited for; a finished session, a dead server's
+  hides nothing) is waited for; a finished session, a dead server's
   row, another directory or another directory's tmux session does not; unreadable sessions exit 1; an invalid file or
   claude missing exit 2;
 - the failure report: the series and labels pushed, 1 on failure, 0 before each exec;
@@ -302,15 +302,9 @@ def test_one_lead_per_directory():
     assert "local_state.Lock(" in source and not re.search(r"fcntl\.flock\(|os\.replace\(|tempfile\.mkstemp\(", source)
     lock = rc.lock_path(PROJECT_DIR.resolve())
     assert lock.parent == HOME / ".config/claude-rc/locks" and lock.parent.stat().st_mode & 0o777 == 0o700
-    # The tmux session `lead` in this directory (a lead started by hand), or one whose directory cannot be read: waited for.
-    for fake in (Fake(tmux=here), Fake(tmux=str(link)), Fake(tmux=here, tmux_display=1)):
-        code, out = run_project(fake)
-        assert code == rc.BUSY and "tmux session lead" in out and not fake.execs and sum(fake.sleeps) == rc.WAIT_LIMIT, out
+    # tmux is not asked: what counts is a running conversation, and a terminal without one holds nothing (#1065)
     fake = Fake(tmux=here)
-    run_project(fake)
-    assert fake.calls[0] == ["tmux", "has-session", "-t", "=lead"], "an exact name, never a prefix"
-    for fake in (Fake(tmux="/home/ubuntu/repos/another"), Fake(no_tmux=True)):
-        assert run_project(fake)[0] != rc.BUSY and len(fake.execs) == 1
+    assert run_project(fake)[0] != rc.BUSY and len(fake.execs) == 1 and not [c for c in fake.calls if c[0] == "tmux"]
     fake = Fake(error="claude agents did not end within 120 s")
     code, out = run_project(fake)
     assert code == rc.UNREADABLE and "could not be read" in out and not fake.execs, out
@@ -378,8 +372,8 @@ def test_recovery():
     # the server's session does not come back: the same conversation in a terminal; that neither: a new one, the old kept
     for n in range(rc.RECOVERY_TRIES):
         argv, out, fake = started()
-        assert argv[:2] == ["script", "-qefc"] and argv[3] == "/dev/null", argv
-        assert argv[2].endswith(f"--resume {TWO} --remote-control 'Homelab - Orchestrator' --permission-mode auto"), argv
+        assert argv[:2] == ["bash", "-c"] and argv[2].startswith("set -o pipefail; umask 077; script -qefc "), argv
+        assert f"--resume {TWO} --remote-control " in argv[2] and "| tail -c 8000 > " in argv[2], "never in the journal"
     env = fake.execs[0][2]
     assert all(env[k] == v for k, v in rc.NO_QUESTION.items()) and env["TERM"], "nobody is there to answer a question"
     folder = HOME / ".claude/projects" / re.sub(r"[^A-Za-z0-9]", "-", str(PROJECT_DIR.resolve()))
@@ -399,6 +393,26 @@ def test_recovery():
     rc.state_path("homelab").write_text("[")
     assert "--spawn" in started()[0]
     (folder / "bridge-pointer.json").unlink()
+
+
+def test_terminal_command():
+    """The real shell line with a stand-in claude: its exit code comes through, its last screen is kept, private."""
+    if not shutil.which("script"):
+        print("claude-rc: script not found: the terminal command SKIPPED")
+        return
+    with tempfile.TemporaryDirectory() as tmp:
+        claude, last = Path(tmp) / "claude", Path(tmp) / "last screen"
+        claude.write_text('#!/bin/sh\n[ -t 0 ] && [ -t 1 ] && echo "terminal: $*"\nexit 7\n')
+        claude.chmod(0o755)
+        saved, rc.claude_binary = rc.claude_binary, lambda: str(claude)
+        try:
+            command = rc.argv({**rc.parse(text_of(GOOD)), "name": "A (b) c"}, HAND, last)
+        finally:
+            rc.claude_binary = saved
+        ended = subprocess.run(command, stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=30)
+        assert ended.returncode == 7 and ended.stdout == "", ended
+        assert f"terminal: --resume {ONE} --remote-control A (b) c --permission-mode auto" in last.read_text()
+        assert last.stat().st_mode & 0o077 == 0
 
 
 def test_outages_do_not_count():

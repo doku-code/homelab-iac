@@ -23,7 +23,7 @@ Control (#697, #1065). It replaces the tmux starter `lead-session` (#642). No te
 | To | Command (as the account that owns the checkout) |
 |---|---|
 | See every conversation and whether it is usable | `make claude-rc-status`, or `.venv/bin/python scripts/claude_rc.py check` |
-| Read what happened | `journalctl --user -u claude-rc@<project>` |
+| Read what happened | `journalctl --user -u claude-rc@<project>`; for one started by hand, its last screen: `~/.config/claude-rc/state/<project>.last-screen` |
 | Restart one (its running command is ended) | `systemctl --user restart claude-rc@<project>` |
 | Stop one until told otherwise | `systemctl --user disable --now claude-rc@<project>` |
 | Take one over in a terminal | stop the unit, then `claude --resume` in the checkout; when that ends, start the unit |

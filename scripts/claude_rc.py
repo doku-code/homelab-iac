@@ -21,8 +21,6 @@ conversation's name in the app). Optional: RC_MEMORY_MAX (such as 5200M) and RC_
 one worker per CPU they see). Unknown or missing keys are refused.
 
 `run` never starts a second lead in a directory:
-- the tmux session `lead` exists in that directory (started by hand), or its directory cannot be read: waited for, like
-  a running session;
 - a session of the account is running in the directory (a row of `claude agents --json --all`, read by
   openproject_dispatch.Sessions.lead() and compared by same_dir(), as scripts/lead-session.py does, whose process is
   alive; a row with a pid that cannot be read counts), or another instance's server holds the directory's lock: it
@@ -94,7 +92,6 @@ SERVICE = ("api.anthropic.com", 443)
 # Claude Code asks "resume from a summary or in full?" for an old, large conversation (2.1.358: older and larger than
 # these); nobody is at this terminal to answer. Out of reach: always in full.
 NO_QUESTION = {"CLAUDE_CODE_RESUME_THRESHOLD_MINUTES": "5256000", "CLAUDE_CODE_RESUME_TOKEN_THRESHOLD": "2000000000"}
-TMUX_SESSION = "lead"
 TIMEOUT = 30
 CAPACITY_MAX = 4      # the program's limit of executing agents (CLAUDE.md, engineering orchestration)
 WAIT_STEP = 30        # seconds between two checks while the directory is busy
@@ -191,13 +188,15 @@ def claude_binary() -> str:
     return str(direct) if os.access(direct, os.X_OK) else shutil.which("claude") or "claude"
 
 
-def argv(settings: dict, record: dict | None = None) -> list[str]:
+def argv(settings: dict, record: dict | None = None, last: Path | str = "/dev/null") -> list[str]:
     """The command that brings `record` back, or that starts a new conversation (None)."""
     same = ["--permission-mode", settings["mode"]]
     if record and record["via"] == "terminal":
         inner = [claude_binary(), "--resume", record["conversation"], "--remote-control", settings["name"], *same]
-        # script gives the terminal and ends with the command's own code (-e); what it shows goes nowhere
-        return ["script", "-qefc", "stty rows 50 cols 160; exec " + shlex.join(inner), "/dev/null"]
+        # script gives the terminal and ends with the command's own code (-e). What the terminal shows is conversation: it
+        # stays out of the journal; its last few KB go to a private file when it ends (tail), so a failure has a reason.
+        command = shlex.join(["script", "-qefc", "stty rows 50 cols 160; exec " + shlex.join(inner), "/dev/null"])
+        return ["bash", "-c", f"set -o pipefail; umask 077; {command} | tail -c 8000 > {shlex.quote(str(last))}"]
     if record:
         return [claude_binary(), "remote-control", "--session-id", record["session"], *same, "--name", settings["name"]]
     command = [claude_binary(), "remote-control", "--spawn", settings["spawn"]]
@@ -360,31 +359,10 @@ def running(row: dict, gone=process_gone) -> bool:
     return not gone(row["pid"])
 
 
-def tmux_in(directory: Path, run=subprocess.run) -> str | None:
-    """Why the tmux path holds the directory, or None. tmux missing or no session `lead`: None."""
-    try:
-        has = run(["tmux", "has-session", "-t", f"={TMUX_SESSION}"], capture_output=True, timeout=TIMEOUT)
-    except FileNotFoundError:
-        return None
-    if has.returncode != 0:
-        return None
-    shown = run(["tmux", "display-message", "-p", "-t", f"={TMUX_SESSION}", "#{session_path}"], capture_output=True,
-                text=True, timeout=TIMEOUT)
-    path = (shown.stdout or "").strip()
-    if shown.returncode != 0 or not path:
-        return f"the tmux session {TMUX_SESSION} exists and its directory cannot be read"
-    if os.path.realpath(path) == str(directory):
-        return f"the tmux session {TMUX_SESSION} runs in {directory} (the tmux path)"
-    return None
-
-
 def decide(settings: dict, sessions, run=subprocess.run, gone=process_gone) -> tuple[int, str] | None:
-    """(exit code, why) when a start must not run now, or None: BUSY for a running session or the tmux session `lead`.
+    """(exit code, why) when a start must not run now, or None: BUSY for a running session.
     RuntimeError when the sessions cannot be read."""
     directory = settings["directory"]
-    held = tmux_in(directory, run)
-    if held:
-        return BUSY, held
     mine = [r for r in sessions.lead() if dp.same_dir(r, directory) and running(r, gone)]
     if mine:
         kinds = ", ".join(sorted({f"{r.get('kind', 'unknown')} {dp.session_state(r)}" for r in mine}))
@@ -647,9 +625,12 @@ def cmd_run(project, sessions, run, out, execvpe, gone=process_gone, sleep=time.
         print(f"claude-rc: {error}: not started", file=out)
         lock.release()
         return UNREADABLE
-    command = argv(settings, record)
+    last = state_path(project).with_suffix(".last-screen")
+    command = argv(settings, record, last)
+    if record and record["via"] == "terminal":
+        why += f" (its last screen, once ended: {last})"
     print(f"claude-rc: {project}: starting in {settings['directory']}: {why if record else f'a new conversation: {why}'}: "
-          f"{' '.join(command[1:])}", file=out)
+          f"{shlex.join(command)}", file=out)
     push_state(project, 0, out)
     out.flush()
     try:  # the lock passes to the server through the exec; released here only when there is no exec
