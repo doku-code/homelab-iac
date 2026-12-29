@@ -42,6 +42,13 @@ Forgejo keeps working as long as `theme-forgejo-dark.css` keeps its `--steel-*` 
 (`make theme-check` compares the names this file sets with `forgejo-17.0.1-dark-variables.txt`, the list taken from the
 installed version; refresh that list when Forgejo is upgraded).
 
+## Source archive downloads are off
+
+Since 2026-12-29 (#1059) the app has the extra variable `FORGEJO__repository__DISABLE_DOWNLOAD_SOURCE_ARCHIVES=true`, set
+by hand in the TrueNAS app like the rest of its configuration: no ZIP, tar or bundle of a repository, for anyone.
+Requests for them from outside made Forgejo write about 2 GiB of archives a day, which its backup then kept for up to 14
+days. `git clone`, release files and packages are not affected. To undo: remove the variable (the app restarts).
+
 ## The Wiki tab of each repository
 
 [`external-wiki.yaml`](external-wiki.yaml) declares each repository's Wiki tab: homelab-iac's leads to the Wiki.js
