@@ -253,7 +253,7 @@ def observations():
 def disposable():
     """#816: per slot the lease's expiry (0 without a lease id, whatever the record's status), whether a guest with its VMID exists (only with a
     snapshot) and whether it is kept on purpose (the declared file, until its date). The real files: four slots,
-    lab-disp-01 kept."""
+    none kept."""
     slots = [("lab-disp-01", 901), ("lab-disp-02", 902), ("lab-disp-03", 903), ("lab-disp-04", 904)]
     # lab-disp-01 as the lead read it live on 2026-12-23 (#816 round 2): VM 901 stopped, so its record is offline, and
     # its lease, expired on 2026-12-08, still held: the expiry is published, so the slot is an expired lease, never an
@@ -282,11 +282,13 @@ def disposable():
     assert all(set(labels) == {"name"} for _, labels, _ in samples), "one label, four values: bounded"
     samples, notes = T.disposable_series(vms, {"guests": None}, slots, {}, NOW)
     assert not [s for s in samples if s[0] == "homelab_disposable_guest_present"] and "no Proxmox snapshot" in notes[-1]
-    # The real files: the pool's four slots, lab-disp-01 kept with its reason; a mark that is not a slot is refused.
+    # The real files: the pool's four slots, none kept since lab-disp-01 was retired (#744); a mark that is not a slot is refused.
     slots_real, kept_real = T.read_disposable()
-    assert slots_real == slots and list(kept_real) == ["lab-disp-01"] and "PBS backup test" in kept_real["lab-disp-01"]["reason"]
+    assert slots_real == slots and kept_real == {}
     with tempfile.TemporaryDirectory() as directory:
         bad = Path(directory) / "kept.yaml"
+        bad.write_text("kept: [{name: lab-disp-02, reason: a test needs it, work_package: 1, until: 2027-01-14}]")
+        assert list(T.read_disposable(kept_path=bad)[1]) == ["lab-disp-02"], "a valid mark is returned"
         for text in ("kept: [{name: lab-disp-09, reason: x}]", "kept: [{name: lab-disp-02}]", "kept: [{name: lab-disp-02, reason: x, extend: 7d}]"):
             bad.write_text(text)
             try:

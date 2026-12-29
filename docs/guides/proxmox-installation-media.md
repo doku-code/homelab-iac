@@ -383,9 +383,11 @@ block where #763 read it. The measurements:
 | Recovery | no restart of any Proxmox service needed |
 | Versions | `pve-manager` 9.3.1, `libpve-storage-perl` 9.1.26, `qemu-server` 9.2.24 |
 
-Candidates, none applied:
+**Decided by the operator on 2026-12-29 (#788): (a).** The production configuration stays as it is. The known limit: while
+the NAS stalls, the nodes that mount `media` show unknown and recover by themselves. The report of (c) may be prepared;
+sending it needs a separate approval. The candidates that were weighed, none applied:
 
-- **(a) Keep `hard` and the options as they are** (recommended now). A stalled NAS greys the nodes for as long as
+- **(a) Keep `hard` and the options as they are** (chosen). A stalled NAS greys the nodes for as long as
   it stalls and they recover without intervention; an unreachable NAS is already handled by Proxmox's check.
 - **(b) `soft` with a bounded timeout, on `media` only**: what waits fails instead (a stat, an installation, an ISO
   start). Only by a separate operator decision after its own test on `media-test`; the integrity row of the table

@@ -201,8 +201,8 @@ Two warnings in vmalert (`services/observability/alerts.yml`), each after 30 min
   after checking what it is.
 
 Kept on purpose: an entry in `services/netbox/disposable-kept.yaml` (slot, reason, optionally the work package and
-an `until` date) silences both for that slot; it changes nothing in NetBox and removes nothing. Today `lab-disp-01`
-is kept for the PBS backup test, until that test is done; its entry goes when the test is done. Without a push for
+an `until` date) silences both for that slot; it changes nothing in NetBox and removes nothing. None is kept today (`lab-disp-01`, kept
+for the PBS backup test, was retired on 2026-12-29, #744). Without a push for
 an hour both alerts go quiet and `TopologyModelStale` reports the push instead.
 
 `make disposable-vm-list` reports in `orphans` what only the workstation can see: `directories_without_lease` (a
