@@ -422,6 +422,7 @@
     - 3100/ready/../config
     - 3100//config
     - 3100/config/
+    - 3100/ready/%2e%2e/config
 
 # The rack display: the kiosk's service account and token, and the playlist (work package #467).
 - name: Reconcile the rack display's service account, token and playlist
