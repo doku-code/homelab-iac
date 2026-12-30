@@ -32,7 +32,7 @@ variable "runners" {
     error_message = "ci-runner-02 is VMID 304 at 192.168.0.34/24."
   }
   validation {
-    condition     = alltrue([for r in var.runners : contains(["pve-management", "pve-core", "pve-infra", "pve-lab", "pve-compute"], r.node)])
+    condition     = alltrue([for r in var.runners : contains(["pve-management", "pve-core", "pve-lab", "pve-compute"], r.node)])
     error_message = "A pool runner runs on a node of the new cluster."
   }
   validation {

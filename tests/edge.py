@@ -91,10 +91,14 @@ def main():
             assert path["prefix"].startswith("/") and not path["prefix"].endswith("/") and set(path) <= {"prefix", "backend", "strip"}, path
             assert part.hostname.startswith("192.168.0.") and part.hostname not in cluster_addresses and part.port, path
     assert "media" not in names, "media.doku-lab.net is checked by Authentik and moves with it"
-    for name in ("grafana", "auth", "phase", "vault", "pfsense", "switch", "homeassistant", "jellyfin", "seerr", "pve-management", "pve-core", "pve-infra", "pve-compute", "pve-lab", "pbs"):
+    for name in ("grafana", "auth", "phase", "vault", "pfsense", "switch", "homeassistant", "jellyfin", "seerr", "pve-management", "pve-core", "pve-compute", "pve-lab", "pbs"):
         assert next(s for s in sites if s["name"] == name).get("lan_only") is True, f"{name} is for the LAN only"
     rewrites = {r["domain"]: r["answer"] for r in yaml.safe_load((ROOT / "ansible/vars/dns.yml").read_text())["adguard_rewrites"]}
     at_edge = {d.removesuffix(".doku-lab.net") for d, a in rewrites.items() if a == SHARED}
+    # #1115: pve-infra left the cluster: no route, no DNS answer, its address no backend and no host that may push.
+    edge_vars = yaml.safe_load((ROOT / "ansible/vars/edge.yml").read_text())
+    assert "pve-infra" not in names and "pve-infra.doku-lab.net" not in rewrites
+    assert not [s for s in sites if "192.168.0.12:" in str(s)] and "192.168.0.12/32" not in edge_vars["edge_managed_hosts"]
     assert at_edge == set(names), f"DNS and the edge disagree: {sorted(at_edge ^ set(names))}"
     for name in ("argocd", "netbox", "home", "hubble", "media"):
         assert rewrites[f"{name}.doku-lab.net"] == CLUSTER, f"{name} is served in k3s"

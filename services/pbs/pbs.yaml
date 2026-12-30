@@ -44,8 +44,8 @@ clients:
     token: pve
     namespace: doku-lab
     comment: Proxmox VE cluster doku-lab (storage pbs)
-    # The nodes pbs-proxmox.py may register the storage from: pve-management, pve-core, pve-infra, pve-compute, pve-lab.
-    hosts: [192.168.0.10, 192.168.0.11, 192.168.0.12, 192.168.0.14, 192.168.0.16]
+    # The nodes pbs-proxmox.py may register the storage from: pve-management, pve-core, pve-compute, pve-lab (#1115).
+    hosts: [192.168.0.10, 192.168.0.11, 192.168.0.14, 192.168.0.16]
     store_as: PBS_DOKU_LAB_TOKEN_SECRET
     encryption_key_as: PBS_DOKU_LAB_ENCRYPTION_KEY
 

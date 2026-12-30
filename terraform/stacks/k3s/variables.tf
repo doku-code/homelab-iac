@@ -18,7 +18,8 @@ variable "nodes" {
     memory  = number
     disk_gb = number
     # Per node, so a change rolls through the cluster one restart at a time (audit of 2026-12-01).
-    # x86-64-v3 gives the guest AVX2/BMI/FMA; every host that may run a k3s VM has it except pve-infra.
+    # x86-64-v3 gives the guest AVX2/BMI/FMA; every host that may run a k3s VM has it (pve-infra, which had not, left
+    # the cluster on 2026-12-30, #1115).
     cpu_type = optional(string, "x86-64-v2-AES")
     # virtio queues of the NIC; 0 leaves the single queue. Use the number of cores.
     nic_queues = optional(number, 0)
@@ -39,17 +40,13 @@ variable "nodes" {
     error_message = "cpu_type is x86-64-v2-AES or x86-64-v3; nic_queues is between 0 and the number of cores."
   }
   validation {
-    condition     = alltrue([for n in values(var.nodes) : n.cpu_type == "x86-64-v2-AES" || n.node != "pve-infra"])
-    error_message = "pve-infra has no AVX: a VM there keeps x86-64-v2-AES."
-  }
-  validation {
     condition     = length([for n in values(var.nodes) : n if n.role == "server"]) >= 1
     error_message = "At least one k3s server is required."
   }
   validation {
     # pve-management joined on 2026-12-15, when k3s-server-01 moved there from pve-compute (WP #594).
-    condition     = alltrue([for n in values(var.nodes) : contains(["pve-management", "pve-core", "pve-infra", "pve-lab", "pve-compute"], n.node)])
-    error_message = "k3s VMs run on nodes of doku-lab: pve-management, pve-core, pve-infra, pve-lab or pve-compute."
+    condition     = alltrue([for n in values(var.nodes) : contains(["pve-management", "pve-core", "pve-lab", "pve-compute"], n.node)])
+    error_message = "k3s VMs run on nodes of doku-lab: pve-management, pve-core, pve-lab or pve-compute."
   }
   validation {
     condition     = alltrue([for n in values(var.nodes) : contains(["server", "agent"], n.role)])

@@ -17,7 +17,6 @@
   var NODE_CARDS = {
     "pve-management-service": "pve_management",
     "pve-core-service": "pve_core",
-    "pve-infra-service": "pve_infra",
     "pve-lab-service": "pve_lab",
     "pve-compute-service": "pve_compute"
   };

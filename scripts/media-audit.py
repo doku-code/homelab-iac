@@ -33,8 +33,8 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 from proxmox_read import ProxmoxReader  # noqa: E402 - the scripts' shared Proxmox client (GET only)
 
 ENDPOINT_RE = re.compile(r"^https://192\.168\.0\.(10|11):8006/?\Z")
-NODE_ADDRESSES = {"pve-management": "192.168.0.10", "pve-core": "192.168.0.11", "pve-infra": "192.168.0.12",
-                  "pve-compute": "192.168.0.14", "pve-lab": "192.168.0.16"}
+NODE_ADDRESSES = {"pve-management": "192.168.0.10", "pve-core": "192.168.0.11", "pve-compute": "192.168.0.14",
+                  "pve-lab": "192.168.0.16"}
 MEDIA_CONTENT = ("iso", "vztmpl", "import", "snippets")
 VOLID_RE = re.compile(r"(?<![\w.-])([A-Za-z][\w.-]*):(iso|vztmpl|import|snippets)/([^,\s]+)")
 STORAGE_RE = re.compile(r"^[a-z][a-z0-9-]{1,31}\Z")

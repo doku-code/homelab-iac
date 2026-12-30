@@ -27,7 +27,7 @@ variable "vm" {
     error_message = "The secret store is VM 308 at 192.168.0.38/24, in the management range; the PostgreSQL servers admit that address (ansible/roles/patroni_postgresql)."
   }
   validation {
-    condition     = contains(["pve-management", "pve-core", "pve-infra", "pve-compute", "pve-lab"], var.vm.node)
+    condition     = contains(["pve-management", "pve-core", "pve-compute", "pve-lab"], var.vm.node)
     error_message = "Nodes of doku-lab only."
   }
   validation {

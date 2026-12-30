@@ -1031,7 +1031,7 @@ FULL = STATE(80, 90)
 BAD_IF_ANY = [("green", None), ("red", 1)]
 NODE = 'job="integrations/unix"'
 PVE = 'instance=~"pve-.+"'
-PVE_NODES = 5  # pve-management, pve-core, pve-infra, pve-lab, pve-compute (AGENTS.md, "Cluster doku-lab")
+PVE_NODES = 4  # pve-management, pve-core, pve-lab, pve-compute (AGENTS.md, "Cluster doku-lab"; pve-infra left, #1115)
 CPU = f'100 * (1 - avg by (instance) (rate(node_cpu_seconds_total{{{NODE},mode="idle"}}[5m])))'
 MEMORY = f'100 * (1 - node_memory_MemAvailable_bytes{{{NODE}}} / node_memory_MemTotal_bytes{{{NODE}}})'
 PROCESSOR_TEMPERATURE = 'node_hwmon_temp_celsius * on(chip, instance) group_left(chip_name) node_hwmon_chip_names{chip_name=~"coretemp|k10temp"}'

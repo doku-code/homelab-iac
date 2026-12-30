@@ -27,7 +27,7 @@ variable "vm" {
     error_message = "Single sign-on is VM 354 at 192.168.0.54/24; the PostgreSQL servers admit that address (ansible/roles/patroni_postgresql) and the cluster's forward authentication points at it (services/authentik/access.yaml)."
   }
   validation {
-    condition     = contains(["pve-management", "pve-core", "pve-infra", "pve-compute", "pve-lab"], var.vm.node)
+    condition     = contains(["pve-management", "pve-core", "pve-compute", "pve-lab"], var.vm.node)
     error_message = "Nodes of doku-lab only."
   }
   validation {

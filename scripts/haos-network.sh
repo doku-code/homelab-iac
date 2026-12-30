@@ -12,7 +12,7 @@ wanted="$(cat)"
 field() { printf '%s' "$wanted" | python3 -c 'import json,sys; v=json.load(sys.stdin)[sys.argv[1]]; print(",".join(v) if isinstance(v, list) else v)' "$1"; }
 node="$(field node)" vmid="$(field vm_id)" ipv4="$(field ipv4)" gateway="$(field gateway)" dns="$(field dns)"
 
-case "$node" in pve-management) host=192.168.0.10;; pve-core) host=192.168.0.11;; pve-infra) host=192.168.0.12;; pve-compute) host=192.168.0.14;; pve-lab) host=192.168.0.16;; *) echo "refused: $node is not a doku-lab node" >&2; exit 2;; esac
+case "$node" in pve-management) host=192.168.0.10;; pve-core) host=192.168.0.11;; pve-compute) host=192.168.0.14;; pve-lab) host=192.168.0.16;; *) echo "refused: $node is not a doku-lab node" >&2; exit 2;; esac
 [[ "$vmid" =~ ^39[0-9]$ ]] || { echo "refused: VMID $vmid is not in the home automation range 390-399" >&2; exit 2; }
 [[ "$ipv4" =~ ^192\.168\.0\.9[1-9]/24$ ]] || { echo "refused: $ipv4 is not in 192.168.0.91-99/24" >&2; exit 2; }
 [[ "$gateway" =~ ^192\.168\.0\.[0-9]{1,3}$ ]] || { echo "refused: bad gateway $gateway" >&2; exit 2; }

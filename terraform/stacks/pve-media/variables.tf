@@ -22,7 +22,7 @@ variable "download_node" {
   type        = string
   default     = "pve-management"
   validation {
-    condition     = contains(["pve-management", "pve-core", "pve-infra", "pve-lab", "pve-compute"], var.download_node)
+    condition     = contains(["pve-management", "pve-core", "pve-lab", "pve-compute"], var.download_node)
     error_message = "download_node must be a doku-lab node."
   }
 }

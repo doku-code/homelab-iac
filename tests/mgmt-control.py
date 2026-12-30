@@ -524,7 +524,30 @@ def test_make_guards():
         check_hostkey_targets(base, fake)
 
 
+def test_root_node_lists():
+    """#1115: the nodes a root may place a guest on, and a node a variable defaults to, are nodes of the cluster
+    (PVE_NODE_ADDRESSES, the same as proxmox-hosts.yml): a node that left it (pve-infra, 2026-12-30) is refused by
+    every root, and none defaults to it."""
+    import json
+    import re
+    makefile = (ROOT / "Makefile").read_text()
+    nodes = set(json.loads(re.search(r"^PVE_NODE_ADDRESSES := (.*)$", makefile, re.M).group(1)))
+    assert "pve-infra" not in nodes and len(nodes) == 4, nodes
+    lists, outside = set(), []
+    for tf in sorted((ROOT / "terraform/stacks").glob("*/*.tf")):
+        text = tf.read_text()
+        for match in re.finditer(r'contains\(\[([^\]]*)\]', text):
+            items = re.findall(r'"([^"]*)"', match.group(1))
+            if items and all(item.startswith("pve-") for item in items):
+                lists.add(tf.parent.name)
+                outside += [f"{tf.relative_to(ROOT)}: {item}" for item in items if item not in nodes]
+        outside += [f"{tf.relative_to(ROOT)}: default {m}" for m in re.findall(r'default\s*=\s*"(pve-[^"]*)"', text) if m not in nodes]
+    assert not outside, outside
+    assert {"authentik", "ci-runner", "ci-runner-pool", "dns", "k3s", "phase", "postgresql", "vaultwarden", "pve-media"} <= lists, sorted(lists)
+
+
 def main():
+    test_root_node_lists()
     test_auth_guard()
     test_discovery_logic()
     test_make_guards()

@@ -198,10 +198,10 @@ datasets:
     compression: LZ4
 
 nfs:
-  # The five Proxmox hosts mount it as an NFS storage. Proxmox writes as root, so root stays root (maproot);
+  # The four Proxmox hosts mount it as an NFS storage (pve-infra's .12 left with it, #1115). Proxmox writes as root, so root stays root (maproot);
   # mapall would squash every user and break the ownership of uploaded images.
   - path: /mnt/backup-pool/media
-    hosts: [192.168.0.10, 192.168.0.11, 192.168.0.12, 192.168.0.14, 192.168.0.16]
+    hosts: [192.168.0.10, 192.168.0.11, 192.168.0.14, 192.168.0.16]
     maproot_user: root
     maproot_group: root
     ro: false

@@ -120,7 +120,7 @@
       ],
       "fieldConfig": {
         "defaults": {
-          "unit": "suffix: of 5",
+          "unit": "suffix: of 4",
           "color": {
             "mode": "thresholds"
           },
@@ -151,11 +151,11 @@
               },
               {
                 "color": "orange",
-                "value": 4
+                "value": 3
               },
               {
                 "color": "green",
-                "value": 5
+                "value": 4
               }
             ]
           },

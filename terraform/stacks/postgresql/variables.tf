@@ -40,8 +40,8 @@ variable "nodes" {
     error_message = "Exactly three members on three different Proxmox hosts (etcd quorum survives one host)."
   }
   validation {
-    condition     = alltrue([for n in values(var.nodes) : contains(["pve-core", "pve-infra", "pve-lab", "pve-compute"], n.node)])
-    error_message = "PostgreSQL VMs run on pve-core, pve-infra, pve-lab or pve-compute."
+    condition     = alltrue([for n in values(var.nodes) : contains(["pve-core", "pve-lab", "pve-compute"], n.node)])
+    error_message = "PostgreSQL VMs run on pve-core, pve-lab or pve-compute."
   }
   validation {
     condition     = alltrue([for n in values(var.nodes) : n.vm_id >= 360 && n.vm_id <= 369 && can(regex("^192\\.168\\.0\\.6[1-9]/24$", n.ipv4))])
@@ -49,7 +49,7 @@ variable "nodes" {
   }
   validation {
     condition     = alltrue([for n in values(var.nodes) : n.cores >= 2 && n.memory >= 2048 && n.os_disk_gb >= 10 && n.data_disk_gb >= 20 && n.data_disk_gb <= 150])
-    error_message = "Members need >= 2 cores, 2048 MiB, a 10 GiB OS disk and a 20-150 GiB data disk (pve-infra's pool is 170 GiB)."
+    error_message = "Members need >= 2 cores, 2048 MiB, a 10 GiB OS disk and a 20-150 GiB data disk (the smallest node pool the members had, pve-infra's 170 GiB, set the bound)."
   }
   validation {
     condition     = alltrue([for n in values(var.nodes) : n.failover_priority >= 0 && n.failover_priority <= 10])

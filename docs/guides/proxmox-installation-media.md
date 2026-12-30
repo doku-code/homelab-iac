@@ -26,7 +26,7 @@ decision of 2026-12-22, a declared exception to "backups only", #757:
 
 - The storage is registered by **one controlled, privileged `pvesm add` as root**, then imported into OpenTofu; the
   general provisioning token never holds `Datastore.Allocate` on `/storage` permanently.
-- The storage is registered for all five nodes, reproducibly from Git, and reconciled through IaC.
+- The storage is registered for all four nodes (five until `pve-infra` left on 2026-12-30, #1115), reproducibly from Git, and reconciled through IaC.
 - Guest disks (VMs and containers) stay on the nodes' NVMe storage: `media` carries no `images` or `rootdir` content.
 
 ## What is where
@@ -120,10 +120,10 @@ Print the command from the definition (`make pve-media-storage-command`) and run
 definition is cluster-wide:
 
 ```
-pvesm add nfs media --server 192.168.0.13 --export /mnt/backup-pool/media --path /mnt/pve/media --options vers=4.2,hard,timeo=600,retrans=2 --content import,iso,vztmpl --nodes pve-compute,pve-core,pve-infra,pve-lab,pve-management
+pvesm add nfs media --server 192.168.0.13 --export /mnt/backup-pool/media --path /mnt/pve/media --options vers=4.2,hard,timeo=600,retrans=2 --content import,iso,vztmpl --nodes pve-compute,pve-core,pve-lab,pve-management
 ```
 
-Then on each of the five nodes (`make pve-media-storage-command` prints these lines too):
+Then on each of the four nodes (`make pve-media-storage-command` prints these lines too):
 
 ```
 ssh root@192.168.0.10 'pvesm status --storage media; findmnt -no SOURCE,OPTIONS /mnt/pve/media; ls -d /mnt/pve/media/template/iso /mnt/pve/media/template/cache /mnt/pve/media/import'  # pve-management
@@ -478,7 +478,7 @@ Merging part 1 changes no consumer: nothing installs from `media` yet.
 12. On two nodes: `pvesm list media` shows `media:import/debian-13-genericcloud-amd64-20261116-2664.qcow2` and
     `media:vztmpl/debian-13-standard_13.6-1_amd64.tar.zst` with the same sizes.
 13. `‹cred› make media-audit ‹env› MEDIA_AUDIT_CHECKSUM=yes > .local/media-audit-$(date +%F).txt`: the first lines are
-    `Shared storage media: pve-compute active, …` (five nodes) and `Definition (media-storage.json): matches`; the
+    `Shared storage media: pve-compute active, …` (four nodes) and `Definition (media-storage.json): matches`; the
     last is `Nothing was copied, moved or deleted.` Record the summary line in TASK-067.
 
 ### Part 2: consumers (branch `task-067-part2`, after part 1's step 13)

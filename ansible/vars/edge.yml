@@ -22,13 +22,12 @@
 # Not here yet: media.doku-lab.net, whose access check is Authentik's; it is still served by the cluster.
 # The public tunnel's connector runs on the edge containers too: what the Cloudflare dashboard publishes
 # (git and cloud) arrives here like a request from the LAN.
-# The hosts that push their metrics and logs: the Proxmox hosts (.10, .11, .12, .14, .16) and the VMs with an
+# The hosts that push their metrics and logs: the Proxmox hosts (.10, .11, .14, .16; .12 left with pve-infra, #1115) and the VMs with an
 # agent (runner .32, secret store .38, k3s .40-.47, storage and infrastructure services .48-.63, PostgreSQL .64-.69,
 # disposable VMs .240-.247). Not the CI runners .33-.35: they run code from pull requests, which could push forged
 # series or flood the logs; the observability VM scrapes them instead (ADR-025, "Network").
 edge_managed_hosts: &managed_hosts
   - 192.168.0.10/31
-  - 192.168.0.12/32
   - 192.168.0.14/32
   - 192.168.0.16/32
   - 192.168.0.32/32
@@ -114,7 +113,6 @@ edge_sites:
   # The Proxmox hosts.
   - {name: pve-management, backend: "https://192.168.0.10:8006", tls: pve, lan_only: true}
   - {name: pve-core, backend: "https://192.168.0.11:8006", tls: pve, lan_only: true}
-  - {name: pve-infra, backend: "https://192.168.0.12:8006", tls: pve, lan_only: true}
   - {name: pve-compute, backend: "https://192.168.0.14:8006", tls: pve, lan_only: true}
   - {name: pve-lab, backend: "https://192.168.0.16:8006", tls: pve, lan_only: true}
   # Media services with their own sign-in (TV and phone apps cannot pass Authentik).

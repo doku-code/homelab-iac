@@ -6,5 +6,5 @@
   "path": "/mnt/pve/media",
   "options": "vers=4.2,hard,timeo=600,retrans=2",
   "content": ["import", "iso", "vztmpl"],
-  "nodes": ["pve-compute", "pve-core", "pve-infra", "pve-lab", "pve-management"]
+  "nodes": ["pve-compute", "pve-core", "pve-lab", "pve-management"]
 }

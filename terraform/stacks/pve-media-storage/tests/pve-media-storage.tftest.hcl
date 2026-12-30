@@ -15,7 +15,7 @@ run "definition_is_media_storage_json" {
       proxmox_storage_nfs.media.export == "/mnt/backup-pool/media" &&
       proxmox_storage_nfs.media.options == "vers=4.2,hard,timeo=600,retrans=2" &&
       proxmox_storage_nfs.media.content == toset(["iso", "vztmpl", "import"]) &&
-      proxmox_storage_nfs.media.nodes == toset(["pve-management", "pve-core", "pve-infra", "pve-lab", "pve-compute"])
+      proxmox_storage_nfs.media.nodes == toset(["pve-management", "pve-core", "pve-lab", "pve-compute"])
     )
     error_message = "media: 192.168.0.13:/mnt/backup-pool/media, NFS 4.2 hard, iso/vztmpl/import, all five nodes."
   }
