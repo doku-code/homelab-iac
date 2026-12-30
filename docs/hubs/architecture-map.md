@@ -14,7 +14,7 @@ dateCreated: '2026-11-25T00:00:00.000Z'
 
 # Architecture map
 
-> **ID:** GUIDE-map-architecture · **Type:** guide · **Status:** current · **Updated:** 2026-11-25 · **Source:** Homelab/homelab-iac · commit [8274cf57e45e](https://git.doku-lab.net/Homelab/homelab-iac/src/commit/8274cf57e45e933b2b2c3ebf6604650d25550dd4/docs/hubs/architecture-map.md) · `docs/hubs/architecture-map.md` · [on main](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/docs/hubs/architecture-map.md)
+> **ID:** GUIDE-map-architecture · **Type:** guide · **Status:** current · **Updated:** 2026-11-25 · **Source:** Homelab/homelab-iac · commit [cee44dc5fa9a](https://git.doku-lab.net/Homelab/homelab-iac/src/commit/cee44dc5fa9a8873c5c423decd4432a824745baf/docs/hubs/architecture-map.md) · `docs/hubs/architecture-map.md` · [on main](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/docs/hubs/architecture-map.md)
 >
 > **Related:** [Target homelab platform architecture](/docs/architecture/platform) · [homelab-iac — project vision and overview](/docs/project-overview) · [ADR-011: k3s first, Argo CD for GitOps, Headlamp for administration](/docs/decisions/adr-011-k3s-first-argocd-headlamp) · [ADR-003: OpenTofu for new infrastructure](/docs/decisions/adr-003-opentofu-for-new-infrastructure)
 
@@ -25,7 +25,7 @@ and the constraints. The [project overview](/docs/project-overview) says why; th
 ::block-diagram
 ```mermaid
 flowchart TB
-  hw["Proxmox VE cluster doku-lab<br/>five hosts"] --> vm["Guests<br/>OpenTofu creates, Ansible configures"]
+  hw["Proxmox VE cluster doku-lab<br/>four hosts"] --> vm["Guests<br/>OpenTofu creates, Ansible configures"]
   vm --> k3s["k3s<br/>three servers, one shared address"]
   vm --> nfs["storage-01<br/>NFS for the volumes"]
   vm --> pg["PostgreSQL + Patroni<br/>three members, one virtual IP"]

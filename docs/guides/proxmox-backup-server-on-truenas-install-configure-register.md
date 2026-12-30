@@ -11,13 +11,13 @@ tags:
 - proxmox
 - recovery
 editor: markdown
-date: '2026-12-28T00:00:00.000Z'
+date: '2026-12-30T00:00:00.000Z'
 dateCreated: '2026-12-04T00:00:00.000Z'
 ---
 
 # Proxmox Backup Server on TrueNAS
 
-> **ID:** GUIDE-proxmox-backup-server-on-truenas-install-configure-register · **Type:** guide · **Status:** current · **Updated:** 2026-12-28 · **Source:** Homelab/homelab-iac · commit [7ef2b9d2ed62](https://git.doku-lab.net/Homelab/homelab-iac/src/commit/7ef2b9d2ed624cdf519279dcb0588eaf18b712f3/docs/guides/proxmox-backup-server-on-truenas-install-configure-register.md) · `docs/guides/proxmox-backup-server-on-truenas-install-configure-register.md` · [on main](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/docs/guides/proxmox-backup-server-on-truenas-install-configure-register.md)
+> **ID:** GUIDE-proxmox-backup-server-on-truenas-install-configure-register · **Type:** guide · **Status:** current · **Updated:** 2026-12-30 · **Source:** Homelab/homelab-iac · commit [cee44dc5fa9a](https://git.doku-lab.net/Homelab/homelab-iac/src/commit/cee44dc5fa9a8873c5c423decd4432a824745baf/docs/guides/proxmox-backup-server-on-truenas-install-configure-register.md) · `docs/guides/proxmox-backup-server-on-truenas-install-configure-register.md` · [on main](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/docs/guides/proxmox-backup-server-on-truenas-install-configure-register.md)
 >
 > **Related:** [TASK-066 — Proxmox Backup Server on TrueNAS through IaC: datastore, retention, verification, Proxmox registration, restore test](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/tasks/TASK-066-proxmox-backup-server-on-truenas-through-iac-datastore-reten.md) · [TASK-065 — Storage foundation on backup-pool: datasets, zvols and quotas as code, capacity monitoring](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/tasks/TASK-065-storage-foundation-on-backup-pool-datasets-zvols-and-quotas.md) · [TASK-067 — Shared Proxmox installation media on TrueNAS NFS: storage on every node, audit and consolidation, consumers](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/tasks/TASK-067-shared-proxmox-installation-media-on-truenas-nfs-storage-on.md) · [TASK-058 — First operational workflow: provision a disposable Linux VM from one CLI](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/tasks/TASK-058-first-operational-workflow-provision-a-disposable-linux-vm-f.md) · [ADR-024: Proxmox Backup Server on TrueNAS, client-side encryption, the cluster side as a controlled operation](/docs/decisions/adr-024-backups-go-to-proxmox-backup-server-on-truenas-without-clien) · [ADR-004: Secrets — Phase at runtime, SOPS + age for bootstrap](/docs/decisions/adr-004-secrets-phase-runtime-sops-bootstrap) · [ADR-012: External NVMe-backed Kubernetes storage, TrueNAS for backups, Ceph later](/docs/decisions/adr-012-external-nvme-storage-truenas-backups) · [ADR-017: Authentik is the single sign-on of the platform, declared in Git, never a bootstrap dependency](/docs/decisions/adr-017-authentik-is-the-single-sign-on-of-the-platform-declared-in) · [ADR-020: recovery-critical services on their own guests outside k3s, behind an edge proxy pair](/docs/decisions/adr-020-recovery-critical-services-run-on-their-own-guests-outside-k) · [Proxmox Backup Server 4.2: unattended installation, proxmox-backup-manager and the cluster side](/docs/reference/external/proxmox-backup-server-4-2-unattended-installation-proxmox-ba) · [Adding a service](/docs/guides/adding-a-service) · [Disposable VM](/docs/guides/disposable-vm)
 
@@ -151,12 +151,12 @@ The lead copies it to the installation media dataset `backup-pool/media` (TASK-0
 `template/iso/`): `/mnt/backup-pool/media/template/iso/pbs-installer.iso` on the NAS, the VM's CD-ROM. The workstation
 has no SSH access to TrueNAS at all (no user there accepts its key), so both copies (steps 2 and 4) go through a Proxmox
 node's mount of that dataset, as root: `root@192.168.0.10:/mnt/pve/media/template/iso/pbs-installer.iso` (storage
-`media`, mounted on all five nodes; the export maps root to root, `services/truenas/storage.yaml`), the checksum read
+`media`, mounted on all four nodes; the export maps root to root, `services/truenas/storage.yaml`), the checksum read
 back there. The lead did exactly this for step 2 on 2026-12-05 and the checksums matched.
 
 **File mode.** `scp` creates a *new* file with the source's mode (`.local/pbs/` files are 0600), but over an existing
 file it keeps that file's mode, and step 4 leaves this very name at 0644: a re-installation that repeated step 2 as a
-plain copy would leave the prepared ISO (root's password hash) readable by everyone on an export five nodes mount.
+plain copy would leave the prepared ISO (root's password hash) readable by everyone on an export four nodes mount.
 Step 2 therefore removes our own installer file at that name first, sets 0600 right after the copy, and stops unless
 `stat` prints `600 0` (the export keeps root as root: owner uid 0). Lead, 2026-12-05 16:02Z: the prepared ISO is on the
 dataset at mode 600, owner 0, 1481310208 bytes. Whether TrueNAS's VM process (QEMU under libvirt) can open a root-only

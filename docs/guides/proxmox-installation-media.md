@@ -15,7 +15,7 @@ dateCreated: '2026-12-04T00:00:00.000Z'
 
 # Proxmox installation media on the shared storage `media`
 
-> **ID:** GUIDE-proxmox-installation-media · **Type:** guide · **Status:** current · **Updated:** 2026-12-30 · **Source:** Homelab/homelab-iac · commit [bacfba4ae89c](https://git.doku-lab.net/Homelab/homelab-iac/src/commit/bacfba4ae89cd2a957e22adb820313980b623cdb/docs/guides/proxmox-installation-media.md) · `docs/guides/proxmox-installation-media.md` · [on main](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/docs/guides/proxmox-installation-media.md)
+> **ID:** GUIDE-proxmox-installation-media · **Type:** guide · **Status:** current · **Updated:** 2026-12-30 · **Source:** Homelab/homelab-iac · commit [a7b17e7e3787](https://git.doku-lab.net/Homelab/homelab-iac/src/commit/a7b17e7e37877f0e7f9f436ff61c845ff0d60839/docs/guides/proxmox-installation-media.md) · `docs/guides/proxmox-installation-media.md` · [on main](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/docs/guides/proxmox-installation-media.md)
 >
 > **Related:** [TASK-067 — Shared Proxmox installation media on TrueNAS NFS: storage on every node, audit and consolidation, consumers](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/tasks/TASK-067-shared-proxmox-installation-media-on-truenas-nfs-storage-on.md) · [TASK-065 — Storage foundation on backup-pool: datasets, zvols and quotas as code, capacity monitoring](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/tasks/TASK-065-storage-foundation-on-backup-pool-datasets-zvols-and-quotas.md) · [TASK-083 — Disposable VM: provisioning waits 15 minutes for a guest agent that Ansible installs later](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/tasks/TASK-083-disposable-vm-provisioning-waits-15-minutes-for-a-guest-agen.md) · [ADR-012: External NVMe-backed Kubernetes storage, TrueNAS for backups, Ceph later](/docs/decisions/adr-012-external-nvme-storage-truenas-backups) · [ADR-021: autonomous engineering program, standing authorization and repository organizations](/docs/decisions/adr-021-autonomous-engineering-program-standing-authorization-approv) · [TrueNAS: metrics, alerts, apps and storage as files](/docs/guides/truenas-metrics-alerts-and-apps-as-files) · [bpg/proxmox 0.112.0: NFS storage, download_file and datastores](/docs/reference/external/bpg-proxmox-0-112-shared-nfs-storage-and-download-file) · [Proxmox VE 9: an NFS storage whose server stops answering](/docs/reference/external/proxmox-ve-9-nfs-storage-with-an-unresponsive-server)
 
@@ -31,7 +31,7 @@ decision of 2026-12-22, a declared exception to "backups only", #757:
 
 - The storage is registered by **one controlled, privileged `pvesm add` as root**, then imported into OpenTofu; the
   general provisioning token never holds `Datastore.Allocate` on `/storage` permanently.
-- The storage is registered for all five nodes, reproducibly from Git, and reconciled through IaC.
+- The storage is registered for all four nodes (five until `pve-infra` left on 2026-12-30, #1115), reproducibly from Git, and reconciled through IaC.
 - Guest disks (VMs and containers) stay on the nodes' NVMe storage: `media` carries no `images` or `rootdir` content.
 
 ## What is where
@@ -125,10 +125,10 @@ Print the command from the definition (`make pve-media-storage-command`) and run
 definition is cluster-wide:
 
 ```
-pvesm add nfs media --server 192.168.0.13 --export /mnt/backup-pool/media --path /mnt/pve/media --options vers=4.2,hard,timeo=600,retrans=2 --content import,iso,vztmpl --nodes pve-compute,pve-core,pve-infra,pve-lab,pve-management
+pvesm add nfs media --server 192.168.0.13 --export /mnt/backup-pool/media --path /mnt/pve/media --options vers=4.2,hard,timeo=600,retrans=2 --content import,iso,vztmpl --nodes pve-compute,pve-core,pve-lab,pve-management
 ```
 
-Then on each of the five nodes (`make pve-media-storage-command` prints these lines too):
+Then on each of the four nodes (`make pve-media-storage-command` prints these lines too):
 
 ```
 ssh root@192.168.0.10 'pvesm status --storage media; findmnt -no SOURCE,OPTIONS /mnt/pve/media; ls -d /mnt/pve/media/template/iso /mnt/pve/media/template/cache /mnt/pve/media/import'  # pve-management
@@ -483,7 +483,7 @@ Merging part 1 changes no consumer: nothing installs from `media` yet.
 12. On two nodes: `pvesm list media` shows `media:import/debian-13-genericcloud-amd64-20261116-2664.qcow2` and
     `media:vztmpl/debian-13-standard_13.6-1_amd64.tar.zst` with the same sizes.
 13. `‹cred› make media-audit ‹env› MEDIA_AUDIT_CHECKSUM=yes > .local/media-audit-$(date +%F).txt`: the first lines are
-    `Shared storage media: pve-compute active, …` (five nodes) and `Definition (media-storage.json): matches`; the
+    `Shared storage media: pve-compute active, …` (four nodes) and `Definition (media-storage.json): matches`; the
     last is `Nothing was copied, moved or deleted.` Record the summary line in TASK-067.
 
 ### Part 2: consumers (branch `task-067-part2`, after part 1's step 13)

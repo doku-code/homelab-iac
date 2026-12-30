@@ -15,7 +15,7 @@ dateCreated: '2026-11-26T00:00:00.000Z'
 
 # Media services (parked)
 
-> **ID:** GUIDE-media-stack · **Type:** guide · **Status:** current · **Updated:** 2026-12-30 · **Source:** Homelab/homelab-iac · commit [8fd8269846ad](https://git.doku-lab.net/Homelab/homelab-iac/src/commit/8fd8269846adae5bcbda0f85fdd856fbca519659/docs/guides/media-stack.md) · `docs/guides/media-stack.md` · [on main](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/docs/guides/media-stack.md)
+> **ID:** GUIDE-media-stack · **Type:** guide · **Status:** current · **Updated:** 2026-12-30 · **Source:** Homelab/homelab-iac · commit [bcb40245da54](https://git.doku-lab.net/Homelab/homelab-iac/src/commit/bcb40245da5418cf740b5803b98a58680abb6267/docs/guides/media-stack.md) · `docs/guides/media-stack.md` · [on main](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/docs/guides/media-stack.md)
 >
 > **Related:** [TASK-036 — Media services on pve-infra: Jellyfin, Seerr, Radarr, Sonarr and Prowlarr, one container each](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/tasks/TASK-036-media-stack-on-pve-infra-jellyfin-seerr-radarr-sonarr-prowla.md) · [TASK-037 — TrueNAS under management: metrics in Grafana, apps as code, housekeeping](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/tasks/TASK-037-truenas-under-management-metrics-in-grafana-apps-as-code-hou.md) · [ADR-015: PostgreSQL runs on three Patroni VMs outside k3s](/docs/decisions/adr-015-postgresql-runs-on-three-patroni-vms-outside-k3s) · [ADR-017: Authentik is the single sign-on of the platform, declared in Git, never a bootstrap dependency](/docs/decisions/adr-017-authentik-is-the-single-sign-on-of-the-platform-declared-in)
 
@@ -40,7 +40,7 @@ How the repository says it, and what keeps it so:
 | `terraform/stacks/media` | `parked = true` (the only value its validation accepts), node `pve-core`, `core-vms`: `start_on_boot` false, not started; output `parked` |
 | `make media-mounts` | refused: `MEDIA_NODE_ADDRESS` is empty (no prepared node) and the root's output `parked` is not `false` |
 | `configure-media.yml`, the node's play | targets the group `media_node`, which no inventory defines while parked, and refuses while the containers are in `services/parked-hosts.yaml` |
-| `make media-plan` | refuses the six creates it shows until the state entries are adopted at `pve-core` ([Proxmox hosts](/docs/guides/proxmox-hosts#a-container-moved-by-hand)): the containers were moved by hand, and the provider looks for them on `pve-infra` |
+| `make media-plan` | fails until the state entries are dropped and the containers adopted at `pve-core` ([Proxmox hosts](/docs/guides/proxmox-hosts#a-container-moved-by-hand), `make media-state-drop`, the operator's decision #1118): the containers were moved by hand, the state still names `pve-infra`, which left the cluster (HTTP 595) |
 | `make media-status` | says `node: none prepared` |
 | `services/parked-hosts.yaml` | the six names: `HostSilent` and `ServiceNotAnswering` leave them out, `ParkedHostReporting` warns if one answers again; the patch report does not contact them |
 | `ansible/vars/dns.yml` | `jellyfin` and `seerr` declared `parked`: their DNS answers are probed, their pages and machine paths are not; `media` keeps its `sign-in` probe (Authentik answers it with the tools stopped, so a lost forward authentication shows) |

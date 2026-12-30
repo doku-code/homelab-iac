@@ -6,13 +6,13 @@ tags:
 - guide
 - current
 editor: markdown
-date: '2026-12-24T00:00:00.000Z'
+date: '2026-12-30T00:00:00.000Z'
 dateCreated: '2026-11-27T00:00:00.000Z'
 ---
 
 # TrueNAS: metrics, alerts, apps and storage as files
 
-> **ID:** GUIDE-truenas-metrics-alerts-and-apps-as-files · **Type:** guide · **Status:** current · **Updated:** 2026-12-24 · **Source:** Homelab/homelab-iac · commit [3e3c2ece5366](https://git.doku-lab.net/Homelab/homelab-iac/src/commit/3e3c2ece536677202c61836a398b30a414b881b9/docs/guides/truenas-metrics-alerts-and-apps-as-files.md) · `docs/guides/truenas-metrics-alerts-and-apps-as-files.md` · [on main](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/docs/guides/truenas-metrics-alerts-and-apps-as-files.md)
+> **ID:** GUIDE-truenas-metrics-alerts-and-apps-as-files · **Type:** guide · **Status:** current · **Updated:** 2026-12-30 · **Source:** Homelab/homelab-iac · commit [cee44dc5fa9a](https://git.doku-lab.net/Homelab/homelab-iac/src/commit/cee44dc5fa9a8873c5c423decd4432a824745baf/docs/guides/truenas-metrics-alerts-and-apps-as-files.md) · `docs/guides/truenas-metrics-alerts-and-apps-as-files.md` · [on main](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/docs/guides/truenas-metrics-alerts-and-apps-as-files.md)
 >
 > **Related:** [TASK-065 — Storage foundation on backup-pool: datasets, zvols and quotas as code, capacity monitoring](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/tasks/TASK-065-storage-foundation-on-backup-pool-datasets-zvols-and-quotas.md)
 
@@ -213,7 +213,7 @@ back with the configuration:
 | Object | Kind | Size | Notes |
 |---|---|---|---|
 | `backup-pool/pbs-datastore` | zvol, reserved | 500 GiB | volblocksize 64K (PBS writes chunk files of up to 4 MiB into its own filesystem) |
-| `backup-pool/media` | dataset | quota 25 GiB (#743; 100 GiB before) | recordsize 1M; NFS to the five Proxmox hosts .10, .11, .12, .14, .16, root kept as root; the Proxmox storage `media` ([installation media guide](/docs/guides/proxmox-installation-media)) |
+| `backup-pool/media` | dataset | quota 25 GiB (#743; 100 GiB before) | recordsize 1M; NFS to the four Proxmox hosts .10, .11, .14, .16 (.12 left with `pve-infra`, #1115), root kept as root; the Proxmox storage `media` ([installation media guide](/docs/guides/proxmox-installation-media)) |
 | `backup-pool/backups` | dataset | none | parent of the durable backup copies ([storage policy](/docs/architecture/backup-and-recovery)); each child carries its own quota |
 | `backup-pool/backups/garage` | dataset | quota 25 GiB | parent of Garage's replica `fast-pool-garage` (written by the replication `garage-to-backup-pool`, read-only, its newest copies held by the replication's guard; [Garage guide](/docs/guides/garage#backup-and-recovery)); #743 |
 | `backup-pool/backups/forgejo` | dataset | quota 95 GiB (#792; 80 before, #743) | parent of Forgejo's three replicas and of `database-dump` (root 0700, the daily `pg_dump`, no share); declared by #761, not applied yet ([Forgejo backup](/docs/guides/forgejo-backup)) |

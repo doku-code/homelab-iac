@@ -15,7 +15,7 @@ dateCreated: '2026-12-06T00:00:00.000Z'
 
 # Proxmox hosts
 
-> **ID:** GUIDE-proxmox-hosts · **Type:** guide · **Status:** current · **Updated:** 2026-12-30 · **Source:** Homelab/homelab-iac · commit [e1fa2d8cf02b](https://git.doku-lab.net/Homelab/homelab-iac/src/commit/e1fa2d8cf02b2ad2240c578434820b85135e6a3c/docs/guides/proxmox-hosts.md) · `docs/guides/proxmox-hosts.md` · [on main](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/docs/guides/proxmox-hosts.md)
+> **ID:** GUIDE-proxmox-hosts · **Type:** guide · **Status:** current · **Updated:** 2026-12-30 · **Source:** Homelab/homelab-iac · commit [bcb40245da54](https://git.doku-lab.net/Homelab/homelab-iac/src/commit/bcb40245da5418cf740b5803b98a58680abb6267/docs/guides/proxmox-hosts.md) · `docs/guides/proxmox-hosts.md` · [on main](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/docs/guides/proxmox-hosts.md)
 >
 > **Related:** [New Proxmox cluster inventory](/docs/investigations/new-proxmox-cluster-inventory) · [Current handoff and next steps](/docs/handoff) · [bpg/proxmox 0.112.0: NFS storage, download_file and datastores](/docs/reference/external/bpg-proxmox-0-112-shared-nfs-storage-and-download-file) · [ADR-012: External NVMe-backed Kubernetes storage, TrueNAS for backups, Ceph later](/docs/decisions/adr-012-external-nvme-storage-truenas-backups) · [Adding a service](/docs/guides/adding-a-service)
 
@@ -34,7 +34,7 @@ only, and a second NVMe for the guests; `pve-management` got a second NVMe on 20
 | `pve-core` | **`core-vms`** (lvmthin, `nodes pve-core`) | Samsung 970 EVO 1 TB, VG `vg_core_vms`, thin pool 907 GiB; since 2026-12-30 also `home-assistant-01` and the six parked media containers (#1101) | 168 GiB on the 256 GB boot disk: no guest |
 | `pve-compute` | **`lab-vms`** (lvmthin, `nodes pve-compute`) | Samsung 990 PRO 2 TB, VG `vg_lab_vms`; since 2026-12-30 also `infra-edge-01` and `ts-router-02` (#1101) | 144 GiB on the 256 GB boot disk: no guest |
 | `pve-management` | **`mgmt-vms`** (lvmthin, `nodes pve-management`) | Samsung PM981a 256 GB (added 2026-12-09), VG `vg_mgmt_vms`, thin pool 218 GiB: since 2026-12-14/15 `mgmt-vault-01`, `mgmt-secrets-01`, `k3s-server-01` (WP #594); since 2026-12-30 `infra-observability-01` too, for a while (#1101) | on the 256 GB boot disk: no guest (its three former guests moved to `pve-infra` on 2026-12-14) |
-| `pve-infra` | `local-lvm` | its only disk (256 GB SATA) | no guest since 2026-12-30: its ten guests moved to the nodes above before it leaves the cluster (#1100) |
+| `pve-infra` | — | — | left the cluster on 2026-12-30 21:34Z (#1100, #1115), powered off: its ten guests moved to the nodes above first (#1101); the machine is to be reinstalled as `pve-rack` (#1104) |
 | `pve-lab` | `local-lvm` | its only disk (512 GB) | |
 
 `local` (directory) stays where cloud images and templates are downloaded on every node. Installation media are
@@ -80,33 +80,44 @@ media plans refuse such a create as they refuse a delete (`scripts/tofu-plan-pol
 plan file is removed, so nothing can be applied. Only a root that starts from an empty state (`<ROOT>_NEW_STATE=yes`
 without a state file) or a container named on purpose (`<ROOT>_CREATE="<name>"`) may plan a create.
 
-The repair is the root's state, never the container: two plans, each read by the lead and applied by its SHA256. It
-is a state operation: it runs only once the operator has approved it on its decision work package. Before the first
-step, copy the root's `terraform.tfstate` to `.local/` (the apply also keeps `terraform.tfstate.backup`).
+Once the old node has **left the cluster** (pve-infra, 2026-12-30 21:34Z), the plan does not get that far: the
+provider cannot ask that node at all and the plan fails with `error retrieving container … HTTP 595 No route to host`
+for each such entry (read live by the lead, #1101); a refresh-only plan reads the same entries and cannot pass either. Nothing can be planned
+or applied in that root until the entries that name the gone node are out of its state.
 
-1. **Record that the old entry is gone** (a refresh-only plan changes nothing on Proxmox):
-   `make edge-plan EDGE_ALLOCATION_REVIEWED=yes EDGE_REFRESH_ONLY=yes MGMT_INPUT_SOURCE=…`. Expected: under "Objects
-   have changed outside of OpenTofu" one line `module.edge["infra-edge-01"].proxmox_virtual_environment_container.this
-   has been deleted`, and "This is a refresh-only plan, so OpenTofu will not take any actions to undo these". Any other
-   object reported deleted: stop. Then `make edge-apply EDGE_APPLY_APPROVED=yes EDGE_PLAN_SHA256=<printed> MGMT_INPUT_SOURCE=…`.
-2. **Adopt the running container at its node**:
+The repair is the root's state, never the container: one drop, then one plan read by the lead and applied by its
+SHA256. It is a state operation: it runs only on the operator's decision for it (#1118 for edge and media), and
+`make <root>-state-drop` refuses a node that is still in the cluster (`PVE_NODE_ADDRESSES`).
+
+1. **List what names the gone node** (a dry run, nothing changes):
+   `make edge-state-drop EDGE_DROP_NODE=pve-infra`. It reads the state (`tofu show -json`,
+   `scripts/tofu-state-node.py`) and lists every managed entry whose `node_name` is that node, on stderr with its type
+   and VMID. Expected: `module.edge["infra-edge-01"].proxmox_virtual_environment_container.this` (VMID 372) and, if the
+   state still holds it, the node-local template copy `proxmox_download_file.template["pve-infra"]`; nothing on
+   another node. It ends with the count to confirm.
+2. **Drop exactly those**: `make edge-state-drop EDGE_DROP_NODE=pve-infra EDGE_STATE_DROP_APPROVED=yes
+   EDGE_STATE_DROP_COUNT=<the count>`. It refuses another count, copies `terraform.tfstate` to
+   `.local/state-backups/edge-<UTC time>.tfstate`, then runs `tofu state rm` on the listed addresses. No guest, no
+   file on a node is touched (a dropped template copy stays on the old disk, like the forgotten ones).
+3. **Adopt the running container at its node**:
    `make edge-plan EDGE_ALLOCATION_REVIEWED=yes EDGE_ADOPT=infra-edge-01 MGMT_INPUT_SOURCE=…` imports it with the id
    `pve-compute/372` (node and VMID from `terraform.tfvars`; the root's `import` block, empty otherwise). Expected:
-   `module.edge["infra-edge-01"].proxmox_virtual_environment_container.this will be imported`, the two
-   `proxmox_download_file.template` instances "will no longer be managed", and `Plan: 1 to import, 0 to add, 0 to
-   destroy`. An attribute updated in place is read before applying (the module ignores the template, `started` and
-   the initial user); a create, a replacement or a delete is refused by the policy. Then `make edge-apply …` with the
-   printed SHA256.
-3. **Prove it**: `make edge-plan EDGE_ALLOCATION_REVIEWED=yes MGMT_INPUT_SOURCE=…` shows `No changes.`
+   `module.edge["infra-edge-01"].proxmox_virtual_environment_container.this will be imported`, the template copy
+   still in the state (`["pve-core"]`) "will no longer be managed", and `Plan: 1 to import, 0 to add, 0 to destroy`.
+   An attribute updated in place is read before applying (the module ignores the template, `started` and the initial
+   user); a create, a replacement or a delete is refused by the policy. Then `make edge-apply EDGE_APPLY_APPROVED=yes
+   EDGE_PLAN_SHA256=<printed> MGMT_INPUT_SOURCE=…`.
+4. **Prove it**: `make edge-plan EDGE_ALLOCATION_REVIEWED=yes MGMT_INPUT_SOURCE=…` shows `No changes.`
 
-The media stack (#1101) is the same with its six containers on `pve-core`: step 1 with `MEDIA_REFRESH_ONLY=yes`
-(six "has been deleted", nothing else), step 2 with `MEDIA_ADOPT="jellyfin seerr radarr sonarr prowlarr flaresolverr"`
-(ids `pve-core/381` to `pve-core/386`; expected `Plan: 6 to import, 0 to add, 0 to destroy`, the template "will no
-longer be managed", `start_on_boot` false as live; the mounts and the device are ignored by the module), step 3 `No
-changes.` Both options in one plan are refused, and so is a refresh without a state. Why two plans: an `import` block is
-active only while OpenTofu does not track the address, and before step 1 the state still tracks the stale entry
-([OpenTofu: import](https://opentofu.org/docs/language/import/)). `tofu test` cannot run an import (OpenTofu refuses it
-in the testing context): the plans above are its evidence.
+The media stack (#1101) is the same with its six containers on `pve-core`: steps 1 and 2 with `MEDIA_DROP_NODE=pve-infra`
+(expected: the six containers, VMIDs 381 to 386, and the root's template copy `proxmox_download_file.template`, so 7),
+step 3 with `MEDIA_ADOPT="jellyfin seerr radarr sonarr prowlarr flaresolverr"` (ids `pve-core/381` to `pve-core/386`;
+expected `Plan: 6 to import, 0 to add, 0 to destroy`, `start_on_boot` false as live; the mounts and the device are
+ignored by the module), step 4 `No changes.` Between step 2 and step 3 a plain plan of the root shows the creates and is
+refused, as before the drop. Why drop first: an `import` block is active only while OpenTofu does not track the address
+([OpenTofu: import](https://opentofu.org/docs/language/import/)), and the stale entry cannot be refreshed away once its
+node is gone. `tofu test` cannot run an import (OpenTofu refuses it in the testing context), and the drop is tested
+against a fake `tofu` (`tests/pve-media.py`): the plans above are the evidence still to be read.
 
 ## Monitoring of the disks
 

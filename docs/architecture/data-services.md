@@ -13,13 +13,13 @@ tags:
 - rabbitmq
 - minio
 editor: markdown
-date: '2026-12-23T00:00:00.000Z'
+date: '2026-12-30T00:00:00.000Z'
 dateCreated: '2026-12-04T00:00:00.000Z'
 ---
 
 # Data services: inventory and consolidation
 
-> **ID:** ARCH-data-services · **Type:** architecture · **Status:** current · **Updated:** 2026-12-23 · **Source:** Homelab/homelab-iac · commit [b9ab0f3e4e40](https://git.doku-lab.net/Homelab/homelab-iac/src/commit/b9ab0f3e4e402dda0a1a5c5137c30ac0c10c9573/docs/architecture/data-services.md) · `docs/architecture/data-services.md` · [on main](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/docs/architecture/data-services.md)
+> **ID:** ARCH-data-services · **Type:** architecture · **Status:** current · **Updated:** 2026-12-30 · **Source:** Homelab/homelab-iac · commit [cee44dc5fa9a](https://git.doku-lab.net/Homelab/homelab-iac/src/commit/cee44dc5fa9a8873c5c423decd4432a824745baf/docs/architecture/data-services.md) · `docs/architecture/data-services.md` · [on main](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/docs/architecture/data-services.md)
 >
 > **Related:** [ADR-023: data services — PostgreSQL first, Garage for S3, central caches and brokers, explicit exceptions](/docs/decisions/adr-023-data-services-postgresql-first-on-the-shared-cluster-garage) · [ADR-015: PostgreSQL runs on three Patroni VMs outside k3s](/docs/decisions/adr-015-postgresql-runs-on-three-patroni-vms-outside-k3s) · [ADR-012: External NVMe-backed Kubernetes storage, TrueNAS for backups, Ceph later](/docs/decisions/adr-012-external-nvme-storage-truenas-backups) · [ADR-020: recovery-critical services on their own guests outside k3s, behind an edge proxy pair](/docs/decisions/adr-020-recovery-critical-services-run-on-their-own-guests-outside-k) · [Target homelab platform architecture](/docs/architecture/platform) · [M023 — P0 storage: backup-pool, Proxmox Backup Server, shared installation media, Garage and centralized data services](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/milestones/M023-p0-storage-backup-pool-proxmox-backup-server-shared-installa.md) · [TASK-069 — Data-service audit and the PostgreSQL-first contract: inventory, ADR, validation of new deployments](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/tasks/TASK-069-data-service-audit-and-the-postgresql-first-contract-invento.md)
 
@@ -130,11 +130,11 @@ the cluster's PersistentVolumes). Each one stays until its own work package move
 
 The operator's decision of 2026-12-22 (#757): the installation and recovery media stay on `backup-pool/media`, an
 intentional, approved exception to "`backup-pool` holds backups only". It covers the Proxmox storage `media` (ISO images,
-LXC templates and disk images to import; NFS on the five nodes, quota 25 GiB,
+LXC templates and disk images to import; NFS on the four nodes, quota 25 GiB,
 [installation media](/docs/guides/proxmox-installation-media)) and PBS's installer ISO on the VM's CD-ROM (PBS is
 itself a backup service on this pool). No migration to `tank` is planned (#751 is cancelled), and its 25 GiB are part
 of the capacity budget ([storage policy](/docs/architecture/backup-and-recovery#storage-policy)), not space to reclaim. The cost
-accepted with it: `media` is a `hard` NFS storage on all five nodes, so while `backup-pool` is away a request to it
+accepted with it: `media` is a `hard` NFS storage on all four nodes, so while `backup-pool` is away a request to it
 waits instead of failing. Installing or creating a guest from an image stalls; the storage status and content listings
 on every node can stall too (the web interface's storage views, `pvesm status`, whatever polls them); and a guest whose
 CD-ROM points at a file there may not start (today PBS's VM, whose installer ISO is still attached until its detachment

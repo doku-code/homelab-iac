@@ -14,7 +14,7 @@ dateCreated: '2026-11-25T00:00:00.000Z'
 
 # homelab-iac
 
-> **ID:** GUIDE-home · **Type:** guide · **Status:** current · **Updated:** 2026-12-07 · **Source:** Homelab/homelab-iac · commit [bacfba4ae89c](https://git.doku-lab.net/Homelab/homelab-iac/src/commit/bacfba4ae89cd2a957e22adb820313980b623cdb/docs/home.md) · `docs/home.md` · [on main](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/docs/home.md)
+> **ID:** GUIDE-home · **Type:** guide · **Status:** current · **Updated:** 2026-12-07 · **Source:** Homelab/homelab-iac · commit [cee44dc5fa9a](https://git.doku-lab.net/Homelab/homelab-iac/src/commit/cee44dc5fa9a8873c5c423decd4432a824745baf/docs/home.md) · `docs/home.md` · [on main](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/docs/home.md)
 >
 > **Related:** [homelab-iac — project vision and overview](/docs/project-overview) · [Target homelab platform architecture](/docs/architecture/platform) · [Current handoff and next steps](/docs/handoff)
 
@@ -79,7 +79,7 @@ flowchart TB
     prowlarr["prowlarr<br/>Media"]
     home_assistant_01["home-assistant-01<br/>Home automation"]
   end
-  subgraph pve_infra["pve-infra · 192.168.0.12"]
+  subgraph pve_infra["pve-infra · 192.168.0.12 · offline"]
     pve_infra_empty["no guest of the platform"]
   end
   subgraph pve_lab["pve-lab · 192.168.0.16"]

@@ -15,7 +15,7 @@ dateCreated: '2026-11-25T00:00:00.000Z'
 
 # Infrastructure map
 
-> **ID:** GUIDE-map-infrastructure · **Type:** guide · **Status:** current · **Updated:** 2026-11-25 · **Source:** Homelab/homelab-iac · commit [bacfba4ae89c](https://git.doku-lab.net/Homelab/homelab-iac/src/commit/bacfba4ae89cd2a957e22adb820313980b623cdb/docs/hubs/infrastructure-map.md) · `docs/hubs/infrastructure-map.md` · [on main](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/docs/hubs/infrastructure-map.md)
+> **ID:** GUIDE-map-infrastructure · **Type:** guide · **Status:** current · **Updated:** 2026-11-25 · **Source:** Homelab/homelab-iac · commit [cee44dc5fa9a](https://git.doku-lab.net/Homelab/homelab-iac/src/commit/cee44dc5fa9a8873c5c423decd4432a824745baf/docs/hubs/infrastructure-map.md) · `docs/hubs/infrastructure-map.md` · [on main](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/docs/hubs/infrastructure-map.md)
 >
 > **Related:** [Infrastructure inventory](/docs/reference/infrastructure-inventory) · [Target homelab platform architecture](/docs/architecture/platform) · [ADR-010: New Proxmox cluster founded on pve-management](/docs/decisions/adr-010-new-proxmox-cluster-on-pve-management) · [ADR-016: NetBox is the inventory and IPAM source of truth, populated from Git and read-only discovery](/docs/decisions/adr-016-netbox-is-the-inventory-and-ipam-source-of-truth-populated-f)
 
@@ -50,7 +50,7 @@ flowchart TB
     prowlarr["prowlarr<br/>Media"]
     home_assistant_01["home-assistant-01<br/>Home automation"]
   end
-  subgraph pve_infra["pve-infra · 192.168.0.12"]
+  subgraph pve_infra["pve-infra · 192.168.0.12 · offline"]
     pve_infra_empty["no guest of the platform"]
   end
   subgraph pve_lab["pve-lab · 192.168.0.16"]
@@ -92,7 +92,7 @@ flowchart TB
 | `pfsense` | Router | Lenovo ThinkCentre M75q Gen 2 | 192.168.0.1 |  | AMD Ryzen 3, 8 GB RAM. pfSense, LAN gateway and DHCP; never changed or signed in to by automation |
 | `pve-compute` | Hypervisor | Custom build Tower, ASUS mainboard, Ryzen 9 9950X3D | 192.168.0.14 | deploy-runner-01, ci-runner-01, ts-router-02, storage-01, pg-03, infra-edge-01 | AMD Ryzen 9 9950X3D, 32 threads, 30 GB usable RAM, 256 GB NVMe for Proxmox (since 2026-12-06) and 2 TB NVMe for the guests (storage lab-vms). The old environment until 2026-11-24 (then named pve-lab) |
 | `pve-core` | Hypervisor | Lenovo ThinkStation P350 Tiny | 192.168.0.11 | ts-router-01, k3s-server-02, pg-01, dns-01, infra-edge-02, jellyfin, seerr, radarr, sonarr, prowlarr, home-assistant-01 | Intel Core i7-11700, 32 GB RAM, 256 GB NVMe for Proxmox and 1 TB NVMe for the guests (storage core-vms, since 2026-12-06), a 25 Gb SFP28 card |
-| `pve-infra` | Hypervisor | Beelink Mini S | 192.168.0.12 |  | Intel Celeron N5095A, 8 GB RAM, 256 GB SATA SSD |
+| `pve-infra` | Hypervisor | Beelink Mini S | 192.168.0.12 |  | Intel Celeron N5095A, 16 GB RAM, 256 GB SATA SSD. Off since 2026-12-30, out of doku-lab, awaiting reinstallation |
 | `pve-lab` | Hypervisor | ORIGIMAGIC Nebula Series | 192.168.0.16 | k3s-server-03, infra-identity-01, pg-02, dns-02, lab-disp-01 | AMD Ryzen 7 6800H, 28 GB usable RAM, 512 GB NVMe |
 | `pve-management` | Hypervisor | Lenovo ThinkCentre M90q | 192.168.0.10 | mgmt-secrets-01, mgmt-vault-01, k3s-server-01, infra-observability-01 | Intel Core i5-10500T, 32 GB RAM, 256 GB NVMe; hosts the admin workstation (ADR-002) |
 | `switch` | Switch | QNAP QSW-M3216R-8S8T | 192.168.0.3 |  | Core switch; every Proxmox host of doku-lab is plugged into it |
