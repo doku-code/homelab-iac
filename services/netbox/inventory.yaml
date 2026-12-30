@@ -49,7 +49,7 @@ address_roles:
 # Address plan as enforced by the variable validations of the OpenTofu roots (terraform/stacks/*/variables.tf).
 # "role" ties a range to the machines that use it (an IPAM role with the slug of the machine role).
 ranges:
-  - {start: 192.168.0.30, end: 192.168.0.30, role: agent-compute, description: "The headless orchestration VM agent-compute-01 (VMID 300, root agent-compute, #595, applied 2026-12-16): replaces mgmt-control-01"}
+  - {start: 192.168.0.30, end: 192.168.0.30, role: agent-compute, description: "The headless orchestration VM agent-compute-01 (VMID 300, root agent-compute, #595, applied 2026-12-16): replaced mgmt-control-01"}
   - {start: 192.168.0.33, end: 192.168.0.34, role: ci-runner, description: "CI runners (VMIDs 303-304): .33 ci-runner-01, the trusted runner; .34 the pool for public repositories (root ci-runner-pool, ADR-025, not applied yet)"}
   - {start: 192.168.0.35, end: 192.168.0.35, role: validation-guest, description: "The merge gate's validation guest (VMID 305, root validation-guest, TASK-118, not applied yet): the CI block's last slot; no credential"}
   - {start: 192.168.0.40, end: 192.168.0.49, role: k3s-server, description: "k3s nodes (VMIDs 310-349)"}
@@ -219,7 +219,7 @@ devices:
     platform: proxmox-ve-9
     cluster: doku-lab
     facts: 192.168.0.10
-    description: "Intel Core i5-10500T, 32 GB RAM, two 256 GB NVMe; hosts the admin workstation (ADR-002)"
+    description: "Intel Core i5-10500T, 32 GB RAM, two 256 GB NVMe"
     ports:
       - {name: vmbr0, type: bridge, members: [nic0], address: 192.168.0.10/24, primary: true}
   - name: pve-core
@@ -438,6 +438,7 @@ retired:
   - {path: virtualization/virtual-machines, name: pgr-01, cluster: doku-lab, reason: "VM366, upgrade rehearsal, destroyed 2026-11-27"}
   - {path: virtualization/virtual-machines, name: pgr-02, cluster: doku-lab, reason: "VM367, upgrade rehearsal, destroyed 2026-11-27"}
   - {path: virtualization/virtual-machines, name: pgr-03, cluster: doku-lab, reason: "VM368, upgrade rehearsal, destroyed 2026-11-27"}
+  - {path: virtualization/virtual-machines, name: mgmt-control-01, cluster: doku-lab, reason: "VM100, the former operator workstation, replaced by agent-compute-01, deleted 2026-12-30"}
   - {path: dcim/interfaces, name: nic2, reason: "pve-compute has two ports on its mainboard, not three"}
   - {path: dcim/interface-templates, name: nic2, reason: "pve-compute has two ports on its mainboard, not three"}
 
@@ -446,7 +447,6 @@ retired:
 # skips it instead of failing. Remove the mark in the change that follows its first apply; the sync refuses a marked
 # root that has a state file. An unmarked root without a state stops the sync, on purpose.
 iac_roots:
-  - {root: pve-management-control, group: mgmt_control, role: admin-workstation, platform: ubuntu-26-04, node: pve-management}
   - {root: deploy-runner, group: deploy_runner, role: deploy-runner, platform: debian-13}
   - {root: ci-runner, group: ci_runner, role: ci-runner, platform: debian-13}
   - {root: ci-runner-pool, group: ci_runner, role: ci-runner, platform: debian-13, unapplied: true}

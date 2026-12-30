@@ -415,13 +415,13 @@ def members_status():
 
     server.prom = unreachable
     assert server.check_deployments(hubble, "http://victoria-metrics.invalid")["error"].startswith("Prometheus: ")
-    # kind "hosts": the management workstation's card, online when its agent has sent node_load1 in the last minutes.
-    workstation = sources["workstation"]
-    assert workstation["kind"] == "hosts" and workstation["instances"] == ["mgmt-control-01"]
-    pair = {**workstation, "instances": ["mgmt-control-01", "other-01"]}
-    ok = server.hosts_state(pair, {"mgmt-control-01": 0.4, "other-01": 1.25})
+    # kind "hosts" (no card uses it since the former workstation's went, 2026-12-30): online when each host's agent has
+    # sent node_load1 in the last minutes.
+    workstation = {"label": "x", "kind": "hosts", "instances": ["host-01"]}
+    pair = {**workstation, "instances": ["host-01", "other-01"]}
+    ok = server.hosts_state(pair, {"host-01": 0.4, "other-01": 1.25})
     assert (ok["online"], ok["reporting"], ok["total"], ok["load"], ok["missing"]) == (True, 2, 2, 1.25, [])
-    silent = server.hosts_state(pair, {"mgmt-control-01": 0.4})
+    silent = server.hosts_state(pair, {"host-01": 0.4})
     assert (silent["online"], silent["missing"]) == (False, ["other-01"])
     assert server.hosts_state(workstation, {})["online"] is False
     assert server.check_hosts({"label": "x", "instances": ['a"}']}, "http://unused.invalid")["error"] == "invalid instance names"
@@ -460,12 +460,9 @@ def main():
     assert entries["penpot-service"]["href"] == "https://penpot.doku-lab.net" and health["penpot-service"] == "penpot"
     assert entries["penpot-service"]["group"] == "Services" and entries["penpot-service"]["icon"] == "penpot.png"
     assert sources["services"]["penpot"]["url"] == "https://penpot.doku-lab.net/readyz", "the backend and its database"
-    # The operator's portal (2026-12-09): the media applications in their own group, the workstation beside the
-    # remote desktops; the engineering mechanisms of NO_CARD have neither a card nor a status line.
+    # The operator's portal (2026-12-09): the media applications in their own group; the engineering mechanisms of NO_CARD have neither a card nor a status line.
     assert [card_id for card_id, card in entries.items() if card["group"] == "Media"] == [
         "seerr-service", "radarr-service", "sonarr-service", "prowlarr-service", "jellyfin-service", "qbit-service"]
-    workstation = entries["workstation-service"]
-    assert (workstation["name"], workstation["group"], health["workstation-service"]) == ("Management Workstation", "Remote desktop", "workstation")
     # #829: the dashboard's workstation row (what CpuPressureHigh, SwapFilling and the others read) names one host
     # the workstation's agent reports from, never a parked one.
     parked = {entry["host"] for entry in yaml.safe_load((ROOT / "services/parked-hosts.yaml").read_text())["parked"]}

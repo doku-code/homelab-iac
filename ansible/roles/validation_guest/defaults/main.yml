@@ -10,10 +10,9 @@ validation_guest_driver: gate-driver
 # Its public key, read on the controller from this file (the lead generates the pair and keeps the private half in
 # .local/; nothing secret in Git). Ed25519, one line; `make validation-guest-configure` passes the path.
 validation_guest_driver_key_file: ""
-# The only source addresses of SSH (the driving account and Ansible's debian): the operator workstation
-# mgmt-control-01 (.39) and its successor agent-compute-01 (.30, #595) while both run; .39 goes with the workstation's
-# retirement. A list (each in the packet filter, the key's from= and AllowUsers), never a CIDR wider than one host.
-validation_guest_lead_addresses: [192.168.0.39, 192.168.0.30]
+# The only source addresses of SSH (the driving account and Ansible's debian): the orchestration VM
+# agent-compute-01 (.30, #595). A list (each in the packet filter, the key's from= and AllowUsers), never a CIDR wider than one host.
+validation_guest_lead_addresses: [192.168.0.30]
 # The only reader of the node exporter (services/observability/infrastructure.alloy scrapes it; nothing is pushed).
 validation_guest_metrics_reader: 192.168.0.55
 # What the guest itself may reach on the LAN (everything else private is dropped, the internet is not): the LAN

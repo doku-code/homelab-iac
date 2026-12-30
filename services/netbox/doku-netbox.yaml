@@ -158,7 +158,7 @@ ranges:
 - start: 192.168.0.30
   end: 192.168.0.30
   role: agent-compute
-  description: 'The headless orchestration VM agent-compute-01 (VMID 300, root agent-compute, #595, applied 2026-12-16): replaces mgmt-control-01'
+  description: 'The headless orchestration VM agent-compute-01 (VMID 300, root agent-compute, #595, applied 2026-12-16): replaced mgmt-control-01'
 - start: 192.168.0.33
   end: 192.168.0.34
   role: ci-runner
@@ -655,7 +655,7 @@ devices:
   platform: proxmox-ve-9
   cluster: doku-lab
   facts: 192.168.0.10
-  description: Intel Core i5-10500T, 32 GB RAM, two 256 GB NVMe; hosts the admin workstation (ADR-002)
+  description: Intel Core i5-10500T, 32 GB RAM, two 256 GB NVMe
   ports:
   - name: vmbr0
     type: bridge
@@ -956,6 +956,10 @@ retired:
   name: pgr-03
   cluster: doku-lab
   reason: VM368, upgrade rehearsal, destroyed 2026-11-27
+- path: virtualization/virtual-machines
+  name: mgmt-control-01
+  cluster: doku-lab
+  reason: VM100, the former operator workstation, replaced by agent-compute-01, deleted 2026-12-30
 - path: dcim/interfaces
   name: nic2
   reason: pve-compute has two ports on its mainboard, not three
@@ -1202,11 +1206,6 @@ iac:
   description: terraform/stacks/{root}
   defined_in_url: https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/terraform/stacks/{root}
   roots:
-  - root: pve-management-control
-    group: mgmt_control
-    role: admin-workstation
-    platform: ubuntu-26-04
-    node: pve-management
   - root: deploy-runner
     group: deploy_runner
     role: deploy-runner

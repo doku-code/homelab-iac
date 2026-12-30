@@ -129,7 +129,7 @@ jobs:
 # guests out (vm_id!~, tests/pbs.py keeps them equal to this file), so an ageing copy that is meant to age alerts
 # nobody; the other guests' rules are unchanged.
 excluded:
-  - {vmid: 100, name: mgmt-control-01, node: pve-management, kind: qemu, gib: 120, kept_copy: "2026-12-28", reason: "the former workstation, stopped since 2026-12-20 and kept unchanged until its retirement (#764): nothing on it changes, and its nightly backup started it (mode stop, 22 minutes, 16 GiB reserved on pve-management, which ran out of memory on 2026-12-28, #1040). Its copy of 2026-12-28 stays. The OpenTofu states are on agent-compute-01 (VM 300, pbs-recovery-daily) since 2026-12-20. Started again: back into a job"}
+  - {vmid: 100, name: mgmt-control-01, node: pve-management, kind: qemu, gib: 120, kept_copy: "2026-12-28", reason: "the former workstation, deleted on 2026-12-30 (operator); its last copy stays under the ordinary retention, nobody restores or renews it"}
   - {vmid: 386, name: flaresolverr, node: pve-infra, kind: lxc, gib: 6, reason: "Prowlarr's helper against Cloudflare's check (#601): holds no data, rebuilt from terraform/stacks/media and the media_service role"}
   - {vmid: 356, name: infra-kiosk-01, node: pve-lab, kind: qemu, gib: 16, reason: "the rack display's kiosk: holds no data, rebuilt from terraform/stacks/kiosk and its role (docs/guides/kiosk-vm.md)"}
   - {vmid: 303, name: ci-runner-01, node: pve-compute, kind: qemu, gib: 48, reason: "validation runner, rebuilt from terraform/stacks/ci-runner and its role; holds only caches"}

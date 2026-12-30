@@ -553,12 +553,11 @@ Open from step 7 until the first `apply` from agent-compute-01. If step 8 or 9 f
 The way back closes with the first apply from agent-compute-01: from then on the states on mgmt-control-01 are stale
 copies, and only a restore of the new VM's checkout is a way back.
 
-### What stays until mgmt-control-01 is retired
+### The retirement of mgmt-control-01
 
-Everything: the VM, its disk, its checkout and `.local/` (the legacy roots included), both accounts' homes and the
-clones, untouched after step 1. The retirement (#583 section 14, step 10) is a separate approval: a final backup
-restored once, then removal. The operator's own directories outside this program are not inventoried here; the
-operator decides about them before the retirement.
+Done on 2026-12-30: the operator decided the deletion of VM 100 with its disks, without a further backup (#764). Its last
+backup, of 2026-12-28, stays on the backup server under the ordinary retention. The steps above that name the VM are the
+record of the migration.
 
 ## Open items for the lead
 

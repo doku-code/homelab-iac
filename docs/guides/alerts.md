@@ -92,7 +92,7 @@ TrueNAS alerts): empty is the healthy case or the source alerts say it. The test
 | `NodePreferenceReturnStale` | warning | the descheduler (return to the preferred node) has not completed a run in an hour, or never an hour after its creation, while not suspended (30 minutes); its log rule `NodePreferenceEvictionsRepeated` (log-alerts.yml): one workload evicted 3 times in 6 hours | `kubectl -n kube-system logs job/<last> -c gate`, then `-c descheduler`; [node preferences](k3s-node-preferences-and-the-return-to-the-preferred-node.md) |
 | `KubernetesMetricsSourceMissing` | warning | an in-cluster source (`kube-state-metrics`, `etcd`, `cilium`, `kubelet`, `cadvisor`) gave nothing for 5 minutes | `kubectl -n monitoring get pods`; the table below says which alerts are blind meanwhile |
 | `PostgreSQLTimelineChanged` | warning | doku-pg moved to a new timeline in the last 30 minutes (failover or switchover) | `make postgresql-status`; after an unplanned failover take a backup (below) |
-| `AutomationJobUnobserved` | warning | `netbox-autosync` or `wiki-publication` reported no success in seven days, or never | `systemctl --user status netbox-autosync.timer` on the orchestration host (agent-compute-01; mgmt-control-01 until it is retired); the Windmill schedule |
+| `AutomationJobUnobserved` | warning | `netbox-autosync` or `wiki-publication` reported no success in seven days, or never | `systemctl --user status netbox-autosync.timer` on the orchestration host (agent-compute-01); the Windmill schedule |
 
 Changed: `MemoryPressure` (under 8 % for 15 minutes) is replaced by the two available-memory levels. `HostSilent`
 and `ProxmoxHostSilent` look back seven days instead of one hour, so they fire for as long as the host is silent, up
@@ -104,7 +104,8 @@ to a week. `PodRestarting` is unchanged: more than 3 restarts in 30 minutes, a c
 why): `HostSilent` leaves it out by name, and **`ParkedHostReporting`** (warning, 15 minutes) fires when it sends
 metrics again, which means it was started by mistake or its parked state is over: remove its entry, or stop it. The
 patch report leaves it out too ([operating-system patching](operating-system-patching.md#parked-hosts)). Today:
-`mgmt-control-01`, stopped since 2026-12-20 until its retirement is approved. A host is parked in a reviewed change
+`mgmt-control-01`, stopped since 2026-12-20 and deleted on 2026-12-30; its entry goes after 2027-01-05, when
+`HostSilent` no longer sees its last metrics. A host is parked in a reviewed change
 and the rules applied (`make observability-configure`); a silence is for an outage, not for a host that stays off.
 
 **A silent host that comes back, or never does.** A disposable VM (label `lifecycle="disposable"`) is never counted.
@@ -332,7 +333,7 @@ query of Grafana or a new tool that gets 404 needs its path in that file, in a r
 ## The workstation's agent (TASK-120)
 
 The operator's workstation `agent-compute-01` (since 2026-12-20; group `agent_compute`, #595) runs the same role
-(`ansible/roles/alloy_agent`, with the workstation filtering the parked `mgmt-control-01`, group `mgmt_control`, had),
+(`ansible/roles/alloy_agent`, with the workstation filtering `mgmt-control-01` had),
 writing straight to the observability VM (`192.168.0.55:8428` and `:3100`, like the edge pair: the edge's sources do
 not include the workstation). Its row is **Workstation (agent-compute-01)** at the bottom of the dashboard
 *Virtual machines*: CPU and memory pressure, swap in use, load per CPU. The Homepage card *Management Workstation* still
@@ -431,7 +432,7 @@ session key ([Monitoring](penpot-agent-sessions.md#monitoring)). An idle or neve
 
 Proves that a new rule reaches Discord through the existing route, touching no workload: a synthetic
 `node_vmstat_oom_kill` for an instance that does not exist, pushed to VictoriaMetrics' import API, fires
-`HostOomKill`; deleting the series resolves it. Run on mgmt-control-01 (the VM's firewall admits it), after
+`HostOomKill`; deleting the series resolves it. Run on agent-compute-01 (the VM's firewall admits it), after
 `make observability-configure`; needs `curl` and `jq`.
 
 Deleting needs the key of the metrics database's administrative calls (#503). It is made on infra-observability-01 and

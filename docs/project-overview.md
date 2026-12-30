@@ -111,7 +111,7 @@ Progress: [dashboard](dashboard.md).
 - `agent-compute-01` (VM 300, 192.168.0.30, headless, on `pve-compute`) is the operator workstation since
   2026-12-20: it holds the OpenTofu state and runs the lead and worker sessions, reached from the Mac over SSH
   ([guide](guides/agent-compute.md), [handoff](handoff.md)). `mgmt-control-01` (VM 100, 192.168.0.39, Ubuntu
-  Desktop), the workstation before it, is stopped and kept until its retirement is approved.
+  Desktop), the workstation before it, was deleted on 2026-12-30.
 - The **old environment** is the old `pve-lab` at **192.168.0.14** (Ryzen 9 9950X3D), outside the new cluster,
   running the legacy services (TrueNAS keeps Forgejo). Emptied at the end of M010, it becomes `pve-compute`.
 - Legacy Terraform roots keep their local state (on the Mac) and are refused on every new-cluster address

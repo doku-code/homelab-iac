@@ -444,8 +444,6 @@ INLINE_VM_ROOTS = {
     "terraform/stacks/ci-disposable": "empty CI probe, outside the module's shape (gap table, table B) (WP #353)",
     "terraform/stacks/home-assistant": "appliance without cloud-init, outside the module's shape (gap table, table B) "
                                        "(WP #353)",
-    "terraform/stacks/pve-management-control": "installer from an ISO, outside the module's shape (gap table, table B); "
-                                               "its state exists only on the workstation (WP #353)",
     **dict.fromkeys(("terraform/stacks/deb13-monitoring", "terraform/stacks/pve-lab-controller",
                      "terraform/stacks/pve-lab-workstations"), f"{LEGACY} (WP #353)"),
     "terraform/examples/cloud-image-vm": "legacy Terraform example, validated by the terraform-validate check (WP #353)",

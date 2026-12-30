@@ -137,9 +137,9 @@ pbs_new_secrets_file: "{{ playbook_dir }}/../../.local/pbs/new-secrets.env"
 # or forwarding (`restrict`). It can run any command as itself, not only the probe: a forced command does not work with
 # Ansible, which sends its own modules. Residual risk: whoever holds the key on the workstation can read on PBS what
 # any unprivileged user can (packages, logs readable by all, the process list), and nothing more.
-# The key: keys/mgmt-control-01.pub, the lead's workstation key pair, named after the former workstation (now parked).
+# The key: keys/mgmt-control-01.pub, the lead's workstation key pair, named after the former workstation (deleted 2026-12-30).
 # Its private part is the lead's ~/.ssh/id_ed25519, copied to agent-compute-01 with ~/.ssh (docs/guides/agent-compute.md,
-# migration item 6), where the report runs; a copy stays on the stopped mgmt-control-01 until its retirement.
+# migration item 6), where the report runs.
 # The address: the workstation's, as NetBox's declared ranges give it (role agent-compute in services/netbox/inventory.yaml).
 # make pbs-configure creates the account; the lead applies it only on the operator's decision (a new login with an SSH
 # key on the PBS guest).

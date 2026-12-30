@@ -1066,20 +1066,6 @@
   {
    "app": null,
    "class": "missing coverage",
-   "component": "OpenTofu and SOPS (operator workstation)",
-   "constraint": false,
-   "deps": [],
-   "desired": "1.13.9",
-   "files": [
-    "ansible/playbooks/configure-mgmt-control.yml"
-   ],
-   "id": "opentofu-and-sops-operator-workstation",
-   "image": null,
-   "risk": "ordinary"
-  },
-  {
-   "app": null,
-   "class": "missing coverage",
    "component": "OpenTofu (orchestration VM)",
    "constraint": false,
    "deps": [],
@@ -1439,7 +1425,6 @@
    "files": [
     "terraform/stacks/ci-disposable/versions.tf",
     "terraform/stacks/home-assistant/versions.tf",
-    "terraform/stacks/pve-management-control/versions.tf",
     "terraform/stacks/pve-media/versions.tf",
     "terraform/stacks/pve-media-storage/versions.tf"
    ],

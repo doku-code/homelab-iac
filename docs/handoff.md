@@ -6,7 +6,7 @@ type: guide
 status: current
 importance: 5
 created: 2026-11-14
-updated: 2026-12-28
+updated: 2026-12-30
 tags: [guide, handoff, workstation, pve-management]
 related: [DOC-project-overview, ARCH-platform, GUIDE-agent-compute, GUIDE-ci-runners-the-pool-the-publication-process-rebuild-and-capa, ADR-030, GUIDE-openproject-cutover-runbook, ADR-009, ADR-010, ADR-012, ADR-014, INV-new-proxmox-cluster-inventory, INV-legacy-inventory, INV-pve-management-bootstrap, M001, M003]
 topics: [handoff, current-work, workstation, state, next-task]
@@ -41,7 +41,7 @@ secrets or state in Git, never destroy a workload before its replacement works.
 |------|-------|
 | New cluster `doku-lab` | Proxmox VE 9.2, quorate, 5 nodes: `pve-management` .10, `pve-core` .11, `pve-infra` .12, `pve-lab` .16, `pve-compute` .14 ([inventory](investigations/new-proxmox-cluster-inventory.md)). Read from the cluster on 2026-12-04 (`pvesh get /cluster/resources`): memory used/total `pve-compute` 24/30 GiB, `pve-core` 14/31, `pve-infra` 3/8, `pve-lab` 17/28, `pve-management` 23/31; guests per node: `pve-compute` deploy-runner-01 (302), ci-runner-01 (303), mgmt-secrets-01 (308), mgmt-vault-01 (309), k3s-server-01 (310), storage-01 (350), pg-03 (363), the operator's stopped Windows VMs 501, 502, 503, 700, 701 (on `pve-compute` as of 2026-12-06); `pve-core` ts-router-01 (306), k3s-server-02 (311), pg-01 (361), dns-01 (370), infra-edge-02 (373); `pve-lab` k3s-server-03 (312), infra-identity-01 (354), pg-02 (362), dns-02 (371); `pve-infra` infra-edge-01 (372), media containers 381–385; `pve-management` mgmt-control-01 (100), ts-router-02 (307), infra-observability-01 (355), home-assistant-01 (390). **Moved since (Proxmox migrations, WP #594):** on 2026-12-14 ts-router-02 (307), infra-observability-01 (355) and home-assistant-01 (390) from `pve-management` to `pve-infra` (`local-lvm`), mgmt-vault-01 (309) from `pve-compute` to `pve-management` (`mgmt-vms`, the thin pool on `vg_mgmt_vms`, on that node only); on 2026-12-15 mgmt-secrets-01 (308) and k3s-server-01 (310) from `pve-compute` to `pve-management` (`mgmt-vms`, through `pve-infra`). k3s: three servers v1.35.8+k3s1, 12.6 of 22 GiB memory in use, storage classes `local-path` and `nvme-shared` (NFS CSI) |
 | `agent-compute-01` VM 300, 192.168.0.30 on `pve-compute` | **The operator workstation and the only OpenTofu executor** since 2026-12-20: the lead session, the worker sessions (`/srv/agents/workers/`) and the timers (ci-collector, netbox-autosync, os-patching-report; runbook row 11, 2026-12-22) run here. Headless: reached from the Mac over SSH, Zed and Claude Code's Remote Control ([guide](guides/agent-compute.md)) |
-| `mgmt-control-01` VM 100, 192.168.0.39 on `pve-management` | The former workstation (Ubuntu Desktop, RDP). **Stopped since 2026-12-20 and kept** until its retirement is approved (declared parked in #764, under review); excluded from the PBS jobs since #1040 (its backup started it), its copy of 2026-12-28 kept; its disk, checkout and `.local/` stay untouched ([what stays](guides/agent-compute.md#what-stays-until-mgmt-control-01-is-retired)) |
+| `mgmt-control-01`, VM 100, 192.168.0.39 | The former workstation: **deleted on 2026-12-30** (operator's decision, #764), with its disks. Its last backup (2026-12-28) stays on the backup server under the ordinary retention. VMID 100 and the address are free |
 | Forgejo | Forgejo 17.0.1 as a TrueNAS application (data on `fast-pool/apps/forgejo`, repositories on `tank/forgejo_repos`); `git.doku-lab.net` through the edge pair. Its migration off TrueNAS is a separate, later plan; its backup to backup-pool: #761, under review |
 | `pve-compute` **192.168.0.14** | Ryzen 9 9950X3D. The old environment until 2026-11-24: emptied, separated from its one-node cluster `homelab`, renamed from `pve-lab`, upgraded and joined to `doku-lab` as its fifth node (in place, no reinstall; `.local/legacy-reset-2026-11-24.log`). Disks since 2026-12-06: boot disk Samsung PM981a 256 GB (VG `pve`: root 64 GiB, swap 8 GiB, thin pool `data` 144 GiB = `local-lvm`, empty); guests on the Samsung 990 PRO 2 TB (VG `vg_lab_vms`, storage `lab-vms`), every volume including the cloud-init drives. Its former boot disk, the 970 EVO 1 TB, is now `pve-core`'s service disk. Since 2026-11-24 it hosts both runners (VM 302 with 4 GiB, VM 303), `k3s-server-01` (until 2026-12-15, now on `pve-management`) and `pg-03`, moved there live (`qm migrate --online --with-local-disks`, `.local/rebalance-2026-11-24.log`); `dns-01` moved from `pve-infra` to `pve-core`, so `pve-infra` hosts nothing. `storage-01` followed the same day, its disks on `lab-vms`. The token of OpenTofu has its role on `/storage/lab-vms` too (operator's word, 2026-11-25) and the root `terraform/stacks/storage` is applied: no drift. Its limit is memory: 26 of 30 GiB assigned. The token of OpenTofu has its role on `/nodes/pve-compute` (operator's word); it may not delete files, so the image copies the moved VMs came from stay on their old nodes |
 | `pve-core` **192.168.0.11** disks (since 2026-12-06) | Lenovo ThinkStation P350 Tiny. Boot disk Samsung PM981a 256 GB (VG `pve`: root 40 GiB, swap 8 GiB, thin pool `data` 168 GiB = `local-lvm`, no guest volume). Service disk Samsung 970 EVO 1 TB (whole-disk PV, VG `vg_core_vms`, thin pool `data` 907 GiB) = storage `core-vms` (lvmthin, images and rootdir, `nodes pve-core`): every volume of VM 311, 361, 370 and CT 306, 373, cloud-init drives included. The Kingston NV1 (SNVS1000G) 1 TB that was its only disk is out of the machine, not reused yet. GRUB waits for a key without a keyboard on this firmware: `/etc/default/grub.d/headless.cfg` (countdown style, 5 s), placed by hand ([Proxmox host guide](guides/proxmox-hosts.md#headless-boot-on-pve-core)). Which storage a new guest uses: [same guide](guides/proxmox-hosts.md#which-storage-a-new-guest-uses-on-each-node) |
@@ -104,7 +104,6 @@ when it is acted on:
 - CI: the decisions that block `ci-runner-02` (egress filter, node); the revocation of the old package token
   ([SDK releases](guides/ci-runners.md#sdk-releases-first-setup-task-113)), if not done.
 - Media: indexers in Prowlarr (the operator's accounts).
-- The retirement of `mgmt-control-01` (a separate approval: a final backup restored once, then removal).
 
 ## Current and next work
 
@@ -287,7 +286,7 @@ when it is acted on:
   trust, Git storage, Authentik sign-in, through the wiki's API). Local administrator: `admin@doku-lab.net`,
   password at `/wiki` in the store.
 - **Workstation graphics** 2026-11-20 ([TASK-028](../tasks/TASK-028-workstation-vm-renders-on-the-host-s-graphics-adapter.md),
-  completed): VM 100 (`mgmt-control-01`, parked since 2026-12-20) has the host's Intel adapter
+  completed): VM 100 (`mgmt-control-01`, deleted 2026-12-30) had the host's Intel adapter
   (`profile.gpu_mapping`), 12 cores and Proxmox protection; its desktop's pitfalls are in TASK-028.
 - **Media services (test)** 2026-11-27 ([TASK-036](../tasks/TASK-036-media-stack-on-pve-infra-jellyfin-seerr-radarr-sonarr-prowla.md),
   [guide](guides/media-stack.md)): one unprivileged container per service on `pve-infra` (operator's choice of
@@ -312,7 +311,6 @@ when it is acted on:
 | Offline checks | `make mgmt-check` (all checks: `harness.yaml` verification commands) |
 | Re-apply the workstation's configuration (agent-compute-01, idempotent) | `make agent-compute-configure AGENT_COMPUTE_CONFIGURE_APPROVED=yes` ([guide](guides/agent-compute.md#plan-apply-configure-the-leads-steps)) |
 | Add a workstation tool | the role `ansible/roles/agent_compute` ([toolchain inventory](guides/agent-compute.md#toolchain-inventory)), then re-apply |
-| VM 100 (`mgmt-control-01`, parked): reinstall in place | `terraform/stacks/pve-management-control/README.md` |
 | Read a node | `ssh root@192.168.0.1x` (IPs only) |
 | Inventory: snapshot Proxmox (read-only) | `scripts/secrets.py run /pve-management -- make netbox-discover NETBOX_SOURCE=doku-lab`; `scripts/secrets.py run / -- make netbox-discover NETBOX_SOURCE=legacy` |
 | Inventory: show, then write the difference | `scripts/secrets.py run /netbox -- make netbox-plan`, then `… make netbox-apply NETBOX_APPLY_APPROVED=yes` |

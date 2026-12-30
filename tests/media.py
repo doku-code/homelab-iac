@@ -97,7 +97,7 @@ def test_firewall():
     for name, port in {"jellyfin": 8096, "seerr": 5055}.items():
         text = render("firewall.nft.j2", name)
         assert "policy drop" in text and f"ip saddr {lan} tcp dport {port} accept" in text, "their own sign-in, for the LAN"
-    nodes_and_workstations = {"192.168.0.40/29", "192.168.0.48/31", "192.168.0.39/32", "192.168.0.30/32"}
+    nodes_and_workstations = {"192.168.0.40/29", "192.168.0.48/31", "192.168.0.30/32"}
     for name, port in tools.items():
         text = render("firewall.nft.j2", name)
         (rule,) = [line for line in text.splitlines() if f"tcp dport {port} accept" in line]

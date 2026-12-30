@@ -1,4 +1,4 @@
-"""Offline tests for the pve-management bootstrap: auth guard, discovery logic and Make guards.
+"""Offline tests of what the OpenTofu roots share: auth guard, discovery logic and Make guards.
 
 No credentials, no network: Make targets run in a temporary copy with fake terraform/tofu
 binaries that only record how they were called.
@@ -127,7 +127,7 @@ def make_sandbox(base):
         script = fake / tool
         script.write_text(f'#!/bin/sh\necho "{tool} $*" >> "{base}/calls.log"\n')
         script.chmod(0o755)
-    for stack in ("pve-lab-controller", "pve-compute-forgejo-runner", "pve-management-control"):
+    for stack in ("pve-lab-controller", "pve-compute-forgejo-runner", "deploy-runner"):
         (base / "terraform/stacks" / stack).mkdir(parents=True)
     return fake
 
@@ -289,7 +289,7 @@ def check_plan_digests(base, fake, mgmt):
     digits; the approval is still asked for first."""
     import hashlib
     import re
-    (mgmt / "mgmt.tfplan").write_text("synthetic plan")
+    (mgmt / "deploy-runner.tfplan").write_text("synthetic plan")
     good = hashlib.sha256(b"synthetic plan").hexdigest()
     pwned = base / "PWNED"
     env = {"PROXMOX_VE_API_TOKEN": TOKEN}
@@ -298,15 +298,15 @@ def check_plan_digests(base, fake, mgmt):
                 f"$(shell touch {pwned})", f"{good[:-4]}$(X)", f"{good} {good}", f"`touch {pwned}`"):
         for log in (base / "calls.log",):
             log.unlink(missing_ok=True)
-        result = run_make(base, fake, "mgmt-apply", "MGMT_APPLY_APPROVED=yes", f"MGMT_PLAN_SHA256={bad}",
+        result = run_make(base, fake, "deploy-runner-apply", "DEPLOY_RUNNER_APPLY_APPROVED=yes", f"DEPLOY_RUNNER_PLAN_SHA256={bad}",
                           "MGMT_INPUT_SOURCE=env", extra_env=env)
         assert result.returncode != 0 and calls(base) == "" and not pwned.exists(), (bad, result.stderr, calls(base))
-        assert "Set MGMT_PLAN_SHA256 to the 64 lower-case hexadecimal digits" in result.stderr, (bad, result.stderr)
+        assert "Set DEPLOY_RUNNER_PLAN_SHA256 to the 64 lower-case hexadecimal digits" in result.stderr, (bad, result.stderr)
     # No approval: that is what is said first, whatever the digest.
-    result = run_make(base, fake, "mgmt-apply", "MGMT_PLAN_SHA256=abc", "MGMT_INPUT_SOURCE=env", extra_env=env)
-    assert result.returncode != 0 and "MGMT_PLAN_SHA256" not in result.stderr and calls(base) == "", result.stderr
+    result = run_make(base, fake, "deploy-runner-apply", "DEPLOY_RUNNER_PLAN_SHA256=abc", "MGMT_INPUT_SOURCE=env", extra_env=env)
+    assert result.returncode != 0 and "DEPLOY_RUNNER_PLAN_SHA256" not in result.stderr and calls(base) == "", result.stderr
     # The real digest passes and reaches the apply.
-    result = run_make(base, fake, "mgmt-apply", "MGMT_APPLY_APPROVED=yes", f"MGMT_PLAN_SHA256={good}",
+    result = run_make(base, fake, "deploy-runner-apply", "DEPLOY_RUNNER_APPLY_APPROVED=yes", f"DEPLOY_RUNNER_PLAN_SHA256={good}",
                       "MGMT_INPUT_SOURCE=env", extra_env=env)
     assert " apply " in calls(base), (result.stdout, result.stderr)
     (base / "calls.log").unlink(missing_ok=True)
@@ -487,223 +487,41 @@ def test_make_guards():
         assert result.returncode != 0 and "retired pve-compute" in result.stderr
         assert calls(base) == ""
 
-        mgmt = base / "terraform/stacks/pve-management-control"
+        mgmt = base / "terraform/stacks/deploy-runner"
         (mgmt / "terraform.tfvars").write_text('proxmox_endpoint = "https://192.168.0.10:8006/"\n')
 
         # Plan requires reviewed allocation and an explicit credential source.
-        assert run_make(base, fake, "mgmt-plan").returncode != 0
-        result = run_make(base, fake, "mgmt-plan", "MGMT_ALLOCATION_REVIEWED=yes")
+        assert run_make(base, fake, "deploy-runner-plan").returncode != 0
+        result = run_make(base, fake, "deploy-runner-plan", "DEPLOY_RUNNER_ALLOCATION_REVIEWED=yes")
         assert result.returncode != 0 and "MGMT_INPUT_SOURCE" in result.stderr
         assert calls(base) == ""
 
-        # Without the local state, planning refuses: VM 100 exists, an empty state would recreate it.
-        result = run_make(base, fake, "mgmt-plan", "MGMT_ALLOCATION_REVIEWED=yes", "MGMT_INPUT_SOURCE=env",
+        # Without the local state, planning refuses: the VM exists, an empty state would create another.
+        result = run_make(base, fake, "deploy-runner-plan", "DEPLOY_RUNNER_ALLOCATION_REVIEWED=yes", "MGMT_INPUT_SOURCE=env",
                           extra_env={"PROXMOX_VE_API_TOKEN": TOKEN})
         assert result.returncode != 0 and "terraform.tfstate" in result.stderr and calls(base) == ""
         (mgmt / "terraform.tfstate").write_text('{"version": 4, "resources": []}\n')
 
         # A root@pam token is refused by the guard: tofu init may run, tofu plan never does.
-        result = run_make(base, fake, "mgmt-plan", "MGMT_ALLOCATION_REVIEWED=yes", "MGMT_INPUT_SOURCE=env",
+        result = run_make(base, fake, "deploy-runner-plan", "DEPLOY_RUNNER_ALLOCATION_REVIEWED=yes", "MGMT_INPUT_SOURCE=env",
                           extra_env={"PROXMOX_VE_API_TOKEN": "root@pam!x=1"})
         assert result.returncode != 0 and "dedicated automation identity" in result.stderr, result.stderr
         assert " plan " not in calls(base)
 
         # With a dedicated token, the plan is saved to a file for exact-plan approval.
-        result = run_make(base, fake, "mgmt-plan", "MGMT_ALLOCATION_REVIEWED=yes", "MGMT_INPUT_SOURCE=env",
+        result = run_make(base, fake, "deploy-runner-plan", "DEPLOY_RUNNER_ALLOCATION_REVIEWED=yes", "MGMT_INPUT_SOURCE=env",
                           extra_env={"PROXMOX_VE_API_TOKEN": TOKEN})
-        assert f"-chdir=terraform/stacks/pve-management-control plan -input=false -out=mgmt.tfplan" in calls(base)
+        assert f"-chdir=terraform/stacks/deploy-runner plan -input=false -out=deploy-runner.tfplan" in calls(base)
         assert "PROXMOX_VE_API_TOKEN" not in result.stdout + result.stderr and TOKEN not in result.stdout + result.stderr
 
         # Apply needs explicit approval and the matching plan hash; nothing reaches tofu apply otherwise.
-        assert run_make(base, fake, "mgmt-apply", "MGMT_INPUT_SOURCE=env").returncode != 0
-        (mgmt / "mgmt.tfplan").write_text("synthetic plan")
-        result = run_make(base, fake, "mgmt-apply", "MGMT_APPLY_APPROVED=yes", "MGMT_PLAN_SHA256=" + "0" * 64,
+        assert run_make(base, fake, "deploy-runner-apply", "MGMT_INPUT_SOURCE=env").returncode != 0
+        (mgmt / "deploy-runner.tfplan").write_text("synthetic plan")
+        result = run_make(base, fake, "deploy-runner-apply", "DEPLOY_RUNNER_APPLY_APPROVED=yes", "DEPLOY_RUNNER_PLAN_SHA256=" + "0" * 64,
                           "MGMT_INPUT_SOURCE=env", extra_env={"PROXMOX_VE_API_TOKEN": TOKEN})
         assert result.returncode != 0 and " apply " not in calls(base)
         check_plan_digests(base, fake, mgmt)
         check_hostkey_targets(base, fake)
-
-        # The state backup refuses without an off-machine destination and recipients.
-        assert run_make(base, fake, "mgmt-state-backup").returncode != 0
-
-
-# `grdctl --system status` output when stdout is not a TTY (gnome-remote-desktop 50.2, src/grd-ctl.c).
-GRD_FRESH = """Overall:
-\tUnit status: inactive
-RDP:
-\tStatus: disabled
-\tPort: 3389
-\tAuthentication methods: credentials
-\tTLS certificate: (null)
-\tTLS fingerprint: (null)
-\tTLS key: (null)
-\tKerberos keytab: (null)
-\tUsername: (empty)
-\tPassword: (empty)
-"""
-GRD_CONFIGURED = """Overall:
-\tUnit status: active
-RDP:
-\tStatus: enabled
-\tPort: 3389
-\tAuthentication methods: credentials
-\tTLS certificate: /var/lib/gnome-remote-desktop/rdp-tls.crt
-\tTLS fingerprint: 00:11:22:33
-\tTLS key: /var/lib/gnome-remote-desktop/rdp-tls.key
-\tKerberos keytab: (null)
-\tUsername: (hidden)
-\tPassword: (hidden)
-"""
-
-
-def run_role_playbook(directory, plays, *extra):
-    import yaml
-
-    playbook = Path(directory) / "role.yml"
-    playbook.write_text(yaml.safe_dump(plays, sort_keys=False))
-    env = dict(os.environ, ANSIBLE_ROLES_PATH=str(ROOT / "ansible/roles"), ANSIBLE_LOCALHOST_WARNING="false",
-               ANSIBLE_INVENTORY_UNPARSED_WARNING="false", ANSIBLE_NOCOLOR="1")
-    return subprocess.run([str(ROOT / ".venv/bin/ansible-playbook"), "-i", "localhost,", "-c", "local", *extra, str(playbook)],
-                          env=env, capture_output=True, text=True, stdin=subprocess.DEVNULL)
-
-
-def test_admin_workstation_role():
-    """Catalog sanity, secret handling, idempotency guards, and the RDP status logic evaluated by
-    Ansible itself against the real grdctl output format (local asserts only, nothing is changed)."""
-    import re
-    import yaml
-
-    role = ROOT / "ansible/roles/admin_workstation"
-    catalog = yaml.safe_load((role / "defaults/main.yml").read_text())
-    assert all(re.fullmatch(r"[A-Za-z0-9_-]+(\.[A-Za-z0-9_-]+){2,}", app) for app in catalog["admin_workstation_flatpaks"])
-    assert re.fullmatch(r"[0-9a-f]{64}", catalog["admin_workstation_mise_signing_sha256"]), "mise key must be pinned"
-    assert len(set(catalog["admin_workstation_apt"])) == len(catalog["admin_workstation_apt"]), "duplicate apt package"
-    assert not any(tool.startswith("npm:") for tool in catalog["admin_workstation_mise_tools"]), "use native backends"
-    assert catalog["admin_workstation_rdp_allowed_networks"], "RDP must be restricted to listed networks"
-    text = (role / "tasks/main.yml").read_text()
-    assert not re.search(r"curl[^\n]*\|\s*(ba)?sh", text), "no piped installers"
-    tasks = yaml.safe_load(text)
-    by_name = {task["name"]: task for task in tasks}
-
-    for task in tasks:
-        body = yaml.safe_dump(task)
-        if "mgmt_desktop_password" in body or "mgmt_rdp_password" in body:
-            command = task.get("ansible.builtin.command")
-            if task["name"].startswith(("Set ", "Install ")):
-                assert task.get("no_log") is True, task["name"]
-            if isinstance(command, dict):
-                assert "password" not in yaml.safe_dump(command.get("argv", [])), f"secret in argv: {task['name']}"
-        command = task.get("ansible.builtin.command")
-        if command is not None:
-            assert "changed_when" in task or (isinstance(command, dict) and "creates" in command), task["name"]
-            argv = command.get("argv", []) if isinstance(command, dict) else []
-            if argv[:1] == ["grdctl"]:
-                assert argv[1] == "--system", f"remote login must use system mode: {task['name']}"
-
-    names = [task["name"] for task in tasks]
-    assert names.index("Keep SSH reachable independently of RDP") < names.index("Deny other incoming traffic and enable the firewall")
-    rdp_rule = by_name["Allow RDP from the trusted management networks only"]["community.general.ufw"]
-    assert rdp_rule["port"] == "3389" and "from_ip" in rdp_rule
-    playbook = yaml.safe_load((ROOT / "ansible/playbooks/configure-mgmt-control.yml").read_text())[0]
-    assert playbook.get("force_handlers") is True, "a rerun must not lose notified handlers"
-    # Remote login waits for GDM at boot (cold boot of 2026-11-22: the daemon gave up before the greeter existed).
-    wait = (ROOT / "ansible/roles/admin_workstation/files/gnome-remote-desktop-wait-for-gdm.conf").read_text()
-    assert "After=gdm.service" in wait and "TimeoutStartSec=180" in wait and '" greeter "' in wait and "exit 1" not in wait
-    role_tasks = yaml.safe_load((ROOT / "ansible/roles/admin_workstation/tasks/main.yml").read_text())
-    names = [t["name"] for t in role_tasks]
-    drop_in = next(t for t in role_tasks if t["name"] == "Make remote login wait for the GDM greeter at boot")
-    assert drop_in["notify"] == "Reload systemd" and drop_in["ansible.builtin.copy"]["dest"].endswith("gnome-remote-desktop.service.d/10-wait-for-gdm.conf")
-    assert names.index(drop_in["name"]) < names.index("Run the remote login service")
-    handlers = yaml.safe_load((ROOT / "ansible/roles/admin_workstation/handlers/main.yml").read_text())
-    assert handlers[0] == {"name": "Reload systemd", "ansible.builtin.systemd_service": {"daemon_reload": True}}, "reload only: a restart would end the session"
-
-    def condition(name):
-        when = by_name[name].get("when")
-        parts = when if isinstance(when, list) else [when]
-        return " and ".join(f"({part})" for part in parts)
-
-    def status(output):
-        return {"stdout": output, "stdout_lines": output.splitlines(), "rc": 0}
-
-    cert_task = by_name["Point remote login at the TLS certificate and key"]
-    checks = []
-    for label, output, configured in (("fresh", GRD_FRESH, False), ("configured", GRD_CONFIGURED, True)):
-        expect = (lambda expr: f"not ({expr})") if configured else (lambda expr: f"({expr})")
-        facts = {"admin_workstation_rdp_status": status(output), "admin_workstation_rdp_final": status(output)}
-        for item in cert_task["loop"]:
-            checks.append({"name": f"{label}: TLS {item['action']}", "vars": {**facts, "item": item},
-                           "ansible.builtin.assert": {"that": [expect(condition(cert_task["name"]))]}})
-        for name in ("Set the remote login credentials once", "Enable remote login over RDP"):
-            checks.append({"name": f"{label}: {name}", "vars": {**facts, "mgmt_rdp_password": "synthetic-test-only"},
-                           "ansible.builtin.assert": {"that": [expect(condition(name))]}})
-        checks.append({"name": f"{label}: final verification", "vars": facts, "ansible.builtin.assert": {
-            "that": [expect(by_name["Verify the remote login configuration"]["failed_when"])]}})
-        # A non-interactive run never sets credentials, and reports the missing ones instead.
-        checks.append({"name": f"{label}: no RDP password given", "vars": {**facts, "mgmt_rdp_password": ""},
-                       "ansible.builtin.assert": {"that": [f"not ({condition('Set the remote login credentials once')})"]}})
-        password = {"stdout": "ubuntu P 2026-11-14 0 99999 7 -1" if configured else "ubuntu L 2026-11-14 0 99999 7 -1"}
-        report = by_name["Report credentials that are still unset"]["when"]
-        checks.append({"name": f"{label}: report unset credentials", "vars": {**facts,
-                       "admin_workstation_password_final": password},
-                       "ansible.builtin.assert": {"that": [expect(report)]}})
-        # The report names the RDP command whenever the RDP credentials are unset.
-        checks.append({"name": f"{label}: report text", "vars": {**facts, "admin_workstation_password_final": password,
-                       "admin_workstation_user": "ubuntu", "report_msg": by_name["Report credentials that are still unset"]["ansible.builtin.debug"]["msg"]},
-                       "ansible.builtin.assert": {"that": [expect("report_msg is search('rdp set-credentials')")]}})
-    defaults = {k: v for k, v in catalog.items() if not k.startswith("admin_workstation_user")}
-    with tempfile.TemporaryDirectory(prefix="role-syntax-") as directory:
-        # The role itself is only syntax-checked, never executed here.
-        syntax = run_role_playbook(directory, [{"hosts": "localhost", "gather_facts": False, "roles": ["admin_workstation"]}],
-                                   "--syntax-check")
-        assert syntax.returncode == 0, syntax.stdout + syntax.stderr
-        logic = run_role_playbook(directory, [{"hosts": "localhost", "gather_facts": False, "vars": defaults, "tasks": checks}])
-        assert logic.returncode == 0, logic.stdout + logic.stderr
-
-
-def test_gpu_primary_display():
-    """With a passed-through GPU the role writes the udev rule that keeps the console adapter primary, and
-    removes it without one; handlers run udev, GDM, remote login in that order; the flag comes from the
-    OpenTofu inventory and a stale inventory stops the playbook."""
-    import yaml
-
-    role = ROOT / "ansible/roles/admin_workstation"
-    tasks = yaml.safe_load((role / "tasks/main.yml").read_text())
-    by_name = {task["name"]: task for task in tasks}
-    write = by_name["Keep the console adapter as GNOME's primary display"]
-    drop = by_name["Drop the primary display rule when no GPU is passed through"]
-    rule = write["ansible.builtin.copy"]["content"]
-    assert 'DRIVERS=="bochs-drm"' in rule and 'TAG+="mutter-device-preferred-primary"' in rule
-    assert 'SUBSYSTEM=="drm"' in rule and 'KERNEL=="card[0-9]*"' in rule
-    assert write["ansible.builtin.copy"]["mode"] == "0644"
-    catalog = yaml.safe_load((role / "defaults/main.yml").read_text())
-    assert "admin_workstation_gpu_passthrough" not in catalog, "no default: a stale inventory must not mean 'no GPU'"
-    assert write["ansible.builtin.copy"]["dest"] == drop["ansible.builtin.file"]["path"] == "{{ admin_workstation_gpu_rule }}"
-    assert catalog["admin_workstation_gpu_rule"].startswith("/etc/udev/rules.d/61-")
-    assert drop["ansible.builtin.file"]["state"] == "absent"
-    order = ["Reload udev rules for the display adapters", "Restart GDM", "Restart gnome-remote-desktop"]
-    assert write["notify"] == drop["notify"] == order
-    handlers = [h["name"] for h in yaml.safe_load((role / "handlers/main.yml").read_text())]
-    assert [h for h in handlers if h in order] == order, "handlers run in file order: udev, GDM, remote login"
-    udev = next(h for h in yaml.safe_load((role / "handlers/main.yml").read_text()) if h["name"] == order[0])["ansible.builtin.shell"]
-    assert udev.index("control --reload") < udev.index("trigger --subsystem-match=drm --action=add")
-
-    playbook = yaml.safe_load((ROOT / "ansible/playbooks/configure-mgmt-control.yml").read_text())[0]
-    assert playbook["vars"]["admin_workstation_gpu_passthrough"] == "{{ gpu_passthrough }}"
-    guard = next(t for t in playbook["pre_tasks"] if t["name"] == "Require the GPU passthrough flag from the OpenTofu inventory")
-    assert "gpu_passthrough is defined" in guard["ansible.builtin.assert"]["that"]
-    assert "gpu_passthrough = var.profile.gpu_mapping != null" in (
-        ROOT / "terraform/stacks/pve-management-control/outputs.tf").read_text()
-
-    # Ansible evaluates the two conditions: exactly one task applies for each value of the flag.
-    checks = []
-    for flag in (True, False):
-        for task, applies in ((write, flag), (drop, not flag)):
-            expr = task["when"]
-            checks.append({"name": f"gpu={flag}: {task['name']}", "vars": {"admin_workstation_gpu_passthrough": flag},
-                           "ansible.builtin.assert": {"that": [expr if applies else f"not ({expr})"]}})
-    with tempfile.TemporaryDirectory(prefix="role-gpu-") as directory:
-        logic = run_role_playbook(directory, [{"hosts": "localhost", "gather_facts": False, "tasks": checks}])
-        assert logic.returncode == 0, logic.stdout + logic.stderr
 
 
 def main():
@@ -712,9 +530,7 @@ def main():
     test_make_guards()
     test_terraform_validate_matches_ci()
     test_every_root_is_validated()
-    test_admin_workstation_role()
-    test_gpu_primary_display()
-    print("PASS: pve-management auth guard, discovery logic, Make guards, admin workstation role and GPU primary display")
+    print("PASS: pve-management auth guard, discovery logic, Make guards")
 
 
 if __name__ == "__main__":

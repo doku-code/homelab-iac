@@ -68,7 +68,7 @@ out by their retention.
 ## After the merge (the lead's five live steps)
 
 1. The DNS answer `plane.doku-lab.net`: `make dns-configure-plan`, then `make dns-configure`.
-2. The relay directory `/srv/plane-relay`: `make agent-worker-configure` (the role removes it and the broker's unit
+2. The relay directory `/srv/plane-relay`: `make agent-compute-configure` (the role removes it and the broker's unit
    files by literal path).
 3. The store's Plane keys: every key of `/plane`, `PG_APP_PLANE_PASSWORD` in `/postgresql`, the two admin keys of
    `plane-uploads` in `/garage` (the two secret keys are in the archive).

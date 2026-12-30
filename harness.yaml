@@ -53,7 +53,7 @@ verification:
     run: make mgmt-check
     detected: false
     verified: true
-    description: OpenTofu root for mgmt-control-01 (fmt, validate, mocked tofu test) plus auth/Make guard tests; offline
+    description: The Proxmox token guard, the discovery logic and the Make guards the OpenTofu roots share; offline
   - name: deploy-runner-check
     run: make deploy-runner-check
     detected: false

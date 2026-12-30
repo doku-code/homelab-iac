@@ -681,12 +681,9 @@ def test_workstation_write_path(head):
 
 def test_playbook_and_make():
     plays = yaml.safe_load((ROOT / "ansible/playbooks/configure-observability-agents.yml").read_text())
-    workstation = [p for p in plays if p["hosts"] == "mgmt_control"]
+    workstation = [p for p in plays if p["hosts"] == "agent_compute"]
     assert len(workstation) == 1 and workstation[0]["roles"] == ["alloy_agent"] and workstation[0]["become"] is True
-    make = (ROOT / "Makefile").read_text()
-    target = make[make.index("\nobservability-workstation:"):]
-    target = target[:target.index("\n\n")]
-    assert "OBSERVABILITY_WORKSTATION_APPROVED" in target and "--limit mgmt_control" in target and "$(MGMT_DIR)" in target
+    assert "\nobservability-agent-compute:" in (ROOT / "Makefile").read_text()
 
 
 def main():

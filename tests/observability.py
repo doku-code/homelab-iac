@@ -1533,7 +1533,7 @@ def disk_rules():
     steady = [(labels, [(t, v if labels["__name__"].endswith("size_bytes") else 7.6e9 * 0.4) for t, v in samples]) for labels, samples in tmp]
     assert not firing(tmpfs, steady, noon + 3600)
     # The runbook: on the workstation the cleanup command, dry run first; elsewhere the text as it was.
-    workstation = '{{ if eq $labels.instance "mgmt-control-01" }}'
+    workstation = '{{ if eq $labels.instance "agent-compute-01" }}'
     for rule in (filling, full, tmpfs):
         summary = rule["annotations"]["summary"]
         assert summary.count(workstation) == 1 and summary.endswith("{{ end }}"), rule["alert"]
@@ -1899,7 +1899,7 @@ def os_patching():
         "upgrades_pending": 1, "security_upgrades_pending": 1, "reboot_required": True, "reboot_required_since_timestamp": 1,
         "unattended_upgrades_enabled": True, "unattended_upgrades_last_success_timestamp": 1, "last_upgrade_timestamp": 1,
         "package_lists_timestamp": 1, "kernel": {"running": "6.12.1", "newest_installed": "6.12.2", "running_is_newest": False}}}},
-              "not_collected": ["mgmt-control-01", "pg-01"], "not_collected_groups": {"mgmt-control-01": ["mgmt_control"], "pg-01": ["postgresql"]}}
+              "not_collected": ["mgmt-control-01", "pg-01"], "not_collected_groups": {"mgmt-control-01": ["agent_compute"], "pg-01": ["postgresql"]}}
     allowed = {}
     for line in module.metrics(report, module.load()).splitlines():
         name, labels = re.match(r"(\w+)\{([^}]*)\}", line).groups()
@@ -2712,7 +2712,7 @@ def charts_and_collectors():
     observability_gate(services)
     firewall = render_vm("firewall.nft.j2")
     assert "flush ruleset" not in firewall and "policy drop;" in firewall
-    assert 'iifname "eth0" ct state new ip saddr != { 192.168.0.72, 192.168.0.73, 192.168.0.40/29, 192.168.0.39, 192.168.0.30 } drop' in firewall, \
+    assert 'iifname "eth0" ct state new ip saddr != { 192.168.0.72, 192.168.0.73, 192.168.0.40/29, 192.168.0.30 } drop' in firewall, \
         "the published ports are for the edge pair, the k3s servers and the workstation"
     assert 'iifname "eth0" ct state new ct original ip daddr != 192.168.0.55 drop' in firewall, "nothing addressed to loopback or to a container (#503)"
     # No host posts to Alertmanager (TASK-066, ADR-024 item 5): backup failures come from metrics and the journal.

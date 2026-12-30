@@ -240,10 +240,3 @@
         href: /api/rdp/win11-game
         target: _self
         description: w11-game · VM 501 · 192.168.0.52
-    # The operator's management workstation (TASK-120): no web interface of its own; the card opens its row of the
-    # machines' dashboard (CPU and memory pressure, swap, load per CPU) and its status line says whether its agent reports.
-    - Management Workstation:
-        id: workstation-service
-        icon: ubuntu-linux.png
-        href: https://grafana.doku-lab.net/d/virtual-machines?var-host=mgmt-control-01
-        description: Operator workstation · lead and worker sessions
