@@ -36,9 +36,11 @@ How the repository says it, and what keeps it so:
 |---|---|
 | `terraform/stacks/media` | `parked = true` (the only value its validation accepts), node `pve-core`, `core-vms`: `start_on_boot` false, not started; output `parked` |
 | `make media-mounts` | refused: `MEDIA_NODE_ADDRESS` is empty (no prepared node) and the root's output `parked` is not `false` |
+| `configure-media.yml`, the node's play | targets the group `media_node`, which no inventory defines while parked, and refuses while the containers are in `services/parked-hosts.yaml` |
+| `make media-plan` | refuses the six creates it shows until the state entries are adopted at `pve-core` ([Proxmox hosts](proxmox-hosts.md#a-container-moved-by-hand)): the containers were moved by hand, and the provider looks for them on `pve-infra` |
 | `make media-status` | says `node: none prepared` |
 | `services/parked-hosts.yaml` | the six names: `HostSilent` and `ServiceNotAnswering` leave them out, `ParkedHostReporting` warns if one answers again; the patch report does not contact them |
-| `ansible/vars/dns.yml` | `jellyfin`, `seerr` and `media` declared `not-operational` (not probed); the names and routes stay |
+| `ansible/vars/dns.yml` | `jellyfin` and `seerr` declared `parked`: their DNS answers are probed, their pages and machine paths are not; `media` keeps its `sign-in` probe (Authentik answers it with the tools stopped, so a lost forward authentication shows) |
 | Homepage | the five cards say "parked, not running" |
 | NetBox | `scripts/netbox-sync.py` records a Git VM named in `services/parked-hosts.yaml` as `offline` |
 | Backups | the job `pbs-media-daily` stays: a stopped container is still backed up |
@@ -50,13 +52,14 @@ How the repository says it, and what keeps it so:
    [Proxmox hosts](proxmox-hosts.md)) if it is not `pve-core`.
 2. In one change: the media root's `node` and `disk_datastore` (default and validation), `parked` allowed `false` and
    set so in the example and the private tfvars; `MEDIA_NODE_ADDRESS` in the Makefile; the host of the
-   `pve_media_boot` play in `ansible/playbooks/configure-media.yml`; `ansible/vars/dns.yml` back to `page` with
-   machine `[/health]` (jellyfin), `page` with `[/api/v1/status]` (seerr) and `sign-in` (media), then
+   chosen node in a group `media_node` of `ansible/inventories/proxmox-hosts.yml` (the `pve_media_boot` play);
+   `ansible/vars/dns.yml`: `jellyfin` and `seerr` back to `page` (their machine paths stay declared), then
    `scripts/access-probes.py` and `scripts/grafana-dashboards.py`; the Homepage descriptions; the six entries out of
    `services/parked-hosts.yaml` (the three alert lists follow it, `tests/observability.py`).
-3. After the merge: `media-plan` (expected: `start_on_boot` false to true on each container, nothing replaced),
-   `media-apply`, `make media-mounts`, start the containers, `make media-status`; the next NetBox sync records them
-   `active` again.
+3. After the merge, with the state entries already adopted at their node (see above): `media-plan` (expected:
+   `start_on_boot` false to true on each container, in place; a create is refused, a replacement too), `media-apply`,
+   `make media-mounts`, start the containers, `make media-status`; the next NetBox sync records them `active` again.
+   A move to another node than `pve-core` is the same adoption again, at that node.
 
 ## What runs where
 

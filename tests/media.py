@@ -757,7 +757,17 @@ def test_the_containers_come_up_with_their_shares():
     tasks = {t["name"]: t for t in yaml.safe_load((BOOT / "tasks/main.yml").read_text())}
     assert "state" not in tasks["Run it at every boot"]["ansible.builtin.systemd_service"], "deploying touches no container"
     plays = yaml.safe_load((ROOT / "ansible/playbooks/configure-media.yml").read_text())
-    assert [(p["hosts"], p["roles"]) for p in plays] == [("media", ["media_service"]), ("pve-infra", ["pve_media_boot"])]
+    assert [(p["hosts"], p["roles"]) for p in plays] == [("media", ["media_service"]), ("media_node", ["pve_media_boot"])]
+    # #1101: parked, no node is prepared: no inventory names the group, and the play refuses while the containers are parked.
+    for inventory in sorted((ROOT / "ansible/inventories").glob("*.yml")):
+        assert "media_node" not in inventory.read_text(), f"{inventory.name}: names a media node while the stack is parked"
+    boot = plays[1]
+    assert boot["vars_files"] == ["../../services/parked-hosts.yaml"], boot
+    (guard,) = boot["pre_tasks"]
+    that = guard["ansible.builtin.assert"]["that"]
+    for name in ("jellyfin", "seerr", "radarr", "sonarr", "prowlarr", "flaresolverr"):
+        assert f"'{name}'" in that, name
+    assert that.startswith("(parked | map(attribute='host') | intersect(") and that.endswith("| length == 0"), that
     assert 'tags             = ["media"]' in (ROOT / "terraform/stacks/media/containers.tf").read_text(), "how the node finds them"
 
 
