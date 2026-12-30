@@ -11,7 +11,8 @@ Per probed name, from the observability VM on the LAN, through the LAN's DNS and
   check="dns"   the LAN's shared DNS address asked for the name: one A answer, the declared one
 Every target carries the labels host, access, door (edge, cluster or direct, from the declared answer), check,
 path and, on a name that is a monitored host, monitored (its instance): one series per name, path and measure.
-Retired and not-operational names are not probed.
+Retired and not-operational names are not probed. A parked name (its backend stopped on purpose, #1101) keeps its DNS
+probe and gets no HTTP probe: its page and machine paths stay declared for when it is un-parked.
 """
 import re
 import sys
@@ -41,6 +42,9 @@ DOORS = {edge_address(): "edge",
          yaml.safe_load((ROOT / "ansible/roles/k3s/defaults/main.yml").read_text())["k3s_vip"]: "cluster"}
 PROBED = ("page", "sign-in", "refusal")
 NOT_PROBED = ("retired", "not-operational")
+# Routed, its backend stopped on purpose (services/parked-hosts.yaml): the DNS answer is checked, nothing that needs the
+# backend is. Its path and machine paths keep what they will be probed with once it is un-parked.
+PARKED = ("parked",)
 FIELDS = {"domain", "answer", "access", "path", "scheme", "machine", "reason", "status", "monitored", "method"}
 # What a refusal may be: the protocol's own refusal of an anonymous GET, or 204 where the application takes a GET
 # without a body as an empty write (VictoriaMetrics' /api/v1/write, read live 2026-12-08). Never 404: the edge answers
@@ -80,7 +84,7 @@ def declarations():
     for entry in yaml.safe_load(DNS.read_text())["adguard_rewrites"]:
         assert set(entry) <= FIELDS, f"{entry['domain']}: unknown fields {set(entry) - FIELDS}"
         access = entry.get("access")
-        assert access in PROBED + NOT_PROBED, f"{entry['domain']}: access is {access!r}, one of {PROBED + NOT_PROBED}"
+        assert access in PROBED + PARKED + NOT_PROBED, f"{entry['domain']}: access is {access!r}, one of {PROBED + PARKED + NOT_PROBED}"
         scheme, path = entry.get("scheme", "https"), entry.get("path", "/")
         status = entry.get("status")
         assert (status is not None) == (access == "refusal"), f"{entry['domain']}: a refusal declares its status, nothing else does"
@@ -162,7 +166,7 @@ def http_targets(names):
 def dns_targets(names):
     return [(f"dns-{slug(n['host'])}", LAN_DNS, f"dns_{slug(n['host']).replace('-', '_')}",
              {"host": n["host"], "access": n["access"], "door": n["door"], "check": "dns", "path": ""}, dns_module(n))
-            for n in names if n["access"] in PROBED]
+            for n in names if n["access"] in PROBED + PARKED]
 
 
 def block(names):

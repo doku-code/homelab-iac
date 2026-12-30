@@ -855,7 +855,8 @@ def os_patching():
 def accessibility():
     """Accessibility (TASK-104): each name as a person or a machine meets it, from the access probes that
     scripts/access-probes.py writes from ansible/vars/dns.yml. One row per probe (a name, or one of its machine paths),
-    named after its job; the DNS answer joins on the name. Retired and not-operational names are listed, never probed."""
+    named after its job; the DNS answer joins on the name. Retired and not-operational names are listed, never probed;
+    parked names are listed, their DNS answer probed (#1101)."""
     declared = access_probes().declarations()
     b = Board("accessibility", "Accessibility", ["accessibility", "probes", "services"])
     b.links = [{"title": "The declaration (ansible/vars/dns.yml)", "type": "link", "targetBlank": True,
@@ -867,12 +868,14 @@ def accessibility():
     def named(expr, prefix="access"):
         return f'label_replace({expr}, "name", "$1", "job", "integrations/blackbox/{prefix}-(.+)")'
 
-    skipped = "; ".join(f"`{n['host']}` ({n['access']}: {n['reason']})" for n in declared if n["access"] not in ("page", "sign-in", "refusal"))
+    skipped = "; ".join(f"`{n['host']}` ({n['access']}: {n['reason']})" for n in declared if n["access"] not in ("page", "sign-in", "refusal", "parked"))
+    parked = "; ".join(f"`{n['host']}` ({n['reason']})" for n in declared if n["access"] == "parked") or "none"
     b.text("How to read this", "Every name of `ansible/vars/dns.yml` declares what a person or a machine meets there; the observability VM "
            "asks each one every minute through the LAN's DNS and the name's front door, the certificate verified. **page**: a page, "
            "never Authentik's sign-in; **sign-in**: someone not signed in ends on Authentik's sign-in page; **refusal**: a machine "
            "endpoint that refuses an anonymous request, never a redirect; **machine**: a path machines use answers itself (2xx, 401, "
-           "403), never a redirect. A healthy pod is not this evidence. Not probed and not presented as in service: " + skipped + ".", h=5)
+           "403), never a redirect. A healthy pod is not this evidence. Not probed and not presented as in service: " + skipped + ". "
+           "**parked** (the backend stopped on purpose, its DNS answer still asked): " + parked + ".", h=5)
     b.row("Now")
     # As declared over both kinds: the share of HTTP and DNS probes as declared, red below all of them, and red at
     # 0 of 0 (no series is not a healthy platform: the share is then 0, never empty).

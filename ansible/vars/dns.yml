@@ -26,6 +26,8 @@ adguard_service_address: 192.168.0.20
 #                              a redirect: the write paths' backends and S3 themselves, not the edge, answer it
 #             retired          still routed, not probed, not presented (removing it is deleting its line)
 #             not-operational  routed but not in service yet or not running: not probed, not presented as operational
+#             parked           routed, its backend stopped on purpose (services/parked-hosts.yaml): the DNS answer is
+#                              probed, the page and machine paths are not (kept for un-parking); not presented as operational
 #   path      what is opened (default /); scheme: http where the name has no TLS (default https)
 #   machine   paths machines use: they answer 2xx, 401 or 403 themselves and never redirect (not to a sign-in either);
 #             only a path the service answers an anonymous client WITHOUT recording a failed sign-in (Home Assistant
@@ -35,7 +37,7 @@ adguard_service_address: 192.168.0.20
 #             probe POSTs without a body; every other probe is a GET
 #   monitored the name IS a monitored host (its agent's instance): HostSilent / ProxmoxHostSilent for it hold its
 #             AccessNotAsDeclared (one alert when the host is down; the card and the board still count it as failed)
-#   reason    why a retired or not-operational name is not probed
+#   reason    why a retired, not-operational or parked name is not (fully) probed
 adguard_rewrites:
   - {domain: plex.doku-lab.net, answer: 192.168.0.21, access: page, path: /web/index.html, machine: [/identity]}
   - {domain: adguard.doku-lab.net, answer: 192.168.0.20, access: page, scheme: http}
@@ -80,11 +82,12 @@ adguard_rewrites:
   - {domain: pve-infra.doku-lab.net, answer: 192.168.0.21, access: page, machine: [/api2/json/access/domains], monitored: pve-infra}
   - {domain: pve-compute.doku-lab.net, answer: 192.168.0.21, access: page, machine: [/api2/json/access/domains], monitored: pve-compute}
   # Parked since 2026-12-30 (#1101, services/parked-hosts.yaml): the media containers are stopped, the names stay
-  # routed. Un-parked, jellyfin is again page with machine [/health], seerr page with machine [/api/v1/status], media
-  # sign-in (guides/media-stack.md).
-  - {domain: jellyfin.doku-lab.net, answer: 192.168.0.21, access: not-operational, reason: "parked (#1101): the media containers are stopped, not running"}
-  - {domain: seerr.doku-lab.net, answer: 192.168.0.21, access: not-operational, reason: "parked (#1101): the media containers are stopped, not running"}
-  - {domain: media.doku-lab.net, answer: 192.168.0.45, access: not-operational, reason: "parked (#1101): Radarr, Sonarr and Prowlarr behind it are stopped, not running"}
+  # routed and their DNS answers checked. Un-parked, jellyfin and seerr are page again (guides/media-stack.md).
+  - {domain: jellyfin.doku-lab.net, answer: 192.168.0.21, access: parked, machine: [/health], reason: "the media containers are stopped, not running (#1101)"}
+  - {domain: seerr.doku-lab.net, answer: 192.168.0.21, access: parked, machine: [/api/v1/status], reason: "the media containers are stopped, not running (#1101)"}
+  # Sign-in in front of the parked tools: Authentik answers it with the backends stopped, so a lost forward
+  # authentication still shows (#1101).
+  - {domain: media.doku-lab.net, answer: 192.168.0.45, access: sign-in}
   - {domain: hubble.doku-lab.net, answer: 192.168.0.45, access: sign-in}
   # Vulnerability-Lookup (#543): prepared, not deployed, so both names are not-operational (no probe, no card presented as
   # live) until the lead's deployment step 9 (docs/guides/vulnerability-lookup.md, "Turning it on") replaces them with
