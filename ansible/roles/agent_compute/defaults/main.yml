@@ -135,9 +135,11 @@ agent_compute_browser_slice_limits:
   MemoryHigh: 2G
   MemoryMax: 2560M
   TasksMax: 2048
+# Its MemoryMax stays above the watch (agent_compute_browser_watch_mib), so the run ends a heavy browser with its
+# message before the kernel does (review round 2).
 agent_compute_browser_scope_limits:
   MemoryHigh: 1G
-  MemoryMax: 1280M
+  MemoryMax: 1536M
   MemorySwapMax: 512M
   TasksMax: 512
 # Headed mode: Xvfb's screen; a person's sign-in: x11vnc on a loopback port of this range, open at most this long.
@@ -146,6 +148,7 @@ agent_compute_browser_vnc_ports: [5990, 5999]
 agent_compute_browser_signin_minutes: {default: 15, max: 60}
 # A person's or a service's sign-in lives only in these accounts: the worker's sessions share one account and are not
 # isolated from each other (#1066's review); a worker's profile holds test accounts of applications under development.
+# dokulab-browser reads it from /etc/dokulab/browser.json only, never from a configuration its caller names.
 agent_compute_browser_signin_accounts: ["{{ agent_layout.accounts.lead }}"]
 # The account the person's `ssh -L` signs in as (the operator's SSH key is the lead's, keys/).
 agent_compute_browser_ssh_target: "{{ agent_layout.accounts.lead }}@{{ inventory_hostname }}"

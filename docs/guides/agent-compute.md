@@ -360,13 +360,19 @@ nothing on the Mac, nobody's own browser profile.
 
 - **A profile** is the account's own: `~/.local/state/dokulab-browser/profiles/<project>`, 0700, files 0600, not
   shared with another account, and readable by every session of its account (above). **Which sign-in goes where:** a
-  person's or a service's sign-in lives only in the lead's account (`ubuntu`, `agent_compute_browser_signin_accounts`);
+  person's or a service's sign-in lives only in the lead's account (`ubuntu`, `agent_compute_browser_signin_accounts`,
+  read from `/etc/dokulab/browser.json` only: a configuration named by `DOKULAB_BROWSER_CONFIG` never widens it);
   a worker's profile holds test accounts of applications under development, typed by the agent, nothing else. The
   profile keeps cookies and storage across sessions, session cookies included (Chromium's "continue where you left
   off", set when the profile is created: most sign-ins use session cookies, which Chromium otherwise drops at every
   close). One browser opens it at a time: Chromium holds its `flock` (through the launcher), which the kernel releases
-  when Chromium ends, however it ends; a crash never blocks the next start, which also removes Chromium's own stale
-  singleton files and kills a leftover browser that still names the profile. A second session asking for the same
+  when Chromium ends, however it ends. A Chromium can outlive its run, though: hung and deaf to SIGTERM when its agent
+  and wrapper were killed, it keeps the lock and a slot. The launcher writes into each lock it takes who holds it
+  (Chromium's pid and start time) and for which run (that run's pid and start time); the next start, `clean`,
+  `profile remove` and `signin` kill (SIGKILL) a holder whose record matches it and whose run no longer runs, by pid
+  and start time together, never by pid alone; `status` names one (`its run ended`). Before the server starts on a
+  profile that nobody holds, the run also removes Chromium's stale singleton files (which Playwright's server reads
+  before it launches) and any leftover browser that still names the profile. A second session asking for the same
   profile gets an error of that one call (Playwright's server says "Browser is already in use for …"; the launcher's
   lock holds when Chromium is started some other way): `browser_close` in the other session frees it. A `profile
   create` is built beside its name and renamed into place, so a crash leaves no half-made profile under the name.
@@ -406,9 +412,11 @@ contract).
 - **Ends with its agent.** The run watches its parent, the agent (a parent-death signal, and its parent's pid every
   two seconds), is its descendants' subreaper, and its children die with it: when the agent ends, or the server ends,
   however either ends, the run stops every process it started, Chromium's and Xvfb's included, in about 16 seconds at
-  most (a hung server is killed after 10; Chromium gets 5 to close and write its cookies, then is killed). Further
-  signals during that clean-up are ignored, so a second one does not cut it short. Killed itself (SIGKILL), its
-  children die with it and Chromium ends with its server. A killed run's folder is removed by the account's next start.
+  most (a hung server is killed after 10; Chromium gets 5 to close and write its cookies, then is killed; a headed
+  browser's Xvfb only after that, so the browser keeps its display while it closes). Further signals during that
+  clean-up are ignored, so a second one does not cut it short. Killed itself (SIGKILL), its children die with it and
+  Chromium gets SIGTERM from its server's end; one that ignores it is ended by the account's next start (above). A
+  killed run's folder is removed by the account's next start.
 - **How many.** One browser per profile, three per account at once (`agent_compute_browser_per_account`). The slots
   belong to the browsers, not to the sessions' servers: a session that never opened a page holds none, and one whose
   browser closed (after `browser_close` or its 10 idle minutes) holds none either. A fourth browser is refused as an
@@ -425,15 +433,19 @@ contract).
     for every session at once), which reaches that scope when the supervisor starts again; the default, stop, ended a
     whole session on 2026-12-29 (#1065; [orchestration guide](engineering-orchestration.md)). **Until the supervisor's
     scope says continue, a worker starts no browser:** the launcher reads its own unit's `OOMPolicy` (`systemctl show`)
-    and refuses while it says stop, with that reason. The lead restarts the supervisor when no worker is active.
+    and refuses, with what it read, unless the answer is `continue`: `stop`, `kill`, no answer, a failed or hung
+    `systemctl` (10 seconds) and a process in no unit all refuse. The lead restarts the supervisor when no worker is
+    active.
   - **A watch, not a wall.** For the accounts without a user manager (the worker), the run adds up each browser's
-    memory of its own (resident and not shared, `/proc/<pid>/statm`) every two seconds and ends a browser above
+    memory of its own (resident and not shared, `/proc/<pid>/statm`, plus what is swapped out, `VmSwap`) every two
+    seconds and ends a browser above
     `agent_compute_browser_watch_mib` (1280 MiB) in order (SIGTERM, SIGKILL after 5 seconds); the next browser call
     says why (`the browser was ended at … MiB … open fewer or lighter pages`), the one after starts a new browser. A
     fast jump can pass it between two looks; the kernel's choice (score 800) then applies, and the scope goes on.
   - **The lead's account** (a user manager) runs each browser in a user scope of `dokulabbrowsers.slice`
-    (`/etc/systemd/user/`, `systemd-run --user`, no privilege): 1.25 GiB at most for one browser (`OOMPolicy=stop`: a
-    kill ends that scope only), 2.5 GiB for all of the account's, a CPU weight of 20; the watch applies there too.
+    (`/etc/systemd/user/`, `systemd-run --user`, no privilege): 1.5 GiB at most for one browser (`OOMPolicy=stop`: a
+    kill ends that scope only), 2.5 GiB for all of the account's, a CPU weight of 20. The watch applies there too, at
+    1280 MiB, below the scope's wall, so the run ends a heavy browser with its message before the kernel would.
   - **No group of its own for a worker's browser:** that needs a delegated scope or a root-owned unit, a new ability
     the operator keeps (comment 4126). The scope probe of the proof shows where a session's browsers run.
 - **Resources.** The VM has 16 vCPU and 8 GiB with 4 GiB of swap. A worker's browser lives in that worker's scope of
@@ -469,6 +481,9 @@ contract).
   the server straight again, as before #1066 (no profile, no headed mode, no raised scores); `dokulab-browser` stays
   installed and unused, profiles stay in each account's `~/.local/state/dokulab-browser` until removed. The worker
   scope's `OOMPolicy=continue` goes back with a revert of that change in `scripts/agent-worker.sh`.
+- **When it takes effect.** The role writes the registered command last, after the wrapper, its launcher and its
+  configuration. A session's server runs the command it started with: sessions already open keep the old one (before
+  #1066: no profile, no slots, no raised scores; after a rollback: dokulab-browser) until they start again.
 - **What it does not do.** No identity for agents behind Authentik exists (a read-only Grafana identity is #427): a
   person signs a profile in instead, as above.
 

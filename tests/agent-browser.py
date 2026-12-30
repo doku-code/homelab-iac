@@ -42,6 +42,7 @@ import json
 import os
 import re
 import shutil
+import socket
 import signal
 import subprocess
 import sys
@@ -131,7 +132,14 @@ def test_role():
                        "mode": "0755"}, install
     link = next(t for t in tasks if t["name"].startswith("Install dokulab-browser's launcher"))["ansible.builtin.file"]
     assert link == {"src": "{{ agent_compute_browser_wrapper }}", "dest": "{{ agent_compute_browser_launcher }}", "state": "link",
-                    "owner": "root", "group": "root"}, link
+                    "force": True, "owner": "root", "group": "root"}, link  # a first --check: the wrapper not there yet
+    # The registered command changes last (review round 2, point 5): after the wrapper, its launcher, its configuration.
+    order = [t["name"] for t in tasks]
+    command_at = order.index("Install the browser server's command")
+    assert command_at == len(order) - 1, order
+    for name in ("Install dokulab-browser", "Write the browsers' configuration (paths, limits; read by dokulab-browser)"):
+        assert order.index(name) < command_at, name
+    assert order.index(next(n for n in order if n.startswith("Install dokulab-browser's launcher"))) < command_at
     assert values["agent_compute_browser_wrapper"] == "/usr/local/bin/dokulab-browser"
     assert Path(values["agent_compute_browser_launcher"]).name == browser.LAUNCHER, "the launcher is chosen by its name"
     assert sorted(p.name for p in FILES.glob("*.py")) == ["dokulab-browser.py"], "one program, no helper"
@@ -154,8 +162,10 @@ def test_role():
     assert config["ssh_target"] == f"{LEAD}@agent-compute-01" and config["scratch"] == "/srv/agents/scratch"
     assert config["per_account"] == 3 and config["wrapper"] == "/usr/local/bin/dokulab-browser"
     assert config["launcher"] == "/usr/local/bin/dokulab-browser-chromium" and config["systemctl"] == "/usr/bin/systemctl"
-    assert config["watch_mib"] == 1280, "the watch at the user scope's MemoryMax (1280M)"
+    assert config["watch_mib"] == 1280, "the lead's figure (comment 4126)"
     assert config["signin_accounts"] == [LEAD], "a person's sign-in only in the lead's account (the review's rule)"
+    # Review round 2, point 6: in a user scope the watch acts before the kernel's wall, so its message is seen.
+    assert config["watch_mib"] < int(config["scope"]["MemoryMax"].rstrip("M")), (config["watch_mib"], config["scope"])
     with tempfile.NamedTemporaryFile("w", suffix=".json") as handle:
         json.dump(config, handle)
         handle.flush()
@@ -165,7 +175,7 @@ def test_role():
     for key in ("CPUWeight=20", "MemoryHigh=2G", "MemoryMax=2560M", "TasksMax=2048"):
         assert f"\n{key}\n" in slice_unit, key
     scope = config["scope"]
-    assert scope == {"MemoryHigh": "1G", "MemoryMax": "1280M", "MemorySwapMax": "512M", "TasksMax": 512}, scope
+    assert scope == {"MemoryHigh": "1G", "MemoryMax": "1536M", "MemorySwapMax": "512M", "TasksMax": 512}, scope
     for package in ("xvfb", "x11vnc", "xauth"):
         assert package in values["agent_compute_browser_apt"], package
     assert config["signin_minutes"] == {"default": 15, "max": 60} and config["vnc_ports"] == [5990, 5999]
@@ -203,7 +213,7 @@ def test_user_scope():
     assert argv[:7] == ["systemd-run", "--user", "--scope", "--quiet", "--collect", "--unit=dokulab-browser-0a1b2c3d",
                         "--slice=dokulabbrowsers.slice"], argv
     properties = [argv[i + 1] for i, word in enumerate(argv[: argv.index("--")]) if word == "-p"]
-    assert properties == ["MemoryHigh=1G", "MemoryMax=1280M", "MemorySwapMax=512M", "TasksMax=512", "OOMPolicy=stop"], properties
+    assert properties == ["MemoryHigh=1G", "MemoryMax=1536M", "MemorySwapMax=512M", "TasksMax=512", "OOMPolicy=stop"], properties
     assert argv[argv.index("--"):] == ["--", "/usr/bin/python3", "-I", "/usr/local/bin/dokulab-browser", "mcp", "--profile", "grafana"]
     # A sign-in goes the same way: in a scope of its own where a user manager answers (the lead's account).
     args = browser.parser().parse_args(["signin", "grafana", "--minutes", "5"])
@@ -337,16 +347,20 @@ def test_runs(work: Path):
     base = browser.scratch_base(config)
     run, output = browser.run_directories(config)
     assert run.parent == base and output == base / "playwright-mcp" and (output.stat().st_mode & 0o777) == 0o700
-    (run / "pid").write_text(f"{os.getpid()}\n")
+    (run / "pid").write_text(f"{os.getpid()} {browser.start_time(os.getpid())}\n")
     dead = subprocess.Popen(["true"])
     dead.wait()
     ended = base / "dokulab-browser-ended"
     ended.mkdir()
     (ended / "pid").write_text(f"{dead.pid}\n")
     (ended / "Xauthority").write_text("cookie")
+    reused = base / "dokulab-browser-reused"
+    reused.mkdir()
+    (reused / "pid").write_text(f"{os.getpid()} {browser.start_time(os.getpid()) - 1}\n")  # that pid, another process
     fresh = base / "dokulab-browser-fresh"
     fresh.mkdir()
-    assert browser.stale_runs(base) == [ended] and run.exists() and fresh.exists(), "a live run and one just created are kept"
+    assert sorted(browser.stale_runs(base)) == sorted([ended, reused]) and run.exists() and fresh.exists(), \
+        "a live run and one just created are kept; a pid file naming a reused pid is not a live run"
     shutil.rmtree(run)
     shutil.rmtree(fresh)
     # The account's slots: per_account browsers at once, the next refused; a slot is free again when its holder ends.
@@ -422,9 +436,15 @@ def test_runs(work: Path):
     finally:
         signal_tree(root.pid, signal.SIGKILL)
         root.wait()
+    fake_proc = work / "fake-proc"
+    (fake_proc / "4242").mkdir(parents=True)
+    (fake_proc / "4242" / "statm").write_text("1000 300 100 1 0 200 0\n")
+    (fake_proc / "4242" / "status").write_text("Name:\tchrome\nVmRSS:\t1200 kB\nVmSwap:\t  2048 kB\n")
+    page = os.sysconf("SC_PAGE_SIZE")
+    assert browser.own_memory([4242], fake_proc) == 200 * page + 2048 * 1024, "swapped out counts (round 2, point 7)"
     print("PASS: run directories private, those of killed runs removed; the account's slots; the MCP settings per mode, "
           "through the launcher; a run's children die with it at score 800, its descendants' scores raised and never "
-          "lowered, orphans collected; a browser's main process found, its own memory counted")
+          "lowered, orphans collected; a browser's main process found, its own memory counted, swap included")
 
 
 def signal_tree(pid: int, sig: int) -> None:
@@ -468,9 +488,11 @@ n = len([f for f in os.listdir(home) if f.startswith("chrome-") and f[7:].isdigi
 open(os.path.join(home, f"chrome-{n}"), "w").write(json.dumps({"pid": os.getpid(), "argv": open("/proc/self/cmdline").read().split("\\0")[:-1], "binary": os.environ.get("DOKULAB_BROWSER_BINARY")}))
 def term(*_):
     time.sleep(behaviour.get("flush_seconds", 0))
-    open(os.path.join(home, f"flushed-{n}"), "w").close()
+    sockets = os.path.join(home, "sockets")
+    shown = os.path.isdir(sockets) and bool(os.listdir(sockets))  # its display still there while it closes
+    open(os.path.join(home, f"flushed-{n}"), "w").write("display-up" if shown else "display-gone")
     os._exit(0)
-signal.signal(signal.SIGTERM, term)
+signal.signal(signal.SIGTERM, signal.SIG_IGN if behaviour.get("ignore_term") else term)
 if behaviour.get("lower"):
     open("/proc/self/oom_score_adj", "w").write("0")  # as Chromium does with its own (the browser, its zygotes)
 held = bytearray(0)
@@ -493,6 +515,7 @@ if behaviour.get("ignore_term"):
     signal.signal(signal.SIGTERM, signal.SIG_IGN)
 settings = json.load(open(sys.argv[sys.argv.index("--config") + 1]))
 data = settings["browser"].get("userDataDir") or os.path.join(home, "playwright_chromiumdev_profile-1")
+log(f"singleton-lock {os.path.lexists(os.path.join(data, 'SingletonLock'))}")  # as Playwright looks, before it launches
 for attempt in range(behaviour.get("launches", 1)):
     p = subprocess.Popen([settings["browser"]["launchOptions"]["executablePath"], os.path.join(home, "chrome.py"),
                           f"--user-data-dir={data}", "--headless"], stderr=subprocess.PIPE, text=True)
@@ -519,7 +542,12 @@ class Standins:
         (work / "node").write_text(FAKE_NODE)
         (work / "node").chmod(0o755)
         (work / "systemctl").write_text('#!/bin/sh\nprintf "%s " "$@" >> "$HOME/systemctl.log"; echo >> "$HOME/systemctl.log"\n'
-                                        'cat "$HOME/oom-policy"\n')
+                                        'case "$(cat "$HOME/oom-policy")" in\n'
+                                        '  fail) echo "Failed to connect to bus" >&2; exit 1 ;;\n'
+                                        '  hang) exec sleep 30 ;;\n'
+                                        '  empty) ;;\n'
+                                        '  *) cat "$HOME/oom-policy" ;;\n'
+                                        'esac\n')
         (work / "systemctl").chmod(0o755)
         (work / "oom-policy").write_text(policy + "\n")
         (work / "cgroup").write_text("0::/dokulab.slice/dokulab-workers.slice/run-p1-i2.scope\n")
@@ -528,12 +556,21 @@ class Standins:
         launcher = work / "bin" / browser.LAUNCHER
         shutil.copyfile(FILES / "dokulab-browser.py", launcher)
         launcher.chmod(0o755)
+        # The wrapper with the system's configuration at a path of the test's own (signin_accounts is read only there).
+        program = (FILES / "dokulab-browser.py").read_text()
+        assert program.count('SYSTEM_CONFIG = "/etc/dokulab/browser.json"') == 1
+        (work / "bin" / "dokulab-browser").write_text(program.replace('SYSTEM_CONFIG = "/etc/dokulab/browser.json"',
+                                                                      f'SYSTEM_CONFIG = "{work / "system.json"}"'))
+        self.system([])
         (work / "state").mkdir(mode=0o700, exist_ok=True)
 
     def config(self, **extra) -> dict:
         return {**rendered_config(), "browsers": str(self.work / "browsers"), "launcher": str(self.work / "bin" / browser.LAUNCHER),
                 "systemctl": str(self.work / "systemctl"), "cgroup_file": str(self.work / "cgroup"), "node": str(self.work / "node"),
                 "scratch": str(self.work / "scratch"), **extra}
+
+    def system(self, accounts: list[str]) -> None:
+        (self.work / "system.json").write_text(json.dumps({"signin_accounts": accounts}))
 
     def write(self, **extra) -> Path:
         path = self.work / "browser.json"
@@ -613,8 +650,37 @@ def test_launcher(work: Path):
         finally:
             os.environ["HOME"] = home
         assert (work / "systemctl.log").read_text().splitlines()[-1].strip() == "--user show -p OOMPolicy --value -- claude-rc@x.service"
-        (work / "oom-policy").write_text("continue\n")
+        # Review round 2, point 1: it fails closed. Only continue starts a browser; kill, no answer, a failed or a hung
+        # systemctl, and a process in no unit all refuse.
         (work / "cgroup").write_text("0::/dokulab.slice/dokulab-workers.slice/run-p1-i2.scope\n")
+        home, os.environ["HOME"] = os.environ["HOME"], str(work)
+        try:
+            for answer, said in (("kill", "OOMPolicy=kill:"), ("empty", "OOMPolicy=unknown (no answer)"),
+                                 ("fail", "OOMPolicy=unknown (systemctl exited 1)"),
+                                 ("hang", "OOMPolicy=unknown (systemctl did not answer within 10 s)")):
+                (work / "oom-policy").write_text(answer + "\n")
+                try:
+                    browser.check_scope(browser_config)
+                    raise AssertionError(f"systemctl answering {answer!r} accepted")
+                except browser.Refused as error:
+                    assert said in str(error) and error.code == browser.EX_TEMPFAIL, (answer, str(error))
+            (work / "oom-policy").write_text("continue\n")
+            browser.check_scope(browser_config)
+            for text in ("0::/\n", "0::/dokulab.slice\n", ""):
+                (work / "cgroup").write_text(text)
+                try:
+                    browser.check_scope(browser_config)
+                    raise AssertionError(f"no unit ({text!r}) accepted")
+                except browser.Refused as error:
+                    assert "runs in no systemd unit" in str(error), error
+        finally:
+            os.environ["HOME"] = home
+        (work / "oom-policy").write_text("fail\n")
+        (work / "cgroup").write_text("0::/dokulab.slice/dokulab-workers.slice/run-p1-i2.scope\n")
+        failed = subprocess.run([launcher, str(work / "chrome.py"), f"--user-data-dir={chromium}"], env=env, capture_output=True, text=True, timeout=30)
+        assert failed.returncode == browser.EX_TEMPFAIL and "systemctl exited 1" in failed.stderr, failed.stderr
+        assert len(fake.chromes()) == 3, "nothing started when the scope cannot be read"
+        (work / "oom-policy").write_text("continue\n")
         # A browser ended for memory: the next start says so, once.
         run = work / "scratch" / "run-x"
         run.mkdir(parents=True)
@@ -630,7 +696,8 @@ def test_launcher(work: Path):
         del os.environ["DOKULAB_BROWSER_STATE"]
     print("PASS: the launcher becomes Chromium holding the slot and the profile's lock, both free after a kill -9; a busy "
           "profile and a full house refused in words an agent can act on, nothing started; the build chosen; no browser "
-          "while the session's scope says OOMPolicy=stop, its own browser scope not asked; a memory end said once")
+          "unless the session's scope says OOMPolicy=continue (stop, kill, no answer, systemctl failed or hung, no unit: "
+          "refused), its own browser scope not asked; a memory end said once")
 
 
 AGENT = """
@@ -705,7 +772,19 @@ def test_run_ends(work: Path):
     run.send_signal(signal.SIGINT)
     assert run.wait(25) == 128 + signal.SIGTERM
     assert (work / "flushed-0").exists(), "Chromium's close not cut short by the second signal"
+    assert (work / "flushed-0").read_text() == "display-up", "Xvfb stopped only after Chromium had closed (round 2, point 4)"
     assert not any(alive(p) for p in (node, chrome, xvfb)) and browser.ProfileLock(profile).free()
+    reset()
+    # Review round 2, point 3: a SingletonLock left by a dead browser (its pid perhaps another process's now) is gone
+    # before the server looks at the profile, as Playwright's does before it launches.
+    (profile / "chromium" / "SingletonLock").symlink_to(f"{socket.gethostname()}-{os.getpid()}")
+    run = subprocess.Popen(command, env=env, stdin=subprocess.PIPE)
+    try:
+        assert wait_for(lambda: (work / "node.log").exists() and "singleton-lock" in (work / "node.log").read_text(), 20)
+        assert "singleton-lock False" in (work / "node.log").read_text(), (work / "node.log").read_text()
+    finally:
+        run.send_signal(signal.SIGTERM)
+        run.wait(30)
     reset()
     # The memory watch: past watch_mib the browser is ended, the next start is told why, the one after runs.
     fake.write(watch_mib=48)
@@ -714,7 +793,7 @@ def test_run_ends(work: Path):
     run = subprocess.Popen([*command[:-1]], env=env, stdin=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
     try:
         assert wait_for(lambda: len(fake.chromes()) == 2, 30), (work / "node.log").read_text() if (work / "node.log").exists() else "no log"
-        launches = (work / "node.log").read_text().splitlines()
+        launches = [line for line in (work / "node.log").read_text().splitlines() if line.startswith("launch ")]
         assert launches[0].startswith("launch 0 rc=0"), launches
         assert launches[1].startswith(f"launch 1 rc={browser.EX_TEMPFAIL} dokulab-browser: the browser was ended at"), launches
         assert "(the limit is 48 MiB): open fewer or lighter pages" in launches[1], launches
@@ -723,9 +802,68 @@ def test_run_ends(work: Path):
         run.send_signal(signal.SIGTERM)
         _, err = run.communicate(timeout=30)
     assert "the browser was ended at" in err, err
+    # Review round 2, point 2: the wrapper killed (SIGKILL) while its Chromium ignores SIGTERM: Chromium outlives its
+    # run with the lock and the slot. `status` names it, the next start, `clean` and `profile remove` end it; a live
+    # run's browser and a record that does not match the holder (a reused pid) are left alone.
+    plain = [sys.executable, "-I", "-B", str(FILES / "dokulab-browser.py")]
+    fake.write(per_account=1)
+    for how in ("next start", "next browser of a running server", "clean", "profile remove"):
+        reset()
+        (work / "chrome.json").write_text(json.dumps({"ignore_term": True}))
+        run = subprocess.Popen(command[:-1], env=env, stdin=subprocess.PIPE)
+        assert wait_for(lambda: fake.chromes(), 20)
+        chrome = fake.chromes()[0]["pid"]
+        os.kill(run.pid, signal.SIGKILL)
+        run.wait()
+        time.sleep(3)
+        lock, slot = profile / "lock", work / "state/slots/0"
+        assert alive(chrome) and browser.flock_holder(lock) == chrome and browser.flock_holder(slot) == chrome, \
+            "the hung browser outlived its run, holding lock and slot"
+        os.environ["DOKULAB_BROWSER_STATE"] = str(work / "state")
+        try:
+            assert browser.orphan(lock) == chrome and browser.orphan(slot) == chrome
+            words = lock.read_text().split()
+            lock.write_text(f"{words[0]} {int(words[1]) + 1} {words[2]} {words[3]}\n")  # another process under that pid
+            assert browser.orphan(lock) is None, "a record naming another start time is not that browser"
+            lock.write_text(" ".join(words) + "\n")
+        finally:
+            del os.environ["DOKULAB_BROWSER_STATE"]
+        shown = subprocess.run(plain + ["status"], env=env, capture_output=True, text=True, timeout=30)
+        assert f"pid {chrome}, its run ended: dokulab-browser clean ends it" in shown.stdout, shown.stdout
+        (work / "chrome.json").write_text("{}")
+        if how == "next start":
+            again = subprocess.Popen(command[:-1], env=env, stdin=subprocess.PIPE)
+            assert wait_for(lambda: len(fake.chromes()) == 2, 20), (work / "node.log").read_text()
+            assert not alive(chrome) and browser.flock_holder(lock) == fake.chromes()[1]["pid"], "the next start ended it"
+            # A live run's browser is never taken for one left over.
+            cleaned = subprocess.run(plain + ["clean"], env=env, capture_output=True, text=True, timeout=30)
+            assert "browsers left by ended runs: 0" in cleaned.stdout and alive(fake.chromes()[1]["pid"]), cleaned.stdout
+            again.send_signal(signal.SIGTERM)
+            again.wait(30)
+        elif how == "next browser of a running server":
+            # The launcher alone, as Playwright starts it for a server already running (its browser closed, a new call).
+            launched = subprocess.Popen([str(work / "bin" / browser.LAUNCHER), str(work / "chrome.py"),
+                                         f"--user-data-dir={profile / 'chromium'}"], env=env)
+            try:
+                assert wait_for(lambda: len(fake.chromes()) == 2, 20), "the launcher started Chromium"
+                assert not alive(chrome) and browser.flock_holder(lock) == launched.pid, "the launcher ended it first"
+            finally:
+                launched.kill()
+                launched.wait()
+        elif how == "clean":
+            cleaned = subprocess.run(plain + ["clean"], env=env, capture_output=True, text=True, timeout=30)
+            assert f"browser {chrome} left by an ended run, killed" in cleaned.stdout, cleaned.stdout
+            assert not alive(chrome) and browser.flock_holder(lock) is None and browser.flock_holder(slot) is None
+        else:
+            removed = subprocess.run(plain + ["profile", "remove", "grafana"], env=env, capture_output=True, text=True, timeout=30)
+            assert removed.returncode == 0 and not profile.exists() and not alive(chrome), removed.stderr
+            assert browser.flock_holder(slot) == chrome or not alive(chrome)
     print("PASS: a run with a stand-in MCP server: its agent killed while the server hangs, and wrapper, server, Chromium, "
           f"Xvfb, lock and slot gone in {took:.0f} s; a second signal does not cut Chromium's close short; a browser past "
-          "the memory watch ended, the next start told why, the one after that allowed; a score Chromium lowered raised again")
+          "the memory watch ended, the next start told why, the one after that allowed; a score Chromium lowered raised again; "
+          "Xvfb stopped after Chromium; a stale SingletonLock cleared before the server looks; a browser deaf to SIGTERM "
+          "that outlived its killed run named by status and ended by the next start, clean and profile remove, never a "
+          "live run's or one whose start time differs")
 
 
 FAKE_XVFB = """#!/usr/bin/python3
@@ -778,10 +916,11 @@ def test_signin_with_stand_ins(work: Path):
     (work / "sockets").mkdir()
     log = work / "log"
     extra = {"xvfb": str(bin_dir / "Xvfb"), "xauth": str(bin_dir / "xauth"), "x11vnc": str(bin_dir / "x11vnc"), "node": str(bin_dir / "node"),
-             "x_sockets": str(work / "sockets"), "x_locks": str(work / "sockets"), "signin_accounts": [RUNS_AS]}
+             "x_sockets": str(work / "sockets"), "x_locks": str(work / "sockets")}
     fake.write(**extra)
+    fake.system([RUNS_AS])
     env = fake.env(FAKE_LOG=str(log), FAKE_X_SOCKETS=str(work / "sockets"))
-    command = [sys.executable, "-I", "-B", str(FILES / "dokulab-browser.py")]
+    command = [sys.executable, "-I", "-B", str(work / "bin" / "dokulab-browser")]
     made = subprocess.run(command + ["profile", "create", "grafana", "--origin", "https://grafana.doku-lab.net"], env=env, capture_output=True, text=True)
     assert made.returncode == 0, made.stderr
     out = subprocess.run(command + ["signin", "grafana", "--minutes", "2"], env=env, capture_output=True, text=True, timeout=60)
@@ -825,17 +964,26 @@ def test_signin_with_stand_ins(work: Path):
         stopped = subprocess.run(command + ["signin", "grafana"], env=env, capture_output=True, text=True, timeout=30)
         assert stopped.returncode == browser.EX_TEMPFAIL and "OOMPolicy=stop" in stopped.stderr, stopped.stderr
         (work / "oom-policy").write_text("continue\n")
-        # Review point 2: a person's sign-in only in a listed account (the lead's); the worker's is refused.
-        fake.write(**{**extra, "signin_accounts": [LEAD]})
+        # Review point 2: a person's sign-in only in a listed account (the lead's); the worker's is refused. Round 2,
+        # point 8: the list is the system's; a configuration of the caller's own that lists the caller widens nothing.
+        fake.system([LEAD])
+        fake.write(**{**extra, "signin_accounts": [RUNS_AS]})
         if RUNS_AS != LEAD:
             worker = subprocess.run(command + ["signin", "grafana"], env=env, capture_output=True, text=True, timeout=30)
             assert worker.returncode == browser.EX_NOPERM and f"no sign-in for {RUNS_AS}" in worker.stderr, worker.stderr
-            assert "not isolated from each other" in worker.stderr
+            assert "not isolated from each other" in worker.stderr and str(work / "system.json") in worker.stderr
+        fake.system([])
+        none = subprocess.run(command + ["signin", "grafana"], env=env, capture_output=True, text=True, timeout=30)
+        assert none.returncode == browser.EX_NOPERM and "accounts (none)" in none.stderr, none.stderr
+        (work / "system.json").unlink()
+        missing = subprocess.run(command + ["signin", "grafana"], env=env, capture_output=True, text=True, timeout=30)
+        assert missing.returncode == browser.EX_NOPERM, "no system file: no sign-in anywhere"
     finally:
         del os.environ["DOKULAB_BROWSER_STATE"]
     print("PASS: a sign-in (stand-ins for Xvfb, xauth, x11vnc and node): its own display, the X cookie on xauth's standard "
           "input and on no command line, x11vnc on loopback for one viewer with a one-time password it removes, the "
-          "instructions, the end when the viewer leaves, nothing left; refused for an account not listed, while the "
+          "instructions, the end when the viewer leaves, nothing left; refused for an account not listed in the system's "
+          "configuration (a caller's own configuration widens nothing), while the "
           "profile is open, while the scope says stop, and past 60 minutes")
 
 
@@ -940,7 +1088,10 @@ def test_live_profile(work: Path):
             scope_note = f"refused in {unit[0]} (OOMPolicy=stop) as it must, the rest with a stand-in systemctl saying continue"
         else:
             scope_note = f"this session's scope says {policy or 'nothing'}"
-        base["systemctl"] = str(fake.work / "systemctl")  # continue
+        # A stand-in that says continue whatever HOME is (the real server runs with the account's own).
+        (fake.work / "systemctl-continue").write_text("#!/bin/sh\necho continue\n")
+        (fake.work / "systemctl-continue").chmod(0o755)
+        base["systemctl"] = str(fake.work / "systemctl-continue")
         (work / "browser.json").write_text(json.dumps(base))
         first = Server(work, "live").start()
         started.append(first)
@@ -1005,19 +1156,35 @@ def test_live_profile(work: Path):
           "lock free after a kill -9, nothing left behind")
 
 
+def end_leftovers(work: Path) -> None:
+    """Whatever a failed test left running under its folder (a stand-in Chromium deaf to SIGTERM, say) is killed, so a
+    failure ends the test instead of holding its output open."""
+    needle = str(work).encode()
+    for entry in Path("/proc").iterdir():
+        if entry.name.isdigit() and int(entry.name) != os.getpid():
+            try:
+                if needle in (entry / "cmdline").read_bytes():
+                    os.kill(int(entry.name), signal.SIGKILL)
+            except (OSError, ProcessLookupError):
+                continue
+
+
 def main():
     with tempfile.TemporaryDirectory(prefix="agent-browser-test-") as work:
         work = Path(work)
         for sub in ("profiles", "runs", "launcher", "ends", "signin", "live"):
             (work / sub).mkdir()
-        test_role()
-        test_user_scope()
-        test_profiles(work / "profiles")
-        test_runs(work / "runs")
-        test_launcher(work / "launcher")
-        test_run_ends(work / "ends")
-        test_signin_with_stand_ins(work / "signin")
-        test_live_profile(work / "live")
+        try:
+            test_role()
+            test_user_scope()
+            test_profiles(work / "profiles")
+            test_runs(work / "runs")
+            test_launcher(work / "launcher")
+            test_run_ends(work / "ends")
+            test_signin_with_stand_ins(work / "signin")
+            test_live_profile(work / "live")
+        finally:
+            end_leftovers(work)
     print("agent-browser: all tests passed")
 
 

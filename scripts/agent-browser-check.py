@@ -488,7 +488,13 @@ def main() -> int:
 
         # ── A person's sign-in ────────────────────────────────────────────────────────────────────────────────────
         me = pwd.getpwuid(os.getuid()).pw_name
-        listed = me in config.get("signin_accounts", [])
+        # The wrapper reads its sign-in accounts from the system's file only (a configuration of the caller's own widens
+        # nothing); AGENT_BROWSER_SYSTEM_CONFIG names that file for a wrapper copy under test.
+        try:
+            system = json.loads(pathlib.Path(os.environ.get("AGENT_BROWSER_SYSTEM_CONFIG", "/etc/dokulab/browser.json")).read_text())
+        except (OSError, ValueError):
+            system = {}
+        listed = me in system.get("signin_accounts", [])
         if not args.skip_profile and not args.skip_signin and not listed:
             refused = subprocess.run([WRAPPER, "signin", name, "--minutes", "1"], capture_output=True, text=True, timeout=60)
             check(refused.returncode == 77 and f"no sign-in for {me}" in refused.stderr,

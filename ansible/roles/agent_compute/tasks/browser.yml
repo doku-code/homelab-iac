@@ -78,14 +78,6 @@
     group: root
     mode: "0644"
 
-- name: Install the browser server's command
-  ansible.builtin.template:
-    src: dokulab-playwright-mcp.j2
-    dest: "{{ agent_compute_browser_command }}"
-    owner: root
-    group: root
-    mode: "0755"
-
 # ── The agents' browsers (#1066) ────────────────────────────────────────────────────────────────────────────────────
 # dokulab-browser (each account runs it as itself; no right is added), its configuration, and the user slice an
 # account with a user manager runs its browsers in. Nothing here starts a browser.
@@ -102,6 +94,8 @@
     src: "{{ agent_compute_browser_wrapper }}"
     dest: "{{ agent_compute_browser_launcher }}"
     state: link
+    # The wrapper it names is not there yet in a first --check run (the copy above only reports): link anyway.
+    force: true
     owner: root
     group: root
 
@@ -121,3 +115,14 @@
     owner: root
     group: root
     mode: "0644"
+
+# Last: the command every account's Claude Code registers (the server `playwright`) names dokulab-browser only once the
+# wrapper, its launcher and its configuration are in place. Servers already running keep the command they started with
+# until their session starts again.
+- name: Install the browser server's command
+  ansible.builtin.template:
+    src: dokulab-playwright-mcp.j2
+    dest: "{{ agent_compute_browser_command }}"
+    owner: root
+    group: root
+    mode: "0755"
