@@ -11,14 +11,14 @@ groups:
       # A host stopped on purpose and kept (services/parked-hosts.yaml, #764) is left out by name: the `instance!~` here,
       # the `job!~` of ServiceNotAnswering and the two lists of ParkedHostReporting are that list (tests/observability.py).
       - alert: HostSilent
-        expr: 'max by (instance) (lag(node_load1{lifecycle!="disposable",instance!~"mgmt-control-01|jellyfin|seerr|radarr|sonarr|prowlarr|flaresolverr"}[7d])) > 300'
+        expr: 'max by (instance) (lag(node_load1{lifecycle!="disposable",instance!~"mgmt-control-01|jellyfin|seerr|radarr|sonarr|prowlarr|flaresolverr|pve-infra"}[7d])) > 300'
         for: 5m
         labels: {severity: critical}
         annotations: {summary: "{{ $labels.instance }} has sent no metrics for {{ $value | humanizeDuration }}"}
       # A parked host that sends metrics again, or whose service's web probe answers again (a parked container has no
       # agent, #1101): started by mistake, or its parked state is over and its entry stale.
       - alert: ParkedHostReporting
-        expr: 'max by (instance) (last_over_time(node_load1{instance=~"mgmt-control-01|jellyfin|seerr|radarr|sonarr|prowlarr|flaresolverr"}[10m])) >= 0 or max by (job) (last_over_time(probe_success{instance="prometheus.exporter.blackbox.web",job=~"integrations/blackbox/(mgmt-control-01|jellyfin|seerr|radarr|sonarr|prowlarr|flaresolverr)"}[10m])) == 1'
+        expr: 'max by (instance) (last_over_time(node_load1{instance=~"mgmt-control-01|jellyfin|seerr|radarr|sonarr|prowlarr|flaresolverr|pve-infra"}[10m])) >= 0 or max by (job) (last_over_time(probe_success{instance="prometheus.exporter.blackbox.web",job=~"integrations/blackbox/(mgmt-control-01|jellyfin|seerr|radarr|sonarr|prowlarr|flaresolverr|pve-infra)"}[10m])) == 1'
         for: 15m
         labels: {severity: warning}
         annotations: {summary: "{{ $labels.instance }}{{ $labels.job }} is declared parked (services/parked-hosts.yaml) but sends metrics or answers again: remove its entry, or stop it"}
@@ -223,7 +223,7 @@ groups:
       # Seen in the seven days before the last five minutes and silent since: it keeps firing for as long as the host
       # is down, up to a week (with one hour it stopped an hour into an outage, while pve-core was down 2.5 hours).
       - alert: ProxmoxHostSilent
-        expr: 'count_over_time(node_load1{instance=~"pve-.+"}[7d] offset 5m) unless count_over_time(node_load1{instance=~"pve-.+"}[5m])'
+        expr: 'count_over_time(node_load1{instance=~"pve-.+",instance!~"mgmt-control-01|jellyfin|seerr|radarr|sonarr|prowlarr|flaresolverr|pve-infra"}[7d] offset 5m) unless count_over_time(node_load1{instance=~"pve-.+"}[5m])'
         for: 2m
         labels: {severity: critical}
         annotations: {summary: "{{ $labels.instance }} has sent no metrics for 5 minutes (frozen, off, or off the network)"}
@@ -280,7 +280,7 @@ groups:
       # A parked host's service (services/parked-hosts.yaml, #1101) is not expected to answer: its probe stays, its
       # silence is no alert (ParkedHostReporting says when it answers again).
       - alert: ServiceNotAnswering
-        expr: 'probe_success{instance="prometheus.exporter.blackbox.web",job!~"integrations/blackbox/(mgmt-control-01|jellyfin|seerr|radarr|sonarr|prowlarr|flaresolverr)"} == 0'
+        expr: 'probe_success{instance="prometheus.exporter.blackbox.web",job!~"integrations/blackbox/(mgmt-control-01|jellyfin|seerr|radarr|sonarr|prowlarr|flaresolverr|pve-infra)"} == 0'
         for: 5m
         labels: {severity: warning}
         annotations: {summary: "{{ $labels.job }} has not answered for 5 minutes"}

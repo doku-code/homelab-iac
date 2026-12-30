@@ -234,13 +234,17 @@ devices:
       - {name: enp1s0np0, type: 25gbase-x-sfp28, description: "Mellanox ConnectX-4 Lx, card added by the operator in November 2026; carries vmbr0 since 2026-11-26, linked at 10 Gbit/s over a 2 m SFP28 DAC"}
       - {name: amt, type: virtual, parent: nic0, mgmt_only: true, address: 192.168.0.9/24,
          description: "Intel AMT: the management engine answers on nic0's hardware address (ports 623 and 16992 open on 2026-11-20)"}
+  # Left the cluster doku-lab on 2026-12-30 (#1100, #1115) and powered off: the same machine is to be reinstalled as
+  # pve-rack (#1104, #1108). The device stays with what was observed (serial, hardware, cables). `cluster: null` takes
+  # it out of its cluster (scripts/netbox-sync.py; the package writes a cluster only when one is named); no `facts`
+  # while it is off. Its lifecycle states beyond `offline` are #1103's.
   - name: pve-infra
     type: beelink-mini-s
     role: hypervisor
     platform: proxmox-ve-9
-    cluster: doku-lab
-    facts: 192.168.0.12
-    description: "Intel Celeron N5095A, 16 GB RAM, 256 GB SATA SSD"
+    cluster: null
+    status: offline
+    description: "Intel Celeron N5095A, 16 GB RAM, 256 GB SATA SSD. Off since 2026-12-30, out of doku-lab, awaiting reinstallation"
     ports:
       - {name: vmbr0, type: bridge, members: [nic0], address: 192.168.0.12/24, primary: true}
   - name: pve-lab
@@ -493,7 +497,7 @@ config_contexts:
         opentofu_root: terraform/stacks/k3s
         ansible_group: k3s_cluster
         vmid_range: [310, 349]
-        proxmox_hosts: [pve-core, pve-infra, pve-lab, pve-compute]
+        proxmox_hosts: [pve-core, pve-lab, pve-compute]
         minimum: {cores: 2, memory_mb: 4096, disk_gb: 32}
   - name: role-storage
     description: "Provisioning rules of storage VMs (terraform/stacks/storage)"
@@ -513,7 +517,7 @@ config_contexts:
         opentofu_root: terraform/stacks/postgresql
         ansible_group: postgresql
         vmid_range: [360, 369]
-        proxmox_hosts: [pve-core, pve-infra, pve-lab, pve-compute]
+        proxmox_hosts: [pve-core, pve-lab, pve-compute]
         minimum: {cores: 2, memory_mb: 2048, disk_gb: 10}
   - name: role-dns
     description: "Provisioning rules of DNS VMs (terraform/stacks/dns)"
@@ -523,7 +527,7 @@ config_contexts:
         opentofu_root: terraform/stacks/dns
         ansible_group: dns
         vmid_range: [370, 371]
-        proxmox_hosts: [pve-core, pve-infra, pve-lab, pve-compute]
+        proxmox_hosts: [pve-core, pve-lab, pve-compute]
         minimum: {cores: 1, memory_mb: 1024, disk_gb: 10}
   - name: role-edge
     description: "Provisioning rules of the edge proxy containers (terraform/stacks/edge)"
@@ -573,7 +577,7 @@ config_contexts:
         opentofu_root: terraform/stacks/phase
         ansible_group: phase
         vmid_range: [308, 308]
-        proxmox_hosts: [pve-management, pve-core, pve-infra, pve-lab, pve-compute]
+        proxmox_hosts: [pve-management, pve-core, pve-lab, pve-compute]
         minimum: {cores: 2, memory_mb: 3072, disk_gb: 16}
   - name: role-vault
     description: "Provisioning rules of the password manager's container (terraform/stacks/vaultwarden)"
@@ -583,7 +587,7 @@ config_contexts:
         opentofu_root: terraform/stacks/vaultwarden
         ansible_group: vaultwarden
         vmid_range: [309, 309]
-        proxmox_hosts: [pve-management, pve-core, pve-infra, pve-lab, pve-compute]
+        proxmox_hosts: [pve-management, pve-core, pve-lab, pve-compute]
         minimum: {cores: 1, memory_mb: 512, disk_gb: 6}
   - name: role-identity
     description: "Provisioning rules of the VM of single sign-on (terraform/stacks/authentik)"
@@ -593,7 +597,7 @@ config_contexts:
         opentofu_root: terraform/stacks/authentik
         ansible_group: authentik
         vmid_range: [354, 354]
-        proxmox_hosts: [pve-management, pve-core, pve-infra, pve-lab, pve-compute]
+        proxmox_hosts: [pve-management, pve-core, pve-lab, pve-compute]
         minimum: {cores: 2, memory_mb: 3072, disk_gb: 16}
   - name: role-observability
     description: "Provisioning rules of the observability VM (terraform/stacks/observability)"
