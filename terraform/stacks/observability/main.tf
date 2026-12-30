@@ -7,16 +7,16 @@ provider "proxmox" {
   insecure = false
 }
 
-# This root's own copy of the cloud image: two roots never own the same file on a node.
-resource "proxmox_download_file" "debian" {
-  node_name          = var.vm.node
-  datastore_id       = var.image_datastore
-  content_type       = "import"
-  url                = var.image.url
-  file_name          = "observability-${basename(var.image.url)}"
-  checksum           = var.image.sha512
-  checksum_algorithm = "sha512"
-  overwrite          = false
+# The cloud image comes from the shared media storage (terraform/stacks/pve-media owns the file there). This root's
+# former copy on the VM's first node is only forgotten (#1101): the VM moved to another node, a copy keyed to the VM's
+# node would be replaced, and the automation's token may not delete files (Datastore.Allocate is not in its role, on
+# purpose). The disk ignores the image once the VM exists, so the switch plans no change of the guest; the file stays
+# on its node without an owner (`make media-audit`, guides/proxmox-installation-media.md).
+removed {
+  from = proxmox_download_file.debian
+  lifecycle {
+    destroy = false
+  }
 }
 
 # doku-tofu-modules since v1.3.0 (WP #353). headless-vm: the VM holds the measurement and log history, so it gains the
@@ -38,7 +38,7 @@ module "observability" {
     memory         = var.vm.memory
     disk_gb        = var.vm.os_disk_gb
   }
-  image_id         = proxmox_download_file.debian.id
+  image_id         = "${var.media_datastore}:import/${basename(var.image.url)}"
   ssh_public_key   = trimspace(coalesce(var.ssh_public_key, file("${path.module}/../../../keys/mgmt-control-01.pub")))
   username         = var.admin_username
   tags             = ["observability"]

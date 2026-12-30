@@ -2148,7 +2148,7 @@ def capacity():
     assert result["total"]["guests"] == 25 and [g["vmid"] for g in result["unlisted_guests"]] == [950]
     assert abs(result["first_backup_gib"]["low"] - containers) < 0.2 and abs(result["first_backup_gib"]["high"] - containers - vms) < 0.5
     assert abs(result["total"]["allocated"] - sum(g["gib"] + g.get("data_gib", 0) for g in guests)) < 0.5, "second disks counted"
-    assert sum(n["guests"] for n in result["nodes"].values()) == 25 and set(result["nodes"]) == {"pve-management", "pve-core", "pve-infra", "pve-compute", "pve-lab"}
+    assert sum(n["guests"] for n in result["nodes"].values()) == 25 and set(result["nodes"]) == {"pve-management", "pve-core", "pve-compute", "pve-lab"}, "pve-infra emptied (#1101)"
     assert result["allocation_from_maxdisk_only"] == [] and len(result["use_unknown"]) == sum(g["kind"] == "qemu" for g in guests)
     # Without the configuration: maxdisk (the boot disk), and the guests named.
     boot_only = module.estimate(resources, JOBS, 500)

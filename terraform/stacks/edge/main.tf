@@ -7,23 +7,16 @@ provider "proxmox" {
   insecure = false
 }
 
-locals {
-  nodes = toset([for c in values(var.containers) : c.node])
-}
-
-# One copy of the template per node, under this root's own name: the media root holds the plain file name on
-# pve-infra, and two roots never own the same object.
-resource "proxmox_download_file" "template" {
-  for_each = local.nodes
-
-  node_name          = each.key
-  datastore_id       = var.image_datastore
-  content_type       = "vztmpl"
-  url                = var.template.url
-  file_name          = "edge-${basename(var.template.url)}"
-  checksum           = var.template.sha512
-  checksum_algorithm = "sha512"
-  overwrite          = false
+# The template comes from the shared media storage (terraform/stacks/pve-media owns the file there). The root's former
+# copies, one per node, are only forgotten (#1101): infra-edge-01 moved to another node, a copy keyed to a container's
+# node would be replaced, and the automation's token may not delete files (Datastore.Allocate is not in its role, on
+# purpose). The containers ignore their template once they exist, so the switch plans no change of a container; the
+# files stay on their nodes without an owner (`make media-audit`, guides/proxmox-installation-media.md).
+removed {
+  from = proxmox_download_file.template
+  lifecycle {
+    destroy = false
+  }
 }
 
 # doku-tofu-modules since v1.3.0 (WP #354). lxc-container, the strict variant: like before, it ignores only started and the
@@ -48,7 +41,7 @@ module "edge" {
     swap           = each.value.swap
     disk_gb        = each.value.disk_gb
   }
-  template_file_id = proxmox_download_file.template[each.value.node].id
+  template_file_id = "${var.media_datastore}:vztmpl/${basename(var.template.url)}"
   ssh_public_key   = trimspace(coalesce(var.ssh_public_key, file("${path.module}/../../../keys/mgmt-control-01.pub")))
   tags             = ["edge"]
   description      = "${each.key}: edge proxy for the names outside k3s (homelab-iac terraform/stacks/edge, ADR-020). Rebuildable from Git; holds no data."

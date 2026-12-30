@@ -19,8 +19,8 @@ variable "profile" {
     disk_gb = number
   })
   validation {
-    condition     = var.profile.node == "pve-infra"
-    error_message = "Home Assistant runs on pve-infra (TASK-040; moved from pve-management on 2026-12-14, WP #594)."
+    condition     = var.profile.node == "pve-core"
+    error_message = "Home Assistant runs on pve-core (TASK-040; moved from pve-infra on 2026-12-30, #1100; from pve-management to pve-infra on 2026-12-14, WP #594)."
   }
   validation {
     condition     = var.profile.vm_id >= 390 && var.profile.vm_id <= 399 && can(regex("^192\\.168\\.0\\.9[1-9]/24$", var.profile.ipv4))
@@ -52,9 +52,13 @@ variable "media_datastore" {
 }
 
 variable "disk_datastore" {
-  description = "NVMe-backed thin pool of the node."
+  description = "Thin pool of the node that holds the system and the UEFI variables disks: core-vms on pve-core. A wrong value moves the disks: match the live one."
   type        = string
-  default     = "local-lvm"
+  default     = "core-vms"
+  validation {
+    condition     = var.disk_datastore == "core-vms"
+    error_message = "On pve-core the guests' disks are on core-vms (guides/proxmox-hosts.md, which storage a new guest uses)."
+  }
 }
 
 variable "bridge" {

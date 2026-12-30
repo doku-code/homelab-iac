@@ -1,18 +1,11 @@
 mock_provider "proxmox" {}
 
-override_resource {
-  target = proxmox_download_file.template
-  values = {
-    id = "local:vztmpl/edge-debian-13-standard_13.6-1_amd64.tar.zst"
-  }
-}
-
 variables {
   proxmox_endpoint = "https://pve-management.invalid:8006/"
   ssh_public_key   = null
   containers = {
-    infra-edge-01 = { node = "pve-infra", vm_id = 372, ipv4 = "192.168.0.72/24", cores = 2, memory = 512, swap = 256, disk_gb = 4 }
-    infra-edge-02 = { node = "pve-core", vm_id = 373, ipv4 = "192.168.0.73/24", cores = 2, memory = 512, swap = 256, disk_gb = 4 }
+    infra-edge-01 = { node = "pve-compute", vm_id = 372, ipv4 = "192.168.0.72/24", cores = 2, memory = 512, swap = 256, disk_gb = 4, disk_datastore = "lab-vms" }
+    infra-edge-02 = { node = "pve-core", vm_id = 373, ipv4 = "192.168.0.73/24", cores = 2, memory = 512, swap = 256, disk_gb = 4, disk_datastore = "core-vms" }
   }
   template = {
     url    = "http://download.proxmox.com/images/system/debian-13-standard_13.6-1_amd64.tar.zst"
@@ -25,14 +18,14 @@ run "a_pair_on_two_nodes" {
   assert {
     condition = (
       length(module.edge) == 2 &&
-      length(proxmox_download_file.template) == 2 &&
       alltrue([for m in module.edge : m.container.unprivileged && m.container.start_on_boot && m.container.features[0].nesting && !m.container.network_interface[0].firewall]) &&
-      module.edge["infra-edge-01"].container.node_name == "pve-infra" &&
+      module.edge["infra-edge-01"].container.node_name == "pve-compute" &&
+      module.edge["infra-edge-01"].container.disk[0].datastore_id == "lab-vms" &&
       module.edge["infra-edge-02"].container.node_name == "pve-core" &&
       module.edge["infra-edge-02"].container.initialization[0].ip_config[0].ipv4[0].address == "192.168.0.73/24" &&
-      proxmox_download_file.template["pve-core"].file_name == "edge-debian-13-standard_13.6-1_amd64.tar.zst"
+      alltrue([for m in module.edge : m.container.operating_system[0].template_file_id == "media:vztmpl/debian-13-standard_13.6-1_amd64.tar.zst"])
     )
-    error_message = "Two unprivileged containers on two nodes, without the Proxmox firewall bridge, each from this root's own copy of the template."
+    error_message = "Two unprivileged containers on two nodes, without the Proxmox firewall bridge, the template from the shared media storage."
   }
   assert {
     condition = (
@@ -50,8 +43,8 @@ run "rejects_two_containers_on_one_node" {
   command = plan
   variables {
     containers = {
-      infra-edge-01 = { node = "pve-infra", vm_id = 372, ipv4 = "192.168.0.72/24", cores = 2, memory = 512, swap = 256, disk_gb = 4 }
-      infra-edge-02 = { node = "pve-infra", vm_id = 373, ipv4 = "192.168.0.73/24", cores = 2, memory = 512, swap = 256, disk_gb = 4 }
+      infra-edge-01 = { node = "pve-lab", vm_id = 372, ipv4 = "192.168.0.72/24", cores = 2, memory = 512, swap = 256, disk_gb = 4 }
+      infra-edge-02 = { node = "pve-lab", vm_id = 373, ipv4 = "192.168.0.73/24", cores = 2, memory = 512, swap = 256, disk_gb = 4 }
     }
   }
   expect_failures = [var.containers]
@@ -62,7 +55,7 @@ run "rejects_the_cluster_address_and_foreign_names" {
   variables {
     service_address = "192.168.0.45"
     containers = {
-      proxy = { node = "pve-infra", vm_id = 372, ipv4 = "192.168.0.72/24", cores = 2, memory = 512, swap = 256, disk_gb = 4 }
+      proxy = { node = "pve-lab", vm_id = 372, ipv4 = "192.168.0.72/24", cores = 2, memory = 512, swap = 256, disk_gb = 4 }
     }
   }
   expect_failures = [var.service_address, var.containers]
@@ -80,7 +73,7 @@ run "a_container_names_its_own_disk_datastore" {
   command = plan
   variables {
     containers = {
-      infra-edge-01 = { node = "pve-infra", vm_id = 372, ipv4 = "192.168.0.72/24", cores = 2, memory = 512, swap = 256, disk_gb = 4 }
+      infra-edge-01 = { node = "pve-lab", vm_id = 372, ipv4 = "192.168.0.72/24", cores = 2, memory = 512, swap = 256, disk_gb = 4 }
       infra-edge-02 = { node = "pve-core", vm_id = 373, ipv4 = "192.168.0.73/24", cores = 2, memory = 512, swap = 256, disk_gb = 4, disk_datastore = "core-vms" }
     }
   }
@@ -97,11 +90,36 @@ run "rejects_lab_vms_outside_pve_compute" {
   command = plan
   variables {
     containers = {
-      infra-edge-01 = { node = "pve-infra", vm_id = 372, ipv4 = "192.168.0.72/24", cores = 2, memory = 512, swap = 256, disk_gb = 4, disk_datastore = "lab-vms" }
-      infra-edge-02 = { node = "pve-core", vm_id = 373, ipv4 = "192.168.0.73/24", cores = 2, memory = 512, swap = 256, disk_gb = 4 }
+      infra-edge-01 = { node = "pve-lab", vm_id = 372, ipv4 = "192.168.0.72/24", cores = 2, memory = 512, swap = 256, disk_gb = 4, disk_datastore = "lab-vms" }
+      infra-edge-02 = { node = "pve-core", vm_id = 373, ipv4 = "192.168.0.73/24", cores = 2, memory = 512, swap = 256, disk_gb = 4, disk_datastore = "core-vms" }
     }
   }
   expect_failures = [var.containers]
+}
+
+# #1101: on pve-compute and pve-core a container names its node's guest pool (a wrong one replaces it), and pve-infra,
+# which leaves the cluster (#1100), is no node any more.
+run "rejects_a_node_without_its_guest_pool" {
+  command = plan
+  variables {
+    containers = {
+      infra-edge-01 = { node = "pve-compute", vm_id = 372, ipv4 = "192.168.0.72/24", cores = 2, memory = 512, swap = 256, disk_gb = 4 }
+      infra-edge-02 = { node = "pve-core", vm_id = 373, ipv4 = "192.168.0.73/24", cores = 2, memory = 512, swap = 256, disk_gb = 4, disk_datastore = "core-vms" }
+    }
+  }
+  expect_failures = [var.containers]
+}
+
+run "rejects_pve_infra_and_a_node_local_template_source" {
+  command = plan
+  variables {
+    media_datastore = "local"
+    containers = {
+      infra-edge-01 = { node = "pve-infra", vm_id = 372, ipv4 = "192.168.0.72/24", cores = 2, memory = 512, swap = 256, disk_gb = 4 }
+      infra-edge-02 = { node = "pve-core", vm_id = 373, ipv4 = "192.168.0.73/24", cores = 2, memory = 512, swap = 256, disk_gb = 4, disk_datastore = "core-vms" }
+    }
+  }
+  expect_failures = [var.containers, var.media_datastore]
 }
 
 run "module_renders_the_former_resource" {
@@ -118,7 +136,7 @@ run "module_renders_the_former_resource" {
       module.edge["infra-edge-01"].container.initialization[0].hostname == "infra-edge-01" &&
       module.edge["infra-edge-01"].container.initialization[0].ip_config[0].ipv4[0].gateway == "192.168.0.1" &&
       startswith(module.edge["infra-edge-01"].container.initialization[0].user_account[0].keys[0], "ssh-ed25519 ") &&
-      module.edge["infra-edge-01"].container.operating_system[0].template_file_id == "local:vztmpl/edge-debian-13-standard_13.6-1_amd64.tar.zst" &&
+      module.edge["infra-edge-01"].container.operating_system[0].template_file_id == "media:vztmpl/debian-13-standard_13.6-1_amd64.tar.zst" &&
       module.edge["infra-edge-01"].container.operating_system[0].type == "debian"
     )
     error_message = "The module call must render every argument the former inline edge container set (no plan change on the move)."

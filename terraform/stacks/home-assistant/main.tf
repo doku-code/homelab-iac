@@ -1,4 +1,4 @@
-# Home Assistant OS (TASK-040): the home automation hub, one VM on pve-infra. Outside k3s on purpose: lights
+# Home Assistant OS (TASK-040): the home automation hub, one VM on pve-core. Outside k3s on purpose: lights
 # and Apple Home must keep working while the application platform is under maintenance, so nothing here needs
 # the cluster, the shared PostgreSQL, Argo CD or the secret store at run time.
 #
@@ -14,7 +14,7 @@ provider "proxmox" {
 
 # The image's storage must be usable on the VM's node when the VM is created (TASK-067): no fallback to node-local
 # storage. The check reads the node's storage list (Datastore.Audit on /storage/media). The image matters only for the
-# creation: once the VM exists (its disk is on local-lvm), a plan goes ahead whatever the state of media, so a change
+# creation: once the VM exists (its disks are on the node's own pool), a plan goes ahead whatever the state of media, so a change
 # to the running hub can be planned during a NAS outage.
 module "media" {
   source        = "../../modules/media-datastore"

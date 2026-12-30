@@ -7,9 +7,14 @@ variable "proxmox_endpoint" {
   }
 }
 
-variable "image_datastore" {
-  type    = string
-  default = "local"
+variable "media_datastore" {
+  description = "The shared installation media storage the template is read from when a container is created (terraform/stacks/pve-media)."
+  type        = string
+  default     = "media"
+  validation {
+    condition     = !contains(["local", "local-lvm", "lab-vms", "core-vms", "mgmt-vms"], var.media_datastore)
+    error_message = "The template comes from the shared media storage, never from a node-local one."
+  }
 }
 
 variable "disk_datastore" {
@@ -59,7 +64,8 @@ variable "containers" {
     swap    = number
     disk_gb = number
     # Storage of this container's root filesystem when it is not var.disk_datastore: since the boot disk change of
-    # 2026-12-06 pve-core keeps its guests on core-vms and pve-compute on lab-vms; other nodes keep local-lvm.
+    # 2026-12-06 pve-core keeps its guests on core-vms and pve-compute on lab-vms (both required below); other nodes
+    # keep local-lvm.
     # The provider replaces a container whose root filesystem datastore changes: match the live value.
     disk_datastore = optional(string)
   }))
@@ -72,8 +78,8 @@ variable "containers" {
     error_message = "Edge containers use VMIDs 372-379 and static 192.168.0.72-79/24."
   }
   validation {
-    condition     = alltrue([for c in values(var.containers) : contains(["pve-core", "pve-infra", "pve-compute", "pve-lab", "pve-management"], c.node)])
-    error_message = "Nodes of doku-lab only."
+    condition     = alltrue([for c in values(var.containers) : contains(["pve-core", "pve-compute", "pve-lab", "pve-management"], c.node)])
+    error_message = "Nodes of doku-lab only (pve-infra leaves the cluster, #1100)."
   }
   validation {
     condition = (
@@ -90,6 +96,10 @@ variable "containers" {
   validation {
     condition     = alltrue([for c in values(var.containers) : (c.disk_datastore != "lab-vms" || c.node == "pve-compute") && (c.disk_datastore != "core-vms" || c.node == "pve-core")])
     error_message = "lab-vms exists on pve-compute only, core-vms on pve-core only."
+  }
+  validation {
+    condition     = alltrue([for c in values(var.containers) : (c.node != "pve-compute" || c.disk_datastore == "lab-vms") && (c.node != "pve-core" || c.disk_datastore == "core-vms")])
+    error_message = "A container on pve-compute names disk_datastore = \"lab-vms\", one on pve-core \"core-vms\": their guests are there, and a wrong value replaces the container."
   }
 }
 

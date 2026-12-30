@@ -27,8 +27,8 @@ variable "vm" {
     error_message = "Observability is VM 355 at 192.168.0.55/24; the edge proxy, the cluster's Services and the PostgreSQL servers point at or admit that address."
   }
   validation {
-    condition     = contains(["pve-management", "pve-core", "pve-infra", "pve-compute", "pve-lab"], var.vm.node)
-    error_message = "Nodes of doku-lab only."
+    condition     = contains(["pve-management", "pve-core", "pve-compute", "pve-lab"], var.vm.node)
+    error_message = "Nodes of doku-lab only (pve-infra leaves the cluster, #1100)."
   }
   validation {
     condition     = var.vm.cores >= 2 && var.vm.memory >= 4096 && var.vm.os_disk_gb >= 40
@@ -36,9 +36,14 @@ variable "vm" {
   }
 }
 
-variable "image_datastore" {
-  type    = string
-  default = "local"
+variable "media_datastore" {
+  description = "The shared installation media storage the image is read from when the VM is created (terraform/stacks/pve-media)."
+  type        = string
+  default     = "media"
+  validation {
+    condition     = !contains(["local", "local-lvm", "lab-vms", "core-vms", "mgmt-vms"], var.media_datastore)
+    error_message = "The image comes from the shared media storage, never from a node-local one."
+  }
 }
 
 variable "disk_datastore" {
