@@ -14,7 +14,7 @@ dateCreated: '2026-11-25T00:00:00.000Z'
 
 # homelab-iac
 
-> **ID:** GUIDE-home · **Type:** guide · **Status:** current · **Updated:** 2026-12-07 · **Source:** Homelab/homelab-iac · commit [8274cf57e45e](https://git.doku-lab.net/Homelab/homelab-iac/src/commit/8274cf57e45e933b2b2c3ebf6604650d25550dd4/docs/home.md) · `docs/home.md` · [on main](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/docs/home.md)
+> **ID:** GUIDE-home · **Type:** guide · **Status:** current · **Updated:** 2026-12-07 · **Source:** Homelab/homelab-iac · commit [bacfba4ae89c](https://git.doku-lab.net/Homelab/homelab-iac/src/commit/bacfba4ae89cd2a957e22adb820313980b623cdb/docs/home.md) · `docs/home.md` · [on main](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/docs/home.md)
 >
 > **Related:** [homelab-iac — project vision and overview](/docs/project-overview) · [Target homelab platform architecture](/docs/architecture/platform) · [Current handoff and next steps](/docs/handoff)
 
@@ -61,8 +61,10 @@ flowchart TB
   subgraph pve_compute["pve-compute · 192.168.0.14"]
     deploy_runner_01["deploy-runner-01<br/>Deployment runner"]
     ci_runner_01["ci-runner-01<br/>CI runner"]
+    ts_router_02["ts-router-02<br/>Tailscale router"]
     storage_01["storage-01<br/>Storage"]
     pg_03["pg-03<br/>PostgreSQL"]
+    infra_edge_01["infra-edge-01<br/>Edge proxy"]
   end
   subgraph pve_core["pve-core · 192.168.0.11"]
     ts_router_01["ts-router-01<br/>Tailscale router"]
@@ -70,17 +72,15 @@ flowchart TB
     pg_01["pg-01<br/>PostgreSQL"]
     dns_01["dns-01<br/>DNS"]
     infra_edge_02["infra-edge-02<br/>Edge proxy"]
-  end
-  subgraph pve_infra["pve-infra · 192.168.0.12"]
-    ts_router_02["ts-router-02<br/>Tailscale router"]
-    infra_observability_01["infra-observability-01<br/>Observability"]
-    infra_edge_01["infra-edge-01<br/>Edge proxy"]
     jellyfin["jellyfin<br/>Media"]
     seerr["seerr<br/>Media"]
     radarr["radarr<br/>Media"]
     sonarr["sonarr<br/>Media"]
     prowlarr["prowlarr<br/>Media"]
     home_assistant_01["home-assistant-01<br/>Home automation"]
+  end
+  subgraph pve_infra["pve-infra · 192.168.0.12"]
+    pve_infra_empty["no guest of the platform"]
   end
   subgraph pve_lab["pve-lab · 192.168.0.16"]
     k3s_server_03["k3s-server-03<br/>k3s server"]
@@ -93,6 +93,7 @@ flowchart TB
     mgmt_secrets_01["mgmt-secrets-01<br/>Secret store"]
     mgmt_vault_01["mgmt-vault-01<br/>Password manager"]
     k3s_server_01["k3s-server-01<br/>k3s server"]
+    infra_observability_01["infra-observability-01<br/>Observability"]
   end
   switch["switch · 192.168.0.3<br/>Switch"]
   subgraph truenas["truenas · 192.168.0.13"]

@@ -10,13 +10,13 @@ tags:
 - hardware
 - network
 editor: markdown
-date: '2026-12-15T00:00:00.000Z'
+date: '2026-12-30T00:00:00.000Z'
 dateCreated: '2026-11-21T00:00:00.000Z'
 ---
 
 # Infrastructure inventory
 
-> **ID:** DOC-infrastructure-inventory · **Type:** reference · **Status:** current · **Updated:** 2026-12-15 · **Source:** Homelab/homelab-iac · commit [8274cf57e45e](https://git.doku-lab.net/Homelab/homelab-iac/src/commit/8274cf57e45e933b2b2c3ebf6604650d25550dd4/docs/reference/infrastructure-inventory.md) · `docs/reference/infrastructure-inventory.md` · [on main](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/docs/reference/infrastructure-inventory.md)
+> **ID:** DOC-infrastructure-inventory · **Type:** reference · **Status:** current · **Updated:** 2026-12-30 · **Source:** Homelab/homelab-iac · commit [bacfba4ae89c](https://git.doku-lab.net/Homelab/homelab-iac/src/commit/bacfba4ae89cd2a957e22adb820313980b623cdb/docs/reference/infrastructure-inventory.md) · `docs/reference/infrastructure-inventory.md` · [on main](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/docs/reference/infrastructure-inventory.md)
 >
 > **Related:** [Target homelab platform architecture](/docs/architecture/platform) · [M013 — NetBox inventory and IPAM](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/milestones/M013-netbox-inventory-and-ipam.md) · [TASK-030 — NetBox as the full inventory: real hardware, ports, cables, guests and diagram plugins](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/tasks/TASK-030-netbox-as-the-full-inventory-real-hardware-ports-cables-gues.md) · [ADR-016: NetBox is the inventory and IPAM source of truth, populated from Git and read-only discovery](/docs/decisions/adr-016-netbox-is-the-inventory-and-ipam-source-of-truth-populated-f)
 
@@ -130,7 +130,7 @@ missing from the list of a node that is up is still reported as gone (`Not on Pr
 | deploy-runner-01 | 302 | pve-compute | Deployment runner | Debian 13 | 6 | 4 GB | 24 GB | 192.168.0.32/24 | Active | terraform/stacks/deploy-runner |
 | ci-runner-01 | 303 | pve-compute | CI runner | Debian 13 | 4 | 6 GB | 48 GB | 192.168.0.33/24 | Active | terraform/stacks/ci-runner |
 | ts-router-01 | 306 | pve-core | Tailscale router | Debian 13 | 1 | 0.5 GB | 8 GB | 192.168.0.36/24 | Active | Tailscale subnet router for the LAN (ansible/playbooks/configure-tailscale-routers.yml); container moved from the old host on 2026-11-21, not defined by a root yet |
-| ts-router-02 | 307 | pve-infra | Tailscale router | Debian 13 | 1 | 0.5 GB | 8 GB | 192.168.0.37/24 | Active | Tailscale subnet router for the LAN (ansible/playbooks/configure-tailscale-routers.yml); container moved from the old host on 2026-11-21, not defined by a root yet |
+| ts-router-02 | 307 | pve-compute | Tailscale router | Debian 13 | 1 | 0.5 GB | 8 GB | 192.168.0.37/24 | Active | Tailscale subnet router for the LAN (ansible/playbooks/configure-tailscale-routers.yml); container moved from the old host on 2026-11-21, not defined by a root yet |
 | mgmt-secrets-01 | 308 | pve-management | Secret store | Debian 13 | 2 | 4 GB | 20 GB | 192.168.0.38/24 | Active | terraform/stacks/phase |
 | mgmt-vault-01 | 309 | pve-management | Password manager | Debian 13 | 1 | 0.5 GB | 6 GB | 192.168.0.31/24 | Active | terraform/stacks/vaultwarden |
 | k3s-server-01 | 310 | pve-management | k3s server | Debian 13 | 6 | 8 GB | 64 GB | 192.168.0.40/24 | Active | terraform/stacks/k3s |
@@ -138,20 +138,20 @@ missing from the list of a node that is up is still reported as gone (`Not on Pr
 | k3s-server-03 | 312 | pve-lab | k3s server | Debian 13 | 4 | 6 GB | 64 GB | 192.168.0.42/24 | Active | terraform/stacks/k3s |
 | storage-01 | 350 | pve-compute | Storage | Debian 13 | 2 | 2 GB | 316 GB | 192.168.0.50/24 | Active | terraform/stacks/storage |
 | infra-identity-01 | 354 | pve-lab | Single sign-on | Debian 13 | 2 | 4 GB | 20 GB | 192.168.0.54/24 | Active | terraform/stacks/authentik |
-| infra-observability-01 | 355 | pve-infra | Observability | Debian 13 | 2 | 6 GB | 48 GB | 192.168.0.55/24 | Active (to verify) | terraform/stacks/observability |
+| infra-observability-01 | 355 | pve-management | Observability | Debian 13 | 2 | 6 GB | 48 GB | 192.168.0.55/24 | Active (to verify) | terraform/stacks/observability |
 | pg-01 | 361 | pve-core | PostgreSQL | Debian 13 | 2 | 4 GB | 56 GB | 192.168.0.61/24 | Active | terraform/stacks/postgresql |
 | pg-02 | 362 | pve-lab | PostgreSQL | Debian 13 | 2 | 4 GB | 56 GB | 192.168.0.62/24 | Active | terraform/stacks/postgresql |
 | pg-03 | 363 | pve-compute | PostgreSQL | Debian 13 | 2 | 4 GB | 56 GB | 192.168.0.63/24 | Active | terraform/stacks/postgresql |
 | dns-01 | 370 | pve-core | DNS | Debian 13 | 1 | 1 GB | 16 GB | 192.168.0.70/24 | Active | terraform/stacks/dns |
 | dns-02 | 371 | pve-lab | DNS | Debian 13 | 1 | 1 GB | 16 GB | 192.168.0.71/24 | Active | terraform/stacks/dns |
-| infra-edge-01 | 372 | pve-infra | Edge proxy | Debian 13 | 2 | 0.5 GB | 4 GB | 192.168.0.72/24 | Active (to verify) | terraform/stacks/edge |
+| infra-edge-01 | 372 | pve-compute | Edge proxy | Debian 13 | 2 | 0.5 GB | 4 GB | 192.168.0.72/24 | Active (to verify) | terraform/stacks/edge |
 | infra-edge-02 | 373 | pve-core | Edge proxy | Debian 13 | 2 | 0.5 GB | 4 GB | 192.168.0.73/24 | Active (to verify) | terraform/stacks/edge |
-| jellyfin | 381 | pve-infra | Media | Debian 13 | 4 | 3 GB | 32 GB | 192.168.0.81/24 | Active | terraform/stacks/media |
-| seerr | 382 | pve-infra | Media | Debian 13 | 2 | 2 GB | 12 GB | 192.168.0.82/24 | Active | terraform/stacks/media |
-| radarr | 383 | pve-infra | Media | Debian 13 | 2 | 1 GB | 8 GB | 192.168.0.83/24 | Active | terraform/stacks/media |
-| sonarr | 384 | pve-infra | Media | Debian 13 | 2 | 1 GB | 8 GB | 192.168.0.84/24 | Active | terraform/stacks/media |
-| prowlarr | 385 | pve-infra | Media | Debian 13 | 1 | 0.75 GB | 6 GB | 192.168.0.85/24 | Active | terraform/stacks/media |
-| home-assistant-01 | 390 | pve-infra | Home automation | Home Assistant OS | 2 | 4 GB | 64 GB | 192.168.0.91/24 | Active | terraform/stacks/home-assistant |
+| jellyfin | 381 | pve-core | Media | Debian 13 | 4 | 3 GB | 32 GB | 192.168.0.81/24 | Offline | terraform/stacks/media |
+| seerr | 382 | pve-core | Media | Debian 13 | 2 | 2 GB | 12 GB | 192.168.0.82/24 | Offline | terraform/stacks/media |
+| radarr | 383 | pve-core | Media | Debian 13 | 2 | 1 GB | 8 GB | 192.168.0.83/24 | Offline | terraform/stacks/media |
+| sonarr | 384 | pve-core | Media | Debian 13 | 2 | 1 GB | 8 GB | 192.168.0.84/24 | Offline | terraform/stacks/media |
+| prowlarr | 385 | pve-core | Media | Debian 13 | 1 | 0.75 GB | 6 GB | 192.168.0.85/24 | Offline | terraform/stacks/media |
+| home-assistant-01 | 390 | pve-core | Home automation | Home Assistant OS | 2 | 4 GB | 64 GB | 192.168.0.91/24 | Active | terraform/stacks/home-assistant |
 | lab-disp-01 | 901 | pve-lab | Disposable VM | Linux | 1 | 1 GB | 8 GB |  | Offline | Found on Proxmox node pve-lab (doku-lab); not defined in Git |
 
 5 desktop and template machines of this cluster are in NetBox and not listed here.

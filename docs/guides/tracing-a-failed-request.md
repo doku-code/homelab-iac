@@ -12,13 +12,13 @@ tags:
 - authentik
 - probes
 editor: markdown
-date: '2026-12-09T00:00:00.000Z'
+date: '2026-12-30T00:00:00.000Z'
 dateCreated: '2026-12-05T00:00:00.000Z'
 ---
 
 # Tracing a failed request
 
-> **ID:** GUIDE-tracing-a-failed-request · **Type:** guide · **Status:** current · **Updated:** 2026-12-09 · **Source:** Homelab/homelab-iac · commit [85f5fe7e85ff](https://git.doku-lab.net/Homelab/homelab-iac/src/commit/85f5fe7e85ffeb6e44b6d6d665c08895dd896cff/docs/guides/tracing-a-failed-request.md) · `docs/guides/tracing-a-failed-request.md` · [on main](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/docs/guides/tracing-a-failed-request.md)
+> **ID:** GUIDE-tracing-a-failed-request · **Type:** guide · **Status:** current · **Updated:** 2026-12-30 · **Source:** Homelab/homelab-iac · commit [c5a5a50824b0](https://git.doku-lab.net/Homelab/homelab-iac/src/commit/c5a5a50824b0d5cd563b405404968369d355c13c/docs/guides/tracing-a-failed-request.md) · `docs/guides/tracing-a-failed-request.md` · [on main](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/docs/guides/tracing-a-failed-request.md)
 >
 > **Related:** [TASK-103 — Request and authentication logs: access logs of Traefik and the edge pair with redaction, Authentik and outpost logs in Loki, an accessibility dashboard](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/tasks/TASK-103-request-and-authentication-logs-access-logs-of-traefik-and-t.md) · [TASK-104 — Automated accessibility verification: synthetic checks of every user-facing URL (DNS, TLS, expected response or login redirect) with alerts and an overview](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/tasks/TASK-104-automated-accessibility-verification-synthetic-checks-of-eve.md) · [ADR-017: Authentik is the single sign-on of the platform, declared in Git, never a bootstrap dependency](/docs/decisions/adr-017-authentik-is-the-single-sign-on-of-the-platform-declared-in) · [ADR-020: recovery-critical services on their own guests outside k3s, behind an edge proxy pair](/docs/decisions/adr-020-recovery-critical-services-run-on-their-own-guests-outside-k)
 
@@ -40,6 +40,7 @@ the LAN's DNS answers declares, in [`ansible/vars/dns.yml`](https://git.doku-lab
 | `machine:` paths | paths machines use on a name (APIs, registry, health, OpenID discovery) | `machine`: no redirect followed, 2xx, 401 or 403 from the application |
 | `retired` | still routed until its removal (Plane): not probed, not presented | none |
 | `not-operational` | routed but not in service yet or not running (PBS while it is installed, dropper) | none |
+| `parked` | routed, its backend stopped on purpose (`services/parked-hosts.yaml`; Jellyfin and Seerr since 2026-12-30, #1101): not presented as operational; its `machine:` paths stay declared for un-parking | the DNS probe only, no HTTP probe |
 
 A machine path (and any probed path) must be one the service answers an anonymous client **without recording a
 failed sign-in**: Home Assistant, for one, counts every anonymous request under `/api/` as a failed login (a warning,
