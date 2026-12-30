@@ -6,7 +6,7 @@ type: architecture
 status: current
 importance: 4
 created: 2026-12-04
-updated: 2026-12-23
+updated: 2026-12-30
 tags: [architecture, data-services, postgresql, garage, valkey, redis, rabbitmq, minio]
 component: data-services
 topics: [postgresql, s3, cache, broker, bundled-database, backup]
@@ -125,11 +125,11 @@ the cluster's PersistentVolumes). Each one stays until its own work package move
 
 The operator's decision of 2026-12-22 (#757): the installation and recovery media stay on `backup-pool/media`, an
 intentional, approved exception to "`backup-pool` holds backups only". It covers the Proxmox storage `media` (ISO images,
-LXC templates and disk images to import; NFS on the five nodes, quota 25 GiB,
+LXC templates and disk images to import; NFS on the four nodes, quota 25 GiB,
 [installation media](../guides/proxmox-installation-media.md)) and PBS's installer ISO on the VM's CD-ROM (PBS is
 itself a backup service on this pool). No migration to `tank` is planned (#751 is cancelled), and its 25 GiB are part
 of the capacity budget ([storage policy](backup-and-recovery.md#storage-policy)), not space to reclaim. The cost
-accepted with it: `media` is a `hard` NFS storage on all five nodes, so while `backup-pool` is away a request to it
+accepted with it: `media` is a `hard` NFS storage on all four nodes, so while `backup-pool` is away a request to it
 waits instead of failing. Installing or creating a guest from an image stalls; the storage status and content listings
 on every node can stall too (the web interface's storage views, `pvesm status`, whatever polls them); and a guest whose
 CD-ROM points at a file there may not start (today PBS's VM, whose installer ISO is still attached until its detachment

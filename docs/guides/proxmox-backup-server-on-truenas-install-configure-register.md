@@ -6,7 +6,7 @@ type: guide
 status: current
 importance: 4
 created: 2026-12-04
-updated: 2026-12-28
+updated: 2026-12-30
 tags: [guide, pbs, backup, truenas, proxmox, recovery]
 topics: [pbs, backup, restore-test, truenas-vm, recovery-bundle, monitoring, encryption, key-recovery, capacity]
 related: [TASK-066, TASK-065, TASK-067, TASK-058, ADR-024, ADR-004, ADR-012, ADR-017, ADR-020, REF-proxmox-backup-server-4-2-unattended-installation-proxmox-ba, GUIDE-adding-a-service, GUIDE-disposable-vm]
@@ -145,12 +145,12 @@ The lead copies it to the installation media dataset `backup-pool/media` (TASK-0
 `template/iso/`): `/mnt/backup-pool/media/template/iso/pbs-installer.iso` on the NAS, the VM's CD-ROM. The workstation
 has no SSH access to TrueNAS at all (no user there accepts its key), so both copies (steps 2 and 4) go through a Proxmox
 node's mount of that dataset, as root: `root@192.168.0.10:/mnt/pve/media/template/iso/pbs-installer.iso` (storage
-`media`, mounted on all five nodes; the export maps root to root, `services/truenas/storage.yaml`), the checksum read
+`media`, mounted on all four nodes; the export maps root to root, `services/truenas/storage.yaml`), the checksum read
 back there. The lead did exactly this for step 2 on 2026-12-05 and the checksums matched.
 
 **File mode.** `scp` creates a *new* file with the source's mode (`.local/pbs/` files are 0600), but over an existing
 file it keeps that file's mode, and step 4 leaves this very name at 0644: a re-installation that repeated step 2 as a
-plain copy would leave the prepared ISO (root's password hash) readable by everyone on an export five nodes mount.
+plain copy would leave the prepared ISO (root's password hash) readable by everyone on an export four nodes mount.
 Step 2 therefore removes our own installer file at that name first, sets 0600 right after the copy, and stops unless
 `stat` prints `600 0` (the export keeps root as root: owner uid 0). Lead, 2026-12-05 16:02Z: the prepared ISO is on the
 dataset at mode 600, owner 0, 1481310208 bytes. Whether TrueNAS's VM process (QEMU under libvirt) can open a root-only

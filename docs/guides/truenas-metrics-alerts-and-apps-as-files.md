@@ -6,7 +6,7 @@ type: guide
 status: current
 importance: 3
 created: 2026-11-27
-updated: 2026-12-24
+updated: 2026-12-30
 tags: [guide]
 related: [TASK-065]
 ---
@@ -210,7 +210,7 @@ back with the configuration:
 | Object | Kind | Size | Notes |
 |---|---|---|---|
 | `backup-pool/pbs-datastore` | zvol, reserved | 500 GiB | volblocksize 64K (PBS writes chunk files of up to 4 MiB into its own filesystem) |
-| `backup-pool/media` | dataset | quota 25 GiB (#743; 100 GiB before) | recordsize 1M; NFS to the five Proxmox hosts .10, .11, .12, .14, .16, root kept as root; the Proxmox storage `media` ([installation media guide](proxmox-installation-media.md)) |
+| `backup-pool/media` | dataset | quota 25 GiB (#743; 100 GiB before) | recordsize 1M; NFS to the four Proxmox hosts .10, .11, .14, .16 (.12 left with `pve-infra`, #1115), root kept as root; the Proxmox storage `media` ([installation media guide](proxmox-installation-media.md)) |
 | `backup-pool/backups` | dataset | none | parent of the durable backup copies ([storage policy](../architecture/backup-and-recovery.md)); each child carries its own quota |
 | `backup-pool/backups/garage` | dataset | quota 25 GiB | parent of Garage's replica `fast-pool-garage` (written by the replication `garage-to-backup-pool`, read-only, its newest copies held by the replication's guard; [Garage guide](garage.md#backup-and-recovery)); #743 |
 | `backup-pool/backups/forgejo` | dataset | quota 95 GiB (#792; 80 before, #743) | parent of Forgejo's three replicas and of `database-dump` (root 0700, the daily `pg_dump`, no share); declared by #761, not applied yet ([Forgejo backup](forgejo-backup.md)) |

@@ -147,6 +147,8 @@ def view_infrastructure_diagram(page):
     lines = ["```mermaid", "flowchart TB"]
     for device in devices:
         name, label = device["Device"], f"{device['Device']} · {device['Address'].split('/')[0]}"
+        if device.get("Status", "Active") != "Active":  # an offline host (pve-infra out of the cluster, #1115) says so
+            label += f" · {device['Status'].lower()}"
         if device["Role"] == "Hypervisor" or name in by_host:
             lines.append(f'  subgraph {node_id(name)}["{label}"]')
             for guest in by_host.get(name, []):
