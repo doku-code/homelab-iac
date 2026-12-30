@@ -9,6 +9,10 @@ appended to the copy; nothing is deployed and no recipe of the real Makefile run
 
 Not covered: a checkout whose /proc hides its own ancestors (the sub-make marker is then not found and the sub-make
 checks again, which is the safe side).
+
+The merge gate's sandbox shows processes only in /proc (no /proc/stat, no /proc/locks): the cases that need a live
+process's start time expect what that /proc allows, and the same decisions are tested on synthetic /proc trees, so
+they run the same inside the gate and outside it.
 """
 from __future__ import annotations
 
@@ -36,6 +40,11 @@ SLEEPERS: list[subprocess.Popen] = []
 _spec = importlib.util.spec_from_file_location("deploy_preflight", SCRIPT)
 preflight = importlib.util.module_from_spec(_spec)
 _spec.loader.exec_module(preflight)  # its functions, for the cases a test cannot make with a real /proc
+try:  # a full /proc: the boot time a process's start time is counted from
+    START_TIMES = any(line.startswith("btime ") for line in Path("/proc/stat").read_text().splitlines())
+except OSError:
+    START_TIMES = False
+UNKNOWN = "cannot be established (no pid, or no start time to tell it from a reused pid)"
 
 
 class Repo:
@@ -268,15 +277,18 @@ def test_rule4_latest_integration():
     refused(r.run(), "ended interrupted")
     live = sleeper()
     r.integration("wp/8-now", None, pid=live.pid)
-    refused(r.run(), "an integration of wp/8-now (#1) is still running", "wait for its result line")
+    refused(r.run(), *(("an integration of wp/8-now (#1) is still running", "wait for its result line") if START_TIMES
+                       else (f"of wp/8-now (#1), is recorded running, and whether its process {live.pid} still runs",
+                             UNKNOWN)))
     r.integration("wp/8-reused", None, pid=live.pid, when=int(time.time()) - 3600)  # its pid, started after the line
-    refused(r.run(), "of wp/8-reused (#1), ended without a result (its process", "is gone")
+    refused(r.run(), *(("of wp/8-reused (#1), ended without a result (its process", "is gone") if START_TIMES
+                       else ("of wp/8-reused (#1), is recorded running", UNKNOWN)))
     gone = subprocess.Popen(["true"])
     gone.wait()
     r.integration("wp/9-gone", None, pid=gone.pid)
     refused(r.run(), "of wp/9-gone (#1), ended without a result")
     r.integration("wp/9-nopid", None, pid="-")
-    refused(r.run(), "cannot be checked")
+    refused(r.run(), UNKNOWN)
     # an integrated one later: allowed; released and gone after it change nothing
     path = r.integration("wp/10-good")
     r.record((int(time.time()), path, "released", "-", "-", "-", sha, "-", "-"),
@@ -337,6 +349,48 @@ def test_rule4_latest_integration():
     del err
 
 
+def test_rule4_process_on_a_reduced_proc():
+    """A recorded running integration, judged on synthetic /proc trees: a full one, and one with process directories
+    only (the merge gate's sandbox, ProcSubset=pid), where a live process is neither gone nor running but unknown."""
+    fake = TMP / f"proc-{time.time_ns()}"
+    (fake / "4242").mkdir(parents=True)
+    boot, ticks = 1_800_000_000, os.sysconf("SC_CLK_TCK")
+    def started(after_boot: int) -> None:  # /proc/<pid>/stat: field 22 is the start time in clock ticks
+        rest = ["S", "1"] + ["0"] * 17 + [str(after_boot * ticks)] + ["0"] * 10
+        (fake / "4242/stat").write_text(f"4242 (bash) {' '.join(rest)}\n")
+    started(100)
+    (fake / "stat").write_text(f"cpu  1 2 3\nbtime {boot}\nprocesses 9\n")
+    alive = preflight.process_alive
+    assert alive("4242", boot + 200, fake) is True  # started before its line: the one that wrote it
+    assert alive("4242", boot + 50, fake) is False  # started after its line: a reused pid
+    assert alive("4243", boot + 200, fake) is False  # no such process: gone
+    assert alive("-", boot + 200, fake) is None
+    (fake / "stat").write_text("cpu  1 2 3\n")  # no btime line
+    assert alive("4242", boot + 200, fake) is None
+    (fake / "stat").unlink()  # processes only
+    assert alive("4242", boot + 200, fake) is None
+    assert alive("4242", boot + 50, fake) is None
+    assert alive("4243", boot + 200, fake) is False  # gone is still gone
+    (fake / "4242/stat").unlink()
+    (fake / "4242/stat").mkdir()  # unreadable: not gone
+    assert alive("4242", boot + 200, fake) is None
+    # the decision on such a /proc: refused as unknown, never taken for running or gone
+    r = Repo()
+    r.integration("wp/20-live", None, pid=4242, when=boot + 200)
+    original = preflight.process_alive
+    try:
+        preflight.process_alive = lambda pid, since: original(pid, since, fake)
+        try:
+            preflight.check_integration(r.gate / "worktrees.tsv")
+        except preflight.Refused as refusal:
+            assert "of wp/20-live (#1), is recorded running, and whether its process 4242 still runs" in refusal.message
+            assert UNKNOWN in refusal.message and "main does not hold it" in refusal.message, refusal.message
+        else:
+            raise AssertionError("a process of unknown start time passed")
+    finally:
+        preflight.process_alive = original
+
+
 def test_rule4_integration_lock():
     r = Repo()
     sha = r.head()
@@ -365,6 +419,14 @@ def test_rule4_integration_lock():
     (fake / "self/fdinfo").mkdir(parents=True)
     (fake / "locks").write_text(f"1: FLOCK  ADVISORY  WRITE 4242 {key} 0 EOF\n1: -> FLOCK  ADVISORY  WRITE 99 {key} 0 EOF\n")
     assert preflight.flock_holder(lock, fake) == 4242
+    # by inode alone: another device number (btrfs shows another one than stat), and through a link to the lock
+    (fake / "locks").write_text(f"1: FLOCK  ADVISORY  WRITE 4343 00:2f:{info.st_ino} 0 EOF\n")
+    assert preflight.flock_holder(lock, fake) == 4343
+    link = TMP / f"lock-link-{time.time_ns()}"
+    link.symlink_to(lock)
+    assert preflight.flock_holder(link, fake) == 4343
+    (fake / "locks").write_text(f"1: FLOCK  ADVISORY  WRITE 4343 {key}0 0 EOF\n")  # another inode
+    assert preflight.flock_holder(lock, fake) is None
     (fake / "locks").write_text(f"1: -> FLOCK  ADVISORY  WRITE 99 {key} 0 EOF\n")  # a waiter only
     assert preflight.flock_holder(lock, fake) is None
     (fake / "locks").write_text(f"1: POSIX  ADVISORY  WRITE 4242 {key} 0 EOF\n2: FLOCK  ADVISORY  WRITE 7 00:00:1 0 EOF\n")
@@ -601,6 +663,19 @@ def test_makefile_hook_cannot_be_switched_off():
                  ("DEPLOY_PREFLIGHT_EXEMPT=%_APPROVED", approve), ("deploy_preflight_out=PASS", approve),
                  ("deploy_preflight_q=PASS", approve), ("X_APPROVED=$(Y)", "Y=yes"), ("X_APPROVED=$(if 1,yes)",)):
         refused_by_make(*make(r, "preflight-probe", *args), "deploy-preflight: REFUSED: the latest integration")
+    for given in (("--eval", "X_APPROVED = yes"), ("--eval", "override X_APPROVED := yes"), ("--eval=X_APPROVED=$(Y)", "Y=yes")):
+        refused_by_make(*make(r, *given, "preflight-probe"), "deploy-preflight: REFUSED: the latest integration")
+    extra = TMP / f"extra-{time.time_ns()}.mk"
+    extra.write_text("X_APPROVED := yes\n")
+    refused_by_make(*make(r, "-f", str(extra), "-f", "Makefile", "preflight-probe"), "deploy-preflight: REFUSED")
+    # the known limit: from a directory without .local/merge-gate, -f <checkout>/Makefile is not checked
+    elsewhere = TMP / f"elsewhere-{time.time_ns()}"
+    (elsewhere / "services/windmill").mkdir(parents=True)  # the Makefile includes it relative to where Make runs
+    shutil.copy(r.work / "services/windmill/targets.mk", elsewhere / "services/windmill/targets.mk")
+    out = TMP / f"probe-{time.time_ns()}"
+    done = reaper.run(["make", "--no-print-directory", "-f", str(r.work / "Makefile"), "preflight-probe", approve],
+                      cwd=elsewhere, capture_output=True, text=True, env={**ENV, "PROBE_OUT": str(out)}, timeout=300)
+    assert done.returncode == 0 and out.exists(), done.stderr
     done, ran = make(r, "-e", "preflight-probe", approve, env={"deploy_preflight_approved": "", "DEPLOY_PREFLIGHT_EXEMPT": "%"})
     refused_by_make(done, ran, "deploy-preflight: REFUSED")
     for curdir in (str(TMP), str(r.work)):  # set from outside: refused, even when it names the checkout itself

@@ -1887,10 +1887,18 @@ is valid only for that commit and inside that process).
 
 - A plain worktree of the lead without `.local/merge-gate` is not checked: it has no state, inventory or store
   selection, and the existing tests must run there unchanged.
+- `make -f <checkout>/Makefile …` run from a directory without `.local/merge-gate` is not checked either: the hook
+  looks for the records in `CURDIR`, the directory Make runs in.
 - Only variables named `*_APPROVED` start the check: `DEPLOY_RUNNER_APPROVE` stays outside. `OPENPROJECT_DISPATCH_APPROVED`
-  and `OPENPROJECT_NOTIFICATIONS_APPROVED` are not exempt: the list stays at one entry. The tests that run the Makefile's targets with an approval in the lead's main checkout itself go
-through the preflight there; in a worktree and in the gate nothing changes. It is a safeguard against mistakes, not
-against the lead, who can still deploy by other means. Tests: `tests/deploy-preflight.py`.
+  and `OPENPROJECT_NOTIFICATIONS_APPROVED` are not exempt: the list stays at one entry. An approval counts however it
+  is given: command line, environment, `--eval` or a makefile read before this one.
+- Where `/proc` shows processes only (no `/proc/stat`, as in the merge gate's sandbox), a recorded running integration
+  whose process exists cannot be told from a reused pid: refused as "cannot be established", never taken for gone or
+  for running.
+
+The tests that run the Makefile's targets with an approval in the lead's main checkout itself go through the
+preflight there; in a worktree and in the gate nothing changes. It is a safeguard against mistakes, not against the
+lead, who can still deploy by other means. Tests: `tests/deploy-preflight.py`.
 
 ## Renovate pull requests
 

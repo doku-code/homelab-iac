@@ -214,21 +214,21 @@ def flock_holder(path: Path, proc: Path = Path("/proc")) -> int | None:
     """The process holding a flock on `path`, read from the kernel's list, never by taking the lock: a look never
     makes a starting integration fail."""
     try:
-        info = os.lstat(path)
+        inode = os.stat(path).st_ino  # through a link, too
     except FileNotFoundError:
         return None
     except OSError as error:
         raise Refused(f"the integration lock {path} cannot be examined ({error.strerror})") from None
-    want = (os.major(info.st_dev), os.minor(info.st_dev), info.st_ino)
     for line in lock_lines(proc):
         fields = line.split()
         if len(fields) < 6 or fields[1] != "FLOCK":  # "->" marks a waiter, not a holder
             continue
         try:
-            major, minor, inode = fields[5].split(":")
-            if (int(major, 16), int(minor, 16), int(inode)) == want:
+            # by inode alone: the device numbers /proc/locks shows differ from stat's on btrfs and other file
+            # systems; a lock on another file with the same inode can only refuse
+            if int(fields[5].rsplit(":", 1)[1]) == inode:
                 return int(fields[4])
-        except ValueError:
+        except (IndexError, ValueError):
             continue
     return None
 
@@ -240,17 +240,22 @@ def check_lock(lock: Path) -> None:
                       "yet. Wait for lead-integrate.sh's result line, then deploy")
 
 
-def process_alive(pid: str, since: int) -> bool | None:
-    """Is the recorded process still the one that wrote the line? None when it cannot be told."""
+def process_alive(pid: str, since: int, proc: Path = Path("/proc")) -> bool | None:
+    """Is the recorded process still the one that wrote the line? None when it cannot be told: no pid, or a /proc
+    that shows processes only (no /proc/stat with the boot time, as in the merge gate's sandbox), so a process that
+    exists cannot be told from another one that reused its pid."""
     if not pid.isdigit():
         return None
     try:
-        stat = Path(f"/proc/{pid}/stat").read_text()
-        btime = next(int(line.split()[1]) for line in Path("/proc/stat").read_text().splitlines()
-                     if line.startswith("btime "))
-    except FileNotFoundError:
+        stat = (proc / pid / "stat").read_text()
+    except (FileNotFoundError, ProcessLookupError):
         return False
-    except (OSError, StopIteration, ValueError):
+    except OSError:
+        return None
+    try:
+        btime = next(int(line.split()[1]) for line in (proc / "stat").read_text().splitlines()
+                     if line.startswith("btime "))
+    except (OSError, StopIteration, ValueError, IndexError):
         return None
     try:
         started = btime + int(stat.rsplit(")", 1)[1].split()[19]) / os.sysconf("SC_CLK_TCK")
@@ -328,8 +333,9 @@ def check_integration(records: Path) -> str:
         raise Refused(f"an integration of {shown} is still running (pid {clean_text(pid)}): main does not hold it yet; "
                       "wait for its result line, then deploy")
     if alive is None:
-        raise Refused(f"the latest integration, of {shown}, is recorded running and its process {clean_text(pid)} "
-                      "cannot be checked: main does not hold it; " + FIX_INTEGRATION)
+        raise Refused(f"the latest integration, of {shown}, is recorded running, and whether its process "
+                      f"{clean_text(pid)} still runs cannot be established (no pid, or no start time to tell it from "
+                      "a reused pid): main does not hold it; " + FIX_INTEGRATION)
     raise Refused(f"the latest integration, of {shown}, ended without a result (its process {clean_text(pid)} is "
                   f"gone): main does not hold {shown}; " + FIX_INTEGRATION)
 

@@ -24,8 +24,8 @@ KNOWN_ARGS := $(shell grep -o '[$$]([A-Z0-9_]*_ARGS)' $(firstword $(MAKEFILE_LIS
 $(foreach v,$(filter %_ARGS,$(.VARIABLES)),$(if $(or $(filter command%,$(origin $(v))),$(and $(filter environment%,$(origin $(v))),$(filter %_ANSIBLE_ARGS %_PLAN_ARGS,$(v)))),$(if $(filter $(v),$(KNOWN_ARGS)),,$(error $(v) is read by no target of this Makefile, so it would be ignored (a dry run that applies). Variables that are read: $(KNOWN_ARGS)))))
 
 # Deployment preflight (#1089, scripts/deploy-preflight.py; guide: engineering-orchestration.md, "Deploying after an
-# integration"): when a variable named *_APPROVED is yes, or holds a $ that could make it yes (command line or
-# environment), and this checkout holds the gate's records (.local/merge-gate: the lead's main checkout), the run stops
+# integration"): when a variable named *_APPROVED is yes, or holds a $ that could make it yes (command line,
+# environment, --eval or another -f makefile read before this one), and this checkout holds the gate's records (.local/merge-gate: the lead's main checkout), the run stops
 # here, before any recipe (plans and `make -n` included), unless HEAD is the integrated, gated and pushed main, or a
 # revision pinned on purpose (DEPLOY_REVISION, DEPLOY_REVIEWED_IN); DEPLOY_EXPECT names what it must contain.
 # Elsewhere (CI, the merge gate, a copy, a plain worktree) nothing happens. No switch turns it off: every name below is
@@ -36,7 +36,7 @@ $(foreach v,$(filter %_ARGS,$(.VARIABLES)),$(if $(or $(filter command%,$(origin 
 # Approval variables that deploy nothing, each with its reason (the preflight does not run when only these are yes):
 #   LEAD_CLEANUP_APPROVED  removes the lead's own worktrees, branches and caches; it must work after a failed integration
 override DEPLOY_PREFLIGHT_EXEMPT := LEAD_CLEANUP_APPROVED
-override deploy_preflight_approved := $(strip $(foreach v,$(filter-out $(DEPLOY_PREFLIGHT_EXEMPT),$(filter %_APPROVED,$(.VARIABLES))),$(if $(filter command% environment%,$(origin $(v))),$(if $(or $(filter yes,$(value $(v))),$(findstring $$,$(value $(v)))),$(v)))))
+override deploy_preflight_approved := $(strip $(foreach v,$(filter-out $(DEPLOY_PREFLIGHT_EXEMPT),$(filter %_APPROVED,$(.VARIABLES))),$(if $(filter-out default automatic,$(origin $(v))),$(if $(or $(filter yes,$(value $(v))),$(findstring $$,$(value $(v)))),$(v)))))
 ifneq ($(deploy_preflight_approved),)
 ifneq ($(origin CURDIR),file)
 $(error deploy-preflight: CURDIR was set from outside ($(origin CURDIR)), with $(deploy_preflight_approved): refused before any recipe)
