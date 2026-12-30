@@ -303,8 +303,14 @@ def test_profiles(work: Path):
         raise AssertionError("taken while held")
     except browser.Refused as error:
         assert error.code == browser.EX_TEMPFAIL and str(holder.pid) in str(error) and "browser_close" in str(error)
+    # Without /proc/locks (a sandbox that shows processes only, as the merge gate's) the open files name the same holder.
+    bare = work / "proc"
+    (bare / str(holder.pid)).mkdir(parents=True)
+    (bare / str(holder.pid) / "fdinfo").symlink_to(f"/proc/{holder.pid}/fdinfo")
+    assert browser.flock_holder(path / "lock", bare) == holder.pid
     holder.kill()
     holder.wait()
+    assert browser.flock_holder(path / "lock", bare) is None
     assert lock.free(), "free once the holder was killed"
     with browser.ProfileLock(path) as held:
         assert held.holder() == str(os.getpid()) and not browser.ProfileLock(path).free()

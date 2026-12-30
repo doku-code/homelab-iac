@@ -220,7 +220,23 @@ def remove_profile(name: str) -> None:
         remove_tree(path)
 
 
-def flock_holder(path: Path, locks: str = "/proc/locks") -> int | None:
+def lock_lines(proc: Path = Path("/proc")) -> list[str]:
+    """The kernel's list of held locks. A sandbox that shows processes only (systemd's ProcSubset=pid, as the merge
+    gate's) has no /proc/locks: there, the same lines from the open files of the processes this account can read."""
+    try:
+        return (proc / "locks").read_text().splitlines()
+    except FileNotFoundError:
+        pass
+    lines = []
+    for info in proc.glob("[0-9]*/fdinfo/*"):
+        try:
+            lines += [line.removeprefix("lock:") for line in info.read_text().splitlines() if line.startswith("lock:")]
+        except OSError:  # another account's, or closed meanwhile
+            continue
+    return lines
+
+
+def flock_holder(path: Path, proc: Path = Path("/proc")) -> int | None:
     """The process holding a flock on `path`, read from the kernel's list, never by taking the lock: a look never
     refuses someone else's start."""
     try:
@@ -228,7 +244,7 @@ def flock_holder(path: Path, locks: str = "/proc/locks") -> int | None:
     except FileNotFoundError:
         return None
     want = (os.major(info.st_dev), os.minor(info.st_dev), info.st_ino)
-    for line in Path(locks).read_text().splitlines():
+    for line in lock_lines(proc):
         fields = line.split()
         if len(fields) < 6 or fields[1] != "FLOCK":  # "->" marks a waiter, not a holder
             continue
