@@ -250,7 +250,7 @@ def the_playlist():
     assert "resourceVersion" in text and "status_code: [200, 404]" in text and "/api/playlists" not in text
     main = yaml.safe_load((ROLE / "tasks/main.yml").read_text())
     names = [t["name"] for t in main]
-    assert names[-1].startswith("Reconcile the rack display") and names.index("Wait until the five services answer") < len(names) - 1
+    assert names[-1].startswith("Reconcile the rack display") and names.index("Wait until the services answer, three of them through the gate") < len(names) - 1
     print("PASS: the playlist file has the stable uid, 30 s, six items naming the Rack Display uids; reconciled by the resource API after Grafana answers")
 
 
