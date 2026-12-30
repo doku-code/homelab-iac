@@ -270,13 +270,6 @@ def test_playbook_and_role():
     shared, own = defaults["agent_compute_system_tools"], defaults["agent_compute_mise_tools"]
     assert set(own) == {"claude", "codex"} and not set(own) & set(shared), "per account: only what signs in per account"
     assert v["agent_worker_mise_tools"] == {"claude": "latest"}, "the worker's runtimes are the host's shared tools"
-    admin = load("ansible/roles/admin_workstation/defaults/main.yml")
-    assert defaults["agent_compute_mise_signing_sha256"] == admin["admin_workstation_mise_signing_sha256"]
-    for tool, version in admin["admin_workstation_mise_tools"].items():
-        here = {**shared, **own}.get(tool)
-        floats = version in ("latest", "lts") or (here or "").startswith(version + ".")
-        assert here == version or (floats and tool in shared and re.fullmatch(r"\d+\.\d+\.\d+", here or "")), \
-            f"{tool}: the workstation's tool, at its version or a pinned release"
     assert all(re.fullmatch(r"\d+\.\d+\.\d+", x) for x in shared.values()), "every shared tool is an exact release"
     assert "chown -R -h root:root" in toolchain_text and "chmod -R go-w" in toolchain_text, "root owns the shared tools"
     assert "mktemp -d" in (ROLE / "templates/dokulab-playwright-mcp.j2").read_text()
@@ -307,15 +300,13 @@ def test_playbook_and_role():
         assert package_name not in defaults["agent_compute_browser_apt"] + defaults["agent_compute_apt"], package_name
     assert [t["ansible.builtin.include_role"]["tasks_from"] for t in play["post_tasks"]] == \
         ["worker_layout.yml", "shared_tool_copies.yml", "browser_clients.yml"]
-    mgmt = (PLAYBOOK.parent / "configure-mgmt-control.yml").read_text()
-    assert f'opentofu_version: "{defaults["agent_compute_opentofu"]["version"]}"' in mgmt
-    assert f'sops_version: "{defaults["agent_compute_sops"]["version"]}"' in mgmt
     # The binaries are checked against a hash in Git, not a checksum file of the same release; OpenTofu's is the gate's.
     gate = load("ansible/roles/agent_worker/defaults/main.yml")["agent_gate_tools"]["tofu"]
     assert {k: defaults["agent_compute_opentofu"][k] for k in ("version", "url", "sha256")} == \
         {k: gate[k] for k in ("version", "url", "sha256")}
     toolchain = (ROLE / "tasks/toolchain.yml").read_text()
     assert 'checksum: "sha256:{{ agent_compute_opentofu.sha256 }}"' in toolchain and "SHA256SUMS" not in toolchain
+    assert re.fullmatch(r"[0-9a-f]{64}", defaults["agent_compute_mise_signing_sha256"]), "the mise signing key stays pinned"
     assert 'checksum: "sha256:{{ agent_compute_sops.sha256 }}"' in toolchain and "checksums.txt" not in toolchain
     assert re.fullmatch(r"[0-9a-f]{64}", defaults["agent_compute_sops"]["sha256"])
     sops = defaults["agent_compute_sops"]

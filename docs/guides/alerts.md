@@ -92,7 +92,7 @@ TrueNAS alerts): empty is the healthy case or the source alerts say it. The test
 | `NodePreferenceReturnStale` | warning | the descheduler (return to the preferred node) has not completed a run in an hour, or never an hour after its creation, while not suspended (30 minutes); its log rule `NodePreferenceEvictionsRepeated` (log-alerts.yml): one workload evicted 3 times in 6 hours | `kubectl -n kube-system logs job/<last> -c gate`, then `-c descheduler`; [node preferences](k3s-node-preferences-and-the-return-to-the-preferred-node.md) |
 | `KubernetesMetricsSourceMissing` | warning | an in-cluster source (`kube-state-metrics`, `etcd`, `cilium`, `kubelet`, `cadvisor`) gave nothing for 5 minutes | `kubectl -n monitoring get pods`; the table below says which alerts are blind meanwhile |
 | `PostgreSQLTimelineChanged` | warning | doku-pg moved to a new timeline in the last 30 minutes (failover or switchover) | `make postgresql-status`; after an unplanned failover take a backup (below) |
-| `AutomationJobUnobserved` | warning | `netbox-autosync` or `wiki-publication` reported no success in seven days, or never | `systemctl --user status netbox-autosync.timer` on the orchestration host (agent-compute-01; mgmt-control-01 until it is retired); the Windmill schedule |
+| `AutomationJobUnobserved` | warning | `netbox-autosync` or `wiki-publication` reported no success in seven days, or never | `systemctl --user status netbox-autosync.timer` on the orchestration host (agent-compute-01); the Windmill schedule |
 
 Changed: `MemoryPressure` (under 8 % for 15 minutes) is replaced by the two available-memory levels. `HostSilent`
 and `ProxmoxHostSilent` look back seven days instead of one hour, so they fire for as long as the host is silent, up
@@ -104,20 +104,24 @@ to a week. `PodRestarting` is unchanged: more than 3 restarts in 30 minutes, a c
 why): `HostSilent` leaves it out by name, and **`ParkedHostReporting`** (warning, 15 minutes) fires when it sends
 metrics again, which means it was started by mistake or its parked state is over: remove its entry, or stop it. The
 patch report leaves it out too ([operating-system patching](operating-system-patching.md#parked-hosts)). Today:
-`mgmt-control-01`, stopped since 2026-12-20 until its retirement is approved. A host is parked in a reviewed change
+`mgmt-control-01`, stopped since 2026-12-20 and deleted on 2026-12-29; its entry goes after 2027-01-05, when
+`HostSilent` no longer sees its last metrics. A host is parked in a reviewed change
 and the rules applied (`make observability-configure`); a silence is for an outage, not for a host that stays off.
 
 **A silent host that comes back, or never does.** A disposable VM (label `lifecycle="disposable"`) is never counted.
 A guest rebuilt under the same name: `HostSilent` resolves at the first evaluation after its first new sample (the
 gap stays in the history, `lag()` reads the newest sample). A guest renamed or retired keeps its old name in alert
-for up to seven days: silence it from mgmt-control-01 (expected: `{"silenceID":"..."}`):
+for up to seven days: silence it on the VM itself, the network
+only reads Alertmanager ([below](#what-the-network-may-ask-503)); expected: `{"silenceID":"..."}`:
 
 ```bash
-curl -sS -X POST -H 'Content-Type: application/json' http://192.168.0.55:9093/api/v2/silences -d '{
+ssh debian@192.168.0.55 "curl -sS -X POST -H 'Content-Type: application/json' http://127.0.0.1:19093/api/v2/silences -d @-" <<EOF
+{
   "matchers": [{"name": "alertname", "value": "HostSilent", "isRegex": false, "isEqual": true},
                {"name": "instance", "value": "OLD-NAME", "isRegex": false, "isEqual": true}],
-  "startsAt": "'"$(date -u +%FT%TZ)"'", "endsAt": "'"$(date -u -d '+7 days' +%FT%TZ)"'",
-  "createdBy": "operator", "comment": "OLD-NAME retired"}'
+  "startsAt": "$(date -u +%FT%TZ)", "endsAt": "$(date -u -d '+7 days' +%FT%TZ)",
+  "createdBy": "operator", "comment": "OLD-NAME retired"}
+EOF
 ```
 
 **Thresholds.** Memory: on 2026-12-07 k3s-server-03 sat at 13-15 % for almost two hours before thrashing; 15 %
@@ -314,14 +318,26 @@ fires for each source.
   alert is evaluated. A file that fails stops the play at that task (`failed to validate`, with vmalert's message);
   the deployed file and the running vmalert stay as they were, and no restart happens.
 
+## What the network may ask (#503)
+
+Loki, Alertmanager and vmalert have no sign-in, and Loki ends when anybody loads `/ingester/shutdown`, through Grafana's
+data source too. So only the container `gate` publishes their ports (3100, 9093, 8880), and Grafana asks Loki through it. It
+passes the calls listed in `ansible/roles/observability/templates/gate-routes.yml.j2`, by method and exact path: writing and
+querying logs, reading rules and alerts, `/metrics`, readiness. Everything else is 404. Loki also refuses every deletion
+request (`deletion_mode: disabled`); the 7 days of retention go on. Which machines may connect at all stays the VM's
+firewall (`observability_clients`).
+
+An administrator uses the whole interfaces on the VM: Loki on `127.0.0.1:13100`, Alertmanager on `127.0.0.1:19093`. A
+query of Grafana or a new tool that gets 404 needs its path in that file, in a reviewed change.
+
 ## The workstation's agent (TASK-120)
 
 The operator's workstation `agent-compute-01` (since 2026-12-20; group `agent_compute`, #595) runs the same role
-(`ansible/roles/alloy_agent`, with the workstation filtering the parked `mgmt-control-01`, group `mgmt_control`, had),
+(`ansible/roles/alloy_agent`, with the workstation filtering `mgmt-control-01` had),
 writing straight to the observability VM (`192.168.0.55:8428` and `:3100`, like the edge pair: the edge's sources do
 not include the workstation). Its row is **Workstation (agent-compute-01)** at the bottom of the dashboard
-*Virtual machines*: CPU and memory pressure, swap in use, load per CPU. The Homepage card *Management Workstation* still
-opens and reads `mgmt-control-01`: `agent-compute-01` gets a card only with the operator's approval (`NO_CARD`, #829).
+*Virtual machines*: CPU and memory pressure, swap in use, load per CPU. The Homepage card *Management
+Workstation* went with `mgmt-control-01`: `agent-compute-01` gets a card only with the operator's approval (`NO_CARD`, #829).
 
 - Collected: the node exporter's host metrics, as on every host (`alloy_agent_collectors`), but no filesystem
   of type FUSE and nothing mounted below `/home`, `/media` or `/srv/agent-work` (an account chooses those paths, and
@@ -355,7 +371,7 @@ rules first, so the two alerts exist when the metrics arrive):
 
 ```
 make observability-configure OBSERVABILITY_CONFIGURE_APPROVED=yes
-make observability-workstation OBSERVABILITY_WORKSTATION_APPROVED=yes
+make observability-agent-compute OBSERVABILITY_AGENT_COMPUTE_APPROVED=yes
 ```
 
 Before applying, whether systemd has already written to `/dev/kmsg` on this host (the lines the kernel rule now
@@ -416,7 +432,7 @@ session key ([Monitoring](penpot-agent-sessions.md#monitoring)). An idle or neve
 
 Proves that a new rule reaches Discord through the existing route, touching no workload: a synthetic
 `node_vmstat_oom_kill` for an instance that does not exist, pushed to VictoriaMetrics' import API, fires
-`HostOomKill`; deleting the series resolves it. Run on mgmt-control-01 (the VM's firewall admits it), after
+`HostOomKill`; deleting the series resolves it. Run on agent-compute-01 (the VM's firewall admits it), after
 `make observability-configure`; needs `curl` and `jq`.
 
 Deleting needs the key of the metrics database's administrative calls (#503). It is made on infra-observability-01 and

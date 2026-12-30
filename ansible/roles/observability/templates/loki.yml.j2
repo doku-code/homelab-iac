@@ -16,6 +16,7 @@ compactor:
   delete_request_store: filesystem
   retention_enabled: true
 limits_config:
+  deletion_mode: disabled  # nothing deletes log lines on request; the retention does (#503)
   ingestion_burst_size_mb: 16
   ingestion_rate_mb: 8
   max_cache_freshness_per_query: 10m

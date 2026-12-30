@@ -62,4 +62,4 @@ One owner per concern; two tools never write the same object ([AGENTS.md](../../
 | Inventory and addresses | NetBox, filled from Git and from what the machines report | [ADR-016](../decisions/ADR-016-netbox-is-the-inventory-and-ipam-source-of-truth-populated-f.md), [ADR-018](../decisions/ADR-018-netbox-holds-the-physical-inventory-git-says-what-a-device-i.md) |
 | Single sign-on | Authentik, applications declared in Git | [ADR-017](../decisions/ADR-017-authentik-is-the-single-sign-on-of-the-platform-declared-in.md) |
 | Forms and schedules | Windmill, never an infrastructure engine | [ADR-005](../decisions/ADR-005-windmill-service-catalog.md) |
-| Operator workstation | `mgmt-control-01`, the only place that applies infrastructure | [ADR-009](../decisions/ADR-009-management-vm-gnome-admin-workstation.md), [ADR-002](../decisions/ADR-002-pve-management-standalone-host.md) |
+| Operator workstation | `agent-compute-01`, the only place that applies infrastructure | [ADR-009](../decisions/ADR-009-management-vm-gnome-admin-workstation.md), [ADR-002](../decisions/ADR-002-pve-management-standalone-host.md) |

@@ -29,7 +29,7 @@ only, and a second NVMe for the guests; `pve-management` got a second NVMe on 20
 |------|---------------|-----------|-------------|
 | `pve-core` | **`core-vms`** (lvmthin, `nodes pve-core`) | Samsung 970 EVO 1 TB, VG `vg_core_vms`, thin pool 907 GiB | 168 GiB on the 256 GB boot disk: no guest |
 | `pve-compute` | **`lab-vms`** (lvmthin, `nodes pve-compute`) | Samsung 990 PRO 2 TB, VG `vg_lab_vms` | 144 GiB on the 256 GB boot disk: no guest |
-| `pve-management` | **`mgmt-vms`** (lvmthin, `nodes pve-management`) | Samsung PM981a 256 GB (added 2026-12-09), VG `vg_mgmt_vms`, thin pool 218 GiB: `mgmt-control-01`, and since 2026-12-14/15 `mgmt-vault-01`, `mgmt-secrets-01`, `k3s-server-01` (WP #594) | on the 256 GB boot disk: no guest (its three former guests moved to `pve-infra` on 2026-12-14) |
+| `pve-management` | **`mgmt-vms`** (lvmthin, `nodes pve-management`) | Samsung PM981a 256 GB (added 2026-12-09), VG `vg_mgmt_vms`, thin pool 218 GiB: since 2026-12-14/15 `mgmt-vault-01`, `mgmt-secrets-01`, `k3s-server-01` (WP #594) | on the 256 GB boot disk: no guest (its three former guests moved to `pve-infra` on 2026-12-14) |
 | `pve-infra` | `local-lvm` | its only disk (256 GB SATA) | |
 | `pve-lab` | `local-lvm` | its only disk (512 GB) | |
 

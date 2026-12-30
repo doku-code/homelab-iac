@@ -192,27 +192,6 @@ classes:
       - security updates, entirely, until a mechanism is chosen
       - the Tailscale routers are defined by no applied root (the legacy root describes where they used to be)
 
-  - id: admin-workstation
-    title: Operator workstation
-    os: Ubuntu Desktop 26.04, VM
-    members:
-      - {group: mgmt_control}
-    mechanism: unattended-upgrades
-    source: Ubuntu's default (security origin); role admin_workstation does not change it
-    verified: false
-    owner: operator
-    restarts: >-
-      No automatic reboot. The lead, the workers, the merge gate and the runners' timers run here: a reboot stops every
-      session; reboot between sessions, never during a gate run.
-    window: none defined
-    proposal: when no session is active, at least monthly
-    pending_reboot: /run/reboot-required (Ubuntu sets it); running against newest installed kernel
-    last_patch: /var/lib/apt/periodic/upgrade-stamp; dpkg.log
-    collected: true
-    not_managed:
-      - snaps refresh on their own schedule (snapd), outside apt and this report
-      - "mgmt-control-01 is parked since 2026-12-20 (services/parked-hosts.yaml): the report does not contact it"
-
   - id: orchestration-vm
     title: Headless orchestration VM
     os: Ubuntu Server 26.04, VM

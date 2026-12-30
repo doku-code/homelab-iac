@@ -341,22 +341,22 @@ def test_parked_hosts():
     host = PARKED[0]["host"]
     report = {"collected_at": 1800000000, "limit": "", "sources": ["hosts.yml"],
               "hosts": {"pg-01": {"groups": ["pg_standby"], "probe": {"upgrades_pending": 0}}},
-              "not_collected": [host, "pbs"], "not_collected_groups": {host: ["mgmt_control"], "pbs": ["pbs_servers"]}}
+              "not_collected": [host, "pbs"], "not_collected_groups": {host: ["agent_compute"], "pbs": ["pbs_servers"]}}
     series = os_patching.metrics(report, INVENTORY).splitlines()
-    assert f'homelab_os_patch_host_parked{{job="os-patching",instance="{host}",class="admin-workstation"}} 1' in series
+    assert f'homelab_os_patch_host_parked{{job="os-patching",instance="{host}",class="orchestration-vm"}} 1' in series
     assert not any(f'instance="{host}"' in s and "host_collected" in s for s in series), series
     assert 'homelab_os_patch_host_collected{job="os-patching",instance="pbs",class="proxmox-backup-server"} 0' in series
     assert 'homelab_os_patch_report_hosts{job="os-patching",state="not_collected_parked"} 1' in series
     assert 'homelab_os_patch_report_hosts{job="os-patching",state="not_collected_expected"} 1' in series
     # Not parked any more (the entry removed): missing again, as before.
     unparked = os_patching.metrics(report, INVENTORY, parked_hosts={}).splitlines()
-    assert f'homelab_os_patch_host_collected{{job="os-patching",instance="{host}",class="admin-workstation"}} 0' in unparked
+    assert f'homelab_os_patch_host_collected{{job="os-patching",instance="{host}",class="orchestration-vm"}} 0' in unparked
     # A parked host that answered: its series as any host's, marked parked, and named on stderr.
-    answered = dict(report, hosts={**report["hosts"], host: {"groups": ["mgmt_control"], "probe": {"upgrades_pending": 1}}},
+    answered = dict(report, hosts={**report["hosts"], host: {"groups": ["agent_compute"], "probe": {"upgrades_pending": 1}}},
                     not_collected=["pbs"], not_collected_groups={"pbs": ["pbs_servers"]})
     series = os_patching.metrics(answered, INVENTORY).splitlines()
-    assert f'homelab_os_patch_host_collected{{job="os-patching",instance="{host}",class="admin-workstation"}} 1' in series
-    assert f'homelab_os_patch_host_parked{{job="os-patching",instance="{host}",class="admin-workstation"}} 1' in series
+    assert f'homelab_os_patch_host_collected{{job="os-patching",instance="{host}",class="orchestration-vm"}} 1' in series
+    assert f'homelab_os_patch_host_parked{{job="os-patching",instance="{host}",class="orchestration-vm"}} 1' in series
     with tempfile.TemporaryDirectory() as directory:
         path = Path(directory) / "report.json"
         path.write_text(json.dumps(answered))
@@ -625,7 +625,7 @@ def lead_report(hosts=None):
     sixteenth assumed ci-runner-01), 5 that did not answer, all three sources."""
     groups = {**{h: [g] for h, g in (("deploy-runner-01", "deploy_runner"), ("dns-02", "dns"), ("infra-identity-01", "authentik"),
                                       ("infra-observability-01", "observability"), ("mgmt-secrets-01", "phase"),
-                                      ("storage-01", "storage"), ("ci-runner-01", "ci_runner"), ("mgmt-control-01", "mgmt_control"))},
+                                      ("storage-01", "storage"), ("ci-runner-01", "ci_runner"), ("agent-compute-01", "agent_compute"))},
               **{h: ["k3s_cluster"] for h in ("k3s-server-01", "k3s-server-03")}, **{h: ["postgresql"] for h in ("pg-02", "pg-03")},
               **{h: ["proxmox_hosts"] for h in PROXMOX}}
     missing = {"pbs": ["pbs_servers"], "pve-core": ["proxmox_hosts"], "dns-01": ["dns"], "k3s-server-02": ["k3s_cluster"],
@@ -764,7 +764,7 @@ def todays_state(days, missed=(), stop=None, rebooted=None, back=None):
 
     since = float(9 * 3600 + JITTER[0])  # the need began at the first report (the lead's day)
     hosts = {**{h: (c, 0, 1, True) for h, c in REBOOT.items()}, **{h: ("proxmox-ve", 3, 0, False) for h in PROXMOX},
-             "mgmt-control-01": ("admin-workstation", 0, 1, False), "ci-runner-01": ("debian-service-vms", 0, 1, False)}
+             "agent-compute-01": ("orchestration-vm", 0, 1, False), "ci-runner-01": ("debian-service-vms", 0, 1, False)}
     for host, (klass, security, automatic, reboot) in hosts.items():
         done = after(host, rebooted)
         daily("host_collected", host, klass, 1)

@@ -19,5 +19,8 @@ table inet homelab {
   chain forward {
     type filter hook forward priority -10; policy accept;
     iifname "{{ ansible_facts.default_ipv4.interface }}" ct state new ip saddr != { {{ observability_clients | join(', ') }} } drop
+    # Only what is addressed to this VM: Docker before 28 also routes a neighbour's packets for 127.0.0.1 or a
+    # container's own address, which would go round the filter in front of Loki and Alertmanager (#503).
+    iifname "{{ ansible_facts.default_ipv4.interface }}" ct state new ct original ip daddr != {{ ansible_facts.default_ipv4.address }} drop
   }
 }

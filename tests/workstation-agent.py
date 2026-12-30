@@ -37,7 +37,7 @@ scratch.install(Path(__file__).stem)
 BASE = "245e6377aea7235023e0d68fdb72c927505f916d"  # lead-base of op5-base2: the role before TASK-120
 ROLE_FILES = ["ansible/roles/alloy_agent/defaults/main.yml", "ansible/roles/alloy_agent/templates/config.alloy.j2",
               "services/observability/redaction.alloy", "services/observability/infrastructure.alloy"]
-WORKSTATION = "mgmt-control-01"
+WORKSTATION = "agent-compute-01"
 GROUPS = {
     "postgresql": {"pg-01": {"ansible_host": "192.168.0.61"}},
     "storage": {"storage-01": {"ansible_host": "192.168.0.50"}},
@@ -47,7 +47,7 @@ GROUPS = {
     "deploy_runner": {"deploy-runner-01": {"ansible_host": "192.168.0.48"}},
     "proxmox_hosts": {"pve-core": {"ansible_host": "192.168.0.11", "alloy_agent_hardware": True}},
     "disposable": {"lab-disp-01": {"ansible_host": "192.168.0.241", "alloy_agent_external_labels": {"lifecycle": "disposable"}}},
-    "mgmt_control": {WORKSTATION: {"ansible_host": "192.168.0.39"}},
+    "agent_compute": {WORKSTATION: {"ansible_host": "192.168.0.30"}},
 }
 
 
@@ -673,7 +673,7 @@ def test_alloy_groups(head):
 def test_workstation_write_path(head):
     text = head[WORKSTATION]
     assert 'url = "http://192.168.0.55:8428/api/v1/write"' in text and 'url = "http://192.168.0.55:3100/loki/api/v1/push"' in text
-    assert 'replacement  = "mgmt-control-01"' in text and 'instance = "mgmt-control-01"' in text
+    assert 'replacement  = "agent-compute-01"' in text and 'instance = "agent-compute-01"' in text
     assert 'job = "journal"' in text and 'target_label  = "unit"' in text and 'target_label  = "level"' in text
     # the storage VM keeps the edge path
     assert 'url = "https://metrics.doku-lab.net/api/v1/write"' in head["storage-01"]
@@ -681,12 +681,12 @@ def test_workstation_write_path(head):
 
 def test_playbook_and_make():
     plays = yaml.safe_load((ROOT / "ansible/playbooks/configure-observability-agents.yml").read_text())
-    workstation = [p for p in plays if p["hosts"] == "mgmt_control"]
+    workstation = [p for p in plays if p["hosts"] == "agent_compute"]
     assert len(workstation) == 1 and workstation[0]["roles"] == ["alloy_agent"] and workstation[0]["become"] is True
     make = (ROOT / "Makefile").read_text()
-    target = make[make.index("\nobservability-workstation:"):]
+    target = make[make.index("\nobservability-agent-compute:"):]
     target = target[:target.index("\n\n")]
-    assert "OBSERVABILITY_WORKSTATION_APPROVED" in target and "--limit mgmt_control" in target and "$(MGMT_DIR)" in target
+    assert 'test "$(OBSERVABILITY_AGENT_COMPUTE_APPROVED)" = yes' in target and "--limit agent_compute" in target and "$(AGENT_COMPUTE_DIR)" in target
 
 
 def main():

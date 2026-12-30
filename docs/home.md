@@ -87,7 +87,6 @@ flowchart TB
     lab_disp_01["lab-disp-01<br/>Disposable VM"]
   end
   subgraph pve_management["pve-management · 192.168.0.10"]
-    mgmt_control_01["mgmt-control-01<br/>Admin workstation"]
     mgmt_secrets_01["mgmt-secrets-01<br/>Secret store"]
     mgmt_vault_01["mgmt-vault-01<br/>Password manager"]
     k3s_server_01["k3s-server-01<br/>k3s server"]

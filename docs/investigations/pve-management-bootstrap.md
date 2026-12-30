@@ -39,7 +39,7 @@ Repository review and offline implementation at 2026-11-12; read-only, unauthent
 | Make workflow | `mgmt-check`, `mgmt-discover`, `mgmt-plan`, `mgmt-apply`, `mgmt-configure`, `mgmt-state-backup` | Refusal paths tested in a sandbox |
 | Ansible baseline (Ubuntu, OpenTofu 1.13.9, SOPS, age, guest agent, SSH hardening; no runner) | `ansible/playbooks/configure-mgmt-control.yml` | Syntax check passes |
 | CI | `.forgejo/workflows/validate.yml` step "Validate OpenTofu root …" (pinned OpenTofu, `make mgmt-check`) | Not yet run in CI |
-| Runbook | [root README](../../terraform/stacks/pve-management-control/README.md) | Written |
+| Runbook | root README (`terraform/stacks/pve-management-control`, removed with the VM on 2026-12-29) | Written |
 
 ### OpenTofu compatibility
 

@@ -38,14 +38,14 @@ groups:
         expr: '((1 - node_filesystem_avail_bytes{fstype!="tmpfs"} / node_filesystem_size_bytes{fstype!="tmpfs"}) > 0.75) or ((1 - node_filesystem_avail_bytes{fstype!="tmpfs"} / node_filesystem_size_bytes{fstype!="tmpfs"}) > 0.60 and predict_linear(node_filesystem_avail_bytes{fstype!="tmpfs"}[1d], 345600) < 0)'
         for: 1h
         labels: {severity: warning}
-        annotations: {summary: "{{ $labels.instance }} {{ $labels.mountpoint }} is {{ $value | humanizePercentage }} full and filling: over 75 %, or full within 4 days at the last day's rate{{ if eq $labels.instance \"mgmt-control-01\" }}; regenerable by-products of the sessions and the gate: make lead-cleanup (a dry run: read what it would remove), then make lead-cleanup-apply LEAD_CLEANUP_APPROVED=yes{{ end }}"}
+        annotations: {summary: "{{ $labels.instance }} {{ $labels.mountpoint }} is {{ $value | humanizePercentage }} full and filling: over 75 %, or full within 4 days at the last day's rate{{ if eq $labels.instance \"agent-compute-01\" }}; regenerable by-products of the sessions and the gate: make lead-cleanup (a dry run: read what it would remove), then make lead-cleanup-apply LEAD_CLEANUP_APPROVED=yes{{ end }}"}
       # Unchanged (TASK-125 kept it): over 85 % for 15 minutes, a warning (one channel; only a critical repeats every
       # hour). With DiskFillingUp before it, it is the level that says act now; it holds DiskFillingUp of the same disk.
       - alert: DiskAlmostFull
         expr: '(1 - node_filesystem_avail_bytes / node_filesystem_size_bytes) > 0.85'
         for: 15m
         labels: {severity: warning}
-        annotations: {summary: "{{ $labels.instance }} {{ $labels.mountpoint }} is over 85% full{{ if eq $labels.instance \"mgmt-control-01\" }}; regenerable by-products of the sessions and the gate: make lead-cleanup (a dry run: read what it would remove), then make lead-cleanup-apply LEAD_CLEANUP_APPROVED=yes{{ end }}"}
+        annotations: {summary: "{{ $labels.instance }} {{ $labels.mountpoint }} is over 85% full{{ if eq $labels.instance \"agent-compute-01\" }}; regenerable by-products of the sessions and the gate: make lead-cleanup (a dry run: read what it would remove), then make lead-cleanup-apply LEAD_CLEANUP_APPROVED=yes{{ end }}"}
       # A tmpfs /tmp (measured on the workstation only: its 7.6 GB hold the sessions' scratch directories). It fills in
       # minutes, not days, and a full /tmp fails every session's and the gate's writes at once; its pages are memory
       # (and swap). Three quarters for 10 minutes leaves under 2 GB. It holds DiskAlmostFull of the same mount.
@@ -53,7 +53,7 @@ groups:
         expr: '(1 - node_filesystem_avail_bytes{fstype="tmpfs", mountpoint="/tmp"} / node_filesystem_size_bytes{fstype="tmpfs", mountpoint="/tmp"}) > 0.75'
         for: 10m
         labels: {severity: warning}
-        annotations: {summary: "{{ $labels.instance }} /tmp (tmpfs, memory) is {{ $value | humanizePercentage }} full: the sessions' and the gate's writes fail when it is full{{ if eq $labels.instance \"mgmt-control-01\" }}; regenerable by-products of the sessions and the gate: make lead-cleanup (a dry run: read what it would remove), then make lead-cleanup-apply LEAD_CLEANUP_APPROVED=yes{{ end }}"}
+        annotations: {summary: "{{ $labels.instance }} /tmp (tmpfs, memory) is {{ $value | humanizePercentage }} full: the sessions' and the gate's writes fail when it is full{{ if eq $labels.instance \"agent-compute-01\" }}; regenerable by-products of the sessions and the gate: make lead-cleanup (a dry run: read what it would remove), then make lead-cleanup-apply LEAD_CLEANUP_APPROVED=yes{{ end }}"}
       # Memory (outage of 2026-12-07: k3s-server-03, 6 GiB and no swap, sat at 13-15 % available for two hours, then
       # thrashed and the kernel killed processes; the old rule wanted under 8 % for 15 minutes and never fired).
       # Available memory averaged over 10 minutes so that a short rise does not restart `for`: under 15 % warns
@@ -1493,7 +1493,7 @@ groups:
         expr: 'up{job=~"victoria-metrics|vmalert|alertmanager|loki|grafana|alloy"} == 0'
         for: 5m
         labels: {severity: critical}
-        annotations: {summary: "{{ $labels.job }} on the observability VM has not answered its metrics port for 5 minutes (docker compose ps on infra-observability-01; the agent's own is systemctl status alloy)"}
+        annotations: {summary: "{{ $labels.job }} on the observability VM has not answered its metrics port for 5 minutes (docker compose ps on infra-observability-01; the agent's own is systemctl status alloy; loki, alertmanager and vmalert together: the container gate, which answers for all three)"}
       - alert: ObservabilityComponentNotScraped
         expr: '(count(up{job=~"victoria-metrics|vmalert|alertmanager|loki|grafana|alloy"}) or vector(0)) < 6'
         for: 10m

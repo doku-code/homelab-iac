@@ -16,7 +16,6 @@ device_query_filters:
   - tag: iac
 group_by: []
 groups:
-  mgmt_control: role == 'admin-workstation'
   deploy_runner: role == 'deploy-runner'
   ci_runner: role == 'ci-runner'
   validation_guest: role == 'validation-guest'

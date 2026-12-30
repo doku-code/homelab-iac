@@ -246,7 +246,8 @@ jobs:
       - name: Validate the PostgreSQL backups (pgBackRest role, archive switch, alerts, restore drill) offline (playbook syntax)
         run: make postgresql-backup-syntax-check
 
-      # Offline only: mocked provider, no backend, no Proxmox credentials.
+      # Offline only: fake tofu and terraform, no credentials. The root itself is gone (#764); the step keeps its name,
+      # which the merge gate compares, and checks the Proxmox token guard and the Make guards the other roots share.
       - name: Validate OpenTofu root terraform/stacks/pve-management-control offline
         run: make mgmt-check
 

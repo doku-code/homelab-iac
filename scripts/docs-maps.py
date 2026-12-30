@@ -281,7 +281,7 @@ def view_roots(page):
         name = root["root"]
         path = f"terraform/stacks/{name}"
         own = [g["Name"] for g in guests if g["Description"] == path]
-        prefix = next((p for p in (f"{name}-cluster", name, name.replace("pve-management-control", "mgmt")) if f"{p}-plan" in targets), None)
+        prefix = next((p for p in (f"{name}-cluster", name) if f"{p}-plan" in targets), None)
         steps = [f"`make {prefix}-{step}`" for step in ("check", "plan", "apply", "configure") if prefix and f"{prefix}-{step}" in targets]
         playbook = re.search(r"ansible/playbooks/([a-z0-9-]+\.yml)", bodies.get(f"{prefix}-configure", ""))
         rows.append((link(f"`{path}`", path, page), ", ".join(own) or ("not applied yet" if root.get("unapplied") else ""), ", ".join(steps),

@@ -5766,7 +5766,7 @@
         "Session history",
         "Order",
         "The way back",
-        "What stays until mgmt-control-01 is retired",
+        "The retirement of mgmt-control-01",
         "Open items for the lead"
       ],
       "relations": {
@@ -5963,6 +5963,7 @@
         "Kubernetes alerts with kube-state-metrics down",
         "Other gaps read during the review",
         "Collection and deployment",
+        "What the network may ask (#503)",
         "The workstation's agent (TASK-120)",
         "The Penpot design sessions (#762)",
         "Safe delivery test",
