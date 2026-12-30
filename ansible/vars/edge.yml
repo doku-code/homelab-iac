@@ -15,6 +15,8 @@
 #   sources   the name answers these addresses only, instead of the whole LAN
 #   allow     the name answers these paths only (an entry ending in /* is a prefix, any other one is exact, / too);
 #             every other path is not routed
+#   refuse    paths of the name that are not routed, for anyone (the proxy answers 404): regular expressions
+#             (Go RE2) searched in the request path, each anchored with ^; everything else of the name is served
 #   authentik Authentik's forward authentication before every request (ADR-017; LAN only): a person not signed in
 #             is sent to its sign-in, and the name's /outpost.goauthentik.io/ paths go to its embedded outpost
 # Not here yet: media.doku-lab.net, whose access check is Authentik's; it is still served by the cluster.
@@ -56,7 +58,16 @@ edge_sites:
   # The password manager on mgmt-vault-01 (terraform/stacks/vaultwarden).
   - {name: vault, backend: "http://192.168.0.31:8080", lan_only: true, hsts: true}
   # Hosted on TrueNAS; git and cloud are also what the public tunnel publishes.
-  - {name: git, backend: "http://192.168.0.13:30142"}
+  # No source archive of a repository through the API either (#1059, operator 2026-12-30): Forgejo's own switch
+  # (DISABLE_DOWNLOAD_SOURCE_ARCHIVES, services/forgejo/README.md) closes the web addresses only, and each request
+  # here makes it write a ZIP, tar or bundle that its backup then keeps. Forgejo 17.0.1 answers archive, tarball,
+  # zipball and bundle under /api/v1/repos/<owner>/<repo>/, with repeated slashes too (read live; its API description
+  # lists archive only); owner and repository are any one segment. git clone, raw files, releases and packages are
+  # other paths. Single quotes: a backslash in an expression is not a YAML escape.
+  - name: git
+    backend: "http://192.168.0.13:30142"
+    refuse:
+      - '^/+api/+v1/+repos/+[^/]+/+[^/]+/+(archive|tarball|zipball|bundle)/'
   - {name: cloud, backend: "http://192.168.0.13:30027", hsts: true}
   - {name: truenas, backend: "https://192.168.0.13:444", tls: insecure, hsts: true}
   - {name: plex, backend: "http://192.168.0.13:32400"}

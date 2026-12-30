@@ -35,12 +35,17 @@ GARAGE_WEBADMIN_STATIC = ["/", "/favicon.ico", "/favicon.svg", "/ui/*"]
 
 
 def rule_matches(rule, host, path):
-    """Whether a rendered router rule of the forms this role writes (Host, Path, PathPrefix, && and ||) matches."""
-    clauses = re.findall(r"(Host|Path|PathPrefix)\(`([^`]*)`\)", rule)
-    assert re.sub(r"(Host|Path|PathPrefix)\(`[^`]*`\)|&&|\|\||[() ]", "", rule) == "", f"a rule this matcher cannot read: {rule}"
-    hosts = [v for k, v in clauses if k == "Host"]
-    paths = [(k, v) for k, v in clauses if k != "Host"]
-    return hosts == [host] and (not paths or any(path == v if k == "Path" else path.startswith(v) for k, v in paths))
+    """Whether a rendered router rule of the forms this role writes (Host, Path, PathPrefix, !PathRegexp, && and ||)
+    matches. A !PathRegexp is one of the name's refusals: the rule matches no path the expression is found in."""
+    clauses = re.findall(r"(!?)(Host|PathRegexp|PathPrefix|Path)\(`([^`]*)`\)", rule)
+    assert re.sub(r"!?(Host|PathRegexp|PathPrefix|Path)\(`[^`]*`\)|&&|\|\||[() ]", "", rule) == "", f"a rule this matcher cannot read: {rule}"
+    assert all((kind == "PathRegexp") == (negated == "!") for negated, kind, _ in clauses), f"a regular expression is only ever a refusal: {rule}"
+    refused = [v for _, k, v in clauses if k == "PathRegexp"]
+    assert not refused or "||" not in rule, f"a refusal beside alternatives is not modelled: {rule}"
+    hosts = [v for _, k, v in clauses if k == "Host"]
+    paths = [(k, v) for _, k, v in clauses if k in ("Path", "PathPrefix")]
+    return (hosts == [host] and (not paths or any(path == v if k == "Path" else path.startswith(v) for k, v in paths))
+            and not any(re.search(expression, path) for expression in refused))
 
 
 def render(name, **extra):
@@ -76,7 +81,7 @@ def main():
         assert backend.scheme in ("http", "https") and backend.port, site
         assert backend.hostname.startswith("192.168.0.") and backend.hostname not in cluster_addresses, f"{site['name']}: the edge never forwards to the cluster"
         assert site.get("tls") in (None, "insecure", "pve") and (site.get("tls") is None or backend.scheme == "https"), site
-        assert set(site) <= {"name", "backend", "tls", "lan_only", "hsts", "paths", "path", "sources", "allow", "authentik"}, site
+        assert set(site) <= {"name", "backend", "tls", "lan_only", "hsts", "paths", "path", "sources", "allow", "authentik", "refuse"}, site
         assert not (site.get("lan_only") and "sources" in site), f"{site['name']}: the whole LAN or named callers, not both"
         assert site.get("authentik") in (None, True) and (not site.get("authentik") or site.get("lan_only")), f"{site['name']}: Authentik's sign-in is for the LAN only"
         assert "allow" not in site or not ({"path", "paths"} & set(site)), f"{site['name']}: allow, path and paths do not combine"
@@ -124,6 +129,7 @@ def main():
     for site in sites:
         router, service = routes["routers"][site["name"]], routes["services"][site["name"]]["loadBalancer"]
         rule = f"Host(`{site['name']}.doku-lab.net`)" + (f" && Path(`{site['path']}`)" if "path" in site else "")
+        rule += "".join(f" && !PathRegexp(`{r}`)" for r in site.get("refuse", []))
         if "allow" in site:
             rule += " && (" + " || ".join(f"PathPrefix(`{p[:-1]}`)" if p.endswith("/*") else f"Path(`{p}`)" for p in site["allow"]) + ")"
         assert router["rule"] == rule and router["entryPoints"] == ["websecure"] and router["service"] == site["name"]
@@ -175,6 +181,56 @@ def main():
         assert not rule_matches(rule, host, path), f"{path} must not reach Garage's admin API through the name"
     assert rule_matches(routes["routers"]["garage-outpost"]["rule"], host, "/outpost.goauthentik.io/callback")
     assert not rule_matches(rule, "s3.doku-lab.net", "/ui/") and rule_matches(routes["routers"]["s3"]["rule"], "s3.doku-lab.net", "/bucket/key")
+    # The forge (#1059): no source archive of a repository through the API, for anyone, whatever the spelling Forgejo
+    # accepts (read live on 17.0.1: archive, tarball, zipball and bundle, repeated slashes, any letter case of owner and
+    # repository; the route's own words only in lower case). Everything else of the name stays routed. Tried with the
+    # proxy's own binary (3.7.20) on 2026-12-30: Traefik matches the decoded path (%61rchive is archive) with dot
+    # segments resolved, and keeps an encoded slash (%2F) encoded, which Forgejo does not read as a separator either
+    # (404). The live check after a deployment asks those spellings again (services/forgejo/README.md).
+    git = next(s for s in sites if s["name"] == "git")
+    assert set(git) == {"name", "backend", "refuse"} and git["refuse"] == ["^/+api/+v1/+repos/+[^/]+/+[^/]+/+(archive|tarball|zipball|bundle)/"]
+    plain_routes = yaml.safe_load(render("sites.yml.j2", edge_sites=[{k: v for k, v in s.items() if k != "refuse"} for s in sites]))["http"]
+    assert plain_routes["routers"]["git"]["rule"] == "Host(`git.doku-lab.net`)" and "# refuse:" not in render("sites.yml.j2", edge_sites=[s for s in sites if "refuse" not in s])
+    assert render("sites.yml.j2").count("# refuse:") == sum("refuse" in s for s in sites) == 1
+    for site in sites:
+        for expression in site.get("refuse", []):
+            # A refusal holds for the whole name: nothing else of the site may route around it, and a rule is quoted
+            # in backticks. Anchored, so that it names one place of the path and not any path that mentions a word.
+            assert not {"allow", "paths", "authentik"} & set(site), f"{site['name']}: refuse beside another router of the name is not written by the template"
+            assert expression.startswith("^") and "`" not in expression and re.compile(expression), (site["name"], expression)
+            # Traefik compiles Go RE2, this test Python's: what only Python accepts would make Traefik drop the
+            # name's router (the whole name unrouted).
+            assert not re.search(r"\(\?[=!<]|\\[1-9]", expression), f"{site['name']}: lookaround and backreferences are not RE2: {expression}"
+    host, rule = "git.doku-lab.net", routes["routers"]["git"]["rule"]
+    assert rule == "Host(`git.doku-lab.net`) && !PathRegexp(`^/+api/+v1/+repos/+[^/]+/+[^/]+/+(archive|tarball|zipball|bundle)/`)"
+    for path in ("/api/v1/repos/Homelab/homelab-iac/archive/main.zip", "/api/v1/repos/Homelab/homelab-iac/archive/main.tar.gz",
+                 "/api/v1/repos/Homelab/homelab-iac/archive/main.bundle", "/api/v1/repos/homelab/HOMELAB-IAC/archive/v1.0.zip",
+                 "/api/v1/repos/Homelab/homelab-iac/tarball/main", "/api/v1/repos/Homelab/homelab-iac/zipball/main",
+                 "/api/v1/repos/Homelab/homelab-iac/bundle/main", "/api/v1/repos/Homelab/homelab-iac//bundle/main",
+                 "/api/v1/repos/Homelab/homelab-iac//archive/main.zip", "/api/v1//repos/Homelab/homelab-iac/archive/main.zip",
+                 "//api/v1/repos/Homelab/homelab-iac/archive/main.zip", "/api/v1/repos/Homelab/homelab-iac/archive/main.zip/",
+                 "/api/v1/repos/a/archive/archive/x.zip", "/api/v1/repos/Homelab/homelab-iac/archive/feature/branch.zip"):
+        assert not rule_matches(rule, host, path), f"{path} must not reach Forgejo through the name"
+    for path in ("/", "/Homelab/homelab-iac", "/Homelab/homelab-iac.git/info/refs", "/Homelab/homelab-iac/git-upload-pack",
+                 "/Homelab/homelab-iac/raw/branch/main/README.md", "/Homelab/homelab-iac/releases/download/v1/file.tar.gz",
+                 "/Homelab/homelab-iac/archive/main.zip",  # the web address: Forgejo's own switch answers it (404)
+                 "/api/v1/version", "/api/v1/repos/Homelab/homelab-iac", "/api/v1/repos/Homelab/homelab-iac/raw/README.md",
+                 "/api/v1/repos/Homelab/homelab-iac/contents/archive/notes.md", "/api/v1/repos/Homelab/archive",
+                 "/api/v1/repos/Homelab/archive/branches", "/api/v1/repos/Homelab/homelab-iac/archive",
+                 "/api/v1/repos/Homelab/homelab-iac/releases", "/api/v1/repos/Homelab/homelab-iac/git/trees/main",
+                 "/api/v1/repos/Homelab/homelab-iac/archived", "/api/v1/repos/search", "/api/v1/user/repos",
+                 "/api/v1/repos/Homelab/homelab-iac/bundle", "/api/v1/repos/Homelab/bundle/branches", "/api/v1/repos/Homelab/homelab-iac/media/README.md",
+                 "/api/packages/Homelab/pypi/simple/doku-netbox/", "/v2/", "/v2/homelab/ci-base/manifests/1.1.0",
+                 "/api/actions/runner.v1.RunnerService/FetchTask", "/Homelab/homelab-iac/actions"):
+        assert rule_matches(rule, host, path), f"{path} must stay routed"
+    assert not rule_matches(rule, "cloud.doku-lab.net", "/") and rule_matches(routes["routers"]["cloud"]["rule"], "cloud.doku-lab.net", "/api/v1/repos/a/b/archive/x.zip")
+    # The matcher itself: a refusal it cannot model fails, instead of being read as "no refusal".
+    for unread in ("Host(`a.doku-lab.net`) && PathRegexp(`^/x`)", "Host(`a.doku-lab.net`) && (Path(`/a`) || Path(`/b`)) && !PathRegexp(`^/x`)"):
+        try:
+            rule_matches(unread, "a.doku-lab.net", "/a")
+        except AssertionError:
+            continue
+        raise AssertionError(f"read without complaint: {unread}")
     s3 = next(s for s in sites if s["name"] == "s3")
     assert set(s3) == {"name", "backend", "lan_only"}, "the S3 endpoint carries no authentication middleware and no path filter"
     assert (ROOT / "keys/pve-management-root-ca.crt").read_text().startswith("-----BEGIN CERTIFICATE-----")

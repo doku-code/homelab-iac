@@ -49,7 +49,11 @@ http:
       # the name is not routed.
       rule: Host(`{{ site.name }}.{{ edge_domain }}`) && ({% for p in site.allow %}{{ ('PathPrefix(`' ~ p[:-1] if p.endswith('/*') else 'Path(`' ~ p) ~ '`)' }}{{ ' || ' if not loop.last else '' }}{% endfor %})
 {% else %}
-      rule: Host(`{{ site.name }}.{{ edge_domain }}`){{ ' && Path(`' ~ site.path ~ '`)' if site.path is defined else '' }}
+{% if site.refuse is defined %}
+      # refuse: these paths of the name are not routed for anyone (the proxy's own 404).
+{% endif %}
+      rule: Host(`{{ site.name }}.{{ edge_domain }}`){{ ' && Path(`' ~ site.path ~ '`)' if site.path is defined else '' }}{% for r in site.refuse | default([]) %} && !PathRegexp(`{{ r }}`){% endfor %}
+
 {% endif %}
       entryPoints: [websecure]
       service: {{ site.name }}
