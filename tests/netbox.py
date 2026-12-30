@@ -1474,6 +1474,50 @@ def test_descriptions_fit_netbox():
     walk(yaml.safe_load((ROOT / "services/netbox/inventory.yaml").read_text()))
 
 
+def parked_guests():
+    """A Git VM among the parked hosts (services/parked-hosts.yaml, #1101) is recorded `offline`, where the package
+    records every Git VM as `active`: created so, changed to it, left alone once there, and back to `active` when its
+    entry goes. Stopped as declared, it needs no review line; running while declared parked, it gets one."""
+    seed = yaml.safe_load((DIR / "inventory.yaml").read_text())
+    seed["cables"] = []
+    jellyfin = {"name": "jellyfin", "vmid": 381, "node": "pve-core", "address": "192.168.0.81", "role": "media", "platform": "debian-13", "root": "media"}
+    machines = [*MACHINES, jellyfin]
+    vms, stopped_line = "virtualization/virtual-machines", "vm jellyfin: defined in Git but stopped on Proxmox"
+
+    def observed(status):
+        taken = {"doku-lab": snapshots()["doku-lab"]}
+        taken["doku-lab"]["guests"].append(guest(381, "jellyfin", "pve-core", kind="lxc", status=status, ip="192.168.0.81/24", ostype="debian"))
+        return taken
+
+    def run(api, apply, status="stopped", parked=("jellyfin",)):
+        return sync.reconcile(seed, machines, observed(status), api, apply, facts(), parked=parked)
+
+    # Created offline; the next plan changes nothing and asks nothing about it; the other Git VMs stay active.
+    api = FakeNetBox()
+    plan = run(api, False)
+    assert "create  vm jellyfin" in plan.operations and stopped_line not in plan.review, plan.review
+    run(api, True)
+    assert api.get(vms, name="jellyfin")["status"] == "offline" and api.get(vms, name="k3s-server-01")["status"] == "active"
+    plan = run(api, False)
+    assert plan.operations == [] and not any("jellyfin" in line for line in plan.review), (plan.operations, plan.review)
+    # Started while declared parked: one review line, the record stays offline until the entry goes.
+    plan = run(api, False, status="running")
+    assert plan.operations == [] and [line for line in plan.review if "jellyfin" in line] == [
+        "vm jellyfin: declared parked (services/parked-hosts.yaml) but running on Proxmox, recorded offline: remove its entry, or stop it"], plan.review
+    # Its entry removed: back to active, and the package's own line for a stopped Git VM returns.
+    plan = run(api, False, parked=())
+    assert plan.operations == ["update  vm jellyfin: status: 'offline' -> 'active'"] and stopped_line in plan.review, (plan.operations, plan.review)
+    run(api, True, parked=())
+    # An active record of a VM that becomes parked is changed to offline.
+    assert run(api, False).operations == ["update  vm jellyfin: status: 'active' -> 'offline'"]
+    # A parked name no root defines changes nothing; by default the list is services/parked-hosts.yaml, which names
+    # jellyfin (#1101).
+    assert run(FakeNetBox(), False, parked=("mgmt-control-01",)).operations == run(FakeNetBox(), False, parked=()).operations
+    fresh = FakeNetBox()
+    sync.reconcile(seed, machines, observed("stopped"), fresh, True, facts())
+    assert fresh.get(vms, name="jellyfin")["status"] == "offline"
+
+
 def main():
     try:
         chart()
@@ -1484,6 +1528,7 @@ def main():
     make_guards()
     reconciliation()
     offline_node()
+    parked_guests()
     wireless_and_tunnels()
     allocation()
     host_facts()
@@ -1500,7 +1545,7 @@ def main():
     print("PASS: chart pinned with single replicas, shared PostgreSQL, pinned Valkey, no secret in Git, LAN-only route; "
           "diagram plugins pinned by checksum and installed on a volume; reconciliation idempotent, never deletes, never overwrites what people entered, never prints serial numbers or "
           "hardware addresses; hosts report their hardware and switch port; Wi-Fi names stay out of Git; tunnel ends are what the members report; discovery read-only; "
-          "discovery, reconciliation and allocation check on the hash-pinned doku-netbox; a root never applied is skipped only when marked; its CLI configuration generated from inventory.yaml")
+          "discovery, reconciliation and allocation check on the hash-pinned doku-netbox; a root never applied is skipped only when marked; a parked Git VM is recorded offline; its CLI configuration generated from inventory.yaml")
 
 
 if __name__ == "__main__":
