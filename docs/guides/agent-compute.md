@@ -555,7 +555,7 @@ copies, and only a restore of the new VM's checkout is a way back.
 
 ### The retirement of mgmt-control-01
 
-Done on 2026-12-30: the operator decided the deletion of VM 100 with its disks, without a further backup (#764). Its last
+Done on 2026-12-29: the operator decided the deletion of VM 100 with its disks, without a further backup (#764). Its last
 backup, of 2026-12-28, stays on the backup server under the ordinary retention. The steps above that name the VM are the
 record of the migration.
 

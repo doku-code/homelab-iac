@@ -438,7 +438,7 @@ retired:
   - {path: virtualization/virtual-machines, name: pgr-01, cluster: doku-lab, reason: "VM366, upgrade rehearsal, destroyed 2026-11-27"}
   - {path: virtualization/virtual-machines, name: pgr-02, cluster: doku-lab, reason: "VM367, upgrade rehearsal, destroyed 2026-11-27"}
   - {path: virtualization/virtual-machines, name: pgr-03, cluster: doku-lab, reason: "VM368, upgrade rehearsal, destroyed 2026-11-27"}
-  - {path: virtualization/virtual-machines, name: mgmt-control-01, cluster: doku-lab, reason: "VM100, the former operator workstation, replaced by agent-compute-01, deleted 2026-12-30"}
+  - {path: virtualization/virtual-machines, name: mgmt-control-01, cluster: doku-lab, reason: "VM100, the former operator workstation, replaced by agent-compute-01, deleted 2026-12-29"}
   - {path: dcim/interfaces, name: nic2, reason: "pve-compute has two ports on its mainboard, not three"}
   - {path: dcim/interface-templates, name: nic2, reason: "pve-compute has two ports on its mainboard, not three"}
 

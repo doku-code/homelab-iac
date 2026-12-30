@@ -959,7 +959,7 @@ retired:
 - path: virtualization/virtual-machines
   name: mgmt-control-01
   cluster: doku-lab
-  reason: VM100, the former operator workstation, replaced by agent-compute-01, deleted 2026-12-30
+  reason: VM100, the former operator workstation, replaced by agent-compute-01, deleted 2026-12-29
 - path: dcim/interfaces
   name: nic2
   reason: pve-compute has two ports on its mainboard, not three

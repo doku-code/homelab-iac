@@ -570,7 +570,7 @@ include services/windmill/targets.mk
 
 # ─────────────────────────────────────────────
 # Shared by every OpenTofu root applied from the operator workstation (the MGMT_ names come from the first one, the
-# former workstation's, deleted 2026-12-30): the token guard, the credential source, the NetBox allocation check.
+# former workstation's, deleted 2026-12-29): the token guard, the credential source, the NetBox allocation check.
 # CT301 never receives these credentials.
 # ─────────────────────────────────────────────
 
@@ -1796,7 +1796,7 @@ OBS_PROMETHEUS_REPO := https://prometheus-community.github.io/helm-charts
 OBS_GRAFANA_LABS_REPO := https://grafana.github.io/helm-charts
 OBS_AGENT_ROOTS := k3s postgresql storage deploy-runner phase authentik observability
 
-.PHONY: observability-check observability-vm-check observability-deploy observability-agents observability-workstation observability-hosts observability-plan observability-apply observability-hostkeys observability-configure
+.PHONY: observability-check observability-vm-check observability-deploy observability-agents observability-agent-compute observability-hosts observability-plan observability-apply observability-hostkeys observability-configure
 
 # Offline, and what the validation workflow runs: the VM's root (mocked provider) and its playbook.
 observability-vm-check:

@@ -1576,7 +1576,7 @@ def main():
     assert "bypassPermissions" not in json.dumps(lead) + json.dumps(worker)
 
     # The orchestration VM's playbook applies the role.
-    assert "agent_worker" in (ROOT / "ansible/playbooks/configure-agent-compute.yml").read_text()
+    assert {"role": "agent_worker"} in yaml.safe_load((ROOT / "ansible/playbooks/configure-agent-compute.yml").read_text())[0]["roles"]
 
     # Helper: acts as the worker only through sudo -u, removes the clone's origin, probes the credential paths.
     helper = (ROOT / "scripts/agent-worker.sh").read_text()

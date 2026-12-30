@@ -14,8 +14,8 @@ phase_database_host: 192.168.0.60
 phase_database_port: 5432
 phase_database_name: phase
 phase_database_user: phase
-# Who may reach the frontend (3000) and the backend (8000): the edge proxy pair, the workstation (.39) and its
-# successor agent-compute-01 (.30, #595) while both run; .39 goes with the workstation's retirement. People use
+# Who may reach the frontend (3000) and the backend (8000): the edge proxy pair, the workstation
+# agent-compute-01 (.30, #595). People use
 # https://phase.doku-lab.net, which the edge serves to the LAN only.
 phase_lan: 192.168.0.0/24
 phase_clients: [192.168.0.72, 192.168.0.73, 192.168.0.30]

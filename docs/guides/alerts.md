@@ -104,7 +104,7 @@ to a week. `PodRestarting` is unchanged: more than 3 restarts in 30 minutes, a c
 why): `HostSilent` leaves it out by name, and **`ParkedHostReporting`** (warning, 15 minutes) fires when it sends
 metrics again, which means it was started by mistake or its parked state is over: remove its entry, or stop it. The
 patch report leaves it out too ([operating-system patching](operating-system-patching.md#parked-hosts)). Today:
-`mgmt-control-01`, stopped since 2026-12-20 and deleted on 2026-12-30; its entry goes after 2027-01-05, when
+`mgmt-control-01`, stopped since 2026-12-20 and deleted on 2026-12-29; its entry goes after 2027-01-05, when
 `HostSilent` no longer sees its last metrics. A host is parked in a reviewed change
 and the rules applied (`make observability-configure`); a silence is for an outage, not for a host that stays off.
 
@@ -336,8 +336,8 @@ The operator's workstation `agent-compute-01` (since 2026-12-20; group `agent_co
 (`ansible/roles/alloy_agent`, with the workstation filtering `mgmt-control-01` had),
 writing straight to the observability VM (`192.168.0.55:8428` and `:3100`, like the edge pair: the edge's sources do
 not include the workstation). Its row is **Workstation (agent-compute-01)** at the bottom of the dashboard
-*Virtual machines*: CPU and memory pressure, swap in use, load per CPU. The Homepage card *Management Workstation* still
-opens and reads `mgmt-control-01`: `agent-compute-01` gets a card only with the operator's approval (`NO_CARD`, #829).
+*Virtual machines*: CPU and memory pressure, swap in use, load per CPU. The Homepage card *Management
+Workstation* went with `mgmt-control-01`: `agent-compute-01` gets a card only with the operator's approval (`NO_CARD`, #829).
 
 - Collected: the node exporter's host metrics, as on every host (`alloy_agent_collectors`), but no filesystem
   of type FUSE and nothing mounted below `/home`, `/media` or `/srv/agent-work` (an account chooses those paths, and
@@ -371,7 +371,7 @@ rules first, so the two alerts exist when the metrics arrive):
 
 ```
 make observability-configure OBSERVABILITY_CONFIGURE_APPROVED=yes
-make observability-workstation OBSERVABILITY_WORKSTATION_APPROVED=yes
+make observability-agent-compute OBSERVABILITY_AGENT_COMPUTE_APPROVED=yes
 ```
 
 Before applying, whether systemd has already written to `/dev/kmsg` on this host (the lines the kernel rule now

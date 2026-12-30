@@ -415,7 +415,7 @@ def members_status():
 
     server.prom = unreachable
     assert server.check_deployments(hubble, "http://victoria-metrics.invalid")["error"].startswith("Prometheus: ")
-    # kind "hosts" (no card uses it since the former workstation's went, 2026-12-30): online when each host's agent has
+    # kind "hosts" (no card uses it since the former workstation's went, 2026-12-29): online when each host's agent has
     # sent node_load1 in the last minutes.
     workstation = {"label": "x", "kind": "hosts", "instances": ["host-01"]}
     pair = {**workstation, "instances": ["host-01", "other-01"]}

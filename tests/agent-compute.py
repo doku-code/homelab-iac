@@ -306,6 +306,7 @@ def test_playbook_and_role():
         {k: gate[k] for k in ("version", "url", "sha256")}
     toolchain = (ROLE / "tasks/toolchain.yml").read_text()
     assert 'checksum: "sha256:{{ agent_compute_opentofu.sha256 }}"' in toolchain and "SHA256SUMS" not in toolchain
+    assert re.fullmatch(r"[0-9a-f]{64}", defaults["agent_compute_mise_signing_sha256"]), "the mise signing key stays pinned"
     assert 'checksum: "sha256:{{ agent_compute_sops.sha256 }}"' in toolchain and "checksums.txt" not in toolchain
     assert re.fullmatch(r"[0-9a-f]{64}", defaults["agent_compute_sops"]["sha256"])
     sops = defaults["agent_compute_sops"]

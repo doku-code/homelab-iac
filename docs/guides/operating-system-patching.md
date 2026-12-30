@@ -178,7 +178,7 @@ Later: `systemctl --user list-timers os-patching-report.timer`.
 
 ### Parked hosts
 
-A host stopped on purpose and kept (`services/parked-hosts.yaml`, #764; today `mgmt-control-01`, deleted on 2026-12-30, until 2027-01-05) is
+A host stopped on purpose and kept (`services/parked-hosts.yaml`, #764; today `mgmt-control-01`, deleted on 2026-12-29, until 2027-01-05) is
 not contacted: the play ends it before its first task (`meta: end_host`), so it no longer shows as unreachable. It is
 among the hosts that gave no result, and `scripts/os-patching.py` writes `homelab_os_patch_host_parked` 1 for it, and
 no `host_collected` 0: `OsPatchHostNotCollected` stays quiet for it, from the first report that marks it parked
@@ -202,7 +202,7 @@ on the workstation can read on PBS what any unprivileged user can (packages, wor
 and nothing more.
 
 - **The key**: `keys/mgmt-control-01.pub`, the lead's workstation key pair, named after the former workstation (deleted
-  2026-12-30). Its private part is the lead's `~/.ssh/id_ed25519`, copied to agent-compute-01 with `~/.ssh`
+  2026-12-29). Its private part is the lead's `~/.ssh/id_ed25519`, copied to agent-compute-01 with `~/.ssh`
   ([agent-compute](agent-compute.md), migration item 6), where the report runs.
 - **The address**: the workstation's, derived from its declared range (role `agent-compute` in
   `services/netbox/inventory.yaml`), not written in the role.
