@@ -14,7 +14,7 @@ dateCreated: '2026-11-25T00:00:00.000Z'
 
 # homelab-iac
 
-> **ID:** GUIDE-home · **Type:** guide · **Status:** current · **Updated:** 2026-12-07 · **Source:** Homelab/homelab-iac · commit [2873a9d441a1](https://git.doku-lab.net/Homelab/homelab-iac/src/commit/2873a9d441a1754e40e5c9a0b85eeaa159cd261b/docs/home.md) · `docs/home.md` · [on main](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/docs/home.md)
+> **ID:** GUIDE-home · **Type:** guide · **Status:** current · **Updated:** 2026-12-07 · **Source:** Homelab/homelab-iac · commit [8274cf57e45e](https://git.doku-lab.net/Homelab/homelab-iac/src/commit/8274cf57e45e933b2b2c3ebf6604650d25550dd4/docs/home.md) · `docs/home.md` · [on main](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/docs/home.md)
 >
 > **Related:** [homelab-iac — project vision and overview](/docs/project-overview) · [Target homelab platform architecture](/docs/architecture/platform) · [Current handoff and next steps](/docs/handoff)
 
@@ -90,7 +90,6 @@ flowchart TB
     lab_disp_01["lab-disp-01<br/>Disposable VM"]
   end
   subgraph pve_management["pve-management · 192.168.0.10"]
-    mgmt_control_01["mgmt-control-01<br/>Admin workstation"]
     mgmt_secrets_01["mgmt-secrets-01<br/>Secret store"]
     mgmt_vault_01["mgmt-vault-01<br/>Password manager"]
     k3s_server_01["k3s-server-01<br/>k3s server"]

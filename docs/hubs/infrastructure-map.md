@@ -15,7 +15,7 @@ dateCreated: '2026-11-25T00:00:00.000Z'
 
 # Infrastructure map
 
-> **ID:** GUIDE-map-infrastructure · **Type:** guide · **Status:** current · **Updated:** 2026-11-25 · **Source:** Homelab/homelab-iac · commit [2873a9d441a1](https://git.doku-lab.net/Homelab/homelab-iac/src/commit/2873a9d441a1754e40e5c9a0b85eeaa159cd261b/docs/hubs/infrastructure-map.md) · `docs/hubs/infrastructure-map.md` · [on main](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/docs/hubs/infrastructure-map.md)
+> **ID:** GUIDE-map-infrastructure · **Type:** guide · **Status:** current · **Updated:** 2026-11-25 · **Source:** Homelab/homelab-iac · commit [8274cf57e45e](https://git.doku-lab.net/Homelab/homelab-iac/src/commit/8274cf57e45e933b2b2c3ebf6604650d25550dd4/docs/hubs/infrastructure-map.md) · `docs/hubs/infrastructure-map.md` · [on main](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/docs/hubs/infrastructure-map.md)
 >
 > **Related:** [Infrastructure inventory](/docs/reference/infrastructure-inventory) · [Target homelab platform architecture](/docs/architecture/platform) · [ADR-010: New Proxmox cluster founded on pve-management](/docs/decisions/adr-010-new-proxmox-cluster-on-pve-management) · [ADR-016: NetBox is the inventory and IPAM source of truth, populated from Git and read-only discovery](/docs/decisions/adr-016-netbox-is-the-inventory-and-ipam-source-of-truth-populated-f)
 
@@ -61,7 +61,6 @@ flowchart TB
     lab_disp_01["lab-disp-01<br/>Disposable VM"]
   end
   subgraph pve_management["pve-management · 192.168.0.10"]
-    mgmt_control_01["mgmt-control-01<br/>Admin workstation"]
     mgmt_secrets_01["mgmt-secrets-01<br/>Secret store"]
     mgmt_vault_01["mgmt-vault-01<br/>Password manager"]
     k3s_server_01["k3s-server-01<br/>k3s server"]
@@ -94,7 +93,7 @@ flowchart TB
 | `pve-core` | Hypervisor | Lenovo ThinkStation P350 Tiny | 192.168.0.11 | ts-router-01, k3s-server-02, pg-01, dns-01, infra-edge-02 | Intel Core i7-11700, 32 GB RAM, 256 GB NVMe for Proxmox and 1 TB NVMe for the guests (storage core-vms, since 2026-12-06), a 25 Gb SFP28 card |
 | `pve-infra` | Hypervisor | Beelink Mini S | 192.168.0.12 | ts-router-02, infra-observability-01, infra-edge-01, jellyfin, seerr, radarr, sonarr, prowlarr, home-assistant-01 | Intel Celeron N5095A, 8 GB RAM, 256 GB SATA SSD |
 | `pve-lab` | Hypervisor | ORIGIMAGIC Nebula Series | 192.168.0.16 | k3s-server-03, infra-identity-01, pg-02, dns-02, lab-disp-01 | AMD Ryzen 7 6800H, 28 GB usable RAM, 512 GB NVMe |
-| `pve-management` | Hypervisor | Lenovo ThinkCentre M90q | 192.168.0.10 | mgmt-control-01, mgmt-secrets-01, mgmt-vault-01, k3s-server-01 | Intel Core i5-10500T, 32 GB RAM, 256 GB NVMe; hosts the admin workstation (ADR-002) |
+| `pve-management` | Hypervisor | Lenovo ThinkCentre M90q | 192.168.0.10 | mgmt-secrets-01, mgmt-vault-01, k3s-server-01 | Intel Core i5-10500T, 32 GB RAM, 256 GB NVMe; hosts the admin workstation (ADR-002) |
 | `switch` | Switch | QNAP QSW-M3216R-8S8T | 192.168.0.3 |  | Core switch; every Proxmox host of doku-lab is plugged into it |
 | `truenas` | NAS | Custom build NAS, ASRock N100M mainboard | 192.168.0.13 | pbs | TrueNAS: Forgejo, Nextcloud, Plex, qBittorrent, Garage, the PBS VM. Pools: tank (2 x 8 TB mirror), fast-pool (1 TB NVMe), fastpool (1 TB USB SSD), backup-pool (1 TB USB), boot-pool (180 GB SATA SSD) |
 <!-- map:hosts:end -->
@@ -108,7 +107,6 @@ other hosts are kept as stable as possible. `pve-management` hosts the operator 
 <!-- map:guests:start -->
 | Guest | VMID | Host | Role | Address | vCPU | Memory | Disk | Status | Defined by |
 |---|---|---|---|---|---|---|---|---|---|
-| `mgmt-control-01` | 100 | pve-management | Admin workstation | 192.168.0.39 | 12 | 10 GB | 120 GB | Active | [`terraform/stacks/pve-management-control`](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/terraform/stacks/pve-management-control/) |
 | `deploy-runner-01` | 302 | pve-compute | Deployment runner | 192.168.0.32 | 6 | 4 GB | 24 GB | Active | [`terraform/stacks/deploy-runner`](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/terraform/stacks/deploy-runner/) |
 | `ci-runner-01` | 303 | pve-compute | CI runner | 192.168.0.33 | 4 | 6 GB | 48 GB | Active | [`terraform/stacks/ci-runner`](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/terraform/stacks/ci-runner/) |
 | `ts-router-01` | 306 | pve-core | Tailscale router | 192.168.0.36 | 1 | 0.5 GB | 8 GB | Active | Tailscale subnet router for the LAN (ansible/playbooks/configure-tailscale-routers.yml); container moved from the old host on 2026-11-21, not defined by a root yet |

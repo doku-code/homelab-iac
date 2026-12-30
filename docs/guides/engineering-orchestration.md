@@ -15,11 +15,11 @@ dateCreated: '2026-12-04T00:00:00.000Z'
 
 # Engineering orchestration
 
-> **ID:** GUIDE-engineering-orchestration · **Type:** guide · **Status:** current · **Updated:** 2026-12-24 · **Source:** Homelab/homelab-iac · commit [c07bb2122d66](https://git.doku-lab.net/Homelab/homelab-iac/src/commit/c07bb2122d66d28b161ffd04f6713fc98f072daf/docs/guides/engineering-orchestration.md) · `docs/guides/engineering-orchestration.md` · [on main](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/docs/guides/engineering-orchestration.md)
+> **ID:** GUIDE-engineering-orchestration · **Type:** guide · **Status:** current · **Updated:** 2026-12-24 · **Source:** Homelab/homelab-iac · commit [8274cf57e45e](https://git.doku-lab.net/Homelab/homelab-iac/src/commit/8274cf57e45e933b2b2c3ebf6604650d25550dd4/docs/guides/engineering-orchestration.md) · `docs/guides/engineering-orchestration.md` · [on main](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/docs/guides/engineering-orchestration.md)
 >
 > **Related:** [M016 — Engineering orchestration and the modular platform program](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/milestones/M016-engineering-orchestration-and-the-modular-platform-program.md) · [TASK-047 — Orchestration foundations: lead role, worker boundaries, program backlog fields and session recovery](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/tasks/TASK-047-orchestration-foundations-lead-role-worker-boundaries-progra.md) · [TASK-048 — Separate Unix identity for delegated worker sessions on mgmt-control-01](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/tasks/TASK-048-separate-unix-identity-for-delegated-worker-sessions-on-mgmt.md) · [TASK-056 — Plane as the program's task interface: API integration for tasks, dependencies, boards and agent assignments](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/tasks/TASK-056-plane-as-the-program-s-task-interface-api-integration-for-ta.md) · [TASK-064 — Enforced pre-merge validation of homelab-iac merge candidates](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/tasks/TASK-064-enforced-pre-merge-validation-of-homelab-iac-merge-candidate.md) · [TASK-097 — Cutover to OpenProject as the one operational backlog, lead scheduling through it, and the live acceptance scenario](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/tasks/TASK-097-cutover-to-openproject-as-the-one-operational-backlog-lead-s.md) · [Current handoff and next steps](/docs/handoff) · [Plane Community Edition on k3s](/docs/guides/plane) · [Project agent contract](/docs/guides/agent-worker-rules) · [OpenProject cutover runbook](/docs/guides/openproject-cutover-runbook) · [ADR-021: autonomous engineering program, standing authorization and repository organizations](/docs/decisions/adr-021-autonomous-engineering-program-standing-authorization-approv) · [ADR-030 — OpenProject owns the operational backlog after the cutover; Git keeps desired state, decisions and evidence](/docs/decisions/adr-030-openproject-owns-the-operational-backlog-after-the-cutover-g) · [DokuLab engineering program](/docs/architecture/dokulab-program) · [Claude Code 2.1.335: cleanupPeriodDays and what bounds a worker's ~/.claude](/docs/reference/external/claude-code-2-1-335-cleanupperioddays-and-what-bounds-a-work)
 
-One **lead** Claude Code session on `mgmt-control-01` coordinates the engineering program: contracts, scheduling,
+One **lead** Claude Code session on `agent-compute-01` coordinates the engineering program: contracts, scheduling,
 delegation, review, integration, CI and release reconciliation, consumer adoption, and the authorized live
 operations. Delegated agents implement or research bounded assignments. Everything here uses native Claude Code
 features (verified on CLI 2.1.335, 2026-12-04); there is no custom process manager.
@@ -82,7 +82,7 @@ destructive-safeguard, migration or recovery work).
   local `HEAD`), not for workers: a worktree's Git directory lives in the lead's home.
 ### Workstation layout
 
-The layout of `mgmt-control-01` since the consolidation of 2026-12-13 (work package #548). It is a convention for
+The layout of the workstation since the consolidation of 2026-12-13 (work package #548). It is a convention for
 people and agents, kept by these rules, not by an automatic cleaner.
 
 | Path | What belongs there | Who writes |
@@ -1291,7 +1291,7 @@ After the workstation saturated on 2026-12-07 (12 logical CPUs, load above 20, s
 workers' tests), the gate and the workers run under a budget that systemd enforces. The values are **measured
 hypotheses, not fixed configuration**: they live in the `agent_worker` role's defaults
 (`ansible/roles/agent_worker/defaults/main.yml`, `agent_gate_*` and `agent_worker_slice*`), are changed only there and
-applied with `make agent-worker-configure`, then compared in the gate reports (throttling, process and memory peaks)
+applied with `make agent-compute-configure`, then compared in the gate reports (throttling, process and memory peaks)
 and at the desktop. The role owns exactly two files of `/etc/systemd`:
 
 - `/etc/systemd/system/merge-gate-.service.d/10-budget.conf`: systemd applies a prefix drop-in to every unit whose
@@ -1611,7 +1611,7 @@ registry. What sets it: `scripts/merge-gate.sh` (main's copy, in the lead-owned 
 `TF_CLI_CONFIG_FILE=/opt/merge-gate-tools/providers.tfrc` when `MERGE_GATE_TOOLS` is set, after
 `merge-gate-steps.py --check-providers` has found every provider version the candidate's lock files name in the
 mirror with one of that lock file's `zh:` hashes (otherwise the gate stops before any step, naming
-`make agent-worker-configure`). That file has a `filesystem_mirror` and no `direct` block, and an explicit
+`make agent-compute-configure`). That file has a `filesystem_mirror` and no `direct` block, and an explicit
 `provider_installation` turns off the implied in-tree `terraform.d/plugins` directories; the variable takes
 precedence over a `~/.terraformrc` in the run's home and over whatever the lead's environment holds (the units get a
 fixed environment anyway). A candidate cannot change what the mirror serves (root-owned, and read-only in the unit
@@ -1635,8 +1635,8 @@ Check out the candidate's branch in a worktree of the lead's checkout, apply the
 root (its `HEAD` is read), integrate, then apply again without it (which removes the old version):
 
 ```bash
-make agent-worker-configure AGENT_WORKER_CONFIGURE_APPROVED=yes \
-  AGENT_WORKER_ARGS="-e '{\"agent_gate_provider_candidate_roots\": [\"<the candidate worktree>\"]}'"
+make agent-compute-configure AGENT_COMPUTE_CONFIGURE_APPROVED=yes \
+  AGENT_COMPUTE_ANSIBLE_ARGS="-e '{\"agent_gate_provider_candidate_roots\": [\"<the candidate worktree>\"]}'"
 ```
 
 From the candidate roots the parser accepts only versions of providers (`host/namespace/type`) main's lock files
@@ -1647,8 +1647,8 @@ does not name: after reading its lock file (source, version, `zh:` hashes agains
 exactly that provider, which is admitted under the same cap while the rest of that tree stays bound by main:
 
 ```bash
-make agent-worker-configure AGENT_WORKER_CONFIGURE_APPROVED=yes \
-  AGENT_WORKER_ARGS="-e '{\"agent_gate_provider_candidate_roots\": [\"<the candidate worktree>\"], \"agent_gate_provider_allow\": [\"registry.terraform.io/<namespace>/<type>\"]}'"
+make agent-compute-configure AGENT_COMPUTE_CONFIGURE_APPROVED=yes \
+  AGENT_COMPUTE_ANSIBLE_ARGS="-e '{\"agent_gate_provider_candidate_roots\": [\"<the candidate worktree>\"], \"agent_gate_provider_allow\": [\"registry.terraform.io/<namespace>/<type>\"]}'"
 ```
 
 After the merge the provider is main's and needs no allowance. The former `agent_gate_provider_lock_roots` is
@@ -1664,8 +1664,8 @@ TASK-119); `doku.infra` and the `doku-tofu-modules` tag from `git.doku-lab.net` 
 Apply the role on the workstation, check mode first, then for real, then probe:
 
 ```bash
-make agent-worker-configure AGENT_WORKER_CONFIGURE_APPROVED=yes AGENT_WORKER_ARGS=--check   # diff only
-make agent-worker-configure AGENT_WORKER_CONFIGURE_APPROVED=yes
+make agent-compute-configure AGENT_COMPUTE_CONFIGURE_APPROVED=yes AGENT_COMPUTE_ANSIBLE_ARGS=--check   # diff only
+make agent-compute-configure AGENT_COMPUTE_CONFIGURE_APPROVED=yes
 make agent-worker-probe
 id claude-gate                                                 # one group, claude-gate
 git init -q --bare --shared=0640 /srv/agent-review/lead.git   # then re-point worker verification there

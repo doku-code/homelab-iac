@@ -16,7 +16,7 @@ dateCreated: '2026-12-08T00:00:00.000Z'
 
 # Plane decommissioning: what was removed, the recovery archive, how to restore
 
-> **ID:** GUIDE-plane-decommissioning · **Type:** guide · **Status:** current · **Updated:** 2026-12-09 · **Source:** Homelab/homelab-iac · commit [abff99ccf836](https://git.doku-lab.net/Homelab/homelab-iac/src/commit/abff99ccf8369782a31411f56273986005fdd7b6/docs/guides/plane-decommissioning.md) · `docs/guides/plane-decommissioning.md` · [on main](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/docs/guides/plane-decommissioning.md)
+> **ID:** GUIDE-plane-decommissioning · **Type:** guide · **Status:** current · **Updated:** 2026-12-09 · **Source:** Homelab/homelab-iac · commit [8274cf57e45e](https://git.doku-lab.net/Homelab/homelab-iac/src/commit/8274cf57e45e933b2b2c3ebf6604650d25550dd4/docs/guides/plane-decommissioning.md) · `docs/guides/plane-decommissioning.md` · [on main](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/docs/guides/plane-decommissioning.md)
 >
 > **Related:** [TASK-126 — Plane retirement: card removed, then the full decommissioning and the SDK's archival after the verified cutover](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/tasks/TASK-126-plane-retirement-card-removed-then-the-full-decommissioning.md) · [TASK-097 — Cutover to OpenProject as the one operational backlog, lead scheduling through it, and the live acceptance scenario](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/tasks/TASK-097-cutover-to-openproject-as-the-one-operational-backlog-lead-s.md) · [TASK-071 — Object-storage consolidation: Plane's bundled MinIO and other S3 consumers move to Garage](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/tasks/TASK-071-object-storage-consolidation-plane-s-bundled-minio-and-other.md) · [ADR-030 — OpenProject owns the operational backlog after the cutover; Git keeps desired state, decisions and evidence](/docs/decisions/adr-030-openproject-owns-the-operational-backlog-after-the-cutover-g) · [ADR-027 — OpenProject Community Edition replaces Plane as the operational project-management system](/docs/decisions/adr-027-openproject-community-edition-replaces-plane-as-the-operatio) · [ADR-022 — Plane owns the work state of program tasks; Git keeps their definition (proposal)](/docs/decisions/adr-022-plane-owns-the-work-state-of-program-tasks-git-keeps-their-d) · [ADR-004: Secrets — Phase at runtime, SOPS + age for bootstrap](/docs/decisions/adr-004-secrets-phase-runtime-sops-bootstrap) · [Plane Community Edition on k3s](/docs/guides/plane) · [OpenProject cutover runbook](/docs/guides/openproject-cutover-runbook)
 
@@ -74,7 +74,7 @@ out by their retention.
 ## After the merge (the lead's five live steps)
 
 1. The DNS answer `plane.doku-lab.net`: `make dns-configure-plan`, then `make dns-configure`.
-2. The relay directory `/srv/plane-relay`: `make agent-worker-configure` (the role removes it and the broker's unit
+2. The relay directory `/srv/plane-relay`: `make agent-compute-configure` (the role removes it and the broker's unit
    files by literal path).
 3. The store's Plane keys: every key of `/plane`, `PG_APP_PLANE_PASSWORD` in `/postgresql`, the two admin keys of
    `plane-uploads` in `/garage` (the two secret keys are in the archive).

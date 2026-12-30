@@ -16,7 +16,7 @@ dateCreated: '2026-11-21T00:00:00.000Z'
 
 # Infrastructure inventory
 
-> **ID:** DOC-infrastructure-inventory · **Type:** reference · **Status:** current · **Updated:** 2026-12-15 · **Source:** Homelab/homelab-iac · commit [2873a9d441a1](https://git.doku-lab.net/Homelab/homelab-iac/src/commit/2873a9d441a1754e40e5c9a0b85eeaa159cd261b/docs/reference/infrastructure-inventory.md) · `docs/reference/infrastructure-inventory.md` · [on main](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/docs/reference/infrastructure-inventory.md)
+> **ID:** DOC-infrastructure-inventory · **Type:** reference · **Status:** current · **Updated:** 2026-12-15 · **Source:** Homelab/homelab-iac · commit [8274cf57e45e](https://git.doku-lab.net/Homelab/homelab-iac/src/commit/8274cf57e45e933b2b2c3ebf6604650d25550dd4/docs/reference/infrastructure-inventory.md) · `docs/reference/infrastructure-inventory.md` · [on main](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/docs/reference/infrastructure-inventory.md)
 >
 > **Related:** [Target homelab platform architecture](/docs/architecture/platform) · [M013 — NetBox inventory and IPAM](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/milestones/M013-netbox-inventory-and-ipam.md) · [TASK-030 — NetBox as the full inventory: real hardware, ports, cables, guests and diagram plugins](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/tasks/TASK-030-netbox-as-the-full-inventory-real-hardware-ports-cables-gues.md) · [ADR-016: NetBox is the inventory and IPAM source of truth, populated from Git and read-only discovery](/docs/decisions/adr-016-netbox-is-the-inventory-and-ipam-source-of-truth-populated-f)
 
@@ -127,7 +127,6 @@ missing from the list of a node that is up is still reported as gone (`Not on Pr
 
 | Name | VMID | Host | Role | System | vCPU | Memory | Disk | Address | Status | Description |
 |---|---|---|---|---|---|---|---|---|---|---|
-| mgmt-control-01 | 100 | pve-management | Admin workstation | Ubuntu 26.04 | 12 | 10 GB | 120 GB | 192.168.0.39/24 | Active | terraform/stacks/pve-management-control |
 | deploy-runner-01 | 302 | pve-compute | Deployment runner | Debian 13 | 6 | 4 GB | 24 GB | 192.168.0.32/24 | Active | terraform/stacks/deploy-runner |
 | ci-runner-01 | 303 | pve-compute | CI runner | Debian 13 | 4 | 6 GB | 48 GB | 192.168.0.33/24 | Active | terraform/stacks/ci-runner |
 | ts-router-01 | 306 | pve-core | Tailscale router | Debian 13 | 1 | 0.5 GB | 8 GB | 192.168.0.36/24 | Active | Tailscale subnet router for the LAN (ansible/playbooks/configure-tailscale-routers.yml); container moved from the old host on 2026-11-21, not defined by a root yet |
@@ -201,7 +200,6 @@ The names of the Wi-Fi networks and the addresses inside the tailnet are in NetB
 | 192.168.0.36/24 | ts-router-01 net0 |  |  | ts-router-01 |
 | 192.168.0.37/24 | ts-router-02 net0 |  |  | ts-router-02 |
 | 192.168.0.38/24 | mgmt-secrets-01 net0 |  |  | mgmt-secrets-01 |
-| 192.168.0.39/24 | mgmt-control-01 net0 |  |  | mgmt-control-01 |
 | 192.168.0.40/24 | k3s-server-01 net0 |  |  | k3s-server-01 |
 | 192.168.0.41/24 | k3s-server-02 net0 |  |  | k3s-server-02 |
 | 192.168.0.42/24 | k3s-server-03 net0 |  |  | k3s-server-03 |

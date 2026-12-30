@@ -18,7 +18,7 @@ dateCreated: '2026-12-05T00:00:00.000Z'
 
 # PostgreSQL backups
 
-> **ID:** GUIDE-postgresql-backups · **Type:** guide · **Status:** current · **Updated:** 2026-12-29 · **Source:** Homelab/homelab-iac · commit [949374b8c089](https://git.doku-lab.net/Homelab/homelab-iac/src/commit/949374b8c0899bf231b6197a860ac4fe8dfa99bf/docs/guides/postgresql-backups.md) · `docs/guides/postgresql-backups.md` · [on main](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/docs/guides/postgresql-backups.md)
+> **ID:** GUIDE-postgresql-backups · **Type:** guide · **Status:** current · **Updated:** 2026-12-29 · **Source:** Homelab/homelab-iac · commit [80381af708bb](https://git.doku-lab.net/Homelab/homelab-iac/src/commit/80381af708bb03e68d9f7c72e2b4331bf2518096/docs/guides/postgresql-backups.md) · `docs/guides/postgresql-backups.md` · [on main](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/docs/guides/postgresql-backups.md)
 >
 > **Related:** [TASK-070 — Backup and recovery integration: PostgreSQL, Plane, Forgejo, Phase, Authentik, Vaultwarden, NetBox, state](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/tasks/TASK-070-backup-and-recovery-integration-postgresql-plane-forgejo-pha.md) · [ADR-015: PostgreSQL runs on three Patroni VMs outside k3s](/docs/decisions/adr-015-postgresql-runs-on-three-patroni-vms-outside-k3s) · [ADR-023: data services — PostgreSQL first, Garage for S3, central caches and brokers, explicit exceptions](/docs/decisions/adr-023-data-services-postgresql-first-on-the-shared-cluster-garage) · [ADR-024: Proxmox Backup Server on TrueNAS, client-side encryption, the cluster side as a controlled operation](/docs/decisions/adr-024-backups-go-to-proxmox-backup-server-on-truenas-without-clien) · [ADR-004: Secrets — Phase at runtime, SOPS + age for bootstrap](/docs/decisions/adr-004-secrets-phase-runtime-sops-bootstrap) · [ADR-012: External NVMe-backed Kubernetes storage, TrueNAS for backups, Ceph later](/docs/decisions/adr-012-external-nvme-storage-truenas-backups) · [Backup and recovery](/docs/architecture/backup-and-recovery) · [Garage](/docs/guides/garage) · [pgBackRest 2.60: S3 repository on Garage, encryption and Patroni](/docs/reference/external/pgbackrest-2-60-s3-repository-on-garage-encryption-and-patro)
 
@@ -111,7 +111,7 @@ this repository. Where each lives:
 |---|---|---|
 | Passphrase and the members' write key, in use | each member, `/etc/pgbackrest/conf.d/secrets.conf` (0640 root:postgres) | the cluster |
 | Store copy | Phase `/postgresql` (`PG_BACKUP_CIPHER_PASS`, `DOKU_PG_BACKUP_*`, `DOKU_PG_BACKUP_READ_*`) | Phase, **whose own database is in these backups**: never the only copy |
-| Bundle copy | the recovery bundle: `/postgresql` is a bootstrap path (`doku-secrets.toml`), age-encrypted; today on the workstation (VM 100) only, a copy outside the homelab is the open blocker below | the age identity only; while it is on the workstation alone, also that VM (and PBS, which backs it up) |
+| Bundle copy | the recovery bundle: `/postgresql` is a bootstrap path (`doku-secrets.toml`), age-encrypted; today on the workstation (VM 300) only, a copy outside the homelab is the open blocker below | the age identity only; while it is on the workstation alone, also that VM (and PBS, which backs it up) |
 | Paper copy of the passphrase (recommended) | printed once by the operator from the bundle, kept apart from the age identity | nothing here |
 | Image copies | PBS's backups of pg-01..03 hold `secrets.conf` (encrypted with PBS's own key, ADR-024) | PBS and its key |
 
@@ -122,7 +122,7 @@ changed for an existing repository: a lost passphrase loses every backup, and a 
 new full backup.
 
 **Blocker until it is done** (the handoff's open item): the operator has not yet opened the recovery bundle once and
-kept a copy outside the homelab. Until then the bundle on the workstation (VM 100, itself in PBS) is the only
+kept a copy outside the homelab. Until then the bundle on the workstation (VM 300, itself in PBS) is the only
 independent copy, and the drill's key-recovery run (checklist step 13) cannot be called independent. The backups are
 still worth taking meanwhile (they need the bundle or Phase, not the cluster), but TASK-070's third criterion stays
 open.
