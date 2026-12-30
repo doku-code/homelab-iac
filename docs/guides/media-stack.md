@@ -37,7 +37,7 @@ How the repository says it, and what keeps it so:
 | `terraform/stacks/media` | `parked = true` (the only value its validation accepts), node `pve-core`, `core-vms`: `start_on_boot` false, not started; output `parked` |
 | `make media-mounts` | refused: `MEDIA_NODE_ADDRESS` is empty (no prepared node) and the root's output `parked` is not `false` |
 | `configure-media.yml`, the node's play | targets the group `media_node`, which no inventory defines while parked, and refuses while the containers are in `services/parked-hosts.yaml` |
-| `make media-plan` | refuses the six creates it shows until the state entries are adopted at `pve-core` ([Proxmox hosts](proxmox-hosts.md#a-container-moved-by-hand)): the containers were moved by hand, and the provider looks for them on `pve-infra` |
+| `make media-plan` | fails until the state entries are dropped and the containers adopted at `pve-core` ([Proxmox hosts](proxmox-hosts.md#a-container-moved-by-hand), `make media-state-drop`, the operator's decision #1118): the containers were moved by hand, the state still names `pve-infra`, which left the cluster (HTTP 595) |
 | `make media-status` | says `node: none prepared` |
 | `services/parked-hosts.yaml` | the six names: `HostSilent` and `ServiceNotAnswering` leave them out, `ParkedHostReporting` warns if one answers again; the patch report does not contact them |
 | `ansible/vars/dns.yml` | `jellyfin` and `seerr` declared `parked`: their DNS answers are probed, their pages and machine paths are not; `media` keeps its `sign-in` probe (Authentik answers it with the tools stopped, so a lost forward authentication shows) |

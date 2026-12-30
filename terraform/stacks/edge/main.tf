@@ -12,9 +12,10 @@ provider "proxmox" {
 # node would be replaced, and the automation's token may not delete files (Datastore.Allocate is not in its role, on
 # purpose). The containers ignore their template once they exist, so the switch itself changes no container; the
 # files stay on their nodes without an owner (`make media-audit`, guides/proxmox-installation-media.md).
-# A container moved by hand (infra-edge-01, 2026-12-30): the provider looks for it on the node the state names, finds
-# none and plans a create, which `make edge-plan` refuses (scripts/tofu-plan-policy.py --forbid-create). Its state is
-# repaired by the adoption below, a step of its own the operator approves (guides/proxmox-hosts.md).
+# A container moved by hand (infra-edge-01, 2026-12-30): the provider looks for it on the node the state names. While
+# that node answered, it found none and planned a create, which `make edge-plan` refuses (scripts/tofu-plan-policy.py
+# --forbid-create); since pve-infra left the cluster the plan fails (HTTP 595). Its state is repaired by the drop and
+# the adoption below, a step of its own the operator approves (guides/proxmox-hosts.md).
 removed {
   from = proxmox_download_file.template
   lifecycle {
@@ -72,8 +73,8 @@ moved {
 }
 
 # Adopting a container moved by hand (#1101; guides/proxmox-hosts.md, "A container moved by hand"): the provider looks
-# for a container on the node its state names, finds none and plans a create. After a refresh-only plan has dropped
-# that stale entry, `make edge-plan EDGE_ADOPT=<name>` imports the running container at its node. Empty otherwise: the
+# for a container on the node its state names. Once `make edge-state-drop EDGE_DROP_NODE=<gone node>` has dropped the
+# stale entries, `make edge-plan EDGE_ADOPT=<name>` imports the running container at its node. Empty otherwise: the
 # block is then no import at all, and once a container is in the state OpenTofu ignores its import.
 import {
   for_each = var.adopt

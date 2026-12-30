@@ -7,9 +7,10 @@
 # The template comes from the shared media storage (terraform/stacks/pve-media owns the file there). The root's former
 # copy on pve-infra is only forgotten (#1101): the containers left that node, a copy keyed to their node would be
 # replaced, and the automation's token may not delete files. The containers ignore their template once they exist.
-# The six containers were moved by hand (2026-12-30): the provider looks for them on the node the state names, finds
-# none and plans six creates, which `make media-plan` refuses (scripts/tofu-plan-policy.py --forbid-create). Their state
-# is repaired by the adoption at the end of this file, a step of its own the operator approves (guides/proxmox-hosts.md).
+# The six containers were moved by hand (2026-12-30): the provider looks for them on the node the state names. While
+# that node answered it planned six creates, which `make media-plan` refuses (scripts/tofu-plan-policy.py
+# --forbid-create); since pve-infra left the cluster the plan fails (HTTP 595). Their state is repaired by the drop and
+# the adoption at the end of this file, a step of its own the operator approves (guides/proxmox-hosts.md).
 removed {
   from = proxmox_download_file.template
   lifecycle {
@@ -81,8 +82,8 @@ moved {
 }
 
 # Adopting a container moved by hand (#1101; guides/proxmox-hosts.md, "A container moved by hand"): the provider looks
-# for a container on the node its state names, finds none and plans a create. After a refresh-only plan has dropped
-# those stale entries, `make media-plan MEDIA_ADOPT="<names>"` imports the containers at var.node. Empty otherwise.
+# for a container on the node its state names. Once `make media-state-drop MEDIA_DROP_NODE=<gone node>` has dropped
+# the stale entries, `make media-plan MEDIA_ADOPT="<names>"` imports the containers at var.node. Empty otherwise.
 import {
   for_each = var.adopt
   to       = module.service[each.key].proxmox_virtual_environment_container.this
