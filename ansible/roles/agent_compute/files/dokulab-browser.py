@@ -10,20 +10,26 @@ library only. A small wrapper over the pinned Playwright MCP server and its Chro
   dokulab-browser profile list | remove NAME
   dokulab-browser status | clean
 
+The same file installed as dokulab-browser-chromium is the launcher Playwright starts in place of Chromium (its
+executablePath): it takes one of the account's slots and, for a profile, the profile's lock, then becomes that Chromium
+(exec), so both are held exactly as long as the browser runs and the kernel lets go of them however it ends. A full
+house or a busy profile is the error of that one browser call, in words the agent can act on.
+
 Without --profile the browser is ephemeral (its profile in memory, as before #1066): for tests, and for any page an
 agent does not trust. A profile is the account's own (~/.local/state/dokulab-browser/profiles/NAME, 0700), opened by
-one browser at a time (flock: the kernel lets go when its holder dies, so a crash never blocks the next start), and
-asks only for the origins declared when it was created (Playwright's allowedOrigins: a guard against pointing a
-signed-in profile at the wrong page, not a security boundary; untrusted pages get the ephemeral browser).
+one browser at a time, and asks only for the origins declared when it was created (Playwright's allowedOrigins: a guard
+against pointing a signed-in profile at the wrong page, not a security boundary; untrusted pages get the ephemeral
+browser). dokulab-browser guides an agent; it does not confine one that has a shell: every session of one account can
+read that account's profiles.
 
-What the kernel ends first when memory runs out (#1066, without any privilege): every process of a browser run (the
-server, Chromium and every process Chromium starts) has oom_score_adj raised to 800, an account's right; Chromium lowers
-some of its own (the browser and its zygotes to 0), so the run raises them again every two seconds. The agent stays at
-its own score, and its scope continues after such a kill (scripts/agent-worker.sh starts it with OOMPolicy=continue).
-An account with a user manager (the lead's) runs each browser in a user scope of dokulabbrowsers.slice, with its own
-hard memory limit (systemd-run --user, no privilege). A small number of browsers per account at once (slots, flock),
-one per profile. The run is its descendants' subreaper: when it ends, however its server ended, it stops every process
-it started, Chromium's included; its own children die with it (parent-death signal) when it is killed.
+Memory, without any privilege: every process of a browser has oom_score_adj 800 (an account may raise its own; Chromium
+lowers some, the run raises them again every two seconds), so the kernel ends a browser before the agent. A browser
+whose processes hold more than watch_mib of memory of their own (resident, not shared) is ended by the run, in order,
+and the next browser call says why: a watch, not a wall (a fast jump can pass it; the kernel's choice then applies). The
+session's own scope must continue after such a kill: the launcher refuses while it reads OOMPolicy=stop there. An
+account with a user manager (the lead's) runs each browser in a user scope of dokulabbrowsers.slice instead, with its
+own hard limit (systemd-run --user, no privilege). The run ends with its agent: it watches its parent (parent-death
+signal and the parent's pid) and stops every process it started, Chromium's included, within a bounded time.
 """
 from __future__ import annotations
 
@@ -45,27 +51,33 @@ import time
 from pathlib import Path
 
 CONFIG_PATH = os.environ.get("DOKULAB_BROWSER_CONFIG", "/etc/dokulab/browser.json")
+LAUNCHER = "dokulab-browser-chromium"
 NAME = re.compile(r"[a-z][a-z0-9-]{0,30}[a-z0-9]")
 ORIGIN = re.compile(r"https?://(?:[a-z0-9-]+\.)*[a-z0-9-]+(?::(?:[0-9]{1,5}|\*))?")
 EX_USAGE, EX_TEMPFAIL, EX_NOPERM, EX_CONFIG = 64, 75, 77, 78
 CHROMIUM_LOCKS = ("SingletonLock", "SingletonSocket", "SingletonCookie")
 PR_SET_PDEATHSIG, PR_SET_CHILD_SUBREAPER = 1, 36
 OOM_SCORE_ADJ = 800
+BINARIES = {"chromium": "chromium-*/chrome-linux64/chrome",
+            "headless-shell": "chromium_headless_shell-*/chrome-headless-shell-linux64/chrome-headless-shell"}
+# What reaches the MCP server and its Chromium of the caller's environment (the launcher reads the DOKULAB_ ones).
+PASSED = ("HOME", "USER", "LOGNAME", "PATH", "LANG", "XDG_RUNTIME_DIR", "DOKULAB_BROWSER_CONFIG", "DOKULAB_BROWSER_STATE")
 # VNC's own password scheme reads 8 characters: the one-time password of a sign-in has exactly that many, from an
 # alphabet without look-alikes. It guards a loopback port behind SSH for one connection and a few minutes.
 VNC_ALPHABET = "abcdefghjkmnpqrstuvwxyzABCDEFGHJKLMNPQRSTUVWXYZ23456789"
 
-# The sign-in browser: Playwright's own launch (the same switches as the MCP server's, so the profile's cookies stay
-# readable by both), headed, sandbox on, until the person closes the window or the wrapper closes its input.
+# The sign-in browser: Playwright's own launch through the launcher (the same Chromium as a profile's MCP server, so the
+# profile's cookies stay readable by both), headed, sandbox on, until the person closes the window or the run ends it.
 SIGNIN_JS = r"""
 const { chromium } = require(process.env.DOKULAB_PLAYWRIGHT);
 (async () => {
   const context = await chromium.launchPersistentContext(process.env.DOKULAB_PROFILE_DIR, {
-    headless: false, channel: 'chromium', chromiumSandbox: true, viewport: null });
+    headless: false, executablePath: process.env.DOKULAB_LAUNCHER, chromiumSandbox: true, viewport: null });
   let closing = false;
   const close = async () => { if (!closing) { closing = true; await context.close().catch(() => {}); } process.exit(0); };
   context.on('close', () => process.exit(0));
   process.stdin.on('end', close);
+  process.on('SIGTERM', close);
   process.stdin.resume();
   const page = context.pages()[0] || await context.newPage();
   await page.goto(process.env.DOKULAB_START_URL).catch(e => console.error('dokulab-browser: ' + e.message));
@@ -82,13 +94,15 @@ class Refused(Exception):
 
 # --- configuration and the account's own state ----------------------------------------------------------------------
 
-def load_config(path: str = CONFIG_PATH) -> dict:
+def load_config(path: str | None = None) -> dict:
+    path = path or os.environ.get("DOKULAB_BROWSER_CONFIG", CONFIG_PATH)
     try:
         config = json.loads(Path(path).read_text())
     except (OSError, ValueError) as error:
         raise Refused(f"cannot read {path}: {error}", EX_CONFIG) from error
-    for key in ("node", "mcp_cli", "playwright", "browsers", "wrapper", "slice", "scope", "per_account", "scratch",
-                "idle_minutes", "xvfb", "xauth", "x11vnc", "screen", "signin_minutes", "vnc_ports", "ssh_target"):
+    for key in ("node", "mcp_cli", "playwright", "browsers", "wrapper", "launcher", "systemctl", "slice", "scope",
+                "per_account", "watch_mib", "scratch", "idle_minutes", "xvfb", "xauth", "x11vnc", "screen",
+                "signin_accounts", "signin_minutes", "vnc_ports", "ssh_target"):
         if key not in config:
             raise Refused(f"{path}: no {key}", EX_CONFIG)
     return config
@@ -128,8 +142,12 @@ def profile_name(name: str) -> str:
     return name
 
 
+def profiles_dir() -> Path:
+    return private_dir(state_root() / "profiles")
+
+
 def profile_path(name: str) -> Path:
-    return state_root() / "profiles" / profile_name(name)
+    return profiles_dir() / profile_name(name)
 
 
 def read_profile(name: str) -> dict:
@@ -140,7 +158,7 @@ def read_profile(name: str) -> dict:
     try:
         declared = json.loads((path / "profile.json").read_text())
     except (OSError, ValueError) as error:
-        raise Refused(f"profile {name}: cannot read profile.json ({error})", EX_CONFIG) from error
+        raise Refused(f"profile {name}: cannot read profile.json ({error}); dokulab-browser profile remove {name}", EX_CONFIG) from error
     origins = declared.get("origins")
     if not isinstance(origins, list) or not origins or not all(isinstance(o, str) and ORIGIN.fullmatch(o) for o in origins):
         raise Refused(f"profile {name}: profile.json declares no valid origins", EX_CONFIG)
@@ -148,47 +166,81 @@ def read_profile(name: str) -> dict:
 
 
 def create_profile(name: str, origins: list[str]) -> Path:
+    """Built in a private folder beside it and renamed into place: a crash leaves a .new- folder (removed by `clean`),
+    never a half-made profile under the name."""
     bad = [o for o in origins if not ORIGIN.fullmatch(o)]
     if not origins or bad:
         raise Refused(f"each --origin is scheme://host[:port], lower case, no path (refused: {bad or 'none given'})")
-    private_dir(state_root() / "profiles")
     path = profile_path(name)
-    if path.exists():
+    if os.path.lexists(path):
         raise Refused(f"profile {name} exists already (dokulab-browser profile remove {name} first)")
-    private_dir(path)
-    private_dir(path / "chromium")
-    # Chromium's "continue where you left off": it then keeps session cookies (most sign-ins) across restarts, which
-    # it otherwise drops when the browser closes. Written once, before the first start; Chromium owns the file after.
-    private_dir(path / "chromium" / "Default")
-    preferences = os.open(path / "chromium" / "Default" / "Preferences", os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600)
-    with os.fdopen(preferences, "w") as out:
-        json.dump({"session": {"restore_on_startup": 1}}, out)
-    target = path / "profile.json"
-    fd = os.open(target, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600)
-    with os.fdopen(fd, "w") as out:
-        json.dump({"origins": list(dict.fromkeys(origins)), "created": int(time.time())}, out)
+    new = Path(tempfile.mkdtemp(prefix=f".new-{name}-", dir=path.parent))
+    try:
+        # Chromium's "continue where you left off": it then keeps session cookies (most sign-ins) across restarts, which
+        # it otherwise drops when the browser closes. Written once, before the first start; Chromium owns the file after.
+        private_dir(new / "chromium")
+        private_dir(new / "chromium" / "Default")
+        preferences = os.open(new / "chromium" / "Default" / "Preferences", os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600)
+        with os.fdopen(preferences, "w") as out:
+            json.dump({"session": {"restore_on_startup": 1}}, out)
+        fd = os.open(new / "profile.json", os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600)
+        with os.fdopen(fd, "w") as out:
+            json.dump({"origins": list(dict.fromkeys(origins)), "created": int(time.time())}, out)
+        if os.path.lexists(path):
+            raise Refused(f"profile {name} exists already (dokulab-browser profile remove {name} first)")
+        os.rename(new, path)
+    except BaseException:
+        if new.exists():
+            remove_tree(new)
+        raise
     return path
 
 
 def remove_profile(name: str) -> None:
-    profile = read_profile(name)
-    with ProfileLock(profile["path"]):
-        remove_tree(profile["path"])
+    """Any folder under the name (a readable profile or not), once no browser has it open."""
+    path = profile_path(name)
+    if not os.path.lexists(path):
+        raise Refused(f"no profile {name} for {account().pw_name}")
+    private_dir(path)
+    with ProfileLock(path):
+        remove_tree(path)
+
+
+def flock_holder(path: Path, locks: str = "/proc/locks") -> int | None:
+    """The process holding a flock on `path`, read from the kernel's list, never by taking the lock: a look never
+    refuses someone else's start."""
+    try:
+        info = os.lstat(path)
+    except FileNotFoundError:
+        return None
+    want = (os.major(info.st_dev), os.minor(info.st_dev), info.st_ino)
+    for line in Path(locks).read_text().splitlines():
+        fields = line.split()
+        if len(fields) < 6 or fields[1] != "FLOCK":  # "->" marks a waiter, not a holder
+            continue
+        try:
+            major, minor, inode = fields[5].split(":")
+            if (int(major, 16), int(minor, 16), int(inode)) == want:
+                return int(fields[4])
+        except ValueError:
+            continue
+    return None
 
 
 class ProfileLock:
-    """One browser at a time per profile: an exclusive flock on profile/lock, never waited for. The kernel releases it
-    when the holder ends, however it ends; the holder's pid in the file only names it in the refusal."""
+    """One holder at a time: an exclusive flock on <dir>/<file>, never waited for. The kernel releases it when the
+    holder ends, however it ends (the launcher's lock is Chromium's after exec)."""
 
     def __init__(self, path: Path, file: str = "lock"):
         self.file = path / file
         self.fd = -1
 
     def holder(self) -> str:
-        try:
-            return self.file.read_text().split()[0]
-        except (OSError, IndexError):
-            return "?"
+        pid = flock_holder(self.file)
+        return "?" if pid is None else str(pid)
+
+    def free(self) -> bool:
+        return flock_holder(self.file) is None
 
     def __enter__(self):
         if self.fd >= 0:
@@ -200,40 +252,29 @@ class ProfileLock:
             os.close(self.fd)
             self.fd = -1
             raise Refused(f"profile {self.file.parent.name} is open in another browser (pid {self.holder()}): one at a "
-                          "time; it is free again when that one ends", EX_TEMPFAIL) from None
-        os.ftruncate(self.fd, 0)
-        os.write(self.fd, f"{os.getpid()} {int(time.time())}\n".encode())
+                          "time; close that browser (browser_close) or wait for it to stop after its idle time", EX_TEMPFAIL) from None
         return self
 
     def __exit__(self, *exc):
         if self.fd >= 0:
-            os.ftruncate(self.fd, 0)
             os.close(self.fd)
             self.fd = -1
 
-    def free(self) -> bool:
-        fd = os.open(self.file, os.O_RDWR | os.O_CREAT | os.O_NOFOLLOW | os.O_CLOEXEC, 0o600)
-        try:
-            fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
-            fcntl.flock(fd, fcntl.LOCK_UN)
-            return True
-        except BlockingIOError:
-            return False
-        finally:
-            os.close(fd)
+
+def slots_dir() -> Path:
+    return private_dir(state_root() / "slots")
 
 
 def take_slot(config: dict) -> ProfileLock:
     """One of the account's per_account browser slots (state/slots/<n>, the same flock), or a refusal."""
-    slots = private_dir(state_root() / "slots")
     count = int(config["per_account"])
     for number in range(count):
         try:
-            return ProfileLock(slots, str(number)).__enter__()
+            return ProfileLock(slots_dir(), str(number)).__enter__()
         except Refused:
             continue
-    raise Refused(f"{account().pw_name} has {count} browsers running already (dokulab-browser status): close one, or "
-                  "wait for one to stop after its idle time", EX_TEMPFAIL)
+    raise Refused(f"{account().pw_name} has {count} browsers running already (dokulab-browser status): close one "
+                  "(browser_close) or wait for one to stop after its idle time, then call again", EX_TEMPFAIL)
 
 
 def processes_of(uid: int, needle: str, proc: Path = Path("/proc")) -> list[int]:
@@ -257,8 +298,7 @@ def clear_stale(profile: dict) -> list[str]:
     """Run while holding the profile's lock, so nothing else may use it: a browser left over by a holder that died
     (still naming this profile's directory) is killed, and Chromium's own singleton files are removed."""
     cleared = []
-    leftovers = processes_of(os.getuid(), f"--user-data-dir={profile['chromium']}")
-    for pid in leftovers:
+    for pid in processes_of(os.getuid(), f"--user-data-dir={profile['chromium']}"):
         try:
             os.kill(pid, signal.SIGKILL)
             cleared.append(f"process {pid}")
@@ -272,6 +312,41 @@ def clear_stale(profile: dict) -> list[str]:
     return cleared
 
 
+# --- the session's scope ------------------------------------------------------------------------------------------
+
+def own_unit(cgroup: str = "/proc/self/cgroup") -> tuple[str, bool] | None:
+    """The systemd unit this process runs in, and whether a user manager owns it (below user@<uid>.service)."""
+    try:
+        path = next(line[3:].strip() for line in Path(cgroup).read_text().splitlines() if line.startswith("0::"))
+    except (OSError, StopIteration):
+        return None
+    parts = [part for part in path.split("/") if part]
+    if not parts or not parts[-1].endswith((".scope", ".service")):
+        return None
+    return parts[-1], any(part.startswith("user@") and part.endswith(".service") for part in parts[:-1])
+
+
+def oom_policy(config: dict, unit: tuple[str, bool]) -> str:
+    name, user = unit
+    argv = [config["systemctl"], *(["--user"] if user else []), "show", "-p", "OOMPolicy", "--value", "--", name]
+    try:
+        return subprocess.run(argv, capture_output=True, text=True, timeout=10, stdin=subprocess.DEVNULL).stdout.strip()
+    except (OSError, subprocess.TimeoutExpired):
+        return ""
+
+
+def check_scope(config: dict) -> None:
+    """No browser while the session's own scope would stop when the kernel ends that browser (#1066, lead's comment
+    4126): a browser's own user scope (dokulab-browser-*) stops alone, on purpose; any other must say continue."""
+    unit = own_unit(config.get("cgroup_file", "/proc/self/cgroup"))  # the tests' own
+    if unit is None or unit[0].startswith("dokulab-browser-"):
+        return
+    if oom_policy(config, unit) == "stop":
+        raise Refused(f"the session's scope {unit[0]} has OOMPolicy=stop: a browser ended by the kernel for memory would "
+                      "stop every session in it, so no browser starts here until it says continue (the workers' "
+                      "supervisor restarted by the lead, scripts/agent-worker.sh)", EX_TEMPFAIL)
+
+
 # --- processes, the display --------------------------------------------------------------------------------------
 
 def prctl(option: int, value: int) -> None:
@@ -280,30 +355,39 @@ def prctl(option: int, value: int) -> None:
         raise OSError(ctypes.get_errno(), f"prctl {option}")
 
 
+def oom_first() -> None:
+    with open("/proc/self/oom_score_adj", "w") as handle:
+        handle.write(str(OOM_SCORE_ADJ))
+
+
 def child_setup() -> None:
     """In each child before it runs: it dies with this process, and the kernel picks it before the agent."""
     prctl(PR_SET_PDEATHSIG, signal.SIGKILL)
-    with open("/proc/self/oom_score_adj", "w") as handle:
-        handle.write(str(OOM_SCORE_ADJ))
+    oom_first()
 
 
 def child(argv: list[str], **kwargs) -> subprocess.Popen:
     return subprocess.Popen(argv, preexec_fn=child_setup, **kwargs)
 
 
-def descendants(root: int, proc: Path = Path("/proc")) -> list[int]:
-    """Every live descendant of `root` (by the parent pid in /proc/<pid>/stat). As the subreaper of its run, the
-    wrapper's descendants stay its descendants when an intermediate process ends."""
-    parents = {}
+def parents(proc: Path = Path("/proc")) -> dict[int, int]:
+    found = {}
     for entry in proc.iterdir():
         if entry.name.isdigit():
             try:
-                parents[int(entry.name)] = int((entry / "stat").read_text().rsplit(")", 1)[1].split()[1])
+                found[int(entry.name)] = int((entry / "stat").read_text().rsplit(")", 1)[1].split()[1])
             except (OSError, ValueError, IndexError):
                 continue
+    return found
+
+
+def descendants(root: int, proc: Path = Path("/proc"), tree: dict[int, int] | None = None) -> list[int]:
+    """Every live descendant of `root` (by the parent pid in /proc/<pid>/stat). As the subreaper of its run, the
+    wrapper's descendants stay its descendants when an intermediate process ends."""
+    tree = parents(proc) if tree is None else tree
     found, frontier = set(), {root}
     while frontier:
-        frontier = {pid for pid, parent in parents.items() if parent in frontier} - found
+        frontier = {pid for pid, parent in tree.items() if parent in frontier} - found
         found |= frontier
     return sorted(found)
 
@@ -322,6 +406,34 @@ def raise_scores(pids: list[int], proc: Path = Path("/proc")) -> int:
     return raised
 
 
+def browser_roots(config: dict, pids: list[int], proc: Path = Path("/proc")) -> list[int]:
+    """The main processes of the browsers among `pids`: one of the installed Chromium builds, not a child of Chromium
+    (theirs carry --type=)."""
+    real = {str(path) for path in binaries(config).values()}
+    roots = []
+    for pid in pids:
+        try:
+            words = (proc / str(pid) / "cmdline").read_bytes().decode(errors="replace").split("\0")
+        except OSError:
+            continue
+        if words and words[0] in real and not any(word.startswith("--type=") for word in words):
+            roots.append(pid)
+    return roots
+
+
+def own_memory(pids: list[int], proc: Path = Path("/proc")) -> int:
+    """Bytes resident and not shared (statm: resident minus shared), summed: what these processes hold themselves."""
+    page = os.sysconf("SC_PAGE_SIZE")
+    total = 0
+    for pid in pids:
+        try:
+            fields = (proc / str(pid) / "statm").read_text().split()
+            total += max(0, int(fields[1]) - int(fields[2])) * page
+        except (OSError, ValueError, IndexError):
+            continue
+    return total
+
+
 def reap_orphans(children: set[int]) -> None:
     """Collect the exit status of descendants that were re-parented to this subreaper (never of its own children,
     whose Popen objects collect theirs)."""
@@ -335,9 +447,20 @@ def reap_orphans(children: set[int]) -> None:
         os.waitpid(info.si_pid, os.WNOHANG)
 
 
+def signal_all(pids: list[int], sig: int) -> None:
+    for pid in pids:
+        try:
+            os.kill(pid, sig)
+            if sig == signal.SIGTERM:
+                os.kill(pid, signal.SIGCONT)  # a stopped process acts on it too
+        except ProcessLookupError:
+            pass
+
+
 def start_display(config: dict, run: Path) -> tuple[subprocess.Popen, str, Path]:
     """Xvfb on the first free display from :90, with a cookie of its own (MIT-MAGIC-COOKIE-1 in the run's private
-    directory): no TCP listener, and no other account can draw on it or read it."""
+    directory, given to xauth on its standard input, never on a command line): no TCP listener, and no other account
+    can draw on it or read it."""
     xauthority = run / "Xauthority"
     xauthority.touch(0o600)
     cookie = os.urandom(16).hex()
@@ -346,8 +469,8 @@ def start_display(config: dict, run: Path) -> tuple[subprocess.Popen, str, Path]
         if os.path.exists(f"{sockets}/X{number}") or os.path.exists(f"{locks}/.X{number}-lock"):
             continue
         display = f":{number}"
-        subprocess.run([config["xauth"], "-q", "-f", str(xauthority), "add", display, ".", cookie], check=True,
-                       stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        subprocess.run([config["xauth"], "-q", "-f", str(xauthority), "source", "-"], input=f"add {display} . {cookie}\n",
+                       text=True, check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
         xvfb = child([config["xvfb"], display, "-screen", "0", config["screen"], "-nolisten", "tcp", "-auth", str(xauthority)],
                      stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
         for _ in range(50):
@@ -415,19 +538,33 @@ def run_directories(config: dict) -> tuple[Path, Path]:
         return Path(tempfile.mkdtemp(prefix="dokulab-browser-")), Path(tempfile.mkdtemp(prefix="playwright-mcp."))
 
 
+def binaries(config: dict) -> dict[str, Path]:
+    """The installed Chromium and its headless shell (one build each, as agent_compute installs them)."""
+    found = {}
+    for key, pattern in BINARIES.items():
+        matches = sorted(Path(config["browsers"]).glob(pattern))
+        if len(matches) != 1:
+            raise Refused(f"{config['browsers']}: {len(matches)} builds match {pattern}, expected one", EX_CONFIG)
+        found[key] = matches[0]
+    return found
+
+
 def mcp_config(config: dict, profile: dict | None, headed: bool) -> dict:
-    """The MCP server's configuration for one run. Ephemeral: the profile in memory, Playwright's headless shell. A
-    profile: its directory, the full Chromium (the sign-in's own build, so both read the same cookies), its origins."""
-    launch = {"headless": not headed, "chromiumSandbox": True}
+    """The MCP server's configuration for one run: Chromium through the launcher. Ephemeral: the profile in memory. A
+    profile: its directory and its origins."""
+    launch = {"headless": not headed, "chromiumSandbox": True, "executablePath": config["launcher"]}
     browser = {"browserName": "chromium", "isolated": profile is None, "launchOptions": launch}
     result = {"browser": browser, "timeouts": {"idle": int(config["idle_minutes"]) * 60000}}
     if profile is not None:
         browser["userDataDir"] = str(profile["chromium"])
-        launch["channel"] = "chromium"
         result["network"] = {"allowedOrigins": list(profile["origins"])}
-    if headed:
-        launch["channel"] = "chromium"
     return result
+
+
+def binary_for(profile: dict | None, headed: bool) -> str:
+    """Playwright's own choice, kept: the headless shell for an ephemeral headless browser, Chromium otherwise (a
+    profile is read by the sign-in's headed Chromium too)."""
+    return "headless-shell" if profile is None and not headed else "chromium"
 
 
 def start_url(origins: list[str]) -> str:
@@ -446,26 +583,63 @@ def free_port(ports: list[int]) -> int:
     raise Refused(f"no free loopback port between {ports[0]} and {ports[1]}", EX_TEMPFAIL)
 
 
+def base_env(config: dict, run: Path, binary: str) -> dict:
+    env = {key: os.environ[key] for key in PASSED if key in os.environ}
+    env.update(PLAYWRIGHT_BROWSERS_PATH=config["browsers"], DOKULAB_BROWSER_RUN=str(run), DOKULAB_BROWSER_BINARY=binary)
+    return env
+
+
 class Run:
-    """What one scoped run started, stopped in reverse order whatever ends it."""
+    """What one run started, stopped in reverse order whatever ends it: its server ending, a signal, its agent gone."""
 
     def __init__(self, config: dict):
         self.config = config
+        # The agent: its death sends SIGTERM (the handler unwinds into stop), and a changed parent pid (it died before
+        # the parent-death signal was set, or the signal was lost) ends the watch.
+        self.parent = os.getppid()
+        prctl(PR_SET_PDEATHSIG, signal.SIGTERM)
+        prctl(PR_SET_CHILD_SUBREAPER, 1)
         self.dir, self.output = run_directories(config)
         (self.dir / "pid").write_text(f"{os.getpid()}\n")
         self.children: list[subprocess.Popen] = []
-        prctl(PR_SET_CHILD_SUBREAPER, 1)
+        self.ending: dict[int, float] = {}
+        if os.getppid() != self.parent:
+            raise SystemExit(128 + signal.SIGTERM)
 
     def start(self, argv: list[str], **kwargs) -> subprocess.Popen:
         process = child(argv, **kwargs)
         self.children.append(process)
         return process
 
+    def limit_memory(self, tree: dict[int, int]) -> None:
+        """Each browser of the run whose processes hold more than watch_mib of their own: ended in order (SIGTERM, then
+        SIGKILL after five seconds), and the next browser call told why."""
+        limit = int(self.config["watch_mib"]) * 1024 * 1024
+        for root in browser_roots(self.config, descendants(os.getpid(), tree=tree)):
+            if root in self.ending:
+                if time.monotonic() > self.ending[root]:
+                    signal_all([root, *descendants(root, tree=tree)], signal.SIGKILL)
+                continue
+            used = own_memory([root, *descendants(root, tree=tree)])
+            if used > limit:
+                message = (f"the browser was ended at {used // 1048576} MiB of its own memory (the limit is "
+                           f"{self.config['watch_mib']} MiB): open fewer or lighter pages; the next call starts a new one")
+                (self.dir / "ended").write_text(message + "\n")
+                print(f"dokulab-browser: {message}", file=sys.stderr, flush=True)
+                self.ending[root] = time.monotonic() + 5
+                signal_all([root], signal.SIGTERM)
+
     def watch(self, process: subprocess.Popen, until: float | None = None) -> None:
-        """While `process` runs (and until the deadline): every two seconds, the scores of every descendant raised
-        again (Chromium lowers some, and each new tab's process starts at Chromium's 300), orphans collected."""
+        """While `process` runs (and until the deadline), every two seconds: the agent still there, every descendant's
+        score raised again (Chromium lowers some, and each new tab's process starts at Chromium's 300), the browsers'
+        memory, orphans collected."""
         while process.poll() is None and (until is None or time.monotonic() < until):
-            raise_scores(descendants(os.getpid()))
+            if os.getppid() != self.parent:
+                print("dokulab-browser: the agent ended; stopping its browser", file=sys.stderr, flush=True)
+                raise SystemExit(128 + signal.SIGTERM)
+            tree = parents()
+            raise_scores(descendants(os.getpid(), tree=tree))
+            self.limit_memory(tree)
             reap_orphans({c.pid for c in self.children})
             try:
                 process.wait(2)
@@ -473,9 +647,11 @@ class Run:
                 pass
 
     def stop(self) -> None:
-        for process in reversed(self.children):
-            if process.poll() is None:
-                process.terminate()
+        """Bounded (about 16 seconds at most) and not interrupted by further signals: a second SIGTERM must not cut the
+        browser's own close short (its last cookies), nor leave processes behind."""
+        for sig in (signal.SIGTERM, signal.SIGINT, signal.SIGHUP):
+            signal.signal(sig, signal.SIG_IGN)
+        signal_all([p.pid for p in reversed(self.children) if p.poll() is None], signal.SIGTERM)
         deadline = time.monotonic() + 10
         for process in reversed(self.children):
             try:
@@ -483,18 +659,15 @@ class Run:
             except subprocess.TimeoutExpired:
                 process.kill()
                 process.wait()
-        # What is left (Chromium's processes when the server ended without closing it): this run's descendants only.
-        for sig in (signal.SIGTERM, signal.SIGKILL):
-            left = descendants(os.getpid())
-            for pid in left:
-                try:
-                    os.kill(pid, sig)
-                except ProcessLookupError:
-                    pass
-            if not left:
-                break
-            time.sleep(1)
+        # What is left (Chromium closing after its server ended, or one that hangs): this run's descendants only, given
+        # five seconds to close (its cookies written), then killed.
+        signal_all(descendants(os.getpid()), signal.SIGTERM)
+        deadline = time.monotonic() + 5
+        while descendants(os.getpid()) and time.monotonic() < deadline:
             reap_orphans(set())
+            time.sleep(0.2)
+        signal_all(descendants(os.getpid()), signal.SIGKILL)
+        time.sleep(0.2)
         reap_orphans(set())
         remove_tree(self.dir)
 
@@ -509,16 +682,10 @@ def stop_on_signals() -> None:
 
 def run_mcp(config: dict, profile_arg: str | None, headed: bool) -> int:
     profile = read_profile(profile_arg) if profile_arg else None
-    lock = ProfileLock(profile["path"]).__enter__() if profile else None
-    slot = take_slot(config)
-    run = Run(config)
     stop_on_signals()
+    run = Run(config)
     try:
-        if profile:
-            for cleared in clear_stale(profile):
-                print(f"dokulab-browser: cleared {cleared} of profile {profile['name']}", file=sys.stderr)
-        env = {key: os.environ[key] for key in ("HOME", "USER", "LOGNAME", "PATH", "LANG") if key in os.environ}
-        env["PLAYWRIGHT_BROWSERS_PATH"] = config["browsers"]
+        env = base_env(config, run.dir, binary_for(profile, headed))
         if headed:
             xvfb, display, xauthority = start_display(config, run.dir)
             run.children.append(xvfb)
@@ -530,60 +697,108 @@ def run_mcp(config: dict, profile_arg: str | None, headed: bool) -> int:
         return server.wait()
     finally:
         run.stop()
-        slot.__exit__()
-        if lock:
-            lock.__exit__()
 
 
 def run_signin(config: dict, name: str, minutes: int) -> int:
+    if account().pw_name not in config["signin_accounts"]:
+        raise Refused(f"no sign-in for {account().pw_name}: a person's or a service's sign-in lives only in the accounts "
+                      f"{', '.join(config['signin_accounts']) or '(none)'} (its sessions are not isolated from each other); "
+                      "a worker's profile holds test accounts of applications under development, typed by the agent", EX_NOPERM)
     profile = read_profile(name)
-    with ProfileLock(profile["path"]), take_slot(config):
-        run = Run(config)
-        stop_on_signals()
-        try:
-            clear_stale(profile)
-            xvfb, display, xauthority = start_display(config, run.dir)
-            run.children.append(xvfb)
-            env = {key: os.environ[key] for key in ("HOME", "USER", "LOGNAME", "PATH", "LANG") if key in os.environ}
-            env.update(PLAYWRIGHT_BROWSERS_PATH=config["browsers"], DISPLAY=display, XAUTHORITY=str(xauthority),
-                       DOKULAB_PLAYWRIGHT=config["playwright"], DOKULAB_PROFILE_DIR=str(profile["chromium"]),
-                       DOKULAB_START_URL=start_url(profile["origins"]))
-            script = run.dir / "signin.js"
-            script.write_text(SIGNIN_JS)
-            browser = run.start([config["node"], str(script)], env=env, stdin=subprocess.PIPE)
-            password = "".join(secrets.choice(VNC_ALPHABET) for _ in range(8))
-            secret = run.dir / "vnc-password"
-            fd = os.open(secret, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
-            os.write(fd, (password + "\n").encode())
-            os.close(fd)
-            port = free_port(config["vnc_ports"])
-            seconds = minutes * 60
-            # One viewer, then x11vnc ends (-once); none within the time: it ends (-timeout). Loopback only, no
-            # remote control, no commands, the password file read and removed at start (rm:).
-            viewer = run.start([config["x11vnc"], "-display", display, "-auth", str(xauthority), "-localhost", "-noipv6",
-                                "-rfbport", str(port), "-passwdfile", f"rm:{secret}", "-once", "-timeout", str(seconds),
-                                "-norc", "-nolookup", "-noremote", "-nocmds", "-quiet", "-nossl", "-nobell"],
-                               stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-            print(f"Sign-in to profile {name} of {account().pw_name}, open for {minutes} minutes or one viewer:\n"
-                  f"  1. on your computer: ssh -N -L 5901:127.0.0.1:{port} {config['ssh_target']}\n"
-                  f"  2. open vnc://127.0.0.1:5901 (any VNC viewer), password {password} (once)\n"
-                  f"  3. sign in, then close the viewer: the sign-in stays in the profile, the browser and VNC end",
-                  flush=True)
-            deadline = time.monotonic() + seconds
-            while time.monotonic() < deadline and browser.poll() is None and viewer.poll() is None:
-                run.watch(viewer, until=min(deadline, time.monotonic() + 2))
-            ended = ("the browser ended" if browser.poll() is not None else
-                     "the viewer left" if viewer.poll() is not None else f"{minutes} minutes passed")
-            if browser.poll() is None:
-                browser.stdin.close()
-                try:
-                    browser.wait(15)
-                except subprocess.TimeoutExpired:
-                    pass
-            print(f"dokulab-browser: sign-in to {name} ended: {ended}; the profile is kept", flush=True)
-            return 0
-        finally:
-            run.stop()
+    check_scope(config)
+    # A look first, so a busy profile or a full house is said before anything starts (the launcher decides).
+    if not ProfileLock(profile["path"]).free():
+        raise Refused(f"profile {name} is open in another browser (pid {ProfileLock(profile['path']).holder()}): close it "
+                      "first (browser_close in that session, or end the session)", EX_TEMPFAIL)
+    if all(not ProfileLock(slots_dir(), str(n)).free() for n in range(int(config["per_account"]))):
+        raise Refused(f"{account().pw_name} has {config['per_account']} browsers running already (dokulab-browser status)", EX_TEMPFAIL)
+    stop_on_signals()
+    run = Run(config)
+    try:
+        xvfb, display, xauthority = start_display(config, run.dir)
+        run.children.append(xvfb)
+        env = base_env(config, run.dir, "chromium")
+        env.update(DISPLAY=display, XAUTHORITY=str(xauthority), DOKULAB_PLAYWRIGHT=config["playwright"],
+                   DOKULAB_LAUNCHER=config["launcher"], DOKULAB_PROFILE_DIR=str(profile["chromium"]),
+                   DOKULAB_START_URL=start_url(profile["origins"]))
+        script = run.dir / "signin.js"
+        script.write_text(SIGNIN_JS)
+        browser = run.start([config["node"], str(script)], env=env, stdin=subprocess.PIPE)
+        password = "".join(secrets.choice(VNC_ALPHABET) for _ in range(8))
+        secret = run.dir / "vnc-password"
+        fd = os.open(secret, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+        os.write(fd, (password + "\n").encode())
+        os.close(fd)
+        port = free_port(config["vnc_ports"])
+        seconds = minutes * 60
+        # One viewer, then x11vnc ends (-once); none within the time: it ends (-timeout). Loopback only, no
+        # remote control, no commands, the password file read and removed at start (rm:).
+        viewer = run.start([config["x11vnc"], "-display", display, "-auth", str(xauthority), "-localhost", "-noipv6",
+                            "-rfbport", str(port), "-passwdfile", f"rm:{secret}", "-once", "-timeout", str(seconds),
+                            "-norc", "-nolookup", "-noremote", "-nocmds", "-quiet", "-nossl", "-nobell"],
+                           stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        print(f"Sign-in to profile {name} of {account().pw_name}, open for {minutes} minutes or one viewer:\n"
+              f"  1. on your computer: ssh -N -L 5901:127.0.0.1:{port} {config['ssh_target']}\n"
+              f"  2. open vnc://127.0.0.1:5901 (any VNC viewer), password {password} (once)\n"
+              f"  3. sign in, then close the viewer: the sign-in stays in the profile, the browser and VNC end",
+              flush=True)
+        deadline = time.monotonic() + seconds
+        while time.monotonic() < deadline and browser.poll() is None and viewer.poll() is None:
+            run.watch(viewer, until=min(deadline, time.monotonic() + 2))
+        ended = ("the browser ended" if browser.poll() is not None else
+                 "the viewer left" if viewer.poll() is not None else f"{minutes} minutes passed")
+        if browser.poll() is None:
+            browser.stdin.close()
+            try:
+                browser.wait(15)
+            except subprocess.TimeoutExpired:
+                pass
+        print(f"dokulab-browser: sign-in to {name} ended: {ended}; the profile is kept", flush=True)
+        return 0
+    finally:
+        run.stop()
+
+
+# --- the launcher: Playwright's executablePath -----------------------------------------------------------------------
+
+def profile_of(argv: list[str]) -> dict | None:
+    """The account's profile whose Chromium directory Playwright passes (--user-data-dir), or None (an ephemeral
+    browser's temporary directory)."""
+    value = next((word.split("=", 1)[1] for word in argv if word.startswith("--user-data-dir=")), None)
+    if value is None:
+        return None
+    path = Path(value).resolve()
+    root = (state_root() / "profiles").resolve()
+    if path.name == "chromium" and path.parent.parent == root:
+        return read_profile(path.parent.name)
+    return None
+
+
+def run_launcher(argv: list[str]) -> int:
+    """Become Chromium with Playwright's arguments, holding a slot (and the profile's lock) for as long as it runs."""
+    config = load_config()
+    check_scope(config)
+    run = os.environ.get("DOKULAB_BROWSER_RUN")
+    if run and os.path.isfile(os.path.join(run, "ended")):
+        notice = Path(run, "ended")
+        message = notice.read_text().strip()
+        notice.unlink()
+        raise Refused(message, EX_TEMPFAIL)
+    held = []
+    profile = profile_of(argv)
+    if profile:
+        held.append(ProfileLock(profile["path"]).__enter__())
+        clear_stale(profile)
+    held.append(take_slot(config))
+    which = os.environ.get("DOKULAB_BROWSER_BINARY", "")
+    real = binaries(config)[which if which in BINARIES else "chromium"]
+    for lock in held:
+        os.set_inheritable(lock.fd, True)
+    # Chromium dies with its Playwright (SIGTERM: it closes, its cookies written) and is the kernel's first choice.
+    prctl(PR_SET_PDEATHSIG, signal.SIGTERM)
+    oom_first()
+    os.execv(real, [str(real), *argv])
+    return 1  # not reached
 
 
 # --- commands -------------------------------------------------------------------------------------------------------
@@ -618,10 +833,14 @@ def check_minutes(config: dict, minutes: int) -> int:
     return minutes
 
 
+def profile_names() -> list[str]:
+    root = state_root() / "profiles"
+    return sorted(p.name for p in root.iterdir() if NAME.fullmatch(p.name)) if root.is_dir() else []
+
+
 def status(config: dict) -> int:
     user = account()
-    root = state_root() / "profiles"
-    names = sorted(p.name for p in root.iterdir()) if root.is_dir() else []
+    names = profile_names()
     print(f"profiles of {user.pw_name}: {len(names)}")
     for name in names:
         try:
@@ -632,8 +851,7 @@ def status(config: dict) -> int:
         lock = ProfileLock(profile["path"])
         state = "free" if lock.free() else f"open (pid {lock.holder()})"
         print(f"  {name}: {state}; origins {' '.join(profile['origins'])}")
-    slots = private_dir(state_root() / "slots")
-    held = [ProfileLock(slots, str(n)) for n in range(int(config["per_account"]))]
+    held = [ProfileLock(slots_dir(), str(n)) for n in range(int(config["per_account"]))]
     running = [slot.holder() for slot in held if not slot.free()]
     print(f"browsers of {user.pw_name} running: {len(running)} of {len(held)}" + "".join(f"\n  pid {pid}" for pid in running))
     return 0
@@ -644,15 +862,19 @@ def clean(config: dict) -> int:
     removed = stale_runs(base) if base.is_dir() else []
     print(f"run directories of ended runs removed: {len(removed)}")
     root = state_root() / "profiles"
-    for path in sorted(root.iterdir()) if root.is_dir() else []:
+    for path in sorted(root.glob(".new-*")) if root.is_dir() else []:
+        if not path.is_symlink() and path.is_dir() and time.time() - path.stat().st_mtime > 600:
+            remove_tree(path)
+            print(f"  {path.name}: an interrupted profile creation, removed")
+    for name in profile_names():
         try:
-            profile = read_profile(path.name)
+            profile = read_profile(name)
             with ProfileLock(profile["path"]):
                 cleared = clear_stale(profile)
         except Refused as error:
-            print(f"  {path.name}: {error}")
+            print(f"  {name}: {error}")
             continue
-        print(f"  {path.name}: " + (", ".join(cleared) if cleared else "nothing stale"))
+        print(f"  {name}: " + (", ".join(cleared) if cleared else "nothing stale"))
     return 0
 
 
@@ -679,6 +901,12 @@ def parser() -> argparse.ArgumentParser:
 
 
 def main(argv: list[str] | None = None) -> int:
+    if argv is None and os.path.basename(sys.argv[0]) == LAUNCHER:
+        try:
+            return run_launcher(sys.argv[1:])
+        except Refused as error:
+            print(f"dokulab-browser: {error}", file=sys.stderr)
+            return error.code
     args = parser().parse_args(argv)
     try:
         if args.command == "profile":
@@ -687,9 +915,8 @@ def main(argv: list[str] | None = None) -> int:
             elif args.action == "remove":
                 remove_profile(profile_name(args.name))
             else:
-                root = state_root() / "profiles"
-                for path in sorted(root.iterdir()) if root.is_dir() else []:
-                    print(path.name)
+                for name in profile_names():
+                    print(name)
             return 0
         config = load_config()
         if args.command == "status":

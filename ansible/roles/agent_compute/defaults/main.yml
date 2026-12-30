@@ -118,8 +118,14 @@ agent_compute_browser_idle_minutes: 10
 # dokulab-browser stays installed and unused.
 agent_compute_browser_scoped: true
 agent_compute_browser_wrapper: /usr/local/bin/dokulab-browser
+# The same file under this name is the launcher Playwright starts in place of Chromium (its executablePath): it takes
+# the account's slot and the profile's lock, then becomes Chromium, so both last exactly as long as the browser.
+agent_compute_browser_launcher: /usr/local/bin/dokulab-browser-chromium
 # Browsers of one account at once (one per profile besides): each is about 0.3 to 0.8 GiB with a page or two.
 agent_compute_browser_per_account: 3
+# The run ends a browser whose processes hold more than this much memory of their own (resident, not shared), checked
+# every two seconds: a watch, not a wall, for the accounts without a user manager (lead's comment 4126).
+agent_compute_browser_watch_mib: 1280
 # An account with a user manager (the lead's) runs each browser in a user scope of this slice (systemd-run --user):
 # every browser of the account together within the slice's limits, each within its scope's, OOMPolicy=stop on the
 # scope (a kill ends that browser only). The VM has 7.9 GiB; one Chromium with a heavy page measured about 0.8 GiB.
@@ -138,6 +144,9 @@ agent_compute_browser_scope_limits:
 agent_compute_browser_screen: 1280x900x24
 agent_compute_browser_vnc_ports: [5990, 5999]
 agent_compute_browser_signin_minutes: {default: 15, max: 60}
+# A person's or a service's sign-in lives only in these accounts: the worker's sessions share one account and are not
+# isolated from each other (#1066's review); a worker's profile holds test accounts of applications under development.
+agent_compute_browser_signin_accounts: ["{{ agent_layout.accounts.lead }}"]
 # The account the person's `ssh -L` signs in as (the operator's SSH key is the lead's, keys/).
 agent_compute_browser_ssh_target: "{{ agent_layout.accounts.lead }}@{{ inventory_hostname }}"
 

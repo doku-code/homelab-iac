@@ -97,6 +97,14 @@
     group: root
     mode: "0755"
 
+- name: Install dokulab-browser's launcher (Playwright's executablePath; the same file, chosen by its name)
+  ansible.builtin.file:
+    src: "{{ agent_compute_browser_wrapper }}"
+    dest: "{{ agent_compute_browser_launcher }}"
+    state: link
+    owner: root
+    group: root
+
 - name: Write the browsers' configuration (paths, limits; read by dokulab-browser)
   ansible.builtin.template:
     src: dokulab-browser.json.j2
