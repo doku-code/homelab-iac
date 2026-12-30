@@ -293,9 +293,11 @@ def status(pid):  # (uids, ppid, name) from /proc/<pid>/status, readable for eve
 
 def from_lead(pid):  # an ancestor of the lead'"'"'s own account
     for _ in range(64):
-        st = status(pid)
-        if st is None or pid in (b"0", b"1"):
+        if pid in (b"0", b"1"):
             return False
+        st = status(pid)
+        if st is None:  # the ancestor ended while it was read: assume so; the process is read again with its new parent
+            return True
         if me in st[0]:
             return True
         pid = st[1]
