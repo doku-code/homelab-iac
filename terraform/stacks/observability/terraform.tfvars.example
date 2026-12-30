@@ -1,7 +1,8 @@
 # Copy to terraform.tfvars (git-ignored). On pve-management (mgmt-vms) since 2026-12-30, temporarily: moved off
 # pve-infra by a Proxmox migration before that node leaves the cluster (#1100); its next move is to pve-core once
 # k3s-server-02 and pg-01 have left it (#1099). pve-infra since 2026-12-14 (WP #594), pve-management before. The CPU
-# type stays x86-64-v2-AES. A wrong disk_datastore moves the disk: match the live one.
+# type stays x86-64-v2-AES. disk_datastore defaults to the node's guest pool, and another value is refused (a wrong one
+# would move the disk).
 proxmox_endpoint = "https://192.168.0.10:8006/"
 
 disk_datastore = "mgmt-vms"

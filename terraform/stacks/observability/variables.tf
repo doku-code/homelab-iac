@@ -47,8 +47,13 @@ variable "media_datastore" {
 }
 
 variable "disk_datastore" {
-  type    = string
-  default = "local-lvm"
+  description = "Storage of the VM's disks. By default the guest pool of var.vm.node (pve-management mgmt-vms, pve-core core-vms, pve-compute lab-vms, otherwise local-lvm); a value given must be that pool: a wrong one plans a move of the disk."
+  type        = string
+  default     = null
+  validation {
+    condition     = var.disk_datastore == null || var.disk_datastore == lookup({ pve-management = "mgmt-vms", pve-core = "core-vms", pve-compute = "lab-vms" }, var.vm.node, "local-lvm")
+    error_message = "disk_datastore is the guest pool of the node: mgmt-vms on pve-management, core-vms on pve-core, lab-vms on pve-compute, local-lvm on pve-lab."
+  }
 }
 
 variable "bridge" {

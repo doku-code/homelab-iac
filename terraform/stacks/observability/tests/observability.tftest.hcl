@@ -3,7 +3,6 @@ mock_provider "proxmox" {}
 variables {
   proxmox_endpoint = "https://pve-management.invalid:8006/"
   ssh_public_key   = null
-  disk_datastore   = "mgmt-vms"
   vm               = { node = "pve-management", vm_id = 355, name = "infra-observability-01", ipv4 = "192.168.0.55/24", cores = 2, memory = 6144, os_disk_gb = 48 }
   image = {
     url    = "https://cloud.debian.org/images/cloud/trixie/20261116-2664/debian-13-genericcloud-amd64-20261116-2664.qcow2"
@@ -71,4 +70,36 @@ run "module_renders_the_former_resource" {
     )
     error_message = "The module call must render every argument the former inline VM set (no plan change on the move)."
   }
+}
+
+# #1101 review: without a disk_datastore line the disk stays on the node's guest pool; a value off that pool, which
+# would plan a move of the disk, is refused.
+run "disk_on_the_guest_pool_of_its_node" {
+  command = plan
+  variables {
+    vm = { node = "pve-core", vm_id = 355, name = "infra-observability-01", ipv4 = "192.168.0.55/24", cores = 2, memory = 6144, os_disk_gb = 48 }
+  }
+  assert {
+    condition     = module.observability.vm.disk[0].datastore_id == "core-vms"
+    error_message = "On pve-core the disk is on core-vms without a disk_datastore line."
+  }
+}
+
+run "the_named_pool_is_accepted" {
+  command = plan
+  variables {
+    disk_datastore = "mgmt-vms"
+  }
+  assert {
+    condition     = module.observability.vm.disk[0].datastore_id == "mgmt-vms"
+    error_message = "mgmt-vms on pve-management is accepted."
+  }
+}
+
+run "rejects_a_pool_off_the_node" {
+  command = plan
+  variables {
+    disk_datastore = "local-lvm"
+  }
+  expect_failures = [var.disk_datastore]
 }

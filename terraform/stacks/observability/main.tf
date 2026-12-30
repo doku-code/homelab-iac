@@ -29,7 +29,7 @@ module "observability" {
     node           = var.vm.node
     vm_id          = var.vm.vm_id
     name           = var.vm.name
-    disk_datastore = var.disk_datastore
+    disk_datastore = coalesce(var.disk_datastore, lookup({ pve-management = "mgmt-vms", pve-core = "core-vms", pve-compute = "lab-vms" }, var.vm.node, "local-lvm"))
     bridge         = var.bridge
     ipv4           = var.vm.ipv4
     gateway        = var.gateway
