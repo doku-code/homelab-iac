@@ -25,7 +25,7 @@ variable "node" {
 # Phase 308/.38); 306/307 are the Tailscale routers (at .251/.252), 309 is Vaultwarden at .31, so .36, .37 have no
 # free VMID beside them. 300/.30 was the tfstate container (legacy root pve-core-tfstate), removed before 2026-11-24
 # (services/os-patching/inventory.yaml, ansible/inventories/runner.yml); that legacy root still names both and is held by
-# the Make guards (RETIRED_ROOT). mgmt-control-01 keeps VM 100 at .39 until it is retired.
+# the Make guards (RETIRED_ROOT). mgmt-control-01 (VM 100, .39) was deleted on 2026-12-29: neither is reused.
 variable "vm_id" {
   type    = number
   default = 300
