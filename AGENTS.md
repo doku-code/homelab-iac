@@ -117,6 +117,9 @@ Everything else in OpenProject (status, assignment, description, any other comme
 - Infrastructure is applied only from the operator workstation through approval-gated Make targets;
   CT301 never gets Proxmox credentials (ADR-008). Run Make targets that can reach infrastructure
   only when the task authorizes it; test guards in a sandbox, not against real targets.
+- An approved target runs only from the integrated, gated and pushed main, or a revision pinned on purpose
+  (`scripts/deploy-preflight.py`, run by the Makefile; `DEPLOY_EXPECT`, `DEPLOY_REVISION`): read the integration's
+  result line before deploying ([deploying after an integration](docs/guides/engineering-orchestration.md#deploying-after-an-integration)).
 - Existing services keep running until their replacement is validated with a rollback path.
   Adopt or replace explicitly; never delete something because it is legacy.
 - Never recreate existing VMs/containers without a verified migration plan, delete persistent
@@ -225,7 +228,7 @@ This project uses the agent harness (v0.1.0). Keep context small: read what the 
 - `terraform fmt -check -recursive terraform` — terraform-fmt
 - `(d="$(mktemp -d)"; trap 'rm -rf "$d"' EXIT; for r in terraform/stacks/pve-lab-workstations terraform/stacks/deb13-monitoring terraform/stacks/pve-compute-forgejo-runner-migration terraform/stacks/pve-compute-forgejo-runner terraform/stacks/pve-core-garage terraform/stacks/pve-core-tfstate terraform/stacks/pve-core-windmill terraform/stacks/pve-tailscale-routers terraform/stacks/pve-lab-controller terraform/stacks/pve-lab-k3s terraform/examples/cloud-image-vm; do n="$d/$(basename "$r")"; TF_DATA_DIR="$n" terraform -chdir="$r" init -backend=false -input=false -lockfile=readonly >/dev/null && TF_DATA_DIR="$n" terraform -chdir="$r" validate >/dev/null || { echo "FAIL $r"; exit 1; }; done)` — terraform-validate
 - `for p in ansible/playbooks/*.yml; do .venv/bin/ansible-playbook --syntax-check -i ansible/inventories/homelab.yml "$p" >/dev/null || exit 1; done` — ansible-syntax
-- `for t in windmill runner-connections tailscale-routers vm-profiles stage-a stage-a-inputs k3s-bootstrap flux-demo homepage service-integration doku-packages data-services truenas-storage truenas-vms resolver openproject openproject-structure openproject-admin openproject-text openproject-export openproject-lead log-redaction pfsense-filterlog windmill-netbox netbox-equivalence shared-clients local-state http-json truenas-session ci-collector tempdirs lead-cleanup worker-preflight workstation-agent os-patching versions access run-preflight vulnerability-lookup; do .venv/bin/python "tests/$t.py" || exit 1; done` — offline-tests
+- `for t in windmill runner-connections tailscale-routers vm-profiles stage-a stage-a-inputs k3s-bootstrap flux-demo homepage service-integration doku-packages data-services truenas-storage truenas-vms resolver openproject openproject-structure openproject-admin openproject-text openproject-export openproject-lead log-redaction pfsense-filterlog windmill-netbox netbox-equivalence shared-clients local-state http-json truenas-session ci-collector tempdirs lead-cleanup deploy-preflight worker-preflight workstation-agent os-patching versions access run-preflight vulnerability-lookup; do .venv/bin/python "tests/$t.py" || exit 1; done` — offline-tests
 
 ### Project profile: Infrastructure project
 

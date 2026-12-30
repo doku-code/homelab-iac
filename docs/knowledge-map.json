@@ -6440,6 +6440,7 @@
         "The dispatcher",
         "Integrating a change",
         "The worktree lifecycle",
+        "Deploying after an integration",
         "Renovate pull requests",
         "A memory-heavy run by hand",
         "Session recovery",
