@@ -9,6 +9,9 @@ FORGEJO_RESTORE_COMPARE ?= yes
 unexport FORGEJO_RESTORE_DATE FORGEJO_RESTORE_COMPARE
 # Every plan digest likewise (#827): it reaches a recipe only through PLAN_SHA256_OF, checked first.
 unexport $(filter %PLAN_SHA256,$(.VARIABLES))
+# The deployment preflight's variables likewise (#1089): read with $(value), single-quoted, never exported; only the
+# marker of a checked run is exported again, by the preflight itself.
+unexport DEPLOY_REVISION DEPLOY_REVIEWED_IN DEPLOY_EXPECT DEPLOY_PREFLIGHT_CHECKED
 # `make` without a target only lists the entrypoints: setup-controller recreates .venv (--clear) and must be asked for.
 .DEFAULT_GOAL := help
 
@@ -19,6 +22,27 @@ unexport $(filter %PLAN_SHA256,$(.VARIABLES))
 # variable; where there is none, there is no dry run through this Makefile: use the target's plan, if it has one.
 KNOWN_ARGS := $(shell grep -o '[$$]([A-Z0-9_]*_ARGS)' $(firstword $(MAKEFILE_LIST)) | tr -d '$$()' | sort -u)
 $(foreach v,$(filter %_ARGS,$(.VARIABLES)),$(if $(or $(filter command%,$(origin $(v))),$(and $(filter environment%,$(origin $(v))),$(filter %_ANSIBLE_ARGS %_PLAN_ARGS,$(v)))),$(if $(filter $(v),$(KNOWN_ARGS)),,$(error $(v) is read by no target of this Makefile, so it would be ignored (a dry run that applies). Variables that are read: $(KNOWN_ARGS)))))
+
+# Deployment preflight (#1089, scripts/deploy-preflight.py; guide: engineering-orchestration.md, "Integrating a change"):
+# when a variable named *_APPROVED is yes (command line or environment) and this checkout holds the gate's records
+# (.local/merge-gate: the lead's main checkout), the run stops here, before any recipe, unless HEAD is the integrated,
+# gated and pushed main, or a revision pinned on purpose (DEPLOY_REVISION, DEPLOY_REVIEWED_IN); DEPLOY_EXPECT names
+# what it must contain. Elsewhere (CI, the merge gate, a copy, a plain worktree) nothing happens. No switch turns it
+# off. The variables are passed with $(value) (never expanded by Make) and single-quoted. A sub-make of a checked run
+# is not checked again: DEPLOY_PREFLIGHT_CHECKED holds the commit and the Make process that checked it, valid only
+# for that commit and inside that process.
+# Approval variables that deploy nothing, each with its reason (the preflight does not run when only these are yes):
+#   LEAD_CLEANUP_APPROVED  removes the lead's own worktrees, branches and caches; it must work after a failed integration
+DEPLOY_PREFLIGHT_EXEMPT := LEAD_CLEANUP_APPROVED
+deploy_preflight_approved := $(strip $(foreach v,$(filter-out $(DEPLOY_PREFLIGHT_EXEMPT),$(filter %_APPROVED,$(.VARIABLES))),$(if $(filter command% environment%,$(origin $(v))),$(if $(filter yes,$(value $(v))),$(v)))))
+ifneq ($(and $(deploy_preflight_approved),$(wildcard $(CURDIR)/.local/merge-gate)),)
+deploy_preflight_q = '$(subst ','\'',$(1))'
+deploy_preflight_out := $(shell python3 -I $(call deploy_preflight_q,$(abspath $(dir $(firstword $(MAKEFILE_LIST))))/scripts/deploy-preflight.py) --repo=$(call deploy_preflight_q,$(CURDIR)) --goals=$(call deploy_preflight_q,$(or $(MAKECMDGOALS),$(.DEFAULT_GOAL))) --revision=$(call deploy_preflight_q,$(value DEPLOY_REVISION)) --reviewed-in=$(call deploy_preflight_q,$(value DEPLOY_REVIEWED_IN)) --expect=$(call deploy_preflight_q,$(value DEPLOY_EXPECT)) --checked=$(call deploy_preflight_q,$(value DEPLOY_PREFLIGHT_CHECKED)))
+ifneq ($(firstword $(deploy_preflight_out)),PASS)
+$(error deploy-preflight: refused before any recipe ($(deploy_preflight_approved)); the reason is above)
+endif
+export DEPLOY_PREFLIGHT_CHECKED := $(wordlist 2,4,$(deploy_preflight_out))
+endif
 
 # ─────────────────────────────────────────────
 # Controller
