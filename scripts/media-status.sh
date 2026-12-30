@@ -24,6 +24,10 @@ while read -r name vmid address; do
         for d in /media/library/*; do [ -d "$d" ] && printf "          library %s: %s entries (%s)\n" "${d##*/}" "$(ls "$d" 2>/dev/null | wc -l)" "$(mode "$d")"; done' </dev/null ;;
   esac
 done
+if [ -z "$node" ]; then
+  echo "node: none prepared (the stack is parked, #1101)"
+  exit "$failed"
+fi
 printf 'node %s: ' "$node"
 # The three NAS mounts of the node (scripts/pve-media-mounts.sh) with their source and mode.
 remote "$node" 'for p in /mnt/media-nas/plex /mnt/media-nas/plex-rw /mnt/media-nas/downloads-complete; do m="$(findmnt -no SOURCE,OPTIONS "$p")" && printf "%s %s %s; " "$p" "${m%% *}" "$(echo "${m##* }" | cut -d, -f1)" || printf "%s NOT MOUNTED; " "$p"; done; echo' </dev/null

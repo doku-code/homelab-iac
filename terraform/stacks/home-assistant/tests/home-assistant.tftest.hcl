@@ -7,9 +7,9 @@ mock_provider "proxmox" {
 
 variables {
   proxmox_endpoint = "https://pve-management.invalid:8006/"
-  profile          = { node = "pve-infra", vm_id = 390, name = "home-assistant-01", ipv4 = "192.168.0.91/24", cores = 2, memory = 4096, disk_gb = 64 }
+  profile          = { node = "pve-core", vm_id = 390, name = "home-assistant-01", ipv4 = "192.168.0.91/24", cores = 2, memory = 4096, disk_gb = 64 }
   haos_version     = "18.4"
-  # What a healthy pve-infra reports (a mocked provider cannot fill the data source's list).
+  # What a healthy pve-core reports (a mocked provider cannot fill the data source's list).
   media_observed = [{ id = "media", active = true, shared = true, content_types = ["iso", "vztmpl", "import"] }]
 }
 
@@ -17,7 +17,9 @@ run "appliance_contract" {
   command = plan
   assert {
     condition = (
-      proxmox_virtual_environment_vm.home_assistant.node_name == "pve-infra" &&
+      proxmox_virtual_environment_vm.home_assistant.node_name == "pve-core" &&
+      proxmox_virtual_environment_vm.home_assistant.disk[0].datastore_id == "core-vms" &&
+      proxmox_virtual_environment_vm.home_assistant.efi_disk[0].datastore_id == "core-vms" &&
       proxmox_virtual_environment_vm.home_assistant.vm_id == 390 &&
       proxmox_virtual_environment_vm.home_assistant.bios == "ovmf" &&
       proxmox_virtual_environment_vm.home_assistant.machine == "q35" &&
@@ -37,7 +39,7 @@ run "appliance_contract" {
       output.url == "http://192.168.0.91:8123" &&
       output.ansible_inventory.all.children.home_assistant.hosts["home-assistant-01"].vm_id == 390
     )
-    error_message = "home-assistant-01 is VM 390 on pve-infra: UEFI without Secure Boot, q35, 2 cores, 4 GiB without ballooning, 64 GiB from the pinned image, unfiltered virtio port, no cloud-init."
+    error_message = "home-assistant-01 is VM 390 on pve-core (core-vms): UEFI without Secure Boot, q35, 2 cores, 4 GiB without ballooning, 64 GiB from the pinned image, unfiltered virtio port, no cloud-init."
   }
 }
 
@@ -52,18 +54,27 @@ run "rejects_old_environment" {
 run "rejects_another_host_and_other_ranges" {
   command = plan
   variables {
-    profile = { node = "pve-core", vm_id = 370, name = "home-assistant-01", ipv4 = "192.168.0.90/24", cores = 1, memory = 1024, disk_gb = 16 }
+    profile = { node = "pve-lab", vm_id = 370, name = "home-assistant-01", ipv4 = "192.168.0.90/24", cores = 1, memory = 1024, disk_gb = 16 }
   }
   expect_failures = [var.profile]
 }
 
-# The host it left on 2026-12-14 (WP #594).
+# The hosts it left: pve-management on 2026-12-14 (WP #594), pve-infra on 2026-12-30 (#1100).
 run "rejects_the_former_host" {
   command = plan
   variables {
     profile = { node = "pve-management", vm_id = 390, name = "home-assistant-01", ipv4 = "192.168.0.91/24", cores = 2, memory = 4096, disk_gb = 64 }
   }
   expect_failures = [var.profile]
+}
+
+run "rejects_pve_infra_and_its_storage" {
+  command = plan
+  variables {
+    profile        = { node = "pve-infra", vm_id = 390, name = "home-assistant-01", ipv4 = "192.168.0.91/24", cores = 2, memory = 4096, disk_gb = 64 }
+    disk_datastore = "local-lvm"
+  }
+  expect_failures = [var.profile, var.disk_datastore]
 }
 
 run "rejects_a_development_build" {
@@ -96,12 +107,12 @@ run "existing_vm_plans_with_media_unusable" {
   command = plan
   variables {
     media_observed = [{ id = "media", active = false, shared = true, content_types = ["import"] }]
-    profile        = { node = "pve-infra", vm_id = 390, name = "home-assistant-01", ipv4 = "192.168.0.91/24", cores = 4, memory = 6144, disk_gb = 64 }
+    profile        = { node = "pve-core", vm_id = 390, name = "home-assistant-01", ipv4 = "192.168.0.91/24", cores = 4, memory = 6144, disk_gb = 64 }
   }
   override_data {
     target = data.proxmox_virtual_environment_vms.existing
     values = {
-      vms = [{ name = "home-assistant-01", node_name = "pve-infra", status = "running", tags = ["home-assistant", "terraform"], template = false, vm_id = 390 }]
+      vms = [{ name = "home-assistant-01", node_name = "pve-core", status = "running", tags = ["home-assistant", "terraform"], template = false, vm_id = 390 }]
     }
   }
   assert {
@@ -119,7 +130,7 @@ run "another_vm_on_the_node_is_not_this_one" {
   override_data {
     target = data.proxmox_virtual_environment_vms.existing
     values = {
-      vms = [{ name = "ts-router-02", node_name = "pve-infra", status = "running", tags = [], template = false, vm_id = 307 }]
+      vms = [{ name = "infra-edge-02", node_name = "pve-core", status = "running", tags = [], template = false, vm_id = 373 }]
     }
   }
   expect_failures = [proxmox_virtual_environment_vm.home_assistant]

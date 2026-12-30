@@ -1,3 +1,8 @@
+# Read by `make media-mounts`, which refuses while the stack is parked (#1101).
+output "parked" {
+  value = var.parked
+}
+
 output "addresses" {
   value = { for name, c in var.containers : name => split("/", c.ipv4)[0] }
 }

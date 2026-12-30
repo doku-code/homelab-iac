@@ -1,0 +1,52 @@
+{
+ "format_version": "1.2",
+ "terraform_version": "1.13.9",
+ "resource_drift": [
+  {
+   "address": "module.edge[\"fixture-ct-04\"].proxmox_virtual_environment_container.this",
+   "module_address": "module.edge[\"fixture-ct-04\"]",
+   "mode": "managed",
+   "type": "proxmox_virtual_environment_container",
+   "name": "this",
+   "provider_name": "registry.opentofu.org/bpg/proxmox",
+   "change": {
+    "actions": [
+     "delete"
+    ],
+    "before": {
+     "vm_id": 9004,
+     "node_name": "fixture-node-a"
+    },
+    "after": null,
+    "after_unknown": {},
+    "before_sensitive": {},
+    "after_sensitive": false
+   }
+  }
+ ],
+ "resource_changes": [
+  {
+   "address": "module.edge[\"fixture-ct-04\"].proxmox_virtual_environment_container.this",
+   "module_address": "module.edge[\"fixture-ct-04\"]",
+   "mode": "managed",
+   "type": "proxmox_virtual_environment_container",
+   "name": "this",
+   "provider_name": "registry.opentofu.org/bpg/proxmox",
+   "change": {
+    "actions": [
+     "create"
+    ],
+    "before": null,
+    "after": {
+     "vm_id": 9004,
+     "node_name": "fixture-node-b"
+    },
+    "after_unknown": {
+     "id": true
+    },
+    "before_sensitive": false,
+    "after_sensitive": {}
+   }
+  }
+ ]
+}

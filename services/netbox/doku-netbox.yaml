@@ -321,7 +321,6 @@ config_contexts:
       - 379
       proxmox_hosts:
       - pve-core
-      - pve-infra
       - pve-lab
       - pve-compute
       - pve-management
@@ -457,7 +456,6 @@ config_contexts:
       proxmox_hosts:
       - pve-management
       - pve-core
-      - pve-infra
       - pve-lab
       - pve-compute
       minimum:
@@ -476,8 +474,7 @@ config_contexts:
       - 380
       - 389
       proxmox_hosts:
-      - pve-infra
-      - pve-lab
+      - pve-core
       minimum:
         cores: 2
         memory_mb: 4096
@@ -493,7 +490,7 @@ config_contexts:
       - 390
       - 399
       proxmox_hosts:
-      - pve-management
+      - pve-core
       minimum:
         cores: 2
         memory_mb: 2048

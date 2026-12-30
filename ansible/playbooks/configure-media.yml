@@ -33,8 +33,18 @@
 # The node's part: after a restart, bring the containers up once their NFS shares are mounted. Run with the
 # Proxmox hosts' inventory (the play above then matches nothing):
 #   ansible-playbook -i ansible/inventories/proxmox-hosts.yml ansible/playbooks/configure-media.yml
+# The group media_node is the node prepared for the containers (the NAS mounts, the graphics device). While the stack is
+# parked (#1101, services/parked-hosts.yaml) no inventory defines it, so this play matches nothing, and it refuses to
+# run while the media containers are parked. Un-parking names the chosen node there (guides/media-stack.md).
 - name: Configure the node of the media containers
-  hosts: pve-infra
+  hosts: media_node
   gather_facts: false
+  vars_files:
+    - ../../services/parked-hosts.yaml
+  pre_tasks:
+    - name: Refuse while the media stack is parked
+      ansible.builtin.assert:
+        that: (parked | map(attribute='host') | intersect(['jellyfin', 'seerr', 'radarr', 'sonarr', 'prowlarr', 'flaresolverr'])) | length == 0
+        fail_msg: "The media stack is parked (services/parked-hosts.yaml): un-park it first (guides/media-stack.md)."
   roles:
     - pve_media_boot

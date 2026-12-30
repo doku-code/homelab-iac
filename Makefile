@@ -2044,6 +2044,25 @@ dns-configure-plan:
 	@$(MAKE) --no-print-directory dns-configure DNS_CONFIGURE_APPROVED=yes DNS_ANSIBLE_ARGS="--check $(DNS_PLAN_ARGS)"
 
 # ─────────────────────────────────────────────
+# Container roots with containers moved by hand (edge, media; #1101). The provider looks for a container on the node
+# its state names: after `pct migrate` it finds none and plans a create, a second container with the same VMID and
+# address. Their plans therefore refuse a create of a container as they refuse a delete, unless the root starts from an
+# empty state (<ROOT>_NEW_STATE=yes and no state file) or the container is named on purpose (<ROOT>_CREATE="<name> ...").
+# Adopting a moved container is two reviewed plans, each applied by its SHA256 (guides/proxmox-hosts.md, "A container
+# moved by hand"): <ROOT>_REFRESH_ONLY=yes records that the old entry is gone, then <ROOT>_ADOPT="<name> ..." imports
+# the running container at the node and VMID its root declares.
+# ─────────────────────────────────────────────
+comma := ,
+empty :=
+space := $(empty) $(empty)
+CONTAINER_POLICY = --forbid-delete proxmox_virtual_environment_container$(if $(and $(filter yes,$($(1)_NEW_STATE)),$(if $(wildcard $($(1)_DIR)/terraform.tfstate),,first)),, --forbid-create proxmox_virtual_environment_container$(foreach n,$($(1)_CREATE), --allow-create '$(n)'))
+CONTAINER_PLAN_OPTIONS = $(if $(filter yes,$($(1)_REFRESH_ONLY)), -refresh-only)$(if $(strip $($(1)_ADOPT)), -var='adopt=[$(subst $(space),$(comma),$(foreach n,$(strip $($(1)_ADOPT)),"$(n)"))]')
+define CONTAINER_PLAN_STEP
+	@test "$($(1)_REFRESH_ONLY)" != yes || test -z "$(strip $($(1)_ADOPT))" || (echo "$(1)_REFRESH_ONLY and $(1)_ADOPT are two plans: the refresh-only one first, applied, then the adoption" >&2; exit 1)
+	@test "$($(1)_REFRESH_ONLY)" != yes || test -f "$($(1)_DIR)/terraform.tfstate" || (echo "$(1)_REFRESH_ONLY=yes needs the state it refreshes" >&2; exit 1)
+endef
+
+# ─────────────────────────────────────────────
 # Edge proxy pair (ADR-020, TASK-042): infra-edge-01 and infra-edge-02, two containers on two nodes with one
 # shared address (192.168.0.21, keepalived). They serve every name whose backend is outside k3s
 # (ansible/vars/edge.yml), so those names answer while the cluster is down. Same gates as the other
@@ -2076,10 +2095,11 @@ edge-plan:
 	$(MGMT_REQUIRE_SOURCE)
 	@test -f "$(EDGE_DIR)/terraform.tfvars" || (echo "Create the private $(EDGE_DIR)/terraform.tfvars from terraform.tfvars.example" >&2; exit 1)
 	@test -f "$(EDGE_DIR)/terraform.tfstate" || test "$(EDGE_NEW_STATE)" = yes || (echo "No $(EDGE_DIR)/terraform.tfstate here. Only the first creation starts from an empty state (EDGE_NEW_STATE=yes); otherwise copy the state from the workstation that holds it." >&2; exit 1)
+	$(call CONTAINER_PLAN_STEP,EDGE)
 	@test ! -e "$(EDGE_DIR)/$(EDGE_PLAN)" || mv -f "$(EDGE_DIR)/$(EDGE_PLAN)" "$(EDGE_DIR)/edge.previous.tfplan"
 	$(TOFU) -chdir=$(EDGE_DIR) init -input=false -lockfile=readonly
-	$(call MGMT_RUN,$(TOFU) -chdir=$(EDGE_DIR) plan -input=false -out=$(EDGE_PLAN))
-	@$(TOFU) -chdir=$(EDGE_DIR) show -json $(EDGE_PLAN) | $(VENV)/bin/python scripts/tofu-plan-policy.py - --forbid-delete proxmox_virtual_environment_container || { rm -f "$(EDGE_DIR)/$(EDGE_PLAN)"; exit 1; }
+	$(call MGMT_RUN,$(TOFU) -chdir=$(EDGE_DIR) plan -input=false$(call CONTAINER_PLAN_OPTIONS,EDGE) -out=$(EDGE_PLAN))
+	@$(TOFU) -chdir=$(EDGE_DIR) show -json $(EDGE_PLAN) | $(VENV)/bin/python scripts/tofu-plan-policy.py - $(call CONTAINER_POLICY,EDGE) || { rm -f "$(EDGE_DIR)/$(EDGE_PLAN)"; exit 1; }
 	$(call NETBOX_ALLOCATION,edge,$(EDGE_PLAN))
 	@shasum -a 256 "$(EDGE_DIR)/$(EDGE_PLAN)"
 
@@ -2089,7 +2109,7 @@ edge-apply:
 	$(call PLAN_SHA256_REQUIRED,EDGE_PLAN_SHA256)
 	$(MGMT_REQUIRE_SOURCE)
 	@printf '%s  %s\n' '$(call PLAN_SHA256_OF,EDGE_PLAN_SHA256)' '$(EDGE_DIR)/$(EDGE_PLAN)' | shasum -a 256 -c
-	@$(TOFU) -chdir=$(EDGE_DIR) show -json $(EDGE_PLAN) | $(VENV)/bin/python scripts/tofu-plan-policy.py - --forbid-delete proxmox_virtual_environment_container
+	@$(TOFU) -chdir=$(EDGE_DIR) show -json $(EDGE_PLAN) | $(VENV)/bin/python scripts/tofu-plan-policy.py - $(call CONTAINER_POLICY,EDGE)
 	$(call MGMT_RUN,$(TOFU) -chdir=$(EDGE_DIR) apply -input=false $(EDGE_PLAN))
 	@mv -f "$(EDGE_DIR)/$(EDGE_PLAN)" "$(EDGE_DIR)/edge.applied.tfplan"
 	@chmod 0600 "$(EDGE_DIR)/terraform.tfstate"
@@ -2115,7 +2135,7 @@ edge-status:
 	@$(TOFU) -chdir=$(EDGE_DIR) output -json ansible_inventory | $(VENV)/bin/python scripts/edge-status.py
 
 # ─────────────────────────────────────────────
-# Home Assistant OS (TASK-040): home-assistant-01 on pve-infra, the home automation hub. An appliance:
+# Home Assistant OS (TASK-040): home-assistant-01 on pve-core, the home automation hub. An appliance:
 # no cloud-init, no SSH user, no Ansible. Order of a first deployment:
 #   make home-assistant-image HOME_ASSISTANT_IMAGE_APPROVED=yes      the pinned image on the media storage, checksum verified
 #   scripts/secrets.py run /pve-management -- make home-assistant-plan MGMT_INPUT_SOURCE=env HOME_ASSISTANT_ALLOCATION_REVIEWED=yes HOME_ASSISTANT_NEW_STATE=yes
@@ -2168,7 +2188,7 @@ home-assistant-plan:
 	$(call NETBOX_ALLOCATION,home-assistant,$(HOME_ASSISTANT_PLAN))
 	@shasum -a 256 "$(HOME_ASSISTANT_DIR)/$(HOME_ASSISTANT_PLAN)"
 
-# Mutates the doku-lab cluster (home-assistant-01 on pve-infra): only with explicit approval of the exact saved plan.
+# Mutates the doku-lab cluster (home-assistant-01 on pve-core): only with explicit approval of the exact saved plan.
 home-assistant-apply:
 	@test "$(HOME_ASSISTANT_APPLY_APPROVED)" = yes || (echo "Explicit approval of the exact saved plan required: HOME_ASSISTANT_APPLY_APPROVED=yes" >&2; exit 1)
 	$(call PLAN_SHA256_REQUIRED,HOME_ASSISTANT_PLAN_SHA256)
@@ -2792,7 +2812,7 @@ pbs-config-backup:
 	  for old in .local/pbs/config-*.tar.gz; do [ "$$old" = "$$out" ] || rm -f "$$old"; done)
 
 # ─────────────────────────────────────────────
-# Media services (TASK-036): one container per service on pve-infra, outside k3s (operator's choice): Jellyfin,
+# Media services (TASK-036): one container per service, parked on pve-core (#1101), outside k3s (operator's choice): Jellyfin,
 # Seerr, Radarr, Sonarr and Prowlarr; qBittorrent is the NAS's own. Databases on the shared PostgreSQL where the
 # application supports it; Jellyfin reads the NAS's library, Radarr and Sonarr file
 # into three of its directories and read the finished downloads; a test area on the node's own disk.
@@ -2801,7 +2821,10 @@ pbs-config-backup:
 
 MEDIA_DIR := terraform/stacks/media
 MEDIA_PLAN := media.tfplan
-MEDIA_NODE_ADDRESS := 192.168.0.12
+# The node prepared for the media containers by scripts/pve-media-mounts.sh (the NAS mounts, the graphics device):
+# none while the stack is parked on pve-core (#1101), whose guest pool holds the stopped containers but which has
+# neither. Un-parking (guides/media-stack.md) sets it with the node the operator chooses.
+MEDIA_NODE_ADDRESS :=
 MEDIA_NAS := 192.168.0.13
 MEDIA_QBIT_URL := http://192.168.0.13:8080
 # Generated once, never printed: the applications' own administrator, their API keys, their database passwords.
@@ -2833,20 +2856,21 @@ media-plan:
 	$(MGMT_REQUIRE_SOURCE)
 	@test -f "$(MEDIA_DIR)/terraform.tfvars" || (echo "Create the private $(MEDIA_DIR)/terraform.tfvars from terraform.tfvars.example" >&2; exit 1)
 	@test -f "$(MEDIA_DIR)/terraform.tfstate" || test "$(MEDIA_NEW_STATE)" = yes || (echo "No $(MEDIA_DIR)/terraform.tfstate here. Only the first creation starts from an empty state (MEDIA_NEW_STATE=yes); otherwise copy the state from the workstation that holds it." >&2; exit 1)
+	$(call CONTAINER_PLAN_STEP,MEDIA)
 	@test ! -e "$(MEDIA_DIR)/$(MEDIA_PLAN)" || mv -f "$(MEDIA_DIR)/$(MEDIA_PLAN)" "$(MEDIA_DIR)/media.previous.tfplan"
 	$(TOFU) -chdir=$(MEDIA_DIR) init -input=false -lockfile=readonly
-	$(call MGMT_RUN,$(TOFU) -chdir=$(MEDIA_DIR) plan -input=false -out=$(MEDIA_PLAN))
-	@$(TOFU) -chdir=$(MEDIA_DIR) show -json $(MEDIA_PLAN) | $(VENV)/bin/python scripts/tofu-plan-policy.py - --forbid-delete proxmox_virtual_environment_container || { rm -f "$(MEDIA_DIR)/$(MEDIA_PLAN)"; exit 1; }
+	$(call MGMT_RUN,$(TOFU) -chdir=$(MEDIA_DIR) plan -input=false$(call CONTAINER_PLAN_OPTIONS,MEDIA) -out=$(MEDIA_PLAN))
+	@$(TOFU) -chdir=$(MEDIA_DIR) show -json $(MEDIA_PLAN) | $(VENV)/bin/python scripts/tofu-plan-policy.py - $(call CONTAINER_POLICY,MEDIA) || { rm -f "$(MEDIA_DIR)/$(MEDIA_PLAN)"; exit 1; }
 	$(call NETBOX_ALLOCATION,media,$(MEDIA_PLAN))
 	@shasum -a 256 "$(MEDIA_DIR)/$(MEDIA_PLAN)"
 
-# Mutates the doku-lab cluster (the media containers on pve-infra): only with explicit approval of the exact saved plan.
+# Mutates the doku-lab cluster (the parked media containers on pve-core): only with explicit approval of the exact saved plan.
 media-apply:
 	@test "$(MEDIA_APPLY_APPROVED)" = yes || (echo "Explicit approval of the exact saved plan required: MEDIA_APPLY_APPROVED=yes" >&2; exit 1)
 	$(call PLAN_SHA256_REQUIRED,MEDIA_PLAN_SHA256)
 	$(MGMT_REQUIRE_SOURCE)
 	@printf '%s  %s\n' '$(call PLAN_SHA256_OF,MEDIA_PLAN_SHA256)' '$(MEDIA_DIR)/$(MEDIA_PLAN)' | shasum -a 256 -c
-	@$(TOFU) -chdir=$(MEDIA_DIR) show -json $(MEDIA_PLAN) | $(VENV)/bin/python scripts/tofu-plan-policy.py - --forbid-delete proxmox_virtual_environment_container
+	@$(TOFU) -chdir=$(MEDIA_DIR) show -json $(MEDIA_PLAN) | $(VENV)/bin/python scripts/tofu-plan-policy.py - $(call CONTAINER_POLICY,MEDIA)
 	$(call MGMT_RUN,$(TOFU) -chdir=$(MEDIA_DIR) apply -input=false $(MEDIA_PLAN))
 	@mv -f "$(MEDIA_DIR)/$(MEDIA_PLAN)" "$(MEDIA_DIR)/media.applied.tfplan"
 	@chmod 0600 "$(MEDIA_DIR)/terraform.tfstate"
@@ -2862,6 +2886,8 @@ media-hostkeys:
 # mounts change. Run after the first media-configure (it needs Jellyfin's groups) and before media-connect.
 media-mounts:
 	@test "$(MEDIA_MOUNTS_APPROVED)" = yes || (echo "Approve the mounts and the graphics device of the media containers with MEDIA_MOUNTS_APPROVED=yes" >&2; exit 1)
+	@test -n "$(MEDIA_NODE_ADDRESS)" || (echo "media-mounts: no node is prepared for the media stack (MEDIA_NODE_ADDRESS is empty): it is parked (#1101). Un-parking: docs/guides/media-stack.md" >&2; exit 1)
+	@parked="$$($(TOFU) -chdir=$(MEDIA_DIR) output -json parked 2>/dev/null || true)"; test "$$parked" = false || (echo "media-mounts: the media root does not say it is un-parked (output parked: $${parked:-none}): refused. Un-parking: docs/guides/media-stack.md" >&2; exit 1)
 	@set -euo pipefail; id() { $(TOFU) -chdir=$(MEDIA_DIR) output -json ansible_inventory | jq -r ".all.children.media.hosts.$$1.vm_id"; }; \
 	ssh -o BatchMode=yes root@$(MEDIA_NODE_ADDRESS) bash -s -- $(MEDIA_NAS) "$$(id jellyfin)" "$$(id radarr)" "$$(id sonarr)" < scripts/pve-media-mounts.sh
 

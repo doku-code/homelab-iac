@@ -7,23 +7,19 @@ provider "proxmox" {
   insecure = false
 }
 
-locals {
-  nodes = toset([for c in values(var.containers) : c.node])
-}
-
-# One copy of the template per node, under this root's own name: the media root holds the plain file name on
-# pve-infra, and two roots never own the same object.
-resource "proxmox_download_file" "template" {
-  for_each = local.nodes
-
-  node_name          = each.key
-  datastore_id       = var.image_datastore
-  content_type       = "vztmpl"
-  url                = var.template.url
-  file_name          = "edge-${basename(var.template.url)}"
-  checksum           = var.template.sha512
-  checksum_algorithm = "sha512"
-  overwrite          = false
+# The template comes from the shared media storage (terraform/stacks/pve-media owns the file there). The root's former
+# copies, one per node, are only forgotten (#1101): infra-edge-01 moved to another node, a copy keyed to a container's
+# node would be replaced, and the automation's token may not delete files (Datastore.Allocate is not in its role, on
+# purpose). The containers ignore their template once they exist, so the switch itself changes no container; the
+# files stay on their nodes without an owner (`make media-audit`, guides/proxmox-installation-media.md).
+# A container moved by hand (infra-edge-01, 2026-12-30): the provider looks for it on the node the state names, finds
+# none and plans a create, which `make edge-plan` refuses (scripts/tofu-plan-policy.py --forbid-create). Its state is
+# repaired by the adoption below, a step of its own the operator approves (guides/proxmox-hosts.md).
+removed {
+  from = proxmox_download_file.template
+  lifecycle {
+    destroy = false
+  }
 }
 
 # doku-tofu-modules since v1.3.0 (WP #354). lxc-container, the strict variant: like before, it ignores only started and the
@@ -48,7 +44,7 @@ module "edge" {
     swap           = each.value.swap
     disk_gb        = each.value.disk_gb
   }
-  template_file_id = proxmox_download_file.template[each.value.node].id
+  template_file_id = "${var.media_datastore}:vztmpl/${basename(var.template.url)}"
   ssh_public_key   = trimspace(coalesce(var.ssh_public_key, file("${path.module}/../../../keys/mgmt-control-01.pub")))
   tags             = ["edge"]
   description      = "${each.key}: edge proxy for the names outside k3s (homelab-iac terraform/stacks/edge, ADR-020). Rebuildable from Git; holds no data."
@@ -73,4 +69,14 @@ moved {
 moved {
   from = proxmox_virtual_environment_container.edge["infra-edge-02"]
   to   = module.edge["infra-edge-02"].proxmox_virtual_environment_container.this
+}
+
+# Adopting a container moved by hand (#1101; guides/proxmox-hosts.md, "A container moved by hand"): the provider looks
+# for a container on the node its state names, finds none and plans a create. After a refresh-only plan has dropped
+# that stale entry, `make edge-plan EDGE_ADOPT=<name>` imports the running container at its node. Empty otherwise: the
+# block is then no import at all, and once a container is in the state OpenTofu ignores its import.
+import {
+  for_each = var.adopt
+  to       = module.edge[each.key].proxmox_virtual_environment_container.this
+  id       = "${var.containers[each.key].node}/${var.containers[each.key].vm_id}"
 }

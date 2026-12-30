@@ -6,7 +6,7 @@ type: guide
 status: current
 importance: 3
 created: 2026-12-05
-updated: 2026-12-09
+updated: 2026-12-30
 tags: [guide, observability, loki, logging, traefik, authentik, probes]
 topics: [access-log, redaction, alloy, loki, accessibility, blackbox]
 related: [TASK-103, TASK-104, ADR-017, ADR-020]
@@ -33,6 +33,7 @@ the LAN's DNS answers declares, in [`ansible/vars/dns.yml`](../../ansible/vars/d
 | `machine:` paths | paths machines use on a name (APIs, registry, health, OpenID discovery) | `machine`: no redirect followed, 2xx, 401 or 403 from the application |
 | `retired` | still routed until its removal (Plane): not probed, not presented | none |
 | `not-operational` | routed but not in service yet or not running (PBS while it is installed, dropper) | none |
+| `parked` | routed, its backend stopped on purpose (`services/parked-hosts.yaml`; Jellyfin and Seerr since 2026-12-30, #1101): not presented as operational; its `machine:` paths stay declared for un-parking | the DNS probe only, no HTTP probe |
 
 A machine path (and any probed path) must be one the service answers an anonymous client **without recording a
 failed sign-in**: Home Assistant, for one, counts every anonymous request under `/api/` as a failed login (a warning,

@@ -2,7 +2,7 @@
 """Accessibility (TASK-104): every user-facing name declares what a person or a machine meets there, in one place
 (the `access` fields of ansible/vars/dns.yml), and everything else is derived from it and checked against it.
 
-- The declaration: every name DNS answers has one (page, sign-in, refusal, retired, not-operational), with its path
+- The declaration: every name DNS answers has one (page, sign-in, refusal, parked, retired, not-operational), with its path
   and machine paths; a name without one fails here.
 - Consistency: the service catalog (docs-maps' applications and blueprints), the Homepage cards and checks, the DNS
   answers, the routes (services/**, the charts, the edge pair) and Authentik's lists (AUTHENTIK_CLIENTS,
@@ -76,6 +76,8 @@ def declaration(names):
         host, access = n["host"], n["access"]
         if access in probes.NOT_PROBED:
             assert n["reason"] and not n["machine"] and n["path"] == "/", f"{host}: {access} needs a reason, and nothing to probe"
+        elif access in probes.PARKED:
+            assert n["reason"], f"{host}: parked needs a reason (its path and machine paths stay for un-parking)"
         else:
             assert not n["reason"], f"{host}: a reason only for a name that is not probed"
         for path in [n["path"], *n["machine"]]:
@@ -150,7 +152,7 @@ def consistency(by_host, data):
             failures.append(f"{card_id}: opens {host}, which no declaration covers")
         elif n["access"] == "retired":
             failures.append(f"{card_id}: presents the retired name {host} as a service")
-        elif n["access"] == "not-operational" and not re.search(r"being installed|not running", description):
+        elif n["access"] in ("not-operational",) + probes.PARKED and not re.search(r"being installed|not running", description):
             failures.append(f"{card_id}: presents {host} as operational; its declaration says not-operational ({n['reason']})")
     for key, hosts in sorted(data["checks"].items()):
         for host in hosts:
@@ -174,9 +176,9 @@ def consistency(by_host, data):
             n = by_host.get(host)
             if n is None:
                 failures.append(f"homelab-{name}.yaml: launches {host}, which has no declaration")
-            elif blueprint["forward"] and n["access"] not in ("sign-in",) + probes.NOT_PROBED:  # a prepared service is not-operational until deployed
+            elif blueprint["forward"] and n["access"] not in ("sign-in",) + probes.NOT_PROBED + probes.PARKED:  # a prepared service is not-operational until deployed
                 failures.append(f"{host}: behind forward authentication (homelab-{name}.yaml) but declared {n['access']}")
-            elif name in data["clients"] and n["access"] not in ("page",) + probes.NOT_PROBED:
+            elif name in data["clients"] and n["access"] not in ("page",) + probes.NOT_PROBED + probes.PARKED:
                 failures.append(f"{host}: an OpenID Connect client (homelab-{name}.yaml) keeps its own page, declared {n['access']}")
     for name in sorted((data["forward"] | data["clients"]) - set(data["blueprints"])):
         failures.append(f"{name}: in the Makefile's Authentik lists without its blueprint")
@@ -292,14 +294,18 @@ def probe_config(names, by_host):
         extra = {"monitored"} if n["monitored"] and labels["check"] == "http" else set()
         assert set(labels) == {"host", "access", "door", "check", "path"} | extra, labels
         assert labels.get("monitored", n["monitored"] if extra else "") == (n["monitored"] if extra else ""), labels
-        assert n["access"] in probes.PROBED and labels["door"] == n["door"], labels
+        assert n["access"] in (probes.PROBED + probes.PARKED if labels["check"] == "dns" else probes.PROBED) and labels["door"] == n["door"], labels
         assert labels["access"] in ("machine", n["access"]) and "?" not in labels["path"]
     for t in dns:
         n = by_host[t["labels"]["host"]]
         assert t["address"] == probes.LAN_DNS and t["labels"]["check"] == "dns"
         module = dns_modules[t["module"]]["dns"]
         assert module["query_name"] == n["host"] and module["query_type"] == "A"
-    assert {t["labels"]["host"] for t in dns} == {n["host"] for n in names if n["access"] in probes.PROBED}
+    assert {t["labels"]["host"] for t in dns} == {n["host"] for n in names if n["access"] in probes.PROBED + probes.PARKED}
+    # #1101: a parked name keeps its DNS probe and has no HTTP probe, neither its page nor a machine path.
+    for n in names:
+        if n["access"] in probes.PARKED:
+            assert not [t for t in http if t["labels"]["host"] == n["host"]], f"{n['host']} is parked: no HTTP probe"
     for n in names:
         if n["access"] in probes.NOT_PROBED:
             assert f'"{n["host"]}' not in text.split(probes.BEGIN)[1], f"{n['host']} is {n['access']}: never probed"
@@ -586,6 +592,8 @@ def accessibility_board(by_host):
     for host, n in by_host.items():
         if n["access"] in probes.NOT_PROBED:
             assert f"`{host}` ({n['access']}" in text, f"{host}: listed as not probed on the board"
+        if n["access"] in probes.PARKED:
+            assert f"`{host}` ({n['reason']})" in text.split("**parked**")[1], f"{host}: listed as parked on the board"
     for panel in board["panels"]:
         for target in panel.get("targets", []):
             obs.PromQL(target["expr"])  # every query parses
@@ -618,7 +626,7 @@ def main():
     module_behaviour(modules, dns_modules, dns, by_host)
     rules_behaviour(http, dns, by_host)
     accessibility_board(by_host)
-    counts = {a: sum(1 for n in names if n["access"] == a) for a in probes.PROBED + probes.NOT_PROBED}
+    counts = {a: sum(1 for n in names if n["access"] == a) for a in probes.PROBED + probes.PARKED + probes.NOT_PROBED}
     print(f"PASS: {len(names)} names declared ({', '.join(f'{v} {k}' for k, v in counts.items())}); catalog, Homepage, DNS, routes "
           f"and Authentik agree; {len(http)} HTTP and {len(dns)} DNS probes derived, no credential, certificates verified; an expected "
           "sign-in passes and a wrong expectation fails; quiet when as declared, one alert per cause (edge, ingress, DNS, Authentik), "

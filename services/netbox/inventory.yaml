@@ -533,7 +533,7 @@ config_contexts:
         opentofu_root: terraform/stacks/edge
         ansible_group: edge
         vmid_range: [372, 379]
-        proxmox_hosts: [pve-core, pve-infra, pve-lab, pve-compute, pve-management]
+        proxmox_hosts: [pve-core, pve-lab, pve-compute, pve-management]
         minimum: {cores: 1, memory_mb: 256, disk_gb: 4}
   - name: role-validation-guest
     description: "Provisioning rules of the merge gate's validation guest (terraform/stacks/validation-guest)"
@@ -603,7 +603,7 @@ config_contexts:
         opentofu_root: terraform/stacks/observability
         ansible_group: observability
         vmid_range: [355, 355]
-        proxmox_hosts: [pve-management, pve-core, pve-infra, pve-lab, pve-compute]
+        proxmox_hosts: [pve-management, pve-core, pve-lab, pve-compute]
         minimum: {cores: 2, memory_mb: 4096, disk_gb: 40}
   - name: role-media
     description: "Provisioning rules of media VMs (terraform/stacks/media)"
@@ -613,7 +613,7 @@ config_contexts:
         opentofu_root: terraform/stacks/media
         ansible_group: media
         vmid_range: [380, 389]
-        proxmox_hosts: [pve-infra, pve-lab]
+        proxmox_hosts: [pve-core]
         minimum: {cores: 2, memory_mb: 4096, disk_gb: 12}
   - name: role-home-assistant
     description: "Provisioning rules of the home automation VM (terraform/stacks/home-assistant)"
@@ -622,7 +622,7 @@ config_contexts:
       provisioning:
         opentofu_root: terraform/stacks/home-assistant
         vmid_range: [390, 399]
-        proxmox_hosts: [pve-management]
+        proxmox_hosts: [pve-core]
         minimum: {cores: 2, memory_mb: 2048, disk_gb: 32}
 
 # What each kind of machine serves, recorded on every VM of the role that a root defines.

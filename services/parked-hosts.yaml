@@ -3,15 +3,35 @@
 # know it, the day it was stopped and why.
 #
 # Honoured by (tests/observability.py and tests/os-patching.py keep each one equal to this list):
-#   - services/observability/alerts.yml: HostSilent leaves the host out (`instance!~` of the parked names);
-#     ParkedHostReporting warns when a parked host sends metrics again (the entry is then stale, or the host was
-#     started by mistake).
+#   - services/observability/alerts.yml: HostSilent leaves the host out (`instance!~` of the parked names), and
+#     ServiceNotAnswering leaves out the web probe of the same name (`job!~`: a service's probe is named after its
+#     container, #1101); ParkedHostReporting warns when a parked host sends metrics again or its probe answers (the
+#     entry is then stale, or the host was started by mistake).
 #   - ansible/playbooks/report-os-patching.yml: the host is not contacted; scripts/os-patching.py counts it as
 #     `not_collected_parked` with homelab_os_patch_host_parked 1 instead of a missing host, and names a parked host
 #     that answered.
 #
 # Ending the parked state: start the host and remove its entry in the same change, or retire it (its own decision).
+# The six media containers (#1101) are parked together: guides/media-stack.md, un-parking.
 parked:
   - host: mgmt-control-01
     since: 2026-12-20
     reason: "The former operator workstation (VM 100), replaced by agent-compute-01; deleted on 2026-12-29 (operator). Its last metrics are of 2026-12-28 and HostSilent looks back seven days: this entry and the two rules' names go after 2027-01-05"
+  - host: jellyfin
+    since: 2026-12-30
+    reason: "Media container (terraform/stacks/media), stopped and kept with onboot 0 on pve-core's guest pool when pve-infra was emptied (#1100, #1101): its node had the NAS mounts and the graphics device, pve-core has neither. Back when the operator chooses its node (#1099)"
+  - host: seerr
+    since: 2026-12-30
+    reason: "Media container (terraform/stacks/media), stopped and kept with onboot 0 on pve-core's guest pool when pve-infra was emptied (#1100, #1101): its node had the NAS mounts and the graphics device, pve-core has neither. Back when the operator chooses its node (#1099)"
+  - host: radarr
+    since: 2026-12-30
+    reason: "Media container (terraform/stacks/media), stopped and kept with onboot 0 on pve-core's guest pool when pve-infra was emptied (#1100, #1101): its node had the NAS mounts and the graphics device, pve-core has neither. Back when the operator chooses its node (#1099)"
+  - host: sonarr
+    since: 2026-12-30
+    reason: "Media container (terraform/stacks/media), stopped and kept with onboot 0 on pve-core's guest pool when pve-infra was emptied (#1100, #1101): its node had the NAS mounts and the graphics device, pve-core has neither. Back when the operator chooses its node (#1099)"
+  - host: prowlarr
+    since: 2026-12-30
+    reason: "Media container (terraform/stacks/media), stopped and kept with onboot 0 on pve-core's guest pool when pve-infra was emptied (#1100, #1101): its node had the NAS mounts and the graphics device, pve-core has neither. Back when the operator chooses its node (#1099)"
+  - host: flaresolverr
+    since: 2026-12-30
+    reason: "Media container (terraform/stacks/media), stopped and kept with onboot 0 on pve-core's guest pool when pve-infra was emptied (#1100, #1101): its node had the NAS mounts and the graphics device, pve-core has neither. Back when the operator chooses its node (#1099)"

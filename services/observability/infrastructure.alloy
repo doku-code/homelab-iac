@@ -1027,34 +1027,6 @@ prometheus.exporter.blackbox "access" {
 	}
 
 	target {
-		name    = "access-jellyfin"
-		address = "https://jellyfin.doku-lab.net/"
-		module  = "page"
-		labels  = {host = "jellyfin.doku-lab.net", door = "edge", check = "http", access = "page", path = "/"}
-	}
-
-	target {
-		name    = "access-jellyfin-health"
-		address = "https://jellyfin.doku-lab.net/health"
-		module  = "machine"
-		labels  = {host = "jellyfin.doku-lab.net", door = "edge", check = "http", access = "machine", path = "/health"}
-	}
-
-	target {
-		name    = "access-seerr"
-		address = "https://seerr.doku-lab.net/"
-		module  = "page"
-		labels  = {host = "seerr.doku-lab.net", door = "edge", check = "http", access = "page", path = "/"}
-	}
-
-	target {
-		name    = "access-seerr-api-v1-status"
-		address = "https://seerr.doku-lab.net/api/v1/status"
-		module  = "machine"
-		labels  = {host = "seerr.doku-lab.net", door = "edge", check = "http", access = "machine", path = "/api/v1/status"}
-	}
-
-	target {
 		name    = "access-media"
 		address = "https://media.doku-lab.net/"
 		module  = "sign_in"
@@ -1307,14 +1279,14 @@ prometheus.exporter.blackbox "access_dns" {
 		name    = "dns-jellyfin"
 		address = "192.168.0.20:53"
 		module  = "dns_jellyfin"
-		labels  = {host = "jellyfin.doku-lab.net", access = "page", door = "edge", check = "dns", path = ""}
+		labels  = {host = "jellyfin.doku-lab.net", access = "parked", door = "edge", check = "dns", path = ""}
 	}
 
 	target {
 		name    = "dns-seerr"
 		address = "192.168.0.20:53"
 		module  = "dns_seerr"
-		labels  = {host = "seerr.doku-lab.net", access = "page", door = "edge", check = "dns", path = ""}
+		labels  = {host = "seerr.doku-lab.net", access = "parked", door = "edge", check = "dns", path = ""}
 	}
 
 	target {

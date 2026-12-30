@@ -61,6 +61,8 @@ import http_json  # noqa: E402 - the scripts' HTTP client and redirect rule (scr
 
 ROOT = Path(__file__).resolve().parents[1]
 SEED = ROOT / "services/netbox/inventory.yaml"
+# Hosts stopped on purpose and kept (#764): a Git VM named there is recorded `offline`, not `active` (#1101).
+PARKED = ROOT / "services/parked-hosts.yaml"
 SNAPSHOTS = ROOT / ".local/netbox"
 NETBOX_DEFAULT_URL = "https://netbox.doku-lab.net"
 NETBOX_URL = os.environ.get("NETBOX_URL", NETBOX_DEFAULT_URL)
@@ -295,13 +297,17 @@ class SharedPlanner(Planner):
     one cache (an object asked for twice keeps the fields of the first request), the claimed addresses and the
     cabled ports. `requested` remembers which fields each request named. The cables inventory.yaml states are held
     back while `deferred` is a list: the ones a host heard (LLDP) are planned first, as the script always did, and a
-    stated cable on a port that has one is reported instead of failing the apply."""
+    stated cable on a port that has one is reported instead of failing the apply. A Git VM named in `parked` (the
+    parked hosts the roots define) is asked for as `offline` where the package asks for every Git VM as `active`, so
+    that the package's own comparison plans the create, the change or nothing (#1101)."""
 
-    def __init__(self, api):
+    def __init__(self, api, parked=frozenset()):
         super().__init__(api)
-        self.requested, self.deferred = {}, []
+        self.requested, self.deferred, self.parked = {}, [], frozenset(parked)
 
     def ensure(self, label, path, query, fields, update=True, fill=None, **options):
+        if path == VMS and fields.get("name") in self.parked and fields.get("status") == "active":
+            fields = {**fields, "status": "offline"}
         self.requested.setdefault(self.key(path, query), set()).update(fields, fill or {})
         return super().ensure(label, path, query, fields, update, fill, **options)
 
@@ -392,10 +398,30 @@ def observed_only(seed, config, intended, snapshots, api):
     return seed, package_config(seed), intended, kept, HiddenGuests(api, hidden, vmid_field), lines
 
 
-def reconcile(seed, machines, snapshots, api, apply, facts=None, overlay=None):
+def parked_hosts(path=PARKED):
+    """The names of services/parked-hosts.yaml: hosts stopped on purpose and kept (#764)."""
+    return frozenset(entry["host"] for entry in (yaml.safe_load(path.read_text()) or {}).get("parked") or [])
+
+
+def parked_review(review, machines, snapshot, parked):
+    """The package's review lines, with what a parked Git VM changes: stopped is what services/parked-hosts.yaml
+    declares (no line), running is the declaration out of date (a line). A guest not observed gets neither."""
+    seen = {g["vmid"]: g for g in (snapshot or {}).get("guests", [])}
+    expected = {f"vm {m.name}: defined in Git but stopped on Proxmox" for m in machines if m.name in parked}
+    lines = [line for line in review if line not in expected]
+    for m in machines:
+        guest = seen.get(m.vmid)
+        if m.name in parked and guest and guest["status"] == "running":
+            lines.append(f"vm {m.name}: declared parked ({PARKED.relative_to(ROOT)}) but running on Proxmox, recorded offline: "
+                         "remove its entry, or stop it")
+    return lines
+
+
+def reconcile(seed, machines, snapshots, api, apply, facts=None, overlay=None, parked=None):
     """The package's plan for what inventory.yaml, the roots and Proxmox say, completed with what only this script
     reads (hardware facts, Wi-Fi, tunnel ends); with `apply`, that one plan is applied by the package. Guests Proxmox
-    cannot describe (their node is offline) are left out of both (`observed_only`)."""
+    cannot describe (their node is offline) are left out of both (`observed_only`). A Git VM among the parked hosts
+    (`parked`, by default services/parked-hosts.yaml) is recorded `offline`."""
     netbox_url = getattr(api, "url", NETBOX_URL)
     if apply:
         for name, snapshot in snapshots.items():
@@ -405,13 +431,14 @@ def reconcile(seed, machines, snapshots, api, apply, facts=None, overlay=None):
     try:
         intended = [m if isinstance(m, IntendedMachine) else IntendedMachine.from_mapping(m) for m in machines]
         seed, config, intended, snapshots, reader, unobserved = observed_only(seed, config, intended, snapshots, api)
+        parked = {m.name for m in intended} & (parked_hosts() if parked is None else frozenset(parked))
         made = []  # compute_plan does not return its planner: the factory keeps the one it builds
         plan = compute_plan(config, intended, snapshots, reader, netbox_url=netbox_url, notes=unobserved,
-                            planner_factory=lambda reader: made.append(SharedPlanner(reader)) or made[-1])
+                            planner_factory=lambda reader: made.append(SharedPlanner(reader, parked)) or made[-1])
         (planner,) = made
         assert planner.operations is plan.operations and planner.review is plan.review
         Local(seed, config, plan, planner).complete(intended, snapshots, facts or {}, overlay)
-        plan.review[:] = [operator_hint(line) for line in plan.review]
+        plan.review[:] = [operator_hint(line) for line in parked_review(plan.review, intended, snapshots.get(config.iac_source), parked)]
         applied = None
         if apply:
             journal = Journal(api)

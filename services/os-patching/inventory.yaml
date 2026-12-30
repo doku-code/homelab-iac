@@ -357,6 +357,9 @@ subgroups:
   pg_leader: postgresql
   pg_standby: postgresql
   guests: [windows, linux]
+  # The Proxmox node prepared for the media containers (configure-media.yml); no inventory names it while the stack
+  # is parked (#1101): un-parked, it is one of proxmox_hosts.
+  media_node: proxmox_hosts
 
 # Inventory entries that name no running machine (docs/handoff.md, services/netbox/inventory.yaml `retired`). They
 # are not patched; they are a hazard when their address now belongs to another machine (open list of the guide).

@@ -15,6 +15,7 @@ import io
 import json
 import os
 import re
+import shlex
 import shutil
 import stat
 import subprocess
@@ -264,16 +265,82 @@ def test_plan_policy_containers():
     assert "forbidden by this root plan policy" in run_policy(plan(change("x.y", "x", "delete")), "--forbid-delete", "x")[1]
 
 
+def test_plan_policy_container_create():
+    """#1101: a container moved by hand between nodes is planned as a create (the provider finds none on the node its
+    state names); edge and media refuse that create as they refuse a delete. A name given with --allow-create may be
+    created; an update, a forget or a create of another type passes; the options are checked."""
+    moved = json.loads((ROOT / "tests/fixtures/plan-policy/container-create-after-move.json").read_text())
+    rule = ("--forbid-delete", "proxmox_virtual_environment_container", "--forbid-create", "proxmox_virtual_environment_container")
+    code, text = run_policy(moved, *rule)
+    assert code == 3 and 'module.edge["fixture-ct-04"].proxmox_virtual_environment_container.this: create refused' in text, text
+    assert "moved by hand" in text and "9004" not in text and "fixture-node" not in text, text
+    assert run_policy(moved, "--forbid-delete", "proxmox_virtual_environment_container")[0] == 0, "the delete rule alone lets it through (#1101)"
+    assert run_policy(moved, *rule, "--allow-create", "fixture-ct-04") == (0, "plan policy: ok\n")
+    assert run_policy(moved, *rule, "--allow-create", "fixture-ct-0")[0] == 3, "a name matches a whole key, never a prefix"
+    assert run_policy(moved, *rule, "--allow-create", "fixture-ct-05")[0] == 3
+    ct = "proxmox_virtual_environment_container"
+    for actions in (("update",), ("no-op",), ("forget",)):
+        assert run_policy(plan(change('module.service["a"].x.this', ct, *actions)), *rule)[0] == 0, actions
+    assert run_policy(plan(change("proxmox_download_file.x", "proxmox_download_file", "create")), *rule)[0] == 0
+    # A replacement stays a replacement, whatever is allowed to be created.
+    code, text = run_policy(plan(change('module.service["a"].x.this', ct, "create", "delete")), *rule, "--allow-create", "a")
+    assert code == 3 and "replace refused" in text, text
+    assert run_policy(moved, "--forbid-delete", ct, "--allow-create", "fixture-ct-04")[0] == 2, "--allow-create needs --forbid-create"
+    assert run_policy(moved, *rule, "--allow-create", "x;y")[0] == 2 and run_policy(moved, *rule, "--allow-create", "")[0] == 2
+    assert run_policy(plan(), "--forbid-create", ct)[0] == 0
+
+
+def container_macros(variables, state=False):
+    """The container roots' macros of the Makefile, expanded by make in a scratch makefile with the given variables."""
+    makefile = (ROOT / "Makefile").read_text()
+    block = makefile[makefile.index("comma := ,"):makefile.index("# ─────────────────────────────────────────────\n# Edge proxy pair")]
+    with tempfile.TemporaryDirectory() as tmp:
+        if state:
+            (Path(tmp) / "terraform.tfstate").write_text("{}")
+        scratch = Path(tmp) / "macros.mk"
+        scratch.write_text(block + "\nshow:\n\t@: $(info POLICY=$(call CONTAINER_POLICY,EDGE))$(info OPTIONS=$(call CONTAINER_PLAN_OPTIONS,EDGE))\n"
+                           "step:\n\t$(call CONTAINER_PLAN_STEP,EDGE)\n")
+        args = [f"{k}={v}" for k, v in {"EDGE_DIR": tmp, **variables}.items()]
+        shown = subprocess.run(["make", "-s", "-f", str(scratch), "show", *args], capture_output=True, text=True)
+        step = subprocess.run(["make", "-s", "-f", str(scratch), "step", *args], capture_output=True, text=True)
+    assert shown.returncode == 0, shown.stderr
+    lines = dict(line.split("=", 1) for line in shown.stdout.splitlines())
+    return lines["POLICY"], lines["OPTIONS"], step
+
+
+def test_container_roots_macros():
+    """#1101: the create rule holds unless the root starts from an empty state on purpose or names the container; the
+    adoption is two plans (refresh-only, then the import), never both at once, and a refresh needs the state."""
+    deny = " --forbid-create proxmox_virtual_environment_container"
+    policy_line, options, step = container_macros({}, state=True)
+    assert policy_line == "--forbid-delete proxmox_virtual_environment_container" + deny and options == "" and step.returncode == 0
+    assert container_macros({"EDGE_NEW_STATE": "yes"})[0] == "--forbid-delete proxmox_virtual_environment_container", "first creation"
+    assert container_macros({"EDGE_NEW_STATE": "yes"}, state=True)[0].endswith(deny), "a state exists: NEW_STATE allows no create"
+    assert container_macros({"EDGE_CREATE": "infra-edge-03"}, state=True)[0].endswith(deny + " --allow-create 'infra-edge-03'")
+    assert container_macros({"EDGE_REFRESH_ONLY": "yes"}, state=True)[1] == " -refresh-only"
+    # What the shell hands OpenTofu: one argument, the list as HCL.
+    assert shlex.split(container_macros({"EDGE_ADOPT": "infra-edge-01"}, state=True)[1]) == ['-var=adopt=["infra-edge-01"]']
+    assert shlex.split(container_macros({"EDGE_ADOPT": " jellyfin  seerr "}, state=True)[1]) == ['-var=adopt=["jellyfin","seerr"]']
+    both = container_macros({"EDGE_REFRESH_ONLY": "yes", "EDGE_ADOPT": "infra-edge-01"}, state=True)[2]
+    assert both.returncode != 0 and "two plans" in both.stderr, both.stderr
+    no_state = container_macros({"EDGE_REFRESH_ONLY": "yes"})[2]
+    assert no_state.returncode != 0 and "needs the state" in no_state.stderr, no_state.stderr
+
+
 def test_container_roots_make_targets():
     """#820: each container root's plan runs the policy right after the plan, deleting the plan file it refuses (so no
     SHA256 is printed and nothing can be applied), before the allocation check; its apply runs it again on the saved
-    plan before applying."""
+    plan before applying. #1101: edge and media also refuse a create (CONTAINER_POLICY), plan with the adoption options
+    and check them first; vaultwarden keeps the delete rule alone."""
     makefile = (ROOT / "Makefile").read_text()
-    rule = "scripts/tofu-plan-policy.py - --forbid-delete proxmox_virtual_environment_container"
     for root, var in (("edge", "EDGE"), ("vaultwarden", "VAULTWARDEN"), ("media", "MEDIA")):
+        rule = ("scripts/tofu-plan-policy.py - --forbid-delete proxmox_virtual_environment_container" if root == "vaultwarden"
+                else f"scripts/tofu-plan-policy.py - $(call CONTAINER_POLICY,{var})")
         plan_body, apply_body = target(makefile, f"{root}-plan"), target(makefile, f"{root}-apply")
         line = f'@$(TOFU) -chdir=$({var}_DIR) show -json $({var}_PLAN) | $(VENV)/bin/python {rule} || {{ rm -f "$({var}_DIR)/$({var}_PLAN)"; exit 1; }}'
         assert line in plan_body, root
+        if root != "vaultwarden":
+            assert plan_body.index(f"$(call CONTAINER_PLAN_STEP,{var})") < plan_body.index(f"plan -input=false$(call CONTAINER_PLAN_OPTIONS,{var}) -out="), root
         assert plan_body.index(" plan -input=false") < plan_body.index(rule) < plan_body.index("NETBOX_ALLOCATION") < plan_body.index("shasum"), root
         assert apply_body.index("shasum -a 256 -c") < apply_body.index(rule) < apply_body.index(" apply -input=false"), root
 

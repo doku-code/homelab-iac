@@ -76,28 +76,28 @@ jobs:
       - {vmid: 300, name: agent-compute-01, node: pve-compute, kind: qemu, gib: 96, why: "orchestration VM: repositories with their .local/ and the local OpenTofu states, both accounts' Claude Code history (#595)"}
       - {vmid: 302, name: deploy-runner-01, node: pve-compute, kind: qemu, gib: 24, why: "deployment runner of main (ADR-014)"}
       - {vmid: 306, name: ts-router-01, node: pve-core, kind: lxc, gib: 7.8, used: 0.8, why: "remote access to the LAN"}
-      - {vmid: 307, name: ts-router-02, node: pve-infra, kind: lxc, gib: 7.8, used: 0.8, why: "remote access to the LAN"}
+      - {vmid: 307, name: ts-router-02, node: pve-compute, kind: lxc, gib: 7.8, used: 0.8, why: "remote access to the LAN"}
       - {vmid: 308, name: mgmt-secrets-01, node: pve-management, kind: qemu, gib: 20, why: "Phase, the secret store"}
       - {vmid: 309, name: mgmt-vault-01, node: pve-management, kind: lxc, gib: 5.8, used: 1.4, why: "Vaultwarden"}
       - {vmid: 350, name: storage-01, node: pve-compute, kind: qemu, gib: 16, data_gib: 300, why: "storage services (ADR-012)"}
       - {vmid: 354, name: infra-identity-01, node: pve-lab, kind: qemu, gib: 20, why: "Authentik"}
-      - {vmid: 355, name: infra-observability-01, node: pve-infra, kind: qemu, gib: 48, why: "metrics, logs, alerts"}
+      - {vmid: 355, name: infra-observability-01, node: pve-management, kind: qemu, gib: 48, why: "metrics, logs, alerts"}
       - {vmid: 370, name: dns-01, node: pve-core, kind: qemu, gib: 16, why: "LAN DNS"}
       - {vmid: 371, name: dns-02, node: pve-lab, kind: qemu, gib: 16, why: "LAN DNS"}
-      - {vmid: 372, name: infra-edge-01, node: pve-infra, kind: lxc, gib: 3.9, used: 1.1, why: "edge proxy"}
+      - {vmid: 372, name: infra-edge-01, node: pve-compute, kind: lxc, gib: 3.9, used: 1.1, why: "edge proxy"}
       - {vmid: 373, name: infra-edge-02, node: pve-core, kind: lxc, gib: 3.9, used: 1.1, why: "edge proxy"}
-      - {vmid: 390, name: home-assistant-01, node: pve-infra, kind: qemu, gib: 64, why: "Home Assistant"}
+      - {vmid: 390, name: home-assistant-01, node: pve-core, kind: qemu, gib: 64, why: "Home Assistant"}
   # The media containers: small, their libraries live on the NAS. Every night, after the first job.
   - id: pbs-media-daily
     schedule: "03:00"
     mode: snapshot
     comment: Media containers (TASK-036, TASK-066)
     guests:
-      - {vmid: 381, name: jellyfin, node: pve-infra, kind: lxc, gib: 31.2, used: 3.8, why: "media server settings and metadata"}
-      - {vmid: 382, name: seerr, node: pve-infra, kind: lxc, gib: 11.7, used: 3.6, why: "requests"}
-      - {vmid: 383, name: radarr, node: pve-infra, kind: lxc, gib: 7.8, used: 1.1, why: "films"}
-      - {vmid: 384, name: sonarr, node: pve-infra, kind: lxc, gib: 7.8, used: 1.1, why: "series"}
-      - {vmid: 385, name: prowlarr, node: pve-infra, kind: lxc, gib: 5.8, used: 1.1, why: "indexers"}
+      - {vmid: 381, name: jellyfin, node: pve-core, kind: lxc, gib: 31.2, used: 3.8, why: "media server settings and metadata"}
+      - {vmid: 382, name: seerr, node: pve-core, kind: lxc, gib: 11.7, used: 3.6, why: "requests"}
+      - {vmid: 383, name: radarr, node: pve-core, kind: lxc, gib: 7.8, used: 1.1, why: "films"}
+      - {vmid: 384, name: sonarr, node: pve-core, kind: lxc, gib: 7.8, used: 1.1, why: "series"}
+      - {vmid: 385, name: prowlarr, node: pve-core, kind: lxc, gib: 5.8, used: 1.1, why: "indexers"}
   # The k3s servers: their data is rebuilt from Git and the shared PostgreSQL, but a weekly image shortens a
   # full-cluster recovery (etcd included). Sunday, before the server's garbage collection. Their own namespace
   # (doku-lab/k3s), whose prune job keeps the last two (guide, "Datastore estimate"). One etcd member per job, an hour
@@ -130,7 +130,7 @@ jobs:
 # nobody; the other guests' rules are unchanged.
 excluded:
   - {vmid: 100, name: mgmt-control-01, node: pve-management, kind: qemu, gib: 120, kept_copy: "2026-12-28", reason: "the former workstation, deleted on 2026-12-29 (operator); its last copy stays under the ordinary retention, nobody restores or renews it"}
-  - {vmid: 386, name: flaresolverr, node: pve-infra, kind: lxc, gib: 6, reason: "Prowlarr's helper against Cloudflare's check (#601): holds no data, rebuilt from terraform/stacks/media and the media_service role"}
+  - {vmid: 386, name: flaresolverr, node: pve-core, kind: lxc, gib: 6, reason: "Prowlarr's helper against Cloudflare's check (#601): holds no data, rebuilt from terraform/stacks/media and the media_service role"}
   - {vmid: 356, name: infra-kiosk-01, node: pve-lab, kind: qemu, gib: 16, reason: "the rack display's kiosk: holds no data, rebuilt from terraform/stacks/kiosk and its role (docs/guides/kiosk-vm.md)"}
   - {vmid: 303, name: ci-runner-01, node: pve-compute, kind: qemu, gib: 48, reason: "validation runner, rebuilt from terraform/stacks/ci-runner and its role; holds only caches"}
   - {vmid: 305, name: validation-01, node: pve-compute, kind: qemu, gib: 32, reason: "the merge gate's validation guest, rebuilt from terraform/stacks/validation-guest and its role; holds only the gate's run directories and caches"}

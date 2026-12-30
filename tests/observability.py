@@ -1930,15 +1930,25 @@ def os_patching():
 
 
 def parked_rules_check(rules, names):
-    """The two rules that name the parked hosts against a list of names: HostSilent leaves out exactly them and still
-    fires for any other silent host; ParkedHostReporting fires when one of them reports again, and for no other host."""
+    """The rules that name the parked hosts against a list of names: HostSilent leaves out exactly them and still
+    fires for any other silent host; ServiceNotAnswering leaves out exactly the web probes named after them (#1101);
+    ParkedHostReporting fires when one of them reports or its probe answers again, and for no other host."""
     regex = "|".join(names)
+    web = 'instance="prometheus.exporter.blackbox.web"'
+    services = rules["ServiceNotAnswering"]
+    assert services["expr"] == f'probe_success{{{web},job!~"integrations/blackbox/({regex})"}} == 0', services["expr"]
+    t0, noon = hm("00:00"), hm("12:00")
+    down = [series_of(t0, noon, {"__name__": "probe_success", "instance": "prometheus.exporter.blackbox.web",
+                                 "job": f"integrations/blackbox/{job}"}, value=0.0) for job in names + ["openproject"]]
+    states = alert_states(services, down, t0, noon, step=300)
+    assert {dict(k)["job"] for k in states} == {"integrations/blackbox/openproject"}, states
     silent = rules["HostSilent"]
     assert re.findall(r'instance!~"([^"]*)"', silent["expr"]) == [regex], silent["expr"]
     assert silent["expr"] == f'max by (instance) (lag(node_load1{{lifecycle!="disposable",instance!~"{regex}"}}[7d])) > 300', silent["expr"]
     assert silent["for"] == "5m" and silent["labels"] == {"severity": "critical"}
     reporting = rules["ParkedHostReporting"]
     assert re.findall(r'instance=~"([^"]*)"', reporting["expr"]) == [regex], reporting["expr"]
+    assert re.findall(r'job=~"integrations/blackbox/\(([^"]*)\)"', reporting["expr"]) == [regex], reporting["expr"]
     assert reporting["labels"] == {"severity": "warning"} and reporting["for"] == "15m"
     # Only the parked names: the regex is anchored, so no host whose name merely contains one is left out.
     matchers = [("instance", "!~", regex)]
@@ -1960,6 +1970,15 @@ def parked_rules_check(rules, names):
         back = series_of(hm("11:00"), noon, {"__name__": "node_load1", "instance": host})
         states = alert_states(reporting, [live, back], t0, noon, step=300)
         assert states == {(("instance", host),): ("firing", hm("11:00"))}, states
+        # A parked container has no agent: its service's probe answering again is the same warning; failing is not.
+        job = f"integrations/blackbox/{host}"
+        failing = series_of(t0, noon, {"__name__": "probe_success", "instance": "prometheus.exporter.blackbox.web", "job": job}, value=0.0)
+        assert not alert_states(reporting, [live, failing], t0, noon, step=300)
+        answers = series_of(hm("11:00"), noon, {"__name__": "probe_success", "instance": "prometheus.exporter.blackbox.web", "job": job})
+        states = alert_states(reporting, [live, answers], t0, noon, step=300)
+        assert states == {(("job", job),): ("firing", hm("11:00"))}, states
+    other = series_of(t0, noon, {"__name__": "probe_success", "instance": "prometheus.exporter.blackbox.web", "job": "integrations/blackbox/openproject"})
+    assert not alert_states(reporting, [live, other], t0, noon, step=300), "an ordinary service answering is no parked one"
 
 
 def parked_hosts():
@@ -1973,8 +1992,8 @@ def parked_hosts():
     parked_rules_check(rules, names)
     # Two names: the same rules with the list written as the file's would be; and a list out of step is refused.
     two = ["mgmt-control-01", "old-host-02"]
-    widened = {k: dict(r, expr=r["expr"].replace(f'"{"|".join(names)}"', f'"{"|".join(two)}"')) if k in ("HostSilent", "ParkedHostReporting") else r
-               for k, r in rules.items()}
+    widened = {k: dict(r, expr=r["expr"].replace(f'"{"|".join(names)}"', f'"{"|".join(two)}"').replace(f'({"|".join(names)})', f'({"|".join(two)})'))
+               if k in ("HostSilent", "ParkedHostReporting", "ServiceNotAnswering") else r for k, r in rules.items()}
     parked_rules_check(widened, two)
     try:
         parked_rules_check(rules, two)

@@ -1,12 +1,12 @@
 ---
 id: GUIDE-media-stack
-title: "Media services: Jellyfin, Seerr, Radarr, Sonarr, Prowlarr and FlareSolverr, one container each on pve-infra"
-summary: "What runs where, how a request travels from Seerr to the real library, what of the NAS is writable and why, the recycling bin, and how to operate, test, back up and restore the media services."
+title: "Media services: Jellyfin, Seerr, Radarr, Sonarr, Prowlarr and FlareSolverr, one container each, parked on pve-core"
+summary: "Parked since 2026-12-30 and how to un-park; what runs where, how a request travels from Seerr to the real library, what of the NAS is writable and why, the recycling bin, and how to operate, test, back up and restore the media services."
 type: guide
 status: current
 importance: 3
 created: 2026-11-26
-updated: 2026-12-23
+updated: 2026-12-30
 last_verified: 2026-11-27
 tags: [guide, media, jellyfin, lxc]
 topics: [media, jellyfin, seerr, radarr, sonarr, prowlarr, flaresolverr, qbittorrent, postgresql, gpu, truenas]
@@ -14,7 +14,7 @@ source_paths: [terraform/stacks/media, ansible/roles/media_service, ansible/role
 related: [TASK-036, TASK-037, ADR-015, ADR-017]
 ---
 
-# Media services on pve-infra
+# Media services (parked)
 
 A self-hosted media chain beside Plex, which keeps running on the NAS with its library access unchanged. Since
 2026-11-27 each service has its own unprivileged container on `pve-infra` (the operator's choice: separate guests
@@ -22,6 +22,44 @@ in the Proxmox tree). The first version, one Compose VM (`media-01`, VM 380), wa
 2026-12-09 (TASK-036) the chain works on the operator's real library and downloads, not only on a test area:
 request in Seerr, Radarr or Sonarr, the NAS's qBittorrent, a copy into the library, Jellyfin. Automatic acquisition
 stays off until the operator has confirmed sources, profiles and settings (below).
+
+## Parked since 2026-12-30
+
+The six containers (381 to 386) left `pve-infra` before that node leaves the cluster (#1100) and are **parked** on
+`pve-core`, disks on `core-vms`: stopped, `onboot` 0, nothing deleted (#1101). `pve-core` has neither the NAS mounts
+nor the graphics device the stack needs, so they stay stopped until the operator chooses their node (#1099). The
+sections below describe the stack as it ran on `pve-infra` (192.168.0.12), which is what un-parking restores.
+
+How the repository says it, and what keeps it so:
+
+| Where | While parked |
+|---|---|
+| `terraform/stacks/media` | `parked = true` (the only value its validation accepts), node `pve-core`, `core-vms`: `start_on_boot` false, not started; output `parked` |
+| `make media-mounts` | refused: `MEDIA_NODE_ADDRESS` is empty (no prepared node) and the root's output `parked` is not `false` |
+| `configure-media.yml`, the node's play | targets the group `media_node`, which no inventory defines while parked, and refuses while the containers are in `services/parked-hosts.yaml` |
+| `make media-plan` | refuses the six creates it shows until the state entries are adopted at `pve-core` ([Proxmox hosts](proxmox-hosts.md#a-container-moved-by-hand)): the containers were moved by hand, and the provider looks for them on `pve-infra` |
+| `make media-status` | says `node: none prepared` |
+| `services/parked-hosts.yaml` | the six names: `HostSilent` and `ServiceNotAnswering` leave them out, `ParkedHostReporting` warns if one answers again; the patch report does not contact them |
+| `ansible/vars/dns.yml` | `jellyfin` and `seerr` declared `parked`: their DNS answers are probed, their pages and machine paths are not; `media` keeps its `sign-in` probe (Authentik answers it with the tools stopped, so a lost forward authentication shows) |
+| Homepage | the five cards say "parked, not running" |
+| NetBox | `scripts/netbox-sync.py` records a Git VM named in `services/parked-hosts.yaml` as `offline` |
+| Backups | the job `pbs-media-daily` stays: a stopped container is still backed up |
+
+**Un-parking** is a code change, never a tfvars value alone, after the operator's decision on the node:
+
+1. Prepare the node: the NAS exports the shares to its address (the table under "Storage"), and for hardware
+   transcoding it has the graphics device. Move the containers there (`pct migrate`, the documented way:
+   [Proxmox hosts](proxmox-hosts.md)) if it is not `pve-core`.
+2. In one change: the media root's `node` and `disk_datastore` (default and validation), `parked` allowed `false` and
+   set so in the example and the private tfvars; `MEDIA_NODE_ADDRESS` in the Makefile; the host of the
+   chosen node in a group `media_node` of `ansible/inventories/proxmox-hosts.yml` (the `pve_media_boot` play);
+   `ansible/vars/dns.yml`: `jellyfin` and `seerr` back to `page` (their machine paths stay declared), then
+   `scripts/access-probes.py` and `scripts/grafana-dashboards.py`; the Homepage descriptions; the six entries out of
+   `services/parked-hosts.yaml` (the three alert lists follow it, `tests/observability.py`).
+3. After the merge, with the state entries already adopted at their node (see above): `media-plan` (expected:
+   `start_on_boot` false to true on each container, in place; a create is refused, a replacement too), `media-apply`,
+   `make media-mounts`, start the containers, `make media-status`; the next NetBox sync records them `active` again.
+   A move to another node than `pve-core` is the same adoption again, at that node.
 
 ## What runs where
 
@@ -168,7 +206,7 @@ Proxmox starts the containers (`onboot`) as soon as the node is up. The node mou
 Sonarr fail to start (the directories they bind do not exist yet) and Jellyfin starts with an empty library (seen
 on 2026-12-11).
 
-`homelab-media-boot.service` on `pve-infra` (role `pve_media_boot`) runs once after Proxmox has started its guests.
+`homelab-media-boot.service` on the media node (`pve-infra` until 2026-12-30; role `pve_media_boot`) runs once after Proxmox has started its guests.
 For each container with the tag `media`, `onboot: 1` and a bind on an NFS share, it asks for the mount every 15 s,
 then starts the container if it is stopped and restarts it if it does not see the share. A share that is there leaves
 the container alone. Seerr and Prowlarr bind nothing and are not touched.

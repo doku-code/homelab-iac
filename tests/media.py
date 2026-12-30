@@ -654,6 +654,14 @@ def test_make_guards():
     for target in ("media-apply", "media-configure", "media-mounts", "media-connect"):
         result = subprocess.run(["make", "-C", str(ROOT), target], capture_output=True, text=True, env=env)
         assert result.returncode != 0 and "APPROVED=yes" in result.stderr, target
+    # #1101: parked, no node is prepared for the containers: media-mounts refuses before anything reaches a node, also
+    # with an address given by hand while the root does not say it is un-parked (TOFU=false: no output to read).
+    result = subprocess.run(["make", "-C", str(ROOT), "media-mounts", "MEDIA_MOUNTS_APPROVED=yes"], capture_output=True, text=True, env=env)
+    assert result.returncode != 0 and "no node is prepared for the media stack" in result.stderr and "parked (#1101)" in result.stderr, result.stderr
+    result = subprocess.run(["make", "-C", str(ROOT), "media-mounts", "MEDIA_MOUNTS_APPROVED=yes", "MEDIA_NODE_ADDRESS=192.0.2.1", "TOFU=false"],
+                            capture_output=True, text=True, env=env)
+    assert result.returncode != 0 and "does not say it is un-parked (output parked: none)" in result.stderr, result.stderr
+    assert re.search(r"^MEDIA_NODE_ADDRESS :=\s*$", makefile, re.M), "no node address while parked"
     # #800: the plan needs no approval (it reads only) but the same credentials, and passes --plan to the script.
     result = subprocess.run(["make", "-C", str(ROOT), "media-connect", "MEDIA_CONNECT_PLAN=yes"], capture_output=True, text=True, env=env)
     assert result.returncode != 0 and "APPROVED=yes" not in result.stderr and "in the environment" in result.stderr, result.stderr
@@ -749,7 +757,17 @@ def test_the_containers_come_up_with_their_shares():
     tasks = {t["name"]: t for t in yaml.safe_load((BOOT / "tasks/main.yml").read_text())}
     assert "state" not in tasks["Run it at every boot"]["ansible.builtin.systemd_service"], "deploying touches no container"
     plays = yaml.safe_load((ROOT / "ansible/playbooks/configure-media.yml").read_text())
-    assert [(p["hosts"], p["roles"]) for p in plays] == [("media", ["media_service"]), ("pve-infra", ["pve_media_boot"])]
+    assert [(p["hosts"], p["roles"]) for p in plays] == [("media", ["media_service"]), ("media_node", ["pve_media_boot"])]
+    # #1101: parked, no node is prepared: no inventory names the group, and the play refuses while the containers are parked.
+    for inventory in sorted((ROOT / "ansible/inventories").glob("*.yml")):
+        assert "media_node" not in inventory.read_text(), f"{inventory.name}: names a media node while the stack is parked"
+    boot = plays[1]
+    assert boot["vars_files"] == ["../../services/parked-hosts.yaml"], boot
+    (guard,) = boot["pre_tasks"]
+    that = guard["ansible.builtin.assert"]["that"]
+    for name in ("jellyfin", "seerr", "radarr", "sonarr", "prowlarr", "flaresolverr"):
+        assert f"'{name}'" in that, name
+    assert that.startswith("(parked | map(attribute='host') | intersect(") and that.endswith("| length == 0"), that
     assert 'tags             = ["media"]' in (ROOT / "terraform/stacks/media/containers.tf").read_text(), "how the node finds them"
 
 
