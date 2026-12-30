@@ -8,19 +8,20 @@ groups:
       # lag() looks back seven days: a host stays in alert for as long as it is down, up to a week (a one-hour window
       # stopped the alert an hour into an outage). A guest rebuilt under the same name resolves at the first evaluation
       # after its first new sample; one renamed or retired alerts until silenced or a week passes (guide: silencing).
-      # A host stopped on purpose and kept (services/parked-hosts.yaml, #764) is left out by name: the `instance!~` here
-      # and in ParkedHostReporting are that list (tests/observability.py).
+      # A host stopped on purpose and kept (services/parked-hosts.yaml, #764) is left out by name: the `instance!~` here,
+      # the `job!~` of ServiceNotAnswering and the two lists of ParkedHostReporting are that list (tests/observability.py).
       - alert: HostSilent
-        expr: 'max by (instance) (lag(node_load1{lifecycle!="disposable",instance!~"mgmt-control-01"}[7d])) > 300'
+        expr: 'max by (instance) (lag(node_load1{lifecycle!="disposable",instance!~"mgmt-control-01|jellyfin|seerr|radarr|sonarr|prowlarr|flaresolverr"}[7d])) > 300'
         for: 5m
         labels: {severity: critical}
         annotations: {summary: "{{ $labels.instance }} has sent no metrics for {{ $value | humanizeDuration }}"}
-      # A parked host that sends metrics again: started by mistake, or its parked state is over and its entry stale.
+      # A parked host that sends metrics again, or whose service's web probe answers again (a parked container has no
+      # agent, #1101): started by mistake, or its parked state is over and its entry stale.
       - alert: ParkedHostReporting
-        expr: 'max by (instance) (last_over_time(node_load1{instance=~"mgmt-control-01"}[10m])) >= 0'
+        expr: 'max by (instance) (last_over_time(node_load1{instance=~"mgmt-control-01|jellyfin|seerr|radarr|sonarr|prowlarr|flaresolverr"}[10m])) >= 0 or max by (job) (last_over_time(probe_success{instance="prometheus.exporter.blackbox.web",job=~"integrations/blackbox/(mgmt-control-01|jellyfin|seerr|radarr|sonarr|prowlarr|flaresolverr)"}[10m])) == 1'
         for: 15m
         labels: {severity: warning}
-        annotations: {summary: "{{ $labels.instance }} is declared parked (services/parked-hosts.yaml) but sends metrics again: remove its entry, or stop it"}
+        annotations: {summary: "{{ $labels.instance }}{{ $labels.job }} is declared parked (services/parked-hosts.yaml) but sends metrics or answers again: remove its entry, or stop it"}
       # Disks (TASK-125). The workstation's root went from about 53 % to 76 % (28 GB of 118 GB free) in the days before
       # 2026-12-07 and nothing warned: DiskAlmostFull wants 85 %. 30 days of every host (the lead's read of
       # VictoriaMetrics, 39 real filesystems): 36 never above 50 %, the k3s servers' roots flat at 56 and 52 %,
@@ -276,8 +277,10 @@ groups:
         for: 1h
         labels: {severity: warning}
         annotations: {summary: "The certificate {{ $labels.instance }} serves ends in {{ $value | humanizeDuration }}: its renewal fails (make edge-status, journalctl -u traefik)"}
+      # A parked host's service (services/parked-hosts.yaml, #1101) is not expected to answer: its probe stays, its
+      # silence is no alert (ParkedHostReporting says when it answers again).
       - alert: ServiceNotAnswering
-        expr: 'probe_success{instance="prometheus.exporter.blackbox.web"} == 0'
+        expr: 'probe_success{instance="prometheus.exporter.blackbox.web",job!~"integrations/blackbox/(mgmt-control-01|jellyfin|seerr|radarr|sonarr|prowlarr|flaresolverr)"} == 0'
         for: 5m
         labels: {severity: warning}
         annotations: {summary: "{{ $labels.job }} has not answered for 5 minutes"}

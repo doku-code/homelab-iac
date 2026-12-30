@@ -112,28 +112,28 @@
         id: seerr-service
         icon: seerr.png
         href: https://seerr.doku-lab.net
-        description: Requests for films and series
+        description: Requests for films and series · parked, not running (#1101)
     - Radarr:
         id: radarr-service
         icon: radarr.png
         href: https://media.doku-lab.net/radarr
-        description: Films · finds and files them
+        description: Films · parked, not running (#1101)
     - Sonarr:
         id: sonarr-service
         icon: sonarr.png
         href: https://media.doku-lab.net/sonarr
-        description: Series · finds and files them
+        description: Series · parked, not running (#1101)
     - Prowlarr:
         id: prowlarr-service
         icon: prowlarr.png
         href: https://media.doku-lab.net/prowlarr
-        description: Indexers for Radarr and Sonarr
+        description: Indexers · parked, not running (#1101)
     # The two cards with a widget come last (custom.js TALL_CARDS), so the short ones pair up above them.
     - Jellyfin:
         id: jellyfin-service
         icon: jellyfin.png
         href: https://jellyfin.doku-lab.net
-        description: Streaming · media library
+        description: Streaming · parked, not running (#1101)
     - qBittorrent VPN:
         id: qbit-service
         icon: qbittorrent.png

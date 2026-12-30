@@ -2115,7 +2115,7 @@ edge-status:
 	@$(TOFU) -chdir=$(EDGE_DIR) output -json ansible_inventory | $(VENV)/bin/python scripts/edge-status.py
 
 # ─────────────────────────────────────────────
-# Home Assistant OS (TASK-040): home-assistant-01 on pve-infra, the home automation hub. An appliance:
+# Home Assistant OS (TASK-040): home-assistant-01 on pve-core, the home automation hub. An appliance:
 # no cloud-init, no SSH user, no Ansible. Order of a first deployment:
 #   make home-assistant-image HOME_ASSISTANT_IMAGE_APPROVED=yes      the pinned image on the media storage, checksum verified
 #   scripts/secrets.py run /pve-management -- make home-assistant-plan MGMT_INPUT_SOURCE=env HOME_ASSISTANT_ALLOCATION_REVIEWED=yes HOME_ASSISTANT_NEW_STATE=yes
@@ -2168,7 +2168,7 @@ home-assistant-plan:
 	$(call NETBOX_ALLOCATION,home-assistant,$(HOME_ASSISTANT_PLAN))
 	@shasum -a 256 "$(HOME_ASSISTANT_DIR)/$(HOME_ASSISTANT_PLAN)"
 
-# Mutates the doku-lab cluster (home-assistant-01 on pve-infra): only with explicit approval of the exact saved plan.
+# Mutates the doku-lab cluster (home-assistant-01 on pve-core): only with explicit approval of the exact saved plan.
 home-assistant-apply:
 	@test "$(HOME_ASSISTANT_APPLY_APPROVED)" = yes || (echo "Explicit approval of the exact saved plan required: HOME_ASSISTANT_APPLY_APPROVED=yes" >&2; exit 1)
 	$(call PLAN_SHA256_REQUIRED,HOME_ASSISTANT_PLAN_SHA256)
@@ -2792,7 +2792,7 @@ pbs-config-backup:
 	  for old in .local/pbs/config-*.tar.gz; do [ "$$old" = "$$out" ] || rm -f "$$old"; done)
 
 # ─────────────────────────────────────────────
-# Media services (TASK-036): one container per service on pve-infra, outside k3s (operator's choice): Jellyfin,
+# Media services (TASK-036): one container per service, parked on pve-core (#1101), outside k3s (operator's choice): Jellyfin,
 # Seerr, Radarr, Sonarr and Prowlarr; qBittorrent is the NAS's own. Databases on the shared PostgreSQL where the
 # application supports it; Jellyfin reads the NAS's library, Radarr and Sonarr file
 # into three of its directories and read the finished downloads; a test area on the node's own disk.
@@ -2801,7 +2801,10 @@ pbs-config-backup:
 
 MEDIA_DIR := terraform/stacks/media
 MEDIA_PLAN := media.tfplan
-MEDIA_NODE_ADDRESS := 192.168.0.12
+# The node prepared for the media containers by scripts/pve-media-mounts.sh (the NAS mounts, the graphics device):
+# none while the stack is parked on pve-core (#1101), whose guest pool holds the stopped containers but which has
+# neither. Un-parking (guides/media-stack.md) sets it with the node the operator chooses.
+MEDIA_NODE_ADDRESS :=
 MEDIA_NAS := 192.168.0.13
 MEDIA_QBIT_URL := http://192.168.0.13:8080
 # Generated once, never printed: the applications' own administrator, their API keys, their database passwords.
@@ -2840,7 +2843,7 @@ media-plan:
 	$(call NETBOX_ALLOCATION,media,$(MEDIA_PLAN))
 	@shasum -a 256 "$(MEDIA_DIR)/$(MEDIA_PLAN)"
 
-# Mutates the doku-lab cluster (the media containers on pve-infra): only with explicit approval of the exact saved plan.
+# Mutates the doku-lab cluster (the parked media containers on pve-core): only with explicit approval of the exact saved plan.
 media-apply:
 	@test "$(MEDIA_APPLY_APPROVED)" = yes || (echo "Explicit approval of the exact saved plan required: MEDIA_APPLY_APPROVED=yes" >&2; exit 1)
 	$(call PLAN_SHA256_REQUIRED,MEDIA_PLAN_SHA256)
@@ -2862,6 +2865,8 @@ media-hostkeys:
 # mounts change. Run after the first media-configure (it needs Jellyfin's groups) and before media-connect.
 media-mounts:
 	@test "$(MEDIA_MOUNTS_APPROVED)" = yes || (echo "Approve the mounts and the graphics device of the media containers with MEDIA_MOUNTS_APPROVED=yes" >&2; exit 1)
+	@test -n "$(MEDIA_NODE_ADDRESS)" || (echo "media-mounts: no node is prepared for the media stack (MEDIA_NODE_ADDRESS is empty): it is parked (#1101). Un-parking: docs/guides/media-stack.md" >&2; exit 1)
+	@parked="$$($(TOFU) -chdir=$(MEDIA_DIR) output -json parked 2>/dev/null || true)"; test "$$parked" = false || (echo "media-mounts: the media root does not say it is un-parked (output parked: $${parked:-none}): refused. Un-parking: docs/guides/media-stack.md" >&2; exit 1)
 	@set -euo pipefail; id() { $(TOFU) -chdir=$(MEDIA_DIR) output -json ansible_inventory | jq -r ".all.children.media.hosts.$$1.vm_id"; }; \
 	ssh -o BatchMode=yes root@$(MEDIA_NODE_ADDRESS) bash -s -- $(MEDIA_NAS) "$$(id jellyfin)" "$$(id radarr)" "$$(id sonarr)" < scripts/pve-media-mounts.sh
 

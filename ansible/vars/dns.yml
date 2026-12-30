@@ -79,9 +79,12 @@ adguard_rewrites:
   - {domain: pve-core.doku-lab.net, answer: 192.168.0.21, access: page, machine: [/api2/json/access/domains], monitored: pve-core}
   - {domain: pve-infra.doku-lab.net, answer: 192.168.0.21, access: page, machine: [/api2/json/access/domains], monitored: pve-infra}
   - {domain: pve-compute.doku-lab.net, answer: 192.168.0.21, access: page, machine: [/api2/json/access/domains], monitored: pve-compute}
-  - {domain: jellyfin.doku-lab.net, answer: 192.168.0.21, access: page, machine: [/health]}
-  - {domain: seerr.doku-lab.net, answer: 192.168.0.21, access: page, machine: [/api/v1/status]}
-  - {domain: media.doku-lab.net, answer: 192.168.0.45, access: sign-in}
+  # Parked since 2026-12-30 (#1101, services/parked-hosts.yaml): the media containers are stopped, the names stay
+  # routed. Un-parked, jellyfin is again page with machine [/health], seerr page with machine [/api/v1/status], media
+  # sign-in (guides/media-stack.md).
+  - {domain: jellyfin.doku-lab.net, answer: 192.168.0.21, access: not-operational, reason: "parked (#1101): the media containers are stopped, not running"}
+  - {domain: seerr.doku-lab.net, answer: 192.168.0.21, access: not-operational, reason: "parked (#1101): the media containers are stopped, not running"}
+  - {domain: media.doku-lab.net, answer: 192.168.0.45, access: not-operational, reason: "parked (#1101): Radarr, Sonarr and Prowlarr behind it are stopped, not running"}
   - {domain: hubble.doku-lab.net, answer: 192.168.0.45, access: sign-in}
   # Vulnerability-Lookup (#543): prepared, not deployed, so both names are not-operational (no probe, no card presented as
   # live) until the lead's deployment step 9 (docs/guides/vulnerability-lookup.md, "Turning it on") replaces them with

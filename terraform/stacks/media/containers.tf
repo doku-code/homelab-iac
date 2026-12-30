@@ -1,15 +1,17 @@
-# The media services, one unprivileged container each on pve-infra (TASK-036, operator's choice of 2026-11-26:
-# separate guests in the Proxmox tree instead of one Compose VM). What only root@pam may set (the mounts of the
-# host's directories and the graphics device of Jellyfin) is added by scripts/pve-media-mounts.sh
-# (`make media-mounts`), which is why those two blocks are ignored here.
-resource "proxmox_download_file" "template" {
-  node_name          = var.node
-  datastore_id       = var.image_datastore
-  content_type       = "vztmpl"
-  url                = var.template.url
-  checksum           = var.template.sha512
-  checksum_algorithm = "sha512"
-  overwrite          = false
+# The media services, one unprivileged container each (TASK-036, operator's choice of 2026-11-26: separate guests in
+# the Proxmox tree instead of one Compose VM). Parked since 2026-12-30 (#1101): stopped, not started at boot, on
+# pve-core's guest pool, after their node pve-infra was emptied (#1100); var.parked. What only root@pam may set (the
+# mounts of the host's directories and the graphics device of Jellyfin) is added by scripts/pve-media-mounts.sh
+# (`make media-mounts`), which is why those two blocks are ignored here; on pve-core neither exists.
+
+# The template comes from the shared media storage (terraform/stacks/pve-media owns the file there). The root's former
+# copy on pve-infra is only forgotten (#1101): the containers left that node, a copy keyed to their node would be
+# replaced, and the automation's token may not delete files. The containers ignore their template once they exist.
+removed {
+  from = proxmox_download_file.template
+  lifecycle {
+    destroy = false
+  }
 }
 
 # doku-tofu-modules since v1.3.0 (WP #354). lxc-container-host-mounts: like before, it ignores started, the template, and the
@@ -33,12 +35,14 @@ module "service" {
     swap           = each.value.swap
     disk_gb        = each.value.disk_gb
   }
-  template_file_id = proxmox_download_file.template.id
+  template_file_id = "${var.media_datastore}:vztmpl/${basename(var.template.url)}"
   ssh_public_key   = trimspace(coalesce(var.ssh_public_key, file("${path.module}/../../../keys/mgmt-control-01.pub")))
   tags             = ["media"]
   description      = "${each.key}: media stack (homelab-iac terraform/stacks/media, TASK-036). Rebuildable from Git; its application data is on its own disk."
-  started          = true
-  on_boot          = true
+  # Parked: not started when created, not started with the node. The module ignores `started` once the container
+  # exists (whether it runs is the operator's); `on_boot` is planned, so a parked container's live onboot 0 matches.
+  started          = !var.parked
+  on_boot          = !var.parked
   nesting          = true # systemd in an unprivileged Debian 13 container needs nesting.
   network_firewall = true
   os_type          = "debian"

@@ -654,6 +654,14 @@ def test_make_guards():
     for target in ("media-apply", "media-configure", "media-mounts", "media-connect"):
         result = subprocess.run(["make", "-C", str(ROOT), target], capture_output=True, text=True, env=env)
         assert result.returncode != 0 and "APPROVED=yes" in result.stderr, target
+    # #1101: parked, no node is prepared for the containers: media-mounts refuses before anything reaches a node, also
+    # with an address given by hand while the root does not say it is un-parked (TOFU=false: no output to read).
+    result = subprocess.run(["make", "-C", str(ROOT), "media-mounts", "MEDIA_MOUNTS_APPROVED=yes"], capture_output=True, text=True, env=env)
+    assert result.returncode != 0 and "no node is prepared for the media stack" in result.stderr and "parked (#1101)" in result.stderr, result.stderr
+    result = subprocess.run(["make", "-C", str(ROOT), "media-mounts", "MEDIA_MOUNTS_APPROVED=yes", "MEDIA_NODE_ADDRESS=192.0.2.1", "TOFU=false"],
+                            capture_output=True, text=True, env=env)
+    assert result.returncode != 0 and "does not say it is un-parked (output parked: none)" in result.stderr, result.stderr
+    assert re.search(r"^MEDIA_NODE_ADDRESS :=\s*$", makefile, re.M), "no node address while parked"
     # #800: the plan needs no approval (it reads only) but the same credentials, and passes --plan to the script.
     result = subprocess.run(["make", "-C", str(ROOT), "media-connect", "MEDIA_CONNECT_PLAN=yes"], capture_output=True, text=True, env=env)
     assert result.returncode != 0 and "APPROVED=yes" not in result.stderr and "in the environment" in result.stderr, result.stderr

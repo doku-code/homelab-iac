@@ -7,14 +7,24 @@ variable "proxmox_endpoint" {
   }
 }
 
-variable "image_datastore" {
-  type    = string
-  default = "local"
+variable "media_datastore" {
+  description = "The shared installation media storage the template is read from when a container is created (terraform/stacks/pve-media)."
+  type        = string
+  default     = "media"
+  validation {
+    condition     = !contains(["local", "local-lvm", "lab-vms", "core-vms", "mgmt-vms"], var.media_datastore)
+    error_message = "The template comes from the shared media storage, never from a node-local one."
+  }
 }
 
 variable "disk_datastore" {
-  type    = string
-  default = "local-lvm"
+  description = "The containers' root filesystems: core-vms, pve-core's guest pool, where they are parked. A wrong value replaces the containers (the provider cannot move a root filesystem): match the live one."
+  type        = string
+  default     = "core-vms"
+  validation {
+    condition     = var.disk_datastore == "core-vms"
+    error_message = "Parked on pve-core, the containers' disks are on core-vms (#1101)."
+  }
 }
 
 variable "bridge" {
@@ -39,12 +49,22 @@ variable "ssh_public_key" {
 }
 
 variable "node" {
-  description = "Node of the containers: pve-infra (operator's choice; it has the graphics adapter Jellyfin transcodes with)."
+  description = "Node of the containers: pve-core, where they are parked (#1101). pve-infra, the node with the graphics adapter Jellyfin transcoded with and the NAS mounts, left the cluster (#1100)."
   type        = string
-  default     = "pve-infra"
+  default     = "pve-core"
   validation {
-    condition     = contains(["pve-infra", "pve-lab"], var.node)
-    error_message = "The media containers run on pve-infra or on pve-lab, the holding node."
+    condition     = var.node == "pve-core"
+    error_message = "The media containers are parked on pve-core (#1101). Where they run again is the operator's decision (#1099): guides/media-stack.md, un-parking."
+  }
+}
+
+variable "parked" {
+  description = "Parked (#1101): the containers exist, stopped, and are not started with their node. Un-parking is a change of this root, not of tfvars alone: guides/media-stack.md."
+  type        = bool
+  default     = true
+  validation {
+    condition     = var.parked
+    error_message = "The media stack is parked (#1101): un-parking needs a node prepared for it (the NAS mounts and the graphics device of scripts/pve-media-mounts.sh), which the root does not declare yet. guides/media-stack.md, un-parking."
   }
 }
 

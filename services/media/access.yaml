@@ -1,5 +1,6 @@
-# Routes to the media services (TASK-036), which run outside k3s, one container each on pve-infra
-# (192.168.0.81 to .85). Two kinds of access:
+# Routes to the media services (TASK-036), which run outside k3s, one container each (192.168.0.81 to .85), parked
+# on pve-core since 2026-12-30 (#1101, services/parked-hosts.yaml): stopped, their names declared not-operational in
+# ansible/vars/dns.yml; the routes stay for un-parking (docs/guides/media-stack.md). Two kinds of access:
 #   jellyfin.doku-lab.net, seerr.doku-lab.net   their own sign-in (TV and phone apps cannot pass Authentik), LAN only
 #   media.doku-lab.net                          the tools, behind Authentik (forward authentication):
 #                                               /radarr, /sonarr, /prowlarr
