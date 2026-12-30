@@ -6,7 +6,7 @@ type: guide
 status: current
 importance: 4
 created: 2026-12-04
-updated: 2026-12-24
+updated: 2026-12-29
 last_verified: 2026-12-04
 tags: [guide, agents, orchestration, claude-code]
 topics: [orchestration, delegation, subagents, background-sessions, worktrees, backlog, session-recovery, intake, worker-broker, messages, merge-gate, renovate]
@@ -1295,7 +1295,8 @@ and at the desktop. The role owns exactly two files of `/etc/systemd`:
 - `/etc/systemd/system/dokulab-workers.slice`: `CPUQuota=400%`, `CPUWeight=50`, `IOWeight=50`, `MemoryHigh=6G`,
   `MemoryMax=infinity` (no hard limit, on purpose: see the memory below).
   `scripts/agent-worker.sh` runs every worker command as `sudo -n systemd-run --quiet --scope
-  --slice=dokulab-workers.slice -- sudo -n -u claude-worker …`, and refuses with one line naming the role when the slice
+  --slice=dokulab-workers.slice -p OOMPolicy=continue -- sudo -n -u claude-worker …` (the property since #1066, see
+  the memory below), and refuses with one line naming the role when the slice
   is not installed. A session (`claude --bg`) starts through such a command; whether its process stays in that scope
   depends on Claude Code: if it handed sessions to a supervisor that was already running outside the slice, they
   would run there. `probe` therefore checks two things: a fresh worker command's cgroup is a scope directly in the
@@ -1366,6 +1367,14 @@ lead's session and the system. The gate's values are in `lead-integrate.sh` (a g
 `expected_unit_argv`); the slice's are the role's, read back by its proof (`memory.high`, and `memory.max` = `max`).
 A report with `memory_high` above 0 says the steps were throttled: lower the jobs, or raise `MemoryHigh` from the
 peaks.
+
+**Each worker scope** (#1066, 2026-12-29) gets `OOMPolicy=continue`: when the kernel ends a process in it (a browser
+first: dokulab-browser raises every browser process to `oom_score_adj` 800; [agent-compute guide](agent-compute.md#browser)),
+the scope and the sessions in it go on instead of stopping. The first `claude --bg` leaves the sessions' supervisor in
+its scope and every later session joins it, so all worker sessions share that one scope: the property reaches it when
+the supervisor starts again (the lead restarts it when no worker is active), and until then dokulab-browser starts no
+browser for a worker (it reads `stop` on its scope and refuses). No `MemoryMax` on the scope: it would be one cap for
+every session at once; the slice has none either, for the reason above.
 
 **An interrupted run.** A unit's processes never outlive it: `KillMode=control-group` ends its whole cgroup, and the
 unit has no delegation to leave it. On TERM, bash runs the script's trap only once the unit's pipeline returns, so

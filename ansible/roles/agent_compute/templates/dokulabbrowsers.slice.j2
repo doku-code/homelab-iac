@@ -1,0 +1,10 @@
+# Managed by homelab-iac (ansible/roles/agent_compute, tasks/browser.yml, #1066; docs/guides/agent-compute.md "Browser").
+# The browsers of an account with a user manager (the lead's): dokulab-browser puts each in a user scope of this slice,
+# with the scope's own limits. Every browser of the account together stays within these.
+[Unit]
+Description=The agents' browsers (#1066)
+
+[Slice]
+{% for key, value in agent_compute_browser_slice_limits.items() %}
+{{ key }}={{ value }}
+{% endfor %}

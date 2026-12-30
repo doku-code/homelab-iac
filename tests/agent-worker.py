@@ -106,8 +106,8 @@ def check_slice():
         result = helper("list")
         assert result.returncode == 0 and result.stdout.strip() == "[]", result
         assert log.read_text().splitlines() == [
-            "-n systemd-run --quiet --scope --expand-environment=no --slice=dokulab-workers.slice -- sudo -n -u claude-worker -H bash -lc claude agents --json --all",
-            "systemd-run --quiet --scope --expand-environment=no --slice=dokulab-workers.slice -- sudo -n -u claude-worker -H bash -lc claude agents --json --all",
+            "-n systemd-run --quiet --scope --expand-environment=no --slice=dokulab-workers.slice -p OOMPolicy=continue -- sudo -n -u claude-worker -H bash -lc claude agents --json --all",
+            "systemd-run --quiet --scope --expand-environment=no --slice=dokulab-workers.slice -p OOMPolicy=continue -- sudo -n -u claude-worker -H bash -lc claude agents --json --all",
             "-n -u claude-worker -H bash -lc claude agents --json --all"], log.read_text()
         (tmp / "missing").touch()
         log.write_text("")
@@ -132,6 +132,10 @@ def check_slice():
     assert 'if in_workers_slice "$cgroup"; then' in probe and "a worker command runs outside $SLICE" in probe
     assert "check_sessions || fails=$((fails + 1))" in probe
     assert helper.count('"${in_slice[@]}" sudo -n -u "$WORKER" -H') == 3, "as_worker, as_worker_t and worker_git, nothing else"
+    # #1066: a kill in a worker's scope (a browser first: dokulab-browser raises its processes' scores) leaves the
+    # scope and its sessions running; no MemoryMax on it, which would be one cap for every session in that one scope.
+    assert 'in_slice=(sudo -n systemd-run --quiet --scope --expand-environment=no --slice="$SLICE" -p OOMPolicy=continue --)' in helper
+    assert "MemoryMax" not in helper.split("in_slice=(", 1)[1].split(")", 1)[0]
     assert len(re.findall(r"(?<![\w-])sudo -n -u \"\$WORKER\"", helper)) == 3, "no other way to act as the worker"
 
 

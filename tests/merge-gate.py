@@ -362,7 +362,7 @@ def check_real_workflows():
                                cwd=ROOT, capture_output=True, text=True).stdout.split())
     assert named <= {"scripts/merge-gate-steps.py", "scripts/lead-integrate.sh", "tests/merge-gate.py",
                      "tests/garage.py", "tests/homepage-k3s.py", "tests/shared-clients.py",
-                     "tests/windmill-netbox.py", "tests/sdk-release.py", "tests/versions.py",
+                     "tests/windmill-netbox.py", "tests/sdk-release.py", "tests/versions.py", "tests/agent-browser.py",
                      "docs/guides/engineering-orchestration.md"}, named
     assert {"tests/garage.py"} <= named, named
     # The steps unit denies loopback: a test that listens on loopback must skip that case there. Every test file is

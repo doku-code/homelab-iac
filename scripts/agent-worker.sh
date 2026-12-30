@@ -231,7 +231,12 @@ remove_records() {
 # In a scope of the workers' slice, as the lead's sudo starts it (the scope's processes are root's until sudo -u).
 # --expand-environment=no: systemd-run would expand ${...} and $VAR words in the command itself (seen live on 2026-12-07
 # in the role's proof); what follows `--` reaches the worker's shell unchanged.
-in_slice=(sudo -n systemd-run --quiet --scope --expand-environment=no --slice="$SLICE" --)
+# OOMPolicy=continue (#1066): when the kernel kills a process of the scope (a browser first: dokulab-browser raises its
+# processes' oom_score_adj to 800), the scope and the sessions in it go on; the default (stop) would end them all. The
+# first `claude --bg` leaves the sessions' supervisor in its scope, so every later session runs there too: this reaches
+# them when the supervisor starts again, and dokulab-browser refuses to start a browser while its scope says stop. No
+# MemoryMax: it would be one cap for every session in that one scope (the slice's MemoryHigh reclaims).
+in_slice=(sudo -n systemd-run --quiet --scope --expand-environment=no --slice="$SLICE" -p OOMPolicy=continue --)
 need_slice() {  # the slice must be installed: refuse otherwise (one line, naming the role)
   local state
   state=$(systemctl show -p LoadState --value -- "$SLICE" 2>/dev/null || true)
