@@ -91,7 +91,7 @@ agent_gate_tools:
 
 # The workstation's execution budget (TASK-118, tasks/budget.yml, docs/guides/engineering-orchestration.md "The execution
 # budget"). Measured hypotheses, not fixed configuration: the values installed by hand after the saturation of
-# 2026-12-07 (12 logical CPUs, 15.4 GiB); change them here, apply the role (make agent-worker-configure) and compare the
+# 2026-12-07 (12 logical CPUs, 15.4 GiB); change them here, apply the role (make agent-compute-configure) and compare the
 # merge gate's reports (throttling, process and memory peaks) and the desktop's responsiveness before and after.
 # Every merge-gate-* unit (the units scripts/lead-integrate.sh starts) through one drop-in; a candidate cannot change it.
 agent_gate_cpu_quota: 500   # percent of one CPU: 5 of 12 for one gate unit (CPUQuota=)

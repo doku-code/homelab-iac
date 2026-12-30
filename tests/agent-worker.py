@@ -116,7 +116,7 @@ def check_slice():
             result = helper(*args)
             assert result.returncode == 2 and result.stdout == "", (args, result)
             assert result.stderr == ("agent-worker: the workers' slice dokulab-workers.slice is not installed (LoadState "
-                                     "'not-found'): apply the agent_worker role (make agent-worker-configure); no worker "
+                                     "'not-found'): apply the agent_worker role (make agent-compute-configure); no worker "
                                      "command runs outside the budget\n"), (args, result.stderr)
         assert log.read_text() == "", "nothing ran as the worker"
         assert helper("configs").returncode == 0, "configs acts as no worker"
@@ -1579,10 +1579,8 @@ def main():
     assert lead["worktree"]["baseRef"] == "head"
     assert "bypassPermissions" not in json.dumps(lead) + json.dumps(worker)
 
-    # Both playbooks apply the role; the full workstation run keeps it.
-    own = yaml.safe_load((ROOT / "ansible/playbooks/configure-agent-worker.yml").read_text())
-    assert own[0]["hosts"] == "mgmt_control" and own[0]["roles"] == ["agent_worker"]
-    assert "name: agent_worker" in (ROOT / "ansible/playbooks/configure-mgmt-control.yml").read_text()
+    # The orchestration VM's playbook applies the role.
+    assert {"role": "agent_worker"} in yaml.safe_load((ROOT / "ansible/playbooks/configure-agent-compute.yml").read_text())[0]["roles"]
 
     # Helper: acts as the worker only through sudo -u, removes the clone's origin, probes the credential paths.
     helper = (ROOT / "scripts/agent-worker.sh").read_text()
@@ -1689,7 +1687,7 @@ def main():
 
     # Make: configure is approval-gated; the probe is a separate target.
     make = (ROOT / "Makefile").read_text()
-    assert 'test "$(AGENT_WORKER_CONFIGURE_APPROVED)" = yes' in make
+    assert 'test "$(AGENT_COMPUTE_CONFIGURE_APPROVED)" = yes' in make
     assert "agent-worker-probe:\n\tscripts/agent-worker.sh probe" in make
     print("agent-worker: ok")
 

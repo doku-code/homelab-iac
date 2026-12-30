@@ -401,7 +401,7 @@ def make_target():
     deploy = deploy[deploy.index("\t@set -euo pipefail; $(RUN_PREFLIGHT) --values services/openproject/values.yaml --key resources.requests.memory; \\\n"):]
     assert all(line.endswith("\\") for line in deploy.rstrip("\n").split("\n")[:-1]), "one logical shell line from the preflight to the wait"
     assert deploy.index("openproject-secrets") < deploy.index("apply -f services/argocd/apps/openproject.yaml") < deploy.index("ARGOCD_WAIT,openproject")
-    assert makefile.count("http://192.168.0.55:9093") == 1 and "PBS_ALERTMANAGER := $(ALERTMANAGER_URL)" in makefile
+    assert makefile.count("http://192.168.0.55:9093") == 1 and "PBS_ALERTMANAGER := debian@192.168.0.55" in makefile
     # The guides name the target, never the bare kubectl line.
     for path in ("services/renovate/cronjob.yaml", "services/renovate/README.md"):
         text = (ROOT / path).read_text()

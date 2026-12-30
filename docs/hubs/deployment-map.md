@@ -38,7 +38,6 @@ listed here describe guests that are gone: never apply them.
 <!-- map:roots:start -->
 | OpenTofu root | Guests | Make targets, in order | Configured by |
 |---|---|---|---|
-| [`terraform/stacks/pve-management-control`](../../terraform/stacks/pve-management-control) | mgmt-control-01 | `make mgmt-check`, `make mgmt-plan`, `make mgmt-apply`, `make mgmt-configure` | [`configure-mgmt-control.yml`](../../ansible/playbooks/configure-mgmt-control.yml) |
 | [`terraform/stacks/deploy-runner`](../../terraform/stacks/deploy-runner) | deploy-runner-01 | `make deploy-runner-check`, `make deploy-runner-plan`, `make deploy-runner-apply`, `make deploy-runner-configure` | [`configure-deploy-runner.yml`](../../ansible/playbooks/configure-deploy-runner.yml) |
 | [`terraform/stacks/ci-runner`](../../terraform/stacks/ci-runner) | ci-runner-01 | `make ci-runner-check`, `make ci-runner-plan`, `make ci-runner-apply`, `make ci-runner-configure` | [`configure-ci-runner.yml`](../../ansible/playbooks/configure-ci-runner.yml) |
 | [`terraform/stacks/ci-runner-pool`](../../terraform/stacks/ci-runner-pool) | not applied yet | `make ci-runner-pool-check`, `make ci-runner-pool-plan`, `make ci-runner-pool-apply`, `make ci-runner-pool-configure` | [`configure-ci-runner.yml`](../../ansible/playbooks/configure-ci-runner.yml) |

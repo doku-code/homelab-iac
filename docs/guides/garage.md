@@ -26,7 +26,7 @@ API reference: [REF-garage-v2-admin-api](../reference/external/garage-v2-admin-a
 | Part | Where | Notes |
 |---|---|---|
 | Garage, one node, replication factor 1 | TrueNAS app `garage`, 2 CPUs, 2 GiB | one copy of every object: **not resilient** |
-| Disk (since 2026-12-06) | pool `fast-pool`: one NVMe disk (1 TB, pve-core's former boot disk), a single-disk stripe | **one disk, not redundant**. Moved from `backup-pool` (USB) on 2026-12-06 (the old datasets there deleted on 2026-12-07). Its copy: hourly ZFS snapshots replicated to `backup-pool` (#720, [Backup and recovery](#backup-and-recovery)); **until the lead applies them, no copy exists** |
+| Disk (since 2026-12-06) | pool `fast-pool`: one NVMe disk (1 TB, pve-core's former boot disk), a single-disk stripe | **one disk, not redundant**. Moved from `backup-pool` (USB) on 2026-12-06 (the old datasets there deleted on 2026-12-07). Its copy: hourly ZFS snapshots replicated to `backup-pool` (#720, [Backup and recovery](#backup-and-recovery)) |
 | Data | `/mnt/fast-pool/garage/data` (refquota 120 GiB: a quota until #720, TASK-065) | on `fast-pool` |
 | Metadata (LMDB) | `/mnt/fast-pool/garage/meta` (quota 10 GiB) | fsync on; Garage's own snapshot every hour |
 | Metadata snapshots | `/mnt/fast-pool/garage/metadata-snapshots` (quota 1 GiB, #720; before: the app's volume in `fast-pool/ix-apps`) | Garage keeps the last two; inside the recursive ZFS snapshot of `fast-pool/garage`, so they travel to `backup-pool` with the rest |
@@ -385,6 +385,7 @@ not a backup** (neither a second copy nor 3-2-1); a consumer that moves here nee
 | Vaultwarden, Home Assistant, media backups | local disks (`/var/lib/vaultwarden`, the VM, the workstation) | not assessed | stay: recovery-critical or not object stores; candidates for TASK-070's copies |
 | OpenTofu state | local on the workstation | the S3 backend exists | stays: remote state is deliberately postponed ([handoff](../handoff.md)) |
 | `garage-selftest` | two test buckets | — | consumer since TASK-068 |
+| k3s etcd snapshots (#723) | each server's own disk (`/var/lib/rancher/k3s/server/db/snapshots`) | **yes** (k3s v1.35.8: `etcd-s3-endpoint` as a host, `etcd-s3-bucket-lookup-type: path`, `etcd-s3-region`) | bucket `k3s-etcd-snapshots`, one read-write key for `/k3s`, no quota; **neither exists nor is declared** before the operator's decision; prepared, off ([design](../architecture/backup-and-recovery.md#k3s-etcd-snapshots-in-garage)) |
 
 `services/data-services-exceptions.yaml` needs no new entry: the scan finds no bundled object store (Plane's left with
 Plane, TASK-126).
@@ -398,7 +399,7 @@ state: the metadata database (buckets, keys, object index, the node's identity a
 | Layer | What | Frequency, retention | Covers |
 |---|---|---|---|
 | ZFS snapshots on `fast-pool` | `fast-pool/garage` recursive (`data`, `meta`, `metadata-snapshots`): `garage-hourly-*`, `garage-daily-*` (`services/truenas/storage.yaml`) | every hour at :00, kept 48 h; every day at 00:30, kept 35 d | a deleted object, a bad consumer, a broken upgrade; **not** the disk |
-| Replica on `backup-pool` | `backup-pool/backups/garage/fast-pool-garage`, the replication `garage-to-backup-pool` (local, incremental, after each snapshot), its guard | its own retention: 48 h, the daily snapshots 35 d | designed for the loss of `fast-pool`'s disk: not shown until the restore exercise passes |
+| Replica on `backup-pool` | `backup-pool/backups/garage/fast-pool-garage`, the replication `garage-to-backup-pool` (local, incremental, after each snapshot), its guard | its own retention: 48 h, the daily snapshots 35 d | the loss of `fast-pool`'s disk: restored from it alone on 2026-12-23, objects sampled |
 | Garage's metadata snapshots | `metadata-snapshots` (hourly, the last two) | inside both layers above | a database that does not open |
 
 - **Consistency, established**: zettarepl takes `zfs snapshot -r fast-pool/garage@…`, and OpenZFS creates recursive
@@ -438,7 +439,7 @@ state: the metadata database (buckets, keys, object index, the node's identity a
   ONLINE or DEGRADED ends the run at once, without an error mail every 5 minutes, since `TrueNASPoolUnhealthy` already
   reports the pool.
   What each failure does: the table "Failures" below, and the offline scenarios in `tests/truenas-storage.py`.
-- **RPO** (designed; not shown until the restore exercise passes): about **1 h 15** from `backup-pool` after the loss
+- **RPO** (the restore was shown on 2026-12-23): about **1 h 15** from `backup-pool` after the loss
   of `fast-pool` (the newest copy is at most one hour plus the replication's run old; `TrueNASReplicaStale` fires at
   two hours); about one hour for anything a snapshot on `fast-pool` can repair.
 - **RTO** (estimated, not measured): once the disk is replaced, the copy back of what Garage holds (USB speed: minutes

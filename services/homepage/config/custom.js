@@ -36,7 +36,6 @@
     "penpot-service": "penpot",
     "vulnerability-lookup-service": "vulnlookup",
     "renovate-service": "renovate",
-    "workstation-service": "workstation",
     "forgejo-service": "forgejo",
     "wiki-service": "wiki",
     "adguard-service": "adguard",

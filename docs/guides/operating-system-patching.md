@@ -52,7 +52,6 @@ targets is in exactly one class or listed as stale (`tests/os-patching.py`). The
 | Debian service VMs outside k3s (Debian 13 (cloud image), VMs) | `deploy_runner`, `ci_runner`, `storage`, `dns`, `phase`, `authentik`, `observability`, `kiosk` | **unattended-upgrades** (assumed): the Debian cloud image's default, if it ships and enables it; no role configures it | image default; operator for reboots | Service by service: dns is a keepalived pair (one at a time); storage serves NFS to k3s volumes (their pods stall during its reboot); observability goes blind while it reboots; authentik and phase take sign-in and secrets with them; a ci_runner reboot fails the running jobs; the kiosk's display goes dark (a guest's own reboot may leave the passed-through adapter black: stop and start it, kiosk runbook). | none defined; proposed: weekly for the pairs (one member a day), monthly for the single VMs, announced for storage and observability | /run/reboot-required; running against newest installed kernel | /var/lib/apt/periodic/upgrade-stamp; dpkg.log | yes |
 | The merge gate's validation guest (Debian 13 (cloud image), VM) | `validation_guest` | **unattended-upgrades** (assumed): role validation_guest installs and enables it (20auto-upgrades, Debian's security origins as packaged) and turns the automatic reboot off (52validation-guest-no-reboot) | role validation_guest; operator for reboots | A reboot kills a running gate unit: the lead's integration fails with its own message and the lead runs it again (or locally); nothing else depends on the guest. An upgrade of git, python3 or bash under a running gate is not covered by the tools check, which verifies /opt/merge-gate-tools only. | none defined; proposed: weekly, when no integration runs (the integration lock on the workstation is free) | /run/reboot-required; running against newest installed kernel | /var/lib/apt/periodic/upgrade-stamp; dpkg.log | yes |
 | Debian service containers (LXC) (Debian 13 (Proxmox debian-13-standard template), containers) | `edge`, `vaultwarden`, `media`, `tailscale_routers`, `guests 306-307` | **none, manual** (assumed): nothing; the Proxmox template is not known to ship unattended-upgrades and no role installs it | operator | The kernel is the Proxmox node's: a container never needs a reboot for a kernel, only a restart (pct reboot) for its own libraries. edge and the Tailscale routers are pairs (one at a time); media holds Jellyfin at the role's version (dpkg hold). | none defined; proposed: weekly, one member of each pair a day | /run/reboot-required (set by some packages); the kernel check does not apply | dpkg.log | no: their roots reach them as root (the edge, media and vaultwarden roots' inventory outputs), while netbox.yml gives every VM and container the image's user (debian), and no inventory of the report lists the Tailscale routers; the report adds no access path of its own. Read by hand on the container, or once netbox.yml sets the containers' user |
-| Operator workstation (Ubuntu Desktop 26.04, VM) | `mgmt_control` | **unattended-upgrades** (assumed): Ubuntu's default (security origin); role admin_workstation does not change it | operator | No automatic reboot. The lead, the workers, the merge gate and the runners' timers run here: a reboot stops every session; reboot between sessions, never during a gate run. | none defined; proposed: when no session is active, at least monthly | /run/reboot-required (Ubuntu sets it); running against newest installed kernel | /var/lib/apt/periodic/upgrade-stamp; dpkg.log | yes |
 | Headless orchestration VM (Ubuntu Server 26.04, VM) | `agent_compute` | **unattended-upgrades** (assumed): Ubuntu's default (security origin) of the cloud image; role agent_compute does not change it | operator | No automatic reboot. agent-compute-01 (#595, applied 2026-12-16) takes over the lead, the workers, the merge gate's local runs and the orchestration's timers from mgmt-control-01: a reboot stops every session; reboot between sessions, never during a gate run. | none defined; proposed: when no session is active, at least monthly | /run/reboot-required (Ubuntu sets it); running against newest installed kernel | /var/lib/apt/periodic/upgrade-stamp; dpkg.log | yes |
 | Disposable and recovery VMs (Debian 13 (cloud image), short-lived) | `disposable`, `recovery_controller` | **rebuild** (assumed): a lease or a drill creates the VM from the dated image in its root and destroys it after | the workflow (TASK-058); operator for the image date | none; the VM is destroyed at the end of the lease | not applicable; proposed: move the pinned image date forward (the roots refuse an undated image) | not applicable | the image date in the root's variables | no: destroyed after their lease; their image date is their patch level |
 | Home Assistant OS (Home Assistant OS, VM) | `home_assistant` | **appliance-updater** (assumed): the Supervisor offers OS, Core and app updates in the web interface; the operator applies them | operator | an OS update reboots the VM; a Core update restarts Core (once hung the VM's kernel, see the Home Assistant guide) | none defined; proposed: after a backup, when nobody depends on the lights | the web interface (Settings, Updates); no SSH, not collected | the web interface's update history | no: no SSH and no apt; the Supervisor's web interface |
@@ -71,7 +70,6 @@ Not managed, per class:
 - **Debian service VMs outside k3s**: origins and the reboot policy are the image's; packages a role pins (Alloy is held) stay at the role's version.
 - **The merge gate's validation guest**: when the daily upgrade runs relative to a gate run (apt's timers, not the integration lock).
 - **Debian service containers (LXC)**: security updates, entirely, until a mechanism is chosen; the Tailscale routers are defined by no applied root (the legacy root describes where they used to be).
-- **Operator workstation**: snaps refresh on their own schedule (snapd), outside apt and this report; mgmt-control-01 is parked since 2026-12-20 (services/parked-hosts.yaml): the report does not contact it.
 - **Headless orchestration VM**: snaps refresh on their own schedule (snapd), outside apt and this report.
 - **Disposable and recovery VMs**: a lease of up to 7 days runs with the image's packages plus whatever unattended-upgrades applies.
 - **Home Assistant OS**: nothing in the repository reads the version or pending updates (the API token is an operator step).
@@ -180,7 +178,7 @@ Later: `systemctl --user list-timers os-patching-report.timer`.
 
 ### Parked hosts
 
-A host stopped on purpose and kept (`services/parked-hosts.yaml`, #764; today `mgmt-control-01`, since 2026-12-20) is
+A host stopped on purpose and kept (`services/parked-hosts.yaml`, #764; today `mgmt-control-01`, deleted on 2026-12-29, until 2027-01-05) is
 not contacted: the play ends it before its first task (`meta: end_host`), so it no longer shows as unreachable. It is
 among the hosts that gave no result, and `scripts/os-patching.py` writes `homelab_os_patch_host_parked` 1 for it, and
 no `host_collected` 0: `OsPatchHostNotCollected` stays quiet for it, from the first report that marks it parked
@@ -203,10 +201,9 @@ probe: a forced command does not work with Ansible, which sends its own modules.
 on the workstation can read on PBS what any unprivileged user can (packages, world-readable logs, the process list),
 and nothing more.
 
-- **The key**: `keys/mgmt-control-01.pub`, the lead's workstation key pair, named after the former workstation (now
-  parked). Its private part is the lead's `~/.ssh/id_ed25519`, copied to agent-compute-01 with `~/.ssh`
-  ([agent-compute](agent-compute.md), migration item 6), where the report runs. A copy stays on the stopped
-  mgmt-control-01 until its retirement.
+- **The key**: `keys/mgmt-control-01.pub`, the lead's workstation key pair, named after the former workstation (deleted
+  2026-12-29). Its private part is the lead's `~/.ssh/id_ed25519`, copied to agent-compute-01 with `~/.ssh`
+  ([agent-compute](agent-compute.md), migration item 6), where the report runs.
 - **The address**: the workstation's, derived from its declared range (role `agent-compute` in
   `services/netbox/inventory.yaml`), not written in the role.
 
@@ -325,9 +322,9 @@ Done in TASK-132 (changes no host): the inventory, this page, the report, the te
      `start-k3s-lab.yml` (`stage-a-start`, approval variable) now refuses, since its node is in no `proxmox` group.
    - `runner-bootstrap.yml`: VMID 300 through `pve-infra` (192.168.0.12) as root with `pct_remote`, which
      `make runner-bootstrap-access` (no approval variable) used. No current root defines VMID 300.
-   Still listing a host: `homelab.yml`'s `monitoring` group, `deb13-monitoring` at 192.168.0.28 (deleted
-   2026-11-21), used by `make deploy-monitoring`. That target asks for Infisical credentials interactively and no
-   current root assigns .28. Smallest correction: the same, once TASK-075 retires the monitoring Compose files.
+   Resolved by #826 (2026-12-23): `homelab.yml`'s `monitoring` group (`deb13-monitoring` at 192.168.0.28, deleted
+   2026-11-21), `make deploy-monitoring`, the deploy, bootstrap and destroy playbooks and the Compose files of
+   `services/monitoring` are removed.
 8. **Appliances report nothing**: TrueNAS's available system update is not exported (its exporter reports the
    version and apps' upgrades only), pfSense, the switch, the access point and Home Assistant OS report no version or
    pending update to the repository. Smallest correction: a `truenas_update_available` gauge in

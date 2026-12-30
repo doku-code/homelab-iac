@@ -1,0 +1,10 @@
+[Unit]
+Description=Every minute: the Remote Control conversations of this account
+
+[Timer]
+OnBootSec=1min
+OnUnitActiveSec=1min
+AccuracySec=5s
+
+[Install]
+WantedBy=timers.target

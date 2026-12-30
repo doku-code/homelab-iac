@@ -53,7 +53,7 @@ verification:
     run: make mgmt-check
     detected: false
     verified: true
-    description: OpenTofu root for mgmt-control-01 (fmt, validate, mocked tofu test) plus auth/Make guard tests; offline
+    description: The Proxmox token guard, the discovery logic and the Make guards the OpenTofu roots share; offline
   - name: deploy-runner-check
     run: make deploy-runner-check
     detected: false
@@ -178,11 +178,6 @@ verification:
       "$p" >/dev/null || exit 1; done
     detected: false
     verified: true
-  - name: compose-config
-    run: docker-compose -f services/monitoring/compose.yml config --quiet
-    detected: false
-    verified: true
-    description: Static Compose validation with synthetic inputs; starts nothing
   - name: offline-tests
     run: for t in windmill runner-connections tailscale-routers vm-profiles stage-a stage-a-inputs
       k3s-bootstrap flux-demo homepage service-integration doku-packages data-services truenas-storage truenas-vms

@@ -14,4 +14,4 @@
 parked:
   - host: mgmt-control-01
     since: 2026-12-20
-    reason: "The former operator workstation (VM 100), replaced by agent-compute-01; stopped and kept until its retirement is approved"
+    reason: "The former operator workstation (VM 100), replaced by agent-compute-01; deleted on 2026-12-29 (operator). Its last metrics are of 2026-12-28 and HostSilent looks back seven days: this entry and the two rules' names go after 2027-01-05"

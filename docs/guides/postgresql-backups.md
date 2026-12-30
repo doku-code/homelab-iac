@@ -6,7 +6,7 @@ type: guide
 status: current
 importance: 4
 created: 2026-12-05
-updated: 2026-12-22
+updated: 2026-12-29
 tags: [guide, postgresql, patroni, backup, pgbackrest, garage, recovery]
 topics: [postgresql, pgbackrest, wal-archiving, point-in-time-recovery, key-recovery, restore-drill, garage]
 source_paths: [ansible/roles/pgbackrest, ansible/vars/postgresql-backup.yml, ansible/playbooks/configure-postgresql-backup.yml, ansible/playbooks/restart-postgresql-pending.yml, ansible/playbooks/restore-drill-postgresql.yml, ansible/roles/patroni_postgresql, services/garage/buckets.yaml, services/observability/alerts.yml, services/observability/log-alerts.yml, tests/postgresql-backup.py]
@@ -104,7 +104,7 @@ this repository. Where each lives:
 |---|---|---|
 | Passphrase and the members' write key, in use | each member, `/etc/pgbackrest/conf.d/secrets.conf` (0640 root:postgres) | the cluster |
 | Store copy | Phase `/postgresql` (`PG_BACKUP_CIPHER_PASS`, `DOKU_PG_BACKUP_*`, `DOKU_PG_BACKUP_READ_*`) | Phase, **whose own database is in these backups**: never the only copy |
-| Bundle copy | the recovery bundle: `/postgresql` is a bootstrap path (`doku-secrets.toml`), age-encrypted; today on the workstation (VM 100) only, a copy outside the homelab is the open blocker below | the age identity only; while it is on the workstation alone, also that VM (and PBS, which backs it up) |
+| Bundle copy | the recovery bundle: `/postgresql` is a bootstrap path (`doku-secrets.toml`), age-encrypted; today on the workstation (VM 300) only, a copy outside the homelab is the open blocker below | the age identity only; while it is on the workstation alone, also that VM (and PBS, which backs it up) |
 | Paper copy of the passphrase (recommended) | printed once by the operator from the bundle, kept apart from the age identity | nothing here |
 | Image copies | PBS's backups of pg-01..03 hold `secrets.conf` (encrypted with PBS's own key, ADR-024) | PBS and its key |
 
@@ -115,7 +115,7 @@ changed for an existing repository: a lost passphrase loses every backup, and a 
 new full backup.
 
 **Blocker until it is done** (the handoff's open item): the operator has not yet opened the recovery bundle once and
-kept a copy outside the homelab. Until then the bundle on the workstation (VM 100, itself in PBS) is the only
+kept a copy outside the homelab. Until then the bundle on the workstation (VM 300, itself in PBS) is the only
 independent copy, and the drill's key-recovery run (checklist step 13) cannot be called independent. The backups are
 still worth taking meanwhile (they need the bundle or Phase, not the cluster), but TASK-070's third criterion stays
 open.
@@ -396,25 +396,35 @@ enough, and the stanza step then runs on that leader if it is in the run, or is 
 
 ## Limits
 
-- **One disk, then its replica.** The repository is in Garage on `fast-pool`, the NAS's one NVMe disk (since
-  2026-12-06). Its copy is Garage's replica on `backup-pool` (#720, [Garage guide](garage.md#backup-and-recovery);
-  until the lead applies it, there is none): the repository as it was at the newest hourly snapshot, up to about
-  1 h 15 old. The live data is on the Proxmox hosts' NVMe, the backups on the NAS: two devices, one house, not 3-2-1.
-  A copy outside the NAS (pgBackRest supports a second repository, `repo2`, with its own retention) is follow-up work.
+- **What protects the databases, and against what** (reviewed on 2026-12-29, #718: no second pgBackRest repository on
+  the NAS; the operator's decision, because the replica below already gives that copy):
+
+  | Mechanism | Where | Survives | Does not survive | Needs, to recover |
+  |---|---|---|---|---|
+  | Three PostgreSQL members | NVMe of pve-core, pve-compute, pve-lab | one member or host | a deletion or corruption, replicated at once | nothing |
+  | pgBackRest repository, full and differential backups with continuous WAL | Garage on `fast-pool` (NAS, NVMe) | the cluster; a point in time since the oldest backup kept, normally 15 minutes lost at most; gaps after an unplanned failover or dropped WAL (below) | `fast-pool`; a member's key that deletes | Garage, the passphrase, the read key |
+  | Garage's replica (#720) | `backup-pool` (NAS, another disk) | `fast-pool`; a deletion in Garage (48 hourly, 35 daily snapshots) | the NAS; up to about 1 h 15 of the newest WAL | the NAS, Garage rebuilt from the replica, the same passphrase and key |
+  | PBS images of the three members | `backup-pool` | a member's disk | the NAS; not consistent across members, a day old at most | PBS |
+
+  Shown: on 2026-12-23 (00:07Z) the databases came back from **the replica alone** in a disposable VM: backup chosen
+  from the restored repository, WAL replayed to 2026-12-22 23:15:01Z, the marker row matched, 19 databases read.
+  Not shown: the same with Phase unavailable, the credentials then coming from the recovery bundle (#750), and every
+  object compared rather than a sample. **Not covered by any of them: the loss of the house or of the NAS together with
+  the members.** An independent copy outside the house is the next improvement (#750, #721).
 - **After the loss of `fast-pool`** (the cluster itself keeps running: it is not on the NAS): archiving waits while
   Garage is away (below, *Garage down*); restored from the replica, the repository lacks what was pushed after its
   newest snapshot, so the WAL chain has a hole (`PostgreSQLWALSegmentsMissing`) and a point-in-time restore reaches
   back only to the replica's snapshot. Take a full backup as soon as Garage is back (`make postgresql-backup-now
-  POSTGRESQL_BACKUP_NOW_APPROVED=yes POSTGRESQL_BACKUP_TYPE=full`). The replica is the repository's secondary only
-  once a restore from it has worked: `make garage-restore-exercise GARAGE_RESTORE_POSTGRESQL=yes` runs this drill
+  POSTGRESQL_BACKUP_NOW_APPROVED=yes POSTGRESQL_BACKUP_TYPE=full`). The restore from the replica
+  worked on 2026-12-23; to repeat it: `make garage-restore-exercise GARAGE_RESTORE_POSTGRESQL=yes` runs this drill
   against a restored Garage, recovered to the snapshot's time minus 45 minutes (#718), in restored mode
   (`POSTGRESQL_RESTORE_GARAGE=restored`): no cluster inventory, so neither the primary nor the original repository is
   read; the backup is chosen from the restored repository (`pgbackrest-run drill-choose`, the same choice as
   `drill-expect`), and the restored copy must hold at least the marker row the backup's annotation names (its nonce
   needs the primary). The recovery reaching its target shows the archived WAL is there.
 - **The members' key can delete.** Garage has no object lock and pgBackRest expires its own backups, so the write key
-  has delete rights: a compromised member can remove the repository. PBS's images of the members and a second
-  repository are the defences.
+  has delete rights: a compromised member can remove the repository. The replica's own snapshots on
+  `backup-pool` (48 hourly, 35 daily, out of that key's reach) and PBS's images of the members are the defences.
 - **Garage down** stops backups and WAL archiving; PostgreSQL keeps running. WAL waits in `pg_wal` up to 4 GiB, then
   is dropped (the point-in-time chain has a gap until the next backup); `PostgreSQLWALArchiveFailing` fires within
   15 minutes, `PostgreSQLWALArchiveQueueFilling` at 3 GiB, `PostgreSQLWALDropped` at the first metrics run after the

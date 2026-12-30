@@ -201,7 +201,6 @@ what is really there).
 | `scripts/haos-image.sh` (`make home-assistant-image`) | import (unpacked .xz) | `media` (was `local`) | through `pve-management` | `github.com/home-assistant/operating-system/releases/download/<v>/haos_ova-<v>.qcow2.xz` | SHA-256 `HAOS_SHA256` in the Makefile | **switched** (part 1; refuses until media is active); lock on the storage |
 | `terraform/stacks/home-assistant` `import_from` | import (reference) | `media_datastore` = `media` (was `local`), checked by `media-datastore` | `pve-management` | — | — | **switched** (part 2); `import_from` is in `ignore_changes`: no plan change |
 | `terraform/stacks/disposable-vm` `image_id`, `scripts/disposable-vm.py` | import (reference) | `media` for `up` (was `local`); `local` still accepted for `down` of an older lease | `pve-lab` | — (the workflow downloads nothing) | — | **switched** (part 2); `up` refuses when media is unusable |
-| `terraform/stacks/pve-management-control` `desktop_iso` | iso, CD-ROM `ide2` of VM 100 | `profile.image_datastore` = `local` | `pve-management` | `releases.ubuntu.com/26.04.1/ubuntu-26.04.1-desktop-amd64.iso` | SHA-256 | live, kept (see below) |
 | `terraform/stacks/deploy-runner` `debian` | import | `profile.image_datastore` = `local` | `pve-core` | cloud.debian.org trixie 20261116-2664 genericcloud qcow2 | SHA-512 | live, kept |
 | `terraform/stacks/ci-runner` `debian` (`ci-runner-…`) | import | `image_datastore` = `local` | `pve-core` | same | SHA-512 | live, kept |
 | `terraform/stacks/k3s` `debian[node]` (bare name on `pve-lab`, `k3s-…` elsewhere) | import | `local` | `pve-core`, `pve-lab` (one per server node) | same | SHA-512 | live, kept |
@@ -242,9 +241,8 @@ running guest may still name) and downloads it again. **Do not switch in place.*
   ID through a `media_datastore` variable (default `media`) and the `media-datastore` module's precondition. Expected
   plan: "will no longer be managed" for the download, **no change** to the guest. The local file then has no owner:
   it appears in `make media-audit` as `duplicate` and can be removed under the consolidation procedure.
-- **`pve-management-control`**: the desktop ISO is attached as the CD-ROM of VM 100 (the workstation itself);
-  repointing it is an in-place update of the running workstation's configuration. Leave as is; when the ISO is no
-  longer needed, ejecting it (`file_id = "none"`) plus a `removed` block is the clean end, an operator decision.
+- **`pve-management-control`**: removed with VM 100 on 2026-12-29. The desktop ISO on `local` of `pve-management` has no
+  owner any more; it stays until the operator decides about it.
 - **`home-assistant`**: switched in part 2; it calls `media-datastore` for `pve-management`; plan shows no change
   (`import_from` is ignored). The check only blocks a plan that creates the VM: the root lists the node's VMs
   (`VM.Audit`, held on `/vms`) and, when VM 390 exists, plans whatever the state of `media`, so a change to the running
@@ -383,9 +381,11 @@ block where #763 read it. The measurements:
 | Recovery | no restart of any Proxmox service needed |
 | Versions | `pve-manager` 9.3.1, `libpve-storage-perl` 9.1.26, `qemu-server` 9.2.24 |
 
-Candidates, none applied:
+**Decided by the operator on 2026-12-29 (#788): (a).** The production configuration stays as it is. The known limit: while
+the NAS stalls, the nodes that mount `media` show unknown and recover by themselves. The report of (c) may be prepared;
+sending it needs a separate approval. The candidates that were weighed, none applied:
 
-- **(a) Keep `hard` and the options as they are** (recommended now). A stalled NAS greys the nodes for as long as
+- **(a) Keep `hard` and the options as they are** (chosen). A stalled NAS greys the nodes for as long as
   it stalls and they recover without intervention; an unreachable NAS is already handled by Proxmox's check.
 - **(b) `soft` with a bounded timeout, on `media` only**: what waits fails instead (a stat, an installation, an ISO
   start). Only by a separate operator decision after its own test on `media-test`; the integrity row of the table
@@ -433,7 +433,7 @@ their source (the vendor's download page, the checksum) recorded. `media` is nev
 
 ## Deployment checklist for the lead (two parts)
 
-State is created in the main checkout only (`~/repos/homelab-iac` on `mgmt-control-01`), never in a worker clone. Every
+State is created in the main checkout only (`~/repos/homelab-iac` on `agent-compute-01`), never in a worker clone. Every
 credentialed command runs through `scripts/secrets.py run /pve-management -- … MGMT_INPUT_SOURCE=env`; below, that
 prefix and suffix are written `‹cred› … ‹env›`.
 

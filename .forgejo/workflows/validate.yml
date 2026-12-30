@@ -246,7 +246,8 @@ jobs:
       - name: Validate the PostgreSQL backups (pgBackRest role, archive switch, alerts, restore drill) offline (playbook syntax)
         run: make postgresql-backup-syntax-check
 
-      # Offline only: mocked provider, no backend, no Proxmox credentials.
+      # Offline only: fake tofu and terraform, no credentials. The root itself is gone (#764); the step keeps its name,
+      # which the merge gate compares, and checks the Proxmox token guard and the Make guards the other roots share.
       - name: Validate OpenTofu root terraform/stacks/pve-management-control offline
         run: make mgmt-check
 
@@ -346,9 +347,6 @@ jobs:
       # Offline only: mocked provider, no backend, no Proxmox credentials, no NAS.
       - name: Validate OpenTofu roots terraform/stacks/pve-media-storage and terraform/stacks/pve-media, the media-datastore module, the plan policy and the media audit offline
         run: make pve-media-check
-
-      - name: Validate monitoring Compose configuration
-        run: docker-compose -f services/monitoring/compose.yml config --quiet
 
       - name: Test the Windmill plan guard and deployment check offline
         run: .venv/bin/python tests/windmill.py

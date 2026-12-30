@@ -12,7 +12,14 @@ services:
       - -retentionPeriod={{ observability_metrics_retention }}
       - -search.maxStalenessInterval=5m
       - -httpListenAddr=:8428
+      # What deletes, stops or slows the data, or shows the process, needs the key of this file (#503): made on this
+      # host, read by root alone, never in Git, in Phase or on a command line. Left open: writing and reading samples,
+      # /metrics (scraped), and the reset of the query cache (scripts/ci-collector.py), which loses nothing.
+{% for flag in observability_metrics_admin_flags %}
+      - -{{ flag }}=file:///etc/victoria-metrics/admin.key
+{% endfor %}
     volumes:
+      - ./victoria-metrics-admin.key:/etc/victoria-metrics/admin.key:ro
       - {{ observability_data }}/victoria-metrics:/storage
     ports:
       - "8428:8428"
@@ -31,8 +38,6 @@ services:
       - -httpListenAddr=:8880
     volumes:
       - ./alerts.yml:/etc/vmalert/alerts.yml:ro
-    ports:
-      - "8880:8880"
     depends_on: [victoria-metrics, alertmanager]
 
   alertmanager:
@@ -53,7 +58,7 @@ services:
       - ./discord-url:/etc/alertmanager/discord-url:ro
       - {{ observability_data }}/alertmanager:/alertmanager
     ports:
-      - "9093:9093"
+      - "127.0.0.1:19093:9093"  # whole, for an administrator on this host; the network reads through the gate
 
   loki:
     image: {{ observability_images['loki'] }}
@@ -64,7 +69,26 @@ services:
       - ./loki.yml:/etc/loki/loki.yml:ro
       - {{ observability_data }}/loki:/var/loki
     ports:
+      - "127.0.0.1:13100:3100"  # whole, for an administrator on this host; everybody else goes through the gate
+
+  # Publishes Loki, Alertmanager and vmalert, none of which asks who is calling: only the calls listed in
+  # gate-routes.yml pass (#503). Its image runs as an unprivileged user here and writes nothing.
+  gate:
+    image: {{ observability_images['gate'] }}
+    restart: unless-stopped
+    user: "65532:65532"
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    mem_limit: 128m
+    volumes:
+      - ./gate.yml:/etc/traefik/traefik.yml:ro
+      - ./gate-routes.yml:/etc/traefik/routes.yml:ro
+    ports:
       - "3100:3100"
+      - "9093:9093"
+      - "8880:8880"
+    depends_on: [loki, alertmanager, vmalert]
 
   # Users, preferences and sessions are in PostgreSQL; dashboards and data sources come from Git.
   grafana:
@@ -80,4 +104,4 @@ services:
       - ./geo:/usr/share/grafana/public/homelab-geo:ro
     ports:
       - "3000:3000"
-    depends_on: [victoria-metrics, loki]
+    depends_on: [victoria-metrics, gate]

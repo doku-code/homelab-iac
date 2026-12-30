@@ -114,8 +114,7 @@ endef
 	runner-migration-plan \
 	runner-migration-apply \
 	runner-migration-bootstrap \
-	runner-migration-configure \
-	deploy-monitoring
+	runner-migration-configure
 
 .PHONY: help install-hooks
 help:
@@ -567,31 +566,16 @@ workstations-verify:
 	$(ANSIBLE) $(WS_PLAYBOOK) --check --diff
 
 
-# ─────────────────────────────────────────────
-# Monitoring
-# ─────────────────────────────────────────────
-
-deploy-monitoring:
-	@if [ ! -x "$(ANSIBLE)" ]; then $(MAKE) setup-controller; fi
-	@read -r -p "Infisical Client ID: " cid; \
-	read -r -s -p "Infisical Client Secret: " secret; echo; \
-	INFISICAL_UNIVERSAL_AUTH_CLIENT_ID="$$cid" \
-	INFISICAL_UNIVERSAL_AUTH_CLIENT_SECRET="$$secret" \
-	$(ANSIBLE) ansible/playbooks/deploy-monitoring.yml
-
 include services/windmill/targets.mk
 
 # ─────────────────────────────────────────────
-# pve-management: management VM mgmt-control-01 (M001, OpenTofu)
-# Run from the operator workstation only. CT301 never receives these credentials.
+# Shared by every OpenTofu root applied from the operator workstation (the MGMT_ names come from the first one, the
+# former workstation's, deleted 2026-12-29): the token guard, the credential source, the NetBox allocation check.
+# CT301 never receives these credentials.
 # ─────────────────────────────────────────────
 
 TOFU ?= tofu
-MGMT_DIR := terraform/stacks/pve-management-control
-MGMT_PLAN := mgmt.tfplan
 MGMT_ENDPOINT ?= https://192.168.0.10:8006/
-# Reusable provider cache for offline checks (git-ignored); never the root's live .terraform.
-MGMT_CHECK_DATA := $(CURDIR)/.local/tofu-check/pve-management-control
 MGMT_GUARD := $(VENV)/bin/python scripts/pve-auth-guard.py --
 # Explicit credential source, no default and no fallback:
 #   infisical: Universal Auth in the operator shell; secrets read from MGMT_INFISICAL_PATH only
@@ -621,16 +605,10 @@ define MGMT_RUN
 endef
 endif
 
-.PHONY: mgmt-check mgmt-discover mgmt-plan mgmt-apply mgmt-configure mgmt-autoinstall-serve mgmt-state-backup
+.PHONY: mgmt-check mgmt-discover
 
-# Offline only: no credentials, no backend, mocked provider.
+# Offline only: the token guard, the discovery logic and the Make guards the roots share.
 mgmt-check:
-	$(TOFU) -chdir=$(MGMT_DIR) fmt -check -recursive
-	@mkdir -p "$(MGMT_CHECK_DATA)"
-	TF_DATA_DIR="$(MGMT_CHECK_DATA)" $(TOFU) -chdir=$(MGMT_DIR) init -backend=false -input=false -lockfile=readonly -no-color >/dev/null
-	TF_DATA_DIR="$(MGMT_CHECK_DATA)" $(TOFU) -chdir=$(MGMT_DIR) validate -no-color
-	TF_DATA_DIR="$(MGMT_CHECK_DATA)" $(TOFU) -chdir=$(MGMT_DIR) test -no-color
-	$(ANSIBLE) ansible/playbooks/configure-mgmt-control.yml --syntax-check -i ansible/inventories/homelab.yml
 	$(VENV)/bin/python tests/mgmt-control.py
 
 # After a root saved its plan: do the VMIDs and addresses it wants agree with NetBox (M013)? A VMID or an address
@@ -651,127 +629,15 @@ mgmt-discover:
 	$(MGMT_REQUIRE_SOURCE)
 	$(call MGMT_RUN,$(VENV)/bin/python scripts/pve-discover.py --endpoint "$(MGMT_ENDPOINT)" --node pve-management $(MGMT_DISCOVER_ARGS))
 
-mgmt-plan:
-	@test "$(MGMT_ALLOCATION_REVIEWED)" = yes || (echo "Confirm every PROPOSED value with make mgmt-discover, then set MGMT_ALLOCATION_REVIEWED=yes" >&2; exit 1)
-	$(MGMT_REQUIRE_SOURCE)
-	@test -f "$(MGMT_DIR)/terraform.tfvars" || (echo "Create the private $(MGMT_DIR)/terraform.tfvars from terraform.tfvars.example" >&2; exit 1)
-	@test -f "$(MGMT_DIR)/terraform.tfstate" || test "$(MGMT_NEW_STATE)" = yes || (echo "No $(MGMT_DIR)/terraform.tfstate here: VM 100 already exists. Copy the state from the workstation that holds it (docs/handoff.md); MGMT_NEW_STATE=yes only for a deliberately empty state." >&2; exit 1)
-	@test ! -e "$(MGMT_DIR)/$(MGMT_PLAN)" || mv -f "$(MGMT_DIR)/$(MGMT_PLAN)" "$(MGMT_DIR)/mgmt.previous.tfplan"
-	$(TOFU) -chdir=$(MGMT_DIR) init -input=false -lockfile=readonly
-	$(call MGMT_RUN,$(TOFU) -chdir=$(MGMT_DIR) plan -input=false -out=$(MGMT_PLAN))
-	$(call NETBOX_ALLOCATION,pve-management-control,$(MGMT_PLAN))
-	@shasum -a 256 "$(MGMT_DIR)/$(MGMT_PLAN)"
-
-# Mutates pve-management: only with explicit approval of the exact saved plan.
-mgmt-apply:
-	@test "$(MGMT_APPLY_APPROVED)" = yes || (echo "Explicit approval of the exact saved plan required: MGMT_APPLY_APPROVED=yes" >&2; exit 1)
-	$(call PLAN_SHA256_REQUIRED,MGMT_PLAN_SHA256)
-	$(MGMT_REQUIRE_SOURCE)
-	@printf '%s  %s\n' '$(call PLAN_SHA256_OF,MGMT_PLAN_SHA256)' '$(MGMT_DIR)/$(MGMT_PLAN)' | shasum -a 256 -c
-	$(call MGMT_RUN,$(TOFU) -chdir=$(MGMT_DIR) apply -input=false $(MGMT_PLAN))
-	@mv -f "$(MGMT_DIR)/$(MGMT_PLAN)" "$(MGMT_DIR)/mgmt.applied.tfplan"
-	@echo "State updated locally: $(MGMT_DIR)/terraform.tfstate (this workstation only, never in Git)"
-
-# Serves the Ubuntu Desktop autoinstall (NoCloud seed) while VM 100 installs; stop it with Ctrl-C once the
-# installer has started. Run it after the apply that writes the autoinstall_user_data output, before the
-# apply that creates the VM. The account password is read from $(MGMT_SECRETS_DIR)/ubuntu-password and
-# served only as a sha512-crypt hash, on the LAN, while the installer runs: stop the server afterwards.
-MGMT_SECRETS_DIR := $(CURDIR)/.local/mgmt-control
-MGMT_SEED_DIR := $(CURDIR)/.local/autoinstall
-MGMT_SEED_BIND ?= 0.0.0.0
-MGMT_SEED_PORT ?= 8399
-# poweroff for an in-place reinstall (ISO booted first): the VM stops at the end so the boot order can be
-# put back to the disk before it starts again; reboot for a new, empty VM.
-MGMT_SEED_SHUTDOWN ?= reboot
-mgmt-autoinstall-serve:
-	@set -euo pipefail; umask 077; mkdir -p "$(MGMT_SEED_DIR)"; pw="$(MGMT_SECRETS_DIR)/ubuntu-password"; \
-	test -s "$$pw" || { echo "Write the ubuntu account password to $$pw first (one line, mode 0600)" >&2; exit 1; }; \
-	hash="$$(head -n 1 "$$pw" | tr -d '\n' | openssl passwd -6 -stdin)"; \
-	case "$$hash" in '$$6$$'*) ;; *) echo "openssl passwd -6 failed" >&2; exit 1;; esac; \
-	case "$(MGMT_SEED_SHUTDOWN)" in reboot|poweroff) ;; *) echo "MGMT_SEED_SHUTDOWN must be reboot or poweroff" >&2; exit 1;; esac; \
-	$(TOFU) -chdir=$(MGMT_DIR) output -raw autoinstall_user_data \
-	| sed -e "s|@MGMT_PASSWORD_HASH@|$$hash|" -e "s|^  shutdown: reboot$$|  shutdown: $(MGMT_SEED_SHUTDOWN)|" > "$(MGMT_SEED_DIR)/user-data"; \
-	grep -qF "password: \"$$hash\"" "$(MGMT_SEED_DIR)/user-data" || { echo "The autoinstall_user_data output has no password placeholder: run make mgmt-plan/mgmt-apply to refresh it" >&2; exit 1; }; \
-	cp "$(MGMT_SEED_DIR)/user-data" "$(MGMT_SEED_DIR)/autoinstall.yaml"; \
-	printf 'instance-id: mgmt-control-01-autoinstall\n' > "$(MGMT_SEED_DIR)/meta-data"; : > "$(MGMT_SEED_DIR)/vendor-data"; \
-	chmod 0644 "$(MGMT_SEED_DIR)"/*; chmod 0755 "$(MGMT_SEED_DIR)"; \
-	echo "Serving $(MGMT_SEED_DIR) on $(MGMT_SEED_BIND):$(MGMT_SEED_PORT) (fallback URL for the installer: http://<this host>:$(MGMT_SEED_PORT)/autoinstall.yaml)"; \
-	python3 -m http.server "$(MGMT_SEED_PORT)" --bind "$(MGMT_SEED_BIND)" --directory "$(MGMT_SEED_DIR)"
-
-mgmt-configure:
-	@test "$(MGMT_CONFIGURE_APPROVED)" = yes || (echo "Approve configuration of mgmt-control-01 with MGMT_CONFIGURE_APPROVED=yes" >&2; exit 1)
-	@test -n "$(MGMT_SOURCE_COMMIT)" || (echo "Supply MGMT_SOURCE_COMMIT: a reviewed full commit published on the GitHub mirror" >&2; exit 1)
-	@if [ ! -x "$(ANSIBLE)" ]; then $(MAKE) setup-controller; fi
-	@set -euo pipefail; umask 077; inventory="$(CURDIR)/.local/mgmt-control-inventory.json"; mkdir -p "$(CURDIR)/.local"; \
-	$(TOFU) -chdir=$(MGMT_DIR) output -json ansible_inventory > "$$inventory"; \
-	ANSIBLE_HOST_KEY_CHECKING=True $(ANSIBLE) -i "$$inventory" ansible/playbooks/configure-mgmt-control.yml \
-	--diff -e mgmt_source_commit="$(MGMT_SOURCE_COMMIT)" -e mgmt_secrets_dir="$(MGMT_SECRETS_DIR)"
-
-# Unprivileged identity for delegated implementation agents (TASK-048): only the agent_worker role, with the
-# inventory of mgmt-configure. agent-worker-probe proves the isolation (negative-access tests as the worker).
-.PHONY: agent-worker-check agent-worker-configure agent-worker-probe
+# Unprivileged identity for delegated implementation agents (TASK-048): the agent_worker role, applied by
+# agent-compute-configure. agent-worker-probe proves the isolation (negative-access tests as the worker).
+.PHONY: agent-worker-check agent-worker-probe
 agent-worker-check:
-	$(ANSIBLE) ansible/playbooks/configure-agent-worker.yml --syntax-check -i ansible/inventories/homelab.yml
 	bash -n scripts/agent-worker.sh
 	$(VENV)/bin/python tests/agent-worker.py
 
-agent-worker-configure:
-	@test "$(AGENT_WORKER_CONFIGURE_APPROVED)" = yes || (echo "Approve the worker identity on mgmt-control-01 with AGENT_WORKER_CONFIGURE_APPROVED=yes" >&2; exit 1)
-	@if [ ! -x "$(ANSIBLE)" ]; then $(MAKE) setup-controller; fi
-	@set -euo pipefail; umask 077; inventory="$(CURDIR)/.local/mgmt-control-inventory.json"; mkdir -p "$(CURDIR)/.local"; \
-	$(TOFU) -chdir=$(MGMT_DIR) output -json ansible_inventory > "$$inventory"; \
-	ANSIBLE_HOST_KEY_CHECKING=True $(ANSIBLE) -i "$$inventory" ansible/playbooks/configure-agent-worker.yml --diff $(AGENT_WORKER_ARGS)
-
 agent-worker-probe:
 	scripts/agent-worker.sh probe
-
-# The host's graphics adapter for the workstation VM (profile.gpu_mapping). Run as root on the host over SSH,
-# because the token of this root may only use a mapping, not define one:
-#   mgmt-gpu-mapping  declares the adapter as the cluster resource mapping MGMT_GPU_MAPPING and lets the
-#                     token use that one mapping. Changes nothing on a running VM.
-#   mgmt-gpu-switch   cold-starts the VM so that pending hardware changes (make mgmt-apply) take effect. It
-#                     runs on the host, detached: the workstation and every session on it stop. When the VM
-#                     does not answer afterwards, the host takes the adapter out of it and starts it again
-#                     (scripts/mgmt-gpu-switch.sh; log /root/vm-<id>-gpu-switch.log on the host).
-#                     A rollback changes only the VM: set profile.gpu_mapping to null in the private
-#                     terraform.tfvars before the next mgmt-plan, or the apply puts the device back.
-MGMT_GPU_HOST ?= 192.168.0.10
-MGMT_GPU_MAPPING ?= igpu
-MGMT_GPU_DEVICE ?= 0000:00:02.0
-MGMT_GPU_VM ?= 100
-MGMT_GPU_VM_ADDRESS ?= 192.168.0.39
-MGMT_GPU_DELAY ?= 120
-
-.PHONY: mgmt-gpu-mapping mgmt-gpu-switch
-
-mgmt-gpu-mapping:
-	@test "$(MGMT_GPU_MAPPING_APPROVED)" = yes || (echo "Approve the resource mapping and its permission with MGMT_GPU_MAPPING_APPROVED=yes" >&2; exit 1)
-	@ssh -o BatchMode=yes root@$(MGMT_GPU_HOST) 'set -eu; d=$(MGMT_GPU_DEVICE); s=/sys/bus/pci/devices/$$d; \
-	id="$$(cut -c3- $$s/vendor):$$(cut -c3- $$s/device)"; sub="$$(cut -c3- $$s/subsystem_vendor):$$(cut -c3- $$s/subsystem_device)"; \
-	group="$$(basename "$$(readlink $$s/iommu_group)")"; \
-	test "$$(ls $$s/iommu_group/devices | wc -l)" = 1 || { echo "$$d shares its IOMMU group with other devices" >&2; exit 1; }; \
-	pvesh get /cluster/mapping/pci --output-format json | grep -q "\"id\":\"$(MGMT_GPU_MAPPING)\"" \
-	  || pvesh create /cluster/mapping/pci --id $(MGMT_GPU_MAPPING) --description "Graphics adapter of pve-management for the workstation VM" \
-	       --map "node=$$(hostname),path=$$d,id=$$id,subsystem-id=$$sub,iommugroup=$$group"; \
-	pveum acl modify /mapping/pci/$(MGMT_GPU_MAPPING) --users tofu@pve --tokens "tofu@pve!mgmt" --roles PVEMappingUser; \
-	pvesh get /cluster/mapping/pci/$(MGMT_GPU_MAPPING) --output-format json'
-
-mgmt-gpu-switch:
-	@test "$(MGMT_GPU_SWITCH_APPROVED)" = yes || (echo "This stops the workstation VM and every session on it: approve with MGMT_GPU_SWITCH_APPROVED=yes" >&2; exit 1)
-	@scp -q -o BatchMode=yes scripts/mgmt-gpu-switch.sh root@$(MGMT_GPU_HOST):/usr/local/sbin/mgmt-gpu-switch.sh
-	@ssh -o BatchMode=yes root@$(MGMT_GPU_HOST) 'systemd-run --unit=mgmt-gpu-switch-$$(date +%s) --on-active=$(MGMT_GPU_DELAY) --timer-property=AccuracySec=1s /usr/local/sbin/mgmt-gpu-switch.sh $(MGMT_GPU_VM) $(MGMT_GPU_VM_ADDRESS)'
-	@echo "VM $(MGMT_GPU_VM) is shut down and started again in $(MGMT_GPU_DELAY) seconds"
-	@echo "Afterwards: ssh root@$(MGMT_GPU_HOST) tail /root/vm-$(MGMT_GPU_VM)-gpu-switch.log (after a rollback, gpu_mapping = null in terraform.tfvars)"
-
-# Encrypted, dated off-machine copy of the local state (age public recipients only).
-mgmt-state-backup:
-	@command -v age >/dev/null || (echo "Install age first" >&2; exit 1)
-	@test -n "$(MGMT_BACKUP_DIR)" && test -d "$(MGMT_BACKUP_DIR)" || (echo "Set MGMT_BACKUP_DIR to a mounted off-machine location" >&2; exit 1)
-	@test -f "$(AGE_RECIPIENTS_FILE)" || (echo "Set AGE_RECIPIENTS_FILE to the public age recipients file" >&2; exit 1)
-	@test -f "$(MGMT_DIR)/terraform.tfstate" || (echo "No $(MGMT_DIR)/terraform.tfstate to back up" >&2; exit 1)
-	@set -euo pipefail; out="$(MGMT_BACKUP_DIR)/pve-management-control-$$(date -u +%Y%m%dT%H%M%SZ).tfstate.age"; \
-	age -R "$(AGE_RECIPIENTS_FILE)" -o "$$out" "$(MGMT_DIR)/terraform.tfstate"; \
-	shasum -a 256 "$$out"
 
 # ─────────────────────────────────────────────
 # Bootstrap deployment runner deploy-runner-01 (M003, ADR-014, OpenTofu)
@@ -826,7 +692,7 @@ deploy-runner-apply:
 #   scripts/secrets.py run /deploy-runner -- make deploy-runner-configure DEPLOY_RUNNER_CONFIGURE_APPROVED=yes
 deploy-runner-configure:
 	@test "$(DEPLOY_RUNNER_CONFIGURE_APPROVED)" = yes || (echo "Approve configuration of deploy-runner-01 with DEPLOY_RUNNER_CONFIGURE_APPROVED=yes" >&2; exit 1)
-	@for v in FORGEJO_RUNNER_UUID FORGEJO_RUNNER_TOKEN DEPLOY_PROXMOX_VE_API_TOKEN; do test -n "$${!v:-}" || { echo "Set $$v in the environment (Infisical /deploy-runner)" >&2; exit 1; }; done
+	@for v in FORGEJO_RUNNER_UUID FORGEJO_RUNNER_TOKEN DEPLOY_PROXMOX_VE_API_TOKEN; do test -n "$${!v:-}" || { echo "Set $$v in the environment (store path /deploy-runner)" >&2; exit 1; }; done
 	@if [ ! -x "$(ANSIBLE)" ]; then $(MAKE) setup-controller; fi
 	@$(COLLECTIONS_STEP) # the verified doku.infra release, reinstalled from its checked file
 	@set -euo pipefail; umask 077; inventory="$(CURDIR)/.local/deploy-runner-inventory.json"; mkdir -p "$(CURDIR)/.local"; \
@@ -945,7 +811,7 @@ sdk-release-upload:
 # services/forgejo/ci-collector/repositories.yaml (GET only, anonymous for public ones) and the merge gate's reports
 # in .local/merge-gate, and pushes queue time, duration, conclusion and the runners' queues to VictoriaMetrics
 # (dashboard "CI", alert CiCollectorNotRunning). A user timer runs it every 5 minutes on the orchestration host
-# (agent-compute-01; mgmt-control-01 until it is retired; docs/guides/agent-compute.md "User timers").
+# (agent-compute-01; docs/guides/agent-compute.md "User timers").
 #   make ci-collector                  one collection now (CI_COLLECTOR_METRICS_URL=off: no push, state unchanged)
 #   make ci-collector-baseline         median and p90 of the last 20 successful runs; warnings only, never fails
 #   make ci-collector-install CI_COLLECTOR_INSTALL_APPROVED=yes
@@ -1123,7 +989,7 @@ validation-guest-configure:
 
 # ─────────────────────────────────────────────
 # The headless orchestration VM (#595, docs/guides/agent-compute.md, OpenTofu on doku-tofu-modules):
-# agent-compute-01 on pve-compute, which replaces mgmt-control-01 as the place where the lead and the workers run.
+# agent-compute-01 on pve-compute, which replaced mgmt-control-01 as the place where the lead and the workers run.
 # VM 300 at .30 is the proposal of terraform/stacks/agent-compute/variables.tf until the lead confirms it in NetBox.
 # Order of a first deployment (each step is the lead's, after review; the operator approved creating it at 8 GiB):
 #   make agent-compute-plan AGENT_COMPUTE_ALLOCATION_REVIEWED=yes AGENT_COMPUTE_NEW_STATE=yes AGENT_COMPUTE_AVAILABLE_MIB=<fresh read> [AGENT_COMPUTE_EXCLUDE_STOPPED=<vmid>,…] MGMT_INPUT_SOURCE=…
@@ -1484,14 +1350,30 @@ k3s-cluster-hostkeys:
 #   scripts/secrets.py run /k3s -- make k3s-cluster-configure K3S_CLUSTER_CONFIGURE_APPROVED=yes
 # K3S_CLUSTER_FILES_ONLY=yes writes the files without starting, restarting or waiting for k3s: for a change every
 # server must take at the same moment (the pod network), on servers the operator stopped and then reboots.
+# K3S_ETCD_S3_SWITCH_APPROVED=yes approves the run that switches the etcd snapshot copy to Garage on or off (k3s_etcd_s3,
+# #723): that run restarts every server in turn, and the role refuses it without this approval.
 k3s-cluster-configure:
 	@test "$(K3S_CLUSTER_CONFIGURE_APPROVED)" = yes || (echo "Approve configuration of the k3s nodes with K3S_CLUSTER_CONFIGURE_APPROVED=yes" >&2; exit 1)
-	@test -n "$${K3S_TOKEN:-}" || { echo "Set K3S_TOKEN in the environment (Infisical dev:/k3s)" >&2; exit 1; }
+	@test -n "$${K3S_TOKEN:-}" || { echo "Set K3S_TOKEN in the environment (store path /k3s)" >&2; exit 1; }
 	@if [ ! -x "$(ANSIBLE)" ]; then $(MAKE) setup-controller; fi
 	@$(COLLECTIONS_STEP) # the verified doku.infra release, reinstalled from its checked file
 	@set -euo pipefail; umask 077; inventory="$(CURDIR)/.local/k3s-inventory.json"; mkdir -p "$(CURDIR)/.local"; \
 	$(TOFU) -chdir=$(K3S_CLUSTER_DIR) output -json ansible_inventory > "$$inventory"; \
-	ANSIBLE_HOST_KEY_CHECKING=True $(ANSIBLE) -i "$$inventory" ansible/playbooks/configure-k3s.yml --diff $(if $(filter yes,$(K3S_CLUSTER_FILES_ONLY)),-e k3s_files_only=true)
+	ANSIBLE_HOST_KEY_CHECKING=True $(ANSIBLE) -i "$$inventory" ansible/playbooks/configure-k3s.yml --diff $(if $(filter yes,$(K3S_CLUSTER_FILES_ONLY)),-e k3s_files_only=true) $(if $(filter yes,$(K3S_ETCD_S3_SWITCH_APPROVED)),-e k3s_etcd_s3_switch_approved=true)
+
+# Non-disruptive check of the etcd snapshots' copy to Garage (#723): one on-demand snapshot from ONE server to the
+# bucket k3s-etcd-snapshots, the S3 options on the command line only (no configuration change, no restart), then that
+# server's listing of the bucket must show it. The key from the environment only:
+#   scripts/secrets.py run /k3s -- make k3s-etcd-snapshot-s3-check K3S_ETCD_S3_CHECK_APPROVED=yes K3S_ETCD_S3_SERVER=k3s-server-01
+.PHONY: k3s-etcd-snapshot-s3-check
+k3s-etcd-snapshot-s3-check:
+	@test "$(K3S_ETCD_S3_CHECK_APPROVED)" = yes || (echo "Approve one on-demand etcd snapshot to Garage with K3S_ETCD_S3_CHECK_APPROVED=yes" >&2; exit 1)
+	@[[ "$(K3S_ETCD_S3_SERVER)" =~ ^k3s-server-[0-9]{2}$$ ]] || { echo "Set K3S_ETCD_S3_SERVER to one k3s server, e.g. k3s-server-01" >&2; exit 1; }
+	@test -n "$${K3S_ETCD_SNAPSHOTS_ACCESS_KEY_ID:-}" && test -n "$${K3S_ETCD_SNAPSHOTS_SECRET_ACCESS_KEY:-}" || { echo "Set K3S_ETCD_SNAPSHOTS_ACCESS_KEY_ID and K3S_ETCD_SNAPSHOTS_SECRET_ACCESS_KEY in the environment (store path /k3s, written by make garage-buckets-apply once the bucket and key are declared at the rollout)" >&2; exit 1; }
+	@if [ ! -x "$(ANSIBLE)" ]; then $(MAKE) setup-controller; fi
+	@set -euo pipefail; umask 077; inventory="$(CURDIR)/.local/k3s-inventory.json"; mkdir -p "$(CURDIR)/.local"; \
+	$(TOFU) -chdir=$(K3S_CLUSTER_DIR) output -json ansible_inventory > "$$inventory"; \
+	ANSIBLE_HOST_KEY_CHECKING=True $(ANSIBLE) -i "$$inventory" --limit "$(K3S_ETCD_S3_SERVER)" ansible/playbooks/k3s-etcd-snapshot-s3-check.yml
 
 # ─────────────────────────────────────────────
 # Headlamp, the Kubernetes UI (M005, ADR-011). Official chart, pinned; deployed from the workstation with
@@ -1915,7 +1797,7 @@ OBS_PROMETHEUS_REPO := https://prometheus-community.github.io/helm-charts
 OBS_GRAFANA_LABS_REPO := https://grafana.github.io/helm-charts
 OBS_AGENT_ROOTS := k3s postgresql storage deploy-runner phase authentik observability
 
-.PHONY: observability-check observability-vm-check observability-deploy observability-agents observability-workstation observability-hosts observability-plan observability-apply observability-hostkeys observability-configure
+.PHONY: observability-check observability-vm-check observability-deploy observability-agents observability-agent-compute observability-hosts observability-plan observability-apply observability-hostkeys observability-configure
 
 # Offline, and what the validation workflow runs: the VM's root (mocked provider) and its playbook.
 observability-vm-check:
@@ -2018,16 +1900,6 @@ observability-agents:
 	else for root in $(OBS_AGENT_ROOTS); do inventory="$(CURDIR)/.local/$$root-inventory.json"; \
 	  $(TOFU) -chdir=terraform/stacks/$$root output -json ansible_inventory > "$$inventory"; args+=(-i "$$inventory"); done; fi; \
 	ANSIBLE_HOST_KEY_CHECKING=True $(ANSIBLE) "$${args[@]}" ansible/playbooks/configure-observability-agents.yml --diff $(OBS_ANSIBLE_ARGS)
-
-# The same agent on the operator's workstation mgmt-control-01 (TASK-120), with the inventory of mgmt-configure:
-# host metrics and the journal's allow-list only (ansible/roles/alloy_agent/defaults/main.yml). Installs the pinned
-# Alloy package, its configuration and the alloy account's journal groups; restarts nothing but Alloy.
-observability-workstation:
-	@test "$(OBSERVABILITY_WORKSTATION_APPROVED)" = yes || (echo "Approve the agent on the workstation with OBSERVABILITY_WORKSTATION_APPROVED=yes" >&2; exit 1)
-	@if [ ! -x "$(ANSIBLE)" ]; then $(MAKE) setup-controller; fi
-	@set -euo pipefail; umask 077; inventory="$(CURDIR)/.local/mgmt-control-inventory.json"; mkdir -p "$(CURDIR)/.local"; \
-	$(TOFU) -chdir=$(MGMT_DIR) output -json ansible_inventory > "$$inventory"; \
-	ANSIBLE_HOST_KEY_CHECKING=True $(ANSIBLE) -i "$$inventory" ansible/playbooks/configure-observability-agents.yml --limit mgmt_control --diff $(OBS_ANSIBLE_ARGS)
 
 # The same agent on agent-compute-01 (#595), with the workstation's filtering (alloy_agent_workstation) and the inventory
 # of agent-compute-configure. The observability VM must admit its address first (docs/guides/agent-compute.md).
@@ -2868,10 +2740,11 @@ pbs-restore-test:
 # on purpose fails (ProxmoxBackupFailed from pve-lab's journal through Loki's ruler), then the lock is removed and
 # checked (a VM that already has a lock, or is not the disposable slot, is refused; a failed unlock prints the manual
 # command and exits 3; a slot leased by another run is refused: the lease list comes from disposable-vm.py list with
-# /netbox); and a test alert named like the datastore one, posted from this workstation to Alertmanager,
+# /netbox); and a test alert named like the datastore one, posted to Alertmanager on its own VM over SSH,
 # proves the route to Discord. Root on pve-lab: pvesh get, qm set --lock backup, vzdump, qm unlock.
 #   make pbs-alert-check PBS_ALERT_CHECK_APPROVED=yes PBS_RESTORE_SOURCE=901
-PBS_ALERTMANAGER := $(ALERTMANAGER_URL)
+# The VM's SSH login: a test alert is posted there, from the network Alertmanager only answers reads (#503).
+PBS_ALERTMANAGER := debian@192.168.0.55
 pbs-alert-check:
 	@test "$(PBS_ALERT_CHECK_APPROVED)" = yes || (echo "Approve the induced failures (a locked disposable VM's backup, a test alert) with PBS_ALERT_CHECK_APPROVED=yes" >&2; exit 1)
 	@[[ "$(PBS_RESTORE_SOURCE)" =~ ^90[1-4]$$ ]] || { echo "PBS_RESTORE_SOURCE is the VMID of a disposable VM on pve-lab, 901-904" >&2; exit 1; }
@@ -3614,7 +3487,8 @@ claude-rc-install:
 	else echo "No services/claude-rc/$(PROJECT).env: copy services/claude-rc/example.env.example to $(HOME)/.config/claude-rc/$(PROJECT).env and adjust it" >&2; exit 1; fi
 	@$(VENV)/bin/python scripts/claude_rc.py install-check $(PROJECT) "$(HOME)/.config/claude-rc/$(PROJECT).env.new" || { rm -f "$(HOME)/.config/claude-rc/$(PROJECT).env.new"; exit 1; }
 	@install -m 0600 "$(HOME)/.config/claude-rc/$(PROJECT).env.new" "$(HOME)/.config/claude-rc/$(PROJECT).env" && rm -f "$(HOME)/.config/claude-rc/$(PROJECT).env.new"
-	@for u in claude-rc@.service claude-rc-failed@.service; do sed -e 's#@REPOSITORY@#$(CURDIR)#g' services/claude-rc/$$u > "$(HOME)/.config/systemd/user/$$u.new" && install -m 0644 "$(HOME)/.config/systemd/user/$$u.new" "$(HOME)/.config/systemd/user/$$u" && rm -f "$(HOME)/.config/systemd/user/$$u.new" || exit 1; done
+	@for u in claude-rc@.service claude-rc-failed@.service claude-rc-check.service claude-rc-check.timer claude-rc.slice; do sed -e 's#@REPOSITORY@#$(CURDIR)#g' services/claude-rc/$$u > "$(HOME)/.config/systemd/user/$$u.new" && install -m 0644 "$(HOME)/.config/systemd/user/$$u.new" "$(HOME)/.config/systemd/user/$$u" && rm -f "$(HOME)/.config/systemd/user/$$u.new" || exit 1; done
+	@install -d "$(HOME)/.config/systemd/user/claude-rc@$(PROJECT).service.d" && $(VENV)/bin/python scripts/claude_rc.py limits $(PROJECT) > "$(HOME)/.config/systemd/user/claude-rc@$(PROJECT).service.d/limits.conf"
 	@systemctl --user daemon-reload
 	@systemctl --user is-enabled claude-rc@$(PROJECT).service || true
 	@echo "Installed, not enabled. A directory never opened with claude must be trusted once: run claude there by hand."
@@ -4280,7 +4154,7 @@ os-patching-report:
 	if [ "$$rc" -ne 0 ]; then exit "$$rc"; fi; exit "$$mrc"
 
 # The report once a day, unattended (TASK-132, open item 2 of the guide): a user timer on the orchestration host
-# (agent-compute-01; mgmt-control-01 until it is retired), on the pattern of netbox-autosync. The unit reads the read-only NetBox token from the secret store when it runs
+# (agent-compute-01), on the pattern of netbox-autosync. The unit reads the read-only NetBox token from the secret store when it runs
 # (scripts/secrets.py run /netbox); no credential is in a unit file or in Git. It pushes the metrics
 # (OS_PATCHING_PUSH=yes) and runs with OS_PATCHING_PARTIAL_OK=yes: a host that failed or did not answer
 # (ansible-playbook exit 2 or 4) is a partial report, not a failed unit. The unit fails when no report was written,

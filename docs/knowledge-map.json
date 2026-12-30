@@ -4103,6 +4103,15 @@
         "Data that needs a copy outside `backup-pool`",
         "Key flows",
         "Constraints",
+        "k3s etcd snapshots in Garage",
+        "Read-only observation (the lead, on one server)",
+        "Design",
+        "What changes, and what restarts",
+        "Check without a restart",
+        "Alerting (declared, inactive)",
+        "Rollout (maintenance window, the lead)",
+        "Restore from the `backup-pool` copy alone",
+        "Home Assistant: what it would take",
         "Design notes for the rest of TASK-070",
         "Follow-up tasks"
       ],
@@ -5759,7 +5768,7 @@
         "Session history",
         "Order",
         "The way back",
-        "What stays until mgmt-control-01 is retired",
+        "The retirement of mgmt-control-01",
         "Open items for the lead"
       ],
       "relations": {
@@ -5956,6 +5965,7 @@
         "Kubernetes alerts with kube-state-metrics down",
         "Other gaps read during the review",
         "Collection and deployment",
+        "What the network may ask (#503)",
         "The workstation's agent (TASK-120)",
         "The Penpot design sessions (#762)",
         "Safe delivery test",
@@ -6184,8 +6194,8 @@
     },
     {
       "id": "GUIDE-claude-rc",
-      "title": "Remote Control servers under systemd: one template user unit per project",
-      "summary": "claude-rc@<project>: a Remote Control server under systemd; project file, one lead per directory, restart, failure alert, validation runbook, transition from tmux",
+      "title": "Agent conversations that come back by themselves (claude-rc)",
+      "summary": "claude-rc@<project>: an agent conversation that comes back by itself after a crash or a reboot; project file, recovery, readiness, limits, alerts, hand-over from a session started by hand",
       "importance": 3,
       "lifecycle": "active",
       "topics": [
@@ -6204,7 +6214,7 @@
       "last_verified": null,
       "review_after": null,
       "type": "guide",
-      "status": "draft",
+      "status": "current",
       "path": "docs/guides/claude-rc.md",
       "tags": [
         "guide",
@@ -6220,16 +6230,15 @@
       "source": null,
       "version": null,
       "headings": [
-        "Remote Control servers under systemd",
-        "What is where",
-        "Which account a unit belongs to",
-        "How it works",
-        "Failure report",
-        "Interrupted execution",
-        "Install and operate",
-        "Validation runbook for the lead",
-        "Transition of the lead and rollback (for the operator's review)",
-        "Limits"
+        "Agent conversations that come back by themselves",
+        "Daily use",
+        "Add a project",
+        "What a start does",
+        "A lost conversation",
+        "Memory",
+        "When something is wrong",
+        "Boundaries",
+        "Rollback"
       ],
       "relations": {
         "related": [
@@ -15908,6 +15917,55 @@
           "field": "related"
         }
       ]
+    },
+    {
+      "id": "REF-k3s-v1-35-8-etcd-snapshots-to-s3-flags-credentials-on-demand",
+      "title": "k3s v1.35.8 etcd snapshots to S3: flags, credentials, on-demand save, restore, ETCDSnapshotFile",
+      "summary": "The etcd-s3 options of k3s v1.35.8+k3s1 as used for Garage (#723): flag names and defaults, credentials from the environment, on-demand save without restart, listing, cluster-reset restore, and the ETCDSnapshotFile record",
+      "importance": 3,
+      "lifecycle": "active",
+      "topics": [],
+      "applies_to": [],
+      "source_paths": [],
+      "last_verified": null,
+      "review_after": null,
+      "type": "cli-reference",
+      "status": "current",
+      "path": "docs/reference/external/k3s-v1-35-8-etcd-snapshots-to-s3-flags-credentials-on-demand.md",
+      "tags": [
+        "reference",
+        "external",
+        "cli",
+        "k3s",
+        "etcd",
+        "s3",
+        "garage",
+        "backup",
+        "restore"
+      ],
+      "component": null,
+      "technology": "k3s (embedded etcd), its etcd-snapshot subcommand and server options",
+      "priority": null,
+      "milestone": null,
+      "source": "https://docs.k3s.io/cli/etcd-snapshot",
+      "version": "k3s v1.35.8+k3s1 (the role's pin); ETCDSnapshotFile types read on k3s-io/api main",
+      "headings": [
+        "k3s v1.35.8 etcd snapshots to S3: flags, credentials, on-demand save, restore, ETCDSnapshotFile",
+        "Purpose",
+        "Commands",
+        "Usage example",
+        "on one server, the key in the environment only",
+        "Known limitations",
+        "Verification"
+      ],
+      "relations": {
+        "related_implementations": [
+          "ansible/roles/k3s/templates/config.yaml.j2",
+          "ansible/playbooks/k3s-etcd-snapshot-s3-check.yml",
+          "services/observability/kube-state-metrics-etcd-snapshots.yaml"
+        ]
+      },
+      "backrefs": []
     },
     {
       "id": "REF-kubernetes-descheduler-0-37-0-node-affinity-plugin-evictor-a",
@@ -27024,6 +27082,7 @@
       "REF-ansible-core-2-21-inventory-sources-that-fail-to-parse",
       "REF-claude-code-2-1-335-cleanupperioddays-and-what-bounds-a-work",
       "REF-forgejo-runner-13-0-0-configuration-capacity-timeouts-contai",
+      "REF-k3s-v1-35-8-etcd-snapshots-to-s3-flags-credentials-on-demand",
       "REF-pgbackrest-2-60-s3-repository-on-garage-encryption-and-patro",
       "REF-proxmox-backup-server-4-2-unattended-installation-proxmox-ba",
       "REF-systemd-resolved-257-server-switching-and-routing-domains",
@@ -27487,6 +27546,7 @@
       "GUIDE-proxmox-backup-server-on-truenas-install-configure-register",
       "M023",
       "REF-garage-2-6-metadata-snapshots-layout-and-restore",
+      "REF-k3s-v1-35-8-etcd-snapshots-to-s3-flags-credentials-on-demand",
       "REF-pgbackrest-2-60-s3-repository-on-garage-encryption-and-patro",
       "REF-proxmox-backup-server-4-2-unattended-installation-proxmox-ba",
       "REF-truenas-25-10-periodic-snapshot-and-replication-tasks",
@@ -27568,6 +27628,7 @@
       "REF-ansible-core-2-21-inventory-sources-that-fail-to-parse",
       "REF-claude-code-2-1-335-cleanupperioddays-and-what-bounds-a-work",
       "REF-forgejo-runner-13-0-0-configuration-capacity-timeouts-contai",
+      "REF-k3s-v1-35-8-etcd-snapshots-to-s3-flags-credentials-on-demand",
       "REF-pgbackrest-2-60-s3-repository-on-garage-encryption-and-patro",
       "REF-proxmox-backup-server-4-2-unattended-installation-proxmox-ba",
       "REF-systemd-resolved-257-server-switching-and-routing-domains",
@@ -27719,6 +27780,7 @@
     ],
     "etcd": [
       "GUIDE-alerts",
+      "REF-k3s-v1-35-8-etcd-snapshots-to-s3-flags-credentials-on-demand",
       "TASK-018",
       "TASK-021"
     ],
@@ -27746,6 +27808,7 @@
       "REF-grafana-network-topology-exporter-1-0-0-snmp-topology-discov",
       "REF-helm-charts-bundled-data-services",
       "REF-homepage-v2-8-0-service-widgets-credentials-each-needs",
+      "REF-k3s-v1-35-8-etcd-snapshots-to-s3-flags-credentials-on-demand",
       "REF-kubernetes-descheduler-0-37-0-node-affinity-plugin-evictor-a",
       "REF-loki-3-6-ruler-recording-rules-and-remote-write-to-victoriam",
       "REF-netbox-4-7-rest-api-chart-8-3-107-and-the-netbox-netbox-coll",
@@ -27819,6 +27882,7 @@
       "REF-garage-2-6-metadata-snapshots-layout-and-restore",
       "REF-garage-v2-admin-api",
       "REF-garage-web-admin-0-2-2-behind-forward-authentication",
+      "REF-k3s-v1-35-8-etcd-snapshots-to-s3-flags-credentials-on-demand",
       "REF-openproject-18-0-1-helm-chart-15-0-0-external-postgresql-gar",
       "REF-pgbackrest-2-60-s3-repository-on-garage-encryption-and-patro",
       "REF-plane-external-s3-garage",
@@ -28035,6 +28099,7 @@
       "GUIDE-vulnerability-lookup",
       "INV-penpot-2-20-deployment-readiness",
       "INV-performance-audit-baseline-and-cilium-adoption-plan-2026-12",
+      "REF-k3s-v1-35-8-etcd-snapshots-to-s3-flags-credentials-on-demand",
       "REF-kubernetes-descheduler-0-37-0-node-affinity-plugin-evictor-a",
       "TASK-015",
       "TASK-016",
@@ -28621,6 +28686,7 @@
       "REF-grafana-network-topology-exporter-1-0-0-snmp-topology-discov",
       "REF-helm-charts-bundled-data-services",
       "REF-homepage-v2-8-0-service-widgets-credentials-each-needs",
+      "REF-k3s-v1-35-8-etcd-snapshots-to-s3-flags-credentials-on-demand",
       "REF-kubernetes-descheduler-0-37-0-node-affinity-plugin-evictor-a",
       "REF-loki-3-6-ruler-recording-rules-and-remote-write-to-victoriam",
       "REF-netbox-4-7-rest-api-chart-8-3-107-and-the-netbox-netbox-coll",
@@ -28685,7 +28751,8 @@
       "INV-pve-core-outage-of-2026-12-07-resilience-assessment"
     ],
     "restore": [
-      "REF-garage-2-6-metadata-snapshots-layout-and-restore"
+      "REF-garage-2-6-metadata-snapshots-layout-and-restore",
+      "REF-k3s-v1-35-8-etcd-snapshots-to-s3-flags-credentials-on-demand"
     ],
     "retention": [
       "REF-claude-code-2-1-335-cleanupperioddays-and-what-bounds-a-work"
@@ -28731,6 +28798,7 @@
       "ADR-023",
       "GUIDE-garage",
       "REF-garage-v2-admin-api",
+      "REF-k3s-v1-35-8-etcd-snapshots-to-s3-flags-credentials-on-demand",
       "REF-openproject-18-0-1-helm-chart-15-0-0-external-postgresql-gar",
       "REF-pgbackrest-2-60-s3-repository-on-garage-encryption-and-patro",
       "REF-plane-external-s3-garage",

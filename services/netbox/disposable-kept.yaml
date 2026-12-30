@@ -7,6 +7,4 @@
 #   reason        why it is kept (required)
 #   work_package  the work package that keeps it (optional)
 #   until         last day of the mark (optional)
-kept:
-  - name: lab-disp-01
-    reason: "the PBS backup test uses it (lead, 2026-12-23): kept until that test is done; its lease expired on 2026-12-08"
+kept: []

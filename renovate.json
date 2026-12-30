@@ -86,7 +86,6 @@
         "terraform/stacks/observability/**",
         "terraform/stacks/phase/**",
         "terraform/stacks/postgresql/**",
-        "terraform/stacks/pve-management-control/**",
         "terraform/stacks/pve-media/**",
         "terraform/stacks/pve-media-storage/**",
         "terraform/stacks/storage/**",
@@ -120,7 +119,6 @@
         "terraform/stacks/observability/**",
         "terraform/stacks/phase/**",
         "terraform/stacks/postgresql/**",
-        "terraform/stacks/pve-management-control/**",
         "terraform/stacks/pve-media/**",
         "terraform/stacks/pve-media-storage/**",
         "terraform/stacks/storage/**",
@@ -189,13 +187,6 @@
         "terraform/stacks/pve-lab-workstations/**",
         "terraform/stacks/pve-tailscale-routers/**",
         "terraform/examples/cloud-image-vm/**"
-      ],
-      "enabled": false
-    },
-    {
-      "description": "Compose files of deleted guests (services/monitoring: VM 208): nothing runs them, so no update is proposed (docs/architecture/data-services.md); compose-config still validates them until they are retired",
-      "matchFileNames": [
-        "services/monitoring/compose.yml"
       ],
       "enabled": false
     },

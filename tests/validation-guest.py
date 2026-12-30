@@ -41,8 +41,8 @@ ROLE = ROOT / "ansible/roles/validation_guest"
 STACK = ROOT / "terraform/stacks/validation-guest"
 NAME, VMID, ADDRESS, NODE = "validation-01", 305, "192.168.0.35", "pve-compute"
 READER, RESOLVER, EDGE = "192.168.0.55", "192.168.0.20", "192.168.0.21"
-# The lead's hosts: the workstation mgmt-control-01 and its successor agent-compute-01 while both run (#634).
-LEADS = ("192.168.0.39", "192.168.0.30")
+# The lead's hosts: the orchestration VM agent-compute-01 (#634).
+LEADS = ("192.168.0.30",)
 
 
 def load(path):
@@ -222,9 +222,9 @@ def test_sudo_rule_is_lead_integrates_commands():
     env.filters["product"] = lambda a, b: list(itertools.product(a, b))
     values = {**defaults, "validation_guest_driver_key": "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIMockKey lead"}
     assert env.from_string(keys["content"]).render(**values).splitlines()[1] == \
-        'restrict,from="192.168.0.39,192.168.0.30" ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIMockKey lead'
+        'restrict,from="192.168.0.30" ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIMockKey lead'
     (allow,) = [line for line in env.from_string(sshd).render(**values).splitlines() if line.startswith("AllowUsers")]
-    assert allow == "AllowUsers debian@192.168.0.39 debian@192.168.0.30 gate-driver@192.168.0.39 gate-driver@192.168.0.30", allow
+    assert allow == "AllowUsers debian@192.168.0.30 gate-driver@192.168.0.30", allow
     key = next(t for t in tasks if t["name"] == "Require the driving account's Ed25519 public key")["ansible.builtin.assert"]
     pattern = re.search(r"match\('(.+)'\)", key["that"][1]).group(1)
     assert re.match(pattern, "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIMockKey lead@mgmt-control-01")

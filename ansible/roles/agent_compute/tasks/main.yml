@@ -28,6 +28,10 @@
   ansible.builtin.import_tasks: browser.yml
   tags: [browser]
 
+- name: Agent sessions survive a memory shortage
+  ansible.builtin.import_tasks: sessions.yml
+  tags: [sessions]
+
 - name: Layout and environment for the lead
   ansible.builtin.import_tasks: layout.yml
   tags: [layout]

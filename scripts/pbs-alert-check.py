@@ -13,8 +13,8 @@ or an expired or inconsistent lease, is refused.
    unlocked; the unlock is checked (its exit status, then the configuration shows no lock). If the unlock fails, the
    command to run by hand is printed and the exit status is 3. A VM that already has a lock is refused: `qm set --lock`
    would overwrite it.
-2. A test alert named like the datastore one (PBSDatastoreAbove80, label induced=pbs-alert-check), posted from this
-   workstation to Alertmanager, proves the route to Discord.
+2. A test alert named like the datastore one (PBSDatastoreAbove80, label induced=pbs-alert-check), posted to
+   Alertmanager on its own VM over SSH, proves the route to Discord.
 Root on pve-lab over the existing SSH access: pvesh get (the VM's configuration), qm set --lock backup, vzdump, qm unlock.
 Exit 0 both induced, 2 refused, 1 a step failed, 3 the VM is left locked. SIGTERM, SIGHUP and SIGINT during the
 backup still unlock (and check) the VM before exiting (130); from the unlock on, they are ignored.
@@ -25,7 +25,6 @@ import shlex
 import signal
 import subprocess
 import sys
-import urllib.request
 
 NODE, NODE_ADDRESS = "pve-lab", "192.168.0.16"
 SOURCES = range(901, 905)
@@ -68,10 +67,16 @@ def ssh(command):
 
 
 def post(url, body):
-    request = urllib.request.Request(url.rstrip("/") + "/api/v2/alerts", data=json.dumps(body).encode(),
-                                     headers={"Content-Type": "application/json"}, method="POST")
-    with urllib.request.urlopen(request, timeout=20) as response:
-        return response.status
+    """Post on the observability VM itself: from the network Alertmanager only answers reads (#503)."""
+    command = ("curl -fsS -m 20 -o /dev/null -w '%{http_code}' -H 'Content-Type: application/json' --data-binary @- "
+               "http://127.0.0.1:19093/api/v2/alerts")
+    try:
+        result = subprocess.run(["ssh", "-o", "BatchMode=yes", url, command], input=json.dumps(body), capture_output=True, text=True, timeout=40)
+    except subprocess.TimeoutExpired as error:
+        raise OSError(f"ssh {url}: no answer in 40 s") from error
+    if result.returncode != 0:
+        raise OSError(f"ssh {url}: exit {result.returncode}: {result.stderr.strip()[:200]}")
+    return int(result.stdout)
 
 
 class AlertCheck:

@@ -13,4 +13,4 @@ datasources:
   - name: Loki
     type: loki
     uid: loki
-    url: http://loki:3100
+    url: http://gate:3100  # through the filter: a Grafana user must not reach Loki's administrative calls (#503)

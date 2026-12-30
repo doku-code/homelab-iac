@@ -90,7 +90,7 @@ def render_agent(host, **host_vars):
 def render_vm(name):
     env = jinja2.Environment(undefined=jinja2.StrictUndefined, trim_blocks=True)
     values = yaml.safe_load((VM_ROLE / "defaults/main.yml").read_text())
-    values["ansible_facts"] = {"default_ipv4": {"interface": "eth0"}}
+    values["ansible_facts"] = {"default_ipv4": {"interface": "eth0", "address": "192.168.0.55"}}
     return env.from_string((VM_ROLE / "templates" / name).read_text()).render(**values)
 
 
@@ -676,6 +676,9 @@ EMPTY_IS_SILENT = {
     "ObservabilityLogVolumeJump": "a ratio of the platform's own counter: no series is ObservabilityComponentNotScraped",
     "OsPatchRebootPendingLong": "a count of hosts per class waiting for a reboot: none is the healthy case; no report "
                                 "at all is OsPatchReportStale",
+    "K3sEtcdSnapshotS3ServerMissing": "a server without an upload, counted only once scheduled uploads exist: none "
+                                      "before the rollout of #723 is the healthy case; uploads that vanish are "
+                                      "K3sEtcdSnapshotUnobserved",
     "KioskRestartingOften": "a count of the kiosk's restarts: none is the healthy case; no series at all is the "
                             "guest's silence (HostSilent) or KioskSupervisionStale",
 }
@@ -1530,7 +1533,7 @@ def disk_rules():
     steady = [(labels, [(t, v if labels["__name__"].endswith("size_bytes") else 7.6e9 * 0.4) for t, v in samples]) for labels, samples in tmp]
     assert not firing(tmpfs, steady, noon + 3600)
     # The runbook: on the workstation the cleanup command, dry run first; elsewhere the text as it was.
-    workstation = '{{ if eq $labels.instance "mgmt-control-01" }}'
+    workstation = '{{ if eq $labels.instance "agent-compute-01" }}'
     for rule in (filling, full, tmpfs):
         summary = rule["annotations"]["summary"]
         assert summary.count(workstation) == 1 and summary.endswith("{{ end }}"), rule["alert"]
@@ -1569,6 +1572,23 @@ def remote_control_rule():
     restarted = [pushes("homelab", (at - 3600, 0.0), (at, 1.0), (at + 600, 0.0)), failed[1]]
     assert not firing(rule, restarted, at + 900), "a successful start ends it"
     assert not firing(rule, failed, at + 8 * 86400), "older than the window"
+    # #1065: a conversation that does not answer, a check that stopped, a conversation that did not come back
+    for needle in ("homelab_remote_control_ready{{{labels},check=", "homelab_remote_control_conversation_lost{{{labels}}}"):
+        assert needle in source, needle
+    labels = {"project": "homelab", "instance": "agent-compute-01"}
+
+    def ready(check, values):
+        return ({"__name__": "homelab_remote_control_ready", "check": check, **labels}, [(at + 60 * i, float(v)) for i, v in enumerate(values)])
+    rule = rules["RemoteControlNotReady"]
+    checks = [ready("process", [1] * 40), ready("connected", [1] * 10 + [0] * 30)]
+    assert not firing(rule, checks, at + 15 * 60), "a restart or a short cut is not an alert"
+    assert {dict(f)["check"] for f in firing(rule, checks, at + 35 * 60)} == {"connected"}
+    silent = rules["RemoteControlCheckSilent"]
+    assert not firing(silent, checks, at + 38 * 60) and firing(silent, checks, at + 70 * 60), "the check itself stopped"
+    stopped = ({"__name__": "homelab_remote_control_enabled", **labels}, [(at, 1.0), (at + 41 * 60, 0.0)])
+    assert not firing(silent, [*checks, stopped], at + 70 * 60), "disabled on purpose"
+    lost = ({"__name__": "homelab_remote_control_conversation_lost", **labels}, [(at, 0.0), (at + 60, 1.0)])
+    assert firing(rules["RemoteControlConversationLost"], [lost], at + 120)
 
 
 def ci_metrics():
@@ -1879,7 +1899,7 @@ def os_patching():
         "upgrades_pending": 1, "security_upgrades_pending": 1, "reboot_required": True, "reboot_required_since_timestamp": 1,
         "unattended_upgrades_enabled": True, "unattended_upgrades_last_success_timestamp": 1, "last_upgrade_timestamp": 1,
         "package_lists_timestamp": 1, "kernel": {"running": "6.12.1", "newest_installed": "6.12.2", "running_is_newest": False}}}},
-              "not_collected": ["mgmt-control-01", "pg-01"], "not_collected_groups": {"mgmt-control-01": ["mgmt_control"], "pg-01": ["postgresql"]}}
+              "not_collected": ["mgmt-control-01", "pg-01"], "not_collected_groups": {"mgmt-control-01": ["agent_compute"], "pg-01": ["postgresql"]}}
     allowed = {}
     for line in module.metrics(report, module.load()).splitlines():
         name, labels = re.match(r"(\w+)\{([^}]*)\}", line).groups()
@@ -2102,8 +2122,9 @@ def platform_metrics():
     infra = (OBS / "infrastructure.alloy").read_text()
     block = infra.split("// BEGIN observability self-metrics")[1].split("// END observability self-metrics")[0]
     compose = yaml.safe_load(render_vm("compose.yml.j2"))["services"]
-    published = {name: int(port.split(":")[1]) for name, s in compose.items() for port in s.get("ports", [])}
-    assert published == {"victoria-metrics": 8428, "vmalert": 8880, "alertmanager": 9093, "loki": 3100, "grafana": 3000}, published
+    published = {(name, port) for name, s in compose.items() for port in s.get("ports", [])}
+    assert published == {("victoria-metrics", "8428:8428"), ("grafana", "3000:3000"), ("gate", "3100:3100"), ("gate", "9093:9093"), ("gate", "8880:8880"),
+                         ("loki", "127.0.0.1:13100:3100"), ("alertmanager", "127.0.0.1:19093:9093")}, published
     expected = {"victoria-metrics": 8428, "vmalert": 8880, "alertmanager": 9093, "loki": 3100, "grafana": 3000}
     scrapes = re.findall(r'prometheus.scrape "obs_(\w+)" \{\n\s*targets\s*=\s*(.+)\n\s*job_name\s*=\s*"([\w-]+)"\n\s*scrape_interval = "(\w+)"\n\s*forward_to\s*=\s*\[prometheus.relabel.obs_(\w+).receiver\]', block)
     assert [s[2] for s in scrapes] == ["victoria-metrics", "vmalert", "alertmanager", "loki", "grafana", "alloy"], scrapes
@@ -2554,10 +2575,70 @@ def main():
               "the CI dashboard's allow-list and the regression warnings (TASK-112)")
 
 
+def observability_gate(services):
+    """Loki, Alertmanager and vmalert ask nobody who they are (#503): the network and Grafana reach them through a filter
+    that lets the calls in use pass, by method and exact path, and nothing that stops, deletes, silences or reconfigures."""
+    static, routes = yaml.safe_load(render_vm("gate.yml.j2")), yaml.safe_load(render_vm("gate-routes.yml.j2"))["http"]
+    gate = services["gate"]
+    assert gate["read_only"] is True and gate["cap_drop"] == ["ALL"] and gate["user"] == "65532:65532" and set(gate["depends_on"]) == {"loki", "alertmanager", "vmalert"}
+    assert gate["volumes"] == ["./gate.yml:/etc/traefik/traefik.yml:ro", "./gate-routes.yml:/etc/traefik/routes.yml:ro"]
+    assert "api" not in static and set(static["providers"]) == {"file"} and {n: e["address"] for n, e in static["entryPoints"].items()} == {
+        "loki": ":3100", "alertmanager": ":9093", "vmalert": ":8880"}
+    for name, entry in static["entryPoints"].items():
+        encoded = entry["http"]["encodedCharacters"]
+        assert len(encoded) == 7 and not any(encoded.values()), f"{name}: an encoded character must not hide a path"
+    assert {n: s["loadBalancer"]["servers"] for n, s in routes["services"].items()} == {
+        "loki": [{"url": "http://loki:3100"}], "alertmanager": [{"url": "http://alertmanager:9093"}], "vmalert": [{"url": "http://vmalert:8880"}]}
+    rules = []
+    for name, router in routes["routers"].items():
+        if name == "loki-tail":  # the one connection that may change protocol, and only to a websocket
+            assert router["rule"] == "Method(`GET`) && Path(`/loki/api/v1/tail`) && HeaderRegexp(`Upgrade`, `^(?i)websocket$`)" and "middlewares" not in router
+            rules.append(("loki", {"GET"}, re.compile("/loki/api/v1/tail")))
+            continue
+        assert router["middlewares"] == ["no-upgrade"], f"{name}: Loki accepts h2c, whose requests nobody would filter"
+        methods, paths = re.findall(r"Method\(`(\w+)`\)", router["rule"]), re.findall(r"(PathRegexp|Path)\(`([^`]+)`\)", router["rule"])
+        assert methods and len(paths) == 1, name
+        shape = " || ".join(f"Method(`{m}`)" for m in methods)
+        shape = f"({shape})" if len(methods) > 1 else shape
+        kind, path = paths[0]
+        assert router["rule"].split() == f"{shape} && {kind}(`{path}`)".split(), f"{name}: methods and one path, nothing else"
+        assert kind == "Path" or (path.startswith("^/") and path.endswith("$") and ".*" not in path and ".+" not in path), f"{name}: a whole path"
+        assert len(router["entryPoints"]) == 1 and router["service"] == router["entryPoints"][0], name
+        rules.append((router["service"], set(methods), re.compile(path if kind == "PathRegexp" else re.escape(path))))
+
+    assert routes["middlewares"] == {"no-upgrade": {"headers": {"customRequestHeaders": {"Upgrade": "", "HTTP2-Settings": ""}}}}
+
+    def passes(entry, method, path):
+        return any(e == entry and method in m and r.fullmatch(path) for e, m, r in rules)
+    api = "/loki/api/v1/"
+    for path in ("query", "query_range", "labels", "label/job/values", "series", "index/stats", "index/volume", "detected_labels", "tail"):
+        assert passes("loki", "GET", api + path), path
+    assert passes("loki", "POST", api + "push") and not passes("loki", "GET", api + "push")
+    for path in ("/ready", "/metrics", api + "rules"):
+        assert passes("loki", "GET", path) and not passes("loki", "POST", path), path
+    for method in ("GET", "POST", "PUT", "DELETE"):
+        for path in ("/ingester/shutdown", "/ingester/prepare_shutdown", "/flush", "/log_level", "/config", "/services", "/ring", "/compactor/ring",
+                     "/debug/pprof/cmdline", api + "delete", api + "cache/generation_numbers", api + "rules/ns", api + "label/a/b/values", "/"):
+            assert not passes("loki", method, path), (method, path)
+        for path in ("/-/reload", "/-/quit", "/debug/pprof/cmdline", "/api/v2/silence/x", "/"):
+            assert not passes("alertmanager", method, path), (method, path)
+        for path in ("/-/reload", "/flags", "/config", "/debug/pprof/cmdline", "/"):
+            assert not passes("vmalert", method, path), (method, path)
+        if method != "GET":
+            assert not any(passes("alertmanager", method, p) for p in ("/api/v2/alerts", "/api/v2/silences")), "no silence, no invented alert"
+    assert all(passes("alertmanager", "GET", p) for p in ("/api/v2/alerts", "/-/ready", "/metrics"))
+    assert all(passes("vmalert", "GET", p) for p in ("/health", "/metrics", "/api/v1/rules", "/api/v1/alerts"))
+    loki = yaml.safe_load(render_vm("loki.yml.j2"))
+    assert loki["limits_config"]["deletion_mode"] == "disabled" and loki["compactor"]["retention_enabled"] is True, "retention goes on"
+    role_tasks = {task["name"]: task for task in yaml.safe_load((VM_ROLE / "tasks/main.yml").read_text())}
+    check = role_tasks["Check that the gate refuses the administrative calls"]
+    assert check["ansible.builtin.uri"]["status_code"] == 404 and not any("shutdown" in p or "flush" in p for p in check["loop"]), "harmless calls only"
+
+
 def charts_and_collectors():
     # On the VM (ADR-020): the releases are pinned, the five services are one Compose project, nothing scrapes.
     vm_defaults = yaml.safe_load((VM_ROLE / "defaults/main.yml").read_text())
-    assert set(vm_defaults["observability_images"]) == {"victoria-metrics", "vmalert", "alertmanager", "loki", "grafana"}
+    assert set(vm_defaults["observability_images"]) == {"victoria-metrics", "vmalert", "alertmanager", "loki", "grafana", "gate"}
     assert all(re.fullmatch(r"docker\.io/[a-z/-]+:v?\d+\.\d+\.\d+", image) for image in vm_defaults["observability_images"].values()), "pinned releases"
     project = yaml.safe_load(render_vm("compose.yml.j2"))
     services = project["services"]
@@ -2566,7 +2647,31 @@ def charts_and_collectors():
     assert "promscrape" not in text and "docker.sock" not in text, "Alloy collects; VictoriaMetrics scrapes nothing"
     for flag in ("-retentionPeriod=90d", "-search.maxStalenessInterval=5m", "-httpListenAddr=:8428"):
         assert flag in services["victoria-metrics"]["command"], flag
-    assert services["victoria-metrics"]["volumes"] == ["/var/lib/observability/victoria-metrics:/storage"]
+    # The administrative calls need a key made on the host (#503): only its file is named, on the project and in Git.
+    key_file = "/etc/victoria-metrics/admin.key"
+    assert services["victoria-metrics"]["volumes"] == ["./victoria-metrics-admin.key:" + key_file + ":ro",
+                                                       "/var/lib/observability/victoria-metrics:/storage"]
+    guarded = {c.split("=")[0].lstrip("-"): c.split("=", 1)[1] for c in services["victoria-metrics"]["command"] if "AuthKey" in c}
+    assert set(guarded) == {"deleteAuthKey", "snapshotAuthKey", "forceMergeAuthKey", "forceFlushAuthKey", "logNewSeriesAuthKey",
+                            "metricNamesStatsResetAuthKey", "configAuthKey", "reloadAuthKey", "flagsAuthKey", "pprofAuthKey"}, guarded
+    assert set(guarded.values()) == {"file://" + key_file}, "a key's value never on a command line"
+    assert "metricsAuthKey" not in guarded, "Alloy scrapes /metrics without a key"
+    role_tasks = {task["name"]: task for task in yaml.safe_load((VM_ROLE / "tasks/main.yml").read_text())}
+    assert role_tasks["Make the key of the metrics database's administrative calls"]["ansible.builtin.shell"]["creates"].endswith("victoria-metrics-admin.key")
+    assert role_tasks["Keep that key readable by root alone"]["ansible.builtin.file"]["mode"] == "0400"
+    order = list(role_tasks)
+    make_key, whole = "Make the key of the metrics database's administrative calls", "Refuse a key that is not whole"
+    up, refused = "Bring the project to the state of its files", "Check that the metrics database refuses an administrative call without its key"
+    assert order.index(make_key) < order.index(whole) < order.index(up) < order.index(refused), "a whole key before the start, its effect after"
+    assert role_tasks[make_key]["notify"] == "Restart VictoriaMetrics" and role_tasks[refused]["ansible.builtin.uri"]["status_code"] == 401
+    # The task's own script, twice: it makes a whole key; cut short, it leaves no file, because an empty key protects nothing.
+    with tempfile.TemporaryDirectory() as directory:
+        script = role_tasks[make_key]["ansible.builtin.shell"]["cmd"].replace("{{ observability_directory }}", directory)
+        broken = subprocess.run(["/bin/bash", "-c", script.replace("/dev/urandom", "/dev/null")], capture_output=True)
+        assert broken.returncode != 0 and not list(Path(directory).iterdir()), "nothing left by a failed run"
+        subprocess.run(["/bin/bash", "-c", script], check=True, capture_output=True)
+        (made,) = Path(directory).iterdir()
+        assert made.name == "victoria-metrics-admin.key" and re.fullmatch("[0-9a-f]{64}", made.read_text()) and made.stat().st_mode & 0o777 == 0o400
     # vmalert: the rules, evaluated once a minute, their state written back; firing alerts go to Alertmanager,
     # which posts to Discord with a webhook read from a file only its user can read, never from Git.
     for flag in ("datasource", "remoteWrite", "remoteRead"):
@@ -2604,10 +2709,12 @@ def charts_and_collectors():
     assert starts and all(order.index("Copy the alert rules") < order.index(n) for n in starts), starts
     assert "Install Docker, Compose and the firewall" in order[:order.index("Copy the alert rules")]
     assert "vmalert" in vm_defaults["observability_images"]
+    observability_gate(services)
     firewall = render_vm("firewall.nft.j2")
     assert "flush ruleset" not in firewall and "policy drop;" in firewall
-    assert 'iifname "eth0" ct state new ip saddr != { 192.168.0.72, 192.168.0.73, 192.168.0.40/29, 192.168.0.39, 192.168.0.30 } drop' in firewall, \
+    assert 'iifname "eth0" ct state new ip saddr != { 192.168.0.72, 192.168.0.73, 192.168.0.40/29, 192.168.0.30 } drop' in firewall, \
         "the published ports are for the edge pair, the k3s servers and the workstation"
+    assert 'iifname "eth0" ct state new ct original ip daddr != 192.168.0.55 drop' in firewall, "nothing addressed to loopback or to a container (#503)"
     # No host posts to Alertmanager (TASK-066, ADR-024 item 5): backup failures come from metrics and the journal.
     assert "9093" not in firewall
     # kube-state-metrics: only the allow-list.
@@ -2772,7 +2879,7 @@ def charts_and_collectors():
     assert "password" not in database and "client_secret" not in grafana["auth.generic_oauth"] and grafana["users"]["allow_sign_up"] == "false"
     assert grafana["server"]["root_url"] == "https://grafana.doku-lab.net/" and grafana["auth.generic_oauth"]["role_attribute_strict"] == "true"
     sources = yaml.safe_load(render_vm("datasources.yml.j2"))["datasources"]
-    assert {d["uid"]: d["url"] for d in sources} == {"prometheus": "http://victoria-metrics:8428", "loki": "http://loki:3100"}
+    assert {d["uid"]: d["url"] for d in sources} == {"prometheus": "http://victoria-metrics:8428", "loki": "http://gate:3100"}
     assert services["grafana"]["env_file"] == "grafana.env" and "./dashboards:/var/lib/grafana/dashboards/homelab:ro" in services["grafana"]["volumes"]
     apps = yaml.safe_load((ROOT / "ansible/vars/postgresql-apps.yml").read_text())["postgresql_apps"]
     assert {"name": "grafana"} in apps

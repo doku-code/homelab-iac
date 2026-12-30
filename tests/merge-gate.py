@@ -4987,7 +4987,7 @@ def check_tool_verification(tmp: Path):
     worker_branch(lead, env, "task/tools-bump", lock | {"feature-bump.txt": "x\n"})
     rc, out = integrate(lead, env, "task/tools-bump")
     assert rc != 0 and "registry.opentofu.org/bpg/proxmox 0.113.0 (stacks/x/.terraform.lock.hcl) is not in the gate's provider mirror" in out, out
-    assert "make agent-worker-configure" in out and "mirror does not serve; nothing was run" in out, out
+    assert "make agent-compute-configure" in out and "mirror does not serve; nothing was run" in out, out
     assert (marks / "order").read_text() == "" and git(lead, env, "rev-parse", "main") == sha
     drop_worktrees(lead, env)
     drop_runs(tmp)

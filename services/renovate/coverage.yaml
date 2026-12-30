@@ -417,6 +417,12 @@ components:
   pin: 'loki: docker\.io/grafana/loki:(?P<version>\S+)'
   dep: docker.io/grafana/loki
   constraint: applied by `make observability-configure`; merging moves nothing
+- component: Observability VM (Traefik, the filter in front of Loki, Alertmanager and vmalert)
+  runs: VM observability (Compose)
+  file: ansible/roles/observability/defaults/main.yml
+  pin: 'gate: docker\.io/library/traefik:(?P<version>\S+)'
+  dep: docker.io/library/traefik
+  constraint: applied by `make observability-configure`; merging moves nothing
 - component: Observability VM (Grafana)
   runs: VM observability (Compose)
   file: ansible/roles/observability/defaults/main.yml
@@ -484,14 +490,6 @@ components:
   file: ansible/roles/deploy_runner/defaults/main.yml
   pin: '^opentofu_version: "(?P<version>[^"]+)"$'
   dep: opentofu/opentofu
-- component: OpenTofu and SOPS (operator workstation)
-  runs: mgmt-control-01
-  file: ansible/playbooks/configure-mgmt-control.yml
-  pin: 'opentofu_version: "(?P<version>[^"]+)"'
-  class: missing coverage
-  reason: >-
-    playbook vars (also `sops_version`), outside the annotated files. Not closed: the annotated manager reads roles'
-    defaults and vars; moving these two into a vars file is a change to the workstation's playbook, left to its owner
 - component: OpenTofu (orchestration VM)
   runs: agent-compute-01
   file: ansible/roles/agent_compute/defaults/main.yml
@@ -513,8 +511,7 @@ components:
   pin: 'agent_compute_system_tools:\n\s+node: "(?P<version>[^"]+)"'
   class: missing coverage
   reason: >-
-    exact releases in a mise catalog inside an Ansible variable, a form no manager reads. Not closed: the catalog follows
-    mgmt-control-01's (tests/agent-compute.py compares them) until that host is retired
+    exact releases in a mise catalog inside an Ansible variable, a form no manager reads
 - component: Playwright MCP server and its Chromium (orchestration VM)
   runs: agent-compute-01
   file: ansible/roles/agent_compute/files/playwright-mcp/package.json
@@ -675,7 +672,7 @@ components:
   file: terraform/stacks/ci-disposable/versions.tf
   pin: 'source  = "bpg/proxmox"\n\s+version = "(?P<version>[^"]+)"'
   dep: proxmox
-  covers: [terraform/stacks/home-assistant/versions.tf, terraform/stacks/pve-management-control/versions.tf, terraform/stacks/pve-media/versions.tf, terraform/stacks/pve-media-storage/versions.tf]
+  covers: [terraform/stacks/home-assistant/versions.tf, terraform/stacks/pve-media/versions.tf, terraform/stacks/pve-media-storage/versions.tf]
   constraint: >-
     one pull request for every root (group "bpg/proxmox provider"); a plan of each root before apply (operator
     approval for a replace)
@@ -840,15 +837,6 @@ components:
   file: gitops/stage-a/bootstrap/gotk-components.yaml
   pin: 'Flux Version: (?P<version>\S+)'
   dep: fluxcd/flux2
-# --- deleted guests ----------------------------------------------------------------------------------------------
-- component: Legacy Compose file (monitoring VM 208)
-  runs: a guest that is gone
-  file: services/monitoring/compose.yml
-  pin: 'image: prom/prometheus:(?P<version>[^@\s]+)'
-  dep: [prom/prometheus, grafana/grafana, quay.io/prometheus/node-exporter, prompve/prometheus-pve-exporter, prom/alertmanager,
-        prom/graphite-exporter]
-  class: intentionally pinned
-  reason: nothing deploys them (docs/architecture/data-services.md); no update proposed until they are retired
 
 # Argo CD applications that deploy no version of their own: their manifests route to or configure something above.
 applications_without_versions:

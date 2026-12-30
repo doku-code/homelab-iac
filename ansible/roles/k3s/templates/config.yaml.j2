@@ -26,6 +26,18 @@ disable-kube-proxy: true
 # etcd's own metrics on every address of the node (port 2381), for the scrape of fsync and commit latency.
 etcd-expose-metrics: true
 {% endif %}
+{% if k3s_etcd_s3 | bool %}
+# Each scheduled etcd snapshot also goes to Garage (#723); the local copies stay as they are.
+etcd-s3: true
+etcd-s3-endpoint: "{{ k3s_etcd_s3_endpoint }}"
+etcd-s3-bucket: "{{ k3s_etcd_s3_bucket }}"
+etcd-s3-folder: "{{ k3s_etcd_s3_folder }}"
+etcd-s3-region: "{{ k3s_etcd_s3_region }}"
+etcd-s3-bucket-lookup-type: "{{ k3s_etcd_s3_bucket_lookup }}"
+etcd-s3-retention: {{ k3s_etcd_s3_retention | int }}
+etcd-s3-access-key: "{{ k3s_etcd_s3_access_key }}"
+etcd-s3-secret-key: "{{ k3s_etcd_s3_secret_key }}"
+{% endif %}
 {% if k3s_oidc_issuer %}
 kube-apiserver-arg:
   - "oidc-issuer-url={{ k3s_oidc_issuer }}"

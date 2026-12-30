@@ -20,7 +20,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from proxmox_read import ProxmoxReader  # noqa: E402 - the scripts' shared Proxmox client (GET only)
 
-# Minimum privileges for terraform/stacks/pve-management-control, from the PVE API schema
+# Minimum privileges for an OpenTofu root that creates a VM, from the PVE API schema
 # (apidoc permissions for qemu create/config/start, download-url, agent and task status).
 VM_PRIVS = ["VM.Allocate", "VM.Audit", "VM.Config.CDROM", "VM.Config.CPU", "VM.Config.Cloudinit",
             "VM.Config.Disk", "VM.Config.HWType", "VM.Config.Memory", "VM.Config.Network",

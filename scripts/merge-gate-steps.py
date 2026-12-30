@@ -357,7 +357,7 @@ PROVIDER_HOSTS = ("registry.opentofu.org", "registry.terraform.io")
 PROVIDER_PLATFORM = "linux_amd64"
 PROVIDERS_DIR = "providers"
 PROVIDERS_CONFIG = "providers.tfrc"
-PROVIDERS_APPLY = "make agent-worker-configure"
+PROVIDERS_APPLY = "make agent-compute-configure"
 _LOCK_NAME = ".terraform.lock.hcl"
 # A lock file is a few kB (31 of them hold one provider each); anything larger is refused unread.
 LOCK_MAX_BYTES = 1 << 20

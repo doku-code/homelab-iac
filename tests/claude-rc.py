@@ -7,10 +7,14 @@ Checks:
 - the project file: the repository's homelab.env and the example parse; every malformed key or value is refused
   (bypassPermissions included);
 - the command: `claude remote-control` with the file's spawn mode, capacity (not in session mode), permission mode and
-  name, and nothing that sends or replays a turn (no prompt, --continue, --session-id, -p); entered in the directory,
-  without any ANTHROPIC_* variable or cloud-provider switch;
+  name, and nothing that sends or replays a turn (no prompt, --continue, -p); entered in the directory, without any
+  ANTHROPIC_* variable or cloud-provider switch;
+- the recovery (#1065): the recorded conversation comes back by its own way (a server's session, a terminal), three
+  times at most, then a new one with the old record kept; an outage, a sign-out and quick restarts of a conversation that
+  works do not count; another session in the checkout never becomes the record, `adopt` does; the readiness says
+  process, sign-in and connection apart, for enabled units only;
 - one lead per directory: a running session of the account in the directory (any kind, a trailing slash or a link
-  hides nothing) or the tmux session `lead` in it refuses (exit 3, no restart); a finished session, a dead server's
+  hides nothing) is waited for; a finished session, a dead server's
   row, another directory or another directory's tmux session does not; unreadable sessions exit 1; an invalid file or
   claude missing exit 2;
 - the failure report: the series and labels pushed, 1 on failure, 0 before each exec;
@@ -24,6 +28,7 @@ Not covered: Claude Code and systemd themselves (the validation runbook in docs/
 from __future__ import annotations
 
 import io
+import json
 import os
 import re
 import shutil
@@ -75,7 +80,7 @@ class Fake:
     def __init__(self, rows=(), tmux=None, tmux_display=0, systemctl=None, error=None, no_tmux=False):
         self.rows, self.tmux, self.tmux_display, self.error, self.no_tmux = list(rows), tmux, tmux_display, error, no_tmux
         self.systemctl = systemctl or {}
-        self.calls, self.execs, self.sleeps, self.on_sleep = [], [], [], None
+        self.calls, self.execs, self.sleeps, self.on_sleep, self.live = [], [], [], None, None
 
     def lead(self):
         if self.error:
@@ -102,7 +107,7 @@ class Fake:
         self.execs.append((file, argv, env, os.getcwd()))
 
 
-def run_project(fake, project="homelab", gone=lambda pid: False):
+def run_project(fake, project="homelab", gone=lambda pid: False, online=lambda: True, account=lambda run: True):
     """cmd_run with a clock that the stand-in sleep advances: no real wait; fake.on_sleep runs after each sleep."""
     out = io.StringIO()
     here = os.getcwd()
@@ -114,7 +119,8 @@ def run_project(fake, project="homelab", gone=lambda pid: False):
         if fake.on_sleep:
             fake.on_sleep()
     try:
-        code = rc.cmd_run(project, fake, fake.run, out, fake.execvpe, gone, sleep=sleep, clock=lambda: now[0])
+        code = rc.cmd_run(project, fake, fake.run, out, fake.execvpe, gone, sleep=sleep, clock=lambda: now[0],
+                          live=lambda *a, **k: fake.live, online=online, account=account)
     finally:
         os.chdir(here)
     return code, out.getvalue()
@@ -124,7 +130,7 @@ def test_project_file():
     homelab = (SERVICE / "homelab.env").read_text().replace("@REPOSITORY@", str(PROJECT_DIR))
     settings = rc.parse(homelab)
     assert settings == {"directory": PROJECT_DIR.resolve(), "spawn": "same-dir", "capacity": 1, "mode": "auto",
-                        "name": "Homelab - Orchestrator"}, settings
+                        "name": "Homelab - Orchestrator", "memory": None, "cpus": None}, settings
     # #697 review 2 N3: a directory other accounts may write into is refused: world-writable, or group-writable by a
     # group with another member; group-writable by the owner's own private group (umask 002) is accepted.
     with tempfile.TemporaryDirectory() as tmp:
@@ -154,7 +160,8 @@ def test_project_file():
     example = (SERVICE / "example.env.example").read_text()
     with tempfile.TemporaryDirectory() as tmp:
         assert rc.parse(re.sub(r"^RC_DIRECTORY=.*$", f"RC_DIRECTORY={tmp}", example, flags=re.M)) == {
-            "directory": Path(tmp).resolve(), "spawn": "same-dir", "capacity": 1, "mode": "auto", "name": "RC validation"}
+            "directory": Path(tmp).resolve(), "spawn": "same-dir", "capacity": 1, "mode": "auto", "name": "RC validation",
+        "memory": None, "cpus": None}
         # #697 review MAJOR 2: a directory of another account, directly or through a link, is refused. Another account:
         # root's /usr, or, when this test runs as root (the CI container, #798), a directory handed to nobody.
         if os.getuid() == 0:
@@ -217,7 +224,7 @@ def test_command_and_environment():
             os.environ.pop(k)
     assert "starting in" in out, out
     ((file, argv, env, cwd),) = fake.execs
-    assert file == "claude" and argv == ["claude", "remote-control", "--spawn", "same-dir", "--capacity", "1",
+    assert file == rc.claude_binary() and argv == [file, "remote-control", "--spawn", "same-dir", "--capacity", "1",
                                          "--permission-mode", "auto", "--name", "Homelab - Orchestrator"], argv
     assert cwd == str(PROJECT_DIR.resolve()), cwd
     assert not any(k.startswith("ANTHROPIC_") for k in env) and "CLAUDE_CODE_USE_BEDROCK" not in env and env["PATH"] == os.environ["PATH"]
@@ -225,7 +232,7 @@ def test_command_and_environment():
     assert PUSHED == [(f'homelab_remote_control_failed{{project="homelab",instance="{rc.instance()}"}} 0\n',
                        os.environ["JOB_METRICS_URL"])], PUSHED
     session = rc.argv({**rc.load("homelab"), "spawn": "session"})
-    assert session == ["claude", "remote-control", "--spawn", "session", "--permission-mode", "auto", "--name",
+    assert session == [rc.claude_binary(), "remote-control", "--spawn", "session", "--permission-mode", "auto", "--name",
                        "Homelab - Orchestrator"], "no capacity in session mode"
     # claude not on the login shell's PATH: exit 2, not retried
     def missing(*_):
@@ -295,16 +302,9 @@ def test_one_lead_per_directory():
     assert "local_state.Lock(" in source and not re.search(r"fcntl\.flock\(|os\.replace\(|tempfile\.mkstemp\(", source)
     lock = rc.lock_path(PROJECT_DIR.resolve())
     assert lock.parent == HOME / ".config/claude-rc/locks" and lock.parent.stat().st_mode & 0o777 == 0o700
-    # The tmux path in this directory, or a tmux session `lead` whose directory cannot be read: refused.
-    for fake in (Fake(tmux=here), Fake(tmux=str(link)), Fake(tmux=here, tmux_display=1)):
-        code, out = run_project(fake)
-        assert code == rc.REFUSED and "tmux session lead" in out and "not retried" in out and not fake.execs, out
-        assert not fake.sleeps, "the tmux path is not waited for"
+    # tmux is not asked: what counts is a running conversation, and a terminal without one holds nothing (#1065)
     fake = Fake(tmux=here)
-    run_project(fake)
-    assert fake.calls[0] == ["tmux", "has-session", "-t", "=lead"], "an exact name, never a prefix"
-    for fake in (Fake(tmux="/home/ubuntu/repos/another"), Fake(no_tmux=True)):
-        assert run_project(fake)[0] != rc.REFUSED and len(fake.execs) == 1
+    assert run_project(fake)[0] != rc.BUSY and len(fake.execs) == 1 and not [c for c in fake.calls if c[0] == "tmux"]
     fake = Fake(error="claude agents did not end within 120 s")
     code, out = run_project(fake)
     assert code == rc.UNREADABLE and "could not be read" in out and not fake.execs, out
@@ -317,6 +317,207 @@ def test_one_lead_per_directory():
     source = (ROOT / "scripts/claude_rc.py").read_text()
     assert "dp.same_dir" in source and "sessions.lead()" in source and "def same_dir" not in source and '"agents"' not in source
     assert rc.dp.same_dir is dp.same_dir
+
+
+def session_file(home, pid, **values):
+    path = home / ".claude/sessions" / f"{pid}.json"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps({"pid": pid, "cwd": str(PROJECT_DIR), "kind": "interactive", "startedAt": 1, "status": "idle", **values}))
+    return path
+
+
+ONE, TWO = "11111111-1111-4111-8111-111111111111", "22222222-2222-4222-8222-222222222222"
+SERVED = ["/x/claude", "--print", "--sdk-url", "https://api.anthropic.com/v1/code/sessions/cse_01SERVED0000001"]
+
+
+def test_live_conversation():
+    home, here = Path(tempfile.mkdtemp()), PROJECT_DIR.resolve()
+    lines = {11: ["claude", "--resume"], 12: SERVED, 13: ["vim"], 14: ["claude"], 15: ["claude"]}
+    look = lambda **kw: rc.live_conversation(here, home, gone=lambda p: p == 14, cmdline=lines.get, **kw)  # noqa: E731
+    assert look() is None
+    session_file(home, 13, sessionId=ONE)                       # a reused pid: not Claude Code
+    session_file(home, 14, sessionId=ONE)                       # its process is gone
+    session_file(home, 15, sessionId=ONE, cwd="/elsewhere")     # another directory
+    (home / ".claude/sessions/16.json").write_text("{")         # half written
+    session_file(home, 15, sessionId=ONE, kind="sdk")
+    assert look() is None
+    session_file(home, 11, sessionId=ONE, bridgeSessionId="session_01BYHAND00000001", startedAt=5)
+    assert look() == {"pid": 11, "status": "idle", "via": "terminal", "session": "session_01BYHAND00000001", "conversation": ONE}
+    session_file(home, 12, sessionId=TWO, startedAt=9)
+    assert look()["conversation"] == ONE, "a second, later session does not take the place"
+    assert look(prefer=TWO) == {"pid": 12, "status": "idle", "via": "server", "session": "session_01SERVED0000001", "conversation": TWO}
+    for bad in (None, {}, {"via": "server", "session": "session_x; rm"}, {"via": "terminal", "conversation": "--help"}, {"via": "x"}):
+        assert rc.valid(bad) is None, bad
+
+
+SERVER = {"via": "server", "session": "session_01SERVED0000001", "conversation": TWO}
+HAND = {"via": "terminal", "session": "session_01BYHAND00000001", "conversation": ONE}
+
+
+def started(**kw):
+    """The command of the next start, and what it said."""
+    fake = Fake()
+    out = run_project(fake, **kw)[1]
+    return (fake.execs[0][1] if fake.execs else None), out, fake
+
+
+def test_recovery():
+    clear_projects()
+    write_project("homelab")
+    rc.write_state("homelab", {"record": SERVER})
+    for n in range(rc.RECOVERY_TRIES):
+        argv, out, _ = started()
+        assert argv[1:] == ["remote-control", "--session-id", SERVER["session"], "--permission-mode", "auto", "--name",
+                            "Homelab - Orchestrator"] and "the recorded conversation (server)" in out, (argv, out)
+    # the server's session does not come back: the same conversation in a terminal; that neither: a new one, the old kept
+    for n in range(rc.RECOVERY_TRIES):
+        argv, out, fake = started()
+        assert argv[:2] == ["bash", "-c"] and argv[2].startswith("set -o pipefail; umask 077; script -qefc "), argv
+        assert f"--resume {TWO} --remote-control " in argv[2] and "| tail -c 8000 > " in argv[2], "never in the journal"
+    env = fake.execs[0][2]
+    assert all(env[k] == v for k, v in rc.NO_QUESTION.items()) and env["TERM"], "nobody is there to answer a question"
+    folder = HOME / ".claude/projects" / re.sub(r"[^A-Za-z0-9]", "-", str(PROJECT_DIR.resolve()))
+    folder.mkdir(parents=True, exist_ok=True)
+    (folder / "bridge-pointer.json").write_text(json.dumps({"sessionId": SERVER["session"]}))
+    for n in range(2):  # and the pointer, which still names the old one, does not bring it back
+        argv, out, _ = started()
+        assert "--spawn" in argv and "a new conversation" in out, (argv, out)
+    state = rc.read_state("homelab")
+    assert [r["conversation"] for r in state["lost"]] == [TWO] and "record" not in state and state["lost_at"] > 0
+    # no state yet: the server's own pointer; a pointer or a state file that is not understood: a new conversation
+    clear_projects()
+    write_project("homelab")
+    (folder / "bridge-pointer.json").write_text(json.dumps({"sessionId": "session_01POINTER000001"}))
+    assert started()[0][2:4] == ["--session-id", "session_01POINTER000001"]
+    (folder / "bridge-pointer.json").write_text(json.dumps({"sessionId": "--dangerous"}))
+    rc.state_path("homelab").write_text("[")
+    assert "--spawn" in started()[0]
+    (folder / "bridge-pointer.json").unlink()
+
+
+def test_terminal_command():
+    """The real shell line with a stand-in claude: its exit code comes through, its last screen is kept, private."""
+    if not shutil.which("script"):
+        print("claude-rc: script not found: the terminal command SKIPPED")
+        return
+    with tempfile.TemporaryDirectory() as tmp:
+        claude, last = Path(tmp) / "claude", Path(tmp) / "last screen"
+        claude.write_text('#!/bin/sh\n[ -t 0 ] && [ -t 1 ] && echo "terminal: $*"\nexit 7\n')
+        claude.chmod(0o755)
+        saved, rc.claude_binary = rc.claude_binary, lambda: str(claude)
+        try:
+            command = rc.argv({**rc.parse(text_of(GOOD)), "name": "A (b) c"}, HAND, last)
+        finally:
+            rc.claude_binary = saved
+        ended = subprocess.run(command, stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=30)
+        assert ended.returncode == 7 and ended.stdout == "", ended
+        assert f"terminal: --resume {ONE} --remote-control A (b) c --permission-mode auto" in last.read_text()
+        assert last.stat().st_mode & 0o077 == 0
+
+
+def test_outages_do_not_count():
+    clear_projects()
+    write_project("homelab")
+    rc.write_state("homelab", {"record": HAND})
+    for kw, why in (({"online": lambda: False}, "does not answer"), ({"account": lambda run: False}, "signed out")):
+        for n in range(rc.RECOVERY_TRIES + 2):
+            argv, out, fake = started(**kw)
+            assert argv is None and why in out and sum(fake.sleeps) == rc.WAIT_LIMIT, out
+    assert rc.read_state("homelab") == {"record": HAND}, "nothing counted, nothing set aside"
+    answers = iter([False, False, True])  # the network comes back while the start waits
+    argv, _, fake = started(online=lambda: next(answers))
+    assert ONE in argv[2] and len(fake.sleeps) == 2
+    # a conversation that works again is not one that failed to come back, however often it is restarted
+    for n in range(rc.RECOVERY_TRIES * 2):
+        assert ONE in started()[0][2]
+        rc.cmd_check(["homelab"], answer(OK, LINE), io.StringIO(), live=lambda d, prefer=None: {"pid": 21, "status": "idle", **HAND})
+    assert "lost" not in rc.read_state("homelab")
+    # held by a conversation that Remote Control reaches: waited for, not reported as failed
+    fake = Fake([{"kind": "interactive", "cwd": str(PROJECT_DIR), "pid": 41}])
+    fake.live = {"pid": 41, **HAND}
+    PUSHED.clear()
+    assert run_project(fake)[0] == rc.BUSY and not PUSHED
+
+
+OK, LINE = '{"loggedIn": true, "authMethod": "claude.ai"}', 'x users:(("claude",pid=21,fd=1))'
+
+
+def answer(auth, sockets, enabled="enabled"):
+    def run(argv, **kw):
+        text = auth if "auth" in argv else enabled + "\n" if argv[0] == "systemctl" else sockets
+        return subprocess.CompletedProcess(argv, 0, text, "")
+    return run
+
+
+def test_check():
+    clear_projects()
+    write_project("homelab")
+    found = {"pid": 21, "status": "idle", **HAND}
+    cases = [(found, OK, LINE, "111", 0), (None, OK, LINE, "010", 1), (found, '{"loggedIn": false}', LINE, "101", 1),
+             (found, '{"loggedIn": true, "authMethod": "api_key"}', LINE, "101", 1), (found, "not json", LINE, "101", 1),
+             (found, OK, 'users:(("claude",pid=210,fd=1))', "110", 1)]
+    for live, auth, sockets, bits, code in cases:
+        PUSHED.clear()
+        assert rc.cmd_check(["homelab"], answer(auth, sockets), io.StringIO(), live=lambda d, prefer=None: live) == code, bits
+        ((text, _),) = PUSHED
+        assert "".join(re.findall(r'homelab_remote_control_ready\{[^}]*\} ([01])', text)) == bits, (bits, text)
+        assert re.search(r"conversation_lost\{[^}]*\} 0\n", text)
+        assert ("homelab_remote_control_failed" in text) == (code == 0), "a usable conversation ends an old failure"
+    assert rc.read_state("homelab")["record"] == HAND
+    # not enabled (stopped on purpose, or only installed): nothing is said about it
+    PUSHED.clear()
+    assert rc.cmd_check(["homelab"], answer(OK, LINE, "disabled"), io.StringIO(), live=lambda d, prefer=None: None) == 0
+    assert [x for x, _ in PUSHED] == [f'homelab_remote_control_enabled{{project="homelab",instance="{rc.instance()}"}} 0\n']
+    # another conversation, or one without Remote Control (it may wait at a question): not ready
+    for live in ({"pid": 21, "status": "idle", **SERVER}, {**found, "session": None}):
+        PUSHED.clear()
+        assert rc.cmd_check(["homelab"], answer(OK, LINE), io.StringIO(), live=lambda d, prefer=None: live) == 1
+        assert 'check="connected"} 0' in PUSHED[0][0] and "control_failed" not in PUSHED[0][0]
+    rc.write_state("homelab", {"lost": ["x"], "lost_at": __import__("time").time() - 60})
+    rc.cmd_check(["homelab"], answer(OK, LINE), io.StringIO(), live=lambda d, prefer=None: found)
+    assert re.search(r"conversation_lost\{[^}]*\} 1\n", PUSHED[-1][0])
+
+
+def test_record_is_not_taken_over():
+    clear_projects()
+    write_project("homelab")
+    rc.write_state("homelab", {"record": SERVER})
+    other = {"pid": 21, "status": "idle", **HAND}
+    out = io.StringIO()
+    rc.cmd_check(["homelab"], answer(OK, LINE), out, live=lambda d, prefer=None: other)
+    assert rc.read_state("homelab")["record"] == SERVER and "not the recorded conversation" in out.getvalue()
+    # the same conversation, now by hand: its way back changes
+    same = {"pid": 21, "status": "idle", **SERVER, "via": "terminal"}
+    rc.cmd_check(["homelab"], answer(OK, LINE), io.StringIO(), live=lambda d, prefer=None: same)
+    assert rc.read_state("homelab")["record"] == {**SERVER, "via": "terminal"}
+    # /clear: a new id in the same Remote Control session is the same conversation, and the new id is what comes back
+    cleared = {"pid": 21, "status": "idle", **SERVER, "conversation": ONE}
+    rc.cmd_check(["homelab"], answer(OK, LINE), io.StringIO(), live=lambda d, prefer=None: cleared)
+    assert rc.read_state("homelab")["record"] == {**SERVER, "conversation": ONE}
+    rc.write_state("homelab", {"record": SERVER})
+    # the operator says so: the other one is the record, the former is kept; and back again, out of `lost`
+    assert rc.cmd_adopt("homelab", io.StringIO(), live=lambda d: other) == 0
+    state = rc.read_state("homelab")
+    assert state["record"] == HAND and [x["conversation"] for x in state["lost"]] == [TWO]
+    rc.cmd_adopt("homelab", io.StringIO(), live=lambda d: {"pid": 21, **SERVER})
+    state = rc.read_state("homelab")
+    assert state["record"] == SERVER and [x["conversation"] for x in state["lost"]] == [ONE] and state["lost_at"] == 0
+    assert SERVER["session"] in started()[0]
+    assert rc.cmd_adopt("homelab", io.StringIO(), live=lambda d: None) == rc.UNREADABLE
+
+
+def test_limits():
+    clear_projects()
+    write_project("homelab", {**GOOD, "RC_MEMORY_MAX": "5200M", "RC_CPUS": "0-4"})
+    assert rc.limits(rc.load("homelab")).splitlines()[1:] == ["[Service]", "MemoryMax=5200M", "MemorySwapMax=2G", "CPUAffinity=0-4"]
+    write_project("homelab")
+    assert rc.limits(rc.load("homelab")).splitlines()[1:] == ["[Service]"]
+    for key, value in (("RC_MEMORY_MAX", "lots"), ("RC_MEMORY_MAX", "0G"), ("RC_CPUS", "0-4; x")):
+        try:
+            rc.parse(text_of({**GOOD, key: value}))
+        except rc.ProjectFileError:
+            continue
+        raise AssertionError((key, value))
 
 
 def test_report():
@@ -408,15 +609,21 @@ def test_units():
     text = unit_text()
     body = text.split("[Unit]", 1)[1]
     directive = lambda key: re.findall(rf"^{key}=(.*)$", body, re.M)  # noqa: E731
-    assert directive("Restart") == ["on-failure"] and directive("RestartSec") == ["10"]
+    assert directive("Restart") == ["always"] and directive("RestartSec") == ["10"]
     assert directive("RestartSteps") == ["4"] and directive("RestartMaxDelaySec") == ["160"], "stepped backoff"
     assert directive("RestartMode") == ["direct"], "OnFailure= once, when systemd gives up"
     assert directive("StartLimitIntervalSec") == ["600"] and directive("StartLimitBurst") == ["5"]
-    assert directive("RestartPreventExitStatus") == [f"{rc.CONFIG_ERROR} {rc.REFUSED}"], "an invalid file or a refusal is not retried"
+    assert directive("RestartPreventExitStatus") == [str(rc.CONFIG_ERROR)], "an invalid file is not retried"
+    assert directive("OOMPolicy") == ["continue"], "#1065: a command killed for its memory does not end the conversation"
+    assert 2 * rc.RECOVERY_TRIES < int(directive("StartLimitBurst")[0]), "a new conversation comes before systemd gives up"
     assert directive("OnFailure") == ["claude-rc-failed@%i.service"] and directive("KillMode") == ["control-group"]
     assert directive("TimeoutStopSec") == ["10min"], "#697 review MINOR 1: a command stopping on SIGTERM gets minutes"
     assert directive("Type") == ["exec"] and directive("StandardInput") == ["null"] and directive("WantedBy") == ["default.target"]
-    assert "lead-session.service" in directive("After")[0].split() and not directive("Requires") and "lead-session" not in " ".join(directive("Wants"))
+    assert not directive("After") and not directive("Requires") and directive("Wants") == ["claude-rc-check.timer"]
+    assert directive("Slice") == ["claude-rc.slice"] and "MemoryMax=80%" in unit_text("claude-rc.slice")
+    check, timer = unit_text("claude-rc-check.service"), unit_text("claude-rc-check.timer")
+    assert "claude_rc.py check\n" in check and "SuccessExitStatus=1" in check and "[Install]" not in check
+    assert "OnUnitActiveSec=1min" in timer and "WantedBy=timers.target" in timer
     assert set(directive("UnsetEnvironment")[0].split()) >= {"ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN", "ANTHROPIC_BASE_URL"}
     (start,) = directive("ExecStart")
     assert start == "/bin/bash -lc 'exec \"$$@\"' claude-rc @REPOSITORY@/.venv/bin/python @REPOSITORY@/scripts/claude_rc.py run %i", start
@@ -529,7 +736,8 @@ def test_make_install():
         env_file = config / "homelab.env"
         assert f"RC_DIRECTORY={TREE}\n" in env_file.read_text() and stat.S_IMODE(env_file.stat().st_mode) == 0o600
         assert config.stat().st_mode & 0o777 == 0o700, "access bits only: a setgid bit inherited from the temporary directory is not access"
-        for name in ("claude-rc@.service", "claude-rc-failed@.service"):
+        assert (units / "claude-rc@homelab.service.d/limits.conf").read_text().splitlines()[1] == "[Service]"
+        for name in ("claude-rc@.service", "claude-rc-failed@.service", "claude-rc-check.service", "claude-rc-check.timer", "claude-rc.slice"):
             written = (units / name).read_text()
             assert written == unit_text(name).replace("@REPOSITORY@", str(TREE)) and "@" + "REPOSITORY@" not in written
             assert stat.S_IMODE((units / name).stat().st_mode) == 0o644, name

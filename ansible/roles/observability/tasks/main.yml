@@ -67,6 +67,36 @@
     - "{{ observability_data }}"
     - "{{ observability_data }}/victoria-metrics"
 
+# The key of VictoriaMetrics' administrative calls (#503). It exists on this host only; an administrator uses it from
+# here (docs/guides/alerts.md, "vm_delete"). Made once, whole or not at all: an empty key would mean no protection.
+- name: Make the key of the metrics database's administrative calls
+  ansible.builtin.shell:
+    cmd: |
+      set -euo pipefail
+      umask 077
+      new="$(mktemp "{{ observability_directory }}/.victoria-metrics-admin.XXXXXX")"
+      trap 'rm -f "$new"' EXIT
+      head -c 32 /dev/urandom | od -An -v -tx1 | tr -d ' \n' > "$new"
+      grep -Eqx '[0-9a-f]{64}' "$new"
+      chmod 0400 "$new"
+      mv "$new" "{{ observability_directory }}/victoria-metrics-admin.key"
+    executable: /bin/bash
+    creates: "{{ observability_directory }}/victoria-metrics-admin.key"
+  notify: Restart VictoriaMetrics
+
+- name: Refuse a key that is not whole
+  ansible.builtin.command:
+    cmd: grep -Eqx '[0-9a-f]{64}' "{{ observability_directory }}/victoria-metrics-admin.key"
+  changed_when: false
+
+- name: Keep that key readable by root alone
+  ansible.builtin.file:
+    path: "{{ observability_directory }}/victoria-metrics-admin.key"
+    owner: root
+    group: root
+    mode: "0400"
+  when: not ansible_check_mode
+
 # Each image runs as its own unprivileged user: Alertmanager as 65534, Loki as 10001.
 - name: Create the data directories of Alertmanager and Loki
   ansible.builtin.file:
@@ -147,6 +177,16 @@
     group: root
     mode: "0644"
   notify: Restart Loki
+
+- name: Write the filter in front of Loki, Alertmanager and vmalert
+  ansible.builtin.template:
+    src: "{{ item }}.j2"
+    dest: "{{ observability_directory }}/{{ item }}"
+    owner: root
+    group: root
+    mode: "0644"
+  loop: [gate.yml, gate-routes.yml]
+  notify: Restart the gate
 
 - name: Write Grafana's settings
   ansible.builtin.template:
@@ -347,7 +387,7 @@
 - name: Restart what a changed file belongs to
   ansible.builtin.meta: flush_handlers
 
-- name: Wait until the five services answer
+- name: Wait until the services answer, three of them through the gate
   ansible.builtin.uri:
     url: "http://127.0.0.1:{{ item.port }}{{ item.path }}"
   register: observability_health
@@ -362,6 +402,27 @@
     - {port: 3000, path: /api/health}
   loop_control:
     label: "{{ item.port }}"
+
+# /flags only shows settings: a harmless call that answers 401 when the key is in force.
+- name: Check that the metrics database refuses an administrative call without its key
+  ansible.builtin.uri:
+    url: http://127.0.0.1:8428/flags
+    status_code: 401
+
+# Reads and calls that change nothing even where they are allowed; 404 is the gate's answer (#503).
+- name: Check that the gate refuses the administrative calls
+  ansible.builtin.uri:
+    url: "http://127.0.0.1:{{ item }}"
+    status_code: 404
+  loop:
+    - 3100/config
+    - 3100/loki/api/v1/delete
+    - 9093/debug/pprof/cmdline
+    - 8880/flags
+    - 3100/ready/../config
+    - 3100//config
+    - 3100/config/
+    - 3100/ready/%2e%2e/config
 
 # The rack display: the kiosk's service account and token, and the playlist (work package #467).
 - name: Reconcile the rack display's service account, token and playlist

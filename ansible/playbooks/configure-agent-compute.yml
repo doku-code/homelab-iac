@@ -1,6 +1,6 @@
 ---
 # agent-compute-01 (work package #595, docs/guides/agent-compute.md): the headless orchestration VM on pve-compute that
-# replaces mgmt-control-01. Run through `make agent-compute-configure`, which derives the inventory from the OpenTofu
+# replaced mgmt-control-01. Run through `make agent-compute-configure`, which derives the inventory from the OpenTofu
 # outputs of terraform/stacks/agent-compute. No secret: every sign-in is the operator's at the keyboard, every piece of
 # state is moved by the migration runbook, by hand, never by this play.
 #   agent_compute   packages, SSH (keys only), firewall, swap, pinned tools, the lead's mise tools, the layout

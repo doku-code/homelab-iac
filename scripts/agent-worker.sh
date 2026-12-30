@@ -240,7 +240,7 @@ in_slice=(sudo -n systemd-run --quiet --scope --expand-environment=no --slice="$
 need_slice() {  # the slice must be installed: refuse otherwise (one line, naming the role)
   local state
   state=$(systemctl show -p LoadState --value -- "$SLICE" 2>/dev/null || true)
-  [[ $state == loaded ]] || die "the workers' slice $SLICE is not installed (LoadState '${state:-unknown}'): apply the agent_worker role (make agent-worker-configure); no worker command runs outside the budget"
+  [[ $state == loaded ]] || die "the workers' slice $SLICE is not installed (LoadState '${state:-unknown}'): apply the agent_worker role (make agent-compute-configure); no worker command runs outside the budget"
 }
 # fd 9 (the launch lock) is never passed on: a worker process that kept it would hold the lock.
 as_worker() { "${in_slice[@]}" sudo -n -u "$WORKER" -H bash -lc "$1" 9>&-; }
@@ -794,7 +794,7 @@ case "$cmd" in
     # the worker made (the work area is the group's to write), and never through a link.
     if [[ -n $org ]]; then
       parent=$ROOT/$org
-      [[ -d $parent && ! -L $parent ]] || die "$parent does not exist: the organization directories are the agent_worker role's (make agent-worker-configure)"
+      [[ -d $parent && ! -L $parent ]] || die "$parent does not exist: the organization directories are the agent_worker role's (make agent-compute-configure)"
       # The lead's, writable by nobody else (review 1 of #643: a worker that can create entries there could plant a
       # .git that hides the clones from configs and probe).
       read -r owner mode < <(stat -c '%U %a' -- "$parent")
@@ -1099,7 +1099,7 @@ case "$cmd" in
     done
     # The lead's checkout, wherever it is (this script's own repository): a path that does not exist would pass for
     # the wrong reason, so the probe first checks that the lead itself sees it.
-    for p in .local terraform/stacks/pve-management-control/terraform.tfstate; do
+    for p in .local terraform/stacks/agent-compute/terraform.tfstate; do
       if [ -e "$REPO/$p" ]; then deny "read the lead's checkout: $p" "cat '$REPO/$p' || ls '$REPO/$p'"
       else echo "FAIL the lead's checkout has no $p at $REPO: the isolation check would prove nothing"; fails=$((fails + 1)); fi
     done
