@@ -5,7 +5,7 @@ terraform/stacks/pve-media-storage/media-storage.json is the single source: the 
 definition reads it, and this script prints the commands root runs on the nodes. It runs nothing itself.
 
   pve-media-storage.py command   the `pvesm add` command (run once, as root, on one node: the definition is cluster-wide)
-  pve-media-storage.py verify    the read-only checks to run as root on each of the five nodes
+  pve-media-storage.py verify    the read-only checks to run as root on each of the four nodes
 """
 
 import json
@@ -39,7 +39,7 @@ def check(d):
     if d.get("path") != f"/mnt/pve/{d.get('id')}":
         problems.append("path /mnt/pve/<id> (the Proxmox default)")
     if set(d.get("nodes") or []) != set(NODES) or len(d.get("nodes") or []) != len(NODES):
-        problems.append("nodes: exactly the five doku-lab nodes")
+        problems.append("nodes: exactly the four doku-lab nodes")
     content = set(d.get("content") or [])
     if not content or not content <= ALLOWED_CONTENT:
         problems.append("content among iso, vztmpl, import only (no guest disks, backups or snippets on media)")

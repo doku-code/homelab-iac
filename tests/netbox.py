@@ -1554,6 +1554,29 @@ def device_out_of_cluster():
     kept = FakeNetBox()
     sync.reconcile(before, MACHINES, taken(), kept, True, facts(), parked=())
     assert not [op for op in sync.reconcile(keyless, MACHINES, taken(), kept, False, facts(), parked=()).operations if "cluster" in op]
+    # Dropping `facts` (a host that is off reports nothing) leaves what NetBox already holds: the serial, the ports, their
+    # hardware addresses and the inventory items stay, and the plan touches none of them (review of #1115).
+    read = dict(facts(), **{"pve-infra": copy.deepcopy(facts()["pve-core"])})
+    held = FakeNetBox()
+    sync.reconcile(before, MACHINES, taken(), held, True, read, parked=())
+    device = held.get("dcim/devices", name="pve-infra")
+    assert device["serial"] == SERIAL
+    ports = {i["id"] for i in held.objects["dcim/interfaces"] if i.get("device") == device["id"]}
+
+    def holding():
+        mine = lambda o: o.get("device") == device["id"] or o.get("assigned_object_id") in ports or o.get("id") == device["id"]
+        return {path: sorted(repr(sorted(o.items())) for o in held.objects.get(path, []) if mine(o))
+                for path in ("dcim/interfaces", "dcim/inventory-items", "dcim/mac-addresses")}
+
+    hold = holding()
+    assert hold["dcim/interfaces"] and hold["dcim/inventory-items"] and hold["dcim/mac-addresses"], hold
+    plan = sync.reconcile(seed, MACHINES, taken(), held, False, facts(), parked=())
+    touching = [op for op in plan.operations if "pve-infra" in op]
+    assert touching == [f"update  device pve-infra: cluster: {cluster} -> None, status: 'active' -> 'offline'"], touching
+    assert not [op for op in plan.operations if op.startswith("delete")], plan.operations
+    sync.reconcile(seed, MACHINES, taken(), held, True, facts(), parked=())
+    assert holding() == hold, "ports, hardware addresses and inventory items unchanged"
+    assert held.get("dcim/devices", name="pve-infra")["serial"] == SERIAL
 
 
 def main():

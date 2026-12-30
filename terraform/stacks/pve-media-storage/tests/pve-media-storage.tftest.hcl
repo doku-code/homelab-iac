@@ -17,7 +17,7 @@ run "definition_is_media_storage_json" {
       proxmox_storage_nfs.media.content == toset(["iso", "vztmpl", "import"]) &&
       proxmox_storage_nfs.media.nodes == toset(["pve-management", "pve-core", "pve-lab", "pve-compute"])
     )
-    error_message = "media: 192.168.0.13:/mnt/backup-pool/media, NFS 4.2 hard, iso/vztmpl/import, all five nodes."
+    error_message = "media: 192.168.0.13:/mnt/backup-pool/media, NFS 4.2 hard, iso/vztmpl/import, all four nodes."
   }
 }
 
