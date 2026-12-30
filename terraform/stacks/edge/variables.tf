@@ -94,12 +94,12 @@ variable "containers" {
     error_message = "Need >= 1 core, 256 MiB and a 4 GiB disk per container."
   }
   validation {
-    condition     = alltrue([for c in values(var.containers) : (c.disk_datastore != "lab-vms" || c.node == "pve-compute") && (c.disk_datastore != "core-vms" || c.node == "pve-core")])
-    error_message = "lab-vms exists on pve-compute only, core-vms on pve-core only."
+    condition     = alltrue([for c in values(var.containers) : (c.disk_datastore != "lab-vms" || c.node == "pve-compute") && (c.disk_datastore != "core-vms" || c.node == "pve-core") && (c.disk_datastore != "mgmt-vms" || c.node == "pve-management")])
+    error_message = "lab-vms exists on pve-compute only, core-vms on pve-core only, mgmt-vms on pve-management only."
   }
   validation {
-    condition     = alltrue([for c in values(var.containers) : (c.node != "pve-compute" || c.disk_datastore == "lab-vms") && (c.node != "pve-core" || c.disk_datastore == "core-vms")])
-    error_message = "A container on pve-compute names disk_datastore = \"lab-vms\", one on pve-core \"core-vms\": their guests are there, and a wrong value replaces the container."
+    condition     = alltrue([for c in values(var.containers) : (c.node != "pve-compute" || c.disk_datastore == "lab-vms") && (c.node != "pve-core" || c.disk_datastore == "core-vms") && (c.node != "pve-management" || c.disk_datastore == "mgmt-vms")])
+    error_message = "A container on pve-compute names disk_datastore = \"lab-vms\", one on pve-core \"core-vms\", one on pve-management \"mgmt-vms\": their guests are there, and a wrong value replaces the container."
   }
 }
 
@@ -112,5 +112,15 @@ variable "template" {
   validation {
     condition     = can(regex("^http://download\\.proxmox\\.com/images/system/debian-13-standard_[0-9.]+-[0-9]+_amd64\\.tar\\.zst$", var.template.url)) && can(regex("^[0-9a-f]{128}$", var.template.sha512))
     error_message = "Use a debian-13-standard amd64 template of download.proxmox.com and its 128-hex SHA512."
+  }
+}
+
+variable "adopt" {
+  description = "Containers to import at the node and VMID var.containers gives (a container moved by hand, #1101); set only by make edge-plan EDGE_ADOPT=..., empty otherwise."
+  type        = set(string)
+  default     = []
+  validation {
+    condition     = alltrue([for name in var.adopt : contains(keys(var.containers), name)])
+    error_message = "Only a container of var.containers can be adopted."
   }
 }

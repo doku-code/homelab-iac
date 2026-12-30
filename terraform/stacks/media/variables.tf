@@ -107,3 +107,13 @@ variable "template" {
     error_message = "Use a debian-13-standard amd64 template of download.proxmox.com and its 128-hex SHA512."
   }
 }
+
+variable "adopt" {
+  description = "Containers to import at var.node and the VMID var.containers gives (containers moved by hand, #1101); set only by make media-plan MEDIA_ADOPT=..., empty otherwise."
+  type        = set(string)
+  default     = []
+  validation {
+    condition     = alltrue([for name in var.adopt : contains(keys(var.containers), name)])
+    error_message = "Only a container of var.containers can be adopted."
+  }
+}

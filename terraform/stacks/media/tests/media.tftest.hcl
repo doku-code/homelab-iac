@@ -101,3 +101,13 @@ run "rejects_a_node_local_template_source" {
   }
   expect_failures = [var.media_datastore]
 }
+
+# #1101: only a declared container can be adopted. The import itself cannot run under `tofu test`
+# (OpenTofu: "Importing is not supported in testing context"); its form is checked by validate, its result by the plan.
+run "rejects_adopting_an_undeclared_container" {
+  command = plan
+  variables {
+    adopt = ["qbittorrent"]
+  }
+  expect_failures = [var.adopt]
+}

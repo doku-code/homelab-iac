@@ -901,7 +901,8 @@ def allocation():
         (line,) = re.findall(rf"^\t\$\(call NETBOX_ALLOCATION,{re.escape(root['root'])},\$\((\w+)_PLAN\)\)$", make, re.M)
         recipe = make[make.rindex("\n\n", 0, make.index(f"$(call NETBOX_ALLOCATION,{root['root']},")):]
         # A root may pass variables to its plan (the validation guest's memory figures): they stand before -out.
-        saved_plan = re.search(rf"plan -input=false (?:-var \S+ )*-out=\$\({line}_PLAN\)", recipe)
+        # The container roots add their adoption options through CONTAINER_PLAN_OPTIONS (#1101).
+        saved_plan = re.search(rf"plan -input=false(?: -var \S+)*(?:\$\(call CONTAINER_PLAN_OPTIONS,{line}\))? -out=\$\({line}_PLAN\)", recipe)
         assert saved_plan, f"{root['root']}: the recipe saves no plan"
         assert saved_plan.start() < recipe.index("NETBOX_ALLOCATION") < recipe.index("shasum -a 256")
     macro = re.search(r"^define NETBOX_ALLOCATION\n(.*?)^endef", make, re.M | re.S).group(1)

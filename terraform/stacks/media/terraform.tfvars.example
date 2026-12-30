@@ -1,6 +1,7 @@
 # Copy to terraform.tfvars (git-ignored). Parked since 2026-12-30 (#1101): the six containers moved, stopped, from
 # pve-infra to pve-core's guest pool core-vms, onboot 0, before pve-infra left the cluster (#1100). They use no memory
-# while stopped; parked, node, disk_datastore are the defaults and say so here.
+# while stopped; parked, node, disk_datastore are the defaults and say so here. Until their state entries are adopted
+# at pve-core (guides/proxmox-hosts.md, "A container moved by hand"), make media-plan refuses the creates it shows.
 proxmox_endpoint = "https://192.168.0.10:8006/"
 
 node           = "pve-core"

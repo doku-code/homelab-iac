@@ -142,3 +142,35 @@ run "module_renders_the_former_resource" {
     error_message = "The module call must render every argument the former inline edge container set (no plan change on the move)."
   }
 }
+
+# #1101 review: pve-management's guests are on mgmt-vms, which exists there only.
+run "pve_management_needs_its_guest_pool" {
+  command = plan
+  variables {
+    containers = {
+      infra-edge-01 = { node = "pve-compute", vm_id = 372, ipv4 = "192.168.0.72/24", cores = 2, memory = 512, swap = 256, disk_gb = 4, disk_datastore = "lab-vms" }
+      infra-edge-02 = { node = "pve-management", vm_id = 373, ipv4 = "192.168.0.73/24", cores = 2, memory = 512, swap = 256, disk_gb = 4 }
+    }
+  }
+  expect_failures = [var.containers]
+}
+
+run "mgmt_vms_only_on_pve_management" {
+  command = plan
+  variables {
+    containers = {
+      infra-edge-01 = { node = "pve-lab", vm_id = 372, ipv4 = "192.168.0.72/24", cores = 2, memory = 512, swap = 256, disk_gb = 4, disk_datastore = "mgmt-vms" }
+    }
+  }
+  expect_failures = [var.containers]
+}
+
+# #1101: only a declared container can be adopted. The import itself cannot run under `tofu test`
+# (OpenTofu: "Importing is not supported in testing context"); its form is checked by validate, its result by the plan.
+run "rejects_adopting_an_undeclared_container" {
+  command = plan
+  variables {
+    adopt = ["infra-edge-09"]
+  }
+  expect_failures = [var.adopt]
+}

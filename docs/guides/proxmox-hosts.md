@@ -59,10 +59,50 @@ Details and sources: [bpg/proxmox 0.112.0 reference](../reference/external/bpg-p
 
 Moving a guest by hand between nodes names the target storage: `qm migrate <vmid> pve-compute --online
 --with-local-disks --targetstorage lab-vms`, `--targetstorage core-vms` towards `pve-core`; then change the
-guest's node and `disk_datastore` in the root's private `terraform.tfvars` and plan.
+guest's node and `disk_datastore` in the root's private `terraform.tfvars` and plan. A container's state needs more:
+[a container moved by hand](#a-container-moved-by-hand).
 
 The OpenTofu token needs a role on the storage it writes to (`/storage/local-lvm`, `/storage/lab-vms`; on
 `/storage/core-vms` once a root applies a change to a guest on `pve-core`).
+
+## A container moved by hand
+
+A VM moved with `qm migrate` stays in its root's state: the provider follows it to its new node, and the plan after the
+node change in the private `terraform.tfvars` shows no change of the guest (#594). **A container does not.** After
+`pct migrate` the provider asks the node its state names, finds nothing there and reports
+`module.edge["infra-edge-01"].proxmox_virtual_environment_container.this has been deleted`; the plan then shows **1 to
+add**: a second container with the same VMID and address (read live by the lead on 2026-12-30, #1101). The edge and
+media plans refuse such a create as they refuse a delete (`scripts/tofu-plan-policy.py --forbid-create`); a refused
+plan file is removed, so nothing can be applied. Only a root that starts from an empty state (`<ROOT>_NEW_STATE=yes`
+without a state file) or a container named on purpose (`<ROOT>_CREATE="<name>"`) may plan a create.
+
+The repair is the root's state, never the container: two plans, each read by the lead and applied by its SHA256. It
+is a state operation: it runs only once the operator has approved it on its decision work package. Before the first
+step, copy the root's `terraform.tfstate` to `.local/` (the apply also keeps `terraform.tfstate.backup`).
+
+1. **Record that the old entry is gone** (a refresh-only plan changes nothing on Proxmox):
+   `make edge-plan EDGE_ALLOCATION_REVIEWED=yes EDGE_REFRESH_ONLY=yes MGMT_INPUT_SOURCE=…`. Expected: under "Objects
+   have changed outside of OpenTofu" one line `module.edge["infra-edge-01"].proxmox_virtual_environment_container.this
+   has been deleted`, and "This is a refresh-only plan, so OpenTofu will not take any actions to undo these". Any other
+   object reported deleted: stop. Then `make edge-apply EDGE_APPLY_APPROVED=yes EDGE_PLAN_SHA256=<printed> MGMT_INPUT_SOURCE=…`.
+2. **Adopt the running container at its node**:
+   `make edge-plan EDGE_ALLOCATION_REVIEWED=yes EDGE_ADOPT=infra-edge-01 MGMT_INPUT_SOURCE=…` imports it with the id
+   `pve-compute/372` (node and VMID from `terraform.tfvars`; the root's `import` block, empty otherwise). Expected:
+   `module.edge["infra-edge-01"].proxmox_virtual_environment_container.this will be imported`, the two
+   `proxmox_download_file.template` instances "will no longer be managed", and `Plan: 1 to import, 0 to add, 0 to
+   destroy`. An attribute updated in place is read before applying (the module ignores the template, `started` and
+   the initial user); a create, a replacement or a delete is refused by the policy. Then `make edge-apply …` with the
+   printed SHA256.
+3. **Prove it**: `make edge-plan EDGE_ALLOCATION_REVIEWED=yes MGMT_INPUT_SOURCE=…` shows `No changes.`
+
+The media stack (#1101) is the same with its six containers on `pve-core`: step 1 with `MEDIA_REFRESH_ONLY=yes`
+(six "has been deleted", nothing else), step 2 with `MEDIA_ADOPT="jellyfin seerr radarr sonarr prowlarr flaresolverr"`
+(ids `pve-core/381` to `pve-core/386`; expected `Plan: 6 to import, 0 to add, 0 to destroy`, the template "will no
+longer be managed", `start_on_boot` false as live; the mounts and the device are ignored by the module), step 3 `No
+changes.` Both options in one plan are refused, and so is a refresh without a state. Why two plans: an `import` block is
+active only while OpenTofu does not track the address, and before step 1 the state still tracks the stale entry
+([OpenTofu: import](https://opentofu.org/docs/language/import/)). `tofu test` cannot run an import (OpenTofu refuses it
+in the testing context): the plans above are its evidence.
 
 ## Monitoring of the disks
 
