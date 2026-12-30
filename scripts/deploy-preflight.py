@@ -13,14 +13,17 @@ Default (deploying main):
   2. HEAD is the tip of local main and equals refs/remotes/origin/main;
   3. .local/merge-gate/<HEAD>.ok (beside the Git common directory, as .githooks/pre-push finds it) exists and its
      tree= is HEAD's tree;
-  4. the most recent integration in .local/merge-gate/worktrees.tsv (format: scripts/lead-worktrees.sh) ended
-     `integrated`;
-  5. each DEPLOY_EXPECT word resolves to an ancestor of HEAD, or is the ref= or source= of HEAD's stamp.
+  4. no integration holds .local/merge-gate/.integrate.lock (read from the kernel's list, never by taking it), and
+     the most recent integration in .local/merge-gate/worktrees.tsv (format: scripts/lead-worktrees.sh) ended
+     `integrated` (a run that died before it was recorded leaves no line: only DEPLOY_EXPECT sees it);
+  5. each DEPLOY_EXPECT word resolves to an ancestor of HEAD or, when it does not resolve, is the ref= or source= of
+     HEAD's stamp.
 A pinned revision (DEPLOY_REVISION=<at least 12 hex digits>, HEAD exactly that commit, point 1 holds): gated and in
 origin/main (points 2 and 4 are not asked), or else only with DEPLOY_REVIEWED_IN=<work package>, never gated.
 
 Anything it cannot establish is a refusal; nothing turns it off. It guards against mistakes, not against the lead.
-Every decision appends one line to .local/deploy/preflight.log beside the stamps' .local.
+Every decision appends one line to .local/deploy/preflight.log beside the stamps' .local (a refusal before that is
+known: the checkout's own .local/deploy); a sub-make's pass by the marker is no new decision and is not logged.
 """
 from __future__ import annotations
 
@@ -33,7 +36,8 @@ import time
 from pathlib import Path
 
 GIT_TIMEOUT = 30
-MAX_READ = 4 << 20  # the record and a stamp: far below this
+MAX_READ = 4 << 20  # a stamp: far below this
+MAX_LINE = 8192  # a record line: lead-worktrees.sh writes them below 3800 bytes
 REVISION = re.compile(r"[0-9a-fA-F]{12,40}")
 WORK_PACKAGE = re.compile(r"[1-9][0-9]{0,6}")
 TOKEN = re.compile(r"[A-Za-z0-9][A-Za-z0-9._/+-]{0,199}")
@@ -69,7 +73,7 @@ def git_env() -> dict:
 
 def git(repo: Path, *args: str, ok=(0,)) -> subprocess.CompletedProcess:
     try:
-        done = subprocess.run(["git", "-C", str(repo), *args], capture_output=True, env=git_env(), timeout=GIT_TIMEOUT,
+        done = subprocess.run(["git", "-C", str(repo), "-c", "core.fsmonitor=false", *args], capture_output=True, env=git_env(), timeout=GIT_TIMEOUT,
                               stdin=subprocess.DEVNULL)
     except FileNotFoundError:
         raise Refused("git is not on PATH: nothing can be established") from None
@@ -137,6 +141,15 @@ def check_clean(repo: Path, notes: list[str]) -> None:
             continue
         else:
             raise Refused(f"git status gave an entry it does not know ({clean_text(entry[:40])}): nothing established")
+    hidden = []  # assume-unchanged (a lowercase tag) or skip-worktree (S): invisible to git status
+    for line in git(repo, "ls-files", "-v", "-z").stdout.split(b"\0"):
+        if line and (line[:1].islower() or line[:1] == b"S"):
+            hidden.append(line[2:].decode("utf-8", "replace"))
+    if hidden:
+        raise Refused(f"{len(hidden)} tracked file(s) marked assume-unchanged or skip-worktree "
+                      f"({', '.join(map(clean_text, hidden[:5]))}{', …' if len(hidden) > 5 else ''}): git status does "
+                      "not show what they hold; git update-index --no-assume-unchanged --no-skip-worktree <file>",
+                      "tracked files marked assume-unchanged or skip-worktree")
     if changed:
         raise Refused(f"{len(changed)} tracked file(s) modified or staged ({', '.join(map(clean_text, changed[:5]))}"
                       f"{', …' if len(changed) > 5 else ''}): a deployment runs from a clean checkout; commit them "
@@ -172,7 +185,61 @@ def read_stamp(stamps: Path, head: str, tree: str) -> tuple[dict | None, str]:
     return {k: v[0] for k, v in fields.items()}, ""
 
 
-# 4. The record of integrations
+# 4. The integration lock and the record of integrations
+def lock_lines(proc: Path = Path("/proc")) -> list[str]:
+    """The kernel's list of held locks; without /proc/locks (a sandbox that shows processes only), the same lines from
+    the open files of the processes this account can read (the lead's integration is its own). Unreadable: refused."""
+    try:
+        return (proc / "locks").read_text().splitlines()
+    except FileNotFoundError:
+        pass
+    except OSError as error:
+        raise Refused(f"the kernel's list of locks cannot be read ({error.strerror}): whether an integration is "
+                      "running cannot be established") from None
+    try:
+        (proc / "self/fdinfo").stat()
+        lines = []
+        for info in proc.glob("[0-9]*/fdinfo/*"):
+            try:
+                lines += [l.removeprefix("lock:") for l in info.read_text().splitlines() if l.startswith("lock:")]
+            except OSError:  # another account's, or closed meanwhile
+                continue
+        return lines
+    except OSError:
+        raise Refused("neither /proc/locks nor this process's own fdinfo can be read: whether an integration is "
+                      "running cannot be established") from None
+
+
+def flock_holder(path: Path, proc: Path = Path("/proc")) -> int | None:
+    """The process holding a flock on `path`, read from the kernel's list, never by taking the lock: a look never
+    makes a starting integration fail."""
+    try:
+        info = os.lstat(path)
+    except FileNotFoundError:
+        return None
+    except OSError as error:
+        raise Refused(f"the integration lock {path} cannot be examined ({error.strerror})") from None
+    want = (os.major(info.st_dev), os.minor(info.st_dev), info.st_ino)
+    for line in lock_lines(proc):
+        fields = line.split()
+        if len(fields) < 6 or fields[1] != "FLOCK":  # "->" marks a waiter, not a holder
+            continue
+        try:
+            major, minor, inode = fields[5].split(":")
+            if (int(major, 16), int(minor, 16), int(inode)) == want:
+                return int(fields[4])
+        except ValueError:
+            continue
+    return None
+
+
+def check_lock(lock: Path) -> None:
+    holder = flock_holder(lock)
+    if holder is not None:
+        raise Refused(f"an integration is running: process {holder} holds {lock}; main does not hold its candidate "
+                      "yet. Wait for lead-integrate.sh's result line, then deploy")
+
+
 def process_alive(pid: str, since: int) -> bool | None:
     """Is the recorded process still the one that wrote the line? None when it cannot be told."""
     if not pid.isdigit():
@@ -192,17 +259,45 @@ def process_alive(pid: str, since: int) -> bool | None:
     return started <= since + 5  # a process started after the line is another one with a reused pid
 
 
+def record_lines(records: Path):
+    """The record's lines, read one at a time (no cap on the file); a line longer than MAX_LINE, or the last one
+    without its newline, is given as b"" (malformed)."""
+    if records.is_symlink():
+        raise Refused(f"the record of integrations {records} is a symbolic link: it is not read")
+    try:
+        handle = open(records, "rb")
+    except OSError as error:
+        raise Refused(f"the record of integrations {records} cannot be read ({error.strerror})") from None
+    with handle:
+        while True:
+            try:
+                line = handle.readline(MAX_LINE + 1)
+            except OSError as error:
+                raise Refused(f"the record of integrations {records} cannot be read ({error.strerror})") from None
+            if not line:
+                return
+            if not line.endswith(b"\n"):
+                while len(line) > MAX_LINE and not line.endswith(b"\n"):  # the rest of an overlong line
+                    line = handle.readline(MAX_LINE + 1)
+                    if not line:
+                        break
+                yield b""
+                continue
+            yield line[:-1]
+
+
 def check_integration(records: Path) -> str:
     """The latest integration's ref, when it ended integrated; anything else is a refusal."""
     if not os.path.lexists(records):
         raise Refused(f"no record of integrations ({records}): the outcome of the latest integration cannot be "
                       "established; " + FIX_INTEGRATION)
-    lines = read_small(records, "the record of integrations").split("\n")
-    if lines and lines[-1] == "":
-        lines.pop()
     rows: list[list[str] | None] = []
-    for line in lines:
-        f = line.split("\t")
+    for raw in record_lines(records):
+        try:
+            f = raw.decode("utf-8", "strict").split("\t")
+        except UnicodeDecodeError:  # a malformed line like any other: superseded when an integration follows it
+            rows.append(None)
+            continue
         rows.append(f if len(f) == 9 and f[0].isdigit() and f[1].startswith("/") else None)
     latest = max((i for i, f in enumerate(rows) if f and f[2] == "running" and f[3] == "candidate"), default=None)
     if latest is None:
@@ -248,14 +343,15 @@ def check_expect(repo: Path, head: str, stamp: dict | None, words: list[str]) ->
         commit = commit_of(repo, word)
         if commit and is_ancestor(repo, commit, head):
             continue
-        if stamp:
+        if commit is None and stamp:  # only a name this clone no longer resolves (a branch deleted after its merge)
             ref, source = stamp.get("ref", ""), stamp.get("source", "")
             names = {ref, ref.removeprefix("refs/heads/")} - {""}
             if word in names or word.removeprefix("refs/heads/") in names:
                 continue
             if re.fullmatch(r"[0-9a-fA-F]{7,40}", word) and source.lower().startswith(word.lower()):
                 continue
-        why = "does not resolve" if commit is None else f"resolves to {commit[:12]}, which HEAD does not contain"
+        why = ("does not resolve" if commit is None else f"resolves to {commit[:12]}, which HEAD does not contain "
+               "(a ref of that name moved on after it was integrated, for instance)")
         raise Refused(f"DEPLOY_EXPECT {word} {why}, and it is not the ref or source of HEAD's stamp: {head[:12]} is "
                       "not the revision that holds it; check out the integrated main, or correct DEPLOY_EXPECT",
                       f"a DEPLOY_EXPECT word is not in {head[:12]}")
@@ -332,6 +428,7 @@ def decide(a, info: dict, notes: list[str]) -> str:
                           "pushed (git fetch, then git merge --ff-only origin/main), or pin it with DEPLOY_REVISION")
         if not stamp:
             raise Refused(f"{invalid}: main passed no merge gate here; integrate it with scripts/lead-integrate.sh")
+        check_lock(stamps / ".integrate.lock")
         check_integration(stamps / "worktrees.tsv")
     check_expect(top, head, stamp, a.expect.split())
     info["stamp"] = stamp
@@ -355,6 +452,13 @@ def record(log: Path | None, info: dict, goals: str, outcome: str) -> bool:
     except OSError as error:
         print(f"deploy-preflight: NOTE {log} could not be written ({error})", file=sys.stderr)
         return False
+
+
+def fallback_log(argv: list[str]) -> Path | None:
+    """Before the stamps' .local is known (not a checkout, no git, a wrong call): the checkout's own .local/deploy."""
+    repo = next((a.split("=", 1)[1] for a in argv if a.startswith("--repo=")), "")
+    local = Path(repo) / ".local" if repo.startswith("/") else None
+    return local / "deploy" / "preflight.log" if local and local.is_dir() and not local.is_symlink() else None
 
 
 def main(argv: list[str]) -> int:
@@ -390,7 +494,7 @@ def main(argv: list[str]) -> int:
         for note in notes:
             print(f"deploy-preflight: NOTE {note}", file=sys.stderr)
         print(f"deploy-preflight: REFUSED: {refusal.message}", file=sys.stderr)
-        record(info.get("log"), info, goals, f"refused: {refusal.log}")
+        record(info.get("log") or fallback_log(argv), info, goals, f"refused: {refusal.log}")
         print("REFUSED")
         return 1
     for note in notes:
@@ -402,7 +506,9 @@ def main(argv: list[str]) -> int:
     stamp = info.get("stamp")
     gated = (f"gated {stamp.get('date', '?')}, merged {clean_text(stamp.get('ref', '?'))}" if stamp
              else "NOT gated")
-    print(f"deploy-preflight: ok {head[:12]} ({info['mode']}; {gated})", file=sys.stderr)
+    unseen = ("; an integration that died before it was recorded is seen only by DEPLOY_EXPECT"
+              if info["mode"] == "main" and info.get("expect", "-") == "-" else "")
+    print(f"deploy-preflight: ok {head[:12]} ({info['mode']}; {gated}){unseen}", file=sys.stderr)
     print(f"PASS {head} {' '.join(makes[0]) if makes else ''}".rstrip())
     return 0
 

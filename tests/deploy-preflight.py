@@ -12,6 +12,8 @@ checks again, which is the safe side).
 """
 from __future__ import annotations
 
+import fcntl
+import importlib.util
 import os
 import shutil
 import subprocess
@@ -31,6 +33,9 @@ ENV = {k: v for k, v in os.environ.items() if not k.startswith(("GIT_", "MAKE", 
 ENV.update(GIT_AUTHOR_NAME="t", GIT_AUTHOR_EMAIL="t@example.invalid", GIT_COMMITTER_NAME="t",
            GIT_COMMITTER_EMAIL="t@example.invalid", GIT_CONFIG_NOSYSTEM="1", HOME=str(TMP), LC_ALL="C")
 SLEEPERS: list[subprocess.Popen] = []
+_spec = importlib.util.spec_from_file_location("deploy_preflight", SCRIPT)
+preflight = importlib.util.module_from_spec(_spec)
+_spec.loader.exec_module(preflight)  # its functions, for the cases a test cannot make with a real /proc
 
 
 class Repo:
@@ -143,9 +148,11 @@ def sleeper() -> subprocess.Popen:
 def test_default_main():
     r = Repo()
     sha = r.head()
-    err = allowed(r.run(), sha, f"ok {sha[:12]} (main; gated 2026-12-30T10:00:00Z, merged wp/1-first)")
+    err = allowed(r.run(), sha, f"ok {sha[:12]} (main; gated 2026-12-30T10:00:00Z, merged wp/1-first); an integration "
+                  "that died before it was recorded is seen only by DEPLOY_EXPECT")
     assert err.count("\n") == 1, err  # one line
-    (line,) = r.log()
+    assert "seen only by DEPLOY_EXPECT" not in r.run(expect=r.first[:12]).stderr
+    line = r.log()[0]  # the first decision; the second (with DEPLOY_EXPECT) follows it
     fields = line.split("\t")
     assert fields[1:] == ["goals=observability-configure", f"commit={sha}", "mode=main", "expect=-", "allowed"], fields
 
@@ -174,6 +181,25 @@ def test_rule1_clean_checkout():
     assert "shots/" in err and "notes.txt" in err, err
     r.write("docs/guide.md", "changed\n")  # the note does not hide a refusal
     refused(r.run(), "modified or staged")
+    r.git("checkout", "--", "docs/guide.md")
+    # a file git status does not show: assume-unchanged or skip-worktree, changed or not
+    for flag in ("--assume-unchanged", "--skip-worktree"):
+        r.git("update-index", flag, "docs/guide.md")
+        refused(r.run(), "1 tracked file(s) marked assume-unchanged or skip-worktree (docs/guide.md)")
+        r.write("docs/guide.md", "hidden change\n")
+        assert "guide.md" not in r.git("status", "--porcelain"), "git status shows nothing"
+        refused(r.run(), "marked assume-unchanged or skip-worktree")
+        r.git("update-index", flag.replace("--", "--no-"), "docs/guide.md")
+        r.git("checkout", "--", "docs/guide.md")
+    allowed(r.run(), sha)
+    # a configured fsmonitor hook is never asked (it could report nothing changed): core.fsmonitor=false
+    canary = TMP / f"fsmonitor-{time.time_ns()}"
+    hook = r.write(".git/fsmonitor-hook", f"#!/bin/sh\ntouch {canary}\nexit 1\n")
+    hook.chmod(0o755)
+    r.git("config", "core.fsmonitor", str(hook))
+    allowed(r.run(), sha)
+    assert not canary.exists(), "the fsmonitor hook ran"
+    r.git("config", "--unset", "core.fsmonitor")
 
 
 def test_rule2_main_merged_and_pushed():
@@ -281,10 +307,84 @@ def test_rule4_latest_integration():
     real.write_text("")
     records.symlink_to(real)
     refused(r.run(), "is a symbolic link")
+    # undecodable lines are malformed lines: superseded by a later integration, refused after the latest
     records.unlink()
     records.write_bytes(b"\xff\n")
-    refused(r.run(), "is not UTF-8 text")
+    refused(r.run(), "holds no integration")
+    r.integration("wp/16")
+    allowed(r.run(), sha)
+    with open(records, "ab") as handle:
+        handle.write(b"1\t/x\t\xffrunning\tcandidate\t-\t-\t-\t-\t1\n")
+    refused(r.run(), "has a malformed line after the latest integration")
+    r.integration("wp/17")
+    allowed(r.run(), sha)
+    with open(records, "ab") as handle:  # an overlong line, then the end
+        handle.write(b"9" * 20000 + b"\n")
+    refused(r.run(), "has a malformed line after the latest integration")
+    # an overlong line whose tail reads like a result: the whole line is malformed, its tail is no outcome
+    path = r.integration("wp/17b", None, pid=gone.pid)
+    with open(records, "ab") as handle:
+        handle.write(b"1" * 8193 + "\t".join(["1", path, "integrated", "-", "-", "-", sha, "-", "-"]).encode() + b"\n")
+    refused(r.run(), "has a malformed line after the latest integration")
+    # no cap on the file: 6 MiB of old lines, then the latest integration
+    old = "\t".join(["1", "/old", "released", "-", "-", "-", "-", "-", "-"]) + "\n"
+    records.write_text(old * (6 * 1024 * 1024 // len(old)))
+    path = r.integration("wp/18")
+    allowed(r.run(), sha)
+    # the real order after a pass whose release failed: integrated, then release-failed
+    r.record((int(time.time()), path, "release-failed: worktree remove failed", "-", "-", "-", sha, "-", "-"))
+    allowed(r.run(), sha)
     del err
+
+
+def test_rule4_integration_lock():
+    r = Repo()
+    sha = r.head()
+    lock = r.gate / ".integrate.lock"
+    lock.touch()
+    allowed(r.run(), sha)  # the file alone: no integration
+    holder = subprocess.Popen([sys.executable, "-c", "import fcntl, sys, time; f = open(sys.argv[1], 'a'); "
+                               "fcntl.flock(f, fcntl.LOCK_EX); print('held', flush=True); time.sleep(300)", str(lock)],
+                              stdout=subprocess.PIPE, text=True)
+    SLEEPERS.append(holder)
+    assert holder.stdout.readline() == "held\n"
+    refused(r.run(), f"an integration is running: process {holder.pid} holds", "Wait for lead-integrate.sh's result line")
+    fd = os.open(lock, os.O_RDONLY)  # the check only reads: the lock stays free for the integration once it is let go
+    try:
+        holder.kill()
+        holder.wait()
+        allowed(r.run(), sha)
+        fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)  # takes it: nothing of the check holds it
+    finally:
+        os.close(fd)
+    allowed(r.run(revision=sha), sha)  # the pin does not ask point 4
+    # the kernel's list, and the fallback without /proc/locks (the gate's sandbox), with synthetic /proc trees
+    info = os.lstat(lock)
+    key = f"{os.major(info.st_dev):02x}:{os.minor(info.st_dev):02x}:{info.st_ino}"
+    fake = TMP / f"proc-{time.time_ns()}"
+    (fake / "self/fdinfo").mkdir(parents=True)
+    (fake / "locks").write_text(f"1: FLOCK  ADVISORY  WRITE 4242 {key} 0 EOF\n1: -> FLOCK  ADVISORY  WRITE 99 {key} 0 EOF\n")
+    assert preflight.flock_holder(lock, fake) == 4242
+    (fake / "locks").write_text(f"1: -> FLOCK  ADVISORY  WRITE 99 {key} 0 EOF\n")  # a waiter only
+    assert preflight.flock_holder(lock, fake) is None
+    (fake / "locks").write_text(f"1: POSIX  ADVISORY  WRITE 4242 {key} 0 EOF\n2: FLOCK  ADVISORY  WRITE 7 00:00:1 0 EOF\n")
+    assert preflight.flock_holder(lock, fake) is None
+    (fake / "locks").unlink()
+    (fake / "77/fdinfo").mkdir(parents=True)
+    (fake / "77/fdinfo/9").write_text(f"pos:\t0\nflags:\t02\nlock:\t1: FLOCK  ADVISORY  WRITE 77 {key} 0 EOF\n")
+    assert preflight.flock_holder(lock, fake) == 77
+    (fake / "77/fdinfo/9").write_text("pos:\t0\n")
+    assert preflight.flock_holder(lock, fake) is None
+    shutil.rmtree(fake / "self")
+    for case in ("no own fdinfo", "locks unreadable"):
+        if case == "locks unreadable":
+            (fake / "locks").mkdir()
+        try:
+            preflight.flock_holder(lock, fake)
+        except preflight.Refused as refusal:
+            assert "whether an integration is running cannot be established" in refusal.message, refusal.message
+        else:
+            raise AssertionError(f"{case}: no refusal")
 
 
 def test_rule5_expect():
@@ -304,6 +404,14 @@ def test_rule5_expect():
     allowed(r.run(expect="wp/2-feature"), sha)
     allowed(r.run(expect="refs/heads/wp/2-feature"), sha)
     allowed(r.run(expect=feature[:9]), sha)
+    # a name that resolves is judged by its commit alone: wp/2-feature moved on after its integration (#1089 review)
+    r.git("branch", "-q", "wp/2-feature", feature)
+    later = r.commit(message="later on the same branch")
+    r.git("branch", "-q", "-f", "wp/2-feature", later)
+    r.git("reset", "-q", "--hard", sha)
+    refused(r.run(expect="wp/2-feature"), f"resolves to {later[:12]}, which HEAD does not contain")
+    refused(r.run(expect=later[:12]), "which HEAD does not contain")
+    r.git("branch", "-q", "-D", "wp/2-feature")
     r.stamp(sha, ref="wp/2-feature", source="abcdef" * 6 + "abcd")  # a source= this clone does not hold: the stamp alone
     allowed(r.run(expect="ABCDEFabcd"), sha)
     refused(r.run(expect="abcdef0"), "DEPLOY_EXPECT abcdef0 does not resolve")
@@ -378,8 +486,12 @@ def test_fail_safe():
     no_git.mkdir()
     refused(r.run(env={**ENV, "PATH": str(no_git)}), "git is not on PATH")
     plain = TMP / f"plain-{time.time_ns()}"
-    plain.mkdir()
+    (plain / ".local").mkdir(parents=True)
     refused(r.run(where=plain), "git rev-parse failed")
+    logged = (plain / ".local/deploy/preflight.log").read_text()  # before the stamps are found: the checkout's own
+    assert logged.count("\n") == 1 and "refused: git rev-parse failed" in logged, logged
+    refused(r.run(where=plain, extra=["--unknown"]), "called wrongly")
+    assert (plain / ".local/deploy/preflight.log").read_text().count("\n") == 2
     refused(r.run(extra=["--unknown"]), "the preflight was called wrongly")
     assert r.run(env={**ENV, "GIT_DIR": str(plain)}).returncode == 0, "the caller's GIT_* variables are not used"
     # a pass that cannot be recorded is a refusal
@@ -409,9 +521,9 @@ preflight-move-then-inner:
 """
 
 
-def make_repo() -> Repo:
+def make_repo(script: str | None = None) -> Repo:
     files = {"Makefile": (ROOT / "Makefile").read_text() + PROBES,
-             "scripts/deploy-preflight.py": SCRIPT.read_text(),
+             "scripts/deploy-preflight.py": SCRIPT.read_text() if script is None else script,
              "services/windmill/targets.mk": (ROOT / "services/windmill/targets.mk").read_text()}
     return Repo(files)
 
@@ -471,6 +583,59 @@ def test_makefile_hook():
     done, ran = make(r, "preflight-move-then-inner", "X_APPROVED=yes")
     assert done.returncode != 0 and ran == 0, done.stderr
     assert "is not origin/main" in done.stderr and len(r.log()) == before + 3, (done.stderr, r.log()[before:])
+
+
+def refused_by_make(done, ran, *words):
+    assert done.returncode != 0 and ran == 0, (done.returncode, ran, done.stdout, done.stderr)
+    assert "refused before any recipe" in done.stderr, done.stderr
+    for word in words:
+        assert word in done.stderr, (word, done.stderr)
+
+
+def test_makefile_hook_cannot_be_switched_off():
+    """Review 1 of #1089: nothing given to make turns the check off; plans and `make -n` are checked as well."""
+    r = make_repo()
+    r.integration("wp/503-gate", "failed: merge gate")
+    approve = "X_APPROVED=yes"
+    for args in (("-n", approve), ("deploy_preflight_approved=", approve), ("DEPLOY_PREFLIGHT_EXEMPT=X_APPROVED", approve),
+                 ("DEPLOY_PREFLIGHT_EXEMPT=%_APPROVED", approve), ("deploy_preflight_out=PASS", approve),
+                 ("deploy_preflight_q=PASS", approve), ("X_APPROVED=$(Y)", "Y=yes"), ("X_APPROVED=$(if 1,yes)",)):
+        refused_by_make(*make(r, "preflight-probe", *args), "deploy-preflight: REFUSED: the latest integration")
+    done, ran = make(r, "-e", "preflight-probe", approve, env={"deploy_preflight_approved": "", "DEPLOY_PREFLIGHT_EXEMPT": "%"})
+    refused_by_make(done, ran, "deploy-preflight: REFUSED")
+    for curdir in (str(TMP), str(r.work)):  # set from outside: refused, even when it names the checkout itself
+        refused_by_make(*make(r, "preflight-probe", approve, f"CURDIR={curdir}"), "CURDIR was set from outside (command line)")
+    done, ran = make(r, "preflight-probe", f"CURDIR={TMP}")  # without an approval nothing is asked
+    assert done.returncode == 0 and ran == 1, done.stderr
+
+
+def test_makefile_hook_on_bad_output():
+    """Only a first word PASS on standard output passes: no python3, the script missing, a crash, garbled output."""
+    bins = TMP / f"bin-{time.time_ns()}"
+    bins.mkdir()
+    for tool in ("git", "grep", "tr", "sort", "bash", "sh", "cat", "sed"):
+        found = shutil.which(tool)
+        if found:
+            (bins / tool).symlink_to(found)
+    r = make_repo()
+    sha = r.head()
+    allowed_run, ran = make(r, "preflight-probe", "X_APPROVED=yes")
+    assert allowed_run.returncode == 0 and ran == 1, allowed_run.stderr  # the state passes
+    done = reaper.run([shutil.which("make"), "--no-print-directory", "-C", str(r.work), "preflight-probe", "X_APPROVED=yes"],
+                      capture_output=True, text=True, env={**ENV, "PATH": str(bins), "PROBE_OUT": str(TMP / "never")},
+                      timeout=300)
+    refused_by_make(done, 0)
+    assert not (TMP / "never").exists(), "the recipe did not run"
+    del sha
+    scripts = {"missing": None, "crash": "raise RuntimeError('boom')\n", "garbled": "print('garbage PASS')\n",
+               "on stderr": "import sys\nprint('PASS x', file=sys.stderr)\n", "empty": "", "lowercase": "print('pass x')\n"}
+    for case, text in scripts.items():
+        r = make_repo(script=text or "")
+        if text is None:
+            r.git("rm", "-q", "scripts/deploy-preflight.py")
+            r.git("commit", "-q", "-m", "no script")
+            r.publish("wp/19-no-script")
+        refused_by_make(*make(r, "preflight-probe", "X_APPROVED=yes"))
 
 
 def test_makefile_hook_in_a_plain_copy():

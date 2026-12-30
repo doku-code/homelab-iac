@@ -1840,13 +1840,20 @@ refusal stops make (`$(error …)`) with a message that says what to do. It read
 integrations (no network: it works while Forgejo is down; no credential), in a fraction of a second. By default,
 deploying main, all of these hold:
 
-1. no tracked file modified or staged, and no untracked, non-ignored file in a top-level directory Git tracks (an
-   untracked top-level entry Git knows nothing of, like `shots/`, is named in a note);
+1. no tracked file modified or staged, none marked assume-unchanged or skip-worktree (`git status` would not show
+   them; git runs with `core.fsmonitor=false`), and no untracked, non-ignored file in a top-level directory Git tracks
+   (an untracked top-level entry Git knows nothing of, like `shots/`, is named in a note);
 2. HEAD is the tip of local `main` and equals `origin/main` (merged and pushed);
 3. HEAD has its stamp, `.local/merge-gate/<HEAD>.ok` found as the pre-push hook finds it, for HEAD's tree;
-4. the latest integration in `.local/merge-gate/worktrees.tsv` ended `integrated`: one that is running, failed,
-   interrupted or recorded running with its process gone is refused, naming its ref (main does not hold it);
-5. `DEPLOY_EXPECT="<ref or commit> …"`, when given: each is in HEAD, or is the stamp's `ref=` or `source=`. Name the
+4. no integration holds `.local/merge-gate/.integrate.lock` (read from the kernel's list of locks, never by taking
+   the lock, which could make a starting integration fail; unreadable is a refusal), and the latest integration in
+   `.local/merge-gate/worktrees.tsv` ended `integrated`: one that is running, failed, interrupted or recorded running
+   with its process gone is refused, naming its ref (main does not hold it). A run that dies before it records its
+   worktree (an unknown ref, not on main, the trusted-files check, the gate host) leaves no line, so the integration
+   before it still stands: **only `DEPLOY_EXPECT` catches that**, and a pass without it says so;
+5. `DEPLOY_EXPECT="<ref or commit> …"`, when given: each is in HEAD; a word that does not resolve here (a branch deleted
+   after its merge) may instead be the stamp's `ref=` or `source=`. A word that resolves is judged by its commit alone:
+   a branch that got new commits under the same name after it was integrated is refused until main holds them. Name the
    change being deployed, `make observability-configure OBSERVABILITY_CONFIGURE_APPROVED=yes DEPLOY_EXPECT=wp/503-gate`,
    and a main without it is refused even when everything else holds.
 
@@ -1857,14 +1864,31 @@ and 4. Anything else is a reviewed candidate before its merge (#988) and is allo
 `DEPLOY_REVIEWED_IN=<work package>`; the run then says that the revision did not pass the merge gate. `DEPLOY_EXPECT`
 holds in both.
 
-Every decision is a line of `.local/deploy/preflight.log` (time, goals, commit, mode, `DEPLOY_EXPECT`, allowed or the
-reason; no other variable's value); a pass prints `deploy-preflight: ok <commit> (<mode>; gated <date>, merged
-<ref>)`. Whatever it cannot establish (no Git, an unreadable stamp, a malformed record line after the latest
-integration, a detached HEAD without a pin) is a refusal, and no variable turns it off. The approvals that deploy
-nothing are exempt, each with its reason in the Makefile's `DEPLOY_PREFLIGHT_EXEMPT`: so far `LEAD_CLEANUP_APPROVED`,
-which must work after a failed integration. A sub-make of a checked run is not checked again
-(`DEPLOY_PREFLIGHT_CHECKED` holds the commit and the Make process that checked it; it is valid only for that commit and
-inside that process). The tests that run the Makefile's targets with an approval in the lead's main checkout itself go
+**Plans and dry runs are checked too.** `make -n … X_APPROVED=yes` and a plan whose recipe calls the approved target
+(`make dns-configure-plan` runs `$(MAKE) dns-configure DNS_CONFIGURE_APPROVED=yes … --check`) go through the same
+check: a plan of a state that is not the integrated main says so, and the pin is the way to plan one on purpose. There
+is no exemption for plans.
+
+Every decision is a line of `.local/deploy/preflight.log` beside the stamps (time, goals, commit, mode,
+`DEPLOY_EXPECT`, allowed or the reason; no other variable's value); a refusal before the stamps are found (no Git, not
+a checkout, a wrong call) goes to the checkout's own `.local/deploy`. A sub-make's pass by the marker is no new decision
+and is not logged. A pass prints `deploy-preflight: ok <commit> (<mode>; gated <date>, merged <ref>)`. Whatever it
+cannot establish (no Git, an unreadable stamp or lock list, a malformed record line after the latest integration, a
+detached HEAD without a pin) is a refusal, and nothing turns it off: an approval holding a `$` counts as approved, the
+hook's own names are assigned with `override` (a command line or `make -e` cannot replace them), a `CURDIR` given from
+outside is refused, and only a first word `PASS` on the script's standard output passes (no `python3`, a missing or
+crashing script, garbled output: refused). The record is read line by line; an undecodable or overlong line is a
+malformed one. The approvals that deploy nothing are exempt, each with its reason in the Makefile's
+`DEPLOY_PREFLIGHT_EXEMPT`: so far `LEAD_CLEANUP_APPROVED`, which must work after a failed integration. A sub-make of a
+checked run is not checked again (`DEPLOY_PREFLIGHT_CHECKED` holds the commit and the Make process that checked it; it
+is valid only for that commit and inside that process).
+
+**Known limits, accepted** (review 1 of #1089):
+
+- A plain worktree of the lead without `.local/merge-gate` is not checked: it has no state, inventory or store
+  selection, and the existing tests must run there unchanged.
+- Only variables named `*_APPROVED` start the check: `DEPLOY_RUNNER_APPROVE` stays outside. `OPENPROJECT_DISPATCH_APPROVED`
+  and `OPENPROJECT_NOTIFICATIONS_APPROVED` are not exempt: the list stays at one entry. The tests that run the Makefile's targets with an approval in the lead's main checkout itself go
 through the preflight there; in a worktree and in the gate nothing changes. It is a safeguard against mistakes, not
 against the lead, who can still deploy by other means. Tests: `tests/deploy-preflight.py`.
 

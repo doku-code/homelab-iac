@@ -23,25 +23,32 @@ unexport DEPLOY_REVISION DEPLOY_REVIEWED_IN DEPLOY_EXPECT DEPLOY_PREFLIGHT_CHECK
 KNOWN_ARGS := $(shell grep -o '[$$]([A-Z0-9_]*_ARGS)' $(firstword $(MAKEFILE_LIST)) | tr -d '$$()' | sort -u)
 $(foreach v,$(filter %_ARGS,$(.VARIABLES)),$(if $(or $(filter command%,$(origin $(v))),$(and $(filter environment%,$(origin $(v))),$(filter %_ANSIBLE_ARGS %_PLAN_ARGS,$(v)))),$(if $(filter $(v),$(KNOWN_ARGS)),,$(error $(v) is read by no target of this Makefile, so it would be ignored (a dry run that applies). Variables that are read: $(KNOWN_ARGS)))))
 
-# Deployment preflight (#1089, scripts/deploy-preflight.py; guide: engineering-orchestration.md, "Integrating a change"):
-# when a variable named *_APPROVED is yes (command line or environment) and this checkout holds the gate's records
-# (.local/merge-gate: the lead's main checkout), the run stops here, before any recipe, unless HEAD is the integrated,
-# gated and pushed main, or a revision pinned on purpose (DEPLOY_REVISION, DEPLOY_REVIEWED_IN); DEPLOY_EXPECT names
-# what it must contain. Elsewhere (CI, the merge gate, a copy, a plain worktree) nothing happens. No switch turns it
-# off. The variables are passed with $(value) (never expanded by Make) and single-quoted. A sub-make of a checked run
-# is not checked again: DEPLOY_PREFLIGHT_CHECKED holds the commit and the Make process that checked it, valid only
+# Deployment preflight (#1089, scripts/deploy-preflight.py; guide: engineering-orchestration.md, "Deploying after an
+# integration"): when a variable named *_APPROVED is yes, or holds a $ that could make it yes (command line or
+# environment), and this checkout holds the gate's records (.local/merge-gate: the lead's main checkout), the run stops
+# here, before any recipe (plans and `make -n` included), unless HEAD is the integrated, gated and pushed main, or a
+# revision pinned on purpose (DEPLOY_REVISION, DEPLOY_REVIEWED_IN); DEPLOY_EXPECT names what it must contain.
+# Elsewhere (CI, the merge gate, a copy, a plain worktree) nothing happens. No switch turns it off: every name below is
+# assigned with override (a command line or `make -e` cannot replace it), and a CURDIR not set by Make itself is
+# refused. The variables are passed with $(value) (never expanded by Make) and single-quoted. A sub-make of a checked
+# run is not checked again: DEPLOY_PREFLIGHT_CHECKED holds the commit and the Make process that checked it, valid only
 # for that commit and inside that process.
 # Approval variables that deploy nothing, each with its reason (the preflight does not run when only these are yes):
 #   LEAD_CLEANUP_APPROVED  removes the lead's own worktrees, branches and caches; it must work after a failed integration
-DEPLOY_PREFLIGHT_EXEMPT := LEAD_CLEANUP_APPROVED
-deploy_preflight_approved := $(strip $(foreach v,$(filter-out $(DEPLOY_PREFLIGHT_EXEMPT),$(filter %_APPROVED,$(.VARIABLES))),$(if $(filter command% environment%,$(origin $(v))),$(if $(filter yes,$(value $(v))),$(v)))))
+override DEPLOY_PREFLIGHT_EXEMPT := LEAD_CLEANUP_APPROVED
+override deploy_preflight_approved := $(strip $(foreach v,$(filter-out $(DEPLOY_PREFLIGHT_EXEMPT),$(filter %_APPROVED,$(.VARIABLES))),$(if $(filter command% environment%,$(origin $(v))),$(if $(or $(filter yes,$(value $(v))),$(findstring $$,$(value $(v)))),$(v)))))
+ifneq ($(deploy_preflight_approved),)
+ifneq ($(origin CURDIR),file)
+$(error deploy-preflight: CURDIR was set from outside ($(origin CURDIR)), with $(deploy_preflight_approved): refused before any recipe)
+endif
+endif
 ifneq ($(and $(deploy_preflight_approved),$(wildcard $(CURDIR)/.local/merge-gate)),)
-deploy_preflight_q = '$(subst ','\'',$(1))'
-deploy_preflight_out := $(shell python3 -I $(call deploy_preflight_q,$(abspath $(dir $(firstword $(MAKEFILE_LIST))))/scripts/deploy-preflight.py) --repo=$(call deploy_preflight_q,$(CURDIR)) --goals=$(call deploy_preflight_q,$(or $(MAKECMDGOALS),$(.DEFAULT_GOAL))) --revision=$(call deploy_preflight_q,$(value DEPLOY_REVISION)) --reviewed-in=$(call deploy_preflight_q,$(value DEPLOY_REVIEWED_IN)) --expect=$(call deploy_preflight_q,$(value DEPLOY_EXPECT)) --checked=$(call deploy_preflight_q,$(value DEPLOY_PREFLIGHT_CHECKED)))
+override deploy_preflight_q = '$(subst ','\'',$(1))'
+override deploy_preflight_out := $(shell python3 -I $(call deploy_preflight_q,$(CURDIR)/scripts/deploy-preflight.py) --repo=$(call deploy_preflight_q,$(CURDIR)) --goals=$(call deploy_preflight_q,$(or $(MAKECMDGOALS),$(.DEFAULT_GOAL))) --revision=$(call deploy_preflight_q,$(value DEPLOY_REVISION)) --reviewed-in=$(call deploy_preflight_q,$(value DEPLOY_REVIEWED_IN)) --expect=$(call deploy_preflight_q,$(value DEPLOY_EXPECT)) --checked=$(call deploy_preflight_q,$(value DEPLOY_PREFLIGHT_CHECKED)))
 ifneq ($(firstword $(deploy_preflight_out)),PASS)
 $(error deploy-preflight: refused before any recipe ($(deploy_preflight_approved)); the reason is above)
 endif
-export DEPLOY_PREFLIGHT_CHECKED := $(wordlist 2,4,$(deploy_preflight_out))
+override export DEPLOY_PREFLIGHT_CHECKED := $(wordlist 2,4,$(deploy_preflight_out))
 endif
 
 # ─────────────────────────────────────────────
