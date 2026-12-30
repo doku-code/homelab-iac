@@ -11,13 +11,13 @@ tags:
 - migration
 - workstation
 editor: markdown
-date: '2026-12-24T00:00:00.000Z'
+date: '2026-12-29T00:00:00.000Z'
 dateCreated: '2026-12-15T00:00:00.000Z'
 ---
 
 # agent-compute-01: the headless orchestration VM
 
-> **ID:** GUIDE-agent-compute · **Type:** guide · **Status:** draft · **Updated:** 2026-12-24 · **Source:** Homelab/homelab-iac · commit [80381af708bb](https://git.doku-lab.net/Homelab/homelab-iac/src/commit/80381af708bb03e68d9f7c72e2b4331bf2518096/docs/guides/agent-compute.md) · `docs/guides/agent-compute.md` · [on main](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/docs/guides/agent-compute.md)
+> **ID:** GUIDE-agent-compute · **Type:** guide · **Status:** draft · **Updated:** 2026-12-29 · **Source:** Homelab/homelab-iac · commit [24ad6dd19fec](https://git.doku-lab.net/Homelab/homelab-iac/src/commit/24ad6dd19fec02bf1b2363896f153a5080984d35/docs/guides/agent-compute.md) · `docs/guides/agent-compute.md` · [on main](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/docs/guides/agent-compute.md)
 >
 > **Related:** [Infrastructure capacity, workload placement and agent-compute-01: assessment of 2026-12-13](/docs/investigations/infrastructure-capacity-workload-placement-and-agent-compute) · [Engineering orchestration](/docs/guides/engineering-orchestration) · [Agent conversations that come back by themselves](/docs/guides/claude-rc) · [Shared building blocks: modules, the collection and the packages](/docs/guides/shared-building-blocks) · [Adding a service](/docs/guides/adding-a-service) · [Project agent contract](/docs/guides/agent-worker-rules) · [Zed remote development and Claude Code Remote Control: what a headless server needs](/docs/reference/external/zed-remote-development-and-claude-code-remote-control) · [Claude Code 2.1.335: cleanupPeriodDays and what bounds a worker's ~/.claude](/docs/reference/external/claude-code-2-1-335-cleanupperioddays-and-what-bounds-a-work) · [ADR-008: Workstation bootstrap, validation-only CI](/docs/decisions/adr-008-workstation-bootstrap-ct301-validation-only) · [ADR-020: recovery-critical services on their own guests outside k3s, behind an edge proxy pair](/docs/decisions/adr-020-recovery-critical-services-run-on-their-own-guests-outside-k) · [ADR-021: autonomous engineering program, standing authorization and repository organizations](/docs/decisions/adr-021-autonomous-engineering-program-standing-authorization-approv)
 
@@ -291,68 +291,189 @@ the GPU's media drivers, snaps.
 ## Browser
 
 Agents open web pages themselves: internal applications, Grafana dashboards, a page they just changed. The Playwright
-MCP server gives a Claude Code session navigation, clicks and typing, the accessibility tree, screenshots, the
-JavaScript console, the network requests and viewport sizes, in a headless Chromium on this host. No desktop, nothing on
-the Mac, nobody's own browser profile.
+MCP server gives a Claude Code session navigation, clicks and typing, the accessibility tree, screenshots, downloads,
+uploads, the JavaScript console, the network requests and viewport sizes, in a Chromium on this host. No desktop,
+nothing on the Mac, nobody's own browser profile.
 
 - **Pinned.** `@playwright/mcp` 0.0.88 by `ansible/roles/agent_compute/files/playwright-mcp/package-lock.json` (three
   packages, each with its integrity hash; `npm ci --ignore-scripts`), which names its Chromium build (160.0.8195.19; fetched by that
   release from its download host over TLS, no hash of it in Git).
-  Root-owned in `/opt/playwright-mcp` and `/opt/playwright-browsers`; run by Node at its full shared path.
-- **On demand, one per session.** Each account's Claude Code user configuration names
-  `/usr/local/bin/dokulab-playwright-mcp` as the server `playwright` (`claude mcp add --scope user`, by the role). A
-  session starts its own server over stdin and stdout; the server starts its own Chromium at the first browser call and
-  closes it after 10 minutes without one. The profile is kept in memory (`isolated`): sessions share no cookie or
-  sign-in, and nothing is left on disk. Screenshots without a path go to `/srv/agents/scratch/<account>/claude-<uid>/playwright-mcp`,
-  never into a checkout.
+  Root-owned in `/opt/playwright-mcp` and `/opt/playwright-browsers`; run by Node at its full shared path. Headed mode
+  and a person's sign-in add Ubuntu's `xvfb`, `xauth` and `x11vnc` (#1066).
+- **One command, `dokulab-browser`** (#1066; `ansible/roles/agent_compute/files/dokulab-browser.py`, standard library
+  only, configuration `/etc/dokulab/browser.json`). Each account runs it as itself: no sudo rule, no helper, no right
+  added. The registered server is unchanged: each account's Claude Code user configuration names
+  `/usr/local/bin/dokulab-playwright-mcp` as the server `playwright` (`claude mcp add --scope user`, by the role), and
+  that command is now `dokulab-browser mcp`. The same file as `/usr/local/bin/dokulab-browser-chromium` is the launcher
+  Playwright starts in place of Chromium (its `executablePath`): it takes the account's slot and, for a profile, the
+  profile's lock, then becomes that Chromium, so both are held exactly as long as the browser runs, not as long as the
+  session's server (which every session starts).
+- **It guides, it does not confine.** An agent with a shell can start Chromium some other way, read files of its own
+  account, or skip the wrapper; dokulab-browser makes the right way the easy one and keeps the browsers it starts
+  within their limits. Every session of one account can read that account's profiles: **the worker's sessions all run
+  as `claude-worker` and are not isolated from each other**, and the lead's and Trame's sessions, both as `ubuntu`, can
+  technically read each other's profiles too.
+- **On demand, one per session.** A session starts its own server over stdin and stdout; the server starts its own
+  Chromium at the first browser call and closes it after 10 minutes without one. Without a profile it is kept in memory
+  (`isolated`): sessions share no cookie or sign-in, and nothing is left on disk. Screenshots and downloads without a
+  path go to `/srv/agents/scratch/<account>/claude-<uid>/playwright-mcp`, never into a checkout.
 - **Sandbox on, and what that costs.** Ubuntu refuses unprivileged user namespaces to programs without an AppArmor
   profile, which is what makes people pass `--no-sandbox`. The role installs the profile `dokulab-playwright-chromium`,
   which allows this Chromium its user namespaces, as Ubuntu's own profile does for Google Chrome. Accepted with it: an
   account that can start that binary can make it load code of its own, and that code can then create user namespaces
   as well, which the restriction otherwise denies to a worker. The alternatives were no sandbox around pages an agent
-  opens, or no browser for workers.
+  opens, or no browser for workers. Every mode keeps it (`chromiumSandbox`; headed and profile modes too).
 - **No listener.** The server speaks MCP on its standard streams and drives Chromium over a pipe: no debugging port,
-  nothing for ufw to refuse.
+  nothing for ufw to refuse. The only port of the whole feature is a sign-in's VNC, on 127.0.0.1, below.
+
+### An agent's commands
+
+| Need | Command |
+|---|---|
+| A page, a test, anything not trusted (the default) | the `playwright` server, as before: nothing to do |
+| A project's persistent profile, once (in a worker: test accounts only, below) | `dokulab-browser profile create <project> --origin https://app.example --origin https://auth.example` |
+| Use it in a session | `claude mcp add --scope local playwright-<project> -- /usr/local/bin/dokulab-browser mcp --profile <project>` (in the checkout; the session then has both servers) |
+| A headed browser (a page that behaves differently headless) | `claude mcp add --scope local playwright-headed -- /usr/local/bin/dokulab-browser mcp --headed` (`--profile` combines) |
+| Free a slot or the profile for another session | `browser_close` (the MCP tool), or end the session |
+| What runs, which profile is open | `dokulab-browser status` (it only looks: it never takes a lock) |
+| Clear what a killed run left (run folders, an interrupted `profile create`) | `dokulab-browser clean` (each start does it for its own profile anyway) |
+| A profile no longer needed | `dokulab-browser profile remove <project>` |
+
+- **A profile** is the account's own: `~/.local/state/dokulab-browser/profiles/<project>`, 0700, files 0600, not
+  shared with another account, and readable by every session of its account (above). **Which sign-in goes where:** a
+  person's or a service's sign-in lives only in the lead's account (`ubuntu`, `agent_compute_browser_signin_accounts`,
+  read from `/etc/dokulab/browser.json` only: a configuration named by `DOKULAB_BROWSER_CONFIG` never widens it);
+  a worker's profile holds test accounts of applications under development, typed by the agent, nothing else. The
+  profile keeps cookies and storage across sessions, session cookies included (Chromium's "continue where you left
+  off", set when the profile is created: most sign-ins use session cookies, which Chromium otherwise drops at every
+  close). One browser opens it at a time: Chromium holds its `flock` (through the launcher), which the kernel releases
+  when Chromium ends, however it ends. A Chromium can outlive its run, though: hung and deaf to SIGTERM when its agent
+  and wrapper were killed, it keeps the lock and a slot. The launcher writes into each lock it takes who holds it
+  (Chromium's pid and start time) and for which run (that run's pid and start time); the next start, `clean`,
+  `profile remove` and `signin` end a holder whose record matches it and whose run no longer runs, by pid and start
+  time together, never by pid alone: SIGTERM (its cookies written), SIGKILL after 5 seconds; `status` names one (`its
+  run ended`). Before the server starts on a profile that nobody holds, the run removes Chromium's stale singleton files
+  (which Playwright's server reads before it launches); a leftover browser that still names the profile is ended by the
+  launcher, which holds the lock then. A second session asking for the same
+  profile gets an error of that one call (Playwright's server says "Browser is already in use for …"; the launcher's
+  lock holds when Chromium is started some other way): `browser_close` in the other session frees it. A `profile
+  create` is built beside its name and renamed into place, so a crash leaves no half-made profile under the name.
+- **Its origins.** A profile's browser asks only for the origins given when it was created (Playwright's
+  `allowedOrigins`): a sign-in's redirect to Authentik needs Authentik's origin in that list, a page's CDN needs its
+  own. Upstream says plainly that this list **is not a security boundary** and does not affect redirects; it keeps an agent from pointing a signed-in profile at the wrong
+  application by mistake. The rule stands beside it: **untrusted pages, tests of an application under development and
+  anything from the internet get the ephemeral browser, never a signed-in profile.**
+- **Credentials** never pass through dokulab-browser: a person signs in (below), or an agent types what the existing
+  store gives it, as in any other task. Nothing writes a password into a profile's files.
+
+### A person signs in, or looks
+
+When a profile of the lead's account needs a sign-in (or a second factor), the session asks for it on its work
+package (a decision work package for the operator: a manual step, [project agent contract](/docs/guides/agent-worker-rules)),
+and the operator, at the lead's terminal:
+
+1. `dokulab-browser signin <project> [--minutes 15]` as `ubuntu`, the profile's account; any other account is refused
+   by the configuration (a worker's profile gets no person's sign-in, above). Its browser runs in a user scope of its
+   own (`dokulabbrowsers.slice`), as every browser of an account with a user manager. It starts a headed Chromium with
+   that profile on a private X display (Xvfb, an X cookie of its own given to `xauth` on its standard input, never on a
+   command line that other accounts could read in `/proc`; no TCP), `x11vnc` on a free port of 5990 to 5999 on
+   **127.0.0.1 only**, with a one-time password, and prints:
+2. the `ssh -N -L 5901:127.0.0.1:<port> ubuntu@agent-compute-01` to run on the Mac (key-only SSH, already allowed), and
+   the password for `vnc://127.0.0.1:5901` in any VNC viewer;
+3. the person signs in and closes the viewer. The sign-in stays in the profile; the browser, Xvfb and x11vnc end. The
+   whole run also ends by itself after the minutes given (at most 60), or when nobody connected within them.
+
+Accepted: VNC's own password scheme reads 8 characters (DES): weak by itself. Here it guards a port only this host's
+accounts can reach, behind the operator's SSH, for one connection and a few minutes, and x11vnc removes the password
+file when it starts. No DNS name, route or firewall rule exists for it; noVNC behind Authentik on the edge proxy stays
+the later option if a browser tab is preferred over a viewer (a new routed name, through the service integration
+contract).
+
+### Life cycle and limits
+
+- **Ends with its agent.** The run watches its parent, the agent (a parent-death signal, and its parent's pid every
+  two seconds), is its descendants' subreaper, and its children die with it: when the agent ends, or the server ends,
+  however either ends, the run stops every process it started, Chromium's and Xvfb's included, in about 18.5 seconds
+  at most (a hung server is killed after 10; Chromium gets 5 to close and write its cookies, then is killed; a headed
+  browser's Xvfb only after that, so the browser keeps its display while it closes, 3 more at most). Further signals during that
+  clean-up are ignored, so a second one does not cut it short. Killed itself (SIGKILL), its children die with it and
+  Chromium gets SIGTERM from its server's end; one that ignores it is ended by the account's next start (above). A
+  killed run's folder is removed by the account's next start.
+- **How many.** One browser per profile, three per account at once (`agent_compute_browser_per_account`). The slots
+  belong to the browsers, not to the sessions' servers: a session that never opened a page holds none, and one whose
+  browser closed (after `browser_close` or its 10 idle minutes) holds none either. A fourth browser is refused as an
+  error of that call (`… has 3 browsers running already … close one (browser_close) or wait …`). Chromium's own limit
+  on its renderer processes was tried and is not used: with `--renderer-process-limit=2` six pages still had seven
+  renderers (2026-12-29).
+- **The kernel ends a browser, not the agent** (#1066; the lead's design, comments 3995 and 4126). Every process of a
+  browser has `oom_score_adj` 800, an account may raise its own; Chromium lowers some of its own (the browser and its
+  zygotes to 0, renderers 300), so the run raises them again every two seconds (measured: every one of a browser's
+  processes, sandboxed renderers included, can be raised by its account).
+  - **The worker's scope must go on after such a kill.** Every worker session runs in one scope of
+    `dokulab-workers.slice`: the first `claude --bg` leaves the sessions' supervisor in its scope, and every later
+    session joins it. `scripts/agent-worker.sh` creates its scopes with `OOMPolicy=continue` (no `MemoryMax`: one cap
+    for every session at once), which reaches that scope when the supervisor starts again; the default, stop, ended a
+    whole session on 2026-12-29 (#1065; [orchestration guide](/docs/guides/engineering-orchestration)). **Until the supervisor's
+    scope says continue, a worker starts no browser:** the launcher reads its own unit's `OOMPolicy` (`systemctl show`)
+    and refuses, with what it read, unless the answer is `continue`: `stop`, `kill`, no answer, a failed or hung
+    `systemctl` (10 seconds) and a process in no unit all refuse. The lead restarts the supervisor when no worker is
+    active.
+  - **A watch, not a wall.** For the accounts without a user manager (the worker), the run adds up each browser's
+    memory of its own (resident and not shared, `/proc/<pid>/statm`, plus what is swapped out, `VmSwap`) every two
+    seconds and ends a browser above
+    `agent_compute_browser_watch_mib` (1280 MiB) in order (SIGTERM, SIGKILL after 5 seconds); the next browser call
+    says why (`the browser was ended at … MiB … open fewer or lighter pages`), the one after starts a new browser. A
+    fast jump can pass it between two looks; the kernel's choice (score 800) then applies, and the scope goes on.
+  - **The lead's account** (a user manager) runs each browser in a user scope of `dokulabbrowsers.slice`
+    (`/etc/systemd/user/`, `systemd-run --user`, no privilege): 1.5 GiB at most for one browser (`OOMPolicy=stop`: a
+    kill ends that scope only), 2.5 GiB for all of the account's, a CPU weight of 20. The watch applies there too, at
+    1280 MiB, below the scope's wall, so the run ends a heavy browser with its message before the kernel would.
+  - **No group of its own for a worker's browser:** that needs a delegated scope or a root-owned unit, a new ability
+    the operator keeps (comment 4126). The scope probe of the proof shows where a session's browsers run.
 - **Resources.** The VM has 16 vCPU and 8 GiB with 4 GiB of swap. A worker's browser lives in that worker's scope of
-  `dokulab-workers.slice`, so all workers' browsers together stay inside the slice's budget (8 CPUs, reclaimed above
-  4 GiB). Measured on 2026-12-20: four sessions with one small page each, about 560 MiB resident per session by the
-  per-process sum (shared pages counted more than once). A Grafana dashboard is several times heavier than that page:
-  **the lead gives browser work to at most two workers at a time** while the VM has 8 GiB; four workers remain the
-  limit for everything else.
+  `dokulab-workers.slice` (8 CPUs, reclaimed above 4 GiB). Measured on 2026-12-20: four sessions with one small page
+  each, about 560 MiB resident per session by the per-process sum (shared pages counted more than once). A Grafana
+  dashboard is several times heavier than that page: **the lead gives browser work to at most two workers at a time**
+  while the VM has 8 GiB; four workers remain the limit for everything else.
+- **Monitoring.** A kernel OOM kill on the host fires `HostOomKill` (`node_vmstat_oom_kill`, every host; `journalctl -k
+  -g oom` names the process), and the memory of `dokulab.slice` and `user.slice` is already collected
+  (`penpot_session_host_slice_memory_bytes`, the Penpot sessions' reader); no reader of its own was added.
 - **Proof.** `python3 scripts/agent-browser-check.py --sessions 4`, as the account under test (the worker: inside a
-  scope of its slice). It checks the server, the tools, the sandbox seen from outside (a renderer in its own PID
-  namespace under a seccomp filter), a page, a screenshot, the console error, the network request, that a second
-  session sees no cookie of the first, that nothing listens and that no process is left. Observed on 2026-12-20: 22 of 22
-  as the lead (two sessions), 38 of 38 as the worker (four sessions); `claude mcp list` answers `playwright … Connected`
-  for both accounts.
-- **What it does not do yet.** A page behind Authentik needs a sign-in; no identity for agents exists (a read-only
-  Grafana identity is #427). Until one does, an agent sees public pages, sign-in pages and what it serves itself.
+  scope of its slice). It first probes the session's group (its unit's `OOMPolicy`, `MemoryHigh`, `MemoryMax`,
+  `Delegate`; each browser's group beside it, the same group reported as a fact); a worker's passes only on
+  `continue`, and while it says stop it checks the refusal and runs nothing else. Then the server, the tools, the
+  sandbox seen from outside (a renderer in its own PID namespace under a seccomp filter), a page, a click, a download,
+  an upload, a screenshot, the console error, the network request, that a second session sees no cookie of the first,
+  every browser process at score 800 or more, that nothing listens and that no process is left; the slots (with four
+  servers open, the fourth browser refused in words, allowed after a `browser_close`); the watch (a page bounded at
+  768 MiB, watch at 256 MiB in a copy of the configuration: ended, the next call told why, the one after working); a
+  profile (persistence across a restart, another origin blocked, a second browser refused, free after a SIGKILL);
+  headed mode; a sign-in (VNC on loopback with a password, its browser in its own user scope), or its refusal in an
+  account not listed. `--oom` runs only that: a page growing without bound inside the caller's own group, which must
+  have a small memory limit of its own (refused otherwise; the command is in the script), and checks that the kernel
+  ended a process of the browser there while the group's unit stays active. Observed on 2026-12-20: 22 of 22 as the
+  lead (two sessions), 38 of 38 as the worker (four sessions). On 2026-12-29, as the worker against #1066's branch
+  before the role was applied: in its real scope (`OOMPolicy=stop`), the probe failed and the browser was refused with
+  that reason, as designed; with a stand-in `systemctl` saying continue (so the rest could run there), every other
+  check passed, headed mode and the sign-in against Ubuntu's own Xvfb and x11vnc unpacked into the session's scratch
+  folder; `--oom` refused (no group of its own with a small limit). The offline part is `tests/agent-browser.py`
+  (`make agent-compute-check`; its real-browser part is skipped where Playwright is missing, as in CI, and in the merge
+  gate, which denies loopback).
+- **Rollback.** `agent_compute_browser_scoped: false` and `make agent-compute-configure`: the registered command runs
+  the server straight again, as before #1066 (no profile, no headed mode, no raised scores); `dokulab-browser` stays
+  installed and unused, profiles stay in each account's `~/.local/state/dokulab-browser` until removed. The worker
+  scope's `OOMPolicy=continue` goes back with a revert of that change in `scripts/agent-worker.sh`.
+- **When it takes effect.** The role writes the registered command last, after the wrapper, its launcher and its
+  configuration. A session's server runs the command it started with: sessions already open keep the old one (before
+  #1066: no profile, no slots, no raised scores; after a rollback: dokulab-browser) until they start again.
+- **What it does not do.** No identity for agents behind Authentik exists (a read-only Grafana identity is #427): a
+  person signs a profile in instead, as above.
 
 - **Penpot design sessions.** A second use of the same Playwright and Chromium, by path, nothing installed again: a
   supervised headless browser per registered project, as that project's own account, started by a socket unit and
   stopped when idle, in the top-level `penpotsessions.slice` ([Penpot agent sessions](/docs/guides/penpot-agent-sessions), #696). An update
   of the browser's pin (Node or Playwright) moves `ansible/roles/penpot_session/defaults/main.yml` with it
   (`tests/penpot-session.py` compares them).
-
-### Watching and taking over a browser later (recommendation, nothing deployed)
-
-The aim: see an agent's browser from the Mac, take the keyboard for a sign-in or a second factor, and give it back.
-Not built; no package, name, route or firewall rule exists for it. What is recommended when it is wanted:
-
-1. A second, separate server entry (say `playwright-supervised`), started only for a session that needs a person: the
-   same pinned package and Chromium, headed, on a private X display (`Xvfb`), with a profile directory of its own under
-   that account's scratch. The headless entry stays the default and stays as it is.
-2. `x11vnc` on that display, listening on 127.0.0.1 only and with a per-session password; the operator reaches it
-   through `ssh -L` from the Mac (key-only SSH, already allowed) and any VNC viewer. That needs no DNS name, no route
-   and no firewall change. noVNC behind Authentik on the edge proxy is the later option if a browser tab is preferred
-   over a viewer; it is a new routed name and goes through the service integration contract.
-3. The agent pauses (it asks in its session; Claude Code Remote Control carries that question to the operator and is
-   otherwise unrelated: it shows the session, not the browser), the person signs in on the shared display, the agent
-   continues in the same browser. The signed-in profile belongs to that one session and is removed with it unless the
-   operator decides to keep it.
-
-Nothing in the present setup stands in the way: the server is a command per session, so a second command with other
-options sits beside it; the packages are apt's (`xvfb`, `x11vnc`), left out of the role for now on purpose.
 
 ## Integration items
 

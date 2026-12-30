@@ -9,13 +9,13 @@ tags:
 - orchestration
 - claude-code
 editor: markdown
-date: '2026-12-24T00:00:00.000Z'
+date: '2026-12-29T00:00:00.000Z'
 dateCreated: '2026-12-04T00:00:00.000Z'
 ---
 
 # Engineering orchestration
 
-> **ID:** GUIDE-engineering-orchestration · **Type:** guide · **Status:** current · **Updated:** 2026-12-24 · **Source:** Homelab/homelab-iac · commit [8274cf57e45e](https://git.doku-lab.net/Homelab/homelab-iac/src/commit/8274cf57e45e933b2b2c3ebf6604650d25550dd4/docs/guides/engineering-orchestration.md) · `docs/guides/engineering-orchestration.md` · [on main](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/docs/guides/engineering-orchestration.md)
+> **ID:** GUIDE-engineering-orchestration · **Type:** guide · **Status:** current · **Updated:** 2026-12-29 · **Source:** Homelab/homelab-iac · commit [24ad6dd19fec](https://git.doku-lab.net/Homelab/homelab-iac/src/commit/24ad6dd19fec02bf1b2363896f153a5080984d35/docs/guides/engineering-orchestration.md) · `docs/guides/engineering-orchestration.md` · [on main](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/docs/guides/engineering-orchestration.md)
 >
 > **Related:** [M016 — Engineering orchestration and the modular platform program](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/milestones/M016-engineering-orchestration-and-the-modular-platform-program.md) · [TASK-047 — Orchestration foundations: lead role, worker boundaries, program backlog fields and session recovery](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/tasks/TASK-047-orchestration-foundations-lead-role-worker-boundaries-progra.md) · [TASK-048 — Separate Unix identity for delegated worker sessions on mgmt-control-01](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/tasks/TASK-048-separate-unix-identity-for-delegated-worker-sessions-on-mgmt.md) · [TASK-056 — Plane as the program's task interface: API integration for tasks, dependencies, boards and agent assignments](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/tasks/TASK-056-plane-as-the-program-s-task-interface-api-integration-for-ta.md) · [TASK-064 — Enforced pre-merge validation of homelab-iac merge candidates](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/tasks/TASK-064-enforced-pre-merge-validation-of-homelab-iac-merge-candidate.md) · [TASK-097 — Cutover to OpenProject as the one operational backlog, lead scheduling through it, and the live acceptance scenario](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/tasks/TASK-097-cutover-to-openproject-as-the-one-operational-backlog-lead-s.md) · [Current handoff and next steps](/docs/handoff) · [Plane Community Edition on k3s](/docs/guides/plane) · [Project agent contract](/docs/guides/agent-worker-rules) · [OpenProject cutover runbook](/docs/guides/openproject-cutover-runbook) · [ADR-021: autonomous engineering program, standing authorization and repository organizations](/docs/decisions/adr-021-autonomous-engineering-program-standing-authorization-approv) · [ADR-030 — OpenProject owns the operational backlog after the cutover; Git keeps desired state, decisions and evidence](/docs/decisions/adr-030-openproject-owns-the-operational-backlog-after-the-cutover-g) · [DokuLab engineering program](/docs/architecture/dokulab-program) · [Claude Code 2.1.335: cleanupPeriodDays and what bounds a worker's ~/.claude](/docs/reference/external/claude-code-2-1-335-cleanupperioddays-and-what-bounds-a-work)
 
@@ -1300,7 +1300,8 @@ and at the desktop. The role owns exactly two files of `/etc/systemd`:
 - `/etc/systemd/system/dokulab-workers.slice`: `CPUQuota=400%`, `CPUWeight=50`, `IOWeight=50`, `MemoryHigh=6G`,
   `MemoryMax=infinity` (no hard limit, on purpose: see the memory below).
   `scripts/agent-worker.sh` runs every worker command as `sudo -n systemd-run --quiet --scope
-  --slice=dokulab-workers.slice -- sudo -n -u claude-worker …`, and refuses with one line naming the role when the slice
+  --slice=dokulab-workers.slice -p OOMPolicy=continue -- sudo -n -u claude-worker …` (the property since #1066, see
+  the memory below), and refuses with one line naming the role when the slice
   is not installed. A session (`claude --bg`) starts through such a command; whether its process stays in that scope
   depends on Claude Code: if it handed sessions to a supervisor that was already running outside the slice, they
   would run there. `probe` therefore checks two things: a fresh worker command's cgroup is a scope directly in the
@@ -1371,6 +1372,14 @@ lead's session and the system. The gate's values are in `lead-integrate.sh` (a g
 `expected_unit_argv`); the slice's are the role's, read back by its proof (`memory.high`, and `memory.max` = `max`).
 A report with `memory_high` above 0 says the steps were throttled: lower the jobs, or raise `MemoryHigh` from the
 peaks.
+
+**Each worker scope** (#1066, 2026-12-29) gets `OOMPolicy=continue`: when the kernel ends a process in it (a browser
+first: dokulab-browser raises every browser process to `oom_score_adj` 800; [agent-compute guide](/docs/guides/agent-compute#browser)),
+the scope and the sessions in it go on instead of stopping. The first `claude --bg` leaves the sessions' supervisor in
+its scope and every later session joins it, so all worker sessions share that one scope: the property reaches it when
+the supervisor starts again (the lead restarts it when no worker is active), and until then dokulab-browser starts no
+browser for a worker (it reads `stop` on its scope and refuses). No `MemoryMax` on the scope: it would be one cap for
+every session at once; the slice has none either, for the reason above.
 
 **An interrupted run.** A unit's processes never outlive it: `KillMode=control-group` ends its whole cgroup, and the
 unit has no delegation to leave it. On TERM, bash runs the script's trap only once the unit's pipeline returns, so
