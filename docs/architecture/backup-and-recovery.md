@@ -6,7 +6,7 @@ type: architecture
 status: current
 importance: 4
 created: 2026-12-05
-updated: 2026-12-29
+updated: 2026-12-30
 tags: [architecture, backup, recovery, pbs, garage, postgresql, pgbackrest]
 component: backup
 topics: [backup, recovery, coverage, restore-order, key-custody, failure-domain, 3-2-1]
@@ -143,7 +143,8 @@ blocker), **out of scope**. Anything not checked against the repository is marke
 | Runners and remote access `runners` `tailscale` | VMs 302, 303, 305; CTs 306, 307; Git | Git; PBS daily (303 and 305 excluded) | Git | rebuild from their roots and roles | nothing | covered (Git) | no |
 | Rack display kiosk `kiosk` | VM 356 `infra-kiosk-01` on pve-lab (#465); no data of its own: the root, the kiosk role (#466) and the dashboards and playlist (#467) are in Git, its Grafana identity's secret in Phase | Git; no PBS job (listed under `excluded` in `services/pbs/backup-jobs.yaml`: a rebuild is faster than a restore) | Git | rebuild with `make kiosk-plan`/`kiosk-apply` and the role ([kiosk runbook](../guides/kiosk-vm.md)) | Grafana | covered (Git) | no |
 | Recovery bundle `recovery-bundle` | `.local/recovery/` on agent-compute-01, age-encrypted | the operator's copy outside the homelab (**not made yet**, handoff) | — | open with the age identity | the age identity (operator) | blocked: the operator's copy | yes: it is the independent path for every key |
-| Other TrueNAS apps `nextcloud` `plex` | TrueNAS apps and pools | not in TASK-070 | — | — | — | out of scope (operator, 2026-12-05) | — |
+| Personal data `personal` (the SMB share, Nextcloud) | `tank/smb_share` (one dataset, 690 GiB) and `tank/nextcloud` (user files `tank/nextcloud/data`, 117 GiB), HDD mirror; Nextcloud's database and configuration on `fast-pool/apps/nextcloud` (0.9 GiB) | a daily ZFS snapshot of each, kept 30 days (`personal-daily-*`, 01:30; `tank/nextcloud` recursive), declared in `services/truenas/storage.yaml` (#1116, the operator's decision of 2026-12-30) | per dataset; Nextcloud's database and configuration are not in the files' instant (#1116 part 3) | a file from `.zfs/snapshot` or the share's previous versions | — | designed: snapshots on the same disks, against deletion by mistake, not a backup; the second copy on `fast-pool` and Nextcloud's consistent recovery are proposals on #1116 | yes: no copy anywhere else |
+| Other TrueNAS apps `plex` | TrueNAS apps and pools | not in TASK-070 | — | — | — | out of scope (operator, 2026-12-05) | — |
 
 ### Data that needs a copy outside `backup-pool`
 
@@ -182,6 +183,7 @@ source; that Garage accepts the requests that way is *unverified* until it is fi
   3-2-1.
 - Garage has no object lock or versioning: a key with write rights can delete (the PostgreSQL members' key can).
 - TrueNAS apps other than Forgejo and Garage (Nextcloud, Plex) are outside TASK-070 (operator, 2026-12-05); the
+  personal data (the SMB share and Nextcloud's files) gets its daily snapshots by #1116 (2026-12-30). The
   workstation has no SSH to TrueNAS, only its API key.
 - Client-side encryption from the first backup, and no key whose only usable copy depends on what it protects
   (ADR-024; the operator's rule for every backup).

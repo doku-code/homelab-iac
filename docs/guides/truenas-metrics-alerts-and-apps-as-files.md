@@ -236,7 +236,10 @@ no quota; 32 GiB of them is the PBS system disk's rollback copy, given back when
 `app.update` of the host paths. The old copy `backup-pool/garage*` (640 KiB) was deleted by the operator on
 2026-12-07 (by hand: the tool never deletes). Garage's copy on `backup-pool` and Forgejo's snapshots are declared by
 #720 (snapshot tasks and a replication in the same file, [Garage guide](garage.md#backup-and-recovery)); until the
-lead applies them neither exists. `apps-pool`, with the other sources, is gone.
+lead applies them neither exists. `apps-pool`, with the other sources, is gone. The personal data on `tank` (the SMB
+share and Nextcloud, listed under `observed`) has a daily snapshot task each since #1116 (`personal-daily-*` at 01:30,
+kept 30 days, `tank/nextcloud` recursive): on the same disks, so a file deleted or overwritten by mistake is read back
+from `.zfs/snapshot`, but a lost pool loses them too; nothing is copied elsewhere by it.
 
 ### Failure domain: one USB disk
 
