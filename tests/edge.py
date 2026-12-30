@@ -182,24 +182,31 @@ def main():
     assert rule_matches(routes["routers"]["garage-outpost"]["rule"], host, "/outpost.goauthentik.io/callback")
     assert not rule_matches(rule, "s3.doku-lab.net", "/ui/") and rule_matches(routes["routers"]["s3"]["rule"], "s3.doku-lab.net", "/bucket/key")
     # The forge (#1059): no source archive of a repository through the API, for anyone, whatever the spelling Forgejo
-    # accepts (read live on 17.0.1: archive, tarball and zipball, repeated slashes, any letter case of owner and
+    # accepts (read live on 17.0.1: archive, tarball, zipball and bundle, repeated slashes, any letter case of owner and
     # repository; the route's own words only in lower case). Everything else of the name stays routed. Tried with the
     # proxy's own binary (3.7.20) on 2026-12-30: Traefik matches the decoded path (%61rchive is archive) with dot
     # segments resolved, and keeps an encoded slash (%2F) encoded, which Forgejo does not read as a separator either
     # (404). The live check after a deployment asks those spellings again (services/forgejo/README.md).
     git = next(s for s in sites if s["name"] == "git")
-    assert set(git) == {"name", "backend", "refuse"} and git["refuse"] == ["^/+api/+v1/+repos/+[^/]+/+[^/]+/+(archive|tarball|zipball)/"]
+    assert set(git) == {"name", "backend", "refuse"} and git["refuse"] == ["^/+api/+v1/+repos/+[^/]+/+[^/]+/+(archive|tarball|zipball|bundle)/"]
+    plain_routes = yaml.safe_load(render("sites.yml.j2", edge_sites=[{k: v for k, v in s.items() if k != "refuse"} for s in sites]))["http"]
+    assert plain_routes["routers"]["git"]["rule"] == "Host(`git.doku-lab.net`)" and "# refuse:" not in render("sites.yml.j2", edge_sites=[s for s in sites if "refuse" not in s])
+    assert render("sites.yml.j2").count("# refuse:") == sum("refuse" in s for s in sites) == 1
     for site in sites:
         for expression in site.get("refuse", []):
             # A refusal holds for the whole name: nothing else of the site may route around it, and a rule is quoted
             # in backticks. Anchored, so that it names one place of the path and not any path that mentions a word.
             assert not {"allow", "paths", "authentik"} & set(site), f"{site['name']}: refuse beside another router of the name is not written by the template"
             assert expression.startswith("^") and "`" not in expression and re.compile(expression), (site["name"], expression)
+            # Traefik compiles Go RE2, this test Python's: what only Python accepts would make Traefik drop the
+            # name's router (the whole name unrouted).
+            assert not re.search(r"\(\?[=!<]|\\[1-9]", expression), f"{site['name']}: lookaround and backreferences are not RE2: {expression}"
     host, rule = "git.doku-lab.net", routes["routers"]["git"]["rule"]
-    assert rule == "Host(`git.doku-lab.net`) && !PathRegexp(`^/+api/+v1/+repos/+[^/]+/+[^/]+/+(archive|tarball|zipball)/`)"
+    assert rule == "Host(`git.doku-lab.net`) && !PathRegexp(`^/+api/+v1/+repos/+[^/]+/+[^/]+/+(archive|tarball|zipball|bundle)/`)"
     for path in ("/api/v1/repos/Homelab/homelab-iac/archive/main.zip", "/api/v1/repos/Homelab/homelab-iac/archive/main.tar.gz",
                  "/api/v1/repos/Homelab/homelab-iac/archive/main.bundle", "/api/v1/repos/homelab/HOMELAB-IAC/archive/v1.0.zip",
                  "/api/v1/repos/Homelab/homelab-iac/tarball/main", "/api/v1/repos/Homelab/homelab-iac/zipball/main",
+                 "/api/v1/repos/Homelab/homelab-iac/bundle/main", "/api/v1/repos/Homelab/homelab-iac//bundle/main",
                  "/api/v1/repos/Homelab/homelab-iac//archive/main.zip", "/api/v1//repos/Homelab/homelab-iac/archive/main.zip",
                  "//api/v1/repos/Homelab/homelab-iac/archive/main.zip", "/api/v1/repos/Homelab/homelab-iac/archive/main.zip/",
                  "/api/v1/repos/a/archive/archive/x.zip", "/api/v1/repos/Homelab/homelab-iac/archive/feature/branch.zip"):
@@ -212,6 +219,7 @@ def main():
                  "/api/v1/repos/Homelab/archive/branches", "/api/v1/repos/Homelab/homelab-iac/archive",
                  "/api/v1/repos/Homelab/homelab-iac/releases", "/api/v1/repos/Homelab/homelab-iac/git/trees/main",
                  "/api/v1/repos/Homelab/homelab-iac/archived", "/api/v1/repos/search", "/api/v1/user/repos",
+                 "/api/v1/repos/Homelab/homelab-iac/bundle", "/api/v1/repos/Homelab/bundle/branches", "/api/v1/repos/Homelab/homelab-iac/media/README.md",
                  "/api/packages/Homelab/pypi/simple/doku-netbox/", "/v2/", "/v2/homelab/ci-base/manifests/1.1.0",
                  "/api/actions/runner.v1.RunnerService/FetchTask", "/Homelab/homelab-iac/actions"):
         assert rule_matches(rule, host, path), f"{path} must stay routed"

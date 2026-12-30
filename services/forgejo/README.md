@@ -50,14 +50,15 @@ Requests for them from outside made Forgejo write about 2 GiB of archives a day,
 days. `git clone`, release files and packages are not affected. To undo: remove the variable (the app restarts).
 
 That switch closes the web addresses only. The API serves the same archives without sign-in for a public repository
-(`/api/v1/repos/<owner>/<repo>/archive/<ref>.zip`, and `tarball/<ref>`, `zipball/<ref>`), so since 2026-12-30 the edge
+(`/api/v1/repos/<owner>/<repo>/archive/<ref>.zip`, and `tarball/<ref>`, `zipball/<ref>`, `bundle/<ref>`; the API's own
+description lists the first only), so since 2026-12-30 the edge
 proxy does not route them, for anyone: `refuse` of the site `git` in
 [`ansible/vars/edge.yml`](../../ansible/vars/edge.yml), checked by `tests/edge.py`; the proxy answers its own 404. To
 undo: remove the key, then `make edge-configure` (a reload of the routes, no restart). Not covered: a request sent
 straight to the NAS's port from the LAN, which never passes the proxy.
 
 After a deployment or a Forgejo upgrade, ask the name for the spellings Forgejo accepts and expect 404 each time:
-`archive/main.zip`, `tarball/main`, `zipball/main`, `%61rchive/main.zip`, a doubled slash before `archive`, and
+`archive/main.zip`, `tarball/main`, `zipball/main`, `bundle/main`, `%61rchive/main.zip`, a doubled slash before `archive`, and
 `x/../archive/main.zip` sent as written (`curl --path-as-is`). An encoded slash (`archive%2Fmain.zip`) passes the
 proxy and Forgejo answers 404 itself, as it does without the proxy. `/api/v1/version` and
 `/api/v1/repos/<owner>/<repo>/raw/README.md` must still answer 200. A new archive route in a later Forgejo version would

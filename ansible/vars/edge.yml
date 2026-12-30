@@ -60,13 +60,14 @@ edge_sites:
   # Hosted on TrueNAS; git and cloud are also what the public tunnel publishes.
   # No source archive of a repository through the API either (#1059, operator 2026-12-30): Forgejo's own switch
   # (DISABLE_DOWNLOAD_SOURCE_ARCHIVES, services/forgejo/README.md) closes the web addresses only, and each request
-  # here makes it write a ZIP, tar or bundle that its backup then keeps. Forgejo 17.0.1 answers archive, tarball and
-  # zipball under /api/v1/repos/<owner>/<repo>/, with repeated slashes too (read live); owner and repository are any
-  # one segment. git clone, raw files, releases and packages are other paths.
+  # here makes it write a ZIP, tar or bundle that its backup then keeps. Forgejo 17.0.1 answers archive, tarball,
+  # zipball and bundle under /api/v1/repos/<owner>/<repo>/, with repeated slashes too (read live; its API description
+  # lists archive only); owner and repository are any one segment. git clone, raw files, releases and packages are
+  # other paths. Single quotes: a backslash in an expression is not a YAML escape.
   - name: git
     backend: "http://192.168.0.13:30142"
     refuse:
-      - "^/+api/+v1/+repos/+[^/]+/+[^/]+/+(archive|tarball|zipball)/"
+      - '^/+api/+v1/+repos/+[^/]+/+[^/]+/+(archive|tarball|zipball|bundle)/'
   - {name: cloud, backend: "http://192.168.0.13:30027", hsts: true}
   - {name: truenas, backend: "https://192.168.0.13:444", tls: insecure, hsts: true}
   - {name: plex, backend: "http://192.168.0.13:32400"}
