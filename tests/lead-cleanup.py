@@ -11,7 +11,9 @@ for real (flock) on a file of the run.
 The worktrees part (work package 590) works on synthetic repositories only: worktrees under .local/integrate and
 outside it, records written as lead-integrate.sh writes them, real processes (sleep) holding a cwd or a file, a git
 first on PATH whose `worktree remove` fails while a file exists. Not covered there: a process of the account that
-cannot be read (a non-dumpable one: the check then keeps everything), which an unprivileged test cannot make.
+cannot be read (a non-dumpable one: the check then keeps everything), which an unprivileged test cannot make; the
+scan's own handling of a refused read, another error and a process that ends while it is read (#1088) is tested by
+running its embedded Python with those faults injected for one real child (test_scan_process_ends_during_read).
 
 Not covered: the other-filesystem guard (the device comparison and `find -xdev`, `du -x`, `rm --one-file-system`),
 which needs a mount; and what the stub sudo hides: here the removals run as the test's own account, so the worker's
@@ -217,6 +219,155 @@ def row_of(out: str, path) -> str:
     return line_of(out, f"{path} ")
 
 
+# The worktree scan's embedded Python, run as lead-worktrees.sh runs it, against a real child process: the harness binds
+# `open` in the scan's globals (and patches os.readlink) so that, for that child only, the race happens on purpose. The
+# child is this harness's own: it can be killed and reaped between the open and the read of its status, which is the
+# real ESRCH (#1088), not an imitation of it. The ancestor modes show the child as root (its status rewritten: Uid 0,
+# PPid an ancestor) with links that cannot be read, so the scan asks from_lead() about that ancestor: a second real
+# child that ends while its status is read, one that ended before the scan, init (1) or the kernel (0, which has no
+# /proc entry: it must end the walk before its status is read).
+SCAN_HARNESS = r"""
+import io, os, subprocess, sys
+script, mode, path = sys.argv[1:4]
+text = open(script).read()
+marker = "python3 -I -c '\n# lead-worktrees process scan"
+assert text.count(marker) == 1, "the scan's start"
+start = text.index(marker) + len("python3 -I -c '")
+end = text.index("\n' \"${lw_unreadable_ok[@]}\"", start)
+code = text[start:end].replace("'\"'\"'", "'")
+child = subprocess.Popen(["sleep", "60"], cwd=path if mode == "fd-ended" else None)
+status = f"/proc/{child.pid}/status".encode()
+cwd = f"/proc/{child.pid}/cwd".encode()
+fds = f"/proc/{child.pid}/fd/".encode()
+real_open, real_readlink = open, os.readlink
+ancestor = None
+if mode in ("ancestor-ended-during-read", "ancestor-gone"):
+    ancestor = subprocess.Popen(["sleep", "60"])
+    if mode == "ancestor-gone":
+        ancestor.kill()
+        ancestor.wait()
+parent = {"root-from-init": b"1", "root-from-kernel": b"0"}.get(mode) or (str(ancestor.pid).encode() if ancestor else None)
+seen = {"child status": 0, "fd": 0, "ancestor killed": False}
+
+def as_root(handle):  # the child's status as a root process's, with the chosen parent
+    lines = []
+    for line in handle.read().splitlines(keepends=True):
+        if line.startswith(b"Uid:"):
+            line = b"Uid:\t0\t0\t0\t0\n"
+        elif line.startswith(b"PPid:"):
+            line = b"PPid:\t" + parent + b"\n"
+        lines.append(line)
+    handle.close()
+    return io.BytesIO(b"".join(lines))
+
+def fake_open(name, *args, **kwargs):
+    if name == status and parent is not None:
+        seen["child status"] += 1
+        return as_root(real_open(name, *args, **kwargs))
+    if ancestor and mode == "ancestor-ended-during-read" and name == f"/proc/{ancestor.pid}/status".encode() \
+            and seen["child status"] and not seen["ancestor killed"]:
+        handle = real_open(name, *args, **kwargs)
+        ancestor.kill()
+        ancestor.wait()  # reaped while from_lead() reads it: ESRCH
+        seen["ancestor killed"] = True
+        return handle
+    if name == status and mode == "ended-during-read":
+        handle = real_open(name, *args, **kwargs)
+        child.kill()
+        child.wait()  # reaped: the open file now reads ESRCH
+        return handle
+    if name == status and mode == "status-denied":
+        raise PermissionError(13, "Permission denied", name)
+    if name == status and mode == "status-error":
+        raise OSError(5, "Input/output error", name)
+    return real_open(name, *args, **kwargs)
+
+def fake_readlink(name, *args, **kwargs):
+    if name == cwd and mode == "links-ended":
+        raise ProcessLookupError(3, "No such process", name)
+    if name == cwd and (mode == "links-denied" or parent is not None):
+        raise PermissionError(13, "Permission denied", name)
+    if name.startswith(fds) and mode == "fd-denied":  # every time: the scan asks a refused process again
+        seen["fd"] += 1
+        raise PermissionError(13, "Permission denied", name)
+    if name.startswith(fds) and mode == "fd-ended" and not seen["fd"]:  # the first fd link only
+        seen["fd"] += 1
+        raise ProcessLookupError(3, "No such process", name)
+    return real_readlink(name, *args, **kwargs)
+
+os.readlink = fake_readlink
+# The account as /proc shows it: under fakeroot getuid() says 0 while the child's status holds the real uid (as root in
+# CI both are 0), and the scan compares the two.
+real_uid = int(next(l for l in real_open("/proc/self/status") if l.startswith("Uid:")).split()[1])
+os.getuid = lambda: real_uid
+sys.stdin = io.TextIOWrapper(io.BytesIO(path.encode() + b"\0"))
+sys.argv = ["-c", "ssh-agent", "fusermount3"]
+print("child", child.pid, real_uid, flush=True)
+try:
+    exec(compile(code, "lead-worktrees process scan", "exec"), {"__name__": "__main__", "open": fake_open})
+finally:
+    for started in (child, ancestor):
+        if started and started.poll() is None:
+            started.kill()
+            started.wait()
+assert mode != "ancestor-ended-during-read" or seen["ancestor killed"], "the ancestor ended while it was read"
+assert mode not in ("fd-denied", "fd-ended") or seen["fd"], "a fault on an fd link"
+"""
+
+
+def scan_with(mode: str) -> tuple[int, list[str]]:
+    """The scan's lines for a path of this run's own (no other account reaches it), with the child in `mode`."""
+    global SCAN_UID
+    path = TMP / "scan-target"
+    path.mkdir(mode=0o700, exist_ok=True)
+    done = subprocess.run([sys.executable, "-I", "-c", SCAN_HARNESS, str(ROOT / "scripts/lead-worktrees.sh"), mode, str(path)],
+                          capture_output=True, text=True, timeout=60)
+    assert done.returncode == 0, (mode, done.stdout, done.stderr)
+    lines = done.stdout.splitlines()
+    assert lines[0].startswith("child "), lines
+    SCAN_UID = int(lines[0].split()[2])
+    return int(lines[0].split()[1]), lines[1:]
+
+
+SCAN_UID = -1  # the account the last scan ran as, as /proc shows it
+
+
+def test_scan_process_ends_during_read():
+    """#1088: a process that ends between the open and the read of its /proc/<pid>/status (ESRCH, ProcessLookupError)
+    has ended, as one whose entry is gone; a refused read or any other error still makes the check incomplete; an
+    ancestor that ends while it is read leaves the question open, never "not the lead's"."""
+    def about(child, lines):
+        return [line for line in lines if line.split()[2:3] == [str(child)]]
+
+    child, lines = scan_with("none")
+    assert lines[-1] == "complete" and not about(child, lines), lines  # the control: a readable sleep, nothing said
+    child, lines = scan_with("ended-during-read")
+    assert lines[-1] == "complete" and not about(child, lines), ("ended during the read: not incomplete", lines)
+    assert not Path(f"/proc/{child}").exists(), "the child really ended between the open and the read"
+    child, lines = scan_with("status-denied")
+    assert about(child, lines) == [f"incomplete all {child} PermissionError"], lines
+    child, lines = scan_with("status-error")
+    assert about(child, lines) == [f"incomplete all {child} OSError"], lines
+    child, lines = scan_with("links-ended")
+    assert lines[-1] == "complete" and not about(child, lines), ("ESRCH on its links: ended", lines)
+    child, lines = scan_with("links-denied")
+    assert about(child, lines) == [f"incomplete all {child} sleep"], ("a refused link read: incomplete", lines)
+    # on one fd link (comment 4268): a refused read still makes it incomplete; ESRCH keeps the links already read
+    child, lines = scan_with("fd-denied")
+    assert about(child, lines) == [f"incomplete all {child} sleep"], ("a refused fd link: incomplete", lines)
+    child, lines = scan_with("fd-ended")
+    assert about(child, lines) == [f"busy 0 {child} cwd"], ("ESRCH on an fd link: the cwd read before it stays", lines)
+    # a root process that cannot be read, whose ancestor ends while from_lead() reads it, or had ended already: it may
+    # come from the lead's account, so the check is incomplete; one whose parent is init is not the lead's (as root, in
+    # CI, every root process is the lead's own account: incomplete too); nor is one whose parent is the kernel
+    for mode in ("ancestor-ended-during-read", "ancestor-gone"):
+        child, lines = scan_with(mode)
+        assert about(child, lines) == [f"incomplete all {child} sleep"], (mode, lines)
+    for mode in ("root-from-init", "root-from-kernel"):
+        child, lines = scan_with(mode)
+        assert about(child, lines) == ([f"incomplete all {child} sleep"] if SCAN_UID == 0 else []), (mode, lines)
+
+
 def test_worktrees_and_branches():
     w = World("part1")
     merged = w.worktree("merged")
@@ -329,8 +480,8 @@ def test_worktrees_and_branches():
     # retention delay only, never a check.
     refused = w.run("--apply", "--verbose", "--name", "dirty", "--name", "named", "--name", "nothing-of-that-name",
                     "--name", str(w.base), check_rc=1)
-    assert "REFUSED (named): untracked entries (1)" in row_of(refused.stdout, dirty)
-    assert "REFUSED (named): not integrated" in row_of(refused.stdout, named)
+    assert "REFUSED (named): untracked entries (1)" in row_of(refused.stdout, dirty), row_of(refused.stdout, dirty)
+    assert "REFUSED (named): not integrated" in row_of(refused.stdout, named), row_of(refused.stdout, named)
     assert "REFUSED" in line_of(refused.stdout, "nothing-of-that-name")
     assert any(line.startswith(f"{w.base} ") and "REFUSED" in line for line in refused.stdout.splitlines()), refused.stdout
     assert dirty.exists() and named.exists()
@@ -454,9 +605,9 @@ def test_integrated_otherwise():
     assert "patch-equivalent: 1 commit(s) not in main would become unreachable" in row_of(out, picked) \
         and "would remove" not in row_of(out, picked), out
     assert "gate-merge" in row_of(out, gate) and "would remove" in row_of(out, gate)
-    assert "not integrated: 1 commit(s)" in row_of(out, evil)
+    assert "not integrated: 1 commit(s)" in row_of(out, evil), row_of(out, evil)
     assert "retention" in row_of(out, kept) and "kept-by-ref refs/heads/review/kept" in row_of(out, kept), row_of(out, kept)
-    assert "not integrated: 1 commit(s)" in row_of(out, orphan)
+    assert "not integrated: 1 commit(s)" in row_of(out, orphan), row_of(out, orphan)
     # a plain --apply (--days 0: no delay) keeps them; the others it may remove go
     plain = w.run("--apply", "--verbose", "--days", "0", check_rc=0)
     assert squash.exists() and picked.exists() and not gate.exists() and not kept.exists(), plain.stdout
@@ -466,7 +617,7 @@ def test_integrated_otherwise():
         and "would remove" in row_of(planned, squash), row_of(planned, squash)
     assert "patch-equivalent (named: 1 commit(s) become unreachable)" in row_of(planned, picked), row_of(planned, picked)
     done = w.run("--apply", "--verbose", "--days", "0", "--name", "orphan", "--name", "squash", "--name", "picked", check_rc=1)
-    assert "REFUSED (named): not integrated" in row_of(done.stdout, orphan)
+    assert "REFUSED (named): not integrated" in row_of(done.stdout, orphan), row_of(done.stdout, orphan)
     for p in (squash, picked, gate, kept):
         assert not p.exists(), f"{p} kept\n{done.stdout}"
     assert evil.exists() and orphan.exists()
