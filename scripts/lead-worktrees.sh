@@ -277,11 +277,16 @@ def shielded(path):  # no other non-root account can reach it: a directory of th
             return True
     return False
 
+# A process that ends while it is read: its /proc entry is gone (ENOENT, FileNotFoundError), or the file was opened
+# before it ended and the read then finds no process (ESRCH, ProcessLookupError; #1088). Both mean "ended", and nothing
+# else does: a refused read (PermissionError) or any other error still makes the check incomplete.
+ENDED = (FileNotFoundError, ProcessLookupError)
+
 def status(pid):  # (uids, ppid, name) from /proc/<pid>/status, readable for every process; None when it ended
     try:
         with open(b"/proc/" + pid + b"/status", "rb") as handle:
             fields = dict(line.split(b":", 1) for line in handle.read().splitlines() if b":" in line)
-    except FileNotFoundError:
+    except ENDED:
         return None
     name = "".join(c if c.isalnum() or c in "._-" else "?" for c in fields[b"Name"].strip().decode("ascii", "replace")) or "?"
     return {int(u) for u in fields[b"Uid"].split()}, fields[b"PPid"].strip(), name
@@ -314,9 +319,9 @@ def examine(pid):  # ("gone",), ("links", links) or ("denied", uids, ppid, name)
         for fd in os.listdir(base + b"/fd"):
             try:
                 links.append(("open file", os.readlink(base + b"/fd/" + fd)))
-            except FileNotFoundError:
-                pass  # closed meanwhile
-    except FileNotFoundError:
+            except ENDED:
+                pass  # closed meanwhile, or the process ended
+    except ENDED:
         return ("gone",)  # ended meanwhile
     except PermissionError:
         return ("denied",) + st
