@@ -369,10 +369,11 @@ nothing on the Mac, nobody's own browser profile.
   when Chromium ends, however it ends. A Chromium can outlive its run, though: hung and deaf to SIGTERM when its agent
   and wrapper were killed, it keeps the lock and a slot. The launcher writes into each lock it takes who holds it
   (Chromium's pid and start time) and for which run (that run's pid and start time); the next start, `clean`,
-  `profile remove` and `signin` kill (SIGKILL) a holder whose record matches it and whose run no longer runs, by pid
-  and start time together, never by pid alone; `status` names one (`its run ended`). Before the server starts on a
-  profile that nobody holds, the run also removes Chromium's stale singleton files (which Playwright's server reads
-  before it launches) and any leftover browser that still names the profile. A second session asking for the same
+  `profile remove` and `signin` end a holder whose record matches it and whose run no longer runs, by pid and start
+  time together, never by pid alone: SIGTERM (its cookies written), SIGKILL after 5 seconds; `status` names one (`its
+  run ended`). Before the server starts on a profile that nobody holds, the run removes Chromium's stale singleton files
+  (which Playwright's server reads before it launches); a leftover browser that still names the profile is ended by the
+  launcher, which holds the lock then. A second session asking for the same
   profile gets an error of that one call (Playwright's server says "Browser is already in use for …"; the launcher's
   lock holds when Chromium is started some other way): `browser_close` in the other session frees it. A `profile
   create` is built beside its name and renamed into place, so a crash leaves no half-made profile under the name.
@@ -411,9 +412,9 @@ contract).
 
 - **Ends with its agent.** The run watches its parent, the agent (a parent-death signal, and its parent's pid every
   two seconds), is its descendants' subreaper, and its children die with it: when the agent ends, or the server ends,
-  however either ends, the run stops every process it started, Chromium's and Xvfb's included, in about 16 seconds at
-  most (a hung server is killed after 10; Chromium gets 5 to close and write its cookies, then is killed; a headed
-  browser's Xvfb only after that, so the browser keeps its display while it closes). Further signals during that
+  however either ends, the run stops every process it started, Chromium's and Xvfb's included, in about 18.5 seconds
+  at most (a hung server is killed after 10; Chromium gets 5 to close and write its cookies, then is killed; a headed
+  browser's Xvfb only after that, so the browser keeps its display while it closes, 3 more at most). Further signals during that
   clean-up are ignored, so a second one does not cut it short. Killed itself (SIGKILL), its children die with it and
   Chromium gets SIGTERM from its server's end; one that ignores it is ended by the account's next start (above). A
   killed run's folder is removed by the account's next start.

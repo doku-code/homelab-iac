@@ -492,7 +492,13 @@ def term(*_):
     shown = os.path.isdir(sockets) and bool(os.listdir(sockets))  # its display still there while it closes
     open(os.path.join(home, f"flushed-{n}"), "w").write("display-up" if shown else "display-gone")
     os._exit(0)
-signal.signal(signal.SIGTERM, signal.SIG_IGN if behaviour.get("ignore_term") else term)
+deaf = {"left": 1 if behaviour.get("deaf_once") else 0}
+def on_term(*_):
+    if deaf["left"]:
+        deaf["left"] -= 1
+        return
+    term()
+signal.signal(signal.SIGTERM, signal.SIG_IGN if behaviour.get("ignore_term") else on_term)
 if behaviour.get("lower"):
     open("/proc/self/oom_score_adj", "w").write("0")  # as Chromium does with its own (the browser, its zygotes)
 held = bytearray(0)
@@ -778,13 +784,20 @@ def test_run_ends(work: Path):
     # Review round 2, point 3: a SingletonLock left by a dead browser (its pid perhaps another process's now) is gone
     # before the server looks at the profile, as Playwright's does before it launches.
     (profile / "chromium" / "SingletonLock").symlink_to(f"{socket.gethostname()}-{os.getpid()}")
+    # Round 3, point 1: and nothing else. A process naming the profile (another session's launcher before it has taken
+    # the lock) is not the starting server's to end; only the launcher, holding the lock, ends what is left.
+    (work / "node.json").write_text(json.dumps({"launches": 0}))
+    bystander = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(60)", f"--user-data-dir={profile / 'chromium'}"])
     run = subprocess.Popen(command, env=env, stdin=subprocess.PIPE)
     try:
         assert wait_for(lambda: (work / "node.log").exists() and "singleton-lock" in (work / "node.log").read_text(), 20)
         assert "singleton-lock False" in (work / "node.log").read_text(), (work / "node.log").read_text()
+        assert alive(bystander.pid), "a starting server ends no process naming the profile"
     finally:
         run.send_signal(signal.SIGTERM)
         run.wait(30)
+        bystander.kill()
+        bystander.wait()
     reset()
     # The memory watch: past watch_mib the browser is ended, the next start is told why, the one after runs.
     fake.write(watch_mib=48)
@@ -809,7 +822,7 @@ def test_run_ends(work: Path):
     fake.write(per_account=1)
     for how in ("next start", "next browser of a running server", "clean", "profile remove"):
         reset()
-        (work / "chrome.json").write_text(json.dumps({"ignore_term": True}))
+        (work / "chrome.json").write_text(json.dumps({"deaf_once": True} if how == "clean" else {"ignore_term": True}))
         run = subprocess.Popen(command[:-1], env=env, stdin=subprocess.PIPE)
         assert wait_for(lambda: fake.chromes(), 20)
         chrome = fake.chromes()[0]["pid"]
@@ -832,9 +845,14 @@ def test_run_ends(work: Path):
         assert f"pid {chrome}, its run ended: dokulab-browser clean ends it" in shown.stdout, shown.stdout
         (work / "chrome.json").write_text("{}")
         if how == "next start":
+            # The orphan's Chromium left a SingletonLock; the next server may remove it only once the orphan is gone
+            # (its lock free), so it is gone when the server looks only if `mcp` ended the orphan first (round 3).
+            (profile / "chromium" / "SingletonLock").symlink_to(f"{socket.gethostname()}-{chrome}")
+            (work / "node.log").unlink()
             again = subprocess.Popen(command[:-1], env=env, stdin=subprocess.PIPE)
             assert wait_for(lambda: len(fake.chromes()) == 2, 20), (work / "node.log").read_text()
             assert not alive(chrome) and browser.flock_holder(lock) == fake.chromes()[1]["pid"], "the next start ended it"
+            assert "singleton-lock False" in (work / "node.log").read_text().splitlines()[0], (work / "node.log").read_text()
             # A live run's browser is never taken for one left over.
             cleaned = subprocess.run(plain + ["clean"], env=env, capture_output=True, text=True, timeout=30)
             assert "browsers left by ended runs: 0" in cleaned.stdout and alive(fake.chromes()[1]["pid"]), cleaned.stdout
@@ -852,17 +870,20 @@ def test_run_ends(work: Path):
                 launched.wait()
         elif how == "clean":
             cleaned = subprocess.run(plain + ["clean"], env=env, capture_output=True, text=True, timeout=30)
-            assert f"browser {chrome} left by an ended run, killed" in cleaned.stdout, cleaned.stdout
+            assert f"browser {chrome} left by an ended run, closed" in cleaned.stdout, cleaned.stdout
+            assert (work / "flushed-0").exists(), "asked with SIGTERM first: it closed in its own time (round 3, point 2)"
             assert not alive(chrome) and browser.flock_holder(lock) is None and browser.flock_holder(slot) is None
         else:
             removed = subprocess.run(plain + ["profile", "remove", "grafana"], env=env, capture_output=True, text=True, timeout=30)
             assert removed.returncode == 0 and not profile.exists() and not alive(chrome), removed.stderr
-            assert browser.flock_holder(slot) == chrome or not alive(chrome)
+            assert not (work / "flushed-0").exists(), "deaf to SIGTERM: killed after its five seconds"
+            assert browser.flock_holder(slot) is None, "its slot free with it"
     print("PASS: a run with a stand-in MCP server: its agent killed while the server hangs, and wrapper, server, Chromium, "
           f"Xvfb, lock and slot gone in {took:.0f} s; a second signal does not cut Chromium's close short; a browser past "
           "the memory watch ended, the next start told why, the one after that allowed; a score Chromium lowered raised again; "
           "Xvfb stopped after Chromium; a stale SingletonLock cleared before the server looks; a browser deaf to SIGTERM "
-          "that outlived its killed run named by status and ended by the next start, clean and profile remove, never a "
+          "that outlived its killed run named by status and ended by the next start (its SingletonLock gone before the "
+          "server looks), the launcher, clean (SIGTERM first: it closed) and profile remove (SIGKILL after 5 s), never a "
           "live run's or one whose start time differs")
 
 
@@ -904,6 +925,18 @@ sys.stdin.read()  # until the wrapper closes its input (the sign-in browser clos
 """
 
 
+ORPHAN_HOLDER = """
+import fcntl, os, signal, sys, time
+fd = os.open(sys.argv[1], os.O_RDWR | os.O_CREAT, 0o600)
+fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+start = open("/proc/self/stat").read().rsplit(")", 1)[1].split()[19]
+os.write(fd, f"{os.getpid()} {start} {sys.argv[2]} {sys.argv[3]}\\n".encode())
+signal.signal(signal.SIGTERM, signal.SIG_IGN)
+print("held", flush=True)
+time.sleep(60)
+"""
+
+
 def test_signin_with_stand_ins(work: Path):
     """dokulab-browser signin, with stand-ins for Xvfb, xauth, x11vnc and node: the display and its cookie (on xauth's
     standard input only), x11vnc on loopback with a one-time password file it removes, the instructions, the end when
@@ -923,8 +956,17 @@ def test_signin_with_stand_ins(work: Path):
     command = [sys.executable, "-I", "-B", str(work / "bin" / "dokulab-browser")]
     made = subprocess.run(command + ["profile", "create", "grafana", "--origin", "https://grafana.doku-lab.net"], env=env, capture_output=True, text=True)
     assert made.returncode == 0, made.stderr
+    # A browser left by an ended run holds the profile's lock (deaf to SIGTERM): the sign-in ends it, then runs.
+    gone_run = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(30)"])
+    gone_start = browser.start_time(gone_run.pid)
+    gone_run.kill()
+    gone_run.wait()
+    holder = subprocess.Popen([sys.executable, "-I", "-c", ORPHAN_HOLDER, str(work / "state/profiles/grafana/lock"), str(gone_run.pid),
+                               str(gone_start)], stdout=subprocess.PIPE, text=True)
+    assert holder.stdout.readline().strip() == "held"
     out = subprocess.run(command + ["signin", "grafana", "--minutes", "2"], env=env, capture_output=True, text=True, timeout=60)
     assert out.returncode == 0, (out.stdout, out.stderr)
+    assert holder.wait(10) == -signal.SIGKILL, "the sign-in ended the browser its ended run left"
     port = int(re.search(r"ssh -N -L 5901:127\.0\.0\.1:(\d+) ubuntu@agent-compute-01\n", out.stdout).group(1))
     assert 5990 <= port <= 5999
     password = re.search(r"password (\S{8}) \(once\)", out.stdout).group(1)
@@ -982,7 +1024,8 @@ def test_signin_with_stand_ins(work: Path):
         del os.environ["DOKULAB_BROWSER_STATE"]
     print("PASS: a sign-in (stand-ins for Xvfb, xauth, x11vnc and node): its own display, the X cookie on xauth's standard "
           "input and on no command line, x11vnc on loopback for one viewer with a one-time password it removes, the "
-          "instructions, the end when the viewer leaves, nothing left; refused for an account not listed in the system's "
+          "instructions, the end when the viewer leaves, nothing left; a browser left by an ended run on the profile "
+          "ended first; refused for an account not listed in the system's "
           "configuration (a caller's own configuration widens nothing), while the "
           "profile is open, while the scope says stop, and past 60 minutes")
 

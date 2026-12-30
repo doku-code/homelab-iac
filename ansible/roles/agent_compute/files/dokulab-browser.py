@@ -281,16 +281,23 @@ def orphan(path: Path) -> int | None:
 
 
 def end_orphan(path: Path) -> str | None:
-    """A browser whose run is dead (its agent and wrapper killed while Chromium hung, deaf to SIGTERM) holds its lock
-    and slot for ever: killed (SIGKILL, with its descendants), and its lock waited for, five seconds at most."""
+    """A browser whose run is dead (its agent and wrapper killed while Chromium hung) holds its lock and slot for ever:
+    asked to close (SIGTERM: its last cookies written), given five seconds to let go of the lock, then killed (SIGKILL,
+    with its descendants) and waited for, two seconds more at most."""
     pid = orphan(path)
     if pid is None:
         return None
-    signal_all([pid, *descendants(pid)], signal.SIGKILL)
+    signal_all([pid], signal.SIGTERM)
     deadline = time.monotonic() + 5
-    while flock_holder(path) is not None and time.monotonic() < deadline:
+    while flock_holder(path) == pid and time.monotonic() < deadline:
         time.sleep(0.1)
-    return f"browser {pid} left by an ended run, killed"
+    if flock_holder(path) != pid:
+        return f"browser {pid} left by an ended run, closed"
+    signal_all([pid, *descendants(pid)], signal.SIGKILL)
+    deadline = time.monotonic() + 2
+    while flock_holder(path) == pid and time.monotonic() < deadline:
+        time.sleep(0.1)
+    return f"browser {pid} left by an ended run, killed after 5 s"
 
 
 def release_orphans(config: dict | None, profile: dict | None = None) -> list[str]:
@@ -342,6 +349,19 @@ class ProfileLock:
         os.pwrite(self.fd, line, 0)
 
 
+def take_profile(profile: dict, patience: float = 2.0) -> ProfileLock:
+    """The profile's lock for the launcher: a server starting on the profile holds it for a moment (its singleton
+    files), so a refusal waits up to `patience` seconds before it stands."""
+    deadline = time.monotonic() + patience
+    while True:
+        try:
+            return ProfileLock(profile["path"]).__enter__()
+        except Refused:
+            if time.monotonic() >= deadline:
+                raise
+            time.sleep(0.1)
+
+
 def slots_dir() -> Path:
     return private_dir(state_root() / "slots")
 
@@ -385,6 +405,13 @@ def clear_stale(profile: dict) -> list[str]:
             cleared.append(f"process {pid}")
         except ProcessLookupError:
             pass
+    return cleared + clear_singletons(profile)
+
+
+def clear_singletons(profile: dict) -> list[str]:
+    """Chromium's own singleton files of a profile (SingletonLock names a host and a pid, perhaps reused since). Only
+    while the profile's lock is held: a running browser's are never removed."""
+    cleared = []
     for name in CHROMIUM_LOCKS:
         path = profile["chromium"] / name
         if os.path.lexists(path):
@@ -746,7 +773,8 @@ class Run:
                 pass
 
     def stop(self) -> None:
-        """Bounded (about 16 seconds at most) and not interrupted by further signals: a second SIGTERM must not cut the
+        """Bounded (about 18.5 seconds at most: 10 for the server, 5 for the browser, 3 for the display) and not
+        interrupted by further signals: a second SIGTERM must not cut the
         browser's own close short (its last cookies), nor leave processes behind."""
         for sig in (signal.SIGTERM, signal.SIGINT, signal.SIGHUP):
             signal.signal(sig, signal.SIG_IGN)
@@ -799,11 +827,12 @@ def run_mcp(config: dict, profile_arg: str | None, headed: bool) -> int:
     release_orphans(config, profile)
     if profile:
         # Playwright's server reads Chromium's SingletonLock before the launcher runs: one left by a dead browser (its
-        # pid perhaps reused since) would refuse the profile. Cleared while the profile's lock is free; when it is
-        # held, the browser call says so.
+        # pid perhaps reused since) would refuse the profile. Removed while the profile's lock is free, nothing else:
+        # a process left naming the profile is the launcher's to end (it holds the lock then; a launcher of another
+        # session starting meanwhile waits a moment for it). When the lock is held, the browser call says so.
         try:
             with ProfileLock(profile["path"]):
-                clear_stale(profile)
+                clear_singletons(profile)
         except Refused:
             pass
     stop_on_signals()
@@ -914,7 +943,7 @@ def run_launcher(argv: list[str]) -> int:
     profile = profile_of(argv)
     release_orphans(config, profile)
     if profile:
-        held.append(ProfileLock(profile["path"]).__enter__())
+        held.append(take_profile(profile))
         clear_stale(profile)
     held.append(take_slot(config))
     owner = run_identity()
