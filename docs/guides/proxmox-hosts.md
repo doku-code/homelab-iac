@@ -6,7 +6,7 @@ type: guide
 status: current
 importance: 3
 created: 2026-12-06
-updated: 2026-12-24
+updated: 2026-12-30
 tags: [guide, proxmox, storage, opentofu]
 topics: [proxmox, storage, local-lvm, lab-vms, core-vms, lvmthin, grub, pve-core, pve-compute]
 source_paths: [terraform/stacks/k3s/variables.tf, terraform/stacks/postgresql/variables.tf, terraform/stacks/dns/variables.tf, terraform/stacks/edge/variables.tf, terraform/stacks/deploy-runner/variables.tf, terraform/stacks/ci-runner/variables.tf, terraform/stacks/phase/variables.tf, terraform/stacks/vaultwarden/variables.tf, terraform/stacks/storage/variables.tf, services/observability/alerts.yml]
@@ -27,10 +27,10 @@ only, and a second NVMe for the guests; `pve-management` got a second NVMe on 20
 
 | Node | Guest storage | Behind it | `local-lvm` |
 |------|---------------|-----------|-------------|
-| `pve-core` | **`core-vms`** (lvmthin, `nodes pve-core`) | Samsung 970 EVO 1 TB, VG `vg_core_vms`, thin pool 907 GiB | 168 GiB on the 256 GB boot disk: no guest |
-| `pve-compute` | **`lab-vms`** (lvmthin, `nodes pve-compute`) | Samsung 990 PRO 2 TB, VG `vg_lab_vms` | 144 GiB on the 256 GB boot disk: no guest |
-| `pve-management` | **`mgmt-vms`** (lvmthin, `nodes pve-management`) | Samsung PM981a 256 GB (added 2026-12-09), VG `vg_mgmt_vms`, thin pool 218 GiB: since 2026-12-14/15 `mgmt-vault-01`, `mgmt-secrets-01`, `k3s-server-01` (WP #594) | on the 256 GB boot disk: no guest (its three former guests moved to `pve-infra` on 2026-12-14) |
-| `pve-infra` | `local-lvm` | its only disk (256 GB SATA) | |
+| `pve-core` | **`core-vms`** (lvmthin, `nodes pve-core`) | Samsung 970 EVO 1 TB, VG `vg_core_vms`, thin pool 907 GiB; since 2026-12-30 also `home-assistant-01` and the six parked media containers (#1101) | 168 GiB on the 256 GB boot disk: no guest |
+| `pve-compute` | **`lab-vms`** (lvmthin, `nodes pve-compute`) | Samsung 990 PRO 2 TB, VG `vg_lab_vms`; since 2026-12-30 also `infra-edge-01` and `ts-router-02` (#1101) | 144 GiB on the 256 GB boot disk: no guest |
+| `pve-management` | **`mgmt-vms`** (lvmthin, `nodes pve-management`) | Samsung PM981a 256 GB (added 2026-12-09), VG `vg_mgmt_vms`, thin pool 218 GiB: since 2026-12-14/15 `mgmt-vault-01`, `mgmt-secrets-01`, `k3s-server-01` (WP #594); since 2026-12-30 `infra-observability-01` too, for a while (#1101) | on the 256 GB boot disk: no guest (its three former guests moved to `pve-infra` on 2026-12-14) |
+| `pve-infra` | `local-lvm` | its only disk (256 GB SATA) | no guest since 2026-12-30: its ten guests moved to the nodes above before it leaves the cluster (#1100) |
 | `pve-lab` | `local-lvm` | its only disk (512 GB) | |
 
 `local` (directory) stays where cloud images and templates are downloaded on every node. Installation media are

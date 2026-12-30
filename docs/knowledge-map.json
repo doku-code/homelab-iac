@@ -7770,8 +7770,8 @@
     },
     {
       "id": "GUIDE-media-stack",
-      "title": "Media services: Jellyfin, Seerr, Radarr, Sonarr, Prowlarr and FlareSolverr, one container each on pve-infra",
-      "summary": "What runs where, how a request travels from Seerr to the real library, what of the NAS is writable and why, the recycling bin, and how to operate, test, back up and restore the media services.",
+      "title": "Media services: Jellyfin, Seerr, Radarr, Sonarr, Prowlarr and FlareSolverr, one container each, parked on pve-core",
+      "summary": "Parked since 2026-12-30 and how to un-park; what runs where, how a request travels from Seerr to the real library, what of the NAS is writable and why, the recycling bin, and how to operate, test, back up and restore the media services.",
       "importance": 3,
       "lifecycle": "active",
       "topics": [
@@ -7818,7 +7818,8 @@
       "source": null,
       "version": null,
       "headings": [
-        "Media services on pve-infra",
+        "Media services (parked)",
+        "Parked since 2026-12-30",
         "What runs where",
         "Names and sign-in",
         "How a request travels",

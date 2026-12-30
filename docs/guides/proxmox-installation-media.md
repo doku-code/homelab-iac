@@ -6,7 +6,7 @@ type: guide
 status: current
 importance: 3
 created: 2026-12-04
-updated: 2026-12-23
+updated: 2026-12-30
 tags: [guide, proxmox, storage, truenas]
 related: [TASK-067, TASK-065, TASK-083, ADR-012, ADR-021, GUIDE-truenas-metrics-alerts-and-apps-as-files, REF-bpg-proxmox-0-112-shared-nfs-storage-and-download-file, REF-proxmox-ve-9-nfs-storage-with-an-unresponsive-server]
 source_paths: [terraform/stacks/pve-media-storage, terraform/stacks/pve-media, terraform/modules/media-datastore, scripts/pve-media-storage.py, scripts/tofu-plan-policy.py, scripts/media-audit.py, scripts/haos-image.sh, scripts/disposable-vm.py]
@@ -199,7 +199,7 @@ what is really there).
 | `terraform/stacks/pve-media-storage` `proxmox_storage_nfs.media` | storage definition | — | cluster-wide | — | — | **new**: registered by root, imported (part 1) |
 | `terraform/stacks/pve-media` `proxmox_download_file.image` | import, vztmpl, iso | `media` | `pve-management` (downloads once for all) | `images` in tfvars (example: Debian 13 genericcloud 20261116-2664, debian-13-standard 13.6-1) | SHA-512/SHA-256 required | **new**, to apply (part 1) |
 | `scripts/haos-image.sh` (`make home-assistant-image`) | import (unpacked .xz) | `media` (was `local`) | through `pve-management` | `github.com/home-assistant/operating-system/releases/download/<v>/haos_ova-<v>.qcow2.xz` | SHA-256 `HAOS_SHA256` in the Makefile | **switched** (part 1; refuses until media is active); lock on the storage |
-| `terraform/stacks/home-assistant` `import_from` | import (reference) | `media_datastore` = `media` (was `local`), checked by `media-datastore` | `pve-management` | — | — | **switched** (part 2); `import_from` is in `ignore_changes`: no plan change |
+| `terraform/stacks/home-assistant` `import_from` | import (reference) | `media_datastore` = `media` (was `local`), checked by `media-datastore` | `pve-core` | — | — | **switched** (part 2); `import_from` is in `ignore_changes`: no plan change |
 | `terraform/stacks/disposable-vm` `image_id`, `scripts/disposable-vm.py` | import (reference) | `media` for `up` (was `local`); `local` still accepted for `down` of an older lease | `pve-lab` | — (the workflow downloads nothing) | — | **switched** (part 2); `up` refuses when media is unusable |
 | `terraform/stacks/deploy-runner` `debian` | import | `profile.image_datastore` = `local` | `pve-core` | cloud.debian.org trixie 20261116-2664 genericcloud qcow2 | SHA-512 | live, kept |
 | `terraform/stacks/ci-runner` `debian` (`ci-runner-…`) | import | `image_datastore` = `local` | `pve-core` | same | SHA-512 | live, kept |
@@ -209,10 +209,10 @@ what is really there).
 | `terraform/stacks/dns` `debian[node]` (`dns-…`) | import | `local` | `pve-infra`, `pve-lab` | same | SHA-512 | live, kept |
 | `terraform/stacks/phase` `debian` (`phase-…`) | import | `local` | `pve-compute` | same | SHA-512 | live, kept |
 | `terraform/stacks/authentik` `debian` (`identity-…`) | import | `local` | `pve-lab` | same | SHA-512 | live, kept |
-| `terraform/stacks/observability` `debian` (`observability-…`) | import | `local` | `pve-management` | same | SHA-512 | live, kept |
-| `terraform/stacks/edge` `template[node]` (`edge-…`) | vztmpl | `local` | `pve-core`, `pve-infra` | download.proxmox.com debian-13-standard_13.6-1_amd64.tar.zst | SHA-512 | live, kept |
+| `terraform/stacks/observability` `removed { proxmox_download_file.debian }`; `image_id` reads `media` | import (forgotten; reference) | `media_datastore` = `media` (was `local`) | `pve-management` | — | — | **switched** (#1101): the file on the former node is left unowned, an audit candidate |
+| `terraform/stacks/edge` `removed { proxmox_download_file.template }`; `template_file_id` reads `media` | vztmpl (forgotten; reference) | `media_datastore` = `media` (was `local`) | `pve-core`, `pve-compute` | — | — | **switched** (#1101): the files on `pve-core` and the former node are left unowned, audit candidates |
 | `terraform/stacks/vaultwarden` `template` (`vault-…`) | vztmpl | `local` | `pve-compute` | same | SHA-512 | live, kept |
-| `terraform/stacks/media` `template` (bare name) | vztmpl | `local` | `pve-infra` | same | SHA-512 | live, kept |
+| `terraform/stacks/media` `removed { proxmox_download_file.template }`; `template_file_id` reads `media` | vztmpl (forgotten; reference) | `media_datastore` = `media` (was `local`) | `pve-core` (parked) | — | — | **switched** (#1101): the file on the former node is left unowned, an audit candidate |
 | `terraform/stacks/media` `removed { proxmox_download_file.debian }`, `pve-management-control` `removed { …ubuntu }` | import (forgotten) | `local` | `pve-infra`, `pve-management` | — | — | files left on the nodes, unowned: audit candidates |
 | `terraform/stacks/pve-lab-controller` `linux` | import | `profile.image_datastore` | `profile.node` | tfvars | SHA-256 | **legacy**, untouched |
 | `terraform/stacks/pve-lab-k3s` `linux[...]` | import | per placement | per placement | tfvars | SHA-256 | **legacy** (guests gone), untouched |
