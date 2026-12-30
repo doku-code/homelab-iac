@@ -17,7 +17,7 @@ dateCreated: '2026-11-25T00:00:00.000Z'
 
 # Identity and secrets map
 
-> **ID:** GUIDE-map-identity · **Type:** guide · **Status:** current · **Updated:** 2026-11-25 · **Source:** Homelab/homelab-iac · commit [85f5fe7e85ff](https://git.doku-lab.net/Homelab/homelab-iac/src/commit/85f5fe7e85ffeb6e44b6d6d665c08895dd896cff/docs/hubs/identity-and-secrets-map.md) · `docs/hubs/identity-and-secrets-map.md` · [on main](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/docs/hubs/identity-and-secrets-map.md)
+> **ID:** GUIDE-map-identity · **Type:** guide · **Status:** current · **Updated:** 2026-11-25 · **Source:** Homelab/homelab-iac · commit [c23d0de328be](https://git.doku-lab.net/Homelab/homelab-iac/src/commit/c23d0de328bec2e01f5dff88f020e672bce3c837/docs/hubs/identity-and-secrets-map.md) · `docs/hubs/identity-and-secrets-map.md` · [on main](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/docs/hubs/identity-and-secrets-map.md)
 >
 > **Related:** [Target homelab platform architecture](/docs/architecture/platform) · [ADR-004: Secrets — Phase at runtime, SOPS + age for bootstrap](/docs/decisions/adr-004-secrets-phase-runtime-sops-bootstrap) · [ADR-017: Authentik is the single sign-on of the platform, declared in Git, never a bootstrap dependency](/docs/decisions/adr-017-authentik-is-the-single-sign-on-of-the-platform-declared-in)
 
@@ -78,7 +78,7 @@ The table lists paths, never values.
 | `/home-assistant` | `make home-assistant-config`, `make home-assistant-config-status` |
 | `/homepage` | `make homepage-deploy`, `make homepage-pbs-token-check`, `make media-connect` |
 | `/ingress` | `make edge-configure`, `make ingress-certs-deploy`, `make ingress-tls-deploy` |
-| `/k3s` | `make k3s-cluster-configure` |
+| `/k3s` | `make k3s-cluster-configure`, `make k3s-etcd-snapshot-s3-check` |
 | `/kiosk` | `make kiosk-configure`, `make observability-configure` |
 | `/media` | `make homepage-jellyfin-key`, `make media-configure`, `make media-connect` |
 | `/monitoring` | `make observability-configure` |
