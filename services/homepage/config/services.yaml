@@ -181,11 +181,6 @@
         icon: proxmox.png
         href: https://pve-core.doku-lab.net
         description: Intel Core i7-11700 · 32 GB RAM · 1 TB NVMe · SFP28 at 10 Gb
-    - PVE Infra:
-        id: pve-infra-service
-        icon: proxmox.png
-        href: https://pve-infra.doku-lab.net
-        description: Intel Celeron N5095A · 16 GB RAM · 256 GB SATA SSD
     - PVE Lab:
         id: pve-lab-service
         icon: proxmox.png

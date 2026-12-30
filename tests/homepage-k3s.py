@@ -239,7 +239,7 @@ def widget_api():
         {"type": "lxc", "node": "pve-core", "vmid": 120, "name": "ct", "status": "stopped", "maxmem": 1 * gib},
         {"type": "storage", "node": "pve-core", "storage": "local-lvm", "status": "available", "disk": 10 * gib, "maxdisk": 100 * gib},
         {"type": "storage", "node": "pve-core", "storage": "nfs", "shared": 1, "status": "available", "disk": 5 * gib, "maxdisk": 50 * gib},
-        {"type": "storage", "node": "pve-infra", "storage": "nfs", "shared": 1, "status": "available", "disk": 5 * gib, "maxdisk": 50 * gib},
+        {"type": "storage", "node": "pve-compute", "storage": "nfs", "shared": 1, "status": "available", "disk": 5 * gib, "maxdisk": 50 * gib},
     ]
     nodes = server.proxmox_nodes(cluster, resources, {"pve-core": 0.5})
     core = nodes["pve_core"]
@@ -302,7 +302,7 @@ def widget_api():
     server.collect_jellyfin(state, sources)
     server.Qbit().collect(state, sources)
     snapshot = state.snapshot()
-    assert all(node["error"] == "not connected yet" for node in snapshot["nodes"].values()) and len(snapshot["nodes"]) == 5
+    assert all(node["error"] == "not connected yet" for node in snapshot["nodes"].values()) and len(snapshot["nodes"]) == 4
     assert snapshot["plex"] == snapshot["jellyfin"] == snapshot["qbit"] == {"configured": False} and "truenas" not in snapshot
     assert snapshot["summary"]["compute"]["cores"] == 0
 

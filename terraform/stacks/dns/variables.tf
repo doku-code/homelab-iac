@@ -22,8 +22,8 @@ variable "profile" {
     disk_datastore = optional(string)
   })
   validation {
-    condition     = contains(["pve-core", "pve-infra", "pve-lab", "pve-compute"], var.profile.node)
-    error_message = "The DNS VM runs on pve-core, pve-infra, pve-lab or pve-compute."
+    condition     = contains(["pve-core", "pve-lab", "pve-compute"], var.profile.node)
+    error_message = "The DNS VM runs on pve-core, pve-lab or pve-compute."
   }
   validation {
     condition     = var.profile.vm_id >= 370 && var.profile.vm_id <= 371 && can(regex("^192\\.168\\.0\\.7[01]/24$", var.profile.ipv4))
@@ -55,8 +55,8 @@ variable "standby" {
   })
   default = null
   validation {
-    condition     = var.standby == null || contains(["pve-core", "pve-infra", "pve-lab", "pve-compute"], try(var.standby.node, ""))
-    error_message = "The standby DNS VM runs on pve-core, pve-infra, pve-lab or pve-compute."
+    condition     = var.standby == null || contains(["pve-core", "pve-lab", "pve-compute"], try(var.standby.node, ""))
+    error_message = "The standby DNS VM runs on pve-core, pve-lab or pve-compute."
   }
   validation {
     condition     = var.standby == null || (try(var.standby.vm_id, 0) >= 370 && try(var.standby.vm_id, 0) <= 371 && can(regex("^192\\.168\\.0\\.7[01]/24$", try(var.standby.ipv4, ""))))

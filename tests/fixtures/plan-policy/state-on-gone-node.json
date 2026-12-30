@@ -1,0 +1,24 @@
+{
+  "format_version": "1.0",
+  "terraform_version": "1.11.0",
+  "values": {
+    "root_module": {
+      "resources": [
+        {"address": "proxmox_download_file.template[\"pve-fixture-gone\"]", "mode": "managed", "type": "proxmox_download_file",
+         "name": "template", "index": "pve-fixture-gone", "values": {"node_name": "pve-fixture-gone", "datastore_id": "local"}},
+        {"address": "proxmox_download_file.template[\"pve-fixture-kept\"]", "mode": "managed", "type": "proxmox_download_file",
+         "name": "template", "index": "pve-fixture-kept", "values": {"node_name": "pve-fixture-kept", "datastore_id": "local"}},
+        {"address": "data.proxmox_virtual_environment_nodes.all", "mode": "data", "type": "proxmox_virtual_environment_nodes",
+         "name": "all", "values": {"node_name": "pve-fixture-gone"}}
+      ],
+      "child_modules": [
+        {"address": "module.edge[\"fixture-ct-04\"]", "resources": [
+          {"address": "module.edge[\"fixture-ct-04\"].proxmox_virtual_environment_container.this", "mode": "managed",
+           "type": "proxmox_virtual_environment_container", "name": "this", "values": {"node_name": "pve-fixture-gone", "vm_id": 9004}}]},
+        {"address": "module.edge[\"fixture-ct-05\"]", "resources": [
+          {"address": "module.edge[\"fixture-ct-05\"].proxmox_virtual_environment_container.this", "mode": "managed",
+           "type": "proxmox_virtual_environment_container", "name": "this", "values": {"node_name": "pve-fixture-kept", "vm_id": 9005}}]}
+      ]
+    }
+  }
+}

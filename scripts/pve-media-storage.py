@@ -15,8 +15,8 @@ import sys
 from pathlib import Path
 
 DEFINITION = Path(__file__).resolve().parents[1] / "terraform/stacks/pve-media-storage/media-storage.json"
-NODES = {"pve-management": "192.168.0.10", "pve-core": "192.168.0.11", "pve-infra": "192.168.0.12",
-         "pve-compute": "192.168.0.14", "pve-lab": "192.168.0.16"}
+NODES = {"pve-management": "192.168.0.10", "pve-core": "192.168.0.11", "pve-compute": "192.168.0.14",
+         "pve-lab": "192.168.0.16"}
 ALLOWED_CONTENT = {"iso", "vztmpl", "import"}
 OPTIONS_RE = re.compile(r"^vers=(3|4\.1|4\.2),hard,timeo=[1-9][0-9]*,retrans=[1-9][0-9]*\Z")
 

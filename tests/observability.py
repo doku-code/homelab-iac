@@ -777,7 +777,9 @@ def fixture_rules():
 # The outage of 2026-12-07 (docs/guides/alerts.md): rule -> severity, for, and the fragments that make its shape.
 OUTAGE_RULES = {
     "HostSilent": ("critical", "5m", ['max by (instance) (lag(node_load1{lifecycle!="disposable",instance!~"', '"}[7d])) > 300']),
-    "ProxmoxHostSilent": ("critical", "2m", ['count_over_time(node_load1{instance=~"pve-.+"}[7d] offset 5m) unless count_over_time(node_load1{instance=~"pve-.+"}[5m])']),
+    "ProxmoxHostSilent": ("critical", "2m", ['count_over_time(node_load1{instance=~"pve-.+",instance!~"' + "|".join(
+        p["host"] for p in yaml.safe_load((ROOT / "services/parked-hosts.yaml").read_text())["parked"])
+        + '"}[7d] offset 5m) unless count_over_time(node_load1{instance=~"pve-.+"}[5m])']),
     "MemoryAvailableLow": ("warning", "10m", ["avg_over_time(node_memory_MemAvailable_bytes[10m]) / node_memory_MemTotal_bytes < 0.15"]),
     "MemoryAvailableCritical": ("critical", "5m", ["avg_over_time(node_memory_MemAvailable_bytes[5m]) / node_memory_MemTotal_bytes < 0.10"]),
     "MemoryStalling": ("warning", "5m", ["rate(node_pressure_memory_waiting_seconds_total[5m]) > 0.10"]),
@@ -1946,6 +1948,15 @@ def parked_rules_check(rules, names):
     assert re.findall(r'instance!~"([^"]*)"', silent["expr"]) == [regex], silent["expr"]
     assert silent["expr"] == f'max by (instance) (lag(node_load1{{lifecycle!="disposable",instance!~"{regex}"}}[7d])) > 300', silent["expr"]
     assert silent["for"] == "5m" and silent["labels"] == {"severity": "critical"}
+    # #1115: a Proxmox host that left the cluster is parked for the seven days the rule looks back; another host that
+    # falls silent still fires.
+    proxmox = rules["ProxmoxHostSilent"]
+    assert proxmox["expr"] == (f'count_over_time(node_load1{{instance=~"pve-.+",instance!~"{regex}"}}[7d] offset 5m) '
+                               'unless count_over_time(node_load1{instance=~"pve-.+"}[5m])'), proxmox["expr"]
+    gone = [series_of(t0, hm("06:00"), {"__name__": "node_load1", "instance": host}) for host in names if host.startswith("pve-")]
+    states = alert_states(proxmox, [series_of(t0, hm("06:00"), {"__name__": "node_load1", "instance": "pve-lab"}),
+                                    series_of(t0, noon, {"__name__": "node_load1", "instance": "pve-core"})] + gone, t0, noon, step=60)
+    assert set(states) == {(("instance", "pve-lab"),)}, states
     reporting = rules["ParkedHostReporting"]
     assert re.findall(r'instance=~"([^"]*)"', reporting["expr"]) == [regex], reporting["expr"]
     assert re.findall(r'job=~"integrations/blackbox/\(([^"]*)\)"', reporting["expr"]) == [regex], reporting["expr"]
@@ -1991,9 +2002,9 @@ def parked_hosts():
     rules = {r["alert"]: r for g in yaml.safe_load((OBS / "alerts.yml").read_text())["groups"] for r in g["rules"]}
     parked_rules_check(rules, names)
     # Two names: the same rules with the list written as the file's would be; and a list out of step is refused.
-    two = ["mgmt-control-01", "old-host-02"]
+    two = ["mgmt-control-01", "pve-old-02"]
     widened = {k: dict(r, expr=r["expr"].replace(f'"{"|".join(names)}"', f'"{"|".join(two)}"').replace(f'({"|".join(names)})', f'({"|".join(two)})'))
-               if k in ("HostSilent", "ParkedHostReporting", "ServiceNotAnswering") else r for k, r in rules.items()}
+               if k in ("HostSilent", "ParkedHostReporting", "ServiceNotAnswering", "ProxmoxHostSilent") else r for k, r in rules.items()}
     parked_rules_check(widened, two)
     try:
         parked_rules_check(rules, two)
@@ -2002,7 +2013,7 @@ def parked_hosts():
     else:
         raise AssertionError("rules that leave out one parked name must fail the check")
     assert "ParkedHostReporting" in (ROOT / "docs/guides/alerts.md").read_text()
-    print(f"PASS: parked hosts ({', '.join(names)}): HostSilent leaves out exactly them and still fires for an ordinary silent "
+    print(f"PASS: parked hosts ({', '.join(names)}): HostSilent and ProxmoxHostSilent leave out exactly them and still fire for an ordinary silent "
           "host; ParkedHostReporting fires when one reports again; checked on a list of two names too")
 
 
@@ -2974,12 +2985,12 @@ def charts_and_collectors():
     # No rule names the two retired jobs either: their last series are deleted in VictoriaMetrics (the record's step 5).
     assert not [r["alert"] for r in rules if "plane-" in r["expr"]]
     # The Proxmox hosts: the agent adds the hardware sensors there and nowhere else; the dashboard and the four
-    # rules only ask for what those collectors give, and the ingest route lets the five hosts in.
+    # rules only ask for what those collectors give, and the ingest route lets the four hosts in.
     assert defaults["alloy_agent_hardware"] is False and defaults["alloy_agent_hardware_collectors"] == ["hwmon"]
     hosts = yaml.safe_load((ROOT / "ansible/inventories/proxmox-hosts.yml").read_text())["all"]["children"]["proxmox_hosts"]
     assert hosts["vars"]["alloy_agent_hardware"] is True and {h["ansible_host"] for h in hosts["hosts"].values()} == {
-        "192.168.0.10", "192.168.0.11", "192.168.0.12", "192.168.0.14", "192.168.0.16"}
-    assert {"192.168.0.10/31", "192.168.0.12/32", "192.168.0.14/32", "192.168.0.16/32"} <= set(managed)
+        "192.168.0.10", "192.168.0.11", "192.168.0.14", "192.168.0.16"}, "pve-infra (.12) left the cluster (#1115)"
+    assert {"192.168.0.10/31", "192.168.0.14/32", "192.168.0.16/32"} <= set(managed) and "192.168.0.12/32" not in managed
     assert '"hwmon"' not in plain, "a VM has no hardware sensors to read"
     hardware = json.loads((OBS / "dashboards/Infrastructure/proxmox-hosts.json").read_text())
     asked = [t["expr"] for panel in hardware["panels"] for t in panel.get("targets", [])] + [r["expr"] for r in rules if r["alert"].startswith("Proxmox")]

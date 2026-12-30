@@ -109,8 +109,9 @@ Everything else in OpenProject (status, assignment, description, any other comme
   private tfvars, recovery material or credential caches. Inspect the staged diff before committing.
 - Nine legacy roots under `terraform/stacks/` hold live state as **untracked local files** beside
   the code: never move, rename, delete or re-init those directories.
-- Cluster `doku-lab`: `pve-management` .10, `pve-core` .11, `pve-infra` .12, `pve-lab` .16
-  ([inventory](docs/investigations/new-proxmox-cluster-inventory.md)) and `pve-compute` .14. The old
+- Cluster `doku-lab`: `pve-management` .10, `pve-core` .11, `pve-lab` .16
+  ([inventory](docs/investigations/new-proxmox-cluster-inventory.md)) and `pve-compute` .14: four votes, quorum three,
+  until `pve-k3s-01` joins. `pve-infra` (.12) left it on 2026-12-30 (#1115), off until reinstalled as `pve-rack`. The old
   environment no longer exists: its host (old `pve-lab`, 192.168.0.14) was emptied, renamed `pve-compute`
   and joined the cluster on 2026-11-24. The legacy roots describe guests that are gone: never let legacy
   automation reach a cluster address; keep the Make guards (`LEGACY_ENDPOINT_GUARD`, `RETIRED_ROOT`).

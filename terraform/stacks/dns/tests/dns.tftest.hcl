@@ -8,7 +8,7 @@ mock_provider "proxmox" {
 
 variables {
   proxmox_endpoint = "https://pve-management.invalid:8006/"
-  profile          = { node = "pve-infra", vm_id = 370, name = "dns-01", ipv4 = "192.168.0.70/24", cores = 1, memory = 1024, os_disk_gb = 10 }
+  profile          = { node = "pve-core", vm_id = 370, name = "dns-01", ipv4 = "192.168.0.70/24", cores = 1, memory = 1024, os_disk_gb = 10 }
   image = {
     url    = "https://cloud.debian.org/images/cloud/trixie/20261116-2664/debian-13-genericcloud-amd64-20261116-2664.qcow2"
     sha512 = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
@@ -20,16 +20,16 @@ run "dns_vm_contract" {
   command = plan
   assert {
     condition = (
-      module.dns["dns-01"].vm.node_name == "pve-infra" &&
+      module.dns["dns-01"].vm.node_name == "pve-core" &&
       module.dns["dns-01"].vm.vm_id == 370 &&
       module.dns["dns-01"].vm.on_boot &&
       length(module.dns["dns-01"].vm.disk) == 1 &&
       module.dns["dns-01"].vm.initialization[0].ip_config[0].ipv4[0].address == "192.168.0.70/24" &&
       module.dns["dns-01"].vm.initialization[0].dns[0].servers[0] == "9.9.9.9" &&
-      proxmox_download_file.debian["pve-infra"].file_name == "dns-debian-13-genericcloud-amd64-20261116-2664.qcow2" &&
+      proxmox_download_file.debian["pve-core"].file_name == "dns-debian-13-genericcloud-amd64-20261116-2664.qcow2" &&
       output.ansible_inventory.all.children.dns.hosts["dns-01"].ansible_host == "192.168.0.70"
     )
-    error_message = "dns-01 is VM 370 on pve-infra at .70 with its own image copy and public resolvers for itself."
+    error_message = "dns-01 is VM 370 on pve-core at .70 with its own image copy and public resolvers for itself."
   }
 }
 
@@ -70,7 +70,7 @@ run "standby_on_another_host" {
 run "rejects_a_standby_on_the_same_host" {
   command = plan
   variables {
-    standby = { node = "pve-infra", vm_id = 371, name = "dns-02", ipv4 = "192.168.0.71/24", cores = 1, memory = 1024, os_disk_gb = 10 }
+    standby = { node = "pve-core", vm_id = 371, name = "dns-02", ipv4 = "192.168.0.71/24", cores = 1, memory = 1024, os_disk_gb = 10 }
   }
   expect_failures = [var.standby]
 }

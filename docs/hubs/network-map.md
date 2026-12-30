@@ -65,7 +65,6 @@ is the file that names the host for Traefik.
 | `plex.doku-lab.net` | 192.168.0.21 |  |  |
 | `pve-compute.doku-lab.net` | 192.168.0.21 |  |  |
 | `pve-core.doku-lab.net` | 192.168.0.21 |  |  |
-| `pve-infra.doku-lab.net` | 192.168.0.21 |  |  |
 | `pve-lab.doku-lab.net` | 192.168.0.21 |  |  |
 | `pve-management.doku-lab.net` | 192.168.0.21 |  |  |
 | `qbit.doku-lab.net` | 192.168.0.21 |  |  |

@@ -79,7 +79,6 @@ adguard_rewrites:
   - {domain: auth.doku-lab.net, answer: 192.168.0.21, access: sign-in, machine: [/-/health/ready/, /application/o/grafana/.well-known/openid-configuration]}
   - {domain: pve-management.doku-lab.net, answer: 192.168.0.21, access: page, machine: [/api2/json/access/domains], monitored: pve-management}
   - {domain: pve-core.doku-lab.net, answer: 192.168.0.21, access: page, machine: [/api2/json/access/domains], monitored: pve-core}
-  - {domain: pve-infra.doku-lab.net, answer: 192.168.0.21, access: page, machine: [/api2/json/access/domains], monitored: pve-infra}
   - {domain: pve-compute.doku-lab.net, answer: 192.168.0.21, access: page, machine: [/api2/json/access/domains], monitored: pve-compute}
   # Parked since 2026-12-30 (#1101, services/parked-hosts.yaml): the media containers are stopped, the names stay
   # routed and their DNS answers checked. Un-parked, jellyfin and seerr are page again (guides/media-stack.md).

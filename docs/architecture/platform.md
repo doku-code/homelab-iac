@@ -39,7 +39,7 @@ flowchart TB
   subgraph phys["New Proxmox cluster doku-lab (ADR-010)"]
     pm["pve-management .10<br/>workstation"]
     pc["pve-core .11<br/>1 TB NVMe, bootstrap runner, k3s-server-02"]
-    pi["pve-infra .12<br/>light services"]
+    pi["pve-infra .12<br/>left 2026-12-30, off (#1115)"]
     pl["pve-lab .16<br/>512 GB NVMe, k3s-server-01 and -03"]
     px["pve-compute (future)<br/>old .14 reinstalled"]
   end
@@ -115,8 +115,9 @@ Verified facts: [INV-new-proxmox-cluster-inventory](../investigations/new-proxmo
 | TrueNAS SCALE | Serves Forgejo and datasets | Backup destination; current apps stay until replaced |
 
 One host is named `pve-lab` (.16) since the old one was renamed `pve-compute` on 2026-11-24; always use the IP, the
-node names' DNS answers are not recorded (the [handoff](../handoff.md) says what to read). Five nodes, five votes,
-quorum 3 (the lead read `pvecm status` on 2026-12-07: 5 of 5), so two nodes may fail; one
+node names' DNS answers are not recorded (the [handoff](../handoff.md) says what to read). Four nodes since
+`pve-infra` left on 2026-12-30 (#1115), four votes, quorum 3, so one node may fail until `pve-k3s-01` joins (five
+votes before, 5 of 5 read by the lead with `pvecm status` on 2026-12-07); one
 corosync link and one SSD per node mean no physical HA is claimed (M011).
 
 ### Repository layout

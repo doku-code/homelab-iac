@@ -1451,7 +1451,7 @@ def main():
     assert copy_share["hosts"] == ["192.168.0.40", "192.168.0.41", "192.168.0.42"] and not copy_share.get("networks"), copy_share
     assert copy_share["mapall_user"] == "nobody" and copy_share["mapall_group"] == "nogroup", copy_share
     assert not any(k.startswith("maproot") for k in copy_share), "nobody is root on the copy"
-    assert share["hosts"] == sorted(f"192.168.0.{n}" for n in (10, 11, 12, 14, 16)) and share["maproot_user"] == "root"
+    assert share["hosts"] == sorted(f"192.168.0.{n}" for n in (10, 11, 14, 16)) and share["maproot_user"] == "root"  # .12 left with pve-infra (#1115)
     assert not any(k.startswith("mapall") for k in share), "Proxmox writes as root: maproot, never mapall"
     assert [d["name"].count("/") for d in document["datasets"]] == sorted(d["name"].count("/") for d in document["datasets"])
 

@@ -25,6 +25,9 @@ classes:
     os: Proxmox VE 9 (Debian 13 base)
     members:
       - {group: proxmox_hosts}
+      # Left the cluster on 2026-12-30 (#1115), off and kept as a NetBox device until it is reinstalled as pve-rack
+      # (#1104); parked (services/parked-hosts.yaml), so the report counts it parked, not missing.
+      - {host: pve-infra}
     mechanism: none, manual
     source: nothing; no role configures the hosts' packages (ansible/inventories/proxmox-hosts.yml is for the monitoring agent only)
     verified: false

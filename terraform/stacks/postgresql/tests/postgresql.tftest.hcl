@@ -11,7 +11,7 @@ variables {
   nodes = {
     pg-01 = { node = "pve-core", vm_id = 361, ipv4 = "192.168.0.61/24", cores = 2, memory = 4096, os_disk_gb = 16, data_disk_gb = 40, failover_priority = 2 }
     pg-02 = { node = "pve-lab", vm_id = 362, ipv4 = "192.168.0.62/24", cores = 2, memory = 4096, os_disk_gb = 16, data_disk_gb = 40, failover_priority = 2 }
-    pg-03 = { node = "pve-infra", vm_id = 363, ipv4 = "192.168.0.63/24", cores = 2, memory = 2048, os_disk_gb = 16, data_disk_gb = 40 }
+    pg-03 = { node = "pve-compute", vm_id = 363, ipv4 = "192.168.0.63/24", cores = 2, memory = 2048, os_disk_gb = 16, data_disk_gb = 40 }
   }
   image = {
     url    = "https://cloud.debian.org/images/cloud/trixie/20261116-2664/debian-13-genericcloud-amd64-20261116-2664.qcow2"
@@ -25,7 +25,7 @@ run "three_members_on_three_hosts" {
   assert {
     condition = (
       length(module.node) == 3 && length(proxmox_download_file.debian) == 3 &&
-      module.node["pg-03"].vm.node_name == "pve-infra" &&
+      module.node["pg-03"].vm.node_name == "pve-compute" &&
       module.node["pg-01"].vm.vm_id == 361 &&
       length(module.node["pg-01"].vm.disk) == 2 &&
       module.node["pg-01"].vm.disk[1].interface == "scsi1" &&
@@ -59,7 +59,7 @@ run "rejects_two_members_on_one_host" {
     nodes = {
       pg-01 = { node = "pve-core", vm_id = 361, ipv4 = "192.168.0.61/24", cores = 2, memory = 4096, os_disk_gb = 16, data_disk_gb = 40 }
       pg-02 = { node = "pve-core", vm_id = 362, ipv4 = "192.168.0.62/24", cores = 2, memory = 4096, os_disk_gb = 16, data_disk_gb = 40 }
-      pg-03 = { node = "pve-infra", vm_id = 363, ipv4 = "192.168.0.63/24", cores = 2, memory = 2048, os_disk_gb = 16, data_disk_gb = 40 }
+      pg-03 = { node = "pve-compute", vm_id = 363, ipv4 = "192.168.0.63/24", cores = 2, memory = 2048, os_disk_gb = 16, data_disk_gb = 40 }
     }
   }
   expect_failures = [var.nodes]

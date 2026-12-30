@@ -38,7 +38,7 @@ class FakeApi:
         # GET /storage as PVE answers it (each section of storage.cfg); Datastore.Audit lists it.
         self.index = [{"storage": "local", "type": "dir"}, {"storage": "media", "type": "nfs", "server": "192.168.0.13",
                        "export": "/mnt/backup-pool/media", "path": "/mnt/pve/media", "options": "vers=4.2,hard,timeo=600,retrans=2",
-                       "content": "import,iso,vztmpl", "nodes": "pve-compute,pve-core,pve-infra,pve-lab,pve-management"}]
+                       "content": "import,iso,vztmpl", "nodes": "pve-compute,pve-core,pve-lab,pve-management"}]
         self.content = {
             ("pve-management", "local"): [
                 {"volid": f"local:iso/{UBUNTU}", "content": "iso", "size": 6 * GIB},
@@ -80,7 +80,7 @@ class FakeApi:
     def get(self, path, **params):
         self.calls.append((path, params))
         if path == "/nodes":
-            return [{"node": n, "status": "online"} for n in sorted(self.storages)] + [{"node": "pve-infra", "status": "offline"}]
+            return [{"node": n, "status": "online"} for n in sorted(self.storages)] + [{"node": "pve-compute", "status": "offline"}]
         if path == "/storage":
             return self.index
         if path == "/cluster/resources":
@@ -119,7 +119,7 @@ def test_classification_and_references():
     api = FakeApi()
     report = ma.audit(api)
     assert report["media"] == {"pve-core": "active", "pve-lab": "active", "pve-management": "active"}
-    assert report["offline_nodes"] == ["pve-infra"]
+    assert report["offline_nodes"] == ["pve-compute"]
     assert by_volid(report, "pve-management", f"local:iso/{UBUNTU}")["status"] == "duplicate"
     assert by_volid(report, "pve-management", f"local:iso/{UBUNTU}")["referenced_by"] == ["pve-management/100 mgmt-control-01 [ide2]"]
     assert by_volid(report, "pve-management", f"local:import/deploy-runner-{DEBIAN}")["status"] == "copy", "another name: not matched"
@@ -177,7 +177,7 @@ def test_main_guards_and_output():
     assert out.getvalue() == ""
     assert ma.main([], api=FakeApi(), out=out) == ma.EXIT_OK
     text = out.getvalue()
-    assert "Nothing was copied, moved or deleted." in text and "conflict" in text and "Offline (not audited): pve-infra" in text
+    assert "Nothing was copied, moved or deleted." in text and "conflict" in text and "Offline (not audited): pve-compute" in text
     out = io.StringIO()
     assert ma.main(["--json"], api=FakeApi(), out=out) == ma.EXIT_OK
     assert json.loads(out.getvalue())["summary"]["copy"] == 3

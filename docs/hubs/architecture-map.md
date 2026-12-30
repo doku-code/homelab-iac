@@ -22,7 +22,7 @@ and the constraints. The [project overview](../project-overview.md) says why; th
 
 ```mermaid
 flowchart TB
-  hw["Proxmox VE cluster doku-lab<br/>five hosts"] --> vm["Guests<br/>OpenTofu creates, Ansible configures"]
+  hw["Proxmox VE cluster doku-lab<br/>four hosts"] --> vm["Guests<br/>OpenTofu creates, Ansible configures"]
   vm --> k3s["k3s<br/>three servers, one shared address"]
   vm --> nfs["storage-01<br/>NFS for the volumes"]
   vm --> pg["PostgreSQL + Patroni<br/>three members, one virtual IP"]

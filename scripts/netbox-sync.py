@@ -91,6 +91,7 @@ LOCAL_PATHS = frozenset({"dcim/inventory-items", "dcim/inventory-item-roles", "w
 ITEM_ROLES = {"processor": ("Processor", "607d8b"), "memory": ("Memory", "3f51b5"), "disk": ("Disk", "795548")}
 SOURCE_URL = "https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/"
 VMS = "virtualization/virtual-machines"
+DEVICES = "dcim/devices"
 # What the write account may touch (view, add, change; never delete) and what the read account may see.
 SYNC_MODELS = ["dcim.site", "dcim.manufacturer", "dcim.devicetype", "dcim.interfacetemplate", "dcim.devicerole", "dcim.platform",
                "dcim.rack", "dcim.device", "dcim.interface", "dcim.macaddress", "dcim.cable", "dcim.inventoryitem",
@@ -299,15 +300,19 @@ class SharedPlanner(Planner):
     back while `deferred` is a list: the ones a host heard (LLDP) are planned first, as the script always did, and a
     stated cable on a port that has one is reported instead of failing the apply. A Git VM named in `parked` (the
     parked hosts the roots define) is asked for as `offline` where the package asks for every Git VM as `active`, so
-    that the package's own comparison plans the create, the change or nothing (#1101)."""
+    that the package's own comparison plans the create, the change or nothing (#1101). A device declared with
+    `cluster: null` (`unclustered`: a host that left its cluster, #1115) is asked for without a cluster, where the
+    package names a cluster only when one is given and so would leave the old one in place."""
 
-    def __init__(self, api, parked=frozenset()):
+    def __init__(self, api, parked=frozenset(), unclustered=frozenset()):
         super().__init__(api)
-        self.requested, self.deferred, self.parked = {}, [], frozenset(parked)
+        self.requested, self.deferred, self.parked, self.unclustered = {}, [], frozenset(parked), frozenset(unclustered)
 
     def ensure(self, label, path, query, fields, update=True, fill=None, **options):
         if path == VMS and fields.get("name") in self.parked and fields.get("status") == "active":
             fields = {**fields, "status": "offline"}
+        if path == DEVICES and fields.get("name") in self.unclustered and "device_type" in fields and "cluster" not in fields:
+            fields = {**fields, "cluster": None}
         self.requested.setdefault(self.key(path, query), set()).update(fields, fill or {})
         return super().ensure(label, path, query, fields, update, fill, **options)
 
@@ -398,6 +403,12 @@ def observed_only(seed, config, intended, snapshots, api):
     return seed, package_config(seed), intended, kept, HiddenGuests(api, hidden, vmid_field), lines
 
 
+def unclustered_devices(seed):
+    """The devices inventory.yaml declares with `cluster: null`: out of every cluster (#1115). A device without the key
+    keeps what NetBox holds, as the package does."""
+    return frozenset(d["name"] for d in seed.get("devices") or [] if "cluster" in d and d["cluster"] is None)
+
+
 def parked_hosts(path=PARKED):
     """The names of services/parked-hosts.yaml: hosts stopped on purpose and kept (#764)."""
     return frozenset(entry["host"] for entry in (yaml.safe_load(path.read_text()) or {}).get("parked") or [])
@@ -432,9 +443,10 @@ def reconcile(seed, machines, snapshots, api, apply, facts=None, overlay=None, p
         intended = [m if isinstance(m, IntendedMachine) else IntendedMachine.from_mapping(m) for m in machines]
         seed, config, intended, snapshots, reader, unobserved = observed_only(seed, config, intended, snapshots, api)
         parked = {m.name for m in intended} & (parked_hosts() if parked is None else frozenset(parked))
+        unclustered = unclustered_devices(seed)
         made = []  # compute_plan does not return its planner: the factory keeps the one it builds
         plan = compute_plan(config, intended, snapshots, reader, netbox_url=netbox_url, notes=unobserved,
-                            planner_factory=lambda reader: made.append(SharedPlanner(reader, parked)) or made[-1])
+                            planner_factory=lambda reader: made.append(SharedPlanner(reader, parked, unclustered)) or made[-1])
         (planner,) = made
         assert planner.operations is plan.operations and planner.review is plan.review
         Local(seed, config, plan, planner).complete(intended, snapshots, facts or {}, overlay)

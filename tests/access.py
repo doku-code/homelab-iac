@@ -557,7 +557,7 @@ def rules_behaviour(http, dns, by_host):
     # Each host alert alone is enough; another host's silence holds nothing of pve-core's.
     for one in host_alerts:
         assert sorted(a["alertname"] for a in delivered(found + [one], inhibit)) == ["AccessNotAsDeclared", one["alertname"]]
-    other = [{"alertname": "ProxmoxHostSilent", "severity": "critical", "instance": "pve-infra"}]
+    other = [{"alertname": "ProxmoxHostSilent", "severity": "critical", "instance": "pve-lab"}]
     assert [a["alertname"] for a in delivered(found + other, inhibit)].count("AccessNotAsDeclared") == 3
     # One DNS answer changed: one warning, for that name.
     git = next(t for t in dns if t["labels"]["host"] == "git" + DOMAIN)

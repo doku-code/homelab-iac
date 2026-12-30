@@ -15,7 +15,7 @@ version="${2:?Home Assistant OS version}"
 sha256="${3:?SHA256 of haos_ova-<version>.qcow2.xz}"
 storage="${4:-media}"
 
-case "$node" in 192.168.0.10|192.168.0.11|192.168.0.12|192.168.0.14|192.168.0.16) ;; *) echo "refused: $node is not a doku-lab node" >&2; exit 2;; esac
+case "$node" in 192.168.0.10|192.168.0.11|192.168.0.14|192.168.0.16) ;; *) echo "refused: $node is not a doku-lab node" >&2; exit 2;; esac
 [[ "$version" =~ ^[0-9]+\.[0-9]+(\.[0-9]+)?$ ]] || { echo "refused: $version is not a released version" >&2; exit 2; }
 [[ "$sha256" =~ ^[0-9a-f]{64}$ ]] || { echo "refused: the SHA256 has 64 hexadecimal characters" >&2; exit 2; }
 [[ "$storage" =~ ^[a-z][a-z0-9-]{1,31}$ ]] || { echo "refused: $storage is not a storage ID" >&2; exit 2; }

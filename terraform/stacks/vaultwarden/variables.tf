@@ -28,7 +28,7 @@ variable "container" {
     error_message = "The password manager is container 309 at 192.168.0.31/24, in the management range; the PostgreSQL servers admit that address (ansible/roles/patroni_postgresql)."
   }
   validation {
-    condition     = contains(["pve-management", "pve-core", "pve-infra", "pve-compute", "pve-lab"], var.container.node)
+    condition     = contains(["pve-management", "pve-core", "pve-compute", "pve-lab"], var.container.node)
     error_message = "Nodes of doku-lab only."
   }
   validation {

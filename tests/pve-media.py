@@ -102,12 +102,12 @@ def test_printed_command_is_the_guide_command():
     command = storage.add_command(definition)
     assert command == ("pvesm add nfs media --server 192.168.0.13 --export /mnt/backup-pool/media --path /mnt/pve/media "
                        "--options vers=4.2,hard,timeo=600,retrans=2 --content import,iso,vztmpl "
-                       "--nodes pve-compute,pve-core,pve-infra,pve-lab,pve-management")
+                       "--nodes pve-compute,pve-core,pve-lab,pve-management")
     guide = (ROOT / "docs/guides/proxmox-installation-media.md").read_text()
     assert command in guide, "the guide shows the command the script prints"
     verify = storage.verify_commands(definition)
-    assert len(verify) == 5 and all("pvesm status --storage media" in v and "findmnt" in v for v in verify)
-    assert [v.split("@")[1].split(" ")[0] for v in verify] == ["192.168.0.10", "192.168.0.11", "192.168.0.12", "192.168.0.14", "192.168.0.16"]
+    assert len(verify) == 4 and all("pvesm status --storage media" in v and "findmnt" in v for v in verify)
+    assert [v.split("@")[1].split(" ")[0] for v in verify] == ["192.168.0.10", "192.168.0.11", "192.168.0.14", "192.168.0.16"]
     result = subprocess.run(["python3", str(ROOT / "scripts/pve-media-storage.py"), "command"], capture_output=True, text=True)
     assert result.returncode == 0 and result.stdout.strip() == command
     assert subprocess.run(["python3", str(ROOT / "scripts/pve-media-storage.py"), "run"], capture_output=True).returncode == 2
@@ -298,40 +298,111 @@ def container_macros(variables, state=False):
         if state:
             (Path(tmp) / "terraform.tfstate").write_text("{}")
         scratch = Path(tmp) / "macros.mk"
-        scratch.write_text(block + "\nshow:\n\t@: $(info POLICY=$(call CONTAINER_POLICY,EDGE))$(info OPTIONS=$(call CONTAINER_PLAN_OPTIONS,EDGE))\n"
-                           "step:\n\t$(call CONTAINER_PLAN_STEP,EDGE)\n")
+        scratch.write_text(block + "\nshow:\n\t@: $(info POLICY=$(call CONTAINER_POLICY,EDGE))$(info OPTIONS=$(call CONTAINER_PLAN_OPTIONS,EDGE))\n")
         args = [f"{k}={v}" for k, v in {"EDGE_DIR": tmp, **variables}.items()]
         shown = subprocess.run(["make", "-s", "-f", str(scratch), "show", *args], capture_output=True, text=True)
-        step = subprocess.run(["make", "-s", "-f", str(scratch), "step", *args], capture_output=True, text=True)
     assert shown.returncode == 0, shown.stderr
     lines = dict(line.split("=", 1) for line in shown.stdout.splitlines())
-    return lines["POLICY"], lines["OPTIONS"], step
+    return lines["POLICY"], lines["OPTIONS"]
 
 
 def test_container_roots_macros():
     """#1101: the create rule holds unless the root starts from an empty state on purpose or names the container; the
-    adoption is two plans (refresh-only, then the import), never both at once, and a refresh needs the state."""
+    adoption plan names the containers it imports. #1115: no refresh-only plan any more (it cannot refresh an entry
+    whose node is gone); the stale entries are dropped first (test_container_state_drop)."""
     deny = " --forbid-create proxmox_virtual_environment_container"
-    policy_line, options, step = container_macros({}, state=True)
-    assert policy_line == "--forbid-delete proxmox_virtual_environment_container" + deny and options == "" and step.returncode == 0
+    policy_line, options = container_macros({}, state=True)
+    assert policy_line == "--forbid-delete proxmox_virtual_environment_container" + deny and options == ""
     assert container_macros({"EDGE_NEW_STATE": "yes"})[0] == "--forbid-delete proxmox_virtual_environment_container", "first creation"
     assert container_macros({"EDGE_NEW_STATE": "yes"}, state=True)[0].endswith(deny), "a state exists: NEW_STATE allows no create"
     assert container_macros({"EDGE_CREATE": "infra-edge-03"}, state=True)[0].endswith(deny + " --allow-create 'infra-edge-03'")
-    assert container_macros({"EDGE_REFRESH_ONLY": "yes"}, state=True)[1] == " -refresh-only"
+    assert container_macros({"EDGE_REFRESH_ONLY": "yes"}, state=True)[1] == "", "the refresh-only option is gone (#1115)"
     # What the shell hands OpenTofu: one argument, the list as HCL.
     assert shlex.split(container_macros({"EDGE_ADOPT": "infra-edge-01"}, state=True)[1]) == ['-var=adopt=["infra-edge-01"]']
     assert shlex.split(container_macros({"EDGE_ADOPT": " jellyfin  seerr "}, state=True)[1]) == ['-var=adopt=["jellyfin","seerr"]']
-    both = container_macros({"EDGE_REFRESH_ONLY": "yes", "EDGE_ADOPT": "infra-edge-01"}, state=True)[2]
-    assert both.returncode != 0 and "two plans" in both.stderr, both.stderr
-    no_state = container_macros({"EDGE_REFRESH_ONLY": "yes"})[2]
-    assert no_state.returncode != 0 and "needs the state" in no_state.stderr, no_state.stderr
+
+
+FAKE_TOFU = """#!/bin/sh
+# A stand-in for tofu: init succeeds, show -json prints the fixture state, state rm records its arguments.
+dir="${1#-chdir=}"; shift
+case "$1" in
+  init) exit 0 ;;
+  show) cat "$FIXTURE_STATE" ;;
+  state) shift; [ "$1" = rm ] || exit 9; shift; for a in "$@"; do printf '%s\\n' "$a" >> "$dir/removed.log"; done ;;
+  *) exit 9 ;;
+esac
+"""
+
+
+def state_drop(variables, state=True, fixture="tests/fixtures/plan-policy/state-on-gone-node.json"):
+    """`make edge-state-drop`'s macro in a scratch makefile, against a fake tofu: (result, removed addresses, backups)."""
+    makefile = (ROOT / "Makefile").read_text()
+    block = makefile[makefile.index("comma := ,"):makefile.index("# ─────────────────────────────────────────────\n# Edge proxy pair")]
+    nodes = next(line for line in makefile.splitlines() if line.startswith("PVE_NODE_ADDRESSES := ")).split(":= ", 1)[1]
+    with tempfile.TemporaryDirectory() as tmp:
+        work, root = Path(tmp), Path(tmp) / "root"
+        root.mkdir()
+        if state:
+            (root / "terraform.tfstate").write_text('{"synthetic": true}\n')
+        (work / "scripts").symlink_to(ROOT / "scripts")
+        tofu = work / "tofu"
+        tofu.write_text(FAKE_TOFU)
+        tofu.chmod(0o700)
+        (work / "macros.mk").write_text(block + "\ndrop:\n\t$(call CONTAINER_STATE_DROP,EDGE)\n")
+        args = [f"{k}={v}" for k, v in {"EDGE_DIR": str(root), "TOFU": str(tofu), "VENV": str(ROOT / ".venv"),
+                                         "PVE_NODE_ADDRESSES": nodes, **variables}.items()]
+        result = subprocess.run(["make", "-s", "-f", "macros.mk", "drop", *args], cwd=work, capture_output=True, text=True,
+                                env={**os.environ, "FIXTURE_STATE": str(ROOT / fixture)})
+        log = root / "removed.log"
+        removed = log.read_text().splitlines() if log.exists() else []
+        backups = {b.name: b.read_text() for b in (work / ".local/state-backups").glob("*")} if (work / ".local").exists() else {}
+    return result, removed, backups
+
+
+def test_container_state_drop():
+    """#1115: after a node left the cluster, its entries cannot be refreshed (HTTP 595), so no plan runs. The drop lists
+    every managed entry that names the node (containers and node-local downloads alike, never another node's, never a
+    data source); without the approval nothing changes; with it, only the counted number is dropped, after a copy of
+    the state. A node still in the cluster, an unnamed node or a missing state are refused before anything runs."""
+    gone = {"EDGE_DROP_NODE": "pve-fixture-gone"}
+    ct04 = 'module.edge["fixture-ct-04"].proxmox_virtual_environment_container.this'
+    template = 'proxmox_download_file.template["pve-fixture-gone"]'
+    result, removed, backups = state_drop(gone)
+    assert result.returncode == 0 and "Dry run, nothing changed: 2 entries" in result.stdout, (result.stdout, result.stderr)
+    assert "EDGE_STATE_DROP_COUNT=2" in result.stdout and removed == [] and backups == {}
+    assert f"{ct04}: proxmox_virtual_environment_container, VMID 9004, node pve-fixture-gone" in result.stderr, result.stderr
+    assert "fixture-ct-05" not in result.stderr + result.stdout and "data." not in result.stderr
+    for count in ("", "1", "3"):
+        result, removed, backups = state_drop({**gone, "EDGE_STATE_DROP_APPROVED": "yes", "EDGE_STATE_DROP_COUNT": count})
+        assert result.returncode != 0 and "run the dry run again" in result.stderr and removed == [] and backups == {}, count
+    result, removed, backups = state_drop({**gone, "EDGE_STATE_DROP_APPROVED": "yes", "EDGE_STATE_DROP_COUNT": "2"})
+    assert result.returncode == 0 and "Dropped 2 entries" in result.stdout, (result.stdout, result.stderr)
+    assert removed == [template, ct04], removed
+    assert list(backups.values()) == ['{"synthetic": true}\n'] and all(n.startswith("root-") and n.endswith(".tfstate") for n in backups)
+    # Refused before anything runs.
+    for variables, state, message in (({}, True, "Name the node"), ({"EDGE_DROP_NODE": "x"}, True, "Name the node"),
+                                      ({"EDGE_DROP_NODE": "pve-core"}, True, "is a node of the cluster"),
+                                      ({"EDGE_DROP_NODE": "pve-compute", "EDGE_STATE_DROP_APPROVED": "yes", "EDGE_STATE_DROP_COUNT": "2"}, True, "is a node of the cluster"),
+                                      (gone, False, "nothing to drop")):
+        result, removed, backups = state_drop(variables, state=state)
+        assert result.returncode != 0 and message in result.stderr and removed == [] and backups == {}, (variables, result.stderr)
+    result, removed, _ = state_drop({"EDGE_DROP_NODE": "pve-fixture-absent", "EDGE_STATE_DROP_APPROVED": "yes", "EDGE_STATE_DROP_COUNT": "0"})
+    assert result.returncode != 0 and "Nothing in" in result.stderr and removed == [], result.stderr
+    # The reader alone: a wrong node name or a document that is not a state.
+    script = [str(ROOT / ".venv/bin/python"), str(ROOT / "scripts/tofu-state-node.py")]
+    fixture = str(ROOT / "tests/fixtures/plan-policy/state-on-gone-node.json")
+    assert subprocess.run(script + [fixture, "--node", "a;b"], capture_output=True).returncode == 2
+    assert subprocess.run(script + ["-", "--node", "pve-x"], input='{"planned_values": {}}', capture_output=True, text=True).returncode == 2
+    listed = subprocess.run(script + [fixture, "--node", "pve-fixture-kept"], capture_output=True, text=True)
+    assert listed.returncode == 0 and listed.stdout.splitlines() == ['proxmox_download_file.template["pve-fixture-kept"]',
+                                                                       'module.edge["fixture-ct-05"].proxmox_virtual_environment_container.this']
 
 
 def test_container_roots_make_targets():
     """#820: each container root's plan runs the policy right after the plan, deleting the plan file it refuses (so no
     SHA256 is printed and nothing can be applied), before the allocation check; its apply runs it again on the saved
-    plan before applying. #1101: edge and media also refuse a create (CONTAINER_POLICY), plan with the adoption options
-    and check them first; vaultwarden keeps the delete rule alone."""
+    plan before applying. #1101: edge and media also refuse a create (CONTAINER_POLICY) and plan with the adoption
+    options; #1115: they have the state drop; vaultwarden keeps the delete rule alone."""
     makefile = (ROOT / "Makefile").read_text()
     for root, var in (("edge", "EDGE"), ("vaultwarden", "VAULTWARDEN"), ("media", "MEDIA")):
         rule = ("scripts/tofu-plan-policy.py - --forbid-delete proxmox_virtual_environment_container" if root == "vaultwarden"
@@ -340,7 +411,10 @@ def test_container_roots_make_targets():
         line = f'@$(TOFU) -chdir=$({var}_DIR) show -json $({var}_PLAN) | $(VENV)/bin/python {rule} || {{ rm -f "$({var}_DIR)/$({var}_PLAN)"; exit 1; }}'
         assert line in plan_body, root
         if root != "vaultwarden":
-            assert plan_body.index(f"$(call CONTAINER_PLAN_STEP,{var})") < plan_body.index(f"plan -input=false$(call CONTAINER_PLAN_OPTIONS,{var}) -out="), root
+            assert f"plan -input=false$(call CONTAINER_PLAN_OPTIONS,{var}) -out=" in plan_body, root
+            assert target(makefile, f"{root}-state-drop").strip() == f"{root}-state-drop:\n\t$(call CONTAINER_STATE_DROP,{var})", root
+        else:
+            assert f"{root}-state-drop:" not in makefile
         assert plan_body.index(" plan -input=false") < plan_body.index(rule) < plan_body.index("NETBOX_ALLOCATION") < plan_body.index("shasum"), root
         assert apply_body.index("shasum -a 256 -c") < apply_body.index(rule) < apply_body.index(" apply -input=false"), root
 

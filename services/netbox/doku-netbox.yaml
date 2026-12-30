@@ -243,7 +243,6 @@ config_contexts:
       - 349
       proxmox_hosts:
       - pve-core
-      - pve-infra
       - pve-lab
       - pve-compute
       minimum:
@@ -281,7 +280,6 @@ config_contexts:
       - 369
       proxmox_hosts:
       - pve-core
-      - pve-infra
       - pve-lab
       - pve-compute
       minimum:
@@ -301,7 +299,6 @@ config_contexts:
       - 371
       proxmox_hosts:
       - pve-core
-      - pve-infra
       - pve-lab
       - pve-compute
       minimum:
@@ -393,7 +390,6 @@ config_contexts:
       proxmox_hosts:
       - pve-management
       - pve-core
-      - pve-infra
       - pve-lab
       - pve-compute
       minimum:
@@ -414,7 +410,6 @@ config_contexts:
       proxmox_hosts:
       - pve-management
       - pve-core
-      - pve-infra
       - pve-lab
       - pve-compute
       minimum:
@@ -435,7 +430,6 @@ config_contexts:
       proxmox_hosts:
       - pve-management
       - pve-core
-      - pve-infra
       - pve-lab
       - pve-compute
       minimum:
@@ -687,9 +681,9 @@ devices:
   type: beelink-mini-s
   role: hypervisor
   platform: proxmox-ve-9
-  cluster: doku-lab
-  facts: 192.168.0.12
-  description: Intel Celeron N5095A, 16 GB RAM, 256 GB SATA SSD
+  cluster: null
+  status: offline
+  description: Intel Celeron N5095A, 16 GB RAM, 256 GB SATA SSD. Off since 2026-12-30, out of doku-lab, awaiting reinstallation
   ports:
   - name: vmbr0
     type: bridge

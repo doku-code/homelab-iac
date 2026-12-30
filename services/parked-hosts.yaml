@@ -3,7 +3,7 @@
 # know it, the day it was stopped and why.
 #
 # Honoured by (tests/observability.py and tests/os-patching.py keep each one equal to this list):
-#   - services/observability/alerts.yml: HostSilent leaves the host out (`instance!~` of the parked names), and
+#   - services/observability/alerts.yml: HostSilent and ProxmoxHostSilent leave the host out (`instance!~` of the parked names), and
 #     ServiceNotAnswering leaves out the web probe of the same name (`job!~`: a service's probe is named after its
 #     container, #1101); ParkedHostReporting warns when a parked host sends metrics again or its probe answers (the
 #     entry is then stale, or the host was started by mistake).
@@ -35,3 +35,6 @@ parked:
   - host: flaresolverr
     since: 2026-12-30
     reason: "Media container (terraform/stacks/media), stopped and kept with onboot 0 on pve-core's guest pool when pve-infra was emptied (#1100, #1101): its node had the NAS mounts and the graphics device, pve-core has neither. Back when the operator chooses its node (#1099)"
+  - host: pve-infra
+    since: 2026-12-30
+    reason: "The Proxmox host that left the cluster doku-lab on 2026-12-30 (#1100, #1115), powered off; the same machine is reinstalled as pve-rack (#1104). Not in any inventory any more; HostSilent and ProxmoxHostSilent look back seven days: this entry and the rules' names go after 2027-01-07, or when pve-rack reports"

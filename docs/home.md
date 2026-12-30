@@ -76,7 +76,7 @@ flowchart TB
     prowlarr["prowlarr<br/>Media"]
     home_assistant_01["home-assistant-01<br/>Home automation"]
   end
-  subgraph pve_infra["pve-infra · 192.168.0.12"]
+  subgraph pve_infra["pve-infra · 192.168.0.12 · offline"]
     pve_infra_empty["no guest of the platform"]
   end
   subgraph pve_lab["pve-lab · 192.168.0.16"]

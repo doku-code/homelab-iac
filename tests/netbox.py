@@ -1322,7 +1322,10 @@ def seed_and_inventory():
         assert types[device["type"]]["manufacturer"] != "Unidentified" or device.get("review"), f"{device['name']}: unread hardware must be flagged for review"
         assert device.get("rack") is None or device["rack"] in racks, device["name"]
         sync.device_ports(device, types[device["type"]])  # every member and parent is a port of the device
-    assert {d["name"] for d in seed["devices"] if d.get("facts")} == {"pve-management", "pve-core", "pve-infra", "pve-lab", "pve-compute"}
+    # pve-infra left the cluster and is off (#1115): no facts to read, no cluster, offline; the device itself stays.
+    assert {d["name"] for d in seed["devices"] if d.get("facts")} == {"pve-management", "pve-core", "pve-lab", "pve-compute"}
+    infra = next(d for d in seed["devices"] if d["name"] == "pve-infra")
+    assert "cluster" in infra and infra["cluster"] is None and infra["status"] == "offline" and infra["type"] == "beelink-mini-s"
     # Stated cables: both ends are ports of their devices, no port twice, none for a host that hears the switch itself.
     by_name = {d["name"]: d for d in seed["devices"]}
     ends = [tuple(end) for cable in seed["cables"] for end in (cable["a"], cable["b"])]
@@ -1519,6 +1522,40 @@ def parked_guests():
     assert fresh.get(vms, name="jellyfin")["status"] == "offline"
 
 
+def device_out_of_cluster():
+    """A device declared with `cluster: null` (#1115, pve-infra) leaves its cluster: the planned update names the
+    cluster and the status, the next plan nothing; a device without the key keeps its cluster, as the package does."""
+    seed = yaml.safe_load((DIR / "inventory.yaml").read_text())
+    seed["cables"] = []
+
+    def taken():
+        return {"doku-lab": snapshots()["doku-lab"]}
+
+    assert sync.unclustered_devices(seed) == {"pve-infra"}
+    before = copy.deepcopy(seed)
+    old = next(d for d in before["devices"] if d["name"] == "pve-infra")
+    old.update(cluster="doku-lab", status="active")
+    api = FakeNetBox()
+    sync.reconcile(before, MACHINES, taken(), api, True, facts(), parked=())
+    cluster = api.get("virtualization/clusters", name="doku-lab")["id"]
+    assert api.get("dcim/devices", name="pve-infra")["cluster"] == cluster
+    plan = sync.reconcile(seed, MACHINES, taken(), api, False, facts(), parked=())
+    devices = [op for op in plan.operations if op.startswith("update  device ")]
+    assert devices == [f"update  device pve-infra: cluster: {cluster} -> None, status: 'active' -> 'offline'"], devices
+    sync.reconcile(seed, MACHINES, taken(), api, True, facts(), parked=())
+    recorded = api.get("dcim/devices", name="pve-infra")
+    assert recorded["cluster"] is None and recorded["status"] == "offline", recorded
+    assert api.get("dcim/devices", name="pve-core")["cluster"] == cluster, "the other hosts stay in the cluster"
+    assert not [op for op in sync.reconcile(seed, MACHINES, taken(), api, False, facts(), parked=()).operations if "device pve-infra" in op]
+    # Without the key, the package's behaviour: the cluster NetBox holds stays.
+    keyless = copy.deepcopy(before)
+    del next(d for d in keyless["devices"] if d["name"] == "pve-infra")["cluster"]
+    assert sync.unclustered_devices(keyless) == frozenset()
+    kept = FakeNetBox()
+    sync.reconcile(before, MACHINES, taken(), kept, True, facts(), parked=())
+    assert not [op for op in sync.reconcile(keyless, MACHINES, taken(), kept, False, facts(), parked=()).operations if "cluster" in op]
+
+
 def main():
     try:
         chart()
@@ -1530,6 +1567,7 @@ def main():
     reconciliation()
     offline_node()
     parked_guests()
+    device_out_of_cluster()
     wireless_and_tunnels()
     allocation()
     host_facts()

@@ -84,7 +84,8 @@ endef
 
 # Legacy roots must never reach the cluster doku-lab: pve-management .10, pve-core .11, pve-infra .12 and
 # pve-lab .16 are fresh installs that reuse old names and addresses, and the old environment (.14) joined
-# it as pve-compute on 2026-11-24. The guard fails closed (#821 review, scripts/legacy-endpoint-guard.py): a target
+# it as pve-compute on 2026-11-24. .12 stays guarded after pve-infra left the cluster (2026-12-30, #1115): the same
+# machine comes back reinstalled. The guard fails closed (#821 review, scripts/legacy-endpoint-guard.py): a target
 # passes only when the root's own terraform.tfvars(.json) names proxmox_endpoint as a literal IPv4 address outside
 # the cluster and nothing else can decide it (no TF_VAR_proxmox_endpoint or TF_CLI_ARGS*, no *.auto.tfvars or
 # *.tf.json, the provider's endpoint var.proxmox_endpoint, no cluster address in the root's *.tf files); a host name,
@@ -107,7 +108,7 @@ PLAN_SHA256_REQUIRED = @$(if $(call IS_SHA256,$(value $(1))),true,{ echo "Set $(
 # The address of each node of the cluster doku-lab, for the hostkey targets (#827, review G2): one map, the same as
 # ansible/inventories/proxmox-hosts.yml (tests/mgmt-control.py compares them). A guest on a node the map lacks is
 # refused, and every row is read before the first host key is pinned, so nothing is called with an unknown address.
-PVE_NODE_ADDRESSES := {"pve-management":"192.168.0.10","pve-core":"192.168.0.11","pve-infra":"192.168.0.12","pve-compute":"192.168.0.14","pve-lab":"192.168.0.16"}
+PVE_NODE_ADDRESSES := {"pve-management":"192.168.0.10","pve-core":"192.168.0.11","pve-compute":"192.168.0.14","pve-lab":"192.168.0.16"}
 # $(call PIN_GUEST_HOSTKEYS,<root directory>,<jq path of the hosts>)
 # Every root emits its group, its hosts an object, empty without guests: a missing group is a wrong path, refused.
 define PIN_GUEST_HOSTKEYS
@@ -2048,18 +2049,37 @@ dns-configure-plan:
 # its state names: after `pct migrate` it finds none and plans a create, a second container with the same VMID and
 # address. Their plans therefore refuse a create of a container as they refuse a delete, unless the root starts from an
 # empty state (<ROOT>_NEW_STATE=yes and no state file) or the container is named on purpose (<ROOT>_CREATE="<name> ...").
-# Adopting a moved container is two reviewed plans, each applied by its SHA256 (guides/proxmox-hosts.md, "A container
-# moved by hand"): <ROOT>_REFRESH_ONLY=yes records that the old entry is gone, then <ROOT>_ADOPT="<name> ..." imports
-# the running container at the node and VMID its root declares.
+# Adopting a moved container (guides/proxmox-hosts.md, "A container moved by hand"): once its old node has left the
+# cluster, the provider cannot refresh the entry that names it (HTTP 595, no route to host, #1101) and no plan runs.
+# `make <root>-state-drop <ROOT>_DROP_NODE=<node>` lists every state entry that names that node (a dry run); with
+# <ROOT>_STATE_DROP_APPROVED=yes and <ROOT>_STATE_DROP_COUNT=<the number listed> it keeps a copy of the state under
+# .local/state-backups/ and drops exactly those entries, refused for a node still in PVE_NODE_ADDRESSES. Then one
+# reviewed plan with <ROOT>_ADOPT="<name> ..." imports the running containers at the node and VMID their root declares,
+# applied by its SHA256. The drop is a state operation: only on the operator's decision for it.
 # ─────────────────────────────────────────────
 comma := ,
 empty :=
 space := $(empty) $(empty)
 CONTAINER_POLICY = --forbid-delete proxmox_virtual_environment_container$(if $(and $(filter yes,$($(1)_NEW_STATE)),$(if $(wildcard $($(1)_DIR)/terraform.tfstate),,first)),, --forbid-create proxmox_virtual_environment_container$(foreach n,$($(1)_CREATE), --allow-create '$(n)'))
-CONTAINER_PLAN_OPTIONS = $(if $(filter yes,$($(1)_REFRESH_ONLY)), -refresh-only)$(if $(strip $($(1)_ADOPT)), -var='adopt=[$(subst $(space),$(comma),$(foreach n,$(strip $($(1)_ADOPT)),"$(n)"))]')
-define CONTAINER_PLAN_STEP
-	@test "$($(1)_REFRESH_ONLY)" != yes || test -z "$(strip $($(1)_ADOPT))" || (echo "$(1)_REFRESH_ONLY and $(1)_ADOPT are two plans: the refresh-only one first, applied, then the adoption" >&2; exit 1)
-	@test "$($(1)_REFRESH_ONLY)" != yes || test -f "$($(1)_DIR)/terraform.tfstate" || (echo "$(1)_REFRESH_ONLY=yes needs the state it refreshes" >&2; exit 1)
+CONTAINER_PLAN_OPTIONS = $(if $(strip $($(1)_ADOPT)), -var='adopt=[$(subst $(space),$(comma),$(foreach n,$(strip $($(1)_ADOPT)),"$(n)"))]')
+# $(call CONTAINER_STATE_DROP,ROOT): the dry run, or with the approval and the count the drop (see above).
+define CONTAINER_STATE_DROP
+	@test -f "$($(1)_DIR)/terraform.tfstate" || (echo "No $($(1)_DIR)/terraform.tfstate here: nothing to drop" >&2; exit 1)
+	@node='$($(1)_DROP_NODE)'; case "$$node" in pve-*) ;; *) echo "Name the node that left the cluster: $(1)_DROP_NODE=<node>" >&2; exit 1;; esac; \
+	case '$(PVE_NODE_ADDRESSES)' in *"\"$$node\":"*) echo "$$node is a node of the cluster (PVE_NODE_ADDRESSES): its entries refresh, nothing to drop" >&2; exit 1;; esac
+	$(TOFU) -chdir=$($(1)_DIR) init -input=false -lockfile=readonly
+	@set -euo pipefail; umask 077; \
+	found="$$($(TOFU) -chdir=$($(1)_DIR) show -json | $(VENV)/bin/python scripts/tofu-state-node.py - --node '$($(1)_DROP_NODE)')"; \
+	count="$$(printf '%s' "$$found" | grep -c . || true)"; \
+	test "$$count" -gt 0 || { echo "Nothing in $($(1)_DIR)/terraform.tfstate names $($(1)_DROP_NODE)" >&2; exit 1; }; \
+	if [ "$($(1)_STATE_DROP_APPROVED)" != yes ]; then \
+		echo "Dry run, nothing changed: $$count entries name $($(1)_DROP_NODE) (above). With the operator's decision: $(1)_STATE_DROP_APPROVED=yes $(1)_STATE_DROP_COUNT=$$count"; exit 0; fi; \
+	test "$$count" = '$($(1)_STATE_DROP_COUNT)' || { echo "$$count entries name $($(1)_DROP_NODE), $(1)_STATE_DROP_COUNT says '$($(1)_STATE_DROP_COUNT)': run the dry run again and read it" >&2; exit 1; }; \
+	backup="$(CURDIR)/.local/state-backups/$(notdir $($(1)_DIR))-$$(date -u +%Y%m%dT%H%M%SZ).tfstate"; \
+	mkdir -p "$${backup%/*}"; cp -p "$($(1)_DIR)/terraform.tfstate" "$$backup"; \
+	printf '%s\n' "$$found" | xargs -d '\n' $(TOFU) -chdir=$($(1)_DIR) state rm; \
+	chmod 0600 "$($(1)_DIR)/terraform.tfstate"; \
+	echo "Dropped $$count entries; the state before is $$backup. Next: the adoption plan with $(1)_ADOPT=\"<name> ...\""
 endef
 
 # ─────────────────────────────────────────────
@@ -2078,7 +2098,7 @@ endef
 EDGE_DIR := terraform/stacks/edge
 EDGE_PLAN := edge.tfplan
 
-.PHONY: edge-check edge-plan edge-apply edge-hostkeys edge-configure edge-status
+.PHONY: edge-check edge-plan edge-apply edge-state-drop edge-hostkeys edge-configure edge-status
 
 # Offline only: no credentials, no backend, mocked provider.
 edge-check:
@@ -2095,7 +2115,6 @@ edge-plan:
 	$(MGMT_REQUIRE_SOURCE)
 	@test -f "$(EDGE_DIR)/terraform.tfvars" || (echo "Create the private $(EDGE_DIR)/terraform.tfvars from terraform.tfvars.example" >&2; exit 1)
 	@test -f "$(EDGE_DIR)/terraform.tfstate" || test "$(EDGE_NEW_STATE)" = yes || (echo "No $(EDGE_DIR)/terraform.tfstate here. Only the first creation starts from an empty state (EDGE_NEW_STATE=yes); otherwise copy the state from the workstation that holds it." >&2; exit 1)
-	$(call CONTAINER_PLAN_STEP,EDGE)
 	@test ! -e "$(EDGE_DIR)/$(EDGE_PLAN)" || mv -f "$(EDGE_DIR)/$(EDGE_PLAN)" "$(EDGE_DIR)/edge.previous.tfplan"
 	$(TOFU) -chdir=$(EDGE_DIR) init -input=false -lockfile=readonly
 	$(call MGMT_RUN,$(TOFU) -chdir=$(EDGE_DIR) plan -input=false$(call CONTAINER_PLAN_OPTIONS,EDGE) -out=$(EDGE_PLAN))
@@ -2114,6 +2133,11 @@ edge-apply:
 	@mv -f "$(EDGE_DIR)/$(EDGE_PLAN)" "$(EDGE_DIR)/edge.applied.tfplan"
 	@chmod 0600 "$(EDGE_DIR)/terraform.tfstate"
 	@echo "State updated locally: $(EDGE_DIR)/terraform.tfstate (this workstation only, never in Git)"
+
+# The state entries that name a node gone from the cluster (infra-edge-01 on pve-infra, #1115): a dry run, or with
+# EDGE_STATE_DROP_APPROVED=yes and EDGE_STATE_DROP_COUNT the drop (the operator's decision, #1118). Touches no guest.
+edge-state-drop:
+	$(call CONTAINER_STATE_DROP,EDGE)
 
 edge-hostkeys:
 	$(call PIN_GUEST_HOSTKEYS,$(EDGE_DIR),.all.children.edge.hosts)
@@ -2839,7 +2863,7 @@ MEDIA_RECYCLE_BIN := /data/media/recycle
 MEDIA_EDGE_PROXIES := 192.168.0.72,192.168.0.73
 MEDIA_HOSTS = $(TOFU) -chdir=$(MEDIA_DIR) output -json ansible_inventory | jq -r '.all.children.media.hosts | to_entries[] | "\(.key) \(.value.vm_id) \(.value.ansible_host)"'
 
-.PHONY: media-check media-plan media-apply media-hostkeys media-mounts media-secrets media-configure media-connect media-status media-backup
+.PHONY: media-check media-plan media-apply media-state-drop media-hostkeys media-mounts media-secrets media-configure media-connect media-status media-backup
 
 # Offline only: no credentials, no backend, mocked provider.
 media-check:
@@ -2856,7 +2880,6 @@ media-plan:
 	$(MGMT_REQUIRE_SOURCE)
 	@test -f "$(MEDIA_DIR)/terraform.tfvars" || (echo "Create the private $(MEDIA_DIR)/terraform.tfvars from terraform.tfvars.example" >&2; exit 1)
 	@test -f "$(MEDIA_DIR)/terraform.tfstate" || test "$(MEDIA_NEW_STATE)" = yes || (echo "No $(MEDIA_DIR)/terraform.tfstate here. Only the first creation starts from an empty state (MEDIA_NEW_STATE=yes); otherwise copy the state from the workstation that holds it." >&2; exit 1)
-	$(call CONTAINER_PLAN_STEP,MEDIA)
 	@test ! -e "$(MEDIA_DIR)/$(MEDIA_PLAN)" || mv -f "$(MEDIA_DIR)/$(MEDIA_PLAN)" "$(MEDIA_DIR)/media.previous.tfplan"
 	$(TOFU) -chdir=$(MEDIA_DIR) init -input=false -lockfile=readonly
 	$(call MGMT_RUN,$(TOFU) -chdir=$(MEDIA_DIR) plan -input=false$(call CONTAINER_PLAN_OPTIONS,MEDIA) -out=$(MEDIA_PLAN))
@@ -2875,6 +2898,11 @@ media-apply:
 	@mv -f "$(MEDIA_DIR)/$(MEDIA_PLAN)" "$(MEDIA_DIR)/media.applied.tfplan"
 	@chmod 0600 "$(MEDIA_DIR)/terraform.tfstate"
 	@echo "State updated locally: $(MEDIA_DIR)/terraform.tfstate (this workstation only, never in Git)"
+
+# The state entries that name a node gone from the cluster (the six parked containers on pve-infra, #1115): a dry run,
+# or with MEDIA_STATE_DROP_APPROVED=yes and MEDIA_STATE_DROP_COUNT the drop (the operator's decision, #1118).
+media-state-drop:
+	$(call CONTAINER_STATE_DROP,MEDIA)
 
 media-hostkeys:
 	$(call PIN_GUEST_HOSTKEYS,$(MEDIA_DIR),.all.children.media.hosts)

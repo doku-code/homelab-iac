@@ -1,5 +1,5 @@
 ---
-# The five Proxmox hosts of the doku-lab cluster, for the monitoring agent only (make observability-hosts):
+# The four Proxmox hosts of the doku-lab cluster (pve-infra left it on 2026-12-30, #1115), for the monitoring agent only (make observability-hosts):
 # host metrics with hardware sensors, and the journal. Nothing else is configured on a host from this file.
 all:
   children:
@@ -11,6 +11,5 @@ all:
       hosts:
         pve-management: {ansible_host: 192.168.0.10}
         pve-core: {ansible_host: 192.168.0.11}
-        pve-infra: {ansible_host: 192.168.0.12}
         pve-compute: {ansible_host: 192.168.0.14}
         pve-lab: {ansible_host: 192.168.0.16}
