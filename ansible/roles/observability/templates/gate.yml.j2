@@ -1,0 +1,32 @@
+# Managed by Ansible (role observability). The filter in front of Loki, Alertmanager and vmalert (#503): none of them
+# has a sign-in of its own, and Loki ends when anybody loads /ingester/shutdown. It publishes their ports; only the
+# routes of gate-routes.yml reach them, everything else is 404. No Docker socket, no dashboard, no API.
+global:
+  checkNewVersion: false
+  sendAnonymousUsage: false
+log:
+  level: WARN
+entryPoints:
+  loki:
+    address: ":3100"
+    http: &strict
+      encodedCharacters:  # an encoded slash, dot or percent must not hide a path from the allow-list
+        allowEncodedSlash: false
+        allowEncodedBackSlash: false
+        allowEncodedNullCharacter: false
+        allowEncodedSemicolon: false
+        allowEncodedPercent: false
+        allowEncodedQuestionMark: false
+        allowEncodedHash: false
+    transport:
+      respondingTimeouts: {readTimeout: 600s}  # Loki's own (loki.yml.j2)
+  alertmanager:
+    address: ":9093"
+    http: *strict
+  vmalert:
+    address: ":8880"
+    http: *strict
+providers:
+  file:
+    filename: /etc/traefik/routes.yml
+    watch: false

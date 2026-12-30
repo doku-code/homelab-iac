@@ -2870,10 +2870,11 @@ pbs-restore-test:
 # on purpose fails (ProxmoxBackupFailed from pve-lab's journal through Loki's ruler), then the lock is removed and
 # checked (a VM that already has a lock, or is not the disposable slot, is refused; a failed unlock prints the manual
 # command and exits 3; a slot leased by another run is refused: the lease list comes from disposable-vm.py list with
-# /netbox); and a test alert named like the datastore one, posted from this workstation to Alertmanager,
+# /netbox); and a test alert named like the datastore one, posted to Alertmanager on its own VM over SSH,
 # proves the route to Discord. Root on pve-lab: pvesh get, qm set --lock backup, vzdump, qm unlock.
 #   make pbs-alert-check PBS_ALERT_CHECK_APPROVED=yes PBS_RESTORE_SOURCE=901
-PBS_ALERTMANAGER := $(ALERTMANAGER_URL)
+# The VM's SSH login: a test alert is posted there, from the network Alertmanager only answers reads (#503).
+PBS_ALERTMANAGER := debian@192.168.0.55
 pbs-alert-check:
 	@test "$(PBS_ALERT_CHECK_APPROVED)" = yes || (echo "Approve the induced failures (a locked disposable VM's backup, a test alert) with PBS_ALERT_CHECK_APPROVED=yes" >&2; exit 1)
 	@[[ "$(PBS_RESTORE_SOURCE)" =~ ^90[1-4]$$ ]] || { echo "PBS_RESTORE_SOURCE is the VMID of a disposable VM on pve-lab, 901-904" >&2; exit 1; }

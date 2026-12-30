@@ -178,6 +178,16 @@
     mode: "0644"
   notify: Restart Loki
 
+- name: Write the filter in front of Loki, Alertmanager and vmalert
+  ansible.builtin.template:
+    src: "{{ item }}.j2"
+    dest: "{{ observability_directory }}/{{ item }}"
+    owner: root
+    group: root
+    mode: "0644"
+  loop: [gate.yml, gate-routes.yml]
+  notify: Restart the gate
+
 - name: Write Grafana's settings
   ansible.builtin.template:
     src: grafana.ini.j2
@@ -377,7 +387,7 @@
 - name: Restart what a changed file belongs to
   ansible.builtin.meta: flush_handlers
 
-- name: Wait until the five services answer
+- name: Wait until the services answer, three of them through the gate
   ansible.builtin.uri:
     url: "http://127.0.0.1:{{ item.port }}{{ item.path }}"
   register: observability_health
@@ -398,6 +408,17 @@
   ansible.builtin.uri:
     url: http://127.0.0.1:8428/flags
     status_code: 401
+
+# Reads and calls that change nothing even where they are allowed; 404 is the gate's answer (#503).
+- name: Check that the gate refuses the administrative calls
+  ansible.builtin.uri:
+    url: "http://127.0.0.1:{{ item }}"
+    status_code: 404
+  loop:
+    - 3100/config
+    - 3100/loki/api/v1/delete
+    - 9093/debug/pprof/cmdline
+    - 8880/flags
 
 # The rack display: the kiosk's service account and token, and the playlist (work package #467).
 - name: Reconcile the rack display's service account, token and playlist

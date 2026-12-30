@@ -2122,8 +2122,9 @@ def platform_metrics():
     infra = (OBS / "infrastructure.alloy").read_text()
     block = infra.split("// BEGIN observability self-metrics")[1].split("// END observability self-metrics")[0]
     compose = yaml.safe_load(render_vm("compose.yml.j2"))["services"]
-    published = {name: int(port.split(":")[1]) for name, s in compose.items() for port in s.get("ports", [])}
-    assert published == {"victoria-metrics": 8428, "vmalert": 8880, "alertmanager": 9093, "loki": 3100, "grafana": 3000}, published
+    published = {(name, port) for name, s in compose.items() for port in s.get("ports", [])}
+    assert published == {("victoria-metrics", "8428:8428"), ("grafana", "3000:3000"), ("gate", "3100:3100"), ("gate", "9093:9093"), ("gate", "8880:8880"),
+                         ("loki", "127.0.0.1:13100:3100"), ("alertmanager", "127.0.0.1:19093:9093")}, published
     expected = {"victoria-metrics": 8428, "vmalert": 8880, "alertmanager": 9093, "loki": 3100, "grafana": 3000}
     scrapes = re.findall(r'prometheus.scrape "obs_(\w+)" \{\n\s*targets\s*=\s*(.+)\n\s*job_name\s*=\s*"([\w-]+)"\n\s*scrape_interval = "(\w+)"\n\s*forward_to\s*=\s*\[prometheus.relabel.obs_(\w+).receiver\]', block)
     assert [s[2] for s in scrapes] == ["victoria-metrics", "vmalert", "alertmanager", "loki", "grafana", "alloy"], scrapes
@@ -2574,10 +2575,63 @@ def main():
               "the CI dashboard's allow-list and the regression warnings (TASK-112)")
 
 
+def observability_gate(services):
+    """Loki, Alertmanager and vmalert ask nobody who they are (#503): the network and Grafana reach them through a filter
+    that lets the calls in use pass, by method and exact path, and nothing that stops, deletes, silences or reconfigures."""
+    static, routes = yaml.safe_load(render_vm("gate.yml.j2")), yaml.safe_load(render_vm("gate-routes.yml.j2"))["http"]
+    gate = services["gate"]
+    assert gate["read_only"] is True and gate["cap_drop"] == ["ALL"] and gate["user"] == "65532:65532" and set(gate["depends_on"]) == {"loki", "alertmanager", "vmalert"}
+    assert gate["volumes"] == ["./gate.yml:/etc/traefik/traefik.yml:ro", "./gate-routes.yml:/etc/traefik/routes.yml:ro"]
+    assert "api" not in static and set(static["providers"]) == {"file"} and {n: e["address"] for n, e in static["entryPoints"].items()} == {
+        "loki": ":3100", "alertmanager": ":9093", "vmalert": ":8880"}
+    for name, entry in static["entryPoints"].items():
+        encoded = entry["http"]["encodedCharacters"]
+        assert len(encoded) == 7 and not any(encoded.values()), f"{name}: an encoded character must not hide a path"
+    assert {n: s["loadBalancer"]["servers"] for n, s in routes["services"].items()} == {
+        "loki": [{"url": "http://loki:3100"}], "alertmanager": [{"url": "http://alertmanager:9093"}], "vmalert": [{"url": "http://vmalert:8880"}]}
+    rules = []
+    for name, router in routes["routers"].items():
+        methods, paths = re.findall(r"Method\(`(\w+)`\)", router["rule"]), re.findall(r"(PathRegexp|Path)\(`([^`]+)`\)", router["rule"])
+        assert methods and len(paths) == 1, name
+        shape = " || ".join(f"Method(`{m}`)" for m in methods)
+        shape = f"({shape})" if len(methods) > 1 else shape
+        kind, path = paths[0]
+        assert router["rule"].split() == f"{shape} && {kind}(`{path}`)".split(), f"{name}: methods and one path, nothing else"
+        assert kind == "Path" or (path.startswith("^/") and path.endswith("$") and ".*" not in path and ".+" not in path), f"{name}: a whole path"
+        assert len(router["entryPoints"]) == 1 and router["service"] == router["entryPoints"][0], name
+        rules.append((router["service"], set(methods), re.compile(path if kind == "PathRegexp" else re.escape(path))))
+
+    def passes(entry, method, path):
+        return any(e == entry and method in m and r.fullmatch(path) for e, m, r in rules)
+    api = "/loki/api/v1/"
+    for path in ("query", "query_range", "labels", "label/job/values", "series", "index/stats", "index/volume", "detected_labels", "tail"):
+        assert passes("loki", "GET", api + path), path
+    assert passes("loki", "POST", api + "push") and not passes("loki", "GET", api + "push")
+    for path in ("/ready", "/metrics", api + "rules"):
+        assert passes("loki", "GET", path) and not passes("loki", "POST", path), path
+    for method in ("GET", "POST", "PUT", "DELETE"):
+        for path in ("/ingester/shutdown", "/ingester/prepare_shutdown", "/flush", "/log_level", "/config", "/services", "/ring", "/compactor/ring",
+                     "/debug/pprof/cmdline", api + "delete", api + "cache/generation_numbers", api + "rules/ns", api + "label/a/b/values", "/"):
+            assert not passes("loki", method, path), (method, path)
+        for path in ("/-/reload", "/-/quit", "/debug/pprof/cmdline", "/api/v2/silence/x", "/"):
+            assert not passes("alertmanager", method, path), (method, path)
+        for path in ("/-/reload", "/flags", "/config", "/debug/pprof/cmdline", "/"):
+            assert not passes("vmalert", method, path), (method, path)
+        if method != "GET":
+            assert not any(passes("alertmanager", method, p) for p in ("/api/v2/alerts", "/api/v2/silences")), "no silence, no invented alert"
+    assert all(passes("alertmanager", "GET", p) for p in ("/api/v2/alerts", "/-/ready", "/metrics"))
+    assert all(passes("vmalert", "GET", p) for p in ("/health", "/metrics", "/api/v1/rules", "/api/v1/alerts"))
+    loki = yaml.safe_load(render_vm("loki.yml.j2"))
+    assert loki["limits_config"]["deletion_mode"] == "disabled" and loki["compactor"]["retention_enabled"] is True, "retention goes on"
+    role_tasks = {task["name"]: task for task in yaml.safe_load((VM_ROLE / "tasks/main.yml").read_text())}
+    check = role_tasks["Check that the gate refuses the administrative calls"]
+    assert check["ansible.builtin.uri"]["status_code"] == 404 and not any("shutdown" in p or "flush" in p for p in check["loop"]), "harmless calls only"
+
+
 def charts_and_collectors():
     # On the VM (ADR-020): the releases are pinned, the five services are one Compose project, nothing scrapes.
     vm_defaults = yaml.safe_load((VM_ROLE / "defaults/main.yml").read_text())
-    assert set(vm_defaults["observability_images"]) == {"victoria-metrics", "vmalert", "alertmanager", "loki", "grafana"}
+    assert set(vm_defaults["observability_images"]) == {"victoria-metrics", "vmalert", "alertmanager", "loki", "grafana", "gate"}
     assert all(re.fullmatch(r"docker\.io/[a-z/-]+:v?\d+\.\d+\.\d+", image) for image in vm_defaults["observability_images"].values()), "pinned releases"
     project = yaml.safe_load(render_vm("compose.yml.j2"))
     services = project["services"]
@@ -2648,6 +2702,7 @@ def charts_and_collectors():
     assert starts and all(order.index("Copy the alert rules") < order.index(n) for n in starts), starts
     assert "Install Docker, Compose and the firewall" in order[:order.index("Copy the alert rules")]
     assert "vmalert" in vm_defaults["observability_images"]
+    observability_gate(services)
     firewall = render_vm("firewall.nft.j2")
     assert "flush ruleset" not in firewall and "policy drop;" in firewall
     assert 'iifname "eth0" ct state new ip saddr != { 192.168.0.72, 192.168.0.73, 192.168.0.40/29, 192.168.0.39, 192.168.0.30 } drop' in firewall, \
@@ -2816,7 +2871,7 @@ def charts_and_collectors():
     assert "password" not in database and "client_secret" not in grafana["auth.generic_oauth"] and grafana["users"]["allow_sign_up"] == "false"
     assert grafana["server"]["root_url"] == "https://grafana.doku-lab.net/" and grafana["auth.generic_oauth"]["role_attribute_strict"] == "true"
     sources = yaml.safe_load(render_vm("datasources.yml.j2"))["datasources"]
-    assert {d["uid"]: d["url"] for d in sources} == {"prometheus": "http://victoria-metrics:8428", "loki": "http://loki:3100"}
+    assert {d["uid"]: d["url"] for d in sources} == {"prometheus": "http://victoria-metrics:8428", "loki": "http://gate:3100"}
     assert services["grafana"]["env_file"] == "grafana.env" and "./dashboards:/var/lib/grafana/dashboards/homelab:ro" in services["grafana"]["volumes"]
     apps = yaml.safe_load((ROOT / "ansible/vars/postgresql-apps.yml").read_text())["postgresql_apps"]
     assert {"name": "grafana"} in apps

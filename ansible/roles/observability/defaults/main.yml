@@ -15,6 +15,9 @@ observability_images:
   loki: docker.io/grafana/loki:3.6.11
   # renovate: datasource=docker
   grafana: docker.io/grafana/grafana:13.3.1
+  # The filter in front of Loki, Alertmanager and vmalert (#503): gate.yml.j2, gate-routes.yml.j2.
+  # renovate: datasource=docker
+  gate: docker.io/library/traefik:v3.7.20
 observability_metrics_retention: 90d
 observability_logs_retention: 168h
 observability_grafana_url: https://grafana.doku-lab.net/

@@ -110,14 +110,17 @@ and the rules applied (`make observability-configure`); a silence is for an outa
 **A silent host that comes back, or never does.** A disposable VM (label `lifecycle="disposable"`) is never counted.
 A guest rebuilt under the same name: `HostSilent` resolves at the first evaluation after its first new sample (the
 gap stays in the history, `lag()` reads the newest sample). A guest renamed or retired keeps its old name in alert
-for up to seven days: silence it from mgmt-control-01 (expected: `{"silenceID":"..."}`):
+for up to seven days: silence it on the VM itself, the network
+only reads Alertmanager ([below](#what-the-network-may-ask-503)); expected: `{"silenceID":"..."}`:
 
 ```bash
-curl -sS -X POST -H 'Content-Type: application/json' http://192.168.0.55:9093/api/v2/silences -d '{
+ssh debian@192.168.0.55 "curl -sS -X POST -H 'Content-Type: application/json' http://127.0.0.1:19093/api/v2/silences -d @-" <<EOF
+{
   "matchers": [{"name": "alertname", "value": "HostSilent", "isRegex": false, "isEqual": true},
                {"name": "instance", "value": "OLD-NAME", "isRegex": false, "isEqual": true}],
-  "startsAt": "'"$(date -u +%FT%TZ)"'", "endsAt": "'"$(date -u -d '+7 days' +%FT%TZ)"'",
-  "createdBy": "operator", "comment": "OLD-NAME retired"}'
+  "startsAt": "$(date -u +%FT%TZ)", "endsAt": "$(date -u -d '+7 days' +%FT%TZ)",
+  "createdBy": "operator", "comment": "OLD-NAME retired"}
+EOF
 ```
 
 **Thresholds.** Memory: on 2026-12-07 k3s-server-03 sat at 13-15 % for almost two hours before thrashing; 15 %
@@ -313,6 +316,18 @@ fires for each source.
   (`validate:` on the task "Copy the alert rules"): vmalert does not start with a file it cannot load, and then no
   alert is evaluated. A file that fails stops the play at that task (`failed to validate`, with vmalert's message);
   the deployed file and the running vmalert stay as they were, and no restart happens.
+
+## What the network may ask (#503)
+
+Loki, Alertmanager and vmalert have no sign-in, and Loki ends when anybody loads `/ingester/shutdown`, through Grafana's
+data source too. So only the container `gate` publishes their ports (3100, 9093, 8880), and Grafana asks Loki through it. It
+passes the calls listed in `ansible/roles/observability/templates/gate-routes.yml.j2`, by method and exact path: writing and
+querying logs, reading rules and alerts, `/metrics`, readiness. Everything else is 404. Loki also refuses every deletion
+request (`deletion_mode: disabled`); the 7 days of retention go on. Which machines may connect at all stays the VM's
+firewall (`observability_clients`).
+
+An administrator uses the whole interfaces on the VM: Loki on `127.0.0.1:13100`, Alertmanager on `127.0.0.1:19093`. A
+query of Grafana or a new tool that gets 404 needs its path in that file, in a reviewed change.
 
 ## The workstation's agent (TASK-120)
 

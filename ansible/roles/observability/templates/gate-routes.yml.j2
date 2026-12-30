@@ -1,0 +1,41 @@
+# Managed by Ansible (role observability). An allow-list by method and exact path (#503). What is not here is done on
+# the host by an administrator, on 127.0.0.1:13100 (Loki) and 127.0.0.1:19093 (Alertmanager): docs/guides/alerts.md.
+http:
+  routers:
+    # The agents' logs: this host's, the edge pair's and the cluster's collector.
+    loki-write:
+      entryPoints: [loki]
+      service: loki
+      rule: Method(`POST`) && Path(`/loki/api/v1/push`)
+    # Grafana's data source and its log views. Reads only, whatever the method.
+    loki-read:
+      entryPoints: [loki]
+      service: loki
+      rule: >-
+        (Method(`GET`) || Method(`POST`)) &&
+        PathRegexp(`^/loki/api/v1/(query|query_range|labels|label/[^/]+/values|series|index/stats|index/volume|index/volume_range|detected_labels|detected_fields|detected_field/[^/]+/values|patterns|format_query|tail)$`)
+    # Readiness, the platform's own metrics, the version and the rules in force.
+    loki-state:
+      entryPoints: [loki]
+      service: loki
+      rule: >-
+        Method(`GET`) &&
+        PathRegexp(`^/(ready|metrics|loki/api/v1/status/buildinfo|loki/api/v1/drilldown-limits|loki/api/v1/rules|prometheus/api/v1/(rules|alerts))$`)
+    # Reading alerts (scripts/run-preflight.py). No silence and no alert from the network.
+    alertmanager-read:
+      entryPoints: [alertmanager]
+      service: alertmanager
+      rule: >-
+        Method(`GET`) && PathRegexp(`^/(-/ready|-/healthy|metrics|api/v2/(status|alerts|alerts/groups|silences|receivers))$`)
+    vmalert-read:
+      entryPoints: [vmalert]
+      service: vmalert
+      rule: >-
+        Method(`GET`) && PathRegexp(`^/(health|metrics|api/v1/(rules|alerts))$`)
+  services:
+    loki:
+      loadBalancer: {servers: [{url: "http://loki:3100"}]}
+    alertmanager:
+      loadBalancer: {servers: [{url: "http://alertmanager:9093"}]}
+    vmalert:
+      loadBalancer: {servers: [{url: "http://vmalert:8880"}]}

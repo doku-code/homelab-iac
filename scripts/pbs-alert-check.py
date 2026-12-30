@@ -25,7 +25,6 @@ import shlex
 import signal
 import subprocess
 import sys
-import urllib.request
 
 NODE, NODE_ADDRESS = "pve-lab", "192.168.0.16"
 SOURCES = range(901, 905)
@@ -68,10 +67,16 @@ def ssh(command):
 
 
 def post(url, body):
-    request = urllib.request.Request(url.rstrip("/") + "/api/v2/alerts", data=json.dumps(body).encode(),
-                                     headers={"Content-Type": "application/json"}, method="POST")
-    with urllib.request.urlopen(request, timeout=20) as response:
-        return response.status
+    """Post on the observability VM itself: from the network Alertmanager only answers reads (#503)."""
+    command = ("curl -fsS -m 20 -o /dev/null -w '%{http_code}' -H 'Content-Type: application/json' --data-binary @- "
+               "http://127.0.0.1:19093/api/v2/alerts")
+    try:
+        result = subprocess.run(["ssh", "-o", "BatchMode=yes", url, command], input=json.dumps(body), capture_output=True, text=True, timeout=40)
+    except subprocess.TimeoutExpired as error:
+        raise OSError(f"ssh {url}: no answer in 40 s") from error
+    if result.returncode != 0:
+        raise OSError(f"ssh {url}: exit {result.returncode}: {result.stderr.strip()[:200]}")
+    return int(result.stdout)
 
 
 class AlertCheck:

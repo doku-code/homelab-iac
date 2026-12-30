@@ -647,8 +647,8 @@ services:
   observability:
     - {name: Grafana, protocol: tcp, ports: [3000], description: "grafana.doku-lab.net through the edge proxy pair, LAN only"}
     - {name: VictoriaMetrics, protocol: tcp, ports: [8428], description: "Written through metrics.doku-lab.net (edge, managed hosts, write path only) and by the cluster's collector; read by Grafana, vmalert and the Homepage"}
-    - {name: Loki, protocol: tcp, ports: [3100], description: "Written through logs.doku-lab.net (edge, managed hosts, write path only) and by the cluster's collector"}
-    - {name: vmalert and Alertmanager, protocol: tcp, ports: [8880, 9093], description: "Alert rules from Git, notifications to Discord"}
+    - {name: Loki, protocol: tcp, ports: [3100], description: "Written through logs.doku-lab.net (edge, managed hosts, write path only) and by the cluster's collector; behind the role's filter: write and read paths only, no administrative call"}
+    - {name: vmalert and Alertmanager, protocol: tcp, ports: [8880, 9093], description: "Alert rules from Git, notifications to Discord; from the network reads only, through the role's filter"}
   storage:
     - {name: NFS, protocol: tcp, ports: [2049]}
   home-assistant:
