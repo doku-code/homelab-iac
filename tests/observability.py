@@ -90,7 +90,7 @@ def render_agent(host, **host_vars):
 def render_vm(name):
     env = jinja2.Environment(undefined=jinja2.StrictUndefined, trim_blocks=True)
     values = yaml.safe_load((VM_ROLE / "defaults/main.yml").read_text())
-    values["ansible_facts"] = {"default_ipv4": {"interface": "eth0"}}
+    values["ansible_facts"] = {"default_ipv4": {"interface": "eth0", "address": "192.168.0.55"}}
     return env.from_string((VM_ROLE / "templates" / name).read_text()).render(**values)
 
 
@@ -2591,6 +2591,11 @@ def observability_gate(services):
         "loki": [{"url": "http://loki:3100"}], "alertmanager": [{"url": "http://alertmanager:9093"}], "vmalert": [{"url": "http://vmalert:8880"}]}
     rules = []
     for name, router in routes["routers"].items():
+        if name == "loki-tail":  # the one connection that may change protocol, and only to a websocket
+            assert router["rule"] == "Method(`GET`) && Path(`/loki/api/v1/tail`) && HeaderRegexp(`Upgrade`, `^(?i)websocket$`)" and "middlewares" not in router
+            rules.append(("loki", {"GET"}, re.compile("/loki/api/v1/tail")))
+            continue
+        assert router["middlewares"] == ["no-upgrade"], f"{name}: Loki accepts h2c, whose requests nobody would filter"
         methods, paths = re.findall(r"Method\(`(\w+)`\)", router["rule"]), re.findall(r"(PathRegexp|Path)\(`([^`]+)`\)", router["rule"])
         assert methods and len(paths) == 1, name
         shape = " || ".join(f"Method(`{m}`)" for m in methods)
@@ -2600,6 +2605,8 @@ def observability_gate(services):
         assert kind == "Path" or (path.startswith("^/") and path.endswith("$") and ".*" not in path and ".+" not in path), f"{name}: a whole path"
         assert len(router["entryPoints"]) == 1 and router["service"] == router["entryPoints"][0], name
         rules.append((router["service"], set(methods), re.compile(path if kind == "PathRegexp" else re.escape(path))))
+
+    assert routes["middlewares"] == {"no-upgrade": {"headers": {"customRequestHeaders": {"Upgrade": "", "HTTP2-Settings": ""}}}}
 
     def passes(entry, method, path):
         return any(e == entry and method in m and r.fullmatch(path) for e, m, r in rules)
@@ -2707,6 +2714,7 @@ def charts_and_collectors():
     assert "flush ruleset" not in firewall and "policy drop;" in firewall
     assert 'iifname "eth0" ct state new ip saddr != { 192.168.0.72, 192.168.0.73, 192.168.0.40/29, 192.168.0.39, 192.168.0.30 } drop' in firewall, \
         "the published ports are for the edge pair, the k3s servers and the workstation"
+    assert 'iifname "eth0" ct state new ct original ip daddr != 192.168.0.55 drop' in firewall, "nothing addressed to loopback or to a container (#503)"
     # No host posts to Alertmanager (TASK-066, ADR-024 item 5): backup failures come from metrics and the journal.
     assert "9093" not in firewall
     # kube-state-metrics: only the allow-list.

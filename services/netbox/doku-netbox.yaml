@@ -1034,13 +1034,13 @@ services:
     protocol: tcp
     ports:
     - 3100
-    description: Written through logs.doku-lab.net (edge, managed hosts, write path only) and by the cluster's collector
+    description: 'Written through logs.doku-lab.net (edge, managed hosts, write path only) and by the cluster''s collector; behind the role''s filter: write and read paths only, no administrative call'
   - name: vmalert and Alertmanager
     protocol: tcp
     ports:
     - 8880
     - 9093
-    description: Alert rules from Git, notifications to Discord
+    description: Alert rules from Git, notifications to Discord; from the network reads only, through the role's filter
   storage:
   - name: NFS
     protocol: tcp

@@ -13,8 +13,8 @@ or an expired or inconsistent lease, is refused.
    unlocked; the unlock is checked (its exit status, then the configuration shows no lock). If the unlock fails, the
    command to run by hand is printed and the exit status is 3. A VM that already has a lock is refused: `qm set --lock`
    would overwrite it.
-2. A test alert named like the datastore one (PBSDatastoreAbove80, label induced=pbs-alert-check), posted from this
-   workstation to Alertmanager, proves the route to Discord.
+2. A test alert named like the datastore one (PBSDatastoreAbove80, label induced=pbs-alert-check), posted to
+   Alertmanager on its own VM over SSH, proves the route to Discord.
 Root on pve-lab over the existing SSH access: pvesh get (the VM's configuration), qm set --lock backup, vzdump, qm unlock.
 Exit 0 both induced, 2 refused, 1 a step failed, 3 the VM is left locked. SIGTERM, SIGHUP and SIGINT during the
 backup still unlock (and check) the VM before exiting (130); from the unlock on, they are ignored.

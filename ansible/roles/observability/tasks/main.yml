@@ -419,6 +419,9 @@
     - 3100/loki/api/v1/delete
     - 9093/debug/pprof/cmdline
     - 8880/flags
+    - 3100/ready/../config
+    - 3100//config
+    - 3100/config/
 
 # The rack display: the kiosk's service account and token, and the playlist (work package #467).
 - name: Reconcile the rack display's service account, token and playlist

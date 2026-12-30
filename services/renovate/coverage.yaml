@@ -417,6 +417,12 @@ components:
   pin: 'loki: docker\.io/grafana/loki:(?P<version>\S+)'
   dep: docker.io/grafana/loki
   constraint: applied by `make observability-configure`; merging moves nothing
+- component: Observability VM (Traefik, the filter in front of Loki, Alertmanager and vmalert)
+  runs: VM observability (Compose)
+  file: ansible/roles/observability/defaults/main.yml
+  pin: 'gate: docker\.io/library/traefik:(?P<version>\S+)'
+  dep: docker.io/library/traefik
+  constraint: applied by `make observability-configure`; merging moves nothing
 - component: Observability VM (Grafana)
   runs: VM observability (Compose)
   file: ansible/roles/observability/defaults/main.yml

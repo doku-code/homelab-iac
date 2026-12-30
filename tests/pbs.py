@@ -2697,6 +2697,33 @@ def alert_check():
                 return self.unlock_code, ""
             raise AssertionError(f"unexpected command {command}")
 
+    # The post itself: over SSH, the body on standard input, a failure or a silence is an OSError the caller reports.
+    calls, real = [], module.subprocess.run
+
+    def fake(argv, **kw):
+        calls.append((argv, kw))
+        return outcome(argv)
+    module.subprocess.run = fake
+    try:
+        outcome = lambda argv: subprocess.CompletedProcess(argv, 0, "200", "")
+        assert module.post("debian@vm", [{"labels": {"a": "it's"}}]) == 200
+        argv, kw = calls[0]
+        assert argv[:4] == ["ssh", "-o", "BatchMode=yes", "debian@vm"] and len(argv) == 5 and json.loads(kw["input"]) == [{"labels": {"a": "it's"}}]
+        words = shlex.split(argv[4])
+        assert words[0] == "curl" and words[-1] == "http://127.0.0.1:19093/api/v2/alerts" and words[words.index("-w") + 1] == "%{http_code}"
+
+        def silent(argv):
+            raise subprocess.TimeoutExpired(argv, 40)
+        for outcome in (lambda argv: subprocess.CompletedProcess(argv, 22, "404", "refused"), silent):
+            try:
+                module.post("debian@vm", [])
+            except OSError as error:
+                assert "debian@vm" in str(error)
+            else:
+                raise AssertionError("a failed post passed for a sent alert")
+    finally:
+        module.subprocess.run = real
+
     posted = []
     free = {"leases": [], "local": []}
     run = lambda lab, leases=free: module.AlertCheck(901, "http://alertmanager", runner=lab, poster=lambda url, body: posted.append(body),

@@ -4,18 +4,26 @@ http:
   routers:
     # The agents' logs: this host's, the edge pair's and the cluster's collector.
     loki-write:
+      middlewares: [no-upgrade]
       entryPoints: [loki]
       service: loki
       rule: Method(`POST`) && Path(`/loki/api/v1/push`)
     # Grafana's data source and its log views. Reads only, whatever the method.
     loki-read:
+      middlewares: [no-upgrade]
       entryPoints: [loki]
       service: loki
       rule: >-
         (Method(`GET`) || Method(`POST`)) &&
-        PathRegexp(`^/loki/api/v1/(query|query_range|labels|label/[^/]+/values|series|index/stats|index/volume|index/volume_range|detected_labels|detected_fields|detected_field/[^/]+/values|patterns|format_query|tail)$`)
+        PathRegexp(`^/loki/api/v1/(query|query_range|labels|label/[^/]+/values|series|index/stats|index/volume|index/volume_range|detected_labels|detected_fields|detected_field/[^/]+/values|patterns|format_query)$`)
+    # Grafana's live view, a websocket: the one route whose connection may change protocol.
+    loki-tail:
+      entryPoints: [loki]
+      service: loki
+      rule: Method(`GET`) && Path(`/loki/api/v1/tail`) && HeaderRegexp(`Upgrade`, `^(?i)websocket$`)
     # Readiness, the platform's own metrics, the version and the rules in force.
     loki-state:
+      middlewares: [no-upgrade]
       entryPoints: [loki]
       service: loki
       rule: >-
@@ -23,15 +31,21 @@ http:
         PathRegexp(`^/(ready|metrics|loki/api/v1/status/buildinfo|loki/api/v1/drilldown-limits|loki/api/v1/rules|prometheus/api/v1/(rules|alerts))$`)
     # Reading alerts (scripts/run-preflight.py). No silence and no alert from the network.
     alertmanager-read:
+      middlewares: [no-upgrade]
       entryPoints: [alertmanager]
       service: alertmanager
       rule: >-
         Method(`GET`) && PathRegexp(`^/(-/ready|-/healthy|metrics|api/v2/(status|alerts|alerts/groups|silences|receivers))$`)
     vmalert-read:
+      middlewares: [no-upgrade]
       entryPoints: [vmalert]
       service: vmalert
       rule: >-
         Method(`GET`) && PathRegexp(`^/(health|metrics|api/v1/(rules|alerts))$`)
+  middlewares:
+    # A connection that changed protocol would carry requests nobody filters.
+    no-upgrade:
+      headers: {customRequestHeaders: {Upgrade: "", HTTP2-Settings: ""}}
   services:
     loki:
       loadBalancer: {servers: [{url: "http://loki:3100"}]}

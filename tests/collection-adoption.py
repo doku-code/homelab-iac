@@ -484,7 +484,7 @@ NETBOX_HTTP = {
                               "the two calls the package deliberately lacks",
     "scripts/sso-check.py": "signs in through Authentik in a browser session to prove SSO; not an API client",
     "scripts/disposable-vm.py": "urllib for VictoriaMetrics queries only; NetBox through the doku-netbox CLI",
-    "scripts/pbs-alert-check.py": "urllib for Alertmanager only; NetBox leases through the doku-netbox CLI",
+    "scripts/pbs-alert-check.py": "curl over SSH for one Alertmanager call; NetBox leases through the doku-netbox CLI",
     "scripts/windmill-admin.py": "urllib for Windmill's API only; hands the NetBox token to a Windmill variable",
     "scripts/proxmox_read.py": "names netbox-sync.py in its documentation only",
     "scripts/sdk-release-upload.py": "urllib for Forgejo's API, a release artifact and the package index only; "

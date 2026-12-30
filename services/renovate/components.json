@@ -880,6 +880,22 @@
   {
    "app": null,
    "class": null,
+   "component": "Observability VM (Traefik, the filter in front of Loki, Alertmanager and vmalert)",
+   "constraint": true,
+   "deps": [
+    "docker.io/library/traefik"
+   ],
+   "desired": "v3.7.20",
+   "files": [
+    "ansible/roles/observability/defaults/main.yml"
+   ],
+   "id": "observability-vm-traefik-the-filter-in-front-of-loki-alertma",
+   "image": null,
+   "risk": "ordinary"
+  },
+  {
+   "app": null,
+   "class": null,
    "component": "Observability VM (Grafana)",
    "constraint": true,
    "deps": [

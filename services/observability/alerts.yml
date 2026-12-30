@@ -1493,7 +1493,7 @@ groups:
         expr: 'up{job=~"victoria-metrics|vmalert|alertmanager|loki|grafana|alloy"} == 0'
         for: 5m
         labels: {severity: critical}
-        annotations: {summary: "{{ $labels.job }} on the observability VM has not answered its metrics port for 5 minutes (docker compose ps on infra-observability-01; the agent's own is systemctl status alloy)"}
+        annotations: {summary: "{{ $labels.job }} on the observability VM has not answered its metrics port for 5 minutes (docker compose ps on infra-observability-01; the agent's own is systemctl status alloy; loki, alertmanager and vmalert together: the container gate, which answers for all three)"}
       - alert: ObservabilityComponentNotScraped
         expr: '(count(up{job=~"victoria-metrics|vmalert|alertmanager|loki|grafana|alloy"}) or vector(0)) < 6'
         for: 10m
