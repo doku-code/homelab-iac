@@ -8,7 +8,7 @@ importance: 3
 created: 2026-12-30
 updated: 2026-12-31
 tags: [guide, proxmox, installation, bare-metal]
-related: [REF-proxmox-ve-9-3-automated-installation, REF-proxmox-backup-server-4-2-unattended-installation-proxmox-ba]
+related: [REF-proxmox-ve-9-3-automated-installation, REF-proxmox-backup-server-4-2-unattended-installation-proxmox-ba, GUIDE-operator-procedure-p340-amt, GUIDE-operator-procedure-pve-rack, GUIDE-operator-media-preparation-mac]
 ---
 
 # Proxmox VE automated installation
@@ -22,7 +22,9 @@ Not here yet: the resolve, secrets and reconcile stages and the input stage's de
 #1137, doku-secrets-sdk #1136), a prepared probe stick, the target-side gate, and the profile and operator guide for
 the first physical candidate (#1108): the former `pve-infra`, reinstalled as `pve-rack`: same machine, same NetBox
 device, 16 GiB, standalone permanently (#1099 comment 5007, #1189); its device directory is
-`.local/proxmox-install/pve-rack/` (#1148). Nothing in this tooling wipes or installs a physical machine: that needs
+`.local/proxmox-install/pve-rack/` (#1148). NetBox still names the device `pve-infra`: the observation stage needs no
+NetBox name, and the device is renamed through the lifecycle (doku-netbox 0.5.0, #1104) before its deployment input is
+built, so the input's `target.name` is `pve-rack` when the later stages run. Nothing in this tooling wipes or installs a physical machine: that needs
 the operator's confirmation on a decision work package.
 
 ## Stages
@@ -266,7 +268,8 @@ in about an hour, with docker or podman for the assistant:
 4. The installer: the VM must power off within 30 minutes, the target must be written, scsi0 and scsi2 left alone
    (scsi0 is compared for the last time here: Debian boots next). The wait stops at once, with the reason, when the
    Debian address answers on port 22: the installer opens no SSH, so the VM booted Debian. The negative runs' 15
-   minutes prove something only if the installation took less, which is checked.
+   minutes prove something only if the installation took less, which is checked. While it installs, the installer environment takes a
+   DHCP lease on the LAN (seen in runs 4 and 5 of #1107); the answer's static address is the installed system's.
 5. The installed system's first boot: the host key it shows on the network (`ssh-keyscan`), then the ACPI power button.
    Debian again from scsi0: it must boot as itself and be `running` (`degraded` fails), and it reads the installed system with that system off
    (`validation.READ_INSTALLED`: its host keys, the first-boot report, the login screen's file). Only if the two
@@ -305,7 +308,9 @@ or member is the deployment profile's; each of the four combinations validates (
 
 **Hardware profiles** describe a machine model: the NetBox device types they cover, the inventory (`netbox`), the
 discovery method (`live-stick`), the management interface (`none`, `amt`, later `ipmi` and `redfish`), the capabilities
-known (none listed before they are observed) and the deployment profiles the model may receive. A device type has one
+known (none listed before they are observed) and the deployment profiles the model may receive. That pairing is
+declared, not yet enforced: the input carries no device type, so a P340 input naming `rack-utility` would pass; the
+input stage checks it when it builds the input from NetBox (#1104). A device type has one
 hardware profile; machines of one model share it and keep their own identities from NetBox and their observation, never
 from Git. `lenovo-p340-tiny` covers the three P340 (AMT as planned, to be confirmed by discovery); `beelink-mini-s`
 covers `pve-rack`, the former `pve-infra` (no out-of-band management: AMT is treated as unavailable unless discovery
@@ -320,6 +325,11 @@ none for a standalone profile, a cluster's name for a member's.
 | `rack-utility` | `pve-rack`: a non-critical rack utility host | standalone, permanently | one disk, LVM on ext4 |
 | `cluster-member` | the three P340, one profile shared | member | one disk, ZFS without redundancy |
 | `validation` | the disposable validation machines | standalone | one disk, LVM on ext4 |
+
+`validation` equals `rack-utility` on every key but its description and role (`tests/proxmox-install.py`), so the VM run
+proves what `pve-rack` installs. ZFS for the P340 is provisional: the operator confirms it with the first P340's plan.
+No VM run installs ZFS yet (the post-installation read expects an LVM volume group): a ZFS validation run is a
+prerequisite of the first P340 installation (phase B).
 
 Each installs on one disk of at least 32 GB and powers off when done: the stick would otherwise boot the automatic
 installer again. A mirror needs two exact identities, which one answer file cannot name (one value per filter key, no
@@ -368,3 +378,10 @@ file's exact structure, the digest's sensitivity, the iso stage on a fake contai
 (`tests/proxmox-install.py`: settings and pins, the seam, the recipe shared with the PBS installer, the wrapper, the Make
 targets; `tests/proxmox-install-validate.py`: both VM runs against fakes of the workflow, the host, the VM and, for the
 installation run, the package's own stages on its fake engine; the host scripts against fake `qm`, `pvesm` and `pvesh`).
+
+## Operator procedures
+
+What the operator does at the machines, phase by phase, with what is verified and what is still to validate on our
+hardware: [ThinkStation P340 Tiny with Intel AMT](operator-procedure-p340-amt.md) (`pve-k3s-01` to `03`),
+[`pve-rack`, the former `pve-infra`](operator-procedure-pve-rack.md), and [the USB sticks from a
+Mac](operator-media-preparation-mac.md) (#1191).
