@@ -46,6 +46,17 @@ step 3). The answer file's keys and the assistant's subcommands are those of the
   `ID_SERIAL_SHORT`, `ID_WWN`, `ID_MODEL`, `DEVNAME`; globs `? * [abc] [!a]`; no size filter. [verified: wiki]
 - A filter matching no disk stops the installation (ext4/xfs "filter did not match any device", zfs/btrfs "…any
   devices"). Several matches: ext4/xfs take the first, zfs/btrfs take all. [source, summarised]
+- ZFS and Btrfs use every disk that matches, with `filter-match` `any` (default) or `all`: **two exact disks for a ZFS
+  mirror are named by two different keys** (`filter.ID_SERIAL = "<disk A>"`, `filter.ID_SERIAL_SHORT = "<disk B>"`,
+  `filter-match = "any"`); a third match makes a three-way mirror. ext4, XFS and the network filter ignore
+  `filter-match` (the first device matching any key wins), so a second key widens the choice: **exactly one identity
+  key for ext4 and XFS**. (`proxmox-auto-installer/src/utils.rs` at the 9.2.14 commit; the wiki: "by using different
+  properties"; the result on two disks is [unverified], #1234's experiment 7.)
+- **The automated installer renames an existing pool or volume group on a disk that is not a target, without asking**,
+  which writes to that disk (it sets `existing_storage_auto_rename`; `Proxmox/Install.pm` at the 9.2.14 commit): a ZFS
+  installation renames an existing `rpool` to `rpool-OLD-<id>` (`zfs_create_rpool`), an ext4 or XFS installation an
+  existing volume group `pve` to `pve-OLD-<hex>` (`create_lvm_volumes`). The generator refuses such an excluded disk:
+  a ZFS member for ZFS, an LVM or RAID member (md, Intel or DDF firmware RAID) for ext4 and XFS (see the limitations).
 - `[network]` `filter.ID_NET_NAME_MAC = "enx<mac without colons>"` selects the card; the first match is used.
   [verified: wiki; the PBS installation used it]. Whether a card that matches nothing stops the installer before the
   disks are partitioned is [unverified].
@@ -58,6 +69,18 @@ step 3). The answer file's keys and the assistant's subcommands are those of the
   generator parses it as TOML (after an eventual heading) and compares the parsed documents. Its exact output form is
   [unverified].
 - `root-password-hashed` is written to `/etc/shadow` as given (a crypt string). [verified: wiki]
+- `prepare-iso --pxe` (any fetch mode) also writes `vmlinuz` and `initrd.img` (gzip) into `--output`, which must then be
+  an existing directory; the ISO is `<input stem>-auto-from-partition.iso` there (for `--fetch-from partition`), with
+  `/boot` removed. The installer's `/init` loop-mounts a file `/proxmox.iso` found inside its initial RAM disk without
+  searching any device ("found proxmox ISO image inside initrd image"); otherwise it searches whole disks only, for an
+  ISO 9660 filesystem with its id file ("no device with valid ISO found"). GRUB adds the file while loading:
+  `initrd /initrd.img newc:proxmox.iso:/pve.iso`. (`main.rs`; the ISO's `initrd.img:/init`; the single stick,
+  [investigation](../../investigations/single-provisioning-stick-feasibility-of-one-usb-medium-for.md); [unverified]
+  until #1236's VM run.)
+- `[post-installation-webhook]` (`url`, `cert-fingerprint`, `auth-token`): a JSON POST (schema 1.3) after a successful
+  installation, before the reboot or power-off, with versions, boot mode and Secure Boot state, DMI, disks, interfaces
+  and the SSH public host keys; not retried; a failure ends in the installer's shell (`proxmox-post-hook`). Not used by
+  the generator.
 
 ## Commands
 
@@ -65,6 +88,7 @@ step 3). The answer file's keys and the assistant's subcommands are those of the
 |---------|---------|-------|
 | `proxmox-auto-install-assistant validate-answer /work/answer.toml` | syntax and semantic check of the answer file | in the pinned container, before `prepare-iso` |
 | `proxmox-auto-install-assistant prepare-iso <iso> --fetch-from iso --answer-file answer.toml --on-first-boot first-boot.sh --output out.iso --tmp /work` | embeds the answer file and the first-boot script | the official ISO is mounted read-only. `--tmp <dir>`: where it stages its copy of the input ISO (`<output>.tmp`) and `auto-installer-mode.toml`, by default the input ISO's directory (9.2.14's `proxmox-auto-install-assistant/src/main.rs`, read 2026-12-31): with the input read-only and no `--tmp` it fails with "Read-only file system (os error 30)" (#1107, a real run) |
+| `proxmox-auto-install-assistant prepare-iso <iso> --fetch-from partition --on-first-boot first-boot.sh --pxe --output <dir> --tmp /work` | the single stick's release (#1236): no answer in it, the answer read from the partition labelled `proxmox-ais` | `inspect-iso` prints `Fetch mode:    partition` (and `Partition label:` only for another label) |
 | `proxmox-auto-install-assistant inspect-iso out.iso --show-sensitive` | prints the embedded answer, secrets included | read back and compared with the planned answer; the output is deleted at once |
 | `openssl passwd -6 -salt <salt> -stdin` | SHA-512 crypt of the root password | the password on standard input only; the salt from the asset |
 
@@ -77,8 +101,12 @@ scripts/secrets.py run <the input's secret path> -- make proxmox-install-iso PRO
 
 ## Known limitations
 
-- One disk per answer file: two exact identities cannot be named (one value per filter key, no alternation;
-  `disk-list` names devices), so a ZFS mirror waits for the target-side gate (#1107 step 3).
+- One disk per answer file in the generator's profiles. Two exact identities can be named for a ZFS mirror, by two
+  different keys (above; corrected on 2026-12-31 from "cannot be named"); the generator does not do it yet, and it is
+  unproven on two disks (#1234, experiment 7). For ext4 and XFS exactly one identity key.
+- An excluded disk that is a RAID member (md, Intel or DDF firmware RAID) is refused for ext4 and XFS as well: a volume group `pve` behind the
+  array cannot be ruled out from the observation, and the installer would rename it (#1236). Such a disk is detached,
+  or approved for destruction as a target.
 - The installer re-checks nothing beyond the filters; a disk changed after the observation is caught only by the
   target-side gate or a new observation.
 - The assistant's newest published version (9.2.14) is older than the ISO (9.3-1); `validate-answer` of 9.2.14 knows
@@ -89,3 +117,4 @@ scripts/secrets.py run <the input's secret path> -- make proxmox-install-iso PRO
 | Date | Method | Result |
 |------|--------|--------|
 | 2026-12-30 | `curl` of SHA256SUMS and the pve-no-subscription Packages index | the ISO line and the assistant's newest version as recorded above |
+| 2026-12-31 | the installer's source at the 9.2.14 commit (`utils.rs`, `Install.pm`, `main.rs`) and the ISO's `/init` (#1234's assessment, the rename and `--pxe` re-read by the worker) | the ZFS mirror by two keys, one key for ext4/XFS, the renames, `--pxe` and the ISO in the initial RAM disk, the webhook |

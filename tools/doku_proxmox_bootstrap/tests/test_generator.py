@@ -186,11 +186,45 @@ class Input(unittest.TestCase):
             d["disks"][1]["signatures"] = [{"kind": "zfs_member", "fingerprint": "cd" * 16}]
         self.refused(change, "an excluded disk holds zfs_member: the installer's new pool")
 
+    def test_ext4_profile_refuses_an_excluded_volume_group_or_raid_member(self):
+        """The installer renames an existing `pve` volume group on any disk it can see (Install.pm,
+        ask_existing_vg_rename_or_abort): a whole-disk or partition LVM member, or an md RAID member behind which one
+        may sit, refuses an ext4 installation; the reason names the rename."""
+        for kind in ("lvm2_member", "linux_raid_member", "isw_raid_member", "ddf_raid_member"):
+            def change(d, kind=kind):
+                d["disks"][1]["signatures"] = [{"kind": "gpt", "fingerprint": "ab" * 16},
+                                               {"kind": kind, "fingerprint": "cd" * 16}]
+            with self.subTest(kind=kind):
+                self.refused(change, f"an excluded disk holds {kind}: the installer's new volume group would meet an "
+                                     "existing one, and the automated installer renames an existing volume group pve to "
+                                     "pve-OLD-<hex> without asking, writing to this disk")
+
+    def test_xfs_profile_refuses_an_excluded_volume_group_or_raid_member(self):
+        """xfs installs on LVM as ext4 does: the same members refused (no xfs profile in the fixtures: ext4's with xfs)."""
+        xfs = {**SETTINGS["deployment_profiles"]["single-ext4"], "filesystem": "xfs"}
+        for kind in ("lvm2_member", "linux_raid_member", "isw_raid_member", "ddf_raid_member"):
+            document = checked()
+            document["disks"][1]["signatures"] = [{"kind": kind, "fingerprint": "cd" * 16}]
+            with self.subTest(kind=kind):
+                errors = deployment_input.meaning(document, xfs)
+                self.assertTrue(any(f"an excluded disk holds {kind}: the installer's new volume group" in e
+                                    and "pve-OLD-<hex>" in e for e in errors), errors)
+        document = checked()
+        document["disks"][1]["signatures"] = [{"kind": "zfs_member", "fingerprint": "cd" * 16}]
+        self.assertFalse([e for e in deployment_input.meaning(document, xfs) if "excluded disk holds" in e])
+
+    def test_zfs_profile_names_the_pool_rename(self):
+        def change(d):
+            d["profile"] = "single-zfs"
+            d["disks"][1]["signatures"] = [{"kind": "zfs_member", "fingerprint": "cd" * 16}]
+        self.refused(change, "renames an existing pool rpool to rpool-OLD-<id> without asking")
+
     def test_xfs_or_zfs_beside_other_signatures(self):
         """The conflicts are per filesystem: an excluded LVM disk beside a ZFS installation is not refused."""
         def change(d):
             d["profile"] = "single-zfs"
-            d["disks"][1]["signatures"] = [{"kind": "lvm2_member", "fingerprint": "cd" * 16}]
+            d["disks"][1]["signatures"] = [{"kind": "lvm2_member", "fingerprint": "cd" * 16},
+                                           {"kind": "linux_raid_member", "fingerprint": "ef" * 16}]
         checked(fixture(change))
 
     def test_refusals_never_repeat_a_secret_value(self):

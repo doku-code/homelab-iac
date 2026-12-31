@@ -4,12 +4,18 @@
   python -m doku_proxmox_bootstrap check-input --settings S --input I
   python -m doku_proxmox_bootstrap plan        --settings S --input I --workdir W
   python -m doku_proxmox_bootstrap iso         --settings S --input I --workdir W --source-iso ISO --authorized-digest D
+  python -m doku_proxmox_bootstrap release     --settings S --workdir R --source-iso ISO
+  python -m doku_proxmox_bootstrap stick       --settings S --input I --workdir W --release R/release --live-iso L
+                                               --authorized-digest D [--serial-console]
 
 check-observation checks a doku.hardware-observation/1 (the collector's output) and prints what the operator chooses
 the target disk from. check-input reads nothing secret. plan and iso need the root password in the environment variable the input's secret
 reference names (`secrets.root_password.key`; the caller injects it from Phase) and never print it. plan writes
 plan.json and plan.txt; iso refuses unless D is the digest the operator authorized and it is the digest of plan.json
 and of the plan the same inputs give now (unaltered, not expired), then writes the ISO and manifest.json.
+release prepares one Proxmox VE release for the single stick (#1236; no secret, once per release and first-boot
+script) into R/release; stick checks the plan as iso does and writes W/<target>-stick.img, the stick with this plan's
+answer and its one-time flag, and its manifest (stick.py).
 Exit codes: 0 done, 1 refused, 2 usage.
 """
 import argparse
@@ -23,7 +29,7 @@ from pathlib import Path
 
 import yaml
 
-from . import Refused, answer, deployment_input, hardware, iso, observation, plan
+from . import Refused, answer, deployment_input, hardware, iso, observation, plan, stick
 
 FIRST_BOOT = Path(__file__).resolve().parent / "first-boot.sh"
 SHA256 = re.compile(r"[0-9a-f]{64}")
@@ -49,6 +55,8 @@ def check_settings(settings):
                 raise Refused(f"settings.assistant.{key}: a plain URL or word")
         if "live" in settings:
             check_live(settings["live"])
+        if "stick" in settings:
+            stick.check_loaders(settings["stick"])
         answer.check_profiles(settings["deployment_profiles"])
         hardware.check_profiles(settings["hardware_profiles"], settings["deployment_profiles"])
         settings["plan_validity_days"]
@@ -169,7 +177,9 @@ def command_plan(args):
     print(f"written: {workdir / 'plan.json'}, {workdir / 'plan.txt'}")
 
 
-def command_iso(args, run=subprocess.run):
+def authorized(args):
+    """The iso and stick stages' gate: the saved plan is the one the inputs give now, unaltered, not expired, and its
+    digest is the one the operator authorized."""
     if not SHA256.fullmatch(args.authorized_digest or ""):
         raise Refused("--authorized-digest: the plan digest the operator authorized (64 hex digits)")
     settings, document = checked(args)
@@ -182,21 +192,52 @@ def command_iso(args, run=subprocess.run):
     if args.authorized_digest != verified["digest"]:
         raise Refused(f"the authorized digest {args.authorized_digest} is not this plan's ({verified['digest']}): "
                       "an authorization covers one plan; have this one authorized or plan what was authorized")
+    # The engine's client never holds the password (it is not passed into the container either).
+    env = {k: v for k, v in os.environ.items() if k != document["secrets"]["root_password"]["key"]}
+    return settings, document, text, first_boot, verified, workdir, engine_of(args), env
+
+
+def engine_of(args):
     engine = args.engine or shutil.which("docker") or shutil.which("podman")
     if not engine:
         raise Refused("docker or podman is needed for the assistant")
-    # The engine's client never holds the password (it is not passed into the container either).
-    env = {k: v for k, v in os.environ.items() if k != document["secrets"]["root_password"]["key"]}
+    return engine
+
+
+def command_iso(args, run=subprocess.run):
+    settings, document, text, first_boot, verified, workdir, engine, env = authorized(args)
     path, record = iso.build(document, verified, text, first_boot, settings, workdir, args.source_iso, engine, run, env=env)
     print(f"{path}: sha256 {record['artifact']['sha256']} (plan {record['plan_digest']}, valid until {record['valid_until']})")
     print(f"manifest: {workdir / 'manifest.json'}; sensitive: {record['disposal']}")
+
+
+def command_release(args, run=subprocess.run):
+    settings = load_settings(args.settings)
+    if "stick" not in settings:
+        raise Refused("settings.stick: the single stick's loader pins are missing")
+    workdir = private_dir(args.workdir)
+    path, record = stick.build_release(settings, workdir, args.source_iso, FIRST_BOOT.read_bytes(), engine_of(args), run)
+    print(f"{path}: Proxmox VE {record['source_iso']['release']} for the single stick; "
+          + ", ".join(f"{name} {v['sha256'][:12]}" for name, v in sorted(record["files"].items())))
+
+
+def command_stick(args, run=subprocess.run):
+    settings, document, text, first_boot, verified, workdir, engine, env = authorized(args)
+    if "stick" not in settings or "live" not in settings:
+        raise Refused("settings.stick and settings.live: the single stick's pins are missing")
+    path, record = stick.assemble(settings, args.release, args.live_iso, text, workdir,
+                                  f"{document['target']['name']}-stick", engine, run, first_boot, plan=verified,
+                                  serial=args.serial_console, env=env)
+    print(f"{path}: sha256 {record['image']['sha256']} (plan {record['plan_digest']}, valid until {record['valid_until']}, "
+          f"armed {record['armed']})")
+    print(f"manifest: {workdir / (path.stem + '.json')}; sensitive: {record['disposal']}")
 
 
 def parser():
     p = argparse.ArgumentParser(prog="doku_proxmox_bootstrap", description=__doc__.split("\n\n")[0])
     sub = p.add_subparsers(dest="command", required=True)
     sub.add_parser("check-observation").add_argument("--observation", required=True, type=Path)
-    for name in ("check-input", "plan", "iso"):
+    for name in ("check-input", "plan", "iso", "stick"):
         s = sub.add_parser(name)
         s.add_argument("--settings", required=True, type=Path)
         s.add_argument("--input", required=True, type=Path)
@@ -204,8 +245,18 @@ def parser():
             s.add_argument("--workdir", required=True, type=Path)
         if name == "iso":
             s.add_argument("--source-iso", required=True, type=Path)
+        if name == "stick":
+            s.add_argument("--release", required=True, type=Path, help="the release stage's directory")
+            s.add_argument("--live-iso", required=True, type=Path, help="the pinned Debian live image")
+            s.add_argument("--serial-console", action="store_true", help="menus and kernels on ttyS0 as well")
+        if name in ("iso", "stick"):
             s.add_argument("--engine", help="the container engine (default: docker, else podman)")
             s.add_argument("--authorized-digest", help="the plan digest the operator authorized (required)")
+    s = sub.add_parser("release")
+    s.add_argument("--settings", required=True, type=Path)
+    s.add_argument("--workdir", required=True, type=Path)
+    s.add_argument("--source-iso", required=True, type=Path)
+    s.add_argument("--engine", help="the container engine (default: docker, else podman)")
     return p
 
 
@@ -218,8 +269,12 @@ def main(argv=None, run=subprocess.run):
             command_check_input(args)
         elif args.command == "plan":
             command_plan(args)
-        else:
+        elif args.command == "iso":
             command_iso(args, run)
+        elif args.command == "release":
+            command_release(args, run)
+        else:
+            command_stick(args, run)
     except Refused as refusal:
         print(f"refused: {refusal}", file=sys.stderr)
         return 1

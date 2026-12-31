@@ -122,18 +122,28 @@ def observe(workdir, host, device, run=bounded_run):
     print(f"observation of {host} written to {kept}")
 
 
-def source_iso(settings, download):
+def cached(url, download):
+    """A pinned image in the cache, fetched once; its SHA-256 is checked by the stage that uses it."""
     cache = WORK / "iso"
-    path = cache / settings["iso"]["url"].rsplit("/", 1)[-1]
+    path = cache / url.rsplit("/", 1)[-1]
     if not path.exists():
         if not download:
             raise SystemExit(f"proxmox-install: {path} is missing: run again with --download")
         bootstrap.private_dir(cache)
-        print(f"downloading {settings['iso']['url']}", file=sys.stderr)
+        print(f"downloading {url}", file=sys.stderr)
         partial = path.with_suffix(".partial")
-        urllib.request.urlretrieve(settings["iso"]["url"], partial)
+        urllib.request.urlretrieve(url, partial)
         partial.rename(path)
     return path
+
+
+def source_iso(settings, download):
+    return cached(settings["iso"]["url"], download)
+
+
+def live_iso(settings, download):
+    """The pinned Debian live image the single stick carries (#1236)."""
+    return cached(settings["live"]["url"], download)
 
 
 def main(argv=None):

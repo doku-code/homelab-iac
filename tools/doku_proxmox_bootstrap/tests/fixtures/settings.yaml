@@ -12,6 +12,21 @@ assistant:
   suite: trixie
   component: pve-no-subscription
   package_version: 9.2.14
+live:
+  url: https://live.example.test/debian-live-13.0.0-amd64-standard.iso
+  sha256: "3333333333333333333333333333333333333333333333333333333333333333"
+  kernel: /live/vmlinuz-6.0.0-syn-amd64
+  initrd: /live/initrd.img-6.0.0-syn-amd64
+  parameters: "boot=live components quiet splash findiso=${iso_path}"
+stick:
+  shim:
+    url: https://snapshot.debian.org/archive/debian/20260101T000000Z/pool/main/s/shim-signed/shim-signed_1.0+syn_amd64.deb
+    sha256: "4444444444444444444444444444444444444444444444444444444444444444"
+    version: 1.0+syn
+  grub:
+    url: https://snapshot.debian.org/archive/debian/20260101T000000Z/pool/main/g/grub-efi-amd64-signed/grub-efi-amd64-signed_1+2.0+syn_amd64.deb
+    sha256: "5555555555555555555555555555555555555555555555555555555555555555"
+    version: 1+2.0+syn
 plan_validity_days: 7
 deployment_profiles:
   single-ext4:

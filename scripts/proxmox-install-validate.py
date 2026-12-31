@@ -1,11 +1,13 @@
 #!/usr/bin/env python3
 """Proxmox VE installation tooling proven on a disposable VM of pve-lab (#1107 step 3), on scripts/disposable-vm.py's
-slot, lease, plan policy and guarded destroy (its `live-discovery` and `installer` machines).
+slot, lease, plan policy and guarded destroy (its `live-discovery`, `installer` and `single-stick` machines).
 
   scripts/proxmox-install-validate.py live-discovery --owner WHO [--extra-parameters "WORD ..."] [--keep-on-failure]
   scripts/proxmox-install-validate.py install --owner WHO [--download] [--keep-on-failure]
+  scripts/proxmox-install-validate.py single-stick --owner WHO [--download] [--keep-on-failure]
 
-through `make proxmox-install-live-discovery` and `make proxmox-install-validate-install`, which run it under
+through `make proxmox-install-live-discovery`, `make proxmox-install-validate-install` and
+`make proxmox-install-validate-single-stick`, which run it under
 doku-secrets with /pve-management (the read-only
 Proxmox API and OpenTofu) and /netbox (the lease). The host is reached as scripts/pin-guest-hostkey.sh reaches it: the
 workstation's root SSH to pve-lab, with fixed scripts whose arguments the scripts check again.
@@ -55,6 +57,23 @@ install (comment 4727; decisions in comment 4779): the generator's installer, pr
 Result: .local/proxmox-install/validation/install-<UTC time>/ holds result.json, report.md (validation.report), the
 observation, the input, the plan, the manifests, what the installed system printed and the negative runs' screens.
 
+single-stick (#1236 increment 1; the lead's comments 5150 and 5167): the single provisioning stick on a VM.
+  1. `up` of a single-stick VM (the installer machine's disks, 8 GiB: the installer image is held in memory); steps 2
+     and 3 of install up to the plan.
+  2. The stick images in the work directory: the release stage, the stick stage (the run's plan, its answer, its
+     one-time flag, the serial console), and two controls without an answer (stick.assemble's validation variants).
+  3. Each image onto `local` (sparse; the free space checked first) and attached as a USB disk by one fixed QEMU `args`
+     line (STICK_ARGS: the image's path its only variable, derived and checked by the host scripts), booted ahead of
+     the order scsi1; the console read throughout, its lines of interest in report.md:
+     (a) no-newc: the installer's init must find no medium; (b) no-answer: it finds the ISO in its initial RAM disk
+     (experiment 1) and must stay on its error; (c) the installation from the answer on the stick's partition
+     (experiment 2) and the install run's checks of the installed system; (d) the same stick, its flag cleared by its
+     first boot, must reach the live system and start no installer. After each, the three disks compared.
+  4. Teardown at every end: the stick's `args` off the VM (every stop removes exactly them and refuses any other), every
+     image off `local` and out of the work directory, the guarded destroy, then the leftovers read on the host (no
+     `args` on any VM of the range, no stick image). The stick images hold the answer: never kept, never published.
+Result: .local/proxmox-install/validation/single-stick-<UTC time>/ as for install, plus console-stick-<case>.txt.
+
 JSON result on stdout, log on stderr. Exit codes as disposable-vm.py's: 0 passed, 1 tool failure, 2 refused,
 3 conflict, 4 a check failed.
 """
@@ -88,6 +107,7 @@ import doku_proxmox_bootstrap.installation_result as installation  # noqa: E402
 import doku_proxmox_bootstrap.iso as artifacts  # noqa: E402
 import doku_proxmox_bootstrap.live as live_route  # noqa: E402
 import doku_proxmox_bootstrap.observation as observed  # noqa: E402
+import doku_proxmox_bootstrap.stick as sticks  # noqa: E402
 import doku_proxmox_bootstrap.validation as validation  # noqa: E402
 
 
@@ -184,8 +204,42 @@ set_order() {
   [ "$seen" = "order=$1" ] || { echo "refused: VM $vmid boots ${seen:-in no order}, not order=$1: not started" >&2; exit 3; }
 }
 """
-DETACH = BOOT_ORDER + r"""
-line="$(qm config "$vmid" | grep '^sata0:' || true)"
+# The single stick (#1236; the lead's conditions, comment 5167): its image on `local` beside the generated installers,
+# root's only, named for the VM id and the case; attached as a USB disk by one fixed `args` template whose only variable
+# is the image's path, which the scripts derive from the VM id and the case themselves and check again by pattern.
+# Nothing from the stick, the answer or the environment goes into it. bootindex 1 comes before every device of the
+# configuration's order (qemu-server numbers them from 100).
+STICK_MACHINE = "single-stick"
+STICK_CASES = ("no-newc", "no-answer", "install")
+STICK_ARGS = "-drive file={path},if=none,id=dokustick,format=raw -device usb-storage,bus=ehci.0,drive=dokustick,bootindex=1"
+STICK_PATH = r"""
+stick_path() {
+  local p
+  p="$(pvesm path "local:iso/doku-validation-$vmid-stick-$1.img")"
+  [[ "$p" =~ ^/[A-Za-z0-9/_.-]+/doku-validation-$vmid-stick-(no-newc|no-answer|install)\.img$ ]] || { echo "refused: stick path '$p'" >&2; exit 2; }
+  printf '%s' "$p"
+}
+stick_args() { printf '%s' "STICK_ARGS"; }
+""".replace("STICK_ARGS", STICK_ARGS.replace("{path}", "$1"))
+# Every stop and detach removes the stick's `args` when they are exactly this VM's stick, and refuses any other `args`.
+# (`qm config` shows pending values: on a running VM the removal is pending until its next start.)
+UNSTICK = STICK_PATH + r"""
+seen_args="$(qm config "$vmid" | sed -n 's/^args: //p')"
+if [ -n "$seen_args" ]; then
+  ours=no
+  for c in no-newc no-answer install; do
+    p="$(stick_path "$c")"
+    if [ "$seen_args" = "$(stick_args "$p")" ]; then ours=yes; fi
+  done
+  [ "$ours" = yes ] || { echo "refused: args of VM $vmid are not this run's stick: $seen_args" >&2; exit 2; }
+  qm set "$vmid" --delete args >/dev/null
+  after="$(qm config "$vmid")"
+  if grep -q '^args:' <<<"$after"; then echo "the args of VM $vmid were not removed" >&2; exit 1; fi
+fi
+"""
+DETACH = BOOT_ORDER + UNSTICK + r"""
+config="$(qm config "$vmid")"
+line="$(grep '^sata0:' <<<"$config" || true)"
 case "$line" in
   "") ;;
   "sata0: media:iso/debian-live-"*"-amd64-standard.iso,media=cdrom"*) qm set "$vmid" --delete sata0 >/dev/null; set_order scsi0 ;;
@@ -217,7 +271,8 @@ if [[ "$volume" =~ ^media:iso/debian-live-[0-9.]+-amd64-standard\.iso$ ]]; then 
 elif [[ "$volume" =~ ^local:iso/doku-validation-$vmid-(install|absent-disk|other-card)\.iso$ ]]; then order="sata0"
 else echo "refused" >&2; exit 2; fi
 """ + OWNED + r"""test "$(qm status "$vmid")" = "status: stopped" || { echo "refused: VM $vmid is not stopped" >&2; exit 2; }
-if qm config "$vmid" | grep -q '^sata0:'; then echo "refused: sata0 of $vmid is in use" >&2; exit 2; fi
+config="$(qm config "$vmid")"
+if grep -q '^sata0:' <<<"$config"; then echo "refused: sata0 of $vmid is in use" >&2; exit 2; fi
 qm set "$vmid" --sata0 "$volume,media=cdrom" >/dev/null
 """ + BOOT_ORDER + r"""set_order "$order"
 qm start "$vmid"
@@ -277,12 +332,14 @@ done
 echo "done"
 """
 
-# Boot this lease's VM, stopped and without a CD-ROM, from one of its disks alone: scsi1 (the installed system) or
+# Boot this lease's VM, stopped, without a CD-ROM and without the stick's `args`, from one of its disks alone: scsi1 (the installed system) or
 # scsi0 (Debian).
 HOST_BOOT_DISK = OWN_VM + r"""slot="$3"
 [[ "$slot" =~ ^scsi[01]$ ]] || { echo "refused" >&2; exit 2; }
 """ + OWNED + r"""test "$(qm status "$vmid")" = "status: stopped" || { echo "refused: VM $vmid is not stopped" >&2; exit 2; }
-if qm config "$vmid" | grep -q '^sata0:'; then echo "refused: sata0 of $vmid still holds a CD-ROM" >&2; exit 2; fi
+config="$(qm config "$vmid")"
+if grep -q '^sata0:' <<<"$config"; then echo "refused: sata0 of $vmid still holds a CD-ROM" >&2; exit 2; fi
+if grep -q '^args:' <<<"$config"; then echo "refused: VM $vmid still has args (the stick)" >&2; exit 2; fi
 """ + BOOT_ORDER + r"""set_order "$slot"
 qm start "$vmid"
 """
@@ -302,9 +359,99 @@ pvesh create "/nodes/pve-lab/qemu/$vmid/monitor" --command "screendump $shot" >/
 base64 -w0 "$shot"
 """
 
+# A stick image onto `local`, from standard input, as HOST_PUT_ISO stores an installer (the free space checked first,
+# for the image's whole size and 2 GiB more, written beside its final name, its size and SHA-256 checked, root's only),
+# written sparse: the image's unused blocks take no room.
+HOST_PUT_STICK = r"""set -euo pipefail
+vmid="$1"; case="$2"; sha="$3"; bytes="$4"
+[[ "$vmid" =~ ^90[1-4]$ && "$case" =~ ^(no-newc|no-answer|install)$ && "$sha" =~ ^[0-9a-f]{64}$ &&
+   "$bytes" =~ ^[1-9][0-9]{0,11}$ ]] || { echo "refused" >&2; exit 2; }
+""" + STICK_PATH + r"""path="$(stick_path "$case")"
+dir="$(dirname -- "$path")"
+avail="$(df --output=avail -B1 -- "$dir" | tail -n 1 | tr -d ' ')"
+[[ "$avail" =~ ^[0-9]+$ ]] || { echo "refused: no free space read for $dir" >&2; exit 2; }
+(( avail >= bytes + """ + str(UPLOAD_MARGIN) + r""" )) || { echo "refused: $dir has $avail bytes free; the stick needs $bytes and 2 GiB more" >&2; exit 2; }
+partial="$path.partial"
+trap 'rm -f -- "$partial"' EXIT
+(umask 077; head -c "$bytes" | dd of="$partial" bs=1M iflag=fullblock conv=sparse status=none)
+test "$(stat -c %s "$partial")" = "$bytes" || { echo "the upload is $(stat -c %s "$partial") bytes, not $bytes" >&2; exit 1; }
+test "$(sha256sum "$partial" | cut -d' ' -f1)" = "$sha" || { echo "the upload's SHA-256 is not $sha" >&2; exit 1; }
+mv -f -- "$partial" "$path"
+echo stored
+"""
+
+# This lease's VM, stopped, without a CD-ROM and without `args`, booted with its stored stick as a USB disk ahead of
+# the order scsi1 (the target: blank before the installation, so a stick that does not boot boots nothing; the
+# installed system after it, which the default boot's checks would show). `args` are read back before the start.
+HOST_BOOT_STICK = OWN_VM + r"""case="$3"
+[[ "$case" =~ ^(no-newc|no-answer|install)$ ]] || { echo "refused" >&2; exit 2; }
+""" + OWNED + r"""test "$(qm status "$vmid")" = "status: stopped" || { echo "refused: VM $vmid is not stopped" >&2; exit 2; }
+config="$(qm config "$vmid")"
+if grep -q '^sata0:' <<<"$config"; then echo "refused: sata0 of $vmid still holds a CD-ROM" >&2; exit 2; fi
+if grep -q '^args:' <<<"$config"; then echo "refused: VM $vmid already has args" >&2; exit 2; fi
+""" + STICK_PATH + r"""path="$(stick_path "$case")"
+[ -f "$path" ] && [ ! -L "$path" ] || { echo "refused: $path is not a stored stick" >&2; exit 2; }
+[ "$(stat -c '%u %a' -- "$path")" = "0 600" ] || { echo "refused: $path is not root's only" >&2; exit 2; }
+args="$(stick_args "$path")"
+qm set "$vmid" --args "$args" >/dev/null
+seen="$(qm config "$vmid" | sed -n 's/^args: //p')"
+[ "$seen" = "$args" ] || { echo "refused: VM $vmid has args '$seen', not the stick's: not started" >&2; exit 3; }
+""" + BOOT_ORDER + r"""set_order scsi1
+qm start "$vmid"
+"""
+
+# The stick's `args` off this lease's VM, running or not (the teardown of a kept VM: pending until its next start).
+HOST_UNSTICK = OWN_VM + OWNED + UNSTICK + r"""echo done
+"""
+
+# This VM's stick images off `local`, one case or every case (and a partial upload), as HOST_FREE_ISO.
+HOST_FREE_STICK = r"""set -euo pipefail
+vmid="$1"; only="${2:-}"
+[[ "$vmid" =~ ^90[1-4]$ && ( -z "$only" || "$only" =~ ^(no-newc|no-answer|install)$ ) ]] || { echo "refused" >&2; exit 2; }
+""" + STICK_PATH + r"""if [ -n "$only" ]; then cases=("$only"); else cases=(no-newc no-answer install); fi
+failed=0
+for case in "${cases[@]}"; do
+  path="$(stick_path "$case")"
+  rm -f -- "$path.partial" || failed=1
+  if [ -e "$path" ]; then
+    if pvesm free "local:iso/doku-validation-$vmid-stick-$case.img"; then echo "removed $case"; else echo "not removed $case"; failed=1; fi
+  fi
+done
+[ "$failed" = 0 ] || exit 1
+echo "done"
+"""
+
+# Read only, before the run and after the destroy: no `args` on any VM of the disposable range, no stick image (or
+# partial upload) of any. It answers `none` only when it could look (security review, finding 2): the configuration
+# directory is there (pmxcfs mounted), each configuration is read in full, and `local`'s directory is a path of the
+# stick's pattern that exists; otherwise it fails.
+HOST_STICK_LEFTOVERS = r"""set -euo pipefail
+confs=/etc/pve/qemu-server
+[ -d "$confs" ] || { echo "refused: $confs is not there (is /etc/pve mounted?)" >&2; exit 2; }
+found=0
+for v in 901 902 903 904; do
+  conf="$confs/$v.conf"
+  if [ -e "$conf" ]; then
+    text="$(cat -- "$conf")"
+    if grep -q '^args:' <<<"$text"; then echo "args on VM $v"; found=1; fi
+  fi
+done
+probe="$(pvesm path local:iso/doku-validation-901-stick-install.img)"
+[[ "$probe" =~ ^/[A-Za-z0-9/_.-]+/doku-validation-901-stick-install\.img$ ]] || { echo "refused: stick path '$probe'" >&2; exit 2; }
+dir="${probe%/*}"
+[ -d "$dir" ] || { echo "refused: $dir is not a directory" >&2; exit 2; }
+for f in "$dir"/doku-validation-90[1-4]-stick-*; do
+  if [ -e "$f" ]; then echo "image $(basename -- "$f")"; found=1; fi
+done
+if [ "$found" = 0 ]; then echo none; fi
+"""
+
 HOST_SCRIPTS = {"sha256": HOST_SHA256, "image": HOST_IMAGE, "boot-image": HOST_BOOT_IMAGE, "detach": HOST_DETACH,
                 "stop": HOST_STOP, "free": HOST_FREE, "put-iso": HOST_PUT_ISO, "free-iso": HOST_FREE_ISO,
-                "boot-disk": HOST_BOOT_DISK, "powerdown": HOST_POWERDOWN, "screen": HOST_SCREEN}
+                "boot-disk": HOST_BOOT_DISK, "powerdown": HOST_POWERDOWN, "screen": HOST_SCREEN,
+                "put-stick": HOST_PUT_STICK, "boot-stick": HOST_BOOT_STICK, "unstick": HOST_UNSTICK,
+                "free-stick": HOST_FREE_STICK, "stick-leftovers": HOST_STICK_LEFTOVERS}
+UPLOADS = ("put-iso", "put-stick")  # the scripts that read a file on standard input
 
 
 class Failure(dv.Failure):
@@ -312,11 +459,14 @@ class Failure(dv.Failure):
 
 
 class Interrupted(KeyboardInterrupt):
-    """SIGTERM, raised where the run is, so that it tears down as after Ctrl-C."""
+    """SIGTERM or SIGHUP (a closed terminal), raised where the run is, so that it tears down as after Ctrl-C."""
 
 
 def terminated(signum, frame):
     raise Interrupted(f"signal {signum}")
+
+
+SIGNALS = (signal.SIGTERM, signal.SIGHUP)  # handled as Ctrl-C (security review of #1236, finding 4)
 
 
 # What the run knows of the live image on media: absent (not asked yet), maybe (asked, no answer: a download may have
@@ -471,6 +621,26 @@ class Tools:
         except SystemExit as error:
             raise Failure(dv.EXIT_GUARD, str(error)) from None
 
+    def live_iso(self, settings):
+        try:
+            return site_install.live_iso(settings, self.download)
+        except SystemExit as error:
+            raise Failure(dv.EXIT_GUARD, str(error)) from None
+
+    def negative_stick(self, settings, release, live, workdir, name, newc):
+        """A stick without an answer, its flag set (the single-stick run's controls a and b): stick.assemble's
+        validation variants, which the CLI never builds."""
+        engine = self.engine or shutil.which("docker") or shutil.which("podman")
+        if not engine:
+            raise Failure(dv.EXIT_GUARD, "docker or podman is needed for the assistant")
+        try:
+            path, _ = sticks.assemble(settings, release, live, None, workdir, name, engine, self.logged,
+                                      bootstrap.FIRST_BOOT.read_bytes(), serial=True, newc=newc, armed=True,
+                                      env=dv.child_env())
+        except bootstrap.Refused as error:
+            raise Failure(dv.EXIT_ERROR, f"the {name} stick was not built: {error}") from None
+        return path
+
     def logged(self, argv, **kwargs):
         """The assistant's own output to the log (file descriptor 2), never to standard output, which carries the JSON
         result (review 2, finding 10)."""
@@ -592,14 +762,18 @@ class Run:
         result = self.initial()
         self.work.mkdir(mode=0o700, parents=True, exist_ok=False)
         os.chmod(self.work, 0o700)  # mkdir's mode is masked, and a setgid parent passes its bit on
-        previous = signal.signal(signal.SIGTERM, terminated)
+        previous = {s: signal.signal(s, terminated) for s in SIGNALS}
         try:
             return self.steps(result)
         finally:
-            signal.signal(signal.SIGTERM, previous)
+            for s, handler in previous.items():
+                signal.signal(s, handler)
 
     def steps(self, result):
-        self.before_up()
+        try:
+            self.before_up()
+        except dv.Failure as error:  # refused before anything was leased
+            return self.finish(error.code, result, str(error))
         try:
             code, up = self.w.up(self.owner, self.SIZE, self.ttl, None, self.key, self.keep, self.lock_timeout,
                                  machine=self.MACHINE)
@@ -849,7 +1023,9 @@ class Installation(Run):
         return found
 
     # Input, plan, installers.
-    def build(self, seen, name, ip, result):
+    def planned(self, seen, name, ip, result):
+        """The deployment input from the observation, a throw-away root password, the check-input and plan stages: the
+        stage directory, the input's path and the official ISO."""
         stage_dir = bootstrap.private_dir(self.work / "install")
         now = datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
         document = validation.vm_input(seen, name=name, target_serial=TARGET["serial"], address=f"{ip}/24",
@@ -867,6 +1043,11 @@ class Installation(Run):
         plan = json.loads((stage_dir / "plan.json").read_text())
         result["plan_digest"] = plan["digest"]
         self.plan, self.document = plan, json.loads(path.read_text())
+        return stage_dir, path, source
+
+    def build(self, seen, name, ip, result):
+        stage_dir, path, source = self.planned(seen, name, ip, result)
+        plan = self.plan
         # The run authorizes its own plan: its target is a disposable VM, and the operator's approval of the run is the
         # Make target's PROXMOX_VALIDATION_APPROVED.
         self.tools.stage(["iso", "--settings", self.settings_path, "--input", path, "--workdir", stage_dir, "--source-iso", source,
@@ -1107,7 +1288,7 @@ class Installation(Run):
         its container removed first (named for its run-* directory), then the directory. What could not be removed is
         listed in self.local_left. Each item is tried even when another fails."""
         left = []
-        for directory in [self.work / "install"] + [self.work / f"negative-{c}" for c in validation.NEGATIVE_CASES]:
+        for directory in self.local_directories():
             for box in sorted(directory.glob("run-*")):
                 try:
                     self.tools.stop_container(artifacts.container_name(box))
@@ -1116,14 +1297,22 @@ class Installation(Run):
                 shutil.rmtree(box, ignore_errors=True)
                 if box.exists():
                     left.append(str(box))
-            for leftover in [*directory.glob("*.iso"), directory / "answer.toml", directory / "embedded-answer.txt"]:
+            for leftover in [*directory.glob("*.iso"), *directory.glob("*.img"), directory / "answer.toml",
+                             directory / "embedded-answer.txt"]:
                 try:
                     leftover.unlink(missing_ok=True)
                 except OSError as error:
                     left.append(f"{leftover} ({error.strerror})")
+            release = directory / "release"  # the single stick's release: no secret, but 1.7 GiB per run
+            shutil.rmtree(release, ignore_errors=True)
+            if release.exists():
+                left.append(str(release))
         self.password = None
         self.local_left = left
         return left
+
+    def local_directories(self):
+        return [self.work / "install"] + [self.work / f"negative-{c}" for c in validation.NEGATIVE_CASES]
 
     def free_generated(self):
         """Called right after an ownership check only: the files it removes on the host are named for this VM."""
@@ -1209,6 +1398,341 @@ class Installation(Run):
         return text
 
 
+STICK_FOUND = "found proxmox ISO image inside initrd image"  # Proxmox's init, the ISO in the initial RAM disk
+STICK_NOT_FOUND = "no device with valid ISO found"  # Proxmox's init, no medium found
+STICK_ISO_WAIT = 900  # seconds for the installer's init to say whether it found its ISO (1.7 GiB read over USB first)
+LIVE_BOOT_WAIT = 600  # seconds for the default boot to reach the live system's prompt
+NEVER = re.compile(r"(?!)")
+# The console lines a report quotes (the lead: "which message texts were actually seen"); never a line naming a password
+# or holding a crypt hash.
+STICK_TEXTS = re.compile(r"proxmox|answer|\biso\b|installer|command line|doku:", re.I)
+SECRET_LINE = re.compile(r"password|\$[0-9a-z]{1,2}\$", re.I)
+
+
+def secret(line, password=None):
+    return bool(SECRET_LINE.search(line) or (password and password in line))
+
+
+def without_secrets(text, password=None):
+    """The text without its lines that name a password or hold a crypt hash."""
+    return "\n".join(line for line in text.split("\n") if not secret(line, password))
+
+
+def seen_lines(text, password=None, limit=40):
+    out = []
+    for line in text.split("\n"):
+        line = observed.printable(line.strip())[:200]
+        if not line or not STICK_TEXTS.search(line) or secret(line, password):
+            continue
+        if line not in out:
+            out.append(line)
+    return out[:limit]
+
+
+def holds(path, needle, chunk=1 << 24):
+    """Whether a file holds the bytes `needle` anywhere (read in chunks, overlapping by the needle's length)."""
+    tail = b""
+    with open(path, "rb") as stream:
+        while block := stream.read(chunk):
+            if needle in tail + block:
+                return True
+            tail = block[-len(needle):]
+    return False
+
+
+class SingleStick(Installation):
+    """The single stick proven on a `single-stick` VM (#1236 increment 1; the lead's comments 5150 and 5167): the stick
+    image as a USB disk, the controls (a) to (d) on one VM.
+      (a) no-newc: the installer entry without the ISO in its initial RAM disk: its init must say it found no medium
+          ("no device with valid ISO found"); nothing written.
+      (b) no-answer: the ISO in the initial RAM disk ("found proxmox ISO image inside initrd image", experiment 1), an
+          empty answer partition: the installer stays on its error for NEGATIVE_WAIT; nothing written.
+      (c) install: the CLI's stick with the plan's answer and its one-time flag: experiment 1's line, then experiment 2
+          (the answer from the stick's partition, the installation powers off), then the installation run's checks.
+      (d) the same stick again, its flag cleared by its own first boot: the live system's prompt, no installer, and
+          the installed disk, the Debian disk and the kept disk as they were.
+    The stick images go onto `local` one at a time, are removed after their control (the install stick after d), and
+    the stick's `args` leave the VM at every stop; the leftovers are read after the destroy."""
+    MACHINE = STICK_MACHINE
+
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        self.sticks = {}  # case -> the stick image in the work directory
+        self.stick_uploaded = False
+        self.leftovers_seen = "not read"
+        self.result = None
+        self.stream = self.console = None
+
+    def initial(self):
+        return {"action": STICK_MACHINE, "release": self.release, "negative_wait": NEGATIVE_WAIT, "checks": {},
+                "console_seen": {}}
+
+    def local_directories(self):
+        return [self.work / "install"] + [self.work / f"stick-{c}" for c in STICK_CASES if c != "install"]
+
+    # The sticks.
+    def build(self, seen, name, ip, result):
+        stage_dir, path, source = self.planned(seen, name, ip, result)
+        live = self.tools.live_iso(self.settings)
+        self.tools.stage(["release", "--settings", self.settings_path, "--workdir", stage_dir, "--source-iso", source],
+                         self.password)
+        release = stage_dir / "release"
+        # The run authorizes its own plan, as the installation run does (a disposable target, PROXMOX_VALIDATION_APPROVED).
+        self.tools.stage(["stick", "--settings", self.settings_path, "--input", path, "--workdir", stage_dir,
+                          "--release", release, "--live-iso", live, "--serial-console",
+                          "--authorized-digest", self.plan["digest"]], self.password)
+        image = stage_dir / f"{name}-stick.img"
+        self.sticks["install"] = image
+        record = json.loads((stage_dir / f"{name}-stick.json").read_text())
+        built = (image.is_file() and record.get("plan_digest") == self.plan["digest"] and record.get("armed") is True
+                 and record.get("newc") is True and record.get("serial_console") is True
+                 and record.get("answer_sha256") == self.plan["digests"]["answer"]
+                 and record["image"]["sha256"] == artifacts.sha256_file(image))
+        loaders = record.get("loaders") or {}
+        result["stick"] = {"bytes": record["image"]["bytes"], "sha256": record["image"]["sha256"],
+                           "partitions": record.get("partitions"), "shim": loaders.get("shim"), "grub": loaders.get("grub")}
+        self.verdict(result, "stick.built", validation.check(built, f"plan {self.plan['digest'][:16]}…, stick "
+                                                                    f"{record['image']['sha256'][:16]}…, "
+                                                                    f"{record['image']['bytes']} bytes, armed"), stop=True)
+        plain = holds(image, self.password.encode())
+        self.verdict(result, "stick.no_plain_password",
+                     validation.check(not plain, "the root password is in the stick image" if plain else
+                                      "the root password is nowhere in the stick image"), stop=True)
+        for case, newc in (("no-newc", False), ("no-answer", True)):
+            self.sticks[case] = self.tools.negative_stick(self.settings, release, live,
+                                                          bootstrap.private_dir(self.work / f"stick-{case}"),
+                                                          f"{name}-stick-{case}", newc)
+
+    def put_stick(self, case, name, vmid, up):
+        path = self.sticks[case]
+        self.own(name, up)
+        self.stick_uploaded = True
+        self.host.script("put-stick", vmid, case, artifacts.sha256_file(path), path.stat().st_size, timeout=3600,
+                         data_path=path)
+
+    def boot_stick(self, case, name, vmid, up):
+        self.own(name, up)
+        self.host.script("boot-stick", vmid, up["lease"], case)
+        stream = self.host.console(vmid)
+        return stream, live_route.Console(stream.read, stream.write, clock=self.d.clock, sleep=self.d.sleep)
+
+    def free_stick(self, name, vmid, up, case):
+        self.own(name, up)
+        out = self.host.script("free-stick", vmid, case)
+        if out.strip().splitlines()[-1:] != ["done"]:
+            raise Failure(dv.EXIT_ERROR, f"the {case} stick was not removed from local: {out[-200:]!r}")
+
+    def drain(self, console, seconds, until=NEVER):
+        """The console read for `seconds` at most; True when `until` showed. A closed console (the VM stopped) waits."""
+        started = self.d.clock()
+        try:
+            console.expect([until], seconds)
+            return True
+        except bootstrap.Refused:
+            if self.d.clock() - started < 1:
+                self.d.sleep(5)
+            return False
+
+    def watch(self, console, vmid, ip, seconds, until=None):
+        """Until `until` shows or `seconds` pass: whether it showed, whether the VM stopped, whether the Debian address
+        answered."""
+        ends, shown, stopped, answered = self.d.clock() + seconds, False, False, False
+        while self.d.clock() < ends and not shown:
+            shown = self.drain(console, min(10, max(1, ends - self.d.clock())), until or NEVER) and until is not None
+            stopped = self.d.proxmox.vm_status(dv.NODE, vmid).get("status") == "stopped"
+            answered = answered or (not stopped and self.installed.port_open(ip))
+            if stopped:
+                break
+        return shown, stopped, answered
+
+    def keep_console(self, case, console, result):
+        """The console kept as evidence without a line that names a password or holds a crypt hash (as the report's
+        lines); the unfiltered text is returned for the checks only."""
+        text = console.transcript
+        write_private(self.work / f"console-stick-{case}.txt", without_secrets(text, self.password))
+        result["console_seen"][case] = seen_lines(text, self.password)
+        return text
+
+    def stick_negative(self, case, name, vmid, ip, up, before, result):
+        """Control (a) or (b): its stick, its console, its screen; the VM's three disks as they were."""
+        self.put_stick(case, name, vmid, up)
+        stream, console = self.boot_stick(case, name, vmid, up)
+        try:
+            if case == "no-newc":
+                _, stopped, answered = self.watch(console, vmid, ip, STICK_ISO_WAIT, until=re.compile(re.escape(STICK_NOT_FOUND)))
+            else:
+                _, stopped, answered = self.watch(console, vmid, ip, NEGATIVE_WAIT)
+        finally:
+            stream.close()
+        text = self.keep_console(case, console, result)
+        at = f"stick.{case}"
+        if case == "no-newc":
+            self.verdict(result, f"{at}.iso_not_found", validation.check(
+                STICK_NOT_FOUND in text and STICK_FOUND not in text,
+                f"the console showed {STICK_NOT_FOUND!r}" if STICK_NOT_FOUND in text else
+                f"the console did not show {STICK_NOT_FOUND!r} within {STICK_ISO_WAIT} s"))
+        else:
+            self.verdict(result, f"{at}.iso_found", validation.check(
+                STICK_FOUND in text, f"the console {'showed' if STICK_FOUND in text else 'did not show'} {STICK_FOUND!r}"))
+            self.verdict(result, f"{at}.no_power_off", validation.check(
+                not stopped, "powered off: the installer went on" if stopped else f"still on after {NEGATIVE_WAIT} s"))
+        self.verdict(result, f"{at}.debian_silent", validation.check(
+            not answered, f"{ip}:22 silent" if not answered else f"{ip}:22 answered: a system booted from a disk"))
+        if not stopped:
+            shot = self.screen(vmid, up, f"stick-{case}", result)
+            if case == "no-answer":
+                self.verdict(result, f"{at}.screen", shot)
+        self.own(name, up)
+        self.host.script("stop", vmid, up["lease"])
+        self.free_stick(name, vmid, up, case)
+        self.compare(result, at, before, self.digests(vmid), target="unchanged")
+
+    # Control (c): Installation.install with the stick as its medium.
+    def boot_installer(self, case, name, vmid, up):
+        self.put_stick(case, name, vmid, up)
+        self.stream, self.console = self.boot_stick(case, name, vmid, up)
+
+    def wait_installed(self, vmid, ip, started):
+        """Installation.wait_installed, reading the console meanwhile; experiment 1's line judged at its end."""
+        try:
+            ends = started + INSTALL_WAIT
+            while self.d.proxmox.vm_status(dv.NODE, vmid).get("status") != "stopped":
+                if self.installed.port_open(ip):
+                    raise Failure(dv.EXIT_VERIFY, f"the installation: {ip}:22 answered after about "
+                                                  f"{int(self.d.clock() - started)} s: the VM booted a disk, not the stick")
+                if self.d.clock() > ends:
+                    raise Failure(dv.EXIT_VERIFY, f"the installation: VM {vmid} still running after {INSTALL_WAIT} s")
+                self.drain(self.console, 5)
+        finally:
+            self.stream.close()
+            text = self.keep_console("install", self.console, self.result)
+            self.verdict(self.result, "stick.install.iso_found", validation.check(
+                STICK_FOUND in text, f"the console {'showed' if STICK_FOUND in text else 'did not show'} {STICK_FOUND!r}"))
+
+    def free_case(self, name, vmid, up, case):
+        """The install stick stays on `local` for the default boot (d), which removes it."""
+
+    # Control (d).
+    def default_boot(self, name, vmid, ip, up, result):
+        before = self.digests(vmid)
+        stream, console = self.boot_stick("install", name, vmid, up)
+        reached = True
+        try:
+            live_route.first_prompt(console, LIVE_BOOT_WAIT)
+        except bootstrap.Refused:
+            reached = False  # its text may quote the console: the detail is fixed, the console is in its file
+        finally:
+            stream.close()
+        text = self.keep_console("default", console, result)
+        self.verdict(result, "stick.default.live_reached", validation.check(
+            reached, "the live system's prompt" if reached else
+            f"no live system's prompt within {LIVE_BOOT_WAIT} s (console-stick-default.txt)"))
+        installer = [t for t in (STICK_FOUND, STICK_NOT_FOUND, "proxmox-start-auto-installer") if t in text]
+        self.verdict(result, "stick.default.no_installer", validation.check(
+            not installer, "no line of the installer" if not installer else f"the installer started: {installer}"))
+        self.own(name, up)
+        self.host.script("stop", vmid, up["lease"])
+        self.free_stick(name, vmid, up, "install")
+        self.compare(result, "stick.default", before, self.digests(vmid), target="unchanged")
+
+    def body(self, result, name, vmid, ip, up):
+        self.result = result
+        self.installed.known_hosts = self.work / "installed_known_hosts"
+        self.prepare(ip)
+        seen = self.observe(ip)
+        self.power_off(ip)
+        self.wait_stopped(vmid, STOP_WAIT, "the Debian system's power-off")
+        before = self.digests(vmid)
+        result["disks_before"] = {"os": before["os"], "target_first_64_mib": before["target"], "kept": before["kept"]}
+        self.verdict(result, "target.blank_before", validation.blank_check(before["target"], HEAD_BYTES), stop=True)
+        self.build(seen, name, ip, result)
+        for case in ("no-newc", "no-answer"):
+            self.stick_negative(case, name, vmid, ip, up, before, result)
+        self.install(name, vmid, ip, up, before, result)
+        self.default_boot(name, vmid, ip, up, result)
+
+    # Every end: the stick's args off the VM, its images off `local` and out of the work directory; the leftovers read.
+    def free_generated(self):
+        """Called right after an ownership check only: the args and files it removes on the host are this VM's."""
+        self.free_local()
+        if not self.stick_uploaded or self.vmid is None:
+            self.generated = "none uploaded"
+            return self.generated
+        # Each removal is tried even when the other fails (security review, finding 1): an image whose args could not
+        # be removed (a read-back that differed, an SSH error) still leaves `local`.
+        errors = []
+        try:
+            self.host.script("unstick", self.vmid, self.up["lease"])
+        except dv.Failure as error:
+            errors.append(f"args: {error}")
+        try:
+            out = self.host.script("free-stick", self.vmid)
+            if out.strip().splitlines()[-1:] != ["done"]:
+                errors.append(f"images: unexpected answer {out[-200:]!r}")
+        except dv.Failure as error:
+            errors.append(f"images: {error}")
+        self.generated = "removed" if not errors else "not removed: " + "; ".join(errors)
+        return self.generated
+
+    def before_up(self):
+        """Refused unless pve-lab holds no stick leftovers (security review, finding 4): a killed run leaves its args
+        and images, and this run would otherwise find them only after its own destroy."""
+        seen = self.read_leftovers()
+        if seen != "none":
+            raise Failure(dv.EXIT_GUARD, f"pve-lab holds stick leftovers ({seen}); remove them first: qm set <vmid> "
+                                         "--delete args, pvesm free local:iso/doku-validation-<vmid>-stick-<case>.img")
+
+    def read_leftovers(self):
+        try:
+            out = self.host.script("stick-leftovers").strip().splitlines()
+            self.leftovers_seen = "none" if out == ["none"] else "; ".join(out) or "no answer"
+        except dv.Failure as error:
+            self.leftovers_seen = f"not read: {error}"
+        return self.leftovers_seen
+
+    def kept(self):
+        generated = self.guarded(self.free_owned)
+        kept = {"generated": generated, "work_directory": self.work_state(), "stick_leftovers": self.read_leftovers()}
+        if self.stick_uploaded:
+            kept["stick"] = (f"the kept VM still runs with the stick attached: its args are removed as a pending change "
+                             f"and its image deleted; on pve-lab, qm stop {self.vmid} before it is started again")
+        return kept
+
+    def after_down(self, code, outcome):
+        clean = super().after_down(code, outcome)
+        outcome["stick_leftovers"] = self.read_leftovers()
+        return clean and outcome["stick_leftovers"] == "none"
+
+    def left(self, teardown):
+        generated = teardown.get("generated", self.generated)
+        parts = [f"stick images: {generated}" if generated in ("removed", "none uploaded") else
+                 f"stick images: {generated}; on pve-lab, qm set {self.vmid} --delete args and pvesm free "
+                 f"local:iso/doku-validation-{self.vmid}-stick-<case>.img (cases {', '.join(STICK_CASES)})"]
+        seen = teardown.get("stick_leftovers", self.leftovers_seen)
+        if seen != "none":
+            parts.append(f"leftovers on pve-lab: {seen}")
+        if self.local_left:
+            parts.append("work directory: " + "; ".join(self.local_left) + " (remove by hand)")
+        if teardown.get("status") == "kept" and teardown.get("stick"):
+            parts.append(teardown["stick"])
+        return "; ".join(parts)
+
+    def report(self, result):
+        """The installation run's report, then the stick: its size and loaders, and the console lines each control
+        showed (the lead: which message texts were actually seen)."""
+        text = super().report(result)
+        stick = result.get("stick") or {}
+        lines = ["", "**The single stick**", ""]
+        if stick:
+            lines.append(f"- image: {stick['bytes']} bytes, sha256 {str(stick['sha256'])[:16]}…; shim "
+                         f"{(stick.get('shim') or {}).get('version')}, GRUB {(stick.get('grub') or {}).get('version')}")
+        for case in (*STICK_CASES, "default"):
+            seen = (result.get("console_seen") or {}).get(case)
+            if seen is not None:
+                lines.append(f"- {case}: " + ("; ".join(f"`{line}`" for line in seen) if seen else "no line of interest"))
+        return text + "\n".join(lines) + "\n"
+
+
 def ppm_pixels(data):
     match = re.match(rb"P6\s+(\d+)\s+(\d+)\s+255\s", data)
     if not match:
@@ -1255,7 +1779,7 @@ def parse(argv):
     parser.add_argument("--known-hosts", default=os.environ.get("KNOWN_HOSTS", str(Path.home() / ".ssh/known_hosts")))
     parser.add_argument("--lock-timeout", type=int, default=300)
     sub = parser.add_subparsers(dest="command", required=True)
-    for command in ("live-discovery", "install"):
+    for command in ("live-discovery", "install", STICK_MACHINE):
         run = sub.add_parser(command)
         run.add_argument("--owner", required=True)
         run.add_argument("--ttl", default="24h")
@@ -1264,7 +1788,8 @@ def parse(argv):
         if command == "live-discovery":
             run.add_argument("--extra-parameters", default="")
         else:
-            run.add_argument("--download", action="store_true", help="fetch the official ISO when it is not cached")
+            run.add_argument("--download", action="store_true", help="fetch the official ISO (and the live image for "
+                                                                     "single-stick) when it is not cached")
     return parser.parse_args(argv)
 
 
@@ -1280,10 +1805,11 @@ def execute(args, deps, host, guest, installed=None, tools=None):
     try:
         settings = bootstrap.load_settings(SETTINGS)
         stamp = datetime.datetime.now(datetime.timezone.utc).strftime("%Y%m%dT%H%M%SZ")
-        if args.command == "install":
-            run = Installation(dv.Workflow(deps, args.pve_endpoint), host, guest, installed or Installed(),
+        if args.command in ("install", STICK_MACHINE):
+            kind = Installation if args.command == "install" else SingleStick
+            run = kind(dv.Workflow(deps, args.pve_endpoint), host, guest, installed or Installed(),
                                tools or Tools(args.download), settings, Path(discovery.__file__).read_bytes(),
-                               Path(args.work_dir) / f"install-{stamp}", args.owner, args.ttl, key,
+                               Path(args.work_dir) / f"{args.command}-{stamp}", args.owner, args.ttl, key,
                                keep_on_failure=args.keep_on_failure, lock_timeout=args.lock_timeout)
             return run.run()
         run = LiveDiscovery(dv.Workflow(deps, args.pve_endpoint), host, guest, settings,

@@ -117,8 +117,8 @@ the serial port) and boots the stock kernel with the stock parameters less `quie
 `PROXMOX_EXTRA_PARAMETERS` (plain words, to find a parameter that keeps the disk untouched if it changes). Then it
 types the operator's lines (below), reads the live system's state before and after them (the `pve` volumes, swap in
 use, block devices mounted, the collector's tools, the kernel's command line) and reads the observation back. After
-the power-off it reads the SHA-256 again and detaches the CD-ROM. Every end (a failure, Ctrl-C, SIGTERM) then stops the
-VM at once (a fixed host script, this lease's VM only: the live system has no guest agent and GRUB ignores a shutdown),
+the power-off it reads the SHA-256 again and detaches the CD-ROM. Every end (a failure, Ctrl-C, SIGTERM, SIGHUP) then
+stops the VM at once (a fixed host script, this lease's VM only: the live system has no guest agent and GRUB ignores a shutdown),
 removes the CD-ROM and destroys the VM with the guarded `down`; the image leaves `media` only if this run put it there
 and the VM is gone. What could not be removed is listed in the result's `leftovers`, with the command.
 `DISPOSABLE_KEEP_ON_FAILURE=yes` keeps everything after a failure. The run passes on the old disk's hash unchanged, no
@@ -360,6 +360,54 @@ one file per fact, each recorded with its exit status. It configures one thing: 
 fails (#1107, review 2, decision 3); the console and the web interface keep the password. It joins nothing and sends
 nothing: the post-installation verification and the Ansible handoff read it over SSH (later steps).
 
+## The single stick (#1236, to be proven on a VM)
+
+One USB stick for discovery and the installation, instead of a live stick and a host-specific installer ISO (the
+[feasibility assessment](../investigations/single-provisioning-stick-feasibility-of-one-usb-medium-for.md), #1234). It
+is built in files, without root, in the pinned assistant container (`stick.py`):
+
+- `release` (once per Proxmox release and first-boot script; no secret):
+  `python -m doku_proxmox_bootstrap release --settings S --workdir R --source-iso ISO` runs `prepare-iso --fetch-from
+  partition --on-first-boot <script> --pxe` on the official ISO, reads it back with `inspect-iso`, takes Proxmox's own
+  signed shim and GRUB from it, and writes `R/release/` with its `SHA256SUMS` and `release.json`.
+- `stick` (per approved plan): `... stick --settings S --input I --workdir W --release R/release --live-iso L
+  --authorized-digest D [--serial-console]` passes the iso stage's gate (the saved plan, unaltered, not expired, its
+  digest the authorized one) and writes `W/<target>-stick.img` (mode 0600) and its manifest: GPT with `PROVBOOT`
+  (Debian 13's signed shim and GRUB, pinned in `settings.stick` by their snapshot.debian.org address and SHA-256, our
+  menu and its `grubenv`, Proxmox's shim and GRUB), `PVEREL` (the release), `PROVLIVE` (the pinned live image),
+  `PROXMOX-AIS` (the plan's answer) and `PROVDATA`, each sized to its content. The manifest names the shim and GRUB
+  versions, the partitions, the plan digest and its validity.
+
+The menu boots discovery by default; the installer entry exists only after its one-time flag was found, cleared and
+read back cleared, and it chainloads Proxmox's shim, whose GRUB adds the ISO to the installer's initial RAM disk
+(`newc:proxmox.iso:/pve.iso`, after `rmmod tpm`). The image holds the answer once built: it is sensitive, never
+committed, published or copied to the installation media share, and deleted with the plan as the ISO is.
+
+`make proxmox-install-validate-single-stick PROXMOX_VALIDATION_APPROVED=yes DISPOSABLE_OWNER=<who>` (optionally
+`PROXMOX_ISO_DOWNLOAD=yes`, which also fetches the pinned live image, and `DISPOSABLE_KEEP_ON_FAILURE=yes`) proves it on
+a `single-stick` slot (the installer machine with 8 GiB; Secure Boot off, no TPM), as the installation run does up to
+the plan, then with four sticks on the same VM, each attached as a USB disk by one fixed QEMU `args` line whose only
+variable is the image's path (derived and checked by pattern on the host) and booted ahead of the blank target:
+
+- (a) the installer entry without the ISO in its initial RAM disk: its init must say "no device with valid ISO found";
+- (b) the ISO in its initial RAM disk and no answer: "found proxmox ISO image inside initrd image" (experiment 1), and
+  the installer stays on its error for 15 minutes;
+- (c) the stick of the run's plan: experiment 1's line, then the installation from the answer partition (experiment 2)
+  and every check of the installation run's steps 5 and 6;
+- (d) the same stick again, its flag cleared by its own first boot: the live system's prompt and no line of the
+  installer.
+
+After each, the Debian disk, the target's first 64 MiB and the kept disk are compared as in the installation run. Every
+stop removes exactly the stick's `args` (and refuses any other), each image leaves `local` after its control (also when
+removing the `args` failed), and the host is read before the run and after the destroy: no `args` on any VM of the
+disposable range, no stick image. That read fails rather than answer "none" when `/etc/pve` is not mounted or `local`'s
+directory cannot be named; a run that finds leftovers (of a killed run) refuses to start. SIGHUP (a closed terminal) is
+handled as SIGTERM and Ctrl-C; only SIGKILL leaves things, which the next run's first read finds. `report.md` adds the
+stick's size, its loaders' versions and the console lines each control showed; the kept console transcripts drop every
+line naming a password or holding a crypt hash, as those lines do. The run is the lead's, on `pve-lab`,
+after a security review of its host scripts. Not proven by it: Secure Boot and a TPM, power cuts around the flag, the
+RAM minimum, removing the stick early, a real machine (the assessment's experiments 3 to 9).
+
 ## The ISO: validity and disposal
 
 The ISO holds the password's hash and the public keys: it is sensitive. It stays in the device's directory or on the
@@ -376,7 +424,7 @@ synthetic `/sys`, `/proc` and udev tree with fake tools, the observation's refus
 the generator accepts, the input's refusals, the answer
 file's exact structure, the digest's sensitivity, the iso stage on a fake container engine) and the site's
 (`tests/proxmox-install.py`: settings and pins, the seam, the recipe shared with the PBS installer, the wrapper, the Make
-targets; `tests/proxmox-install-validate.py`: both VM runs against fakes of the workflow, the host, the VM and, for the
+targets; `tests/proxmox-install-validate.py`: the three VM runs against fakes of the workflow, the host, the VM and, for the
 installation run, the package's own stages on its fake engine; the host scripts against fake `qm`, `pvesm` and `pvesh`).
 
 ## Operator procedures

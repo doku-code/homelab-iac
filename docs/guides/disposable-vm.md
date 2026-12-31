@@ -6,7 +6,7 @@ type: guide
 status: current
 importance: 3
 created: 2026-12-04
-updated: 2026-12-23
+updated: 2026-12-31
 tags: [guide, disposable-vm, opentofu, ansible, netbox]
 topics: [disposable-vm, leases, plan-guard, pve-lab, monitoring, teardown, expiry, orphans, fault-injection]
 source_paths: [scripts/disposable-vm.py, scripts/topology-model.py, services/netbox/disposable-kept.yaml, services/observability/alerts.yml, services/netbox/doku-netbox.yaml, ansible/playbooks/configure-disposable-vm.yml, terraform/stacks/disposable-vm/README.md, tests/disposable-vm.py, tests/fixtures/disposable-vm, Makefile]
@@ -76,7 +76,9 @@ and its three custom fields once and leaves a released slot's VM record alone.
 (medium only) gives the shape of the live-stick validation run (#1107 step 3, `make proxmox-install-live-discovery`:
 [the route](proxmox-ve-automated-installation.md#the-live-stick-route-proven-on-a-vm)): UEFI, an 8 GB and a 1 GB extra
 disk; `up --machine installer` (medium only) that of the installation run (#1107 step 3, `make
-proxmox-install-validate-install`): UEFI, 4 GiB, a 32 GB installation target and a 4 GB disk that must survive. The
+proxmox-install-validate-install`): UEFI, 4 GiB, a 32 GB installation target and a 4 GB disk that must survive; `up --machine single-stick` (medium
+only) that of the single-stick run (#1236, `make proxmox-install-validate-single-stick`): the installer's disks with
+8 GiB, for the installer image held in memory. The
 plan policy refuses any other shape (firmware, EFI disk, disks, memory) for such a lease, and the standard machine is
 unchanged. The VM gets the operator's public key
 (`--ssh-public-key-file`, default `~/.ssh/id_ed25519.pub`): Ed25519 only, any other key is refused (exit 2) before
