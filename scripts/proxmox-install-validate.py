@@ -878,7 +878,7 @@ class Installation(Run):
                                                                   "answer read back and compared"), stop=True)
         text = (stage_dir / "answer.toml").read_text()
         self.verdict(result, "answer.secrets", validation.answer_secrets_check(text, self.password), stop=True)
-        checked = inputs.check(inputs.load(path), self.settings["profiles"], self.release)
+        checked = inputs.check(inputs.load(path), self.settings["deployment_profiles"], self.release)
         macs = [c["mac_permanent"] for c in seen["network"] if c.get("mac_permanent")]
         for case in validation.NEGATIVE_CASES:
             wrong = validation.negative_answer(text, case, own_macs=macs)

@@ -417,7 +417,7 @@ class Derive(unittest.TestCase):
 
     def test_observation_to_an_accepted_input(self):
         document = self.deployment()
-        deployment_input.check(document, SETTINGS["profiles"], SETTINGS["iso"]["release"])
+        deployment_input.check(document, SETTINGS["deployment_profiles"], SETTINGS["iso"]["release"])
         roles = {d["udev"]["ID_SERIAL"]: (d["role"], d["kind"], d["removable"]) for d in document["disks"]}
         self.assertEqual(roles, {"SYN_NVMe_512_SYN-DISK-0001": ("target", "nvme", False),
                                  "SYN_SATA_1000_SYN-DISK-0002": ("excluded", "sata", False),
@@ -435,7 +435,7 @@ class Derive(unittest.TestCase):
         self.assertEqual([s["kind"] for s in disks[0]["signatures"]], ["gpt", "other"])
         document = self.deployment()
         document["disks"] = disks
-        deployment_input.check(document, SETTINGS["profiles"], SETTINGS["iso"]["release"])
+        deployment_input.check(document, SETTINGS["deployment_profiles"], SETTINGS["iso"]["release"])
 
     def test_approvals_only_on_the_target(self):
         stick = next(d for d in self.seen["storage"] if d["name_kernel"] == "sdb")
@@ -445,7 +445,7 @@ class Derive(unittest.TestCase):
 
     def test_unapproved_signatures_are_refused_downstream(self):
         with self.assertRaises(Refused) as caught:
-            deployment_input.check(self.deployment(approve_all=False), SETTINGS["profiles"], SETTINGS["iso"]["release"])
+            deployment_input.check(self.deployment(approve_all=False), SETTINGS["deployment_profiles"], SETTINGS["iso"]["release"])
         self.assertIn("not approved for destruction", str(caught.exception))
 
     def test_refusals(self):
@@ -695,11 +695,11 @@ class Round1(unittest.TestCase):
         from doku_proxmox_bootstrap import plan
         document = copy.deepcopy(INPUT)
         next(d for d in document["disks"] if d["role"] == "excluded")["removable"] = None
-        document = deployment_input.check(document, SETTINGS["profiles"], SETTINGS["iso"]["release"])
+        document = deployment_input.check(document, SETTINGS["deployment_profiles"], SETTINGS["iso"]["release"])
         import datetime
         made = plan.build(document, "answer", b"first-boot", SETTINGS,
                           now=datetime.datetime(2026, 12, 31, 1, 0, tzinfo=datetime.timezone.utc))
-        text = plan.text(document, made, SETTINGS, SETTINGS["profiles"]["single-ext4"])
+        text = plan.text(document, made, SETTINGS, SETTINGS["deployment_profiles"]["single-ext4"])
         self.assertIn(", removable unknown", text)
 
     def test_secure_boot(self):
@@ -774,7 +774,7 @@ class Round1(unittest.TestCase):
         document = copy.deepcopy(INPUT)
         next(d for d in document["disks"] if d["role"] == "target")["removable"] = None
         with self.assertRaises(Refused) as caught:
-            deployment_input.check(document, SETTINGS["profiles"], SETTINGS["iso"]["release"])
+            deployment_input.check(document, SETTINGS["deployment_profiles"], SETTINGS["iso"]["release"])
         self.assertIn("whether it is removable is unknown: never an installation target", str(caught.exception))
         failing = self.collect(FakeTools(failing={"dmidecode"}))
         self.assertIsNone(failing["memory"]["modules"], "dmidecode failed: the modules are unknown, not none")
@@ -809,7 +809,7 @@ class Round1(unittest.TestCase):
             document = copy.deepcopy(INPUT)
             document["disks"] = observation.disks(seen, {serial if serial.startswith("SYN_") else "SYN_Bridge_SYN-DISK-0003"})
             with self.subTest(serial=serial), self.assertRaises(Refused) as caught:
-                deployment_input.check(document, SETTINGS["profiles"], SETTINGS["iso"]["release"])
+                deployment_input.check(document, SETTINGS["deployment_profiles"], SETTINGS["iso"]["release"])
             self.assertIn("removable disk is never an installation target", str(caught.exception))
 
     def test_the_same_signature_on_two_disks_has_two_fingerprints(self):

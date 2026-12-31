@@ -38,8 +38,8 @@ def built(seen=None, **change):
 
 def validated():
     """The validation machine's checked input, its answer and its plan, as the stages make them."""
-    document = deployment_input.check(built(), SETTINGS["profiles"], SETTINGS["iso"]["release"])
-    text = answer.render(document, SETTINGS["profiles"]["single-ext4"], hashed(document))
+    document = deployment_input.check(built(), SETTINGS["deployment_profiles"], SETTINGS["iso"]["release"])
+    text = answer.render(document, SETTINGS["deployment_profiles"]["single-ext4"], hashed(document))
     return document, text, plan.build(document, text, b"first-boot", SETTINGS, now=NOW)
 
 
@@ -84,7 +84,7 @@ class Input(unittest.TestCase):
         target = next(d for d in document["disks"] if d["role"] == "target")
         document["disks"].append({**copy.deepcopy(target), "role": "excluded"})
         with self.assertRaises(Refused) as caught:
-            deployment_input.check(document, SETTINGS["profiles"], SETTINGS["iso"]["release"])
+            deployment_input.check(document, SETTINGS["deployment_profiles"], SETTINGS["iso"]["release"])
         self.assertIn("the filter would match both", str(caught.exception))
         twice = copy.deepcopy(SEEN)
         second = copy.deepcopy(twice["network"][0])
@@ -103,7 +103,7 @@ class Input(unittest.TestCase):
         with self.assertRaises(Refused):
             built(failed)
         with self.assertRaises(Refused):
-            deployment_input.check(built(target_serial="SYN_Stick_SYN-STICK-0001"), SETTINGS["profiles"],
+            deployment_input.check(built(target_serial="SYN_Stick_SYN-STICK-0001"), SETTINGS["deployment_profiles"],
                                    SETTINGS["iso"]["release"])
 
 

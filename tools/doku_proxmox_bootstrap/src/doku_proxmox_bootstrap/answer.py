@@ -28,11 +28,12 @@ SAFE = re.compile(r'[^"\\\x00-\x1f\x7f]*')
 
 
 def check_profiles(profiles):
-    """The site's profiles, refused when one asks for what this generator cannot install exactly."""
+    """The site's deployment profiles (what is installed: storage, power-off, first-boot ordering), refused when one
+    asks for what this generator cannot install exactly."""
     if not isinstance(profiles, dict) or not profiles:
-        raise Refused("profiles: a mapping of at least one profile")
+        raise Refused("deployment_profiles: a mapping of at least one profile")
     for name, p in profiles.items():
-        where = f"profiles.{name}"
+        where = f"deployment_profiles.{name}"
         unknown = set(p) - PROFILE_KEYS
         if unknown:
             raise Refused(f"{where}: unknown keys {sorted(unknown)}")

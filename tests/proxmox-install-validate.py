@@ -867,7 +867,7 @@ def install_world():
         source.write_bytes(b"synthetic official iso")
         settings = copy.deepcopy(fake_generator.SETTINGS)
         settings["iso"]["sha256"] = hashlib.sha256(b"synthetic official iso").hexdigest()
-        settings["profiles"] = copy.deepcopy(SETTINGS["profiles"])  # the site's: its 32 GB minimum takes the 32 GiB disk
+        settings["deployment_profiles"] = copy.deepcopy(SETTINGS["deployment_profiles"])  # the site's: its 32 GB minimum takes the 32 GiB disk
         settings_path = base / "settings.yaml"
         settings_path.write_text(yaml.safe_dump(settings))
         yield InstallWorld(base, settings, settings_path, source)

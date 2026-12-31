@@ -166,7 +166,7 @@ class Schemas(unittest.TestCase):
         document = json.loads((FIXTURES / "deployment-input.json").read_text())
         document["schema"] = "doku.deployment-input/2"
         with self.assertRaisesRegex(Refused, r"refused:\n  \$\.schema: doku\.deployment-input/2 is another major"):
-            deployment_input.check(document, SETTINGS["profiles"], SETTINGS["iso"]["release"])
+            deployment_input.check(document, SETTINGS["deployment_profiles"], SETTINGS["iso"]["release"])
 
 
 class DeploymentPlan(unittest.TestCase):

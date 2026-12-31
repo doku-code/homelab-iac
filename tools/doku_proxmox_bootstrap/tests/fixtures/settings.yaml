@@ -13,7 +13,7 @@ assistant:
   component: pve-no-subscription
   package_version: 9.2.14
 plan_validity_days: 7
-profiles:
+deployment_profiles:
   single-ext4:
     description: one disk, LVM on ext4
     disks: 1
@@ -29,3 +29,18 @@ profiles:
     zfs: {raid: raid0, ashift: 12, compress: lz4}
     reboot_mode: power-off
     first_boot_ordering: fully-up
+hardware_profiles:
+  syn-model-a:
+    description: a synthetic model with a management interface
+    device_types: [syn-vendor-model-a]
+    inventory: netbox
+    discovery: [live-stick]
+    management: amt
+    capabilities: [usb-boot, nvme, remote-power]
+    deployment_profiles: [single-ext4, single-zfs]
+  syn-model-b:
+    device_types: [syn-vendor-model-b]
+    inventory: netbox
+    discovery: [live-stick]
+    management: none
+    deployment_profiles: [single-ext4]

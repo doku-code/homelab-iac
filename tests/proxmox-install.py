@@ -25,13 +25,16 @@ import scratch  # noqa: E402
 
 scratch.install()
 
-from doku_proxmox_bootstrap import Refused, cli, collector, iso  # noqa: E402
+from doku_proxmox_bootstrap import Refused, cli, collector, hardware, iso  # noqa: E402
 
 SETTINGS = ROOT / "services/proxmox-install/settings.yaml"
 REFERENCE = ROOT / "docs/reference/external/proxmox-ve-9-3-automated-installation.md"
 # What the package must never name: this site's addresses, domain, hosts, paths or secret store layout.
 PBS_RECIPE_SHA256 = "9d854033375508763939674e162687c09e837800d35382e5860d8f957e5b43a0"
+# A Forgejo organization or account name is a site value too: the reusable package must not depend on where its
+# repository lives (operator, #1176 section 14; #1189).
 SITE_VALUES = re.compile(r"192\.168\.|doku-lab\.net|\bpve-(core|compute|lab|management|rack|infra|k3s-0[1-3])\b"
+                         r"|\bHomelab/|\bdoku-(automation|platform|code)\b"
                          r"|/srv/|\.local/|scripts/|services/|secrets\.py|ansible/")
 
 
@@ -66,7 +69,18 @@ def settings():
     for key in ("image", "keyring_url", "keyring_sha256", "suite", "package_version"):
         assert values["assistant"][key] == pbs[key], f"assistant.{key}: one pin for both installers"
     assert values["assistant"]["repository"] == "http://download.proxmox.com/debian/pve"
-    assert all(p["disks"] == 1 and p["reboot_mode"] == "power-off" for p in values["profiles"].values())
+    assert all(p["disks"] == 1 and p["reboot_mode"] == "power-off" for p in values["deployment_profiles"].values())
+    # Hardware profiles apart from deployment profiles (#1189): each host to be installed has the one its NetBox device
+    # type selects; the three P340 share one, pve-infra has its own, without out-of-band management.
+    inventory = yaml.safe_load((ROOT / "services/netbox/inventory.yaml").read_text())
+    type_of = {d["name"]: d["type"] for d in inventory["devices"]}
+    chosen = {name: hardware.profile_of(values["hardware_profiles"], type_of[name])
+              for name in ("pve-infra", "pve-k3s-01", "pve-k3s-02", "pve-k3s-03")}
+    assert len({chosen[f"pve-k3s-0{i}"] for i in (1, 2, 3)}) == 1, chosen
+    assert chosen["pve-infra"] != chosen["pve-k3s-01"], chosen
+    assert values["hardware_profiles"][chosen["pve-infra"]]["management"] == "none", "AMT unavailable until discovery shows it"
+    types = {t["slug"] for t in inventory["device_types"]}
+    assert {t for p in values["hardware_profiles"].values() for t in p["device_types"]} <= types, "device types of the inventory"
     text = SETTINGS.read_text()
     assert not re.search(r"192\.168\.|[0-9a-f]{2}(:[0-9a-f]{2}){5}|SERIAL", text, re.I), "no host value in the settings"
     return values

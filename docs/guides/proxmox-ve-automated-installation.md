@@ -298,7 +298,18 @@ stick as a candidate disk (the ISO is a CD-ROM there), a target with existing si
 
 ## Profiles
 
-`single-ext4` (LVM on ext4) and `single-zfs` (ZFS without redundancy), one disk each, minimum 32 GB, powering off when
+Two sections of `services/proxmox-install/settings.yaml`, checked by the package (`cli.check_settings`; operator,
+#1176 section 15, #1189). **Hardware profiles** describe a machine model: the NetBox device types they cover, the
+inventory (`netbox`), the discovery method (`live-stick`), the management interface (`none`, `amt`, later `ipmi` and
+`redfish`), the capabilities known (none listed before they are observed) and the deployment profiles the model may
+receive. A device type has one hardware profile; machines of one model share it and keep their own identities from
+NetBox and their observation. `lenovo-p340-tiny` covers the three P340 (AMT as planned, to be confirmed by discovery);
+`beelink-mini-s` covers `pve-infra` (no out-of-band management: AMT is treated as unavailable unless discovery shows
+it). **Deployment profiles** describe what is installed; the deployment input names one (its `profile`; the contract is
+unchanged). Which one a host gets is decided with its role: `pve-infra` is a standalone host until its cluster
+membership is decided.
+
+Deployment profiles: `single-ext4` (LVM on ext4) and `single-zfs` (ZFS without redundancy), one disk each, minimum 32 GB, powering off when
 done: the stick would otherwise boot the automatic installer again. A mirror needs two exact identities, which one
 answer file cannot name (one value per filter key, no alternation; `disk-list` names devices): it waits for the gate of
 step 3.

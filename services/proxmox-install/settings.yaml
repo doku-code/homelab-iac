@@ -1,4 +1,4 @@
-# Proxmox VE automated installation (#1107): the site's pins, the plan's validity and the installation profiles. Read
+# Proxmox VE automated installation (#1107): the site's pins, the plan's validity, the hardware and deployment profiles. Read
 # by scripts/proxmox-install.py, which passes it to tools/doku_proxmox_bootstrap (no site value lives there). Nothing
 # host-specific here: the host comes from its deployment input (NetBox and the discovery observation, never committed;
 # .local/proxmox-install/<device>/deployment-input.json). No secret: the root password stays in Phase.
@@ -37,10 +37,37 @@ assistant:
 # How long after the observation a plan may be made and turned into an ISO (part of the plan digest; never renewed).
 plan_validity_days: 7
 
-# Installation profiles: one disk each. A mirror needs two exact disk identities, which one answer file cannot name;
-# it waits for the target-side gate (#1107 step 3). reboot_mode power-off: the stick would otherwise boot the
-# automatic installer again; the operator removes it, then powers the machine on.
-profiles:
+# Hardware profiles apart from deployment profiles (operator, #1176 section 15; #1189). A hardware profile describes a
+# machine model: the NetBox device types it covers (services/netbox/inventory.yaml), the inventory, the discovery method,
+# the management interface and the capabilities known, and the deployment profiles it may receive. Machines of one
+# model share it and keep their own physical identities (from NetBox and the observation of each machine, never
+# here). Only what is stated or observed: a capability not yet observed is not listed.
+hardware_profiles:
+  lenovo-p340-tiny:
+    description: Lenovo ThinkStation P340 Tiny (pve-k3s-01, 02 and 03; none connected yet)
+    device_types: [lenovo-thinkstation-p340-tiny]
+    inventory: netbox
+    discovery: [live-stick]
+    # The first AMT-assisted installation candidate (operator, #1176 section 18); confirmed or corrected by its discovery.
+    management: amt
+    capabilities: []
+    deployment_profiles: [single-ext4, single-zfs]
+  beelink-mini-s:
+    description: Beelink Mini S (pve-infra), the first physical candidate, without out-of-band management
+    device_types: [beelink-mini-s]
+    inventory: netbox
+    discovery: [live-stick]
+    # AMT is treated as unavailable unless discovery shows otherwise (operator, #1176 section 16).
+    management: none
+    capabilities: [sata]
+    deployment_profiles: [single-ext4, single-zfs]
+
+# Deployment profiles (what is installed): one disk each. A mirror needs two exact disk identities, which one answer
+# file cannot name; it waits for the target-side gate (#1107 step 3). reboot_mode power-off: the stick would otherwise
+# boot the automatic installer again; the operator removes it, then powers the machine on. The deployment input names
+# one (its `profile`); which one a host gets is decided with its role (pve-infra: standalone until its cluster
+# membership is decided, #1189).
+deployment_profiles:
   single-ext4:
     description: one disk, LVM on ext4 (local and local-lvm), for a small standalone host
     disks: 1
