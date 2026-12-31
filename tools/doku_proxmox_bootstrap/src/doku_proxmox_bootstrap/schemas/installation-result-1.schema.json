@@ -1,0 +1,227 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://doku-lab.invalid/schemas/doku.installation-result/1",
+  "title": "doku.installation-result/1",
+  "description": "What the first boot of an installed Proxmox VE recorded and the post-installation verification found, bound to the plan that was installed and to the device by its identity. Produced by doku_proxmox_bootstrap (installation_result.build); read by doku-netbox's post-installation reconciliation and by the run's report. A fact the installed system did not give is null; the status is passed only when every check passed.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schema",
+    "generator",
+    "plan_digest",
+    "device",
+    "installed",
+    "first_boot",
+    "checks",
+    "status",
+    "verified"
+  ],
+  "properties": {
+    "schema": {
+      "const": "doku.installation-result/1"
+    },
+    "generator": {
+      "description": "the producing doku_proxmox_bootstrap version",
+      "type": "string",
+      "pattern": "^[0-9]+\\.[0-9]+\\.[0-9]+$"
+    },
+    "plan_digest": {
+      "description": "the digest of the doku.deployment-plan/1 that was authorized and installed",
+      "type": "string",
+      "pattern": "^[0-9a-f]{64}$"
+    },
+    "device": {
+      "description": "the device the plan was bound to (the plan's bound identities)",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "netbox_device_id",
+        "asset_tag",
+        "system_identity"
+      ],
+      "properties": {
+        "netbox_device_id": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "asset_tag": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9._-]{1,50}$"
+        },
+        "system_identity": {
+          "type": "object",
+          "additionalProperties": false,
+          "minProperties": 1,
+          "properties": {
+            "system_serial": {
+              "type": "string",
+              "pattern": "^[A-Za-z0-9._-]{1,64}$"
+            },
+            "system_uuid": {
+              "type": "string",
+              "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"
+            }
+          }
+        }
+      }
+    },
+    "installed": {
+      "description": "what was installed and what the installed system reported",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "hostname",
+        "release",
+        "proxmox_ve",
+        "address",
+        "management_mac",
+        "host_keys",
+        "cluster"
+      ],
+      "properties": {
+        "hostname": {
+          "description": "hostname -f on the installed system, from its first-boot report",
+          "type": [
+            "string",
+            "null"
+          ],
+          "pattern": "^([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\\.)+[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$"
+        },
+        "release": {
+          "description": "the Proxmox VE release the plan installed (its ISO)",
+          "type": "string",
+          "pattern": "^[0-9]+\\.[0-9]+-[0-9]+$"
+        },
+        "proxmox_ve": {
+          "description": "the proxmox-ve package version pveversion reported at first boot",
+          "type": [
+            "string",
+            "null"
+          ],
+          "pattern": "^[0-9]+\\.[0-9]+\\.[0-9]+$"
+        },
+        "address": {
+          "description": "the management address the plan configured (verified by installed.address)",
+          "type": "string",
+          "pattern": "^[0-9.]+/[0-9]{1,2}$"
+        },
+        "management_mac": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{2}(:[0-9a-f]{2}){5}$"
+        },
+        "host_keys": {
+          "description": "the SSH host keys' fingerprints from the first-boot report",
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "type",
+              "bits",
+              "fingerprint"
+            ],
+            "properties": {
+              "type": {
+                "type": "string",
+                "pattern": "^[A-Z0-9-]{1,16}$"
+              },
+              "bits": {
+                "type": "integer",
+                "minimum": 1
+              },
+              "fingerprint": {
+                "type": "string",
+                "pattern": "^SHA256:[A-Za-z0-9+/]{43}$"
+              }
+            }
+          }
+        },
+        "cluster": {
+          "description": "standalone or member at first boot (/etc/pve/corosync.conf)",
+          "enum": [
+            "standalone",
+            "member",
+            null
+          ]
+        }
+      }
+    },
+    "first_boot": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "finished",
+        "facts"
+      ],
+      "properties": {
+        "finished": {
+          "description": "when the first-boot script finished (its done mark)",
+          "type": [
+            "string",
+            "null"
+          ],
+          "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z$"
+        },
+        "facts": {
+          "description": "each fact of the first-boot report with its exit status",
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "name",
+              "exit"
+            ],
+            "properties": {
+              "name": {
+                "type": "string",
+                "pattern": "^[a-z0-9-]{1,32}$"
+              },
+              "exit": {
+                "type": "integer",
+                "minimum": 0
+              }
+            }
+          }
+        }
+      }
+    },
+    "checks": {
+      "description": "the post-installation verification's checks, by name",
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "name",
+          "ok",
+          "detail"
+        ],
+        "properties": {
+          "name": {
+            "type": "string",
+            "pattern": "^[a-z0-9_.-]{1,64}$"
+          },
+          "ok": {
+            "type": "boolean"
+          },
+          "detail": {
+            "type": "string"
+          }
+        }
+      }
+    },
+    "status": {
+      "enum": [
+        "passed",
+        "failed"
+      ]
+    },
+    "verified": {
+      "description": "when the verification ended",
+      "type": "string",
+      "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z$"
+    }
+  }
+}

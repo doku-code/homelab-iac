@@ -287,7 +287,9 @@ written. A slot that holds another lease by then is not touched: the result says
 removed installer (`qm set <vmid> --delete sata0`). The assistant's output goes to the log, never to standard output. Result in
 `.local/proxmox-install/validation/install-<time>/`: `result.json` (each check and the ten assumptions of the step 1
 review, each proven, failed, "to be confirmed on the screenshots" or "not provable on a VM"), `report.md` (for the work package), the observation, input, plan
-and manifests, what the installed system printed, and the negative runs' screens. Not provable on a VM: the installation
+and manifests, what the installed system printed, the negative runs' screens, and `installation-result.json`, the
+installation's `doku.installation-result/1` from the package's producer ([provisioning data
+contracts](provisioning-data-contracts.md)). Not provable on a VM: the installation
 stick as a candidate disk (the ISO is a CD-ROM there), a target with existing signatures, and the login screen itself
 (its file is read).
 

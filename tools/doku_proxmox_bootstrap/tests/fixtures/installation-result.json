@@ -1,0 +1,96 @@
+{
+ "checks": [
+  {
+   "detail": "input 192.0.2.10/24; found 127.0.0.1/8 on lo, 192.0.2.10/24 on vmbr0",
+   "name": "installed.address",
+   "ok": true
+  },
+  {
+   "detail": "pinned SHA256:9arUHHjToUVVPtOD1sWotmAO8EFJFDBknnvLiSHGSEM listed among 1 key(s)",
+   "name": "installed.first_boot",
+   "ok": true
+  },
+  {
+   "detail": "hostname -f 'syn-pve-01.example.test', input 'syn-pve-01.example.test'",
+   "name": "installed.hostname",
+   "ok": true
+  },
+  {
+   "detail": "proxmox-ve 9.3.1, pinned 9.3-1",
+   "name": "installed.release",
+   "ok": true
+  },
+  {
+   "detail": "permitrootlogin prohibit-password, passwordauthentication yes, kbdinteractiveauthentication no",
+   "name": "installed.root_login",
+   "ok": true
+  },
+  {
+   "detail": "3 private key file(s), 0 not generated on the target; password found in 0 file(s)",
+   "name": "installed.secrets",
+   "ok": true
+  },
+  {
+   "detail": "first-boot report 'standalone', /etc/pve/corosync.conf absent",
+   "name": "installed.standalone",
+   "ok": true
+  }
+ ],
+ "device": {
+  "asset_tag": "SYN-ASSET-0001",
+  "netbox_device_id": 9001,
+  "system_identity": {
+   "system_serial": "SYN-SYS-0001",
+   "system_uuid": "00000000-0000-4000-8000-000000000001"
+  }
+ },
+ "first_boot": {
+  "facts": [
+   {
+    "exit": 0,
+    "name": "hostname"
+   },
+   {
+    "exit": 0,
+    "name": "pveversion"
+   },
+   {
+    "exit": 0,
+    "name": "disks"
+   },
+   {
+    "exit": 0,
+    "name": "addresses"
+   },
+   {
+    "exit": 0,
+    "name": "host-keys"
+   },
+   {
+    "exit": 0,
+    "name": "root-login"
+   }
+  ],
+  "finished": "2026-12-31T12:30:00Z"
+ },
+ "generator": "0.1.0",
+ "installed": {
+  "address": "192.0.2.10/24",
+  "cluster": "standalone",
+  "host_keys": [
+   {
+    "bits": 256,
+    "fingerprint": "SHA256:9arUHHjToUVVPtOD1sWotmAO8EFJFDBknnvLiSHGSEM",
+    "type": "ED25519"
+   }
+  ],
+  "hostname": "syn-pve-01.example.test",
+  "management_mac": "02:00:00:00:00:01",
+  "proxmox_ve": "9.3.1",
+  "release": "9.3-1"
+ },
+ "plan_digest": "9b08b268dbff8527e77460a8c760b0031428de1b14bae267b32b4712aa723057",
+ "schema": "doku.installation-result/1",
+ "status": "passed",
+ "verified": "2026-12-31T13:00:00Z"
+}

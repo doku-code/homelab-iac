@@ -84,6 +84,7 @@ sys.path.insert(0, str(ROOT / "tools/doku_proxmox_bootstrap/src"))
 import doku_proxmox_bootstrap.cli as bootstrap  # noqa: E402
 import doku_proxmox_bootstrap.collector as discovery  # noqa: E402
 import doku_proxmox_bootstrap.deployment_input as inputs  # noqa: E402
+import doku_proxmox_bootstrap.installation_result as installation  # noqa: E402
 import doku_proxmox_bootstrap.iso as artifacts  # noqa: E402
 import doku_proxmox_bootstrap.live as live_route  # noqa: E402
 import doku_proxmox_bootstrap.observation as observed  # noqa: E402
@@ -857,6 +858,7 @@ class Installation(Run):
         self.tools.stage(["plan", "--settings", self.settings_path, "--input", path, "--workdir", stage_dir], self.password)
         plan = json.loads((stage_dir / "plan.json").read_text())
         result["plan_digest"] = plan["digest"]
+        self.plan, self.document = plan, json.loads(path.read_text())
         # The run authorizes its own plan: its target is a disposable VM, and the operator's approval of the run is the
         # Make target's PROXMOX_VALIDATION_APPROVED.
         self.tools.stage(["iso", "--settings", self.settings_path, "--input", path, "--workdir", stage_dir, "--source-iso", source,
@@ -1021,11 +1023,7 @@ class Installation(Run):
         self.wait_port(ip, "the installed system's second boot")
         state = self.retried(lambda: self.installed.root(ip, "systemctl is-system-running --wait || true", timeout=600),
                              "the installed system over SSH")
-        report = "/root/doku-install-report"
-        commands = {"hostname": "hostname -f", "pveversion": "pveversion -v", "addresses": "ip -j address",
-                    "sshd": "sshd -T", "corosync": "test -e /etc/pve/corosync.conf && echo present || echo absent",
-                    "status": f"cat {report}/status", "done": f"cat {report}/done", "cluster": f"cat {report}/cluster",
-                    "host_keys": f"cat {report}/host-keys", "keys": validation.private_key_scan_command()}
+        commands = {**installation.VERIFY_COMMANDS, "keys": validation.private_key_scan_command()}
         seen = {"state": state.strip()}
         for key, command in commands.items():
             seen[key] = self.installed.root(ip, command, timeout=1800)[1]
@@ -1033,16 +1031,15 @@ class Installation(Run):
         seen["passwords"] = self.installed.root(ip, validation.password_scan_command(), data=self.password.encode() + b"\n",
                                                 timeout=1800)[1]
         write_private(self.work / "installed-ssh.json", json.dumps(seen, indent=1) + "\n")
-        self.verdict(result, "installed.release", validation.release_check(seen["pveversion"], self.release))
-        self.verdict(result, "installed.hostname", validation.hostname_check(seen["hostname"], f"{name}.{DOMAIN}"))
-        self.verdict(result, "installed.address", validation.address_check(seen["addresses"], f"{ip}/24"))
-        self.verdict(result, "installed.first_boot",
-                     validation.first_boot_check(seen["status"], seen["done"], seen["host_keys"], pinned))
+        # The post-installation checks are the package's (#1152): the same ones, by name, that its result carries.
+        checks = installation.verification(self.document, seen, pinned)
+        for check_name, found in checks.items():
+            self.verdict(result, check_name, found)
         self.verdict(result, "installed.first_boot_once", validation.once_check(offline["report"].get("done"), seen["done"]))
-        self.verdict(result, "installed.standalone",
-                     validation.standalone_check(seen["cluster"], seen["corosync"].strip() == "present"))
-        self.verdict(result, "installed.root_login", validation.root_login_check(seen["sshd"]))
-        self.verdict(result, "installed.secrets", validation.secrets_check(seen["keys"], seen["passwords"]))
+        # The doku.installation-result/1 of this installation, from its producer (which checks it against the schema).
+        made = installation.build(self.plan, self.document, installation.report_of(seen), checks)
+        write_private(self.work / "installation-result.json", json.dumps(made, indent=1, sort_keys=True) + "\n")
+        result["installation_result"] = {"status": made["status"], "file": "installation-result.json"}
         self.installed.root(ip, "systemctl poweroff", timeout=60)  # the connection may drop: the VM's state decides
         self.wait_stopped(vmid, SHUTDOWN_WAIT, "the installed system's power-off")
 

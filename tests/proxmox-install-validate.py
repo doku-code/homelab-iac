@@ -746,6 +746,8 @@ class InstallWorld(World):
             "cat /root/doku-install-report/done": self.done_after[1] + "\n",
             "cat /root/doku-install-report/cluster": "standalone\n",
             "cat /root/doku-install-report/host-keys": f"256 {fingerprint} root@lab-disp-02 (ED25519)\n",
+            "cat /root/doku-install-report/hostname": "lab-disp-02.validation.invalid\n",
+            "cat /root/doku-install-report/pveversion": "proxmox-ve: 9.3.1 (running kernel: 6.17.2-1-pve)\n",
             validation.private_key_scan_command(): self.private_keys + "DOKU-SCAN-EXIT 0\n",
         }
 
@@ -917,7 +919,16 @@ def test_the_install_run():
                 assert stat.S_IMODE(path.stat().st_mode) & 0o077 == 0, path
         assert {"result.json", "report.md", "observation.json", "install/deployment-input.json", "install/plan.json",
                 "install/manifest.json", "installed-offline.txt", "installed-ssh.json",
-                "negative-absent-disk-screen.png", "negative-other-card-screen.png"} <= kept, kept
+                "negative-absent-disk-screen.png", "negative-other-card-screen.png", "installation-result.json"} <= kept, kept
+        # #1152: the run's doku.installation-result/1, from the package's producer, as its consumers read it.
+        made = pv.installation.read(json.loads((out / "installation-result.json").read_text()))
+        assert made["status"] == "passed" and result["installation_result"]["status"] == "passed", made
+        assert made["plan_digest"] == result["plan_digest"] and made["device"]["netbox_device_id"] == 1, made
+        assert made["installed"]["hostname"] == "lab-disp-02.validation.invalid" and made["installed"]["proxmox_ve"] == "9.3.1"
+        assert made["installed"]["address"] == "192.168.0.242/24" and made["installed"]["cluster"] == "standalone"
+        assert [k["fingerprint"] for k in made["installed"]["host_keys"]] == [validation.fingerprint(HOST_KEY)]
+        assert {c["name"] for c in made["checks"]} == set(pv.installation.REQUIRED_CHECKS), made["checks"]
+        assert {c["name"] for c in made["checks"]} <= set(result["checks"]), "the run's checks, the same by name"
         assert (out / "negative-absent-disk-screen.png").read_bytes().startswith(b"\x89PNG\r\n\x1a\n")
         report = (out / "report.md").read_text()
         assert "Installation validation on lab-disp-02: passed" in report and "not provable on a VM" in report
@@ -980,6 +991,9 @@ def test_install_failures():
             failed = sorted(k for k, v in result["checks"].items() if not v["ok"])
             assert code == dv.EXIT_VERIFY and failed == [check], (check, failed, result.get("error"))
             assert "excluded.unchanged_at_end" in result["checks"], "the run went on to the end"
+            # The installation result says so too (#1152): failed, with that check failed.
+            made = pv.installation.read(json.loads((Path(result["artifacts"]) / "installation-result.json").read_text()))
+            assert made["status"] == "failed" and [c["name"] for c in made["checks"] if not c["ok"]] == [check], made
             ended(w, result)
     for attribute, value, check in (("debian_hostname", "debian", "debian.boots_clean"),
                                     ("issue", "no fingerprint here\n", "installed.login_screen")):
