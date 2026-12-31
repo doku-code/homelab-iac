@@ -2839,7 +2839,8 @@ pbs-config-backup:
 # Proxmox VE automated installation (#1107)
 # ─────────────────────────────────────────────
 
-.PHONY: proxmox-install-live-discovery proxmox-install-validate-install proxmox-install-check proxmox-install-observe \
+.PHONY: proxmox-install-live-discovery proxmox-install-validate-install proxmox-install-validate-single-stick \
+	proxmox-install-check proxmox-install-observe \
 	proxmox-install-check-observation proxmox-install-check-input proxmox-install-plan proxmox-install-iso
 
 # Proxmox VE automated installation (#1107; docs/guides/proxmox-ve-automated-installation.md). Offline: the package
@@ -2909,6 +2910,18 @@ proxmox-install-validate-install:
 	@[[ "$$DISPOSABLE_OWNER" =~ $(DISPOSABLE_OWNER_RE) ]] || { echo "Set DISPOSABLE_OWNER to who the run is for (letters, digits, . _ @ -, at most 64)" >&2; exit 1; }
 	@$(COLLECTIONS_STEP) # the verified doku.infra release, reinstalled from its checked file
 	$(DOKU_SECRETS) run /pve-management /netbox -- $(VENV)/bin/python scripts/proxmox-install-validate.py install --owner "$$DISPOSABLE_OWNER"$(if $(filter yes,$(PROXMOX_ISO_DOWNLOAD)), --download)$(if $(filter yes,$(DISPOSABLE_KEEP_ON_FAILURE)), --keep-on-failure)
+
+# The single stick proven on a disposable VM of pve-lab (#1236 increment 1; scripts/proxmox-install-validate.py
+# single-stick): a `single-stick` slot (8 GiB), the stick images built here (the release, the CLI's stick with the run's
+# plan, two controls without an answer), each attached as a USB disk by one fixed QEMU `args` line, the controls (a) to
+# (d) on its console; the images on pve-lab's `local` one at a time, the `args` and the images removed at every end and
+# the leftovers read after the destroy. Needs docker or podman, the cached official ISO and live image
+# (PROXMOX_ISO_DOWNLOAD=yes fetches them). The stick images hold an answer: never published, removed at every end.
+proxmox-install-validate-single-stick:
+	@test "$(PROXMOX_VALIDATION_APPROVED)" = yes || (echo "A single-stick run on a disposable VM of pve-lab needs PROXMOX_VALIDATION_APPROVED=yes" >&2; exit 1)
+	@[[ "$$DISPOSABLE_OWNER" =~ $(DISPOSABLE_OWNER_RE) ]] || { echo "Set DISPOSABLE_OWNER to who the run is for (letters, digits, . _ @ -, at most 64)" >&2; exit 1; }
+	@$(COLLECTIONS_STEP) # the verified doku.infra release, reinstalled from its checked file
+	$(DOKU_SECRETS) run /pve-management /netbox -- $(VENV)/bin/python scripts/proxmox-install-validate.py single-stick --owner "$$DISPOSABLE_OWNER"$(if $(filter yes,$(PROXMOX_ISO_DOWNLOAD)), --download)$(if $(filter yes,$(DISPOSABLE_KEEP_ON_FAILURE)), --keep-on-failure)
 
 # ─────────────────────────────────────────────
 # Media services (TASK-036): one container per service, parked on pve-core (#1101), outside k3s (operator's choice): Jellyfin,
