@@ -309,6 +309,39 @@ def make_and_ci():
         assert words in guide, words
 
 
+# The operator procedures (#1191) are public: no private hardware identifier in them. A MAC only in the locally
+# administered or the documentation range (RFC 7042, 00:00:5E:00:53:xx), a UUID only of the zero prefix the synthetic
+# fixtures use, a serial-shaped value (a word after "serial" with a digit in it) only with the synthetic prefix.
+MAC = re.compile(r"(?<![0-9A-Fa-f:-])(?:[0-9A-Fa-f]{2}[:-]){5}[0-9A-Fa-f]{2}(?![0-9A-Fa-f:-])")
+UUID = re.compile(r"\b[0-9A-Fa-f]{8}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{12}\b")
+SERIAL_VALUE = re.compile(r"serial(?:\s+number)?s?\s*[:=]?\s*`?((?=[A-Za-z0-9-]*\d)[A-Za-z0-9][A-Za-z0-9-]{5,})", re.I)
+
+
+def identifiers(text):
+    """The private hardware identifiers a public page holds (empty: none)."""
+    found = [m for m in MAC.findall(text) if not m.lower().replace("-", ":").startswith(("02:", "00:00:5e:00:53:"))]
+    found += [u for u in UUID.findall(text) if not u.startswith("00000000-0000-")]
+    found += [v for v in SERIAL_VALUE.findall(text) if not v.upper().startswith("SYN")]
+    return found
+
+
+def operator_guides():
+    guides = sorted((ROOT / "docs/guides").glob("operator-*.md"))
+    assert {g.name for g in guides} >= {"operator-procedure-p340-amt.md", "operator-procedure-pve-rack.md",
+                                        "operator-media-preparation-mac.md"}, guides
+    for guide in guides:
+        found = identifiers(guide.read_text())
+        assert not found, f"{guide.relative_to(ROOT)}: a private hardware identifier ({found[0]!r}): keep it in NetBox"
+    # The check sees each shape, and lets the documentation values and the words through.
+    for bad in ("the card 3c:52:82:1a:2b:3c", "AC-DE-48-00-11-22", "UUID 4c4c4544-0042-3510-8051-b4c04f4d3332",
+                "serial number PC1A2B3C", "Serial: `S4EVNX0R123456`", "serials 2X1234567"):
+        assert identifiers(bad), bad
+    for fine in ("02:00:00:00:00:01", "00:00:5E:00:53:01", "00000000-0000-4000-8000-000000000001",
+                 "serial number SYN-SYS-0001", "the serial number the lead shows you", "Serial-over-LAN",
+                 "serial numbers and MAC addresses", "ports 623 and 16992"):
+        assert not identifiers(fine), fine
+
+
 def main():
     count = package_tests()
     settings()
@@ -316,6 +349,7 @@ def main():
     pbs_shares_the_recipe()
     wrapper()
     make_and_ci()
+    operator_guides()
     try:
         cli.check_settings({"iso": {}})
         raise AssertionError("accepted empty settings")
@@ -323,7 +357,8 @@ def main():
         pass
     print(f"PASS: Proxmox VE installer generator and discovery (#1107 steps 1-2, #1105): the package's {count} tests, "
           "the site's pins and profiles, the seam (no site value in the package), one assistant recipe with PBS, the "
-          "wrapper's paths, observation and refusals, the Make targets and the CI step")
+          "wrapper's paths, observation and refusals, the Make targets and the CI step, no hardware identifier in "
+          "the operator procedures")
 
 
 if __name__ == "__main__":
