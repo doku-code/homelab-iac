@@ -189,9 +189,9 @@ def refusals():
     problems, lines = quiet(tool.apply, api, generators, entries[:1])
     assert problems == 1 and "HTTP 401" in lines[-1]
     # A repository that cannot be read is named; the others are still planned.
-    del repositories["doku-automation/doku-plane-sdk"]
+    del repositories["doku-automation/doku-ansible-collection"]
     (todo, problems), lines = quiet(tool.plan, FakeForgejo(repositories, wikis, token=None), generators, entries)
-    assert problems == 1 and "doku-automation/doku-plane-sdk: " in "\n".join(lines) and "FORGEJO_TOKEN" in "\n".join(lines)
+    assert problems == 1 and "doku-automation/doku-ansible-collection: " in "\n".join(lines) and "FORGEJO_TOKEN" in "\n".join(lines)
     assert len(todo) == len(entries) - 1
     # Shapes: off and builtin.
     assert tool.change("off", None) == {"has_wiki": False} and tool.change("builtin", None) == {"has_wiki": True}
