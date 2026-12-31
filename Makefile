@@ -2839,12 +2839,26 @@ pbs-config-backup:
 # Proxmox VE automated installation (#1107)
 # ─────────────────────────────────────────────
 
-.PHONY: proxmox-install-check proxmox-install-check-input proxmox-install-plan proxmox-install-iso
+.PHONY: proxmox-install-check proxmox-install-observe proxmox-install-check-observation proxmox-install-check-input \
+	proxmox-install-plan proxmox-install-iso
 
 # Proxmox VE automated installation (#1107; docs/guides/proxmox-ve-automated-installation.md). Offline: the package
 # tools/doku_proxmox_bootstrap and the site's settings, wrapper and targets.
 proxmox-install-check:
 	$(VENV)/bin/python tests/proxmox-install.py
+
+# The hardware observation of a running system (the package's collector over root SSH: reads only, leaves nothing)
+# into .local/proxmox-install/<device>/observation.json, then its summary (disks, identities, signatures, cards).
+proxmox-install-observe:
+	@test -n "$(PROXMOX_DEVICE)" || { echo "Set PROXMOX_DEVICE=<the NetBox device name>" >&2; exit 1; }
+	@test -n "$(PROXMOX_HOST)" || { echo "Set PROXMOX_HOST=<the running system's address>" >&2; exit 1; }
+	$(VENV)/bin/python scripts/proxmox-install.py observe "$(PROXMOX_DEVICE)" --host "$(PROXMOX_HOST)"
+	$(VENV)/bin/python scripts/proxmox-install.py check-observation "$(PROXMOX_DEVICE)"
+
+# The device's observation checked and summarised (also one copied from a live system's stick).
+proxmox-install-check-observation:
+	@test -n "$(PROXMOX_DEVICE)" || { echo "Set PROXMOX_DEVICE=<the NetBox device name>" >&2; exit 1; }
+	$(VENV)/bin/python scripts/proxmox-install.py check-observation "$(PROXMOX_DEVICE)"
 
 # The device's deployment input (.local/proxmox-install/<device>/deployment-input.json) checked; reads no secret.
 proxmox-install-check-input:

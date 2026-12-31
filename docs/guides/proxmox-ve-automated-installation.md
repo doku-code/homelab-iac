@@ -13,12 +13,12 @@ related: [REF-proxmox-ve-9-3-automated-installation, REF-proxmox-backup-server-4
 
 # Proxmox VE automated installation
 
-Step 1 of #1107: from a validated deployment input to a
-host-specific installer ISO, offline. It covers the reusable package `tools/doku_proxmox_bootstrap/` (incubated here
+Steps 1 and 2 of #1107: the discovery collector and its observation (#1105), and from a validated deployment input
+to a host-specific installer ISO, offline. It covers the reusable package `tools/doku_proxmox_bootstrap/` (incubated here
 until it gets a repository of its own; no site value inside it), the site's settings
 `services/proxmox-install/settings.yaml` and the entry point `scripts/proxmox-install.py`.
-Not here yet: the resolve, secrets, discover and reconcile stages (doku-netbox-sdk #1137, doku-secrets-sdk #1136,
-the collector #1105), the target-side gate and the disposable-VM validation (#1107 step 3), the pve-rack profile and
+Not here yet: the resolve, secrets and reconcile stages and the input stage's derivation from NetBox (doku-netbox-sdk
+#1137, doku-secrets-sdk #1136), a prepared probe stick, the target-side gate and the disposable-VM validation (#1107 step 3), the pve-rack profile and
 its operator guide (#1108). Nothing in this tooling wipes or installs a physical machine: that needs the operator's
 confirmation on a decision work package.
 
@@ -28,6 +28,8 @@ Each stage is its own command, idempotent, and stops at the first refusal (exit 
 
 | Stage | Command | Reads | Writes (`.local/proxmox-install/<device>/`, mode 0700) |
 |---|---|---|---|
+| discover | `make proxmox-install-observe PROXMOX_DEVICE=<device> PROXMOX_HOST=<address>` | the machine (root SSH, read-only) | `observation.json` (0600) |
+| discover | `make proxmox-install-check-observation PROXMOX_DEVICE=<device>` | `observation.json` | nothing |
 | input | `make proxmox-install-check-input PROXMOX_DEVICE=<device>` | `deployment-input.json` | nothing |
 | plan | `scripts/secrets.py run <path> -- make proxmox-install-plan PROXMOX_DEVICE=<device>` | the input, the settings, the root password (environment) | `plan.json`, `plan.txt` |
 | iso | `scripts/secrets.py run <path> -- make proxmox-install-iso PROXMOX_DEVICE=<device> PROXMOX_PLAN_DIGEST=<digest>` | the same, `plan.json`, the authorized digest, the official ISO | `answer.toml`, `first-boot.sh`, `<device>-installer.iso`, `manifest.json` |
@@ -37,9 +39,38 @@ secrets stage creates the password there, #1136). The official ISO is cached onc
 `PROXMOX_ISO_DOWNLOAD=yes` fetches it when it is missing, and every use checks its SHA-256 against the settings.
 
 The deployment input (`doku.deployment-input/1`, schema in the package's `schemas/`) is what the input stage builds from
-NetBox and the discovery observation (stage E of the mandate's extension); until the NetBox side is released it is
-written by hand from them. It holds no secret: the password is a reference. Every disk the observation saw is in it,
+the NetBox package's `doku.netbox-host-intent/1` (doku-netbox-sdk #1137) and the discovery observation (stage E of the
+mandate's extension; a later step, not #1105); until then it is written by hand from them. It holds no secret: the password is a reference. Every disk the observation saw is in it,
 each a `target` or `excluded`, with its udev identities and its storage signatures (fingerprints, not contents).
+
+## Discovery
+
+The package's collector (`collector.py`, one file, standard library only) prints a `doku.hardware-observation/1`
+(schema in the package's `schemas/`): the system (`identity.system.version` included: some makers, Lenovo for one,
+put the model's name there; the NetBox package reads it, #1137), board, chassis and firmware identities, boot mode,
+Secure Boot and TPM, CPU, memory and its modules, every disk with its udev properties (the exact values an installer filter matches),
+size, bus, removability, negotiated PCIe link and storage signatures, every physical network card with its permanent
+MAC, link and udev names, the management devices (IPMI, Intel ME), and what could not be read (`anomalies`). It reads
+`/sys`, `/proc` and udev's database and runs three tools in read-only forms only: `dmidecode -t 17`, `ethtool -P`,
+`wipefs --no-act --json` (`--no-act` never erases); any other command is refused in the code and the tests check the
+file opens nothing for writing. Storage signatures leave as fingerprints (SHA-256 of type, offset, UUID and label): what
+the plan approves, without the labels or UUIDs.
+
+- On a running system: `make proxmox-install-observe` pipes the collector to `python3` over root SSH (nothing installed
+  or left on the host), checks the result and keeps it in the device's directory; when the file was piped, the
+  observation records the SHA-256 of the bytes sent.
+- On a machine not installed yet: boot a stock live system (for example Debian live) from a stick, copy `collector.py`
+  to it, run `sudo python3 collector.py > observation.json` and copy the file into the device's directory, then
+  `make proxmox-install-check-observation`. The collector writes nothing to the machine's disks; the redirection is the
+  operator's, onto the stick. Booting the stick changes the firmware's boot order on some machines.
+
+`check-observation` refuses an observation off its schema or with a disk whose signatures could not be read (its
+contents are unknown, so it is never planned for), and prints what the operator chooses the target from. An
+observation holds serials and MACs: it stays in `.local/`, never in Git or on a work package. The package's
+`observation` module turns it into the deployment input's parts (the identity, every disk as target or excluded, the
+cards); which disk is the target and which signatures may be destroyed stay the operator's choice and NetBox's intent.
+Reconciling an observation with NetBox (fill what is empty, report conflicts, never delete) is doku-netbox-sdk's
+(#1137).
 
 ## The plan and its digest
 
@@ -143,7 +174,9 @@ digest binds the identities), so it can be quoted on the work package as evidenc
 
 ## Tests
 
-`make proxmox-install-check` (offline, in CI): the package's own tests (synthetic inputs only: refusals, the answer
+`make proxmox-install-check` (offline, in CI): the package's own tests (synthetic inputs only: the collector on a
+synthetic `/sys`, `/proc` and udev tree with fake tools, the observation's refusals and its derivation into an input
+the generator accepts, the input's refusals, the answer
 file's exact structure, the digest's sensitivity, the iso stage on a fake container engine) and the site's
 (`tests/proxmox-install.py`: settings and pins, the seam, the recipe shared with the PBS installer, the wrapper, the Make
 targets).

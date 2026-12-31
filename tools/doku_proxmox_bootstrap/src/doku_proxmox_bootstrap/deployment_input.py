@@ -42,6 +42,9 @@ def _type_ok(value, expected):
         if name == "integer":
             if isinstance(value, int) and not isinstance(value, bool):
                 return True
+        elif name == "number":
+            if isinstance(value, (int, float)) and not isinstance(value, bool):
+                return True
         elif isinstance(value, TYPES[name]) and not (name != "boolean" and isinstance(value, bool)):
             return True
     return False
@@ -70,7 +73,7 @@ def structure(value, node, path="$"):
         return [f"{path}: must be of type {node['type']}"]
     if isinstance(value, str) and "pattern" in node and not re.search(ecma(node["pattern"]), value):
         errors.append(f"{path}: {shown} does not match {node['pattern']}")
-    if isinstance(value, int) and not isinstance(value, bool) and "minimum" in node and value < node["minimum"]:
+    if isinstance(value, (int, float)) and not isinstance(value, bool) and "minimum" in node and value < node["minimum"]:
         errors.append(f"{path}: below {node['minimum']}")
     if isinstance(value, dict):
         for key in node.get("required", []):

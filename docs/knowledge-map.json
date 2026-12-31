@@ -9866,6 +9866,7 @@
       "headings": [
         "Proxmox VE automated installation",
         "Stages",
+        "Discovery",
         "The plan and its digest",
         "What the installer checks, and what this tooling adds",
         "Profiles",

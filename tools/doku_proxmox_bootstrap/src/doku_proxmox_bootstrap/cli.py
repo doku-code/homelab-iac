@@ -1,10 +1,12 @@
 """Stages as separate commands, explicit paths, no site value:
 
+  python -m doku_proxmox_bootstrap check-observation --observation O
   python -m doku_proxmox_bootstrap check-input --settings S --input I
   python -m doku_proxmox_bootstrap plan        --settings S --input I --workdir W
   python -m doku_proxmox_bootstrap iso         --settings S --input I --workdir W --source-iso ISO --authorized-digest D
 
-check-input reads nothing secret. plan and iso need the root password in the environment variable the input's secret
+check-observation checks a doku.hardware-observation/1 (the collector's output) and prints what the operator chooses
+the target disk from. check-input reads nothing secret. plan and iso need the root password in the environment variable the input's secret
 reference names (`secrets.root_password.key`; the caller injects it from Phase) and never print it. plan writes
 plan.json and plan.txt; iso refuses unless D is the digest the operator authorized and it is the digest of plan.json
 and of the plan the same inputs give now (unaltered, not expired), then writes the ISO and manifest.json.
@@ -21,7 +23,7 @@ from pathlib import Path
 
 import yaml
 
-from . import Refused, answer, deployment_input, iso, plan
+from . import Refused, answer, deployment_input, iso, observation, plan
 
 FIRST_BOOT = Path(__file__).resolve().parent / "first-boot.sh"
 SHA256 = re.compile(r"[0-9a-f]{64}")
@@ -83,6 +85,35 @@ def private_dir(path):
     return path
 
 
+def summary(seen):
+    """What a person reads to choose the target and approve signatures: identities, sizes, signatures, cards."""
+    system = seen["identity"]["system"]
+    lines = [f"observation {seen['session']['id']} of {seen['session']['finished']} "
+             f"({observation.digest(seen)[:16]}…): {system['manufacturer'] or '?'} {system['product'] or '?'}",
+             f"  system serial {'read' if system['serial'] else 'NOT READ'}, UUID {'read' if system['uuid'] else 'NOT READ'};"
+             f" boot {seen['boot']['mode']}, secure boot {seen['boot']['secure_boot']}",
+             "disks (every one goes into the deployment input, as target or excluded):"]
+    for d in seen["storage"]:
+        identity = next((f"{k}={d['udev'][k]}" for k in observation.FILTER_KEYS if k in d["udev"]), "NO IDENTITY")
+        signed = ", ".join(f"{s['kind']} {s['fingerprint'][:12]}" for s in d["signatures"] or []) or "none"
+        lines.append(f"  {d['name_kernel']}: {d['kind']}, {d['size_bytes'] / 1e9:.1f} GB, {identity}"
+                     f"{', removable' if d['removable'] else ''}; signatures: {signed}")
+    lines.append("network cards:")
+    for c in seen["network"]:
+        speed = c["link"]["speed_mbps"]
+        lines.append(f"  {c['name_kernel']}: {c['mac_permanent'] or c['mac_current']}"
+                     f"{' (wireless)' if c['wireless'] else ''}, {'carrier' if c['link']['carrier'] else 'no carrier'}"
+                     + (f", {speed} Mb/s" if speed else ""))
+    codes = sorted({a["code"] for a in seen["anomalies"]})
+    lines.append(f"anomalies: {len(seen['anomalies'])}" + (f" ({', '.join(codes)})" if codes else ""))
+    return "\n".join(lines) + "\n"
+
+
+def command_check_observation(args):
+    seen = observation.check(deployment_input.load(args.observation))
+    print(summary(seen), end="")
+
+
 def command_check_input(args):
     _, document = checked(args)
     print(f"{args.input}: a valid {deployment_input.SCHEMA_ID} for {document['target']['name']} "
@@ -132,6 +163,7 @@ def command_iso(args, run=subprocess.run):
 def parser():
     p = argparse.ArgumentParser(prog="doku_proxmox_bootstrap", description=__doc__.split("\n\n")[0])
     sub = p.add_subparsers(dest="command", required=True)
+    sub.add_parser("check-observation").add_argument("--observation", required=True, type=Path)
     for name in ("check-input", "plan", "iso"):
         s = sub.add_parser(name)
         s.add_argument("--settings", required=True, type=Path)
@@ -148,7 +180,9 @@ def parser():
 def main(argv=None, run=subprocess.run):
     args = parser().parse_args(argv)
     try:
-        if args.command == "check-input":
+        if args.command == "check-observation":
+            command_check_observation(args)
+        elif args.command == "check-input":
             command_check_input(args)
         elif args.command == "plan":
             command_plan(args)

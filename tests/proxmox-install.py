@@ -25,7 +25,7 @@ import scratch  # noqa: E402
 
 scratch.install()
 
-from doku_proxmox_bootstrap import Refused, cli, iso  # noqa: E402
+from doku_proxmox_bootstrap import Refused, cli, collector, iso  # noqa: E402
 
 SETTINGS = ROOT / "services/proxmox-install/settings.yaml"
 REFERENCE = ROOT / "docs/reference/external/proxmox-ve-9-3-automated-installation.md"
@@ -143,7 +143,55 @@ def wrapper():
             raise AssertionError(f"{command} accepted another device's input")
         except SystemExit as stop:
             assert "is the input of 'syn-pve-01', not of 'syn-pve-09'" in str(stop.code), stop.code
+    observe(wrap, work)
     assert subprocess.run(["git", "check-ignore", "-q", ".local/proxmox-install/x/answer.toml"], cwd=ROOT).returncode == 0
+
+
+def observe(wrap, work):
+    """observe: the collector's bytes piped to python3 over root SSH (a fake here), the result checked and kept 0600 with
+    the digest of the bytes sent; a failed run, an unchecked result and a bad host are refused, nothing kept."""
+    import stat
+    sys.path.insert(0, str(PACKAGE / "tests"))
+    import test_collector
+    machine = Path(tempfile.mkdtemp(prefix="pi.m."))
+    test_collector.synthetic_machine(machine)
+    seen = collector.Collector(str(machine), test_collector.FakeTools()).collect(session="syn-session-0001")
+    seen["collector"]["sha256"] = None
+    sent = []
+
+    def ssh(argv, input, **kwargs):
+        sent.append((argv, input))
+        return subprocess.CompletedProcess(argv, 0, json.dumps(seen).encode(), b"")
+
+    out = io.StringIO()
+    with contextlib.redirect_stdout(out):
+        wrap.observe(work / "syn-pve-02", "192.0.2.20", run=ssh)
+    argv, script = sent[0]
+    assert argv[:5] == ["ssh", "-o", "BatchMode=yes", "-o", "ConnectTimeout=8"] and argv[5:] == ["root@192.0.2.20", "python3", "-"]
+    assert script == Path(collector.__file__).read_bytes()
+    kept = work / "syn-pve-02/observation.json"
+    assert stat.S_IMODE(kept.stat().st_mode) == 0o600
+    assert json.loads(kept.read_text())["collector"]["sha256"] == hashlib.sha256(script).hexdigest()
+    with contextlib.redirect_stdout(out):
+        assert wrap.main(["check-observation", "syn-pve-02"]) == 0
+    assert "nvme0n1: nvme" in out.getvalue()
+    broken = dict(seen, schema="doku.hardware-observation/0")
+    for run, words in ((lambda a, input, **k: subprocess.CompletedProcess(a, 255, b"", b"refused"), "exit 255"),
+                       (lambda a, input, **k: subprocess.CompletedProcess(a, 0, json.dumps(broken).encode(), b""),
+                        "observation refused")):
+        try:
+            wrap.observe(work / "syn-pve-03", "192.0.2.30", run=run)
+            raise AssertionError("accepted")
+        except (SystemExit, Refused) as stop:
+            assert words in str(stop), stop
+    assert not (work / "syn-pve-03").exists(), "nothing kept from a refused observation"
+    for argv in (["observe", "syn-pve-03"], ["observe", "syn-pve-03", "--host", "x;rm"], ["observe", "syn-pve-03", "--host", "-oProxy=x"]):
+        with contextlib.redirect_stderr(io.StringIO()):
+            try:
+                wrap.main(argv)
+                raise AssertionError(f"accepted {argv}")
+            except SystemExit as stop:
+                assert stop.code == 2, argv
 
 
 def make_and_ci():
@@ -156,10 +204,14 @@ def make_and_ci():
     assert "--download" in recipe("proxmox-install-iso") or "PROXMOX_ISO_DOWNLOAD" in recipe("proxmox-install-iso")
     assert '--authorized-digest "$(PROXMOX_PLAN_DIGEST)"' in recipe("proxmox-install-iso")
     assert 'test -n "$(PROXMOX_PLAN_DIGEST)"' in recipe("proxmox-install-iso"), "no ISO without the authorized digest"
+    body = recipe("proxmox-install-observe")
+    assert 'observe "$(PROXMOX_DEVICE)" --host "$(PROXMOX_HOST)"' in body and "check-observation" in body, body
+    assert 'check-observation "$(PROXMOX_DEVICE)"' in recipe("proxmox-install-check-observation")
     workflow = (ROOT / ".forgejo/workflows/validate.yml").read_text()
     assert "make proxmox-install-check" in workflow
     guide = (ROOT / "docs/guides/proxmox-ve-automated-installation.md").read_text()
-    for words in ("What the installer checks", "what this tooling adds", "disposal", "#1107 step 3"):
+    for words in ("What the installer checks", "what this tooling adds", "disposal", "#1107 step 3", "## Discovery",
+                  "--no-act", "stock live system"):
         assert words in guide, words
 
 
@@ -175,9 +227,9 @@ def main():
         raise AssertionError("accepted empty settings")
     except Refused:
         pass
-    print(f"PASS: Proxmox VE installer generator (#1107 step 1): the package's {count} tests, the site's pins and "
-          "profiles, the seam (no site value in the package), one assistant recipe with PBS, the wrapper's paths and "
-          "refusals, the Make targets and the CI step")
+    print(f"PASS: Proxmox VE installer generator and discovery (#1107 steps 1-2, #1105): the package's {count} tests, "
+          "the site's pins and profiles, the seam (no site value in the package), one assistant recipe with PBS, the "
+          "wrapper's paths, observation and refusals, the Make targets and the CI step")
 
 
 if __name__ == "__main__":

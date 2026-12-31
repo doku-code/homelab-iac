@@ -1,0 +1,753 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://doku-lab.invalid/schemas/doku.hardware-observation/1",
+  "title": "doku.hardware-observation/1",
+  "description": "What one read-only discovery saw on one machine: identity, firmware, CPU, memory, disks with their udev identities and storage signatures (fingerprints), network cards, management devices, and what could not be read. Private (serials, MACs): never in a public repository.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schema",
+    "collector",
+    "session",
+    "identity",
+    "boot",
+    "cpu",
+    "memory",
+    "storage",
+    "network",
+    "management",
+    "anomalies"
+  ],
+  "properties": {
+    "schema": {
+      "const": "doku.hardware-observation/1"
+    },
+    "collector": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "name",
+        "version",
+        "sha256"
+      ],
+      "properties": {
+        "name": {
+          "type": "string",
+          "pattern": "^[a-z0-9_.-]{1,64}$"
+        },
+        "version": {
+          "type": "string",
+          "pattern": "^[0-9]+\\.[0-9]+\\.[0-9]+$"
+        },
+        "sha256": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "pattern": "^[0-9a-f]{64}$"
+        }
+      }
+    },
+    "session": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "started",
+        "finished"
+      ],
+      "properties": {
+        "id": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9-]{8,64}$"
+        },
+        "started": {
+          "type": "string",
+          "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z$"
+        },
+        "finished": {
+          "type": "string",
+          "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z$"
+        }
+      }
+    },
+    "identity": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "system",
+        "baseboard",
+        "chassis",
+        "bios"
+      ],
+      "properties": {
+        "system": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "manufacturer",
+            "product",
+            "version",
+            "serial",
+            "uuid",
+            "sku",
+            "family"
+          ],
+          "properties": {
+            "manufacturer": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "product": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "version": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "serial": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "uuid": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "sku": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "family": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          }
+        },
+        "baseboard": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "manufacturer",
+            "product",
+            "serial",
+            "asset_tag"
+          ],
+          "properties": {
+            "manufacturer": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "product": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "serial": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "asset_tag": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          }
+        },
+        "chassis": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "type",
+            "serial",
+            "asset_tag"
+          ],
+          "properties": {
+            "type": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "serial": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "asset_tag": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          }
+        },
+        "bios": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "vendor",
+            "version",
+            "date"
+          ],
+          "properties": {
+            "vendor": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "version": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "date": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          }
+        }
+      }
+    },
+    "boot": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "mode",
+        "secure_boot",
+        "tpm"
+      ],
+      "properties": {
+        "mode": {
+          "enum": [
+            "uefi",
+            "bios"
+          ]
+        },
+        "secure_boot": {
+          "enum": [
+            "enabled",
+            "disabled",
+            "unknown"
+          ]
+        },
+        "tpm": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "present",
+            "version"
+          ],
+          "properties": {
+            "present": {
+              "type": "boolean"
+            },
+            "version": {
+              "type": [
+                "integer",
+                "null"
+              ],
+              "minimum": 0
+            }
+          }
+        }
+      }
+    },
+    "cpu": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "model",
+        "sockets",
+        "cores",
+        "threads",
+        "virtualization"
+      ],
+      "properties": {
+        "model": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "sockets": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "cores": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "minimum": 0
+        },
+        "threads": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "virtualization": {
+          "type": "boolean"
+        }
+      }
+    },
+    "memory": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "total_bytes",
+        "modules"
+      ],
+      "properties": {
+        "total_bytes": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "minimum": 0
+        },
+        "modules": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "locator",
+              "bank",
+              "size_bytes",
+              "type",
+              "speed_mts",
+              "manufacturer",
+              "part_number",
+              "serial"
+            ],
+            "properties": {
+              "locator": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "bank": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "size_bytes": {
+                "type": "integer",
+                "minimum": 1
+              },
+              "type": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "speed_mts": {
+                "type": [
+                  "integer",
+                  "null"
+                ],
+                "minimum": 0
+              },
+              "manufacturer": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "part_number": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "serial": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              }
+            }
+          }
+        }
+      }
+    },
+    "storage": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "name_kernel",
+          "kind",
+          "model",
+          "size_bytes",
+          "logical_block",
+          "physical_block",
+          "rotational",
+          "removable",
+          "udev",
+          "link",
+          "signatures",
+          "signatures_status"
+        ],
+        "properties": {
+          "name_kernel": {
+            "type": "string",
+            "pattern": "^[a-z0-9]{1,32}$"
+          },
+          "kind": {
+            "type": "string",
+            "pattern": "^[a-z0-9_]{1,16}$"
+          },
+          "model": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "size_bytes": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "logical_block": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "minimum": 0
+          },
+          "physical_block": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "minimum": 0
+          },
+          "rotational": {
+            "type": "boolean"
+          },
+          "removable": {
+            "type": "boolean"
+          },
+          "udev": {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "ID_SERIAL": {
+                "type": "string",
+                "pattern": "^[^\\u0000-\\u001f]{1,256}$"
+              },
+              "ID_SERIAL_SHORT": {
+                "type": "string",
+                "pattern": "^[^\\u0000-\\u001f]{1,256}$"
+              },
+              "ID_WWN": {
+                "type": "string",
+                "pattern": "^[^\\u0000-\\u001f]{1,256}$"
+              },
+              "ID_MODEL": {
+                "type": "string",
+                "pattern": "^[^\\u0000-\\u001f]{1,256}$"
+              },
+              "ID_PATH": {
+                "type": "string",
+                "pattern": "^[^\\u0000-\\u001f]{1,256}$"
+              },
+              "ID_BUS": {
+                "type": "string",
+                "pattern": "^[^\\u0000-\\u001f]{1,256}$"
+              }
+            }
+          },
+          "link": {
+            "type": [
+              "object",
+              "null"
+            ],
+            "additionalProperties": false,
+            "required": [
+              "speed_cap",
+              "speed_neg",
+              "width_cap",
+              "width_neg"
+            ],
+            "properties": {
+              "speed_cap": {
+                "type": [
+                  "number",
+                  "null"
+                ]
+              },
+              "speed_neg": {
+                "type": [
+                  "number",
+                  "null"
+                ]
+              },
+              "width_cap": {
+                "type": [
+                  "integer",
+                  "null"
+                ],
+                "minimum": 0
+              },
+              "width_neg": {
+                "type": [
+                  "integer",
+                  "null"
+                ],
+                "minimum": 0
+              }
+            }
+          },
+          "signatures": {
+            "type": [
+              "array",
+              "null"
+            ],
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "device",
+                "kind",
+                "fingerprint"
+              ],
+              "properties": {
+                "device": {
+                  "type": "string",
+                  "pattern": "^/dev/[A-Za-z0-9/_-]{1,64}$"
+                },
+                "kind": {
+                  "type": "string",
+                  "pattern": "^[a-z0-9_]{1,32}$"
+                },
+                "fingerprint": {
+                  "type": "string",
+                  "pattern": "^[0-9a-f]{32}$"
+                }
+              }
+            }
+          },
+          "signatures_status": {
+            "enum": [
+              "ok",
+              "failed"
+            ]
+          }
+        }
+      }
+    },
+    "network": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "name_kernel",
+          "mac_permanent",
+          "mac_current",
+          "driver",
+          "pci_slot",
+          "wireless",
+          "link",
+          "pci_link",
+          "udev"
+        ],
+        "properties": {
+          "name_kernel": {
+            "type": "string",
+            "pattern": "^[A-Za-z0-9._-]{1,15}$"
+          },
+          "mac_permanent": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "pattern": "^[0-9a-f]{2}(:[0-9a-f]{2}){5}$"
+          },
+          "mac_current": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "pattern": "^[0-9a-f]{2}(:[0-9a-f]{2}){5}$"
+          },
+          "driver": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "pci_slot": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "pattern": "^[0-9a-f]{4}:[0-9a-f]{2}:[0-9a-f]{2}\\.[0-9a-f]$"
+          },
+          "wireless": {
+            "type": "boolean"
+          },
+          "link": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "carrier",
+              "state",
+              "speed_mbps"
+            ],
+            "properties": {
+              "carrier": {
+                "type": "boolean"
+              },
+              "state": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "speed_mbps": {
+                "type": [
+                  "integer",
+                  "null"
+                ],
+                "minimum": 0
+              }
+            }
+          },
+          "pci_link": {
+            "type": [
+              "object",
+              "null"
+            ],
+            "additionalProperties": false,
+            "required": [
+              "speed_cap",
+              "speed_neg",
+              "width_cap",
+              "width_neg"
+            ],
+            "properties": {
+              "speed_cap": {
+                "type": [
+                  "number",
+                  "null"
+                ]
+              },
+              "speed_neg": {
+                "type": [
+                  "number",
+                  "null"
+                ]
+              },
+              "width_cap": {
+                "type": [
+                  "integer",
+                  "null"
+                ],
+                "minimum": 0
+              },
+              "width_neg": {
+                "type": [
+                  "integer",
+                  "null"
+                ],
+                "minimum": 0
+              }
+            }
+          },
+          "udev": {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "ID_NET_NAME_MAC": {
+                "type": "string",
+                "pattern": "^[^\\u0000-\\u001f]{1,256}$"
+              },
+              "ID_NET_NAME_PATH": {
+                "type": "string",
+                "pattern": "^[^\\u0000-\\u001f]{1,256}$"
+              },
+              "ID_NET_NAME_ONBOARD": {
+                "type": "string",
+                "pattern": "^[^\\u0000-\\u001f]{1,256}$"
+              },
+              "ID_NET_NAME": {
+                "type": "string",
+                "pattern": "^[^\\u0000-\\u001f]{1,256}$"
+              }
+            }
+          }
+        }
+      }
+    },
+    "management": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "ipmi",
+        "mei"
+      ],
+      "properties": {
+        "ipmi": {
+          "type": "boolean"
+        },
+        "mei": {
+          "type": "boolean"
+        }
+      }
+    },
+    "anomalies": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "code",
+          "path",
+          "message"
+        ],
+        "properties": {
+          "code": {
+            "type": "string",
+            "pattern": "^[a-z-]{1,32}$"
+          },
+          "path": {
+            "type": "string"
+          },
+          "message": {
+            "type": "string"
+          }
+        }
+      }
+    }
+  }
+}

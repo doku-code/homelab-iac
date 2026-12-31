@@ -5,6 +5,11 @@ until it gets a repository of its own; it imports no site code and names no site
 
 Stages, each a separate command (`python -m doku_proxmox_bootstrap <stage> --settings S --input I …`):
 
+- discovery: `collector.py` (one file, standard library only, read-only) prints a `doku.hardware-observation/1` of the
+  machine it runs on (schema in `src/doku_proxmox_bootstrap/schemas/`): run it over SSH (`python3 -` on standard input)
+  or from a stock live system. `check-observation --observation O` refuses an observation off its schema or with a disk
+  whose signatures could not be read, and prints what the target is chosen from; the `observation` module derives the
+  deployment input's identity, disks and cards from it.
 - `check-input`: the deployment input (`doku.deployment-input/1`, `src/doku_proxmox_bootstrap/schemas/`) is checked
   against the schema, then refused when its identities are ambiguous, its target is live, removable or carries
   signatures not approved for destruction, or NetBox and the observation disagree.
@@ -18,5 +23,5 @@ Stages, each a separate command (`python -m doku_proxmox_bootstrap <stage> --set
   `manifest.json` (no identity, hashed or not) is written.
 
 The caller supplies the settings (ISO and assistant pins, profiles, the plan's validity) and the root password in the
-environment variable the input's secret reference names. Tests: `python -m unittest discover -s tests` (synthetic data,
-a fake container engine).
+environment variable the input's secret reference names. Tests: `python -m unittest discover -s tests` (synthetic data: a
+synthetic `/sys` and udev tree, fake tools, a fake container engine).
