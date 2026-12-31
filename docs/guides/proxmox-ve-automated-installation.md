@@ -252,14 +252,19 @@ in about an hour, with docker or podman for the assistant:
 3. Two negative installers from the validated answer (`validation.negative_answer`, marked as such on its first line,
    with a plan whose digest no operator could authorize; built by the package's `iso.build`, which the `iso` stage would
    refuse): a disk serial no disk has, another card's MAC. Each is booted from its CD-ROM alone (`order=sata0`: when it
-   does not boot, nothing does, so Debian cannot stand in for it); the VM must stay on for 15 minutes, and scsi0, the
-   target's first 64 MiB and scsi2 must be unchanged afterwards (beyond those 64 MiB the target is not compared). A
-   picture of its screen is taken (a screen not taken fails the run) and named in `report.md`: that it shows the
-   installer's own error for its case is read by a person, so assumptions 1 and 2 read "to be confirmed on the
-   screenshots". Each installer leaves `local` right after its run.
+   does not boot, nothing does, so Debian cannot stand in for it). The CD-ROM and the boot order are two `qm set` calls,
+   and the VM starts only when its configuration reads back exactly the order asked for: in one call, qemu-server
+   appends the new CD drive to the order the VM had before and may write that over the `--boot` given with it (run 4
+   of #1107: `order=scsi0;sata0`, and the VM booted Debian). The VM must stay on for 15 minutes with the Debian address
+   silent on port 22 the whole time (`negative.<case>.debian_silent`), and scsi0, the target's first 64 MiB and scsi2
+   must be unchanged afterwards (beyond those 64 MiB the target is not compared). A picture of its screen is taken (a
+   screen not taken, or of one colour, fails its case) and named in `report.md`: that it shows the installer's own
+   error for its case is read by a person, so assumptions 1 and 2 read "to be confirmed on the screenshots". Each
+   installer leaves `local` right after its run.
 4. The installer: the VM must power off within 30 minutes, the target must be written, scsi0 and scsi2 left alone
-   (scsi0 is compared for the last time here: Debian boots next). The negative runs' 15 minutes prove something only
-   if the installation took less, which is checked.
+   (scsi0 is compared for the last time here: Debian boots next). The wait stops at once, with the reason, when the
+   Debian address answers on port 22: the installer opens no SSH, so the VM booted Debian. The negative runs' 15
+   minutes prove something only if the installation took less, which is checked.
 5. The installed system's first boot: the host key it shows on the network (`ssh-keyscan`), then the ACPI power button.
    Debian again from scsi0: it must boot as itself and be `running` (`degraded` fails), and it reads the installed system with that system off
    (`validation.READ_INSTALLED`: its host keys, the first-boot report, the login screen's file). Only if the two
