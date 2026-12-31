@@ -51,22 +51,28 @@ put the model's name there; the NetBox package reads it, #1137), board, chassis 
 Secure Boot and TPM, CPU, memory and its modules, every disk with its udev properties (the exact values an installer
 filter matches), size, bus, removability, negotiated PCIe link and storage signatures, every physical network card with
 its permanent MAC, link and udev names, the management devices (IPMI, Intel ME), and what could not be read
-(`anomalies`). It reads `/sys`, `/proc` and udev's database, reads the first and last MiB of a device on which `wipefs`
-found nothing (read-only: "nothing found" is believed only when the device can be read), and runs three tools, each in
-one exact form: `dmidecode -t 17`, `ethtool -P <card>`, `wipefs --no-act --json /dev/<device>` (`--no-act` never
-erases); any other command or argument is refused in the code. The tests run a whole collection under an audit hook that
-fails on any write-mode open, mutating `os` call or started program. Each tool has 60 seconds and the whole collection
-15 minutes; a tool that does not die when killed (a device in uninterruptible I/O) is abandoned, not waited for.
+(`anomalies`). It reads `/sys`, `/proc` and udev's database and runs four programs, each in one exact form:
+`dmidecode -t 17`, `ethtool -P <card>`, `wipefs --no-act --json /dev/<device>` (`--no-act` never erases), and its own
+interpreter with a constant reader (`python3 -I -B -c <reader> /dev/<device> <size>`) that opens every disk and
+partition read-only and reads its first and last MiB: what `wipefs` reported, or did not, is believed only when both ends
+read in full (the exact byte count). A constant that differs, or an argument too many, is refused in the code; a device
+or card name outside the names a program is given is noted and that device left unread. The tests run a whole
+collection under an audit hook that fails on any write-mode open, mutating `os` call or started program. Each program
+runs in a child process with 60 seconds; one that does not die when killed (a device in uninterruptible I/O) is
+abandoned, not waited for, and none starts after the collection's 15 minutes.
 
 What a failure reads as (rule: failure is not absence, nothing fabricated):
 
-- a value that could not be read is `null` (removable, carrier, IPMI, Intel ME, TPM, CPU sockets and threads, memory
-  modules when `dmidecode` failed), never `false` or empty; a disk whose `removable` is unknown is never a target;
+- a value that could not be read is `null` (removable, rotational, carrier, IPMI, Intel ME, TPM, CPU sockets, threads
+  and virtualization, memory modules when `dmidecode` failed), never `false` or empty; a disk whose `removable` is
+  unknown is never a target, and the plan says "removable unknown" for an excluded one;
 - a firmware placeholder (`Default string`, `0123456789`, an all-zero or all-F UUID in either byte order, the
   defaults some firmware ships) is never an identity: dropped and noted in the collector, and dropped again when the
   deployment input's identity is made. The list is a copy of doku-netbox's (`hardware.py`), kept equal by hand;
-- a disk seen but not described (size unreadable or 0), a partition list or block device list that cannot be read, a
-  disk whose signatures could not be read: the observation is kept and says so, and no deployment input is made from it;
+- a disk seen but not described (size unreadable or 0, a name outside printable ASCII), a partition list or block
+  device list that cannot be read, a disk whose signatures or ends could not be read: the observation is kept and says
+  so, and no deployment input is made from it. A removable device of size 0 (a card reader without a card, a BMC's
+  virtual media) is `no-medium`: noted, and planning goes on;
 - a disk behind USB is `usb` even when its bridge reports ATA (the sysfs path runs through a USB controller); an SD card
   in a built-in reader is removable;
 - a card's permanent MAC comes from `ethtool`, or from the kernel when it marks the current address as the card's own;
@@ -88,8 +94,9 @@ on every disk; with the disk's identity in the seed, an approval for one disk ne
   `make proxmox-install-check-observation`. The collector writes nothing to the machine's disks; the redirection is the
   operator's, onto the stick. Booting the stick changes the firmware's boot order on some machines.
 
-`check-observation` prints what the operator chooses the target from (unknowns and unread signatures in capitals, free
-text without control characters) and exits 1 when no deployment input may be made from the observation. An observation
+`check-observation` prints what the operator chooses the target from (unknowns and unread signatures in capitals; every
+value from the machine cleaned of control, format and line-separator characters before it is formatted, here, in its
+refusals and in `observe`) and exits 1 when no deployment input may be made from the observation. An observation
 holds serials and MACs: it stays in `.local/`, never in Git or on a work package. The committed
 `tests/fixtures/hardware-observation.json` of the package is the collector's output for a synthetic machine, checked to
 stay current: doku-netbox copies it as its contract fixture (#1137). The package's `observation` module turns an

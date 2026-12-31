@@ -9,10 +9,12 @@ partition, or the SSH channel back to the controller).
   python3 -I -B collector.py
 
 What it reads: /sys (DMI, block devices, network devices, PCIe links, firmware), /proc (CPU, memory), udev's database
-under /run/udev/data (the exact properties an installer filter matches), the first and last MiB of a device on which no
-signature was found (read-only, to tell "nothing there" from "could not read"), and three tools, each in one exact
+under /run/udev/data (the exact properties an installer filter matches), and runs four programs, each in one exact
 read-only form: `dmidecode -t 17` (memory modules), `ethtool -P <card>` (permanent MAC), `wipefs --no-act --json
-<device>` (storage signatures; --no-act never erases). Any other program or form is refused by run().
+<device>` (storage signatures; --no-act never erases), and this interpreter with the constant READER below, which reads
+the first and last MiB of every disk and partition (opened read-only; to tell "nothing there" from "could not read").
+Each runs in a child process, killed after TOOL_TIMEOUT and abandoned if it does not die; none starts after the
+DEADLINE. Any other program or form is refused by run().
 
 A failure is never reported as an absence: what could not be read is null or listed in `anomalies`, a disk that could
 not be described is an anomaly that stops planning, a placeholder the firmware ships is never an identity.
@@ -31,16 +33,44 @@ import time
 import uuid
 
 SCHEMA = "doku.hardware-observation/1"
-VERSION = "0.2.0"
-# The exact forms run() may start, argument by argument: nothing that writes, nothing more.
+VERSION = "0.3.0"
+TOOL_TIMEOUT = 60  # seconds per child process
+DEADLINE = 900  # seconds for the whole collection: afterwards no child starts, what is left is recorded as unread
+PROBE = 1 << 20  # bytes READER reads at each end of every disk and partition
+# The device reader, run as `<this interpreter> -I -B -c READER /dev/<device> <size in bytes>`: it opens the device
+# read-only, reads min(PROBE, size) bytes at its start and at its end, and prints how many it got. A read error exits
+# non-zero; a short read prints fewer than expected. In a child process so that a device stuck in I/O costs
+# TOOL_TIMEOUT, not the collection (a thread stuck in the kernel would keep the output open).
+READER = """import sys
+device, size = sys.argv[1], int(sys.argv[2])
+want, got = min(%d, size), 0
+with open(device, "rb", buffering=0) as handle:
+    for offset in (0, size - want):
+        handle.seek(offset)
+        part = 0
+        while part < want:
+            block = handle.read(want - part)
+            if not block:
+                break
+            part += len(block)
+        got += part
+print(got)
+""" % PROBE
+DEVICE = re.compile(r"/dev/[A-Za-z0-9_-]{1,64}")
+CARD = re.compile(r"[A-Za-z0-9][A-Za-z0-9._@-]{0,14}")  # never a leading dash: not an option
+COUNT = re.compile(r"[1-9][0-9]{0,19}")
+# Kernel names the observation can carry (printable ASCII, no space: cciss!c0d0 and _lan included); outside them a disk
+# is not described (planning stops) and a card is left out, each noted.
+DISK_NAME = re.compile(r"[!-~]{1,64}")
+CARD_NAME = re.compile(r"[!-~]{1,15}")
+# The exact forms run() may start, argument by argument: a string must be equal, a pattern must match whole. Nothing
+# that writes, nothing more. A device or card name outside its pattern is not passed: that device stays unread.
 SHAPES = {
     "dmidecode": ("dmidecode", "-t", "17"),
-    "ethtool": ("ethtool", "-P", r"[A-Za-z0-9][A-Za-z0-9._@-]{0,14}"),  # never a leading dash: not an option
-    "wipefs": ("wipefs", "--no-act", "--json", r"/dev/[A-Za-z0-9_-]{1,64}"),
+    "ethtool": ("ethtool", "-P", CARD),
+    "wipefs": ("wipefs", "--no-act", "--json", DEVICE),
+    "read": (sys.executable, "-I", "-B", "-c", READER, DEVICE, COUNT),
 }
-TOOL_TIMEOUT = 60  # seconds per tool run
-DEADLINE = 900  # seconds for the whole collection: afterwards no tool starts, what is left is recorded as unread
-PROBE = 1 << 20  # bytes read at each end of a device where wipefs found nothing
 
 # What firmware reports when the maker did not fill a field in: never an identity. A copy of doku-netbox's
 # doku_netbox/hardware.py PLACEHOLDER and DEFAULT_UUIDS (doku-netbox-sdk, wp/1137-host-lifecycle, faac703): this file
@@ -147,16 +177,25 @@ class Collector:
         return child.returncode, out.decode("utf-8", "replace")
 
     def run(self, argv):
-        """A tool's output, or None. Only the exact SHAPES, argument by argument."""
-        shape = SHAPES.get(argv[0] if argv else None)
-        if shape is None or len(argv) != len(shape) or not all(re.fullmatch(p, a) for p, a in zip(shape, argv)):
-            raise PermissionError(f"not a read-only command of this collector: {argv}")
+        """A child's output, or None. Only the exact SHAPES, argument by argument: a constant that differs, a missing
+        or an extra argument is a fault of this file (PermissionError); a device or card name outside its pattern is
+        the machine's, noted, and not run."""
+        name = "read" if argv and sys.executable and argv[0] == sys.executable else (argv[0] if argv else None)
+        shape = SHAPES.get(name)
+        if shape is None or not shape[0] or len(argv) != len(shape) or \
+                any(isinstance(p, str) and a != p for p, a in zip(shape, argv)):
+            raise PermissionError(f"not a read-only command of this collector: {argv[:4]}")
+        shown = f"read {argv[5]}" if name == "read" else " ".join(argv)
+        odd = [a for p, a in zip(shape, argv) if not isinstance(p, str) and not p.fullmatch(a)]
+        if odd:
+            self.note("unusual-name", name, f"{shown} not run: {odd[0]!r} is outside the names passed to a program")
+            return None
         if self.clock() > self.ends:
-            self.note("deadline", argv[0], f"{' '.join(argv)} not run: the collection's {DEADLINE} s are over")
+            self.note("deadline", name, f"{shown} not run: the collection's {DEADLINE} s are over")
             return None
         code, out = self.runner(list(argv))
         if code != 0:
-            self.note("tool-failed", argv[0], f"{' '.join(argv)} exited {code}")
+            self.note("tool-failed", name, f"{shown} exited {code}")
             return None
         return out
 
@@ -206,9 +245,10 @@ class Collector:
         models = re.findall(r"^model name\s*: (.+)$", info, re.M)
         sockets = len(set(re.findall(r"^physical id\s*: (\d+)$", info, re.M))) or (1 if models else None)
         cores = set(re.findall(r"^physical id\s*: (\d+)$.*?^core id\s*: (\d+)$", info, re.M | re.S))
-        flags = set((re.search(r"^flags\s*: (.+)$", info, re.M) or [None, ""])[1].split())
+        line = re.search(r"^flags\s*: (.+)$", info, re.M)
+        flags = set(line.group(1).split()) if line else None
         return {"model": models[0].strip() if models else None, "sockets": sockets, "cores": len(cores) or None,
-                "threads": len(models) or None, "virtualization": bool(flags & {"vmx", "svm"})}
+                "threads": len(models) or None, "virtualization": bool(flags & {"vmx", "svm"}) if flags is not None else None}
 
     def memory(self):
         total = re.search(r"MemTotal:\s+(\d+) kB", self.read("proc/meminfo") or "")
@@ -257,18 +297,21 @@ class Collector:
             link[key] = (float(number.group(1)) if key.startswith("speed") else int(number.group(1))) if number else None
         return link
 
-    def readable(self, device, sectors):
-        """The first and last MiB of a device can be read: where wipefs reported nothing, "nothing" is then believed.
-        Opened read-only; an error means the contents are unknown."""
-        try:
-            with open(self.path("dev", device), "rb") as handle:
-                handle.read(PROBE)
-                handle.seek(max(0, sectors * 512 - PROBE))
-                handle.read(PROBE)
-            return True
-        except OSError as error:
-            self.note("read-error", f"/dev/{device}", f"no signature reported and the device cannot be read: {error.strerror}")
+    def readable(self, device, size_bytes):
+        """Both ends of the device read in full by READER in a child process: what wipefs reported (or did not) is
+        then believed. A failure, a short read or an unknown size means the contents are unknown."""
+        if not size_bytes:
+            self.note("read-error", f"/dev/{device}", "its size is unknown: it cannot be read, its contents are unknown")
             return False
+        expected = 2 * min(PROBE, size_bytes)
+        out = self.run([sys.executable, "-I", "-B", "-c", READER, f"/dev/{device}", str(size_bytes)])
+        got = (out or "").strip()
+        if got != str(expected):
+            self.note("read-error", f"/dev/{device}", "the device could not be read in full ("
+                      + (f"{got[:20]} of {expected} bytes" if out is not None else "the reader failed or did not run")
+                      + "): its contents are unknown")
+            return False
+        return True
 
     def signatures(self, device, disk_id, number, sectors):
         """Fingerprints of what wipefs finds on a disk (number 0) or its partition; None when that is unknown."""
@@ -282,7 +325,7 @@ class Collector:
         except (ValueError, AttributeError, RecursionError):
             self.note("unreadable", f"/dev/{device}", "wipefs printed no signature list")
             return None
-        if not found and not self.readable(device, sectors):
+        if not self.readable(device, sectors * 512):
             return None
         result = []
         for s in found:
@@ -304,9 +347,17 @@ class Collector:
             base = f"sys/block/{name}"
             if SKIPPED_BLOCK.match(name) or self.read(base, "hidden") == "1":
                 continue  # not a disk of this machine, or a multipath path node without /dev entry
+            if not DISK_NAME.fullmatch(name):
+                self.note("disk-skipped", f"/sys/block/{name!r}"[:120], "a name outside printable ASCII: not described")
+                continue
             dev = self.read(base, "dev") or ""
             props = self.udev("b", dev)
             sectors = self.read(base, "size")
+            flag = self.read(base, "removable")
+            if sectors == "0" and flag == "1":
+                # A card reader without a card, a BMC's virtual media: removable and empty, not a disk now.
+                self.note("no-medium", f"/{base}", "removable with no medium: not described, does not stop planning")
+                continue
             if not sectors or not sectors.isdigit() or int(sectors) == 0:
                 self.note("disk-skipped", f"/{base}", "size unreadable or 0: this disk is not described, so nothing "
                                                       "is planned on this machine until it is")
@@ -322,7 +373,6 @@ class Collector:
             if props.get("ID_BUS") == "usb" or props.get("ID_USB_DRIVER") or \
                     re.search(r"/usb[0-9]+/", os.path.realpath(self.path(base))):
                 kind = "usb"
-            flag = self.read(base, "removable")
             removable = flag == "1" if flag in ("0", "1") else None
             if removable is None:
                 self.note("unreadable", f"/{base}/removable", "whether the disk is removable is unknown")
@@ -357,7 +407,7 @@ class Collector:
                 "size_bytes": sectors * 512,
                 "logical_block": int(self.read(base, "queue/logical_block_size") or 0) or None,
                 "physical_block": int(self.read(base, "queue/physical_block_size") or 0) or None,
-                "rotational": self.read(base, "queue/rotational") == "1",
+                "rotational": {"1": True, "0": False}.get(self.read(base, "queue/rotational")),
                 "removable": removable,
                 "udev": {k: props[k] for k in ("ID_SERIAL", "ID_SERIAL_SHORT", "ID_WWN", "ID_MODEL", "ID_PATH", "ID_BUS")
                          if props.get(k)},
@@ -396,6 +446,9 @@ class Collector:
             base = f"sys/class/net/{name}"
             if not os.path.exists(self.path(base, "device")):
                 continue  # no device behind it: loopback, bridges, bonds, taps, tunnels
+            if not CARD_NAME.fullmatch(name):
+                self.note("unusual-name", f"/sys/class/net/{name!r}"[:120], "a card name outside printable ASCII: left out")
+                continue
             ifindex = self.read(base, "ifindex") or ""
             props = self.udev("n", ifindex)
             permanent, current = self.mac_of(base, name)

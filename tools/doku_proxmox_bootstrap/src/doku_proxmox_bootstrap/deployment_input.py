@@ -183,7 +183,9 @@ def meaning(document, profile):
                               "(imported or renamed in place of the new one); detach the disk or approve its destruction "
                               "as a target")
             continue
-        if disk["removable"] is not False or disk["kind"] == "usb":
+        if disk["removable"] is None:
+            errors.append(f"{where}: whether it is removable is unknown: never an installation target")
+        elif disk["removable"] or disk["kind"] == "usb":
             errors.append(f"{where}: a removable disk is never an installation target")
         unapproved = [s for s in disk["signatures"] if s["fingerprint"] not in disk["approved_for_destruction"]]
         if unapproved:

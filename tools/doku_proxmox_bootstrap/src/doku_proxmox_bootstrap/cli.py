@@ -87,35 +87,37 @@ def private_dir(path):
 
 def summary(seen):
     """What a person reads to choose the target and approve signatures: identities, sizes, signatures, cards."""
+    # Every value below came from the observed machine: each is cleaned before it is formatted (observation.printable),
+    # so none moves the cursor or forges a line ("usable for planning: yes" included).
+    p = observation.printable
     system = seen["identity"]["system"]
-    lines = [f"observation {seen['session']['id']} of {seen['session']['finished']} "
-             f"({observation.digest(seen)[:16]}…): {system['manufacturer'] or '?'} {system['product'] or '?'}",
+    lines = [f"observation {p(seen['session']['id'])} of {p(seen['session']['finished'])} "
+             f"({observation.digest(seen)[:16]}…): {p(system['manufacturer'] or '?')} {p(system['product'] or '?')}",
              f"  system serial {'read' if system['serial'] else 'NOT READ'}, UUID {'read' if system['uuid'] else 'NOT READ'};"
-             f" boot {seen['boot']['mode']}, secure boot {seen['boot']['secure_boot']}",
+             f" boot {p(seen['boot']['mode'])}, secure boot {p(seen['boot']['secure_boot'])}",
              "disks (every one goes into the deployment input, as target or excluded):"]
     for d in seen["storage"]:
-        identity = next((f"{k}={d['udev'][k]}" for k in observation.FILTER_KEYS if k in d["udev"]), "NO IDENTITY")
+        identity = next((f"{k}={p(d['udev'][k])}" for k in observation.FILTER_KEYS if k in d["udev"]), "NO IDENTITY")
         if d["signatures"] is None:
             signed = "NOT READ (contents unknown)"
         else:
-            signed = ", ".join(f"{s['kind']} {s['fingerprint'][:12]}" for s in d["signatures"]) or "none recognised"
+            signed = ", ".join(f"{p(s['kind'])} {p(s['fingerprint'][:12])}" for s in d["signatures"]) or "none recognised"
         removable = {True: ", removable", None: ", removable UNKNOWN"}.get(d["removable"], "")
-        lines.append(f"  {d['name_kernel']}: {d['kind']}, {d['size_bytes'] / 1e9:.1f} GB, {identity}"
+        lines.append(f"  {p(d['name_kernel'])}: {p(d['kind'])}, {d['size_bytes'] / 1e9:.1f} GB, {identity}"
                      f"{removable}; signatures: {signed}")
     lines.append("network cards:")
     for c in seen["network"]:
         speed, carrier = c["link"]["speed_mbps"], c["link"]["carrier"]
-        mac = (f"permanent MAC {c['mac_permanent']}" if c["mac_permanent"] else
-               f"current MAC {c['mac_current']} (permanent UNKNOWN)")
-        lines.append(f"  {c['name_kernel']}: {mac}{' (wireless)' if c['wireless'] else ''}, "
+        mac = (f"permanent MAC {p(c['mac_permanent'])}" if c["mac_permanent"] else
+               f"current MAC {p(c['mac_current'])} (permanent UNKNOWN)")
+        lines.append(f"  {p(c['name_kernel'])}: {mac}{' (wireless)' if c['wireless'] else ''}, "
                      f"{ {True: 'carrier', False: 'no carrier', None: 'carrier unknown'}[carrier]}"
-                     + (f", {speed} Mb/s" if speed else ""))
-    codes = sorted({a["code"] for a in seen["anomalies"]})
+                     + (f", {p(speed)} Mb/s" if speed else ""))
+    codes = sorted({p(a["code"]) for a in seen["anomalies"]})
     lines.append(f"anomalies: {len(seen['anomalies'])}" + (f" ({', '.join(codes)})" if codes else ""))
-    found = observation.problems(seen)
+    found = observation.problems(seen)  # cleaned per value there
     lines.append("usable for planning: " + ("yes" if not found else "NO:\n  " + "\n  ".join(found)))
-    # Free text came from the machine (firmware strings, models, anomaly messages): no terminal control reaches a screen.
-    return re.sub(r"[\x00-\x08\x0b-\x1f\x7f-\x9f]", "?", "\n".join(lines)) + "\n"
+    return "\n".join(lines) + "\n"
 
 
 def command_check_observation(args):

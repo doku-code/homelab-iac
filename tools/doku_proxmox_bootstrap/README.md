@@ -7,8 +7,10 @@ Stages, each a separate command (`python -m doku_proxmox_bootstrap <stage> --set
 
 - discovery: `collector.py` (one file, standard library only, read-only) prints a `doku.hardware-observation/1` of the
   machine it runs on (schema in `src/doku_proxmox_bootstrap/schemas/`): run it over SSH (`python3 -I -B -` on standard
-  input) or from a stock live system. What could not be read is `null` or an anomaly, never `false` or absent; firmware
-  placeholders are never an identity. `check-observation --observation O` prints what the target is chosen from and
+  input) or from a stock live system. Every disk and partition is read at both ends by a constant reader in a child
+  process (bounded like the three tools); what could not be read is `null` or an anomaly, never `false` or absent;
+  firmware placeholders are never an identity; `observation.printable` cleans every value from the machine before it is
+  shown. `check-observation --observation O` prints what the target is chosen from and
   exits 1 when the observation cannot be planned on (a disk not described or not read, no disk at all);
   `observation.check` accepts any well-formed observation, `observation.usable` only a plannable one, and the
   `observation` module derives the deployment input's identity, disks and cards from it. `tests/fixtures/

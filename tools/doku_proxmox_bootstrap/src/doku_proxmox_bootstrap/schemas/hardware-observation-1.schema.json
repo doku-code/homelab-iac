@@ -320,7 +320,10 @@
           "minimum": 0
         },
         "virtualization": {
-          "type": "boolean"
+          "type": [
+            "boolean",
+            "null"
+          ]
         }
       }
     },
@@ -435,7 +438,7 @@
         "properties": {
           "name_kernel": {
             "type": "string",
-            "pattern": "^[a-z0-9]{1,32}$"
+            "pattern": "^[!-~]{1,64}$"
           },
           "kind": {
             "type": "string",
@@ -466,7 +469,10 @@
             "minimum": 0
           },
           "rotational": {
-            "type": "boolean"
+            "type": [
+              "boolean",
+              "null"
+            ]
           },
           "removable": {
             "type": [
@@ -602,7 +608,7 @@
         "properties": {
           "name_kernel": {
             "type": "string",
-            "pattern": "^[A-Za-z0-9._-]{1,15}$"
+            "pattern": "^[!-~]{1,15}$"
           },
           "mac_permanent": {
             "type": [

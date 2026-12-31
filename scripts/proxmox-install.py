@@ -54,7 +54,6 @@ SSH = ["ssh", "-o", "BatchMode=yes", "-o", "StrictHostKeyChecking=yes", "-o", "F
 REMOTE = ["python3", "-I", "-B", "-"]
 OBSERVE_TIMEOUT = discovery.DEADLINE + 120  # the collector's own deadline, and the connection's time around it
 MAX_OUTPUT = 16 << 20  # bytes of observation; the kernel stops ssh beyond it (RLIMIT_FSIZE on its output file)
-CONTROL = re.compile(r"[\x00-\x08\x0b-\x1f\x7f-\x9f]")
 
 
 def bounded_run(argv, input, timeout):
@@ -75,8 +74,8 @@ def bounded_run(argv, input, timeout):
 
 
 def tail(text, length):
-    """The end of a short identifier, enough to compare with a label and no more."""
-    return f"…{text[-length:]}" if text else "NOT READ"
+    """The end of a short identifier, enough to compare with a label and no more; cleaned (it came from the host)."""
+    return f"…{observed.printable(text[-length:])}" if text else "NOT READ"
 
 
 def observe(workdir, host, device, run=bounded_run):
@@ -91,7 +90,7 @@ def observe(workdir, host, device, run=bounded_run):
                          "nothing kept") from None
     if result.returncode != 0:
         raise SystemExit(f"proxmox-install: the collector failed on {host} (exit {result.returncode}): "
-                         f"{CONTROL.sub('?', result.stderr.decode(errors='replace').strip()[-300:])}")
+                         f"{observed.printable(result.stderr.decode(errors='replace').strip()[-300:])}")
     if len(result.stdout) > MAX_OUTPUT:
         raise SystemExit(f"proxmox-install: {host} sent more than {MAX_OUTPUT} bytes: nothing kept")
     try:
@@ -101,7 +100,9 @@ def observe(workdir, host, device, run=bounded_run):
         seen["collector"]["sha256"] = hashlib.sha256(script).hexdigest()  # what was sent, whatever the host says
         observed.check(seen)
     except (ValueError, AttributeError, TypeError, RecursionError, observed.Refused) as error:
-        raise SystemExit(f"proxmox-install: nothing kept from {host}: {CONTROL.sub('?', str(error))[:2000]}") from None
+        # A refusal's lines are built from cleaned values; any other error is cleaned whole (one line).
+        shown = str(error) if isinstance(error, observed.Refused) else observed.printable(error)
+        raise SystemExit(f"proxmox-install: nothing kept from {host}: {shown[:2000]}") from None
     system = seen["identity"]["system"]
     kept = workdir / "observation.json"
     if kept.exists():

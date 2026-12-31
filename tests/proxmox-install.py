@@ -211,6 +211,20 @@ def observe(wrap, work):
     assert (work / "syn-pve-04/observation.json").exists() and "usable for planning: NO" in out.getvalue()
     with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
         assert wrap.main(["check-observation", "syn-pve-04"]) == 1
+    # Round 2, N3: the identity ends and remote stderr are cleaned before they are printed.
+    hostile = json.loads(json.dumps(seen))
+    hostile["identity"]["system"]["serial"] = "SYN-SYS-05\x1b[2J"
+    hostile["identity"]["system"]["uuid"] = None
+    out = io.StringIO()
+    with contextlib.redirect_stdout(out):
+        wrap.observe(work / "syn-pve-05", "192.0.2.50", "syn-pve-05", run=answering(hostile))
+    assert "system serial …?[2J, UUID NOT READ: not proven" in out.getvalue() and "\x1b" not in out.getvalue(), out.getvalue()
+    try:
+        wrap.observe(work / "syn-pve-06", "192.0.2.60", "syn-pve-06",
+                     run=lambda a, input, timeout: subprocess.CompletedProcess(a, 1, b"", b"bad\x1b[2J\nforged line"))
+        raise AssertionError("accepted")
+    except SystemExit as stop:
+        assert "bad?[2J?forged line" in str(stop.code) and "\x1b" not in str(stop.code), stop.code
     broken = dict(seen, schema="doku.hardware-observation/0")
 
     def late(argv, input, timeout):

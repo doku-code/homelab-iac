@@ -155,7 +155,7 @@ def text(document, plan, settings, profile):
     for d in excluded:
         prop, value = pin(d)
         lines.append(f"  {d['kind']} {d['model']}, {d['size_bytes']} bytes, {prop}={value}"
-                     + (", removable" if d["removable"] else ""))
+                     + {True: ", removable", None: ", removable unknown"}.get(d["removable"], ""))
     if not excluded:
         lines.append("  none")
     lines.append("Existing storage signatures")

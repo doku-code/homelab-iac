@@ -18,7 +18,7 @@ sys.path.insert(0, str(HERE.parent / "src"))
 
 import yaml  # noqa: E402
 
-from doku_proxmox_bootstrap import Refused, collector, deployment_input, observation  # noqa: E402
+from doku_proxmox_bootstrap import Refused, cli, collector, deployment_input, observation  # noqa: E402
 
 SETTINGS = yaml.safe_load((HERE / "fixtures/settings.yaml").read_text())
 INPUT = json.loads((HERE / "fixtures/deployment-input.json").read_text())
@@ -148,11 +148,20 @@ def fixture_observation():
 
 
 class FakeTools:
-    def __init__(self, failing=()):
-        self.calls, self.failing = [], set(failing)
+    """The four programs, answered from the synthetic machine. unreadable: devices whose read fails; short: devices that
+    read one byte short."""
+    def __init__(self, failing=(), unreadable=(), short=()):
+        self.calls, self.failing, self.unreadable, self.short = [], set(failing), set(unreadable), set(short)
 
     def __call__(self, argv):
         self.calls.append(argv)
+        if argv[0] == sys.executable:
+            assert argv[1:5] == ["-I", "-B", "-c", collector.READER], argv[:4]
+            device, size = argv[5], int(argv[6])
+            if device in self.unreadable:
+                return 1, ""
+            expected = 2 * min(collector.PROBE, size)
+            return 0, f"{expected - 1 if device in self.short else expected}\n"
         if argv[0] in self.failing or argv[-1] in self.failing:
             return 1, ""
         if argv[0] == "dmidecode":
@@ -218,7 +227,8 @@ class Collect(unittest.TestCase):
         self.assertEqual(seen["management"], {"ipmi": None, "mei": None}, "not seen is unknown, not absent")
         self.assertEqual((sata["removable"], cards[0]["link"]["carrier"]), (False, True))
         self.assertEqual(observation.problems(seen), [])
-        self.assertEqual(sorted({c[0] for c in tools.calls}), ["dmidecode", "ethtool", "wipefs"])
+        self.assertEqual(sorted({"read" if c[0] == sys.executable else c[0] for c in tools.calls}),
+                         ["dmidecode", "ethtool", "read", "wipefs"])
         self.assertTrue(all("--no-act" in c for c in tools.calls if c[0] == "wipefs"))
 
     def test_failures_are_recorded_and_refused(self):
@@ -440,10 +450,6 @@ class Derive(unittest.TestCase):
         self.assertNotEqual(observation.digest(other), observation.digest(self.seen))
 
 
-if __name__ == "__main__":
-    unittest.main()
-
-
 class Round1(unittest.TestCase):
     """Review round 1 of #1105 (comment 4729): each rule that had no test that would fail."""
 
@@ -536,13 +542,130 @@ class Round1(unittest.TestCase):
         self.assertEqual((self.disk(seen, "nvme0n1")["signatures_status"], self.disk(seen, "nvme0n1")["signatures"]),
                          ("failed", None), "the partitions are unknown, so the contents are")
 
-    def test_no_signature_is_believed_only_when_the_device_reads(self):
-        (self.root / "dev/sda").unlink()
-        seen = self.collect()
-        self.assertEqual(self.disk(seen, "sda")["signatures_status"], "failed")
-        self.assertIn(("read-error", "/dev/sda"), self.codes(seen))
+    def test_every_device_must_read_in_full(self):
+        """Round 2, N1: the read runs for every disk and partition, whatever wipefs found; a failed or short read marks
+        the disk failed. nvme0n1 has signatures (wipefs found something), its partition nvme0n1p1 fails to read; sda has
+        none and reads one byte short."""
+        tools = FakeTools(unreadable={"/dev/nvme0n1p1"}, short={"/dev/sda"})
+        seen = self.collect(tools)
+        reads = sorted(argv[5] for argv in tools.calls if argv[0] == sys.executable)
+        self.assertEqual(reads, ["/dev/nvme0n1", "/dev/nvme0n1p1", "/dev/sda", "/dev/sdb"],
+                         "every disk and partition is read")
+        sizes = {argv[5]: argv[6] for argv in tools.calls if argv[0] == sys.executable}
+        self.assertEqual(sizes["/dev/sda"], str(int((self.root / "sys/block/sda/size").read_text()) * 512))
+        for name in ("nvme0n1", "sda"):
+            self.assertEqual((self.disk(seen, name)["signatures_status"], self.disk(seen, name)["signatures"]),
+                             ("failed", None), name)
+        self.assertEqual(self.disk(seen, "sdb")["signatures_status"], "ok")
+        self.assertIn(("read-error", "/dev/nvme0n1p1"), self.codes(seen))
+        short = next(a for a in seen["anomalies"] if a["path"] == "/dev/sda")
+        self.assertIn("of 2097152 bytes", short["message"])
+        observation.check(seen)
         with self.assertRaises(Refused):
             observation.usable(seen)
+
+    def test_the_reader_itself(self):
+        """READER in a real child process: a full read counts both ends; a device shorter than its size reads short; a
+        read that fails after a successful open (/proc/self/mem at address 0: EIO) exits non-zero; through the collector
+        /dev/zero reads and /dev/null (empty) is a short read."""
+        def reader(path, size):
+            return collector.Collector._subprocess([sys.executable, "-I", "-B", "-c", collector.READER, path, str(size)])
+        sample = self.root / "sample"
+        sample.write_bytes(b"x" * (3 << 20))
+        self.assertEqual(reader(str(sample), 3 << 20), (0, f"{2 << 20}\n"))
+        sample.write_bytes(b"x" * 100)
+        self.assertEqual(reader(str(sample), 100), (0, "200\n"))
+        self.assertEqual(reader(str(sample), 3 << 20), (0, "100\n"), "shorter than its size: a short count")
+        with open("/proc/self/mem", "rb"):
+            pass  # the open succeeds ...
+        self.assertNotEqual(reader("/proc/self/mem", 4096)[0], 0, "... and the read fails")
+        live = collector.Collector(str(self.root))
+        self.assertTrue(live.readable("zero", 3 << 20))
+        self.assertFalse(live.readable("null", 3 << 20))
+        self.assertEqual([(a["code"], a["path"]) for a in live.anomalies], [("read-error", "/dev/null")])
+        self.assertIn("0 of 2097152 bytes", live.anomalies[0]["message"])
+        self.assertFalse(live.readable("zero", 0))
+
+    def test_an_empty_card_reader_does_not_stop_planning(self):
+        """Round 2, N2: size exactly 0 with removable exactly 1 is no medium; any other size 0 still stops planning."""
+        for name, values in (("sdc", {"size": "0", "removable": "1"}), ("sdd", {"size": "0", "removable": "0"})):
+            for key, value in values.items():
+                write(self.root, f"sys/block/{name}/{key}", value + "\n")
+        seen = self.collect()
+        self.assertIn(("no-medium", "/sys/block/sdc"), self.codes(seen))
+        self.assertIn(("disk-skipped", "/sys/block/sdd"), self.codes(seen))
+        with self.assertRaises(Refused) as caught:
+            observation.usable(seen)
+        self.assertNotIn("sdc", str(caught.exception))
+        shutil.rmtree(self.root / "sys/block/sdd")
+        observation.usable(self.collect())  # the empty reader alone: planning goes on
+
+    def test_unusual_names_are_noted_not_fatal(self):
+        """Round 2, N5: a device or card name outside the pattern a program is given: noted, that device unread."""
+        for name in ("cciss!c0d0",):
+            write(self.root, f"sys/block/{name}/size", "1000\n")
+            write(self.root, f"sys/block/{name}/removable", "0\n")
+        base = self.root / "sys/class/net/_lan"
+        write(base, "ifindex", "5\n")
+        write(base, "address", "02:00:00:00:10:05\n")
+        os.symlink(self.root / "sys/devices/pci0000:00/0000:00:1c.0/0000:02:00.0", base / "device")
+        seen = self.collect()
+        odd = [a for a in seen["anomalies"] if a["code"] == "unusual-name"]
+        self.assertEqual(sorted(a["path"] for a in odd), ["ethtool", "wipefs"], odd)  # no read after wipefs
+        self.assertEqual(self.disk(seen, "cciss!c0d0")["signatures_status"], "failed")
+        self.assertIsNone(next(c for c in seen["network"] if c["name_kernel"] == "_lan")["mac_permanent"])
+        observation.check(seen)  # kept and reported; the unread disk stops planning only
+        write(self.root, "sys/block/sd\u00e9/size", "1000\n")
+        seen = self.collect()
+        self.assertIn(("disk-skipped", "/sys/block/'sd\u00e9'"), self.codes(seen))
+        observation.check(seen)
+
+    def test_more_unknowns_are_null(self):
+        """Round 2, N4: rotational and virtualization unread are null; the plan says "removable unknown" for an excluded
+        disk whose removability was not read."""
+        (self.root / "sys/block/sda/queue/rotational").unlink()
+        cpuinfo = self.root / "proc/cpuinfo"
+        cpuinfo.write_text("".join(line for line in cpuinfo.read_text().splitlines(True) if not line.startswith("flags")))
+        seen = self.collect()
+        self.assertIsNone(self.disk(seen, "sda")["rotational"])
+        self.assertTrue(self.disk(seen, "sdb")["rotational"])
+        self.assertIsNone(seen["cpu"]["virtualization"])
+        observation.check(seen)
+        from doku_proxmox_bootstrap import plan
+        document = copy.deepcopy(INPUT)
+        next(d for d in document["disks"] if d["role"] == "excluded")["removable"] = None
+        document = deployment_input.check(document, SETTINGS["profiles"], SETTINGS["iso"]["release"])
+        import datetime
+        made = plan.build(document, "answer", b"first-boot", SETTINGS,
+                          now=datetime.datetime(2026, 12, 31, 1, 0, tzinfo=datetime.timezone.utc))
+        text = plan.text(document, made, SETTINGS, SETTINGS["profiles"]["single-ext4"])
+        self.assertIn(", removable unknown", text)
+
+    def test_host_text_cannot_reach_the_terminal(self):
+        """Round 2, N3: one cleaning function, per value, before formatting: escape sequences, newlines, tabs and
+        bidirectional overrides become '?', so nothing clears the screen or forges a line."""
+        self.assertEqual(observation.printable("a\x1b[2Jb\nc\td\u202ee\u2028f"), "a?[2Jb?c?d?e?f")
+        seen = self.collect()
+        seen["identity"]["system"]["product"] = "Box\nusable for planning: yes"
+        seen["storage"][0]["model"] = "SYN\x1b[2J"
+        seen["network"][0]["udev"]["ID_NET_NAME_MAC"] = "enx\x1b[2J"
+        with self.assertRaises(Refused) as caught:
+            observation.interfaces(seen, MAC)
+        self.assertNotRegex(str(caught.exception), "[\x00-\x1f]")
+        seen["network"][0]["udev"]["ID_NET_NAME_MAC"] = "enx020000001001"
+        seen["anomalies"].append({"code": "disk-skipped", "path": "/sys/block/x\nusable for planning: yes",
+                                  "message": "m\x07"})
+        text = cli.summary(seen)
+        named = json.loads(json.dumps(seen))
+        named["storage"][0]["name_kernel"] = "nvme0n1\x1b[2J"
+        self.assertIn("nvme0n1?[2J: nvme", cli.summary(named), "even a value the schema would refuse")
+        self.assertEqual([line for line in text.splitlines() if line.startswith("usable for planning")],
+                         ["usable for planning: NO:"])
+        self.assertNotRegex(text, "[\x00-\x08\x0b-\x1f\x7f-\x9f]")
+        with self.assertRaises(Refused) as caught:
+            observation.usable(seen)
+        self.assertNotIn("\nusable for planning: yes", str(caught.exception))
+        self.assertIn("/sys/block/x?usable for planning: yes was seen but not described (m?)", str(caught.exception))
 
     def test_unreadable_values_are_null_not_false(self):
         (self.root / "sys/block/sda/removable").unlink()
@@ -564,7 +687,7 @@ class Round1(unittest.TestCase):
         next(d for d in document["disks"] if d["role"] == "target")["removable"] = None
         with self.assertRaises(Refused) as caught:
             deployment_input.check(document, SETTINGS["profiles"], SETTINGS["iso"]["release"])
-        self.assertIn("a removable disk is never an installation target", str(caught.exception))
+        self.assertIn("whether it is removable is unknown: never an installation target", str(caught.exception))
         failing = self.collect(FakeTools(failing={"dmidecode"}))
         self.assertIsNone(failing["memory"]["modules"], "dmidecode failed: the modules are unknown, not none")
         observation.check(failing)
@@ -629,12 +752,26 @@ class Round1(unittest.TestCase):
 
     def test_run_accepts_exact_shapes_only(self):
         c = collector.Collector(str(self.root), FakeTools())
+        reader = [sys.executable, "-I", "-B", "-c", collector.READER]
         for argv in (["dmidecode", "-t", "17", "--dump-bin", "/x"], ["wipefs", "--no-act", "--json", "/dev/sda", "-a"],
-                     ["ethtool", "-P", "-s"], ["ethtool", "-P", "enp2s0", "--foo"], ["wipefs", "--no-act", "--json", "/etc/x"],
-                     []):
-            with self.subTest(argv=argv), self.assertRaises(PermissionError):
+                     ["ethtool", "-P", "enp2s0", "--foo"], ["wipefs", "--json", "--no-act", "/dev/sda"], [],
+                     ["read", "-I", "-B", "-c", collector.READER, "/dev/sda", "1"],
+                     reader[:4] + ["import os; os.remove('/x')", "/dev/sda", "1"], reader + ["/dev/sda", "1", "2"],
+                     ["python3", "-c", collector.READER, "/dev/sda", "1"]):
+            with self.subTest(argv=argv[:5]), self.assertRaises(PermissionError):
                 c.run(argv)
+        # A name outside its pattern (an option, a path outside /dev, a size that is not a count) is the machine's:
+        # noted, not run.
+        tools = FakeTools()
+        c = collector.Collector(str(self.root), tools)
+        for argv in (["ethtool", "-P", "-s"], ["wipefs", "--no-act", "--json", "/etc/x"],
+                     reader + ["/dev/../etc/x", "1"], reader + ["/dev/sda", "-1"]):
+            with self.subTest(argv=argv[-2:]):
+                self.assertIsNone(c.run(argv))
+        self.assertEqual(tools.calls, [], "nothing ran")
+        self.assertEqual([a["code"] for a in c.anomalies], ["unusual-name"] * 4)
         self.assertEqual(c.run(["dmidecode", "-t", "17"]), DMIDECODE)
+        self.assertEqual(c.run(reader + ["/dev/sda", "1"]), "2\n")
 
     def test_a_stuck_tool_is_abandoned_and_the_collection_has_a_deadline(self):
         from unittest import mock
@@ -674,3 +811,7 @@ class Round1(unittest.TestCase):
         with self.assertRaises(Refused) as caught:
             observation.check(seen)
         self.assertIn("signatures_status ok with signatures missing", str(caught.exception))
+
+
+if __name__ == "__main__":
+    unittest.main()

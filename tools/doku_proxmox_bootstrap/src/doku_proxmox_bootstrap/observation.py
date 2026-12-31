@@ -8,6 +8,7 @@ deployment input always accounts for all of them.
 import hashlib
 import json
 import re
+import unicodedata
 from pathlib import Path
 
 from . import Refused
@@ -24,6 +25,14 @@ def schema():
     return json.loads(SCHEMA_FILE.read_text())
 
 
+def printable(value):
+    """A value that came from the observed host, safe to show on one line: every control, format or line-separator
+    character (escape sequences, newlines, tabs, bidirectional overrides) becomes '?'. Applied to each value before it
+    is formatted, so a value can neither move the cursor nor forge a line of its own."""
+    return "".join("?" if unicodedata.category(c)[0] == "C" or unicodedata.category(c) in ("Zl", "Zp") else c
+                   for c in str(value))
+
+
 # Anomalies that leave a disk of the machine undescribed: planning stops, since the input must account for every disk.
 UNDESCRIBED = ("disk-skipped",)
 
@@ -37,17 +46,17 @@ def check(observation):
                   f"{'listed' if d['signatures'] is not None else 'missing'}" for d in observation["storage"]
                   if (d["signatures_status"] == "ok") != (d["signatures"] is not None)]
     if errors:
-        raise Refused("hardware observation refused:\n  " + "\n  ".join(errors))
+        raise Refused("hardware observation refused:\n  " + "\n  ".join(printable(e) for e in errors))
     return observation
 
 
 def problems(observation):
     """Why a checked observation cannot be planned on: a disk whose contents are unknown, a disk that could not be
     described, or no disk at all."""
-    found = [f"the storage signatures of {d['name_kernel']} could not be read: its contents are unknown"
+    found = [f"the storage signatures of {printable(d['name_kernel'])} could not be read: its contents are unknown"
              for d in observation["storage"] if d["signatures_status"] != "ok"]
-    found += [f"{a['path']} was seen but not described ({a['message']})" for a in observation["anomalies"]
-              if a["code"] in UNDESCRIBED]
+    found += [f"{printable(a['path'])} was seen but not described ({printable(a['message'])})"
+              for a in observation["anomalies"] if a["code"] in UNDESCRIBED]
     if not observation["storage"]:
         found.append("no disk was observed: an empty list is a failure to read, not an empty machine")
     return found
@@ -93,16 +102,16 @@ def disks(observation, targets, approved=()):
     for disk in observation["storage"]:
         udev = {k: disk["udev"][k] for k in FILTER_KEYS if k in disk["udev"]}
         if not udev:
-            raise Refused(f"{disk['name_kernel']}: no udev identity (serial or WWN): it cannot be pinned or excluded "
+            raise Refused(f"{printable(disk['name_kernel'])}: no udev identity (serial or WWN): it cannot be pinned or excluded "
                           "with certainty")
         kind = DISK_KINDS.get(disk["kind"])
         if kind is None:
-            raise Refused(f"{disk['name_kernel']}: unknown bus {disk['kind']!r}")
+            raise Refused(f"{printable(disk['name_kernel'])}: unknown bus {printable(disk['kind'])!r}")
         hit = targets & set(udev.values())
         matched |= hit
         role = "target" if hit else "excluded"
         if hit and disk["removable"] is None:
-            raise Refused(f"{disk['name_kernel']}: whether it is removable could not be read: never a target")
+            raise Refused(f"{printable(disk['name_kernel'])}: whether it is removable could not be read: never a target")
         signatures = [{"kind": s["kind"] if s["kind"] in kinds else "other", "fingerprint": s["fingerprint"]}
                       for s in disk["signatures"]]
         out.append({
@@ -130,12 +139,13 @@ def interfaces(observation, management_mac):
         mac = card["mac_permanent"]
         if mac is None:
             if card["mac_current"] == wanted:
-                raise Refused(f"{card['name_kernel']}: its permanent MAC is unknown (the current one may not be the "
+                raise Refused(f"{printable(card['name_kernel'])}: its permanent MAC is unknown (the current one may not be the "
                               "card's own): it cannot be the management card")
             continue
         management = mac == wanted
         if management and card["udev"].get("ID_NET_NAME_MAC") != "enx" + mac.replace(":", ""):
-            raise Refused(f"{card['name_kernel']}: udev names it {card['udev'].get('ID_NET_NAME_MAC')!r}, not "
+            raise Refused(f"{printable(card['name_kernel'])}: udev names it "
+                          f"{printable(card['udev'].get('ID_NET_NAME_MAC'))!r}, not "
                           f"'enx{mac.replace(':', '')}': the installer's card filter would match nothing")
         found |= management
         cards.append({"mac": mac, "management": management})
