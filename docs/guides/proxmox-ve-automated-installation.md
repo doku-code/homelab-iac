@@ -1,0 +1,155 @@
+---
+title: Proxmox VE automated installation
+description: 'From a validated deployment input to a host-specific Proxmox VE installer ISO: stages, plan digest, refusals, what the installer checks and what the tooling adds, artifact disposal.'
+published: true
+tags:
+- guide
+- current
+- proxmox
+- installation
+- bare-metal
+editor: markdown
+date: '2026-12-31T00:00:00.000Z'
+dateCreated: '2026-12-30T00:00:00.000Z'
+---
+
+# Proxmox VE automated installation
+
+> **ID:** GUIDE-proxmox-ve-automated-installation · **Type:** guide · **Status:** current · **Updated:** 2026-12-31 · **Source:** Homelab/homelab-iac · commit [6ae36c0ece69](https://git.doku-lab.net/Homelab/homelab-iac/src/commit/6ae36c0ece69e3bfb25c69044b64d32323022b09/docs/guides/proxmox-ve-automated-installation.md) · `docs/guides/proxmox-ve-automated-installation.md` · [on main](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/docs/guides/proxmox-ve-automated-installation.md)
+>
+> **Related:** [Proxmox VE 9.3: automated installation (pins and the behaviour the generator relies on)](/docs/reference/external/proxmox-ve-9-3-automated-installation) · [Proxmox Backup Server 4.2: unattended installation, proxmox-backup-manager and the cluster side](/docs/reference/external/proxmox-backup-server-4-2-unattended-installation-proxmox-ba)
+
+Step 1 of #1107: from a validated deployment input to a
+host-specific installer ISO, offline. It covers the reusable package `tools/doku_proxmox_bootstrap/` (incubated here
+until it gets a repository of its own; no site value inside it), the site's settings
+`services/proxmox-install/settings.yaml` and the entry point `scripts/proxmox-install.py`.
+Not here yet: the resolve, secrets, discover and reconcile stages (doku-netbox-sdk #1137, doku-secrets-sdk #1136,
+the collector #1105), the target-side gate and the disposable-VM validation (#1107 step 3), the pve-rack profile and
+its operator guide (#1108). Nothing in this tooling wipes or installs a physical machine: that needs the operator's
+confirmation on a decision work package.
+
+## Stages
+
+Each stage is its own command, idempotent, and stops at the first refusal (exit 1, with every reason found).
+
+| Stage | Command | Reads | Writes (`.local/proxmox-install/<device>/`, mode 0700) |
+|---|---|---|---|
+| input | `make proxmox-install-check-input PROXMOX_DEVICE=<device>` | `deployment-input.json` | nothing |
+| plan | `scripts/secrets.py run <path> -- make proxmox-install-plan PROXMOX_DEVICE=<device>` | the input, the settings, the root password (environment) | `plan.json`, `plan.txt` |
+| iso | `scripts/secrets.py run <path> -- make proxmox-install-iso PROXMOX_DEVICE=<device> PROXMOX_PLAN_DIGEST=<digest>` | the same, `plan.json`, the authorized digest, the official ISO | `answer.toml`, `first-boot.sh`, `<device>-installer.iso`, `manifest.json` |
+
+`<device>` is the NetBox device name; `<path>` is the Phase path the input's `secrets.root_password` names (the
+secrets stage creates the password there, #1136). The official ISO is cached once in `.local/proxmox-install/iso/`;
+`PROXMOX_ISO_DOWNLOAD=yes` fetches it when it is missing, and every use checks its SHA-256 against the settings.
+
+The deployment input (`doku.deployment-input/1`, schema in the package's `schemas/`) is what the input stage builds from
+NetBox and the discovery observation (stage E of the mandate's extension); until the NetBox side is released it is
+written by hand from them. It holds no secret: the password is a reference. Every disk the observation saw is in it,
+each a `target` or `excluded`, with its udev identities and its storage signatures (fingerprints, not contents).
+
+## The plan and its digest
+
+`plan.txt` is the operator's plan: the intended machine and its observed identity, the target disk and its selecting
+identity, the excluded disks, the existing signatures and which are approved for destruction, the network, the
+hostname, the release and profile, the credentials (references only), the NetBox changes (none from this stage), the
+expected changes, the known limitations and the operator's actions.
+
+`plan.json` carries the digest the destructive authorization is bound to. It covers the asset (NetBox id, asset tag,
+system serial or UUID), the target and excluded disks' identities, the management card's MAC, the digests of the
+deployment input, the answer file, the first-boot script and the source ISO, every pin of the assistant with the
+commands its container runs, and the expiry. The expiry is the observation's time plus `plan_validity_days`: planning
+again gives the same digest and the same expiry, never new days, and an observation older than that gives no plan
+(observe again). The time the plan was made is not covered.
+
+The iso stage needs the digest the operator authorized (`PROXMOX_PLAN_DIGEST`). It recomputes the plan from the same
+inputs and refuses when the authorized digest is not that plan's, when `plan.json` differs from it (with the parts that
+changed), when `plan.json` was altered (its digest no longer matches its content, its expiry included), or when the plan
+expired. An authorization covers one digest: re-planning after a change gives a new digest, which needs a new
+authorization; the iso stage never builds from a plan nobody authorized.
+
+The answer file is reproducible: the root password's SHA-512 crypt uses a salt derived from the asset (unique per host,
+stable across runs), so the same password on the same host gives the same file.
+
+## What the installer checks, and what this tooling adds
+
+What the installer checks itself (Proxmox's automated installer, read in its source through a summary, design
+comment 4616 on #1107; not yet observed):
+
+- a disk filter that matches **no** disk stops the installation, and with `reboot-on-error = false` the machine stays
+  on the error: a stick made for another machine (another disk serial) installs nothing;
+- a filter that matches **several** disks does not stop it: ext4 and xfs take the first match, ZFS takes them all;
+- nothing in the documentation says it refuses a disk with existing partitions, LVM or a ZFS label: assume it
+  overwrites;
+- a card filter that matches nothing makes the network setup fail; whether before or after partitioning is not
+  known.
+
+What this tooling adds before an ISO exists:
+
+- the disk is selected by one exact udev identity (`ID_SERIAL`, else `ID_SERIAL_SHORT`, else `ID_WWN`), never by a
+  device name, never a glob; an identity another observed disk shares is refused (the installer would take either);
+- the card by its MAC (`ID_NET_NAME_MAC`), one management card, no duplicate;
+- exactly the profile's number of target disks; no removable or USB target; a target smaller than the profile's minimum
+  refused;
+- every signature on a target must be approved for destruction by its fingerprint, and an approval must name a
+  signature the observation saw; an excluded disk approves nothing; an excluded disk holding what the new installation
+  would meet is refused: a ZFS pool beside a ZFS profile (it could be imported in place of the new root pool), an LVM
+  physical volume beside ext4 or xfs (the installer renames an existing `pve` volume group, a write to a disk the plan
+  says it keeps; from memory, to be observed in step 3); signature kinds are a closed list;
+- only a NetBox device in `planned` or `staged`, outside any cluster, is installed; a repurposed or replacement device
+  names the identity it replaces, recorded as retired; discrepancies between NetBox and the observation are resolved
+  first;
+- the official ISO's SHA-256 and the assistant's pinned version and image; the answer validated by the assistant, and
+  the answer embedded in the ISO read back (`inspect-iso`) and compared with the planned one. Each run gives the
+  container a fresh directory of its own as `/work` (the answer and the first-boot script only, never the plan or the
+  input), removed when the run ends, so a container left running by an interrupted build writes nowhere that is used;
+  the ISO gets its final name only after the comparison and is removed again if its manifest cannot be written. A
+  failed run leaves no ISO, read-back or manifest; a plan with another digest removes the ISO and manifest of the
+  previous one;
+- a refusal never repeats a value under `ssh_public_keys` or `secrets` (a private key or a password pasted by mistake
+  stays out of logs), and the container client's environment holds no password;
+- the device name given on the command line must be the input's `target.name`.
+
+The media itself never checks the system serial or UUID: if the pinned disk were moved to another machine, only the
+card's MAC filter would stand between it and an installation there. The asset check is the operator's until the gate of
+step 3.
+
+What neither covers yet: a disk added or swapped **after** the observation. The answer file still selects only the
+pinned identity, so another disk is not selected, but a second disk with the same identity would be. The target-side
+gate of #1107 step 3 re-checks the observation on the machine before the installer runs.
+
+## Profiles
+
+`single-ext4` (LVM on ext4) and `single-zfs` (ZFS without redundancy), one disk each, minimum 32 GB, powering off when
+done: the stick would otherwise boot the automatic installer again. A mirror needs two exact identities, which one
+answer file cannot name (one value per filter key, no alternation; `disk-list` names devices): it waits for the gate of
+step 3.
+
+## Credentials
+
+The root password is generated by the secrets stage in Phase (#1136), injected by `scripts/secrets.py run`, hashed with
+`openssl passwd -6` (the password on standard input only); only the hash enters the ISO. SSH: public keys only (the
+controller identity's, decision 4 on #1107); no private key on the media; the host keys are generated on the installed
+system, and the first-boot script writes their fingerprints to the console's login screen as the second channel.
+
+## First boot
+
+`first-boot.sh` runs once on the installed system (`ordering = fully-up`): the host key fingerprints on the console
+first, then a read-only report under `/root/doku-install-report/` (versions, disks, addresses, standalone or member),
+one file per fact. It configures nothing, joins nothing and sends nothing: the post-installation verification and the
+Ansible handoff read it over SSH (later steps).
+
+## The ISO: validity and disposal
+
+The ISO holds the password's hash and the public keys: it is sensitive. It stays in the device's directory or on the
+USB stick, is never copied to the installation media share, a registry or a release, and is deleted (and the stick
+wiped) once the installation is accepted or the plan expires. `manifest.json` is the sanitized record: the plan digest,
+the ISO's SHA-256 and size, the source ISO and assistant pins, the validity and this disposal rule. It holds no
+secret, serial, MAC or address, hashed or not (a hash of a MAC or a short serial is reversed by trying them all; the plan
+digest binds the identities), so it can be quoted on the work package as evidence.
+
+## Tests
+
+`make proxmox-install-check` (offline, in CI): the package's own tests (synthetic inputs only: refusals, the answer
+file's exact structure, the digest's sensitivity, the iso stage on a fake container engine) and the site's
+(`tests/proxmox-install.py`: settings and pins, the seam, the recipe shared with the PBS installer, the wrapper, the Make
+targets).
