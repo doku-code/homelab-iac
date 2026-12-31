@@ -246,7 +246,7 @@ def today():
          inherited_acl(dataset("fast-pool/apps/forgejo", size=928 * GiB), "fast-pool/apps"),
          inherited_acl(dataset("fast-pool/apps/forgejo/data", size=928 * GiB), "fast-pool/apps/forgejo"),
          inherited_acl(dataset("fast-pool/apps/forgejo/postgres", size=928 * GiB), "fast-pool/apps/forgejo"),
-         dataset("tank/forgejo_repos"),
+         dataset("tank/forgejo_repos"), dataset("tank/smb_share"), dataset("tank/nextcloud"), dataset("tank/nextcloud/data"),
          dataset("fast-pool/ix-apps", size=928 * GiB), dataset("tank"), dataset("tank/plex_media")],
         [{"id": 1, "path": "/mnt/tank/plex_media", "hosts": [], "networks": ["192.168.0.0/24"]},
          {"id": 2, "path": "/mnt/fastpool/downloads", "hosts": [], "networks": ["192.168.0.0/24"]}])
@@ -1354,10 +1354,30 @@ def apply_refused():
     assert code == 1 and "TrueNAS could not be read again (connection lost): run the plan" in out, out
 
 
+def personal_snapshots(document):
+    """#1116 part 1 (the operator's decision of 2026-12-30): a daily snapshot of the personal data on tank, kept 30
+    days; read only (observed), sent nowhere, and no folder of the operator's in the file."""
+    personal = [t for t in document["snapshot_tasks"] if t["naming_schema"].startswith("personal-")]
+    assert [(t["dataset"], t["recursive"]) for t in personal] == [("tank/smb_share", False), ("tank/nextcloud", True)], personal
+    for task in personal:
+        assert task["naming_schema"] == "personal-daily-%Y-%m-%d_%H-%M" and task["enabled"] and task["exclude"] == []
+        assert (task["lifetime_value"], task["lifetime_unit"]) == (30, "DAY"), task
+        assert task["schedule"] == {**task["schedule"], "minute": "30", "hour": "1", "dom": "*", "month": "*", "dow": "*"}, task
+        assert task["dataset"] in document["observed"] and task["dataset"] not in document["acl"], "read only, never changed"
+    others = {(t["schedule"]["minute"], t["schedule"]["hour"]) for t in document["snapshot_tasks"] if t not in personal}
+    assert ("30", "1") not in others and ("30", "1") not in {(d["schedule"]["minute"], d["schedule"]["hour"]) for d in document["dumps"]}
+    assert not any(schema.startswith("personal-") for rep in document["replications"] for _, schema in rep["snapshot_tasks"]), \
+        "part 1 copies nothing: the second copy is part 2's proposal"
+    assert not [d for d in document["datasets"] if d["name"].startswith("tank/")], "the file creates nothing on tank"
+    text = (ROOT / "services/truenas/storage.yaml").read_text()
+    assert not re.search(r"tank/(smb_share|nextcloud)/(?!data\b)", text), "no personal folder or dataset below the two"
+
+
 def main():
     live_value_shapes()
     apply_refused()
     document = storage.load()
+    personal_snapshots(document)
 
     # The committed allocation (TASK-065, operator 2026-12-04).
     pbs = entry(document, "backup-pool/pbs-datastore")
@@ -1488,7 +1508,8 @@ def main():
     created = [written(call) for call in nas.writes()]
     tasks = [f"task {d} {kind}" for d, kind in (("fast-pool/garage", "garage-hourly"), ("fast-pool/garage", "garage-daily"))] + [
         f"task {d} forgejo-{kind}" for d in ("fast-pool/apps/forgejo/data", "fast-pool/apps/forgejo/postgres", "tank/forgejo_repos")
-        for kind in ("hourly", "daily")] + ["task backup-pool/backups/forgejo/database-dump forgejo-dump-daily"]
+        for kind in ("hourly", "daily")] + ["task backup-pool/backups/forgejo/database-dump forgejo-dump-daily"] + [
+        f"task {d} personal-daily" for d in ("tank/smb_share", "tank/nextcloud")]   # #1116
     forgejo = [f"forgejo-{d}-to-backup-pool" for d in ("data", "postgres", "repos")]
     assert created == ["backup-pool/pbs-datastore", "backup-pool/media", "backup-pool/backups", "fast-pool/garage", "fast-pool/vms",
                        "app-pool/vms", "backup-pool/backups/penpot-assets", "backup-pool/backups/forgejo", "backup-pool/backups/garage",

@@ -1943,7 +1943,7 @@ observability-agent-compute:
 	$(TOFU) -chdir=$(AGENT_COMPUTE_DIR) output -json ansible_inventory > "$$inventory"; \
 	ANSIBLE_HOST_KEY_CHECKING=True $(ANSIBLE) -i "$$inventory" ansible/playbooks/configure-observability-agents.yml --limit agent_compute --diff $(OBS_ANSIBLE_ARGS)
 
-# The same agent on the five Proxmox hosts, with their hardware sensors (temperatures). Installs the pinned Alloy
+# The same agent on the four Proxmox hosts, with their hardware sensors (temperatures). Installs the pinned Alloy
 # package and its configuration; restarts nothing else. OBS_HOSTS_LIMIT="pve-core" limits it to one host.
 OBS_HOSTS_LIMIT ?= proxmox_hosts
 observability-hosts:
@@ -2301,7 +2301,7 @@ pve-media-apply:
 	@chmod 0600 "$(PVE_MEDIA_DIR)/terraform.tfstate"
 	@echo "State updated locally: $(PVE_MEDIA_DIR)/terraform.tfstate (this workstation only, never in Git)"
 
-# Prints only: the one-time registration (as root, one node) and the read-only checks on the five nodes.
+# Prints only: the one-time registration (as root, one node) and the read-only checks on the four nodes.
 pve-media-storage-command:
 	@$(VENV)/bin/python scripts/pve-media-storage.py command
 	@$(VENV)/bin/python scripts/pve-media-storage.py verify

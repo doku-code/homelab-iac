@@ -35,7 +35,7 @@ classes:
     restarts: >-
       apt full-upgrade restarts the Proxmox services it updates (pveproxy, pvedaemon, pve-cluster, corosync); a new
       proxmox-kernel needs a reboot of the node, and its guests stop or move first (local disks: online migration with
-      local disks). Five nodes: one down keeps quorum.
+      local disks). Four nodes, quorum three: one down keeps quorum.
     window: none defined
     proposal: one node at a time, monthly and after a security advisory for the kernel or QEMU; guests moved first
     pending_reboot: running kernel (uname -r, already in VictoriaMetrics as node_uname_info) against the newest installed kernel image; /run/reboot-required is not reliable on Proxmox

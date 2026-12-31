@@ -348,7 +348,7 @@ def state_drop(variables, state=True, fixture="tests/fixtures/plan-policy/state-
         tofu = work / "tofu"
         tofu.write_text(FAKE_TOFU)
         tofu.chmod(0o700)
-        (work / "macros.mk").write_text(block + "\ndrop:\n\t$(call CONTAINER_STATE_DROP,EDGE)\n")
+        (work / "macros.mk").write_text("SHELL := /bin/bash\n" + block + "\ndrop:\n\t$(call CONTAINER_STATE_DROP,EDGE)\n")
         args = [f"{k}={v}" for k, v in {"EDGE_DIR": str(root), "TOFU": str(tofu), "VENV": str(ROOT / ".venv"),
                                          "PVE_NODE_ADDRESSES": nodes, **variables}.items()]
         result = subprocess.run(["make", "-s", "-f", "macros.mk", "drop", *args], cwd=work, capture_output=True, text=True,
