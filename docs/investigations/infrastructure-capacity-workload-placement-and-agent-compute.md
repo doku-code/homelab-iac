@@ -5,7 +5,7 @@ summary: Read-only inventory, 120 hours of utilization, three placement scenario
 type: investigation
 status: current
 created: 2026-12-13
-updated: 2026-12-24
+updated: 2026-12-31
 tags: [investigation, capacity, proxmox, placement]
 related_tasks: []
 related: []
@@ -25,9 +25,8 @@ related: []
 > unchanged.
 
 Assessment and recommendation only (work package #583). Every figure comes from read-only queries; nothing was
-migrated, resized, provisioned, renamed or retired. Machine-readable exports: [`data/capacity-2026-12-13/`](data/capacity-2026-12-13/)
-(`nodes.json`, `guests.json`, `utilization-nodes.csv`, `utilization-guests.csv`, `utilization-aligned-sums.json`,
-`dependencies.json`, `agent-environment.json`).
+migrated, resized, provisioned, renamed or retired. The machine-readable exports are kept outside Git
+([Evidence](#evidence)).
 
 ## 1. Executive summary
 
@@ -1224,7 +1223,18 @@ main nine days after it was written. Where facts have moved, the current documen
 
 ## Evidence
 
-- Exports: [`data/capacity-2026-12-13/`](data/capacity-2026-12-13/).
+- Exports, read on 2026-12-13 for the window 2026-12-08 23:00 to 2026-12-13 23:00 UTC (120 hours). They were in Git
+  until #1220 and are now kept outside it, with the working reports below; the figures of this page are taken from them:
+  - `nodes.json`: the cluster (five nodes, five votes, quorum three, one corosync link, no QDevice, no HA resource,
+    replication or backup job) and each node's hardware, storage, network ports and Proxmox VE version: 9.3.1 on all
+    five (`pveversion`).
+  - `guests.json`: the 33 guests with their configuration (resources, disks, network, CPU type, start order).
+  - `utilization-nodes.csv`, `utilization-guests.csv`: processor, memory, pressure, disk and network statistics per
+    node and per guest (mean, median, 95th percentile, maximum), from the Proxmox RRD and node_exporter.
+  - `utilization-aligned-sums.json`: the guests' load summed over time-aligned points, per node.
+  - `dependencies.json`: each guest's dependencies and the external ones.
+  - `agent-environment.json`: the agent workstation's measured use and process history, and the sizing estimates of
+    section 10.
 - The same series are in Grafana (the host and guest dashboards read the node_exporter metrics used here); no
   dashboard was created or changed for this assessment.
 - The four working reports (inventory, utilization with its script, dependencies, agent environment) are kept

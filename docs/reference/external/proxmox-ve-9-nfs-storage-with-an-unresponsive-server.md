@@ -11,7 +11,7 @@ source: the source files listed below (git.proxmox.com blob_plain of HEAD) and n
 source_authority: official
 verified: 2026-12-22
 created: 2026-12-22
-updated: 2026-12-23
+updated: 2026-12-31
 tags: [reference, external, proxmox, storage, nfs]
 related: [REF-bpg-proxmox-0-112-shared-nfs-storage-and-download-file, GUIDE-proxmox-installation-media]
 related_tasks: []
@@ -34,7 +34,7 @@ source (#763). Read on 2026-12-22 at the head of each repository (git.proxmox.co
 | `nfs(5)` | man7.org, `soft`/`softerr`/`hard`, `softreval`, `timeo`, `retrans`, `intr` |
 
 Read at the upstream head, **not verified against the installed version**. The cluster reports Proxmox VE 9.3.1 on
-all five nodes (`pveversion`, read live on 2026-12-13: `docs/investigations/data/capacity-2026-12-13/nodes.json`;
+all five nodes (`pveversion`, read live on 2026-12-13: the [capacity investigation](../../investigations/infrastructure-capacity-workload-placement-and-agent-compute.md#evidence);
 the inventory of 2026-11-16 still says 9.2.28). The installed `libpve-storage-perl` was not read: step 0 of the
 guide's test on `pve-lab` compares the installed files with the lines below before anyone relies on them.
 
