@@ -10,8 +10,8 @@
  },
  "collector": {
   "name": "doku_proxmox_bootstrap.collector",
-  "sha256": "2a5251633d74e2613d2f525716eecc0cf5f62357b0a8edd7397649addb4ec416",
-  "version": "0.3.0"
+  "sha256": "f55fff3459a8a40920c4223fe632d0ea15aec17fb86d67bb9143f7255094a954",
+  "version": "0.3.1"
  },
  "cpu": {
   "cores": 4,

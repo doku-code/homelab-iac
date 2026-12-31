@@ -290,6 +290,51 @@ class Collect(unittest.TestCase):
         self.assertEqual(source.count("subprocess.Popen("), 1, "one place starts a program: _subprocess, behind run()")
         self.assertNotIn("subprocess.run(", source)
 
+    def test_the_reader_only_reads(self):
+        """Round 3, R1: READER is a string, so neither the test above nor the audit hook sees inside it: parsed here.
+        It imports sys only, opens exactly once with the constant mode "rb", calls only seek and read on the handle,
+        and calls nothing else but builtins that compute or print."""
+        tree = ast.parse(collector.READER)
+        self.assertEqual([a.name for n in ast.walk(tree) if isinstance(n, ast.Import) for a in n.names], ["sys"])
+        self.assertFalse([n for n in ast.walk(tree) if isinstance(n, ast.ImportFrom)])
+        calls = [n for n in ast.walk(tree) if isinstance(n, ast.Call)]
+        opens = [n for n in calls if isinstance(n.func, ast.Name) and n.func.id == "open"]
+        self.assertEqual(len(opens), 1, "exactly one open")
+        (opened,) = opens
+        modes = opened.args[1:2] + [k.value for k in opened.keywords if k.arg == "mode"]
+        self.assertEqual(len(modes), 1)
+        self.assertIsInstance(modes[0], ast.Constant)
+        self.assertEqual(modes[0].value, "rb")
+        self.assertEqual({k.arg for k in opened.keywords}, {"buffering"})
+        (item,) = [i for n in ast.walk(tree) if isinstance(n, ast.With) for i in n.items]
+        self.assertIs(item.context_expr, opened, "the open is the with statement's, nothing else holds the file")
+        handle = item.optional_vars.id
+        on_handle = [n for n in calls if isinstance(n.func, ast.Attribute) and getattr(n.func.value, "id", None) == handle]
+        self.assertEqual({n.func.attr for n in on_handle}, {"seek", "read"})
+        uses = [n for n in ast.walk(tree) if isinstance(n, ast.Name) and n.id == handle]
+        self.assertEqual(len(uses), len(on_handle) + 1, "the handle is used only for seek and read (and its binding)")
+        others = {n.func.id if isinstance(n.func, ast.Name) else n.func.attr for n in calls
+                  if n is not opened and n not in on_handle}
+        self.assertLessEqual(others, {"int", "min", "len", "print"})
+        self.assertFalse([n for n in ast.walk(tree) if isinstance(n, ast.Attribute) and n.attr.startswith("_")])
+
+    def test_no_interpreter_path_is_noted_not_fatal(self):
+        """Round 3, R2: with sys.executable empty the reader cannot run: every device is a read-error, the collection
+        goes on and the observation is kept (not usable)."""
+        from unittest import mock
+        root = Path(tempfile.mkdtemp(prefix="doku-collector-noexe-"))
+        self.addCleanup(shutil.rmtree, root)
+        synthetic_machine(root)
+        tools = FakeTools()
+        with mock.patch.object(collector.sys, "executable", ""):
+            seen = collector.Collector(str(root), tools).collect(session="syn-session-0004", clock=CLOCK)
+        self.assertFalse([c for c in tools.calls if c[0] in ("", sys.executable)], "no reader started")
+        self.assertTrue(all(d["signatures_status"] == "failed" for d in seen["storage"]))
+        self.assertIn("sys.executable is empty", " ".join(a["message"] for a in seen["anomalies"]))
+        observation.check(seen)
+        with self.assertRaises(Refused):
+            observation.usable(seen)
+
     def test_collect_under_an_audit_hook(self):
         """The whole collection, watched by the interpreter itself: no file opened for writing, no mutating os call,
         no program started (the tools are fakes here, so any Popen is a program the collector started on its own)."""
@@ -531,6 +576,11 @@ class Round1(unittest.TestCase):
                     raise PermissionError(13, "Permission denied")
                 return real(where)
             return mock.patch("os.listdir", side_effect=listdir)
+        moved = self.root / "sys/block-elsewhere"
+        (self.root / "sys/block").rename(moved)
+        seen = self.collect()
+        self.assertIn(("unreadable", "/sys/block"), self.codes(seen), "absent is not an empty machine")
+        moved.rename(self.root / "sys/block")
         with refuse("sys/block", None):
             seen = self.collect()
         self.assertEqual(seen["storage"], [])
@@ -585,6 +635,16 @@ class Round1(unittest.TestCase):
         self.assertEqual([(a["code"], a["path"]) for a in live.anomalies], [("read-error", "/dev/null")])
         self.assertIn("0 of 2097152 bytes", live.anomalies[0]["message"])
         self.assertFalse(live.readable("zero", 0))
+        self.assertIn("its size is unknown", live.anomalies[-1]["message"], "not read at all, not refused by run()")
+        # The read goes through run(): past the deadline nothing starts, and the shape applies to it.
+        tools = FakeTools()
+        late = collector.Collector(str(self.root), tools, clock=lambda: 10, deadline=-20)
+        self.assertFalse(late.readable("sda", 1 << 30))
+        self.assertEqual(tools.calls, [])
+        self.assertEqual([a["code"] for a in late.anomalies], ["deadline", "read-error"])
+        odd = collector.Collector(str(self.root), tools)
+        self.assertFalse(odd.readable("../etc/x", 1 << 30))
+        self.assertEqual((tools.calls, [a["code"] for a in odd.anomalies]), ([], ["unusual-name", "read-error"]))
 
     def test_an_empty_card_reader_does_not_stop_planning(self):
         """Round 2, N2: size exactly 0 with removable exactly 1 is no medium; any other size 0 still stops planning."""
@@ -732,6 +792,8 @@ class Round1(unittest.TestCase):
         self.assertNotEqual(first, second, "an approval for one disk's GPT never covers another's")
 
     def test_cards_mac_rules(self):
+        garbled = lambda argv: (0, "Permanent address: 02:00:zz\n") if argv[0] == "ethtool" else FakeTools()(argv)  # noqa: E731
+        self.assertIsNone(self.collect(garbled)["network"][0]["mac_permanent"], "a MAC or nothing")
         odd = lambda argv: (0, "Permanent address: not set\n") if argv[0] == "ethtool" else FakeTools()(argv)  # noqa: E731
         seen = self.collect(odd)
         self.assertEqual(seen["network"][0]["mac_permanent"], None, "unexpected ethtool text is not a MAC")

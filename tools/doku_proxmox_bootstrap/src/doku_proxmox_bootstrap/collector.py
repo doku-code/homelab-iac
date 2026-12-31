@@ -33,7 +33,7 @@ import time
 import uuid
 
 SCHEMA = "doku.hardware-observation/1"
-VERSION = "0.3.0"
+VERSION = "0.3.1"
 TOOL_TIMEOUT = 60  # seconds per child process
 DEADLINE = 900  # seconds for the whole collection: afterwards no child starts, what is left is recorded as unread
 PROBE = 1 << 20  # bytes READER reads at each end of every disk and partition
@@ -302,6 +302,10 @@ class Collector:
         then believed. A failure, a short read or an unknown size means the contents are unknown."""
         if not size_bytes:
             self.note("read-error", f"/dev/{device}", "its size is unknown: it cannot be read, its contents are unknown")
+            return False
+        if not sys.executable:
+            self.note("read-error", f"/dev/{device}", "this interpreter's path is unknown (sys.executable is empty): the "
+                                                      "reader cannot run, the contents are unknown")
             return False
         expected = 2 * min(PROBE, size_bytes)
         out = self.run([sys.executable, "-I", "-B", "-c", READER, f"/dev/{device}", str(size_bytes)])
