@@ -3,7 +3,7 @@
 verify; and the reverse.
 
 Usage (through the Make targets, which wrap it in `doku-secrets run ... -- ...`):
-  disposable-vm.py up   --owner WHO [--size small|medium] [--machine standard|live-discovery|installer] [--ttl 24h] [--keep-on-failure]
+  disposable-vm.py up   --owner WHO [--size small|medium] [--machine standard|live-discovery|installer|single-stick] [--ttl 24h] [--keep-on-failure]
   disposable-vm.py down --name lab-disp-0N [--owner WHO]
   disposable-vm.py list
 
@@ -56,14 +56,17 @@ SIZES = {"small": {"cores": 1, "memory_mib": 1024, "disk_gb": 8}, "medium": {"co
 # The machines the root renders (its variable `machine`) and the shape the plan policy accepts for each: firmware, EFI
 # disks, the disks by interface with their size in GB (None: the size's OS disk) and the memory in MiB (None: the
 # size's). live-discovery (#1107 step 3): UEFI, an 8 GB disk the run prepares as an old Proxmox VE disk, a 1 GB stick;
-# installer (#1107 step 3): UEFI, 4 GiB, a 32 GB installation target and a 4 GB disk that must survive. Both
-# scripts/proxmox-install-validate.py.
+# installer (#1107 step 3): UEFI, 4 GiB, a 32 GB installation target and a 4 GB disk that must survive; single-stick
+# (#1236): the installer's disks with 8 GiB, for the installer image held in memory (the run attaches its stick image
+# as a USB disk itself). All three scripts/proxmox-install-validate.py.
 MACHINES = {
     "standard": {"bios": "seabios", "efi_disks": 0, "disks": {"scsi0": None}, "memory_mib": None, "sizes": ("small", "medium")},
     "live-discovery": {"bios": "ovmf", "efi_disks": 1, "disks": {"scsi0": None, "scsi1": 8, "scsi2": 1}, "memory_mib": None,
                        "sizes": ("medium",)},
     "installer": {"bios": "ovmf", "efi_disks": 1, "disks": {"scsi0": None, "scsi1": 32, "scsi2": 4}, "memory_mib": 4096,
                   "sizes": ("medium",)},
+    "single-stick": {"bios": "ovmf", "efi_disks": 1, "disks": {"scsi0": None, "scsi1": 32, "scsi2": 4}, "memory_mib": 8192,
+                     "sizes": ("medium",)},
 }
 VM_DATASTORE = "local-lvm"
 
@@ -255,7 +258,7 @@ def plan_address(values):
 
 def machine_violations(address, values, machine, size):
     """What differs from the lease's machine. A plan without the field (the hand-written fixtures) is not judged on it
-    for the standard machine; live-discovery and installer need every field."""
+    for the standard machine; the others need every field."""
     shape, problems = MACHINES[machine], []
     strict = machine != "standard"
     if strict or "bios" in values:

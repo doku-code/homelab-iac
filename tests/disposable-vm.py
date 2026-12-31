@@ -187,11 +187,12 @@ def test_machines():
     # The root's own table is the policy's: the same machines, the same disks.
     main_tf = (ROOT / "terraform/stacks/disposable-vm/main.tf").read_text()
     variables = (ROOT / "terraform/stacks/disposable-vm/variables.tf").read_text()
-    assert 'contains(["standard", "live-discovery", "installer"], var.machine)' in variables
-    assert set(dv.MACHINES) == {"standard", "live-discovery", "installer"}
+    assert 'contains(["standard", "live-discovery", "installer", "single-stick"], var.machine)' in variables
+    assert set(dv.MACHINES) == {"standard", "live-discovery", "installer", "single-stick"}
     assert '[{ interface = "scsi1", size = 8 }, { interface = "scsi2", size = 1 }]' in main_tf
     assert '[{ interface = "scsi1", size = 32 }, { interface = "scsi2", size = 4 }]' in main_tf
-    assert 'memory     = local.installer ? 4096 : local.sizes[var.size].memory' in main_tf
+    assert 'memory     = local.stick ? 8192 : local.installer ? 4096 : local.sizes[var.size].memory' in main_tf
+    assert 'installer  = var.machine == "installer" || local.stick' in main_tf
     # up: a live-discovery VM is planned with its machine, stored with its lease; a small one is refused before any lease.
     with world() as w:
         code, result = run(w, "up", "--owner", "fixture-owner", "--size", "small", "--machine", "live-discovery")
@@ -235,6 +236,37 @@ def test_installer_machine():
         assert code == 0, result
         stored = json.loads((lease_dir(w) / "lease.json").read_text())
         assert (stored["machine"], stored["size"]) == ("installer", "medium")
+
+
+def test_single_stick_machine():
+    """#1236: the single-stick machine (the installer's disks, 8 GiB) is accepted for its own lease only; the installer
+    plan is refused for it on its memory alone, and the node must have 8 GiB free."""
+    stick = fixture("root-plan-single-stick.json")
+    lease = {**LEASE, "machine": "single-stick", "size": "medium"}
+    assert dv.plan_violations(stick, lease, "create") == [], dv.plan_violations(stick, lease, "create")
+    installer = fixture("root-plan-installer.json")
+    for plan, other in ((stick, {**lease, "machine": "installer"}), (installer, lease)):
+        problems = dv.plan_violations(plan, other, "create")
+        assert [p.split(": ", 1)[1].split(" ")[0] for p in problems] == ["memory"], problems
+    assert dv.memory_mib("single-stick", "medium") == 8192
+    dv.check_lease(lease)
+    for bad in ({**lease, "size": "small"},):
+        try:
+            dv.check_lease(bad)
+            raise AssertionError(f"accepted {bad}")
+        except dv.Failure as error:
+            assert error.code == dv.EXIT_GUARD
+    with world() as w:
+        w.proxmox.free = 8192 * 1024 ** 2  # 8 GiB, but not the headroom too
+        code, result = run(w, "up", "--owner", "fixture-owner", "--size", "medium", "--machine", "single-stick")
+        assert code == dv.EXIT_GUARD and "needs" in result["error"] and not w.commands("doku-netbox"), result
+    with world() as w:
+        w.proxmox.free = 16 * 1024 ** 3
+        w.up_plan = stick
+        code, result = run(w, "up", "--owner", "fixture-owner", "--size", "medium", "--machine", "single-stick")
+        assert code == 0, result
+        stored = json.loads((lease_dir(w) / "lease.json").read_text())
+        assert (stored["machine"], stored["size"]) == ("single-stick", "medium")
 
 
 def test_lease_validation():
@@ -1239,7 +1271,7 @@ def test_slot_tables():
 
 
 def main():
-    for test in (test_plan_guard, test_root_plan, test_machines, test_installer_machine, test_lease_validation, test_cloud_init_status, test_child_environment, test_up_and_down, test_up_refusals_and_failures,
+    for test in (test_plan_guard, test_root_plan, test_machines, test_installer_machine, test_single_stick_machine, test_lease_validation, test_cloud_init_status, test_child_environment, test_up_and_down, test_up_refusals_and_failures,
                  test_down_refusals, test_lock, test_entry_point, test_make_guards, test_playbook_and_ci, test_slot_tables):
         test()
         print(f"ok {test.__name__}")
