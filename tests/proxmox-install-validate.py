@@ -760,7 +760,14 @@ class FakeTools(pv.Tools):
         self.world.stage_calls.append((args[0], password))
         assert password and len(password) >= 24
         err = io.StringIO()
-        with unittest.mock.patch.dict(os.environ, {pv.PASSWORD_KEY: password}), \
+        # The iso stage looks for docker or podman on PATH before it builds (the machine may have neither): PATH holds
+        # only a stand-in, never run (the package tests' fake engine builds), so nothing else of the machine's is used.
+        engine_dir = self.world.base / "engine-bin"
+        if not engine_dir.exists():
+            engine_dir.mkdir()
+            (engine_dir / "docker").write_text("#!/bin/sh\necho 'the stand-in engine was run' >&2\nexit 99\n")
+            (engine_dir / "docker").chmod(0o755)
+        with unittest.mock.patch.dict(os.environ, {pv.PASSWORD_KEY: password, "PATH": str(engine_dir)}), \
                 unittest.mock.patch.object(fake_generator.answer.subprocess, "run", fake_generator.FakeRun()), \
                 contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(err):
             code = pv.bootstrap.main([str(a) for a in args], run=fake_generator.FakeEngine())
