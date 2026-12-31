@@ -1,6 +1,6 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "https://doku-lab.invalid/schemas/doku.hardware-observation/1",
+  "$id": "https://doku.invalid/schemas/doku.hardware-observation/1",
   "title": "doku.hardware-observation/1",
   "description": "What one read-only discovery saw on one machine: identity, firmware, CPU, memory, disks with their udev identities and storage signatures (fingerprints), network cards, management devices, and what could not be read. Private (serials, MACs): never in a public repository. A value that could not be read is null (unknown), never false or empty.",
   "type": "object",

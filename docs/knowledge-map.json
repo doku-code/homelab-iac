@@ -9290,6 +9290,48 @@
       ]
     },
     {
+      "id": "GUIDE-provisioning-data-contracts",
+      "title": "Provisioning data contracts",
+      "summary": "The provisioning documents (observation, host intent, input, plan, installation result): ids, producers, consumers, schemas, compatibility policy, how to change one.",
+      "importance": 3,
+      "lifecycle": "active",
+      "topics": [],
+      "applies_to": [],
+      "source_paths": [],
+      "last_verified": null,
+      "review_after": null,
+      "type": "guide",
+      "status": "current",
+      "path": "docs/guides/provisioning-data-contracts.md",
+      "tags": [
+        "guide",
+        "proxmox",
+        "installation",
+        "netbox",
+        "contracts"
+      ],
+      "component": null,
+      "technology": null,
+      "priority": null,
+      "milestone": null,
+      "source": null,
+      "version": null,
+      "headings": [
+        "Provisioning data contracts",
+        "The contracts",
+        "Compatibility policy",
+        "Where a definition lives",
+        "Changing a contract",
+        "Tests"
+      ],
+      "relations": {
+        "related": [
+          "GUIDE-proxmox-ve-automated-installation"
+        ]
+      },
+      "backrefs": []
+    },
+    {
       "id": "GUIDE-proxmox-backup-server-on-truenas-install-configure-register",
       "title": "Proxmox Backup Server on TrueNAS: install, configure, register, restore test and recover",
       "summary": "How the PBS VM on TrueNAS is built from the repository (VM file, unattended ISO, role pbs), its clients and their encryption keys, registered on doku-lab as a controlled operation, monitored, capacity-checked, restore-tested with a key-recovery drill and recovered; the lead's deployment checklist",
@@ -9883,7 +9925,12 @@
           "REF-proxmox-backup-server-4-2-unattended-installation-proxmox-ba"
         ]
       },
-      "backrefs": []
+      "backrefs": [
+        {
+          "from": "GUIDE-provisioning-data-contracts",
+          "field": "related"
+        }
+      ]
     },
     {
       "id": "GUIDE-rack-display",
@@ -27273,6 +27320,7 @@
       "GUIDE-plane-decommissioning",
       "GUIDE-postgresql-backups",
       "GUIDE-postgresql-major-version-upgrade-how-the-shared-cluster-move",
+      "GUIDE-provisioning-data-contracts",
       "GUIDE-proxmox-backup-server-on-truenas-install-configure-register",
       "GUIDE-proxmox-hosts",
       "GUIDE-proxmox-installation-media",
@@ -27763,6 +27811,9 @@
     "configuration": [
       "TASK-094"
     ],
+    "contracts": [
+      "GUIDE-provisioning-data-contracts"
+    ],
     "conventions": [
       "INV-engineering-audit-2026-12-part-3-repository-presentation-doc",
       "TASK-108",
@@ -28061,6 +28112,7 @@
       "GUIDE-plane-decommissioning",
       "GUIDE-postgresql-backups",
       "GUIDE-postgresql-major-version-upgrade-how-the-shared-cluster-move",
+      "GUIDE-provisioning-data-contracts",
       "GUIDE-proxmox-backup-server-on-truenas-install-configure-register",
       "GUIDE-proxmox-hosts",
       "GUIDE-proxmox-installation-media",
@@ -28152,6 +28204,7 @@
       "TASK-022"
     ],
     "installation": [
+      "GUIDE-provisioning-data-contracts",
       "GUIDE-proxmox-ve-automated-installation",
       "REF-proxmox-ve-9-3-automated-installation"
     ],
@@ -28364,6 +28417,7 @@
       "ARCH-topology-in-grafana",
       "DOC-infrastructure-inventory",
       "GUIDE-disposable-vm",
+      "GUIDE-provisioning-data-contracts",
       "M013",
       "REF-netbox-4-7-rest-api-chart-8-3-107-and-the-netbox-netbox-coll",
       "TASK-023",
@@ -28699,6 +28753,7 @@
       "ARCH-kiosk-display",
       "GUIDE-kiosk-vm",
       "GUIDE-map-infrastructure",
+      "GUIDE-provisioning-data-contracts",
       "GUIDE-proxmox-backup-server-on-truenas-install-configure-register",
       "GUIDE-proxmox-hosts",
       "GUIDE-proxmox-installation-media",

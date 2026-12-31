@@ -271,9 +271,11 @@ in about an hour, with docker or podman for the assistant:
    Debian again from scsi0: it must boot as itself and be `running` (`degraded` fails), and it reads the installed system with that system off
    (`validation.READ_INSTALLED`: its host keys, the first-boot report, the login screen's file). Only if the two
    channels show the same Ed25519 key is it pinned, in the run's own `known_hosts`.
-6. The second boot, as root over SSH with that key: the pinned release, the hostname and address of the input, the
+6. The second boot, as root over SSH with that key: the pinned release, the hostname and address of the input (the
+   first-boot report's hostname and proxmox-ve the same as the live system's), the machine the plan was bound to (its
+   management card's MAC on an interface, the firmware's UUID and serial the plan's: `installed.identity`), the
    first-boot report with every fact recorded with exit status 0 and the pinned key's fingerprint (and its `done` mark
-   the same as after the first boot: it ran once), standalone, root login by key only (set by the first-boot script), no plain password and no private key but those an installation generates
+   a UTC time, not before the plan, and the same as after the first boot: it ran once), standalone, root login by key only (set by the first-boot script), no plain password and no private key but those an installation generates
    (each scan must prove it ran). Then the power-off, and scsi2 checked once more.
 
 The generated installers go on `pve-lab`'s own `local` storage only (`doku-validation-<vmid>-<case>.iso`, never shared
@@ -287,7 +289,10 @@ written. A slot that holds another lease by then is not touched: the result says
 removed installer (`qm set <vmid> --delete sata0`). The assistant's output goes to the log, never to standard output. Result in
 `.local/proxmox-install/validation/install-<time>/`: `result.json` (each check and the ten assumptions of the step 1
 review, each proven, failed, "to be confirmed on the screenshots" or "not provable on a VM"), `report.md` (for the work package), the observation, input, plan
-and manifests, what the installed system printed, and the negative runs' screens. Not provable on a VM: the installation
+and manifests, what the installed system printed, the negative runs' screens, and `installation-result.json`, the
+installation's `doku.installation-result/1` from the package's producer, written after the last check with every
+check of the installation (`install.*`, `installed.*`, `excluded.*`; [provisioning data
+contracts](provisioning-data-contracts.md)), which `report.md` reads back. Not provable on a VM: the installation
 stick as a candidate disk (the ISO is a CD-ROM there), a target with existing signatures, and the login screen itself
 (its file is read).
 

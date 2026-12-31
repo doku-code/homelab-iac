@@ -12,20 +12,16 @@ import json
 import re
 from pathlib import Path
 
-from . import Refused
+from . import Refused, contracts
+
 
 SCHEMA_FILE = Path(__file__).resolve().parent / "schemas/deployment-input-1.schema.json"
 SCHEMA_ID = "doku.deployment-input/1"
-KNOWN = {"$schema", "$id", "title", "description", "type", "additionalProperties", "required", "properties", "const",
-         "enum", "pattern", "minimum", "minItems", "items", "minProperties"}
-TYPES = {"object": dict, "array": list, "string": str, "boolean": bool, "null": type(None)}
 # The udev properties a disk may be pinned by, in the order the answer file prefers them: ID_SERIAL is what udev builds
 # for every bus (virtio: the serial alone; ATA, SCSI and NVMe: model and serial), the others where it is missing.
 PIN_ORDER = ("ID_SERIAL", "ID_SERIAL_SHORT", "ID_WWN")
 GLOB = re.compile(r"[*?\[\]!{}]")
 INSTALLABLE = ("planned", "staged")
-# Where a value is never repeated in a refusal: a private key or a password pasted by mistake must not reach a log.
-UNSHOWN = ("$.ssh_public_keys", "$.secrets")
 # Signatures that make an excluded disk unsafe beside a new installation of that filesystem: the installer's own pool or
 # volume group would meet one already there (an existing `pve` volume group is renamed by the installer, ZFS could import
 # the old pool as rpool). Refused until the disposable-VM run (#1107 step 3) shows what really happens.
@@ -34,65 +30,6 @@ EXCLUDED_CONFLICTS = {"zfs": {"zfs_member"}, "ext4": {"lvm2_member"}, "xfs": {"l
 
 def schema():
     return json.loads(SCHEMA_FILE.read_text())
-
-
-def _type_ok(value, expected):
-    names = expected if isinstance(expected, list) else [expected]
-    for name in names:
-        if name == "integer":
-            if isinstance(value, int) and not isinstance(value, bool):
-                return True
-        elif name == "number":
-            if isinstance(value, (int, float)) and not isinstance(value, bool):
-                return True
-        elif isinstance(value, TYPES[name]) and not (name != "boolean" and isinstance(value, bool)):
-            return True
-    return False
-
-
-def ecma(pattern):
-    """JSON Schema patterns are ECMA-262: an unescaped final $ is the end of the input, where Python's also matches
-    before a final newline."""
-    if pattern.endswith("$") and not pattern.endswith("\\$"):
-        return pattern[:-1] + r"\Z"
-    return pattern
-
-
-def structure(value, node, path="$"):
-    """The reasons value does not follow node (a schema node of the supported subset)."""
-    unknown = set(node) - KNOWN
-    if unknown:
-        raise ValueError(f"schema node {path} uses unsupported keywords {sorted(unknown)}")
-    errors = []
-    if "const" in node and value != node["const"]:
-        return [f"{path}: must be {node['const']!r}"]
-    shown = "(value not shown)" if path.startswith(UNSHOWN) else repr(value)
-    if "enum" in node and value not in node["enum"]:
-        return [f"{path}: must be one of {node['enum']}, not {shown}"]
-    if "type" in node and not _type_ok(value, node["type"]):
-        return [f"{path}: must be of type {node['type']}"]
-    if isinstance(value, str) and "pattern" in node and not re.search(ecma(node["pattern"]), value):
-        errors.append(f"{path}: {shown} does not match {node['pattern']}")
-    if isinstance(value, (int, float)) and not isinstance(value, bool) and "minimum" in node and value < node["minimum"]:
-        errors.append(f"{path}: below {node['minimum']}")
-    if isinstance(value, dict):
-        for key in node.get("required", []):
-            if key not in value:
-                errors.append(f"{path}: {key} is missing")
-        if node.get("additionalProperties") is False:
-            errors += [f"{path}: unknown key {key}" for key in value if key not in node.get("properties", {})]
-        if len(value) < node.get("minProperties", 0):
-            errors.append(f"{path}: needs at least {node['minProperties']} key(s)")
-        for key, child in node.get("properties", {}).items():
-            if key in value:
-                errors += structure(value[key], child, f"{path}.{key}")
-    if isinstance(value, list):
-        if len(value) < node.get("minItems", 0):
-            errors.append(f"{path}: needs at least {node['minItems']} item(s)")
-        if "items" in node:
-            for index, item in enumerate(value):
-                errors += structure(item, node["items"], f"{path}[{index}]")
-    return errors
 
 
 def public_key_ok(key):
@@ -206,7 +143,7 @@ def meaning(document, profile):
 def check(document, profiles, release):
     """The input if it may be planned; Refused with every reason otherwise. profiles: the site's, by name (checked by
     profile.check); release: the ISO release the site pins."""
-    errors = structure(document, schema())
+    errors = contracts.errors(document, SCHEMA_ID)  # another major named as such (#1152)
     if errors:
         raise Refused("deployment input refused:\n  " + "\n  ".join(errors))
     if document["profile"] not in profiles:

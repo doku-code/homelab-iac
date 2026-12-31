@@ -3,6 +3,7 @@
 workflow, the host, the guest and a simulated live system on the serial console (the package's tests/test_live.py).
 Nothing is contacted; no credential."""
 import contextlib
+import datetime
 import hashlib
 import importlib.util
 import io
@@ -549,11 +550,23 @@ def synthetic_key(seed):
 
 CONTROLLER_KEY = synthetic_key("controller") + " controller@offline"
 HOST_KEY, OTHER_KEY = synthetic_key("installed"), synthetic_key("another")
-DONE = "2026-12-31T01:02:03Z"
+# The first boot's `done` mark: after the plan, which the run makes with the real clock (an installation result refuses a
+# first boot older than its plan, #1152); a second boot's mark an hour later.
+_LATER = datetime.datetime.now(datetime.timezone.utc) + datetime.timedelta(hours=1)
+DONE, DONE_AGAIN = _LATER.strftime("%Y-%m-%dT%H:%M:%SZ"), (_LATER + datetime.timedelta(hours=1)).strftime("%Y-%m-%dT%H:%M:%SZ")
 EMPTY = hashlib.sha256(bytes(64 * 1024 ** 2)).hexdigest()  # the target's first 64 MiB, blank
 WRITTEN, KEPT, CHANGED, OS, OS_BOOTED = "3" * 64, "1" * 64, "9" * 64, "5" * 64, "6" * 64
 PPM = b"P6\n2 1\n255\n" + bytes([255, 0, 0, 0, 0, 255])
 BLACK = b"P6\n2 1\n255\n" + bytes(6)  # a screen of one colour (run 4: what Debian's console showed by then)
+
+
+def recorded_failed(result, check):
+    """The run's installation-result.json, read by its consumer, says failed, with `check` among its failed checks."""
+    made = pv.installation.read(json.loads((Path(result["artifacts"]) / "installation-result.json").read_text()))
+    failed = [c["name"] for c in made["checks"] if not c["ok"]]
+    assert made["status"] == "failed" and check in failed, (check, made["status"], failed)
+    report = (Path(result["artifacts"]) / "report.md").read_text()
+    assert "Installation result (doku.installation-result/1): failed" in report and check in report, report
 
 
 def installer_observation():
@@ -563,6 +576,11 @@ def installer_observation():
                        fake_live.vm_disk("sdb", pv.TARGET["serial"], [], 32 * 1024 ** 3),
                        fake_live.vm_disk("sdc", pv.KEPT["serial"], ["ext4"], 4 * 1024 ** 3)]
     return seen
+
+
+# The installer VM as its observation describes it: what the installed system's firmware and card must show.
+INSTALLED_SYSTEM = installer_observation()["identity"]["system"]
+INSTALLED_MAC = next(c["mac_permanent"] for c in installer_observation()["network"] if not c["wireless"])
 
 
 class InstallProxmox:
@@ -738,14 +756,19 @@ class InstallWorld(World):
             "systemctl is-system-running --wait || true": "running\n",
             "hostname -f": "lab-disp-02.validation.invalid\n",
             "pveversion -v": "proxmox-ve: 9.3.1 (running kernel: 6.17.2-1-pve)\n",
-            "ip -j address": json.dumps([{"ifname": "vmbr0", "addr_info": [
+            "ip -j address": json.dumps([{"ifname": "vmbr0", "address": INSTALLED_MAC, "addr_info": [
                 {"family": "inet", "local": "192.168.0.242", "prefixlen": 24}]}]),
+            # The firmware's identity, the observed machine's (#1152: installed.identity).
+            "cat /sys/class/dmi/id/product_uuid": INSTALLED_SYSTEM["uuid"] + "\n",
+            "cat /sys/class/dmi/id/product_serial": INSTALLED_SYSTEM["serial"] + "\n",
             "sshd -T": "permitrootlogin prohibit-password\npasswordauthentication yes\n",
             "test -e /etc/pve/corosync.conf && echo present || echo absent": "absent\n",
             "cat /root/doku-install-report/status": "".join(f"{f} 0\n" for f in validation.FIRST_BOOT_FACTS),
             "cat /root/doku-install-report/done": self.done_after[1] + "\n",
             "cat /root/doku-install-report/cluster": "standalone\n",
             "cat /root/doku-install-report/host-keys": f"256 {fingerprint} root@lab-disp-02 (ED25519)\n",
+            "cat /root/doku-install-report/hostname": "lab-disp-02.validation.invalid\n",
+            "cat /root/doku-install-report/pveversion": "proxmox-ve: 9.3.1 (running kernel: 6.17.2-1-pve)\n",
             validation.private_key_scan_command(): self.private_keys + "DOKU-SCAN-EXIT 0\n",
         }
 
@@ -917,10 +940,24 @@ def test_the_install_run():
                 assert stat.S_IMODE(path.stat().st_mode) & 0o077 == 0, path
         assert {"result.json", "report.md", "observation.json", "install/deployment-input.json", "install/plan.json",
                 "install/manifest.json", "installed-offline.txt", "installed-ssh.json",
-                "negative-absent-disk-screen.png", "negative-other-card-screen.png"} <= kept, kept
+                "negative-absent-disk-screen.png", "negative-other-card-screen.png", "installation-result.json"} <= kept, kept
+        # #1152: the run's doku.installation-result/1, from the package's producer, as its consumers read it.
+        made = pv.installation.read(json.loads((out / "installation-result.json").read_text()))
+        assert made["status"] == "passed" and result["installation_result"]["status"] == "passed", made
+        assert made["plan_digest"] == result["plan_digest"] and made["device"]["netbox_device_id"] == 1, made
+        assert made["installed"]["hostname"] == "lab-disp-02.validation.invalid" and made["installed"]["proxmox_ve"] == "9.3.1"
+        assert made["installed"]["address"] == "192.168.0.242/24" and made["installed"]["cluster"] == "standalone"
+        assert [k["fingerprint"] for k in made["installed"]["host_keys"]] == [validation.fingerprint(HOST_KEY)]
+        # Every check of the installation, the verification's among them, and none of the harness's own (review 1, 1).
+        assert {c["name"] for c in made["checks"]} == {n for n in result["checks"] if n.startswith(pv.INSTALLATION_CHECKS)}
+        assert set(pv.installation.REQUIRED_CHECKS) <= {c["name"] for c in made["checks"]}, made["checks"]
+        assert {"install.os_unchanged", "install.excluded_unchanged", "excluded.unchanged_at_end", "installed.identity",
+                "installed.login_screen", "installed.first_boot_once"} <= {c["name"] for c in made["checks"]}
         assert (out / "negative-absent-disk-screen.png").read_bytes().startswith(b"\x89PNG\r\n\x1a\n")
         report = (out / "report.md").read_text()
         assert "Installation validation on lab-disp-02: passed" in report and "not provable on a VM" in report
+        # The report reads the result back through its consumer (#1152, review 1 finding 8).
+        assert "Installation result (doku.installation-result/1): passed" in report, report
         assert result["teardown"] == {"status": "ok", "destroyed": True, "generated": "removed", "work_directory": "clean", "error": None,
                                       "checks": {"vmid_absent": True}}, result["teardown"]
         assert signal.getsignal(signal.SIGTERM) is SIGTERM_HANDLER
@@ -950,6 +987,12 @@ def test_install_failures():
             setattr(w, attribute, value)
             code, result = install(w)
             assert code == dv.EXIT_VERIFY and not result["checks"][check]["ok"], (check, result)
+            if check == "install.target_written":
+                # The run stops before the installed system is reached: nothing verified, so no result at all.
+                assert not (Path(result["artifacts"]) / "installation-result.json").exists(), result
+                assert "installation_result" not in result, result
+            elif check.startswith(pv.INSTALLATION_CHECKS):
+                recorded_failed(result, check)
             ended(w, result)
     with install_world() as w:  # the slot changes hands after an upload: nothing more is booted, its files not touched
         original = w.script
@@ -966,7 +1009,7 @@ def test_install_failures():
     for check, change in (
         ("installed.release", {"pveversion -v": "proxmox-ve: 9.2.4 (running kernel: 6.14.8-2-pve)\n"}),
         ("installed.hostname", {"hostname -f": "lab-disp-02.other.invalid\n"}),
-        ("installed.address", {"ip -j address": json.dumps([{"ifname": "vmbr0", "addr_info": [
+        ("installed.address", {"ip -j address": json.dumps([{"ifname": "vmbr0", "address": INSTALLED_MAC, "addr_info": [
             {"family": "inet", "local": "192.168.0.243", "prefixlen": 24}]}])}),
         ("installed.standalone", {report + "cluster": "member\n"}),
         ("installed.standalone", {"test -e /etc/pve/corosync.conf && echo present || echo absent": "present\n"}),
@@ -980,6 +1023,9 @@ def test_install_failures():
             failed = sorted(k for k, v in result["checks"].items() if not v["ok"])
             assert code == dv.EXIT_VERIFY and failed == [check], (check, failed, result.get("error"))
             assert "excluded.unchanged_at_end" in result["checks"], "the run went on to the end"
+            # The installation result says so too (#1152): failed, with that check failed.
+            made = pv.installation.read(json.loads((Path(result["artifacts"]) / "installation-result.json").read_text()))
+            assert made["status"] == "failed" and [c["name"] for c in made["checks"] if not c["ok"]] == [check], made
             ended(w, result)
     for attribute, value, check in (("debian_hostname", "debian", "debian.boots_clean"),
                                     ("issue", "no fingerprint here\n", "installed.login_screen")):
@@ -1024,6 +1070,7 @@ def test_install_failures():
         w.installer_writes_kept = True
         code, result = install(w)
         assert code == dv.EXIT_VERIFY and not result["checks"]["install.excluded_unchanged"]["ok"], result
+        recorded_failed(result, "install.excluded_unchanged")  # review 1, finding 1: never a passed result
         ended(w, result)
     with install_world() as w:  # the network shows another key than the disk holds: never pinned, no root SSH
         w.network_key = OTHER_KEY
@@ -1032,7 +1079,7 @@ def test_install_failures():
         assert w.pinned is None and not w.ssh_calls
         ended(w, result)
     with install_world() as w:  # the first-boot script ran again on the second boot
-        w.done_after = [DONE, "2026-12-31T02:00:00Z"]
+        w.done_after = [DONE, DONE_AGAIN]
         code, result = install(w)
         assert code == dv.EXIT_VERIFY and not result["checks"]["installed.first_boot_once"]["ok"], result
         ended(w, result)
@@ -1105,6 +1152,7 @@ def review_2_failures(ended):
         code, result = install(w)
         failed = sorted(k for k, v in result["checks"].items() if not v["ok"])
         assert code == dv.EXIT_VERIFY and failed == ["install.os_unchanged"], failed
+        recorded_failed(result, "install.os_unchanged")  # review 1, finding 1
         ended(w, result)
     # #1107 run 4: a negative case's VM boots Debian (the order read back would refuse it now; the run's own checks
     # catch it all the same): the Debian address answers during the wait and the screen is blank, each a failed check.
@@ -1132,6 +1180,19 @@ def review_2_failures(ended):
         assert code == dv.EXIT_VERIFY and "192.168.0.242:22 answered after about" in result["error"], result["error"]
         assert "booted Debian, not the installer" in detail and int(detail.split("about ")[1].split(" s")[0]) < 60, detail
         ended(w, result)
+    # Review 1, finding 2: another machine answers (its firmware's UUID differs from the plan's); finding 3: the
+    # first-boot report names another host than the live system does.
+    for change, check in (({"cat /sys/class/dmi/id/product_uuid": "00000000-0000-4000-8000-0000000000cd\n"},
+                           "installed.identity"),
+                          ({"cat /root/doku-install-report/hostname": "lab-disp-09.validation.invalid\n"},
+                           "installed.hostname")):
+        with install_world() as w:
+            w.overrides = change
+            code, result = install(w)
+            failed = sorted(k for k, v in result["checks"].items() if not v["ok"])
+            assert code == dv.EXIT_VERIFY and failed == [check], (check, failed, result.get("error"))
+            recorded_failed(result, check)
+            ended(w, result)
     with install_world() as w:  # finding 8: a target that is not blank stops the run before anything is built
         w.target = WRITTEN
         code, result = install(w)

@@ -26,7 +26,7 @@ sys.path.insert(0, str(HERE.parent / "src"))
 
 import yaml  # noqa: E402
 
-from doku_proxmox_bootstrap import Refused, answer, cli, deployment_input, iso, plan  # noqa: E402
+from doku_proxmox_bootstrap import Refused, answer, cli, contracts, deployment_input, iso, plan  # noqa: E402
 
 FIXTURE = json.loads((HERE / "fixtures/deployment-input.json").read_text())
 SETTINGS = yaml.safe_load((HERE / "fixtures/settings.yaml").read_text())
@@ -109,7 +109,7 @@ class Input(unittest.TestCase):
 
     def test_unsupported_schema_keyword_is_an_error(self):
         with self.assertRaises(ValueError):
-            deployment_input.structure("x", {"type": "string", "format": "uuid"})
+            contracts.structure("x", {"type": "string", "format": "uuid"})
 
     def refused(self, change, words):
         with self.assertRaises(Refused) as caught:
@@ -349,7 +349,7 @@ class Plan(unittest.TestCase):
                  (extended, saved, NOW, "altered after it was made"),
                  (saved, changed, NOW, "plan changed since it was made (answer)"),
                  (saved, saved, NOW + datetime.timedelta(days=8), "expired"),
-                 ({"schema": "x"}, saved, NOW, "not a doku.installation-plan/1"),
+                 ({"schema": "x"}, saved, NOW, "not a doku.deployment-plan/1"),
                  ({"schema": plan.SCHEMA}, saved, NOW, "incomplete")]
         for old, new, when, words in cases:
             with self.subTest(words=words), self.assertRaises(Refused) as caught:

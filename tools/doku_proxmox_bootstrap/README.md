@@ -20,7 +20,8 @@ Stages, each a separate command (`python -m doku_proxmox_bootstrap <stage> --set
   against the schema, then refused when its identities are ambiguous, its target is live, removable or carries
   signatures not approved for destruction, or NetBox and the observation disagree.
 - `plan`: the answer file is rendered (one exact udev identity for the disk, the MAC for the card, the root password's
-  SHA-512 crypt with a per-host salt), and `plan.txt` and `plan.json` are written; the plan's digest binds the asset,
+  SHA-512 crypt with a per-host salt), and `plan.txt` and `plan.json` (`doku.deployment-plan/1`, checked against its
+  schema) are written; the plan's digest binds the asset,
   the disk and card identities and every input of the artifact.
 - `iso --authorized-digest D`: refused unless D is the saved plan's digest and the one the same inputs give now, and
   the plan is unaltered and still valid (the observation's time plus `plan_validity_days`, inside the digest); the official ISO is
@@ -28,10 +29,21 @@ Stages, each a separate command (`python -m doku_proxmox_bootstrap <stage> --set
   container, the embedded answer is read back and compared before the ISO gets its name, and a sanitized
   `manifest.json` (no identity, hashed or not) is written.
 
+- the installation result: `installation_result.verification` makes the post-installation checks from what the
+  installed system shows over SSH (`VERIFY_COMMANDS`, the two scans, the pinned host key), `installation_result.build`
+  the `doku.installation-result/1` bound to the authorized plan and the device (checked against its schema before it is
+  returned); `installation_result.read` is a consumer's entry (another major refused). doku-netbox's post-installation
+  reconciliation reads it. `tests/fixtures/installation-result.json` is what the producer makes of the synthetic plan
+  and `tests/fixtures/installed-system.json`, kept current by a test.
+
 - `live`: the live-stick discovery route proven on a VM (#1107 step 3): the scripts that prepare an old Proxmox VE
   disk and the collector's stick, the operator's lines at the live console (`OPERATOR`), the serial-console dialogue
   (GRUB's command line, then the shell) over any byte transport, and the verdicts read from its transcript. The site's
   runner drives the VM; `cli.check_live` checks the image pins (`settings.live`, optional for the other stages).
+
+Contracts: `contracts.CONTRACTS` lists the documents this package is authoritative for, one closed schema each, with a
+fixture each in `tests/fixtures/`; `contracts.check` is what producers and consumers call (another major is refused as
+such). The policy and how to change a contract: homelab-iac's `docs/guides/provisioning-data-contracts.md`.
 
 The caller supplies the settings (ISO and assistant pins, profiles, the plan's validity) and the root password in the
 environment variable the input's secret reference names. Tests: `python -m unittest discover -s tests` (synthetic data: a

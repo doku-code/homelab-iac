@@ -11,9 +11,9 @@ import re
 import unicodedata
 from pathlib import Path
 
-from . import Refused
+from . import Refused, contracts
 from .collector import identity_value, uuid_value
-from .deployment_input import schema as input_schema, structure
+from .deployment_input import schema as input_schema
 
 SCHEMA_FILE = Path(__file__).resolve().parent / "schemas/hardware-observation-1.schema.json"
 SCHEMA_ID = "doku.hardware-observation/1"
@@ -40,7 +40,7 @@ UNDESCRIBED = ("disk-skipped",)
 def check(observation):
     """The observation is one (schema, and signatures present exactly when read): it may be kept and reported, even
     when it cannot be planned on (usable)."""
-    errors = structure(observation, schema())
+    errors = contracts.errors(observation, SCHEMA_ID)  # another major named as such (#1152)
     if not errors:
         errors = [f"storage {d['name_kernel']}: signatures_status {d['signatures_status']} with signatures "
                   f"{'listed' if d['signatures'] is not None else 'missing'}" for d in observation["storage"]
