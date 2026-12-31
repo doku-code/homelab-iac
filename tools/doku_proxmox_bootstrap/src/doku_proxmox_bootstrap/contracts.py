@@ -16,6 +16,7 @@ SCHEMAS = Path(__file__).resolve().parent / "schemas"
 CONTRACTS = {
     "doku.hardware-observation/1": "hardware-observation-1.schema.json",
     "doku.deployment-input/1": "deployment-input-1.schema.json",
+    "doku.deployment-plan/1": "deployment-plan-1.schema.json",
     "doku.installation-result/1": "installation-result-1.schema.json",
 }
 

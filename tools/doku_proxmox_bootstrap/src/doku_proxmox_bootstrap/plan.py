@@ -1,4 +1,4 @@
-"""The installation plan (doku.installation-plan/1): what the operator reads and authorizes, and its digest.
+"""The deployment plan (doku.deployment-plan/1): what the operator reads and authorizes, and its digest.
 
 The digest covers what the destructive authorization is bound to (the asset, its identity, the target and excluded
 disks, the card), every input of the artifact (the deployment input, the answer file, the first-boot script, the
@@ -12,7 +12,7 @@ import datetime
 import hashlib
 import json
 
-from . import Refused, __version__
+from . import Refused, __version__, contracts
 from .deployment_input import digest as input_digest, pin
 from .iso import STAGING, assistant_script
 
@@ -24,7 +24,7 @@ CLOCK_SKEW = datetime.timedelta(minutes=10)
 def utcnow():
     return datetime.datetime.now(datetime.timezone.utc)
 
-SCHEMA = "doku.installation-plan/1"
+SCHEMA = "doku.deployment-plan/1"
 
 
 def sha256_bytes(data):
@@ -90,20 +90,24 @@ def build(document, answer_text, first_boot, settings, now=None):
             "digests": digests(document, answer_text, first_boot, settings),
             "created": now.strftime(STAMP), "valid_until": until.strftime(STAMP)}
     plan["digest"] = plan_digest(plan)
-    return plan
+    return contracts.check(plan, SCHEMA, "the plan")
 
 
 def verify(saved, current, now=None):
     """Refused unless the saved plan is the current one, untampered and still valid."""
     now = now or utcnow()
-    if not isinstance(saved, dict) or saved.get("schema") != SCHEMA:
-        raise Refused("the saved plan is not a doku.installation-plan/1: run the plan stage")
+    name = SCHEMA.rsplit("/", 1)[0] + "/"
+    if not isinstance(saved, dict) or not isinstance(saved.get("schema"), str) or not saved["schema"].startswith(name):
+        raise Refused(f"the saved plan is not a {SCHEMA}: run the plan stage")
+    if saved["schema"] != SCHEMA:
+        contracts.check(saved, SCHEMA, "the saved plan")  # another major, refused as such
     try:
         recorded = plan_digest(saved)
     except KeyError:
         raise Refused("the saved plan is incomplete: run the plan stage") from None
     if recorded != saved.get("digest"):
         raise Refused("the saved plan was altered after it was made: its digest does not match its content")
+    contracts.check(saved, SCHEMA, "the saved plan")
     if saved["digest"] != current["digest"]:
         changed = sorted(k for k in current["digests"] if saved["digests"].get(k) != current["digests"][k])
         if saved["bound"] != current["bound"]:

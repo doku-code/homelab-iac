@@ -20,7 +20,8 @@ Stages, each a separate command (`python -m doku_proxmox_bootstrap <stage> --set
   against the schema, then refused when its identities are ambiguous, its target is live, removable or carries
   signatures not approved for destruction, or NetBox and the observation disagree.
 - `plan`: the answer file is rendered (one exact udev identity for the disk, the MAC for the card, the root password's
-  SHA-512 crypt with a per-host salt), and `plan.txt` and `plan.json` are written; the plan's digest binds the asset,
+  SHA-512 crypt with a per-host salt), and `plan.txt` and `plan.json` (`doku.deployment-plan/1`, checked against its
+  schema) are written; the plan's digest binds the asset,
   the disk and card identities and every input of the artifact.
 - `iso --authorized-digest D`: refused unless D is the saved plan's digest and the one the same inputs give now, and
   the plan is unaltered and still valid (the observation's time plus `plan_validity_days`, inside the digest); the official ISO is

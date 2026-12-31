@@ -2843,10 +2843,12 @@ pbs-config-backup:
 	proxmox-install-check-observation proxmox-install-check-input proxmox-install-plan proxmox-install-iso
 
 # Proxmox VE automated installation (#1107; docs/guides/proxmox-ve-automated-installation.md). Offline: the package
-# tools/doku_proxmox_bootstrap and the site's settings, wrapper and targets.
+# tools/doku_proxmox_bootstrap and the site's settings, wrapper and targets; the provisioning chain (#1152,
+# docs/guides/provisioning-data-contracts.md).
 proxmox-install-check:
 	$(VENV)/bin/python tests/proxmox-install.py
 	$(VENV)/bin/python tests/proxmox-install-validate.py
+	$(VENV)/bin/python tests/provisioning-chain.py
 
 # The hardware observation of a running system (the package's collector over root SSH: reads only; the login leaves the
 # host's own journal and login records) into .local/proxmox-install/<device>/observation.json, with its summary (disks,

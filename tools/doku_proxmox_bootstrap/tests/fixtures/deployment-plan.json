@@ -1,0 +1,36 @@
+{
+ "bound": {
+  "asset_tag": "SYN-ASSET-0001",
+  "excluded_disks": [
+   {
+    "property": "ID_SERIAL",
+    "value": "SYN_SATA_1000_SYN-DISK-0002"
+   }
+  ],
+  "management_mac": "02:00:00:00:00:01",
+  "netbox_device_id": 9001,
+  "system_identity": {
+   "system_serial": "SYN-SYS-0001",
+   "system_uuid": "00000000-0000-4000-8000-000000000001"
+  },
+  "target_disks": [
+   {
+    "property": "ID_SERIAL",
+    "value": "SYN_NVMe_512_SYN-DISK-0001"
+   }
+  ]
+ },
+ "created": "2026-12-31T12:00:00Z",
+ "digest": "f90efa3a519886ea553ba9078a8bd56806c77477c735fa14aa878317f02ef091",
+ "digests": {
+  "answer": "ab9fc817bde5f49b98e2427b4fa8941e43ce355731d730f736559bf8c0637c26",
+  "assistant": "9.2.14 registry.example.test/debian:13-slim@sha256:1111111111111111111111111111111111111111111111111111111111111111",
+  "assistant_recipe": "db307a3098f447ef8ea7e6c6ebdeb2188a2d360e98fc759c947411eea315bd30",
+  "first_boot": "ce56b63246855c5833f60fc012552788ecd5743a15fa145510d9d89e328e360c",
+  "input": "ad1ed612f4ccf5d19b07d3f3ce2161ac6eecf5046bb9eba6ff8166d17e92436e",
+  "source_iso": "0000000000000000000000000000000000000000000000000000000000000000"
+ },
+ "generator": "0.1.0",
+ "schema": "doku.deployment-plan/1",
+ "valid_until": "2027-01-07T00:10:00Z"
+}

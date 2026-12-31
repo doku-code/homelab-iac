@@ -1,0 +1,172 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://doku-lab.invalid/schemas/doku.deployment-plan/1",
+  "title": "doku.deployment-plan/1",
+  "description": "DeploymentPlan: what the operator reads and authorizes, made by the generator (plan.build) from a doku.deployment-input/1. digest is the SHA-256 of the canonical JSON of schema, generator, bound, digests and valid_until (not created): the authorization names it, the iso stage recomputes it.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schema",
+    "generator",
+    "bound",
+    "digests",
+    "created",
+    "valid_until",
+    "digest"
+  ],
+  "properties": {
+    "schema": {
+      "const": "doku.deployment-plan/1"
+    },
+    "generator": {
+      "description": "the doku_proxmox_bootstrap version that made the plan",
+      "type": "string",
+      "pattern": "^[0-9]+\\.[0-9]+\\.[0-9]+$"
+    },
+    "bound": {
+      "description": "what the destructive authorization is bound to: the asset and its stable identities",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "netbox_device_id",
+        "asset_tag",
+        "system_identity",
+        "target_disks",
+        "excluded_disks",
+        "management_mac"
+      ],
+      "properties": {
+        "netbox_device_id": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "asset_tag": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9._-]{1,50}$"
+        },
+        "system_identity": {
+          "type": "object",
+          "additionalProperties": false,
+          "minProperties": 1,
+          "properties": {
+            "system_serial": {
+              "type": "string",
+              "pattern": "^[A-Za-z0-9._-]{1,64}$"
+            },
+            "system_uuid": {
+              "type": "string",
+              "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"
+            }
+          }
+        },
+        "target_disks": {
+          "description": "the udev identity the answer file selects each target disk by",
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "property",
+              "value"
+            ],
+            "properties": {
+              "property": {
+                "enum": [
+                  "ID_SERIAL",
+                  "ID_SERIAL_SHORT",
+                  "ID_WWN"
+                ]
+              },
+              "value": {
+                "type": "string",
+                "pattern": "^[A-Za-z0-9#+.:=@_-]{1,128}$"
+              }
+            }
+          }
+        },
+        "excluded_disks": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "property",
+              "value"
+            ],
+            "properties": {
+              "property": {
+                "enum": [
+                  "ID_SERIAL",
+                  "ID_SERIAL_SHORT",
+                  "ID_WWN"
+                ]
+              },
+              "value": {
+                "type": "string",
+                "pattern": "^[A-Za-z0-9#+.:=@_-]{1,128}$"
+              }
+            }
+          }
+        },
+        "management_mac": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{2}(:[0-9a-f]{2}){5}$"
+        }
+      }
+    },
+    "digests": {
+      "description": "every input of the artifact",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "input",
+        "answer",
+        "first_boot",
+        "source_iso",
+        "assistant",
+        "assistant_recipe"
+      ],
+      "properties": {
+        "input": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{64}$"
+        },
+        "answer": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{64}$"
+        },
+        "first_boot": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{64}$"
+        },
+        "source_iso": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{64}$"
+        },
+        "assistant": {
+          "description": "the assistant's package version and container image",
+          "type": "string",
+          "pattern": "^[A-Za-z0-9.+~_-]{1,64} [A-Za-z0-9./:@_-]{1,256}$"
+        },
+        "assistant_recipe": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{64}$"
+        }
+      }
+    },
+    "created": {
+      "type": "string",
+      "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z$"
+    },
+    "valid_until": {
+      "type": "string",
+      "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z$",
+      "description": "the observation's time plus plan_validity_days"
+    },
+    "digest": {
+      "type": "string",
+      "pattern": "^[0-9a-f]{64}$"
+    }
+  }
+}

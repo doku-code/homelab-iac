@@ -25,7 +25,7 @@ schema files, their fixtures and the tests below are the contract.
 | `doku.hardware-observation/1` | HardwareObservation | the collector (`collector.py`) | `tools/doku_proxmox_bootstrap/src/doku_proxmox_bootstrap/schemas/hardware-observation-1.schema.json` | `tools/doku_proxmox_bootstrap/tests/fixtures/hardware-observation.json` (the collector's output for the synthetic machine) | doku-netbox (reconciliation), the input stage |
 | `doku.host-intent/1` (today `doku.netbox-host-intent/1`, renamed before doku-netbox 0.5.0 is tagged) | PhysicalHost and DeploymentIntent | doku-netbox | doku-netbox-sdk (#1153) | doku-netbox-sdk's | the input stage |
 | `doku.deployment-input/1` | the generator's input: the intent merged with the observation | the input stage (not written yet: the inputs are made by hand or by `validation.vm_input`) | `…/schemas/deployment-input-1.schema.json` | `…/tests/fixtures/deployment-input.json` | the generator (`check-input`, `plan`, `iso`) |
-| `doku.deployment-plan/1` (today `doku.installation-plan/1`) | DeploymentPlan: what the operator authorizes, and its digest | the generator (`plan.build`) | `…/schemas/deployment-plan-1.schema.json` (the next commit of #1152) | `…/tests/fixtures/deployment-plan.json` (idem) | the iso stage, the operator's authorization |
+| `doku.deployment-plan/1` (`doku.installation-plan/1` until #1152) | DeploymentPlan: what the operator authorizes, and its digest | the generator (`plan.build`) | `…/schemas/deployment-plan-1.schema.json` | `…/tests/fixtures/deployment-plan.json` (the generator's output for the input fixture) | the iso stage (`plan.verify`), the operator's authorization |
 | `doku.installation-result/1` | InstallationResult: the first-boot report and the post-installation checks, bound to the plan and the device | first boot and the verification (`installation_result.verification`, `installation_result.build`) | `…/schemas/installation-result-1.schema.json` | `…/tests/fixtures/installation-result.json` (the producer's output for the synthetic plan and `installed-system.json`) | doku-netbox (post-installation reconciliation), the run's report (`installation_result.summary`) |
 
 Who owns which field: the producer of a document owns every field in it; a consumer never writes a document it
@@ -72,9 +72,19 @@ with the doku-netbox pin).
 
 ## Tests
 
-`tools/doku_proxmox_bootstrap/tests/test_contracts.py`: each schema closed and named as above, each fixture valid and
-synthetic, another major refused, the installation result's producer (its fixture byte for byte, its refusals, null
-facts, a failed check) and its consumer (`read`, `summary`). `tests/proxmox-install-validate.py`: the installation run
-emits its `doku.installation-result/1` from the producer, `passed`, or `failed` with the failing check. The chain test
-from the collector's fixture through doku-netbox to the post-installation reconciliation lands with the doku-netbox
-0.5.0 pin (#786).
+- `tools/doku_proxmox_bootstrap/tests/test_contracts.py`: each schema closed and named as above, each fixture valid and
+  synthetic, another major refused; the plan's producer (its fixture byte for byte, a value outside the schema never
+  emitted) and its consumer (`plan.verify`: another major, a plan outside the schema even with a matching digest); the
+  installation result's producer (its fixture byte for byte, its refusals, null facts, a failed check) and its consumer
+  (`read`, `summary`). The observation's producer and fixture: `test_collector.py`; the input's consumer:
+  `test_generator.py`.
+- `tests/proxmox-install-validate.py`: the installation run emits its `doku.installation-result/1` from the producer,
+  `passed`, or `failed` with the failing check.
+- `tests/provisioning-chain.py` (in `make proxmox-install-check`, run by `validate.yml`): the real code with the site's
+  settings, offline: the collector's fixture → the deployment input made from it → its check → the answer and the plan
+  → the iso stage's reading → the installed system's verification → the installation result, each edge checked
+  against its contract, and each consumer refusing another major. The input stage's stand-in is `validation.vm_input`.
+
+Not yet: the links through doku-netbox (the reader and reconciliation of the observation against its fake NetBox, the
+host intent, the post-installation reconciliation of the result) and the digest check of the SDK's copies against the
+authoritative files. Both need doku-netbox 0.5.0 (#786, #1153) and land with its pin, in the same change.

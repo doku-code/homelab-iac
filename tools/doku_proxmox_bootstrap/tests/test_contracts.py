@@ -28,6 +28,7 @@ VERIFIED = NOW + datetime.timedelta(hours=1)
 FIXTURE_OF = {
     "doku.hardware-observation/1": "hardware-observation.json",
     "doku.deployment-input/1": "deployment-input.json",
+    "doku.deployment-plan/1": "deployment-plan.json",
     "doku.installation-result/1": "installation-result.json",
 }
 # Synthetic only: documentation and loopback addresses, locally administered MACs, reserved domain names.
@@ -132,6 +133,43 @@ class Schemas(unittest.TestCase):
             with self.assertRaisesRegex(Refused, "another major"):
                 contracts.check(document, contract, "the document")
 
+
+
+class DeploymentPlan(unittest.TestCase):
+    def test_the_committed_fixture_is_what_the_generator_makes(self):
+        made = text(fixture_plan())
+        if os.environ.get(WRITE_ENV) == "1":
+            (FIXTURES / "deployment-plan.json").write_text(made)
+        self.assertEqual((FIXTURES / "deployment-plan.json").read_text(), made,
+                         f"regenerate with {WRITE_ENV}=1 and review the difference")
+
+    def test_the_generator_checks_what_it_emits(self):
+        """A value outside the schema never leaves plan.build (policy 1): here an assistant pin with a space in it."""
+        settings = copy.deepcopy(SETTINGS)
+        settings["assistant"]["package_version"] = "9.2 14"
+        document = fixture_input()
+        with self.assertRaisesRegex(Refused, r"the plan is not a valid doku.deployment-plan/1:\n  \$.digests.assistant"):
+            plan.build(document, rendered(document), cli.FIRST_BOOT.read_bytes(), settings, NOW)
+
+    def test_the_iso_stage_reads_only_this_major(self):
+        """plan.verify is the consumer: another major is refused as such, a plan outside the schema too, even with
+        a digest that matches its content."""
+        saved = json.loads((FIXTURES / "deployment-plan.json").read_text())
+        self.assertEqual(plan.verify(copy.deepcopy(saved), saved, now=NOW), saved)
+        other = dict(saved, schema="doku.deployment-plan/2")
+        with self.assertRaisesRegex(Refused, "another major of doku.deployment-plan"):
+            plan.verify(other, saved, now=NOW)
+        for schema in ("doku.installation-plan/1", None):
+            with self.assertRaisesRegex(Refused, "not a doku.deployment-plan/1: run the plan stage"):
+                plan.verify(dict(saved, schema=schema), saved, now=NOW)
+        extra = copy.deepcopy(saved)
+        extra["bound"]["serial"] = "SYN-0001"
+        with self.assertRaisesRegex(Refused, "altered after it was made"):
+            plan.verify(extra, saved, now=NOW)
+        sealed = copy.deepcopy(saved)
+        sealed["created"] = "yesterday"  # outside the digest: only the schema sees it
+        with self.assertRaisesRegex(Refused, r"the saved plan is not a valid doku.deployment-plan/1:\n  \$.created"):
+            plan.verify(sealed, saved, now=NOW)
 
 
 class InstallationResult(unittest.TestCase):

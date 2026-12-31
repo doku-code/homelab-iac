@@ -349,7 +349,7 @@ class Plan(unittest.TestCase):
                  (extended, saved, NOW, "altered after it was made"),
                  (saved, changed, NOW, "plan changed since it was made (answer)"),
                  (saved, saved, NOW + datetime.timedelta(days=8), "expired"),
-                 ({"schema": "x"}, saved, NOW, "not a doku.installation-plan/1"),
+                 ({"schema": "x"}, saved, NOW, "not a doku.deployment-plan/1"),
                  ({"schema": plan.SCHEMA}, saved, NOW, "incomplete")]
         for old, new, when, words in cases:
             with self.subTest(words=words), self.assertRaises(Refused) as caught:

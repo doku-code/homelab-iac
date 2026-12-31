@@ -89,7 +89,7 @@
   "proxmox_ve": "9.3.1",
   "release": "9.3-1"
  },
- "plan_digest": "9b08b268dbff8527e77460a8c760b0031428de1b14bae267b32b4712aa723057",
+ "plan_digest": "f90efa3a519886ea553ba9078a8bd56806c77477c735fa14aa878317f02ef091",
  "schema": "doku.installation-result/1",
  "status": "passed",
  "verified": "2026-12-31T13:00:00Z"
