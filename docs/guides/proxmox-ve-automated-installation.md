@@ -214,6 +214,9 @@ What this tooling adds before an ISO exists:
   the answer embedded in the ISO read back (`inspect-iso`) and compared with the planned one. Each run gives the
   container a fresh directory of its own as `/work` (the answer and the first-boot script only, never the plan or the
   input), removed when the run ends, so a container left running by an interrupted build writes nowhere that is used;
+  the official ISO is mounted read-only as `/source`, and `prepare-iso` stages its copy of it in `/work`
+  (`--tmp /work`: by default it stages beside its input, which a read-only mount refuses); `/work` needs room
+  for that copy and the new ISO, about twice the official ISO's size;
   the ISO gets its final name only after the comparison and is removed again if its manifest cannot be written. A
   failed run leaves no ISO, read-back or manifest; a plan with another digest removes the ISO and manifest of the
   previous one;

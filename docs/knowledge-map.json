@@ -16976,7 +16976,7 @@
       "technology": "Proxmox VE",
       "priority": null,
       "milestone": null,
-      "source": "https://enterprise.proxmox.com/iso/SHA256SUMS ; http://download.proxmox.com/debian/pve/dists/trixie/pve-no-subscription/binary-amd64/Packages.gz ; https://pve.proxmox.com/wiki/Automated_Installation",
+      "source": "https://enterprise.proxmox.com/iso/SHA256SUMS ; https://git.proxmox.com/?p=pve-installer.git (proxmox-auto-install-assistant/src/main.rs at the 9.2.14 release commit) ; http://download.proxmox.com/debian/pve/dists/trixie/pve-no-subscription/binary-amd64/Packages.gz ; https://pve.proxmox.com/wiki/Automated_Installation",
       "version": "Proxmox VE 9.3-1 ISO, proxmox-auto-install-assistant 9.2.14 (pve-no-subscription, trixie)",
       "headings": [
         "Proxmox VE 9.3: automated installation (pins and the behaviour the generator relies on)",

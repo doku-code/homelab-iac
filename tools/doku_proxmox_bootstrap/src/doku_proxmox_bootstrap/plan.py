@@ -14,7 +14,7 @@ import json
 
 from . import Refused, __version__
 from .deployment_input import digest as input_digest, pin
-from .iso import assistant_script
+from .iso import STAGING, assistant_script
 
 STAMP = "%Y-%m-%dT%H:%M:%SZ"
 # How far ahead of this machine's clock an observation's time may be (clocks differ a little), never more.
@@ -55,7 +55,7 @@ def digests(document, answer_text, first_boot, settings):
         "assistant": f"{assistant['package_version']} {assistant['image']}",
         # Every pin of the assistant (repository, suite, keyring, image) and the commands it runs, by placeholders.
         "assistant_recipe": sha256_bytes(json.dumps(
-            {"settings": assistant, "script": assistant_script(assistant, "/source/SOURCE", "OUTPUT", "INSPECTED")},
+            {"settings": assistant, "script": assistant_script(assistant, "/source/SOURCE", "OUTPUT", "INSPECTED", STAGING)},
             sort_keys=True).encode()),
     }
 

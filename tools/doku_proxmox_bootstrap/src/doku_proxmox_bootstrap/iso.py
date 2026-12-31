@@ -38,10 +38,16 @@ def sha256_file(path):
     return digest.hexdigest()
 
 
-def assistant_script(assistant, source, output, inspect_to=None):
+# Where prepare-iso stages its copy of the source ISO in the iso stage: the run's own directory, never /source.
+STAGING = "/work"
+
+
+def assistant_script(assistant, source, output, inspect_to=None, staging=None):
     """The shell commands run in the pinned Debian container: the Proxmox repository with its checked keyring, the
     pinned assistant, the answer validated, the ISO prepared from source (its path in the container) into
-    /work/<output>; with inspect_to, the embedded answer read back into /work/<inspect_to>."""
+    /work/<output>; with inspect_to, the embedded answer read back into /work/<inspect_to>. prepare-iso stages a copy
+    of the source ISO in staging (its --tmp), by default the source's own directory: a caller whose source is
+    mounted read-only names a writable one."""
     a = assistant
     steps = [
         "set -eu",
@@ -55,7 +61,7 @@ def assistant_script(assistant, source, output, inspect_to=None):
         f"apt-get install -y -qq --no-install-recommends proxmox-auto-install-assistant={a['package_version']} >/dev/null",
         "proxmox-auto-install-assistant validate-answer /work/answer.toml",
         f"proxmox-auto-install-assistant prepare-iso {source} --fetch-from iso --answer-file /work/answer.toml "
-        f"--on-first-boot /work/first-boot.sh --output /work/{output}",
+        f"--on-first-boot /work/first-boot.sh --output /work/{output}" + (f" --tmp {staging}" if staging else ""),
     ]
     if inspect_to:
         steps.append(f"proxmox-auto-install-assistant inspect-iso /work/{output} --show-sensitive > /work/{inspect_to}")
@@ -140,7 +146,9 @@ def build(document, plan, answer_text, first_boot, settings, workdir, source_iso
     write_private(workdir / "answer.toml", answer_text.encode())
     write_private(workdir / "first-boot.sh", first_boot, 0o700)
     source = Path(source_iso).resolve()
-    script = assistant_script(settings["assistant"], f"/source/{source.name}", partial, inspect_to=inspected)
+    # The source is mounted read-only: prepare-iso stages its copy in this run's directory, removed with it.
+    script = assistant_script(settings["assistant"], f"/source/{source.name}", partial, inspect_to=inspected,
+                              staging=STAGING)
     box = Path(tempfile.mkdtemp(prefix="run-", dir=workdir))  # mode 0700
     try:
         write_private(box / "answer.toml", answer_text.encode())
