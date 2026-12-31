@@ -58,6 +58,17 @@ class Input(unittest.TestCase):
         self.assertNotIn("SYN-DISK-0001", json.dumps(parsed["disk-setup"]))
         self.assertRegex(made["digest"], "^[0-9a-f]{64}$")
 
+    def test_the_timezone_is_one_the_assistant_takes(self):
+        """A zone of the zone table, matching the stand-in country: the real assistant refused Etc/UTC at the iso
+        stage (#1107, the first installation run on a real host)."""
+        document, text, _ = validated()
+        self.assertEqual((document["host"]["timezone"], document["host"]["country"]), ("Europe/Zurich", "ch"))
+        self.assertEqual(tomllib.loads(text)["global"]["timezone"], "Europe/Zurich")
+        fixture = json.loads((HERE / "fixtures" / "deployment-input.json").read_text())
+        for zone in (document["host"]["timezone"], fixture["host"]["timezone"]):
+            self.assertRegex(zone, r"^(Africa|America|Antarctica|Asia|Atlantic|Australia|Europe|Indian|Pacific)/[A-Z]",
+                             "a zone-table zone, never Etc/* or a bare abbreviation")
+
     def test_refusals(self):
         with self.assertRaises(Refused) as caught:
             built(target_serial="SYN-DISK-0009")
