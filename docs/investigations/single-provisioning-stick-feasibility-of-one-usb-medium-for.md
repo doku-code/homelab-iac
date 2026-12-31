@@ -97,7 +97,7 @@ the token stored in clear text in the ISO [verified in source; documented].
   (`zfs_create_rpool`, `zfs_ask_existing_zpool_rename`) imports an existing `rpool` and renames it `rpool-OLD-<id>`; an
   ext4 or XFS installation (`create_lvm_volumes`, `ask_existing_vg_rename_or_abort` for product `pve`) renames an
   existing volume group `pve` to `pve-OLD-<hex>`; neither asks. The package's input check refuses an excluded disk
-  holding a ZFS member for ZFS, and an LVM or md RAID member for ext4 and XFS (#1236; an md array can hold a volume group
+  holding a ZFS member for ZFS, and an LVM or RAID member (md, Intel or DDF) for ext4 and XFS (#1236; an array can hold a volume group
   `pve` the observation cannot see).
 - The `from-iso` first-boot script is part of the prepared ISO, so it is the same for every machine [verified in source].
 - The post-installation webhook is a JSON POST (schema 1.3) sent after a successful installation, before the reboot or

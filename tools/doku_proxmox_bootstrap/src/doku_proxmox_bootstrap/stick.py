@@ -190,6 +190,9 @@ def release_script(assistant, source, stem, staging=STAGING):
     return " && ".join(steps)
 
 
+BUILD = "/tmp/doku-stick"  # in the container, not mounted
+
+
 def assembly_script(loaders, parts, total_bytes, with_answer):
     """Per stick, in the pinned container, all in one file (no loop device, no mount): Debian's shim and GRUB from
     their pinned packages, the release checked, the GPT, each file system written at its partition's offset."""
@@ -200,22 +203,25 @@ def assembly_script(loaders, parts, total_bytes, with_answer):
         p = by[label]
         return p["start"], p["start"] * SECTOR, p["sectors"] * SECTOR // 1024
 
+    # The packages and the ESP's tree are built in the container's own /tmp (BUILD), never in the mounted work
+    # directory: a failed or interrupted assembly under a rootful engine leaves no root-owned directory there (security
+    # review of #1236, finding 7); only stick.img and loaders.sha256 are written into /work.
     steps = [
         "set -eu",
         "apt-get update -qq",
         "apt-get install -y -qq --no-install-recommends ca-certificates curl fdisk dosfstools mtools e2fsprogs >/dev/null",
-        "cd /work",
-        f"curl -fsSL -o shim.deb '{s['url']}'", f"echo '{s['sha256']}  shim.deb' | sha256sum -c --quiet",
-        f"curl -fsSL -o grub.deb '{g['url']}'", f"echo '{g['sha256']}  grub.deb' | sha256sum -c --quiet",
-        "dpkg-deb -x shim.deb debs", "dpkg-deb -x grub.deb debs",
+        f"mkdir -p {BUILD}", "cd /work",
+        f"curl -fsSL -o {BUILD}/shim.deb '{s['url']}'", f"echo '{s['sha256']}  {BUILD}/shim.deb' | sha256sum -c --quiet",
+        f"curl -fsSL -o {BUILD}/grub.deb '{g['url']}'", f"echo '{g['sha256']}  {BUILD}/grub.deb' | sha256sum -c --quiet",
+        f"dpkg-deb -x {BUILD}/shim.deb {BUILD}/debs", f"dpkg-deb -x {BUILD}/grub.deb {BUILD}/debs",
         "(cd /release; sha256sum -c --quiet SHA256SUMS)",
-        "mkdir -p esp/EFI/BOOT esp/EFI/debian esp/EFI/pve-installer esp/EFI/proxmox",
-        "cp debs/usr/lib/shim/shimx64.efi.signed esp/EFI/BOOT/BOOTX64.EFI",
-        "cp debs/usr/lib/grub/x86_64-efi-signed/grubx64.efi.signed esp/EFI/BOOT/grubx64.efi",
-        "cp /release/loaders/shimx64.efi /release/loaders/grubx64.efi esp/EFI/pve-installer/",
-        "cp menu/debian.cfg esp/EFI/debian/grub.cfg", "cp menu/grubenv esp/EFI/debian/grubenv",
-        "cp menu/proxmox.cfg esp/EFI/proxmox/grub.cfg",
-        "sha256sum esp/EFI/BOOT/BOOTX64.EFI esp/EFI/BOOT/grubx64.efi > loaders.sha256",
+        f"mkdir -p {BUILD}/esp/EFI/BOOT {BUILD}/esp/EFI/debian {BUILD}/esp/EFI/pve-installer {BUILD}/esp/EFI/proxmox",
+        f"cp {BUILD}/debs/usr/lib/shim/shimx64.efi.signed {BUILD}/esp/EFI/BOOT/BOOTX64.EFI",
+        f"cp {BUILD}/debs/usr/lib/grub/x86_64-efi-signed/grubx64.efi.signed {BUILD}/esp/EFI/BOOT/grubx64.efi",
+        f"cp /release/loaders/shimx64.efi /release/loaders/grubx64.efi {BUILD}/esp/EFI/pve-installer/",
+        f"cp menu/debian.cfg {BUILD}/esp/EFI/debian/grub.cfg", f"cp menu/grubenv {BUILD}/esp/EFI/debian/grubenv",
+        f"cp menu/proxmox.cfg {BUILD}/esp/EFI/proxmox/grub.cfg",
+        f"(cd {BUILD}; sha256sum esp/EFI/BOOT/BOOTX64.EFI esp/EFI/BOOT/grubx64.efi) > loaders.sha256",
         f"truncate -s {total_bytes} stick.img",
         "sfdisk --quiet stick.img < menu/layout.sfdisk",
     ]
@@ -224,7 +230,7 @@ def assembly_script(loaders, parts, total_bytes, with_answer):
         small = " -s 1" if label != "PVEREL" else ""
         steps.append(f"mkfs.fat -F 32{small} -n {label} --offset {sector} stick.img {kib} >/dev/null")
         if label == "PROVBOOT":
-            steps.append(f"mcopy -s -i stick.img@@{offset} esp/EFI ::/")
+            steps.append(f"mcopy -s -i stick.img@@{offset} {BUILD}/esp/EFI ::/")
         elif label == "PVEREL":
             steps.append(f"mcopy -i stick.img@@{offset} /release/vmlinuz /release/initrd.img /release/pve.iso "
                          "/release/SHA256SUMS ::/")
@@ -234,8 +240,7 @@ def assembly_script(loaders, parts, total_bytes, with_answer):
     for label, source in (("PROVLIVE", " -d /livefs"), ("PROVDATA", "")):
         _, offset, kib = at(label)
         steps.append(f"mke2fs -q -t ext4 -L {label} -m 0 -E offset={offset},root_owner=0:0{source} stick.img {kib}k")
-    steps += ["sfdisk --verify stick.img >/dev/null", "rm -rf debs esp shim.deb grub.deb",
-              'chown "$HOST_IDS" stick.img loaders.sha256']
+    steps += ["sfdisk --verify stick.img >/dev/null", 'chown "$HOST_IDS" stick.img loaders.sha256']
     return " && ".join(steps)
 
 

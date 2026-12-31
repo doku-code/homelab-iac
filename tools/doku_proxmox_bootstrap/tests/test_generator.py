@@ -190,7 +190,7 @@ class Input(unittest.TestCase):
         """The installer renames an existing `pve` volume group on any disk it can see (Install.pm,
         ask_existing_vg_rename_or_abort): a whole-disk or partition LVM member, or an md RAID member behind which one
         may sit, refuses an ext4 installation; the reason names the rename."""
-        for kind in ("lvm2_member", "linux_raid_member"):
+        for kind in ("lvm2_member", "linux_raid_member", "isw_raid_member", "ddf_raid_member"):
             def change(d, kind=kind):
                 d["disks"][1]["signatures"] = [{"kind": "gpt", "fingerprint": "ab" * 16},
                                                {"kind": kind, "fingerprint": "cd" * 16}]
@@ -198,6 +198,20 @@ class Input(unittest.TestCase):
                 self.refused(change, f"an excluded disk holds {kind}: the installer's new volume group would meet an "
                                      "existing one, and the automated installer renames an existing volume group pve to "
                                      "pve-OLD-<hex> without asking, writing to this disk")
+
+    def test_xfs_profile_refuses_an_excluded_volume_group_or_raid_member(self):
+        """xfs installs on LVM as ext4 does: the same members refused (no xfs profile in the fixtures: ext4's with xfs)."""
+        xfs = {**SETTINGS["deployment_profiles"]["single-ext4"], "filesystem": "xfs"}
+        for kind in ("lvm2_member", "linux_raid_member", "isw_raid_member", "ddf_raid_member"):
+            document = checked()
+            document["disks"][1]["signatures"] = [{"kind": kind, "fingerprint": "cd" * 16}]
+            with self.subTest(kind=kind):
+                errors = deployment_input.meaning(document, xfs)
+                self.assertTrue(any(f"an excluded disk holds {kind}: the installer's new volume group" in e
+                                    and "pve-OLD-<hex>" in e for e in errors), errors)
+        document = checked()
+        document["disks"][1]["signatures"] = [{"kind": "zfs_member", "fingerprint": "cd" * 16}]
+        self.assertFalse([e for e in deployment_input.meaning(document, xfs) if "excluded disk holds" in e])
 
     def test_zfs_profile_names_the_pool_rename(self):
         def change(d):

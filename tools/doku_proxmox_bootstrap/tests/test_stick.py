@@ -176,10 +176,21 @@ class Recipes(unittest.TestCase):
         parts, total = stick.layout(10 * stick.MIB, 10 * stick.MIB)
         script = stick.assembly_script(s["stick"], parts, total, True)
         steps = script.split(" && ")
+        build = stick.BUILD
         for name in ("shim", "grub"):
-            fetch = steps.index(f"curl -fsSL -o {name}.deb '{s['stick'][name]['url']}'")
-            self.assertEqual(steps[fetch + 1], f"echo '{s['stick'][name]['sha256']}  {name}.deb' | sha256sum -c --quiet")
-            self.assertGreater(steps.index(f"dpkg-deb -x {name}.deb debs"), fetch + 1)
+            fetch = steps.index(f"curl -fsSL -o {build}/{name}.deb '{s['stick'][name]['url']}'")
+            self.assertEqual(steps[fetch + 1], f"echo '{s['stick'][name]['sha256']}  {build}/{name}.deb' | sha256sum -c --quiet")
+            self.assertGreater(steps.index(f"dpkg-deb -x {build}/{name}.deb {build}/debs"), fetch + 1)
+        # Nothing but the image and the loaders' sums is written into the mounted work directory (finding 7): every
+        # directory a step makes is under the container's own /tmp.
+        self.assertTrue(build.startswith("/tmp/") and steps.index(f"mkdir -p {build}") < steps.index("cd /work"))
+        for step in steps:
+            words = step.split()
+            written = (words[2:] if step.startswith("mkdir -p ") else words[-1:] if step.startswith(("cp ", "dpkg-deb -x "))
+                       else [words[words.index("-o") + 1]] if step.startswith("curl ") else [])
+            for path in written:
+                self.assertTrue(path.startswith(build), (step, path))
+        self.assertIn(f"(cd {build}; sha256sum esp/EFI/BOOT/BOOTX64.EFI esp/EFI/BOOT/grubx64.efi) > loaders.sha256", steps)
         self.assertLess(steps.index("(cd /release; sha256sum -c --quiet SHA256SUMS)"), steps.index(f"truncate -s {total} stick.img"))
         by = {p["label"]: p for p in parts}
         self.assertIn(f"mkfs.fat -F 32 -s 1 -n PROVBOOT --offset {by['PROVBOOT']['start']} stick.img "

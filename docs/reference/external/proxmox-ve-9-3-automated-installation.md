@@ -56,7 +56,7 @@ step 3). The answer file's keys and the assistant's subcommands are those of the
   which writes to that disk (it sets `existing_storage_auto_rename`; `Proxmox/Install.pm` at the 9.2.14 commit): a ZFS
   installation renames an existing `rpool` to `rpool-OLD-<id>` (`zfs_create_rpool`), an ext4 or XFS installation an
   existing volume group `pve` to `pve-OLD-<hex>` (`create_lvm_volumes`). The generator refuses such an excluded disk:
-  a ZFS member for ZFS, an LVM or md RAID member for ext4 and XFS (see the limitations).
+  a ZFS member for ZFS, an LVM or RAID member (md, Intel or DDF firmware RAID) for ext4 and XFS (see the limitations).
 - `[network]` `filter.ID_NET_NAME_MAC = "enx<mac without colons>"` selects the card; the first match is used.
   [verified: wiki; the PBS installation used it]. Whether a card that matches nothing stops the installer before the
   disks are partitioned is [unverified].
@@ -104,7 +104,7 @@ scripts/secrets.py run <the input's secret path> -- make proxmox-install-iso PRO
 - One disk per answer file in the generator's profiles. Two exact identities can be named for a ZFS mirror, by two
   different keys (above; corrected on 2026-12-31 from "cannot be named"); the generator does not do it yet, and it is
   unproven on two disks (#1234, experiment 7). For ext4 and XFS exactly one identity key.
-- An excluded disk that is an md RAID member is refused for ext4 and XFS as well: a volume group `pve` behind the
+- An excluded disk that is a RAID member (md, Intel or DDF firmware RAID) is refused for ext4 and XFS as well: a volume group `pve` behind the
   array cannot be ruled out from the observation, and the installer would rename it (#1236). Such a disk is detached,
   or approved for destruction as a target.
 - The installer re-checks nothing beyond the filters; a disk changed after the observation is caught only by the

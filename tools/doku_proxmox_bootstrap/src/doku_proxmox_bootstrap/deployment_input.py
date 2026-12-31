@@ -28,10 +28,11 @@ INSTALLABLE = ("planned", "staged")
 # <name>-OLD-<id>; create_lvm_volumes calls ask_existing_vg_rename_or_abort, which renames an existing volume group
 # `pve` to pve-OLD-<hex>; the automated mode sets existing_storage_auto_rename, so neither asks). Each rename belongs to
 # its own filesystem: an LVM disk beside a ZFS installation is not touched by it. The observation records signature
-# kinds, not pool or group names, so any ZFS or LVM member is refused; an md RAID member is refused beside LVM too
-# (the lead, #1236 comment 5167): a volume group `pve` assembled behind it cannot be ruled out.
-EXCLUDED_CONFLICTS = {"zfs": {"zfs_member"}, "ext4": {"lvm2_member", "linux_raid_member"},
-                      "xfs": {"lvm2_member", "linux_raid_member"}}
+# kinds, not pool or group names, so any ZFS or LVM member is refused; a RAID member (md, Intel's or DDF firmware
+# RAID) is refused beside LVM too (the lead, #1236 comment 5167; security review, finding 8): a volume group `pve`
+# assembled behind it cannot be ruled out.
+RAID_MEMBERS = {"linux_raid_member", "isw_raid_member", "ddf_raid_member"}
+EXCLUDED_CONFLICTS = {"zfs": {"zfs_member"}, "ext4": {"lvm2_member", *RAID_MEMBERS}, "xfs": {"lvm2_member", *RAID_MEMBERS}}
 
 
 def schema():
