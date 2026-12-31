@@ -33,7 +33,7 @@ import time
 import uuid
 
 SCHEMA = "doku.hardware-observation/1"
-VERSION = "0.3.1"
+VERSION = "0.3.2"
 TOOL_TIMEOUT = 60  # seconds per child process
 DEADLINE = 900  # seconds for the whole collection: afterwards no child starts, what is left is recorded as unread
 PROBE = 1 << 20  # bytes READER reads at each end of every disk and partition
@@ -91,7 +91,9 @@ DEFAULT_UUIDS = frozenset(
 )
 # Block devices that are not disks of this machine: virtual, remote, stacked or optical.
 SKIPPED_BLOCK = re.compile(r"^(loop|ram|zram|dm-|md|sr|zd|nbd|fd|rbd|bcache|drbd)")
-SECURE_BOOT = "efi/efivars/SecureBoot-8be4df61-93ca-11d2-aa0d-e7e5d2b7e7c3"
+# The UEFI global variable SecureBoot (EFI_GLOBAL_VARIABLE GUID) in efivarfs: four bytes of attributes, then the value
+# (1 enabled, 0 disabled).
+SECURE_BOOT = "efi/efivars/SecureBoot-8be4df61-93ca-11d2-aa0d-00e098032b8c"
 MAC = re.compile(r"[0-9a-f]{2}(:[0-9a-f]{2}){5}")
 FILTER_KEYS = ("ID_SERIAL", "ID_SERIAL_SHORT", "ID_WWN")
 
@@ -227,11 +229,18 @@ class Collector:
 
     def boot(self):
         uefi = os.path.isdir(self.path("sys/firmware/efi"))
-        if uefi:
+        secure = "disabled" if not uefi else "unknown"
+        if uefi and not os.path.isdir(self.path("sys/firmware/efi/efivars")):
+            self.note("unreadable", "/sys/firmware/efi/efivars", "efivarfs is not mounted: Secure Boot is unknown")
+        elif uefi:
             raw = self.read_bytes("sys/firmware", SECURE_BOOT)
-            secure = "unknown" if not raw else ("enabled" if raw[-1] == 1 else "disabled")
-        else:
-            secure = "disabled"
+            if raw is None:
+                self.note("unreadable", f"/sys/firmware/{SECURE_BOOT}", "absent or unreadable: Secure Boot is unknown")
+            elif len(raw) != 5 or raw[4] not in (0, 1):
+                self.note("unreadable", f"/sys/firmware/{SECURE_BOOT}",
+                          f"{len(raw)} bytes, not attributes and a 0 or 1: Secure Boot is unknown")
+            else:
+                secure = "enabled" if raw[4] == 1 else "disabled"
         # Without the driver there is no tpm0: absence here is unknown, not "no TPM".
         tpm = os.path.isdir(self.path("sys/class/tpm/tpm0")) or None
         major = self.read("sys/class/tpm/tpm0/tpm_version_major") if tpm else None
