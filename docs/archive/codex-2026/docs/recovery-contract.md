@@ -219,13 +219,7 @@ checksums cannot make inconsistent application snapshots restorable. Record
 change-driven recapture needs after state/identity/config updates; refuse to
 label a stale or incomplete set current. No capture schedule is changed here.
 
-The ciphertext destination and account recovery must be outside failed internal
-services. iCloud Keychain is the planned convenience custody path, not the only
-key copy. A separately protected offline key/recovery path and account/MFA
-recovery must work without the original device, internal SSO/mail or Vaultwarden.
-An independently stored encrypted offline generation should cover cloud outage;
-its media/location and custodian need approval. Never store the sole decryption
-method inside the archive or behind the same sole account/device failure.
+Custody of the recovery copies and their keys (who holds what, where): in the private recovery notes, not in this repository (#1220).
 
 ## Qualification boundary
 
