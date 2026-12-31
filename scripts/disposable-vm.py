@@ -3,7 +3,7 @@
 verify; and the reverse.
 
 Usage (through the Make targets, which wrap it in `doku-secrets run ... -- ...`):
-  disposable-vm.py up   --owner WHO [--size small|medium] [--machine standard|live-discovery] [--ttl 24h] [--keep-on-failure]
+  disposable-vm.py up   --owner WHO [--size small|medium] [--machine standard|live-discovery|installer] [--ttl 24h] [--keep-on-failure]
   disposable-vm.py down --name lab-disp-0N [--owner WHO]
   disposable-vm.py list
 
@@ -54,13 +54,25 @@ NAME_RE = re.compile(r"^lab-disp-0[1-4]\Z")
 VMID_RANGE = range(901, 905)
 SIZES = {"small": {"cores": 1, "memory_mib": 1024, "disk_gb": 8}, "medium": {"cores": 2, "memory_mib": 2048, "disk_gb": 16}}
 # The machines the root renders (its variable `machine`) and the shape the plan policy accepts for each: firmware, EFI
-# disks, and the disks by interface with their size in GB (None: the size's OS disk). live-discovery (#1107 step 3):
-# UEFI, an 8 GB disk the run prepares as an old Proxmox VE disk, a 1 GB stick; scripts/proxmox-install-validate.py.
+# disks, the disks by interface with their size in GB (None: the size's OS disk) and the memory in MiB (None: the
+# size's). live-discovery (#1107 step 3): UEFI, an 8 GB disk the run prepares as an old Proxmox VE disk, a 1 GB stick;
+# installer (#1107 step 3): UEFI, 4 GiB, a 32 GB installation target and a 4 GB disk that must survive. Both
+# scripts/proxmox-install-validate.py.
 MACHINES = {
-    "standard": {"bios": "seabios", "efi_disks": 0, "disks": {"scsi0": None}, "sizes": ("small", "medium")},
-    "live-discovery": {"bios": "ovmf", "efi_disks": 1, "disks": {"scsi0": None, "scsi1": 8, "scsi2": 1}, "sizes": ("medium",)},
+    "standard": {"bios": "seabios", "efi_disks": 0, "disks": {"scsi0": None}, "memory_mib": None, "sizes": ("small", "medium")},
+    "live-discovery": {"bios": "ovmf", "efi_disks": 1, "disks": {"scsi0": None, "scsi1": 8, "scsi2": 1}, "memory_mib": None,
+                       "sizes": ("medium",)},
+    "installer": {"bios": "ovmf", "efi_disks": 1, "disks": {"scsi0": None, "scsi1": 32, "scsi2": 4}, "memory_mib": 4096,
+                  "sizes": ("medium",)},
 }
 VM_DATASTORE = "local-lvm"
+
+
+def memory_mib(machine, size):
+    """The memory a machine of a size gets: the machine's own, else the size's."""
+    return MACHINES[machine]["memory_mib"] or SIZES[size]["memory_mib"]
+
+
 OWNER_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._@-]{0,63}\Z")
 TTL_RE = re.compile(r"^[1-9][0-9]{0,2}[hd]\Z")
 # Installation media come from the shared storage only (TASK-067): no fallback to node-local storage.
@@ -243,7 +255,7 @@ def plan_address(values):
 
 def machine_violations(address, values, machine, size):
     """What differs from the lease's machine. A plan without the field (the hand-written fixtures) is not judged on it
-    for the standard machine; live-discovery needs every field."""
+    for the standard machine; live-discovery and installer need every field."""
     shape, problems = MACHINES[machine], []
     strict = machine != "standard"
     if strict or "bios" in values:
@@ -261,6 +273,11 @@ def machine_violations(address, values, machine, size):
         if found != want or len(found) != len(values.get("disk") or []) or stores - {VM_DATASTORE}:
             problems.append(f"{address}: disks {found} on {sorted(map(str, stores))}, the {machine} machine has {want} on "
                             f"{VM_DATASTORE}")
+    if strict or "memory" in values:
+        found = [m.get("dedicated") for m in values.get("memory") or []]
+        want = memory_mib(machine, size) if size in SIZES else None
+        if found != [want]:
+            problems.append(f"{address}: memory {found} MiB, the {machine} machine has {want} MiB")
     return problems
 
 
@@ -396,14 +413,14 @@ class Workflow:
         return found
 
     # ── up ──
-    def preflight(self, size, image_id):
+    def preflight(self, size, image_id, machine="standard"):
         checks = {}
         nodes = {n.get("node"): n for n in self.d.proxmox.nodes()}
         if nodes.get(NODE, {}).get("status") != "online":
             raise Failure(EXIT_GUARD, f"{NODE} is not online")
         checks["node_online"] = True
         free = self.d.proxmox.node_status(NODE).get("memory", {}).get("free", 0)
-        need = SIZES[size]["memory_mib"] * 1024 ** 2 + MEMORY_HEADROOM
+        need = memory_mib(machine, size) * 1024 ** 2 + MEMORY_HEADROOM
         if free < need:
             raise Failure(EXIT_GUARD, f"{NODE} has {free // 1024 ** 2} MiB free, needs {need // 1024 ** 2} MiB")
         checks["free_memory"] = True
@@ -445,7 +462,7 @@ class Workflow:
             if machine not in MACHINES or size not in MACHINES[machine]["sizes"]:
                 raise Failure(EXIT_GUARD, f"machine {machine!r} with size {size!r}: not a shape the root renders")
             claim.acquire(lock_timeout)
-            result["checks"]["preflight"], image_id = self.preflight(size, image_id)
+            result["checks"]["preflight"], image_id = self.preflight(size, image_id, machine)
             out = self.acquire(owner, ttl)
             try:
                 lease = json.loads(out)

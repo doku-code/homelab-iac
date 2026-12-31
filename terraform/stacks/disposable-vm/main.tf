@@ -12,11 +12,15 @@ locals {
     small  = { cores = 1, memory = 1024, disk_gb = 8 }
     medium = { cores = 2, memory = 2048, disk_gb = 16 }
   }
-  # live-discovery (#1107 step 3): the shape scripts/disposable-vm.py's plan policy accepts for it, and nothing else.
+  # live-discovery and installer (#1107 step 3): the shapes scripts/disposable-vm.py's plan policy accepts for them, and
+  # nothing else. installer: the Proxmox VE target on scsi1, the disk it must leave alone on scsi2, 4 GiB of memory.
   live       = var.machine == "live-discovery"
-  bios       = local.live ? "ovmf" : "seabios"
-  efi_disk   = local.live ? { datastore_id = "local-lvm", pre_enrolled_keys = false } : null
-  data_disks = local.live ? [{ interface = "scsi1", size = 8 }, { interface = "scsi2", size = 1 }] : []
+  installer  = var.machine == "installer"
+  uefi       = local.live || local.installer
+  bios       = local.uefi ? "ovmf" : "seabios"
+  efi_disk   = local.uefi ? { datastore_id = "local-lvm", pre_enrolled_keys = false } : null
+  data_disks = local.live ? [{ interface = "scsi1", size = 8 }, { interface = "scsi2", size = 1 }] : local.installer ? [{ interface = "scsi1", size = 32 }, { interface = "scsi2", size = 4 }] : []
+  memory     = local.installer ? 4096 : local.sizes[var.size].memory
   # What the orchestrator's guards look for: the lease id in the VM description.
   description = "Disposable VM, lease ${var.lease_id}. Managed by scripts/disposable-vm.py (homelab-iac terraform/stacks/disposable-vm); removed with make disposable-vm-down."
 }
@@ -35,7 +39,7 @@ module "vm" {
     gateway        = "192.168.0.1"
     dns_servers    = ["192.168.0.70", "192.168.0.71", "9.9.9.9"]
     cores          = local.sizes[var.size].cores
-    memory         = local.sizes[var.size].memory
+    memory         = local.memory
     disk_gb        = local.sizes[var.size].disk_gb
   }
   image_id       = var.image_id

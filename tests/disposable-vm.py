@@ -140,7 +140,9 @@ def test_machines():
     live_lease = {**LEASE, "machine": "live-discovery", "size": "medium"}
     assert dv.plan_violations(live, live_lease, "create") == [], dv.plan_violations(live, live_lease, "create")
     assert dv.plan_violations(standard, LEASE, "create") == []
-    for plan, lease, wrong in ((live, LEASE, ("bios", "EFI disks", "disks")), (standard, live_lease, ("bios", "EFI disks", "disks")),
+    # A small lease's VM has 1 GiB, a medium one's 2 GiB: the memory differs too between those.
+    for plan, lease, wrong in ((live, LEASE, ("bios", "EFI disks", "disks", "memory")),
+                               (standard, live_lease, ("bios", "EFI disks", "disks", "memory")),
                                (live, {**live_lease, "machine": "standard"}, ("bios", "EFI disks", "disks"))):
         problems = dv.plan_violations(plan, lease, "create")
         assert [p.split(": ", 1)[1].split(" ")[0] for p in problems] == [w.split()[0] for w in wrong], problems
@@ -162,6 +164,8 @@ def test_machines():
         "no EFI disk": lambda a: a.update(efi_disk=[]),
         "the EFI disk elsewhere": lambda a: a["efi_disk"][0].update(datastore_id="lab-vms"),
         "no disk field": lambda a: a.pop("disk"),
+        "more memory": lambda a: a["memory"][0].update(dedicated=4096),
+        "no memory field": lambda a: a.pop("memory"),
     }
     for name, edit in edits.items():
         assert len(changed(edit)) == 1, (name, changed(edit))
@@ -172,8 +176,8 @@ def test_machines():
     assert dv.plan_violations(delete, live_lease, "delete") == []
     assert dv.plan_violations(delete, LEASE, "delete")
     # The lease names a machine the root renders, in a size it allows.
-    for bad in ({**LEASE, "machine": "installer"}, {**LEASE, "machine": "live-discovery", "size": "small"},
-                {**LEASE, "machine": "live-discovery"}, {**LEASE, "size": "large"}):
+    for bad in ({**LEASE, "machine": "netboot"}, {**LEASE, "machine": "live-discovery", "size": "small"},
+                {**LEASE, "machine": "live-discovery"}, {**LEASE, "size": "large"}, {**LEASE, "machine": "installer"}):
         try:
             dv.check_lease(bad)
             raise AssertionError(f"accepted {bad}")
@@ -183,8 +187,11 @@ def test_machines():
     # The root's own table is the policy's: the same machines, the same disks.
     main_tf = (ROOT / "terraform/stacks/disposable-vm/main.tf").read_text()
     variables = (ROOT / "terraform/stacks/disposable-vm/variables.tf").read_text()
-    assert 'contains(["standard", "live-discovery"], var.machine)' in variables and set(dv.MACHINES) == {"standard", "live-discovery"}
+    assert 'contains(["standard", "live-discovery", "installer"], var.machine)' in variables
+    assert set(dv.MACHINES) == {"standard", "live-discovery", "installer"}
     assert '[{ interface = "scsi1", size = 8 }, { interface = "scsi2", size = 1 }]' in main_tf
+    assert '[{ interface = "scsi1", size = 32 }, { interface = "scsi2", size = 4 }]' in main_tf
+    assert 'memory     = local.installer ? 4096 : local.sizes[var.size].memory' in main_tf
     # up: a live-discovery VM is planned with its machine, stored with its lease; a small one is refused before any lease.
     with world() as w:
         code, result = run(w, "up", "--owner", "fixture-owner", "--size", "small", "--machine", "live-discovery")
@@ -203,6 +210,31 @@ def test_machines():
         # The standard plan for a live-discovery lease is refused by the guard, so nothing is applied.
         code, result = run(w, "up", "--owner", "fixture-owner", "--size", "medium", "--machine", "live-discovery")
         assert code == dv.EXIT_GUARD and "the live-discovery machine has" in result["error"] and w.applies() == [], result
+
+
+def test_installer_machine():
+    """#1107 step 3: the installer machine of the real root (UEFI, 4 GiB, a 32 GB target, a 4 GB kept disk) is accepted
+    for an installer lease only; its memory is checked, and the node must have it free."""
+    installer = fixture("root-plan-installer.json")
+    lease = {**LEASE, "machine": "installer", "size": "medium"}
+    assert dv.plan_violations(installer, lease, "create") == [], dv.plan_violations(installer, lease, "create")
+    live = fixture("root-plan-live-discovery.json")
+    for plan, other in ((installer, {**lease, "machine": "live-discovery"}), (live, lease)):
+        problems = dv.plan_violations(plan, other, "create")
+        assert [p.split(": ", 1)[1].split(" ")[0] for p in problems] == ["disks", "memory"], problems
+    assert dv.memory_mib("installer", "medium") == 4096 and dv.memory_mib("live-discovery", "medium") == 2048
+    assert dv.memory_mib("standard", "small") == 1024
+    dv.check_lease(lease)
+    with world() as w:
+        w.proxmox.free = 4096 * 1024 ** 2  # enough for a medium VM, not for the installer's 4 GiB and the headroom
+        code, result = run(w, "up", "--owner", "fixture-owner", "--size", "medium", "--machine", "installer")
+        assert code == dv.EXIT_GUARD and "needs" in result["error"] and not w.commands("doku-netbox"), result
+    with world() as w:
+        w.up_plan = installer
+        code, result = run(w, "up", "--owner", "fixture-owner", "--size", "medium", "--machine", "installer")
+        assert code == 0, result
+        stored = json.loads((lease_dir(w) / "lease.json").read_text())
+        assert (stored["machine"], stored["size"]) == ("installer", "medium")
 
 
 def test_lease_validation():
@@ -1207,7 +1239,7 @@ def test_slot_tables():
 
 
 def main():
-    for test in (test_plan_guard, test_root_plan, test_machines, test_lease_validation, test_cloud_init_status, test_child_environment, test_up_and_down, test_up_refusals_and_failures,
+    for test in (test_plan_guard, test_root_plan, test_machines, test_installer_machine, test_lease_validation, test_cloud_init_status, test_child_environment, test_up_and_down, test_up_refusals_and_failures,
                  test_down_refusals, test_lock, test_entry_point, test_make_guards, test_playbook_and_ci, test_slot_tables):
         test()
         print(f"ok {test.__name__}")

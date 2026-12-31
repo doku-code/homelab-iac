@@ -75,7 +75,10 @@ and its three custom fields once and leaves a released slot's VM record alone.
 `pve-lab` only; `small` is 1 core, 1 GiB, 8 GB, `medium` 2 cores, 2 GiB, 16 GB. `up --machine live-discovery`
 (medium only) gives the shape of the live-stick validation run (#1107 step 3, `make proxmox-install-live-discovery`:
 [the route](proxmox-ve-automated-installation.md#the-live-stick-route-proven-on-a-vm)): UEFI, an 8 GB and a 1 GB extra
-disk; the plan policy refuses any other shape for that lease, and the standard machine is unchanged. The VM gets the operator's public key
+disk; `up --machine installer` (medium only) that of the installation run (#1107 step 3, `make
+proxmox-install-validate-install`): UEFI, 4 GiB, a 32 GB installation target and a 4 GB disk that must survive. The
+plan policy refuses any other shape (firmware, EFI disk, disks, memory) for such a lease, and the standard machine is
+unchanged. The VM gets the operator's public key
 (`--ssh-public-key-file`, default `~/.ssh/id_ed25519.pub`): Ed25519 only, any other key is refused (exit 2) before
 a lease is taken. The image is the Debian 13 cloud
 image already on the shared installation media storage, `media:import` (the newest
