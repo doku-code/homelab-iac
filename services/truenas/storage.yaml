@@ -229,14 +229,13 @@ nfs:
 # files.md, "ACL type declared locally"). Why for Forgejo's two app datasets: they inherit NFSV4/PASSTHROUGH from
 # fast-pool/apps/forgejo, a replication sends only a dataset's own properties, so their replicas were POSIX/DISCARD and a
 # restore from the copy needed the ACL type set by hand (#819 run 9). tank/forgejo_repos sets both locally already.
-# The operator's personal data on tank (#1116): the SMB share and Nextcloud, read only for their snapshot tasks below;
-# their folders are neither listed nor touched here.
 observed:
   - {name: fast-pool/apps/forgejo/data, acltype: NFSV4, aclmode: PASSTHROUGH}
   - {name: fast-pool/apps/forgejo/postgres, acltype: NFSV4, aclmode: PASSTHROUGH}
   - tank/forgejo_repos
-  - tank/smb_share
-  - tank/nextcloud
+# The personal datasets on tank are outside the program (the operator, 2026-12-30; AGENTS.md, Safety): this file names
+# none of them, nor anything below them (tests/truenas-storage.py, PERSONAL_DATASETS). The two personal-daily snapshot
+# tasks of #1116, disabled on TrueNAS before they ever ran, are reported by the plan and left alone.
 
 # Periodic snapshot tasks (#720), by dataset and naming schema: created and updated, never deleted; one not listed is
 # reported and left alone. TrueNAS (zettarepl) removes a task's own snapshots past its lifetime, by the time in their
@@ -267,13 +266,6 @@ snapshot_tasks:
   - {dataset: tank/forgejo_repos, recursive: false, naming_schema: forgejo-daily-%Y-%m-%d_%H-%M, schedule: {minute: "30", hour: "0"}, lifetime: 14d}
   # The database dump's history (#761): the dump runs at 00:15 (dumps, below); the snapshot at 00:45 keeps that night's file.
   - {dataset: backup-pool/backups/forgejo/database-dump, recursive: false, naming_schema: forgejo-dump-daily-%Y-%m-%d_%H-%M, schedule: {minute: "45", hour: "0"}, lifetime: 14d}
-  # The operator's personal data (#1116, the operator's decision of 2026-12-30): a daily snapshot kept 30 days, against a
-  # deletion or an overwrite by mistake (a file is read back from .zfs/snapshot or the share's previous versions). On
-  # the same disks as the data: not a backup and no second copy (that is #1116's part 2). Nextcloud recursive, one
-  # instant over its datasets; its database and configuration are on fast-pool, so they are not in this instant (part 3).
-  # At 01:30, outside the other jobs' minutes (00:15 to 00:45).
-  - {dataset: tank/smb_share, recursive: false, naming_schema: personal-daily-%Y-%m-%d_%H-%M, schedule: {minute: "30", hour: "1"}, lifetime: 30d}
-  - {dataset: tank/nextcloud, recursive: true, naming_schema: personal-daily-%Y-%m-%d_%H-%M, schedule: {minute: "30", hour: "1"}, lifetime: 30d}
 
 # Local replication tasks (#720), by name. Each runs after the snapshot tasks it names and sends their snapshots
 # incrementally. Fixed by the tool, never written here: a local push (never a full -R stream), never from scratch,
