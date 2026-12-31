@@ -14,7 +14,7 @@ adguard_service_address: 192.168.0.20
 #                 names whose application runs in k3s.
 #   192.168.0.21  the edge proxy pair's shared address (keepalived, ansible/roles/edge_proxy): the names whose
 #                 backend is outside k3s, listed in ansible/vars/edge.yml; they answer while the cluster is down.
-# git and cloud (hosted on TrueNAS) are also what the public tunnel publishes: its connector follows these
+# git (hosted on TrueNAS) is also the one name the public tunnel publishes: its connector follows these
 # answers. dropper is the operator's own service on the Windows VM 700 (answers when that VM runs).
 # What a person or a machine meets at each name (TASK-104): the one declaration the access probes
 # (scripts/access-probes.py writes them into services/observability/infrastructure.alloy), their alerts, the

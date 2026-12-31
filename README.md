@@ -5,7 +5,7 @@ running infrastructure provisions its replacement, one service at a time, with v
 
 What it manages today, each concern with one owner ([platform architecture](docs/architecture/platform.md)):
 
-- **Proxmox cluster `doku-lab`** (five nodes): guests are OpenTofu roots under [`terraform/stacks/`](terraform/stacks/)
+- **Proxmox cluster `doku-lab`** (four nodes): guests are OpenTofu roots under [`terraform/stacks/`](terraform/stacks/)
   (`bpg/proxmox`); a few older roots still run Terraform until they are migrated
   ([ADR-003](docs/decisions/ADR-003-opentofu-for-new-infrastructure.md)).
 - **Ansible** ([`ansible/`](ansible/)) configures the guests: operating system, users, SSH, runners, prerequisites.

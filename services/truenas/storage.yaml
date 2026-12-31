@@ -234,7 +234,8 @@ observed:
   - {name: fast-pool/apps/forgejo/postgres, acltype: NFSV4, aclmode: PASSTHROUGH}
   - tank/forgejo_repos
 # The personal datasets on tank are outside the program (the operator, 2026-12-30; AGENTS.md, Safety): this file names
-# none of them, nor anything below them (tests/truenas-storage.py, PERSONAL_DATASETS). The two personal-daily snapshot
+# none of them, nor anything below them: on tank it names only the datasets the program manages
+# (tests/truenas-storage.py, TANK_MANAGED; #1220). The two personal-daily snapshot
 # tasks of #1116, disabled on TrueNAS before they ever ran, are reported by the plan and left alone.
 
 # Periodic snapshot tasks (#720), by dataset and naming schema: created and updated, never deleted; one not listed is

@@ -37,10 +37,7 @@ artifact, not another active repository/state writer. A later capture must run
 `git bundle verify` and prove an isolated clone checks out the approved SHA.
 No bundle was captured in this preparation.
 
-iCloud Drive is approved for **ciphertext generations only**, never active
-state. Existing Apple account recovery and a spare signed-in iPhone are
-operator-confirmed; neither independent retrieval nor offline key recovery has
-been tested. Do not expand this into an Apple account redesign.
+Custody of the recovery copies and their keys (who holds what, where): in the private recovery notes, not in this repository (#1220).
 
 Use a private unsynced local directory, proposed
 `~/.local/share/homelab-recovery/staging/<generation>`, mode 0700 and umask 077.

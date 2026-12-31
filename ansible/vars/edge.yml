@@ -21,7 +21,7 @@
 #             is sent to its sign-in, and the name's /outpost.goauthentik.io/ paths go to its embedded outpost
 # Not here yet: media.doku-lab.net, whose access check is Authentik's; it is still served by the cluster.
 # The public tunnel's connector runs on the edge containers too: what the Cloudflare dashboard publishes
-# (git and cloud) arrives here like a request from the LAN.
+# (git only) arrives here like a request from the LAN.
 # The hosts that push their metrics and logs: the Proxmox hosts (.10, .11, .14, .16; .12 left with pve-infra, #1115) and the VMs with an
 # agent (runner .32, secret store .38, k3s .40-.47, storage and infrastructure services .48-.63, PostgreSQL .64-.69,
 # disposable VMs .240-.247). Not the CI runners .33-.35: they run code from pull requests, which could push forged
@@ -56,7 +56,7 @@ edge_sites:
   - {name: auth, backend: "http://192.168.0.54:9000", lan_only: true}
   # The password manager on mgmt-vault-01 (terraform/stacks/vaultwarden).
   - {name: vault, backend: "http://192.168.0.31:8080", lan_only: true, hsts: true}
-  # Hosted on TrueNAS; git and cloud are also what the public tunnel publishes.
+  # Hosted on TrueNAS; git is also the one name the public tunnel publishes.
   # No source archive of a repository through the API either (#1059, operator 2026-12-30): Forgejo's own switch
   # (DISABLE_DOWNLOAD_SOURCE_ARCHIVES, services/forgejo/README.md) closes the web addresses only, and each request
   # here makes it write a ZIP, tar or bundle that its backup then keeps. Forgejo 17.0.1 answers archive, tarball,
