@@ -7,7 +7,11 @@ import copy
 import datetime
 import hashlib
 import json
+import os
+import shutil
+import subprocess
 import sys
+import tempfile
 import tomllib
 import unittest
 from pathlib import Path
@@ -58,6 +62,19 @@ class Input(unittest.TestCase):
         with self.assertRaises(Refused) as caught:
             built(target_serial="SYN-DISK-0009")
         self.assertIn("0 observed disks carry the target serial", str(caught.exception))
+        # The third negative run, offline (comment 4779): a second disk with the target's identity gives no plan,
+        # neither through this input builder nor through an input written by hand.
+        twin = copy.deepcopy(SEEN)
+        twin["storage"].append({**copy.deepcopy(twin["storage"][1]), "name_kernel": "sdz"})
+        with self.assertRaises(Refused) as caught:
+            built(twin)
+        self.assertIn("2 observed disks carry the target serial", str(caught.exception))
+        document = built()
+        target = next(d for d in document["disks"] if d["role"] == "target")
+        document["disks"].append({**copy.deepcopy(target), "role": "excluded"})
+        with self.assertRaises(Refused) as caught:
+            deployment_input.check(document, SETTINGS["profiles"], SETTINGS["iso"]["release"])
+        self.assertIn("the filter would match both", str(caught.exception))
         twice = copy.deepcopy(SEEN)
         second = copy.deepcopy(twice["network"][0])
         second.update(name_kernel="enp3s0", mac_permanent="02:00:00:00:10:03", mac_current="02:00:00:00:10:03")
@@ -173,12 +190,34 @@ class Checks(unittest.TestCase):
     def test_scans_and_secrets(self):
         self.assertIn("-f /dev/stdin", validation.password_scan_command(), "the password never in an argument")
         self.assertIn("PRIV" + "ATE KEY", validation.private_key_scan_command())
-        generated = "/etc/ssh/ssh_host_ed25519_key\n/etc/pve/priv/authkey.key\n/etc/pve/nodes/syn-val-01/pve-ssl.key\n"
-        self.assertTrue(validation.secrets_check(generated, "")["ok"])
-        foreign = validation.secrets_check(generated + "/root/deploy.pem\n", "")
+        for command in (validation.password_scan_command(), validation.private_key_scan_command()):
+            self.assertTrue(command.endswith(' 2>&1; echo "DOKU-SCAN-EXIT $?"'), "errors shown, the status printed")
+        generated = ("/etc/ssh/ssh_host_ed25519_key\n/etc/pve/priv/authkey.key\n/etc/pve/nodes/syn-val-01/pve-ssl.key\n"
+                     "/etc/pve/pve-www.key\nDOKU-SCAN-EXIT 0\n")
+        clean = "DOKU-SCAN-EXIT 1\n"
+        self.assertTrue(validation.secrets_check(generated, clean)["ok"], validation.secrets_check(generated, clean))
+        foreign = validation.secrets_check("/root/deploy.pem\n" + generated, clean)
         self.assertFalse(foreign["ok"])
         self.assertIn("/root/deploy.pem", foreign["detail"])
-        self.assertFalse(validation.secrets_check(generated, "/etc/shadow-copy\n")["ok"])
+        self.assertFalse(validation.secrets_check(generated, "/etc/shadow-copy\nDOKU-SCAN-EXIT 0\n")["ok"])
+        # Review finding 10: a scan that did not finish, or failed, proves nothing.
+        cases = {
+            "the key scan cut off": ("/etc/ssh/ssh_host_ed25519_key\n", clean, "private key scan did not finish"),
+            "the password scan cut off": (generated, "", "password scan did not finish"),
+            "the key scan failed": ("grep: /etc: Permission denied\nDOKU-SCAN-EXIT 2\n", clean,
+                                    "private key scan failed (exit 2): grep: /etc: Permission denied"),
+            "the password scan failed": (generated, "grep: /dev/stdin: No such file\nDOKU-SCAN-EXIT 2\n",
+                                         "password scan failed (exit 2)"),
+            "an error with exit 1": (generated, "grep: /var/x: Input/output error\nDOKU-SCAN-EXIT 1\n",
+                                     "password scan failed (exit 1): grep: /var/x"),
+            "no host key found": ("DOKU-SCAN-EXIT 1\n", clean, "found no SSH host key"),
+        }
+        for name, (keys, passwords, why) in cases.items():
+            with self.subTest(name):
+                found = validation.secrets_check(keys, passwords)
+                self.assertFalse(found["ok"])
+                self.assertIn(why, found["detail"])
+        self.assertEqual(validation.scan_output("a\nb\na\ngrep: x\nDOKU-SCAN-EXIT 1\n"), (["a", "b"], ["grep: x"], 1))
         _, text, _ = validated()
         self.assertTrue(validation.answer_secrets_check(text, "synthetic-password-0001")["ok"])
         self.assertFalse(validation.answer_secrets_check(text + "\n# synthetic-password-0001",
@@ -196,6 +235,92 @@ class Checks(unittest.TestCase):
         self.assertFalse(validation.changed_check("", b, "disk B")["ok"])
         self.assertEqual(validation.sha256_output(f"{a}  -\n"), a)
         self.assertIsNone(validation.sha256_output("sha256sum: /dev/x: Permission denied\n"))
+
+
+    def test_host_key(self):
+        other = KEY.replace("AAAAIBUf", "AAAAIBUg")
+        self.assertTrue(validation.host_key_check(KEY, ["ssh-rsa AAAAB3x root@x", KEY + " root@syn-val-01"])["ok"])
+        self.assertTrue(validation.host_key_check(" ".join(KEY.split()[:2]), [KEY])["ok"], "comments aside")
+        for network, disk, why in ((KEY, [other], "network SHA256"), (KEY, [], "no Ed25519 host key read from the disk"),
+                                   ("", [KEY], "no Ed25519 host key on the network"), (KEY, [KEY, other], "network"),
+                                   ("ssh-rsa AAAAB3x", [KEY], "no Ed25519 host key on the network")):
+            with self.subTest(why):
+                found = validation.host_key_check(network, disk)
+                self.assertFalse(found["ok"])
+                self.assertIn(why, found["detail"])
+
+    def test_login_screen_and_once(self):
+        issue = f"SSH host keys of syn-val-01.example.test (first boot, 2026-12-31T10:00Z):\n256 {validation.fingerprint(KEY)} root@syn (ED25519)\n"
+        self.assertTrue(validation.login_screen_check(issue, KEY)["ok"])
+        self.assertFalse(validation.login_screen_check(issue, KEY.replace("AAAAIBUf", "AAAAIBUg"))["ok"])
+        self.assertFalse(validation.login_screen_check("", KEY)["ok"])
+        self.assertFalse(validation.login_screen_check(issue, "")["ok"])
+        self.assertTrue(validation.once_check("2026-12-31T10:00:00Z\n", "2026-12-31T10:00:00Z")["ok"])
+        self.assertFalse(validation.once_check("2026-12-31T10:00:00Z\n", "2026-12-31T10:09:00Z\n")["ok"], "ran again")
+        self.assertFalse(validation.once_check("", "")["ok"], "never ran")
+
+    def test_boots_clean_and_bound(self):
+        found = validation.boots_clean_check("lab-disp-02\n", "lab-disp-02", "degraded\n")
+        self.assertTrue(found["ok"])
+        self.assertIn("system degraded", found["detail"])
+        self.assertFalse(validation.boots_clean_check("", "lab-disp-02", "")["ok"])
+        self.assertTrue(validation.bound_check(600, 900)["ok"])
+        self.assertFalse(validation.bound_check(900, 900)["ok"])
+        self.assertFalse(validation.bound_check(None, 900)["ok"])
+
+    def test_installed_of(self):
+        text = ("Reading package lists...\nDOKU-INSTALLED-KEYS\n" + KEY + " root@syn\nssh-rsa AAAAB3x root@syn\n"
+                "DOKU-INSTALLED-REPORT status\nhostname 0\npveversion 0\nDOKU-INSTALLED-REPORT done\n2026-12-31T10:00:00Z\n"
+                "DOKU-INSTALLED-REPORT cluster\nstandalone\nDOKU-INSTALLED-REPORT host-keys\n"
+                "DOKU-INSTALLED-REPORT hostname\nsyn-val-01.example.test\nDOKU-INSTALLED-END\n")
+        found = validation.installed_of(text)
+        self.assertEqual(found["keys"], [KEY + " root@syn", "ssh-rsa AAAAB3x root@syn"])
+        self.assertEqual(found["report"]["status"], "hostname 0\npveversion 0\n")
+        self.assertEqual(found["report"]["cluster"], "standalone\n")
+        self.assertEqual(found["report"]["host-keys"], "")
+        self.assertEqual(set(found["report"]), {"status", "done", "cluster", "host-keys", "hostname"})
+        self.assertIsNone(validation.installed_of(text.replace("DOKU-INSTALLED-END\n", "")), "cut off")
+        self.assertIsNone(validation.installed_of(""))
+
+
+class GuestScripts(unittest.TestCase):
+    """The scripts the run gives the validation machine's Debian system, against stand-in tools."""
+
+    def run_script(self, script, *args, tools=None):
+        with tempfile.TemporaryDirectory() as bin_dir:
+            for name, text in (tools or {}).items():
+                Path(bin_dir, name).write_text("#!/bin/sh\n" + text)
+                os.chmod(Path(bin_dir, name), 0o755)
+            for name in ("readlink", "tr") if tools else ():
+                os.symlink(shutil.which(name), Path(bin_dir, name))
+            return subprocess.run([shutil.which("bash"), "-c", script, "doku", *args], capture_output=True, text=True,
+                                  timeout=30, env={"PATH": bin_dir if tools else "/nonexistent"})
+
+    def test_they_refuse_any_other_disk(self):
+        for script, args in ((validation.EXCLUDED_DISK, ("1",)), (validation.READ_INSTALLED, ())):
+            for disk in ("/dev/sda", "/dev/disk/by-id/scsi-0QEMU_QEMU_HARDDISK_drive-scsi0",
+                         "/dev/disk/by-id/scsi-0QEMU_QEMU_HARDDISK_drive-scsi1/../../sda", "/dev/disk/by-id/usb-x"):
+                with self.subTest(disk=disk):
+                    done = self.run_script(script, disk, *args)
+                    self.assertEqual((done.returncode, done.stderr.strip()), (2, f"refused: {disk}"))
+
+    def test_read_installed_reads_only_the_targets_group(self):
+        disk = "/dev/disk/by-id/scsi-0QEMU_QEMU_HARDDISK_drive-scsi1"
+        base = {"lvs": "exit 0\n", "udevadm": "exit 0\n", "lvchange": "echo lvchange >&2; exit 1\n", "vgchange": "exit 0\n",
+                "mkdir": "exit 0\n", "umount": "exit 0\n"}
+        for listed, why in (("", "refused: no volume group pve"),
+                            (f"  {disk}3\\n  /dev/sdz1\\n", f"refused: pve has /dev/sdz1, not on {disk}")):
+            with self.subTest(why):
+                done = self.run_script(validation.READ_INSTALLED, disk, tools={**base, "pvs": f"printf '{listed}'\n"})
+                self.assertEqual((done.returncode, done.stderr.strip()), (2, why))
+        # The target's own group: its root volume is activated next (the stand-in refuses, so the script stops there).
+        done = self.run_script(validation.READ_INSTALLED, disk, tools={**base, "pvs": f"printf '  {disk}3\\n'\n"})
+        self.assertEqual((done.returncode, done.stderr.strip()), (1, "lvchange"))
+
+    def test_nothing_written_to_the_target(self):
+        self.assertIn("mount -o ro,noload /dev/pve/root /mnt/installed", validation.READ_INSTALLED)
+        self.assertIn("-S vg_name=pve", validation.READ_INSTALLED)
+        self.assertIn('mkfs.ext4 -q -F -L DOKUKEEP "$disk"', validation.EXCLUDED_DISK)
 
 
 class Report(unittest.TestCase):
