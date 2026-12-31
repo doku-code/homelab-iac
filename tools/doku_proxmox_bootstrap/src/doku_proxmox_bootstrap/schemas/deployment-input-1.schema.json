@@ -1,0 +1,192 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://doku-lab.invalid/schemas/doku.deployment-input/1",
+  "title": "doku.deployment-input/1",
+  "description": "The validated, non-secret input of one Proxmox VE installation: what NetBox says should be installed on which asset, pinned to what the discovery observed. Built by the input stage, read by plan and iso. Secrets appear only as references.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schema", "source", "target", "os", "profile", "host", "network", "disks", "ssh_public_keys", "secrets", "discrepancies"],
+  "properties": {
+    "schema": {"const": "doku.deployment-input/1"},
+    "source": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["netbox", "observation"],
+      "properties": {
+        "netbox": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["device_id", "last_updated"],
+          "properties": {
+            "device_id": {"type": "integer", "minimum": 1},
+            "last_updated": {"type": "string", "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9:.]+(Z|[+-][0-9]{2}:[0-9]{2})$"}
+          }
+        },
+        "observation": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["sha256", "session", "collected"],
+          "properties": {
+            "sha256": {"type": "string", "pattern": "^[0-9a-f]{64}$"},
+            "session": {"type": "string", "pattern": "^[A-Za-z0-9-]{8,64}$"},
+            "collected": {"type": "string", "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9:.]+(Z|[+-][0-9]{2}:[0-9]{2})$"}
+          }
+        }
+      }
+    },
+    "target": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["name", "asset_tag", "kind", "lifecycle", "in_cluster", "intended_cluster", "previous", "identity"],
+      "properties": {
+        "name": {"type": "string", "pattern": "^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$"},
+        "asset_tag": {"type": "string", "pattern": "^[A-Za-z0-9._-]{1,50}$"},
+        "kind": {"enum": ["new", "replacement", "repurposed"]},
+        "lifecycle": {"enum": ["offline", "active", "planned", "staged", "failed", "inventory", "decommissioning"]},
+        "in_cluster": {"type": "boolean"},
+        "intended_cluster": {"type": ["string", "null"], "pattern": "^[a-z0-9-]{1,40}$"},
+        "previous": {
+          "type": ["object", "null"],
+          "additionalProperties": false,
+          "required": ["name", "retired", "work_package"],
+          "properties": {
+            "name": {"type": "string", "pattern": "^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$"},
+            "retired": {"type": "boolean"},
+            "work_package": {"type": "string", "pattern": "^#[0-9]{1,7}$"}
+          }
+        },
+        "identity": {
+          "type": "object",
+          "additionalProperties": false,
+          "minProperties": 1,
+          "properties": {
+            "system_serial": {"type": "string", "pattern": "^[A-Za-z0-9._-]{1,64}$"},
+            "system_uuid": {"type": "string", "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"}
+          }
+        }
+      }
+    },
+    "os": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["product", "release"],
+      "properties": {
+        "product": {"const": "proxmox-ve"},
+        "release": {"type": "string", "pattern": "^[0-9]+\\.[0-9]+-[0-9]+$"}
+      }
+    },
+    "profile": {"type": "string", "pattern": "^[a-z0-9-]{1,40}$"},
+    "host": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["hostname", "domain", "timezone", "keyboard", "country", "mailto"],
+      "properties": {
+        "hostname": {"type": "string", "pattern": "^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$"},
+        "domain": {"type": "string", "pattern": "^([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\\.)*[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$"},
+        "timezone": {"type": "string", "pattern": "^[A-Za-z_]+(/[A-Za-z0-9_+-]+){0,2}$"},
+        "keyboard": {"type": "string", "pattern": "^[a-z]{2}(-[a-z]{2,8})?$"},
+        "country": {"type": "string", "pattern": "^[a-z]{2}$"},
+        "mailto": {"type": "string", "pattern": "^[A-Za-z0-9._+-]+@[A-Za-z0-9.-]+$"}
+      }
+    },
+    "network": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["address", "gateway", "dns", "interfaces"],
+      "properties": {
+        "address": {"type": "string", "pattern": "^[0-9.]+/[0-9]{1,2}$"},
+        "gateway": {"type": "string", "pattern": "^[0-9.]+$"},
+        "dns": {"type": "string", "pattern": "^[0-9.]+$"},
+        "interfaces": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["mac", "management"],
+            "properties": {
+              "mac": {"type": "string", "pattern": "^[0-9a-f]{2}(:[0-9a-f]{2}){5}$"},
+              "management": {"type": "boolean"}
+            }
+          }
+        }
+      }
+    },
+    "disks": {
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["role", "kind", "model", "size_bytes", "removable", "udev", "signatures", "approved_for_destruction"],
+        "properties": {
+          "role": {"enum": ["target", "excluded"]},
+          "kind": {"enum": ["nvme", "sata", "sas", "virtio", "scsi", "usb", "mmc"]},
+          "model": {"type": "string", "pattern": "^[A-Za-z0-9 ._()/-]{1,64}$"},
+          "size_bytes": {"type": "integer", "minimum": 1},
+          "removable": {"type": "boolean"},
+          "udev": {
+            "type": "object",
+            "additionalProperties": false,
+            "minProperties": 1,
+            "properties": {
+              "ID_SERIAL": {"type": "string", "pattern": "^[A-Za-z0-9#+.:=@_-]{1,128}$"},
+              "ID_SERIAL_SHORT": {"type": "string", "pattern": "^[A-Za-z0-9#+.:=@_-]{1,128}$"},
+              "ID_WWN": {"type": "string", "pattern": "^[A-Za-z0-9#+.:=@_-]{1,128}$"}
+            }
+          },
+          "signatures": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": ["kind", "fingerprint"],
+              "properties": {
+                "kind": {"type": "string", "pattern": "^[a-z0-9_]{1,32}$"},
+                "fingerprint": {"type": "string", "pattern": "^[0-9a-f]{16,64}$"}
+              }
+            }
+          },
+          "approved_for_destruction": {
+            "type": "array",
+            "items": {"type": "string", "pattern": "^[0-9a-f]{16,64}$"}
+          }
+        }
+      }
+    },
+    "ssh_public_keys": {
+      "type": "array",
+      "minItems": 1,
+      "items": {"type": "string", "pattern": "^(ssh-ed25519|ecdsa-sha2-nistp256|ecdsa-sha2-nistp384|ecdsa-sha2-nistp521|ssh-rsa) [A-Za-z0-9+/]+={0,3}( [A-Za-z0-9@._()+:-][A-Za-z0-9@._()+: -]{0,99})?$"}
+    },
+    "secrets": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["root_password"],
+      "properties": {
+        "root_password": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["store", "path", "key"],
+          "properties": {
+            "store": {"const": "phase"},
+            "path": {"type": "string", "pattern": "^/[A-Za-z0-9_-]+(/[A-Za-z0-9_-]+)*$"},
+            "key": {"type": "string", "pattern": "^[A-Z][A-Z0-9_]{0,63}$"}
+          }
+        }
+      }
+    },
+    "discrepancies": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["field", "detail"],
+        "properties": {
+          "field": {"type": "string", "pattern": "^[a-z0-9_.\\[\\]-]{1,80}$"},
+          "detail": {"type": "string", "pattern": "^[^\\u0000-\\u001f]{1,200}$"}
+        }
+      }
+    }
+  }
+}

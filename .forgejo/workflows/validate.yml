@@ -304,6 +304,10 @@ jobs:
       - name: Validate the NAS's storage objects as code and their gated apply offline
         run: make truenas-storage-check
 
+      # Offline only: synthetic inputs and a fake container engine; no container, no download.
+      - name: Validate the Proxmox VE installer generator offline
+        run: make proxmox-install-check
+
       # Offline only: a fake TrueNAS API and a fake Forgejo API, no call to the NAS or to Forgejo, no listener.
       - name: Validate Forgejo's backup inventory offline
         run: make forgejo-backup-check

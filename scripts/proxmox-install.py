@@ -1,0 +1,64 @@
+#!/usr/bin/env python3
+"""Proxmox VE automated installation for one NetBox device (#1107): homelab-iac's paths and settings around the
+package tools/doku_proxmox_bootstrap (stages as separate commands, each idempotent).
+
+  scripts/proxmox-install.py check-input <device>
+  scripts/secrets.py run <the input's secret path> -- scripts/proxmox-install.py plan <device>
+  scripts/secrets.py run <the input's secret path> -- scripts/proxmox-install.py iso <device> [--download]
+
+<device> is the NetBox device name. Its files live in .local/proxmox-install/<device>/ (git-ignored, mode 0700):
+deployment-input.json (made by the input stage from NetBox and the observation; until doku-netbox-sdk's side is
+released, written by hand from them), plan.json and plan.txt, answer.toml, the ISO and manifest.json. The official
+ISO is cached once in .local/proxmox-install/iso/ and checked against services/proxmox-install/settings.yaml at each
+use; --download fetches it when it is missing. Nothing is sent anywhere; writing the stick and installing are the
+operator's (docs/guides/proxmox-ve-automated-installation.md).
+"""
+import argparse
+import re
+import sys
+import urllib.request
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(ROOT / "tools/doku_proxmox_bootstrap/src"))
+
+from doku_proxmox_bootstrap import cli  # noqa: E402
+
+SETTINGS = ROOT / "services/proxmox-install/settings.yaml"
+WORK = ROOT / ".local/proxmox-install"
+DEVICE = re.compile(r"[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?")
+
+
+def source_iso(settings, download):
+    cache = WORK / "iso"
+    path = cache / settings["iso"]["url"].rsplit("/", 1)[-1]
+    if not path.exists():
+        if not download:
+            raise SystemExit(f"proxmox-install: {path} is missing: run again with --download")
+        cli.private_dir(cache)
+        print(f"downloading {settings['iso']['url']}", file=sys.stderr)
+        partial = path.with_suffix(".partial")
+        urllib.request.urlretrieve(settings["iso"]["url"], partial)
+        partial.rename(path)
+    return path
+
+
+def main(argv=None):
+    parser = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
+    parser.add_argument("command", choices=("check-input", "plan", "iso"))
+    parser.add_argument("device", help="the NetBox device name")
+    parser.add_argument("--download", action="store_true", help="fetch the official ISO when it is not cached")
+    args = parser.parse_args(argv)
+    if not DEVICE.fullmatch(args.device):
+        parser.error(f"{args.device!r} is not a device name")
+    workdir = WORK / args.device
+    passed = [args.command, "--settings", str(SETTINGS), "--input", str(workdir / "deployment-input.json")]
+    if args.command != "check-input":
+        passed += ["--workdir", str(workdir)]
+    if args.command == "iso":
+        passed += ["--source-iso", str(source_iso(cli.load_settings(SETTINGS), args.download))]
+    return cli.main(passed)
+
+
+if __name__ == "__main__":
+    sys.exit(main())

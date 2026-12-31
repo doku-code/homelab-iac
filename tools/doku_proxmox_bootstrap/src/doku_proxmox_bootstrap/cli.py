@@ -1,0 +1,145 @@
+"""Stages as separate commands, explicit paths, no site value:
+
+  python -m doku_proxmox_bootstrap check-input --settings S --input I
+  python -m doku_proxmox_bootstrap plan        --settings S --input I --workdir W
+  python -m doku_proxmox_bootstrap iso         --settings S --input I --workdir W --source-iso ISO
+
+check-input reads nothing secret. plan and iso need the root password in the environment variable the input's secret
+reference names (`secrets.root_password.key`; the caller injects it from Phase) and never print it. plan writes
+plan.json and plan.txt; iso refuses unless plan.json is the plan the same inputs give now, then writes the ISO and
+manifest.json. Exit codes: 0 done, 1 refused, 2 usage.
+"""
+import argparse
+import json
+import os
+import re
+import shutil
+import subprocess
+import sys
+from pathlib import Path
+
+import yaml
+
+from . import Refused, answer, deployment_input, iso, plan
+
+FIRST_BOOT = Path(__file__).resolve().parent / "first-boot.sh"
+SHA256 = re.compile(r"[0-9a-f]{64}")
+
+
+def check_settings(settings):
+    """The site's settings: the ISO and assistant pins, the plan's validity, the profiles."""
+    try:
+        i, a = settings["iso"], settings["assistant"]
+        release = i["release"]
+        if i["product"] != "proxmox-ve" or not re.fullmatch(r"[0-9]+\.[0-9]+-[0-9]+", release):
+            raise Refused("settings.iso: product proxmox-ve and a release like 9.3-1")
+        if not i["url"].startswith("https://") or i["url"].rsplit("/", 1)[-1] != f"proxmox-ve_{release}.iso":
+            raise Refused(f"settings.iso.url: an https URL of proxmox-ve_{release}.iso")
+        if not SHA256.fullmatch(i["sha256"]) or not SHA256.fullmatch(a["keyring_sha256"]):
+            raise Refused("settings: the ISO and keyring checksums are SHA-256 hex digests")
+        if not re.fullmatch(r"[^@\s]+@sha256:[0-9a-f]{64}", a["image"]):
+            raise Refused("settings.assistant.image: pinned by digest")
+        if not re.fullmatch(r"[0-9]+\.[0-9]+\.[0-9]+", a["package_version"]):
+            raise Refused("settings.assistant.package_version: an exact version")
+        for key in ("keyring_url", "repository", "suite", "component"):
+            if not re.fullmatch(r"[A-Za-z0-9:/._-]+", a[key]):
+                raise Refused(f"settings.assistant.{key}: a plain URL or word")
+        answer.check_profiles(settings["profiles"])
+        settings["plan_validity_days"]
+    except (KeyError, TypeError) as error:
+        raise Refused(f"settings: missing or malformed ({error})") from None
+    return settings
+
+
+def load_settings(path):
+    return check_settings(yaml.safe_load(Path(path).read_text()))
+
+
+def checked(args):
+    settings = load_settings(args.settings)
+    document = deployment_input.check(deployment_input.load(args.input), settings["profiles"], settings["iso"]["release"])
+    return settings, document
+
+
+def rendered(settings, document):
+    """The answer file and the plan the inputs give now: the same function for plan and iso."""
+    key = document["secrets"]["root_password"]["key"]
+    password = os.environ.get(key)
+    if not password:
+        ref = document["secrets"]["root_password"]
+        raise Refused(f"{key} is not in the environment: run under the secret store's runner for {ref['path']} "
+                      "(the secrets stage creates it)")
+    profile = settings["profiles"][document["profile"]]
+    text = answer.render(document, profile, answer.hash_password(password, answer.salt(document)))
+    first_boot = FIRST_BOOT.read_bytes()
+    return text, first_boot, plan.build(document, text, first_boot, settings), profile
+
+
+def private_dir(path):
+    path = Path(path)
+    path.mkdir(mode=0o700, parents=True, exist_ok=True)
+    path.chmod(0o700)
+    return path
+
+
+def command_check_input(args):
+    _, document = checked(args)
+    print(f"{args.input}: a valid {deployment_input.SCHEMA_ID} for {document['target']['name']} "
+          f"(sha256 {deployment_input.digest(document)})")
+
+
+def command_plan(args):
+    settings, document = checked(args)
+    _, _, made, profile = rendered(settings, document)
+    workdir = private_dir(args.workdir)
+    iso.write_private(workdir / "plan.json", (json.dumps(made, indent=2, sort_keys=True) + "\n").encode())
+    report = plan.text(document, made, settings, profile)
+    iso.write_private(workdir / "plan.txt", report.encode())
+    print(report, end="")
+    print(f"written: {workdir / 'plan.json'}, {workdir / 'plan.txt'}")
+
+
+def command_iso(args, run=subprocess.run):
+    settings, document = checked(args)
+    text, first_boot, current, _ = rendered(settings, document)
+    workdir = private_dir(args.workdir)
+    saved = workdir / "plan.json"
+    if not saved.exists():
+        raise Refused(f"{saved}: no plan: run the plan stage and have its digest authorized first")
+    plan.verify(json.loads(saved.read_text()), current)
+    engine = args.engine or shutil.which("docker") or shutil.which("podman")
+    if not engine:
+        raise Refused("docker or podman is needed for the assistant")
+    path, record = iso.build(document, current, text, first_boot, settings, workdir, args.source_iso, engine, run)
+    print(f"{path}: sha256 {record['artifact']['sha256']} (plan {record['plan_digest']}, valid until {record['valid_until']})")
+    print(f"manifest: {workdir / 'manifest.json'}; sensitive: {record['disposal']}")
+
+
+def parser():
+    p = argparse.ArgumentParser(prog="doku_proxmox_bootstrap", description=__doc__.split("\n\n")[0])
+    sub = p.add_subparsers(dest="command", required=True)
+    for name in ("check-input", "plan", "iso"):
+        s = sub.add_parser(name)
+        s.add_argument("--settings", required=True, type=Path)
+        s.add_argument("--input", required=True, type=Path)
+        if name != "check-input":
+            s.add_argument("--workdir", required=True, type=Path)
+        if name == "iso":
+            s.add_argument("--source-iso", required=True, type=Path)
+            s.add_argument("--engine", help="the container engine (default: docker, else podman)")
+    return p
+
+
+def main(argv=None, run=subprocess.run):
+    args = parser().parse_args(argv)
+    try:
+        if args.command == "check-input":
+            command_check_input(args)
+        elif args.command == "plan":
+            command_plan(args)
+        else:
+            command_iso(args, run)
+    except Refused as refusal:
+        print(f"refused: {refusal}", file=sys.stderr)
+        return 1
+    return 0

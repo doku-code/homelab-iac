@@ -1,0 +1,116 @@
+{
+  "schema": "doku.deployment-input/1",
+  "source": {
+    "netbox": {
+      "device_id": 9001,
+      "last_updated": "2026-12-31T00:00:00Z"
+    },
+    "observation": {
+      "sha256": "02bc37f11c97ee205e1d9a380d1408e06aee40893ada05ae49227f4d0cb04790",
+      "session": "syn-session-0001",
+      "collected": "2026-12-31T00:10:00Z"
+    }
+  },
+  "target": {
+    "name": "syn-pve-01",
+    "asset_tag": "SYN-ASSET-0001",
+    "kind": "repurposed",
+    "lifecycle": "staged",
+    "in_cluster": false,
+    "intended_cluster": null,
+    "previous": {
+      "name": "syn-old-01",
+      "retired": true,
+      "work_package": "#1"
+    },
+    "identity": {
+      "system_serial": "SYN-SYS-0001",
+      "system_uuid": "00000000-0000-4000-8000-000000000001"
+    }
+  },
+  "os": {
+    "product": "proxmox-ve",
+    "release": "9.3-1"
+  },
+  "profile": "single-ext4",
+  "host": {
+    "hostname": "syn-pve-01",
+    "domain": "example.test",
+    "timezone": "Etc/UTC",
+    "keyboard": "en-us",
+    "country": "ca",
+    "mailto": "root@example.test"
+  },
+  "network": {
+    "address": "192.0.2.10/24",
+    "gateway": "192.0.2.1",
+    "dns": "192.0.2.53",
+    "interfaces": [
+      {
+        "mac": "02:00:00:00:00:01",
+        "management": true
+      },
+      {
+        "mac": "02:00:00:00:00:02",
+        "management": false
+      }
+    ]
+  },
+  "disks": [
+    {
+      "role": "target",
+      "kind": "nvme",
+      "model": "SYN NVMe 512",
+      "size_bytes": 512110190592,
+      "removable": false,
+      "udev": {
+        "ID_SERIAL": "SYN_NVMe_512_SYN-DISK-0001",
+        "ID_SERIAL_SHORT": "SYN-DISK-0001",
+        "ID_WWN": "eui.0000000000000001"
+      },
+      "signatures": [
+        {
+          "kind": "gpt",
+          "fingerprint": "5696f97d99e206673b9ce84256eb57eb"
+        },
+        {
+          "kind": "lvm2_member",
+          "fingerprint": "dcd107c8b7aca22c210c59ed33a2ed70"
+        }
+      ],
+      "approved_for_destruction": [
+        "5696f97d99e206673b9ce84256eb57eb",
+        "dcd107c8b7aca22c210c59ed33a2ed70"
+      ]
+    },
+    {
+      "role": "excluded",
+      "kind": "sata",
+      "model": "SYN SATA 1000",
+      "size_bytes": 1000204886016,
+      "removable": false,
+      "udev": {
+        "ID_SERIAL": "SYN_SATA_1000_SYN-DISK-0002",
+        "ID_SERIAL_SHORT": "SYN-DISK-0002"
+      },
+      "signatures": [
+        {
+          "kind": "ext4",
+          "fingerprint": "6a5068c6ede3ed7363282eaa273ece33"
+        }
+      ],
+      "approved_for_destruction": []
+    }
+  ],
+  "ssh_public_keys": [
+    "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAISYNTHETICSYNTHETICSYNTHETICSYNTHETIC0001 controller (synthetic)"
+  ],
+  "secrets": {
+    "root_password": {
+      "store": "phase",
+      "path": "/synthetic/syn-pve-01",
+      "key": "SYN_ROOT_PASSWORD"
+    }
+  },
+  "discrepancies": []
+}
