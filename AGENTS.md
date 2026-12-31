@@ -100,9 +100,9 @@ repository's review, security, validation and merge requirements hold, and so do
   ones with the same behaviour (#988).
 
 **Personal data (operator, 2026-12-30, #1134).** Outside the program, unless the operator asks for one specific
-operation: the contents of the personal shares, Nextcloud user files, photos and videos, Mac and iPhone exports, school
-archives, personal documents and backups, the media library's contents, Nextcloud trash and versions, the external
-backup disks. Never on one's own: list, read, checksum, classify, compare for duplicates, inventory, copy, move,
+operation: the operator's personal files and backups, on the NAS, on external disks or anywhere else, and its
+applications' user content (the media library's included, with the trash and versions those applications keep). Never
+on one's own: list, read, checksum, classify, compare for duplicates, inventory, copy, move,
 reorganize or propose deleting personal files. Still managed: pool, hardware and ZFS health, scrubs, aggregate dataset
 capacity, shares and mounts, the applications' availability and infrastructure, the infrastructure's own backups.
 `tank` is managed as infrastructure; its personal contents are the operator's.
