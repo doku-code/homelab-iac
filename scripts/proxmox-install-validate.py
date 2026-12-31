@@ -307,7 +307,7 @@ class LiveDiscovery:
 
     def run(self):
         result = {"action": MACHINE, "image": self.file, "extra_parameters": self.extra, "kernel_line": self.line,
-                  "checks": {}, "typed": []}
+                  "checks": {}, "observations": {}, "typed": []}
         self.work.mkdir(mode=0o700, parents=True, exist_ok=False)
         os.chmod(self.work, 0o700)  # mkdir's mode is masked, and a setgid parent passes its bit on
         previous = signal.signal(signal.SIGTERM, terminated)
@@ -365,6 +365,7 @@ class LiveDiscovery:
         finally:
             if console is not None:
                 result["typed"] = console.typed
+                result["observations"] = live_route.observations(console.transcript)
                 write_private(self.work / "console.txt", console.transcript)
             if slot is not None:
                 slot.release()

@@ -43,7 +43,8 @@ CONSOLE_PARAMETERS = "console=tty0 console=ttyS0,115200n8"
 # Up to eight kernel parameters a run may add (to find the one that keeps the old disk untouched): plain words only.
 EXTRA_PARAMETERS = re.compile(r"[A-Za-z0-9_.,:=/-]{1,64}( [A-Za-z0-9_.,:=/-]{1,64}){0,7}")
 SECTIONS = ("LVM", "SWAPS", "MOUNTS", "TOOLS", "CMDLINE", "END")
-# The logical volumes OLD_DISK makes in the group `pve`: each must be listed, and inactive, in the live system.
+# The logical volumes OLD_DISK makes in the group `pve`, as the live system lists them (an observation: measured on a
+# VM, the stock live system activates them and writes nothing to the disk; `nolvm` changes nothing).
 OLD_VOLUMES = ("data", "root", "swap", "vm-100-disk-0")
 GRUB_ERROR = re.compile(r"^error:", re.M)
 # What Debian live may print at its power-off before it stops the machine.
@@ -333,14 +334,34 @@ def valid(seen):
     return seen
 
 
-def volumes_check(volumes):
-    """Each volume of the old disk's group listed, and inactive (lv_attr's fifth character `-`; any other state counts
-    as active); a volume not listed means `lvs` did not see the group: not read, a failure."""
-    missing = [v for v in OLD_VOLUMES if f"pve/{v}" not in volumes]
+def volumes_observation(volumes, lines):
+    """What the live system did with the old disk's group: activated (a volume of `pve` in a state other than `-`,
+    lv_attr's fifth character), not activated (each volume listed, all `-`), or None, not read (`lvs` did not list
+    the group). It records, never decides: whether the disk changed is the hash's to say."""
+    if volumes is None:
+        return {"activated": None, "detail": "not read", "lines": None}
+    listed = {v: volumes[f"pve/{v}"] for v in OLD_VOLUMES if f"pve/{v}" in volumes}
+    active = [f"pve/{v} ({attr})" for v, attr in listed.items() if attr[4:5] != "-"]
+    missing = [f"pve/{v}" for v in OLD_VOLUMES if v not in listed]
+    if active:
+        activated, detail = True, f"activated: {', '.join(active)}"
+    elif missing:
+        activated, detail = None, "not read"
+    else:
+        activated, detail = False, f"not activated: {', '.join(OLD_VOLUMES)} listed, all inactive"
     if missing:
-        return check(False, f"not read: lvs did not list pve/{', pve/'.join(missing)}")
-    active = [f"pve/{v} ({volumes[f'pve/{v}']})" for v in OLD_VOLUMES if volumes[f"pve/{v}"][4:5] != "-"]
-    return check(not active, f"active: {', '.join(active)}" if active else f"listed, all inactive: {', '.join(OLD_VOLUMES)}")
+        detail += f"; not listed: {', '.join(missing)}"
+    return {"activated": activated, "detail": detail, "lines": lines}
+
+
+def observations(transcript):
+    """What the run records without deciding on it: the old disk's volume group as the live system saw it, at boot and
+    at the end."""
+    found = {}
+    for step in ("BOOT", "END"):
+        lines = section(transcript, step, "LVM", "SWAPS")
+        found[f"live.{step.lower()}.pve_volumes"] = volumes_observation(state(transcript, step)["volumes"], lines)
+    return found
 
 
 def cmdline_check(cmdline, line):
@@ -368,7 +389,6 @@ def checks(transcript, before, after, old_disk, stick, line):
         if None in (found["volumes"], found["swaps"], found["mounts"]):
             results[f"live.{at}.state_read"] = check(False, "the state was not read")
             continue
-        results[f"live.{at}.pve_inactive"] = volumes_check(found["volumes"])
         on_disk = [s for s in found["swaps"] if not s.startswith("/dev/zram")]
         results[f"live.{at}.no_disk_swap"] = check(not on_disk, f"swap in use: {', '.join(found['swaps']) or 'none'}")
         touched = [m for m in found["mounts"] if m.startswith(("/dev/pve/", "/dev/mapper/pve-"))
@@ -423,6 +443,12 @@ def report(result):
     lines = [f"**Live-stick discovery on {result.get('machine', '?')}: {verdict}** (live image {result.get('image', '?')}; "
              f"extra kernel parameters: {result.get('extra_parameters') or 'none'})", ""]
     lines += [f"- `{name}`: {'ok' if results[name]['ok'] else 'FAILED'}: {results[name]['detail']}" for name in sorted(results)]
+    seen = result.get("observations") or {}
+    if seen:
+        lines += ["", "**Observed** (recorded, does not decide the run)", ""]
+        for name in sorted(seen):
+            lines.append(f"- `{name}`: {seen[name]['detail']}")
+            lines += [f"  - `{line}`" for line in seen[name].get("lines") or []]
     lines += ["", "**At the live console** (the run typed exactly these lines; the operator first picks the boot "
               "menu's first entry, Live system (amd64))", "", "```"]
     lines += [entry["line"] or "(Enter, when asked to remove the medium)" for entry in result.get("typed", [])

@@ -110,16 +110,24 @@ this run's right after the slot lock, before the host writes to the VM and befor
 only on the screen, so the run opens GRUB's command line, sends its output to the EFI console (which OVMF copies to
 the serial port) and boots the stock kernel with the stock parameters less `quiet splash`, plus the serial console and
 `PROXMOX_EXTRA_PARAMETERS` (plain words, to find a parameter that keeps the disk untouched if it changes). Then it
-types the operator's lines (below), reads the live system's state before and after them (active `pve` volumes, swap in
+types the operator's lines (below), reads the live system's state before and after them (the `pve` volumes, swap in
 use, block devices mounted, the collector's tools, the kernel's command line) and reads the observation back. After
 the power-off it reads the SHA-256 again and detaches the CD-ROM. Every end (a failure, Ctrl-C, SIGTERM) then stops the
 VM at once (a fixed host script, this lease's VM only: the live system has no guest agent and GRUB ignores a shutdown),
 removes the CD-ROM and destroys the VM with the guarded `down`; the image leaves `media` only if this run put it there
 and the VM is gone. What could not be removed is listed in the result's `leftovers`, with the command.
-`DISPOSABLE_KEEP_ON_FAILURE=yes` keeps everything after a failure. The checks read the `pve` volumes as listed and
-inactive (a volume not listed is "not read", a failure) and the kernel's command line as holding every word typed. Result in
-`.local/proxmox-install/validation/live-discovery-<time>/`: `result.json` (each check), `report.md` (for the work
-package), `console.txt` (the serial console).
+`DISPOSABLE_KEEP_ON_FAILURE=yes` keeps everything after a failure. The run passes on the old disk's hash unchanged, no
+swap from it and nothing of it mounted, the tools present, the kernel's command line holding every word typed, and the
+observation read back and valid. What the live system does with the `pve` group is recorded, not decided on
+(`live.boot.pve_volumes`, `live.end.pve_volumes`: activated, not activated or not read, with the `lvs` lines). Result in
+`.local/proxmox-install/validation/live-discovery-<time>/`: `result.json` (each check and observation), `report.md`
+(for the work package), `console.txt` (the serial console).
+
+Measured (two runs on `pve-lab`, 2026-12-31, #1107 comment 4798): the stock live system activates the old disk's `pve`
+group (the thin pool, `root`, `swap` and the thin volume) and writes nothing to the disk: its SHA-256 is the same
+before and after, no swap comes from it and nothing of it is mounted. `nolvm` changes nothing (the group is activated
+all the same), so the operator adds no boot parameter. GRUB answers on the serial port, the live system logs in by
+itself and its power-off asks nothing. Not tested: a thin pool that was not shut down cleanly.
 
 At the live console the operator picks the first menu entry, `Live system (amd64)`, and types, exactly as the run
 does (`doku_proxmox_bootstrap.live.OPERATOR`):

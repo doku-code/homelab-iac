@@ -253,9 +253,11 @@ def test_failures():
         w.up_code = dv.EXIT_CONFLICT
         code, result = run(w)
         assert code == dv.EXIT_CONFLICT and not w.scripts and not w.guest_calls, result
-    with world(lvm="  pve root  -wi-a-----") as w:
+    with world(lvm="  pve root  -wi-a-----") as w:  # activated, the hash unchanged: recorded, the run passes
         code, result = run(w)
-        assert code == dv.EXIT_VERIFY and "live.boot.pve_inactive" in result["error"], result
+        assert code == dv.EXIT_OK, result
+        assert result["observations"]["live.boot.pve_volumes"]["activated"] is True, result["observations"]
+        assert "**Observed**" in (Path(result["artifacts"]) / "report.md").read_text()
     with world() as w:
         w.live_stops = False
         code, result = run(w)
