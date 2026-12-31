@@ -91,7 +91,7 @@ def test_definition_keeps_the_decisions():
     assert "snippets" not in definition["content"], "no snippets until a consumer needs them (TASK-083 may)"
     for key, value in (("content", ["iso", "images"]), ("content", ["iso", "snippets"]), ("nodes", ["pve-core"]),
                        ("options", "vers=4.2,soft"), ("options", "vers=4.2"), ("server", "192.168.0.14"),
-                       ("export", "/mnt/tank/plex_media"), ("path", "/srv/media")):
+                       ("export", "/mnt/tank/library"), ("path", "/srv/media")):
         broken = copy.deepcopy(definition)
         broken[key] = value
         assert storage.check(broken), (key, value)
