@@ -48,17 +48,7 @@ def assistant_script(assistant, source, output, inspect_to=None, staging=None):
     /work/<output>; with inspect_to, the embedded answer read back into /work/<inspect_to>. prepare-iso stages a copy
     of the source ISO in staging (its --tmp), by default the source's own directory: a caller whose source is
     mounted read-only names a writable one."""
-    a = assistant
-    steps = [
-        "set -eu",
-        "apt-get update -qq",
-        "apt-get install -y -qq --no-install-recommends ca-certificates curl xorriso >/dev/null",
-        f"curl -fsSL -o /usr/share/keyrings/proxmox-archive-keyring.gpg {a['keyring_url']}",
-        f"echo '{a['keyring_sha256']}  /usr/share/keyrings/proxmox-archive-keyring.gpg' | sha256sum -c --quiet",
-        f"printf 'Types: deb\\nURIs: {a['repository']}\\nSuites: {a['suite']}\\nComponents: {a['component']}\\n"
-        "Signed-By: /usr/share/keyrings/proxmox-archive-keyring.gpg\\n' > /etc/apt/sources.list.d/proxmox.sources",
-        "apt-get update -qq",
-        f"apt-get install -y -qq --no-install-recommends proxmox-auto-install-assistant={a['package_version']} >/dev/null",
+    steps = assistant_setup(assistant) + [
         "proxmox-auto-install-assistant validate-answer /work/answer.toml",
         f"proxmox-auto-install-assistant prepare-iso {source} --fetch-from iso --answer-file /work/answer.toml "
         f"--on-first-boot /work/first-boot.sh --output /work/{output}" + (f" --tmp {staging}" if staging else ""),
@@ -67,6 +57,23 @@ def assistant_script(assistant, source, output, inspect_to=None, staging=None):
         steps.append(f"proxmox-auto-install-assistant inspect-iso /work/{output} --show-sensitive > /work/{inspect_to}")
     steps.append(f'chown "$HOST_IDS" /work/{output}' + (f" /work/{inspect_to}" if inspect_to else ""))
     return " && ".join(steps)
+
+
+def assistant_setup(assistant, packages=("ca-certificates", "curl", "xorriso")):
+    """The container's first steps: its packages, the Proxmox repository with its checked keyring, the pinned
+    assistant. The iso stage's recipe and the stick's release recipe (stick.release_script) both start with them."""
+    a = assistant
+    return [
+        "set -eu",
+        "apt-get update -qq",
+        f"apt-get install -y -qq --no-install-recommends {' '.join(packages)} >/dev/null",
+        f"curl -fsSL -o /usr/share/keyrings/proxmox-archive-keyring.gpg {a['keyring_url']}",
+        f"echo '{a['keyring_sha256']}  /usr/share/keyrings/proxmox-archive-keyring.gpg' | sha256sum -c --quiet",
+        f"printf 'Types: deb\\nURIs: {a['repository']}\\nSuites: {a['suite']}\\nComponents: {a['component']}\\n"
+        "Signed-By: /usr/share/keyrings/proxmox-archive-keyring.gpg\\n' > /etc/apt/sources.list.d/proxmox.sources",
+        "apt-get update -qq",
+        f"apt-get install -y -qq --no-install-recommends proxmox-auto-install-assistant={a['package_version']} >/dev/null",
+    ]
 
 
 def embedded_answer(text):

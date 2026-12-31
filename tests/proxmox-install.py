@@ -69,6 +69,11 @@ def settings():
     for key in ("image", "keyring_url", "keyring_sha256", "suite", "package_version"):
         assert values["assistant"][key] == pbs[key], f"assistant.{key}: one pin for both installers"
     assert values["assistant"]["repository"] == "http://download.proxmox.com/debian/pve"
+    # The single stick's loaders (#1236): Debian 13's signed packages, by their unchanging snapshot address.
+    for name, package in (("shim", "shim-signed"), ("grub", "grub-efi-amd64-signed")):
+        pin = values["stick"][name]
+        assert f"/{package}/{package}_{pin['version']}_amd64.deb" in pin["url"], f"stick.{name}: the URL names its version"
+        assert "deb13" in pin["version"], f"stick.{name}: Debian 13's package"
     assert all(p["disks"] == 1 and p["reboot_mode"] == "power-off" for p in values["deployment_profiles"].values())
     # Hardware profiles apart from deployment profiles (#1189; the operator, #1099 comment 5007): each host to be
     # installed has the one its NetBox device type selects; the three P340 share one, with AMT, and one deployment

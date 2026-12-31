@@ -24,6 +24,20 @@ live:
   initrd: /live/initrd.img-6.12.117+deb13-amd64
   parameters: "boot=live components quiet splash findiso=${iso_path}"
 
+# The single stick's own boot loaders (#1236; stick.py): Debian 13's signed shim and GRUB, the packages of trixie (main,
+# amd64; Packages index read 2026-12-31) at their snapshot.debian.org address, which never changes, with the SHA-256
+# the index lists (checked against both downloads the same day). Proxmox's own signed shim and GRUB come from the
+# official ISO above (the release stage takes them out of it), nothing else.
+stick:
+  shim:
+    url: https://snapshot.debian.org/archive/debian/20260627T023159Z/pool/main/s/shim-signed/shim-signed_1.51~1+deb13u1+16.1-2~deb13u1_amd64.deb
+    sha256: "3c802fa303c0e6bf126adee74028d1042e3120360d159c2c05181dc9b2f61005"
+    version: 1.51~1+deb13u1+16.1-2~deb13u1
+  grub:
+    url: https://snapshot.debian.org/archive/debian/20261114T023814Z/pool/main/g/grub-efi-amd64-signed/grub-efi-amd64-signed_1+2.12+9+deb13u4_amd64.deb
+    sha256: "9090ac76b1bb4d009298583c6e5af1e7b2cae8bce96a40d42a271eb2f750b536"
+    version: 1+2.12+9+deb13u4
+
 # proxmox-auto-install-assistant in the pinned Debian 13 container (as services/pbs/pbs.yaml): 9.2.14 is the newest in
 # pve-no-subscription for trixie (Packages index, read 2026-12-30).
 assistant:
