@@ -234,8 +234,8 @@ step 3, comment 4727, decisions in comment 4779) takes an `installer` slot of th
 in about an hour, with docker or podman for the assistant:
 
 1. From the VM's Debian system: scsi2 gets ext4 with one file; the package's collector observes the VM as it would a
-   machine; the VM powers off. Through the host, with the VM stopped: the SHA-256 of the target's first 64 MiB and of
-   the whole scsi2.
+   machine; the VM powers off. Through the host, with the VM stopped: the SHA-256 of the whole Debian disk (scsi0), of
+   the target's first 64 MiB (which must be zeros: the target starts blank) and of the whole scsi2.
 2. The deployment input from that observation (`validation.vm_input`: the target scsi1 by its identity, every other
    disk excluded, the slot's address, the controller's public key, the domain `validation.invalid`), then
    `check-input`, `plan` and `iso` as an operator runs them; the run authorizes its own plan's digest (its target is a
@@ -244,26 +244,35 @@ in about an hour, with docker or podman for the assistant:
    and not in the answer.
 3. Two negative installers from the validated answer (`validation.negative_answer`, marked as such on its first line,
    with a plan whose digest no operator could authorize; built by the package's `iso.build`, which the `iso` stage would
-   refuse): a disk serial no disk has, another card's MAC. Each is booted; the VM must stay on its error for 15 minutes,
-   and the target and scsi2 must be unchanged afterwards. A picture of its screen is kept as evidence.
-4. The installer: the VM must power off within 30 minutes, the target must be written and scsi2 left alone. The
-   negative runs' 15 minutes prove something only if the installation took less, which is checked.
+   refuse): a disk serial no disk has, another card's MAC. Each is booted from its CD-ROM alone (`order=sata0`: when it
+   does not boot, nothing does, so Debian cannot stand in for it); the VM must stay on for 15 minutes, and scsi0, the
+   target's first 64 MiB and scsi2 must be unchanged afterwards (beyond those 64 MiB the target is not compared). A
+   picture of its screen is taken (a screen not taken fails the run) and named in `report.md`: that it shows the
+   installer's own error for its case is read by a person, so assumptions 1 and 2 read "to be confirmed on the
+   screenshots". Each installer leaves `local` right after its run.
+4. The installer: the VM must power off within 30 minutes, the target must be written, scsi0 and scsi2 left alone
+   (scsi0 is compared for the last time here: Debian boots next). The negative runs' 15 minutes prove something only
+   if the installation took less, which is checked.
 5. The installed system's first boot: the host key it shows on the network (`ssh-keyscan`), then the ACPI power button.
-   Debian again from scsi0: it must boot as itself, and it reads the installed system with that system off
+   Debian again from scsi0: it must boot as itself and be `running` (`degraded` fails), and it reads the installed system with that system off
    (`validation.READ_INSTALLED`: its host keys, the first-boot report, the login screen's file). Only if the two
    channels show the same Ed25519 key is it pinned, in the run's own `known_hosts`.
 6. The second boot, as root over SSH with that key: the pinned release, the hostname and address of the input, the
-   first-boot report with the pinned key's fingerprint (and its `done` mark the same as after the first boot: it ran
-   once), standalone, root login by key only, no plain password and no private key but those an installation generates
+   first-boot report with every fact recorded with exit status 0 and the pinned key's fingerprint (and its `done` mark
+   the same as after the first boot: it ran once), standalone, root login by key only (set by the first-boot script), no plain password and no private key but those an installation generates
    (each scan must prove it ran). Then the power-off, and scsi2 checked once more.
 
 The generated installers go on `pve-lab`'s own `local` storage only (`doku-validation-<vmid>-<case>.iso`, never shared
-storage), through fixed host scripts that refuse any other VM, name or storage, check the upload's size and SHA-256 and
-boot, stop or power down only this lease's VM. At every end they leave `local` and the work directory, with the answers
-(they hold the password's hash). A slot that holds another lease by then is not touched: the result says what is left,
-with the command. `DISPOSABLE_KEEP_ON_FAILURE=yes` keeps the VM, never the installers. Result in
+storage), one at a time, through fixed host scripts that refuse any other VM, name or storage, refuse an upload unless
+`local` has room for it and 2 GiB more, check its size and SHA-256, and boot, stop or power down only this lease's VM
+(each checks the lease and the tag itself). At every end they leave `local` and the work directory, with the answers
+(they hold the password's hash) and any `run-*` directory an interrupted build left (its container is removed first);
+an interruption or an error during that cleanup is recorded, and the result, the report and what is left are still
+written. A slot that holds another lease by then is not touched: the result says what is left, with the command.
+`DISPOSABLE_KEEP_ON_FAILURE=yes` keeps the VM, never the installers; the output then says its CD-ROM may still name a
+removed installer (`qm set <vmid> --delete sata0`). The assistant's output goes to the log, never to standard output. Result in
 `.local/proxmox-install/validation/install-<time>/`: `result.json` (each check and the ten assumptions of the step 1
-review, each proven, failed or "not provable on a VM"), `report.md` (for the work package), the observation, input, plan
+review, each proven, failed, "to be confirmed on the screenshots" or "not provable on a VM"), `report.md` (for the work package), the observation, input, plan
 and manifests, what the installed system printed, and the negative runs' screens. Not provable on a VM: the installation
 stick as a candidate disk (the ISO is a CD-ROM there), a target with existing signatures, and the login screen itself
 (its file is read).
@@ -280,14 +289,19 @@ step 3.
 The root password is generated by the secrets stage in Phase (#1136), injected by `scripts/secrets.py run`, hashed with
 `openssl passwd -6` (the password on standard input only); only the hash enters the ISO. SSH: public keys only (the
 controller identity's, decision 4 on #1107); no private key on the media; the host keys are generated on the installed
-system, and the first-boot script writes their fingerprints to the console's login screen as the second channel.
+system, and the first-boot script writes their fingerprints to the console's login screen as the second channel. Over
+SSH, root logs in with a key only (the first-boot script's one setting); the password stays for the console and the
+web interface.
 
 ## First boot
 
 `first-boot.sh` runs once on the installed system (`ordering = fully-up`): the host key fingerprints on the console
 first, then a read-only report under `/root/doku-install-report/` (versions, disks, addresses, standalone or member),
-one file per fact. It configures nothing, joins nothing and sends nothing: the post-installation verification and the
-Ansible handoff read it over SSH (later steps).
+one file per fact, each recorded with its exit status. It configures one thing: root logs in over SSH with a key only
+(Proxmox VE sets `PermitRootLogin yes`), through the drop-in `/etc/ssh/sshd_config.d/10-doku-root-key-only.conf`
+(`PermitRootLogin prohibit-password`), checked with `sshd -t` before ssh reloads and removed again when the check
+fails (#1107, review 2, decision 3); the console and the web interface keep the password. It joins nothing and sends
+nothing: the post-installation verification and the Ansible handoff read it over SSH (later steps).
 
 ## The ISO: validity and disposal
 

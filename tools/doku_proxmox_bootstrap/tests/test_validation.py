@@ -166,13 +166,21 @@ class Checks(unittest.TestCase):
 
     def test_first_boot(self):
         listed = f"256 {validation.fingerprint(KEY)} root@syn-val-01 (ED25519)\n"
-        self.assertTrue(validation.first_boot_check("hostkeys 0\nnetwork 0\n", "done\n", listed, KEY)["ok"])
-        self.assertFalse(validation.first_boot_check("hostkeys 0\n", "", listed, KEY)["ok"], "not finished")
-        failing = validation.first_boot_check("hostkeys 0\nnetwork 1\n", "done\n", listed, KEY)
+        full = "".join(f"{fact} 0\n" for fact in validation.FIRST_BOOT_FACTS)
+        self.assertEqual(validation.FIRST_BOOT_FACTS[-1], "root-login", "first-boot.sh's facts, root login included")
+        self.assertTrue(validation.first_boot_check(full, "done\n", listed, KEY)["ok"])
+        self.assertFalse(validation.first_boot_check(full, "", listed, KEY)["ok"], "not finished")
+        failing = validation.first_boot_check(full.replace("addresses 0", "addresses 1"), "done\n", listed, KEY)
         self.assertFalse(failing["ok"])
-        self.assertIn("network", failing["detail"])
+        self.assertIn("failed: addresses", failing["detail"])
+        # Review 2, finding 8: a missing or empty status proves nothing.
+        for status in ("", "hostname 0\n", full.replace("root-login 0\n", "")):
+            with self.subTest(status=status):
+                found = validation.first_boot_check(status, "done\n", listed, KEY)
+                self.assertFalse(found["ok"])
+                self.assertIn("missing:", found["detail"])
         other = "256 SHA256:" + "A" * 43 + " root@x (ED25519)\n"
-        self.assertFalse(validation.first_boot_check("", "done\n", other, KEY)["ok"], "another key")
+        self.assertFalse(validation.first_boot_check(full, "done\n", other, KEY)["ok"], "another key")
 
     def test_standalone_and_root_login(self):
         self.assertTrue(validation.standalone_check("standalone\n", False)["ok"])
@@ -192,6 +200,7 @@ class Checks(unittest.TestCase):
         self.assertIn("PRIV" + "ATE KEY", validation.private_key_scan_command())
         for command in (validation.password_scan_command(), validation.private_key_scan_command()):
             self.assertTrue(command.endswith(' 2>&1; echo "DOKU-SCAN-EXIT $?"'), "errors shown, the status printed")
+            self.assertIn(" --exclude-dir=lxcfs ", command, "review 2, finding 4: lxcfs's /proc view left out")
         generated = ("/etc/ssh/ssh_host_ed25519_key\n/etc/pve/priv/authkey.key\n/etc/pve/nodes/syn-val-01/pve-ssl.key\n"
                      "/etc/pve/pve-www.key\nDOKU-SCAN-EXIT 0\n")
         clean = "DOKU-SCAN-EXIT 1\n"
@@ -211,13 +220,22 @@ class Checks(unittest.TestCase):
             "an error with exit 1": (generated, "grep: /var/x: Input/output error\nDOKU-SCAN-EXIT 1\n",
                                      "password scan failed (exit 1): grep: /var/x"),
             "no host key found": ("DOKU-SCAN-EXIT 1\n", clean, "found no SSH host key"),
+            "exit 2 without an error": (generated.replace("EXIT 0", "EXIT 2"), clean, "private key scan failed (exit 2)"),
+            "a vanished file and another error": (
+                "grep: /var/tmp/x: No such file or directory\ngrep: /var/y: Input/output error\n" + generated.replace("EXIT 0", "EXIT 2"),
+                clean, "private key scan failed (exit 2): grep: /var/y"),
         }
         for name, (keys, passwords, why) in cases.items():
             with self.subTest(name):
                 found = validation.secrets_check(keys, passwords)
                 self.assertFalse(found["ok"])
                 self.assertIn(why, found["detail"])
-        self.assertEqual(validation.scan_output("a\nb\na\ngrep: x\nDOKU-SCAN-EXIT 1\n"), (["a", "b"], ["grep: x"], 1))
+        self.assertEqual(validation.scan_output("a\nb\na\ngrep: x\nDOKU-SCAN-EXIT 1\n"), (["a", "b"], ["grep: x"], [], 1))
+        # A file that vanished while the scan ran (grep exits 2): tolerated, and counted.
+        vanished = "grep: /var/tmp/x: No such file or directory\n" + generated.replace("EXIT 0", "EXIT 2")
+        found = validation.secrets_check(vanished, "grep: /var/log/y.1: No such file or directory\nDOKU-SCAN-EXIT 2\n")
+        self.assertTrue(found["ok"], found)
+        self.assertIn("2 file(s) vanished during the scans", found["detail"])
         _, text, _ = validated()
         self.assertTrue(validation.answer_secrets_check(text, "synthetic-password-0001")["ok"])
         self.assertFalse(validation.answer_secrets_check(text + "\n# synthetic-password-0001",
@@ -260,10 +278,19 @@ class Checks(unittest.TestCase):
         self.assertFalse(validation.once_check("", "")["ok"], "never ran")
 
     def test_boots_clean_and_bound(self):
+        self.assertTrue(validation.boots_clean_check("lab-disp-02\n", "lab-disp-02", "running\n")["ok"])
+        # Review 2, finding 8: the state is judged; a failed unit (`degraded`) does not pass.
         found = validation.boots_clean_check("lab-disp-02\n", "lab-disp-02", "degraded\n")
-        self.assertTrue(found["ok"])
+        self.assertFalse(found["ok"])
         self.assertIn("system degraded", found["detail"])
-        self.assertFalse(validation.boots_clean_check("", "lab-disp-02", "")["ok"])
+        self.assertFalse(validation.boots_clean_check("", "lab-disp-02", "running")["ok"])
+        self.assertFalse(validation.boots_clean_check("lab-disp-02", "lab-disp-02", "")["ok"])
+        zeros = hashlib.sha256(bytes(1024 ** 2)).hexdigest()
+        self.assertTrue(validation.blank_check(zeros, 1024 ** 2)["ok"])
+        found = validation.blank_check("a" * 64, 1024 ** 2)
+        self.assertFalse(found["ok"])
+        self.assertIn("not blank", found["detail"])
+        self.assertFalse(validation.blank_check(zeros, 2 * 1024 ** 2)["ok"], "the size is part of it")
         self.assertTrue(validation.bound_check(600, 900)["ok"])
         self.assertFalse(validation.bound_check(900, 900)["ok"])
         self.assertFalse(validation.bound_check(None, 900)["ok"])
@@ -327,8 +354,15 @@ class Report(unittest.TestCase):
     def test_assumption_states(self):
         every = {c for item in validation.ASSUMPTIONS for c in item["checks"]}
         states = {i["id"]: i["state"] for i in validation.assumptions({c: {"ok": True} for c in every})}
-        self.assertEqual(states, {1: "proven", 2: "proven", 3: "not provable on a VM", 4: "proven", 5: "partly proven",
+        # Review 2, finding 1: the negatives are confirmed only by a person reading their screens.
+        confirm = "to be confirmed on the screenshots"
+        self.assertEqual(states, {1: confirm, 2: confirm, 3: "not provable on a VM", 4: "proven", 5: "partly proven",
                                   6: "not provable on a VM", 7: "proven", 8: "proven", 9: "partly proven", 10: "proven"})
+        for case in validation.NEGATIVE_CASES:
+            self.assertIn(f"negative.{case}.screen", every)
+            self.assertIn(f"negative.{case}.os_unchanged", every)
+        missing = {c: {"ok": c != "negative.absent-disk.screen"} for c in every}
+        self.assertEqual(validation.assumptions(missing)[0]["state"], "failed", "a screen not taken fails")
         states = {i["id"]: i["state"] for i in validation.assumptions({"install.powered_off": {"ok": False}})}
         self.assertEqual((states[4], states[1]), ("failed", "not run"))
         self.assertEqual(len(validation.ASSUMPTIONS), 10)
@@ -339,6 +373,10 @@ class Report(unittest.TestCase):
         text = validation.report(result)
         self.assertTrue(text.startswith("**Installation validation on syn-val-01: passed** (plan cccccccccccccccc…"))
         self.assertEqual(text.count("\n| "), 11, "the header and the ten assumptions")
+        self.assertNotIn("Screens to read", text)
+        result["evidence"] = {"absent-disk": "negative-absent-disk-screen.png", "other-card": "not taken: x"}
+        self.assertIn("Screens to read (assumptions 1 and 2: each must show the installer's own error for its case): "
+                      "absent-disk: `negative-absent-disk-screen.png`; other-card: `not taken: x`", validation.report(result))
         result["checks"]["installed.address"] = {"ok": False, "detail": "none"}
         result["error"] = "the installation did not power off"
         text = validation.report(result)

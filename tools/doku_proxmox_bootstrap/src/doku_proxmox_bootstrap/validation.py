@@ -34,6 +34,13 @@ SCAN_EXIT = "DOKU-SCAN-EXIT"
 # The armour line of a PEM private key, assembled so that this file does not hold it.
 KEY_ARMOUR = "-----BEGIN ([A-Z0-9]+ )*" + "PRIV" + "ATE KEY-----"
 SCAN_DIRS = ("/etc", "/root", "/home", "/var", "/opt", "/srv", "/tmp", "/usr/local", "/boot")
+# Left out of both scans: lxcfs's view of /proc under /var/lib/lxcfs (not files a key or a password is written to, and
+# not all readable). A file that vanishes while a scan runs is tolerated; every other error fails it (review 2,
+# finding 4).
+SCAN_SKIP_DIRS = ("lxcfs",)
+VANISHED = ": No such file or directory"
+# What first-boot.sh records in its report's `status`, one line "<fact> <exit status>" each; all must be there with 0.
+FIRST_BOOT_FACTS = ("hostname", "pveversion", "disks", "addresses", "host-keys", "root-login")
 
 
 # ── The input ────────────────────────────────────────────────────────────────────────────────────────────────────
@@ -74,7 +81,7 @@ def vm_input(seen, *, name, target_serial, address, gateway, dns, domain, ssh_pu
         "disks": observation.disks(seen, [pinned]),
         "ssh_public_keys": list(ssh_public_keys),
         # The reference names no stored secret: the run sets password_key in its own environment only, to a
-        # throw-away password (the report says so; an input with any discrepancy would be refused).
+        # throw-away password it never stores or prints (an input with any discrepancy would be refused).
         "secrets": {"root_password": {"store": "phase", "path": f"/validation/{name}", "key": password_key}},
         "discrepancies": [],
     }
@@ -161,15 +168,23 @@ def fingerprint(key):
 
 
 def first_boot_check(status_text, done_text, host_keys_text, pinned_key):
-    """The first-boot report exists, finished, and lists the fingerprint of the key the controller pinned."""
+    """The first-boot report exists, finished, has every fact of FIRST_BOOT_FACTS with exit status 0 (review 2,
+    finding 8: a missing or empty status proves nothing), and lists the fingerprint of the key the controller pinned."""
     if not (done_text or "").strip():
         return check(False, "the first-boot report has no `done` mark")
-    failed = [line.split()[0] for line in (status_text or "").splitlines() if len(line.split()) == 2 and line.split()[1] != "0"]
+    statuses = {}
+    for line in (status_text or "").splitlines():
+        parts = line.split()
+        if len(parts) == 2:
+            statuses[parts[0]] = parts[1]
+    missing = [f for f in FIRST_BOOT_FACTS if f not in statuses]
+    failed = [f for f in FIRST_BOOT_FACTS if statuses.get(f, "0") != "0"]
     listed = re.findall(r"SHA256:[A-Za-z0-9+/]{43}", host_keys_text or "")
     wanted = fingerprint(pinned_key)
-    return check(wanted in listed and not failed,
+    return check(wanted in listed and not failed and not missing,
                  f"pinned {wanted} {'listed' if wanted in listed else 'NOT listed'} among {len(listed)} key(s)"
-                 + (f"; report steps failed: {', '.join(failed)}" if failed else ""))
+                 + (f"; report steps failed: {', '.join(failed)}" if failed else "")
+                 + (f"; report steps missing: {', '.join(missing)}" if missing else ""))
 
 
 def standalone_check(cluster_text, corosync_present):
@@ -194,36 +209,44 @@ def root_login_check(sshd_t_text):
                  f"kbdinteractiveauthentication {options.get('kbdinteractiveauthentication')}")
 
 
+SKIP = " ".join(f"--exclude-dir={d}" for d in SCAN_SKIP_DIRS)
+
+
 def private_key_scan_command():
     """The read-only command listing files that hold a PEM private key (paths only, never contents), then grep's exit
     status: its errors are printed (`grep: …` lines), never hidden."""
-    return ("grep -rIlE --devices=skip -e '" + KEY_ARMOUR + "' " + " ".join(SCAN_DIRS) + f" 2>&1; echo \"{SCAN_EXIT} $?\"")
+    return ("grep -rIlE --devices=skip " + SKIP + " -e '" + KEY_ARMOUR + "' " + " ".join(SCAN_DIRS)
+            + f" 2>&1; echo \"{SCAN_EXIT} $?\"")
 
 
 def password_scan_command():
     """The read-only command listing files that hold the password given on its standard input (never an argument),
     then grep's exit status; its errors printed."""
-    return "grep -rIlF --devices=skip -f /dev/stdin " + " ".join(SCAN_DIRS) + f" 2>&1; echo \"{SCAN_EXIT} $?\""
+    return "grep -rIlF --devices=skip " + SKIP + " -f /dev/stdin " + " ".join(SCAN_DIRS) + f" 2>&1; echo \"{SCAN_EXIT} $?\""
 
 
 def scan_output(text):
-    """A scan's (paths, errors, exit status): exit None when the status line is missing (the scan did not finish)."""
-    paths, errors, status = [], [], None
+    """A scan's (paths, errors, vanished, exit status): `vanished` the files that went away while it ran (tolerated),
+    `errors` every other grep error; exit None when the status line is missing (the scan did not finish)."""
+    paths, errors, vanished, status = [], [], [], None
     for line in (text or "").splitlines():
         if line.startswith(SCAN_EXIT + " "):
             status = int(line.split()[1]) if line.split()[1].isdigit() else -1
+        elif line.startswith("grep: ") and line.endswith(VANISHED):
+            vanished.append(line)
         elif line.startswith("grep: "):
             errors.append(line)
         elif line.strip():
             paths.append(line.strip())
-    return sorted(set(paths)), errors, status
+    return sorted(set(paths)), errors, vanished, status
 
 
-def scan_ran(name, status, errors):
-    """Why a scan proves nothing: it did not finish, or grep failed (status 2, its errors shown); None when it ran."""
+def scan_ran(name, status, errors, vanished=()):
+    """Why a scan proves nothing: it did not finish, or grep failed (its errors shown); None when it ran. Exit status 2
+    is grep's for any error: tolerated only when every error was a file that vanished."""
     if status is None:
         return f"the {name} scan did not finish (no exit status)"
-    if status not in (0, 1) or errors:
+    if errors or status not in (0, 1, 2) or (status == 2 and not vanished):
         return f"the {name} scan failed (exit {status}): {'; '.join(errors[:3]) or 'no error printed'}"
     return None
 
@@ -231,17 +254,20 @@ def scan_ran(name, status, errors):
 def secrets_check(private_key_output, password_output):
     """No plain password anywhere; no private key but those the installation generates on the target; and proof that
     both scans ran: each finished without an error, and the key scan found the host keys an installation has."""
-    keys, key_errors, key_status = scan_output(private_key_output)
-    plain, password_errors, password_status = scan_output(password_output)
-    problems = [p for p in (scan_ran("private key", key_status, key_errors),
-                            scan_ran("password", password_status, password_errors)) if p]
+    keys, key_errors, key_vanished, key_status = scan_output(private_key_output)
+    plain, password_errors, password_vanished, password_status = scan_output(password_output)
+    problems = [p for p in (scan_ran("private key", key_status, key_errors, key_vanished),
+                            scan_ran("password", password_status, password_errors, password_vanished)) if p]
     if key_status is not None and not any(HOST_KEY_FILE.fullmatch(k) for k in keys):
         problems.append("the private key scan found no SSH host key: it did not read /etc/ssh")
     foreign = [k for k in keys if not GENERATED_KEYS.fullmatch(k)]
     return check(not problems and not foreign and not plain,
                  f"{len(keys)} private key file(s), {len(foreign)} not generated on the target"
                  + (f" ({', '.join(foreign)})" if foreign else "") + f"; password found in {len(plain)} file(s)"
-                 + (f" ({', '.join(plain)})" if plain else "") + "".join(f"; {p}" for p in problems))
+                 + (f" ({', '.join(plain)})" if plain else "")
+                 + (f"; {len(key_vanished) + len(password_vanished)} file(s) vanished during the scans"
+                    if key_vanished or password_vanished else "")
+                 + "".join(f"; {p}" for p in problems))
 
 
 def answer_secrets_check(answer_text, password):
@@ -284,10 +310,17 @@ def once_check(first_done, later_done):
 
 
 def boots_clean_check(hostname_text, name, state_text):
-    """The Debian system on the first disk still boots and answers as itself after the installation (state recorded:
-    `systemctl is-system-running`)."""
+    """The Debian system on the first disk still boots, answers as itself and is `running` after the installation
+    (`systemctl is-system-running`; `degraded`, a unit failed, does not pass: review 2, finding 8)."""
     seen, state = (hostname_text or "").strip(), (state_text or "").strip() or "unknown"
-    return check(seen == name, f"hostname {seen!r} (wanted {name!r}), system {state}")
+    return check(seen == name and state == "running", f"hostname {seen!r} (wanted {name!r}), system {state}")
+
+
+def blank_check(digest, size):
+    """The target's first `size` bytes are zeros, as an empty disk's (review 2, finding 8)."""
+    zeros = hashlib.sha256(bytes(size)).hexdigest()
+    return check(digest == zeros, f"the target's first {size // 1024 ** 2} MiB "
+                                  + ("are zeros" if digest == zeros else f"are not blank ({str(digest)[:16]}…)"))
 
 
 def bound_check(install_seconds, bound):
@@ -390,14 +423,18 @@ def installed_of(text):
 
 ASSUMPTIONS = [
     {"id": 1, "text": "a disk filter with no match stops before any write, the machine stays on the error",
-     "checks": ["negative.absent-disk.no_power_off", "negative.absent-disk.target_unchanged"]},
+     "checks": ["negative.absent-disk.no_power_off", "negative.absent-disk.screen", "negative.absent-disk.target_unchanged",
+                "negative.absent-disk.os_unchanged", "negative.absent-disk.excluded_unchanged"],
+     "confirm": "the screenshots"},
     {"id": 2, "text": "a wrong MAC stops before partitioning",
-     "checks": ["negative.other-card.no_power_off", "negative.other-card.target_unchanged"]},
+     "checks": ["negative.other-card.no_power_off", "negative.other-card.screen", "negative.other-card.target_unchanged",
+                "negative.other-card.os_unchanged", "negative.other-card.excluded_unchanged"],
+     "confirm": "the screenshots"},
     {"id": 3, "text": "the installation stick is never a candidate disk",
      "checks": [], "not_provable": "on a VM the ISO is a CD-ROM, which the disk filter never sees; a USB stick needs "
                                    "a physical machine"},
     {"id": 4, "text": "ID_SERIAL is the same in the discovery system and the installer",
-     "checks": ["install.powered_off", "install.target_written", "install.excluded_unchanged"]},
+     "checks": ["install.powered_off", "install.target_written", "install.excluded_unchanged", "install.os_unchanged"]},
     {"id": 5, "text": "what the installer does to an existing volume group or pool on an excluded disk",
      "checks": ["install.excluded_unchanged"],
      "partly": "the excluded disk carries ext4 only: an existing `pve` volume group or `rpool` there is not exercised"},
@@ -427,6 +464,10 @@ def assumptions(results):
             state = "failed"
         elif any(o is None for o in outcomes):
             state = "not run"
+        elif item.get("confirm"):
+            # The machine stayed on and wrote nothing, but only its screen shows that it stayed on the installer's own
+            # error (review 2, finding 1): a person reads it.
+            state = f"to be confirmed on {item['confirm']}"
         else:
             state = "partly proven" if item.get("partly") else "proven"
         out.append({"id": item["id"], "assumption": item["text"], "state": state, "checks": item["checks"],
@@ -443,6 +484,10 @@ def report(result):
              f"(plan {str(result.get('plan_digest', '?'))[:16]}…, release {result.get('release', '?')})", ""]
     for name in sorted(checks):
         lines.append(f"- `{name}`: {'ok' if checks[name]['ok'] else 'FAILED'}: {checks[name]['detail']}")
+    evidence = result.get("evidence") or {}
+    if evidence:
+        lines += ["", "Screens to read (assumptions 1 and 2: each must show the installer's own error for its case): "
+                  + "; ".join(f"{case}: `{shot}`" for case, shot in sorted(evidence.items()))]
     lines += ["", "| # | Assumption | State | Note |", "|---|---|---|---|"]
     for item in assumptions(checks):
         lines.append(f"| {item['id']} | {item['assumption']} | {item['state']} | {item['note'] or ''} |")

@@ -199,7 +199,8 @@ def test_the_run():
         assert w.scripts[5] == ("stop", "902", UP["lease"])
         assert w.scripts[0] == ("sha256", "902", "scsi1")
         assert w.scripts[1] == ("image", "pve-lab", "media", "debian-live-13.8.0-amd64-standard.iso", SETTINGS["live"]["url"], PIN)
-        assert w.scripts[2] == ("boot-image", "902", "media:iso/debian-live-13.8.0-amd64-standard.iso")
+        assert w.scripts[2] == ("boot-image", "902", UP["lease"], "media:iso/debian-live-13.8.0-amd64-standard.iso")
+        assert w.scripts[4] == ("detach", "902", UP["lease"])
         assert w.scripts[-1] == ("free", "media", "debian-live-13.8.0-amd64-standard.iso")
         # The guest prepared exactly the two extra disks, by their identity, and the stick carries the collector.
         assert w.prepared["old"] == ("/dev/disk/by-id/scsi-0QEMU_QEMU_HARDDISK_drive-scsi1", 8 * 1024 ** 3)
@@ -344,15 +345,17 @@ def test_host_scripts_refuse():
     """Each host script stops at its argument check, before any Proxmox command, for anything outside its scope."""
     bash = shutil.which("bash")
     cases = {
-        "sha256": [["903x", "scsi1"], ["902", "scsi0"], ["902", "scsi1; reboot"], ["120", "scsi1"]],
+        "sha256": [["903x", "scsi1"], ["902", "scsi8"], ["902", "scsi1; reboot"], ["120", "scsi1"]],
         "image": [["pve-lab", "local", "debian-live-13.8.0-amd64-standard.iso", "https://x.invalid/a.iso", "a" * 64],
                   ["pve-core", "media", "debian-live-13.8.0-amd64-standard.iso", "https://x.invalid/a.iso", "a" * 64],
                   ["pve-lab", "media", "proxmox-ve_9.3-1.iso", "https://x.invalid/a.iso", "a" * 64],
                   ["pve-lab", "media", "debian-live-13.8.0-amd64-standard.iso", "http://x.invalid/a.iso", "a" * 64],
                   ["pve-lab", "media", "debian-live-13.8.0-amd64-standard.iso", "https://x.invalid/a.iso", "A" * 64]],
-        "boot-image": [["902", "local:iso/debian-live-13.8.0-amd64-standard.iso"], ["101", "media:iso/debian-live-13.8.0-amd64-standard.iso"],
-                       ["902", "media:iso/proxmox-ve_9.3-1.iso"]],
-        "detach": [["100"], ["9021"]],
+        "boot-image": [["902", UP["lease"], "local:iso/debian-live-13.8.0-amd64-standard.iso"],
+                       ["101", UP["lease"], "media:iso/debian-live-13.8.0-amd64-standard.iso"],
+                       ["902", "x", "media:iso/debian-live-13.8.0-amd64-standard.iso"],
+                       ["902", UP["lease"], "media:iso/proxmox-ve_9.3-1.iso"]],
+        "detach": [["100", UP["lease"]], ["9021", UP["lease"]], ["902", "x"], ["902", ""]],
         "stop": [["100", "5f0c1e2a-8d3b-4e7a-9c61-0000000000aa"], ["902", "x"], ["902", "lease; qm destroy 100"], ["902", ""]],
         "free": [["media", "proxmox-ve_9.3-1.iso"], ["local", "debian-live-13.8.0-amd64-standard.iso"]],
     }
@@ -429,17 +432,17 @@ def test_host_scripts_behave():
         lease = UP["lease"]
         cdrom = f"sata0: {ISO},media=cdrom,size=1500M\n"
         # boot-image: sata0, never ide2 (the cloud-init drive); refused when sata0 is taken.
-        code, _, _, log = host("boot-image", "902", ISO)
+        code, _, _, log = host("boot-image", "902", lease, ISO)
         assert code == 0 and f"qm set 902 --sata0 {ISO},media=cdrom --boot order=sata0;scsi0" in log and log[-1] == "qm start 902", log
         assert not [line for line in log if "ide2" in line]
-        code, _, err, log = host("boot-image", "902", ISO, config=CONFIG + "sata0: local-lvm:vm-902-disk-9,size=1G\n")
+        code, _, err, log = host("boot-image", "902", lease, ISO, config=CONFIG + "sata0: local-lvm:vm-902-disk-9,size=1G\n")
         assert code == 2 and "sata0 of 902 is in use" in err and not [line for line in log if line.startswith("qm set")], log
         # detach: only this run's CD-ROM, and boot order back to scsi0.
-        code, _, _, log = host("detach", "902", config=CONFIG + cdrom)
+        code, _, _, log = host("detach", "902", lease, config=CONFIG + cdrom)
         assert code == 0 and "qm set 902 --delete sata0 --boot order=scsi0" in log, log
-        code, _, _, log = host("detach", "902")
+        code, _, _, log = host("detach", "902", lease)
         assert code == 0 and not [line for line in log if line.startswith("qm set")], log
-        code, _, err, log = host("detach", "902", config=CONFIG + "sata0: local-lvm:vm-902-disk-9,size=1G\n")
+        code, _, err, log = host("detach", "902", lease, config=CONFIG + "sata0: local-lvm:vm-902-disk-9,size=1G\n")
         assert code == 2 and "not this run's CD-ROM" in err and not [line for line in log if line.startswith("qm set")], log
         # stop: this lease's disposable VM only, stopped at once, then the CD-ROM removed.
         code, _, _, log = host("stop", "902", lease, config=CONFIG + cdrom, status="running")
@@ -505,7 +508,8 @@ def synthetic_key(seed):
 CONTROLLER_KEY = synthetic_key("controller") + " controller@offline"
 HOST_KEY, OTHER_KEY = synthetic_key("installed"), synthetic_key("another")
 DONE = "2026-12-31T01:02:03Z"
-EMPTY, WRITTEN, KEPT, CHANGED = "0" * 64, "3" * 64, "1" * 64, "9" * 64
+EMPTY = hashlib.sha256(bytes(64 * 1024 ** 2)).hexdigest()  # the target's first 64 MiB, blank
+WRITTEN, KEPT, CHANGED, OS, OS_BOOTED = "3" * 64, "1" * 64, "9" * 64, "5" * 64, "6" * 64
 PPM = b"P6\n2 1\n255\n" + bytes([255, 0, 0, 0, 0, 255])
 
 
@@ -538,7 +542,11 @@ class InstallWorld(World):
         self.d = dv.Deps(None, self.proxmox, None, base / "state", base / "known_hosts", sleep=self.clock.sleep,
                          clock=self.clock)
         self.settings, self.settings_path, self.source = settings, settings_path, source
-        self.target, self.kept = EMPTY, KEPT
+        self.target, self.kept, self.os_disk = EMPTY, KEPT, OS
+        self.screen_fails, self.negative_writes_os, self.install_writes_os = set(), set(), False
+        self.debian_state, self.free_interrupt, self.leave_box = "running", False, None
+        self.engine_kwargs, self.containers_stopped, self.container_stop_fails = [], [], False
+        self.lease_moves_at_stage = None
         self.boot, self.cdrom, self.stops_at = "debian", None, None
         self.install_seconds = 600
         self.negative_stops, self.negative_writes = set(), set()
@@ -561,6 +569,8 @@ class InstallWorld(World):
             self.stops_at, self.proxmox.status = None, "stopped"
             if self.boot == "install":
                 self.installed = True
+                if self.install_writes_os:
+                    self.os_disk = CHANGED
                 if self.install_writes_target:
                     self.target = WRITTEN
                 if self.installer_writes_kept:
@@ -577,6 +587,8 @@ class InstallWorld(World):
             assert status == "stopped", "the disks are read with the VM stopped"
             if args == ("902", "scsi1", str(64 * 1024 ** 2)):
                 return self.target + "\n"
+            if args == ("902", "scsi0"):
+                return self.os_disk + "\n"
             assert args == ("902", "scsi2"), args
             return self.kept + "\n"
         if name == "put-iso":
@@ -586,8 +598,8 @@ class InstallWorld(World):
             self.local[case] = data
             return "stored\n"
         if name == "boot-image":
-            vmid, volume = args
-            assert status == "stopped" and self.cdrom is None
+            vmid, lease, volume = args
+            assert status == "stopped" and self.cdrom is None and lease == UP["lease"]
             case = volume.removeprefix("local:iso/doku-validation-902-").removesuffix(".iso")
             assert case in self.local, f"{volume} was not uploaded"
             self.cdrom, self.boot, self.proxmox.status = case, case, "running"
@@ -599,23 +611,30 @@ class InstallWorld(World):
                 self.target = CHANGED
             if case in self.negative_writes_kept:
                 self.kept = CHANGED
+            if case in self.negative_writes_os:
+                self.os_disk = CHANGED
             return ""
         if name in ("detach", "stop"):
+            assert args[1] == UP["lease"]
             if name == "stop":
-                assert args[1] == UP["lease"]
                 self.proxmox.status, self.stops_at = "stopped", None
             self.cdrom = None
             return ""
         if name == "free-iso":
+            if self.free_interrupt and len(args) == 1:
+                raise KeyboardInterrupt
             if self.free_fails:
                 raise pv.Failure(dv.EXIT_ERROR, "host script exited 1: pvesm free failed")
-            removed = "".join(f"removed {c}\n" for c in sorted(self.local))
-            self.local.clear()
-            return removed + "done\n"
+            cases = sorted(self.local) if len(args) == 1 else [c for c in [args[1]] if c in self.local]
+            for case in cases:
+                del self.local[case]
+            return "".join(f"removed {c}\n" for c in cases) + "done\n"
         if name == "boot-disk":
-            vmid, slot = args
-            assert status == "stopped" and self.cdrom is None, (status, self.cdrom)
+            vmid, lease, slot = args
+            assert status == "stopped" and self.cdrom is None and lease == UP["lease"], (status, self.cdrom)
             self.boot = {"scsi0": "debian", "scsi1": "installed"}[slot]
+            if slot == "scsi0":
+                self.os_disk = OS_BOOTED  # a Debian boot writes its disk
             self.proxmox.status = "running"
             return ""
         if name == "powerdown":
@@ -624,6 +643,8 @@ class InstallWorld(World):
             return "sent\n"
         if name == "screen":
             assert status == "running"
+            if self.cdrom in self.screen_fails:
+                raise pv.Failure(dv.EXIT_ERROR, "host script exited 1: screendump failed")
             return base64.b64encode(PPM).decode()
         raise AssertionError(name)
 
@@ -638,7 +659,7 @@ class InstallWorld(World):
             assert data == b"# collector.py\n"
             return 0, json.dumps(installer_observation()), ""
         if script.startswith("hostname; "):
-            return 0, f"{self.debian_hostname}\nrunning\n", ""
+            return 0, f"{self.debian_hostname}\n{self.debian_state}\n", ""
         if script == validation.READ_INSTALLED:
             assert args == ("/dev/disk/by-id/scsi-0QEMU_QEMU_HARDDISK_drive-scsi1",) and self.installed
             issue = self.issue if self.issue is not None else f"ED25519 {validation.fingerprint(self.disk_key)}\n"
@@ -673,7 +694,7 @@ class InstallWorld(World):
                 {"family": "inet", "local": "192.168.0.242", "prefixlen": 24}]}]),
             "sshd -T": "permitrootlogin prohibit-password\npasswordauthentication yes\n",
             "test -e /etc/pve/corosync.conf && echo present || echo absent": "absent\n",
-            "cat /root/doku-install-report/status": "hostname 0\npveversion 0\n",
+            "cat /root/doku-install-report/status": "".join(f"{f} 0\n" for f in validation.FIRST_BOOT_FACTS),
             "cat /root/doku-install-report/done": self.done_after[1] + "\n",
             "cat /root/doku-install-report/cluster": "standalone\n",
             "cat /root/doku-install-report/host-keys": f"256 {fingerprint} root@lab-disp-02 (ED25519)\n",
@@ -717,8 +738,20 @@ class FakeTools(pv.Tools):
     real Tools.negative_iso; the container engine is the package tests' fake."""
 
     def __init__(self, world):
-        super().__init__(run=fake_generator.FakeEngine(), engine="docker")
+        engine = fake_generator.FakeEngine()
+
+        def run(argv, **kwargs):  # what the negative builds' engine is given besides its arguments
+            world.engine_kwargs.append({k: v for k, v in kwargs.items() if k != "env"})
+            return engine(argv, **kwargs)
+        super().__init__(run=run, engine="docker")
         self.world = world
+
+    def stop_container(self, name):
+        self.world.containers_stopped.append(name)
+        if self.world.container_stop_fails is True:
+            raise OSError("engine unreachable")
+        if self.world.container_stop_fails:
+            raise self.world.container_stop_fails
 
     def source_iso(self, settings):
         return self.world.source
@@ -734,6 +767,11 @@ class FakeTools(pv.Tools):
         if code:
             raise pv.Failure(dv.EXIT_GUARD, f"the {args[0]} stage exited {code}: {err.getvalue().strip()[-300:]}")
         workdir = Path(args[args.index("--workdir") + 1]) if "--workdir" in args else None
+        if args[0] == self.world.lease_moves_at_stage:  # the slot changes hands while the installers are built
+            self.world.lease_id = "0000aaaa-another-lease"
+        if args[0] == "iso" and self.world.leave_box:  # an interrupted build's box: its container may still run
+            (workdir / self.world.leave_box).mkdir()
+            (workdir / self.world.leave_box / "answer.toml").write_text("root-password-hashed = \"$6$synthetic\"\n")
         if args[0] == "iso" and self.world.tamper == "iso":
             with open(workdir / "lab-disp-02-installer.iso", "ab") as iso:
                 iso.write(b"changed")
@@ -767,9 +805,10 @@ def install(w, keep=False):
         return run.run()
 
 
-INSTALL_SCRIPTS = (["sha256", "sha256"] + ["put-iso", "boot-image", "screen", "stop", "sha256", "sha256"] * 2
-                   + ["put-iso", "boot-image", "detach", "sha256", "sha256", "boot-disk", "powerdown", "boot-disk",
-                      "boot-disk", "sha256", "sha256", "stop", "free-iso"])
+DIGESTS = ["sha256"] * 3  # the Debian disk, the target's first 64 MiB, the kept disk
+INSTALL_SCRIPTS = (DIGESTS + (["put-iso", "boot-image", "screen", "stop", "free-iso"] + DIGESTS) * 2
+                   + ["put-iso", "boot-image", "detach", "free-iso"] + DIGESTS
+                   + ["boot-disk", "powerdown", "boot-disk", "boot-disk"] + DIGESTS + ["stop", "free-iso"])
 
 
 def test_the_install_run():
@@ -782,14 +821,27 @@ def test_the_install_run():
         assert [s[0] for s in w.scripts] == INSTALL_SCRIPTS, [s[0] for s in w.scripts]
         # What boots, in order: both negatives on the empty target, the installer, the installed system, Debian, the
         # installed system again.
-        boots = [s[2] for s in w.scripts if s[0] in ("boot-image", "boot-disk")]
+        boots = [s[-1] for s in w.scripts if s[0] in ("boot-image", "boot-disk")]
+        # Each installer leaves local right after its run: never more than one is stored.
+        assert [s for s in w.scripts if s[0] == "free-iso"] == [("free-iso", "902", "absent-disk"), ("free-iso", "902", "other-card"),
+                                                                 ("free-iso", "902", "install"), ("free-iso", "902")], w.scripts
         assert boots == ["local:iso/doku-validation-902-absent-disk.iso", "local:iso/doku-validation-902-other-card.iso",
                          "local:iso/doku-validation-902-install.iso", "scsi1", "scsi0", "scsi1"], boots
-        # Every assumption proven, partly proven or listed as not provable on a VM.
+        # Every assumption proven, partly proven, listed as not provable on a VM, or (the negatives) to be confirmed
+        # on the screens, both named in the report (review 2, finding 1).
         states = {a["id"]: a["state"] for a in result["assumptions"]}
-        assert states == {1: "proven", 2: "proven", 3: "not provable on a VM", 4: "proven", 5: "partly proven",
+        confirm = "to be confirmed on the screenshots"
+        assert states == {1: confirm, 2: confirm, 3: "not provable on a VM", 4: "proven", 5: "partly proven",
                           6: "not provable on a VM", 7: "proven", 8: "proven", 9: "partly proven", 10: "proven"}, states
+        out = Path(result["artifacts"])
+        report = (out / "report.md").read_text()
+        for case in validation.NEGATIVE_CASES:
+            assert result["evidence"][case] == f"negative-{case}-screen.png" and (out / f"negative-{case}-screen.png").is_file()
+            assert f"{case}: `negative-{case}-screen.png`" in report, report
+        assert result["disks_before"] == {"os": OS, "target_first_64_mib": EMPTY, "kept": KEPT}, result["disks_before"]
         for name in ("negative.absent-disk.no_power_off", "negative.other-card.target_unchanged", "install.target_written",
+                     "target.blank_before", "negative.absent-disk.os_unchanged", "negative.other-card.os_unchanged",
+                     "install.os_unchanged", "negative.absent-disk.screen", "negative.other-card.screen",
                      "installed.host_key_pinned", "installed.first_boot_once", "installed.secrets", "debian.boots_clean",
                      "excluded.unchanged_at_end", "negative.bound_covers_install", "answer.secrets", "installed.address"):
             assert result["checks"][name]["ok"], name
@@ -798,6 +850,8 @@ def test_the_install_run():
         assert [c for c, _ in w.stage_calls] == ["check-input", "plan", "iso"] and {p for _, p in w.stage_calls} == {generated}
         assert w.passwords == [generated.encode() + b"\n"]
         assert not w.local and w.pinned == HOST_KEY
+        # Review 2, finding 10: the negative builds' assistant writes to the log, never to standard output (the JSON).
+        assert w.engine_kwargs == [{"stdout": 2}, {"stdout": 2}], w.engine_kwargs
         assert w.run_object.password is None, "the password is forgotten at the end"
         out = Path(result["artifacts"])
         kept = {p.relative_to(out).as_posix() for p in out.rglob("*") if p.is_file()}
@@ -812,7 +866,7 @@ def test_the_install_run():
         assert (out / "negative-absent-disk-screen.png").read_bytes().startswith(b"\x89PNG\r\n\x1a\n")
         report = (out / "report.md").read_text()
         assert "Installation validation on lab-disp-02: passed" in report and "not provable on a VM" in report
-        assert result["teardown"] == {"status": "ok", "destroyed": True, "generated": "removed", "error": None,
+        assert result["teardown"] == {"status": "ok", "destroyed": True, "generated": "removed", "work_directory": "clean", "error": None,
                                       "checks": {"vmid_absent": True}}, result["teardown"]
         assert signal.getsignal(signal.SIGTERM) is SIGTERM_HANDLER
         # The input: the target by its identity, the others excluded, the slot's address, the controller's key.
@@ -959,8 +1013,143 @@ def test_install_failures():
         w.settings_path.write_text(w.settings_path.read_text().replace("release: 9.3-1", "release: 9.2-1"))
         code, result = install(w)
         assert code == dv.EXIT_GUARD and "check-input stage" in result["error"], result
-        assert [s[0] for s in w.scripts] == ["sha256", "sha256", "stop"] and result["teardown"]["generated"] == "none uploaded"
+        assert [s[0] for s in w.scripts] == DIGESTS + ["stop"] and result["teardown"]["generated"] == "none uploaded"
         ended(w, result)
+    review_2_failures(ended)
+
+
+def review_2_failures(ended):
+    """The failures review 2 of #1107 asked for, each with the check it fails and the teardown it still reaches."""
+    for case in validation.NEGATIVE_CASES:
+        with install_world() as w:  # finding 1: a negative run's screen not taken fails its check; it names why
+            w.screen_fails = {case}
+            code, result = install(w)
+            failed = sorted(k for k, v in result["checks"].items() if not v["ok"])
+            assert code == dv.EXIT_VERIFY and failed == [f"negative.{case}.screen"], failed
+            assert result["evidence"][case].startswith("not taken: ") and "not taken" in (
+                Path(result["artifacts"]) / "report.md").read_text()
+            states = {a["id"]: a["state"] for a in result["assumptions"]}
+            assert states[1 if case == "absent-disk" else 2] == "failed", states
+            ended(w, result)
+        with install_world() as w:  # finding 1: a negative that powers off has no screen either
+            w.negative_stops = {case}
+            code, result = install(w)
+            assert not result["checks"][f"negative.{case}.screen"]["ok"], result["checks"]
+            assert result["evidence"][case] == "not taken: the VM had powered off", result["evidence"]
+            ended(w, result)
+        with install_world() as w:  # finding 2: a negative installer wrote the Debian disk
+            w.negative_writes_os = {case}
+            code, result = install(w)
+            failed = sorted(k for k, v in result["checks"].items() if not v["ok"])
+            # Every later comparison is with the disks as they were before the first installer: each fails from here.
+            assert code == dv.EXIT_VERIFY and f"negative.{case}.os_unchanged" in failed, failed
+            assert all(f.endswith(".os_unchanged") for f in failed) and "install.os_unchanged" in failed, failed
+            ended(w, result)
+    with install_world() as w:  # finding 2: the installer wrote the Debian disk
+        w.install_writes_os = True
+        code, result = install(w)
+        failed = sorted(k for k, v in result["checks"].items() if not v["ok"])
+        assert code == dv.EXIT_VERIFY and failed == ["install.os_unchanged"], failed
+        ended(w, result)
+    with install_world() as w:  # finding 8: a target that is not blank stops the run before anything is built
+        w.target = WRITTEN
+        code, result = install(w)
+        assert code == dv.EXIT_VERIFY and "target.blank_before" in result["error"], result
+        assert not w.stage_calls and "put-iso" not in [s[0] for s in w.scripts], w.scripts
+        ended(w, result)
+    with install_world() as w:  # finding 8: Debian boots degraded (a unit failed) after the installation
+        w.debian_state = "degraded"
+        code, result = install(w)
+        failed = sorted(k for k, v in result["checks"].items() if not v["ok"])
+        assert code == dv.EXIT_VERIFY and failed == ["debian.boots_clean"], failed
+        ended(w, result)
+    with install_world() as w:  # finding 8: the first-boot report lacks its root-login fact
+        w.overrides = {"cat /root/doku-install-report/status":
+                       "".join(f"{f} 0\n" for f in validation.FIRST_BOOT_FACTS if f != "root-login")}
+        code, result = install(w)
+        failed = sorted(k for k, v in result["checks"].items() if not v["ok"])
+        assert code == dv.EXIT_VERIFY and failed == ["installed.first_boot"], failed
+        assert "missing: root-login" in result["checks"]["installed.first_boot"]["detail"]
+        ended(w, result)
+    # Finding 5: an interruption or an error while the installers are removed is recorded; the result, the report and
+    # the leftovers are still written, the password forgotten.
+    for keep in (False, True):
+        with install_world() as w:
+            w.free_interrupt = True
+            if keep:
+                w.negative_stops = {"absent-disk"}
+            code, result = install(w, keep=keep)
+            teardown = result["teardown"]
+            assert teardown["generated"] == "not removed: KeyboardInterrupt: ", teardown
+            assert teardown["status"] == ("kept" if keep else "failed") and code != dv.EXIT_OK, result
+            assert "local:iso/doku-validation-902-<case>.iso" in result["leftovers"], result["leftovers"]
+            out = Path(result["artifacts"])
+            assert (out / "result.json").is_file() and (out / "report.md").is_file()
+            assert w.run_object.password is None
+    with install_world() as w:  # finding 5: Ctrl-C in the teardown's ownership check, before anything was cleaned
+        original = w.ownership
+
+        def ownership(name, owner):
+            if "powerdown" in [s[0] for s in w.scripts] and w.scripts[-1][0] == "sha256":
+                raise KeyboardInterrupt
+            return original(name, owner)
+        w.ownership = ownership
+        code, result = install(w)
+        teardown = result["teardown"]
+        assert teardown["status"] == "failed" and teardown["generated"] == "not removed: KeyboardInterrupt: ", teardown
+        assert teardown["work_directory"] == "clean" and w.run_object.password is None, teardown
+        out = Path(result["artifacts"])
+        assert not list(out.rglob("*.iso")) and not list(out.rglob("answer.toml")), "the work directory is cleaned"
+        assert (out / "result.json").is_file() and "pvesm free" in result["leftovers"], result
+    with install_world() as w:  # finding 9: the slot changes hands while the installers are built: nothing uploaded
+        w.lease_moves_at_stage = "iso"
+        code, result = install(w)
+        assert code == dv.EXIT_GUARD and "no longer this run's VM" in result["error"], result
+        assert "put-iso" not in [s[0] for s in w.scripts], w.scripts
+    with install_world() as w:  # finding 5: an error (not a Failure) in the teardown's ownership checks
+        original = w.ownership
+
+        def ownership(name, owner):  # from the teardown on: the installed system's checks are done, the disks read
+            if "powerdown" in [s[0] for s in w.scripts] and w.scripts[-1][0] == "sha256":
+                raise OSError("connection reset")
+            return original(name, owner)
+        w.ownership = ownership
+        code, result = install(w)
+        teardown = result["teardown"]
+        assert teardown["status"] == "failed" and teardown["error"] == "OSError: connection reset", teardown
+        assert teardown["generated"] == "not removed: connection reset" and "pvesm free" in result["leftovers"], result
+        assert code == dv.EXIT_ERROR and not [e for e in w.events if e[0] == "down"], w.events
+        assert (Path(result["artifacts"]) / "result.json").is_file() and w.run_object.password is None
+    # Finding 6: an interrupted build's box (its answer holds the password's hash) goes, its container stopped first.
+    with install_world() as w:
+        w.leave_box = "run-synthetic01"
+        code, result = install(w)
+        assert code == dv.EXIT_OK and result["teardown"]["work_directory"] == "clean", result["teardown"]
+        assert w.containers_stopped == [pv.artifacts.container_name("run-synthetic01")], w.containers_stopped
+        assert not list(Path(result["artifacts"]).rglob("run-*")), "the box is removed"
+    with install_world() as w:  # its container cannot be stopped: said, and the teardown is not clean
+        w.leave_box, w.container_stop_fails = "run-synthetic02", True
+        code, result = install(w)
+        assert code == dv.EXIT_ERROR and result["teardown"]["status"] == "failed", result["teardown"]
+        assert "its container (engine unreachable)" in result["teardown"]["work_directory"], result["teardown"]
+        assert "remove by hand" in result["leftovers"], result["leftovers"]
+    with install_world() as w:  # finding 5: Ctrl-C while the work directory is cleaned: the password still forgotten
+        w.leave_box, w.container_stop_fails = "run-synthetic03", KeyboardInterrupt
+        code, result = install(w)
+        teardown = result["teardown"]
+        assert code == dv.EXIT_ERROR and teardown["status"] == "failed", teardown
+        assert teardown["generated"] == "not removed: KeyboardInterrupt: " and w.run_object.password is None, teardown
+        assert "the work directory was not cleaned: KeyboardInterrupt" in teardown["work_directory"], teardown
+        assert "remove by hand" in result["leftovers"] and (Path(result["artifacts"]) / "result.json").is_file()
+    # Finding 10: kept on failure after an upload, the output says the kept VM's CD-ROM may name a removed installer.
+    with install_world() as w:
+        w.negative_stops = {"other-card"}
+        code, result = install(w, keep=True)
+        assert "qm set 902 --delete sata0" in result["teardown"]["cdrom"] and "qm set 902 --delete sata0" in result["leftovers"]
+    with install_world() as w:  # kept before any upload: nothing to say about a CD-ROM
+        w.target = WRITTEN
+        code, result = install(w, keep=True)
+        assert "cdrom" not in result["teardown"] and "sata0" not in result["leftovers"], result
 
 
 def test_install_network_matches_the_root():
@@ -990,7 +1179,7 @@ INSTALL_FAKES = {
 echo "pvesm $*" >> "$STATE/log"
 case "$1" in
   path) echo "$STATE/local/${2##*/}" ;;
-  free) [ -e "$STATE/free-fails" ] && exit 1; rm -f -- "$STATE/local/${2##*/}" ;;
+  free) grep -qxF -- "${2##*/}" "$STATE/free-fails" 2>/dev/null && exit 1; rm -f -- "$STATE/local/${2##*/}" ;;
   *) exit 9 ;;
 esac
 """,
@@ -1001,6 +1190,12 @@ case "$*" in
   *"--command system_powerdown") ;;
   *) exit 9 ;;
 esac
+""",
+    # df --output=avail -B1 <dir>: the free bytes the test sets (or plenty).
+    "df": r"""#!/bin/bash
+echo "df $*" >> "$STATE/log"
+[ "$1 $2" = "--output=avail -B1" ] || exit 9
+echo "Avail"; cat "$STATE/avail" 2>/dev/null || echo 999999999999
 """,
 }
 
@@ -1013,13 +1208,16 @@ def test_install_host_scripts():
     refused = {
         "put-iso": [["903x", "install", "a" * 64, "10"], ["902", "other", "a" * 64, "10"], ["902", "install", "A" * 64, "10"],
                     ["902", "install", "a" * 64, "0"], ["902", "install", "a" * 64, "1e9"], ["120", "install", "a" * 64, "10"]],
-        "free-iso": [["100"], ["902; rm -rf /"]],
-        "boot-disk": [["902", "scsi2"], ["902", "sata0"], ["100", "scsi1"]],
+        "free-iso": [["100"], ["902; rm -rf /"], ["902", "x"], ["902", "install; reboot"]],
+        "boot-disk": [["902", lease, "scsi2"], ["902", lease, "sata0"], ["100", lease, "scsi1"], ["902", "x", "scsi1"],
+                      ["902", "scsi1"]],
         "powerdown": [["100", lease], ["902", "x"]],
         "screen": [["100", lease], ["902", ""]],
-        "boot-image": [["902", "local:iso/doku-validation-903-install.iso"], ["902", "local:iso/doku-validation-902-x.iso"],
-                       ["902", "local:iso/proxmox-ve_9.3-1.iso"], ["902", "media:iso/doku-validation-902-install.iso"]],
-        "sha256": [["902", "scsi1", "0"], ["902", "scsi1", "-1"], ["902", "scsi1", "1;reboot"]],
+        "boot-image": [["902", lease, "local:iso/doku-validation-903-install.iso"], ["902", lease, "local:iso/doku-validation-902-x.iso"],
+                       ["902", lease, "local:iso/proxmox-ve_9.3-1.iso"], ["902", lease, "media:iso/doku-validation-902-install.iso"],
+                       ["902", "", "local:iso/doku-validation-902-install.iso"]],
+        "detach": [["902", "x"], ["100", lease]],
+        "sha256": [["902", "scsi1", "0"], ["902", "scsi1", "-1"], ["902", "scsi1", "1;reboot"], ["902", "scsi8"]],
     }
     for name, argvs in refused.items():
         for argv in argvs:
@@ -1034,14 +1232,15 @@ def test_install_host_scripts():
             (bin_dir / name).write_text(text)
             (bin_dir / name).chmod(0o755)
 
-        def host(script, *args, config=CONFIG, status="stopped", data=b"", local=(), free_fails=False):
+        def host(script, *args, config=CONFIG, status="stopped", data=b"", local=(), free_fails=(), avail=None):
             shutil.rmtree(state, ignore_errors=True)
             (state / "local").mkdir(parents=True)
             (state / "config").write_text(config)
             (state / "status").write_text(status + "\n")
             (state / "log").write_text("")
-            if free_fails:
-                (state / "free-fails").write_text("")
+            (state / "free-fails").write_text("".join(f"{name}\n" for name in free_fails))
+            if avail is not None:
+                (state / "avail").write_text(f"{avail}\n")
             for name in local:
                 (state / "local" / name).write_bytes(b"x")
             env = {"PATH": f"{bin_dir}:/usr/bin:/bin", "STATE": str(state), "TMPDIR": base}
@@ -1060,28 +1259,62 @@ def test_install_host_scripts():
         for wrong_sha, size, words in (("b" * 64, len(iso), "SHA-256"), (sha, len(iso) + 1, "bytes, not")):
             code, out, err, log, files = host("put-iso", "902", "install", wrong_sha, str(size), data=iso)
             assert code == 1 and words in err and files == [], (wrong_sha, size, err, files)
+        # Review 2, finding 7: `local` must hold the upload and 2 GiB more, read before anything is written.
+        need = len(iso) + pv.UPLOAD_MARGIN
+        code, out, err, log, files = host("put-iso", "902", "install", sha, str(len(iso)), data=iso, avail=need)
+        assert code == 0 and files == ["doku-validation-902-install.iso"], (err, files)
+        assert any(line.startswith("df --output=avail -B1 -- ") for line in log), log
+        for avail in (need - 1, "", "n/a"):
+            code, out, err, log, files = host("put-iso", "902", "install", sha, str(len(iso)), data=iso, avail=avail)
+            assert code == 2 and err.startswith("refused") and files == [], (avail, err, files)
         # free-iso: each of this VM's installers and a partial upload; another VM's stay.
         other = "doku-validation-903-install.iso"
         code, out, err, log, files = host("free-iso", "902", local=("doku-validation-902-install.iso",
                                           "doku-validation-902-absent-disk.iso.partial", other))
         assert code == 0 and out.split("\n")[-2] == "done" and "removed install" in out and files == [other], (out, files)
-        code, out, err, log, files = host("free-iso", "902", local=("doku-validation-902-other-card.iso",), free_fails=True)
+        code, out, err, log, files = host("free-iso", "902", local=("doku-validation-902-other-card.iso",),
+                                          free_fails=("doku-validation-902-other-card.iso",))
         assert code != 0 and "done" not in out, "a failed removal is never reported done"
+        # Review 2, finding 10: one failed removal does not stop the others.
+        both = ("doku-validation-902-install.iso", "doku-validation-902-other-card.iso")
+        code, out, err, log, files = host("free-iso", "902", local=both, free_fails=both[:1])
+        assert code == 1 and out.split("\n")[:2] == ["not removed install", "removed other-card"], out
+        assert files == [both[0]] and "done" not in out, files
+        # One case only (each installer right after its run, review 2, finding 7): the others stay.
+        code, out, err, log, files = host("free-iso", "902", "install", local=both)
+        assert code == 0 and out.split() == ["removed", "install", "done"] and files == [both[1]], (out, files)
+        code, out, err, log, files = host("free-iso", "902", "absent-disk", local=both)
+        assert code == 0 and out.split() == ["done"] and files == list(both), (out, files)
         # boot-image takes this VM's generated installer from local; detach removes it again.
         volume = "local:iso/doku-validation-902-install.iso"
-        code, out, err, log, files = host("boot-image", "902", volume)
-        assert code == 0 and f"qm set 902 --sata0 {volume},media=cdrom --boot order=sata0;scsi0" in log, (err, log)
-        code, out, err, log, files = host("detach", "902", config=CONFIG + f"sata0: {volume},media=cdrom,size=1500M\n")
+        # Review 2, finding 1: a generated installer boots alone (no Debian behind it); the live image keeps its fallback.
+        code, out, err, log, files = host("boot-image", "902", lease, volume)
+        assert code == 0 and f"qm set 902 --sata0 {volume},media=cdrom --boot order=sata0" in log, (err, log)
+        live = "media:iso/debian-live-13.8.0-amd64-standard.iso"
+        code, out, err, log, files = host("boot-image", "902", lease, live)
+        assert code == 0 and f"qm set 902 --sata0 {live},media=cdrom --boot order=sata0;scsi0" in log, (err, log)
+        cdrom = CONFIG + f"sata0: {volume},media=cdrom,size=1500M\n"
+        code, out, err, log, files = host("detach", "902", lease, config=cdrom)
         assert code == 0 and "qm set 902 --delete sata0 --boot order=scsi0" in log, log
-        code, out, err, log, files = host("detach", "902", config=CONFIG + "sata0: local:iso/doku-validation-903-install.iso,media=cdrom\n")
+        code, out, err, log, files = host("detach", "902", lease, config=CONFIG + "sata0: local:iso/doku-validation-903-install.iso,media=cdrom\n")
         assert code == 2 and "not this run's CD-ROM" in err, "another VM's installer is not this run's"
         # boot-disk: stopped, no CD-ROM left, then the one disk first.
-        code, out, err, log, files = host("boot-disk", "902", "scsi1")
+        code, out, err, log, files = host("boot-disk", "902", lease, "scsi1")
         assert code == 0 and log[-2:] == ["qm set 902 --boot order=scsi1", "qm start 902"], log
-        code, out, err, log, files = host("boot-disk", "902", "scsi1", status="running")
+        code, out, err, log, files = host("boot-disk", "902", lease, "scsi1", status="running")
         assert code == 2 and "not stopped" in err and "qm start 902" not in log
-        code, out, err, log, files = host("boot-disk", "902", "scsi0", config=CONFIG + f"sata0: {volume},media=cdrom\n")
+        code, out, err, log, files = host("boot-disk", "902", lease, "scsi0", config=CONFIG + f"sata0: {volume},media=cdrom\n")
         assert code == 2 and "still holds a CD-ROM" in err and "qm start 902" not in log
+        # Review 2, finding 9: boot-image, boot-disk and detach check the lease and the tag themselves.
+        other_lease = "0000aaaa-another-lease"
+        untagged = CONFIG.replace("tags: disposable;terraform", "tags: terraform")
+        for script, args, config in (("boot-image", (volume,), CONFIG), ("boot-disk", ("scsi1",), CONFIG), ("detach", (), cdrom)):
+            for lease_given, config_given, words in ((other_lease, config, "not lease"),
+                                                     (lease, config.replace("tags: disposable;terraform", "tags: terraform"),
+                                                      "no disposable tag")):
+                code, out, err, log, files = host(script, "902", lease_given, *args, config=config_given)
+                assert code == 2 and words in err and not [line for line in log if line.startswith("qm s")], (script, words, err, log)
+        assert untagged != CONFIG
         # powerdown and screen: this lease's running VM only.
         code, out, err, log, files = host("powerdown", "902", lease, status="running")
         assert code == 0 and log[-1] == "pvesh create /nodes/pve-lab/qemu/902/monitor --command system_powerdown", log
@@ -1098,14 +1331,18 @@ def test_install_host_scripts():
         disk = bytes(range(256)) * 512
         config = CONFIG + "scsi1: local-lvm:vm-902-disk-1,size=32G\n"
         env_test = {"BASH_FUNC_test%%": '() { if [ "$1" = -b ]; then [ -f "$2" ]; else builtin test "$@"; fi\n}'}
-        for extra, wanted in (("4096", hashlib.sha256(disk[:4096]).hexdigest()), (None, hashlib.sha256(disk).hexdigest())):
+        assert "scsi0: local-lvm:vm-902-disk-0," in config
+        for slot, extra, wanted in (("scsi1", "4096", hashlib.sha256(disk[:4096]).hexdigest()),
+                                    ("scsi1", None, hashlib.sha256(disk).hexdigest()),
+                                    ("scsi0", None, hashlib.sha256(disk[::-1]).hexdigest())):  # review 2, finding 2
             shutil.rmtree(state, ignore_errors=True)
             (state / "local").mkdir(parents=True)
             (state / "config").write_text(config)
             (state / "status").write_text("stopped\n")
             (state / "log").write_text("")
             (state / "local/local-lvm:vm-902-disk-1").write_bytes(disk)
-            done = subprocess.run([bash, "-c", pv.HOST_SCRIPTS["sha256"], "host", "902", "scsi1", *([extra] if extra else [])],
+            (state / "local/local-lvm:vm-902-disk-0").write_bytes(disk[::-1])
+            done = subprocess.run([bash, "-c", pv.HOST_SCRIPTS["sha256"], "host", "902", slot, *([extra] if extra else [])],
                                   capture_output=True, text=True, timeout=60,
                                   env={"PATH": f"{bin_dir}:/usr/bin:/bin", "STATE": str(state), **env_test})
             assert done.returncode == 0 and done.stdout.strip() == wanted, (extra, done.stdout, done.stderr)
