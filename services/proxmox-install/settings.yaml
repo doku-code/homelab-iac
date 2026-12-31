@@ -4,8 +4,8 @@
 # .local/proxmox-install/<device>/deployment-input.json). No secret: the root password stays in Phase.
 #
 # The official ISO and the checksum its publisher lists (https://enterprise.proxmox.com/iso/SHA256SUMS, read
-# 2026-12-30). The cluster runs 9.2 (docs/handoff.md); 9.3-1 is the newest ISO and a standalone host (pve-rack) may
-# run it. A host that joins the cluster later is installed from the release the cluster runs then.
+# 2026-12-30). The cluster runs 9.2 (docs/handoff.md); 9.3-1 is the newest ISO and a standalone host may run it
+# (pve-infra's fresh installation is standalone while its cluster membership is open, #1189). A host that joins the cluster later is installed from the release the cluster runs then.
 iso:
   product: proxmox-ve
   release: 9.3-1

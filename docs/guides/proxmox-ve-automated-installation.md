@@ -19,9 +19,11 @@ until it gets a repository of its own; no site value inside it), the site's sett
 `services/proxmox-install/settings.yaml` and the entry point `scripts/proxmox-install.py`; and step 3's two runs on a
 disposable VM, `scripts/proxmox-install-validate.py` (the live-stick discovery route and the installation itself).
 Not here yet: the resolve, secrets and reconcile stages and the input stage's derivation from NetBox (doku-netbox-sdk
-#1137, doku-secrets-sdk #1136), a prepared probe stick, the target-side gate, the pve-rack profile and its operator guide
-(#1108). Nothing in this tooling wipes or installs a physical machine: that needs the operator's
-confirmation on a decision work package.
+#1137, doku-secrets-sdk #1136), a prepared probe stick, the target-side gate, and the profile and operator guide for
+the first physical candidate (#1108): `pve-infra`, which keeps its name, its NetBox device and its 16 GiB and gets a
+fresh installation as a standalone host while its cluster membership is open (#1189); its device directory is
+`.local/proxmox-install/pve-infra/` (#1148). Nothing in this tooling wipes or installs a physical machine: that needs
+the operator's confirmation on a decision work package.
 
 ## Stages
 
