@@ -307,13 +307,17 @@ class InstallationResult(unittest.TestCase):
                               ({"system_serial": "SYN-SYS-0009\n"}, "system serial differs"),
                               ({"system_uuid": "", "system_serial": ""}, "system uuid differs"),
                               ({"addresses": ok["addresses"].replace("02:00:00:00:00:01", "02:00:00:00:00:99")},
-                               "02:00:00:00:00:01 NOT found")):
+                               "management card NOT found")):
             with self.subTest(words):
                 made = fixture_result(dict(ok, **change))
                 failed = [c for c in made["checks"] if not c["ok"]]
                 self.assertEqual([c["name"] for c in failed], ["installed.identity"])
                 self.assertIn(words, failed[0]["detail"])
                 self.assertNotIn("SYN-SYS", failed[0]["detail"], "no serial in the detail")
+                # Review 2, minor 2: the report prints every detail; the MAC stays in the result's own field.
+                self.assertNotRegex(failed[0]["detail"], r"(?i)([0-9a-f]{2}:){5}[0-9a-f]{2}", "no MAC in the detail")
+        passed = next(c for c in fixture_result()["checks"] if c["name"] == "installed.identity")
+        self.assertEqual(passed["detail"], "management card found; system serial matches, system uuid matches")
         earlier = dict(ok, done="2026-12-31T11:49:59Z\n")  # the fixture plan is made at 12:00, CLOCK_SKEW is ten minutes
         with self.assertRaisesRegex(Refused, "before the plan was made"):
             fixture_result(earlier)
@@ -327,11 +331,17 @@ class InstallationResult(unittest.TestCase):
                               ({"report_hostname": "not a name\n"}, "installed.hostname"),
                               ({"report_pveversion": "proxmox-ve: 9.3.2 (running kernel: 6.17.2-1-pve)\n"}, "installed.release"),
                               ({"report_pveversion": ""}, "installed.release"),
-                              ({"done": "yesterday\n"}, "installed.first_boot")):
+                              ({"done": "yesterday\n"}, "installed.first_boot"),
+                              # Review 2, minor 1: the pattern's shape, an impossible date: a failed result, not none.
+                              ({"done": "2026-02-30T12:30:00Z\n"}, "installed.first_boot"),
+                              ({"done": "2026-12-31T25:00:00Z\n"}, "installed.first_boot")):
             with self.subTest(change=change):
                 made = fixture_result(dict(ok, **change))
                 self.assertEqual([c["name"] for c in made["checks"] if not c["ok"]], [check])
                 self.assertEqual(made["status"], "failed")
+                if "done" in change:
+                    self.assertIsNone(made["first_boot"]["finished"])
+                    self.assertEqual(installation_result.read(made), made, "the result file is still written and read")
         good = fixture_result()
         self.assertEqual(installation_result.null_facts(good), [])
         for field, path in (("hostname", ("installed", "hostname")), ("finished", ("first_boot", "finished"))):

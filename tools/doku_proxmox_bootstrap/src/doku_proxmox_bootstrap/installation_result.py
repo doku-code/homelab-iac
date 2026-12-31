@@ -72,10 +72,22 @@ VERIFY_COMMANDS = {"hostname": "hostname -f", "pveversion": "pveversion -v", "ad
                    "system_uuid": "cat /sys/class/dmi/id/product_uuid", "system_serial": "cat /sys/class/dmi/id/product_serial"}
 
 
+def finished_at(done):
+    """The first boot's `done` mark as a UTC time, or None when it is not one: the pattern alone lets an impossible date
+    through (review 2, minor 1), so it is parsed too, here only, for the check and for build."""
+    if not STAMP_RE.fullmatch(done or ""):
+        return None
+    try:
+        return datetime.datetime.strptime(done, STAMP).replace(tzinfo=datetime.timezone.utc)
+    except ValueError:
+        return None
+
+
 def identity_check(addresses_json, uuid_text, serial_text, bound):
     """installed.identity: the installed system is the machine the plan was bound to. The management card's MAC is on
     one of its interfaces (`ip -j address`), and every system identity the plan names (UUID, serial) is the one its
-    firmware reports, read and normalized as the collector does. The detail names no UUID or serial."""
+    firmware reports, read and normalized as the collector does. The detail names no MAC, UUID or serial (the report
+    prints every detail: review 2, minor 2); the values stay in the result's own fields."""
     try:
         cards = json.loads(addresses_json)
     except (TypeError, ValueError):
@@ -86,7 +98,7 @@ def identity_check(addresses_json, uuid_text, serial_text, bound):
     differs = sorted(k for k, v in wanted.items() if seen.get(k) != v)
     card = bound["management_mac"] in macs
     return validation.check(card and not differs and bool(wanted),
-                            f"management card {bound['management_mac']} {'found' if card else 'NOT found'}; "
+                            f"management card {'found' if card else 'NOT found'}; "
                             + ", ".join(f"{k.replace('system_', 'system ')} {'differs' if k in differs else 'matches'}"
                                         for k in sorted(wanted)))
 
@@ -117,8 +129,8 @@ def verification(document, observed, pinned_key):
         "installed.address": validation.address_check(observed["addresses"], document["network"]["address"]),
         "installed.first_boot": agreeing(
             validation.first_boot_check(observed["status"], observed["done"], observed["host_keys"], pinned_key),
-            bool(STAMP_RE.fullmatch(done)) and validation.fingerprint(pinned_key) in listed,
-            "its done mark is not a UTC time" if not STAMP_RE.fullmatch(done) else "the pinned key's line is not readable"),
+            finished_at(done) is not None and validation.fingerprint(pinned_key) in listed,
+            "its done mark is not a UTC time" if finished_at(done) is None else "the pinned key's line is not readable"),
         "installed.identity": identity_check(observed["addresses"], observed.get("system_uuid"),
                                              observed.get("system_serial"), plan_bound(document)),
         "installed.standalone": validation.standalone_check(observed["cluster"], observed["corosync"].strip() == "present"),
@@ -170,8 +182,8 @@ def build(plan, document, report, checks, verified=None):
     hostname, cluster, done = (first_line(report.get(n)) for n in ("hostname", "cluster", "done"))
     listed = [{"name": name, "ok": checks[name]["ok"] is True, "detail": detail_text(checks[name].get("detail"))}
               for name in sorted(checks)]
-    if STAMP_RE.fullmatch(done):
-        finished = datetime.datetime.strptime(done, STAMP).replace(tzinfo=datetime.timezone.utc)
+    finished = finished_at(done)
+    if finished is not None:
         created = datetime.datetime.strptime(plan["created"], STAMP).replace(tzinfo=datetime.timezone.utc)
         if finished < created - CLOCK_SKEW:
             raise Refused(f"the first boot finished at {done}, before the plan was made ({plan['created']}): this is not "
@@ -191,7 +203,7 @@ def build(plan, document, report, checks, verified=None):
             "host_keys": host_keys(report.get("host-keys")),
             "cluster": cluster if cluster in ("standalone", "member") else None,
         },
-        "first_boot": {"finished": done if STAMP_RE.fullmatch(done) else None, "facts": facts(report.get("status"))},
+        "first_boot": {"finished": done if finished is not None else None, "facts": facts(report.get("status"))},
         "checks": listed,
         "status": "passed" if all(c["ok"] for c in listed) else "failed",
         "verified": (verified or utcnow()).strftime(STAMP),
