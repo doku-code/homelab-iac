@@ -9,13 +9,13 @@ tags:
 - storage
 - truenas
 editor: markdown
-date: '2026-12-30T00:00:00.000Z'
+date: '2026-12-31T00:00:00.000Z'
 dateCreated: '2026-12-04T00:00:00.000Z'
 ---
 
 # Proxmox installation media on the shared storage `media`
 
-> **ID:** GUIDE-proxmox-installation-media · **Type:** guide · **Status:** current · **Updated:** 2026-12-30 · **Source:** Homelab/homelab-iac · commit [a7b17e7e3787](https://git.doku-lab.net/Homelab/homelab-iac/src/commit/a7b17e7e37877f0e7f9f436ff61c845ff0d60839/docs/guides/proxmox-installation-media.md) · `docs/guides/proxmox-installation-media.md` · [on main](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/docs/guides/proxmox-installation-media.md)
+> **ID:** GUIDE-proxmox-installation-media · **Type:** guide · **Status:** current · **Updated:** 2026-12-31 · **Source:** Homelab/homelab-iac · commit [a6d847971a04](https://git.doku-lab.net/Homelab/homelab-iac/src/commit/a6d847971a0425c3948225fa88e5ddddeb6fc52d/docs/guides/proxmox-installation-media.md) · `docs/guides/proxmox-installation-media.md` · [on main](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/docs/guides/proxmox-installation-media.md)
 >
 > **Related:** [TASK-067 — Shared Proxmox installation media on TrueNAS NFS: storage on every node, audit and consolidation, consumers](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/tasks/TASK-067-shared-proxmox-installation-media-on-truenas-nfs-storage-on.md) · [TASK-065 — Storage foundation on backup-pool: datasets, zvols and quotas as code, capacity monitoring](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/tasks/TASK-065-storage-foundation-on-backup-pool-datasets-zvols-and-quotas.md) · [TASK-083 — Disposable VM: provisioning waits 15 minutes for a guest agent that Ansible installs later](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/tasks/TASK-083-disposable-vm-provisioning-waits-15-minutes-for-a-guest-agen.md) · [ADR-012: External NVMe-backed Kubernetes storage, TrueNAS for backups, Ceph later](/docs/decisions/adr-012-external-nvme-storage-truenas-backups) · [ADR-021: autonomous engineering program, standing authorization and repository organizations](/docs/decisions/adr-021-autonomous-engineering-program-standing-authorization-approv) · [TrueNAS: metrics, alerts, apps and storage as files](/docs/guides/truenas-metrics-alerts-and-apps-as-files) · [bpg/proxmox 0.112.0: NFS storage, download_file and datastores](/docs/reference/external/bpg-proxmox-0-112-shared-nfs-storage-and-download-file) · [Proxmox VE 9: an NFS storage whose server stops answering](/docs/reference/external/proxmox-ve-9-nfs-storage-with-an-unresponsive-server)
 
@@ -336,7 +336,7 @@ mount. Collectors that read filesystem statistics can stall on `/mnt/pve/media`:
 Where a stall blocks, from Proxmox's source ([reference](/docs/reference/external/proxmox-ve-9-nfs-storage-with-an-unresponsive-server)),
 **read at the upstream head of git.proxmox.com on 2026-12-22, not verified against the installed version**. The
 cluster reports Proxmox VE 9.3.1 on all five nodes (`pveversion`, read live on 2026-12-13:
-`docs/investigations/data/capacity-2026-12-13/nodes.json` and the
+the [capacity investigation](/docs/investigations/infrastructure-capacity-workload-placement-and-agent-compute#evidence) and the
 [performance audit](/docs/investigations/performance-audit-baseline-and-cilium-adoption-plan-2026-12); the
 inventory of 2026-11-16 still says 9.2.28). The installed `libpve-storage-perl` was not read: step 0 of the test
 below compares it. Activation of an NFS

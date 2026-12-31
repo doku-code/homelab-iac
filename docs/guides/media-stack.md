@@ -9,13 +9,13 @@ tags:
 - jellyfin
 - lxc
 editor: markdown
-date: '2026-12-30T00:00:00.000Z'
+date: '2026-12-31T00:00:00.000Z'
 dateCreated: '2026-11-26T00:00:00.000Z'
 ---
 
 # Media services (parked)
 
-> **ID:** GUIDE-media-stack · **Type:** guide · **Status:** current · **Updated:** 2026-12-30 · **Source:** Homelab/homelab-iac · commit [b23e76873bf6](https://git.doku-lab.net/Homelab/homelab-iac/src/commit/b23e76873bf6cffec021c1a6b0d7a26bbe3c7841/docs/guides/media-stack.md) · `docs/guides/media-stack.md` · [on main](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/docs/guides/media-stack.md)
+> **ID:** GUIDE-media-stack · **Type:** guide · **Status:** current · **Updated:** 2026-12-31 · **Source:** Homelab/homelab-iac · commit [cabc43af51d3](https://git.doku-lab.net/Homelab/homelab-iac/src/commit/cabc43af51d31be542b92b449762467438710d91/docs/guides/media-stack.md) · `docs/guides/media-stack.md` · [on main](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/docs/guides/media-stack.md)
 >
 > **Related:** [TASK-036 — Media services on pve-infra: Jellyfin, Seerr, Radarr, Sonarr and Prowlarr, one container each](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/tasks/TASK-036-media-stack-on-pve-infra-jellyfin-seerr-radarr-sonarr-prowla.md) · [TASK-037 — TrueNAS under management: metrics in Grafana, apps as code, housekeeping](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/tasks/TASK-037-truenas-under-management-metrics-in-grafana-apps-as-code-hou.md) · [ADR-015: PostgreSQL runs on three Patroni VMs outside k3s](/docs/decisions/adr-015-postgresql-runs-on-three-patroni-vms-outside-k3s) · [ADR-017: Authentik is the single sign-on of the platform, declared in Git, never a bootstrap dependency](/docs/decisions/adr-017-authentik-is-the-single-sign-on-of-the-platform-declared-in)
 
@@ -329,10 +329,9 @@ operator chose FlareSolverr (#327, 2026-12-16; #601): Prowlarr sends the request
 tag to FlareSolverr, which opens them in a headless Chromium, passes the check and returns the page.
 
 - **Internal only.** No DNS name, no route, no Homepage card (`NO_CARD` in `tests/service-integration.py`: an
-  internal mechanism), no Authentik: it has no interface, only an API on port 8191, unauthenticated, that opens any
-  address it is given. Its firewall has its own rule: Prowlarr, the workstation and the cluster's nodes (for its
-  probe), nothing else; the other media containers do not admit it (`tests/media.py` asserts both sets, and that no
-  DNS answer, edge backend or k3s route names its address).
+  internal mechanism), no Authentik: it has no interface, only an internal API without a login of its own (tracked in
+  the backlog). Its firewall has its own rule, admitting only what needs it; the other media containers do not admit
+  it (`tests/media.py` asserts both sets, and that no DNS answer, edge backend or k3s route names its address).
 - **Same pattern as the others.** Its own unprivileged container (386, `.86`), the project's release archive pinned
   by version and SHA-256 in `ansible/vars/media.yml`, a systemd service as the `media` user. Renovate proposes the
   version only; the checksum is changed by hand in the same change (the release's published digest). A version

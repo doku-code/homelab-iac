@@ -11,13 +11,13 @@ tags:
 - storage
 - nfs
 editor: markdown
-date: '2026-12-23T00:00:00.000Z'
+date: '2026-12-31T00:00:00.000Z'
 dateCreated: '2026-12-22T00:00:00.000Z'
 ---
 
 # Proxmox VE 9: an NFS storage whose server stops answering
 
-> **ID:** REF-proxmox-ve-9-nfs-storage-with-an-unresponsive-server · **Type:** api-reference · **Status:** current · **Updated:** 2026-12-23 · **Source:** Homelab/homelab-iac · commit [4996f3d4be39](https://git.doku-lab.net/Homelab/homelab-iac/src/commit/4996f3d4be39da0261a33d65a0b691fe9a420eef/docs/reference/external/proxmox-ve-9-nfs-storage-with-an-unresponsive-server.md) · `docs/reference/external/proxmox-ve-9-nfs-storage-with-an-unresponsive-server.md` · [on main](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/docs/reference/external/proxmox-ve-9-nfs-storage-with-an-unresponsive-server.md)
+> **ID:** REF-proxmox-ve-9-nfs-storage-with-an-unresponsive-server · **Type:** api-reference · **Status:** current · **Updated:** 2026-12-31 · **Source:** Homelab/homelab-iac · commit [a6d847971a04](https://git.doku-lab.net/Homelab/homelab-iac/src/commit/a6d847971a0425c3948225fa88e5ddddeb6fc52d/docs/reference/external/proxmox-ve-9-nfs-storage-with-an-unresponsive-server.md) · `docs/reference/external/proxmox-ve-9-nfs-storage-with-an-unresponsive-server.md` · [on main](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/docs/reference/external/proxmox-ve-9-nfs-storage-with-an-unresponsive-server.md)
 >
 > **Related:** [bpg/proxmox 0.112.0: NFS storage, download_file and datastores](/docs/reference/external/bpg-proxmox-0-112-shared-nfs-storage-and-download-file) · [Proxmox installation media on the shared storage `media`](/docs/guides/proxmox-installation-media)
 
@@ -35,7 +35,7 @@ source (#763). Read on 2026-12-22 at the head of each repository (git.proxmox.co
 | `nfs(5)` | man7.org, `soft`/`softerr`/`hard`, `softreval`, `timeo`, `retrans`, `intr` |
 
 Read at the upstream head, **not verified against the installed version**. The cluster reports Proxmox VE 9.3.1 on
-all five nodes (`pveversion`, read live on 2026-12-13: `docs/investigations/data/capacity-2026-12-13/nodes.json`;
+all five nodes (`pveversion`, read live on 2026-12-13: the [capacity investigation](/docs/investigations/infrastructure-capacity-workload-placement-and-agent-compute#evidence);
 the inventory of 2026-11-16 still says 9.2.28). The installed `libpve-storage-perl` was not read: step 0 of the
 guide's test on `pve-lab` compares the installed files with the lines below before anyone relies on them.
 
