@@ -1,10 +1,12 @@
 #!/usr/bin/env python3
 """Proxmox VE installation tooling proven on a disposable VM of pve-lab (#1107 step 3), on scripts/disposable-vm.py's
-slot, lease, plan policy and guarded destroy (its `live-discovery` machine).
+slot, lease, plan policy and guarded destroy (its `live-discovery` and `installer` machines).
 
   scripts/proxmox-install-validate.py live-discovery --owner WHO [--extra-parameters "WORD ..."] [--keep-on-failure]
+  scripts/proxmox-install-validate.py install --owner WHO [--download] [--keep-on-failure]
 
-through `make proxmox-install-live-discovery`, which runs it under doku-secrets with /pve-management (the read-only
+through `make proxmox-install-live-discovery` and `make proxmox-install-validate-install`, which run it under
+doku-secrets with /pve-management (the read-only
 Proxmox API and OpenTofu) and /netbox (the lease). The host is reached as scripts/pin-guest-hostkey.sh reaches it: the
 workstation's root SSH to pve-lab, with fixed scripts whose arguments the scripts check again.
 
@@ -23,10 +25,38 @@ stick on a machine whose internal disk holds an old Proxmox VE installation, mus
   7. Teardown: guarded destroy, lease released, the image removed from `media` if this run put it there; on failure
      with --keep-on-failure, everything is kept.
 Result: .local/proxmox-install/validation/live-discovery-<UTC time>/ holds result.json (each check), report.md (for the
-work package) and console.txt (the serial console). JSON result on stdout, log on stderr. Exit codes as
-disposable-vm.py's: 0 passed, 1 tool failure, 2 refused, 3 conflict, 4 a check failed.
+work package) and console.txt (the serial console).
+
+install (comment 4727; decisions in comment 4779): the generator's installer, proven on a VM, refuses wrong answers.
+  1. `up` of an installer VM (UEFI, 4 GiB, the Debian disk, an empty 32 GB target on scsi1, a 4 GB disk on scsi2).
+  2. From its Debian system: scsi2 gets ext4 with one file (validation.EXCLUDED_DISK); the package's collector makes
+     a real observation; the VM powers off; through the host, SHA-256 of the target's first 64 MiB and of scsi2.
+  3. The deployment input from the observation (target scsi1 by its identity, the others excluded, the slot's address,
+     the controller's key, a throw-away root password in this process and the stages' environment only), then the
+     stages check-input, plan and iso as the operator runs them; the run authorizes its own plan (a disposable
+     target). Two negative installers from its validated answer (validation.negative_answer: a disk serial that does
+     not exist, another card's MAC), built by the package's iso.build, which the iso stage would refuse.
+  4. Each negative installer on pve-lab's `local` storage, booted: the VM must stay on for NEGATIVE_WAIT seconds and
+     the target's first 64 MiB and scsi2 stay as they were (its screen kept as evidence); then a forced stop.
+  5. The installer: it must power off within INSTALL_WAIT, write the target and leave scsi2 alone; NEGATIVE_WAIT must
+     be longer than the installation took.
+  6. The installed system's first boot: the host key it shows (ssh-keyscan); the ACPI power button. Debian again from
+     scsi0: it boots as itself and reads the installed system with it off (validation.READ_INSTALLED: host keys,
+     first-boot report, login screen). The two keys must agree before the key is pinned (this run's own known_hosts).
+  7. The installed system's second boot, as root over SSH with that key: release, hostname, address, first-boot report
+     (and that it ran once), standalone, key-only root login, no plain password and no foreign private key; its
+     power-off; scsi2 still unchanged.
+  8. Teardown at every end: the forced stop, every generated installer off `local` and out of the work directory (the
+     password forgotten), the guarded destroy. With --keep-on-failure the VM is kept, the installers are not.
+Result: .local/proxmox-install/validation/install-<UTC time>/ holds result.json, report.md (validation.report), the
+observation, the input, the plan, the manifests, what the installed system printed and the negative runs' screens.
+
+JSON result on stdout, log on stderr. Exit codes as disposable-vm.py's: 0 passed, 1 tool failure, 2 refused,
+3 conflict, 4 a check failed.
 """
 import argparse
+import base64
+import binascii
 import datetime
 import hashlib
 import importlib.util
@@ -35,9 +65,13 @@ import os
 import re
 import select
 import shlex
+import shutil
 import signal
+import socket
+import struct
 import subprocess
 import sys
+import zlib
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -45,11 +79,22 @@ sys.path.insert(0, str(ROOT / "tools/doku_proxmox_bootstrap/src"))
 # Module imports, not `from … import` (tests/collection-adoption.py counts imported names).
 import doku_proxmox_bootstrap.cli as bootstrap  # noqa: E402
 import doku_proxmox_bootstrap.collector as discovery  # noqa: E402
+import doku_proxmox_bootstrap.deployment_input as inputs  # noqa: E402
+import doku_proxmox_bootstrap.iso as artifacts  # noqa: E402
 import doku_proxmox_bootstrap.live as live_route  # noqa: E402
+import doku_proxmox_bootstrap.observation as observed  # noqa: E402
+import doku_proxmox_bootstrap.validation as validation  # noqa: E402
 
-_spec = importlib.util.spec_from_file_location("disposable_vm", ROOT / "scripts/disposable-vm.py")
-dv = importlib.util.module_from_spec(_spec)
-_spec.loader.exec_module(dv)
+
+def load_script(name, path):
+    spec = importlib.util.spec_from_file_location(name, path)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+dv = load_script("disposable_vm", ROOT / "scripts/disposable-vm.py")
+site_install = load_script("proxmox_install", ROOT / "scripts/proxmox-install.py")  # the official ISO's cache
 
 SETTINGS = ROOT / "services/proxmox-install/settings.yaml"
 WORK = ROOT / ".local/proxmox-install/validation"
@@ -62,15 +107,34 @@ STOP_WAIT = 180  # seconds for the Debian system to power off
 LIVE_STOP_WAIT = 300  # seconds for the live system to power off after the operator's last command
 ISO_NAME = re.compile(r"debian-live-[0-9.]+-amd64-standard\.iso\Z")
 
+# The installation run (comment 4727, decisions in 4779): an `installer` VM, its target on scsi1 (empty, 32 GB), the
+# disk that must survive on scsi2 (4 GB, ext4 with one file); QEMU's identities, not fixed serials.
+INSTALL_MACHINE = "installer"
+TARGET = {"slot": "scsi1", "serial": "0QEMU_QEMU_HARDDISK_drive-scsi1", "bytes": 32 * 1024 ** 3}
+KEPT = {"slot": "scsi2", "serial": "0QEMU_QEMU_HARDDISK_drive-scsi2", "bytes": 4 * 1024 ** 3}
+HEAD_BYTES = 64 * 1024 ** 2  # the target's first 64 MiB: the partition table and the start of every layout
+INSTALL_WAIT = 1800  # seconds for the installation to power off (the brief's bound)
+NEGATIVE_WAIT = 900  # seconds a negative run's installer must stay on (checked against the installation's duration)
+BOOT_WAIT = 600  # seconds for a system to answer after its start
+FIRST_BOOT_SETTLE = 120  # seconds the first-boot script gets after SSH answers (ordering fully-up: it runs last)
+SHUTDOWN_WAIT = 300
+# The slot's network as terraform/stacks/disposable-vm gives it (tests/proxmox-install-validate.py compares), and a
+# reserved domain (RFC 6761) no real host has.
+GATEWAY = "192.168.0.1"
+DNS = "192.168.0.70"
+DOMAIN = "validation.invalid"
+PASSWORD_KEY = "DOKU_VALIDATION_ROOT_PASSWORD"
+
+# The SHA-256 of one of the VM's extra disks, whole or of its first `bytes` (the installation target's first 64 MiB).
 HOST_SHA256 = r"""set -euo pipefail
-vmid="$1"; slot="$2"
-[[ "$vmid" =~ ^90[1-4]$ && "$slot" =~ ^scsi[1-7]$ ]] || { echo "refused: $vmid $slot" >&2; exit 2; }
+vmid="$1"; slot="$2"; bytes="${3:-}"
+[[ "$vmid" =~ ^90[1-4]$ && "$slot" =~ ^scsi[1-7]$ && ( -z "$bytes" || "$bytes" =~ ^[1-9][0-9]{0,11}$ ) ]] || { echo "refused: $vmid $slot" >&2; exit 2; }
 test "$(qm status "$vmid")" = "status: stopped" || { echo "refused: VM $vmid is not stopped" >&2; exit 2; }
 volume="$(qm config "$vmid" | sed -n "s/^$slot: \([^,]*\),.*/\1/p")"
 case "$volume" in "local-lvm:vm-$vmid-disk-"[0-9]*) ;; *) echo "refused: $slot of $vmid is '$volume'" >&2; exit 2 ;; esac
 path="$(pvesm path "$volume")"
 test -b "$path" || { echo "refused: $path is not an active block device" >&2; exit 2; }
-sha256sum "$path" | cut -d' ' -f1
+if [ -n "$bytes" ]; then head -c "$bytes" "$path" | sha256sum | cut -d' ' -f1; else sha256sum "$path" | cut -d' ' -f1; fi
 """
 
 # The pvesm listing on a line of its own, so that its failure stops the script (set -e) instead of reading as "absent";
@@ -93,20 +157,26 @@ sha256sum "$path" | cut -d' ' -f1
 """
 
 # The CD-ROM goes on sata0 (ide2 is the VM's cloud-init drive): refused when the slot is taken; removed only when it
-# holds a Debian live image of media as a CD-ROM.
+# holds a Debian live image of media or this VM's own generated installer on local, as a CD-ROM.
 CDROM = "sata0"
 DETACH = r"""
 line="$(qm config "$vmid" | grep '^sata0:' || true)"
 case "$line" in
   "") ;;
   "sata0: media:iso/debian-live-"*"-amd64-standard.iso,media=cdrom"*) qm set "$vmid" --delete sata0 --boot "order=scsi0" >/dev/null ;;
+  "sata0: local:iso/doku-validation-$vmid-"*".iso,media=cdrom"*) qm set "$vmid" --delete sata0 --boot "order=scsi0" >/dev/null ;;
   *) echo "refused: sata0 of $vmid is not this run's CD-ROM: $line" >&2; exit 2 ;;
 esac
 """
+# The installers the installation run generates (#1107 step 3, comment 4779): on pve-lab's own `local` storage, never
+# on shared storage, one per case and VM, removed at the end on every path.
+CASES = ("install", "absent-disk", "other-card")
+GENERATED = r"local:iso/doku-validation-90[1-4]-(install|absent-disk|other-card)\.iso"
 
 HOST_BOOT_IMAGE = r"""set -euo pipefail
 vmid="$1"; volume="$2"
-[[ "$vmid" =~ ^90[1-4]$ && "$volume" =~ ^media:iso/debian-live-[0-9.]+-amd64-standard\.iso$ ]] || { echo "refused" >&2; exit 2; }
+[[ "$vmid" =~ ^90[1-4]$ && ( "$volume" =~ ^media:iso/debian-live-[0-9.]+-amd64-standard\.iso$ ||
+   "$volume" =~ ^local:iso/doku-validation-$vmid-(install|absent-disk|other-card)\.iso$ ) ]] || { echo "refused" >&2; exit 2; }
 test "$(qm status "$vmid")" = "status: stopped" || { echo "refused: VM $vmid is not stopped" >&2; exit 2; }
 if qm config "$vmid" | grep -q '^sata0:'; then echo "refused: sata0 of $vmid is in use" >&2; exit 2; fi
 qm set "$vmid" --sata0 "$volume,media=cdrom" --boot "order=sata0;scsi0" >/dev/null
@@ -119,16 +189,18 @@ vmid="$1"
 test "$(qm status "$vmid")" = "status: stopped" || { echo "refused: VM $vmid is not stopped" >&2; exit 2; }
 """ + DETACH
 
-# Before the guarded destroy: the VM of this run's lease (its tag and lease id in its own configuration) is stopped at
-# once (the live system has no guest agent and GRUB ignores ACPI, so a shutdown would wait out its timeout), then its
-# CD-ROM is removed.
-HOST_STOP = r"""set -euo pipefail
+# The VM of this run's lease: its tag and lease id in its own configuration.
+OWN_VM = r"""set -euo pipefail
 vmid="$1"; lease="$2"
 [[ "$vmid" =~ ^90[1-4]$ && "$lease" =~ ^[A-Za-z0-9-]{8,64}$ ]] || { echo "refused" >&2; exit 2; }
 config="$(qm config "$vmid")"
 grep -Eq '^tags: (.*[;, ])?disposable([;, ].*)?$' <<<"$config" || { echo "refused: VM $vmid has no disposable tag" >&2; exit 2; }
 grep -qF -e "lease $lease" -e "lease%20$lease" <<<"$config" || { echo "refused: VM $vmid is not lease $lease's" >&2; exit 2; }
-if [ "$(qm status "$vmid")" != "status: stopped" ]; then qm stop "$vmid"; fi
+"""
+
+# Before the guarded destroy: the VM of this run's lease is stopped at once (the live system has no guest agent and
+# GRUB ignores ACPI, so a shutdown would wait out its timeout), then its CD-ROM is removed.
+HOST_STOP = OWN_VM + r"""if [ "$(qm status "$vmid")" != "status: stopped" ]; then qm stop "$vmid"; fi
 """ + DETACH
 
 HOST_FREE = r"""set -euo pipefail
@@ -137,8 +209,62 @@ storage="$1"; file="$2"
 pvesm free "$storage:iso/$file"
 """
 
+# A generated installer onto `local`, from standard input (this script is the command's argument): written beside its
+# final name, its size and SHA-256 checked, then moved; root's only (it holds a password hash and public keys).
+HOST_PUT_ISO = r"""set -euo pipefail
+vmid="$1"; case="$2"; sha="$3"; bytes="$4"
+[[ "$vmid" =~ ^90[1-4]$ && "$case" =~ ^(install|absent-disk|other-card)$ && "$sha" =~ ^[0-9a-f]{64}$ &&
+   "$bytes" =~ ^[1-9][0-9]{0,11}$ ]] || { echo "refused" >&2; exit 2; }
+path="$(pvesm path "local:iso/doku-validation-$vmid-$case.iso")"
+partial="$path.partial"
+trap 'rm -f -- "$partial"' EXIT
+(umask 077; head -c "$bytes" > "$partial")
+test "$(stat -c %s "$partial")" = "$bytes" || { echo "the upload is $(stat -c %s "$partial") bytes, not $bytes" >&2; exit 1; }
+test "$(sha256sum "$partial" | cut -d' ' -f1)" = "$sha" || { echo "the upload's SHA-256 is not $sha" >&2; exit 1; }
+mv -f -- "$partial" "$path"
+echo stored
+"""
+
+# Every generated installer of this VM (and a partial upload) off `local`; what was there is listed.
+HOST_FREE_ISO = r"""set -euo pipefail
+vmid="$1"
+[[ "$vmid" =~ ^90[1-4]$ ]] || { echo "refused" >&2; exit 2; }
+for case in install absent-disk other-card; do
+  path="$(pvesm path "local:iso/doku-validation-$vmid-$case.iso")"
+  rm -f -- "$path.partial"
+  if [ -e "$path" ]; then pvesm free "local:iso/doku-validation-$vmid-$case.iso"; echo "removed $case"; fi
+done
+echo "done"
+"""
+
+# Boot the VM, stopped and without a CD-ROM, from one of its disks: scsi1 (the installed system) or scsi0 (Debian).
+HOST_BOOT_DISK = r"""set -euo pipefail
+vmid="$1"; slot="$2"
+[[ "$vmid" =~ ^90[1-4]$ && "$slot" =~ ^scsi[01]$ ]] || { echo "refused" >&2; exit 2; }
+test "$(qm status "$vmid")" = "status: stopped" || { echo "refused: VM $vmid is not stopped" >&2; exit 2; }
+if qm config "$vmid" | grep -q '^sata0:'; then echo "refused: sata0 of $vmid still holds a CD-ROM" >&2; exit 2; fi
+qm set "$vmid" --boot "order=$slot" >/dev/null
+qm start "$vmid"
+"""
+
+# The ACPI power button of this lease's running VM, through QEMU's monitor (the installed system has no guest agent,
+# so `qm shutdown` with the VM's agent option would not reach it).
+HOST_POWERDOWN = OWN_VM + r"""test "$(qm status "$vmid")" = "status: running" || { echo "refused: VM $vmid is not running" >&2; exit 2; }
+pvesh create "/nodes/pve-lab/qemu/$vmid/monitor" --command system_powerdown >/dev/null
+echo sent
+"""
+
+# What this lease's running VM shows on its screen (a negative run's installer error), as a base64 PPM; evidence only.
+HOST_SCREEN = OWN_VM + r"""test "$(qm status "$vmid")" = "status: running" || { echo "refused: VM $vmid is not running" >&2; exit 2; }
+shot="$(mktemp --tmpdir --suffix=.ppm doku-screen-XXXXXX)"
+trap 'rm -f -- "$shot"' EXIT
+pvesh create "/nodes/pve-lab/qemu/$vmid/monitor" --command "screendump $shot" >/dev/null
+base64 -w0 "$shot"
+"""
+
 HOST_SCRIPTS = {"sha256": HOST_SHA256, "image": HOST_IMAGE, "boot-image": HOST_BOOT_IMAGE, "detach": HOST_DETACH,
-                "stop": HOST_STOP, "free": HOST_FREE}
+                "stop": HOST_STOP, "free": HOST_FREE, "put-iso": HOST_PUT_ISO, "free-iso": HOST_FREE_ISO,
+                "boot-disk": HOST_BOOT_DISK, "powerdown": HOST_POWERDOWN, "screen": HOST_SCREEN}
 
 
 class Failure(dv.Failure):
@@ -175,20 +301,29 @@ class Host:
         return [self.ssh, "-o", "BatchMode=yes", "-o", "ConnectTimeout=10", *(["-T"] if not tty else []),
                 f"root@{self.address}", *remote]
 
-    def script(self, name, *args, timeout=1800):
+    def script(self, name, *args, timeout=1800, data_path=None):
+        """A fixed script on the host's standard input, or, with data_path, as the command's argument with that file on
+        standard input (the upload of a generated installer)."""
         text = HOST_SCRIPTS[name]
+        quoted = [shlex.quote(str(a)) for a in args]
         log(f"root@{self.address}: {name} {' '.join(map(str, args))}")
         try:
-            done = subprocess.run(self.argv("bash", "-s", "--", *map(shlex.quote, map(str, args))), input=text, text=True,
-                                  capture_output=True, timeout=timeout, env=dv.child_env())
+            if data_path is None:
+                done = subprocess.run(self.argv("bash", "-s", "--", *quoted), input=text.encode(), capture_output=True,
+                                      timeout=timeout, env=dv.child_env())
+            else:
+                with open(data_path, "rb") as data:
+                    done = subprocess.run(self.argv("bash", "-c", shlex.quote(text), "doku", *quoted), stdin=data,
+                                          capture_output=True, timeout=timeout, env=dv.child_env())
         except (OSError, subprocess.TimeoutExpired) as error:
             raise Failure(dv.EXIT_ERROR, f"host script failed: {error}") from None
-        if done.stderr:
-            print(done.stderr[-4000:], file=sys.stderr, end="")
+        stdout, stderr = done.stdout.decode("utf-8", "replace"), done.stderr.decode("utf-8", "replace")
+        if stderr:
+            print(stderr[-4000:], file=sys.stderr, end="")
         if done.returncode != 0:
             raise Failure(dv.EXIT_GUARD if done.returncode == 2 else dv.EXIT_ERROR,
-                          f"host script exited {done.returncode}: {done.stderr.strip()[-300:]}")
-        return done.stdout
+                          f"host script exited {done.returncode}: {stderr.strip()[-300:]}")
+        return stdout
 
     def console(self, vmid):
         """The VM's serial port (its QEMU socket on the host) as a byte stream."""
@@ -240,34 +375,261 @@ class Guest:
         return done.returncode, done.stdout.decode("utf-8", "replace"), done.stderr.decode("utf-8", "replace")
 
 
-# ── The run ────────────────────────────────────────────────────────────────────────────────────────────────────
+class Installed:
+    """The installed Proxmox VE over SSH as root, once its host key is pinned in this run's own known_hosts file (two
+    channels agreed: the key it shows on the network and the key read from its disk with the machine off); before
+    that, only whether its port answers and which key it shows."""
+
+    def __init__(self, known_hosts=None, ssh="ssh", keyscan="ssh-keyscan"):
+        self.known_hosts, self.ssh, self.keyscan_tool = known_hosts, ssh, keyscan
+
+    def port_open(self, ip, timeout=5):
+        try:
+            with socket.create_connection((ip, 22), timeout=timeout):
+                return True
+        except OSError:
+            return False
+
+    def keyscan(self, ip):
+        """The Ed25519 host key the system shows ("ssh-ed25519 AAAA…"), or ""; nothing is sent but the scan."""
+        try:
+            done = subprocess.run([self.keyscan_tool, "-T", "10", "-t", "ed25519", ip], capture_output=True, text=True,
+                                  timeout=60, env=dv.child_env())
+        except (OSError, subprocess.TimeoutExpired):
+            return ""
+        for line in done.stdout.splitlines():
+            parts = line.split()
+            if len(parts) >= 3 and parts[0] == ip and parts[1] == "ssh-ed25519":
+                return f"{parts[1]} {parts[2]}"
+        return ""
+
+    def pin(self, ip, key):
+        write_private(self.known_hosts, f"{ip} {key}\n")
+
+    def root(self, ip, command, data=b"", timeout=900):
+        argv = [self.ssh, "-o", "BatchMode=yes", "-o", "StrictHostKeyChecking=yes", "-o",
+                f"UserKnownHostsFile={self.known_hosts}", "-o", "GlobalKnownHostsFile=/dev/null", "-o", "ForwardAgent=no",
+                "-o", "ClearAllForwardings=yes", "-o", "ConnectTimeout=10", f"root@{ip}", command]
+        try:
+            done = subprocess.run(argv, input=data, capture_output=True, timeout=timeout, env=dv.child_env())
+        except (OSError, subprocess.TimeoutExpired) as error:
+            return 255, "", str(error)
+        return done.returncode, done.stdout.decode("utf-8", "replace"), done.stderr.decode("utf-8", "replace")
+
+
+class Tools:
+    """The stages of doku_proxmox_bootstrap as the operator runs them (`python -m doku_proxmox_bootstrap`), in a child
+    whose environment holds the session and the throw-away root password only; the negative installers through the
+    package's iso.build (their plans are refused by the iso stage on purpose); the official ISO from its cache."""
+
+    def __init__(self, download=False, run=subprocess.run, engine=None):
+        self.download, self.run, self.engine = download, run, engine
+
+    def source_iso(self, settings):
+        try:
+            return site_install.source_iso(settings, self.download)
+        except SystemExit as error:
+            raise Failure(dv.EXIT_GUARD, str(error)) from None
+
+    def stage(self, args, password):
+        env = {**dv.child_env(), "PYTHONPATH": str(ROOT / "tools/doku_proxmox_bootstrap/src"), PASSWORD_KEY: password}
+        log(f"doku_proxmox_bootstrap {' '.join(map(str, args))}")
+        try:
+            done = subprocess.run([sys.executable, "-B", "-m", "doku_proxmox_bootstrap", *map(str, args)], env=env,
+                                  capture_output=True, text=True, timeout=3600)
+        except (OSError, subprocess.TimeoutExpired) as error:
+            raise Failure(dv.EXIT_ERROR, f"the {args[0]} stage did not finish: {error}") from None
+        print(done.stdout[-4000:] + done.stderr[-4000:], file=sys.stderr, end="")
+        if done.returncode != 0:
+            raise Failure(dv.EXIT_GUARD if done.returncode == 1 else dv.EXIT_ERROR,
+                          f"the {args[0]} stage exited {done.returncode}: {observed.printable(done.stderr.strip()[-300:])}")
+        return done.stdout
+
+    def negative_iso(self, document, plan, text, workdir, source, settings):
+        engine = self.engine or shutil.which("docker") or shutil.which("podman")
+        if not engine:
+            raise Failure(dv.EXIT_GUARD, "docker or podman is needed for the assistant")
+        try:
+            path, _ = artifacts.build(document, plan, text, bootstrap.FIRST_BOOT.read_bytes(), settings, workdir, source,
+                                      engine, self.run, env=dv.child_env())
+        except bootstrap.Refused as error:
+            raise Failure(dv.EXIT_ERROR, f"the negative installer was not built: {error}") from None
+        return path
+
+
+# ── The runs ───────────────────────────────────────────────────────────────────────────────────────────────────
 
 
 def by_id(disk):
     return f"/dev/disk/by-id/scsi-{disk['serial']}"
 
 
-class LiveDiscovery:
-    def __init__(self, workflow, host, guest, settings, collector_bytes, work, owner, ttl, ssh_public_key, extra="",
-                 keep_on_failure=False, lock_timeout=300, settle=45):
-        self.w, self.host, self.guest = workflow, host, guest
-        self.d = workflow.d
-        self.pins = bootstrap.check_live(settings.get("live") or {})
-        self.collector = collector_bytes
-        self.work, self.owner, self.ttl, self.key = Path(work), owner, ttl, ssh_public_key
-        self.extra, self.keep, self.lock_timeout, self.settle = extra, keep_on_failure, lock_timeout, settle
-        self.file = self.pins["url"].rsplit("/", 1)[-1]
-        if not ISO_NAME.match(self.file):
-            raise Failure(dv.EXIT_GUARD, f"settings.live.url names {self.file!r}, not a Debian live standard image")
-        self.volume = f"{dv.MEDIA_DATASTORE}:iso/{self.file}"
-        self.line = live_route.kernel_line(self.pins["kernel"], self.pins["parameters"], extra)
+class Run:
+    """What both runs share: the lease and its slot lock, the ownership checks, SIGTERM handled as Ctrl-C, the forced
+    stop and the guarded destroy at every end (or what is left, with the command), the result and the report."""
+    MACHINE = None
+    SIZE = SIZE
 
+    def __init__(self, workflow, host, guest, work, owner, ttl, ssh_public_key, keep_on_failure=False, lock_timeout=300):
+        self.w, self.host, self.guest, self.d = workflow, host, guest, workflow.d
+        self.work, self.owner, self.ttl, self.key = Path(work), owner, ttl, ssh_public_key
+        self.keep, self.lock_timeout = keep_on_failure, lock_timeout
+        self.name = self.vmid = self.up = None
+
+    # The parts of a run that differ.
+    def initial(self):
+        return {"action": self.MACHINE, "checks": {}}
+
+    def before_up(self):
+        pass
+
+    def body(self, result, name, vmid, ip, up):
+        raise NotImplementedError
+
+    def record(self, result):
+        pass
+
+    def kept(self):
+        return {}
+
+    def state(self):
+        return {}
+
+    def before_down(self, outcome):
+        pass
+
+    def after_down(self, code, outcome):
+        return True
+
+    def left(self, teardown):
+        return ""
+
+    def report(self, result):
+        raise NotImplementedError
+
+    # Shared.
     def wait_stopped(self, vmid, seconds, what):
         ends = self.d.clock() + seconds
         while self.d.proxmox.vm_status(dv.NODE, vmid).get("status") != "stopped":
             if self.d.clock() > ends:
                 raise Failure(dv.EXIT_VERIFY, f"{what}: VM {vmid} still running after {seconds} s")
             self.d.sleep(5)
+
+    def power_off(self, ip):
+        self.guest.root(ip, "systemctl poweroff", timeout=60)  # the connection may drop: the VM's state decides
+
+    def own(self, name, up):
+        """The slot's lease is still this run's (the lease id `up` returned) and its VM is there and ours."""
+        lease, config = self.w.ownership(name, self.owner)
+        if lease.get("lease_id") != up["lease"] or config is None:
+            raise Failure(dv.EXIT_GUARD, f"{name} is no longer this run's VM (lease {lease.get('lease_id')}, this run's "
+                                         f"{up['lease']}; VM {'present' if config is not None else 'absent'}): not touched")
+
+    def run(self):
+        result = self.initial()
+        self.work.mkdir(mode=0o700, parents=True, exist_ok=False)
+        os.chmod(self.work, 0o700)  # mkdir's mode is masked, and a setgid parent passes its bit on
+        previous = signal.signal(signal.SIGTERM, terminated)
+        try:
+            return self.steps(result)
+        finally:
+            signal.signal(signal.SIGTERM, previous)
+
+    def steps(self, result):
+        self.before_up()
+        try:
+            code, up = self.w.up(self.owner, self.SIZE, self.ttl, None, self.key, self.keep, self.lock_timeout,
+                                 machine=self.MACHINE)
+        except KeyboardInterrupt as error:
+            result["leftovers"] = "interrupted during up: a lease or a VM may remain (make disposable-vm-list)"
+            return self.finish(dv.EXIT_ERROR, result, f"interrupted during up ({error or 'Ctrl-C'})")
+        result["up"] = {k: up.get(k) for k in ("name", "vmid", "address", "lease", "status", "error", "teardown")}
+        if code != dv.EXIT_OK:
+            return self.finish(code, result, f"up failed: {up.get('error')}")
+        name, vmid, ip = up["name"], up["vmid"], dv.host(up["address"])
+        result["machine"], self.name, self.vmid, self.up = name, name, vmid, up
+        slot, failure = None, None
+        try:
+            slot = self.w.slot_lock(name).acquire(self.lock_timeout)
+            self.own(name, up)
+            self.body(result, name, vmid, ip, up)
+            failed = sorted(k for k, v in result["checks"].items() if not v["ok"])
+            if failed:
+                failure = Failure(dv.EXIT_VERIFY, "checks failed: " + ", ".join(failed))
+        except (dv.Failure, bootstrap.Refused, *dv.TOOL_ERRORS) as error:
+            failure = error if isinstance(error, dv.Failure) else Failure(
+                dv.EXIT_VERIFY if isinstance(error, bootstrap.Refused) else dv.EXIT_ERROR, str(error))
+        except KeyboardInterrupt as error:
+            failure = Failure(dv.EXIT_ERROR, f"interrupted ({error or 'Ctrl-C'})")
+        finally:
+            self.record(result)
+            if slot is not None:
+                slot.release()
+        if failure is not None and self.keep:
+            result["teardown"] = {"status": "kept", "reason": "--keep-on-failure", **self.kept()}
+        else:
+            try:
+                result["teardown"] = self.teardown(name, vmid, up)
+            except (dv.Failure, *dv.TOOL_ERRORS, KeyboardInterrupt) as error:
+                result["teardown"] = {"status": "failed", "error": f"{type(error).__name__}: {error}", **self.state()}
+        if result["teardown"]["status"] != "ok":
+            result["leftovers"] = self.leftovers(name, result["teardown"])
+            log(f"LEFT: {result['leftovers']}")
+            if failure is None:
+                failure = Failure(dv.EXIT_ERROR, "teardown failed")
+        return self.finish(failure.code if failure else dv.EXIT_OK, result, str(failure) if failure else None)
+
+    def leftovers(self, name, teardown):
+        vm = ("destroyed" if teardown.get("destroyed") else
+              f"{name} may remain: make disposable-vm-down DISPOSABLE_VM_APPROVED=yes DISPOSABLE_NAME={name}")
+        return f"VM: {vm}; {self.left(teardown)}"
+
+    def teardown(self, name, vmid, up):
+        """Stop this run's VM at once and remove its CD-ROM, then the guarded destroy, and what the run put elsewhere."""
+        outcome = {"status": "failed", "destroyed": False}
+        try:
+            self.own(name, up)
+        except dv.Failure as error:
+            outcome.update(error=str(error), **self.state())
+            return outcome
+        try:
+            self.host.script("stop", vmid, up["lease"])
+        except dv.Failure as error:
+            outcome["stop_error"] = str(error)  # the guarded destroy still runs; it may wait for a shutdown
+        self.before_down(outcome)
+        code, down = self.w.down(name, self.owner, self.lock_timeout)
+        outcome.update(destroyed=code == dv.EXIT_OK, error=down.get("error"), checks=down.get("checks"))
+        clean = self.after_down(code, outcome)
+        outcome["status"] = "ok" if code == dv.EXIT_OK and clean else "failed"
+        return outcome
+
+    def finish(self, code, result, error):
+        result["status"] = "ok" if code == dv.EXIT_OK else "failed"
+        if error:
+            result["error"] = error
+            log(f"FAILED: {error}")
+        result["exit_code"] = code
+        result["artifacts"] = str(self.work)
+        write_private(self.work / "result.json", json.dumps(result, indent=2, default=str) + "\n")
+        write_private(self.work / "report.md", self.report(result))
+        return code, result
+
+
+class LiveDiscovery(Run):
+    MACHINE = MACHINE
+
+    def __init__(self, workflow, host, guest, settings, collector_bytes, work, owner, ttl, ssh_public_key, extra="",
+                 keep_on_failure=False, lock_timeout=300, settle=45):
+        super().__init__(workflow, host, guest, work, owner, ttl, ssh_public_key, keep_on_failure, lock_timeout)
+        self.pins = bootstrap.check_live(settings.get("live") or {})
+        self.collector = collector_bytes
+        self.extra, self.settle = extra, settle
+        self.file = self.pins["url"].rsplit("/", 1)[-1]
+        if not ISO_NAME.match(self.file):
+            raise Failure(dv.EXIT_GUARD, f"settings.live.url names {self.file!r}, not a Debian live standard image")
+        self.volume = f"{dv.MEDIA_DATASTORE}:iso/{self.file}"
+        self.line = live_route.kernel_line(self.pins["kernel"], self.pins["parameters"], extra)
+        self.console = None
 
     def prepare(self, ip):
         code, out, err = self.guest.root(ip, live_route.OLD_DISK, by_id(OLD_DISK), OLD_DISK["bytes"])
@@ -278,9 +640,6 @@ class LiveDiscovery:
         if code != 0 or out.strip().splitlines()[-1:] != ["stick ready"] or f"{want}  /mnt/collector.py" not in out:
             raise Failure(dv.EXIT_ERROR, f"the stick was not prepared with collector.py {want[:16]}… (exit {code}): "
                                          f"{err.strip()[-300:]}")
-
-    def power_off(self, ip):
-        self.guest.root(ip, "systemctl poweroff", timeout=60)  # the connection may drop: the VM's state decides
 
     def old_disk_sha256(self, vmid):
         out = self.host.script("sha256", vmid, OLD_DISK["slot"]).strip()
@@ -298,139 +657,408 @@ class LiveDiscovery:
                                          f"{self.pins['sha256'][:16]}…: not booted (remove it by hand)")
         return lines[0] == "downloaded"
 
-    def own(self, name, up):
-        """The slot's lease is still this run's (the lease id `up` returned) and its VM is there and ours."""
-        lease, config = self.w.ownership(name, self.owner)
-        if lease.get("lease_id") != up["lease"] or config is None:
-            raise Failure(dv.EXIT_GUARD, f"{name} is no longer this run's VM (lease {lease.get('lease_id')}, this run's "
-                                         f"{up['lease']}; VM {'present' if config is not None else 'absent'}): not touched")
+    def initial(self):
+        return {"action": MACHINE, "image": self.file, "extra_parameters": self.extra, "kernel_line": self.line,
+                "checks": {}, "observations": {}, "typed": []}
 
-    def run(self):
-        result = {"action": MACHINE, "image": self.file, "extra_parameters": self.extra, "kernel_line": self.line,
-                  "checks": {}, "observations": {}, "typed": []}
-        self.work.mkdir(mode=0o700, parents=True, exist_ok=False)
-        os.chmod(self.work, 0o700)  # mkdir's mode is masked, and a setgid parent passes its bit on
-        previous = signal.signal(signal.SIGTERM, terminated)
-        try:
-            return self.steps(result)
-        finally:
-            signal.signal(signal.SIGTERM, previous)
-
-    def steps(self, result):
+    def before_up(self):
         self.image_state = "absent"
+
+    def body(self, result, name, vmid, ip, up):
+        self.prepare(ip)
+        self.power_off(ip)
+        self.wait_stopped(vmid, STOP_WAIT, "the Debian system's power-off")
+        before = self.old_disk_sha256(vmid)
+        result["old_disk_before"] = before
+        self.image_state = "maybe"
+        self.image_state = "downloaded" if self.image() else "present"
+        self.own(name, up)  # still this run's VM, right before the host writes to its configuration
+        self.host.script("boot-image", vmid, self.volume)
+        stream = self.host.console(vmid)
+        self.console = live_route.Console(stream.read, stream.write, clock=self.d.clock, sleep=self.d.sleep)
         try:
-            code, up = self.w.up(self.owner, SIZE, self.ttl, None, self.key, self.keep, self.lock_timeout, machine=MACHINE)
-        except KeyboardInterrupt as error:
-            result["leftovers"] = "interrupted during up: a lease or a VM may remain (make disposable-vm-list)"
-            return self.finish(dv.EXIT_ERROR, result, f"interrupted during up ({error or 'Ctrl-C'})")
-        result["up"] = {k: up.get(k) for k in ("name", "vmid", "address", "lease", "status", "error", "teardown")}
-        if code != dv.EXIT_OK:
-            return self.finish(code, result, f"up failed: {up.get('error')}")
-        name, vmid, ip = up["name"], up["vmid"], dv.host(up["address"])
-        result["machine"] = name
-        slot, console, failure = None, None, None
-        try:
-            slot = self.w.slot_lock(name).acquire(self.lock_timeout)
-            self.own(name, up)
-            self.prepare(ip)
-            self.power_off(ip)
-            self.wait_stopped(vmid, STOP_WAIT, "the Debian system's power-off")
-            before = self.old_disk_sha256(vmid)
-            result["old_disk_before"] = before
-            self.image_state = "maybe"
-            self.image_state = "downloaded" if self.image() else "present"
-            self.own(name, up)  # still this run's VM, right before the host writes to its configuration
-            self.host.script("boot-image", vmid, self.volume)
-            stream = self.host.console(vmid)
-            console = live_route.Console(stream.read, stream.write, clock=self.d.clock, sleep=self.d.sleep)
-            try:
-                live_route.grub_boot(console, self.line, self.pins["initrd"], settle=self.settle)
-                live_route.session(console)
-            finally:
-                stream.close()
-            self.wait_stopped(vmid, LIVE_STOP_WAIT, "the live system's power-off")
-            after = self.old_disk_sha256(vmid)
-            result["old_disk_after"] = after
-            self.host.script("detach", vmid)
-            result["checks"] = live_route.checks(console.transcript, before, after, OLD_DISK["serial"], STICK["serial"],
-                                                 self.line)
-            failed = sorted(k for k, v in result["checks"].items() if not v["ok"])
-            if failed:
-                failure = Failure(dv.EXIT_VERIFY, "checks failed: " + ", ".join(failed))
-        except (dv.Failure, bootstrap.Refused, *dv.TOOL_ERRORS) as error:
-            failure = error if isinstance(error, dv.Failure) else Failure(
-                dv.EXIT_VERIFY if isinstance(error, bootstrap.Refused) else dv.EXIT_ERROR, str(error))
-        except KeyboardInterrupt as error:
-            failure = Failure(dv.EXIT_ERROR, f"interrupted ({error or 'Ctrl-C'})")
+            live_route.grub_boot(self.console, self.line, self.pins["initrd"], settle=self.settle)
+            live_route.session(self.console)
         finally:
-            if console is not None:
-                result["typed"] = console.typed
-                result["observations"] = live_route.observations(console.transcript)
-                write_private(self.work / "console.txt", console.transcript)
-            if slot is not None:
-                slot.release()
-        if failure is not None and self.keep:
-            result["teardown"] = {"status": "kept", "reason": "--keep-on-failure", "image": self.image_state}
-        else:
-            try:
-                result["teardown"] = self.teardown(name, vmid, up)
-            except (dv.Failure, *dv.TOOL_ERRORS, KeyboardInterrupt) as error:
-                result["teardown"] = {"status": "failed", "error": f"{type(error).__name__}: {error}", "image": self.image_state}
-        if result["teardown"]["status"] != "ok":
-            result["leftovers"] = self.leftovers(name, result["teardown"])
-            log(f"LEFT: {result['leftovers']}")
-            if failure is None:
-                failure = Failure(dv.EXIT_ERROR, "teardown failed")
-        return self.finish(failure.code if failure else dv.EXIT_OK, result, str(failure) if failure else None)
+            stream.close()
+        self.wait_stopped(vmid, LIVE_STOP_WAIT, "the live system's power-off")
+        after = self.old_disk_sha256(vmid)
+        result["old_disk_after"] = after
+        self.host.script("detach", vmid)
+        result["checks"] = live_route.checks(self.console.transcript, before, after, OLD_DISK["serial"], STICK["serial"],
+                                             self.line)
 
-    def leftovers(self, name, teardown):
-        image = {"absent": "not touched", "maybe": f"{self.volume} may have been downloaded (or still be downloading): "
-                 f"check pvesm list {dv.MEDIA_DATASTORE} --content iso",
-                 "present": f"{self.volume} was there before the run: kept",
-                 "downloaded": f"{self.volume} downloaded by this run"
-                 + (": removed" if teardown.get("image") == "removed" else ": still there")}[self.image_state]
-        vm = ("destroyed" if teardown.get("destroyed") else
-              f"{name} may remain: make disposable-vm-down DISPOSABLE_VM_APPROVED=yes DISPOSABLE_NAME={name}")
-        return f"VM: {vm}; image: {image}"
+    def record(self, result):
+        if self.console is not None:
+            result["typed"] = self.console.typed
+            result["observations"] = live_route.observations(self.console.transcript)
+            write_private(self.work / "console.txt", self.console.transcript)
 
-    def teardown(self, name, vmid, up):
-        """Stop this run's VM at once and remove its CD-ROM, the guarded destroy, then the image if this run put it on
-        media and the VM that used it is gone."""
-        outcome = {"status": "failed", "destroyed": False}
-        try:
-            self.own(name, up)
-        except dv.Failure as error:
-            outcome.update(error=str(error), image=self.image_state)
-            return outcome
-        try:
-            self.host.script("stop", vmid, up["lease"])
-        except dv.Failure as error:
-            outcome["stop_error"] = str(error)  # the guarded destroy still runs; it may wait for a shutdown
-        code, down = self.w.down(name, self.owner, self.lock_timeout)
-        outcome.update(destroyed=code == dv.EXIT_OK, error=down.get("error"), checks=down.get("checks"))
+    def kept(self):
+        return {"image": self.image_state}
+
+    def state(self):
+        return {"image": self.image_state}
+
+    def after_down(self, code, outcome):
+        """The image leaves media only if this run put it there and the VM that used it is gone."""
         if self.image_state == "downloaded" and code == dv.EXIT_OK:
             try:
                 self.host.script("free", dv.MEDIA_DATASTORE, self.file)
                 outcome["image"] = "removed"
             except dv.Failure as error:
                 outcome.update(image="downloaded, not removed", image_error=str(error))
-                return outcome
-        else:
-            outcome["image"] = {"absent": "not touched", "maybe": "may have been downloaded", "present": "kept (there before)",
-                                "downloaded": "kept (the VM was not destroyed)"}[self.image_state]
-        outcome["status"] = "ok" if code == dv.EXIT_OK and self.image_state != "maybe" else "failed"
-        return outcome
+                return False
+            return True
+        outcome["image"] = {"absent": "not touched", "maybe": "may have been downloaded", "present": "kept (there before)",
+                            "downloaded": "kept (the VM was not destroyed)"}[self.image_state]
+        return self.image_state != "maybe"
 
-    def finish(self, code, result, error):
-        result["status"] = "ok" if code == dv.EXIT_OK else "failed"
-        if error:
-            result["error"] = error
-            log(f"FAILED: {error}")
-        result["exit_code"] = code
-        result["artifacts"] = str(self.work)
-        write_private(self.work / "result.json", json.dumps(result, indent=2, default=str) + "\n")
-        write_private(self.work / "report.md", live_route.report(result))
-        return code, result
+    def left(self, teardown):
+        image = {"absent": "not touched", "maybe": f"{self.volume} may have been downloaded (or still be downloading): "
+                 f"check pvesm list {dv.MEDIA_DATASTORE} --content iso",
+                 "present": f"{self.volume} was there before the run: kept",
+                 "downloaded": f"{self.volume} downloaded by this run"
+                 + (": removed" if teardown.get("image") == "removed" else ": still there")}[self.image_state]
+        return f"image: {image}"
+
+    def report(self, result):
+        return live_route.report(result)
+
+
+class Installation(Run):
+    """The installation proven end to end on an `installer` VM (#1107 step 3, comment 4727; decisions in comment 4779):
+    the negative runs on the empty target first, then the installation, its first boot, the installed system read with
+    it off, its checks over SSH with the pinned key; every generated installer removed at every end."""
+    MACHINE = INSTALL_MACHINE
+
+    def __init__(self, workflow, host, guest, installed, tools, settings, collector_bytes, work, owner, ttl,
+                 ssh_public_key, keep_on_failure=False, lock_timeout=300, settings_path=SETTINGS):
+        super().__init__(workflow, host, guest, work, owner, ttl, ssh_public_key, keep_on_failure, lock_timeout)
+        self.installed, self.tools, self.settings, self.collector = installed, tools, settings, collector_bytes
+        self.settings_path = settings_path
+        self.release = settings["iso"]["release"]
+        self.password = None
+        self.isos = {}  # case -> the generated installer in the work directory
+        self.uploaded = False
+        self.generated = "none uploaded"
+
+    def initial(self):
+        return {"action": "install", "release": self.release, "negative_wait": NEGATIVE_WAIT, "checks": {}}
+
+    def verdict(self, result, name, found, stop=False):
+        result["checks"][name] = found
+        if stop and not found["ok"]:
+            raise Failure(dv.EXIT_VERIFY, f"{name}: {found['detail']}")
+        return found
+
+    # The machine before anything is installed.
+    def prepare(self, ip):
+        code, out, err = self.guest.root(ip, validation.EXCLUDED_DISK, by_id(KEPT), KEPT["bytes"])
+        if code != 0 or out.strip().splitlines()[-1:] != ["excluded disk ready"]:
+            raise Failure(dv.EXIT_ERROR, f"the kept disk was not prepared (exit {code}): {err.strip()[-300:]}")
+
+    def observe(self, ip):
+        """The package's collector in the VM's Debian system, as root over the run's SSH: a real observation."""
+        code, out, err = self.guest.root(ip, "exec python3 -I -B -", data=self.collector, timeout=discovery.DEADLINE + 120)
+        if code != 0:
+            raise Failure(dv.EXIT_ERROR, f"the collector failed in the VM (exit {code}): "
+                                         f"{observed.printable(err.strip()[-300:])}")
+        try:
+            seen = json.loads(out)
+            seen["collector"]["sha256"] = hashlib.sha256(self.collector).hexdigest()  # what was sent
+            observed.check(seen)
+        except (ValueError, KeyError, TypeError, AttributeError, observed.Refused) as error:
+            raise Failure(dv.EXIT_ERROR, f"no usable observation came back: {observed.printable(str(error))[:300]}") from None
+        write_private(self.work / "observation.json", json.dumps(seen, indent=1, sort_keys=True) + "\n")
+        return seen
+
+    def digests(self, vmid):
+        """SHA-256 of the target's first 64 MiB and of the whole kept disk, read through the host with the VM stopped."""
+        found = (self.host.script("sha256", vmid, TARGET["slot"], HEAD_BYTES).strip(),
+                 self.host.script("sha256", vmid, KEPT["slot"]).strip())
+        if not all(validation.DIGEST.fullmatch(d) for d in found):
+            raise Failure(dv.EXIT_ERROR, f"no SHA-256 of the VM's disks: {found!r}")
+        return found
+
+    # Input, plan, installers.
+    def build(self, seen, name, ip, result):
+        stage_dir = bootstrap.private_dir(self.work / "install")
+        now = datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+        document = validation.vm_input(seen, name=name, target_serial=TARGET["serial"], address=f"{ip}/24",
+                                       gateway=GATEWAY, dns=DNS, domain=DOMAIN, ssh_public_keys=[self.key],
+                                       release=self.release, password_key=PASSWORD_KEY, device_id=1, last_updated=now)
+        source = self.tools.source_iso(self.settings)
+        path = stage_dir / "deployment-input.json"
+        write_private(path, json.dumps(document, indent=1, sort_keys=True) + "\n")
+        # A throw-away root password, in this process and the stages' environment only: never stored, never printed.
+        # (os.urandom itself: the repository's tests directory holds a module that shadows the standard one.)
+        self.password = base64.urlsafe_b64encode(os.urandom(24)).decode().rstrip("=")
+        self.tools.stage(["check-input", "--settings", self.settings_path, "--input", path], self.password)
+        self.tools.stage(["plan", "--settings", self.settings_path, "--input", path, "--workdir", stage_dir], self.password)
+        plan = json.loads((stage_dir / "plan.json").read_text())
+        result["plan_digest"] = plan["digest"]
+        # The run authorizes its own plan: its target is a disposable VM, and the operator's approval of the run is the
+        # Make target's PROXMOX_VALIDATION_APPROVED.
+        self.tools.stage(["iso", "--settings", self.settings_path, "--input", path, "--workdir", stage_dir, "--source-iso", source,
+                          "--authorized-digest", plan["digest"]], self.password)
+        iso_path = stage_dir / f"{name}-installer.iso"
+        self.isos["install"] = iso_path
+        record = json.loads((stage_dir / "manifest.json").read_text())
+        built = record.get("embedded_answer_verified") is True and record.get("plan_digest") == plan["digest"] and \
+            iso_path.is_file() and record["artifact"]["sha256"] == artifacts.sha256_file(iso_path)
+        self.verdict(result, "iso.built", validation.check(built, f"plan {plan['digest'][:16]}…, installer "
+                                                                  f"{record['artifact']['sha256'][:16]}…, its embedded "
+                                                                  "answer read back and compared"), stop=True)
+        text = (stage_dir / "answer.toml").read_text()
+        self.verdict(result, "answer.secrets", validation.answer_secrets_check(text, self.password), stop=True)
+        checked = inputs.check(inputs.load(path), self.settings["profiles"], self.release)
+        macs = [c["mac_permanent"] for c in seen["network"] if c.get("mac_permanent")]
+        for case in validation.NEGATIVE_CASES:
+            wrong = validation.negative_answer(text, case, own_macs=macs)
+            made = validation.negative_plan(plan, wrong, case)
+            self.isos[case] = self.tools.negative_iso(checked, made, wrong, bootstrap.private_dir(self.work / f"negative-{case}"),
+                                                      source, self.settings)
+
+    def boot_installer(self, case, name, vmid, up):
+        path = self.isos[case]
+        self.uploaded = True
+        self.host.script("put-iso", vmid, case, artifacts.sha256_file(path), path.stat().st_size, timeout=3600,
+                         data_path=path)
+        self.own(name, up)
+        self.host.script("boot-image", vmid, f"local:iso/doku-validation-{vmid}-{case}.iso")
+
+    def screen(self, vmid, up, case, result):
+        """Evidence only: what a negative run's installer shows, as PNG in the work directory."""
+        evidence = result.setdefault("evidence", {})
+        try:
+            data = base64.b64decode(self.host.script("screen", vmid, up["lease"], timeout=120), validate=True)
+            name = f"negative-{case}-screen.png"
+            artifacts.write_private(self.work / name, ppm_to_png(data))
+            evidence[case] = name
+        except (dv.Failure, ValueError, binascii.Error) as error:
+            evidence[case] = f"not taken: {error}"
+
+    def negative(self, case, name, vmid, up, target0, kept0, result):
+        """A wrong answer: the installer must stay on its error (no power-off within the bound) and write nothing."""
+        self.boot_installer(case, name, vmid, up)
+        ends, stopped = self.d.clock() + NEGATIVE_WAIT, False
+        while self.d.clock() < ends and not stopped:
+            self.d.sleep(10)
+            stopped = self.d.proxmox.vm_status(dv.NODE, vmid).get("status") == "stopped"
+        if not stopped:
+            self.screen(vmid, up, case, result)
+        self.verdict(result, f"negative.{case}.no_power_off",
+                     validation.check(not stopped, "powered off: the installer went on" if stopped else
+                                      f"still on after {NEGATIVE_WAIT} s"))
+        self.own(name, up)
+        self.host.script("stop", vmid, up["lease"])
+        target, kept = self.digests(vmid)
+        self.verdict(result, f"negative.{case}.excluded_unchanged", validation.unchanged_check(kept0, kept, "the kept disk"))
+        self.verdict(result, f"negative.{case}.target_unchanged",
+                     validation.unchanged_check(target0, target, "the target's first 64 MiB"), stop=True)
+
+    # The installation and the installed system.
+    def wait_port(self, ip, what):
+        ends = self.d.clock() + BOOT_WAIT
+        while not self.installed.port_open(ip):
+            if self.d.clock() > ends:
+                raise Failure(dv.EXIT_VERIFY, f"{what}: {ip} answers no SSH connection after {BOOT_WAIT} s")
+            self.d.sleep(5)
+
+    def retried(self, ask, what):
+        """A command repeated until the system answers it (it may still be starting), for BOOT_WAIT at most."""
+        ends = self.d.clock() + BOOT_WAIT
+        while True:
+            code, out, err = ask()
+            if code == 0:
+                return out
+            if self.d.clock() > ends:
+                raise Failure(dv.EXIT_VERIFY, f"{what}: no answer after {BOOT_WAIT} s (exit {code}): {err.strip()[-200:]}")
+            self.d.sleep(10)
+
+    def first_boot(self, name, vmid, ip, up):
+        """The installed system's first boot: the key it shows on the network; the ACPI power button once its
+        first-boot script had the time to run."""
+        self.own(name, up)
+        self.host.script("boot-disk", vmid, TARGET["slot"])
+        self.wait_port(ip, "the installed system's first boot")
+        key = ""
+        for _ in range(6):
+            key = self.installed.keyscan(ip)
+            if key:
+                break
+            self.d.sleep(10)
+        self.d.sleep(FIRST_BOOT_SETTLE)
+        self.own(name, up)
+        self.host.script("powerdown", vmid, up["lease"])
+        self.wait_stopped(vmid, SHUTDOWN_WAIT, "the installed system's shutdown")
+        return key
+
+    def read_installed(self, name, vmid, ip, up, result):
+        """Debian again from the first disk: it still boots as itself; the installed system read with it off."""
+        self.own(name, up)
+        self.host.script("boot-disk", vmid, "scsi0")
+        out = self.retried(lambda: self.guest.root(ip, "hostname; systemctl is-system-running --wait || true", timeout=600),
+                           "the Debian system after the installation")
+        lines = out.splitlines() + ["", ""]
+        self.verdict(result, "debian.boots_clean", validation.boots_clean_check(lines[0], name, lines[1]))
+        code, out, err = self.guest.root(ip, validation.READ_INSTALLED, by_id(TARGET), timeout=900)
+        found = validation.installed_of(out)
+        write_private(self.work / "installed-offline.txt", out)
+        if code != 0 or found is None:
+            raise Failure(dv.EXIT_VERIFY, f"the installed system was not read from its disk (exit {code}): "
+                                          f"{err.strip()[-300:]}")
+        self.power_off(ip)
+        self.wait_stopped(vmid, STOP_WAIT, "the Debian system's power-off")
+        return found
+
+    def over_ssh(self, name, vmid, ip, up, pinned, offline, result):
+        """The installed system's second boot, its checks as root over SSH with the pinned key; then its power-off."""
+        self.own(name, up)
+        self.host.script("boot-disk", vmid, TARGET["slot"])
+        self.wait_port(ip, "the installed system's second boot")
+        state = self.retried(lambda: self.installed.root(ip, "systemctl is-system-running --wait || true", timeout=600),
+                             "the installed system over SSH")
+        report = "/root/doku-install-report"
+        commands = {"hostname": "hostname -f", "pveversion": "pveversion -v", "addresses": "ip -j address",
+                    "sshd": "sshd -T", "corosync": "test -e /etc/pve/corosync.conf && echo present || echo absent",
+                    "status": f"cat {report}/status", "done": f"cat {report}/done", "cluster": f"cat {report}/cluster",
+                    "host_keys": f"cat {report}/host-keys", "keys": validation.private_key_scan_command()}
+        seen = {"state": state.strip()}
+        for key, command in commands.items():
+            seen[key] = self.installed.root(ip, command, timeout=1800)[1]
+        # The password on standard input, one line: grep reads it as its one pattern.
+        seen["passwords"] = self.installed.root(ip, validation.password_scan_command(), data=self.password.encode() + b"\n",
+                                                timeout=1800)[1]
+        write_private(self.work / "installed-ssh.json", json.dumps(seen, indent=1) + "\n")
+        self.verdict(result, "installed.release", validation.release_check(seen["pveversion"], self.release))
+        self.verdict(result, "installed.hostname", validation.hostname_check(seen["hostname"], f"{name}.{DOMAIN}"))
+        self.verdict(result, "installed.address", validation.address_check(seen["addresses"], f"{ip}/24"))
+        self.verdict(result, "installed.first_boot",
+                     validation.first_boot_check(seen["status"], seen["done"], seen["host_keys"], pinned))
+        self.verdict(result, "installed.first_boot_once", validation.once_check(offline["report"].get("done"), seen["done"]))
+        self.verdict(result, "installed.standalone",
+                     validation.standalone_check(seen["cluster"], seen["corosync"].strip() == "present"))
+        self.verdict(result, "installed.root_login", validation.root_login_check(seen["sshd"]))
+        self.verdict(result, "installed.secrets", validation.secrets_check(seen["keys"], seen["passwords"]))
+        self.installed.root(ip, "systemctl poweroff", timeout=60)  # the connection may drop: the VM's state decides
+        self.wait_stopped(vmid, SHUTDOWN_WAIT, "the installed system's power-off")
+
+    def install(self, name, vmid, ip, up, target0, kept0, result):
+        self.boot_installer("install", name, vmid, up)
+        started = self.d.clock()
+        try:
+            self.wait_stopped(vmid, INSTALL_WAIT, "the installation")
+        except Failure:
+            self.verdict(result, "install.powered_off", validation.check(False, f"still running after {INSTALL_WAIT} s"))
+            raise
+        seconds = int(self.d.clock() - started)
+        result["install_seconds"] = seconds
+        self.verdict(result, "install.powered_off", validation.check(True, f"powered off after about {seconds} s"))
+        self.verdict(result, "negative.bound_covers_install", validation.bound_check(seconds, NEGATIVE_WAIT))
+        self.host.script("detach", vmid)
+        target, kept = self.digests(vmid)
+        self.verdict(result, "install.excluded_unchanged", validation.unchanged_check(kept0, kept, "the kept disk"))
+        self.verdict(result, "install.target_written",
+                     validation.changed_check(target0, target, "the target's first 64 MiB"), stop=True)
+        network_key = self.first_boot(name, vmid, ip, up)
+        offline = self.read_installed(name, vmid, ip, up, result)
+        self.verdict(result, "installed.host_key_pinned", validation.host_key_check(network_key, offline["keys"]), stop=True)
+        self.verdict(result, "installed.login_screen", validation.login_screen_check(offline["report"].get("issue"),
+                                                                                     network_key))
+        self.installed.pin(ip, network_key)
+        self.over_ssh(name, vmid, ip, up, network_key, offline, result)
+        _, kept = self.digests(vmid)
+        self.verdict(result, "excluded.unchanged_at_end", validation.unchanged_check(kept0, kept, "the kept disk"))
+
+    def body(self, result, name, vmid, ip, up):
+        self.installed.known_hosts = self.work / "installed_known_hosts"
+        self.prepare(ip)
+        seen = self.observe(ip)
+        self.power_off(ip)
+        self.wait_stopped(vmid, STOP_WAIT, "the Debian system's power-off")
+        target0, kept0 = self.digests(vmid)
+        result["disks_before"] = {"target_first_64_mib": target0, "kept": kept0}
+        self.build(seen, name, ip, result)
+        for case in validation.NEGATIVE_CASES:
+            self.negative(case, name, vmid, up, target0, kept0, result)
+        self.install(name, vmid, ip, up, target0, kept0, result)
+
+    # Every end: the generated installers off `local` (the VM's CD-ROM is already removed by the stop script) and out
+    # of the work directory, with the answers holding the password's hash; the password itself forgotten.
+    def free_local(self):
+        for directory in [self.work / "install"] + [self.work / f"negative-{c}" for c in validation.NEGATIVE_CASES]:
+            for leftover in [*directory.glob("*.iso"), directory / "answer.toml", directory / "embedded-answer.txt"]:
+                leftover.unlink(missing_ok=True)
+        self.password = None
+
+    def free_generated(self):
+        """Called right after an ownership check only: the files it removes on the host are named for this VM."""
+        self.free_local()
+        if not self.uploaded or self.vmid is None:
+            self.generated = "none uploaded"
+            return self.generated
+        try:
+            out = self.host.script("free-iso", self.vmid)
+            self.generated = "removed" if out.strip().splitlines()[-1:] == ["done"] else f"unexpected answer: {out[-200:]!r}"
+        except dv.Failure as error:
+            self.generated = f"not removed: {error}"
+        return self.generated
+
+    def free_owned(self):
+        """The generated installers off the host only while the slot is still this run's: once another lease holds
+        it, files named for its VM id may be that run's."""
+        try:
+            self.own(self.name, self.up)
+        except (dv.Failure, *dv.TOOL_ERRORS) as error:
+            self.free_local()
+            self.generated = f"not removed: {error}" if self.uploaded else "none uploaded"
+            return self.generated
+        return self.free_generated()
+
+    def record(self, result):
+        result["assumptions"] = validation.assumptions(result["checks"])
+
+    def kept(self):
+        return {"generated": self.free_owned()}
+
+    def state(self):
+        return {"generated": self.free_owned()}
+
+    def before_down(self, outcome):
+        outcome["generated"] = self.free_generated()
+
+    def after_down(self, code, outcome):
+        return outcome.get("generated") in ("removed", "none uploaded")
+
+    def left(self, teardown):
+        generated = teardown.get("generated", self.generated)
+        if generated in ("removed", "none uploaded"):
+            return f"generated installers: {generated}"
+        return (f"generated installers: {generated}; on pve-lab, remove local:iso/doku-validation-{self.vmid}-<case>.iso "
+                f"(cases {', '.join(CASES)}) with pvesm free")
+
+    def report(self, result):
+        return validation.report(result)
+
+
+def ppm_to_png(data):
+    """A binary PPM (P6, 8 bits, what QEMU's screendump writes) as a PNG, with the standard library only."""
+    match = re.match(rb"P6\s+(\d+)\s+(\d+)\s+255\s", data)
+    if not match:
+        raise ValueError("not an 8-bit binary PPM")
+    width, height = int(match.group(1)), int(match.group(2))
+    pixels = data[match.end():]
+    if len(pixels) < width * height * 3:
+        raise ValueError("the PPM is cut off")
+    rows = b"".join(b"\0" + pixels[y * width * 3:(y + 1) * width * 3] for y in range(height))
+
+    def chunk(kind, body):
+        return struct.pack(">I", len(body)) + kind + body + struct.pack(">I", zlib.crc32(kind + body) & 0xFFFFFFFF)
+
+    return (b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", struct.pack(">IIBBBBB", width, height, 8, 2, 0, 0, 0))
+            + chunk(b"IDAT", zlib.compress(rows, 9)) + chunk(b"IEND", b""))
 
 
 def write_private(path, text):
@@ -450,16 +1078,20 @@ def parse(argv):
     parser.add_argument("--known-hosts", default=os.environ.get("KNOWN_HOSTS", str(Path.home() / ".ssh/known_hosts")))
     parser.add_argument("--lock-timeout", type=int, default=300)
     sub = parser.add_subparsers(dest="command", required=True)
-    run = sub.add_parser("live-discovery")
-    run.add_argument("--owner", required=True)
-    run.add_argument("--ttl", default="24h")
-    run.add_argument("--ssh-public-key-file", default=str(Path.home() / ".ssh/id_ed25519.pub"))
-    run.add_argument("--extra-parameters", default="")
-    run.add_argument("--keep-on-failure", action="store_true")
+    for command in ("live-discovery", "install"):
+        run = sub.add_parser(command)
+        run.add_argument("--owner", required=True)
+        run.add_argument("--ttl", default="24h")
+        run.add_argument("--ssh-public-key-file", default=str(Path.home() / ".ssh/id_ed25519.pub"))
+        run.add_argument("--keep-on-failure", action="store_true")
+        if command == "live-discovery":
+            run.add_argument("--extra-parameters", default="")
+        else:
+            run.add_argument("--download", action="store_true", help="fetch the official ISO when it is not cached")
     return parser.parse_args(argv)
 
 
-def execute(args, deps, host, guest):
+def execute(args, deps, host, guest, installed=None, tools=None):
     if not dv.OWNER_RE.match(args.owner):
         raise Failure(dv.EXIT_GUARD, "--owner: letters, digits and . _ @ - only, at most 64 characters")
     if not dv.TTL_RE.match(args.ttl) or dv.ttl_seconds(args.ttl) > dv.ttl_seconds(dv.MAX_TTL):
@@ -471,6 +1103,12 @@ def execute(args, deps, host, guest):
     try:
         settings = bootstrap.load_settings(SETTINGS)
         stamp = datetime.datetime.now(datetime.timezone.utc).strftime("%Y%m%dT%H%M%SZ")
+        if args.command == "install":
+            run = Installation(dv.Workflow(deps, args.pve_endpoint), host, guest, installed or Installed(),
+                               tools or Tools(args.download), settings, Path(discovery.__file__).read_bytes(),
+                               Path(args.work_dir) / f"install-{stamp}", args.owner, args.ttl, key,
+                               keep_on_failure=args.keep_on_failure, lock_timeout=args.lock_timeout)
+            return run.run()
         run = LiveDiscovery(dv.Workflow(deps, args.pve_endpoint), host, guest, settings,
                             Path(discovery.__file__).read_bytes(), Path(args.work_dir) / f"{MACHINE}-{stamp}", args.owner,
                             args.ttl, key, extra=args.extra_parameters, keep_on_failure=args.keep_on_failure,
@@ -480,14 +1118,14 @@ def execute(args, deps, host, guest):
     return run.run()
 
 
-def main(argv=None, deps=None, host=None, guest=None):
+def main(argv=None, deps=None, host=None, guest=None, installed=None, tools=None):
     args = parse(argv)
     try:
         if deps is None:
             deps = dv.Deps(dv.Runner(), dv.Proxmox(args.pve_endpoint, args.cafile), dv.Metrics(args.metrics_url),
                            args.state_dir, args.known_hosts, doku_netbox=dv.tool("doku-netbox", "DISPOSABLE_DOKU_NETBOX"),
                            tofu=os.environ.get("TOFU", "tofu"), ansible=dv.tool("ansible-playbook", "DISPOSABLE_ANSIBLE_PLAYBOOK"))
-        code, result = execute(args, deps, host or Host(), guest or Guest(args.known_hosts))
+        code, result = execute(args, deps, host or Host(), guest or Guest(args.known_hosts), installed, tools)
     except (dv.Failure, *dv.TOOL_ERRORS) as error:
         failure = dv.as_failure(error)
         log(f"FAILED: {failure}")

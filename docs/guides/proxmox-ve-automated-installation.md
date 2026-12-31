@@ -16,10 +16,11 @@ related: [REF-proxmox-ve-9-3-automated-installation, REF-proxmox-backup-server-4
 Steps 1 and 2 of #1107: the discovery collector and its observation (#1105), and from a validated deployment input
 to a host-specific installer ISO, offline. It covers the reusable package `tools/doku_proxmox_bootstrap/` (incubated here
 until it gets a repository of its own; no site value inside it), the site's settings
-`services/proxmox-install/settings.yaml` and the entry point `scripts/proxmox-install.py`.
+`services/proxmox-install/settings.yaml` and the entry point `scripts/proxmox-install.py`; and step 3's two runs on a
+disposable VM, `scripts/proxmox-install-validate.py` (the live-stick discovery route and the installation itself).
 Not here yet: the resolve, secrets and reconcile stages and the input stage's derivation from NetBox (doku-netbox-sdk
-#1137, doku-secrets-sdk #1136), a prepared probe stick, the target-side gate and the disposable-VM validation (#1107 step 3), the pve-rack profile and
-its operator guide (#1108). Nothing in this tooling wipes or installs a physical machine: that needs the operator's
+#1137, doku-secrets-sdk #1136), a prepared probe stick, the target-side gate, the pve-rack profile and its operator guide
+(#1108). Nothing in this tooling wipes or installs a physical machine: that needs the operator's
 confirmation on a decision work package.
 
 ## Stages
@@ -224,6 +225,49 @@ What neither covers yet: a disk added or swapped **after** the observation. The 
 pinned identity, so another disk is not selected, but a second disk with the same identity would be. The target-side
 gate of #1107 step 3 re-checks the observation on the machine before the installer runs.
 
+## The installation, proven on a VM
+
+`make proxmox-install-validate-install PROXMOX_VALIDATION_APPROVED=yes DISPOSABLE_OWNER=<who>` (optionally
+`PROXMOX_ISO_DOWNLOAD=yes`, `DISPOSABLE_KEEP_ON_FAILURE=yes`; `scripts/proxmox-install-validate.py install`; #1107
+step 3, comment 4727, decisions in comment 4779) takes an `installer` slot of the [disposable workflow](disposable-vm.md)
+(UEFI, 2 cores, 4 GiB, the Debian disk, an empty 32 GB target on scsi1, a 4 GB disk on scsi2) through the whole route,
+in about an hour, with docker or podman for the assistant:
+
+1. From the VM's Debian system: scsi2 gets ext4 with one file; the package's collector observes the VM as it would a
+   machine; the VM powers off. Through the host, with the VM stopped: the SHA-256 of the target's first 64 MiB and of
+   the whole scsi2.
+2. The deployment input from that observation (`validation.vm_input`: the target scsi1 by its identity, every other
+   disk excluded, the slot's address, the controller's public key, the domain `validation.invalid`), then
+   `check-input`, `plan` and `iso` as an operator runs them; the run authorizes its own plan's digest (its target is a
+   disposable VM; the operator's approval is the Make target's). The root password is generated in the process and
+   handed to the stages' environment only: it is never stored or printed, and the run checks it is in no file it keeps
+   and not in the answer.
+3. Two negative installers from the validated answer (`validation.negative_answer`, marked as such on its first line,
+   with a plan whose digest no operator could authorize; built by the package's `iso.build`, which the `iso` stage would
+   refuse): a disk serial no disk has, another card's MAC. Each is booted; the VM must stay on its error for 15 minutes,
+   and the target and scsi2 must be unchanged afterwards. A picture of its screen is kept as evidence.
+4. The installer: the VM must power off within 30 minutes, the target must be written and scsi2 left alone. The
+   negative runs' 15 minutes prove something only if the installation took less, which is checked.
+5. The installed system's first boot: the host key it shows on the network (`ssh-keyscan`), then the ACPI power button.
+   Debian again from scsi0: it must boot as itself, and it reads the installed system with that system off
+   (`validation.READ_INSTALLED`: its host keys, the first-boot report, the login screen's file). Only if the two
+   channels show the same Ed25519 key is it pinned, in the run's own `known_hosts`.
+6. The second boot, as root over SSH with that key: the pinned release, the hostname and address of the input, the
+   first-boot report with the pinned key's fingerprint (and its `done` mark the same as after the first boot: it ran
+   once), standalone, root login by key only, no plain password and no private key but those an installation generates
+   (each scan must prove it ran). Then the power-off, and scsi2 checked once more.
+
+The generated installers go on `pve-lab`'s own `local` storage only (`doku-validation-<vmid>-<case>.iso`, never shared
+storage), through fixed host scripts that refuse any other VM, name or storage, check the upload's size and SHA-256 and
+boot, stop or power down only this lease's VM. At every end they leave `local` and the work directory, with the answers
+(they hold the password's hash). A slot that holds another lease by then is not touched: the result says what is left,
+with the command. `DISPOSABLE_KEEP_ON_FAILURE=yes` keeps the VM, never the installers. Result in
+`.local/proxmox-install/validation/install-<time>/`: `result.json` (each check and the ten assumptions of the step 1
+review, each proven, failed or "not provable on a VM"), `report.md` (for the work package), the observation, input, plan
+and manifests, what the installed system printed, and the negative runs' screens. Not provable on a VM: the installation
+stick as a candidate disk (the ISO is a CD-ROM there), a target with existing signatures, and the login screen itself
+(its file is read).
+
 ## Profiles
 
 `single-ext4` (LVM on ext4) and `single-zfs` (ZFS without redundancy), one disk each, minimum 32 GB, powering off when
@@ -261,4 +305,5 @@ synthetic `/sys`, `/proc` and udev tree with fake tools, the observation's refus
 the generator accepts, the input's refusals, the answer
 file's exact structure, the digest's sensitivity, the iso stage on a fake container engine) and the site's
 (`tests/proxmox-install.py`: settings and pins, the seam, the recipe shared with the PBS installer, the wrapper, the Make
-targets).
+targets; `tests/proxmox-install-validate.py`: both VM runs against fakes of the workflow, the host, the VM and, for the
+installation run, the package's own stages on its fake engine; the host scripts against fake `qm`, `pvesm` and `pvesh`).

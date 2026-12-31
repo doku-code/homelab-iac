@@ -2839,8 +2839,8 @@ pbs-config-backup:
 # Proxmox VE automated installation (#1107)
 # ─────────────────────────────────────────────
 
-.PHONY: proxmox-install-live-discovery proxmox-install-check proxmox-install-observe proxmox-install-check-observation proxmox-install-check-input \
-	proxmox-install-plan proxmox-install-iso
+.PHONY: proxmox-install-live-discovery proxmox-install-validate-install proxmox-install-check proxmox-install-observe \
+	proxmox-install-check-observation proxmox-install-check-input proxmox-install-plan proxmox-install-iso
 
 # Proxmox VE automated installation (#1107; docs/guides/proxmox-ve-automated-installation.md). Offline: the package
 # tools/doku_proxmox_bootstrap and the site's settings, wrapper and targets.
@@ -2895,6 +2895,18 @@ proxmox-install-live-discovery:
 	@[[ "$$DISPOSABLE_OWNER" =~ $(DISPOSABLE_OWNER_RE) ]] || { echo "Set DISPOSABLE_OWNER to who the run is for (letters, digits, . _ @ -, at most 64)" >&2; exit 1; }
 	@$(COLLECTIONS_STEP) # the verified doku.infra release, reinstalled from its checked file
 	$(DOKU_SECRETS) run /pve-management /netbox -- $(VENV)/bin/python scripts/proxmox-install-validate.py live-discovery --owner "$$DISPOSABLE_OWNER" --extra-parameters "$$PROXMOX_EXTRA_PARAMETERS"$(if $(filter yes,$(DISPOSABLE_KEEP_ON_FAILURE)), --keep-on-failure)
+
+# #1107 step 3, the installation proven on a disposable VM (comment 4727, decisions in 4779;
+# scripts/proxmox-install-validate.py install): an installer slot of pve-lab, its real observation, the generator's
+# stages (a throw-away root password in the process only), two negative installers that must write nothing, then the
+# installation, its first boot, the installed system read with it off and checked over SSH with its pinned key. The
+# generated installers go on pve-lab's `local` only and are removed at every end. Needs docker or podman (the assistant)
+# and the official ISO in .local/proxmox-install/iso/ (PROXMOX_ISO_DOWNLOAD=yes fetches it). About an hour.
+proxmox-install-validate-install:
+	@test "$(PROXMOX_VALIDATION_APPROVED)" = yes || (echo "An installation run on a disposable VM of pve-lab needs PROXMOX_VALIDATION_APPROVED=yes" >&2; exit 1)
+	@[[ "$$DISPOSABLE_OWNER" =~ $(DISPOSABLE_OWNER_RE) ]] || { echo "Set DISPOSABLE_OWNER to who the run is for (letters, digits, . _ @ -, at most 64)" >&2; exit 1; }
+	@$(COLLECTIONS_STEP) # the verified doku.infra release, reinstalled from its checked file
+	$(DOKU_SECRETS) run /pve-management /netbox -- $(VENV)/bin/python scripts/proxmox-install-validate.py install --owner "$$DISPOSABLE_OWNER"$(if $(filter yes,$(PROXMOX_ISO_DOWNLOAD)), --download)$(if $(filter yes,$(DISPOSABLE_KEEP_ON_FAILURE)), --keep-on-failure)
 
 # ─────────────────────────────────────────────
 # Media services (TASK-036): one container per service, parked on pve-core (#1101), outside k3s (operator's choice): Jellyfin,
