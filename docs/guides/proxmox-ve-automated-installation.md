@@ -15,7 +15,7 @@ dateCreated: '2026-12-30T00:00:00.000Z'
 
 # Proxmox VE automated installation
 
-> **ID:** GUIDE-proxmox-ve-automated-installation · **Type:** guide · **Status:** current · **Updated:** 2026-12-31 · **Source:** Homelab/homelab-iac · commit [17ab1a6d11ba](https://git.doku-lab.net/Homelab/homelab-iac/src/commit/17ab1a6d11ba16676415276242e6eba8d65e9aa2/docs/guides/proxmox-ve-automated-installation.md) · `docs/guides/proxmox-ve-automated-installation.md` · [on main](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/docs/guides/proxmox-ve-automated-installation.md)
+> **ID:** GUIDE-proxmox-ve-automated-installation · **Type:** guide · **Status:** current · **Updated:** 2026-12-31 · **Source:** Homelab/homelab-iac · commit [acc1c4e6f353](https://git.doku-lab.net/Homelab/homelab-iac/src/commit/acc1c4e6f353cb616314603b11c5021e9cc094d1/docs/guides/proxmox-ve-automated-installation.md) · `docs/guides/proxmox-ve-automated-installation.md` · [on main](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/docs/guides/proxmox-ve-automated-installation.md)
 >
 > **Related:** [Proxmox VE 9.3: automated installation (pins and the behaviour the generator relies on)](/docs/reference/external/proxmox-ve-9-3-automated-installation) · [Proxmox Backup Server 4.2: unattended installation, proxmox-backup-manager and the cluster side](/docs/reference/external/proxmox-backup-server-4-2-unattended-installation-proxmox-ba)
 
@@ -25,9 +25,11 @@ until it gets a repository of its own; no site value inside it), the site's sett
 `services/proxmox-install/settings.yaml` and the entry point `scripts/proxmox-install.py`; and step 3's two runs on a
 disposable VM, `scripts/proxmox-install-validate.py` (the live-stick discovery route and the installation itself).
 Not here yet: the resolve, secrets and reconcile stages and the input stage's derivation from NetBox (doku-netbox-sdk
-#1137, doku-secrets-sdk #1136), a prepared probe stick, the target-side gate, the pve-rack profile and its operator guide
-(#1108). Nothing in this tooling wipes or installs a physical machine: that needs the operator's
-confirmation on a decision work package.
+#1137, doku-secrets-sdk #1136), a prepared probe stick, the target-side gate, and the profile and operator guide for
+the first physical candidate (#1108): `pve-infra`, which keeps its name, its NetBox device and its 16 GiB and gets a
+fresh installation as a standalone host while its cluster membership is open (#1189); its device directory is
+`.local/proxmox-install/pve-infra/` (#1148). Nothing in this tooling wipes or installs a physical machine: that needs
+the operator's confirmation on a decision work package.
 
 ## Stages
 

@@ -15,7 +15,7 @@ dateCreated: '2026-12-06T00:00:00.000Z'
 
 # Proxmox hosts
 
-> **ID:** GUIDE-proxmox-hosts · **Type:** guide · **Status:** current · **Updated:** 2026-12-30 · **Source:** Homelab/homelab-iac · commit [bcb40245da54](https://git.doku-lab.net/Homelab/homelab-iac/src/commit/bcb40245da5418cf740b5803b98a58680abb6267/docs/guides/proxmox-hosts.md) · `docs/guides/proxmox-hosts.md` · [on main](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/docs/guides/proxmox-hosts.md)
+> **ID:** GUIDE-proxmox-hosts · **Type:** guide · **Status:** current · **Updated:** 2026-12-30 · **Source:** Homelab/homelab-iac · commit [acc1c4e6f353](https://git.doku-lab.net/Homelab/homelab-iac/src/commit/acc1c4e6f353cb616314603b11c5021e9cc094d1/docs/guides/proxmox-hosts.md) · `docs/guides/proxmox-hosts.md` · [on main](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/docs/guides/proxmox-hosts.md)
 >
 > **Related:** [New Proxmox cluster inventory](/docs/investigations/new-proxmox-cluster-inventory) · [Current handoff and next steps](/docs/handoff) · [bpg/proxmox 0.112.0: NFS storage, download_file and datastores](/docs/reference/external/bpg-proxmox-0-112-shared-nfs-storage-and-download-file) · [ADR-012: External NVMe-backed Kubernetes storage, TrueNAS for backups, Ceph later](/docs/decisions/adr-012-external-nvme-storage-truenas-backups) · [Adding a service](/docs/guides/adding-a-service)
 
@@ -34,7 +34,7 @@ only, and a second NVMe for the guests; `pve-management` got a second NVMe on 20
 | `pve-core` | **`core-vms`** (lvmthin, `nodes pve-core`) | Samsung 970 EVO 1 TB, VG `vg_core_vms`, thin pool 907 GiB; since 2026-12-30 also `home-assistant-01` and the six parked media containers (#1101) | 168 GiB on the 256 GB boot disk: no guest |
 | `pve-compute` | **`lab-vms`** (lvmthin, `nodes pve-compute`) | Samsung 990 PRO 2 TB, VG `vg_lab_vms`; since 2026-12-30 also `infra-edge-01` and `ts-router-02` (#1101) | 144 GiB on the 256 GB boot disk: no guest |
 | `pve-management` | **`mgmt-vms`** (lvmthin, `nodes pve-management`) | Samsung PM981a 256 GB (added 2026-12-09), VG `vg_mgmt_vms`, thin pool 218 GiB: since 2026-12-14/15 `mgmt-vault-01`, `mgmt-secrets-01`, `k3s-server-01` (WP #594); since 2026-12-30 `infra-observability-01` too, for a while (#1101) | on the 256 GB boot disk: no guest (its three former guests moved to `pve-infra` on 2026-12-14) |
-| `pve-infra` | — | — | left the cluster on 2026-12-30 21:34Z (#1100, #1115), powered off: its ten guests moved to the nodes above first (#1101); the machine is to be reinstalled as `pve-rack` (#1104) |
+| `pve-infra` | — | — | left the cluster on 2026-12-30 21:34Z (#1100, #1115), powered off: its ten guests moved to the nodes above first (#1101); the same machine, under the same name and NetBox device, gets a fresh automated installation (#1189): a lightweight secondary infrastructure and physical rack management host, 16 GiB; whether it rejoins the cluster is open, and until that is decided it is installed as a standalone host |
 | `pve-lab` | `local-lvm` | its only disk (512 GB) | |
 
 `local` (directory) stays where cloud images and templates are downloaded on every node. Installation media are
