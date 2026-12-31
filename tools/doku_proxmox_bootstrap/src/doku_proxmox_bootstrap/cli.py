@@ -47,11 +47,29 @@ def check_settings(settings):
         for key in ("keyring_url", "repository", "suite", "component"):
             if not re.fullmatch(r"[A-Za-z0-9:/._-]+", a[key]):
                 raise Refused(f"settings.assistant.{key}: a plain URL or word")
+        if "live" in settings:
+            check_live(settings["live"])
         answer.check_profiles(settings["profiles"])
         settings["plan_validity_days"]
     except (KeyError, TypeError) as error:
         raise Refused(f"settings: missing or malformed ({error})") from None
     return settings
+
+
+def check_live(live):
+    """The live-stick discovery's image pins (settings.live, optional for the installer's own commands)."""
+    try:
+        if (not re.fullmatch(r"https://[A-Za-z0-9./_-]+/debian-live-[0-9.]+-amd64-standard\.iso", live["url"])
+                or not SHA256.fullmatch(live["sha256"])):
+            raise Refused("settings.live: an https URL of a Debian live standard image and its SHA-256")
+        for key in ("kernel", "initrd"):
+            if not re.fullmatch(r"/live/[A-Za-z0-9.+_-]+", live[key]):
+                raise Refused(f"settings.live.{key}: a file under /live of the image")
+        if not re.fullmatch(r"[A-Za-z0-9_.=${} -]+", live["parameters"]) or "boot=live" not in live["parameters"].split():
+            raise Refused("settings.live.parameters: the menu entry's kernel parameters, boot=live among them")
+    except (KeyError, TypeError) as error:
+        raise Refused(f"settings.live: missing or malformed ({error})") from None
+    return live
 
 
 def load_settings(path):

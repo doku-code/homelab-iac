@@ -94,6 +94,41 @@ on every disk; with the disk's identity in the seed, an approval for one disk ne
   `make proxmox-install-check-observation`. The collector writes nothing to the machine's disks; the redirection is the
   operator's, onto the stick. Booting the stick changes the firmware's boot order on some machines.
 
+### The live-stick route, proven on a VM
+
+Before a physical machine, `make proxmox-install-live-discovery PROXMOX_VALIDATION_APPROVED=yes DISPOSABLE_OWNER=<who>`
+(`scripts/proxmox-install-validate.py live-discovery`; #1107 step 3, comment 4769) shows on a disposable VM that this
+route leaves an old installation untouched. It takes a `live-discovery` slot of the [disposable workflow](disposable-vm.md)
+(UEFI, an 8 GB disk on scsi1, a 1 GB disk on scsi2); from its Debian system it makes scsi1 look like an old Proxmox VE
+disk (GPT, an EFI partition, the `pve` volume group with `swap`, `root` holding one file, the `data` thin pool, left
+inactive) and scsi2 a FAT stick labelled `DOKUSTICK` carrying `collector.py`. With the VM stopped it reads the
+SHA-256 of the whole old disk through the host (root SSH to `pve-lab`, as `scripts/pin-guest-hostkey.sh`), puts the
+stock Debian live image pinned in `services/proxmox-install/settings.yaml` (`live`: URL, published SHA-256, the first
+menu entry's kernel, initrd and parameters) on `media` (the host downloads and checks it), attaches it as CD-ROM and
+boots it. The image has no guest agent, so the run uses the serial console: its GRUB menu has no timeout and draws
+only on the screen, so the run opens GRUB's command line, sends its output to the EFI console (which OVMF copies to
+the serial port) and boots the stock kernel with the stock parameters less `quiet splash`, plus the serial console and
+`PROXMOX_EXTRA_PARAMETERS` (plain words, to find a parameter that keeps the disk untouched if it changes). Then it
+types the operator's lines (below), reads the live system's state before and after them (active `pve` volumes, swap in
+use, block devices mounted, the collector's tools, the kernel's command line) and reads the observation back. After
+the power-off it reads the SHA-256 again, detaches the CD-ROM and destroys the VM with the guarded `down`; the image
+leaves `media` if the run put it there. `DISPOSABLE_KEEP_ON_FAILURE=yes` keeps everything after a failure. Result in
+`.local/proxmox-install/validation/live-discovery-<time>/`: `result.json` (each check), `report.md` (for the work
+package), `console.txt` (the serial console).
+
+At the live console the operator picks the first menu entry, `Live system (amd64)`, and types, exactly as the run
+does (`doku_proxmox_bootstrap.live.OPERATOR`):
+
+```sh
+sudo mount -o uid=$(id -u),gid=$(id -g) LABEL=DOKUSTICK /mnt
+sudo python3 -I -B /mnt/collector.py > /mnt/observation.json; echo collector exit $?
+sync; sudo umount /mnt
+sudo poweroff
+```
+
+Not provable on the VM: the live medium is a CD-ROM there (the collector leaves it out by design; a stick must show
+as `usb` and removable), the stick is a SCSI disk, and a machine's firmware (its boot order, Secure Boot keys) is its own.
+
 `check-observation` prints what the operator chooses the target from (unknowns and unread signatures in capitals; every
 value from the machine cleaned of control, format and line-separator characters before it is formatted, here, in its
 refusals and in `observe`) and exits 1 when no deployment input may be made from the observation. An observation
