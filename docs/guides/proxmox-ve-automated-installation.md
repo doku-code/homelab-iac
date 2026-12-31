@@ -15,7 +15,7 @@ dateCreated: '2026-12-30T00:00:00.000Z'
 
 # Proxmox VE automated installation
 
-> **ID:** GUIDE-proxmox-ve-automated-installation · **Type:** guide · **Status:** current · **Updated:** 2026-12-31 · **Source:** Homelab/homelab-iac · commit [6514111dd71d](https://git.doku-lab.net/Homelab/homelab-iac/src/commit/6514111dd71d9af0e8023f91d76b8a23657404df/docs/guides/proxmox-ve-automated-installation.md) · `docs/guides/proxmox-ve-automated-installation.md` · [on main](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/docs/guides/proxmox-ve-automated-installation.md)
+> **ID:** GUIDE-proxmox-ve-automated-installation · **Type:** guide · **Status:** current · **Updated:** 2026-12-31 · **Source:** Homelab/homelab-iac · commit [e7ec131e06fd](https://git.doku-lab.net/Homelab/homelab-iac/src/commit/e7ec131e06fde0fd098ecceb560c5cd02ee87814/docs/guides/proxmox-ve-automated-installation.md) · `docs/guides/proxmox-ve-automated-installation.md` · [on main](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/docs/guides/proxmox-ve-automated-installation.md)
 >
 > **Related:** [Proxmox VE 9.3: automated installation (pins and the behaviour the generator relies on)](/docs/reference/external/proxmox-ve-9-3-automated-installation) · [Proxmox Backup Server 4.2: unattended installation, proxmox-backup-manager and the cluster side](/docs/reference/external/proxmox-backup-server-4-2-unattended-installation-proxmox-ba)
 
@@ -183,6 +183,10 @@ authorization; the iso stage never builds from a plan nobody authorized.
 
 The answer file is reproducible: the root password's SHA-512 crypt uses a salt derived from the asset (unique per host,
 stable across runs), so the same password on the same host gives the same file.
+
+The host's timezone is a zone of the zone table (`Area/Location`, such as `Europe/Zurich`), not every name the zoneinfo
+database knows: the assistant refuses `Etc/UTC` at the iso stage ("timezone 'Etc/UTC' is not valid", the installation
+run on pve-lab, comment 4849 on #1107). The schema checks the form only; the assistant checks the zone.
 
 ## What the installer checks, and what this tooling adds
 
