@@ -22,10 +22,16 @@ SCHEMA_ID = "doku.deployment-input/1"
 PIN_ORDER = ("ID_SERIAL", "ID_SERIAL_SHORT", "ID_WWN")
 GLOB = re.compile(r"[*?\[\]!{}]")
 INSTALLABLE = ("planned", "staged")
-# Signatures that make an excluded disk unsafe beside a new installation of that filesystem: the installer's own pool or
-# volume group would meet one already there (an existing `pve` volume group is renamed by the installer, ZFS could import
-# the old pool as rpool). Refused until the disposable-VM run (#1107 step 3) shows what really happens.
-EXCLUDED_CONFLICTS = {"zfs": {"zfs_member"}, "ext4": {"lvm2_member"}, "xfs": {"lvm2_member"}}
+# Signatures that make an excluded disk unsafe beside a new installation of that filesystem. The automated installer
+# renames what it finds with its own name, writing to that disk (Proxmox/Install.pm of pve-installer 9.2.14:
+# zfs_create_rpool calls zfs_ask_existing_zpool_rename, which renames an existing pool of the new pool's name to
+# <name>-OLD-<id>; create_lvm_volumes calls ask_existing_vg_rename_or_abort, which renames an existing volume group
+# `pve` to pve-OLD-<hex>; the automated mode sets existing_storage_auto_rename, so neither asks). Each rename belongs to
+# its own filesystem: an LVM disk beside a ZFS installation is not touched by it. The observation records signature
+# kinds, not pool or group names, so any ZFS or LVM member is refused; an md RAID member is refused beside LVM too
+# (the lead, #1236 comment 5167): a volume group `pve` assembled behind it cannot be ruled out.
+EXCLUDED_CONFLICTS = {"zfs": {"zfs_member"}, "ext4": {"lvm2_member", "linux_raid_member"},
+                      "xfs": {"lvm2_member", "linux_raid_member"}}
 
 
 def schema():
@@ -122,10 +128,12 @@ def meaning(document, profile):
                 errors.append(f"{where}: an excluded disk approves no destruction")
             conflicts = sorted({s["kind"] for s in disk["signatures"]} & EXCLUDED_CONFLICTS[profile["filesystem"]])
             if conflicts:
+                zfs = profile["filesystem"] == "zfs"
                 errors.append(f"{where}: an excluded disk holds {', '.join(conflicts)}: the installer's new "
-                              f"{'pool' if profile['filesystem'] == 'zfs' else 'volume group'} would meet an existing one "
-                              "(imported or renamed in place of the new one); detach the disk or approve its destruction "
-                              "as a target")
+                              f"{'pool' if zfs else 'volume group'} would meet an existing one, and the automated "
+                              f"installer renames an existing {'pool rpool to rpool-OLD-<id>' if zfs else 'volume group pve to pve-OLD-<hex>'}"
+                              " without asking, writing to this disk (a pool or group behind it cannot be ruled out); "
+                              "detach the disk or approve its destruction as a target")
             continue
         if disk["removable"] is None:
             errors.append(f"{where}: whether it is removable is unknown: never an installation target")
