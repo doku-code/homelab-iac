@@ -17,7 +17,7 @@ dateCreated: '2026-12-30T00:00:00.000Z'
 
 # Proxmox VE 9.3: automated installation (pins and the behaviour the generator relies on)
 
-> **ID:** REF-proxmox-ve-9-3-automated-installation · **Type:** cli-reference · **Status:** current · **Updated:** 2026-12-31 · **Source:** Homelab/homelab-iac · commit [35c71a1dab9a](https://git.doku-lab.net/Homelab/homelab-iac/src/commit/35c71a1dab9a44eff2bcd219561421ee685611d0/docs/reference/external/proxmox-ve-9-3-automated-installation.md) · `docs/reference/external/proxmox-ve-9-3-automated-installation.md` · [on main](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/docs/reference/external/proxmox-ve-9-3-automated-installation.md)
+> **ID:** REF-proxmox-ve-9-3-automated-installation · **Type:** cli-reference · **Status:** current · **Updated:** 2026-12-31 · **Source:** Homelab/homelab-iac · commit [17ab1a6d11ba](https://git.doku-lab.net/Homelab/homelab-iac/src/commit/17ab1a6d11ba16676415276242e6eba8d65e9aa2/docs/reference/external/proxmox-ve-9-3-automated-installation.md) · `docs/reference/external/proxmox-ve-9-3-automated-installation.md` · [on main](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/docs/reference/external/proxmox-ve-9-3-automated-installation.md)
 
 ## Purpose
 
@@ -63,7 +63,7 @@ step 3). The answer file's keys and the assistant's subcommands are those of the
 | Command | Purpose | Notes |
 |---------|---------|-------|
 | `proxmox-auto-install-assistant validate-answer /work/answer.toml` | syntax and semantic check of the answer file | in the pinned container, before `prepare-iso` |
-| `proxmox-auto-install-assistant prepare-iso <iso> --fetch-from iso --answer-file answer.toml --on-first-boot first-boot.sh --output out.iso` | embeds the answer file and the first-boot script | the official ISO is mounted read-only |
+| `proxmox-auto-install-assistant prepare-iso <iso> --fetch-from iso --answer-file answer.toml --on-first-boot first-boot.sh --output out.iso --tmp /work` | embeds the answer file and the first-boot script | the official ISO is mounted read-only. `--tmp <dir>`: where it stages its copy of the input ISO (`<output>.tmp`) and `auto-installer-mode.toml`, by default the input ISO's directory (9.2.14's `proxmox-auto-install-assistant/src/main.rs`, read 2026-12-31): with the input read-only and no `--tmp` it fails with "Read-only file system (os error 30)" (#1107, a real run) |
 | `proxmox-auto-install-assistant inspect-iso out.iso --show-sensitive` | prints the embedded answer, secrets included | read back and compared with the planned answer; the output is deleted at once |
 | `openssl passwd -6 -salt <salt> -stdin` | SHA-512 crypt of the root password | the password on standard input only; the salt from the asset |
 
