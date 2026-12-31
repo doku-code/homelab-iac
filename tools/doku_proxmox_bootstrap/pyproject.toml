@@ -1,0 +1,16 @@
+[project]
+name = "doku-proxmox-bootstrap"
+version = "0.1.0"
+description = "A host-specific, unattended Proxmox VE installer from a validated deployment input"
+requires-python = ">=3.11"
+dependencies = ["PyYAML>=6"]
+
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.setuptools.package-data]
+doku_proxmox_bootstrap = ["schemas/*.json", "first-boot.sh"]

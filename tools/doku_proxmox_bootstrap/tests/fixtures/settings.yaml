@@ -1,0 +1,31 @@
+# Synthetic settings of the package's tests: the shape of a site's, no real pin.
+iso:
+  product: proxmox-ve
+  release: 9.3-1
+  url: https://iso.example.test/proxmox-ve_9.3-1.iso
+  sha256: "0000000000000000000000000000000000000000000000000000000000000000"
+assistant:
+  image: registry.example.test/debian:13-slim@sha256:1111111111111111111111111111111111111111111111111111111111111111
+  keyring_url: https://keys.example.test/proxmox-archive-keyring-trixie.gpg
+  keyring_sha256: "2222222222222222222222222222222222222222222222222222222222222222"
+  repository: http://packages.example.test/debian/pve
+  suite: trixie
+  component: pve-no-subscription
+  package_version: 9.2.14
+plan_validity_days: 7
+profiles:
+  single-ext4:
+    description: one disk, LVM on ext4
+    disks: 1
+    filesystem: ext4
+    min_size_bytes: 64000000000
+    lvm: {swapsize: 4, maxvz: 0}
+    reboot_mode: power-off
+    first_boot_ordering: fully-up
+  single-zfs:
+    disks: 1
+    filesystem: zfs
+    min_size_bytes: 64000000000
+    zfs: {raid: raid0, ashift: 12, compress: lz4}
+    reboot_mode: power-off
+    first_boot_ordering: fully-up

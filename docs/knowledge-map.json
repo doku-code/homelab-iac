@@ -9838,6 +9838,51 @@
       ]
     },
     {
+      "id": "GUIDE-proxmox-ve-automated-installation",
+      "title": "Proxmox VE automated installation",
+      "summary": "From a validated deployment input to a host-specific Proxmox VE installer ISO: stages, plan digest, refusals, what the installer checks and what the tooling adds, artifact disposal.",
+      "importance": 3,
+      "lifecycle": "active",
+      "topics": [],
+      "applies_to": [],
+      "source_paths": [],
+      "last_verified": null,
+      "review_after": null,
+      "type": "guide",
+      "status": "current",
+      "path": "docs/guides/proxmox-ve-automated-installation.md",
+      "tags": [
+        "guide",
+        "proxmox",
+        "installation",
+        "bare-metal"
+      ],
+      "component": null,
+      "technology": null,
+      "priority": null,
+      "milestone": null,
+      "source": null,
+      "version": null,
+      "headings": [
+        "Proxmox VE automated installation",
+        "Stages",
+        "The plan and its digest",
+        "What the installer checks, and what this tooling adds",
+        "Profiles",
+        "Credentials",
+        "First boot",
+        "The ISO: validity and disposal",
+        "Tests"
+      ],
+      "relations": {
+        "related": [
+          "REF-proxmox-ve-9-3-automated-installation",
+          "REF-proxmox-backup-server-4-2-unattended-installation-proxmox-ba"
+        ]
+      },
+      "backrefs": []
+    },
+    {
       "id": "GUIDE-rack-display",
       "title": "Rack Display",
       "summary": "The Grafana folder Rack Display: six pages for a 2560x720 kiosk, the playlist Git owns, the kiosk's read-only service account and token, what that identity can still reach, and what no series gives",
@@ -16839,6 +16884,10 @@
         {
           "from": "GUIDE-proxmox-backup-server-on-truenas-install-configure-register",
           "field": "related"
+        },
+        {
+          "from": "GUIDE-proxmox-ve-automated-installation",
+          "field": "related"
         }
       ]
     },
@@ -16895,6 +16944,57 @@
         },
         {
           "from": "GUIDE-kiosk-vm",
+          "field": "related"
+        }
+      ]
+    },
+    {
+      "id": "REF-proxmox-ve-9-3-automated-installation",
+      "title": "Proxmox VE 9.3 automated installation",
+      "summary": "Proxmox VE 9.3-1 ISO and proxmox-auto-install-assistant 9.2.14 pins, and the installer behaviour the generator relies on (filters, refusals, first boot, inspect-iso).",
+      "importance": 3,
+      "lifecycle": "active",
+      "topics": [],
+      "applies_to": [],
+      "source_paths": [],
+      "last_verified": null,
+      "review_after": null,
+      "type": "cli-reference",
+      "status": "current",
+      "path": "docs/reference/external/proxmox-ve-9-3-automated-installation.md",
+      "tags": [
+        "reference",
+        "external",
+        "cli",
+        "proxmox",
+        "installation"
+      ],
+      "component": null,
+      "technology": "Proxmox VE",
+      "priority": null,
+      "milestone": null,
+      "source": "https://enterprise.proxmox.com/iso/SHA256SUMS ; http://download.proxmox.com/debian/pve/dists/trixie/pve-no-subscription/binary-amd64/Packages.gz ; https://pve.proxmox.com/wiki/Automated_Installation",
+      "version": "Proxmox VE 9.3-1 ISO, proxmox-auto-install-assistant 9.2.14 (pve-no-subscription, trixie)",
+      "headings": [
+        "Proxmox VE 9.3: automated installation (pins and the behaviour the generator relies on)",
+        "Purpose",
+        "Pins",
+        "Behaviour relied on",
+        "Commands",
+        "Usage example",
+        "Known limitations",
+        "Verification"
+      ],
+      "relations": {
+        "related_implementations": [
+          "tools/doku_proxmox_bootstrap",
+          "scripts/proxmox-install.py",
+          "services/proxmox-install/settings.yaml"
+        ]
+      },
+      "backrefs": [
+        {
+          "from": "GUIDE-proxmox-ve-automated-installation",
           "field": "related"
         }
       ]
@@ -27088,6 +27188,7 @@
       "REF-k3s-v1-35-8-etcd-snapshots-to-s3-flags-credentials-on-demand",
       "REF-pgbackrest-2-60-s3-repository-on-garage-encryption-and-patro",
       "REF-proxmox-backup-server-4-2-unattended-installation-proxmox-ba",
+      "REF-proxmox-ve-9-3-automated-installation",
       "REF-systemd-resolved-257-server-switching-and-routing-domains",
       "REF-zed-remote-development-and-claude-code-remote-control"
     ],
@@ -27172,6 +27273,7 @@
       "GUIDE-proxmox-backup-server-on-truenas-install-configure-register",
       "GUIDE-proxmox-hosts",
       "GUIDE-proxmox-installation-media",
+      "GUIDE-proxmox-ve-automated-installation",
       "GUIDE-rack-display",
       "GUIDE-rack-display-kiosk",
       "GUIDE-security-dashboards",
@@ -27558,6 +27660,9 @@
       "TASK-010",
       "TASK-093"
     ],
+    "bare-metal": [
+      "GUIDE-proxmox-ve-automated-installation"
+    ],
     "baseline": [
       "INV-performance-audit-baseline-and-cilium-adoption-plan-2026-12"
     ],
@@ -27634,6 +27739,7 @@
       "REF-k3s-v1-35-8-etcd-snapshots-to-s3-flags-credentials-on-demand",
       "REF-pgbackrest-2-60-s3-repository-on-garage-encryption-and-patro",
       "REF-proxmox-backup-server-4-2-unattended-installation-proxmox-ba",
+      "REF-proxmox-ve-9-3-automated-installation",
       "REF-systemd-resolved-257-server-switching-and-routing-domains",
       "REF-zed-remote-development-and-claude-code-remote-control"
     ],
@@ -27827,6 +27933,7 @@
       "REF-prowlarr-indexer-proxy-and-tag-api",
       "REF-proxmox-backup-server-4-2-unattended-installation-proxmox-ba",
       "REF-proxmox-pci-usb-mapping-and-radeon-680m-passthrough",
+      "REF-proxmox-ve-9-3-automated-installation",
       "REF-proxmox-ve-9-nfs-storage-with-an-unresponsive-server",
       "REF-renovate-45-14-1-the-run-report-reporttype-file-and-what-it",
       "REF-scanopy-the-four-topology-views-as-the-reference-experience",
@@ -27954,6 +28061,7 @@
       "GUIDE-proxmox-backup-server-on-truenas-install-configure-register",
       "GUIDE-proxmox-hosts",
       "GUIDE-proxmox-installation-media",
+      "GUIDE-proxmox-ve-automated-installation",
       "GUIDE-rack-display",
       "GUIDE-rack-display-kiosk",
       "GUIDE-security-dashboards",
@@ -28039,6 +28147,10 @@
     "ingress": [
       "GUIDE-map-network",
       "TASK-022"
+    ],
+    "installation": [
+      "GUIDE-proxmox-ve-automated-installation",
+      "REF-proxmox-ve-9-3-automated-installation"
     ],
     "inventory": [
       "ADR-016",
@@ -28587,6 +28699,7 @@
       "GUIDE-proxmox-backup-server-on-truenas-install-configure-register",
       "GUIDE-proxmox-hosts",
       "GUIDE-proxmox-installation-media",
+      "GUIDE-proxmox-ve-automated-installation",
       "INV-guest-definitions-of-the-live-roots-against-doku-tofu-module",
       "INV-infrastructure-capacity-workload-placement-and-agent-compute",
       "INV-new-proxmox-cluster-inventory",
@@ -28595,6 +28708,7 @@
       "M015",
       "REF-bpg-proxmox-0-112-shared-nfs-storage-and-download-file",
       "REF-proxmox-pci-usb-mapping-and-radeon-680m-passthrough",
+      "REF-proxmox-ve-9-3-automated-installation",
       "REF-proxmox-ve-9-nfs-storage-with-an-unresponsive-server",
       "TASK-002",
       "TASK-013",
@@ -28705,6 +28819,7 @@
       "REF-prowlarr-indexer-proxy-and-tag-api",
       "REF-proxmox-backup-server-4-2-unattended-installation-proxmox-ba",
       "REF-proxmox-pci-usb-mapping-and-radeon-680m-passthrough",
+      "REF-proxmox-ve-9-3-automated-installation",
       "REF-proxmox-ve-9-nfs-storage-with-an-unresponsive-server",
       "REF-renovate-45-14-1-the-run-report-reporttype-file-and-what-it",
       "REF-scanopy-the-four-topology-views-as-the-reference-experience",

@@ -1,0 +1,184 @@
+#!/usr/bin/env python3
+"""Proxmox VE automated installation (#1107), offline: the package's own tests, the site's settings and pins, the
+package's seam (no site value inside it), the recipe the PBS installer shares, the wrapper, the Make targets and the
+CI step. Synthetic data only; nothing is contacted, no container is started.
+"""
+import contextlib
+import hashlib
+import importlib.util
+import io
+import json
+import re
+import subprocess
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+
+import yaml
+
+ROOT = Path(__file__).resolve().parents[1]
+PACKAGE = ROOT / "tools/doku_proxmox_bootstrap"
+sys.path.insert(0, str(PACKAGE / "src"))
+sys.path.append(str(ROOT / "tests/fixtures"))
+import scratch  # noqa: E402
+
+scratch.install()
+
+from doku_proxmox_bootstrap import Refused, cli, iso  # noqa: E402
+
+SETTINGS = ROOT / "services/proxmox-install/settings.yaml"
+REFERENCE = ROOT / "docs/reference/external/proxmox-ve-9-3-automated-installation.md"
+# What the package must never name: this site's addresses, domain, hosts, paths or secret store layout.
+PBS_RECIPE_SHA256 = "9d854033375508763939674e162687c09e837800d35382e5860d8f957e5b43a0"
+SITE_VALUES = re.compile(r"192\.168\.|doku-lab\.net|\bpve-(core|compute|lab|management|rack|infra|k3s-0[1-3])\b"
+                         r"|/srv/|\.local/|scripts/|services/|secrets\.py|ansible/")
+
+
+def load(name, path):
+    spec = importlib.util.spec_from_file_location(name, ROOT / path)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+def recipe(target):
+    return re.search(rf"^{target}:.*?(?=^\S)", (ROOT / "Makefile").read_text() + "\nend:\n", re.M | re.S).group(0)
+
+
+def package_tests():
+    suite = unittest.defaultTestLoader.discover(str(PACKAGE / "tests"), top_level_dir=str(PACKAGE / "tests"))
+    stream = io.StringIO()
+    result = unittest.TextTestRunner(stream=stream, verbosity=1).run(suite)
+    assert result.wasSuccessful() and result.testsRun >= 20, stream.getvalue()
+    assert not result.skipped, f"skipped: {result.skipped}: the real openssl case runs here"
+    return result.testsRun
+
+
+def settings():
+    """The site's settings pass the package's check, pin what the reference recorded, and declare one-disk profiles."""
+    values = cli.load_settings(SETTINGS)
+    reference = REFERENCE.read_text()
+    assert f"{values['iso']['sha256']}  proxmox-ve_{values['iso']['release']}.iso" in reference, \
+        "the ISO pin is the line of SHA256SUMS the reference records"
+    assert f"proxmox-auto-install-assistant` {values['assistant']['package_version']}" in reference
+    pbs = yaml.safe_load((ROOT / "services/pbs/pbs.yaml").read_text())["assistant"]
+    for key in ("image", "keyring_url", "keyring_sha256", "suite", "package_version"):
+        assert values["assistant"][key] == pbs[key], f"assistant.{key}: one pin for both installers"
+    assert values["assistant"]["repository"] == "http://download.proxmox.com/debian/pve"
+    assert all(p["disks"] == 1 and p["reboot_mode"] == "power-off" for p in values["profiles"].values())
+    text = SETTINGS.read_text()
+    assert not re.search(r"192\.168\.|[0-9a-f]{2}(:[0-9a-f]{2}){5}|SERIAL", text, re.I), "no host value in the settings"
+    return values
+
+
+def seam():
+    """The package imports no site code and names no site value; its fixtures are synthetic."""
+    files = [p for p in PACKAGE.rglob("*") if p.is_file() and "__pycache__" not in p.parts]
+    assert files, PACKAGE
+    for path in files:
+        text = path.read_text()
+        found = SITE_VALUES.search(text)
+        assert not found, f"{path.relative_to(ROOT)}: names a site value ({found.group(0)!r})"
+        if path.suffix == ".py":
+            imports = re.findall(r"^\s*(?:from|import)\s+([\w.]+)", text, re.M)
+            site = [i for i in imports if i.split(".")[0] in ("scripts", "tests", "doku_netbox", "doku_secrets")]
+            assert not site, f"{path.relative_to(ROOT)}: imports {site}: contracts, not imports"
+    fixture = json.loads((PACKAGE / "tests/fixtures/deployment-input.json").read_text())
+    assert all(i["mac"].startswith("02:") for i in fixture["network"]["interfaces"]), "locally administered MACs"
+    assert fixture["network"]["address"].startswith("192.0.2."), "the documentation range"
+    assert all(v.startswith(("SYN", "eui.0000")) for d in fixture["disks"] for v in d["udev"].values())
+
+
+def pbs_shares_the_recipe():
+    """scripts/pbs-iso.py builds its container script with the package's (one recipe, not a fork)."""
+    pbs = load("pbs_iso", "scripts/pbs-iso.py")
+    values = yaml.safe_load((ROOT / "services/pbs/pbs.yaml").read_text())
+    name = "proxmox-backup-server_4.2-1.iso"
+    assert pbs.container_script(values, name) == iso.assistant_script(values["assistant"], f"/work/{name}", pbs.OUTPUT)
+    # The PBS recipe as main's scripts/pbs-iso.py made it before it was shared (6e416d52e8), on fixed synthetic pins: a
+    # change to the shared recipe that alters what the PBS installer runs fails here.
+    synthetic = {"assistant": {"image": "docker.io/library/debian:13-slim@sha256:" + "1" * 64,
+                               "keyring_url": "https://keys.example.test/k.gpg", "keyring_sha256": "2" * 64,
+                               "repository": "http://repo.example.test/debian/pbs", "suite": "trixie",
+                               "component": "pbs-no-subscription", "package_version": "9.9.9"}}
+    recipe_text = pbs.container_script(synthetic, "proxmox-backup-server_9.9-1.iso")
+    assert hashlib.sha256(recipe_text.encode()).hexdigest() == PBS_RECIPE_SHA256, "the PBS installer's recipe changed"
+    source = (ROOT / "scripts/pbs-iso.py").read_text()
+    assert "apt-get install" not in source and "assistant_script(" in source, "no second copy of the recipe"
+    assert "inspect-iso" not in pbs.container_script(values, name), "the PBS recipe is unchanged: no read-back step"
+
+
+def wrapper():
+    """The wrapper's paths: the device's private directory, the shared ISO cache; a bad name and a missing ISO refused."""
+    wrap = load("proxmox_install", "scripts/proxmox-install.py")
+    work = Path(tempfile.mkdtemp(prefix="pi."))
+    wrap.WORK = work
+    (work / "syn-pve-01").mkdir()
+    fixture = PACKAGE / "tests/fixtures/deployment-input.json"
+    (work / "syn-pve-01/deployment-input.json").write_text(fixture.read_text())
+    out = io.StringIO()
+    with contextlib.redirect_stdout(out):
+        assert wrap.main(["check-input", "syn-pve-01"]) == 0
+    assert "a valid doku.deployment-input/1 for syn-pve-01" in out.getvalue()
+    for argv in (["check-input", "../x"], ["check-input", "Pve_1"]):
+        with contextlib.redirect_stderr(io.StringIO()):
+            try:
+                wrap.main(argv)
+                raise AssertionError(f"accepted {argv}")
+            except SystemExit as stop:
+                assert stop.code == 2
+    try:
+        wrap.main(["iso", "syn-pve-01"])
+        raise AssertionError("accepted a missing ISO")
+    except SystemExit as stop:
+        assert "is missing: run again with --download" in str(stop.code)
+    assert wrap.WORK == work and not (work / "iso").exists(), "nothing downloaded without --download"
+    # Another device's input copied into this device's directory: refused before anything runs.
+    (work / "syn-pve-09").mkdir()
+    (work / "syn-pve-09/deployment-input.json").write_text(fixture.read_text())
+    for command in ("check-input", "plan", "iso"):
+        try:
+            wrap.main([command, "syn-pve-09"])
+            raise AssertionError(f"{command} accepted another device's input")
+        except SystemExit as stop:
+            assert "is the input of 'syn-pve-01', not of 'syn-pve-09'" in str(stop.code), stop.code
+    assert subprocess.run(["git", "check-ignore", "-q", ".local/proxmox-install/x/answer.toml"], cwd=ROOT).returncode == 0
+
+
+def make_and_ci():
+    check = recipe("proxmox-install-check")
+    assert "tests/proxmox-install.py" in check
+    for stage in ("plan", "iso"):
+        body = recipe(f"proxmox-install-{stage}")
+        assert f"scripts/proxmox-install.py {stage}" in body and "PROXMOX_DEVICE" in body, body
+        assert "secrets.py" not in body, "the caller injects the password (scripts/secrets.py run <path> -- make …)"
+    assert "--download" in recipe("proxmox-install-iso") or "PROXMOX_ISO_DOWNLOAD" in recipe("proxmox-install-iso")
+    assert '--authorized-digest "$(PROXMOX_PLAN_DIGEST)"' in recipe("proxmox-install-iso")
+    assert 'test -n "$(PROXMOX_PLAN_DIGEST)"' in recipe("proxmox-install-iso"), "no ISO without the authorized digest"
+    workflow = (ROOT / ".forgejo/workflows/validate.yml").read_text()
+    assert "make proxmox-install-check" in workflow
+    guide = (ROOT / "docs/guides/proxmox-ve-automated-installation.md").read_text()
+    for words in ("What the installer checks", "what this tooling adds", "disposal", "#1107 step 3"):
+        assert words in guide, words
+
+
+def main():
+    count = package_tests()
+    settings()
+    seam()
+    pbs_shares_the_recipe()
+    wrapper()
+    make_and_ci()
+    try:
+        cli.check_settings({"iso": {}})
+        raise AssertionError("accepted empty settings")
+    except Refused:
+        pass
+    print(f"PASS: Proxmox VE installer generator (#1107 step 1): the package's {count} tests, the site's pins and "
+          "profiles, the seam (no site value in the package), one assistant recipe with PBS, the wrapper's paths and "
+          "refusals, the Make targets and the CI step")
+
+
+if __name__ == "__main__":
+    main()

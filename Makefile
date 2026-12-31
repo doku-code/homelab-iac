@@ -2836,6 +2836,38 @@ pbs-config-backup:
 	  for old in .local/pbs/config-*.tar.gz; do [ "$$old" = "$$out" ] || rm -f "$$old"; done)
 
 # ─────────────────────────────────────────────
+# Proxmox VE automated installation (#1107)
+# ─────────────────────────────────────────────
+
+.PHONY: proxmox-install-check proxmox-install-check-input proxmox-install-plan proxmox-install-iso
+
+# Proxmox VE automated installation (#1107; docs/guides/proxmox-ve-automated-installation.md). Offline: the package
+# tools/doku_proxmox_bootstrap and the site's settings, wrapper and targets.
+proxmox-install-check:
+	$(VENV)/bin/python tests/proxmox-install.py
+
+# The device's deployment input (.local/proxmox-install/<device>/deployment-input.json) checked; reads no secret.
+proxmox-install-check-input:
+	@test -n "$(PROXMOX_DEVICE)" || { echo "Set PROXMOX_DEVICE=<the NetBox device name>" >&2; exit 1; }
+	$(VENV)/bin/python scripts/proxmox-install.py check-input "$(PROXMOX_DEVICE)"
+
+# The installation plan and its digest (plan.txt, plan.json); writes only the device's directory. The root password
+# comes from the input's Phase reference:
+#   scripts/secrets.py run <the input's secret path> -- make proxmox-install-plan PROXMOX_DEVICE=<device>
+proxmox-install-plan:
+	@test -n "$(PROXMOX_DEVICE)" || { echo "Set PROXMOX_DEVICE=<the NetBox device name>" >&2; exit 1; }
+	$(VENV)/bin/python scripts/proxmox-install.py plan "$(PROXMOX_DEVICE)"
+
+# The installer ISO for the authorized plan (PROXMOX_PLAN_DIGEST: the digest the operator authorized on the decision
+# work package; refused unless it is the digest of the saved plan and of the plan the inputs give now) and its sanitized
+# manifest; the assistant runs in its pinned container. PROXMOX_ISO_DOWNLOAD=yes fetches the official ISO when missing.
+#   scripts/secrets.py run <the input's secret path> -- make proxmox-install-iso PROXMOX_DEVICE=<device> PROXMOX_PLAN_DIGEST=<digest>
+proxmox-install-iso:
+	@test -n "$(PROXMOX_DEVICE)" || { echo "Set PROXMOX_DEVICE=<the NetBox device name>" >&2; exit 1; }
+	@test -n "$(PROXMOX_PLAN_DIGEST)" || { echo "Set PROXMOX_PLAN_DIGEST=<the plan digest the operator authorized>" >&2; exit 1; }
+	$(VENV)/bin/python scripts/proxmox-install.py iso "$(PROXMOX_DEVICE)" --authorized-digest "$(PROXMOX_PLAN_DIGEST)" $(if $(filter yes,$(PROXMOX_ISO_DOWNLOAD)),--download)
+
+# ─────────────────────────────────────────────
 # Media services (TASK-036): one container per service, parked on pve-core (#1101), outside k3s (operator's choice): Jellyfin,
 # Seerr, Radarr, Sonarr and Prowlarr; qBittorrent is the NAS's own. Databases on the shared PostgreSQL where the
 # application supports it; Jellyfin reads the NAS's library, Radarr and Sonarr file

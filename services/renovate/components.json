@@ -1553,6 +1553,20 @@
   },
   {
    "app": null,
+   "class": "missing coverage",
+   "component": "Proxmox VE installer assistant (Debian container that prepares the ISO)",
+   "constraint": false,
+   "deps": [],
+   "desired": "13-slim",
+   "files": [
+    "services/proxmox-install/settings.yaml"
+   ],
+   "id": "proxmox-ve-installer-assistant-debian-container-that-prepare",
+   "image": null,
+   "risk": "ordinary"
+  },
+  {
+   "app": null,
    "class": "not supported by Renovate",
    "component": "Proxmox Backup Server VM",
    "constraint": false,

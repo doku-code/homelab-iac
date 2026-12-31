@@ -17,7 +17,6 @@ Nothing is sent anywhere: copying the ISO to the NAS is the next, separate step 
 the password's hash and the public key: it is replaced by the official ISO on the NAS once the installation is done.
 """
 import argparse
-import hashlib
 import os
 import shutil
 import subprocess
@@ -29,6 +28,9 @@ import jinja2
 import yaml
 
 ROOT = Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(ROOT / "tools/doku_proxmox_bootstrap/src"))
+# One recipe for the assistant's container and one checksum helper with the Proxmox VE installer (#1107).
+from doku_proxmox_bootstrap.iso import assistant_script, sha256_file as sha256  # noqa: E402
 SETTINGS = ROOT / "services/pbs/pbs.yaml"
 VM = ROOT / "services/truenas/vms/pbs.yaml"
 # What udev keeps of a virtio disk's serial as ID_SERIAL (scripts/truenas-vms.py SERIAL_PATTERN).
@@ -64,14 +66,6 @@ def system_serial(vm=None):
     return serial
 
 
-def sha256(path):
-    digest = hashlib.sha256()
-    with open(path, "rb") as handle:
-        for block in iter(lambda: handle.read(1 << 20), b""):
-            digest.update(block)
-    return digest.hexdigest()
-
-
 def render_answer(values, password_hash, public_key, vm=None):
     """The answer file; refuses values that would break its TOML strings or its meaning."""
     serial = system_serial(vm)
@@ -97,23 +91,9 @@ def hash_password(password):
 
 
 def container_script(values, source_name):
-    """What runs in the Debian container: the repository with its checked keyring, the pinned assistant, then the ISO."""
-    a = values["assistant"]
-    return " && ".join([
-        "set -eu",
-        "apt-get update -qq",
-        "apt-get install -y -qq --no-install-recommends ca-certificates curl xorriso >/dev/null",
-        f"curl -fsSL -o /usr/share/keyrings/proxmox-archive-keyring.gpg {a['keyring_url']}",
-        f"echo '{a['keyring_sha256']}  /usr/share/keyrings/proxmox-archive-keyring.gpg' | sha256sum -c --quiet",
-        f"printf 'Types: deb\\nURIs: {a['repository']}\\nSuites: {a['suite']}\\nComponents: {a['component']}\\n"
-        "Signed-By: /usr/share/keyrings/proxmox-archive-keyring.gpg\\n' > /etc/apt/sources.list.d/proxmox.sources",
-        "apt-get update -qq",
-        f"apt-get install -y -qq --no-install-recommends proxmox-auto-install-assistant={a['package_version']} >/dev/null",
-        "proxmox-auto-install-assistant validate-answer /work/answer.toml",
-        f"proxmox-auto-install-assistant prepare-iso /work/{source_name} --fetch-from iso --answer-file /work/answer.toml "
-        f"--on-first-boot /work/first-boot.sh --output /work/{OUTPUT}",
-        f'chown "$HOST_IDS" /work/{OUTPUT}',
-    ])
+    """What runs in the Debian container: the repository with its checked keyring, the pinned assistant, then the ISO
+    (the recipe tools/doku_proxmox_bootstrap shares; the official ISO is in .local/pbs/, mounted as /work)."""
+    return assistant_script(values["assistant"], f"/work/{source_name}", OUTPUT)
 
 
 def main(argv=None):
