@@ -593,12 +593,15 @@ jobs:
       - name: Test the SDK release check and the workstation upload offline
         run: .venv/bin/python tests/sdk-release.py
 
-      # make setup-controller installed them from the Forgejo index with --require-hashes; anonymous read, no token.
+      # make setup-controller installed them with --require-hashes, from the Forgejo index or a release file of the forge
+      # (`name @ <url>/v<version>/<wheel>`); anonymous read, no token.
       - name: Check the hash-pinned DokuLab packages
         run: |
           set -euo pipefail
           .venv/bin/python tests/doku-packages.py
-          pins="$(sed -n 's/^\([a-z0-9-]*\)==\([0-9.]*\).*/\1 \2/p' requirements-doku.txt)"
+          pins="$(sed -n -e 's/^\([a-z0-9-]*\)==\([0-9.]*\).*/\1 \2/p' \
+            -e 's/^\([a-z0-9-]*\) @ .*\/releases\/download\/v\([0-9.]*\)\/.*/\1 \2/p' requirements-doku.txt)"
+          test "$(wc -l <<< "$pins")" = "$(grep -cE '^[a-z0-9-]+ *(==| @ )' requirements-doku.txt)"
           test -n "$pins"
           while read -r name pinned; do
             installed="$(.venv/bin/python -c 'import importlib.metadata as m, sys; print(m.version(sys.argv[1]))' "$name")"

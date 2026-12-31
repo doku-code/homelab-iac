@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """TASK-109: Windmill's NetBox scripts (windmill/f/netbox) on doku-netbox, offline.
 
-Each script installs the hash-pinned doku-netbox from the DokuLab index (never pypi.org) and reads NetBox through its
+Each script installs the hash-pinned doku-netbox from its release file on DokuLab's forge (never pypi.org) and reads NetBox through its
 client; next_free calls the library's `next_free`. Here the pip call is captured instead of run (the library comes
 from the repository environment, installed from requirements-doku.txt), NetBox is a small HTTP server on loopback
 that pages its answers and checks the token, and `wmill` is a stub. No NetBox, Windmill or credential is needed.
@@ -195,14 +195,15 @@ def run(name, data=DATA, registry_down=False, **kwargs):
 
 
 def pinned_requirement():
-    """The index line and the doku-netbox entry of requirements-doku.txt."""
+    """The doku-netbox entry of requirements-doku.txt, after the index line when it is a registry pin (`==`); a release
+    file (`doku-netbox @ <url>`) needs no index."""
     lines = (ROOT / "requirements-doku.txt").read_text().splitlines()
     (index,) = [line for line in lines if line.startswith("--index-url ")]
-    start = next(i for i, line in enumerate(lines) if line.startswith("doku-netbox=="))
+    start = next(i for i, line in enumerate(lines) if line.startswith(("doku-netbox==", "doku-netbox @ ")))
     entry = [lines[start]]
     while entry[-1].endswith("\\"):
         entry.append(lines[start + len(entry)])
-    return "\n".join([index, *entry]) + "\n"
+    return "\n".join([index, *entry] if lines[start].startswith("doku-netbox==") else entry) + "\n"
 
 
 def pins():
@@ -325,14 +326,14 @@ def inventory_summary():
 
 
 def registry_down():
-    """Without the package registry the scripts stop before NetBox with a message naming it, not a traceback."""
+    """Without the forge's release download the scripts stop before NetBox with a message naming it, not a traceback."""
     for name in SCRIPTS:
         error, pip, requests = run(name, registry_down=True)
-        assert isinstance(error, RuntimeError) and "package registry (https://git.doku-lab.net/api/packages/" in str(error), error
+        assert isinstance(error, RuntimeError) and "release on DokuLab's forge (https://git.doku-lab.net/doku-automation/doku-netbox-sdk/releases)" in str(error), error
         assert error.__cause__ is None and error.__suppress_context__, "no chained traceback"
         assert len(pip) == 1 and requests == [], f"{name}: NetBox is not read without the library"
-        assert "git.doku-lab.net" in (FOLDER / f"{name}.py").read_text().split('"""')[1], f"{name}: the docstring names the registry"
-    assert "ADR-005" in (ROOT / "windmill/README.md").read_text() and "registry" in (ROOT / "windmill/README.md").read_text()
+        assert "git.doku-lab.net" in (FOLDER / f"{name}.py").read_text().split('"""')[1], f"{name}: the docstring names the forge"
+    assert "ADR-005" in (ROOT / "windmill/README.md").read_text() and "release download" in (ROOT / "windmill/README.md").read_text()
 
 
 def main():

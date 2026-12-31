@@ -707,6 +707,394 @@
    ]
   }
  },
+ "discover/full": {
+  "completeness": {
+   "after": {
+    "complete": false,
+    "guests_listed": 2,
+    "guests_not_observed": [],
+    "guests_observed": 2,
+    "listing": true,
+    "nodes_answered": [
+     "pve-core"
+    ],
+    "nodes_not_answered": [
+     "gone"
+    ]
+   },
+   "before": null
+  },
+  "guests": {
+   "after": [
+    {
+     "disk_mb": 8192,
+     "disks": [
+      {
+       "name": "rootfs",
+       "size_mb": 8192,
+       "storage": "local-lvm"
+      }
+     ],
+     "memory_mb": 1024,
+     "missing": [],
+     "name": "caddy",
+     "nics": [
+      {
+       "bridge": "vmbr0",
+       "ip": "192.168.0.24/24",
+       "mac": "BC:24:11:C4:3D:9D",
+       "name": "net0"
+      }
+     ],
+     "node": "pve-core",
+     "observed": true,
+     "onboot": false,
+     "ostype": "debian",
+     "status": "stopped",
+     "type": "lxc",
+     "vcpus": 1,
+     "vmid": 204
+    },
+    {
+     "disk_mb": 65536,
+     "disks": [
+      {
+       "name": "scsi0",
+       "size_mb": 65536,
+       "storage": "local-lvm"
+      },
+      {
+       "name": "scsi1",
+       "size_mb": 512,
+       "storage": "local-lvm"
+      }
+     ],
+     "memory_mb": 8192,
+     "missing": [],
+     "name": "k3s-server-02",
+     "nics": [
+      {
+       "bridge": "vmbr0",
+       "ip": "192.168.0.41/24",
+       "mac": "BC:24:11:AA:BB:CC",
+       "name": "net0"
+      }
+     ],
+     "node": "pve-core",
+     "observed": true,
+     "onboot": true,
+     "ostype": "l26",
+     "status": "running",
+     "type": "qemu",
+     "vcpus": 4,
+     "vmid": 311
+    }
+   ],
+   "before": [
+    {
+     "disk_mb": 8192,
+     "disks": [
+      {
+       "name": "rootfs",
+       "size_mb": 8192,
+       "storage": "local-lvm"
+      }
+     ],
+     "memory_mb": 1024,
+     "name": "caddy",
+     "nics": [
+      {
+       "bridge": "vmbr0",
+       "ip": "192.168.0.24/24",
+       "mac": "BC:24:11:C4:3D:9D",
+       "name": "net0"
+      }
+     ],
+     "node": "pve-core",
+     "onboot": false,
+     "ostype": "debian",
+     "status": "stopped",
+     "type": "lxc",
+     "vcpus": 1,
+     "vmid": 204
+    },
+    {
+     "disk_mb": 65536,
+     "disks": [
+      {
+       "name": "scsi0",
+       "size_mb": 65536,
+       "storage": "local-lvm"
+      },
+      {
+       "name": "scsi1",
+       "size_mb": 512,
+       "storage": "local-lvm"
+      }
+     ],
+     "memory_mb": 8192,
+     "name": "k3s-server-02",
+     "nics": [
+      {
+       "bridge": "vmbr0",
+       "ip": "192.168.0.41/24",
+       "mac": "BC:24:11:AA:BB:CC",
+       "name": "net0"
+      }
+     ],
+     "node": "pve-core",
+     "onboot": true,
+     "ostype": "l26",
+     "status": "running",
+     "type": "qemu",
+     "vcpus": 4,
+     "vmid": 311
+    }
+   ]
+  },
+  "nodes": {
+   "after": [
+    {
+     "answered": false,
+     "interfaces": [],
+     "ip": null,
+     "missing": [],
+     "name": "gone",
+     "online": false
+    },
+    {
+     "answered": true,
+     "cores": 16,
+     "cpu_model": "cpu",
+     "interfaces": [
+      {
+       "active": true,
+       "cidr": null,
+       "name": "nic0",
+       "ports": [],
+       "type": "eth"
+      },
+      {
+       "active": true,
+       "cidr": "192.168.0.11/24",
+       "name": "vmbr0",
+       "ports": [
+        "nic0"
+       ],
+       "type": "bridge"
+      }
+     ],
+     "ip": "192.168.0.11",
+     "memory_mb": 32768,
+     "missing": [],
+     "name": "pve-core",
+     "online": true,
+     "version": "pve-manager/9"
+    }
+   ],
+   "before": [
+    {
+     "interfaces": [],
+     "ip": null,
+     "name": "gone",
+     "online": false
+    },
+    {
+     "cores": 16,
+     "cpu_model": "cpu",
+     "interfaces": [
+      {
+       "active": true,
+       "cidr": null,
+       "name": "nic0",
+       "ports": [],
+       "type": "eth"
+      },
+      {
+       "active": true,
+       "cidr": "192.168.0.11/24",
+       "name": "vmbr0",
+       "ports": [
+        "nic0"
+       ],
+       "type": "bridge"
+      }
+     ],
+     "ip": "192.168.0.11",
+     "memory_mb": 32768,
+     "name": "pve-core",
+     "online": true,
+     "version": "pve-manager/9"
+    }
+   ]
+  }
+ },
+ "discover/limited": {
+  "completeness": {
+   "after": {
+    "complete": true,
+    "guests_listed": 2,
+    "guests_not_observed": [],
+    "guests_observed": 2,
+    "listing": true,
+    "nodes_answered": [
+     "pve-core"
+    ],
+    "nodes_not_answered": []
+   },
+   "before": null
+  },
+  "guests": {
+   "after": [
+    {
+     "disk_mb": 8192,
+     "disks": [
+      {
+       "name": "rootfs",
+       "size_mb": 8192,
+       "storage": "local-lvm"
+      }
+     ],
+     "memory_mb": 1024,
+     "missing": [],
+     "name": "caddy",
+     "nics": [
+      {
+       "bridge": "vmbr0",
+       "ip": "192.168.0.24/24",
+       "mac": "BC:24:11:C4:3D:9D",
+       "name": "net0"
+      }
+     ],
+     "node": "pve-core",
+     "observed": true,
+     "onboot": false,
+     "ostype": "debian",
+     "status": "stopped",
+     "type": "lxc",
+     "vcpus": 1,
+     "vmid": 204
+    },
+    {
+     "disk_mb": 65536,
+     "disks": [
+      {
+       "name": "scsi0",
+       "size_mb": 65536,
+       "storage": "local-lvm"
+      },
+      {
+       "name": "scsi1",
+       "size_mb": 512,
+       "storage": "local-lvm"
+      }
+     ],
+     "memory_mb": 8192,
+     "missing": [],
+     "name": "k3s-server-02",
+     "nics": [
+      {
+       "bridge": "vmbr0",
+       "ip": "192.168.0.41/24",
+       "mac": "BC:24:11:AA:BB:CC",
+       "name": "net0"
+      }
+     ],
+     "node": "pve-core",
+     "observed": true,
+     "onboot": true,
+     "ostype": "l26",
+     "status": "running",
+     "type": "qemu",
+     "vcpus": 4,
+     "vmid": 311
+    }
+   ],
+   "before": [
+    {
+     "disk_mb": 8192,
+     "disks": [
+      {
+       "name": "rootfs",
+       "size_mb": 8192,
+       "storage": "local-lvm"
+      }
+     ],
+     "memory_mb": 1024,
+     "name": "caddy",
+     "nics": [
+      {
+       "bridge": "vmbr0",
+       "ip": "192.168.0.24/24",
+       "mac": "BC:24:11:C4:3D:9D",
+       "name": "net0"
+      }
+     ],
+     "node": "pve-core",
+     "onboot": false,
+     "ostype": "debian",
+     "status": "stopped",
+     "type": "lxc",
+     "vcpus": 1,
+     "vmid": 204
+    },
+    {
+     "disk_mb": 65536,
+     "disks": [
+      {
+       "name": "scsi0",
+       "size_mb": 65536,
+       "storage": "local-lvm"
+      },
+      {
+       "name": "scsi1",
+       "size_mb": 512,
+       "storage": "local-lvm"
+      }
+     ],
+     "memory_mb": 8192,
+     "name": "k3s-server-02",
+     "nics": [
+      {
+       "bridge": "vmbr0",
+       "ip": "192.168.0.41/24",
+       "mac": "BC:24:11:AA:BB:CC",
+       "name": "net0"
+      }
+     ],
+     "node": "pve-core",
+     "onboot": true,
+     "ostype": "l26",
+     "status": "running",
+     "type": "qemu",
+     "vcpus": 4,
+     "vmid": 311
+    }
+   ]
+  },
+  "nodes": {
+   "after": [
+    {
+     "answered": true,
+     "interfaces": [],
+     "ip": null,
+     "missing": [
+      "node details (RuntimeError)"
+     ],
+     "name": "pve-core",
+     "online": true
+    }
+   ],
+   "before": [
+    {
+     "interfaces": [],
+     "ip": null,
+     "name": "pve-core",
+     "online": true
+    }
+   ]
+  }
+ },
  "makers/apply": {
   "operations": {
    "lines in common, other order": true,

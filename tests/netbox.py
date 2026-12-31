@@ -994,11 +994,17 @@ def discovery():
             return super().get(path)
 
     limited = sync.discover("doku-lab", {}, Limited())
-    assert limited["cluster"] is None and limited["nodes"] == [{"name": "pve-core", "ip": None, "online": True, "interfaces": []}]
-    assert [g["vmid"] for g in limited["guests"]] == [311]
+    # What could not be read is recorded (doku-netbox 0.3.0 and later): the node answered, its details did not come.
+    assert limited["cluster"] is None and limited["nodes"] == [{"name": "pve-core", "ip": None, "online": True, "interfaces": [],
+                                                                "missing": ["node details (RuntimeError)"], "answered": True}]
+    assert [g["vmid"] for g in limited["guests"]] == [311] and limited["guests"][0]["observed"] is True
+    assert limited["completeness"]["complete"] is True
 
     snapshot = sync.discover("doku-lab", {}, Client())
     assert snapshot["cluster"] == "doku-lab" and [n["name"] for n in snapshot["nodes"]] == ["gone", "pve-core"]
+    # A node offline did not answer: the discovery is incomplete, and nothing missing from it is decided gone.
+    assert [n["answered"] for n in snapshot["nodes"]] == [False, True] and snapshot["completeness"]["complete"] is False
+    assert snapshot["completeness"]["nodes_not_answered"] == ["gone"]
     assert snapshot["nodes"][1]["interfaces"] == [
         {"name": "nic0", "type": "eth", "cidr": None, "active": True, "ports": []},
         {"name": "vmbr0", "type": "bridge", "cidr": "192.168.0.11/24", "active": True, "ports": ["nic0"]}], "bridges and ports, not what a guest adds"
@@ -1117,18 +1123,20 @@ def documentation():
 
 
 def package():
-    """TASK-053: discovery, the reconciliation and the allocation check are doku-netbox's, installed from the Forgejo
-    index and pinned by hash; the script keeps what the package does not do, and adds no way to delete."""
+    """TASK-053: discovery, the reconciliation and the allocation check are doku-netbox's, installed from its release file
+    on DokuLab's forge and pinned by hash (#1104); the script keeps what the package does not do, and adds no way to
+    delete."""
     import importlib.metadata
 
     import doku_netbox
     import doku_netbox.apply
     import doku_netbox.plan
     text = (ROOT / "requirements-doku.txt").read_text()
-    pins = dict(re.findall(r"^(doku-[a-z]+)==(\S+) \\\n\s+--hash=sha256:[0-9a-f]{64} \\\n\s+--hash=sha256:[0-9a-f]{64}$", text, re.M))
-    assert pins.get("doku-netbox") == "0.2.1" and importlib.metadata.version("doku-netbox") == pins["doku-netbox"]
+    (version,) = re.findall(r"^doku-netbox @ https://git\.doku-lab\.net/doku-automation/doku-netbox-sdk/releases/download/"
+                            r"v([0-9.]+)/doku_netbox-\1-py3-none-any\.whl \\\n\s+--hash=sha256:[0-9a-f]{64}$", text, re.M)
+    assert version == "0.5.0" and importlib.metadata.version("doku-netbox") == version
     options = [line.split()[0] for line in text.splitlines() if line.startswith("--")]
-    assert options == ["--index-url"] and "doku-netbox" not in (ROOT / "requirements-controller.txt").read_text(), "the Forgejo index only"
+    assert options == ["--index-url"] and "doku-netbox" not in (ROOT / "requirements-controller.txt").read_text(), "no second source"
     assert (sync.compute_plan.__module__, sync.apply_plan.__module__, sync.allocation_check.__module__, sync.NetBox.__module__, sync.discover.__code__.co_names) \
         == ("doku_netbox.plan", "doku_netbox.apply", "doku_netbox.allocation", "doku_netbox.client", ("observe",))
     source = (ROOT / "scripts/netbox-sync.py").read_text()
@@ -1517,6 +1525,12 @@ def parked_guests():
     plan = run(api, False, status="running")
     assert plan.operations == [] and [line for line in plan.review if "jellyfin" in line] == [
         "vm jellyfin: declared parked (services/parked-hosts.yaml) but running on Proxmox, recorded offline: remove its entry, or stop it"], plan.review
+    # Its node down, Proxmox's stale list still saying running: not observed, so no parked line either (#1104: the
+    # package's observation decides it, as it decides the plan).
+    down = observed("running")
+    down["doku-lab"]["nodes"] = [{"name": "pve-core", "online": False, "interfaces": []}, *[n for n in down["doku-lab"].get("nodes", []) if n["name"] != "pve-core"]]
+    plan = sync.reconcile(seed, machines, down, api, False, facts(), parked=("jellyfin",))
+    assert not any("declared parked" in line for line in plan.review) and any("not observed" in line and "381" in line for line in plan.review), plan.review
     # Its entry removed: back to active, and the package's own line for a stopped Git VM returns.
     plan = run(api, False, parked=())
     assert plan.operations == ["update  vm jellyfin: status: 'offline' -> 'active'"] and stopped_line in plan.review, (plan.operations, plan.review)

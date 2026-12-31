@@ -792,7 +792,9 @@ components:
   pin: '^doku-secrets==(?P<version>\S+)'
   dep: [doku-secrets, doku-netbox]
   class: intentionally pinned
-  reason: bumped by hand with both hashes from the Forgejo registry (TASK-051, tests/doku-packages.py)
+  reason: >-
+    bumped by hand: doku-secrets with both hashes from the Forgejo registry, doku-netbox by its release wheel's URL and
+    hash (from 0.5.0, #1104; TASK-051, tests/doku-packages.py)
 - component: twine (SDK release upload)
   runs: workstation
   file: requirements-sdk-upload.txt
