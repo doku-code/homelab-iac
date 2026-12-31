@@ -95,23 +95,34 @@ def summary(seen):
              "disks (every one goes into the deployment input, as target or excluded):"]
     for d in seen["storage"]:
         identity = next((f"{k}={d['udev'][k]}" for k in observation.FILTER_KEYS if k in d["udev"]), "NO IDENTITY")
-        signed = ", ".join(f"{s['kind']} {s['fingerprint'][:12]}" for s in d["signatures"] or []) or "none"
+        if d["signatures"] is None:
+            signed = "NOT READ (contents unknown)"
+        else:
+            signed = ", ".join(f"{s['kind']} {s['fingerprint'][:12]}" for s in d["signatures"]) or "none recognised"
+        removable = {True: ", removable", None: ", removable UNKNOWN"}.get(d["removable"], "")
         lines.append(f"  {d['name_kernel']}: {d['kind']}, {d['size_bytes'] / 1e9:.1f} GB, {identity}"
-                     f"{', removable' if d['removable'] else ''}; signatures: {signed}")
+                     f"{removable}; signatures: {signed}")
     lines.append("network cards:")
     for c in seen["network"]:
-        speed = c["link"]["speed_mbps"]
-        lines.append(f"  {c['name_kernel']}: {c['mac_permanent'] or c['mac_current']}"
-                     f"{' (wireless)' if c['wireless'] else ''}, {'carrier' if c['link']['carrier'] else 'no carrier'}"
+        speed, carrier = c["link"]["speed_mbps"], c["link"]["carrier"]
+        mac = (f"permanent MAC {c['mac_permanent']}" if c["mac_permanent"] else
+               f"current MAC {c['mac_current']} (permanent UNKNOWN)")
+        lines.append(f"  {c['name_kernel']}: {mac}{' (wireless)' if c['wireless'] else ''}, "
+                     f"{ {True: 'carrier', False: 'no carrier', None: 'carrier unknown'}[carrier]}"
                      + (f", {speed} Mb/s" if speed else ""))
     codes = sorted({a["code"] for a in seen["anomalies"]})
     lines.append(f"anomalies: {len(seen['anomalies'])}" + (f" ({', '.join(codes)})" if codes else ""))
-    return "\n".join(lines) + "\n"
+    found = observation.problems(seen)
+    lines.append("usable for planning: " + ("yes" if not found else "NO:\n  " + "\n  ".join(found)))
+    # Free text came from the machine (firmware strings, models, anomaly messages): no terminal control reaches a screen.
+    return re.sub(r"[\x00-\x08\x0b-\x1f\x7f-\x9f]", "?", "\n".join(lines)) + "\n"
 
 
 def command_check_observation(args):
+    """The summary of any well-formed observation; exit 1 (Refused) when it cannot be planned on."""
     seen = observation.check(deployment_input.load(args.observation))
     print(summary(seen), end="")
+    observation.usable(seen)
 
 
 def command_check_input(args):

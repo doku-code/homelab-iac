@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://doku-lab.invalid/schemas/doku.hardware-observation/1",
   "title": "doku.hardware-observation/1",
-  "description": "What one read-only discovery saw on one machine: identity, firmware, CPU, memory, disks with their udev identities and storage signatures (fingerprints), network cards, management devices, and what could not be read. Private (serials, MACs): never in a public repository.",
+  "description": "What one read-only discovery saw on one machine: identity, firmware, CPU, memory, disks with their udev identities and storage signatures (fingerprints), network cards, management devices, and what could not be read. Private (serials, MACs): never in a public repository. A value that could not be read is null (unknown), never false or empty.",
   "type": "object",
   "additionalProperties": false,
   "required": [
@@ -265,7 +265,10 @@
           ],
           "properties": {
             "present": {
-              "type": "boolean"
+              "type": [
+                "boolean",
+                "null"
+              ]
             },
             "version": {
               "type": [
@@ -296,7 +299,10 @@
           ]
         },
         "sockets": {
-          "type": "integer",
+          "type": [
+            "integer",
+            "null"
+          ],
           "minimum": 0
         },
         "cores": {
@@ -307,7 +313,10 @@
           "minimum": 0
         },
         "threads": {
-          "type": "integer",
+          "type": [
+            "integer",
+            "null"
+          ],
           "minimum": 0
         },
         "virtualization": {
@@ -331,7 +340,10 @@
           "minimum": 0
         },
         "modules": {
-          "type": "array",
+          "type": [
+            "array",
+            "null"
+          ],
           "items": {
             "type": "object",
             "additionalProperties": false,
@@ -359,7 +371,10 @@
                 ]
               },
               "size_bytes": {
-                "type": "integer",
+                "type": [
+                  "integer",
+                  "null"
+                ],
                 "minimum": 1
               },
               "type": {
@@ -454,7 +469,10 @@
             "type": "boolean"
           },
           "removable": {
-            "type": "boolean"
+            "type": [
+              "boolean",
+              "null"
+            ]
           },
           "udev": {
             "type": "object",
@@ -626,7 +644,10 @@
             ],
             "properties": {
               "carrier": {
-                "type": "boolean"
+                "type": [
+                  "boolean",
+                  "null"
+                ]
               },
               "state": {
                 "type": [
@@ -718,12 +739,19 @@
       ],
       "properties": {
         "ipmi": {
-          "type": "boolean"
+          "type": [
+            "boolean",
+            "null"
+          ]
         },
         "mei": {
-          "type": "boolean"
+          "type": [
+            "boolean",
+            "null"
+          ]
         }
-      }
+      },
+      "description": "true when the device was seen; null when not seen, which is unknown, not absent (no driver, no device node)"
     },
     "anomalies": {
       "type": "array",

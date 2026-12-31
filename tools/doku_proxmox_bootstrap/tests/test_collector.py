@@ -9,6 +9,7 @@ import os
 import shutil
 import sys
 import tempfile
+import time
 import unittest
 from pathlib import Path
 
@@ -23,6 +24,7 @@ SETTINGS = yaml.safe_load((HERE / "fixtures/settings.yaml").read_text())
 INPUT = json.loads((HERE / "fixtures/deployment-input.json").read_text())
 CLOCK = lambda: (2026, 12, 31, 0, 10, 0, 3, 365, 0)  # noqa: E731
 MAC = "02:00:00:00:10:01"
+WATCH = False  # the audit hook's window (test_collect_under_an_audit_hook)
 
 DMIDECODE = """# dmidecode 3.6
 Handle 0x0040, DMI type 17, 92 bytes
@@ -42,7 +44,8 @@ Memory Device
 \tLocator: DIMM 1
 """
 WIPEFS = {
-    "/dev/nvme0n1": [{"device": "nvme0n1", "offset": "0x200", "type": "gpt", "uuid": "syn-uuid-gpt", "label": None}],
+    # wipefs reports no UUID and no label for a GPT header: only the disk's identity in the seed tells two apart.
+    "/dev/nvme0n1": [{"device": "nvme0n1", "offset": "0x200", "type": "gpt", "uuid": None, "label": None}],
     "/dev/nvme0n1p1": [{"device": "nvme0n1p1", "offset": "0x438", "type": "ext4", "uuid": "syn-uuid-ext4", "label": "SYNLABEL"}],
     "/dev/sda": [],
     "/dev/sdb": [{"device": "sdb", "offset": "0x8001", "type": "iso9660", "uuid": "syn-uuid-iso", "label": "SYN_LIVE"}],
@@ -97,6 +100,10 @@ def synthetic_machine(root):
         elif model:
             write(base, "device/model", model + "  \n")
     write(root, "sys/block/nvme0n1/nvme0n1p1/partition", "1\n")
+    write(root, "sys/block/nvme0n1/nvme0n1p1/size", "1000000\n")
+    # The device nodes, read only where wipefs found nothing (sda): small stand-ins.
+    for name in ("nvme0n1", "nvme0n1p1", "sda", "sdb"):
+        write(root, f"dev/{name}", "synthetic device\n")
     udev = {"b259:0": {"ID_SERIAL": "SYN_NVMe_512_SYN-DISK-0001", "ID_SERIAL_SHORT": "SYN-DISK-0001",
                        "ID_WWN": "eui.0000000000000001", "ID_MODEL": "SYN NVMe 512", "ID_PATH": "pci-0000:01:00.0-nvme-1"},
             "b8:0": {"ID_SERIAL": "SYN_SATA_1000_SYN-DISK-0002", "ID_SERIAL_SHORT": "SYN-DISK-0002", "ID_BUS": "ata",
@@ -124,6 +131,20 @@ def synthetic_machine(root):
             os.symlink(device, base / "device")
         if wireless:
             (base / "wireless").mkdir()
+
+
+FIXTURE = HERE / "fixtures/hardware-observation.json"
+FIXTURE_ENV = "DOKU_WRITE_OBSERVATION_FIXTURE"
+
+
+def fixture_observation():
+    """The contract fixture: what the collector makes of the synthetic machine (doku-netbox copies it, #1137)."""
+    root = Path(tempfile.mkdtemp(prefix="doku-collector-fixture-"))
+    try:
+        synthetic_machine(root)
+        return collector.Collector(str(root), FakeTools()).collect(session="syn-session-0001", clock=CLOCK)
+    finally:
+        shutil.rmtree(root)
 
 
 class FakeTools:
@@ -186,7 +207,7 @@ class Collect(unittest.TestCase):
         self.assertEqual(sata["model"], "SYN SATA 1000")
         self.assertEqual([s["kind"] for s in nvme["signatures"]], ["gpt", "ext4"], "the partition's signature too")
         text = json.dumps(seen)
-        for raw in ("syn-uuid-gpt", "syn-uuid-ext4", "SYNLABEL", "SYN_LIVE"):
+        for raw in ("syn-uuid-ext4", "SYNLABEL", "SYN_LIVE"):
             self.assertNotIn(raw, text, "signatures leave as fingerprints only")
         cards = seen["network"]
         self.assertEqual([(c["name_kernel"], c["mac_permanent"], c["wireless"]) for c in cards],
@@ -194,6 +215,9 @@ class Collect(unittest.TestCase):
         self.assertEqual(cards[0]["udev"]["ID_NET_NAME_MAC"], "enx020000001001")
         self.assertEqual(cards[0]["pci_slot"], "0000:02:00.0")
         self.assertEqual(seen["anomalies"], [])
+        self.assertEqual(seen["management"], {"ipmi": None, "mei": None}, "not seen is unknown, not absent")
+        self.assertEqual((sata["removable"], cards[0]["link"]["carrier"]), (False, True))
+        self.assertEqual(observation.problems(seen), [])
         self.assertEqual(sorted({c[0] for c in tools.calls}), ["dmidecode", "ethtool", "wipefs"])
         self.assertTrue(all("--no-act" in c for c in tools.calls if c[0] == "wipefs"))
 
@@ -202,10 +226,11 @@ class Collect(unittest.TestCase):
         codes = {a["code"] for a in seen["anomalies"]}
         self.assertTrue({"tool-failed", "no-permanent-mac"} <= codes, codes)
         self.assertEqual({d["name_kernel"]: d["signatures_status"] for d in seen["storage"]}["sda"], "failed")
-        self.assertEqual(seen["network"][0]["mac_permanent"], None)
+        self.assertEqual(seen["network"][0]["mac_permanent"], None, "no ethtool and no addr_assign_type: unknown")
         self.assertEqual(seen["network"][0]["mac_current"], MAC)
+        observation.check(seen)  # kept and reported: only planning refuses it
         with self.assertRaises(Refused) as caught:
-            observation.check(seen)
+            observation.usable(seen)
         self.assertIn("could not be read", str(caught.exception))
 
     def test_usb_bridge_and_fingerprint_contract(self):
@@ -213,10 +238,11 @@ class Collect(unittest.TestCase):
         write(self.root, "run/udev/data/b8:0", "E:ID_SERIAL=SYN_SATA_1000_SYN-DISK-0002\nE:ID_BUS=ata\nE:ID_USB_DRIVER=uas\n")
         seen = self.collect()
         self.assertEqual({d["name_kernel"]: d["kind"] for d in seen["storage"]}["sda"], "usb")
-        # The fingerprint is a contract (approvals are matched against it across runs): SHA-256 of type, offset, UUID
-        # and label joined by NUL, the first 32 hex digits.
+        # The fingerprint is a contract (approvals are matched against it across runs): SHA-256 of type, offset, UUID,
+        # label, the disk's first filter identity and the partition number joined by NUL, the first 32 hex digits.
         nvme = next(d for d in seen["storage"] if d["name_kernel"] == "nvme0n1")
-        expected = hashlib.sha256("\0".join(["ext4", "0x438", "syn-uuid-ext4", "SYNLABEL"]).encode()).hexdigest()[:32]
+        expected = hashlib.sha256("\0".join(["ext4", "0x438", "syn-uuid-ext4", "SYNLABEL", "SYN_NVMe_512_SYN-DISK-0001",
+                                             "1"]).encode()).hexdigest()[:32]
         self.assertEqual(nvme["signatures"][1], {"device": "/dev/nvme0n1p1", "kind": "ext4", "fingerprint": expected})
         self.assertEqual(seen, self.collect(), "the same machine gives the same observation")
 
@@ -240,27 +266,80 @@ class Collect(unittest.TestCase):
         imports |= {n.module.split(".")[0] for n in ast.walk(tree) if isinstance(n, ast.ImportFrom) and n.level == 0}
         self.assertFalse([n for n in ast.walk(tree) if isinstance(n, ast.ImportFrom) and n.level], "no relative import")
         self.assertLessEqual(imports, {"hashlib", "json", "os", "re", "subprocess", "sys", "time", "uuid"})
+        opens = [n for n in ast.walk(tree) if isinstance(n, ast.Call) and getattr(n.func, "id", None) == "open"]
+        self.assertTrue(opens)
+        for node in opens:
+            modes = node.args[1:2] + [k.value for k in node.keywords if k.arg == "mode"]
+            self.assertTrue(modes and all(isinstance(m, ast.Constant) for m in modes), "every open has a constant mode")
+            self.assertTrue(all(m.value in ("r", "rb") for m in modes), f"opened for writing: {[m.value for m in modes]}")
         for node in ast.walk(tree):
-            if isinstance(node, ast.Call) and getattr(node.func, "id", None) == "open":
-                modes = [a.value for a in node.args[1:] if isinstance(a, ast.Constant)]
-                modes += [k.value for k in node.keywords if k.arg == "mode" and isinstance(k.value, ast.Constant)]
-                self.assertFalse([m for m in modes if isinstance(m, str) and set(m) & set("wax+")], "opened for writing")
-            if isinstance(node, ast.Attribute) and node.attr in ("remove", "unlink", "rmdir", "mkdir", "makedirs",
-                                                                  "rename", "replace", "write", "chmod", "symlink"):
-                if node.attr == "write" and getattr(node.value, "attr", None) == "stdout":
-                    continue
-                self.fail(f"the collector calls {node.attr}")
-        self.assertEqual(source.count("subprocess.run("), 1, "one place starts a program: run(), behind ALLOWED")
+            if isinstance(node, ast.Attribute) and getattr(node.value, "id", None) in ("os", "shutil") and node.attr in (
+                    "open", "remove", "unlink", "rmdir", "mkdir", "makedirs", "rename", "replace", "chmod", "chown",
+                    "symlink", "link", "truncate", "system", "popen", "spawnv", "execv", "fork", "utime", "write"):
+                self.fail(f"the collector calls {node.value.id}.{node.attr}")
+        self.assertEqual(source.count("subprocess.Popen("), 1, "one place starts a program: _subprocess, behind run()")
+        self.assertNotIn("subprocess.run(", source)
+
+    def test_collect_under_an_audit_hook(self):
+        """The whole collection, watched by the interpreter itself: no file opened for writing, no mutating os call,
+        no program started (the tools are fakes here, so any Popen is a program the collector started on its own)."""
+        writes = os.O_WRONLY | os.O_RDWR | os.O_CREAT | os.O_TRUNC | os.O_APPEND
+        mutating = ("os.remove", "os.rename", "os.rmdir", "os.mkdir", "os.chmod", "os.chown", "os.symlink", "os.link",
+                    "os.truncate", "os.utime", "os.system", "os.exec", "os.posix_spawn", "os.spawn", "os.fork",
+                    "os.kill", "os.putenv", "os.unsetenv", "shutil.", "subprocess.Popen", "socket.")
+        seen = []
+
+        def hook(event, args):
+            if not WATCH:
+                return
+            if event == "open":
+                _, mode, flags = args
+                if (isinstance(mode, str) and set(mode) & set("wax+")) or (isinstance(flags, int) and flags & writes):
+                    seen.append((event, args[0], mode, flags))
+            elif event.startswith(mutating):
+                seen.append((event,))
+        global WATCH
+        sys.addaudithook(hook)  # cannot be removed: it is inert outside the WATCH window
+        WATCH = True
+        try:
+            observed = self.collect()
+        finally:
+            WATCH = False
+        self.assertEqual(seen, [])
+        self.assertTrue(observed["storage"])
+        # The hook does see what it must refuse.
+        WATCH = True
+        try:
+            with open(self.root / "probe", "w"):
+                pass
+        finally:
+            WATCH = False
+        self.assertEqual([e[0] for e in seen], ["open"])
 
     def test_unreadable_dmi_and_empty_machine(self):
         empty = Path(tempfile.mkdtemp(prefix="doku-collector-empty-"))
         self.addCleanup(shutil.rmtree, empty)
         seen = collector.Collector(str(empty), FakeTools()).collect(session="syn-session-0002", clock=CLOCK)
-        self.assertEqual({a["code"] for a in seen["anomalies"]} >= {"empty", "unreadable"}, True)
+        self.assertEqual({a["code"] for a in seen["anomalies"]} >= {"no-dmi", "unreadable"}, True, seen["anomalies"])
         self.assertEqual(seen["boot"]["mode"], "bios")
+        self.assertEqual((seen["cpu"]["sockets"], seen["cpu"]["threads"], seen["boot"]["tpm"]["present"]), (None, None, None))
         observation.check(seen)
         with self.assertRaises(Refused):
             observation.identity(seen)
+        with self.assertRaises(Refused) as caught:
+            observation.usable(seen)
+        self.assertIn("no disk was observed", str(caught.exception))
+
+
+class ContractFixture(unittest.TestCase):
+    def test_the_committed_fixture_is_what_the_collector_makes(self):
+        """tests/fixtures/hardware-observation.json is the collector's output for the synthetic machine, byte for byte
+        (the collector's own digest included): regenerate it with DOKU_WRITE_OBSERVATION_FIXTURE=1 after a change."""
+        made = json.dumps(fixture_observation(), indent=1, sort_keys=True) + "\n"
+        if os.environ.get(FIXTURE_ENV) == "1":
+            FIXTURE.write_text(made)
+        self.assertEqual(FIXTURE.read_text(), made, f"the fixture is stale: rerun with {FIXTURE_ENV}=1 and commit it")
+        observation.usable(json.loads(made))
 
 
 class Derive(unittest.TestCase):
@@ -343,14 +422,17 @@ class Derive(unittest.TestCase):
             self.assertEqual(cli.main(["check-observation", "--observation", str(path)]), 0)
         text = out.getvalue()
         for words in ("system serial read, UUID read", "nvme0n1: nvme, 512.1 GB, ID_SERIAL=SYN_NVMe_512_SYN-DISK-0001",
-                      "sdb: usb", ", removable", "enp2s0: 02:00:00:00:10:01, carrier, 1000 Mb/s", "wlp3s0", "(wireless)",
-                      "anomalies: 0"):
+                      "sdb: usb", ", removable", "enp2s0: permanent MAC 02:00:00:00:10:01, carrier, 1000 Mb/s", "wlp3s0",
+                      "(wireless)", "sda: sata", "signatures: none recognised", "anomalies: 0", "usable for planning: yes"):
             self.assertIn(words, text)
         broken = copy.deepcopy(self.seen)
-        broken["storage"][0]["signatures_status"] = "failed"
+        broken["storage"][0]["signatures_status"], broken["storage"][0]["signatures"] = "failed", None
         path.write_text(json.dumps(broken))
-        with contextlib.redirect_stderr(io.StringIO()):
+        out = io.StringIO()
+        with contextlib.redirect_stderr(io.StringIO()), contextlib.redirect_stdout(out):
             self.assertEqual(cli.main(["check-observation", "--observation", str(path)]), 1)
+        self.assertIn("signatures: NOT READ (contents unknown)", out.getvalue())
+        self.assertIn("usable for planning: NO", out.getvalue(), "the summary is printed before the refusal")
 
     def test_digest_changes_with_the_machine(self):
         other = copy.deepcopy(self.seen)
@@ -360,3 +442,235 @@ class Derive(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class Round1(unittest.TestCase):
+    """Review round 1 of #1105 (comment 4729): each rule that had no test that would fail."""
+
+    def setUp(self):
+        self.root = Path(tempfile.mkdtemp(prefix="doku-collector-r1-"))
+        self.addCleanup(shutil.rmtree, self.root)
+        synthetic_machine(self.root)
+
+    def collect(self, tools=None, **kwargs):
+        return collector.Collector(str(self.root), tools or FakeTools(), **kwargs).collect(session="syn-session-0003",
+                                                                                          clock=CLOCK)
+
+    def disk(self, seen, name):
+        return next(d for d in seen["storage"] if d["name_kernel"] == name)
+
+    def codes(self, seen):
+        return {(a["code"], a["path"]) for a in seen["anomalies"]}
+
+    def test_placeholders_are_never_an_identity(self):
+        """The full list shared with doku-netbox (hardware.py, faac703): every value dropped, in the collector and
+        again in observation.identity() for an observation that carries one anyway."""
+        import uuid as uuidlib
+        serials = ["", "  ", "Default string", "To be filled by O.E.M.", "To Be Filled By OEM", "O.E.M.", "OEM",
+                   "Not Specified", "Not Applicable", "Not Available", "Not Present", "Not Set", "Not Settable",
+                   "Not Defined", "N/A", "NA", "None", "Null", "nil", "Unknown", "Undefined", "Empty",
+                   "System Serial Number", "System Product Name", "System Version", "System manufacturer",
+                   "Chassis Serial Number", "Serial", "Serial Number", "Serial No.", "SKU", "INVALID", "Test", "0",
+                   "0000-0000", "00:00:00", "FFFFFFFF", "ff-ff", "x", "XXXXXXXXXX", "0123456789", "1234567890",
+                   "123456789", "12345678", "AAAAAAAA", "11111111", "--Default string--"]
+        for value in serials:
+            with self.subTest(serial=value):
+                self.assertIsNone(collector.identity_value(value))
+        for value in ("SYN-SYS-0001", "PF2ABCDE", "1234567", "AAAAAAA", "Tester-01"):
+            with self.subTest(kept=value):
+                self.assertEqual(collector.identity_value(value), value)
+        default = uuidlib.UUID("03000200-0400-0500-0006-000700080009")
+        uuids = ["00000000-0000-0000-0000-000000000000", "FFFFFFFF-FFFF-FFFF-FFFF-FFFFFFFFFFFF", str(default),
+                 str(uuidlib.UUID(bytes=default.bytes_le)), "12345678-1234-5678-90ab-cddeefaabbcc",
+                 "00112233-4455-6677-8899-aabbccddeeff", "Not Settable", "", "0"]
+        for value in uuids:
+            with self.subTest(uuid=value):
+                self.assertIsNone(collector.uuid_value(value))
+        self.assertEqual(collector.uuid_value("00000000-0000-4000-8000-0000000000AB"), "00000000-0000-4000-8000-0000000000ab")
+        # In the collector: a placeholder serial and the zero UUID leave no identity, and say so.
+        write(self.root, "sys/class/dmi/id/product_serial", "0123456789\n")
+        write(self.root, "sys/class/dmi/id/product_uuid", "00000000-0000-0000-0000-000000000000\n")
+        seen = self.collect()
+        self.assertEqual((seen["identity"]["system"]["serial"], seen["identity"]["system"]["uuid"]), (None, None))
+        self.assertLessEqual({("placeholder", "/sys/class/dmi/id/product_serial"),
+                              ("placeholder", "/sys/class/dmi/id/product_uuid")}, self.codes(seen))
+        with self.assertRaises(Refused):
+            observation.identity(seen)
+        # And again when an observation (older collector, or by hand) carries them.
+        for serial, uuid_text in (("Default string", "ffffffff-ffff-ffff-ffff-ffffffffffff"),
+                                  ("INVALID", "03000200-0400-0500-0006-000700080009")):
+            seen["identity"]["system"]["serial"], seen["identity"]["system"]["uuid"] = serial, uuid_text
+            with self.subTest(serial=serial), self.assertRaises(Refused):
+                observation.identity(seen)
+
+    def test_a_disk_that_cannot_be_described_stops_planning(self):
+        write(self.root, "sys/block/sda/size", "0\n")
+        seen = self.collect()
+        self.assertNotIn("sda", [d["name_kernel"] for d in seen["storage"]])
+        self.assertIn(("disk-skipped", "/sys/block/sda"), self.codes(seen))
+        observation.check(seen)
+        with self.assertRaises(Refused) as caught:
+            observation.usable(seen)
+        self.assertIn("/sys/block/sda was seen but not described", str(caught.exception))
+        with self.assertRaises(Refused):
+            observation.disks(seen, {"SYN-DISK-0001"})
+
+    def test_unlistable_directories_are_failures(self):
+        from unittest import mock
+        real = os.listdir
+
+        def refuse(target, path):
+            def listdir(where):
+                if os.path.normpath(where) == os.path.normpath(str(self.root / target)):
+                    raise PermissionError(13, "Permission denied")
+                return real(where)
+            return mock.patch("os.listdir", side_effect=listdir)
+        with refuse("sys/block", None):
+            seen = self.collect()
+        self.assertEqual(seen["storage"], [])
+        self.assertIn(("unreadable", "/sys/block"), self.codes(seen))
+        with self.assertRaises(Refused):
+            observation.usable(seen)
+        with refuse("sys/block/nvme0n1", None):
+            seen = self.collect()
+        self.assertEqual((self.disk(seen, "nvme0n1")["signatures_status"], self.disk(seen, "nvme0n1")["signatures"]),
+                         ("failed", None), "the partitions are unknown, so the contents are")
+
+    def test_no_signature_is_believed_only_when_the_device_reads(self):
+        (self.root / "dev/sda").unlink()
+        seen = self.collect()
+        self.assertEqual(self.disk(seen, "sda")["signatures_status"], "failed")
+        self.assertIn(("read-error", "/dev/sda"), self.codes(seen))
+        with self.assertRaises(Refused):
+            observation.usable(seen)
+
+    def test_unreadable_values_are_null_not_false(self):
+        (self.root / "sys/block/sda/removable").unlink()
+        (self.root / "sys/class/net/enp2s0/carrier").unlink()
+        write(self.root, "sys/class/ipmi/ipmi0/dev", "240:0\n")
+        write(self.root, "dev/mei0", "")
+        seen = self.collect()
+        self.assertIsNone(self.disk(seen, "sda")["removable"])
+        self.assertIsNone(seen["network"][0]["link"]["carrier"])
+        self.assertEqual(seen["management"], {"ipmi": True, "mei": True})
+        observation.check(seen)
+        with self.assertRaises(Refused) as caught:
+            observation.disks(seen, {"SYN-DISK-0002"})
+        self.assertIn("removable could not be read", str(caught.exception))
+        self.assertIsNone([d for d in observation.disks(seen, {"SYN-DISK-0001"}) if d["udev"]["ID_SERIAL"].startswith(
+            "SYN_SATA")][0]["removable"], "an excluded disk keeps its unknown")
+        # A deployment input written by hand with an unknown target removability is refused by the generator too.
+        document = copy.deepcopy(INPUT)
+        next(d for d in document["disks"] if d["role"] == "target")["removable"] = None
+        with self.assertRaises(Refused) as caught:
+            deployment_input.check(document, SETTINGS["profiles"], SETTINGS["iso"]["release"])
+        self.assertIn("a removable disk is never an installation target", str(caught.exception))
+        failing = self.collect(FakeTools(failing={"dmidecode"}))
+        self.assertIsNone(failing["memory"]["modules"], "dmidecode failed: the modules are unknown, not none")
+        observation.check(failing)
+        unknown_text = DMIDECODE.replace("Size: No Module Installed", "Size: Unknown")
+        tools = lambda argv: (0, unknown_text) if argv[0] == "dmidecode" else FakeTools()(argv)  # noqa: E731
+        seen = self.collect(tools)
+        self.assertEqual([m["size_bytes"] for m in seen["memory"]["modules"]], [8 << 30, None], "a module, size unknown")
+        self.assertIn("unreadable", {a["code"] for a in seen["anomalies"]})
+        observation.check(seen)
+
+    def test_usb_by_its_sysfs_path_and_sd_cards_are_removable(self):
+        # A disk in a USB enclosure whose bridge reports ATA and no USB driver: the sysfs path still runs through usb2.
+        usb = self.root / "sys/devices/pci0000:00/0000:00:14.0/usb2/2-1/2-1:1.0/host6/target6:0:0/6:0:0:0/block/sdc"
+        for name, value in (("dev", "8:32"), ("size", "1000000"), ("removable", "0"), ("partition", "")):
+            if value:
+                write(usb, name, value + "\n")
+        os.symlink(usb, self.root / "sys/block/sdc")
+        write(self.root, "run/udev/data/b8:32", "E:ID_SERIAL=SYN_Bridge_SYN-DISK-0003\nE:ID_BUS=ata\n")
+        write(self.root, "dev/sdc", "synthetic\n")
+        mmc = self.root / "sys/block/mmcblk0"
+        for name, value in (("dev", "179:0"), ("size", "1000000"), ("removable", "0"), ("device/type", "SD")):
+            write(mmc, name, value + "\n")
+        write(self.root, "run/udev/data/b179:0", "E:ID_SERIAL=SYN_SD_SYN-CARD-0001\n")
+        write(self.root, "dev/mmcblk0", "synthetic\n")
+        tools = lambda argv: (0, "") if argv[0] == "wipefs" and argv[-1] in ("/dev/sdc", "/dev/mmcblk0") else FakeTools()(argv)  # noqa: E731
+        seen = self.collect(tools)
+        self.assertEqual(self.disk(seen, "sdc")["kind"], "usb")
+        self.assertEqual((self.disk(seen, "mmcblk0")["kind"], self.disk(seen, "mmcblk0")["removable"]), ("mmc", True))
+        observation.check(seen)
+        for serial in ("SYN-DISK-0003", "SYN_SD_SYN-CARD-0001"):
+            document = copy.deepcopy(INPUT)
+            document["disks"] = observation.disks(seen, {serial if serial.startswith("SYN_") else "SYN_Bridge_SYN-DISK-0003"})
+            with self.subTest(serial=serial), self.assertRaises(Refused) as caught:
+                deployment_input.check(document, SETTINGS["profiles"], SETTINGS["iso"]["release"])
+            self.assertIn("removable disk is never an installation target", str(caught.exception))
+
+    def test_the_same_signature_on_two_disks_has_two_fingerprints(self):
+        same = [{"device": "x", "offset": "0x200", "type": "gpt", "uuid": None, "label": None}]
+        tools = lambda argv: (0, json.dumps({"signatures": same})) if argv[0] == "wipefs" and argv[-1] in ("/dev/nvme0n1", "/dev/sda") else FakeTools()(argv)  # noqa: E731
+        seen = self.collect(tools)
+        first, second = (self.disk(seen, n)["signatures"][0]["fingerprint"] for n in ("nvme0n1", "sda"))
+        self.assertNotEqual(first, second, "an approval for one disk's GPT never covers another's")
+
+    def test_cards_mac_rules(self):
+        odd = lambda argv: (0, "Permanent address: not set\n") if argv[0] == "ethtool" else FakeTools()(argv)  # noqa: E731
+        seen = self.collect(odd)
+        self.assertEqual(seen["network"][0]["mac_permanent"], None, "unexpected ethtool text is not a MAC")
+        observation.check(seen)
+        with self.assertRaises(Refused) as caught:
+            observation.interfaces(seen, MAC)
+        self.assertIn("permanent MAC is unknown", str(caught.exception))
+        write(self.root, "sys/class/net/enp2s0/addr_assign_type", "0\n")
+        seen = self.collect(odd)
+        self.assertEqual(seen["network"][0]["mac_permanent"], MAC)
+        self.assertIn(("permanent-mac-from-sysfs", "/sys/class/net/enp2s0"), self.codes(seen))
+        write(self.root, "sys/class/net/enp2s0/addr_assign_type", "3\n")  # set by userspace (a bond member, say)
+        self.assertIsNone(self.collect(odd)["network"][0]["mac_permanent"])
+        write(self.root, "run/udev/data/n2", "E:ID_NET_NAME_MAC=enx0200000010ff\n")
+        with self.assertRaises(Refused) as caught:
+            observation.interfaces(self.collect(), MAC)
+        self.assertIn("card filter would match nothing", str(caught.exception))
+
+    def test_run_accepts_exact_shapes_only(self):
+        c = collector.Collector(str(self.root), FakeTools())
+        for argv in (["dmidecode", "-t", "17", "--dump-bin", "/x"], ["wipefs", "--no-act", "--json", "/dev/sda", "-a"],
+                     ["ethtool", "-P", "-s"], ["ethtool", "-P", "enp2s0", "--foo"], ["wipefs", "--no-act", "--json", "/etc/x"],
+                     []):
+            with self.subTest(argv=argv), self.assertRaises(PermissionError):
+                c.run(argv)
+        self.assertEqual(c.run(["dmidecode", "-t", "17"]), DMIDECODE)
+
+    def test_a_stuck_tool_is_abandoned_and_the_collection_has_a_deadline(self):
+        from unittest import mock
+        with mock.patch.object(collector, "TOOL_TIMEOUT", 0.2):
+            started = time.monotonic()
+            self.assertEqual(collector.Collector._subprocess(["sleep", "5"])[0], 124)
+            self.assertLess(time.monotonic() - started, 4)
+        ticks = iter(range(0, 100000, 1000))
+        seen = self.collect(clock=lambda: next(ticks))
+        self.assertIn("deadline", {a["code"] for a in seen["anomalies"]})
+        self.assertTrue(all(d["signatures_status"] == "failed" for d in seen["storage"]), "nothing read past the deadline")
+        observation.check(seen)
+
+    def test_undecodable_text_is_noted_not_fatal(self):
+        (self.root / "sys/class/dmi/id/product_name").write_bytes(b"SYN \xff\xfe Box\n")
+        seen = self.collect()
+        self.assertIsNone(seen["identity"]["system"]["product"])
+        self.assertIn(("undecodable", "/sys/class/dmi/id/product_name"), self.codes(seen))
+
+    def test_stacked_and_hidden_block_devices_and_card_names(self):
+        for name in ("rbd0", "bcache0", "drbd0"):
+            write(self.root, f"sys/block/{name}/size", "1000\n")
+        write(self.root, "sys/block/nvme0c0n1/size", "1000\n")
+        write(self.root, "sys/block/nvme0c0n1/hidden", "1\n")
+        base = self.root / "sys/class/net/lom1"
+        write(base, "ifindex", "4\n")
+        write(base, "address", "02:00:00:00:10:04\n")
+        os.symlink(self.root / "sys/devices/pci0000:00/0000:00:1c.0/0000:02:00.0", base / "device")
+        tools = lambda argv: (0, "Permanent address: 02:00:00:00:10:04\n") if argv[-1] == "lom1" else FakeTools()(argv)  # noqa: E731
+        seen = self.collect(tools)
+        self.assertEqual(sorted(d["name_kernel"] for d in seen["storage"]), ["nvme0n1", "sda", "sdb"])
+        self.assertIn("lom1", [c["name_kernel"] for c in seen["network"]], "a physical card is kept, whatever its name")
+
+    def test_signatures_must_match_their_status(self):
+        seen = self.collect()
+        self.disk(seen, "sda")["signatures"] = None
+        with self.assertRaises(Refused) as caught:
+            observation.check(seen)
+        self.assertIn("signatures_status ok with signatures missing", str(caught.exception))

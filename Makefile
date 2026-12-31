@@ -2847,13 +2847,13 @@ pbs-config-backup:
 proxmox-install-check:
 	$(VENV)/bin/python tests/proxmox-install.py
 
-# The hardware observation of a running system (the package's collector over root SSH: reads only, leaves nothing)
-# into .local/proxmox-install/<device>/observation.json, then its summary (disks, identities, signatures, cards).
+# The hardware observation of a running system (the package's collector over root SSH: reads only; the login leaves the
+# host's own journal and login records) into .local/proxmox-install/<device>/observation.json, with its summary (disks,
+# identities, signatures, cards, whether it can be planned on) and the identity's end to compare with the label.
 proxmox-install-observe:
 	@test -n "$(PROXMOX_DEVICE)" || { echo "Set PROXMOX_DEVICE=<the NetBox device name>" >&2; exit 1; }
 	@test -n "$(PROXMOX_HOST)" || { echo "Set PROXMOX_HOST=<the running system's address>" >&2; exit 1; }
 	$(VENV)/bin/python scripts/proxmox-install.py observe "$(PROXMOX_DEVICE)" --host "$(PROXMOX_HOST)"
-	$(VENV)/bin/python scripts/proxmox-install.py check-observation "$(PROXMOX_DEVICE)"
 
 # The device's observation checked and summarised (also one copied from a live system's stick).
 proxmox-install-check-observation:

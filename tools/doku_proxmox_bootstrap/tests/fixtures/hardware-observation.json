@@ -1,0 +1,195 @@
+{
+ "anomalies": [],
+ "boot": {
+  "mode": "uefi",
+  "secure_boot": "enabled",
+  "tpm": {
+   "present": true,
+   "version": 2
+  }
+ },
+ "collector": {
+  "name": "doku_proxmox_bootstrap.collector",
+  "sha256": "d55716c1c8fa90cdd00b4e5cf6489e08de409d16717ccc6f05177ea88cac2abd",
+  "version": "0.2.0"
+ },
+ "cpu": {
+  "cores": 4,
+  "model": "SYN CPU N0000",
+  "sockets": 1,
+  "threads": 4,
+  "virtualization": true
+ },
+ "identity": {
+  "baseboard": {
+   "asset_tag": null,
+   "manufacturer": "SYN Vendor",
+   "product": "SYN Board",
+   "serial": "SYN-BOARD-0001"
+  },
+  "bios": {
+   "date": "01/01/2026",
+   "vendor": "SYN BIOS",
+   "version": "1.0"
+  },
+  "chassis": {
+   "asset_tag": null,
+   "serial": null,
+   "type": "35"
+  },
+  "system": {
+   "family": "SYN Family",
+   "manufacturer": "SYN Vendor",
+   "product": "SYN Box 1",
+   "serial": "SYN-SYS-0001",
+   "sku": null,
+   "uuid": "00000000-0000-4000-8000-0000000000ab",
+   "version": null
+  }
+ },
+ "management": {
+  "ipmi": null,
+  "mei": null
+ },
+ "memory": {
+  "modules": [
+   {
+    "bank": "BANK 0",
+    "locator": "DIMM 0",
+    "manufacturer": "SYN",
+    "part_number": "SYN-PART-8G",
+    "serial": "SYN-DIMM-0001",
+    "size_bytes": 8589934592,
+    "speed_mts": 2933,
+    "type": "DDR4"
+   }
+  ],
+  "total_bytes": 8192000000
+ },
+ "network": [
+  {
+   "driver": "driver",
+   "link": {
+    "carrier": true,
+    "speed_mbps": 1000,
+    "state": "up"
+   },
+   "mac_current": "02:00:00:00:10:01",
+   "mac_permanent": "02:00:00:00:10:01",
+   "name_kernel": "enp2s0",
+   "pci_link": {
+    "speed_cap": 5.0,
+    "speed_neg": 5.0,
+    "width_cap": 1,
+    "width_neg": 1
+   },
+   "pci_slot": "0000:02:00.0",
+   "udev": {
+    "ID_NET_NAME_MAC": "enx020000001001",
+    "ID_NET_NAME_PATH": "enp2s0"
+   },
+   "wireless": false
+  },
+  {
+   "driver": null,
+   "link": {
+    "carrier": true,
+    "speed_mbps": 1000,
+    "state": "up"
+   },
+   "mac_current": "02:00:00:00:10:02",
+   "mac_permanent": "02:00:00:00:10:02",
+   "name_kernel": "wlp3s0",
+   "pci_link": null,
+   "pci_slot": null,
+   "udev": {},
+   "wireless": true
+  }
+ ],
+ "schema": "doku.hardware-observation/1",
+ "session": {
+  "finished": "2026-12-31T00:10:00Z",
+  "id": "syn-session-0001",
+  "started": "2026-12-31T00:10:00Z"
+ },
+ "storage": [
+  {
+   "kind": "nvme",
+   "link": {
+    "speed_cap": 8.0,
+    "speed_neg": 8.0,
+    "width_cap": 4,
+    "width_neg": 2
+   },
+   "logical_block": 512,
+   "model": "SYN NVMe 512",
+   "name_kernel": "nvme0n1",
+   "physical_block": 4096,
+   "removable": false,
+   "rotational": false,
+   "signatures": [
+    {
+     "device": "/dev/nvme0n1",
+     "fingerprint": "a7db502367c75c0b6cda7b7e27999fae",
+     "kind": "gpt"
+    },
+    {
+     "device": "/dev/nvme0n1p1",
+     "fingerprint": "85acec0339de4c4de12bc384c800ec21",
+     "kind": "ext4"
+    }
+   ],
+   "signatures_status": "ok",
+   "size_bytes": 512110190592,
+   "udev": {
+    "ID_MODEL": "SYN NVMe 512",
+    "ID_PATH": "pci-0000:01:00.0-nvme-1",
+    "ID_SERIAL": "SYN_NVMe_512_SYN-DISK-0001",
+    "ID_SERIAL_SHORT": "SYN-DISK-0001",
+    "ID_WWN": "eui.0000000000000001"
+   }
+  },
+  {
+   "kind": "sata",
+   "link": null,
+   "logical_block": 512,
+   "model": "SYN SATA 1000",
+   "name_kernel": "sda",
+   "physical_block": 4096,
+   "removable": false,
+   "rotational": true,
+   "signatures": [],
+   "signatures_status": "ok",
+   "size_bytes": 1000204886016,
+   "udev": {
+    "ID_BUS": "ata",
+    "ID_MODEL": "SYN_SATA_1000",
+    "ID_SERIAL": "SYN_SATA_1000_SYN-DISK-0002",
+    "ID_SERIAL_SHORT": "SYN-DISK-0002"
+   }
+  },
+  {
+   "kind": "usb",
+   "link": null,
+   "logical_block": 512,
+   "model": "SYN Stick",
+   "name_kernel": "sdb",
+   "physical_block": 4096,
+   "removable": true,
+   "rotational": true,
+   "signatures": [
+    {
+     "device": "/dev/sdb",
+     "fingerprint": "a4eb2d653d34dd2a67ead4b7169e0208",
+     "kind": "iso9660"
+    }
+   ],
+   "signatures_status": "ok",
+   "size_bytes": 30943995904,
+   "udev": {
+    "ID_BUS": "usb",
+    "ID_SERIAL": "SYN_Stick_SYN-STICK-0001"
+   }
+  }
+ ]
+}

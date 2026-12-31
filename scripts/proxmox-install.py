@@ -10,7 +10,8 @@ package tools/doku_proxmox_bootstrap (stages as separate commands, each idempote
 
 <device> is the NetBox device name. Its files live in .local/proxmox-install/<device>/ (git-ignored, mode 0700):
 observation.json (the hardware observation: `observe` runs the package's collector over root SSH on a running system,
-reading only and leaving nothing behind; from a stock live system, the operator copies the file the collector wrote),
+reading only; the login itself leaves the host's own journal and login records; from a stock live system, the operator
+copies the file the collector wrote),
 deployment-input.json (made by a later input stage from doku-netbox's doku.netbox-host-intent/1 and the observation;
 until then written by hand from them), plan.json and plan.txt, answer.toml, the ISO and manifest.json. The official
 ISO is cached once in .local/proxmox-install/iso/ and checked against services/proxmox-install/settings.yaml at each
@@ -22,8 +23,10 @@ import argparse
 import hashlib
 import json
 import re
+import resource
 import subprocess
 import sys
+import tempfile
 import urllib.request
 from pathlib import Path
 
@@ -43,24 +46,79 @@ DEVICE = re.compile(r"[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?")
 HOST = re.compile(r"[0-9]{1,3}(\.[0-9]{1,3}){3}|[a-z0-9]([a-z0-9.-]{0,251}[a-z0-9])?")
 
 
-def observe(workdir, host, run=subprocess.run):
-    """The collector piped to python3 over root SSH; its output checked, then kept (0600) as observation.json."""
+# The ssh client's choices are this script's, not the local configuration's: no prompt, a known host key only, no agent
+# or port forwarding toward the observed machine.
+SSH = ["ssh", "-o", "BatchMode=yes", "-o", "StrictHostKeyChecking=yes", "-o", "ForwardAgent=no",
+       "-o", "ClearAllForwardings=yes", "-o", "ConnectTimeout=8"]
+# -I: no user site, no working directory on sys.path (root's own json.py never runs); -B: no .pyc written.
+REMOTE = ["python3", "-I", "-B", "-"]
+OBSERVE_TIMEOUT = discovery.DEADLINE + 120  # the collector's own deadline, and the connection's time around it
+MAX_OUTPUT = 16 << 20  # bytes of observation; the kernel stops ssh beyond it (RLIMIT_FSIZE on its output file)
+CONTROL = re.compile(r"[\x00-\x08\x0b-\x1f\x7f-\x9f]")
+
+
+def bounded_run(argv, input, timeout):
+    """argv with `input` on standard input; its output in files the kernel caps at MAX_OUTPUT bytes; killed after
+    `timeout` seconds (subprocess.TimeoutExpired)."""
+    with tempfile.TemporaryFile() as out, tempfile.TemporaryFile() as err:
+        limit = lambda: resource.setrlimit(resource.RLIMIT_FSIZE, (MAX_OUTPUT, MAX_OUTPUT))  # noqa: E731
+        child = subprocess.Popen(argv, stdin=subprocess.PIPE, stdout=out, stderr=err, preexec_fn=limit)
+        try:
+            child.communicate(input, timeout=timeout)
+        except subprocess.TimeoutExpired:
+            child.kill()
+            child.wait()
+            raise
+        out.seek(0)
+        err.seek(0)
+        return subprocess.CompletedProcess(argv, child.returncode, out.read(MAX_OUTPUT + 1), err.read(MAX_OUTPUT))
+
+
+def tail(text, length):
+    """The end of a short identifier, enough to compare with a label and no more."""
+    return f"…{text[-length:]}" if text else "NOT READ"
+
+
+def observe(workdir, host, device, run=bounded_run):
+    """The collector piped to python3 over root SSH; its output checked, then kept (0600) as observation.json, even
+    when a disk could not be read (the summary says so; only planning refuses it). An observation of another machine
+    (another system serial or UUID, or none to compare) is never overwritten."""
     script = Path(discovery.__file__).read_bytes()
-    result = run(["ssh", "-o", "BatchMode=yes", "-o", "ConnectTimeout=8", f"root@{host}", "python3", "-"],
-                 input=script, capture_output=True, timeout=600)
+    try:
+        result = run(SSH + [f"root@{host}", *REMOTE], input=script, timeout=OBSERVE_TIMEOUT)
+    except subprocess.TimeoutExpired:
+        raise SystemExit(f"proxmox-install: the collector did not finish on {host} within {OBSERVE_TIMEOUT} s: "
+                         "nothing kept") from None
     if result.returncode != 0:
         raise SystemExit(f"proxmox-install: the collector failed on {host} (exit {result.returncode}): "
-                         f"{result.stderr.decode(errors='replace').strip()[-300:]}")
+                         f"{CONTROL.sub('?', result.stderr.decode(errors='replace').strip()[-300:])}")
+    if len(result.stdout) > MAX_OUTPUT:
+        raise SystemExit(f"proxmox-install: {host} sent more than {MAX_OUTPUT} bytes: nothing kept")
     try:
         seen = json.loads(result.stdout)
-        if isinstance(seen.get("collector"), dict) and seen["collector"].get("sha256") is None:
-            seen["collector"]["sha256"] = hashlib.sha256(script).hexdigest()  # piped: the digest of the bytes sent
+        if not isinstance(seen, dict) or not isinstance(seen.get("collector"), dict):
+            raise ValueError("not an observation")
+        seen["collector"]["sha256"] = hashlib.sha256(script).hexdigest()  # what was sent, whatever the host says
         observed.check(seen)
-    except (ValueError, AttributeError, observed.Refused) as error:
-        raise SystemExit(f"proxmox-install: nothing kept from {host}: {error}") from None
+    except (ValueError, AttributeError, TypeError, RecursionError, observed.Refused) as error:
+        raise SystemExit(f"proxmox-install: nothing kept from {host}: {CONTROL.sub('?', str(error))[:2000]}") from None
+    system = seen["identity"]["system"]
+    kept = workdir / "observation.json"
+    if kept.exists():
+        try:
+            before = json.loads(kept.read_text())["identity"]["system"]
+            before = (before["serial"], before["uuid"])
+        except (OSError, ValueError, KeyError, TypeError):
+            before = (None, None)
+        if before != (system["serial"], system["uuid"]) or before == (None, None):
+            raise SystemExit(f"proxmox-install: {kept} is the observation of a machine with another (or no) system "
+                             f"serial and UUID: not overwritten; move it aside if {host} really is {device}")
     bootstrap.private_dir(workdir)
-    artifacts.write_private(workdir / "observation.json", (json.dumps(seen, indent=1, sort_keys=True) + "\n").encode())
-    print(f"observation of {host} written to {workdir / 'observation.json'}")
+    artifacts.write_private(kept, (json.dumps(seen, indent=1, sort_keys=True) + "\n").encode())
+    print(bootstrap.summary(seen), end="")
+    print(f"system serial {tail(system['serial'], 4)}, UUID {tail((system['uuid'] or '').split('-')[-1], 12)}: "
+          f"not proven to be {device}: compare with the label")
+    print(f"observation of {host} written to {kept}")
 
 
 def source_iso(settings, download):
@@ -91,7 +149,7 @@ def main(argv=None):
     if args.command == "observe":
         if not args.host or not HOST.fullmatch(args.host):
             parser.error("observe needs --host <address>")
-        observe(workdir, args.host)
+        observe(workdir, args.host, args.device)
         return 0
     if args.command == "check-observation":
         return bootstrap.main(["check-observation", "--observation", str(workdir / "observation.json")])

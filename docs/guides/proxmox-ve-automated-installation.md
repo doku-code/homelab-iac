@@ -48,29 +48,54 @@ each a `target` or `excluded`, with its udev identities and its storage signatur
 The package's collector (`collector.py`, one file, standard library only) prints a `doku.hardware-observation/1`
 (schema in the package's `schemas/`): the system (`identity.system.version` included: some makers, Lenovo for one,
 put the model's name there; the NetBox package reads it, #1137), board, chassis and firmware identities, boot mode,
-Secure Boot and TPM, CPU, memory and its modules, every disk with its udev properties (the exact values an installer filter matches),
-size, bus, removability, negotiated PCIe link and storage signatures, every physical network card with its permanent
-MAC, link and udev names, the management devices (IPMI, Intel ME), and what could not be read (`anomalies`). It reads
-`/sys`, `/proc` and udev's database and runs three tools in read-only forms only: `dmidecode -t 17`, `ethtool -P`,
-`wipefs --no-act --json` (`--no-act` never erases); any other command is refused in the code and the tests check the
-file opens nothing for writing. Storage signatures leave as fingerprints (SHA-256 of type, offset, UUID and label): what
-the plan approves, without the labels or UUIDs.
+Secure Boot and TPM, CPU, memory and its modules, every disk with its udev properties (the exact values an installer
+filter matches), size, bus, removability, negotiated PCIe link and storage signatures, every physical network card with
+its permanent MAC, link and udev names, the management devices (IPMI, Intel ME), and what could not be read
+(`anomalies`). It reads `/sys`, `/proc` and udev's database, reads the first and last MiB of a device on which `wipefs`
+found nothing (read-only: "nothing found" is believed only when the device can be read), and runs three tools, each in
+one exact form: `dmidecode -t 17`, `ethtool -P <card>`, `wipefs --no-act --json /dev/<device>` (`--no-act` never
+erases); any other command or argument is refused in the code. The tests run a whole collection under an audit hook that
+fails on any write-mode open, mutating `os` call or started program. Each tool has 60 seconds and the whole collection
+15 minutes; a tool that does not die when killed (a device in uninterruptible I/O) is abandoned, not waited for.
 
-- On a running system: `make proxmox-install-observe` pipes the collector to `python3` over root SSH (nothing installed
-  or left on the host), checks the result and keeps it in the device's directory; when the file was piped, the
-  observation records the SHA-256 of the bytes sent.
+What a failure reads as (rule: failure is not absence, nothing fabricated):
+
+- a value that could not be read is `null` (removable, carrier, IPMI, Intel ME, TPM, CPU sockets and threads, memory
+  modules when `dmidecode` failed), never `false` or empty; a disk whose `removable` is unknown is never a target;
+- a firmware placeholder (`Default string`, `0123456789`, an all-zero or all-F UUID in either byte order, the
+  defaults some firmware ships) is never an identity: dropped and noted in the collector, and dropped again when the
+  deployment input's identity is made. The list is a copy of doku-netbox's (`hardware.py`), kept equal by hand;
+- a disk seen but not described (size unreadable or 0), a partition list or block device list that cannot be read, a
+  disk whose signatures could not be read: the observation is kept and says so, and no deployment input is made from it;
+- a disk behind USB is `usb` even when its bridge reports ATA (the sysfs path runs through a USB controller); an SD card
+  in a built-in reader is removable;
+- a card's permanent MAC comes from `ethtool`, or from the kernel when it marks the current address as the card's own;
+  otherwise it is unknown and the card cannot be the management card, whose udev name must be `enx` and that MAC (the
+  installer's filter).
+
+Storage signatures leave as fingerprints: the first 32 hex digits of SHA-256 over type, offset, UUID, label, the disk's
+first filter identity and the partition number (0 for the disk). A GPT header or an unlabelled filesystem looks the same
+on every disk; with the disk's identity in the seed, an approval for one disk never covers another.
+
+- On a running system: `make proxmox-install-observe` pipes the collector to `python3 -I -B -` over root SSH (strict
+  host key checking, no agent or forwarding, 17 minutes and 16 MiB at most). Nothing is installed or left by the
+  collector; the login itself writes the host's own journal and login records, as any SSH login does. The result is
+  checked and kept (0600) in the device's directory with the SHA-256 of the bytes sent. It prints the end of the system
+  serial and UUID with "not proven to be `<device>`: compare with the label": an address is not an identity. An
+  existing observation of another machine (another serial or UUID, or none to compare) is never overwritten.
 - On a machine not installed yet: boot a stock live system (for example Debian live) from a stick, copy `collector.py`
-  to it, run `sudo python3 collector.py > observation.json` and copy the file into the device's directory, then
+  to it, run `sudo python3 -I -B collector.py > observation.json` and copy the file into the device's directory, then
   `make proxmox-install-check-observation`. The collector writes nothing to the machine's disks; the redirection is the
   operator's, onto the stick. Booting the stick changes the firmware's boot order on some machines.
 
-`check-observation` refuses an observation off its schema or with a disk whose signatures could not be read (its
-contents are unknown, so it is never planned for), and prints what the operator chooses the target from. An
-observation holds serials and MACs: it stays in `.local/`, never in Git or on a work package. The package's
-`observation` module turns it into the deployment input's parts (the identity, every disk as target or excluded, the
-cards); which disk is the target and which signatures may be destroyed stay the operator's choice and NetBox's intent.
-Reconciling an observation with NetBox (fill what is empty, report conflicts, never delete) is doku-netbox-sdk's
-(#1137).
+`check-observation` prints what the operator chooses the target from (unknowns and unread signatures in capitals, free
+text without control characters) and exits 1 when no deployment input may be made from the observation. An observation
+holds serials and MACs: it stays in `.local/`, never in Git or on a work package. The committed
+`tests/fixtures/hardware-observation.json` of the package is the collector's output for a synthetic machine, checked to
+stay current: doku-netbox copies it as its contract fixture (#1137). The package's `observation` module turns an
+observation into the deployment input's parts (the identity, every disk as target or excluded, the cards); which disk
+is the target and which signatures may be destroyed stay the operator's choice and NetBox's intent. Reconciling an
+observation with NetBox (fill what is empty, report conflicts, never delete) is doku-netbox-sdk's (#1137).
 
 ## The plan and its digest
 
