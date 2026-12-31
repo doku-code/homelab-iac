@@ -35,9 +35,12 @@ def edge(document, contract, what):
     return contracts.check(json.loads(json.dumps(document)), contract, what)
 
 
-def installed(document):
-    """What the installed system shows over SSH, for the chain's input (the installed-system fixture's form)."""
+def installed(document, seen):
+    """What the installed system shows over SSH, for the chain's input (the installed-system fixture's form): the
+    machine of the observation `seen`, its management card and its firmware's identity."""
     host, net = document["host"], document["network"]
+    (card,) = [i["mac"] for i in net["interfaces"] if i["management"]]
+    system = seen["identity"]["system"]
     fqdn = f"{host['hostname']}.{host['domain']}"
     major, minor = document["os"]["release"].split("-")[0].split(".")
     pve = f"proxmox-ve: {major}.{minor}.1 (running kernel: 6.17.2-1-pve)\n"
@@ -45,8 +48,9 @@ def installed(document):
     status = "".join(f"{fact} 0\n" for fact in validation.FIRST_BOOT_FACTS)
     return {
         "hostname": fqdn + "\n", "pveversion": pve, "report_hostname": fqdn + "\n", "report_pveversion": pve,
-        "addresses": json.dumps([{"ifname": "vmbr0", "addr_info": [{"family": "inet", "local": address,
-                                                                     "prefixlen": int(prefix)}]}]),
+        "addresses": json.dumps([{"ifname": "vmbr0", "address": card, "addr_info": [{"family": "inet", "local": address,
+                                                                                     "prefixlen": int(prefix)}]}]),
+        "system_uuid": system["uuid"] + "\n", "system_serial": system["serial"] + "\n",
         "sshd": "permitrootlogin prohibit-password\npasswordauthentication yes\n", "corosync": "absent\n",
         "status": status, "done": "2026-12-31T01:40:00Z\n", "cluster": "standalone\n",
         "host_keys": f"256 {validation.fingerprint(HOST_KEY)} root@{host['hostname']} (ED25519)\n",
@@ -81,28 +85,38 @@ def main():
     assert saved["bound"]["netbox_device_id"] == 9101
 
     # 4. The installed system's verification and the installation result, bound to the plan and the device.
-    observed = installed(document)
+    observed = installed(document, seen)
     checks = installation_result.verification(document, observed, HOST_KEY)
     result = installation_result.build(saved, document, installation_result.report_of(observed), checks,
                                        verified=NOW + datetime.timedelta(hours=1))
     read = installation_result.read(edge(result, "doku.installation-result/1", "the installation result"))
     assert read["status"] == "passed", [c for c in read["checks"] if not c["ok"]]
+    # The installed system is the observed machine: its card and its firmware's identity, carried from the observation
+    # through the input and the plan's binding (#1152, review 1 finding 2).
+    assert {c["name"]: c["ok"] for c in read["checks"]}.get("installed.identity") is True, read["checks"]
+    assert read["device"]["system_identity"] == {"system_uuid": seen["identity"]["system"]["uuid"],
+                                                 "system_serial": seen["identity"]["system"]["serial"]}, read["device"]
     assert read["plan_digest"] == saved["digest"] and read["device"]["netbox_device_id"] == 9101
     assert read["device"]["system_identity"] == saved["bound"]["system_identity"] == observation.identity(seen)
     assert read["installed"]["management_mac"] == "02:00:00:00:10:01" and read["installed"]["address"] == "192.0.2.80/24"
 
-    # 5. Each consumer refuses another major and a document of another link of the chain.
-    for document_, contract in ((seen, "doku.hardware-observation/1"), (made, "doku.deployment-input/1"),
-                                (saved, "doku.deployment-plan/1"), (result, "doku.installation-result/1")):
+    # 5. Each real consumer refuses another major as such, and a document of another link of the chain.
+    consumers = {
+        "doku.hardware-observation/1": (seen, observation.check),
+        "doku.deployment-input/1": (made, lambda d: deployment_input.check(d, SETTINGS["profiles"], SETTINGS["iso"]["release"])),
+        "doku.deployment-plan/1": (saved, lambda d: plan.verify(d, saved, now=NOW)),
+        "doku.installation-result/1": (result, installation_result.read),
+    }
+    for contract, (document_, consume) in consumers.items():
         other = copy.deepcopy(document_)
         other["schema"] = contract.rsplit("/", 1)[0] + "/2"
-        for wrong, words in ((other, "another major"), (result if document_ is not result else saved, "not a valid")):
+        for wrong, words in ((other, "another major"), (result if document_ is not result else saved, "")):
             try:
-                contracts.check(wrong, contract, "the document")
+                consume(copy.deepcopy(wrong))
             except Refused as refused:
                 assert words in str(refused), (contract, wrong["schema"], str(refused))
                 continue
-            raise AssertionError(f"{contract} read {wrong['schema']}")
+            raise AssertionError(f"the consumer of {contract} read {wrong['schema']}")
     print("provisioning-chain: PASS: observation → deployment input → plan → iso stage's reading → installation result, "
           "each edge checked against its contract; the doku-netbox links come with the 0.5.0 pin (#786)")
 

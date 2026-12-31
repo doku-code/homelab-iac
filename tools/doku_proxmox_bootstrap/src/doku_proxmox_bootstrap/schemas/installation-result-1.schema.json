@@ -1,8 +1,8 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "https://doku-lab.invalid/schemas/doku.installation-result/1",
+  "$id": "https://doku.invalid/schemas/doku.installation-result/1",
   "title": "doku.installation-result/1",
-  "description": "What the first boot of an installed Proxmox VE recorded and the post-installation verification found, bound to the plan that was installed and to the device by its identity. Produced by doku_proxmox_bootstrap (installation_result.build); read by doku-netbox's post-installation reconciliation and by the run's report. A fact the installed system did not give is null; the status is passed only when every check passed.",
+  "description": "What the first boot of an installed Proxmox VE recorded and the post-installation verification found, bound to the plan that was installed and to the device by its identity. Produced by doku_proxmox_bootstrap (installation_result.build); read by doku-netbox's post-installation reconciliation and by the run's report. A fact the installed system did not give is null; the status is passed only when every check passed. A consumer checks, beyond this schema: every check of the required set is listed (installed.release, installed.hostname, installed.address, installed.first_boot, installed.standalone, installed.root_login, installed.secrets, installed.identity); status is passed exactly when every listed check is ok; a passed result has no null fact (installed.hostname, installed.proxmox_ve, installed.cluster, first_boot.finished) and lists at least one host key and one first-boot fact.",
   "type": "object",
   "additionalProperties": false,
   "required": [
@@ -207,7 +207,8 @@
             "type": "boolean"
           },
           "detail": {
-            "type": "string"
+            "type": "string",
+            "pattern": "^[^\\u0000-\\u001f\\u007f]{1,200}$"
           }
         }
       }

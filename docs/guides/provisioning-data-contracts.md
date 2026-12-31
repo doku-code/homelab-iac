@@ -26,31 +26,49 @@ schema files, their fixtures and the tests below are the contract.
 | `doku.host-intent/1` (today `doku.netbox-host-intent/1`, renamed before doku-netbox 0.5.0 is tagged) | PhysicalHost and DeploymentIntent | doku-netbox | doku-netbox-sdk (#1153) | doku-netbox-sdk's | the input stage |
 | `doku.deployment-input/1` | the generator's input: the intent merged with the observation | the input stage (not written yet: the inputs are made by hand or by `validation.vm_input`) | `…/schemas/deployment-input-1.schema.json` | `…/tests/fixtures/deployment-input.json` | the generator (`check-input`, `plan`, `iso`) |
 | `doku.deployment-plan/1` (`doku.installation-plan/1` until #1152) | DeploymentPlan: what the operator authorizes, and its digest | the generator (`plan.build`) | `…/schemas/deployment-plan-1.schema.json` | `…/tests/fixtures/deployment-plan.json` (the generator's output for the input fixture) | the iso stage (`plan.verify`), the operator's authorization |
-| `doku.installation-result/1` | InstallationResult: the first-boot report and the post-installation checks, bound to the plan and the device | first boot and the verification (`installation_result.verification`, `installation_result.build`) | `…/schemas/installation-result-1.schema.json` | `…/tests/fixtures/installation-result.json` (the producer's output for the synthetic plan and `installed-system.json`) | doku-netbox (post-installation reconciliation), the run's report (`installation_result.summary`) |
+| `doku.installation-result/1` | InstallationResult: the first-boot report and the post-installation checks, bound to the plan and the device | first boot and the verification (`installation_result.verification`, `installation_result.build`) | `…/schemas/installation-result-1.schema.json` | `…/tests/fixtures/installation-result.json` (the producer's output for the synthetic plan and `installed-system.json`) | doku-netbox (post-installation reconciliation), the installation run's `report.md` (`installation_result.summary`, which reads the written file through `read`) |
+
+Internal, not contracts: `doku.installation-manifest/1` (the iso stage's record of what it built, read back only by the
+same run) and `doku.installation-validation/1` (the validation run's `result.json`, read by a person). Neither crosses
+a component boundary; each has one writer and its readers in the same script. Either becomes a contract here, with its
+schema and fixture, the day a second component reads it.
 
 Who owns which field: the producer of a document owns every field in it; a consumer never writes a document it
 reads. In `doku.installation-result/1`, `device` and `plan_digest` are the plan's (its bound identities, copied),
 `installed.release`, `address` and `management_mac` the input's and the plan's (what was installed), the other
 `installed` fields and `first_boot` the installed system's own first-boot report (null when it did not give them),
-`checks` and `status` the verification's. Which NetBox field each one may change is doku-netbox's decision (#1153).
+`checks` and `status` the installation's: every check of the run on the installation itself (`install.*`, what the
+installer wrote; `installed.*`, the installed system, `installed.identity` among them: the management card's MAC and
+the firmware's UUID and serial are the plan's; `excluded.*`, the kept disk at the end), none of the harness's own. Which
+NetBox field each one may change is doku-netbox's decision (#1153).
+
+What a consumer of `doku.installation-result/1` checks beyond the schema, which cannot state it (`read` does; the
+schema's `description` lists the same duties, so a copy of the schema carries them): every required check is listed
+(`installation_result.REQUIRED_CHECKS`); `status` is `passed` exactly when every listed check is ok; a passed result has
+no null fact (`installed.hostname`, `installed.proxmox_ve`, `installed.cluster`, `first_boot.finished`) and lists a
+host key and a first-boot fact. `tests/fixtures/installation-result-contradictory.json` is schema-valid and violates
+the second: a consumer that only validates accepts it, `read` refuses it.
 
 ## Compatibility policy
 
 1. A producer validates everything it emits against the authoritative schema; a consumer validates what it reads and
    refuses another major (`contracts.check`: the other major is named as such, before any other reason).
 2. Schemas are closed: no unknown property anywhere (`additionalProperties: false` on every object, checked by a test).
-   Any change to a schema file, even an added optional field, moves the copies and their digests in the same change set;
-   the chain test is what proves both sides agree.
-3. A change that an existing consumer cannot read is a new major (`doku.<name>/2`). The producer may emit both for one
-   release; the old one goes when no consumer reads it.
+   A consumer's copy therefore refuses a field it does not know.
+3. The one rule for the major: an added optional field keeps the major only when every consumer's copy moves in the same
+   change set, before any producer emits the field; everything else is a new major (`doku.<name>/2`): a removed or
+   renamed field, a new required one, a narrower or different meaning, or an added field a consumer's copy would not
+   get first. The producer may emit both majors for one release; the old one goes when no consumer reads it.
 4. Fixtures are synthetic, one valid document per contract and major, kept for as long as the major is read. Where a
    producer exists, the fixture is its output, compared byte for byte by a test.
 5. No private identifier in a fixture or a schema: documentation addresses (192.0.2.0/24, 198.51.100.0/24,
-   203.0.113.0/24) and loopback, locally administered MACs, reserved domain names (`.test`, `.invalid`, `.example`);
-   checked by a test.
+   203.0.113.0/24) and loopback, locally administered MACs, reserved domain names (`.test`, `.invalid`, `.example`).
+   The test reads every JSON file under the package's `tests/fixtures/` and `schemas/` and checks three shapes only:
+   each dotted IPv4 address, each colon-separated MAC and each host name (a check's name excepted). Serials, UUIDs and
+   asset tags have no shape to test: they are synthetic by review (`SYN-…`, the `00000000-0000-4000-8000-…` range).
 
 Naming: `doku.<name>/<major>`, lower case, no tool name in it. The schema file is `<name>-<major>.schema.json`, its `$id`
-`https://doku-lab.invalid/schemas/doku.<name>/<major>`, its `title` the contract id, and its `schema` property the
+`https://doku.invalid/schemas/doku.<name>/<major>`, its `title` the contract id, and its `schema` property the
 constant contract id.
 
 ## Where a definition lives
@@ -65,25 +83,32 @@ with the doku-netbox pin).
 1. Change the schema file with its producer, in one change set: the producer's code, the schema, the fixture
    (regenerate it with its producer: `DOKU_WRITE_CONTRACT_FIXTURES=1` for the plan and the result,
    `DOKU_WRITE_OBSERVATION_FIXTURE=1` for the observation, then review the difference) and the tests.
-2. Decide the major: can every existing consumer still read the new document? If not, it is a new contract id, a new
-   schema file and a new fixture beside the old ones (policy 3).
+2. Decide the major by policy 3: only an added optional field whose consumers' copies all move in this same change
+   set, before any producer emits it, keeps it. Anything else is a new contract id, a new schema file and a new
+   fixture beside the old ones.
 3. Move the copies the other repositories keep, with their digests, in the same change set as the pin that brings the
    new release; the chain test runs the real code of both sides.
 
 ## Tests
 
-- `tools/doku_proxmox_bootstrap/tests/test_contracts.py`: each schema closed and named as above, each fixture valid and
-  synthetic, another major refused; the plan's producer (its fixture byte for byte, a value outside the schema never
+- `tools/doku_proxmox_bootstrap/tests/test_contracts.py`: each schema closed and named as above, each registered
+  contract with its fixture, every schema node walked for a keyword the validator does not support, each fixture valid
+  and synthetic, another major refused (also by `observation.check` and `deployment_input.check`); the plan's producer (its fixture byte for byte, a value outside the schema never
   emitted) and its consumer (`plan.verify`: another major, a plan outside the schema even with a matching digest); the
-  installation result's producer (its fixture byte for byte, its refusals, null facts, a failed check) and its consumer
-  (`read`, `summary`). The observation's producer and fixture: `test_collector.py`; the input's consumer:
-  `test_generator.py`.
-- `tests/proxmox-install-validate.py`: the installation run emits its `doku.installation-result/1` from the producer,
-  `passed`, or `failed` with the failing check.
+  installation result's producer (its fixture byte for byte, its refusals, another machine's identity, a first boot
+  older than the plan, report facts that disagree with the live system, null facts, a failed check, details made one
+  short printable line) and its consumer (`read`, the contradictory fixture, `summary`). The observation's producer and
+  fixture: `test_collector.py`; the input's consumer: `test_generator.py`.
+- `tests/proxmox-install-validate.py`: the installation run writes its `doku.installation-result/1` after its last
+  check, from the producer, with every installation check: `passed`, or `failed` with the failing check (the installer
+  writing the kept or the Debian disk, the kept disk changed at the end, another machine's UUID, a report naming another
+  host), and its `report.md` reads it back through `summary`.
 - `tests/provisioning-chain.py` (in `make proxmox-install-check`, run by `validate.yml`): the real code with the site's
   settings, offline: the collector's fixture → the deployment input made from it → its check → the answer and the plan
   → the iso stage's reading → the installed system's verification → the installation result, each edge checked
-  against its contract, and each consumer refusing another major. The input stage's stand-in is `validation.vm_input`.
+  against its contract, and each real consumer (`observation.check`, `deployment_input.check`, `plan.verify`,
+  `installation_result.read`) refusing another major and another link's document. The input stage's stand-in is
+  `validation.vm_input`, which checks what it emits against `doku.deployment-input/1` like a producer.
 
 Not yet: the links through doku-netbox (the reader and reconciliation of the observation against its fake NetBox, the
 host intent, the post-installation reconciliation of the result) and the digest check of the SDK's copies against the

@@ -14,7 +14,7 @@ import ipaddress
 import json
 import re
 
-from . import Refused, deployment_input, observation
+from . import Refused, contracts, deployment_input, observation
 
 NEGATIVE_MARK = ("# NEGATIVE VALIDATION ANSWER, case {case}: made by doku_proxmox_bootstrap.validation from a validated "
                  "answer to prove a refusal. Never for a real machine.")
@@ -85,7 +85,8 @@ def vm_input(seen, *, name, target_serial, address, gateway, dns, domain, ssh_pu
         "secrets": {"root_password": {"store": "phase", "path": f"/validation/{name}", "key": password_key}},
         "discrepancies": [],
     }
-    return document
+    # A producer checks what it emits (#1152, review 1 finding 8); check-input still makes the checks of meaning.
+    return contracts.check(document, deployment_input.SCHEMA_ID, "the validation machine's deployment input")
 
 
 # ── The negative answers ─────────────────────────────────────────────────────────────────────────────────────────

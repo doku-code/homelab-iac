@@ -124,6 +124,11 @@ NEGATIVE_WAIT = 900  # seconds a negative run's installer must stay on (checked 
 BOOT_WAIT = 600  # seconds for a system to answer after its start
 FIRST_BOOT_SETTLE = 120  # seconds the first-boot script gets after SSH answers (ordering fully-up: it runs last)
 SHUTDOWN_WAIT = 300
+# The run's checks of the installation itself, which its doku.installation-result/1 carries (#1152, review 1 finding 1):
+# what the installer wrote (install.*), the installed system (installed.*) and the kept disk at the end (excluded.*).
+# The harness's own checks (target.blank_before, iso.*, answer.*, negative.*, debian.*) are the validation's, not the
+# installation's.
+INSTALLATION_CHECKS = ("install.", "installed.", "excluded.")
 # The slot's network as terraform/stacks/disposable-vm gives it (tests/proxmox-install-validate.py compares), and a
 # reserved domain (RFC 6761) no real host has.
 GATEWAY = "192.168.0.1"
@@ -1036,10 +1041,7 @@ class Installation(Run):
         for check_name, found in checks.items():
             self.verdict(result, check_name, found)
         self.verdict(result, "installed.first_boot_once", validation.once_check(offline["report"].get("done"), seen["done"]))
-        # The doku.installation-result/1 of this installation, from its producer (which checks it against the schema).
-        made = installation.build(self.plan, self.document, installation.report_of(seen), checks)
-        write_private(self.work / "installation-result.json", json.dumps(made, indent=1, sort_keys=True) + "\n")
-        result["installation_result"] = {"status": made["status"], "file": "installation-result.json"}
+        self.ssh_seen = seen
         self.installed.root(ip, "systemctl poweroff", timeout=60)  # the connection may drop: the VM's state decides
         self.wait_stopped(vmid, SHUTDOWN_WAIT, "the installed system's power-off")
 
@@ -1069,6 +1071,16 @@ class Installation(Run):
         self.over_ssh(name, vmid, ip, up, network_key, offline, result)
         self.verdict(result, "excluded.unchanged_at_end",
                      validation.unchanged_check(before["kept"], self.digests(vmid)["kept"], "the kept disk"))
+        self.installation_result(result)
+
+    def installation_result(self, result):
+        """The doku.installation-result/1 of this installation, from the package's producer (which checks it against the
+        schema), written after the last check (review 1, finding 1): every check of the installation, the verification's
+        over SSH among them, so a failed installation is never a passed result."""
+        checks = {n: c for n, c in result["checks"].items() if n.startswith(INSTALLATION_CHECKS)}
+        made = installation.build(self.plan, self.document, installation.report_of(self.ssh_seen), checks)
+        write_private(self.work / "installation-result.json", json.dumps(made, indent=1, sort_keys=True) + "\n")
+        result["installation_result"] = {"status": made["status"], "file": "installation-result.json"}
 
     def body(self, result, name, vmid, ip, up):
         self.installed.known_hosts = self.work / "installed_known_hosts"
@@ -1185,7 +1197,13 @@ class Installation(Run):
         return "; ".join(parts)
 
     def report(self, result):
-        return validation.report(result)
+        """The validation's report, then the installation result's lines, read back from its file by its consumer
+        (installation_result.summary, which reads it as doku.installation-result/1 first)."""
+        text = validation.report(result)
+        if result.get("installation_result"):
+            written = json.loads((self.work / result["installation_result"]["file"]).read_text())
+            text += "\n" + "\n".join(installation.summary(written)) + "\n"
+        return text
 
 
 def ppm_pixels(data):

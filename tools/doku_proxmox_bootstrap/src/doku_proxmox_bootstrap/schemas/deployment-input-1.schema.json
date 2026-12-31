@@ -1,6 +1,6 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "https://doku-lab.invalid/schemas/doku.deployment-input/1",
+  "$id": "https://doku.invalid/schemas/doku.deployment-input/1",
   "title": "doku.deployment-input/1",
   "description": "The validated, non-secret input of one Proxmox VE installation: what NetBox says should be installed on which asset, pinned to what the discovery observed. Built by the input stage, read by plan and iso. Secrets appear only as references.",
   "type": "object",

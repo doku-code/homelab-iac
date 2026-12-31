@@ -13,7 +13,9 @@
   "report_hostname": "syn-pve-01.example.test\n",
   "report_pveversion": "proxmox-ve: 9.3.1 (running kernel: 6.17.2-1-pve)\npve-manager: 9.3.1 (running version: 9.3.1/0000000000000000)\n",
   "sshd": "permitrootlogin prohibit-password\npasswordauthentication yes\nkbdinteractiveauthentication no\n",
-  "status": "hostname 0\npveversion 0\ndisks 0\naddresses 0\nhost-keys 0\nroot-login 0\n"
+  "status": "hostname 0\npveversion 0\ndisks 0\naddresses 0\nhost-keys 0\nroot-login 0\n",
+  "system_serial": "SYN-SYS-0001\n",
+  "system_uuid": "00000000-0000-4000-8000-000000000001\n"
  },
  "pinned_host_key": "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIBlEIsL8El8I9lu2PD/C+RICi9LDA/2driPOwpv8KoDE"
 }

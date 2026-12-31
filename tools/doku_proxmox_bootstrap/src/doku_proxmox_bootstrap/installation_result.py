@@ -2,22 +2,32 @@
 verification found, bound to the plan that was installed (#1152).
 
 build() is the producer: from the authorized plan, its deployment input, the first-boot report (/root/doku-install-report,
-one text per file name) and the verification's checks, it makes the result and checks it against the schema before
-returning it. A fact the report does not give in its expected form is null, never guessed; the status is passed only
-when every check passed. read() is a consumer's entry: the schema first, another major refused.
+one text per file name) and the installation's checks, it makes the result and checks it against the schema before
+returning it. A fact the report does not give in its expected form is null, never guessed, and fails the check that
+reads it: a passed result has no null fact. The status is passed only when every check passed. read() is a consumer's
+entry: the schema first (another major refused), then the duties the schema cannot state (CONSUMER_DUTIES).
 """
 import datetime
+import json
 import re
 
 from . import Refused, __version__, contracts, validation
+from .collector import identity_value, uuid_value
 from .deployment_input import digest as input_digest
-from .plan import STAMP, plan_digest
+from .observation import printable
+from .plan import CLOCK_SKEW, STAMP, bound as plan_bound, plan_digest
 
 SCHEMA_ID = "doku.installation-result/1"
 # The verification's checks every result carries (those of the installed system over SSH with the pinned key, #1107):
 # a result without one of them would claim a verification that did not happen.
 REQUIRED_CHECKS = ("installed.release", "installed.hostname", "installed.address", "installed.first_boot",
-                   "installed.standalone", "installed.root_login", "installed.secrets")
+                   "installed.standalone", "installed.root_login", "installed.secrets", "installed.identity")
+# What a consumer checks beyond the schema (read() does): the schema cannot say them, a copy of it alone accepts their
+# violation (tests/fixtures/installation-result-contradictory.json is schema-valid and refused by read()).
+CONSUMER_DUTIES = ("every check of REQUIRED_CHECKS is listed", "status is passed exactly when every listed check is ok",
+                   "a passed result has no null fact (installed.hostname, installed.proxmox_ve, installed.cluster, "
+                   "first_boot.finished) and lists at least one host key and one first-boot fact")
+DETAIL_MAX = 200
 FQDN = re.compile(r"([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?")
 STAMP_RE = re.compile(r"[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z")
 # ssh-keygen -l: "<bits> SHA256:<43> <comment> (<TYPE>)".
@@ -57,7 +67,35 @@ VERIFY_COMMANDS = {"hostname": "hostname -f", "pveversion": "pveversion -v", "ad
                    "corosync": "test -e /etc/pve/corosync.conf && echo present || echo absent",
                    "status": f"cat {REPORT}/status", "done": f"cat {REPORT}/done", "cluster": f"cat {REPORT}/cluster",
                    "host_keys": f"cat {REPORT}/host-keys", "report_hostname": f"cat {REPORT}/hostname",
-                   "report_pveversion": f"cat {REPORT}/pveversion"}
+                   "report_pveversion": f"cat {REPORT}/pveversion",
+                   # The firmware's identity, as the collector reads it (/sys/class/dmi/id, root only for the serial).
+                   "system_uuid": "cat /sys/class/dmi/id/product_uuid", "system_serial": "cat /sys/class/dmi/id/product_serial"}
+
+
+def identity_check(addresses_json, uuid_text, serial_text, bound):
+    """installed.identity: the installed system is the machine the plan was bound to. The management card's MAC is on
+    one of its interfaces (`ip -j address`), and every system identity the plan names (UUID, serial) is the one its
+    firmware reports, read and normalized as the collector does. The detail names no UUID or serial."""
+    try:
+        cards = json.loads(addresses_json)
+    except (TypeError, ValueError):
+        cards = None
+    macs = {str(c.get("address", "")).lower() for c in cards if isinstance(c, dict)} if isinstance(cards, list) else set()
+    seen = {"system_uuid": uuid_value(uuid_text), "system_serial": identity_value(first_line(serial_text) or None)}
+    wanted = bound["system_identity"]
+    differs = sorted(k for k, v in wanted.items() if seen.get(k) != v)
+    card = bound["management_mac"] in macs
+    return validation.check(card and not differs and bool(wanted),
+                            f"management card {bound['management_mac']} {'found' if card else 'NOT found'}; "
+                            + ", ".join(f"{k.replace('system_', 'system ')} {'differs' if k in differs else 'matches'}"
+                                        for k in sorted(wanted)))
+
+
+def agreeing(found, ok, why):
+    """A check that also needs the first-boot report to say what the live system says (review 1, finding 3)."""
+    if found["ok"] and not ok:
+        return validation.check(False, f"{found['detail']}; {why}")
+    return found
 
 
 def verification(document, observed, pinned_key):
@@ -65,12 +103,24 @@ def verification(document, observed, pinned_key):
     of each VERIFY_COMMANDS entry and of the two scans ("keys", "passwords"); `pinned_key` is the host key pinned
     before the connection (it must be listed in the first-boot report)."""
     host = document["host"]
+    live_name, told_name = first_line(observed["hostname"]), first_line(observed["report_hostname"])
+    live_pve, told_pve = proxmox_ve(observed["pveversion"]), proxmox_ve(observed["report_pveversion"])
+    done = first_line(observed["done"])
+    listed = {k["fingerprint"] for k in host_keys(observed["host_keys"])}
     return {
-        "installed.release": validation.release_check(observed["pveversion"], document["os"]["release"]),
-        "installed.hostname": validation.hostname_check(observed["hostname"], f"{host['hostname']}.{host['domain']}"),
+        "installed.release": agreeing(validation.release_check(observed["pveversion"], document["os"]["release"]),
+                                      told_pve is not None and told_pve == live_pve,
+                                      f"the first-boot report says proxmox-ve {told_pve or 'nothing usable'}"),
+        "installed.hostname": agreeing(validation.hostname_check(observed["hostname"], f"{host['hostname']}.{host['domain']}"),
+                                       bool(FQDN.fullmatch(told_name)) and told_name == live_name,
+                                       f"the first-boot report says {printable(told_name)[:80]!r}"),
         "installed.address": validation.address_check(observed["addresses"], document["network"]["address"]),
-        "installed.first_boot": validation.first_boot_check(observed["status"], observed["done"], observed["host_keys"],
-                                                            pinned_key),
+        "installed.first_boot": agreeing(
+            validation.first_boot_check(observed["status"], observed["done"], observed["host_keys"], pinned_key),
+            bool(STAMP_RE.fullmatch(done)) and validation.fingerprint(pinned_key) in listed,
+            "its done mark is not a UTC time" if not STAMP_RE.fullmatch(done) else "the pinned key's line is not readable"),
+        "installed.identity": identity_check(observed["addresses"], observed.get("system_uuid"),
+                                             observed.get("system_serial"), plan_bound(document)),
         "installed.standalone": validation.standalone_check(observed["cluster"], observed["corosync"].strip() == "present"),
         "installed.root_login": validation.root_login_check(observed["sshd"]),
         "installed.secrets": validation.secrets_check(observed["keys"], observed["passwords"]),
@@ -84,10 +134,27 @@ def report_of(observed):
             "pveversion": observed["report_pveversion"]}
 
 
+def detail_text(value):
+    """A check's detail as the result carries it: one printable line (text from the installed system can hold control
+    characters or be long), at most DETAIL_MAX characters, never empty."""
+    text = printable(" ".join(str(value or "").split()))
+    return (text[:DETAIL_MAX - 1] + "…" if len(text) > DETAIL_MAX else text) or "(no detail)"
+
+
+def null_facts(result):
+    """The facts a passed result may not leave unknown (CONSUMER_DUTIES)."""
+    i, boot = result["installed"], result["first_boot"]
+    missing = [f"installed.{k}" for k in ("hostname", "proxmox_ve", "cluster") if i[k] is None]
+    missing += ["first_boot.finished"] * (boot["finished"] is None)
+    missing += ["installed.host_keys"] * (not i["host_keys"]) + ["first_boot.facts"] * (not boot["facts"])
+    return missing
+
+
 def build(plan, document, report, checks, verified=None):
     """The result of installing `plan` (made from `document`): `report` the first-boot report {file name: text},
-    `checks` the verification's {name: {"ok", "detail"}}. Refused when the plan is altered, the input is not the plan's
-    or a required check is missing."""
+    `checks` every check of the installation {name: {"ok", "detail"}} (the verification's REQUIRED_CHECKS among them).
+    Refused when the plan is altered, the input is not the plan's, a required check is missing, the first boot finished
+    before the plan was made (another plan's installation), or every check passed with a fact left unknown."""
     try:
         intact = isinstance(plan, dict) and plan.get("digest") == plan_digest(plan)
     except (KeyError, TypeError):
@@ -101,8 +168,14 @@ def build(plan, document, report, checks, verified=None):
         raise Refused(f"the verification is incomplete: no {', '.join(missing)}")
     bound = plan["bound"]
     hostname, cluster, done = (first_line(report.get(n)) for n in ("hostname", "cluster", "done"))
-    listed = [{"name": name, "ok": checks[name]["ok"] is True, "detail": str(checks[name].get("detail", ""))}
+    listed = [{"name": name, "ok": checks[name]["ok"] is True, "detail": detail_text(checks[name].get("detail"))}
               for name in sorted(checks)]
+    if STAMP_RE.fullmatch(done):
+        finished = datetime.datetime.strptime(done, STAMP).replace(tzinfo=datetime.timezone.utc)
+        created = datetime.datetime.strptime(plan["created"], STAMP).replace(tzinfo=datetime.timezone.utc)
+        if finished < created - CLOCK_SKEW:
+            raise Refused(f"the first boot finished at {done}, before the plan was made ({plan['created']}): this is not "
+                          "the installation of this plan")
     result = {
         "schema": SCHEMA_ID,
         "generator": __version__,
@@ -123,6 +196,8 @@ def build(plan, document, report, checks, verified=None):
         "status": "passed" if all(c["ok"] for c in listed) else "failed",
         "verified": (verified or utcnow()).strftime(STAMP),
     }
+    if result["status"] == "passed" and null_facts(result):
+        raise Refused(f"every check passed but {', '.join(null_facts(result))} is unknown: a check that reads it is missing")
     return contracts.check(result, SCHEMA_ID, "the installation result")
 
 
@@ -136,6 +211,8 @@ def read(document):
     missing = [name for name in REQUIRED_CHECKS if name not in names]
     if missing:
         raise Refused(f"the installation result lacks the checks {', '.join(missing)}")
+    if document["status"] == "passed" and null_facts(document):
+        raise Refused(f"the installation result says passed with {', '.join(null_facts(document))} unknown")
     return document
 
 

@@ -1,6 +1,6 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "https://doku-lab.invalid/schemas/doku.deployment-plan/1",
+  "$id": "https://doku.invalid/schemas/doku.deployment-plan/1",
   "title": "doku.deployment-plan/1",
   "description": "DeploymentPlan: what the operator reads and authorizes, made by the generator (plan.build) from a doku.deployment-input/1. digest is the SHA-256 of the canonical JSON of schema, generator, bound, digests and valid_until (not created): the authorization names it, the iso stage recomputes it.",
   "type": "object",

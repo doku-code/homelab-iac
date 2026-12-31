@@ -17,7 +17,8 @@ HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE.parent / "src"))
 sys.path.insert(0, str(HERE))
 
-from doku_proxmox_bootstrap import Refused, cli, contracts, deployment_input, installation_result, plan  # noqa: E402
+from doku_proxmox_bootstrap import (Refused, cli, contracts, deployment_input, installation_result,  # noqa: E402
+                                    observation, plan)
 from test_generator import NOW, SETTINGS, checked, rendered  # noqa: E402
 
 FIXTURES = HERE / "fixtures"
@@ -97,7 +98,7 @@ class Schemas(unittest.TestCase):
                 self.assertNotRegex(contract, r"netbox|proxmox|bootstrap", "no tool name in a contract id")
                 found = contracts.schema(contract)
                 self.assertEqual(contracts.CONTRACTS[contract], contract.replace("doku.", "").replace("/", "-") + ".schema.json")
-                self.assertEqual((found["$id"], found["title"]), (f"https://doku-lab.invalid/schemas/{contract}", contract))
+                self.assertEqual((found["$id"], found["title"]), (f"https://doku.invalid/schemas/{contract}", contract))
                 self.assertEqual(found["properties"]["schema"], {"const": contract})
                 self.assertIn("schema", found["required"])
                 open_nodes = [p for p, n in object_nodes(found) if n.get("additionalProperties") is not False]
@@ -133,6 +134,39 @@ class Schemas(unittest.TestCase):
             with self.assertRaisesRegex(Refused, "another major"):
                 contracts.check(document, contract, "the document")
 
+
+
+    def test_every_contract_has_its_fixture(self):
+        """Review 1, finding 7: a contract cannot be registered without its one valid fixture."""
+        self.assertEqual(sorted(FIXTURE_OF), sorted(contracts.CONTRACTS))
+
+    def test_every_schema_node_uses_the_supported_keywords(self):
+        """Review 1, finding 7: structure() refuses an unknown keyword only where a document reaches it; every node of
+        every registered schema is walked here, so no schema file promises a check the validator does not make."""
+        def nodes(node, path):
+            yield path, node
+            for key, child in node.get("properties", {}).items():
+                yield from nodes(child, f"{path}.{key}")
+            if isinstance(node.get("items"), dict):
+                yield from nodes(node["items"], f"{path}[]")
+        for contract in contracts.CONTRACTS:
+            for path, node in nodes(contracts.schema(contract), contract):
+                with self.subTest(path):
+                    self.assertLessEqual(set(node), contracts.KNOWN)
+                    for key in set(node) - {"properties", "items", "required", "enum", "type"}:
+                        self.assertNotIsInstance(node[key], dict, f"{path}.{key}: a node this walk would not reach")
+
+    def test_the_real_consumers_name_another_major(self):
+        """Review 1, finding 4: observation.check and deployment_input.check name another major, not a mix of
+        structural reasons."""
+        seen = json.loads((FIXTURES / "hardware-observation.json").read_text())
+        seen["schema"] = "doku.hardware-observation/2"
+        with self.assertRaisesRegex(Refused, r"refused:\n  \$\.schema: doku\.hardware-observation/2 is another major"):
+            observation.check(seen)
+        document = json.loads((FIXTURES / "deployment-input.json").read_text())
+        document["schema"] = "doku.deployment-input/2"
+        with self.assertRaisesRegex(Refused, r"refused:\n  \$\.schema: doku\.deployment-input/2 is another major"):
+            deployment_input.check(document, SETTINGS["profiles"], SETTINGS["iso"]["release"])
 
 
 class DeploymentPlan(unittest.TestCase):
@@ -231,6 +265,13 @@ class InstallationResult(unittest.TestCase):
             with self.subTest(words):
                 with self.assertRaisesRegex(Refused, words):
                     installation_result.build(plan_, document_, report, checks_, verified=VERIFIED)
+        # Each check the verification must have made, named here (not read from REQUIRED_CHECKS, which could shrink).
+        for name in ("installed.release", "installed.hostname", "installed.address", "installed.first_boot",
+                     "installed.standalone", "installed.root_login", "installed.secrets", "installed.identity"):
+            with self.subTest(missing=name):
+                with self.assertRaisesRegex(Refused, f"no {name}"):
+                    installation_result.build(fixture_plan(), document, report,
+                                              {k: v for k, v in checks.items() if k != name}, verified=VERIFIED)
 
     def test_the_producer_checks_what_it_emits(self):
         """A value outside the schema never leaves the producer (policy 1)."""
@@ -257,6 +298,77 @@ class InstallationResult(unittest.TestCase):
             with self.subTest(words):
                 with self.assertRaisesRegex(Refused, words):
                     installation_result.read(document)
+
+    def test_the_machine_installed_is_the_plans(self):
+        """Review 1, finding 2: installed.identity reads the management card and the firmware's identity on the installed
+        system; a result of another machine, or of another plan's installation, is never passed."""
+        ok = INSTALLED["observed"]
+        for change, words in (({"system_uuid": "00000000-0000-4000-8000-0000000000ee\n"}, "system uuid differs"),
+                              ({"system_serial": "SYN-SYS-0009\n"}, "system serial differs"),
+                              ({"system_uuid": "", "system_serial": ""}, "system uuid differs"),
+                              ({"addresses": ok["addresses"].replace("02:00:00:00:00:01", "02:00:00:00:00:99")},
+                               "02:00:00:00:00:01 NOT found")):
+            with self.subTest(words):
+                made = fixture_result(dict(ok, **change))
+                failed = [c for c in made["checks"] if not c["ok"]]
+                self.assertEqual([c["name"] for c in failed], ["installed.identity"])
+                self.assertIn(words, failed[0]["detail"])
+                self.assertNotIn("SYN-SYS", failed[0]["detail"], "no serial in the detail")
+        earlier = dict(ok, done="2026-12-31T11:49:59Z\n")  # the fixture plan is made at 12:00, CLOCK_SKEW is ten minutes
+        with self.assertRaisesRegex(Refused, "before the plan was made"):
+            fixture_result(earlier)
+        self.assertEqual(fixture_result(dict(ok, done="2026-12-31T11:50:00Z\n"))["status"], "passed", "within the skew")
+
+    def test_the_recorded_facts_are_the_checked_ones(self):
+        """Review 1, finding 3: the report's hostname, proxmox-ve and done mark must be usable and agree with the live
+        system, or their check fails; a passed result has no null fact."""
+        ok = INSTALLED["observed"]
+        for change, check in (({"report_hostname": "syn-pve-02.example.test\n"}, "installed.hostname"),
+                              ({"report_hostname": "not a name\n"}, "installed.hostname"),
+                              ({"report_pveversion": "proxmox-ve: 9.3.2 (running kernel: 6.17.2-1-pve)\n"}, "installed.release"),
+                              ({"report_pveversion": ""}, "installed.release"),
+                              ({"done": "yesterday\n"}, "installed.first_boot")):
+            with self.subTest(change=change):
+                made = fixture_result(dict(ok, **change))
+                self.assertEqual([c["name"] for c in made["checks"] if not c["ok"]], [check])
+                self.assertEqual(made["status"], "failed")
+        good = fixture_result()
+        self.assertEqual(installation_result.null_facts(good), [])
+        for field, path in (("hostname", ("installed", "hostname")), ("finished", ("first_boot", "finished"))):
+            with self.subTest(field):
+                tampered = copy.deepcopy(good)
+                tampered[path[0]][path[1]] = None
+                with self.assertRaisesRegex(Refused, f"says passed with {path[0]}.{path[1]} unknown"):
+                    installation_result.read(tampered)
+
+    def test_a_detail_is_one_short_printable_line(self):
+        """Review 1, finding 9: text from the installed system never reaches a report as control characters or pages."""
+        self.assertEqual(installation_result.detail_text("a\x1b[2Jb\nc\u202ed"), "a?[2Jb c?d")
+        self.assertEqual(len(installation_result.detail_text("x" * 5000)), installation_result.DETAIL_MAX)
+        self.assertEqual(installation_result.detail_text(""), "(no detail)")
+        observed = dict(INSTALLED["observed"], sshd="permitrootlogin yes\x1b]0;owned\x07\n" + "x" * 900)
+        detail = next(c["detail"] for c in fixture_result(observed)["checks"] if c["name"] == "installed.root_login")
+        self.assertEqual(contracts.errors(fixture_result(observed), "doku.installation-result/1"), [])
+        self.assertLessEqual(len(detail), 200)
+        self.assertNotRegex(detail, r"[\x00-\x1f\x7f]")
+
+    def test_the_consumer_duties_beyond_the_schema(self):
+        """Review 1, finding 6: the contradictory fixture (passed, with a failed check) is schema-valid: a copy of the
+        schema alone accepts it, so the duties are stated in the schema's description and read() refuses it."""
+        good = json.loads((FIXTURES / "installation-result.json").read_text())
+        contradictory = copy.deepcopy(good)
+        next(c for c in contradictory["checks"] if c["name"] == "installed.secrets")["ok"] = False
+        made = text(contradictory)
+        if os.environ.get(WRITE_ENV) == "1":
+            (FIXTURES / "installation-result-contradictory.json").write_text(made)
+        self.assertEqual((FIXTURES / "installation-result-contradictory.json").read_text(), made)
+        self.assertEqual(contracts.errors(contradictory, "doku.installation-result/1"), [])
+        with self.assertRaisesRegex(Refused, "says passed where its checks say failed"):
+            installation_result.read(contradictory)
+        description = contracts.schema("doku.installation-result/1")["description"]
+        for name in installation_result.REQUIRED_CHECKS:
+            self.assertIn(name, description)
+        self.assertIn("passed exactly when every listed check is ok", description)
 
     def test_summary(self):
         lines = installation_result.summary(fixture_result())
