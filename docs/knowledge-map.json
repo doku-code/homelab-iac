@@ -8539,6 +8539,229 @@
       ]
     },
     {
+      "id": "GUIDE-operator-media-preparation-mac",
+      "title": "Discovery and installation USB sticks: preparation on the Mac",
+      "summary": "Preparing the discovery sticks and the per-machine installer stick from a Mac: what each stick holds, the commands, what is not ready yet.",
+      "importance": 3,
+      "lifecycle": "active",
+      "topics": [],
+      "applies_to": [],
+      "source_paths": [],
+      "last_verified": null,
+      "review_after": null,
+      "type": "guide",
+      "status": "current",
+      "path": "docs/guides/operator-media-preparation-mac.md",
+      "tags": [
+        "guide",
+        "proxmox",
+        "bare-metal",
+        "usb",
+        "operator-procedure"
+      ],
+      "component": null,
+      "technology": null,
+      "priority": null,
+      "milestone": null,
+      "source": null,
+      "version": null,
+      "headings": [
+        "Discovery and installation USB sticks: preparation on the Mac",
+        "1. Is one reusable discovery USB sufficient?",
+        "2. Must the installation USB be generated separately for each machine?",
+        "3. Is a combined discovery and installation workflow practical?",
+        "4. Required USB capacity",
+        "5. Required software on macOS",
+        "6. Safe USB device selection",
+        "7. Discovery sticks: exact commands (ready now)",
+        "7.1 Stick A: get and check the Debian image",
+        "7.2 Stick A: write it",
+        "7.3 Stick B: format it and add the collector",
+        "7.4 After each discovery: copy the result",
+        "8. Artifact retrieval from agent-compute-01",
+        "9. Artifact integrity verification",
+        "10. Installer stick: pattern only (not ready)",
+        "11. Handling media with sensitive provisioning information",
+        "12. Secure disposal or reuse",
+        "What to do now",
+        "Not verified"
+      ],
+      "relations": {
+        "related": [
+          "GUIDE-proxmox-ve-automated-installation",
+          "GUIDE-operator-procedure-p340-amt",
+          "GUIDE-operator-procedure-pve-rack"
+        ]
+      },
+      "backrefs": [
+        {
+          "from": "GUIDE-operator-procedure-p340-amt",
+          "field": "related"
+        },
+        {
+          "from": "GUIDE-operator-procedure-pve-rack",
+          "field": "related"
+        },
+        {
+          "from": "GUIDE-proxmox-ve-automated-installation",
+          "field": "related"
+        }
+      ]
+    },
+    {
+      "id": "GUIDE-operator-procedure-p340-amt",
+      "title": "ThinkStation P340 Tiny with Intel AMT: operator procedure, phases A to M",
+      "summary": "The operator's procedure for the three P340 Tiny with Intel AMT, phases A to M: what is verified and what is still to validate on our hardware.",
+      "importance": 3,
+      "lifecycle": "active",
+      "topics": [],
+      "applies_to": [],
+      "source_paths": [],
+      "last_verified": null,
+      "review_after": null,
+      "type": "guide",
+      "status": "current",
+      "path": "docs/guides/operator-procedure-p340-amt.md",
+      "tags": [
+        "guide",
+        "proxmox",
+        "bare-metal",
+        "amt",
+        "operator-procedure"
+      ],
+      "component": null,
+      "technology": null,
+      "priority": null,
+      "milestone": null,
+      "source": null,
+      "version": null,
+      "headings": [
+        "ThinkStation P340 Tiny with Intel AMT: operator procedure, phases A to M",
+        "Overview",
+        "Never do this",
+        "A. Offline physical inspection",
+        "B. BIOS and ME firmware assessment",
+        "BIOS identification and firmware version",
+        "AMT capability",
+        "Settings that AMT needs",
+        "C. Bootable hardware discovery",
+        "D. NetBox asset reconciliation",
+        "E. Network address reservation",
+        "F. Phase credential preparation",
+        "G. MEBx and Intel AMT activation",
+        "BIOS settings",
+        "MEBx access",
+        "Configuration",
+        "Recovery from incomplete provisioning",
+        "H. Management network connection",
+        "Which port",
+        "If nothing answers",
+        "I. TLS configuration and verification",
+        "J. Remote management validation",
+        "Read-only",
+        "KVM (remote screen)",
+        "Serial console (Serial-over-LAN)",
+        "Remote power control",
+        "Boot-device selection",
+        "K. Automated Proxmox installation",
+        "Before",
+        "At the machine",
+        "If it does not finish",
+        "L. Post-installation configuration",
+        "M. Optional cluster membership",
+        "Not verified",
+        "Sources"
+      ],
+      "relations": {
+        "related": [
+          "GUIDE-proxmox-ve-automated-installation",
+          "GUIDE-operator-procedure-pve-rack",
+          "GUIDE-operator-media-preparation-mac"
+        ]
+      },
+      "backrefs": [
+        {
+          "from": "GUIDE-operator-media-preparation-mac",
+          "field": "related"
+        },
+        {
+          "from": "GUIDE-operator-procedure-pve-rack",
+          "field": "related"
+        },
+        {
+          "from": "GUIDE-proxmox-ve-automated-installation",
+          "field": "related"
+        }
+      ]
+    },
+    {
+      "id": "GUIDE-operator-procedure-pve-rack",
+      "title": "Beelink mini PC (`pve-rack`, former `pve-infra`): operator procedure, phases A to M",
+      "summary": "The operator's procedure for the Beelink mini PC reinstalled as the standalone pve-rack (the former pve-infra), phases A to M, G to J not applicable.",
+      "importance": 3,
+      "lifecycle": "active",
+      "topics": [],
+      "applies_to": [],
+      "source_paths": [],
+      "last_verified": null,
+      "review_after": null,
+      "type": "guide",
+      "status": "current",
+      "path": "docs/guides/operator-procedure-pve-rack.md",
+      "tags": [
+        "guide",
+        "proxmox",
+        "bare-metal",
+        "operator-procedure"
+      ],
+      "component": null,
+      "technology": null,
+      "priority": null,
+      "milestone": null,
+      "source": null,
+      "version": null,
+      "headings": [
+        "Beelink mini PC (`pve-rack`, former `pve-infra`): operator procedure, phases A to M",
+        "Overview",
+        "A. Offline physical inspection",
+        "B. BIOS and firmware assessment",
+        "C. Bootable hardware discovery",
+        "D. NetBox asset reconciliation",
+        "E. Network address reservation",
+        "F. Phase credential preparation",
+        "G to J. Intel AMT activation, connection, TLS, remote validation",
+        "K. Automated Proxmox installation",
+        "Before",
+        "At the machine",
+        "If it does not finish",
+        "L. Post-installation configuration",
+        "M. Optional cluster membership",
+        "Not verified",
+        "Sources"
+      ],
+      "relations": {
+        "related": [
+          "GUIDE-proxmox-ve-automated-installation",
+          "GUIDE-operator-procedure-p340-amt",
+          "GUIDE-operator-media-preparation-mac"
+        ]
+      },
+      "backrefs": [
+        {
+          "from": "GUIDE-operator-media-preparation-mac",
+          "field": "related"
+        },
+        {
+          "from": "GUIDE-operator-procedure-p340-amt",
+          "field": "related"
+        },
+        {
+          "from": "GUIDE-proxmox-ve-automated-installation",
+          "field": "related"
+        }
+      ]
+    },
+    {
       "id": "GUIDE-penpot",
       "title": "Penpot: access, onboarding without mail, invitations, lost access, deployment runbook, upgrade and rollback",
       "summary": "Penpot 2.20.0 on k3s (chart 1.17.0): shared PostgreSQL, Garage, own Valkey, Authentik OIDC, no SMTP; runbook with the compatibility check (#683)",
@@ -9967,15 +10190,31 @@
         "Credentials",
         "First boot",
         "The ISO: validity and disposal",
-        "Tests"
+        "Tests",
+        "Operator procedures"
       ],
       "relations": {
         "related": [
           "REF-proxmox-ve-9-3-automated-installation",
-          "REF-proxmox-backup-server-4-2-unattended-installation-proxmox-ba"
+          "REF-proxmox-backup-server-4-2-unattended-installation-proxmox-ba",
+          "GUIDE-operator-procedure-p340-amt",
+          "GUIDE-operator-procedure-pve-rack",
+          "GUIDE-operator-media-preparation-mac"
         ]
       },
       "backrefs": [
+        {
+          "from": "GUIDE-operator-media-preparation-mac",
+          "field": "related"
+        },
+        {
+          "from": "GUIDE-operator-procedure-p340-amt",
+          "field": "related"
+        },
+        {
+          "from": "GUIDE-operator-procedure-pve-rack",
+          "field": "related"
+        },
         {
           "from": "GUIDE-provisioning-data-contracts",
           "field": "related"
@@ -27364,6 +27603,9 @@
       "GUIDE-openproject-migration",
       "GUIDE-openproject-structure",
       "GUIDE-operating-system-patching",
+      "GUIDE-operator-media-preparation-mac",
+      "GUIDE-operator-procedure-p340-amt",
+      "GUIDE-operator-procedure-pve-rack",
       "GUIDE-penpot",
       "GUIDE-penpot-agent-sessions",
       "GUIDE-penpot-project-onboarding",
@@ -27663,6 +27905,9 @@
       "TASK-020",
       "TASK-120"
     ],
+    "amt": [
+      "GUIDE-operator-procedure-p340-amt"
+    ],
     "ansible": [
       "GUIDE-disposable-vm",
       "GUIDE-map-deployment",
@@ -27763,6 +28008,9 @@
       "TASK-093"
     ],
     "bare-metal": [
+      "GUIDE-operator-media-preparation-mac",
+      "GUIDE-operator-procedure-p340-amt",
+      "GUIDE-operator-procedure-pve-rack",
       "GUIDE-proxmox-ve-automated-installation"
     ],
     "baseline": [
@@ -28156,6 +28404,9 @@
       "GUIDE-openproject-migration",
       "GUIDE-openproject-structure",
       "GUIDE-operating-system-patching",
+      "GUIDE-operator-media-preparation-mac",
+      "GUIDE-operator-procedure-p340-amt",
+      "GUIDE-operator-procedure-pve-rack",
       "GUIDE-penpot",
       "GUIDE-penpot-agent-sessions",
       "GUIDE-penpot-project-onboarding",
@@ -28587,6 +28838,11 @@
       "GUIDE-operating-system-patching",
       "TASK-132"
     ],
+    "operator-procedure": [
+      "GUIDE-operator-media-preparation-mac",
+      "GUIDE-operator-procedure-p340-amt",
+      "GUIDE-operator-procedure-pve-rack"
+    ],
     "orchestration": [
       "ADR-021",
       "ADR-027",
@@ -28811,6 +29067,9 @@
       "ARCH-kiosk-display",
       "GUIDE-kiosk-vm",
       "GUIDE-map-infrastructure",
+      "GUIDE-operator-media-preparation-mac",
+      "GUIDE-operator-procedure-p340-amt",
+      "GUIDE-operator-procedure-pve-rack",
       "GUIDE-provisioning-data-contracts",
       "GUIDE-proxmox-backup-server-on-truenas-install-configure-register",
       "GUIDE-proxmox-hosts",
@@ -29222,6 +29481,7 @@
       "TASK-038"
     ],
     "usb": [
+      "GUIDE-operator-media-preparation-mac",
       "REF-proxmox-pci-usb-mapping-and-radeon-680m-passthrough"
     ],
     "valkey": [

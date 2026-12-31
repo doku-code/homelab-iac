@@ -8,7 +8,7 @@ importance: 3
 created: 2026-12-30
 updated: 2026-12-31
 tags: [guide, proxmox, installation, bare-metal]
-related: [REF-proxmox-ve-9-3-automated-installation, REF-proxmox-backup-server-4-2-unattended-installation-proxmox-ba]
+related: [REF-proxmox-ve-9-3-automated-installation, REF-proxmox-backup-server-4-2-unattended-installation-proxmox-ba, GUIDE-operator-procedure-p340-amt, GUIDE-operator-procedure-pve-rack, GUIDE-operator-media-preparation-mac]
 ---
 
 # Proxmox VE automated installation
@@ -266,7 +266,8 @@ in about an hour, with docker or podman for the assistant:
 4. The installer: the VM must power off within 30 minutes, the target must be written, scsi0 and scsi2 left alone
    (scsi0 is compared for the last time here: Debian boots next). The wait stops at once, with the reason, when the
    Debian address answers on port 22: the installer opens no SSH, so the VM booted Debian. The negative runs' 15
-   minutes prove something only if the installation took less, which is checked.
+   minutes prove something only if the installation took less, which is checked. While it installs, the installer environment takes a
+   DHCP lease on the LAN (seen in runs 4 and 5 of #1107); the answer's static address is the installed system's.
 5. The installed system's first boot: the host key it shows on the network (`ssh-keyscan`), then the ACPI power button.
    Debian again from scsi0: it must boot as itself and be `running` (`degraded` fails), and it reads the installed system with that system off
    (`validation.READ_INSTALLED`: its host keys, the first-boot report, the login screen's file). Only if the two
@@ -368,3 +369,10 @@ file's exact structure, the digest's sensitivity, the iso stage on a fake contai
 (`tests/proxmox-install.py`: settings and pins, the seam, the recipe shared with the PBS installer, the wrapper, the Make
 targets; `tests/proxmox-install-validate.py`: both VM runs against fakes of the workflow, the host, the VM and, for the
 installation run, the package's own stages on its fake engine; the host scripts against fake `qm`, `pvesm` and `pvesh`).
+
+## Operator procedures
+
+What the operator does at the machines, phase by phase, with what is verified and what is still to validate on our
+hardware: [ThinkStation P340 Tiny with Intel AMT](operator-procedure-p340-amt.md) (`pve-k3s-01` to `03`),
+[`pve-rack`, the former `pve-infra`](operator-procedure-pve-rack.md), and [the USB sticks from a
+Mac](operator-media-preparation-mac.md) (#1191).
