@@ -6,7 +6,7 @@ type: guide
 status: current
 importance: 4
 created: 2026-12-05
-updated: 2026-12-23
+updated: 2026-12-31
 tags: [guide, ci, runner, forgejo]
 related: [ADR-025, ADR-028, ADR-008, ADR-014, REF-forgejo-runner-13-0-0-configuration-capacity-timeouts-contai, REF-forgejo-17-actions-workflows-of-fork-pull-requests-need-appr, REF-forgejo-actions-17-runs-jobs-and-runner-queues-for-ci-metric]
 source_paths: [ansible/playbooks/configure-ci-runner.yml, scripts/ci-collector.py, services/forgejo/ci-collector, ansible/vars/forgejo-runner.yml, terraform/stacks/ci-runner, terraform/stacks/ci-runner-pool, scripts/ci-runner-pool-preflight.py, scripts/ci-base-digest.sh, scripts/sdk-release-upload.py, scripts/sdk_release_check.py, services/ci-images/base/Dockerfile, .forgejo/workflows/publish-ci-base.yml, tests/ci-runner.py, tests/sdk-release.py]
@@ -443,7 +443,7 @@ The lead's, in this order. **[operator]** marks a step that needs the operator's
    each SDK repository, Settings → Actions → Secrets). Check, with a token that can read them:
 
    ```sh
-   for scope in orgs/doku-automation repos/doku-automation/doku-secrets-sdk repos/doku-automation/doku-netbox-sdk repos/doku-automation/doku-plane-sdk; do
+   for scope in orgs/doku-automation repos/doku-automation/doku-secrets-sdk repos/doku-automation/doku-netbox-sdk; do
      curl -sf -H @<(printf 'Authorization: token %s\n' "$FORGEJO_TOKEN") "https://git.doku-lab.net/api/v1/$scope/actions/secrets" |
        jq -r --arg s "$scope" '.[].name | "\($s) \(.)"' || echo "STOP: no answer for $scope"; done | grep PACKAGE_PUBLISH
    ```
@@ -454,22 +454,20 @@ The lead's, in this order. **[operator]** marks a step that needs the operator's
 
    ```sh
    curl -sf "https://git.doku-lab.net/api/v1/packages/doku-automation?limit=50" | jq -r '.[] | "\(.type) \(.name) \(.version)"' | sort
-   for r in doku-secrets-sdk doku-netbox-sdk doku-plane-sdk doku-ansible-collection doku-tofu-modules; do
+   for r in doku-secrets-sdk doku-netbox-sdk doku-ansible-collection doku-tofu-modules; do
      echo "$r: $(curl -sf "https://git.doku-lab.net/api/v1/repos/doku-automation/$r/tags?limit=50" | jq -r '[.[].name] | sort | join(" ")')"; done
-   for p in doku-secrets doku-netbox doku-plane; do
+   for p in doku-secrets doku-netbox; do
      curl -sf "https://git.doku-lab.net/api/packages/doku-automation/pypi/simple/$p/" | grep -o '[a-z_]*-[0-9.]*[-a-z0-9]*\.\(whl\|tar\.gz\)#sha256=[0-9a-f]*'; done
    ```
 
    Expected (the audit's A2-06 data, read again on 2026-12-07): exactly `pypi doku-netbox 0.2.0`, `pypi doku-netbox 0.2.1`,
-   `pypi doku-plane 0.1.0`, `pypi doku-plane 0.3.0`, `pypi doku-secrets 0.1.0`; tags secrets `v0.1.0`, netbox
-   `v0.2.0 v0.2.1`, plane `v0.1.0 v0.3.0`, collection `v0.1.0`, tofu-modules `v1.0.0 v1.1.0 v1.2.0`; the sha256 of
-   doku-secrets 0.1.0 and doku-netbox 0.2.1 equal to the hashes in `requirements-doku.txt` (doku-plane 0.3.0's are no
-   longer there: its pin left with Plane, TASK-126; compare them with the 2026-12-07 reading instead). Newer tags and
+   `pypi doku-secrets 0.1.0`; tags secrets `v0.1.0`, netbox `v0.2.0 v0.2.1`, collection `v0.1.0`, tofu-modules
+   `v1.0.0 v1.1.0 v1.2.0`; the sha256 of doku-secrets 0.1.0 and doku-netbox 0.2.1 equal to the hashes in
+   `requirements-doku.txt`. The retired Plane client's repository and packages are deleted (#1238). Newer tags and
    versions since that day: the [program registry](../architecture/dokulab-program.md#registry). Any other package,
    version or hash: stop and tell the operator (a version can be deleted and uploaded again).
 3. **Tag protection** on each of doku-secrets-sdk and doku-netbox-sdk (Settings → Branches → Protected tags): pattern
-   `v*`, allowed users: the operator's account only. doku-plane-sdk is archived since 2026-12-09 (read-only, TASK-126)
-   and needs none. Check:
+   `v*`, allowed users: the operator's account only. Check:
 
    ```sh
    for r in doku-secrets-sdk doku-netbox-sdk; do

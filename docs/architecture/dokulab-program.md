@@ -6,7 +6,7 @@ type: architecture
 status: current
 importance: 5
 created: 2026-12-04
-updated: 2026-12-24
+updated: 2026-12-31
 tags: [architecture, program, sdk, packages, forgejo, renovate, plane, wiki]
 component: program
 related: [ADR-021, ADR-022, GUIDE-engineering-orchestration, GUIDE-plane, GUIDE-openproject, GUIDE-agent-worker-rules, GUIDE-wiki, ARCH-platform, M016, M017, M018, M019, M020, M021, M022]
@@ -53,14 +53,13 @@ flowchart LR
     NB[doku-netbox-sdk]
     TOFU[doku-tofu-modules]
     ANS[doku-ansible-collection]
-    PLN[doku-plane-sdk]
   end
   subgraph plat[doku-platform]
     REN[renovate-config]
     SBX[dokulab-sandbox]
   end
   REG[(Forgejo package registries)]
-  SEC & NB & ANS & PLN -->|release CI| REG
+  SEC & NB & ANS -->|release CI| REG
   TOFU -->|Git tags| HL
   REG --> HL[Homelab/homelab-iac]
   REG --> SBX
@@ -91,7 +90,7 @@ applied by the structure tool ([structure guide](../guides/openproject-structure
 | Project | Holds |
 |---|---|
 | `dokulab-program` "DokuLab Engineering — Program Management" (the parent) | program-level work: objectives, milestones (versions shared with the subprojects), cross-repository work, global priorities, integration and release coordination |
-| one subproject per participating repository (`homelab-iac`, `doku-secrets-sdk`, `doku-netbox-sdk`, `doku-plane-sdk`, `doku-tofu-modules`, `doku-ansible-collection`, `renovate-config`, `dokulab-sandbox`, `doku-engineering`) | the work of one repository |
+| one subproject per participating repository (`homelab-iac`, `doku-secrets-sdk`, `doku-netbox-sdk`, `doku-tofu-modules`, `doku-ansible-collection`, `renovate-config`, `dokulab-sandbox`, `doku-engineering`) | the work of one repository |
 
 A migrated work package carries its `TASK-NNN` in the field "Task identifier". Saved queries ("Dependency-ready work",
 "Active assignments" and the rest) and boards come from the same file.
@@ -152,10 +151,13 @@ documentation at that tag only while the tag still points at that commit.
 | `doku-platform/renovate-config` | shared Renovate presets, onboarded repositories | presets | v1.1.0 (commit ced0678ff0eaae510b3a960abbc9efce2b23d554), the portal's pin; the latest tag is v1.3.0 (2026-12-23, #807; the repository has a changelog and a validation workflow since that release): the full commits of v1.2.0 (15699650, abbreviated) and v1.3.0 are not recorded here, so the portal stays at v1.1.0 until one is | Renovate; homelab-iac extends it at v1.3.0 (`renovate.json`, #820), the Python SDKs at `python-sdk#v1.1.0`, the collection at v1.0.0, doku-tofu-modules unpinned (audit A1-10; the other repositories' pins as the review of #780 read them) | public | TASK-054 |
 | `doku-automation/doku-tofu-modules` | OpenTofu modules (headless-vm, headless-vm-disposable, lxc-container, lxc-container-host-mounts) | Git tags | v1.6.0 (commit 6951f412beafdf0c1349eb0ced53c280383284d4) | homelab-iac, every root at the one release v1.6.0, pinned by commit (#820; `tests/collection-adoption.py` refuses a second release): every live VM root but `pve-management-control`, `home-assistant` and `ci-disposable` (TASK-109, WP #350, WP #353), `agent-compute` and `kiosk` included, and the container roots `edge`, `vaultwarden` (lxc-container) and `media` (lxc-container-host-mounts; v1.6.0 ignores `user_account`, which bpg/proxmox replaces a container for) | public | TASK-057, TASK-109 |
 | `doku-automation/doku-ansible-collection` | `doku.infra` collection | collection archive (release asset) | v0.2.0 (commit 564e5106823730ea4cbc12ceb0dc5ca0fc299b05), the version the portal publishes; homelab-iac pins v0.3.0 (#806, #830; archive and FILES.json pinned by checksum), whose full commit is not recorded here, so the portal stays at v0.2.0 | homelab-iac (`ansible/requirements.yml`: seventeen playbooks use its roles) | public | TASK-060, WP #356, WP #357 |
-| `doku-automation/doku-plane-sdk` | Plane API client and work-item sync | PyPI `doku-plane` | 0.3.0 published (tag v0.3.0, commit 0ce9d769e79fccb4d632541a0c7f3cbf095b77a0); 0.2.0 was never tagged or published | none (homelab-iac's pin and tooling removed, TASK-126) | public, **archived** on Forgejo since 2026-12-09 (Plane decommissioned, TASK-126; the date as the lead recorded it in #833): releases and package versions kept ([decommissioning](../guides/plane-decommissioning.md#after-the-merge-the-leads-five-live-steps)); still listed in `services/openproject/structure.yaml` and `services/forgejo/external-wiki.yaml` | TASK-056, TASK-126 |
 | `doku-platform/doku-engineering` | shared engineering toolkit (release notes, release check, convention checks, templates) | none yet | 0.1.0 tagged, never uploaded (its full commit is not recorded here, so the portal does not publish it yet); 0.2.0 prepared (changelog dated 2026-12-23), untagged and not uploaded, waiting for #786 | none yet | public; OpenProject project only | TASK-110 |
 | `doku-platform/dokulab-sandbox` | independent consumer | none | planned | | not created (not to be created to fill this row: audit of 2026-12-07) | TASK-059 |
 | container image `ci-base` (built from `services/ci-images/base` of homelab-iac; package of the user `doku-code`, no repository of its own) | the image every CI job runs in | OCI image | 1.0.0, built by hand on 2026-09-20; every label references it by digest (`ansible/playbooks/configure-ci-runner.yml` `ci_runner_ci_base_image`, TASK-113, audit A2-03) | both runners' labels | pinned by digest; the next version comes from a new publication (TASK-113) | TASK-113 |
+
+Retired: `doku-automation/doku-plane-sdk`, the Plane client `doku-plane` (0.3.0 its last release), archived with Plane
+on 2026-12-09 (TASK-126) and consumed by nothing since; its repository, releases and packages are deleted after
+#1238 (the operator's authorization, #1099 comment 5133). Its OpenProject project stays, unmanaged (#1238).
 
 ### Maturity, reconciled on 2026-12-07
 
@@ -172,7 +174,7 @@ cannot show is said so.
 | Secret-store client `doku-secrets` 0.1.0 | `doku-automation/doku-secrets-sdk` | TASK-050, TASK-051 (M018) | I R M P A V | `scripts/secrets.py` imports it; every credentialed Make target runs through it (the k3s plan and apply and the NetBox synchronisation of 2026-12-07) | D: what the 305-line wrapper still implements itself is not audited; no release page for v0.1.0; 0.2.0 prepared, untagged (#786) |
 | Inventory and reconciliation `doku-netbox` 0.2.1 | `doku-automation/doku-netbox-sdk` | TASK-053, TASK-061 (M018) | I R M P A V | `scripts/netbox-sync.py` (timer every 15 minutes; applied runs of 2026-12-07), three Windmill scripts, the disposable-VM leases (`lab-disp-01` created 2026-12-07) | no release pages for v0.2.0 and v0.2.1; the equivalence test's golden file is stale and outside Validate |
 | The same, 0.3.0: observed, not observed, confirmed absent | `doku-automation/doku-netbox-sdk` | TASK-117 | I R M (tagged 0.3.0 on 2026-12-07) | none yet; the interim filter in `scripts/netbox-sync.py` (`unobserved_guests`, `observed_only`) stands in until the release is consumed, then it is removed (expiry: the change that pins 0.3.0, #782) | P: not read from this repository; A V D (#782); 0.4.0 prepared after it, untagged (#786) |
-| Plane client `doku-plane` 0.3.0 | `doku-automation/doku-plane-sdk` | TASK-063 (M017) | I R M P A | none since TASK-126 (pin and tooling removed) | retired with Plane (TASK-126); package versions kept; repository archived since 2026-12-09 ([decommissioning](../guides/plane-decommissioning.md#after-the-merge-the-leads-five-live-steps), step 4) |
+| Plane client `doku-plane` 0.3.0 | `doku-automation/doku-plane-sdk` | TASK-063 (M017) | I R M P A | none since TASK-126 (pin and tooling removed) | retired with Plane (TASK-126), repository archived since 2026-12-09; the repository, its releases and packages are deleted after #1238 |
 | OpenTofu modules v1.6.0 in every root (#820) | `doku-automation/doku-tofu-modules` | TASK-057, TASK-058 (M018, M019), WP #350 to #353 | I R M P (A and V for v1.6.0: after the lead's plans) | v1.6.0 is pinned in every root by #820; A and V here are the earlier releases' (v1.4.0, v1.5.0 for `kiosk`, v1.3.0 for the container roots), at every live VM root but `pve-management-control`, `home-assistant` and `ci-disposable`, each pinned by commit: `ci-runner` applied on 2026-12-10 (plan without changes); `dns`, `phase`, `authentik`, `observability`, `storage`, `k3s`, `postgresql`, `deploy-runner` and `validation-guest` planned against the live state on 2026-12-10 with no change, every former address moved; `ci-runner-pool` not applied, `disposable-vm` per request; since then `agent-compute`, `kiosk` and the container roots `edge`, `vaultwarden` and `media` (WP #354) | open: v1.6.0 is adopted and verified only by the lead's plans of the sixteen roots, recorded on #820 (expected: no change, the baseline's image-file replacement in `phase`, `observability` and `k3s`, and `vaultwarden-plan` refused by the container guard, #597); D: `terraform/modules/headless-vm` is still the source of the legacy root `pve-lab-k3s` |
 | Collection `doku.infra` v0.3.0 (#830; v0.2.0 before) | `doku-automation/doku-ansible-collection` | TASK-060 (M018), WP #355 to #357, #830 | I R M P (A for v0.3.0: after the lead's dry runs; v0.2.0 was applied) | `ansible/requirements.yml` pins the release archive; seventeen playbooks use its roles: `headless_baseline` in thirteen playbooks and two local roles, `internal_resolvers` in six playbooks, `forgejo_runner` in three, `nfs_server` and `guest_base` in one each | V: no run since adoption is recorded per playbook; D: the other local roles against the collection: [inventory](../investigations/local-ansible-roles-against-the-doku-infra-collection.md) |
 | Renovate presets v1.3.0 | `doku-platform/renovate-config` | TASK-054 (M017), #807 | I R M P A V | `renovate.json` extends `#v1.3.0` (#820; `#v1.2.0` before); the CronJob opened four pull requests on 2026-12-07 | the Python SDKs extend `python-sdk#v1.1.0`, the collection v1.0.0, `doku-tofu-modules` is unpinned (as the review of #780 read them); the four pull requests were unreviewed on 2026-12-07 |
@@ -225,7 +227,7 @@ and `doku-platform` organizations are public.
 
 ## Package dependencies
 
-`doku-netbox` and `doku-plane` take tokens from their caller; neither depends on `doku-secrets`. Consumers wire
+`doku-netbox` takes tokens from its caller; it does not depend on `doku-secrets`. Consumers wire
 them: `doku-secrets run /netbox -- doku-netbox plan`. The first operational workflow (M019) depends on
 `doku-secrets`, `doku-netbox` and the headless-vm module.
 

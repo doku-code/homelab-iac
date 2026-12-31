@@ -5,7 +5,7 @@
 #                 in the tab); the URL is the repository's page of the Wiki.js portal. The link discloses nothing:
 #                 the portal answers on the LAN only (services/wiki/access.yaml), and the repository's README is
 #                 sufficient by itself (installation, usage, links to its own docs/ on Forgejo; tests/forgejo-external-wiki.py).
-# wiki: off       no Wiki tab at all (has_wiki false). The six SDK and configuration repositories, for now (lead's
+# wiki: off       no Wiki tab at all (has_wiki false). The five SDK and configuration repositories, for now (lead's
 #                 decision, review of TASK-111): their built-in wikis are empty, and a tab pointing public readers at
 #                 a LAN-only portal waits until TASK-110 has made their READMEs sufficient and the operator has
 #                 decided; the portal still publishes them (repositories/<name>).
@@ -35,6 +35,4 @@ repositories:
   - repository: doku-automation/doku-tofu-modules
     wiki: "off"
   - repository: doku-automation/doku-ansible-collection
-    wiki: "off"
-  - repository: doku-automation/doku-plane-sdk
     wiki: "off"

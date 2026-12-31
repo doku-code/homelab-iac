@@ -728,11 +728,11 @@ def test_checklist():
     assert "checklist step H3 has it checked and removed by hand" in guide
     fake = seeded_fake()
     assert run(fake, "apply")[0] == 0
-    pid = next(p["id"] for p in fake.projects.values() if p["identifier"] == "doku-plane-sdk")
+    pid = next(p["id"] for p in fake.projects.values() if p["identifier"] == "doku-tofu-modules")
     debt = next(t["id"] for t in fake.types.values() if t["name"] == "Technical Debt")
     fake.project_types[pid].discard(debt)
     code, out = run(fake, "plan")
-    assert "project doku-plane-sdk: enable type Technical Debt (checklist step H1" in out, out
+    assert "project doku-tofu-modules: enable type Technical Debt (checklist step H1" in out, out
 
 
 def role_clients(fake):

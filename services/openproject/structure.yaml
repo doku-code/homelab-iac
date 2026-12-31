@@ -24,7 +24,6 @@ projects:
     homelab-iac: {identifier: homelab-iac, name: homelab-iac, forgejo: Homelab/homelab-iac}
     doku-secrets-sdk: {identifier: doku-secrets-sdk, name: doku-secrets-sdk, forgejo: doku-automation/doku-secrets-sdk}
     doku-netbox-sdk: {identifier: doku-netbox-sdk, name: doku-netbox-sdk, forgejo: doku-automation/doku-netbox-sdk}
-    doku-plane-sdk: {identifier: doku-plane-sdk, name: doku-plane-sdk, forgejo: doku-automation/doku-plane-sdk}
     doku-tofu-modules: {identifier: doku-tofu-modules, name: doku-tofu-modules, forgejo: doku-automation/doku-tofu-modules}
     doku-ansible-collection: {identifier: doku-ansible-collection, name: doku-ansible-collection, forgejo: doku-automation/doku-ansible-collection}
     renovate-config: {identifier: renovate-config, name: renovate-config, forgejo: doku-platform/renovate-config}
@@ -40,7 +39,9 @@ repository_spellings:
   Homelab/homelab-iac: homelab-iac
   doku-automation/doku-secrets-sdk: doku-secrets-sdk
   doku-automation/doku-netbox-sdk: doku-netbox-sdk
-  doku-automation/doku-plane-sdk: doku-plane-sdk
+  # Retired with Plane (#1238): these records went to the OpenProject project doku-plane-sdk at the migration, which
+  # stays there, unmanaged by this file; the mapping only keeps the frozen records valid.
+  doku-automation/doku-plane-sdk: parent
   doku-tofu-modules: doku-tofu-modules
   doku-automation/doku-tofu-modules: doku-tofu-modules
   doku-automation/doku-ansible-collection: doku-ansible-collection

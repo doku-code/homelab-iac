@@ -6,7 +6,7 @@ type: guide
 status: archived
 importance: 3
 created: 2026-12-04
-updated: 2026-12-08
+updated: 2026-12-31
 tags: [guide, plane, k3s, argocd]
 topics: [plane, project-management, program-sync, orchestration, reconciliation, worker-broker, promotion, windmill, postgresql, minio, rabbitmq, valkey, backup, authentik, garage, s3, object-storage]
 source_paths: [scripts/agent-worker.sh, windmill/f/plane, ansible/vars/postgresql-apps.yml, ansible/vars/dns.yml]
@@ -18,7 +18,8 @@ related: [TASK-055, TASK-056, TASK-071, REF-plane-external-s3-garage, GUIDE-gara
 > **Archived (TASK-126, 2026-12-08).** Plane is decommissioned: OpenProject is the one backlog
 > ([ADR-030](../decisions/ADR-030-openproject-owns-the-operational-backlog-after-the-cutover-g.md)), and the repository no
 > longer deploys, synchronizes or relays anything of Plane's. This page describes Plane as it ran, for reading the
-> history and the final recovery archive; none of its commands exist any more. The decommissioning, the archive and
+> history and the final recovery archive; none of its commands exist any more, and the SDK it called (`doku-plane`,
+> `doku-automation/doku-plane-sdk`) is deleted (#1238). The decommissioning, the archive and
 > how to restore from it: [Plane's decommissioning](plane-decommissioning.md).
 
 Plane is the project and work tracker of the operator and the agents (TASK-055; the API integration is TASK-056).
