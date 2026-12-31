@@ -471,6 +471,11 @@ class Iso(unittest.TestCase):
             self.assertNotIn(secret, text, "the manifest is sanitized")
         (argv,) = engine.calls
         self.assertIn(f"{self.cache.resolve()}:/source:ro", argv)
+        # Named for its run's directory, so that an interrupted build's container can be found and removed.
+        name = argv[argv.index("--name") + 1]
+        box = next(a.split(":")[0] for a in argv if a.endswith(":/work"))
+        self.assertEqual(name, iso.container_name(box))
+        self.assertRegex(name, r"^doku-proxmox-iso-run-[A-Za-z0-9_]+$")
         self.assertIn(self.settings["assistant"]["image"], argv)
         script = argv[-1]
         self.assertIn("prepare-iso /source/proxmox-ve_9.3-1.iso --fetch-from iso --answer-file /work/answer.toml", script)
@@ -633,9 +638,41 @@ class FirstBoot(unittest.TestCase):
         first = lambda word: next(i for i, c in enumerate(commands) if word in c)  # noqa: E731
         self.assertLess(first("ssh-host-keys.issue"), first("doku-install-report"), "fingerprints first")
         self.assertNotIn("set -e", text, "a failing fact never stops the script")
-        for forbidden in ("pvecm", "curl", "wget", "mkfs", "wipefs", "systemctl"):
+        for forbidden in ("pvecm", "curl", "wget", "mkfs", "wipefs"):
             self.assertFalse([c for c in commands if forbidden in c], forbidden)
+        # The one setting it makes (review 2, decision 3): its only service command reloads ssh, after `sshd -t`.
+        self.assertEqual([c.strip() for c in commands if "systemctl" in c], ["systemctl reload ssh"])
+        self.assertLess(first("sshd -t"), first("systemctl reload ssh"))
+        self.assertIn("fact root-login root_key_only /etc/ssh/sshd_config.d", commands)
         subprocess.run(["sh", "-n", str(cli.FIRST_BOOT)], check=True)
+
+    def root_key_only(self, sshd_ok):
+        """The script's root_key_only function, run alone in sh against a scratch directory and stand-ins for sshd
+        and systemctl that log their arguments."""
+        text = cli.FIRST_BOOT.read_text()
+        function = text[text.index("root_key_only() {"):]
+        function = function[:function.index("\n}\n") + 3]
+        with tempfile.TemporaryDirectory() as base:
+            base = Path(base)
+            (base / "bin").mkdir()
+            (base / "bin/sshd").write_text(f'#!/bin/sh\necho "sshd $*" >> "{base}/log"\nexit {0 if sshd_ok else 255}\n')
+            (base / "bin/systemctl").write_text(f'#!/bin/sh\necho "systemctl $*" >> "{base}/log"\n')
+            for name in ("sshd", "systemctl"):
+                (base / "bin" / name).chmod(0o755)
+            done = subprocess.run(["sh", "-c", function + f'root_key_only "{base}/sshd_config.d"'], capture_output=True,
+                                  text=True, env={"PATH": f"{base}/bin:/usr/bin:/bin"})
+            log = (base / "log").read_text().splitlines()
+            files = {p.name: p.read_text() for p in (base / "sshd_config.d").iterdir()}
+        return done.returncode, done.stdout, log, files
+
+    def test_root_key_only(self):
+        code, _, log, files = self.root_key_only(sshd_ok=True)
+        self.assertEqual((code, log), (0, ["sshd -t", "systemctl reload ssh"]))
+        self.assertEqual(list(files), ["10-doku-root-key-only.conf"])
+        self.assertIn("\nPermitRootLogin prohibit-password\n", files["10-doku-root-key-only.conf"])
+        code, out, log, files = self.root_key_only(sshd_ok=False)
+        self.assertEqual((code, log, files), (1, ["sshd -t"], {}), "a refused configuration: removed, nothing reloaded")
+        self.assertIn("refused", out)
 
 
 if __name__ == "__main__":

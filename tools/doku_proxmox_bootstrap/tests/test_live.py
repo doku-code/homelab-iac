@@ -23,6 +23,8 @@ BEFORE, AFTER = "a" * 64, "b" * 64
 LINE = live.kernel_line(KERNEL, STOCK)
 # lvs in the live system with the old disk's group seen and left alone (lv_attr's fifth character `-`).
 INACTIVE = "  pve data          twi---tz--\n  pve root          -wi-------\n  pve swap          -wi-------\n  pve vm-100-disk-0 Vwi---tz--"
+# As seen on the VM (2026-12-31): the stock live system activates the group.
+ACTIVE = "  pve data          twi-a-tz--\n  pve root          -wi-a-----\n  pve swap          -wi-a-----\n  pve vm-100-disk-0 Vwi-a-tz--"
 
 
 def vm_disk(name, serial, kinds, size):
@@ -215,10 +217,9 @@ class Dialogue(unittest.TestCase):
                                         live.OPERATOR[2], live.diagnostics("END"), live.POWER_OFF])
         results = live.checks(console.transcript, BEFORE, BEFORE, OLD, STICK, system.grub[0])
         self.assertEqual(sorted(k for k, v in results.items() if not v["ok"]), [], results)
-        self.assertEqual(results["live.boot.pve_inactive"]["detail"], "listed, all inactive: data, root, swap, vm-100-disk-0")
         self.assertEqual(set(results), {
-            "old_disk.unchanged", "live.boot.pve_inactive", "live.boot.no_disk_swap", "live.boot.old_disk_unmounted",
-            "live.tools", "live.cmdline", "live.end.pve_inactive", "live.end.no_disk_swap", "live.end.old_disk_unmounted",
+            "old_disk.unchanged", "live.boot.no_disk_swap", "live.boot.old_disk_unmounted",
+            "live.tools", "live.cmdline", "live.end.no_disk_swap", "live.end.old_disk_unmounted",
             "collector.exit", "observation.valid", "observation.old_disk", "observation.stick"})
         self.assertIn("console=ttyS0", results["live.cmdline"]["detail"])
         self.assertNotIn("\x1b", console.transcript)
@@ -314,13 +315,10 @@ class Verdicts(unittest.TestCase):
         unread["storage"][2].update(signatures=None, signatures_status="failed")
         cases = {
             "the old disk changed": ({"after": AFTER}, ["old_disk.unchanged"]),
-            "pve activated": ({"lvm": INACTIVE.replace("twi---tz--", "twi-a-tz--").replace("-wi-------", "-wi-a-----", 1)},
-                              ["live.boot.pve_inactive", "live.end.pve_inactive"]),
-            "a volume suspended": ({"lvm": INACTIVE.replace("Vwi---tz--", "Vwi-s-tz--")},
-                                   ["live.boot.pve_inactive", "live.end.pve_inactive"]),
-            "lvs saw nothing": ({"lvm": ""}, ["live.boot.pve_inactive", "live.end.pve_inactive"]),
-            "lvs failed": ({"lvm": "sudo: lvs: command not found"}, ["live.boot.pve_inactive", "live.end.pve_inactive"]),
-            "one volume not listed": ({"lvm": INACTIVE.rsplit("\n", 1)[0]}, ["live.boot.pve_inactive", "live.end.pve_inactive"]),
+            # The old disk's group activated, or not seen: recorded, not a failure (measured: the live system activates
+            # it and writes nothing; the hash decides).
+            "pve activated": ({"lvm": ACTIVE}, []),
+            "lvs saw nothing": ({"lvm": ""}, []),
             "a word of the kernel line lost": ({"lost_word": "console=ttyS0,115200n8"}, ["live.cmdline"]),
             "boot=live lost": ({"lost_word": "boot=live"}, ["live.cmdline"]),
             "swap on the old disk": ({"swaps": "/dev/dm-1  partition  524284  0  -2"},
@@ -339,8 +337,6 @@ class Verdicts(unittest.TestCase):
         for name, (kwargs, failed) in cases.items():
             with self.subTest(name):
                 self.assertEqual(self.run_with(**kwargs)[0], failed)
-        failed, results = self.run_with(lvm="")
-        self.assertIn("not read: lvs did not list pve/data", results["live.boot.pve_inactive"]["detail"])
         failed, results = self.run_with(extra="nolvm", lost_word="nolvm")
         self.assertEqual(failed, ["live.cmdline"])
         self.assertIn("missing: nolvm", results["live.cmdline"]["detail"])
@@ -385,6 +381,47 @@ class Verdicts(unittest.TestCase):
     def test_clean(self):
         self.assertEqual(live.clean("\x1b[?2004l\rDOKU-RUN-BOOT-LVM\r\n\x1b[0;32mok\x1b[0m\r\n"), "DOKU-RUN-BOOT-LVM\nok\n")
         self.assertEqual(live.clean("progress 10%\rprogress 100%\n"), "progress 100%\n")
+
+
+class Observations(unittest.TestCase):
+    def seen(self, **kwargs):
+        clock = Clock()
+        return live.observations(boot(LiveSystem(clock, **kwargs), clock).transcript)
+
+    def test_the_volume_group(self):
+        self.assertEqual(set(self.seen()), {"live.boot.pve_volumes", "live.end.pve_volumes"})
+        cases = {
+            "inactive": ({}, False, "not activated: data, root, swap, vm-100-disk-0 listed, all inactive"),
+            "activated": ({"lvm": ACTIVE}, True, "activated: pve/data (twi-a-tz--), pve/root (-wi-a-----), "
+                                                   "pve/swap (-wi-a-----), pve/vm-100-disk-0 (Vwi-a-tz--)"),
+            "one suspended": ({"lvm": INACTIVE.replace("Vwi---tz--", "Vwi-s-tz--")}, True,
+                              "activated: pve/vm-100-disk-0 (Vwi-s-tz--)"),
+            "nothing listed": ({"lvm": ""}, None, "not read; not listed: pve/data, pve/root, pve/swap, pve/vm-100-disk-0"),
+            "lvs failed": ({"lvm": "sudo: lvs: command not found"}, None, "not read; not listed: pve/data, pve/root, "
+                                                                        "pve/swap, pve/vm-100-disk-0"),
+            "one not listed, rest inactive": ({"lvm": INACTIVE.rsplit("\n", 1)[0]}, None,
+                                              "not read; not listed: pve/vm-100-disk-0"),
+            "one not listed, one active": ({"lvm": ACTIVE.rsplit("\n", 1)[0]}, True,
+                                           "activated: pve/data (twi-a-tz--), pve/root (-wi-a-----), pve/swap (-wi-a-----); "
+                                           "not listed: pve/vm-100-disk-0"),
+        }
+        for name, (kwargs, activated, detail) in cases.items():
+            with self.subTest(name):
+                for at in ("boot", "end"):
+                    found = self.seen(**kwargs)[f"live.{at}.pve_volumes"]
+                    self.assertEqual((found["activated"], found["detail"]), (activated, detail))
+        lines = self.seen(lvm=ACTIVE)["live.boot.pve_volumes"]["lines"]
+        self.assertEqual(lines, [line.strip() for line in ACTIVE.splitlines()])
+        self.assertEqual(live.observations("nothing came"), {
+            f"live.{at}.pve_volumes": {"activated": None, "detail": "not read", "lines": None} for at in ("boot", "end")})
+
+    def test_in_the_report(self):
+        text = live.report({"status": "ok", "checks": {}, "observations": self.seen(lvm=ACTIVE)})
+        self.assertIn("**Observed** (recorded, does not decide the run)", text)
+        self.assertIn("- `live.boot.pve_volumes`: activated: pve/data (twi-a-tz--)", text)
+        self.assertIn("  - `pve root          -wi-a-----`", text)
+        self.assertIn(": passed**", text)
+        self.assertNotIn("Observed", live.report({"status": "ok", "checks": {}}))
 
 
 class Report(unittest.TestCase):

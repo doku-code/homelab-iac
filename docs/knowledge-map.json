@@ -9870,6 +9870,7 @@
         "The live-stick route, proven on a VM",
         "The plan and its digest",
         "What the installer checks, and what this tooling adds",
+        "The installation, proven on a VM",
         "Profiles",
         "Credentials",
         "First boot",

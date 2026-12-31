@@ -101,6 +101,15 @@ def manifest(document, plan, iso_path, settings, now):
     }
 
 
+# The assistant's container is named for its run's own directory: a caller whose build was interrupted (the child
+# killed, the container still running) finds the run-* directory and removes the container by that name first.
+CONTAINER_PREFIX = "doku-proxmox-iso-"
+
+
+def container_name(box):
+    return CONTAINER_PREFIX + Path(box).name
+
+
 def artifacts(document):
     """The files of an earlier build in the work directory: they describe one plan and go when another replaces it."""
     return (f"{document['target']['name']}-installer.iso", "manifest.json")
@@ -137,7 +146,7 @@ def build(document, plan, answer_text, first_boot, settings, workdir, source_iso
         write_private(box / "answer.toml", answer_text.encode())
         write_private(box / "first-boot.sh", first_boot, 0o700)
         # The official ISO read-only from its cache, this run's directory read-write.
-        result = run([engine, "run", "--rm", "-e", f"HOST_IDS={os.getuid()}:{os.getgid()}", "-v",
+        result = run([engine, "run", "--rm", "--name", container_name(box), "-e", f"HOST_IDS={os.getuid()}:{os.getgid()}", "-v",
                       f"{source.parent}:/source:ro", "-v", f"{box.resolve()}:/work", settings["assistant"]["image"],
                       "sh", "-c", script], env=env)
         if result.returncode != 0 or not (box / partial).exists():

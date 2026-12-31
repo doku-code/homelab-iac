@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
-# Regenerates root-plan-create.json (MACHINE=live-discovery: root-plan-live-discovery.json): `tofu show -json` of a
+# Regenerates root-plan-create.json (MACHINE=live-discovery: root-plan-live-discovery.json; MACHINE=installer:
+# root-plan-installer.json): `tofu show -json` of a
 # create plan of the real root terraform/stacks/disposable-vm for the fixture lease (lease.json), offline.
 #
 # The root is copied to a temporary directory; for that copy only, the module source may be rewritten to a local
@@ -13,7 +14,7 @@ set -euo pipefail
 here="$(cd "$(dirname "$0")" && pwd)"
 repo="$(cd "$here/../../.." && pwd)"
 machine="${MACHINE:-standard}"
-case "$machine" in standard) out=root-plan-create.json ;; live-discovery) out=root-plan-live-discovery.json ;; *) echo "MACHINE: standard or live-discovery" >&2; exit 2 ;; esac
+case "$machine" in standard) out=root-plan-create.json ;; live-discovery|installer) out="root-plan-$machine.json" ;; *) echo "MACHINE: standard, live-discovery or installer" >&2; exit 2 ;; esac
 work="$(mktemp -d)"
 trap 'rm -rf -- "$work"' EXIT
 cp -r "$repo/terraform/stacks/disposable-vm" "$work/root"

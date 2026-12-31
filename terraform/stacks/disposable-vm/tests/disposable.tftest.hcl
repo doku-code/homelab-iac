@@ -296,10 +296,58 @@ run "live_discovery_machine" {
   }
 }
 
+# installer (#1107 step 3): UEFI as live-discovery, 4 GiB, the 32 GB target on scsi1 and the 4 GB kept disk on scsi2.
+run "installer_machine" {
+  command = plan
+  variables {
+    size    = "medium"
+    machine = "installer"
+  }
+
+  assert {
+    condition = (
+      module.vm.vm.bios == "ovmf" && length(module.vm.vm.efi_disk) == 1 &&
+      module.vm.vm.efi_disk[0].datastore_id == "local-lvm" && !module.vm.vm.efi_disk[0].pre_enrolled_keys
+    )
+    error_message = "installer is UEFI with an EFI disk on local-lvm and no enrolled keys."
+  }
+
+  assert {
+    condition = (
+      [for d in module.vm.vm.disk : [d.interface, d.size, d.datastore_id]] ==
+      [["scsi0", 16, "local-lvm"], ["scsi1", 32, "local-lvm"], ["scsi2", 4, "local-lvm"]]
+    )
+    error_message = "installer has the 16 GB OS disk, a 32 GB target on scsi1 and a 4 GB kept disk on scsi2, all on local-lvm."
+  }
+
+  assert {
+    condition     = module.vm.vm.memory[0].dedicated == 4096 && module.vm.vm.cpu[0].cores == 2
+    error_message = "installer has 2 cores and 4 GiB (the Proxmox VE installer runs in memory)."
+  }
+
+  assert {
+    condition     = length(module.vm.vm.serial_device) == 1 && module.vm.vm.started && !module.vm.vm.on_boot
+    error_message = "installer keeps the serial device and starts as any disposable VM."
+  }
+}
+
+run "medium_keeps_its_memory" {
+  command = plan
+  variables {
+    size    = "medium"
+    machine = "live-discovery"
+  }
+
+  assert {
+    condition     = module.vm.vm.memory[0].dedicated == 2048
+    error_message = "only the installer machine changes the memory of its size."
+  }
+}
+
 run "rejects_other_machine" {
   command = plan
   variables {
-    machine = "installer"
+    machine = "netboot"
   }
   expect_failures = [var.machine]
 }
@@ -308,6 +356,14 @@ run "rejects_small_live_discovery" {
   command = plan
   variables {
     machine = "live-discovery"
+  }
+  expect_failures = [var.machine]
+}
+
+run "rejects_small_installer" {
+  command = plan
+  variables {
+    machine = "installer"
   }
   expect_failures = [var.machine]
 }
