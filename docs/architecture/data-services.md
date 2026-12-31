@@ -6,7 +6,7 @@ type: architecture
 status: current
 importance: 4
 created: 2026-12-04
-updated: 2026-12-30
+updated: 2026-12-31
 tags: [architecture, data-services, postgresql, garage, valkey, redis, rabbitmq, minio]
 component: data-services
 topics: [postgresql, s3, cache, broker, bundled-database, backup]
@@ -148,7 +148,7 @@ an ISO of `media` attached; Forgejo's and Nextcloud's internal storage settings;
 
 Garage, the configuration of the TrueNAS apps (Forgejo, Nextcloud, Plex, qbit-vpn), their bundled PostgreSQL and
 TrueNAS's own `ix-apps` are on `fast-pool`: **one NVMe disk, no redundancy**. A ZFS snapshot on it is on the same disk
-and is not a backup, and nothing on `fast-pool` is backed up today (TASK-070). The bulk data stays on `tank` (a mirror):
+and is not a backup; the backup of what it holds is tracked in the backlog (TASK-070). The bulk data stays on `tank` (a mirror):
 Forgejo's repositories, Nextcloud's files, Plex's media. The apps' installations and state belong on `app-pool` (table
 above); none has moved.
 
