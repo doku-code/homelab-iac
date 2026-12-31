@@ -25,6 +25,9 @@ spec = importlib.util.spec_from_file_location("truenas_storage", ROOT / "scripts
 storage = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(storage)
 GiB = 1024 ** 3
+# The personal datasets on tank (#1134): outside the program (the operator, 2026-12-30; AGENTS.md, Safety). Their names
+# are kept here only, for personal_boundary(); the file declares nothing at or below them.
+PERSONAL_DATASETS = ("tank/smb_share", "tank/nextcloud")
 WRITES = {"pool.dataset.create", "pool.dataset.update", "sharing.nfs.create", "sharing.nfs.update", "filesystem.setperm",
           "pool.snapshottask.create", "pool.snapshottask.update", "replication.create", "replication.update",
           "cronjob.create", "cronjob.update"}
@@ -246,7 +249,7 @@ def today():
          inherited_acl(dataset("fast-pool/apps/forgejo", size=928 * GiB), "fast-pool/apps"),
          inherited_acl(dataset("fast-pool/apps/forgejo/data", size=928 * GiB), "fast-pool/apps/forgejo"),
          inherited_acl(dataset("fast-pool/apps/forgejo/postgres", size=928 * GiB), "fast-pool/apps/forgejo"),
-         dataset("tank/forgejo_repos"), dataset("tank/smb_share"), dataset("tank/nextcloud"), dataset("tank/nextcloud/data"),
+         dataset("tank/forgejo_repos"),
          dataset("fast-pool/ix-apps", size=928 * GiB), dataset("tank"), dataset("tank/plex_media")],
         [{"id": 1, "path": "/mnt/tank/plex_media", "hosts": [], "networks": ["192.168.0.0/24"]},
          {"id": 2, "path": "/mnt/fastpool/downloads", "hosts": [], "networks": ["192.168.0.0/24"]}])
@@ -1354,30 +1357,53 @@ def apply_refused():
     assert code == 1 and "TrueNAS could not be read again (connection lost): run the plan" in out, out
 
 
-def personal_snapshots(document):
-    """#1116 part 1 (the operator's decision of 2026-12-30): a daily snapshot of the personal data on tank, kept 30
-    days; read only (observed), sent nowhere, and no folder of the operator's in the file."""
-    personal = [t for t in document["snapshot_tasks"] if t["naming_schema"].startswith("personal-")]
-    assert [(t["dataset"], t["recursive"]) for t in personal] == [("tank/smb_share", False), ("tank/nextcloud", True)], personal
-    for task in personal:
-        assert task["naming_schema"] == "personal-daily-%Y-%m-%d_%H-%M" and task["enabled"] and task["exclude"] == []
-        assert (task["lifetime_value"], task["lifetime_unit"]) == (30, "DAY"), task
-        assert task["schedule"] == {**task["schedule"], "minute": "30", "hour": "1", "dom": "*", "month": "*", "dow": "*"}, task
-        assert task["dataset"] in document["observed"] and task["dataset"] not in document["acl"], "read only, never changed"
-    others = {(t["schedule"]["minute"], t["schedule"]["hour"]) for t in document["snapshot_tasks"] if t not in personal}
-    assert ("30", "1") not in others and ("30", "1") not in {(d["schedule"]["minute"], d["schedule"]["hour"]) for d in document["dumps"]}
-    assert not any(schema.startswith("personal-") for rep in document["replications"] for _, schema in rep["snapshot_tasks"]), \
-        "part 1 copies nothing: the second copy is part 2's proposal"
-    assert not [d for d in document["datasets"] if d["name"].startswith("tank/")], "the file creates nothing on tank"
-    text = (ROOT / "services/truenas/storage.yaml").read_text()
-    assert not re.search(r"tank/(smb_share|nextcloud)/(?!data\b)", text), "no personal folder or dataset below the two"
+def personal_names(document):
+    """What the file makes TrueNAS hold that names a dataset: datasets, observed entries, snapshot tasks, replications,
+    dumps, and the commands of the cron jobs it writes (guards and dumps); those at or below a personal dataset."""
+    named = [d["name"] for d in document["datasets"]] + list(document["observed"])
+    named += [t["dataset"] for t in document["snapshot_tasks"]]
+    named += [n for r in document["replications"] for n in (r["source"], r["target"])]
+    named += [d["target"] for d in document["dumps"]]
+    found = [n for n in named if any(n == p or n.startswith(p + "/") for p in PERSONAL_DATASETS)]
+    commands = [storage.guard_job(r)["command"] for r in document["replications"]]
+    commands += [storage.dump_job(d)["command"] for d in document["dumps"]]
+    found += [p for p in PERSONAL_DATASETS for c in commands if re.search(rf"(?<![\w.-]){re.escape(p)}(?![\w.-])", c)]
+    return found
+
+
+def personal_boundary(document):
+    """#1134: the personal data is outside the program; nothing in the file names it (#1116's part 1 taken out)."""
+    assert personal_names(document) == [], personal_names(document)
+    # The guard sees each kind of declaration (synthetic changes of the committed file).
+    first, second = PERSONAL_DATASETS
+    for change in (lambda d: d["observed"].append(second),
+                   lambda d: d["observed"].append(first + "/below"),
+                   lambda d: d["observed"].append("tank/synthetic") or d["snapshot_tasks"].append(
+                       {"dataset": "tank/synthetic", "recursive": True, "naming_schema": "x-%Y-%m-%d_%H-%M",
+                        "schedule": {"minute": "0", "hour": "4"}, "lifetime": "1d"}) or d["observed"].append(first)):
+        assert personal_names(variant(change)), "a personal dataset named and not seen"
+    # A name that merely begins like one is not below it.
+    assert personal_names(variant(lambda d: d["observed"].append(second + "-synthetic"))) == []
+    # #1116's two tasks, disabled on TrueNAS before they ran: the plan reports them and leaves them alone; nothing is
+    # created, changed or deleted.
+    nas = live()
+    template = copy.deepcopy(nas.tasks[0])
+    for number, name in enumerate(PERSONAL_DATASETS):
+        nas.tasks.append({**copy.deepcopy(template), "id": 900 + number, "dataset": name, "recursive": number == 1,
+                          "naming_schema": "personal-daily-%Y-%m-%d_%H-%M", "enabled": False})
+    mark = len(nas.writes())
+    code, out = run(storage.cmd_plan, nas, document)
+    assert code == 0 and len(nas.writes()) == mark, out
+    for number, name in enumerate(PERSONAL_DATASETS):
+        assert f"snapshot task {name} personal-daily-%Y-%m-%d_%H-%M (id {900 + number}): on TrueNAS, not in the file (left alone)" in out, out
+    assert run(storage.cmd_apply, nas, document)[0] == 0 and len(nas.writes()) == mark, "apply writes nothing for them"
 
 
 def main():
     live_value_shapes()
     apply_refused()
     document = storage.load()
-    personal_snapshots(document)
+    personal_boundary(document)
 
     # The committed allocation (TASK-065, operator 2026-12-04).
     pbs = entry(document, "backup-pool/pbs-datastore")
@@ -1508,8 +1534,7 @@ def main():
     created = [written(call) for call in nas.writes()]
     tasks = [f"task {d} {kind}" for d, kind in (("fast-pool/garage", "garage-hourly"), ("fast-pool/garage", "garage-daily"))] + [
         f"task {d} forgejo-{kind}" for d in ("fast-pool/apps/forgejo/data", "fast-pool/apps/forgejo/postgres", "tank/forgejo_repos")
-        for kind in ("hourly", "daily")] + ["task backup-pool/backups/forgejo/database-dump forgejo-dump-daily"] + [
-        f"task {d} personal-daily" for d in ("tank/smb_share", "tank/nextcloud")]   # #1116
+        for kind in ("hourly", "daily")] + ["task backup-pool/backups/forgejo/database-dump forgejo-dump-daily"]
     forgejo = [f"forgejo-{d}-to-backup-pool" for d in ("data", "postgres", "repos")]
     assert created == ["backup-pool/pbs-datastore", "backup-pool/media", "backup-pool/backups", "fast-pool/garage", "fast-pool/vms",
                        "app-pool/vms", "backup-pool/backups/penpot-assets", "backup-pool/backups/forgejo", "backup-pool/backups/garage",

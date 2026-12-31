@@ -99,6 +99,14 @@ repository's review, security, validation and merge requirements hold, and so do
 - Public fixtures never carry the NAS's real directories, dataset names, permissions or hardware identifiers: synthetic
   ones with the same behaviour (#988).
 
+**Personal data (operator, 2026-12-30, #1134).** Outside the program, unless the operator asks for one specific
+operation: the contents of the personal shares, Nextcloud user files, photos and videos, Mac and iPhone exports, school
+archives, personal documents and backups, the media library's contents, Nextcloud trash and versions, the external
+backup disks. Never on one's own: list, read, checksum, classify, compare for duplicates, inventory, copy, move,
+reorganize or propose deleting personal files. Still managed: pool, hardware and ZFS health, scrubs, aggregate dataset
+capacity, shares and mounts, the applications' availability and infrastructure, the infrastructure's own backups.
+`tank` is managed as infrastructure; its personal contents are the operator's.
+
 In OpenProject, a decision by the operator counts only when its author id, read from the activity, is one of
 `operator_user_ids` (`services/openproject/structure.yaml`), it is on the decision work package that asked for that
 specific operation, and the operation's own approval boundary (Claude Code's permission decision, a Make target's
