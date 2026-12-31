@@ -5,8 +5,8 @@
 #
 # The official ISO and the checksum its publisher lists (https://enterprise.proxmox.com/iso/SHA256SUMS, read
 # 2026-12-30). 9.3-1 is the newest ISO; the cluster's four nodes run 9.3.1 (read by the lead on 2026-12-31,
-# docs/handoff.md). pve-infra's fresh installation is standalone while its cluster membership is open (#1189); a host
-# that joins the cluster later is installed from the release the cluster runs then.
+# docs/handoff.md). pve-rack (the former pve-infra) is standalone permanently (#1189); a host that joins the cluster
+# later is installed from the release the cluster runs then.
 iso:
   product: proxmox-ve
   release: 9.3-1
@@ -38,9 +38,11 @@ assistant:
 # How long after the observation a plan may be made and turned into an ISO (part of the plan digest; never renewed).
 plan_validity_days: 7
 
-# Hardware profiles apart from deployment profiles (operator, #1176 section 15; #1189). A hardware profile describes a
-# machine model: the NetBox device types it covers (services/netbox/inventory.yaml), the inventory, the discovery method,
-# the management interface and the capabilities known, and the deployment profiles it may receive. Machines of one
+# Hardware profiles apart from deployment profiles (operator, #1176 section 15; #1099 comment 5007; #1189). A hardware
+# profile describes a machine model: the NetBox device types it covers (services/netbox/inventory.yaml), the inventory,
+# the discovery method, the management interface and the capabilities known, and the deployment profiles it may
+# receive. The management interface is the hardware's; standalone or cluster member is the deployment profile's: two
+# independent decisions. Machines of one
 # model share it and keep their own physical identities (from NetBox and the observation of each machine, never
 # here). Only what is stated or observed: a capability not yet observed is not listed.
 hardware_profiles:
@@ -52,36 +54,52 @@ hardware_profiles:
     # The first AMT-assisted installation candidate (operator, #1176 section 18); confirmed or corrected by its discovery.
     management: amt
     capabilities: []
-    deployment_profiles: [single-ext4, single-zfs]
+    deployment_profiles: [cluster-member]
   beelink-mini-s:
-    description: Beelink Mini S (pve-infra), the first physical candidate, without out-of-band management
+    description: Beelink Mini S (pve-rack, the former pve-infra), the first physical candidate, without out-of-band management
     device_types: [beelink-mini-s]
     inventory: netbox
     discovery: [live-stick]
     # AMT is treated as unavailable unless discovery shows otherwise (operator, #1176 section 16).
     management: none
     capabilities: [sata]
-    deployment_profiles: [single-ext4, single-zfs]
+    deployment_profiles: [rack-utility]
 
-# Deployment profiles (what is installed): one disk each. A mirror needs two exact disk identities, which one answer
-# file cannot name; it waits for the target-side gate (#1107 step 3). reboot_mode power-off: the stick would otherwise
-# boot the automatic installer again; the operator removes it, then powers the machine on. The deployment input names
-# one (its `profile`); which one a host gets is decided with its role (pve-infra: standalone until its cluster
-# membership is decided, #1189).
+# Deployment profiles (what is installed and for what): the role, standalone or cluster member, the storage, the end of
+# the installation. One disk each: a mirror needs two exact disk identities, which one answer file cannot name; it waits
+# for the target-side gate (#1107 step 3). reboot_mode power-off: the stick would otherwise boot the automatic installer
+# again; the operator removes it, then powers the machine on. The deployment input names one (its `profile`), and its
+# intended cluster must agree with `cluster`. `member` installs the same standalone system: joining the cluster stays a
+# separate, approved operation, and nothing generated contains a cluster command (tests/proxmox-install.py,
+# tools/doku_proxmox_bootstrap/tests/test_hardware.py).
 deployment_profiles:
-  single-ext4:
-    description: one disk, LVM on ext4 (local and local-lvm), for a small standalone host
+  rack-utility:
+    description: pve-rack (the former pve-infra), standalone permanently; one SATA disk, LVM on ext4
+    role: non-critical rack utility host (kiosk, dashboards, rack and environmental monitoring, diagnostics)
+    cluster: standalone
     disks: 1
     filesystem: ext4
     min_size_bytes: 32000000000
     lvm: {swapsize: 4}
     reboot_mode: power-off
     first_boot_ordering: fully-up
-  single-zfs:
-    description: one disk, ZFS without redundancy (snapshots, compression; no repair from a second copy)
+  cluster-member:
+    description: the three P340, future members of doku-lab; one disk, ZFS without redundancy (snapshots, replication)
+    role: proxmox cluster node of doku-lab
+    cluster: member
     disks: 1
     filesystem: zfs
     min_size_bytes: 32000000000
     zfs: {raid: raid0, ashift: 12, compress: lz4}
+    reboot_mode: power-off
+    first_boot_ordering: fully-up
+  validation:
+    description: the disposable validation machines of scripts/proxmox-install-validate.py; one disk, LVM on ext4
+    role: disposable validation machine
+    cluster: standalone
+    disks: 1
+    filesystem: ext4
+    min_size_bytes: 32000000000
+    lvm: {swapsize: 4}
     reboot_mode: power-off
     first_boot_ordering: fully-up

@@ -69,7 +69,7 @@ def main():
     made = validation.vm_input(seen, name="syn-chain-01", target_serial="SYN-DISK-0002", address="192.0.2.80/24",
                                gateway="192.0.2.1", dns="192.0.2.53", domain="example.test", ssh_public_keys=[KEY],
                                release=SETTINGS["iso"]["release"], password_key="DOKU_CHAIN_ROOT_PASSWORD", device_id=9101,
-                               last_updated="2026-12-31T00:20:00Z")
+                               last_updated="2026-12-31T00:20:00Z", profile="validation")
     document = deployment_input.check(edge(made, "doku.deployment-input/1", "the deployment input"),
                                       SETTINGS["deployment_profiles"], SETTINGS["iso"]["release"])
     assert document["source"]["observation"]["sha256"] == observation.digest(seen), "the input names its observation"

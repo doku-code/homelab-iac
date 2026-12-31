@@ -59,6 +59,13 @@ def meaning(document, profile):
         errors.append(f"target: NetBox status {target['lifecycle']!r}: only a planned or staged device is installed")
     if target["in_cluster"]:
         errors.append("target: the device is a cluster member: it is retired from the cluster first")
+    # The profile says standalone or member; the input's intended cluster must agree. Neither joins anything here.
+    if profile["cluster"] == "standalone" and target["intended_cluster"] is not None:
+        errors.append(f"target.intended_cluster: profile {document['profile']} installs a standalone host, the input "
+                      f"intends cluster {target['intended_cluster']}")
+    if profile["cluster"] == "member" and target["intended_cluster"] is None:
+        errors.append(f"target.intended_cluster: profile {document['profile']} installs a future cluster member, the "
+                      "input names no cluster")
     if target["kind"] == "new" and target["previous"] is not None:
         errors.append("target.previous: a new device has no previous identity")
     if target["kind"] != "new":

@@ -116,6 +116,8 @@ ISO_NAME = re.compile(r"debian-live-[0-9.]+-amd64-standard\.iso\Z")
 # disk that must survive on scsi2 (4 GB, ext4 with one file); QEMU's identities, not fixed serials.
 INSTALL_MACHINE = "installer"
 OS_SLOT = "scsi0"  # the Debian disk
+# The site's deployment profile of the disposable machines (services/proxmox-install/settings.yaml): standalone.
+VALIDATION_PROFILE = "validation"
 TARGET = {"slot": "scsi1", "serial": "0QEMU_QEMU_HARDDISK_drive-scsi1", "bytes": 32 * 1024 ** 3}
 KEPT = {"slot": "scsi2", "serial": "0QEMU_QEMU_HARDDISK_drive-scsi2", "bytes": 4 * 1024 ** 3}
 HEAD_BYTES = 64 * 1024 ** 2  # the target's first 64 MiB: the partition table and the start of every layout
@@ -852,7 +854,8 @@ class Installation(Run):
         now = datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
         document = validation.vm_input(seen, name=name, target_serial=TARGET["serial"], address=f"{ip}/24",
                                        gateway=GATEWAY, dns=DNS, domain=DOMAIN, ssh_public_keys=[self.key],
-                                       release=self.release, password_key=PASSWORD_KEY, device_id=1, last_updated=now)
+                                       release=self.release, password_key=PASSWORD_KEY, device_id=1, last_updated=now,
+                                       profile=VALIDATION_PROFILE)
         source = self.tools.source_iso(self.settings)
         path = stage_dir / "deployment-input.json"
         write_private(path, json.dumps(document, indent=1, sort_keys=True) + "\n")

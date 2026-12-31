@@ -16,6 +16,8 @@ plan_validity_days: 7
 deployment_profiles:
   single-ext4:
     description: one disk, LVM on ext4
+    role: a synthetic standalone host
+    cluster: standalone
     disks: 1
     filesystem: ext4
     min_size_bytes: 64000000000
@@ -23,6 +25,8 @@ deployment_profiles:
     reboot_mode: power-off
     first_boot_ordering: fully-up
   single-zfs:
+    role: a synthetic standalone host on zfs
+    cluster: standalone
     disks: 1
     filesystem: zfs
     min_size_bytes: 64000000000

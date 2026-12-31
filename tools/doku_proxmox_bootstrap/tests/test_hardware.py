@@ -1,5 +1,9 @@
-"""Hardware profiles apart from deployment profiles (#1189): their validation, in the site's settings check."""
+"""Hardware profiles apart from deployment profiles (#1189): their validation, in the site's settings check; the
+management interface and the cluster membership as independent settings, and no cluster command in what is generated."""
 import copy
+import datetime
+import json
+import re
 import sys
 import unittest
 from pathlib import Path
@@ -9,9 +13,33 @@ sys.path.insert(0, str(HERE.parent / "src"))
 
 import yaml  # noqa: E402
 
-from doku_proxmox_bootstrap import Refused, cli, hardware  # noqa: E402
+from doku_proxmox_bootstrap import Refused, answer, cli, deployment_input, hardware, plan  # noqa: E402
 
 SETTINGS = yaml.safe_load((HERE / "fixtures/settings.yaml").read_text())
+INPUT = json.loads((HERE / "fixtures/deployment-input.json").read_text())
+# What would make a host join or form a cluster: Proxmox's cluster tool, the cluster API (pvesh, its join and node
+# calls), starting corosync, or writing its configuration or key.
+CLUSTER_COMMAND = re.compile(r"pvecm|\bpvesh\b|/cluster/config|\bjoin\b|systemctl\b.*corosync|"
+                             r"(>|\btee\b|\bcp\b|\bmv\b|\binstall\b|\bln\b).*(corosync|authkey)", re.I)
+# The one mention of corosync the first-boot script may hold: it reports whether the host is a member (a read).
+COROSYNC_READ = 'if [ -e /etc/pve/corosync.conf ]; then echo member > "$report/cluster"; else echo standalone > "$report/cluster"; fi'
+
+
+def combination(management, cluster):
+    """The fixture's settings with one hardware profile of that management interface and one deployment profile of
+    that membership, the first allowing the second."""
+    settings = copy.deepcopy(SETTINGS)
+    settings["hardware_profiles"]["syn-model-a"].update(
+        management=management, capabilities=["usb-boot", "remote-power"] if management != "none" else ["usb-boot"],
+        deployment_profiles=["single-ext4"])
+    settings["deployment_profiles"]["single-ext4"]["cluster"] = cluster
+    return settings
+
+
+def agreeing_input(cluster):
+    document = copy.deepcopy(INPUT)
+    document["target"]["intended_cluster"] = "syn-cluster" if cluster == "member" else None
+    return document
 
 
 class HardwareProfiles(unittest.TestCase):
@@ -63,6 +91,91 @@ class HardwareProfiles(unittest.TestCase):
         broken["hardware_profiles"] = {}
         with self.assertRaisesRegex(Refused, "hardware_profiles: a mapping of at least one profile"):
             cli.check_settings(broken)
+
+
+
+class ClusterMembership(unittest.TestCase):
+    """The operator: "Hardware management capabilities and cluster membership must remain independent configuration
+    decisions." (#1189)"""
+
+    def test_the_four_combinations_validate(self):
+        for management in ("none", "amt"):
+            for cluster in ("standalone", "member"):
+                with self.subTest(management=management, cluster=cluster):
+                    settings = cli.check_settings(combination(management, cluster))
+                    profile = settings["deployment_profiles"]["single-ext4"]
+                    self.assertEqual((settings["hardware_profiles"]["syn-model-a"]["management"], profile["cluster"]),
+                                     (management, cluster))
+                    document = deployment_input.check(agreeing_input(cluster), settings["deployment_profiles"],
+                                                      settings["iso"]["release"])
+                    self.assertEqual(document["profile"], "single-ext4")
+
+    def test_the_profile_settings_are_checked(self):
+        good = SETTINGS["deployment_profiles"]["single-ext4"]
+        cases = [
+            ({k: v for k, v in good.items() if k != "cluster"}, "cluster one of"),
+            ({**good, "cluster": "joined"}, "cluster one of"),
+            ({**good, "cluster": True}, "cluster one of"),
+            ({k: v for k, v in good.items() if k != "role"}, "role, one short line"),
+            ({**good, "role": ""}, "role, one short line"),
+            ({**good, "role": "Rack Utility"}, "role, one short line"),
+            ({**good, "role": "x" * 121}, "role, one short line"),
+            ({**good, "management": "amt"}, "unknown keys \\['management'\\]"),  # the hardware's concern
+        ]
+        for profile, words in cases:
+            with self.subTest(words):
+                broken = copy.deepcopy(SETTINGS)
+                broken["deployment_profiles"]["single-ext4"] = profile
+                with self.assertRaisesRegex(Refused, words):
+                    cli.check_settings(broken)
+
+    def test_the_input_agrees_with_the_profile(self):
+        for cluster, intended, words in (("standalone", "syn-cluster", "installs a standalone host, the input intends "
+                                          "cluster syn-cluster"),
+                                         ("member", None, "installs a future cluster member, the input names no cluster")):
+            with self.subTest(cluster=cluster):
+                settings = cli.check_settings(combination("none", cluster))
+                document = copy.deepcopy(INPUT)
+                document["target"]["intended_cluster"] = intended
+                with self.assertRaisesRegex(Refused, words):
+                    deployment_input.check(document, settings["deployment_profiles"], settings["iso"]["release"])
+
+    def test_no_cluster_command_whatever_the_membership(self):
+        """Joining a cluster is a separate, approved operation: neither the answer file nor the first-boot script holds
+        a cluster command, for a standalone host or a future member, and the membership changes nothing installed."""
+        first_boot = cli.FIRST_BOOT.read_text()
+        commands = [line for line in first_boot.splitlines() if line.strip() and not line.lstrip().startswith("#")]
+        self.assertEqual([c.strip() for c in commands if "corosync" in c], [COROSYNC_READ], "only the membership read")
+        self.assertEqual([c for c in commands if c.strip() != COROSYNC_READ and CLUSTER_COMMAND.search(c)], [])
+        rendered = {}
+        for cluster in ("standalone", "member"):
+            settings = cli.check_settings(combination("amt", cluster))
+            document = deployment_input.check(agreeing_input(cluster), settings["deployment_profiles"],
+                                              settings["iso"]["release"])
+            profile = settings["deployment_profiles"]["single-ext4"]
+            text = answer.render(document, profile, answer.hash_password("synthetic-password-0001", answer.salt(document)))
+            self.assertEqual([line for line in text.splitlines() if CLUSTER_COMMAND.search(line)], [], cluster)
+            rendered[cluster] = text
+        self.assertEqual(rendered["standalone"], rendered["member"], "the membership changes nothing the installer does")
+        # The probe sees what it looks for.
+        self.assertTrue(CLUSTER_COMMAND.search("pvecm add 192.0.2.10"))
+        self.assertTrue(CLUSTER_COMMAND.search("pvesh create /cluster/config/join"))
+        self.assertTrue(CLUSTER_COMMAND.search("cp /root/corosync.conf /etc/pve/corosync.conf"))
+        self.assertTrue(CLUSTER_COMMAND.search("systemctl enable --now corosync"))
+
+    def test_the_plan_report_says_the_membership(self):
+        for cluster, words in (("standalone", "role: a synthetic standalone host; standalone\n"),
+                               ("member", "; member \\(a cluster member later, by its own approved operation\\)")):
+            with self.subTest(cluster=cluster):
+                settings = cli.check_settings(combination("none", cluster))
+                profile = settings["deployment_profiles"]["single-ext4"]
+                document = deployment_input.check(agreeing_input(cluster), settings["deployment_profiles"],
+                                                  settings["iso"]["release"])
+                made = plan.build(document, "answer", b"first-boot", settings,
+                                  now=datetime.datetime(2026, 12, 31, 1, 0, tzinfo=datetime.timezone.utc))
+                report = plan.text(document, made, settings, profile)
+                self.assertRegex(report, words)
+                self.assertIn("no cluster join", report)
 
 
 if __name__ == "__main__":

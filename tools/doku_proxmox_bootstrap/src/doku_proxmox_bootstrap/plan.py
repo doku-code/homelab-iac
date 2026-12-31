@@ -182,6 +182,8 @@ def text(document, plan, settings, profile):
               f"  {document['profile']}: {profile['filesystem']}"
               + (f" {profile['zfs']['raid']}" if profile["filesystem"] == "zfs" else "")
               + f", then {profile['reboot_mode']}; {profile.get('description', '')}".rstrip("; "),
+              f"  role: {profile['role']}; {profile['cluster']}"
+              + (" (a cluster member later, by its own approved operation)" if profile["cluster"] == "member" else ""),
               "Credentials prepared in Phase (values never shown)",
               f"  root password, from {reference['store']} {reference['path']} {reference['key']} (only its SHA-512 crypt enters"
               " the ISO)",

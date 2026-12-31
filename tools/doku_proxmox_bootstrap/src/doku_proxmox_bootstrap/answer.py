@@ -22,14 +22,20 @@ ZFS_KEYS = {"raid", "ashift", "arc-max", "compress", "checksum", "copies", "hdsi
 ZFS_SINGLE = ("raid0",)
 REBOOT_MODES = ("power-off", "reboot")
 ORDERINGS = ("before-network", "network-online", "fully-up")
-PROFILE_KEYS = {"description", "disks", "filesystem", "min_size_bytes", "lvm", "zfs", "reboot_mode", "first_boot_ordering"}
+# Whether the host is to stay standalone or to become a cluster member (#1189): a deployment decision, independent of
+# the hardware's management interface. Neither value makes the installation join anything: joining a cluster is a
+# separate, approved operation, and nothing this package generates contains a cluster command.
+CLUSTER = ("standalone", "member")
+ROLE = re.compile(r"[a-z0-9][a-z0-9 ,;:()'/.-]{0,119}")
+PROFILE_KEYS = {"description", "role", "cluster", "disks", "filesystem", "min_size_bytes", "lvm", "zfs", "reboot_mode",
+                "first_boot_ordering"}
 HASH = re.compile(r"\$6\$[./A-Za-z0-9]{1,16}\$[./A-Za-z0-9]{86}")
 SAFE = re.compile(r'[^"\\\x00-\x1f\x7f]*')
 
 
 def check_profiles(profiles):
-    """The site's deployment profiles (what is installed: storage, power-off, first-boot ordering), refused when one
-    asks for what this generator cannot install exactly."""
+    """The site's deployment profiles (what is installed and for what: the role, standalone or cluster member, the
+    storage, power-off, first-boot ordering), refused when one asks for what this generator cannot install exactly."""
     if not isinstance(profiles, dict) or not profiles:
         raise Refused("deployment_profiles: a mapping of at least one profile")
     for name, p in profiles.items():
@@ -37,6 +43,10 @@ def check_profiles(profiles):
         unknown = set(p) - PROFILE_KEYS
         if unknown:
             raise Refused(f"{where}: unknown keys {sorted(unknown)}")
+        if not isinstance(p.get("role"), str) or not ROLE.fullmatch(p["role"]):
+            raise Refused(f"{where}: role, one short line in lower case (what the host is for)")
+        if p.get("cluster") not in CLUSTER:
+            raise Refused(f"{where}: cluster one of {CLUSTER}")
         if p.get("disks") != 1:
             # Two exact identities cannot be named in one answer file (one value per filter key, no alternation;
             # disk-list names devices). A mirror waits for the target-side gate of step 3.

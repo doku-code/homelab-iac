@@ -70,15 +70,23 @@ def settings():
         assert values["assistant"][key] == pbs[key], f"assistant.{key}: one pin for both installers"
     assert values["assistant"]["repository"] == "http://download.proxmox.com/debian/pve"
     assert all(p["disks"] == 1 and p["reboot_mode"] == "power-off" for p in values["deployment_profiles"].values())
-    # Hardware profiles apart from deployment profiles (#1189): each host to be installed has the one its NetBox device
-    # type selects; the three P340 share one, pve-infra has its own, without out-of-band management.
+    # Hardware profiles apart from deployment profiles (#1189; the operator, #1099 comment 5007): each host to be
+    # installed has the one its NetBox device type selects; the three P340 share one, with AMT, and one deployment
+    # profile, a future cluster member; pve-rack has its own, without out-of-band management, and is standalone. The
+    # device is still named pve-infra in the inventory: its rename is the lifecycle's, with doku-netbox 0.5.0 (#1104).
     inventory = yaml.safe_load((ROOT / "services/netbox/inventory.yaml").read_text())
     type_of = {d["name"]: d["type"] for d in inventory["devices"]}
     chosen = {name: hardware.profile_of(values["hardware_profiles"], type_of[name])
               for name in ("pve-infra", "pve-k3s-01", "pve-k3s-02", "pve-k3s-03")}
     assert len({chosen[f"pve-k3s-0{i}"] for i in (1, 2, 3)}) == 1, chosen
-    assert chosen["pve-infra"] != chosen["pve-k3s-01"], chosen
-    assert values["hardware_profiles"][chosen["pve-infra"]]["management"] == "none", "AMT unavailable until discovery shows it"
+    rack, p340 = values["hardware_profiles"][chosen["pve-infra"]], values["hardware_profiles"][chosen["pve-k3s-01"]]
+    assert rack is not p340, chosen
+    assert rack["management"] == "none", "AMT unavailable until discovery shows it"
+    assert p340["management"] == "amt", "the first AMT-assisted candidates (#1176 section 18)"
+    deployment = values["deployment_profiles"]
+    assert [deployment[n]["cluster"] for n in rack["deployment_profiles"]] == ["standalone"], "pve-rack: standalone, permanently"
+    assert [deployment[n]["cluster"] for n in p340["deployment_profiles"]] == ["member"], "one shared profile, a future member"
+    assert deployment["validation"]["cluster"] == "standalone"
     types = {t["slug"] for t in inventory["device_types"]}
     assert {t for p in values["hardware_profiles"].values() for t in p["device_types"]} <= types, "device types of the inventory"
     text = SETTINGS.read_text()
@@ -129,8 +137,12 @@ def wrapper():
     work = Path(tempfile.mkdtemp(prefix="pi."))
     wrap.WORK = work
     (work / "syn-pve-01").mkdir()
-    fixture = PACKAGE / "tests/fixtures/deployment-input.json"
-    (work / "syn-pve-01/deployment-input.json").write_text(fixture.read_text())
+    # The package's synthetic input, under one of the site's deployment profiles (standalone, as the input intends).
+    site_input = json.loads((PACKAGE / "tests/fixtures/deployment-input.json").read_text())
+    site_input["profile"] = "rack-utility"
+    assert site_input["target"]["intended_cluster"] is None
+    site_text = json.dumps(site_input, indent=1)
+    (work / "syn-pve-01/deployment-input.json").write_text(site_text)
     out = io.StringIO()
     with contextlib.redirect_stdout(out):
         assert wrap.main(["check-input", "syn-pve-01"]) == 0
@@ -150,7 +162,7 @@ def wrapper():
     assert wrap.WORK == work and not (work / "iso").exists(), "nothing downloaded without --download"
     # Another device's input copied into this device's directory: refused before anything runs.
     (work / "syn-pve-09").mkdir()
-    (work / "syn-pve-09/deployment-input.json").write_text(fixture.read_text())
+    (work / "syn-pve-09/deployment-input.json").write_text(site_text)
     for command in ("check-input", "plan", "iso"):
         try:
             wrap.main([command, "syn-pve-09"])
