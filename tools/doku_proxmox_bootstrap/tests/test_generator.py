@@ -10,6 +10,7 @@ import hashlib
 import io
 import json
 import os
+import posixpath
 import re
 import shutil
 import subprocess
@@ -381,17 +382,30 @@ class FakeEngine:
     """docker run …: reads the script, writes the ISO and what inspect-iso would print (a heading, then the TOML)."""
     def __init__(self, alter=None, fail=False, inspect=True, heading="Answer file embedded in the ISO:\n"):
         self.alter, self.fail, self.inspect, self.heading, self.calls, self.envs = alter, fail, inspect, heading, [], []
-        self.boxes = []
+        self.boxes, self.staged = [], []
 
     def __call__(self, argv, env=None, **kwargs):
         self.calls.append(argv)
         self.envs.append(env)
-        mounts = {argv[i + 1].split(":")[1]: argv[i + 1].split(":")[0] for i, a in enumerate(argv) if a == "-v"}
+        volumes = [argv[i + 1].split(":") for i, a in enumerate(argv) if a == "-v"]
+        mounts = {v[1]: v[0] for v in volumes}
+        read_only = {v[1] for v in volumes if v[2:] == ["ro"]}
         work = Path(mounts["/work"])
         self.boxes.append((work, sorted(p.name for p in work.iterdir())))
         script = argv[-1]
         output = re.search(r"--output /work/(\S+)", script).group(1)
         inspected = re.search(r"--show-sensitive > /work/(\S+)", script).group(1)
+        # prepare-iso 9.2.14 stages a copy of the input ISO in --tmp, by default the input ISO's own directory
+        # (proxmox-auto-install-assistant/src/main.rs): a read-only one fails as on a real host (#1107).
+        source = re.search(r"prepare-iso (\S+)", script).group(1)
+        staging = re.search(r"--tmp (\S+)", script)
+        staging = staging.group(1) if staging else posixpath.dirname(source)
+        self.staged.append(staging)
+        if staging in read_only:
+            return subprocess.CompletedProcess(argv, 1, "", "Error: Read-only file system (os error 30)")
+        staged = Path(mounts[staging]) / f"{output}.tmp"
+        staged.write_bytes(b"staged copy")
+        staged.unlink()
         (work / output).write_bytes(b"synthetic iso")  # prepare-iso succeeded …
         if self.fail:
             return subprocess.CompletedProcess(argv, 1)  # … then a later step failed
@@ -479,6 +493,8 @@ class Iso(unittest.TestCase):
         self.assertIn(self.settings["assistant"]["image"], argv)
         script = argv[-1]
         self.assertIn("prepare-iso /source/proxmox-ve_9.3-1.iso --fetch-from iso --answer-file /work/answer.toml", script)
+        # The source stays read-only; the assistant stages its copy in the run's own directory (#1107).
+        self.assertEqual(engine.staged, ["/work"])
         self.assertLess(script.index("sha256sum -c"), script.index("proxmox-auto-install-assistant="))
         self.assertLess(script.index("validate-answer"), script.index("prepare-iso"))
         self.assertLess(script.index("prepare-iso"), script.index("inspect-iso"))

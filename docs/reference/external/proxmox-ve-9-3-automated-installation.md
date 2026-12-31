@@ -7,7 +7,7 @@ status: current
 importance: 3
 technology: Proxmox VE
 version: "Proxmox VE 9.3-1 ISO, proxmox-auto-install-assistant 9.2.14 (pve-no-subscription, trixie)"
-source: https://enterprise.proxmox.com/iso/SHA256SUMS ; http://download.proxmox.com/debian/pve/dists/trixie/pve-no-subscription/binary-amd64/Packages.gz ; https://pve.proxmox.com/wiki/Automated_Installation
+source: https://enterprise.proxmox.com/iso/SHA256SUMS ; https://git.proxmox.com/?p=pve-installer.git (proxmox-auto-install-assistant/src/main.rs at the 9.2.14 release commit) ; http://download.proxmox.com/debian/pve/dists/trixie/pve-no-subscription/binary-amd64/Packages.gz ; https://pve.proxmox.com/wiki/Automated_Installation
 source_authority: official
 verified: 2026-12-30
 created: 2026-12-30
@@ -64,7 +64,7 @@ step 3). The answer file's keys and the assistant's subcommands are those of the
 | Command | Purpose | Notes |
 |---------|---------|-------|
 | `proxmox-auto-install-assistant validate-answer /work/answer.toml` | syntax and semantic check of the answer file | in the pinned container, before `prepare-iso` |
-| `proxmox-auto-install-assistant prepare-iso <iso> --fetch-from iso --answer-file answer.toml --on-first-boot first-boot.sh --output out.iso` | embeds the answer file and the first-boot script | the official ISO is mounted read-only |
+| `proxmox-auto-install-assistant prepare-iso <iso> --fetch-from iso --answer-file answer.toml --on-first-boot first-boot.sh --output out.iso --tmp /work` | embeds the answer file and the first-boot script | the official ISO is mounted read-only. `--tmp <dir>`: where it stages its copy of the input ISO (`<output>.tmp`) and `auto-installer-mode.toml`, by default the input ISO's directory (9.2.14's `proxmox-auto-install-assistant/src/main.rs`, read 2026-12-31): with the input read-only and no `--tmp` it fails with "Read-only file system (os error 30)" (#1107, a real run) |
 | `proxmox-auto-install-assistant inspect-iso out.iso --show-sensitive` | prints the embedded answer, secrets included | read back and compared with the planned answer; the output is deleted at once |
 | `openssl passwd -6 -salt <salt> -stdin` | SHA-512 crypt of the root password | the password on standard input only; the salt from the asset |
 
