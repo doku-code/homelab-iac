@@ -8,6 +8,7 @@ import importlib.util
 import io
 import json
 import os
+import re
 import shutil
 import signal
 import stat
@@ -371,12 +372,28 @@ def test_host_scripts_refuse():
 
 
 FAKES = {
+    # qm set as qemu-server's update does it, in the worst of its orders (#1107 run 4): a CD drive added to a VM with
+    # a boot order is appended to the order read before the call, over a --boot given in the same call. With
+    # $STATE/boot-ignored, --boot changes nothing (a refusal path).
     "qm": r"""#!/bin/bash
 echo "qm $*" >> "$STATE/log"
 case "$1" in
   status) echo "status: $(cat "$STATE/status")" ;;
   config) cat "$STATE/config" ;;
-  set|start) ;;
+  start) ;;
+  set)
+    shift 2; sata=""; boot=""; del=""
+    while [ $# -gt 0 ]; do
+      case "$1" in --sata0) sata="$2" ;; --boot) boot="$2" ;; --delete) del="$2" ;; *) exit 9 ;; esac; shift 2
+    done
+    before="$(sed -n 's/^boot: order=//p' "$STATE/config")"; order="$before"
+    if [ -n "$del" ]; then
+      sed -i "/^$del:/d" "$STATE/config"; order="$(tr ';' '\n' <<<"$order" | grep -vx "$del" | paste -sd';')"
+    fi
+    [ -n "$boot" ] && [ ! -e "$STATE/boot-ignored" ] && order="${boot#order=}"
+    if [ -n "$sata" ]; then echo "sata0: $sata" >> "$STATE/config"; [ -n "$before" ] && order="$before;sata0"; fi
+    sed -i '/^boot: /d' "$STATE/config"; [ -n "$order" ] && echo "boot: order=$order" >> "$STATE/config"
+    ;;
   stop) echo stopped > "$STATE/status" ;;
   *) exit 9 ;;
 esac
@@ -413,7 +430,7 @@ def test_host_scripts_behave():
             (bin_dir / name).write_text(text)
             (bin_dir / name).chmod(0o755)
 
-        def host(script, *args, config=CONFIG, status="stopped", listed="", list_fails=False, present=False):
+        def host(script, *args, config=CONFIG, status="stopped", listed="", list_fails=False, present=False, boot_ignored=False):
             shutil.rmtree(state, ignore_errors=True)
             (state / "media").mkdir(parents=True)
             (state / "config").write_text(config)
@@ -424,29 +441,54 @@ def test_host_scripts_behave():
                 (state / "list-fails").write_text("")
             if present:
                 (state / "media/debian-live-13.8.0-amd64-standard.iso").write_text("iso")
+            if boot_ignored:
+                (state / "boot-ignored").write_text("")
             env = {"PATH": f"{bin_dir}:/usr/bin:/bin", "STATE": str(state)}
             done = subprocess.run([bash, "-c", pv.HOST_SCRIPTS[script], "host", *args], capture_output=True, text=True,
                                   timeout=60, env=env)
+            host.config = (state / "config").read_text()
             return done.returncode, done.stdout, done.stderr, (state / "log").read_text().splitlines()
 
         lease = UP["lease"]
         cdrom = f"sata0: {ISO},media=cdrom,size=1500M\n"
         # boot-image: sata0, never ide2 (the cloud-init drive); refused when sata0 is taken.
         code, _, _, log = host("boot-image", "902", lease, ISO)
-        assert code == 0 and f"qm set 902 --sata0 {ISO},media=cdrom --boot order=sata0;scsi0" in log and log[-1] == "qm start 902", log
+        assert code == 0 and f"qm set 902 --sata0 {ISO},media=cdrom" in log and log[-1] == "qm start 902", log
+        assert "boot: order=sata0;scsi0" in host.config, host.config
+        # #1107 run 4: the drive and the order in two calls (in one, the order read before the call won and Debian
+        # booted); for a generated installer, its CD-ROM alone. The stand-in qm models that worst case.
+        installer = "local:iso/doku-validation-902-other-card.iso"
+        code, _, err, log = host("boot-image", "902", lease, installer)
+        assert code == 0 and "boot: order=sata0\n" in host.config and log[-1] == "qm start 902", (err, log, host.config)
+        assert log.index(f"qm set 902 --sata0 {installer},media=cdrom") < log.index("qm set 902 --boot order=sata0"), log
+        single = pv.HOST_BOOT_IMAGE.replace('--sata0 "$volume,media=cdrom" >/dev/null',
+                                            '--sata0 "$volume,media=cdrom" --boot "order=$order" >/dev/null')
+        assert single != pv.HOST_BOOT_IMAGE
+        with unittest.mock.patch.dict(pv.HOST_SCRIPTS, {"boot-image": single.replace('set_order "$order"', "")}):
+            host("boot-image", "902", lease, installer)
+        assert "boot: order=scsi0;sata0" in host.config, "the stand-in reproduces run 4 with the single call"
+        # The order read back is not the one asked for: refused, never started.
+        for script, args in (("boot-image", (installer,)), ("boot-disk", ("scsi1",))):
+            code, _, err, log = host(script, "902", lease, *args, boot_ignored=True)
+            assert code == 3 and re.search(r"boots order=scsi0(;sata0)?, not order=(sata0|scsi1): not started", err), (script, err)
+            assert "qm start 902" not in log, (script, log)
+        code, _, err, log = host("boot-disk", "902", lease, "scsi1")
+        assert code == 0 and "boot: order=scsi1\n" in host.config and log[-1] == "qm start 902", (err, log)
         assert not [line for line in log if "ide2" in line]
         code, _, err, log = host("boot-image", "902", lease, ISO, config=CONFIG + "sata0: local-lvm:vm-902-disk-9,size=1G\n")
         assert code == 2 and "sata0 of 902 is in use" in err and not [line for line in log if line.startswith("qm set")], log
         # detach: only this run's CD-ROM, and boot order back to scsi0.
-        code, _, _, log = host("detach", "902", lease, config=CONFIG + cdrom)
-        assert code == 0 and "qm set 902 --delete sata0 --boot order=scsi0" in log, log
+        code, _, _, log = host("detach", "902", lease, config=CONFIG.replace("order=scsi0", "order=sata0;scsi0") + cdrom)
+        assert code == 0 and log[-3:-1] == ["qm set 902 --delete sata0", "qm set 902 --boot order=scsi0"], log
+        assert "boot: order=scsi0\n" in host.config and "sata0:" not in host.config, host.config
         code, _, _, log = host("detach", "902", lease)
         assert code == 0 and not [line for line in log if line.startswith("qm set")], log
         code, _, err, log = host("detach", "902", lease, config=CONFIG + "sata0: local-lvm:vm-902-disk-9,size=1G\n")
         assert code == 2 and "not this run's CD-ROM" in err and not [line for line in log if line.startswith("qm set")], log
         # stop: this lease's disposable VM only, stopped at once, then the CD-ROM removed.
         code, _, _, log = host("stop", "902", lease, config=CONFIG + cdrom, status="running")
-        assert code == 0 and "qm stop 902" in log and log[-1] == "qm set 902 --delete sata0 --boot order=scsi0", log
+        assert code == 0 and "qm stop 902" in log and log[-3:] == ["qm set 902 --delete sata0", "qm set 902 --boot order=scsi0",
+                                                                   "qm config 902"], log
         code, _, _, log = host("stop", "902", lease, config=CONFIG.replace("%20", " ").replace("%2C", ","), status="running")
         assert code == 0 and "qm stop 902" in log, "the description in clear text too"
         code, _, _, log = host("stop", "902", lease)
@@ -511,6 +553,7 @@ DONE = "2026-12-31T01:02:03Z"
 EMPTY = hashlib.sha256(bytes(64 * 1024 ** 2)).hexdigest()  # the target's first 64 MiB, blank
 WRITTEN, KEPT, CHANGED, OS, OS_BOOTED = "3" * 64, "1" * 64, "9" * 64, "5" * 64, "6" * 64
 PPM = b"P6\n2 1\n255\n" + bytes([255, 0, 0, 0, 0, 255])
+BLACK = b"P6\n2 1\n255\n" + bytes(6)  # a screen of one colour (run 4: what Debian's console showed by then)
 
 
 def installer_observation():
@@ -563,6 +606,8 @@ class InstallWorld(World):
         self.tamper = None  # "iso": the installer changed after its manifest; "answer": the password put in the answer
         self.negative_writes_kept, self.install_writes_target, self.kept_changes_late = set(), True, False
         self.run_object = None
+        # #1107 run 4: the cases whose boot-image boots Debian from scsi0 (a wrong boot order); a black screen alone.
+        self.boots_debian, self.screen_blank = set(), False
 
     def tick(self):
         if self.stops_at is not None and self.clock() >= self.stops_at:
@@ -603,6 +648,9 @@ class InstallWorld(World):
             case = volume.removeprefix("local:iso/doku-validation-902-").removesuffix(".iso")
             assert case in self.local, f"{volume} was not uploaded"
             self.cdrom, self.boot, self.proxmox.status = case, case, "running"
+            if case in self.boots_debian:  # Debian from scsi0: it answers SSH, writes its disk, never powers off
+                self.boot, self.os_disk = "debian", OS_BOOTED
+                return ""
             if case == "install":
                 self.stops_at = self.clock() + self.install_seconds
             elif case in self.negative_stops:
@@ -645,7 +693,7 @@ class InstallWorld(World):
             assert status == "running"
             if self.cdrom in self.screen_fails:
                 raise pv.Failure(dv.EXIT_ERROR, "host script exited 1: screendump failed")
-            return base64.b64encode(PPM).decode()
+            return base64.b64encode(BLACK if self.boot == "debian" or self.screen_blank else PPM).decode()
         raise AssertionError(name)
 
     # the VM's Debian system
@@ -675,7 +723,7 @@ class InstallWorld(World):
     # the installed system
     def port_open(self, ip):
         self.tick()
-        return self.proxmox.status == "running" and self.boot == "installed"
+        return self.proxmox.status == "running" and self.boot in ("installed", "debian")
 
     def keyscan(self, ip):
         return self.network_key if self.port_open(ip) else ""
@@ -1058,6 +1106,32 @@ def review_2_failures(ended):
         failed = sorted(k for k, v in result["checks"].items() if not v["ok"])
         assert code == dv.EXIT_VERIFY and failed == ["install.os_unchanged"], failed
         ended(w, result)
+    # #1107 run 4: a negative case's VM boots Debian (the order read back would refuse it now; the run's own checks
+    # catch it all the same): the Debian address answers during the wait and the screen is blank, each a failed check.
+    with install_world() as w:
+        w.boots_debian = {"other-card"}
+        code, result = install(w)
+        checks = result["checks"]
+        failed = sorted(k for k, v in checks.items() if not v["ok"])
+        assert code == dv.EXIT_VERIFY and {"negative.other-card.debian_silent", "negative.other-card.screen"} <= set(failed), failed
+        assert "192.168.0.242:22 answered after about" in checks["negative.other-card.debian_silent"]["detail"], checks
+        assert "blank, one colour" in checks["negative.other-card.screen"]["detail"], checks
+        assert checks["negative.absent-disk.debian_silent"]["ok"] and checks["negative.absent-disk.screen"]["ok"], checks
+        ended(w, result)
+    with install_world() as w:  # a blank screen alone fails its case; the address stayed silent
+        w.screen_blank = True
+        code, result = install(w)
+        failed = sorted(k for k, v in result["checks"].items() if not v["ok"])
+        assert code == dv.EXIT_VERIFY and failed == ["negative.absent-disk.screen", "negative.other-card.screen"], failed
+        assert all(result["checks"][f"negative.{c}.debian_silent"]["ok"] for c in validation.NEGATIVE_CASES)
+        ended(w, result)
+    with install_world() as w:  # the installation's VM boots Debian: the wait stops when its address answers
+        w.boots_debian = {"install"}
+        code, result = install(w)
+        detail = result["checks"]["install.powered_off"]["detail"]
+        assert code == dv.EXIT_VERIFY and "192.168.0.242:22 answered after about" in result["error"], result["error"]
+        assert "booted Debian, not the installer" in detail and int(detail.split("about ")[1].split(" s")[0]) < 60, detail
+        ended(w, result)
     with install_world() as w:  # finding 8: a target that is not blank stops the run before anything is built
         w.target = WRITTEN
         code, result = install(w)
@@ -1296,18 +1370,19 @@ def test_install_host_scripts():
         volume = "local:iso/doku-validation-902-install.iso"
         # Review 2, finding 1: a generated installer boots alone (no Debian behind it); the live image keeps its fallback.
         code, out, err, log, files = host("boot-image", "902", lease, volume)
-        assert code == 0 and f"qm set 902 --sata0 {volume},media=cdrom --boot order=sata0" in log, (err, log)
+        assert code == 0 and log[-4:] == [f"qm set 902 --sata0 {volume},media=cdrom", "qm set 902 --boot order=sata0",
+                                          "qm config 902", "qm start 902"], (err, log)
         live = "media:iso/debian-live-13.8.0-amd64-standard.iso"
         code, out, err, log, files = host("boot-image", "902", lease, live)
-        assert code == 0 and f"qm set 902 --sata0 {live},media=cdrom --boot order=sata0;scsi0" in log, (err, log)
+        assert code == 0 and log[-4:-2] == [f"qm set 902 --sata0 {live},media=cdrom", "qm set 902 --boot order=sata0;scsi0"], log
         cdrom = CONFIG + f"sata0: {volume},media=cdrom,size=1500M\n"
         code, out, err, log, files = host("detach", "902", lease, config=cdrom)
-        assert code == 0 and "qm set 902 --delete sata0 --boot order=scsi0" in log, log
+        assert code == 0 and log[-3:-1] == ["qm set 902 --delete sata0", "qm set 902 --boot order=scsi0"], log
         code, out, err, log, files = host("detach", "902", lease, config=CONFIG + "sata0: local:iso/doku-validation-903-install.iso,media=cdrom\n")
         assert code == 2 and "not this run's CD-ROM" in err, "another VM's installer is not this run's"
         # boot-disk: stopped, no CD-ROM left, then the one disk first.
         code, out, err, log, files = host("boot-disk", "902", lease, "scsi1")
-        assert code == 0 and log[-2:] == ["qm set 902 --boot order=scsi1", "qm start 902"], log
+        assert code == 0 and log[-3:] == ["qm set 902 --boot order=scsi1", "qm config 902", "qm start 902"], log
         code, out, err, log, files = host("boot-disk", "902", lease, "scsi1", status="running")
         assert code == 2 and "not stopped" in err and "qm start 902" not in log
         code, out, err, log, files = host("boot-disk", "902", lease, "scsi0", config=CONFIG + f"sata0: {volume},media=cdrom\n")
@@ -1435,6 +1510,7 @@ echo "192.168.0.242 {HOST_KEY}"
 
 
 def test_ppm_to_png():
+    assert not pv.blank_ppm(PPM) and pv.blank_ppm(BLACK) and pv.blank_ppm(b"P6\n2 1\n255\n" + bytes([7, 8, 9] * 2))
     png = pv.ppm_to_png(PPM)
     assert png.startswith(b"\x89PNG\r\n\x1a\n") and b"IHDR" in png and png.endswith(b"IEND\xaeB`\x82")
     for bad in (b"P3\n1 1\n255\n0 0 0", b"P6\n2 2\n255\n\0\0\0"):

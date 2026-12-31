@@ -36,10 +36,12 @@ install (comment 4727; decisions in comment 4779): the generator's installer, pr
      stages check-input, plan and iso as the operator runs them; the run authorizes its own plan (a disposable
      target). Two negative installers from its validated answer (validation.negative_answer: a disk serial that does
      not exist, another card's MAC), built by the package's iso.build, which the iso stage would refuse.
-  4. Each negative installer on pve-lab's `local` storage, booted from its CD-ROM alone: the VM must stay on for
-     NEGATIVE_WAIT seconds, its screen taken (named in report.md, for a person to read), and scsi0, the target's first
+  4. Each negative installer on pve-lab's `local` storage, booted from its CD-ROM alone (the order read back before
+     the start): the VM must stay on for NEGATIVE_WAIT seconds with the Debian address silent, its screen taken and not
+     blank (named in report.md, for a person to read), and scsi0, the target's first
      64 MiB (blank before the first) and scsi2 stay as they were; then a forced stop and the installer off `local`.
-  5. The installer: it must power off within INSTALL_WAIT, write the target and leave scsi0 and scsi2 alone;
+  5. The installer: it must power off within INSTALL_WAIT (the wait fails early when the Debian address answers),
+     write the target and leave scsi0 and scsi2 alone;
      NEGATIVE_WAIT must be longer than the installation took. Its installer off `local`.
   6. The installed system's first boot: the host key it shows (ssh-keyscan); the ACPI power button. Debian again from
      scsi0: it boots as itself, `running`, and reads the installed system with it off (validation.READ_INSTALLED: host keys,
@@ -162,12 +164,24 @@ sha256sum "$path" | cut -d' ' -f1
 # The CD-ROM goes on sata0 (ide2 is the VM's cloud-init drive): refused when the slot is taken; removed only when it
 # holds a Debian live image of media or this VM's own generated installer on local, as a CD-ROM.
 CDROM = "sata0"
-DETACH = r"""
+# The boot order, set alone and read back (#1107 run 4): qemu-server's update appends a CD drive it adds to the order
+# the configuration had before the call ("append new CD drives to bootorder to mark them bootable", PVE/API2/Qemu.pm)
+# and writes a `boot` given in the same call from another branch of one loop over the call's options, in Perl's hash
+# order: `--sata0 … --boot order=sata0` could end as `order=scsi0;sata0`, and the VM booted Debian. So a drive change
+# and the order are two calls, and nothing starts unless the configuration reads exactly the order asked for.
+BOOT_ORDER = r"""
+set_order() {
+  qm set "$vmid" --boot "order=$1" >/dev/null
+  seen="$(qm config "$vmid" | sed -n 's/^boot: //p')"
+  [ "$seen" = "order=$1" ] || { echo "refused: VM $vmid boots ${seen:-in no order}, not order=$1: not started" >&2; exit 3; }
+}
+"""
+DETACH = BOOT_ORDER + r"""
 line="$(qm config "$vmid" | grep '^sata0:' || true)"
 case "$line" in
   "") ;;
-  "sata0: media:iso/debian-live-"*"-amd64-standard.iso,media=cdrom"*) qm set "$vmid" --delete sata0 --boot "order=scsi0" >/dev/null ;;
-  "sata0: local:iso/doku-validation-$vmid-"*".iso,media=cdrom"*) qm set "$vmid" --delete sata0 --boot "order=scsi0" >/dev/null ;;
+  "sata0: media:iso/debian-live-"*"-amd64-standard.iso,media=cdrom"*) qm set "$vmid" --delete sata0 >/dev/null; set_order scsi0 ;;
+  "sata0: local:iso/doku-validation-$vmid-"*".iso,media=cdrom"*) qm set "$vmid" --delete sata0 >/dev/null; set_order scsi0 ;;
   *) echo "refused: sata0 of $vmid is not this run's CD-ROM: $line" >&2; exit 2 ;;
 esac
 """
@@ -196,7 +210,8 @@ elif [[ "$volume" =~ ^local:iso/doku-validation-$vmid-(install|absent-disk|other
 else echo "refused" >&2; exit 2; fi
 """ + OWNED + r"""test "$(qm status "$vmid")" = "status: stopped" || { echo "refused: VM $vmid is not stopped" >&2; exit 2; }
 if qm config "$vmid" | grep -q '^sata0:'; then echo "refused: sata0 of $vmid is in use" >&2; exit 2; fi
-qm set "$vmid" --sata0 "$volume,media=cdrom" --boot "order=$order" >/dev/null
+qm set "$vmid" --sata0 "$volume,media=cdrom" >/dev/null
+""" + BOOT_ORDER + r"""set_order "$order"
 qm start "$vmid"
 """
 
@@ -260,7 +275,7 @@ HOST_BOOT_DISK = OWN_VM + r"""slot="$3"
 [[ "$slot" =~ ^scsi[01]$ ]] || { echo "refused" >&2; exit 2; }
 """ + OWNED + r"""test "$(qm status "$vmid")" = "status: stopped" || { echo "refused: VM $vmid is not stopped" >&2; exit 2; }
 if qm config "$vmid" | grep -q '^sata0:'; then echo "refused: sata0 of $vmid still holds a CD-ROM" >&2; exit 2; fi
-qm set "$vmid" --boot "order=$slot" >/dev/null
+""" + BOOT_ORDER + r"""set_order "$slot"
 qm start "$vmid"
 """
 
@@ -541,6 +556,18 @@ class Run:
         while self.d.proxmox.vm_status(dv.NODE, vmid).get("status") != "stopped":
             if self.d.clock() > ends:
                 raise Failure(dv.EXIT_VERIFY, f"{what}: VM {vmid} still running after {seconds} s")
+            self.d.sleep(5)
+
+    def wait_installed(self, vmid, ip, started):
+        """The installation's power-off, within INSTALL_WAIT; stopped early when the Debian address answers SSH (the
+        installer does not open it: the VM booted Debian, #1107 run 4)."""
+        ends = started + INSTALL_WAIT
+        while self.d.proxmox.vm_status(dv.NODE, vmid).get("status") != "stopped":
+            if self.installed.port_open(ip):
+                raise Failure(dv.EXIT_VERIFY, f"the installation: {ip}:22 answered after about {int(self.d.clock() - started)} s"
+                                              ": the VM booted Debian, not the installer")
+            if self.d.clock() > ends:
+                raise Failure(dv.EXIT_VERIFY, f"the installation: VM {vmid} still running after {INSTALL_WAIT} s")
             self.d.sleep(5)
 
     def power_off(self, ip):
@@ -881,7 +908,12 @@ class Installation(Run):
         except (dv.Failure, ValueError, binascii.Error) as error:
             evidence[case] = f"not taken: {error}"
         shot = evidence[case]
-        return validation.check(shot.endswith(".png"), shot if shot.endswith(".png") else f"screen {shot}")
+        if not shot.endswith(".png"):
+            return validation.check(False, f"screen {shot}")
+        # A screen of one colour shows no installer error (#1107 run 4: black, the VM had booted Debian from scsi0).
+        if blank_ppm(data):
+            return validation.check(False, f"{shot}: blank, one colour: no installer on the screen")
+        return validation.check(True, shot)
 
     def compare(self, result, at, before, after, target=None):
         """The Debian disk and the kept disk as they were; the target's first 64 MiB as they were (target "unchanged")
@@ -897,15 +929,21 @@ class Installation(Run):
             self.verdict(result, f"{at}.target_written", validation.changed_check(before["target"], after["target"], what),
                          stop=True)
 
-    def negative(self, case, name, vmid, up, before, result):
+    def negative(self, case, name, vmid, ip, up, before, result):
         """A wrong answer: the installer must stay on its error (no power-off within the bound), its screen taken for a
-        person to read, and the Debian disk, the target's first 64 MiB and the kept disk as they were (beyond the
+        person to read (and not blank), the Debian address silent during the whole wait (the VM runs the installer,
+        not Debian), and the Debian disk, the target's first 64 MiB and the kept disk as they were (beyond the
         target's first 64 MiB nothing is compared). Its installer leaves `local` right after."""
         self.boot_installer(case, name, vmid, up)
-        ends, stopped = self.d.clock() + NEGATIVE_WAIT, False
+        ends, stopped, answered = self.d.clock() + NEGATIVE_WAIT, False, None
         while self.d.clock() < ends and not stopped:
             self.d.sleep(10)
             stopped = self.d.proxmox.vm_status(dv.NODE, vmid).get("status") == "stopped"
+            if answered is None and not stopped and self.installed.port_open(ip):
+                answered = int(self.d.clock() - (ends - NEGATIVE_WAIT))
+        self.verdict(result, f"negative.{case}.debian_silent",
+                     validation.check(answered is None, f"{ip}:22 silent during the wait" if answered is None else
+                                      f"{ip}:22 answered after about {answered} s: the VM booted Debian, not the installer"))
         if stopped:
             result.setdefault("evidence", {})[case] = "not taken: the VM had powered off"
             shot = validation.check(False, "screen not taken: the VM had powered off")
@@ -1012,9 +1050,9 @@ class Installation(Run):
         self.boot_installer("install", name, vmid, up)
         started = self.d.clock()
         try:
-            self.wait_stopped(vmid, INSTALL_WAIT, "the installation")
-        except Failure:
-            self.verdict(result, "install.powered_off", validation.check(False, f"still running after {INSTALL_WAIT} s"))
+            self.wait_installed(vmid, ip, started)
+        except Failure as failure:
+            self.verdict(result, "install.powered_off", validation.check(False, str(failure)))
             raise
         seconds = int(self.d.clock() - started)
         result["install_seconds"] = seconds
@@ -1047,7 +1085,7 @@ class Installation(Run):
         self.verdict(result, "target.blank_before", validation.blank_check(before["target"], HEAD_BYTES), stop=True)
         self.build(seen, name, ip, result)
         for case in validation.NEGATIVE_CASES:
-            self.negative(case, name, vmid, up, before, result)
+            self.negative(case, name, vmid, ip, up, before, result)
         self.install(name, vmid, ip, up, before, result)
 
     # Every end: the generated installers off `local` (the VM's CD-ROM is already removed by the stop script) and out
@@ -1153,15 +1191,26 @@ class Installation(Run):
         return validation.report(result)
 
 
-def ppm_to_png(data):
-    """A binary PPM (P6, 8 bits, what QEMU's screendump writes) as a PNG, with the standard library only."""
+def ppm_pixels(data):
     match = re.match(rb"P6\s+(\d+)\s+(\d+)\s+255\s", data)
     if not match:
         raise ValueError("not an 8-bit binary PPM")
     width, height = int(match.group(1)), int(match.group(2))
-    pixels = data[match.end():]
+    pixels = data[match.end():match.end() + width * height * 3]
     if len(pixels) < width * height * 3:
         raise ValueError("the PPM is cut off")
+    return width, height, pixels
+
+
+def blank_ppm(data):
+    """A screen of one colour (black, or any other): every pixel the first one's."""
+    _, _, pixels = ppm_pixels(data)
+    return not pixels or pixels == pixels[:3] * (len(pixels) // 3)
+
+
+def ppm_to_png(data):
+    """A binary PPM (P6, 8 bits, what QEMU's screendump writes) as a PNG, with the standard library only."""
+    width, height, pixels = ppm_pixels(data)
     rows = b"".join(b"\0" + pixels[y * width * 3:(y + 1) * width * 3] for y in range(height))
 
     def chunk(kind, body):
