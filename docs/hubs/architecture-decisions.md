@@ -55,6 +55,7 @@ replaces it, it is not rewritten. New one: `.venv/bin/harness new decision "<tit
 | ADR-031 | [OpenProject coordinates independent project agents; a dispatcher finds actionable work; operator decisions are read from OpenProject](../decisions/ADR-031-openproject-coordinates-independent-project-agents-a-dispatc.md) | accepted | 2026-12-09 |  |
 | ADR-032 | [Topology in Grafana: NetBox is the model, live metrics the state, Business Charts the view](../decisions/ADR-032-topology-in-grafana-netbox-is-the-model-live-metrics-the-sta.md) | proposed | 2026-12-11 |  |
 | ADR-033 | [Suricata on pfSense is a passive IDS on the LAN; its EVE events go through syslog-ng over TCP to Alloy](../decisions/ADR-033-suricata-on-pfsense-is-a-passive-ids-on-the-lan-its-eve-event.md) | proposed | 2026-12-12 |  |
+| ADR-034 | [Field-level ownership of physical infrastructure data](../decisions/ADR-034-field-level-ownership-of-physical-infrastructure-data.md) | proposed | 2026-12-31 |  |
 <!-- map:decisions:end -->
 
 Which decision governs which concern: [architecture map](architecture-map.md), "Responsibilities".
