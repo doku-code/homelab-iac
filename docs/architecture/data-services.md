@@ -117,9 +117,9 @@ the cluster's PersistentVolumes). Each one stays until its own work package move
 |---|---|---|---|---|
 | Forgejo's Git repositories | `tank/forgejo_repos` (HDD), 48.7 GiB | violation: active Git data on HDD | replicate to `fast-pool` and change the host path, Forgejo stopped for the copy | #719, #732 (after a demonstrated backup, #738, and a separate approval) |
 | The TrueNAS apps' installations and configuration (`fast-pool/ix-apps`, Plex, qbit-vpn, Nextcloud's html and database, Garage's ix volumes), the system dataset | `fast-pool` (NVMe) | on the SSD tier, but the policy names `app-pool` | each move is its own decision | #730 |
-| Nextcloud's user files | `tank/nextcloud/data`, 212 GB | doubtful: user documents on HDD | the operator's decision | to be opened |
+| Nextcloud's user files | its data dataset on `tank`, 212 GB | doubtful: user documents on HDD | the operator's decision | to be opened |
 | qBittorrent's downloads | `fastpool/downloads` (a USB SSD outside the five pools), 312 GB | doubtful: active scratch on a USB disk | the operator's decision | to be opened |
-| `tank/smb_share` | 938 GB, purpose not documented | to confirm as bulk data | the operator's word | to be opened |
+| a personal SMB share's dataset on `tank` | 938 GB, purpose not documented | to confirm as bulk data | the operator's word | to be opened |
 
 ### Declared exception: installation media on `backup-pool`
 
@@ -142,7 +142,7 @@ exception.
 Conform: Penpot (its assets in Garage on `fast-pool`; the copy on `backup-pool` mounted only by the backup jobs, the
 lead's check of 2026-12-22 on the cluster and the test above), Garage, PBS's datastore, the k3s volumes (NVMe), the
 Patroni VMs (NVMe), the media containers (SATA SSD). Not determined without a live read: whether a Proxmox guest has
-an ISO of `media` attached; Forgejo's and Nextcloud's internal storage settings; what `tank/smb_share` holds.
+an ISO of `media` attached; Forgejo's and Nextcloud's internal storage settings; what that SMB share is for (the operator's word, not a read).
 
 ### Where the TrueNAS apps keep their data (since 2026-12-06)
 

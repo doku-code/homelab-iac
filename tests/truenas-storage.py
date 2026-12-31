@@ -25,9 +25,10 @@ spec = importlib.util.spec_from_file_location("truenas_storage", ROOT / "scripts
 storage = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(storage)
 GiB = 1024 ** 3
-# The personal datasets on tank (#1134): outside the program (the operator, 2026-12-30; AGENTS.md, Safety). Their names
-# are kept here only, for personal_boundary(); the file declares nothing at or below them.
-PERSONAL_DATASETS = ("tank/smb_share", "tank/nextcloud")
+# The personal datasets on tank (#1134) are outside the program (the operator, 2026-12-30; AGENTS.md, Safety), and no
+# public file names them (#1220). So the guard is an allowlist: on tank, the file names only the pool itself and the
+# datasets the program manages there (and what is below them); anything else on tank is the operator's.
+TANK_MANAGED = ("tank/forgejo_repos",)
 WRITES = {"pool.dataset.create", "pool.dataset.update", "sharing.nfs.create", "sharing.nfs.update", "filesystem.setperm",
           "pool.snapshottask.create", "pool.snapshottask.update", "replication.create", "replication.update",
           "cronjob.create", "cronjob.update"}
@@ -250,8 +251,8 @@ def today():
          inherited_acl(dataset("fast-pool/apps/forgejo/data", size=928 * GiB), "fast-pool/apps/forgejo"),
          inherited_acl(dataset("fast-pool/apps/forgejo/postgres", size=928 * GiB), "fast-pool/apps/forgejo"),
          dataset("tank/forgejo_repos"),
-         dataset("fast-pool/ix-apps", size=928 * GiB), dataset("tank"), dataset("tank/plex_media")],
-        [{"id": 1, "path": "/mnt/tank/plex_media", "hosts": [], "networks": ["192.168.0.0/24"]},
+         dataset("fast-pool/ix-apps", size=928 * GiB), dataset("tank"), dataset("tank/library")],
+        [{"id": 1, "path": "/mnt/tank/library", "hosts": [], "networks": ["192.168.0.0/24"]},
          {"id": 2, "path": "/mnt/fastpool/downloads", "hosts": [], "networks": ["192.168.0.0/24"]}])
 
 
@@ -471,15 +472,15 @@ def test_replication_created(nas, document):
     # Its received datasets are the replication's, not unknown ones; tasks and replications not in the file are left alone.
     for name in ("backup-pool/backups/garage/fast-pool-garage", "backup-pool/backups/garage/fast-pool-garage/data"):
         nas.datasets[name] = dataset(name)
-    nas.tasks.append({"id": 900, "dataset": "tank/plex_media", "naming_schema": "auto-%Y-%m-%d_%H-%M", "recursive": False,
+    nas.tasks.append({"id": 900, "dataset": "tank/library", "naming_schema": "auto-%Y-%m-%d_%H-%M", "recursive": False,
                       "exclude": [], "lifetime_value": 2, "lifetime_unit": "WEEK", "schedule": dict(storage.CRON_DEFAULTS),
                       "allow_empty": True, "enabled": True})
-    nas.replications.append({"id": 901, "name": "by-hand", "source_datasets": ["tank/plex_media"], "periodic_snapshot_tasks": [900]})
+    nas.replications.append({"id": 901, "name": "by-hand", "source_datasets": ["tank/library"], "periodic_snapshot_tasks": [900]})
     mark = len(nas.writes())
     code, out = run(storage.cmd_plan, nas, document)
     assert code == 0 and "REFUSED" not in out, out
     assert "backup-pool/backups/garage/fast-pool-garage: written by replication garage-to-backup-pool (left alone, with 1 below it)" in out, out
-    assert "snapshot task tank/plex_media auto-%Y-%m-%d_%H-%M (id 900): on TrueNAS, not in the file (left alone)" in out, out
+    assert "snapshot task tank/library auto-%Y-%m-%d_%H-%M (id 900): on TrueNAS, not in the file (left alone)" in out, out
     assert "replication by-hand (id 901): on TrueNAS, not in the file (left alone)" in out, out
     assert "backup-pool/backups/garage/fast-pool-garage: on TrueNAS" not in out
     assert len(nas.writes()) == mark
@@ -1256,10 +1257,10 @@ def test_task_declarations():
     invalid(rep({"recursive": False}), "recursive differs from its snapshot task garage-hourly")
     invalid(rep({"lifetime": "forever"}), "a lifetime is a number and h, d, w, m or y")
     invalid(rep({"lifetimes": [{"schedule": {"minute": "30", "hour": "0"}}]}), "a lifetimes entry is {schedule, lifetime}")
-    invalid(rep({"source": "tank/plex_media"}), "source tank/plex_media is neither declared nor under `observed`")
+    invalid(rep({"source": "tank/library"}), "source tank/library is neither declared nor under `observed`")
     invalid(lambda d: d["snapshot_tasks"][0].update(naming_schema="garage-%Y-%m-%d"), "naming_schema holds %Y, %m, %d, %H and %M")
     invalid(lambda d: d["snapshot_tasks"].append(dict(d["snapshot_tasks"][0])), "listed twice")
-    invalid(lambda d: d["snapshot_tasks"][0].update(dataset="tank/plex_media"), "tank/plex_media is neither declared nor under `observed`")
+    invalid(lambda d: d["snapshot_tasks"][0].update(dataset="tank/library"), "tank/library is neither declared nor under `observed`")
     invalid(lambda d: d["snapshot_tasks"][0].update(schedule={"minute": "0", "second": "1"}), "a schedule has the keys")
     invalid(lambda d: d["observed"].append("fast-pool/garage"), "observed fast-pool/garage: a dataset path that this file does not declare")
     # An observed dataset missing on TrueNAS, and a replication target that exists before its first run: refused.
@@ -1357,44 +1358,51 @@ def apply_refused():
     assert code == 1 and "TrueNAS could not be read again (connection lost): run the plan" in out, out
 
 
+def outside_program(name):
+    """A dataset on tank that is neither the pool itself nor at or below one the program manages there."""
+    return name.startswith("tank/") and not any(name == m or name.startswith(m + "/") for m in TANK_MANAGED)
+
+
 def personal_names(document):
     """What the file makes TrueNAS hold that names a dataset: datasets, observed entries, snapshot tasks, replications,
-    dumps, and the commands of the cron jobs it writes (guards and dumps); those at or below a personal dataset."""
-    named = [d["name"] for d in document["datasets"]] + list(document["observed"])
+    dumps, and the commands of the cron jobs it writes (guards and dumps); those on tank outside the program. (tank
+    itself cannot be named: storage.load refuses a bare pool, so no recursive task can start there.)"""
+    named = [d["name"] if isinstance(d, dict) else d for d in document["datasets"]]
+    named += [o["name"] if isinstance(o, dict) else o for o in document["observed"]]
     named += [t["dataset"] for t in document["snapshot_tasks"]]
     named += [n for r in document["replications"] for n in (r["source"], r["target"])]
     named += [d["target"] for d in document["dumps"]]
-    found = [n for n in named if any(n == p or n.startswith(p + "/") for p in PERSONAL_DATASETS)]
+    found = [n for n in named if outside_program(n)]
     commands = [storage.guard_job(r)["command"] for r in document["replications"]]
     commands += [storage.dump_job(d)["command"] for d in document["dumps"]]
-    found += [p for p in PERSONAL_DATASETS for c in commands if re.search(rf"(?<![\w.-]){re.escape(p)}(?![\w.-])", c)]
+    found += [n for c in commands for n in re.findall(r"(?<![\w.-])tank/[\w.-]+(?:/[\w.-]+)*", c) if outside_program(n)]
     return found
 
 
 def personal_boundary(document):
     """#1134: the personal data is outside the program; nothing in the file names it (#1116's part 1 taken out)."""
     assert personal_names(document) == [], personal_names(document)
-    # The guard sees each kind of declaration (synthetic changes of the committed file).
-    first, second = PERSONAL_DATASETS
+    # The guard sees each kind of declaration (synthetic changes of the committed file; synthetic names, #1220).
+    first, second = "tank/personal-a", "tank/personal-b"
+    task = {"recursive": True, "naming_schema": "x-%Y-%m-%d_%H-%M", "schedule": {"minute": "0", "hour": "4"}, "lifetime": "1d"}
     for change in (lambda d: d["observed"].append(second),
                    lambda d: d["observed"].append(first + "/below"),
-                   lambda d: d["observed"].append("tank/synthetic") or d["snapshot_tasks"].append(
-                       {"dataset": "tank/synthetic", "recursive": True, "naming_schema": "x-%Y-%m-%d_%H-%M",
-                        "schedule": {"minute": "0", "hour": "4"}, "lifetime": "1d"}) or d["observed"].append(first)):
-        assert personal_names(variant(change)), "a personal dataset named and not seen"
-    # A name that merely begins like one is not below it.
-    assert personal_names(variant(lambda d: d["observed"].append(second + "-synthetic"))) == []
+                   lambda d: d["observed"].append(first) or d["snapshot_tasks"].append({"dataset": first, **task}),
+                   lambda d: d["observed"].append("tank/forgejo_repos-other")):  # begins like a managed one: not below it
+        assert personal_names(variant(change)), "a dataset outside the program named and not seen"
+    # Below a managed dataset is the program's.
+    assert personal_names(variant(lambda d: d["observed"].append("tank/forgejo_repos/below"))) == []
     # #1116's two tasks, disabled on TrueNAS before they ran: the plan reports them and leaves them alone; nothing is
     # created, changed or deleted.
     nas = live()
     template = copy.deepcopy(nas.tasks[0])
-    for number, name in enumerate(PERSONAL_DATASETS):
+    for number, name in enumerate((first, second)):
         nas.tasks.append({**copy.deepcopy(template), "id": 900 + number, "dataset": name, "recursive": number == 1,
                           "naming_schema": "personal-daily-%Y-%m-%d_%H-%M", "enabled": False})
     mark = len(nas.writes())
     code, out = run(storage.cmd_plan, nas, document)
     assert code == 0 and len(nas.writes()) == mark, out
-    for number, name in enumerate(PERSONAL_DATASETS):
+    for number, name in enumerate((first, second)):
         assert f"snapshot task {name} personal-daily-%Y-%m-%d_%H-%M (id {900 + number}): on TrueNAS, not in the file (left alone)" in out, out
     assert run(storage.cmd_apply, nas, document)[0] == 0 and len(nas.writes()) == mark, "apply writes nothing for them"
 
@@ -1508,7 +1516,7 @@ def main():
     assert "backup-pool/pbs-datastore: create volume, volsize 500.0 GiB, volblocksize 64K, sparse False, compression LZ4" in out, out
     assert "apps-pool" not in out
     assert "fast-pool/apps: on TrueNAS, not in the file (left alone, with 3 below it)" in out and "fast-pool/apps/forgejo:" not in out
-    assert "nfs /mnt/tank/plex_media: on TrueNAS, not in the file (left alone)" in out and "\ntank/plex_media:" not in out
+    assert "nfs /mnt/tank/library: on TrueNAS, not in the file (left alone)" in out and "\ntank/library:" not in out
     assert "backup-pool: the file reserves or caps 655.0 GiB of 899.0 GiB (73 %)" in out, out
     assert "fast-pool: the file reserves or caps 163.0 GiB of 928.0 GiB (18 %)" in out, out
     assert "app-pool: the file reserves or caps 32.0 GiB of 360.0 GiB (9 %)" in out, out

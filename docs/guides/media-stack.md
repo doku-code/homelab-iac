@@ -123,7 +123,7 @@ flowchart LR
 
 | What | NAS export for `192.168.0.12` | On the node `pve-infra` | In the containers |
 |---|---|---|---|
-| Plex library (`tank/plex_media`) | read-write, every user mapped to `apps` (568) | NFS read-only `/mnt/media-nas/plex` | Jellyfin: `/media/plex`, read-only |
+| Plex library (its dataset on `tank`) | read-write, every user mapped to `apps` (568) | NFS read-only `/mnt/media-nas/plex` | Jellyfin: `/media/plex`, read-only |
 | the same, for the imports | (the same export) | NFS read-write `/mnt/media-nas/plex-rw` | Radarr: `Movies` at `/media/library/Movies`; Sonarr: `Series` and `Animes` at `/media/library/Series`, `/media/library/Animes`; read-write |
 | Finished downloads (`fastpool/downloads/complete`) | read-only, mapped to `apps` | NFS read-only `/mnt/media-nas/downloads-complete` | Radarr, Sonarr: `/downloads/complete`, read-only |
 | Downloads, the parent (`fastpool/downloads`) | **disabled** for the node (must stay so) | not mounted | none |
@@ -131,8 +131,8 @@ flowchart LR
 | Recycling bin | | `/srv/media-test/recycle` | Radarr, Sonarr: `/data/media/recycle` |
 
 - **Why the library is writable**: Radarr and Sonarr must file what they import into it. Only the three
-  directories they file into are bound, each only into the tool that needs it: Radarr never sees `Series` or
-  `Animes`, Sonarr never sees `Movies`, neither sees `temp`, `tv_optimized` or the dataset's root. Jellyfin stays
+  directories they file into are bound, each only into the tool that needs it: Radarr sees only its films folder,
+  Sonarr only its series folders, and neither sees the library's other folders or the dataset's root. Jellyfin stays
   read-only at every layer it has (its own mount on the node and its bind). Prowlarr and Seerr get no NAS path.
 - **Downloads are read-only everywhere**: qBittorrent alone writes them; Radarr and Sonarr only copy from them.
 - **The parent downloads share stays disabled for the node.** `complete` and `incomplete` are datasets of their
@@ -194,7 +194,7 @@ Nothing empties it by itself.
    of the change) if `/downloads/complete` should go too, and run `make media-mounts MEDIA_MOUNTS_APPROVED=yes`.
    Then `umount /mnt/media-nas/plex-rw` and delete its line in `/etc/fstab` (the same for `downloads-complete` if
    it goes).
-2. On the NAS, make the export of `/mnt/tank/plex_media` read-only again (Shares → NFS → the share → "Read only").
+2. On the NAS, make the Plex library's export read-only again (Shares → NFS → the share → "Read only").
    This alone already makes every write from the node fail, whatever is bound.
 3. Remove the library root folders from Radarr and Sonarr (Settings → Media Management → Root Folders); the
    files stay.
