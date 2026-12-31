@@ -28,6 +28,11 @@ classes:
       # Left the cluster on 2026-12-30 (#1115), off and kept as a NetBox device until it is reinstalled as pve-rack
       # (#1104); parked (services/parked-hosts.yaml), so the report counts it parked, not missing.
       - {host: pve-infra}
+      # Planned NetBox devices (#1104), not connected: in no Ansible inventory (no `iac` tag, not in proxmox-hosts.yml),
+      # so never contacted; they join proxmox_hosts with their own phase (#1109, #1110, #1111).
+      - {host: pve-k3s-01}
+      - {host: pve-k3s-02}
+      - {host: pve-k3s-03}
     mechanism: none, manual
     source: nothing; no role configures the hosts' packages (ansible/inventories/proxmox-hosts.yml is for the monitoring agent only)
     verified: false

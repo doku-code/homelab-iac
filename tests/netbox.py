@@ -384,6 +384,15 @@ def reconciliation():
     assert k3s["cluster"] == cluster["doku-lab"] and k3s["tags"] == [tags["iac"]]
     assert k3s["custom_fields"] == {"proxmox_vmid": 310, "defined_in": sync.SOURCE_URL + "terraform/stacks/k3s"}
     assert k3s["memory"] == 4096 and k3s["device"] == device["pve-lab"]["id"], "sizing and host observed"
+    # #1104: a machine bought and not connected is a planned device with only what the operator stated: no serial,
+    # port, cluster, rack or address until discovery; nothing observed is invented for it.
+    planned = [d for d in seed["devices"] if d.get("status") == "planned"]
+    assert {d["name"] for d in planned} >= {"pve-k3s-01", "pve-k3s-02", "pve-k3s-03"}
+    for entry in planned:
+        assert not set(entry) & {"serial", "ports", "cluster", "rack", "position", "address", "facts"}, entry["name"]
+        made = device[entry["name"]]
+        assert made["status"] == "planned" and not made.get("serial") and not made.get("cluster") and not made.get("rack")
+        assert not [i for i in api.objects.get(ports, []) if i.get("device") == made["id"]], entry["name"]
     # A guest moved by hand before its root follows: NetBox records where it runs, and the difference is reported.
     moved = snapshots()
     next(g for g in moved["doku-lab"]["guests"] if g["vmid"] == 310)["node"] = "pve-core"

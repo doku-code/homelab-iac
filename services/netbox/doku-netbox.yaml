@@ -514,6 +514,12 @@ device_types:
     type: ieee802.11ax
     enabled: false
     description: Intel Wi-Fi (Tiger Lake CNVi), not used
+- slug: lenovo-thinkstation-p340-tiny
+  manufacturer: Lenovo
+  model: ThinkStation P340 Tiny
+  u_height: 0
+  comments: One-litre workstation (Tiny). Model as the operator states it (2026-12-30); ports, part number and machine type not observed yet.
+  ports: []
 - slug: beelink-mini-s
   manufacturer: Beelink
   model: Mini S
@@ -691,6 +697,24 @@ devices:
     - nic0
     address: 192.168.0.12/24
     primary: true
+- name: pve-k3s-01
+  type: lenovo-thinkstation-p340-tiny
+  role: hypervisor
+  platform: proxmox-ve-9
+  status: planned
+  description: 'Planned (operator, 2026-12-30): Intel Core i5-10500, 32 GiB RAM; one k3s server VM and one PostgreSQL member. Not connected; hardware facts empty until discovery'
+- name: pve-k3s-02
+  type: lenovo-thinkstation-p340-tiny
+  role: hypervisor
+  platform: proxmox-ve-9
+  status: planned
+  description: 'Planned (operator, 2026-12-30): Intel Core i5-10500, 32 GiB RAM; one k3s server VM and one PostgreSQL member. Not connected; hardware facts empty until discovery'
+- name: pve-k3s-03
+  type: lenovo-thinkstation-p340-tiny
+  role: hypervisor
+  platform: proxmox-ve-9
+  status: planned
+  description: 'Planned (operator, 2026-12-30): Intel Core i5-10500, 32 GiB RAM; one k3s server VM and one PostgreSQL member. Not connected; hardware facts empty until discovery'
 - name: pve-lab
   type: origimagic-nebula-series
   role: hypervisor
