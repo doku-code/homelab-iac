@@ -252,3 +252,62 @@ run "rejects_a_node_local_media_datastore" {
   }
   expect_failures = [var.media_datastore]
 }
+
+# The standard machine renders what it rendered before the machine input: SeaBIOS, the OS disk only, no EFI disk.
+run "standard_machine_is_unchanged" {
+  command = plan
+
+  assert {
+    condition = (
+      module.vm.vm.bios == "seabios" && length(module.vm.vm.efi_disk) == 0 &&
+      length(module.vm.vm.disk) == 1 && module.vm.vm.disk[0].interface == "scsi0"
+    )
+    error_message = "standard is SeaBIOS with the OS disk only."
+  }
+}
+
+# live-discovery (#1107 step 3): UEFI, an EFI disk without enrolled keys, the old disk on scsi1 and the stick on scsi2.
+run "live_discovery_machine" {
+  command = plan
+  variables {
+    size    = "medium"
+    machine = "live-discovery"
+  }
+
+  assert {
+    condition = (
+      module.vm.vm.bios == "ovmf" && length(module.vm.vm.efi_disk) == 1 &&
+      module.vm.vm.efi_disk[0].datastore_id == "local-lvm" && !module.vm.vm.efi_disk[0].pre_enrolled_keys
+    )
+    error_message = "live-discovery is UEFI with an EFI disk on local-lvm and no enrolled keys."
+  }
+
+  assert {
+    condition = (
+      [for d in module.vm.vm.disk : [d.interface, d.size, d.datastore_id]] ==
+      [["scsi0", 16, "local-lvm"], ["scsi1", 8, "local-lvm"], ["scsi2", 1, "local-lvm"]]
+    )
+    error_message = "live-discovery has the 16 GB OS disk, an 8 GB old disk on scsi1 and a 1 GB stick on scsi2, all on local-lvm."
+  }
+
+  assert {
+    condition     = length(module.vm.vm.serial_device) == 1 && module.vm.vm.started && !module.vm.vm.on_boot
+    error_message = "live-discovery keeps the serial device (the run's console) and starts as any disposable VM."
+  }
+}
+
+run "rejects_other_machine" {
+  command = plan
+  variables {
+    machine = "installer"
+  }
+  expect_failures = [var.machine]
+}
+
+run "rejects_small_live_discovery" {
+  command = plan
+  variables {
+    machine = "live-discovery"
+  }
+  expect_failures = [var.machine]
+}

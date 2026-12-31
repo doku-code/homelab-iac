@@ -132,6 +132,79 @@ def test_root_plan():
     assert plan["planned_values"]["outputs"]["vm"]["sensitive"] is True
 
 
+def test_machines():
+    """#1107 step 3: the live-discovery machine of the real root is accepted for a live-discovery lease only, in exactly
+    its shape; the standard machine keeps its own."""
+    live = fixture("root-plan-live-discovery.json")
+    standard = fixture("root-plan-create.json")
+    live_lease = {**LEASE, "machine": "live-discovery", "size": "medium"}
+    assert dv.plan_violations(live, live_lease, "create") == [], dv.plan_violations(live, live_lease, "create")
+    assert dv.plan_violations(standard, LEASE, "create") == []
+    for plan, lease, wrong in ((live, LEASE, ("bios", "EFI disks", "disks")), (standard, live_lease, ("bios", "EFI disks", "disks")),
+                               (live, {**live_lease, "machine": "standard"}, ("bios", "EFI disks", "disks"))):
+        problems = dv.plan_violations(plan, lease, "create")
+        assert [p.split(": ", 1)[1].split(" ")[0] for p in problems] == [w.split()[0] for w in wrong], problems
+
+    def changed(edit):
+        plan = json.loads(json.dumps(live))
+        edit(plan["resource_changes"][0]["change"]["after"])
+        return dv.plan_violations(plan, live_lease, "create")
+
+    edits = {
+        "a fourth disk": lambda a: a["disk"].append({**a["disk"][2], "interface": "scsi3"}),
+        "a bigger old disk": lambda a: a["disk"][1].update(size=9),
+        "a disk on other storage": lambda a: a["disk"][2].update(datastore_id="lab-vms"),
+        "two disks on one interface": lambda a: a["disk"].append(dict(a["disk"][2])),
+        "a small OS disk": lambda a: a["disk"][0].update(size=8),
+        "SeaBIOS": lambda a: a.update(bios="seabios"),
+        "no firmware field": lambda a: a.pop("bios"),
+        "enrolled keys": lambda a: a["efi_disk"][0].update(pre_enrolled_keys=True),
+        "no EFI disk": lambda a: a.update(efi_disk=[]),
+        "the EFI disk elsewhere": lambda a: a["efi_disk"][0].update(datastore_id="lab-vms"),
+        "no disk field": lambda a: a.pop("disk"),
+    }
+    for name, edit in edits.items():
+        assert len(changed(edit)) == 1, (name, changed(edit))
+    # A delete is judged on its `before` values in the same shape.
+    delete = json.loads(json.dumps(live))
+    change = delete["resource_changes"][0]["change"]
+    change.update(actions=["delete"], before=change["after"], after=None)
+    assert dv.plan_violations(delete, live_lease, "delete") == []
+    assert dv.plan_violations(delete, LEASE, "delete")
+    # The lease names a machine the root renders, in a size it allows.
+    for bad in ({**LEASE, "machine": "installer"}, {**LEASE, "machine": "live-discovery", "size": "small"},
+                {**LEASE, "machine": "live-discovery"}, {**LEASE, "size": "large"}):
+        try:
+            dv.check_lease(bad)
+            raise AssertionError(f"accepted {bad}")
+        except dv.Failure as error:
+            assert error.code == dv.EXIT_GUARD
+    dv.check_lease(live_lease)
+    # The root's own table is the policy's: the same machines, the same disks.
+    main_tf = (ROOT / "terraform/stacks/disposable-vm/main.tf").read_text()
+    variables = (ROOT / "terraform/stacks/disposable-vm/variables.tf").read_text()
+    assert 'contains(["standard", "live-discovery"], var.machine)' in variables and set(dv.MACHINES) == {"standard", "live-discovery"}
+    assert '[{ interface = "scsi1", size = 8 }, { interface = "scsi2", size = 1 }]' in main_tf
+    # up: a live-discovery VM is planned with its machine, stored with its lease; a small one is refused before any lease.
+    with world() as w:
+        code, result = run(w, "up", "--owner", "fixture-owner", "--size", "small", "--machine", "live-discovery")
+        assert code == dv.EXIT_GUARD and "not a shape the root renders" in result["error"], result
+        assert not w.commands("doku-netbox") and not w.commands("tofu")
+    with world() as w:
+        w.up_plan = live
+        code, result = run(w, "up", "--owner", "fixture-owner", "--size", "medium", "--machine", "live-discovery")
+        assert code == 0, result
+        assert result["machine"] == "live-discovery"
+        tfvars = json.loads((lease_dir(w) / "disposable.tfvars.json").read_text())
+        assert (tfvars["machine"], tfvars["size"]) == ("live-discovery", "medium")
+        stored = json.loads((lease_dir(w) / "lease.json").read_text())
+        assert (stored["machine"], stored["size"]) == ("live-discovery", "medium")
+    with world() as w:
+        # The standard plan for a live-discovery lease is refused by the guard, so nothing is applied.
+        code, result = run(w, "up", "--owner", "fixture-owner", "--size", "medium", "--machine", "live-discovery")
+        assert code == dv.EXIT_GUARD and "the live-discovery machine has" in result["error"] and w.applies() == [], result
+
+
 def test_lease_validation():
     dv.check_lease(LEASE)
     for bad in ({**LEASE, "name": "lab-disp-05"}, {**LEASE, "vmid": 903}, {**LEASE, "address": "192.168.0.50/24"},
@@ -502,7 +575,8 @@ def test_up_and_down():
             assert stat.S_IMODE((d / f).stat().st_mode) == 0o600, f
         assert (d / "up.sha256").read_text().split()[0] == result["plan_sha256"]
         tfvars = json.loads((d / "disposable.tfvars.json").read_text())
-        assert set(tfvars) == {"name", "vmid", "address", "node", "size", "lease_id", "image_id", "ssh_public_key"}
+        assert set(tfvars) == {"name", "vmid", "address", "node", "size", "machine", "lease_id", "image_id", "ssh_public_key"}
+        assert tfvars["machine"] == "standard" and json.loads((d / "lease.json").read_text())["machine"] == "standard"
         assert tfvars["node"] == "pve-lab" and tfvars["image_id"].startswith("media:import/debian-13-genericcloud-amd64")
         tofu = w.commands("tofu")
         assert [a[2] for a in tofu] == ["init", "plan", "show", "apply", "output"]
@@ -1133,7 +1207,7 @@ def test_slot_tables():
 
 
 def main():
-    for test in (test_plan_guard, test_root_plan, test_lease_validation, test_cloud_init_status, test_child_environment, test_up_and_down, test_up_refusals_and_failures,
+    for test in (test_plan_guard, test_root_plan, test_machines, test_lease_validation, test_cloud_init_status, test_child_environment, test_up_and_down, test_up_refusals_and_failures,
                  test_down_refusals, test_lock, test_entry_point, test_make_guards, test_playbook_and_ci, test_slot_tables):
         test()
         print(f"ok {test.__name__}")

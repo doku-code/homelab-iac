@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# Regenerates root-plan-create.json: `tofu show -json` of a create plan of the real root
-# terraform/stacks/disposable-vm for the fixture lease (lease.json), offline.
+# Regenerates root-plan-create.json (MACHINE=live-discovery: root-plan-live-discovery.json): `tofu show -json` of a
+# create plan of the real root terraform/stacks/disposable-vm for the fixture lease (lease.json), offline.
 #
 # The root is copied to a temporary directory; for that copy only, the module source may be rewritten to a local
 # mirror of doku-tofu-modules (MODULES_MIRROR=/path/to/doku-tofu-modules.git), never in the repository. The real
@@ -12,6 +12,8 @@
 set -euo pipefail
 here="$(cd "$(dirname "$0")" && pwd)"
 repo="$(cd "$here/../../.." && pwd)"
+machine="${MACHINE:-standard}"
+case "$machine" in standard) out=root-plan-create.json ;; live-discovery) out=root-plan-live-discovery.json ;; *) echo "MACHINE: standard or live-discovery" >&2; exit 2 ;; esac
 work="$(mktemp -d)"
 trap 'rm -rf -- "$work"' EXIT
 cp -r "$repo/terraform/stacks/disposable-vm" "$work/root"
@@ -26,10 +28,12 @@ assert text.count(source) == 1, "module source not found exactly once"
 open(path, "w").write(text.replace(source, f"git::file://{mirror}//"))
 PY
 fi
-python3 - "$here/lease.json" "$work/vars.json" <<'PY'
+python3 - "$here/lease.json" "$work/vars.json" "$machine" <<'PY'
 import json, sys
 lease = json.load(open(sys.argv[1]))
-json.dump({"name": lease["name"], "vmid": lease["vmid"], "address": lease["address"], "node": "pve-lab", "size": "small",
+machine = {} if sys.argv[3] == "standard" else {"machine": sys.argv[3]}
+json.dump({**machine, "name": lease["name"], "vmid": lease["vmid"], "address": lease["address"], "node": "pve-lab",
+           "size": "medium" if machine else "small",
            "lease_id": lease["lease_id"], "image_id": "media:import/20261201-debian-13-genericcloud-amd64.qcow2",
            "ssh_public_key": "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIFixtureFixtureFixtureFixtureFixtureFixture fixture@offline"},
           open(sys.argv[2], "w"))
@@ -41,7 +45,7 @@ tofu -chdir="$work/root" init -input=false -lockfile=readonly -no-color -backend
 tofu -chdir="$work/root" plan -input=false -refresh=false -no-color -var-file="$work/vars.json" -out="$work/up.tfplan" >/dev/null
 tofu -chdir="$work/root" show -json "$work/up.tfplan" > "$work/show.json"
 # Written next to the plan first and moved over the fixture only when complete: a failure leaves the old fixture.
-python3 - "$work/show.json" "$work/root-plan-create.json" <<'PY'
+python3 - "$work/show.json" "$work/$out" <<'PY'
 import json, sys
 plan = json.load(open(sys.argv[1]))
 keep = ("format_version", "terraform_version", "variables", "planned_values", "resource_changes", "output_changes", "errored")
@@ -50,5 +54,5 @@ with open(sys.argv[2], "w") as out:
     json.dump({k: plan[k] for k in keep if k in plan}, out, indent=2, sort_keys=True)
     out.write("\n")
 PY
-mv -- "$work/root-plan-create.json" "$here/root-plan-create.json"
-echo "wrote $here/root-plan-create.json"
+mv -- "$work/$out" "$here/$out"
+echo "wrote $here/$out"

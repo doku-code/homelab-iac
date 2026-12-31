@@ -3,7 +3,7 @@
 verify; and the reverse.
 
 Usage (through the Make targets, which wrap it in `doku-secrets run ... -- ...`):
-  disposable-vm.py up   --owner WHO [--size small|medium] [--ttl 24h] [--keep-on-failure]
+  disposable-vm.py up   --owner WHO [--size small|medium] [--machine standard|live-discovery] [--ttl 24h] [--keep-on-failure]
   disposable-vm.py down --name lab-disp-0N [--owner WHO]
   disposable-vm.py list
 
@@ -53,6 +53,14 @@ SLOTS = {f"lab-disp-0{i}": (900 + i, f"192.168.0.{240 + i}") for i in range(1, 5
 NAME_RE = re.compile(r"^lab-disp-0[1-4]\Z")
 VMID_RANGE = range(901, 905)
 SIZES = {"small": {"cores": 1, "memory_mib": 1024, "disk_gb": 8}, "medium": {"cores": 2, "memory_mib": 2048, "disk_gb": 16}}
+# The machines the root renders (its variable `machine`) and the shape the plan policy accepts for each: firmware, EFI
+# disks, and the disks by interface with their size in GB (None: the size's OS disk). live-discovery (#1107 step 3):
+# UEFI, an 8 GB disk the run prepares as an old Proxmox VE disk, a 1 GB stick; scripts/proxmox-install-validate.py.
+MACHINES = {
+    "standard": {"bios": "seabios", "efi_disks": 0, "disks": {"scsi0": None}, "sizes": ("small", "medium")},
+    "live-discovery": {"bios": "ovmf", "efi_disks": 1, "disks": {"scsi0": None, "scsi1": 8, "scsi2": 1}, "sizes": ("medium",)},
+}
+VM_DATASTORE = "local-lvm"
 OWNER_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._@-]{0,63}\Z")
 TTL_RE = re.compile(r"^[1-9][0-9]{0,2}[hd]\Z")
 # Installation media come from the shared storage only (TASK-067): no fallback to node-local storage.
@@ -233,9 +241,33 @@ def plan_address(values):
         return None
 
 
+def machine_violations(address, values, machine, size):
+    """What differs from the lease's machine. A plan without the field (the hand-written fixtures) is not judged on it
+    for the standard machine; live-discovery needs every field."""
+    shape, problems = MACHINES[machine], []
+    strict = machine != "standard"
+    if strict or "bios" in values:
+        if (values.get("bios") or "seabios") != shape["bios"]:
+            problems.append(f"{address}: bios {values.get('bios')!r}, the {machine} machine has {shape['bios']!r}")
+    if strict or "efi_disk" in values:
+        efi = values.get("efi_disk") or []
+        if len(efi) != shape["efi_disks"] or any(d.get("datastore_id") != VM_DATASTORE or d.get("pre_enrolled_keys") for d in efi):
+            problems.append(f"{address}: EFI disks {efi!r}, the {machine} machine has {shape['efi_disks']} on {VM_DATASTORE} "
+                            "without enrolled keys")
+    if strict or "disk" in values:
+        want = {i: SIZES[size]["disk_gb"] if gb is None else gb for i, gb in shape["disks"].items()} if size in SIZES else None
+        found = {d.get("interface"): d.get("size") for d in values.get("disk") or []}
+        stores = {d.get("datastore_id") for d in values.get("disk") or []}
+        if found != want or len(found) != len(values.get("disk") or []) or stores - {VM_DATASTORE}:
+            problems.append(f"{address}: disks {found} on {sorted(map(str, stores))}, the {machine} machine has {want} on "
+                            f"{VM_DATASTORE}")
+    return problems
+
+
 def plan_violations(plan, lease, action):
     """Everything wrong with a plan: it must hold exactly one `action` ("create"|"delete") of the leased VM, nothing
-    else. A create is judged by its `after` values, a delete by its `before` values."""
+    else, in the shape of the lease's machine. A create is judged by its `after` values, a delete by its `before`
+    values."""
     if action not in ("create", "delete"):
         raise ValueError(action)
     problems = []
@@ -262,6 +294,7 @@ def plan_violations(plan, lease, action):
             problems.append(f"{change['address']}: lease id not in the description")
         if plan_address(values) != host(lease["address"]):
             problems.append(f"{change['address']}: address {plan_address(values)!r}, expected {host(lease['address'])!r}")
+        problems += machine_violations(change["address"], values, lease.get("machine", "standard"), lease.get("size", "small"))
     return problems
 
 
@@ -290,6 +323,8 @@ def check_lease(lease):
         raise Failure(EXIT_GUARD, f"lease {lease['name']}: VMID {lease['vmid']} / {lease['address']} differ from the slot ({vmid} / {address})")
     if not LEASE_ID_RE.match(str(lease["lease_id"])):
         raise Failure(EXIT_GUARD, "lease id has an unexpected form")
+    if lease.get("machine", "standard") not in MACHINES or lease.get("size", "small") not in MACHINES[lease.get("machine", "standard")]["sizes"]:
+        raise Failure(EXIT_GUARD, f"lease machine {lease.get('machine')!r} with size {lease.get('size')!r} is not one the root renders")
 
 
 class Lock(local_state.Lock):
@@ -400,13 +435,15 @@ class Workflow:
             log(f"lease acquire: conflict (attempt {attempt} of {ACQUIRE_ATTEMPTS})")
         raise Failure(EXIT_CONFLICT, "no slot could be leased (doku-netbox reported a conflict on every attempt)")
 
-    def up(self, owner, size, ttl, image_id, ssh_public_key, keep_on_failure, lock_timeout):
-        result = {"action": "up", "node": NODE, "owner": owner, "size": size, "checks": {}}
+    def up(self, owner, size, ttl, image_id, ssh_public_key, keep_on_failure, lock_timeout, machine="standard"):
+        result = {"action": "up", "node": NODE, "owner": owner, "size": size, "machine": machine, "checks": {}}
         lease, valid, owns_dir, applied = None, False, False, False
         claim, slot = Lock(self.d.state_dir / ".lock", self.d, "the slot claim"), None
         try:
             # The claim is serialised: preflight, lease and lease directory under one lock; the slot's own lock is
             # taken before the claim lock is let go, so no other run can reach the slot in between.
+            if machine not in MACHINES or size not in MACHINES[machine]["sizes"]:
+                raise Failure(EXIT_GUARD, f"machine {machine!r} with size {size!r}: not a shape the root renders")
             claim.acquire(lock_timeout)
             result["checks"]["preflight"], image_id = self.preflight(size, image_id)
             out = self.acquire(owner, ttl)
@@ -419,6 +456,7 @@ class Workflow:
                               lease=lease.get("lease_id"), expires=lease.get("expires"))
             check_lease(lease)
             valid = True
+            lease = {**lease, "size": size, "machine": machine}
             vmid = lease["vmid"]
             if self.vm_present(vmid):
                 raise Failure(EXIT_CONFLICT, f"VMID {vmid} already exists on the cluster")
@@ -432,7 +470,7 @@ class Workflow:
             os.chmod(directory, 0o700)
             owns_dir = True
             slot = self.slot_lock(lease["name"]).acquire(0)
-            write_private(directory / "lease.json", json.dumps({**lease, "size": size, "image_id": image_id}, indent=2) + "\n")
+            write_private(directory / "lease.json", json.dumps({**lease, "image_id": image_id}, indent=2) + "\n")
             claim.release()
             result["plan_sha256"] = digest = self.plan_up(lease, size, image_id, ssh_public_key)
             self.ready_to_apply(lease, "up.tfplan", digest)
@@ -467,7 +505,8 @@ class Workflow:
     def plan_up(self, lease, size, image_id, ssh_public_key):
         name, directory = lease["name"], self.lease_dir(lease["name"])
         tfvars = {"name": name, "vmid": lease["vmid"], "address": lease["address"], "node": NODE, "size": size,
-                  "lease_id": lease["lease_id"], "image_id": image_id, "ssh_public_key": ssh_public_key}
+                  "machine": lease.get("machine", "standard"), "lease_id": lease["lease_id"], "image_id": image_id,
+                  "ssh_public_key": ssh_public_key}
         write_private(directory / "disposable.tfvars.json", json.dumps(tfvars, indent=2) + "\n")
         self.tofu_init(name)
         plan = directory / "up.tfplan"
@@ -749,6 +788,7 @@ def parse(argv):
     up = sub.add_parser("up")
     up.add_argument("--owner", required=True)
     up.add_argument("--size", choices=sorted(SIZES), default="small")
+    up.add_argument("--machine", choices=sorted(MACHINES), default="standard")
     up.add_argument("--ttl", default="24h")
     up.add_argument("--image-id", default=os.environ.get("DISPOSABLE_IMAGE_ID") or None)
     up.add_argument("--ssh-public-key-file", default=str(Path.home() / ".ssh/id_ed25519.pub"))
@@ -782,7 +822,8 @@ def execute(args, deps):
     # Ed25519 only, as the root and its module accept: refused here, before any lease is taken.
     if not re.fullmatch(r"ssh-ed25519 [A-Za-z0-9+/]+=*( [^\r\n]*)?", key):
         raise Failure(EXIT_GUARD, f"no Ed25519 public SSH key (ssh-ed25519 AAAA… [comment]) in {key_file}")
-    return workflow.up(args.owner, args.size, args.ttl, args.image_id, key, args.keep_on_failure, args.lock_timeout)
+    return workflow.up(args.owner, args.size, args.ttl, args.image_id, key, args.keep_on_failure, args.lock_timeout,
+                       machine=args.machine)
 
 
 def main(argv=None, deps=None):

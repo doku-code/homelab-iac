@@ -35,6 +35,7 @@ implements it.
 | `address` | string | the lease's address, `192.168.0.241` … `.244`, with or without `/24` (the root normalises to `/24`) |
 | `node` | string | `pve-lab` (validation: only that value) |
 | `size` | string | `small` (1 core, 1 GiB, 8 GB) or `medium` (2 cores, 2 GiB, 16 GB) |
+| `machine` | string | `standard` (default: SeaBIOS, the OS disk only, as before the input) or `live-discovery` (#1107 step 3: OVMF with an EFI disk without enrolled keys, an 8 GB disk on `scsi1` and a 1 GB disk on `scsi2`, all on `local-lvm`; size `medium` only) |
 | `lease_id` | string | NetBox lease id; written into the VM description |
 | `image_id` | string | existing Debian 13 cloud image on the shared media storage, `media:import/…debian-13-genericcloud-amd64….qcow2` (never `local`, TASK-067) |
 | `ssh_public_key` | string | the operator's public key for user `debian` |
@@ -57,7 +58,9 @@ exactly one managed resource, a `proxmox_virtual_environment_vm` with action `cr
 - `node_name` = `pve-lab`, `vm_id` = the lease's VMID, `name` = the lease's name;
 - `tags` containing `disposable`;
 - `description` containing the lease id;
-- `initialization[0].ip_config[0].ipv4[0].address` whose host part is the lease's address.
+- `initialization[0].ip_config[0].ipv4[0].address` whose host part is the lease's address;
+- the shape of the lease's machine (`MACHINES` in the script): firmware, EFI disks, and exactly its disks by interface,
+  size and datastore. live-discovery needs every field; a standard plan is judged on the fields it has.
 
 Anything else (an update, a replace, a second VM, a resource of another type, a data source that is not a read)
 is refused before apply. Data sources that only read are allowed. The root plans exactly one resource,
