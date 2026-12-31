@@ -178,6 +178,10 @@ authorization; the iso stage never builds from a plan nobody authorized.
 The answer file is reproducible: the root password's SHA-512 crypt uses a salt derived from the asset (unique per host,
 stable across runs), so the same password on the same host gives the same file.
 
+The host's timezone is a zone of the zone table (`Area/Location`, such as `Europe/Zurich`), not every name the zoneinfo
+database knows: the assistant refuses `Etc/UTC` at the iso stage ("timezone 'Etc/UTC' is not valid", the installation
+run on pve-lab, comment 4849 on #1107). The schema checks the form only; the assistant checks the zone.
+
 ## What the installer checks, and what this tooling adds
 
 What the installer checks itself (Proxmox's automated installer, read in its source through a summary, design

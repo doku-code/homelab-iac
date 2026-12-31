@@ -36,7 +36,7 @@
   "host": {
     "hostname": "syn-pve-01",
     "domain": "example.test",
-    "timezone": "Etc/UTC",
+    "timezone": "America/Toronto",
     "keyboard": "en-us",
     "country": "ca",
     "mailto": "root@example.test"

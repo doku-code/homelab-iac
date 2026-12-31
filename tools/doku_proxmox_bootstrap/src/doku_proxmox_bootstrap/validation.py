@@ -47,7 +47,7 @@ FIRST_BOOT_FACTS = ("hostname", "pveversion", "disks", "addresses", "host-keys",
 
 
 def vm_input(seen, *, name, target_serial, address, gateway, dns, domain, ssh_public_keys, release, password_key,
-             device_id, last_updated, profile="single-ext4", country="ch", keyboard="en-us", timezone="Etc/UTC"):
+             device_id, last_updated, profile="single-ext4", country="ch", keyboard="en-us", timezone="Europe/Zurich"):
     """The deployment input of a validation machine, from its real observation: the disk whose udev identity carries
     target_serial is the target, every other disk excluded; the one wired card is the management card (its permanent
     MAC known). NetBox is not asked: device_id (1 or more, as the schema demands) and last_updated are the run's
