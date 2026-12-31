@@ -233,11 +233,13 @@ if [ -n "$seen_args" ]; then
   done
   [ "$ours" = yes ] || { echo "refused: args of VM $vmid are not this run's stick: $seen_args" >&2; exit 2; }
   qm set "$vmid" --delete args >/dev/null
-  if qm config "$vmid" | grep -q '^args:'; then echo "the args of VM $vmid were not removed" >&2; exit 1; fi
+  after="$(qm config "$vmid")"
+  if grep -q '^args:' <<<"$after"; then echo "the args of VM $vmid were not removed" >&2; exit 1; fi
 fi
 """
 DETACH = BOOT_ORDER + UNSTICK + r"""
-line="$(qm config "$vmid" | grep '^sata0:' || true)"
+config="$(qm config "$vmid")"
+line="$(grep '^sata0:' <<<"$config" || true)"
 case "$line" in
   "") ;;
   "sata0: media:iso/debian-live-"*"-amd64-standard.iso,media=cdrom"*) qm set "$vmid" --delete sata0 >/dev/null; set_order scsi0 ;;
@@ -269,7 +271,8 @@ if [[ "$volume" =~ ^media:iso/debian-live-[0-9.]+-amd64-standard\.iso$ ]]; then 
 elif [[ "$volume" =~ ^local:iso/doku-validation-$vmid-(install|absent-disk|other-card)\.iso$ ]]; then order="sata0"
 else echo "refused" >&2; exit 2; fi
 """ + OWNED + r"""test "$(qm status "$vmid")" = "status: stopped" || { echo "refused: VM $vmid is not stopped" >&2; exit 2; }
-if qm config "$vmid" | grep -q '^sata0:'; then echo "refused: sata0 of $vmid is in use" >&2; exit 2; fi
+config="$(qm config "$vmid")"
+if grep -q '^sata0:' <<<"$config"; then echo "refused: sata0 of $vmid is in use" >&2; exit 2; fi
 qm set "$vmid" --sata0 "$volume,media=cdrom" >/dev/null
 """ + BOOT_ORDER + r"""set_order "$order"
 qm start "$vmid"
@@ -334,8 +337,9 @@ echo "done"
 HOST_BOOT_DISK = OWN_VM + r"""slot="$3"
 [[ "$slot" =~ ^scsi[01]$ ]] || { echo "refused" >&2; exit 2; }
 """ + OWNED + r"""test "$(qm status "$vmid")" = "status: stopped" || { echo "refused: VM $vmid is not stopped" >&2; exit 2; }
-if qm config "$vmid" | grep -q '^sata0:'; then echo "refused: sata0 of $vmid still holds a CD-ROM" >&2; exit 2; fi
-if qm config "$vmid" | grep -q '^args:'; then echo "refused: VM $vmid still has args (the stick)" >&2; exit 2; fi
+config="$(qm config "$vmid")"
+if grep -q '^sata0:' <<<"$config"; then echo "refused: sata0 of $vmid still holds a CD-ROM" >&2; exit 2; fi
+if grep -q '^args:' <<<"$config"; then echo "refused: VM $vmid still has args (the stick)" >&2; exit 2; fi
 """ + BOOT_ORDER + r"""set_order "$slot"
 qm start "$vmid"
 """
@@ -382,8 +386,9 @@ echo stored
 HOST_BOOT_STICK = OWN_VM + r"""case="$3"
 [[ "$case" =~ ^(no-newc|no-answer|install)$ ]] || { echo "refused" >&2; exit 2; }
 """ + OWNED + r"""test "$(qm status "$vmid")" = "status: stopped" || { echo "refused: VM $vmid is not stopped" >&2; exit 2; }
-if qm config "$vmid" | grep -q '^sata0:'; then echo "refused: sata0 of $vmid still holds a CD-ROM" >&2; exit 2; fi
-if qm config "$vmid" | grep -q '^args:'; then echo "refused: VM $vmid already has args" >&2; exit 2; fi
+config="$(qm config "$vmid")"
+if grep -q '^sata0:' <<<"$config"; then echo "refused: sata0 of $vmid still holds a CD-ROM" >&2; exit 2; fi
+if grep -q '^args:' <<<"$config"; then echo "refused: VM $vmid already has args" >&2; exit 2; fi
 """ + STICK_PATH + r"""path="$(stick_path "$case")"
 [ -f "$path" ] && [ ! -L "$path" ] || { echo "refused: $path is not a stored stick" >&2; exit 2; }
 [ "$(stat -c '%u %a' -- "$path")" = "0 600" ] || { echo "refused: $path is not root's only" >&2; exit 2; }
@@ -416,14 +421,25 @@ done
 echo "done"
 """
 
-# Read only, after the destroy: no `args` on any VM of the disposable range, no stick image (or partial upload) of any.
+# Read only, before the run and after the destroy: no `args` on any VM of the disposable range, no stick image (or
+# partial upload) of any. It answers `none` only when it could look (security review, finding 2): the configuration
+# directory is there (pmxcfs mounted), each configuration is read in full, and `local`'s directory is a path of the
+# stick's pattern that exists; otherwise it fails.
 HOST_STICK_LEFTOVERS = r"""set -euo pipefail
+confs=/etc/pve/qemu-server
+[ -d "$confs" ] || { echo "refused: $confs is not there (is /etc/pve mounted?)" >&2; exit 2; }
 found=0
 for v in 901 902 903 904; do
-  conf="/etc/pve/qemu-server/$v.conf"
-  if [ -e "$conf" ] && grep -q '^args:' "$conf"; then echo "args on VM $v"; found=1; fi
+  conf="$confs/$v.conf"
+  if [ -e "$conf" ]; then
+    text="$(cat -- "$conf")"
+    if grep -q '^args:' <<<"$text"; then echo "args on VM $v"; found=1; fi
+  fi
 done
-dir="$(dirname -- "$(pvesm path local:iso/doku-validation-901-stick-install.img)")"
+probe="$(pvesm path local:iso/doku-validation-901-stick-install.img)"
+[[ "$probe" =~ ^/[A-Za-z0-9/_.-]+/doku-validation-901-stick-install\.img$ ]] || { echo "refused: stick path '$probe'" >&2; exit 2; }
+dir="${probe%/*}"
+[ -d "$dir" ] || { echo "refused: $dir is not a directory" >&2; exit 2; }
 for f in "$dir"/doku-validation-90[1-4]-stick-*; do
   if [ -e "$f" ]; then echo "image $(basename -- "$f")"; found=1; fi
 done
@@ -443,11 +459,14 @@ class Failure(dv.Failure):
 
 
 class Interrupted(KeyboardInterrupt):
-    """SIGTERM, raised where the run is, so that it tears down as after Ctrl-C."""
+    """SIGTERM or SIGHUP (a closed terminal), raised where the run is, so that it tears down as after Ctrl-C."""
 
 
 def terminated(signum, frame):
     raise Interrupted(f"signal {signum}")
+
+
+SIGNALS = (signal.SIGTERM, signal.SIGHUP)  # handled as Ctrl-C (security review of #1236, finding 4)
 
 
 # What the run knows of the live image on media: absent (not asked yet), maybe (asked, no answer: a download may have
@@ -743,14 +762,18 @@ class Run:
         result = self.initial()
         self.work.mkdir(mode=0o700, parents=True, exist_ok=False)
         os.chmod(self.work, 0o700)  # mkdir's mode is masked, and a setgid parent passes its bit on
-        previous = signal.signal(signal.SIGTERM, terminated)
+        previous = {s: signal.signal(s, terminated) for s in SIGNALS}
         try:
             return self.steps(result)
         finally:
-            signal.signal(signal.SIGTERM, previous)
+            for s, handler in previous.items():
+                signal.signal(s, handler)
 
     def steps(self, result):
-        self.before_up()
+        try:
+            self.before_up()
+        except dv.Failure as error:  # refused before anything was leased
+            return self.finish(error.code, result, str(error))
         try:
             code, up = self.w.up(self.owner, self.SIZE, self.ttl, None, self.key, self.keep, self.lock_timeout,
                                  machine=self.MACHINE)
@@ -1386,11 +1409,20 @@ STICK_TEXTS = re.compile(r"proxmox|answer|\biso\b|installer|command line|doku:",
 SECRET_LINE = re.compile(r"password|\$[0-9a-z]{1,2}\$", re.I)
 
 
+def secret(line, password=None):
+    return bool(SECRET_LINE.search(line) or (password and password in line))
+
+
+def without_secrets(text, password=None):
+    """The text without its lines that name a password or hold a crypt hash."""
+    return "\n".join(line for line in text.split("\n") if not secret(line, password))
+
+
 def seen_lines(text, password=None, limit=40):
     out = []
     for line in text.split("\n"):
         line = observed.printable(line.strip())[:200]
-        if not line or not STICK_TEXTS.search(line) or SECRET_LINE.search(line) or (password and password in line):
+        if not line or not STICK_TEXTS.search(line) or secret(line, password):
             continue
         if line not in out:
             out.append(line)
@@ -1514,8 +1546,10 @@ class SingleStick(Installation):
         return shown, stopped, answered
 
     def keep_console(self, case, console, result):
+        """The console kept as evidence without a line that names a password or holds a crypt hash (as the report's
+        lines); the unfiltered text is returned for the checks only."""
         text = console.transcript
-        write_private(self.work / f"console-stick-{case}.txt", text)
+        write_private(self.work / f"console-stick-{case}.txt", without_secrets(text, self.password))
         result["console_seen"][case] = seen_lines(text, self.password)
         return text
 
@@ -1585,13 +1619,14 @@ class SingleStick(Installation):
         reached = True
         try:
             live_route.first_prompt(console, LIVE_BOOT_WAIT)
-        except bootstrap.Refused as error:
-            reached = str(error)
+        except bootstrap.Refused:
+            reached = False  # its text may quote the console: the detail is fixed, the console is in its file
         finally:
             stream.close()
         text = self.keep_console("default", console, result)
         self.verdict(result, "stick.default.live_reached", validation.check(
-            reached is True, "the live system's prompt" if reached is True else f"no live system: {reached}"[:300]))
+            reached, "the live system's prompt" if reached else
+            f"no live system's prompt within {LIVE_BOOT_WAIT} s (console-stick-default.txt)"))
         installer = [t for t in (STICK_FOUND, STICK_NOT_FOUND, "proxmox-start-auto-installer") if t in text]
         self.verdict(result, "stick.default.no_installer", validation.check(
             not installer, "no line of the installer" if not installer else f"the installer started: {installer}"))
@@ -1623,13 +1658,29 @@ class SingleStick(Installation):
         if not self.stick_uploaded or self.vmid is None:
             self.generated = "none uploaded"
             return self.generated
+        # Each removal is tried even when the other fails (security review, finding 1): an image whose args could not
+        # be removed (a read-back that differed, an SSH error) still leaves `local`.
+        errors = []
         try:
             self.host.script("unstick", self.vmid, self.up["lease"])
-            out = self.host.script("free-stick", self.vmid)
-            self.generated = "removed" if out.strip().splitlines()[-1:] == ["done"] else f"unexpected answer: {out[-200:]!r}"
         except dv.Failure as error:
-            self.generated = f"not removed: {error}"
+            errors.append(f"args: {error}")
+        try:
+            out = self.host.script("free-stick", self.vmid)
+            if out.strip().splitlines()[-1:] != ["done"]:
+                errors.append(f"images: unexpected answer {out[-200:]!r}")
+        except dv.Failure as error:
+            errors.append(f"images: {error}")
+        self.generated = "removed" if not errors else "not removed: " + "; ".join(errors)
         return self.generated
+
+    def before_up(self):
+        """Refused unless pve-lab holds no stick leftovers (security review, finding 4): a killed run leaves its args
+        and images, and this run would otherwise find them only after its own destroy."""
+        seen = self.read_leftovers()
+        if seen != "none":
+            raise Failure(dv.EXIT_GUARD, f"pve-lab holds stick leftovers ({seen}); remove them first: qm set <vmid> "
+                                         "--delete args, pvesm free local:iso/doku-validation-<vmid>-stick-<case>.img")
 
     def read_leftovers(self):
         try:

@@ -117,8 +117,8 @@ the serial port) and boots the stock kernel with the stock parameters less `quie
 `PROXMOX_EXTRA_PARAMETERS` (plain words, to find a parameter that keeps the disk untouched if it changes). Then it
 types the operator's lines (below), reads the live system's state before and after them (the `pve` volumes, swap in
 use, block devices mounted, the collector's tools, the kernel's command line) and reads the observation back. After
-the power-off it reads the SHA-256 again and detaches the CD-ROM. Every end (a failure, Ctrl-C, SIGTERM) then stops the
-VM at once (a fixed host script, this lease's VM only: the live system has no guest agent and GRUB ignores a shutdown),
+the power-off it reads the SHA-256 again and detaches the CD-ROM. Every end (a failure, Ctrl-C, SIGTERM, SIGHUP) then
+stops the VM at once (a fixed host script, this lease's VM only: the live system has no guest agent and GRUB ignores a shutdown),
 removes the CD-ROM and destroys the VM with the guarded `down`; the image leaves `media` only if this run put it there
 and the VM is gone. What could not be removed is listed in the result's `leftovers`, with the command.
 `DISPOSABLE_KEEP_ON_FAILURE=yes` keeps everything after a failure. The run passes on the old disk's hash unchanged, no
@@ -398,9 +398,13 @@ variable is the image's path (derived and checked by pattern on the host) and bo
   installer.
 
 After each, the Debian disk, the target's first 64 MiB and the kept disk are compared as in the installation run. Every
-stop removes exactly the stick's `args` (and refuses any other), each image leaves `local` after its control, and after
-the destroy the host is read again: no `args` on any VM of the disposable range, no stick image. `report.md` adds the
-stick's size, its loaders' versions and the console lines each control showed. The run is the lead's, on `pve-lab`,
+stop removes exactly the stick's `args` (and refuses any other), each image leaves `local` after its control (also when
+removing the `args` failed), and the host is read before the run and after the destroy: no `args` on any VM of the
+disposable range, no stick image. That read fails rather than answer "none" when `/etc/pve` is not mounted or `local`'s
+directory cannot be named; a run that finds leftovers (of a killed run) refuses to start. SIGHUP (a closed terminal) is
+handled as SIGTERM and Ctrl-C; only SIGKILL leaves things, which the next run's first read finds. `report.md` adds the
+stick's size, its loaders' versions and the console lines each control showed; the kept console transcripts drop every
+line naming a password or holding a crypt hash, as those lines do. The run is the lead's, on `pve-lab`,
 after a security review of its host scripts. Not proven by it: Secure Boot and a TPM, power cuts around the flag, the
 RAM minimum, removing the stick early, a real machine (the assessment's experiments 3 to 9).
 

@@ -380,7 +380,11 @@ FAKES = {
 echo "qm $*" >> "$STATE/log"
 case "$1" in
   status) echo "status: $(cat "$STATE/status")" ;;
-  config) cat "$STATE/config" ;;
+  config)
+    # $STATE/config-fails-at-<n>: the n-th `qm config` of the script fails (pmxcfs did not answer), the others answer.
+    n=$(( $(cat "$STATE/config-calls" 2>/dev/null || echo 0) + 1 )); echo "$n" > "$STATE/config-calls"
+    [ -e "$STATE/config-fails-at-$n" ] && { echo "ipcc_send_rec failed" >&2; exit 255; }
+    cat "$STATE/config" ;;
   start) ;;
   set)
     shift 2; sata=""; boot=""; del=""; args=""
@@ -1628,6 +1632,10 @@ class StickWorld(InstallWorld):
         super().__init__(*args, **kwargs)
         self.args, self.flag, self.flag_clears = None, True, True
         self.leftover, self.put_interrupt = "", None
+        self.leftover_before = ""  # what stick-leftovers answers before the run (an earlier, killed run's)
+        self.unstick_fails = False  # unstick refused (the read-back differed, an SSH error)
+        self.hangup_on = None  # the console boot whose first read gets SIGHUP (a closed terminal), args set
+        self.leftovers_read = 0
         self.live = self.base / "debian-live.iso"
 
     def tick(self):
@@ -1668,13 +1676,16 @@ class StickWorld(InstallWorld):
             return ""
         if name == "unstick":
             assert args[1] == UP["lease"]
+            if self.unstick_fails:
+                raise pv.Failure(dv.EXIT_ERROR, "host script exited 2: refused: args of VM 902 are not this run's stick")
             self.args = None
             return "done\n"
         if name == "free-stick":
             removed = [c for c in pv.STICK_CASES if (len(args) == 1 or c == args[1]) and self.local.pop(f"stick-{c}", None)]
             return "".join(f"removed {c}\n" for c in removed) + "done\n"
         assert name == "stick-leftovers" and not args
-        return (self.leftover or "none") + "\n"
+        self.leftovers_read += 1
+        return ((self.leftover_before if self.leftovers_read == 1 else self.leftover) or "none") + "\n"
 
     def console(self, vmid):
         assert vmid == 902 and self.proxmox.status == "running" and self.args is not None
@@ -1682,6 +1693,9 @@ class StickWorld(InstallWorld):
 
         class Stream:
             def read(self, timeout):
+                if world.hangup_on == world.boot and world.args is not None:
+                    world.hangup_on = None
+                    os.kill(os.getpid(), signal.SIGHUP)  # the run's handler raises here, as from a closed terminal
                 if pending:
                     return pending.pop()
                 world.clock.sleep(timeout)
@@ -1730,7 +1744,7 @@ def single_stick(w, keep=False):
 
 STICK_CONTROL = ["put-stick", "boot-stick", "screen", "stop", "free-stick"] + DIGESTS
 STICK_TEARDOWN = ["stop", "unstick", "free-stick", "stick-leftovers"]
-STICK_SCRIPTS = (DIGESTS + STICK_CONTROL * 2 + ["put-stick", "boot-stick", "detach"] + DIGESTS
+STICK_SCRIPTS = (["stick-leftovers"] + DIGESTS + STICK_CONTROL * 2 + ["put-stick", "boot-stick", "detach"] + DIGESTS
                  + ["boot-disk", "powerdown", "boot-disk", "boot-disk"] + DIGESTS + DIGESTS
                  + ["boot-stick", "stop", "free-stick"] + DIGESTS + STICK_TEARDOWN)
 
@@ -1784,7 +1798,11 @@ def test_the_single_stick_run():
             if path.is_file():
                 assert generated.encode() not in path.read_bytes(), path
                 assert stat.S_IMODE(path.stat().st_mode) & 0o077 == 0, path
+        # The kept console is filtered as the report's lines (security review, finding 6): the crypt hash line is gone.
+        console = (out / "console-stick-install.txt").read_text()
+        assert pv.STICK_FOUND in console and "$y$" not in console and "password" not in console, console
         assert not w.local and w.args is None and w.run_object.password is None
+        assert w.leftovers_read == 2, "the leftovers read before the run and after the destroy"
 
 
 def test_single_stick_failures():
@@ -1797,6 +1815,8 @@ def test_single_stick_failures():
         failed = sorted(k for k, v in result["checks"].items() if not v["ok"])
         assert failed == ["stick.default.live_reached", "stick.default.no_installer", "stick.default.target_unchanged"], failed
         assert "the installer started" in result["checks"]["stick.default.no_installer"]["detail"]
+        assert result["checks"]["stick.default.live_reached"]["detail"] == \
+            f"no live system's prompt within {pv.LIVE_BOOT_WAIT} s (console-stick-default.txt)", "a fixed text, no console"
         assert [s[0] for s in w.scripts][-len(STICK_TEARDOWN):] == STICK_TEARDOWN and not w.local
         assert result["teardown"]["status"] == "ok" and result["teardown"]["stick_leftovers"] == "none"
     # The same with --keep-on-failure: the VM kept, its args removed (pending), every image removed, the leftovers read.
@@ -1813,6 +1833,28 @@ def test_single_stick_failures():
         code, result = single_stick(w)
         assert code == dv.EXIT_ERROR and result["teardown"]["status"] == "failed", result["teardown"]
         assert "leftovers on pve-lab: args on VM 903" in result["leftovers"], result["leftovers"]
+    # Leftovers of an earlier (killed) run on pve-lab: refused before anything is leased (security review, finding 4).
+    with install_world(StickWorld) as w:
+        w.leftover_before = "image doku-validation-903-stick-install.img"
+        code, result = single_stick(w)
+        assert code == dv.EXIT_GUARD and "stick leftovers (image doku-validation-903" in result["error"], result.get("error")
+        assert [s[0] for s in w.scripts] == ["stick-leftovers"] and "up" not in result and not w.events, (w.scripts, w.events)
+    # unstick refused (finding 1): free-stick is still called, the images leave local, both outcomes reported.
+    with install_world(StickWorld) as w:
+        w.unstick_fails = True
+        code, result = single_stick(w)
+        assert [s[0] for s in w.scripts][-3:] == ["unstick", "free-stick", "stick-leftovers"] and not w.local, w.scripts
+        assert result["teardown"]["status"] == "failed" and result["teardown"]["generated"].startswith("not removed: args: "), \
+            result["teardown"]
+        assert "images" not in result["teardown"]["generated"], "the images were removed"
+    # SIGHUP (a closed terminal) while the stick's args are set: torn down as after Ctrl-C, the handler restored.
+    with install_world(StickWorld) as w:
+        w.hangup_on = "stick-no-answer"
+        before = signal.getsignal(signal.SIGHUP)
+        code, result = single_stick(w)
+        assert code == dv.EXIT_ERROR and "interrupted (signal" in result["error"], result.get("error")
+        assert [s[0] for s in w.scripts][-len(STICK_TEARDOWN):] == STICK_TEARDOWN and not w.local and w.args is None
+        assert result["teardown"]["status"] == "ok" and signal.getsignal(signal.SIGHUP) == before
     # Interrupted during an upload: the stop removes the args, every stick of this VM goes, the work directory is clean.
     with install_world(StickWorld) as w:
         w.put_interrupt = "no-answer"
@@ -1833,6 +1875,10 @@ def test_single_stick_failures():
 
 STICK_FAKES = {
     **INSTALL_FAKES,
+    # pvesm path answers $STATE/path-answer when there (a path of another shape), fails with $STATE/path-fails.
+    "pvesm": INSTALL_FAKES["pvesm"].replace('  path) echo "$STATE/local/${2##*/}" ;;',
+                                            '  path) [ -e "$STATE/path-fails" ] && exit 2; if [ -e "$STATE/path-answer" ]; then '
+                                            'cat "$STATE/path-answer"; else echo "$STATE/local/${2##*/}"; fi ;;'),
     # stat -c '%u %a': the test's own files stand for root's ($STATE/foreign-owner: another user's).
     "stat": r"""#!/bin/bash
 if [ "$1" = -c ] && [ "$2" = "%u %a" ]; then
@@ -1873,7 +1919,7 @@ def test_stick_host_scripts():
             (bin_dir / name).chmod(0o755)
 
         def host(script, *args, config=CONFIG, status="stopped", data=b"", local=(), marks=(), avail=None, text=None,
-                 link=None):
+                 link=None, path_answer=None):
             shutil.rmtree(state, ignore_errors=True)
             (state / "local").mkdir(parents=True)
             (state / "conf").mkdir()
@@ -1889,6 +1935,8 @@ def test_stick_host_scripts():
                 (state / "local" / name).chmod(mode)
             if link is not None:
                 (state / "local" / image_name).symlink_to(link)
+            if path_answer is not None:
+                (state / "path-answer").write_text(path_answer)
             env = {"PATH": f"{bin_dir}:/usr/bin:/bin", "STATE": str(state), "TMPDIR": base}
             done = subprocess.run([bash, "-c", text or pv.HOST_SCRIPTS[script], "host", *args], capture_output=True,
                                   input=data, timeout=60, env=env)
@@ -1968,6 +2016,62 @@ def test_stick_host_scripts():
         code, out, err, log, files = host("stick-leftovers", text=text.replace("found=0\n", f"found=0\necho 'args: x' > {state}/conf/903.conf\n", 1),
                                           local=(("doku-validation-904-stick-no-answer.img.partial", 0o600),))
         assert code == 0 and out.splitlines() == ["args on VM 903", "image doku-validation-904-stick-no-answer.img.partial"], out
+        # It answers `none` only when it could look (security review, finding 2): without the configuration directory
+        # (pmxcfs not mounted), with pvesm path failing or answering another shape, it fails.
+        code, out, err, log, files = host("stick-leftovers", text=text.replace(f"{state}/conf", f"{state}/absent"))
+        assert code == 2 and "is not there" in err and "none" not in out, (code, out, err)
+        for kwargs in ({"marks": ("path-fails",)}, {"path_answer": ""}, {"path_answer": "relative/doku-validation-901-stick-install.img"},
+                       {"path_answer": f"{base}/nowhere/doku-validation-901-stick-install.img"},
+                       {"path_answer": f"{base}/another-file.img", "local": (("doku-validation-903-stick-install.img", 0o600),)}):
+            code, out, err, log, files = host("stick-leftovers", text=text, **kwargs)
+            assert code != 0 and "none" not in out, (kwargs, code, out, err)
+        # The path pattern (condition 1's guard): a path with a comma, an empty one, another file's: refused before
+        # `args` are set, an upload is written or a file removed.
+        for answer in (f"{state}/local/a,b/{image_name}", "", f"{state}/local/doku-validation-902-stick-install.iso",
+                       f"{state}/local/doku-validation-903-stick-install.img"):
+            code, out, err, log, files = host("boot-stick", "902", lease, "install", local=((image_name, 0o600),),
+                                              path_answer=answer)
+            assert code == 2 and "refused: stick path" in err and not [l for l in log if l.startswith(("qm set", "qm start"))], \
+                (answer, err, log)
+            code, out, err, log, files = host("put-stick", "902", "install", sha, str(len(data)), data=data, path_answer=answer)
+            assert code == 2 and "refused: stick path" in err and files == [], (answer, err, files)
+            code, out, err, log, files = host("free-stick", "902", local=((image_name, 0o600),), path_answer=answer)
+            assert code == 2 and files == [image_name] and not [l for l in log if l.startswith("pvesm free")], (answer, err)
+            code, out, err, log, files = host("unstick", "902", lease, config=stick_config, status="running",
+                                              path_answer=answer)
+            assert code == 2 and "qm set 902 --delete args" not in log, (answer, err, log)
+        # OWNED in unstick: another lease's VM keeps its args.
+        code, out, err, log, files = host("unstick", "902", "0000aaaa-another-lease", config=stick_config, status="running")
+        assert code == 2 and "not lease" in err and "qm set 902 --delete args" not in log, (err, log)
+        # A `qm config` that fails is never read as "no args", "no CD-ROM" or "removed" (finding 5): whichever one read
+        # fails, a boot script starts nothing and a stop, detach or unstick does not end 0.
+        cases = [("boot-disk", ("scsi1",), {}, "start"), ("boot-stick", ("install",), {}, "start"),
+                 ("boot-image", (ISO,), {}, "start"),
+                 ("stop", (), {"config": stick_config, "status": "running"}, "exit"),
+                 ("detach", (), {"config": stick_config + "sata0: " + ISO + ",media=cdrom\n"}, "exit"),
+                 ("unstick", (), {"config": stick_config, "status": "running"}, "exit")]
+        for script, extra, kwargs, outcome in cases:
+            log = host(script, "902", lease, *extra, local=((image_name, 0o600),), **kwargs)[3]
+            reads = log.count("qm config 902")
+            assert reads >= 2 and (outcome == "exit" or "qm start 902" in log), (script, log)
+            for at in range(1, reads + 1):
+                code, out, err, log, files = host(script, "902", lease, *extra, local=((image_name, 0o600),),
+                                                  marks=(f"config-fails-at-{at}",), **kwargs)
+                assert code != 0 and "qm start 902" not in log, (script, at, code, log)
+
+
+def test_secret_lines():
+    """Each half of SECRET_LINE drops a line on its own (security review: the one test line matched both), and the
+    run's password in a line drops it too; a line of interest without either stays."""
+    typed = "SYN-typed-0001"  # stands for the run's generated password
+    cases = [("root-password-hashed = see the answer", True), ("hash $6$saltsalt$abcdef", True), ("$y$j9T$synthetic", True),
+             ("$2b$12$synthetic", True), (f"answer: typed {typed}", True),
+             ("found proxmox ISO image inside initrd image", False), ("fetch-answer: no answer file", False)]
+    for line, dropped in cases:
+        assert pv.secret(line, typed) is dropped, line
+        assert (pv.seen_lines(line, typed) == []) is dropped, line
+        assert (pv.without_secrets(f"before\n{line}\nafter", typed) == "before\nafter") is dropped, line
+    assert not pv.SECRET_LINE.search("found proxmox ISO image") and pv.SECRET_LINE.search("PASSWORD")
 
 
 def test_single_stick_entry_and_target():
@@ -1988,7 +2092,7 @@ def main():
                  test_host_scripts_refuse, test_make_target, test_the_install_run, test_install_failures,
                  test_install_network_matches_the_root, test_install_entry_point, test_install_host_scripts, test_host_transport,
                  test_real_stage_and_installed, test_the_single_stick_run, test_single_stick_failures,
-                 test_stick_host_scripts, test_single_stick_entry_and_target,
+                 test_stick_host_scripts, test_secret_lines, test_single_stick_entry_and_target,
                  test_ppm_to_png):
         test()
         print(f"ok {test.__name__}")
