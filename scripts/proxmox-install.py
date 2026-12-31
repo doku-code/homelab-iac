@@ -24,7 +24,9 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT / "tools/doku_proxmox_bootstrap/src"))
 
-from doku_proxmox_bootstrap import cli  # noqa: E402
+# A module import, not `from … import`: tests/collection-adoption.py counts every name imported from a doku package
+# as one no script may define, and `cli` or `main` are names other scripts use for their own functions.
+import doku_proxmox_bootstrap.cli as bootstrap  # noqa: E402
 
 SETTINGS = ROOT / "services/proxmox-install/settings.yaml"
 WORK = ROOT / ".local/proxmox-install"
@@ -37,7 +39,7 @@ def source_iso(settings, download):
     if not path.exists():
         if not download:
             raise SystemExit(f"proxmox-install: {path} is missing: run again with --download")
-        cli.private_dir(cache)
+        bootstrap.private_dir(cache)
         print(f"downloading {settings['iso']['url']}", file=sys.stderr)
         partial = path.with_suffix(".partial")
         urllib.request.urlretrieve(settings["iso"]["url"], partial)
@@ -67,8 +69,8 @@ def main(argv=None):
         passed += ["--workdir", str(workdir)]
     if args.command == "iso":
         passed += ["--authorized-digest", args.authorized_digest,
-                   "--source-iso", str(source_iso(cli.load_settings(SETTINGS), args.download))]
-    return cli.main(passed)
+                   "--source-iso", str(source_iso(bootstrap.load_settings(SETTINGS), args.download))]
+    return bootstrap.main(passed)
 
 
 if __name__ == "__main__":
