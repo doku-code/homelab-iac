@@ -6,7 +6,7 @@ type: guide
 status: current
 importance: 3
 created: 2026-11-26
-updated: 2026-12-30
+updated: 2026-12-31
 last_verified: 2026-11-27
 tags: [guide, media, jellyfin, lxc]
 topics: [media, jellyfin, seerr, radarr, sonarr, prowlarr, flaresolverr, qbittorrent, postgresql, gpu, truenas]
@@ -324,10 +324,9 @@ operator chose FlareSolverr (#327, 2026-12-16; #601): Prowlarr sends the request
 tag to FlareSolverr, which opens them in a headless Chromium, passes the check and returns the page.
 
 - **Internal only.** No DNS name, no route, no Homepage card (`NO_CARD` in `tests/service-integration.py`: an
-  internal mechanism), no Authentik: it has no interface, only an API on port 8191, unauthenticated, that opens any
-  address it is given. Its firewall has its own rule: Prowlarr, the workstation and the cluster's nodes (for its
-  probe), nothing else; the other media containers do not admit it (`tests/media.py` asserts both sets, and that no
-  DNS answer, edge backend or k3s route names its address).
+  internal mechanism), no Authentik: it has no interface, only an internal API without a login of its own (tracked in
+  the backlog). Its firewall has its own rule, admitting only what needs it; the other media containers do not admit
+  it (`tests/media.py` asserts both sets, and that no DNS answer, edge backend or k3s route names its address).
 - **Same pattern as the others.** Its own unprivileged container (386, `.86`), the project's release archive pinned
   by version and SHA-256 in `ansible/vars/media.yml`, a systemd service as the `media` user. Renovate proposes the
   version only; the checksum is changed by hand in the same change (the release's published digest). A version
