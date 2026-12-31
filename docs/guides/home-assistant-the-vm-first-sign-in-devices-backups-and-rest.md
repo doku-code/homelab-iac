@@ -8,13 +8,13 @@ tags:
 - home-assistant
 - smart-home
 editor: markdown
-date: '2026-12-30T00:00:00.000Z'
+date: '2026-12-31T00:00:00.000Z'
 dateCreated: '2026-11-30T00:00:00.000Z'
 ---
 
 # Home Assistant
 
-> **ID:** GUIDE-home-assistant-the-vm-first-sign-in-devices-backups-and-rest · **Type:** guide · **Status:** current · **Updated:** 2026-12-30 · **Source:** Homelab/homelab-iac · commit [bacfba4ae89c](https://git.doku-lab.net/Homelab/homelab-iac/src/commit/bacfba4ae89cd2a957e22adb820313980b623cdb/docs/guides/home-assistant-the-vm-first-sign-in-devices-backups-and-rest.md) · `docs/guides/home-assistant-the-vm-first-sign-in-devices-backups-and-rest.md` · [on main](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/docs/guides/home-assistant-the-vm-first-sign-in-devices-backups-and-rest.md)
+> **ID:** GUIDE-home-assistant-the-vm-first-sign-in-devices-backups-and-rest · **Type:** guide · **Status:** current · **Updated:** 2026-12-31 · **Source:** Homelab/homelab-iac · commit [c1e6717d0b95](https://git.doku-lab.net/Homelab/homelab-iac/src/commit/c1e6717d0b95fd5d36d9b28c4aef2764b9849f76/docs/guides/home-assistant-the-vm-first-sign-in-devices-backups-and-rest.md) · `docs/guides/home-assistant-the-vm-first-sign-in-devices-backups-and-rest.md` · [on main](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/docs/guides/home-assistant-the-vm-first-sign-in-devices-backups-and-rest.md)
 >
 > **Related:** [TASK-040 — Home Assistant OS on pve-management: a dedicated VM for home automation](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/tasks/TASK-040-home-assistant-os-on-pve-management-a-dedicated-vm-for-home.md) · [ADR-011: k3s first, Argo CD for GitOps, Headlamp for administration](/docs/decisions/adr-011-k3s-first-argocd-headlamp) · [ADR-016: NetBox is the inventory and IPAM source of truth, populated from Git and read-only discovery](/docs/decisions/adr-016-netbox-is-the-inventory-and-ipam-source-of-truth-populated-f) · [ADR-017: Authentik is the single sign-on of the platform, declared in Git, never a bootstrap dependency](/docs/decisions/adr-017-authentik-is-the-single-sign-on-of-the-platform-declared-in)
 
@@ -77,8 +77,9 @@ the owner's profile. Its route accepts the LAN only (`admin-lan`): it is not rea
 
 ## First steps for the owner
 
-Done by the owner: the account (onboarding finished), the trusted proxies, the companion app on two iPhones,
-the Apple TV integration and the Matter integration (checked 2026-12-03). Still to do, in this order:
+Done by the owner: the account (onboarding finished), the trusted proxies, the companion app on the household's
+phones, a media player's integration and the Matter integration (checked 2026-12-03). The household's devices: kept in
+the private notes. Still to do, in this order:
 
 1. **Multi-factor authentication** on the owner's profile (profile > Security), if not on yet.
 2. **Backups.** Settings > System > Backups > set up automatic backups; download the emergency kit (the
@@ -87,14 +88,14 @@ the Apple TV integration and the Matter integration (checked 2026-12-03). Still 
 
 ## Smart home: Matter first
 
-Decided by the operator on 2026-12-02: the six Govee RGBWW bulbs are Matter-certified and are controlled by
+Decided by the operator on 2026-12-02: the Govee RGBWW bulbs are Matter-certified and are controlled by
 native Matter, locally, with no Govee account, cloud or extra service. On 2026-12-03: **Home Assistant is the
-only controller**; Apple Home is not used (no Matter sharing to it, no HomeKit Bridge). The iPhone runs the Home
+only controller**; Apple Home is not used (no Matter sharing to it, no HomeKit Bridge). A phone runs the Home
 Assistant app, which is the remote, the dashboard and the voice entry (Assist).
 
 | Device | Into Home Assistant |
 |---|---|
-| The six Govee bulbs (Matter over Wi-Fi) | Matter, commissioned by the Home Assistant iPhone app from each bulb's own Matter QR code |
+| The Govee bulbs (Matter over Wi-Fi) | Matter, commissioned by the Home Assistant iPhone app from each bulb's own Matter QR code |
 | The WLED rack controller (not built yet) and any other device without Matter | its own local integration (WLED: built in) |
 
 Rules:
@@ -163,28 +164,25 @@ Repeat the checks: `make home-assistant-status` (address and IPv6);
 ## Apple devices in Home Assistant
 
 The Apple devices are integrated into Home Assistant directly, not through Apple Home (operator, 2026-12-03).
-From inside Home Assistant, the only Apple device that announces itself on the LAN is the Apple TV "Salon"
-(AirPlay and Companion protocol over IPv4 and IPv6); no HomePod, no Mac awake at the time of the check.
+The household's devices, and which of them are in Home Assistant, are kept in the private notes; what each kind gives:
 
-| Device | Integration | State 2026-12-03 | What it gives |
-|---|---|---|---|
-| Apple TV 4K (3rd generation), "Salon" | Apple TV (built in, local, found by mDNS) | added by the owner: a media player, a remote and a binary sensor; no error in the log | what plays and in which app, play/pause, power, app launch, remote keys; automations such as dimming the bulbs when a film starts |
-| The two iPhones | Mobile App (the Home Assistant companion app) | both registered; 4 of their 67 entities enabled | presence, notifications (actionable), widgets, Control Center and Lock Screen controls, Siri Shortcuts and Assist by voice, Apple Watch, CarPlay |
-| A Mac, later | the Home Assistant app for macOS (Mobile App) | not installed | same as an iPhone, plus the menu bar |
-| A HomePod, later | Apple TV integration (media player) | none on the LAN | what plays, play/pause, volume |
+| Kind of device | Integration | What it gives |
+|---|---|---|
+| A media player (Apple TV, HomePod) | Apple TV (built in, local, found by mDNS) | what plays and in which app, play/pause, power, app launch, remote keys; automations such as dimming the bulbs when a film starts |
+| A phone or a Mac | Mobile App (the Home Assistant companion app) | presence, notifications (actionable), widgets, Control Center and Lock Screen controls, Siri Shortcuts and Assist by voice, Apple Watch, CarPlay; on a Mac, the menu bar |
 
 Useful next steps, all in the interface:
 
-- **iPhone sensors.** Settings > Devices & services > Mobile App > the phone > the disabled entities: enable
+- **Phone sensors.** Settings > Devices & services > Mobile App > the phone > the disabled entities: enable
   what an automation needs (battery level and state, Focus, connection type, geocoded location); keep the rest
   off to spare the battery and the recorder. The app's own Settings > Companion App > Sensors lists the same.
-- **Presence.** Each phone's `device_tracker` gives home or away (Settings > People: attach each phone to its
-  person), which turns lights off when everyone has left.
+- **Presence**, if wanted: a phone's `device_tracker` gives home or away once the phone is attached to its person
+  (Settings > People).
 - **Siri without Apple Home.** The Shortcuts app offers the Home Assistant app's actions (Assist, run a script,
   perform an action); a shortcut named for example "Movie time" then runs by voice through Siri and controls the
   bulbs through Home Assistant.
-- **The Apple TV's address** (`.101`) comes from DHCP; the integration follows the device by its identifier and
-  mDNS, not by the address, so no reservation is needed.
+- **A media player's address** comes from DHCP; the integration follows the device by its identifier and mDNS,
+  not by the address, so no reservation is needed.
 - **Thread.** The Apple TV can be a Thread border router only for Apple Home, and none is advertised on the LAN.
   The bulbs use Wi-Fi and need no Thread; a Thread device later would need a border router of Home
   Assistant's own (a Thread USB stick on the VM, a separate decision).

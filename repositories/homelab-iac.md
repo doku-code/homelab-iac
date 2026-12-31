@@ -8,14 +8,14 @@ editor: markdown
 
 # homelab-iac
 
-> **Source:** Homelab/homelab-iac · commit [b38abc8f408d](https://git.doku-lab.net/Homelab/homelab-iac/src/commit/b38abc8f408d9f426f34b7706bddfec6f0d9ec95/README.md) · `README.md` · [on main](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/README.md)
+> **Source:** Homelab/homelab-iac · commit [1b9e66af4189](https://git.doku-lab.net/Homelab/homelab-iac/src/commit/1b9e66af41890a75469f399f89be23b6f8026e26/README.md) · `README.md` · [on main](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/README.md)
 
 Infrastructure as Code for DokuLab, a self-hosted homelab rebuilt in place into a reproducible platform: the
 running infrastructure provisions its replacement, one service at a time, with validation and a rollback path.
 
 What it manages today, each concern with one owner ([platform architecture](/docs/architecture/platform)):
 
-- **Proxmox cluster `doku-lab`** (five nodes): guests are OpenTofu roots under [`terraform/stacks/`](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/terraform/stacks/)
+- **Proxmox cluster `doku-lab`** (four nodes): guests are OpenTofu roots under [`terraform/stacks/`](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/terraform/stacks/)
   (`bpg/proxmox`); a few older roots still run Terraform until they are migrated
   ([ADR-003](/docs/decisions/adr-003-opentofu-for-new-infrastructure)).
 - **Ansible** ([`ansible/`](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/ansible/)) configures the guests: operating system, users, SSH, runners, prerequisites.

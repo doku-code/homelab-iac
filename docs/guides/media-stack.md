@@ -15,7 +15,7 @@ dateCreated: '2026-11-26T00:00:00.000Z'
 
 # Media services (parked)
 
-> **ID:** GUIDE-media-stack · **Type:** guide · **Status:** current · **Updated:** 2026-12-30 · **Source:** Homelab/homelab-iac · commit [bcb40245da54](https://git.doku-lab.net/Homelab/homelab-iac/src/commit/bcb40245da5418cf740b5803b98a58680abb6267/docs/guides/media-stack.md) · `docs/guides/media-stack.md` · [on main](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/docs/guides/media-stack.md)
+> **ID:** GUIDE-media-stack · **Type:** guide · **Status:** current · **Updated:** 2026-12-30 · **Source:** Homelab/homelab-iac · commit [b23e76873bf6](https://git.doku-lab.net/Homelab/homelab-iac/src/commit/b23e76873bf6cffec021c1a6b0d7a26bbe3c7841/docs/guides/media-stack.md) · `docs/guides/media-stack.md` · [on main](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/docs/guides/media-stack.md)
 >
 > **Related:** [TASK-036 — Media services on pve-infra: Jellyfin, Seerr, Radarr, Sonarr and Prowlarr, one container each](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/tasks/TASK-036-media-stack-on-pve-infra-jellyfin-seerr-radarr-sonarr-prowla.md) · [TASK-037 — TrueNAS under management: metrics in Grafana, apps as code, housekeeping](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/tasks/TASK-037-truenas-under-management-metrics-in-grafana-apps-as-code-hou.md) · [ADR-015: PostgreSQL runs on three Patroni VMs outside k3s](/docs/decisions/adr-015-postgresql-runs-on-three-patroni-vms-outside-k3s) · [ADR-017: Authentik is the single sign-on of the platform, declared in Git, never a bootstrap dependency](/docs/decisions/adr-017-authentik-is-the-single-sign-on-of-the-platform-declared-in)
 
@@ -128,7 +128,7 @@ flowchart LR
 
 | What | NAS export for `192.168.0.12` | On the node `pve-infra` | In the containers |
 |---|---|---|---|
-| Plex library (`tank/plex_media`) | read-write, every user mapped to `apps` (568) | NFS read-only `/mnt/media-nas/plex` | Jellyfin: `/media/plex`, read-only |
+| Plex library (its dataset on `tank`) | read-write, every user mapped to `apps` (568) | NFS read-only `/mnt/media-nas/plex` | Jellyfin: `/media/plex`, read-only |
 | the same, for the imports | (the same export) | NFS read-write `/mnt/media-nas/plex-rw` | Radarr: `Movies` at `/media/library/Movies`; Sonarr: `Series` and `Animes` at `/media/library/Series`, `/media/library/Animes`; read-write |
 | Finished downloads (`fastpool/downloads/complete`) | read-only, mapped to `apps` | NFS read-only `/mnt/media-nas/downloads-complete` | Radarr, Sonarr: `/downloads/complete`, read-only |
 | Downloads, the parent (`fastpool/downloads`) | **disabled** for the node (must stay so) | not mounted | none |
@@ -136,8 +136,8 @@ flowchart LR
 | Recycling bin | | `/srv/media-test/recycle` | Radarr, Sonarr: `/data/media/recycle` |
 
 - **Why the library is writable**: Radarr and Sonarr must file what they import into it. Only the three
-  directories they file into are bound, each only into the tool that needs it: Radarr never sees `Series` or
-  `Animes`, Sonarr never sees `Movies`, neither sees `temp`, `tv_optimized` or the dataset's root. Jellyfin stays
+  directories they file into are bound, each only into the tool that needs it: Radarr sees only its films folder,
+  Sonarr only its series folders, and neither sees the library's other folders or the dataset's root. Jellyfin stays
   read-only at every layer it has (its own mount on the node and its bind). Prowlarr and Seerr get no NAS path.
 - **Downloads are read-only everywhere**: qBittorrent alone writes them; Radarr and Sonarr only copy from them.
 - **The parent downloads share stays disabled for the node.** `complete` and `incomplete` are datasets of their
@@ -199,7 +199,7 @@ Nothing empties it by itself.
    of the change) if `/downloads/complete` should go too, and run `make media-mounts MEDIA_MOUNTS_APPROVED=yes`.
    Then `umount /mnt/media-nas/plex-rw` and delete its line in `/etc/fstab` (the same for `downloads-complete` if
    it goes).
-2. On the NAS, make the export of `/mnt/tank/plex_media` read-only again (Shares → NFS → the share → "Read only").
+2. On the NAS, make the Plex library's export read-only again (Shares → NFS → the share → "Read only").
    This alone already makes every write from the node fail, whatever is bound.
 3. Remove the library root folders from Radarr and Sonarr (Settings → Media Management → Root Folders); the
    files stay.
