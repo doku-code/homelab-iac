@@ -6,7 +6,7 @@ type: guide
 status: current
 importance: 3
 created: 2026-12-08
-updated: 2026-12-09
+updated: 2026-12-31
 tags: [guide, plane, decommissioning, recovery, openproject]
 topics: [plane-retirement, recovery-archive, doku-plane-sdk]
 related: [TASK-126, TASK-097, TASK-071, ADR-030, ADR-027, ADR-022, ADR-004, GUIDE-plane, GUIDE-openproject-cutover-runbook]
@@ -60,10 +60,11 @@ A running Plane needs v1.5.1 with chart plane-ce 1.9.2 from Git history and the 
 
 ## What stays on purpose
 
-The published `doku-plane` package versions (0.1.0 to 0.3.0) and the SDK's releases; Git history; ADR-022, ADR-027 and
-ADR-030; the archived [Plane guide](plane.md); `services/openproject/migration-decisions.yaml` and the migration
+Git history; ADR-022, ADR-027 and ADR-030; the archived [Plane guide](plane.md); `services/openproject/migration-decisions.yaml` and the migration
 manifest's checksum (`services/openproject/migration-manifest.sha256`); the shared PostgreSQL's own backups, which age
-out by their retention.
+out by their retention. The SDK `doku-automation/doku-plane-sdk`, its releases and its `doku-plane` package versions
+(0.1.0 to 0.3.0) were kept until the operator authorized their deletion (#1099 comment 5133); they are deleted after
+#1238. Restoring the archive needs none of them.
 
 ## After the merge (the lead's five live steps)
 
@@ -73,7 +74,7 @@ out by their retention.
 3. The store's Plane keys: every key of `/plane`, `PG_APP_PLANE_PASSWORD` in `/postgresql`, the two admin keys of
    `plane-uploads` in `/garage` (the two secret keys are in the archive).
 4. The SDK repository `doku-automation/doku-plane-sdk` archived on Forgejo (README notice first); releases and package
-   versions kept.
+   versions kept (deleted since, #1238).
 5. The last series of the two retired jobs deleted in VictoriaMetrics (`homelab_job_*{job=~"plane-broker|plane-reconcile"}`),
    so the `automation` alerts do not fire for them during the week they would stay visible.
 

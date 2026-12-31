@@ -6,7 +6,7 @@ type: guide
 status: current
 importance: 3
 created: 2026-12-10
-updated: 2026-12-23
+updated: 2026-12-31
 tags: [guide]
 related: []
 ---
@@ -26,7 +26,6 @@ locally.
 | Libraries `doku-secrets`, `doku-netbox` | their SDK repositories | `requirements-doku.txt`: version and both hashes |
 | Renovate presets | `doku-platform/renovate-config` | `renovate.json` `extends`, by tag (`#vX.Y.Z`) |
 | Engineering toolkit `doku-engineering` | `doku-platform/doku-engineering` | not consumed yet (no package uploaded) |
-| Plane client `doku-plane` | `doku-automation/doku-plane-sdk` (archived) | not consumed: retired with Plane (TASK-126) |
 | Clients inside this repository (HTTP, Proxmox reads, state files) | `scripts/` | one copy each (`tests/shared-clients.py`) |
 
 Renovate lists these pins in its [coverage inventory](../../services/renovate/README.md). It proposes the module pins
