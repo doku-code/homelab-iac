@@ -242,8 +242,10 @@ devices:
       - {name: enp1s0np0, type: 25gbase-x-sfp28, description: "Mellanox ConnectX-4 Lx, card added by the operator in November 2026; carries vmbr0 since 2026-11-26, linked at 10 Gbit/s over a 2 m SFP28 DAC"}
       - {name: amt, type: virtual, parent: nic0, mgmt_only: true, address: 192.168.0.9/24,
          description: "Intel AMT: the management engine answers on nic0's hardware address (ports 623 and 16992 open on 2026-11-20)"}
-  # Left the cluster doku-lab on 2026-12-30 (#1100, #1115) and powered off: the same machine keeps this name and this
-  # device and gets a fresh automated installation (#1108, #1189); whether it rejoins a cluster is open. The device stays with what was observed (serial, hardware, cables). `cluster: null` takes
+  # Left the cluster doku-lab on 2026-12-30 (#1100, #1115) and powered off: the same machine and this device are
+  # reinstalled as pve-rack, standalone permanently (#1108, #1189). The entry keeps the name pve-infra until the rename
+  # goes through the lifecycle's repurpose (same device, the old name in its history; doku-netbox 0.5.0, #1104):
+  # renamed here first, the present sync would create a second device. The device stays with what was observed (serial, hardware, cables). `cluster: null` takes
   # it out of its cluster (scripts/netbox-sync.py; the package writes a cluster only when one is named); no `facts`
   # while it is off. Its lifecycle states beyond `offline` are #1103's.
   - name: pve-infra
@@ -252,7 +254,7 @@ devices:
     platform: proxmox-ve-9
     cluster: null
     status: offline
-    description: "Intel Celeron N5095A, 16 GB RAM, 256 GB SATA SSD. Secondary infrastructure and rack management host; off since 2026-12-30, out of doku-lab, awaiting a fresh installation"
+    description: "Intel Celeron N5095A, 16 GB RAM, 256 GB SATA SSD. To be reinstalled as pve-rack, a standalone rack utility host; off since 2026-12-30, out of doku-lab"
     ports:
       - {name: vmbr0, type: bridge, members: [nic0], address: 192.168.0.12/24, primary: true}
   # Planned (#1099, #1104): bought, not connected. Only what the operator stated (model, processor, memory, intended

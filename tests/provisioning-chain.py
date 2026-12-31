@@ -69,14 +69,14 @@ def main():
     made = validation.vm_input(seen, name="syn-chain-01", target_serial="SYN-DISK-0002", address="192.0.2.80/24",
                                gateway="192.0.2.1", dns="192.0.2.53", domain="example.test", ssh_public_keys=[KEY],
                                release=SETTINGS["iso"]["release"], password_key="DOKU_CHAIN_ROOT_PASSWORD", device_id=9101,
-                               last_updated="2026-12-31T00:20:00Z")
+                               last_updated="2026-12-31T00:20:00Z", profile="validation")
     document = deployment_input.check(edge(made, "doku.deployment-input/1", "the deployment input"),
-                                      SETTINGS["profiles"], SETTINGS["iso"]["release"])
+                                      SETTINGS["deployment_profiles"], SETTINGS["iso"]["release"])
     assert document["source"]["observation"]["sha256"] == observation.digest(seen), "the input names its observation"
 
     # 3. The answer and the plan, made by the generator with the site's pins; the iso stage's reading of the plan.
     hashed = f"$6${answer.salt(document)}$" + "a" * 86  # a well-formed crypt string: openssl is not run here
-    profile = SETTINGS["profiles"][document["profile"]]
+    profile = SETTINGS["deployment_profiles"][document["profile"]]
     text = answer.render(document, profile, hashed)
     made_plan = plan.build(document, text, cli.FIRST_BOOT.read_bytes(), SETTINGS, NOW)
     saved = edge(made_plan, "doku.deployment-plan/1", "the plan")
@@ -103,7 +103,7 @@ def main():
     # 5. Each real consumer refuses another major as such, and a document of another link of the chain.
     consumers = {
         "doku.hardware-observation/1": (seen, observation.check),
-        "doku.deployment-input/1": (made, lambda d: deployment_input.check(d, SETTINGS["profiles"], SETTINGS["iso"]["release"])),
+        "doku.deployment-input/1": (made, lambda d: deployment_input.check(d, SETTINGS["deployment_profiles"], SETTINGS["iso"]["release"])),
         "doku.deployment-plan/1": (saved, lambda d: plan.verify(d, saved, now=NOW)),
         "doku.installation-result/1": (result, installation_result.read),
     }

@@ -689,7 +689,7 @@ devices:
   platform: proxmox-ve-9
   cluster: null
   status: offline
-  description: Intel Celeron N5095A, 16 GB RAM, 256 GB SATA SSD. Secondary infrastructure and rack management host; off since 2026-12-30, out of doku-lab, awaiting a fresh installation
+  description: Intel Celeron N5095A, 16 GB RAM, 256 GB SATA SSD. To be reinstalled as pve-rack, a standalone rack utility host; off since 2026-12-30, out of doku-lab
   ports:
   - name: vmbr0
     type: bridge

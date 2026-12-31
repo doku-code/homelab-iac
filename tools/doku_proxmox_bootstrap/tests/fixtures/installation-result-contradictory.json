@@ -16,7 +16,7 @@
    "ok": true
   },
   {
-   "detail": "management card 02:00:00:00:00:01 found; system serial matches, system uuid matches",
+   "detail": "management card found; system serial matches, system uuid matches",
    "name": "installed.identity",
    "ok": true
   },

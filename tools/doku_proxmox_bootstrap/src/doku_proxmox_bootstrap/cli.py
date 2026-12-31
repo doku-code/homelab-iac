@@ -23,14 +23,14 @@ from pathlib import Path
 
 import yaml
 
-from . import Refused, answer, deployment_input, iso, observation, plan
+from . import Refused, answer, deployment_input, hardware, iso, observation, plan
 
 FIRST_BOOT = Path(__file__).resolve().parent / "first-boot.sh"
 SHA256 = re.compile(r"[0-9a-f]{64}")
 
 
 def check_settings(settings):
-    """The site's settings: the ISO and assistant pins, the plan's validity, the profiles."""
+    """The site's settings: the ISO and assistant pins, the plan's validity, the deployment and hardware profiles."""
     try:
         i, a = settings["iso"], settings["assistant"]
         release = i["release"]
@@ -49,7 +49,8 @@ def check_settings(settings):
                 raise Refused(f"settings.assistant.{key}: a plain URL or word")
         if "live" in settings:
             check_live(settings["live"])
-        answer.check_profiles(settings["profiles"])
+        answer.check_profiles(settings["deployment_profiles"])
+        hardware.check_profiles(settings["hardware_profiles"], settings["deployment_profiles"])
         settings["plan_validity_days"]
     except (KeyError, TypeError) as error:
         raise Refused(f"settings: missing or malformed ({error})") from None
@@ -78,7 +79,7 @@ def load_settings(path):
 
 def checked(args):
     settings = load_settings(args.settings)
-    document = deployment_input.check(deployment_input.load(args.input), settings["profiles"], settings["iso"]["release"])
+    document = deployment_input.check(deployment_input.load(args.input), settings["deployment_profiles"], settings["iso"]["release"])
     return settings, document
 
 
@@ -90,7 +91,7 @@ def rendered(settings, document):
         ref = document["secrets"]["root_password"]
         raise Refused(f"{key} is not in the environment: run under the secret store's runner for {ref['path']} "
                       "(the secrets stage creates it)")
-    profile = settings["profiles"][document["profile"]]
+    profile = settings["deployment_profiles"][document["profile"]]
     text = answer.render(document, profile, answer.hash_password(password, answer.salt(document)))
     first_boot = FIRST_BOOT.read_bytes()
     return text, first_boot, plan.build(document, text, first_boot, settings), profile

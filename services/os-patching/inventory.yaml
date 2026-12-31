@@ -25,8 +25,8 @@ classes:
     os: Proxmox VE 9 (Debian 13 base)
     members:
       - {group: proxmox_hosts}
-      # Left the cluster on 2026-12-30 (#1115), off and kept as a NetBox device until its fresh installation under the
-      # same name (#1189); parked (services/parked-hosts.yaml), so the report counts it parked, not missing.
+      # Left the cluster on 2026-12-30 (#1115), off and kept as a NetBox device until it is reinstalled as pve-rack,
+      # standalone (#1189); parked (services/parked-hosts.yaml), so the report counts it parked, not missing.
       - {host: pve-infra}
       # Planned NetBox devices (#1104), not connected: in no Ansible inventory (no `iac` tag, not in proxmox-hosts.yml),
       # so never contacted; they join proxmox_hosts with their own phase (#1109, #1110, #1111).

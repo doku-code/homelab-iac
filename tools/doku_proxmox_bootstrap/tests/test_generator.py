@@ -59,7 +59,7 @@ def fixture(change=None):
 
 
 def checked(document=None):
-    return deployment_input.check(document or fixture(), SETTINGS["profiles"], SETTINGS["iso"]["release"])
+    return deployment_input.check(document or fixture(), SETTINGS["deployment_profiles"], SETTINGS["iso"]["release"])
 
 
 def hashed(document):
@@ -68,7 +68,7 @@ def hashed(document):
 
 def rendered(document=None, profile="single-ext4"):
     document = checked(document)
-    return answer.render(document, SETTINGS["profiles"][profile], hashed(document))
+    return answer.render(document, SETTINGS["deployment_profiles"][profile], hashed(document))
 
 
 class Input(unittest.TestCase):
@@ -178,7 +178,7 @@ class Input(unittest.TestCase):
     def test_glob_characters_are_refused_even_past_the_pattern(self):
         document = checked()
         document["disks"][0]["udev"]["ID_SERIAL"] = "SYN[01]"
-        self.assertTrue(any("glob character" in e for e in deployment_input.meaning(document, SETTINGS["profiles"]["single-ext4"])))
+        self.assertTrue(any("glob character" in e for e in deployment_input.meaning(document, SETTINGS["deployment_profiles"]["single-ext4"])))
 
     def test_zfs_profile_refuses_an_excluded_pool(self):
         def change(d):
@@ -245,7 +245,7 @@ class Answer(unittest.TestCase):
 
     def test_hash_refusals(self):
         document = checked()
-        profile = SETTINGS["profiles"]["single-ext4"]
+        profile = SETTINGS["deployment_profiles"]["single-ext4"]
         for bad in ("clear-text", "$6$othersalt$" + "a" * 86, hashed(document)[:-1], ""):
             with self.subTest(bad=bad), self.assertRaises(Refused):
                 answer.render(document, profile, bad)
@@ -262,7 +262,7 @@ class Answer(unittest.TestCase):
         first = answer.hash_password(PASSWORD, answer.salt(document))
         self.assertEqual(first, answer.hash_password(PASSWORD, answer.salt(document)), "same password, same hash")
         self.assertTrue(answer.HASH.fullmatch(first))
-        answer.render(document, SETTINGS["profiles"]["single-ext4"], first)
+        answer.render(document, SETTINGS["deployment_profiles"]["single-ext4"], first)
 
     def test_quoting_is_refused_not_escaped(self):
         for value in ('a"b', "a\\b", "a\nb", "a\x7fb"):
@@ -270,15 +270,15 @@ class Answer(unittest.TestCase):
                 answer.quoted(value)
 
     def test_profiles(self):
-        good = SETTINGS["profiles"]["single-ext4"]
+        good = SETTINGS["deployment_profiles"]["single-ext4"]
         cases = [{**good, "disks": 2}, {**good, "filesystem": "btrfs"}, {**good, "zfs": {"raid": "raid0"}},
                  {**good, "lvm": {"bogus": 1}}, {**good, "reboot_mode": "halt"}, {**good, "min_size_bytes": 0},
-                 {**SETTINGS["profiles"]["single-zfs"], "zfs": {"raid": "raid1"}}, {**good, "lvm": {"swapsize": "x y"}},
+                 {**SETTINGS["deployment_profiles"]["single-zfs"], "zfs": {"raid": "raid1"}}, {**good, "lvm": {"swapsize": "x y"}},
                  {**good, "first_boot_ordering": "later"}, {**good, "unknown": 1}]
         for case in cases:
             with self.subTest(case=case), self.assertRaises(Refused):
                 answer.check_profiles({"p": case})
-        answer.check_profiles(SETTINGS["profiles"])
+        answer.check_profiles(SETTINGS["deployment_profiles"])
 
 
 class Plan(unittest.TestCase):
@@ -360,7 +360,7 @@ class Plan(unittest.TestCase):
         document = checked()
         text_ = rendered(document)
         made = plan.build(document, text_, b"#!/bin/sh\n", SETTINGS, NOW)
-        report = plan.text(document, made, SETTINGS, SETTINGS["profiles"]["single-ext4"])
+        report = plan.text(document, made, SETTINGS, SETTINGS["deployment_profiles"]["single-ext4"])
         for heading in ("Intended physical machine", "Confirmed hardware identity", "Hardware discrepancies",
                         "Target installation disks", "Disks explicitly excluded", "Existing storage signatures",
                         "Intended network assignments", "Intended hostname", "Intended operating system",

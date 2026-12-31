@@ -20,9 +20,9 @@ until it gets a repository of its own; no site value inside it), the site's sett
 disposable VM, `scripts/proxmox-install-validate.py` (the live-stick discovery route and the installation itself).
 Not here yet: the resolve, secrets and reconcile stages and the input stage's derivation from NetBox (doku-netbox-sdk
 #1137, doku-secrets-sdk #1136), a prepared probe stick, the target-side gate, and the profile and operator guide for
-the first physical candidate (#1108): `pve-infra`, which keeps its name, its NetBox device and its 16 GiB and gets a
-fresh installation as a standalone host while its cluster membership is open (#1189); its device directory is
-`.local/proxmox-install/pve-infra/` (#1148). Nothing in this tooling wipes or installs a physical machine: that needs
+the first physical candidate (#1108): the former `pve-infra`, reinstalled as `pve-rack`: same machine, same NetBox
+device, 16 GiB, standalone permanently (#1099 comment 5007, #1189); its device directory is
+`.local/proxmox-install/pve-rack/` (#1148). Nothing in this tooling wipes or installs a physical machine: that needs
 the operator's confirmation on a decision work package.
 
 ## Stages
@@ -298,10 +298,38 @@ stick as a candidate disk (the ISO is a CD-ROM there), a target with existing si
 
 ## Profiles
 
-`single-ext4` (LVM on ext4) and `single-zfs` (ZFS without redundancy), one disk each, minimum 32 GB, powering off when
-done: the stick would otherwise boot the automatic installer again. A mirror needs two exact identities, which one
-answer file cannot name (one value per filter key, no alternation; `disk-list` names devices): it waits for the gate of
-step 3.
+Two sections of `services/proxmox-install/settings.yaml`, checked by the package (`cli.check_settings`; operator,
+#1176 section 15 and #1099 comment 5007; #1189). The operator: "Hardware management capabilities and cluster membership
+must remain independent configuration decisions." So the management interface is the hardware profile's and standalone
+or member is the deployment profile's; each of the four combinations validates (`test_hardware.py`).
+
+**Hardware profiles** describe a machine model: the NetBox device types they cover, the inventory (`netbox`), the
+discovery method (`live-stick`), the management interface (`none`, `amt`, later `ipmi` and `redfish`), the capabilities
+known (none listed before they are observed) and the deployment profiles the model may receive. A device type has one
+hardware profile; machines of one model share it and keep their own identities from NetBox and their observation, never
+from Git. `lenovo-p340-tiny` covers the three P340 (AMT as planned, to be confirmed by discovery); `beelink-mini-s`
+covers `pve-rack`, the former `pve-infra` (no out-of-band management: AMT is treated as unavailable unless discovery
+shows it).
+
+**Deployment profiles** describe what is installed and for what: the role, `cluster: standalone | member`, the storage
+and the end of the installation. The deployment input names one (its `profile`), and its `intended_cluster` must agree:
+none for a standalone profile, a cluster's name for a member's.
+
+| Profile | For | Cluster | Storage |
+|---|---|---|---|
+| `rack-utility` | `pve-rack`: a non-critical rack utility host | standalone, permanently | one disk, LVM on ext4 |
+| `cluster-member` | the three P340, one profile shared | member | one disk, ZFS without redundancy |
+| `validation` | the disposable validation machines | standalone | one disk, LVM on ext4 |
+
+Each installs on one disk of at least 32 GB and powers off when done: the stick would otherwise boot the automatic
+installer again. A mirror needs two exact identities, which one answer file cannot name (one value per filter key, no
+alternation; `disk-list` names devices): it waits for the gate of step 3.
+
+**`member` joins nothing.** A member profile installs the same standalone system as a standalone one: joining the
+cluster stays a separate, approved operation. The answer file and the first-boot script contain no cluster command
+(`pvecm`, `pvesh`, the cluster API, starting corosync or writing its configuration); the one mention of corosync is the
+first boot's read of whether the host is a member. `test_hardware.py` proves it for both values, and that the answer
+file is the same for both; the plan report says the profile's role and membership beside "no cluster join".
 
 ## Credentials
 
