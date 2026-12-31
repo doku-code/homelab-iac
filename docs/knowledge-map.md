@@ -224,6 +224,7 @@ How to use: find the row that matches your task (by type, tag, component or ID),
 | ADR-031 | accepted | [OpenProject coordinates independent project agents; a dispatcher finds actionable work; operator decisions are read from OpenProject](decisions/ADR-031-openproject-coordinates-independent-project-agents-a-dispatc.md) | engineering-platform | Project agents start from bootstrap only and read their work in OpenProject; a deterministic dispatcher on a timer starts them and wakes the orchestrator; an operator decision counts by author id on its decision work package |
 | ADR-032 | proposed | [Topology in Grafana: NetBox is the model, live metrics the state, Business Charts the view](decisions/ADR-032-topology-in-grafana-netbox-is-the-model-live-metrics-the-sta.md) | observability | Topology layers projected from NetBox and Git as bounded info series, joined with live metrics, drawn by the installed Business Charts panel; the topology exporter not adopted for now. |
 | ADR-033 | proposed | [Suricata on pfSense is a passive IDS on the LAN; its EVE events go through syslog-ng over TCP to Alloy](decisions/ADR-033-suricata-on-pfsense-is-a-passive-ids-on-the-lan-its-eve-event.md) | security-operations | Native Suricata package on pfSense's LAN, IDS only, ET Open; EVE file sent by the syslog-ng package over TCP to Alloy; pfSense's syslogd rejected (1024-byte forwarding limit). |
+| ADR-034 | proposed | [Field-level ownership of physical infrastructure data](decisions/ADR-034-field-level-ownership-of-physical-infrastructure-data.md) | netbox | NetBox is the authoritative inventory and IPAM of physical infrastructure; per field: owner, writer, when, on a difference, public or private (extends ADR-016 and ADR-018) |
 
 ## External references
 
@@ -752,9 +753,9 @@ _No commit records. Generate with `harness history sync`._
 - **infrastructure**: GUIDE-map-infrastructure
 - **ingress**: GUIDE-map-network, TASK-022
 - **installation**: GUIDE-provisioning-data-contracts, GUIDE-proxmox-ve-automated-installation, REF-proxmox-ve-9-3-automated-installation
-- **inventory**: ADR-016, ADR-018, DOC-infrastructure-inventory, INV-legacy-inventory, INV-new-proxmox-cluster-inventory, M000, M013, REF-ansible-core-2-21-inventory-sources-that-fail-to-parse, TASK-002, TASK-003, TASK-023, TASK-030, TASK-099, TASK-132
+- **inventory**: ADR-016, ADR-018, ADR-034, DOC-infrastructure-inventory, INV-legacy-inventory, INV-new-proxmox-cluster-inventory, M000, M013, REF-ansible-core-2-21-inventory-sources-that-fail-to-parse, TASK-002, TASK-003, TASK-023, TASK-030, TASK-099, TASK-132
 - **investigation**: INV-agent-orchestration-references-openai-symphony-openhands-v1, INV-ci-cd-baseline-and-runner-topology-2026-12-04, INV-engineering-audit-2026-12-executive-assessment-and-remediati, INV-engineering-audit-2026-12-part-1-repository-architecture-sdk, INV-engineering-audit-2026-12-part-2-packaging-releases-ci-cd-pe, INV-engineering-audit-2026-12-part-3-repository-presentation-doc, INV-engineering-audit-2026-12-part-4-operational-workflows-proje, INV-guest-definitions-of-the-live-roots-against-doku-tofu-module, INV-infrastructure-capacity-workload-placement-and-agent-compute, INV-legacy-inventory, INV-local-ansible-roles-against-the-doku-infra-collection, INV-new-proxmox-cluster-inventory, INV-penpot-2-20-deployment-readiness, INV-performance-audit-baseline-and-cilium-adoption-plan-2026-12, INV-plane-to-openproject-migration-source-inventory-field-author, INV-pre-merge-validation-of-integration-and-recovery-scripts-aga, INV-pve-core-outage-of-2026-12-07-resilience-assessment, INV-pve-management-bootstrap, INV-remote-validation-capacity-for-merge-candidates-and-its-trus, INV-tooling-inventory-of-scripts-repetition-and-extraction-candi
-- **ipam**: ADR-016, TASK-023
+- **ipam**: ADR-016, ADR-034, TASK-023
 - **issue**: ISSUE-bursts-of-full-size-frames-are-lost-on-the-way-into-the-inte
 - **jellyfin**: GUIDE-media-stack, TASK-036
 - **k3s**: ADR-006, ADR-011, ADR-019, ADR-020, GUIDE-k3s-node-preferences-and-the-return-to-the-preferred-node, GUIDE-map-services, GUIDE-openproject, GUIDE-penpot, GUIDE-plane, GUIDE-vulnerability-lookup, INV-penpot-2-20-deployment-readiness, INV-performance-audit-baseline-and-cilium-adoption-plan-2026-12, REF-k3s-v1-35-8-etcd-snapshots-to-s3-flags-credentials-on-demand, REF-kubernetes-descheduler-0-37-0-node-affinity-plugin-evictor-a, TASK-015, TASK-016, TASK-017, TASK-019, TASK-021, TASK-041, TASK-092, TASK-101
@@ -783,7 +784,7 @@ _No commit records. Generate with `harness history sync`._
 - **minio**: ARCH-data-services, REF-plane-external-s3-garage
 - **modules**: INV-guest-definitions-of-the-live-roots-against-doku-tofu-module
 - **monitoring**: GUIDE-wiki, TASK-037, TASK-104
-- **netbox**: ADR-016, ADR-018, ADR-032, ARCH-topology-in-grafana, DOC-infrastructure-inventory, GUIDE-disposable-vm, GUIDE-provisioning-data-contracts, M013, REF-netbox-4-7-rest-api-chart-8-3-107-and-the-netbox-netbox-coll, TASK-023, TASK-025, TASK-026, TASK-030, TASK-123
+- **netbox**: ADR-016, ADR-018, ADR-032, ADR-034, ARCH-topology-in-grafana, DOC-infrastructure-inventory, GUIDE-disposable-vm, GUIDE-provisioning-data-contracts, M013, REF-netbox-4-7-rest-api-chart-8-3-107-and-the-netbox-netbox-coll, TASK-023, TASK-025, TASK-026, TASK-030, TASK-123
 - **network**: ADR-019, ADR-032, ARCH-topology-in-grafana, DOC-infrastructure-inventory, GUIDE-map-network, INV-performance-audit-baseline-and-cilium-adoption-plan-2026-12, ISSUE-bursts-of-full-size-frames-are-lost-on-the-way-into-the-inte, REF-grafana-network-topology-exporter-1-0-0-snmp-topology-discov, REF-scanopy-the-four-topology-views-as-the-reference-experience, TASK-031, TASK-041
 - **nfs**: REF-proxmox-ve-9-nfs-storage-with-an-unresponsive-server, TASK-017
 - **nvme**: ADR-012
@@ -795,7 +796,7 @@ _No commit records. Generate with `harness history sync`._
 - **operations**: GUIDE-map-operations, GUIDE-operating-system-patching, TASK-132
 - **orchestration**: ADR-021, ADR-027, ADR-030, ADR-031, GUIDE-agent-compute, GUIDE-agent-worker-rules, GUIDE-claude-rc, GUIDE-engineering-orchestration, GUIDE-openproject-cutover-runbook, INV-agent-orchestration-references-openai-symphony-openhands-v1, INV-engineering-audit-2026-12-part-4-operational-workflows-proje, M016, M025, TASK-047, TASK-096, TASK-097, TASK-121
 - **overview**: DOC-project-overview
-- **ownership**: ADR-022, ADR-030
+- **ownership**: ADR-022, ADR-030, ADR-034
 - **packages**: ADR-021, ADR-028, ARCH-dokulab-program, M016
 - **packaging**: INV-engineering-audit-2026-12-part-2-packaging-releases-ci-cd-pe
 - **passthrough**: ARCH-kiosk-display, GUIDE-kiosk-vm, REF-proxmox-pci-usb-mapping-and-radeon-680m-passthrough
@@ -819,6 +820,7 @@ _No commit records. Generate with `harness history sync`._
 - **processes**: TASK-122
 - **program**: ADR-022, ARCH-dokulab-program, GUIDE-openproject-migration, GUIDE-openproject-structure, M017, M018, M019, M020, M021, M022, M023, TASK-049, TASK-050, TASK-051, TASK-052, TASK-053, TASK-054, TASK-055, TASK-056, TASK-057, TASK-058, TASK-059, TASK-060, TASK-061, TASK-062, TASK-065, TASK-066, TASK-067, TASK-068, TASK-069, TASK-070, TASK-071, TASK-072, TASK-073, TASK-074, TASK-075, TASK-076, TASK-077, TASK-078, TASK-079, TASK-080, TASK-081, TASK-082, TASK-115, TASK-116, TASK-117
 - **prometheus**: TASK-020
+- **provisioning**: ADR-034
 - **prowlarr**: REF-prowlarr-indexer-proxy-and-tag-api
 - **proxmox**: ADR-002, ADR-010, ADR-020, ADR-024, ARCH-kiosk-display, GUIDE-kiosk-vm, GUIDE-map-infrastructure, GUIDE-provisioning-data-contracts, GUIDE-proxmox-backup-server-on-truenas-install-configure-register, GUIDE-proxmox-hosts, GUIDE-proxmox-installation-media, GUIDE-proxmox-ve-automated-installation, INV-guest-definitions-of-the-live-roots-against-doku-tofu-module, INV-infrastructure-capacity-workload-placement-and-agent-compute, INV-new-proxmox-cluster-inventory, INV-performance-audit-baseline-and-cilium-adoption-plan-2026-12, ISSUE-bursts-of-full-size-frames-are-lost-on-the-way-into-the-inte, M015, REF-bpg-proxmox-0-112-shared-nfs-storage-and-download-file, REF-proxmox-pci-usb-mapping-and-radeon-680m-passthrough, REF-proxmox-ve-9-3-automated-installation, REF-proxmox-ve-9-nfs-storage-with-an-unresponsive-server, TASK-002, TASK-013, TASK-021, TASK-028, TASK-105, TASK-106
 - **publication**: ADR-029
@@ -915,7 +917,7 @@ _No commit records. Generate with `harness history sync`._
 - **inventory**: ADR-016, INV-legacy-inventory
 - **k3s**: ADR-019
 - **kiosk**: ARCH-kiosk-display
-- **netbox**: ADR-018
+- **netbox**: ADR-018, ADR-034
 - **network**: ISSUE-bursts-of-full-size-frames-are-lost-on-the-way-into-the-inte
 - **observability**: ADR-032, ARCH-topology-in-grafana
 - **orchestration**: ADR-005, ARCH-windmill-forms-for-homelab-iac
