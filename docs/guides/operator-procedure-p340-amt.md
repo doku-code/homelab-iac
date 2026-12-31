@@ -415,7 +415,7 @@ Do not reset, unprovision or clear the CMOS in any of these cases.
 4. Authorize the plan by its digest. The authorization covers that digest only. Any change gives a new digest and needs a new authorization.
 5. Write the installer stick for **this** machine: [the stick preparation on the Mac](operator-media-preparation-mac.md).
 
-- Proxmox release: 9.3-1, the settings' pin. The cluster runs 9.3.1 on all four nodes (read 2026-12-31; the repository's page that says 9.2 is being corrected, #1189), so the pin matches what a joining host needs. It is checked again before each installation.
+- Proxmox release: 9.3-1, the settings' pin. The cluster runs 9.3.1 on all four nodes (read 2026-12-31), so the pin matches what a joining host needs. It is checked again before each installation.
 - open: will the P340 firmware start the generated ISO if Secure Boot is on?
 
 ### At the machine

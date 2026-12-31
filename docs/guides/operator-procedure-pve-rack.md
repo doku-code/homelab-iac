@@ -17,7 +17,7 @@ Date: 2026-12-31. This machine is installed first, as a standalone host, without
 
 Status: the machine left the cluster on 2026-12-30 and is powered off. This document authorizes no firmware change, power operation, disk wipe, installation or cluster join. Each needs your explicit authorization, each time.
 
-**The name is `pve-rack`** (your decision of 2026-12-31, evening): same physical machine and same NetBox device as the former `pve-infra`, standalone permanently, 16 GiB kept. The repository's pages still say `pve-infra` until the change in review is merged (#1189).
+**The name is `pve-rack`** (your decision of 2026-12-31, evening): same physical machine and same NetBox device as the former `pve-infra`, standalone permanently, 16 GiB kept. NetBox still names the device `pve-infra` until it is renamed through the lifecycle (#1104); this changes nothing in the steps below.
 
 How to read it:
 
