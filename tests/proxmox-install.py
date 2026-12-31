@@ -4,6 +4,7 @@ package's seam (no site value inside it), the recipe the PBS installer shares, t
 CI step. Synthetic data only; nothing is contacted, no container is started.
 """
 import contextlib
+import hashlib
 import importlib.util
 import io
 import json
@@ -29,6 +30,7 @@ from doku_proxmox_bootstrap import Refused, cli, iso  # noqa: E402
 SETTINGS = ROOT / "services/proxmox-install/settings.yaml"
 REFERENCE = ROOT / "docs/reference/external/proxmox-ve-9-3-automated-installation.md"
 # What the package must never name: this site's addresses, domain, hosts, paths or secret store layout.
+PBS_RECIPE_SHA256 = "9d854033375508763939674e162687c09e837800d35382e5860d8f957e5b43a0"
 SITE_VALUES = re.compile(r"192\.168\.|doku-lab\.net|\bpve-(core|compute|lab|management|rack|infra|k3s-0[1-3])\b"
                          r"|/srv/|\.local/|scripts/|services/|secrets\.py|ansible/")
 
@@ -94,6 +96,14 @@ def pbs_shares_the_recipe():
     values = yaml.safe_load((ROOT / "services/pbs/pbs.yaml").read_text())
     name = "proxmox-backup-server_4.2-1.iso"
     assert pbs.container_script(values, name) == iso.assistant_script(values["assistant"], f"/work/{name}", pbs.OUTPUT)
+    # The PBS recipe as main's scripts/pbs-iso.py made it before it was shared (6e416d52e8), on fixed synthetic pins: a
+    # change to the shared recipe that alters what the PBS installer runs fails here.
+    synthetic = {"assistant": {"image": "docker.io/library/debian:13-slim@sha256:" + "1" * 64,
+                               "keyring_url": "https://keys.example.test/k.gpg", "keyring_sha256": "2" * 64,
+                               "repository": "http://repo.example.test/debian/pbs", "suite": "trixie",
+                               "component": "pbs-no-subscription", "package_version": "9.9.9"}}
+    recipe_text = pbs.container_script(synthetic, "proxmox-backup-server_9.9-1.iso")
+    assert hashlib.sha256(recipe_text.encode()).hexdigest() == PBS_RECIPE_SHA256, "the PBS installer's recipe changed"
     source = (ROOT / "scripts/pbs-iso.py").read_text()
     assert "apt-get install" not in source and "assistant_script(" in source, "no second copy of the recipe"
     assert "inspect-iso" not in pbs.container_script(values, name), "the PBS recipe is unchanged: no read-back step"
@@ -124,6 +134,15 @@ def wrapper():
     except SystemExit as stop:
         assert "is missing: run again with --download" in str(stop.code)
     assert wrap.WORK == work and not (work / "iso").exists(), "nothing downloaded without --download"
+    # Another device's input copied into this device's directory: refused before anything runs.
+    (work / "syn-pve-09").mkdir()
+    (work / "syn-pve-09/deployment-input.json").write_text(fixture.read_text())
+    for command in ("check-input", "plan", "iso"):
+        try:
+            wrap.main([command, "syn-pve-09"])
+            raise AssertionError(f"{command} accepted another device's input")
+        except SystemExit as stop:
+            assert "is the input of 'syn-pve-01', not of 'syn-pve-09'" in str(stop.code), stop.code
     assert subprocess.run(["git", "check-ignore", "-q", ".local/proxmox-install/x/answer.toml"], cwd=ROOT).returncode == 0
 
 
@@ -135,6 +154,8 @@ def make_and_ci():
         assert f"scripts/proxmox-install.py {stage}" in body and "PROXMOX_DEVICE" in body, body
         assert "secrets.py" not in body, "the caller injects the password (scripts/secrets.py run <path> -- make …)"
     assert "--download" in recipe("proxmox-install-iso") or "PROXMOX_ISO_DOWNLOAD" in recipe("proxmox-install-iso")
+    assert '--authorized-digest "$(PROXMOX_PLAN_DIGEST)"' in recipe("proxmox-install-iso")
+    assert 'test -n "$(PROXMOX_PLAN_DIGEST)"' in recipe("proxmox-install-iso"), "no ISO without the authorized digest"
     workflow = (ROOT / ".forgejo/workflows/validate.yml").read_text()
     assert "make proxmox-install-check" in workflow
     guide = (ROOT / "docs/guides/proxmox-ve-automated-installation.md").read_text()

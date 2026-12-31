@@ -1,16 +1,28 @@
 """The installation plan (doku.installation-plan/1): what the operator reads and authorizes, and its digest.
 
 The digest covers what the destructive authorization is bound to (the asset, its identity, the target and excluded
-disks, the card) and every input of the artifact (the deployment input, the answer file, the first-boot script, the
-source ISO and the assistant), not the plan's timestamps: the same plan made twice has the same digest, and any change
-of what would be installed, where, or from what gives another. iso.build recomputes it and refuses a difference.
+disks, the card), every input of the artifact (the deployment input, the answer file, the first-boot script, the
+source ISO, the assistant's pins and the container recipe) and the expiry, not the time the plan was made: the same plan
+made twice has the same digest, and any change of what would be installed, where, from what or until when gives
+another. The expiry is the observation's time plus plan_validity_days: planning again never renews it.
+The iso stage recomputes the plan and refuses a difference.
 """
+import base64
 import datetime
 import hashlib
 import json
 
 from . import Refused, __version__
 from .deployment_input import digest as input_digest, pin
+from .iso import assistant_script
+
+STAMP = "%Y-%m-%dT%H:%M:%SZ"
+# How far ahead of this machine's clock an observation's time may be (clocks differ a little), never more.
+CLOCK_SKEW = datetime.timedelta(minutes=10)
+
+
+def utcnow():
+    return datetime.datetime.now(datetime.timezone.utc)
 
 SCHEMA = "doku.installation-plan/1"
 
@@ -41,30 +53,49 @@ def digests(document, answer_text, first_boot, settings):
         "first_boot": sha256_bytes(first_boot),
         "source_iso": iso["sha256"],
         "assistant": f"{assistant['package_version']} {assistant['image']}",
+        # Every pin of the assistant (repository, suite, keyring, image) and the commands it runs, by placeholders.
+        "assistant_recipe": sha256_bytes(json.dumps(
+            {"settings": assistant, "script": assistant_script(assistant, "/source/SOURCE", "OUTPUT", "INSPECTED")},
+            sort_keys=True).encode()),
     }
 
 
 def plan_digest(plan):
-    core = {k: plan[k] for k in ("schema", "generator", "bound", "digests")}
+    core = {k: plan[k] for k in ("schema", "generator", "bound", "digests", "valid_until")}
     return hashlib.sha256(json.dumps(core, sort_keys=True, separators=(",", ":")).encode()).hexdigest()
 
 
-def build(document, answer_text, first_boot, settings, now=None):
-    now = now or datetime.datetime.now(datetime.timezone.utc)
+def expiry(document, settings):
+    """The observation's time plus plan_validity_days: an old observation gives no plan, a new plan no new days."""
     days = settings["plan_validity_days"]
-    if not isinstance(days, int) or not 1 <= days <= 30:
+    if not isinstance(days, int) or isinstance(days, bool) or not 1 <= days <= 30:
         raise Refused("plan_validity_days: an integer from 1 to 30")
+    collected = document["source"]["observation"]["collected"]
+    try:
+        seen = datetime.datetime.fromisoformat(collected.replace("Z", "+00:00")).astimezone(datetime.timezone.utc)
+    except ValueError:
+        raise Refused(f"source.observation.collected: {collected!r} is not a time") from None
+    return seen, seen + datetime.timedelta(days=days)
+
+
+def build(document, answer_text, first_boot, settings, now=None):
+    now = now or utcnow()
+    seen, until = expiry(document, settings)
+    if seen > now + CLOCK_SKEW:
+        raise Refused(f"the observation is dated {seen.strftime(STAMP)}, after now: check the clocks")
+    if now > until:
+        raise Refused(f"the observation of {seen.strftime(STAMP)} is older than plan_validity_days (the plan expired "
+                      f"at {until.strftime(STAMP)}): observe the machine again")
     plan = {"schema": SCHEMA, "generator": __version__, "bound": bound(document),
             "digests": digests(document, answer_text, first_boot, settings),
-            "created": now.strftime("%Y-%m-%dT%H:%M:%SZ"),
-            "valid_until": (now + datetime.timedelta(days=days)).strftime("%Y-%m-%dT%H:%M:%SZ")}
+            "created": now.strftime(STAMP), "valid_until": until.strftime(STAMP)}
     plan["digest"] = plan_digest(plan)
     return plan
 
 
 def verify(saved, current, now=None):
     """Refused unless the saved plan is the current one, untampered and still valid."""
-    now = now or datetime.datetime.now(datetime.timezone.utc)
+    now = now or utcnow()
     if not isinstance(saved, dict) or saved.get("schema") != SCHEMA:
         raise Refused("the saved plan is not a doku.installation-plan/1: run the plan stage")
     try:
@@ -77,15 +108,24 @@ def verify(saved, current, now=None):
         changed = sorted(k for k in current["digests"] if saved["digests"].get(k) != current["digests"][k])
         if saved["bound"] != current["bound"]:
             changed.insert(0, "the bound identities")
+        if saved["valid_until"] != current["valid_until"]:
+            changed.append("the expiry")
         raise Refused(f"the plan changed since it was made ({', '.join(changed) or 'the generator'}): plan again and "
                       "have the new digest authorized")
     try:
-        until = datetime.datetime.strptime(saved["valid_until"], "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=datetime.timezone.utc)
+        until = datetime.datetime.strptime(saved["valid_until"], STAMP).replace(tzinfo=datetime.timezone.utc)
     except (KeyError, ValueError):
         raise Refused("the saved plan has no readable validity") from None
     if now > until:
         raise Refused(f"the plan expired at {saved['valid_until']}: plan again")
     return saved
+
+
+def key_line(key):
+    """An SSH public key as ssh-keygen -l shows it: type, SHA256 fingerprint, comment."""
+    kind, blob, *comment = key.split(" ", 2)
+    fingerprint = base64.b64encode(hashlib.sha256(base64.b64decode(blob)).digest()).decode().rstrip("=")
+    return f"{kind} SHA256:{fingerprint}" + (f" {comment[0]}" if comment else "")
 
 
 def text(document, plan, settings, profile):
@@ -141,7 +181,8 @@ def text(document, plan, settings, profile):
               "Credentials prepared in Phase (values never shown)",
               f"  root password, from {reference['store']} {reference['path']} {reference['key']} (only its SHA-512 crypt enters"
               " the ISO)",
-              f"  root SSH public keys: {len(document['ssh_public_keys'])} (no private key on the media)",
+              f"  root SSH public keys ({len(document['ssh_public_keys'])}; no private key on the media):",
+              *[f"    {key_line(k)}" for k in document["ssh_public_keys"]],
               "NetBox resources created or modified",
               "  none by this plan (the reconcile stage lists its own)",
               "Expected changes",
@@ -154,6 +195,9 @@ def text(document, plan, settings, profile):
               "  until the target-side gate (#1107 step 3) or a new observation",
               "  whether a wrong card stops the installer before or after partitioning is not verified",
               "  the installer is assumed to overwrite existing signatures on the target without asking",
+              "  the media never checks the system serial or UUID: if the pinned disk were moved to another machine,",
+              "  only the card's MAC filter would stand between it and an installation there; the asset check is the",
+              "  operator's (step 1 below) until the target-side gate",
               "Required operator actions",
               f"  1. compare the asset tag {t['asset_tag']} and the system identity above with the machine",
               f"  2. authorize this digest on the decision work package: {plan['digest']}",

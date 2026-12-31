@@ -4,16 +4,18 @@ package tools/doku_proxmox_bootstrap (stages as separate commands, each idempote
 
   scripts/proxmox-install.py check-input <device>
   scripts/secrets.py run <the input's secret path> -- scripts/proxmox-install.py plan <device>
-  scripts/secrets.py run <the input's secret path> -- scripts/proxmox-install.py iso <device> [--download]
+  scripts/secrets.py run <the input's secret path> -- scripts/proxmox-install.py iso <device> --authorized-digest D [--download]
 
 <device> is the NetBox device name. Its files live in .local/proxmox-install/<device>/ (git-ignored, mode 0700):
 deployment-input.json (made by the input stage from NetBox and the observation; until doku-netbox-sdk's side is
 released, written by hand from them), plan.json and plan.txt, answer.toml, the ISO and manifest.json. The official
 ISO is cached once in .local/proxmox-install/iso/ and checked against services/proxmox-install/settings.yaml at each
-use; --download fetches it when it is missing. Nothing is sent anywhere; writing the stick and installing are the
+use; --download fetches it when it is missing. D is the plan digest the operator authorized on the decision work package.
+The input's target.name must be <device>: an input copied from another device's directory is refused. Nothing is sent anywhere; writing the stick and installing are the
 operator's (docs/guides/proxmox-ve-automated-installation.md).
 """
 import argparse
+import json
 import re
 import sys
 import urllib.request
@@ -48,15 +50,24 @@ def main(argv=None):
     parser.add_argument("command", choices=("check-input", "plan", "iso"))
     parser.add_argument("device", help="the NetBox device name")
     parser.add_argument("--download", action="store_true", help="fetch the official ISO when it is not cached")
+    parser.add_argument("--authorized-digest", default="", help="iso: the plan digest the operator authorized")
     args = parser.parse_args(argv)
     if not DEVICE.fullmatch(args.device):
         parser.error(f"{args.device!r} is not a device name")
     workdir = WORK / args.device
-    passed = [args.command, "--settings", str(SETTINGS), "--input", str(workdir / "deployment-input.json")]
+    given = workdir / "deployment-input.json"
+    try:
+        named = json.loads(given.read_text())["target"]["name"]
+    except (OSError, ValueError, KeyError, TypeError):
+        named = args.device  # missing or unreadable: the package says why
+    if named != args.device:
+        raise SystemExit(f"proxmox-install: {given} is the input of {named!r}, not of {args.device!r}: refused")
+    passed = [args.command, "--settings", str(SETTINGS), "--input", str(given)]
     if args.command != "check-input":
         passed += ["--workdir", str(workdir)]
     if args.command == "iso":
-        passed += ["--source-iso", str(source_iso(cli.load_settings(SETTINGS), args.download))]
+        passed += ["--authorized-digest", args.authorized_digest,
+                   "--source-iso", str(source_iso(cli.load_settings(SETTINGS), args.download))]
     return cli.main(passed)
 
 

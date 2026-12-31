@@ -142,7 +142,7 @@
               "additionalProperties": false,
               "required": ["kind", "fingerprint"],
               "properties": {
-                "kind": {"type": "string", "pattern": "^[a-z0-9_]{1,32}$"},
+                "kind": {"enum": ["apfs", "bcache", "bitlocker", "btrfs", "crypto_luks", "ddf_raid_member", "dos", "drbd", "erofs", "exfat", "ext2", "ext3", "ext4", "f2fs", "gpt", "hfsplus", "iso9660", "isw_raid_member", "jfs", "linux_raid_member", "lvm2_member", "nilfs2", "ntfs", "pmbr", "reiserfs", "squashfs", "swap", "udf", "vfat", "xfs", "zfs_member", "other"]},
                 "fingerprint": {"type": "string", "pattern": "^[0-9a-f]{16,64}$"}
               }
             }

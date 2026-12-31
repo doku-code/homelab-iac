@@ -11,9 +11,11 @@ Stages, each a separate command (`python -m doku_proxmox_bootstrap <stage> --set
 - `plan`: the answer file is rendered (one exact udev identity for the disk, the MAC for the card, the root password's
   SHA-512 crypt with a per-host salt), and `plan.txt` and `plan.json` are written; the plan's digest binds the asset,
   the disk and card identities and every input of the artifact.
-- `iso`: refused unless the saved plan is the one the same inputs give now and is still valid; the official ISO is
+- `iso --authorized-digest D`: refused unless D is the saved plan's digest and the one the same inputs give now, and
+  the plan is unaltered and still valid (the observation's time plus `plan_validity_days`, inside the digest); the official ISO is
   checked, the pinned `proxmox-auto-install-assistant` validates and embeds the answer and `first-boot.sh` in its
-  container, the embedded answer is read back and compared, and a sanitized `manifest.json` is written.
+  container, the embedded answer is read back and compared before the ISO gets its name, and a sanitized
+  `manifest.json` (no identity, hashed or not) is written.
 
 The caller supplies the settings (ISO and assistant pins, profiles, the plan's validity) and the root password in the
 environment variable the input's secret reference names. Tests: `python -m unittest discover -s tests` (synthetic data,

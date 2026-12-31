@@ -2,12 +2,13 @@
 
   python -m doku_proxmox_bootstrap check-input --settings S --input I
   python -m doku_proxmox_bootstrap plan        --settings S --input I --workdir W
-  python -m doku_proxmox_bootstrap iso         --settings S --input I --workdir W --source-iso ISO
+  python -m doku_proxmox_bootstrap iso         --settings S --input I --workdir W --source-iso ISO --authorized-digest D
 
 check-input reads nothing secret. plan and iso need the root password in the environment variable the input's secret
 reference names (`secrets.root_password.key`; the caller injects it from Phase) and never print it. plan writes
-plan.json and plan.txt; iso refuses unless plan.json is the plan the same inputs give now, then writes the ISO and
-manifest.json. Exit codes: 0 done, 1 refused, 2 usage.
+plan.json and plan.txt; iso refuses unless D is the digest the operator authorized and it is the digest of plan.json
+and of the plan the same inputs give now (unaltered, not expired), then writes the ISO and manifest.json.
+Exit codes: 0 done, 1 refused, 2 usage.
 """
 import argparse
 import json
@@ -100,17 +101,24 @@ def command_plan(args):
 
 
 def command_iso(args, run=subprocess.run):
+    if not SHA256.fullmatch(args.authorized_digest or ""):
+        raise Refused("--authorized-digest: the plan digest the operator authorized (64 hex digits)")
     settings, document = checked(args)
     text, first_boot, current, _ = rendered(settings, document)
     workdir = private_dir(args.workdir)
     saved = workdir / "plan.json"
     if not saved.exists():
         raise Refused(f"{saved}: no plan: run the plan stage and have its digest authorized first")
-    plan.verify(json.loads(saved.read_text()), current)
+    verified = plan.verify(json.loads(saved.read_text()), current)
+    if args.authorized_digest != verified["digest"]:
+        raise Refused(f"the authorized digest {args.authorized_digest} is not this plan's ({verified['digest']}): "
+                      "an authorization covers one plan; have this one authorized or plan what was authorized")
     engine = args.engine or shutil.which("docker") or shutil.which("podman")
     if not engine:
         raise Refused("docker or podman is needed for the assistant")
-    path, record = iso.build(document, current, text, first_boot, settings, workdir, args.source_iso, engine, run)
+    # The engine's client never holds the password (it is not passed into the container either).
+    env = {k: v for k, v in os.environ.items() if k != document["secrets"]["root_password"]["key"]}
+    path, record = iso.build(document, verified, text, first_boot, settings, workdir, args.source_iso, engine, run, env=env)
     print(f"{path}: sha256 {record['artifact']['sha256']} (plan {record['plan_digest']}, valid until {record['valid_until']})")
     print(f"manifest: {workdir / 'manifest.json'}; sensitive: {record['disposal']}")
 
@@ -127,6 +135,7 @@ def parser():
         if name == "iso":
             s.add_argument("--source-iso", required=True, type=Path)
             s.add_argument("--engine", help="the container engine (default: docker, else podman)")
+            s.add_argument("--authorized-digest", help="the plan digest the operator authorized (required)")
     return p
 
 

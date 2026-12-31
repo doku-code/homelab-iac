@@ -131,6 +131,19 @@ class Input(unittest.TestCase):
             (lambda d: d["network"].update(address="192.0.2.0/24"), "not a host address"),
             (lambda d: d["network"]["interfaces"][1].update(mac="02:00:00:00:00:01"), "appears twice"),
             (lambda d: d["network"]["interfaces"][1].update(management=True), "exactly one management interface"),
+            (lambda d: d["network"]["interfaces"][0].update(management=False), "exactly one management interface, not 0"),
+            (lambda d: d["network"].update(gateway="192.0.2.10"), "is not another address"),
+            (lambda d: d["network"].update(address="192.0.2.255/24"), "not a host address"),
+            (lambda d: d["network"].update(address="192.0.2.300/24"), "network: "),
+            (lambda d: d["network"].update(gateway="192.0.2.01.1"), "network: "),
+            (lambda d: d["host"].update(domain=".".join(["a" * 63] * 4)), "longer than 253 characters"),
+            (lambda d: d["network"]["interfaces"][1].update(mac="00:00:00:00:00:00"), "is not a unicast card address"),
+            (lambda d: d["disks"][1]["signatures"].append({"kind": "lvm2_member", "fingerprint": "cd" * 16}),
+             "an excluded disk holds lvm2_member"),
+            (lambda d: d["disks"][0]["signatures"].append({"kind": "zfs", "fingerprint": "cd" * 16}), "must be one of"),
+            (lambda d: d["ssh_public_keys"].__setitem__(0, "ssh-ed25519 AAAA controller"), "not a public key of its stated type"),
+            (lambda d: d["ssh_public_keys"].__setitem__(0, d["ssh_public_keys"][0].replace("ssh-ed25519", "ssh-rsa", 1)),
+             "not a public key of its stated type"),
             (lambda d: d["network"]["interfaces"][0].update(mac="03:00:00:00:00:01"), "not a unicast"),
             (lambda d: d["network"]["interfaces"][0].update(mac="02:00:00:00:00:0G"), "does not match"),
             (disk(1, role="target"), "installs on 1 disk(s), the input selects 2"),
@@ -170,7 +183,26 @@ class Input(unittest.TestCase):
         def change(d):
             d["profile"] = "single-zfs"
             d["disks"][1]["signatures"] = [{"kind": "zfs_member", "fingerprint": "cd" * 16}]
-        self.refused(change, "could be imported in place of the new root pool")
+        self.refused(change, "an excluded disk holds zfs_member: the installer's new pool")
+
+    def test_xfs_or_zfs_beside_other_signatures(self):
+        """The conflicts are per filesystem: an excluded LVM disk beside a ZFS installation is not refused."""
+        def change(d):
+            d["profile"] = "single-zfs"
+            d["disks"][1]["signatures"] = [{"kind": "lvm2_member", "fingerprint": "cd" * 16}]
+        checked(fixture(change))
+
+    def test_refusals_never_repeat_a_secret_value(self):
+        private = "-----BEGIN OPENSSH " + "PRIVATE KEY-----"
+        typed = "SYN password typed here"
+        for change, value in ((lambda d: d["ssh_public_keys"].append(private), private),
+                              (lambda d: d["ssh_public_keys"].append("ssh-ed25519 " + "QUJD" * 4 + " " + typed), typed),
+                              (lambda d: d["secrets"]["root_password"].update(key=typed), typed),
+                              (lambda d: d["secrets"]["root_password"].update(path=typed), typed)):
+            with self.subTest(value=value), self.assertRaises(Refused) as caught:
+                checked(fixture(change))
+            self.assertNotIn(value, str(caught.exception))
+            self.assertIn("(value not shown)", str(caught.exception))
 
 
 class Answer(unittest.TestCase):
@@ -260,27 +292,55 @@ class Plan(unittest.TestCase):
         other_settings["iso"]["sha256"] = "f" * 64
         other_assistant = copy.deepcopy(SETTINGS)
         other_assistant["assistant"]["package_version"] = "9.2.13"
+        other_repository = copy.deepcopy(SETTINGS)
+        other_repository["assistant"]["repository"] = "http://mirror.example.test/debian/pve"
+        other_keyring = copy.deepcopy(SETTINGS)
+        other_keyring["assistant"]["keyring_sha256"] = "e" * 64
+        other_days = copy.deepcopy(SETTINGS)
+        other_days["plan_validity_days"] = 6
         variants = {
             "input": self.made(fixture(lambda d: d["source"]["netbox"].update(last_updated="2027-01-01T00:00:00Z"))),
             "answer": self.made(text=rendered() + "# changed\n"),
             "first boot": self.made(first_boot=b"#!/bin/sh\necho\n"),
             "source iso": self.made(settings=other_settings),
             "assistant": self.made(settings=other_assistant),
+            "assistant repository": self.made(settings=other_repository),
+            "assistant keyring": self.made(settings=other_keyring),
+            "validity": self.made(settings=other_days),
             "disk": self.made(fixture(lambda d: d["disks"][0]["udev"].update(ID_SERIAL="SYN_OTHER"))),
         }
         for name, variant in variants.items():
             with self.subTest(name=name):
                 self.assertNotEqual(variant["digest"], base["digest"])
         self.assertEqual(base["bound"]["target_disks"], [{"property": "ID_SERIAL", "value": "SYN_NVMe_512_SYN-DISK-0001"}])
-        self.assertEqual(base["valid_until"], "2027-01-07T12:00:00Z")
+        self.assertEqual(base["valid_until"], "2027-01-07T00:10:00Z", "the observation's time plus 7 days")
+        with unittest.mock.patch.object(plan, "assistant_script", lambda *a, **k: "another recipe"):
+            self.assertNotEqual(self.made()["digest"], base["digest"], "the container recipe")
+
+    def test_planning_again_never_renews(self):
+        first, later = self.made(), self.made(now=NOW + datetime.timedelta(days=5))
+        self.assertEqual((first["digest"], first["valid_until"]), (later["digest"], later["valid_until"]))
+        cases = [(NOW + datetime.timedelta(days=8), "older than plan_validity_days"),
+                 (datetime.datetime(2026, 12, 30, 23, 0, tzinfo=datetime.timezone.utc), "after now")]
+        for when, words in cases:
+            with self.subTest(words=words), self.assertRaises(Refused) as caught:
+                self.made(now=when)
+            self.assertIn(words, str(caught.exception))
+        for days in (0, 31, True, "7"):
+            settings = {**SETTINGS, "plan_validity_days": days}
+            with self.subTest(days=days), self.assertRaises(Refused):
+                self.made(settings=settings)
 
     def test_verify(self):
         saved = self.made()
         plan.verify(copy.deepcopy(saved), saved, now=NOW)
         tampered = copy.deepcopy(saved)
         tampered["bound"]["target_disks"][0]["value"] = "SYN_OTHER"
+        extended = copy.deepcopy(saved)
+        extended["valid_until"] = "2099-01-01T00:00:00Z"
         changed = self.made(text=rendered() + "# changed\n")
         cases = [(tampered, saved, NOW, "altered after it was made"),
+                 (extended, saved, NOW, "altered after it was made"),
                  (saved, changed, NOW, "plan changed since it was made (answer)"),
                  (saved, saved, NOW + datetime.timedelta(days=8), "expired"),
                  ({"schema": "x"}, saved, NOW, "not a doku.installation-plan/1"),
@@ -306,23 +366,30 @@ class Plan(unittest.TestCase):
         self.assertNotIn(tomllib.loads(text_)["global"]["root-password-hashed"], report)
         self.assertIn("approved for destruction", report)
         self.assertIn("no cluster join", report)
+        blob = FIXTURE["ssh_public_keys"][0].split()[1]
+        fingerprint = base64.b64encode(hashlib.sha256(base64.b64decode(blob)).digest()).decode().rstrip("=")
+        self.assertIn(f"    ssh-ed25519 SHA256:{fingerprint} controller (synthetic)", report)
+        self.assertIn("never checks the system serial or UUID", report)
 
 
 class FakeEngine:
     """docker run …: reads the script, writes the ISO and what inspect-iso would print (a heading, then the TOML)."""
-    def __init__(self, alter=None, fail=False, heading="Answer file embedded in the ISO:\n"):
-        self.alter, self.fail, self.heading, self.calls = alter, fail, heading, []
+    def __init__(self, alter=None, fail=False, inspect=True, heading="Answer file embedded in the ISO:\n"):
+        self.alter, self.fail, self.inspect, self.heading, self.calls, self.envs = alter, fail, inspect, heading, [], []
 
-    def __call__(self, argv, **kwargs):
+    def __call__(self, argv, env=None, **kwargs):
         self.calls.append(argv)
-        if self.fail:
-            return subprocess.CompletedProcess(argv, 1)
+        self.envs.append(env)
         mounts = {argv[i + 1].split(":")[1]: argv[i + 1].split(":")[0] for i, a in enumerate(argv) if a == "-v"}
         work = Path(mounts["/work"])
         script = argv[-1]
         output = re.search(r"--output /work/(\S+)", script).group(1)
         inspected = re.search(r"--show-sensitive > /work/(\S+)", script).group(1)
-        (work / output).write_bytes(b"synthetic iso")
+        (work / output).write_bytes(b"synthetic iso")  # prepare-iso succeeded …
+        if self.fail:
+            return subprocess.CompletedProcess(argv, 1)  # … then a later step failed
+        if not self.inspect:
+            return subprocess.CompletedProcess(argv, 0)
         embedded = (work / "answer.toml").read_text()
         (work / inspected).write_text(self.heading + (self.alter(embedded) if self.alter else embedded))
         return subprocess.CompletedProcess(argv, 0)
@@ -343,11 +410,14 @@ class Iso(unittest.TestCase):
         self.input_path = self.dir / "input.json"
         self.input_path.write_text(json.dumps(FIXTURE))
         self.work = self.dir / "work"
+        self.now = NOW
+        self.authorized = None
 
     def cli(self, *args, run=None, env=True):
         out, err = io.StringIO(), io.StringIO()
         environment = {FIXTURE["secrets"]["root_password"]["key"]: PASSWORD} if env else {}
         with unittest.mock.patch.dict(os.environ, environment, clear=False), \
+                unittest.mock.patch.object(plan, "utcnow", lambda: self.now), \
                 unittest.mock.patch.object(answer.subprocess, "run", FakeRun()), \
                 contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
             code = cli.main([args[0], "--settings", str(self.settings_path), "--input", str(self.input_path), *args[1:]],
@@ -357,11 +427,14 @@ class Iso(unittest.TestCase):
     def plan(self):
         code, out, err = self.cli("plan", "--workdir", str(self.work))
         self.assertEqual(code, 0, err)
-        return json.loads((self.work / "plan.json").read_text())
+        saved = json.loads((self.work / "plan.json").read_text())
+        self.authorized = saved["digest"]
+        return saved
 
-    def iso(self, engine=None):
-        return self.cli("iso", "--workdir", str(self.work), "--source-iso", str(self.source), "--engine", "docker",
-                        run=engine)
+    def iso(self, engine=None, digest=None, engine_name="docker"):
+        digest = digest if digest is not None else (self.authorized or "0" * 64)
+        return self.cli("iso", "--workdir", str(self.work), "--source-iso", str(self.source),
+                        *(["--engine", engine_name] if engine_name else []), "--authorized-digest", digest, run=engine)
 
     def test_check_input(self):
         code, out, _ = self.cli("check-input", env=False)
@@ -382,6 +455,10 @@ class Iso(unittest.TestCase):
             self.assertEqual(oct(path.stat().st_mode & 0o777), "0o600", path)
         self.assertFalse((self.work / "embedded-answer.txt").exists(), "the read-back answer is not kept")
         text = (self.work / "manifest.json").read_text()
+        self.assertNotIn("identities", text, "no hashed identity: a hashed MAC or short serial is reversible")
+        self.assertFalse((self.work / "partial-syn-pve-01-installer.iso").exists())
+        self.assertNotIn(FIXTURE["secrets"]["root_password"]["key"], engine.envs[0], "the engine never holds the password")
+        self.assertIn("PATH", engine.envs[0])
         for secret in (PASSWORD, "SYN-SYS-0001", "SYN_NVMe_512_SYN-DISK-0001", "02:00:00:00:00:01",
                        tomllib.loads((self.work / "answer.toml").read_text())["global"]["root-password-hashed"]):
             self.assertNotIn(secret, text, "the manifest is sanitized")
@@ -415,8 +492,12 @@ class Iso(unittest.TestCase):
         self.assertEqual((code, engine.calls), (1, []))
         self.assertIn("differs from the pinned one", err)
         self.source.write_bytes(b"synthetic official iso")
-        # The assistant fails, or embeds another answer: no ISO is left.
+        # The assistant fails after writing the ISO, inspect-iso writes nothing, or another answer is embedded: no ISO
+        # is left under any name, nor the manifest of the earlier, good build.
+        self.assertEqual(self.iso()[0], 0)
+        self.assertTrue((self.work / "manifest.json").exists())
         for engine, words in ((FakeEngine(fail=True), "the assistant failed"),
+                              (FakeEngine(inspect=False), "inspect-iso wrote nothing"),
                               (FakeEngine(alter=lambda t: t.replace("power-off", "reboot")), "not the planned one"),
                               (FakeEngine(alter=lambda t: "garbage"), "printed no answer file"),
                               (FakeEngine(alter=lambda t: t + "\nextra = 1\n"), "not the planned one")):
@@ -424,11 +505,55 @@ class Iso(unittest.TestCase):
                 code, _, err = self.iso(engine)
                 self.assertEqual(code, 1)
                 self.assertIn(words, err)
-                self.assertFalse((self.work / "syn-pve-01-installer.iso").exists())
+                left = sorted(p.name for p in self.work.iterdir())
+                self.assertEqual(left, ["answer.toml", "first-boot.sh", "plan.json", "plan.txt"], left)
+        # No container engine.
+        with unittest.mock.patch.object(cli.shutil, "which", lambda name: None):
+            code, _, err = self.iso(engine_name=None)
+        self.assertEqual(code, 1)
+        self.assertIn("docker or podman is needed", err)
         # Without the password, refused, and the message names the reference, not a value.
         code, _, err = self.cli("plan", "--workdir", str(self.work), env=False)
         self.assertEqual(code, 1)
         self.assertIn("SYN_ROOT_PASSWORD is not in the environment", err)
+
+    def test_authorization_through_the_command(self):
+        """iso needs the authorized digest, which must be this plan's; an altered or expired plan.json is refused."""
+        saved = self.plan()
+        for digest, words in (("", "--authorized-digest"), ("x" * 64, "--authorized-digest"),
+                              ("a" * 64, "is not this plan's")):
+            engine = FakeEngine()
+            with self.subTest(digest=digest):
+                code, _, err = self.iso(engine, digest=digest)
+                self.assertEqual((code, engine.calls), (1, []))
+                self.assertIn(words, err)
+        # Authorized A; the input then names another disk and the plan is made again (digest B): A builds nothing.
+        changed = copy.deepcopy(FIXTURE)
+        changed["disks"][0]["udev"]["ID_SERIAL"] = "SYN_NVMe_512_SYN-DISK-0009"
+        self.input_path.write_text(json.dumps(changed))
+        self.plan()
+        engine = FakeEngine()
+        code, _, err = self.iso(engine, digest=saved["digest"])
+        self.assertEqual((code, engine.calls), (1, []))
+        self.assertIn("is not this plan's", err)
+        self.input_path.write_text(json.dumps(FIXTURE))
+        self.plan()
+        # plan.json edited to last longer: altered.
+        extended = json.loads((self.work / "plan.json").read_text())
+        extended["valid_until"] = "2099-01-01T00:00:00Z"
+        (self.work / "plan.json").write_text(json.dumps(extended))
+        code, _, err = self.iso()
+        self.assertEqual(code, 1)
+        self.assertIn("altered after it was made", err)
+        # Past the observation's time plus the validity: expired, and planning again does not help.
+        self.plan()
+        self.now = NOW + datetime.timedelta(days=8)
+        code, _, err = self.iso()
+        self.assertEqual(code, 1)
+        self.assertIn("expired", err)
+        code, _, err = self.cli("plan", "--workdir", str(self.work))
+        self.assertEqual(code, 1)
+        self.assertIn("observe the machine again", err)
 
     def test_settings_refusals(self):
         good = copy.deepcopy(self.settings)

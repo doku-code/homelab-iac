@@ -11,7 +11,7 @@ source: https://enterprise.proxmox.com/iso/SHA256SUMS ; http://download.proxmox.
 source_authority: official
 verified: 2026-12-30
 created: 2026-12-30
-updated: 2026-12-30
+updated: 2026-12-31
 tags: [reference, external, cli, proxmox, installation]
 related_tasks: []
 related_milestones: []
@@ -72,7 +72,7 @@ step 3). The answer file's keys and the assistant's subcommands are those of the
 
 ```
 scripts/secrets.py run <the input's secret path> -- make proxmox-install-plan PROXMOX_DEVICE=<device>
-scripts/secrets.py run <the input's secret path> -- make proxmox-install-iso PROXMOX_DEVICE=<device> PROXMOX_ISO_DOWNLOAD=yes
+scripts/secrets.py run <the input's secret path> -- make proxmox-install-iso PROXMOX_DEVICE=<device> PROXMOX_PLAN_DIGEST=<the authorized digest> PROXMOX_ISO_DOWNLOAD=yes
 ```
 
 ## Known limitations

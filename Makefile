@@ -2858,12 +2858,14 @@ proxmox-install-plan:
 	@test -n "$(PROXMOX_DEVICE)" || { echo "Set PROXMOX_DEVICE=<the NetBox device name>" >&2; exit 1; }
 	$(VENV)/bin/python scripts/proxmox-install.py plan "$(PROXMOX_DEVICE)"
 
-# The installer ISO for an authorized, unchanged plan (refused otherwise) and its sanitized manifest; the assistant runs
-# in its pinned container. PROXMOX_ISO_DOWNLOAD=yes fetches the official ISO when it is not cached.
-#   scripts/secrets.py run <the input's secret path> -- make proxmox-install-iso PROXMOX_DEVICE=<device>
+# The installer ISO for the authorized plan (PROXMOX_PLAN_DIGEST: the digest the operator authorized on the decision
+# work package; refused unless it is the digest of the saved plan and of the plan the inputs give now) and its sanitized
+# manifest; the assistant runs in its pinned container. PROXMOX_ISO_DOWNLOAD=yes fetches the official ISO when missing.
+#   scripts/secrets.py run <the input's secret path> -- make proxmox-install-iso PROXMOX_DEVICE=<device> PROXMOX_PLAN_DIGEST=<digest>
 proxmox-install-iso:
 	@test -n "$(PROXMOX_DEVICE)" || { echo "Set PROXMOX_DEVICE=<the NetBox device name>" >&2; exit 1; }
-	$(VENV)/bin/python scripts/proxmox-install.py iso "$(PROXMOX_DEVICE)" $(if $(filter yes,$(PROXMOX_ISO_DOWNLOAD)),--download)
+	@test -n "$(PROXMOX_PLAN_DIGEST)" || { echo "Set PROXMOX_PLAN_DIGEST=<the plan digest the operator authorized>" >&2; exit 1; }
+	$(VENV)/bin/python scripts/proxmox-install.py iso "$(PROXMOX_DEVICE)" --authorized-digest "$(PROXMOX_PLAN_DIGEST)" $(if $(filter yes,$(PROXMOX_ISO_DOWNLOAD)),--download)
 
 # ─────────────────────────────────────────────
 # Media services (TASK-036): one container per service, parked on pve-core (#1101), outside k3s (operator's choice): Jellyfin,

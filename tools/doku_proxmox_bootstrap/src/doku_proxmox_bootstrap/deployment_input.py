@@ -4,6 +4,8 @@ check() returns the input unchanged or raises Refused with every reason found. T
 subset of JSON Schema the schema file uses and refuses a keyword it does not know, so the file cannot promise a check
 this code does not make.
 """
+import base64
+import binascii
 import hashlib
 import ipaddress
 import json
@@ -22,6 +24,12 @@ TYPES = {"object": dict, "array": list, "string": str, "boolean": bool, "null": 
 PIN_ORDER = ("ID_SERIAL", "ID_SERIAL_SHORT", "ID_WWN")
 GLOB = re.compile(r"[*?\[\]!{}]")
 INSTALLABLE = ("planned", "staged")
+# Where a value is never repeated in a refusal: a private key or a password pasted by mistake must not reach a log.
+UNSHOWN = ("$.ssh_public_keys", "$.secrets")
+# Signatures that make an excluded disk unsafe beside a new installation of that filesystem: the installer's own pool or
+# volume group would meet one already there (an existing `pve` volume group is renamed by the installer, ZFS could import
+# the old pool as rpool). Refused until the disposable-VM run (#1107 step 3) shows what really happens.
+EXCLUDED_CONFLICTS = {"zfs": {"zfs_member"}, "ext4": {"lvm2_member"}, "xfs": {"lvm2_member"}}
 
 
 def schema():
@@ -55,12 +63,13 @@ def structure(value, node, path="$"):
     errors = []
     if "const" in node and value != node["const"]:
         return [f"{path}: must be {node['const']!r}"]
+    shown = "(value not shown)" if path.startswith(UNSHOWN) else repr(value)
     if "enum" in node and value not in node["enum"]:
-        return [f"{path}: must be one of {node['enum']}, not {value!r}"]
+        return [f"{path}: must be one of {node['enum']}, not {shown}"]
     if "type" in node and not _type_ok(value, node["type"]):
         return [f"{path}: must be of type {node['type']}"]
     if isinstance(value, str) and "pattern" in node and not re.search(ecma(node["pattern"]), value):
-        errors.append(f"{path}: {value!r} does not match {node['pattern']}")
+        errors.append(f"{path}: {shown} does not match {node['pattern']}")
     if isinstance(value, int) and not isinstance(value, bool) and "minimum" in node and value < node["minimum"]:
         errors.append(f"{path}: below {node['minimum']}")
     if isinstance(value, dict):
@@ -81,6 +90,17 @@ def structure(value, node, path="$"):
             for index, item in enumerate(value):
                 errors += structure(item, node["items"], f"{path}[{index}]")
     return errors
+
+
+def public_key_ok(key):
+    """The base64 blob decodes and names the key's own type first (RFC 4253: a length-prefixed string)."""
+    kind, blob = key.split(" ")[:2]
+    try:
+        raw = base64.b64decode(blob, validate=True)
+    except (binascii.Error, ValueError):
+        return False
+    size = int.from_bytes(raw[:4], "big") if len(raw) >= 4 else -1
+    return raw[4:4 + size] == kind.encode() and len(raw) > 4 + size
 
 
 def pin(disk):
@@ -129,6 +149,9 @@ def meaning(document, profile):
         first = int(mac[:2], 16)
         if first & 1 or mac == "00:00:00:00:00:00":
             errors.append(f"network.interfaces: {mac} is not a unicast card address")
+    for index, key in enumerate(document["ssh_public_keys"]):
+        if not public_key_ok(key):
+            errors.append(f"ssh_public_keys[{index}]: not a public key of its stated type (value not shown)")
     if len(f"{host['hostname']}.{host['domain']}") > 253:
         errors.append("host: the FQDN is longer than 253 characters")
     disks = document["disks"]
@@ -150,9 +173,12 @@ def meaning(document, profile):
         if disk["role"] == "excluded":
             if disk["approved_for_destruction"]:
                 errors.append(f"{where}: an excluded disk approves no destruction")
-            if profile["filesystem"] == "zfs" and any(s["kind"] == "zfs_member" for s in disk["signatures"]):
-                errors.append(f"{where}: an excluded disk holds a ZFS pool: it could be imported in place of the new "
-                              "root pool at boot; detach it or approve its destruction as a target")
+            conflicts = sorted({s["kind"] for s in disk["signatures"]} & EXCLUDED_CONFLICTS[profile["filesystem"]])
+            if conflicts:
+                errors.append(f"{where}: an excluded disk holds {', '.join(conflicts)}: the installer's new "
+                              f"{'pool' if profile['filesystem'] == 'zfs' else 'volume group'} would meet an existing one "
+                              "(imported or renamed in place of the new one); detach the disk or approve its destruction "
+                              "as a target")
             continue
         if disk["removable"] or disk["kind"] == "usb":
             errors.append(f"{where}: a removable disk is never an installation target")

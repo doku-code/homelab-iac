@@ -23,7 +23,7 @@ assistant:
   component: pve-no-subscription
   package_version: 9.2.14
 
-# How long an authorized plan may be turned into an ISO (the iso stage refuses an older plan).
+# How long after the observation a plan may be made and turned into an ISO (part of the plan digest; never renewed).
 plan_validity_days: 7
 
 # Installation profiles: one disk each. A mirror needs two exact disk identities, which one answer file cannot name;

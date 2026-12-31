@@ -6,7 +6,7 @@ type: guide
 status: current
 importance: 3
 created: 2026-12-30
-updated: 2026-12-30
+updated: 2026-12-31
 tags: [guide, proxmox, installation, bare-metal]
 related: [REF-proxmox-ve-9-3-automated-installation, REF-proxmox-backup-server-4-2-unattended-installation-proxmox-ba]
 ---
@@ -30,7 +30,7 @@ Each stage is its own command, idempotent, and stops at the first refusal (exit 
 |---|---|---|---|
 | input | `make proxmox-install-check-input PROXMOX_DEVICE=<device>` | `deployment-input.json` | nothing |
 | plan | `scripts/secrets.py run <path> -- make proxmox-install-plan PROXMOX_DEVICE=<device>` | the input, the settings, the root password (environment) | `plan.json`, `plan.txt` |
-| iso | `scripts/secrets.py run <path> -- make proxmox-install-iso PROXMOX_DEVICE=<device>` | the same, `plan.json`, the official ISO | `answer.toml`, `first-boot.sh`, `<device>-installer.iso`, `manifest.json` |
+| iso | `scripts/secrets.py run <path> -- make proxmox-install-iso PROXMOX_DEVICE=<device> PROXMOX_PLAN_DIGEST=<digest>` | the same, `plan.json`, the authorized digest, the official ISO | `answer.toml`, `first-boot.sh`, `<device>-installer.iso`, `manifest.json` |
 
 `<device>` is the NetBox device name; `<path>` is the Phase path the input's `secrets.root_password` names (the
 secrets stage creates the password there, #1136). The official ISO is cached once in `.local/proxmox-install/iso/`;
@@ -49,11 +49,17 @@ hostname, the release and profile, the credentials (references only), the NetBox
 expected changes, the known limitations and the operator's actions.
 
 `plan.json` carries the digest the destructive authorization is bound to. It covers the asset (NetBox id, asset tag,
-system serial or UUID), the target and excluded disks' identities, the management card's MAC, and the digests of the
-deployment input, the answer file, the first-boot script, the source ISO and the assistant. It does not cover the plan's
-own timestamps: planning the same thing twice gives the same digest. The iso stage recomputes the plan from the same
-inputs and refuses when the digest differs (with the parts that changed), when `plan.json` was altered, or when it is
-older than `plan_validity_days`. A new digest needs a new authorization.
+system serial or UUID), the target and excluded disks' identities, the management card's MAC, the digests of the
+deployment input, the answer file, the first-boot script and the source ISO, every pin of the assistant with the
+commands its container runs, and the expiry. The expiry is the observation's time plus `plan_validity_days`: planning
+again gives the same digest and the same expiry, never new days, and an observation older than that gives no plan
+(observe again). The time the plan was made is not covered.
+
+The iso stage needs the digest the operator authorized (`PROXMOX_PLAN_DIGEST`). It recomputes the plan from the same
+inputs and refuses when the authorized digest is not that plan's, when `plan.json` differs from it (with the parts that
+changed), when `plan.json` was altered (its digest no longer matches its content, its expiry included), or when the plan
+expired. An authorization covers one digest: re-planning after a change gives a new digest, which needs a new
+authorization; the iso stage never builds from a plan nobody authorized.
 
 The answer file is reproducible: the root password's SHA-512 crypt uses a salt derived from the asset (unique per host,
 stable across runs), so the same password on the same host gives the same file.
@@ -79,13 +85,24 @@ What this tooling adds before an ISO exists:
 - exactly the profile's number of target disks; no removable or USB target; a target smaller than the profile's minimum
   refused;
 - every signature on a target must be approved for destruction by its fingerprint, and an approval must name a
-  signature the observation saw; an excluded disk approves nothing, and with a ZFS profile an excluded disk holding a
-  ZFS pool is refused (it could be imported in place of the new root pool);
+  signature the observation saw; an excluded disk approves nothing; an excluded disk holding what the new installation
+  would meet is refused: a ZFS pool beside a ZFS profile (it could be imported in place of the new root pool), an LVM
+  physical volume beside ext4 or xfs (the installer renames an existing `pve` volume group, a write to a disk the plan
+  says it keeps; from memory, to be observed in step 3); signature kinds are a closed list;
 - only a NetBox device in `planned` or `staged`, outside any cluster, is installed; a repurposed or replacement device
   names the identity it replaces, recorded as retired; discrepancies between NetBox and the observation are resolved
   first;
 - the official ISO's SHA-256 and the assistant's pinned version and image; the answer validated by the assistant, and
-  the answer embedded in the ISO read back (`inspect-iso`) and compared with the planned one, else the ISO is removed.
+  the answer embedded in the ISO read back (`inspect-iso`) and compared with the planned one: the assistant writes a
+  partial file, renamed to the ISO's name only after that comparison, so a failure at any step leaves no ISO, no
+  read-back and no manifest of an earlier build;
+- a refusal never repeats a value under `ssh_public_keys` or `secrets` (a private key or a password pasted by mistake
+  stays out of logs), and the container client's environment holds no password;
+- the device name given on the command line must be the input's `target.name`.
+
+The media itself never checks the system serial or UUID: if the pinned disk were moved to another machine, only the
+card's MAC filter would stand between it and an installation there. The asset check is the operator's until the gate of
+step 3.
 
 What neither covers yet: a disk added or swapped **after** the observation. The answer file still selects only the
 pinned identity, so another disk is not selected, but a second disk with the same identity would be. The target-side
@@ -117,8 +134,9 @@ Ansible handoff read it over SSH (later steps).
 The ISO holds the password's hash and the public keys: it is sensitive. It stays in the device's directory or on the
 USB stick, is never copied to the installation media share, a registry or a release, and is deleted (and the stick
 wiped) once the installation is accepted or the plan expires. `manifest.json` is the sanitized record: the plan digest,
-the ISO's SHA-256 and size, the source ISO and assistant pins, hashed identities, the validity and this disposal rule.
-It holds no secret, serial or address in clear, so it can be quoted on the work package as evidence.
+the ISO's SHA-256 and size, the source ISO and assistant pins, the validity and this disposal rule. It holds no
+secret, serial, MAC or address, hashed or not (a hash of a MAC or a short serial is reversed by trying them all; the plan
+digest binds the identities), so it can be quoted on the work package as evidence.
 
 ## Tests
 

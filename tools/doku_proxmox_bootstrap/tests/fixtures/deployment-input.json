@@ -103,7 +103,7 @@
     }
   ],
   "ssh_public_keys": [
-    "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAISYNTHETICSYNTHETICSYNTHETICSYNTHETIC0001 controller (synthetic)"
+    "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIFNZTlRIRVRJQy1QVUJMSUMtS0VZLTAwMDEwMDAwMDAw controller (synthetic)"
   ],
   "secrets": {
     "root_password": {

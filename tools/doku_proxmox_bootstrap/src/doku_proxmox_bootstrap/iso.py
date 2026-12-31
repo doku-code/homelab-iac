@@ -75,9 +75,8 @@ def embedded_answer(text):
 
 
 def manifest(document, plan, iso_path, settings, now):
-    """The sanitized manifest: digests, pins and hashed identities; no secret, no serial, no address in clear."""
-    def hidden(value):
-        return hashlib.sha256(value.encode()).hexdigest()[:16]
+    """The sanitized manifest: digests and pins; no secret, serial, MAC or address, hashed or not (a hash of a MAC or a
+    short serial is reversed by trying them all: the plan digest binds the identities instead)."""
     b = plan["bound"]
     return {
         "schema": MANIFEST_SCHEMA,
@@ -87,14 +86,12 @@ def manifest(document, plan, iso_path, settings, now):
         "plan_digest": plan["digest"],
         "netbox_device_id": b["netbox_device_id"],
         "asset_tag": b["asset_tag"],
-        "identities_sha256_16": {"system": {k: hidden(v) for k, v in b["system_identity"].items()},
-                                 "target_disks": [hidden(d["value"]) for d in b["target_disks"]],
-                                 "management_mac": hidden(b["management_mac"])},
         "profile": document["profile"],
         "artifact": {"file": iso_path.name, "sha256": sha256_file(iso_path), "bytes": iso_path.stat().st_size},
         "source_iso": {"release": settings["iso"]["release"], "sha256": settings["iso"]["sha256"]},
         "answer_sha256": plan["digests"]["answer"],
         "assistant": plan["digests"]["assistant"],
+        "assistant_recipe": plan["digests"]["assistant_recipe"],
         "embedded_answer_verified": True,
         "disposal": "sensitive (password hash, public keys): keep it in the work directory or on the USB stick only; "
                     "never publish it; delete it and wipe the stick once the installation is accepted or the plan "
@@ -102,38 +99,43 @@ def manifest(document, plan, iso_path, settings, now):
     }
 
 
-def build(document, plan, answer_text, first_boot, settings, workdir, source_iso, engine, run, now=None):
-    """The ISO for a verified plan (plan.verify done by the caller). Returns (iso path, manifest)."""
+def build(document, plan, answer_text, first_boot, settings, workdir, source_iso, engine, run, env=None, now=None):
+    """The ISO for a verified plan (plan.verify done by the caller, which passes the saved plan). Returns (iso path,
+    manifest). The assistant writes a partial file; only once its embedded answer is the planned one is it renamed to
+    its final name, so no failure leaves an unverified ISO under that name. env: the engine's environment (the caller
+    leaves the password out)."""
     now = now or datetime.datetime.now(datetime.timezone.utc)
     workdir = Path(workdir)
+    name = document["target"]["name"]
+    final, partial, inspected = f"{name}-installer.iso", f"partial-{name}-installer.iso", "embedded-answer.txt"
+    # Whatever an earlier run left: its ISO and manifest describe another build.
+    for stale in (final, partial, inspected, "manifest.json"):
+        (workdir / stale).unlink(missing_ok=True)
     if sha256_file(source_iso) != settings["iso"]["sha256"]:
         raise Refused(f"{Path(source_iso).name}: its sha256 differs from the pinned one; not used")
-    name = document["target"]["name"]
-    output, inspected = f"{name}-installer.iso", "embedded-answer.txt"
     write_private(workdir / "answer.toml", answer_text.encode())
     write_private(workdir / "first-boot.sh", first_boot, 0o700)
-    for stale in (output, inspected):
-        (workdir / stale).unlink(missing_ok=True)
     source = Path(source_iso).resolve()
-    script = assistant_script(settings["assistant"], f"/source/{source.name}", output, inspect_to=inspected)
-    # The official ISO read-only from its cache, the work directory (this host's files) read-write.
-    result = run([engine, "run", "--rm", "-e", f"HOST_IDS={os.getuid()}:{os.getgid()}", "-v", f"{source.parent}:/source:ro",
-                  "-v", f"{workdir.resolve()}:/work", settings["assistant"]["image"], "sh", "-c", script])
-    iso_path = workdir / output
-    if result.returncode != 0 or not iso_path.exists():
-        raise Refused("the assistant failed (answer.toml is kept in the work directory for inspection)")
+    script = assistant_script(settings["assistant"], f"/source/{source.name}", partial, inspect_to=inspected)
     try:
-        embedded = embedded_answer((workdir / inspected).read_text())
-        if embedded != tomllib.loads(answer_text):
-            raise Refused("the answer embedded in the ISO is not the planned one: the ISO was removed")
-    except (OSError, Refused) as error:
-        iso_path.unlink(missing_ok=True)
-        if isinstance(error, Refused):
-            raise
-        raise Refused("inspect-iso wrote nothing to compare: the ISO was removed") from None
+        # The official ISO read-only from its cache, the work directory (this host's files) read-write.
+        result = run([engine, "run", "--rm", "-e", f"HOST_IDS={os.getuid()}:{os.getgid()}", "-v",
+                      f"{source.parent}:/source:ro", "-v", f"{workdir.resolve()}:/work", settings["assistant"]["image"],
+                      "sh", "-c", script], env=env)
+        if result.returncode != 0 or not (workdir / partial).exists():
+            raise Refused("the assistant failed: no ISO is kept (answer.toml stays in the work directory for inspection)")
+        try:
+            text = (workdir / inspected).read_text()
+        except OSError:
+            raise Refused("inspect-iso wrote nothing to compare: no ISO is kept") from None
+        if embedded_answer(text) != tomllib.loads(answer_text):
+            raise Refused("the answer embedded in the ISO is not the planned one: no ISO is kept")
+        (workdir / partial).chmod(0o600)
+        (workdir / partial).rename(workdir / final)
     finally:
-        (workdir / inspected).unlink(missing_ok=True)
-    iso_path.chmod(0o600)
+        for leftover in (partial, inspected):
+            (workdir / leftover).unlink(missing_ok=True)
+    iso_path = workdir / final
     record = manifest(document, plan, iso_path, settings, now)
     write_private(workdir / "manifest.json", (json.dumps(record, indent=2, sort_keys=True) + "\n").encode())
     return iso_path, record
