@@ -10,13 +10,13 @@ tags:
 - recovery
 - openproject
 editor: markdown
-date: '2026-12-09T00:00:00.000Z'
+date: '2026-12-31T00:00:00.000Z'
 dateCreated: '2026-12-08T00:00:00.000Z'
 ---
 
 # Plane decommissioning: what was removed, the recovery archive, how to restore
 
-> **ID:** GUIDE-plane-decommissioning · **Type:** guide · **Status:** current · **Updated:** 2026-12-09 · **Source:** Homelab/homelab-iac · commit [8274cf57e45e](https://git.doku-lab.net/Homelab/homelab-iac/src/commit/8274cf57e45e933b2b2c3ebf6604650d25550dd4/docs/guides/plane-decommissioning.md) · `docs/guides/plane-decommissioning.md` · [on main](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/docs/guides/plane-decommissioning.md)
+> **ID:** GUIDE-plane-decommissioning · **Type:** guide · **Status:** current · **Updated:** 2026-12-31 · **Source:** Homelab/homelab-iac · commit [689c70b419e2](https://git.doku-lab.net/Homelab/homelab-iac/src/commit/689c70b419e22ebc9766e1e6d59ba852e4b19c48/docs/guides/plane-decommissioning.md) · `docs/guides/plane-decommissioning.md` · [on main](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/docs/guides/plane-decommissioning.md)
 >
 > **Related:** [TASK-126 — Plane retirement: card removed, then the full decommissioning and the SDK's archival after the verified cutover](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/tasks/TASK-126-plane-retirement-card-removed-then-the-full-decommissioning.md) · [TASK-097 — Cutover to OpenProject as the one operational backlog, lead scheduling through it, and the live acceptance scenario](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/tasks/TASK-097-cutover-to-openproject-as-the-one-operational-backlog-lead-s.md) · [TASK-071 — Object-storage consolidation: Plane's bundled MinIO and other S3 consumers move to Garage](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/tasks/TASK-071-object-storage-consolidation-plane-s-bundled-minio-and-other.md) · [ADR-030 — OpenProject owns the operational backlog after the cutover; Git keeps desired state, decisions and evidence](/docs/decisions/adr-030-openproject-owns-the-operational-backlog-after-the-cutover-g) · [ADR-027 — OpenProject Community Edition replaces Plane as the operational project-management system](/docs/decisions/adr-027-openproject-community-edition-replaces-plane-as-the-operatio) · [ADR-022 — Plane owns the work state of program tasks; Git keeps their definition (proposal)](/docs/decisions/adr-022-plane-owns-the-work-state-of-program-tasks-git-keeps-their-d) · [ADR-004: Secrets — Phase at runtime, SOPS + age for bootstrap](/docs/decisions/adr-004-secrets-phase-runtime-sops-bootstrap) · [Plane Community Edition on k3s](/docs/guides/plane) · [OpenProject cutover runbook](/docs/guides/openproject-cutover-runbook)
 
@@ -66,10 +66,11 @@ A running Plane needs v1.5.1 with chart plane-ce 1.9.2 from Git history and the 
 
 ## What stays on purpose
 
-The published `doku-plane` package versions (0.1.0 to 0.3.0) and the SDK's releases; Git history; ADR-022, ADR-027 and
-ADR-030; the archived [Plane guide](/docs/guides/plane); `services/openproject/migration-decisions.yaml` and the migration
+Git history; ADR-022, ADR-027 and ADR-030; the archived [Plane guide](/docs/guides/plane); `services/openproject/migration-decisions.yaml` and the migration
 manifest's checksum (`services/openproject/migration-manifest.sha256`); the shared PostgreSQL's own backups, which age
-out by their retention.
+out by their retention. The SDK `doku-automation/doku-plane-sdk`, its releases and its `doku-plane` package versions
+(0.1.0 to 0.3.0) were kept until the operator authorized their deletion (#1099 comment 5133); they are deleted after
+#1238. Restoring the archive needs none of them.
 
 ## After the merge (the lead's five live steps)
 
@@ -79,7 +80,7 @@ out by their retention.
 3. The store's Plane keys: every key of `/plane`, `PG_APP_PLANE_PASSWORD` in `/postgresql`, the two admin keys of
    `plane-uploads` in `/garage` (the two secret keys are in the archive).
 4. The SDK repository `doku-automation/doku-plane-sdk` archived on Forgejo (README notice first); releases and package
-   versions kept.
+   versions kept (deleted since, #1238).
 5. The last series of the two retired jobs deleted in VictoriaMetrics (`homelab_job_*{job=~"plane-broker|plane-reconcile"}`),
    so the `automation` alerts do not fire for them during the week they would stay visible.
 

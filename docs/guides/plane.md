@@ -9,20 +9,21 @@ tags:
 - k3s
 - argocd
 editor: markdown
-date: '2026-12-08T00:00:00.000Z'
+date: '2026-12-31T00:00:00.000Z'
 dateCreated: '2026-12-04T00:00:00.000Z'
 ---
 
 # Plane Community Edition on k3s
 
-> **ID:** GUIDE-plane · **Type:** guide · **Status:** archived · **Updated:** 2026-12-08 · **Source:** Homelab/homelab-iac · commit [54b4cc0e971c](https://git.doku-lab.net/Homelab/homelab-iac/src/commit/54b4cc0e971cc01b42abde1f04c1f748189d82c7/docs/guides/plane.md) · `docs/guides/plane.md` · [on main](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/docs/guides/plane.md)
+> **ID:** GUIDE-plane · **Type:** guide · **Status:** archived · **Updated:** 2026-12-31 · **Source:** Homelab/homelab-iac · commit [689c70b419e2](https://git.doku-lab.net/Homelab/homelab-iac/src/commit/689c70b419e22ebc9766e1e6d59ba852e4b19c48/docs/guides/plane.md) · `docs/guides/plane.md` · [on main](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/docs/guides/plane.md)
 >
 > **Related:** [TASK-055 — Plane Community Edition on k3s: deployment, data services, authentication and backups](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/tasks/TASK-055-plane-community-edition-on-k3s-deployment-data-services-auth.md) · [TASK-056 — Plane as the program's task interface: API integration for tasks, dependencies, boards and agent assignments](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/tasks/TASK-056-plane-as-the-program-s-task-interface-api-integration-for-ta.md) · [TASK-071 — Object-storage consolidation: Plane's bundled MinIO and other S3 consumers move to Garage](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/tasks/TASK-071-object-storage-consolidation-plane-s-bundled-minio-and-other.md) · [Plane 1.5.1 on an external S3 store, and Garage v2.6.0's S3 API](/docs/reference/external/plane-1-5-1-external-s3-and-garage-s3-api) · [Garage](/docs/guides/garage) · [ADR-005: Windmill over a versioned service catalog](/docs/decisions/adr-005-windmill-service-catalog) · [ADR-011: k3s first, Argo CD for GitOps, Headlamp for administration](/docs/decisions/adr-011-k3s-first-argocd-headlamp) · [ADR-012: External NVMe-backed Kubernetes storage, TrueNAS for backups, Ceph later](/docs/decisions/adr-012-external-nvme-storage-truenas-backups) · [ADR-015: PostgreSQL runs on three Patroni VMs outside k3s](/docs/decisions/adr-015-postgresql-runs-on-three-patroni-vms-outside-k3s) · [ADR-017: Authentik is the single sign-on of the platform, declared in Git, never a bootstrap dependency](/docs/decisions/adr-017-authentik-is-the-single-sign-on-of-the-platform-declared-in) · [ADR-021: autonomous engineering program, standing authorization and repository organizations](/docs/decisions/adr-021-autonomous-engineering-program-standing-authorization-approv) · [ADR-022 — Plane owns the work state of program tasks; Git keeps their definition (proposal)](/docs/decisions/adr-022-plane-owns-the-work-state-of-program-tasks-git-keeps-their-d) · [ADR-023: data services — PostgreSQL first, Garage for S3, central caches and brokers, explicit exceptions](/docs/decisions/adr-023-data-services-postgresql-first-on-the-shared-cluster-garage) · [Engineering orchestration](/docs/guides/engineering-orchestration) · [Project agent contract](/docs/guides/agent-worker-rules) · [DokuLab engineering program](/docs/architecture/dokulab-program)
 
 > **Archived (TASK-126, 2026-12-08).** Plane is decommissioned: OpenProject is the one backlog
 > ([ADR-030](/docs/decisions/adr-030-openproject-owns-the-operational-backlog-after-the-cutover-g)), and the repository no
 > longer deploys, synchronizes or relays anything of Plane's. This page describes Plane as it ran, for reading the
-> history and the final recovery archive; none of its commands exist any more. The decommissioning, the archive and
+> history and the final recovery archive; none of its commands exist any more, and the SDK it called (`doku-plane`,
+> `doku-automation/doku-plane-sdk`) is deleted (#1238). The decommissioning, the archive and
 > how to restore from it: [Plane's decommissioning](/docs/guides/plane-decommissioning).
 
 Plane is the project and work tracker of the operator and the agents (TASK-055; the API integration is TASK-056).

@@ -25,7 +25,7 @@ editor: markdown
 | [Backup and recovery](/domains/recovery) | Backups, the recovery bundle and how the platform comes back after a loss. | 26 |
 | [Forgejo and CI/CD](/domains/forgejo) | The source of truth, its workflows, runners and checks. | 30 |
 | [Work tracking and orchestration](/domains/plane) | OpenProject, the retired Plane, and how the agents of the program are coordinated. | 29 |
-| [SDK catalog and interfaces](/domains/sdk) | The DokuLab repositories and packages, and the external interfaces used. | 66 |
+| [SDK catalog and interfaces](/domains/sdk) | The DokuLab repositories and packages, and the external interfaces used. | 65 |
 | [Procedures](/domains/procedures) | How to do things: the guides and the day-to-day operations. | 50 |
 | [Troubleshooting](/domains/troubleshooting) | Known issues, investigations and what they found. | 21 |
 | [Security and access](/domains/security) | Sign-in, secrets, credentials and who may do what. | 41 |

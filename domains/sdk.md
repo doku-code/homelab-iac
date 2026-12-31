@@ -75,7 +75,6 @@ editor: markdown
 | [Wiki.js 3.5: Git storage pull, navigation menus, guest access and the metrics endpoint](/docs/reference/external/wiki-js-3-5-git-storage-navigation-and-metrics) | library-reference | current | Wiki.js 3.5.0 from its source: what a pull applies, ignored dotfiles, menus, guests denied, metrics, and how the page list, one page, its source and its stored render are read. |
 | [doku-ansible-collection](/repositories/doku-ansible-collection) | repository | v0.2.0 | doku-automation/doku-ansible-collection, release v0.2.0 |
 | [doku-netbox-sdk](/repositories/doku-netbox-sdk) | repository | v0.2.1 | doku-automation/doku-netbox-sdk, release v0.2.1 |
-| [doku-plane-sdk](/repositories/doku-plane-sdk) | repository | v0.3.0 | doku-automation/doku-plane-sdk, release v0.3.0 |
 | [doku-secrets-sdk](/repositories/doku-secrets-sdk) | repository | v0.1.0 | doku-automation/doku-secrets-sdk, release v0.1.0 |
 | [doku-tofu-modules](/repositories/doku-tofu-modules) | repository | v1.6.0 | doku-automation/doku-tofu-modules, release v1.6.0 |
 | [renovate-config](/repositories/renovate-config) | repository | v1.1.0 | doku-platform/renovate-config, release v1.1.0 |

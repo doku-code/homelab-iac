@@ -6,13 +6,13 @@ tags:
 - guide
 - current
 editor: markdown
-date: '2026-12-23T00:00:00.000Z'
+date: '2026-12-31T00:00:00.000Z'
 dateCreated: '2026-12-10T00:00:00.000Z'
 ---
 
 # Shared building blocks: modules, the collection and the packages
 
-> **ID:** GUIDE-shared-building-blocks · **Type:** guide · **Status:** current · **Updated:** 2026-12-23 · **Source:** Homelab/homelab-iac · commit [ffdcda4fc3b7](https://git.doku-lab.net/Homelab/homelab-iac/src/commit/ffdcda4fc3b75e7c94655b0a04b24c4a329edf3f/docs/guides/shared-building-blocks.md) · `docs/guides/shared-building-blocks.md` · [on main](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/docs/guides/shared-building-blocks.md)
+> **ID:** GUIDE-shared-building-blocks · **Type:** guide · **Status:** current · **Updated:** 2026-12-31 · **Source:** Homelab/homelab-iac · commit [689c70b419e2](https://git.doku-lab.net/Homelab/homelab-iac/src/commit/689c70b419e22ebc9766e1e6d59ba852e4b19c48/docs/guides/shared-building-blocks.md) · `docs/guides/shared-building-blocks.md` · [on main](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/docs/guides/shared-building-blocks.md)
 
 What more than one project can use lives in its own repository, with its own tests and releases; homelab-iac pins a
 release. When a shared piece lacks something, extend it there, release it, then bump the pin here. Do not implement it
@@ -27,7 +27,6 @@ locally.
 | Libraries `doku-secrets`, `doku-netbox` | their SDK repositories | `requirements-doku.txt`: version and both hashes |
 | Renovate presets | `doku-platform/renovate-config` | `renovate.json` `extends`, by tag (`#vX.Y.Z`) |
 | Engineering toolkit `doku-engineering` | `doku-platform/doku-engineering` | not consumed yet (no package uploaded) |
-| Plane client `doku-plane` | `doku-automation/doku-plane-sdk` (archived) | not consumed: retired with Plane (TASK-126) |
 | Clients inside this repository (HTTP, Proxmox reads, state files) | `scripts/` | one copy each (`tests/shared-clients.py`) |
 
 Renovate lists these pins in its [coverage inventory](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/services/renovate/README.md). It proposes the module pins

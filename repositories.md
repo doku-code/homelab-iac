@@ -15,7 +15,6 @@ Generated: what the wiki holds under `/repositories`, one line each.
 
 - [doku-ansible-collection](/repositories/doku-ansible-collection)
 - [doku-netbox-sdk](/repositories/doku-netbox-sdk)
-- [doku-plane-sdk](/repositories/doku-plane-sdk)
 - [doku-secrets-sdk](/repositories/doku-secrets-sdk)
 - [doku-tofu-modules](/repositories/doku-tofu-modules)
 

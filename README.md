@@ -10,7 +10,7 @@ editor: markdown
 
 # DokuLab documentation
 
-> Generated from Git by `scripts/wiki-export.py`: export of Homelab/homelab-iac at [98bba004a199](https://git.doku-lab.net/Homelab/homelab-iac/commit/98bba004a199a6d4621d4360356f49caffe68a53). Each repository owns its documentation: change it there, never here. Every page names its repository, commit and path.
+> Generated from Git by `scripts/wiki-export.py`: export of Homelab/homelab-iac at [c249942728a1](https://git.doku-lab.net/Homelab/homelab-iac/commit/c249942728a1e27bfe798e05a3b90e883b1fd116). Each repository owns its documentation: change it there, never here. Every page names its repository, commit and path.
 
 ## Using the platform
 
@@ -40,17 +40,16 @@ The DokuLab repositories, their published releases and how the program builds th
 - [DokuLab engineering program](/docs/architecture/dokulab-program): Roadmap, repositories, package contracts, milestones, acceptance scenarios and the registry of actual repositories, packages, versions and consumers of the Dok…
 - [CI/CD map](/docs/hubs/ci-cd-map): The Forgejo workflows, what starts them, which runner executes them and the checks they run.
 - [Engineering orchestration](/docs/guides/engineering-orchestration): How the lead Claude Code session delegates, isolates and tracks work across repositories, how many agents run at once, what a worker may touch, and how a resum…
-- By topic: [Work tracking and orchestration](/domains/plane) (29) · [SDK catalog and interfaces](/domains/sdk) (66)
+- By topic: [Work tracking and orchestration](/domains/plane) (29) · [SDK catalog and interfaces](/domains/sdk) (65)
 
 | Repository | Published revision | Status | Documents |
 |------------|--------------------|--------|-----------|
-| [Homelab/homelab-iac](/repositories/homelab-iac) | main at [98bba004a199](https://git.doku-lab.net/Homelab/homelab-iac/commit/98bba004a199a6d4621d4360356f49caffe68a53) | live, public | 181 |
+| [Homelab/homelab-iac](/repositories/homelab-iac) | main at [c249942728a1](https://git.doku-lab.net/Homelab/homelab-iac/commit/c249942728a1e27bfe798e05a3b90e883b1fd116) | live, public | 181 |
 | [doku-automation/doku-secrets-sdk](/repositories/doku-secrets-sdk) | v0.1.0 at [d161b01327a8](https://git.doku-lab.net/doku-automation/doku-secrets-sdk/commit/d161b01327a80a267cd848b18793260d1e4b0250) | public | 3 |
 | [doku-automation/doku-netbox-sdk](/repositories/doku-netbox-sdk) | v0.2.1 at [9f332b17e268](https://git.doku-lab.net/doku-automation/doku-netbox-sdk/commit/9f332b17e26884ec4400ebae2d23bf175b356bf8) | public | 3 |
 | [doku-platform/renovate-config](/repositories/renovate-config) | v1.1.0 at [ced0678ff0ea](https://git.doku-lab.net/doku-platform/renovate-config/commit/ced0678ff0eaae510b3a960abbc9efce2b23d554) | public | 1 |
 | [doku-automation/doku-tofu-modules](/repositories/doku-tofu-modules) | v1.6.0 at [6951f412beaf](https://git.doku-lab.net/doku-automation/doku-tofu-modules/commit/6951f412beafdf0c1349eb0ced53c280383284d4) | public | 8 |
 | [doku-automation/doku-ansible-collection](/repositories/doku-ansible-collection) | v0.2.0 at [564e51068237](https://git.doku-lab.net/doku-automation/doku-ansible-collection/commit/564e5106823730ea4cbc12ceb0dc5ca0fc299b05) | public | 8 |
-| [doku-automation/doku-plane-sdk](/repositories/doku-plane-sdk) | v0.3.0 at [0ce9d769e79f](https://git.doku-lab.net/doku-automation/doku-plane-sdk/commit/0ce9d769e79fccb4d632541a0c7f3cbf095b77a0) | public, archived on Forgejo since 2026-12-09 (Plane decommissioned, TASK-126; the date as the lead recorded it in #833)… | 4 |
 
 ## Decisions
 
